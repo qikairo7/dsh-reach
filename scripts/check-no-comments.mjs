@@ -100,6 +100,8 @@ export function scanYamlText(text, file = '') {
 }
 
 async function collect(dir) {
+  const info = await stat(dir, { throwIfNoEntry: false });
+  if (info === undefined) return [];
   const entries = await readdir(dir, { withFileTypes: true });
   const files = [];
   for (const entry of entries) {
