@@ -506,8 +506,27 @@ function clone(value) {
   return structuredClone(value);
 }
 
+function originOf(value) {
+  try {
+    return new URL(String(value)).origin;
+  } catch {
+    return '';
+  }
+}
+
+function includeDomainsOf(body) {
+  if (typeof body !== 'string') return [];
+  try {
+    const parsed = JSON.parse(body);
+    return Array.isArray(parsed?.include_domains) ? parsed.include_domains.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
 function applyPatch(target, patch) {
   for (const [key, value] of Object.entries(patch)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
     if (value !== null && typeof value === 'object' && !Array.isArray(value) && target[key] !== null && typeof target[key] === 'object') {
       applyPatch(target[key], value);
     } else {
@@ -764,11 +783,11 @@ async function a5SettingsReadLive() {
       const provider = providerFor(id, harness.source, transport, apiKeyResolver);
       await provider.search(requestFor(id, 'search'), undefined);
       const first = transport.calls[0]?.url ?? '';
-      if (!first.startsWith('https://first.example')) throw new Error(`${id}: first search did not use the first baseURL (${first})`);
+      if (originOf(first) !== 'https://first.example') throw new Error(`${id}: first search did not use the first baseURL (${first})`);
       harness.patch({ [SECTION_BY_ID[id]]: { baseURL: 'https://second.example' } });
       await provider.search(requestFor(id, 'search'), undefined);
       const second = transport.calls[1]?.url ?? '';
-      if (!second.startsWith('https://second.example')) {
+      if (originOf(second) !== 'https://second.example') {
         throw new Error(`${id}: second search reused the stale baseURL (${second}), so settings were cached`);
       }
     } finally {
@@ -829,7 +848,7 @@ async function a6ExtraEntryPoints() {
   }
   assertSearchShape(advanced, 'tavily searchAdvanced');
   assertSearchShape(domainsResult, 'tavily searchWithDomains');
-  if (!transport.calls.some((call) => String(call.body).includes('nodejs.org'))) {
+  if (!transport.calls.some((call) => includeDomainsOf(call.body).some((domain) => domain === 'nodejs.org'))) {
     throw new Error('Tavily searchWithDomains dropped the supplied domains');
   }
   if (!Array.isArray(extracted?.results) || !Array.isArray(extracted?.failed)) {
