@@ -135,7 +135,7 @@ function localeHelp() {
 }
 
 function cell(text) {
-  return String(text).replace(/\r?\n/gu, ' ').replace(/\|/gu, '\\|').trim();
+  return String(text).replace(/\r?\n/gu, ' ').replace(/\\/gu, '\\\\').replace(/\|/gu, '\\|').trim();
 }
 
 function formatDefault(spec) {

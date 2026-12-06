@@ -212,9 +212,18 @@ function headingsOf(source) {
   return headings;
 }
 
+function stripTags(text) {
+  let current = text;
+  for (;;) {
+    const stripped = current.replace(/<[^>]*>/gu, '');
+    if (stripped === current) break;
+    current = stripped;
+  }
+  return current;
+}
+
 function githubSlug(text) {
-  return text
-    .replace(/<[^>]*>/gu, '')
+  return stripTags(text)
     .trim()
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s-]/gu, '')
@@ -282,8 +291,7 @@ function isLanguageSwitch(line, otherFile) {
 }
 
 function readableProse(text) {
-  return text
-    .replace(/<[^>]+>/gu, '')
+  return stripTags(text)
     .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1')
     .replace(/https?:\/\/\S+/giu, '');
