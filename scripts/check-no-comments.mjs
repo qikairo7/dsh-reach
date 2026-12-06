@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -99,9 +99,14 @@ export function scanYamlText(text, file = '') {
   return hits;
 }
 
+const exists = (dir) =>
+  access(dir).then(
+    () => true,
+    () => false,
+  );
+
 async function collect(dir) {
-  const info = await stat(dir, { throwIfNoEntry: false });
-  if (info === undefined) return [];
+  if (!(await exists(dir))) return [];
   const entries = await readdir(dir, { withFileTypes: true });
   const files = [];
   for (const entry of entries) {

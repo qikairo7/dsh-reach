@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readdir, stat } from 'node:fs/promises';
+import { access, readdir } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -17,9 +17,14 @@ function launchNodeCheck(file) {
   });
 }
 
+const exists = (dir) =>
+  access(dir).then(
+    () => true,
+    () => false,
+  );
+
 async function collect(dir) {
-  const info = await stat(dir, { throwIfNoEntry: false });
-  if (info === undefined) return [];
+  if (!(await exists(dir))) return [];
   const entries = await readdir(dir, { withFileTypes: true });
   const files = [];
   for (const entry of entries) {
