@@ -848,7 +848,7 @@ async function a6ExtraEntryPoints() {
   }
   assertSearchShape(advanced, 'tavily searchAdvanced');
   assertSearchShape(domainsResult, 'tavily searchWithDomains');
-  if (!transport.calls.some((call) => includeDomainsOf(call.body).includes('nodejs.org'))) {
+  if (!transport.calls.some((call) => includeDomainsOf(call.body).some((domain) => domain === 'nodejs.org'))) {
     throw new Error('Tavily searchWithDomains dropped the supplied domains');
   }
   if (!Array.isArray(extracted?.results) || !Array.isArray(extracted?.failed)) {
