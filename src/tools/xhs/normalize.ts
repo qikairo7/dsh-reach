@@ -24,9 +24,13 @@ interface SearchCard {
 }
 
 function plainText(value: unknown): string {
-  return String(value ?? '')
-    .replace(/<[^>]*>/gu, '')
-    .trim();
+  let text = String(value ?? '');
+  for (;;) {
+    const stripped = text.replace(/<[^>]*>/gu, '');
+    if (stripped === text) break;
+    text = stripped;
+  }
+  return text.trim();
 }
 
 function publishedAt(value: unknown): string | undefined {

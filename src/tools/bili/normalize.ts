@@ -1,8 +1,12 @@
 import type { VideoInfo } from './api.ts';
 function plainText(value: unknown): string {
-  return String(value ?? '')
-    .replace(/<[^>]*>/gu, '')
-    .trim();
+  let text = String(value ?? '');
+  for (;;) {
+    const stripped = text.replace(/<[^>]*>/gu, '');
+    if (stripped === text) break;
+    text = stripped;
+  }
+  return text.trim();
 }
 function clock(seconds: number): string {
   const total = Math.max(0, Math.floor(Number(seconds) || 0));
