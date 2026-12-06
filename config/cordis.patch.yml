@@ -1,0 +1,35 @@
+- id: web
+  config:
+    searchProvider: auto
+    fetchProvider: auto
+
+- id: tool-web
+  disabled: false
+  config:
+    search: true
+    fetch: true
+
+- id: web-fetch-http
+  disabled: true
+
+- insert:
+    - id: web-search-router
+      name: '@qikairo7/dsh-reach'
+      config:
+        searchMode: quality
+        fetchMode: fast
+        intentRouting: true
+        languageRouting: true
+        officialDocsEnabled: true
+        newsFreshnessEnabled: true
+        aihotEnabled: true
+        enrichEnabled: true
+        enrichTopN: 5
+        enrichSummaryMinChars: 800
+        enrichSummaryMaxChars: 1500
+        keenableEnabled: true
+        exaEnabled: true
+        chineseSearchOrder: zhihu,keenable,anysearch,exa,bing,tavily,crawl4ai,firecrawl
+        defaultSearchOrder: keenable,anysearch,exa,bing,tavily,crawl4ai,firecrawl
+        fetchOrder: keenable,http,anysearch,exa,tavily,crawl4ai,firecrawl
+        cleanFetchOrder: keenable,anysearch,exa,http,tavily,crawl4ai,firecrawl

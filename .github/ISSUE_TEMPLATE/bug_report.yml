@@ -1,0 +1,86 @@
+name: 🐛 Bug Report
+description: Report a problem with the plugin | 报告插件使用中的问题
+title: '[Bug] '
+labels: [bug]
+body:
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DSH Version | DSH 版本
+      description: Run `dsh --version` | 运行 `dsh --version` 查看
+      placeholder: e.g. 0.2.2-rc.5 | 例如：0.2.2-rc.5
+    validations:
+      required: true
+
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin Version | 插件版本
+      description: Shown on the plugin detail page, or the `version` field in `package.json` | 插件详情页里的版本，或 `package.json` 的 `version` 字段
+      placeholder: e.g. 0.0.1 | 例如：0.0.1
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating System | 操作系统
+      placeholder: e.g. Windows 11 / macOS 15 / Ubuntu 24.04 | 例如：Windows 11 / macOS 15 / Ubuntu 24.04
+    validations:
+      required: true
+
+  - type: input
+    id: system-spec
+    attributes:
+      label: System Specification | 系统配置
+      description: Optional, such as CPU and memory | 可选，比如 CPU 和内存
+      placeholder: e.g. 8 cores, 16 GB RAM | 例如：8 核 16 GB 内存
+    validations:
+      required: false
+
+  - type: textarea
+    id: bug-description
+    attributes:
+      label: Describe the bug | 问题描述
+      description: A clear and short description of the problem | 清楚、简短地描述问题
+      placeholder: What happened? | 发生了什么？
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: To Reproduce | 复现步骤
+      description: Steps another person can follow to see the problem | 别人照着做能重现问题的步骤
+      placeholder: |
+        1. Run `...` | 执行 `...`
+        2. Call `...` with `...` | 用 `...` 调用 `...`
+        3. See the error | 出现报错
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected behavior | 预期行为
+      description: What you expected to happen | 你期望的结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error Logs / Screenshots | 报错日志或截图
+      description: Optional. Paste the error text or attach a screenshot. Remove API keys and cookies first. | 可选。贴报错原文或附截图，先删掉 API Key 与 Cookie。
+      placeholder: Optional | 可选
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional Context | 补充信息
+      description: Optional. Backends, settings, and anything else that helps | 可选。相关后端、设置和其他有帮助的信息
+      placeholder: Optional | 可选
+    validations:
+      required: false

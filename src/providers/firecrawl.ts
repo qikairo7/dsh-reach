@@ -1,0 +1,174 @@
+import type { WebFetchRequest, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import { joinURL } from '../http.ts';
+import { webError } from '../errors.ts';
+import { resolveRouting } from '../routing.ts';
+import { cleanMarkdown } from '../clean.ts';
+import {
+  clampCount,
+  dateBoundary,
+  isProviderAvailable,
+  jsonHeaders,
+  operatorNote,
+  providerOperation,
+  queryWithoutOperators,
+  seamSource,
+  sourceHead,
+  textResult,
+  type OperatorKind,
+} from './shared.ts';
+
+export const FIRECRAWL_PROVIDER_ID = 'firecrawl';
+
+export interface FirecrawlRouterSettings {
+  firecrawl: { enabled?: boolean; apiKeyEnv?: string; baseURL: string };
+  languageRouting?: boolean;
+  requestTimeoutMs: number;
+  maxSnippetChars: number;
+  maxFetchChars: number;
+}
+
+export type FirecrawlKeyResolver = (reference: string | undefined) => Promise<string | undefined>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object';
+}
+
+const STRIPPED_OPERATORS: readonly OperatorKind[] = ['site', 'lang', 'date'];
+const APPLIED_OPERATORS: readonly OperatorKind[] = ['site', 'date'];
+
+export function toMonthDayYear(value: unknown, endOfPeriod = false): string | undefined {
+  const boundary = dateBoundary(value, { endOfPeriod });
+  if (boundary === undefined) return undefined;
+  const [year, month, day] = boundary.split('-');
+  return `${month}/${day}/${year}`;
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})?)?$/u;
+
+function isIsoDate(value: string): boolean {
+  return ISO_DATE.test(value) && Number.isFinite(Date.parse(value));
+}
+
+export function mapFirecrawlSearch(data: unknown, maxChars = 800): WebSearchResult {
+  if (!isRecord(data)) throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
+  if (data.success !== true) {
+    throw new Error(typeof data.error === 'string' && data.error.length > 0 ? data.error : 'Firecrawl search failed');
+  }
+  const payload = isRecord(data.data) ? data.data : {};
+  const items = [...(Array.isArray(payload.web) ? payload.web : []), ...(Array.isArray(payload.news) ? payload.news : [])];
+  const sources = items
+    .map((item) => {
+      const head = sourceHead(item);
+      if (head === undefined) return undefined;
+      const description =
+        typeof item.description === 'string' ? item.description.trim() : typeof item.snippet === 'string' ? item.snippet.trim() : '';
+      const snippet = description.slice(0, maxChars);
+      const date = typeof item.date === 'string' ? item.date.trim() : '';
+      return seamSource({ ...head, snippet, summary: snippet, publishedAt: isIsoDate(date) ? date : '' });
+    })
+    .filter((item) => item !== undefined);
+  return { sources, truncated: false };
+}
+
+export class FirecrawlProvider {
+  declare settings: () => FirecrawlRouterSettings;
+  declare resolveKey: FirecrawlKeyResolver;
+
+  constructor({ settings, resolveKey }: { settings: () => FirecrawlRouterSettings; resolveKey: FirecrawlKeyResolver }) {
+    this.settings = settings;
+    this.resolveKey = resolveKey;
+  }
+
+  get id() {
+    return FIRECRAWL_PROVIDER_ID;
+  }
+
+  get title() {
+    return 'Firecrawl';
+  }
+
+  get description() {
+    return {
+      en: 'Firecrawl Search and Scrape, strong for JavaScript-heavy pages and PDFs.',
+      zh: 'Firecrawl 搜索与抓取，适合动态网页和 PDF。',
+    };
+  }
+
+  available() {
+    return isProviderAvailable(this.settings().firecrawl);
+  }
+
+  async ready() {
+    return true;
+  }
+
+  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<unknown> {
+    const settings = this.settings();
+    const config = settings.firecrawl;
+    const apiKey = await this.resolveKey(config.apiKeyEnv);
+    const { intent, syntax } = resolveRouting(request, settings);
+    const note = operatorNote('Firecrawl', syntax, APPLIED_OPERATORS);
+    const news = intent === 'news';
+    const body: Record<string, unknown> = {
+      query: queryWithoutOperators(request.query, syntax, STRIPPED_OPERATORS),
+      limit: clampCount(request.maxResults, 10, 100),
+      sources: news ? [{ type: 'web' }, { type: 'news' }] : [{ type: 'web' }],
+    };
+    if (syntax.site !== undefined) body.includeDomains = [syntax.site];
+    if (syntax.after !== undefined || syntax.before !== undefined) {
+      const minimum = syntax.after === undefined ? undefined : toMonthDayYear(syntax.after, false);
+      const maximum = syntax.before === undefined ? undefined : toMonthDayYear(syntax.before, true);
+      body.tbs = `cdr:1${minimum === undefined ? '' : `,cd_min:${minimum}`}${maximum === undefined ? '' : `,cd_max:${maximum}`}`;
+    } else if (news) {
+      body.tbs = 'qdr:w';
+    }
+
+    return providerOperation({
+      settings,
+      provider: 'Firecrawl',
+      operation: 'search',
+      url: joinURL(config.baseURL, '/v2/search'),
+      request: { method: 'POST', headers: jsonHeaders(apiKey), body, signal },
+      map: (data) => {
+        const result = mapFirecrawlSearch(data, settings.maxSnippetChars);
+        return note === undefined ? result : { ...result, content: note };
+      },
+    });
+  }
+
+  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<unknown> {
+    const settings = this.settings();
+    const config = settings.firecrawl;
+    const apiKey = await this.resolveKey(config.apiKeyEnv);
+    return providerOperation({
+      settings,
+      provider: 'Firecrawl',
+      operation: 'fetch',
+      isFetch: true,
+      url: joinURL(config.baseURL, '/v2/scrape'),
+      request: {
+        method: 'POST',
+        headers: jsonHeaders(apiKey),
+        body: {
+          url: request.url,
+          formats: ['markdown'],
+          onlyMainContent: true,
+        },
+        signal,
+      },
+      map: (data) => {
+        if (!isRecord(data)) throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
+        if (data.success !== true) {
+          throw new Error(typeof data.error === 'string' && data.error.length > 0 ? data.error : 'Firecrawl scrape failed');
+        }
+        const payload = isRecord(data.data) ? data.data : {};
+        const metadata = isRecord(payload.metadata) ? payload.metadata : {};
+        const url = typeof metadata.url === 'string' && metadata.url.length > 0 ? metadata.url : request.url;
+        const content = cleanMarkdown(typeof payload.markdown === 'string' ? payload.markdown : '', url);
+        if (content.length === 0) throw webError('scrape response has no markdown', 'WEB_INVALID_RESPONSE');
+        const statusCode = typeof metadata.statusCode === 'number' ? metadata.statusCode : 200;
+        return textResult(url, content, settings.maxFetchChars, statusCode);
+      },
+    });
+  }
+}

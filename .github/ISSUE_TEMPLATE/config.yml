@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation | 文档
+    url: https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md
+    about: Installation, configuration, and the backend list | 安装、配置和后端清单都在这里
+  - name: Security | 安全问题
+    url: https://github.com/qikairo7/dsh-reach/blob/main/docs/SECURITY.md
+    about: Report credential leaks and private network bypasses privately. Do not open a public issue. | 凭据泄漏、私网绕过这类问题按这里私下报，不要开公开 issue。

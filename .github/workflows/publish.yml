@@ -1,0 +1,190 @@
+name: publish
+
+on:
+  workflow_run:
+    workflows: [check]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Create tag and GitHub Release'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  checks: read
+  id-token: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       vars.RELEASE_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Resolve target commit
+        id: target
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          MANUAL_SHA: ${{ github.sha }}
+          INPUT_PUBLISH: ${{ github.event.inputs.publish }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == "workflow_run" ]]; then
+            SHA="$RUN_SHA"
+            PUBLISH=true
+          else
+            SHA="$MANUAL_SHA"
+            if [[ "${INPUT_PUBLISH:-false}" == "true" ]]; then PUBLISH=true; else PUBLISH=false; fi
+          fi
+          if [[ -z "$SHA" ]]; then
+            echo "::error::cannot resolve the commit to publish" >&2
+            exit 1
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the check run on the commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHA="${{ steps.target.outputs.sha }}"
+          conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?per_page=100" \
+            --jq '.check_runs[] | select(.name == "check") | .conclusion' | head -n 1)
+          if [[ "$conclusion" != "success" ]]; then
+            echo "::error::the check run on $SHA is '${conclusion:-missing}', expected success" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.28.5
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Compute the next version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest=0
+          prev="-"
+          while IFS= read -r tag; do
+            [[ "$tag" =~ ^v0\.0\.([0-9]+)$ ]] || continue
+            n=$((10#${BASH_REMATCH[1]}))
+            if (( n > latest )); then
+              latest=$n
+              prev="$tag"
+            fi
+          done < <(git tag -l 'v*')
+          version="0.0.$((latest + 1))"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "prev=$prev" >> "$GITHUB_OUTPUT"
+
+      - name: Generate the release notes
+        shell: bash
+        env:
+          PREV_TAG: ${{ steps.version.outputs.prev }}
+          SHA: ${{ steps.target.outputs.sha }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: node scripts/release-notes.mjs "$PREV_TAG" "$SHA" "$VERSION" > notes.md
+
+      - name: Bump the working copy version
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Pack the installable tarball
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p pack
+          pnpm build
+          pnpm pack --pack-destination pack
+          TARBALL=$(find pack -maxdepth 1 -name '*.tgz' -print -quit)
+          if [[ -z "$TARBALL" ]]; then
+            echo "::error::pnpm pack produced no tarball" >&2
+            exit 1
+          fi
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+          ls -l "$TARBALL"
+
+      - name: Smoke check the tarball entries
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP=$(mktemp -d)
+          tar -xzf "${{ steps.pack.outputs.tarball }}" -C "$TMP"
+          node --check "$TMP/package/dist/index.js"
+          node --check "$TMP/package/dist/client.js"
+
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd pack && sha256sum -- *.tgz > SHA256SUMS)
+          cat pack/SHA256SUMS
+
+      - name: Verify the npm token
+        if: vars.NPM_PUBLISH == 'true' && (steps.target.outputs.publish == 'true' || github.event_name == 'workflow_run')
+        shell: bash
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          npm install -g npm@11
+          printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > .npmrc
+          npm whoami --registry=https://registry.npmjs.org/
+
+      - name: Tag and create the GitHub Release
+        if: steps.target.outputs.publish == 'true' || github.event_name == 'workflow_run'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHA="${{ steps.target.outputs.sha }}"
+          TAG="${{ steps.version.outputs.tag }}"
+          git tag "$TAG" "$SHA"
+          git push origin "$TAG"
+          gh release create "$TAG" \
+            "${{ steps.pack.outputs.tarball }}" \
+            pack/SHA256SUMS \
+            --title "$TAG" \
+            --notes-file notes.md \
+            --verify-tag
+
+      - name: Publish to npm
+        if: vars.NPM_PUBLISH == 'true' && (steps.target.outputs.publish == 'true' || github.event_name == 'workflow_run')
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish "${{ steps.pack.outputs.tarball }}" --provenance --access public

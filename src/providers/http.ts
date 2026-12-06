@@ -1,0 +1,223 @@
+import type { WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web/types';
+import { isHTTPURL, ProviderRequestError, readResponseText } from '../http.ts';
+import { assertPublicHttpUrl } from '../host.ts';
+import { fetchPinned } from '../pinnedFetch.ts';
+import { cleanMarkdown, htmlToText, isGitHubHost } from '../clean.ts';
+import { errorMessage } from '../errors.ts';
+import { webError } from '../errors.ts';
+import { attemptTimeoutMs } from '../deadline.ts';
+import { USER_AGENT } from './shared.ts';
+
+export const HTTP_PROVIDER_ID = 'http';
+
+export interface HttpRouterSettings {
+  http: { enabled?: boolean };
+  requestTimeoutMs: number;
+  fetchViaHostProxy?: boolean;
+  maxFetchChars: number;
+  minDirectHtmlChars: number;
+}
+
+interface RoutedFetchRequest extends WebFetchRequest {
+  readonly fetchDeadlineAt?: number;
+}
+
+type HostLookup = (hostname: string) => Promise<readonly (string | { readonly address?: unknown; readonly family?: number })[]>;
+
+type PinnedResponse = Awaited<ReturnType<typeof fetchPinned>>;
+
+function errorName(error: unknown): string | undefined {
+  return error !== null && typeof error === 'object' && 'name' in error && typeof error.name === 'string' ? error.name : undefined;
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 5;
+const MAX_RESPONSE_BYTES = 5_000_000;
+
+function contentKind(contentType: string): 'html' | 'text' | undefined {
+  const type = contentType.split(';', 1)[0].trim().toLowerCase();
+  if (type === 'text/html' || type === 'application/xhtml+xml') return 'html';
+  if (
+    type.startsWith('text/') ||
+    type === 'application/json' ||
+    type.endsWith('+json') ||
+    type === 'application/xml' ||
+    type.endsWith('+xml') ||
+    type === 'application/javascript' ||
+    type === 'application/x-javascript'
+  ) {
+    return 'text';
+  }
+  return undefined;
+}
+
+const SPA_VISIBLE_TEXT_MIN_CHARS = 200;
+
+function looksLikeSpaShell(html: string, minChars: number): boolean {
+  if (html.length >= minChars) return false;
+  if (htmlToText(html).length >= SPA_VISIBLE_TEXT_MIN_CHARS) return false;
+  return (
+    /<script[\s>]/iu.test(html) &&
+    /(id=["'](?:root|app|__next)["']|__NEXT_DATA__|__NUXT__|data-reactroot|window\.__INITIAL_STATE__)/iu.test(html)
+  );
+}
+
+export class HttpFetchProvider {
+  declare settings: () => HttpRouterSettings;
+  declare lookup: HostLookup | undefined;
+  declare fetchImpl: typeof fetchPinned;
+
+  constructor({ settings, lookup, fetch }: { settings: () => HttpRouterSettings; lookup?: HostLookup; fetch?: typeof fetchPinned }) {
+    this.settings = settings;
+    this.lookup = lookup;
+    this.fetchImpl = fetch ?? fetchPinned;
+  }
+
+  get id() {
+    return HTTP_PROVIDER_ID;
+  }
+
+  get title() {
+    return 'HTTP';
+  }
+
+  get description() {
+    return {
+      en: 'Anonymous direct HTTP(S) fetch; GitHub HTML is converted to Markdown, other HTML is converted by the built-in web_fetch tool.',
+      zh: '匿名直连 HTTP(S) 抓取；GitHub HTML 直接转换为 Markdown，其他 HTML 由内置 web_fetch 工具转换。',
+    };
+  }
+
+  available() {
+    return this.settings().http.enabled === true;
+  }
+
+  async ready() {
+    return true;
+  }
+
+  async fetch(request: RoutedFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
+    const settings = this.settings();
+    if (!isHTTPURL(request.url)) {
+      throw webError('url must be an absolute HTTP(S) URL', 'WEB_INVALID_URL');
+    }
+    let addresses = await assertPublicHttpUrl(request.url, { lookup: this.lookup });
+    const startedAt = Date.now();
+    const timeoutMs = attemptTimeoutMs(settings.requestTimeoutMs, request.fetchDeadlineAt);
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
+    const timedOut = (cause: unknown) =>
+      webError(
+        `HTTP fetch timed out after ${Date.now() - startedAt} ms (provider ${HTTP_PROVIDER_ID}, budget ${timeoutMs} ms)`,
+        'WEB_FETCH_TIMEOUT',
+        { cause },
+      );
+    const callerCancelled = () => signal?.aborted === true && signal.reason?.name !== 'TimeoutError';
+
+    let current = request.url;
+    let response: PinnedResponse | undefined;
+    try {
+      for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+        response = await this.fetchImpl(current, {
+          addresses,
+          viaHostProxy: settings.fetchViaHostProxy === true,
+          redirect: 'manual',
+          headers: {
+            'user-agent': USER_AGENT,
+            accept: 'text/html,application/xhtml+xml,text/plain,*/*',
+          },
+          signal: requestSignal,
+        });
+        if (!REDIRECT_STATUSES.has(response.status)) break;
+        const location = response.headers.get('location');
+        if (location === null) break;
+        await response.body?.cancel().catch(() => {});
+        if (hop === MAX_REDIRECTS) {
+          throw webError(`HTTP fetch exceeded ${MAX_REDIRECTS} redirects`, 'WEB_REDIRECT_BLOCKED');
+        }
+        const next = new URL(location, current);
+        if (next.protocol !== 'http:' && next.protocol !== 'https:') {
+          throw webError('HTTP fetch redirected to a non-HTTP URL', 'WEB_REDIRECT_BLOCKED');
+        }
+        addresses = await assertPublicHttpUrl(next.href, { lookup: this.lookup });
+        current = next.href;
+      }
+    } catch (error) {
+      if (errorName(error) === 'WebError') throw error;
+      if (callerCancelled()) {
+        throw webError('HTTP fetch aborted', 'WEB_ABORTED', { cause: signal?.reason ?? error });
+      }
+      if (errorName(error) === 'TimeoutError' || timeout.aborted === true || signal?.aborted === true) {
+        throw timedOut(error);
+      }
+      throw webError(`HTTP fetch failed: ${errorMessage(error)}`, 'WEB_PROVIDER_ERROR', { cause: error });
+    }
+
+    if (response === undefined) {
+      throw webError('HTTP fetch produced no response', 'WEB_PROVIDER_ERROR');
+    }
+    if (response.status === 403 || response.status === 429 || response.status >= 500) {
+      const failure: Error & { code: string; status?: number } = webError(
+        `HTTP fetch failed (HTTP ${response.status})`,
+        response.status === 429 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR',
+      );
+      failure.status = response.status;
+      await response.body?.cancel().catch(() => {});
+      throw failure;
+    }
+
+    const contentType = response.headers.get('content-type') ?? '';
+    const kind = contentKind(contentType);
+    if (kind === undefined) {
+      await response.body?.cancel().catch(() => {});
+      throw webError(
+        `HTTP fetch does not support content type ${contentType.length > 0 ? contentType : '(missing)'}`,
+        'WEB_UNSUPPORTED_CONTENT_TYPE',
+      );
+    }
+
+    let text;
+    try {
+      text = await readResponseText(response, {
+        maxBytes: MAX_RESPONSE_BYTES,
+        signal,
+        timeoutSignal: timeout,
+        provider: 'HTTP',
+        operation: 'fetch',
+        timeoutMs,
+        timeoutCode: 'WEB_FETCH_TIMEOUT',
+        tooLargeCode: 'WEB_FETCH_TOO_LARGE',
+      });
+    } catch (error) {
+      const failure = error instanceof ProviderRequestError ? error : undefined;
+      if (failure?.code === 'WEB_ABORTED' && callerCancelled()) {
+        throw webError(errorMessage(error), 'WEB_ABORTED', { cause: error });
+      }
+      if (failure?.code === 'WEB_ABORTED' || failure?.code === 'WEB_FETCH_TIMEOUT') throw timedOut(error);
+      throw webError(errorMessage(error), failure?.code ?? 'WEB_PROVIDER_ERROR', { cause: error });
+    }
+    if (kind === 'html' && isGitHubHost(current)) {
+      const content = cleanMarkdown(htmlToText(text), current);
+      const truncated = content.length > settings.maxFetchChars;
+      return {
+        url: current,
+        statusCode: response.status,
+        body: {
+          kind: 'text',
+          content: truncated ? content.slice(0, settings.maxFetchChars) : content,
+        },
+        truncated,
+      };
+    }
+    if (kind === 'html' && looksLikeSpaShell(text, settings.minDirectHtmlChars)) {
+      throw webError('HTTP fetch returned a small client-rendered app shell; fallback to an API fetch provider', 'WEB_INVALID_RESPONSE');
+    }
+    const truncated = text.length > settings.maxFetchChars;
+    return {
+      url: current,
+      statusCode: response.status,
+      body: { kind, content: truncated ? text.slice(0, settings.maxFetchChars) : text },
+      truncated,
+    };
+  }
+}

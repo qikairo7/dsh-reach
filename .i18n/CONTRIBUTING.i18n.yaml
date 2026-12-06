@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for CONTRIBUTING.md ↔ CONTRIBUTING.en.md: per heading
+# section, a hash of its English and Chinese blocks outside fenced code blocks.
+# After editing either side, bring the other along and re-record with:
+#   node scripts/verify-translation-pairing.mjs --write CONTRIBUTING.md
+/contributing-to-dsh-reach:
+  en: 8847146271aea11b
+  zh: 275c7d1134d32557
+/contributing-to-dsh-reach/ways-to-contribute:
+  en: 61d9854707e81d20
+  zh: af3a4d84a12c44eb
+/contributing-to-dsh-reach/repository-layout:
+  en: 89bfccb52c67935c
+  zh: b9523cdd31497347
+/contributing-to-dsh-reach/prerequisites:
+  en: d7024af62aeb8da0
+  zh: bef707759d0cc73c
+/contributing-to-dsh-reach/set-up-a-local-development-environment:
+  en: 7200a3b90b7fec5f
+  zh: 47ee1348bf82b856
+/contributing-to-dsh-reach/submit-a-change:
+  en: 13050230fe7e12a7
+  zh: d082566c1df8248b
+/contributing-to-dsh-reach/commit-messages:
+  en: 2f4c2ba994197f77
+  zh: 47d076205d0ff8a0
+/contributing-to-dsh-reach/commit-messages/type:
+  en: 80f7b4c35808b1f7
+  zh: 21bfa5c929fc2187
+/contributing-to-dsh-reach/commit-messages/scope:
+  en: 9d05eefeae8c516c
+  zh: 977b4b7c1c5f13da
+/contributing-to-dsh-reach/commit-messages/examples:
+  en: 867cdb3f99fdd95a
+  zh: fa9be57f4cf4a267
+/contributing-to-dsh-reach/code-style:
+  en: 024bae4349529342
+  zh: 82b418013a7a4011
+/contributing-to-dsh-reach/dco-sign-off:
+  en: 6dacde5f367e3acf
+  zh: b0cfdb9e0a282abe
+/contributing-to-dsh-reach/security:
+  en: 23ee03fd59159be0
+  zh: 215c11e79c7ae58d
+/contributing-to-dsh-reach/license:
+  en: 3ebafb04639a7de2
+  zh: 2d921f0a6e324caa

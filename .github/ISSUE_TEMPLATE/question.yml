@@ -1,0 +1,35 @@
+name: ❓ Question
+description: Ask about usage or configuration | 使用或配置问题咨询
+title: '[Question] '
+labels: [question]
+body:
+  - type: dropdown
+    id: question-type
+    attributes:
+      label: Question Category | 问题类别
+      description: Pick the closest category | 选最接近的一类
+      options:
+        - Usage | 使用方式
+        - Configuration and credentials | 配置与凭据
+        - Compatibility | 兼容性
+        - Other | 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Your Question | 你的问题
+      description: Describe the question clearly | 清楚描述你的问题
+      placeholder: e.g. How do I add a key for Tavily? | 例如：Tavily 的 Key 怎么填？
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context | 背景信息
+      description: Optional. What you tried, your environment, and the result | 可选。你试过什么、用的环境、结果如何
+      placeholder: Optional | 可选
+    validations:
+      required: false

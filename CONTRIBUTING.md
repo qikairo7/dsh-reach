@@ -1,0 +1,132 @@
+# 参与贡献
+
+[English](docs/CONTRIBUTING.en.md) | 中文
+
+DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件。这份指南讲怎么报问题、怎么把仓库跑起来、怎么提交改动。
+
+## 贡献方式
+
+- 报 Bug：用 [Bug 报告模板](https://github.com/qikairo7/dsh-reach/issues/new?template=bug_report.yml) 提交，写清复现步骤和环境。
+- 提功能：用 [功能请求模板](https://github.com/qikairo7/dsh-reach/issues/new?template=feature_request.yml) 提交，描述使用场景和期望的行为。
+- 改文档：文档有错、缺例子或者看不懂，直接提 PR，或者开 issue 指出是哪一页、哪一句。
+- 提交代码：修 Bug、加功能、改性能，流程在下面。
+
+用法问题先读[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md)。
+
+## 仓库结构
+
+```text
+dsh-reach/
+├── .github/
+├── .i18n/
+├── assets/
+├── config/
+├── docs/
+├── locale/
+├── scripts/
+├── src/
+├── AGENTS.md
+├── CONTRIBUTING.md
+├── LICENSE
+└── README.md
+```
+
+`src/` 放插件源码。`scripts/` 放门禁和文档生成脚本。`docs/` 放配置文档、安全边界、漏洞报告和英文文档。`config/` 放构建配置和 bundle patch。`.i18n/` 放中英配对记录。`locale/` 放界面文案。`assets/` 放 README 图片和图标。`.github/` 放 issue 模板、PR 模板和工作流。
+
+## 开发前置
+
+<!-- gen:facts start -->
+
+需要 DSH `>=0.2.2-rc.5 <0.4.0-0`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
+<!-- gen:facts end -->
+
+想在宿主里试，先装好 `dsh` 命令。
+
+## 拉起本地开发环境
+
+Fork 仓库，克隆你的 fork：
+
+```bash
+git clone https://github.com/YOUR_USERNAME/dsh-reach.git
+cd dsh-reach
+pnpm install --frozen-lockfile
+pnpm check
+```
+
+`pnpm check` 退出码是 0，环境就准备好了。它跑类型检查、构建、语法检查、lint、格式、不变量门禁和文档一致性。
+
+想装进 DeepSeek Harness 试，按 README 的「从源码装」做一次。[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md)写了每个字段的意思。
+
+## 提交流程
+
+1. Fork 仓库。
+2. 从 `main` 切出分支：`git switch -c fix/short-description`。
+3. 改代码，跑 `pnpm check`。
+4. 提交。标题按 Conventional Commits 写，用 `git commit -s` 给每个提交加 DCO 签名。
+5. 把分支推到你的 fork。
+6. 向本仓库的 `main` 发起 PR。
+7. 等 CI 和维护者审阅，通过后由维护者合入。
+
+这个仓库接收所有人的 PR。CI 全绿、维护者审过之后，以 squash 提交合入 `main`，提交里的作者署名保留。
+
+## Commit 规范
+
+标题写成 `type(scope): 摘要`，正文可选，最后是 DCO 签名行：
+
+```text
+<type>(<scope>): <summary>
+
+<body>
+
+Signed-off-by: Your Name <your-email@example.com>
+```
+
+### type
+
+| type       | 用在哪         |
+| ---------- | -------------- |
+| `feat`     | 新功能         |
+| `fix`      | 修 Bug         |
+| `perf`     | 性能优化       |
+| `refactor` | 重构，行为不变 |
+| `docs`     | 文档           |
+
+### scope
+
+用小写字母、数字和连字符，写受影响的区域，比如 `providers`、`routing`、`quality`、`docs`。
+
+### 示例
+
+```text
+feat(providers): add a backend for a search API
+fix(routing): keep the query on the first healthy backend
+docs(contributing): rewrite the guide for the fork flow
+```
+
+## 代码风格
+
+源码由 oxlint、prettier 和 tsc 守着，命令都在 `pnpm check` 里。
+
+- 不写代码注释，意图靠命名、函数和类型表达。
+- 不新增测试文件，验证靠 `pnpm check` 和真跑一次。
+- 改了 `src/catalog.ts` 或 `src/settings.ts`，跑 `pnpm docs:gen`。
+- 文档中英成对，一次 PR 里把两边都改掉。
+
+## DCO 签名
+
+每个提交都要带 DCO 签名，也就是 `Signed-off-by: 姓名 <邮箱>` 这一行。`git commit -s` 会自动加。没有这一行的提交不会合入。
+
+提交前确认 Git 里的姓名和邮箱是真实的：
+
+```bash
+git config user.name "Your Name"
+git config user.email "your-email@example.com"
+```
+
+## 安全问题
+
+发现漏洞不要开公开 issue。凭据泄漏、私网绕过、页面内容被当成指令执行，都算安全问题。走 GitHub 的私密漏洞报告，步骤见[漏洞报告](https://github.com/qikairo7/dsh-reach/blob/main/docs/SECURITY.md)。查询会发往哪些主机、直连抓取拦了什么，见[安全边界](https://github.com/qikairo7/dsh-reach/blob/main/docs/SAFETY.md)。
+
+## 许可证
+
+DSH-Reach 用 MIT 许可。贡献按同一许可发布，不收 CLA。见 [LICENSE](LICENSE)。

@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md ↔ README.en.md: per heading
+# section, a hash of its English and Chinese blocks outside fenced code blocks.
+# After editing either side, bring the other along and re-record with:
+#   node scripts/verify-translation-pairing.mjs --write README.md
+/:
+  en: f783038c7258d592
+  zh: f783038c7258d592
+/-code-web-search-code-is-still-code-web-fetch-code-behind-it-the-whole-internet-:
+  en: 28a9398c8d1e224d
+  zh: a8c0f17c22b5997c
+/why-you-need-it:
+  en: 55c6020925bdd8da
+  zh: de0e18e09c859651
+/how-it-works:
+  en: 6d6d0d0e2eb06c48
+  zh: 6112a8bbf3fdb716
+/what-it-connects-to:
+  en: 347515e5fc294589
+  zh: 61c94fec7b52ba94
+/install:
+  en: abe28ab5fa829dd0
+  zh: 273852d7f6855564
+/configure:
+  en: e96e9a5008175e37
+  zh: 4168ec847e87ca33
+/boundaries:
+  en: 5a0ac4c60b013ee6
+  zh: 8fbd5af53ec74692
+/development:
+  en: b2578cfefe257a58
+  zh: 2b5ed27ffc874df2
+/license:
+  en: 3a44f6639f74c2cc
+  zh: 47c860786b524a6f

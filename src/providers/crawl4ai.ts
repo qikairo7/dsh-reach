@@ -1,0 +1,161 @@
+import type { WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
+import { isHTTPURL, joinURL } from '../http.ts';
+import { webError } from '../errors.ts';
+import { cleanMarkdown } from '../clean.ts';
+import { recordProviderUsage } from '../quotaStore.ts';
+import {
+  clampCount,
+  hasCredential,
+  isProviderAvailable,
+  jsonHeaders,
+  providerOperation,
+  requireKey,
+  seamSource,
+  sourceHead,
+  textResult,
+} from './shared.ts';
+
+export const CRAWL4AI_PROVIDER_ID = 'crawl4ai';
+
+const REPLY_MARGIN_SECONDS = 5;
+
+const MIN_TIMEOUT_SECONDS = 5;
+
+const MAX_TIMEOUT_SECONDS = 120;
+
+export interface crawl4aiSettings {
+  enabled?: boolean;
+  apiKeyEnv?: string;
+  baseURL: string;
+  fetchEnabled?: boolean;
+  searchEnabled?: boolean;
+}
+
+export interface crawl4aiRouterSettings {
+  crawl4ai: crawl4aiSettings;
+  requestTimeoutMs: number;
+  maxFetchChars: number;
+  maxSnippetChars: number;
+}
+
+export type crawl4aiKeyResolver = (reference: string | undefined) => Promise<string | undefined>;
+
+function scrapeTimeoutSeconds(requestTimeoutMs: number): number {
+  const budget = Math.floor(requestTimeoutMs / 1_000) - REPLY_MARGIN_SECONDS;
+  return Math.min(MAX_TIMEOUT_SECONDS, Math.max(MIN_TIMEOUT_SECONDS, budget));
+}
+
+type ToolkitCall<T> = Omit<Parameters<typeof providerOperation>[0], 'observe' | 'map'> & {
+  observe: (response: Response) => void;
+  map: (data: unknown) => T;
+};
+
+const dispatchToolkit = providerOperation as unknown as <T>(call: ToolkitCall<T>) => Promise<T>;
+
+function recordBalance(response: Response | undefined): void {
+  const raw = response?.headers?.get?.('x-c4-balance');
+  if (raw === null || raw === undefined || raw.trim().length === 0) return;
+  const remaining = Number(raw);
+  if (Number.isFinite(remaining)) recordProviderUsage(CRAWL4AI_PROVIDER_ID, { remaining });
+}
+
+export function mapCrawl4aiSearch(data: unknown, maxChars = 800): WebSearchResult {
+  if (data === null || typeof data !== 'object') throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
+  const rows = Array.isArray((data as { rows?: unknown }).rows) ? (data as { rows: unknown[] }).rows : [];
+  const sources = rows
+    .map((item) => {
+      const head = sourceHead(item);
+      if (head === undefined) return undefined;
+      const raw = (item as { snippet?: unknown }).snippet;
+      const snippet = typeof raw === 'string' ? raw.trim().slice(0, maxChars) : '';
+      return seamSource({ ...head, snippet, summary: snippet });
+    })
+    .filter((item): item is WebSearchSource => item !== undefined);
+  return { sources, truncated: false };
+}
+
+export class crawl4aiProvider {
+  settings: () => crawl4aiRouterSettings;
+  resolveKey: crawl4aiKeyResolver;
+
+  constructor({ settings, resolveKey }: { settings: () => crawl4aiRouterSettings; resolveKey: crawl4aiKeyResolver }) {
+    this.settings = settings;
+    this.resolveKey = resolveKey;
+  }
+
+  get id(): string {
+    return CRAWL4AI_PROVIDER_ID;
+  }
+
+  get title(): string {
+    return 'Crawl4AI';
+  }
+
+  get description(): { en: string; zh: string } {
+    return {
+      en: 'Crawl4AI Cloud search and scrape: a real Chrome and residential proxies for pages that refuse a plain fetch.',
+      zh: 'Crawl4AI Cloud 搜索与抓取：真 Chrome 加住宅代理，专治拒绝直连的页面。',
+    };
+  }
+
+  available(): boolean {
+    return isProviderAvailable(this.settings().crawl4ai);
+  }
+
+  async ready(): Promise<boolean> {
+    return hasCredential(this.resolveKey, this.settings().crawl4ai);
+  }
+
+  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
+    const settings = this.settings();
+    const config = settings.crawl4ai;
+    const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'Crawl4AI API key');
+    return dispatchToolkit({
+      settings,
+      provider: 'Crawl4AI',
+      operation: 'search',
+      url: joinURL(config.baseURL, '/tools/search'),
+      request: {
+        method: 'POST',
+        headers: jsonHeaders(apiKey),
+        body: { q: request.query, limit: clampCount(request.maxResults, 5, 20) },
+        signal,
+      },
+      observe: recordBalance,
+      map: (data: unknown) => mapCrawl4aiSearch(data, settings.maxSnippetChars),
+    });
+  }
+
+  async fetch(request: { url: string }, signal?: AbortSignal): Promise<unknown> {
+    const settings = this.settings();
+    const config = settings.crawl4ai;
+    if (!isHTTPURL(request.url)) throw webError('Crawl4AI fetch requires an absolute HTTP(S) URL', 'WEB_INVALID_URL');
+    const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'Crawl4AI API key');
+    const body = {
+      url: request.url,
+      format: 'md',
+      timeout: scrapeTimeoutSeconds(settings.requestTimeoutMs),
+    };
+    return dispatchToolkit({
+      settings,
+      provider: 'Crawl4AI',
+      operation: 'fetch',
+      isFetch: true,
+      url: joinURL(config.baseURL, '/tools/scrape'),
+      request: {
+        method: 'POST',
+        headers: jsonHeaders(apiKey),
+        body,
+        signal,
+      },
+      observe: recordBalance,
+      map: (data: unknown) => {
+        if (data === null || typeof data !== 'object') throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
+        const payload = data as { data?: { markdown?: unknown } };
+        const markdown = typeof payload.data?.markdown === 'string' ? payload.data.markdown : '';
+        if (markdown.length === 0) throw webError('scrape response has no markdown', 'WEB_INVALID_RESPONSE');
+        return textResult(request.url, cleanMarkdown(markdown, request.url), settings.maxFetchChars);
+      },
+    });
+  }
+}

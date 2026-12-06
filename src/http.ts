@@ -1,0 +1,325 @@
+import { errorMessage } from './errors.ts';
+
+interface ProviderRequestErrorOptions {
+  provider?: string;
+  operation?: string;
+  status?: number;
+  code?: string;
+  cause?: unknown;
+  retryAfterMs?: number;
+}
+
+export class ProviderRequestError extends Error {
+  declare provider: string | undefined;
+  declare operation: string | undefined;
+  declare status: number | undefined;
+  declare code: string;
+  declare retryAfterMs: number | undefined;
+
+  constructor(
+    message: string,
+    { provider, operation, status, code = 'WEB_PROVIDER_ERROR', cause, retryAfterMs }: ProviderRequestErrorOptions = {},
+  ) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = 'ProviderRequestError';
+    this.provider = provider;
+    this.operation = operation;
+    this.status = status;
+    this.code = code;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+export function isHTTPURL(value: unknown): boolean {
+  if (typeof value !== 'string' || value.trim().length === 0) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export const MAX_RESPONSE_BODY_BYTES = 10_000_000;
+
+function charsetFromContentType(contentType: string): string | undefined {
+  const match = /(?:^|;)\s*charset\s*=\s*"?([^";\s]+)"?/iu.exec(contentType);
+  return match?.[1]?.trim().toLowerCase();
+}
+
+function decodeBody(bytes: Uint8Array, contentType: string): string {
+  const charset = charsetFromContentType(contentType) ?? 'utf-8';
+  try {
+    return new TextDecoder(charset, { fatal: false }).decode(bytes);
+  } catch {
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  }
+}
+
+interface ReadableResponse {
+  headers: Headers;
+  status: number;
+  body: ReadableStream<Uint8Array> | null;
+  text?: () => Promise<string>;
+}
+
+interface ReadResponseTextOptions {
+  maxBytes?: number;
+  signal?: AbortSignal;
+  timeoutSignal?: AbortSignal;
+  provider?: string;
+  operation?: string;
+  timeoutMs?: number;
+  timeoutCode?: string;
+  tooLargeCode?: string;
+}
+
+export async function readResponseText(response: ReadableResponse, options: ReadResponseTextOptions = {}): Promise<string> {
+  const {
+    maxBytes = MAX_RESPONSE_BODY_BYTES,
+    signal,
+    timeoutSignal,
+    provider = 'provider',
+    operation = 'request',
+    timeoutMs,
+    timeoutCode = 'WEB_PROVIDER_ERROR',
+    tooLargeCode = 'WEB_PROVIDER_ERROR',
+  } = options;
+
+  const contentLength = Number(response.headers?.get?.('content-length') ?? NaN);
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw new ProviderRequestError(`${provider} ${operation} response exceeded ${maxBytes} bytes`, {
+      provider,
+      operation,
+      status: response.status,
+      code: tooLargeCode,
+    });
+  }
+  if (response.body === null || response.body === undefined) {
+    return typeof response.text === 'function' ? response.text() : '';
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new ProviderRequestError(`${provider} ${operation} response exceeded ${maxBytes} bytes`, {
+          provider,
+          operation,
+          status: response.status,
+          code: tooLargeCode,
+        });
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    if (signal?.aborted === true) {
+      throw new ProviderRequestError(`${provider} ${operation} aborted`, {
+        provider,
+        operation,
+        code: 'WEB_ABORTED',
+        cause: signal.reason ?? error,
+      });
+    }
+    if (timeoutSignal?.aborted === true) {
+      const suffix = timeoutMs === undefined ? '' : ` after ${timeoutMs} ms`;
+      throw new ProviderRequestError(`${provider} ${operation} timed out${suffix}`, {
+        provider,
+        operation,
+        code: timeoutCode,
+        cause: error,
+      });
+    }
+    if (error instanceof ProviderRequestError) throw error;
+    throw new ProviderRequestError(`${provider} ${operation} response read failed: ${errorMessage(error)}`, {
+      provider,
+      operation,
+      cause: error,
+    });
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return decodeBody(bytes, response.headers.get('content-type') ?? '');
+}
+
+function parseRetryAfterMs(value: string | null | undefined): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const at = Date.parse(String(value));
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
+}
+
+export function joinURL(baseURL: string, path: string): string {
+  if (!isHTTPURL(baseURL)) {
+    throw new ProviderRequestError(`invalid base URL "${String(baseURL)}"`, {
+      provider: 'web-search-router',
+      operation: 'request',
+    });
+  }
+  const base = baseURL.trim().replace(/\/+$/u, '');
+  const suffix = path.startsWith('/') ? path : `/${path}`;
+  return `${base}${suffix}`;
+}
+
+interface RequestOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  timeoutCode?: string;
+  provider?: string;
+  operation?: string;
+  redirect?: 'error' | 'follow' | 'manual';
+  parse?: 'json' | 'text';
+}
+
+export async function requestJSON<T = unknown>(
+  url: string,
+  options: RequestOptions = {},
+): Promise<{ data: T | undefined; response: Response }> {
+  const {
+    method = 'GET',
+    headers = {},
+    body,
+    signal,
+    timeoutMs = 60_000,
+    timeoutCode = 'WEB_PROVIDER_ERROR',
+    provider = 'provider',
+    operation = 'request',
+    redirect = 'error',
+    parse = 'json',
+  } = options;
+
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => {
+    timeoutController.abort(new DOMException(`${provider} ${operation} timed out after ${timeoutMs} ms`, 'TimeoutError'));
+  }, timeoutMs);
+  const requestSignal = signal === undefined ? timeoutController.signal : AbortSignal.any([signal, timeoutController.signal]);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method,
+      redirect,
+      headers: { accept: 'application/json', ...headers },
+      ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+      signal: requestSignal,
+    });
+  } catch (error) {
+    clearTimeout(timer);
+    if (signal?.aborted === true) {
+      throw new ProviderRequestError(`${provider} ${operation} aborted`, {
+        provider,
+        operation,
+        code: 'WEB_ABORTED',
+        cause: signal.reason ?? error,
+      });
+    }
+    if (timeoutController.signal.aborted) {
+      throw new ProviderRequestError(`${provider} ${operation} timed out after ${timeoutMs} ms`, {
+        provider,
+        operation,
+        code: timeoutCode,
+        cause: error,
+      });
+    }
+    throw new ProviderRequestError(`${provider} ${operation} request failed: ${errorMessage(error)}`, {
+      provider,
+      operation,
+      cause: error,
+    });
+  }
+
+  let text: string;
+  try {
+    text = await readResponseText(response, {
+      signal,
+      timeoutSignal: timeoutController.signal,
+      provider,
+      operation,
+      timeoutMs,
+      timeoutCode,
+      tooLargeCode: 'WEB_PROVIDER_ERROR',
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!response.ok) {
+    let detail = '';
+    if (text.length > 0) {
+      try {
+        detail = extractErrorDetail(JSON.parse(text));
+      } catch {
+        detail = text;
+      }
+    }
+    detail = detail.replace(/\s+/gu, ' ').trim().slice(0, 2_000);
+    throw new ProviderRequestError(`${provider} ${operation} failed (HTTP ${response.status})${detail.length > 0 ? `: ${detail}` : ''}`, {
+      provider,
+      operation,
+      status: response.status,
+      code: response.status === 429 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR',
+      retryAfterMs: parseRetryAfterMs(response.headers.get('retry-after')),
+    });
+  }
+
+  let data: unknown;
+  if (parse === 'text') {
+    data = text;
+  } else if (text.length > 0) {
+    try {
+      data = JSON.parse(text);
+    } catch (error) {
+      throw new ProviderRequestError(`${provider} ${operation} returned invalid JSON: ${errorMessage(error)}`, {
+        provider,
+        operation,
+        status: response.status,
+        cause: error,
+      });
+    }
+  }
+
+  return { data: data as T | undefined, response };
+}
+
+function extractErrorDetail(data: Record<string, unknown> | string | null | undefined): string {
+  if (typeof data === 'string') return data;
+  if (data === null || typeof data !== 'object') return '';
+  if (typeof data.error === 'string') return data.error;
+  if (data.error !== null && typeof data.error === 'object') {
+    if ('message' in data.error && typeof data.error.message === 'string') return data.error.message;
+    if ('error' in data.error && typeof data.error.error === 'string') return data.error.error;
+  }
+  if (typeof data.message === 'string') return data.message;
+  if (typeof data.detail === 'string') return data.detail;
+  if (data.detail !== null && typeof data.detail === 'object') {
+    if ('error' in data.detail && typeof data.detail.error === 'string') return data.detail.error;
+  }
+  if (Array.isArray(data.detail)) {
+    return data.detail
+      .map((item) => (item !== null && typeof item === 'object' && typeof item.msg === 'string' ? item.msg : ''))
+      .filter((item) => item.length > 0)
+      .join('; ');
+  }
+  return '';
+}
+
+export function requestText(url: string, options: RequestOptions = {}): Promise<{ data: string | undefined; response: Response }> {
+  return requestJSON<string>(url, { ...options, parse: 'text' });
+}

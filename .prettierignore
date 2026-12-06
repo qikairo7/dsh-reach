@@ -1,0 +1,13 @@
+# Build output is generated, not authored: tsdown writes dist/ from src/.
+dist/
+
+# Exact-format data the runtime compares byte-for-byte.
+pnpm-lock.yaml
+src/tools/x/static/**
+src/tools/xhs/static/**
+
+# Legal text stays as published.
+docs/THIRD_PARTY_NOTICES.md
+
+# Nested worktrees are separate checkouts; the patterns above are root-anchored.
+.agents/

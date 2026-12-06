@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for SAFETY.md ↔ SAFETY.en.md: per heading
+# section, a hash of its English and Chinese blocks outside fenced code blocks.
+# After editing either side, bring the other along and re-record with:
+#   node scripts/verify-translation-pairing.mjs --write docs/SAFETY.md
+/security-boundaries:
+  en: a75bb59df772c734
+  zh: 5976cc1eef350f1b
+/security-boundaries/who-receives-your-queries-and-urls:
+  en: 5ca4b4bd280c8778
+  zh: 8054f147c89053f8
+/security-boundaries/page-content-is-untrusted-input:
+  en: 5bab1ddb78937c42
+  zh: ef069522282dc7a4
+/security-boundaries/private-network-block-on-direct-fetch:
+  en: 03483e9d65075977
+  zh: 78ae9d67483245fa
+/security-boundaries/x-search-uses-the-cookie-you-export-from-your-browser:
+  en: b4265c37e6c24e15
+  zh: ec26739d49b16c5a
+/security-boundaries/bilibili-search-uses-the-cookie-you-export-from-your-browser:
+  en: 82550dee55ac73d0
+  zh: 379a206f7066d0cc
+/security-boundaries/xiaohongshu-search-uses-the-cookie-you-export-from-your-browser:
+  en: d5ceecbed1435639
+  zh: 2bc65d9ab2f0791e
+/security-boundaries/bing-search-scrapes-the-result-page:
+  en: d3dd57baa2b91de9
+  zh: f368822cb95c88ae
+/security-boundaries/github-discussions-search-scrapes-the-list-page:
+  en: aacce39c3d6c118b
+  zh: 67f0a43f90199ae9
+/security-boundaries/the-fetch-fallback-calls-the-crawl4ai-cloud-api:
+  en: 6ad9fe839f1aae99
+  zh: 0336f5ea70d0a7ed
+/security-boundaries/where-credentials-live:
+  en: ad3548909938cd5b
+  zh: e3dd1fde3df0e924

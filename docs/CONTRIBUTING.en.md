@@ -1,0 +1,132 @@
+# Contributing to DSH-Reach
+
+English | [中文](../CONTRIBUTING.md)
+
+DSH-Reach adds search and fetch backends to DeepSeek Harness. This guide covers how to report a problem, set up the repository, and submit a change.
+
+## Ways to contribute
+
+- Report a bug with the [bug report template](https://github.com/qikairo7/dsh-reach/issues/new?template=bug_report.yml). Include the steps to reproduce and your environment.
+- Request a feature with the [feature request template](https://github.com/qikairo7/dsh-reach/issues/new?template=feature_request.yml). Describe the use case and the expected behavior.
+- Improve the documentation. Open a pull request, or open an issue naming the page and the sentence.
+- Contribute code. Fix a bug, add a feature, or improve performance. The flow is below.
+
+For a usage question, read the [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md) first.
+
+## Repository layout
+
+```text
+dsh-reach/
+├── .github/
+├── .i18n/
+├── assets/
+├── config/
+├── docs/
+├── locale/
+├── scripts/
+├── src/
+├── AGENTS.md
+├── CONTRIBUTING.md
+├── LICENSE
+└── README.md
+```
+
+`src/` holds the plugin source. `scripts/` holds the gate and documentation scripts. `docs/` holds the configuration reference, the security notes, the vulnerability policy, and the English documents. `config/` holds the build configuration and the bundle patch. `.i18n/` holds the bilingual pairing records. `locale/` holds the interface strings. `assets/` holds the README images and the icon. `.github/` holds the issue and pull request templates and the workflows.
+
+## Prerequisites
+
+<!-- gen:facts start -->
+
+Requires DSH `>=0.2.2-rc.5 <0.4.0-0`, Node `^22.19.0 || >=24.0.0`, and pnpm 11.28.5.
+<!-- gen:facts end -->
+
+To try the plugin inside the host, install the `dsh` command.
+
+## Set up a local development environment
+
+Fork the repository, then clone your fork:
+
+```bash
+git clone https://github.com/YOUR_USERNAME/dsh-reach.git
+cd dsh-reach
+pnpm install --frozen-lockfile
+pnpm check
+```
+
+When `pnpm check` exits with code 0, the environment is ready. It runs the type check, the build, the syntax check, lint, format, the invariant gates, and the documentation check.
+
+To try the plugin inside DeepSeek Harness, follow "Install from source" in the README. The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md) describes every field.
+
+## Submit a change
+
+1. Fork the repository.
+2. Create a branch from `main`: `git switch -c fix/short-description`.
+3. Make the change and run `pnpm check`.
+4. Commit. Write the title as a Conventional Commit and sign off the commit with `git commit -s`.
+5. Push the branch to your fork.
+6. Open a pull request against `main` in this repository.
+7. Wait for CI and a maintainer review. A maintainer merges it once CI passes and the review is approved.
+
+This repository accepts pull requests from anyone. Once CI passes and a maintainer has reviewed the change, the maintainer squash-merges it into `main`, and the commit keeps the author's attribution.
+
+## Commit messages
+
+Write the title as `type(scope): summary`, add an optional body, and end with the DCO sign-off line:
+
+```text
+<type>(<scope>): <summary>
+
+<body>
+
+Signed-off-by: Your Name <your-email@example.com>
+```
+
+### type
+
+| type       | Use for                                    |
+| ---------- | ------------------------------------------ |
+| `feat`     | A new feature                              |
+| `fix`      | A bug fix                                  |
+| `perf`     | A performance improvement                  |
+| `refactor` | A code change that keeps behavior the same |
+| `docs`     | Documentation                              |
+
+### scope
+
+Use lower-case letters, digits, and hyphens. Name the area the change touches, such as `providers`, `routing`, `quality`, or `docs`.
+
+### Examples
+
+```text
+feat(providers): add a backend for a search API
+fix(routing): keep the query on the first healthy backend
+docs(contributing): rewrite the guide for the fork flow
+```
+
+## Code style
+
+Sources are guarded by oxlint, prettier, and tsc, and every command runs inside `pnpm check`.
+
+- Write no code comments. Express intent through names, functions, and types.
+- Add no test files. Verify with `pnpm check` and a real run.
+- Run `pnpm docs:gen` after you change `src/catalog.ts` or `src/settings.ts`.
+- Keep the documentation bilingual. Change both sides in one pull request.
+
+## DCO sign-off
+
+Every commit needs a DCO sign-off, the line `Signed-off-by: Your Name <your-email@example.com>`. `git commit -s` adds it. A commit without the line is not merged.
+
+Check the name and address in Git before you commit:
+
+```bash
+git config user.name "Your Name"
+git config user.email "your-email@example.com"
+```
+
+## Security
+
+Do not open a public issue for a vulnerability. A credential leak, a private network bypass, or page content treated as instructions is a security issue. Report it through GitHub private vulnerability reporting, as described in [Security](https://github.com/qikairo7/dsh-reach/blob/main/docs/SECURITY.en.md). The [security notes](https://github.com/qikairo7/dsh-reach/blob/main/docs/SAFETY.en.md) list the hosts that receive queries and what the direct fetch blocks.
+
+## License
+
+DSH-Reach uses the MIT license. A contribution is released under the same license, and there is no CLA. See [LICENSE](../LICENSE).
