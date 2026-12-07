@@ -46,6 +46,7 @@ export type WebErrorCode =
   | 'WEB_ABORTED'
   | 'WEB_BLOCKED_URL'
   | 'WEB_FETCH_TIMEOUT'
+  | 'WEB_FETCH_TOO_LARGE'
   | 'WEB_INVALID_RESPONSE'
   | 'WEB_INVALID_URL'
   | 'WEB_PRIVATE_URL'
@@ -79,6 +80,7 @@ const FAILURE_CLASS_BY_CODE: ReadonlyMap<string, FailureClass> = new Map([
   ['WEB_PROVIDER_CREDENTIAL_MISSING', 'auth'],
   ['WEB_BLOCKED_URL', 'bot-wall'],
   ['WEB_FETCH_TIMEOUT', 'transient'],
+  ['WEB_FETCH_TOO_LARGE', 'invalid-response'],
   ['WEB_INVALID_RESPONSE', 'invalid-response'],
   ['WEB_UNSUPPORTED_CONTENT_TYPE', 'invalid-response'],
 ]);

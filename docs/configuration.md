@@ -42,6 +42,15 @@ SiliconFlow 不是搜索或抓取 provider，不在上表：它是质量模式�
 
 `tavily` 与 `firecrawl` 是付费后端，分别在默认搜索顺序和默认抓取顺序的尾部兜底。两家没存 Key 时走官方 keyless 通路：Tavily 在 `/search` 与 `/extract` 上带 `X-Tavily-Access-Mode: keyless` 头，Firecrawl 的 `/v2/search` 与 `/v2/scrape` 匿名可用。这类请求都不带 `Authorization`，按 IP 限流，不消耗账号额度，所以「要 Key 吗」列写「可选」。`tavily` 另外承担官方文档补充与新闻时效补充用的那一次受限搜索。`bing` 的档位是 `keyless`，这一档只有它一家，默认顺序里排在 `exa` 之后、付费尾部之前。`github` 与 `aihot` 的档位是 `free`，也都不要 Key：`github` 匿名也能用（搜索 10 次/分，抓取 60 次/时），`aihot` 本来就不要。
 
+### anysearch 这条路径上的大小上限
+
+anysearch 客户端把单次响应体的上限单独定在 2,000,000 字节，不沿用全局的 10,000,000 字节。这条路径上还有几层上限，单位不同，别混着读：
+
+- 客户端读响应体按字节计，累计超过 2,000,000 字节就中止。搜索路径报 `WEB_INVALID_RESPONSE`，抓取路径报 `WEB_FETCH_TOO_LARGE`；两类都属于可回退失败，自动路由据此换下一家后端。
+- 搜索响应的正文预算按字符计：一次响应里全部 `results[].content` 合计 200,000 字符，与官方插件同值。额度用尽后，后面结果的 content 变空串，条目不丢。
+- 抓取正文在清洗后按字符截到 `maxFetchChars`，默认 200,000 字符。anysearch 的服务端先截在 50,000 字符，所以这一层在 anysearch 路径上不会触发，触发的是别家后端。
+- anysearch 客户端的 HTTP 超时取 55 秒与 `requestTimeoutMs` 中的较大者；默认配置下整条链的截止更早（搜索 23 秒、抓取 25 秒），这个 55 秒只在没有更紧截止时兜底。
+
 ### 不填 Key 时的真实可用面
 
 一个 Key 都不配时插件照常能搜能抓，但真正答话的面比后端名单窄得多，别按 15 个后端去估：

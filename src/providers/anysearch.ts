@@ -70,6 +70,10 @@ export function anySearchErrorCode(error: unknown): string {
       return 'WEB_FETCH_TIMEOUT';
     case 'extract_canceled':
       return 'WEB_ABORTED';
+    case 'WEB_FETCH_TOO_LARGE':
+      return 'WEB_FETCH_TOO_LARGE';
+    case 'WEB_INVALID_RESPONSE':
+      return 'WEB_INVALID_RESPONSE';
     default:
       return 'WEB_PROVIDER_ERROR';
   }
