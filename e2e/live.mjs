@@ -15,24 +15,33 @@ if (chosen.length === 0) {
   const loaded = Object.keys(machineEnv).length;
   console.log(`e2e live: ${chosen.length} case(s) against real endpoints, ${withEnv ? `${loaded} machine key(s) loaded` : 'keyless'}`);
   let failed = 0;
+  let skipped = 0;
   const rows = [];
   for (const entry of chosen) {
+    if (entry.requiresKey !== undefined && (machineEnv[entry.requiresKey] ?? '').length === 0) {
+      skipped += 1;
+      rows.push({ name: entry.name, state: 'skip', elapsedMs: 0 });
+      console.log(`SKIP ${entry.name} (needs ${entry.requiresKey}; run with --with-env)`);
+      continue;
+    }
     const startedAt = Date.now();
     let problems = [];
     let error;
     try {
-      const harness = createHarness({ overrides: entry.settings ?? {}, env: { ...machineEnv, ...(entry.env ?? {}) } });
+      const env = entry.isolatedEnv === true ? { ...(entry.env ?? {}) } : { ...machineEnv, ...(entry.env ?? {}) };
+      const harness = createHarness({ overrides: entry.settings ?? {}, env });
       problems = await entry.run(harness);
     } catch (failure) {
       error = failure;
     }
     const ok = error === undefined && problems.length === 0;
-    rows.push({ name: entry.name, ok, elapsedMs: Date.now() - startedAt, problems, error });
+    rows.push({ name: entry.name, state: ok ? 'pass' : 'fail', elapsedMs: Date.now() - startedAt });
     if (!ok) {
       failed += 1;
       console.error(`FAIL ${entry.name}: ${error === undefined ? problems.join('; ') : error.message}`);
     } else console.log(`PASS ${entry.name} (${Date.now() - startedAt}ms)`);
   }
-  console.table(rows.map((row) => ({ case: row.name, result: row.ok ? 'pass' : 'fail', ms: row.elapsedMs })));
+  console.table(rows.map((row) => ({ case: row.name, result: row.state, ms: row.elapsedMs })));
+  if (skipped > 0) console.log(`e2e live: ${skipped} case(s) skipped for a missing key`);
   if (failed > 0) process.exitCode = 1;
 }

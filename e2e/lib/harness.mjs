@@ -11,6 +11,14 @@ const ROOT = join(HERE, '..', '..');
 
 const KEY_PATTERN = /^([A-Z][A-Z0-9_]*)=(.*)$/u;
 
+function unquote(value) {
+  const text = value.trim();
+  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))) {
+    return text.slice(1, -1);
+  }
+  return text;
+}
+
 export function readEnvFile(path = join(ROOT, '.env')) {
   let raw;
   try {
@@ -21,7 +29,7 @@ export function readEnvFile(path = join(ROOT, '.env')) {
   const env = {};
   for (const line of raw.split(/\r?\n/u)) {
     const match = KEY_PATTERN.exec(line);
-    if (match !== null) env[match[1]] = match[2].trim();
+    if (match !== null) env[match[1]] = unquote(match[2]);
   }
   return env;
 }
@@ -30,12 +38,20 @@ export function keyResolver(env) {
   const lookup = async (reference) => {
     if (typeof reference !== 'string' || reference.trim().length === 0) return undefined;
     const value = env[reference];
-    return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+    return typeof value === 'string' && value.length > 0 ? value : undefined;
   };
   return Object.assign(lookup, {
     all: async (reference) => {
-      const single = await lookup(reference);
-      return single === undefined ? [] : [single];
+      if (typeof reference !== 'string' || reference.trim().length === 0) return [];
+      const keys = [];
+      const first = await lookup(reference);
+      if (first !== undefined) keys.push(first);
+      for (let index = 2; index <= 8; index += 1) {
+        const next = await lookup(`${reference}_${index}`);
+        if (next === undefined) break;
+        keys.push(next);
+      }
+      return keys;
     },
   });
 }

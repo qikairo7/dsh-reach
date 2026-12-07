@@ -149,6 +149,7 @@ const cases = [
     name: 'search-auth-failure',
     describe: 'a real 401 from the provider surfaces as an error instead of fabricated success',
     modes: ['live'],
+    isolatedEnv: true,
     settings: AUTH_FAILURE_PROVIDER,
     env: { TAVILY_API_KEY: 'invalid-key-for-e2e-probe' },
     async run({ search }) {
@@ -163,6 +164,24 @@ const cases = [
           problems.push(`${this.name}: the error does not mention the 401: ${String(error.message).slice(0, 160)}`);
         }
       }
+      return problems;
+    },
+  },
+  {
+    name: 'search-keyed-provider',
+    describe: 'a valid key reaches the paid backend and the answer comes back through it',
+    modes: ['live'],
+    requiresKey: 'TAVILY_API_KEY',
+    settings: AUTH_FAILURE_PROVIDER,
+    async run({ search }) {
+      let result;
+      try {
+        result = await search.search({ query: 'TypeScript 7 release notes', maxResults: 5 }, AbortSignal.timeout(60_000));
+      } catch (error) {
+        return [`${this.name}: a valid key failed with ${String(error?.code)}: ${String(error.message).slice(0, 160)}`];
+      }
+      const problems = [...assertShape(result, this.name), ...assertNoPrivateHosts(result, this.name)];
+      if (result.sources.length === 0) problems.push(`${this.name}: a valid key returned no sources`);
       return problems;
     },
   },
