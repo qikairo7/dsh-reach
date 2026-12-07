@@ -375,11 +375,13 @@ async function d8AllRestingRetriesTheWholeRing() {
 async function d9RestTiers() {
   const cases = [
     { status: 429, restMs: 30_000 },
+    { code: 'WEB_RATE_LIMITED', restMs: 30_000 },
     { status: 402, restMs: 20 * 60_000 },
     { status: 401, restMs: 30 * 60_000 },
   ];
-  for (const { status, restMs } of cases) {
+  for (const { status, code, restMs } of cases) {
     const other = restMs - 1;
+    const label = status === undefined ? code : `HTTP ${status}`;
     const calls = [];
     const wrapped = createMultiKeyProvider({
       provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
@@ -389,7 +391,7 @@ async function d9RestTiers() {
         ready: async () => true,
         async search() {
           calls.push(key);
-          if (key === 'first') throw Object.assign(new Error(`HTTP ${status}`), { status });
+          if (key === 'first') throw Object.assign(new Error(label), status === undefined ? { code } : { status });
           return { sources: [{ url: 'https://second.example/' }], truncated: false };
         },
       }),
@@ -400,11 +402,11 @@ async function d9RestTiers() {
       calls.length = 0;
       advance(other);
       await wrapped.search({ query: 'q' });
-      same(calls, ['second'], `a ${status} failure rested for the wrong length; the key came back at ${other} ms`);
+      same(calls, ['second'], `a ${label} failure rested for the wrong length; the key came back at ${other} ms`);
       calls.length = 0;
       advance(restMs - other + 1);
       await wrapped.search({ query: 'q' });
-      same(calls, ['first', 'second'], `a ${status} failure kept the key resting past ${restMs} ms`);
+      same(calls, ['first', 'second'], `a ${label} failure kept the key resting past ${restMs} ms`);
     });
   }
 }
