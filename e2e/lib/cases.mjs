@@ -68,7 +68,7 @@ const cases = [
   {
     name: 'fetch-public-page',
     describe: 'fetch returns readable text for a public page',
-    settings: FAST,
+    settings: { ...FAST, requestTimeoutMs: 3000 },
     async run({ fetch }) {
       const result = await fetch.fetch({ url: 'https://example.com/' }, AbortSignal.timeout(90_000));
       const problems = [];
