@@ -15,7 +15,7 @@ export const TYPE_ALIASES = new Map([
   ['build', '维护'],
   ['test', '验证'],
 ]);
-export const PUBLIC_TITLE_TYPES = ['功能', '修复', '优化', '重构', '文档'];
+export const PUBLIC_TITLE_TYPES = [...TITLE_TYPES];
 
 const CANONICAL = new Map(TITLE_TYPES.map((type) => [type, type]));
 const SCOPE = '[\\p{Script=Han}a-z0-9-]+';
@@ -28,19 +28,12 @@ export function canonicalType(type) {
   return CANONICAL.get(text) ?? TYPE_ALIASES.get(text);
 }
 
-export function parseTitle(title, options = {}) {
+export function parseTitle(title) {
   const match = SHAPE.exec(String(title ?? ''));
   if (match === null) return null;
   const type = canonicalType(match[1]);
   if (type === undefined) return null;
-  const allowed = options.publicRepo === true ? PUBLIC_TITLE_TYPES : TITLE_TYPES;
-  if (!allowed.includes(type)) return null;
   return { type, scope: match[2], subject: match[3].trim() };
-}
-
-function expectation(publicRepo) {
-  const types = publicRepo ? PUBLIC_TITLE_TYPES.join('、') : TITLE_TYPES.join('、');
-  return `期望格式：类型(范围): 摘要，类型取 ${types}，范围用中文或小写英文，摘要至少 4 个非空白字符`;
 }
 
 function firstTitle(value) {
@@ -50,11 +43,11 @@ function firstTitle(value) {
 }
 
 function parseArgs(argv) {
-  const options = { check: null, publicRepo: false, mode: false };
+  const options = { check: null, mode: false };
   const values = [];
   for (const argument of argv) {
     if (argument === '--check') options.mode = true;
-    else if (argument === '--public') options.publicRepo = true;
+    else if (argument === '--public') continue;
     else if (argument.startsWith('--')) return { error: `unexpected option: ${argument}` };
     else values.push(argument);
   }
@@ -72,10 +65,10 @@ if (isMain) {
     process.exitCode = 2;
   } else {
     const title = firstTitle(options.check);
-    const parsed = parseTitle(title, { publicRepo: options.publicRepo });
+    const parsed = parseTitle(title);
     if (parsed === null) {
       console.error(`标题不符合格式：${title}`);
-      console.error(expectation(options.publicRepo));
+      console.error(`期望格式：类型(范围): 摘要，类型取 ${TITLE_TYPES.join('、')}，范围用中文或小写英文，摘要至少 4 个非空白字符`);
       process.exitCode = 1;
     } else {
       console.log(`${parsed.type}: ${parsed.subject}`);

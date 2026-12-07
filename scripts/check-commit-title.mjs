@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 import { PUBLIC_TITLE_TYPES, TITLE_TYPES, TYPE_ALIASES, canonicalType, parseTitle } from './commit-title.mjs';
 import { BUCKET_ORDER, TYPE_TO_BUCKET, bucketOf, entryLines } from './release-notes.mjs';
 
+const CLI = fileURLToPath(new URL('./commit-title.mjs', import.meta.url));
 const EXPECTED_BUCKET = new Map([
   ['功能', '新增功能'],
   ['优化', '体验优化'],
@@ -31,7 +34,7 @@ function c113ChineseTypesLandInTheirBucket() {
   for (const type of PUBLIC_TITLE_TYPES) {
     assert.ok(TITLE_TYPES.includes(type), `公开发布集里的 ${type} 不在七个类型里`);
   }
-  assert.ok(PUBLIC_TITLE_TYPES.length < TITLE_TYPES.length, '公开仓库的发布集必须比全量类型窄');
+  assert.deepEqual([...PUBLIC_TITLE_TYPES].sort(), [...TITLE_TYPES].sort(), '公开发布集必须与全量类型一致');
 }
 
 function c114EnglishAliasesShareTheBucket() {
@@ -80,10 +83,18 @@ function c116TitlesFollowTheShape() {
     '修复(设置页): ',
   ];
   for (const bad of rejected) assert.equal(parseTitle(bad), null, `${bad} 应当被拒绝`);
-  assert.equal(parseTitle(CHINESE_TITLE, { publicRepo: true }).type, '修复', '公开仓库的标题检查拒绝了中文类型');
-  assert.equal(parseTitle(ALIAS_TITLE, { publicRepo: true }).type, '功能', '公开仓库的标题检查拒绝了英文别名');
-  assert.equal(parseTitle('维护(依赖): 升级依赖版本', { publicRepo: true }), null, '公开仓库的标题检查放过了维护类型');
-  assert.equal(parseTitle('chore(依赖): 升级依赖版本', { publicRepo: true }), null, '公开仓库的标题检查放过了维护别名');
+  assert.equal(parseTitle(CHINESE_TITLE).type, '修复', '中文类型标题没有通过');
+  assert.equal(parseTitle(ALIAS_TITLE).type, '功能', '英文别名标题没有通过');
+  const publicTitles = [
+    ['维护(依赖): 升级依赖版本', '维护'],
+    ['chore(依赖): 升级依赖版本', '维护'],
+    ['验证(门禁): 补一条标题检查的用例', '验证'],
+    ['test(回放): 补一条未命中夹具的用例', '验证'],
+  ];
+  for (const [title, type] of publicTitles) {
+    const output = execFileSync(process.execPath, [CLI, '--check', '--public', title], { encoding: 'utf8' });
+    assert.equal(output.trim(), `${type}: ${title.slice(title.indexOf(': ') + 2)}`, `公开检查没有放行 ${title}`);
+  }
 }
 
 function c117PrTitleAndBodyAgree() {
