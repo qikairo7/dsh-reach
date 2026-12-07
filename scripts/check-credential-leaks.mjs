@@ -4,6 +4,10 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { SyntaxKind } from 'typescript/unstable/ast';
+
+import { lineOf, lineStarts, scanTokens, TRIVIA_KINDS } from './gates-lib.mjs';
+
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
 };
@@ -24,6 +28,60 @@ const CREDENTIAL_NAME_ALLOWLIST = Object.freeze([
   'sessionRef',
   'secretRef',
   'apiKeyEnv',
+]);
+
+const SCANNER_CORPUS = Object.freeze([
+  {
+    label: 'corpus-regex-literal-before-credential',
+    source:
+      "export function gateProbe(value: string, cookie: string): Error {\n  return webError(/['\"]/.test(value) ? cookie : 'probe failed', 'WEB_GATE_PROBE');\n}",
+    expected: ['2:error-constructor:cookie'],
+  },
+  {
+    label: 'corpus-plain-credential',
+    source:
+      "export function gateProbe(value: string, session: string): Error {\n  return webError(value ? session : 'probe failed', 'WEB_GATE_PROBE');\n}",
+    expected: ['2:error-constructor:session'],
+  },
+  {
+    label: 'corpus-arrow-regex-before-credential',
+    source:
+      "export function gateProbe(value: string, cookie: string): Error {\n  return webError(((input: string) => /['\"]/.test(input))(value) ? cookie : 'probe failed', 'WEB_GATE_PROBE');\n}",
+    expected: ['2:error-constructor:cookie'],
+  },
+  {
+    label: 'corpus-multiline-concatenation',
+    source:
+      "export function gateProbe(cookie: string): Error {\n  return webError(\n    'failed: ' + cookie,\n    'WEB_GATE_PROBE',\n  );\n}",
+    expected: ['2:error-constructor:cookie'],
+  },
+  {
+    label: 'corpus-template-interpolation',
+    source: 'export function gateProbe(cookie: string): Error {\n  return new Error(`cookie rejected: ${cookie}`, { cause: cookie });\n}',
+    expected: ['2:error-constructor:cookie'],
+  },
+  {
+    label: 'corpus-error-class-body',
+    source:
+      'export class GateProbeError extends Error {\n  constructor(cookie: string) {\n    super(cookie);\n    this.message = cookie;\n  }\n}',
+    expected: ['3:error-class-super:cookie', '4:this.message:cookie'],
+  },
+  {
+    label: 'corpus-string-literal-is-not-a-name',
+    source: "export function gateProbe(value: string): Error {\n  return webError('missing cookie', 'WEB_GATE_PROBE');\n}",
+    expected: [],
+  },
+  {
+    label: 'corpus-template-text-is-not-a-name',
+    source: "export function gateProbe(value: string): Error {\n  return webError(`missing cookie`, 'WEB_GATE_PROBE');\n}",
+    expected: [],
+  },
+  {
+    label: 'corpus-regex-text-is-not-a-name',
+    source:
+      "export function gateProbe(value: string): Error {\n  return webError(((input: string) => /cookie/.test(input))(value) ? 'a' : 'b', 'WEB_GATE_PROBE');\n}",
+    expected: [],
+  },
 ]);
 
 const FAKE_COOKIE = 'SESSDATA=gate-fake-sess-7f3a; ct0=gate-fake-csrf-91c2; auth_token=gate-fake-auth-4e8d';
@@ -63,179 +121,97 @@ function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
 
-function skipQuoted(text, index, quote) {
-  let i = index + 1;
-  while (i < text.length) {
-    if (text[i] === '\\') {
-      i += 2;
-      continue;
-    }
-    if (text[i] === quote) return i + 1;
-    i += 1;
-  }
-  return i;
+const ERROR_CALL_NAMES = new Set(['webError', 'upstreamChanged']);
+const ERROR_CLASS_NAMES = new Set(['XSearchError', 'XUpstreamError', 'ProviderError', 'WebError', 'Error']);
+const ERROR_EXTENDS_NAMES = new Set(['Error', 'ProviderError', 'WebError']);
+
+function tokenText(source, token) {
+  return source.slice(token.start, token.end);
 }
 
-function skipTemplate(text, index) {
-  let i = index + 1;
-  while (i < text.length) {
-    if (text[i] === '\\') {
-      i += 2;
-      continue;
-    }
-    if (text[i] === '`') return i + 1;
-    if (text[i] === '$' && text[i + 1] === '{') {
-      i = matchingBracket(text, i + 1, '{', '}') + 1;
-      continue;
-    }
-    i += 1;
-  }
-  return i;
-}
-
-function skipLineComment(text, index) {
-  let i = index;
-  while (i < text.length && text[i] !== '\n') i += 1;
-  return i;
-}
-
-function skipBlockComment(text, index) {
-  let i = index + 2;
-  while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i += 1;
-  return Math.min(i + 2, text.length);
-}
-
-function matchingBracket(text, openIndex, open, close) {
+function matchingTokenIndex(code, openIndex, openKind, closeKind) {
   let depth = 0;
-  let i = openIndex;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === "'" || ch === '"') {
-      i = skipQuoted(text, i, ch);
-      continue;
-    }
-    if (ch === '`') {
-      i = skipTemplate(text, i);
-      continue;
-    }
-    if (ch === '/' && text[i + 1] === '/') {
-      i = skipLineComment(text, i);
-      continue;
-    }
-    if (ch === '/' && text[i + 1] === '*') {
-      i = skipBlockComment(text, i);
-      continue;
-    }
-    if (ch === open) depth += 1;
-    else if (ch === close) {
+  for (let index = openIndex; index < code.length; index += 1) {
+    if (code[index].kind === openKind) depth += 1;
+    else if (code[index].kind === closeKind) {
       depth -= 1;
-      if (depth === 0) return i;
+      if (depth === 0) return index;
     }
-    i += 1;
   }
-  return text.length - 1;
+  return -1;
 }
 
-function codeOnly(text) {
-  let out = '';
-  let i = 0;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === "'" || ch === '"') {
-      i = skipQuoted(text, i, ch);
-      out += ' ';
-      continue;
-    }
-    if (ch === '`') {
-      let j = i + 1;
-      while (j < text.length) {
-        if (text[j] === '\\') {
-          j += 2;
-          continue;
-        }
-        if (text[j] === '`') {
-          j += 1;
-          break;
-        }
-        if (text[j] === '$' && text[j + 1] === '{') {
-          const close = matchingBracket(text, j + 1, '{', '}');
-          out += ` ${codeOnly(text.slice(j + 2, close))} `;
-          j = close + 1;
-          continue;
-        }
-        j += 1;
-      }
-      out += ' ';
-      i = j;
-      continue;
-    }
-    if (ch === '/' && text[i + 1] === '/') {
-      i = skipLineComment(text, i);
-      continue;
-    }
-    if (ch === '/' && text[i + 1] === '*') {
-      i = skipBlockComment(text, i);
-      continue;
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
-}
-
-function credentialIdentifiers(code) {
-  const found = [];
-  for (const match of code.matchAll(/[A-Za-z_$][A-Za-z0-9_$]*/gu)) {
-    const name = match[0];
-    if (!CREDENTIAL_NAME.test(name)) continue;
-    if (CREDENTIAL_NAME_ALLOWLIST.includes(name)) continue;
-    if (/(?:Ref|Reference|RefName|RefKey|Env)$/u.test(name)) continue;
-    found.push(name);
-  }
-  return found;
-}
-
-function lineAt(source, index) {
-  let line = 1;
-  for (let i = 0; i < index && i < source.length; i += 1) if (source[i] === '\n') line += 1;
-  return line;
-}
-
-function inspectSource(relPath, source) {
+export function inspectSource(relPath, source) {
   const problems = [];
-  const scanExpression = (start, end, kind) => {
-    const code = codeOnly(source.slice(start, end));
-    const line = lineAt(source, start);
-    for (const name of credentialIdentifiers(code)) problems.push({ file: relPath, line, name, kind });
-    if (/\bJSON\.stringify\s*\(/u.test(code)) problems.push({ file: relPath, line, name: 'JSON.stringify(...)', kind });
+  const starts = lineStarts(source);
+  const code = scanTokens(source).filter((token) => !TRIVIA_KINDS.has(token.kind));
+  const nameOf = (index) => (code[index]?.kind === SyntaxKind.Identifier ? tokenText(source, code[index]) : undefined);
+  const lineAt = (index) => lineOf(starts, code[index].start);
+
+  const scanArguments = (from, to, line, kind) => {
+    for (let index = from; index < to; index += 1) {
+      const name = nameOf(index);
+      if (name === undefined) continue;
+      if (!CREDENTIAL_NAME.test(name)) continue;
+      if (CREDENTIAL_NAME_ALLOWLIST.includes(name)) continue;
+      if (/(?:Ref|Reference|RefName|RefKey|Env)$/u.test(name)) continue;
+      problems.push({ file: relPath, line, name, kind });
+    }
+    for (let index = from; index + 3 < to; index += 1) {
+      if (nameOf(index) !== 'JSON') continue;
+      if (code[index + 1].kind !== SyntaxKind.DotToken || nameOf(index + 2) !== 'stringify') continue;
+      if (code[index + 3].kind !== SyntaxKind.OpenParenToken) continue;
+      problems.push({ file: relPath, line, name: 'JSON.stringify(...)', kind });
+      return;
+    }
   };
 
-  const ERROR_CALL =
-    /new\s+(?:XSearchError|XUpstreamError|ProviderError|WebError|Error)\s*\(|(?<![\w$.])(?:webError|upstreamChanged)\s*\(/gu;
-  for (const match of source.matchAll(ERROR_CALL)) {
-    const open = match.index + match[0].length - 1;
-    const close = matchingBracket(source, open, '(', ')');
-    scanExpression(open + 1, close, 'error-constructor');
+  for (let index = 0; index < code.length; index += 1) {
+    let openIndex = -1;
+    if (code[index].kind === SyntaxKind.NewKeyword) {
+      const className = nameOf(index + 1);
+      if (className !== undefined && ERROR_CLASS_NAMES.has(className) && code[index + 2]?.kind === SyntaxKind.OpenParenToken) {
+        openIndex = index + 2;
+      }
+    } else if (code[index].kind === SyntaxKind.Identifier && ERROR_CALL_NAMES.has(tokenText(source, code[index]))) {
+      const previous = code[index - 1];
+      const chained = previous?.kind === SyntaxKind.DotToken || previous?.kind === SyntaxKind.QuestionDotToken;
+      if (!chained && code[index + 1]?.kind === SyntaxKind.OpenParenToken) openIndex = index + 1;
+    }
+    if (openIndex < 0) continue;
+    const closeIndex = matchingTokenIndex(code, openIndex, SyntaxKind.OpenParenToken, SyntaxKind.CloseParenToken);
+    if (closeIndex < 0) continue;
+    scanArguments(openIndex + 1, closeIndex, lineAt(openIndex), 'error-constructor');
   }
 
-  const ERROR_CLASS = /class\s+[A-Za-z_$][\w$]*\s+extends\s+(?:Error|ProviderError|WebError)\b/gu;
-  for (const match of source.matchAll(ERROR_CLASS)) {
-    const bodyOpen = source.indexOf('{', match.index + match[0].length);
-    if (bodyOpen < 0) continue;
-    const bodyClose = matchingBracket(source, bodyOpen, '{', '}');
-    const body = source.slice(bodyOpen, bodyClose + 1);
-    for (const superMatch of body.matchAll(/\bsuper\s*\(/gu)) {
-      const open = bodyOpen + superMatch.index + superMatch[0].length - 1;
-      const close = matchingBracket(source, open, '(', ')');
-      scanExpression(open + 1, close, 'error-class-super');
-    }
-    for (const assignMatch of body.matchAll(/\bthis\.message\s*=/gu)) {
-      const start = bodyOpen + assignMatch.index + assignMatch[0].length;
-      let end = start;
-      while (end < source.length && source[end] !== ';' && source[end] !== '\n') end += 1;
-      scanExpression(start, end, 'this.message');
+  for (let index = 0; index < code.length; index += 1) {
+    if (code[index].kind !== SyntaxKind.ClassKeyword) continue;
+    if (nameOf(index + 1) === undefined) continue;
+    if (code[index + 2]?.kind !== SyntaxKind.ExtendsKeyword) continue;
+    const baseClass = nameOf(index + 3);
+    if (baseClass === undefined || !ERROR_EXTENDS_NAMES.has(baseClass)) continue;
+    let bodyOpen = index + 4;
+    while (bodyOpen < code.length && code[bodyOpen].kind !== SyntaxKind.OpenBraceToken) bodyOpen += 1;
+    if (bodyOpen >= code.length) continue;
+    const bodyClose = matchingTokenIndex(code, bodyOpen, SyntaxKind.OpenBraceToken, SyntaxKind.CloseBraceToken);
+    if (bodyClose < 0) continue;
+    for (let cursor = bodyOpen + 1; cursor < bodyClose; cursor += 1) {
+      if (code[cursor].kind === SyntaxKind.SuperKeyword && code[cursor + 1]?.kind === SyntaxKind.OpenParenToken) {
+        const closeIndex = matchingTokenIndex(code, cursor + 1, SyntaxKind.OpenParenToken, SyntaxKind.CloseParenToken);
+        if (closeIndex > 0 && closeIndex < bodyClose) scanArguments(cursor + 2, closeIndex, lineAt(cursor + 1), 'error-class-super');
+      }
+      if (code[cursor].kind !== SyntaxKind.ThisKeyword) continue;
+      if (code[cursor + 1]?.kind !== SyntaxKind.DotToken || nameOf(cursor + 2) !== 'message') continue;
+      if (code[cursor + 3]?.kind !== SyntaxKind.EqualsToken) continue;
+      const assignmentLine = lineOf(starts, code[cursor + 3].start);
+      let stop = cursor + 4;
+      while (stop < bodyClose && code[stop].kind !== SyntaxKind.SemicolonToken && lineOf(starts, code[stop].start) === assignmentLine) {
+        stop += 1;
+      }
+      scanArguments(cursor + 4, stop, assignmentLine, 'this.message');
     }
   }
+
   return problems;
 }
 
@@ -292,6 +268,19 @@ export async function l1CredentialValuesStayOutOfErrorMessages() {
     const detail = problems.map((problem) => `${problem.file}:${problem.line} [${problem.kind}] ${problem.name}`).join('；');
     throw new Error(`错误消息引用了凭据名或把请求头拼进错误串：${detail}`);
   }
+}
+
+export async function l5ScannerCorpusStaysDetectable() {
+  const misses = [];
+  for (const entry of SCANNER_CORPUS) {
+    const found = inspectSource(entry.label, entry.source).map((problem) => `${problem.line}:${problem.kind}:${problem.name}`);
+    const got = [...new Set(found)].sort();
+    const expected = [...new Set(entry.expected)].sort();
+    if (JSON.stringify(got) !== JSON.stringify(expected)) {
+      misses.push(`${entry.label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(got)}`);
+    }
+  }
+  if (misses.length > 0) throw new Error(`固定源码语料的扫描结果不对：${misses.join('；')}`);
 }
 
 export async function l2ToolLayerErrorsCarryNoCredentialValues() {
@@ -492,6 +481,7 @@ const CHECKS = {
   L2: l2ToolLayerErrorsCarryNoCredentialValues,
   L3: l3SeamErrorsCarryNoCredentialValues,
   L4: l4SigningSandboxHidesProcessEnv,
+  L5: l5ScannerCorpusStaysDetectable,
 };
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
