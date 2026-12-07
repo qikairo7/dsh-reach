@@ -40,7 +40,9 @@ export async function runReplayCase(entry, { strict }) {
     problems.push(`${entry.name}: replay missed ${miss.method} ${miss.url}`);
   }
   for (const attempt of channelAttempts) {
-    problems.push(`${entry.name}: replay called the real channel ${attempt.channel} GET ${attempt.url} instead of a recorded exchange`);
+    problems.push(
+      `${entry.name}: replay called the real channel ${attempt.channel} ${attempt.method} ${attempt.url} instead of a recorded exchange`,
+    );
   }
   return {
     name: entry.name,

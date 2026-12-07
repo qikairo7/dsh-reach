@@ -90,12 +90,13 @@ export class ReplayMissError extends Error {
 }
 
 function describeRequest(protocol, input) {
-  if (typeof input === 'string' || input instanceof URL) return new URL(String(input)).href;
+  if (typeof input === 'string' || input instanceof URL) return { url: new URL(String(input)).href, method: 'GET' };
   const options = input ?? {};
   const hostname = options.hostname ?? options.host ?? 'unknown';
   const port = options.port === undefined || options.port === '' ? '' : `:${options.port}`;
   const path = options.path ?? '/';
-  return `${protocol}//${hostname}${port}${path}`;
+  const method = typeof options.method === 'string' ? options.method.toUpperCase() : 'GET';
+  return { url: `${protocol}//${hostname}${port}${path}`, method };
 }
 
 function installChannelGuards(attempts) {
@@ -107,9 +108,9 @@ function installChannelGuards(attempts) {
     for (const method of ['request', 'get']) {
       const original = module[method];
       module[method] = function guardedRequest() {
-        const url = describeRequest(protocol, arguments[0]);
-        attempts.push({ channel: `${channel}.${method}`, url });
-        throw new ReplayMissError({ method: 'GET', url });
+        const described = describeRequest(protocol, arguments[0]);
+        attempts.push({ channel: `${channel}.${method}`, ...described });
+        throw new ReplayMissError(described);
       };
       restores.push(() => {
         module[method] = original;
