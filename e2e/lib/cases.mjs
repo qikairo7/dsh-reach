@@ -16,6 +16,7 @@ const WRONG_SHAPE_PROVIDER = {
 
 const AUTH_FAILURE_PROVIDER = {
   searchMode: 'fast',
+  intentRouting: false,
   defaultSearchOrder: 'tavily',
   chineseSearchOrder: 'tavily',
   requestTimeoutMs: 8000,
@@ -172,6 +173,7 @@ const cases = [
     describe: 'a valid key reaches the paid backend and the answer comes back through it',
     modes: ['live'],
     requiresKey: 'TAVILY_API_KEY',
+    singleKey: 'TAVILY_API_KEY',
     settings: AUTH_FAILURE_PROVIDER,
     async run({ search }) {
       let result;

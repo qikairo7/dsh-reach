@@ -3,6 +3,14 @@
 import { select } from './lib/run.mjs';
 import { createHarness, readEnvFile } from './lib/harness.mjs';
 
+function caseEnv(entry, machineEnv) {
+  if (entry.isolatedEnv === true) return { ...(entry.env ?? {}) };
+  const env = { ...machineEnv, ...(entry.env ?? {}) };
+  if (entry.singleKey === undefined) return env;
+  for (const name of Object.keys(env)) if (name.startsWith(`${entry.singleKey}_`)) delete env[name];
+  return env;
+}
+
 const args = process.argv.slice(2);
 const withEnv = args.includes('--with-env');
 const filters = args.filter((arg) => !arg.startsWith('--'));
@@ -28,8 +36,7 @@ if (chosen.length === 0) {
     let problems = [];
     let error;
     try {
-      const env = entry.isolatedEnv === true ? { ...(entry.env ?? {}) } : { ...machineEnv, ...(entry.env ?? {}) };
-      const harness = createHarness({ overrides: entry.settings ?? {}, env });
+      const harness = createHarness({ overrides: entry.settings ?? {}, env: caseEnv(entry, machineEnv) });
       problems = await entry.run(harness);
     } catch (failure) {
       error = failure;
