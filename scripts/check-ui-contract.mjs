@@ -841,6 +841,95 @@ invariant('C112', () => {
   report([], 'the client bundle wraps its runtime declarations in an IIFE');
 });
 
+invariant('C123', async () => {
+  const page = await open({ formMutate: () => false });
+  let tree = page.getTree();
+  const inputOf = () => findNode(anchorIn(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input');
+  const stored = inputOf().props.value;
+  inputOf().props.onChange({ target: { value: '3' } });
+  tree = await page.settle();
+  assert.ok(
+    findNode(anchorIn(tree, 'qualityMaxEngines'), (entry) => entry.props?.['data-overridden'] === true) !== undefined,
+    'the edit must stage a draft before the refused save',
+  );
+  saveOf(tree).props.onClick();
+  tree = await page.settle();
+  assert.ok(refusalOf(tree) !== undefined, 'a refused save must show the failure banner before the remount can test it');
+  tree = await page.remount();
+  if (refusalOf(tree) !== undefined) throw new Error('the failure banner survived a remount, so it belongs to the previous page instance');
+  if (saveOf(tree).props.disabled !== true) throw new Error('a remounted page with an empty draft must keep Save disabled');
+  if (inputOf().props.value !== stored) throw new Error(`a remounted page kept the draft value ${inputOf().props.value}`);
+  report([], 'the failure banner and the draft both end with the page instance that showed them');
+});
+
+invariant('C124', async () => {
+  const integerSpecs = SETTINGS_SPEC.filter(
+    (spec) => spec.kind === 'number' && (spec.coerce === 'positive-integer' || spec.coerce === 'non-negative-integer'),
+  );
+  const decimalSpec = SETTINGS_SPEC.find((spec) => spec.kind === 'number' && spec.coerce === 'number');
+  const problems = [];
+  if (integerSpecs.length !== 15) problems.push(`${integerSpecs.length} integer-coerce fields in the spec, expected 15`);
+  const page = await open();
+  let tree = page.getTree();
+  const inputOf = (key) => findNode(anchorIn(tree, key), (entry) => entry.type === 'input');
+  const invalidNodeOf = (key) => findNode(anchorIn(tree, key), (entry) => entry.type === 'p' && entry.props?.['data-invalid'] === true);
+  const invalidOf = (key) => invalidNodeOf(key) !== undefined;
+  for (const spec of integerSpecs) {
+    inputOf(spec.key).props.onChange({ target: { value: '2.5' } });
+    tree = await page.settle();
+    const invalidNode = invalidNodeOf(spec.key);
+    if (invalidNode === undefined) problems.push(`${spec.key}: 2.5 carried no invalid mark`);
+    else if (textOf(invalidNode) !== 'Enter a whole number.') {
+      problems.push(`${spec.key}: 2.5 reported ${JSON.stringify(textOf(invalidNode))}`);
+    }
+    if (saveOf(tree).props.disabled !== true) problems.push(`${spec.key}: 2.5 left Save enabled`);
+    inputOf(spec.key).props.onChange({ target: { value: '3' } });
+    tree = await page.settle();
+    if (invalidOf(spec.key)) problems.push(`${spec.key}: 3 stayed invalid`);
+    if (saveOf(tree).props.disabled !== false) problems.push(`${spec.key}: 3 left Save disabled`);
+  }
+  if (decimalSpec !== undefined) {
+    inputOf(decimalSpec.key).props.onChange({ target: { value: '0.5' } });
+    tree = await page.settle();
+    if (invalidOf(decimalSpec.key)) problems.push(`${decimalSpec.key}: an integer rerun rejected a decimal field`);
+  }
+  const beyondSafe = integerSpecs.find((spec) => spec.max === undefined);
+  if (beyondSafe !== undefined) {
+    inputOf(beyondSafe.key).props.onChange({ target: { value: '1e21' } });
+    tree = await page.settle();
+    if (!invalidOf(beyondSafe.key)) problems.push(`${beyondSafe.key}: 1e21 is not a safe integer and stayed valid`);
+    if (saveOf(tree).props.disabled !== true) problems.push(`${beyondSafe.key}: 1e21 left Save enabled`);
+    inputOf(beyondSafe.key).props.onChange({ target: { value: '3' } });
+    tree = await page.settle();
+    if (invalidOf(beyondSafe.key)) problems.push(`${beyondSafe.key}: 3 stayed invalid`);
+  }
+  report(problems, 'the 15 integer fields must reject 2.5 in the page and accept a whole number');
+});
+
+invariant('C125', async () => {
+  const refused = await open({ formMutate: () => false });
+  let tree = await stageEdit(refused);
+  saveOf(tree).props.onClick();
+  tree = await refused.settle();
+  const refusedText = refusalOf(tree) === undefined ? '' : textOf(refusalOf(tree));
+  if (!/refused the save/u.test(refusedText)) throw new Error(`a plain refusal reported ${JSON.stringify(refusedText)}`);
+  if (/changed elsewhere/u.test(refusedText)) throw new Error('a plain refusal claimed the settings changed elsewhere');
+  const section = settingsSection();
+  const conflicted = await open({
+    section,
+    formMutate: () => {
+      section.revision += 1;
+      return false;
+    },
+  });
+  tree = await stageEdit(conflicted);
+  saveOf(tree).props.onClick();
+  tree = await conflicted.settle();
+  const conflictText = refusalOf(tree) === undefined ? '' : textOf(refusalOf(tree));
+  if (!/changed elsewhere/u.test(conflictText)) throw new Error(`a revision conflict reported ${JSON.stringify(conflictText)}`);
+  report([], 'a plain refusal never claims a conflict, and a stale write says the settings changed elsewhere');
+});
+
 function settingAt(path) {
   let node = DEFAULT_SETTINGS;
   for (const part of path.split('.')) node = node?.[part];

@@ -32,6 +32,10 @@ function restMilliseconds(error: unknown): number {
   const status = ('status' in failure ? failure.status : undefined) ?? ('status' in cause ? cause.status : undefined);
   if (status === 429) return 30_000;
   if (status === 402) return 20 * 60_000;
+  if (status === undefined) {
+    const code = ('code' in failure ? failure.code : undefined) ?? ('code' in cause ? cause.code : undefined);
+    if (code === 'WEB_RATE_LIMITED') return 30_000;
+  }
   return 30 * 60_000;
 }
 

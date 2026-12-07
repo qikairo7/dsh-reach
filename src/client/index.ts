@@ -1,3 +1,5 @@
+import { SETTINGS_SPEC } from '../settings.ts';
+
 type HostModules = { react: HostReact; '@deepseek-ai/dsh-client-ui-primitives': HostPrimitives };
 
 type HostRequire = <Name extends keyof HostModules>(id: Name) => HostModules[Name];
@@ -41,8 +43,10 @@ type HostPrimitives = Record<
 
 type ModuleLoader = { load(definition: { id: string; factory(require: HostRequire): unknown; [name: string]: unknown }): void };
 
-interface Window {
-  __ModuleLoader__: ModuleLoader;
+declare global {
+  interface Window {
+    __ModuleLoader__: ModuleLoader;
+  }
 }
 
 type HostAnswer = { ok?: unknown; value?: Record<string, unknown>; [name: string]: unknown };
@@ -84,7 +88,7 @@ type CapabilityCredential = { key: string; referenceField: string; keyless: bool
 
 type KeyPlanWrite = { ref: string; value: string };
 
-type PlannedWrite = { kind: 'set' | 'unset' | 'invalid'; value?: unknown; unknown?: string[] };
+type PlannedWrite = { kind: 'set' | 'unset' | 'invalid'; value?: unknown; unknown?: string[]; reason?: 'integer' };
 
 type SettingsOperation = { op: 'set' | 'unset'; path: string[]; value?: unknown };
 
@@ -103,7 +107,7 @@ type ConfigForm = {
   mutate(operations: SettingsOperation[], expectedRevision?: number): Promise<boolean>;
 };
 
-type DraftField = { value: unknown; draft: boolean; invalid: boolean; unknown: string[]; stored: unknown };
+type DraftField = { value: unknown; draft: boolean; invalid: boolean; invalidReason?: 'integer'; unknown: string[]; stored: unknown };
 
 type DraftShell = { available: boolean; writable: boolean; dirty: boolean; invalid: boolean; saving: boolean };
 
@@ -120,7 +124,7 @@ interface Draft {
   snapshot(): SettingsSnapshot;
   field(key: string): DraftField;
   shell(): DraftShell;
-  readonly failureKind: 'credentials' | 'refused' | 'unreachable' | null;
+  readonly failureKind: 'credentials' | 'refused' | 'conflict' | 'unreachable' | null;
   edit(key: string, value: unknown): void;
   keyState(ref: string): KeyState;
   keyEdit(ref: string, text: string): void;
@@ -1422,7 +1426,8 @@ interface PluginCtx {
         readOnly: 'This deployment stores settings read-only.',
         save: 'Save',
         saving: 'Saving…',
-        saveFailed: 'The host refused the save. The settings may have changed elsewhere; refresh and try again.',
+        saveFailed: 'The host refused the save. Nothing was written; check the values and try again.',
+        saveConflict: 'The settings changed elsewhere, so the save was refused. Your edits are still here; save again to apply them.',
         saveKeysFailed: 'The settings saved, but the key did not. Try the key again.',
         saveUnreachable: 'Could not reach the host. Check the network and try again.',
         cardSearch: 'Search',
@@ -1754,6 +1759,7 @@ interface PluginCtx {
         fcInvalidResponse: 'invalid response: broken or empty',
         fcUnknown: 'unknown: any other recoverable failure',
         numberInvalid: 'Enter a number.',
+        numberIntegerInvalid: 'Enter a whole number.',
         numberRangeInvalid: 'Enter a number between {min} and {max}.',
         orderInvalid: '{ids} is not a backend id.',
         unsaved: 'Not saved',
@@ -1772,7 +1778,8 @@ interface PluginCtx {
         readOnly: '当前部署以只读方式保存设置。',
         save: '保存',
         saving: '保存中…',
-        saveFailed: '宿主拒绝了这次保存，配置可能已被别处改动；刷新后重试。',
+        saveFailed: '宿主拒绝了这次保存，没有写入任何配置；检查填写的值后重试。',
+        saveConflict: '设置已在别处改动，这次保存没有写入；你的修改还留着，再保存一次即可写入当前配置。',
         saveKeysFailed: '配置已保存，但 Key 没有存进去，请重试。',
         saveUnreachable: '没能连通宿主，检查网络后重试。',
         cardSearch: '搜索',
@@ -2098,6 +2105,7 @@ interface PluginCtx {
         fcInvalidResponse: 'invalid-response：坏响应或空内容',
         fcUnknown: 'unknown：其余可恢复失败',
         numberInvalid: '填一个数字。',
+        numberIntegerInvalid: '填整数。',
         numberRangeInvalid: '填 {min} 到 {max} 之间的数字。',
         orderInvalid: '{ids} 不是后端 id。',
         unsaved: '未保存',
@@ -2142,6 +2150,12 @@ interface PluginCtx {
         return typeof value === 'string' ? value : '';
       };
 
+      const INTEGER_FIELDS = new Set(
+        SETTINGS_SPEC.filter(
+          (spec) => spec.kind === 'number' && (spec.coerce === 'positive-integer' || spec.coerce === 'non-negative-integer'),
+        ).map((spec) => spec.key),
+      );
+
       const planField = (row: SettingsRow, draft: unknown): PlannedWrite => {
         if (row.control === 'switch') return { kind: 'set', value: draft === true };
         if (row.control === 'checkgroup') return { kind: 'set', value: Array.isArray(draft) ? draft : [] };
@@ -2151,6 +2165,7 @@ interface PluginCtx {
           if (text === '') return { kind: 'unset' };
           const value = Number(text);
           if (!Number.isFinite(value)) return { kind: 'invalid' };
+          if (INTEGER_FIELDS.has(row.key) && !Number.isSafeInteger(value)) return { kind: 'invalid', reason: 'integer' };
           if (row.min !== undefined && value < row.min) return { kind: 'invalid' };
           if (row.max !== undefined && value > row.max) return { kind: 'invalid' };
           return { kind: 'set', value };
@@ -2162,8 +2177,6 @@ interface PluginCtx {
         return text === '' ? { kind: 'unset' } : { kind: 'set', value: text };
       };
 
-      let saveFailureKind: 'credentials' | 'refused' | 'unreachable' | null = null;
-
       function createDraft(scope: ConfigForm) {
         const staged = new Map<string, unknown>();
         const keyEdits = new Map<string, KeyEdit>();
@@ -2171,6 +2184,7 @@ interface PluginCtx {
         let baselineRevision: number | undefined;
         let credentialBaseline: Map<string, boolean> | undefined;
         let saving = false;
+        let saveFailureKind: 'credentials' | 'refused' | 'conflict' | 'unreachable' | null = null;
         const announce = () => {
           for (const listener of listeners) listener();
         };
@@ -2190,7 +2204,14 @@ interface PluginCtx {
             if (!staged.has(key)) return { value: stored, draft: false, invalid: false, unknown: [], stored };
             const value = staged.get(key);
             const planned = planField(row, value);
-            return { value, draft: true, invalid: planned.kind === 'invalid', unknown: planned.unknown ?? [], stored };
+            return {
+              value,
+              draft: true,
+              invalid: planned.kind === 'invalid',
+              invalidReason: planned.reason,
+              unknown: planned.unknown ?? [],
+              stored,
+            };
           },
           shell() {
             const snapshot = scope.getSnapshot();
@@ -2308,8 +2329,9 @@ interface PluginCtx {
                 baselineRevision = undefined;
                 return 'saved';
               } else {
-                saveFailureKind = 'refused';
-                baselineRevision = scope.getSnapshot().revision;
+                const revision = scope.getSnapshot().revision;
+                saveFailureKind = baselineRevision !== undefined && revision !== baselineRevision ? 'conflict' : 'refused';
+                baselineRevision = revision;
                 return 'refused';
               }
             } catch {
@@ -2721,17 +2743,18 @@ interface PluginCtx {
             ),
           });
 
+        const invalidTextOf = (row: SettingsRow, state: DraftField) => {
+          if (row.kind === 'order') return t('orderInvalid', { ids: state.unknown.join(', ') });
+          if (state.invalidReason === 'integer') return t('numberIntegerInvalid');
+          if (row.min !== undefined && row.max !== undefined) return t('numberRangeInvalid', { min: row.min, max: row.max });
+          return t('numberInvalid');
+        };
+
         const valueField = (row: SettingsRow) => {
           const state = draft.field(row.key);
           const kind = MODEL_KIND[row.key];
           const candidates = kind === undefined ? [] : models[kind];
-          const bounds = row.min !== undefined && row.max !== undefined;
-          const invalidText =
-            row.kind === 'order'
-              ? t('orderInvalid', { ids: state.unknown.join(', ') })
-              : bounds
-                ? t('numberRangeInvalid', { min: row.min, max: row.max })
-                : t('numberInvalid');
+          const invalidText = invalidTextOf(row, state);
           const field = h(UI.SettingsValueField, {
             key: 'value',
             id: `dsh-reach-${row.key}`,
@@ -3269,12 +3292,13 @@ interface PluginCtx {
           );
         }
         const shell = draft.shell();
-        const saveFailureText = () =>
-          draft.failureKind === 'unreachable'
-            ? t('saveUnreachable')
-            : draft.failureKind === 'credentials'
-              ? t('saveKeysFailed')
-              : t('saveFailed');
+        const SAVE_FAILURE_LABEL = {
+          credentials: 'saveKeysFailed',
+          refused: 'saveFailed',
+          conflict: 'saveConflict',
+          unreachable: 'saveUnreachable',
+        } as const;
+        const saveFailureText = () => t(SAVE_FAILURE_LABEL[draft.failureKind ?? 'refused']);
         return h(
           'section',
           { 'data-page': 'settings', className: 'dshws-page' },
