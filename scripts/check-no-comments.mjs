@@ -45,6 +45,7 @@ const REGEX_ALLOWED_AFTER = new Set([
   SyntaxKind.LessThanToken,
   SyntaxKind.GreaterThanToken,
   SyntaxKind.SlashToken,
+  SyntaxKind.EqualsGreaterThanToken,
   SyntaxKind.ReturnKeyword,
   SyntaxKind.TypeOfKeyword,
   SyntaxKind.InstanceOfKeyword,

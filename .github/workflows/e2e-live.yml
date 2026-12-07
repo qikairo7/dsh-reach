@@ -26,4 +26,16 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm e2e:live
+      - name: Prepare the key file
+        env:
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+        run: |
+          if [[ -n "$TAVILY_API_KEY" ]]; then
+            printf 'TAVILY_API_KEY="%s"\n' "$TAVILY_API_KEY" > .env
+          else
+            echo "::warning::TAVILY_API_KEY is not set; the keyed case will be skipped"
+          fi
+      - name: Run the live suite
+        env:
+          CI: 'true'
+        run: pnpm e2e:live --with-env

@@ -39,6 +39,10 @@ const BOLD_LINES_PER = 40;
 const UNIT_TEST_DIR = /(?:^|\/)(?:tests?|__tests__|spec)\//u;
 const UNIT_TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const E2E_DIR = /(?:^|\/)e2e\//u;
+const GENERATED_REGION = /<!--\s*gen:([\w-]+) start\s*-->([\s\S]*?)<!--\s*gen:\1 end\s*-->/gu;
+const PLACEHOLDER_ARTIFACTS = ['[object Object]', 'undefined', 'NaN', '[object'];
+const OWNER_LINK = /github\.com\/([^/\s"'<>)]+)\/dsh-reach/gu;
+const OWNER_PLACEHOLDERS = new Set(['YOUR_USERNAME']);
 const DOC_ALLOWLIST = new Set([
   '.github/PULL_REQUEST_TEMPLATE.md',
   'AGENTS.md',
@@ -481,6 +485,60 @@ invariant('C77', async () => {
     if (bold > budget) problems.push(`${file}: ${bold} 处加粗，上限 ${budget.toFixed(1)}`);
   }
   report(problems, '加粗是强调，不是 UI 标签：同一处文字只算一次，整份文档的处数不超过 max(3, 行数 / 40)');
+});
+
+invariant('C78', async () => {
+  const files = (await tracked()).filter((file) => file.endsWith('.md'));
+  assert.ok(files.length > 10, `only ${files.length} markdown files to scan; the scan drifted`);
+  const problems = [];
+  let regions = 0;
+  for (const file of files) {
+    const text = readText(file);
+    if (text === null) continue;
+    for (const match of text.matchAll(GENERATED_REGION)) {
+      regions += 1;
+      const found = PLACEHOLDER_ARTIFACTS.filter((artifact) => match[2].includes(artifact));
+      if (found.length > 0) problems.push(`${file}: generated region "${match[1]}" carries ${found.join(', ')}`);
+    }
+  }
+  assert.ok(regions > 4, `only ${regions} generated region(s) found; the scan drifted`);
+  report(problems, '生成区只能是代码产出的真实内容：出现 [object Object]、undefined、NaN 说明生成器把一个值直接拼进了字符串');
+});
+
+invariant('C79', async () => {
+  const manifest = JSON.parse(readText('package.json'));
+  const scoped = /^@([^/]+)\//u.exec(manifest.name);
+  assert.ok(scoped !== null, 'package.json name must carry a scope: the document owner is derived from it');
+  const owner = scoped[1];
+  const files = (await tracked()).filter((file) => file.endsWith('.md'));
+  const problems = [];
+  let links = 0;
+  for (const file of files) {
+    const text = readText(file);
+    if (text === null) continue;
+    for (const match of text.matchAll(OWNER_LINK)) {
+      links += 1;
+      if (match[1] === owner) continue;
+      if (OWNER_PLACEHOLDERS.has(match[1])) continue;
+      problems.push(`${file}: repository links point at "${match[1]}" but package.json says "${owner}"`);
+    }
+  }
+  assert.ok(links > 10, `only ${links} repository links found; the scan drifted`);
+  report(problems, '文档里的仓库 owner 必须与 package.json 的 scope 一致，只有 YOUR_USERNAME 这类 fork 占位符例外：改仓库名时这里一次报全');
+});
+
+invariant('C80', async () => {
+  const files = await tracked();
+  const assets = files.filter((file) => file.startsWith('assets/'));
+  assert.ok(assets.length > 0, 'assets/ must carry at least one file');
+  const corpus = files
+    .filter((file) => file.endsWith('.md') || file === 'package.json')
+    .map((file) => readText(file) ?? '')
+    .join('\n');
+  report(
+    assets.filter((file) => !corpus.includes(posix.basename(file))),
+    'assets/ 下的每个文件都必须被某个跟踪文档或 package.json 引用：没有引用的图片是死文件，占仓库体积也误导维护者',
+  );
 });
 
 invariant('LOCALE', () => {

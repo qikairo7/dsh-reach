@@ -11,21 +11,21 @@ DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件：`web_search` 和 `web_
 
 ## 按需阅读
 
-| 何时                         | 读什么                                                                   |
-| ---------------------------- | ------------------------------------------------------------------------ |
-| 改后端清单、能力、档位或额度 | [src/catalog.ts](src/catalog.ts)                                         |
-| 改路由、意图与回退顺序       | [src/roles.ts](src/roles.ts)；字段与回退见[配置](docs/configuration.md)  |
-| 改质量管线的并行、合并与摘要 | [src/quality.ts](src/quality.ts)                                         |
-| 改出网与密钥边界             | [安全边界](docs/SAFETY.md)                                               |
-| 改配置字段、默认值或凭据引用 | [配置](docs/configuration.md)；字段表由代码生成                          |
-| 报问题、提改动或跑本地环境   | [参与贡献](CONTRIBUTING.md)                                              |
-| 跑构建与检查                 | `pnpm check`；准备见[拉起本地开发环境](CONTRIBUTING.md#拉起本地开发环境) |
-| 弄清插件做什么、怎么装       | [README](README.md)                                                      |
+| 何时                         | 读什么                                                                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------ |
+| 改后端清单、能力、档位或额度 | [src/catalog.ts](src/catalog.ts)                                                                 |
+| 改路由、意图与回退顺序       | [src/roles.ts](src/roles.ts)；字段与回退见[配置](docs/configuration.md)                          |
+| 改质量管线的并行、合并与摘要 | [src/quality.ts](src/quality.ts)                                                                 |
+| 改出网与密钥边界             | [安全边界](docs/SAFETY.md)                                                                       |
+| 改抓取出口或写 e2e 网络拦截  | `src/http.ts`（全局 fetch）、`src/pinnedFetch.ts`（node:http）、`src/tools/*/http.ts`（wreq-js） |
+| 改配置字段、默认值或凭据引用 | [配置](docs/configuration.md)；字段表由代码生成                                                  |
+| 报问题、提改动或跑本地环境   | [参与贡献](CONTRIBUTING.md)                                                                      |
+| 跑构建与检查                 | `pnpm check`；准备见[拉起本地开发环境](CONTRIBUTING.md#拉起本地开发环境)                         |
+| 弄清插件做什么、怎么装       | [README](README.md)                                                                              |
 
 ## 通用约束
 
 - 改完跑 `pnpm check`，退出码 0 才算完成。
-- 门禁红了改被检查的代码，不改门禁脚本。
 - 不写单元测试：`*.test.*`、`*.spec.*`、`__tests__/`、`spec/`、`tests/` 都不收。
 - 行为与功能测试放 `e2e/`，优先真实接口，桩是最后手段。
 - 确定性的静态门禁不算单元测试，`pnpm check` 照常跑。

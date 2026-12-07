@@ -42,6 +42,11 @@ if (chosen.length === 0) {
     } else console.log(`PASS ${entry.name} (${Date.now() - startedAt}ms)`);
   }
   console.table(rows.map((row) => ({ case: row.name, result: row.state, ms: row.elapsedMs })));
-  if (skipped > 0) console.log(`e2e live: ${skipped} case(s) skipped for a missing key`);
+  if (skipped > 0) {
+    console.log(`e2e live: ${skipped} case(s) skipped for a missing key`);
+    if (process.env.CI === 'true' || process.env.CI === '1') {
+      console.log('::warning::a keyed case never ran: set the repository secret or this path stays unverified');
+    }
+  }
   if (failed > 0) process.exitCode = 1;
 }
