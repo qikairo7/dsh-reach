@@ -1,5 +1,10 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/wordmark-light.png">
+  <img src="../assets/wordmark.png" alt="DSH-Reach" width="420">
+</picture>
+
 ### <code>web_search</code> is still <code>web_fetch</code>. Behind it, the whole internet.
 
 English | [中文](../README.md)

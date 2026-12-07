@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   node scripts/verify-translation-pairing.mjs --write README.md
 /:
-  en: f783038c7258d592
-  zh: f783038c7258d592
+  en: c5591c191d79e667
+  zh: 6a7e214aebf2440b
 /-code-web-search-code-is-still-code-web-fetch-code-behind-it-the-whole-internet-:
   en: 28a9398c8d1e224d
   zh: a8c0f17c22b5997c
