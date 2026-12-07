@@ -35,6 +35,7 @@ const loopbackFetch = (input, init) => {
 };
 
 const PUBLIC_LOOKUP = async () => [{ address: '93.184.216.34', family: 4 }];
+const PUBLIC_SUBTITLE_URL = 'https://93.184.216.34/bfs/subtitle/x.json';
 
 function httpSettings(overrides = {}) {
   return {
@@ -1169,6 +1170,32 @@ function outsideFiles() {
   return files;
 }
 
+export async function c129SubtitleFetchAssertsPublicAddress() {
+  const source = await readFile('src/tools/bili/subtitles.ts', 'utf8');
+  assert.match(source, /assertPublic:\s*true/u, '字幕请求必须在 requestJSON 上带 assertPublic: true');
+  const calls = [];
+  const original = globalThis.fetch;
+  const previousEscapeHatch = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+  delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), headers: init?.headers ?? {} });
+    return new Response(JSON.stringify({ body: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  let tracks;
+  try {
+    tracks = await readSubtitleTracks([{ lan: 'zh-CN', lan_doc: '中文', subtitle_url: 'http://127.0.0.1:9/private.json' }]);
+  } finally {
+    globalThis.fetch = original;
+    if (previousEscapeHatch !== undefined) process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousEscapeHatch;
+  }
+  assert.equal(calls.length, 0, '私网字幕地址必须在发出请求前被拒，一个字节都不许发');
+  assert.deepEqual(
+    tracks.map((track) => track.lines),
+    [[]],
+    '被拒的字幕轨道不能带回任何行',
+  );
+}
+
 export async function d31BilibiliSubtitleTransport() {
   const source = await readFile('src/tools/bili/subtitles.ts', 'utf8');
   assert.match(source, /request(?:JSON|Text)/u, '字幕 GET 必须走 src/http.ts 的 requestJSON/requestText');
@@ -1183,12 +1210,12 @@ export async function d31BilibiliSubtitleTransport() {
     });
   };
   try {
-    await readSubtitleTracks([{ lan: 'zh-CN', lan_doc: '中文', subtitle_url: 'https://i0.hdslb.com/bfs/subtitle/x.json' }]);
+    await readSubtitleTracks([{ lan: 'zh-CN', lan_doc: '中文', subtitle_url: PUBLIC_SUBTITLE_URL }]);
   } finally {
     globalThis.fetch = original;
   }
   assert.equal(seen.length, 1, '字幕只用一次 GET 取回一个语言');
-  assert.equal(seen[0].url, 'https://i0.hdslb.com/bfs/subtitle/x.json');
+  assert.equal(seen[0].url, PUBLIC_SUBTITLE_URL);
   const names = Object.keys(seen[0].headers).map((name) => name.toLowerCase());
   assert.equal(names.includes('cookie'), false, '字幕 GET 不许带 cookie 头');
   assert.ok(names.includes('user-agent') && names.includes('referer'), '字幕 GET 要带 UA 与 referer');
@@ -1215,6 +1242,7 @@ const CHECKS = {
   C22: c22FetchEntryRejectsLiterals,
   C127: c127RequestJSONPublicCheckIsOptIn,
   C128: c128AnySearchResponseBudget,
+  C129: c129SubtitleFetchAssertsPublicAddress,
   C31: c31DirectStatusPolicy,
   D20: d20TwoResponseCaps,
   D21: d21SpaShellThresholds,
