@@ -1,14 +1,78 @@
 #!/usr/bin/env node
 
 import { readFile, readdir, stat } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const require = createRequire(import.meta.url);
-const ts = require('typescript');
+import { LanguageVariant, SyntaxKind } from 'typescript/unstable/ast';
+import { createScanner } from 'typescript/unstable/ast/scanner';
 
 const ROOT = 'src';
+
+const MODIFIERS = new Set([
+  SyntaxKind.PublicKeyword,
+  SyntaxKind.PrivateKeyword,
+  SyntaxKind.ProtectedKeyword,
+  SyntaxKind.StaticKeyword,
+  SyntaxKind.AsyncKeyword,
+  SyntaxKind.ReadonlyKeyword,
+  SyntaxKind.AbstractKeyword,
+  SyntaxKind.OverrideKeyword,
+  SyntaxKind.DeclareKeyword,
+]);
+
+const ACCESSOR_KEYWORDS = new Set([SyntaxKind.GetKeyword, SyntaxKind.SetKeyword]);
+
+const TRIVIA = new Set([
+  SyntaxKind.NewLineTrivia,
+  SyntaxKind.WhitespaceTrivia,
+  SyntaxKind.SingleLineCommentTrivia,
+  SyntaxKind.MultiLineCommentTrivia,
+  SyntaxKind.ConflictMarkerTrivia,
+]);
+
+const REGEX_ALLOWED_AFTER = new Set([
+  SyntaxKind.OpenParenToken,
+  SyntaxKind.OpenBracketToken,
+  SyntaxKind.OpenBraceToken,
+  SyntaxKind.CommaToken,
+  SyntaxKind.SemicolonToken,
+  SyntaxKind.ColonToken,
+  SyntaxKind.QuestionToken,
+  SyntaxKind.EqualsToken,
+  SyntaxKind.ExclamationToken,
+  SyntaxKind.AmpersandToken,
+  SyntaxKind.AmpersandAmpersandToken,
+  SyntaxKind.BarToken,
+  SyntaxKind.BarBarToken,
+  SyntaxKind.PlusToken,
+  SyntaxKind.MinusToken,
+  SyntaxKind.AsteriskToken,
+  SyntaxKind.PercentToken,
+  SyntaxKind.CaretToken,
+  SyntaxKind.TildeToken,
+  SyntaxKind.LessThanToken,
+  SyntaxKind.GreaterThanToken,
+  SyntaxKind.SlashToken,
+  SyntaxKind.ReturnKeyword,
+  SyntaxKind.TypeOfKeyword,
+  SyntaxKind.InstanceOfKeyword,
+  SyntaxKind.InKeyword,
+  SyntaxKind.OfKeyword,
+  SyntaxKind.NewKeyword,
+  SyntaxKind.DeleteKeyword,
+  SyntaxKind.VoidKeyword,
+  SyntaxKind.ThrowKeyword,
+  SyntaxKind.CaseKeyword,
+  SyntaxKind.DoKeyword,
+  SyntaxKind.ElseKeyword,
+  SyntaxKind.YieldKeyword,
+  SyntaxKind.AwaitKeyword,
+]);
+
+const OPENERS = new Set([SyntaxKind.OpenParenToken, SyntaxKind.OpenBracketToken, SyntaxKind.OpenBraceToken]);
+
+const CLOSERS = new Set([SyntaxKind.CloseParenToken, SyntaxKind.CloseBracketToken, SyntaxKind.CloseBraceToken]);
 
 function label(file) {
   const local = relative(process.cwd(), file).split('\\').join('/');
@@ -34,28 +98,255 @@ export async function collect(roots = [ROOT]) {
   return [...new Set(found)].sort();
 }
 
-function signatureOf(method, file) {
-  const params = method.parameters.map((param) => param.getText(file).replace(/\s+/gu, ' ').trim()).join(', ');
-  const returnType = method.type === undefined ? null : method.type.getText(file).replace(/\s+/gu, ' ').trim();
-  return { params, returnType };
+function tokenize(source) {
+  const tokens = [];
+  const scanner = createScanner(false, LanguageVariant.Standard, source, 0, source.length);
+  let templateDepth = 0;
+  let previous = null;
+  let lastEnd = -1;
+  for (;;) {
+    let kind = scanner.scan();
+    if (kind === SyntaxKind.EndOfFile) break;
+    if (kind === SyntaxKind.CloseBraceToken && templateDepth > 0) kind = scanner.reScanTemplateToken();
+    if (kind === SyntaxKind.SlashToken && REGEX_ALLOWED_AFTER.has(previous)) kind = scanner.reScanSlashToken();
+    const start = scanner.getTokenStart();
+    const end = scanner.getTokenEnd();
+    if (end <= lastEnd) break;
+    lastEnd = end;
+    if (kind === SyntaxKind.TemplateHead) templateDepth += 1;
+    else if (kind === SyntaxKind.TemplateTail && templateDepth > 0) templateDepth -= 1;
+    tokens.push({ kind, start, end });
+    if (!TRIVIA.has(kind)) previous = kind;
+  }
+  return tokens;
 }
 
-export function parseClasses(source, fileName) {
-  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
-  const classes = [];
-  const visit = (node) => {
-    if (ts.isClassDeclaration(node) && node.name !== undefined) {
-      const methods = new Map();
-      for (const member of node.members) {
-        if (ts.isMethodDeclaration(member) && ts.isIdentifier(member.name)) {
-          methods.set(member.name.text, signatureOf(member, file));
-        }
-      }
-      classes.push({ name: node.name.text, methods });
+function normalize(text) {
+  return text.replace(/\s+/gu, ' ').trim();
+}
+
+function isTrivia(kind) {
+  return kind === SyntaxKind.NewLineTrivia || kind === SyntaxKind.WhitespaceTrivia;
+}
+
+function significant(tokens, from) {
+  let index = from;
+  while (index < tokens.length && isTrivia(tokens[index].kind)) index += 1;
+  return index;
+}
+
+function matchBracket(tokens, openIndex) {
+  let depth = 0;
+  for (let index = openIndex; index < tokens.length; index += 1) {
+    const kind = tokens[index].kind;
+    if (OPENERS.has(kind)) depth += 1;
+    else if (CLOSERS.has(kind)) {
+      depth -= 1;
+      if (depth === 0) return index;
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(file);
+  }
+  return -1;
+}
+
+function splitParams(source, tokens, openIndex, closeIndex) {
+  const inner = tokens.slice(openIndex + 1, closeIndex);
+  if (inner.length === 0) return '';
+  const parts = [];
+  let depth = 0;
+  let current = [];
+  for (const token of inner) {
+    if (OPENERS.has(token.kind)) depth += 1;
+    else if (CLOSERS.has(token.kind)) depth -= 1;
+    if (token.kind === SyntaxKind.CommaToken && depth === 0) {
+      if (current.length > 0) parts.push(current);
+      current = [];
+      continue;
+    }
+    if (isTrivia(token.kind)) continue;
+    current.push(token);
+  }
+  if (current.length > 0) parts.push(current);
+  return parts
+    .map((part) => normalize(source.slice(part[0].start, part[part.length - 1].end)))
+    .filter((text) => text !== '')
+    .join(', ');
+}
+
+function returnTypeOf(source, tokens, from) {
+  const start = significant(tokens, from);
+  if (start >= tokens.length || tokens[start].kind !== SyntaxKind.ColonToken) return null;
+  const typeStart = significant(tokens, start + 1);
+  if (typeStart >= tokens.length) return null;
+  const TYPE_PRECEDERS = new Set([
+    SyntaxKind.ColonToken,
+    SyntaxKind.BarToken,
+    SyntaxKind.AmpersandToken,
+    SyntaxKind.EqualsToken,
+    SyntaxKind.OpenParenToken,
+    SyntaxKind.CommaToken,
+    SyntaxKind.LessThanToken,
+    SyntaxKind.OpenBracketToken,
+  ]);
+  let depth = 0;
+  let angle = 0;
+  let previous = SyntaxKind.ColonToken;
+  for (let index = typeStart; index < tokens.length; index += 1) {
+    const kind = tokens[index].kind;
+    if (kind === SyntaxKind.OpenBraceToken && depth === 0 && angle === 0 && !TYPE_PRECEDERS.has(previous)) {
+      const text = normalize(source.slice(tokens[typeStart].start, tokens[index - 1].end));
+      return text === '' ? null : text;
+    }
+    if (kind === SyntaxKind.LessThanToken && depth === 0) {
+      angle += 1;
+      previous = kind;
+      continue;
+    }
+    if (kind === SyntaxKind.GreaterThanToken && depth === 0 && angle > 0) {
+      angle -= 1;
+      previous = kind;
+      continue;
+    }
+    if (OPENERS.has(kind)) depth += 1;
+    else if (CLOSERS.has(kind)) {
+      if (depth === 0) {
+        const text = normalize(source.slice(tokens[typeStart].start, tokens[index - 1].end));
+        return text === '' ? null : text;
+      }
+      depth -= 1;
+    } else if (depth === 0 && angle === 0 && kind === SyntaxKind.SemicolonToken) {
+      const text = normalize(source.slice(tokens[typeStart].start, tokens[index - 1].end));
+      return text === '' ? null : text;
+    }
+    previous = kind;
+  }
+  return null;
+}
+
+function classBodies(tokens) {
+  const bodies = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index].kind !== SyntaxKind.ClassKeyword) continue;
+    const nameIndex = significant(tokens, index + 1);
+    if (nameIndex >= tokens.length || tokens[nameIndex].kind !== SyntaxKind.Identifier) continue;
+    let cursor = nameIndex + 1;
+    while (cursor < tokens.length && tokens[cursor].kind !== SyntaxKind.OpenBraceToken) cursor += 1;
+    if (cursor >= tokens.length) continue;
+    const closeIndex = matchBracket(tokens, cursor);
+    if (closeIndex < 0) continue;
+    bodies.push({ name: tokens[nameIndex], open: cursor, close: closeIndex });
+    index = closeIndex;
+  }
+  return bodies;
+}
+
+function methodsOf(source, tokens, body) {
+  const methods = new Map();
+  let index = body.open + 1;
+  let expectMember = true;
+  while (index < body.close) {
+    const token = tokens[index];
+    if (isTrivia(token.kind) || token.kind === SyntaxKind.SemicolonToken) {
+      if (token.kind === SyntaxKind.SemicolonToken) expectMember = true;
+      index += 1;
+      continue;
+    }
+    if (!expectMember) {
+      if (OPENERS.has(token.kind)) {
+        const close = matchBracket(tokens, index);
+        index = close < 0 ? body.close : close + 1;
+        if (tokens[index - 1]?.kind === SyntaxKind.CloseBraceToken) expectMember = true;
+        continue;
+      }
+      index += 1;
+      if (token.kind === SyntaxKind.CloseBraceToken) expectMember = true;
+      continue;
+    }
+    if (MODIFIERS.has(token.kind)) {
+      index += 1;
+      continue;
+    }
+    if (ACCESSOR_KEYWORDS.has(token.kind)) {
+      const nameIndex = significant(tokens, index + 1);
+      const parenIndex = significant(tokens, nameIndex + 1);
+      if (
+        nameIndex < tokens.length &&
+        tokens[nameIndex].kind === SyntaxKind.Identifier &&
+        parenIndex < tokens.length &&
+        tokens[parenIndex].kind === SyntaxKind.OpenParenToken
+      ) {
+        const closeIndex = matchBracket(tokens, parenIndex);
+        if (closeIndex < 0) break;
+        let cursor = closeIndex + 1;
+        while (
+          cursor < tokens.length &&
+          tokens[cursor].kind !== SyntaxKind.OpenBraceToken &&
+          tokens[cursor].kind !== SyntaxKind.SemicolonToken
+        ) {
+          if (tokens[cursor].kind === SyntaxKind.ColonToken) cursor += 1;
+          cursor += 1;
+        }
+        const bodyClose = tokens[cursor]?.kind === SyntaxKind.OpenBraceToken ? matchBracket(tokens, cursor) : cursor;
+        index = bodyClose < 0 ? body.close : bodyClose + 1;
+        expectMember = true;
+        continue;
+      }
+      const nextOfKeyword = significant(tokens, index + 1);
+      if (nextOfKeyword < tokens.length && tokens[nextOfKeyword].kind === SyntaxKind.OpenParenToken) {
+        const closeIndex = matchBracket(tokens, nextOfKeyword);
+        if (closeIndex < 0) break;
+        const params = splitParams(source, tokens, nextOfKeyword, closeIndex);
+        const returnType = returnTypeOf(source, tokens, closeIndex + 1);
+        methods.set(source.slice(token.start, token.end), { params, returnType });
+        index = closeIndex + 1;
+        expectMember = false;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+    const next = significant(tokens, index + 1);
+    if (token.kind === SyntaxKind.Identifier && next < tokens.length && tokens[next].kind === SyntaxKind.OpenParenToken) {
+      const closeIndex = matchBracket(tokens, next);
+      if (closeIndex < 0) break;
+      const params = splitParams(source, tokens, next, closeIndex);
+      const returnType = returnTypeOf(source, tokens, closeIndex + 1);
+      methods.set(source.slice(token.start, token.end), { params, returnType });
+      const afterType = significant(tokens, closeIndex + 1);
+      let bodyOpen = afterType;
+      if (returnType !== null) {
+        while (
+          bodyOpen < tokens.length &&
+          tokens[bodyOpen].kind !== SyntaxKind.OpenBraceToken &&
+          tokens[bodyOpen].kind !== SyntaxKind.SemicolonToken
+        )
+          bodyOpen += 1;
+      }
+      if (tokens[bodyOpen]?.kind === SyntaxKind.OpenBraceToken) {
+        const bodyClose = matchBracket(tokens, bodyOpen);
+        index = bodyClose < 0 ? body.close : bodyClose + 1;
+        expectMember = true;
+        continue;
+      }
+      index = bodyOpen + 1;
+      expectMember = true;
+      continue;
+    }
+    if (OPENERS.has(token.kind)) {
+      const close = matchBracket(tokens, index);
+      index = close < 0 ? body.close : close + 1;
+      continue;
+    }
+    index += 1;
+  }
+  return methods;
+}
+
+export function parseClasses(source, _fileName) {
+  const tokens = tokenize(source);
+  const classes = [];
+  for (const body of classBodies(tokens)) {
+    classes.push({ name: source.slice(body.name.start, body.name.end), methods: methodsOf(source, tokens, body) });
+  }
   return classes;
 }
 

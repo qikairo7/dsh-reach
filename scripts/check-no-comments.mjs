@@ -4,7 +4,8 @@ import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import ts from 'typescript';
+import { LanguageVariant, SyntaxKind } from 'typescript/unstable/ast';
+import { computeLineStarts, createScanner } from 'typescript/unstable/ast/scanner';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOTS = ['scripts', 'src', 'internal/gates', 'internal/publish', '.github'];
@@ -12,60 +13,53 @@ const YAML_FILE = /\.ya?ml$/u;
 const SCANNED_FILE = /\.(?:mjs|ts|ya?ml)$/u;
 const LIST_FLAG = '--list';
 const YAML_EXEMPT = /^\.i18n\//u;
+const COMMENT_KINDS = new Set([SyntaxKind.SingleLineCommentTrivia, SyntaxKind.MultiLineCommentTrivia]);
+const TRIVIA_KINDS = new Set([
+  SyntaxKind.SingleLineCommentTrivia,
+  SyntaxKind.MultiLineCommentTrivia,
+  SyntaxKind.NewLineTrivia,
+  SyntaxKind.WhitespaceTrivia,
+  SyntaxKind.ConflictMarkerTrivia,
+]);
 
-function literalSpans(file, text) {
-  const scriptKind = file.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JS;
-  const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind);
-  const spans = [];
-  const visit = (node) => {
-    if (ts.isTemplateExpression(node) || ts.isStringLiteralLike(node) || ts.isRegularExpressionLiteral(node)) {
-      spans.push([node.getStart(sourceFile), node.getEnd()]);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
-  return spans;
-}
-
-function blankRange(chars, start, end) {
-  for (let index = start; index < end && index < chars.length; index += 1) {
-    if (chars[index] !== '\n' && chars[index] !== '\r') chars[index] = ' ';
-  }
-}
-
-function sanitizedText(file, text) {
-  const chars = text.split('');
-  if (text.startsWith('#!')) {
-    const lineEnd = text.indexOf('\n');
-    blankRange(chars, 0, lineEnd < 0 ? text.length : lineEnd);
-  }
-  for (const [start, end] of literalSpans(file, text)) blankRange(chars, start, end);
-  return chars.join('');
-}
-
-function commentTokens(text) {
-  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, text);
-  const tokens = [];
-  for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
-    if (kind === ts.SyntaxKind.SlashToken) kind = scanner.reScanSlashToken();
-    if (kind === ts.SyntaxKind.SingleLineCommentTrivia || kind === ts.SyntaxKind.MultiLineCommentTrivia) {
-      tokens.push({
-        start: scanner.getTokenPos(),
-        end: scanner.getTextPos(),
-        single: kind === ts.SyntaxKind.SingleLineCommentTrivia,
-      });
-    }
-  }
-  return tokens;
-}
-
-function lineStartsOf(text) {
-  const starts = [0];
-  for (let index = 0; index < text.length; index += 1) {
-    if (text[index] === '\n') starts.push(index + 1);
-  }
-  return starts;
-}
+const REGEX_ALLOWED_AFTER = new Set([
+  SyntaxKind.OpenParenToken,
+  SyntaxKind.OpenBracketToken,
+  SyntaxKind.OpenBraceToken,
+  SyntaxKind.CommaToken,
+  SyntaxKind.SemicolonToken,
+  SyntaxKind.ColonToken,
+  SyntaxKind.QuestionToken,
+  SyntaxKind.EqualsToken,
+  SyntaxKind.ExclamationToken,
+  SyntaxKind.AmpersandToken,
+  SyntaxKind.AmpersandAmpersandToken,
+  SyntaxKind.BarToken,
+  SyntaxKind.BarBarToken,
+  SyntaxKind.PlusToken,
+  SyntaxKind.MinusToken,
+  SyntaxKind.AsteriskToken,
+  SyntaxKind.PercentToken,
+  SyntaxKind.CaretToken,
+  SyntaxKind.TildeToken,
+  SyntaxKind.LessThanToken,
+  SyntaxKind.GreaterThanToken,
+  SyntaxKind.SlashToken,
+  SyntaxKind.ReturnKeyword,
+  SyntaxKind.TypeOfKeyword,
+  SyntaxKind.InstanceOfKeyword,
+  SyntaxKind.InKeyword,
+  SyntaxKind.OfKeyword,
+  SyntaxKind.NewKeyword,
+  SyntaxKind.DeleteKeyword,
+  SyntaxKind.VoidKeyword,
+  SyntaxKind.ThrowKeyword,
+  SyntaxKind.CaseKeyword,
+  SyntaxKind.DoKeyword,
+  SyntaxKind.ElseKeyword,
+  SyntaxKind.YieldKeyword,
+  SyntaxKind.AwaitKeyword,
+]);
 
 function lineOf(starts, offset) {
   let low = 0;
@@ -75,17 +69,46 @@ function lineOf(starts, offset) {
     if (starts[mid] <= offset) low = mid;
     else high = mid - 1;
   }
-  return low;
+  return low + 1;
 }
 
-export function scanText(text, file = '') {
-  const sanitized = sanitizedText(file, text);
-  const starts = lineStartsOf(sanitized);
+export function scanText(text, _file = '') {
+  const starts = computeLineStarts(text);
   const hits = new Set();
-  for (const token of commentTokens(sanitized)) {
-    const first = lineOf(starts, token.start);
-    const last = lineOf(starts, Math.max(token.start, token.end - 1));
-    for (let line = first; line <= last; line += 1) hits.add(line + 1);
+  const scanner = createScanner(false, LanguageVariant.Standard, text, 0, text.length);
+  let shebangEnd = 0;
+  if (text.startsWith('#!')) {
+    const lineEnd = text.indexOf('\n');
+    shebangEnd = lineEnd < 0 ? text.length : lineEnd;
+  }
+  let previous = null;
+  let lastEnd = -1;
+  let templateDepth = 0;
+  for (;;) {
+    let kind = scanner.scan();
+    if (kind === SyntaxKind.EndOfFile) break;
+    if (kind === SyntaxKind.CloseBraceToken && templateDepth > 0) {
+      kind = scanner.reScanTemplateToken();
+    }
+    if (kind === SyntaxKind.SlashToken && (previous === null || REGEX_ALLOWED_AFTER.has(previous))) {
+      kind = scanner.reScanSlashToken();
+    }
+    const start = scanner.getTokenStart();
+    const end = scanner.getTokenEnd();
+    if (end <= lastEnd) break;
+    lastEnd = Math.max(lastEnd, end);
+    if (kind === SyntaxKind.TemplateHead) templateDepth += 1;
+    else if (kind === SyntaxKind.TemplateTail && templateDepth > 0) templateDepth -= 1;
+    if (COMMENT_KINDS.has(kind)) {
+      if (start >= shebangEnd) {
+        const first = lineOf(starts, start);
+        const last = lineOf(starts, Math.max(start, end - 1));
+        for (let line = first; line <= last; line += 1) hits.add(line);
+      }
+      continue;
+    }
+    if (TRIVIA_KINDS.has(kind)) continue;
+    previous = kind;
   }
   return [...hits].sort((left, right) => left - right);
 }
