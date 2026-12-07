@@ -154,7 +154,7 @@ jobs:
           (cd pack && sha256sum -- *.tgz > SHA256SUMS)
           cat pack/SHA256SUMS
 
-      - name: Verify the npm token
+      - name: Preflight the npm publish
         if: vars.NPM_PUBLISH == 'true' && (steps.target.outputs.publish == 'true' || github.event_name == 'workflow_run')
         shell: bash
         env:
@@ -164,6 +164,7 @@ jobs:
           npm install -g npm@11
           printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > .npmrc
           npm whoami --registry=https://registry.npmjs.org/
+          npm publish "./${{ steps.pack.outputs.tarball }}" --provenance --access public --dry-run
 
       - name: Tag and create the GitHub Release
         if: steps.target.outputs.publish == 'true' || github.event_name == 'workflow_run'
@@ -187,4 +188,4 @@ jobs:
         if: vars.NPM_PUBLISH == 'true' && (steps.target.outputs.publish == 'true' || github.event_name == 'workflow_run')
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish "${{ steps.pack.outputs.tarball }}" --provenance --access public
+        run: npm publish "./${{ steps.pack.outputs.tarball }}" --provenance --access public
