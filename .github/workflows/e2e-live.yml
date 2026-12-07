@@ -1,4 +1,4 @@
-name: e2e-live
+name: 02. Live E2E
 
 on:
   schedule:
