@@ -9,7 +9,7 @@
 
 English | [中文](../README.md)
 
-<a href="https://github.com/qikairo7/dsh-reach/releases">Releases</a> · <a href="https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md">Configuration</a> · <a href="https://github.com/qikairo7/dsh-reach/issues">Issues</a>
+<a href="https://github.com/qikairo7/dsh-reach/releases">Releases</a> · <a href="https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md">Configuration</a> · <a href="https://github.com/qikairo7/dsh-reach/issues">Issues</a>
 
 [![License](https://img.shields.io/badge/license-MIT-111111?style=flat-square)](../LICENSE)
 [![powered by dsh](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
@@ -50,7 +50,7 @@ The table below is generated from the code.
 | Zhihu web search  | ✓      |       | Required     | 5,000 requests a day                                       | [Sign up](https://developer.zhihu.com)                           |
 | Zhihu site search | ✓      |       | Required     | 5,000 requests a day, counted separately from web search   | [Sign up](https://developer.zhihu.com)                           |
 | AIHOT             | ✓      |       | None         | No key, 60 requests a minute                               | [API page](https://aihot.news/agent?tab=api)                     |
-| Bing              | ✓      |       | None         | Not published                                              | None                                                             |
+| Bing              | ✓      |       | None         | Not published                                              | Not needed                                                       |
 | GitHub            | ✓      | ✓     | Optional     | 10 searches a minute, 60 fetches an hour                   | [Create a token](https://github.com/settings/tokens)             |
 | X                 | ✓      |       | Login cookie | Rate-limited by the website                                | [Log in](https://x.com)                                          |
 | Bilibili          | ✓      | ✓     | Login cookie | Rate-limited by the website                                | [Log in](https://www.bilibili.com)                               |
@@ -58,7 +58,7 @@ The table below is generated from the code.
 | Tavily            | ✓      | ✓     | Optional     | 1,000 credits a month                                      | [Sign up](https://app.tavily.com)                                |
 | Firecrawl         | ✓      | ✓     | Optional     | 1,000 credits a month, 20,000 more through a referral link | [Referral link](https://www.firecrawl.dev/referral?rid=WUS6B3V8) |
 | Crawl4AI          | ✓      | ✓     | Required     | 1,000 credits a month                                      | [Referral link](https://crawl4ai.com/r/qhyqhy-aaf3)              |
-| Direct HTTP       |        | ✓     | None         | Your machine connects directly                             | None                                                             |
+| Direct HTTP       |        | ✓     | None         | Your machine connects directly                             | Not needed                                                       |
 
 Semantic deduplication uses embedding models from SiliconFlow. It is not a search or fetch source. Without a key, results are merged by URL only.
 
@@ -108,7 +108,7 @@ Run `git pull` in the checkout, then run `dsh plugin --profile web add .` again,
 
 All settings live on the plugin's details page. Enter keys in the credentials section. The settings page writes them to the credential store of DeepSeek Harness and never to a file. Fields that end in `ApiKeyEnv` take a reference name only, and the default is the environment variable name. Resolution checks the credential store first and the matching environment variable second, so environment variables work in CI. The settings page shows whether a key is stored and never displays the key.
 
-The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md) lists every field, its default, and each provider's quota.
+The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md) lists every field, its default, and each provider's quota.
 
 ![Settings page: the three search quality presets and the backend list](https://github.com/qikairo7/dsh-reach/raw/main/assets/settings-quality.png)
 

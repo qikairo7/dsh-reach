@@ -11,7 +11,7 @@ DSH-Reach adds search and fetch backends to DeepSeek Harness. This guide covers 
 - Improve the documentation. Open a pull request, or open an issue naming the page and the sentence.
 - Contribute code. Fix a bug, add a feature, or improve performance. The flow is below.
 
-For a usage question, read the [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md) first.
+For a usage question, read the [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md) first.
 
 ## Repository layout
 
@@ -55,7 +55,7 @@ pnpm check
 
 When `pnpm check` exits with code 0, the environment is ready. It runs the type check, the build, the syntax check, lint, format, the invariant gates, and the documentation check.
 
-To try the plugin inside DeepSeek Harness, follow "Install from source" in the README. The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md) describes every field.
+To try the plugin inside DeepSeek Harness, follow "Install from source" in the README. The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md) describes every field.
 
 ## Submit a change
 

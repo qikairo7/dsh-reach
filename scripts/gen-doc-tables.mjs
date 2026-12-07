@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
@@ -12,12 +12,57 @@ import { SETTINGS_SPEC, settingDefault } from '../src/settings.ts';
 import { loadClientDefinition } from './helpers/client-fixture.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const DOC_PATH = join(root, 'docs/configuration.md');
+const DOC_PATHS = { zh: join(root, 'docs/configuration.md'), en: join(root, 'docs/configuration.en.md') };
 
 const FIELD_MARKER = 'fields';
 const BACKEND_MARKER = 'backends';
 
-const CAPABILITY_TEXT = { search: '搜索', fetch: '抓取' };
+const CAPABILITY_TEXT = {
+  zh: { search: '搜索', fetch: '抓取' },
+  en: { search: 'Search', fetch: 'Fetch' },
+};
+
+const FIELD_HEADERS = {
+  zh: ['字段', '默认值', '取值范围', '说明'],
+  en: ['Field', 'Default', 'Range', 'Description'],
+};
+
+const BACKEND_HEADERS = {
+  zh: ['后端 id', '显示名', '能力', '档位', '要 Key 吗', '额度', '官网', '注册'],
+  en: ['Backend id', 'Display name', 'Capabilities', 'Tier', 'Key required', 'Quota', 'Website', 'Sign up'],
+};
+
+const EMPTY_TEXT = { zh: '空', en: 'Empty' };
+
+const RANGE_TEXT = {
+  zh: {
+    enumSeparator: '、',
+    boolean: '`true`、`false`',
+    between: (min, max) => `${min}～${max}`,
+    atLeast: (min) => `${min} 以上`,
+    number: '数值',
+    order: '逗号分隔的后端 id',
+    credentialRef: '环境变量名',
+    string: '字符串',
+  },
+  en: {
+    enumSeparator: ', ',
+    boolean: '`true`, `false`',
+    between: (min, max) => `${min} to ${max}`,
+    atLeast: (min) => `${min} or more`,
+    number: 'Number',
+    order: 'Comma-separated backend ids',
+    credentialRef: 'Environment variable name',
+    string: 'String',
+  },
+};
+
+const KEY_REQUIREMENT = {
+  zh: { none: '不需要', optional: '可选', required: '必需', cookie: '必需（Cookie）' },
+  en: { none: 'No', optional: 'Optional', required: 'Required', cookie: 'Required (cookie)' },
+};
+
+const SHARED_SETTINGS = { zh: (label) => `与${label}共用一组设置`, en: (label) => `Shares settings with ${label}` };
 
 const BACKEND_TABLE_NAMES = {
   zhihu: { zh: '知乎全网搜索', en: 'Zhihu web search' },
@@ -62,14 +107,6 @@ const README_QUOTA = {
   firecrawl: { zh: '1,000 credits/月，推荐链接注册多送 20,000', en: '1,000 credits a month, 20,000 more through a referral link' },
   crawl4ai: { zh: '1,000 credits/月', en: '1,000 credits a month' },
   http: { zh: '你的机器直接出网', en: 'Your machine connects directly' },
-};
-
-const README_SIGNUP_LABELS = {
-  注册: 'Sign up',
-  'API 页': 'API page',
-  '建 Token': 'Create a token',
-  登录: 'Log in',
-  推荐链接: 'Referral link',
 };
 
 const README_HEADERS = {
@@ -138,30 +175,31 @@ function cell(text) {
   return String(text).replace(/\r?\n/gu, ' ').replace(/\\/gu, '\\\\').replace(/\|/gu, '\\|').trim();
 }
 
-function formatDefault(spec) {
+function formatDefault(spec, lang) {
   const value = settingDefault(spec);
-  if (Array.isArray(value)) return value.length === 0 ? '空' : `\`${value.join(',')}\``;
+  if (Array.isArray(value)) return value.length === 0 ? EMPTY_TEXT[lang] : `\`${value.join(',')}\``;
   if (typeof value === 'boolean') return `\`${value}\``;
   if (typeof value === 'number') return String(value);
-  if (typeof value === 'string') return value === '' ? '空' : `\`${value}\``;
+  if (typeof value === 'string') return value === '' ? EMPTY_TEXT[lang] : `\`${value}\``;
   return String(value);
 }
 
-function formatRange(spec) {
+function formatRange(spec, lang) {
+  const text = RANGE_TEXT[lang];
   switch (spec.kind) {
     case 'enum':
     case 'failure-classes':
-      return spec.values.map((value) => `\`${value}\``).join('、');
+      return spec.values.map((value) => `\`${value}\``).join(text.enumSeparator);
     case 'boolean':
-      return '`true`、`false`';
+      return text.boolean;
     case 'number':
-      if (spec.min !== undefined && spec.max !== undefined) return `${spec.min}～${spec.max}`;
-      if (spec.min !== undefined) return `${spec.min} 以上`;
-      return '数值';
+      if (spec.min !== undefined && spec.max !== undefined) return text.between(spec.min, spec.max);
+      if (spec.min !== undefined) return text.atLeast(spec.min);
+      return text.number;
     case 'order':
-      return '逗号分隔的后端 id';
+      return text.order;
     case 'string':
-      return spec.role === 'credential-ref' ? '环境变量名' : '字符串';
+      return spec.role === 'credential-ref' ? text.credentialRef : text.string;
     default:
       return '';
   }
@@ -181,9 +219,14 @@ function helpText(map, spec) {
   return text;
 }
 
-function fieldTable(map) {
-  const rows = SETTINGS_SPEC.map((spec) => [`\`${spec.key}\``, formatDefault(spec), cell(formatRange(spec)), cell(helpText(map, spec))]);
-  return markdown(['字段', '默认值', '取值范围', '说明'], rows);
+function fieldTable(map, lang) {
+  const rows = SETTINGS_SPEC.map((spec) => [
+    `\`${spec.key}\``,
+    formatDefault(spec, lang),
+    cell(formatRange(spec, lang)),
+    cell(helpText(map, spec)),
+  ]);
+  return markdown(FIELD_HEADERS[lang], rows);
 }
 
 function backendFor(provider, backendsById) {
@@ -201,26 +244,31 @@ function displayName(provider, map, backendsById, lang) {
   if (tableName !== undefined) return tableName[lang];
   const direct = backendsById.get(provider.id);
   if (direct !== undefined) return map[direct.labelKey];
-  return `与${map[backendFor(provider, backendsById).labelKey]}共用一组设置`;
+  return SHARED_SETTINGS[lang](map[backendFor(provider, backendsById).labelKey]);
 }
 
-function keyRequirement(provider, backendsById) {
+function localized(value, lang) {
+  return typeof value === 'string' ? value : (value?.[lang] ?? '');
+}
+
+function keyRequirement(provider, backendsById, lang) {
   const backend = backendFor(provider, backendsById);
-  if (backend.keyKind === 'none') return '不需要';
-  if (backend.keyKind === 'optional') return '可选';
-  if (backend.keyKind === 'required') return backend.special === 'cookie' ? '必需（Cookie）' : '必需';
+  if (backend.keyKind === 'none') return KEY_REQUIREMENT[lang].none;
+  if (backend.keyKind === 'optional') return KEY_REQUIREMENT[lang].optional;
+  if (backend.keyKind === 'required') return backend.special === 'cookie' ? KEY_REQUIREMENT[lang].cookie : KEY_REQUIREMENT[lang].required;
   throw new Error(`gen-doc-tables: provider "${provider.id}" has an unknown keyKind "${backend.keyKind}"`);
 }
 
-function capabilityText(provider) {
+function capabilityText(provider, lang) {
   return provider.capabilities
-    .filter((capability) => CAPABILITY_TEXT[capability] !== undefined)
-    .map((capability) => CAPABILITY_TEXT[capability])
-    .join('、');
+    .filter((capability) => CAPABILITY_TEXT[lang][capability] !== undefined)
+    .map((capability) => CAPABILITY_TEXT[lang][capability])
+    .join(lang === 'zh' ? '、' : ', ');
 }
 
-function signupCell(provider) {
-  return provider.signupUrl === null ? provider.signupLabel : `[${provider.signupLabel}](${provider.signupUrl})`;
+function signupCell(provider, lang) {
+  const label = localized(provider.signupLabel, lang);
+  return provider.signupUrl === null ? label : `[${label}](${provider.signupUrl})`;
 }
 
 function backendTable(map, client, lang) {
@@ -228,14 +276,14 @@ function backendTable(map, client, lang) {
   const rows = PROVIDER_CATALOG.map((provider) => [
     `\`${provider.id}\``,
     cell(displayName(provider, map, backendsById, lang)),
-    cell(capabilityText(provider)),
+    cell(capabilityText(provider, lang)),
     provider.tier,
-    cell(keyRequirement(provider, backendsById)),
-    cell(provider.quota),
-    cell(provider.website),
-    cell(signupCell(provider)),
+    cell(keyRequirement(provider, backendsById, lang)),
+    cell(localized(provider.quota, lang)),
+    cell(localized(provider.website, lang)),
+    cell(signupCell(provider, lang)),
   ]);
-  return markdown(['后端 id', '显示名', '能力', '档位', '要 Key 吗', '额度', '官网', '注册'], rows);
+  return markdown(BACKEND_HEADERS[lang], rows);
 }
 
 function replaceRegion(source, name, body) {
@@ -254,7 +302,7 @@ export function renderTables(source, lang = 'zh') {
   const map = maps[lang];
   if (map === undefined) throw new Error(`gen-doc-tables: no "${lang}" locale in src/client/index.ts`);
   const client = loadClientDefinition();
-  const withFields = replaceRegion(source, FIELD_MARKER, fieldTable(map));
+  const withFields = replaceRegion(source, FIELD_MARKER, fieldTable(map, lang));
   return replaceRegion(withFields, BACKEND_MARKER, backendTable(map, client, lang));
 }
 
@@ -262,8 +310,8 @@ function readmeRow(provider, map, backendsById, lang) {
   const backend = backendFor(provider, backendsById);
   const kind = backend.special === 'cookie' ? 'cookie' : backend.keyKind;
   const name = provider.id === 'x' ? 'X' : (BACKEND_TABLE_NAMES[provider.id]?.[lang] ?? map[backend.labelKey]);
-  const label = lang === 'zh' ? provider.signupLabel : README_SIGNUP_LABELS[provider.signupLabel];
-  const signup = provider.signupUrl === null ? (lang === 'zh' ? '不需要' : 'None') : `[${label}](${provider.signupUrl})`;
+  const label = localized(provider.signupLabel, lang);
+  const signup = provider.signupUrl === null ? label : `[${label}](${provider.signupUrl})`;
   const marks = ['search', 'fetch'].map((capability) => (provider.capabilities.includes(capability) ? '✓' : ''));
   return [cell(name), ...marks, cell(README_CREDENTIALS[lang][kind]), cell(README_QUOTA[provider.id][lang]), cell(signup)];
 }
@@ -385,18 +433,17 @@ function unifiedDiff(before, after, beforeLabel, afterLabel, context = 3) {
   return out.join('\n');
 }
 
-async function formatDoc(text, path = DOC_PATH) {
+async function formatDoc(text, path) {
   const options = await prettier.resolveConfig(path);
   return prettier.format(text, { ...options, filepath: path });
 }
 
 async function write(lang) {
-  const source = readFileSync(DOC_PATH, 'utf8');
-  const formatted = await formatDoc(renderTables(source, lang));
-  writeFileSync(DOC_PATH, formatted);
-  console.log(
-    `docs:gen 已写入 docs/configuration.md（字段表 ${SETTINGS_SPEC.length} 行，后端表 ${PROVIDER_CATALOG.length} 行，lang=${lang}）`,
-  );
+  const path = DOC_PATHS[lang];
+  const source = readFileSync(path, 'utf8');
+  const formatted = await formatDoc(renderTables(source, lang), path);
+  writeFileSync(path, formatted);
+  console.log(`docs:gen 已写入 ${basename(path)}（字段表 ${SETTINGS_SPEC.length} 行，后端表 ${PROVIDER_CATALOG.length} 行，lang=${lang}）`);
 }
 
 async function writeReadme(lang) {
@@ -439,31 +486,37 @@ async function checkFacts(entry) {
 }
 
 async function check(lang) {
-  const source = readFileSync(DOC_PATH, 'utf8');
-  const formatted = await formatDoc(renderTables(source, lang));
-  const current = await formatDoc(source);
-  if (current === formatted) {
-    console.log('docs:check ok：字段表与后端表与代码一致');
+  const path = DOC_PATHS[lang];
+  if (!existsSync(path)) {
+    console.error(`docs:check 失败：找不到 ${basename(path)}`);
+    process.exitCode = 1;
     return;
   }
-  console.error('docs:check 失败：生成结果与 docs/configuration.md 不一致（下面 - 是当前文档，+ 是代码生成）');
-  console.error(unifiedDiff(current, formatted, 'docs/configuration.md', '代码生成结果'));
+  const source = readFileSync(path, 'utf8');
+  const formatted = await formatDoc(renderTables(source, lang), path);
+  const current = await formatDoc(source, path);
+  if (current === formatted) {
+    console.log(`docs:check ok：${basename(path)} 字段表与后端表与代码一致`);
+    return;
+  }
+  console.error(`docs:check 失败：生成结果与 ${basename(path)} 不一致（下面 - 是当前文档，+ 是代码生成）`);
+  console.error(unifiedDiff(current, formatted, basename(path), '代码生成结果'));
   process.exitCode = 1;
 }
 
 async function main() {
   const args = process.argv.slice(2);
   const langArg = args.find((arg) => arg.startsWith('--lang='));
-  const lang = langArg === undefined ? 'zh' : langArg.slice('--lang='.length);
+  const langs = langArg === undefined ? ['zh', 'en'] : [langArg.slice('--lang='.length)];
   if (args.includes('--write')) {
-    await write(lang);
+    for (const lang of langs) await write(lang);
     await writeReadme('zh');
     await writeReadme('en');
     for (const entry of FACTS_PATHS) await writeFacts(entry);
     return;
   }
   if (args.includes('--check')) {
-    await check(lang);
+    for (const lang of langs) await check(lang);
     await checkReadme('zh');
     await checkReadme('en');
     for (const entry of FACTS_PATHS) await checkFacts(entry);

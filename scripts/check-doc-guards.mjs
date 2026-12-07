@@ -42,6 +42,7 @@ const DOC_ALLOWLIST = new Set([
   '.github/PULL_REQUEST_TEMPLATE.md',
   'AGENTS.md',
   'CONTRIBUTING.md',
+  'CODE_OF_CONDUCT.md',
   'README.md',
   'docs/CONTRIBUTING.en.md',
   'docs/README.en.md',
@@ -53,6 +54,7 @@ const DOC_ALLOWLIST = new Set([
   'docs/TRADEMARKS.en.md',
   'docs/TRADEMARKS.md',
   'docs/configuration.md',
+  'docs/configuration.en.md',
 ]);
 const checks = [];
 

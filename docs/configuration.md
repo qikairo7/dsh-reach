@@ -1,5 +1,7 @@
 # 配置
 
+[English](configuration.en.md) | 中文
+
 这页写给已经装好插件的人：15 个后端，各家的配置字段、默认值与免费额度都在这里。字段表由 [scripts/gen-doc-tables.mjs](../scripts/gen-doc-tables.mjs) 从代码里的 `SETTINGS_SPEC` 生成，`pnpm docs:check` 守着两份 key 集合相等。
 
 ## 在哪里改
@@ -216,7 +218,7 @@ SiliconFlow 不是搜索或抓取 provider，不在上表：它是质量模式�
 - id: preset-standard
   config:
     plugins:
-      # 其余条目照抄 --dump-config 的输出，这里只示意 tool-web 那一段
+      # Copy the rest from --dump-config; only the tool-web entry is shown here.
       - id: tool-web
         name: '@deepseek-ai/dsh-tool-web'
         config:

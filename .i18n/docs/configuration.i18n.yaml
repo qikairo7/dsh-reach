@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for configuration.md ↔ configuration.en.md: per heading
+# section, a hash of its English and Chinese blocks outside fenced code blocks.
+# After editing either side, bring the other along and re-record with:
+#   node scripts/verify-translation-pairing.mjs --write docs/configuration.md
+/configuration:
+  en: ba27f476b9d2a31c
+  zh: bd3ec3d4ef9a6a8a
+/configuration/where-to-change-settings:
+  en: e42ac027a207e1d6
+  zh: 29d5ee53a0b7c290
+/configuration/backends:
+  en: 81f9d40596fc95fd
+  zh: a181af11a90349bb
+/configuration/backends/what-actually-answers-without-any-key:
+  en: 31c05cdfa1b9156c
+  zh: d48966592172d106
+/configuration/how-to-supply-credentials:
+  en: 6c96f7daa6baf386
+  zh: 43c75c26e167b310
+/configuration/default-orders-and-intent-routing:
+  en: 784d1b03d9f035ad
+  zh: 90a3268f215bfae9
+/configuration/settings-fields:
+  en: d3a95b6f0128342a
+  zh: f33eb76e15b48a29
+/configuration/raise-the-web-search-summary-limit:
+  en: 2c5c3342ee4428d7
+  zh: c7988e8982c6b996
+/configuration/the-web-search-count-is-a-lower-bound:
+  en: 16f7a3a067e84e39
+  zh: cf9ab129c86c0b97
