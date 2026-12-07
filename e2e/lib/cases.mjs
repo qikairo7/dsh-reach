@@ -1,10 +1,33 @@
 import { assertNoPrivateHosts, assertShape, PRIVATE_URLS } from './harness.mjs';
 
+const FAST = { searchMode: 'fast', fetchMode: 'fast' };
+
+const HTTP_ONLY = { ...FAST, fetchOrder: 'http', cleanFetchOrder: 'http', fetchViaHostProxy: true, requestTimeoutMs: 8000 };
+
+const WRONG_SHAPE_PROVIDER = {
+  searchMode: 'fast',
+  defaultSearchOrder: 'tavily',
+  chineseSearchOrder: 'tavily',
+  requestTimeoutMs: 8000,
+  tavilyEnabled: true,
+  tavilyApiKeyEnv: 'TAVILY_API_KEY',
+  tavilyBaseURL: 'https://httpbin.org/status/204',
+};
+
+const AUTH_FAILURE_PROVIDER = {
+  searchMode: 'fast',
+  defaultSearchOrder: 'tavily',
+  chineseSearchOrder: 'tavily',
+  requestTimeoutMs: 8000,
+  tavilyEnabled: true,
+  tavilyApiKeyEnv: 'TAVILY_API_KEY',
+};
+
 const cases = [
   {
     name: 'search-fast-english',
     describe: 'fast mode answers an English query with citeable sources',
-    settings: { searchMode: 'fast', fetchMode: 'fast' },
+    settings: FAST,
     async run({ search }) {
       const result = await search.search({ query: 'TypeScript 7 release notes', maxResults: 10 }, AbortSignal.timeout(90_000));
       const problems = [...assertShape(result, this.name), ...assertNoPrivateHosts(result, this.name)];
@@ -16,7 +39,7 @@ const cases = [
   {
     name: 'search-fast-chinese',
     describe: 'fast mode answers a Chinese query with citeable sources',
-    settings: { searchMode: 'fast', fetchMode: 'fast' },
+    settings: FAST,
     async run({ search }) {
       const result = await search.search({ query: 'DeepSeek Harness 插件', maxResults: 10 }, AbortSignal.timeout(90_000));
       const problems = [...assertShape(result, this.name), ...assertNoPrivateHosts(result, this.name)];
@@ -44,7 +67,7 @@ const cases = [
   {
     name: 'fetch-public-page',
     describe: 'fetch returns readable text for a public page',
-    settings: { searchMode: 'fast', fetchMode: 'fast' },
+    settings: FAST,
     async run({ fetch }) {
       const result = await fetch.fetch({ url: 'https://example.com/' }, AbortSignal.timeout(90_000));
       const problems = [];
@@ -60,7 +83,7 @@ const cases = [
   {
     name: 'fetch-private-blocked',
     describe: 'fetch refuses private hosts with WEB_PRIVATE_URL instead of reaching them',
-    settings: { searchMode: 'fast', fetchMode: 'fast' },
+    settings: FAST,
     async run({ fetch }) {
       const problems = [];
       for (const url of PRIVATE_URLS) {
@@ -78,6 +101,118 @@ const cases = [
       return problems;
     },
   },
+  {
+    name: 'fetch-http-404',
+    describe: 'a real 404 comes back as a result carrying statusCode 404, not as a thrown error',
+    settings: HTTP_ONLY,
+    async run({ fetch }) {
+      const result = await fetch.fetch({ url: 'https://httpbin.org/status/404' }, AbortSignal.timeout(60_000));
+      const problems = [];
+      if (result.statusCode !== 404) problems.push(`${this.name}: statusCode is ${String(result.statusCode)} instead of 404`);
+      if (result.body === null || typeof result.body !== 'object') problems.push(`${this.name}: body is not an object`);
+      return problems;
+    },
+  },
+  {
+    name: 'fetch-http-429',
+    describe: 'a real 429 surfaces as a provider error instead of a silent empty page',
+    settings: HTTP_ONLY,
+    async run({ fetch }) {
+      const problems = [];
+      try {
+        const result = await fetch.fetch({ url: 'https://httpbin.org/status/429' }, AbortSignal.timeout(40_000));
+        problems.push(`${this.name}: a 429 returned statusCode ${String(result.statusCode)} instead of an error`);
+      } catch (error) {
+        if (error?.code !== 'WEB_PROVIDER_ERROR')
+          problems.push(`${this.name}: 429 failed with ${String(error?.code)} instead of WEB_PROVIDER_ERROR`);
+      }
+      return problems;
+    },
+  },
+  {
+    name: 'fetch-http-500',
+    describe: 'a real 500 surfaces as a provider error instead of a silent empty page',
+    settings: HTTP_ONLY,
+    async run({ fetch }) {
+      const problems = [];
+      try {
+        const result = await fetch.fetch({ url: 'https://httpbin.org/status/500' }, AbortSignal.timeout(40_000));
+        problems.push(`${this.name}: a 500 returned statusCode ${String(result.statusCode)} instead of an error`);
+      } catch (error) {
+        if (error?.code !== 'WEB_PROVIDER_ERROR')
+          problems.push(`${this.name}: 500 failed with ${String(error?.code)} instead of WEB_PROVIDER_ERROR`);
+      }
+      return problems;
+    },
+  },
+  {
+    name: 'search-auth-failure',
+    describe: 'a real 401 from the provider surfaces as an error instead of fabricated success',
+    modes: ['live'],
+    settings: AUTH_FAILURE_PROVIDER,
+    env: { TAVILY_API_KEY: 'invalid-key-for-e2e-probe' },
+    async run({ search }) {
+      const problems = [];
+      try {
+        const result = await search.search({ query: 'auth failure probe', maxResults: 5 }, AbortSignal.timeout(60_000));
+        problems.push(`${this.name}: a rejected key returned ${result.sources.length} source(s) instead of an error`);
+      } catch (error) {
+        if (error?.code !== 'WEB_PROVIDER_ERROR')
+          problems.push(`${this.name}: rejected key failed with ${String(error?.code)} instead of WEB_PROVIDER_ERROR`);
+        else if (!/401|Unauthorized|invalid API key/iu.test(String(error.message))) {
+          problems.push(`${this.name}: the error does not mention the 401: ${String(error.message).slice(0, 160)}`);
+        }
+      }
+      return problems;
+    },
+  },
+  {
+    name: 'search-wrong-shape-response',
+    describe: 'a 204 with no body is rejected as an invalid response instead of turning into zero sources',
+    settings: WRONG_SHAPE_PROVIDER,
+    env: { TAVILY_API_KEY: 'invalid-key-for-e2e-probe' },
+    async run({ search }) {
+      const problems = [];
+      try {
+        const result = await search.search({ query: 'wrong shape probe', maxResults: 5 }, AbortSignal.timeout(60_000));
+        problems.push(`${this.name}: an empty body returned ${result.sources.length} source(s) instead of an error`);
+      } catch (error) {
+        if (error?.code !== 'WEB_PROVIDER_ERROR')
+          problems.push(`${this.name}: empty body failed with ${String(error?.code)} instead of WEB_PROVIDER_ERROR`);
+        else if (!/not an object|invalid/iu.test(String(error.message))) {
+          problems.push(`${this.name}: the error does not name the invalid response: ${String(error.message).slice(0, 160)}`);
+        }
+      }
+      return problems;
+    },
+  },
+  {
+    name: 'fetch-timeout',
+    describe: 'a backend that outlives the budget reports a timeout instead of hanging',
+    modes: ['live'],
+    settings: { ...FAST, fetchOrder: 'http', cleanFetchOrder: 'http', fetchViaHostProxy: true, requestTimeoutMs: 2000 },
+    async run({ fetch }) {
+      const problems = [];
+      const startedAt = Date.now();
+      try {
+        const result = await fetch.fetch({ url: 'https://httpbin.org/delay/10' }, AbortSignal.timeout(30_000));
+        problems.push(`${this.name}: a slow backend returned statusCode ${String(result.statusCode)} instead of a timeout`);
+      } catch (error) {
+        if (error?.code !== 'WEB_PROVIDER_ERROR')
+          problems.push(`${this.name}: timeout failed with ${String(error?.code)} instead of WEB_PROVIDER_ERROR`);
+        else if (!/timed out|timeout/iu.test(String(error.message))) {
+          problems.push(`${this.name}: the error does not mention the timeout: ${String(error.message).slice(0, 160)}`);
+        }
+      }
+      const elapsed = Date.now() - startedAt;
+      if (elapsed > 20_000) problems.push(`${this.name}: took ${elapsed}ms, the budget did not bound it`);
+      return problems;
+    },
+  },
 ];
+
+export function casesFor(mode) {
+  return cases.filter((entry) => entry.modes === undefined || entry.modes.includes(mode));
+}
 
 export default cases;

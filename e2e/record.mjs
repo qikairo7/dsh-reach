@@ -1,25 +1,25 @@
 #!/usr/bin/env node
 
-import cases from './lib/cases.mjs';
+import { select } from './lib/run.mjs';
 import { createHarness, readEnvFile } from './lib/harness.mjs';
 import { installRecorder } from './lib/recorder.mjs';
 
 const filters = process.argv.slice(2);
-const chosen = filters.length === 0 ? cases : cases.filter((entry) => filters.some((filter) => entry.name.includes(filter)));
+const chosen = select(filters, 'replay');
 if (chosen.length === 0) {
-  console.error('e2e record: no case matched the filter');
+  console.error('e2e record: no replayable case matched the filter');
   process.exitCode = 2;
 } else {
-  const env = readEnvFile();
-  const available = Object.keys(env).filter((key) => env[key].length > 0).length;
-  console.log(`e2e record: ${chosen.length} case(s), ${available} environment variable(s) available`);
+  const available = Object.keys(readEnvFile()).filter((key) => readEnvFile()[key].length > 0).length;
+  console.log(`e2e record: ${chosen.length} case(s), ${available} environment variable(s) present but unused`);
+  console.log('e2e record: fixtures are recorded keyless so that replay never depends on this machine');
   let failed = 0;
   for (const entry of chosen) {
     const recorder = installRecorder(entry.name);
     let problems = [];
     let error;
     try {
-      const harness = createHarness({ overrides: entry.settings ?? {}, env });
+      const harness = createHarness({ overrides: entry.settings ?? {}, env: entry.env ?? {} });
       problems = await entry.run(harness);
     } catch (failure) {
       error = failure;

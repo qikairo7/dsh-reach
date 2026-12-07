@@ -1,6 +1,4 @@
-import { readdirSync } from 'node:fs';
-
-import cases from './cases.mjs';
+import cases, { casesFor } from './cases.mjs';
 import { installReplay } from './recorder.mjs';
 
 export function parseArgs(argv) {
@@ -16,20 +14,10 @@ export function parseArgs(argv) {
   return { filters, strict, keepGoing };
 }
 
-export function select(filters) {
-  if (filters.length === 0) return cases;
-  return cases.filter((entry) => filters.some((filter) => entry.name.includes(filter)));
-}
-
-export function fixtureNames() {
-  try {
-    return readdirSync(new URL('../fixtures/', import.meta.url))
-      .filter((name) => name.endsWith('.json'))
-      .map((name) => name.slice(0, -'.json'.length))
-      .sort();
-  } catch {
-    return [];
-  }
+export function select(filters, mode) {
+  const pool = mode === undefined ? cases : casesFor(mode);
+  if (filters.length === 0) return pool;
+  return pool.filter((entry) => filters.some((filter) => entry.name.includes(filter)));
 }
 
 export async function runReplayCase(entry, { strict }) {
@@ -39,7 +27,7 @@ export async function runReplayCase(entry, { strict }) {
   let error;
   try {
     const { createHarness } = await import('./harness.mjs');
-    const harness = createHarness({ overrides: entry.settings ?? {}, env: {} });
+    const harness = createHarness({ overrides: entry.settings ?? {}, env: entry.env ?? {} });
     problems = await entry.run(harness);
   } catch (failure) {
     error = failure;

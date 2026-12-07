@@ -3,9 +3,9 @@
 import { formatLine, parseArgs, runReplayCase, select } from './lib/run.mjs';
 
 const { filters, strict, keepGoing } = parseArgs(process.argv.slice(2));
-const chosen = select(filters);
+const chosen = select(filters, 'replay');
 if (chosen.length === 0) {
-  console.error('e2e: no case matched the filter');
+  console.error('e2e: no replayable case matched the filter');
   process.exitCode = 2;
 } else {
   let failed = 0;
