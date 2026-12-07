@@ -16,7 +16,6 @@ on:
 permissions:
   contents: write
   checks: read
-  id-token: write
 
 concurrency:
   group: publish
@@ -154,18 +153,6 @@ jobs:
           (cd pack && sha256sum -- *.tgz > SHA256SUMS)
           cat pack/SHA256SUMS
 
-      - name: Preflight the npm publish
-        if: vars.NPM_PUBLISH == 'true' && (steps.target.outputs.publish == 'true' || github.event_name == 'workflow_run')
-        shell: bash
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          set -euo pipefail
-          npm install -g npm@11
-          printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > .npmrc
-          npm whoami --registry=https://registry.npmjs.org/
-          npm publish "./${{ steps.pack.outputs.tarball }}" --provenance --access public --dry-run
-
       - name: Tag and create the GitHub Release
         if: steps.target.outputs.publish == 'true' || github.event_name == 'workflow_run'
         shell: bash
@@ -183,9 +170,3 @@ jobs:
             --title "$TAG" \
             --notes-file notes.md \
             --verify-tag
-
-      - name: Publish to npm
-        if: vars.NPM_PUBLISH == 'true' && (steps.target.outputs.publish == 'true' || github.event_name == 'workflow_run')
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish "./${{ steps.pack.outputs.tarball }}" --provenance --access public

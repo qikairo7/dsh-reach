@@ -70,23 +70,7 @@ Semantic deduplication uses embedding models from SiliconFlow. It is not a searc
 Requires DSH `>=0.2.2-rc.5 <0.4.0-0`, Node `^22.19.0 || >=24.0.0`, and pnpm 11.28.5.
 <!-- gen:facts end -->
 
-```
-dsh plugin --profile web add @qikairo7/dsh-reach
-```
-
-Restart DeepSeek Harness. Open **Plugins > Installed plugins**. The list shows **DSH-Reach**, and its details page lists the sources above under **Backends and credentials**.
-
-<details>
-<summary>Let an agent install it</summary>
-
-Send this to an agent that already runs DeepSeek Harness:
-
-> Install @qikairo7/dsh-reach: run dsh plugin --profile web add @qikairo7/dsh-reach, restart DeepSeek Harness, then confirm DSH-Reach shows up under Plugins > Installed plugins and its details page opens.
-
-</details>
-
-<details>
-<summary>Install from source</summary>
+This project does not publish to npm; installing from source is the only path.
 
 ```
 git clone https://github.com/qikairo7/dsh-reach.git
@@ -97,12 +81,21 @@ dsh plugin --profile web add .
 
 Run `pnpm install` before you install the plugin. The plugin has two runtime dependencies: `@deepseek-ai/schemastery` and `wreq-js`. The install prints one peer dependency warning because the host provides cordis and dsh-web. You can ignore it.
 
+<details>
+<summary>Let an agent install it</summary>
+
+Send this to an agent that already runs DeepSeek Harness:
+
+> Install DSH-Reach from source: git clone https://github.com/qikairo7/dsh-reach.git, run pnpm install --frozen-lockfile in the checkout, then run dsh plugin --profile web add ., restart DeepSeek Harness, and confirm DSH-Reach shows up under Plugins > Installed plugins with its details page opening.
+
 </details>
+
+Restart DeepSeek Harness. Open **Plugins > Installed plugins**. The list shows **DSH-Reach**, and its details page lists the sources above under **Backends and credentials**.
 
 <details>
 <summary>Upgrade</summary>
 
-If you installed from npm, run `dsh plugin --profile web add @qikairo7/dsh-reach` again. If you installed from source, run `git pull` in the checkout, then run the same `dsh plugin` command again. Restart DeepSeek Harness either way. Before you upgrade DeepSeek Harness itself, check the version range above.
+Run `git pull` in the checkout, then run `dsh plugin --profile web add .` again, then restart DeepSeek Harness. Before you upgrade DeepSeek Harness itself, check the version range above.
 
 </details>
 

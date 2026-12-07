@@ -23,10 +23,6 @@
   },
   "license": "MIT",
   "author": "qikairo7",
-  "publishConfig": {
-    "access": "public",
-    "registry": "https://registry.npmjs.org/"
-  },
   "type": "module",
   "packageManager": "pnpm@11.28.5",
   "main": "dist/index.js",

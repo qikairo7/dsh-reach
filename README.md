@@ -70,23 +70,7 @@ DSH-Reach 是 DeepSeek Harness 的插件。装上以后，`web_search` 和 `web_
 需要 DSH `>=0.2.2-rc.5 <0.4.0-0`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
 <!-- gen:facts end -->
 
-```
-dsh plugin --profile web add @qikairo7/dsh-reach
-```
-
-装完重启 DSH。打开“插件 > 已安装插件”，列表里有“DSH-Reach”；详情页的“后端与凭据”里能看到上面这些来源。
-
-<details>
-<summary>让 agent 帮你装</summary>
-
-把下面这句话发给已经装好 DSH 的 agent：
-
-> 装上 @qikairo7/dsh-reach：跑 dsh plugin --profile web add @qikairo7/dsh-reach，重启 DSH，再在「插件 > 已安装插件」里确认 DSH-Reach 在列表中、详情页能打开。
-
-</details>
-
-<details>
-<summary>从源码装</summary>
+这个项目不从 npm 发布，只有从源码装这一条路。
 
 ```
 git clone https://github.com/qikairo7/dsh-reach.git
@@ -97,12 +81,21 @@ dsh plugin --profile web add .
 
 先 `pnpm install` 再装插件。插件有两个运行期依赖：`@deepseek-ai/schemastery` 和 `wreq-js`。安装时会回一句 peer 依赖警告，因为 cordis、dsh-web 这些包由宿主提供，可以忽略。
 
+<details>
+<summary>让 agent 帮你装</summary>
+
+把下面这句话发给已经装好 DSH 的 agent：
+
+> 从源码装上 DSH-Reach：git clone https://github.com/qikairo7/dsh-reach.git，进目录跑 pnpm install --frozen-lockfile，再跑 dsh plugin --profile web add .，重启 DSH，最后在「插件 > 已安装插件」里确认 DSH-Reach 在列表中、详情页能打开。
+
 </details>
+
+装完重启 DSH。打开“插件 > 已安装插件”，列表里有“DSH-Reach”；详情页的“后端与凭据”里能看到上面这些来源。
 
 <details>
 <summary>升级</summary>
 
-用 npm 装的，重跑一遍 `dsh plugin --profile web add @qikairo7/dsh-reach`。从源码装的，先在检出里 `git pull`，再重跑一遍同样的 `dsh plugin` 命令。两种都要重启 DSH。升 DSH 本体前先看上面的版本范围。
+在检出里 `git pull`，再跑一遍 `dsh plugin --profile web add .`，然后重启 DSH。升 DSH 本体前先看上面的版本范围。
 
 </details>
 
