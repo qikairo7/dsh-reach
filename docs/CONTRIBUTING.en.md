@@ -62,7 +62,7 @@ To try the plugin inside DeepSeek Harness, follow "Install from source" in the R
 1. Fork the repository.
 2. Create a branch from `main`: `git switch -c fix/short-description`.
 3. Make the change and run `pnpm check`.
-4. Commit. Write the title as a Conventional Commit and sign off the commit with `git commit -s`.
+4. Commit. Write the title as a Conventional Commit, write the verification stamp as the last line of the body, and sign off the commit with `git commit -s`.
 5. Push the branch to your fork.
 6. Open a pull request against `main` in this repository.
 7. Wait for CI and a maintainer review. A maintainer merges it once CI passes and the review is approved.
@@ -71,15 +71,18 @@ This repository accepts pull requests from anyone. Once CI passes and a maintain
 
 ## Commit messages
 
-Write the title as `type(scope): summary`, add an optional body, and end with the DCO sign-off line:
+Write the title as `type(scope): summary`, add an optional body, and end with the verification stamp and the DCO sign-off as two adjacent lines:
 
 ```text
 <type>(<scope>): <summary>
 
 <body>
 
+Verified-by: <what you ran>
 Signed-off-by: Your Name <your-email@example.com>
 ```
+
+Write the verification stamp as the last line of the body in the form `Verified-by: what you ran`, such as `pnpm check`, the gates you ran, or one real request. If you verified nothing, write `Verified-by: none` and the reason. CI warns on a pull request when a commit carries no such line. The review rules are in [review rules](REVIEW.en.md).
 
 ### type
 

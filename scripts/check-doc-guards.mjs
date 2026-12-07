@@ -33,7 +33,7 @@ const FENCE = /^\s*(`{3,}|~{3,})/u;
 const PUBLIC_DOCS = [/^README.*\.md$/u, /^CONTRIBUTING.*\.md$/u, /^AGENTS\.md$/u, /^docs\/.*\.md$/u, /^THIRD_PARTY_NOTICES\.md$/u];
 const STATUS_WORD = /TODO|FIXME|WIP|待实现|未实现|计划中|敬请期待|即将支持/u;
 const SPEC_TONE = /应该|将会/u;
-const BOLD = /\*\*([^*\n]+)\*\*/gu;
+const BOLD = /(?<!`)\*\*([^*\n]+)\*\*(?!`)/gu;
 const BOLD_MIN_BUDGET = 3;
 const BOLD_LINES_PER = 40;
 const UNIT_TEST_DIR = /(?:^|\/)(?:tests?|__tests__|spec)\//u;
@@ -51,6 +51,8 @@ const DOC_ALLOWLIST = new Set([
   'README.md',
   'docs/CONTRIBUTING.en.md',
   'docs/README.en.md',
+  'docs/REVIEW.en.md',
+  'docs/REVIEW.md',
   'docs/SAFETY.en.md',
   'docs/SAFETY.md',
   'docs/SECURITY.en.md',

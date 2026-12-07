@@ -62,7 +62,7 @@ pnpm check
 1. Fork 仓库。
 2. 从 `main` 切出分支：`git switch -c fix/short-description`。
 3. 改代码，跑 `pnpm check`。
-4. 提交。标题按 Conventional Commits 写，用 `git commit -s` 给每个提交加 DCO 签名。
+4. 提交。标题按 Conventional Commits 写，正文末行写验证戳，用 `git commit -s` 给每个提交加 DCO 签名。
 5. 把分支推到你的 fork。
 6. 向本仓库的 `main` 发起 PR。
 7. 等 CI 和维护者审阅，通过后由维护者合入。
@@ -71,15 +71,18 @@ pnpm check
 
 ## Commit 规范
 
-标题写成 `type(scope): 摘要`，正文可选，最后是 DCO 签名行：
+标题写成 `type(scope): 摘要`，正文可选，末尾并排两行：验证戳与 DCO 签名。
 
 ```text
 <type>(<scope>): <summary>
 
 <body>
 
+Verified-by: <what you ran>
 Signed-off-by: Your Name <your-email@example.com>
 ```
+
+验证戳写成正文末行的 `Verified-by: 怎么验的`，比如 `pnpm check`、跑过的门禁、一次真实请求。没验就写 `Verified-by: none` 并附原因。缺这一行时 CI 在 PR 上给出提示。评审规则见[评审规则](docs/REVIEW.md)。
 
 ### type
 
