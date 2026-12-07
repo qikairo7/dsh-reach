@@ -1,8 +1,8 @@
-name: publish
+name: 10. Publish
 
 on:
   workflow_run:
-    workflows: [check]
+    workflows: [01. Checks]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -60,9 +60,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.target.outputs.sha }}
         run: |
           set -euo pipefail
-          SHA="${{ steps.target.outputs.sha }}"
           conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?per_page=100" \
             --jq '.check_runs[] | select(.name == "check") | .conclusion' | head -n 1)
           if [[ "$conclusion" != "success" ]]; then
@@ -139,10 +139,12 @@ jobs:
 
       - name: Smoke check the tarball entries
         shell: bash
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
           set -euo pipefail
           TMP=$(mktemp -d)
-          tar -xzf "${{ steps.pack.outputs.tarball }}" -C "$TMP"
+          tar -xzf "$TARBALL" -C "$TMP"
           node --check "$TMP/package/dist/index.js"
           node --check "$TMP/package/dist/client.js"
 
@@ -158,15 +160,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ steps.target.outputs.sha }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
           set -euo pipefail
-          SHA="${{ steps.target.outputs.sha }}"
-          TAG="${{ steps.version.outputs.tag }}"
-          git tag "$TAG" "$SHA"
-          git push origin "$TAG"
-          gh release create "$TAG" \
-            "${{ steps.pack.outputs.tarball }}" \
-            pack/SHA256SUMS \
-            --title "$TAG" \
-            --notes-file notes.md \
-            --verify-tag
+          node scripts/publish-release.mjs tag "$TAG" "$SHA"
+          node scripts/publish-release.mjs release "$TAG" notes.md "$TARBALL" pack/SHA256SUMS

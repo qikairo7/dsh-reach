@@ -1,4 +1,4 @@
-name: stale
+name: 90. Stale
 
 on:
   schedule:

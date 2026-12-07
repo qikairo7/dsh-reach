@@ -1,4 +1,4 @@
-name: check
+name: 01. Checks
 
 on:
   push:
@@ -22,15 +22,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 11.28.5
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/check
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
 
   full-matrix:
     runs-on: ${{ matrix.os }}
@@ -45,15 +39,9 @@ jobs:
             node: 24
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 11.28.5
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/check
         with:
           node-version: ${{ matrix.node }}
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
 
   pr-contract:
     if: github.event_name == 'pull_request'
@@ -64,53 +52,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Check the contribution contract
-        shell: bash
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          set -euo pipefail
-          missing=()
-          while IFS= read -r -d $'\x1e' entry; do
-            sha=${entry%%$'\x1f'*}
-            body=${entry#*$'\x1f'}
-            sha=${sha//$'\n'/}
-            if [[ "$body" != Signed-off-by:* && "$body" != *$'\n'Signed-off-by:* ]]; then
-              missing+=("$sha $(git log -1 --format=%s "$sha")")
-            fi
-          done < <(git log --no-merges --format='%H%x1f%B%x1e' "$PR_BASE"..HEAD)
-          if (( ${#missing[@]} > 0 )); then
-            echo "::error::every commit needs a Signed-off-by line; these are missing one:" >&2
-            printf '  %s\n' "${missing[@]}" >&2
-            exit 1
-          fi
-          if ! node scripts/commit-title.mjs --check --public "$PR_TITLE" >/dev/null 2>&1; then
-            echo "::warning::the title does not follow the conventional-commit hint: $PR_TITLE"
-          fi
-          echo "pr-contract ok: $(git rev-list --count --no-merges "$PR_BASE"..HEAD) commit(s) carry Signed-off-by"
-      - name: Annotate the review contract
-        shell: bash
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -uo pipefail
-          while IFS= read -r -d $'\x1e' entry; do
-            sha=${entry%%$'\x1f'*}
-            body=${entry#*$'\x1f'}
-            sha=${sha//$'\n'/}
-            if [[ "$body" != *Verified-by:* ]]; then
-              echo "::warning::commit $sha carries no Verified-by line: $(git log -1 --format=%s "$sha")"
-            fi
-          done < <(git log --no-merges --format='%H%x1f%B%x1e' "$PR_BASE"..HEAD)
-          status=0
-          hit=$(git diff --name-only "$PR_BASE"...HEAD | node scripts/review-rules.mjs --stdin --rules-changed) || status=$?
-          if (( status == 2 )); then
-            echo "::notice::this PR changes the rules that judge it"
-            while IFS= read -r file; do
-              if [[ -n "$file" ]]; then
-                git diff "$PR_BASE"...HEAD -- "$file" || true
-              fi
-            done <<< "$hit"
-          elif (( status != 0 )); then
-            echo "::warning::review-rules exited $status without naming a rule change"
-          fi
+        run: node scripts/pr-contract.mjs

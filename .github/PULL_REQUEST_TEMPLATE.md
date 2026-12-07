@@ -1,21 +1,35 @@
 <!-- 标题格式：类型(范围): 摘要，类型取修复、功能、优化、重构、文档、维护、验证七个中文词，范围用中文。 -->
-<!-- Title: 类型(范围): 摘要, where the type is one of the seven Chinese words 修复, 功能, 优化, 重构, 文档, 维护, 验证 and the scope is Chinese. -->
 
-## Description | 描述
+English contributions are welcome. Read [docs/CONTRIBUTING.en.md](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONTRIBUTING.en.md) for the English guide.
 
-<!-- What does this PR change? | 这个 PR 改了什么？ -->
+## 描述
 
-## Related Issue | 关联 Issue
+<!-- 这个 PR 改了什么？ -->
 
-<!-- Example: Fix #123 | 例如：Fix #123 -->
+## 关联议题
 
-## Change Type | 修改类型
+<!-- 例如：Closes #123 -->
 
-- [ ] Bug fix | Bug 修复
-- [ ] New feature | 新功能
-- [ ] Documentation update | 文档更新
-- [ ] Code optimization | 代码优化
+## 修改类型
 
-## Additional Notes | 其他说明
+- [ ] 问题修复
+- [ ] 新功能
+- [ ] 文档更新
+- [ ] 代码优化
 
-<!-- Optional | 可选 -->
+## 是否改到判据文件
+
+<!-- 填「是」或「否」。判据文件见 docs/REVIEW.md 的「按路径挂载」表。 -->
+
+## 验证
+
+<!-- 写红了什么、绿了什么，贴命令与结果。 -->
+
+## 参与方式
+
+- [ ] 有人参与了实现或评审
+- [ ] 完全由代理生成
+
+## 其他说明
+
+<!-- 可选 -->

@@ -76,7 +76,6 @@ const RULE_CHANGE_PATHS = [
   '.github/',
   'AGENTS.md',
   'CONTRIBUTING.md',
-  'CONTRIBUTING.en.md',
   'docs/CONTRIBUTING.en.md',
   'docs/SAFETY.md',
   'docs/SAFETY.en.md',
@@ -112,7 +111,7 @@ function ruleCodesOf(mounts) {
   return [...new Set(mounts.flatMap((mount) => mount.rules))].sort();
 }
 
-function isRuleChangePath(file) {
+export function isRuleChangePath(file) {
   return RULE_CHANGE_PATHS.some((entry) => (entry.endsWith('/') ? file.startsWith(entry) : file === entry));
 }
 
