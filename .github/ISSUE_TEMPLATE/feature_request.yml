@@ -1,40 +1,44 @@
-name: ✨ Feature Request
-description: Propose a feature or an improvement | 提出功能需求或改进建议
-title: '[Feature] '
+name: ✨ 功能请求
+description: 提出功能需求或改进建议
+title: '[功能] '
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: English contributions are welcome. Read [docs/CONTRIBUTING.en.md](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONTRIBUTING.en.md) for the English guide.
+
   - type: textarea
     id: related-problem
     attributes:
-      label: Related Problem | 相关问题
-      description: What problem does this feature solve? | 这个功能要解决什么问题？
-      placeholder: e.g. Every time I ... I have to ... | 例如：每次……时，我都得……
+      label: 相关问题
+      description: 这个功能要解决什么问题？
+      placeholder: 例如：每次……时，我都得……
     validations:
       required: true
 
   - type: textarea
     id: solution
     attributes:
-      label: Proposed Solution | 期望方案
-      description: What you want to happen | 你希望实现的效果
-      placeholder: Describe the behavior you want | 描述你想要的行为
+      label: 期望方案
+      description: 你希望实现的效果
+      placeholder: 描述你想要的行为
     validations:
       required: true
 
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives | 替代方案
-      description: Optional. Other approaches you considered | 可选。你考虑过的其他做法
-      placeholder: Optional | 可选
+      label: 替代方案
+      description: 可选。你考虑过的其他做法
+      placeholder: 可选
     validations:
       required: false
 
   - type: textarea
     id: additional-context
     attributes:
-      label: Additional Context | 补充说明
-      description: Optional. Links, screenshots, or other background | 可选。链接、截图或其他背景
-      placeholder: Optional | 可选
+      label: 补充说明
+      description: 可选。链接、截图或其他背景
+      placeholder: 可选
     validations:
       required: false
