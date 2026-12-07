@@ -33,6 +33,10 @@ updates:
       time: '03:00'
       timezone: Asia/Taipei
     open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - '*'
     commit-message:
       prefix: chore
       include: scope
