@@ -1,10 +1,10 @@
 import { classifyFailure } from './errors.ts';
 
-const KEYED_METHODS = new Set(['search', 'fetch', 'searchAdvanced', 'extractMany', 'searchWithDomains', 'latest', 'hot']);
+const KEYED_METHODS = new Set(['search', 'fetch', 'searchAdvanced', 'extractMany', 'searchWithDomains']);
 
-interface MultiKeyOptions {
-  readonly provider: KeyedProvider;
-  readonly factory: (key: string) => KeyedProvider;
+interface MultiKeyOptions<Provider extends KeyedProvider> {
+  readonly provider: Provider;
+  readonly factory: (key: string) => Provider;
   readonly resolveKeys: () => Promise<string[]>;
 }
 
@@ -45,11 +45,15 @@ export async function resolveKeyCandidates(resolveKey: KeyedResolver | undefined
   return typeof value === 'string' && value.length > 0 ? [value] : [];
 }
 
-export function createMultiKeyProvider({ provider, factory, resolveKeys }: MultiKeyOptions): KeyedProvider {
-  const instances = new Map<string, KeyedProvider>();
+export function createMultiKeyProvider<Provider extends KeyedProvider>({
+  provider,
+  factory,
+  resolveKeys,
+}: MultiKeyOptions<Provider>): Provider {
+  const instances = new Map<string, Provider>();
   const restingUntil = new Map<string, number>();
   let answeringSlot: number | undefined;
-  const instanceFor = (key: string): KeyedProvider => {
+  const instanceFor = (key: string): Provider => {
     let instance = instances.get(key);
     if (instance === undefined) {
       instance = factory(key);

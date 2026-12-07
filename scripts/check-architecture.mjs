@@ -4,6 +4,10 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { SyntaxKind } from 'typescript/unstable/ast';
+
+import { scanTokens, TRIVIA_KINDS } from './gates-lib.mjs';
+
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
 };
@@ -13,6 +17,8 @@ const IMPORT_RE = /(?:import|export)[\s\S]*?from\s*['"]([^'"]+)['"]|import\s*\(\
 export const ENV_ALLOWED_FILES = Object.freeze(['src/credentials.ts', 'src/host.ts']);
 
 export const FETCH_ALLOWED_FILES = Object.freeze(['src/http.ts', 'src/providers/http.ts', 'src/providers/anysearchClient.ts']);
+
+export const WREQ_ALLOWED_FILES = Object.freeze(['src/tools/bili/http.ts', 'src/tools/x/http.ts', 'src/tools/xhs/http.ts']);
 
 const BROWSER_HALF = 'src/client/';
 
@@ -232,6 +238,92 @@ function sandboxObjects(source) {
   }
 }
 
+function importClauseIsTypeOnly(tokens, keywordIndex, fromIndex) {
+  if (tokens[keywordIndex + 1]?.kind === SyntaxKind.TypeKeyword) return true;
+  let depth = 0;
+  let expectsSpecifier = false;
+  let sawTypeSpecifier = false;
+  for (let index = keywordIndex + 1; index < fromIndex; index += 1) {
+    const kind = tokens[index].kind;
+    if (kind === SyntaxKind.OpenBraceToken) {
+      depth += 1;
+      if (depth === 1) expectsSpecifier = true;
+      continue;
+    }
+    if (kind === SyntaxKind.CloseBraceToken) {
+      depth -= 1;
+      continue;
+    }
+    if (depth === 0) return false;
+    if (kind === SyntaxKind.CommaToken) {
+      expectsSpecifier = true;
+      continue;
+    }
+    if (!expectsSpecifier) continue;
+    if (kind !== SyntaxKind.TypeKeyword) return false;
+    expectsSpecifier = false;
+    sawTypeSpecifier = true;
+  }
+  return depth === 0 && sawTypeSpecifier;
+}
+
+export function importsModuleAtRuntime(source, moduleName) {
+  const tokens = scanTokens(source).filter((token) => !TRIVIA_KINDS.has(token.kind));
+  const text = (token) => source.slice(token.start, token.end);
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.kind !== SyntaxKind.StringLiteral || text(token).slice(1, -1) !== moduleName) continue;
+    const previous = tokens[index - 1];
+    if (previous?.kind === SyntaxKind.ImportKeyword) return true;
+    if (previous?.kind === SyntaxKind.OpenParenToken && tokens[index - 2]?.kind === SyntaxKind.ImportKeyword) {
+      if (tokens[index - 3]?.kind !== SyntaxKind.TypeOfKeyword) return true;
+      continue;
+    }
+    if (previous?.kind !== SyntaxKind.FromKeyword) continue;
+    let cursor = index - 2;
+    while (cursor >= 0 && tokens[cursor].kind !== SyntaxKind.ImportKeyword && tokens[cursor].kind !== SyntaxKind.ExportKeyword) {
+      if (tokens[cursor].kind === SyntaxKind.SemicolonToken) break;
+      cursor -= 1;
+    }
+    if (cursor < 0 || tokens[cursor].kind === SyntaxKind.SemicolonToken) continue;
+    if (importClauseIsTypeOnly(tokens, cursor, index - 1)) continue;
+    return true;
+  }
+  return false;
+}
+
+export async function c126WreqImportersStayRegistered() {
+  const corpus = [
+    ["import { createTransport } from 'wreq-js';", true],
+    ["import type { Transport } from 'wreq-js';", false],
+    ["import { type Transport } from 'wreq-js';", false],
+    ["import { type Transport, createTransport } from 'wreq-js';", true],
+    ["export type { Transport } from 'wreq-js';", false],
+    ["export { type Transport } from 'wreq-js';", false],
+    ["import defaultExport from 'wreq-js';", true],
+    ["const wreq = await import('wreq-js');", true],
+    ["type Transport = typeof import('wreq-js').Transport;", false],
+    ["const label = 'wreq-js';", false],
+    ["// import { createTransport } from 'wreq-js';", false],
+    ["const text = `from 'wreq-js'`;", false],
+    ["const regex = /from 'wreq-js'/u;", false],
+  ];
+  for (const [source, expected] of corpus) {
+    if (importsModuleAtRuntime(source, 'wreq-js') !== expected) {
+      throw new Error(`wreq-js 登记语料判错：${JSON.stringify(source)} 期望 ${String(expected)}`);
+    }
+  }
+  const { files, texts } = await scanSources();
+  if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
+  const importers = files.filter((file) => importsModuleAtRuntime(texts.get(file) ?? '', 'wreq-js'));
+  if (importers.length === 0) throw new Error('src/ 里扫不到运行期 import wreq-js 的模块，规则可能已经失效');
+  const unregistered = importers.filter((file) => !WREQ_ALLOWED_FILES.includes(file));
+  if (unregistered.length > 0) throw new Error(`wreq-js 出网模块未在 WREQ_ALLOWED_FILES 登记：${unregistered.join(', ')}`);
+  const stale = WREQ_ALLOWED_FILES.filter((file) => !importers.includes(file));
+  if (stale.length > 0) throw new Error(`WREQ_ALLOWED_FILES 登记了不运行期 import wreq-js 的文件：${stale.join(', ')}`);
+  return `${importers.length} 个 wreq-js 模块都在出网白名单里`;
+}
+
 export async function b10DependencyDirection() {
   const files = (await collect('src')).sort();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
@@ -272,6 +364,7 @@ const CHECKS = {
   C66: c66NoPaidMarkersInScripts,
   C67: c67NoMcpDependency,
   C69: c69SigningSandboxStaysIsolated,
+  C126: c126WreqImportersStayRegistered,
 };
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

@@ -48,7 +48,7 @@ const FAKE_BILI_COOKIE = 'SESSDATA=gate-bili-session; bili_jct=gate-bili-csrf';
 const FAKE_XHS_A1 = ['gate', 'fake', 'a'.repeat(42)].join('-');
 const FAKE_XHS_COOKIE = `${'a1'}=${FAKE_XHS_A1}; ${'web_session'}=${'gate-session'}-fake`;
 const ANYSEARCH_CLIENT_ID = ANYSEARCH_DSH_CLIENT_ID;
-const EXTRA_ENTRY_POINTS = ['searchAdvanced', 'extractMany', 'searchWithDomains', 'latest', 'hot'];
+const EXTRA_ENTRY_POINTS = ['searchAdvanced', 'extractMany', 'searchWithDomains'];
 
 const ANYSEARCH_SEARCH = {
   code: 0,
@@ -597,7 +597,7 @@ async function collectSources(dir) {
 
 const IDENTITY_MEMBERS = ['id', 'title', 'description'];
 const AVAILABILITY_MEMBERS = ['available', 'ready'];
-const CAPABILITY_MEMBERS = ['search', 'fetch', 'searchAdvanced', 'extractMany', 'searchWithDomains', 'latest', 'hot'];
+const CAPABILITY_MEMBERS = ['search', 'fetch', 'searchAdvanced', 'extractMany', 'searchWithDomains'];
 
 function exportedClasses(text) {
   const classes = [];
@@ -828,6 +828,8 @@ async function a6ExtraEntryPoints() {
   for (const name of ['search', 'fetch', ...defined]) {
     if (!keyed.includes(name)) throw new Error(`${name} is a provider entry point but KEYED_METHODS does not wrap it for key rotation`);
   }
+  const ghosts = keyed.filter((name) => !PROVIDER_IDS.some((id) => typeof direct[id][name] === 'function'));
+  if (ghosts.length > 0) throw new Error(`KEYED_METHODS lists ${ghosts.join(', ')} but no provider implements it`);
   const raw = direct.tavily;
   if (typeof raw.searchAdvanced !== 'function' || typeof raw.searchWithDomains !== 'function' || typeof raw.extractMany !== 'function') {
     throw new Error('Tavily must implement searchAdvanced, searchWithDomains and extractMany');
