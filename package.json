@@ -54,7 +54,7 @@
     "build": "tsdown --config config/tsdown.config.ts && node scripts/check-build.mjs",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "prepare": "pnpm build",
-    "check": "pnpm check:types && pnpm build && node scripts/check-syntax.mjs && oxlint --deny-warnings && prettier --check . && node scripts/check-no-comments.mjs && node scripts/check-order-sync.mjs && pnpm check:invariants && pnpm docs:check",
+    "check": "pnpm check:types && pnpm build && node scripts/check-syntax.mjs && oxlint --deny-warnings && prettier --check . && node scripts/check-no-comments.mjs && node scripts/check-order-sync.mjs && pnpm check:invariants && pnpm docs:check && pnpm e2e",
     "check:types": "tsc -p tsconfig.json --noEmit && tsc -p config/tsconfig.client.json --noEmit",
     "check:syntax": "node scripts/check-syntax.mjs",
     "lint": "oxlint",
@@ -63,7 +63,10 @@
     "docs:check": "node scripts/gen-doc-tables.mjs --check && node scripts/verify-translation-pairing.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check:invariants": "node scripts/check-invariants.mjs"
+    "check:invariants": "node scripts/check-invariants.mjs",
+    "e2e": "node e2e/replay.mjs",
+    "e2e:record": "node e2e/record.mjs",
+    "e2e:live": "node e2e/live.mjs"
   },
   "dsh": {
     "engines": {

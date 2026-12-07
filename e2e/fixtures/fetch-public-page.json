@@ -1,0 +1,38 @@
+{
+  "case": "fetch-public-page",
+  "recordedAt": "2026-12-07T07:44:50.553Z",
+  "exchanges": [
+    {
+      "key": "c261a8e5630db44e3fc221bd",
+      "request": {
+        "method": "POST",
+        "url": "https://api.keenable.ai/v1/fetch/public",
+        "body": "{\"urls\":[\"https://example.com/\"],\"content\":{\"max_chars\":200000},\"retrieval\":{\"max_age_hours\":0}}",
+        "headers": {
+          "accept": "application/json",
+          "user-agent": "dsh-reach/0.0.1",
+          "x-keenable-title": "dsh-reach",
+          "content-type": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-credentials": "true",
+          "access-control-expose-headers": "Content-Type,Authorization,X-Request-Id,Server-Timing,PAYMENT-REQUIRED,PAYMENT-RESPONSE,Retry-After,X-RateLimit-Limit,X-RateLimit-Remaining,X-RateLimit-Reset,keenable-data-policy,Idempotent-Replayed,Deprecation,Sunset,Link",
+          "alt-svc": "h3=\":443\"; ma=2592000",
+          "content-type": "application/json; charset=utf-8",
+          "date": "Mon, 07 Dec 2026 07:44:51 GMT",
+          "etag": "W/\"5e1-yAE4xQuJyrvBcnYiJJ6SfJ/ThJE\"",
+          "vary": "Origin, Accept-Encoding",
+          "via": "1.1 google",
+          "x-ratelimit-limit": "1000",
+          "x-ratelimit-remaining": "989",
+          "x-ratelimit-reset": "2026-12-07T08:43:22.716Z",
+          "x-request-id": "01a24f76-5942-7677-bcef-7526b4f10597"
+        },
+        "body": "{\"results\":[{\"url\":\"https://example.com/\",\"title\":\"Example Domain\",\"content\":\"This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.\\n\\nهذا النطاق مُخصص للاستخدام في أمثلة التوثيق دون الحاجة إلى إذن. هذه ليست خدمة، يُرجى تجنب الاعتماد عليها لأغراض الاختبار والمراقبة.\\n\\n该域名仅用于文档示例，无需获得许可。这并非一项服务，请勿将其用于测试和监控目的。\\n\\nL’usage de ce domaine est réservé à des exemples de documentation, sans autorisation préalable. Il ne s’agit pas d’un service ; son utilisation à des fins de test ou de surveillance est à éviter.\\n\\nДанный домен предназначен для использования в примерах документации без необходимости получения предварительного разрешения. Это не сервис; не рекомендуется его использование для тестирования и мониторинга.\\n\\nEste dominio está destinado al uso en ejemplos de documentación sin necesidad de permiso. Esto no es un servicio; evitar utilizarlo para realizar pruebas o monitoreos.\",\"description\":\"\",\"image\":null,\"favicon\":\"https://example.com/favicon.ico\",\"truncated\":false,\"total_chars\":905,\"stale\":false}]}"
+      }
+    }
+  ]
+}
