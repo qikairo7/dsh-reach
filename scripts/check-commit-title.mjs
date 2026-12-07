@@ -1,0 +1,124 @@
+#!/usr/bin/env node
+
+import assert from 'node:assert/strict';
+
+import { PUBLIC_TITLE_TYPES, TITLE_TYPES, TYPE_ALIASES, canonicalType, parseTitle } from './commit-title.mjs';
+import { BUCKET_ORDER, TYPE_TO_BUCKET, bucketOf, entryLines } from './release-notes.mjs';
+
+const EXPECTED_BUCKET = new Map([
+  ['功能', '新增功能'],
+  ['优化', '体验优化'],
+  ['重构', '体验优化'],
+  ['修复', '问题修复'],
+  ['文档', '其他变更'],
+  ['维护', '其他变更'],
+  ['验证', '其他变更'],
+]);
+const UNKNOWN_TYPES = ['未知', 'feature', 'hotfix', 'FEAT', '修复x'];
+const CHINESE_TITLE = '修复(设置页): 保存失败后重开设置页不再残留横幅';
+const ALIAS_TITLE = 'feat(search-routing): keep the chosen backend across a retry';
+const CHINESE_ENTRY = '- 功能(搜索路由): 新增按语言选择后端顺序';
+const ALIAS_ENTRY = '- feat(搜索路由): 新增按语言选择后端顺序';
+
+function c113ChineseTypesLandInTheirBucket() {
+  assert.equal(TITLE_TYPES.length, 7, `中文类型应为 7 个，实际 ${TITLE_TYPES.length} 个`);
+  assert.deepEqual([...TITLE_TYPES].sort(), [...TYPE_TO_BUCKET.keys()].sort(), '两个脚本的类型表必须逐项对齐');
+  for (const type of TITLE_TYPES) {
+    const bucket = TYPE_TO_BUCKET.get(type);
+    assert.ok(BUCKET_ORDER.includes(bucket), `${type} 没有归进四栏之一`);
+    assert.equal(bucket, EXPECTED_BUCKET.get(type), `${type} 归错了栏`);
+  }
+  for (const type of PUBLIC_TITLE_TYPES) {
+    assert.ok(TITLE_TYPES.includes(type), `公开发布集里的 ${type} 不在七个类型里`);
+  }
+  assert.ok(PUBLIC_TITLE_TYPES.length < TITLE_TYPES.length, '公开仓库的发布集必须比全量类型窄');
+}
+
+function c114EnglishAliasesShareTheBucket() {
+  for (const [alias, type] of TYPE_ALIASES) {
+    assert.ok(TITLE_TYPES.includes(type), `别名 ${alias} 指向的 ${type} 不在七个类型里`);
+    assert.equal(canonicalType(alias), type, `别名 ${alias} 没有归到 ${type}`);
+    assert.equal(bucketOf(alias), bucketOf(type), `别名 ${alias} 与 ${type} 进了不同的栏`);
+  }
+  for (const type of TITLE_TYPES) {
+    const aliases = [...TYPE_ALIASES].filter(([, target]) => target === type).map(([alias]) => alias);
+    assert.ok(aliases.length > 0, `${type} 没有英文别名，外部贡献者写不了`);
+  }
+  const parsed = parseTitle(ALIAS_TITLE);
+  assert.notEqual(parsed, null, `英文别名标题没有通过：${ALIAS_TITLE}`);
+  assert.equal(parsed.type, '功能', '英文别名标题没有归到中文类型');
+  assert.equal(bucketOf(parsed.type), '新增功能', '英文别名标题没有进新增功能');
+  const fromBody = entryLines(`${CHINESE_ENTRY}\n${ALIAS_ENTRY}`).map((item) => bucketOf(item.type));
+  assert.deepEqual(fromBody, ['新增功能', '新增功能'], '正文条目行的中英写法没有进同一栏');
+}
+
+function c115UnknownTypesAreRejected() {
+  for (const unknown of UNKNOWN_TYPES) {
+    assert.equal(canonicalType(unknown), undefined, `${unknown} 被当成了已知类型`);
+    assert.equal(TYPE_TO_BUCKET.get(unknown), undefined, `${unknown} 在四栏表里占了位置`);
+    assert.equal(bucketOf(unknown), undefined, `${unknown} 被归进了某一栏`);
+    assert.equal(parseTitle(`${unknown}(设置页): 一段足够长的摘要`), null, `${unknown} 这种标题没有被拒绝`);
+  }
+  assert.deepEqual(entryLines('- 未知(设置页): 一段足够长的摘要'), [], '正文里的未知类型没有被丢掉');
+}
+
+function c116TitlesFollowTheShape() {
+  assert.deepEqual(parseTitle(CHINESE_TITLE), {
+    type: '修复',
+    scope: '设置页',
+    subject: '保存失败后重开设置页不再残留横幅',
+  });
+  assert.notEqual(parseTitle('功能(搜索路由): 新增按语言选择后端顺序'), null, '中文类型与中文范围没有通过');
+  assert.notEqual(parseTitle(ALIAS_TITLE), null, '英文别名加英文范围没有通过');
+  assert.notEqual(parseTitle('维护(deps-dev): bump the deepseek-harness group with 2 updates'), null, '维护别名没有通过');
+  const rejected = [
+    '修复 设置页: 保存失败后重开设置页不再残留横幅',
+    '修复(设置页)：保存失败后重开设置页不再残留横幅',
+    '修复(设置页): 横幅',
+    '修复(设置页):保存失败后重开设置页不再残留横幅',
+    '修复(设置 页): 保存失败后重开设置页不再残留横幅',
+    '修复(设置页): ',
+  ];
+  for (const bad of rejected) assert.equal(parseTitle(bad), null, `${bad} 应当被拒绝`);
+  assert.equal(parseTitle(CHINESE_TITLE, { publicRepo: true }).type, '修复', '公开仓库的标题检查拒绝了中文类型');
+  assert.equal(parseTitle(ALIAS_TITLE, { publicRepo: true }).type, '功能', '公开仓库的标题检查拒绝了英文别名');
+  assert.equal(parseTitle('维护(依赖): 升级依赖版本', { publicRepo: true }), null, '公开仓库的标题检查放过了维护类型');
+  assert.equal(parseTitle('chore(依赖): 升级依赖版本', { publicRepo: true }), null, '公开仓库的标题检查放过了维护别名');
+}
+
+function c117PrTitleAndBodyAgree() {
+  const zh = entryLines(`- fix(设置页): 失败横幅不再跨挂载残留`).map((item) => bucketOf(item.type));
+  const alias = entryLines(`- 修复(设置页): 失败横幅不再跨挂载残留`).map((item) => bucketOf(item.type));
+  assert.deepEqual(zh, ['问题修复'], '英文别名条目没有进问题修复');
+  assert.deepEqual(alias, ['问题修复'], '中文类型条目没有进问题修复');
+  assert.deepEqual(entryLines('不是条目行\n- 随便一段话\n## 标题'), [], '正文里不像条目的行必须原样跳过');
+  const mixed = entryLines(['- 优化(检索): 缩短首个结果返回时间', '- perf(检索): 缩短首个结果返回时间'].join('\n'));
+  assert.deepEqual(
+    mixed.map((item) => bucketOf(item.type)),
+    ['体验优化', '体验优化'],
+    '优化与 perf 没有落进同一栏',
+  );
+}
+
+const CHECKS = [
+  ['C113', c113ChineseTypesLandInTheirBucket],
+  ['C114', c114EnglishAliasesShareTheBucket],
+  ['C115', c115UnknownTypesAreRejected],
+  ['C116', c116TitlesFollowTheShape],
+  ['C117', c117PrTitleAndBodyAgree],
+];
+
+let passed = 0;
+let failed = 0;
+for (const [id, run] of CHECKS) {
+  try {
+    await run();
+    passed += 1;
+    console.log(`${id} ok`);
+  } catch (error) {
+    failed += 1;
+    console.log(`${id} FAIL: ${String(error.message).split('\n')[0]}`);
+  }
+}
+console.log(`passed ${passed} / failed ${failed} / skipped 0`);
+if (failed > 0) process.exitCode = 1;
