@@ -952,6 +952,12 @@ export async function c127RequestJSONPublicCheckIsOptIn() {
     const fetched = await requestJSON(`${server.origin}/explicit-off`, { assertPublic: false });
     assert.deepEqual(fetched.data, { ok: true });
     assert.deepEqual(hits, ['/default', '/explicit-off'], '显式传 false 与默认一致');
+
+    await assert.rejects(
+      () => requestJSON('not-a-valid-url', { assertPublic: true }),
+      (error) => error.code === 'WEB_INVALID_URL',
+      '开了 assertPublic 时非法地址要报 WEB_INVALID_URL，不能漏出没有错误码的 TypeError',
+    );
   } finally {
     globalThis.fetch = STUBBED_FETCH;
     await server.close();
@@ -1175,8 +1181,6 @@ export async function c129SubtitleFetchAssertsPublicAddress() {
   assert.match(source, /assertPublic:\s*true/u, '字幕请求必须在 requestJSON 上带 assertPublic: true');
   const calls = [];
   const original = globalThis.fetch;
-  const previousEscapeHatch = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
-  delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
   globalThis.fetch = async (url, init = {}) => {
     calls.push({ url: String(url), headers: init?.headers ?? {} });
     return new Response(JSON.stringify({ body: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -1186,7 +1190,6 @@ export async function c129SubtitleFetchAssertsPublicAddress() {
     tracks = await readSubtitleTracks([{ lan: 'zh-CN', lan_doc: '中文', subtitle_url: 'http://127.0.0.1:9/private.json' }]);
   } finally {
     globalThis.fetch = original;
-    if (previousEscapeHatch !== undefined) process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousEscapeHatch;
   }
   assert.equal(calls.length, 0, '私网字幕地址必须在发出请求前被拒，一个字节都不许发');
   assert.deepEqual(

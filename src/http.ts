@@ -208,7 +208,16 @@ export async function requestJSON<T = unknown>(
     assertPublic = false,
   } = options;
 
-  if (assertPublic) await assertPublicHttpUrl(url);
+  if (assertPublic) {
+    if (!isHTTPURL(url)) {
+      throw new ProviderRequestError(`${provider} ${operation} requires an absolute HTTP(S) URL`, {
+        provider,
+        operation,
+        code: 'WEB_INVALID_URL',
+      });
+    }
+    await assertPublicHttpUrl(url);
+  }
 
   const timeoutController = new AbortController();
   const timer = setTimeout(() => {
