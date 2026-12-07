@@ -62,19 +62,19 @@ To try the plugin inside DeepSeek Harness, follow "Install from source" in the R
 1. Fork the repository.
 2. Create a branch from `main`: `git switch -c fix/short-description`.
 3. Make the change and run `pnpm check`.
-4. Commit. Write the title as a Conventional Commit, write the verification stamp as the last line of the body, and sign off the commit with `git commit -s`.
+4. Commit. Write the title as described under Commit messages below, write the verification stamp as the last line of the body, and sign off the commit with `git commit -s`.
 5. Push the branch to your fork.
-6. Open a pull request against `main` in this repository.
+6. Open a pull request against `main` in this repository with a title in the same `类型(范围): 摘要` shape.
 7. Wait for CI and a maintainer review. A maintainer merges it once CI passes and the review is approved.
 
 This repository accepts pull requests from anyone. Once CI passes and a maintainer has reviewed the change, the maintainer squash-merges it into `main`, and the commit keeps the author's attribution.
 
 ## Commit messages
 
-Write the title as `type(scope): summary`, add an optional body, and end with the verification stamp and the DCO sign-off as two adjacent lines:
+Write the title as `类型(范围): 摘要`: the type is one of 修复, 功能, 优化, 重构, 文档, 维护, 验证, the scope is Chinese and names the area the change touches, and the summary is one sentence. Add an optional body, and end with the verification stamp and the DCO sign-off as two adjacent lines:
 
 ```text
-<type>(<scope>): <summary>
+<类型>(<范围>): <摘要>
 
 <body>
 
@@ -86,25 +86,40 @@ Write the verification stamp as the last line of the body in the form `Verified-
 
 ### type
 
-| type       | Use for                                    |
-| ---------- | ------------------------------------------ |
-| `feat`     | A new feature                              |
-| `fix`      | A bug fix                                  |
-| `perf`     | A performance improvement                  |
-| `refactor` | A code change that keeps behavior the same |
-| `docs`     | Documentation                              |
+The type word is one of seven Chinese words. English keywords stay as aliases for dependency bots and outside contributors; both spellings are accepted and sort into the same release-note section.
+
+| Type   | Use for                                    | English alias          |
+| ------ | ------------------------------------------ | ---------------------- |
+| `修复` | A bug fix                                  | `fix`                  |
+| `功能` | A new feature                              | `feat`                 |
+| `优化` | A performance improvement                  | `perf`                 |
+| `重构` | A code change that keeps behavior the same | `refactor`             |
+| `文档` | Documentation                              | `docs`                 |
+| `维护` | Dependencies, build, and CI                | `chore`, `ci`, `build` |
+| `验证` | Tests and gates                            | `test`                 |
 
 ### scope
 
-Use lower-case letters, digits, and hyphens. Name the area the change touches, such as `providers`, `routing`, `quality`, or `docs`.
+Write the scope in Chinese and name the area the change touches, such as `设置页`, `搜索路由`, `质量管线`, or `贡献指南`. A title that uses an English alias may keep a scope of lower-case letters, digits, and hyphens, such as `search-routing` or `deps-dev`.
 
 ### Examples
 
 ```text
-feat(providers): add a backend for a search API
-fix(routing): keep the query on the first healthy backend
+功能(搜索路由): 新增按语言选择后端顺序
+修复(设置页): 保存失败后重开设置页不再残留横幅
 docs(contributing): rewrite the guide for the fork flow
 ```
+
+### Release notes
+
+`scripts/release-notes.mjs` sorts every commit into one of four release-note sections by its type.
+
+| Type                   | Section  |
+| ---------------------- | -------- |
+| `功能`                 | 新增功能 |
+| `优化`, `重构`         | 体验优化 |
+| `修复`                 | 问题修复 |
+| `文档`, `维护`, `验证` | 其他变更 |
 
 ## Code style
 

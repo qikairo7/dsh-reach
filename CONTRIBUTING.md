@@ -62,19 +62,19 @@ pnpm check
 1. Fork 仓库。
 2. 从 `main` 切出分支：`git switch -c fix/short-description`。
 3. 改代码，跑 `pnpm check`。
-4. 提交。标题按 Conventional Commits 写，正文末行写验证戳，用 `git commit -s` 给每个提交加 DCO 签名。
+4. 提交。标题按下面的 Commit 规范写，正文末行写验证戳，用 `git commit -s` 给每个提交加 DCO 签名。
 5. 把分支推到你的 fork。
-6. 向本仓库的 `main` 发起 PR。
+6. 向本仓库的 `main` 发起 PR，PR 标题用同一套 `类型(范围): 摘要`。
 7. 等 CI 和维护者审阅，通过后由维护者合入。
 
 这个仓库接收所有人的 PR。CI 全绿、维护者审过之后，以 squash 提交合入 `main`，提交里的作者署名保留。
 
 ## Commit 规范
 
-标题写成 `type(scope): 摘要`，正文可选，末尾并排两行：验证戳与 DCO 签名。
+标题写成 `类型(范围): 摘要`。类型取修复、功能、优化、重构、文档、维护、验证之一，范围用中文写改动落在哪个区域，摘要一句话。正文可选，末尾并排两行：验证戳与 DCO 签名。
 
 ```text
-<type>(<scope>): <summary>
+<类型>(<范围>): <摘要>
 
 <body>
 
@@ -86,25 +86,40 @@ Signed-off-by: Your Name <your-email@example.com>
 
 ### type
 
-| type       | 用在哪         |
-| ---------- | -------------- |
-| `feat`     | 新功能         |
-| `fix`      | 修 Bug         |
-| `perf`     | 性能优化       |
-| `refactor` | 重构，行为不变 |
-| `docs`     | 文档           |
+下面七个中文词是标题里的类型。英文关键字照样受理，给依赖机器人和外部贡献者用；中英两种都认，归到同一栏。
+
+| 类型   | 用在哪         | 英文别名               |
+| ------ | -------------- | ---------------------- |
+| `修复` | 修 Bug         | `fix`                  |
+| `功能` | 新功能         | `feat`                 |
+| `优化` | 性能优化       | `perf`                 |
+| `重构` | 重构，行为不变 | `refactor`             |
+| `文档` | 文档           | `docs`                 |
+| `维护` | 依赖、构建、CI | `chore`、`ci`、`build` |
+| `验证` | 测试与门禁     | `test`                 |
 
 ### scope
 
-用小写字母、数字和连字符，写受影响的区域，比如 `providers`、`routing`、`quality`、`docs`。
+范围用中文，写受影响的区域，比如 `设置页`、`搜索路由`、`质量管线`、`贡献指南`。标题用英文别名时，范围可以用小写字母、数字和连字符，比如 `search-routing`、`deps-dev`。
 
 ### 示例
 
 ```text
-feat(providers): add a backend for a search API
-fix(routing): keep the query on the first healthy backend
+功能(搜索路由): 新增按语言选择后端顺序
+修复(设置页): 保存失败后重开设置页不再残留横幅
 docs(contributing): rewrite the guide for the fork flow
 ```
+
+### 发行说明
+
+`scripts/release-notes.mjs` 按类型把每条提交归进四栏之一。
+
+| 类型                   | 归到哪一栏 |
+| ---------------------- | ---------- |
+| `功能`                 | 新增功能   |
+| `优化`、`重构`         | 体验优化   |
+| `修复`                 | 问题修复   |
+| `文档`、`维护`、`验证` | 其他变更   |
 
 ## 代码风格
 
