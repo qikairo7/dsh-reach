@@ -841,7 +841,7 @@ invariant('C112', () => {
   report([], 'the client bundle wraps its runtime declarations in an IIFE');
 });
 
-invariant('C118', async () => {
+invariant('C123', async () => {
   const page = await open({ formMutate: () => false });
   let tree = page.getTree();
   const inputOf = () => findNode(anchorIn(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input');
@@ -862,7 +862,7 @@ invariant('C118', async () => {
   report([], 'the failure banner and the draft both end with the page instance that showed them');
 });
 
-invariant('C119', async () => {
+invariant('C124', async () => {
   const integerSpecs = SETTINGS_SPEC.filter(
     (spec) => spec.kind === 'number' && (spec.coerce === 'positive-integer' || spec.coerce === 'non-negative-integer'),
   );
@@ -906,7 +906,7 @@ invariant('C119', async () => {
   report(problems, 'the 15 integer fields must reject 2.5 in the page and accept a whole number');
 });
 
-invariant('C120', async () => {
+invariant('C125', async () => {
   const refused = await open({ formMutate: () => false });
   let tree = await stageEdit(refused);
   saveOf(tree).props.onClick();
