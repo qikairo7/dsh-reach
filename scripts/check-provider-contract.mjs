@@ -29,6 +29,7 @@ import { BROWSER as X_BROWSER, PROFILE } from '../src/tools/x/profile.ts';
 import { setSenderForTests } from '../src/tools/x/http.ts';
 import { setSenderForTests as setBiliSender } from '../src/tools/bili/http.ts';
 import { BROWSER as BILI_BROWSER, PROFILE as BILI_PROFILE } from '../src/tools/bili/profile.ts';
+import { readSubtitleTracks, renderSubtitles } from '../src/tools/bili/subtitles.ts';
 import { searchNotes } from '../src/tools/xhs/api.ts';
 import { createHttp, setSenderForTests as setXhsSender, XHS_BROWSER } from '../src/tools/xhs/http.ts';
 import { XhsState, XHS_USER_AGENT } from '../src/tools/xhs/state.ts';
@@ -1533,6 +1534,31 @@ async function e3BiliSearchParameterTable() {
   return '19 catbus parameters + web_location + signature';
 }
 
+async function e5BiliSubtitleClock() {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    if (!target.includes('/bfs/subtitle/zh.json')) return json({ code: -404 });
+    return json({
+      body: [
+        { to: 2, content: '缺少 from 的行' },
+        { from: 65, to: 70, content: '正常行' },
+      ],
+    });
+  };
+  try {
+    const tracks = await readSubtitleTracks([{ lan: 'zh-CN', lan_doc: '中文', subtitle_url: 'https://i0.hdslb.com/bfs/subtitle/zh.json' }]);
+    const rows = renderSubtitles(tracks).split('\n');
+    const nan = rows.filter((row) => /NaN/u.test(row));
+    if (nan.length > 0) throw new Error(`a subtitle line without from rendered as ${JSON.stringify(nan[0])}`);
+    if (!rows.includes('[01:05] 正常行')) throw new Error(`the valid subtitle line rendered as ${JSON.stringify(rows.slice(1))}`);
+    if (rows.length !== 2) throw new Error(`one invalid line produced ${rows.length - 1} subtitle rows instead of 1`);
+    return 'missing from skipped, 01:05 kept';
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 async function c92BingSerpQuirks() {
   const target = 'https://example.com/real?q=1';
   const encoded = Buffer.from(target, 'utf8').toString('base64url');
@@ -1656,6 +1682,7 @@ const CHECKS = [
   ['E2', e2DmImgFixedVector],
   ['E3', e3BiliSearchParameterTable],
   ['E4', e4CatbusXhsSignedSearchShape],
+  ['E5', e5BiliSubtitleClock],
   ['C92', c92BingSerpQuirks],
   ['C93', c93KeenableSearchQuirks],
   ['F1', f1TavilyDateBoundsAndZhihuSort],

@@ -1,5 +1,6 @@
 import { MAX_RESPONSE_BODY_BYTES, requestJSON } from '../../http.ts';
 import type { PlayerSubtitle } from './api.ts';
+import { clock } from './normalize.ts';
 import { PROFILE } from './profile.ts';
 export interface SubtitleLine {
   from: number;
@@ -14,10 +15,6 @@ export interface SubtitleTrack {
 }
 const MAX_SUBTITLE_CHARS = Math.floor(MAX_RESPONSE_BODY_BYTES / 10);
 const PREFERRED = ['zh-CN', 'zh-Hans'];
-function clock(seconds: number): string {
-  const total = Math.max(0, Math.floor(seconds));
-  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-}
 function absolute(url: string): string {
   if (url.startsWith('//')) return `https:${url}`;
   return url;
@@ -64,6 +61,7 @@ export function renderSubtitles(tracks: SubtitleTrack[], maxChars = MAX_SUBTITLE
   let used = header.length;
   let cut = false;
   for (const line of chosen.lines) {
+    if (!Number.isFinite(line.from)) continue;
     const row = `[${clock(line.from)}] ${line.content}`;
     if (used + row.length + 1 > maxChars) {
       cut = true;
