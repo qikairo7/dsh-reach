@@ -21,6 +21,7 @@ DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件：`web_search` 和 `web_
 | 改配置字段、默认值或凭据引用 | [配置](docs/configuration.md)；字段表由代码生成                                                  |
 | 报问题、提改动或跑本地环境   | [参与贡献](CONTRIBUTING.md)                                                                      |
 | 跑构建与检查                 | `pnpm check`；准备见[拉起本地开发环境](CONTRIBUTING.md#拉起本地开发环境)                         |
+| 提交前自审或评审别人的改动   | [评审规则](docs/REVIEW.md)                                                                       |
 | 弄清插件做什么、怎么装       | [README](README.md)                                                                              |
 
 ## 通用约束

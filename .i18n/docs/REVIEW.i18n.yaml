@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for REVIEW.md ↔ REVIEW.en.md: per heading
+# section, a hash of its English and Chinese blocks outside fenced code blocks.
+# After editing either side, bring the other along and re-record with:
+#   node scripts/verify-translation-pairing.mjs --write docs/REVIEW.md
+/review-rules:
+  en: 8a7c6add34c24ba4
+  zh: 35ff1c20a309e411
+/review-rules/how-to-read:
+  en: 028715a2ce769ec9
+  zh: 09338aa309a6d452
+/review-rules/how-to-read/reviewers:
+  en: cda1a317aeb84db2
+  zh: c4ec6008c5a050ed
+/review-rules/terrain-and-the-canonical-layer:
+  en: 80174f41c6cef8bf
+  zh: 85ce94205ca39e57
+/review-rules/terrain-and-the-canonical-layer/canonical-helpers:
+  en: 1b844ac3e6e5a414
+  zh: 3aadbad4df6ba6c3
+/review-rules/terrain-and-the-canonical-layer/what-is-not-a-finding:
+  en: f533116b818123b1
+  zh: fb03d79900e10c8c
+/review-rules/quality-bar-and-rule-tables:
+  en: 79c7d4d4c0c1f3b6
+  zh: efcc2212cae68878
+/review-rules/quality-bar-and-rule-tables/a-structure-and-maintainability-11-rules-:
+  en: bce015cf38c29c59
+  zh: 885f84e5ed2633ef
+/review-rules/quality-bar-and-rule-tables/b-correctness-and-async-13-rules-:
+  en: d7545d13b7b2ba11
+  zh: 0f29adcff8fba37f
+/review-rules/quality-bar-and-rule-tables/c-safety-and-boundaries-6-rules-:
+  en: 7ee3ceb95fae12c0
+  zh: 706937b6b1ce1ef5
+/review-rules/quality-bar-and-rule-tables/d-repository-incident-rules-14-rules-:
+  en: 6aac8dbeb2dc0957
+  zh: 0db467c1768fbb72
+/review-rules/quality-bar-and-rule-tables/gate-handover:
+  en: 59e745aead574531
+  zh: c1979974168f1bb3
+/review-rules/quality-bar-and-rule-tables/mount-rules-by-path:
+  en: 61cd05f3cdbcc3af
+  zh: bbf78d35c1021108
+/review-rules/severity-and-output:
+  en: ac04c4e131df3004
+  zh: 8d14fb0adafb3339
