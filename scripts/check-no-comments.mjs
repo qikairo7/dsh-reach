@@ -8,7 +8,7 @@ import { LanguageVariant, SyntaxKind } from 'typescript/unstable/ast';
 import { computeLineStarts, createScanner } from 'typescript/unstable/ast/scanner';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ROOTS = ['scripts', 'src', 'internal/gates', 'internal/publish', '.github'];
+const ROOTS = ['scripts', 'src', 'internal/gates', 'internal/publish', '.github', 'e2e'];
 const YAML_FILE = /\.ya?ml$/u;
 const SCANNED_FILE = /\.(?:mjs|ts|ya?ml)$/u;
 const LIST_FLAG = '--list';

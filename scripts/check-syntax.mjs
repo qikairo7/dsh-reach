@@ -5,7 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const javascriptRoots = ['scripts', 'internal/publish'];
+const javascriptRoots = ['scripts', 'internal/publish', 'e2e'];
 
 export const checkConcurrencyLimit = 8;
 

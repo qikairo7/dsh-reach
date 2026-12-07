@@ -108,7 +108,8 @@ docs(contributing): rewrite the guide for the fork flow
 Sources are guarded by oxlint, prettier, and tsc, and every command runs inside `pnpm check`.
 
 - Write no code comments. Express intent through names, functions, and types.
-- Add no test files. Verify with `pnpm check` and a real run.
+- Write no unit tests. Put behavior and functional tests in `e2e/`, follow real user paths, and prefer real endpoints to stubs.
+- Back every conclusion with data from a real run, and compare before and after in a table.
 - Run `pnpm docs:gen` after you change `src/catalog.ts` or `src/settings.ts`.
 - Keep the documentation bilingual. Change both sides in one pull request.
 

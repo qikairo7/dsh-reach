@@ -36,8 +36,9 @@ const SPEC_TONE = /应该|将会/u;
 const BOLD = /\*\*([^*\n]+)\*\*/gu;
 const BOLD_MIN_BUDGET = 3;
 const BOLD_LINES_PER = 40;
-const TEST_DIR = /(?:^|\/)(?:tests?|__tests__|spec)\//u;
-const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+const UNIT_TEST_DIR = /(?:^|\/)(?:tests?|__tests__|spec)\//u;
+const UNIT_TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+const E2E_DIR = /(?:^|\/)e2e\//u;
 const DOC_ALLOWLIST = new Set([
   '.github/PULL_REQUEST_TEMPLATE.md',
   'AGENTS.md',
@@ -463,8 +464,8 @@ invariant('C76', async () => {
   const files = await tracked();
   assert.ok(files.length > 100, `only ${files.length} tracked files to scan; the scan drifted`);
   report(
-    files.filter((file) => TEST_DIR.test(file) || TEST_FILE.test(file)),
-    '仓库不收测试文件：验证靠门禁、真跑、改前改后对照',
+    files.filter((file) => !E2E_DIR.test(file) && (UNIT_TEST_DIR.test(file) || UNIT_TEST_FILE.test(file))),
+    '不写单元测试：*.test.*、*.spec.*、tests/、__tests__/、spec/ 都不收；行为测试放 e2e/',
   );
 });
 

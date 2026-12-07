@@ -108,7 +108,8 @@ docs(contributing): rewrite the guide for the fork flow
 源码由 oxlint、prettier 和 tsc 守着，命令都在 `pnpm check` 里。
 
 - 不写代码注释，意图靠命名、函数和类型表达。
-- 不新增测试文件，验证靠 `pnpm check` 和真跑一次。
+- 不写单元测试。行为与功能测试放 `e2e/`，跑真实用户路径，优先真实接口而不是桩。
+- 结论要有真跑出来的数据，改动前后用表格对照差异。
 - 改了 `src/catalog.ts` 或 `src/settings.ts`，跑 `pnpm docs:gen`。
 - 文档中英成对，一次 PR 里把两边都改掉。
 
