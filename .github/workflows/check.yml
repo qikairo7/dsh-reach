@@ -88,3 +88,29 @@ jobs:
             echo "::warning::the title does not follow the conventional-commit hint: $PR_TITLE"
           fi
           echo "pr-contract ok: $(git rev-list --count --no-merges "$PR_BASE"..HEAD) commit(s) carry Signed-off-by"
+      - name: Annotate the review contract
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -uo pipefail
+          while IFS= read -r -d $'\x1e' entry; do
+            sha=${entry%%$'\x1f'*}
+            body=${entry#*$'\x1f'}
+            sha=${sha//$'\n'/}
+            if [[ "$body" != *Verified-by:* ]]; then
+              echo "::warning::commit $sha carries no Verified-by line: $(git log -1 --format=%s "$sha")"
+            fi
+          done < <(git log --no-merges --format='%H%x1f%B%x1e' "$PR_BASE"..HEAD)
+          status=0
+          hit=$(git diff --name-only "$PR_BASE"...HEAD | node scripts/review-rules.mjs --stdin --rules-changed) || status=$?
+          if (( status == 2 )); then
+            echo "::notice::this PR changes the rules that judge it"
+            while IFS= read -r file; do
+              if [[ -n "$file" ]]; then
+                git diff "$PR_BASE"...HEAD -- "$file" || true
+              fi
+            done <<< "$hit"
+          elif (( status != 0 )); then
+            echo "::warning::review-rules exited $status without naming a rule change"
+          fi

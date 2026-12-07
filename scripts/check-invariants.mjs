@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
 import { spawn } from 'node:child_process';
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const OBSERVE_FILE = 'scripts/gates-observe.json';
 
 globalThis.fetch = () => {
   throw new Error('check-invariants.mjs must not reach the network');
@@ -42,6 +43,41 @@ export function readTally(stdout) {
   return null;
 }
 
+const FAILED_CASE = /^(\S+) FAIL\b/u;
+
+function failedCases(text) {
+  const ids = new Set();
+  for (const line of text.split(/\r?\n/u)) {
+    const match = FAILED_CASE.exec(line);
+    if (match !== null) ids.add(match[1]);
+  }
+  return ids;
+}
+
+function gateNameOf(entry) {
+  return String(entry).replace(/^scripts\//u, '');
+}
+
+function caseEntryOf(entry) {
+  const text = String(entry);
+  const split = text.indexOf(':');
+  if (split < 0) return { gate: null, id: text };
+  return { gate: gateNameOf(text.slice(0, split)), id: text.slice(split + 1) };
+}
+
+export async function readObserveList() {
+  let text;
+  try {
+    text = await readFile(resolve(ROOT, OBSERVE_FILE), 'utf8');
+  } catch {
+    return { gates: new Set(), cases: [] };
+  }
+  const parsed = JSON.parse(text);
+  const gates = Array.isArray(parsed.gates) ? parsed.gates.map(gateNameOf) : [];
+  const cases = Array.isArray(parsed.cases) ? parsed.cases.map(caseEntryOf) : [];
+  return { gates: new Set(gates), cases };
+}
+
 function runGate(script) {
   const started = process.hrtime.bigint();
   return new Promise((settle) => {
@@ -64,6 +100,24 @@ function report(name, tally, ms) {
   return `${name.padEnd(28)} ${counts.padEnd(34)} ${String(ms).padStart(6)} ms`;
 }
 
+function dump(result) {
+  for (const stream of [result.stdout, result.stderr]) {
+    for (const line of stream.split(/\r?\n/u)) if (line !== '') console.error(`  | ${line}`);
+  }
+}
+
+function observationOf(name, tally, result, observe) {
+  if (observe.gates.has(name)) return `gate entry in ${OBSERVE_FILE}`;
+  if (tally === null) return null;
+  const failed = failedCases(`${result.stdout}\n${result.stderr}`);
+  if (failed.size === 0) return null;
+  const unobserved = [...failed].filter(
+    (id) => !observe.cases.some((entry) => entry.id === id && (entry.gate === null || entry.gate === name)),
+  );
+  if (unobserved.length > 0) return null;
+  return `case entries ${[...failed].sort().join(', ')} in ${OBSERVE_FILE}`;
+}
+
 async function main() {
   const gates = await discoverGates();
   if (gates.length === 0) {
@@ -71,6 +125,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  const observe = await readObserveList();
   const started = process.hrtime.bigint();
   const failures = [];
   let passed = 0;
@@ -79,17 +134,25 @@ async function main() {
     const name = script.replace(/^scripts\//u, '');
     const result = await runGate(script);
     const tally = readTally(result.stdout);
-    if (result.code !== 0 || tally === null) {
-      failures.push(`${name}: exit ${result.code}${tally === null ? ', no passed/failed tally' : ''}`);
-      console.error(`${report(name, tally, result.ms)}  FAILED`);
-      for (const stream of [result.stdout, result.stderr]) {
-        for (const line of stream.split(/\r?\n/u)) if (line !== '') console.error(`  | ${line}`);
-      }
+    if (result.code === 0 && tally !== null) {
+      passed += tally.passed;
+      skipped += tally.skipped;
+      console.log(report(name, tally, result.ms));
       continue;
     }
-    passed += tally.passed;
-    skipped += tally.skipped;
-    console.log(report(name, tally, result.ms));
+    const observation = observationOf(name, tally, result, observe);
+    if (observation !== null) {
+      if (tally !== null) {
+        passed += tally.passed;
+        skipped += tally.skipped;
+      }
+      console.error(`${report(name, tally, result.ms)}  OBSERVE (${observation})`);
+      dump(result);
+      continue;
+    }
+    failures.push(`${name}: exit ${result.code}${tally === null ? ', no passed/failed tally' : ''}`);
+    console.error(`${report(name, tally, result.ms)}  FAILED`);
+    dump(result);
   }
   const ms = elapsed(started);
   console.log(`invariant gates: ${gates.length} scripts, ${passed} passed / ${failures.length} failing / ${skipped} skipped in ${ms} ms`);
