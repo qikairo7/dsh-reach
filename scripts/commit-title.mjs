@@ -3,24 +3,44 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const TITLE_PATTERN = /^(feat|fix|perf|refactor|docs|chore)(?:\([a-z0-9-]+\))?: \S.{3,}$/u;
-export const PUBLIC_TITLE_PATTERN = /^(feat|fix|perf|refactor|docs)(?:\([a-z0-9-]+\))?: \S.{3,}$/u;
+export const TITLE_TYPES = ['修复', '功能', '优化', '重构', '文档', '维护', '验证'];
+export const TYPE_ALIASES = new Map([
+  ['feat', '功能'],
+  ['fix', '修复'],
+  ['perf', '优化'],
+  ['refactor', '重构'],
+  ['docs', '文档'],
+  ['chore', '维护'],
+  ['ci', '维护'],
+  ['build', '维护'],
+  ['test', '验证'],
+]);
+export const PUBLIC_TITLE_TYPES = ['功能', '修复', '优化', '重构', '文档'];
 
-const SHAPE = /^([a-z]+)(?:\(([a-z0-9-]+)\))?: (.+)$/u;
+const CANONICAL = new Map(TITLE_TYPES.map((type) => [type, type]));
+const SCOPE = '[\\p{Script=Han}a-z0-9-]+';
+const TYPE_WORDS = [...TITLE_TYPES, ...TYPE_ALIASES.keys()];
+const SHAPE = new RegExp(`^(${TYPE_WORDS.join('|')})\\((${SCOPE})\\): (\\S.{3,})$`, 'u');
 const USAGE = 'usage: node scripts/commit-title.mjs --check <标题或文件路径> [--public]';
 
+export function canonicalType(type) {
+  const text = String(type ?? '');
+  return CANONICAL.get(text) ?? TYPE_ALIASES.get(text);
+}
+
 export function parseTitle(title, options = {}) {
-  const pattern = options.publicRepo === true ? PUBLIC_TITLE_PATTERN : TITLE_PATTERN;
-  const text = String(title ?? '');
-  if (!pattern.test(text)) return null;
-  const match = SHAPE.exec(text);
+  const match = SHAPE.exec(String(title ?? ''));
   if (match === null) return null;
-  return { type: match[1], scope: match[2] ?? null, subject: match[3].trim() };
+  const type = canonicalType(match[1]);
+  if (type === undefined) return null;
+  const allowed = options.publicRepo === true ? PUBLIC_TITLE_TYPES : TITLE_TYPES;
+  if (!allowed.includes(type)) return null;
+  return { type, scope: match[2], subject: match[3].trim() };
 }
 
 function expectation(publicRepo) {
-  const types = publicRepo ? 'feat|fix|perf|refactor|docs' : 'feat|fix|perf|refactor|docs|chore';
-  return `期望格式：type(scope): 摘要，type 取 ${types}，摘要至少 4 个非空白字符`;
+  const types = publicRepo ? PUBLIC_TITLE_TYPES.join('、') : TITLE_TYPES.join('、');
+  return `期望格式：类型(范围): 摘要，类型取 ${types}，范围用中文或小写英文，摘要至少 4 个非空白字符`;
 }
 
 function firstTitle(value) {
