@@ -1,5 +1,5 @@
-<!-- 标题格式：type(scope): 摘要，type 取 feat、fix、perf、refactor、docs。 -->
-<!-- Title: type(scope): summary, where type is one of feat, fix, perf, refactor, docs. -->
+<!-- 标题格式：类型(范围): 摘要，类型取修复、功能、优化、重构、文档、维护、验证七个中文词，范围用中文。 -->
+<!-- Title: 类型(范围): 摘要, where the type is one of the seven Chinese words 修复, 功能, 优化, 重构, 文档, 维护, 验证 and the scope is Chinese. -->
 
 ## Description | 描述
 

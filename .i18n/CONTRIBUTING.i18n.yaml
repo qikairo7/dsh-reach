@@ -18,20 +18,23 @@
   en: 1d17c62218c21e9a
   zh: 47ee1348bf82b856
 /contributing-to-dsh-reach/submit-a-change:
-  en: 34bd86107221797b
-  zh: fa4d2cfa44fc3c94
+  en: 86faed7106c8e398
+  zh: bce74e8182dd9367
 /contributing-to-dsh-reach/commit-messages:
-  en: e7f9c869990e7797
-  zh: 9ac5bd32ffbbb385
+  en: d1ead6306d5fc03f
+  zh: 285ee97679e3d043
 /contributing-to-dsh-reach/commit-messages/type:
-  en: 80f7b4c35808b1f7
-  zh: 21bfa5c929fc2187
+  en: ea1aee893080e64d
+  zh: 09bd628ae6d6b9f7
 /contributing-to-dsh-reach/commit-messages/scope:
-  en: 9d05eefeae8c516c
-  zh: 977b4b7c1c5f13da
+  en: dbb3e4862256340d
+  zh: 4707b44d49e41ee4
 /contributing-to-dsh-reach/commit-messages/examples:
   en: 867cdb3f99fdd95a
   zh: fa9be57f4cf4a267
+/contributing-to-dsh-reach/commit-messages/release-notes:
+  en: a597ef90fb6a8992
+  zh: 604b289db2ef7f9f
 /contributing-to-dsh-reach/code-style:
   en: 48ddd0d5c265ba8a
   zh: 892055f3431f7201
