@@ -39,7 +39,7 @@ export async function runReplayCase(entry, { strict }) {
   let error;
   try {
     const { createHarness } = await import('./harness.mjs');
-    const harness = createHarness({ overrides: entry.settings ?? {} });
+    const harness = createHarness({ overrides: entry.settings ?? {}, env: {} });
     problems = await entry.run(harness);
   } catch (failure) {
     error = failure;
