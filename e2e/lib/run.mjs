@@ -34,6 +34,14 @@ export async function runReplayCase(entry, { strict }) {
   } finally {
     replay.restore();
   }
+  const misses = replay.misses();
+  const channelAttempts = replay.channelAttempts();
+  for (const miss of misses) {
+    problems.push(`${entry.name}: replay missed ${miss.method} ${miss.url}`);
+  }
+  for (const attempt of channelAttempts) {
+    problems.push(`${entry.name}: replay called the real channel ${attempt.channel} GET ${attempt.url} instead of a recorded exchange`);
+  }
   return {
     name: entry.name,
     describe: entry.describe,
@@ -43,6 +51,8 @@ export async function runReplayCase(entry, { strict }) {
     exchangesUsed: replay.usedCount(),
     exchangesTotal: replay.totalCount(),
     unused: replay.unused(),
+    misses: misses.length,
+    channelAttempts: channelAttempts.length,
   };
 }
 
