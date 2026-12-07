@@ -16,6 +16,7 @@ import { assertPublicHttpUrl, assertPublicLiteralHost, isPrivateAddress, private
 import { fetchPinned } from '../src/pinnedFetch.ts';
 import { HttpFetchProvider } from '../src/providers/http.ts';
 import { AutoFetchProvider } from '../src/providers/router.ts';
+import { AnySearchProvider } from '../src/providers/anysearch.ts';
 import { registerProviderManagementRoutes, registerSearchHealthRoute } from '../src/health.ts';
 import { isRecoverable, webError } from '../src/errors.ts';
 import { sandboxGlobalType, sandboxReadThrows, sandboxRequireThrows } from '../src/tools/xhs/vm.ts';
@@ -920,6 +921,137 @@ export async function c22FetchEntryRejectsLiterals() {
   assert.deepEqual(calls, ['keenable'], '公网 URL 照常交给第一家');
 }
 
+export async function c127RequestJSONPublicCheckIsOptIn() {
+  globalThis.fetch = loopbackFetch;
+  const hits = [];
+  const server = await startLoopback((request, response) => {
+    hits.push(request.url);
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ ok: true }));
+  });
+  try {
+    await assert.rejects(
+      () => requestJSON(`${server.origin}/asserted`, { assertPublic: true }),
+      (error) => error.code === 'WEB_PRIVATE_URL' && error.message.includes('127.0.0.1') && isRecoverable(error) === false,
+      '开了 assertPublic 的回环地址必须报 WEB_PRIVATE_URL，且属于终止类',
+    );
+    assert.deepEqual(hits, [], '开了 assertPublic 的请求一个字节都不许发到回环地址');
+
+    await assert.rejects(
+      () => requestText(`${server.origin}/asserted`, { assertPublic: true }),
+      (error) => error.code === 'WEB_PRIVATE_URL',
+      'requestText 与 requestJSON 共用同一个开关',
+    );
+    assert.deepEqual(hits, []);
+
+    const allowed = await requestJSON(`${server.origin}/default`);
+    assert.deepEqual(allowed.data, { ok: true });
+    assert.deepEqual(hits, ['/default'], '不传 assertPublic 时行为不变，请求照常发出');
+
+    const fetched = await requestJSON(`${server.origin}/explicit-off`, { assertPublic: false });
+    assert.deepEqual(fetched.data, { ok: true });
+    assert.deepEqual(hits, ['/default', '/explicit-off'], '显式传 false 与默认一致');
+  } finally {
+    globalThis.fetch = STUBBED_FETCH;
+    await server.close();
+  }
+}
+
+function anysearchSettings(baseURL) {
+  return {
+    anysearch: { enabled: true, baseURL, cleanContent: false },
+    languageRouting: false,
+    requestTimeoutMs: 5_000,
+    maxSnippetChars: 4_000,
+    maxFetchChars: 200_000,
+  };
+}
+
+function anysearchProvider(baseURL, settings = anysearchSettings(baseURL)) {
+  return new AnySearchProvider({ settings: () => settings, resolveKey: async () => undefined });
+}
+
+function sendOversizeBody(response, total, withContentLength) {
+  if (withContentLength) response.writeHead(200, { 'content-type': 'application/json', 'content-length': String(total) });
+  else response.writeHead(200, { 'content-type': 'application/json' });
+  const chunk = Buffer.alloc(1_000_000, 0x20);
+  let sent = 0;
+  while (sent < total) {
+    const size = Math.min(chunk.length, total - sent);
+    response.write(size === chunk.length ? chunk : chunk.subarray(0, size));
+    sent += size;
+  }
+  response.end();
+}
+
+export async function c128AnySearchResponseBudget() {
+  const extractBody = JSON.stringify({
+    code: 0,
+    request_id: 'req-small',
+    data: { url: 'https://example.com/page', title: 'Example', content: 'x'.repeat(1_000) },
+  });
+  const searchBody = JSON.stringify({
+    code: 0,
+    request_id: 'req-small',
+    data: { results: [], metadata: { total_results: 0, search_time_ms: 1 } },
+  });
+  globalThis.fetch = loopbackFetch;
+  const server = await startLoopback((request, response) => {
+    response.on('error', () => {});
+    if (request.url.startsWith('/small/v1/extract')) {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(extractBody);
+      return;
+    }
+    if (request.url.startsWith('/small/v1/search')) {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(searchBody);
+      return;
+    }
+    if (request.url.startsWith('/mid/')) {
+      sendOversizeBody(response, 2_500_000, false);
+      return;
+    }
+    if (request.url.startsWith('/large/')) {
+      sendOversizeBody(response, 10_500_000, true);
+      return;
+    }
+    response.writeHead(404, { 'content-type': 'application/json' });
+    response.end('{}');
+  });
+  try {
+    const small = anysearchProvider(`${server.origin}/small`);
+    const fetched = await small.fetch({ url: 'https://example.com/page' });
+    assert.equal(fetched.url, 'https://example.com/page');
+    assert.equal(fetched.body.content, 'x'.repeat(1_000), '低于 2 MB 的响应照常解析');
+    assert.equal(fetched.truncated, false);
+    const searched = await small.search({ query: 'example' });
+    assert.deepEqual(searched.sources, []);
+
+    const mid = anysearchProvider(`${server.origin}/mid`);
+    await assert.rejects(
+      () => mid.fetch({ url: 'https://example.com/page' }),
+      (error) => error.code === 'WEB_FETCH_TOO_LARGE' && /exceeded 2000000 bytes/u.test(error.message) && isRecoverable(error) === true,
+      '抓取路径 2 MB 到 10 MB 之间必须报 WEB_FETCH_TOO_LARGE 并允许回退',
+    );
+    await assert.rejects(
+      () => mid.search({ query: 'example' }),
+      (error) => error.code === 'WEB_INVALID_RESPONSE' && /exceeded 2000000 bytes/u.test(error.message),
+      '搜索路径 2 MB 到 10 MB 之间必须报 WEB_INVALID_RESPONSE',
+    );
+
+    const large = anysearchProvider(`${server.origin}/large`);
+    await assert.rejects(
+      () => large.fetch({ url: 'https://example.com/page' }),
+      (error) => error.code === 'WEB_FETCH_TOO_LARGE' && /exceeded 2000000 bytes/u.test(error.message),
+      '超过 10 MB 的响应同样必须被 anysearch 预算拒绝',
+    );
+  } finally {
+    globalThis.fetch = STUBBED_FETCH;
+    await server.close();
+  }
+}
+
 export async function c31DirectStatusPolicy() {
   const throwing = { 403: 'WEB_PROVIDER_ERROR', 429: 'WEB_RATE_LIMITED', 500: 'WEB_PROVIDER_ERROR', 503: 'WEB_PROVIDER_ERROR' };
   for (const [status, code] of Object.entries(throwing)) {
@@ -1081,6 +1213,8 @@ const CHECKS = {
   C20: c20EscapeHatchReleasesEverything,
   C21: c21PrivateRefusalStopsTheFetchChain,
   C22: c22FetchEntryRejectsLiterals,
+  C127: c127RequestJSONPublicCheckIsOptIn,
+  C128: c128AnySearchResponseBudget,
   C31: c31DirectStatusPolicy,
   D20: d20TwoResponseCaps,
   D21: d21SpaShellThresholds,
