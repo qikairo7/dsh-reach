@@ -279,6 +279,7 @@ export function importsModuleAtRuntime(source, moduleName) {
       if (tokens[index - 3]?.kind !== SyntaxKind.TypeOfKeyword) return true;
       continue;
     }
+    if (previous?.kind === SyntaxKind.OpenParenToken && isRequireCall(tokens, index - 1, text)) return true;
     if (previous?.kind !== SyntaxKind.FromKeyword) continue;
     let cursor = index - 2;
     while (cursor >= 0 && tokens[cursor].kind !== SyntaxKind.ImportKeyword && tokens[cursor].kind !== SyntaxKind.ExportKeyword) {
@@ -288,6 +289,22 @@ export function importsModuleAtRuntime(source, moduleName) {
     if (cursor < 0 || tokens[cursor].kind === SyntaxKind.SemicolonToken) continue;
     if (importClauseIsTypeOnly(tokens, cursor, index - 1)) continue;
     return true;
+  }
+  return false;
+}
+
+function isRequireCall(tokens, openIndex, text) {
+  const callee = tokens[openIndex - 1];
+  if (callee?.kind === SyntaxKind.RequireKeyword) return true;
+  if (callee?.kind === SyntaxKind.Identifier) return text(callee) === 'createRequire';
+  if (callee?.kind !== SyntaxKind.CloseParenToken) return false;
+  let depth = 0;
+  for (let index = openIndex - 1; index >= 0; index -= 1) {
+    if (tokens[index].kind === SyntaxKind.CloseParenToken) depth += 1;
+    else if (tokens[index].kind === SyntaxKind.OpenParenToken) {
+      depth -= 1;
+      if (depth === 0) return tokens[index - 1]?.kind === SyntaxKind.Identifier && text(tokens[index - 1]) === 'createRequire';
+    }
   }
   return false;
 }
@@ -302,6 +319,10 @@ export async function c126WreqImportersStayRegistered() {
     ["export { type Transport } from 'wreq-js';", false],
     ["import defaultExport from 'wreq-js';", true],
     ["const wreq = await import('wreq-js');", true],
+    ["const wreq = require('wreq-js');", true],
+    ["const wreq = createRequire(import.meta.url)('wreq-js');", true],
+    ["const label = require('not-wreq-js');", false],
+    ["const text2 = 'require(`wreq-js`)';", false],
     ["type Transport = typeof import('wreq-js').Transport;", false],
     ["const label = 'wreq-js';", false],
     ["// import { createTransport } from 'wreq-js';", false],
