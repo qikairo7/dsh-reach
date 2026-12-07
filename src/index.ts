@@ -158,7 +158,7 @@ export function createProviders({
   settings: () => Settings;
   resolveKey: KeyResolver;
 }): Record<string, ProviderEntry> {
-  const factories: Record<ProviderId, (resolver: ResolveKey) => object> = {
+  const factories: Record<ProviderId, (resolver: ResolveKey) => ProviderEntry> = {
     anysearch: (resolver) => new AnySearchProvider({ settings, resolveKey: resolver }),
     keenable: (resolver) =>
       new KeenableProvider({

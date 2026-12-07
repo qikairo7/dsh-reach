@@ -24,7 +24,7 @@ export function searchWork(
   client: XClient,
   query: string,
   { cursor, product = 'Top', count = 20, signal }: SearchWorkOptions = {},
-): Promise<unknown> {
+): ReturnType<XClient['graphqlPostQuery']> {
   const variables: Record<string, unknown> = { rawQuery: query, count };
   if (cursor) variables.cursor = cursor;
   variables.querySource = 'typed_query';

@@ -1,4 +1,11 @@
-import type { WebFetchBody, WebFetchRequest, WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
+import type {
+  WebFetchBody,
+  WebFetchRequest,
+  WebFetchResult,
+  WebSearchRequest,
+  WebSearchResult,
+  WebSearchSource,
+} from '@deepseek-ai/dsh-web/types';
 import { isHTTPURL, joinURL } from '../http.ts';
 import { webError } from '../errors.ts';
 import { cleanMarkdown } from '../clean.ts';
@@ -29,7 +36,7 @@ export interface KeenableRouterSettings {
 
 export type KeenableKeyResolver = (reference: string | undefined) => Promise<string | undefined>;
 
-interface KeenableCallOptions {
+interface KeenableCallOptions<T> {
   url: string;
   method: string;
   body?: unknown;
@@ -39,7 +46,7 @@ interface KeenableCallOptions {
   operation: string;
   label: string;
   isFetch?: boolean;
-  map?: (data: unknown) => unknown;
+  map: (data: unknown) => T;
 }
 
 interface KeenableFetchResult {
@@ -64,14 +71,25 @@ function endpoint(baseURL: string, path: string, apiKey: string | undefined): st
   return joinURL(baseURL, path) + (apiKey ? '' : '/public');
 }
 
-async function callKeenable({ url, method, body, apiKey, signal, settings, operation, label, isFetch, map }: KeenableCallOptions) {
+async function callKeenable<T>({
+  url,
+  method,
+  body,
+  apiKey,
+  signal,
+  settings,
+  operation,
+  label,
+  isFetch,
+  map,
+}: KeenableCallOptions<T>): Promise<T> {
   const headers: Record<string, string> = {
     'user-agent': USER_AGENT,
     'x-keenable-title': 'dsh-reach',
   };
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (apiKey) headers['x-api-key'] = apiKey;
-  return providerOperation({
+  return providerOperation<T>({
     settings,
     provider: 'Keenable',
     operation,
@@ -79,7 +97,7 @@ async function callKeenable({ url, method, body, apiKey, signal, settings, opera
     isFetch,
     url,
     request: { method, headers, body, signal, redirect: 'follow' },
-    ...(map === undefined ? {} : { map }),
+    map,
   });
 }
 
@@ -136,7 +154,7 @@ export class KeenableProvider {
     return true;
   }
 
-  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<unknown> {
+  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const settings = this.settings();
     const config = settings.keenable;
     const apiKey = await this.resolveKey(config.apiKeyEnv);
@@ -167,7 +185,7 @@ export class KeenableProvider {
     return result;
   }
 
-  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<unknown> {
+  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
     const settings = this.settings();
     const config = settings.keenable;
     if (!isHTTPURL(request.url)) throw webError('Keenable fetch requires an absolute HTTP(S) URL', 'WEB_INVALID_URL');

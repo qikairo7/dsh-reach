@@ -1,4 +1,4 @@
-import type { WebFetchRequest, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import { joinURL } from '../http.ts';
 import { webError } from '../errors.ts';
 import { resolveRouting } from '../routing.ts';
@@ -102,7 +102,7 @@ export class FirecrawlProvider {
     return true;
   }
 
-  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<unknown> {
+  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const settings = this.settings();
     const config = settings.firecrawl;
     const apiKey = await this.resolveKey(config.apiKeyEnv);
@@ -136,7 +136,7 @@ export class FirecrawlProvider {
     });
   }
 
-  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<unknown> {
+  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
     const settings = this.settings();
     const config = settings.firecrawl;
     const apiKey = await this.resolveKey(config.apiKeyEnv);

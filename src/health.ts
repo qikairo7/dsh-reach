@@ -427,10 +427,6 @@ async function fetchProviderQuota(
   throw requestError('This provider does not expose a quota endpoint', 'WEB_PROVIDER_UNAVAILABLE');
 }
 
-function parseProviderPayload(req: RouteRequest): Promise<unknown> {
-  return readJSON(req);
-}
-
 function allowPost(req: RouteRequest, res: RouteResponse, trust: TrustCheck): boolean {
   if (req.method !== 'POST') {
     sendJSON(res, 405, { ok: false, code: 'bad-request', message: 'method must be POST' });
@@ -460,7 +456,7 @@ export function registerProviderManagementRoutes(ctx: Context, { settings, resol
         async handler(req, res) {
           if (!allowPost(req, res, trust)) return;
           try {
-            const payload = await parseProviderPayload(req);
+            const payload = await readJSON(req);
             const kind = isRecord(payload) && typeof payload.kind === 'string' ? payload.kind : undefined;
             const result = await fetchSiliconFlowModels(kind, { settings, resolveKey });
             sendJSON(res, 200, result);
@@ -475,7 +471,7 @@ export function registerProviderManagementRoutes(ctx: Context, { settings, resol
         async handler(req, res) {
           if (!allowPost(req, res, trust)) return;
           try {
-            const payload = await parseProviderPayload(req);
+            const payload = await readJSON(req);
             const providerIds = isRecord(payload) && Array.isArray(payload.providerIds) ? payload.providerIds : [];
             const values: Record<string, unknown> = {};
             for (const providerId of providerIds) {

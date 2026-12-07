@@ -39,7 +39,7 @@ interface ProviderRequestOptions {
   readonly redirect?: 'error' | 'follow' | 'manual';
 }
 
-export interface ProviderOperationOptions {
+export interface ProviderOperationOptions<T> {
   readonly settings: { readonly requestTimeoutMs: number };
   readonly provider: string;
   readonly operation: string;
@@ -49,7 +49,7 @@ export interface ProviderOperationOptions {
   readonly label?: string;
   readonly text?: boolean;
   readonly observe?: (response: Response) => void;
-  readonly map?: (data: unknown) => unknown;
+  readonly map: (data: unknown) => T;
 }
 
 export function clampCount(value: unknown, fallback: number, max: number): number {
@@ -154,7 +154,7 @@ export async function hasCredential(resolveKey: KeyLookup, config: CredentialChe
   return (await resolveKey(config.apiKeyEnv)) !== undefined;
 }
 
-export async function providerOperation({
+export async function providerOperation<T>({
   settings,
   provider,
   operation,
@@ -164,8 +164,8 @@ export async function providerOperation({
   label = operation,
   text = false,
   observe = undefined,
-  map = (data) => data,
-}: ProviderOperationOptions): Promise<unknown> {
+  map,
+}: ProviderOperationOptions<T>): Promise<T> {
   const options = {
     timeoutMs: settings.requestTimeoutMs,
     ...(isFetch === true ? { timeoutCode: 'WEB_FETCH_TIMEOUT' } : {}),

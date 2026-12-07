@@ -1,4 +1,4 @@
-import type { WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
+import type { WebFetchResult, WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import { isHTTPURL, joinURL } from '../http.ts';
 import { webError } from '../errors.ts';
 import { cleanMarkdown } from '../clean.ts';
@@ -44,13 +44,6 @@ function scrapeTimeoutSeconds(requestTimeoutMs: number): number {
   const budget = Math.floor(requestTimeoutMs / 1_000) - REPLY_MARGIN_SECONDS;
   return Math.min(MAX_TIMEOUT_SECONDS, Math.max(MIN_TIMEOUT_SECONDS, budget));
 }
-
-type ToolkitCall<T> = Omit<Parameters<typeof providerOperation>[0], 'observe' | 'map'> & {
-  observe: (response: Response) => void;
-  map: (data: unknown) => T;
-};
-
-const dispatchToolkit = providerOperation as unknown as <T>(call: ToolkitCall<T>) => Promise<T>;
 
 function recordBalance(response: Response | undefined): void {
   const raw = response?.headers?.get?.('x-c4-balance');
@@ -110,7 +103,7 @@ export class crawl4aiProvider {
     const settings = this.settings();
     const config = settings.crawl4ai;
     const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'Crawl4AI API key');
-    return dispatchToolkit({
+    return providerOperation({
       settings,
       provider: 'Crawl4AI',
       operation: 'search',
@@ -126,7 +119,7 @@ export class crawl4aiProvider {
     });
   }
 
-  async fetch(request: { url: string }, signal?: AbortSignal): Promise<unknown> {
+  async fetch(request: { url: string }, signal?: AbortSignal): Promise<WebFetchResult> {
     const settings = this.settings();
     const config = settings.crawl4ai;
     if (!isHTTPURL(request.url)) throw webError('Crawl4AI fetch requires an absolute HTTP(S) URL', 'WEB_INVALID_URL');
@@ -136,7 +129,7 @@ export class crawl4aiProvider {
       format: 'md',
       timeout: scrapeTimeoutSeconds(settings.requestTimeoutMs),
     };
-    return dispatchToolkit({
+    return providerOperation({
       settings,
       provider: 'Crawl4AI',
       operation: 'fetch',
