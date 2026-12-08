@@ -2,9 +2,7 @@ import { resolve } from 'node:path';
 import { PROVIDER_IDS, providerEntry } from '../../src/catalog.ts';
 import { apply, inject } from '../../src/index.ts';
 import { isRecoverable } from '../../src/errors.ts';
-import { setSenderForTests } from '../../src/tools/x/http.ts';
-import { setSenderForTests as setBiliSender } from '../../src/tools/bili/http.ts';
-import { setSenderForTests as setXhsSender } from '../../src/tools/xhs/http.ts';
+import { toolWires } from '../../src/tools/wire.ts';
 import { json } from './respond.mjs';
 import { ROOT, FETCH_URL, FAKE_API_KEY, CASES } from './fixtures.mjs';
 import {
@@ -119,14 +117,7 @@ export async function c29AbortedSignalStaysOffTheWire() {
       const transport = createTransport(() => {
         throw new Error('transport must not be reached for an already-cancelled call');
       });
-      const restoreSender =
-        id === 'x'
-          ? setSenderForTests(senderFor(transport))
-          : id === 'bilibili'
-            ? setBiliSender(senderFor(transport))
-            : id === 'xhs'
-              ? setXhsSender(senderFor(transport))
-              : undefined;
+      const restoreSender = toolWires[id]?.setSenderForTests(senderFor(transport));
       const originalFetch = globalThis.fetch;
       if (id !== 'x' && id !== 'bilibili' && id !== 'xhs') globalThis.fetch = transport.impl;
       let error;
