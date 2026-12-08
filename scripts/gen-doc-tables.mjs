@@ -7,15 +7,21 @@ import vm from 'node:vm';
 
 import * as prettier from 'prettier';
 
-import { PROVIDER_CATALOG } from '../src/catalog.ts';
-import { SETTINGS_SPEC, settingDefault } from '../src/settings.ts';
+import { PROVIDER_CATALOG, PROVIDER_IDS } from '../src/catalog.ts';
+import { SEARCH_ROLES } from '../src/roles.ts';
+import { DEFAULT_SETTINGS, SETTINGS_SPEC, settingDefault } from '../src/settings.ts';
+import { API as BILIBILI_API } from '../src/tools/bili/profile.ts';
+import { X_HOST } from '../src/tools/x/profile.ts';
+import { SEARCH_ORIGIN as XHS_SEARCH_ORIGIN } from '../src/tools/xhs/api.ts';
 import { loadClientDefinition } from './helpers/client-fixture.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const DOC_PATHS = { zh: join(root, 'docs/configuration.md'), en: join(root, 'docs/configuration.en.md') };
+const SAFETY_PATHS = { zh: join(root, 'docs/SAFETY.md'), en: join(root, 'docs/SAFETY.en.md') };
 
 const FIELD_MARKER = 'fields';
 const BACKEND_MARKER = 'backends';
+const ROLE_MARKER = 'roles';
 
 const CAPABILITY_TEXT = {
   zh: { search: '搜索', fetch: '抓取' },
@@ -30,6 +36,24 @@ const FIELD_HEADERS = {
 const BACKEND_HEADERS = {
   zh: ['后端 id', '显示名', '能力', '档位', '要 Key 吗', '额度', '官网', '注册'],
   en: ['Backend id', 'Display name', 'Capabilities', 'Tier', 'Key required', 'Quota', 'Website', 'Sign up'],
+};
+
+const ROLE_HEADERS = {
+  zh: ['语言', '意图', '质量模式并行集合', '快速模式前缀'],
+  en: ['Language', 'Intent', 'Quality mode set', 'Fast mode prefix'],
+};
+
+const ROLE_TEXT = {
+  zh: {
+    language: { zh: '中文', en: '英文' },
+    intent: { general: '通用', technical: '技术', news: '新闻', 'ai-news': 'AI 新闻' },
+    inherit: '沿用设置层顺序',
+  },
+  en: {
+    language: { zh: 'Chinese', en: 'English' },
+    intent: { general: 'General', technical: 'Tech', news: 'News', 'ai-news': 'AI news' },
+    inherit: 'Follows the settings order',
+  },
 };
 
 const EMPTY_TEXT = { zh: '空', en: 'Empty' };
@@ -117,6 +141,176 @@ const README_HEADERS = {
 const README_CREDENTIALS = {
   zh: { none: '不需要', optional: '可选', required: '必需', cookie: '登录态 Cookie' },
   en: { none: 'None', optional: 'Optional', required: 'Required', cookie: 'Login cookie' },
+};
+
+const HOST_MARKER = 'hosts';
+
+const SAFETY_HEADERS = {
+  zh: ['第三方主机', '发什么', '什么时候发'],
+  en: ['Third-party host', 'What the plugin sends', 'When it sends'],
+};
+
+const SAFETY_HOST_ORDER = [
+  'api.anysearch.com',
+  'api.keenable.ai',
+  'api.exa.ai',
+  'www.bing.com',
+  'api.github.com',
+  'github.com',
+  'api.tavily.com',
+  'api.firecrawl.dev',
+  'api.crawl4ai.com',
+  'developer.zhihu.com',
+  'aihot.news',
+  'x.com',
+  'api.bilibili.com',
+  'so.xiaohongshu.com',
+  'geocoding-api.open-meteo.com',
+  'api.open-meteo.com',
+  'open.er-api.com',
+  'api.frankfurter.app',
+  'api.siliconflow.cn',
+  'example.com',
+];
+
+const SAFETY_HOST_TEXT = {
+  'api.anysearch.com': {
+    zh: { sends: '查询词（含垂直 tag、区域与语言参数）、抓取网址', when: '后端参与搜索或抓取路由时' },
+    en: {
+      sends: 'Query terms (including vertical tag, region, and language parameters), fetch URLs',
+      when: 'When the backend takes part in search or fetch routing',
+    },
+  },
+  'api.keenable.ai': {
+    zh: { sends: '查询词、抓取网址', when: '同上' },
+    en: { sends: 'Query terms, fetch URLs', when: 'As above' },
+  },
+  'api.exa.ai': {
+    zh: { sends: '查询词、抓取网址', when: '同上' },
+    en: { sends: 'Query terms, fetch URLs', when: 'As above' },
+  },
+  'www.bing.com': {
+    zh: { sends: '查询词（含市场代码 mkt）', when: '搜索路由轮到 Bing 时' },
+    en: { sends: 'Query terms (including the market code mkt)', when: 'When search routing reaches Bing' },
+  },
+  'api.github.com': {
+    zh: { sends: '查询词、owner/repo/number/tag（页面网址只用于解析）', when: '搜索或抓取路由轮到 GitHub 时' },
+    en: {
+      sends: 'Query terms, owner/repo/number/tag (a page URL is used only for parsing)',
+      when: 'When search or fetch routing reaches GitHub',
+    },
+  },
+  'github.com': {
+    zh: { sends: '查询词、owner/repo、discussions_q', when: '匿名搜索 discussions、路由轮到 GitHub 时' },
+    en: {
+      sends: 'Query terms, owner/repo, discussions_q',
+      when: 'When search routing reaches GitHub for an anonymous discussions search',
+    },
+  },
+  'api.tavily.com': {
+    zh: {
+      sends: '查询词（含域名限定与新闻参数）、抓取网址',
+      when: '搜索或抓取路由轮到 Tavily 时，以及官方文档补充、新闻时效补充；没存 Key 时走官方 keyless 通路，请求不带 Authorization，按 IP 限流',
+    },
+    en: {
+      sends: 'Query terms (including domain filters and news parameters), fetch URLs',
+      when: 'When search or fetch routing reaches Tavily, and for official-document supplementation and news-recency supplementation; without a stored key it takes the official keyless route, sends no Authorization header, and is rate-limited by IP',
+    },
+  },
+  'api.firecrawl.dev': {
+    zh: {
+      sends: '查询词、抓取网址',
+      when: '搜索或抓取路由轮到 Firecrawl 时；没存 Key 时走官方 keyless 通路，请求不带 Authorization，按 IP 限流',
+    },
+    en: {
+      sends: 'Query terms, fetch URLs',
+      when: 'When search or fetch routing reaches Firecrawl; without a stored key it takes the official keyless route, sends no Authorization header, and is rate-limited by IP',
+    },
+  },
+  'api.crawl4ai.com': {
+    zh: { sends: '抓取网址或搜索词、一个秒级超时上限', when: '搜索或抓取路由轮到 Crawl4AI 时；没配 Key 时这一家直接跳过，不发请求' },
+    en: {
+      sends: 'The fetch URL or the search query, and a timeout ceiling in seconds',
+      when: 'When search or fetch routing reaches Crawl4AI; without a stored key the backend is skipped and no request is sent',
+    },
+  },
+  'developer.zhihu.com': {
+    zh: { sends: '查询词（含站点限定）、额度查询', when: '搜索路由轮到知乎时' },
+    en: { sends: 'Query terms (including site filters), quota queries', when: 'When search routing reaches Zhihu' },
+  },
+  'aihot.news': {
+    zh: { sends: '查询词（含时间窗与条数）', when: '搜索路由轮到 AIHOT 时；每条结果保留官方返回的 `attribution` 来源归属' },
+    en: {
+      sends: 'Query terms (including window and limit)',
+      when: "When search routing reaches AIHOT; every source keeps the reply's `attribution`",
+    },
+  },
+  'x.com': {
+    zh: { sends: '查询词、你浏览器导出的 Cookie', when: '启用 X 搜索并且路由轮到它时' },
+    en: { sends: 'Query terms, the cookie you export from your browser', when: 'When X search is enabled and routing reaches it' },
+  },
+  'api.bilibili.com': {
+    zh: { sends: '查询词、你浏览器导出的登录 Cookie', when: '启用 B 站搜索并且路由轮到它时' },
+    en: {
+      sends: 'Query terms, the signed-in cookie you export from your browser',
+      when: 'When Bilibili search is enabled and routing reaches it',
+    },
+  },
+  'so.xiaohongshu.com': {
+    zh: { sends: '查询词、你浏览器导出的登录 Cookie', when: '启用小红书搜索并且路由轮到它时' },
+    en: {
+      sends: 'Query terms, the signed-in cookie you export from your browser',
+      when: 'When Xiaohongshu search is enabled and routing reaches it',
+    },
+  },
+  'geocoding-api.open-meteo.com': {
+    zh: { sends: '天气查询里抽出的城市名', when: '查询被识别为天气时' },
+    en: { sends: 'The city name taken from a weather query', when: 'When a query is recognized as weather' },
+  },
+  'api.open-meteo.com': {
+    zh: { sends: '经纬度与时区', when: '同上' },
+    en: { sends: 'Latitude and longitude, time zone', when: 'As above' },
+  },
+  'open.er-api.com': {
+    zh: { sends: '币种代码', when: '查询被识别为汇率时' },
+    en: { sends: 'Currency codes', when: 'When a query is recognized as a currency conversion' },
+  },
+  'api.frankfurter.app': {
+    zh: { sends: '币种代码', when: '汇率主源不可用时' },
+    en: { sends: 'Currency codes', when: 'When the primary exchange-rate source is unavailable' },
+  },
+  'api.siliconflow.cn': {
+    zh: { sends: '查询词、每条结果的标题与摘要与网址、待去重的文本列表', when: '质量模式语义去重时' },
+    en: {
+      sends: 'Query terms, the title, summary, and URL of each result, the text list to deduplicate',
+      when: 'During quality-mode semantic deduplication',
+    },
+  },
+  'example.com': {
+    zh: { sends: '空探针（抓取体检的目标网址）', when: '设置页对 `http` 点「验证」时' },
+    en: {
+      sends: 'An empty probe (the target URL for the fetch check)',
+      when: 'When you click **Validate** for `http` on the settings page',
+    },
+  },
+};
+
+const SAFETY_REQUESTED_URL = {
+  zh: { host: '你要求的那个网址本身', sends: '该网址与请求头', when: '抓取轮到直连 HTTP 后端时' },
+  en: {
+    host: 'The URL you requested',
+    sends: 'That URL and the request headers',
+    when: 'When fetch routing reaches the direct HTTP backend',
+  },
+};
+
+const TOOL_HOST_MODULES = {
+  'github.com': 'src/providers/github.ts',
+  'geocoding-api.open-meteo.com': 'src/realtime.ts',
+  'api.open-meteo.com': 'src/realtime.ts',
+  'open.er-api.com': 'src/realtime.ts',
+  'api.frankfurter.app': 'src/realtime.ts',
+  'example.com': 'src/health.ts',
 };
 
 const README_AUX = {
@@ -297,13 +491,88 @@ function replaceRegion(source, name, body) {
   return `${source.slice(0, bodyStart)}${body}\n${source.slice(endLineStart)}`;
 }
 
+function hostOf(url) {
+  return new URL(url).hostname;
+}
+
+export function outboundHosts() {
+  const hosts = new Set();
+  for (const value of Object.values(DEFAULT_SETTINGS)) {
+    if (typeof value?.baseURL === 'string') hosts.add(hostOf(value.baseURL));
+  }
+  for (const url of [X_HOST, BILIBILI_API, XHS_SEARCH_ORIGIN]) hosts.add(hostOf(url));
+  for (const [host, file] of Object.entries(TOOL_HOST_MODULES)) {
+    const text = readFileSync(join(root, file), 'utf8');
+    if (!text.includes(`https://${host}`)) {
+      throw new Error(`gen-doc-tables: ${file} no longer mentions https://${host}, so the outbound host table would drift`);
+    }
+    hosts.add(host);
+  }
+  return hosts;
+}
+
+function safetyTable(lang) {
+  const known = outboundHosts();
+  const missing = [...known].filter((host) => !SAFETY_HOST_ORDER.includes(host));
+  const extra = SAFETY_HOST_ORDER.filter((host) => !known.has(host));
+  if (missing.length > 0 || extra.length > 0) {
+    throw new Error(
+      `gen-doc-tables: SAFETY_HOST_ORDER and the outbound hosts in code differ: missing ${missing.join(', ') || 'none'}, extra ${extra.join(', ') || 'none'}`,
+    );
+  }
+  const rows = SAFETY_HOST_ORDER.map((host) => {
+    const entry = SAFETY_HOST_TEXT[host];
+    if (entry === undefined) throw new Error(`gen-doc-tables: no "${lang}" row text for ${host}`);
+    return [`\`${host}\``, cell(entry[lang].sends), cell(entry[lang].when)];
+  });
+  const tail = SAFETY_REQUESTED_URL[lang];
+  if (tail === undefined) throw new Error(`gen-doc-tables: no "${lang}" row text for the requested URL`);
+  rows.push([cell(tail.host), cell(tail.sends), cell(tail.when)]);
+  return markdown(SAFETY_HEADERS[lang], rows);
+}
+
+function roleTable(lang) {
+  const text = ROLE_TEXT[lang];
+  if (text === undefined) throw new Error(`gen-doc-tables: no "${lang}" role labels`);
+  const rows = [];
+  for (const language of Object.keys(SEARCH_ROLES)) {
+    const languageLabel = text.language[language] ?? language;
+    for (const [intent, row] of Object.entries(SEARCH_ROLES[language])) {
+      const intentLabel = text.intent[intent] ?? capitalize(intent);
+      rows.push([
+        languageLabel,
+        intentLabel,
+        `\`${row.quality.join(',')}\``,
+        row.fast === null ? text.inherit : `\`${row.fast.join(',')}\``,
+      ]);
+    }
+  }
+  return markdown(ROLE_HEADERS[lang], rows);
+}
+
+function assertReadmeSources() {
+  const listed = new Set(README_SOURCE_ORDER);
+  const known = new Set(PROVIDER_IDS);
+  const missing = [...known].filter((id) => !listed.has(id));
+  const extra = [...listed].filter((id) => !known.has(id));
+  if (missing.length === 0 && extra.length === 0) return;
+  throw new Error(
+    `gen-doc-tables: README_SOURCE_ORDER and PROVIDER_IDS differ: missing ${missing.join(', ') || 'none'}, extra ${extra.join(', ') || 'none'}`,
+  );
+}
+
 export function renderTables(source, lang = 'zh') {
   const maps = localeHelp();
   const map = maps[lang];
   if (map === undefined) throw new Error(`gen-doc-tables: no "${lang}" locale in src/client/index.ts`);
   const client = loadClientDefinition();
   const withFields = replaceRegion(source, FIELD_MARKER, fieldTable(map, lang));
-  return replaceRegion(withFields, BACKEND_MARKER, backendTable(map, client, lang));
+  const withBackends = replaceRegion(withFields, BACKEND_MARKER, backendTable(map, client, lang));
+  return replaceRegion(withBackends, ROLE_MARKER, roleTable(lang));
+}
+
+export function renderSafety(source, lang = 'zh') {
+  return replaceRegion(source, HOST_MARKER, safetyTable(lang));
 }
 
 function readmeRow(provider, map, backendsById, lang) {
@@ -330,6 +599,7 @@ function readmeTable(map, client, lang) {
 }
 
 export function renderReadme(source, lang) {
+  assertReadmeSources();
   const aux = README_AUX[lang];
   const auxTable = markdown(aux.headers, [aux.row]);
   return replaceRegion(
@@ -445,7 +715,16 @@ async function write(lang) {
   const source = readFileSync(path, 'utf8');
   const formatted = await formatDoc(renderTables(source, lang), path);
   writeFileSync(path, formatted);
-  console.log(`docs:gen 已写入 ${basename(path)}（字段表 ${SETTINGS_SPEC.length} 行，后端表 ${PROVIDER_CATALOG.length} 行，lang=${lang}）`);
+  console.log(
+    `docs:gen 已写入 ${basename(path)}（字段表 ${SETTINGS_SPEC.length} 行，后端表 ${PROVIDER_CATALOG.length} 行，角色表，lang=${lang}）`,
+  );
+}
+
+async function writeSafety(lang) {
+  const path = SAFETY_PATHS[lang];
+  const source = readFileSync(path, 'utf8');
+  writeFileSync(path, await formatDoc(renderSafety(source, lang), path));
+  console.log(`docs:gen 已写入 ${basename(path)}（出网主机表 ${SAFETY_HOST_ORDER.length + 1} 行，lang=${lang}）`);
 }
 
 async function writeReadme(lang) {
@@ -498,7 +777,26 @@ async function check(lang) {
   const formatted = await formatDoc(renderTables(source, lang), path);
   const current = await formatDoc(source, path);
   if (current === formatted) {
-    console.log(`docs:check ok：${basename(path)} 字段表与后端表与代码一致`);
+    console.log(`docs:check ok：${basename(path)} 字段表、后端表与角色表与代码一致`);
+    return;
+  }
+  console.error(`docs:check 失败：生成结果与 ${basename(path)} 不一致（下面 - 是当前文档，+ 是代码生成）`);
+  console.error(unifiedDiff(current, formatted, basename(path), '代码生成结果'));
+  process.exitCode = 1;
+}
+
+async function checkSafety(lang) {
+  const path = SAFETY_PATHS[lang];
+  if (!existsSync(path)) {
+    console.error(`docs:check 失败：找不到 ${basename(path)}`);
+    process.exitCode = 1;
+    return;
+  }
+  const source = readFileSync(path, 'utf8');
+  const formatted = await formatDoc(renderSafety(source, lang), path);
+  const current = await formatDoc(source, path);
+  if (current === formatted) {
+    console.log(`docs:check ok：${basename(path)} 出网主机表与代码一致`);
     return;
   }
   console.error(`docs:check 失败：生成结果与 ${basename(path)} 不一致（下面 - 是当前文档，+ 是代码生成）`);
@@ -511,14 +809,20 @@ async function main() {
   const langArg = args.find((arg) => arg.startsWith('--lang='));
   const langs = langArg === undefined ? ['zh', 'en'] : [langArg.slice('--lang='.length)];
   if (args.includes('--write')) {
-    for (const lang of langs) await write(lang);
+    for (const lang of langs) {
+      await write(lang);
+      await writeSafety(lang);
+    }
     await writeReadme('zh');
     await writeReadme('en');
     for (const entry of FACTS_PATHS) await writeFacts(entry);
     return;
   }
   if (args.includes('--check')) {
-    for (const lang of langs) await check(lang);
+    for (const lang of langs) {
+      await check(lang);
+      await checkSafety(lang);
+    }
     await checkReadme('zh');
     await checkReadme('en');
     for (const entry of FACTS_PATHS) await checkFacts(entry);

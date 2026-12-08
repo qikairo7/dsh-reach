@@ -93,6 +93,8 @@ anysearch 客户端把单次响应体的上限单独定在 2,000,000 字节，�
 
 下表是角色表：`quality` 列是质量模式的并行集合，`fast` 列是快速模式的开头几家，快速模式按前缀逐个试、最多真实尝试 1 + `fastMaxFallbacks` 家，标「沿用设置层顺序」的行表示该意图不指定前缀。
 
+<!-- gen:roles start -->
+
 | 语言 | 意图    | 质量模式并行集合                 | 快速模式前缀                          |
 | ---- | ------- | -------------------------------- | ------------------------------------- |
 | 中文 | 通用    | `zhihu,keenable,anysearch`       | 沿用设置层顺序                        |
@@ -103,6 +105,8 @@ anysearch 客户端把单次响应体的上限单独定在 2,000,000 字节，�
 | 英文 | 技术    | `keenable,anysearch`             | `keenable,anysearch,github,exa`       |
 | 英文 | 新闻    | `keenable,anysearch`             | `keenable,anysearch,exa`              |
 | 英文 | AI 新闻 | `aihot,keenable,anysearch`       | `aihot,keenable,anysearch,exa`        |
+
+<!-- gen:roles end -->
 
 `x` 不在上面这张表里，也不在任何默认顺序里，只有算子能把它叫进来：查询带上 `site:x.com`（含子域）且 `xToolsEnabled` 打开时，它排在质量模式扇出集合的首位、快速模式链的首位；不带算子的查询轮不到 X，X 关着时带算子也不生效。
 
