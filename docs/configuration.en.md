@@ -2,7 +2,7 @@
 
 English | [中文](configuration.md)
 
-This page is for people who have installed the plugin. It covers the configuration fields, defaults, and free quotas for all 15 backends. The [scripts/gen-doc-tables.mjs](../scripts/gen-doc-tables.mjs) script generates the field table from `SETTINGS_SPEC` in the code, and `pnpm docs:check` holds the two key sets equal.
+This page is for people who have installed the plugin. It covers the configuration fields, defaults, and free quotas for all 15 backends.
 
 ## Where to change settings
 
@@ -76,7 +76,7 @@ When a save is rejected, the page draws an error-colored line that names which c
 
 ## Default orders and intent routing
 
-Four order fields drive routing. Each holds backend ids separated by commas. The `scripts/check-order-sync.mjs` script compares these four chains against `DEFAULT_SEARCH_ORDERS` in `src/roles.ts`, character for character. Any drift between the documentation, the patch, and the code turns the gate red.
+Four order fields drive routing. Each holds backend ids separated by commas.
 
 | Field                | Default order                                                 |
 | -------------------- | ------------------------------------------------------------- |
