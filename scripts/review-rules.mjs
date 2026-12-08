@@ -39,7 +39,7 @@ const MOUNT_ROWS = [
   {
     name: 'client',
     patterns: ['src/client/**'],
-    rules: ['A03', 'A05', 'A09', 'B04', 'B09', 'C04'],
+    rules: ['A03', 'A05', 'A09', 'B04', 'B09', 'C04', 'D02'],
   },
   {
     name: 'settings',
