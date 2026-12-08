@@ -57,6 +57,21 @@ pnpm check
 
 想装进 DeepSeek Harness 试，按 README 的「从源码装」做一次。[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md)写了每个字段的意思。
 
+## 真机验证
+
+`scripts/verify-live.mjs` 把「起一个隔离实例，看设置页和两个工具在真实宿主里长什么样」固化成命令。默认只跑离线两层，动到设置页或宿主契约时再起实例。
+
+```bash
+node scripts/verify-live.mjs
+node scripts/verify-live.mjs --live
+node scripts/verify-live.mjs --verdict VERIFIED --evidence evidence.md
+node scripts/verify-live.mjs --teardown <session file>
+```
+
+- 默认跑 `scripts/check-invariants.mjs` 与 `e2e/replay.mjs`，每个检查项打一行「基线、处理、差值、阈值」，最后一行是 `VERIFIED`、`NOT VERIFIED` 或 `INCONCLUSIVE` 之一，退出码依次为 0、1、2。
+- `--live` 在 `%TEMP%\dsh-reach-verify\<主张名>\` 下建隔离 home，构建并打包插件，装进隔离 profile，起 `dsh web --no-open --port 0`，把地址、进程号与临时目录写进会话文件并打印路径；冒烟清单在同目录的 `verify-live/features.mjs`。
+- `--verdict` 把证据与结论写进产物目录；`--teardown` 按进程号停实例、删临时目录与产物目录，并核对端口已释放。两种失败（找不到 dsh、端口被占用、安装包不存在）都会给出原因并以 `INCONCLUSIVE` 收尾。
+
 ## 提交流程
 
 1. Fork 仓库。

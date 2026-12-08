@@ -57,6 +57,21 @@ When `pnpm check` exits with code 0, the environment is ready. It runs the type 
 
 To try the plugin inside DeepSeek Harness, follow "Install from source" in the README. The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md) describes every field.
 
+## Live verification
+
+`scripts/verify-live.mjs` turns "start an isolated instance and see the settings page and the two tools inside a real host" into one command. It runs the two offline layers by default; start the instance only after touching the settings page or the host contract.
+
+```bash
+node scripts/verify-live.mjs
+node scripts/verify-live.mjs --live
+node scripts/verify-live.mjs --verdict VERIFIED --evidence evidence.md
+node scripts/verify-live.mjs --teardown <session file>
+```
+
+- The default run executes `scripts/check-invariants.mjs` and `e2e/replay.mjs`, prints one "baseline, treatment, delta, threshold" line per check, and ends with `VERIFIED`, `NOT VERIFIED`, or `INCONCLUSIVE`; the exit codes are 0, 1, and 2.
+- `--live` creates an isolated home under `%TEMP%\dsh-reach-verify\<claim>\`, builds and packs the plugin, installs it into the isolated profile, starts `dsh web --no-open --port 0`, and writes the address, process id, and temporary directory to a session file whose path it prints. The smoke list is `verify-live/features.mjs` beside the script.
+- `--verdict` writes the evidence and the conclusion into the artifact directory; `--teardown` stops the instance by process id, removes the temporary directory and the artifact directory, and checks the port is released. Missing `dsh`, an occupied port, and a missing package each report the reason and end with `INCONCLUSIVE`.
+
 ## Submit a change
 
 1. Fork the repository.
