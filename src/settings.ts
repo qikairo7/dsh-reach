@@ -57,7 +57,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   qualityMaxEngines: 4,
   qualityExcludedProviders: Object.freeze([]),
   fastPrimaryProvider: '',
-  fastMaxFallbacks: 1,
+  fastMaxFallbacks: 5,
   cleanExtractProviders: Object.freeze(['keenable', 'anysearch', 'exa']),
   officialDocsEnabled: true,
   newsFreshnessEnabled: true,

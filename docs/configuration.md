@@ -89,9 +89,9 @@ anysearch 客户端把单次响应体的上限单独定在 2,000,000 字节，�
 
 搜索取名单分三种情况：质量模式取角色表的 `quality` 集合，不读设置链；快速模式且 `intentRouting` 打开时取角色表的 `fast` 前缀，只有 `fast` 为空的通用意图回落到设置链；快速模式且 `intentRouting` 关掉时才完整按 `chineseSearchOrder` 的顺序走含汉字的查询，按 `defaultSearchOrder` 走其余查询。抓取不受这两项影响，按 `fetchOrder`（快速模式）或 `cleanFetchOrder`（干净模式）逐家回退；两个顺序里 `http` 的位置不同，快速模式先试直连，干净模式把直连放到抽取引擎之后。
 
-快速模式是串行回退：首位只等 `requestTimeoutMs` 的一半（默认 15 秒）就换下一家，第二位起仍用完整超时。一个不答的首位因此不会再拖住整条链。
+快速模式是串行回退：第一个就绪的后端只等 `requestTimeoutMs` 的一半（默认 15 秒）就换下一家，后面的后端仍用完整超时；整条链最多真实尝试 1 + `fastMaxFallbacks` 家（默认 6 家），没配 Key 被跳过的后端不占名额，`fastPrimaryProvider` 非空时先把它提到首位。一个不答的首位因此不会再拖住整条链。
 
-下表是角色表：`quality` 列是质量模式的并行集合，`fast` 列是快速模式的开头几家，快速模式按前缀逐个试，标「沿用设置层顺序」的行表示该意图不指定前缀。
+下表是角色表：`quality` 列是质量模式的并行集合，`fast` 列是快速模式的开头几家，快速模式按前缀逐个试、最多真实尝试 1 + `fastMaxFallbacks` 家，标「沿用设置层顺序」的行表示该意图不指定前缀。
 
 | 语言 | 意图    | 质量模式并行集合                 | 快速模式前缀                          |
 | ---- | ------- | -------------------------------- | ------------------------------------- |
@@ -119,7 +119,7 @@ anysearch 客户端把单次响应体的上限单独定在 2,000,000 字节，�
 | `qualityMaxEngines`            | 4                                                             | 1～8                                                                    | 质量模式一次并行查询几个引擎（1-8）。                                                                                                |
 | `qualityExcludedProviders`     | 空                                                            | 逗号分隔的后端 id                                                       | 逗号分隔的后端 id，例如 tavily,firecrawl；留空不排除。                                                                               |
 | `fastPrimaryProvider`          | 空                                                            | 字符串                                                                  | 后端 id，例如 keenable；留空按角色表顺序，关掉意图路由时按默认顺序。                                                                 |
-| `fastMaxFallbacks`             | 1                                                             | 0～5                                                                    | 首选失败后再试几家（0-5）。                                                                                                          |
+| `fastMaxFallbacks`             | 5                                                             | 0～5                                                                    | 首选失败后再试几家（0-5）；默认 5 表示把快速前缀试完，没配 Key 被跳过的后端不占名额。                                                |
 | `cleanExtractProviders`        | `keenable,anysearch,exa`                                      | 逗号分隔的后端 id                                                       | 逗号分隔的后端 id，按优先顺序。                                                                                                      |
 | `intentRouting`                | `true`                                                        | `true`、`false`                                                         | 命中技术、新闻或中文社区路由时改用角色表顺序。                                                                                       |
 | `languageRouting`              | `true`                                                        | `true`、`false`                                                         | 检测查询语言并传给 Tavily 与 AnySearch。                                                                                             |

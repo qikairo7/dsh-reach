@@ -1,6 +1,7 @@
 import type { WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import { requestJSON } from './http.ts';
-import { webError } from './errors.ts';
+import { isInternalDeadline } from './deadline.ts';
+import { hasErrorCode, webError } from './errors.ts';
 
 const WEATHER_PATTERN = /(天气|气温|温度|降雨|下雨|降雪|天气预报|weather|temperature|forecast)/iu;
 const FX_PATTERN = /(汇率|汇价|兑换|兑美元|兑人民币|exchange rate|forex|usd\/cny|cny\/usd|美元.*人民币|人民币.*美元)/iu;
@@ -88,10 +89,6 @@ interface RatesResponse {
 interface FrankfurterResponse {
   rates?: Record<string, number>;
   date?: string;
-}
-
-function hasErrorCode(error: unknown, code: string): boolean {
-  return (typeof error === 'object' || typeof error === 'function') && error !== null && 'code' in error && error.code === code;
 }
 
 export function parseWeatherQuery(query: string): { city: string; dayOffset: number } | undefined {
@@ -259,7 +256,9 @@ export async function realtimeSearch(
   settings: RealtimeSettings,
   signal?: AbortSignal,
 ): Promise<WebSearchResult | undefined> {
-  if (signal?.aborted === true) throw webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
+  if (signal?.aborted === true && !isInternalDeadline(signal)) {
+    throw webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
+  }
   try {
     if (WEATHER_PATTERN.test(query)) {
       const result = await weatherSearch(query, settings, signal);
@@ -270,7 +269,8 @@ export async function realtimeSearch(
       if (result !== undefined) return result;
     }
   } catch (error) {
-    if (hasErrorCode(error, 'WEB_ABORTED')) throw error;
+    if (isInternalDeadline(signal)) return undefined;
+    if (signal?.aborted === true) throw webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason ?? error });
   }
   return undefined;
 }

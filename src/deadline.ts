@@ -25,6 +25,10 @@ export function remainingMs(deadlineAt: number): number {
   return Math.max(1, deadlineAt - Date.now());
 }
 
+export function isInternalDeadline(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true && signal.reason?.name === 'TimeoutError';
+}
+
 export function attemptTimeoutMs(requestTimeoutMs: number, deadlineAt: number | undefined): number {
   if (deadlineAt === undefined) return requestTimeoutMs;
   return Math.min(requestTimeoutMs, remainingMs(deadlineAt));
