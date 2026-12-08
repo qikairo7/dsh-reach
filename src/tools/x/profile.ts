@@ -2,8 +2,8 @@ export const PUBLIC_BEARER =
   'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
 
 export const PROFILE = {
-  ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36',
-  secChUa: '"Google Chrome";v="153", "Not_A Brand";v="8", "Chromium";v="153"',
+  ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36',
+  secChUa: '"Google Chrome";v="149", "Not_A Brand";v="8", "Chromium";v="149"',
   secChUaMobile: '?0',
   secChUaPlatform: '"Windows"',
   acceptLanguage: 'zh-CN,zh;q=0.9,en;q=0.8,zh-TW;q=0.7,ja;q=0.6',
@@ -38,6 +38,7 @@ export function fetchHeaders(url: string): Array<[string, string]> {
     ['sec-ch-ua-mobile', PROFILE.secChUaMobile],
     ['sec-ch-ua-platform', PROFILE.secChUaPlatform],
     ['accept', '*/*'],
+    ['accept-encoding', 'gzip, deflate, br, zstd'],
     ['accept-language', PROFILE.acceptLanguage],
     ['priority', 'u=1, i'],
     ['sec-fetch-site', secFetchSite(url)],
