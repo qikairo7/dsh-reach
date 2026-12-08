@@ -24,3 +24,32 @@
 
 - 证据：PR #34（head `de3badab`，合入 `2bfc34b`，2026-12-08T08:18:24Z）、PR #42（head `3df2431`，合入 `078f19e`，2026-12-08T16:45:11Z）、PR #44（head `fd20ba5`，合入 `15d501b`，2026-12-08T16:55:06Z）的合入记录里，PR 的 head 与核过的提交一致；审的过程中有人再推，合入直接失败，没审过的代码进不来。
 - Done right：3×（PR #34、#42、#44）。
+
+## L4 工作流改动要用一次真实事件验证，YAML 解析和手动触发证明不了触发器可用
+
+- 证据：PR #25（`0482b19`）给依赖自动合入用 `pull_request_target`，合入后三个已开 PR 上都是 `startup_failure`（run 47942585917、47950519651、47955454949），注解为 `GitHub restricts pull_request_target on public repositories by default`；3 小时后 PR #29（`dfaf929`）换成 `.github/workflows/dependabot-auto-merge.yml` 第 4-5 行的 `workflow_run: workflows: ['01. Checks']`。原 PR 的验证只有 11 个工作流 YAML 解析通过和本 PR 的 CI 全过，没有一次真实事件。
+- Seen：1×（2026-12-08，PR #25 → #29）。
+- 升级：到 2 次时写一个触发器核对检查（列出 `.github/workflows/*` 的 `on:`，对照平台对公开仓库默认禁用的触发器表），做不成再提 `docs/REVIEW.md` 规则。
+
+## L5 用例里的死地址写字面 IP，别写域名
+
+- 证据：PR #46（`aaf0678`）在 `scripts/provider-contract/cases-tools.mjs` 的 E6 用例写入两条死链 `https://i0.hdslb.com/bfs/subtitle/dead.json` 与 `aborted.json`，每次运行都要真实 DNS；PR #61（`a926056`）改成 `https://1.1.1.1/...`（现第 325、338 行），正文实测注入 lookup 计数：字面地址 lookup 0 次、主机名 `https://example.invalid/x` 1 次，改后同门禁连跑 30 次 0 失败、max 835 ms，不再有 568 ms 级单点。
+- Seen：1×（2026-12-09，PR #46 → #61）。
+- 升级：到 2 次时加一条扫描 e2e/ 与 scripts/ 用例 URL 的门禁，主机名必须走字面 IP 或白名单；做不成再提 `docs/REVIEW.md` 规则。
+
+## L6 门禁的解析器改写后，要用每一种合法写法各造一条最小违规
+
+- 证据：`77b2e04`（2026-12-07 15:05）把 `scripts/check-method-signatures.mjs` 改成 token 扫描，只认 `Identifier` 紧跟 `(`；PR #61 补上泛型方法、`#私有名`、字符串字面量名、getter 返回类型、setter 参数五类，现第 153 行的 `NAME_KINDS` 才是本次扩成的三种。16 条语料里 G5、G7、G8、G9、G16 改前 PASS、改后 FAIL，全量 src 从 4 组 123 方法变成 11 组 185 方法，并暴露 `src/providers/zhihu.ts` 两个子类 getter 返回类型不一致。
+- Seen：1×（2026-12-09，`77b2e04` → PR #61）。
+- 升级：到 2 次时把「解析器形状语料」做成新增门禁的必带项（泛型、私有名、字面量名、get/set 各一条），或加一条检查；做不成再提 `docs/REVIEW.md` 规则。
+
+## L7 搬移测试接缝时，别把只为门禁存在的导出留在生产代码里
+
+- 证据：PR #51（`71a8c88`）把三个站点工具的发送骨架并进 `src/tools/wire.ts`，`setSenderForTests` 随接口与实现一起搬（`git show 71a8c88 -- src/tools/wire.ts` 里有 `+ setSenderForTests(fn: WireSender): () => void;`）；1 小时后 PR #57（`84f33b3`）删掉它，改成 `createWireSender(config, sender?)` 构造注入（现第 52 行），`git grep setSenderForTests -- src` 从 2 处降到 0，`check-orphan-exports` 的 gate-only 白名单从 4 项降到 3 项。
+- Seen：1×（2026-12-09，PR #51 → #57）。
+- 升级：到 2 次时加一条门禁：`src/` 不允许导出名字带 `ForTests` 的符号，或要求 gate-only 导出登记理由与清理计划；做不成再提 `docs/REVIEW.md` 规则。
+
+## L8 做对了：复核新分支时先问「这个分支有没有被任何探针执行」
+
+- 证据：PR #57 的钉地址验证只证明拦截路径（改后 `loopbackHits=0`、请求发往钉住的地址后失败），正向路径没有被任何探针跑过；Lead 复核 diff 时发现，另写探针在回环服务器上跑通钉地址发送、响应包装、读回与解析的 GET 与 POST，才合入。
+- Done right：1×（2026-12-09，PR #57）。
