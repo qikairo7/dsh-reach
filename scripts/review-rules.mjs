@@ -80,7 +80,6 @@ const RULE_CHANGE_PATHS = [
   'docs/SAFETY.md',
   'docs/SAFETY.en.md',
   'docs/REVIEW.md',
-  'docs/REVIEW.en.md',
   'config/',
 ];
 

@@ -16,6 +16,7 @@ const HAN = /\p{Script=Han}/u;
 const PAIR_EXEMPTIONS = new Map([
   ['AGENTS.md', '代理指令的路由文件，只给代理读，没有面向读者的英文版；内容全部指向已有英文对的文档'],
   ['.github/PULL_REQUEST_TEMPLATE.md', 'PR 模板顶部已留一行英文投稿说明并指向英文贡献指南，正文栏目按仓库提交语言写中文'],
+  ['docs/REVIEW.md', '评审规则只给代理读，机器版在 scripts/review-rules.mjs，不再维护英文版'],
 ]);
 function tokensOf(text) {
   return scanTokens(text).filter((token) => !TRIVIA_KINDS.has(token.kind));

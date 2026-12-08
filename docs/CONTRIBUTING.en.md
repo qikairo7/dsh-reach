@@ -97,7 +97,7 @@ Verified-by: <what you ran>
 Signed-off-by: Your Name <your-email@example.com>
 ```
 
-Write the verification stamp as the last line of the body in the form `Verified-by: what you ran`, such as `pnpm check`, the gates you ran, or one real request. If you verified nothing, write `Verified-by: none` and the reason. CI warns on a pull request when a commit carries no such line. The review rules are in [review rules](REVIEW.en.md).
+Write the verification stamp as the last line of the body in the form `Verified-by: what you ran`, such as `pnpm check`, the gates you ran, or one real request. If you verified nothing, write `Verified-by: none` and the reason. CI warns on a pull request when a commit carries no such line. The review rules are in [REVIEW.md](REVIEW.md) (Chinese only).
 
 ### type
 
