@@ -22,6 +22,7 @@ dsh-reach/
 ├── assets/
 ├── config/
 ├── docs/
+├── e2e/
 ├── locale/
 ├── scripts/
 ├── src/
@@ -31,7 +32,7 @@ dsh-reach/
 └── README.md
 ```
 
-`src/` holds the plugin source. `scripts/` holds the gate and documentation scripts. `docs/` holds the configuration reference, the security notes, the vulnerability policy, and the English documents. `config/` holds the build configuration and the bundle patch. `.i18n/` holds the bilingual pairing records. `locale/` holds the interface strings. `assets/` holds the README images and the icon. `.github/` holds the issue and pull request templates and the workflows.
+`src/` holds the plugin source. `scripts/` holds the gate and documentation scripts. `docs/` holds the configuration reference, the security notes, the vulnerability policy, and the English documents. `config/` holds the build configuration and the bundle patch. `e2e/` holds the behavior and functional tests and the recorded replay cases. `.i18n/` holds the bilingual pairing records. `locale/` holds the interface strings. `assets/` holds the README images and the icon. `.github/` holds the issue and pull request templates and the workflows.
 
 ## Prerequisites
 

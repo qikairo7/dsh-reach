@@ -5,6 +5,7 @@ import { basename, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SyntaxKind } from 'typescript/unstable/ast';
 import { TRIVIA_KINDS, rootOf, scanTokens } from './gates-lib.mjs';
+import { fencedLines } from './helpers/fences.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DOC_GUARDS = 'scripts/check-doc-guards.mjs';
@@ -42,17 +43,11 @@ const CHINESE_LINE_SHARE = 0.5;
 
 export function chineseShare(path, text) {
   if (!path.endsWith('.md') || path.endsWith(ENGLISH_SUFFIX)) return 0;
-  let fence = null;
+  const fenced = fencedLines(text);
   let prose = 0;
   let han = 0;
-  for (const line of text.split(/\r?\n/u)) {
-    const opener = /^\s*(`{3,}|~{3,})/u.exec(line);
-    if (opener !== null) {
-      if (fence === null) fence = opener[1][0];
-      else if (opener[1][0] === fence) fence = null;
-      continue;
-    }
-    if (fence !== null) continue;
+  for (const [index, line] of text.split(/\r?\n/u).entries()) {
+    if (fenced.has(index + 1)) continue;
     const trimmed = line.trim();
     if (trimmed === '' || trimmed.startsWith('<!--')) continue;
     prose += 1;

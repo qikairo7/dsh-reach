@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { checkFenceLanguage } from './helpers/fences.mjs';
+import { checkFenceLanguage, fencedLines } from './helpers/fences.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -29,7 +29,6 @@ const README_SUMMARIES = [
 ];
 const ROOT_INSTRUCTIONS_MAX_LINES = 80;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
-const FENCE = /^\s*(`{3,}|~{3,})/u;
 const PUBLIC_DOCS = [/^README.*\.md$/u, /^CONTRIBUTING.*\.md$/u, /^AGENTS\.md$/u, /^docs\/.*\.md$/u, /^THIRD_PARTY_NOTICES\.md$/u];
 const STATUS_WORD = /TODO|FIXME|WIP|待实现|未实现|计划中|敬请期待|即将支持/u;
 const SPEC_TONE = /应该|将会/u;
@@ -148,13 +147,6 @@ function countWords(text) {
   return cjk + rest.length;
 }
 
-function fenceState(line, fence) {
-  const marker = FENCE.exec(line);
-  if (marker === null) return fence;
-  if (fence === null) return { char: marker[1][0], length: marker[1].length };
-  return marker[1][0] === fence.char && marker[1].length >= fence.length ? null : fence;
-}
-
 function targetsIn(line) {
   const targets = [];
   const text = line.replace(/(`+)[^`]*?\1/gu, '');
@@ -192,18 +184,9 @@ function targetsIn(line) {
 
 function collectLinks(source) {
   const links = [];
-  let fence = null;
+  const fenced = fencedLines(source);
   source.split(/\r?\n/u).forEach((line, index) => {
-    const next = fenceState(line, fence);
-    if (fence === null && next !== null) {
-      fence = next;
-      return;
-    }
-    if (fence !== null && next === null) {
-      fence = null;
-      return;
-    }
-    if (fence !== null) return;
+    if (fenced.has(index + 1)) return;
     for (const target of targetsIn(line)) links.push({ target, line: index + 1 });
   });
   return links;
@@ -211,18 +194,9 @@ function collectLinks(source) {
 
 function headingsOf(source) {
   const headings = [];
-  let fence = null;
-  for (const line of source.split(/\r?\n/u)) {
-    const next = fenceState(line, fence);
-    if (fence === null && next !== null) {
-      fence = next;
-      continue;
-    }
-    if (fence !== null && next === null) {
-      fence = null;
-      continue;
-    }
-    if (fence !== null) continue;
+  const fenced = fencedLines(source);
+  for (const [index, line] of source.split(/\r?\n/u).entries()) {
+    if (fenced.has(index + 1)) continue;
     const atx = /^\s{0,3}#{1,6}\s+(.+?)\s*$/u.exec(line);
     if (atx !== null) headings.push(atx[1].replace(/\s+#+$/u, ''));
   }
@@ -316,18 +290,9 @@ function readableProse(text) {
 
 function readmeSummary(source, otherFile) {
   const summary = [];
-  let fence = null;
-  for (const line of source.split(/\r?\n/u)) {
-    const next = fenceState(line, fence);
-    if (fence === null && next !== null) {
-      fence = next;
-      continue;
-    }
-    if (fence !== null && next === null) {
-      fence = null;
-      continue;
-    }
-    if (fence !== null) continue;
+  const fenced = fencedLines(source);
+  for (const [index, line] of source.split(/\r?\n/u).entries()) {
+    if (fenced.has(index + 1)) continue;
     if (/^##(?!#)/u.test(line)) break;
     summary.push(line);
   }

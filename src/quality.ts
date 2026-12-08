@@ -15,7 +15,7 @@ import type { EnrichSettings, SourceFetcher } from './enrich.ts';
 import { ProviderSkipError } from './providerRunner.ts';
 import type { SiliconFlowEmbeddings } from './embeddings.ts';
 import { wantsGithub } from './technical.ts';
-import { wantsBilibili, wantsX, wantsXhs } from './query.ts';
+import { SITE_BACKENDS } from './query.ts';
 
 interface QualitySearchRequest extends RoutingRequest, WebSearchRequest {}
 
@@ -70,13 +70,11 @@ interface OfficialDocsOptions extends SupplementOptions {
 
 function fanOutNames(pair: string[], query: string, settings: QualitySettings): string[] {
   const withGithub = wantsGithub(query) && !pair.includes('github') ? [...pair, 'github'] : pair;
-  const bili = settings.bilibiliTools?.enabled === true && wantsBilibili(query);
-  const xhs = settings.xhsTools?.enabled === true && wantsXhs(query);
-  const lead = bili ? 'bilibili' : xhs ? 'xhs' : settings.xTools?.enabled === true && wantsX(query) ? 'x' : null;
+  const lead = SITE_BACKENDS.find((site) => settings[site.settingsKey]?.enabled === true && site.wants(query))?.id ?? null;
   return lead === null ? withGithub : [lead, ...withGithub.filter((name) => name !== lead)];
 }
 
-function normalizeUrl(url: string): string {
+export function normalizeUrl(url: string): string {
   try {
     const parsed = new URL(url);
     parsed.hash = '';

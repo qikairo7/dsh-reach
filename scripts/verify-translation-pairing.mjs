@@ -3,9 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fencedBlocks, fencedLines } from './helpers/fences.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
 const HEADING = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/u;
 const ITEM = /^( *)([-*+]|\d{1,9}[.)])\s+(.*)$/u;
 const TABLE_ROW = /^\s*\|.*\|\s*$/u;
@@ -48,43 +48,28 @@ const pathsOf = (root, chinese) => ({
 });
 const readText = (root, file) => (existsSync(resolve(root, file)) ? readFileSync(resolve(root, file), 'utf8') : undefined);
 
-function fenceState(line, fence) {
-  const opener = FENCE.exec(line);
-  if (opener === null) return fence;
-  if (fence === null) return { char: opener[1][0], length: opener[1].length };
-  return opener[1][0] === fence.char && opener[1].length >= fence.length ? null : fence;
-}
-
 export function analyse(markdown, accepted, file = '') {
   const lines = markdown.split(/\r?\n/u);
+  const blocks = fencedBlocks(markdown);
+  if (blocks.some((block) => !block.closed)) throw new Error('unclosed fenced code block at end of input');
+  const code = blocks.map((block) => '```' + block.info + '\n' + block.lines.map((line) => line.text).join('\n'));
+  const fenced = fencedLines(markdown);
+  const blockStarts = new Set(blocks.map((block) => block.start));
   const sections = [{ lines: [] }];
   const headings = [];
-  const code = [];
   const tables = [];
   const lists = [];
   const entries = [];
   const stack = [];
-  let fence = null;
-  let fenced = null;
   let switcher;
   const flushLists = () => lists.unshift(...stack.splice(0).reverse().map(listEntry));
   for (const [index, line] of lines.entries()) {
-    const next = fenceState(line, fence);
-    if (fence === null && next !== null) {
+    const number = index + 1;
+    if (blockStarts.has(number)) {
       flushLists();
-      fenced = { head: '```' + FENCE.exec(line)[2].trim(), body: [] };
-      fence = next;
       continue;
     }
-    if (fence !== null) {
-      if (next !== null) fenced.body.push(line);
-      else {
-        code.push(fenced.head + '\n' + fenced.body.join('\n'));
-        fenced = null;
-        fence = null;
-      }
-      continue;
-    }
+    if (fenced.has(number)) continue;
     if (line.trim() === '') continue;
     const heading = HEADING.exec(line);
     if (heading !== null) {
@@ -119,7 +104,6 @@ export function analyse(markdown, accepted, file = '') {
     for (const target of targets) if (index !== switcher) entries.push({ line: index, target });
   }
   flushLists();
-  if (fence !== null) throw new Error('unclosed fenced code block at end of input');
   return {
     sections,
     switcher,

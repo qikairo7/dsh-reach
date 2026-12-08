@@ -8,11 +8,20 @@ export function fencedBlocks(source) {
     const marker = FENCE_MARKER.exec(text);
     if (marker !== null) {
       if (open === null) {
-        open = { char: marker[1][0], length: marker[1].length, info: marker[2].trim(), start: index + 1, end: lines.length, lines: [] };
+        open = {
+          char: marker[1][0],
+          length: marker[1].length,
+          info: marker[2].trim(),
+          start: index + 1,
+          end: lines.length,
+          closed: false,
+          lines: [],
+        };
         return;
       }
       if (marker[1][0] === open.char && marker[1].length >= open.length && marker[2].trim() === '') {
         open.end = index + 1;
+        open.closed = true;
         blocks.push(open);
         open = null;
         return;
@@ -22,6 +31,14 @@ export function fencedBlocks(source) {
   });
   if (open !== null) blocks.push(open);
   return blocks;
+}
+
+export function fencedLines(source) {
+  const numbers = new Set();
+  for (const block of fencedBlocks(source)) {
+    for (let number = block.start; number <= block.end; number += 1) numbers.add(number);
+  }
+  return numbers;
 }
 
 const POWERSHELL_MARKERS = [

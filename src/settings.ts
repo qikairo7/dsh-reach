@@ -42,6 +42,10 @@ type DefaultByKind<K extends SettingsKind> = K extends 'boolean'
       ? readonly string[]
       : string;
 
+export function assertNever(_value: never, message: string): never {
+  throw new TypeError(message);
+}
+
 export function readConfigValue(value: unknown): unknown {
   if (value === null || value === undefined) return undefined;
   if (typeof value === 'object' && typeof (value as { get?: unknown }).get === 'function') {
@@ -630,6 +634,8 @@ function isDefaultFor<K extends SettingsKind>(kind: K, value: unknown): value is
     case 'enum':
     case 'string':
       return typeof value === 'string';
+    default:
+      return assertNever(kind, `unknown setting kind: ${kind}`);
   }
 }
 
@@ -648,6 +654,7 @@ export function settingDefault<K extends SettingsKind>(spec: SpecFor<K>): Defaul
 }
 
 function resolveSetting(spec: SettingsSpec, value: unknown): unknown {
+  const kind = spec.kind;
   switch (spec.kind) {
     case 'enum':
       return parseEnum(value, spec.values, settingDefault(spec));
@@ -670,7 +677,7 @@ function resolveSetting(spec: SettingsSpec, value: unknown): unknown {
       return typeof value === 'number' ? value : fallback;
     }
     default:
-      throw new TypeError(`unknown setting kind: ${(spec as SettingsSpec).kind}`);
+      return assertNever(spec, `unknown setting kind: ${kind}`);
   }
 }
 

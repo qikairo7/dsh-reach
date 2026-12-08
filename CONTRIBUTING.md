@@ -22,6 +22,7 @@ dsh-reach/
 ├── assets/
 ├── config/
 ├── docs/
+├── e2e/
 ├── locale/
 ├── scripts/
 ├── src/
@@ -31,7 +32,7 @@ dsh-reach/
 └── README.md
 ```
 
-`src/` 放插件源码。`scripts/` 放门禁和文档生成脚本。`docs/` 放配置文档、安全边界、漏洞报告和英文文档。`config/` 放构建配置和 bundle patch。`.i18n/` 放中英配对记录。`locale/` 放界面文案。`assets/` 放 README 图片和图标。`.github/` 放 issue 模板、PR 模板和工作流。
+`src/` 放插件源码。`scripts/` 放门禁和文档生成脚本。`docs/` 放配置文档、安全边界、漏洞报告和英文文档。`config/` 放构建配置和 bundle patch。`e2e/` 放行为与功能测试和录制的回放用例。`.i18n/` 放中英配对记录。`locale/` 放界面文案。`assets/` 放 README 图片和图标。`.github/` 放 issue 模板、PR 模板和工作流。
 
 ## 开发前置
 

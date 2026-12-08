@@ -9,7 +9,7 @@ import { htmlToText } from '../clean.ts';
 import { classifyIntent, fastOrder } from '../intent.ts';
 import { routingFacts } from '../routing.ts';
 import type { RoutingFacts } from '../routing.ts';
-import { wantsBilibili, wantsX, wantsXhs } from '../query.ts';
+import { SITE_BACKENDS } from '../query.ts';
 import { QualityEngine } from '../quality.ts';
 import type { QualitySettings } from '../quality.ts';
 import type { SiliconFlowEmbeddings } from '../embeddings.ts';
@@ -222,14 +222,10 @@ export class AutoSearchProvider {
     if (primary.length > 0 && fastProviders.includes(primary)) {
       fastProviders = [primary, ...fastProviders.filter((name) => name !== primary)];
     }
-    if (settings.xTools?.enabled === true && wantsX(request.query)) {
-      fastProviders = ['x', ...fastProviders.filter((name) => name !== 'x')];
-    }
-    if (settings.bilibiliTools?.enabled === true && wantsBilibili(request.query)) {
-      fastProviders = ['bilibili', ...fastProviders.filter((name) => name !== 'bilibili')];
-    }
-    if (settings.xhsTools?.enabled === true && wantsXhs(request.query)) {
-      fastProviders = ['xhs', ...fastProviders.filter((name) => name !== 'xhs')];
+    for (const site of SITE_BACKENDS) {
+      if (settings[site.settingsKey]?.enabled === true && site.wants(request.query)) {
+        fastProviders = [site.id, ...fastProviders.filter((name) => name !== site.id)];
+      }
     }
     if (mode === 'fast') {
       for (const name of this.runner.candidates('search', fastProviders)) {

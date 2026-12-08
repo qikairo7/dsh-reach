@@ -37,29 +37,29 @@ export function parseQuerySyntax(query: unknown): QuerySyntax {
   };
 }
 
-const X_SITE_DOMAIN = 'x.com';
+type SiteBackendId = 'x' | 'bilibili' | 'xhs';
 
-export function wantsX(query: unknown): boolean {
-  const site = parseQuerySyntax(query).site;
-  if (site === undefined) return false;
-  const host = normalizeHostname(site.replace(/\.+$/u, ''));
-  return host === X_SITE_DOMAIN || host.endsWith(`.${X_SITE_DOMAIN}`);
+interface SiteBackend {
+  readonly id: SiteBackendId;
+  readonly settingsKey: 'xTools' | 'bilibiliTools' | 'xhsTools';
+  readonly wants: (query: unknown) => boolean;
 }
 
-const BILIBILI_SITE_DOMAIN = 'bilibili.com';
-
-export function wantsBilibili(query: unknown): boolean {
-  const site = parseQuerySyntax(query).site;
-  if (site === undefined) return false;
-  const host = normalizeHostname(site.replace(/\.+$/u, ''));
-  return host === BILIBILI_SITE_DOMAIN || host.endsWith(`.${BILIBILI_SITE_DOMAIN}`);
+function makeSiteWants(domain: string): (query: unknown) => boolean {
+  return (query) => {
+    const site = parseQuerySyntax(query).site;
+    if (site === undefined) return false;
+    const host = normalizeHostname(site.replace(/\.+$/u, ''));
+    return host === domain || host.endsWith(`.${domain}`);
+  };
 }
 
-const XHS_SITE_DOMAIN = 'xiaohongshu.com';
+export const wantsX = makeSiteWants('x.com');
+export const wantsBilibili = makeSiteWants('bilibili.com');
+export const wantsXhs = makeSiteWants('xiaohongshu.com');
 
-export function wantsXhs(query: unknown): boolean {
-  const site = parseQuerySyntax(query).site;
-  if (site === undefined) return false;
-  const host = normalizeHostname(site.replace(/\.+$/u, ''));
-  return host === XHS_SITE_DOMAIN || host.endsWith(`.${XHS_SITE_DOMAIN}`);
-}
+export const SITE_BACKENDS: readonly SiteBackend[] = Object.freeze([
+  { id: 'x', settingsKey: 'xTools', wants: wantsX },
+  { id: 'bilibili', settingsKey: 'bilibiliTools', wants: wantsBilibili },
+  { id: 'xhs', settingsKey: 'xhsTools', wants: wantsXhs },
+]);
