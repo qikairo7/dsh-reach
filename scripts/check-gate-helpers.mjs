@@ -9,16 +9,16 @@ import { lineOf, lineStarts, rootOf, tokenize } from './gates-lib.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHARED = 'scripts/gates-lib.mjs';
 const GATE_ROOT = 'scripts';
-const SKIPPED_TREES = ['scripts/verify-live/'];
+const SKIPPED_TREES = [];
 const HELPER_ROOT = 'scripts/helpers';
 const MODULE_ROOT = 'scripts/routing-tables';
+const PROVIDER_MODULE_ROOT = 'scripts/provider-contract';
 const DEFINITIONS = new Set([
   SyntaxKind.FunctionKeyword,
   SyntaxKind.ClassKeyword,
   SyntaxKind.ConstKeyword,
   SyntaxKind.LetKeyword,
   SyntaxKind.VarKeyword,
-  SyntaxKind.AsyncKeyword,
 ]);
 const PUBLIC_HELPERS = [
   'ok',
@@ -167,6 +167,14 @@ const SHADOWING_GATE = [
   '',
 ].join('\n');
 
+const ASYNC_LEAK_GATE = [
+  'async function ok(condition, message) {',
+  '  if (!condition) throw new Error(message);',
+  '}',
+  'export { ok };',
+  '',
+].join('\n');
+
 async function fixtureRoot() {
   const { mkdtemp, writeFile, mkdir } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
@@ -174,6 +182,7 @@ async function fixtureRoot() {
   await mkdir(join(root, GATE_ROOT), { recursive: true });
   await mkdir(join(root, HELPER_ROOT), { recursive: true });
   await mkdir(join(root, MODULE_ROOT), { recursive: true });
+  await mkdir(join(root, PROVIDER_MODULE_ROOT), { recursive: true });
   await writeFile(join(root, SHARED), SHARED_SAMPLE);
   return { root, writeFile, GATE_ROOT, HELPER_ROOT };
 }
@@ -245,10 +254,13 @@ const CASES = [
     async () => {
       const fixture = await fixtureRoot();
       await fixture.writeFile(join(fixture.root, `${MODULE_ROOT}/copied.mjs`), LEAKY_GATE);
+      await fixture.writeFile(join(fixture.root, `${PROVIDER_MODULE_ROOT}/copied.mjs`), LEAKY_GATE);
       const split = await duplicateProblems(fixture.root);
-      if (split.duplicate.length !== 1 || !split.duplicate[0].startsWith(`${MODULE_ROOT}/copied.mjs:`)) {
+      const reported = split.duplicate.map((entry) => entry.split(':')[0]).sort();
+      const expected = [`${MODULE_ROOT}/copied.mjs`, `${PROVIDER_MODULE_ROOT}/copied.mjs`].sort();
+      if (reported.length !== 2 || reported[0] !== expected[0] || reported[1] !== expected[1]) {
         throw new Error(
-          `a gate module under ${MODULE_ROOT} that redefines ok, equal, Skipped and withRecordingFetch must be reported, got ${split.duplicate.join(' | ')}`,
+          `gate modules under ${MODULE_ROOT} and ${PROVIDER_MODULE_ROOT} that redefine helpers must both be reported, got ${split.duplicate.join(' | ')}`,
         );
       }
       const scanned = await gateSources(ROOT);
@@ -256,7 +268,19 @@ const CASES = [
         if (!scanned.some((file) => file.startsWith(moduleRoot)))
           throw new Error(`the real scan must reach ${moduleRoot}, got ${scanned.length} file(s) none of them there`);
       }
-      return `a hand-copied ok, equal, Skipped and withRecordingFetch under ${MODULE_ROOT} is caught: ${split.duplicate[0]}`;
+      return `hand-copied helpers under ${MODULE_ROOT} and ${PROVIDER_MODULE_ROOT} are both caught`;
+    },
+  ],
+  [
+    'C197',
+    async () => {
+      const fixture = await fixtureRoot();
+      await fixture.writeFile(join(fixture.root, `${GATE_ROOT}/check-async.mjs`), ASYNC_LEAK_GATE);
+      const { duplicate } = await duplicateProblems(fixture.root);
+      if (duplicate.length !== 1 || !duplicate[0].startsWith('scripts/check-async.mjs:')) {
+        throw new Error(`an async function that redefines a public helper must be reported, got ${duplicate.join(' | ')}`);
+      }
+      return 'an async function redefining a public helper is caught';
     },
   ],
 ];

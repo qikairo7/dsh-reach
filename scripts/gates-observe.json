@@ -1,16 +1,4 @@
 {
-  "gates": [
-    "scripts/check-dangerous-apis.mjs",
-    "scripts/check-deadline-scan.mjs",
-    "scripts/check-effect-cleanup.mjs",
-    "scripts/check-file-size.mjs",
-    "scripts/check-gate-helpers.mjs",
-    "scripts/check-invariant-ids.mjs",
-    "scripts/check-orphan-exports.mjs",
-    "scripts/check-provider-types.mjs",
-    "scripts/check-translation-pairs.mjs",
-    "scripts/check-ui-dictionary.mjs",
-    "scripts/check-workflows.mjs"
-  ],
+  "gates": [],
   "cases": []
 }
