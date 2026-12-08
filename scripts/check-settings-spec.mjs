@@ -163,7 +163,7 @@ invariant('C54', () => {
   assert.deepEqual(hits, [], 'the rerank switch was deleted with the whole rerank pass and must not return');
 });
 
-invariant('C93', async () => {
+invariant('C135', async () => {
   const keys = SETTINGS_SPEC.map((spec) => spec.key);
   const duplicates = keys.filter((key, index) => keys.indexOf(key) !== index);
   assert.deepEqual(duplicates, [], 'a setting declared twice would be written by whichever declaration loads last');

@@ -171,23 +171,23 @@
 
 ### 按路径挂载
 
-| 路径模式                                                                                                 | 该挂的规则                                                          |
-| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `src/providers/**`                                                                                       | A04 A07 A08 A11 B01 B02 B05 B07 B08 B12 C01 C02 D03 D07 D10         |
-| `src/tools/**`（x、bili、xhs）                                                                           | A07 A11 B01 B03 B07 C01 C02 C03 C04 D07 D08 D09                     |
-| `src/http.ts`、`src/pinnedFetch.ts`、`src/host.ts`、`src/deadline.ts`                                    | B02 B03 B05 B06 B07 B08 C01 C02 D08 D10                             |
-| `src/client/**`                                                                                          | A03 A05 A09 B04 B09 C04 D01 D02                                     |
-| `src/settings.ts`、`src/catalog.ts`、`src/roles.ts`                                                      | A08 B10 B12 C05 D01 D13 D14                                         |
-| `src/keyring.ts`、`src/credentials.ts`                                                                   | B05 B13 C03 D09 D13                                                 |
-| `src/quality.ts`、`src/providerRunner.ts`、`src/providers/router.ts`、`src/health.ts`、`src/realtime.ts` | A01 A02 A04 A10 A11 B01 B04 B05 B13 C05                             |
-| `scripts/check-*.mjs`、`scripts/helpers/**`                                                              | D04 D06 D12                                                         |
-| `e2e/**`（lib、fixtures）                                                                                | B11 D05 D13                                                         |
-| `.github/workflows/**`                                                                                   | C06                                                                 |
-| `docs/**`、`README.md`、`AGENTS.md`、`CONTRIBUTING.md`                                                   | 只按「怎么读」评；文档本身受文档门禁管束                            |
-| `config/cordis.patch.yml`                                                                                | C05（provider id 冲突由 `check-host-constraints` 的 C78 到 C80 钉） |
-| `src/**`                                                                                                 | A06 A09 A10 D11                                                     |
-| `config/**`                                                                                              | D11                                                                 |
-| `scripts/**`                                                                                             | A03 A06 D12                                                         |
+| 路径模式                                                                                                 | 该挂的规则                                                            |
+| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `src/providers/**`                                                                                       | A04 A07 A08 A11 B01 B02 B05 B07 B08 B12 C01 C02 D03 D07 D10           |
+| `src/tools/**`（x、bili、xhs）                                                                           | A07 A11 B01 B03 B07 C01 C02 C03 C04 D07 D08 D09                       |
+| `src/http.ts`、`src/pinnedFetch.ts`、`src/host.ts`、`src/deadline.ts`                                    | B02 B03 B05 B06 B07 B08 C01 C02 D08 D10                               |
+| `src/client/**`                                                                                          | A03 A05 A09 B04 B09 C04 D01 D02                                       |
+| `src/settings.ts`、`src/catalog.ts`、`src/roles.ts`                                                      | A08 B10 B12 C05 D01 D13 D14                                           |
+| `src/keyring.ts`、`src/credentials.ts`                                                                   | B05 B13 C03 D09 D13                                                   |
+| `src/quality.ts`、`src/providerRunner.ts`、`src/providers/router.ts`、`src/health.ts`、`src/realtime.ts` | A01 A02 A04 A10 A11 B01 B04 B05 B13 C05                               |
+| `scripts/check-*.mjs`、`scripts/helpers/**`                                                              | D04 D06 D12                                                           |
+| `e2e/**`（lib、fixtures）                                                                                | B11 D05 D13                                                           |
+| `.github/workflows/**`                                                                                   | C06                                                                   |
+| `docs/**`、`README.md`、`AGENTS.md`、`CONTRIBUTING.md`                                                   | 只按「怎么读」评；文档本身受文档门禁管束                              |
+| `config/cordis.patch.yml`                                                                                | C05（provider id 冲突由 `check-host-constraints` 的 C131 到 C133 钉） |
+| `src/**`                                                                                                 | A06 A09 A10 D11                                                       |
+| `config/**`                                                                                              | D11                                                                   |
+| `scripts/**`                                                                                             | A03 A06 D12                                                           |
 
 仓库根文件（`package.json`、`pnpm-lock.yaml`、`.i18n/` 等）不归组，改到时按「怎么读」逐条判断。
 

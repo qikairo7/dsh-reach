@@ -184,7 +184,7 @@ These six rows duplicate deterministic gates: when a gate lands, its row leaves 
 | `e2e/**` (lib, fixtures)                                                                                 | B11 D05 D13                                                                                     |
 | `.github/workflows/**`                                                                                   | C06                                                                                             |
 | `docs/**`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md`                                                   | Review those by How to read alone; the documents themselves are held by the documentation gates |
-| `config/cordis.patch.yml`                                                                                | C05 (a provider id clash is pinned by C78 to C80 of `check-host-constraints`)                   |
+| `config/cordis.patch.yml`                                                                                | C05 (a provider id clash is pinned by C131 to C133 of `check-host-constraints`)                 |
 | `src/**`                                                                                                 | A06 A09 A10 D11                                                                                 |
 | `config/**`                                                                                              | D11                                                                                             |
 | `scripts/**`                                                                                             | A03 A06 D12                                                                                     |
