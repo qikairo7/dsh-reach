@@ -352,7 +352,7 @@ const CASES = [
     },
   ],
   [
-    'C186',
+    'C199',
     async () => {
       for (const [text, expected] of SHAPE_CORPUS) {
         const found = caseIdsOf(text).sort();
