@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,6 +81,14 @@ function readText(file) {
   } catch {
     return null;
   }
+}
+
+function clientSource() {
+  return readdirSync(join(ROOT, 'src/client'))
+    .filter((name) => name.endsWith('.ts'))
+    .sort()
+    .map((name) => readFileSync(join(ROOT, 'src/client', name), 'utf8'))
+    .join('\n');
 }
 
 async function tracked() {
@@ -559,7 +567,7 @@ invariant('LOCALE', () => {
     zh.filter((key) => !en.includes(key)).map((key) => `zh only: ${key}`),
     'both locale files must carry the same leaf keys',
   );
-  const source = readText('src/client/index.ts');
+  const source = clientSource();
   const enKeys = objectLiteralKeys(dictionaryBody(source, 'en'));
   const zhKeys = objectLiteralKeys(dictionaryBody(source, 'zh'));
   assert.ok(enKeys.length > 100, `only ${enKeys.length} keys parsed from the en dictionary; the scan drifted`);
@@ -588,7 +596,7 @@ invariant('LOCALE', () => {
 function dictionaryBody(source, name) {
   const prefix = `const ${name} = {`;
   const start = source.indexOf(prefix);
-  assert.ok(start >= 0, `src/client/index.ts must declare ${prefix}`);
+  assert.ok(start >= 0, `src/client/locale.ts must declare ${prefix}`);
   let depth = 0;
   let quote = '';
   for (let index = start + prefix.length - 1; index < source.length; index += 1) {
@@ -611,7 +619,7 @@ function dictionaryBody(source, name) {
       if (depth === 0) return source.slice(start + prefix.length, index);
     }
   }
-  throw new Error(`src/client/index.ts ${prefix} never closes`);
+  throw new Error(`src/client/locale.ts ${prefix} never closes`);
 }
 
 function objectLiteralKeys(body) {

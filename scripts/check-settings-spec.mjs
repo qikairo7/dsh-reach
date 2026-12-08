@@ -156,7 +156,7 @@ invariant('C54', () => {
   const files = sourceFiles();
   assert.ok(files.length > 50, `only ${files.length} source files scanned; the scan drifted`);
   for (const entry of files) scan(entry.file, entry.text);
-  for (const file of ['src/client/index.ts', 'locale/zh.json', 'locale/en.json']) scan(file, readFileSync(join(ROOT, file), 'utf8'));
+  for (const file of ['locale/zh.json', 'locale/en.json']) scan(file, readFileSync(join(ROOT, file), 'utf8'));
   const definition = loadSettingsUi();
   for (const row of definition.SETTINGS_UI) scan(`SETTINGS_UI:${row.key}`, row.key);
   for (const spec of SETTINGS_SPEC) scan(`SETTINGS_SPEC:${spec.key}`, spec.key);

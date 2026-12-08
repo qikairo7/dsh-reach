@@ -24,7 +24,7 @@ const BUILTINS = new Set([
   'BigInt',
 ]);
 const ASSIGNMENT = /^(?:=|\+=|-=|\*=|\/=|%=|\?\?=|&&=|\|\|=)$/u;
-const HTML_ALLOWLIST = new Map([['src/client/index.ts', /^\s*dangerouslySetInnerHTML:\s*\{\s*__html:\s*backend\.logo\s*\}/u]]);
+const HTML_ALLOWLIST = new Map([['src/client/page.ts', /^\s*dangerouslySetInnerHTML:\s*\{\s*__html:\s*backend\.logo\s*\}/u]]);
 
 async function sourceFiles() {
   const found = [];
@@ -149,9 +149,9 @@ const CASES = [
         const hits = dangerousIn('src/corpus.ts', text).filter((problem) => !problem.includes('dangerouslySetInnerHTML'));
         if (hits.length !== expected) throw new Error(`${label}: expected ${expected} hit(s), got ${hits.length} (${hits.join(' | ')})`);
       }
-      const allowed = dangerousIn('src/client/index.ts', 'dangerouslySetInnerHTML: { __html: backend.logo },\n');
+      const allowed = dangerousIn('src/client/page.ts', 'dangerouslySetInnerHTML: { __html: backend.logo },\n');
       if (allowed.length !== 0) throw new Error(`the LOGOS allowlist entry must pass, got ${allowed.join(' | ')}`);
-      const outside = dangerousIn('src/client/index.ts', 'dangerouslySetInnerHTML: { __html: reply.html },\n');
+      const outside = dangerousIn('src/client/page.ts', 'dangerouslySetInnerHTML: { __html: reply.html },\n');
       if (outside.length !== 1 || !outside[0].includes('outside the allowlist'))
         throw new Error(`dangerouslySetInnerHTML fed external data must be reported, got ${outside.join(' | ')}`);
       return 'string literals, comments and reads are distinguished from the real shapes; the LOGOS entry passes and anything else is caught';
