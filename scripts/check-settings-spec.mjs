@@ -10,6 +10,7 @@ import { FAILURE_CLASSES } from '../src/errors.ts';
 import {
   DEFAULT_SETTINGS,
   SETTINGS_SPEC,
+  assertNever,
   parseEnum,
   parseFailureClasses,
   parseOrder,
@@ -109,15 +110,16 @@ invariant('A17', async () => {
   const Config = await loadConfig();
   assert.equal(typeof Config.dict[orderSpec.key].meta.default, 'string', 'an order field stores a comma string in Config');
   const sourceOf = (file) => readFileSync(join(ROOT, file), 'utf8');
-  const throwSites = [
+  const neverSites = [
     { file: 'src/settings.ts', label: 'resolveSetting' },
     { file: 'src/index.ts', label: 'configField' },
-  ].filter((site) => sourceOf(site.file).includes('throw new TypeError(`unknown setting kind:'));
+  ].filter((site) => sourceOf(site.file).includes('assertNever(spec,') && sourceOf(site.file).includes('unknown setting kind'));
   assert.deepEqual(
-    throwSites.map((site) => site.label),
+    neverSites.map((site) => site.label),
     ['resolveSetting', 'configField'],
-    'both the resolver and the Config builder must reject an unknown kind',
+    'both the resolver and the Config builder must reject an unknown kind through assertNever',
   );
+  assert.throws(() => assertNever('enumx', 'unknown setting kind: enumx'), TypeError, 'assertNever must throw TypeError');
   const spec = SETTINGS_SPEC.find((entry) => entry.kind === 'enum');
   const saved = spec.kind;
   spec.kind = 'enumx';

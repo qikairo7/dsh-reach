@@ -62,6 +62,7 @@
   "scripts/check-orphan-exports.mjs": ["C138", "C179"],
   "scripts/check-pr-contract.mjs": ["C118", "C119", "C120", "C121", "C122"],
   "scripts/check-properties.mjs": ["D29a", "D29b", "D29c", "D29d"],
+  "scripts/check-property-laws.mjs": ["Q01", "Q02", "Q03", "Q04", "Q05", "Q06", "Q07", "Q08"],
   "scripts/check-provider-contract.mjs": [
     "A1",
     "A2",

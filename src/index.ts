@@ -7,7 +7,7 @@ import { setWebErrorClass } from './errors.ts';
 import { createKeyResolver } from './credentials.ts';
 import type { KeyResolver } from './credentials.ts';
 import { PROVIDER_IDS, providersWithCapability } from './catalog.ts';
-import { providerSettings, SETTINGS_SPEC, resolveSettings, settingDefault } from './settings.ts';
+import { assertNever, providerSettings, SETTINGS_SPEC, resolveSettings, settingDefault } from './settings.ts';
 import type { SettingsSpec } from './settings.ts';
 import { AnySearchProvider } from './providers/anysearch.ts';
 import { KeenableProvider } from './providers/keenable.ts';
@@ -120,6 +120,7 @@ function maybeVolatile(field: ConfigField) {
 }
 
 function configField(spec: SettingsSpec) {
+  const kind = spec.kind;
   switch (spec.kind) {
     case 'enum':
       return z.union(spec.values).default(settingDefault(spec));
@@ -141,7 +142,7 @@ function configField(spec: SettingsSpec) {
       return schema.default(settingDefault(spec));
     }
     default:
-      throw new TypeError(`unknown setting kind: ${(spec as SettingsSpec).kind}`);
+      return assertNever(spec, `unknown setting kind: ${kind}`);
   }
 }
 

@@ -51,7 +51,7 @@ export interface PublicUrlOptions {
   readonly env?: NodeJS.ProcessEnv;
 }
 
-const BLOCKED_IPV4_RANGES: readonly (readonly [string, number])[] = [
+export const BLOCKED_IPV4_RANGES: readonly (readonly [string, number])[] = [
   ['0.0.0.0', 8],
   ['10.0.0.0', 8],
   ['100.64.0.0', 10],
