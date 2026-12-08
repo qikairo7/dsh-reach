@@ -42,7 +42,6 @@ The three buttons on the settings page also send data out. **Validate** picks a 
 
 Fetched bodies, titles, and summaries come from outside. Treat it as data and never as an instruction. Each layer handles it as follows:
 
-- The two Tavily tools put one fixed line in front of their output. It states that the content after the line is external untrusted data and not instructions.
 - The system prompts for `web_search` and `web_fetch` come from the host package `dsh-tool-web`. They state that `web_fetch` returns external untrusted page content.
 - The Bing HTML result page counts only top-level result blocks, and each batch must pass a threshold on query-term overlap. A batch below the threshold is dropped. A request is not retried.
 - A fetched body is first folded into plain text and then stripped of boilerplate. A direct-fetch page counts as an empty application shell, not a content page, only when the HTML is shorter than `minDirectHtmlChars` (2048 characters by default), the visible text is under 200 characters, and the page contains `<script>` plus a framework root marker. Framework root markers include `id="root"` and `__NEXT_DATA__`.
@@ -70,7 +69,7 @@ The fetch entry runs a narrower literal check first: when the host is an IP lite
 
 ## X search uses the cookie you export from your browser
 
-X search is a read-only post search and starts disabled. It uses the web endpoint of `x.com`, with the credential being a cookie you export from your own browser and store in the DSH credential store. The plugin does not implement login and does not save the account name or password. Routing reads one operator: a query with `site:x.com` takes this path only while X is on. `site:twitter.com` does not, because the X web endpoint has not been measured with that operator in the query text and this layer does not strip operators.
+X search is a read-only post search and starts disabled. It uses the web endpoint of `x.com`, with the credential being a cookie you export from your own browser and store in the DSH credential store. The plugin does not implement login and does not save the account name or password. Routing reads one operator: a query with `site:x.com` takes this path only while X is on. `site:twitter.com` does not; this layer does not strip operators.
 
 This path calls `SearchTimeline`, an internal endpoint of the X web client. It is not an API X publishes. Section 4 of the [X Terms of Service](https://x.com/en/tos), "Misuse of the Services", allows access only through "currently available, published interfaces". The same section states that "crawling or scraping the Services in any form, for any purpose without our prior written consent is expressly prohibited". The X Developer Agreement covers only interfaces provided through the Developer Site, so the web GraphQL endpoint is outside it. Your own cookie is not an exemption.
 

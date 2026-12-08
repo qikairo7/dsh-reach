@@ -42,7 +42,6 @@
 
 抓回来的正文、标题、摘要都来自外部，一律当数据，不当指令。各处做法如下：
 
-- 两个 Tavily 工具的输出前面固定插一行声明，写明后面的内容是外部不可信数据，不是指令。
 - `web_search`、`web_fetch` 的系统提示由宿主包 `dsh-tool-web` 提供，写明 `web_fetch` 返回的是外部不可信页面内容。
 - Bing 的 HTML 结果页只认顶层结果块，并过一道查询词重合度门槛，不重合的批次整批丢弃；一次请求不重试。
 - 抓取正文先折成纯文本再清样板。直连 HTML 短于 `minDirectHtmlChars`（默认 2048 字符）、可见文本不到 200 字、含 `<script>` 并带框架根标记时，才判为应用空壳，不算正文页。框架根标记包括 `id="root"`、`__NEXT_DATA__` 这类。
@@ -70,7 +69,7 @@
 
 ## X 搜索用你浏览器导出的 Cookie
 
-X 搜索是只读的推文搜索，默认关闭，走 `x.com` 的网页端接口，凭据是你自己从浏览器导出的 Cookie，存在 DSH 凭据库里。插件不实现登录，也不保存账号密码。路由只认一个算子：带 `site:x.com` 的查询在 X 打开时才走这条路。`site:twitter.com` 不算，X 网页端收到带这个算子的原文时怎么处理没测过，这一层也不剥算子。
+X 搜索是只读的推文搜索，默认关闭，走 `x.com` 的网页端接口，凭据是你自己从浏览器导出的 Cookie，存在 DSH 凭据库里。插件不实现登录，也不保存账号密码。路由只认一个算子：带 `site:x.com` 的查询在 X 打开时才走这条路。`site:twitter.com` 不算，这一层也不剥算子。
 
 这条路调的是网页端内部接口 `SearchTimeline`，不是 X 发布的 API。X [服务条款](https://x.com/en/tos)第 4 节「Misuse of the Services」只允许通过「currently available, published interfaces」访问，原文还写着「crawling or scraping the Services in any form, for any purpose without our prior written consent is expressly prohibited」。X 的开发者协议只覆盖 Developer Site 提供的接口，网页端 GraphQL 不在其中。用你自己的 Cookie 也不构成豁免。
 
