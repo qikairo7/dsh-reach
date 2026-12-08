@@ -322,7 +322,7 @@ export async function e6SubtitleTracksFailLoudAndFetchInParallel() {
       };
       let deadError;
       try {
-        await readSubtitleTracks([track('https://i0.hdslb.com/bfs/subtitle/dead.json')]);
+        await readSubtitleTracks([track('https://1.1.1.1/bfs/subtitle/dead.json')]);
       } catch (error) {
         deadError = error;
       }
@@ -335,7 +335,7 @@ export async function e6SubtitleTracksFailLoudAndFetchInParallel() {
       aborted.abort(new DOMException('caller cancelled', 'AbortError'));
       let abortError;
       try {
-        await readSubtitleTracks([track('https://i0.hdslb.com/bfs/subtitle/aborted.json')], aborted.signal);
+        await readSubtitleTracks([track('https://1.1.1.1/bfs/subtitle/aborted.json')], aborted.signal);
       } catch (error) {
         abortError = error;
       }

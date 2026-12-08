@@ -211,15 +211,15 @@ abstract class ZhihuSearchProviderBase {
 }
 
 export class ZhihuProvider extends ZhihuSearchProviderBase {
-  get id() {
+  get id(): string {
     return ZHIHU_PROVIDER_ID;
   }
 
-  get title() {
+  get title(): string {
     return '知乎全网搜索';
   }
 
-  get description() {
+  get description(): { en: string; zh: string } {
     return {
       en: 'Zhihu global web search; Chinese queries are supplemented with Zhihu site search.',
       zh: '知乎全网搜索；中文查询会用知乎站内搜索补足结果。',
@@ -230,7 +230,7 @@ export class ZhihuProvider extends ZhihuSearchProviderBase {
     return zhihuAvailable(this.settings, 'site');
   }
 
-  protected get label() {
+  protected get label(): string {
     return 'Zhihu';
   }
 
@@ -283,15 +283,15 @@ export class ZhihuProvider extends ZhihuSearchProviderBase {
 }
 
 export class ZhihuSiteProvider extends ZhihuSearchProviderBase {
-  get id() {
+  get id(): string {
     return ZHIHU_SITE_PROVIDER_ID;
   }
 
-  get title() {
+  get title(): string {
     return '知乎站内搜索';
   }
 
-  get description() {
+  get description(): { en: string; zh: string } {
     return {
       en: 'Zhihu site search only; returns Zhihu answers and articles.',
       zh: '仅搜索知乎站内内容，返回知乎问答与文章。',
@@ -302,7 +302,7 @@ export class ZhihuSiteProvider extends ZhihuSearchProviderBase {
     return zhihuAvailable(this.settings, 'global');
   }
 
-  protected get label() {
+  protected get label(): string {
     return 'Zhihu site';
   }
 
