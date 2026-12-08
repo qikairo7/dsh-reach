@@ -190,6 +190,8 @@ interface PluginCtx {
     return { status: 'saved', saved };
   };
 
+  const VERIFY_REASON_KEYS = new Set(['verifyReasonAuth', 'verifyReasonRateLimited', 'verifyReasonServer']);
+
   const keyRefsFor = (reference: string) => [
     reference,
     ...Array.from({ length: MAX_KEY_REFS - 1 }, (_, index) => `${reference}_${index + 2}`),
@@ -2433,7 +2435,7 @@ interface PluginCtx {
               }
             } else {
               const detail = humanizeVerifyError(data);
-              const reason = detail.key === undefined ? detail.text : t(detail.key, detail.params);
+              const reason = detail.key === undefined || !VERIFY_REASON_KEYS.has(detail.key) ? detail.text : t(detail.key, detail.params);
               setVerifyPassed((current) => ({ ...current, [backend.id]: false }));
               setVerifyFailed((current) => ({ ...current, [backend.id]: true }));
               note(backend.id, reason ? t('verifyFailed', { reason }) : t('verifyFailedNoDetail'), true);

@@ -931,9 +931,9 @@ invariant('C125', async () => {
   report([], 'a plain refusal never claims a conflict, and a stale write says the settings changed elsewhere');
 });
 
-invariant('C126', partialKeySave);
-invariant('C127', probeSignals);
-invariant('C128', keySlotCap);
+invariant('C193', partialKeySave);
+invariant('C194', probeSignals);
+invariant('C195', keySlotCap);
 
 function settingAt(path) {
   let node = DEFAULT_SETTINGS;
