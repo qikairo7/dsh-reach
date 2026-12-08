@@ -128,7 +128,7 @@ export const FEATURES = [
       '把请求超时从默认值改成一个新值，点保存',
       '断言保存按钮回到禁用、没有出现失败横幅',
       '整页刷新，断言输入框显示新值',
-      '在会话里读 [data-session] 给出的 DSH_HOME，确认 profiles/web/cordis.patch.yml 出现该键',
+      '读会话文件里的 homeDir，确认 profiles/web/cordis.patch.yml 出现该键',
     ],
   },
   {
