@@ -1,4 +1,4 @@
-import { SETTINGS_SPEC } from '../settings.ts';
+import { MAX_KEY_REFS, SETTINGS_SPEC } from '../settings.ts';
 
 type HostModules = { react: HostReact; '@deepseek-ai/dsh-client-ui-primitives': HostPrimitives };
 
@@ -188,8 +188,6 @@ interface PluginCtx {
     }
     return { status: 'saved', saved };
   };
-
-  const MAX_KEY_REFS = 8;
 
   const HOST_PROBE_TIMEOUT_MS = 10_000;
 

@@ -1,5 +1,6 @@
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials';
+import { MAX_KEY_REFS } from './settings.ts';
 
 export interface KeyResolver {
   (reference: string | undefined): Promise<string | undefined>;
@@ -38,7 +39,7 @@ export function createKeyResolver(ctx: CredentialContext): KeyResolver {
     const base = typeof reference === 'string' ? reference.trim() : '';
     if (base.length === 0) return [];
     const keys: string[] = [];
-    for (let index = 1; index <= 10; index += 1) {
+    for (let index = 1; index <= MAX_KEY_REFS; index += 1) {
       const value = await resolveOne(index === 1 ? base : `${base}_${index}`);
       if (value === undefined) break;
       keys.push(value);
