@@ -50,6 +50,7 @@ const DOC_ALLOWLIST = new Set([
   'CODE_OF_CONDUCT.md',
   'README.md',
   'docs/CONTRIBUTING.en.md',
+  'docs/LESSONS.md',
   'docs/README.en.md',
   'docs/REVIEW.md',
   'docs/SAFETY.en.md',
