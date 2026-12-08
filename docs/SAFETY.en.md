@@ -8,6 +8,8 @@ This page covers three things: what data leaves your machine, why page content i
 
 Search queries (the `queries` argument of `web_search`) go to search backends according to the routing order. Fetch URLs (the `url` argument of `web_fetch`) go to fetch backends in fetch order. Search and fetch share one backend list, and capability fields decide which backends take part.
 
+<!-- gen:hosts start -->
+
 | Third-party host               | What the plugin sends                                                                 | When it sends                                                                                                                                                                                                                               |
 | ------------------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `api.anysearch.com`            | Query terms (including vertical tag, region, and language parameters), fetch URLs     | When the backend takes part in search or fetch routing                                                                                                                                                                                      |
@@ -31,6 +33,8 @@ Search queries (the `queries` argument of `web_search`) go to search backends ac
 | `api.siliconflow.cn`           | Query terms, the title, summary, and URL of each result, the text list to deduplicate | During quality-mode semantic deduplication                                                                                                                                                                                                  |
 | `example.com`                  | An empty probe (the target URL for the fetch check)                                   | When you click **Validate** for `http` on the settings page                                                                                                                                                                                 |
 | The URL you requested          | That URL and the request headers                                                      | When fetch routing reaches the direct HTTP backend                                                                                                                                                                                          |
+
+<!-- gen:hosts end -->
 
 The default fetch order is `keenable,http,anysearch,exa,tavily,crawl4ai,firecrawl`, and the first backend is a third-party extractor. So under the default configuration a URL goes to Keenable first, and only when routing reaches direct HTTP does your machine open the connection. Search queries and fetch URLs both leave your machine under the default configuration.
 

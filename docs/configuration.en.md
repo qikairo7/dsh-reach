@@ -93,6 +93,8 @@ Fast mode falls back serially. The first backend gets only half of `requestTimeo
 
 The next table is the role table. The `quality` column is the parallel set for quality mode. The `fast` column is the opening backends for fast mode, which tries them as a prefix. A row marked "Follows the settings order" means that intent names no prefix.
 
+<!-- gen:roles start -->
+
 | Language | Intent  | Quality mode set                 | Fast mode prefix                      |
 | -------- | ------- | -------------------------------- | ------------------------------------- |
 | Chinese  | General | `zhihu,keenable,anysearch`       | Follows the settings order            |
@@ -103,6 +105,8 @@ The next table is the role table. The `quality` column is the parallel set for q
 | English  | Tech    | `keenable,anysearch`             | `keenable,anysearch,github,exa`       |
 | English  | News    | `keenable,anysearch`             | `keenable,anysearch,exa`              |
 | English  | AI news | `aihot,keenable,anysearch`       | `aihot,keenable,anysearch,exa`        |
+
+<!-- gen:roles end -->
 
 `x` is not in that table and is in no default order. Only an operator can bring it in. A query that carries `site:x.com`, subdomains included, reaches `x` when `xToolsEnabled` is on, and `x` moves to the front of the quality-mode set and to the front of the fast-mode chain. A query with no operator never reaches X, and the operator does nothing while X is off.
 
