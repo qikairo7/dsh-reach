@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { PROVIDER_IDS, providerEntry } from '../src/catalog.ts';
-import { DEFAULT_SETTINGS, MAX_KEY_REFS, SETTINGS_SPEC, resolveSettings } from '../src/settings.ts';
+import { DEFAULT_SETTINGS, SETTINGS_SPEC, resolveSettings } from '../src/settings.ts';
 import { AnySearchProvider } from '../src/providers/anysearch.ts';
 import { KeenableProvider } from '../src/providers/keenable.ts';
 import { ExaProvider } from '../src/providers/exa.ts';
@@ -29,6 +29,7 @@ import {
   settingsSection,
   textOf,
 } from './helpers/client-fixture.mjs';
+import { keySlotCap, partialKeySave, probeSignals } from './helpers/ui-cases.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -930,89 +931,9 @@ invariant('C125', async () => {
   report([], 'a plain refusal never claims a conflict, and a stale write says the settings changed elsewhere');
 });
 
-invariant('C126', async () => {
-  let stored = {};
-  const page = await open({
-    credentialsDescribe: () => ({ ok: true, value: stored }),
-    setCredential: (ref) => {
-      if (ref === 'ZHIHU_API_KEY') {
-        stored = { ...stored, [ref]: { configured: true } };
-        return { ok: true };
-      }
-      return { ok: false };
-    },
-  });
-  let tree = page.getTree();
-  addKeyOf(tree, 'zhihu').props.onClick();
-  tree = await page.settle();
-  addKeyOf(tree, 'zhihu').props.onClick();
-  tree = await page.settle();
-  for (const [slot, value] of [
-    [1, 'key-one'],
-    [2, 'key-two'],
-  ]) {
-    findNode(
-      findAll(tree, (entry) => entry.props?.['data-secret'] === `zhihu:${slot}`)[0],
-      (entry) => entry.type === 'input',
-    ).props.onChange({ target: { value } });
-    tree = await page.settle();
-  }
-  saveOf(tree).props.onClick();
-  tree = await page.settle();
-  const calls = page.harness.credentialSetCalls.map(([ref]) => ref);
-  if (calls.join(',') !== 'ZHIHU_API_KEY,ZHIHU_API_KEY_2') {
-    throw new Error(`the partial key save wrote ${calls.join(',')}`);
-  }
-  const first = findAll(tree, (entry) => entry.props?.['data-secret'] === 'zhihu:1')[0];
-  if (findNode(first, (entry) => entry.type === 'input') !== undefined) {
-    throw new Error('the first key was saved but kept its input box');
-  }
-  if (!/configured/u.test(textOf(first))) throw new Error('the saved first key does not read as configured');
-  const second = findAll(tree, (entry) => entry.props?.['data-secret'] === 'zhihu:2')[0];
-  const secondInput = findNode(second, (entry) => entry.type === 'input');
-  if (secondInput?.props.value !== 'key-two') throw new Error('the failed second key lost its draft');
-  const row = rowOf(tree, 'zhihu');
-  const message = findAll(row, (entry) => typeof entry.props?.['data-message'] === 'string')[0];
-  if (message === undefined || !/could not be saved/u.test(textOf(message))) {
-    throw new Error('the failed second key reported no failure message');
-  }
-  report([], 'a partial key save drops the saved slots and reports only the failed one');
-});
-
-invariant('C127', async () => {
-  const calls = [];
-  const definitionWithFetch = loadClientDefinition({
-    fetch: (input, init) => {
-      calls.push({ input: String(input), init });
-      return Promise.reject(new Error('gate host offline'));
-    },
-  });
-  const page = await open({ definition: definitionWithFetch });
-  const probe = findNode(page.getTree(), (entry) => entry.type === 'button' && textOf(entry) === 'Verify search');
-  assert.ok(probe, 'the page must offer a Verify search button');
-  probe.props.onClick();
-  const tree = await page.settle();
-  if (calls.length === 0) throw new Error('the verify probe reached no host request');
-  for (const call of calls) {
-    if (!(call.init?.signal instanceof AbortSignal)) throw new Error(`${call.input} did not carry an AbortSignal`);
-  }
-  const row = rowOf(tree, 'anysearch');
-  if (/Verifying/u.test(textOf(row))) throw new Error('a failed host probe left the row saying Verifying');
-  report([], 'every host probe carries an AbortSignal and a failed probe releases the busy state');
-});
-
-invariant('C128', async () => {
-  const refs = {};
-  for (let slot = 1; slot <= MAX_KEY_REFS; slot += 1) {
-    refs[slot === 1 ? 'ZHIHU_API_KEY' : `ZHIHU_API_KEY_${slot}`] = { configured: true };
-  }
-  const page = await open({ credentialsDescribe: () => ({ ok: true, value: refs }) });
-  const row = rowOf(page.getTree(), 'zhihu');
-  const slots = findAll(row, (entry) => String(entry.props?.['data-secret'] ?? '').startsWith('zhihu:'));
-  if (MAX_KEY_REFS !== 8) throw new Error(`the shared key cap moved to ${MAX_KEY_REFS}`);
-  if (slots.length !== MAX_KEY_REFS) throw new Error(`the page rendered ${slots.length} key slots for a cap of ${MAX_KEY_REFS}`);
-  report([], `the page renders the ${MAX_KEY_REFS} slots that the resolver reads`);
-});
+invariant('C126', partialKeySave);
+invariant('C127', probeSignals);
+invariant('C128', keySlotCap);
 
 function settingAt(path) {
   let node = DEFAULT_SETTINGS;
