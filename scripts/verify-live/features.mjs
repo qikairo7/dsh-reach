@@ -85,7 +85,7 @@ export const FEATURES = [
       '断言页面上没有发出 settings/mutate 请求',
       '改成 3，断言无效标记消失、保存按钮可用',
     ],
-    dependsOn: 'PR 1 的设置页修复（PR 号待补）：本分支未合入，跑出来应是复现缺陷',
+    dependsOn: 'PR #26 的设置页修复：main 已合入，早于它切出的分支跑出来是复现缺陷',
   },
   {
     id: 'save-failure-banner',
@@ -101,7 +101,7 @@ export const FEATURES = [
       '返回插件列表，再进入设置页，断言 [data-save-failure] 计数为 0，保存按钮禁用',
       '整页刷新做对照，横幅同样不在',
     ],
-    dependsOn: 'PR 1 的横幅修复（PR 号待补）：本分支未合入，跑出来应是复现泄漏',
+    dependsOn: 'PR #26 的横幅修复：main 已合入，早于它切出的分支跑出来是复现泄漏',
   },
   {
     id: 'locale-switch',
