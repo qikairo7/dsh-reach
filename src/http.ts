@@ -1,5 +1,7 @@
 import { errorMessage } from './errors.ts';
 import { assertPublicHttpUrl } from './host.ts';
+import type { LookupEntry } from './host.ts';
+import { fetchPinned } from './pinnedFetch.ts';
 
 interface ProviderRequestErrorOptions {
   provider?: string;
@@ -213,6 +215,8 @@ interface RequestOptions {
   assertPublic?: boolean;
   maxBytes?: number;
   tooLargeCode?: string;
+  pin?: boolean;
+  lookup?: (hostname: string) => Promise<readonly LookupEntry[]>;
 }
 
 export async function requestJSON<T = unknown>(
@@ -233,8 +237,11 @@ export async function requestJSON<T = unknown>(
     assertPublic = false,
     maxBytes,
     tooLargeCode,
+    pin = false,
+    lookup,
   } = options;
 
+  let addresses: Array<{ address: string; family: number }> | undefined;
   if (assertPublic) {
     if (!isHTTPURL(url)) {
       throw new ProviderRequestError(`${provider} ${operation} requires an absolute HTTP(S) URL`, {
@@ -243,7 +250,7 @@ export async function requestJSON<T = unknown>(
         code: 'WEB_INVALID_URL',
       });
     }
-    await assertPublicHttpUrl(url);
+    addresses = await assertPublicHttpUrl(url, lookup === undefined ? {} : { lookup });
   }
 
   const timeoutController = new AbortController();
@@ -254,13 +261,27 @@ export async function requestJSON<T = unknown>(
 
   let response: Response;
   try {
-    response = await fetch(url, {
-      method,
-      redirect,
-      headers: { accept: 'application/json', ...headers },
-      ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
-      signal: requestSignal,
-    });
+    const requestHeaders = { accept: 'application/json', ...headers };
+    const requestBody = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
+    if (pin && addresses !== undefined && addresses.length > 0) {
+      const pinned = await fetchPinned(url, {
+        addresses,
+        headers: requestHeaders,
+        ...(requestBody === undefined ? {} : { body: requestBody }),
+        method,
+        redirect,
+        signal: requestSignal,
+      });
+      response = new Response(pinned.body, { status: pinned.status, headers: pinned.headers });
+    } else {
+      response = await fetch(url, {
+        method,
+        redirect,
+        headers: requestHeaders,
+        ...(requestBody === undefined ? {} : { body: requestBody }),
+        signal: requestSignal,
+      });
+    }
   } catch (error) {
     clearTimeout(timer);
     if (signal?.aborted === true) {
