@@ -7,7 +7,6 @@ DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件：`web_search` 和 `web_
 - 跟随用户的语言回复；代码标识符、命令、路径和报错原文保持原样。
 - 先按下表定位，只读相关文件或章节，不整份通读 `docs/`。
 - 根文件只做路由：细则写到所属文档，再在这里补一行指路。
-- 根文件不超过 80 行。
 
 ## 按需阅读
 
@@ -18,7 +17,7 @@ DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件：`web_search` 和 `web_
 | 改质量管线的并行、合并与摘要 | [src/quality.ts](src/quality.ts)                                                                 |
 | 改出网与密钥边界             | [安全边界](docs/SAFETY.md)                                                                       |
 | 改抓取出口或写 e2e 网络拦截  | `src/http.ts`（全局 fetch）、`src/pinnedFetch.ts`（node:http）、`src/tools/*/http.ts`（wreq-js） |
-| 改配置字段、默认值或凭据引用 | [配置](docs/configuration.md)；字段表由代码生成                                                  |
+| 改配置字段、默认值或凭据引用 | [配置](docs/configuration.md)                                                                    |
 | 报问题、提改动或跑本地环境   | [参与贡献](CONTRIBUTING.md)                                                                      |
 | 跑构建与检查                 | `pnpm check`；准备见[拉起本地开发环境](CONTRIBUTING.md#拉起本地开发环境)                         |
 | 提交前自审或评审别人的改动   | [评审规则](docs/REVIEW.md)                                                                       |
@@ -27,14 +26,8 @@ DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件：`web_search` 和 `web_
 ## 通用约束
 
 - 改完跑 `pnpm check`，退出码 0 才算完成。
-- 不写单元测试：`*.test.*`、`*.spec.*`、`__tests__/`、`spec/`、`tests/` 都不收。
 - 行为与功能测试放 `e2e/`，优先真实接口，桩是最后手段。
-- 确定性的静态门禁不算单元测试，`pnpm check` 照常跑。
 - 结论要有真跑出来的数据支撑，改动前后用表格对照。
-- 代码不写注释，意图靠命名、函数与类型表达。
-- 中英文档成对，改一侧时同步另一侧。
-- 文档里的来源表与字段表由代码生成，不手改。
-- 文档只写代码现在怎么做，不写计划与承诺。
 
 ## 强制完成门
 

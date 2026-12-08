@@ -53,7 +53,7 @@ pnpm install --frozen-lockfile
 pnpm check
 ```
 
-`pnpm check` 退出码是 0，环境就准备好了。它跑类型检查、构建、语法检查、lint、格式、不变量门禁和文档一致性。
+改完跑 `pnpm check`，跑什么以 `package.json` 的 `scripts.check` 为准。
 
 想装进 DeepSeek Harness 试，按 README 的「从源码装」做一次。[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md)写了每个字段的意思。
 
@@ -138,13 +138,8 @@ docs(contributing): rewrite the guide for the fork flow
 
 ## 代码风格
 
-源码由 oxlint、prettier 和 tsc 守着，命令都在 `pnpm check` 里。
-
-- 不写代码注释，意图靠命名、函数和类型表达。
-- 不写单元测试。行为与功能测试放 `e2e/`，跑真实用户路径，优先真实接口而不是桩。
+- 行为与功能测试放 `e2e/`，跑真实用户路径，优先真实接口而不是桩。
 - 结论要有真跑出来的数据，改动前后用表格对照差异。
-- 改了 `src/catalog.ts` 或 `src/settings.ts`，跑 `pnpm docs:gen`。
-- 文档中英成对，一次 PR 里把两边都改掉。
 
 ## DCO 签名
 

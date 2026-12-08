@@ -39,8 +39,6 @@ DSH-Reach 是 DeepSeek Harness 的插件。装上以后，`web_search` 和 `web_
 
 ## 它接通了什么
 
-下面这张表由代码生成。
-
 <!-- gen:sources start -->
 
 | 来源         | 搜索 | 抓取 | 凭据          | 额度                                      | 注册                                                        |
@@ -76,7 +74,7 @@ DSH-Reach 是 DeepSeek Harness 的插件。装上以后，`web_search` 和 `web_
 需要 DSH `>=0.2.2-rc.5 <0.4.0-0`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
 <!-- gen:facts end -->
 
-这个项目不从 npm 发布，只有从源码装这一条路。
+这个项目不从 npm 发布。从源码装用下面的命令；也可以从 [Releases](https://github.com/qikairo7/dsh-reach/releases) 下载 `.tgz`，跑 `dsh plugin --profile web add <安装包路径>`。
 
 ```
 git clone https://github.com/qikairo7/dsh-reach.git

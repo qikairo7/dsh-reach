@@ -3,10 +3,6 @@ description: 使用或配置问题咨询
 title: '[咨询] '
 labels: [question]
 body:
-  - type: markdown
-    attributes:
-      value: English contributions are welcome. Read [docs/CONTRIBUTING.en.md](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONTRIBUTING.en.md) for the English guide.
-
   - type: dropdown
     id: question-type
     attributes:

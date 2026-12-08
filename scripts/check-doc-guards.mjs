@@ -27,7 +27,7 @@ const README_SUMMARIES = [
   { file: 'README.md', limit: 160 },
   { file: 'docs/README.en.md', limit: 100 },
 ];
-const ROOT_INSTRUCTIONS_MAX_LINES = 200;
+const ROOT_INSTRUCTIONS_MAX_LINES = 80;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 const FENCE = /^\s*(`{3,}|~{3,})/u;
 const PUBLIC_DOCS = [/^README.*\.md$/u, /^CONTRIBUTING.*\.md$/u, /^AGENTS\.md$/u, /^docs\/.*\.md$/u, /^THIRD_PARTY_NOTICES\.md$/u];

@@ -1,4 +1,4 @@
-<!-- 标题格式：类型(范围): 摘要，类型取修复、功能、优化、重构、文档、维护、验证七个中文词，范围用中文。 -->
+<!-- 标题格式见 [CONTRIBUTING.md](CONTRIBUTING.md) 的 Commit 规范。 -->
 
 English contributions are welcome. Read [docs/CONTRIBUTING.en.md](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONTRIBUTING.en.md) for the English guide.
 
@@ -9,13 +9,6 @@ English contributions are welcome. Read [docs/CONTRIBUTING.en.md](https://github
 ## 关联议题
 
 <!-- 例如：Closes #123 -->
-
-## 修改类型
-
-- [ ] 问题修复
-- [ ] 新功能
-- [ ] 文档更新
-- [ ] 代码优化
 
 ## 是否改到判据文件
 
