@@ -2,6 +2,8 @@ import { classifyFailure } from './errors.ts';
 
 const KEYED_METHODS = new Set(['search', 'fetch', 'searchAdvanced', 'extractMany', 'searchWithDomains']);
 
+const MAX_REST_MS = 30 * 60_000;
+
 interface MultiKeyOptions<Provider extends KeyedProvider> {
   readonly provider: Provider;
   readonly factory: (key: string) => Provider;
@@ -29,6 +31,11 @@ export function shouldRotateKey(error: unknown): boolean {
 function restMilliseconds(error: unknown): number {
   const failure = error !== null && typeof error === 'object' ? error : {};
   const cause = 'cause' in failure && failure.cause !== null && typeof failure.cause === 'object' ? failure.cause : {};
+  const retryAfterMs =
+    ('retryAfterMs' in failure ? failure.retryAfterMs : undefined) ?? ('retryAfterMs' in cause ? cause.retryAfterMs : undefined);
+  if (typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+    return Math.min(retryAfterMs, MAX_REST_MS);
+  }
   const status = ('status' in failure ? failure.status : undefined) ?? ('status' in cause ? cause.status : undefined);
   if (status === 429) return 30_000;
   if (status === 402) return 20 * 60_000;
@@ -36,7 +43,7 @@ function restMilliseconds(error: unknown): number {
     const code = ('code' in failure ? failure.code : undefined) ?? ('code' in cause ? cause.code : undefined);
     if (code === 'WEB_RATE_LIMITED') return 30_000;
   }
-  return 30 * 60_000;
+  return MAX_REST_MS;
 }
 
 export async function resolveKeyCandidates(resolveKey: KeyedResolver | undefined, reference: string | undefined): Promise<string[]> {

@@ -358,8 +358,10 @@ async function d9RestTiers() {
     { code: 'WEB_RATE_LIMITED', restMs: 30_000 },
     { status: 402, restMs: 20 * 60_000 },
     { status: 401, restMs: 30 * 60_000 },
+    { status: 429, retryAfterMs: 600_000, restMs: 600_000 },
+    { status: 429, retryAfterMs: 3_600_000, restMs: 30 * 60_000 },
   ];
-  for (const { status, code, restMs } of cases) {
+  for (const { status, code, retryAfterMs, restMs } of cases) {
     const other = restMs - 1;
     const label = status === undefined ? code : `HTTP ${status}`;
     const calls = [];
@@ -371,7 +373,11 @@ async function d9RestTiers() {
         ready: async () => true,
         async search() {
           calls.push(key);
-          if (key === 'first') throw Object.assign(new Error(label), status === undefined ? { code } : { status });
+          if (key === 'first')
+            throw Object.assign(
+              new Error(label),
+              status === undefined ? { code } : { status, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) },
+            );
           return { sources: [{ url: 'https://second.example/' }], truncated: false };
         },
       }),
