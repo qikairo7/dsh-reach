@@ -331,12 +331,18 @@ async function teardownMode(options) {
   const run = session.tempDir === undefined ? join(artifact, 'run') : resolve(String(session.tempDir));
   const verdictText = await readFile(join(artifact, 'verdict.md'), 'utf8').catch(() => '');
   const lines = [];
-  const stop = await stopProcess(Number(session.pid ?? 0));
+  const port = Number(session.port ?? 0);
+  const portKnown = Number.isInteger(port) && port > 0;
+  const listeningBefore = portKnown && (await portOpen(port));
+  const stop =
+    portKnown && !listeningBefore
+      ? { stopped: true, note: '端口已释放，实例应已退出，不按进程号结束进程' }
+      : await stopProcess(Number(session.pid ?? 0));
   lines.push(evidenceLine('实例进程', '无', stop.note, '无', '进程号已消失'));
   await delay(300);
-  const port = Number(session.port ?? 0);
-  const listening = await portOpen(port);
-  lines.push(evidenceLine('端口', '无', listening ? `仍在监听 ${port}` : `已释放 ${port}`, '无', '不再监听'));
+  const listening = portKnown && (await portOpen(port));
+  const portNote = portKnown ? (listening ? `仍在监听 ${port}` : `已释放 ${port}`) : '会话文件没有记端口';
+  lines.push(evidenceLine('端口', '无', portNote, '无', '不再监听'));
   const runGone = await removeQuietly(run).then(
     () => true,
     () => false,

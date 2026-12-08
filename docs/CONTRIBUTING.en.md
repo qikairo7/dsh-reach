@@ -70,7 +70,7 @@ node scripts/verify-live.mjs --teardown <session file>
 
 - The default run executes `scripts/check-invariants.mjs` and `e2e/replay.mjs`, prints one "baseline, treatment, delta, threshold" line per check, and ends with `VERIFIED`, `NOT VERIFIED`, or `INCONCLUSIVE`; the exit codes are 0, 1, and 2.
 - `--live` creates an isolated home under `%TEMP%\dsh-reach-verify\<claim>\`, builds and packs the plugin, installs it into the isolated profile, starts `dsh web --no-open --port 0`, and writes the address, process id, and temporary directory to a session file whose path it prints. The smoke list is `verify-live/features.mjs` beside the script.
-- `--verdict` writes the evidence and the conclusion into the artifact directory; `--teardown` stops the instance by process id, removes the temporary directory and the artifact directory, and checks the port is released. Missing `dsh`, an occupied port, and a missing package each report the reason and end with `INCONCLUSIVE`.
+- `--verdict` writes the evidence and the conclusion into the artifact directory; `--teardown` reads the port recorded in the session file first: it stops the instance by process id only while that port is still listening, and treats an already released port as "the instance is gone" without ending any process; it then removes the temporary directory and the artifact directory and checks the port is released. Missing `dsh`, an occupied port, and a missing package each report the reason and end with `INCONCLUSIVE`.
 
 ## Submit a change
 
