@@ -54,6 +54,10 @@ import {
   c91TechnicalVocabulary,
 } from './routing-tables/roles.mjs';
 
+globalThis.fetch = () => {
+  throw new Error('offline gate: fetch is stubbed out while this gate runs');
+};
+
 const CHECKS = [
   ['A23', a23ExtraEntrypointsDeclared],
   ['A13', a13FallbackWhitelistTruthTable],

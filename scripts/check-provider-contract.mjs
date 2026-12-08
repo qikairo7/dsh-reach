@@ -32,6 +32,10 @@ import {
   f1TavilyDateBoundsAndZhihuSort,
 } from './provider-contract/cases-tools.mjs';
 
+globalThis.fetch = () => {
+  throw new Error('offline gate: fetch is stubbed out while this gate runs');
+};
+
 const CHECKS = [
   ['A1', a1ClassSectionOrder],
   ['A2', a2IdentityTriplet],
