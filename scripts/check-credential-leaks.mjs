@@ -285,25 +285,23 @@ export async function l5ScannerCorpusStaysDetectable() {
 
 export async function l2ToolLayerErrorsCarryNoCredentialValues() {
   const { XClient } = await import('../src/tools/x/client.ts');
-  const { toolWires } = await import('../src/tools/wire.ts');
+  const { createWireSender, WIRE_CONFIGS } = await import('../src/tools/wire.ts');
   const { searchWork } = await import('../src/tools/x/search.ts');
   const captured = [];
   let surfaced = 0;
   for (const scenario of X_GRAPHQL_RISK_AUTH_SCENARIOS) {
-    const restore = toolWires.x.setSenderForTests(async (prepared) => {
+    const wire = createWireSender(WIRE_CONFIGS.x, async (prepared) => {
       const header = prepared.headers.find(([name]) => name.toLowerCase() === 'cookie');
       if (header !== undefined) captured.push(header[1]);
       return scenario.respond();
     });
     let error;
     try {
-      const client = new XClient({ cookie: FAKE_COOKIE });
+      const client = new XClient({ cookie: FAKE_COOKIE, wire });
       await client.init();
       await searchWork(client, 'credential gate', {});
     } catch (caught) {
       error = caught;
-    } finally {
-      restore();
     }
     if (error === undefined) throw new Error(`L2 场景 ${scenario.name} 没有抛错，断言失效`);
     surfaced += 1;
@@ -316,38 +314,37 @@ export async function l2ToolLayerErrorsCarryNoCredentialValues() {
 
 export async function l3SeamErrorsCarryNoCredentialValues() {
   const { XProvider } = await import('../src/providers/x.ts');
-  const { toolWires } = await import('../src/tools/wire.ts');
+  const { createWireSender, WIRE_CONFIGS } = await import('../src/tools/wire.ts');
   const settings = () => ({
     xTools: { enabled: true, cookieRef: 'x-cookie' },
     requestTimeoutMs: 30_000,
     maxSnippetChars: 4_000,
   });
-  const provider = new XProvider({ settings, resolveKey: async () => FAKE_COOKIE });
+  const providerFor = (wire) => new XProvider({ settings, resolveKey: async () => FAKE_COOKIE, wire });
   for (const scenario of X_GRAPHQL_RISK_AUTH_SCENARIOS) {
-    const restore = toolWires.x.setSenderForTests(async () => scenario.respond());
+    const wire = createWireSender(WIRE_CONFIGS.x, async () => scenario.respond());
     let error;
     try {
-      await provider.search({ query: 'credential gate', maxResults: 20 });
+      await providerFor(wire).search({ query: 'credential gate', maxResults: 20 });
     } catch (caught) {
       error = caught;
-    } finally {
-      restore();
     }
     if (error === undefined) throw new Error(`L3 场景 ${scenario.name} 没有抛错，断言失效`);
     assertNoFakeSecrets(`L3/${scenario.name}`, errorSurface(error));
   }
 
-  const missing = new XProvider({ settings, resolveKey: async () => undefined });
-  const restore = toolWires.x.setSenderForTests(() => {
-    throw new Error('credential-missing path must not send');
+  const missing = new XProvider({
+    settings,
+    resolveKey: async () => undefined,
+    wire: createWireSender(WIRE_CONFIGS.x, () => {
+      throw new Error('credential-missing path must not send');
+    }),
   });
   let missingError;
   try {
     await missing.search({ query: 'credential gate', maxResults: 20 });
   } catch (caught) {
     missingError = caught;
-  } finally {
-    restore();
   }
   if (missingError === undefined) throw new Error('L3 凭据缺失路径没有抛错，断言失效');
   const text = errorSurface(missingError);
@@ -355,7 +352,7 @@ export async function l3SeamErrorsCarryNoCredentialValues() {
   assertNoFakeSecrets('L3/credential-missing', text);
 
   const { BilibiliProvider } = await import('../src/providers/bilibili.ts');
-  const { toolWires: biliWires } = await import('../src/tools/wire.ts');
+  const { createWireSender: createBiliWire, WIRE_CONFIGS: BILI_WIRE_CONFIGS } = await import('../src/tools/wire.ts');
   const biliSettings = () => ({
     bilibiliTools: { enabled: true, cookieRef: 'bili-cookie' },
     requestTimeoutMs: 30_000,
@@ -375,16 +372,16 @@ export async function l3SeamErrorsCarryNoCredentialValues() {
       },
     },
   ];
-  const biliProvider = new BilibiliProvider({ settings: biliSettings, resolveKey: async () => FAKE_COOKIE });
   for (const scenario of biliScenarios) {
-    const restore = biliWires.bilibili.setSenderForTests(async () => scenario.respond());
+    const wire = createBiliWire(BILI_WIRE_CONFIGS.bilibili, async () => scenario.respond());
     let error;
     try {
-      await biliProvider.search({ query: 'credential gate', maxResults: 20 });
+      await new BilibiliProvider({ settings: biliSettings, resolveKey: async () => FAKE_COOKIE, wire }).search({
+        query: 'credential gate',
+        maxResults: 20,
+      });
     } catch (caught) {
       error = caught;
-    } finally {
-      restore();
     }
     if (error === undefined) throw new Error(`L3 B 站场景 ${scenario.name} 没有抛错，断言失效`);
     assertNoFakeSecrets(`L3/${scenario.name}`, errorSurface(error));
@@ -403,7 +400,7 @@ export async function l3SeamErrorsCarryNoCredentialValues() {
   assertNoFakeSecrets('L3/bili-credential-missing', biliText);
 
   const { XhsProvider } = await import('../src/providers/xhs.ts');
-  const { toolWires: xhsWires } = await import('../src/tools/wire.ts');
+  const { createWireSender: createXhsWire, WIRE_CONFIGS: XHS_WIRE_CONFIGS } = await import('../src/tools/wire.ts');
   const xhsSettings = () => ({
     xhsTools: { enabled: true, cookieRef: 'xhs-cookie' },
     requestTimeoutMs: 30_000,
@@ -430,11 +427,10 @@ export async function l3SeamErrorsCarryNoCredentialValues() {
       },
     },
   ];
-  const xhsProvider = new XhsProvider({ settings: xhsSettings, resolveKey: async () => xhsCookie });
   const xhsCookiesOnWire = [];
   for (const scenario of xhsScenarios) {
     const calls = [];
-    const restore = xhsWires.xhs.setSenderForTests(async (prepared) => {
+    const wire = createXhsWire(XHS_WIRE_CONFIGS.xhs, async (prepared) => {
       calls.push(prepared);
       const header = prepared.headers.find(([name]) => name.toLowerCase() === 'cookie');
       if (header !== undefined) xhsCookiesOnWire.push(header[1]);
@@ -442,11 +438,11 @@ export async function l3SeamErrorsCarryNoCredentialValues() {
     });
     let error;
     try {
-      await xhsProvider.search({ query: 'site:xiaohongshu.com 露营' });
+      await new XhsProvider({ settings: xhsSettings, resolveKey: async () => xhsCookie, wire }).search({
+        query: 'site:xiaohongshu.com 露营',
+      });
     } catch (caught) {
       error = caught;
-    } finally {
-      restore();
     }
     if (error === undefined) throw new Error(`L3 小红书场景 ${scenario.name} 没有抛错，断言失效`);
     if (calls.length === 0) throw new Error(`L3 小红书场景 ${scenario.name} 没走到发送路径，断言空转`);

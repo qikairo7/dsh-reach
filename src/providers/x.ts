@@ -2,6 +2,7 @@ import type { WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepse
 import { isHTTPURL } from '../http.ts';
 import { errorMessage, isAbortLike, isSeamError, webError } from '../errors.ts';
 import { clampCount } from './shared.ts';
+import type { Wire } from '../tools/wire.ts';
 import { XClient } from '../tools/x/client.ts';
 import { searchWork } from '../tools/x/search.ts';
 import { item, tweetResults } from '../tools/x/normalize.ts';
@@ -79,10 +80,12 @@ function xSearchError(error: unknown) {
 export class XProvider {
   declare settings: () => XRouterSettings;
   declare resolveKey: XKeyResolver;
+  declare wire: Wire | undefined;
 
-  constructor({ settings, resolveKey }: { settings: () => XRouterSettings; resolveKey: XKeyResolver }) {
+  constructor({ settings, resolveKey, wire }: { settings: () => XRouterSettings; resolveKey: XKeyResolver; wire?: Wire }) {
     this.settings = settings;
     this.resolveKey = resolveKey;
+    this.wire = wire;
   }
 
   get id() {
@@ -133,7 +136,7 @@ export class XProvider {
         throw webError(`X cookie credential is not configured (${reference})`, 'WEB_PROVIDER_CREDENTIAL_MISSING');
       }
       const timeoutMs = Math.min(Number(settings.requestTimeoutMs) || 30_000, 30_000);
-      const client = new XClient({ cookie, timeoutMs });
+      const client = new XClient({ cookie, timeoutMs, wire: this.wire });
       await client.init();
       const response = await searchWork(client, String(request.query ?? ''), {
         product: 'Top',

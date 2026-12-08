@@ -39,7 +39,6 @@ export interface WireConfig {
 export interface Wire {
   assertLive(signal: AbortSignal | undefined): void;
   send(prepared: WireRequest, options: WireOptions): Promise<Response>;
-  setSenderForTests(fn: WireSender): () => void;
 }
 
 export function withCookie(headers: Array<[string, string]>, cookie: string): Array<[string, string]> {
@@ -50,8 +49,7 @@ export function withCookie(headers: Array<[string, string]>, cookie: string): Ar
   return next;
 }
 
-export function createWireSender(config: WireConfig): Wire {
-  let sender: WireSender | null = null;
+export function createWireSender(config: WireConfig, sender?: WireSender): Wire {
   const transports = new Map<string, Promise<Transport>>();
 
   function transportFor(browser: BrowserProfile | BrowserAlias | undefined, os: EmulationOS): Promise<Transport> {
@@ -99,36 +97,35 @@ export function createWireSender(config: WireConfig): Wire {
             });
       }
     },
-    setSenderForTests(fn) {
-      const previous = sender;
-      sender = fn;
-      return () => {
-        sender = previous;
-      };
-    },
   };
 }
 
-export const toolWires = {
-  x: createWireSender({
+export const WIRE_CONFIGS = {
+  x: {
     abortMessage: 'X 请求已取消',
     errorPrefix: 'X 网络错误：',
     networkCode: 'X_NETWORK',
     errorClass: XSearchError,
     os: 'windows',
-  }),
-  bilibili: createWireSender({
+  },
+  bilibili: {
     abortMessage: 'B 站请求已取消',
     errorPrefix: 'B 站网络错误：',
     networkCode: 'BILI_NETWORK',
     errorClass: BiliSearchError,
     os: 'windows',
-  }),
-  xhs: createWireSender({
+  },
+  xhs: {
     abortMessage: '小红书请求已取消',
     errorPrefix: '小红书网络错误：',
     networkCode: 'XHS_NETWORK',
     errorClass: XhsError,
     os: 'windows',
-  }),
+  },
+} satisfies Record<string, WireConfig>;
+
+export const toolWires = {
+  x: createWireSender(WIRE_CONFIGS.x),
+  bilibili: createWireSender(WIRE_CONFIGS.bilibili),
+  xhs: createWireSender(WIRE_CONFIGS.xhs),
 };

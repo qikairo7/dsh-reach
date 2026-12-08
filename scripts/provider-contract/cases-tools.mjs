@@ -5,7 +5,6 @@ import { playerInfo, videoInfo } from '../../src/tools/bili/api.ts';
 import { readJson as readBiliJson } from '../../src/tools/bili/errors.ts';
 import { searchNotes } from '../../src/tools/xhs/api.ts';
 import { createHttp, XHS_BROWSER } from '../../src/tools/xhs/http.ts';
-import { toolWires } from '../../src/tools/wire.ts';
 import { XhsState, XHS_USER_AGENT } from '../../src/tools/xhs/state.ts';
 import { readJson as readXhsJson } from '../../src/tools/xhs/errors.ts';
 import { loadPlatformModule } from '../../src/tools/xhs/vm.ts';
@@ -22,6 +21,7 @@ import {
   defaultSettings,
   assertSearchShape,
   withEscapeHatch,
+  wireWith,
 } from './lib.mjs';
 
 export async function e1WbiVectorsPinnedBeforeLive() {
@@ -144,19 +144,15 @@ const CATBUS_XHS_BUSINESS_POST = [
 export async function e4CatbusXhsSignedSearchShape() {
   const a1 = ['gate', 'fake', 'a'.repeat(42)].join('-');
   const calls = [];
-  const restore = toolWires.xhs.setSenderForTests(async (prepared) => {
+  const wire = wireWith('xhs', async (prepared) => {
     calls.push(prepared);
     return new Response(JSON.stringify({ success: true, code: 0, data: { items: [] } }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
     });
   });
-  try {
-    const state = new XhsState({ a1, web_session: 'gate-session-fake', gid: 'gate-gid', loadts: '1700000000000' });
-    await searchNotes(createHttp(XHS_BROWSER, 10_000), state, '露营');
-  } finally {
-    restore();
-  }
+  const state = new XhsState({ a1, web_session: 'gate-session-fake', gid: 'gate-gid', loadts: '1700000000000' });
+  await searchNotes(createHttp(XHS_BROWSER, 10_000, wire), state, '露营');
   if (calls.length !== 1) throw new Error(`searchNotes 发了 ${calls.length} 个请求，应为 1`);
   const call = calls[0];
   if (call.url !== 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes') throw new Error(`搜索 URL 漂移：${call.url}`);

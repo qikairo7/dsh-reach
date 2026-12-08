@@ -5,6 +5,7 @@ import { createHttp, cookieMap, hasSession, XHS_BROWSER } from '../tools/xhs/htt
 import type { XhsHttp } from '../tools/xhs/http.ts';
 import { searchNoteSources } from '../tools/xhs/normalize.ts';
 import { XhsState } from '../tools/xhs/state.ts';
+import type { Wire } from '../tools/wire.ts';
 
 export const XHS_PROVIDER_ID = 'xhs';
 
@@ -38,9 +39,11 @@ export type XhsKeyResolver = (reference: string | undefined) => Promise<string |
 export class XhsProvider {
   settings: () => XhsRouterSettings;
   resolveKey: XhsKeyResolver;
-  constructor({ settings, resolveKey }: { settings: () => XhsRouterSettings; resolveKey: XhsKeyResolver }) {
+  declare wire: Wire | undefined;
+  constructor({ settings, resolveKey, wire }: { settings: () => XhsRouterSettings; resolveKey: XhsKeyResolver; wire?: Wire }) {
     this.settings = settings;
     this.resolveKey = resolveKey;
+    this.wire = wire;
   }
   get id(): string {
     return XHS_PROVIDER_ID;
@@ -75,7 +78,10 @@ export class XhsProvider {
     }
     const state = new XhsState(cookies);
     state.assertCredentials();
-    return { http: createHttp(XHS_BROWSER, Math.min(Number(this.settings().requestTimeoutMs) || 30_000, 30_000)), state };
+    return {
+      http: createHttp(XHS_BROWSER, Math.min(Number(this.settings().requestTimeoutMs) || 30_000, 30_000), this.wire),
+      state,
+    };
   }
   async search(request: { query?: unknown }, signal?: AbortSignal) {
     const settings = this.settings();

@@ -2,12 +2,10 @@ import { resolve } from 'node:path';
 import { PROVIDER_IDS, providerEntry } from '../../src/catalog.ts';
 import { apply, inject } from '../../src/index.ts';
 import { isRecoverable } from '../../src/errors.ts';
-import { toolWires } from '../../src/tools/wire.ts';
 import { json } from './respond.mjs';
 import { ROOT, FETCH_URL, FAKE_API_KEY, CASES } from './fixtures.mjs';
 import {
   createTransport,
-  senderFor,
   noKeyResolver,
   providerFor,
   defaultResolverFor,
@@ -17,6 +15,7 @@ import {
   defaultSettings,
   collectSources,
   assertFetchShape,
+  wireFor,
 } from './lib.mjs';
 
 export async function c1KeylessHeaderTable() {
@@ -117,13 +116,13 @@ export async function c29AbortedSignalStaysOffTheWire() {
       const transport = createTransport(() => {
         throw new Error('transport must not be reached for an already-cancelled call');
       });
-      const restoreSender = toolWires[id]?.setSenderForTests(senderFor(transport));
+      const wire = wireFor(id, transport);
       const originalFetch = globalThis.fetch;
       if (id !== 'x' && id !== 'bilibili' && id !== 'xhs') globalThis.fetch = transport.impl;
       let error;
       let completed = false;
       try {
-        const provider = providerFor(id, defaultSettings(), transport, defaultResolverFor(id));
+        const provider = providerFor(id, defaultSettings(), transport, defaultResolverFor(id), wire);
         try {
           await provider[method](requestFor(id, method), controller.signal);
           completed = true;
@@ -131,7 +130,6 @@ export async function c29AbortedSignalStaysOffTheWire() {
           error = caught;
         }
       } finally {
-        if (restoreSender !== undefined) restoreSender();
         globalThis.fetch = originalFetch;
       }
       if (transport.calls.length !== 0) throw new Error(`${id} ${method}: an aborted call still sent a request`);
