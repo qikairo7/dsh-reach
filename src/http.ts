@@ -8,6 +8,8 @@ interface ProviderRequestErrorOptions {
   code?: string;
   cause?: unknown;
   retryAfterMs?: number;
+  responseBody?: string;
+  responseHeaders?: Record<string, string>;
 }
 
 export class ProviderRequestError extends Error {
@@ -16,10 +18,21 @@ export class ProviderRequestError extends Error {
   declare status: number | undefined;
   declare code: string;
   declare retryAfterMs: number | undefined;
+  declare responseBody: string | undefined;
+  declare responseHeaders: Record<string, string> | undefined;
 
   constructor(
     message: string,
-    { provider, operation, status, code = 'WEB_PROVIDER_ERROR', cause, retryAfterMs }: ProviderRequestErrorOptions = {},
+    {
+      provider,
+      operation,
+      status,
+      code = 'WEB_PROVIDER_ERROR',
+      cause,
+      retryAfterMs,
+      responseBody,
+      responseHeaders,
+    }: ProviderRequestErrorOptions = {},
   ) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = 'ProviderRequestError';
@@ -28,6 +41,8 @@ export class ProviderRequestError extends Error {
     this.status = status;
     this.code = code;
     this.retryAfterMs = retryAfterMs;
+    this.responseBody = responseBody;
+    this.responseHeaders = responseHeaders;
   }
 }
 
@@ -164,6 +179,14 @@ function parseRetryAfterMs(value: string | null | undefined): number | undefined
   return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
 }
 
+function responseHeadersOf(response: Response): Record<string, string> {
+  const headers: Record<string, string> = {};
+  response.headers.forEach((value, name) => {
+    headers[name] = value;
+  });
+  return headers;
+}
+
 export function joinURL(baseURL: string, path: string): string {
   if (!isHTTPURL(baseURL)) {
     throw new ProviderRequestError(`invalid base URL "${String(baseURL)}"`, {
@@ -290,6 +313,8 @@ export async function requestJSON<T = unknown>(
       status: response.status,
       code: response.status === 429 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR',
       retryAfterMs: parseRetryAfterMs(response.headers.get('retry-after')),
+      responseBody: text,
+      responseHeaders: responseHeadersOf(response),
     });
   }
 
@@ -305,6 +330,8 @@ export async function requestJSON<T = unknown>(
         operation,
         status: response.status,
         cause: error,
+        responseBody: text,
+        responseHeaders: responseHeadersOf(response),
       });
     }
   }
