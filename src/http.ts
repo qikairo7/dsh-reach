@@ -215,7 +215,6 @@ interface RequestOptions {
   assertPublic?: boolean;
   maxBytes?: number;
   tooLargeCode?: string;
-  pin?: boolean;
   lookup?: (hostname: string) => Promise<readonly LookupEntry[]>;
 }
 
@@ -237,7 +236,6 @@ export async function requestJSON<T = unknown>(
     assertPublic = false,
     maxBytes,
     tooLargeCode,
-    pin = false,
     lookup,
   } = options;
 
@@ -263,7 +261,7 @@ export async function requestJSON<T = unknown>(
   try {
     const requestHeaders = { accept: 'application/json', ...headers };
     const requestBody = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
-    if (pin && addresses !== undefined && addresses.length > 0) {
+    if (addresses !== undefined && addresses.length > 0) {
       const pinned = await fetchPinned(url, {
         addresses,
         headers: requestHeaders,

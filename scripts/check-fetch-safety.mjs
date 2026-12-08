@@ -1211,7 +1211,9 @@ export async function d31BilibiliSubtitleTransport() {
     });
   };
   try {
-    await readSubtitleTracks([{ lan: 'zh-CN', lan_doc: '中文', subtitle_url: PUBLIC_SUBTITLE_URL }]);
+    await withEscapeHatch(async () => {
+      await readSubtitleTracks([{ lan: 'zh-CN', lan_doc: '中文', subtitle_url: PUBLIC_SUBTITLE_URL }]);
+    });
   } finally {
     globalThis.fetch = original;
   }

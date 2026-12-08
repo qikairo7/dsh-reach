@@ -70,6 +70,17 @@ export function senderFor(transport) {
   };
 }
 
+export async function withEscapeHatch(fn) {
+  const previous = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+  process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = '1';
+  try {
+    return await fn();
+  } finally {
+    if (previous === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+    else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previous;
+  }
+}
+
 export async function apiKeyResolver() {
   return FAKE_API_KEY;
 }

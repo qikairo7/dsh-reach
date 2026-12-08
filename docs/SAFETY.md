@@ -69,7 +69,7 @@
 
 抓取入口先做一道更窄的字面判定：主机名是 IP 字面量且落在上面这些保留段，或主机名是 `localhost` 及其子域，直接报 `WEB_PRIVATE_URL`，一个后端都不进。这一步不解析 DNS，所以公网域名解析到内网的情况仍只由直连 HTTP 后端在解析后拦；这种网址仍会先发给云后端，但对方收到的是域名，收不到解析结果。除这两道之外，本机不再做别的私网判定。
 
-`requestJSON` 默认不做这套地址校验；调用方显式传 `assertPublic: true` 时，请求发出前先过一次 `assertPublicHttpUrl`，私网命中报 `WEB_PRIVATE_URL`，一个字节都不发。这个开关只给来自上游响应的地址用；用户自己配置的 baseURL 不强制，自托管后端照常可用。
+`requestJSON` 默认不做这套地址校验；调用方显式传 `assertPublic: true` 时，请求发出前先过一次 `assertPublicHttpUrl`，私网命中报 `WEB_PRIVATE_URL`，一个字节都不发；校验拿到的地址会钉在连接上，不再二次解析域名。这个开关只给来自上游响应的地址用；用户自己配置的 baseURL 不强制，自托管后端照常可用。
 
 ## X 搜索用你浏览器导出的 Cookie
 
