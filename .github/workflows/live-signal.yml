@@ -1,0 +1,81 @@
+name: 03. Live Signal
+
+on:
+  workflow_run:
+    workflows: ['02. Live E2E']
+    types: [completed]
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+concurrency:
+  group: live-signal
+  cancel-in-progress: false
+
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Collect the recent live runs and open issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/live-signal"
+          gh api "repos/$REPO/actions/workflows/e2e-live.yml/runs?per_page=30" > "$RUNNER_TEMP/live-signal/runs.json"
+          gh issue list --repo "$REPO" --state open --limit 100 --json number,title > "$RUNNER_TEMP/live-signal/issues.json"
+      - name: Read the completed run log
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          gh run view "$RUN_ID" --repo "$REPO" --log > "$RUNNER_TEMP/live-signal/run.log" || true
+      - name: Decide what needs reporting
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          node scripts/live-signal.mjs decide \
+            --trigger "$EVENT" \
+            --runs "$RUNNER_TEMP/live-signal/runs.json" \
+            --issues "$RUNNER_TEMP/live-signal/issues.json" \
+            --log "$RUNNER_TEMP/live-signal/run.log" \
+            --conclusion "$CONCLUSION" \
+            --run-url "$RUN_URL" \
+            --out "$RUNNER_TEMP/live-signal" >> "$GITHUB_OUTPUT"
+      - name: Open the tracking issue
+        if: steps.decide.outputs.action == 'open'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh issue create --repo "$REPO" --title "$(cat "$RUNNER_TEMP/live-signal/title.txt")" --body-file "$RUNNER_TEMP/live-signal/body.md" --assignee qikairo7 --label ci
+      - name: Update the tracking issue
+        if: steps.decide.outputs.action == 'comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ steps.decide.outputs.issue }}
+        run: |
+          set -euo pipefail
+          gh issue comment "$ISSUE" --repo "$REPO" --body-file "$RUNNER_TEMP/live-signal/body.md"
