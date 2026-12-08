@@ -89,7 +89,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export const ANYSEARCH_DEFAULT_BASE_URL = 'https://api.anysearch.com';
 const API_KEY_PLACEHOLDERS = new Set(['ANYSEARCH_API_KEY', 'as_sk_your_key']);
 export class AnySearchClientError extends Error {
   kind: AnySearchErrorKind;

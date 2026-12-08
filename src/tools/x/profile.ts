@@ -12,7 +12,6 @@ export const PROFILE = {
 
 export const BROWSER = 'chrome_149';
 export const X_HOST = 'https://x.com';
-export const COOKIE_DOMAIN = '.x.com';
 
 interface GraphqlAuth {
   ct0: string;

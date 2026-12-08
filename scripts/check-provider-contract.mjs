@@ -1196,7 +1196,7 @@ async function d30ObserveBeforeMap() {
   return 'observe then map';
 }
 
-async function d31GithubTypeOperatorsAndReleases() {
+async function d32GithubTypeOperatorsAndReleases() {
   const equal = (actual, expected, label) => {
     if (actual !== expected) throw new Error(`${label}: expected ${JSON.stringify(expected)}, saw ${JSON.stringify(actual)}`);
   };
@@ -1561,7 +1561,7 @@ async function e5BiliSubtitleClock() {
   }
 }
 
-async function c92BingSerpQuirks() {
+async function c134BingSerpQuirks() {
   const target = 'https://example.com/real?q=1';
   const encoded = Buffer.from(target, 'utf8').toString('base64url');
   if (unwrapBingUrl(`https://www.bing.com/ck/a?u=a1${encoded}`) !== target)
@@ -1679,13 +1679,13 @@ const CHECKS = [
   ['C40', c40NoProviderToolNames],
   ['D22', d22UserAgentSingleSource],
   ['D30', d30ObserveBeforeMap],
-  ['D31', d31GithubTypeOperatorsAndReleases],
+  ['D32', d32GithubTypeOperatorsAndReleases],
   ['E1', e1WbiVectorsPinnedBeforeLive],
   ['E2', e2DmImgFixedVector],
   ['E3', e3BiliSearchParameterTable],
   ['E4', e4CatbusXhsSignedSearchShape],
   ['E5', e5BiliSubtitleClock],
-  ['C92', c92BingSerpQuirks],
+  ['C134', c134BingSerpQuirks],
   ['C93', c93KeenableSearchQuirks],
   ['F1', f1TavilyDateBoundsAndZhihuSort],
 ];

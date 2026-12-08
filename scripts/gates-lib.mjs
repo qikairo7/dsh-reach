@@ -1,5 +1,6 @@
 import { LanguageVariant, SyntaxKind } from 'typescript/unstable/ast';
 import { computeLineStarts, createScanner } from 'typescript/unstable/ast/scanner';
+import { resolve } from 'node:path';
 
 export const COMMENT_KINDS = new Set([SyntaxKind.SingleLineCommentTrivia, SyntaxKind.MultiLineCommentTrivia]);
 
@@ -89,4 +90,44 @@ export function lineOf(starts, offset) {
     else high = mid - 1;
   }
   return low + 1;
+}
+
+const OPENERS = new Set([SyntaxKind.OpenParenToken, SyntaxKind.OpenBracketToken, SyntaxKind.OpenBraceToken]);
+const CLOSERS = new Set([SyntaxKind.CloseParenToken, SyntaxKind.CloseBracketToken, SyntaxKind.CloseBraceToken]);
+
+export function tokenize(text) {
+  const tokens = [];
+  let depth = 0;
+  for (const token of scanTokens(text)) {
+    if (TRIVIA_KINDS.has(token.kind)) continue;
+    const closer = CLOSERS.has(token.kind);
+    if (closer) depth -= 1;
+    tokens.push({ kind: token.kind, start: token.start, end: token.end, depth, word: text.slice(token.start, token.end) });
+    if (OPENERS.has(token.kind)) depth += 1;
+  }
+  return tokens;
+}
+
+export function closingOf(tokens, open) {
+  let depth = 0;
+  for (let index = open; index < tokens.length; index += 1) {
+    const { kind } = tokens[index];
+    if (OPENERS.has(kind)) depth += 1;
+    else if (CLOSERS.has(kind)) {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+export function rootOf(defaultRoot, argv) {
+  const index = argv.indexOf('--root');
+  if (index < 0) return defaultRoot;
+  const value = argv[index + 1];
+  if (value === undefined || value === '') {
+    console.error('--root requires a directory argument');
+    process.exit(2);
+  }
+  return resolve(value);
 }

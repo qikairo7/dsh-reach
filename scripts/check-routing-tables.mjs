@@ -211,7 +211,7 @@ async function readSources() {
   return files;
 }
 
-async function a6ExtraEntrypointsDeclared() {
+async function a23ExtraEntrypointsDeclared() {
   for (const entry of PROVIDER_CATALOG) {
     const instance = rawProvider(entry.id);
     const declared = entry.capabilities.includes('domainSearch');
@@ -444,7 +444,7 @@ const DISCUSSION_PAGE = `<html><body><h2 id="discussions-list">Discussions</h2><
 <relative-time datetime="2026-11-29T14:41:50Z">Nov 29, 2026</relative-time></li>
 </ul></body></html>`;
 
-async function c5GithubDiscussionEndpoints() {
+async function c130GithubDiscussionEndpoints() {
   const table = [
     ['site:github.com/vercel/next.js/discussions app router', { owner: 'vercel', repo: 'next.js', q: 'app router' }],
     ['site:github.com/vercel/next.js Discussion app router', { owner: 'vercel', repo: 'next.js', q: 'app router' }],
@@ -2354,10 +2354,10 @@ async function d24NewsNumbers() {
 }
 
 const CHECKS = [
-  ['A6', a6ExtraEntrypointsDeclared],
+  ['A23', a23ExtraEntrypointsDeclared],
   ['A13', a13FallbackWhitelistTruthTable],
   ['A22', a22CatalogDeclaresFiveFields],
-  ['C5', c5GithubDiscussionEndpoints],
+  ['C130', c130GithubDiscussionEndpoints],
   ['C23', c23WeakSearchBudget],
   ['C24', c24WeakFetchShapes],
   ['C25', c25WeakNeverEscalatesToPaid],

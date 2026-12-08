@@ -24,7 +24,6 @@ import {
 } from './shared.ts';
 
 export const KEENABLE_PROVIDER_ID = 'keenable';
-export const KEENABLE_DEFAULT_BASE_URL = 'https://api.keenable.ai';
 
 export interface KeenableRouterSettings {
   keenable: { enabled?: boolean; apiKeyEnv?: string; baseURL: string };

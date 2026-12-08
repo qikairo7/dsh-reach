@@ -44,7 +44,7 @@ function blockOf(map, id) {
   return lines.join('\n');
 }
 
-invariant('C78', () => {
+invariant('C131', () => {
   const body = blockOf(blocks(readText(PATCH)), 'tool-web');
   assert.ok(
     !body.includes('searchSummaryMaxChars'),
@@ -52,7 +52,7 @@ invariant('C78', () => {
   );
 });
 
-invariant('C79', () => {
+invariant('C132', () => {
   const body = blockOf(blocks(readText(PATCH)), 'web-fetch-http');
   assert.ok(
     /^\s+disabled:\s*true\s*$/mu.test(body),
@@ -60,7 +60,7 @@ invariant('C79', () => {
   );
 });
 
-invariant('C80', () => {
+invariant('C133', () => {
   const source = readText(PROVIDER);
   const marker = `export const HTTP_PROVIDER_ID = '${PROVIDER_ID}';`;
   assert.ok(source.includes(marker), `${PROVIDER} 必须写 ${marker}：关掉 web-fetch-http 就是为了避开这个 id 冲突，改了它这条说明就不成立`);
