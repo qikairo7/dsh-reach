@@ -1,6 +1,5 @@
 {
   "files": {
-    "scripts/check-fetch-safety.mjs": 1274,
-    "src/client/index.ts": 3362
+    "scripts/check-fetch-safety.mjs": 1274
   }
 }

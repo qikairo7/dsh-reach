@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SyntaxKind } from 'typescript/unstable/ast';
 import { TRIVIA_KINDS, scanTokens } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const CLIENT = 'src/client/index.ts';
+const CLIENT = 'src/client';
 const DICTIONARIES = ['en', 'zh'];
 const GENERATORS = new Map([
   ['fieldLabelKey', { prefix: 'f', hyphen: false }],
@@ -103,7 +103,9 @@ export function dictionaryAudit(text) {
 }
 
 async function audit() {
-  return dictionaryAudit(await readFile(join(ROOT, CLIENT), 'utf8'));
+  const names = (await readdir(join(ROOT, CLIENT))).filter((name) => name.endsWith('.ts')).sort();
+  const texts = await Promise.all(names.map((name) => readFile(join(ROOT, CLIENT, name), 'utf8')));
+  return dictionaryAudit(texts.join('\n'));
 }
 
 const DICTIONARY_CORPUS = [

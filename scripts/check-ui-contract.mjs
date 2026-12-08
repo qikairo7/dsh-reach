@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { PROVIDER_IDS, providerEntry } from '../src/catalog.ts';
@@ -39,6 +39,14 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const definition = loadClientDefinition();
 const { SETTINGS_UI, BACKENDS, CARDS } = definition;
 const checks = [];
+
+function clientSource() {
+  return readdirSync(`${ROOT}/src/client`)
+    .filter((name) => name.endsWith('.ts'))
+    .sort()
+    .map((name) => readFileSync(`${ROOT}/src/client/${name}`, 'utf8'))
+    .join('\n');
+}
 
 function invariant(id, body) {
   checks.push({ id, body });
@@ -93,10 +101,10 @@ async function stageEdit(page, id = 'github') {
 }
 
 function settingsStyle() {
-  const source = readFileSync(`${ROOT}/src/client/index.ts`, 'utf8');
+  const source = readFileSync(`${ROOT}/src/client/style.ts`, 'utf8');
   const marker = 'const SETTINGS_STYLE = `';
   const start = source.indexOf(marker);
-  assert.ok(start >= 0, 'src/client/index.ts must declare SETTINGS_STYLE');
+  assert.ok(start >= 0, 'src/client/style.ts must declare SETTINGS_STYLE');
   return source.slice(start + marker.length, source.indexOf('`;', start + marker.length));
 }
 
@@ -202,10 +210,10 @@ invariant('A18', async () => {
       problems.push(`${spec.key}: a credential reference must default to a name, not a key`);
     }
   }
-  const source = readFileSync(`${ROOT}/src/client/index.ts`, 'utf8');
+  const source = clientSource();
   for (const match of source.matchAll(/credentials\[[^\]]*\](\??\.[\w$]+)?/gu)) {
     if (match[1] !== '?.configured')
-      problems.push(`src/client/index.ts reads ${match[0]}, and the page may only ask whether a credential is configured`);
+      problems.push(`the settings page reads ${match[0]}, and the page may only ask whether a credential is configured`);
   }
   const canary = 'CANARY-SECRET-VALUE-9F3';
   const refs = Object.fromEntries(
@@ -287,10 +295,10 @@ invariant('A21', async () => {
 
 invariant('B11', () => {
   const problems = [];
-  const source = readFileSync(`${ROOT}/src/client/index.ts`, 'utf8');
+  const source = clientSource();
   const required = [...source.matchAll(/\brequire\(\s*['"]([^'"]+)['"]\s*\)/gu)].map((match) => match[1]);
   for (const name of new Set(required)) {
-    if (name !== 'react' && name !== '@deepseek-ai/dsh-client-ui-primitives') problems.push(`src/client/index.ts requires ${name}`);
+    if (name !== 'react' && name !== '@deepseek-ai/dsh-client-ui-primitives') problems.push(`src/client requires ${name}`);
   }
   const css = settingsStyle();
   if (/#[0-9a-f]{3,8}\b/iu.test(css)) problems.push('the stylesheet uses a hex colour literal');

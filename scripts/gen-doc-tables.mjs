@@ -346,7 +346,7 @@ function capitalize(text) {
 function localeBlock(source, marker) {
   const lines = source.split(/\r?\n/u);
   const start = lines.findIndex((line) => line.trim().startsWith(marker));
-  if (start < 0) throw new Error(`gen-doc-tables: cannot find "${marker}" in src/client/index.ts`);
+  if (start < 0) throw new Error(`gen-doc-tables: cannot find "${marker}" in src/client/locale.ts`);
   let end = -1;
   for (let index = start + 1; index < lines.length; index += 1) {
     if (lines[index].trim() === '};') {
@@ -361,8 +361,8 @@ function localeBlock(source, marker) {
 }
 
 function localeHelp() {
-  const source = readFileSync(join(root, 'src/client/index.ts'), 'utf8');
-  return { en: localeBlock(source, 'const en = {'), zh: localeBlock(source, 'const zh = {') };
+  const source = readFileSync(join(root, 'src/client/locale.ts'), 'utf8');
+  return { en: localeBlock(source, 'export const en = {'), zh: localeBlock(source, 'export const zh = {') };
 }
 
 function cell(text) {
@@ -569,7 +569,7 @@ function assertReadmeSources() {
 export function renderTables(source, lang = 'zh') {
   const maps = localeHelp();
   const map = maps[lang];
-  if (map === undefined) throw new Error(`gen-doc-tables: no "${lang}" locale in src/client/index.ts`);
+  if (map === undefined) throw new Error(`gen-doc-tables: no "${lang}" locale in src/client/locale.ts`);
   const client = loadClientDefinition();
   const withFields = replaceRegion(source, FIELD_MARKER, fieldTable(map, lang));
   const withBackends = replaceRegion(withFields, BACKEND_MARKER, backendTable(map, client, lang));

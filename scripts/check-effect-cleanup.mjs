@@ -7,20 +7,20 @@ import { SyntaxKind } from 'typescript/unstable/ast';
 import { closingOf, lineOf, lineStarts, rootOf, tokenize } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const CLIENT = 'src/client/index.ts';
+const CLIENT = 'src/client/page.ts';
 const EFFECT_HOOKS = new Set(['useEffect', 'useLayoutEffect']);
 const REGISTRATIONS = new Set(['subscribe', 'addEventListener', 'setInterval', 'setTimeout', 'requestAnimationFrame', 'observe']);
 
 const VOID_EXEMPTIONS = [
   {
-    file: 'src/client/index.ts',
+    file: 'src/client/page.ts',
     callee: 'readCredentials',
     reason: 'readCredentialStatus 用 safeCall 把失败折成 credentialsError，设置页的提示行观察它',
   },
-  { file: 'src/client/index.ts', callee: 'verify', reason: '函数体内 try/catch/finally 把失败写进 note 消息并复位 busy' },
-  { file: 'src/client/index.ts', callee: 'readQuota', reason: '函数体内 try/catch/finally 把失败写进 note 消息并复位 busy' },
-  { file: 'src/client/index.ts', callee: 'loadModels', reason: '函数体内 try/catch/finally 把失败写进 modelMessage 并复位 busy' },
-  { file: 'src/client/index.ts', callee: 'savePage', reason: 'draft.save 的返回值与 noteKey 覆盖失败分支，事件回调不需要再挂 catch' },
+  { file: 'src/client/page.ts', callee: 'verify', reason: '函数体内 try/catch/finally 把失败写进 note 消息并复位 busy' },
+  { file: 'src/client/page.ts', callee: 'readQuota', reason: '函数体内 try/catch/finally 把失败写进 note 消息并复位 busy' },
+  { file: 'src/client/page.ts', callee: 'loadModels', reason: '函数体内 try/catch/finally 把失败写进 modelMessage 并复位 busy' },
+  { file: 'src/client/page.ts', callee: 'savePage', reason: 'draft.save 的返回值与 noteKey 覆盖失败分支，事件回调不需要再挂 catch' },
   {
     file: 'src/providers/anysearchClient.ts',
     callee: 'operation.then',
