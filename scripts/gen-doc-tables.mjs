@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
@@ -304,14 +304,14 @@ const SAFETY_REQUESTED_URL = {
   },
 };
 
-const TOOL_HOST_MODULES = {
-  'github.com': 'src/providers/github.ts',
-  'geocoding-api.open-meteo.com': 'src/realtime.ts',
-  'api.open-meteo.com': 'src/realtime.ts',
-  'open.er-api.com': 'src/realtime.ts',
-  'api.frankfurter.app': 'src/realtime.ts',
-  'example.com': 'src/health.ts',
-};
+const TOOL_HOST_LITERALS = [
+  'github.com',
+  'geocoding-api.open-meteo.com',
+  'api.open-meteo.com',
+  'open.er-api.com',
+  'api.frankfurter.app',
+  'example.com',
+];
 
 const README_AUX = {
   zh: {
@@ -501,14 +501,19 @@ export function outboundHosts() {
     if (typeof value?.baseURL === 'string') hosts.add(hostOf(value.baseURL));
   }
   for (const url of [X_HOST, BILIBILI_API, XHS_SEARCH_ORIGIN]) hosts.add(hostOf(url));
-  for (const [host, file] of Object.entries(TOOL_HOST_MODULES)) {
-    const text = readFileSync(join(root, file), 'utf8');
-    if (!text.includes(`https://${host}`)) {
-      throw new Error(`gen-doc-tables: ${file} no longer mentions https://${host}, so the outbound host table would drift`);
+  const corpus = sourceCorpus();
+  for (const host of TOOL_HOST_LITERALS) {
+    if (!corpus.includes(`https://${host}`)) {
+      throw new Error(`gen-doc-tables: src/ no longer mentions https://${host}, so the outbound host table would drift`);
     }
     hosts.add(host);
   }
   return hosts;
+}
+
+function sourceCorpus() {
+  const names = readdirSync(join(root, 'src'), { recursive: true }).filter((entry) => entry.endsWith('.ts'));
+  return names.map((name) => readFileSync(join(root, 'src', name), 'utf8')).join('\n');
 }
 
 function safetyTable(lang) {
