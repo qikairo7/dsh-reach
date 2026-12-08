@@ -173,6 +173,13 @@ export async function c66NoPaidMarkersInScripts() {
     .map((entry) => relative('.', join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
     .sort();
   if (files.length === 0) throw new Error('scripts/ 里扫不到任何脚本');
+  const requiredNested = [
+    'scripts/routing-tables/deadlines.mjs',
+    'scripts/provider-contract/cases-tools.mjs',
+    'scripts/helpers/client-fixture.mjs',
+  ];
+  const missingNested = requiredNested.filter((file) => !files.includes(file));
+  if (missingNested.length > 0) throw new Error(`scripts/ 递归扫描漏掉嵌套文件：${missingNested.join(', ')}`);
   const hits = [];
   for (const file of files) {
     const text = await readFile(file, 'utf8');

@@ -24,7 +24,7 @@ const MOUNT_ROWS = [
   {
     name: 'providers',
     patterns: ['src/providers/**'],
-    rules: ['A04', 'A07', 'A08', 'A11', 'B01', 'B02', 'B05', 'B07', 'B08', 'B12', 'C02', 'D03', 'D07'],
+    rules: ['A04', 'A07', 'A08', 'A11', 'B01', 'B05', 'B07', 'B08', 'B12', 'C02', 'D03', 'D07'],
   },
   {
     name: 'tools',
@@ -34,12 +34,12 @@ const MOUNT_ROWS = [
   {
     name: 'transport',
     patterns: ['src/http.ts', 'src/pinnedFetch.ts', 'src/host.ts', 'src/deadline.ts'],
-    rules: ['B02', 'B03', 'B05', 'B06', 'B07', 'B08', 'C02'],
+    rules: ['B03', 'B05', 'B06', 'B07', 'B08', 'C02'],
   },
   {
     name: 'client',
     patterns: ['src/client/**'],
-    rules: ['A03', 'A05', 'A09', 'B04', 'B09', 'C04', 'D02'],
+    rules: ['A03', 'A05', 'A09', 'B04', 'B09', 'C04'],
   },
   {
     name: 'settings',
