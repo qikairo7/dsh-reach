@@ -21,11 +21,6 @@ const VOID_EXEMPTIONS = [
   { file: 'src/client/page.ts', callee: 'readQuota', reason: '函数体内 try/catch/finally 把失败写进 note 消息并复位 busy' },
   { file: 'src/client/page.ts', callee: 'loadModels', reason: '函数体内 try/catch/finally 把失败写进 modelMessage 并复位 busy' },
   { file: 'src/client/page.ts', callee: 'savePage', reason: 'draft.save 的返回值与 noteKey 覆盖失败分支，事件回调不需要再挂 catch' },
-  {
-    file: 'src/providers/anysearchClient.ts',
-    callee: 'operation.then',
-    reason: 'then 的第二个参数是拒绝处理器，监听器在成功与失败两侧都移除',
-  },
 ];
 
 const CATCH_EXEMPTIONS = [

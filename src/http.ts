@@ -1,5 +1,7 @@
 import { errorMessage } from './errors.ts';
 import { assertPublicHttpUrl } from './host.ts';
+import type { LookupEntry } from './host.ts';
+import { fetchPinned } from './pinnedFetch.ts';
 
 interface ProviderRequestErrorOptions {
   provider?: string;
@@ -8,6 +10,8 @@ interface ProviderRequestErrorOptions {
   code?: string;
   cause?: unknown;
   retryAfterMs?: number;
+  responseBody?: string;
+  responseHeaders?: Record<string, string>;
 }
 
 export class ProviderRequestError extends Error {
@@ -16,10 +20,21 @@ export class ProviderRequestError extends Error {
   declare status: number | undefined;
   declare code: string;
   declare retryAfterMs: number | undefined;
+  declare responseBody: string | undefined;
+  declare responseHeaders: Record<string, string> | undefined;
 
   constructor(
     message: string,
-    { provider, operation, status, code = 'WEB_PROVIDER_ERROR', cause, retryAfterMs }: ProviderRequestErrorOptions = {},
+    {
+      provider,
+      operation,
+      status,
+      code = 'WEB_PROVIDER_ERROR',
+      cause,
+      retryAfterMs,
+      responseBody,
+      responseHeaders,
+    }: ProviderRequestErrorOptions = {},
   ) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = 'ProviderRequestError';
@@ -28,6 +43,8 @@ export class ProviderRequestError extends Error {
     this.status = status;
     this.code = code;
     this.retryAfterMs = retryAfterMs;
+    this.responseBody = responseBody;
+    this.responseHeaders = responseHeaders;
   }
 }
 
@@ -164,6 +181,14 @@ function parseRetryAfterMs(value: string | null | undefined): number | undefined
   return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
 }
 
+function responseHeadersOf(response: Response): Record<string, string> {
+  const headers: Record<string, string> = {};
+  response.headers.forEach((value, name) => {
+    headers[name] = value;
+  });
+  return headers;
+}
+
 export function joinURL(baseURL: string, path: string): string {
   if (!isHTTPURL(baseURL)) {
     throw new ProviderRequestError(`invalid base URL "${String(baseURL)}"`, {
@@ -188,6 +213,9 @@ interface RequestOptions {
   redirect?: 'error' | 'follow' | 'manual';
   parse?: 'json' | 'text';
   assertPublic?: boolean;
+  maxBytes?: number;
+  tooLargeCode?: string;
+  lookup?: (hostname: string) => Promise<readonly LookupEntry[]>;
 }
 
 export async function requestJSON<T = unknown>(
@@ -206,8 +234,12 @@ export async function requestJSON<T = unknown>(
     redirect = 'error',
     parse = 'json',
     assertPublic = false,
+    maxBytes,
+    tooLargeCode,
+    lookup,
   } = options;
 
+  let addresses: Array<{ address: string; family: number }> | undefined;
   if (assertPublic) {
     if (!isHTTPURL(url)) {
       throw new ProviderRequestError(`${provider} ${operation} requires an absolute HTTP(S) URL`, {
@@ -216,7 +248,7 @@ export async function requestJSON<T = unknown>(
         code: 'WEB_INVALID_URL',
       });
     }
-    await assertPublicHttpUrl(url);
+    addresses = await assertPublicHttpUrl(url, lookup === undefined ? {} : { lookup });
   }
 
   const timeoutController = new AbortController();
@@ -227,13 +259,27 @@ export async function requestJSON<T = unknown>(
 
   let response: Response;
   try {
-    response = await fetch(url, {
-      method,
-      redirect,
-      headers: { accept: 'application/json', ...headers },
-      ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
-      signal: requestSignal,
-    });
+    const requestHeaders = { accept: 'application/json', ...headers };
+    const requestBody = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
+    if (addresses !== undefined && addresses.length > 0) {
+      const pinned = await fetchPinned(url, {
+        addresses,
+        headers: requestHeaders,
+        ...(requestBody === undefined ? {} : { body: requestBody }),
+        method,
+        redirect,
+        signal: requestSignal,
+      });
+      response = new Response(pinned.body, { status: pinned.status, headers: pinned.headers });
+    } else {
+      response = await fetch(url, {
+        method,
+        redirect,
+        headers: requestHeaders,
+        ...(requestBody === undefined ? {} : { body: requestBody }),
+        signal: requestSignal,
+      });
+    }
   } catch (error) {
     clearTimeout(timer);
     if (signal?.aborted === true) {
@@ -268,7 +314,8 @@ export async function requestJSON<T = unknown>(
       operation,
       timeoutMs,
       timeoutCode,
-      tooLargeCode: 'WEB_PROVIDER_ERROR',
+      tooLargeCode: tooLargeCode ?? 'WEB_PROVIDER_ERROR',
+      ...(maxBytes === undefined ? {} : { maxBytes }),
     });
   } finally {
     clearTimeout(timer);
@@ -290,6 +337,8 @@ export async function requestJSON<T = unknown>(
       status: response.status,
       code: response.status === 429 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR',
       retryAfterMs: parseRetryAfterMs(response.headers.get('retry-after')),
+      responseBody: text,
+      responseHeaders: responseHeadersOf(response),
     });
   }
 
@@ -305,6 +354,8 @@ export async function requestJSON<T = unknown>(
         operation,
         status: response.status,
         cause: error,
+        responseBody: text,
+        responseHeaders: responseHeadersOf(response),
       });
     }
   }

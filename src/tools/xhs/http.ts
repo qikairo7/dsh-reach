@@ -1,5 +1,6 @@
 import type { BrowserProfile } from 'wreq-js';
 import { toolWires } from '../wire.ts';
+import type { Wire } from '../wire.ts';
 import { XhsError } from './errors.ts';
 import { signFull } from './sign.ts';
 import type { XhsState } from './state.ts';
@@ -118,10 +119,10 @@ export function signedPost(state: XhsState, apiOrigin: string, api: string, data
   return { url: `${apiOrigin}${api}`, method: 'POST', headers: BUSINESS_POST_ORDER.map((name) => [name, headers[name] as string]), body };
 }
 
-export function createHttp(browser: BrowserProfile, timeoutMs: number) {
+export function createHttp(browser: BrowserProfile, timeoutMs: number, wire: Wire = toolWires.xhs) {
   return {
     send(request: SignedRequest, signal?: AbortSignal): Promise<Response> {
-      return toolWires.xhs.send(request, { browser, timeoutMs, signal });
+      return wire.send(request, { browser, timeoutMs, signal });
     },
   };
 }

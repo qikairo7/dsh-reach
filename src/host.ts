@@ -44,9 +44,9 @@ interface LookupAddress {
   readonly family: number;
 }
 
-type LookupEntry = { readonly address?: unknown; readonly family?: number } | string;
+export type LookupEntry = { readonly address?: unknown; readonly family?: number } | string;
 
-interface PublicUrlOptions {
+export interface PublicUrlOptions {
   readonly lookup?: (hostname: string) => Promise<readonly LookupEntry[]>;
   readonly env?: NodeJS.ProcessEnv;
 }

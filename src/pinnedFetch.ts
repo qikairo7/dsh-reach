@@ -26,6 +26,8 @@ interface PinnedFetchOptions {
   request?: typeof http.request;
   viaHostProxy?: boolean;
   fetch?: typeof globalThis.fetch;
+  method?: string;
+  body?: string;
 }
 
 function pinnedLookup(addresses: PinnedAddress[]): LookupFunction {
@@ -53,7 +55,7 @@ function toHeaders(raw: IncomingHttpHeaders): Headers {
 }
 
 export function fetchPinned(url: string, options: PinnedFetchOptions = {}): Promise<PinnedFetchResponse> {
-  const { addresses, headers = {}, signal, redirect, request, viaHostProxy = false, fetch: hostFetch } = options;
+  const { addresses, headers = {}, signal, redirect, request, viaHostProxy = false, fetch: hostFetch, method = 'GET', body } = options;
   if (viaHostProxy) {
     const sendHost = hostFetch ?? globalThis.fetch;
     return sendHost(url, {
@@ -70,7 +72,7 @@ export function fetchPinned(url: string, options: PinnedFetchOptions = {}): Prom
     hostname: target.hostname,
     port: target.port === '' ? (secure ? 443 : 80) : Number(target.port),
     path: `${target.pathname}${target.search}`,
-    method: 'GET',
+    method,
     headers,
     agent,
     ...(addresses === undefined || addresses.length === 0 ? {} : { lookup: pinnedLookup(addresses) }),
@@ -104,6 +106,6 @@ export function fetchPinned(url: string, options: PinnedFetchOptions = {}): Prom
       signal?.removeEventListener('abort', onAbort);
       reject(error);
     });
-    handle.end();
+    handle.end(body);
   });
 }
