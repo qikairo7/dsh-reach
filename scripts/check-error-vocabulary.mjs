@@ -33,6 +33,26 @@ export const EXPECTED_CLASS_BY_CODE = Object.freeze({
 
 const TERMINAL_CODES = Object.freeze(['WEB_ABORTED', 'WEB_INVALID_URL', 'WEB_PRIVATE_URL']);
 
+export const CODE_LANDINGS = Object.freeze({
+  WEB_ABORTED: Object.freeze({ gate: 'A12' }),
+  WEB_BLOCKED_URL: Object.freeze({ gate: 'A11' }),
+  WEB_FETCH_TIMEOUT: Object.freeze({ gate: 'A11' }),
+  WEB_FETCH_TOO_LARGE: Object.freeze({ gate: 'A15' }),
+  WEB_INVALID_RESPONSE: Object.freeze({ gate: 'A15' }),
+  WEB_INVALID_URL: Object.freeze({ gate: 'A12' }),
+  WEB_PRIVATE_URL: Object.freeze({ e2e: 'fetch-private-blocked' }),
+  WEB_PROVIDER_CREDENTIAL_MISSING: Object.freeze({ gate: 'A15' }),
+  WEB_PROVIDER_ERROR: Object.freeze({ e2e: 'search-auth-failure' }),
+  WEB_PROVIDER_UNAVAILABLE: Object.freeze({ gate: 'D13' }),
+  WEB_RATE_LIMITED: Object.freeze({ gate: 'A11' }),
+  WEB_REDIRECT_BLOCKED: Object.freeze({ gate: 'D14' }),
+  WEB_UNSUPPORTED_CONTENT_TYPE: Object.freeze({ gate: 'C32' }),
+});
+
+const E2E_CASES = 'e2e/lib/cases.mjs';
+const GATE_ROOT = 'scripts';
+const LANDING_KINDS = new Set(['e2e', 'gate', 'exempt']);
+
 export async function collect(dir) {
   const found = [];
   const walk = async (current) => {
@@ -165,6 +185,60 @@ async function a11EveryCodeIsClassified() {
   }
   for (const [code, file] of found) {
     assert.ok(FAILURE_CLASSES.includes(classifyFailure({ code })), `${code} (${file}) 的类别不在六类里`);
+  }
+}
+
+export async function sourceCodes() {
+  const codes = new Set();
+  for (const file of await collect('src')) {
+    const source = await readFile(file, 'utf8');
+    for (const match of source.matchAll(/['"](WEB_[A-Z0-9_]+)['"]/gu)) codes.add(match[1]);
+  }
+  return codes;
+}
+
+async function e2eCaseNames() {
+  const source = await readFile(E2E_CASES, 'utf8');
+  const names = new Set();
+  for (const match of source.matchAll(/^\s{4}name: '([^']+)',/gmu)) names.add(match[1]);
+  return names;
+}
+
+export async function registeredInvariantIds() {
+  const names = await readdir(GATE_ROOT, { recursive: true });
+  const ids = new Set();
+  const add = (text) => {
+    for (const part of text.split('/')) if (part !== '') ids.add(part);
+  };
+  for (const name of names.filter((entry) => entry.endsWith('.mjs'))) {
+    const source = await readFile(join(GATE_ROOT, name), 'utf8');
+    for (const match of source.matchAll(/invariant\('([^']+)'/gu)) add(match[1]);
+    for (const match of source.matchAll(/'([A-Z][A-Z0-9/]*)'\s*,\s*[A-Za-z_$]/gu)) add(match[1]);
+    for (const match of source.matchAll(/^\s{2}([A-Z][A-Z0-9_]*):\s*[A-Za-z_$]/gmu)) add(match[1]);
+  }
+  return ids;
+}
+
+export async function c198EveryCodeHasLanding() {
+  const codes = await sourceCodes();
+  assert.ok(codes.size >= 10, `src 里只扫到 ${codes.size} 个 WEB_* 码，扫描可能已经失效`);
+  const e2e = await e2eCaseNames();
+  assert.ok(e2e.size >= 5, `${E2E_CASES} 里只扫到 ${e2e.size} 个用例名，扫描可能已经失效`);
+  const gates = await registeredInvariantIds();
+  assert.ok(gates.size >= 100, `${GATE_ROOT}/ 里只扫到 ${gates.size} 个用例编号，扫描可能已经失效`);
+  for (const code of codes) {
+    const landing = CODE_LANDINGS[code];
+    assert.ok(landing !== undefined, `${code} 没有登记行为落点（e2e 用例名、门禁用例编号或豁免）`);
+    const kinds = Object.keys(landing).filter((key) => LANDING_KINDS.has(key));
+    assert.equal(kinds.length, 1, `${code} 的落点必须且只能写一个 e2e 用例名、门禁用例编号或豁免`);
+    const [kind] = kinds;
+    if (kind === 'e2e') assert.ok(e2e.has(landing.e2e), `${code} 的 e2e 落点 ${landing.e2e} 不在 ${E2E_CASES} 里`);
+    if (kind === 'gate') assert.ok(gates.has(landing.gate), `${code} 的编号落点 ${landing.gate} 不是已登记的不变量编号`);
+    if (kind === 'exempt') assert.ok(typeof landing.exempt === 'string' && landing.exempt.trim() !== '', `${code} 的豁免必须写明原因`);
+    assert.ok(EXPECTED_CLASS_BY_CODE[code] !== undefined, `${code} 有行为落点但没有类别登记`);
+  }
+  for (const code of Object.keys(CODE_LANDINGS)) {
+    assert.ok(codes.has(code), `${code} 在 src 里已经不存在，${code} 的落点与豁免必须一起删掉`);
   }
 }
 
@@ -468,6 +542,7 @@ const CHECKS = {
   A14: a14FailureClassesOrder,
   A15: a15ClassifyFailureMatrix,
   C13: c13AnySearchWithholdsCredentialBodies,
+  C198: c198EveryCodeHasLanding,
   C27: c27TerminalCodesStopTheChain,
   C32: c32AnySearchRefusalIsProviderError,
   D13: d13AllFailedCodeSplit,
