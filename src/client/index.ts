@@ -1,4 +1,5 @@
-import { SETTINGS_SPEC } from '../settings.ts';
+import { MAX_KEY_REFS, SETTINGS_SPEC } from '../settings.ts';
+import { hostPost, humanizeVerifyError } from './probe.ts';
 
 type HostModules = { react: HostReact; '@deepseek-ai/dsh-client-ui-primitives': HostPrimitives };
 
@@ -172,36 +173,24 @@ interface PluginCtx {
       .split(/[\s,，]+/u)
       .filter((key) => key.length > 0);
 
+  type KeyPlanResult = { status: 'saved'; saved: string[] } | { status: 'failed'; saved: string[]; failed: string };
+
   const applyKeyPlan = async (
     writes: KeyPlanWrite[],
     setCredential: (ref: string, value: string) => Promise<HostAnswer | undefined>,
     onSaved?: (ref: string) => void,
-  ) => {
+  ): Promise<KeyPlanResult> => {
+    const saved: string[] = [];
     for (const write of writes) {
       const result = await setCredential(write.ref, write.value);
-      if (result?.ok !== true) return 'failed';
+      if (result?.ok !== true) return { status: 'failed', saved, failed: write.ref };
       onSaved?.(write.ref);
+      saved.push(write.ref);
     }
-    return 'saved';
+    return { status: 'saved', saved };
   };
 
-  const MAX_KEY_REFS = 8;
-
-  const humanizeVerifyError = (data: { code?: unknown; message?: unknown } | null | undefined) => {
-    const code = typeof data?.code === 'string' ? data.code : '';
-    const message = typeof data?.message === 'string' ? data.message : '';
-    const raw = message.length > 0 ? message : code;
-    const stripped = raw.replace(/^[A-Z][A-Z0-9_]*:\s*/u, '').trim();
-    const status =
-      (/\(\s*HTTP\s+(\d{3})\s*\)/iu.exec(stripped) ||
-        /\bHTTP\s+(\d{3})\b/iu.exec(stripped) ||
-        /(?:status|code)\s*[:=]?\s*(\d{3})\b/iu.exec(stripped) ||
-        [])[1] ?? '';
-    if (status === '401' || status === '403') return `PAT 无效或已过期（HTTP ${status}），请重新生成后保存`;
-    if (status === '429') return `触发限流（HTTP ${status}），请稍后重试`;
-    if (status.length === 3 && Number(status) >= 500) return `Provider 暂时不可用（HTTP ${status}），请稍后重试`;
-    return stripped.replace(/^([^:]{2,60}):\s*\1:\s*/u, '$1: ');
-  };
+  const VERIFY_REASON_KEYS = new Set(['verifyReasonAuth', 'verifyReasonRateLimited', 'verifyReasonServer']);
 
   const keyRefsFor = (reference: string) => [
     reference,
@@ -1725,6 +1714,9 @@ interface PluginCtx {
         verifyFetchOkSlot: 'Fetch reached HTTP {status} in {ms} ms. Using key #{slot}.',
         verifyFailed: 'Verify failed: {reason}',
         verifyFailedNoDetail: 'Verify failed. Check the network and try again.',
+        verifyReasonAuth: 'PAT invalid or expired (HTTP {status}). Generate a new one and save it.',
+        verifyReasonRateLimited: 'Rate limited (HTTP {status}). Try again later.',
+        verifyReasonServer: 'Provider temporarily unavailable (HTTP {status}). Try again later.',
         quotaUnsupported: 'Usage is not available for this backend.',
         quotaLoading: 'Read usage',
         quotaLabel: 'Usage: {text}',
@@ -2064,6 +2056,9 @@ interface PluginCtx {
         verifyFetchOkSlot: '{ms} 毫秒到达 HTTP {status}。用的是第 {slot} 把 Key。',
         verifyFailed: '验证失败：{reason}',
         verifyFailedNoDetail: '验证失败，请检查网络后重试。',
+        verifyReasonAuth: 'PAT 无效或已过期（HTTP {status}），请重新生成后保存',
+        verifyReasonRateLimited: '触发限流（HTTP {status}），请稍后重试',
+        verifyReasonServer: 'Provider 暂时不可用（HTTP {status}），请稍后重试',
         quotaUnsupported: '这个后端查不到剩余额度。',
         quotaLoading: '查额度',
         quotaLabel: '剩余额度：{text}',
@@ -2424,11 +2419,7 @@ interface PluginCtx {
           note(backend.id, t('verifying'));
           try {
             const capability = probeCapabilityOf(backend);
-            const response = await fetch('/dsh-reach/health', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ providerId: probeIdOf(backend), capability }),
-            });
+            const response = await hostPost('/dsh-reach/health', { providerId: probeIdOf(backend), capability });
             const data = await response.json();
             if (data?.ok === true) {
               setVerifyPassed((current) => ({ ...current, [backend.id]: true }));
@@ -2443,7 +2434,8 @@ interface PluginCtx {
                 note(backend.id, slot === undefined ? t('verifyOk', { ms, count }) : t('verifyOkSlot', { ms, count, slot }));
               }
             } else {
-              const reason = humanizeVerifyError(data);
+              const detail = humanizeVerifyError(data);
+              const reason = detail.key === undefined || !VERIFY_REASON_KEYS.has(detail.key) ? detail.text : t(detail.key, detail.params);
               setVerifyPassed((current) => ({ ...current, [backend.id]: false }));
               setVerifyFailed((current) => ({ ...current, [backend.id]: true }));
               note(backend.id, reason ? t('verifyFailed', { reason }) : t('verifyFailedNoDetail'), true);
@@ -2458,11 +2450,7 @@ interface PluginCtx {
         const readQuota = async (backend: BackendRow) => {
           setBusy(true);
           try {
-            const response = await fetch('/dsh-reach/quotas', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ providerIds: [backend.id] }),
-            });
+            const response = await hostPost('/dsh-reach/quotas', { providerIds: [backend.id] });
             const data = await response.json();
             if (data?.ok !== true) {
               const reason = serverReason(data);
@@ -2484,11 +2472,7 @@ interface PluginCtx {
           setBusy(true);
           setModelMessage(t('modelsLoading'));
           try {
-            const response = await fetch('/dsh-reach/models', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ kind: 'embedding' }),
-            });
+            const response = await hostPost('/dsh-reach/models', { kind: 'embedding' });
             const data = await response.json();
             if (data?.ok !== true) {
               const reason = serverReason(data);
@@ -2570,9 +2554,14 @@ interface PluginCtx {
             (ref) => draft.setCredentialBaseline(ref, true),
           );
           setBusy(false);
-          if (written === 'failed') {
+          if (written.status === 'failed') {
             draft.recordKeyFailure();
-            for (const write of plan.writes) noteKey(owners, write.ref, 'keySaveFailed', true);
+            for (const ref of written.saved) {
+              draft.keyDrop(ref);
+              noteKey(owners, ref, 'savedKey', false);
+            }
+            noteKey(owners, written.failed, 'keySaveFailed', true);
+            await readCredentials();
             return;
           }
           clearKeyWarnings();

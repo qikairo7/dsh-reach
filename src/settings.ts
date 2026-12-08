@@ -3,6 +3,8 @@ import type { FailureClass } from './errors.ts';
 import { providerEntry, settingsKeyForProvider } from './catalog.ts';
 import { DEFAULT_SEARCH_ORDERS } from './roles.ts';
 
+export const MAX_KEY_REFS = 8;
+
 const isFailureClass = (value: string): value is FailureClass => FAILURE_CLASSES.some((known) => known === value);
 
 interface SpecBase {

@@ -29,6 +29,7 @@ import {
   settingsSection,
   textOf,
 } from './helpers/client-fixture.mjs';
+import { englishVerifyReason, keySlotCap, partialKeySave, probeSignals } from './helpers/ui-cases.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -797,8 +798,8 @@ invariant('C111', async () => {
   tree = await retryWrite.settle();
   saveOf(tree).props.onClick();
   tree = await retryWrite.settle();
-  if (retryWrite.harness.credentialSetCalls.length !== 4)
-    problems.push(`a retry after a partial write made ${retryWrite.harness.credentialSetCalls.length} set calls instead of 4`);
+  if (retryWrite.harness.credentialSetCalls.length !== 3)
+    problems.push(`a retry after a partial write made ${retryWrite.harness.credentialSetCalls.length} set calls instead of 3`);
   if (warned(tree) !== undefined) problems.push('a retry after a partial write was blocked by its own earlier write');
 
   let clearable = { KEENABLE_API_KEY: { configured: true }, KEENABLE_API_KEY_2: { configured: true } };
@@ -929,6 +930,11 @@ invariant('C125', async () => {
   if (!/changed elsewhere/u.test(conflictText)) throw new Error(`a revision conflict reported ${JSON.stringify(conflictText)}`);
   report([], 'a plain refusal never claims a conflict, and a stale write says the settings changed elsewhere');
 });
+
+invariant('C193', partialKeySave);
+invariant('C194', probeSignals);
+invariant('C195', keySlotCap);
+invariant('C196', englishVerifyReason);
 
 function settingAt(path) {
   let node = DEFAULT_SETTINGS;

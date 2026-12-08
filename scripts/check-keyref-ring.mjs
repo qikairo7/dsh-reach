@@ -5,7 +5,7 @@ import { createProviders } from '../src/index.ts';
 import { createMultiKeyProvider, resolveKeyCandidates, shouldRotateKey } from '../src/keyring.ts';
 import { ProviderRunner } from '../src/providerRunner.ts';
 import { settingsKeyForProvider } from '../src/catalog.ts';
-import { resolveSettings } from '../src/settings.ts';
+import { MAX_KEY_REFS, resolveSettings } from '../src/settings.ts';
 import { FAILURE_CLASSES } from '../src/errors.ts';
 import { Skipped, equal, ok, same } from './gates-lib.mjs';
 
@@ -358,8 +358,10 @@ async function d9RestTiers() {
     { code: 'WEB_RATE_LIMITED', restMs: 30_000 },
     { status: 402, restMs: 20 * 60_000 },
     { status: 401, restMs: 30 * 60_000 },
+    { status: 429, retryAfterMs: 600_000, restMs: 600_000 },
+    { status: 429, retryAfterMs: 3_600_000, restMs: 30 * 60_000 },
   ];
-  for (const { status, code, restMs } of cases) {
+  for (const { status, code, retryAfterMs, restMs } of cases) {
     const other = restMs - 1;
     const label = status === undefined ? code : `HTTP ${status}`;
     const calls = [];
@@ -371,7 +373,11 @@ async function d9RestTiers() {
         ready: async () => true,
         async search() {
           calls.push(key);
-          if (key === 'first') throw Object.assign(new Error(label), status === undefined ? { code } : { status });
+          if (key === 'first')
+            throw Object.assign(
+              new Error(label),
+              status === undefined ? { code } : { status, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) },
+            );
           return { sources: [{ url: 'https://second.example/' }], truncated: false };
         },
       }),
@@ -450,25 +456,21 @@ async function d10LastKeySlotIsOneBased() {
   equal(forgetting.lastKeySlot(), undefined, 'a stale slot survived into a keyless call');
 }
 
-async function d11RingReadsAtMostTenKeys() {
-  const names = ['GATE_FAKE_RING', ...Array.from({ length: 10 }, (_, index) => `GATE_FAKE_RING_${index + 2}`)];
-  equal(names.length, 11, 'the fixture did not offer eleven keys to the ring');
+async function d11RingReadsAtMostEightKeys() {
+  const names = ['GATE_FAKE_RING', ...Array.from({ length: MAX_KEY_REFS }, (_, index) => `GATE_FAKE_RING_${index + 2}`)];
+  equal(names.length, MAX_KEY_REFS + 1, `the fixture did not offer ${MAX_KEY_REFS + 1} keys to the ring`);
   const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
   for (const [index, name] of names.entries()) process.env[name] = `fake-${index}`;
   try {
     const resolve = createKeyResolver({});
     const keys = await resolve.all('GATE_FAKE_RING');
-    equal(
-      keys.length,
-      10,
-      'resolve.all read more or fewer than the declared ten keys, so an eleventh reference can silently join the ring',
-    );
+    equal(keys.length, MAX_KEY_REFS, `resolve.all read ${keys.length} keys instead of the shared cap ${MAX_KEY_REFS}`);
     same(
       keys,
-      names.slice(0, 10).map((_, index) => `fake-${index}`),
-      'the ring did not read the primary reference and its first nine numbered suffixes in order',
+      names.slice(0, MAX_KEY_REFS).map((_, index) => `fake-${index}`),
+      'the ring did not read the primary reference and its numbered suffixes in order',
     );
-    ok(!keys.includes('fake-10'), 'the eleventh reference reached the ring, so the read cap is gone');
+    ok(!keys.includes(`fake-${MAX_KEY_REFS}`), 'a reference past the shared cap reached the ring');
   } finally {
     for (const name of names) {
       if (previous[name] === undefined) delete process.env[name];
@@ -487,7 +489,7 @@ const CHECKS = [
   ['D8', d8AllRestingRetriesTheWholeRing],
   ['D9', d9RestTiers],
   ['D10', d10LastKeySlotIsOneBased],
-  ['D11', d11RingReadsAtMostTenKeys],
+  ['D11', d11RingReadsAtMostEightKeys],
 ];
 
 let passed = 0;

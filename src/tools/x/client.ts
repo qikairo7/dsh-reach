@@ -1,4 +1,5 @@
 import type { BrowserAlias, BrowserProfile, EmulationOS } from 'wreq-js';
+import { ProviderRequestError, readResponseText } from '../../http.ts';
 import { XSearchError, upstreamChanged } from './errors.ts';
 import { GraphQLOperation } from './graphql.ts';
 import { CookieJar, XHttp, parseCookies } from './http.ts';
@@ -101,13 +102,22 @@ export class XClient {
   }
 
   async readJson(res: Response): Promise<GraphqlResponse> {
-    const text = await res.text();
-    if (!res.ok) throw this.httpError(res.status, text);
+    let text: string;
     try {
-      return JSON.parse(text);
+      text = await readResponseText(res, { provider: 'X', operation: 'read', tooLargeCode: 'WEB_INVALID_RESPONSE' });
+    } catch (error) {
+      if (error instanceof ProviderRequestError && error.code === 'WEB_INVALID_RESPONSE') throw upstreamChanged('X 响应体超过 10 MB');
+      throw error;
+    }
+    if (!res.ok) throw this.httpError(res.status, text);
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
     } catch {
       throw upstreamChanged(`X 返回的不是 JSON（HTTP ${res.status}）`);
     }
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) throw upstreamChanged(`X 返回的不是对象（HTTP ${res.status}）`);
+    return body as GraphqlResponse;
   }
 
   httpError(status: number, text: string): XSearchError {

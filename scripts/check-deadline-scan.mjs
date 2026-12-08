@@ -16,26 +16,7 @@ const TIMERS = new Map([
   ['setTimeout', 'clearTimeout'],
   ['setInterval', 'clearInterval'],
 ]);
-const EXEMPTIONS = [
-  {
-    file: 'src/client/index.ts',
-    callee: 'fetch',
-    target: "'/dsh-reach/health'",
-    reason: '同源宿主管理路由，目标写死成相对路径不出网，生命周期跟页面事件走',
-  },
-  {
-    file: 'src/client/index.ts',
-    callee: 'fetch',
-    target: "'/dsh-reach/quotas'",
-    reason: '同源宿主管理路由，目标写死成相对路径不出网，生命周期跟页面事件走',
-  },
-  {
-    file: 'src/client/index.ts',
-    callee: 'fetch',
-    target: "'/dsh-reach/models'",
-    reason: '同源宿主管理路由，目标写死成相对路径不出网，生命周期跟页面事件走',
-  },
-];
+const EXEMPTIONS = [];
 
 function isDeclaration(tokens, index, close) {
   const previous = tokens[index - 1];

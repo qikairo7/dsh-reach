@@ -1,3 +1,5 @@
+import { ProviderRequestError, readResponseText } from '../../http.ts';
+
 export interface XhsBody {
   success?: boolean;
   code?: number;
@@ -44,7 +46,13 @@ function checkStatus(res: Response): void {
 
 export async function readJson(res: Response): Promise<XhsBody> {
   checkStatus(res);
-  const text = await res.text();
+  let text: string;
+  try {
+    text = await readResponseText(res, { provider: 'Xiaohongshu', operation: 'read', tooLargeCode: 'WEB_INVALID_RESPONSE' });
+  } catch (error) {
+    if (error instanceof ProviderRequestError && error.code === 'WEB_INVALID_RESPONSE') throw upstreamChanged('小红书响应体超过 10 MB');
+    throw error;
+  }
   if (!res.ok) throw upstreamChanged(`小红书返回 HTTP ${res.status}`);
   let body: unknown;
   try {
@@ -52,7 +60,7 @@ export async function readJson(res: Response): Promise<XhsBody> {
   } catch {
     throw upstreamChanged(`小红书返回的不是 JSON（HTTP ${res.status}）`);
   }
-  if (body === null || typeof body !== 'object') throw upstreamChanged(`小红书返回的不是对象（HTTP ${res.status}）`);
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) throw upstreamChanged(`小红书返回的不是对象（HTTP ${res.status}）`);
   return body as XhsBody;
 }
 

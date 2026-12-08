@@ -1185,18 +1185,16 @@ export async function c129SubtitleFetchAssertsPublicAddress() {
     calls.push({ url: String(url), headers: init?.headers ?? {} });
     return new Response(JSON.stringify({ body: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
   };
-  let tracks;
+  let error;
   try {
-    tracks = await readSubtitleTracks([{ lan: 'zh-CN', lan_doc: '中文', subtitle_url: 'http://127.0.0.1:9/private.json' }]);
+    await readSubtitleTracks([{ lan: 'zh-CN', lan_doc: '中文', subtitle_url: 'http://127.0.0.1:9/private.json' }]);
+  } catch (caught) {
+    error = caught;
   } finally {
     globalThis.fetch = original;
   }
   assert.equal(calls.length, 0, '私网字幕地址必须在发出请求前被拒，一个字节都不许发');
-  assert.deepEqual(
-    tracks.map((track) => track.lines),
-    [[]],
-    '被拒的字幕轨道不能带回任何行',
-  );
+  assert.equal(error?.code, 'WEB_PRIVATE_URL', '私网字幕地址必须以 WEB_PRIVATE_URL 整体失败，不能吞成空轨');
 }
 
 export async function d31BilibiliSubtitleTransport() {

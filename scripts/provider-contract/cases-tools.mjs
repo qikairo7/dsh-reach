@@ -1,9 +1,14 @@
 import { resolveSettings } from '../../src/settings.ts';
 import { mapBingSearch, unwrapBingUrl } from '../../src/providers/bing.ts';
 import { readSubtitleTracks, renderSubtitles } from '../../src/tools/bili/subtitles.ts';
+import { playerInfo, videoInfo } from '../../src/tools/bili/api.ts';
+import { readJson as readBiliJson } from '../../src/tools/bili/errors.ts';
 import { searchNotes } from '../../src/tools/xhs/api.ts';
 import { createHttp, setSenderForTests as setXhsSender, XHS_BROWSER } from '../../src/tools/xhs/http.ts';
 import { XhsState, XHS_USER_AGENT } from '../../src/tools/xhs/state.ts';
+import { readJson as readXhsJson } from '../../src/tools/xhs/errors.ts';
+import { loadPlatformModule } from '../../src/tools/xhs/vm.ts';
+import { XClient } from '../../src/tools/x/client.ts';
 import { json, html } from './respond.mjs';
 import { SEARCH_QUERY } from './fixtures.mjs';
 import { createTransport, noKeyResolver, providerFor, runCase, clone, applyPatch, defaultSettings, assertSearchShape } from './lib.mjs';
@@ -284,6 +289,154 @@ export async function e5BiliSubtitleClock() {
   } finally {
     globalThis.fetch = originalFetch;
   }
+}
+
+export async function e6SubtitleTracksFailLoudAndFetchInParallel() {
+  const originalFetch = globalThis.fetch;
+  const track = (url) => ({ lan: 'zh-CN', lan_doc: '中文', subtitle_url: url });
+  try {
+    let privateError;
+    try {
+      await readSubtitleTracks([track('http://127.0.0.1:9/sub.json')]);
+    } catch (error) {
+      privateError = error;
+    }
+    if (privateError?.code !== 'WEB_PRIVATE_URL') {
+      throw new Error(`a private subtitle url was not rejected with WEB_PRIVATE_URL, saw ${String(privateError?.code)}`);
+    }
+
+    globalThis.fetch = async () => {
+      throw new Error('gate network down');
+    };
+    let deadError;
+    try {
+      await readSubtitleTracks([track('https://i0.hdslb.com/bfs/subtitle/dead.json')]);
+    } catch (error) {
+      deadError = error;
+    }
+    if (deadError === undefined) throw new Error('a failed subtitle track was swallowed into an empty track');
+    if (deadError.code !== 'WEB_PROVIDER_ERROR') {
+      throw new Error(`a failed subtitle track surfaced as ${String(deadError.code)} instead of WEB_PROVIDER_ERROR`);
+    }
+
+    const aborted = new AbortController();
+    aborted.abort(new DOMException('caller cancelled', 'AbortError'));
+    let abortError;
+    try {
+      await readSubtitleTracks([track('https://i0.hdslb.com/bfs/subtitle/aborted.json')], aborted.signal);
+    } catch (error) {
+      abortError = error;
+    }
+    if (abortError?.code !== 'WEB_ABORTED') {
+      throw new Error(`an aborted subtitle read surfaced as ${String(abortError?.code)} instead of WEB_ABORTED`);
+    }
+
+    const slow = [];
+    globalThis.fetch = async (url) => {
+      const target = String(url);
+      slow.push(target);
+      const id = ['one', 'two', 'three', 'four'].findIndex((name) => target.includes(`/${name}.json`)) + 1;
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return json({ body: [{ from: id, to: id + 1, content: `line-${id}` }] });
+    };
+    const started = Date.now();
+    const tracks = await readSubtitleTracks([
+      track('https://1.1.1.1/bfs/subtitle/one.json'),
+      track('https://1.1.1.1/bfs/subtitle/two.json'),
+      track('https://1.1.1.1/bfs/subtitle/three.json'),
+      track('https://1.1.1.1/bfs/subtitle/four.json'),
+    ]);
+    const elapsed = Date.now() - started;
+    if (tracks.length !== 4) throw new Error(`${tracks.length} subtitle tracks were returned for four urls`);
+    const contents = tracks.map((entry) => entry.lines[0]?.content);
+    if (contents.join(',') !== 'line-1,line-2,line-3,line-4') {
+      throw new Error(`parallel subtitle reads lost their order: ${contents.join(',')}`);
+    }
+    if (elapsed > 300) throw new Error(`four 120 ms tracks took ${elapsed} ms, so they are still read serially`);
+
+    let calls = 0;
+    globalThis.fetch = async (url) => {
+      calls += 1;
+      if (String(url).includes('broken')) throw new Error('gate broken track');
+      return json({ body: [{ from: 1, to: 2, content: 'kept' }] });
+    };
+    const partial = await readSubtitleTracks([
+      track('https://i0.hdslb.com/bfs/subtitle/broken.json'),
+      track('https://i0.hdslb.com/bfs/subtitle/ok.json'),
+    ]);
+    const failed = partial.filter((entry) => typeof entry.error === 'string' && entry.error.length > 0);
+    if (calls !== 2 || failed.length !== 1)
+      throw new Error(`a partial subtitle failure left ${failed.length} failed track(s) for ${calls} call(s)`);
+    if (!renderSubtitles(partial).includes('字幕获取失败'))
+      throw new Error('a partial subtitle failure left no trace in the rendered text');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  return 'private/dead/aborted tracks throw; four reads run in parallel and keep order; a partial failure stays visible';
+}
+
+export async function e7ToolBodiesAreBoundedAndValidated() {
+  const big = `{"pad":"${'a'.repeat(11_000_000)}"}`;
+  const readers = [
+    ['bili', readBiliJson, 'BILI_UPSTREAM_CHANGED'],
+    ['xhs', readXhsJson, 'XHS_UPSTREAM_CHANGED'],
+    ['x', (res) => new XClient({ cookie: 'auth_token=gate; ct0=gate' }).readJson(res), 'X_UPSTREAM_CHANGED'],
+  ];
+  for (const [name, read, expected] of readers) {
+    let sizeError;
+    try {
+      await read(new Response(big, { headers: { 'content-type': 'application/json' } }));
+    } catch (error) {
+      sizeError = error;
+    }
+    if (sizeError === undefined) throw new Error(`${name} readJson accepted an 11 MB body`);
+    if (sizeError.code !== expected) throw new Error(`${name} readJson rejected 11 MB as ${String(sizeError.code)} instead of ${expected}`);
+  }
+  for (const [name, read, expected] of readers) {
+    let nullError;
+    try {
+      const value = await read(new Response('null', { headers: { 'content-type': 'application/json' } }));
+      if (value !== null) throw new Error(`${name} readJson turned a null body into ${JSON.stringify(value)}`);
+    } catch (error) {
+      nullError = error;
+    }
+    if (nullError === undefined || nullError.code !== expected) {
+      throw new Error(`${name} readJson accepted a null body as ${String(nullError?.code)}`);
+    }
+  }
+  const fakeHttp = { request: async () => json({ code: 0 }) };
+  for (const [name, call] of [
+    ['videoInfo', () => videoInfo(fakeHttp, { imgKey: '', subKey: '' }, 'BV1xx411c7mD')],
+    ['playerInfo', () => playerInfo(fakeHttp, { imgKey: '', subKey: '' }, 1, 2)],
+  ]) {
+    let missing;
+    try {
+      await call();
+    } catch (error) {
+      missing = error;
+    }
+    if (missing?.code !== 'BILI_UPSTREAM_CHANGED') {
+      throw new Error(`${name} without data surfaced as ${String(missing?.code)} instead of BILI_UPSTREAM_CHANGED`);
+    }
+  }
+  return 'three readJson bodies are capped and reject null; view/player without data are rejected';
+}
+
+export async function e8PlatformScriptFailuresAreNotCached() {
+  const file = `gate-missing-${process.pid}.js`;
+  const outcomes = [];
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      loadPlatformModule(file);
+      outcomes.push('returned');
+    } catch (error) {
+      outcomes.push(error.code ?? error.name);
+    }
+  }
+  if (outcomes.join(',') !== 'WEB_INVALID_RESPONSE,WEB_INVALID_RESPONSE,WEB_INVALID_RESPONSE') {
+    throw new Error(`a missing platform script answered ${outcomes.join(',')} across three loads`);
+  }
+  return 'a missing platform script keeps reporting WEB_INVALID_RESPONSE';
 }
 
 export async function c134BingSerpQuirks() {

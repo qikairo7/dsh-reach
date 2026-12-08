@@ -16,6 +16,7 @@ export function loadClientDefinition(options = {}) {
         },
       },
     },
+    AbortSignal,
   };
   if (typeof options.fetch === 'function') sandbox.fetch = options.fetch;
   let source;
