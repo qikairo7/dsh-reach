@@ -5,14 +5,24 @@ import { playerInfo, videoInfo } from '../../src/tools/bili/api.ts';
 import { readJson as readBiliJson } from '../../src/tools/bili/errors.ts';
 import { searchNotes } from '../../src/tools/xhs/api.ts';
 import { createHttp, XHS_BROWSER } from '../../src/tools/xhs/http.ts';
-import { toolWires } from '../../src/tools/wire.ts';
 import { XhsState, XHS_USER_AGENT } from '../../src/tools/xhs/state.ts';
 import { readJson as readXhsJson } from '../../src/tools/xhs/errors.ts';
 import { loadPlatformModule } from '../../src/tools/xhs/vm.ts';
 import { XClient } from '../../src/tools/x/client.ts';
 import { json, html } from './respond.mjs';
 import { SEARCH_QUERY } from './fixtures.mjs';
-import { createTransport, noKeyResolver, providerFor, runCase, clone, applyPatch, defaultSettings, assertSearchShape } from './lib.mjs';
+import {
+  createTransport,
+  noKeyResolver,
+  providerFor,
+  runCase,
+  clone,
+  applyPatch,
+  defaultSettings,
+  assertSearchShape,
+  withEscapeHatch,
+  wireWith,
+} from './lib.mjs';
 
 export async function e1WbiVectorsPinnedBeforeLive() {
   const { mixinKey, encWbi } = await import('../../src/tools/bili/wbi.ts');
@@ -134,19 +144,15 @@ const CATBUS_XHS_BUSINESS_POST = [
 export async function e4CatbusXhsSignedSearchShape() {
   const a1 = ['gate', 'fake', 'a'.repeat(42)].join('-');
   const calls = [];
-  const restore = toolWires.xhs.setSenderForTests(async (prepared) => {
+  const wire = wireWith('xhs', async (prepared) => {
     calls.push(prepared);
     return new Response(JSON.stringify({ success: true, code: 0, data: { items: [] } }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
     });
   });
-  try {
-    const state = new XhsState({ a1, web_session: 'gate-session-fake', gid: 'gate-gid', loadts: '1700000000000' });
-    await searchNotes(createHttp(XHS_BROWSER, 10_000), state, '露营');
-  } finally {
-    restore();
-  }
+  const state = new XhsState({ a1, web_session: 'gate-session-fake', gid: 'gate-gid', loadts: '1700000000000' });
+  await searchNotes(createHttp(XHS_BROWSER, 10_000, wire), state, '露营');
   if (calls.length !== 1) throw new Error(`searchNotes 发了 ${calls.length} 个请求，应为 1`);
   const call = calls[0];
   if (call.url !== 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes') throw new Error(`搜索 URL 漂移：${call.url}`);
@@ -280,13 +286,17 @@ export async function e5BiliSubtitleClock() {
     });
   };
   try {
-    const tracks = await readSubtitleTracks([{ lan: 'zh-CN', lan_doc: '中文', subtitle_url: 'https://i0.hdslb.com/bfs/subtitle/zh.json' }]);
-    const rows = renderSubtitles(tracks).split('\n');
-    const nan = rows.filter((row) => /NaN/u.test(row));
-    if (nan.length > 0) throw new Error(`a subtitle line without from rendered as ${JSON.stringify(nan[0])}`);
-    if (!rows.includes('[01:05] 正常行')) throw new Error(`the valid subtitle line rendered as ${JSON.stringify(rows.slice(1))}`);
-    if (rows.length !== 2) throw new Error(`one invalid line produced ${rows.length - 1} subtitle rows instead of 1`);
-    return 'missing from skipped, 01:05 kept';
+    await withEscapeHatch(async () => {
+      const tracks = await readSubtitleTracks([
+        { lan: 'zh-CN', lan_doc: '中文', subtitle_url: 'https://i0.hdslb.com/bfs/subtitle/zh.json' },
+      ]);
+      const rows = renderSubtitles(tracks).split('\n');
+      const nan = rows.filter((row) => /NaN/u.test(row));
+      if (nan.length > 0) throw new Error(`a subtitle line without from rendered as ${JSON.stringify(nan[0])}`);
+      if (!rows.includes('[01:05] 正常行')) throw new Error(`the valid subtitle line rendered as ${JSON.stringify(rows.slice(1))}`);
+      if (rows.length !== 2) throw new Error(`one invalid line produced ${rows.length - 1} subtitle rows instead of 1`);
+      return 'missing from skipped, 01:05 kept';
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -306,70 +316,72 @@ export async function e6SubtitleTracksFailLoudAndFetchInParallel() {
       throw new Error(`a private subtitle url was not rejected with WEB_PRIVATE_URL, saw ${String(privateError?.code)}`);
     }
 
-    globalThis.fetch = async () => {
-      throw new Error('gate network down');
-    };
-    let deadError;
-    try {
-      await readSubtitleTracks([track('https://1.1.1.1/bfs/subtitle/dead.json')]);
-    } catch (error) {
-      deadError = error;
-    }
-    if (deadError === undefined) throw new Error('a failed subtitle track was swallowed into an empty track');
-    if (deadError.code !== 'WEB_PROVIDER_ERROR') {
-      throw new Error(`a failed subtitle track surfaced as ${String(deadError.code)} instead of WEB_PROVIDER_ERROR`);
-    }
+    await withEscapeHatch(async () => {
+      globalThis.fetch = async () => {
+        throw new Error('gate network down');
+      };
+      let deadError;
+      try {
+        await readSubtitleTracks([track('https://1.1.1.1/bfs/subtitle/dead.json')]);
+      } catch (error) {
+        deadError = error;
+      }
+      if (deadError === undefined) throw new Error('a failed subtitle track was swallowed into an empty track');
+      if (deadError.code !== 'WEB_PROVIDER_ERROR') {
+        throw new Error(`a failed subtitle track surfaced as ${String(deadError.code)} instead of WEB_PROVIDER_ERROR`);
+      }
 
-    const aborted = new AbortController();
-    aborted.abort(new DOMException('caller cancelled', 'AbortError'));
-    let abortError;
-    try {
-      await readSubtitleTracks([track('https://1.1.1.1/bfs/subtitle/aborted.json')], aborted.signal);
-    } catch (error) {
-      abortError = error;
-    }
-    if (abortError?.code !== 'WEB_ABORTED') {
-      throw new Error(`an aborted subtitle read surfaced as ${String(abortError?.code)} instead of WEB_ABORTED`);
-    }
+      const aborted = new AbortController();
+      aborted.abort(new DOMException('caller cancelled', 'AbortError'));
+      let abortError;
+      try {
+        await readSubtitleTracks([track('https://1.1.1.1/bfs/subtitle/aborted.json')], aborted.signal);
+      } catch (error) {
+        abortError = error;
+      }
+      if (abortError?.code !== 'WEB_ABORTED') {
+        throw new Error(`an aborted subtitle read surfaced as ${String(abortError?.code)} instead of WEB_ABORTED`);
+      }
 
-    const slow = [];
-    globalThis.fetch = async (url) => {
-      const target = String(url);
-      slow.push(target);
-      const id = ['one', 'two', 'three', 'four'].findIndex((name) => target.includes(`/${name}.json`)) + 1;
-      await new Promise((resolve) => setTimeout(resolve, 120));
-      return json({ body: [{ from: id, to: id + 1, content: `line-${id}` }] });
-    };
-    const started = Date.now();
-    const tracks = await readSubtitleTracks([
-      track('https://1.1.1.1/bfs/subtitle/one.json'),
-      track('https://1.1.1.1/bfs/subtitle/two.json'),
-      track('https://1.1.1.1/bfs/subtitle/three.json'),
-      track('https://1.1.1.1/bfs/subtitle/four.json'),
-    ]);
-    const elapsed = Date.now() - started;
-    if (tracks.length !== 4) throw new Error(`${tracks.length} subtitle tracks were returned for four urls`);
-    const contents = tracks.map((entry) => entry.lines[0]?.content);
-    if (contents.join(',') !== 'line-1,line-2,line-3,line-4') {
-      throw new Error(`parallel subtitle reads lost their order: ${contents.join(',')}`);
-    }
-    if (elapsed > 300) throw new Error(`four 120 ms tracks took ${elapsed} ms, so they are still read serially`);
+      const slow = [];
+      globalThis.fetch = async (url) => {
+        const target = String(url);
+        slow.push(target);
+        const id = ['one', 'two', 'three', 'four'].findIndex((name) => target.includes(`/${name}.json`)) + 1;
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        return json({ body: [{ from: id, to: id + 1, content: `line-${id}` }] });
+      };
+      const started = Date.now();
+      const tracks = await readSubtitleTracks([
+        track('https://1.1.1.1/bfs/subtitle/one.json'),
+        track('https://1.1.1.1/bfs/subtitle/two.json'),
+        track('https://1.1.1.1/bfs/subtitle/three.json'),
+        track('https://1.1.1.1/bfs/subtitle/four.json'),
+      ]);
+      const elapsed = Date.now() - started;
+      if (tracks.length !== 4) throw new Error(`${tracks.length} subtitle tracks were returned for four urls`);
+      const contents = tracks.map((entry) => entry.lines[0]?.content);
+      if (contents.join(',') !== 'line-1,line-2,line-3,line-4') {
+        throw new Error(`parallel subtitle reads lost their order: ${contents.join(',')}`);
+      }
+      if (elapsed > 300) throw new Error(`four 120 ms tracks took ${elapsed} ms, so they are still read serially`);
 
-    let calls = 0;
-    globalThis.fetch = async (url) => {
-      calls += 1;
-      if (String(url).includes('broken')) throw new Error('gate broken track');
-      return json({ body: [{ from: 1, to: 2, content: 'kept' }] });
-    };
-    const partial = await readSubtitleTracks([
-      track('https://i0.hdslb.com/bfs/subtitle/broken.json'),
-      track('https://i0.hdslb.com/bfs/subtitle/ok.json'),
-    ]);
-    const failed = partial.filter((entry) => typeof entry.error === 'string' && entry.error.length > 0);
-    if (calls !== 2 || failed.length !== 1)
-      throw new Error(`a partial subtitle failure left ${failed.length} failed track(s) for ${calls} call(s)`);
-    if (!renderSubtitles(partial).includes('字幕获取失败'))
-      throw new Error('a partial subtitle failure left no trace in the rendered text');
+      let calls = 0;
+      globalThis.fetch = async (url) => {
+        calls += 1;
+        if (String(url).includes('broken')) throw new Error('gate broken track');
+        return json({ body: [{ from: 1, to: 2, content: 'kept' }] });
+      };
+      const partial = await readSubtitleTracks([
+        track('https://i0.hdslb.com/bfs/subtitle/broken.json'),
+        track('https://i0.hdslb.com/bfs/subtitle/ok.json'),
+      ]);
+      const failed = partial.filter((entry) => typeof entry.error === 'string' && entry.error.length > 0);
+      if (calls !== 2 || failed.length !== 1)
+        throw new Error(`a partial subtitle failure left ${failed.length} failed track(s) for ${calls} call(s)`);
+      if (!renderSubtitles(partial).includes('字幕获取失败'))
+        throw new Error('a partial subtitle failure left no trace in the rendered text');
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }

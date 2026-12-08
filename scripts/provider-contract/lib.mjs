@@ -17,7 +17,7 @@ import { XProvider } from '../../src/providers/x.ts';
 import { BilibiliProvider } from '../../src/providers/bilibili.ts';
 import { XhsProvider } from '../../src/providers/xhs.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from '../../src/providers/zhihu.ts';
-import { toolWires } from '../../src/tools/wire.ts';
+import { createWireSender, WIRE_CONFIGS } from '../../src/tools/wire.ts';
 import {
   ROOT,
   SEARCH_QUERY,
@@ -70,6 +70,26 @@ export function senderFor(transport) {
   };
 }
 
+export function wireWith(id, sender) {
+  const config = WIRE_CONFIGS[id];
+  return config === undefined ? undefined : createWireSender(config, sender);
+}
+
+export function wireFor(id, transport) {
+  return wireWith(id, senderFor(transport));
+}
+
+export async function withEscapeHatch(fn) {
+  const previous = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+  process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = '1';
+  try {
+    return await fn();
+  } finally {
+    if (previous === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+    else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previous;
+  }
+}
+
 export async function apiKeyResolver() {
   return FAKE_API_KEY;
 }
@@ -82,7 +102,7 @@ export async function noKeyResolver() {
   return undefined;
 }
 
-export function providerFor(id, settings, transport, resolveKey) {
+export function providerFor(id, settings, transport, resolveKey, wire) {
   switch (id) {
     case 'anysearch':
       return new AnySearchProvider({ settings, resolveKey });
@@ -107,11 +127,11 @@ export function providerFor(id, settings, transport, resolveKey) {
     case 'github':
       return new GithubProvider({ settings, resolveKey });
     case 'x':
-      return new XProvider({ settings, resolveKey });
+      return new XProvider({ settings, resolveKey, wire });
     case 'bilibili':
-      return new BilibiliProvider({ settings, resolveKey });
+      return new BilibiliProvider({ settings, resolveKey, wire });
     case 'xhs':
-      return new XhsProvider({ settings, resolveKey });
+      return new XhsProvider({ settings, resolveKey, wire });
     case 'http':
       return new HttpFetchProvider({ settings, lookup: publicLookup, fetch: transport.impl });
     default:
@@ -152,15 +172,14 @@ export async function runCase(id, method, options = {}) {
   const respond = options.respond ?? entry.responds[method];
   if (respond === undefined) throw new Error(`${id} has no ${method} fixture`);
   const transport = createTransport(respond);
-  const restoreSender = toolWires[id]?.setSenderForTests(senderFor(transport));
+  const wire = wireFor(id, transport);
   const originalFetch = globalThis.fetch;
   if (id !== 'x' && id !== 'xhs') globalThis.fetch = transport.impl;
-  const provider = providerFor(id, options.settings ?? defaultSettings(), transport, options.resolveKey ?? defaultResolverFor(id));
+  const provider = providerFor(id, options.settings ?? defaultSettings(), transport, options.resolveKey ?? defaultResolverFor(id), wire);
   try {
     const result = await provider[method](options.request ?? requestFor(id, method), options.signal);
     return { result, calls: transport.calls };
   } finally {
-    if (restoreSender !== undefined) restoreSender();
     globalThis.fetch = originalFetch;
   }
 }

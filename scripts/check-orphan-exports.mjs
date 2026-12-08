@@ -13,15 +13,6 @@ const GATE_ONLY = new Map([
   ['sandboxGlobalType', ['scripts/check-credential-leaks.mjs', 'scripts/check-fetch-safety.mjs']],
   ['sandboxReadThrows', ['scripts/check-fetch-safety.mjs']],
   ['sandboxRequireThrows', ['scripts/check-credential-leaks.mjs', 'scripts/check-fetch-safety.mjs']],
-  [
-    'toolWires',
-    [
-      'scripts/check-credential-leaks.mjs',
-      'scripts/provider-contract/lib.mjs',
-      'scripts/provider-contract/cases-c.mjs',
-      'scripts/provider-contract/cases-tools.mjs',
-    ],
-  ],
 ]);
 
 function gateFileOf(file) {

@@ -8,6 +8,7 @@ import type { BiliHttp } from '../tools/bili/http.ts';
 import { searchVideoSources, videoDetail } from '../tools/bili/normalize.ts';
 import { BROWSER } from '../tools/bili/profile.ts';
 import { readSubtitleTracks, renderSubtitles } from '../tools/bili/subtitles.ts';
+import type { Wire } from '../tools/wire.ts';
 import { textResult } from './shared.ts';
 export const BILIBILI_PROVIDER_ID = 'bilibili';
 function failureCode(code: string): string {
@@ -36,9 +37,11 @@ export type BilibiliKeyResolver = (reference: string | undefined) => Promise<str
 export class BilibiliProvider {
   settings: () => BilibiliRouterSettings;
   resolveKey: BilibiliKeyResolver;
-  constructor({ settings, resolveKey }: { settings: () => BilibiliRouterSettings; resolveKey: BilibiliKeyResolver }) {
+  wire: Wire | undefined;
+  constructor({ settings, resolveKey, wire }: { settings: () => BilibiliRouterSettings; resolveKey: BilibiliKeyResolver; wire?: Wire }) {
     this.settings = settings;
     this.resolveKey = resolveKey;
+    this.wire = wire;
   }
   get id(): string {
     return BILIBILI_PROVIDER_ID;
@@ -67,7 +70,7 @@ export class BilibiliProvider {
     if (cookie === undefined) throw webError(`B 站 cookie 凭据没有配置（${reference}）`, 'WEB_PROVIDER_CREDENTIAL_MISSING');
     if (!hasSession(cookie))
       throw new BiliSearchError('B 站 cookie 缺少 SESSDATA：请存入浏览器导出的 bilibili.com cookie', 'BILI_COOKIE_MISSING');
-    return createHttp(BROWSER, Math.min(Number(this.settings().requestTimeoutMs) || 30_000, 30_000), cookie);
+    return createHttp(BROWSER, Math.min(Number(this.settings().requestTimeoutMs) || 30_000, 30_000), cookie, this.wire);
   }
   async search(request: { query?: unknown }, signal?: AbortSignal) {
     const settings = this.settings();

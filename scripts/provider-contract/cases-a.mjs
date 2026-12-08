@@ -25,6 +25,7 @@ import {
   assertSearchShape,
   assertFetchShape,
   assertCatalogFixtureCoverage,
+  withEscapeHatch,
 } from './lib.mjs';
 
 export async function a1ClassSectionOrder() {
@@ -115,7 +116,8 @@ export async function a4ReturnShapes() {
       searched += 1;
     }
     if (responds.fetch !== undefined) {
-      const { result } = await runCase(id, 'fetch');
+      const run = () => runCase(id, 'fetch');
+      const { result } = id === 'bilibili' ? await withEscapeHatch(run) : await run();
       assertFetchShape(result, id);
       fetched += 1;
     }

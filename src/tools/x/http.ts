@@ -1,5 +1,6 @@
 import type { BrowserAlias, BrowserProfile, EmulationOS } from 'wreq-js';
 import { toolWires, withCookie } from '../wire.ts';
+import type { Wire } from '../wire.ts';
 import { XSearchError } from './errors.ts';
 import { compactJson } from './py.ts';
 
@@ -27,6 +28,7 @@ interface XHttpOptions {
   os?: EmulationOS;
   timeoutMs?: number;
   jar: CookieJar;
+  wire?: Wire;
 }
 
 export function parseCookies(input: unknown): CookiePair[] {
@@ -88,16 +90,18 @@ export class XHttp {
   declare os: EmulationOS;
   declare timeoutMs: number;
   declare jar: CookieJar;
+  declare wire: Wire;
 
-  constructor({ browser, os = 'windows', timeoutMs = 30_000, jar }: XHttpOptions) {
+  constructor({ browser, os = 'windows', timeoutMs = 30_000, jar, wire = toolWires.x }: XHttpOptions) {
     this.browser = browser;
     this.os = os;
     this.timeoutMs = timeoutMs;
     this.jar = jar;
+    this.wire = wire;
   }
 
   async request(request: XRequest, signal?: AbortSignal): Promise<Response> {
-    const wire = toolWires.x;
+    const wire = this.wire;
     wire.assertLive(signal);
     const prepared = prepare(request, this.jar);
     return wire.send(prepared, { browser: this.browser, os: this.os, timeoutMs: this.timeoutMs, signal });

@@ -1,5 +1,6 @@
 import type { BrowserAlias, BrowserProfile, EmulationOS } from 'wreq-js';
 import { ProviderRequestError, readResponseText } from '../../http.ts';
+import type { Wire } from '../wire.ts';
 import { XSearchError, upstreamChanged } from './errors.ts';
 import { GraphQLOperation } from './graphql.ts';
 import { CookieJar, XHttp, parseCookies } from './http.ts';
@@ -24,6 +25,7 @@ interface XClientOptions {
   timeoutMs?: number;
   browser?: BrowserProfile | BrowserAlias;
   os?: EmulationOS;
+  wire?: Wire;
 }
 
 interface GraphqlPostOptions {
@@ -39,9 +41,9 @@ export class XClient {
   declare jar: CookieJar;
   declare http: XHttp;
 
-  constructor({ cookie, timeoutMs = 30_000, browser = BROWSER, os = 'windows' }: XClientOptions) {
+  constructor({ cookie, timeoutMs = 30_000, browser = BROWSER, os = 'windows', wire }: XClientOptions) {
     this.jar = new CookieJar(parseCookies(cookie));
-    this.http = new XHttp({ browser, os, timeoutMs, jar: this.jar });
+    this.http = new XHttp({ browser, os, timeoutMs, jar: this.jar, wire });
   }
 
   get isLoggedIn(): boolean {

@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 
-import { ProviderRequestError, readResponseText } from '../http.ts';
+import { errorMessage } from '../errors.ts';
+import { ProviderRequestError, requestJSON } from '../http.ts';
 
 const { version } = createRequire(import.meta.url)('../../package.json');
 
@@ -159,80 +160,66 @@ export class AnySearchClient {
     const apiKey = await this.resolveApiKey(operation, signal);
     const authentication = apiKey === undefined ? 'anonymous' : 'credential';
     const headers: Record<string, string> = {
-      'accept': 'application/json',
       'user-agent': ANYSEARCH_DSH_CLIENT_ID,
       'x-anysearch-client': ANYSEARCH_DSH_CLIENT_ID,
     };
     if (init.body !== undefined) headers['content-type'] = 'application/json';
     if (apiKey !== undefined) headers.authorization = `Bearer ${apiKey}`;
-    const timeoutController = new AbortController();
-    const timeout = setTimeout(() => {
-      timeoutController.abort(new DOMException('AnySearch HTTP request timed out', 'TimeoutError'));
-    }, this.timeoutMs);
-    const requestSignal = signal === undefined ? timeoutController.signal : AbortSignal.any([signal, timeoutController.signal]);
+    const tooLargeCode = operation === 'extract' ? 'WEB_FETCH_TOO_LARGE' : 'WEB_INVALID_RESPONSE';
+    let payload: unknown;
     let response: Response;
     try {
-      response = await fetch(url, {
+      ({ data: payload, response } = await requestJSON(url, {
         method: init.method,
-        redirect: 'error',
         headers,
-        ...(init.body === undefined ? {} : { body: init.body }),
-        signal: requestSignal,
-      });
-    } catch (error) {
-      clearTimeout(timeout);
-      if (signal?.aborted === true) throw aborted(operation, signal, error);
-      if (timeoutController.signal.aborted) throw timedOut(operation, error, this.timeoutMs);
-      if (isAbortError(error)) throw aborted(operation, signal, error);
-      throw new AnySearchClientError(`AnySearch ${operation} request failed: ${String(error)}`, { operation, cause: error });
-    }
-    const retryAfter = response.headers.get('retry-after') ?? undefined;
-    const tooLargeCode = operation === 'extract' ? 'WEB_FETCH_TOO_LARGE' : 'WEB_INVALID_RESPONSE';
-    let value: unknown;
-    try {
-      const text = await readResponseText(response, {
-        maxBytes: MAX_ANYSEARCH_BODY_BYTES,
+        body: init.body,
         signal,
-        timeoutSignal: timeoutController.signal,
+        timeoutMs: this.timeoutMs,
         provider: 'AnySearch',
         operation,
-        timeoutMs: this.timeoutMs,
+        maxBytes: MAX_ANYSEARCH_BODY_BYTES,
         tooLargeCode,
-      });
-      value = JSON.parse(text);
+      }));
     } catch (error) {
-      if (signal?.aborted === true) throw aborted(operation, signal, error);
-      if (timeoutController.signal.aborted) throw timedOut(operation, error, this.timeoutMs);
-      if (isAbortError(error)) throw aborted(operation, signal, error);
+      if (signal?.aborted === true) {
+        throw new AnySearchClientError(`AnySearch ${operation} aborted`, {
+          kind: 'aborted',
+          operation,
+          cause: signal.reason ?? error,
+        });
+      }
       if (error instanceof ProviderRequestError) {
+        if (error.status === undefined && /timed out/u.test(error.message)) {
+          throw new AnySearchClientError(`AnySearch ${operation} timed out after ${this.timeoutMs} ms`, {
+            kind: 'timeout',
+            operation,
+            cause: error,
+          });
+        }
+        const diagnostic = parseRecord(error.responseBody);
+        const requestId = optionalStringField(diagnostic, 'request_id');
+        const errorCode = optionalStringField(diagnostic, 'error_code');
+        const retryAfter = error.responseHeaders?.['retry-after'];
+        if (error.status !== undefined && error.status >= 400) {
+          const message = messageField(diagnostic) ?? 'API error';
+          throw upstreamError(operation, message, error.status, authentication, requestId, retryAfter, errorCode);
+        }
         throw new AnySearchClientError(error.message, {
           operation,
-          httpStatus: response.status,
+          ...(error.status === undefined ? {} : { httpStatus: error.status }),
           errorCode: error.code,
+          ...(requestId === undefined ? {} : { requestId }),
           ...(retryAfter === undefined ? {} : { retryAfter }),
+          ...(errorCode === undefined ? {} : { errorCode }),
           cause: error,
         });
       }
-      if (!response.ok) {
-        throw upstreamError(operation, `API error`, response.status, authentication, undefined, retryAfter);
-      }
-      throw new AnySearchClientError(`AnySearch ${operation} returned invalid JSON: ${String(error)}`, {
-        operation,
-        httpStatus: response.status,
-        ...(retryAfter === undefined ? {} : { retryAfter }),
-        cause: error,
-      });
-    } finally {
-      clearTimeout(timeout);
+      throw new AnySearchClientError(`AnySearch ${operation} request failed: ${errorMessage(error)}`, { operation, cause: error });
     }
-    const diagnosticRequestId = optionalStringField(value, 'request_id');
-    const diagnosticErrorCode = optionalStringField(value, 'error_code');
-    if (!response.ok) {
-      const message = messageField(value) ?? 'API error';
-      throw upstreamError(operation, message, response.status, authentication, diagnosticRequestId, retryAfter, diagnosticErrorCode);
-    }
+    const retryAfter = response.headers.get('retry-after') ?? undefined;
+    const diagnosticRequestId = optionalStringField(payload, 'request_id');
     try {
-      const envelope = record(value, 'response');
+      const envelope = record(payload, 'response');
       const requestId = optionalStringRecordField(envelope, 'request_id', 'request_id');
       const code = numberField(envelope, 'code', 'code');
       const message = optionalStringRecordField(envelope, 'message', 'message') ?? '';
@@ -263,14 +250,10 @@ export class AnySearchClient {
     }
   }
   async resolveApiKey(operation: string, signal?: AbortSignal): Promise<string | undefined> {
-    if (signal?.aborted === true) throw aborted(operation, signal);
-    let value: string | undefined;
-    try {
-      value = await abortable(this.options.resolveApiKey(), signal);
-    } catch (error) {
-      if (isSignalAborted(signal) || isAbortError(error)) throw aborted(operation, signal, error);
-      throw new AnySearchClientError(`AnySearch ${operation} credential resolution failed: ${String(error)}`, { operation, cause: error });
+    if (signal?.aborted === true) {
+      throw new AnySearchClientError(`AnySearch ${operation} aborted`, { kind: 'aborted', operation, cause: signal.reason });
     }
+    const value = await this.options.resolveApiKey();
     const trimmed = value?.trim();
     if (trimmed === undefined || trimmed.length === 0) return undefined;
     if (trimmed === this.options.apiKeyReference || API_KEY_PLACEHOLDERS.has(trimmed)) {
@@ -282,6 +265,7 @@ export class AnySearchClient {
     return trimmed;
   }
 }
+
 function parseOperationData<T>(operation: string, envelope: AnySearchEnvelope, parse: (envelope: AnySearchEnvelope) => T): T {
   try {
     return parse(envelope);
@@ -401,6 +385,15 @@ function optionalStringRecordField(value: Record<string, unknown>, key: string, 
   if (typeof field !== 'string') throw new TypeError(`${path} must be a string`);
   return field;
 }
+function parseRecord(text: string | undefined): Record<string, unknown> | undefined {
+  if (typeof text !== 'string' || text.length === 0) return undefined;
+  try {
+    const value = JSON.parse(text);
+    return isRecord(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
 function optionalStringField(value: unknown, key: string): string | undefined {
   if (!isRecord(value)) return undefined;
   const field = value[key];
@@ -452,47 +445,4 @@ function upstreamError(
 function boundedUpstreamDetail(detail: string): string {
   const bounded = detail.length <= MAX_UPSTREAM_ERROR_CHARS ? detail : `${detail.slice(0, MAX_UPSTREAM_ERROR_CHARS - 1)}…`;
   return JSON.stringify(bounded);
-}
-function aborted(operation: string, signal: AbortSignal | undefined, fallback?: unknown): AnySearchClientError {
-  return new AnySearchClientError(`AnySearch ${operation} aborted`, {
-    kind: 'aborted',
-    operation,
-    cause: signal?.aborted === true ? signal.reason : fallback,
-  });
-}
-function timedOut(operation: string, cause: unknown, timeoutMs = ANYSEARCH_HTTP_TIMEOUT_MS): AnySearchClientError {
-  return new AnySearchClientError(`AnySearch ${operation} timed out after ${timeoutMs} ms`, {
-    kind: 'timeout',
-    operation,
-    cause,
-  });
-}
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError';
-}
-function isSignalAborted(signal: AbortSignal | undefined): boolean {
-  return signal?.aborted === true;
-}
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-function abortable<T>(operation: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (signal === undefined) return operation;
-  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      reject(new DOMException('Aborted', 'AbortError'));
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    void operation.then(
-      (value) => {
-        signal.removeEventListener('abort', onAbort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(error instanceof Error ? error : new Error(String(error), { cause: error }));
-      },
-    );
-  });
 }
