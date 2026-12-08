@@ -95,3 +95,26 @@ export async function keySlotCap() {
   if (MAX_KEY_REFS !== 8) throw new Error(`the shared key cap moved to ${MAX_KEY_REFS}`);
   if (slots.length !== MAX_KEY_REFS) throw new Error(`the page rendered ${slots.length} key slots for a cap of ${MAX_KEY_REFS}`);
 }
+
+export async function englishVerifyReason() {
+  const definition = loadClientDefinition({
+    fetch: () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ ok: false, code: 'WEB_PROVIDER_ERROR', message: 'probe upstream HTTP 500' }), {
+          status: 500,
+          headers: { 'content-type': 'application/json' },
+        }),
+      ),
+  });
+  const page = await open({ definition });
+  const probe = findNode(page.getTree(), (entry) => entry.type === 'button' && textOf(entry) === 'Verify search');
+  assert.ok(probe, 'the page must offer a Verify search button');
+  probe.props.onClick();
+  const tree = await page.settle();
+  const message = findAll(tree, (entry) => typeof entry.props?.['data-message'] === 'string')
+    .map((entry) => textOf(entry))
+    .find((text) => text.startsWith('Verify failed'));
+  if (message === undefined) throw new Error('the failed verify probe left no message');
+  if (/[\u4e00-\u9fff]/u.test(message)) throw new Error(`the English page leaked a Chinese reason: ${message}`);
+  if (!/temporarily unavailable/u.test(message)) throw new Error(`the English reason lost its wording: ${message}`);
+}

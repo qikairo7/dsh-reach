@@ -29,7 +29,7 @@ import {
   settingsSection,
   textOf,
 } from './helpers/client-fixture.mjs';
-import { keySlotCap, partialKeySave, probeSignals } from './helpers/ui-cases.mjs';
+import { englishVerifyReason, keySlotCap, partialKeySave, probeSignals } from './helpers/ui-cases.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -934,6 +934,7 @@ invariant('C125', async () => {
 invariant('C193', partialKeySave);
 invariant('C194', probeSignals);
 invariant('C195', keySlotCap);
+invariant('C196', englishVerifyReason);
 
 function settingAt(path) {
   let node = DEFAULT_SETTINGS;
