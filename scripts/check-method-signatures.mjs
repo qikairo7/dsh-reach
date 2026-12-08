@@ -103,6 +103,55 @@ function splitParams(source, tokens, openIndex, closeIndex) {
     .join(', ');
 }
 
+function angleClose(tokens, openIndex) {
+  let depth = 0;
+  for (let index = openIndex; index < tokens.length; index += 1) {
+    const kind = tokens[index].kind;
+    if (kind === SyntaxKind.LessThanToken) depth += 1;
+    else if (kind === SyntaxKind.GreaterThanToken) depth -= 1;
+    else if (kind === SyntaxKind.GreaterThanGreaterThanToken) depth -= 2;
+    else if (kind === SyntaxKind.GreaterThanGreaterThanGreaterThanToken) depth -= 3;
+    if (depth <= 0 && kind !== SyntaxKind.LessThanToken) return index;
+  }
+  return -1;
+}
+
+function readMethod(tokens, source, nameIndex) {
+  let cursor = significant(tokens, nameIndex + 1);
+  if (cursor < tokens.length && tokens[cursor].kind === SyntaxKind.LessThanToken) {
+    const close = angleClose(tokens, cursor);
+    if (close < 0) return null;
+    cursor = significant(tokens, close + 1);
+  }
+  if (cursor >= tokens.length || tokens[cursor].kind !== SyntaxKind.OpenParenToken) return null;
+  const closeIndex = matchBracket(tokens, cursor);
+  if (closeIndex < 0) return null;
+  return {
+    params: splitParams(source, tokens, cursor, closeIndex),
+    returnType: returnTypeOf(source, tokens, closeIndex + 1),
+    closeIndex,
+  };
+}
+
+function skipMember(tokens, closeIndex, returnType) {
+  let bodyOpen = significant(tokens, closeIndex + 1);
+  if (returnType !== null) {
+    while (
+      bodyOpen < tokens.length &&
+      tokens[bodyOpen].kind !== SyntaxKind.OpenBraceToken &&
+      tokens[bodyOpen].kind !== SyntaxKind.SemicolonToken
+    )
+      bodyOpen += 1;
+  }
+  if (tokens[bodyOpen]?.kind === SyntaxKind.OpenBraceToken) {
+    const bodyClose = matchBracket(tokens, bodyOpen);
+    return bodyClose < 0 ? closeIndex : bodyClose;
+  }
+  return tokens[bodyOpen]?.kind === SyntaxKind.SemicolonToken ? bodyOpen : closeIndex;
+}
+
+const NAME_KINDS = new Set([SyntaxKind.Identifier, SyntaxKind.PrivateIdentifier, SyntaxKind.StringLiteral]);
+
 function returnTypeOf(source, tokens, from) {
   const start = significant(tokens, from);
   if (start >= tokens.length || tokens[start].kind !== SyntaxKind.ColonToken) return null;
@@ -197,29 +246,17 @@ function methodsOf(source, tokens, body) {
       continue;
     }
     if (ACCESSOR_KEYWORDS.has(token.kind)) {
+      const keywordText = source.slice(token.start, token.end);
       const nameIndex = significant(tokens, index + 1);
-      const parenIndex = significant(tokens, nameIndex + 1);
-      if (
-        nameIndex < tokens.length &&
-        tokens[nameIndex].kind === SyntaxKind.Identifier &&
-        parenIndex < tokens.length &&
-        tokens[parenIndex].kind === SyntaxKind.OpenParenToken
-      ) {
-        const closeIndex = matchBracket(tokens, parenIndex);
-        if (closeIndex < 0) break;
-        let cursor = closeIndex + 1;
-        while (
-          cursor < tokens.length &&
-          tokens[cursor].kind !== SyntaxKind.OpenBraceToken &&
-          tokens[cursor].kind !== SyntaxKind.SemicolonToken
-        ) {
-          if (tokens[cursor].kind === SyntaxKind.ColonToken) cursor += 1;
-          cursor += 1;
+      if (nameIndex < tokens.length && NAME_KINDS.has(tokens[nameIndex].kind)) {
+        const accessor = readMethod(tokens, source, nameIndex);
+        if (accessor !== null) {
+          const nameText = source.slice(tokens[nameIndex].start, tokens[nameIndex].end);
+          methods.set(`${keywordText} ${nameText}`, { params: accessor.params, returnType: accessor.returnType });
+          index = skipMember(tokens, accessor.closeIndex, accessor.returnType) + 1;
+          expectMember = true;
+          continue;
         }
-        const bodyClose = tokens[cursor]?.kind === SyntaxKind.OpenBraceToken ? matchBracket(tokens, cursor) : cursor;
-        index = bodyClose < 0 ? body.close : bodyClose + 1;
-        expectMember = true;
-        continue;
       }
       const nextOfKeyword = significant(tokens, index + 1);
       if (nextOfKeyword < tokens.length && tokens[nextOfKeyword].kind === SyntaxKind.OpenParenToken) {
@@ -227,7 +264,7 @@ function methodsOf(source, tokens, body) {
         if (closeIndex < 0) break;
         const params = splitParams(source, tokens, nextOfKeyword, closeIndex);
         const returnType = returnTypeOf(source, tokens, closeIndex + 1);
-        methods.set(source.slice(token.start, token.end), { params, returnType });
+        methods.set(keywordText, { params, returnType });
         index = closeIndex + 1;
         expectMember = false;
         continue;
@@ -235,32 +272,14 @@ function methodsOf(source, tokens, body) {
       index += 1;
       continue;
     }
-    const next = significant(tokens, index + 1);
-    if (token.kind === SyntaxKind.Identifier && next < tokens.length && tokens[next].kind === SyntaxKind.OpenParenToken) {
-      const closeIndex = matchBracket(tokens, next);
-      if (closeIndex < 0) break;
-      const params = splitParams(source, tokens, next, closeIndex);
-      const returnType = returnTypeOf(source, tokens, closeIndex + 1);
-      methods.set(source.slice(token.start, token.end), { params, returnType });
-      const afterType = significant(tokens, closeIndex + 1);
-      let bodyOpen = afterType;
-      if (returnType !== null) {
-        while (
-          bodyOpen < tokens.length &&
-          tokens[bodyOpen].kind !== SyntaxKind.OpenBraceToken &&
-          tokens[bodyOpen].kind !== SyntaxKind.SemicolonToken
-        )
-          bodyOpen += 1;
-      }
-      if (tokens[bodyOpen]?.kind === SyntaxKind.OpenBraceToken) {
-        const bodyClose = matchBracket(tokens, bodyOpen);
-        index = bodyClose < 0 ? body.close : bodyClose + 1;
+    if (NAME_KINDS.has(token.kind)) {
+      const method = readMethod(tokens, source, index);
+      if (method !== null) {
+        methods.set(source.slice(token.start, token.end), { params: method.params, returnType: method.returnType });
+        index = skipMember(tokens, method.closeIndex, method.returnType) + 1;
         expectMember = true;
         continue;
       }
-      index = bodyOpen + 1;
-      expectMember = true;
-      continue;
     }
     if (OPENERS.has(token.kind)) {
       const close = matchBracket(tokens, index);
