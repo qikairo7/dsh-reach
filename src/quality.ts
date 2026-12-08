@@ -1,5 +1,6 @@
 import type { WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import { isAbortLike, webError } from './errors.ts';
+import { isInternalDeadline } from './deadline.ts';
 import { hostMatchesDomain, normalizeHostname } from './host.ts';
 import { sortByAuthority } from './authority.ts';
 import { isAiQuery, qualityPair } from './intent.ts';
@@ -114,10 +115,6 @@ function firstContent(results: WebSearchResult[]): string | undefined {
     if (typeof result.content === 'string' && result.content.length > 0) return result.content;
   }
   return undefined;
-}
-
-function isInternalDeadline(signal: AbortSignal | undefined): boolean {
-  return signal?.aborted === true && signal.reason?.name === 'TimeoutError';
 }
 
 function hasOfficialSource(successes: SuccessEntry[], domains: string[]): boolean {

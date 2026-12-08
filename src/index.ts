@@ -273,7 +273,7 @@ export function apply(ctx: Context, config: PluginConfig): void {
   const fetchRegistry = providers as FetchRegistry;
   const autoFetch = new AutoFetchProvider({ settings, providers: fetchRegistry, debug: trailSink });
   const enrichmentFetcher = {
-    fetch: (request: WebFetchRequest, signal?: AbortSignal) => autoFetch.fetch(request, signal, { order: settings().fetchOrder }),
+    fetch: (request: WebFetchRequest, signal?: AbortSignal) => autoFetch.fetch(request, signal),
   };
   ctx.web.registerSearchProvider(
     new AutoSearchProvider({

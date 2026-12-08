@@ -1,5 +1,5 @@
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
-import { errorMessage, webError } from '../errors.ts';
+import { errorMessage, hasErrorCode, webError } from '../errors.ts';
 import { ProviderRunner, ProviderSkipError } from '../providerRunner.ts';
 import type { RunnerSettings } from '../providerRunner.ts';
 import { ResultCache } from '../cache.ts';
@@ -75,12 +75,6 @@ interface AutoFetchProviderOptions {
 }
 
 const MAX_WEAK_FALLBACKS = 1;
-
-export { internalDeadlineMs } from '../deadline.ts';
-
-function hasErrorCode(error: unknown, code: string): boolean {
-  return (typeof error === 'object' || typeof error === 'function') && error !== null && 'code' in error && error.code === code;
-}
 
 function isFreeTier(name: string): boolean {
   return providerEntry(name)?.tier !== 'paid';
@@ -226,7 +220,7 @@ export class AutoSearchProvider {
     let fastProviders: readonly string[] = fastOrder(request.query, settings, intent) ?? Object.keys(this.providers);
     const primary = typeof settings.fastPrimaryProvider === 'string' ? settings.fastPrimaryProvider.trim() : '';
     if (primary.length > 0 && fastProviders.includes(primary)) {
-      fastProviders = [primary, ...fastProviders.filter((name) => name !== primary)].slice(0, 1 + (settings.fastMaxFallbacks ?? 1));
+      fastProviders = [primary, ...fastProviders.filter((name) => name !== primary)];
     }
     if (settings.xTools?.enabled === true && wantsX(request.query)) {
       fastProviders = ['x', ...fastProviders.filter((name) => name !== 'x')];
@@ -238,13 +232,20 @@ export class AutoSearchProvider {
       fastProviders = ['xhs', ...fastProviders.filter((name) => name !== 'xhs')];
     }
     if (mode === 'fast') {
-      routed.fastHead = { name: fastProviders[0], timeoutMs: fastHeadBudgetMs(settings) };
+      for (const name of this.runner.candidates('search', fastProviders)) {
+        if ((await this.runner.inspect(name, 'search')).provider !== undefined) {
+          routed.fastHead = { name, timeoutMs: fastHeadBudgetMs(settings) };
+          break;
+        }
+      }
     }
     result ??= await this.runner.run({
       capability: 'search',
       order: fastProviders,
       request: routed,
       signal,
+      deadlineSignal: deadline,
+      maxAttempts: 1 + (settings.fastMaxFallbacks ?? 1),
       weak: WEAK_SEARCH,
     });
 
@@ -325,11 +326,11 @@ export class AutoFetchProvider {
     const settings = this.settings();
     let effectiveOrder = order ?? this.defaultOrder(settings);
     let siteProvider: string | undefined;
-    if (order === undefined && githubFetchTarget(request.url) !== undefined) {
+    if (githubFetchTarget(request.url) !== undefined) {
       siteProvider = 'github';
       effectiveOrder = ['github', ...effectiveOrder.filter((name) => name !== 'github')];
     }
-    if (order === undefined && this.providers.bilibili?.available() === true && bilibiliFetchTarget(request.url) !== undefined) {
+    if (this.providers.bilibili?.available() === true && bilibiliFetchTarget(request.url) !== undefined) {
       siteProvider = 'bilibili';
       effectiveOrder = ['bilibili', ...effectiveOrder.filter((name) => name !== 'bilibili')];
     }

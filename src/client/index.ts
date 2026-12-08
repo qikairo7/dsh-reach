@@ -1518,7 +1518,7 @@ interface PluginCtx {
         hFastPrimaryProvider:
           'Backend id, for example keenable. Empty follows the role table order, or the default order with intent routing off.',
         fFastMaxFallbacks: 'Fast fallbacks',
-        hFastMaxFallbacks: 'How many more backends to try after the first one fails (0-5).',
+        hFastMaxFallbacks: 'How many more backends to try after the first one fails (0-5); the default 5 walks the whole fast prefix.',
         fCleanExtractProviders: 'Clean extraction engines',
         hCleanExtractProviders: 'Comma-separated backend ids, in preference order.',
         fIntentRouting: 'Intent routing',
@@ -1860,7 +1860,7 @@ interface PluginCtx {
         fFastPrimaryProvider: '快速模式首选后端',
         hFastPrimaryProvider: '后端 id，例如 keenable；留空按角色表顺序，关掉意图路由时按默认顺序。',
         fFastMaxFallbacks: '快速模式回退家数',
-        hFastMaxFallbacks: '首选失败后再试几家（0-5）。',
+        hFastMaxFallbacks: '首选失败后再试几家（0-5）；默认 5 表示把快速前缀试完，没配 Key 被跳过的后端不占名额。',
         fCleanExtractProviders: '干净抓取抽取引擎',
         hCleanExtractProviders: '逗号分隔的后端 id，按优先顺序。',
         fIntentRouting: '意图路由',

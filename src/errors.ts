@@ -42,6 +42,10 @@ export function isAbortLike(error: unknown): boolean {
   return isErrorLike(error) && (error.code === 'WEB_ABORTED' || error.name === 'AbortError');
 }
 
+export function hasErrorCode(error: unknown, code: string): boolean {
+  return (typeof error === 'object' || typeof error === 'function') && error !== null && 'code' in error && error.code === code;
+}
+
 export type WebErrorCode =
   | 'WEB_ABORTED'
   | 'WEB_BLOCKED_URL'

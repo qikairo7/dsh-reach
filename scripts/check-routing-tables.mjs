@@ -23,6 +23,16 @@ import {
   d15RemainingMsFloor,
 } from './routing-tables/deadlines.mjs';
 import {
+  c186SearchHandsInternalDeadlineToRunner,
+  c187FastFallbackCapStandsAlone,
+  c188RealtimeDistinguishesInternalDeadlineFromCancel,
+  c189FetchOrderKeepsSiteRouting,
+  c191FallbackCapCountsOnlyRealAttempts,
+  c192DefaultConfigWalksSixBackends,
+  d34EnrichmentFetcherUsesDefaultOrder,
+  d33HasErrorCodeLivesInErrors,
+} from './routing-tables/runtime.mjs';
+import {
   c41AihotTailStrip,
   c42ZhihuHostRouting,
   c43KeenableExaOperators,
@@ -74,6 +84,12 @@ const CHECKS = [
   ['C35B', c35bFloorProviderKeepsCallerSignal],
   ['C36', c36DeadlineConstantsAndDateBounds],
   ['C37', c37CallerCancellationAtEveryStage],
+  ['C186', c186SearchHandsInternalDeadlineToRunner],
+  ['C187', c187FastFallbackCapStandsAlone],
+  ['C188', c188RealtimeDistinguishesInternalDeadlineFromCancel],
+  ['C189', c189FetchOrderKeepsSiteRouting],
+  ['C191', c191FallbackCapCountsOnlyRealAttempts],
+  ['C192', c192DefaultConfigWalksSixBackends],
   ['C41', c41AihotTailStrip],
   ['C42', c42ZhihuHostRouting],
   ['C43', c43KeenableExaOperators],
@@ -108,6 +124,8 @@ const CHECKS = [
   ['D26', d26GithubFetchTargetShapes],
   ['D26B', d26bBilibiliFetchTargetShapes],
   ['D28', d28NewsYearTableRebuilds],
+  ['D34', d34EnrichmentFetcherUsesDefaultOrder],
+  ['D33', d33HasErrorCodeLivesInErrors],
 ];
 
 let passed = 0;

@@ -42,6 +42,7 @@ interface RunOptions<Request, Result> {
   signal?: AbortSignal;
   weak?: WeakPolicy<Result>;
   deadlineSignal?: AbortSignal;
+  maxAttempts?: number;
 }
 
 function allowedFailureClasses(settings: RunnerSettings): Set<string> {
@@ -199,7 +200,7 @@ export class ProviderRunner<Request, Result> {
     }
   }
 
-  async run({ capability, order, request, signal, weak, deadlineSignal }: RunOptions<Request, Result>): Promise<Result> {
+  async run({ capability, order, request, signal, weak, deadlineSignal, maxAttempts }: RunOptions<Request, Result>): Promise<Result> {
     const allowed = allowedFailureClasses(this.settings());
     const attempts: string[] = [];
     const tried: string[] = [];
@@ -207,14 +208,17 @@ export class ProviderRunner<Request, Result> {
     let weakName: string | undefined;
     let weakResult: Result | undefined;
     let weakFallbacks = 0;
+    let realAttempts = 0;
     for (const name of order) {
       const chasing = weakResult !== undefined;
       if (weakResult !== undefined && (weak === undefined || !weak.isFree(name) || weakFallbacks >= weak.maxFallbacks)) {
         this.recordTrail(capability, tried, [weakName]);
         return weakResult;
       }
+      if (maxAttempts !== undefined && realAttempts >= maxAttempts) break;
       try {
         const result = await this.attempt(name, capability, request, signal);
+        realAttempts += 1;
         tried.push(name);
         if (weak === undefined || !weak.isWeak(result)) {
           this.recordTrail(capability, tried, [name]);
@@ -228,6 +232,7 @@ export class ProviderRunner<Request, Result> {
           attempts.push(error.reason);
           continue;
         }
+        realAttempts += 1;
         if (!isRecoverable(error) || !allowed.has(classifyFailure(error))) {
           tried.push(name);
           this.recordTrail(capability, tried, []);
