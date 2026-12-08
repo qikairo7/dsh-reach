@@ -17,9 +17,7 @@ import { XProvider } from '../../src/providers/x.ts';
 import { BilibiliProvider } from '../../src/providers/bilibili.ts';
 import { XhsProvider } from '../../src/providers/xhs.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from '../../src/providers/zhihu.ts';
-import { setSenderForTests } from '../../src/tools/x/http.ts';
-import { setSenderForTests as setBiliSender } from '../../src/tools/bili/http.ts';
-import { setSenderForTests as setXhsSender } from '../../src/tools/xhs/http.ts';
+import { toolWires } from '../../src/tools/wire.ts';
 import {
   ROOT,
   SEARCH_QUERY,
@@ -154,14 +152,7 @@ export async function runCase(id, method, options = {}) {
   const respond = options.respond ?? entry.responds[method];
   if (respond === undefined) throw new Error(`${id} has no ${method} fixture`);
   const transport = createTransport(respond);
-  const restoreSender =
-    id === 'x'
-      ? setSenderForTests(senderFor(transport))
-      : id === 'bilibili'
-        ? setBiliSender(senderFor(transport))
-        : id === 'xhs'
-          ? setXhsSender(senderFor(transport))
-          : undefined;
+  const restoreSender = toolWires[id]?.setSenderForTests(senderFor(transport));
   const originalFetch = globalThis.fetch;
   if (id !== 'x' && id !== 'xhs') globalThis.fetch = transport.impl;
   const provider = providerFor(id, options.settings ?? defaultSettings(), transport, options.resolveKey ?? defaultResolverFor(id));

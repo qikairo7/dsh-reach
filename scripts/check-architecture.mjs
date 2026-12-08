@@ -18,7 +18,7 @@ export const ENV_ALLOWED_FILES = Object.freeze(['src/credentials.ts', 'src/host.
 
 export const FETCH_ALLOWED_FILES = Object.freeze(['src/http.ts', 'src/providers/http.ts', 'src/providers/anysearchClient.ts']);
 
-export const WREQ_ALLOWED_FILES = Object.freeze(['src/tools/bili/http.ts', 'src/tools/x/http.ts', 'src/tools/xhs/http.ts']);
+export const WREQ_ALLOWED_FILES = Object.freeze(['src/tools/wire.ts']);
 
 const BROWSER_HALF = 'src/client/';
 

@@ -4,7 +4,8 @@ import { readSubtitleTracks, renderSubtitles } from '../../src/tools/bili/subtit
 import { playerInfo, videoInfo } from '../../src/tools/bili/api.ts';
 import { readJson as readBiliJson } from '../../src/tools/bili/errors.ts';
 import { searchNotes } from '../../src/tools/xhs/api.ts';
-import { createHttp, setSenderForTests as setXhsSender, XHS_BROWSER } from '../../src/tools/xhs/http.ts';
+import { createHttp, XHS_BROWSER } from '../../src/tools/xhs/http.ts';
+import { toolWires } from '../../src/tools/wire.ts';
 import { XhsState, XHS_USER_AGENT } from '../../src/tools/xhs/state.ts';
 import { readJson as readXhsJson } from '../../src/tools/xhs/errors.ts';
 import { loadPlatformModule } from '../../src/tools/xhs/vm.ts';
@@ -133,7 +134,7 @@ const CATBUS_XHS_BUSINESS_POST = [
 export async function e4CatbusXhsSignedSearchShape() {
   const a1 = ['gate', 'fake', 'a'.repeat(42)].join('-');
   const calls = [];
-  const restore = setXhsSender(async (prepared) => {
+  const restore = toolWires.xhs.setSenderForTests(async (prepared) => {
     calls.push(prepared);
     return new Response(JSON.stringify({ success: true, code: 0, data: { items: [] } }), {
       status: 200,

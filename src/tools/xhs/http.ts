@@ -1,5 +1,5 @@
-import type { BrowserProfile, Transport } from 'wreq-js';
-import { webError } from '../../errors.ts';
+import type { BrowserProfile } from 'wreq-js';
+import { toolWires } from '../wire.ts';
 import { XhsError } from './errors.ts';
 import { signFull } from './sign.ts';
 import type { XhsState } from './state.ts';
@@ -39,49 +39,7 @@ export interface SignedRequest {
   body: string;
 }
 
-interface SenderOptions {
-  browser?: BrowserProfile;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-}
-
-type Sender = (prepared: SignedRequest, options: SenderOptions) => Promise<Response>;
-
-let sender: Sender | null = null;
-const transports = new Map<string, Promise<Transport>>();
 let xraySequence = Math.floor(Math.random() * 0x7fffff);
-
-export function setSenderForTests(fn: Sender): () => void {
-  const previous = sender;
-  sender = fn;
-  return () => {
-    sender = previous;
-  };
-}
-
-function wreqTransport(browser: BrowserProfile): Promise<Transport> {
-  const slot = String(browser);
-  let pending = transports.get(slot);
-  if (pending === undefined) {
-    pending = import('wreq-js').then((wreq) => wreq.createTransport({ browser, os: 'windows' }));
-    transports.set(slot, pending);
-  }
-  return pending;
-}
-
-async function defaultSender(request: SignedRequest, options: SenderOptions): Promise<Response> {
-  const wreq = await import('wreq-js');
-  return wreq.fetch(request.url, {
-    method: request.method,
-    headers: request.headers,
-    body: request.body,
-    transport: await wreqTransport(options.browser as BrowserProfile),
-    timeout: options.timeoutMs,
-    redirect: 'manual',
-    disableDefaultHeaders: true,
-    signal: options.signal,
-  });
-}
 
 function xrayTraceId(now: number): string {
   xraySequence = (xraySequence + 1) & 0x7fffff;
@@ -162,17 +120,8 @@ export function signedPost(state: XhsState, apiOrigin: string, api: string, data
 
 export function createHttp(browser: BrowserProfile, timeoutMs: number) {
   return {
-    async send(request: SignedRequest, signal?: AbortSignal): Promise<Response> {
-      const aborted = (): boolean => signal?.aborted === true;
-      if (aborted()) throw webError('小红书请求已取消', 'WEB_ABORTED', { cause: signal?.reason });
-      try {
-        return await (sender ?? defaultSender)(request, { browser, timeoutMs, signal });
-      } catch (error) {
-        if (aborted()) throw webError('小红书请求已取消', 'WEB_ABORTED', { cause: signal?.reason ?? error });
-        throw error instanceof XhsError
-          ? error
-          : new XhsError(`小红书网络错误：${error instanceof Error ? error.message : String(error)}`, 'XHS_NETWORK');
-      }
+    send(request: SignedRequest, signal?: AbortSignal): Promise<Response> {
+      return toolWires.xhs.send(request, { browser, timeoutMs, signal });
     },
   };
 }
