@@ -114,7 +114,11 @@ async function main() {
     filesWithHits += 1;
     totalLines += found.length;
     for (const line of found) {
-      lines.push(listMode ? `${file.path}:${line}` : `::error file=${file.path},line=${line}::comment not allowed`);
+      lines.push(
+        listMode
+          ? `${file.path}:${line}`
+          : `::error file=${file.path},line=${line}::comment not allowed: express intent through names, functions, and types`,
+      );
     }
   }
   for (const line of lines) console.log(line);

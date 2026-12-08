@@ -27,7 +27,7 @@ const README_SUMMARIES = [
   { file: 'README.md', limit: 160 },
   { file: 'docs/README.en.md', limit: 100 },
 ];
-const ROOT_INSTRUCTIONS_MAX_LINES = 200;
+const ROOT_INSTRUCTIONS_MAX_LINES = 80;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 const FENCE = /^\s*(`{3,}|~{3,})/u;
 const PUBLIC_DOCS = [/^README.*\.md$/u, /^CONTRIBUTING.*\.md$/u, /^AGENTS\.md$/u, /^docs\/.*\.md$/u, /^THIRD_PARTY_NOTICES\.md$/u];
@@ -346,7 +346,7 @@ invariant('C56', async () => {
   const stray = files.filter((file) => file.startsWith('docs/') && !SHIPPED_DOCS.has(file));
   report(stray, 'no docs/ file may ride along in the package');
   const tests = files.filter((file) => /^dist\/.*\.test\.js$/u.test(file));
-  report(tests, 'no test file may ride along in dist/');
+  report(tests, 'no test file may ride along in dist/; unit tests are not accepted, put behavior tests in e2e/');
 });
 
 invariant('C61', () => {
@@ -471,7 +471,7 @@ invariant('C76', async () => {
   assert.ok(files.length > 100, `only ${files.length} tracked files to scan; the scan drifted`);
   report(
     files.filter((file) => !E2E_DIR.test(file) && (UNIT_TEST_DIR.test(file) || UNIT_TEST_FILE.test(file))),
-    '不写单元测试：*.test.*、*.spec.*、tests/、__tests__/、spec/ 都不收；行为测试放 e2e/',
+    '不写单元测试：*.test.*、*.spec.*、tests/、__tests__/、spec/ 都不收；行为测试放 e2e/；确定性的静态门禁不算单元测试，pnpm check 照常跑',
   );
 });
 

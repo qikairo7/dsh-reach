@@ -53,9 +53,9 @@ pnpm install --frozen-lockfile
 pnpm check
 ```
 
-When `pnpm check` exits with code 0, the environment is ready. It runs the type check, the build, the syntax check, lint, format, the invariant gates, and the documentation check.
+Run `pnpm check` after a change; `scripts.check` in `package.json` is the list of what it runs.
 
-To try the plugin inside DeepSeek Harness, follow "Install from source" in the README. The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md) describes every field.
+To try the plugin inside DeepSeek Harness, follow the "Install" section in the README. The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md) describes every field.
 
 ## Live verification
 
@@ -138,13 +138,8 @@ docs(contributing): rewrite the guide for the fork flow
 
 ## Code style
 
-Sources are guarded by oxlint, prettier, and tsc, and every command runs inside `pnpm check`.
-
-- Write no code comments. Express intent through names, functions, and types.
-- Write no unit tests. Put behavior and functional tests in `e2e/`, follow real user paths, and prefer real endpoints to stubs.
+- Put behavior and functional tests in `e2e/`, follow real user paths, and prefer real endpoints to stubs.
 - Back every conclusion with data from a real run, and compare before and after in a table.
-- Run `pnpm docs:gen` after you change `src/catalog.ts` or `src/settings.ts`.
-- Keep the documentation bilingual. Change both sides in one pull request.
 
 ## DCO sign-off
 
