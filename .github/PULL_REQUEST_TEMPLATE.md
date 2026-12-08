@@ -25,11 +25,6 @@ English contributions are welcome. Read [docs/CONTRIBUTING.en.md](https://github
 
 <!-- 写红了什么、绿了什么，贴命令与结果。 -->
 
-## 参与方式
-
-- [ ] 有人参与了实现或评审
-- [ ] 完全由代理生成
-
 ## 其他说明
 
 <!-- 可选 -->
