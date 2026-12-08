@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   node scripts/verify-translation-pairing.mjs --write docs/REVIEW.md
 /review-rules:
-  en: 8a7c6add34c24ba4
-  zh: 35ff1c20a309e411
+  en: b97f73f6f9356087
+  zh: b5fa86acc984c1b1
 /review-rules/how-to-read:
   en: 028715a2ce769ec9
   zh: 09338aa309a6d452
@@ -18,29 +18,29 @@
   en: 1b844ac3e6e5a414
   zh: 3aadbad4df6ba6c3
 /review-rules/terrain-and-the-canonical-layer/what-is-not-a-finding:
-  en: f533116b818123b1
-  zh: fb03d79900e10c8c
+  en: 2305955b38bbab19
+  zh: 8709e0570e81a529
 /review-rules/quality-bar-and-rule-tables:
-  en: 79c7d4d4c0c1f3b6
-  zh: efcc2212cae68878
+  en: 744af234af3d857a
+  zh: d1fdab5b38e6f6e0
 /review-rules/quality-bar-and-rule-tables/a-structure-and-maintainability-11-rules-:
   en: bce015cf38c29c59
   zh: 885f84e5ed2633ef
-/review-rules/quality-bar-and-rule-tables/b-correctness-and-async-13-rules-:
-  en: d7545d13b7b2ba11
-  zh: 0f29adcff8fba37f
-/review-rules/quality-bar-and-rule-tables/c-safety-and-boundaries-6-rules-:
-  en: 7ee3ceb95fae12c0
-  zh: 706937b6b1ce1ef5
-/review-rules/quality-bar-and-rule-tables/d-repository-incident-rules-14-rules-:
-  en: 2006d4928b72326f
-  zh: 985cb8b0d7747478
+/review-rules/quality-bar-and-rule-tables/b-correctness-and-async-10-rules-:
+  en: 258362af69a8de99
+  zh: 3cc08a811e3be565
+/review-rules/quality-bar-and-rule-tables/c-safety-and-boundaries-2-rules-:
+  en: a11b3f45c397ec7f
+  zh: 5c78dcf9c853a362
+/review-rules/quality-bar-and-rule-tables/d-repository-incident-rules-8-rules-:
+  en: a429eec614716730
+  zh: 7948f55da0fc704a
 /review-rules/quality-bar-and-rule-tables/gate-handover:
-  en: 59e745aead574531
-  zh: c1979974168f1bb3
+  en: 86068e6a4e34dd44
+  zh: bfb9719d1cc6b3df
 /review-rules/quality-bar-and-rule-tables/mount-rules-by-path:
-  en: c187ad861f86c4f2
-  zh: e54195790304ac7d
+  en: 1bee82e385484de5
+  zh: df1e806ed96e39e9
 /review-rules/severity-and-output:
   en: ac04c4e131df3004
   zh: 8d14fb0adafb3339
