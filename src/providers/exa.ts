@@ -20,7 +20,6 @@ import {
 } from './shared.ts';
 
 export const EXA_PROVIDER_ID = 'exa';
-export const EXA_DEFAULT_BASE_URL = 'https://api.exa.ai';
 
 export interface ExaRouterSettings {
   exa: { enabled?: boolean; apiKeyEnv?: string; baseURL: string };
