@@ -211,6 +211,8 @@ interface RequestOptions {
   redirect?: 'error' | 'follow' | 'manual';
   parse?: 'json' | 'text';
   assertPublic?: boolean;
+  maxBytes?: number;
+  tooLargeCode?: string;
 }
 
 export async function requestJSON<T = unknown>(
@@ -229,6 +231,8 @@ export async function requestJSON<T = unknown>(
     redirect = 'error',
     parse = 'json',
     assertPublic = false,
+    maxBytes,
+    tooLargeCode,
   } = options;
 
   if (assertPublic) {
@@ -291,7 +295,8 @@ export async function requestJSON<T = unknown>(
       operation,
       timeoutMs,
       timeoutCode,
-      tooLargeCode: 'WEB_PROVIDER_ERROR',
+      tooLargeCode: tooLargeCode ?? 'WEB_PROVIDER_ERROR',
+      ...(maxBytes === undefined ? {} : { maxBytes }),
     });
   } finally {
     clearTimeout(timer);
