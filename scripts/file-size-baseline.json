@@ -1,8 +1,6 @@
 {
   "files": {
     "scripts/check-fetch-safety.mjs": 1274,
-    "scripts/check-provider-contract.mjs": 1711,
-    "scripts/check-routing-tables.mjs": 2427,
     "src/client/index.ts": 3362
   }
 }

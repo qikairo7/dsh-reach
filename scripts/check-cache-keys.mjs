@@ -9,31 +9,11 @@ import { AutoFetchProvider, AutoSearchProvider } from '../src/providers/router.t
 import { QualityEngine } from '../src/quality.ts';
 import { ProviderRunner } from '../src/providerRunner.ts';
 import { SETTINGS_SPEC, resolveSettings } from '../src/settings.ts';
+import { Skipped, equal, ok, same } from './gates-lib.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
 };
-
-class Skipped extends Error {
-  constructor(reason) {
-    super(reason);
-    this.name = 'Skipped';
-  }
-}
-
-function ok(condition, message) {
-  if (condition !== true) throw new Error(message);
-}
-
-function same(actual, expected, message) {
-  const left = JSON.stringify(actual);
-  const right = JSON.stringify(expected);
-  if (left !== right) throw new Error(`${message}: expected ${right}, got ${left}`);
-}
-
-function equal(actual, expected, message) {
-  if (Object.is(actual, expected) !== true) throw new Error(`${message}: expected ${String(expected)}, got ${String(actual)}`);
-}
 
 function valueAt(settings, path) {
   return path.split('.').reduce((value, key) => value[key], settings);

@@ -167,10 +167,10 @@ export async function c65NoPaidMarkersInSource() {
 }
 
 export async function c66NoPaidMarkersInScripts() {
-  const entries = await readdir('scripts', { withFileTypes: true });
+  const entries = await readdir('scripts', { withFileTypes: true, recursive: true });
   const files = entries
     .filter((entry) => entry.isFile() && /\.(?:js|mjs)$/u.test(entry.name))
-    .map((entry) => `scripts/${entry.name}`)
+    .map((entry) => relative('.', join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
     .sort();
   if (files.length === 0) throw new Error('scripts/ 里扫不到任何脚本');
   const hits = [];

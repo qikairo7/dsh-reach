@@ -9,13 +9,16 @@ import { lineOf, lineStarts, rootOf, tokenize } from './gates-lib.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHARED = 'scripts/gates-lib.mjs';
 const GATE_ROOT = 'scripts';
+const SKIPPED_TREES = ['scripts/verify-live/'];
 const HELPER_ROOT = 'scripts/helpers';
+const MODULE_ROOT = 'scripts/routing-tables';
 const DEFINITIONS = new Set([
   SyntaxKind.FunctionKeyword,
   SyntaxKind.ClassKeyword,
   SyntaxKind.ConstKeyword,
   SyntaxKind.LetKeyword,
   SyntaxKind.VarKeyword,
+  SyntaxKind.AsyncKeyword,
 ]);
 const PUBLIC_HELPERS = [
   'ok',
@@ -86,22 +89,12 @@ export function localDefinitions(text, reserved) {
 }
 
 export async function gateSources(root) {
-  const files = [];
-  for (const entry of await readdir(join(root, GATE_ROOT), { withFileTypes: true })) {
-    if (!entry.isFile() || !/^check-.+\.mjs$/u.test(entry.name)) continue;
-    files.push(`${GATE_ROOT}/${entry.name}`);
-  }
-  let helpers = [];
-  try {
-    helpers = await readdir(join(root, HELPER_ROOT), { withFileTypes: true, recursive: true });
-  } catch {
-    helpers = [];
-  }
-  for (const entry of helpers) {
+  const found = [];
+  for (const entry of await readdir(join(root, GATE_ROOT), { withFileTypes: true, recursive: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.mjs')) continue;
-    files.push(relative(root, join(entry.parentPath, entry.name)).replaceAll('\\', '/'));
+    found.push(relative(root, join(entry.parentPath, entry.name)).replaceAll('\\', '/'));
   }
-  return files.filter((file) => file !== SHARED).sort();
+  return found.filter((file) => file !== SHARED && !SKIPPED_TREES.some((tree) => file.startsWith(tree))).sort();
 }
 
 export async function duplicateProblems(root) {
@@ -180,6 +173,7 @@ async function fixtureRoot() {
   const root = await mkdtemp(join(tmpdir(), 'gate-helpers-'));
   await mkdir(join(root, GATE_ROOT), { recursive: true });
   await mkdir(join(root, HELPER_ROOT), { recursive: true });
+  await mkdir(join(root, MODULE_ROOT), { recursive: true });
   await writeFile(join(root, SHARED), SHARED_SAMPLE);
   return { root, writeFile, GATE_ROOT, HELPER_ROOT };
 }
@@ -244,6 +238,25 @@ const CASES = [
       const real = await duplicateProblems(ROOT);
       if (real.shared.includes('lineOf') !== true) throw new Error(`the real ${SHARED} must export lineOf, got ${real.shared.join(', ')}`);
       return `a local copy of an exported scanner helper is flagged as shadowing; ${SHARED} exports ${real.shared.join(', ')}`;
+    },
+  ],
+  [
+    'C190',
+    async () => {
+      const fixture = await fixtureRoot();
+      await fixture.writeFile(join(fixture.root, `${MODULE_ROOT}/copied.mjs`), LEAKY_GATE);
+      const split = await duplicateProblems(fixture.root);
+      if (split.duplicate.length !== 1 || !split.duplicate[0].startsWith(`${MODULE_ROOT}/copied.mjs:`)) {
+        throw new Error(
+          `a gate module under ${MODULE_ROOT} that redefines ok, equal, Skipped and withRecordingFetch must be reported, got ${split.duplicate.join(' | ')}`,
+        );
+      }
+      const scanned = await gateSources(ROOT);
+      for (const moduleRoot of ['scripts/routing-tables/', 'scripts/provider-contract/']) {
+        if (!scanned.some((file) => file.startsWith(moduleRoot)))
+          throw new Error(`the real scan must reach ${moduleRoot}, got ${scanned.length} file(s) none of them there`);
+      }
+      return `a hand-copied ok, equal, Skipped and withRecordingFetch under ${MODULE_ROOT} is caught: ${split.duplicate[0]}`;
     },
   ],
 ];

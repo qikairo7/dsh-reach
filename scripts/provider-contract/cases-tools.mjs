@@ -1,0 +1,386 @@
+import { resolveSettings } from '../../src/settings.ts';
+import { mapBingSearch, unwrapBingUrl } from '../../src/providers/bing.ts';
+import { readSubtitleTracks, renderSubtitles } from '../../src/tools/bili/subtitles.ts';
+import { searchNotes } from '../../src/tools/xhs/api.ts';
+import { createHttp, setSenderForTests as setXhsSender, XHS_BROWSER } from '../../src/tools/xhs/http.ts';
+import { XhsState, XHS_USER_AGENT } from '../../src/tools/xhs/state.ts';
+import { json, html } from './respond.mjs';
+import { SEARCH_QUERY } from './fixtures.mjs';
+import { createTransport, noKeyResolver, providerFor, runCase, clone, applyPatch, defaultSettings, assertSearchShape } from './lib.mjs';
+
+export async function e1WbiVectorsPinnedBeforeLive() {
+  const { mixinKey, encWbi } = await import('../../src/tools/bili/wbi.ts');
+  const img = 'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png';
+  const sub = 'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png';
+  const key = mixinKey(img, sub);
+  if (key !== 'ea1db124af3c7062474693fa704f4ff8') {
+    throw new Error(`WBI mixin key drifted: ${key}`);
+  }
+  const rid = (pairs) => pairs.find(([name]) => name === 'w_rid')?.[1];
+  const video = rid(
+    encWbi(
+      [
+        ['search_type', 'video'],
+        ['keyword', '原神'],
+        ['page', 1],
+      ],
+      key,
+      1700000000,
+    ),
+  );
+  if (video !== '82b5687d9f4236dc187242200519d347') throw new Error(`WBI video w_rid drifted: ${String(video)}`);
+  const article = rid(
+    encWbi(
+      [
+        ['search_type', 'article'],
+        ['keyword', '原神 攻略'],
+        ['page', 2],
+      ],
+      key,
+      1700000000,
+    ),
+  );
+  if (article !== '9c5daab4e815ed5714e7c47efcb0f703') throw new Error(`WBI article w_rid drifted: ${String(article)}`);
+  return 'mixin key + 2 fixed signatures';
+}
+
+function catbusMulberry32(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+export async function e2DmImgFixedVector() {
+  const { dmImgParams } = await import('../../src/tools/bili/sign.ts');
+  const { mixinKey, encWbi } = await import('../../src/tools/bili/wbi.ts');
+
+  const DM_STR = 'V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ';
+  const DM_COVER =
+    'QU5HTEUgKE5WSURJQSwgTlZJRElBIEdlRm9yY2UgUlRYIDUwNjAgVGkgKDB4MDAwMDJEMDQpIERpcmVjdDNEMTEgdnNfNV8wIHBzXzVfMCwgRDNEMTEpR29vZ2xlIEluYy4gKE5WSURJQQ';
+  const EMPTY_LIST = '[]';
+  const TWO_LIST =
+    '[{"x":2881,"y":-2732,"z":0,"timestamp":38830,"k":79,"type":0},{"x":3033,"y":-2527,"z":229,"timestamp":38950,"k":91,"type":1}]';
+  const catbusSeedOneVectors = [
+    [0, false, EMPTY_LIST, '{"ds":[],"wh":[7745,9144,51],"of":[99,198,99]}'],
+    [
+      0,
+      true,
+      EMPTY_LIST,
+      '{"ds":[{"t":7,"c":"dnVpX2J1dHRvbiB2dWlfcGFnZW5hdGlvbi0tYnRuIHZ1aV9wYWdlbmF0aW9uLS1idG4tc2lkZQ","p":[7477,96,5200],"s":[327,721,974]}],"wh":[7745,9144,51],"of":[99,198,99]}',
+    ],
+    [2, false, TWO_LIST, '{"ds":[],"wh":[7696,9013,47],"of":[55,110,55]}'],
+    [
+      2,
+      true,
+      TWO_LIST,
+      '{"ds":[{"t":7,"c":"dnVpX2J1dHRvbiB2dWlfcGFnZW5hdGlvbi0tYnRuIHZ1aV9wYWdlbmF0aW9uLS1idG4tc2lkZQ","p":[6452,64,3859],"s":[308,728,1077]}],"wh":[7696,9013,47],"of":[55,110,55]}',
+    ],
+  ];
+  for (const [sampleCount, withDs, list, inter] of catbusSeedOneVectors) {
+    const expected = [
+      ['dm_img_list', list],
+      ['dm_img_str', DM_STR],
+      ['dm_cover_img_str', DM_COVER],
+      ['dm_img_inter', inter],
+    ];
+    const actual = dmImgParams({ sampleCount, withDs, random: catbusMulberry32(1) });
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      throw new Error(
+        `dm_img 参数漂移 sampleCount=${sampleCount} withDs=${withDs}：${JSON.stringify(actual)}（catbus 向量，来源：catbus 的 dm_img 离线脚本）`,
+      );
+    }
+  }
+  const key = mixinKey(
+    'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',
+    'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png',
+  );
+  const dm = dmImgParams({ random: catbusMulberry32(1) });
+  const pairs = [['aid', 170001], ['cid', 123456], ['isGaiaAvoided', 'false'], ['web_location', '1315873'], ...dm];
+  const rid = encWbi(pairs, key, 1700000000).find(([name]) => name === 'w_rid')?.[1];
+  if (rid !== '3db82ebed38fa75d0d8eb02543295706') throw new Error(`dm_img 签名漂移：${String(rid)}`);
+  return 'dm_img 4 fixed pairs + player signature';
+}
+
+const CATBUS_XHS_BUSINESS_POST = [
+  'referer',
+  'x-xray-traceid',
+  'x-t',
+  'x-b3-traceid',
+  'x-s-common',
+  'user-agent',
+  'accept',
+  'content-type',
+  'x-s',
+  'accept-encoding',
+  'accept-language',
+  'cookie',
+  'origin',
+  'priority',
+  'sec-fetch-dest',
+  'sec-fetch-mode',
+  'sec-fetch-site',
+];
+
+export async function e4CatbusXhsSignedSearchShape() {
+  const a1 = ['gate', 'fake', 'a'.repeat(42)].join('-');
+  const calls = [];
+  const restore = setXhsSender(async (prepared) => {
+    calls.push(prepared);
+    return new Response(JSON.stringify({ success: true, code: 0, data: { items: [] } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+  try {
+    const state = new XhsState({ a1, web_session: 'gate-session-fake', gid: 'gate-gid', loadts: '1700000000000' });
+    await searchNotes(createHttp(XHS_BROWSER, 10_000), state, '露营');
+  } finally {
+    restore();
+  }
+  if (calls.length !== 1) throw new Error(`searchNotes 发了 ${calls.length} 个请求，应为 1`);
+  const call = calls[0];
+  if (call.url !== 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes') throw new Error(`搜索 URL 漂移：${call.url}`);
+  if (call.method !== 'POST') throw new Error(`搜索方法漂移：${call.method}`);
+  const names = call.headers.map(([name]) => name);
+  if (names.join(',') !== CATBUS_XHS_BUSINESS_POST.join(',')) {
+    throw new Error(`请求头序与 businessPost 裁剪形状（无 x-rap-param）不符：${names.join(',')}`);
+  }
+  const bag = Object.fromEntries(call.headers);
+  const want = {
+    referer: 'https://www.xiaohongshu.com/',
+    origin: 'https://www.xiaohongshu.com',
+    'user-agent': XHS_USER_AGENT,
+    accept: 'application/json, text/plain, */*',
+    'content-type': 'application/json;charset=UTF-8',
+    'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8,zh-TW;q=0.7,ja;q=0.6',
+    'accept-encoding': 'gzip, deflate, br, zstd',
+    priority: 'u=1, i',
+    'sec-fetch-dest': 'empty',
+    'sec-fetch-mode': 'cors',
+    'sec-fetch-site': 'same-site',
+  };
+  for (const [name, value] of Object.entries(want)) {
+    if (bag[name] !== value) throw new Error(`请求头 ${name} 漂移：${String(bag[name])}`);
+  }
+  if (!/^\d{13}$/u.test(String(bag['x-t']))) throw new Error(`x-t 不是 13 位毫秒时间戳：${String(bag['x-t'])}`);
+  if (!/^[0-9a-f]{32}$/u.test(String(bag['x-xray-traceid']))) throw new Error('x-xray-traceid 不是 32 位 hex');
+  if (!/^[0-9a-f]{16}$/u.test(String(bag['x-b3-traceid']))) throw new Error('x-b3-traceid 不是 16 位 hex');
+  const xs = String(bag['x-s']);
+  if (xs.length < 100 || xs.length > 1_000) throw new Error(`x-s 长度不在区间：${xs.length}`);
+  const common = String(bag['x-s-common']);
+  if (common.length < 1_000 || common.length > 5_000) throw new Error(`x-s-common 长度不在区间：${common.length}`);
+  const a1InCookie = /(?:^|;\s*)a1=([^;]+)/u.exec(String(bag.cookie));
+  if (a1InCookie === null || a1InCookie[1].length !== 52) {
+    throw new Error(`cookie 里的 a1 不是 52 位：${a1InCookie === null ? 'missing' : a1InCookie[1].length}`);
+  }
+  if (!/(?:^|;\s*)web_session=/u.test(String(bag.cookie))) throw new Error('cookie 里缺 web_session');
+  const body = JSON.parse(String(call.body));
+  const shape = { keyword: body.keyword, page: body.page, page_size: body.page_size, sort: body.sort, note_type: body.note_type };
+  if (JSON.stringify(shape) !== JSON.stringify({ keyword: '露营', page: 1, page_size: 20, sort: 'general', note_type: 0 })) {
+    throw new Error(`请求体形状漂移：${JSON.stringify(shape)}`);
+  }
+  if (!Array.isArray(body.ext_flags) || body.ext_flags.length !== 0) throw new Error('ext_flags 应为空数组');
+  if (body.geo !== '') throw new Error(`geo 应为空串：${String(body.geo)}`);
+  if (JSON.stringify(body.image_formats) !== JSON.stringify(['jpg', 'webp', 'avif'])) throw new Error('image_formats 漂移');
+  if (typeof body.search_id !== 'string' || body.search_id.length === 0) throw new Error('search_id 缺失');
+  if (!/^[0-9a-f-]{36}$/u.test(String(body.session_id))) throw new Error('session_id 不是 uuid');
+  if ('filters' in body) throw new Error('noteTime 为 0 时不该带 filters');
+  return 'businessPost 裁剪形状（无 x-rap-param）：17 头 + 请求体';
+}
+
+export async function e3BiliSearchParameterTable() {
+  const { calls } = await runCase('bilibili', 'search');
+  const call = calls.find((entry) => String(entry.url).includes('/x/web-interface/wbi/search/type'));
+  if (call === undefined) {
+    throw new Error(`B 站搜索没有发出 search/type 请求，只发了 ${calls.map((entry) => new URL(entry.url).pathname).join('、')}`);
+  }
+  const url = new URL(call.url);
+  if (url.pathname !== '/x/web-interface/wbi/search/type') throw new Error(`搜索端点变成了 ${url.pathname}`);
+
+  const catbusBiliSearchTypeParams = [
+    '__refresh__',
+    '_extra',
+    'ad_resource',
+    'category_id',
+    'context',
+    'dynamic_offset',
+    'from_source',
+    'from_spmid',
+    'gaia_vtoken',
+    'highlight',
+    'keyword',
+    'order',
+    'page',
+    'page_size',
+    'platform',
+    'qv_id',
+    'search_type',
+    'single_column',
+    'source_tag',
+    'web_location',
+  ];
+  const names = [...url.searchParams.keys()];
+  if (names.join(',') !== [...catbusBiliSearchTypeParams, 'w_rid', 'wts'].join(',')) {
+    throw new Error(`搜索参数表与 catbus searchType() 不一致：${names.join(',')}`);
+  }
+  const fixed = {
+    __refresh__: 'true',
+    _extra: '',
+    ad_resource: '5654',
+    category_id: '',
+    context: '',
+    dynamic_offset: '0',
+    from_source: '',
+    from_spmid: '333.337',
+    gaia_vtoken: '',
+    highlight: '1',
+    keyword: SEARCH_QUERY,
+    order: 'totalrank',
+    page: '1',
+    page_size: '42',
+    platform: 'pc',
+    search_type: 'video',
+    single_column: '0',
+    source_tag: '3',
+    web_location: '1430654',
+  };
+  for (const [name, value] of Object.entries(fixed)) {
+    const actual = url.searchParams.get(name);
+    if (actual !== value) throw new Error(`搜索参数 ${name} 应为 ${JSON.stringify(value)}，实得 ${JSON.stringify(actual)}`);
+  }
+  const qv = url.searchParams.get('qv_id') ?? '';
+  if (!/^[0-9A-Za-z]{32}$/.test(qv)) throw new Error(`qv_id 形态不对：${JSON.stringify(qv)}`);
+  const rid = url.searchParams.get('w_rid') ?? '';
+  if (!/^[0-9a-f]{32}$/.test(rid)) throw new Error(`w_rid 形态不对：${JSON.stringify(rid)}`);
+  const wts = url.searchParams.get('wts') ?? '';
+  if (!/^[0-9]{10}$/.test(wts)) throw new Error(`wts 形态不对：${JSON.stringify(wts)}`);
+  return '19 catbus parameters + web_location + signature';
+}
+
+export async function e5BiliSubtitleClock() {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    if (!target.includes('/bfs/subtitle/zh.json')) return json({ code: -404 });
+    return json({
+      body: [
+        { to: 2, content: '缺少 from 的行' },
+        { from: 65, to: 70, content: '正常行' },
+      ],
+    });
+  };
+  try {
+    const tracks = await readSubtitleTracks([{ lan: 'zh-CN', lan_doc: '中文', subtitle_url: 'https://i0.hdslb.com/bfs/subtitle/zh.json' }]);
+    const rows = renderSubtitles(tracks).split('\n');
+    const nan = rows.filter((row) => /NaN/u.test(row));
+    if (nan.length > 0) throw new Error(`a subtitle line without from rendered as ${JSON.stringify(nan[0])}`);
+    if (!rows.includes('[01:05] 正常行')) throw new Error(`the valid subtitle line rendered as ${JSON.stringify(rows.slice(1))}`);
+    if (rows.length !== 2) throw new Error(`one invalid line produced ${rows.length - 1} subtitle rows instead of 1`);
+    return 'missing from skipped, 01:05 kept';
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+export async function c134BingSerpQuirks() {
+  const target = 'https://example.com/real?q=1';
+  const encoded = Buffer.from(target, 'utf8').toString('base64url');
+  if (unwrapBingUrl(`https://www.bing.com/ck/a?u=a1${encoded}`) !== target)
+    throw new Error('bing.com/ck/a must unwrap the u parameter (base64url with an a1 prefix), not keep the redirect link');
+  const broken = 'https://www.bing.com/ck/a?u=!!notbase64';
+  if (unwrapBingUrl(broken) !== broken) throw new Error('an undecodable bing redirect must keep the redirect link');
+  const nested =
+    '<ol><li class="b_algo"><h2><a href="https://one.example/a">deepseek harness guide</a></h2><ul><li>sitelink</li></ul><p>deepseek harness snippet</p></li></ol>';
+  const parsed = mapBingSearch(nested, 'deepseek harness');
+  if (parsed.sources.length !== 1 || parsed.sources[0].snippet !== 'deepseek harness snippet')
+    throw new Error('a nested sitelink li must not truncate its b_algo block before the snippet');
+  const unrelated = mapBingSearch(
+    '<ol><li class="b_algo"><h2><a href="https://cache.example/z">unrelated cache</a></h2><p>nothing</p></li></ol>',
+    'deepseek harness',
+  );
+  if (unrelated.sources.length !== 0)
+    throw new Error('Bing answers zero-result queries with unrelated cache pages; a batch sharing no vocabulary counts as zero results');
+  const marketSettings = () => applyPatch(clone(resolveSettings()), { bing: { market: 'zh-CN' } });
+  const withMarket = await runCase('bing', 'search', { settings: marketSettings, request: { query: 'deepseek harness' } });
+  if (!withMarket.calls[0].url.includes('mkt=zh-CN'))
+    throw new Error('an explicit market must be sent as mkt; overseas egress with mkt=zh-CN returns an empty SERP container');
+  const withoutMarket = await runCase('bing', 'search', { request: { query: 'deepseek harness' } });
+  if (withoutMarket.calls[0].url.includes('mkt=')) throw new Error('mkt must be sent only when explicitly configured');
+  const emptyTransport = createTransport(() => html('<html><body>no results</body></html>'));
+  const originalFetch = globalThis.fetch;
+  let emptyError;
+  globalThis.fetch = emptyTransport.impl;
+  try {
+    await providerFor('bing', defaultSettings(), emptyTransport, undefined).search({ query: 'deepseek harness', maxResults: 5 });
+  } catch (error) {
+    emptyError = error;
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  if (emptyError?.code !== 'WEB_PROVIDER_ERROR')
+    throw new Error(`an empty Bing SERP must throw a recoverable error, saw ${String(emptyError?.code)}`);
+  if (emptyTransport.calls.length !== 1)
+    throw new Error('Bing must send one request and never retry an empty SERP: a rate-shaped egress IP would see double requests');
+  return 'unwrap, nested li, relevance gate, market, empty throw';
+}
+
+export async function c93KeenableSearchQuirks() {
+  const { calls, result } = await runCase('keenable', 'search');
+  if (JSON.parse(String(calls[0].body)).disable_cards !== true)
+    throw new Error('Keenable search must disable_cards: a Keenable card URL lives one day, so citing it breaks the next morning');
+  assertSearchShape(result, 'keenable');
+  const keyless = await runCase('keenable', 'search', { resolveKey: noKeyResolver });
+  if (!keyless.calls[0].url.endsWith('/v1/search/public'))
+    throw new Error(`without an API key Keenable must use the /public endpoint variant, saw ${keyless.calls[0].url}`);
+  return 'disable_cards, /public fallback';
+}
+
+export async function f1TavilyDateBoundsAndZhihuSort() {
+  const bodyOf = async (query) => {
+    const { calls } = await runCase('tavily', 'search', { request: { query, maxResults: 5 } });
+    return JSON.parse(String(calls[0].body));
+  };
+  const plain = await bodyOf('quiet harbor');
+  if ('filter_by_published_date' in plain) throw new Error('a plain Tavily search set the publish-date filter');
+  if (plain.start_date !== undefined) throw new Error('a plain Tavily search sent a start_date');
+  const bounded = await bodyOf('quiet harbor after:2026-01-01');
+  if (bounded.filter_by_published_date !== true) {
+    throw new Error('a Tavily date bound did not switch on filter_by_published_date, so undated results survive');
+  }
+  if (bounded.start_date !== '2026-01-01')
+    throw new Error(`a Tavily after: bound did not reach start_date: ${JSON.stringify(bounded.start_date)}`);
+  const news = await bodyOf('deepseek news update');
+  if (news.topic !== 'news') throw new Error('a news query did not set topic=news');
+  if (news.time_range !== 'week') {
+    throw new Error(`a dateless news query did not set the weekly recency default: ${JSON.stringify(news.time_range)}`);
+  }
+  const newsBounded = await bodyOf('deepseek news update after:2026-01-01');
+  if ('time_range' in newsBounded) throw new Error('a dated news query sent time_range next to start_date, which Tavily rejects with 400');
+  if (newsBounded.start_date !== '2026-01-01') throw new Error('a dated news query lost its explicit start_date');
+
+  const zhihuUrl = async (query) => {
+    const { calls } = await runCase('zhihu', 'search', { request: { query, maxResults: 5 } });
+    return new URL(calls[0].url);
+  };
+  const siteNews = await zhihuUrl('site:zhihu.com quiet after:2026-01-01');
+  if (!siteNews.pathname.endsWith('/zhihu_search')) throw new Error('site:zhihu.com did not route to the site search endpoint');
+  if (siteNews.searchParams.get('SortBy') !== 'EditTime:desc') {
+    throw new Error('a site search with a date bound did not sort by newest edit');
+  }
+  const sitePlain = await zhihuUrl('site:zhihu.com quiet harbor');
+  if (sitePlain.searchParams.get('SortBy') !== null) throw new Error('a plain site search sent a SortBy');
+  const siteDatedGeneral = await zhihuUrl('site:zhihu.com quiet harbor after:2024-01-01');
+  if (siteDatedGeneral.searchParams.get('SortBy') !== 'EditTime:desc') {
+    throw new Error('a general-intent site search with a date bound stopped sorting by newest edit, so the condition collapsed to news');
+  }
+  const globalNews = await zhihuUrl('deepseek news update');
+  if (!globalNews.pathname.endsWith('/global_search')) throw new Error('a plain query left the global Zhihu endpoint');
+  if (globalNews.searchParams.get('SortBy') !== null) {
+    throw new Error('the global Zhihu endpoint sent SortBy, which only the site endpoint accepts');
+  }
+  return '4 Tavily bodies, 4 Zhihu URLs';
+}
