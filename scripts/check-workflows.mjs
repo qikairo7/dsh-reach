@@ -28,7 +28,7 @@ const WRITE_SIGNALS = new Map([
   ['contents', /(?:gh release|git push|npm publish|publish-release|pack --pack-destination)/u],
   ['discussions', /discussions\./u],
   ['id-token', /id-token/iu],
-  ['issues', /issues\.(?:create|update|createComment|addLabels)/u],
+  ['issues', /(?:issues\.(?:create|update|createComment|addLabels)|gh issue (?:create|comment|edit|close))/u],
   ['packages', /(?:ghcr\.io|npm publish)/u],
   ['pull-requests', /(?:gh pr |pulls\.(?:update|create|merge))/u],
   ['security-events', /(?:code-scanning|sarif)/iu],
@@ -254,6 +254,32 @@ const INLINE_PERMISSIONS = [
   '    runs-on: ubuntu-latest',
 ].join('\n');
 
+const GH_ISSUE = [
+  'name: 05. Gh Issue',
+  'on: workflow_dispatch',
+  'permissions:',
+  '  issues: write',
+  'jobs:',
+  '  report:',
+  '    runs-on: ubuntu-latest',
+  '    timeout-minutes: 5',
+  '    steps:',
+  '      - run: gh issue create --title x --body-file y',
+].join('\n');
+
+const DEAD_ISSUE = [
+  'name: 06. Dead Issue',
+  'on: workflow_dispatch',
+  'permissions:',
+  '  issues: write',
+  'jobs:',
+  '  report:',
+  '    runs-on: ubuntu-latest',
+  '    timeout-minutes: 5',
+  '    steps:',
+  '      - run: echo nothing',
+].join('\n');
+
 function problemsOf(text) {
   const parsed = parseWorkflow('probe.yml', text);
   parsed.text = text;
@@ -340,7 +366,13 @@ const CASES = [
       const inline = problemsOf(INLINE_PERMISSIONS);
       if (!inline.permissions.some((problem) => problem.includes('must list scopes one per line')))
         throw new Error(`permissions written on one line must be reported, got ${inline.permissions.join(' | ')}`);
-      return 'a compliant file passes; a job without permissions, an unused write scope, an unpinned uses, an expression in a run body and inline permissions are each caught';
+      const ghIssue = problemsOf(GH_ISSUE);
+      if (ghIssue.permissions.length !== 0)
+        throw new Error(`a workflow that opens an issue with the gh cli must pass, got ${ghIssue.permissions.join(' | ')}`);
+      const deadIssue = problemsOf(DEAD_ISSUE);
+      if (!deadIssue.permissions.some((problem) => problem.includes('grants "issues: write" but nothing in the workflow uses it')))
+        throw new Error(`issues: write without any issue write must be reported, got ${deadIssue.permissions.join(' | ')}`);
+      return 'a compliant file passes; a job without permissions, an unused write scope, an unpinned uses, an expression in a run body and inline permissions are each caught; gh issue create counts as using issues: write';
     },
   ],
 ];
