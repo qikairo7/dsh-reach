@@ -1,4 +1,4 @@
 {
-  "gates": [],
+  "gates": ["scripts/check-review-identifiers.mjs"],
   "cases": ["scripts/check-error-vocabulary.mjs:C198"]
 }
