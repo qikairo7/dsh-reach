@@ -285,12 +285,12 @@ export async function l5ScannerCorpusStaysDetectable() {
 
 export async function l2ToolLayerErrorsCarryNoCredentialValues() {
   const { XClient } = await import('../src/tools/x/client.ts');
-  const { setSenderForTests } = await import('../src/tools/x/http.ts');
+  const { toolWires } = await import('../src/tools/wire.ts');
   const { searchWork } = await import('../src/tools/x/search.ts');
   const captured = [];
   let surfaced = 0;
   for (const scenario of X_GRAPHQL_RISK_AUTH_SCENARIOS) {
-    const restore = setSenderForTests(async (prepared) => {
+    const restore = toolWires.x.setSenderForTests(async (prepared) => {
       const header = prepared.headers.find(([name]) => name.toLowerCase() === 'cookie');
       if (header !== undefined) captured.push(header[1]);
       return scenario.respond();
@@ -316,7 +316,7 @@ export async function l2ToolLayerErrorsCarryNoCredentialValues() {
 
 export async function l3SeamErrorsCarryNoCredentialValues() {
   const { XProvider } = await import('../src/providers/x.ts');
-  const { setSenderForTests } = await import('../src/tools/x/http.ts');
+  const { toolWires } = await import('../src/tools/wire.ts');
   const settings = () => ({
     xTools: { enabled: true, cookieRef: 'x-cookie' },
     requestTimeoutMs: 30_000,
@@ -324,7 +324,7 @@ export async function l3SeamErrorsCarryNoCredentialValues() {
   });
   const provider = new XProvider({ settings, resolveKey: async () => FAKE_COOKIE });
   for (const scenario of X_GRAPHQL_RISK_AUTH_SCENARIOS) {
-    const restore = setSenderForTests(async () => scenario.respond());
+    const restore = toolWires.x.setSenderForTests(async () => scenario.respond());
     let error;
     try {
       await provider.search({ query: 'credential gate', maxResults: 20 });
@@ -338,7 +338,7 @@ export async function l3SeamErrorsCarryNoCredentialValues() {
   }
 
   const missing = new XProvider({ settings, resolveKey: async () => undefined });
-  const restore = setSenderForTests(() => {
+  const restore = toolWires.x.setSenderForTests(() => {
     throw new Error('credential-missing path must not send');
   });
   let missingError;
@@ -355,7 +355,7 @@ export async function l3SeamErrorsCarryNoCredentialValues() {
   assertNoFakeSecrets('L3/credential-missing', text);
 
   const { BilibiliProvider } = await import('../src/providers/bilibili.ts');
-  const { setSenderForTests: setBiliSender } = await import('../src/tools/bili/http.ts');
+  const { toolWires: biliWires } = await import('../src/tools/wire.ts');
   const biliSettings = () => ({
     bilibiliTools: { enabled: true, cookieRef: 'bili-cookie' },
     requestTimeoutMs: 30_000,
@@ -377,7 +377,7 @@ export async function l3SeamErrorsCarryNoCredentialValues() {
   ];
   const biliProvider = new BilibiliProvider({ settings: biliSettings, resolveKey: async () => FAKE_COOKIE });
   for (const scenario of biliScenarios) {
-    const restore = setBiliSender(async () => scenario.respond());
+    const restore = biliWires.bilibili.setSenderForTests(async () => scenario.respond());
     let error;
     try {
       await biliProvider.search({ query: 'credential gate', maxResults: 20 });
@@ -403,7 +403,7 @@ export async function l3SeamErrorsCarryNoCredentialValues() {
   assertNoFakeSecrets('L3/bili-credential-missing', biliText);
 
   const { XhsProvider } = await import('../src/providers/xhs.ts');
-  const { setSenderForTests: setXhsSender } = await import('../src/tools/xhs/http.ts');
+  const { toolWires: xhsWires } = await import('../src/tools/wire.ts');
   const xhsSettings = () => ({
     xhsTools: { enabled: true, cookieRef: 'xhs-cookie' },
     requestTimeoutMs: 30_000,
@@ -434,7 +434,7 @@ export async function l3SeamErrorsCarryNoCredentialValues() {
   const xhsCookiesOnWire = [];
   for (const scenario of xhsScenarios) {
     const calls = [];
-    const restore = setXhsSender(async (prepared) => {
+    const restore = xhsWires.xhs.setSenderForTests(async (prepared) => {
       calls.push(prepared);
       const header = prepared.headers.find(([name]) => name.toLowerCase() === 'cookie');
       if (header !== undefined) xhsCookiesOnWire.push(header[1]);

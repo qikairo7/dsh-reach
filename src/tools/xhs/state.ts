@@ -6,7 +6,7 @@ const SIGN_VERSION = '4.4.3';
 const APP_ID = 'xhs-pc-web';
 const PLATFORM = 'Windows';
 export const XHS_USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36';
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36';
 
 interface Stage {
   readonly tier: string;
