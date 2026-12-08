@@ -131,3 +131,58 @@ export function rootOf(defaultRoot, argv) {
   }
   return resolve(value);
 }
+
+export const JSON_BODY = JSON.stringify({
+  code: 0,
+  message: 'ok',
+  results: [],
+  items: [],
+  success: true,
+  data: { results: [], web: [], news: [] },
+  Code: 0,
+  Message: 'success',
+  Data: { Items: [] },
+});
+
+export class Skipped extends Error {
+  constructor(reason) {
+    super(reason);
+    this.name = 'Skipped';
+  }
+}
+
+export function ok(condition, message) {
+  if (condition !== true) throw new Error(message);
+}
+
+export function same(actual, expected, message) {
+  const left = JSON.stringify(actual);
+  const right = JSON.stringify(expected);
+  if (left !== right) throw new Error(`${message}: expected ${right}, got ${left}`);
+}
+
+export function equal(actual, expected, message) {
+  if (Object.is(actual, expected) !== true) throw new Error(`${message}: expected ${String(expected)}, got ${String(actual)}`);
+}
+
+export async function withRecordingFetch(fn, { responder } = {}) {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({
+      url: String(url),
+      method: init?.method ?? 'GET',
+      headers: init?.headers ?? {},
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      redirect: init?.redirect,
+    });
+    if (responder !== undefined) return responder(url, init, calls.length - 1);
+    return new Response(JSON_BODY, { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const value = await fn(calls);
+    return { calls, value };
+  } finally {
+    globalThis.fetch = original;
+  }
+}

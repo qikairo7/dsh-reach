@@ -8,12 +8,18 @@ import { TRIVIA_KINDS, scanTokens } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DECLARATION_WORDS = new Set(['const', 'let', 'var', 'function', 'class', 'interface', 'type', 'enum']);
+const GATE_MODULE_DIRS = ['scripts/routing-tables/', 'scripts/provider-contract/'];
 const GATE_ONLY = new Map([
   ['sandboxGlobalType', ['scripts/check-credential-leaks.mjs', 'scripts/check-fetch-safety.mjs']],
   ['sandboxReadThrows', ['scripts/check-fetch-safety.mjs']],
   ['sandboxRequireThrows', ['scripts/check-credential-leaks.mjs', 'scripts/check-fetch-safety.mjs']],
-  ['setSenderForTests', ['scripts/check-credential-leaks.mjs', 'scripts/check-provider-contract.mjs']],
+  ['setSenderForTests', ['scripts/check-credential-leaks.mjs', 'scripts/provider-contract/lib.mjs']],
 ]);
+
+function gateFileOf(file) {
+  if (/^scripts\/check-.+\.mjs$/u.test(file)) return file;
+  return GATE_MODULE_DIRS.some((dir) => file.startsWith(dir)) ? file : null;
+}
 
 async function filesUnder(dir, suffix) {
   const found = [];
@@ -106,7 +112,7 @@ export function orphanProblems({ sources, users, gateSources, gateOnly = GATE_ON
 async function audit() {
   const sourceFiles = await filesUnder('src', '.ts');
   const e2eFiles = await filesUnder('e2e', '.mjs');
-  const gateFiles = await filesUnder('scripts', '.mjs').then((files) => files.filter((file) => /^scripts\/check-.+\.mjs$/u.test(file)));
+  const gateFiles = await filesUnder('scripts', '.mjs').then((files) => files.filter((file) => gateFileOf(file) !== null));
   const sources = await load(sourceFiles);
   return orphanProblems({
     sources,

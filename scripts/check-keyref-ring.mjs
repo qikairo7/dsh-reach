@@ -7,31 +7,11 @@ import { ProviderRunner } from '../src/providerRunner.ts';
 import { settingsKeyForProvider } from '../src/catalog.ts';
 import { resolveSettings } from '../src/settings.ts';
 import { FAILURE_CLASSES } from '../src/errors.ts';
+import { Skipped, equal, ok, same } from './gates-lib.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
 };
-
-class Skipped extends Error {
-  constructor(reason) {
-    super(reason);
-    this.name = 'Skipped';
-  }
-}
-
-function ok(condition, message) {
-  if (condition !== true) throw new Error(message);
-}
-
-function same(actual, expected, message) {
-  const left = JSON.stringify(actual);
-  const right = JSON.stringify(expected);
-  if (left !== right) throw new Error(`${message}: expected ${right}, got ${left}`);
-}
-
-function equal(actual, expected, message) {
-  if (Object.is(actual, expected) !== true) throw new Error(`${message}: expected ${String(expected)}, got ${String(actual)}`);
-}
 
 async function withNow(start, fn) {
   const original = Date.now;
