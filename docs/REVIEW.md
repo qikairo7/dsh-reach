@@ -2,7 +2,7 @@
 
 [English](REVIEW.en.md) | 中文
 
-这页写给评审者与提交者：范围怎么定、发现怎么写、这个仓库的地形、44 条规则与按路径挂载、严重度与输出。规则从 `main` 读，一次评审只对一个具体提交负责。
+这页写给评审者与提交者：范围怎么定、发现怎么写、这个仓库的地形、36 条规则与按路径挂载、严重度与输出。规则从 `main` 读，一次评审只对一个具体提交负责。
 
 ## 怎么读
 
@@ -84,11 +84,10 @@
 
 - 宿主边界上的 unknown：宿主契约传进来的值在入口收窄，收窄动作本身不算 A09 的类型逃逸。
 - vendored 代码：`src/tools/xhs/static/` 与 `src/tools/x/static/` 是平台自带的脚本与静态数据，按上游原样保留，不评风格与抽象。
-- 生成的表格：`docs/` 里 `gen:` 标记之间的区段由 `scripts/gen-doc-tables.mjs` 生成，改表格改生成器。
 
 ## 质量线与规则表
 
-44 条分四类：A 结构与可维护性取自热核审查技能，B 正确性与异步取自 OpenCodeReview 的 TypeScript 规则，C 安全与边界取自 OpenCodeReview 的跨语言与通用规则，D 是本仓库的事故规则。D 类由 20 条事故合并成 14 条：事故 1 并入 C01 与 C02，事故 5 与 A09 同源另留 D03，事故 13 与 B07 同源另留 D10，事故 15 并入 A03，事故 17 到 20 合并成 D13。
+36 条分四类：A 结构与可维护性 11 条，取自热核审查技能；B 正确性与异步 13 条，取自 OpenCodeReview 的 TypeScript 规则；C 安全与边界 3 条，取自 OpenCodeReview 的跨语言与通用规则；D 本仓库事故规则 9 条。
 
 规则按路径挂载，改到哪个路径才展开哪一组，对照表在本节最后。
 
@@ -126,31 +125,23 @@
 | B12  | 配置、URL、限额不许散成字面量               | diff 出现完整 URL、域名、限额、超时、并发数或密钥字面量（界面文案与 e2e 夹具不算）                                | URL 与限额进 `src/catalog.ts` 或设置项；密钥走凭据引用；对照 `check-architecture` 的 C65、C66                         | 记录；密钥阻断       |
 | B13  | 共享可变状态要能说出并发边界                | 新增模块级 Map 或 let、跨 await 读写的共享状态、先查后写                                                          | 指出写者与读者；给串行队列或原子替换；对照 `keyring` 的 restingUntil 与 `quotaStore` 的 readings                      | 记录                 |
 
-### C 安全与边界（6 条）
+### C 安全与边界（3 条）
 
 | 编号 | 规则                                        | 触发条件                                                                                                               | 怎么查或怎么验                                                                                                                                             | 级别 |
 | ---- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| C01  | 新出网口要登记并过公网检查                  | 新增或改动 `requestJSON`、`requestText`、fetch、wreq.fetch、pinnedFetch 的调用点                                       | 加进 `check-architecture` 的 A10、C68 与 `B10_OUTBOUND` 白名单；公网检查走 `assertPublicHttpUrl`；跑 `check-fetch-safety` 的 B1 到 B7                      | 阻断 |
 | C02  | 上游给的地址要重新过公网检查                | 从响应里取 URL 再请求：重定向、字幕、logo、下一次请求                                                                  | 逐跳校验；私网命中报 `WEB_PRIVATE_URL` 且不再回退；跑 `check-fetch-safety` 的 C15 到 C22                                                                   | 阻断 |
-| C03  | 凭据不进源码、日志、错误、URL 与缓存键      | Key 或 Cookie 字面量；console 打印配置或请求头；错误消息拼 header；URL 带 key；缓存键含凭据                            | 跑 `check-credential-leaks` 的 L1 到 L4；夹具只用占位符；缓存键形状由 `check-cache-keys` 的 C6、C7 管                                                      | 阻断 |
 | C04  | 外部数据不许进执行或 HTML 上下文            | 新增 eval、new Function、字符串 setTimeout、document.write、原型赋值、innerHTML，或 dangerouslySetInnerHTML 接外部数据 | 沙箱隔离由 `check-architecture` 的 C69 钉；设置页唯一一处 dangerouslySetInnerHTML 接模块内 LOGOS 常量，`Object.prototype.hasOwnProperty.call` 不算污染原型 | 阻断 |
-| C05  | 权限与注册面不许扩大                        | 新增宿主路由、工具注册、provider id；或改 `src/health.ts` 的同源校验                                                   | 跑 `check-provider-contract` 的 C38 到 C40 与 `check-fetch-safety` 的 C12；新路由要同源校验                                                                | 阻断 |
 | C06  | CI 工作流要有超时、最小权限、pin 与注入防护 | 新增或修改 `.github/workflows/` 下的工作流                                                                             | 逐 job 看 timeout-minutes 与 permissions；uses 是否 pin 到提交号；`${{ github.event.* }}` 是否直接进 run                                                   | 阻断 |
 
-### D 本仓库事故规则（14 条）
+### D 本仓库事故规则（9 条）
 
 | 编号 | 规则                                                                            | 触发条件                                                                                                | 怎么查或怎么验                                                                                                                                                                                                               | 级别 |
 | ---- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| D01  | 设置字段、校验、planField 改动要过三道                                          | 改 `SETTINGS_SPEC`、`SETTINGS_UI`、`planField`、`resolveSetting`，或新增 number 字段                    | 跑 `check-settings-spec` 与 `check-ui-contract`；number 字段补整数与小数用例；真机点一次保存：小数在输入时被拦下，保存被拒时的提示只说页面能分辨的那一种原因                                                                 | 阻断 |
 | D02  | 客户端闭包不许藏可变状态；组件的状态与 effect 归组件实例所有，effect 要返回清理 | `src/client/index.ts` 的组件或 `createDraft` 闭包新增 let、Map、模块级变量；或新增没有返回清理的 effect | 用 `scripts/helpers/client-fixture.mjs` 的 `openSettingsPage()` 返回的 `remount()` 重挂一次，比对横幅、草稿、密钥状态是否残留；保存被拒后重挂，横幅仍在即失败                                                                | 阻断 |
 | D03  | provider 返回不许用 `Promise<unknown>` 糊过去                                   | provider 方法返回 `Promise<unknown>`，或写 `as unknown as` 双重断言                                     | 把返回值改坏跑 `pnpm check:types`，看 tsc 报不报；不报说明类型边界已失效。对应的门禁见「门禁接替」；门禁落地后本条删除                                                                                                       | 阻断 |
 | D04  | 扫源码的门禁要喂对抗语料                                                        | 新增或修改用正则扫 .ts 或 .mjs 源码的门禁                                                               | 喂模板字符串、正则字面量、`=>` 后接正则、跨行拼接；跑 `check-syntax` 与该门禁                                                                                                                                                | 阻断 |
-| D05  | 回放不许碰真实网络                                                              | 改 `e2e/lib/recorder.mjs`、`run.mjs`、`cases.mjs` 或 `e2e/fixtures/**`                                  | 断言真实 fetch、`node:http`/`node:https` 与域名解析零真实调用；漏命中必须失败；`--loose` 不落回真实网络，只把漏命中记成问题、让用例带着问题跑完；跑 `pnpm e2e`。对应的门禁见「门禁接替」；门禁落地后本条删除                 | 阻断 |
 | D06  | 不变量编号全仓唯一                                                              | 新增 check 脚本用例表项或不变量                                                                         | 全仓扫两种注册写法（`invariant('ID'` 与 `['ID', fn]`），重号即失败。对应的门禁见「门禁接替」；门禁落地后本条删除                                                                                                             | 阻断 |
 | D07  | 站点 profile、UA、档位、发送层要联调                                            | 动 X、B 站、小红书的 profile、UA、档位、发送层                                                          | 跑 `check-provider-contract` 的 E1 到 E4 与 D22；UA 与档位对齐；真实凭据跑一次 `pnpm e2e:live`                                                                                                                               | 阻断 |
-| D08  | 出网与超时不许开平行管道                                                        | 新增自建发送层（node:http 直连、自管 AbortController），或新增一套超时分类                              | 走 `src/http.ts` 或共享层；确需自带时错误报文逐字段对拍（code、message、status、cause）                                                                                                                                      | 阻断 |
-| D09  | keyring 冷却、轮换、环解析改动跑三种环                                          | 改 `src/keyring.ts` 或 `src/credentials.ts`                                                             | 跑 `check-keyref-ring` 的 C9 到 C11 与 D6 到 D11；单 Key、多 Key、10 上限三种环各跑一次                                                                                                                                      | 阻断 |
-| D10  | 阈值改动跑三档                                                                  | 改 `src/http.ts` 或 anysearch 的大小上限、截断阈值、`minDirectHtmlChars`、SPA 判定                      | 低于、介于、超过三档各跑一次；跑 `check-fetch-safety` 的 D20、D21                                                                                                                                                            | 阻断 |
 | D11  | 只写可擦除语法，import 带 .ts，只用公开 AST                                     | 新增 .ts 文件，或用到 TypeScript 包接口                                                                 | tsconfig 的 `erasableSyntaxOnly` 与 `allowImportingTsExtensions` 必须过；只用 node_modules 里 `typescript/unstable/ast` 的声明；不调 tsc 或 createProgram                                                                    | 阻断 |
 | D12  | 门禁脚本先共用基建，再进观察模式                                                | 新增 `scripts/check-*.mjs`                                                                              | 公共层之外不许本地定义断言、桩、注册器：`ok`、`same`、`equal`、`Skipped`、`withRecordingFetch` 只在 `scripts/gates-lib.mjs`。对应的门禁 check-gate-helpers 见「门禁接替」，还在观察模式；门禁落地后本条删除                  | 阻断 |
 | D13  | 兼容性四问                                                                      | 改设置规格、缓存键形状、录制响应形状、后端 id                                                           | 旧配置还能安全加载吗；旧缓存会失效吗（缓存是进程内 Map，重启即清，风险只在热重载）；旧夹具还能重放吗（跑 `pnpm e2e`）；旧 id 的开关还在吗（全仓 grep 旧 id）                                                                 | 阻断 |
@@ -158,36 +149,35 @@
 
 ### 门禁接替
 
-这六条与确定性门禁重复：门禁落地后删掉规则表里对应的行，规则表从 44 条降到 38 条。
+这五条与确定性门禁重复：门禁落地后删掉规则表里对应的行，规则表从 36 条降到 31 条。
 
-| 规则 | 门禁              | 门禁管什么                                               |
-| ---- | ----------------- | -------------------------------------------------------- |
-| A03  | 千行棘轮          | 越线文件按当前行数冻结，其他文件不许越过 1000 行         |
-| D03  | provider 类型出口 | provider 方法不许返回 `Promise<unknown>`                 |
-| D05  | 回放零出网        | 回放期真实网络零调用，未命中夹具即失败                   |
-| D06  | 编号唯一          | 两种注册写法的用例编号全仓唯一                           |
-| D12  | 门禁断言重复      | 公共层之外不许本地定义断言、桩、注册器                   |
-| D14  | 孤儿导出          | src 的导出在 src 与 e2e 有使用者，只给门禁用的进允许清单 |
+| 规则 | 门禁                          | 门禁管什么                                               |
+| ---- | ----------------------------- | -------------------------------------------------------- |
+| A03  | 千行棘轮（观察模式）          | 越线文件按当前行数冻结，其他文件不许越过 1000 行         |
+| D03  | provider 类型出口（观察模式） | provider 方法不许返回 `Promise<unknown>`                 |
+| D06  | 编号唯一（观察模式）          | 两种注册写法的用例编号全仓唯一                           |
+| D12  | 门禁断言重复（观察模式）      | 公共层之外不许本地定义断言、桩、注册器                   |
+| D14  | 孤儿导出（观察模式）          | src 的导出在 src 与 e2e 有使用者，只给门禁用的进允许清单 |
 
 ### 按路径挂载
 
-| 路径模式                                                                                                 | 该挂的规则                                                            |
-| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `src/providers/**`                                                                                       | A04 A07 A08 A11 B01 B02 B05 B07 B08 B12 C01 C02 D03 D07 D10           |
-| `src/tools/**`（x、bili、xhs）                                                                           | A07 A11 B01 B03 B07 C01 C02 C03 C04 D07 D08 D09                       |
-| `src/http.ts`、`src/pinnedFetch.ts`、`src/host.ts`、`src/deadline.ts`                                    | B02 B03 B05 B06 B07 B08 C01 C02 D08 D10                               |
-| `src/client/**`                                                                                          | A03 A05 A09 B04 B09 C04 D01 D02                                       |
-| `src/settings.ts`、`src/catalog.ts`、`src/roles.ts`                                                      | A08 B10 B12 C05 D01 D13 D14                                           |
-| `src/keyring.ts`、`src/credentials.ts`                                                                   | B05 B13 C03 D09 D13                                                   |
-| `src/quality.ts`、`src/providerRunner.ts`、`src/providers/router.ts`、`src/health.ts`、`src/realtime.ts` | A01 A02 A04 A10 A11 B01 B04 B05 B13 C05                               |
-| `scripts/check-*.mjs`、`scripts/helpers/**`                                                              | D04 D06 D12                                                           |
-| `e2e/**`（lib、fixtures）                                                                                | B11 D05 D13                                                           |
-| `.github/workflows/**`                                                                                   | C06                                                                   |
-| `docs/**`、`README.md`、`AGENTS.md`、`CONTRIBUTING.md`                                                   | 只按「怎么读」评；文档本身受文档门禁管束                              |
-| `config/cordis.patch.yml`                                                                                | C05（provider id 冲突由 `check-host-constraints` 的 C131 到 C133 钉） |
-| `src/**`                                                                                                 | A06 A09 A10 D11                                                       |
-| `config/**`                                                                                              | D11                                                                   |
-| `scripts/**`                                                                                             | A03 A06 D12                                                           |
+| 路径模式                                                                                                 | 该挂的规则                                                     |
+| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `src/providers/**`                                                                                       | A04 A07 A08 A11 B01 B02 B05 B07 B08 B12 C02 D03 D07            |
+| `src/tools/**`（x、bili、xhs）                                                                           | A07 A11 B01 B03 B07 C02 C04 D07                                |
+| `src/http.ts`、`src/pinnedFetch.ts`、`src/host.ts`、`src/deadline.ts`                                    | B02 B03 B05 B06 B07 B08 C02                                    |
+| `src/client/**`                                                                                          | A03 A05 A09 B04 B09 C04 D02                                    |
+| `src/settings.ts`、`src/catalog.ts`、`src/roles.ts`                                                      | A08 B10 B12 D13 D14                                            |
+| `src/keyring.ts`、`src/credentials.ts`                                                                   | B05 B13 D13                                                    |
+| `src/quality.ts`、`src/providerRunner.ts`、`src/providers/router.ts`、`src/health.ts`、`src/realtime.ts` | A01 A02 A04 A10 A11 B01 B04 B05 B13                            |
+| `scripts/check-*.mjs`、`scripts/helpers/**`                                                              | D04 D06 D12                                                    |
+| `e2e/**`（lib、fixtures）                                                                                | B11 D13                                                        |
+| `.github/workflows/**`                                                                                   | C06                                                            |
+| `docs/**`、`README.md`、`AGENTS.md`、`CONTRIBUTING.md`                                                   | 只按「怎么读」评；文档本身受文档门禁管束                       |
+| `config/cordis.patch.yml`                                                                                | provider id 冲突由 `check-host-constraints` 的 C131 到 C133 钉 |
+| `src/**`                                                                                                 | A06 A09 A10 D11                                                |
+| `config/**`                                                                                              | D11                                                            |
+| `scripts/**`                                                                                             | A03 A06 D12                                                    |
 
 仓库根文件（`package.json`、`pnpm-lock.yaml`、`.i18n/` 等）不归组，改到时按「怎么读」逐条判断。
 
