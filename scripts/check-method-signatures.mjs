@@ -4,8 +4,9 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { LanguageVariant, SyntaxKind } from 'typescript/unstable/ast';
-import { createScanner } from 'typescript/unstable/ast/scanner';
+import { SyntaxKind } from 'typescript/unstable/ast';
+
+import { scanTokens } from './gates-lib.mjs';
 
 const ROOT = 'src';
 
@@ -22,53 +23,6 @@ const MODIFIERS = new Set([
 ]);
 
 const ACCESSOR_KEYWORDS = new Set([SyntaxKind.GetKeyword, SyntaxKind.SetKeyword]);
-
-const TRIVIA = new Set([
-  SyntaxKind.NewLineTrivia,
-  SyntaxKind.WhitespaceTrivia,
-  SyntaxKind.SingleLineCommentTrivia,
-  SyntaxKind.MultiLineCommentTrivia,
-  SyntaxKind.ConflictMarkerTrivia,
-]);
-
-const REGEX_ALLOWED_AFTER = new Set([
-  SyntaxKind.OpenParenToken,
-  SyntaxKind.OpenBracketToken,
-  SyntaxKind.OpenBraceToken,
-  SyntaxKind.CommaToken,
-  SyntaxKind.SemicolonToken,
-  SyntaxKind.ColonToken,
-  SyntaxKind.QuestionToken,
-  SyntaxKind.EqualsToken,
-  SyntaxKind.ExclamationToken,
-  SyntaxKind.AmpersandToken,
-  SyntaxKind.AmpersandAmpersandToken,
-  SyntaxKind.BarToken,
-  SyntaxKind.BarBarToken,
-  SyntaxKind.PlusToken,
-  SyntaxKind.MinusToken,
-  SyntaxKind.AsteriskToken,
-  SyntaxKind.PercentToken,
-  SyntaxKind.CaretToken,
-  SyntaxKind.TildeToken,
-  SyntaxKind.LessThanToken,
-  SyntaxKind.GreaterThanToken,
-  SyntaxKind.SlashToken,
-  SyntaxKind.ReturnKeyword,
-  SyntaxKind.TypeOfKeyword,
-  SyntaxKind.InstanceOfKeyword,
-  SyntaxKind.InKeyword,
-  SyntaxKind.OfKeyword,
-  SyntaxKind.NewKeyword,
-  SyntaxKind.DeleteKeyword,
-  SyntaxKind.VoidKeyword,
-  SyntaxKind.ThrowKeyword,
-  SyntaxKind.CaseKeyword,
-  SyntaxKind.DoKeyword,
-  SyntaxKind.ElseKeyword,
-  SyntaxKind.YieldKeyword,
-  SyntaxKind.AwaitKeyword,
-]);
 
 const OPENERS = new Set([SyntaxKind.OpenParenToken, SyntaxKind.OpenBracketToken, SyntaxKind.OpenBraceToken]);
 
@@ -96,29 +50,6 @@ export async function collect(roots = [ROOT]) {
     else if (root.endsWith('.ts')) found.push(resolve(root));
   }
   return [...new Set(found)].sort();
-}
-
-function tokenize(source) {
-  const tokens = [];
-  const scanner = createScanner(false, LanguageVariant.Standard, source, 0, source.length);
-  let templateDepth = 0;
-  let previous = null;
-  let lastEnd = -1;
-  for (;;) {
-    let kind = scanner.scan();
-    if (kind === SyntaxKind.EndOfFile) break;
-    if (kind === SyntaxKind.CloseBraceToken && templateDepth > 0) kind = scanner.reScanTemplateToken();
-    if (kind === SyntaxKind.SlashToken && REGEX_ALLOWED_AFTER.has(previous)) kind = scanner.reScanSlashToken();
-    const start = scanner.getTokenStart();
-    const end = scanner.getTokenEnd();
-    if (end <= lastEnd) break;
-    lastEnd = end;
-    if (kind === SyntaxKind.TemplateHead) templateDepth += 1;
-    else if (kind === SyntaxKind.TemplateTail && templateDepth > 0) templateDepth -= 1;
-    tokens.push({ kind, start, end });
-    if (!TRIVIA.has(kind)) previous = kind;
-  }
-  return tokens;
 }
 
 function normalize(text) {
@@ -342,7 +273,7 @@ function methodsOf(source, tokens, body) {
 }
 
 export function parseClasses(source, _fileName) {
-  const tokens = tokenize(source);
+  const tokens = scanTokens(source);
   const classes = [];
   for (const body of classBodies(tokens)) {
     classes.push({ name: source.slice(body.name.start, body.name.end), methods: methodsOf(source, tokens, body) });

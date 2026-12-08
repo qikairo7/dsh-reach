@@ -19,7 +19,7 @@ export const EXPECTED_CLASS_BY_CODE = Object.freeze({
   WEB_ABORTED: 'unknown',
   WEB_BLOCKED_URL: 'bot-wall',
   WEB_FETCH_TIMEOUT: 'transient',
-  WEB_FETCH_TOO_LARGE: 'unknown',
+  WEB_FETCH_TOO_LARGE: 'invalid-response',
   WEB_INVALID_RESPONSE: 'invalid-response',
   WEB_INVALID_URL: 'unknown',
   WEB_PRIVATE_URL: 'unknown',
@@ -193,6 +193,7 @@ export function a15ClassifyFailureMatrix() {
     WEB_PROVIDER_CREDENTIAL_MISSING: 'auth',
     WEB_BLOCKED_URL: 'bot-wall',
     WEB_FETCH_TIMEOUT: 'transient',
+    WEB_FETCH_TOO_LARGE: 'invalid-response',
     WEB_INVALID_RESPONSE: 'invalid-response',
     WEB_UNSUPPORTED_CONTENT_TYPE: 'invalid-response',
   };

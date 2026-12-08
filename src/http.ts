@@ -1,4 +1,5 @@
 import { errorMessage } from './errors.ts';
+import { assertPublicHttpUrl } from './host.ts';
 
 interface ProviderRequestErrorOptions {
   provider?: string;
@@ -186,6 +187,7 @@ interface RequestOptions {
   operation?: string;
   redirect?: 'error' | 'follow' | 'manual';
   parse?: 'json' | 'text';
+  assertPublic?: boolean;
 }
 
 export async function requestJSON<T = unknown>(
@@ -203,7 +205,19 @@ export async function requestJSON<T = unknown>(
     operation = 'request',
     redirect = 'error',
     parse = 'json',
+    assertPublic = false,
   } = options;
+
+  if (assertPublic) {
+    if (!isHTTPURL(url)) {
+      throw new ProviderRequestError(`${provider} ${operation} requires an absolute HTTP(S) URL`, {
+        provider,
+        operation,
+        code: 'WEB_INVALID_URL',
+      });
+    }
+    await assertPublicHttpUrl(url);
+  }
 
   const timeoutController = new AbortController();
   const timer = setTimeout(() => {

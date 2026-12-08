@@ -367,7 +367,9 @@ export function renderFacts(source, lang) {
 }
 
 function splitLines(text) {
-  return text.split('\n');
+  const lines = text.split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  return lines;
 }
 
 function unifiedDiff(before, after, beforeLabel, afterLabel, context = 3) {

@@ -11,6 +11,9 @@
 /configuration/backends:
   en: 81f9d40596fc95fd
   zh: a181af11a90349bb
+/configuration/backends/size-caps-on-the-anysearch-path:
+  en: 72742cb462315978
+  zh: 2f5e4b2d51bbf504
 /configuration/backends/what-actually-answers-without-any-key:
   en: 31c05cdfa1b9156c
   zh: d48966592172d106

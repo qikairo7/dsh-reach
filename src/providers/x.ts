@@ -117,7 +117,7 @@ export class XProvider {
     }
   }
 
-  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<unknown> {
+  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const settings = this.settings();
     const config = settings.xTools ?? {};
     if (config.enabled !== true) {

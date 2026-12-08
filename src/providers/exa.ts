@@ -1,4 +1,4 @@
-import type { WebFetchRequest, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import { joinURL, isHTTPURL } from '../http.ts';
 import { webError } from '../errors.ts';
 import { cleanMarkdown } from '../clean.ts';
@@ -88,7 +88,7 @@ export class ExaProvider {
     return hasCredential(this.resolveKey, this.settings().exa);
   }
 
-  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<unknown> {
+  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const settings = this.settings();
     const config = settings.exa;
     const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'Exa API key');
@@ -117,7 +117,7 @@ export class ExaProvider {
     });
   }
 
-  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<unknown> {
+  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
     const settings = this.settings();
     const config = settings.exa;
     if (!isHTTPURL(request.url)) {

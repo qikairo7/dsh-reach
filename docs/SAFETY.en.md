@@ -66,6 +66,8 @@ The debugging escape hatch is the `DSH_WEB_HTTP_ALLOW_PRIVATE` environment varia
 
 The fetch entry runs a narrower literal check first: when the host is an IP literal inside one of the ranges above, or is `localhost` or one of its subdomains, the call reports `WEB_PRIVATE_URL` and no backend is contacted. This check does not resolve DNS, so a public name that resolves to a private address is still caught only by the direct HTTP backend after resolution; that URL still goes to a cloud extractor first, which receives the name but not the resolution result. Beyond these two checks, your machine makes no other private-network decision.
 
+`requestJSON` does not run this address check by default. When the caller passes `assertPublic: true`, the URL goes through `assertPublicHttpUrl` before the request is sent; a private hit reports `WEB_PRIVATE_URL` and no bytes leave the machine. The switch is for addresses taken from upstream responses; user-configured base URLs are not forced through it, so self-hosted backends keep working.
+
 ## X search uses the cookie you export from your browser
 
 X search is a read-only post search and starts disabled. It uses the web endpoint of `x.com`, with the credential being a cookie you export from your own browser and store in the DSH credential store. The plugin does not implement login and does not save the account name or password. Routing reads one operator: a query with `site:x.com` takes this path only while X is on. `site:twitter.com` does not, because the X web endpoint has not been measured with that operator in the query text and this layer does not strip operators.

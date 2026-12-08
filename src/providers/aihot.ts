@@ -102,7 +102,7 @@ export class AihotProvider {
     return true;
   }
 
-  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<unknown> {
+  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const settings = this.settings();
     const config = settings.aihot;
     const { intent } = resolveRouting(request, settings);

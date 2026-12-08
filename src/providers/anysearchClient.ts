@@ -1,11 +1,12 @@
 import { createRequire } from 'node:module';
 
-import { MAX_RESPONSE_BODY_BYTES, ProviderRequestError, readResponseText } from '../http.ts';
+import { ProviderRequestError, readResponseText } from '../http.ts';
 
 const { version } = createRequire(import.meta.url)('../../package.json');
 
 export const ANYSEARCH_DSH_CLIENT_ID = `dsh/${version}`;
 export const ANYSEARCH_HTTP_TIMEOUT_MS = 55_000;
+const MAX_ANYSEARCH_BODY_BYTES = 2_000_000;
 const MAX_CANONICAL_CONTENT_CHARS = 200_000;
 const MAX_UPSTREAM_ERROR_CHARS = 2_000;
 const CREDENTIAL_BEARING_STATUSES = new Set([401, 402, 403]);
@@ -187,15 +188,17 @@ export class AnySearchClient {
       throw new AnySearchClientError(`AnySearch ${operation} request failed: ${String(error)}`, { operation, cause: error });
     }
     const retryAfter = response.headers.get('retry-after') ?? undefined;
+    const tooLargeCode = operation === 'extract' ? 'WEB_FETCH_TOO_LARGE' : 'WEB_INVALID_RESPONSE';
     let value: unknown;
     try {
       const text = await readResponseText(response, {
-        maxBytes: MAX_RESPONSE_BODY_BYTES,
+        maxBytes: MAX_ANYSEARCH_BODY_BYTES,
         signal,
         timeoutSignal: timeoutController.signal,
         provider: 'AnySearch',
         operation,
         timeoutMs: this.timeoutMs,
+        tooLargeCode,
       });
       value = JSON.parse(text);
     } catch (error) {
@@ -206,6 +209,7 @@ export class AnySearchClient {
         throw new AnySearchClientError(error.message, {
           operation,
           httpStatus: response.status,
+          errorCode: error.code,
           ...(retryAfter === undefined ? {} : { retryAfter }),
           cause: error,
         });

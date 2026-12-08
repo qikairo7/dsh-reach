@@ -1,4 +1,4 @@
-import type { WebFetchRequest, WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
+import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import { joinURL, isHTTPURL } from '../http.ts';
 import { webError } from '../errors.ts';
 import { recordProviderUsage } from '../quotaStore.ts';
@@ -429,7 +429,7 @@ export class GithubProvider {
     return error;
   }
 
-  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<unknown> {
+  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const settings = this.settings();
     const config = settings.github;
     const token = await this.apiKey(config);
@@ -488,7 +488,7 @@ export class GithubProvider {
     request: WebSearchRequest,
     settings: GithubRouterSettings,
     signal: AbortSignal | undefined,
-  ): Promise<unknown> {
+  ): Promise<WebSearchResult> {
     const url = new URL(`${GITHUB_WEB_ORIGIN}/${target.owner}/${target.repo}/discussions`);
     if (target.q.length > 0) url.searchParams.set('discussions_q', target.q);
     return providerOperation({
@@ -516,7 +516,7 @@ export class GithubProvider {
     settings: GithubRouterSettings,
     signal: AbortSignal | undefined,
     token: string,
-  ): Promise<unknown> {
+  ): Promise<WebSearchResult> {
     const url = new URL(joinURL(settings.github.baseURL, '/graphql'));
     const first = clampCount(request.maxResults, 10, 100);
     const q = [`repo:${target.owner}/${target.repo}`, target.q]
@@ -544,7 +544,7 @@ export class GithubProvider {
     });
   }
 
-  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<unknown> {
+  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
     const settings = this.settings();
     const config = settings.github;
     const target = githubFetchTarget(request.url);

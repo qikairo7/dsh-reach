@@ -26,6 +26,7 @@ async function readLines(url: string, signal?: AbortSignal): Promise<SubtitleLin
     operation: 'subtitles',
     timeoutMs: 15_000,
     signal,
+    assertPublic: true,
   });
   return (data?.body ?? []).map((line) => ({
     from: Number(line.from),

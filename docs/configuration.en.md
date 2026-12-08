@@ -42,6 +42,15 @@ SiliconFlow is not a search or fetch provider, so it is not in the table above. 
 
 `tavily` and `firecrawl` are paid backends that catch the tail of the default search order and the default fetch order. When neither has a stored key, both use the official keyless route. Tavily sends an `X-Tavily-Access-Mode: keyless` header on `/search` and `/extract`. Firecrawl serves `/v2/search` and `/v2/scrape` anonymously. These requests carry no `Authorization` header and are rate-limited by IP, so they spend no account quota. That is why the "Key required" column says "Optional" for both. `tavily` also carries the one restricted search that official-docs supplementation and news-freshness supplementation use. `bing` is the only backend at tier `keyless`. In the default order it sits after `exa` and before the paid tail. `github` and `aihot` are tier `free` and also need no key: `github` works anonymously at 10 searches a minute and 60 fetches an hour, and `aihot` never needed one.
 
+### Size caps on the anysearch path
+
+The anysearch client sets its own response-body cap at 2,000,000 bytes instead of reusing the global 10,000,000-byte cap. This path has several caps, and their units differ:
+
+- The client counts response-body bytes and aborts once the total passes 2,000,000 bytes. The search path reports `WEB_INVALID_RESPONSE`; the fetch path reports `WEB_FETCH_TOO_LARGE`. Both are recoverable failures, so automatic routing hands the call to the next backend.
+- The search body budget is measured in characters: the combined `results[].content` of one response is capped at 200,000 characters, the same value the official plugin uses. Once the budget is used up, content of later results becomes an empty string; the items themselves stay.
+- A fetched body is cut to `maxFetchChars` characters after cleaning, 200,000 by default. The anysearch server already cuts at 50,000 characters, so this layer never triggers on the anysearch path; other backends are the ones that hit it.
+- The anysearch HTTP timeout is the larger of 55 seconds and `requestTimeoutMs`. Under the default configuration the whole chain's deadline is earlier (23 seconds for search, 25 seconds for fetch), so the 55-second value only applies when no tighter deadline is set.
+
 ### What actually answers without any key
 
 With no key configured the plugin still searches and fetches, but the surface that answers is much narrower than the backend list. Do not size it by the 15 backends.
