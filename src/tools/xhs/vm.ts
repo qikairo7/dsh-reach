@@ -63,7 +63,6 @@ function loadScript(file: string): Exports {
   if (cached !== undefined) return cached.exports;
   assertInside(file);
   const fileModule: { exports: Exports } = { exports: {} };
-  modules.set(file, fileModule);
   const dir = dirname(file);
   const wrapper = vm.runInContext(
     `(function (exports, require, module, __filename, __dirname) {${readFileSync(file, 'utf8')}\n})`,
@@ -71,6 +70,7 @@ function loadScript(file: string): Exports {
     { filename: file, timeout: 1_000 },
   ) as (exports: Exports, require: (id: string) => unknown, module: { exports: Exports }, filename: string, dirname: string) => void;
   wrapper(fileModule.exports, makeRequire(dir), fileModule, file, dir);
+  modules.set(file, fileModule);
   return fileModule.exports;
 }
 

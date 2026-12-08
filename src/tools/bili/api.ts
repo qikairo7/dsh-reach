@@ -88,7 +88,8 @@ export async function videoInfo(http: BiliHttp, keys: WbiKeys, bvid: string, sig
   const query = signedQuery([['bvid', bvid]], keys);
   const body = await readJson(await http.request(`${API}/x/web-interface/wbi/view?${query}`, headers, signal));
   checkBusiness(body);
-  return (body.data ?? {}) as VideoInfo;
+  if (body.data === null || typeof body.data !== 'object' || Array.isArray(body.data)) throw upstreamChanged('view 没有返回 data');
+  return body.data as VideoInfo;
 }
 export async function playerInfo(
   http: BiliHttp,
@@ -106,5 +107,6 @@ export async function playerInfo(
   ];
   const body = await readJson(await http.request(`${API}/x/player/wbi/v2?${signedQuery(params, keys, true)}`, headers, signal));
   checkBusiness(body);
-  return (body.data ?? {}) as PlayerInfo;
+  if (body.data === null || typeof body.data !== 'object' || Array.isArray(body.data)) throw upstreamChanged('player 没有返回 data');
+  return body.data as PlayerInfo;
 }
