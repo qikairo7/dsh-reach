@@ -341,10 +341,10 @@ export async function e6SubtitleTracksFailLoudAndFetchInParallel() {
     };
     const started = Date.now();
     const tracks = await readSubtitleTracks([
-      track('https://i0.hdslb.com/bfs/subtitle/one.json'),
-      track('https://i0.hdslb.com/bfs/subtitle/two.json'),
-      track('https://i0.hdslb.com/bfs/subtitle/three.json'),
-      track('https://i0.hdslb.com/bfs/subtitle/four.json'),
+      track('https://1.1.1.1/bfs/subtitle/one.json'),
+      track('https://1.1.1.1/bfs/subtitle/two.json'),
+      track('https://1.1.1.1/bfs/subtitle/three.json'),
+      track('https://1.1.1.1/bfs/subtitle/four.json'),
     ]);
     const elapsed = Date.now() - started;
     if (tracks.length !== 4) throw new Error(`${tracks.length} subtitle tracks were returned for four urls`);
