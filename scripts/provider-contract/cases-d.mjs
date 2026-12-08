@@ -7,6 +7,7 @@ import { GithubProvider } from '../../src/providers/github.ts';
 import { providerOperation, USER_AGENT } from '../../src/providers/shared.ts';
 import { BROWSER as X_BROWSER, PROFILE } from '../../src/tools/x/profile.ts';
 import { BROWSER as BILI_BROWSER, PROFILE as BILI_PROFILE } from '../../src/tools/bili/profile.ts';
+import { XHS_BROWSER } from '../../src/tools/xhs/http.ts';
 import { XHS_USER_AGENT } from '../../src/tools/xhs/state.ts';
 import { json } from './respond.mjs';
 import { ROOT, ANYSEARCH_CLIENT_ID, CASES } from './fixtures.mjs';
@@ -34,8 +35,13 @@ export async function d22UserAgentSingleSource() {
   if (ANYSEARCH_HTTP_TIMEOUT_MS !== 55_000) throw new Error('the AnySearch client deadline must stay at the official 55 s');
   if (!(ANYSEARCH_HTTP_TIMEOUT_MS < 60_000)) throw new Error('the AnySearch client deadline must stay below the 60 s tool budget');
   const major = (text) => Number(/(?:chrome_|Chrome\/)(\d+)/u.exec(text)?.[1] ?? 0);
-  if (!(major(PROFILE.ua) > major(X_BROWSER))) throw new Error('X UA must stay above the wreq-js browser ceiling');
+  if (major(PROFILE.ua) !== major(X_BROWSER)) throw new Error('X UA must match its transport browser');
+  const brand = (name) => new RegExp(`"${name}";v="(\\d+)"`, 'u').exec(PROFILE.secChUa)?.[1];
+  if (brand('Google Chrome') !== String(major(X_BROWSER)) || brand('Chromium') !== String(major(X_BROWSER))) {
+    throw new Error('X Client Hints must match its transport browser');
+  }
   if (major(BILI_PROFILE.ua) !== major(BILI_BROWSER)) throw new Error('Bilibili UA must match its transport browser');
+  if (major(XHS_USER_AGENT) !== major(XHS_BROWSER)) throw new Error('Xiaohongshu UA must match its transport browser');
   return `version ${pkg.version}, ${allowed.size} declared sources`;
 }
 
