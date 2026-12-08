@@ -8,6 +8,7 @@
     "scripts/check-invariant-ids.mjs",
     "scripts/check-orphan-exports.mjs",
     "scripts/check-provider-types.mjs",
+    "scripts/check-review-identifiers.mjs",
     "scripts/check-translation-pairs.mjs",
     "scripts/check-ui-dictionary.mjs",
     "scripts/check-workflows.mjs"
