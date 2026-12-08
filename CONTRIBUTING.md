@@ -55,7 +55,7 @@ pnpm check
 
 改完跑 `pnpm check`，跑什么以 `package.json` 的 `scripts.check` 为准。
 
-想装进 DeepSeek Harness 试，按 README 的「从源码装」做一次。[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md)写了每个字段的意思。
+想装进 DeepSeek Harness 试，按 README 的「装」一节做一次。[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md)写了每个字段的意思。
 
 ## 真机验证
 

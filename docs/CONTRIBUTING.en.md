@@ -55,7 +55,7 @@ pnpm check
 
 Run `pnpm check` after a change; `scripts.check` in `package.json` is the list of what it runs.
 
-To try the plugin inside DeepSeek Harness, follow "Install from source" in the README. The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md) describes every field.
+To try the plugin inside DeepSeek Harness, follow the "Install" section in the README. The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md) describes every field.
 
 ## Live verification
 

@@ -1,4 +1,4 @@
-<!-- 标题格式见 [CONTRIBUTING.md](CONTRIBUTING.md) 的 Commit 规范。 -->
+<!-- 标题格式见 [CONTRIBUTING.md](../CONTRIBUTING.md) 的 Commit 规范。 -->
 
 English contributions are welcome. Read [docs/CONTRIBUTING.en.md](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONTRIBUTING.en.md) for the English guide.
 

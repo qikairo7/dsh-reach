@@ -3,6 +3,10 @@ description: 报告插件使用中的问题
 title: '[问题] '
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: English contributions are welcome. Read [docs/CONTRIBUTING.en.md](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONTRIBUTING.en.md) for the English guide.
+
   - type: input
     id: dsh-version
     attributes:

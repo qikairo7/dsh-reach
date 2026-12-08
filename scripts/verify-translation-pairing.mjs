@@ -279,7 +279,10 @@ function check(root) {
         }
         for (const key of recorded.keys())
           if (!current.has(key)) changes.push(`section ${key} is recorded but no longer has translated content`);
-        const drift = changes.map((message) => `${paths.meta}: out of sync — ${message} (re-record with --write)`);
+        const drift = changes.map(
+          (message) =>
+            `${paths.meta}: out of sync — ${message} (bring the other language side along, then re-record: node scripts/verify-translation-pairing.mjs --write ${paths.zh})`,
+        );
         errors.push(...drift);
         if (drift.length === 0 && renderRecord(paths, current) !== (readText(root, paths.meta) ?? '').replace(/\r\n/gu, '\n'))
           errors.push(`${paths.meta}: not in canonical form (re-record with --write)`);
