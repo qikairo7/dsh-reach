@@ -287,9 +287,7 @@ export async function e5BiliSubtitleClock() {
   };
   try {
     await withEscapeHatch(async () => {
-      const tracks = await readSubtitleTracks([
-        { lan: 'zh-CN', lan_doc: '中文', subtitle_url: 'https://i0.hdslb.com/bfs/subtitle/zh.json' },
-      ]);
+      const tracks = await readSubtitleTracks([{ lan: 'zh-CN', lan_doc: '中文', subtitle_url: 'https://1.1.1.1/bfs/subtitle/zh.json' }]);
       const rows = renderSubtitles(tracks).split('\n');
       const nan = rows.filter((row) => /NaN/u.test(row));
       if (nan.length > 0) throw new Error(`a subtitle line without from rendered as ${JSON.stringify(nan[0])}`);
@@ -373,8 +371,8 @@ export async function e6SubtitleTracksFailLoudAndFetchInParallel() {
         return json({ body: [{ from: 1, to: 2, content: 'kept' }] });
       };
       const partial = await readSubtitleTracks([
-        track('https://i0.hdslb.com/bfs/subtitle/broken.json'),
-        track('https://i0.hdslb.com/bfs/subtitle/ok.json'),
+        track('https://1.1.1.1/bfs/subtitle/broken.json'),
+        track('https://1.1.1.1/bfs/subtitle/ok.json'),
       ]);
       const failed = partial.filter((entry) => typeof entry.error === 'string' && entry.error.length > 0);
       if (calls !== 2 || failed.length !== 1)
