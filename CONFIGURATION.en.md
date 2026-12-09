@@ -54,6 +54,8 @@ With no key configured the plugin still searches and fetches, but far fewer back
 - `bing` and `github` do not join the default parallel set. The role table and the default orders say when each one is reached.
 - The fetch side needs no extra key. `tavily` and `firecrawl` take the keyless route with no key. They stay in the paid tail. The free stack ahead of them usually answers first.
 
+The reasoning behind this trade-off is in the [decision record](docs/decisions/DECISIONS.md).
+
 ## How to supply credentials
 
 Every field whose name ends in `ApiKeyEnv` is a reference name only, and its default is the environment variable name. Enter the real key in the key box on the credentials section of the settings page. The page writes it into the credential store through the host credential interface, never into a configuration file.

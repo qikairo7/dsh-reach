@@ -21,7 +21,6 @@ const PAIR_EXEMPTIONS = new Map([
   ['docs/rules/LESSONS.md', '错题本只给代理读，每晚由自动化任务更新，不做英文版'],
   ['docs/rules/AUDIT.md', '只读审计口径只给智能体与仓库维护者读，只写中文'],
   ['docs/decisions/DECISIONS.md', '维护者决策记录，只写中文'],
-  ['docs/decisions/REFERENCES.md', '维护者内部对照，只写中文'],
   ['docs/requirements/REQUIREMENTS.md', '需求只给维护者与智能体读，只写中文'],
 ]);
 function tokensOf(text) {
