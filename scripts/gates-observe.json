@@ -1,4 +1,4 @@
 {
-  "gates": [],
+  "gates": ["scripts/check-coverage.mjs"],
   "cases": []
 }
