@@ -21,8 +21,8 @@ const PATH_EXTENSION = /\.(?:ts|mjs|yml|yaml|json|md)$/u;
 const CODE_FRAGMENT = /[\s{}(),;<>"'=@$[\]]/u;
 const SKIPPED_TREES = new Set(['node_modules', '.git', '.agents', 'dist', 'pack', 'tmp', '.pnpm-store']);
 const CONFIG_FILES = new Set(['package.json', 'tsconfig.json']);
-const MIN_TOKENS = 80;
-const MIN_UNCLASSIFIED = 10;
+const MIN_TOKENS = 45;
+const MIN_UNCLASSIFIED = 15;
 
 function tokensOf(text) {
   return scanTokens(text)
