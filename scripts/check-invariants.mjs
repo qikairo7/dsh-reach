@@ -107,10 +107,10 @@ function dump(result) {
 }
 
 function observationOf(name, tally, result, observe) {
-  if (observe.gates.has(name)) return `gate entry in ${OBSERVE_FILE}`;
   if (tally === null) return null;
   const failed = failedCases(`${result.stdout}\n${result.stderr}`);
   if (failed.size === 0) return null;
+  if (observe.gates.has(name)) return `gate entry in ${OBSERVE_FILE}`;
   const unobserved = [...failed].filter(
     (id) => !observe.cases.some((entry) => entry.id === id && (entry.gate === null || entry.gate === name)),
   );
