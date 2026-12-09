@@ -15,7 +15,6 @@ const VERIFIED_BY = /^Verified-by: .+$/mu;
 const RULE_ROW = /^([+-])\|\s*([A-D]\d{2})\s*\|/u;
 const HEADING = /^#{1,6}\s+(.+?)\s*#*\s*$/u;
 const FENCE = /^(?:```|~~~)/u;
-const HTML_COMMENT = /<!--[\s\S]*?-->/gu;
 const VISIBLE_CHANGE_TITLE = '用户可见的变化';
 const MUTATION_TITLE = '变异';
 
@@ -72,7 +71,10 @@ function sectionsOf(body) {
 }
 
 function sectionHasContent(section) {
-  return section.lines.some((line) => line.replace(HTML_COMMENT, '').trim() !== '');
+  return section.lines.some((line) => {
+    const text = line.trim();
+    return text !== '' && !(text.startsWith('<!--') && text.endsWith('-->'));
+  });
 }
 
 export function evaluateContract({ title, body = '', commits, changedFiles, removedRules = [] }) {
