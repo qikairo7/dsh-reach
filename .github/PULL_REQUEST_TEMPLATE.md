@@ -2,6 +2,10 @@
 
 English contributions are welcome. Read [docs/CONTRIBUTING.en.md](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONTRIBUTING.en.md) for the English guide.
 
+## 用户可见的变化
+
+<!-- 写用户看得到的变化；没有就写「无」。squash 合入的正文就是发行说明。 -->
+
 ## 描述
 
 <!-- 这个 PR 改了什么？ -->

@@ -12,6 +12,11 @@ const FIELD = '\u001f';
 const RECORD = '\u001e';
 const SIGNED_OFF = /^Signed-off-by: .+$/mu;
 const VERIFIED_BY = /^Verified-by: .+$/mu;
+const RULE_ROW = /^([+-])\|\s*([A-D]\d{2})\s*\|/u;
+const HEADING = /^#{1,6}\s+(.+?)\s*#*\s*$/u;
+const FENCE = /^(?:```|~~~)/u;
+const VISIBLE_CHANGE_TITLE = '用户可见的变化';
+const MUTATION_TITLE = '变异';
 
 function git(args) {
   return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
@@ -30,7 +35,49 @@ export function parseCommits(raw) {
     });
 }
 
-export function evaluateContract({ title, commits, changedFiles }) {
+export function parseDroppedRules(diff) {
+  const removed = new Set();
+  const added = new Set();
+  for (const line of diff.split(/\r?\n/u)) {
+    const match = RULE_ROW.exec(line);
+    if (match === null) continue;
+    (match[1] === '-' ? removed : added).add(match[2]);
+  }
+  return [...removed].filter((code) => !added.has(code)).sort();
+}
+
+function withoutFences(body) {
+  const kept = [];
+  let fenced = false;
+  for (const line of body.split(/\r?\n/u)) {
+    if (FENCE.test(line.trim())) {
+      fenced = !fenced;
+      continue;
+    }
+    if (!fenced) kept.push(line);
+  }
+  return kept.join('\n');
+}
+
+function sectionsOf(body) {
+  const sections = [];
+  for (const line of body.split(/\r?\n/u)) {
+    const heading = HEADING.exec(line);
+    if (heading === null) {
+      if (sections.length > 0) sections[sections.length - 1].lines.push(line);
+    } else sections.push({ title: heading[1], lines: [] });
+  }
+  return sections;
+}
+
+function sectionHasContent(section) {
+  return section.lines.some((line) => {
+    const text = line.trim();
+    return text !== '' && !(text.startsWith('<!--') && text.endsWith('-->'));
+  });
+}
+
+export function evaluateContract({ title, body = '', commits, changedFiles, removedRules = [] }) {
   const errors = [];
   const warnings = [];
   for (const commit of commits) {
@@ -39,6 +86,20 @@ export function evaluateContract({ title, commits, changedFiles }) {
   }
   if (parseTitle(title) === null) {
     errors.push(`PR 标题不符合格式：${title}；期望 类型(范围): 摘要，类型取 ${TITLE_TYPES.join('、')}，摘要至少 4 个非空白字符`);
+  }
+  const sections = sectionsOf(withoutFences(body));
+  if (removedRules.length > 0) {
+    if (!sections.some((section) => section.title.includes(MUTATION_TITLE))) {
+      errors.push(`docs/REVIEW.md 删了规则行 ${removedRules.join(' ')}，PR 正文要有一节标题含「${MUTATION_TITLE}」的证据`);
+    }
+    const missing = removedRules.filter((code) => !body.includes(code));
+    if (missing.length > 0) errors.push(`被删的规则 ${missing.join(' ')} 没在 PR 正文出现，逐条证据对不上`);
+  }
+  const visible = sections.find((section) => section.title.includes(VISIBLE_CHANGE_TITLE));
+  if (visible === undefined) {
+    errors.push(`PR 正文缺「## ${VISIBLE_CHANGE_TITLE}」一节；没有用户可见的变化就写「无」`);
+  } else if (!sectionHasContent(visible)) {
+    errors.push(`「${VISIBLE_CHANGE_TITLE}」一节是空的；没有用户可见的变化就写「无」`);
   }
   const hits = changedFiles.filter(isRuleChangePath);
   const notices = hits.length > 0 ? ['this PR changes the rules that judge it'] : [];
@@ -55,6 +116,10 @@ function readChangedFiles(base) {
     .filter((file) => file !== '');
 }
 
+function readDroppedRules(base) {
+  return parseDroppedRules(git(['diff', '--unified=0', `${base}...HEAD`, '--', 'docs/REVIEW.md']));
+}
+
 function requireEnv(name) {
   const value = process.env[name];
   if (value === undefined || value === '') throw new Error(`${name} is not set`);
@@ -64,8 +129,15 @@ function requireEnv(name) {
 function main() {
   const base = requireEnv('PR_BASE');
   const title = requireEnv('PR_TITLE');
+  const body = process.env.PR_BODY ?? '';
   const commits = readCommits(base);
-  const result = evaluateContract({ title, commits, changedFiles: readChangedFiles(base) });
+  const result = evaluateContract({
+    title,
+    body,
+    commits,
+    changedFiles: readChangedFiles(base),
+    removedRules: readDroppedRules(base),
+  });
   for (const warning of result.warnings) console.log(`::warning::${warning}`);
   for (const notice of result.notices) console.log(`::notice::${notice}`);
   for (const file of result.hits) process.stdout.write(git(['diff', `${base}...HEAD`, '--', file]));
@@ -74,7 +146,7 @@ function main() {
     process.exitCode = 1;
     return;
   }
-  console.log(`pr-contract ok: ${commits.length} commit(s) carry Signed-off-by, title follows the format`);
+  console.log(`pr-contract ok: ${commits.length} commit(s) carry Signed-off-by, title and body follow the contract`);
 }
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

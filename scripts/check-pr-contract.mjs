@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 
 import { TITLE_TYPES, TYPE_ALIASES } from './commit-title.mjs';
-import { evaluateContract, parseCommits } from './pr-contract.mjs';
+import { evaluateContract, parseCommits, parseDroppedRules } from './pr-contract.mjs';
 import { isRuleChangePath } from './review-rules.mjs';
 
 const SIGNED = [
@@ -14,6 +14,9 @@ const SIGNED = [
 ].join('\n');
 const UNSIGNED = ['修复(门禁): 没有签名的提交', '', 'Verified-by: 手工构造'].join('\n');
 const GOOD_TITLE = '维护(持续集成): 整理工作流';
+const GOOD_BODY = ['## 用户可见的变化', '', '无'].join('\n');
+const bodyWith = (...sections) => [GOOD_BODY, ...sections].join('\n\n');
+const MUTATION_SECTION = ['## 变异证据', '', '- D02 删掉后重挂设置页仍残留状态，没有门禁拦'].join('\n');
 
 function commit(sha, body) {
   return { sha, subject: body.split('\n')[0], body };
@@ -22,6 +25,7 @@ function commit(sha, body) {
 function contract(overrides = {}) {
   return evaluateContract({
     title: GOOD_TITLE,
+    body: GOOD_BODY,
     commits: [commit('a1b2c3d4', SIGNED)],
     changedFiles: ['src/index.ts'],
     ...overrides,
@@ -33,7 +37,7 @@ function c118UnsignedCommitsAreRejected() {
   assert.equal(parsed.length, 2, '两个提交应被解析出来');
   assert.equal(parsed[0].sha, 'a1b2c3d4', '第一个提交号被解析错了');
   assert.equal(parsed[1].sha, 'b5c6d7e8', '第二个提交号被解析错了');
-  const result = evaluateContract({ title: GOOD_TITLE, commits: parsed, changedFiles: [] });
+  const result = evaluateContract({ title: GOOD_TITLE, body: GOOD_BODY, commits: parsed, changedFiles: [] });
   assert.equal(result.errors.length, 1, '缺签名的提交必须被拒，且只拒一个');
   assert.match(result.errors[0], /缺 Signed-off-by/u, '报错应点名缺 Signed-off-by');
   assert.match(result.errors[0], /a1b2c3d4/u, '报错应点名提交号');
@@ -89,12 +93,51 @@ function c122VerifiedByOnlyWarns() {
   assert.match(result.warnings[0], /缺 Verified-by/u, '警告应点名缺 Verified-by');
 }
 
+function C200DroppedRulesNeedPerRuleMutationEvidence() {
+  const diff = [
+    'diff --git a/docs/REVIEW.md b/docs/REVIEW.md',
+    '--- a/docs/REVIEW.md',
+    '+++ b/docs/REVIEW.md',
+    '@@ -112,2 +112,1 @@',
+    '-| B03  | controller、timer、监听器在所有可达路径释放 | 新增 AbortController       | 阻断 |',
+    '+| B03  | controller、timer、监听器在所有可达路径释放 | 新增 AbortController、清理 | 阻断 |',
+    '-| D02  | 客户端闭包不许藏可变状态 | 闭包新增 let | 阻断 |',
+  ].join('\n');
+  assert.deepEqual(parseDroppedRules(diff), ['D02'], '改写规则行不算删，整行删掉才算');
+  const missing = contract({ body: bodyWith('## 描述', '删掉 D02'), removedRules: ['D02'] });
+  assert.equal(missing.errors.length, 1, '删规则行而没有变异小节必须报错');
+  assert.match(missing.errors[0], /变异/u, '报错要点名变异小节');
+  assert.match(missing.errors[0], /D02/u, '报错要点名被删编号');
+  const partial = contract({
+    body: bodyWith('## 变异证据', '- C164 接替清理半句'),
+    removedRules: ['D02'],
+  });
+  assert.equal(partial.errors.length, 1, '被删编号没在正文出现必须报错');
+  assert.match(partial.errors[0], /D02/u, '报错要点名缺的编号');
+  assert.deepEqual(contract({ body: bodyWith(MUTATION_SECTION), removedRules: ['D02'] }).errors, [], '带逐条变异证据应通过');
+  assert.deepEqual(contract({ body: bodyWith('## 描述', '只改 src'), removedRules: [] }).errors, [], '没删规则行不该要求变异小节');
+}
+
+function C201UserVisibleChangeSectionIsRequired() {
+  const missing = contract({ body: ['## 描述', '', '整理工作流'].join('\n') });
+  assert.equal(missing.errors.length, 1, '缺用户可见的变化必须报错');
+  assert.match(missing.errors[0], /用户可见的变化/u, '报错要点名栏目');
+  const empty = contract({ body: ['## 用户可见的变化', '', '<!-- 没有就写无 -->'].join('\n') });
+  assert.equal(empty.errors.length, 1, '只留占位注释算没填');
+  assert.deepEqual(contract({ body: ['## 用户可见的变化', '', '无'].join('\n') }).errors, [], '写无应通过');
+  assert.deepEqual(contract({ body: ['## 用户可见的变化', '', '搜索失败时不再返回空结果'].join('\n') }).errors, [], '写具体变化应通过');
+  const fenced = contract({ body: ['## 用户可见的变化', '', '```md', '## 用户可见的变化', '```'].join('\n') });
+  assert.equal(fenced.errors.length, 1, '代码块里的同名标题不算栏目');
+}
+
 const CHECKS = [
   ['C118', c118UnsignedCommitsAreRejected],
   ['C119', c119ChineseTypesAndAliasesPass],
   ['C120', c120InvalidTitlesAreRejected],
   ['C121', c121RuleChangePathsAreDetected],
   ['C122', c122VerifiedByOnlyWarns],
+  ['C200', C200DroppedRulesNeedPerRuleMutationEvidence],
+  ['C201', C201UserVisibleChangeSectionIsRequired],
 ];
 
 let passed = 0;
