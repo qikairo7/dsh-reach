@@ -61,7 +61,7 @@
   "scripts/check-keyref-ring.mjs": ["C10", "C11", "C9", "C92", "D10", "D11", "D6", "D7", "D8", "D9"],
   "scripts/check-method-signatures.mjs": ["S1"],
   "scripts/check-orphan-exports.mjs": ["C138", "C179"],
-  "scripts/check-pr-contract.mjs": ["C118", "C119", "C120", "C121", "C122", "C200", "C201", "C205", "C206"],
+  "scripts/check-pr-contract.mjs": ["C118", "C119", "C120", "C121", "C122", "C200", "C201", "C205", "C206", "C208", "C209"],
   "scripts/check-properties.mjs": ["D29a", "D29b", "D29c", "D29d"],
   "scripts/check-property-laws.mjs": ["Q01", "Q02", "Q03", "Q04", "Q05", "Q06", "Q07", "Q08"],
   "scripts/check-provider-contract.mjs": [

@@ -100,11 +100,17 @@ export function evaluateContract({ title, body = '', commits, changedFiles, chan
   }
   const sections = sectionsOf(withoutFences(body));
   if (changedRules.length > 0) {
-    if (!sections.some((section) => section.title.includes(MUTATION_TITLE))) {
+    const mutationSections = sections.filter((section) => section.title.includes(MUTATION_TITLE));
+    if (mutationSections.length === 0) {
       errors.push(`docs/rules/REVIEW.md 删了或改写了规则行 ${changedRules.join(' ')}，PR 正文要有一节标题含「${MUTATION_TITLE}」的证据`);
+    } else {
+      if (!mutationSections.some(sectionHasContent)) {
+        errors.push(`「${MUTATION_TITLE}」小节是空的，把每个被删或改写规则的变异证据逐条写进去`);
+      }
+      const mutationText = mutationSections.flatMap((section) => section.lines).join('\n');
+      const missing = changedRules.filter((code) => !new RegExp(`(?<![A-Za-z0-9])${code}(?![A-Za-z0-9])`, 'u').test(mutationText));
+      if (missing.length > 0) errors.push(`被删或改写的规则 ${missing.join(' ')} 没在变异小节出现，逐条证据对不上`);
     }
-    const missing = changedRules.filter((code) => !new RegExp(`(?<![A-Za-z0-9])${code}(?![A-Za-z0-9])`, 'u').test(body));
-    if (missing.length > 0) errors.push(`被删或改写的规则 ${missing.join(' ')} 没在 PR 正文出现，逐条证据对不上`);
   }
   const visible = sections.find((section) => section.title.includes(VISIBLE_CHANGE_TITLE));
   if (visible === undefined) {

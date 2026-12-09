@@ -169,6 +169,40 @@ function c206MovedOrWhitespaceOnlyRuleRowsAreNotChanged() {
   assert.deepEqual(parseChangedRules(rewritten), ['B03'], '正文真改了字眼照旧算改写');
 }
 
+function c208EmptyMutationSectionIsRejected() {
+  const hollow = contract({
+    body: bodyWith('## 变异证据', '## 描述', '删掉 D02'),
+    changedRules: ['D02'],
+  });
+  assert.ok(
+    hollow.errors.some((error) => /变异/u.test(error)),
+    '空壳变异小节必须报错',
+  );
+  const commentOnly = contract({
+    body: bodyWith('## 变异证据', '', '<!-- 把变异证据写这里 -->', '## 描述', '删掉 D02'),
+    changedRules: ['D02'],
+  });
+  assert.ok(
+    commentOnly.errors.some((error) => /变异/u.test(error)),
+    '只有占位注释的变异小节必须报错',
+  );
+}
+
+function c209ChangedRuleCodesMustAppearInMutationSection() {
+  const elsewhere = contract({
+    body: bodyWith('## 变异证据', '- 已经做了变异，细节见描述', '## 描述', '- D02 在这里'),
+    changedRules: ['D02'],
+  });
+  assert.equal(elsewhere.errors.length, 1, '编号只写在别的小节必须报错');
+  assert.match(elsewhere.errors[0], /D02/u, '报错要点名缺的编号');
+  assert.match(elsewhere.errors[0], /变异小节/u, '报错要点名变异小节');
+  assert.deepEqual(
+    contract({ body: bodyWith('## 变异证据', '- D02 改写后已变异'), changedRules: ['D02'] }).errors,
+    [],
+    '编号在变异小节内应通过',
+  );
+}
+
 const CHECKS = [
   ['C118', c118UnsignedCommitsAreRejected],
   ['C119', c119ChineseTypesAndAliasesPass],
@@ -179,6 +213,8 @@ const CHECKS = [
   ['C201', C201UserVisibleChangeSectionIsRequired],
   ['C205', c205ChangedRuleRowsAreDetectedByWholeCode],
   ['C206', c206MovedOrWhitespaceOnlyRuleRowsAreNotChanged],
+  ['C208', c208EmptyMutationSectionIsRejected],
+  ['C209', c209ChangedRuleCodesMustAppearInMutationSection],
 ];
 
 let passed = 0;
