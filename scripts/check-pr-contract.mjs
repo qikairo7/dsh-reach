@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 
 import { TITLE_TYPES, TYPE_ALIASES } from './commit-title.mjs';
-import { evaluateContract, parseChangedRules, parseCommits } from './pr-contract.mjs';
+import { evaluateContract, parseBudgetRaises, parseChangedRules, parseCommits } from './pr-contract.mjs';
 import { isRuleChangePath } from './review-rules.mjs';
 
 const SIGNED = [
@@ -203,6 +203,61 @@ function c209ChangedRuleCodesMustAppearInMutationSection() {
   );
 }
 
+function C225BudgetRaisesNeedSection() {
+  const raiseDiff = [
+    '--- a/scripts/doc-budgets.json',
+    '+++ b/scripts/doc-budgets.json',
+    '-  "README.md": 100,',
+    '+  "README.md": 150,',
+  ].join('\n');
+  assert.deepEqual(parseBudgetRaises(raiseDiff), ['README.md'], '同条目从 100 调到 150 应检出');
+  const missing = contract({ budgetRaises: ['README.md'] });
+  assert.equal(missing.errors.length, 1, '调高上限而没有词数预算小节必须报错');
+  assert.match(missing.errors[0], /词数预算/u, '报错要点名词数预算小节');
+  assert.match(missing.errors[0], /README\.md/u, '报错要点名被调高的文档');
+}
+
+function C226BudgetLoweringPasses() {
+  const lowerDiff = ['-  "README.md": 150,', '+  "README.md": 100,', '-  "GUIDE.md": 500,'].join('\n');
+  assert.deepEqual(parseBudgetRaises(lowerDiff), [], '降上限与删条目不该检出');
+  const sameDiff = ['-  "README.md": 100,', '+  "README.md": 100,'].join('\n');
+  assert.deepEqual(parseBudgetRaises(sameDiff), [], '原样移动条目不该检出');
+  assert.deepEqual(contract({ budgetRaises: [] }).errors, [], '没有调高上限不该要求词数预算小节');
+  assert.deepEqual(contract({ body: bodyWith('## 描述', '只改 src'), budgetRaises: [] }).errors, [], '降上限或删条目不该要求词数预算小节');
+}
+
+function C227NewBudgetEntriesNeedSection() {
+  const newDiff = ['+  "docs/rules/LESSONS.md": 5000,'].join('\n');
+  assert.deepEqual(parseBudgetRaises(newDiff), ['docs/rules/LESSONS.md'], '新增条目应检出');
+  const missing = contract({ budgetRaises: ['docs/rules/LESSONS.md'] });
+  assert.equal(missing.errors.length, 1, '新增条目没有词数预算小节必须报错');
+  assert.match(missing.errors[0], /docs\/rules\/LESSONS\.md/u, '报错要点名新增条目的文档');
+}
+
+function C228BudgetSectionWithReasonPasses() {
+  assert.deepEqual(
+    contract({ body: bodyWith('## 词数预算', '- README.md 上限上调：本批新增配对章节，理由见正文'), budgetRaises: ['README.md'] }).errors,
+    [],
+    '带词数预算小节与理由应通过',
+  );
+}
+
+function C229EmptyBudgetSectionIsRejected() {
+  const hollow = contract({ body: bodyWith('## 词数预算', '## 描述', '删掉一节'), budgetRaises: ['README.md'] });
+  assert.ok(
+    hollow.errors.some((error) => /词数预算/u.test(error)),
+    '空壳词数预算小节必须报错',
+  );
+  const fenced = contract({
+    body: bodyWith('## 描述', '```md', '## 词数预算', '- 理由在这里不算', '```'),
+    budgetRaises: ['README.md'],
+  });
+  assert.ok(
+    fenced.errors.some((error) => /词数预算/u.test(error)),
+    '围栏里的同名标题不算词数预算小节',
+  );
+}
+
 const CHECKS = [
   ['C118', c118UnsignedCommitsAreRejected],
   ['C119', c119ChineseTypesAndAliasesPass],
@@ -215,6 +270,11 @@ const CHECKS = [
   ['C206', c206MovedOrWhitespaceOnlyRuleRowsAreNotChanged],
   ['C208', c208EmptyMutationSectionIsRejected],
   ['C209', c209ChangedRuleCodesMustAppearInMutationSection],
+  ['C225', C225BudgetRaisesNeedSection],
+  ['C226', C226BudgetLoweringPasses],
+  ['C227', C227NewBudgetEntriesNeedSection],
+  ['C228', C228BudgetSectionWithReasonPasses],
+  ['C229', C229EmptyBudgetSectionIsRejected],
 ];
 
 let passed = 0;
