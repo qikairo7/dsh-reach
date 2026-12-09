@@ -16,7 +16,7 @@ English contributions are welcome. Read [CONTRIBUTING.en.md](https://github.com/
 
 ## 是否改到判据文件
 
-<!-- 填「是」或「否」。判据文件见 docs/rules/REVIEW.md 的「按路径挂载」表。 -->
+<!-- 填「是」或「否」。判据文件跑 pnpm review:rules 查看。 -->
 
 ## 验证
 
