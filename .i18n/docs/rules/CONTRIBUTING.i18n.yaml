@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for CONTRIBUTING.md ↔ CONTRIBUTING.en.md: per heading
+# section, a hash of its English and Chinese blocks outside fenced code blocks.
+# After editing either side, bring the other along and re-record with:
+#   node scripts/verify-translation-pairing.mjs --write docs/rules/CONTRIBUTING.md
+/contributing-rules:
+  en: c72023b234b4f9df
+  zh: 405aec504e5ca8c7
+/contributing-rules/how-to-submit-a-change:
+  en: 0ff649bd2d1c1172
+  zh: d00054c067aa9236
+/contributing-rules/commit-messages:
+  en: 572cd23378fe891d
+  zh: 2f062e6582290d2c
+/contributing-rules/commit-messages/type:
+  en: 3f1da1956a2e08cb
+  zh: 841c7e9085cbf640
+/contributing-rules/commit-messages/scope:
+  en: 8e7b379bf26d840f
+  zh: 890a28930cb0266a
+/contributing-rules/commit-messages/examples:
+  en: 867cdb3f99fdd95a
+  zh: fa9be57f4cf4a267
+/contributing-rules/commit-messages/release-notes:
+  en: fb5c3e702f8a2d17
+  zh: 4664978a406101a3
+/contributing-rules/commit-messages/dco-sign-off:
+  en: d31d8cdfcad7491a
+  zh: fd1fadd35a56f267
+/contributing-rules/checks-before-merge:
+  en: acaead764b06a044
+  zh: 6d8db6c142b355e0
+/contributing-rules/code-style:
+  en: f7563837f66ee82b
+  zh: 1e6c0eee92d0d988
+/contributing-rules/live-verification:
+  en: cf05fc5eb03908ec
+  zh: 4cda3c5d8841be12
+/contributing-rules/security:
+  en: 37015e94124c8347
+  zh: a1301c6d2f41b9f1
+/contributing-rules/license:
+  en: ea226711f670c78d
+  zh: 8ace5fcf142313f7
