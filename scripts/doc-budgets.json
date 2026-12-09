@@ -3,7 +3,7 @@
   ".github/SECURITY.md": 482,
   ".github/TRADEMARKS.en.md": 213,
   ".github/TRADEMARKS.md": 467,
-  "AGENTS.md": 965,
+  "AGENTS.md": 1031,
   "CONFIGURATION.en.md": 1374,
   "CONFIGURATION.md": 2879,
   "CONTRIBUTING.en.md": 224,
@@ -17,10 +17,9 @@
   "docs/requirements/SAFETY.en.md": 1772,
   "docs/requirements/SAFETY.md": 3609,
   "docs/rules/AUDIT.md": 1404,
-  "docs/rules/COMMIT.en.md": 424,
-  "docs/rules/COMMIT.md": 1122,
+  "docs/rules/COMMIT.en.md": 454,
+  "docs/rules/COMMIT.md": 1185,
   "docs/rules/CONTRIBUTING.en.md": 339,
   "docs/rules/CONTRIBUTING.md": 911,
-  "docs/rules/LESSONS.md": 3879,
   "docs/rules/REVIEW.md": 7889
 }

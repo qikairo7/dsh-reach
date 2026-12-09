@@ -23,7 +23,7 @@
     "C80",
     "LOCALE"
   ],
-  "scripts/check-doc-budgets.mjs": ["C220", "C221", "C222", "C223", "C224", "C230"],
+  "scripts/check-doc-budgets.mjs": ["C220", "C221", "C222", "C223", "C224", "C230", "C232", "C233"],
   "scripts/check-doc-style.mjs": ["C210", "C211", "C212", "C213", "C214", "C215", "C216", "C217", "C218", "C219", "C231"],
   "scripts/check-effect-cleanup.mjs": ["C164", "C165", "C166", "C167", "C168"],
   "scripts/check-error-vocabulary.mjs": ["A11", "A12", "A14", "A15", "A8", "C13", "C198", "C27", "C32", "D13", "D14"],
