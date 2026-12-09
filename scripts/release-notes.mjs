@@ -60,15 +60,14 @@ function itemsOf(commit) {
   return [{ text: parsed === null ? commit.subject : parsed.subject, type: parsed === null ? null : parsed.type }];
 }
 
-function render(prevTag, endCommit, currentVersion) {
+export function analyzeRange(prevTag, endCommit) {
   const range = prevTag === '-' ? [endCommit] : [`${prevTag}..${endCommit}`];
   let commits;
   try {
     commits = commitsOf(range);
   } catch (error) {
-    fail(`git log 执行失败：${error.message}`);
+    throw new Error(`git log 执行失败：${error.message}`);
   }
-  if (commits.length === 0) fail('范围内没有任何提交');
   const buckets = new Map(BUCKET_ORDER.map((name) => [name, []]));
   for (const commit of commits) {
     for (const item of itemsOf(commit)) {
@@ -77,6 +76,36 @@ function render(prevTag, endCommit, currentVersion) {
       else buckets.get(bucketName).push(item.text);
     }
   }
+  return { buckets, commitCount: commits.length };
+}
+
+export function hasFeature(buckets) {
+  return (buckets.get('新增功能')?.length ?? 0) > 0;
+}
+
+export function hasUserVisible(buckets) {
+  return ['新增功能', '体验优化', '问题修复'].some((name) => (buckets.get(name)?.length ?? 0) > 0);
+}
+
+export function nextVersion(prevTag, buckets) {
+  if (prevTag === '-') return hasFeature(buckets) ? '0.1.0' : '0.0.1';
+  const match = /^v(\d+)\.(\d+)\.(\d+)$/u.exec(prevTag);
+  if (match === null) throw new Error(`无法解析上一个版本号：${prevTag}`);
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  return hasFeature(buckets) ? `${major}.${minor + 1}.0` : `${major}.${minor}.${patch + 1}`;
+}
+
+function render(prevTag, endCommit, currentVersion) {
+  let analysis;
+  try {
+    analysis = analyzeRange(prevTag, endCommit);
+  } catch (error) {
+    fail(error.message);
+  }
+  if (analysis.commitCount === 0) fail('范围内没有任何提交');
+  const buckets = analysis.buckets;
   const blocks = [];
   for (const name of BUCKET_ORDER) {
     const items = buckets.get(name);
