@@ -11,7 +11,7 @@ DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件：`web_search` 和 `web_
 - 改出网与密钥边界先读 [安全边界](docs/requirements/SAFETY.md)。
 - 提交前自审或评审别人的改动读 [评审规则](docs/rules/REVIEW.md)。
 - 提交或评审前读 [错题本](docs/rules/LESSONS.md)，同一条教训第二次出现就按文件开头的规则升级。
-- 提交流程与提交规范见 [贡献规则](docs/rules/CONTRIBUTING.md)。
+- 提交流程见 [贡献规则](docs/rules/CONTRIBUTING.md)，提交信息格式见 [提交信息格式](docs/rules/COMMIT.md)。
 - 审查与取证类任务先走代码索引取簇结构，再定点读文件。
 - 做只读审计前读 [只读审计](docs/rules/AUDIT.md)。
 

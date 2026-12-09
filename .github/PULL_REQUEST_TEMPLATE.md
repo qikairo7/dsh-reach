@@ -1,4 +1,4 @@
-<!-- 标题格式见 [贡献规则](../docs/rules/CONTRIBUTING.md) 的 Commit 规范。 -->
+<!-- 标题格式见 [提交信息格式](../docs/rules/COMMIT.md)。 -->
 
 English contributions are welcome. Read [CONTRIBUTING.en.md](https://github.com/qikairo7/dsh-reach/blob/main/CONTRIBUTING.en.md) for the English guide.
 

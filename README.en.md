@@ -19,13 +19,7 @@ English | [中文](README.md)
 
 </div>
 
-## Why you need it
-
-`web_search` and `web_fetch` from DeepSeek Harness call the official API. They need a DeepSeek account, they are billed per call, and they cover only the general web. Platforms behind a login, Chinese communities, and code hosting stay out of reach, and one question to one backend comes back incomplete. The full requirements are in the [requirements](docs/requirements/REQUIREMENTS.md).
-
-## How it works
-
-After you install it, `web_search` and `web_fetch` remain the only two tools. The model calls them as before. What changes is behind them. Engines chosen by language and question type run in parallel. Results are merged and deduplicated. The top results are read in full and summarized one by one. GitHub, X, Zhihu site search, Xiaohongshu, and Bilibili are connected. When at least one usable backend can answer, every call returns within its deadline. Detail is in the [requirements](docs/requirements/REQUIREMENTS.md).
+DSH-Reach is a plugin for DeepSeek Harness. After you install it, `web_search` and `web_fetch` remain the only two tools, and the model calls them as before. See [requirements](docs/requirements/REQUIREMENTS.md) for why you need it and how it works.
 
 ## What it connects to
 
@@ -64,48 +58,24 @@ Semantic deduplication uses embedding models from SiliconFlow. It is not a searc
 Requires DSH `>=0.2.2-rc.5 <0.4.0-0`, Node `^22.19.0 || >=24.0.0`, and pnpm 11.28.5.
 <!-- gen:facts end -->
 
-Use the commands below to install from source, or download the `.tgz` from [Releases](https://github.com/qikairo7/dsh-reach/releases) and run `dsh plugin --profile web add <path-to-tarball>`.
+Install from source with the commands below. Or download the `.tgz` from [Releases](https://github.com/qikairo7/dsh-reach/releases) and run `dsh plugin --profile web add <path-to-tarball>`. For agent-assisted install, post-install checks, and upgrades, see the [guide](GUIDE.en.md).
 
 ```
 git clone https://github.com/qikairo7/dsh-reach.git
-cd dsh-reach
-pnpm install --frozen-lockfile
+cd dsh-reach && pnpm install --frozen-lockfile
 dsh plugin --profile web add .
 ```
 
-Run `pnpm install` before you install the plugin. The plugin has two runtime dependencies: `@deepseek-ai/schemastery` and `wreq-js`. The install prints one peer dependency warning because the host provides cordis and dsh-web. You can ignore it.
+## Documentation
 
-<details>
-<summary>Let an agent install it</summary>
-
-Send this to an agent that already runs DeepSeek Harness:
-
-> Install DSH-Reach from source: git clone https://github.com/qikairo7/dsh-reach.git, run pnpm install --frozen-lockfile in the checkout, then run dsh plugin --profile web add ., restart DeepSeek Harness, and confirm DSH-Reach shows up under Plugins > Installed plugins with its details page opening.
-
-</details>
-
-Restart DeepSeek Harness. Open **Plugins > Installed plugins**. The list shows **DSH-Reach**, and its details page lists the sources above under **Backends and credentials**.
-
-<details>
-<summary>Upgrade</summary>
-
-Run `git pull` in the checkout, then run `dsh plugin --profile web add .` again, then restart DeepSeek Harness. Before you upgrade DeepSeek Harness itself, check the version range above.
-
-</details>
-
-## Configure
-
-Enter keys in the credentials section of the plugin details page. They go into the host credential store, never into a file, and are never shown back. Every field, its default, and each provider quota are in the [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.en.md).
+- [Guide](GUIDE.en.md): install the plugin, supply credentials, turn on login-backed sources, and upgrade. Each step ends with something you can see.
+- [Configuration reference](CONFIGURATION.en.md): every field, its default, each quota, and the routing rules.
+- [Requirements](docs/requirements/REQUIREMENTS.md): the problem to solve and the needs of each area.
+- [Security notes](docs/requirements/SAFETY.en.md): what data leaves your machine, the private-network block, and the terms risks of login-backed sources.
+- [Decisions](docs/decisions/DECISIONS.md): product direction, non-goals, and release-channel choices.
+- [Contributing](CONTRIBUTING.en.md): how to run the project locally and how to report a problem.
 
 ![Settings page: the three search quality presets and the backend list](https://github.com/qikairo7/dsh-reach/raw/main/assets/settings-quality.png)
-
-## Boundaries
-
-Product direction, non-goals, and release-channel choices are in [Decisions](https://github.com/qikairo7/dsh-reach/blob/main/docs/decisions/DECISIONS.md). Which hosts receive queries and the terms risks of login-backed sources are in the [security notes](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.en.md). Report vulnerabilities through GitHub private vulnerability reporting, as described in [Security](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.en.md).
-
-## Development
-
-Run `pnpm check` after a change. An exit code of 0 is the finish line. See [Contributing](https://github.com/qikairo7/dsh-reach/blob/main/CONTRIBUTING.en.md) for how to run the project locally and how to report a problem.
 
 ## License
 

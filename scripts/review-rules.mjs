@@ -94,6 +94,8 @@ const RULE_CHANGE_PATHS = [
   'CONTRIBUTING.en.md',
   'docs/rules/CONTRIBUTING.md',
   'docs/rules/CONTRIBUTING.en.md',
+  'docs/rules/COMMIT.md',
+  'docs/rules/COMMIT.en.md',
   'docs/requirements/SAFETY.md',
   'docs/requirements/SAFETY.en.md',
   'docs/rules/REVIEW.md',

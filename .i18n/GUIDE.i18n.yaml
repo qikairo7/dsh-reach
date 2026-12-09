@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for GUIDE.md ↔ GUIDE.en.md: per heading
+# section, a hash of its English and Chinese blocks outside fenced code blocks.
+# After editing either side, bring the other along and re-record with:
+#   node scripts/verify-translation-pairing.mjs --write GUIDE.md
+/guide:
+  en: e2902493bdf72bdf
+  zh: e91f13822daaa503
+/guide/install-the-plugin:
+  en: 8a41731fb5399e29
+  zh: 92e64049a5e8dd21
+/guide/supply-credentials:
+  en: 14fe139418645483
+  zh: d6745b4e7ab1d92f
+/guide/turn-on-login-backed-sources:
+  en: 103bfd522052781b
+  zh: e33c1f8125dc242a
+/guide/raise-the-web-search-summary-limit:
+  en: c75ef3dc5969e3ec
+  zh: 822a6fe79ac4c942
+/guide/upgrade:
+  en: 4756f67f5458ce7c
+  zh: 606c69bd9837d48a

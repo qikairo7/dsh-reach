@@ -58,19 +58,15 @@ The reasoning behind this trade-off is in the [decision record](docs/decisions/D
 
 ## How to supply credentials
 
-Every field whose name ends in `ApiKeyEnv` is a reference name only, and its default is the environment variable name. Enter the real key in the key box on the credentials section of the settings page. The page writes it into the credential store through the host credential interface, never into a configuration file.
+Every field whose name ends in `ApiKeyEnv` is a reference name only. Its default is the environment variable name. Configuration stores a reference name, not the key itself.
 
 Resolution checks the host credential store first. It then reads a process environment variable of the same name. A key entered in the interface wins. In CI you can supply the environment variable directly.
 
 A stored key is never echoed back, and the key box always starts empty. Entering a key again overwrites it. Backends that take several keys number their reference names after the primary one and are resolved in order, stopping at the first missing one. `x` has one cookie box. Bing, AIHOT, and direct HTTP have no credential box.
 
-The cookie boxes for `x`, `bilibili`, and `xhs` take the whole cookie string exported from a browser, shaped like `k1=v1; k2=v2`. Keep the semicolons and spaces between pairs, and paste the whole string on one line. Pasting a single value from it fails authentication.
+The cookie boxes for `x`, `bilibili`, and `xhs` take the whole cookie string exported from a browser. It is shaped like `k1=v1; k2=v2`. Keep the semicolons and spaces between pairs. Paste the whole string on one line. Pasting a single value from it fails authentication.
 
-The credentials section shows a button per capability. A search row verifies search. A fetch-only row verifies fetch. The [security notes](docs/requirements/SAFETY.en.md) list the hosts that receive data.
-
-When a save is rejected, the page shows an error line. The line names the case if the page can tell cases apart. Otherwise it only asks you to check the values.
-
-A decimal typed into a whole-number field is marked invalid on the spot. Save stays disabled. That line belongs to the current visit of the page. Closing clears it. A host reload does not. Editing a field or a successful save clears it.
+For how to enter keys, paste cookies, and use the verify and quota buttons, see "Supply credentials" in the [guide](GUIDE.en.md). The [security notes](docs/requirements/SAFETY.en.md) list the hosts that receive data.
 
 The debugging environment variable `DSH_WEB_HTTP_ALLOW_PRIVATE`, set to `1`, `true`, `yes`, or `on`, makes direct fetch skip address validation entirely. No other switch loosens it.
 
@@ -210,36 +206,7 @@ Fields appear in the order the settings page shows them. The "Range" column give
 
 ## Raise the web_search summary limit
 
-The per-result summary limit for `web_search` belongs to `searchSummaryMaxChars` in the host package `dsh-tool-web`, 800 characters by default, subject to the host documentation. The same package's `fetchMaxOutputChars` defaults to 200,000, subject to the host documentation, and is a separate setting. The `maxSnippetChars` field on this plugin's settings page controls the summary length the plugin feeds into its results. It cannot raise the tool output limit.
-
-That host setting lives in the `tool-web` row of the agent preset `preset-standard`. An agent preset is a list of plugins and tools for one agent. That row declares only `fetch: true` and `searchTimeoutMs: 60000`, with no `searchSummaryMaxChars`. Treat your own dump output as authoritative for that row. This plugin's bundle patch cannot change a preset's own config.
-
-To change it, override `preset-standard` by id in your own patch layer. A patch layer is one YAML file that overrides profile configuration. Patching by id replaces the whole key. When you write `config` for that entry, the entire `plugins` section is replaced by your version. Old children unload first, and nothing is deep-merged item by item. Copy the preset's whole `plugins` list across and change only the `tool-web` entry.
-
-`<profile>` is the profile name, and the examples in this repository use `web`. Get the current list with `dsh <profile> --dump-config` and find `- id: preset-standard` in the output. Copy its whole `plugins` section into the profile's `cordis.patch.yml`, or into the file that `--patch` names. Then set the `tool-web` entry's `config` to the following, where 2000 is the limit you want:
-
-```yaml
-- id: preset-standard
-  config:
-    plugins:
-      # Copy the rest from --dump-config; only the tool-web entry is shown here.
-      - id: tool-web
-        name: '@deepseek-ai/dsh-tool-web'
-        config:
-          fetch: true
-          searchTimeoutMs: 60000
-          searchSummaryMaxChars: 2000
-```
-
-Layers compose in this order: each bundle's patch, then the profile's own `cordis.patch.yml`. After that comes `$DSH_HOME/cordis.patch.yml`, which is machine-wide, overrides the profile layer, and defaults `$DSH_HOME` to `~/.dsh`. Command-line `--patch` files stack last, in argument order. The layer that comes later wins.
-
-Check the result with `--dump-config`, which starts no instance:
-
-```sh
-dsh web --patch ./cordis.patch.yml --dump-config
-```
-
-The `tool-web` entry under `- id: preset-standard` should then show `searchSummaryMaxChars: 2000`. Restart the instance before the change takes effect.
+The per-result summary limit and the tool output limit both belong to the host package. This plugin cannot change them. For the steps to raise the limit, see "Raise the web_search summary limit" in the [guide](GUIDE.en.md).
 
 ## The web_search count is a lower bound
 
