@@ -11,12 +11,11 @@ Issue entry points are in the [contributing guide](../../CONTRIBUTING.en.md).
 1. Fork the repository.
 2. Create a branch from `main`. Run `git switch -c fix/short-description`.
 3. Make the change and run `pnpm check`.
-4. Commit. Write the title as described under Commit messages below.
-5. Write the verification stamp as the last line of the body.
-6. Sign off the commit with `git commit -s`.
-7. Push the branch to your fork.
-8. Open a pull request against `main` in this repository with a title in the same `类型(范围): 摘要` shape.
-9. Wait for CI and a maintainer review. A maintainer merges it once CI passes and the review is approved.
+4. Write the commit message. Write the title as described under Commit messages below. Write the verification stamp as the last line of the body.
+5. Commit with `git commit -s`. Add a DCO sign-off to each commit.
+6. Push the branch to your fork.
+7. Open a pull request against `main` in this repository with a title in the same `类型(范围): 摘要` shape.
+8. Wait for CI and a maintainer review. A maintainer merges it once CI passes and the review is approved.
 
 This repository accepts pull requests from anyone. Once CI passes and a maintainer has reviewed the change, the maintainer squash-merges it into `main`. The commit keeps the author's attribution.
 
