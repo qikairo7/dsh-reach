@@ -6,13 +6,13 @@ This page is for people who have installed the plugin. It covers the configurati
 
 ## Where to change settings
 
-Open "Plugins > Installed plugins > DSH-Reach". The settings are embedded in that details page. The plugin has no separate settings page. The page has four cards in this order: search, fetch, backends and credentials, and routing order and fallback. Fields are grouped by card, and the field table below gives the count. Four groups start collapsed: "Quality parameters" on the search card, "Evidence enrichment parameters" and "Transport" on the fetch card, and "Order table", "Limits and cache", and "Fallback and circuit breaker" on the routing card. Of the 15 backend rows on the backends card, 11 have an "Advanced settings" layer. The `x`, `bilibili`, `xhs`, and `http` rows do not. Most fields live in the backend rows.
+Open "Plugins > Installed plugins > DSH-Reach". The settings are embedded in that details page. The plugin has no separate settings page.
 
-The host writes saved settings into the current profile, which is one set of plugins and settings for DeepSeek Harness. Credentials do not live in the configuration. The configuration stores a reference name only, and the key itself goes into the host credential store. See the next section.
+The host writes saved settings into the current profile, one set of plugins and settings for DeepSeek Harness. Configuration stores a reference name only. The key itself goes into the host credential store. See "How to supply credentials".
 
 ## Backends
 
-The plugin registers 15 backends with `ctx.web`, plus two `auto` routes (`searchProvider: auto` and `fetchProvider: auto`). The tool names `web_search` and `web_fetch` on the model side come from the host package. This plugin does not change them.
+The plugin registers 15 backends with the host, plus two automatic routes. The tool names on the model side come from the host. This plugin does not change them.
 
 <!-- gen:backends start -->
 
@@ -40,58 +40,51 @@ The quotas were copied from each vendor's own pricing page on 2026-12-02. They c
 
 SiliconFlow is not a search or fetch provider, so it is not in the table above. It serves the embedding model that quality mode uses for semantic deduplication. The `BAAI/bge-m3` embedding model is free and works as soon as you sign up ([referral link](https://cloud.siliconflow.cn/i/E3nhNFP4)).
 
-`tavily` and `firecrawl` are paid backends that catch the tail of the default search order and the default fetch order. When neither has a stored key, both use the official keyless route. Tavily sends an `X-Tavily-Access-Mode: keyless` header on `/search` and `/extract`. Firecrawl serves `/v2/search` and `/v2/scrape` anonymously. These requests carry no `Authorization` header and are rate-limited by IP, so they spend no account quota. That is why the "Key required" column says "Optional" for both. `tavily` also carries the one restricted search that official-docs supplementation and news-freshness supplementation use. `bing` is the only backend at tier `keyless`. In the default order it sits after `exa` and before the paid tail. `github` and `aihot` are tier `free` and also need no key: `github` works anonymously at 10 searches a minute and 60 fetches an hour, and `aihot` never needed one.
+`tavily` and `firecrawl` are paid backends. They sit at the tail of both default orders. With no stored key both take the official keyless route. No authorization header is sent. Requests are rate-limited by IP and spend no account quota. That is why the Key required column says Optional. `tavily` also carries the one restricted search used for official-docs and news-freshness supplementation. `bing` is the only keyless tier. It sits after the free stack and before the paid tail. `github` and `aihot` work with no key.
 
 ### Size caps on the anysearch path
 
-The anysearch client sets its own response-body cap at 2,000,000 bytes instead of reusing the global 10,000,000-byte cap. This path has several caps, and their units differ:
-
-- The client counts response-body bytes and aborts once the total passes 2,000,000 bytes. The search path reports `WEB_INVALID_RESPONSE`; the fetch path reports `WEB_FETCH_TOO_LARGE`. Both are recoverable failures, so automatic routing hands the call to the next backend.
-- The search body budget is measured in characters: the combined `results[].content` of one response is capped at 200,000 characters, the same value the official plugin uses. Once the budget is used up, content of later results becomes an empty string; the items themselves stay.
-- A fetched body is cut to `maxFetchChars` characters after cleaning, 200,000 by default. The anysearch server already cuts at 50,000 characters, so this layer never triggers on the anysearch path; other backends are the ones that hit it.
-- The anysearch HTTP timeout is the larger of 55 seconds and `requestTimeoutMs`. Under the default configuration the whole chain's deadline is earlier (23 seconds for search, 25 seconds for fetch), so the 55-second value only applies when no tighter deadline is set.
+The anysearch path has its own stricter size and timeout caps. An overrun is a recoverable failure, and routing hands the call to the next backend. One behavior on this path lives on the server, not in this repository. The anysearch server cuts the body to about 50,000 characters first, so raising the body cap gets you no more on this path. The remaining values live in code and are not repeated here.
 
 ### What actually answers without any key
 
-With no key configured the plugin still searches and fetches, but the surface that answers is much narrower than the backend list. Do not size it by the 15 backends.
+With no key configured the plugin still searches and fetches, but far fewer backends answer calls. Do not size it by the 15 backends:
 
-- Quality mode is the default. It fans out to three backends on each call: `zhihu`, `keenable`, and `anysearch`. `zhihu` is unusable with no key. `anysearch` returns HTTP 402 once its anonymous quota runs out, and the circuit breaker opens for that backend immediately after. That leaves `keenable` as the only stable backend. AI news queries add `aihot`.
-- `bing` and `github` do not join the default fan-out. `bing` is the keyless floor, placed after `exa` in the default order. `github` appears only in the technical-query prefix of fast mode. In quality mode a query must mention a GitHub reference before `github` joins the fan-out.
-- The fetch side needs no extra key. `keenable` fetches anonymously, and `http` direct fetch is also in the fetch order.
-- `tavily` and `firecrawl` take the official keyless route when they hold no key. Their position does not change: they still catch the paid tail of search and fetch. When the free stack ahead of them answers, the call never reaches them.
+- In quality mode with no key, Zhihu is unusable. A backend whose anonymous quota runs out also drops out. Only one or two backends answer stably. AI news queries add AIHOT.
+- `bing` and `github` do not join the default parallel set. The role table and the default orders say when `bing` is reached. A query that mentions GitHub joins it to the parallel set in quality mode and promotes it to the front in fast mode.
+- The fetch side needs no extra key. `tavily` and `firecrawl` take the keyless route with no key. They stay in the paid tail. The free stack ahead of them usually answers first.
+
+The reasoning behind this trade-off is in the [decision record](docs/decisions/DECISIONS.md).
 
 ## How to supply credentials
 
-Every field whose name ends in `ApiKeyEnv` is a reference name only, and its default is the environment variable name, for example `ANYSEARCH_API_KEY`. The `x` backend uses `xToolsCookieRef` instead. Enter the real key in the key box on the credentials section of the settings page. The page writes it into the credential store through the host credential interface, never into a configuration file.
+Every field whose name ends in `ApiKeyEnv` is a reference name only, and its default is the environment variable name. Enter the real key in the key box on the credentials section of the settings page. The page writes it into the credential store through the host credential interface, never into a configuration file.
 
-Resolution order is fixed. The plugin checks the host credential store first (`ctx.credentials.resolve`). If that returns nothing or an empty value, the plugin reads a process environment variable with the same name. You can therefore supply an environment variable in CI. A key entered in the interface takes precedence.
+Resolution checks the host credential store first. It then reads a process environment variable of the same name. A key entered in the interface wins. In CI you can supply the environment variable directly.
 
-A stored key is never echoed back, and the key box always starts empty. Entering a key again overwrites the stored one. A backend that uses keys shows at most 8 key boxes. Reference names are the primary reference plus `_2`, `_3`, and so on, as in `ANYSEARCH_API_KEY_2`. Resolution walks them in order and stops at the first missing one. `x` has one cookie box. Bing, AIHOT, and direct HTTP have no credential box.
+A stored key is never echoed back, and the key box always starts empty. Entering a key again overwrites it. Backends that take several keys number their reference names after the primary one and are resolved in order, stopping at the first missing one. `x` has one cookie box. Bing, AIHOT, and direct HTTP have no credential box.
 
 The cookie boxes for `x`, `bilibili`, and `xhs` take the whole cookie string exported from a browser, shaped like `k1=v1; k2=v2`. Keep the semicolons and spaces between pairs, and paste the whole string on one line. Pasting a single value from it fails authentication.
 
-The credentials section shows a button for each capability a backend has. The [security notes](docs/requirements/SAFETY.en.md) list every host that receives data. A search row shows "Verify search", which sends one fixed query with your key. `http` fetches only, so its button reads "Verify fetch" and probes by fetching `example.com` once. The `github` fetch probe fetches the public repository page that backend declares (`https://github.com/octocat/Hello-World`), because its `fetch()` accepts repository, issue, pull request, and release pages. `x` runs one minimal search with its cookie. One verification covers one capability only, so each row reports only the capability you verified: "Search verified" or "Fetch verified". With several keys, the verification reply names the slot that answered, and the result says that the Nth key was used. When key 1 is wrong and key 2 answers, the row does not look as if the key you just entered worked. A Zhihu row picks its probe from the stored `zhihuSearchMode`: `global` hits Zhihu web search (`zhihu`) and `site` hits Zhihu site search (`zhihu-site`), so you never need to know there are two providers. Calling the Zhihu provider that the current mode does not run returns `provider is disabled`, the same as any other disabled provider. "Check quota" appears only on the GitHub, Tavily, Firecrawl, Zhihu, Keenable, Crawl4AI, and SiliconFlow rows. The first four call their own quota endpoints. Keenable runs one search and reads the remaining quota. Crawl4AI reads the last `x-c4-balance` figure that any reply reported, because it has no separate quota endpoint. SiliconFlow has no public balance endpoint, so the row only points you to its console. Every backend outside that list (`anysearch`, `exa`, `bing`, `aihot`, `http`, `x`, `bilibili`, `xhs`) replies that it has no quota endpoint, whatever its key state.
+The credentials section shows a button per capability. A search row verifies search. A fetch-only row verifies fetch. The [security notes](docs/requirements/SAFETY.en.md) list the hosts that receive data.
 
-When a save is rejected, the page draws an error-colored line that names which case it can tell apart: the settings changed elsewhere, the host refused this save, the host could not be reached, or the key did not reach the store. The page does not receive the host's own rejection message, so a refusal it cannot attribute only asks you to check the values. The 15 whole-number fields are checked while you type, so a decimal such as 2.5 is marked invalid on the spot and Save stays disabled, and the value never reaches the host. That line belongs to the settings page instance that showed it, so closing and reopening the page clears it. Within one visit it does not clear when the host reloads settings. It clears when you change a field or when a save succeeds.
+When a save is rejected, the page shows an error line. The line names the case if the page can tell cases apart. Otherwise it only asks you to check the values.
+
+A decimal typed into a whole-number field is marked invalid on the spot. Save stays disabled. That line belongs to the current visit of the page. Closing clears it. A host reload does not. Editing a field or a successful save clears it.
+
+The debugging environment variable `DSH_WEB_HTTP_ALLOW_PRIVATE`, set to `1`, `true`, `yes`, or `on`, makes direct fetch skip address validation entirely. No other switch loosens it.
 
 ## Default orders and intent routing
 
 Four order fields drive routing. Each holds backend ids separated by commas.
 
-| Field                | Default order                                                 |
-| -------------------- | ------------------------------------------------------------- |
-| `chineseSearchOrder` | `zhihu,keenable,anysearch,exa,bing,tavily,crawl4ai,firecrawl` |
-| `defaultSearchOrder` | `keenable,anysearch,exa,bing,tavily,crawl4ai,firecrawl`       |
-| `fetchOrder`         | `keenable,http,anysearch,exa,tavily,crawl4ai,firecrawl`       |
-| `cleanFetchOrder`    | `keenable,anysearch,exa,http,tavily,crawl4ai,firecrawl`       |
+The defaults for the four order fields are in the fields table below.
 
-This table holds the defaults. The next paragraph says when each field is read.
+Search picks its list three ways. Quality mode takes the parallel set from the role table. Fast mode with intent routing on takes the role table prefix. A general intent with an empty prefix falls back to the settings chain. With intent routing off, or when fast mode falls back to the settings chain, queries with Chinese characters use the Chinese order. Other queries use the default order. Fetch ignores intent routing. It falls back through the fast or clean order. The two orders place direct HTTP differently. Fast mode tries it first. Clean mode puts it after the extraction engines.
 
-Search picks its list in one of three ways. Quality mode takes the `quality` set from the role table and never reads the settings chain. Fast mode with `intentRouting` on takes the `fast` prefix from the role table, and only a general intent with an empty `fast` prefix falls back to the settings chain. Fast mode with `intentRouting` off walks `chineseSearchOrder` in full for queries that contain Chinese characters, and `defaultSearchOrder` for every other query. Fetch ignores both flags. It falls back through `fetchOrder` in fast mode or `cleanFetchOrder` in clean mode. The two orders place `http` differently: fast mode tries direct fetch first, and clean mode puts direct fetch after the extraction engines.
+Fast mode falls back serially. The first ready backend gets half of the single-call timeout. Later backends get the full timeout. The chain makes a bounded number of real attempts. Backends skipped for missing credentials do not take a slot. A non-empty preferred backend is promoted to the front. A first backend that never answers therefore cannot stall the whole chain.
 
-Fast mode falls back serially. The first ready backend gets only half of `requestTimeoutMs`, 15 seconds by default, before the chain moves on. Every later backend gets the full timeout. The chain makes at most 1 + `fastMaxFallbacks` real attempts, 6 by default; backends skipped for missing credentials do not take a slot, and a non-empty `fastPrimaryProvider` is promoted to the front. A first backend that never answers therefore cannot stall the whole chain.
-
-The next table is the role table. The `quality` column is the parallel set for quality mode. The `fast` column is the opening backends for fast mode, which tries them as a prefix, up to 1 + `fastMaxFallbacks` real attempts. A row marked "Follows the settings order" means that intent names no prefix.
+The next table is the role table. The parallel set column is what quality mode asks at once. The prefix column is the opening backends fast mode tries. A row marked "Follows the settings order" names no prefix.
 
 <!-- gen:roles start -->
 
@@ -108,7 +101,7 @@ The next table is the role table. The `quality` column is the parallel set for q
 
 <!-- gen:roles end -->
 
-`x` is not in that table and is in no default order. Only an operator can bring it in. A query that carries `site:x.com`, subdomains included, reaches `x` when `xToolsEnabled` is on, and `x` moves to the front of the quality-mode set and to the front of the fast-mode chain. A query with no operator never reaches X, and the operator does nothing while X is off.
+`x` is not in that table and is in no default order. Only an operator brings it in. A query with `site:x.com` reaches `x` while the X switch is on. Subdomains count. `x` then moves to the front of the parallel set and of the fast chain. A query with no operator never reaches X. The operator does nothing while X is off.
 
 ## Settings fields
 
@@ -215,13 +208,11 @@ Fields appear in the order the settings page shows them. The "Range" column give
 
 <!-- gen:fields end -->
 
-`fallbackFailureClasses` has all six classes on by default: `quota`, `auth`, `bot-wall`, `transient`, `invalid-response`, and `unknown`.
-
 ## Raise the web_search summary limit
 
-The per-result summary limit for `web_search` does not belong to this plugin. It belongs to `searchSummaryMaxChars` in the host package `dsh-tool-web`, which defaults to 800 characters. The same package's `fetchMaxOutputChars` defaults to 200,000 and is a separate setting. The `maxSnippetChars` field on this plugin's settings page, 4000 by default, controls the summary length the plugin feeds into its results. It cannot raise the tool output limit either.
+The per-result summary limit for `web_search` belongs to `searchSummaryMaxChars` in the host package `dsh-tool-web`, 800 characters by default, subject to the host documentation. The same package's `fetchMaxOutputChars` defaults to 200,000, subject to the host documentation, and is a separate setting. The `maxSnippetChars` field on this plugin's settings page controls the summary length the plugin feeds into its results. It cannot raise the tool output limit.
 
-That host setting lives in the `tool-web` row of the agent preset `preset-standard`. An agent preset is a list of plugins and tools for one agent. That row declares only `fetch: true` and `searchTimeoutMs: 60000`, with no `searchSummaryMaxChars`. This plugin's bundle patch cannot change a preset's own config.
+That host setting lives in the `tool-web` row of the agent preset `preset-standard`. An agent preset is a list of plugins and tools for one agent. That row declares only `fetch: true` and `searchTimeoutMs: 60000`, with no `searchSummaryMaxChars`. Treat your own dump output as authoritative for that row. This plugin's bundle patch cannot change a preset's own config.
 
 To change it, override `preset-standard` by id in your own patch layer. A patch layer is one YAML file that overrides profile configuration. Patching by id replaces the whole key. When you write `config` for that entry, the entire `plugins` section is replaced by your version. Old children unload first, and nothing is deep-merged item by item. Copy the preset's whole `plugins` list across and change only the `tool-web` entry.
 
@@ -252,4 +243,4 @@ The `tool-web` entry under `- id: preset-standard` should then show `searchSumma
 
 ## The web_search count is a lower bound
 
-The quality pipeline truncates its final result by `maxResults`, which defaults to 10. When more candidates exist, `truncated` becomes true, and the count in the reply is that limit. The real candidate count never leaves the plugin: the host result shape has only three slots, `content`, `sources`, and `truncated`. Read 10 results with `truncated: true` as at least 10, with more candidates behind them.
+The quality pipeline truncates its final result once, at the count limit. When the reply holds the limit and the truncation flag is set, read the count as at least that many. The real candidate count never leaves the plugin.

@@ -5,7 +5,9 @@
   <img src="assets/wordmark.png" alt="DSH-Reach" width="420">
 </picture>
 
-### <code>web_search</code> is still <code>web_fetch</code>. Behind it, the whole internet.
+# DSH-Reach
+
+<p align="center"><code>web_search</code> is still <code>web_fetch</code>. Behind it, the whole internet.</p>
 
 English | [中文](README.md)
 
@@ -19,23 +21,11 @@ English | [中文](README.md)
 
 ## Why you need it
 
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) ships the `web_search` and `web_fetch` tools. Both call DeepSeek's own search API. You need a DeepSeek account, calls are billed through the official API, and coverage stops at the general web. Several places stay out of reach:
-
-- Platforms behind a login: discussions on X, notes on Xiaohongshu, videos on Bilibili.
-- Chinese communities: Zhihu questions and articles, Bilibili, and Xiaohongshu. General search engines cover these sites poorly.
-- Code hosting: GitHub repositories, issues, commits, and discussions. General search engines read them incompletely.
-- One question reaches one backend, so the answer is incomplete and unprocessed.
-
-Each workaround has a cost. An MCP server or a multi-tool plugin makes the model learn many tool names and parameters, and the prompt and context grow with them. A self-hosted aggregator needs a server that you maintain. Wiring each SDK by hand needs one adapter per provider.
+`web_search` and `web_fetch` from DeepSeek Harness call the official API. They need a DeepSeek account, they are billed per call, and they cover only the general web. Platforms behind a login, Chinese communities, and code hosting stay out of reach, and one question to one backend comes back incomplete. The full requirements are in the [requirements](docs/requirements/REQUIREMENTS.md).
 
 ## How it works
 
-DSH-Reach is a plugin for DeepSeek Harness. After you install it, `web_search` and `web_fetch` remain the only two tools. DeepSeek Harness defines their names, inputs, and result shapes. The model calls them as before and learns nothing new. What changes is behind them:
-
-- Each query goes to several engines in parallel, chosen by language and question type. The results are merged and deduplicated. The top results are read in full, and each one gets its own summary.
-- GitHub, X, Zhihu site search, Xiaohongshu, and Bilibili are connected. `web_fetch` knows them too. A GitHub repository page or issue comes back as structured content. A Bilibili video page comes back as a transcript with timestamps.
-- A few providers with free tiers cover the whole feature set. AnySearch, Keenable, and GitHub run without a key. Exa, Zhihu, Tavily, and Firecrawl give credits when you sign up. X, Xiaohongshu, and Bilibili use your own login and are off by default. Turn them on in the settings page when you want them.
-- Every call returns within the deadline that DeepSeek Harness gives the tool. If one provider times out, the next one answers. Weather and exchange-rate questions get a direct answer without a search.
+After you install it, `web_search` and `web_fetch` remain the only two tools. The model calls them as before. What changes is behind them. Engines chosen by language and question type run in parallel. Results are merged and deduplicated. The top results are read in full and summarized one by one. GitHub, X, Zhihu site search, Xiaohongshu, and Bilibili are connected. When at least one usable backend can answer, every call returns within its deadline. Detail is in the [requirements](docs/requirements/REQUIREMENTS.md).
 
 ## What it connects to
 
@@ -74,7 +64,7 @@ Semantic deduplication uses embedding models from SiliconFlow. It is not a searc
 Requires DSH `>=0.2.2-rc.5 <0.4.0-0`, Node `^22.19.0 || >=24.0.0`, and pnpm 11.28.5.
 <!-- gen:facts end -->
 
-This project does not publish to npm. Use the commands below to install from source, or download the `.tgz` from [Releases](https://github.com/qikairo7/dsh-reach/releases) and run `dsh plugin --profile web add <path-to-tarball>`.
+Use the commands below to install from source, or download the `.tgz` from [Releases](https://github.com/qikairo7/dsh-reach/releases) and run `dsh plugin --profile web add <path-to-tarball>`.
 
 ```
 git clone https://github.com/qikairo7/dsh-reach.git
@@ -105,9 +95,7 @@ Run `git pull` in the checkout, then run `dsh plugin --profile web add .` again,
 
 ## Configure
 
-All settings live on the plugin's details page. Enter keys in the credentials section. The settings page writes them to the credential store of DeepSeek Harness and never to a file. Fields that end in `ApiKeyEnv` take a reference name only, and the default is the environment variable name. Resolution checks the credential store first and the matching environment variable second, so environment variables work in CI. The settings page shows whether a key is stored and never displays the key.
-
-The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.en.md) lists every field, its default, and each provider's quota.
+Enter keys in the credentials section of the plugin details page. They go into the host credential store, never into a file, and are never shown back. Every field, its default, and each provider quota are in the [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.en.md).
 
 ![Settings page: the three search quality presets and the backend list](https://github.com/qikairo7/dsh-reach/raw/main/assets/settings-quality.png)
 

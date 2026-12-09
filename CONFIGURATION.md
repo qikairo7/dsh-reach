@@ -6,13 +6,13 @@
 
 ## 在哪里改
 
-打开「插件 > 已安装插件 > DSH-Reach」。配置内嵌在这个详情页里，插件没有单独的设置页。页面分四张卡，依次是搜索、抓取、后端与凭据、路由顺序与回退，字段按卡分组，总数见下面的字段表。折叠的分组有搜索卡的「质量参数」、抓取卡的「证据增强参数」「传输」、路由顺序与回退卡的「顺序表」「限额与缓存」和「回退与熔断」。后端与凭据卡的 15 个后端行里，11 个有一层「高级设置」，`x`、`bilibili`、`xhs` 与 `http` 没有。多数字段落在后端与凭据卡的各后端行里。
+打开“插件 > 已安装插件 > DSH-Reach”。配置内嵌在这个详情页里，插件没有单独的设置页。
 
-保存后由宿主写进当前 profile（DSH 的一套插件与设置目录）的设置。凭据不在配置里：配置只存引用名，Key 本体进宿主的凭据库，见下一节。
+保存后由宿主写进当前 profile（DSH 的一套插件与设置目录）。凭据不在配置里。配置只存引用名，Key 本体进宿主凭据库，见“凭据怎么给”一节。
 
 ## 后端
 
-插件向宿主的 `ctx.web` 注册 15 个后端，另加两条 `auto` 路由（`searchProvider: auto`、`fetchProvider: auto`）。模型面的工具名 `web_search`、`web_fetch` 由宿主包定义，本插件不改。
+插件向宿主注册 15 个后端，另有两条自动路由。模型面的工具名由宿主定义，本插件不改。
 
 <!-- gen:backends start -->
 
@@ -38,60 +38,53 @@
 
 额度是 2026-12-02 从各家官网抄的原文口径，随时会变，以官网为准。Bing 没有对第三方抓取的公开配额页，只写定性的话。
 
-SiliconFlow 不是搜索或抓取 provider，不在上表：它是质量模式语义去重用的模型服务，`BAAI/bge-m3` 向量模型免费，注册即用（[邀请链接](https://cloud.siliconflow.cn/i/E3nhNFP4)）。
+SiliconFlow 是质量模式语义去重用的模型服务，不在上表。它不是搜索或抓取后端，`BAAI/bge-m3` 向量模型免费，注册即用（[邀请链接](https://cloud.siliconflow.cn/i/E3nhNFP4)）。
 
-`tavily` 与 `firecrawl` 是付费后端，分别在默认搜索顺序和默认抓取顺序的尾部兜底。两家没存 Key 时走官方 keyless 通路：Tavily 在 `/search` 与 `/extract` 上带 `X-Tavily-Access-Mode: keyless` 头，Firecrawl 的 `/v2/search` 与 `/v2/scrape` 匿名可用。这类请求都不带 `Authorization`，按 IP 限流，不消耗账号额度，所以「要 Key 吗」列写「可选」。`tavily` 另外承担官方文档补充与新闻时效补充用的那一次受限搜索。`bing` 的档位是 `keyless`，这一档只有它一家，默认顺序里排在 `exa` 之后、付费尾部之前。`github` 与 `aihot` 的档位是 `free`，也都不要 Key：`github` 匿名也能用（搜索 10 次/分，抓取 60 次/时），`aihot` 本来就不要。
+`tavily` 与 `firecrawl` 是付费后端。没存 Key 时两家走官方 keyless 通路。不带鉴权头，按 IP 限流，不消耗账号额度。所以“要 Key 吗”一列写“可选”。`tavily` 还承担官方文档补充与新闻时效补充的那一次受限搜索。`bing` 是唯一的免 Key 档位，排在免费栈之后、付费尾部之前。`github` 与 `aihot` 不要 Key 也能用。
 
 ### anysearch 这条路径上的大小上限
 
-anysearch 客户端把单次响应体的上限单独定在 2,000,000 字节，不沿用全局的 10,000,000 字节。这条路径上还有几层上限，单位不同，别混着读：
-
-- 客户端读响应体按字节计，累计超过 2,000,000 字节就中止。搜索路径报 `WEB_INVALID_RESPONSE`，抓取路径报 `WEB_FETCH_TOO_LARGE`；两类都属于可回退失败，自动路由据此换下一家后端。
-- 搜索响应的正文预算按字符计：一次响应里全部 `results[].content` 合计 200,000 字符，与官方插件同值。额度用尽后，后面结果的 content 变空串，条目不丢。
-- 抓取正文在清洗后按字符截到 `maxFetchChars`，默认 200,000 字符。anysearch 的服务端先截在 50,000 字符，所以这一层在 anysearch 路径上不会触发，触发的是别家后端。
-- anysearch 客户端的 HTTP 超时取 55 秒与 `requestTimeoutMs` 中的较大者；默认配置下整条链的截止更早（搜索 23 秒、抓取 25 秒），这个 55 秒只在没有更紧截止时兜底。
+anysearch 这一路有自己更严的大小与超时上限。超限按可回退失败处理，自动换下一家。这一路上还有一处不在本仓库代码里的服务端行为：anysearch 服务端先把正文截到约 50,000 字符，所以把正文上限调高，在这一路上也拿不到更多。其余数值由代码负责，本页不重复抄写。
 
 ### 不填 Key 时的真实可用面
 
-一个 Key 都不配时插件照常能搜能抓，但真正答话的面比后端名单窄得多，别按 15 个后端去估：
+一个 Key 都不配时插件照常能搜能抓，但真正答话的面比后端名单窄得多，别按 15 个后端估：
 
-- 质量模式（默认）每次只扇出三家：`zhihu`、`keenable`、`anysearch`。`zhihu` 没有 Key 直接不可用，`anysearch` 的匿名额度用尽后回 HTTP 402，这一家随即熔断，于是稳定的只剩 `keenable` 一家；AI 新闻类查询多一家 `aihot`。
-- `bing` 与 `github` 不进默认扇出：`bing` 是免 Key 地板，排在默认顺序的 `exa` 之后；`github` 只在快速模式的技术查询前缀里，质量模式要查询里出现 GitHub 引用才会把它加进扇出。
-- 抓取侧不额外要 Key：`keenable` 的匿名抓取能跑通，`http` 直连也在抓取顺序里。
-- `tavily` 与 `firecrawl` 没 Key 时走官方 keyless 通路，位置不变，仍在搜索与抓取的付费尾部兜底；前面的免费栈答话时轮不到它们。
+- 质量模式下没 Key 时：知乎不可用，匿名额度用尽的后端随即退出，稳定答话的基本只剩一两家。AI 新闻类多一家 AIHOT。
+- `bing` 与 `github` 不进默认并行集合。`bing` 什么时候轮到见角色表与默认顺序。查询提到 GitHub 时，质量模式把它加进并行集合，快速模式把它提到首位。
+- 抓取侧不额外要 Key。`tavily` 与 `firecrawl` 没 Key 时走 keyless 通路，位置仍在付费尾部，免费栈答话时轮不到。
+
+代价的取舍理由见[决策记录](docs/decisions/DECISIONS.md)。
 
 ## 凭据怎么给
 
-字段表里所有名字以 `ApiKeyEnv` 结尾的项（X 是 `xToolsCookieRef`）都只是引用名，默认值就是环境变量名，例如 `ANYSEARCH_API_KEY`。真正的 Key 填在设置页凭据区的密钥框里，通过宿主的凭据接口写进凭据库，不进配置文件。
+字段表里所有名字以 `ApiKeyEnv` 结尾的项都只是引用名，默认值就是环境变量名。真正的 Key 填在设置页凭据区的密钥框里，通过宿主的凭据接口写进凭据库，不进配置文件。
 
-解析顺序是固定的：先查宿主凭据库（`ctx.credentials.resolve`），拿不到或为空再读同名进程环境变量。所以 CI 里可以直接给环境变量，界面里填过的 Key 优先。
+解析顺序是固定的：先查宿主凭据库，拿不到或为空再读同名进程环境变量。界面里填过的 Key 优先；CI 里可以直接给环境变量。
 
-已存的 Key 不回显，密钥框总是空的；重填就覆盖。用 Key 的后端最多 8 个 Key 框，引用名按主引用加 `_2`、`_3` 编号（例如 `ANYSEARCH_API_KEY_2`），解析时按顺序取，遇到第一个缺失就停。`x` 只有 1 个 Cookie 框，Bing、AIHOT 与直连 HTTP 没有凭据框。
+已存的 Key 不回显，密钥框总是空的；重填就覆盖。多把 Key 的引用名在主名后加编号，按顺序取，遇到第一个缺失即停。`x` 只有一个 Cookie 框，Bing、AIHOT 与直连 HTTP 没有凭据框。
 
 `x`、`bilibili` 与 `xhs` 的 Cookie 框粘浏览器导出的整段 Cookie，形如 `k1=v1; k2=v2`。中间的分号和空格照原样保留，整段放在一行里；只粘其中一个值会认证失败。
 
-凭据区的按钮按后端能力出现，出网清单见 [安全边界](docs/requirements/SAFETY.md)。搜索行写「验证搜索」，发一次固定查询，带着你的 Key；`http` 只做抓取，按钮写「验证抓取」，改抓一次 `example.com` 体检；`github` 的抓取探针抓它自己声明的公开仓库页（`https://github.com/octocat/Hello-World`），因为它的 `fetch()` 认仓库页、issue 页、PR 页与 releases 页；`x` 用 Cookie 跑最小搜索。一次验证只跑一条腿，所以行状态也只写验过的那条：「搜索已验证」或「抓取已验证」。多 Key 时验证回包带上这次答话的槽位，结果注明「用的是第 N 把 Key」：第 1 把填错、第 2 把兜底答话时，不会再看着像刚填的那把是对的。知乎行按存着的 `zhihuSearchMode` 选探针：`global` 打知乎全网搜索（`zhihu`），`site` 打知乎站内搜索（`zhihu-site`），用户不用知道有两个 provider。直接调接口打当前模式不跑的那个知乎 provider 时，回的是 `provider is disabled`，与其他关闭的 provider 一致。「查额度」只出现在 GitHub、Tavily、Firecrawl、知乎、Keenable、Crawl4AI 与 SiliconFlow 这几行。前四家查各自的额度端点，Keenable 跑一次搜索读剩余额度，Crawl4AI 读每次回复里 `x-c4-balance` 的最后一个读数（它没有独立额度端点），SiliconFlow 没有公开余额接口，只提示去控制台。名单外的后端（`anysearch`、`exa`、`bing`、`aihot`、`http`、`x`、`bilibili`、`xhs`）直接回「没有额度接口」，不看有没有 Key。
+凭据区的按钮按后端能力出现：能搜索的行验证搜索，只做抓取的行验证抓取。发往哪些主机见[安全边界](docs/requirements/SAFETY.md)。
 
-保存被拒绝时页面自己画一行错误色的提示，写清是哪一种：配置已在别处改动、宿主拒绝了这次保存、连不上宿主、或 Key 没有写进去。页面拿不到宿主给出的具体拒绝原因；分不清原因的拒收只提示检查填写的值。15 个整数档位在输入时就按整数校验，填 2.5 这类小数当场标无效、保存按钮禁用，走不到宿主那一关。这一行只属于当前这次打开的设置页，关掉再打开就没了；同一次打开里它不随宿主重读配置消失，直到你改动某个字段或保存成功才清掉。
+保存被拒绝时页面给出错误提示。能区分的情况写明是哪一种。分不清时只提示检查填写的值。
+
+整数项填错小数会当场标无效，保存按钮禁用。提示只属于当前这次打开的页面，关掉即消失。被宿主重读配置清不掉，改动字段或保存成功才清。
+
+调试用的环境变量 `DSH_WEB_HTTP_ALLOW_PRIVATE` 置 `1`、`true`、`yes` 或 `on` 时，直连抓取整体跳过地址校验。没有别的开关能松开它。
 
 ## 默认顺序与意图路由
 
 四个顺序字段管路由。顺序里写后端 id，用逗号分隔。
 
-| 字段                 | 默认顺序                                                      |
-| -------------------- | ------------------------------------------------------------- |
-| `chineseSearchOrder` | `zhihu,keenable,anysearch,exa,bing,tavily,crawl4ai,firecrawl` |
-| `defaultSearchOrder` | `keenable,anysearch,exa,bing,tavily,crawl4ai,firecrawl`       |
-| `fetchOrder`         | `keenable,http,anysearch,exa,tavily,crawl4ai,firecrawl`       |
-| `cleanFetchOrder`    | `keenable,anysearch,exa,http,tavily,crawl4ai,firecrawl`       |
+四个顺序字段的默认值见下文字段表。
 
-上表是默认值。何时被读到见下一段。
+搜索取名单分三种情况。质量模式取角色表的并行集合。快速模式开意图路由时取前缀，空前缀回落设置链。关意图路由或回落设置链时按设置链走。含汉字的查询走中文顺序，其余查询走默认顺序。抓取不受意图路由影响，按快速或干净顺序逐家回退。两个顺序里直连 HTTP 的位置不同。快速模式先试直连。干净模式把直连放到抽取引擎之后。
 
-搜索取名单分三种情况：质量模式取角色表的 `quality` 集合，不读设置链；快速模式且 `intentRouting` 打开时取角色表的 `fast` 前缀，只有 `fast` 为空的通用意图回落到设置链；快速模式且 `intentRouting` 关掉时才完整按 `chineseSearchOrder` 的顺序走含汉字的查询，按 `defaultSearchOrder` 走其余查询。抓取不受这两项影响，按 `fetchOrder`（快速模式）或 `cleanFetchOrder`（干净模式）逐家回退；两个顺序里 `http` 的位置不同，快速模式先试直连，干净模式把直连放到抽取引擎之后。
+快速模式串行回退。第一个就绪的后端只等单次超时的一半就换下一家，后面的后端用完整超时。整条链的真实尝试家数有上限，没配 Key 被跳过的后端不占名额。首选后端非空时先把它提到首位。一个不答的首位因此不会拖住整条链。
 
-快速模式是串行回退：第一个就绪的后端只等 `requestTimeoutMs` 的一半（默认 15 秒）就换下一家，后面的后端仍用完整超时；整条链最多真实尝试 1 + `fastMaxFallbacks` 家（默认 6 家），没配 Key 被跳过的后端不占名额，`fastPrimaryProvider` 非空时先把它提到首位。一个不答的首位因此不会再拖住整条链。
-
-下表是角色表：`quality` 列是质量模式的并行集合，`fast` 列是快速模式的开头几家，快速模式按前缀逐个试、最多真实尝试 1 + `fastMaxFallbacks` 家，标「沿用设置层顺序」的行表示该意图不指定前缀。
+下表是角色表。并行集合列是质量模式一次并行问的后端。前缀列是快速模式开头试的几家。标“沿用设置层顺序”的行表示该意图不指定前缀。
 
 <!-- gen:roles start -->
 
@@ -108,11 +101,11 @@ anysearch 客户端把单次响应体的上限单独定在 2,000,000 字节，�
 
 <!-- gen:roles end -->
 
-`x` 不在上面这张表里，也不在任何默认顺序里，只有算子能把它叫进来：查询带上 `site:x.com`（含子域）且 `xToolsEnabled` 打开时，它排在质量模式扇出集合的首位、快速模式链的首位；不带算子的查询轮不到 X，X 关着时带算子也不生效。
+`x` 不在上面这张表里，也不在任何默认顺序里。只有算子能把它叫进来。查询带 `site:x.com`（含子域）且 X 开关打开时，它排在并行集合与快速链的首位。不带算子的查询轮不到 X。X 关着时带算子也不生效。
 
 ## 配置字段
 
-字段按设置页顺序排列。「取值范围」一列写枚举值或上下限；「说明」一列写这一项的作用。
+字段按设置页顺序排列。“取值范围”一列写枚举值或上下限。“说明”一列写这一项的作用。
 
 <!-- gen:fields start -->
 
@@ -215,13 +208,11 @@ anysearch 客户端把单次响应体的上限单独定在 2,000,000 字节，�
 
 <!-- gen:fields end -->
 
-`fallbackFailureClasses` 默认六类全开：`quota`、`auth`、`bot-wall`、`transient`、`invalid-response`、`unknown`。
-
 ## 提高 web_search 摘要上限
 
-`web_search` 每条摘要的上限不归本插件管，归宿主包 `dsh-tool-web` 的 `searchSummaryMaxChars`，默认 800 字符。同包的 `fetchMaxOutputChars` 默认 200,000，与摘要上限是两件事。本插件设置页里的 `maxSnippetChars`（默认 4000）管的是插件喂给结果的摘要长度，也改不了工具输出上限。
+`web_search` 每条摘要的上限归宿主包 `dsh-tool-web` 的 `searchSummaryMaxChars`，默认 800 字符，以宿主文档为准。同包的 `fetchMaxOutputChars` 默认 200,000，以宿主文档为准，与摘要上限是两件事。本插件设置页里的 `maxSnippetChars` 管插件喂给结果的摘要长度，改不了工具输出上限。
 
-这一项写在 agent preset（一份 agent 的插件与工具清单）`preset-standard` 的 `tool-web` 行里。那一行只声明 `fetch: true` 与 `searchTimeoutMs: 60000`，没有 `searchSummaryMaxChars`。本插件的 bundle patch 改不了 preset 自己的 config。
+这一项写在 agent preset（一份 agent 的插件与工具清单）`preset-standard` 的 `tool-web` 行里。那一行只声明 `fetch: true` 与 `searchTimeoutMs: 60000`，没有 `searchSummaryMaxChars`。这一行以你本机的 dump 输出为准。本插件的 bundle patch 改不了 preset 自己的 config。
 
 改法是在你自己的 patch 层（覆盖 profile 配置的一层 YAML）里按 id 覆盖 `preset-standard`。按 id 打补丁是整键替换：给这个条目写 `config` 时，`plugins` 这一整段会被换成你写的版本，旧子项先卸载，不做逐项深合并。所以要把 preset 的 `plugins` 列表整段抄过去，只在 `tool-web` 那一段加上上限。
 
@@ -252,4 +243,4 @@ dsh web --patch ./cordis.patch.yml --dump-config
 
 ## web_search 的条数是下界
 
-质量管线的最终结果按 `maxResults` 截一次，默认 10，候选更多时 `truncated` 置真，回包里的条数就是这个上限。真实候选数不外传：宿主的结果形状只有 `content`、`sources`、`truncated` 三格。所以看到 10 条且 `truncated: true`，要读成「至少 10 条」，实际候选更多。
+质量管线的最终结果按条数上限截一次。看到上限条数且截断标记置位时，读作至少该条数，真实候选数不外传。
