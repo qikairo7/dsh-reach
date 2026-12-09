@@ -19,6 +19,9 @@ const VISIBLE_CHANGE_TITLE = '用户可见的变化';
 const MUTATION_TITLE = '变异';
 const BUDGET_TITLE = '词数预算';
 const BUDGET_FILE = 'scripts/doc-budgets.json';
+const OVER_LIMIT_TITLE = '超出行数';
+const MAX_CHANGED_LINES = 400;
+const LINE_COUNT_EXCLUDED = new Set(['pnpm-lock.yaml', 'CODE-MAP.md']);
 
 function git(args) {
   return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
@@ -81,6 +84,19 @@ export function budgetRaisesBetween(beforeText, afterText) {
   return raises.sort();
 }
 
+export function parseChangedLineCount(numstatText) {
+  let total = 0;
+  for (const line of numstatText.split(/\r?\n/u)) {
+    const match = /^(\d+|-)\t(\d+|-)\t(.+)$/u.exec(line);
+    if (match === null) continue;
+    const file = match[3];
+    if (LINE_COUNT_EXCLUDED.has(file) || file.startsWith('.i18n/')) continue;
+    if (match[1] !== '-') total += Number(match[1]);
+    if (match[2] !== '-') total += Number(match[2]);
+  }
+  return total;
+}
+
 function withoutFences(body) {
   const kept = [];
   let fenced = false;
@@ -112,7 +128,7 @@ function sectionHasContent(section) {
   });
 }
 
-export function evaluateContract({ title, body = '', commits, changedFiles, changedRules = [], budgetRaises = [] }) {
+export function evaluateContract({ title, body = '', commits, changedFiles, changedRules = [], budgetRaises = [], changedLines = 0 }) {
   const errors = [];
   const warnings = [];
   for (const commit of commits) {
@@ -146,6 +162,14 @@ export function evaluateContract({ title, body = '', commits, changedFiles, chan
       const budgetText = budgetSections.flatMap((section) => section.lines).join('\n');
       const missing = budgetRaises.filter((file) => !budgetText.includes(file));
       if (missing.length > 0) errors.push(`被调高的文档 ${missing.join(' ')} 没在词数预算小节出现，理由对不上`);
+    }
+  }
+  if (changedLines > MAX_CHANGED_LINES) {
+    const overSections = sections.filter((section) => section.title.includes(OVER_LIMIT_TITLE));
+    if (overSections.length === 0) {
+      errors.push(`改动 ${changedLines} 行，超过 ${MAX_CHANGED_LINES} 行上限，PR 正文要有一节标题含「${OVER_LIMIT_TITLE}」并写明理由`);
+    } else if (!overSections.some(sectionHasContent)) {
+      errors.push(`「${OVER_LIMIT_TITLE}」小节是空的，把超出部分与理由逐条写进去`);
     }
   }
   const visible = sections.find((section) => section.title.includes(VISIBLE_CHANGE_TITLE));
@@ -203,6 +227,7 @@ function main() {
     changedFiles: readChangedFiles(base),
     changedRules: readChangedRules(base),
     budgetRaises: readBudgetRaises(base),
+    changedLines: parseChangedLineCount(git(['diff', '--numstat', `${base}...HEAD`])),
   });
   for (const warning of result.warnings) console.log(`::warning::${warning}`);
   for (const notice of result.notices) console.log(`::notice::${notice}`);
