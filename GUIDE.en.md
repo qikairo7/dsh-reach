@@ -16,7 +16,7 @@ cd dsh-reach && pnpm install --frozen-lockfile
 dsh plugin --profile web add .
 ```
 
-You see all three commands exit successfully. The install may print one peer dependency warning. The host provides cordis and dsh-web, so you can ignore it.
+You see all three commands exit successfully. The install may print one peer dependency warning. The host provides cordis and dsh-web, so you can ignore it. The plugin has two runtime dependencies: `@deepseek-ai/schemastery` and `wreq-js`.
 
 2. Or install the tarball from a Release. Run `dsh plugin --profile web add <path-to-tarball>`.
 
@@ -40,7 +40,7 @@ You see the agent confirm the restart and the details page opening.
 
 Open the "Backends and credentials" card on the details page. You see one row per backend. Rows that use a key have a key box.
 
-1. Paste each provider key into its key box. Save.
+1. Paste each provider key into its key box. Save. The page writes the key into the credential store through the host credential interface. It never goes into a configuration file.
 
 You see the key box empty again. A stored key is never shown back. That is normal. A new entry overwrites the old one.
 
@@ -62,11 +62,11 @@ You see the verification reply name the slot that answered. When key 1 is wrong 
 
 In CI, skip the boxes and set the matching environment variable instead. You see a key entered in the interface win over the variable. Resolution order is described in the [configuration reference](CONFIGURATION.en.md).
 
-When a save is rejected, the page shows an error line. The line names the case if the page can tell cases apart. Otherwise it only asks you to check the values. A decimal typed into a whole-number field is marked invalid on the spot. Save stays disabled. That line belongs to the current visit of the page. Closing clears it. Editing a field or a successful save clears it too.
+When a save is rejected, the page shows an error line. The line names the case if the page can tell cases apart. Otherwise it only asks you to check the values. A decimal typed into a whole-number field is marked invalid on the spot. Save stays disabled. That line belongs to the current visit of the page. Closing clears it. A host reload does not. Editing a field or a successful save clears it too.
 
 ## Turn on login-backed sources
 
-1. Turn on the switch for X, Bilibili, or Xiaohongshu on the settings page.
+1. Turn on the switch for X, Bilibili, or Xiaohongshu on the details page.
 
 You see the switch on.
 
@@ -82,7 +82,7 @@ These sources carry terms risks. The [security notes](docs/requirements/SAFETY.e
 
 ## Raise the web_search summary limit
 
-The per-result summary limit belongs to `searchSummaryMaxChars` in the host package `dsh-tool-web`. It defaults to 800 characters, subject to the host documentation. The same package's `fetchMaxOutputChars` defaults to 200,000, subject to the host documentation. It is a separate setting. The `maxSnippetChars` field on this plugin's settings page controls the summary length the plugin feeds into its results. It cannot raise the tool output limit.
+The values and the layer order are in the [configuration reference](CONFIGURATION.en.md) under "Raise the web_search summary limit". This section covers the steps only.
 
 1. Get the current list. Run `dsh <profile> --dump-config`. Find `- id: preset-standard` in the output.
 
@@ -118,8 +118,6 @@ You see `searchSummaryMaxChars: 2000` under the `tool-web` entry of `- id: prese
 5. Restart the instance.
 
 You see the new limit in effect.
-
-Layers compose in this order. Each bundle's patch comes first. Then the profile's own `cordis.patch.yml`. After that comes `$DSH_HOME/cordis.patch.yml`. It is machine-wide and overrides the profile layer. `$DSH_HOME` defaults to `~/.dsh`. Command-line `--patch` files stack last, in argument order. The layer that comes later wins.
 
 ## Upgrade
 

@@ -72,6 +72,7 @@ dsh plugin --profile web add .
 - [配置参考](CONFIGURATION.md)：每个字段、默认值、额度与路由规则。
 - [需求](docs/requirements/REQUIREMENTS.md)：要解决的问题与每个业务域的需求。
 - [安全边界](docs/requirements/SAFETY.md)：什么数据离开本机、私网拦截、登录态的条款风险。
+- [漏洞报告](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md)：发现漏洞时走 GitHub 私密漏洞报告，不要开公开 issue。
 - [决策](docs/decisions/DECISIONS.md)：产品方向、非目标与发布渠道的取舍。
 - [参与贡献](CONTRIBUTING.md)：怎么在本地跑起来、怎么报问题。
 

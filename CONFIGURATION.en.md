@@ -206,7 +206,13 @@ Fields appear in the order the settings page shows them. The "Range" column give
 
 ## Raise the web_search summary limit
 
-The per-result summary limit and the tool output limit both belong to the host package. This plugin cannot change them. For the steps to raise the limit, see "Raise the web_search summary limit" in the [guide](GUIDE.en.md).
+The per-result summary limit for `web_search` belongs to `searchSummaryMaxChars` in the host package `dsh-tool-web`. It defaults to 800 characters, subject to the host documentation. The same package's `fetchMaxOutputChars` defaults to 200,000, subject to the host documentation. It is a separate setting. The `maxSnippetChars` field on this plugin's settings page controls the summary length the plugin feeds into its results. It cannot raise the tool output limit.
+
+That host setting lives in the `tool-web` row of the agent preset `preset-standard`. An agent preset is a list of plugins and tools for one agent. That row declares only `fetch: true` and `searchTimeoutMs: 60000`, with no `searchSummaryMaxChars`. Treat your own dump output as authoritative for that row. This plugin's bundle patch cannot change a preset's own config.
+
+Layers compose in this order. Each bundle's patch comes first. Then the profile's own `cordis.patch.yml`. After that comes `$DSH_HOME/cordis.patch.yml`. It is machine-wide and overrides the profile layer. `$DSH_HOME` defaults to `~/.dsh`. Command-line `--patch` files stack last, in argument order. The layer that comes later wins.
+
+For the steps to raise the limit, see "Raise the web_search summary limit" in the [guide](GUIDE.en.md).
 
 ## The web_search count is a lower bound
 

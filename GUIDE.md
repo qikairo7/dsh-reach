@@ -16,7 +16,7 @@ cd dsh-reach && pnpm install --frozen-lockfile
 dsh plugin --profile web add .
 ```
 
-看到：三条命令都成功退出。安装时可能回一句 peer 依赖警告，因为 cordis、dsh-web 这些包由宿主提供，可以忽略。
+看到：三条命令都成功退出。安装时可能回一句 peer 依赖警告，因为 cordis、dsh-web 这些包由宿主提供，可以忽略。插件的两个运行期依赖是 `@deepseek-ai/schemastery` 和 `wreq-js`。
 
 2. 或从 Release 下载安装包。跑 `dsh plugin --profile web add <安装包路径>`。
 
@@ -40,7 +40,7 @@ dsh plugin --profile web add .
 
 打开详情页的“后端与凭据”卡。看到：每行一个后端，需要 Key 的行有密钥框。
 
-1. 把各家的 Key 粘进对应密钥框，点保存。
+1. 把各家的 Key 粘进对应密钥框，点保存。Key 通过宿主的凭据接口写进凭据库，不进配置文件。
 
 看到：密钥框变空。已存的 Key 不回显，这是正常的。重填会覆盖旧值。
 
@@ -62,11 +62,11 @@ dsh plugin --profile web add .
 
 在持续集成里给环境变量时，不用填密钥框，直接给同名环境变量。看到：界面里填过的优先；没填时读环境变量。解析顺序的说明在[配置参考](CONFIGURATION.md)。
 
-保存被拒绝时，页面给出错误提示。能区分的情况写明是哪一种，分不清时只提示检查填写的值。整数项填错小数会当场标无效，保存按钮禁用。提示只属于当前这次打开的页面，关掉即消失。改动字段或保存成功才清。
+保存被拒绝时，页面给出错误提示。能区分的情况写明是哪一种，分不清时只提示检查填写的值。整数项填错小数会当场标无效，保存按钮禁用。提示只属于当前这次打开的页面，关掉即消失。被宿主重读配置清不掉。改动字段或保存成功才清。
 
 ## 打开登录态来源
 
-1. 在设置页把 X、B 站或小红书那行的开关打开。
+1. 在详情页把 X、B 站或小红书那行的开关打开。
 
 看到：开关状态变为开。
 
@@ -82,7 +82,7 @@ dsh plugin --profile web add .
 
 ## 提高 web_search 摘要上限
 
-`web_search` 每条摘要的上限归宿主包 `dsh-tool-web` 的 `searchSummaryMaxChars`，默认 800 字符，以宿主文档为准。同包的 `fetchMaxOutputChars` 默认 200,000，以宿主文档为准。它与摘要上限是两件事。本插件设置页里的 `maxSnippetChars` 管插件喂给结果的摘要长度，改不了工具输出上限。
+上限的数值与覆盖层合成顺序在[配置参考](CONFIGURATION.md)的“提高 web_search 摘要上限”一节。本节只写做法。
 
 1. 拿现成的清单。用 `dsh <profile> --dump-config`，输出里找 `- id: preset-standard`。
 
@@ -118,8 +118,6 @@ dsh plugin --profile web add .
 5. 重启实例。
 
 看到：新上限生效。
-
-覆盖层的合成顺序是：各 bundle 的 patch，然后 profile 自己的 `cordis.patch.yml`。之后是 `$DSH_HOME/cordis.patch.yml`，机器级，压过 profile 层，`$DSH_HOME` 默认是 `~/.dsh`。最后是命令行 `--patch` 按参数顺序叠加。放在后面的一层赢。
 
 ## 升级
 

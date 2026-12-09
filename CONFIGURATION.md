@@ -206,7 +206,13 @@ anysearch 这一路有自己更严的大小与超时上限。超限按可回退�
 
 ## 提高 web_search 摘要上限
 
-`web_search` 每条摘要的上限与工具输出上限都归宿主包，本插件改不了。提高上限的操作步骤见[操作指南](GUIDE.md)的“提高 web_search 摘要上限”一节。
+`web_search` 每条摘要的上限归宿主包 `dsh-tool-web` 的 `searchSummaryMaxChars`，默认 800 字符，以宿主文档为准。同包的 `fetchMaxOutputChars` 默认 200,000，以宿主文档为准。它与摘要上限是两件事。本插件设置页里的 `maxSnippetChars` 管插件喂给结果的摘要长度，改不了工具输出上限。
+
+这一项写在 agent preset（一份 agent 的插件与工具清单）`preset-standard` 的 `tool-web` 行里。那一行只声明 `fetch: true` 与 `searchTimeoutMs: 60000`，没有 `searchSummaryMaxChars`。这一行以你本机的 dump 输出为准。本插件的 bundle patch 改不了 preset 自己的 config。
+
+覆盖层的合成顺序是：各 bundle 的 patch，然后 profile 自己的 `cordis.patch.yml`。之后是 `$DSH_HOME/cordis.patch.yml`，机器级，压过 profile 层，`$DSH_HOME` 默认是 `~/.dsh`。最后是命令行 `--patch` 按参数顺序叠加。放在后面的一层赢。
+
+提高上限的操作步骤见[操作指南](GUIDE.md)的“提高 web_search 摘要上限”一节。
 
 ## web_search 的条数是下界
 

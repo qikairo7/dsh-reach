@@ -72,6 +72,7 @@ dsh plugin --profile web add .
 - [Configuration reference](CONFIGURATION.en.md): every field, its default, each quota, and the routing rules.
 - [Requirements](docs/requirements/REQUIREMENTS.md): the problem to solve and the needs of each area.
 - [Security notes](docs/requirements/SAFETY.en.md): what data leaves your machine, the private-network block, and the terms risks of login-backed sources.
+- [Security](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.en.md): report vulnerabilities through GitHub private vulnerability reporting. Do not open a public issue.
 - [Decisions](docs/decisions/DECISIONS.md): product direction, non-goals, and release-channel choices.
 - [Contributing](CONTRIBUTING.en.md): how to run the project locally and how to report a problem.
 
