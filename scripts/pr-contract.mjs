@@ -90,7 +90,7 @@ export function evaluateContract({ title, body = '', commits, changedFiles, remo
   const sections = sectionsOf(withoutFences(body));
   if (removedRules.length > 0) {
     if (!sections.some((section) => section.title.includes(MUTATION_TITLE))) {
-      errors.push(`docs/REVIEW.md 删了规则行 ${removedRules.join(' ')}，PR 正文要有一节标题含「${MUTATION_TITLE}」的证据`);
+      errors.push(`docs/rules/REVIEW.md 删了规则行 ${removedRules.join(' ')}，PR 正文要有一节标题含「${MUTATION_TITLE}」的证据`);
     }
     const missing = removedRules.filter((code) => !body.includes(code));
     if (missing.length > 0) errors.push(`被删的规则 ${missing.join(' ')} 没在 PR 正文出现，逐条证据对不上`);
@@ -117,7 +117,7 @@ function readChangedFiles(base) {
 }
 
 function readDroppedRules(base) {
-  return parseDroppedRules(git(['diff', '--unified=0', `${base}...HEAD`, '--', 'docs/REVIEW.md']));
+  return parseDroppedRules(git(['diff', '--unified=0', `${base}...HEAD`, '--', 'docs/rules/REVIEW.md']));
 }
 
 function requireEnv(name) {

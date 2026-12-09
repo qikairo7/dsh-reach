@@ -1,7 +1,7 @@
 # Bilingual-pair consistency record for SECURITY.md ↔ SECURITY.en.md: per heading
 # section, a hash of its English and Chinese blocks outside fenced code blocks.
 # After editing either side, bring the other along and re-record with:
-#   node scripts/verify-translation-pairing.mjs --write docs/SECURITY.md
+#   node scripts/verify-translation-pairing.mjs --write .github/SECURITY.md
 /vulnerability-reporting:
   en: 1a5a28b36fb26119
   zh: 3d0d34384ea3e939
@@ -9,8 +9,8 @@
   en: d791392c66299036
   zh: ce77da4c125f3a77
 /vulnerability-reporting/what-to-report:
-  en: d2956d5f0296df41
-  zh: 65211e2d2348c08b
+  en: 167ceb6e11d36f5f
+  zh: e910ab124449b80a
 /vulnerability-reporting/what-to-include-in-a-report:
   en: c2eaebcc1d5cea9f
   zh: 36fcb54c33730eeb

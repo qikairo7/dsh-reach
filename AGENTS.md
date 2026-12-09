@@ -8,10 +8,10 @@ DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件：`web_search` 和 `web_
 - 行为与功能测试放 `e2e/`，优先真实接口，桩是最后手段。
 - 结论要有真跑出来的数据支撑，改动前后用表格对照。
 - 文档只写代码现在怎么做，不写计划与承诺。
-- 改出网与密钥边界先读 [安全边界](docs/SAFETY.md)；提交前自审或评审别人的改动读 [评审规则](docs/REVIEW.md)。
-- 提交或评审前读 [错题本](docs/LESSONS.md)，同一条教训第二次出现就按文件开头的规则升级。
+- 改出网与密钥边界先读 [安全边界](docs/requirements/SAFETY.md)；提交前自审或评审别人的改动读 [评审规则](docs/rules/REVIEW.md)。
+- 提交或评审前读 [错题本](docs/rules/LESSONS.md)，同一条教训第二次出现就按文件开头的规则升级。
 - 审查与取证类任务先用 `mcp__magpie__codegraph__codegraph_explore` 取簇结构，再定点读文件。
-- 做只读审计前读 [只读审计](docs/AUDIT.md)。
+- 做只读审计前读 [只读审计](docs/rules/AUDIT.md)。
 
 ## 强制完成门
 

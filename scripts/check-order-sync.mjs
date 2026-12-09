@@ -87,7 +87,7 @@ export function scanText(text, path, failures) {
     }
   };
   scanAll(ARROW_CHAIN_RE, normalizeArrow);
-  if (path.endsWith('configuration.md') || path.endsWith('cordis.patch.yml')) {
+  if (path.endsWith('CONFIGURATION.md') || path.endsWith('cordis.patch.yml')) {
     scanAll(COMMA_CHAIN_RE, normalizeComma);
   }
   return hits;
@@ -102,7 +102,7 @@ const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fil
 if (isMain) {
   const failures = [];
   let hits = 0;
-  const files = ['docs/configuration.md', 'config/cordis.patch.yml'];
+  const files = ['CONFIGURATION.md', 'config/cordis.patch.yml'];
   for (const file of files) {
     hits += await scanFile(file, failures);
   }

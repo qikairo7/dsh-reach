@@ -12,7 +12,7 @@ The repository has GitHub private vulnerability reporting turned on. On the repo
 
 - A bypass of the private-network block on direct fetch: an internal address, a redirect, or DNS rebinding sends a request into the internal network.
 - A credential leak: a key or a cookie reaches logs, cache keys, configuration files, or the packaged artifact.
-- Data egress beyond the list in [Security boundaries](SAFETY.en.md): a host that the page does not list receives a query or a URL.
+- Data egress beyond the list in [Security boundaries](../docs/requirements/SAFETY.en.md): a host that the page does not list receives a query or a URL.
 - Page content treated as an instruction: a body, a title, or a summary affects tool behavior.
 - A known vulnerability in a dependency or in the packaged artifact.
 
