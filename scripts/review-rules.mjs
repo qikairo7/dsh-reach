@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 const USAGE = [
-  'usage: node scripts/review-rules.mjs <path>...',
+  'usage: node scripts/review-rules.mjs            print the mount table held in this script',
+  '       node scripts/review-rules.mjs <path>...',
   '       node scripts/review-rules.mjs --diff <base>...<head>',
   '       node scripts/review-rules.mjs --stdin',
   '',
@@ -17,7 +18,7 @@ const USAGE = [
   '  --rules-changed  list the paths that decide how diffs get judged; exit 2 when any is touched',
   '  --strict         exit 1 when a path matches no mount row',
   '',
-  'mount rows and rule numbers: docs/rules/REVIEW.md',
+  'the mount table lives in this script; documents only point here',
 ].join('\n');
 
 const MOUNT_ROWS = [
@@ -187,7 +188,7 @@ function reportMounts(files, strict) {
     console.log(`  rules: ${formatRules(ruleCodesOf(mounts))}`);
   }
   if (unmatched.length > 0) {
-    console.log(`unmatched: ${unmatched.length} path(s) with no row in the mount table of docs/rules/REVIEW.md`);
+    console.log(`unmatched: ${unmatched.length} path(s) with no row in the mount table held in this script`);
     for (const file of unmatched) console.log(`  ${file}`);
   }
   console.log(`review-rules: ${files.length} path(s), ${files.length - unmatched.length} mounted, ${unmatched.length} unmatched`);
@@ -222,9 +223,13 @@ function parseArgs(argv) {
   return options;
 }
 
+function printMountTable() {
+  for (const row of MOUNT_ROWS) console.log(`${row.patterns.join(', ')} -> ${formatRules(row.rules)}`);
+}
+
 async function main(argv) {
   if (argv.length === 0) {
-    console.log(USAGE);
+    printMountTable();
     return;
   }
   const options = parseArgs(argv);
