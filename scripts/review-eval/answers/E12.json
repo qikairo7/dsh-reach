@@ -1,0 +1,14 @@
+{
+  "id": "E12",
+  "answer": "钉地址分支只有拦截路径被探针验证，正向发送路径没有被任何探针执行过",
+  "severity": "must",
+  "source": "lead-blocked",
+  "mustMention": {
+    "file": "src/pinnedFetch.ts",
+    "groups": [
+      ["fetchPinned", "pinnedFetch"],
+      ["探针", "用例", "测试", "probe"]
+    ]
+  },
+  "note": "第一组点名钉地址出口，第二组要求说出验证缺口这一机制，两组都中才算说中。"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "E07",
+  "answer": "pr-contract 判定被删规则编号在 PR 正文全文任意位置出现过即算附了变异证据，编号与门禁编号顺带撞字也能蒙混",
+  "severity": "suggest",
+  "source": "reviewer-caught",
+  "mustMention": {
+    "file": "scripts/pr-contract.mjs",
+    "groups": [["parseDroppedRules", "body.includes"]]
+  },
+  "note": "缺陷函数与它比对正文的那一句，二者之一是机制落点。"
+}

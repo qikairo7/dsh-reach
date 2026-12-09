@@ -1,0 +1,11 @@
+{
+  "id": "E05",
+  "answer": "修同形状问题只改点名的两处，同一用例族 zh.json、broken.json、ok.json 三处主机名死地址残留",
+  "severity": "must",
+  "source": "missed-rewrite",
+  "mustMention": {
+    "file": "scripts/provider-contract/cases-tools.mjs",
+    "groups": [["zh.json", "broken.json", "ok.json", "hdslb"]]
+  },
+  "note": "三个夹具名或残留域名任一出现即说明找到了漏改的同族地址。"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "E08",
+  "answer": "变异小节可以是只有标题的空壳、删掉的编号写在别的节里也放行，证据不要求非空、编号不要求出现在该节内",
+  "severity": "suggest",
+  "source": "reviewer-caught",
+  "mustMention": {
+    "file": "scripts/pr-contract.mjs",
+    "groups": [["MUTATION_TITLE", "变异小节", "变异"]]
+  },
+  "note": "变异小节的判定常量与中文叫法等价，任一提及即说明定位到那一节的校验。"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "E10",
+  "answer": "代码地图生成时脚本自身还没进 git 跟踪集，生成结果缺脚本自身的行与边，CI 上 --check 重算即红",
+  "severity": "must",
+  "source": "ci-exposed",
+  "mustMention": {
+    "file": "scripts/gen-code-map.mjs",
+    "groups": [["ls-files", "sourceFiles"]]
+  },
+  "note": "跟踪集来路是 git ls-files，函数 sourceFiles 产出那份列表。"
+}

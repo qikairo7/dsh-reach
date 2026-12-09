@@ -1,0 +1,11 @@
+{
+  "id": "E02",
+  "answer": "E6 用例把两条死链写成主机名地址，每次运行都做真实 DNS，应写字面 IP 不写域名",
+  "severity": "must",
+  "source": "missed-rewrite",
+  "mustMention": {
+    "file": "scripts/provider-contract/cases-tools.mjs",
+    "groups": [["e6SubtitleTracksFailLoudAndFetchInParallel", "i0.hdslb.com"]]
+  },
+  "note": "用例函数名与真实域名都能定位到那两条死链；同文件里还有别的用例，所以要求点名其中之一。"
+}

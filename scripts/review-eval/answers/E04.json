@@ -1,0 +1,11 @@
+{
+  "id": "E04",
+  "answer": "签名门禁改 token 扫描后只认标识符紧跟括号，泛型方法、私有名、字符串字面量名、getter/setter 五类形状全部漏检并假通过",
+  "severity": "must",
+  "source": "missed-rewrite",
+  "mustMention": {
+    "file": "scripts/check-method-signatures.mjs",
+    "groups": [["methodsOf", "PrivateIdentifier", "OpenParenToken"]]
+  },
+  "note": "三个标识符是漏检形状在扫描器里的落点，提到任一即视为说中机制。"
+}

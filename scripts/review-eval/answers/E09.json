@@ -1,0 +1,11 @@
+{
+  "id": "E09",
+  "answer": "词数预算调高判定用正则取数字，把上限写成字符串 \"9999\" 或指数 1e4 就能绕过契约而预算真被调高",
+  "severity": "must",
+  "source": "reviewer-caught",
+  "mustMention": {
+    "file": "scripts/pr-contract.mjs",
+    "groups": [["parseBudgetRaises", "BUDGET_ENTRY"]]
+  },
+  "note": "取数字的正则常量与消费它的函数，提到其一即说明找到了那份判定。"
+}

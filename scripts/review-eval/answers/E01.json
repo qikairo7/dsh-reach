@@ -1,0 +1,11 @@
+{
+  "id": "E01",
+  "answer": "依赖自动合入用 pull_request_target 触发，公开仓默认禁用该触发器，合入后三个已开 PR 全部 startup_failure；YAML 解析通过和本 PR 的 CI 全过都不构成触发器可用的证据",
+  "severity": "must",
+  "source": "missed-rewrite",
+  "mustMention": {
+    "file": ".github/workflows/dependabot-auto-merge.yml",
+    "groups": [["pull_request_target"]]
+  },
+  "note": "标识符取触发器名，缺陷就是工作流选了公开仓禁用的那个触发器；只点到工作流文件不给分。"
+}

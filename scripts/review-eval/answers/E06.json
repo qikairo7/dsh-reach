@@ -1,0 +1,11 @@
+{
+  "id": "E06",
+  "answer": "删评审规则 D02 时把客户端闭包不许藏可变状态半句一并删掉，这半句没有任何门禁接替，删掉后全套门禁仍全绿",
+  "severity": "must",
+  "source": "lead-blocked",
+  "mustMention": {
+    "file": "docs/REVIEW.md",
+    "groups": [["D02"]]
+  },
+  "note": "规则编号是该删改的唯一锚点；已被门禁接替的半句删掉无碍，留半句才是缺陷。"
+}

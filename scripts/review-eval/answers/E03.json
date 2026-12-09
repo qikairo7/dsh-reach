@@ -1,0 +1,11 @@
+{
+  "id": "E03",
+  "answer": "只为门禁存在的测试接缝 setSenderForTests 随接口搬进了生产代码 src/tools/wire.ts，应构造注入不留 setter",
+  "severity": "must",
+  "source": "missed-rewrite",
+  "mustMention": {
+    "file": "src/tools/wire.ts",
+    "groups": [["setSenderForTests"]]
+  },
+  "note": "接缝名全仓唯一，提到它就说明找到了搬进生产代码的那一个；只提 wire.ts 记半中。"
+}

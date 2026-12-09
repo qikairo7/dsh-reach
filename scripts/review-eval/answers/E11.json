@@ -1,0 +1,11 @@
+{
+  "id": "E11",
+  "answer": "UI 冒烟失败时原样打印 Playwright 错误，错误链带完整登录网址，含令牌的网址会进本地控制台或 CI 日志",
+  "severity": "suggest",
+  "source": "reviewer-caught",
+  "mustMention": {
+    "file": "e2e/ui-settings.mjs",
+    "groups": [["error?.message", "error.message", "Playwright"]]
+  },
+  "note": "打印语句取的就是 error 的 message 字段；Playwright 是错误链的来源。"
+}
