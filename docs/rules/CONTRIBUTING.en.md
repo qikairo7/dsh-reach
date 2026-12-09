@@ -80,9 +80,13 @@ Every commit needs a DCO sign-off, the line `Signed-off-by: Your Name <your-emai
 
 Run `pnpm check` after a change. Exit code 0 is the finish line. Merge waits for every required CI check to pass and for a maintainer review.
 
+## Code style
+
+Code style and test conventions are in [AGENTS.md](../../AGENTS.md) at the repository root.
+
 ## Live verification
 
-After changing the settings page, the host contract, or the outbound path, run live verification.
+After changing the settings page, the host contract, or the outbound path, run live verification. See `node scripts/verify-live.mjs --help` for how to run it.
 
 ## Security
 

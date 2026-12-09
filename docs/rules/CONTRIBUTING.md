@@ -80,9 +80,13 @@ docs(contributing): rewrite the guide for the fork flow
 
 改完跑 `pnpm check`，退出码是 0 才算完。CI 的必过检查全过、维护者审过之后才合入。
 
+## 代码风格
+
+代码风格与测试口径见根目录 [AGENTS.md](../../AGENTS.md)。
+
 ## 真机验证
 
-改设置页、宿主契约或出网路径后必须跑真机验证。
+改设置页、宿主契约或出网路径后必须跑真机验证。真机验证怎么跑见 `node scripts/verify-live.mjs --help`。
 
 ## 安全问题
 

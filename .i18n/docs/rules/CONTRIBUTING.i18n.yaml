@@ -29,9 +29,12 @@
 /contributing-rules/checks-before-merge:
   en: acaead764b06a044
   zh: 6d8db6c142b355e0
+/contributing-rules/code-style:
+  en: f7563837f66ee82b
+  zh: 1e6c0eee92d0d988
 /contributing-rules/live-verification:
-  en: 264736421acf1757
-  zh: 200214471566b962
+  en: cf05fc5eb03908ec
+  zh: 4cda3c5d8841be12
 /contributing-rules/security:
   en: 37015e94124c8347
   zh: a1301c6d2f41b9f1
