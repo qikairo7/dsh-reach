@@ -113,11 +113,7 @@ The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/CO
 
 ## Boundaries
 
-- No calls to DeepSeek's paid search or fetch APIs. An architecture gate keeps the related hosts and headers out of `src/`.
-- No MCP server, and no dependency on `@modelcontextprotocol/*`.
-- No per-backend tools. Every capability goes through `web_search` and `web_fetch`.
-
-The [security notes](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.en.md) cover which hosts receive queries, how page content is treated as untrusted input, and how direct fetches block private networks. They also cover the terms risks of cookie-based backends. Report vulnerabilities through GitHub's private vulnerability reporting. See [Security](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.en.md).
+Product direction, non-goals, and release-channel choices are in [Decisions](https://github.com/qikairo7/dsh-reach/blob/main/docs/decisions/DECISIONS.md).
 
 ## Development
 

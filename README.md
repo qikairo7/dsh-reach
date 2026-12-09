@@ -113,11 +113,7 @@ Key 填在插件详情页的凭据区。设置页把它写进宿主的凭据库�
 
 ## 边界
 
-- 不调用付费的 DeepSeek 搜索和抓取接口。相关地址和标记在 `src/` 里不出现，由架构门禁守着。
-- 不新增 MCP server，也不依赖 `@modelcontextprotocol/*`。
-- 不给某个后端单独注册工具，所有能力都走 `web_search` 和 `web_fetch`。
-
-查询发往哪些主机、页面内容怎么按不可信输入处理、直连抓取怎么拦私网地址，见[安全边界](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.md)。用登录态的条款风险也写在那里。漏洞报告走 GitHub 的私密漏洞报告，见[漏洞报告](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md)。
+产品方向、非目标与发布渠道的取舍见[决策](https://github.com/qikairo7/dsh-reach/blob/main/docs/decisions/DECISIONS.md)。
 
 ## 开发
 

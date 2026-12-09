@@ -3,50 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   node scripts/verify-translation-pairing.mjs --write CONTRIBUTING.md
 /contributing-to-dsh-reach:
-  en: fbe15bdf04b55c55
-  zh: 56c26fb54e06d908
+  en: bb92bdf7c53998e3
+  zh: 8ec49c1de5a67f4c
 /contributing-to-dsh-reach/ways-to-contribute:
-  en: 3a73ddfc5a2d058d
-  zh: 368a3108ca128ff4
-/contributing-to-dsh-reach/repository-layout:
-  en: ea1d670daed10df5
-  zh: 9f4f242149bd3357
-/contributing-to-dsh-reach/prerequisites:
-  en: d7024af62aeb8da0
-  zh: bef707759d0cc73c
+  en: 07bee75b6fcde42f
+  zh: efd4f577201e2d23
 /contributing-to-dsh-reach/set-up-a-local-development-environment:
-  en: 845fe835e3521c6d
-  zh: ce3368a9abb9f8f1
-/contributing-to-dsh-reach/live-verification:
-  en: 54eb55a8f4f792ad
-  zh: f43b8d503d935f65
-/contributing-to-dsh-reach/submit-a-change:
-  en: 86faed7106c8e398
-  zh: bce74e8182dd9367
-/contributing-to-dsh-reach/commit-messages:
-  en: 696ad151f5b497ab
-  zh: c7ace546fce6e5f8
-/contributing-to-dsh-reach/commit-messages/type:
-  en: ea1aee893080e64d
-  zh: 09bd628ae6d6b9f7
-/contributing-to-dsh-reach/commit-messages/scope:
-  en: dbb3e4862256340d
-  zh: 4707b44d49e41ee4
-/contributing-to-dsh-reach/commit-messages/examples:
-  en: 867cdb3f99fdd95a
-  zh: fa9be57f4cf4a267
-/contributing-to-dsh-reach/commit-messages/release-notes:
-  en: a597ef90fb6a8992
-  zh: 604b289db2ef7f9f
-/contributing-to-dsh-reach/code-style:
-  en: cc9cf9a19f921c73
-  zh: b610908e109a1111
-/contributing-to-dsh-reach/dco-sign-off:
-  en: 6dacde5f367e3acf
-  zh: b0cfdb9e0a282abe
-/contributing-to-dsh-reach/security:
-  en: 1837357569fd803a
-  zh: c62c932258f3be0d
-/contributing-to-dsh-reach/license:
-  en: bcd488e6e71810de
-  zh: 2d921f0a6e324caa
+  en: cb6caca1bf7b8842
+  zh: 75f4aaa8205e85ee
+/contributing-to-dsh-reach/where-to-go:
+  en: 6aeb3c7679f43757
+  zh: 5bac11d7050d06eb
