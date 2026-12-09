@@ -151,6 +151,24 @@ function c205ChangedRuleRowsAreDetectedByWholeCode() {
   );
 }
 
+function c206MovedOrWhitespaceOnlyRuleRowsAreNotChanged() {
+  const moved = [
+    '-| D02  | 客户端闭包不许藏可变状态 | 闭包新增 let | 阻断 |',
+    '+| D02  | 客户端闭包不许藏可变状态 | 闭包新增 let | 阻断 |',
+  ].join('\n');
+  assert.deepEqual(parseChangedRules(moved), [], '规则行原样挪位置不算改写');
+  const realigned = [
+    '-| B03  | controller、timer、监听器在所有可达路径释放 | 新增 AbortController       | 阻断 |',
+    '+| B03   | controller、timer、监听器在所有可达路径释放 | 新增 AbortController        | 阻断 |',
+  ].join('\n');
+  assert.deepEqual(parseChangedRules(realigned), [], '只变空白的表格重排不算改写');
+  const rewritten = [
+    '-| B03   | controller、timer、监听器在所有可达路径释放 | 新增 AbortController        | 阻断 |',
+    '+| B03   | controller、timer、监听器在所有可达路径释放 | 新增 AbortController、清理 | 阻断 |',
+  ].join('\n');
+  assert.deepEqual(parseChangedRules(rewritten), ['B03'], '正文真改了字眼照旧算改写');
+}
+
 const CHECKS = [
   ['C118', c118UnsignedCommitsAreRejected],
   ['C119', c119ChineseTypesAndAliasesPass],
@@ -160,6 +178,7 @@ const CHECKS = [
   ['C200', C200ChangedRulesNeedPerRuleMutationEvidence],
   ['C201', C201UserVisibleChangeSectionIsRequired],
   ['C205', c205ChangedRuleRowsAreDetectedByWholeCode],
+  ['C206', c206MovedOrWhitespaceOnlyRuleRowsAreNotChanged],
 ];
 
 let passed = 0;

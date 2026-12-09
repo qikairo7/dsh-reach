@@ -35,14 +35,26 @@ export function parseCommits(raw) {
     });
 }
 
+function normalizedRowText(line) {
+  return line.slice(1).trim().replace(/\s+/gu, ' ');
+}
+
 export function parseChangedRules(diff) {
-  const changed = new Set();
+  const removed = new Map();
+  const added = new Map();
   for (const line of diff.split(/\r?\n/u)) {
     const match = RULE_ROW.exec(line);
-    if (match === null || match[1] !== '-') continue;
-    changed.add(match[2]);
+    if (match === null) continue;
+    const rows = match[1] === '-' ? removed : added;
+    if (!rows.has(match[2])) rows.set(match[2], new Set());
+    rows.get(match[2]).add(normalizedRowText(line));
   }
-  return [...changed].sort();
+  const changed = [];
+  for (const [code, texts] of removed) {
+    const addedTexts = added.get(code) ?? new Set();
+    if ([...texts].some((text) => !addedTexts.has(text))) changed.push(code);
+  }
+  return changed.sort();
 }
 
 function withoutFences(body) {
