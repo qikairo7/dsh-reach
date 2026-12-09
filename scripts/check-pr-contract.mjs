@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 
 import { TITLE_TYPES, TYPE_ALIASES } from './commit-title.mjs';
-import { evaluateContract, parseCommits, parseDroppedRules } from './pr-contract.mjs';
+import { evaluateContract, parseChangedRules, parseCommits } from './pr-contract.mjs';
 import { isRuleChangePath } from './review-rules.mjs';
 
 const SIGNED = [
@@ -16,7 +16,7 @@ const UNSIGNED = ['修复(门禁): 没有签名的提交', '', 'Verified-by: 手
 const GOOD_TITLE = '维护(持续集成): 整理工作流';
 const GOOD_BODY = ['## 用户可见的变化', '', '无'].join('\n');
 const bodyWith = (...sections) => [GOOD_BODY, ...sections].join('\n\n');
-const MUTATION_SECTION = ['## 变异证据', '', '- D02 删掉后重挂设置页仍残留状态，没有门禁拦'].join('\n');
+const MUTATION_SECTION = ['## 变异证据', '', '- D02 改写后重挂设置页仍残留状态，没有门禁拦'].join('\n');
 
 function commit(sha, body) {
   return { sha, subject: body.split('\n')[0], body };
@@ -93,7 +93,7 @@ function c122VerifiedByOnlyWarns() {
   assert.match(result.warnings[0], /缺 Verified-by/u, '警告应点名缺 Verified-by');
 }
 
-function C200DroppedRulesNeedPerRuleMutationEvidence() {
+function C200ChangedRulesNeedPerRuleMutationEvidence() {
   const diff = [
     'diff --git a/docs/rules/REVIEW.md b/docs/rules/REVIEW.md',
     '--- a/docs/rules/REVIEW.md',
@@ -103,19 +103,19 @@ function C200DroppedRulesNeedPerRuleMutationEvidence() {
     '+| B03  | controller、timer、监听器在所有可达路径释放 | 新增 AbortController、清理 | 阻断 |',
     '-| D02  | 客户端闭包不许藏可变状态 | 闭包新增 let | 阻断 |',
   ].join('\n');
-  assert.deepEqual(parseDroppedRules(diff), ['D02'], '改写规则行不算删，整行删掉才算');
-  const missing = contract({ body: bodyWith('## 描述', '删掉 D02'), removedRules: ['D02'] });
-  assert.equal(missing.errors.length, 1, '删规则行而没有变异小节必须报错');
-  assert.match(missing.errors[0], /变异/u, '报错要点名变异小节');
-  assert.match(missing.errors[0], /D02/u, '报错要点名被删编号');
+  assert.deepEqual(parseChangedRules(diff), ['B03', 'D02'], '改写规则行与整行删除都算改动');
+  const missing = contract({ body: bodyWith('## 描述', '删掉 D02'), changedRules: ['D02'] });
+  assert.equal(missing.errors.length, 1, '删或改写规则行而没有变异小节必须报错');
+  assert.match(missing.errors[0], /删了或改写了规则行/u, '报错要点名删了或改写了规则行');
+  assert.match(missing.errors[0], /D02/u, '报错要点名被改动编号');
   const partial = contract({
     body: bodyWith('## 变异证据', '- C164 接替清理半句'),
-    removedRules: ['D02'],
+    changedRules: ['D02'],
   });
-  assert.equal(partial.errors.length, 1, '被删编号没在正文出现必须报错');
+  assert.equal(partial.errors.length, 1, '被改动编号没在正文出现必须报错');
   assert.match(partial.errors[0], /D02/u, '报错要点名缺的编号');
-  assert.deepEqual(contract({ body: bodyWith(MUTATION_SECTION), removedRules: ['D02'] }).errors, [], '带逐条变异证据应通过');
-  assert.deepEqual(contract({ body: bodyWith('## 描述', '只改 src'), removedRules: [] }).errors, [], '没删规则行不该要求变异小节');
+  assert.deepEqual(contract({ body: bodyWith(MUTATION_SECTION), changedRules: ['D02'] }).errors, [], '带逐条变异证据应通过');
+  assert.deepEqual(contract({ body: bodyWith('## 描述', '只改 src'), changedRules: [] }).errors, [], '没删或改写规则行不该要求变异小节');
 }
 
 function C201UserVisibleChangeSectionIsRequired() {
@@ -130,14 +130,91 @@ function C201UserVisibleChangeSectionIsRequired() {
   assert.equal(fenced.errors.length, 1, '代码块里的同名标题不算栏目');
 }
 
+function c205ChangedRuleRowsAreDetectedByWholeCode() {
+  const nonRule = [
+    '-这行删掉 D02 的说明文字',
+    '+这行改成别的说明文字',
+    ' | D02  | 上下文行没有加减号不算改动 | 触发 | 阻断 |',
+    '-| D020 | 编号多一位不算 D02 | 触发 | 阻断 |',
+  ].join('\n');
+  assert.deepEqual(parseChangedRules(nonRule), [], '非规则行、上下文行和近似编号都不能算改动');
+  const wrongWord = contract({
+    body: bodyWith('## 变异证据', '- D020 只是近似编号'),
+    changedRules: ['D02'],
+  });
+  assert.equal(wrongWord.errors.length, 1, '正文只有近似编号时必须报错');
+  assert.match(wrongWord.errors[0], /D02/u, '报错要点名缺的编号');
+  assert.deepEqual(
+    contract({ body: bodyWith('## 变异证据', '- (D02) 改写后已变异'), changedRules: ['D02'] }).errors,
+    [],
+    '正文出现整词编号应通过',
+  );
+}
+
+function c206MovedOrWhitespaceOnlyRuleRowsAreNotChanged() {
+  const moved = [
+    '-| D02  | 客户端闭包不许藏可变状态 | 闭包新增 let | 阻断 |',
+    '+| D02  | 客户端闭包不许藏可变状态 | 闭包新增 let | 阻断 |',
+  ].join('\n');
+  assert.deepEqual(parseChangedRules(moved), [], '规则行原样挪位置不算改写');
+  const realigned = [
+    '-| B03  | controller、timer、监听器在所有可达路径释放 | 新增 AbortController       | 阻断 |',
+    '+| B03   | controller、timer、监听器在所有可达路径释放 | 新增 AbortController        | 阻断 |',
+  ].join('\n');
+  assert.deepEqual(parseChangedRules(realigned), [], '只变空白的表格重排不算改写');
+  const rewritten = [
+    '-| B03   | controller、timer、监听器在所有可达路径释放 | 新增 AbortController        | 阻断 |',
+    '+| B03   | controller、timer、监听器在所有可达路径释放 | 新增 AbortController、清理 | 阻断 |',
+  ].join('\n');
+  assert.deepEqual(parseChangedRules(rewritten), ['B03'], '正文真改了字眼照旧算改写');
+}
+
+function c208EmptyMutationSectionIsRejected() {
+  const hollow = contract({
+    body: bodyWith('## 变异证据', '## 描述', '删掉 D02'),
+    changedRules: ['D02'],
+  });
+  assert.ok(
+    hollow.errors.some((error) => /变异/u.test(error)),
+    '空壳变异小节必须报错',
+  );
+  const commentOnly = contract({
+    body: bodyWith('## 变异证据', '', '<!-- 把变异证据写这里 -->', '## 描述', '删掉 D02'),
+    changedRules: ['D02'],
+  });
+  assert.ok(
+    commentOnly.errors.some((error) => /变异/u.test(error)),
+    '只有占位注释的变异小节必须报错',
+  );
+}
+
+function c209ChangedRuleCodesMustAppearInMutationSection() {
+  const elsewhere = contract({
+    body: bodyWith('## 变异证据', '- 已经做了变异，细节见描述', '## 描述', '- D02 在这里'),
+    changedRules: ['D02'],
+  });
+  assert.equal(elsewhere.errors.length, 1, '编号只写在别的小节必须报错');
+  assert.match(elsewhere.errors[0], /D02/u, '报错要点名缺的编号');
+  assert.match(elsewhere.errors[0], /变异小节/u, '报错要点名变异小节');
+  assert.deepEqual(
+    contract({ body: bodyWith('## 变异证据', '- D02 改写后已变异'), changedRules: ['D02'] }).errors,
+    [],
+    '编号在变异小节内应通过',
+  );
+}
+
 const CHECKS = [
   ['C118', c118UnsignedCommitsAreRejected],
   ['C119', c119ChineseTypesAndAliasesPass],
   ['C120', c120InvalidTitlesAreRejected],
   ['C121', c121RuleChangePathsAreDetected],
   ['C122', c122VerifiedByOnlyWarns],
-  ['C200', C200DroppedRulesNeedPerRuleMutationEvidence],
+  ['C200', C200ChangedRulesNeedPerRuleMutationEvidence],
   ['C201', C201UserVisibleChangeSectionIsRequired],
+  ['C205', c205ChangedRuleRowsAreDetectedByWholeCode],
+  ['C206', c206MovedOrWhitespaceOnlyRuleRowsAreNotChanged],
+  ['C208', c208EmptyMutationSectionIsRejected],
+  ['C209', c209ChangedRuleCodesMustAppearInMutationSection],
 ];
 
 let passed = 0;
