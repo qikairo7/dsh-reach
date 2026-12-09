@@ -19,6 +19,18 @@ Issue entry points are in the [contributing guide](../../CONTRIBUTING.en.md).
 
 This repository accepts pull requests from anyone. Once CI passes and a maintainer has reviewed the change, the maintainer squash-merges it into `main`. The commit keeps the author's attribution.
 
+## Flow scripts in this repository
+
+Changes made in this repository go through two commands that perform the fixed steps. `pnpm pr:open` creates the child issue, sets it to the Task type, attaches it to the tracking issue, and opens the pull request. It prints the issue number, the pull request number, and both links. `pnpm pr:land` checks that the pull request is OPEN with `mergeStateStatus` CLEAN and green checks. It then merges as a squash locked to the head commit. The same command fast-forwards the local `main` afterwards.
+
+```bash
+pnpm pr:open --title '功能(范围): 摘要' --body-file body.md --label gates --milestone '里程碑名' --tracking 107 --branch fix/short-description
+pnpm pr:land --pr 512 --body-file merge.md
+pnpm pr:land --pr 512 --body-file merge.md --what-if
+```
+
+Add `--what-if` to `pr:land` to check without merging.
+
 ## Checks before merge
 
 Run `pnpm check` after a change. Exit code 0 is the finish line. Merge waits for every required CI check to pass and for a maintainer review.

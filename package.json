@@ -65,6 +65,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:invariants": "node scripts/check-invariants.mjs",
+    "pr:open": "node scripts/open-pr.mjs",
+    "pr:land": "node scripts/land-pr.mjs",
     "review:rules": "node scripts/review-rules.mjs",
     "e2e": "node e2e/replay.mjs",
     "e2e:record": "node e2e/record.mjs",
