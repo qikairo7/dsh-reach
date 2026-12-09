@@ -20,7 +20,7 @@ const PAIR_EXEMPTIONS = new Map([
   ['docs/rules/REVIEW.md', '评审规则只给代理读，机器版在 scripts/review-rules.mjs，不再维护英文版'],
   ['docs/rules/LESSONS.md', '错题本只给代理读，每晚由自动化任务更新，不做英文版'],
   ['docs/rules/AUDIT.md', '只读审计口径只给智能体与仓库维护者读，只写中文'],
-  ['docs/decisions/REFERENCES.md', '维护者内部对照，只写中文'],
+  ['docs/decisions/DECISIONS.md', '维护者决策记录，只写中文'],
 ]);
 function tokensOf(text) {
   return scanTokens(text).filter((token) => !TRIVIA_KINDS.has(token.kind));

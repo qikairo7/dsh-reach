@@ -102,8 +102,6 @@ const FACTS_MARKER = 'facts';
 const FACTS_PATHS = [
   { path: join(root, 'README.md'), lang: 'zh' },
   { path: join(root, 'README.en.md'), lang: 'en' },
-  { path: join(root, 'CONTRIBUTING.md'), lang: 'zh' },
-  { path: join(root, 'CONTRIBUTING.en.md'), lang: 'en' },
 ];
 
 const FACTS_TEXT = {

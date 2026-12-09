@@ -92,6 +92,8 @@ const RULE_CHANGE_PATHS = [
   'AGENTS.md',
   'CONTRIBUTING.md',
   'CONTRIBUTING.en.md',
+  'docs/rules/CONTRIBUTING.md',
+  'docs/rules/CONTRIBUTING.en.md',
   'docs/requirements/SAFETY.md',
   'docs/requirements/SAFETY.en.md',
   'docs/rules/REVIEW.md',
