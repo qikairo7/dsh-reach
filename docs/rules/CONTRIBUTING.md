@@ -29,7 +29,7 @@
 
 ## 真机验证
 
-改设置页、宿主契约或出网路径后必须跑真机验证。真机验证怎么跑见 `node scripts/verify-live.mjs --help`。
+改设置页、宿主契约或出网路径后必须跑真机验证。真机验证怎么跑见 `node scripts/verify-live.mjs --help`。改到 `src/client/` 界面冒烟走 `pnpm e2e:ui <会话文件>`（会话文件由同一脚本 `--live` 打印）。
 
 ## 安全问题
 

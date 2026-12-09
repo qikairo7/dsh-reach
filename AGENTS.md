@@ -14,6 +14,7 @@ DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件：`web_search` 和 `web_
 - 提交流程见 [贡献规则](docs/rules/CONTRIBUTING.md)，提交信息格式见 [提交信息格式](docs/rules/COMMIT.md)。
 - 审查与取证类任务先走代码索引取簇结构，再定点读文件。
 - 做只读审计前读 [只读审计](docs/rules/AUDIT.md)。
+- 改到 `src/client/` 的 PR 必须先用 `node scripts/verify-live.mjs --live` 起隔离实例、再跑 `pnpm e2e:ui <会话文件>`，三条冒烟全过，结果贴进 PR 的验证节。
 
 ## 强制完成门
 

@@ -1,0 +1,53 @@
+name: 04. UI Smoke
+
+on:
+  pull_request:
+    paths:
+      - 'src/client/**'
+      - 'e2e/ui-*.mjs'
+      - 'scripts/verify-live/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ui-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          npm install -g "@deepseek-ai/dsh@$(node -p "require('./package.json').dsh.engines.dsh")"
+      - id: live
+        run: |
+          set +e
+          node scripts/verify-live.mjs --live > live-output.txt 2>&1
+          code=$?
+          cat live-output.txt
+          if [[ "$code" != "2" ]]; then
+            echo "verify-live exit $code, expected 2"
+            exit 1
+          fi
+          session=$(grep -o '会话文件：.*' live-output.txt | tail -n 1 | sed 's/^会话文件：//')
+          echo "session_file=$session" >> "$GITHUB_OUTPUT"
+          if [[ -z "$session" ]]; then
+            echo "session file line not found"
+            exit 1
+          fi
+      - env:
+          SESSION_FILE: ${{ steps.live.outputs.session_file }}
+        run: pnpm e2e:ui "$SESSION_FILE"
+      - if: always() && steps.live.outputs.session_file != ''
+        env:
+          SESSION_FILE: ${{ steps.live.outputs.session_file }}
+        run: node scripts/verify-live.mjs --teardown "$SESSION_FILE"
