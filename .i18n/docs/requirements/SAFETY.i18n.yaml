@@ -6,32 +6,32 @@
   en: a75bb59df772c734
   zh: 5976cc1eef350f1b
 /security-boundaries/who-receives-your-queries-and-urls:
-  en: 098ad70862b4cea4
-  zh: f2aea0463cbf50f6
+  en: fbdbd0e9ed52b7c7
+  zh: c5975ace701aad71
 /security-boundaries/page-content-is-untrusted-input:
-  en: 2b8d3b81852969d4
-  zh: 96916ec5fe8f356d
+  en: 65183998c6976783
+  zh: f72ce1f1836b89ed
 /security-boundaries/private-network-block-on-direct-fetch:
-  en: 7086b533b6c75105
-  zh: 7768a4a17e84cd9c
+  en: 9a7e5134228095e0
+  zh: 9d9a0f11678797e7
 /security-boundaries/x-search-uses-the-cookie-you-export-from-your-browser:
-  en: 1516ab0b10fd5272
-  zh: 818fc874adba1352
+  en: b62db833d5b5cc5f
+  zh: 362fcbb9c24093ad
 /security-boundaries/bilibili-search-uses-the-cookie-you-export-from-your-browser:
-  en: 82550dee55ac73d0
-  zh: 379a206f7066d0cc
+  en: f4f9336677e35582
+  zh: e5e84c748e4d3f24
 /security-boundaries/xiaohongshu-search-uses-the-cookie-you-export-from-your-browser:
-  en: d5ceecbed1435639
-  zh: 2bc65d9ab2f0791e
+  en: 3f971aa6a25d5cf3
+  zh: 1bb6bf667db0e292
 /security-boundaries/bing-search-scrapes-the-result-page:
-  en: d3dd57baa2b91de9
-  zh: f368822cb95c88ae
+  en: b49b2a42150ddc1e
+  zh: d53f608b4a344e4b
 /security-boundaries/github-discussions-search-scrapes-the-list-page:
-  en: aacce39c3d6c118b
-  zh: 67f0a43f90199ae9
+  en: 450d86a2c249792e
+  zh: 2e9adac82f2db898
 /security-boundaries/the-fetch-fallback-calls-the-crawl4ai-cloud-api:
-  en: 6ad9fe839f1aae99
-  zh: 0336f5ea70d0a7ed
+  en: dcaedb54d1d293c9
+  zh: 567a6e4f5afc0c04
 /security-boundaries/where-credentials-live:
-  en: ad3548909938cd5b
-  zh: e3dd1fde3df0e924
+  en: 3359033b7a8cc9cc
+  zh: 3860d7328456df59

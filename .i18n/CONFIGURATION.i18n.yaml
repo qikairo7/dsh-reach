@@ -6,29 +6,29 @@
   en: 6b23606804f99433
   zh: 0ac07b792fb5ce07
 /configuration/where-to-change-settings:
-  en: e42ac027a207e1d6
-  zh: 29d5ee53a0b7c290
+  en: 5cef28f986e4c3d5
+  zh: 8ae8fd792b17cdd9
 /configuration/backends:
-  en: 81f9d40596fc95fd
-  zh: a181af11a90349bb
+  en: ea6ded6f2fa36c69
+  zh: 6672d84d8469c3b4
 /configuration/backends/size-caps-on-the-anysearch-path:
-  en: 72742cb462315978
-  zh: 2f5e4b2d51bbf504
+  en: 377713dbe8cd81ec
+  zh: 27146b23a4cba57d
 /configuration/backends/what-actually-answers-without-any-key:
-  en: 31c05cdfa1b9156c
-  zh: d48966592172d106
+  en: 58ae711717ff324e
+  zh: 85742b078544b0a5
 /configuration/how-to-supply-credentials:
-  en: a124bdf576008a4c
-  zh: 2d5a7bdd4d79d07d
+  en: f828c13ca8a58b50
+  zh: 9136cbf09a59c66f
 /configuration/default-orders-and-intent-routing:
-  en: 235481dd90453055
-  zh: 6afc2a2c2ae8a062
+  en: 3f2e3415554f2594
+  zh: 98d9a0cf47df0db0
 /configuration/settings-fields:
-  en: 7d74930007cf3136
-  zh: 7d7cd37d0c4c60df
+  en: b8462605d51b3709
+  zh: 70f85f99b5d45fca
 /configuration/raise-the-web-search-summary-limit:
-  en: 2c5c3342ee4428d7
-  zh: c7988e8982c6b996
+  en: cde57cb40f316e42
+  zh: de04148c73005e67
 /configuration/the-web-search-count-is-a-lower-bound:
-  en: 16f7a3a067e84e39
-  zh: cf9ab129c86c0b97
+  en: 3a6b98954068b769
+  zh: b534507f8c160f2f
