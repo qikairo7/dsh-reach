@@ -30,7 +30,7 @@ function helpText() {
     '上限清单：scripts/doc-budgets.json，一份文档一行键值。--write 按当前用量加 5% 余量生成清单（向上取整），只在建清单时用一次，之后不要随手重写。',
     '--list 打印每份常驻文档的当前用量与上限。超过上限即红，并打印超出多少；清单里缺条目或多出已不存在文档的条目也红。',
     '只降不升由 PR 契约守：diff 调高任一上限或新增条目时，PR 正文必须有一节标题含「词数预算」并写理由（见 scripts/pr-contract.mjs）。',
-    '本门禁先登记在观察名单（scripts/gates-observe.json）：现状零命中（见当前清单的余量）；转强制的动作是从观察名单摘除本门禁，需另开 PR 并在正文写明摘除理由。',
+    '本门禁已强制：不在观察名单里（scripts/gates-observe.json），超出上限直接让 pnpm check 变红。',
   ].join('\n');
 }
 
