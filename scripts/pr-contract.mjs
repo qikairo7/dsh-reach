@@ -17,6 +17,8 @@ const HEADING = /^#{1,6}\s+(.+?)\s*#*\s*$/u;
 const FENCE = /^(?:```|~~~)/u;
 const VISIBLE_CHANGE_TITLE = '用户可见的变化';
 const MUTATION_TITLE = '变异';
+const BUDGET_TITLE = '词数预算';
+const BUDGET_FILE = 'scripts/doc-budgets.json';
 
 function git(args) {
   return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
@@ -57,6 +59,28 @@ export function parseChangedRules(diff) {
   return changed.sort();
 }
 
+function parseBudgetFile(text) {
+  if (text.trim() === '') return new Map();
+  return new Map(Object.entries(JSON.parse(text)));
+}
+
+export function budgetRaisesBetween(beforeText, afterText) {
+  const before = parseBudgetFile(beforeText);
+  const after = parseBudgetFile(afterText);
+  const numeric = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+  const raises = [];
+  for (const [file, value] of after) {
+    const afterLimit = numeric(value);
+    if (afterLimit === null || !before.has(file)) {
+      raises.push(file);
+      continue;
+    }
+    const beforeLimit = numeric(before.get(file));
+    if (beforeLimit === null || afterLimit > beforeLimit) raises.push(file);
+  }
+  return raises.sort();
+}
+
 function withoutFences(body) {
   const kept = [];
   let fenced = false;
@@ -88,7 +112,7 @@ function sectionHasContent(section) {
   });
 }
 
-export function evaluateContract({ title, body = '', commits, changedFiles, changedRules = [] }) {
+export function evaluateContract({ title, body = '', commits, changedFiles, changedRules = [], budgetRaises = [] }) {
   const errors = [];
   const warnings = [];
   for (const commit of commits) {
@@ -110,6 +134,18 @@ export function evaluateContract({ title, body = '', commits, changedFiles, chan
       const mutationText = mutationSections.flatMap((section) => section.lines).join('\n');
       const missing = changedRules.filter((code) => !new RegExp(`(?<![A-Za-z0-9])${code}(?![A-Za-z0-9])`, 'u').test(mutationText));
       if (missing.length > 0) errors.push(`被删或改写的规则 ${missing.join(' ')} 没在变异小节出现，逐条证据对不上`);
+    }
+  }
+  if (budgetRaises.length > 0) {
+    const budgetSections = sections.filter((section) => section.title.includes(BUDGET_TITLE));
+    if (budgetSections.length === 0) {
+      errors.push(`${BUDGET_FILE} 调高了 ${budgetRaises.join(' ')} 的上限，PR 正文要有一节标题含「${BUDGET_TITLE}」并写明理由`);
+    } else if (!budgetSections.some(sectionHasContent)) {
+      errors.push(`「${BUDGET_TITLE}」小节是空的，把每个调高上限的文档与理由逐条写进去`);
+    } else {
+      const budgetText = budgetSections.flatMap((section) => section.lines).join('\n');
+      const missing = budgetRaises.filter((file) => !budgetText.includes(file));
+      if (missing.length > 0) errors.push(`被调高的文档 ${missing.join(' ')} 没在词数预算小节出现，理由对不上`);
     }
   }
   const visible = sections.find((section) => section.title.includes(VISIBLE_CHANGE_TITLE));
@@ -137,6 +173,18 @@ function readChangedRules(base) {
   return parseChangedRules(git(['diff', '--unified=0', `${base}...HEAD`, '--', 'docs/rules/REVIEW.md']));
 }
 
+function gitShowText(spec) {
+  try {
+    return git(['show', spec]);
+  } catch {
+    return '';
+  }
+}
+
+function readBudgetRaises(base) {
+  return budgetRaisesBetween(gitShowText(`${base}:${BUDGET_FILE}`), gitShowText(`HEAD:${BUDGET_FILE}`));
+}
+
 function requireEnv(name) {
   const value = process.env[name];
   if (value === undefined || value === '') throw new Error(`${name} is not set`);
@@ -154,6 +202,7 @@ function main() {
     commits,
     changedFiles: readChangedFiles(base),
     changedRules: readChangedRules(base),
+    budgetRaises: readBudgetRaises(base),
   });
   for (const warning of result.warnings) console.log(`::warning::${warning}`);
   for (const notice of result.notices) console.log(`::notice::${notice}`);
