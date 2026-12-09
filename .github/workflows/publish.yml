@@ -1,10 +1,8 @@
 name: 10. Publish
 
 on:
-  workflow_run:
-    workflows: [01. Checks]
-    types: [completed]
-    branches: [main]
+  schedule:
+    - cron: '30 20 * * *'
   workflow_dispatch:
     inputs:
       publish:
@@ -25,10 +23,7 @@ jobs:
   publish:
     if: |
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_repository.full_name == github.repository &&
-       vars.RELEASE_ENABLED == 'true')
+      vars.RELEASE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -36,25 +31,15 @@ jobs:
         id: target
         shell: bash
         env:
-          EVENT: ${{ github.event_name }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           MANUAL_SHA: ${{ github.sha }}
-          INPUT_PUBLISH: ${{ github.event.inputs.publish }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT" == "workflow_run" ]]; then
-            SHA="$RUN_SHA"
-            PUBLISH=true
-          else
-            SHA="$MANUAL_SHA"
-            if [[ "${INPUT_PUBLISH:-false}" == "true" ]]; then PUBLISH=true; else PUBLISH=false; fi
-          fi
+          SHA="$MANUAL_SHA"
           if [[ -z "$SHA" ]]; then
             echo "::error::cannot resolve the commit to publish" >&2
             exit 1
           fi
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
 
       - name: Verify the check run on the commit
         shell: bash
@@ -85,27 +70,19 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - name: Compute the next version
+      - name: Decide the next version and whether to release
         id: version
         shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ steps.target.outputs.sha }}
+          INPUT_PUBLISH: ${{ github.event.inputs.publish }}
         run: |
           set -euo pipefail
-          latest=0
-          prev="-"
-          while IFS= read -r tag; do
-            [[ "$tag" =~ ^v0\.0\.([0-9]+)$ ]] || continue
-            n=$((10#${BASH_REMATCH[1]}))
-            if (( n > latest )); then
-              latest=$n
-              prev="$tag"
-            fi
-          done < <(git tag -l 'v*')
-          version="0.0.$((latest + 1))"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
-          echo "prev=$prev" >> "$GITHUB_OUTPUT"
+          node scripts/publish-release.mjs plan latest "$SHA" "$EVENT" "${INPUT_PUBLISH:-false}" >> "$GITHUB_OUTPUT"
 
       - name: Generate the release notes
+        if: steps.version.outputs.action != 'skip'
         shell: bash
         env:
           PREV_TAG: ${{ steps.version.outputs.prev }}
@@ -114,15 +91,20 @@ jobs:
         run: node scripts/release-notes.mjs "$PREV_TAG" "$SHA" "$VERSION" > notes.md
 
       - name: Bump the working copy version
+        if: steps.version.outputs.action != 'skip'
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: npm version "$VERSION" --no-git-tag-version --allow-same-version
 
-      - run: pnpm install --frozen-lockfile
+      - name: Install dependencies
+        if: steps.version.outputs.action != 'skip'
+        shell: bash
+        run: pnpm install --frozen-lockfile
 
       - name: Pack the installable tarball
         id: pack
+        if: steps.version.outputs.action != 'skip'
         shell: bash
         run: |
           set -euo pipefail
@@ -138,6 +120,7 @@ jobs:
           ls -l "$TARBALL"
 
       - name: Smoke check the tarball entries
+        if: steps.version.outputs.action != 'skip'
         shell: bash
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
@@ -149,6 +132,7 @@ jobs:
           node --check "$TMP/package/dist/client.js"
 
       - name: Generate SHA256SUMS
+        if: steps.version.outputs.action != 'skip'
         shell: bash
         run: |
           set -euo pipefail
@@ -156,7 +140,7 @@ jobs:
           cat pack/SHA256SUMS
 
       - name: Tag and create the GitHub Release
-        if: steps.target.outputs.publish == 'true' || github.event_name == 'workflow_run'
+        if: steps.version.outputs.action == 'release'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
