@@ -35,15 +35,26 @@ export function parseCommits(raw) {
     });
 }
 
-export function parseDroppedRules(diff) {
-  const removed = new Set();
-  const added = new Set();
+function normalizedRowText(line) {
+  return line.slice(1).trim().replace(/\s+/gu, ' ');
+}
+
+export function parseChangedRules(diff) {
+  const removed = new Map();
+  const added = new Map();
   for (const line of diff.split(/\r?\n/u)) {
     const match = RULE_ROW.exec(line);
     if (match === null) continue;
-    (match[1] === '-' ? removed : added).add(match[2]);
+    const rows = match[1] === '-' ? removed : added;
+    if (!rows.has(match[2])) rows.set(match[2], new Set());
+    rows.get(match[2]).add(normalizedRowText(line));
   }
-  return [...removed].filter((code) => !added.has(code)).sort();
+  const changed = [];
+  for (const [code, texts] of removed) {
+    const addedTexts = added.get(code) ?? new Set();
+    if ([...texts].some((text) => !addedTexts.has(text))) changed.push(code);
+  }
+  return changed.sort();
 }
 
 function withoutFences(body) {
@@ -77,7 +88,7 @@ function sectionHasContent(section) {
   });
 }
 
-export function evaluateContract({ title, body = '', commits, changedFiles, removedRules = [] }) {
+export function evaluateContract({ title, body = '', commits, changedFiles, changedRules = [] }) {
   const errors = [];
   const warnings = [];
   for (const commit of commits) {
@@ -88,12 +99,18 @@ export function evaluateContract({ title, body = '', commits, changedFiles, remo
     errors.push(`PR 标题不符合格式：${title}；期望 类型(范围): 摘要，类型取 ${TITLE_TYPES.join('、')}，摘要至少 4 个非空白字符`);
   }
   const sections = sectionsOf(withoutFences(body));
-  if (removedRules.length > 0) {
-    if (!sections.some((section) => section.title.includes(MUTATION_TITLE))) {
-      errors.push(`docs/rules/REVIEW.md 删了规则行 ${removedRules.join(' ')}，PR 正文要有一节标题含「${MUTATION_TITLE}」的证据`);
+  if (changedRules.length > 0) {
+    const mutationSections = sections.filter((section) => section.title.includes(MUTATION_TITLE));
+    if (mutationSections.length === 0) {
+      errors.push(`docs/rules/REVIEW.md 删了或改写了规则行 ${changedRules.join(' ')}，PR 正文要有一节标题含「${MUTATION_TITLE}」的证据`);
+    } else {
+      if (!mutationSections.some(sectionHasContent)) {
+        errors.push(`「${MUTATION_TITLE}」小节是空的，把每个被删或改写规则的变异证据逐条写进去`);
+      }
+      const mutationText = mutationSections.flatMap((section) => section.lines).join('\n');
+      const missing = changedRules.filter((code) => !new RegExp(`(?<![A-Za-z0-9])${code}(?![A-Za-z0-9])`, 'u').test(mutationText));
+      if (missing.length > 0) errors.push(`被删或改写的规则 ${missing.join(' ')} 没在变异小节出现，逐条证据对不上`);
     }
-    const missing = removedRules.filter((code) => !body.includes(code));
-    if (missing.length > 0) errors.push(`被删的规则 ${missing.join(' ')} 没在 PR 正文出现，逐条证据对不上`);
   }
   const visible = sections.find((section) => section.title.includes(VISIBLE_CHANGE_TITLE));
   if (visible === undefined) {
@@ -116,8 +133,8 @@ function readChangedFiles(base) {
     .filter((file) => file !== '');
 }
 
-function readDroppedRules(base) {
-  return parseDroppedRules(git(['diff', '--unified=0', `${base}...HEAD`, '--', 'docs/rules/REVIEW.md']));
+function readChangedRules(base) {
+  return parseChangedRules(git(['diff', '--unified=0', `${base}...HEAD`, '--', 'docs/rules/REVIEW.md']));
 }
 
 function requireEnv(name) {
@@ -136,7 +153,7 @@ function main() {
     body,
     commits,
     changedFiles: readChangedFiles(base),
-    removedRules: readDroppedRules(base),
+    changedRules: readChangedRules(base),
   });
   for (const warning of result.warnings) console.log(`::warning::${warning}`);
   for (const notice of result.notices) console.log(`::notice::${notice}`);
