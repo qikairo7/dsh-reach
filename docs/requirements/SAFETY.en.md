@@ -38,7 +38,7 @@ Search queries go to search backends by routing. Fetch URLs go to fetch backends
 
 The default fetch order is in the [configuration reference](../../CONFIGURATION.en.md), under default orders and intent routing. Under the default configuration, search queries and fetch URLs both leave your machine.
 
-A failed fetch tries the next backend in order. An HTTP status is part of the fetched resource state, so a `404` still comes back as a result. Only the direct path treats `403`, `429`, and `5xx` as failures that hand over.
+A failed fetch tries the next backend in order. Only the direct path splits by status code. A `404` still comes back as a result there, while `403`, `429`, and `5xx` throw and hand over. Cloud extractors decide by whether they got a body, not by status code.
 
 The Validate, Check quota, and Fetch models buttons on the settings page also send requests, to the same recipients as in the table above. Which rows show which button, and what each click sends, is operating detail in the configuration reference.
 
@@ -47,7 +47,7 @@ The Validate, Check quota, and Fetch models buttons on the settings page also se
 Fetched bodies, titles, and summaries come from outside. Treat them as data, never as instructions. The detection detail lives in code. This page keeps only the conclusion:
 
 - The host's system prompts for the two tools state that fetched content is external and untrusted.
-- A batch that does not overlap the query is dropped whole. A body is folded to plain text and stripped of boilerplate first. An empty shell page does not count as a content page. The thresholds live in code.
+- A Bing result-page batch that does not overlap the query is dropped whole. Other backends apply no such overlap test to search batches. A body is folded to plain text and stripped of boilerplate first. An empty shell page does not count as a content page. The thresholds live in code.
 - The repository has no path that runs page content. Summarizing and evidence augmentation are text processing, not execution.
 
 In quality mode the body is rewritten once more. That is still text processing, not execution.
@@ -58,7 +58,7 @@ The direct fetch path checks addresses before it connects. Private and local add
 
 A hostname that is an IP literal in a reserved range, or a localhost name, is refused before any backend is contacted. That literal check does not resolve names. The direct path still catches a public name that resolves to a private address. By then, the cloud extractor has the name only. It never received the resolution result.
 
-One debugging environment variable can skip the check entirely. Its name and accepted values are written only once, in the [configuration reference](../../CONFIGURATION.en.md). The settings page transport option that routes direct fetches through the host proxy changes the transport only. Addresses still pass the check first. Private addresses still fail. The host takes over address pinning and DNS rebinding protection.
+One debugging environment variable can skip the check entirely. Its name and accepted values are written only once, in the [configuration reference](../../CONFIGURATION.en.md). The settings page transport option that routes direct fetches through the host proxy changes the transport only. Addresses still pass the check first. Private addresses still fail. The validated addresses are no longer pinned to the connection. The host request stack resolves the name again at connect time. The window where a public name is swapped for a private address after the check reopens. DNS rebinding protection is then the host's responsibility.
 
 ## X search uses the cookie you export from your browser
 
@@ -82,7 +82,7 @@ Xiaohongshu search is a read-only note search and starts disabled. It uses the w
 
 This path uses an internal web endpoint, not an API Xiaohongshu publishes. Clause 3.4 of the [Xiaohongshu user agreement](https://agree.xiaohongshu.com/h5/terms/ZXXY20220331001/-1) bars copying or reading platform content without written permission. It also bars sale and commercial use. Your own cookie is not an exemption.
 
-Your account can be rate-limited or banned, and the endpoint changes when the frontend ships. Risk control here is the strictest of these backends. You carry both risks. On a captcha or rate-limit signal the plugin stops without retrying and hands the verification back to you. When it breaks, the plugin reports the failure plainly.
+Your account can be rate-limited or banned, and the endpoint changes when the frontend ships. Risk control here is the strictest of these backends. You carry both risks. On a captcha or rate-limit signal the plugin stops without retrying. When the response carries a verification header, the plugin writes the verification link into the error for you. When it breaks, the plugin reports the failure plainly.
 
 ## Bing search scrapes the result page
 

@@ -44,14 +44,14 @@ SiliconFlow is not a search or fetch provider, so it is not in the table above. 
 
 ### Size caps on the anysearch path
 
-The anysearch path has its own stricter size and timeout caps. An overrun is a recoverable failure, and routing hands the call to the next backend. The exact values live in code and are not repeated here.
+The anysearch path has its own stricter size and timeout caps. An overrun is a recoverable failure, and routing hands the call to the next backend. One behavior on this path lives on the server, not in this repository. The anysearch server cuts the body to about 50,000 characters first, so raising the body cap gets you no more on this path. The remaining values live in code and are not repeated here.
 
 ### What actually answers without any key
 
 With no key configured the plugin still searches and fetches, but far fewer backends answer calls. Do not size it by the 15 backends:
 
 - In quality mode with no key, Zhihu is unusable. A backend whose anonymous quota runs out also drops out. Only one or two backends answer stably. AI news queries add AIHOT.
-- `bing` and `github` do not join the default parallel set. The role table and the default orders say when each one is reached.
+- `bing` and `github` do not join the default parallel set. The role table and the default orders say when `bing` is reached. A query that mentions GitHub joins it to the parallel set in quality mode and promotes it to the front in fast mode.
 - The fetch side needs no extra key. `tavily` and `firecrawl` take the keyless route with no key. They stay in the paid tail. The free stack ahead of them usually answers first.
 
 The reasoning behind this trade-off is in the [decision record](docs/decisions/DECISIONS.md).
@@ -80,7 +80,7 @@ Four order fields drive routing. Each holds backend ids separated by commas.
 
 The defaults for the four order fields are in the fields table below.
 
-Search picks its list three ways. Quality mode takes the parallel set from the role table. Fast mode with intent routing on takes the role table prefix. A general intent with an empty prefix falls back to the settings chain. Fast mode with intent routing off walks the settings chain. Queries with Chinese characters use the Chinese order. Other queries use the default order. Fetch ignores intent routing. It falls back through the fast or clean order. The two orders place direct HTTP differently. Fast mode tries it first. Clean mode puts it after the extraction engines.
+Search picks its list three ways. Quality mode takes the parallel set from the role table. Fast mode with intent routing on takes the role table prefix. A general intent with an empty prefix falls back to the settings chain. With intent routing off, or when fast mode falls back to the settings chain, queries with Chinese characters use the Chinese order. Other queries use the default order. Fetch ignores intent routing. It falls back through the fast or clean order. The two orders place direct HTTP differently. Fast mode tries it first. Clean mode puts it after the extraction engines.
 
 Fast mode falls back serially. The first ready backend gets half of the single-call timeout. Later backends get the full timeout. The chain makes a bounded number of real attempts. Backends skipped for missing credentials do not take a slot. A non-empty preferred backend is promoted to the front. A first backend that never answers therefore cannot stall the whole chain.
 
@@ -210,9 +210,9 @@ Fields appear in the order the settings page shows them. The "Range" column give
 
 ## Raise the web_search summary limit
 
-The per-result summary limit for `web_search` belongs to `searchSummaryMaxChars` in the host package `dsh-tool-web`, 800 characters by default, subject to the host documentation. The same package's `fetchMaxOutputChars` defaults to 200,000 and is a separate setting. The `maxSnippetChars` field on this plugin's settings page controls the summary length the plugin feeds into its results. It cannot raise the tool output limit.
+The per-result summary limit for `web_search` belongs to `searchSummaryMaxChars` in the host package `dsh-tool-web`, 800 characters by default, subject to the host documentation. The same package's `fetchMaxOutputChars` defaults to 200,000, subject to the host documentation, and is a separate setting. The `maxSnippetChars` field on this plugin's settings page controls the summary length the plugin feeds into its results. It cannot raise the tool output limit.
 
-That host setting lives in the `tool-web` row of the agent preset `preset-standard`. An agent preset is a list of plugins and tools for one agent. That row declares only `fetch: true` and `searchTimeoutMs: 60000`, with no `searchSummaryMaxChars`. This plugin's bundle patch cannot change a preset's own config.
+That host setting lives in the `tool-web` row of the agent preset `preset-standard`. An agent preset is a list of plugins and tools for one agent. That row declares only `fetch: true` and `searchTimeoutMs: 60000`, with no `searchSummaryMaxChars`. Treat your own dump output as authoritative for that row. This plugin's bundle patch cannot change a preset's own config.
 
 To change it, override `preset-standard` by id in your own patch layer. A patch layer is one YAML file that overrides profile configuration. Patching by id replaces the whole key. When you write `config` for that entry, the entire `plugins` section is replaced by your version. Old children unload first, and nothing is deep-merged item by item. Copy the preset's whole `plugins` list across and change only the `tool-web` entry.
 

@@ -25,7 +25,7 @@ English | [中文](README.md)
 
 ## How it works
 
-After you install it, `web_search` and `web_fetch` remain the only two tools. The model calls them as before. What changes is behind them. Engines chosen by language and question type run in parallel. Results are merged and deduplicated. The top results are read in full and summarized one by one. GitHub, X, Zhihu site search, Xiaohongshu, and Bilibili are connected. Every call returns within its deadline. Detail is in the [requirements](docs/requirements/REQUIREMENTS.md).
+After you install it, `web_search` and `web_fetch` remain the only two tools. The model calls them as before. What changes is behind them. Engines chosen by language and question type run in parallel. Results are merged and deduplicated. The top results are read in full and summarized one by one. GitHub, X, Zhihu site search, Xiaohongshu, and Bilibili are connected. When at least one usable backend can answer, every call returns within its deadline. Detail is in the [requirements](docs/requirements/REQUIREMENTS.md).
 
 ## What it connects to
 

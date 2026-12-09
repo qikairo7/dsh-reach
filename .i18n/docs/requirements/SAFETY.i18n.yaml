@@ -6,14 +6,14 @@
   en: a75bb59df772c734
   zh: 5976cc1eef350f1b
 /security-boundaries/who-receives-your-queries-and-urls:
-  en: fbdbd0e9ed52b7c7
-  zh: 7bad394f367722fd
+  en: e417f89860d458b0
+  zh: 80ca9dbb3860c863
 /security-boundaries/page-content-is-untrusted-input:
-  en: 1600c4e4adeb98e9
-  zh: f72ce1f1836b89ed
+  en: 1ab1bdc3785700c3
+  zh: 10bd678fb36b9d74
 /security-boundaries/private-network-block-on-direct-fetch:
-  en: 785f082525a77e78
-  zh: ab19f24fcee206c3
+  en: c597a4d47e265643
+  zh: cbcba452fa567548
 /security-boundaries/x-search-uses-the-cookie-you-export-from-your-browser:
   en: b62db833d5b5cc5f
   zh: 362fcbb9c24093ad
@@ -21,8 +21,8 @@
   en: f4f9336677e35582
   zh: e5e84c748e4d3f24
 /security-boundaries/xiaohongshu-search-uses-the-cookie-you-export-from-your-browser:
-  en: 5836d8706e5f32fc
-  zh: 5043d5e0c34001bc
+  en: bbb21f1695801b77
+  zh: 550c8591af4cba88
 /security-boundaries/bing-search-scrapes-the-result-page:
   en: b49b2a42150ddc1e
   zh: d53f608b4a344e4b
