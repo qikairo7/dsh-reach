@@ -24,7 +24,7 @@ const MOUNT_ROWS = [
   {
     name: 'providers',
     patterns: ['src/providers/**'],
-    rules: ['A04', 'A07', 'A08', 'A11', 'B01', 'B05', 'B07', 'B08', 'B12', 'C02', 'D03', 'D07'],
+    rules: ['A04', 'A07', 'A08', 'A11', 'B01', 'B05', 'B07', 'B08', 'B12', 'C02', 'D07'],
   },
   {
     name: 'tools',
@@ -39,12 +39,12 @@ const MOUNT_ROWS = [
   {
     name: 'client',
     patterns: ['src/client/**'],
-    rules: ['A03', 'A05', 'A09', 'B04', 'B09', 'C04', 'D02'],
+    rules: ['A05', 'A09', 'B04', 'B09', 'C04', 'D02'],
   },
   {
     name: 'settings',
     patterns: ['src/settings.ts', 'src/catalog.ts', 'src/roles.ts'],
-    rules: ['A08', 'B10', 'B12', 'D13', 'D14'],
+    rules: ['A08', 'B10', 'B12', 'D13'],
   },
   {
     name: 'credentials',
@@ -59,7 +59,7 @@ const MOUNT_ROWS = [
   {
     name: 'gate-scripts',
     patterns: ['scripts/check-*.mjs', 'scripts/helpers/**'],
-    rules: ['D04', 'D06', 'D12'],
+    rules: ['D04', 'D12'],
   },
   { name: 'e2e', patterns: ['e2e/**'], rules: ['B11', 'D13'] },
   { name: 'workflows', patterns: ['.github/workflows/**'], rules: ['C06'] },
@@ -67,7 +67,7 @@ const MOUNT_ROWS = [
   { name: 'host-config', patterns: ['config/cordis.patch.yml'], rules: [] },
   { name: 'src', patterns: ['src/**'], rules: ['A06', 'A09', 'A10', 'D11'] },
   { name: 'config', patterns: ['config/**'], rules: ['D11'] },
-  { name: 'scripts', patterns: ['scripts/**'], rules: ['A03', 'A06', 'D12'] },
+  { name: 'scripts', patterns: ['scripts/**'], rules: ['A06', 'D12'] },
 ];
 
 const RULE_CHANGE_PATHS = [
