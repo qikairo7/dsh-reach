@@ -29,7 +29,7 @@ Code style and test conventions are in [AGENTS.md](../../AGENTS.md) at the repos
 
 ## Live verification
 
-After changing the settings page, the host contract, or the outbound path, run live verification. See `node scripts/verify-live.mjs --help` for how to run it.
+After changing the settings page, the host contract, or the outbound path, run live verification. See `node scripts/verify-live.mjs --help` for how to run it. UI smoke for `src/client/` changes runs `pnpm e2e:ui <session file>` (the same script's `--live` run prints the session file).
 
 ## Security
 
