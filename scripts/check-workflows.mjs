@@ -376,7 +376,7 @@ const CASES = [
     },
   ],
   [
-    'C206',
+    'C207',
     async () => {
       const text = await readFile(join(ROOT, WORKFLOWS, 'publish.yml'), 'utf8');
       if (text.includes('workflow_run')) throw new Error('publish.yml must not trigger on workflow_run');
