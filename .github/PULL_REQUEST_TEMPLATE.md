@@ -1,6 +1,6 @@
 <!-- 标题格式见 [CONTRIBUTING.md](../CONTRIBUTING.md) 的 Commit 规范。 -->
 
-English contributions are welcome. Read [docs/CONTRIBUTING.en.md](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONTRIBUTING.en.md) for the English guide.
+English contributions are welcome. Read [CONTRIBUTING.en.md](https://github.com/qikairo7/dsh-reach/blob/main/CONTRIBUTING.en.md) for the English guide.
 
 ## 用户可见的变化
 
@@ -16,7 +16,7 @@ English contributions are welcome. Read [docs/CONTRIBUTING.en.md](https://github
 
 ## 是否改到判据文件
 
-<!-- 填「是」或「否」。判据文件见 docs/REVIEW.md 的「按路径挂载」表。 -->
+<!-- 填「是」或「否」。判据文件见 docs/rules/REVIEW.md 的「按路径挂载」表。 -->
 
 ## 验证
 

@@ -75,8 +75,8 @@ function c120InvalidTitlesAreRejected() {
 
 function c121RuleChangePathsAreDetected() {
   assert.equal(isRuleChangePath('scripts/review-rules.mjs'), true, 'scripts 下的路径应算规则变更');
-  assert.equal(isRuleChangePath('docs/CONTRIBUTING.en.md'), true, '英文贡献指南应算规则变更');
-  assert.equal(isRuleChangePath('CONTRIBUTING.en.md'), false, '仓库根没有这份文件，不该再匹配');
+  assert.equal(isRuleChangePath('CONTRIBUTING.en.md'), true, '英文贡献指南应算规则变更');
+  assert.equal(isRuleChangePath('docs/CONTRIBUTING.en.md'), false, '英文指南已经搬到仓库根，旧路径不该再匹配');
   const result = contract({
     changedFiles: ['scripts/pr-contract.mjs', '.github/workflows/check.yml', 'src/index.ts', 'README.md'],
   });
@@ -95,9 +95,9 @@ function c122VerifiedByOnlyWarns() {
 
 function C200DroppedRulesNeedPerRuleMutationEvidence() {
   const diff = [
-    'diff --git a/docs/REVIEW.md b/docs/REVIEW.md',
-    '--- a/docs/REVIEW.md',
-    '+++ b/docs/REVIEW.md',
+    'diff --git a/docs/rules/REVIEW.md b/docs/rules/REVIEW.md',
+    '--- a/docs/rules/REVIEW.md',
+    '+++ b/docs/rules/REVIEW.md',
     '@@ -112,2 +112,1 @@',
     '-| B03  | controller、timer、监听器在所有可达路径释放 | 新增 AbortController       | 阻断 |',
     '+| B03  | controller、timer、监听器在所有可达路径释放 | 新增 AbortController、清理 | 阻断 |',

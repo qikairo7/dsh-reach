@@ -1,17 +1,17 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/wordmark-light.png">
-  <img src="../assets/wordmark.png" alt="DSH-Reach" width="420">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-light.png">
+  <img src="assets/wordmark.png" alt="DSH-Reach" width="420">
 </picture>
 
 ### <code>web_search</code> is still <code>web_fetch</code>. Behind it, the whole internet.
 
-English | [中文](../README.md)
+English | [中文](README.md)
 
-<a href="https://github.com/qikairo7/dsh-reach/releases">Releases</a> · <a href="https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md">Configuration</a> · <a href="https://github.com/qikairo7/dsh-reach/issues">Issues</a>
+<a href="https://github.com/qikairo7/dsh-reach/releases">Releases</a> · <a href="https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.en.md">Configuration</a> · <a href="https://github.com/qikairo7/dsh-reach/issues">Issues</a>
 
-[![License](https://img.shields.io/badge/license-MIT-111111?style=flat-square)](../LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-111111?style=flat-square)](LICENSE)
 [![powered by dsh](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 [![checks](https://img.shields.io/github/actions/workflow/status/qikairo7/dsh-reach/check.yml?branch=main&style=flat-square&label=checks)](https://github.com/qikairo7/dsh-reach/actions/workflows/check.yml)
 
@@ -107,7 +107,7 @@ Run `git pull` in the checkout, then run `dsh plugin --profile web add .` again,
 
 All settings live on the plugin's details page. Enter keys in the credentials section. The settings page writes them to the credential store of DeepSeek Harness and never to a file. Fields that end in `ApiKeyEnv` take a reference name only, and the default is the environment variable name. Resolution checks the credential store first and the matching environment variable second, so environment variables work in CI. The settings page shows whether a key is stored and never displays the key.
 
-The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md) lists every field, its default, and each provider's quota.
+The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.en.md) lists every field, its default, and each provider's quota.
 
 ![Settings page: the three search quality presets and the backend list](https://github.com/qikairo7/dsh-reach/raw/main/assets/settings-quality.png)
 
@@ -117,12 +117,12 @@ The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/do
 - No MCP server, and no dependency on `@modelcontextprotocol/*`.
 - No per-backend tools. Every capability goes through `web_search` and `web_fetch`.
 
-The [security notes](https://github.com/qikairo7/dsh-reach/blob/main/docs/SAFETY.en.md) cover which hosts receive queries, how page content is treated as untrusted input, and how direct fetches block private networks. They also cover the terms risks of cookie-based backends. Report vulnerabilities through GitHub's private vulnerability reporting. See [Security](https://github.com/qikairo7/dsh-reach/blob/main/docs/SECURITY.en.md).
+The [security notes](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.en.md) cover which hosts receive queries, how page content is treated as untrusted input, and how direct fetches block private networks. They also cover the terms risks of cookie-based backends. Report vulnerabilities through GitHub's private vulnerability reporting. See [Security](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.en.md).
 
 ## Development
 
-Run `pnpm check` after a change. An exit code of 0 is the finish line. See [Contributing](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONTRIBUTING.en.md) for how to run the project locally and how to report a problem.
+Run `pnpm check` after a change. An exit code of 0 is the finish line. See [Contributing](https://github.com/qikairo7/dsh-reach/blob/main/CONTRIBUTING.en.md) for how to run the project locally and how to report a problem.
 
 ## License
 
-MIT. See the [trademarks notice](https://github.com/qikairo7/dsh-reach/blob/main/docs/TRADEMARKS.en.md) for trademarks and attribution. See the [third-party notices](THIRD_PARTY_NOTICES.md) for the licenses of ported code and dependencies.
+MIT. See the [trademarks notice](https://github.com/qikairo7/dsh-reach/blob/main/.github/TRADEMARKS.en.md) for trademarks and attribution. See the [third-party notices](.github/THIRD_PARTY_NOTICES.md) for the licenses of ported code and dependencies.

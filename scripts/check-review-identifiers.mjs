@@ -8,7 +8,7 @@ import { SyntaxKind } from 'typescript/unstable/ast';
 import { TRIVIA_KINDS, rootOf, scanTokens } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const DOC = 'docs/REVIEW.md';
+const DOC = 'docs/rules/REVIEW.md';
 const GATE_ROOT = 'scripts';
 const GATE_FILE = /^check-.+\.mjs$/u;
 const GATE_NAME = /^check-[a-z0-9]+(?:-[a-z0-9]+)*$/u;

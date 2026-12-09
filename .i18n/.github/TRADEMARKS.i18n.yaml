@@ -1,7 +1,7 @@
 # Bilingual-pair consistency record for TRADEMARKS.md ↔ TRADEMARKS.en.md: per heading
 # section, a hash of its English and Chinese blocks outside fenced code blocks.
 # After editing either side, bring the other along and re-record with:
-#   node scripts/verify-translation-pairing.mjs --write docs/TRADEMARKS.md
+#   node scripts/verify-translation-pairing.mjs --write .github/TRADEMARKS.md
 /trademarks-and-attribution:
   en: f613fead90923461
   zh: da804976a972c113

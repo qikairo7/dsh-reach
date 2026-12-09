@@ -18,18 +18,18 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const run = promisify(execFile);
 const EXTERNAL = /^(?:https?|mailto):/iu;
 const NPM_FORCED = [/^package\.json$/u, /^readme(?:\.[^/]*)?$/iu, /^licen[cs]e(?:\.[^/]*)?$/iu, /^changelog(?:\.[^/]*)?$/iu];
-const MUST_SHIP = ['LICENSE', 'README.md', 'docs/THIRD_PARTY_NOTICES.md', 'dist/index.js'];
-const SHIPPED_DOCS = new Set(['docs/THIRD_PARTY_NOTICES.md']);
+const MUST_SHIP = ['LICENSE', 'README.md', '.github/THIRD_PARTY_NOTICES.md', 'dist/index.js'];
+const SHIPPED_DOCS = new Set(['.github/THIRD_PARTY_NOTICES.md']);
 const SHIPPED_RECORDS = new Set(['.i18n/README.i18n.yaml']);
 const TRANSLATED_SUFFIXES = ['.zh.md', '.en.md'];
 const RECORD_DIR = '.i18n/';
 const README_SUMMARIES = [
   { file: 'README.md', limit: 160 },
-  { file: 'docs/README.en.md', limit: 100 },
+  { file: 'README.en.md', limit: 100 },
 ];
 const ROOT_INSTRUCTIONS_MAX_LINES = 80;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
-const PUBLIC_DOCS = [/^README.*\.md$/u, /^CONTRIBUTING.*\.md$/u, /^AGENTS\.md$/u, /^docs\/.*\.md$/u, /^THIRD_PARTY_NOTICES\.md$/u];
+const PUBLIC_DOCS = [/\.md$/u];
 const STATUS_WORD = /TODO|FIXME|WIP|待实现|未实现|计划中|敬请期待|即将支持/u;
 const SPEC_TONE = /应该|将会/u;
 const BOLD = /(?<!`)\*\*([^*\n]+)\*\*(?!`)/gu;
@@ -44,25 +44,25 @@ const OWNER_LINK = /github\.com\/([^/\s"'<>)]+)\/dsh-reach/gu;
 const OWNER_PLACEHOLDERS = new Set(['YOUR_USERNAME']);
 const DOC_ALLOWLIST = new Set([
   '.github/PULL_REQUEST_TEMPLATE.md',
+  '.github/SECURITY.en.md',
+  '.github/SECURITY.md',
+  '.github/THIRD_PARTY_NOTICES.md',
+  '.github/TRADEMARKS.en.md',
+  '.github/TRADEMARKS.md',
   'AGENTS.md',
-  'CONTRIBUTING.md',
   'CODE_OF_CONDUCT.md',
+  'CONFIGURATION.en.md',
+  'CONFIGURATION.md',
+  'CONTRIBUTING.en.md',
+  'CONTRIBUTING.md',
+  'README.en.md',
   'README.md',
-  'docs/AUDIT.md',
-  'docs/CONTRIBUTING.en.md',
-  'docs/LESSONS.md',
-  'docs/README.en.md',
-  'docs/REFERENCES.md',
-  'docs/REVIEW.md',
-  'docs/SAFETY.en.md',
-  'docs/SAFETY.md',
-  'docs/SECURITY.en.md',
-  'docs/SECURITY.md',
-  'docs/THIRD_PARTY_NOTICES.md',
-  'docs/TRADEMARKS.en.md',
-  'docs/TRADEMARKS.md',
-  'docs/configuration.md',
-  'docs/configuration.en.md',
+  'docs/decisions/REFERENCES.md',
+  'docs/requirements/SAFETY.en.md',
+  'docs/requirements/SAFETY.md',
+  'docs/rules/AUDIT.md',
+  'docs/rules/LESSONS.md',
+  'docs/rules/REVIEW.md',
 ]);
 const checks = [];
 
@@ -124,14 +124,13 @@ function globToRegExp(glob) {
 }
 
 function englishSide(chinese) {
-  return `docs/${posix.basename(chinese).replace(/\.md$/u, '.en.md')}`;
+  return chinese.replace(/\.md$/u, '.en.md');
 }
 
 function chineseSide(translated, trackedSet) {
   const name = posix.basename(translated).replace(/\.(?:zh|en)\.md$/u, '.md');
-  if (trackedSet.has(name)) return name;
-  const nested = `docs/${name}`;
-  return trackedSet.has(nested) ? nested : null;
+  const same = posix.join(posix.dirname(translated), name);
+  return trackedSet.has(same) ? same : null;
 }
 
 function countLines(text) {
@@ -318,8 +317,8 @@ invariant('C56', async () => {
   report(outside, 'every packed file must be covered by the files whitelist or an npm force-include');
   const missing = MUST_SHIP.filter((file) => !files.includes(file));
   report(missing, 'the package must carry every licence and legal file it redistributes under');
-  const stray = files.filter((file) => file.startsWith('docs/') && !SHIPPED_DOCS.has(file));
-  report(stray, 'no docs/ file may ride along in the package');
+  const stray = files.filter((file) => file.endsWith('.md') && !SHIPPED_DOCS.has(file) && !NPM_FORCED.some((match) => match.test(file)));
+  report(stray, 'no Markdown file other than the third-party notices may ride along in the package');
   const tests = files.filter((file) => /^dist\/.*\.test\.js$/u.test(file));
   report(tests, 'no test file may ride along in dist/; unit tests are not accepted, put behavior tests in e2e/');
 });
@@ -342,7 +341,7 @@ invariant('C58', async () => {
 invariant('C59', () => {
   const problems = [];
   for (const { file, limit } of README_SUMMARIES) {
-    const other = file === 'README.md' ? 'docs/README.en.md' : 'README.md';
+    const other = file === 'README.md' ? 'README.en.md' : 'README.md';
     const source = readText(file);
     if (typeof source !== 'string') {
       problems.push(`${file}: README summary is missing`);
@@ -398,7 +397,10 @@ invariant('C62', async () => {
     if (SHIPPED_RECORDS.has(record)) continue;
     if (packed.includes(record)) complain(`${record} stays in the repository; a pairing record does not ship`);
   }
-  report(problems, 'every tracked bilingual pair must carry its Chinese side, its English side under docs/, and a record under .i18n/');
+  report(
+    problems,
+    'every tracked bilingual pair must carry its Chinese side, its English side in the same directory, and a record under .i18n/',
+  );
 });
 
 invariant('C63', async () => {

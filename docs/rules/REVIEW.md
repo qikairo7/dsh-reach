@@ -162,7 +162,7 @@
 | `scripts/check-*.mjs`、`scripts/helpers/**`                                                              | D04 D12                                                        |
 | `e2e/**`（lib、fixtures）                                                                                | B11 D13                                                        |
 | `.github/workflows/**`                                                                                   | C06                                                            |
-| `docs/**`、`README.md`、`AGENTS.md`、`CONTRIBUTING.md`                                                   | 只按「怎么读」评；文档本身受文档门禁管束                       |
+| `docs/**`、根目录的 `README*`、`CONTRIBUTING*`、`CONFIGURATION*`、`AGENTS.md`、`.github/*.md`            | 只按「怎么读」评；文档本身受文档门禁管束                       |
 | `config/cordis.patch.yml`                                                                                | provider id 冲突由 `check-host-constraints` 的 C131 到 C133 钉 |
 | `src/**`                                                                                                 | A06 A09 A10 D11                                                |
 | `config/**`                                                                                              | D11                                                            |
