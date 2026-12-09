@@ -8,7 +8,13 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BUDGET_FILE = 'scripts/doc-budgets.json';
-const EXCLUDED = new Set(['.github/THIRD_PARTY_NOTICES.md', 'CODE_OF_CONDUCT.md', '.github/PULL_REQUEST_TEMPLATE.md', 'CODE-MAP.md']);
+const EXCLUDED = new Set([
+  '.github/THIRD_PARTY_NOTICES.md',
+  'CODE_OF_CONDUCT.md',
+  '.github/PULL_REQUEST_TEMPLATE.md',
+  'CODE-MAP.md',
+  'docs/rules/LESSONS.md',
+]);
 const MARGIN = 1.05;
 const GEN_START = /<!--\s*gen:([\w-]+) start\s*-->/u;
 const GEN_END = /<!--\s*gen:([\w-]+) end\s*-->/u;
@@ -19,12 +25,12 @@ function helpText() {
     '',
     '用法：node scripts/check-doc-budgets.mjs [--list | --write | --help]',
     '',
-    '范围：全部被跟踪的 Markdown，排除 .github/THIRD_PARTY_NOTICES.md、CODE_OF_CONDUCT.md、PR 与议题模板（.github/PULL_REQUEST_TEMPLATE.md 与 .github/ISSUE_TEMPLATE/ 下的文件）与 CODE-MAP.md（由脚本生成）。',
+    '范围：全部被跟踪的 Markdown，排除 .github/THIRD_PARTY_NOTICES.md、CODE_OF_CONDUCT.md、PR 与议题模板（.github/PULL_REQUEST_TEMPLATE.md 与 .github/ISSUE_TEMPLATE/ 下的文件）、CODE-MAP.md（由脚本生成）与 docs/rules/LESSONS.md（按日期追加的教训记录）。',
     '计数：生成区（<!-- gen:… start --> 到 <!-- gen:… end --> 之间）不计入；中文文档按非空白字符数计，文件名以 .en.md 结尾的按词数计（按空白切分）。',
     '上限清单：scripts/doc-budgets.json，一份文档一行键值。--write 按当前用量加 5% 余量生成清单（向上取整），只在建清单时用一次，之后不要随手重写。',
     '--list 打印每份常驻文档的当前用量与上限。超过上限即红，并打印超出多少；清单里缺条目或多出已不存在文档的条目也红。',
     '只降不升由 PR 契约守：diff 调高任一上限或新增条目时，PR 正文必须有一节标题含「词数预算」并写理由（见 scripts/pr-contract.mjs）。',
-    '本门禁先登记在观察名单（scripts/gates-observe.json）：现状零命中（见当前清单的余量）；转强制的动作是从观察名单摘除本门禁，需另开 PR 并在正文写明摘除理由。',
+    '本门禁已强制：不在观察名单里（scripts/gates-observe.json），超出上限直接让 pnpm check 变红。',
   ].join('\n');
 }
 
@@ -150,13 +156,26 @@ function c223ResidentSetIsStable() {
     assert.equal(isResident(excluded), false, `应排除：${excluded}`);
   }
   assert.equal(isResident('README.md'), true, '中文常驻文档应计入');
-  assert.equal(isResident('docs/rules/LESSONS.md'), true, '深层中文常驻文档应计入');
+  assert.equal(isResident('docs/rules/LESSONS.md'), false, '错题本按日期追加，不进词数预算');
   assert.equal(isEnglish('README.en.md'), true, '.en.md 按英文词数计');
   assert.equal(isEnglish('README.md'), false, '中文文档不按词数计');
 }
 
 function C230GeneratedCodeMapIsExcluded() {
   assert.equal(isResident('CODE-MAP.md'), false, 'CODE-MAP.md 由脚本生成，不该进词数预算');
+  const usages = currentUsages();
+  assert.equal(usages.has('CODE-MAP.md'), false, '被排除的文件不该进预算计算结果');
+  assert.equal(usages.has('docs/rules/LESSONS.md'), false, '错题本不该进预算计算结果');
+}
+
+function C232LessonsAreOutsideBudgets() {
+  assert.equal(isResident('docs/rules/LESSONS.md'), false, '错题本按日期追加，不在预算范围');
+  assert.equal(readBudgets().has('docs/rules/LESSONS.md'), false, '预算清单里不该有错题本条目');
+}
+
+function C233AgentsBudgetMatchesUsage() {
+  const usage = currentUsages().get('AGENTS.md');
+  assert.equal(readBudgets().get('AGENTS.md'), Math.ceil(usage * 1.05), 'AGENTS.md 上限应等于当前用量乘 1.05 向上取整');
 }
 
 function c224RealDocsStayWithinBudgets() {
@@ -171,6 +190,8 @@ const CHECKS = [
   ['C223', c223ResidentSetIsStable],
   ['C224', c224RealDocsStayWithinBudgets],
   ['C230', C230GeneratedCodeMapIsExcluded],
+  ['C232', C232LessonsAreOutsideBudgets],
+  ['C233', C233AgentsBudgetMatchesUsage],
 ];
 
 function runCases() {

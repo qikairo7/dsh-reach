@@ -33,6 +33,8 @@ The type word is one of seven Chinese words. English keywords stay as aliases. B
 | `维护` | Dependencies, build, and CI                | `chore`, `ci`, `build` |
 | `验证` | Tests and gates                            | `test`                 |
 
+The type decides the version: marking a change `功能` bumps the minor version, so internal changes such as gates, check scripts, and the code map use `验证`, not `功能`.
+
 ## Scope
 
 Write the scope in Chinese and name the area the change touches, such as `设置页`, `搜索路由`, `质量管线`, or `贡献指南`. A title that uses an English alias may keep a scope of lower-case letters, digits, and hyphens, such as `search-routing` or `deps-dev`.
