@@ -1,6 +1,6 @@
 # Contributing to DSH-Reach
 
-English | [中文](../CONTRIBUTING.md)
+English | [中文](CONTRIBUTING.md)
 
 DSH-Reach adds search and fetch backends to DeepSeek Harness. This guide covers how to report a problem, set up the repository, and submit a change.
 
@@ -11,7 +11,7 @@ DSH-Reach adds search and fetch backends to DeepSeek Harness. This guide covers 
 - Improve the documentation. Open a pull request, or open an issue naming the page and the sentence.
 - Contribute code. Fix a bug, add a feature, or improve performance. The flow is below.
 
-For a usage question, read the [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md) first.
+For a usage question, read the [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.en.md) first.
 
 ## Repository layout
 
@@ -56,7 +56,7 @@ pnpm check
 
 Run `pnpm check` after a change; `scripts.check` in `package.json` is the list of what it runs.
 
-To try the plugin inside DeepSeek Harness, follow the "Install" section in the README. The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.en.md) describes every field.
+To try the plugin inside DeepSeek Harness, follow the "Install" section in the README. The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.en.md) describes every field.
 
 ## Live verification
 
@@ -98,7 +98,7 @@ Verified-by: <what you ran>
 Signed-off-by: Your Name <your-email@example.com>
 ```
 
-Write the verification stamp as the last line of the body in the form `Verified-by: what you ran`, such as `pnpm check`, the gates you ran, or one real request. If you verified nothing, write `Verified-by: none` and the reason. CI warns on a pull request when a commit carries no such line. The review rules are in [REVIEW.md](REVIEW.md) (Chinese only).
+Write the verification stamp as the last line of the body in the form `Verified-by: what you ran`, such as `pnpm check`, the gates you ran, or one real request. If you verified nothing, write `Verified-by: none` and the reason. CI warns on a pull request when a commit carries no such line. The review rules are in [REVIEW.md](docs/rules/REVIEW.md) (Chinese only).
 
 ### type
 
@@ -155,8 +155,8 @@ git config user.email "your-email@example.com"
 
 ## Security
 
-Do not open a public issue for a vulnerability. A credential leak, a private network bypass, or page content treated as instructions is a security issue. Report it through GitHub private vulnerability reporting, as described in [Security](https://github.com/qikairo7/dsh-reach/blob/main/docs/SECURITY.en.md). The [security notes](https://github.com/qikairo7/dsh-reach/blob/main/docs/SAFETY.en.md) list the hosts that receive queries and what the direct fetch blocks.
+Do not open a public issue for a vulnerability. A credential leak, a private network bypass, or page content treated as instructions is a security issue. Report it through GitHub private vulnerability reporting, as described in [Security](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.en.md). The [security notes](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.en.md) list the hosts that receive queries and what the direct fetch blocks.
 
 ## License
 
-DSH-Reach uses the MIT license. A contribution is released under the same license, and there is no CLA. See [LICENSE](../LICENSE).
+DSH-Reach uses the MIT license. A contribution is released under the same license, and there is no CLA. See [LICENSE](LICENSE).

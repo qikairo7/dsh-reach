@@ -7,7 +7,7 @@ src/tools/x/static/**
 src/tools/xhs/static/**
 
 # Legal text stays as published.
-docs/THIRD_PARTY_NOTICES.md
+.github/THIRD_PARTY_NOTICES.md
 
 # Nested worktrees are separate checkouts; the patterns above are root-anchored.
 .agents/

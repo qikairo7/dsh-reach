@@ -16,8 +16,8 @@ import { SEARCH_ORIGIN as XHS_SEARCH_ORIGIN } from '../src/tools/xhs/api.ts';
 import { loadClientDefinition } from './helpers/client-fixture.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const DOC_PATHS = { zh: join(root, 'docs/configuration.md'), en: join(root, 'docs/configuration.en.md') };
-const SAFETY_PATHS = { zh: join(root, 'docs/SAFETY.md'), en: join(root, 'docs/SAFETY.en.md') };
+const DOC_PATHS = { zh: join(root, 'CONFIGURATION.md'), en: join(root, 'CONFIGURATION.en.md') };
+const SAFETY_PATHS = { zh: join(root, 'docs/requirements/SAFETY.md'), en: join(root, 'docs/requirements/SAFETY.en.md') };
 
 const FIELD_MARKER = 'fields';
 const BACKEND_MARKER = 'backends';
@@ -95,15 +95,15 @@ const BACKEND_TABLE_NAMES = {
 
 const SOURCE_MARKER = 'sources';
 
-const README_PATHS = { zh: join(root, 'README.md'), en: join(root, 'docs/README.en.md') };
+const README_PATHS = { zh: join(root, 'README.md'), en: join(root, 'README.en.md') };
 
 const FACTS_MARKER = 'facts';
 
 const FACTS_PATHS = [
   { path: join(root, 'README.md'), lang: 'zh' },
-  { path: join(root, 'docs/README.en.md'), lang: 'en' },
+  { path: join(root, 'README.en.md'), lang: 'en' },
   { path: join(root, 'CONTRIBUTING.md'), lang: 'zh' },
-  { path: join(root, 'docs/CONTRIBUTING.en.md'), lang: 'en' },
+  { path: join(root, 'CONTRIBUTING.en.md'), lang: 'en' },
 ];
 
 const FACTS_TEXT = {

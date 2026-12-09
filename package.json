@@ -44,7 +44,7 @@
     "README.md",
     ".i18n/README.i18n.yaml",
     "LICENSE",
-    "docs/THIRD_PARTY_NOTICES.md",
+    ".github/THIRD_PARTY_NOTICES.md",
     "dist/client.js"
   ],
   "engines": {

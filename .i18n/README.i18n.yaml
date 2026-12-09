@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   node scripts/verify-translation-pairing.mjs --write README.md
 /:
-  en: c5591c191d79e667
+  en: 6a7e214aebf2440b
   zh: 6a7e214aebf2440b
 /-code-web-search-code-is-still-code-web-fetch-code-behind-it-the-whole-internet-:
-  en: aa35a8d23b640140
-  zh: bd8823d347ed7a09
+  en: 0186bfce2db6da84
+  zh: a0be967653dfb9e8
 /why-you-need-it:
   en: 55c6020925bdd8da
   zh: de0e18e09c859651
@@ -21,14 +21,14 @@
   en: 9edb5e817fac9bbe
   zh: f5cea4ee6015683c
 /configure:
-  en: f3819d06da869fd2
-  zh: 4168ec847e87ca33
+  en: 37327c9e38a01fd7
+  zh: 69eabbe7e8f48218
 /boundaries:
-  en: 5a0ac4c60b013ee6
-  zh: 8fbd5af53ec74692
+  en: 4926262312d49cf2
+  zh: 8a0ada01eb84e0b7
 /development:
-  en: b2578cfefe257a58
+  en: 2c224d4807c134ae
   zh: 2b5ed27ffc874df2
 /license:
-  en: 3a44f6639f74c2cc
-  zh: 47c860786b524a6f
+  en: 55504a20f8850444
+  zh: eb52127b5f92c022

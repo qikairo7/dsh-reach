@@ -7,9 +7,9 @@
 
 ### <code>web_search</code> 还是 <code>web_fetch</code>，背后是整个互联网
 
-[English](docs/README.en.md) | 中文
+[English](README.en.md) | 中文
 
-<a href="https://github.com/qikairo7/dsh-reach/releases">Releases</a> · <a href="https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md">配置</a> · <a href="https://github.com/qikairo7/dsh-reach/issues">问题反馈</a>
+<a href="https://github.com/qikairo7/dsh-reach/releases">Releases</a> · <a href="https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.md">配置</a> · <a href="https://github.com/qikairo7/dsh-reach/issues">问题反馈</a>
 
 [![License](https://img.shields.io/badge/license-MIT-111111?style=flat-square)](LICENSE)
 [![powered by dsh](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
@@ -107,7 +107,7 @@ dsh plugin --profile web add .
 
 Key 填在插件详情页的凭据区。设置页把它写进宿主的凭据库，不落到任何文件。字段表里以 `ApiKeyEnv` 结尾的项只填引用名，默认就是环境变量名；解析时先查凭据库，再读同名环境变量，所以在 CI 里给环境变量也能跑。设置页只显示 Key 有没有存过，不回显 Key 本身。
 
-每个字段的意思、默认值和各家的额度见[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md)。
+每个字段的意思、默认值和各家的额度见[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.md)。
 
 ![设置页：搜索质量三档与后端列表](https://github.com/qikairo7/dsh-reach/raw/main/assets/settings-quality.png)
 
@@ -117,7 +117,7 @@ Key 填在插件详情页的凭据区。设置页把它写进宿主的凭据库�
 - 不新增 MCP server，也不依赖 `@modelcontextprotocol/*`。
 - 不给某个后端单独注册工具，所有能力都走 `web_search` 和 `web_fetch`。
 
-查询发往哪些主机、页面内容怎么按不可信输入处理、直连抓取怎么拦私网地址，见[安全边界](https://github.com/qikairo7/dsh-reach/blob/main/docs/SAFETY.md)。用登录态的条款风险也写在那里。漏洞报告走 GitHub 的私密漏洞报告，见[漏洞报告](https://github.com/qikairo7/dsh-reach/blob/main/docs/SECURITY.md)。
+查询发往哪些主机、页面内容怎么按不可信输入处理、直连抓取怎么拦私网地址，见[安全边界](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.md)。用登录态的条款风险也写在那里。漏洞报告走 GitHub 的私密漏洞报告，见[漏洞报告](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md)。
 
 ## 开发
 
@@ -125,4 +125,4 @@ Key 填在插件详情页的凭据区。设置页把它写进宿主的凭据库�
 
 ## 许可
 
-项目用 MIT 许可。商标与归属见[商标](https://github.com/qikairo7/dsh-reach/blob/main/docs/TRADEMARKS.md)，移植源码和依赖的许可证见[第三方声明](docs/THIRD_PARTY_NOTICES.md)。
+项目用 MIT 许可。商标与归属见[商标](https://github.com/qikairo7/dsh-reach/blob/main/.github/TRADEMARKS.md)，移植源码和依赖的许可证见[第三方声明](.github/THIRD_PARTY_NOTICES.md)。

@@ -1,10 +1,10 @@
-# Bilingual-pair consistency record for configuration.md ↔ configuration.en.md: per heading
+# Bilingual-pair consistency record for CONFIGURATION.md ↔ CONFIGURATION.en.md: per heading
 # section, a hash of its English and Chinese blocks outside fenced code blocks.
 # After editing either side, bring the other along and re-record with:
-#   node scripts/verify-translation-pairing.mjs --write docs/configuration.md
+#   node scripts/verify-translation-pairing.mjs --write CONFIGURATION.md
 /configuration:
-  en: 3e5e630bb59be22c
-  zh: 64c16e438cd23f18
+  en: 6b23606804f99433
+  zh: 0ac07b792fb5ce07
 /configuration/where-to-change-settings:
   en: e42ac027a207e1d6
   zh: 29d5ee53a0b7c290
@@ -18,8 +18,8 @@
   en: 31c05cdfa1b9156c
   zh: d48966592172d106
 /configuration/how-to-supply-credentials:
-  en: 7d7724307317105b
-  zh: 11726d0754b874fa
+  en: a124bdf576008a4c
+  zh: 2d5a7bdd4d79d07d
 /configuration/default-orders-and-intent-routing:
   en: 235481dd90453055
   zh: 6afc2a2c2ae8a062

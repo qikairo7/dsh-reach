@@ -1,7 +1,7 @@
 # Bilingual-pair consistency record for SAFETY.md ↔ SAFETY.en.md: per heading
 # section, a hash of its English and Chinese blocks outside fenced code blocks.
 # After editing either side, bring the other along and re-record with:
-#   node scripts/verify-translation-pairing.mjs --write docs/SAFETY.md
+#   node scripts/verify-translation-pairing.mjs --write docs/requirements/SAFETY.md
 /security-boundaries:
   en: a75bb59df772c734
   zh: 5976cc1eef350f1b

@@ -1,6 +1,6 @@
 # 参与贡献
 
-[English](docs/CONTRIBUTING.en.md) | 中文
+[English](CONTRIBUTING.en.md) | 中文
 
 DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件。这份指南讲怎么报问题、怎么把仓库跑起来、怎么提交改动。
 
@@ -11,7 +11,7 @@ DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件。这份指南讲怎么�
 - 改文档：文档有错、缺例子或者看不懂，直接提 PR，或者开 issue 指出是哪一页、哪一句。
 - 提交代码：修 Bug、加功能、改性能，流程在下面。
 
-用法问题先读[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md)。
+用法问题先读[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.md)。
 
 ## 仓库结构
 
@@ -56,7 +56,7 @@ pnpm check
 
 改完跑 `pnpm check`，跑什么以 `package.json` 的 `scripts.check` 为准。
 
-想装进 DeepSeek Harness 试，按 README 的「装」一节做一次。[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md)写了每个字段的意思。
+想装进 DeepSeek Harness 试，按 README 的「装」一节做一次。[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.md)写了每个字段的意思。
 
 ## 真机验证
 
@@ -98,7 +98,7 @@ Verified-by: <what you ran>
 Signed-off-by: Your Name <your-email@example.com>
 ```
 
-验证戳写成正文末行的 `Verified-by: 怎么验的`，比如 `pnpm check`、跑过的门禁、一次真实请求。没验就写 `Verified-by: none` 并附原因。缺这一行时 CI 在 PR 上给出提示。评审规则见[评审规则](docs/REVIEW.md)。
+验证戳写成正文末行的 `Verified-by: 怎么验的`，比如 `pnpm check`、跑过的门禁、一次真实请求。没验就写 `Verified-by: none` 并附原因。缺这一行时 CI 在 PR 上给出提示。评审规则见[评审规则](docs/rules/REVIEW.md)。
 
 ### type
 
@@ -155,7 +155,7 @@ git config user.email "your-email@example.com"
 
 ## 安全问题
 
-发现漏洞不要开公开 issue。凭据泄漏、私网绕过、页面内容被当成指令执行，都算安全问题。走 GitHub 的私密漏洞报告，步骤见[漏洞报告](https://github.com/qikairo7/dsh-reach/blob/main/docs/SECURITY.md)。查询会发往哪些主机、直连抓取拦了什么，见[安全边界](https://github.com/qikairo7/dsh-reach/blob/main/docs/SAFETY.md)。
+发现漏洞不要开公开 issue。凭据泄漏、私网绕过、页面内容被当成指令执行，都算安全问题。走 GitHub 的私密漏洞报告，步骤见[漏洞报告](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md)。查询会发往哪些主机、直连抓取拦了什么，见[安全边界](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.md)。
 
 ## 许可证
 

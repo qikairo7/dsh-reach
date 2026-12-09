@@ -17,7 +17,7 @@ const USAGE = [
   '  --rules-changed  list the paths that decide how diffs get judged; exit 2 when any is touched',
   '  --strict         exit 1 when a path matches no mount row',
   '',
-  'mount rows and rule numbers: docs/REVIEW.md',
+  'mount rows and rule numbers: docs/rules/REVIEW.md',
 ].join('\n');
 
 const MOUNT_ROWS = [
@@ -63,7 +63,21 @@ const MOUNT_ROWS = [
   },
   { name: 'e2e', patterns: ['e2e/**'], rules: ['B11', 'D13'] },
   { name: 'workflows', patterns: ['.github/workflows/**'], rules: ['C06'] },
-  { name: 'docs', patterns: ['docs/**', 'README.md', 'AGENTS.md', 'CONTRIBUTING.md'], rules: [] },
+  {
+    name: 'docs',
+    patterns: [
+      'docs/**',
+      'README.md',
+      'README.en.md',
+      'AGENTS.md',
+      'CONTRIBUTING.md',
+      'CONTRIBUTING.en.md',
+      'CONFIGURATION.md',
+      'CONFIGURATION.en.md',
+      '.github/*.md',
+    ],
+    rules: [],
+  },
   { name: 'host-config', patterns: ['config/cordis.patch.yml'], rules: [] },
   { name: 'src', patterns: ['src/**'], rules: ['A06', 'A09', 'A10', 'D11'] },
   { name: 'config', patterns: ['config/**'], rules: ['D11'] },
@@ -76,10 +90,10 @@ const RULE_CHANGE_PATHS = [
   '.github/',
   'AGENTS.md',
   'CONTRIBUTING.md',
-  'docs/CONTRIBUTING.en.md',
-  'docs/SAFETY.md',
-  'docs/SAFETY.en.md',
-  'docs/REVIEW.md',
+  'CONTRIBUTING.en.md',
+  'docs/requirements/SAFETY.md',
+  'docs/requirements/SAFETY.en.md',
+  'docs/rules/REVIEW.md',
   'config/',
 ];
 
@@ -173,7 +187,7 @@ function reportMounts(files, strict) {
     console.log(`  rules: ${formatRules(ruleCodesOf(mounts))}`);
   }
   if (unmatched.length > 0) {
-    console.log(`unmatched: ${unmatched.length} path(s) with no row in the mount table of docs/REVIEW.md`);
+    console.log(`unmatched: ${unmatched.length} path(s) with no row in the mount table of docs/rules/REVIEW.md`);
     for (const file of unmatched) console.log(`  ${file}`);
   }
   console.log(`review-rules: ${files.length} path(s), ${files.length - unmatched.length} mounted, ${unmatched.length} unmatched`);

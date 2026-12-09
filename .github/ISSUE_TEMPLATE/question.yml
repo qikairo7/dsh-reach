@@ -5,7 +5,7 @@ labels: [question]
 body:
   - type: markdown
     attributes:
-      value: English contributions are welcome. Read [docs/CONTRIBUTING.en.md](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONTRIBUTING.en.md) for the English guide.
+      value: English contributions are welcome. Read [CONTRIBUTING.en.md](https://github.com/qikairo7/dsh-reach/blob/main/CONTRIBUTING.en.md) for the English guide.
 
   - type: dropdown
     id: question-type
