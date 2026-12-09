@@ -35,15 +35,14 @@ export function parseCommits(raw) {
     });
 }
 
-export function parseDroppedRules(diff) {
-  const removed = new Set();
-  const added = new Set();
+export function parseChangedRules(diff) {
+  const changed = new Set();
   for (const line of diff.split(/\r?\n/u)) {
     const match = RULE_ROW.exec(line);
-    if (match === null) continue;
-    (match[1] === '-' ? removed : added).add(match[2]);
+    if (match === null || match[1] !== '-') continue;
+    changed.add(match[2]);
   }
-  return [...removed].filter((code) => !added.has(code)).sort();
+  return [...changed].sort();
 }
 
 function withoutFences(body) {
@@ -77,7 +76,7 @@ function sectionHasContent(section) {
   });
 }
 
-export function evaluateContract({ title, body = '', commits, changedFiles, removedRules = [] }) {
+export function evaluateContract({ title, body = '', commits, changedFiles, changedRules = [] }) {
   const errors = [];
   const warnings = [];
   for (const commit of commits) {
@@ -88,12 +87,12 @@ export function evaluateContract({ title, body = '', commits, changedFiles, remo
     errors.push(`PR 标题不符合格式：${title}；期望 类型(范围): 摘要，类型取 ${TITLE_TYPES.join('、')}，摘要至少 4 个非空白字符`);
   }
   const sections = sectionsOf(withoutFences(body));
-  if (removedRules.length > 0) {
+  if (changedRules.length > 0) {
     if (!sections.some((section) => section.title.includes(MUTATION_TITLE))) {
-      errors.push(`docs/rules/REVIEW.md 删了规则行 ${removedRules.join(' ')}，PR 正文要有一节标题含「${MUTATION_TITLE}」的证据`);
+      errors.push(`docs/rules/REVIEW.md 删了或改写了规则行 ${changedRules.join(' ')}，PR 正文要有一节标题含「${MUTATION_TITLE}」的证据`);
     }
-    const missing = removedRules.filter((code) => !body.includes(code));
-    if (missing.length > 0) errors.push(`被删的规则 ${missing.join(' ')} 没在 PR 正文出现，逐条证据对不上`);
+    const missing = changedRules.filter((code) => !new RegExp(`(?<![A-Za-z0-9])${code}(?![A-Za-z0-9])`, 'u').test(body));
+    if (missing.length > 0) errors.push(`被删或改写的规则 ${missing.join(' ')} 没在 PR 正文出现，逐条证据对不上`);
   }
   const visible = sections.find((section) => section.title.includes(VISIBLE_CHANGE_TITLE));
   if (visible === undefined) {
@@ -116,8 +115,8 @@ function readChangedFiles(base) {
     .filter((file) => file !== '');
 }
 
-function readDroppedRules(base) {
-  return parseDroppedRules(git(['diff', '--unified=0', `${base}...HEAD`, '--', 'docs/rules/REVIEW.md']));
+function readChangedRules(base) {
+  return parseChangedRules(git(['diff', '--unified=0', `${base}...HEAD`, '--', 'docs/rules/REVIEW.md']));
 }
 
 function requireEnv(name) {
@@ -136,7 +135,7 @@ function main() {
     body,
     commits,
     changedFiles: readChangedFiles(base),
-    removedRules: readDroppedRules(base),
+    changedRules: readChangedRules(base),
   });
   for (const warning of result.warnings) console.log(`::warning::${warning}`);
   for (const notice of result.notices) console.log(`::notice::${notice}`);
