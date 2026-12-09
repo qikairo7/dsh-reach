@@ -19,6 +19,8 @@ const PAIR_EXEMPTIONS = new Map([
   ['.github/PULL_REQUEST_TEMPLATE.md', 'PR 模板顶部已留一行英文投稿说明并指向英文贡献指南，正文栏目按仓库提交语言写中文'],
   ['docs/REVIEW.md', '评审规则只给代理读，机器版在 scripts/review-rules.mjs，不再维护英文版'],
   ['docs/LESSONS.md', '错题本只给代理读，每晚由自动化任务更新，不做英文版'],
+  ['docs/AUDIT.md', '只读审计口径只给智能体与仓库维护者读，只写中文'],
+  ['docs/REFERENCES.md', '维护者内部对照，只写中文'],
 ]);
 function tokensOf(text) {
   return scanTokens(text).filter((token) => !TRIVIA_KINDS.has(token.kind));
