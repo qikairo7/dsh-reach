@@ -206,6 +206,8 @@ export function renderMap(rows) {
     '',
     '由 `scripts/gen-code-map.mjs` 按 import 关系生成，不要手改。改完代码后跑 `pnpm code:map` 重新生成。',
     '',
+    '业务含义与术语落点见[领域术语表](docs/requirements/GLOSSARY.md)。',
+    '',
     '校验命令是 `pnpm docs:check`，它会跑生成脚本的 `--check` 模式。',
     '',
   ];

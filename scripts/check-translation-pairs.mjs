@@ -23,6 +23,7 @@ const PAIR_EXEMPTIONS = new Map([
   ['docs/rules/AUDIT.md', '只读审计口径只给智能体与仓库维护者读，只写中文'],
   ['docs/decisions/DECISIONS.md', '维护者决策记录，只写中文'],
   ['docs/requirements/REQUIREMENTS.md', '需求只给维护者与智能体读，只写中文'],
+  ['docs/requirements/GLOSSARY.md', '术语表只给维护者与智能体读，只写中文，术语名另留 English 一列'],
 ]);
 function tokensOf(text) {
   return scanTokens(text).filter((token) => !TRIVIA_KINDS.has(token.kind));
