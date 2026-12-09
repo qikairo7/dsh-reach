@@ -1,9 +1,11 @@
-export const SETTINGS_STYLE = `/* Settings page: host settings cards, one status line per card, fields as 13px
- * rows. Colors ride semantic alias tokens only; neutral strokes are 0.5px. */
+export const SETTINGS_STYLE = `
 
 .dshws-page {
-  --dshws-savebar: 73px;
+  --dshws-savebar: calc(57px + 16px);
   --dshws-panel-foot: 48px;
+  --dshws-row-icon-size: 16px;
+  --dshws-row-click-height: 32px;
+  --dshws-note-error-mix: 88%;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -379,9 +381,6 @@ export const SETTINGS_STYLE = `/* Settings page: host settings cards, one status
   color: var(--dsw-alias-label-primary);
 }
 
-/* 16px is 1.2x the 13px name, which is the icon-to-text ratio the host rows use. The mark is
- * identification, not decoration: it takes the primary label colour so a monochrome mark reads
- * black on light and white on dark, which is the only colour GitHub, X and Tavily publish. */
 .dshws-backend-title {
   display: inline-flex;
   align-items: center;
@@ -391,8 +390,8 @@ export const SETTINGS_STYLE = `/* Settings page: host settings cards, one status
 .dshws-backend-logo {
   display: inline-flex;
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: var(--dshws-row-icon-size);
+  height: var(--dshws-row-icon-size);
   color: var(--dsw-alias-label-primary);
 }
 
@@ -402,11 +401,9 @@ export const SETTINGS_STYLE = `/* Settings page: host settings cards, one status
   height: 100%;
 }
 
-/* The host disclosure row is 24px tall on its own; the name row is the only way into one
- * backend's settings, so it takes the 32px clickable height the other rows on this page use. */
 .dshws-backend-disclosure [data-disclosure-row] {
   align-items: center;
-  min-height: 32px;
+  min-height: var(--dshws-row-click-height);
 }
 
 .dshws-group .dshws-group-name {
@@ -450,11 +447,6 @@ export const SETTINGS_STYLE = `/* Settings page: host settings cards, one status
   align-self: flex-start;
 }
 
-/* The host's ::after keeps 60% of the box, so the graphic is one flat state colour: green is
- * 2.28:1 on the white card and the idle neutral 1.48:1, both under the 3:1 floor for a graphic
- * that carries state. A one-pixel ring outside the core derives a darker edge from the same
- * state token (idle takes the tertiary label step), so the core keeps its size and hue and the
- * edge carries the contrast: 4.14:1 and 3.71:1 light, 8.55:1 and 7.36:1 dark. */
 .dshws-status [data-state='done']::after {
   outline: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 70%, var(--dsw-alias-label-primary));
 }
@@ -511,12 +503,8 @@ export const SETTINGS_STYLE = `/* Settings page: host settings cards, one status
   color: var(--dsw-alias-label-secondary);
 }
 
-/* The host error token is red-600 light, 4.16:1 on the backend body fill and 4.50:1 on the
- * card, short of 4.5 for 13px text, and the host aliases no darker error text. Mixing 12% of
- * the primary label into it reaches 5.09:1 and 5.51:1 light, and lifts dark from 4.24:1 to
- * 4.79:1 on the body, without a literal colour and without a second palette. */
 .dshws-note-error {
-  color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 88%, var(--dsw-alias-label-primary));
+  color: color-mix(in srgb, var(--dsw-alias-state-error-primary) var(--dshws-note-error-mix), var(--dsw-alias-label-primary));
 }
 
 .dshws-page-note {
@@ -528,16 +516,8 @@ export const SETTINGS_STYLE = `/* Settings page: host settings cards, one status
   text-align: center;
 }
 
-/* The host form frame renders its own save row and offers no slot for it, so the page pins
- * that row to the bottom of the viewport: the save and its refusal stay reachable at any
- * scroll offset instead of sitting three screens down. The --dshws-savebar custom property is
- * every pixel the pinned row takes: its 57px border box plus the 16px margin above it. The
- * page pads by that so the last row always scrolls clear of the pinned row. */
 .dshws-page > div > :last-child:has(> button) {
   position: sticky;
-  /* The host panel's own scroll body ends 48px above its bottom edge (the pageBody padding in
-   * the plugin manager's stylesheet); pinned at 0 the row hangs inside that band and covers the
-   * head of whichever card is under it. The negative offset puts it on the edge. */
   bottom: calc(-1 * var(--dshws-panel-foot));
   z-index: 1;
   justify-content: flex-end;
