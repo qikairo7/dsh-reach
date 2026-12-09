@@ -8,7 +8,7 @@ This guide walks you through installing the plugin, supplying credentials, turni
 
 Check the version range in the Install section of the [README](README.en.md) first.
 
-1. Install from source. Run these three commands in a checkout.
+1. From source. Run these three commands in a terminal, in order.
 
 ```
 git clone https://github.com/qikairo7/dsh-reach.git

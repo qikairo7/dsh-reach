@@ -8,7 +8,7 @@
 
 先看[README](README.md)“装”一节的版本范围，确认本机满足。
 
-1. 从源码安装。在检出目录跑下面三条命令：
+1. 从源码安装。在终端里依次跑下面三条命令：
 
 ```
 git clone https://github.com/qikairo7/dsh-reach.git
