@@ -64,7 +64,7 @@
 需要 DSH `>=0.2.2-rc.5 <0.4.0-0`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
 <!-- gen:facts end -->
 
-这个项目不从 npm 发布。从源码装用下面的命令；也可以从 [Releases](https://github.com/qikairo7/dsh-reach/releases) 下载 `.tgz`，跑 `dsh plugin --profile web add <安装包路径>`。
+从源码装用下面的命令；也可以从 [Releases](https://github.com/qikairo7/dsh-reach/releases) 下载 `.tgz`，跑 `dsh plugin --profile web add <安装包路径>`。
 
 ```
 git clone https://github.com/qikairo7/dsh-reach.git

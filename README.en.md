@@ -64,7 +64,7 @@ Semantic deduplication uses embedding models from SiliconFlow. It is not a searc
 Requires DSH `>=0.2.2-rc.5 <0.4.0-0`, Node `^22.19.0 || >=24.0.0`, and pnpm 11.28.5.
 <!-- gen:facts end -->
 
-This project does not publish to npm. Use the commands below to install from source, or download the `.tgz` from [Releases](https://github.com/qikairo7/dsh-reach/releases) and run `dsh plugin --profile web add <path-to-tarball>`.
+Use the commands below to install from source, or download the `.tgz` from [Releases](https://github.com/qikairo7/dsh-reach/releases) and run `dsh plugin --profile web add <path-to-tarball>`.
 
 ```
 git clone https://github.com/qikairo7/dsh-reach.git
