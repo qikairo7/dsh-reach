@@ -24,7 +24,7 @@ pnpm install --frozen-lockfile
 pnpm check
 ```
 
-检查与合入条件见[贡献规则](docs/rules/CONTRIBUTING.md)。想装进 DeepSeek Harness 试，按 [README](README.md) 的「装」一节做一次。
+检查与合入条件见[贡献规则](docs/rules/CONTRIBUTING.md)。想装进 DeepSeek Harness 试。按 [README](README.md) 的“装”一节做一次。
 
 ## 更多
 

@@ -2,26 +2,21 @@
 
 [English](CONTRIBUTING.en.md) | 中文
 
-这份文件保存贡献的稳定规则：议题入口、提交流程、提交信息和合入条件。根目录的[参与贡献](../../CONTRIBUTING.md)只讲怎么把仓库跑起来。
+这份文件保存贡献的稳定规则。提交流程、提交信息和合入条件都在这里。根目录的[参与贡献](../../CONTRIBUTING.md)只讲怎么把仓库跑起来。
 
-## 贡献方式
-
-- 报 Bug：用 [Bug 报告模板](https://github.com/qikairo7/dsh-reach/issues/new?template=bug_report.yml) 提交，写清复现步骤和环境。
-- 提功能：用 [功能请求模板](https://github.com/qikairo7/dsh-reach/issues/new?template=feature_request.yml) 提交，描述使用场景和期望的行为。
-- 改文档：文档有错、缺例子或者看不懂，直接提 PR，或者开 issue 指出是哪一页、哪一句。
-- 提交代码：修 Bug、加功能、改性能，先读下面的提交流程。
-
-用法问题先读[配置文档](../../CONFIGURATION.md)。
+议题入口见根目录的[参与贡献](../../CONTRIBUTING.md)。
 
 ## 提交流程
 
 1. Fork 仓库。
 2. 从 `main` 切出分支：`git switch -c fix/short-description`。
 3. 改代码，跑 `pnpm check`。
-4. 提交。标题按下面的 Commit 规范写，正文末行写验证戳，用 `git commit -s` 给每个提交加 DCO 签名。
-5. 把分支推到你的 fork。
-6. 向本仓库的 `main` 发起 PR，PR 标题用同一套 `类型(范围): 摘要`。
-7. 等 CI 和维护者审阅，通过后由维护者合入。
+4. 提交。标题按下面的 Commit 规范写。
+5. 正文末行写验证戳。
+6. 用 `git commit -s` 给每个提交加 DCO 签名。
+7. 把分支推到你的 fork。
+8. 向本仓库的 `main` 发起 PR，PR 标题用同一套 `类型(范围): 摘要`。
+9. 等 CI 和维护者审阅，通过后由维护者合入。
 
 这个仓库接收所有人的 PR。CI 全绿、维护者审过之后，以 squash 提交合入 `main`，提交里的作者署名保留。
 

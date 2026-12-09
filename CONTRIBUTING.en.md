@@ -24,7 +24,7 @@ pnpm install --frozen-lockfile
 pnpm check
 ```
 
-Checks and merge conditions are in the [contributing rules](docs/rules/CONTRIBUTING.en.md). To try the plugin inside DeepSeek Harness, follow the Install section in the [README](README.en.md).
+Checks and merge conditions are in the [contributing rules](docs/rules/CONTRIBUTING.en.md). To try the plugin in DeepSeek Harness, follow Install in the [README](README.en.md).
 
 ## Where to go
 

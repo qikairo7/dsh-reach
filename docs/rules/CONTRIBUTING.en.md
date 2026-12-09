@@ -2,32 +2,27 @@
 
 English | [中文](CONTRIBUTING.md)
 
-This file holds the stable rules for contributing: issue entry points, the submit flow, commit messages, and merge conditions. The [contributing guide](../../CONTRIBUTING.en.md) at the repository root only covers how to run the repository locally.
+This file holds the stable rules for contributing. The submit flow, commit messages, and merge conditions are here. The [contributing guide](../../CONTRIBUTING.en.md) at the repository root only covers how to run the repository locally.
 
-## Ways to contribute
-
-- Report a bug with the [bug report template](https://github.com/qikairo7/dsh-reach/issues/new?template=bug_report.yml). Include the steps to reproduce and your environment.
-- Request a feature with the [feature request template](https://github.com/qikairo7/dsh-reach/issues/new?template=feature_request.yml). Describe the use case and the expected behavior.
-- Improve the documentation. Open a pull request, or open an issue naming the page and the sentence.
-- Contribute code. Fix a bug, add a feature, or improve performance. Read the submit flow below first.
-
-For a usage question, read the [configuration reference](../../CONFIGURATION.en.md) first.
+Issue entry points are in the [contributing guide](../../CONTRIBUTING.en.md).
 
 ## How to submit a change
 
 1. Fork the repository.
-2. Create a branch from `main`: `git switch -c fix/short-description`.
+2. Create a branch from `main`. Run `git switch -c fix/short-description`.
 3. Make the change and run `pnpm check`.
-4. Commit. Write the title as described under Commit messages below, write the verification stamp as the last line of the body, and sign off the commit with `git commit -s`.
-5. Push the branch to your fork.
-6. Open a pull request against `main` in this repository with a title in the same `类型(范围): 摘要` shape.
-7. Wait for CI and a maintainer review. A maintainer merges it once CI passes and the review is approved.
+4. Commit. Write the title as described under Commit messages below.
+5. Write the verification stamp as the last line of the body.
+6. Sign off the commit with `git commit -s`.
+7. Push the branch to your fork.
+8. Open a pull request against `main` in this repository with a title in the same `类型(范围): 摘要` shape.
+9. Wait for CI and a maintainer review. A maintainer merges it once CI passes and the review is approved.
 
-This repository accepts pull requests from anyone. Once CI passes and a maintainer has reviewed the change, the maintainer squash-merges it into `main`, and the commit keeps the author's attribution.
+This repository accepts pull requests from anyone. Once CI passes and a maintainer has reviewed the change, the maintainer squash-merges it into `main`. The commit keeps the author's attribution.
 
 ## Commit messages
 
-Write the title as `类型(范围): 摘要`: the type is one of 修复, 功能, 优化, 重构, 文档, 维护, 验证, the scope is Chinese and names the area the change touches, and the summary is one sentence. Add an optional body, and end with the verification stamp and the DCO sign-off as two adjacent lines:
+Write the title as `类型(范围): 摘要`. The type is one of 修复, 功能, 优化, 重构, 文档, 维护, 验证. The scope is Chinese. It names the area the change touches. The summary is one sentence. Add an optional body. End with the verification stamp and the DCO sign-off as two adjacent lines:
 
 ```text
 <类型>(<范围>): <摘要>
@@ -42,7 +37,7 @@ Write the verification stamp as the last line of the body in the form `Verified-
 
 ### Type
 
-The type word is one of seven Chinese words. English keywords stay as aliases for dependency bots and outside contributors; both spellings are accepted and sort into the same release-note section.
+The type word is one of seven Chinese words. English keywords stay as aliases. Both spellings are accepted. Both sort into the same release-note section.
 
 | Type   | Use for                                    | English alias          |
 | ------ | ------------------------------------------ | ---------------------- |
@@ -83,7 +78,7 @@ Every commit needs a DCO sign-off, the line `Signed-off-by: Your Name <your-emai
 
 ## Checks before merge
 
-Run `pnpm check` after a change; an exit code of 0 is the finish line. Merge waits for every required CI check to pass and for a maintainer review.
+Run `pnpm check` after a change. Exit code 0 is the finish line. Merge waits for every required CI check to pass and for a maintainer review.
 
 ## Live verification
 

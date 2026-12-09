@@ -113,7 +113,7 @@ The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/CO
 
 ## Boundaries
 
-Product direction, non-goals, and release-channel choices are in [Decisions](https://github.com/qikairo7/dsh-reach/blob/main/docs/decisions/DECISIONS.md); which hosts receive queries and the terms risks of login-backed sources are in the [security notes](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.en.md); report vulnerabilities through GitHub private vulnerability reporting, as described in [Security](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.en.md).
+Product direction, non-goals, and release-channel choices are in [Decisions](https://github.com/qikairo7/dsh-reach/blob/main/docs/decisions/DECISIONS.md). Which hosts receive queries and the terms risks of login-backed sources are in the [security notes](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.en.md). Report vulnerabilities through GitHub private vulnerability reporting, as described in [Security](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.en.md).
 
 ## Development
 

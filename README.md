@@ -113,7 +113,7 @@ Key 填在插件详情页的凭据区。设置页把它写进宿主的凭据库�
 
 ## 边界
 
-产品方向、非目标与发布渠道的取舍见[决策](https://github.com/qikairo7/dsh-reach/blob/main/docs/decisions/DECISIONS.md)；哪些主机会收到查询、登录态的条款风险见[安全边界](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.md)；漏洞报告走 GitHub 私密漏洞报告，见[漏洞报告](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md)。
+产品方向、非目标与发布渠道的取舍见[决策](https://github.com/qikairo7/dsh-reach/blob/main/docs/decisions/DECISIONS.md)。哪些主机会收到查询、登录态的条款风险见[安全边界](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.md)。漏洞报告走 GitHub 私密漏洞报告，见[漏洞报告](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md)。
 
 ## 开发
 

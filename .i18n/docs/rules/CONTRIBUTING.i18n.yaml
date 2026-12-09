@@ -3,19 +3,16 @@
 # After editing either side, bring the other along and re-record with:
 #   node scripts/verify-translation-pairing.mjs --write docs/rules/CONTRIBUTING.md
 /contributing-rules:
-  en: a131a40221496123
-  zh: 46cce496f3e329ab
-/contributing-rules/ways-to-contribute:
-  en: a2eee29ffa2c9e9c
-  zh: 78ce1daabf0844f0
+  en: c72023b234b4f9df
+  zh: 405aec504e5ca8c7
 /contributing-rules/how-to-submit-a-change:
-  en: ec488bab632d5405
-  zh: bce74e8182dd9367
+  en: 274a0d1c755c852f
+  zh: 8b984f1ec399e689
 /contributing-rules/commit-messages:
-  en: 52883a6632893489
+  en: 572cd23378fe891d
   zh: 2f062e6582290d2c
 /contributing-rules/commit-messages/type:
-  en: 3bd945dbe79636ef
+  en: 3f1da1956a2e08cb
   zh: 841c7e9085cbf640
 /contributing-rules/commit-messages/scope:
   en: 8e7b379bf26d840f
@@ -30,7 +27,7 @@
   en: d31d8cdfcad7491a
   zh: fd1fadd35a56f267
 /contributing-rules/checks-before-merge:
-  en: fa593fb1586ae1d9
+  en: acaead764b06a044
   zh: 6d8db6c142b355e0
 /contributing-rules/live-verification:
   en: 264736421acf1757
