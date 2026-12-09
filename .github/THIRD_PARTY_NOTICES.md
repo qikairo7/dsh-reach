@@ -38,7 +38,7 @@ DSH-Reach is licensed under [MIT](../LICENSE). This file lists third-party code 
 | `src/platforms/xhs/web/api.ts` 的 `searchNotes()`、`searchId()` | `src/tools/xhs/api.ts` | 只保留搜索参数表与请求体拼装；详情、评论、用户、直播、私信与写操作不移植 |
 | `src/platforms/xhs/web/normalize.ts` 的 `noteUrl()`、`card()` | `src/tools/xhs/normalize.ts` | 只保留搜索结果卡片的字段映射到 seam sources；其余 item、comment、live、profile 归一化不移植 |
 | `src/platforms/xhs/web/client.ts` 的 `pcSignedHeaders()`、`businessOrder()` 与 `src/platforms/xhs/web/profile.ts` 的 `orderedHeaders()`、`PC_ORDER` | `src/tools/xhs/http.ts` | 保留 POST、签名头序与 cookie 头；cookie 罐、cookie 续期、`x-rap-param`、登录链与子进程路径不移植 |
-| `src/platforms/xhs/web/client.ts` 的 `checkStatus()`、`check()`、`riskOf()` | `src/tools/xhs/errors.ts` | 保留 461/471/406/429 与业务码表、「上游已变」提示；`RISK_WORDS` 措辞表未移植，登录态刷新与重试不移植 |
+| `src/platforms/xhs/web/client.ts` 的 `checkStatus()`、`check()`、`riskOf()` | `src/tools/xhs/errors.ts` | 保留 461/471/406/429 与业务码表、“上游已变”提示；`RISK_WORDS` 措辞表未移植，登录态刷新与重试不移植 |
 | `src/platforms/xhs/index.ts` | `src/providers/xhs.ts`（入口） | 只保留笔记搜索一条只读路径，不注册独立工具 |
 
 MIT License
@@ -129,7 +129,7 @@ SOFTWARE.
 | `src/platforms/x/web/api.ts`、`commands.ts` | `src/tools/x/search.ts` | 只保留 searchWork 与 itemSearch；其余命令不移植 |
 | `src/core/cookies.ts`、`http.ts` | `src/tools/x/http.ts` | 保留 cookie 罐与 JSON POST；form/multipart/跳转跟随不移植 |
 | `src/core/py.ts` | `src/tools/x/py.ts` | 只保留 quote 与 compactJson |
-| `src/core/errors.ts` | `src/tools/x/errors.ts` | 保留 X 错误词表与「上游已变」提示 |
+| `src/core/errors.ts` | `src/tools/x/errors.ts` | 保留 X 错误词表与“上游已变”提示 |
 | `src/platforms/x/index.ts` | `src/providers/x.ts`（入口）与 `src/tools/x/` 各模块 | 只保留推文搜索一条只读路径，不注册独立工具 |
 | `static/x/graphql.json` | `src/tools/x/static/graphql.json` | 裁剪到 SearchTimeline 操作，featureDefaults 全量保留 |
 | `static/x/transaction_l1.json` | `src/tools/x/static/transaction_l1.json` | 原样分发 |
@@ -147,7 +147,7 @@ SOFTWARE.
 | `src/platforms/bilibili/web/api.ts` | `src/tools/bili/api.ts` | 只保留 nav 与 searchType；详情、字幕、播放地址与写操作不移植 |
 | `src/platforms/bilibili/web/normalize.ts` | `src/tools/bili/normalize.ts` | 只保留 searchVideo 的字段映射到 seam sources；其余 item/comment/live 归一化不移植 |
 | `src/platforms/bilibili/web/client.ts`、`src/core/cookies.ts` | `src/tools/bili/http.ts` | 保留 GET、cookie 罐与业务码映射；风控重试、cookie 续期、指纹上报与写操作不移植 |
-| `src/platforms/bilibili/web/client.ts` 的 `check()` | `src/tools/bili/errors.ts` | 保留业务码词表与「上游已变」提示 |
+| `src/platforms/bilibili/web/client.ts` 的 `check()` | `src/tools/bili/errors.ts` | 保留业务码词表与“上游已变”提示 |
 | `src/platforms/bilibili/index.ts` | `src/providers/bilibili.ts`（入口）与 `src/tools/bili/` 各模块 | 只保留视频搜索一条只读路径，不注册独立工具 |
 
 未移植：详情、字幕、弹幕、登录、极验、上传与账号续期；不引入 `zod`、opencv 或 `node:vm`。

@@ -285,7 +285,7 @@ const SAFETY_HOST_TEXT = {
     },
   },
   'example.com': {
-    zh: { sends: '空探针（抓取体检的目标网址）', when: '设置页对 `http` 点「验证」时' },
+    zh: { sends: '空探针（抓取体检的目标网址）', when: '设置页对 `http` 点“验证”时' },
     en: {
       sends: 'An empty probe (the target URL for the fetch check)',
       when: 'When you click **Validate** for `http` on the settings page',

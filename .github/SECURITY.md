@@ -6,7 +6,7 @@
 
 ## 渠道
 
-仓库已开启 GitHub 私密漏洞报告。在仓库的 Security 页点「Report a vulnerability」提交，内容只有维护者与你能看到。
+仓库已开启 GitHub 私密漏洞报告。在仓库的 Security 页点“Report a vulnerability”提交，内容只有维护者与你能看到。
 
 ## 值得报的
 

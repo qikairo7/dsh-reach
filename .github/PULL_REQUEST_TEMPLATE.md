@@ -4,7 +4,7 @@ English contributions are welcome. Read [CONTRIBUTING.en.md](https://github.com/
 
 ## 用户可见的变化
 
-<!-- 写用户看得到的变化；没有就写「无」。squash 合入的正文就是发行说明。 -->
+<!-- 写用户看得到的变化；没有就写“无”。squash 合入的正文就是发行说明。 -->
 
 ## 描述
 
@@ -16,7 +16,7 @@ English contributions are welcome. Read [CONTRIBUTING.en.md](https://github.com/
 
 ## 是否改到判据文件
 
-<!-- 填「是」或「否」。判据文件跑 pnpm review:rules 查看。 -->
+<!-- 填“是”或“否”。判据文件跑 pnpm review:rules 查看。 -->
 
 ## 验证
 

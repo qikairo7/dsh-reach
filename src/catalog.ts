@@ -77,7 +77,7 @@ export const PROVIDER_CATALOG = Object.freeze([
     operators: Object.freeze(['site', 'date', 'news']),
     settingsKey: 'zhihu',
     quota: Object.freeze({
-      zh: '知乎搜索 5,000 次/天（开放平台「各接口限免额度」）；限免额度以开放平台页面为准',
+      zh: '知乎搜索 5,000 次/天（开放平台“各接口限免额度”）；限免额度以开放平台页面为准',
       en: '5,000 Zhihu searches a day under the free-tier quota listed on the developer platform. The developer platform page is authoritative.',
     }),
     website: '[developer.zhihu.com/docs](https://developer.zhihu.com/docs)',
