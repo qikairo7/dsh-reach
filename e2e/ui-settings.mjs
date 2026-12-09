@@ -14,6 +14,22 @@ const session = JSON.parse(await readFile(sessionPath, 'utf8'));
 const artifactDir = session.artifactDir;
 await mkdir(artifactDir, { recursive: true });
 
+function safeMessage(error) {
+  const raw = String(error?.message ?? error);
+  return raw
+    .split(session.loginUrl)
+    .join('[登录链接]')
+    .replace(/([?&](?:token|key|api_key|apikey|access_token)=)[^&\s"']+/giu, '$1[redacted]');
+}
+
+async function gotoLogin(page) {
+  try {
+    await page.goto(session.loginUrl, { waitUntil: 'domcontentloaded' });
+  } catch (error) {
+    throw new Error(`打开登录链接失败（${error?.name ?? 'Error'}）`);
+  }
+}
+
 async function dismissGuide(page, expectGuide) {
   if (expectGuide) {
     await page
@@ -145,7 +161,7 @@ try {
   const context = await browser.newContext({ locale: 'zh-CN' });
   context.setDefaultTimeout(30_000);
   const page = await context.newPage();
-  await page.goto(session.loginUrl, { waitUntil: 'domcontentloaded' });
+  await gotoLogin(page);
   await enterSettings(page);
 
   let smokeA = false;
@@ -160,7 +176,7 @@ try {
     console.log(`甲 设置页挂载：${smokeA ? '通过' : '失败'}`);
     if (!smokeA) await screenshot(page, 'ui-smoke-fail-a.png');
   } catch (error) {
-    console.log(`甲 设置页挂载：失败（${error?.message ?? error}）`);
+    console.log(`甲 设置页挂载：失败（${safeMessage(error)}）`);
     await screenshot(page, 'ui-smoke-fail-a.png');
   }
   results.push(smokeA);
@@ -178,7 +194,7 @@ try {
     console.log(`乙 easy 档刷新保持：${smokeB ? '通过' : '失败'}`);
     if (!smokeB) await screenshot(page, 'ui-smoke-fail-b.png');
   } catch (error) {
-    console.log(`乙 easy 档刷新保持：失败（${error?.message ?? error}）`);
+    console.log(`乙 easy 档刷新保持：失败（${safeMessage(error)}）`);
     await screenshot(page, 'ui-smoke-fail-b.png');
   }
   results.push(smokeB);
@@ -188,7 +204,7 @@ try {
   try {
     await fillField(page, 'qualityMaxEngines', '5');
     pageB = await context.newPage();
-    await pageB.goto(session.loginUrl, { waitUntil: 'domcontentloaded' });
+    await gotoLogin(pageB);
     await enterSettings(pageB);
     await fillField(pageB, 'requestTimeoutMs', '46000');
     await clickSave(pageB);
@@ -205,7 +221,7 @@ try {
     console.log(`丙 双页冲突与清零：${smokeC ? '通过' : '失败'}`);
     if (!smokeC) await screenshot(page, 'ui-smoke-fail-c.png');
   } catch (error) {
-    console.log(`丙 双页冲突与清零：失败（${error?.message ?? error}）`);
+    console.log(`丙 双页冲突与清零：失败（${safeMessage(error)}）`);
     await screenshot(page, 'ui-smoke-fail-c.png');
     if (pageB !== undefined) await screenshot(pageB, 'ui-smoke-fail-c-second.png');
   } finally {

@@ -26,7 +26,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: npx playwright install --with-deps chromium
-      - run: npm install -g @deepseek-ai/dsh@0.2.2-rc.5
+      - run: |
+          npm install -g "@deepseek-ai/dsh@$(node -p "require('./package.json').dsh.engines.dsh")"
       - id: live
         run: |
           set +e
