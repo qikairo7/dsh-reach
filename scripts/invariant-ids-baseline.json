@@ -190,5 +190,5 @@
     "C99"
   ],
   "scripts/check-ui-dictionary.mjs": ["C150", "C151", "C182"],
-  "scripts/check-workflows.mjs": ["C141", "C142", "C143", "C144", "C145", "C152", "C184"]
+  "scripts/check-workflows.mjs": ["C141", "C142", "C143", "C144", "C145", "C152", "C184", "C205"]
 }

@@ -375,6 +375,17 @@ const CASES = [
       return 'a compliant file passes; a job without permissions, an unused write scope, an unpinned uses, an expression in a run body and inline permissions are each caught; gh issue create counts as using issues: write';
     },
   ],
+  [
+    'C205',
+    async () => {
+      const text = await readFile(join(ROOT, WORKFLOWS, 'publish.yml'), 'utf8');
+      if (text.includes('workflow_run')) throw new Error('publish.yml must not trigger on workflow_run');
+      if (!text.includes('schedule:')) throw new Error('publish.yml must schedule the daily release check');
+      if (!text.includes("cron: '30 20 * * *'")) throw new Error('publish.yml must run the daily release check at 20:30 UTC');
+      if (!text.includes('workflow_dispatch:')) throw new Error('publish.yml must keep the manual workflow_dispatch entry');
+      return 'publish.yml runs on a daily schedule and manual dispatch, not on workflow_run';
+    },
+  ],
 ];
 
 let passed = 0;

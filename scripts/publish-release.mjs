@@ -4,9 +4,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { analyzeRange, hasFeature, hasUserVisible, nextVersion } from './release-notes.mjs';
+
 const USAGE = [
   'usage: node scripts/publish-release.mjs tag <tag> <sha>',
   '       node scripts/publish-release.mjs release <tag> <notes-file> <asset>...',
+  '       node scripts/publish-release.mjs plan <latest|tag|-> <sha> <schedule|workflow_dispatch> <publish:true|false>',
 ].join('\n');
 
 function run(command, args, options = {}) {
@@ -54,6 +57,54 @@ export function upsertRelease(tag, notesFile, assets) {
   return true;
 }
 
+export function latestTag() {
+  const lines = run('git', ['tag', '-l', 'v*']).trim().split(/\r?\n/u).filter(Boolean);
+  let best = null;
+  let bestKey = null;
+  for (const tag of lines) {
+    const match = /^v(\d+)\.(\d+)\.(\d+)$/u.exec(tag);
+    if (match === null) continue;
+    const key = Number(match[1]) * 1_000_000_000 + Number(match[2]) * 1_000_000 + Number(match[3]);
+    if (bestKey === null || key > bestKey) {
+      best = tag;
+      bestKey = key;
+    }
+  }
+  return best ?? '-';
+}
+
+export function planRelease(prevArg, sha, eventName, publishInput) {
+  const prev = prevArg === 'latest' ? latestTag() : prevArg;
+  const { buckets, commitCount } = analyzeRange(prev, sha);
+  const feature = hasFeature(buckets);
+  const visible = hasUserVisible(buckets);
+  const version = nextVersion(prev, buckets);
+  let action;
+  let reason;
+  if (eventName === 'schedule') {
+    if (commitCount === 0) {
+      action = 'skip';
+      reason = '自上个版本以来没有新提交，跳过发版';
+    } else if (!visible) {
+      action = 'skip';
+      reason = '这一批只有文档、维护、验证类变更，没有用户可见的变化，继续攒';
+    } else if (feature) {
+      action = 'release';
+      reason = '这一批有新功能，发版并动次版本号';
+    } else {
+      action = 'release';
+      reason = '这一批有修复、优化或重构，发版并动修订版本号';
+    }
+  } else if (String(publishInput) === 'true') {
+    action = 'release';
+    reason = '手动触发且要求发版，不看类型照发';
+  } else {
+    action = 'dry-run';
+    reason = '手动触发但未要求发版，只打包检查，不建 tag';
+  }
+  return { prev, version, tag: `v${version}`, action, commitCount, hasFeature: feature, hasUserVisible: visible, reason };
+}
+
 function main(argv) {
   const [mode, ...rest] = argv;
   if (mode === 'tag' && rest.length === 2) {
@@ -62,6 +113,22 @@ function main(argv) {
   }
   if (mode === 'release' && rest.length >= 3) {
     upsertRelease(rest[0], rest[1], rest.slice(2));
+    return;
+  }
+  if (mode === 'plan' && rest.length === 4) {
+    const plan = planRelease(rest[0], rest[1], rest[2], rest[3]);
+    console.log(
+      [
+        `prev=${plan.prev}`,
+        `version=${plan.version}`,
+        `tag=${plan.tag}`,
+        `action=${plan.action}`,
+        `commit_count=${plan.commitCount}`,
+        `has_feature=${plan.hasFeature}`,
+        `has_user_visible=${plan.hasUserVisible}`,
+        `reason=${plan.reason}`,
+      ].join('\n'),
+    );
     return;
   }
   console.error(USAGE);
