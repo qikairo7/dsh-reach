@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   node scripts/verify-translation-pairing.mjs --write .github/TRADEMARKS.md
 /trademarks-and-attribution:
-  en: f613fead90923461
-  zh: da804976a972c113
+  en: a9c18651986a2db6
+  zh: 168817cf6f0829f3

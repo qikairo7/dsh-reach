@@ -1,6 +1,6 @@
 # Third-party notices
 
-DSH-Reach is licensed under [MIT](../LICENSE). This file lists third-party code and data that the repository contains or depends on. Each item remains under its own license; nothing here changes those terms.
+DSH-Reach is licensed under [MIT](../LICENSE). This file lists third-party code and data that the repository contains or depends on. Each item remains under its own license. Nothing here changes those terms.
 
 ## Ported source
 
@@ -91,7 +91,7 @@ SOFTWARE.
 
 ### DDDMUC/dsh-free-search
 
-The Bing SERP parsing in `src/providers/bing.ts` — the `b_algo` block mapping, the `bing.com/ck/a` `u`-parameter unwrap, the one-request-no-retry rule, and the token-overlap relevance gate for unrelated cache pages — is adapted from [DDDMUC/dsh-free-search](https://github.com/DDDMUC/dsh-free-search). This repository keeps the corresponding code in `src/providers/bing.ts` and `src/providers/shared.ts`.
+The Bing SERP parsing in `src/providers/bing.ts` (the `b_algo` block mapping, the `bing.com/ck/a` `u`-parameter unwrap, the one-request-no-retry rule, and the token-overlap relevance gate for unrelated cache pages) is adapted from [DDDMUC/dsh-free-search](https://github.com/DDDMUC/dsh-free-search). This repository keeps the corresponding code in `src/providers/bing.ts` and `src/providers/shared.ts`.
 
 MIT License
 
@@ -134,7 +134,7 @@ SOFTWARE.
 | `static/x/graphql.json` | `src/tools/x/static/graphql.json` | 裁剪到 SearchTimeline 操作，featureDefaults 全量保留 |
 | `static/x/transaction_l1.json` | `src/tools/x/static/transaction_l1.json` | 原样分发 |
 
-未移植的 core 模块：auth-store、login、files、fsutil、export、log、registry、toolkit、schemas、options、vocab 等；不引入 `zod`，仅新增运行时依赖 `wreq-js`。
+未移植的 core 模块：auth-store、login、files、fsutil、export、log、registry、toolkit、schemas、options、vocab 等。不引入 `zod`，仅新增运行时依赖 `wreq-js`。
 
 ### catbus（MIT，B 站读路径）
 
@@ -197,4 +197,4 @@ These packages are provided by the DSH host and are not bundled with this plugin
 
 ## Development dependencies
 
-Development-only packages are declared in `package.json` and pinned in `pnpm-lock.yaml`. They are not distributed with the plugin. The full transitive closure and each package's license are recorded in the lockfile; inspect them with `pnpm licenses list`.
+Development-only packages are declared in `package.json` and pinned in `pnpm-lock.yaml`. They are not distributed with the plugin. The full transitive closure and each package's license are recorded in the lockfile. Inspect them with `pnpm licenses list`.
