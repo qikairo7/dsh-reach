@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 
 import { TITLE_TYPES, TYPE_ALIASES } from './commit-title.mjs';
-import { budgetRaisesBetween, evaluateContract, parseChangedRules, parseCommits } from './pr-contract.mjs';
+import { budgetRaisesBetween, evaluateContract, parseChangedLineCount, parseChangedRules, parseCommits } from './pr-contract.mjs';
 import { isRuleChangePath } from './review-rules.mjs';
 
 const SIGNED = [
@@ -257,6 +257,56 @@ function C229EmptyBudgetSectionIsRejected() {
   );
 }
 
+function C234LineCountExcludesGeneratedPaths() {
+  const numstat = [
+    '10\t5\tscripts/pr-contract.mjs',
+    '100\t50\tpnpm-lock.yaml',
+    '700\t0\tCODE-MAP.md',
+    '3\t3\t.i18n/docs/rules/COMMIT.i18n.yaml',
+    '-\t-\tsrc/assets.bin',
+    '2\t1\tscripts/check-pr-contract.mjs',
+  ].join('\n');
+  assert.equal(parseChangedLineCount(numstat), 18, '锁文件、代码地图与配对记录不计入行数，二进制行记零');
+  assert.equal(parseChangedLineCount(''), 0, '空 diff 应为零行');
+}
+
+function C235OverLimitNeedsSection() {
+  const missing = contract({ changedLines: 437 });
+  assert.equal(missing.errors.length, 1, '超过 400 行而没有超出行数小节必须报错');
+  assert.match(missing.errors[0], /超出行数/u, '报错要点名超出行数小节');
+  assert.match(missing.errors[0], /437/u, '报错要点名实际行数');
+}
+
+function C236OverLimitSectionPasses() {
+  assert.deepEqual(
+    contract({ body: bodyWith('## 超出行数', '- 共 437 行：生成文件占大头，余下为用例与文档，红绿输出见证据'), changedLines: 437 }).errors,
+    [],
+    '带超出行数小节与说明应通过',
+  );
+}
+
+function C237AtLimitPasses() {
+  assert.deepEqual(contract({ changedLines: 400 }).errors, [], '恰好 400 行应通过');
+  assert.deepEqual(contract({ changedLines: 320 }).errors, [], '400 行以内应通过');
+  assert.deepEqual(contract({ changedLines: 0 }).errors, [], '没有改动行数不该要求超出行数小节');
+}
+
+function C238EmptyOverLimitSectionIsRejected() {
+  const hollow = contract({ body: bodyWith('## 超出行数', '## 描述', '超了'), changedLines: 401 });
+  assert.ok(
+    hollow.errors.some((error) => /超出行数/u.test(error)),
+    '空壳超出行数小节必须报错',
+  );
+  const fenced = contract({
+    body: bodyWith('## 描述', '```md', '## 超出行数', '- 理由在这里不算', '```'),
+    changedLines: 401,
+  });
+  assert.ok(
+    fenced.errors.some((error) => /超出行数/u.test(error)),
+    '围栏里的同名标题不算超出行数小节',
+  );
+}
+
 const CHECKS = [
   ['C118', c118UnsignedCommitsAreRejected],
   ['C119', c119ChineseTypesAndAliasesPass],
@@ -274,6 +324,11 @@ const CHECKS = [
   ['C227', C227NewBudgetEntriesNeedSection],
   ['C228', C228BudgetSectionWithReasonPasses],
   ['C229', C229EmptyBudgetSectionIsRejected],
+  ['C234', C234LineCountExcludesGeneratedPaths],
+  ['C235', C235OverLimitNeedsSection],
+  ['C236', C236OverLimitSectionPasses],
+  ['C237', C237AtLimitPasses],
+  ['C238', C238EmptyOverLimitSectionIsRejected],
 ];
 
 let passed = 0;

@@ -79,7 +79,12 @@
     "C226",
     "C227",
     "C228",
-    "C229"
+    "C229",
+    "C234",
+    "C235",
+    "C236",
+    "C237",
+    "C238"
   ],
   "scripts/check-properties.mjs": ["D29a", "D29b", "D29c", "D29d"],
   "scripts/check-property-laws.mjs": ["Q01", "Q02", "Q03", "Q04", "Q05", "Q06", "Q07", "Q08"],

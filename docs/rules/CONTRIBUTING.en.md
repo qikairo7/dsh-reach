@@ -23,6 +23,11 @@ This repository accepts pull requests from anyone. Once CI passes and a maintain
 
 Run `pnpm check` after a change. Exit code 0 is the finish line. Merge waits for every required CI check to pass and for a maintainer review.
 
+- Do not start a code review until lint, type checks, and tests pass.
+- Write a failing test before fixing a defect, and keep it until the fix turns it green.
+- Keep a pull request to at most 400 changed lines, or add a section titled `超出行数` with the overage reasons and red and green evidence.
+- The reviewer's model vendor must differ from the author's vendor, so blind spots do not overlap.
+
 ## Code style
 
 Code style and test conventions are in [AGENTS.md](../../AGENTS.md) at the repository root.
