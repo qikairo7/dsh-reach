@@ -13,13 +13,13 @@
   zh: 1d2f530577410a52
 /configuration/backends/size-caps-on-the-anysearch-path:
   en: ffaf748426b61b63
-  zh: 450eded883d4a697
+  zh: e28887f22de1788c
 /configuration/backends/what-actually-answers-without-any-key:
   en: 312300db0b08fcda
   zh: 75e492e8d5b13ce1
 /configuration/how-to-supply-credentials:
-  en: cf499ec0abd369f6
-  zh: f08df2aa9614abe8
+  en: b8aaa844927257d9
+  zh: b8065f51229cfb00
 /configuration/default-orders-and-intent-routing:
   en: 146bcbf06b381f87
   zh: fdafa7a4dbce3004
@@ -27,8 +27,8 @@
   en: b8462605d51b3709
   zh: 37bf2ee45e39c4e3
 /configuration/raise-the-web-search-summary-limit:
-  en: e91fa6b5d87bebe1
-  zh: 9b6e05b304bd50eb
+  en: f6fd87db138d88e7
+  zh: ac8867a8848a574b
 /configuration/the-web-search-count-is-a-lower-bound:
   en: 3a6b98954068b769
   zh: b534507f8c160f2f

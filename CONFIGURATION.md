@@ -44,7 +44,7 @@ SiliconFlow 是质量模式语义去重用的模型服务，不在上表。它�
 
 ### anysearch 这条路径上的大小上限
 
-anysearch 这一路有自己更严的大小与超时上限。超限按可回退失败处理，自动换下一家。这一路上还有一处不在本仓库代码里的服务端行为：anysearch 服务端先把正文截到约 50,000 字符，所以把正文上限调高，在这一路上也拿不到更多。其余数值由代码负责，本页不重复抄写。
+anysearch 这一路有自己更严的大小与超时上限。超限按可回退失败处理，自动换下一家。这一路上还有一处不在本仓库代码里的服务端行为。anysearch 服务端先把正文截到约 50,000 字符。调高正文上限，在这条路径上也拿不到更多。其余数值由代码负责，本页不重复抄写。
 
 ### 不填 Key 时的真实可用面
 
@@ -58,19 +58,15 @@ anysearch 这一路有自己更严的大小与超时上限。超限按可回退�
 
 ## 凭据怎么给
 
-字段表里所有名字以 `ApiKeyEnv` 结尾的项都只是引用名，默认值就是环境变量名。真正的 Key 填在设置页凭据区的密钥框里，通过宿主的凭据接口写进凭据库，不进配置文件。
+字段表里所有名字以 `ApiKeyEnv` 结尾的项都只是引用名，默认值就是环境变量名。配置里存的是引用名，不是 Key 本体。
 
 解析顺序是固定的：先查宿主凭据库，拿不到或为空再读同名进程环境变量。界面里填过的 Key 优先；CI 里可以直接给环境变量。
 
-已存的 Key 不回显，密钥框总是空的；重填就覆盖。多把 Key 的引用名在主名后加编号，按顺序取，遇到第一个缺失即停。`x` 只有一个 Cookie 框，Bing、AIHOT 与直连 HTTP 没有凭据框。
+已存的 Key 不回显，密钥框总是空的。重填会覆盖。多把 Key 的引用名在主名后加编号，按顺序取，遇到第一个缺失即停。`x` 只有一个 Cookie 框，Bing、AIHOT 与直连 HTTP 没有凭据框。
 
-`x`、`bilibili` 与 `xhs` 的 Cookie 框粘浏览器导出的整段 Cookie，形如 `k1=v1; k2=v2`。中间的分号和空格照原样保留，整段放在一行里；只粘其中一个值会认证失败。
+`x`、`bilibili` 与 `xhs` 的 Cookie 框收浏览器导出的整段 Cookie，形如 `k1=v1; k2=v2`。中间的分号和空格照原样保留，整段放在一行里。只粘其中一个值会认证失败。
 
-凭据区的按钮按后端能力出现：能搜索的行验证搜索，只做抓取的行验证抓取。发往哪些主机见[安全边界](docs/requirements/SAFETY.md)。
-
-保存被拒绝时页面给出错误提示。能区分的情况写明是哪一种。分不清时只提示检查填写的值。
-
-整数项填错小数会当场标无效，保存按钮禁用。提示只属于当前这次打开的页面，关掉即消失。被宿主重读配置清不掉，改动字段或保存成功才清。
+怎么填 Key、怎么粘 Cookie、验证与查额度按钮怎么用，见[操作指南](GUIDE.md)的“配置凭据”一节。发往哪些主机见[安全边界](docs/requirements/SAFETY.md)。
 
 调试用的环境变量 `DSH_WEB_HTTP_ALLOW_PRIVATE` 置 `1`、`true`、`yes` 或 `on` 时，直连抓取整体跳过地址校验。没有别的开关能松开它。
 
@@ -210,36 +206,13 @@ anysearch 这一路有自己更严的大小与超时上限。超限按可回退�
 
 ## 提高 web_search 摘要上限
 
-`web_search` 每条摘要的上限归宿主包 `dsh-tool-web` 的 `searchSummaryMaxChars`，默认 800 字符，以宿主文档为准。同包的 `fetchMaxOutputChars` 默认 200,000，以宿主文档为准，与摘要上限是两件事。本插件设置页里的 `maxSnippetChars` 管插件喂给结果的摘要长度，改不了工具输出上限。
+`web_search` 每条摘要的上限归宿主包 `dsh-tool-web` 的 `searchSummaryMaxChars`，默认 800 字符，以宿主文档为准。同包的 `fetchMaxOutputChars` 默认 200,000，以宿主文档为准。它与摘要上限是两件事。本插件设置页里的 `maxSnippetChars` 管插件喂给结果的摘要长度，改不了工具输出上限。
 
 这一项写在 agent preset（一份 agent 的插件与工具清单）`preset-standard` 的 `tool-web` 行里。那一行只声明 `fetch: true` 与 `searchTimeoutMs: 60000`，没有 `searchSummaryMaxChars`。这一行以你本机的 dump 输出为准。本插件的 bundle patch 改不了 preset 自己的 config。
 
-改法是在你自己的 patch 层（覆盖 profile 配置的一层 YAML）里按 id 覆盖 `preset-standard`。按 id 打补丁是整键替换：给这个条目写 `config` 时，`plugins` 这一整段会被换成你写的版本，旧子项先卸载，不做逐项深合并。所以要把 preset 的 `plugins` 列表整段抄过去，只在 `tool-web` 那一段加上上限。
+覆盖层的合成顺序是：各 bundle 的 patch，然后 profile 自己的 `cordis.patch.yml`。之后是 `$DSH_HOME/cordis.patch.yml`，机器级，压过 profile 层，`$DSH_HOME` 默认是 `~/.dsh`。最后是命令行 `--patch` 按参数顺序叠加。放在后面的一层赢。
 
-`<profile>` 是 profile 名，本仓库的示例用 `web`。拿现成的清单用 `dsh <profile> --dump-config`，输出里找 `- id: preset-standard`。把它的 `plugins` 整段复制进 profile 的 `cordis.patch.yml`，或复制进 `--patch` 指定的覆盖文件。然后把 `tool-web` 的 `config` 改成下面这样，2000 是你要的上限：
-
-```yaml
-- id: preset-standard
-  config:
-    plugins:
-      # Copy the rest from --dump-config; only the tool-web entry is shown here.
-      - id: tool-web
-        name: '@deepseek-ai/dsh-tool-web'
-        config:
-          fetch: true
-          searchTimeoutMs: 60000
-          searchSummaryMaxChars: 2000
-```
-
-覆盖层的合成顺序是：各 bundle 的 patch，然后 profile 自己的 `cordis.patch.yml`。之后是 `$DSH_HOME/cordis.patch.yml`（机器级，压过 profile 层，`$DSH_HOME` 默认是 `~/.dsh`），最后是命令行 `--patch` 按参数顺序叠加。放在后面的一层赢。
-
-核对用 `--dump-config`，不启动实例：
-
-```sh
-dsh web --patch ./cordis.patch.yml --dump-config
-```
-
-输出里 `- id: preset-standard` 段的 `tool-web` 应出现 `searchSummaryMaxChars: 2000`。改完重启实例才生效。
+提高上限的操作步骤见[操作指南](GUIDE.md)的“提高 web_search 摘要上限”一节。
 
 ## web_search 的条数是下界
 

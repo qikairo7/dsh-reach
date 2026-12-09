@@ -19,13 +19,7 @@
 
 </div>
 
-## 为什么需要它
-
-宿主自带的 `web_search` 与 `web_fetch` 走官方接口，要登录、按接口计费，覆盖只有通用网页。登录墙后的平台、中文社区和代码托管够不着。一次提问只去一家，也答不全。完整口径见[需求文档](docs/requirements/REQUIREMENTS.md)。
-
-## 它怎么解决
-
-装上插件以后，`web_search` 与 `web_fetch` 还是这两个工具，模型照常调用。变的是背后：按语言和问题类型挑引擎并行提问，合并去重，排前面的读回正文逐条摘要。GitHub、X、知乎站内、小红书、B 站都接进来。有一家可用后端能答时，每次调用在期限内交回答案。细节见[需求文档](docs/requirements/REQUIREMENTS.md)。
+DSH-Reach 是 DeepSeek Harness 的插件。装上以后，`web_search` 与 `web_fetch` 还是这两个工具，模型照常调用。为什么需要它、它怎么解决，见[需求](docs/requirements/REQUIREMENTS.md)的用户问题一节。
 
 ## 它接通了什么
 
@@ -64,48 +58,25 @@
 需要 DSH `>=0.2.2-rc.5 <0.4.0-0`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
 <!-- gen:facts end -->
 
-从源码装用下面的命令；也可以从 [Releases](https://github.com/qikairo7/dsh-reach/releases) 下载 `.tgz`，跑 `dsh plugin --profile web add <安装包路径>`。
+从源码装用下面的命令。也可以从 [Releases](https://github.com/qikairo7/dsh-reach/releases) 下载 `.tgz`，跑 `dsh plugin --profile web add <安装包路径>`。让 agent 装、装完确认与升级见[操作指南](GUIDE.md)。
 
 ```
 git clone https://github.com/qikairo7/dsh-reach.git
-cd dsh-reach
-pnpm install --frozen-lockfile
+cd dsh-reach && pnpm install --frozen-lockfile
 dsh plugin --profile web add .
 ```
 
-先 `pnpm install` 再装插件。插件有两个运行期依赖：`@deepseek-ai/schemastery` 和 `wreq-js`。安装时会回一句 peer 依赖警告，因为 cordis、dsh-web 这些包由宿主提供，可以忽略。
+## 链接索引
 
-<details>
-<summary>让 agent 帮你装</summary>
-
-把下面这句话发给已经装好 DSH 的 agent：
-
-> 从源码装上 DSH-Reach：git clone https://github.com/qikairo7/dsh-reach.git，进目录跑 pnpm install --frozen-lockfile，再跑 dsh plugin --profile web add .，重启 DSH，最后在“插件 > 已安装插件”里确认 DSH-Reach 在列表中、详情页能打开。
-
-</details>
-
-装完重启 DSH。打开“插件 > 已安装插件”，列表里有“DSH-Reach”；详情页的“后端与凭据”里能看到上面这些来源。
-
-<details>
-<summary>升级</summary>
-
-在检出里 `git pull`，再跑一遍 `dsh plugin --profile web add .`，然后重启 DSH。升 DSH 本体前先看上面的版本范围。
-
-</details>
-
-## 配置
-
-Key 填在插件详情页的凭据区，写进宿主凭据库，不落任何文件，界面不回显。每个字段的意思、默认值和各家额度见[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.md)。
+- [操作指南](GUIDE.md)：装插件、配凭据、打开登录态来源、升级。每一步做完都能看到结果。
+- [配置参考](CONFIGURATION.md)：每个字段、默认值、额度与路由规则。
+- [需求](docs/requirements/REQUIREMENTS.md)：要解决的问题与每个业务域的需求。
+- [安全边界](docs/requirements/SAFETY.md)：什么数据离开本机、私网拦截、登录态的条款风险。
+- [漏洞报告](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md)：发现漏洞时走 GitHub 私密漏洞报告，不要开公开 issue。
+- [决策](docs/decisions/DECISIONS.md)：产品方向、非目标与发布渠道的取舍。
+- [参与贡献](CONTRIBUTING.md)：怎么在本地跑起来、怎么报问题。
 
 ![设置页：搜索质量三档与后端列表](https://github.com/qikairo7/dsh-reach/raw/main/assets/settings-quality.png)
-
-## 边界
-
-产品方向、非目标与发布渠道的取舍见[决策](https://github.com/qikairo7/dsh-reach/blob/main/docs/decisions/DECISIONS.md)。哪些主机会收到查询、登录态的条款风险见[安全边界](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.md)。漏洞报告走 GitHub 私密漏洞报告，见[漏洞报告](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md)。
-
-## 开发
-
-改完代码跑 `pnpm check`，退出码是 0 才算完。怎么在本地跑起来、怎么报问题，见[参与贡献](https://github.com/qikairo7/dsh-reach/blob/main/CONTRIBUTING.md)。
 
 ## 许可
 

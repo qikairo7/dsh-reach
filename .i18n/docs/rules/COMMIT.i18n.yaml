@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for COMMIT.md ↔ COMMIT.en.md: per heading
+# section, a hash of its English and Chinese blocks outside fenced code blocks.
+# After editing either side, bring the other along and re-record with:
+#   node scripts/verify-translation-pairing.mjs --write docs/rules/COMMIT.md
+/commit-message-format:
+  en: 244ce4c609d256ee
+  zh: 7511ae94b59463e7
+/commit-message-format/title-format:
+  en: 34ecdfbe02f1eb9c
+  zh: 1fdd218b8519a9dd
+/commit-message-format/type:
+  en: e48035508869f68e
+  zh: fd7cf140a9646b72
+/commit-message-format/scope:
+  en: 513c32381929b249
+  zh: 438500657ee91ed8
+/commit-message-format/examples:
+  en: 0d19ab4631978576
+  zh: 32ca6ef85f16922d
+/commit-message-format/release-notes:
+  en: 21f1a7a87c069791
+  zh: 594afce17dd71048
+/commit-message-format/dco-sign-off:
+  en: c3982cbf87864a20
+  zh: aba93a4b6d198746
