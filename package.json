@@ -67,7 +67,8 @@
     "review:rules": "node scripts/review-rules.mjs",
     "e2e": "node e2e/replay.mjs",
     "e2e:record": "node e2e/record.mjs",
-    "e2e:live": "node e2e/live.mjs"
+    "e2e:live": "node e2e/live.mjs",
+    "e2e:ui": "node e2e/ui-settings.mjs"
   },
   "dsh": {
     "engines": {
@@ -105,6 +106,7 @@
     "@types/node": "26.6.11",
     "fast-check": "4.11.0",
     "oxlint": "1.96.0",
+    "playwright": "1.65.2",
     "prettier": "3.10.2",
     "tsdown": "0.23.8",
     "typescript": "7.0.2"
