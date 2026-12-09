@@ -8,7 +8,7 @@ This page is for people who have installed the plugin. It covers the configurati
 
 Open "Plugins > Installed plugins > DSH-Reach". The settings are embedded in that details page. The plugin has no separate settings page.
 
-The host writes saved settings into the current profile, one set of plugins and settings for DeepSeek Harness. Credentials do not live in the configuration: it stores a reference name only, and the key itself goes into the host credential store. See the next section.
+The host writes saved settings into the current profile, one set of plugins and settings for DeepSeek Harness. Configuration stores a reference name only. The key itself goes into the host credential store. See "How to supply credentials".
 
 ## Backends
 
@@ -40,7 +40,7 @@ The quotas were copied from each vendor's own pricing page on 2026-12-02. They c
 
 SiliconFlow is not a search or fetch provider, so it is not in the table above. It serves the embedding model that quality mode uses for semantic deduplication. The `BAAI/bge-m3` embedding model is free and works as soon as you sign up ([referral link](https://cloud.siliconflow.cn/i/E3nhNFP4)).
 
-`tavily` and `firecrawl` are paid backends that catch the tail of the default search order and the default fetch order. With no stored key both take the official keyless route: no authorization header, rate-limited by IP, and no account quota spent, which is why the Key required column says Optional. `tavily` also carries the one restricted search used for official-docs and news-freshness supplementation. `bing` is the only keyless tier, sitting after the free stack and before the paid tail. `github` and `aihot` work with no key.
+`tavily` and `firecrawl` are paid backends. They sit at the tail of both default orders. With no stored key both take the official keyless route. No authorization header is sent. Requests are rate-limited by IP and spend no account quota. That is why the Key required column says Optional. `tavily` also carries the one restricted search used for official-docs and news-freshness supplementation. `bing` is the only keyless tier. It sits after the free stack and before the paid tail. `github` and `aihot` work with no key.
 
 ### Size caps on the anysearch path
 
@@ -48,42 +48,39 @@ The anysearch path has its own stricter size and timeout caps. An overrun is a r
 
 ### What actually answers without any key
 
-With no key configured the plugin still searches and fetches, but the surface that answers is much narrower than the backend list. Do not size it by the 15 backends:
+With no key configured the plugin still searches and fetches, but far fewer backends answer calls. Do not size it by the 15 backends:
 
-- In quality mode with no key: Zhihu is unusable, a backend whose anonymous quota runs out drops out, and only one or two backends answer stably. AI news queries add AIHOT.
+- In quality mode with no key, Zhihu is unusable. A backend whose anonymous quota runs out also drops out. Only one or two backends answer stably. AI news queries add AIHOT.
 - `bing` and `github` do not join the default parallel set. The role table and the default orders say when each one is reached.
-- The fetch side needs no extra key. `tavily` and `firecrawl` take the keyless route with no key, still in the paid tail, and the free stack ahead of them usually answers first.
+- The fetch side needs no extra key. `tavily` and `firecrawl` take the keyless route with no key. They stay in the paid tail. The free stack ahead of them usually answers first.
 
 ## How to supply credentials
 
 Every field whose name ends in `ApiKeyEnv` is a reference name only, and its default is the environment variable name. Enter the real key in the key box on the credentials section of the settings page. The page writes it into the credential store through the host credential interface, never into a configuration file.
 
-Resolution order is fixed: the host credential store first, then a process environment variable of the same name. A key entered in the interface wins. In CI you can supply the environment variable directly.
+Resolution checks the host credential store first. It then reads a process environment variable of the same name. A key entered in the interface wins. In CI you can supply the environment variable directly.
 
 A stored key is never echoed back, and the key box always starts empty. Entering a key again overwrites it. Backends that take several keys number their reference names after the primary one and are resolved in order, stopping at the first missing one. `x` has one cookie box. Bing, AIHOT, and direct HTTP have no credential box.
 
 The cookie boxes for `x`, `bilibili`, and `xhs` take the whole cookie string exported from a browser, shaped like `k1=v1; k2=v2`. Keep the semicolons and spaces between pairs, and paste the whole string on one line. Pasting a single value from it fails authentication.
 
-The credentials section shows a button per capability: a search row verifies search, a fetch-only row verifies fetch. The [security notes](docs/requirements/SAFETY.en.md) list the hosts that receive data.
+The credentials section shows a button per capability. A search row verifies search. A fetch-only row verifies fetch. The [security notes](docs/requirements/SAFETY.en.md) list the hosts that receive data.
 
-When a save is rejected, the page shows an error line that names the case when it can tell them apart, and otherwise only asks you to check the values. A decimal typed into a whole-number field is marked invalid on the spot and Save stays disabled. That line belongs to the current visit of the page: closing clears it, a host reload does not, and editing a field or a successful save clears it. The debugging environment variable `DSH_WEB_HTTP_ALLOW_PRIVATE`, set to `1`, `true`, `yes`, or `on`, makes direct fetch skip address validation entirely. No other switch loosens it.
+When a save is rejected, the page shows an error line. The line names the case if the page can tell cases apart. Otherwise it only asks you to check the values.
+
+A decimal typed into a whole-number field is marked invalid on the spot. Save stays disabled. That line belongs to the current visit of the page. Closing clears it. A host reload does not. Editing a field or a successful save clears it.
+
+The debugging environment variable `DSH_WEB_HTTP_ALLOW_PRIVATE`, set to `1`, `true`, `yes`, or `on`, makes direct fetch skip address validation entirely. No other switch loosens it.
 
 ## Default orders and intent routing
 
 Four order fields drive routing. Each holds backend ids separated by commas.
 
-| Field                | Default order                                                 |
-| -------------------- | ------------------------------------------------------------- |
-| `chineseSearchOrder` | `zhihu,keenable,anysearch,exa,bing,tavily,crawl4ai,firecrawl` |
-| `defaultSearchOrder` | `keenable,anysearch,exa,bing,tavily,crawl4ai,firecrawl`       |
-| `fetchOrder`         | `keenable,http,anysearch,exa,tavily,crawl4ai,firecrawl`       |
-| `cleanFetchOrder`    | `keenable,anysearch,exa,http,tavily,crawl4ai,firecrawl`       |
+The defaults for the four order fields are in the fields table below.
 
-This table holds the defaults. The next paragraph says when each field is read.
+Search picks its list three ways. Quality mode takes the parallel set from the role table. Fast mode with intent routing on takes the role table prefix. A general intent with an empty prefix falls back to the settings chain. Fast mode with intent routing off walks the settings chain. Queries with Chinese characters use the Chinese order. Other queries use the default order. Fetch ignores intent routing. It falls back through the fast or clean order. The two orders place direct HTTP differently. Fast mode tries it first. Clean mode puts it after the extraction engines.
 
-Search picks its list three ways. Quality mode takes the parallel set from the role table. Fast mode with intent routing on takes the role table prefix, and a general intent with an empty prefix falls back to the settings chain. Fast mode with intent routing off walks the settings chain: the Chinese order for queries that contain Chinese characters, the default order for the rest. Fetch ignores intent routing and falls back through the fast or clean order. The two orders place direct HTTP differently: fast mode tries it first, clean mode puts it after the extraction engines.
-
-Fast mode falls back serially. The first ready backend gets half of the single-call timeout before the chain moves on; later backends get the full timeout. The chain makes a bounded number of real attempts, and backends skipped for missing credentials do not take a slot. A non-empty preferred backend is promoted to the front. A first backend that never answers therefore cannot stall the whole chain.
+Fast mode falls back serially. The first ready backend gets half of the single-call timeout. Later backends get the full timeout. The chain makes a bounded number of real attempts. Backends skipped for missing credentials do not take a slot. A non-empty preferred backend is promoted to the front. A first backend that never answers therefore cannot stall the whole chain.
 
 The next table is the role table. The parallel set column is what quality mode asks at once. The prefix column is the opening backends fast mode tries. A row marked "Follows the settings order" names no prefix.
 
@@ -102,7 +99,7 @@ The next table is the role table. The parallel set column is what quality mode a
 
 <!-- gen:roles end -->
 
-`x` is not in that table and is in no default order. Only an operator brings it in: a query carrying `site:x.com`, subdomains included, reaches `x` when the X switch is on, and `x` moves to the front of the parallel set and of the fast chain. A query with no operator never reaches X, and the operator does nothing while X is off.
+`x` is not in that table and is in no default order. Only an operator brings it in. A query with `site:x.com` reaches `x` while the X switch is on. Subdomains count. `x` then moves to the front of the parallel set and of the fast chain. A query with no operator never reaches X. The operator does nothing while X is off.
 
 ## Settings fields
 

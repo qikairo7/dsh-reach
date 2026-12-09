@@ -5,7 +5,9 @@
   <img src="assets/wordmark.png" alt="DSH-Reach" width="420">
 </picture>
 
-### <code>web_search</code> 还是 <code>web_fetch</code>，背后是整个互联网
+# DSH-Reach
+
+<p align="center"><code>web_search</code> 还是 <code>web_fetch</code>，背后是整个互联网</p>
 
 [English](README.en.md) | 中文
 
@@ -19,7 +21,7 @@
 
 ## 为什么需要它
 
-宿主自带的 `web_search` 与 `web_fetch` 走官方接口，要登录、按接口计费，覆盖只有通用网页。登录墙后的平台、中文社区和代码托管够不着，一次提问只去一家也答不全。完整口径见[需求文档](docs/requirements/REQUIREMENTS.md)。
+宿主自带的 `web_search` 与 `web_fetch` 走官方接口，要登录、按接口计费，覆盖只有通用网页。登录墙后的平台、中文社区和代码托管够不着。一次提问只去一家，也答不全。完整口径见[需求文档](docs/requirements/REQUIREMENTS.md)。
 
 ## 它怎么解决
 
@@ -78,7 +80,7 @@ dsh plugin --profile web add .
 
 把下面这句话发给已经装好 DSH 的 agent：
 
-> 从源码装上 DSH-Reach：git clone https://github.com/qikairo7/dsh-reach.git，进目录跑 pnpm install --frozen-lockfile，再跑 dsh plugin --profile web add .，重启 DSH，最后在「插件 > 已安装插件」里确认 DSH-Reach 在列表中、详情页能打开。
+> 从源码装上 DSH-Reach：git clone https://github.com/qikairo7/dsh-reach.git，进目录跑 pnpm install --frozen-lockfile，再跑 dsh plugin --profile web add .，重启 DSH，最后在“插件 > 已安装插件”里确认 DSH-Reach 在列表中、详情页能打开。
 
 </details>
 
@@ -94,8 +96,6 @@ dsh plugin --profile web add .
 ## 配置
 
 Key 填在插件详情页的凭据区，写进宿主凭据库，不落任何文件，界面不回显。每个字段的意思、默认值和各家额度见[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.md)。
-
-每个字段的意思、默认值和各家的额度见[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.md)。
 
 ![设置页：搜索质量三档与后端列表](https://github.com/qikairo7/dsh-reach/raw/main/assets/settings-quality.png)
 

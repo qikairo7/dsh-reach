@@ -5,7 +5,9 @@
   <img src="assets/wordmark.png" alt="DSH-Reach" width="420">
 </picture>
 
-### <code>web_search</code> is still <code>web_fetch</code>. Behind it, the whole internet.
+# DSH-Reach
+
+<p align="center"><code>web_search</code> is still <code>web_fetch</code>. Behind it, the whole internet.</p>
 
 English | [中文](README.md)
 
@@ -23,7 +25,7 @@ English | [中文](README.md)
 
 ## How it works
 
-After you install it, `web_search` and `web_fetch` remain the only two tools, and the model calls them as before. What changes is behind them: engines chosen by language and question type are asked in parallel, results are merged and deduplicated, the top results are read in full and summarized one by one. GitHub, X, Zhihu site search, Xiaohongshu, and Bilibili are connected. Every call returns within its deadline. Detail is in the [requirements](docs/requirements/REQUIREMENTS.md).
+After you install it, `web_search` and `web_fetch` remain the only two tools. The model calls them as before. What changes is behind them. Engines chosen by language and question type run in parallel. Results are merged and deduplicated. The top results are read in full and summarized one by one. GitHub, X, Zhihu site search, Xiaohongshu, and Bilibili are connected. Every call returns within its deadline. Detail is in the [requirements](docs/requirements/REQUIREMENTS.md).
 
 ## What it connects to
 
@@ -94,8 +96,6 @@ Run `git pull` in the checkout, then run `dsh plugin --profile web add .` again,
 ## Configure
 
 Enter keys in the credentials section of the plugin details page. They go into the host credential store, never into a file, and are never shown back. Every field, its default, and each provider quota are in the [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.en.md).
-
-The [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.en.md) lists every field, its default, and each provider's quota.
 
 ![Settings page: the three search quality presets and the backend list](https://github.com/qikairo7/dsh-reach/raw/main/assets/settings-quality.png)
 

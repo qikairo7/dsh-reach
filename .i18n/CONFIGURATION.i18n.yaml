@@ -6,26 +6,26 @@
   en: 6b23606804f99433
   zh: 0ac07b792fb5ce07
 /configuration/where-to-change-settings:
-  en: 5cef28f986e4c3d5
-  zh: 8ae8fd792b17cdd9
+  en: 09fe190e00a07c41
+  zh: 53a70005646d95a9
 /configuration/backends:
-  en: ea6ded6f2fa36c69
-  zh: 6672d84d8469c3b4
+  en: 462495549b363029
+  zh: 1d2f530577410a52
 /configuration/backends/size-caps-on-the-anysearch-path:
   en: 377713dbe8cd81ec
   zh: 27146b23a4cba57d
 /configuration/backends/what-actually-answers-without-any-key:
-  en: 58ae711717ff324e
+  en: 8a08ed5c80b151a1
   zh: 85742b078544b0a5
 /configuration/how-to-supply-credentials:
-  en: f828c13ca8a58b50
-  zh: 9136cbf09a59c66f
+  en: cf499ec0abd369f6
+  zh: f08df2aa9614abe8
 /configuration/default-orders-and-intent-routing:
-  en: 3f2e3415554f2594
-  zh: 98d9a0cf47df0db0
+  en: 5dced99c15787c20
+  zh: f1854b31859fc25c
 /configuration/settings-fields:
   en: b8462605d51b3709
-  zh: 70f85f99b5d45fca
+  zh: 37bf2ee45e39c4e3
 /configuration/raise-the-web-search-summary-limit:
   en: cde57cb40f316e42
   zh: de04148c73005e67

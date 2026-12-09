@@ -47,16 +47,18 @@ The Validate, Check quota, and Fetch models buttons on the settings page also se
 Fetched bodies, titles, and summaries come from outside. Treat them as data, never as instructions. The detection detail lives in code. This page keeps only the conclusion:
 
 - The host's system prompts for the two tools state that fetched content is external and untrusted.
-- A batch that does not overlap the query is dropped whole. A body is folded to plain text and stripped of boilerplate first; an empty shell page does not count as a content page. The thresholds live in code.
+- A batch that does not overlap the query is dropped whole. A body is folded to plain text and stripped of boilerplate first. An empty shell page does not count as a content page. The thresholds live in code.
 - The repository has no path that runs page content. Summarizing and evidence augmentation are text processing, not execution.
 
 In quality mode the body is rewritten once more. That is still text processing, not execution.
 
 ## Private-network block on direct fetch
 
-The direct fetch path checks addresses before it connects, and private and local addresses are refused. Every address a hostname resolves to is checked. Any private hit is a refusal, and routing does not fall back. A failed resolution or an empty result is also a refusal. Redirects are rechecked at each hop. The validated address list is pinned to the connection, with no second resolution, so a name cannot be swapped between check and connect. A hostname that is an IP literal in a reserved range, or a localhost name, is refused before any backend is contacted. That literal check does not resolve names. A public name that resolves to a private address is still caught by the direct path after resolution, and by then the URL has already gone to a cloud extractor, which received the name but not the resolution result.
+The direct fetch path checks addresses before it connects. Private and local addresses are refused. Every address a hostname resolves to is checked. Any private hit is a refusal, and routing does not fall back. A failed resolution or an empty result is also a refusal. Redirects are rechecked at each hop. The validated address list is pinned to the connection, with no second resolution. A name cannot be swapped between check and connect.
 
-One debugging environment variable can skip the check entirely. Its name and accepted values are written only once, in the [configuration reference](../../CONFIGURATION.en.md). The settings page transport option that routes direct fetches through the host proxy changes the transport only: addresses are still checked and private ones still refused, but the pinning step is handed to the host, and DNS rebinding protection becomes the host responsibility.
+A hostname that is an IP literal in a reserved range, or a localhost name, is refused before any backend is contacted. That literal check does not resolve names. The direct path still catches a public name that resolves to a private address. By then, the cloud extractor has the name only. It never received the resolution result.
+
+One debugging environment variable can skip the check entirely. Its name and accepted values are written only once, in the [configuration reference](../../CONFIGURATION.en.md). The settings page transport option that routes direct fetches through the host proxy changes the transport only. Addresses still pass the check first. Private addresses still fail. The host takes over address pinning and DNS rebinding protection.
 
 ## X search uses the cookie you export from your browser
 
@@ -76,9 +78,9 @@ Your account can be rate-limited or banned, and the endpoint changes when the fr
 
 ## Xiaohongshu search uses the cookie you export from your browser
 
-Xiaohongshu search is a read-only note search and starts disabled. It uses the web endpoint of `so.xiaohongshu.com`, with the credential being a signed-in cookie you export from your browser. It requires sign-in and has no guest mode. The plugin does not implement login and saves no account name or password. Search only: write operations are never wired. Which queries take this path is in the configuration reference.
+Xiaohongshu search is a read-only note search and starts disabled. It uses the web endpoint of `so.xiaohongshu.com`, with the credential being a signed-in cookie you export from your browser. It requires sign-in and has no guest mode. The plugin does not implement login and saves no account name or password. Search only. Write operations are never wired. Which queries take this path is in the configuration reference.
 
-This path uses an internal web endpoint, not an API Xiaohongshu publishes. Clause 3.4 of the [Xiaohongshu user agreement](https://agree.xiaohongshu.com/h5/terms/ZXXY20220331001/-1) states that without written permission a user may not copy or read platform information content and related data, nor sell it or use it commercially. Your own cookie is not an exemption.
+This path uses an internal web endpoint, not an API Xiaohongshu publishes. Clause 3.4 of the [Xiaohongshu user agreement](https://agree.xiaohongshu.com/h5/terms/ZXXY20220331001/-1) bars copying or reading platform content without written permission. It also bars sale and commercial use. Your own cookie is not an exemption.
 
 Your account can be rate-limited or banned, and the endpoint changes when the frontend ships. Risk control here is the strictest of these backends. You carry both risks. On a captcha or rate-limit signal the plugin stops without retrying and hands the verification back to you. When it breaks, the plugin reports the failure plainly.
 
@@ -92,13 +94,17 @@ Bing publishes no quota for third-party fetching, so there is no quota promise. 
 
 ## GitHub discussions search scrapes the list page
 
-GitHub Discussions has no anonymous search interface: the official REST search does not cover discussions, and the official interface that does requires a token. So the plugin takes two paths: a stored token uses the official interface, and an anonymous user fetches the public list page.
+GitHub Discussions has no anonymous search interface. The official REST search does not cover discussions. The official interface that does requires a token. So the plugin takes two paths. A stored token uses the official interface. An anonymous user fetches the public list page.
 
-Three sources support that reading. `github.com/robots.txt` has no rule for the list page, and the search paths it disallows do not cover it; it is a crawling statement, not a licence. Section 6 of the [GitHub Acceptable Use Policies](https://docs.github.com/en/site-policy/acceptable-use-policies/github-acceptable-use-policies#6-services-usage-limits) broadly bans reproducing or exploiting the service without express written permission. Section 7 on the same page allows scraping only for research and archival use, requires the Privacy Statement, and nowhere allows search scraping. Section H of the [Terms of Service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#h-api-terms) covers the API only, so a page fetch is outside it.
+Three sources support that reading.
 
-Conclusion: nothing expressly permits fetching the list page, and nothing expressly forbids it either. The broad wording of section 6 leaves the terms risk in place, and that risk is yours when you enable the backend.
+- `github.com/robots.txt` has no rule for the list page. The search paths it disallows do not cover it. The file is a crawling statement, not a licence.
+- Section 6 of the [GitHub Acceptable Use Policies](https://docs.github.com/en/site-policy/acceptable-use-policies/github-acceptable-use-policies#6-services-usage-limits) broadly bans reproducing or exploiting the service without express written permission. Section 7 on the same page allows scraping only for research and archival use. It requires the Privacy Statement. Nowhere does it allow search scraping.
+- Section H of the [Terms of Service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#h-api-terms) covers the API only. A page fetch is outside it.
 
-Rate limits: anonymous list-page fetches are limited by IP, and a refusal is a recoverable failure that hands over without retrying. The token path uses the official search quota.
+No published text expressly permits fetching the list page. None forbids it either. The broad wording of section 6 leaves the terms risk in place. That risk is yours when you enable the backend.
+
+Rate limits work as follows. Anonymous list-page fetches are limited by IP. A refusal is a recoverable failure that hands over without retrying. The token path uses the official search quota.
 
 Release pages and the typed search operators use official interfaces, and their terms risk matches the existing GitHub search. The typed operators take effect only together with a site operator. Detail is in the configuration reference.
 
@@ -108,7 +114,7 @@ The Crawl4AI backend calls the vendor's own paid API. It does not fetch someone 
 
 Quota is counted in credits. The free tier has a monthly allowance, and with a key stored every search and fetch spends credit. The vendor's pricing page is authoritative. A spent allowance is a recoverable failure that hands over.
 
-The source is the vendor's official documentation, which defines this API as its own paid service, requires authentication, and states the quota and pricing. The terms reading is one line: this is an API the vendor publishes and sells, used at its own price and quota, with no access control bypassed.
+The source is the vendor's official documentation. It defines this API as its own paid service. It requires authentication. It states the quota and pricing. The terms reading is one line. This is an API the vendor publishes and sells, used at its own price and quota, with no access control bypassed.
 
 The risk is money. The backend starts enabled but holds no key, and with no key the whole fetch chain skips it, so a zero-configuration install pays nothing for its presence. With a key stored, every call spends credit. Estimate it from your own usage.
 
