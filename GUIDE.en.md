@@ -32,7 +32,7 @@ You see one row per source.
 
 Let an agent install it instead. Send this to an agent that already runs DeepSeek Harness:
 
-> Install DSH-Reach from source: git clone https://github.com/qikairo7/dsh-reach.git, run pnpm install --frozen-lockfile in the checkout, then run dsh plugin --profile web add ., restart DeepSeek Harness, and confirm DSH-Reach shows up under Plugins > Installed plugins with its details page opening.
+> Install DSH-Reach from source. Clone the repository, then run pnpm install --frozen-lockfile in the checkout. Run dsh plugin --profile web add . and restart DeepSeek Harness. Confirm DSH-Reach shows up under Plugins > Installed plugins with its details page opening.
 
 You see the agent confirm the restart and the details page opening.
 
@@ -44,7 +44,7 @@ Open the "Backends and credentials" card on the details page. You see one row pe
 
 You see the key box empty again. A stored key is never shown back. That is normal. A new entry overwrites the old one.
 
-2. Paste the whole cookie string from your browser into the cookie box for `x`, `bilibili`, or `xhs`. Keep it on one line. Keep the semicolons and spaces as they are.
+2. Paste the whole cookie string from your browser into the cookie box for `x`, `bilibili`, or `xhs`. Keep it on one line. Keep the semicolons and spaces as they are. Save.
 
 You see the save succeed. A single value from the cookie fails authentication.
 
@@ -88,6 +88,8 @@ The per-result summary limit belongs to `searchSummaryMaxChars` in the host pack
 
 You see the preset-standard entry.
 
+Patching by id replaces the whole key. When you write `config` for that entry, the entire `plugins` section is replaced by your version. Old children unload first. Nothing is deep-merged item by item. Copy the preset's whole `plugins` list across. Change only the `tool-web` entry.
+
 2. Copy its whole `plugins` section into the profile's `cordis.patch.yml`. Or copy it into the file that `--patch` names.
 
 You see the whole preset-standard entry in your file.
@@ -108,8 +110,6 @@ You see the whole preset-standard entry in your file.
 ```
 
 You see the new line inside the tool-web entry.
-
-Patching by id replaces the whole key. When you write `config` for that entry, the entire `plugins` section is replaced by your version. Old children unload first. Nothing is deep-merged item by item. Copy the preset's whole `plugins` list across. Change only the `tool-web` entry.
 
 4. Verify the result. Run `dsh web --patch ./cordis.patch.yml --dump-config`. This starts no instance.
 

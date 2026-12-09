@@ -32,7 +32,7 @@ dsh plugin --profile web add .
 
 让 agent 帮你装。把下面这句话发给已经装好 DSH 的 agent：
 
-> 从源码装上 DSH-Reach：git clone https://github.com/qikairo7/dsh-reach.git，进目录跑 pnpm install --frozen-lockfile，再跑 dsh plugin --profile web add .，重启 DSH，最后在“插件 > 已安装插件”里确认 DSH-Reach 在列表中、详情页能打开。
+> 从源码装上 DSH-Reach：git clone https://github.com/qikairo7/dsh-reach.git。进目录跑 pnpm install --frozen-lockfile，再跑 dsh plugin --profile web add .。重启 DSH，最后在“插件 > 已安装插件”里确认 DSH-Reach 在列表中、详情页能打开。
 
 看到：agent 回复确认重启完成，且详情页能打开。
 
@@ -44,7 +44,7 @@ dsh plugin --profile web add .
 
 看到：密钥框变空。已存的 Key 不回显，这是正常的。重填会覆盖旧值。
 
-2. 把浏览器导出的整段 Cookie 粘进 `x`、`bilibili` 或 `xhs` 的 Cookie 框。整段放在一行里，分号和空格照原样保留。
+2. 把浏览器导出的整段 Cookie 粘进 `x`、`bilibili` 或 `xhs` 的 Cookie 框。整段放在一行里，分号和空格照原样保留。点保存。
 
 看到：保存成功。只粘其中一个值会认证失败。
 
@@ -82,11 +82,13 @@ dsh plugin --profile web add .
 
 ## 提高 web_search 摘要上限
 
-`web_search` 每条摘要的上限归宿主包 `dsh-tool-web` 的 `searchSummaryMaxChars`，默认 800 字符，以宿主文档为准。同包的 `fetchMaxOutputChars` 默认 200,000，以宿主文档为准，与摘要上限是两件事。本插件设置页里的 `maxSnippetChars` 管插件喂给结果的摘要长度，改不了工具输出上限。
+`web_search` 每条摘要的上限归宿主包 `dsh-tool-web` 的 `searchSummaryMaxChars`，默认 800 字符，以宿主文档为准。同包的 `fetchMaxOutputChars` 默认 200,000，以宿主文档为准。它与摘要上限是两件事。本插件设置页里的 `maxSnippetChars` 管插件喂给结果的摘要长度，改不了工具输出上限。
 
 1. 拿现成的清单。用 `dsh <profile> --dump-config`，输出里找 `- id: preset-standard`。
 
 看到：输出里有 preset-standard 这一段。
+
+先注意：按 id 打补丁是整键替换。给这个条目写 `config` 时，`plugins` 这一整段会被换成你写的版本，旧子项先卸载，不做逐项深合并。所以下面这一步要把 preset 的 `plugins` 列表整段抄过去，只在 `tool-web` 那一段加上上限。
 
 2. 把它的 `plugins` 整段复制进 profile 的 `cordis.patch.yml`，或复制进 `--patch` 指定的覆盖文件。
 
@@ -109,8 +111,6 @@ dsh plugin --profile web add .
 
 看到：文件里 tool-web 段带有这一行。
 
-按 id 打补丁是整键替换：给这个条目写 `config` 时，`plugins` 这一整段会被换成你写的版本，旧子项先卸载，不做逐项深合并。所以要把 preset 的 `plugins` 列表整段抄过去，只在 `tool-web` 那一段加上上限。
-
 4. 核对。不启动实例，跑 `dsh web --patch ./cordis.patch.yml --dump-config`。
 
 看到：输出里 `- id: preset-standard` 段的 `tool-web` 出现 `searchSummaryMaxChars: 2000`。
@@ -125,7 +125,7 @@ dsh plugin --profile web add .
 
 1. 升 DSH 本体前，先看 README“装”一节的版本范围。
 
-看到：版本在范围内再升。
+看到：版本在范围内。
 
 2. 在检出里 `git pull`，再跑一遍 `dsh plugin --profile web add .`。
 
