@@ -50,6 +50,7 @@ const DOC_ALLOWLIST = new Set([
   '.github/TRADEMARKS.en.md',
   '.github/TRADEMARKS.md',
   'AGENTS.md',
+  'CODE-MAP.md',
   'CODE_OF_CONDUCT.md',
   'CONFIGURATION.en.md',
   'CONFIGURATION.md',

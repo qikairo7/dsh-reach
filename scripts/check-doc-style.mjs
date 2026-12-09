@@ -361,6 +361,20 @@ function c219CleaningAndTrackedDocsAreClean() {
   );
 }
 
+function C231GeneratedCodeMapIsClean() {
+  const scriptNames = new Set(Object.keys(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts ?? {}));
+  const hits = scanText(readFileSync(join(ROOT, 'CODE-MAP.md'), 'utf8'), {
+    file: 'CODE-MAP.md',
+    scriptNames,
+    pathExists: (candidate) => existsSync(join(ROOT, candidate)),
+  });
+  assert.deepEqual(
+    hits.map((hit) => `${hit.file}:${hit.line} [${hit.rule}] ${hit.snippet}`),
+    [],
+    '由脚本生成的 CODE-MAP.md 应零命中',
+  );
+}
+
 const CHECKS = [
   ['C210', c210CornerQuotesAreCaught],
   ['C211', c211ContrastPatternsAreCaught],
@@ -372,6 +386,7 @@ const CHECKS = [
   ['C217', c217EnglishSemicolonsAreCaught],
   ['C218', c218CommandsMustBeReal],
   ['C219', c219CleaningAndTrackedDocsAreClean],
+  ['C231', C231GeneratedCodeMapIsClean],
 ];
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
