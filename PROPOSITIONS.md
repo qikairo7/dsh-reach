@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 529 条命题：手写说明 529 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 539 条命题：手写说明 539 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -449,6 +449,16 @@
 | C512         | 管理路由与健康路由的注入回调把注销闭包交还宿主，调用一次就逐个 dispose 自己注册的路由。                                                                                                                                                     | scripts/check-fetch-safety.mjs             |
 | C513         | Keenable 配额拿不到实时读数时回缓存 usage，读数带 cached 标记与之前记录的 remaining。                                                                                                                                                       | scripts/check-quota-behavior.mjs           |
 | C514         | readConfigValue 对带 get() 的宿主配置取 get()，settingDefault 遇到路径缺失或类型不符的 spec 抛 TypeError 并点名 key。                                                                                                                       | scripts/check-settings-spec.mjs            |
+| C515         | B 站抓取失败按错误码分类：缺凭据报凭据缺失、风控报限流、其余码报后端错误。                                                                                                                                                                  | scripts/check-provider-contract.mjs        |
+| C516         | X 搜索映射对非对象响应报 WEB_INVALID_RESPONSE，没有条目的对象保持空结果不造假数据。                                                                                                                                                         | scripts/check-provider-contract.mjs        |
+| C517         | X 提供方守卫：凭据库抛错时不算就绪，工具关闭与空 cookie 引用在发请求前被拒。                                                                                                                                                                | scripts/check-provider-contract.mjs        |
+| C518         | 小红书 openClient 对缺 a1 或 web_session 的 cookie 报 XHS_COOKIE_MISSING，完整 cookie 打开成状态与发送器。                                                                                                                                  | scripts/check-provider-contract.mjs        |
+| C519         | X 客户端视图件：twid cookie 摘出用户 id，CookieJar.has 两侧都对，域外请求头是 cross-site。                                                                                                                                                  | scripts/check-provider-contract.mjs        |
+| C520         | X readJson：坏响应体保留自己的读失败，403 报 cookie 失效，未知 graphql 错误码归上游已变。                                                                                                                                                   | scripts/check-provider-contract.mjs        |
+| C521         | X cookie 的 JSON 数组形态解析成名字值对，坏 JSON 报 X_COOKIE_INVALID。                                                                                                                                                                      | scripts/check-provider-contract.mjs        |
+| C522         | 小红书搜索带时间筛选时请求体带上五段 filters，类型与时间标签取平台筛选档位表。                                                                                                                                                              | scripts/check-provider-contract.mjs        |
+| C523         | 小红书 readJson：429 报限流，坏响应体保留自己的读失败而不吞成上游已变。                                                                                                                                                                     | scripts/check-provider-contract.mjs        |
+| C524         | 小红书笔记标题剥掉 HTML 标签取纯文本，token 仍进笔记链接。                                                                                                                                                                                  | scripts/check-provider-contract.mjs        |
 | D1           | fallbackFailureClasses 默认取六个失败类，null 回默认，空数组全关，未知类与重复项剔除，字符串按分隔符拆，纯拼错回默认，非字符串类型也回默认。                                                                                                | scripts/check-settings-spec.mjs            |
 | D2           | 设置数值超过上限时回落默认，positiveInteger 自身不判上限，nonNegativeInteger 超过自己的上限也回落，范围顶部照常通过。                                                                                                                       | scripts/check-settings-spec.mjs            |
 | D3           | NaN 与无穷大通过无 coerce 的数值字段原样透传，语义去重阈值用 ?? 接住 NaN 也不回落。                                                                                                                                                         | scripts/check-settings-spec.mjs            |

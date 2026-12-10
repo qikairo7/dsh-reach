@@ -53,6 +53,16 @@ import {
   c462WireRequestAssembly,
   c463WireLoaderFailureDegrades,
   c464WireInjectedSenderSkipsLoader,
+  c515BiliFetchFailureCodes,
+  c516XSearchMapRejectsJunk,
+  c517XProviderGuards,
+  c518XhsOpenClientNeedsSession,
+  c519XClientViewPieces,
+  c520XClientReadJsonSurfacesRealErrors,
+  c521XCookieJsonArrayForm,
+  c522XhsSearchFiltersBody,
+  c523XhsReadJsonStatusAndReadErrors,
+  c524XhsTitleStripsMarkup,
 } from './provider-contract/cases-tools.mjs';
 
 globalThis.fetch = () => {
@@ -106,6 +116,16 @@ const CHECKS = [
   ['C507', c507Crawl4aiBalanceHeaderRecording],
   ['C508', c508ExaFetchRejectsNonHttpUrl],
   ['C509', c509ResultListRequiresAnArray],
+  ['C515', c515BiliFetchFailureCodes],
+  ['C516', c516XSearchMapRejectsJunk],
+  ['C517', c517XProviderGuards],
+  ['C518', c518XhsOpenClientNeedsSession],
+  ['C519', c519XClientViewPieces],
+  ['C520', c520XClientReadJsonSurfacesRealErrors],
+  ['C521', c521XCookieJsonArrayForm],
+  ['C522', c522XhsSearchFiltersBody],
+  ['C523', c523XhsReadJsonStatusAndReadErrors],
+  ['C524', c524XhsTitleStripsMarkup],
 ];
 
 function oneLine(message) {
