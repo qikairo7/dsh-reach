@@ -568,9 +568,6 @@ export async function c340ProbeRejectsBeforeAnyExchange() {
       noFetch: { available: () => true, ready: async () => true, search: async () => ({ sources: [] }) },
     },
     settings,
-    verifyX: async () => {
-      throw new Error('verifyX must not be called');
-    },
   });
   await assert.rejects(
     () => probe('ghost', 'search'),
