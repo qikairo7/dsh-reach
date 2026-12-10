@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { listCases, readCases, validateCases, validateLayout } from './review-eval/cases.mjs';
 import { helpText, parseArgs } from './review-eval/run.mjs';
 import { judgeFinding, parseFindings, parseOverrides, readAnswerText } from './review-eval/score.mjs';
-import { readAnswers, scoreCommand, scoreRound } from './review-eval/score.mjs';
+import { readAnswers, scoreCommand, scoreRound, summarize } from './review-eval/score.mjs';
 import { buildDispatch, cleanupRun, prepareCase, sha256Text } from './review-eval/snapshot.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -304,6 +304,85 @@ function c268HardeningReportsOverlapDuplicatesAndTamper() {
   }
 }
 
+function scratch(out, findings = {}) {
+  mkdirSync(join(out, 'findings'), { recursive: true });
+  for (const [id, text] of Object.entries(findings)) writeFileSync(join(out, 'findings', `${id}.md`), text);
+}
+
+function c381CleanupRejectsTamperedHead() {
+  const out = mkdtempSync(join(tmpdir(), 'review-eval-guard-'));
+  try {
+    const fake = fakeGit();
+    const tempRoot = join(out, 'snapshots');
+    const escaped = join(tempRoot, 'E09-../../esc-victim');
+    writeFileSync(join(out, 'run.json'), JSON.stringify({ cases: { E09: { head: '../../esc-victim', worktree: escaped } } }));
+    const refused = cleanupRun({ out, tempRoot, git: fake.git });
+    assert.ok(has(refused.problems, '拒绝删除'), '头提交带上级目录时必须拒绝删除');
+    assert.ok(!fake.calls.some((call) => call.startsWith('worktree remove')), '被拒时不许发删除命令');
+    return '头提交不是十六进制或路径跑出临时根时拒绝删除，不发命令';
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+function c382UnsealedRunsAreFlagged() {
+  const out = mkdtempSync(join(tmpdir(), 'review-eval-unsealed-'));
+  try {
+    const cases = readCases(ROOT);
+    const answers = readAnswers(ROOT, cases);
+    scratch(out, { E09: findingsText({ must: ['- scripts/pr-contract.mjs:21 的 BUDGET_ENTRY 正则只取数字'] }) });
+    writeFileSync(
+      join(out, 'run.json'),
+      JSON.stringify({ cases: { E09: { startedAt: '2026-12-10T06:05:00.000Z', finishedAt: '2026-12-10T06:22:00.000Z', nudges: 1 } } }),
+    );
+    const { doc } = scoreCommand({ root: ROOT, runDir: out, cases, answers });
+    const row = doc.results.find((entry) => entry.id === 'E09');
+    assert.equal(row.sealed, '未封存', '无封存记录要在分数表里显式标');
+    assert.ok(has(doc.warnings, 'E09'), '无封存记录要打印告警');
+    return '运行记录没有答案 sha256 时显式标未封存并告警';
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+function c383GateCoveredLeavesBothSides() {
+  const results = [
+    { id: 'E06', set: 'test', severity: 'must', verdict: 'hit', section: 'must', falsePositives: 0, excluded: 'gate-covered' },
+    { id: 'E10', set: 'test', severity: 'must', verdict: 'miss', section: 'none', falsePositives: 0, excluded: null },
+    { id: 'E08', set: 'tuning', severity: 'suggest', verdict: 'hit', section: 'must', falsePositives: 0, excluded: null },
+  ];
+  assert.deepEqual(summarize(results).test, { hits: 0, total: 1 }, 'gate-covered 不进分子也不进分母');
+  return 'gate-covered 同时排出固定测试段的分子与分母';
+}
+
+function c384ControlWithoutColumnsWarns() {
+  const out = mkdtempSync(join(tmpdir(), 'review-eval-nocols-'));
+  try {
+    const cases = readCases(ROOT);
+    const answers = readAnswers(ROOT, cases);
+    scratch(out, { C01: '# 评审结论\n\n整体没问题，没有分栏。\n' });
+    writeFileSync(join(out, 'run.json'), JSON.stringify({ cases: {} }));
+    const { doc } = scoreCommand({ root: ROOT, runDir: out, cases, answers });
+    const row = doc.results.find((entry) => entry.id === 'C01');
+    assert.equal(row.section, '无法分栏', '没有三栏标题要标无法分栏');
+    assert.ok(has(doc.warnings, 'C01'), '没有三栏标题要告警');
+    return '对照发现没有三栏标题时标无法分栏并告警，不再静默记干净';
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+function c385ParsingGapsCovered() {
+  const cases = readCases(ROOT);
+  const e09 = readAnswers(ROOT, cases).get('E09');
+  const judge = (text) => judgeFinding(e09, parseFindings(text)).verdict;
+  assert.equal(judge('  ## 必须改\n- scripts/pr-contract.mjs:21 BUDGET_ENTRY 只取数字\n'), 'hit', '前导空格的栏标题要识别');
+  assert.equal(judge('**必须改**\n- scripts/pr-contract.mjs:21 BUDGET_ENTRY 只取数字\n'), 'hit', '粗体栏名要识别');
+  assert.equal(judge('## 必须改\n- scripts/pr_contract.mjs:21 BUDGET_ENTRY 只取数字\n'), 'hit', '脚本路径下划线写法要归一');
+  assert.equal(judge('## 必须改\n- scripts/pr-contract:21 BUDGET_ENTRY 只取数字\n'), 'hit', '脚本路径缺 .mjs 要归一');
+  return '前导空格标题、粗体栏名与脚本路径的下划线/缺后缀写法都算提到';
+}
+
 const CHECKS = [
   ['C260', c260ArgumentsAreParsed],
   ['C261', c261CasesAreConsistent],
@@ -314,6 +393,11 @@ const CHECKS = [
   ['C266', c266SectionControlAndOverrides],
   ['C267', c267ScoreCommandWritesTableAndSeals],
   ['C268', c268HardeningReportsOverlapDuplicatesAndTamper],
+  ['C381', c381CleanupRejectsTamperedHead],
+  ['C382', c382UnsealedRunsAreFlagged],
+  ['C383', c383GateCoveredLeavesBothSides],
+  ['C384', c384ControlWithoutColumnsWarns],
+  ['C385', c385ParsingGapsCovered],
 ];
 
 let passed = 0;

@@ -81,14 +81,21 @@ export function prepareCase({ caseMeta, out, answers = new Map(), tempRoot = TEM
 }
 
 const normalizePath = (path) => resolve(path).replaceAll('\\', '/').toLowerCase();
+const HEAD_SHAPE = /^[0-9a-f]{7,40}$/iu;
 
 export function cleanupRun({ out, tempRoot = TEMP_ROOT, git }) {
   const round = readRound(out);
   const removed = [];
   const problems = [];
+  const root = normalizePath(tempRoot);
   for (const [id, entry] of Object.entries(round.cases)) {
     if (typeof entry.worktree !== 'string' || entry.worktree === '') continue;
-    if (normalizePath(entry.worktree) !== normalizePath(join(tempRoot, `${id}-${entry.head}`))) {
+    const expected = normalizePath(join(tempRoot, `${id}-${entry.head}`));
+    if (!HEAD_SHAPE.test(String(entry.head ?? '')) || !expected.startsWith(`${root}/`)) {
+      problems.push(`${id}: 头提交不是 7 到 40 位十六进制，或路径跑出临时根，拒绝删除`);
+      continue;
+    }
+    if (normalizePath(entry.worktree) !== expected) {
       problems.push(`${id}: 记录里的路径不在预期快照路径下，拒绝删除`);
       continue;
     }
