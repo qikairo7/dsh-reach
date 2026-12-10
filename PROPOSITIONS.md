@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 427 条命题：手写说明 71 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 432 条命题：手写说明 76 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                               | 所在脚本                                   |
@@ -366,6 +366,11 @@
 | C402         | 纯文字帖没有媒体与封面，仍判文字帖，正文为空归一成空值而不是空串。                                                                 | scripts/check-realtime-and-x-normalize.mjs |
 | C403         | 翻页游标默认取底部，要顶部时找不到就回空，藏在条目内容里的顶部游标也能找到，值为空的游标忽略。                                     | scripts/check-realtime-and-x-normalize.mjs |
 | C404         | 包了一层可见性结果的推文仍能取出编号，长文正文优先于被截断的全文，时间转 ISO，千分位计数转数字，空计数归一成空，作者回退到旧字段。 | scripts/check-realtime-and-x-normalize.mjs |
+| C410         | 进公开仓库的夹具里，请求头的凭据一律只剩占位符，授权、Cookie、签名、会话、CSRF 与各家 Key 名都算。                                 | scripts/check-e2e-fixtures.mjs             |
+| C411         | 查询串里的密钥参数进夹具前就被抹掉，只差 Key 值的两次请求在回放里算同一笔，普通参数不同则仍算两笔。                                | scripts/check-e2e-fixtures.mjs             |
+| C412         | 夹具不存响应里的 set-cookie，回放要用的限流与内容类型这类头照常保留。                                                              | scripts/check-e2e-fixtures.mjs             |
+| C413         | 每份夹具进库前都过一遍凭据形状扫描，JWT 三段、Tavily 的 tvly- 前缀、B 站与知乎 Cookie 的值都拦得下，夹具目录为空时判定失效。       | scripts/check-e2e-fixtures.mjs             |
+| C414         | 录制器只在明确要求时才读机器上的 Key，读到也只报条数；隔离用例看不到机器 Key，单 Key 用例不会被后续编号的 Key 灌进来。             | scripts/check-e2e-fixtures.mjs             |
 | D1           | （待补）                                                                                                                           | scripts/check-settings-spec.mjs            |
 | D2           | （待补）                                                                                                                           | scripts/check-settings-spec.mjs            |
 | D3           | （待补）                                                                                                                           | scripts/check-settings-spec.mjs            |

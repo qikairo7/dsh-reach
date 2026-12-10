@@ -10,8 +10,21 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURE_DIR = join(HERE, '..', 'fixtures');
 
-const HOP_BY_HOP = new Set(['connection', 'transfer-encoding', 'content-encoding', 'content-length', 'keep-alive']);
+const HOP_BY_HOP = new Set([
+  'connection',
+  'set-cookie',
+  'set-cookie2',
+  'transfer-encoding',
+  'content-encoding',
+  'content-length',
+  'keep-alive',
+]);
 const REPLAY_DNS_ADDRESS = Object.freeze({ address: '93.184.216.34', family: 4 });
+
+const SECRET_PARAM =
+  /^(?:x[-_])?(?:api[-_]?key|apikey|key|token|access[-_]?token|refresh[-_]?token|auth|authorization|secret|client[-_]?secret|password|passwd|pwd|sig|signature|cookie|session|session[-_]?id|credential)$/iu;
+const SECRET_HEADER =
+  /^(?:authorization|proxy-authorization|cookie|set-cookie|auth|pwd|csrf|appkey|accesskey|sig|signature|session|session-id|x-sig|x-signature|x-sign)$|(?:api[-_]?key|token|secret|credential|password)/u;
 
 export function fixturePath(name) {
   return join(FIXTURE_DIR, `${name}.json`);
@@ -33,9 +46,33 @@ export function saveFixture(name, exchanges) {
   writeFileSync(fixturePath(name), `${JSON.stringify(payload, null, 2)}\n`);
 }
 
+function decodeParam(name) {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
+export function canonicalUrl(url) {
+  const split = url.indexOf('?');
+  if (split < 0) return url;
+  const hashAt = url.indexOf('#', split);
+  const head = url.slice(0, split);
+  const query = url.slice(split + 1, hashAt < 0 ? undefined : hashAt);
+  const tail = hashAt < 0 ? '' : url.slice(hashAt);
+  const pairs = query.split('&').map((pair) => {
+    const equals = pair.indexOf('=');
+    if (equals <= 0) return pair;
+    const name = pair.slice(0, equals);
+    return SECRET_PARAM.test(decodeParam(name)) ? `${name}=<redacted>` : pair;
+  });
+  return `${head}?${pairs.join('&')}${tail}`;
+}
+
 function requestKey(method, url, body) {
   return createHash('sha256')
-    .update(`${method.toUpperCase()} ${url}\n${body ?? ''}`)
+    .update(`${method.toUpperCase()} ${canonicalUrl(url)}\n${body ?? ''}`)
     .digest('hex')
     .slice(0, 24);
 }
@@ -63,10 +100,8 @@ function headersObject(headers) {
 }
 
 function redact(headers) {
-  const out = { ...headers };
-  for (const key of Object.keys(out)) {
-    if (key === 'authorization' || key === 'cookie' || key.includes('api-key') || key.includes('token')) out[key] = '<redacted>';
-  }
+  const out = {};
+  for (const [key, value] of Object.entries(headers)) out[key] = SECRET_HEADER.test(key) ? '<redacted>' : value;
   return out;
 }
 
@@ -148,11 +183,12 @@ function startReplay(exchanges, { strict = true } = {}) {
     const method = (init.method ?? (typeof input === 'object' && 'method' in input ? input.method : undefined) ?? 'GET').toUpperCase();
     const body = bodyText(init.body);
     const key = requestKey(method, url, body);
+    const shown = canonicalUrl(url);
     const exchange = exchanges.get(key);
     if (exchange === undefined) {
-      misses.push({ method, url, key });
-      if (strict) throw new ReplayMissError({ method, url, body, key });
-      return new Response(JSON.stringify({ error: 'replay miss', method, url }), {
+      misses.push({ method, url: shown, key });
+      if (strict) throw new ReplayMissError({ method, url: shown, body, key });
+      return new Response(JSON.stringify({ error: 'replay miss', method, url: shown }), {
         status: 599,
         headers: { 'content-type': 'application/json', 'x-replay-miss': '1' },
       });
@@ -258,7 +294,7 @@ export function installRecorder(name) {
       key,
       request: {
         method,
-        url,
+        url: canonicalUrl(url),
         body: body === '' ? null : body,
         headers: redact(headersObject(init.headers)),
       },
@@ -276,6 +312,9 @@ export function installRecorder(name) {
     },
     save() {
       saveFixture(name, exchanges);
+    },
+    entries() {
+      return [...exchanges.values()];
     },
     count() {
       return exchanges.size;

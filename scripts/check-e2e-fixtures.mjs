@@ -1,0 +1,220 @@
+#!/usr/bin/env node
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { canonicalUrl, installRecorder } from '../e2e/lib/recorder.mjs';
+import { equal, ok, same } from './gates-lib.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const FIXTURE_DIR = join(ROOT, 'e2e', 'fixtures');
+const DEFAULT_URL = 'https://api.fixture-gate.invalid/usage';
+
+const SECRET_HEADER =
+  /^(?:authorization|proxy-authorization|cookie|set-cookie|auth|pwd|csrf|appkey|accesskey|sig|signature|session|session-id|x-sig|x-signature|x-sign)$|(?:api[-_]?key|token|secret|credential|password)/u;
+const SESSION_SHAPE = /(?:SESSDATA|d_c0|z_c0|bili_jct)=[^"'\s]{16,}/u;
+const SESSION_NAMES = ['SESSDATA', 'd_c0', 'z_c0', 'bili_jct'];
+const SESSION_VALUE = ['gate', 'probe', 'not', 'a', 'session'].join('');
+const JWT_SAMPLE = ['gateProbeJwtHeader01', 'gateProbeJwtPayload2', 'gateProbeJwtSignature'].join('.');
+const SHAPES = [
+  ['jwt', /[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/u, JWT_SAMPLE],
+  ['tavily', /tvly-[A-Za-z0-9]{8,}/u, ['tvly', ['gate', 'probe', 'value', '0123'].join('')].join('-')],
+  ['bili-cookie', SESSION_SHAPE, ['SESSDATA', SESSION_VALUE].join('=')],
+];
+const REDACTED = '<redacted>';
+const FAKE = ['gate', 'probe', 'not', 'a', 'key'].join('-');
+const FAKE_COOKIE = `${'SESSION'}=${FAKE}; ${'ct0'}=${FAKE}`;
+const MACHINE_TWO = [FAKE, 'machine', 'two'].join('-');
+const REDACTED_HEADERS = [
+  'authorization',
+  'cookie',
+  'x-api-key',
+  'auth',
+  'pwd',
+  'session-id',
+  'x-sig',
+  'x-signature',
+  'x-sign',
+  'csrf',
+  'appkey',
+  'accesskey',
+  'x-auth-token',
+  'x-csrf-token',
+];
+const CORPUS_HEADERS = {
+  Authorization: `Bearer ${FAKE}`,
+  Cookie: FAKE_COOKIE,
+  'X-Api-Key': FAKE,
+  Auth: FAKE,
+  Pwd: FAKE,
+  'Session-Id': FAKE,
+  'X-Sig': FAKE,
+  'X-Signature': FAKE,
+  'X-Sign': FAKE,
+  Csrf: FAKE,
+  Appkey: FAKE,
+  Accesskey: FAKE,
+  'X-Auth-Token': FAKE,
+  'X-Csrf-Token': FAKE,
+};
+
+const CASES = [];
+const invariant = (id, body) => CASES.push({ id, body });
+
+const jsonResponse = (body, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+async function recordBatch(requests, respond = () => jsonResponse({ ok: true })) {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => respond();
+  const recorder = installRecorder('fixture-gate-batch');
+  try {
+    for (const request of requests) await globalThis.fetch(request.url ?? DEFAULT_URL, request.init ?? {});
+  } finally {
+    recorder.restore();
+    globalThis.fetch = original;
+  }
+  return recorder;
+}
+
+async function recordOne({ url = DEFAULT_URL, init = {}, respond } = {}) {
+  const recorder = await recordBatch([{ url, init }], respond);
+  return recorder.entries();
+}
+
+function leakProblems(label, exchange) {
+  const problems = [];
+  for (const [name, value] of Object.entries(exchange.request.headers ?? {})) {
+    if (SECRET_HEADER.test(name) && value !== REDACTED) problems.push(`${label}: request header ${name} is not redacted`);
+  }
+  if (canonicalUrl(exchange.request.url) !== exchange.request.url) {
+    problems.push(`${label}: request url still carries a secret query value: ${exchange.request.url}`);
+  }
+  if (exchange.response.headers?.['set-cookie'] !== undefined) problems.push(`${label}: response set-cookie was stored`);
+  return problems;
+}
+
+function shapeHits(text) {
+  return SHAPES.filter(([, shape]) => shape.test(text)).map(([name]) => name);
+}
+
+invariant('C410', async () => {
+  const [exchange] = await recordOne({ init: { headers: CORPUS_HEADERS } });
+  ok(exchange !== undefined, 'the recorder stored no exchange for the probe request');
+  same(leakProblems('C410', exchange), [], 'the recorded request still carries a credential header');
+  const kept = REDACTED_HEADERS.filter((name) => exchange.request.headers[name] !== REDACTED);
+  same(kept, [], 'these credential header names reached the fixture unredacted');
+});
+
+invariant('C411', async () => {
+  const [exchange] = await recordOne({
+    url: `${DEFAULT_URL}?api_key=${FAKE}&window=30d&monkey=1&Key=${FAKE}`,
+  });
+  ok(exchange !== undefined, 'the recorder stored no exchange for the query-string probe');
+  equal(
+    exchange.request.url,
+    `${DEFAULT_URL}?api_key=<redacted>&window=30d&monkey=1&Key=<redacted>`,
+    'secret query parameters must be redacted while ordinary ones stay',
+  );
+  same(leakProblems('C411', exchange), [], 'the recorded url still carries a secret query value');
+  const sameSecret = await recordBatch([
+    { url: `${DEFAULT_URL}?api_key=gate-first-value` },
+    { url: `${DEFAULT_URL}?api_key=gate-second-value` },
+  ]);
+  equal(sameSecret.count(), 1, 'two requests that differ only in the secret must share one exchange key');
+  const otherValue = await recordBatch([{ url: `${DEFAULT_URL}?window=one` }, { url: `${DEFAULT_URL}?window=two` }]);
+  equal(otherValue.count(), 2, 'two requests that differ in an ordinary parameter must keep two exchange keys');
+  ok(
+    canonicalUrl(`${DEFAULT_URL}?monkey=1`) === `${DEFAULT_URL}?monkey=1`,
+    'a parameter whose name merely contains a secret word must not be touched',
+  );
+});
+
+invariant('C412', async () => {
+  const [exchange] = await recordOne({
+    respond: () =>
+      new Response('{"ok":true}', {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'set-cookie': FAKE_COOKIE,
+          'x-ratelimit-remaining': '42',
+        },
+      }),
+  });
+  ok(exchange !== undefined, 'the recorder stored no exchange for the response-header probe');
+  equal(exchange.response.headers['set-cookie'], undefined, 'a recorded response must not carry set-cookie');
+  equal(exchange.response.headers['x-ratelimit-remaining'], '42', 'ordinary response headers must be kept for replay');
+  ok(!JSON.stringify(exchange).includes(FAKE), 'the set-cookie value leaked into the recorded exchange');
+});
+
+invariant('C413', async () => {
+  const shapeMisses = SHAPES.filter(([, shape, sample]) => !shape.test(sample)).map(([name]) => name);
+  same(shapeMisses, [], 'these credential shapes no longer match their own sample, so the fixture scan would stay quiet');
+  const sessionMisses = SESSION_NAMES.filter((name) => !SESSION_SHAPE.test([name, SESSION_VALUE].join('=')));
+  same(sessionMisses, [], 'these cookie names no longer match the cookie shape, so a leaked cookie value would pass');
+  const names = readdirSync(FIXTURE_DIR)
+    .filter((name) => name.endsWith('.json'))
+    .sort();
+  ok(names.length > 0, 'no fixture file was found, so the scan proves nothing');
+  const problems = [];
+  for (const name of names) {
+    const text = readFileSync(join(FIXTURE_DIR, name), 'utf8');
+    let fixture;
+    try {
+      fixture = JSON.parse(text);
+    } catch (error) {
+      problems.push(`${name}: not valid JSON (${String(error?.message ?? error)})`);
+      continue;
+    }
+    if (fixture.case !== name.slice(0, -'.json'.length)) problems.push(`${name}: the case name inside does not match the file name`);
+    if (!Array.isArray(fixture.exchanges)) problems.push(`${name}: exchanges is not an array`);
+    else for (const exchange of fixture.exchanges) problems.push(...leakProblems(name, exchange));
+    for (const shape of shapeHits(text)) problems.push(`${name}: the fixture text matches the ${shape} credential shape`);
+  }
+  same(problems, [], `the committed fixtures carry credentials: ${problems.join(' | ')}`);
+});
+
+invariant('C414', async () => {
+  const { recordArgs, recordEnv } = await import('../e2e/record.mjs');
+  const caseKey = [FAKE, 'case'].join('-');
+  const pinnedOnly = [FAKE, 'pinned'].join('-');
+  const machineKey = [FAKE, 'machine', 'one'].join('-');
+  const numbered = [FAKE, 'machine', 'two'].join('-');
+  const machine = { TAVILY_API_KEY: machineKey, ZHIPU_KEY: MACHINE_TWO, TAVILY_API_KEY_2: numbered };
+  const pinned = { TAVILY_API_KEY: caseKey, PINNED_ONLY_KEY: pinnedOnly };
+  same(
+    recordEnv({ env: pinned }, machine, false),
+    { TAVILY_API_KEY: caseKey, PINNED_ONLY_KEY: pinnedOnly },
+    'without --with-env the recorder must stay keyless apart from the keys a case pins itself',
+  );
+  same(
+    recordEnv({ env: pinned }, machine, true),
+    { TAVILY_API_KEY: machineKey, PINNED_ONLY_KEY: pinnedOnly, ZHIPU_KEY: MACHINE_TWO, TAVILY_API_KEY_2: numbered },
+    'with --with-env the machine key must win over a replay placeholder while a case-only key survives',
+  );
+  same(
+    recordEnv({ env: pinned, singleKey: 'TAVILY_API_KEY' }, machine, true),
+    { TAVILY_API_KEY: machineKey, PINNED_ONLY_KEY: pinnedOnly, ZHIPU_KEY: MACHINE_TWO },
+    'a single-key case must drop the numbered machine refs so a recording only sees one key',
+  );
+  same(recordEnv({ isolatedEnv: true, env: pinned }, machine, true), pinned, 'an isolated case must not see machine keys');
+  same(recordArgs(['--with-env', 'quota']), { withEnv: true, filters: ['quota'] }, 'the flag must not be mistaken for a case filter');
+  same(recordArgs(['quota']), { withEnv: false, filters: ['quota'] }, 'a bare filter must not turn the environment on');
+});
+
+let passed = 0;
+let failed = 0;
+for (const { id, body } of CASES) {
+  try {
+    await body();
+    passed += 1;
+    console.log(`${id} ok`);
+  } catch (error) {
+    failed += 1;
+    console.log(`${id} FAIL: ${String(error?.message ?? error).split('\n')[0]}`);
+  }
+}
+console.log(`passed ${passed} / failed ${failed} / skipped 0`);
+if (failed > 0) process.exitCode = 1;
