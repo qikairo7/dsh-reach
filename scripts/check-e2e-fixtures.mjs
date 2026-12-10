@@ -23,6 +23,7 @@ const SHAPES = [
   ['bili-cookie', SESSION_SHAPE, ['SESSDATA', SESSION_VALUE].join('=')],
 ];
 const REDACTED = '<redacted>';
+const ACCOUNT_HEADERS = ['github-authentication-token-expiration', 'x-oauth-scopes'];
 const FAKE = ['gate', 'probe', 'not', 'a', 'key'].join('-');
 const FAKE_COOKIE = `${'SESSION'}=${FAKE}; ${'ct0'}=${FAKE}`;
 const MACHINE_TWO = [FAKE, 'machine', 'two'].join('-');
@@ -92,6 +93,10 @@ function leakProblems(label, exchange) {
     problems.push(`${label}: request url still carries a secret query value: ${exchange.request.url}`);
   }
   if (exchange.response.headers?.['set-cookie'] !== undefined) problems.push(`${label}: response set-cookie was stored`);
+  for (const name of ACCOUNT_HEADERS) {
+    if (exchange.response.headers?.[name] !== undefined)
+      problems.push(`${label}: response header ${name} carries account metadata and must not be stored`);
+  }
   return problems;
 }
 
@@ -147,6 +152,28 @@ invariant('C412', async () => {
   equal(exchange.response.headers['set-cookie'], undefined, 'a recorded response must not carry set-cookie');
   equal(exchange.response.headers['x-ratelimit-remaining'], '42', 'ordinary response headers must be kept for replay');
   ok(!JSON.stringify(exchange).includes(FAKE), 'the set-cookie value leaked into the recorded exchange');
+  const [accountExchange] = await recordOne({
+    respond: () =>
+      new Response('{"ok":true}', {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'github-authentication-token-expiration': '2030-01-01 00:00:00 UTC',
+          'x-oauth-scopes': 'repo, delete_repo',
+        },
+      }),
+  });
+  equal(
+    accountExchange.response.headers['github-authentication-token-expiration'],
+    undefined,
+    'the token expiration date must not be stored in a fixture',
+  );
+  equal(accountExchange.response.headers['x-oauth-scopes'], undefined, 'the oauth scope list must not be stored in a fixture');
+  equal(
+    accountExchange.response.headers['content-type'],
+    'application/json',
+    'ordinary response headers must survive the account-header drop',
+  );
 });
 
 invariant('C413', async () => {

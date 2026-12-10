@@ -1,0 +1,47 @@
+{
+  "case": "quota-github",
+  "recordedAt": "2026-12-10T09:21:44.679Z",
+  "exchanges": [
+    {
+      "key": "9a209d11257f90aa156967c8",
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/rate_limit",
+        "body": null,
+        "headers": {
+          "accept": "application/json",
+          "authorization": "<redacted>"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "ETag, Link, Location, Retry-After, X-GitHub-OTP, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Used, X-RateLimit-Resource, X-RateLimit-Reset, X-OAuth-Scopes, X-Accepted-OAuth-Scopes, X-Poll-Interval, X-GitHub-Media-Type, X-GitHub-SSO, X-GitHub-Request-Id, Deprecation, Sunset, Warning",
+          "cache-control": "no-cache",
+          "content-security-policy": "default-src 'none'",
+          "content-type": "application/json; charset=utf-8",
+          "date": "Thu, 10 Dec 2026 09:21:50 GMT",
+          "referrer-policy": "origin-when-cross-origin, strict-origin-when-cross-origin",
+          "server": "github.com",
+          "strict-transport-security": "max-age=31536000; includeSubdomains; preload",
+          "vary": "Accept-Encoding, Accept, X-Requested-With",
+          "x-accepted-oauth-scopes": "",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "deny",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-edge-region": "southeastasia",
+          "x-github-media-type": "github.v3",
+          "x-github-request-id": "ED7A:0F08:15A58:239AE:6B1A6F2E",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "5000",
+          "x-ratelimit-reset": "1796898110",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "0",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"resources\":{\"core\":{\"limit\":5000,\"used\":0,\"remaining\":5000,\"reset\":1796898110},\"search\":{\"limit\":30,\"used\":0,\"remaining\":30,\"reset\":1796894570},\"graphql\":{\"limit\":5000,\"used\":0,\"remaining\":5000,\"reset\":1796898110},\"integration_manifest\":{\"limit\":5000,\"used\":0,\"remaining\":5000,\"reset\":1796898110},\"source_import\":{\"limit\":100,\"used\":0,\"remaining\":100,\"reset\":1796894570},\"code_scanning_autofix\":{\"limit\":10,\"used\":0,\"remaining\":10,\"reset\":1796894570},\"actions_runner_registration\":{\"limit\":10000,\"used\":0,\"remaining\":10000,\"reset\":1796898110},\"scim\":{\"limit\":15000,\"used\":0,\"remaining\":15000,\"reset\":1796898110},\"dependency_snapshots\":{\"limit\":100,\"used\":0,\"remaining\":100,\"reset\":1796894570},\"dependency_sbom\":{\"limit\":100,\"used\":0,\"remaining\":100,\"reset\":1796894570},\"audit_log\":{\"limit\":1750,\"used\":0,\"remaining\":1750,\"reset\":1796898110},\"audit_log_streaming\":{\"limit\":15,\"used\":0,\"remaining\":15,\"reset\":1796898110},\"code_search\":{\"limit\":10,\"used\":0,\"remaining\":10,\"reset\":1796894570},\"copilot_usage_records\":{\"limit\":1750,\"used\":0,\"remaining\":1750,\"reset\":1796898110},\"enterprise_token_inventory\":{\"limit\":1750,\"used\":0,\"remaining\":1750,\"reset\":1796898110}},\"rate\":{\"limit\":5000,\"used\":0,\"remaining\":5000,\"reset\":1796898110}}"
+      }
+    }
+  ]
+}

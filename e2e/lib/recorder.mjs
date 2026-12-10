@@ -19,6 +19,7 @@ const HOP_BY_HOP = new Set([
   'content-length',
   'keep-alive',
 ]);
+const ACCOUNT_METADATA_HEADERS = new Set(['github-authentication-token-expiration', 'x-oauth-scopes']);
 const REPLAY_DNS_ADDRESS = Object.freeze({ address: '93.184.216.34', family: 4 });
 
 const SECRET_PARAM =
@@ -110,7 +111,7 @@ function responseHeaders(headers) {
   if (headers === undefined || headers === null) return out;
   headers.forEach((value, key) => {
     const lower = String(key).toLowerCase();
-    if (HOP_BY_HOP.has(lower)) return;
+    if (HOP_BY_HOP.has(lower) || ACCOUNT_METADATA_HEADERS.has(lower)) return;
     out[lower] = String(value);
   });
   return out;

@@ -1,0 +1,36 @@
+{
+  "case": "quota-zhihu",
+  "recordedAt": "2026-12-10T09:21:44.814Z",
+  "exchanges": [
+    {
+      "key": "121301c7763c6bff016ce7a3",
+      "request": {
+        "method": "GET",
+        "url": "https://developer.zhihu.com/api/v1/quota?APIIDs=global_search%2Czhihu_search",
+        "body": null,
+        "headers": {
+          "accept": "application/json",
+          "authorization": "<redacted>",
+          "x-request-timestamp": "1796894504"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "alt-svc": "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000,h3-Q050=\":443\"; ma=2592000,quic=\":443\"; ma=2592000; v=\"46,43\"",
+          "content-type": "application/json",
+          "date": "Thu, 10 Dec 2026 09:21:50 GMT",
+          "eo-cache-status": "MISS",
+          "eo-log-uuid": "14655694721953602112",
+          "referrer-policy": "no-referrer-when-downgrade",
+          "server": "BLB/25.12.0.2",
+          "vary": "Accept-Encoding",
+          "x-dayu-backend-response": "0.05",
+          "x-secng-response": "0.049999952316284",
+          "zhi-request-id": "14655694721953602112"
+        },
+        "body": "{\"Code\":0,\"Message\":\"success\",\"Data\":[{\"APIID\":\"global_search\",\"APIName\":\"全网搜索\",\"TotalQuota\":5000,\"TotalUsed\":0,\"RemainingQuota\":5000},{\"APIID\":\"zhihu_search\",\"APIName\":\"知乎搜索\",\"TotalQuota\":5000,\"TotalUsed\":0,\"RemainingQuota\":5000}]}\n"
+      }
+    }
+  ]
+}
