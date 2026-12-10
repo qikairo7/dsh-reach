@@ -17,7 +17,7 @@
     "C69"
   ],
   "scripts/check-cache-keys.mjs": ["C26", "C329", "C450", "C53", "C6", "C7", "D16", "D16b"],
-  "scripts/check-commit-title.mjs": ["C113", "C114", "C115", "C116", "C117"],
+  "scripts/check-commit-title.mjs": ["C113", "C114", "C115", "C116", "C117", "C480", "C481", "C482", "C483", "C484"],
   "scripts/check-coverage.mjs": ["C202", "C203", "C204", "C270", "C271", "C272", "C273", "C274", "C275"],
   "scripts/check-credential-leaks.mjs": ["L1", "L2", "L3", "L4", "L5"],
   "scripts/check-dangerous-apis.mjs": ["C146", "C147", "C181"],
