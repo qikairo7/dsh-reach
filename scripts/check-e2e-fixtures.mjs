@@ -231,6 +231,48 @@ invariant('C414', async () => {
   same(recordArgs(['quota']), { withEnv: false, filters: ['quota'] }, 'a bare filter must not turn the environment on');
 });
 
+invariant('C492', async () => {
+  const { main, recordStartup } = await import('../e2e/record.mjs');
+  same(recordStartup(['--help']), { usage: true, exitCode: 0 }, '--help must print the usage and exit 0');
+  same(recordStartup([]), { usage: true, exitCode: 2 }, 'no filter must refuse to record and exit 2');
+  same(recordStartup(['--with-env']), { usage: true, exitCode: 2 }, '--with-env alone is still a run without filters');
+  same(recordStartup(['quota']), { usage: false, withEnv: false, filters: ['quota'] }, 'a filter keeps the run going');
+  same(
+    recordStartup(['--with-env', 'quota']),
+    { usage: false, withEnv: true, filters: ['quota'] },
+    'the flag next to a filter keeps the run going',
+  );
+  const lines = [];
+  const originalLog = console.log;
+  const originalError = console.error;
+  const previousExitCode = process.exitCode;
+  console.log = (line) => lines.push(['stdout', line]);
+  console.error = (line) => lines.push(['stderr', line]);
+  try {
+    process.exitCode = undefined;
+    await main(['--help']);
+    equal(process.exitCode, 0, 'main(--help) must exit 0');
+    ok(
+      lines.some(([stream, line]) => stream === 'stdout' && line.includes('用法')),
+      'main(--help) prints the usage on stdout',
+    );
+    lines.length = 0;
+    process.exitCode = undefined;
+    await main([]);
+    equal(process.exitCode, 2, 'main([]) must exit 2');
+    ok(lines.length > 0 && lines.every(([stream]) => stream === 'stderr'), 'the refusal goes to stderr');
+    ok(
+      lines.some(([, line]) => line.includes('用法')),
+      'the refusal carries the usage',
+    );
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+    process.exitCode = previousExitCode;
+  }
+  return 'record.mjs --help exits 0 with the usage; running it with no filter refuses with exit 2 and records nothing';
+});
+
 let passed = 0;
 let failed = 0;
 for (const { id, body } of CASES) {

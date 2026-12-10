@@ -336,6 +336,34 @@ invariant('C335', () => {
   equal(message, '签名的隔离上下文不执行服务端下发的程序', 'the sandbox must refuse to run a server-issued program');
 });
 
+invariant('C493', async () => {
+  const inherited = fc.constantFrom(
+    'toString',
+    'constructor',
+    'hasOwnProperty',
+    'valueOf',
+    'toLocaleString',
+    'isPrototypeOf',
+    'propertyIsEnumerable',
+    '__proto__',
+  );
+  await fc.assert(
+    fc.asyncProperty(inherited, async (sort) => {
+      const calls = [];
+      const client = {
+        graphqlPostQuery: async (operation, variables, options) => {
+          calls.push({ variables, options });
+          return { data: {} };
+        },
+      };
+      const result = await searchTweets(client, { query: 'quiet harbor', sort });
+      equal(calls[0].variables.product, 'Top', 'an inherited property name must fall back to the Top product');
+      equal(calls[0].variables.rawQuery, 'quiet harbor', 'the query must still reach rawQuery verbatim');
+      equal(result.results.length, 0, 'the empty timeline must normalize into no results');
+    }),
+  );
+});
+
 let passed = 0;
 let failed = 0;
 let skipped = 0;

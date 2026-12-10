@@ -298,8 +298,17 @@ export async function c287DirectFetchClassifiesCancellationAndTimeout() {
   const empty = providerWith(async () => undefined);
   await assert.rejects(
     () => empty.fetch({ url: 'https://empty.example/' }),
-    (error) => error.code === 'WEB_PROVIDER_ERROR' && /HTTP fetch failed/u.test(error.message),
-    '传输层回 undefined 时按上游错误收口',
+    (error) => error.code === 'WEB_PROVIDER_ERROR' && /HTTP fetch produced no response/u.test(error.message),
+    '传输层回 undefined 时按缺响应收口，错误消息不再借 TypeError 原文',
+  );
+}
+
+export async function c491DirectFetchNamesTheMissingResponse() {
+  const empty = providerWith(async () => undefined);
+  await assert.rejects(
+    () => empty.fetch({ url: 'https://empty.example/' }),
+    (error) => error.code === 'WEB_PROVIDER_ERROR' && /HTTP fetch produced no response/u.test(error.message),
+    '传输层没有给出响应时要报人话，不能带 TypeError 原文',
   );
 }
 

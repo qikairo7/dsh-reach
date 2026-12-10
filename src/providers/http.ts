@@ -25,6 +25,7 @@ interface RoutedFetchRequest extends WebFetchRequest {
 type HostLookup = (hostname: string) => Promise<readonly (string | { readonly address?: unknown; readonly family?: number })[]>;
 
 type PinnedResponse = Awaited<ReturnType<typeof fetchPinned>>;
+type ResolvedAddresses = Awaited<ReturnType<typeof assertPublicHttpUrl>>;
 
 function errorName(error: unknown): string | undefined {
   return error !== null && typeof error === 'object' && 'name' in error && typeof error.name === 'string' ? error.name : undefined;
@@ -96,12 +97,50 @@ export class HttpFetchProvider {
     return true;
   }
 
+  private async fetchWithRedirects(
+    firstUrl: string,
+    addresses: ResolvedAddresses,
+    settings: HttpRouterSettings,
+    requestSignal: AbortSignal,
+  ): Promise<{ response: PinnedResponse; url: string }> {
+    let current = firstUrl;
+    let resolved = addresses;
+    for (let hop = 0; ; hop += 1) {
+      const response = await this.fetchImpl(current, {
+        addresses: resolved,
+        viaHostProxy: settings.fetchViaHostProxy === true,
+        redirect: 'manual',
+        headers: {
+          'user-agent': USER_AGENT,
+          accept: 'text/html,application/xhtml+xml,text/plain,*/*',
+        },
+        signal: requestSignal,
+      });
+      if (response === undefined) {
+        throw webError('HTTP fetch produced no response', 'WEB_PROVIDER_ERROR');
+      }
+      if (!REDIRECT_STATUSES.has(response.status)) return { response, url: current };
+      const location = response.headers.get('location');
+      if (location === null) return { response, url: current };
+      await response.body?.cancel().catch(() => {});
+      if (hop === MAX_REDIRECTS) {
+        throw webError(`HTTP fetch exceeded ${MAX_REDIRECTS} redirects`, 'WEB_REDIRECT_BLOCKED');
+      }
+      const next = new URL(location, current);
+      if (next.protocol !== 'http:' && next.protocol !== 'https:') {
+        throw webError('HTTP fetch redirected to a non-HTTP URL', 'WEB_REDIRECT_BLOCKED');
+      }
+      resolved = await assertPublicHttpUrl(next.href, { lookup: this.lookup });
+      current = next.href;
+    }
+  }
+
   async fetch(request: RoutedFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
     const settings = this.settings();
     if (!isHTTPURL(request.url)) {
       throw webError('url must be an absolute HTTP(S) URL', 'WEB_INVALID_URL');
     }
-    let addresses = await assertPublicHttpUrl(request.url, { lookup: this.lookup });
+    const addresses = await assertPublicHttpUrl(request.url, { lookup: this.lookup });
     const startedAt = Date.now();
     const timeoutMs = attemptTimeoutMs(settings.requestTimeoutMs, request.fetchDeadlineAt, Date.now());
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -114,34 +153,9 @@ export class HttpFetchProvider {
       );
     const callerCancelled = () => signal?.aborted === true && signal.reason?.name !== 'TimeoutError';
 
-    let current = request.url;
-    let response: PinnedResponse | undefined;
+    let outcome: { response: PinnedResponse; url: string };
     try {
-      for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-        response = await this.fetchImpl(current, {
-          addresses,
-          viaHostProxy: settings.fetchViaHostProxy === true,
-          redirect: 'manual',
-          headers: {
-            'user-agent': USER_AGENT,
-            accept: 'text/html,application/xhtml+xml,text/plain,*/*',
-          },
-          signal: requestSignal,
-        });
-        if (!REDIRECT_STATUSES.has(response.status)) break;
-        const location = response.headers.get('location');
-        if (location === null) break;
-        await response.body?.cancel().catch(() => {});
-        if (hop === MAX_REDIRECTS) {
-          throw webError(`HTTP fetch exceeded ${MAX_REDIRECTS} redirects`, 'WEB_REDIRECT_BLOCKED');
-        }
-        const next = new URL(location, current);
-        if (next.protocol !== 'http:' && next.protocol !== 'https:') {
-          throw webError('HTTP fetch redirected to a non-HTTP URL', 'WEB_REDIRECT_BLOCKED');
-        }
-        addresses = await assertPublicHttpUrl(next.href, { lookup: this.lookup });
-        current = next.href;
-      }
+      outcome = await this.fetchWithRedirects(request.url, addresses, settings, requestSignal);
     } catch (error) {
       if (errorName(error) === 'WebError') throw error;
       if (callerCancelled()) {
@@ -152,10 +166,7 @@ export class HttpFetchProvider {
       }
       throw webError(`HTTP fetch failed: ${errorMessage(error)}`, 'WEB_PROVIDER_ERROR', { cause: error });
     }
-
-    if (response === undefined) {
-      throw webError('HTTP fetch produced no response', 'WEB_PROVIDER_ERROR');
-    }
+    const { response, url: current } = outcome;
     if (response.status === 403 || response.status === 429 || response.status >= 500) {
       const failure: Error & { code: string; status?: number } = webError(
         `HTTP fetch failed (HTTP ${response.status})`,

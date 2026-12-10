@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 543 条命题：手写说明 543 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 547 条命题：手写说明 547 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -438,6 +438,10 @@
 | C487         | B 站的请求头里 sec-ch-ua 逐字等于按 UA 大版本号生成的品牌列表，且 UA 大版本与 TLS 档位相等。                                                                                                                                                | scripts/check-provider-contract.mjs        |
 | C488         | 小红书的 UA 大版本与其 TLS 档位相等，它不发 sec-ch-ua，没有可漂移的品牌列表。                                                                                                                                                               | scripts/check-provider-contract.mjs        |
 | C489         | 生成函数对 120、131、146、149、158 五个大版本的输出钉死，其中 158 与本机真实 Chrome 逐字一致，改算法任何一位都会红。                                                                                                                        | scripts/check-provider-contract.mjs        |
+| C490         | open-pr.mjs 认得 --help，单独传入时把用法打到标准输出并退出码 0；未知旗标照旧退出码 1，消息与用法都走标准错误。                                                                                                                             | scripts/check-open-pr.mjs                  |
+| C491         | HTTP 直连抓取在传输层没有给出响应时报缺响应的人话，归类 WEB_PROVIDER_ERROR，错误消息里不再混入 TypeError 原文。                                                                                                                             | scripts/check-fetch-safety.mjs             |
+| C492         | e2e/record.mjs 认得 --help 并以退出码 0 打印用法；不带任何筛选参数时打印用法并以退出码 2 收场，一条夹具都不录。                                                                                                                             | scripts/check-e2e-fixtures.mjs             |
+| C493         | X 搜索的 sort 查表只认自有属性，toString 这类继承属性名也回退到 Top，不再从原型链拿到函数。                                                                                                                                                 | scripts/check-property-laws.mjs            |
 | C500         | 前缀正则按 /iu 折叠进来但 URL 解析器拒绝的 scheme（如 U+017F 冒充 s）原样返回，只跳过这一条链接，不拖垮整次 Bing 搜索。                                                                                                                     | scripts/check-provider-contract.mjs        |
 | C505         | AnySearch 超时按操作分流出抓取超时码，非客户端错误兜底成 provider 错误且消息保真，空正文抓取报 invalid response。                                                                                                                           | scripts/check-provider-contract.mjs        |
 | C506         | Keenable 抓取在 page.truncated 为真或 total_chars 超过正文长度时把结果标为截断，完整页保持不截断。                                                                                                                                          | scripts/check-provider-contract.mjs        |

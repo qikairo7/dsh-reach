@@ -8,6 +8,8 @@ import { FlowError, execRunner } from './pr-flow-lib.mjs';
 
 export const REPO = 'qikairo7/dsh-reach';
 export const ISSUE_TYPE_ID = 'IT_kwDOB-1FKs4XTiaH';
+export const OPEN_PR_USAGE =
+  '用法：node scripts/open-pr.mjs --title <标题> --body-file <文件> --label <标签> --milestone <里程碑名> --tracking <跟踪议题号> --branch <分支名> [--issue <已有子议题号>]（--help 打印本用法）';
 const UPDATE_QUERY = 'mutation($id: ID!, $type: ID!) { updateIssue(input: { id: $id, issueTypeId: $type }) { issue { number } } }';
 const ATTACH_QUERY = 'mutation($i: ID!, $s: ID!) { addSubIssue(input: { issueId: $i, subIssueId: $s }) { issue { number } } }';
 const FLAGS = {
@@ -135,14 +137,17 @@ export async function runOpenPr(run, opts) {
 }
 
 async function main() {
+  const argv = process.argv.slice(2);
+  if (argv.includes('--help')) {
+    console.log(OPEN_PR_USAGE);
+    return;
+  }
   let parsed;
   try {
-    parsed = parseOpenPrArgs(process.argv.slice(2));
+    parsed = parseOpenPrArgs(argv);
   } catch (error) {
     console.error(error.message);
-    console.error(
-      '用法：node scripts/open-pr.mjs --title <标题> --body-file <文件> --label <标签> --milestone <里程碑名> --tracking <跟踪议题号> --branch <分支名> [--issue <已有子议题号>]',
-    );
+    console.error(OPEN_PR_USAGE);
     process.exitCode = 1;
     return;
   }
