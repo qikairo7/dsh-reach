@@ -7,6 +7,7 @@ import type { CacheSettings } from '../cache.ts';
 import { providerEntry } from '../catalog.ts';
 import { htmlToText } from '../clean.ts';
 import { classifyIntent, fastOrder } from '../intent.ts';
+import type { SearchIntent } from '../intent.ts';
 import { routingFacts } from '../routing.ts';
 import type { RoutingFacts } from '../routing.ts';
 import { SITE_BACKENDS } from '../query.ts';
@@ -204,9 +205,22 @@ export class AutoSearchProvider {
     const intent = classifyIntent(request.query, Date.now());
     const routed: RoutedSearchRequest = { ...request, routing: routingFacts(request.query, settings, intent) };
     const cacheKey = searchCacheKey(settings, request);
-    const cached = this.cache.read(cacheKey, settings);
-    if (cached !== undefined) return cached;
+    return this.cache.run(cacheKey, settings, signal, () =>
+      this.loadSearch(request, routed, settings, cacheKey, requestSignal, deadline, mode, intent, signal),
+    );
+  }
 
+  private async loadSearch(
+    request: RoutedSearchRequest,
+    routed: RoutedSearchRequest,
+    settings: RouterSettings,
+    cacheKey: string,
+    requestSignal: AbortSignal,
+    deadline: AbortSignal,
+    mode: string,
+    intent: SearchIntent,
+    signal: AbortSignal | undefined,
+  ): Promise<WebSearchResult> {
     const realtime = await realtimeSearch(request.query, settings, requestSignal);
     if (realtime !== undefined) {
       this.cache.write(cacheKey, realtime, settings);
@@ -331,9 +345,6 @@ export class AutoFetchProvider {
       effectiveOrder = ['bilibili', ...effectiveOrder.filter((name) => name !== 'bilibili')];
     }
     const cacheKey = fetchCacheKey(settings, request, effectiveOrder);
-    const cached = this.cache.read(cacheKey, settings);
-    if (cached !== undefined) return cached;
-
     const startedAt = Date.now();
     const deadlineMs = fetchDeadlineMs(settings);
     const deadlineAt = startedAt + deadlineMs;
@@ -345,7 +356,7 @@ export class AutoFetchProvider {
       remainingMs(deadlineAt, Date.now()),
     );
     const requestSignal = signal === undefined ? deadlineController.signal : AbortSignal.any([signal, deadlineController.signal]);
-    try {
+    const loadFetch = async (): Promise<WebFetchResult> => {
       const siteResult =
         siteProvider === undefined
           ? undefined
@@ -372,6 +383,9 @@ export class AutoFetchProvider {
         this.cache.write(cacheKey, result, settings);
       }
       return result;
+    };
+    try {
+      return await this.cache.run(cacheKey, settings, signal, loadFetch);
     } catch (error) {
       if (deadlineController.signal.aborted === true && !signal?.aborted && !hasErrorCode(error, 'WEB_FETCH_TIMEOUT')) {
         throw webError(

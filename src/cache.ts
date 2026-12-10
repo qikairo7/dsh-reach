@@ -1,8 +1,15 @@
+import { webError } from './errors.ts';
 import type { Clock } from './deadline.ts';
 
 interface CacheEntry<T> {
   at: number;
   value: T;
+}
+
+interface CacheInflight<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
 }
 
 export class TtlLruCache<T = unknown> {
@@ -58,11 +65,15 @@ export type CacheSettings = Record<CacheField, number>;
 export class ResultCache<T = unknown> {
   declare fields: CapabilityCacheFields;
   declare store: TtlLruCache<T>;
+  declare capability: CacheCapability;
+  declare inflight: Map<string, CacheInflight<T>>;
 
   constructor(capability: CacheCapability, clock: Clock) {
     this.fields = CAPABILITY_CACHE_FIELDS[capability];
     if (this.fields === undefined) throw new TypeError(`unknown cache capability: ${capability}`);
+    this.capability = capability;
     this.store = new TtlLruCache(clock);
+    this.inflight = new Map();
   }
 
   read(key: string, settings: CacheSettings): T | undefined {
@@ -71,5 +82,62 @@ export class ResultCache<T = unknown> {
 
   write(key: string, value: T, settings: CacheSettings): void {
     this.store.set(key, value, settings[this.fields.maxEntries]);
+  }
+
+  async run(key: string, settings: CacheSettings, signal: AbortSignal | undefined, load: () => Promise<T>): Promise<T> {
+    const cached = this.read(key, settings);
+    if (cached !== undefined) return cached;
+    const inflight = this.inflight.get(key);
+    if (inflight !== undefined) return this.follow(inflight, load, signal);
+    return this.lead(key, load);
+  }
+
+  private lead(key: string, load: () => Promise<T>): Promise<T> {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((set, fail) => {
+      resolve = set;
+      reject = fail;
+    });
+    promise.catch(() => {});
+    const entry = { promise, resolve, reject };
+    this.inflight.set(key, entry);
+    return (async () => {
+      try {
+        const value = await load();
+        resolve(value);
+        return value;
+      } catch (error) {
+        reject(error);
+        throw error;
+      } finally {
+        if (this.inflight.get(key) === entry) this.inflight.delete(key);
+      }
+    })();
+  }
+
+  private async follow(inflight: CacheInflight<T>, load: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    let onAbort = () => {};
+    const race =
+      signal === undefined
+        ? inflight.promise
+        : Promise.race([
+            inflight.promise,
+            new Promise<never>((_resolve, reject) => {
+              onAbort = () => reject(webError(`Web ${this.capability} aborted`, 'WEB_ABORTED', { cause: signal.reason }));
+              if (signal.aborted === true) onAbort();
+              else signal.addEventListener('abort', onAbort, { once: true });
+            }),
+          ]);
+    try {
+      return await race;
+    } catch {
+      if (signal?.aborted === true) {
+        throw webError(`Web ${this.capability} aborted`, 'WEB_ABORTED', { cause: signal.reason });
+      }
+      return load();
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
   }
 }
