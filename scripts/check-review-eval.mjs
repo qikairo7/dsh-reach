@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { listCases, readCases, validateCases } from './review-eval/cases.mjs';
 import { helpText, parseArgs } from './review-eval/run.mjs';
+import { buildDispatch, cleanupRun, prepareCase, sha256Text } from './review-eval/snapshot.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const full = (short) => `${short}${'0'.repeat(40 - short.length)}`;
@@ -44,6 +48,7 @@ function fakeGit(options = {}) {
     }
     if (args[0] === 'rev-parse') return full(args[2].replace(/\^\{commit\}$/u, ''));
     if (args[0] === 'merge-base') return full(pinned.get(args[2]) ?? 'fffffff');
+    if (args[0] === 'worktree') return '';
     throw new Error(`fake git: unexpected call ${args.join(' ')}`);
   };
   return { git, calls };
@@ -52,14 +57,17 @@ function fakeGit(options = {}) {
 function c260ArgumentsAreParsed() {
   assert.equal(parseArgs(['--list']).command, 'list', '--list 应解析成 list');
   assert.equal(parseArgs(['--help']).command, 'help', '--help 应解析成 help');
-  assert.ok(
-    parseArgs(['--prepare']).errors.some((line) => line.includes('--prepare')),
-    '还没实现的子命令要报未知参数',
-  );
+  const prepare = parseArgs(['--prepare', '--case', 'E09', '--out', 'C:/tmp/run-1']);
+  assert.equal(prepare.caseId, 'E09', '--case 的值没解析出来');
+  assert.equal(prepare.out, 'C:/tmp/run-1', '--out 的值没解析出来');
+  assert.equal(parseArgs(['--cleanup', '--run', 'C:/tmp/run-1']).run, 'C:/tmp/run-1', '--run 的值没解析出来');
+  assert.ok(parseArgs(['--prepare']).errors.length >= 2, '缺 --case 与 --out 都要报出来');
+  assert.throws(() => parseArgs(['--prepare', '--case', 'E09', '--out']), /缺少取值/u, '取值缺位应抛错');
   assert.ok(parseArgs(['--list', '--help']).errors.length >= 1, '同时给两个命令要报出来');
   assert.ok(parseArgs(['E01']).errors.length >= 1, '多余的位置参数要报出来');
   assert.ok(helpText().includes('--list'), '帮助要写清 --list');
-  return '--list 与 --help 解析正确，未实现子命令、命令冲突与多余参数都报错';
+  assert.ok(helpText().includes('--prepare') && helpText().includes('--cleanup'), '帮助要写清 --prepare 与 --cleanup');
+  return '四个子命令与取值缺位、命令冲突、多余参数都按约定解析';
 }
 
 function c261CasesAreConsistent() {
@@ -149,10 +157,64 @@ function c262ReachabilityFailsLoudly() {
   return '可达时逐条 fetch 与实算合基点，不可达与合基点漂移都报错并点名';
 }
 
+function c263PrepareRestoresSnapshotWithoutAnswers() {
+  const out = mkdtempSync(join(tmpdir(), 'review-eval-check-'));
+  try {
+    const healthy = fakeGit();
+    const answerText = '{"id":"E09","answer":"ANSWER-LEAK-CHECK"}';
+    const answers = new Map([['E09', { raw: answerText }]]);
+    const entry = meta({ id: 'E09', pr: 100, base: '4443446', head: '1d2fd67', mergeBase: '8ccf9ab', pullRef: 'refs/pull/100/head' });
+    const record = prepareCase({ caseMeta: entry, out, answers, tempRoot: join(out, 'snapshots'), git: healthy.git });
+    const expected = join(out, 'snapshots', 'E09-1d2fd67');
+    assert.equal(record.worktree, expected, '快照应还原到临时目录下的案例目录');
+    assert.ok(
+      healthy.calls.some((call) => call.startsWith('fetch --no-tags origin refs/pull/100/head:')),
+      '应按 pullRef 实拉',
+    );
+    assert.ok(healthy.calls.includes(`worktree add --detach ${expected} 1d2fd67`), '应用 worktree add --detach 还原到临时目录');
+    const dispatch = readFileSync(join(out, 'dispatch', 'E09.md'), 'utf8');
+    assert.ok(dispatch.includes('8ccf9ab...1d2fd67'), '派单要写清合基点三点 diff');
+    assert.ok(dispatch.includes(expected), '派单要写清快照路径');
+    assert.ok(!dispatch.includes('ANSWER-LEAK-CHECK'), '派单里不许出现答案');
+    assert.ok(buildDispatch(entry, expected, '8ccf9ab...1d2fd67').includes('不打开 .env'), '派单要带只读与不打开 .env 的要求');
+    const run = JSON.parse(readFileSync(join(out, 'run.json'), 'utf8'));
+    assert.equal(run.cases.E09.answerSha256, sha256Text(answerText), '答案文件的 sha256 应写进运行记录');
+    assert.equal(run.cases.E09.mergeBase, '8ccf9ab', '运行记录应留合基点');
+    const bare = prepareCase({ caseMeta: meta(), out, tempRoot: join(out, 'snapshots'), git: healthy.git });
+    assert.equal(bare.answerSha256, null, '没有答案文件的案例记 null，不许编一个哈希');
+    const cleanup = cleanupRun({ out, git: healthy.git });
+    assert.ok(cleanup.removed.includes(expected), '清理应删掉还原出来的 worktree');
+    assert.ok(healthy.calls.includes(`worktree remove --force ${expected}`), '清理要按运行记录删 worktree');
+    assert.ok(healthy.calls.includes('worktree prune'), '删完应 prune 掉残留元数据');
+    return '按 pullRef 实拉、合基点三点 diff 还原到临时目录，派单不含答案，答案 sha256 封存，用完按记录清理';
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+function c264PrepareRefusesMissingHead() {
+  const out = mkdtempSync(join(tmpdir(), 'review-eval-check-'));
+  try {
+    const broken = fakeGit({ missingHeads: new Set(['1d2fd67']) });
+    const entry = meta({ id: 'E09', pr: 100, base: '4443446', head: '1d2fd67', mergeBase: '8ccf9ab', pullRef: 'refs/pull/100/head' });
+    assert.throws(
+      () => prepareCase({ caseMeta: entry, out, tempRoot: join(out, 'snapshots'), git: broken.git }),
+      /拉不到 head/u,
+      'head 拉不到时必须报错不猜',
+    );
+    assert.ok(!broken.calls.some((call) => call.startsWith('worktree add')), '拉不到 head 时不许还原快照');
+    return 'fetch 之后 head 仍不可达就报错，不还原、不猜';
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
 const CHECKS = [
   ['C260', c260ArgumentsAreParsed],
   ['C261', c261CasesAreConsistent],
   ['C262', c262ReachabilityFailsLoudly],
+  ['C263', c263PrepareRestoresSnapshotWithoutAnswers],
+  ['C264', c264PrepareRefusesMissingHead],
 ];
 
 let passed = 0;
