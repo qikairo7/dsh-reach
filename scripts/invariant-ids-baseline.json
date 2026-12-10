@@ -61,6 +61,7 @@
   "scripts/check-host-constraints.mjs": ["C131", "C132", "C133"],
   "scripts/check-invariant-ids.mjs": ["C136", "C137", "C185", "C199"],
   "scripts/check-keyref-ring.mjs": ["C10", "C11", "C9", "C92", "D10", "D11", "D6", "D7", "D8", "D9"],
+  "scripts/check-land-pr.mjs": ["C248", "C249", "C250", "C251", "C252", "C253", "C254", "C255", "C256", "C257"],
   "scripts/check-method-signatures.mjs": ["S1"],
   "scripts/check-orphan-exports.mjs": ["C138", "C179"],
   "scripts/check-pr-contract.mjs": [
