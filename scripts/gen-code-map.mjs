@@ -208,6 +208,8 @@ export function renderMap(rows) {
     '',
     '业务含义与术语落点见[领域术语表](docs/requirements/GLOSSARY.md)。',
     '',
+    '要查一个用例编号说的是什么，见[命题清单](PROPOSITIONS.md)。',
+    '',
     '校验命令是 `pnpm docs:check`，它会跑生成脚本的 `--check` 模式。',
     '',
   ];

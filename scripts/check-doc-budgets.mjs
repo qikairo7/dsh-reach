@@ -13,6 +13,7 @@ const EXCLUDED = new Set([
   'CODE_OF_CONDUCT.md',
   '.github/PULL_REQUEST_TEMPLATE.md',
   'CODE-MAP.md',
+  'PROPOSITIONS.md',
   'docs/rules/LESSONS.md',
 ]);
 const MARGIN = 1.05;
@@ -25,7 +26,7 @@ function helpText() {
     '',
     '用法：node scripts/check-doc-budgets.mjs [--list | --write | --help]',
     '',
-    '范围：全部被跟踪的 Markdown，排除 .github/THIRD_PARTY_NOTICES.md、CODE_OF_CONDUCT.md、PR 与议题模板（.github/PULL_REQUEST_TEMPLATE.md 与 .github/ISSUE_TEMPLATE/ 下的文件）、CODE-MAP.md（由脚本生成）与 docs/rules/LESSONS.md（按日期追加的教训记录）。',
+    '范围：全部被跟踪的 Markdown，排除 .github/THIRD_PARTY_NOTICES.md、CODE_OF_CONDUCT.md、PR 与议题模板（.github/PULL_REQUEST_TEMPLATE.md 与 .github/ISSUE_TEMPLATE/ 下的文件）、CODE-MAP.md 与 PROPOSITIONS.md（都由脚本生成）与 docs/rules/LESSONS.md（按日期追加的教训记录）。',
     '计数：生成区（<!-- gen:… start --> 到 <!-- gen:… end --> 之间）不计入；中文文档按非空白字符数计，文件名以 .en.md 结尾的按词数计（按空白切分）。',
     '上限清单：scripts/doc-budgets.json，一份文档一行键值。--write 按当前用量加 5% 余量生成清单（向上取整），只在建清单时用一次，之后不要随手重写。',
     '--list 打印每份常驻文档的当前用量与上限。超过上限即红，并打印超出多少；清单里缺条目或多出已不存在文档的条目也红。',

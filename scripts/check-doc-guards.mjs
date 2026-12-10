@@ -58,6 +58,7 @@ const DOC_ALLOWLIST = new Set([
   'GUIDE.md',
   'CONTRIBUTING.en.md',
   'CONTRIBUTING.md',
+  'PROPOSITIONS.md',
   'README.en.md',
   'README.md',
   'docs/decisions/DECISIONS.md',
