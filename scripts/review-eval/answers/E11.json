@@ -2,5 +2,5 @@
   "file": "e2e/ui-settings.mjs",
   "answer": "冒烟原样打印 Playwright 错误，错误链带完整登录网址含令牌",
   "severity": "suggest",
-  "groups": [["error?.message", "Playwright"]]
+  "groups": [["error?.message", "error.message"]]
 }
