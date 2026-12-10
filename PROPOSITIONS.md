@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 474 条命题：手写说明 118 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 473 条命题：手写说明 117 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                               | 所在脚本                                   |
@@ -318,7 +318,6 @@
 | C311         | 核心白名单里的文件不许运行期 import 外壳或外部模块，类型导入放行。                                                                 | scripts/check-architecture.mjs             |
 | C312         | 核心文件之间的运行期 import 边必须扫得到，白名单静默失效会红。                                                                     | scripts/check-architecture.mjs             |
 | C313         | 类型导入、运行期导入、require 与动态 import 的区分判得对，外壳文件不误报。                                                         | scripts/check-architecture.mjs             |
-| C314         | 还在 import 宿主模块的文件留在核心白名单外，拆掉依赖前不许收回。                                                                   | scripts/check-architecture.mjs             |
 | C320         | （待补）                                                                                                                           | scripts/check-quality-pipeline.mjs         |
 | C321         | （待补）                                                                                                                           | scripts/check-quality-pipeline.mjs         |
 | C322         | （待补）                                                                                                                           | scripts/check-quality-pipeline.mjs         |

@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { createKeyResolver } from '../src/credentials.ts';
 import { createProviders } from '../src/index.ts';
 import { createMultiKeyProvider, resolveKeyCandidates, shouldRotateKey } from '../src/keyring.ts';
@@ -49,6 +51,7 @@ function answering(key, calls) {
 
 function rotating(error, calls, keys) {
   return createMultiKeyProvider({
+    slots: new AsyncLocalStorage(),
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => ({
       id: 'fake',
@@ -114,6 +117,7 @@ async function c10RingStopsAtTheFirstGap() {
     const resolve = createKeyResolver({});
     same(await resolve.all('GATE_FAKE_GAP'), [], 'a missing primary key did not stop the ring, so leftover numbered keys rejoined it');
     const wrapped = createMultiKeyProvider({
+      slots: new AsyncLocalStorage(),
       provider: { id: 'fake', available: () => true, ready: async () => false, search: async () => ({ sources: [], truncated: false }) },
       factory: () => ({
         id: 'fake',
@@ -151,6 +155,7 @@ async function c10RingStopsAtTheFirstGap() {
 async function c11KeyedCooldownReachesTheRouter() {
   const cooldown = { available: () => false };
   const wrapped = createMultiKeyProvider({
+    slots: new AsyncLocalStorage(),
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: () => ({ ...cooldown, id: 'fake', ready: async () => true, search: async () => ({ sources: [], truncated: false }) }),
     resolveKeys: async () => ['fake-key'],
@@ -160,6 +165,7 @@ async function c11KeyedCooldownReachesTheRouter() {
   equal(wrapped.available(), false, 'a cooldown written on the keyed instance did not reach available(), so the router keeps calling it');
 
   const mixed = createMultiKeyProvider({
+    slots: new AsyncLocalStorage(),
     provider: { id: 'fake', available: () => false, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => ({
       id: 'fake',
@@ -324,6 +330,7 @@ async function d8AllRestingRetriesTheWholeRing() {
   const calls = [];
   const exhausted = () => Object.assign(new Error('quota'), { status: 402 });
   const wrapped = createMultiKeyProvider({
+    slots: new AsyncLocalStorage(),
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => ({
       id: 'fake',
@@ -366,6 +373,7 @@ async function d9RestTiers() {
     const label = status === undefined ? code : `HTTP ${status}`;
     const calls = [];
     const wrapped = createMultiKeyProvider({
+      slots: new AsyncLocalStorage(),
       provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
       factory: (key) => ({
         id: 'fake',
@@ -400,6 +408,7 @@ async function d9RestTiers() {
 async function d10LastKeySlotIsOneBased() {
   const calls = [];
   const single = createMultiKeyProvider({
+    slots: new AsyncLocalStorage(),
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => answering(key, calls),
     resolveKeys: async () => ['only'],
@@ -410,6 +419,7 @@ async function d10LastKeySlotIsOneBased() {
 
   const keylessCalls = [];
   const keyless = createMultiKeyProvider({
+    slots: new AsyncLocalStorage(),
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => answering(key, keylessCalls),
     resolveKeys: async () => [],
@@ -419,6 +429,7 @@ async function d10LastKeySlotIsOneBased() {
 
   const slotCalls = [];
   const slot = createMultiKeyProvider({
+    slots: new AsyncLocalStorage(),
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => ({
       id: 'fake',
@@ -445,6 +456,7 @@ async function d10LastKeySlotIsOneBased() {
 
   let keys = ['first'];
   const forgetting = createMultiKeyProvider({
+    slots: new AsyncLocalStorage(),
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => answering(key, []),
     resolveKeys: async () => keys,
