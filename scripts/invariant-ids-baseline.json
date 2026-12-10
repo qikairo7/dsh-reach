@@ -6,6 +6,7 @@
   "scripts/check-credential-leaks.mjs": ["L1", "L2", "L3", "L4", "L5"],
   "scripts/check-dangerous-apis.mjs": ["C146", "C147", "C181"],
   "scripts/check-deadline-scan.mjs": ["C160", "C161", "C162", "C163"],
+  "scripts/check-doc-budgets.mjs": ["C220", "C221", "C222", "C223", "C224", "C230", "C232", "C233"],
   "scripts/check-doc-guards.mjs": [
     "C56",
     "C58",
@@ -23,7 +24,6 @@
     "C80",
     "LOCALE"
   ],
-  "scripts/check-doc-budgets.mjs": ["C220", "C221", "C222", "C223", "C224", "C230", "C232", "C233"],
   "scripts/check-doc-style.mjs": ["C210", "C211", "C212", "C213", "C214", "C215", "C216", "C217", "C218", "C219", "C231"],
   "scripts/check-effect-cleanup.mjs": ["C164", "C165", "C166", "C167", "C168"],
   "scripts/check-error-vocabulary.mjs": ["A11", "A12", "A14", "A15", "A8", "C13", "C198", "C27", "C32", "D13", "D14"],
@@ -61,6 +61,7 @@
   "scripts/check-host-constraints.mjs": ["C131", "C132", "C133"],
   "scripts/check-invariant-ids.mjs": ["C136", "C137", "C185", "C199"],
   "scripts/check-keyref-ring.mjs": ["C10", "C11", "C9", "C92", "D10", "D11", "D6", "D7", "D8", "D9"],
+  "scripts/check-land-pr.mjs": ["C248", "C249", "C250", "C251", "C252", "C253", "C254", "C255", "C256", "C257"],
   "scripts/check-method-signatures.mjs": ["S1"],
   "scripts/check-orphan-exports.mjs": ["C138", "C179"],
   "scripts/check-pr-contract.mjs": [
