@@ -583,21 +583,21 @@ export function findCoreClockReads(source) {
     const token = tokens[index];
     if (token.kind === SyntaxKind.NewKeyword) {
       const ctor = tokens[index + 1];
-      const open = tokens[index + 2];
-      const close = tokens[index + 3];
-      if (
-        ctor?.kind === SyntaxKind.Identifier &&
-        text(ctor) === 'Date' &&
-        open?.kind === SyntaxKind.OpenParenToken &&
-        close?.kind === SyntaxKind.CloseParenToken
-      ) {
-        reads.push(lineOf(starts, token.start));
+      if (ctor?.kind === SyntaxKind.Identifier && text(ctor) === 'Date') {
+        const after = tokens[index + 2];
+        if (after === undefined || after.kind !== SyntaxKind.OpenParenToken) {
+          reads.push(lineOf(starts, token.start));
+          continue;
+        }
+        if (tokens[index + 3]?.kind === SyntaxKind.CloseParenToken) reads.push(lineOf(starts, token.start));
       }
       continue;
     }
     if (token.kind !== SyntaxKind.Identifier || text(token) !== 'Date') continue;
-    if (tokens[index + 1]?.kind !== SyntaxKind.DotToken) continue;
-    const member = tokens[index + 2];
+    let cursor = index + 1;
+    if (tokens[cursor]?.kind === SyntaxKind.CloseParenToken) cursor += 1;
+    if (tokens[cursor]?.kind !== SyntaxKind.DotToken) continue;
+    const member = tokens[cursor + 1];
     if (member?.kind === SyntaxKind.Identifier && text(member) === 'now') reads.push(lineOf(starts, token.start));
   }
   return reads;
@@ -610,9 +610,17 @@ const CORE_CLOCK_CORPUS = [
   ['const re = /Date\\.now\\(\\)/u;', []],
   ['const t = new Date(0);', []],
   ["const t = Date.parse('2026-01-01');", []],
+  ['const s = "Date." +\n  "now()";', []],
+  ['const f = () => /Date\\.now\\(\\)/u;', []],
   ['const t = Date.now();', [1]],
   ['const t = new Date();', [1]],
+  ['const t = (Date).now();', [1]],
+  ['const t = new Date;', [1]],
   ['const t = `x ${Date.now()} y`;', [1]],
+  ['const t = Date?.now?.();', []],
+  ['const t = new globalThis.Date();', []],
+  ['const t = new Date(...[]);', []],
+  ['const t = Date["now"]();', []],
 ];
 
 export async function c452CoreClockReadsStayInjected() {
