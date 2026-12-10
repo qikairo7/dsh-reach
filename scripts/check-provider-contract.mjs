@@ -20,7 +20,16 @@ import {
   c39NoXSearchTool,
   c40NoProviderToolNames,
 } from './provider-contract/cases-c.mjs';
-import { d22UserAgentSingleSource, d30ObserveBeforeMap, d32GithubTypeOperatorsAndReleases } from './provider-contract/cases-d.mjs';
+import {
+  c485XRequestHeadersRideGeneratedBrands,
+  c486XGraphqlHeadersRideGeneratedBrands,
+  c487BilibiliRequestHeadersRideGeneratedBrands,
+  c488XiaohongshuUaStaysAlignedWithItsTransportBrowser,
+  c489GeneratedBrandListStaysPinned,
+  d22UserAgentSingleSource,
+  d30ObserveBeforeMap,
+  d32GithubTypeOperatorsAndReleases,
+} from './provider-contract/cases-d.mjs';
 import {
   e1WbiVectorsPinnedBeforeLive,
   e2DmImgFixedVector,
@@ -59,6 +68,11 @@ const CHECKS = [
   ['D22', d22UserAgentSingleSource],
   ['D30', d30ObserveBeforeMap],
   ['D32', d32GithubTypeOperatorsAndReleases],
+  ['C485', c485XRequestHeadersRideGeneratedBrands],
+  ['C486', c486XGraphqlHeadersRideGeneratedBrands],
+  ['C487', c487BilibiliRequestHeadersRideGeneratedBrands],
+  ['C488', c488XiaohongshuUaStaysAlignedWithItsTransportBrowser],
+  ['C489', c489GeneratedBrandListStaysPinned],
   ['E1', e1WbiVectorsPinnedBeforeLive],
   ['E2', e2DmImgFixedVector],
   ['E3', e3BiliSearchParameterTable],

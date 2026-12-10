@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 492 条命题：手写说明 236 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 497 条命题：手写说明 241 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -428,6 +428,11 @@
 | C482         | main 上没有任何祖先标签或仓库没有任何标签时，上一个版本回到 -，发行说明照旧能认；标签指向的对象不存在时抛错点名，不会被当成不是祖先静默忽略。                                                                                               | scripts/check-commit-title.mjs             |
 | C483         | 轻量标签与附注标签都能当上一个版本的候选。                                                                                                                                                                                                  | scripts/check-commit-title.mjs             |
 | C484         | 不符合 vX.Y.Z 形状的标签照旧被忽略，不影响版本号计算。                                                                                                                                                                                      | scripts/check-commit-title.mjs             |
+| C485         | X 的请求头里 sec-ch-ua 逐字等于按 UA 大版本号用 Chromium GREASE 算法生成的品牌列表，且 UA 大版本与 TLS 档位相等。                                                                                                                           | scripts/check-provider-contract.mjs        |
+| C486         | X 的 GraphQL 请求头与普通请求头走同一份生成的品牌列表，user-agent 与 profile 一致。                                                                                                                                                         | scripts/check-provider-contract.mjs        |
+| C487         | B 站的请求头里 sec-ch-ua 逐字等于按 UA 大版本号生成的品牌列表，且 UA 大版本与 TLS 档位相等。                                                                                                                                                | scripts/check-provider-contract.mjs        |
+| C488         | 小红书的 UA 大版本与其 TLS 档位相等，它不发 sec-ch-ua，没有可漂移的品牌列表。                                                                                                                                                               | scripts/check-provider-contract.mjs        |
+| C489         | 生成函数对 120、131、146、149、158 五个大版本的输出钉死，其中 158 与本机真实 Chrome 逐字一致，改算法任何一位都会红。                                                                                                                        | scripts/check-provider-contract.mjs        |
 | D1           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |
 | D2           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |
 | D3           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |

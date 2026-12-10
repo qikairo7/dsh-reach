@@ -1,3 +1,5 @@
+import { chromeMajorVersion, secChUaFor } from '../ch-ua.ts';
+
 export const PROFILE = {
   ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36',
   webglVersion: 'WebGL 1.0 (OpenGL ES 2.0 Chromium)',
@@ -13,7 +15,7 @@ export function buildHeaders(
 ): Array<[string, string]> {
   const origin = options.origin ?? SEARCH_ORIGIN;
   const rows: Array<[string, string]> = [
-    ['sec-ch-ua', '"Chromium";v="146", "Not-A.Brand";v="24", "Google Chrome";v="146"'],
+    ['sec-ch-ua', secChUaFor(chromeMajorVersion(PROFILE.ua))],
     ['sec-ch-ua-mobile', '?0'],
     ['sec-ch-ua-platform', '"Windows"'],
     ['user-agent', PROFILE.ua],
