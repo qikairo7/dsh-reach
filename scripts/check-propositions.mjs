@@ -3,7 +3,16 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildRows, freshProblem, loadLabels, parseCounts, renderPropositions } from './gen-propositions.mjs';
+import {
+  buildRows,
+  capOf,
+  freshProblem,
+  loadLabels,
+  overCapIds,
+  parseCounts,
+  renderPropositions,
+  sidecarText,
+} from './gen-propositions.mjs';
 import { ok, same } from './gates-lib.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const LIST_PATH = join(ROOT, 'PROPOSITIONS.md');
@@ -121,6 +130,22 @@ function c369RealRepositoryIsFresh() {
   ok(parseCounts(text) !== null, '仓库里的清单必须带三个数');
   return '真实仓库的 PROPOSITIONS.md 与生成结果一致';
 }
+function c439PendingCapIsEnforced() {
+  same(overCapIds(rowsFor(OWNERS, new Map([['A7', '说明一行']])), 2), ['A10', 'C35', 'C35B'], '超上限时点名没说明的编号');
+  for (const sidecar of [{ A7: '说明一行' }, { pendingCap: 1, pendingGrowthReasons: 'oops' }]) {
+    let threw;
+    try {
+      capOf(JSON.stringify(sidecar));
+    } catch (error) {
+      threw = error;
+    }
+    ok(threw !== undefined, `侧车缺上限或理由不是数组时必须拒：${JSON.stringify(sidecar)}`);
+  }
+  const raw = JSON.stringify({ pendingCap: 1, A7: '说明一行' });
+  const back = capOf(sidecarText(loadLabels(raw), 1, [{ date: '2026-12-10', reason: '新用例分批补' }]));
+  same(back.reasons[0].reason, '新用例分批补', '理由写回侧车');
+  return '缺上限或理由非数组即拒，超上限点名编号，放宽理由写回侧车';
+}
 const CHECKS = [
   ['C360', c360IdsAreOrdered],
   ['C361', c361LabelsBeatPending],
@@ -132,6 +157,7 @@ const CHECKS = [
   ['C367', c367UnknownLabelIsRejected],
   ['C368', c368EmptyInputIsRejected],
   ['C369', c369RealRepositoryIsFresh],
+  ['C439', c439PendingCapIsEnforced],
 ];
 let passed = 0;
 let failed = 0;
