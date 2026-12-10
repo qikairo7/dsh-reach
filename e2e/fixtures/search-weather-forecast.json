@@ -1,0 +1,51 @@
+{
+  "case": "search-weather-forecast",
+  "recordedAt": "2026-12-10T05:46:14.992Z",
+  "exchanges": [
+    {
+      "key": "0955c0181562b267e2d8ce8e",
+      "request": {
+        "method": "GET",
+        "url": "https://geocoding-api.open-meteo.com/v1/search?name=%E4%B8%8A%E6%B5%B7&count=1&language=zh&format=json",
+        "body": null,
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=86400",
+          "content-type": "application/json; charset=utf-8",
+          "date": "Thu, 10 Dec 2026 05:46:18 GMT",
+          "x-encoding-time": "0.05137920379638672 ms"
+        },
+        "body": "{\"results\":[{\"id\":1796236,\"name\":\"上海\",\"latitude\":31.22222,\"longitude\":121.45806,\"elevation\":12.0,\"feature_code\":\"PPLA\",\"country_code\":\"CN\",\"admin1_id\":1796231,\"admin2_id\":12324204,\"timezone\":\"Asia/Shanghai\",\"population\":24874500,\"country_id\":1814991,\"country\":\"中国\",\"admin1\":\"上海市\",\"admin2\":\"上海市\"}],\"generationtime_ms\":0.19574165}"
+      }
+    },
+    {
+      "key": "e4dce4c6260027ec658be0c8",
+      "request": {
+        "method": "GET",
+        "url": "https://api.open-meteo.com/v1/forecast?latitude=31.22222&longitude=121.45806&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weathercode&timezone=Asia%2FShanghai&forecast_days=5",
+        "body": null,
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "date": "Thu, 10 Dec 2026 05:46:19 GMT",
+          "x-ratelimit-cost": "1.0",
+          "x-ratelimit-limit": "600.0",
+          "x-ratelimit-remaining": "599.0",
+          "x-ratelimit-reset": "1796881595",
+          "x-ratelimit-window": "60"
+        },
+        "body": "{\"latitude\":31.177504,\"longitude\":121.46255,\"generationtime_ms\":0.17440319061279297,\"utc_offset_seconds\":28800,\"timezone\":\"Asia/Shanghai\",\"timezone_abbreviation\":\"GMT+8\",\"elevation\":7.0,\"daily_units\":{\"time\":\"iso8601\",\"temperature_2m_max\":\"°C\",\"temperature_2m_min\":\"°C\",\"precipitation_probability_max\":\"%\",\"weathercode\":\"wmo code\"},\"daily\":{\"time\":[\"2026-12-10\",\"2026-12-11\",\"2026-12-12\",\"2026-12-13\",\"2026-12-14\"],\"temperature_2m_max\":[8.6,10.5,12.5,14.8,10.8],\"temperature_2m_min\":[4.7,3.2,7.5,10.5,7.1],\"precipitation_probability_max\":[92,20,82,98,88],\"weathercode\":[53,3,51,80,51]}}"
+      }
+    }
+  ]
+}

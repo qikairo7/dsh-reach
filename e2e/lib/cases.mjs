@@ -66,6 +66,50 @@ const cases = [
     },
   },
   {
+    name: 'search-weather-forecast',
+    describe: 'a weather query reads the real Open-Meteo geocode and forecast and answers with one dated source',
+    settings: { ...FAST, requestTimeoutMs: 20_000 },
+    async run({ search }) {
+      const result = await search.search({ query: '上海明天天气', maxResults: 5 }, AbortSignal.timeout(90_000));
+      const problems = [...assertShape(result, this.name), ...assertNoPrivateHosts(result, this.name)];
+      if (result.sources.length !== 1) return [...problems, `${this.name}: expected one realtime source, got ${result.sources.length}`];
+      const [source] = result.sources;
+      if (source.url !== 'https://open-meteo.com/') problems.push(`${this.name}: realtime source url is ${String(source.url)}`);
+      if (!String(source.title).startsWith('上海天气预报'))
+        problems.push(`${this.name}: title lost the resolved city: ${String(source.title)}`);
+      const forecast =
+        /^上海 (?<date>\d{4}-\d{2}-\d{2}) 天气预报：(?<text>.+)，气温 -?[\d.]+~-?[\d.]+°C，降水概率 \d+%。数据时间：.+（Open-Meteo）$/u.exec(
+          String(source.summary),
+        );
+      if (forecast === null)
+        problems.push(`${this.name}: summary is not the recorded forecast shape: ${String(source.summary).slice(0, 160)}`);
+      if (Number.isNaN(Date.parse(String(source.publishedAt))))
+        problems.push(`${this.name}: publishedAt is not a date: ${String(source.publishedAt)}`);
+      return problems;
+    },
+  },
+  {
+    name: 'search-fx-rate',
+    describe: 'a currency query reads the real ExchangeRate-API snapshot and quotes one base-to-target rate',
+    settings: { ...FAST, requestTimeoutMs: 20_000 },
+    async run({ search }) {
+      const result = await search.search({ query: '美元兑人民币汇率', maxResults: 5 }, AbortSignal.timeout(90_000));
+      const problems = [...assertShape(result, this.name), ...assertNoPrivateHosts(result, this.name)];
+      if (result.sources.length !== 1) return [...problems, `${this.name}: expected one realtime source, got ${result.sources.length}`];
+      const [source] = result.sources;
+      if (source.url !== 'https://www.exchangerate-api.com/') problems.push(`${this.name}: realtime source url is ${String(source.url)}`);
+      if (String(source.title) !== 'USD→CNY 汇率（实时）') problems.push(`${this.name}: title is ${String(source.title)}`);
+      const quote = /^1 USD = (?<rate>[\d.]+) CNY；数据时间：(?<stamp>.+)（(?<source>ExchangeRate-API|Frankfurter)）$/u.exec(
+        String(source.summary),
+      );
+      if (quote === null) problems.push(`${this.name}: summary is not the recorded rate shape: ${String(source.summary).slice(0, 160)}`);
+      else if (!(Number(quote.groups.rate) > 0)) problems.push(`${this.name}: rate is not positive: ${quote.groups.rate}`);
+      if (Number.isNaN(Date.parse(String(source.publishedAt))))
+        problems.push(`${this.name}: publishedAt is not a date: ${String(source.publishedAt)}`);
+      return problems;
+    },
+  },
+  {
     name: 'fetch-public-page',
     describe: 'fetch returns readable text for a public page',
     settings: { ...FAST, requestTimeoutMs: 3000 },
