@@ -169,6 +169,23 @@
   ],
   "scripts/check-provider-types.mjs": ["C139", "C140", "C180"],
   "scripts/check-quality-pipeline.mjs": ["C320", "C321", "C322", "C323", "C324", "C325", "C326", "C327", "C328"],
+  "scripts/check-realtime-and-x-normalize.mjs": [
+    "C390",
+    "C391",
+    "C392",
+    "C393",
+    "C394",
+    "C395",
+    "C396",
+    "C397",
+    "C398",
+    "C399",
+    "C400",
+    "C401",
+    "C402",
+    "C403",
+    "C404"
+  ],
   "scripts/check-review-eval.mjs": [
     "C260",
     "C261",
