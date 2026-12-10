@@ -11,6 +11,9 @@ const PENDING = '（待补）';
 const ID = /^([A-Z]+)(\d*)(.*)$/u;
 const WRITE_FLAG = '--write';
 const CHECK_FLAG = '--check';
+const GROWTH_FLAG = '--allow-unlabeled-growth';
+const CAP_KEY = 'pendingCap';
+const REASONS_KEY = 'pendingGrowthReasons';
 function idRank(id) {
   const match = ID.exec(id);
   if (match === null) return [id, -1, ''];
@@ -37,6 +40,7 @@ export function loadLabels(text) {
   }
   const labels = new Map();
   for (const [id, value] of Object.entries(parsed)) {
+    if (id === CAP_KEY || id === REASONS_KEY) continue;
     if (typeof value !== 'string') throw new Error(`${LABEL_FILE} 里 ${id} 的说明不是字符串`);
     const label = value.trim();
     if (label === '') throw new Error(`${LABEL_FILE} 里 ${id} 的说明是空的`);
@@ -46,6 +50,33 @@ export function loadLabels(text) {
   }
   if (labels.size === 0) throw new Error(`${LABEL_FILE} 一条说明都没有，清单会整张是待补`);
   return labels;
+}
+export function capOf(text) {
+  const parsed = JSON.parse(text);
+  const cap = parsed[CAP_KEY];
+  if (!Number.isInteger(cap) || cap < 0) throw new Error(`${LABEL_FILE} 的 ${CAP_KEY} 必须是一个非负整数`);
+  const reasons = parsed[REASONS_KEY] ?? [];
+  if (!Array.isArray(reasons) || reasons.some((entry) => typeof entry?.date !== 'string' || typeof entry?.reason !== 'string')) {
+    throw new Error(`${LABEL_FILE} 的 ${REASONS_KEY} 必须是带 date 与 reason 的数组`);
+  }
+  return { cap, reasons };
+}
+export function overCapIds(rows, cap) {
+  const pending = rows.filter((row) => row.label === PENDING).map((row) => row.id);
+  return pending.length > cap ? pending : [];
+}
+function newPendingIds(rows, current) {
+  const known = new Set([...current.matchAll(/\|\s*([A-Z][A-Z0-9_/]*[a-z]?)\s*\|/gu)].map((match) => match[1]));
+  return rows.filter((row) => row.label === PENDING && !known.has(row.id)).map((row) => row.id);
+}
+export function growthReasonOf(argv) {
+  const index = argv.indexOf(GROWTH_FLAG);
+  const reason = index < 0 ? null : (argv[index + 1] ?? '').trim();
+  if (reason !== null && (reason === '' || reason.startsWith('--'))) throw new Error(`${GROWTH_FLAG} 要跟一句非空理由`);
+  return reason;
+}
+export function sidecarText(labels, cap, reasons) {
+  return `${JSON.stringify({ [CAP_KEY]: cap, [REASONS_KEY]: reasons, ...Object.fromEntries(labels) }, null, 2)}\n`;
 }
 export function buildRows(owners, labels) {
   const rows = [];
@@ -118,24 +149,34 @@ export function freshProblem(current, generated, rows) {
   }
   return null;
 }
-async function generatedText() {
-  const owners = await idsByOwner(ROOT);
-  const labels = loadLabels(readFileSync(join(ROOT, LABEL_FILE), 'utf8'));
-  const rows = buildRows(owners, labels);
-  return { text: await format(renderPropositions(rows), { filepath: join(ROOT, LIST_FILE) }), rows };
+async function generatedText(raw) {
+  const rows = buildRows(await idsByOwner(ROOT), loadLabels(raw));
+  return { text: await format(renderPropositions(rows), { filepath: join(ROOT, LIST_FILE) }), rows, ...capOf(raw) };
 }
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const args = process.argv.slice(2);
-  const { text, rows } = await generatedText();
+  const path = join(ROOT, LIST_FILE);
+  const raw = readFileSync(join(ROOT, LABEL_FILE), 'utf8');
+  const current = existsSync(path) ? readFileSync(path, 'utf8') : null;
+  const { text, rows, cap, reasons } = await generatedText(raw);
   const { total, written, pending } = countOf(rows);
-  if (args.includes(WRITE_FLAG)) {
-    writeFileSync(join(ROOT, LIST_FILE), text);
+  const over = overCapIds(rows, cap);
+  const detail = `待补 ${pending} 超过侧车上限 ${cap}${over.length === 0 ? '' : `：${newPendingIds(rows, current ?? '').join(', ')} 还没有一句话说明`}`;
+  const reason = args.includes(WRITE_FLAG) && over.length > 0 ? growthReasonOf(args) : null;
+  if (args.includes(WRITE_FLAG) && over.length > 0 && reason === null) {
+    console.log(`propositions: ${detail}；先补 ${LABEL_FILE}，或用 ${GROWTH_FLAG} "<理由>" 记下放宽`);
+    process.exitCode = 1;
+  } else if (args.includes(WRITE_FLAG)) {
+    if (reason !== null) {
+      const next = [...reasons, { date: new Date().toLocaleDateString('en-CA'), reason }];
+      writeFileSync(join(ROOT, LABEL_FILE), sidecarText(loadLabels(raw), cap, next));
+      console.log(`propositions: 待补上限放宽到 ${pending}，理由记进 ${LABEL_FILE}`);
+    }
+    writeFileSync(path, text);
     console.log(`propositions: wrote ${LIST_FILE} (${total} 条，手写 ${written}，待补 ${pending})`);
   } else if (args.includes(CHECK_FLAG)) {
-    const path = join(ROOT, LIST_FILE);
-    const current = existsSync(path) ? readFileSync(path, 'utf8') : null;
-    const problem = freshProblem(current, text, rows);
+    const problem = over.length > 0 ? detail : freshProblem(current, text, rows);
     if (problem !== null) {
       console.log(`propositions: ${problem}`);
       process.exitCode = 1;
