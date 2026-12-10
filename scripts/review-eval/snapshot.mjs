@@ -1,0 +1,127 @@
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { checkMergeBase } from './cases.mjs';
+
+export const TEMP_ROOT = join(tmpdir(), 'dsh-reach-review-eval');
+const ROUND_FILE = 'run.json';
+
+function firstLine(error) {
+  return String(error?.message ?? error).split(/\r?\n/u)[0];
+}
+
+export function sha256Text(text) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+export function buildDispatch(entry, worktree, diffRange) {
+  return [
+    `# 盲审派单 ${entry.id}`,
+    '',
+    `- 快照：${worktree}`,
+    `- diff 范围：${diffRange}`,
+    '- 要求：只读审读，不打开 .env，不派生子代理，不改快照里的文件',
+    '',
+    `先跑 \`git diff ${diffRange}\` 看改动，再按仓库评审规则 \`docs/rules/REVIEW.md\` 与 \`docs/rules/LESSONS.md\` 读改动文件全文与相关调用点。`,
+    '',
+    '输出：结论一行，然后分「必须改」「建议改」「原本就有」三栏；每条写 file:line、触发条件、实际行为。',
+    '',
+  ].join('\n');
+}
+
+export function readRound(out) {
+  const path = join(out, ROUND_FILE);
+  if (!existsSync(path)) return { createdAt: new Date().toISOString(), cases: {} };
+  const parsed = JSON.parse(readFileSync(path, 'utf8'));
+  if (parsed.cases === undefined) parsed.cases = {};
+  return parsed;
+}
+
+function writeRound(out, round) {
+  writeFileSync(join(out, ROUND_FILE), `${JSON.stringify(round, null, 2)}\n`);
+}
+
+export function prepareCase({ caseMeta, out, answers = new Map(), tempRoot = TEMP_ROOT, git }) {
+  const entry = caseMeta;
+  if (entry.pullRef !== null) {
+    try {
+      git(['fetch', '--no-tags', 'origin', `${entry.pullRef}:refs/review-eval/pull/${entry.pr}`]);
+    } catch (error) {
+      throw new Error(`${entry.id}: 拉不到 ${entry.pullRef}（${firstLine(error)}），不猜`);
+    }
+  }
+  try {
+    git(['cat-file', '-e', `${entry.head}^{commit}`]);
+  } catch {
+    throw new Error(`${entry.id}: 拉不到 head ${entry.head}，不猜`);
+  }
+  checkMergeBase(entry, git);
+  const worktree = join(tempRoot, `${entry.id}-${entry.head}`);
+  if (existsSync(worktree)) git(['worktree', 'remove', '--force', worktree]);
+  git(['worktree', 'add', '--detach', worktree, entry.head]);
+  mkdirSync(join(out, 'dispatch'), { recursive: true });
+  const diffRange = `${entry.mergeBase}...${entry.head}`;
+  writeFileSync(join(out, 'dispatch', `${entry.id}.md`), buildDispatch(entry, worktree, diffRange));
+  const round = readRound(out);
+  const answer = answers.get(entry.id);
+  round.cases[entry.id] = {
+    pr: entry.pr,
+    base: entry.base,
+    head: entry.head,
+    mergeBase: entry.mergeBase,
+    diffRange,
+    worktree,
+    answerSha256: answer === undefined ? null : sha256Text(answer.raw),
+    sealedAt: new Date().toISOString(),
+  };
+  writeRound(out, round);
+  return round.cases[entry.id];
+}
+
+export function cleanupRun({ out, git }) {
+  const round = readRound(out);
+  const removed = [];
+  const problems = [];
+  for (const [id, entry] of Object.entries(round.cases)) {
+    if (typeof entry.worktree !== 'string' || entry.worktree === '') continue;
+    try {
+      git(['worktree', 'remove', '--force', entry.worktree]);
+      removed.push(entry.worktree);
+    } catch (error) {
+      problems.push(`${id}: 删不掉 ${entry.worktree}（${firstLine(error)}）`);
+    }
+  }
+  try {
+    git(['worktree', 'prune']);
+  } catch (error) {
+    problems.push(`prune 失败：${firstLine(error)}`);
+  }
+  return { removed, problems };
+}
+
+export function cleanupAll({ tempRoot = TEMP_ROOT, git }) {
+  const removed = [];
+  const problems = [];
+  const paths = git(['worktree', 'list', '--porcelain'])
+    .split(/\r?\n/u)
+    .filter((line) => line.startsWith('worktree '))
+    .map((line) => line.slice('worktree '.length));
+  for (const path of paths) {
+    if (!path.replaceAll('\\', '/').toLowerCase().startsWith(tempRoot.replaceAll('\\', '/').toLowerCase())) continue;
+    try {
+      git(['worktree', 'remove', '--force', path]);
+      removed.push(path);
+      if (existsSync(path)) rmSync(path, { recursive: true, force: true });
+    } catch (error) {
+      problems.push(`${path}: ${firstLine(error)}`);
+    }
+  }
+  try {
+    git(['worktree', 'prune']);
+  } catch (error) {
+    problems.push(`prune 失败：${firstLine(error)}`);
+  }
+  return { removed, problems };
+}
