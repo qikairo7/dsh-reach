@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { MAX_KEY_REFS } from '../../src/settings.ts';
-import { fieldAnchors, findAll, findNode, loadClientDefinition, openSettingsPage, settingsSection, textOf } from './client-fixture.mjs';
+import {
+  fieldAnchors,
+  findAll,
+  findNode,
+  loadClientDefinition,
+  openSettingsPage,
+  refusalOf,
+  settingsSection,
+  stageEdit,
+  textOf,
+} from './client-fixture.mjs';
 
 function open(options = {}) {
   const definition = options.definition ?? loadClientDefinition();
@@ -28,15 +38,6 @@ function anchorOf(tree, key) {
   const anchors = fieldAnchors(tree, key);
   if (anchors.length !== 1) throw new Error(`${key} must render exactly one anchor`);
   return anchors[0];
-}
-
-function refusalOf(tree) {
-  return findNode(tree, (entry) => entry.props?.['data-save-failure'] === true);
-}
-
-async function stageEdit(page, id = 'github') {
-  findNode(rowOf(page.getTree(), id), (entry) => entry.type === 'button' && entry.props?.role === 'switch').props.onClick();
-  return page.settle();
 }
 
 export async function partialKeySave() {
@@ -297,4 +298,53 @@ export async function editDuringBlockedSave() {
   tree = await page.settle();
   if (findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input').props.value !== '6')
     throw new Error('the edit made during the wait was cleared even though the blocked save wrote nothing');
+}
+
+export async function editSameKeyDuringAcceptedSave() {
+  let release;
+  const page = await open({
+    formMutate: () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  });
+  const switchOf = (tree) => findNode(rowOf(tree, 'github'), (entry) => entry.type === 'button' && entry.props?.role === 'switch');
+  const initial = switchOf(page.getTree()).props['aria-checked'] === true;
+  let tree = await stageEdit(page);
+  saveOf(tree).props.onClick();
+  switchOf(tree).props.onClick();
+  tree = await page.settle();
+  release(true);
+  tree = await page.settle();
+  const committed = page.harness.formMutateCalls[0].ops[0];
+  if (committed.value === initial) throw new Error(`the committed save wrote ${committed.value}, the value the switch already held`);
+  if (switchOf(tree).props['aria-checked'] === committed.value)
+    throw new Error('the newer edit of the key being saved was replaced by the committed value');
+  if (saveOf(tree).props.disabled !== false) throw new Error('the newer edit of the key being saved left Save disabled');
+  saveOf(tree).props.onClick();
+  tree = await page.settle();
+  const retry = page.harness.formMutateCalls[1];
+  if (retry === undefined) throw new Error('the newer edit of the key being saved could not be saved again');
+  if (!retry.ops.some((op) => op.path[0] === committed.path[0] && op.value === initial))
+    throw new Error(`the next save sent ${JSON.stringify(retry.ops)} instead of the newer edit ${initial}`);
+}
+
+export async function fenceAfterEmptySaveFollowsHostRevision() {
+  const section = settingsSection();
+  const page = await open({ section });
+  let tree = await stageEdit(page);
+  saveOf(tree).props.onClick();
+  tree = await page.settle();
+  if (page.harness.formMutateCalls.length !== 1)
+    throw new Error(`the accepted save issued ${page.harness.formMutateCalls.length} mutations`);
+  if (saveOf(tree).props.disabled !== true) throw new Error('this case needs an accepted save that empties the draft');
+  section.revision += 7;
+  const bumped = section.revision;
+  findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input').props.onChange({ target: { value: '6' } });
+  tree = await page.settle();
+  saveOf(tree).props.onClick();
+  tree = await page.settle();
+  const retry = page.harness.formMutateCalls[1];
+  if (retry?.expectedRevision !== bumped)
+    throw new Error(`the first edit after an accepted save fenced with ${retry?.expectedRevision} instead of the host revision ${bumped}`);
 }

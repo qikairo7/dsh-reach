@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
@@ -526,6 +527,17 @@ export function settingsSection(overrides = {}) {
     revision: 1,
     writable: true,
   };
+}
+
+export function refusalOf(tree) {
+  return findNode(tree, (entry) => entry.props?.['data-save-failure'] === true);
+}
+
+export async function stageEdit(page, id = 'github') {
+  const row = findAll(page.getTree(), (entry) => entry.props?.['data-backend'] === id)[0];
+  assert.ok(row, `the ${id} row must render`);
+  findNode(row, (entry) => entry.type === 'button' && entry.props?.role === 'switch').props.onClick();
+  return page.settle();
 }
 
 export async function openSettingsPage(options = {}) {
