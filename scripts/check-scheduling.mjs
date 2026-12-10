@@ -3,6 +3,8 @@
 import { webError } from '../src/errors.ts';
 import { createMultiKeyProvider } from '../src/keyring.ts';
 import { ProviderRunner } from '../src/providerRunner.ts';
+import { fetchProviderQuota } from '../src/quota.ts';
+import { readProviderUsage } from '../src/quotaStore.ts';
 import { ok } from './gates-lib.mjs';
 
 globalThis.fetch = () => {
@@ -190,6 +192,50 @@ function breakerSurface(gates, log) {
   return { runner, runs: [attempt('A'), attempt('B')] };
 }
 
+function quotaSurface(remainingByInvoke, invokes) {
+  return (gates, log) => {
+    const pending = [...invokes];
+    const provider = {
+      available: () => true,
+      ready: async () => true,
+      search: async () => {
+        const invoke = pending.shift();
+        const entry = record(log, 'call', invoke, 'keenable');
+        await gates.hold(`${invoke}:call`);
+        const usage = { credits_remaining: remainingByInvoke[invoke] };
+        record(log, 'ok', invoke, 'keenable', { startedAt: entry.index, usage, remaining: remainingByInvoke[invoke] });
+        return { usage };
+      },
+    };
+    const deps = {
+      settings: () => ({ requestTimeoutMs: 1_000, keenable: { baseURL: 'https://keenable.invalid' } }),
+      resolveKey: async () => undefined,
+      providers: { keenable: provider },
+    };
+    const runs = invokes.map((id) => {
+      const run = { id, outcome: undefined };
+      run.enter = record(log, 'enter', id, 'keenable');
+      run.promise = (async () => {
+        try {
+          run.outcome = { value: await fetchProviderQuota('keenable', deps) };
+        } catch (error) {
+          run.outcome = { error };
+        }
+        return run;
+      })();
+      return run;
+    });
+    const reader = { id: 'read', outcome: undefined };
+    reader.promise = (async () => {
+      await Promise.all(runs.map((run) => run.promise));
+      const final = readProviderUsage('keenable');
+      record(log, 'read', undefined, 'keenable', { value: final?.remaining });
+      return reader;
+    })();
+    return { runs: [...runs, reader] };
+  };
+}
+
 function freshSuccess(log, subject, afterIndex, beforeIndex) {
   return log.find(
     (event) =>
@@ -284,6 +330,23 @@ function slotAttributed(log, runs) {
   return problems;
 }
 
+function newestReadingKept(log) {
+  const problems = [];
+  const enters = log.filter((event) => event.kind === 'enter' && event.subject === 'keenable');
+  if (enters.length !== 2) return problems;
+  const [older, newer] = enters;
+  const readingOf = (enter) => log.find((event) => event.kind === 'ok' && event.invoke === enter.invoke)?.remaining;
+  const finalRead = [...log].reverse().find((event) => event.kind === 'read');
+  if (finalRead === undefined) return problems;
+  if (finalRead.value !== readingOf(newer)) {
+    problems.push({
+      property: 'P4',
+      detail: `the refresh ${newer.invoke} that started later wrote remaining ${readingOf(newer)}, yet the final read returned ${finalRead.value}: the older reading ${readingOf(older)} from the first-started refresh ${older.invoke} overwrote it`,
+    });
+  }
+  return problems;
+}
+
 function describe(problem) {
   const schedule = JSON.stringify(problem.schedule);
   if (problem.property === 'P1' && problem.probe !== undefined) {
@@ -293,6 +356,9 @@ function describe(problem) {
   if (problem.property === 'P1') {
     const cleared = clearedBy(problem.log, problem.failure, problem.call.index);
     return `  ${schedule} P1 ${problem.subject} still cooling after fail@${problem.failure.index} (${problem.failure.invoke}:${problem.failure.subject}), yet ${problem.call.invoke}:${problem.call.subject} called it at@${problem.call.index}; ${cleared}`;
+  }
+  if (problem.property === 'P4') {
+    return `  ${schedule} P4 ${problem.detail}`;
   }
   if (problem.property === 'P2') {
     return `  ${schedule} P2 ${problem.run.id}: ${problem.detail}`;
@@ -322,6 +388,22 @@ function p2CatchesAnEarlyStop() {
     candidatesKept(log, [run]).length > 0,
     'the P2 judge accepted an invoke that threw on the first key while the second key was still open',
   );
+}
+
+function p4CatchesAStaleOverwrite() {
+  const stale = [
+    { index: 0, kind: 'enter', invoke: 'A', subject: 'keenable' },
+    { index: 1, kind: 'enter', invoke: 'B', subject: 'keenable' },
+    { index: 2, kind: 'ok', invoke: 'A', subject: 'keenable', startedAt: 0, remaining: 900 },
+    { index: 3, kind: 'ok', invoke: 'B', subject: 'keenable', startedAt: 1, remaining: 500 },
+    { index: 4, kind: 'read', invoke: undefined, subject: 'keenable', value: 900 },
+  ];
+  ok(
+    newestReadingKept(stale).length > 0,
+    'the P4 judge accepted a final read that returned the first-started refresh after the newer write landed',
+  );
+  const fresh = stale.slice(0, 4).concat([{ index: 4, kind: 'read', invoke: undefined, subject: 'keenable', value: 500 }]);
+  ok(newestReadingKept(fresh).length === 0, 'the P4 judge flagged a final read that returned the newer reading');
 }
 
 async function s2KeyringInterleavings() {
@@ -369,9 +451,32 @@ async function s3BreakerInterleavings() {
   return `${leaves.length} breaker interleaving(s) keep P1`;
 }
 
+async function s4QuotaInterleavings() {
+  p4CatchesAStaleOverwrite();
+  const problems = [];
+  const leaves = await enumerate(quotaSurface({ A: 900, B: 500 }, ['A', 'B']));
+  for (const state of leaves) {
+    problems.push(...judged(state, newestReadingKept));
+  }
+  ok(leaves.length >= 3, `the quota race only produced ${leaves.length} interleaving(s), so the enumerator went vacuous`);
+  ok(
+    leaves.some((state) => {
+      const first = state.schedule.indexOf('A:call');
+      const second = state.schedule.indexOf('B:call');
+      return first >= 0 && second >= 0 && second < first;
+    }),
+    'no quota schedule released the later-started refresh first, so the stale overwrite was never reachable',
+  );
+  if (problems.length > 0) {
+    throw new Error(`${tally(problems)} across ${leaves.length} quota interleaving(s):\n${problems.map(describe).join('\n')}`);
+  }
+  return `${leaves.length} quota interleaving(s) keep P4`;
+}
+
 const CHECKS = [
   ['S2', s2KeyringInterleavings],
   ['S3', s3BreakerInterleavings],
+  ['S4', s4QuotaInterleavings],
 ];
 
 let passed = 0;
