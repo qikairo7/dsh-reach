@@ -1,9 +1,15 @@
-import { webError } from './errors.ts';
 import type { Clock } from './deadline.ts';
 
 interface CacheEntry<T> {
   at: number;
   value: T;
+}
+
+export class CacheWaitInterrupted extends Error {
+  constructor(cause: unknown) {
+    super('cache wait interrupted', { cause });
+    this.name = 'CacheWaitInterrupted';
+  }
 }
 
 interface CacheInflight<T> {
@@ -65,13 +71,11 @@ export type CacheSettings = Record<CacheField, number>;
 export class ResultCache<T = unknown> {
   declare fields: CapabilityCacheFields;
   declare store: TtlLruCache<T>;
-  declare capability: CacheCapability;
   declare inflight: Map<string, CacheInflight<T>>;
 
   constructor(capability: CacheCapability, clock: Clock) {
     this.fields = CAPABILITY_CACHE_FIELDS[capability];
     if (this.fields === undefined) throw new TypeError(`unknown cache capability: ${capability}`);
-    this.capability = capability;
     this.store = new TtlLruCache(clock);
     this.inflight = new Map();
   }
@@ -124,7 +128,7 @@ export class ResultCache<T = unknown> {
         : Promise.race([
             inflight.promise,
             new Promise<never>((_resolve, reject) => {
-              onAbort = () => reject(webError(`Web ${this.capability} aborted`, 'WEB_ABORTED', { cause: signal.reason }));
+              onAbort = () => reject(new CacheWaitInterrupted(signal.reason));
               if (signal.aborted === true) onAbort();
               else signal.addEventListener('abort', onAbort, { once: true });
             }),
@@ -133,7 +137,7 @@ export class ResultCache<T = unknown> {
       return await race;
     } catch {
       if (signal?.aborted === true) {
-        throw webError(`Web ${this.capability} aborted`, 'WEB_ABORTED', { cause: signal.reason });
+        throw new CacheWaitInterrupted(signal.reason);
       }
       return load();
     } finally {

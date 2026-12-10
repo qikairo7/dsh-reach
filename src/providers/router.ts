@@ -2,7 +2,7 @@ import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult
 import { errorMessage, hasErrorCode, webError } from '../errors.ts';
 import { ProviderRunner, ProviderSkipError } from '../providerRunner.ts';
 import type { RunnerSettings } from '../providerRunner.ts';
-import { ResultCache } from '../cache.ts';
+import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
 import type { CacheSettings } from '../cache.ts';
 import { providerEntry } from '../catalog.ts';
 import { htmlToText } from '../clean.ts';
@@ -205,9 +205,21 @@ export class AutoSearchProvider {
     const intent = classifyIntent(request.query, Date.now());
     const routed: RoutedSearchRequest = { ...request, routing: routingFacts(request.query, settings, intent) };
     const cacheKey = searchCacheKey(settings, request);
-    return this.cache.run(cacheKey, settings, signal, () =>
-      this.loadSearch(request, routed, settings, cacheKey, requestSignal, deadline, mode, intent, signal),
-    );
+    try {
+      return await this.cache.run(cacheKey, settings, requestSignal, () =>
+        this.loadSearch(request, routed, settings, cacheKey, requestSignal, deadline, mode, intent, signal),
+      );
+    } catch (error) {
+      if (error instanceof CacheWaitInterrupted) {
+        if (signal?.aborted) throw webError('Web search aborted', 'WEB_ABORTED', { cause: error.cause });
+        throw webError(
+          `Web search timed out while waiting for an in-flight request (internal deadline ${internalDeadlineMs(settings)} ms)`,
+          'WEB_FETCH_TIMEOUT',
+          { cause: error.cause },
+        );
+      }
+      throw error;
+    }
   }
 
   private async loadSearch(
@@ -385,8 +397,11 @@ export class AutoFetchProvider {
       return result;
     };
     try {
-      return await this.cache.run(cacheKey, settings, signal, loadFetch);
+      return await this.cache.run(cacheKey, settings, requestSignal, loadFetch);
     } catch (error) {
+      if (error instanceof CacheWaitInterrupted && signal?.aborted) {
+        throw webError('Web fetch aborted', 'WEB_ABORTED', { cause: error.cause });
+      }
       if (deadlineController.signal.aborted === true && !signal?.aborted && !hasErrorCode(error, 'WEB_FETCH_TIMEOUT')) {
         throw webError(
           `Web fetch timed out after ${Date.now() - startedAt} ms (internal deadline ${deadlineMs} ms): ${errorMessage(error)}`,
