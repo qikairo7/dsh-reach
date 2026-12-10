@@ -40,6 +40,11 @@ import {
 import { c341ProbeFetchCapabilityAndModelUrl, c342AutoSearchOrderAndRealtimeShortcuts } from './fetch-safety/routing.mjs';
 import { c343RunnerSkipsWeakResultsAndReasons } from './fetch-safety/runner.mjs';
 import {
+  c344SiteFetchSkipAndTimeoutSwallowed,
+  c345ManagementFailurePayloads,
+  c346GithubRateLimitRewrite,
+} from './fetch-safety/management.mjs';
+import {
   fakeRequest,
   httpSettings,
   loopbackFetch,
@@ -1138,6 +1143,9 @@ const CHECKS = {
   C341: c341ProbeFetchCapabilityAndModelUrl,
   C342: c342AutoSearchOrderAndRealtimeShortcuts,
   C343: c343RunnerSkipsWeakResultsAndReasons,
+  C344: c344SiteFetchSkipAndTimeoutSwallowed,
+  C345: c345ManagementFailurePayloads,
+  C346: c346GithubRateLimitRewrite,
 };
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {

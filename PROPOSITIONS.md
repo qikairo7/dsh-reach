@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 436 条命题：手写说明 78 条，待补 358 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 439 条命题：手写说明 81 条，待补 358 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                               | 所在脚本                                   |
@@ -339,6 +339,9 @@
 | C341         | （待补）                                                                                                                           | scripts/check-fetch-safety.mjs             |
 | C342         | （待补）                                                                                                                           | scripts/check-fetch-safety.mjs             |
 | C343         | 搜索的回退按四种理由跳过不合格的后端，弱结果只回填一次，连续失败的后端进冷却不再重试。                                             | scripts/check-fetch-safety.mjs             |
+| C344         | B 站视频页的站点抓取失败不会拖死整条抓取，超时与跳过都换直连兜底继续，用户取消时立刻停止。                                         | scripts/check-fetch-safety.mjs             |
+| C345         | 设置页的管理接口在请求体损坏、超大或类型混淆时照样给出可读的失败说明，单家配额查询失败不拖垮整条响应。                             | scripts/check-fetch-safety.mjs             |
+| C346         | GitHub 撞上限流时按重试指引进入冷却并把错误归类为限流，冷却期内不再撞墙，非限流错误原样透出。                                      | scripts/check-fetch-safety.mjs             |
 | C360         | （待补）                                                                                                                           | scripts/check-propositions.mjs             |
 | C361         | （待补）                                                                                                                           | scripts/check-propositions.mjs             |
 | C362         | （待补）                                                                                                                           | scripts/check-propositions.mjs             |
