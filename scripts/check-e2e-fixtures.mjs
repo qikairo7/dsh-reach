@@ -139,16 +139,19 @@ invariant('C413', async () => {
 invariant('C414', async () => {
   const { recordArgs, recordEnv } = await import('../e2e/record.mjs');
   const caseKey = [FAKE, 'case'].join('-');
-  const machine = { TAVILY_API_KEY: [FAKE, 'machine', 'one'].join('-'), ZHIPU_KEY: MACHINE_TWO };
+  const pinnedOnly = [FAKE, 'pinned'].join('-');
+  const machineKey = [FAKE, 'machine', 'one'].join('-');
+  const machine = { TAVILY_API_KEY: machineKey, ZHIPU_KEY: MACHINE_TWO };
+  const pinned = { TAVILY_API_KEY: caseKey, PINNED_ONLY_KEY: pinnedOnly };
   same(
-    recordEnv({ env: { TAVILY_API_KEY: caseKey } }, machine, false),
-    { TAVILY_API_KEY: caseKey },
-    'without --with-env the recorder must stay keyless apart from the key a case pins itself',
+    recordEnv({ env: pinned }, machine, false),
+    { TAVILY_API_KEY: caseKey, PINNED_ONLY_KEY: pinnedOnly },
+    'without --with-env the recorder must stay keyless apart from the keys a case pins itself',
   );
   same(
-    recordEnv({ env: { TAVILY_API_KEY: caseKey } }, machine, true),
-    { TAVILY_API_KEY: caseKey, ZHIPU_KEY: MACHINE_TWO },
-    'with --with-env the machine keys must reach the harness and a case-level key must still win',
+    recordEnv({ env: pinned }, machine, true),
+    { TAVILY_API_KEY: machineKey, PINNED_ONLY_KEY: pinnedOnly, ZHIPU_KEY: MACHINE_TWO },
+    'with --with-env the machine key must win over a replay placeholder while a case-only key survives',
   );
   same(recordArgs(['--with-env', 'quota']), { withEnv: true, filters: ['quota'] }, 'the flag must not be mistaken for a case filter');
   same(recordArgs(['quota']), { withEnv: false, filters: ['quota'] }, 'a bare filter must not turn the environment on');
