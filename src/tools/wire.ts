@@ -49,21 +49,27 @@ export function withCookie(headers: Array<[string, string]>, cookie: string): Ar
   return next;
 }
 
-export function createWireSender(config: WireConfig, sender?: WireSender): Wire {
+export type WreqModule = typeof import('wreq-js');
+
+export function createWireSender(
+  config: WireConfig,
+  sender?: WireSender,
+  loadWreq: () => Promise<WreqModule> = () => import('wreq-js'),
+): Wire {
   const transports = new Map<string, Promise<Transport>>();
 
   function transportFor(browser: BrowserProfile | BrowserAlias | undefined, os: EmulationOS): Promise<Transport> {
     const slot = `${String(browser)}|${os}`;
     let pending = transports.get(slot);
     if (pending === undefined) {
-      pending = import('wreq-js').then((wreq) => wreq.createTransport({ browser: browser as BrowserProfile, os }));
+      pending = loadWreq().then((wreq) => wreq.createTransport({ browser: browser as BrowserProfile, os }));
       transports.set(slot, pending);
     }
     return pending;
   }
 
   async function defaultSender(prepared: WireRequest, options: WireOptions): Promise<Response> {
-    const wreq = await import('wreq-js');
+    const wreq = await loadWreq();
     return wreq.fetch(prepared.url, {
       method: prepared.method ?? 'GET',
       headers: prepared.headers,

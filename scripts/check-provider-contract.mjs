@@ -43,6 +43,11 @@ import {
   c500BingBadSchemeHref,
   c93KeenableSearchQuirks,
   f1TavilyDateBoundsAndZhihuSort,
+  c460WireTransportInjectionPositiveProbe,
+  c461WireTierSlotting,
+  c462WireRequestAssembly,
+  c463WireLoaderFailureDegrades,
+  c464WireInjectedSenderSkipsLoader,
 } from './provider-contract/cases-tools.mjs';
 
 globalThis.fetch = () => {
@@ -86,6 +91,11 @@ const CHECKS = [
   ['C500', c500BingBadSchemeHref],
   ['C93', c93KeenableSearchQuirks],
   ['F1', f1TavilyDateBoundsAndZhihuSort],
+  ['C460', c460WireTransportInjectionPositiveProbe],
+  ['C461', c461WireTierSlotting],
+  ['C462', c462WireRequestAssembly],
+  ['C463', c463WireLoaderFailureDegrades],
+  ['C464', c464WireInjectedSenderSkipsLoader],
 ];
 
 function oneLine(message) {

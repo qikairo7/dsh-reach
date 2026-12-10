@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 503 条命题：手写说明 247 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 508 条命题：手写说明 252 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -413,6 +413,11 @@
 | C451         | 熔断的冷却到期用注入的时钟判断，假时钟走到期前 blocked 为真、走到期后为假，不用真等冷却或改全局钟。                                                                                                                                         | scripts/check-scheduling.mjs               |
 | C452         | 核心文件里不许直接取当前时间，字符串、模板串、注释、正则与跨行拼接里的写法不误报，带参 new Date 与 Date.parse 放行，括号包住的 Date 与无参 new Date 判红。核心 quality 一次 search 用同一个时刻快照、其余行为不变，解构与变量别名它管不到。 | scripts/check-architecture.mjs             |
 | C453         | 核心白名单的成员清单钉死成 23 个文件，CORE_FILES 少一个、多一个或改成员都判红，删掉 keyring 这类成员不会让核心纯度检查静默变松。                                                                                                            | scripts/check-architecture.mjs             |
+| C460         | 注入假 wreq 模块后发送请求，假传输层被调用。fetch 选项遵守 wreq-js 3.3.0 文档的 transport 约束（设了 transport 不再带 browser/os/proxy/insecure/resolve），各取值逐项核对。同档位第二次发送复用缓存不再建新传输。                           | scripts/check-provider-contract.mjs        |
+| C461         | 三个档位各建各的传输：显式 browser 与 os 原样传给 createTransport，缺省 os 用配置里的 windows，缺省 browser 保留自己的槽位。                                                                                                                | scripts/check-provider-contract.mjs        |
+| C462         | POST 的方法、头与请求体原样拼进 fetch 选项，body 为 null 时折叠成 undefined，timeoutMs 缺省时保持 undefined。                                                                                                                               | scripts/check-provider-contract.mjs        |
+| C463         | 注入会拒绝的模块加载函数时，send 两次都降级成配置指定的错误类与网络码，消息带配置前缀与原始原因，cause 保留原始错误，不出现未处理拒绝。                                                                                                     | scripts/check-provider-contract.mjs        |
+| C464         | 已注入发送函数时不再碰传输层加载函数，既有的注入路径不受新接缝影响。                                                                                                                                                                        | scripts/check-provider-contract.mjs        |
 | C470         | 快照里规则在旧位置时，派单列 docs/ 下的规则文件并写明以快照里实际存在的为准，不写死 docs/rules/ 路径。                                                                                                                                      | scripts/check-review-eval.mjs              |
 | C471         | 快照里规则在新位置时，派单探测并列出 docs/rules/ 下的 REVIEW 与 LESSONS，探测只扫新旧两个历史位置。                                                                                                                                         | scripts/check-review-eval.mjs              |
 | C472         | 新旧两个位置都没有规则文件时，派单明说没有并要求评审者自己找。                                                                                                                                                                              | scripts/check-review-eval.mjs              |
