@@ -19,6 +19,10 @@
 
 这个仓库接收所有人的 PR。CI 全绿、维护者审过之后，以 squash 提交合入 `main`，提交里的作者署名保留。
 
+## 仓库内的流程脚本
+
+仓库内改动走两条命令：`pnpm pr:open --title <标题> --body-file <文件> --label <标签> --milestone <里程碑名> --tracking <跟踪议题号> --branch <分支名>` 建子议题、设 Task 类型、挂跟踪议题、开 PR；`pnpm pr:land --pr <PR 号> --body-file <合入正文> [--what-if]` 核对 OPEN、CLEAN、检查全绿后按锁头提交 squash 合入，再快进本地 `main`。
+
 ## 合入前检查
 
 改完跑 `pnpm check`，退出码是 0 才算完。CI 的必过检查全过、维护者审过之后才合入。
