@@ -168,6 +168,7 @@
     "F1"
   ],
   "scripts/check-provider-types.mjs": ["C139", "C140", "C180"],
+  "scripts/check-quality-pipeline.mjs": ["C320", "C321", "C322", "C323", "C324", "C325", "C326", "C327", "C328"],
   "scripts/check-review-eval.mjs": ["C260", "C261", "C262", "C263", "C264", "C265", "C266", "C267", "C268"],
   "scripts/check-review-identifiers.mjs": ["R01", "R02", "R03", "R04", "R05"],
   "scripts/check-routing-tables.mjs": [
