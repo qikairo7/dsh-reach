@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 477 条命题：手写说明 221 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 484 条命题：手写说明 228 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -413,6 +413,13 @@
 | C451         | 熔断的冷却到期用注入的时钟判断，假时钟走到期前 blocked 为真、走到期后为假，不用真等冷却或改全局钟。                                                                                                                                         | scripts/check-scheduling.mjs               |
 | C452         | 核心文件里不许直接取当前时间，字符串、模板串、注释、正则与跨行拼接里的写法不误报，带参 new Date 与 Date.parse 放行，括号包住的 Date 与无参 new Date 判红。核心 quality 一次 search 用同一个时刻快照、其余行为不变，解构与变量别名它管不到。 | scripts/check-architecture.mjs             |
 | C453         | 核心白名单的成员清单钉死成 23 个文件，CORE_FILES 少一个、多一个或改成员都判红，删掉 keyring 这类成员不会让核心纯度检查静默变松。                                                                                                            | scripts/check-architecture.mjs             |
+| C473         | --prepare 接受 --model，--score 的 --run 直接指模型目录，--panel 解析成合并子命令，缺 --run、带错参数的组合都报错。                                                                                                                         | scripts/check-review-eval.mjs              |
+| C474         | prepare 带 --model 时派单、运行记录与 findings 目录都落到 <目录>/<模型>/ 下，运行记录写 model 字段，顶层记录留给清理。                                                                                                                      | scripts/check-review-eval.mjs              |
+| C475         | score 的 --run 直接指模型目录，model 字段从运行记录取出写进 scores.json，一层 findings/ 的旧形状运行记录照样算分。                                                                                                                          | scripts/check-review-eval.mjs              |
+| C476         | panel 把各模型的发现原文按栏合并成一份评审组发现，再按确定规则重算。合并后的同栏凑齐文件与标识符即判说中，对照误报按合并后必须改栏的条目数计，写 panel/scores.json 与合并原文，模型少于两个报错。                                           | scripts/check-review-eval.mjs              |
+| C477         | panel 复核各模型运行记录里的答案 sha256，任一模型对不上即报错，封存结果写进合并分数表的 sealed。                                                                                                                                            | scripts/check-review-eval.mjs              |
+| C478         | score 只读自己运行目录的 overrides.txt，panel 只读顶层 overrides.txt，互不串用也不静默吞掉。                                                                                                                                                | scripts/check-review-eval.mjs              |
+| C479         | 案例清单不自洽时 --list 退出码 2 并在 stderr 点名原因，不再抛 cases is not iterable。                                                                                                                                                       | scripts/check-review-eval.mjs              |
 | D1           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |
 | D2           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |
 | D3           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |

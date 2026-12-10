@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readRound, sha256Text } from './snapshot.mjs';
 export const ANSWERS_DIR = 'scripts/review-eval/answers';
+export const PANEL_DIR = 'panel';
 const COLUMNS = ['id', 'set', 'severity', 'verdict', 'section', 'falsePositives', 'elapsedMs', 'nudges', 'override', 'excluded'];
 const HEADING = /^\s{0,3}#{1,6}\s*(.+?)\s*$/u;
 const BOLD_LABEL = /^\s*(?:\*\*|__)\s*(必须改|建议改|原本就有)\s*[:：]?\s*(?:\*\*|__)\s*$/u;
@@ -225,15 +226,27 @@ export function scoreCommand({ root, runDir, cases, answers }) {
   const overrideFile = join(runDir, 'overrides.txt');
   const overrides = parseOverrides(existsSync(overrideFile) ? readFileSync(overrideFile, 'utf8') : '', cases);
   const scored = scoreRound({ cases, answers, findings, overrides, runRecord: round });
+  const { doc, warnings } = finalizeScores({
+    root,
+    outDir: runDir,
+    results: scored.results,
+    model: scored.model,
+    answers,
+    records: [round],
+    warnings: [...(scored.warnings ?? [])],
+  });
+  for (const warning of warnings) console.warn(`警告：${warning}`);
+  return { doc, round: scored };
+}
+export function finalizeScores({ root, outDir, results, model, answers, records = [], extra = {}, warnings = [] }) {
   const sealed = {};
-  const warnings = [...(scored.warnings ?? [])];
-  for (const entry of scored.results) {
+  for (const entry of results) {
     if (entry.set === 'control') continue;
-    const record = round.cases?.[entry.id] ?? {};
-    if (typeof record.answerSha256 === 'string') {
+    const shas = records.map((record) => record.cases?.[entry.id]?.answerSha256).filter((value) => typeof value === 'string');
+    if (shas.length > 0) {
       const actual = sha256Text(readAnswerText(root, entry.id));
-      if (actual !== record.answerSha256) throw new Error(`${entry.id}: 答案文件在派单后被改过，sha256 对不上`);
-      sealed[entry.id] = { expected: record.answerSha256, ok: true };
+      if (shas.some((sha) => sha !== actual)) throw new Error(`${entry.id}: 答案文件在派单后被改过，sha256 对不上`);
+      sealed[entry.id] = { expected: shas[0], ok: true };
       continue;
     }
     entry.sealed = '未封存';
@@ -244,14 +257,81 @@ export function scoreCommand({ root, runDir, cases, answers }) {
   for (const [id, answer] of answers) hashes[id] = { sha256: sha256Text(answer.raw), severity: answer.severity };
   const doc = {
     generatedAt: new Date().toISOString(),
-    model: scored.model,
+    model,
+    ...extra,
     answers: hashes,
-    results: scored.results,
-    summary: summarize(scored.results),
+    results,
+    summary: summarize(results),
     sealed,
     warnings,
   };
-  writeFileSync(join(runDir, 'scores.json'), `${JSON.stringify(doc, null, 2)}\n`);
-  for (const warning of warnings) console.warn(`警告：${warning}`);
-  return { doc, round: scored };
+  writeFileSync(join(outDir, 'scores.json'), `${JSON.stringify(doc, null, 2)}\n`);
+  return { doc, warnings };
+}
+export function mergeFindings(sections) {
+  const parsed = sections.map((item) => ({ model: item.model, ...parseFindings(item.text) }));
+  const lines = [];
+  const unsectioned = parsed.filter((item) => !item.found).map((item) => item.model);
+  for (const [key, label] of [
+    ['must', '必须改'],
+    ['suggest', '建议改'],
+    ['preexisting', '原本就有'],
+  ]) {
+    lines.push(`## ${label}`, '');
+    for (const item of parsed) {
+      const body = (item[key] ?? '').trim();
+      if (body === '' || NOTHING.test(body.replaceAll(/\s+/gu, ''))) continue;
+      lines.push(`${item.model}：`, body, '');
+    }
+    lines.push('');
+  }
+  return { text: lines.join('\n'), unsectioned };
+}
+export function panelCommand({ root, runDir, cases, answers }) {
+  const models = readdirSync(runDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== PANEL_DIR && existsSync(join(runDir, entry.name, 'findings')))
+    .map((entry) => entry.name)
+    .sort();
+  if (models.length < 2) throw new Error(`${runDir} 下带 findings/ 的模型目录少于 2 个，先按 --model 收各模型的发现原文`);
+  const findings = new Map();
+  const mergeWarnings = [];
+  for (const entry of cases) {
+    const sections = [];
+    for (const model of models) {
+      const file = join(runDir, model, 'findings', `${entry.id}.md`);
+      if (existsSync(file)) sections.push({ model, text: readFileSync(file, 'utf8') });
+    }
+    if (sections.length === 0) continue;
+    const merged = mergeFindings(sections);
+    findings.set(entry.id, merged.text);
+    for (const model of merged.unsectioned)
+      mergeWarnings.push(
+        `${entry.id}: ${model} 的发现原文没有必须改/建议改/原本就有三栏标题，合并时不进算分文本，原文留在 <模型>/findings/`,
+      );
+  }
+  if (findings.size === 0) throw new Error(`${runDir} 下没有发现原文，无从合并`);
+  const overrideFile = join(runDir, 'overrides.txt');
+  const overrides = parseOverrides(existsSync(overrideFile) ? readFileSync(overrideFile, 'utf8') : '', cases);
+  const scored = scoreRound({ cases, answers, findings, overrides, runRecord: { cases: {} } });
+  const records = models.map((model) => ({ model, cases: readRound(join(runDir, model)).cases ?? {} }));
+  for (const row of scored.results) {
+    const slots = records.map((record) => record.cases[row.id] ?? {});
+    const elapsed = slots.map((slot) => elapsedBetween(slot.startedAt, slot.finishedAt)).filter((value) => value !== null);
+    row.elapsedMs = elapsed.length > 0 ? Math.min(...elapsed) : null;
+    row.nudges = Math.max(0, ...slots.map((slot) => (typeof slot.nudges === 'number' ? slot.nudges : 0)));
+  }
+  mkdirSync(join(runDir, PANEL_DIR, 'findings'), { recursive: true });
+  const { doc } = finalizeScores({
+    root,
+    outDir: join(runDir, PANEL_DIR),
+    results: scored.results,
+    model: 'panel',
+    answers,
+    records,
+    extra: { models },
+    warnings: [...(scored.warnings ?? []), ...mergeWarnings],
+  });
+  for (const [id, text] of findings) writeFileSync(join(runDir, PANEL_DIR, 'findings', `${id}.md`), `${text}\n`);
+  for (const warning of doc.warnings) console.warn(`警告：${warning}`);
+  return { doc, models, warnings: doc.warnings };
 }

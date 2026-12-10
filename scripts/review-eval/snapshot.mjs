@@ -43,7 +43,9 @@ function writeRound(out, round) {
   writeFileSync(join(out, ROUND_FILE), `${JSON.stringify(round, null, 2)}\n`);
 }
 
-export function prepareCase({ caseMeta, out, answers = new Map(), tempRoot = TEMP_ROOT, git }) {
+export const roundDirOf = (out, model) => (model === null ? out : join(out, model));
+
+export function prepareCase({ caseMeta, out, answers = new Map(), tempRoot = TEMP_ROOT, git, model = null }) {
   const entry = caseMeta;
   if (entry.pullRef !== null) {
     try {
@@ -61,10 +63,13 @@ export function prepareCase({ caseMeta, out, answers = new Map(), tempRoot = TEM
   const worktree = join(tempRoot, `${entry.id}-${entry.head}`);
   if (existsSync(worktree)) git(['worktree', 'remove', '--force', worktree]);
   git(['worktree', 'add', '--detach', worktree, entry.head]);
-  mkdirSync(join(out, 'dispatch'), { recursive: true });
   const diffRange = `${entry.mergeBase}...${entry.head}`;
-  writeFileSync(join(out, 'dispatch', `${entry.id}.md`), buildDispatch(entry, worktree, diffRange));
-  const round = readRound(out);
+  const roundDir = roundDirOf(out, model);
+  mkdirSync(join(roundDir, 'dispatch'), { recursive: true });
+  if (model !== null) mkdirSync(join(roundDir, 'findings'), { recursive: true });
+  writeFileSync(join(roundDir, 'dispatch', `${entry.id}.md`), buildDispatch(entry, worktree, diffRange));
+  const round = readRound(roundDir);
+  if (model !== null) round.model = model;
   const answer = answers.get(entry.id);
   round.cases[entry.id] = {
     pr: entry.pr,
@@ -76,7 +81,12 @@ export function prepareCase({ caseMeta, out, answers = new Map(), tempRoot = TEM
     answerSha256: answer === undefined ? null : sha256Text(answer.raw),
     sealedAt: new Date().toISOString(),
   };
-  writeRound(out, round);
+  writeRound(roundDir, round);
+  if (model !== null) {
+    const top = readRound(out);
+    top.cases[entry.id] = round.cases[entry.id];
+    writeRound(out, top);
+  }
   return round.cases[entry.id];
 }
 
