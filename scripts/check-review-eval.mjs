@@ -10,7 +10,7 @@ import { listCases, readCases, validateCases, validateLayout } from './review-ev
 import { helpText, listCommand, parseArgs } from './review-eval/run.mjs';
 import { judgeFinding, parseFindings, parseOverrides, readAnswerText } from './review-eval/score.mjs';
 import { panelCommand, readAnswers, scoreCommand, scoreRound, summarize } from './review-eval/score.mjs';
-import { buildDispatch, cleanupRun, prepareCase, sha256Text } from './review-eval/snapshot.mjs';
+import { buildDispatch, cleanupRun, findRuleFiles, prepareCase, RULE_CANDIDATES, sha256Text } from './review-eval/snapshot.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const full = (short) => `${short}${'0'.repeat(40 - short.length)}`;
@@ -76,18 +76,22 @@ function c261CasesAreConsistent() {
   const cases = readCases(ROOT);
   const e = cases.filter((entry) => entry.set !== 'control');
   const c = cases.filter((entry) => entry.set === 'control');
-  assert.equal(e.length, 13, `应登记 13 条缺陷案例，实得 ${e.length}`);
-  assert.equal(c.length, 9, `应登记 9 条对照案例，实得 ${c.length}`);
+  assert.equal(e.length, 14, `应登记 14 条缺陷案例，实得 ${e.length}`);
+  assert.equal(c.length, 8, `应登记 8 条对照案例，实得 ${c.length}`);
   assert.deepEqual(validateCases(cases), [], '仓库里的案例清单应自洽');
   const tuning = cases.filter((entry) => entry.set === 'tuning').map((entry) => entry.id);
   const test = cases.filter((entry) => entry.set === 'test').map((entry) => entry.id);
-  assert.deepEqual(tuning, ['E03', 'E08', 'E09'], '调参段是 E03、E08、E09');
+  assert.deepEqual(tuning, ['E03', 'E09', 'E14'], '调参段是 E03、E09、E14');
   assert.deepEqual(
     tuning.filter((id) => test.includes(id)),
     [],
     '调参段与测试段不许重叠',
   );
   assert.equal(cases.find((entry) => entry.id === 'E06').gateCovered, true, 'E06 已被门禁接替，应标 gate-covered');
+  assert.equal(cases.find((entry) => entry.id === 'E08').set, 'test', 'E08 两个模型都说中，应从调参段升进固定测试段');
+  assert.equal(cases.find((entry) => entry.id === 'E02').set, 'test', 'E02 两个模型都漏，按难题不删留在固定测试段');
+  assert.equal(cases.find((entry) => entry.id === 'E14').control, 'C05', 'E14 由 C08 转来，对照改指 C05');
+  assert.equal(cases.find((entry) => entry.id === 'E10').control, 'C03', 'E10 的对照不再指 C08，改指 C03');
   assert.equal(cases.find((entry) => entry.id === 'E04').pr, null, 'E04 没有 PR 号');
   assert.equal(cases.find((entry) => entry.id === 'E04').pullRef, null, '没有 PR 号时 pullRef 记 null');
   assert.equal(cases.find((entry) => entry.id === 'E01').pullRef, 'refs/pull/25/head', 'pullRef 应由 pr 推出来');
@@ -122,7 +126,7 @@ function c261CasesAreConsistent() {
     problems.some((line) => line.includes('不再指对照')),
     '对照案例又指对照要报',
   );
-  return '22 条案例自洽：调参段 E03/E08/E09 与测试段不重叠，E06 标 gate-covered，pullRef 由 pr 推出';
+  return '22 条案例自洽：调参段 E03/E09/E14 与测试段不重叠，C08 已转为缺陷案例 E14，E06 标 gate-covered，pullRef 由 pr 推出';
 }
 
 function c262ReachabilityFailsLoudly() {
@@ -166,8 +170,11 @@ function c263PrepareRestoresSnapshotWithoutAnswers() {
     const answerText = '{"id":"E09","answer":"ANSWER-LEAK-CHECK"}';
     const answers = new Map([['E09', { raw: answerText }]]);
     const entry = meta({ id: 'E09', pr: 100, base: '4443446', head: '1d2fd67', mergeBase: '8ccf9ab', pullRef: 'refs/pull/100/head' });
+    const worktree = join(out, 'snapshots', 'E09-1d2fd67');
+    mkdirSync(join(worktree, 'docs', 'rules'), { recursive: true });
+    writeFileSync(join(worktree, 'docs', 'rules', 'REVIEW.md'), '# 评审规则\n');
     const record = prepareCase({ caseMeta: entry, out, answers, tempRoot: join(out, 'snapshots'), git: healthy.git });
-    const expected = join(out, 'snapshots', 'E09-1d2fd67');
+    const expected = worktree;
     assert.equal(record.worktree, expected, '快照应还原到临时目录下的案例目录');
     assert.ok(
       healthy.calls.some((call) => call.startsWith('fetch --no-tags origin refs/pull/100/head:')),
@@ -177,6 +184,8 @@ function c263PrepareRestoresSnapshotWithoutAnswers() {
     const dispatch = readFileSync(join(out, 'dispatch', 'E09.md'), 'utf8');
     assert.ok(dispatch.includes('8ccf9ab...1d2fd67'), '派单要写清合基点三点 diff');
     assert.ok(dispatch.includes(expected), '派单要写清快照路径');
+    assert.ok(dispatch.includes('docs/rules/REVIEW.md'), '派单要列快照里实际存在的规则文件');
+    assert.ok(dispatch.includes('以快照里实际存在的为准'), '派单要写明规则以快照里实际存在的为准');
     assert.ok(!dispatch.includes('ANSWER-LEAK-CHECK'), '派单里不许出现答案');
     assert.ok(buildDispatch(entry, expected, '8ccf9ab...1d2fd67').includes('不打开 .env'), '派单要带只读与不打开 .env 的要求');
     const run = JSON.parse(readFileSync(join(out, 'run.json'), 'utf8'));
@@ -232,7 +241,7 @@ function c265HitNeedsFileAndIdentifiers() {
 function c266SectionControlAndOverrides() {
   const cases = readCases(ROOT);
   const answers = readAnswers(ROOT, cases);
-  assert.equal(answers.size, 13, '应有 13 份答案');
+  assert.equal(answers.size, 14, '应有 14 份答案');
   const e08Text = findingsText({ preexisting: ['- scripts/pr-contract.mjs 的 MUTATION_TITLE 只看标题存在'] });
   const observed = judgeFinding(answers.get('E08'), parseFindings(e08Text));
   assert.equal(observed.verdict, 'miss', '只写在原本就有栏不记命中');
@@ -410,6 +419,58 @@ function modelRun(out, model, files, records = {}, sealOverride = {}) {
   writeFileSync(join(out, model, 'run.json'), JSON.stringify({ model, cases }));
 }
 
+function c470DispatchListsOldLayoutRules() {
+  const root = mkdtempSync(join(tmpdir(), 'review-eval-oldrules-'));
+  try {
+    mkdirSync(join(root, 'docs'), { recursive: true });
+    writeFileSync(join(root, 'docs', 'REVIEW.md'), '# 评审规则\n');
+    const dispatch = buildDispatch(meta(), root, 'ccf6ae8...9546c11');
+    assert.ok(dispatch.includes('- docs/REVIEW.md'), '旧布局要探测并列出 docs/REVIEW.md');
+    assert.ok(dispatch.includes('以快照里实际存在的为准'), '要写明规则以快照里实际存在的为准');
+    assert.ok(!dispatch.includes('docs/rules/REVIEW.md'), '旧布局快照里没有 docs/rules/ 下的文件，不许写死');
+    return '旧布局快照的派单由函数自己探测并列 docs/ 下的规则文件，不再写死 docs/rules/ 路径';
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function c471DispatchListsNewLayoutRules() {
+  const root = mkdtempSync(join(tmpdir(), 'review-eval-rules-'));
+  try {
+    mkdirSync(join(root, 'docs', 'rules'), { recursive: true });
+    writeFileSync(join(root, 'docs', 'rules', 'REVIEW.md'), '# 评审规则\n');
+    writeFileSync(join(root, 'docs', 'rules', 'LESSONS.md'), '# 错题本\n');
+    assert.deepEqual(findRuleFiles(root), ['docs/rules/REVIEW.md', 'docs/rules/LESSONS.md'], '新布局要探测到 docs/rules/ 下两个文件');
+    const dispatch = buildDispatch(meta(), root, 'ccf6ae8...9546c11');
+    assert.ok(
+      dispatch.includes('docs/rules/REVIEW.md') && dispatch.includes('docs/rules/LESSONS.md'),
+      '新布局要列出 docs/rules/ 下的规则文件',
+    );
+    assert.ok(!dispatch.includes('docs/REVIEW.md'), '没探测到的旧布局路径不许出现在派单里');
+    assert.deepEqual(
+      RULE_CANDIDATES,
+      ['docs/rules/REVIEW.md', 'docs/rules/LESSONS.md', 'docs/REVIEW.md', 'docs/LESSONS.md'],
+      '探测名单只认新旧两个位置',
+    );
+    return '新布局快照的派单列 docs/rules/ 下的规则文件，探测只扫新旧两个位置';
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function c472DispatchSaysNoRulesFound() {
+  const empty = mkdtempSync(join(tmpdir(), 'review-eval-norules-'));
+  try {
+    assert.deepEqual(findRuleFiles(empty), [], '两个位置都没有时探测要返回空');
+    const dispatch = buildDispatch(meta(), empty, 'ccf6ae8...9546c11');
+    assert.ok(dispatch.includes('没有评审规则文件'), '要明说快照里没有规则文件');
+    assert.ok(dispatch.includes('自己找'), '要要求评审者自己找规则');
+    return '两个位置都没有规则文件时，派单明说没有并要求评审者自己找';
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+}
+
 function c473ArgumentsAcceptModelAndPanel() {
   assert.equal(parseArgs(['--prepare', '--case', 'E09', '--out', 'C:/tmp/r', '--model', 'glm']).model, 'glm', '--prepare 要接受 --model');
   assert.ok(parseArgs(['--score', '--run', 'C:/tmp/r', '--model', 'ds']).errors.length > 0, '--score 不接受 --model，--run 直接指模型目录');
@@ -566,6 +627,9 @@ const CHECKS = [
   ['C383', c383GateCoveredLeavesBothSides],
   ['C384', c384ControlWithoutColumnsWarns],
   ['C385', c385ParsingGapsCovered],
+  ['C470', c470DispatchListsOldLayoutRules],
+  ['C471', c471DispatchListsNewLayoutRules],
+  ['C472', c472DispatchSaysNoRulesFound],
   ['C473', c473ArgumentsAcceptModelAndPanel],
   ['C474', c474PrepareWritesPerModelRecord],
   ['C475', c475ScorePerModelKeepsOldShape],

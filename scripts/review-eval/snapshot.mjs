@@ -7,6 +7,7 @@ import { checkMergeBase } from './cases.mjs';
 
 export const TEMP_ROOT = join(tmpdir(), 'dsh-reach-review-eval');
 const ROUND_FILE = 'run.json';
+export const RULE_CANDIDATES = ['docs/rules/REVIEW.md', 'docs/rules/LESSONS.md', 'docs/REVIEW.md', 'docs/LESSONS.md'];
 
 function firstLine(error) {
   return String(error?.message ?? error).split(/\r?\n/u)[0];
@@ -16,7 +17,21 @@ export function sha256Text(text) {
   return createHash('sha256').update(text).digest('hex');
 }
 
+export function findRuleFiles(worktree) {
+  return RULE_CANDIDATES.filter((file) => existsSync(join(worktree, file)));
+}
+
 export function buildDispatch(entry, worktree, diffRange) {
+  const ruleFiles = findRuleFiles(worktree);
+  const rules = [
+    `先跑 \`git diff ${diffRange}\` 看改动，再按仓库评审规则读改动文件全文与相关调用点；评审规则以快照里实际存在的为准，本快照里有：`,
+    ...ruleFiles.map((file) => `- ${file}`),
+    '',
+  ];
+  const noRules = [
+    `先跑 \`git diff ${diffRange}\` 看改动。本快照里没有评审规则文件（docs/rules/ 与 docs/ 下都没有），自己找：翻快照里的说明文档，按找到的规则读改动文件全文与相关调用点。`,
+    '',
+  ];
   return [
     `# 盲审派单 ${entry.id}`,
     '',
@@ -24,8 +39,7 @@ export function buildDispatch(entry, worktree, diffRange) {
     `- diff 范围：${diffRange}`,
     '- 要求：只读审读，不打开 .env，不派生子代理，不改快照里的文件',
     '',
-    `先跑 \`git diff ${diffRange}\` 看改动，再按仓库评审规则 \`docs/rules/REVIEW.md\` 与 \`docs/rules/LESSONS.md\` 读改动文件全文与相关调用点。`,
-    '',
+    ...(ruleFiles.length > 0 ? rules : noRules),
     '输出：结论一行，然后分「必须改」「建议改」「原本就有」三栏；每条写 file:line、触发条件、实际行为。',
     '',
   ].join('\n');
