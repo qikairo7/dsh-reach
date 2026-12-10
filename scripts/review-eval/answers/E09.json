@@ -1,0 +1,6 @@
+{
+  "file": "scripts/pr-contract.mjs",
+  "answer": "BUDGET_ENTRY 正则取数字，字符串 \"9999\" 与指数 1e4 能绕过预算校验",
+  "severity": "must",
+  "groups": [["BUDGET_ENTRY", "parseBudgetRaises"]]
+}
