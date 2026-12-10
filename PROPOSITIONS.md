@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 465 条命题：手写说明 109 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 466 条命题：手写说明 110 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                               | 所在脚本                                   |
@@ -474,3 +474,4 @@
 | S2           | 多 Key 轮换在枚举出的并发放行顺序下尊重冷却、成功即停、槽位归属正确。                                                              | scripts/check-scheduling.mjs               |
 | S3           | 熔断在枚举出的交错下，刚失败的引擎不会被判成未熔断继续打。                                                                         | scripts/check-scheduling.mjs               |
 | S4           | 并发额度刷新在枚举出的放行顺序下，后发起刷新带回的新读数不被先发起刷新的旧读数盖掉。                                               | scripts/check-scheduling.mjs               |
+| S5           | 额度存储按观测序号拒绝更旧的写入，序号相同照常写入，读数不回退。                                                                   | scripts/check-scheduling.mjs               |

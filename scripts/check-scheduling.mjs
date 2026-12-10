@@ -4,8 +4,8 @@ import { webError } from '../src/errors.ts';
 import { createMultiKeyProvider } from '../src/keyring.ts';
 import { ProviderRunner } from '../src/providerRunner.ts';
 import { fetchProviderQuota } from '../src/quota.ts';
-import { readProviderUsage } from '../src/quotaStore.ts';
-import { ok } from './gates-lib.mjs';
+import { readProviderUsage, recordProviderUsage } from '../src/quotaStore.ts';
+import { equal, ok } from './gates-lib.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -473,10 +473,22 @@ async function s4QuotaInterleavings() {
   return `${leaves.length} quota interleaving(s) keep P4`;
 }
 
+function s5QuotaStoreOrdering() {
+  recordProviderUsage('quota-probe', { remaining: 100 }, 2);
+  recordProviderUsage('quota-probe', { remaining: 900 }, 1);
+  equal(readProviderUsage('quota-probe')?.remaining, 100, 'a stale observation overwrote the newer reading in the quota store');
+  recordProviderUsage('quota-probe', { remaining: 500 }, 3);
+  equal(readProviderUsage('quota-probe')?.remaining, 500, 'a newer observation failed to replace the older reading in the quota store');
+  recordProviderUsage('quota-probe', { remaining: 200 }, 3);
+  equal(readProviderUsage('quota-probe')?.remaining, 200, 'the quota store discarded a same-number observation instead of writing it');
+  return 'the store keeps the newest observation, writes newer or equal ones and discards stale ones';
+}
+
 const CHECKS = [
   ['S2', s2KeyringInterleavings],
   ['S3', s3BreakerInterleavings],
   ['S4', s4QuotaInterleavings],
+  ['S5', s5QuotaStoreOrdering],
 ];
 
 let passed = 0;

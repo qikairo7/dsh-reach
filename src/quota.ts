@@ -9,7 +9,7 @@ import {
   probeTimeoutMs,
   requestError,
 } from './probe.ts';
-import { readProviderUsage, recordProviderUsage } from './quotaStore.ts';
+import { nextUsageObservation, readProviderUsage, recordProviderUsage } from './quotaStore.ts';
 
 interface TavilyQuotaResponse {
   readonly key?: { readonly usage?: unknown; readonly limit?: unknown };
@@ -115,10 +115,11 @@ async function requiredKey({ config, resolveKey }: QuotaContext): Promise<string
 async function keenableQuota({ providerId, settings, providers }: QuotaContext) {
   const provider = providers?.keenable;
   if (provider !== undefined && (typeof provider.available !== 'function' || provider.available())) {
+    const observed = nextUsageObservation();
     const result = await provider.search({ query: 'DeepSeek Harness', maxResults: 1 }, AbortSignal.timeout(probeTimeoutMs(settings)));
     const reading = result?.usage;
     const usage = isRecord(reading) ? reading : undefined;
-    if (usage !== undefined) recordProviderUsage(providerId, usage);
+    if (usage !== undefined) recordProviderUsage(providerId, usage, observed);
     const remaining = Number(usage?.credits_remaining);
     if (Number.isFinite(remaining)) {
       return {

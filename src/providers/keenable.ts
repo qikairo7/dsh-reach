@@ -10,6 +10,7 @@ import { isHTTPURL, joinURL } from '../http.ts';
 import { webError } from '../errors.ts';
 import { cleanMarkdown } from '../clean.ts';
 import { resolveRouting } from '../routing.ts';
+import { nextUsageObservation } from '../quotaStore.ts';
 import {
   dateBoundary,
   isProviderAvailable,
@@ -59,7 +60,7 @@ interface KeenableFetchResult {
 interface KeenableProviderOptions {
   settings: () => KeenableRouterSettings;
   resolveKey: KeenableKeyResolver;
-  onUsage?: (usage: unknown) => void;
+  onUsage?: (usage: unknown, observed: number) => void;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -124,7 +125,7 @@ export function mapKeenableSearch(data: unknown, maxSnippetChars = 500): WebSear
 export class KeenableProvider {
   declare settings: () => KeenableRouterSettings;
   declare resolveKey: KeenableKeyResolver;
-  declare onUsage: ((usage: unknown) => void) | undefined;
+  declare onUsage: ((usage: unknown, observed: number) => void) | undefined;
 
   constructor({ settings, resolveKey, onUsage }: KeenableProviderOptions) {
     this.settings = settings;
@@ -169,6 +170,7 @@ export class KeenableProvider {
     if (typeof request.maxResults === 'number' && Number.isSafeInteger(request.maxResults) && request.maxResults > 0) {
       body.max_results = Math.min(request.maxResults, 50);
     }
+    const observed = nextUsageObservation();
     const result = await callKeenable({
       url: endpoint(config.baseURL, '/v1/search', apiKey),
       method: 'POST',
@@ -180,7 +182,7 @@ export class KeenableProvider {
       label: 'Keenable search',
       map: (data) => onlyDomainSources(mapKeenableSearch(data, settings.maxSnippetChars), syntax.site),
     });
-    if (isRecord(result)) this.onUsage?.(result.usage);
+    if (isRecord(result)) this.onUsage?.(result.usage, observed);
     return result;
   }
 
@@ -191,6 +193,7 @@ export class KeenableProvider {
     const apiKey = await this.resolveKey(config.apiKeyEnv);
     const maxChars = Math.min(settings.maxFetchChars, 199999);
     const body = { urls: [request.url], content: { max_chars: maxChars + 1 }, retrieval: { max_age_hours: 0 } };
+    const observed = nextUsageObservation();
     const result = await callKeenable({
       url: endpoint(config.baseURL, '/v1/fetch', apiKey),
       method: 'POST',
@@ -221,7 +224,7 @@ export class KeenableProvider {
         return mapped;
       },
     });
-    if (isRecord(result)) this.onUsage?.(result.usage);
+    if (isRecord(result)) this.onUsage?.(result.usage, observed);
     return result;
   }
 }

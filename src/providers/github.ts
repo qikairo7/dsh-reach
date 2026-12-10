@@ -1,7 +1,7 @@
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import { joinURL, isHTTPURL } from '../http.ts';
 import { webError } from '../errors.ts';
-import { recordProviderUsage } from '../quotaStore.ts';
+import { nextUsageObservation, recordProviderUsage } from '../quotaStore.ts';
 import { decodeHtmlEntities } from '../clean.ts';
 import { looksLikeErrorText, parseRepoSlug } from '../technical.ts';
 import { githubFetchTarget } from '../host.ts';
@@ -367,10 +367,10 @@ function withoutAuthorization(headers: Record<string, string>): Record<string, s
   return copy;
 }
 
-function recordGithubRateLimit(response: Response): void {
+function recordGithubRateLimit(response: Response, observed: number): void {
   const remaining = Number(response?.headers?.get?.('x-ratelimit-remaining'));
   if (!Number.isFinite(remaining)) return;
-  recordProviderUsage('github', { remaining });
+  recordProviderUsage('github', { remaining }, observed);
 }
 
 export class GithubProvider {
@@ -430,6 +430,7 @@ export class GithubProvider {
   }
 
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
+    const observed = nextUsageObservation();
     const settings = this.settings();
     const config = settings.github;
     const token = await this.apiKey(config);
@@ -455,7 +456,7 @@ export class GithubProvider {
           operation: 'search',
           url: directUrl.toString(),
           request: { method: 'GET', headers, signal, redirect: 'follow' },
-          observe: (response) => recordGithubRateLimit(response),
+          observe: (response) => recordGithubRateLimit(response, observed),
           map: (data) => mapGithubRepo(data, settings.maxSnippetChars),
         });
       } catch (error) {
@@ -475,7 +476,7 @@ export class GithubProvider {
         operation: 'search',
         url: url.toString(),
         request: { method: 'GET', headers: searchHeaders, signal },
-        observe: (response) => recordGithubRateLimit(response),
+        observe: (response) => recordGithubRateLimit(response, observed),
         map: (data) => SEARCH_MAPPERS[endpoint](data, settings.maxSnippetChars, wantsPullRequests),
       });
     } catch (error) {
@@ -517,6 +518,7 @@ export class GithubProvider {
     signal: AbortSignal | undefined,
     token: string,
   ): Promise<WebSearchResult> {
+    const observed = nextUsageObservation();
     const url = new URL(joinURL(settings.github.baseURL, '/graphql'));
     const first = clampCount(request.maxResults, 10, 100);
     const q = [`repo:${target.owner}/${target.repo}`, target.q]
@@ -539,12 +541,13 @@ export class GithubProvider {
         body: { query: DISCUSSION_SEARCH_QUERY, variables: { q, first } },
         signal,
       },
-      observe: (response) => recordGithubRateLimit(response),
+      observe: (response) => recordGithubRateLimit(response, observed),
       map: (data) => mapGithubDiscussionSearch(data, settings.maxSnippetChars),
     });
   }
 
   async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
+    const observed = nextUsageObservation();
     const settings = this.settings();
     const config = settings.github;
     const target = githubFetchTarget(request.url);
@@ -564,7 +567,7 @@ export class GithubProvider {
           text: true,
           url,
           request: { method: 'GET', headers: { accept: 'application/vnd.github.raw', ...API_HEADERS, ...auth }, signal },
-          observe: (response) => recordGithubRateLimit(response),
+          observe: (response) => recordGithubRateLimit(response, observed),
           map: (body) => {
             const text = typeof body === 'string' ? body : '';
             if (text.trim().length === 0) throw webError('GitHub README is empty', 'WEB_INVALID_RESPONSE');
@@ -582,7 +585,7 @@ export class GithubProvider {
           isFetch: true,
           url: url.toString(),
           request: { method: 'GET', headers: { accept: 'application/vnd.github+json', ...API_HEADERS, ...auth }, signal },
-          observe: (response) => recordGithubRateLimit(response),
+          observe: (response) => recordGithubRateLimit(response, observed),
           map: (data) => textResult(request.url, releaseText(target.owner, target.repo, data), settings.maxFetchChars),
         });
       }
@@ -595,7 +598,7 @@ export class GithubProvider {
         isFetch: true,
         url,
         request: { method: 'GET', headers: { accept: 'application/vnd.github+json', ...API_HEADERS, ...auth }, signal },
-        observe: (response) => recordGithubRateLimit(response),
+        observe: (response) => recordGithubRateLimit(response, observed),
         map: (data) => {
           const record = isRecord(data) ? data : {};
           const user = isRecord(record.user) ? record.user : {};

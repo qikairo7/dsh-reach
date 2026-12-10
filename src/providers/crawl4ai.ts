@@ -2,7 +2,7 @@ import type { WebFetchResult, WebSearchRequest, WebSearchResult, WebSearchSource
 import { isHTTPURL, joinURL } from '../http.ts';
 import { webError } from '../errors.ts';
 import { cleanMarkdown } from '../clean.ts';
-import { recordProviderUsage } from '../quotaStore.ts';
+import { nextUsageObservation, recordProviderUsage } from '../quotaStore.ts';
 import {
   clampCount,
   hasCredential,
@@ -45,11 +45,11 @@ function scrapeTimeoutSeconds(requestTimeoutMs: number): number {
   return Math.min(MAX_TIMEOUT_SECONDS, Math.max(MIN_TIMEOUT_SECONDS, budget));
 }
 
-function recordBalance(response: Response | undefined): void {
+function recordBalance(response: Response | undefined, observed: number): void {
   const raw = response?.headers?.get?.('x-c4-balance');
   if (raw === null || raw === undefined || raw.trim().length === 0) return;
   const remaining = Number(raw);
-  if (Number.isFinite(remaining)) recordProviderUsage(CRAWL4AI_PROVIDER_ID, { remaining });
+  if (Number.isFinite(remaining)) recordProviderUsage(CRAWL4AI_PROVIDER_ID, { remaining }, observed);
 }
 
 export function mapCrawl4aiSearch(data: unknown, maxChars = 800): WebSearchResult {
@@ -100,6 +100,7 @@ export class crawl4aiProvider {
   }
 
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
+    const observed = nextUsageObservation();
     const settings = this.settings();
     const config = settings.crawl4ai;
     const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'Crawl4AI API key');
@@ -114,12 +115,13 @@ export class crawl4aiProvider {
         body: { q: request.query, limit: clampCount(request.maxResults, 5, 20) },
         signal,
       },
-      observe: recordBalance,
+      observe: (response) => recordBalance(response, observed),
       map: (data: unknown) => mapCrawl4aiSearch(data, settings.maxSnippetChars),
     });
   }
 
   async fetch(request: { url: string }, signal?: AbortSignal): Promise<WebFetchResult> {
+    const observed = nextUsageObservation();
     const settings = this.settings();
     const config = settings.crawl4ai;
     if (!isHTTPURL(request.url)) throw webError('Crawl4AI fetch requires an absolute HTTP(S) URL', 'WEB_INVALID_URL');
@@ -141,7 +143,7 @@ export class crawl4aiProvider {
         body,
         signal,
       },
-      observe: recordBalance,
+      observe: (response) => recordBalance(response, observed),
       map: (data: unknown) => {
         if (data === null || typeof data !== 'object') throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
         const payload = data as { data?: { markdown?: unknown } };
