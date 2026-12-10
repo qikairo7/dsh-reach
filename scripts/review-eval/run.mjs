@@ -4,10 +4,11 @@ import { fileURLToPath } from 'node:url';
 
 import { listCases, readCases, validateCases } from './cases.mjs';
 import { gitRunner } from './git.mjs';
+import { readAnswers, renderTable, scoreCommand as scoreRoundCommand } from './score.mjs';
 import { cleanupAll, cleanupRun, prepareCase } from './snapshot.mjs';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const COMMAND_FLAGS = new Set(['--list', '--prepare', '--cleanup', '--help']);
+const COMMAND_FLAGS = new Set(['--list', '--prepare', '--cleanup', '--score', '--help']);
 const VALUE_FLAGS = new Set(['--case', '--out', '--run']);
 
 export function helpText() {
@@ -17,11 +18,14 @@ export function helpText() {
     '  --list   列出全部案例，逐条 fetch pullRef、核 head 对象与合基点。任一条不可达即退出码 1，并写明原因。',
     '  --prepare --case <编号> --out <目录>  拉取该案例的 pullRef，把快照用 git worktree add --detach 还原到系统临时目录，写入不含答案的派单文件与三点 diff 范围。',
     '  --cleanup [--run <目录>]  删除还原出来的 worktree；给 --run 只清该运行记录里的，不给则清系统临时目录下的全部快照，最后 prune。',
+    '  --score --run <目录>  读 <目录>/findings/<编号>.md 的发现原文，按下面的确定规则算分，写 scores.json 并打印分数表。',
     '  --help   打印本说明。',
     '案例：scripts/review-eval/cases.json 存 id、pr、base、head、mergeBase 与对照案例；pullRef 由 pr 推成 refs/pull/<号>/head，没有 PR 号的提交记 null。',
     '分段：sets 里的 tuning 与 test 不重叠，gateCovered 列出的案例跑分时不算分母，对照案例不进命中统计。',
     '合基点：diff 范围一律用 <mergeBase>...<head>，mergeBase 必须等于 git merge-base base head，不等就报错不猜；头提交只认 fetch 下来的对象。',
-    '运行记录：<out>/run.json 留每条案例的提交三元组、合基点、快照路径与答案 sha256（答案文件在后面的 PR 里进来，现在记 null）。',
+    '运行记录：<out>/run.json 留每条案例的提交三元组、合基点、快照路径与答案 sha256；答案文件在 scripts/review-eval/answers/，prepare 时封存、score 时复核。',
+    '算分：只看必须改与建议改两栏。同栏同时提到答案文件的 file 与每组至少一个标识符记命中，只提文件半中，两栏都没提文件记漏；原本就有栏只记观察不升命中。对照只数必须改级误报。',
+    '统计：必须改、建议改、调参段、固定测试段、对照误报分开，gate-covered 不进分母。覆盖：<目录>/overrides.txt 一行「案例 判定」，拼错即报错。耗时：run.json 的 startedAt、finishedAt 与 nudges 进 scores.json。',
     '本命令不进 pnpm check 串，也不登记观察名单：清单与快照只做可达性与还原，不产 pass/fail。自测不联网、不碰真 git。',
   ].join('\n');
 }
@@ -29,8 +33,10 @@ export function helpText() {
 export function parseArgs(argv) {
   const errors = [];
   const takeValue = (flag) => {
-    const index = argv.indexOf(flag);
-    if (index < 0) return null;
+    const positions = argv.flatMap((arg, index) => (arg === flag ? [index] : []));
+    if (positions.length === 0) return null;
+    if (positions.length > 1) errors.push(`${flag} 重复出现，不能给两次`);
+    const index = positions[0];
     const value = argv[index + 1];
     if (value === undefined || value === '' || COMMAND_FLAGS.has(value) || VALUE_FLAGS.has(value)) throw new Error(`${flag} 缺少取值`);
     return value;
@@ -53,6 +59,10 @@ export function parseArgs(argv) {
   if (command === 'list' && run !== null) errors.push('--list 不接受 --run');
   if (command === 'prepare' && run !== null) errors.push('--prepare 不接受 --run');
   if (command === 'cleanup' && caseId !== null) errors.push('--cleanup 不接受 --case');
+  if (command === 'score' && run === null) errors.push('--score 需要 --run <目录>');
+  if (command === 'score' && (caseId !== null || out !== null)) errors.push('--score 不接受 --case 或 --out');
+  if (command === 'list' && (caseId !== null || out !== null)) errors.push('--list 不接受 --case 或 --out');
+  if (command === 'cleanup' && out !== null) errors.push('--cleanup 不接受 --out');
   return { command, caseId, out, run, errors };
 }
 
@@ -90,11 +100,22 @@ function prepareCommand(root, caseId, out) {
   if (problems.length > 0) throw new Error(`案例清单不自洽：${problems.join('；')}`);
   const entry = cases.find((item) => item.id === caseId);
   if (entry === undefined) throw new Error(`没有编号 ${caseId} 的案例`);
-  const record = prepareCase({ caseMeta: entry, out, git: gitRunner(root) });
+  const answers = readAnswers(root, cases);
+  const record = prepareCase({ caseMeta: entry, out, answers, git: gitRunner(root) });
   console.log(`${entry.id}: 快照 ${record.worktree}`);
   console.log(`${entry.id}: diff 范围 ${record.diffRange}`);
   console.log(`${entry.id}: 派单 ${out}/dispatch/${entry.id}.md`);
-  console.log(`${entry.id}: 答案 sha256 ${record.answerSha256 ?? '无（答案文件后面的 PR 再进来）'}`);
+  console.log(`${entry.id}: 答案 sha256 ${record.answerSha256 ?? '无（对照案例）'}`);
+}
+
+function scoreCommand(root, run) {
+  const cases = readCases(root);
+  const problems = validateCases(cases);
+  if (problems.length > 0) throw new Error(`案例清单不自洽：${problems.join('；')}`);
+  const answers = readAnswers(root, cases);
+  const { doc, round } = scoreRoundCommand({ root, runDir: run, cases, answers });
+  console.log(renderTable(round));
+  console.log(`scores.json 已写入 ${run}/scores.json，${doc.results.length} 条结果`);
 }
 
 function cleanupCommand(root, run) {
@@ -124,6 +145,7 @@ function main() {
   const root = process.env.REVIEW_EVAL_ROOT ?? ROOT;
   if (args.command === 'list') listCommand(root);
   else if (args.command === 'prepare') prepareCommand(root, args.caseId, args.out);
+  else if (args.command === 'score') scoreCommand(root, args.run);
   else cleanupCommand(root, args.run);
 }
 

@@ -19,16 +19,28 @@ export function readCases(root) {
   const parsed = JSON.parse(text);
   if (!Array.isArray(parsed.cases)) throw new Error(`${CASES_FILE} 缺少 cases 数组`);
   const setOf = new Map();
-  for (const [set, ids] of Object.entries(parsed.sets ?? {})) {
-    for (const id of ids) setOf.set(id, set);
-  }
+  for (const [set, ids] of Object.entries(parsed.sets ?? {})) for (const id of ids) setOf.set(id, set);
   const covered = new Set(parsed.gateCovered ?? []);
+  const layout = validateLayout(parsed.sets ?? {}, parsed.gateCovered ?? [], new Set(parsed.cases.map((entry) => entry.id)));
+  if (layout.length > 0) throw new Error(layout.join('；'));
   return parsed.cases.map((entry) => ({
     ...entry,
     pullRef: pullRefOf(entry),
     set: setOf.get(entry.id) ?? null,
     gateCovered: covered.has(entry.id),
   }));
+}
+
+export function validateLayout(sets, gateCovered, knownIds) {
+  const problems = [];
+  const seen = new Set();
+  for (const ids of Object.values(sets))
+    for (const id of ids) {
+      if (seen.has(id)) problems.push(`${id}: 同时进了 tuning、test、control 两段`);
+      seen.add(id);
+    }
+  for (const id of gateCovered) if (!knownIds.has(id)) problems.push(`gateCovered 里的 ${id} 不在 cases 里`);
+  return problems;
 }
 
 export function validateCases(cases) {
