@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { webError } from '../src/errors.ts';
 import { createMultiKeyProvider } from '../src/keyring.ts';
 import { KeenableProvider } from '../src/providers/keenable.ts';
-import { ProviderRunner } from '../src/providerRunner.ts';
+import { ProviderHealth, ProviderRunner } from '../src/providerRunner.ts';
 import { fetchProviderQuota } from '../src/quota.ts';
 import { readProviderUsage, recordProviderUsage } from '../src/quotaStore.ts';
 import { equal, ok } from './gates-lib.mjs';
@@ -150,6 +150,7 @@ function keyringSurface(answers, invokes, follow) {
     });
     const wrapped = createMultiKeyProvider({
       slots: new AsyncLocalStorage(),
+      clock: Date.now,
       provider: instance('unkeyed'),
       factory: (key) => instance(key),
       resolveKeys: async () => KEYS,
@@ -179,7 +180,7 @@ function breakerSurface(gates, log) {
       return 'p answered';
     },
   };
-  const runner = new ProviderRunner({ settings: () => settings, providers: { p: provider } });
+  const runner = new ProviderRunner({ settings: () => settings, providers: { p: provider }, clock: Date.now });
   const attempt = (id) => {
     const run = { id, outcome: undefined };
     run.enter = record(log, 'enter', id, 'p');
@@ -194,6 +195,16 @@ function breakerSurface(gates, log) {
     return run;
   };
   return { runner, runs: [attempt('A'), attempt('B')] };
+}
+
+function c451FakeClockBreakerExpiry() {
+  let now = 1_000_000;
+  const health = new ProviderHealth(() => now);
+  const settings = { fallbackFailureClasses: ['transient'], breakerCooldownMs: 300_000, breakerFailureThreshold: 1 };
+  health.failure('p', settings, undefined);
+  equal(health.blocked('p', undefined), true, 'a tripped breaker read unblocked before its cooldown expired on the fake clock');
+  now += 300_001;
+  equal(health.blocked('p', undefined), false, 'a tripped breaker stayed blocked after the fake clock walked past its cooldown');
 }
 
 function quotaSurface(remainingByInvoke, invokes) {
@@ -251,7 +262,7 @@ function keenableProviderSurface(remainingByInvoke, invokes) {
         maxFetchChars: 1_000,
       }),
       resolveKey: async () => undefined,
-      onUsage: (usage, observed) => recordProviderUsage('quota-probe', usage, observed),
+      onUsage: (usage, observed) => recordProviderUsage('quota-probe', usage, observed, Date.now()),
     });
     const offline = globalThis.fetch;
     globalThis.fetch = async () => {
@@ -528,12 +539,12 @@ async function s4QuotaInterleavings() {
 }
 
 function s5QuotaStoreOrdering() {
-  recordProviderUsage('quota-probe', { remaining: 100 }, 2);
-  recordProviderUsage('quota-probe', { remaining: 900 }, 1);
+  recordProviderUsage('quota-probe', { remaining: 100 }, 2, Date.now());
+  recordProviderUsage('quota-probe', { remaining: 900 }, 1, Date.now());
   equal(readProviderUsage('quota-probe')?.remaining, 100, 'a stale observation overwrote the newer reading in the quota store');
-  recordProviderUsage('quota-probe', { remaining: 500 }, 3);
+  recordProviderUsage('quota-probe', { remaining: 500 }, 3, Date.now());
   equal(readProviderUsage('quota-probe')?.remaining, 500, 'a newer observation failed to replace the older reading in the quota store');
-  recordProviderUsage('quota-probe', { remaining: 200 }, 3);
+  recordProviderUsage('quota-probe', { remaining: 200 }, 3, Date.now());
   equal(readProviderUsage('quota-probe')?.remaining, 200, 'the quota store discarded a same-number observation instead of writing it');
   return 'the store keeps the newest observation, writes newer or equal ones and discards stale ones';
 }
@@ -565,6 +576,7 @@ const CHECKS = [
   ['S4', s4QuotaInterleavings],
   ['S5', s5QuotaStoreOrdering],
   ['S6', s6KeenableUsagePassthrough],
+  ['C451', c451FakeClockBreakerExpiry],
 ];
 
 let passed = 0;

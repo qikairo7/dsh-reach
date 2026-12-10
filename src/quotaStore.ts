@@ -19,7 +19,7 @@ export function nextUsageObservation(): number {
   return lastObservation;
 }
 
-export function recordProviderUsage(providerId: string, usage: unknown, observed: number): void {
+export function recordProviderUsage(providerId: string, usage: unknown, observed: number, now: number): void {
   if (!isRecord(usage)) return;
   const remaining = Number(usage.credits_remaining ?? usage.creditsRemaining ?? usage.remaining);
   if (!Number.isFinite(remaining)) return;
@@ -28,7 +28,7 @@ export function recordProviderUsage(providerId: string, usage: unknown, observed
   observations.set(providerId, observed);
   readings.set(providerId, {
     remaining,
-    at: Date.now(),
+    at: now,
     ...(typeof usage.sku === 'string' && usage.sku.length > 0 ? { sku: usage.sku } : {}),
     ...(typeof usage.paid === 'boolean' ? { paid: usage.paid } : {}),
   });

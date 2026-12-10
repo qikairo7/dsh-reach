@@ -15,17 +15,14 @@ globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
 };
 
-async function withNow(start, fn) {
-  const original = Date.now;
+function withClock(start, fn) {
   let current = start;
-  Date.now = () => current;
-  try {
-    return await fn((ms) => {
+  return fn(
+    (ms) => {
       current += ms;
-    });
-  } finally {
-    Date.now = original;
-  }
+    },
+    () => current,
+  );
 }
 
 const FAILURES = {
@@ -52,6 +49,7 @@ function answering(key, calls) {
 function rotating(error, calls, keys) {
   return createMultiKeyProvider({
     slots: new AsyncLocalStorage(),
+    clock: Date.now,
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => ({
       id: 'fake',
@@ -118,6 +116,7 @@ async function c10RingStopsAtTheFirstGap() {
     same(await resolve.all('GATE_FAKE_GAP'), [], 'a missing primary key did not stop the ring, so leftover numbered keys rejoined it');
     const wrapped = createMultiKeyProvider({
       slots: new AsyncLocalStorage(),
+      clock: Date.now,
       provider: { id: 'fake', available: () => true, ready: async () => false, search: async () => ({ sources: [], truncated: false }) },
       factory: () => ({
         id: 'fake',
@@ -156,6 +155,7 @@ async function c11KeyedCooldownReachesTheRouter() {
   const cooldown = { available: () => false };
   const wrapped = createMultiKeyProvider({
     slots: new AsyncLocalStorage(),
+    clock: Date.now,
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: () => ({ ...cooldown, id: 'fake', ready: async () => true, search: async () => ({ sources: [], truncated: false }) }),
     resolveKeys: async () => ['fake-key'],
@@ -166,6 +166,7 @@ async function c11KeyedCooldownReachesTheRouter() {
 
   const mixed = createMultiKeyProvider({
     slots: new AsyncLocalStorage(),
+    clock: Date.now,
     provider: { id: 'fake', available: () => false, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => ({
       id: 'fake',
@@ -195,8 +196,8 @@ async function c92BreakerStateTransitions() {
       },
     };
   }
-  function runnerOver(providers, settings) {
-    return new ProviderRunner({ settings: () => settings, providers });
+  function runnerOver(providers, settings, clock) {
+    return new ProviderRunner({ settings: () => settings, providers, clock });
   }
 
   const cost = () => Object.assign(new Error('quota exhausted'), { status: 402 });
@@ -205,6 +206,7 @@ async function c92BreakerStateTransitions() {
     const runner = runnerOver(
       { anysearch: providerOf('anysearch', calls, cost()), keenable: providerOf('keenable', calls) },
       settingsOf({ anysearch: { enabled: true, apiKeyEnv: 'GATE_FAKE_ANYSEARCH' } }),
+      Date.now,
     );
     await runner.run({ capability: 'search', order: ['anysearch', 'keenable'], request: { query: 'q' } });
     await runner.run({ capability: 'search', order: ['anysearch', 'keenable'], request: { query: 'q' } });
@@ -220,6 +222,7 @@ async function c92BreakerStateTransitions() {
     const runner = runnerOver(
       { anysearch: providerOf('anysearch', calls, onCause()), keenable: providerOf('keenable', calls) },
       settingsOf({ anysearch: { enabled: true, apiKeyEnv: 'GATE_FAKE_ANYSEARCH' } }),
+      Date.now,
     );
     await runner.run({ capability: 'search', order: ['anysearch', 'keenable'], request: { query: 'q' } });
     await runner.run({ capability: 'search', order: ['anysearch', 'keenable'], request: { query: 'q' } });
@@ -231,6 +234,7 @@ async function c92BreakerStateTransitions() {
     const runner = runnerOver(
       { anysearch: providerOf('anysearch', calls, rateLimited()), keenable: providerOf('keenable', calls) },
       settingsOf({ anysearch: { enabled: true, apiKeyEnv: 'GATE_FAKE_ANYSEARCH' } }),
+      Date.now,
     );
     await runner.run({ capability: 'search', order: ['anysearch', 'keenable'], request: { query: 'q' } });
     await runner.run({ capability: 'search', order: ['anysearch', 'keenable'], request: { query: 'q' } });
@@ -242,11 +246,12 @@ async function c92BreakerStateTransitions() {
   }
   {
     const calls = [];
-    const runner = runnerOver(
-      { anysearch: providerOf('anysearch', calls, cost()), keenable: providerOf('keenable', calls) },
-      settingsOf({ breakerCooldownMs: 1_000, anysearch: { enabled: true, apiKeyEnv: 'GATE_FAKE_ANYSEARCH' } }),
-    );
-    await withNow(0, async (advance) => {
+    await withClock(0, async (advance, now) => {
+      const runner = runnerOver(
+        { anysearch: providerOf('anysearch', calls, cost()), keenable: providerOf('keenable', calls) },
+        settingsOf({ breakerCooldownMs: 1_000, anysearch: { enabled: true, apiKeyEnv: 'GATE_FAKE_ANYSEARCH' } }),
+        now,
+      );
       await runner.run({ capability: 'search', order: ['anysearch', 'keenable'], request: { query: 'q' } });
       advance(1_001);
       await runner.run({ capability: 'search', order: ['anysearch', 'keenable'], request: { query: 'q' } });
@@ -260,6 +265,7 @@ async function c92BreakerStateTransitions() {
     const runner = new ProviderRunner({
       settings: () => ({ ...base, anysearch: { ...base.anysearch, apiKeyEnv: reference } }),
       providers: { anysearch: providerOf('anysearch', calls, cost()), keenable: providerOf('keenable', calls) },
+      clock: Date.now,
     });
     await runner.run({ capability: 'search', order: ['anysearch', 'keenable'], request: { query: 'q' } });
     await runner.run({ capability: 'search', order: ['anysearch', 'keenable'], request: { query: 'q' } });
@@ -276,6 +282,7 @@ async function c92BreakerStateTransitions() {
     const runner = runnerOver(
       { anysearch: providerOf('anysearch', calls, cost()), keenable: providerOf('keenable', calls) },
       settingsOf({ anysearch: { enabled: true, apiKeyEnv: 'GATE_FAKE_ANYSEARCH' } }),
+      Date.now,
     );
     await runner.run({ capability: 'search', order: ['anysearch', 'keenable'], request: { query: 'q' } });
     await runner.run({ capability: 'search', order: ['anysearch', 'keenable'], request: { query: 'q' } });
@@ -284,7 +291,11 @@ async function c92BreakerStateTransitions() {
   {
     const calls = [];
     const health = providerOf('anysearch', calls, cost());
-    const runner = runnerOver({ anysearch: health }, settingsOf({ anysearch: { enabled: true, apiKeyEnv: 'GATE_FAKE_ANYSEARCH' } }));
+    const runner = runnerOver(
+      { anysearch: health },
+      settingsOf({ anysearch: { enabled: true, apiKeyEnv: 'GATE_FAKE_ANYSEARCH' } }),
+      Date.now,
+    );
     try {
       await runner.run({ capability: 'search', order: ['anysearch'], request: { query: 'q' } });
     } catch {}
@@ -331,6 +342,7 @@ async function d8AllRestingRetriesTheWholeRing() {
   const exhausted = () => Object.assign(new Error('quota'), { status: 402 });
   const wrapped = createMultiKeyProvider({
     slots: new AsyncLocalStorage(),
+    clock: Date.now,
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => ({
       id: 'fake',
@@ -372,26 +384,27 @@ async function d9RestTiers() {
     const other = restMs - 1;
     const label = status === undefined ? code : `HTTP ${status}`;
     const calls = [];
-    const wrapped = createMultiKeyProvider({
-      slots: new AsyncLocalStorage(),
-      provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
-      factory: (key) => ({
-        id: 'fake',
-        available: () => true,
-        ready: async () => true,
-        async search() {
-          calls.push(key);
-          if (key === 'first')
-            throw Object.assign(
-              new Error(label),
-              status === undefined ? { code } : { status, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) },
-            );
-          return { sources: [{ url: 'https://second.example/' }], truncated: false };
-        },
-      }),
-      resolveKeys: async () => ['first', 'second'],
-    });
-    await withNow(0, async (advance) => {
+    await withClock(0, async (advance, now) => {
+      const wrapped = createMultiKeyProvider({
+        slots: new AsyncLocalStorage(),
+        clock: now,
+        provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
+        factory: (key) => ({
+          id: 'fake',
+          available: () => true,
+          ready: async () => true,
+          async search() {
+            calls.push(key);
+            if (key === 'first')
+              throw Object.assign(
+                new Error(label),
+                status === undefined ? { code } : { status, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) },
+              );
+            return { sources: [{ url: 'https://second.example/' }], truncated: false };
+          },
+        }),
+        resolveKeys: async () => ['first', 'second'],
+      });
       await wrapped.search({ query: 'q' });
       calls.length = 0;
       advance(other);
@@ -409,6 +422,7 @@ async function d10LastKeySlotIsOneBased() {
   const calls = [];
   const single = createMultiKeyProvider({
     slots: new AsyncLocalStorage(),
+    clock: Date.now,
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => answering(key, calls),
     resolveKeys: async () => ['only'],
@@ -420,6 +434,7 @@ async function d10LastKeySlotIsOneBased() {
   const keylessCalls = [];
   const keyless = createMultiKeyProvider({
     slots: new AsyncLocalStorage(),
+    clock: Date.now,
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => answering(key, keylessCalls),
     resolveKeys: async () => [],
@@ -430,6 +445,7 @@ async function d10LastKeySlotIsOneBased() {
   const slotCalls = [];
   const slot = createMultiKeyProvider({
     slots: new AsyncLocalStorage(),
+    clock: Date.now,
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => ({
       id: 'fake',
@@ -457,6 +473,7 @@ async function d10LastKeySlotIsOneBased() {
   let keys = ['first'];
   const forgetting = createMultiKeyProvider({
     slots: new AsyncLocalStorage(),
+    clock: Date.now,
     provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
     factory: (key) => answering(key, []),
     resolveKeys: async () => keys,

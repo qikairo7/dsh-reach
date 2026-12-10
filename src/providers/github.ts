@@ -370,7 +370,7 @@ function withoutAuthorization(headers: Record<string, string>): Record<string, s
 function recordGithubRateLimit(response: Response, observed: number): void {
   const remaining = Number(response?.headers?.get?.('x-ratelimit-remaining'));
   if (!Number.isFinite(remaining)) return;
-  recordProviderUsage('github', { remaining }, observed);
+  recordProviderUsage('github', { remaining }, observed, Date.now());
 }
 
 export class GithubProvider {

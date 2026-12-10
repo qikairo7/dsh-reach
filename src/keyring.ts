@@ -1,4 +1,5 @@
 import type { AsyncLocalStorage } from 'node:async_hooks';
+import type { Clock } from './deadline.ts';
 import { classifyFailure } from './errors.ts';
 
 const KEYED_METHODS = new Set(['search', 'fetch', 'searchAdvanced', 'extractMany', 'searchWithDomains']);
@@ -10,6 +11,7 @@ interface MultiKeyOptions<Provider extends KeyedProvider> {
   readonly factory: (key: string) => Provider;
   readonly resolveKeys: () => Promise<string[]>;
   readonly slots: AsyncLocalStorage<{ slot: number | undefined }>;
+  readonly clock: Clock;
 }
 
 type KeyedCall = (...args: unknown[]) => unknown;
@@ -59,6 +61,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
   factory,
   resolveKeys,
   slots,
+  clock,
 }: MultiKeyOptions<Provider>): Provider {
   const instances = new Map<string, Provider>();
   const restingUntil = new Map<string, { until: number; stamp: number }>();
@@ -83,7 +86,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
       answer.slot = 1;
       return result;
     }
-    const now = Date.now();
+    const now = clock();
     const readyKeys = keys.filter((key) => (restingUntil.get(key)?.until ?? 0) <= now);
     const candidates = readyKeys.length === 0 ? keys : readyKeys;
     let lastError: unknown;
@@ -97,7 +100,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
       } catch (error) {
         if (!shouldRotateKey(error)) throw error;
         restStamp += 1;
-        restingUntil.set(key, { until: Date.now() + restMilliseconds(error), stamp: restStamp });
+        restingUntil.set(key, { until: clock() + restMilliseconds(error), stamp: restStamp });
         lastError = error;
       }
     }

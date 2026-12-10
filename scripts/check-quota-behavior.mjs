@@ -142,7 +142,7 @@ invariant('C420', async () => {
     'WEB_PROVIDER_UNAVAILABLE',
     'Crawl4AI has no credit reading yet; fetch one page first',
   );
-  recordProviderUsage(CRAWL4AI_PROVIDER_ID, { credits_remaining: 12, sku: 'search', paid: true }, nextUsageObservation());
+  recordProviderUsage(CRAWL4AI_PROVIDER_ID, { credits_remaining: 12, sku: 'search', paid: true }, nextUsageObservation(), Date.now());
   const reading = await fetchProviderQuota('crawl4ai', noReading);
   equal(reading.ok, true, 'the cached reading must answer ok');
   equal(reading.remaining, 12, 'the cached reading must carry the recorded remaining credits');

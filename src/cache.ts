@@ -1,3 +1,5 @@
+import type { Clock } from './deadline.ts';
+
 interface CacheEntry<T> {
   at: number;
   value: T;
@@ -5,16 +7,18 @@ interface CacheEntry<T> {
 
 export class TtlLruCache<T = unknown> {
   declare entries: Map<string, CacheEntry<T>>;
+  declare clock: Clock;
 
-  constructor() {
+  constructor(clock: Clock) {
     this.entries = new Map();
+    this.clock = clock;
   }
 
   get(key: string, ttlMs: number): T | undefined {
     if (!Number.isFinite(ttlMs) || ttlMs <= 0) return undefined;
     const entry = this.entries.get(key);
     if (entry === undefined) return undefined;
-    if (Date.now() - entry.at > ttlMs) {
+    if (this.clock() - entry.at > ttlMs) {
       this.entries.delete(key);
       return undefined;
     }
@@ -26,7 +30,7 @@ export class TtlLruCache<T = unknown> {
   set(key: string, value: T, maxEntries: number): void {
     if (!Number.isInteger(maxEntries) || maxEntries < 1) return;
     if (this.entries.has(key)) this.entries.delete(key);
-    this.entries.set(key, { at: Date.now(), value });
+    this.entries.set(key, { at: this.clock(), value });
     while (this.entries.size > maxEntries) {
       const oldest = this.entries.keys().next().value!;
       this.entries.delete(oldest);
@@ -55,10 +59,10 @@ export class ResultCache<T = unknown> {
   declare fields: CapabilityCacheFields;
   declare store: TtlLruCache<T>;
 
-  constructor(capability: CacheCapability) {
+  constructor(capability: CacheCapability, clock: Clock) {
     this.fields = CAPABILITY_CACHE_FIELDS[capability];
     if (this.fields === undefined) throw new TypeError(`unknown cache capability: ${capability}`);
-    this.store = new TtlLruCache();
+    this.store = new TtlLruCache(clock);
   }
 
   read(key: string, settings: CacheSettings): T | undefined {

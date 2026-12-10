@@ -167,8 +167,8 @@ export class AutoSearchProvider {
   constructor({ settings, providers, embeddings, fetcher, debug }: AutoSearchProviderOptions) {
     this.settings = settings;
     this.providers = providers;
-    this.cache = new ResultCache('search');
-    this.runner = new ProviderRunner({ settings, providers: headBudgetedProviders(providers), debug });
+    this.cache = new ResultCache('search', Date.now);
+    this.runner = new ProviderRunner({ settings, providers: headBudgetedProviders(providers), debug, clock: Date.now });
     this.engine = new QualityEngine({ settings, providers, runner: this.runner, embeddings, fetcher });
   }
 
@@ -261,8 +261,8 @@ export class AutoFetchProvider {
   constructor({ settings, providers, debug }: AutoFetchProviderOptions) {
     this.settings = settings;
     this.providers = providers;
-    this.cache = new ResultCache('fetch');
-    this.runner = new ProviderRunner({ settings, providers, debug });
+    this.cache = new ResultCache('fetch', Date.now);
+    this.runner = new ProviderRunner({ settings, providers, debug, clock: Date.now });
   }
 
   get id(): string {

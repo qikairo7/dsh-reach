@@ -97,7 +97,7 @@ export function makeEngine({ settings, providers, embeddings, fetcher, debug }) 
   return new QualityEngine({
     settings,
     providers,
-    runner: new ProviderRunner({ settings, providers, debug }),
+    runner: new ProviderRunner({ settings, providers, debug, clock: Date.now }),
     embeddings,
     fetcher,
   });
@@ -161,7 +161,7 @@ export async function runWhitelistCell(failureClass, whitelist, { threshold = 99
     bad: { enabled: true },
     good: { enabled: true },
   });
-  const runner = new ProviderRunner({ settings: () => settings, providers });
+  const runner = new ProviderRunner({ settings: () => settings, providers, clock: Date.now });
   let thrown;
   for (let run = 0; run < runs; run += 1) {
     try {

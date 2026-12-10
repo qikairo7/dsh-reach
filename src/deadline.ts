@@ -4,6 +4,8 @@ const SEARCH_RETURN_MARGIN_MS = 7_000;
 
 const FETCH_RETURN_MARGIN_MS = 5_000;
 
+export type Clock = () => number;
+
 interface DeadlineSettings {
   readonly requestTimeoutMs?: number;
 }

@@ -21,7 +21,7 @@ const runnerProvider = (name, { isUp = true, readyState = true, failWith, result
 });
 
 export async function c343RunnerSkipsWeakResultsAndReasons() {
-  const empty = new ProviderRunner({ settings: () => runnerSettings(), providers: {} });
+  const empty = new ProviderRunner({ settings: () => runnerSettings(), providers: {}, clock: Date.now });
   assert.deepEqual(empty.candidates('search'), [], '没有任何 provider 时候选为空');
   assert.equal(empty.available('search'), false, '候选为空时 available 必须是 false');
   assert.equal(await empty.ready('search'), false, '候选为空时 ready 必须是 false');
@@ -33,7 +33,7 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
       disabled: { enabled: false },
       capoff: { searchEnabled: false },
     });
-  const runner = new ProviderRunner({ settings, providers: { disabled: disabledProvider, capoff: capabilityOff } });
+  const runner = new ProviderRunner({ settings, providers: { disabled: disabledProvider, capoff: capabilityOff }, clock: Date.now });
   assert.deepEqual(runner.candidates('search'), [], '被禁用与能力被关的都不进候选');
   assert.deepEqual(runner.candidates('search', ['ghost']), [], '候选名单里没有的 provider 不进候选');
 
@@ -43,12 +43,16 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
       throw new Error('readiness exploded');
     },
   });
-  const reasons = new ProviderRunner({ settings: () => runnerSettings(), providers: { nokey: noKey, broken: brokenReady } });
+  const reasons = new ProviderRunner({
+    settings: () => runnerSettings(),
+    providers: { nokey: noKey, broken: brokenReady },
+    clock: Date.now,
+  });
   assert.deepEqual(await reasons.inspect('nokey', 'search'), { reason: 'nokey: credential missing' });
   assert.deepEqual(await reasons.inspect('broken', 'search'), { reason: 'broken: readiness check failed' });
   assert.deepEqual(await reasons.inspect('ghost', 'search'), { reason: 'ghost: unavailable' }, '名单外的 provider 按不可用跳过');
 
-  const capabilityRunner = new ProviderRunner({ settings, providers: { capoff: capabilityOff } });
+  const capabilityRunner = new ProviderRunner({ settings, providers: { capoff: capabilityOff }, clock: Date.now });
   assert.deepEqual(await capabilityRunner.inspect('capoff', 'search'), { reason: 'capoff: capability disabled' });
 
   const brokenReady2 = runnerProvider('broken2', {
@@ -57,13 +61,21 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
     },
   });
   const goodReady = runnerProvider('good2');
-  const readyRunner = new ProviderRunner({ settings: () => runnerSettings(), providers: { broken2: brokenReady2, good2: goodReady } });
+  const readyRunner = new ProviderRunner({
+    settings: () => runnerSettings(),
+    providers: { broken2: brokenReady2, good2: goodReady },
+    clock: Date.now,
+  });
   assert.equal(await readyRunner.ready('search'), true, '就绪检查抛错要跳过该家继续试下一家');
-  const allBroken = new ProviderRunner({ settings: () => runnerSettings(), providers: { broken2: brokenReady2 } });
+  const allBroken = new ProviderRunner({ settings: () => runnerSettings(), providers: { broken2: brokenReady2 }, clock: Date.now });
   assert.equal(await allBroken.ready('search'), false, '全都就绪失败时 ready 必须是 false');
 
   const flaky = runnerProvider('flaky', { failWith: webError('flaky down', 'WEB_PROVIDER_ERROR') });
-  const cooldownRunner = new ProviderRunner({ settings: () => runnerSettings({ breakerFailureThreshold: 2 }), providers: { flaky } });
+  const cooldownRunner = new ProviderRunner({
+    settings: () => runnerSettings({ breakerFailureThreshold: 2 }),
+    providers: { flaky },
+    clock: Date.now,
+  });
   for (let round = 0; round < 2; round += 1) {
     await assert.rejects(
       () => cooldownRunner.attempt('flaky', 'search', {}),
@@ -86,7 +98,7 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
   });
   const emptyProvider = countingProvider('empty', calls, { sources: [], truncated: false });
   const solid = countingProvider('solid', calls, { sources: [{ url: 'https://solid.example/' }], truncated: false });
-  const backfill = new ProviderRunner({ settings: () => runnerSettings(), providers: { empty: emptyProvider, solid } });
+  const backfill = new ProviderRunner({ settings: () => runnerSettings(), providers: { empty: emptyProvider, solid }, clock: Date.now });
   const result = await backfill.run({ capability: 'search', order: ['empty', 'solid'], request: {}, weak });
   assert.deepEqual(calls, ['empty', 'solid'], '弱结果必须继续追下一家');
   assert.equal(result.sources[0].url, 'https://solid.example/', '最终交给非弱结果');
@@ -97,6 +109,7 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
     settings: () => runnerSettings(),
     providers: { weakonly: weakOnly },
     debug: (message, details) => trail.push(details),
+    clock: Date.now,
   });
   const weakResult = await trailRunner.run({ capability: 'search', order: ['weakonly'], request: {}, weak });
   assert.equal(weakResult.sources.length, 0, '全弱时把弱结果交回去，不报全网失败');
@@ -107,7 +120,11 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
   const slowWeak = countingProvider('slowweak', deadlineCalls, { sources: [], truncated: false });
   const nextProvider = countingProvider('next', deadlineCalls, { sources: [{ url: 'https://next.example/' }], truncated: false }, 50);
   const deadlineController = new AbortController();
-  const deadlineRunner = new ProviderRunner({ settings: () => runnerSettings(), providers: { slowweak: slowWeak, next: nextProvider } });
+  const deadlineRunner = new ProviderRunner({
+    settings: () => runnerSettings(),
+    providers: { slowweak: slowWeak, next: nextProvider },
+    clock: Date.now,
+  });
   const backfilled = await deadlineRunner.run({
     capability: 'search',
     order: ['slowweak', 'next'],
@@ -137,6 +154,7 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
     settings: () => runnerSettings(),
     providers: { weakfirst: abortingSearch, failing },
     debug: (message, details) => trail2.push(details),
+    clock: Date.now,
   });
   const rescued = await weakRunner.run({
     capability: 'search',

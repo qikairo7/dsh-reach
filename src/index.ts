@@ -167,7 +167,7 @@ export function createProviders({
       new KeenableProvider({
         settings,
         resolveKey: resolver,
-        onUsage: (usage, observed) => recordProviderUsage('keenable', usage, observed),
+        onUsage: (usage, observed) => recordProviderUsage('keenable', usage, observed, Date.now()),
       }),
     tavily: (resolver) => new TavilyProvider({ settings, resolveKey: resolver }),
     firecrawl: (resolver) => new FirecrawlProvider({ settings, resolveKey: resolver }),
@@ -199,6 +199,7 @@ export function createProviders({
       if (!isKeyedProvider(provider)) throw new TypeError(`${id}: provider cannot rotate keys`);
       const keyed = createMultiKeyProvider({
         slots: new AsyncLocalStorage<{ slot: number | undefined }>(),
+        clock: Date.now,
         provider,
         factory: (key) => {
           const instance = factory(async () => key);
