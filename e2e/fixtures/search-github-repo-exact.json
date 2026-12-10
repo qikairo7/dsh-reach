@@ -1,0 +1,49 @@
+{
+  "case": "search-github-repo-exact",
+  "recordedAt": "2026-12-10T18:59:32.934Z",
+  "exchanges": [
+    {
+      "key": "cff9510774a95b5cb285b2ab",
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/qikairo7/dsh-reach",
+        "body": null,
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "x-github-api-version": "2022-11-28"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "accept-ranges": "bytes",
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "ETag, Link, Location, Retry-After, X-GitHub-OTP, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Used, X-RateLimit-Resource, X-RateLimit-Reset, X-OAuth-Scopes, X-Accepted-OAuth-Scopes, X-Poll-Interval, X-GitHub-Media-Type, X-GitHub-SSO, X-GitHub-Request-Id, Deprecation, Sunset, Warning",
+          "cache-control": "public, max-age=60, s-maxage=60",
+          "content-security-policy": "default-src 'none'",
+          "content-type": "application/json; charset=utf-8",
+          "date": "Thu, 10 Dec 2026 18:59:41 GMT",
+          "etag": "W/\"d941fde952e5c6a83521e115d6b8db10966646ce99dc188a6675f9661e5f6205\"",
+          "last-modified": "Wed, 09 Dec 2026 02:18:48 GMT",
+          "referrer-policy": "origin-when-cross-origin, strict-origin-when-cross-origin",
+          "server": "github.com",
+          "strict-transport-security": "max-age=31536000; includeSubdomains; preload",
+          "vary": "Accept,Accept-Encoding, Accept, X-Requested-With",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "deny",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-edge-region": "japaneast",
+          "x-github-media-type": "github.v3; format=json",
+          "x-github-request-id": "4E80:33024B:3D28E6:64366B:6B1AF69D",
+          "x-ratelimit-limit": "60",
+          "x-ratelimit-remaining": "45",
+          "x-ratelimit-reset": "1796931449",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "15",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"id\":1485419826,\"node_id\":\"R_kgDOWIm1Mg\",\"name\":\"dsh-reach\",\"full_name\":\"qikairo7/dsh-reach\",\"private\":false,\"owner\":{\"login\":\"qikairo7\",\"id\":132990250,\"node_id\":\"U_kgDOB-1FKg\",\"avatar_url\":\"https://avatars.githubusercontent.com/u/132990250?v=4\",\"gravatar_id\":\"\",\"url\":\"https://api.github.com/users/qikairo7\",\"html_url\":\"https://github.com/qikairo7\",\"followers_url\":\"https://api.github.com/users/qikairo7/followers\",\"following_url\":\"https://api.github.com/users/qikairo7/following{/other_user}\",\"gists_url\":\"https://api.github.com/users/qikairo7/gists{/gist_id}\",\"starred_url\":\"https://api.github.com/users/qikairo7/starred{/owner}{/repo}\",\"subscriptions_url\":\"https://api.github.com/users/qikairo7/subscriptions\",\"organizations_url\":\"https://api.github.com/users/qikairo7/orgs\",\"repos_url\":\"https://api.github.com/users/qikairo7/repos\",\"events_url\":\"https://api.github.com/users/qikairo7/events{/privacy}\",\"received_events_url\":\"https://api.github.com/users/qikairo7/received_events\",\"type\":\"User\",\"user_view_type\":\"public\",\"site_admin\":false},\"html_url\":\"https://github.com/qikairo7/dsh-reach\",\"description\":\"DeepSeek Harness 的搜索与抓取，背后多了一整个互联网：各家来源接在一处，装上就能搜、能读\",\"fork\":false,\"url\":\"https://api.github.com/repos/qikairo7/dsh-reach\",\"forks_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/forks\",\"keys_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/keys{/key_id}\",\"collaborators_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/collaborators{/collaborator}\",\"teams_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/teams\",\"hooks_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/hooks\",\"issue_events_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/issues/events{/number}\",\"events_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/events\",\"assignees_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/assignees{/user}\",\"branches_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/branches{/branch}\",\"tags_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/tags\",\"blobs_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/git/blobs{/sha}\",\"git_tags_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/git/tags{/sha}\",\"git_refs_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/git/refs{/sha}\",\"trees_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/git/trees{/sha}\",\"statuses_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/statuses/{sha}\",\"languages_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/languages\",\"stargazers_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/stargazers\",\"contributors_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/contributors\",\"subscribers_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/subscribers\",\"subscription_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/subscription\",\"commits_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/commits{/sha}\",\"git_commits_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/git/commits{/sha}\",\"comments_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/comments{/number}\",\"issue_comment_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/issues/comments{/number}\",\"contents_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/contents/{+path}\",\"compare_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/compare/{base}...{head}\",\"merges_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/merges\",\"archive_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/{archive_format}{/ref}\",\"downloads_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/downloads\",\"issues_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/issues{/number}\",\"pulls_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/pulls{/number}\",\"milestones_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/milestones{/number}\",\"notifications_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/notifications{?since,all,participating}\",\"labels_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/labels{/name}\",\"releases_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/releases{/id}\",\"deployments_url\":\"https://api.github.com/repos/qikairo7/dsh-reach/deployments\",\"created_at\":\"2026-12-06T05:23:10Z\",\"updated_at\":\"2026-12-09T02:18:48Z\",\"pushed_at\":\"2026-12-10T18:56:02Z\",\"git_url\":\"git://github.com/qikairo7/dsh-reach.git\",\"ssh_url\":\"git@github.com:qikairo7/dsh-reach.git\",\"clone_url\":\"https://github.com/qikairo7/dsh-reach.git\",\"svn_url\":\"https://github.com/qikairo7/dsh-reach\",\"homepage\":\"https://github.com/qikairo7/dsh-reach#readme\",\"size\":1730,\"stargazers_count\":2,\"watchers_count\":2,\"language\":\"JavaScript\",\"has_issues\":true,\"has_projects\":false,\"has_downloads\":false,\"has_wiki\":false,\"has_pages\":false,\"has_discussions\":false,\"forks_count\":0,\"mirror_url\":null,\"archived\":false,\"disabled\":false,\"open_issues_count\":5,\"license\":{\"key\":\"mit\",\"name\":\"MIT License\",\"spdx_id\":\"MIT\",\"url\":\"https://api.github.com/licenses/mit\",\"node_id\":\"MDc6TGljZW5zZTEz\"},\"allow_forking\":true,\"is_template\":false,\"web_commit_signoff_required\":true,\"has_pull_requests\":true,\"pull_request_creation_policy\":\"all\",\"topics\":[\"anysearch\",\"deepseek-harness\",\"dsh\",\"dsh-plugin\",\"firecrawl\",\"tavily\",\"web-fetch\",\"web-search\",\"zhihu\"],\"visibility\":\"public\",\"forks\":0,\"open_issues\":5,\"watchers\":2,\"default_branch\":\"main\",\"temp_clone_token\":null,\"network_count\":0,\"subscribers_count\":0}"
+      }
+    }
+  ]
+}

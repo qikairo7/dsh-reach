@@ -4,6 +4,16 @@ const FAST = { searchMode: 'fast', fetchMode: 'fast' };
 
 const HTTP_ONLY = { ...FAST, fetchOrder: 'http', cleanFetchOrder: 'http', fetchViaHostProxy: true, requestTimeoutMs: 8000 };
 
+const GITHUB_KEYLESS = {
+  searchMode: 'fast',
+  intentRouting: false,
+  defaultSearchOrder: 'github',
+  chineseSearchOrder: 'github',
+  requestTimeoutMs: 15000,
+  githubEnabled: true,
+  githubApiKeyEnv: 'GITHUB_TOKEN',
+};
+
 const WRONG_SHAPE_PROVIDER = {
   searchMode: 'fast',
   defaultSearchOrder: 'tavily',
@@ -206,6 +216,59 @@ const cases = [
         if (/<html|<body|<h[1-6]/iu.test(result.body.content)) problems.push(`${this.name}: raw HTML leaked into the converted body`);
         if (!/dsh-reach/iu.test(result.body.content)) problems.push(`${this.name}: converted body lost the repository name`);
       }
+      return problems;
+    },
+  },
+  {
+    name: 'search-github-repo-exact',
+    describe: 'an owner/repo query hits the anonymous /repos endpoint and answers with the one real repository',
+    settings: GITHUB_KEYLESS,
+    async run({ search }) {
+      const result = await search.search({ query: 'qikairo7/dsh-reach', maxResults: 5 }, AbortSignal.timeout(60_000));
+      const problems = [...assertShape(result, this.name), ...assertNoPrivateHosts(result, this.name)];
+      if (result.sources.length !== 1) return [...problems, `${this.name}: expected one repository, got ${result.sources.length}`];
+      const [source] = result.sources;
+      if (source.url !== 'https://github.com/qikairo7/dsh-reach') problems.push(`${this.name}: source url is ${String(source.url)}`);
+      if (source.title !== 'qikairo7/dsh-reach') problems.push(`${this.name}: title is ${String(source.title)}`);
+      if (
+        source.snippet !==
+        'DeepSeek Harness 的搜索与抓取，背后多了一整个互联网：各家来源接在一处，装上就能搜、能读\n★ 2 · JavaScript · anysearch, deepseek-harness, dsh, dsh-plugin, firecrawl, tavily, web-fetch, web-search, zhihu'
+      )
+        problems.push(`${this.name}: snippet is not the recorded description and stats: ${String(source.snippet).slice(0, 160)}`);
+      if (source.publishedAt !== '2026-12-10T18:56:02Z')
+        problems.push(`${this.name}: publishedAt is ${String(source.publishedAt)}, the recorded pushed_at must win`);
+      return problems;
+    },
+  },
+  {
+    name: 'search-github-discussions',
+    describe: 'a site-scoped discussions query without a key reads the public discussions page and answers with real discussion rows',
+    settings: GITHUB_KEYLESS,
+    async run({ search }) {
+      const result = await search.search(
+        { query: 'site:github.com/vercel/next.js discussions', maxResults: 10 },
+        AbortSignal.timeout(90_000),
+      );
+      const problems = [...assertShape(result, this.name), ...assertNoPrivateHosts(result, this.name)];
+      if (result.sources.length !== 10)
+        return [...problems, `${this.name}: expected the first 10 recorded discussion rows, got ${result.sources.length}`];
+      for (const [index, source] of result.sources.entries()) {
+        if (!/^https:\/\/github\.com\/vercel\/next\.js\/discussions\/\d+$/u.test(String(source.url)))
+          problems.push(`${this.name}: sources[${index}] url is not a discussion page: ${String(source.url)}`);
+        if (typeof source.title !== 'string' || source.title.trim().length === 0)
+          problems.push(`${this.name}: sources[${index}] has no title`);
+        if (!/条评论/u.test(String(source.snippet)))
+          problems.push(`${this.name}: sources[${index}] snippet has no comment count: ${String(source.snippet).slice(0, 120)}`);
+      }
+      const pinned = result.sources[2];
+      if (pinned?.url !== 'https://github.com/vercel/next.js/discussions/10640')
+        problems.push(`${this.name}: sources[2] is not the recorded discussion 10640: ${String(pinned?.url)}`);
+      if (pinned?.title !== 'Companies / Sites using Next.js')
+        problems.push(`${this.name}: sources[2] title is ${String(pinned?.title)}, the recorded one must win`);
+      if (pinned?.snippet !== '2031 条评论 · Show and tell · 提问于 2020-02-22T12:37:53Z')
+        problems.push(
+          `${this.name}: sources[2] snippet is not the recorded comment count and category: ${String(pinned?.snippet).slice(0, 160)}`,
+        );
       return problems;
     },
   },
