@@ -10,6 +10,7 @@ import { BilibiliProvider } from '../../src/providers/bilibili.ts';
 import { ZhihuProvider } from '../../src/providers/zhihu.ts';
 import { SiliconFlowEmbeddings } from '../../src/embeddings.ts';
 import { realtimeSearch } from '../../src/realtime.ts';
+import { createProbe } from '../../src/probe.ts';
 import { trustCheck } from '../../src/trust.ts';
 import { authorityBoost } from '../../src/authority.ts';
 import { createWireSender, WIRE_CONFIGS } from '../../src/tools/wire.ts';
@@ -548,4 +549,68 @@ export async function c294OversizeResponseCancelsBeforeReading() {
     '读到超限也要先取消再抛',
   );
   assert.equal(streamed.cancelled, 1);
+}
+
+export async function c340ProbeRejectsBeforeAnyExchange() {
+  const settings = () => ({ requestTimeoutMs: 5_000 });
+  const probe = createProbe({
+    providers: {
+      disabled: { available: () => false },
+      sleeping: { available: () => true, ready: async () => false },
+      notReady: {
+        available: () => true,
+        ready: async () => {
+          throw new Error('credential store exploded');
+        },
+        search: async () => ({ sources: [] }),
+      },
+      noSearch: { available: () => true, ready: async () => true, fetch: async () => ({ statusCode: 200 }) },
+      noFetch: { available: () => true, ready: async () => true, search: async () => ({ sources: [] }) },
+    },
+    settings,
+  });
+  await assert.rejects(
+    () => probe('ghost', 'search'),
+    (error) => error.code === 'WEB_PROVIDER_UNAVAILABLE',
+    '未知 provider 必须拒',
+  );
+  await assert.rejects(
+    () => probe('disabled', 'search'),
+    (error) => error.code === 'WEB_PROVIDER_UNAVAILABLE',
+    '禁用的 provider 必须拒',
+  );
+  await assert.rejects(
+    () => probe('sleeping', 'search'),
+    (error) => error.code === 'WEB_PROVIDER_UNAVAILABLE',
+    '就绪检查不过的 provider 必须拒',
+  );
+  await assert.rejects(
+    () => probe('notReady', 'search'),
+    (error) => /credential store exploded/u.test(error.message),
+    '就绪检查抛错要原样漏出去，不许吞成假成功',
+  );
+  await assert.rejects(
+    () => probe('noSearch', 'search'),
+    (error) => error.code === 'WEB_PROVIDER_UNAVAILABLE',
+    '不支持 search 的 provider 必须拒',
+  );
+  await assert.rejects(
+    () => probe('noFetch', 'fetch'),
+    (error) => error.code === 'WEB_PROVIDER_UNAVAILABLE',
+    '不支持 fetch 的 provider 必须拒',
+  );
+  await assert.rejects(
+    () => probe('noFetch', 'upload'),
+    (error) => error.code === 'bad-request',
+    '未知能力必须按 bad-request 拒',
+  );
+
+  const noX = createProbe({ providers: {}, settings });
+  await assert.rejects(
+    () => noX('x', 'search'),
+    (error) => error.code === 'WEB_PROVIDER_UNAVAILABLE',
+    '没挂 X 校验时必须按不可用拒',
+  );
+  const withX = createProbe({ providers: {}, settings, verifyX: async () => ({ ok: true, handle: '@dsh' }) });
+  assert.deepEqual(await withX('x', 'search'), { ok: true, handle: '@dsh' }, 'X 的探测走注册的校验入口');
 }
