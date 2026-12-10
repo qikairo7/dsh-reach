@@ -52,6 +52,32 @@ export const CORE_FILES = Object.freeze([
   'src/text.ts',
 ]);
 
+const PINNED_CORE_FILES = Object.freeze([
+  'src/authority.ts',
+  'src/cache.ts',
+  'src/cacheKey.ts',
+  'src/catalog.ts',
+  'src/clean.ts',
+  'src/deadline.ts',
+  'src/domains.ts',
+  'src/enrich.ts',
+  'src/errors.ts',
+  'src/intent.ts',
+  'src/keyring.ts',
+  'src/news.ts',
+  'src/officialDocs.ts',
+  'src/providerRunner.ts',
+  'src/quality.ts',
+  'src/query.ts',
+  'src/quotaStore.ts',
+  'src/roles.ts',
+  'src/routing.ts',
+  'src/settings.ts',
+  'src/summarize.ts',
+  'src/technical.ts',
+  'src/text.ts',
+]);
+
 export const PAID_DEEPSEEK_MARKERS = Object.freeze([
   ['api.deepseek', 'com'].join('.'),
   ['/v1/tools', 'search'].join('/'),
@@ -532,6 +558,16 @@ export function c313RuntimeEdgeClassifier() {
   return `${CORE_EDGE_CORPUS.length} 条语料分类正确，核心 import 外壳与外部模块判红，非核心文件不判`;
 }
 
+export function c452CoreWhitelistMembersArePinned() {
+  const actual = new Set(CORE_FILES);
+  const pinned = new Set(PINNED_CORE_FILES);
+  const missing = PINNED_CORE_FILES.filter((file) => !actual.has(file));
+  const extra = CORE_FILES.filter((file) => !pinned.has(file));
+  if (missing.length > 0) throw new Error(`核心白名单少了钉住的文件：${missing.join(', ')}`);
+  if (extra.length > 0) throw new Error(`核心白名单多出未登记的文件：${extra.join(', ')}`);
+  return `${CORE_FILES.length} 个核心文件与钉住的成员集合一致`;
+}
+
 const CHECKS = {
   A7: a7EnvironmentReadsStayAllowlisted,
   'A10/C68': a10DirectFetchStaysAllowlisted,
@@ -546,6 +582,7 @@ const CHECKS = {
   C311: c311CoreHasNoShellDependency,
   C312: c312CoreEdgesAreScanned,
   C313: c313RuntimeEdgeClassifier,
+  C452: c452CoreWhitelistMembersArePinned,
 };
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
