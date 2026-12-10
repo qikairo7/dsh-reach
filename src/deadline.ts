@@ -23,15 +23,15 @@ export function fetchDeadlineMs(settings: DeadlineSettings): number {
   return cappedBudgetMs(settings, FETCH_RETURN_MARGIN_MS);
 }
 
-export function remainingMs(deadlineAt: number): number {
-  return Math.max(1, deadlineAt - Date.now());
+export function remainingMs(deadlineAt: number, now: number): number {
+  return Math.max(1, deadlineAt - now);
 }
 
 export function isInternalDeadline(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true && signal.reason?.name === 'TimeoutError';
 }
 
-export function attemptTimeoutMs(requestTimeoutMs: number, deadlineAt: number | undefined): number {
+export function attemptTimeoutMs(requestTimeoutMs: number, deadlineAt: number | undefined, now: number): number {
   if (deadlineAt === undefined) return requestTimeoutMs;
-  return Math.min(requestTimeoutMs, remainingMs(deadlineAt));
+  return Math.min(requestTimeoutMs, remainingMs(deadlineAt, now));
 }

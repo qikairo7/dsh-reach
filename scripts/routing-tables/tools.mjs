@@ -206,17 +206,17 @@ export async function c52ResearchDepthDerivation() {
     ['为什么天空是蓝色的', 5, 5],
     ['react 教程', 5, 10],
   ];
-  for (const [query, base, expected] of table) equal(researchDepth(query, base), expected, `researchDepth(${query})`);
+  for (const [query, base, expected] of table) equal(researchDepth(query, base, Date.now()), expected, `researchDepth(${query})`);
   equal(
-    researchDepth('怎么做红烧肉', 5),
+    researchDepth('怎么做红烧肉', 5, Date.now()),
     5,
     'a life how-to a snippet already answers must keep the configured budget, not buy a doubled read',
   );
   equal(
-    researchDepth('为什么天空是蓝色的', 5),
+    researchDepth('为什么天空是蓝色的', 5, Date.now()),
     5,
     'a life why-question a snippet already answers must keep the configured budget, not buy a doubled read',
   );
-  equal(researchDepth('quiet harbor', 0), 0, 'a zero budget became a positive one');
-  equal(researchDepth(undefined, 5), 5, 'a missing query changed the budget');
+  equal(researchDepth('quiet harbor', 0, Date.now()), 0, 'a zero budget became a positive one');
+  equal(researchDepth(undefined, 5, Date.now()), 5, 'a missing query changed the budget');
 }

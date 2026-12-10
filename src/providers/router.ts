@@ -169,7 +169,7 @@ export class AutoSearchProvider {
     this.providers = providers;
     this.cache = new ResultCache('search', Date.now);
     this.runner = new ProviderRunner({ settings, providers: headBudgetedProviders(providers), debug, clock: Date.now });
-    this.engine = new QualityEngine({ settings, providers, runner: this.runner, embeddings, fetcher });
+    this.engine = new QualityEngine({ settings, providers, runner: this.runner, embeddings, fetcher, clock: Date.now });
   }
 
   get id(): string {
@@ -201,7 +201,7 @@ export class AutoSearchProvider {
     const deadline = AbortSignal.timeout(internalDeadlineMs(settings));
     const requestSignal = signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
     const mode = settings.searchMode ?? 'fast';
-    const intent = classifyIntent(request.query);
+    const intent = classifyIntent(request.query, Date.now());
     const routed: RoutedSearchRequest = { ...request, routing: routingFacts(request.query, settings, intent) };
     const cacheKey = searchCacheKey(settings, request);
     const cached = this.cache.read(cacheKey, settings);
@@ -338,9 +338,12 @@ export class AutoFetchProvider {
     const deadlineMs = fetchDeadlineMs(settings);
     const deadlineAt = startedAt + deadlineMs;
     const deadlineController = new AbortController();
-    const timer = setTimeout(() => {
-      deadlineController.abort(new DOMException(`web fetch exceeded ${deadlineMs} ms`, 'TimeoutError'));
-    }, remainingMs(deadlineAt));
+    const timer = setTimeout(
+      () => {
+        deadlineController.abort(new DOMException(`web fetch exceeded ${deadlineMs} ms`, 'TimeoutError'));
+      },
+      remainingMs(deadlineAt, Date.now()),
+    );
     const requestSignal = signal === undefined ? deadlineController.signal : AbortSignal.any([signal, deadlineController.signal]);
     try {
       const siteResult =

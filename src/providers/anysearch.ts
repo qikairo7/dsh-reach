@@ -133,7 +133,7 @@ export class AnySearchProvider {
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const settings = this.settings();
     const config = settings.anysearch;
-    const { language, syntax } = resolveRouting(request, settings);
+    const { language, syntax } = resolveRouting(request, settings, Date.now());
     const note = operatorNote('AnySearch', syntax, APPLIED_OPERATORS);
     const query = queryWithoutOperators(request.query, syntax, STRIPPED_OPERATORS);
     const tag = typeof config.tag === 'string' && config.tag.trim().length > 0 ? config.tag.trim() : undefined;

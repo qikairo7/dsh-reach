@@ -281,37 +281,18 @@ export async function c55SiteRecheckAndSupplementTrail() {
   same(skippedTrail.fields.tried, ['keenable'], 'a supplement skipped before any call was recorded as tried');
 }
 
-async function withYear(year, fn) {
-  const RealDate = globalThis.Date;
-  const fixed = RealDate.UTC(year, 5, 1);
-  class FakeDate extends RealDate {
-    constructor(...args) {
-      if (args.length === 0) super(fixed);
-      else super(...args);
-    }
-
-    static now() {
-      return fixed;
-    }
-  }
-  globalThis.Date = FakeDate;
-  try {
-    return await fn();
-  } finally {
-    globalThis.Date = RealDate;
-  }
-}
-
 export async function d28NewsYearTableRebuilds() {
-  const lastYear = await withYear(2026, async () => classifyIntent(`${new Date().getFullYear() - 1} 行业盘点`));
+  const june2026 = Date.UTC(2026, 5, 1);
+  const june2027 = Date.UTC(2027, 5, 1);
+  const lastYear = classifyIntent('2025 行业盘点', june2026);
   equal(lastYear, 'news', 'the previous year no longer counts as a news year in the year it follows');
-  const twoYearsBack = await withYear(2027, async () => classifyIntent('2025 行业盘点'));
+  const twoYearsBack = classifyIntent('2025 行业盘点', june2027);
   ok(twoYearsBack !== 'news', 'the news year table did not rebuild after the year rolled over');
-  const currentInTwoYears = await withYear(2027, async () => classifyIntent('2026 行业盘点'));
+  const currentInTwoYears = classifyIntent('2026 行业盘点', june2027);
   equal(currentInTwoYears, 'news', 'the year the table rebuilt from no longer counts as news');
-  const current = await withYear(2026, async () => classifyIntent('2026 行业盘点'));
+  const current = classifyIntent('2026 行业盘点', june2026);
   equal(current, 'news', 'the current year does not count as a news year');
-  const stale = await withYear(2026, async () => classifyIntent('2019 行业盘点'));
+  const stale = classifyIntent('2019 行业盘点', june2026);
   ok(stale !== 'news', 'a year outside the two-year window counts as news');
 }
 
@@ -396,6 +377,7 @@ export async function d23EnrichmentThresholds() {
     query: 'quiet harbor',
     settings: { enrichEnabled: true, enrichTopN: 5 },
     fetcher: pageFetcher('Orbital station log is empty today.'),
+    now: Date.now(),
   });
   equal(shortBody[0], source[0], 'a body under 200 characters still replaced the summary');
 
@@ -404,6 +386,7 @@ export async function d23EnrichmentThresholds() {
     query: 'quiet harbor',
     settings: { enrichEnabled: true, enrichTopN: 5, enrichSummaryMinChars: 1, enrichSummaryMaxChars: 400 },
     fetcher: pageFetcher(prose(30)),
+    now: Date.now(),
   });
   equal(shortSummary[0], source[0], 'a candidate summary under 200 characters still replaced the summary');
 
@@ -412,6 +395,7 @@ export async function d23EnrichmentThresholds() {
     query: 'quiet harbor',
     settings: { enrichEnabled: true, enrichTopN: 5 },
     fetcher: pageFetcher(prose(60)),
+    now: Date.now(),
   });
   ok(first[0].summary !== 'old', 'a long body no longer replaces the summary at all');
   const sameLength = 'y'.repeat(first[0].summary.length);
@@ -420,6 +404,7 @@ export async function d23EnrichmentThresholds() {
     query: 'quiet harbor',
     settings: { enrichEnabled: true, enrichTopN: 5 },
     fetcher: pageFetcher(prose(60)),
+    now: Date.now(),
   });
   ok(equalLength[0].summary === sameLength, 'a summary of equal length replaced the original, so the rule is not strictly-longer');
   const longer = 'Detailed provider summary. '.repeat(120);
@@ -428,6 +413,7 @@ export async function d23EnrichmentThresholds() {
     query: 'quiet harbor',
     settings: { enrichEnabled: true, enrichTopN: 5 },
     fetcher: pageFetcher(prose(60)),
+    now: Date.now(),
   });
   equal(kept[0].summary, longer, 'a shorter candidate replaced a longer original summary');
 
@@ -436,6 +422,7 @@ export async function d23EnrichmentThresholds() {
     query: 'quiet harbor',
     settings: { enrichEnabled: true, enrichTopN: 5, enrichSummaryMinChars: Number.NaN },
     fetcher: pageFetcher(prose(400)),
+    now: Date.now(),
   });
   ok(
     nanBound[0].summary !== 'old' && nanBound[0].summary.length <= 1_500,
@@ -448,9 +435,13 @@ export async function d24NewsNumbers() {
   equal(NEWS_FRESHNESS_MIN_DATED, 3, 'the fresh-source threshold changed');
   const now = new Date().toISOString();
   const old = new Date(Date.now() - 8 * 86_400_000).toISOString();
-  equal(countFreshSources([sourceAt('https://a.example/', { publishedAt: now })]), 1, 'a source published now is not fresh');
-  equal(countFreshSources([sourceAt('https://a.example/', { publishedAt: old })]), 0, 'a source older than the window is still fresh');
-  equal(countFreshSources([sourceAt('https://a.example/')]), 0, 'a source without a date is counted as fresh');
+  equal(countFreshSources([sourceAt('https://a.example/', { publishedAt: now })], Date.now()), 1, 'a source published now is not fresh');
+  equal(
+    countFreshSources([sourceAt('https://a.example/', { publishedAt: old })], Date.now()),
+    0,
+    'a source older than the window is still fresh',
+  );
+  equal(countFreshSources([sourceAt('https://a.example/')], Date.now()), 0, 'a source without a date is counted as fresh');
   const table = [
     ['https://www.sohu.com/a/1', 'zh', 0.5, 'a mainstream Chinese outlet'],
     ['https://www.163.com/dy/article/1.html', 'zh', 0.5, 'a mainstream Chinese portal'],

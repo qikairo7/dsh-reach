@@ -20,8 +20,9 @@ const KNOWN_CODES = [
 const UNKNOWN_CODES = ['WEB_RANDOM_999', 'WEB_ABORTED', 'WEB_INVALID_URL', 'NOT_A_WEB_CODE'];
 const STATUSES = [0, 100, 200, 301, 400, 401, 402, 403, 404, 408, 418, 429, 500, 501, 503, 999, -1, 1_000_000];
 const QUERY = 'how to parse json in node.js site:stackoverflow.com';
+const FIXED_NOW = Date.now();
 const TENTH_OF_BASELINE_FLOORS = [
-  { id: 'classifyIntent', floor: 200_000, iterations: 200_000, call: () => classifyIntent(QUERY) },
+  { id: 'classifyIntent', floor: 200_000, iterations: 200_000, call: () => classifyIntent(QUERY, FIXED_NOW) },
   { id: 'classifyFailure', floor: 1_500_000, iterations: 2_000_000, call: () => classifyFailure({ code: 'WEB_RATE_LIMITED' }) },
   { id: 'detectLanguage', floor: 2_500_000, iterations: 2_000_000, call: () => detectLanguage(QUERY) },
 ];
@@ -163,8 +164,8 @@ invariant('D29b', () => {
 invariant('D29c', () => {
   const problems = [];
   const calls = [
-    ['classifyIntent', () => classifyIntent(QUERY), () => classifyIntent(QUERY)],
-    ['classifyIntent-news', () => classifyIntent('今天的新闻发布了吗'), () => classifyIntent('今天的新闻发布了吗')],
+    ['classifyIntent', () => classifyIntent(QUERY, FIXED_NOW), () => classifyIntent(QUERY, FIXED_NOW)],
+    ['classifyIntent-news', () => classifyIntent('今天的新闻发布了吗', FIXED_NOW), () => classifyIntent('今天的新闻发布了吗', FIXED_NOW)],
     ['detectLanguage', () => detectLanguage('搜索测试'), () => detectLanguage('搜索测试')],
     ['classifyFailure', () => classifyFailure({ status: 429 }), () => classifyFailure({ status: 429 })],
     ['classifyFailure-cause', () => classifyFailure({ cause: { httpStatus: 503 } }), () => classifyFailure({ cause: { httpStatus: 503 } })],

@@ -532,6 +532,63 @@ export function c313RuntimeEdgeClassifier() {
   return `${CORE_EDGE_CORPUS.length} 条语料分类正确，核心 import 外壳与外部模块判红，非核心文件不判`;
 }
 
+export function findCoreClockReads(source) {
+  const tokens = scanTokens(source).filter((token) => !TRIVIA_KINDS.has(token.kind));
+  const starts = lineStarts(source);
+  const text = (token) => source.slice(token.start, token.end);
+  const reads = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.kind === SyntaxKind.NewKeyword) {
+      const ctor = tokens[index + 1];
+      const open = tokens[index + 2];
+      const close = tokens[index + 3];
+      if (
+        ctor?.kind === SyntaxKind.Identifier &&
+        text(ctor) === 'Date' &&
+        open?.kind === SyntaxKind.OpenParenToken &&
+        close?.kind === SyntaxKind.CloseParenToken
+      ) {
+        reads.push(lineOf(starts, token.start));
+      }
+      continue;
+    }
+    if (token.kind !== SyntaxKind.Identifier || text(token) !== 'Date') continue;
+    if (tokens[index + 1]?.kind !== SyntaxKind.DotToken) continue;
+    const member = tokens[index + 2];
+    if (member?.kind === SyntaxKind.Identifier && text(member) === 'now') reads.push(lineOf(starts, token.start));
+  }
+  return reads;
+}
+
+const CORE_CLOCK_CORPUS = [
+  ['const t = "Date.now()";', []],
+  ['const t = `Date.now()`;', []],
+  ['// Date.now();', []],
+  ['const re = /Date\\.now\\(\\)/u;', []],
+  ['const t = new Date(0);', []],
+  ["const t = Date.parse('2026-01-01');", []],
+  ['const t = Date.now();', [1]],
+  ['const t = new Date();', [1]],
+  ['const t = `x ${Date.now()} y`;', [1]],
+];
+
+export async function c452CoreClockReadsStayInjected() {
+  for (const [source, expected] of CORE_CLOCK_CORPUS) {
+    const found = findCoreClockReads(source);
+    if (JSON.stringify(found) !== JSON.stringify(expected)) {
+      throw new Error(`核心时钟语料判错：${JSON.stringify(source)} 期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(found)}`);
+    }
+  }
+  const { texts } = await scanSources();
+  const violations = [];
+  for (const file of CORE_FILES) {
+    for (const line of findCoreClockReads(texts.get(file) ?? '')) violations.push(`${file}:${line}`);
+  }
+  if (violations.length > 0) throw new Error(`核心文件直接读了当前时间：${violations.join(', ')}`);
+  return `${CORE_CLOCK_CORPUS.length} 条语料判对，${CORE_FILES.length} 个核心文件都没有直接取当前时间`;
+}
+
 const CHECKS = {
   A7: a7EnvironmentReadsStayAllowlisted,
   'A10/C68': a10DirectFetchStaysAllowlisted,
@@ -546,6 +603,7 @@ const CHECKS = {
   C311: c311CoreHasNoShellDependency,
   C312: c312CoreEdgesAreScanned,
   C313: c313RuntimeEdgeClassifier,
+  C452: c452CoreClockReadsStayInjected,
 };
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

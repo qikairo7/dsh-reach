@@ -82,8 +82,8 @@ export function newsBoostValue(url: string, language: string | undefined): numbe
 export const NEWS_FRESHNESS_WINDOW_DAYS: number = 7;
 export const NEWS_FRESHNESS_MIN_DATED: number = 3;
 
-export function countFreshSources(sources: readonly DatedSource[], days: number = NEWS_FRESHNESS_WINDOW_DAYS): number {
-  const cutoff = Date.now() - days * 86_400_000;
+export function countFreshSources(sources: readonly DatedSource[], now: number, days: number = NEWS_FRESHNESS_WINDOW_DAYS): number {
+  const cutoff = now - days * 86_400_000;
   return sources.filter((source) => {
     const timestamp = Date.parse(source.publishedAt ?? '');
     return Number.isFinite(timestamp) && timestamp >= cutoff;

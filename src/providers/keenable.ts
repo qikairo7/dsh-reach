@@ -158,7 +158,7 @@ export class KeenableProvider {
     const settings = this.settings();
     const config = settings.keenable;
     const apiKey = await this.resolveKey(config.apiKeyEnv);
-    const { syntax } = resolveRouting(request, settings);
+    const { syntax } = resolveRouting(request, settings, Date.now());
     const body: Record<string, unknown> = {
       query: queryWithoutOperators(request.query, syntax),
       snippet_max_length: Math.min(Math.max(settings.maxSnippetChars, 180), 10000),

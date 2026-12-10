@@ -293,6 +293,7 @@ async function c53SemanticDedupeStaysInsideOneDomain() {
     settings: mergeSettings,
     providers: mergeProviders,
     runner: new ProviderRunner({ settings: mergeSettings, providers: mergeProviders, clock: Date.now }),
+    clock: Date.now,
   });
   const outcome = await normalized.search({ query: 'quiet harbor', maxResults: 10 });
   equal(outcome.sources.length, 1, 'a www / tracking-parameter / fragment variant of one page was not merged into one source');

@@ -140,7 +140,7 @@ export function mapZhihuSearch(data: unknown, maxChars = 800, includeMetadata = 
 async function requestZhihu({ mode, query, count, settings, resolveKey, routing, signal }: ZhihuSearchOptions): Promise<WebSearchResult> {
   const config = settings.zhihu;
   const apiKey = requireKey(await resolveKey(config.apiKeyEnv), 'Zhihu Access Secret');
-  const { intent, syntax } = resolveRouting({ query, routing }, settings);
+  const { intent, syntax } = resolveRouting({ query, routing }, settings, Date.now());
   const isSite = mode === 'site';
   const path = isSite ? '/api/v1/content/zhihu_search' : '/api/v1/content/global_search';
   const url = new URL(joinURL(config.baseURL, path));
@@ -240,7 +240,7 @@ export class ZhihuProvider extends ZhihuSearchProviderBase {
     target: number,
     signal: AbortSignal | undefined,
   ): Promise<WebSearchResult> {
-    const { syntax } = resolveRouting({ query: request.query, routing: request.routing }, settings);
+    const { syntax } = resolveRouting({ query: request.query, routing: request.routing }, settings, Date.now());
     const mode = resolveZhihuTarget({ mode: 'global', syntax });
     const primary = await requestZhihu({
       mode,

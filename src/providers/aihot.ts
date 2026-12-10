@@ -105,7 +105,7 @@ export class AihotProvider {
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const settings = this.settings();
     const config = settings.aihot;
-    const { intent } = resolveRouting(request, settings);
+    const { intent } = resolveRouting(request, settings, Date.now());
     const url = new URL(joinURL(config.baseURL, '/api/v1/items'));
     url.searchParams.set('mode', 'selected');
     const window: AihotWindow = intent === 'news' ? '24h' : '7d';
