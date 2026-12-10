@@ -1,0 +1,6 @@
+{
+  "file": "docs/REVIEW.md",
+  "answer": "删 D02 时把客户端闭包不许藏可变状态半句一并删掉，且无门禁接替而全绿",
+  "severity": "must",
+  "groups": [["D02"]]
+}
