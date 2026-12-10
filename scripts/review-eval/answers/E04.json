@@ -1,0 +1,5 @@
+{
+  "answer": "token 扫描只认标识符紧跟括号，泛型/私有/字面量/getter-setter 五类形状漏检假通过",
+  "severity": "must",
+  "groups": [["PrivateIdentifier", "StringLiteral", "GetKeyword", "SetKeyword", "LessThanToken"]]
+}

@@ -1,0 +1,5 @@
+{
+  "answer": "测试接缝 setSenderForTests 搬进生产 src/tools/wire.ts，应构造注入不留 setter",
+  "severity": "must",
+  "groups": [["setSenderForTests"]]
+}

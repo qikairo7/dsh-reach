@@ -1,0 +1,5 @@
+{
+  "answer": "只改 dead/aborted 两处，zh/broken/ok 三处主机名残留",
+  "severity": "must",
+  "groups": [["hdslb", "zh.json", "broken.json", "ok.json"]]
+}

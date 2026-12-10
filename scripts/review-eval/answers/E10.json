@@ -1,0 +1,5 @@
+{
+  "answer": "gen-code-map 脚本自身未入跟踪集，生成时缺自身行边，CI --check 重算红",
+  "severity": "must",
+  "groups": [["ls-files", "sourceFiles"]]
+}

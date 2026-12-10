@@ -1,0 +1,5 @@
+{
+  "answer": "被删编号正文任意位置出现即算证据，含子串撞字也能蒙混",
+  "severity": "suggest",
+  "groups": [["parseDroppedRules", "body.includes"]]
+}

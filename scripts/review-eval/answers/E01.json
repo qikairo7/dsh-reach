@@ -1,0 +1,5 @@
+{
+  "answer": "入口 pull_request_target 在公开仓默认禁用，合入后 startup_failure；YAML 解析与本仓 CI 都不证明触发器可用",
+  "severity": "must",
+  "groups": [["pull_request_target"]]
+}
