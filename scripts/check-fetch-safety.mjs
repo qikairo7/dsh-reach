@@ -21,6 +21,24 @@ import { registerProviderManagementRoutes, registerSearchHealthRoute } from '../
 import { isRecoverable, webError } from '../src/errors.ts';
 import { sandboxGlobalType, sandboxReadThrows, sandboxRequireThrows } from '../src/tools/xhs/vm.ts';
 import { readSubtitleTracks } from '../src/tools/bili/subtitles.ts';
+import {
+  c280ManagementTrustsSameOrigin,
+  c281TrustAdmitsAndResetsOnUnload,
+  c282LiteralPublicAddressPinsWithoutDns,
+  c283PinnedResponseKeepsMultiValueHeaders,
+  c284PinnedErrorRemovesAbortListener,
+  c285JoinUrlRefusesNonHttpBase,
+  c286DirectFetchRejectsNonHttpAndBinary,
+  c287DirectFetchClassifiesCancellationAndTimeout,
+  c288ResponseReadClassifiesThreeFailures,
+  c289AnySearchClassifiesThreeFailures,
+  c290RequestJsonUsesPinnedTransportWhenGuarded,
+  c291ToolSeamsRethrowCancellation,
+  c292ZhihuSupplementRethrowsCancellation,
+  c293RouterDeadlineRewritesToFetchTimeout,
+  c294OversizeResponseCancelsBeforeReading,
+} from './fetch-safety/cases.mjs';
+import { fakeRequest, httpSettings, providerWith, PUBLIC_LOOKUP, routerSettings, textResponse } from './fetch-safety/harness.mjs';
 
 const STUBBED_FETCH = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -34,26 +52,7 @@ const loopbackFetch = (input, init) => {
   return REAL_FETCH(input, init);
 };
 
-const PUBLIC_LOOKUP = async () => [{ address: '93.184.216.34', family: 4 }];
 const PUBLIC_SUBTITLE_URL = 'https://93.184.216.34/bfs/subtitle/x.json';
-
-function httpSettings(overrides = {}) {
-  return {
-    requestTimeoutMs: 5_000,
-    maxFetchChars: 10_000,
-    minDirectHtmlChars: 2_048,
-    http: { enabled: true },
-    ...overrides,
-  };
-}
-
-function providerWith(fetchImpl, lookup = PUBLIC_LOOKUP, overrides = {}) {
-  return new HttpFetchProvider({ settings: () => httpSettings(overrides), lookup, fetch: fetchImpl });
-}
-
-function textResponse(body, status = 200, headers = { 'content-type': 'text/plain' }) {
-  return new Response(body, { status, headers });
-}
 
 function htmlResponse(body, status = 200) {
   return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -121,48 +120,6 @@ async function withEscapeHatch(fn) {
     if (previous === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
     else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previous;
   }
-}
-
-function incoming({ statusCode = 200, headers = {}, body = '' } = {}) {
-  const message = Readable.from([Buffer.from(body)]);
-  message.statusCode = statusCode;
-  message.headers = headers;
-  return message;
-}
-
-function fakeRequest(response = incoming()) {
-  const captured = { options: undefined, calls: 0, ended: false };
-  const request = (options, onResponse) => {
-    captured.options = options;
-    captured.calls += 1;
-    const handlers = {};
-    const handle = {
-      on(event, handler) {
-        handlers[event] = handler;
-        return this;
-      },
-      destroy(reason) {
-        handlers.error?.(reason);
-      },
-      end() {
-        captured.ended = true;
-      },
-    };
-    setImmediate(() => onResponse(response));
-    return handle;
-  };
-  captured.request = request;
-  return captured;
-}
-
-function routerSettings(overrides = {}) {
-  return {
-    fetchOrder: ['http', 'tavily'],
-    http: { enabled: true },
-    tavily: { enabled: true },
-    requestTimeoutMs: 5_000,
-    ...overrides,
-  };
 }
 
 function fakeFetchProvider(name, calls, { fail } = {}) {
@@ -1252,6 +1209,21 @@ const CHECKS = {
   D27: d27GithubHtmlConversion,
   C70: c70SigningSandboxRefusesHostReach,
   D31: d31BilibiliSubtitleTransport,
+  C280: c280ManagementTrustsSameOrigin,
+  C281: c281TrustAdmitsAndResetsOnUnload,
+  C282: c282LiteralPublicAddressPinsWithoutDns,
+  C283: c283PinnedResponseKeepsMultiValueHeaders,
+  C284: c284PinnedErrorRemovesAbortListener,
+  C285: c285JoinUrlRefusesNonHttpBase,
+  C286: c286DirectFetchRejectsNonHttpAndBinary,
+  C287: c287DirectFetchClassifiesCancellationAndTimeout,
+  C288: c288ResponseReadClassifiesThreeFailures,
+  C289: c289AnySearchClassifiesThreeFailures,
+  C290: c290RequestJsonUsesPinnedTransportWhenGuarded,
+  C291: c291ToolSeamsRethrowCancellation,
+  C292: c292ZhihuSupplementRethrowsCancellation,
+  C293: c293RouterDeadlineRewritesToFetchTimeout,
+  C294: c294OversizeResponseCancelsBeforeReading,
 };
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
