@@ -438,5 +438,10 @@
   "C205": "规则行改动按整行识别：非规则行、上下文行与近似编号不算改动，变异小节出现整词编号才算补齐。",
   "C206": "规则行原样挪位与只变空白的表格重排不算改写，正文改了字眼仍算改写。",
   "C207": "publish.yml 由每日 20:30 UTC 的 cron 与 workflow_dispatch 触发，不监听 workflow_run。",
-  "C208": "变异小节为空壳或只留占位注释时被拒。"
+  "C208": "变异小节为空壳或只留占位注释时被拒。",
+  "C505": "AnySearch 超时按操作分流出抓取超时码，非客户端错误兜底成 provider 错误且消息保真，空正文抓取报 invalid response。",
+  "C506": "Keenable 抓取在 page.truncated 为真或 total_chars 超过正文长度时把结果标为截断，完整页保持不截断。",
+  "C507": "Crawl4AI 响应头 x-c4-balance 的有限数字记入配额商店，无头或非数字不动商店。",
+  "C508": "Exa 抓取对非绝对 HTTP(S) 地址在发出任何请求前就报 invalid URL。",
+  "C509": "resultList 只接受 results 为数组的响应，其余形状一律报 invalid response，空数组放行。"
 }
