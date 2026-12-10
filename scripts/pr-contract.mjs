@@ -21,7 +21,7 @@ const BUDGET_TITLE = '词数预算';
 const BUDGET_FILE = 'scripts/doc-budgets.json';
 const OVER_LIMIT_TITLE = '超出行数';
 const MAX_CHANGED_LINES = 400;
-const LINE_COUNT_EXCLUDED = new Set(['pnpm-lock.yaml', 'CODE-MAP.md']);
+const LINE_COUNT_EXCLUDED = new Set(['pnpm-lock.yaml', 'CODE-MAP.md', 'PROPOSITIONS.md']);
 
 function git(args) {
   return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });

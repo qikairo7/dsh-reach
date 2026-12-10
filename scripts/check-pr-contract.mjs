@@ -307,6 +307,11 @@ function C238EmptyOverLimitSectionIsRejected() {
   );
 }
 
+function C386PropositionsIsExcludedFromLineCount() {
+  const numstat = ['300\t0\tPROPOSITIONS.md', '5\t1\tscripts/gen-propositions.mjs'].join('\n');
+  assert.equal(parseChangedLineCount(numstat), 6, '命题清单不计入行数，手写脚本照算');
+}
+
 const CHECKS = [
   ['C118', c118UnsignedCommitsAreRejected],
   ['C119', c119ChineseTypesAndAliasesPass],
@@ -329,6 +334,7 @@ const CHECKS = [
   ['C236', C236OverLimitSectionPasses],
   ['C237', C237AtLimitPasses],
   ['C238', C238EmptyOverLimitSectionIsRejected],
+  ['C386', C386PropositionsIsExcludedFromLineCount],
 ];
 
 let passed = 0;

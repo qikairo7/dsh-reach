@@ -116,7 +116,8 @@
     "C235",
     "C236",
     "C237",
-    "C238"
+    "C238",
+    "C386"
   ],
   "scripts/check-properties.mjs": ["D29a", "D29b", "D29c", "D29d"],
   "scripts/check-property-laws.mjs": [
@@ -135,6 +136,7 @@
     "Q07",
     "Q08"
   ],
+  "scripts/check-propositions.mjs": ["C360", "C361", "C362", "C363", "C364", "C365", "C366", "C367", "C368", "C369"],
   "scripts/check-provider-contract.mjs": [
     "A1",
     "A2",
