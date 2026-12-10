@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { SyntaxKind } from 'typescript/unstable/ast';
 
-import { scanTokens, TRIVIA_KINDS } from './gates-lib.mjs';
+import { lineOf, lineStarts, scanTokens, TRIVIA_KINDS } from './gates-lib.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -25,6 +25,31 @@ const BROWSER_HALF = 'src/client/';
 export const SOCKET_ALLOWED_FILES = Object.freeze(['src/pinnedFetch.ts']);
 
 export const DNS_ALLOWED_FILES = Object.freeze(['src/host.ts']);
+
+export const CORE_FILES = Object.freeze([
+  'src/authority.ts',
+  'src/cache.ts',
+  'src/cacheKey.ts',
+  'src/catalog.ts',
+  'src/clean.ts',
+  'src/deadline.ts',
+  'src/domains.ts',
+  'src/enrich.ts',
+  'src/errors.ts',
+  'src/intent.ts',
+  'src/news.ts',
+  'src/officialDocs.ts',
+  'src/providerRunner.ts',
+  'src/quality.ts',
+  'src/query.ts',
+  'src/quotaStore.ts',
+  'src/roles.ts',
+  'src/routing.ts',
+  'src/settings.ts',
+  'src/summarize.ts',
+  'src/technical.ts',
+  'src/text.ts',
+]);
 
 export const PAID_DEEPSEEK_MARKERS = Object.freeze([
   ['api.deepseek', 'com'].join('.'),
@@ -383,6 +408,139 @@ export async function b10OutboundLayersAreSingle() {
   return `socket 只在 ${socketUsers.join(', ')}，DNS 只在 ${dnsUsers.join(', ')}`;
 }
 
+export function scanRuntimeEdges(source) {
+  const tokens = scanTokens(source).filter((token) => !TRIVIA_KINDS.has(token.kind));
+  const starts = lineStarts(source);
+  const text = (token) => source.slice(token.start, token.end);
+  const edges = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.kind !== SyntaxKind.StringLiteral) continue;
+    const previous = tokens[index - 1];
+    const specifier = text(token).slice(1, -1);
+    const line = lineOf(starts, token.start);
+    if (previous?.kind === SyntaxKind.ImportKeyword) {
+      edges.push({ specifier, line, typeOnly: false });
+      continue;
+    }
+    if (previous?.kind === SyntaxKind.OpenParenToken && tokens[index - 2]?.kind === SyntaxKind.ImportKeyword) {
+      edges.push({ specifier, line, typeOnly: tokens[index - 3]?.kind === SyntaxKind.TypeOfKeyword });
+      continue;
+    }
+    if (previous?.kind === SyntaxKind.OpenParenToken && isRequireCall(tokens, index - 1, text)) {
+      edges.push({ specifier, line, typeOnly: false });
+      continue;
+    }
+    if (previous?.kind !== SyntaxKind.FromKeyword) continue;
+    let cursor = index - 2;
+    while (cursor >= 0 && tokens[cursor].kind !== SyntaxKind.ImportKeyword && tokens[cursor].kind !== SyntaxKind.ExportKeyword) {
+      if (tokens[cursor].kind === SyntaxKind.SemicolonToken) break;
+      cursor -= 1;
+    }
+    if (cursor < 0 || tokens[cursor].kind === SyntaxKind.SemicolonToken) continue;
+    edges.push({ specifier, line, typeOnly: importClauseIsTypeOnly(tokens, cursor, index - 1) });
+  }
+  return edges;
+}
+
+function coreTargetOf(file, specifier) {
+  if (!specifier.startsWith('.')) return null;
+  const target = resolveTarget(file, specifier);
+  return target.includes('/static/') ? null : target;
+}
+
+export function findCoreViolations(file, edges, coreFiles = CORE_FILES) {
+  if (!coreFiles.includes(file)) return [];
+  const violations = [];
+  for (const edge of edges) {
+    if (edge.typeOnly) continue;
+    const target = coreTargetOf(file, edge.specifier);
+    if (target === null) {
+      if (!edge.specifier.startsWith('.')) {
+        violations.push(`${file}:${edge.line} 运行期 import 了外部模块 '${edge.specifier}'，核心只能 import 核心白名单里的文件`);
+      }
+      continue;
+    }
+    if (!coreFiles.includes(target)) {
+      violations.push(`${file}:${edge.line} 运行期 import 了外壳 '${edge.specifier}'（${target}），核心只能 import 核心白名单里的文件`);
+    }
+  }
+  return violations;
+}
+
+export async function c310CoreWhitelistFilesExist() {
+  const { files } = await scanSources();
+  if (CORE_FILES.length === 0) throw new Error('CORE_FILES 是空的，核心纯度规则失效');
+  const present = new Set(files);
+  const missing = CORE_FILES.filter((file) => !present.has(file));
+  if (missing.length > 0) throw new Error(`核心白名单里的文件不存在：${missing.join(', ')}`);
+  return `${CORE_FILES.length} 个核心文件都在 src 里`;
+}
+
+export async function c311CoreHasNoShellDependency() {
+  const { files, texts } = await scanSources();
+  if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
+  const violations = CORE_FILES.flatMap((file) => findCoreViolations(file, scanRuntimeEdges(texts.get(file) ?? '')));
+  if (violations.length > 0) throw new Error(violations.join('; '));
+  return `${CORE_FILES.length} 个核心文件都没有运行期 import 外壳或外部模块`;
+}
+
+export async function c312CoreEdgesAreScanned() {
+  const { texts } = await scanSources();
+  const edges = [];
+  for (const file of CORE_FILES) {
+    for (const edge of scanRuntimeEdges(texts.get(file) ?? '')) {
+      const target = coreTargetOf(file, edge.specifier);
+      if (!edge.typeOnly && target !== null && CORE_FILES.includes(target)) edges.push(`${file}:${edge.line}`);
+    }
+  }
+  if (edges.length === 0) throw new Error('核心文件之间一条运行期 import 都扫不到，CORE_FILES 或扫描逻辑可能已经失效');
+  return `${edges.length} 条核心内部运行期 import 边被扫到`;
+}
+
+const CORE_EDGE_CORPUS = [
+  ["import { a } from './x.ts';", [['./x.ts', false]]],
+  ["import type { A } from './x.ts';", [['./x.ts', true]]],
+  ["import { type A } from './x.ts';", [['./x.ts', true]]],
+  ["import { type A, b } from './x.ts';", [['./x.ts', false]]],
+  ["export { b } from './x.ts';", [['./x.ts', false]]],
+  ["export type { A } from './x.ts';", [['./x.ts', true]]],
+  ["import './x.ts';", [['./x.ts', false]]],
+  ["const m = await import('./x.ts');", [['./x.ts', false]]],
+  ["type T = typeof import('./x.ts');", [['./x.ts', true]]],
+  ["const m = require('./x.ts');", [['./x.ts', false]]],
+  ["import { a } from 'node:fs';", [['node:fs', false]]],
+  ['const note = "import { a } from \'./x.ts\'";', []],
+  ["// import { a } from './x.ts';", []],
+];
+
+export function c313RuntimeEdgeClassifier() {
+  for (const [source, expected] of CORE_EDGE_CORPUS) {
+    const found = scanRuntimeEdges(source).map((edge) => [edge.specifier, edge.typeOnly]);
+    if (JSON.stringify(found) !== JSON.stringify(expected)) {
+      throw new Error(`边分类判错：${JSON.stringify(source)} 期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(found)}`);
+    }
+  }
+  const shell = findCoreViolations('src/quality.ts', scanRuntimeEdges("import { x } from './http.ts';"));
+  if (shell.length !== 1) throw new Error(`核心 import 外壳必须判成一条违规，实际 ${shell.length} 条`);
+  const external = findCoreViolations('src/text.ts', scanRuntimeEdges("import { readFile } from 'node:fs/promises';"));
+  if (external.length !== 1) throw new Error(`核心 import 外部模块必须判成一条违规，实际 ${external.length} 条`);
+  if (findCoreViolations('src/index.ts', scanRuntimeEdges("import { x } from './http.ts';")).length !== 0) {
+    throw new Error('外壳文件不在白名单里，不该报核心违规');
+  }
+  return `${CORE_EDGE_CORPUS.length} 条语料分类正确，核心 import 外壳与外部模块判红，非核心文件不判`;
+}
+
+export async function c314KeyringStaysOutUntilInjected() {
+  const { texts } = await scanSources();
+  if (CORE_FILES.includes('src/keyring.ts')) throw new Error('src/keyring.ts 还在 CORE_FILES 里，但它 import 了宿主模块，白名单要把它去掉');
+  const hostImports = scanRuntimeEdges(texts.get('src/keyring.ts') ?? '').filter(
+    (edge) => !edge.typeOnly && !edge.specifier.startsWith('.'),
+  );
+  if (hostImports.length === 0) throw new Error('src/keyring.ts 已经没有运行期宿主 import，把它收回 CORE_FILES');
+  return `src/keyring.ts 还在 import 宿主模块 ${hostImports.map((edge) => edge.specifier).join(', ')}，所以留在白名单外`;
+}
+
 const CHECKS = {
   A7: a7EnvironmentReadsStayAllowlisted,
   'A10/C68': a10DirectFetchStaysAllowlisted,
@@ -393,6 +551,11 @@ const CHECKS = {
   C67: c67NoMcpDependency,
   C69: c69SigningSandboxStaysIsolated,
   C126: c126WreqImportersStayRegistered,
+  C310: c310CoreWhitelistFilesExist,
+  C311: c311CoreHasNoShellDependency,
+  C312: c312CoreEdgesAreScanned,
+  C313: c313RuntimeEdgeClassifier,
+  C314: c314KeyringStaysOutUntilInjected,
 };
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
