@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 487 条命题：手写说明 231 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 492 条命题：手写说明 236 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -423,6 +423,11 @@
 | C477         | panel 复核各模型运行记录里的答案 sha256，任一模型对不上即报错，封存结果写进合并分数表的 sealed。                                                                                                                                            | scripts/check-review-eval.mjs              |
 | C478         | score 只读自己运行目录的 overrides.txt，panel 只读顶层 overrides.txt，互不串用也不静默吞掉。                                                                                                                                                | scripts/check-review-eval.mjs              |
 | C479         | 案例清单不自洽时 --list 退出码 2 并在 stderr 点名原因，不再抛 cases is not iterable。                                                                                                                                                       | scripts/check-review-eval.mjs              |
+| C480         | 攒批发版取上一个版本时只认本次发版提交的祖先标签，旁支上的高版本标签不会让发版天天跳过或算错版本号。                                                                                                                                        | scripts/check-commit-title.mjs             |
+| C481         | 祖先标签里取版本号最大的那一个当上一个版本，旁支标签不参与比较。                                                                                                                                                                            | scripts/check-commit-title.mjs             |
+| C482         | main 上没有任何祖先标签或仓库没有任何标签时，上一个版本回到 -，发行说明照旧能认；标签指向的对象不存在时抛错点名，不会被当成不是祖先静默忽略。                                                                                               | scripts/check-commit-title.mjs             |
+| C483         | 轻量标签与附注标签都能当上一个版本的候选。                                                                                                                                                                                                  | scripts/check-commit-title.mjs             |
+| C484         | 不符合 vX.Y.Z 形状的标签照旧被忽略，不影响版本号计算。                                                                                                                                                                                      | scripts/check-commit-title.mjs             |
 | D1           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |
 | D2           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |
 | D3           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |

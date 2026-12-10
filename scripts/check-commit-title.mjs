@@ -2,9 +2,13 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { PUBLIC_TITLE_TYPES, TITLE_TYPES, TYPE_ALIASES, canonicalType, parseTitle } from './commit-title.mjs';
+import { latestTag } from './publish-release.mjs';
 import { BUCKET_ORDER, TYPE_TO_BUCKET, bucketOf, entryLines } from './release-notes.mjs';
 
 const CLI = fileURLToPath(new URL('./commit-title.mjs', import.meta.url));
@@ -111,12 +115,153 @@ function c117PrTitleAndBodyAgree() {
   );
 }
 
+function gitIn(cwd, args) {
+  const config = join(cwd, 'probe.gitconfig');
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_SYSTEM: config, GIT_CONFIG_NOSYSTEM: '1' },
+  });
+}
+
+function commitIn(cwd, message) {
+  gitIn(cwd, ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '--allow-empty', '-m', message]);
+}
+
+function headOf(cwd) {
+  return gitIn(cwd, ['rev-parse', 'HEAD']).trim();
+}
+
+function withProbeRepo(build, probe) {
+  const cwd = mkdtempSync(join(tmpdir(), 'publish-release-probe-'));
+  try {
+    writeFileSync(join(cwd, 'probe.gitconfig'), '');
+    gitIn(cwd, ['init', '-b', 'main']);
+    build(cwd);
+    return probe(cwd);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+function c480SideBranchTagsAreIgnored() {
+  const tag = withProbeRepo(
+    (cwd) => {
+      commitIn(cwd, 'one');
+      gitIn(cwd, ['tag', 'v0.1.0']);
+      commitIn(cwd, 'two');
+      commitIn(cwd, 'three');
+      gitIn(cwd, ['checkout', '-q', '-b', 'side']);
+      commitIn(cwd, 'side one');
+      gitIn(cwd, ['tag', 'v0.2.0']);
+      gitIn(cwd, ['checkout', '-q', 'main']);
+    },
+    (cwd) => latestTag(cwd, headOf(cwd)),
+  );
+  assert.equal(tag, 'v0.1.0', `旁支上的 v0.2.0 不是 main 的祖先，不能当成上一个版本，实际拿到 ${tag}`);
+  return 'a higher tag on a side branch is not treated as the previous release';
+}
+
+function c481HighestAncestorTagWins() {
+  const tag = withProbeRepo(
+    (cwd) => {
+      commitIn(cwd, 'one');
+      gitIn(cwd, ['tag', 'v0.1.0']);
+      commitIn(cwd, 'two');
+      gitIn(cwd, ['tag', 'v0.1.1']);
+      commitIn(cwd, 'three');
+      gitIn(cwd, ['checkout', '-q', '-b', 'side']);
+      commitIn(cwd, 'side one');
+      gitIn(cwd, ['tag', 'v9.9.9']);
+      gitIn(cwd, ['checkout', '-q', 'main']);
+    },
+    (cwd) => latestTag(cwd, headOf(cwd)),
+  );
+  assert.equal(tag, 'v0.1.1', `祖先标签里要取版本号最大的那一个，实际拿到 ${tag}`);
+  return 'the highest tag among ancestors wins over side-branch tags';
+}
+
+function c482NoAncestorTagFallsBackToDash() {
+  const onlySide = withProbeRepo(
+    (cwd) => {
+      commitIn(cwd, 'one');
+      gitIn(cwd, ['checkout', '-q', '-b', 'side']);
+      commitIn(cwd, 'side one');
+      gitIn(cwd, ['tag', 'v0.2.0']);
+      gitIn(cwd, ['checkout', '-q', 'main']);
+    },
+    (cwd) => latestTag(cwd, headOf(cwd)),
+  );
+  assert.equal(onlySide, '-', `main 上没有任何祖先标签时要回到 -，实际拿到 ${onlySide}`);
+  const noTags = withProbeRepo(
+    (cwd) => {
+      commitIn(cwd, 'one');
+    },
+    (cwd) => latestTag(cwd, headOf(cwd)),
+  );
+  assert.equal(noTags, '-', `仓库没有任何标签时要回到 -，实际拿到 ${noTags}`);
+  withProbeRepo(
+    (cwd) => {
+      commitIn(cwd, 'one');
+      gitIn(cwd, ['checkout', '-q', '-b', 'side']);
+      commitIn(cwd, 'side one');
+      gitIn(cwd, ['tag', 'v0.2.0']);
+      gitIn(cwd, ['checkout', '-q', 'main']);
+      const sha = gitIn(cwd, ['rev-parse', 'v0.2.0']).trim();
+      unlinkSync(join(cwd, '.git', 'objects', sha.slice(0, 2), sha.slice(2)));
+    },
+    (cwd) => {
+      assert.throws(() => latestTag(cwd, headOf(cwd)), /v0\.2\.0/, '指向不存在对象的标签必须抛错点名，不能被当成不是祖先静默忽略');
+      return 'broken tag throws';
+    },
+  );
+  return 'no ancestor tag on main and no tags at all fall back to -; a tag with a missing object throws instead of being skipped';
+}
+
+function c483LightweightAndAnnotatedTagsBothCount() {
+  const tag = withProbeRepo(
+    (cwd) => {
+      commitIn(cwd, 'one');
+      gitIn(cwd, ['tag', 'v0.1.0']);
+      commitIn(cwd, 'two');
+      gitIn(cwd, ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'tag', '-a', 'v0.1.1', '-m', 'annotated']);
+      commitIn(cwd, 'three');
+    },
+    (cwd) => latestTag(cwd, headOf(cwd)),
+  );
+  assert.equal(tag, 'v0.1.1', `轻量标签与附注标签都要认，实际拿到 ${tag}`);
+  return 'lightweight and annotated ancestor tags are both recognized';
+}
+
+function c484TagsOutsideTheShapeAreIgnored() {
+  const tag = withProbeRepo(
+    (cwd) => {
+      commitIn(cwd, 'one');
+      gitIn(cwd, ['tag', 'v0.1.0']);
+      commitIn(cwd, 'two');
+      gitIn(cwd, ['tag', 'v0.2']);
+      gitIn(cwd, ['tag', 'v0.3.0-rc1']);
+      gitIn(cwd, ['tag', 'release-9']);
+      gitIn(cwd, ['tag', 'v4']);
+      commitIn(cwd, 'three');
+    },
+    (cwd) => latestTag(cwd, headOf(cwd)),
+  );
+  assert.equal(tag, 'v0.1.0', `不符合 vX.Y.Z 的标签要照旧忽略，实际拿到 ${tag}`);
+  return 'tags outside vX.Y.Z stay ignored';
+}
+
 const CHECKS = [
   ['C113', c113ChineseTypesLandInTheirBucket],
   ['C114', c114EnglishAliasesShareTheBucket],
   ['C115', c115UnknownTypesAreRejected],
   ['C116', c116TitlesFollowTheShape],
   ['C117', c117PrTitleAndBodyAgree],
+  ['C480', c480SideBranchTagsAreIgnored],
+  ['C481', c481HighestAncestorTagWins],
+  ['C482', c482NoAncestorTagFallsBackToDash],
+  ['C483', c483LightweightAndAnnotatedTagsBothCount],
+  ['C484', c484TagsOutsideTheShapeAreIgnored],
 ];
 
 let passed = 0;

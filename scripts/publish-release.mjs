@@ -57,13 +57,17 @@ export function upsertRelease(tag, notesFile, assets) {
   return true;
 }
 
-export function latestTag() {
-  const lines = run('git', ['tag', '-l', 'v*']).trim().split(/\r?\n/u).filter(Boolean);
+export function latestTag(cwd, sha) {
+  const lines = execFileSync('git', ['tag', '-l', 'v*'], { cwd, encoding: 'utf8' }).trim().split(/\r?\n/u).filter(Boolean);
   let best = null;
   let bestKey = null;
   for (const tag of lines) {
     const match = /^v(\d+)\.(\d+)\.(\d+)$/u.exec(tag);
     if (match === null) continue;
+    const check = spawnSync('git', ['merge-base', '--is-ancestor', tag, sha], { cwd, encoding: 'utf8' });
+    if (check.status === 1) continue;
+    if (check.status !== 0)
+      throw new Error(`git merge-base --is-ancestor ${tag} ${sha} failed with status ${check.status}: ${(check.stderr ?? '').trim()}`);
     const key = Number(match[1]) * 1_000_000_000 + Number(match[2]) * 1_000_000 + Number(match[3]);
     if (bestKey === null || key > bestKey) {
       best = tag;
@@ -74,7 +78,7 @@ export function latestTag() {
 }
 
 export function planRelease(prevArg, sha, eventName, publishInput) {
-  const prev = prevArg === 'latest' ? latestTag() : prevArg;
+  const prev = prevArg === 'latest' ? latestTag(process.cwd(), sha) : prevArg;
   const { buckets, commitCount } = analyzeRange(prev, sha);
   const feature = hasFeature(buckets);
   const visible = hasUserVisible(buckets);
