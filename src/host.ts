@@ -1,24 +1,12 @@
 import { isIP } from 'node:net';
 import { lookup as dnsLookup } from 'node:dns/promises';
 
+import { normalizeHostname } from './domains.ts';
 import { webError } from './errors.ts';
 
+export { hostMatchesDomain, normalizeHostname } from './domains.ts';
+
 const ALLOW_PRIVATE_ENV = 'DSH_WEB_HTTP_ALLOW_PRIVATE';
-
-export function normalizeHostname(hostname: string): string {
-  return hostname.toLowerCase().replace(/^www\./u, '');
-}
-
-export function hostMatchesDomain(url: string, domain: string | undefined): boolean {
-  if (typeof domain !== 'string') return false;
-  try {
-    const host = normalizeHostname(new URL(url).hostname);
-    const target = normalizeHostname(domain);
-    return host === target || host.endsWith(`.${target}`);
-  } catch {
-    return false;
-  }
-}
 
 export function registrableDomain(url: string): string | undefined {
   try {
