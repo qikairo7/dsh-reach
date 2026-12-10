@@ -118,5 +118,5 @@
   "src/tools/xhs/sign.ts": [],
   "src/tools/xhs/state.ts": [44, 61, 62, 63, 64],
   "src/tools/xhs/vm.ts": [37],
-  "src/trust.ts": [42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 70]
+  "src/trust.ts": []
 }
