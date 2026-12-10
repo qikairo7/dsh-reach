@@ -26,10 +26,24 @@ import {
   findNode,
   loadClientDefinition,
   openSettingsPage,
+  refusalOf,
   settingsSection,
+  stageEdit,
   textOf,
 } from './helpers/client-fixture.mjs';
-import { englishVerifyReason, keySlotCap, partialKeySave, probeSignals } from './helpers/ui-cases.mjs';
+import {
+  editDuringAcceptedSave,
+  editDuringBlockedSave,
+  editDuringCleanSave,
+  editDuringLostSave,
+  editDuringRefusedSave,
+  editSameKeyDuringAcceptedSave,
+  englishVerifyReason,
+  fenceAfterEmptySaveFollowsHostRevision,
+  keySlotCap,
+  partialKeySave,
+  probeSignals,
+} from './helpers/ui-cases.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -74,18 +88,10 @@ function saveOf(tree) {
   return findNode(tree, (entry) => entry.type === 'button' && (textOf(entry) === 'Save' || textOf(entry) === 'Saving…'));
 }
 
-function refusalOf(tree) {
-  return findNode(tree, (entry) => entry.props?.['data-save-failure'] === true);
-}
-
 function rowOf(tree, id) {
   const row = findAll(tree, (entry) => entry.props?.['data-backend'] === id)[0];
   assert.ok(row, `the ${id} row must render`);
   return row;
-}
-
-function toggleOf(tree, id) {
-  return findNode(rowOf(tree, id), (entry) => entry.type === 'button' && entry.props?.role === 'switch');
 }
 
 function addKeyOf(tree, id) {
@@ -93,11 +99,6 @@ function addKeyOf(tree, id) {
   const button = actions === undefined ? undefined : findNode(actions, (entry) => entry.type === 'button' && textOf(entry) === 'Add key');
   assert.ok(button, `the ${id} row must offer Add key`);
   return button;
-}
-
-async function stageEdit(page, id = 'github') {
-  toggleOf(page.getTree(), id).props.onClick();
-  return page.settle();
 }
 
 function settingsStyle() {
@@ -938,6 +939,14 @@ invariant('C125', async () => {
   if (!/changed elsewhere/u.test(conflictText)) throw new Error(`a revision conflict reported ${JSON.stringify(conflictText)}`);
   report([], 'a plain refusal never claims a conflict, and a stale write says the settings changed elsewhere');
 });
+
+invariant('C440', editDuringAcceptedSave);
+invariant('C441', editDuringCleanSave);
+invariant('C442', editDuringRefusedSave);
+invariant('C443', editDuringLostSave);
+invariant('C444', editDuringBlockedSave);
+invariant('C445', editSameKeyDuringAcceptedSave);
+invariant('C446', fenceAfterEmptySaveFollowsHostRevision);
 
 invariant('C193', partialKeySave);
 invariant('C194', probeSignals);

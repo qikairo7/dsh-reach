@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
@@ -386,7 +387,7 @@ export function createFakeCtx(options = {}) {
     },
     async mutate(ops, expectedRevision) {
       formMutateCalls.push({ ops, expectedRevision });
-      const accepted = options.formMutate === undefined ? true : options.formMutate(ops, expectedRevision);
+      const accepted = options.formMutate === undefined ? true : await options.formMutate(ops, expectedRevision);
       if (accepted === true) {
         for (const op of ops) {
           if (op.op === 'set') section.value = { ...section.value, [op.path[0]]: op.value };
@@ -526,6 +527,17 @@ export function settingsSection(overrides = {}) {
     revision: 1,
     writable: true,
   };
+}
+
+export function refusalOf(tree) {
+  return findNode(tree, (entry) => entry.props?.['data-save-failure'] === true);
+}
+
+export async function stageEdit(page, id = 'github') {
+  const row = findAll(page.getTree(), (entry) => entry.props?.['data-backend'] === id)[0];
+  assert.ok(row, `the ${id} row must render`);
+  findNode(row, (entry) => entry.type === 'button' && entry.props?.role === 'switch').props.onClick();
+  return page.settle();
 }
 
 export async function openSettingsPage(options = {}) {

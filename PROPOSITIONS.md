@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 467 条命题：手写说明 111 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 474 条命题：手写说明 118 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                               | 所在脚本                                   |
@@ -403,6 +403,13 @@
 | C437         | 上游响应按声明的字符集解码，拿不到正文流时退回 text()，报错信息里带上游原文里最有用的一句。                                        | scripts/check-provider-adapters.mjs        |
 | C438         | X 搜索验证在未启用、没凭据、cookie 不完整时直接说清原因，正常时只发一次搜索并带上登录 cookie。                                     | scripts/check-provider-adapters.mjs        |
 | C439         | 待补条数超过侧车上限时拒绝重新生成并点名还没写说明的编号，侧车缺上限或上限非法也拒绝。                                             | scripts/check-propositions.mjs             |
+| C440         | 保存等待期间输入的编辑在保存被接受后留在草稿里，下一次保存带着保存后的版本号做冲突围栏。                                           | scripts/check-ui-contract.mjs              |
+| C441         | 只写密钥的干净保存不动设置草稿，之后产生的设置编辑不被清掉。                                                                       | scripts/check-ui-contract.mjs              |
+| C442         | 保存被拒绝时，等待期间输入的编辑原样保留，重试带着两次编辑和宿主当前版本号。                                                       | scripts/check-ui-contract.mjs              |
+| C443         | 保存写丢时，等待期间输入的编辑原样保留，重试沿用原有版本号围栏。                                                                   | scripts/check-ui-contract.mjs              |
+| C444         | 保存进行中的再次保存被拦下不发变更，等待期间输入的编辑不被任何一次保存清掉。                                                       | scripts/check-ui-contract.mjs              |
+| C445         | 保存等待期间把这次保存排进操作的同一个键改成另一个值，接受后新值留在草稿里并由下次保存提交。                                       | scripts/check-ui-contract.mjs              |
+| C446         | 保存被接受且草稿清空后宿主版本号再被推高，下一个编辑的围栏取推高后的版本号而不是保存后的那一个。                                   | scripts/check-ui-contract.mjs              |
 | D1           | （待补）                                                                                                                           | scripts/check-settings-spec.mjs            |
 | D2           | （待补）                                                                                                                           | scripts/check-settings-spec.mjs            |
 | D3           | （待补）                                                                                                                           | scripts/check-settings-spec.mjs            |
