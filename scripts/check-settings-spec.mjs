@@ -15,6 +15,7 @@ import {
   parseFailureClasses,
   parseOrder,
   positiveInteger,
+  readConfigValue,
   nonNegativeInteger,
   resolveSettings,
   settingDefault,
@@ -279,6 +280,23 @@ invariant('D25', () => {
   assert.equal('sku' in readProviderUsage('d25-empty'), false, 'an empty sku is not attached');
   recordProviderUsage('d25-number-sku', { remaining: 1, sku: 7 }, nextUsageObservation(), Date.now());
   assert.equal('sku' in readProviderUsage('d25-number-sku'), false, 'a non-string sku is not attached');
+});
+
+invariant('C514', () => {
+  assert.equal(readConfigValue({ get: () => 'from-getter' }), 'from-getter', '宿主 config 带 get() 时必须取 get() 的返回值');
+  assert.equal(readConfigValue('plain'), 'plain', '普通值原样返回');
+  assert.equal(readConfigValue(null), undefined, 'null 按 missing 处理');
+  assert.equal(readConfigValue(undefined), undefined, 'undefined 按 missing 处理');
+  assert.throws(
+    () => settingDefault({ kind: 'string', path: 'no.such.path', key: 'x' }),
+    (error) => error instanceof TypeError && error.message.includes('x') && error.message.includes('no.such.path'),
+    'spec 指向不存在的默认值必须抛 TypeError 并点名 key 与 path',
+  );
+  assert.throws(
+    () => settingDefault({ kind: 'number', path: 'searchMode', key: 'y' }),
+    (error) => error instanceof TypeError && error.message.includes('y'),
+    'kind 与默认值类型不符也要抛 TypeError',
+  );
 });
 
 function loadSettingsUi() {

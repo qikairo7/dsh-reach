@@ -89,6 +89,9 @@
     "C344",
     "C345",
     "C346",
+    "C510",
+    "C511",
+    "C512",
     "C70",
     "D20",
     "D21",
@@ -212,7 +215,8 @@
     "C426",
     "C427",
     "C428",
-    "C429"
+    "C429",
+    "C513"
   ],
   "scripts/check-realtime-and-x-normalize.mjs": [
     "C390",
@@ -341,7 +345,7 @@
     "S8",
     "S9"
   ],
-  "scripts/check-settings-spec.mjs": ["A16", "A17", "A19", "C135", "C54", "D1", "D17", "D2", "D25", "D3", "D4"],
+  "scripts/check-settings-spec.mjs": ["A16", "A17", "A19", "C135", "C514", "C54", "D1", "D17", "D2", "D25", "D3", "D4"],
   "scripts/check-translation-pairs.mjs": ["C169", "C170", "C171", "C172", "C177", "C178"],
   "scripts/check-ui-contract.mjs": [
     "A18",

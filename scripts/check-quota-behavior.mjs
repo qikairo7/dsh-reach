@@ -294,6 +294,14 @@ invariant('C429', async () => {
   await reject(() => provider.openClient('XHS_COOKIE'), 'WEB_PROVIDER_CREDENTIAL_MISSING', '小红书 cookie 凭据没有配置');
 });
 
+invariant('C513', async () => {
+  recordProviderUsage('keenable', { remaining: 7 }, nextUsageObservation(), Date.now());
+  const reading = await fetchProviderQuota('keenable', { settings: quotaSettings(), resolveKey: async () => 'k', providers: {} });
+  equal(reading.ok, true, '拿不到实时读数时必须回缓存');
+  equal(reading.remaining, 7, '缓存读数要带出之前记录的 remaining');
+  equal(reading.cached, true, '兜底读数必须标 cached:true');
+});
+
 let passed = 0;
 let failed = 0;
 for (const { id, body } of CASES) {
