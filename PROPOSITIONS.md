@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 476 条命题：手写说明 220 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 477 条命题：手写说明 221 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                              | 所在脚本                                   |
@@ -412,6 +412,7 @@
 | C450         | TtlLruCache 的过期判断与写入时刻都用注入的时钟，假时钟走过 TTL 就未命中、没走就命中，不再靠改全局 Date.now 验证过期。                                             | scripts/check-cache-keys.mjs               |
 | C451         | 熔断的冷却到期用注入的时钟判断，假时钟走到期前 blocked 为真、走到期后为假，不用真等冷却或改全局钟。                                                               | scripts/check-scheduling.mjs               |
 | C452         | 核心文件里不许直接取当前时间，字符串、模板串、注释与正则里的写法不误报，带参 new Date 与 Date.parse 放行。                                                        | scripts/check-architecture.mjs             |
+| C453         | 核心白名单的成员清单钉死成 23 个文件，CORE_FILES 少一个、多一个或改成员都判红，删掉 keyring 这类成员不会让核心纯度检查静默变松。                                  | scripts/check-architecture.mjs             |
 | D1           | （待补）                                                                                                                                                          | scripts/check-settings-spec.mjs            |
 | D2           | （待补）                                                                                                                                                          | scripts/check-settings-spec.mjs            |
 | D3           | （待补）                                                                                                                                                          | scripts/check-settings-spec.mjs            |

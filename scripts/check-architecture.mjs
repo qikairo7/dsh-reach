@@ -52,6 +52,48 @@ export const CORE_FILES = Object.freeze([
   'src/text.ts',
 ]);
 
+export const CORE_FILES_PINNED = Object.freeze([
+  'src/authority.ts',
+  'src/cache.ts',
+  'src/cacheKey.ts',
+  'src/catalog.ts',
+  'src/clean.ts',
+  'src/deadline.ts',
+  'src/domains.ts',
+  'src/enrich.ts',
+  'src/errors.ts',
+  'src/intent.ts',
+  'src/keyring.ts',
+  'src/news.ts',
+  'src/officialDocs.ts',
+  'src/providerRunner.ts',
+  'src/quality.ts',
+  'src/query.ts',
+  'src/quotaStore.ts',
+  'src/roles.ts',
+  'src/routing.ts',
+  'src/settings.ts',
+  'src/summarize.ts',
+  'src/technical.ts',
+  'src/text.ts',
+]);
+
+export async function c453CoreWhitelistMembershipIsPinned() {
+  const pinned = new Set(CORE_FILES_PINNED);
+  const missing = CORE_FILES_PINNED.filter((file) => !CORE_FILES.includes(file));
+  const extra = CORE_FILES.filter((file) => !pinned.has(file));
+  if (missing.length > 0 || extra.length > 0) {
+    const parts = [];
+    if (missing.length > 0) parts.push(`钉死清单里有而 CORE_FILES 没了：${missing.join(', ')}`);
+    if (extra.length > 0) parts.push(`CORE_FILES 多出来的：${extra.join(', ')}`);
+    throw new Error(`核心白名单成员清单漂移（c453CoreWhitelistMembershipIsPinned）：${parts.join('；')}`);
+  }
+  if (CORE_FILES.length !== CORE_FILES_PINNED.length) {
+    throw new Error(`核心白名单成员清单漂移：CORE_FILES 有 ${CORE_FILES.length} 项，钉死清单有 ${CORE_FILES_PINNED.length} 项`);
+  }
+  return `${CORE_FILES.length} 个核心文件与钉死清单逐项一致`;
+}
+
 export const PAID_DEEPSEEK_MARKERS = Object.freeze([
   ['api.deepseek', 'com'].join('.'),
   ['/v1/tools', 'search'].join('/'),
@@ -604,6 +646,7 @@ const CHECKS = {
   C312: c312CoreEdgesAreScanned,
   C313: c313RuntimeEdgeClassifier,
   C452: c452CoreClockReadsStayInjected,
+  C453: c453CoreWhitelistMembershipIsPinned,
 };
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
