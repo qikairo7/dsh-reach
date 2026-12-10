@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 514 条命题：手写说明 258 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 519 条命题：手写说明 263 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -522,4 +522,9 @@
 | S14          | 等待方在等待中被取消时立刻以 WEB_ABORTED 结束，缓存层收到的那个信号上不留监听器，领头请求不受影响仍然成功。                                                                                                                                 | scripts/check-scheduling.mjs               |
 | S15          | 领头请求成功结束后在飞表清空，下一次过期同键请求重新领头出网，不跟随已完结的在飞项。                                                                                                                                                        | scripts/check-scheduling.mjs               |
 | S16          | 领头请求失败并在飞表清空后，下一次过期同键请求重新领头拿到自己的结果。                                                                                                                                                                      | scripts/check-scheduling.mjs               |
+| S17          | 领头因不响应的回退后端挂住时，等待方在自己的内部期限到期后按本次请求超时收场，不跟随到领头落定，出网次数如实记录。                                                                                                                          | scripts/check-scheduling.mjs               |
+| S18          | 期限未到时等待方安静等领头，拿到领头返回的同一个结果对象且自己不出网。                                                                                                                                                                      | scripts/check-scheduling.mjs               |
+| S19          | 三路并发同键请求合流为一次出网，三个调用方拿到同一个结果对象。                                                                                                                                                                              | scripts/check-scheduling.mjs               |
+| S20          | 抓取的等待方被自己的调用方取消时以 WEB_ABORTED 结束，文案不带内部标记，自己不出网。                                                                                                                                                         | scripts/check-scheduling.mjs               |
+| S21          | 抓取的等待方在自己的内部期限到期后按抓取超时收场，文案只带预算与用时、不带内部标记，自己不出网。                                                                                                                                            | scripts/check-scheduling.mjs               |
 | S22          | 领头以上游错误失败、在飞项清空后，同键重发请求重新领头出网一次，并发的重复请求跟随其结果而不是各自出网。                                                                                                                                    | scripts/check-scheduling.mjs               |
