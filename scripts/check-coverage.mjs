@@ -14,11 +14,100 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SRC_ROOT = join(ROOT, 'src');
 const BASELINE_FILE = 'scripts/coverage-baseline.json';
 const RECORD_FLAG = '--write';
+const GROWTH_FLAG = '--allow-growth';
+const INIT_FLAG = '--init';
+const HELP_FLAG = '--help';
+const GROWTH_KEY = 'growthReasons';
+const CLIENT_ROOT = 'src/client/';
 const CHILD_ENV = 'DSH_COVERAGE_CHILD';
 const COLLECTORS = ['scripts/check-invariants.mjs', 'e2e/replay.mjs'];
 const REPORT_FILES = 20;
 const REPORT_LINES = 20;
 const TAIL_LINES = 12;
+const DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/u;
+
+function helpText() {
+  return [
+    'check-coverage.mjs：把 src 下从未执行的行钉在基线里，只降不升。',
+    '用法：node scripts/check-coverage.mjs [--write [--init | --allow-growth <理由>] | --help]',
+    `不带参数时只采集并比对，C202 拿 scripts/coverage-baseline.json 逐行核对，任何不在基线里的从未执行行都让它失败；本门禁已强制，不再挂在观察名单里。`,
+    `${RECORD_FLAG} 按本次采集重录基线。重录时若出现旧基线没有的从未执行行就拒绝写入并逐行打印；确实要增长时加 ${GROWTH_FLAG} "<理由>"，理由与日期记进 ${BASELINE_FILE} 顶部的 ${GROWTH_KEY} 数组，评审者在 diff 里看得见。基线变短不需要理由。基线文件不存在时首次记录必须加 ${INIT_FLAG}，否则拒绝，免得整份删掉绕过守卫。`,
+    `${HELP_FLAG} 只打印本说明后退出。采集器是 ${COLLECTORS.join('、')}，收它们跑出来的 NODE_V8_COVERAGE 记录；pnpm e2e:ui、pnpm e2e:live、pnpm check:types、pnpm build 不计入。`,
+    `排除 ${CLIENT_ROOT}：设置页源码只在 dist/client.js 里以构建产物运行，行覆盖采不到，行为由 scripts/check-ui-contract.mjs 的用例与 pnpm e2e:ui 守，所以基线里不再记这 8 个文件。`,
+  ].join('\n');
+}
+
+const isGrowthReason = (entry) =>
+  entry !== null &&
+  typeof entry === 'object' &&
+  !Array.isArray(entry) &&
+  typeof entry.date === 'string' &&
+  DATE_SHAPE.test(entry.date) &&
+  typeof entry.reason === 'string' &&
+  entry.reason.trim() !== '';
+
+function parseBaseline(parsed) {
+  ok(
+    parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed),
+    `${BASELINE_FILE} must map every src file to its never-executed line numbers`,
+  );
+  for (const [file, lines] of Object.entries(parsed)) {
+    if (file === GROWTH_KEY) {
+      ok(Array.isArray(lines) && lines.every(isGrowthReason), `${BASELINE_FILE} ${GROWTH_KEY} must list { date, reason } objects`);
+      continue;
+    }
+    ok(
+      Array.isArray(lines) && lines.every((line) => Number.isInteger(line) && line > 0),
+      `${BASELINE_FILE} entry for ${file} must list positive line numbers`,
+    );
+  }
+  return parsed;
+}
+
+function fileEntries(baseline) {
+  const table = {};
+  for (const [file, lines] of Object.entries(baseline)) {
+    if (file !== GROWTH_KEY) table[file] = lines;
+  }
+  return table;
+}
+
+function growthReasonOf(argv) {
+  const index = argv.indexOf(GROWTH_FLAG);
+  if (index < 0) return null;
+  const value = argv[index + 1];
+  if (value === undefined || value.trim() === '' || value.startsWith('--')) {
+    throw new Error(`${GROWTH_FLAG} requires a reason argument after it, for example ${GROWTH_FLAG} "new branch no case reaches yet"`);
+  }
+  return value.trim();
+}
+
+function growthGuard(before, table, reason, date) {
+  const growth = unrecordedLines(fileEntries(before), table);
+  const reasons = Array.isArray(before[GROWTH_KEY]) ? before[GROWTH_KEY] : [];
+  if (growth.length === 0) return { growth, reasons, refused: false };
+  if (reason === null) return { growth, reasons, refused: true };
+  return { growth, reasons: [...reasons, { date, reason }], refused: false };
+}
+
+const needsInit = (before, init) => before === null && !init;
+
+const unrecordedText = (count) =>
+  `${count} file(s) hold never-executed lines that ${BASELINE_FILE} does not record; cover them with a case, or confirm they are only line shifts and record the growth with node scripts/check-coverage.mjs ${RECORD_FLAG} ${GROWTH_FLAG} "<reason>"`;
+
+function rejected(fn) {
+  try {
+    fn();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+async function baselineText(table, reasons) {
+  const body = { [GROWTH_KEY]: reasons, ...table };
+  return format(`${JSON.stringify(body, null, 2)}\n`, { parser: 'json', printWidth: 140, tabWidth: 2 });
+}
 
 function tailOf(text) {
   return text.split(/\r?\n/u).slice(-TAIL_LINES).join('\n');
@@ -127,20 +216,6 @@ function baselineDiff(before, after) {
   return rows;
 }
 
-function parseBaseline(parsed) {
-  ok(
-    parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed),
-    `${BASELINE_FILE} must map every src file to its never-executed line numbers`,
-  );
-  for (const [file, lines] of Object.entries(parsed)) {
-    ok(
-      Array.isArray(lines) && lines.every((line) => Number.isInteger(line) && line > 0),
-      `${BASELINE_FILE} entry for ${file} must list positive line numbers`,
-    );
-  }
-  return parsed;
-}
-
 async function readBaseline() {
   let text;
   try {
@@ -149,14 +224,6 @@ async function readBaseline() {
     throw new Error(`${BASELINE_FILE} is missing; record it with node scripts/check-coverage.mjs ${RECORD_FLAG}`);
   }
   return parseBaseline(JSON.parse(text));
-}
-
-async function baselineOrEmpty() {
-  try {
-    return await readBaseline();
-  } catch {
-    return {};
-  }
 }
 
 function runCollector(script, environment) {
@@ -207,11 +274,16 @@ async function collect() {
   }
 }
 
+function isClientFile(file) {
+  return file.startsWith(CLIENT_ROOT);
+}
+
 async function sourceFiles() {
   const names = await readdir(SRC_ROOT, { recursive: true });
   return names
     .filter((name) => name.endsWith('.ts'))
     .map((name) => `src/${name.split(sep).join('/')}`)
+    .filter((file) => !isClientFile(file))
     .sort();
 }
 
@@ -232,11 +304,36 @@ function summaryOf(table) {
   return `${files.length} src file(s), ${total} never-executed line(s) in ${touched.length} file(s)`;
 }
 
-async function recordBaseline(table) {
-  const before = await baselineOrEmpty();
-  const text = await format(`${JSON.stringify(table, null, 2)}\n`, { parser: 'json', printWidth: 140, tabWidth: 2 });
-  await writeFile(join(ROOT, BASELINE_FILE), text, 'utf8');
-  const rows = baselineDiff(before, table);
+async function recordBaseline(table, reason, init) {
+  const before = await readFile(join(ROOT, BASELINE_FILE), 'utf8').then(
+    (text) => parseBaseline(JSON.parse(text)),
+    () => null,
+  );
+  if (needsInit(before, init)) {
+    console.error(
+      `refused to record ${BASELINE_FILE} from scratch: a full rebuild skips the growth guard, so it needs ${INIT_FLAG}; rerun with node scripts/check-coverage.mjs ${RECORD_FLAG} ${INIT_FLAG}`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  if (before === null) {
+    await writeFile(join(ROOT, BASELINE_FILE), await baselineText(table, []), 'utf8');
+    console.log(`recorded ${BASELINE_FILE} from scratch with ${INIT_FLAG}: ${summaryOf(table)}`);
+    return;
+  }
+  const { growth, reasons, refused } = growthGuard(before, table, reason, new Date().toLocaleDateString('en-CA'));
+  if (growth.length > 0) {
+    if (refused) {
+      console.error(
+        `refused to record ${BASELINE_FILE}: ${growth.length} file(s) hold never-executed lines the old baseline does not have, so the ratchet would loosen; cover them, or rerun with node scripts/check-coverage.mjs ${RECORD_FLAG} ${GROWTH_FLAG} "<reason>" after confirming they are line shifts or a branch that no case can reach yet`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`growing ${BASELINE_FILE} by ${growth.length} file(s), justified: ${reason}`);
+  }
+  await writeFile(join(ROOT, BASELINE_FILE), await baselineText(table, reasons), 'utf8');
+  const rows = baselineDiff(fileEntries(before), table);
   console.log(`recorded ${BASELINE_FILE}: ${rows.length === 0 ? 'no change' : `${rows.length} change(s)`}`);
   for (const row of rows) console.log(row);
 }
@@ -253,12 +350,15 @@ invariant('C202', async ({ table, failures }) => {
       `${failures.map((failure) => `${failure.script} exited ${String(failure.code)}`).join(', ')} while recording coverage, so ${BASELINE_FILE} cannot be compared`,
     );
   }
-  const reports = unrecordedLines(await readBaseline(), table);
+  const baseline = fileEntries(await readBaseline());
+  ok(
+    Object.keys(baseline).every((file) => !isClientFile(file)),
+    `${BASELINE_FILE} must not record ${CLIENT_ROOT}`,
+  );
+  const reports = unrecordedLines(baseline, table);
   if (reports.length === 0) return `every never-executed line is in ${BASELINE_FILE}`;
   for (const row of formatReports(reports)) console.log(row);
-  throw new Error(
-    `${reports.length} file(s) hold never-executed lines that ${BASELINE_FILE} does not record; read them, then re-record with node scripts/check-coverage.mjs ${RECORD_FLAG}`,
-  );
+  throw new Error(unrecordedText(reports.length));
 });
 
 invariant('C203', () => {
@@ -320,11 +420,104 @@ invariant('C204', () => {
   return 'a fresh line, a fresh file and a crowded list are reported; recorded lines and clean files stay quiet';
 });
 
+invariant('C270', async () => {
+  same(growthReasonOf([GROWTH_FLAG, 'new branch']), 'new branch', 'a reason argument must come back trimmed');
+  for (const argv of [[GROWTH_FLAG], [GROWTH_FLAG, '--write'], [GROWTH_FLAG, '   ']]) {
+    ok(rejected(growthReasonOf.bind(null, argv)), 'a missing, blank or flag-like reason must be rejected');
+  }
+  const reasons = [{ date: '2026-12-10', reason: 'new branch' }];
+  const text = await baselineText({ 'src/a.ts': [3, 5] }, reasons);
+  ok(text.startsWith(`{\n  "${GROWTH_KEY}": [`), `the growth reasons must sit at the top of ${BASELINE_FILE}`);
+  ok(text.includes('"reason": "new branch"'), 'the recorded reason must be readable in the diff');
+  same(JSON.parse(text), { [GROWTH_KEY]: reasons, 'src/a.ts': [3, 5] }, 'the recorded text must parse back into the same table');
+  same(
+    JSON.parse(await baselineText({ 'src/a.ts': [] }, [])),
+    { [GROWTH_KEY]: [], 'src/a.ts': [] },
+    'a baseline with nothing justified must still carry an empty reasons array',
+  );
+  return 'the growth reason is read from its own flag, a missing or blank value is rejected, and the baseline text keeps the reasons at the top';
+});
+
+invariant('C271', () => {
+  const parsed = parseBaseline({ [GROWTH_KEY]: [{ date: '2026-12-10', reason: 'new branch' }], 'src/a.ts': [3] });
+  same(fileEntries(parsed), { 'src/a.ts': [3] }, 'the growth reasons must never be read as a source file');
+  const malformed = [{ [GROWTH_KEY]: 'no reason' }, { [GROWTH_KEY]: [{ date: '10/12/2026', reason: 'bad date' }] }, { 'src/a.ts': [0] }];
+  for (const entry of malformed) {
+    ok(rejected(parseBaseline.bind(null, entry)), 'a malformed baseline entry must be rejected');
+  }
+  return 'growth reasons parse as dated justifications, stay out of the source table, and malformed entries including a zero line are rejected';
+});
+
+invariant('C272', () => {
+  const before = { [GROWTH_KEY]: [{ date: '2026-12-01', reason: 'older' }], 'src/a.ts': [4] };
+  const grown = { 'src/a.ts': [4, 7], 'src/b.ts': [2] };
+  const refused = growthGuard(before, grown, null, '2026-12-10');
+  same(
+    refused.growth,
+    [
+      { file: 'src/a.ts', lines: [7] },
+      { file: 'src/b.ts', lines: [2] },
+    ],
+    'every line the old baseline lacks must be listed file by file',
+  );
+  ok(refused.refused === true, 'growth without a reason must be refused');
+  const allowed = growthGuard(before, grown, 'new branch', '2026-12-10');
+  ok(allowed.refused === false, 'growth with a reason must be allowed');
+  same(
+    allowed.reasons,
+    [...before[GROWTH_KEY], { date: '2026-12-10', reason: 'new branch' }],
+    'an allowed growth must append its dated reason after the older ones',
+  );
+  const shrunk = growthGuard(before, { 'src/a.ts': [] }, 'unused', '2026-12-10');
+  same(shrunk.growth, [], 'a shorter list must not count as growth');
+  same(shrunk.reasons, before[GROWTH_KEY], 'a reason handed in without growth must not be recorded');
+  ok(shrunk.refused === false, 'shrinking must never be refused');
+  return 'growth without a reason is refused while a justified growth is recorded with its date, and shrinking always passes';
+});
+
+invariant('C273', async () => {
+  const files = await sourceFiles();
+  ok(
+    files.every((file) => !isClientFile(file)) && !isClientFile('src/clientExtra/page.ts') && files.includes('src/index.ts'),
+    'the exclusion must be the src/client/ prefix while every other src file stays in',
+  );
+  return 'the settings page is left out by its exact prefix while the rest of src stays in';
+});
+
+invariant('C274', () => {
+  ok(needsInit(null, false) && !needsInit(null, true), 'a deleted baseline needs --init while an existing one never does');
+  return 'a deleted baseline can only be rebuilt with --init, and an existing baseline never needs it';
+});
+
+invariant('C275', () => {
+  const text = unrecordedText(2);
+  ok(text.includes('cover them') && text.includes(GROWTH_FLAG), 'the failure must name both ways out');
+  return 'the C202 failure names both ways out: cover the lines, or record a justified growth';
+});
+
 async function main() {
+  const argv = process.argv.slice(2);
+  if (argv.includes(HELP_FLAG)) {
+    console.log(helpText());
+    return;
+  }
+  let reason;
+  try {
+    reason = growthReasonOf(argv);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 2;
+    return;
+  }
+  if ((reason !== null || argv.includes(INIT_FLAG)) && !argv.includes(RECORD_FLAG)) {
+    console.error(`${GROWTH_FLAG} and ${INIT_FLAG} only apply together with ${RECORD_FLAG}`);
+    process.exitCode = 2;
+    return;
+  }
   const { table, failures } = await currentCoverage();
   console.log(`coverage: ${summaryOf(table)}`);
-  if (process.argv.includes(RECORD_FLAG)) {
-    if (failures.length === 0) await recordBaseline(table);
+  if (argv.includes(RECORD_FLAG)) {
+    if (failures.length === 0) await recordBaseline(table, reason, argv.includes(INIT_FLAG));
     else console.log(`not recording ${BASELINE_FILE}: a coverage run failed, see C202`);
   }
   let passed = 0;

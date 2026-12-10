@@ -2,7 +2,7 @@
   "scripts/check-architecture.mjs": ["A10/C68", "A7", "B10", "B10_OUTBOUND", "C126", "C65", "C66", "C67", "C69"],
   "scripts/check-cache-keys.mjs": ["C26", "C53", "C6", "C7", "D16", "D16b"],
   "scripts/check-commit-title.mjs": ["C113", "C114", "C115", "C116", "C117"],
-  "scripts/check-coverage.mjs": ["C202", "C203", "C204"],
+  "scripts/check-coverage.mjs": ["C202", "C203", "C204", "C270", "C271", "C272", "C273", "C274", "C275"],
   "scripts/check-credential-leaks.mjs": ["L1", "L2", "L3", "L4", "L5"],
   "scripts/check-dangerous-apis.mjs": ["C146", "C147", "C181"],
   "scripts/check-deadline-scan.mjs": ["C160", "C161", "C162", "C163"],
