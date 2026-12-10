@@ -1,13 +1,9 @@
 #!/usr/bin/env node
-
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
 import { format } from 'prettier';
-
 import { idsByOwner } from './check-invariant-ids.mjs';
-
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const LIST_FILE = 'PROPOSITIONS.md';
 const LABEL_FILE = 'scripts/proposition-labels.json';
@@ -15,7 +11,6 @@ const PENDING = '（待补）';
 const ID = /^([A-Z]+)(\d*)(.*)$/u;
 const WRITE_FLAG = '--write';
 const CHECK_FLAG = '--check';
-
 function idRank(id) {
   const match = ID.exec(id);
   if (match === null) return [id, -1, ''];
@@ -108,7 +103,7 @@ export function freshProblem(current, generated, rows) {
   if (recorded === null) return `${LIST_FILE} 的生成头读不到条数，先跑 node scripts/gen-propositions.mjs ${WRITE_FLAG} 重新生成`;
   const wanted = countOf(rows);
   if (wanted.pending > recorded.pending) {
-    const before = new Set([...current.matchAll(/\|\s*([A-Z][A-Z0-9_/]*)\s*\|/gu)].map((match) => match[1]));
+    const before = new Set([...current.matchAll(/\|\s*([A-Z][A-Z0-9_/]*[a-z]?)\s*\|/gu)].map((match) => match[1]));
     const fresh = rows.filter((row) => !before.has(row.id) && row.label === PENDING).map((row) => row.id);
     return `待补条数从 ${recorded.pending} 涨到 ${wanted.pending}：新加的用例 ${fresh.join(', ')} 还没有一句话说明，先补 ${LABEL_FILE} 再生成`;
   }
@@ -123,14 +118,12 @@ export function freshProblem(current, generated, rows) {
   }
   return null;
 }
-
 async function generatedText() {
   const owners = await idsByOwner(ROOT);
   const labels = loadLabels(readFileSync(join(ROOT, LABEL_FILE), 'utf8'));
   const rows = buildRows(owners, labels);
   return { text: await format(renderPropositions(rows), { filepath: join(ROOT, LIST_FILE) }), rows };
 }
-
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const args = process.argv.slice(2);

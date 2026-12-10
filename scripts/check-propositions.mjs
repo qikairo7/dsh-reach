@@ -1,21 +1,16 @@
 #!/usr/bin/env node
-
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
 import { buildRows, freshProblem, loadLabels, parseCounts, renderPropositions } from './gen-propositions.mjs';
 import { ok, same } from './gates-lib.mjs';
-
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const LIST_PATH = join(ROOT, 'PROPOSITIONS.md');
-
 const OWNERS = new Map([
   ['scripts/check-alpha.mjs', ['A10', 'A7']],
   ['scripts/check-beta.mjs', ['C35B', 'C35']],
 ]);
-
 const rowsFor = (owners, labels) => buildRows(owners, labels);
 const rendered = (owners, labels) => renderPropositions(buildRows(owners, labels));
 function c360IdsAreOrdered() {
@@ -126,7 +121,6 @@ function c369RealRepositoryIsFresh() {
   ok(parseCounts(text) !== null, '仓库里的清单必须带三个数');
   return '真实仓库的 PROPOSITIONS.md 与生成结果一致';
 }
-
 const CHECKS = [
   ['C360', c360IdsAreOrdered],
   ['C361', c361LabelsBeatPending],
@@ -139,7 +133,6 @@ const CHECKS = [
   ['C368', c368EmptyInputIsRejected],
   ['C369', c369RealRepositoryIsFresh],
 ];
-
 let passed = 0;
 let failed = 0;
 for (const [id, run] of CHECKS) {
