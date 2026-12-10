@@ -1,0 +1,390 @@
+#!/usr/bin/env node
+
+import { webError } from '../src/errors.ts';
+import { createMultiKeyProvider } from '../src/keyring.ts';
+import { ProviderRunner } from '../src/providerRunner.ts';
+import { ok } from './gates-lib.mjs';
+
+globalThis.fetch = () => {
+  throw new Error('offline gate: fetch is stubbed out while this gate runs');
+};
+
+const MAX_RELEASES = 3;
+const KEYS = ['ka', 'kb'];
+const COOLDOWN_MS = 60_000;
+
+class Gates {
+  constructor() {
+    this.pending = [];
+    this.closed = false;
+  }
+
+  hold(label) {
+    if (this.closed) return Promise.resolve();
+    let release;
+    const promise = new Promise((resolve) => {
+      release = resolve;
+    });
+    this.pending.push({ label, release });
+    return promise;
+  }
+
+  release(labels) {
+    if (labels.some((label) => !this.pending.some((slot) => slot.label === label))) return false;
+    const taken = labels.map(
+      (label) =>
+        this.pending.splice(
+          this.pending.findIndex((slot) => slot.label === label),
+          1,
+        )[0],
+    );
+    for (const slot of taken) slot.release();
+    return true;
+  }
+
+  releaseAll() {
+    const labels = [];
+    while (this.pending.length > 0) {
+      const slot = this.pending.shift();
+      labels.push(slot.label);
+      slot.release();
+    }
+    return labels;
+  }
+
+  close() {
+    this.closed = true;
+  }
+}
+
+function record(log, kind, invoke, subject, extra = {}) {
+  const event = { index: log.length, kind, invoke, subject, ...extra };
+  log.push(event);
+  return event;
+}
+
+function quotaError(subject) {
+  return Object.assign(new Error(`quota exhausted on ${subject}`), { status: 429, retryAfterMs: COOLDOWN_MS });
+}
+
+function invokeRun(wrapped, id, log) {
+  const run = { id, keys: KEYS, outcome: undefined, slot: undefined };
+  run.enter = record(log, 'enter', id, undefined);
+  run.promise = (async () => {
+    try {
+      run.outcome = { value: await wrapped.search({ invoke: id }) };
+    } catch (error) {
+      run.outcome = { error };
+    }
+    run.slot = wrapped.lastKeySlot();
+    return run;
+  })();
+  return run;
+}
+
+async function settle(path, scenario) {
+  const gates = new Gates();
+  const log = [];
+  const built = scenario(gates, log);
+  const settled = Promise.allSettled(built.runs.map((run) => run.promise));
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  await flush();
+  const released = [];
+  for (const step of path) {
+    released.push(gates.release(step) ? step.join(' + ') : `${step.join(' + ')}!missing`);
+    await flush();
+  }
+  const pending = gates.pending.map((slot) => slot.label);
+  gates.close();
+  const tail = gates.releaseAll();
+  await settled;
+  const schedule = [...released, ...tail];
+  return { ...built, log, schedule, pending, labels: [...new Set(schedule)] };
+}
+
+async function enumerate(scenario) {
+  const leaves = [];
+  const walk = async (path) => {
+    const state = await settle(path, scenario);
+    if (state.labels.length > MAX_RELEASES) {
+      throw new Error(`a schedule holds ${state.labels.length} await points, above the ${MAX_RELEASES} this gate enumerates`);
+    }
+    if (state.schedule.some((label) => label.endsWith('!missing'))) {
+      throw new Error(`the driver scheduled an await point that never appeared: ${JSON.stringify(state.schedule)}`);
+    }
+    if (state.pending.length === 0 || path.length >= MAX_RELEASES) {
+      leaves.push(state);
+      return;
+    }
+    const branches = state.pending.map((label) => [label]);
+    if (state.pending.length > 1) branches.push([...state.pending]);
+    for (const branch of branches) await walk([...path, branch]);
+  };
+  await walk([]);
+  return leaves;
+}
+
+function keyringSurface(answers, invokes, follow) {
+  return (gates, log) => {
+    const call = async (key, request) => {
+      const entry = record(log, 'call', request.invoke, key);
+      await gates.hold(`${request.invoke}:${key}`);
+      if (!answers(request.invoke, key)) {
+        const error = quotaError(key);
+        record(log, 'fail', request.invoke, key, { startedAt: entry.index, error });
+        throw error;
+      }
+      record(log, 'ok', request.invoke, key, { startedAt: entry.index });
+      return `${request.invoke} answered on ${key}`;
+    };
+    const instance = (key) => ({
+      id: 'fake',
+      available: () => true,
+      ready: async () => true,
+      search: (request) => call(key, request),
+    });
+    const wrapped = createMultiKeyProvider({
+      provider: instance('unkeyed'),
+      factory: (key) => instance(key),
+      resolveKeys: async () => KEYS,
+    });
+    return {
+      wrapped,
+      runs: invokes.map((id) => invokeRun(wrapped, id, log)),
+      follow: follow === undefined ? undefined : () => invokeRun(wrapped, follow, log),
+    };
+  };
+}
+
+function breakerSurface(gates, log) {
+  const settings = { fallbackFailureClasses: ['transient'], breakerCooldownMs: 300_000, breakerFailureThreshold: 1 };
+  const provider = {
+    available: () => true,
+    ready: async () => true,
+    search: async (request) => {
+      const entry = record(log, 'call', request.invoke, 'p');
+      await gates.hold(`${request.invoke}:call`);
+      if (request.invoke === 'A') {
+        const error = webError('provider p timed out', 'WEB_FETCH_TIMEOUT');
+        record(log, 'fail', request.invoke, 'p', { startedAt: entry.index, error });
+        throw error;
+      }
+      record(log, 'ok', request.invoke, 'p', { startedAt: entry.index });
+      return 'p answered';
+    },
+  };
+  const runner = new ProviderRunner({ settings: () => settings, providers: { p: provider } });
+  const attempt = (id) => {
+    const run = { id, outcome: undefined };
+    run.enter = record(log, 'enter', id, 'p');
+    run.promise = (async () => {
+      try {
+        run.outcome = { value: await runner.attempt('p', 'search', { invoke: id }) };
+      } catch (error) {
+        run.outcome = { error };
+      }
+      return run;
+    })();
+    return run;
+  };
+  return { runner, runs: [attempt('A'), attempt('B')] };
+}
+
+function freshSuccess(log, subject, afterIndex, beforeIndex) {
+  return log.find(
+    (event) =>
+      event.kind === 'ok' &&
+      event.subject === subject &&
+      event.index > afterIndex &&
+      event.index < beforeIndex &&
+      event.startedAt > afterIndex,
+  );
+}
+
+function successBetween(log, subject, afterIndex, beforeIndex) {
+  const found = log.filter(
+    (event) => event.kind === 'ok' && event.subject === subject && event.index > afterIndex && event.index < beforeIndex,
+  );
+  return found[found.length - 1];
+}
+
+function clearedBy(log, failure, beforeIndex) {
+  const success = successBetween(log, failure.subject, failure.index, beforeIndex);
+  if (success === undefined) return 'no success happened in between';
+  const earned =
+    success.startedAt > failure.index ? 'earned after the failure' : `from a call started@${success.startedAt}, before the failure`;
+  return `the only success in between was ok@${success.index} (${success.invoke}:${success.subject}) ${earned}`;
+}
+
+function coolingRespected(log) {
+  const problems = [];
+  for (const failure of log) {
+    if (failure.kind !== 'fail') continue;
+    for (const call of log) {
+      if (call.kind !== 'call' || call.subject !== failure.subject || call.index <= failure.index) continue;
+      if (freshSuccess(log, failure.subject, failure.index, call.index) !== undefined) continue;
+      problems.push({ property: 'P1', subject: failure.subject, failure, call });
+    }
+  }
+  return problems;
+}
+
+function breakerRespected(log) {
+  const problems = [];
+  for (const probe of log) {
+    if (probe.kind !== 'probe' || probe.blocked !== false) continue;
+    const failures = log.filter((event) => event.kind === 'fail' && event.subject === probe.subject && event.index < probe.index);
+    if (failures.length === 0) continue;
+    const failure = failures[failures.length - 1];
+    if (freshSuccess(log, failure.subject, failure.index, probe.index) !== undefined) continue;
+    problems.push({ property: 'P1', subject: failure.subject, failure, probe });
+  }
+  return problems;
+}
+
+function candidatesKept(log, runs) {
+  const problems = [];
+  for (const run of runs) {
+    const calls = log.filter((event) => event.kind === 'call' && event.invoke === run.id);
+    const settles = calls.map((call) =>
+      log.find((event) => (event.kind === 'ok' || event.kind === 'fail') && event.startedAt === call.index),
+    );
+    for (let index = 0; index < calls.length - 1; index += 1) {
+      if (settles[index]?.kind === 'ok') {
+        problems.push({ property: 'P2', run, detail: `${calls[index].subject} answered and the invoke still walked to a later key` });
+      }
+    }
+    if (run.outcome?.error === undefined) continue;
+    const last = settles[settles.length - 1];
+    const lastCall = calls[calls.length - 1];
+    if (last?.kind !== 'fail') {
+      problems.push({ property: 'P2', run, detail: 'the invoke threw without a failing attempt behind it' });
+      continue;
+    }
+    if (run.outcome.error !== last.error) {
+      problems.push({ property: 'P2', run, detail: 'the thrown error is not the error of the last attempt' });
+    }
+    for (const key of run.keys.slice(run.keys.indexOf(lastCall.subject) + 1)) {
+      const rested = log.some((event) => event.kind === 'fail' && event.subject === key && event.index < run.enter.index);
+      if (!rested) problems.push({ property: 'P2', run, detail: `the invoke threw on ${lastCall.subject} while ${key} was still open` });
+    }
+  }
+  return problems;
+}
+
+function slotAttributed(log, runs) {
+  const problems = [];
+  for (const run of runs) {
+    if (run.outcome?.value === undefined) continue;
+    const answered = log.find((event) => event.kind === 'ok' && event.invoke === run.id);
+    if (answered === undefined) continue;
+    const expected = run.keys.indexOf(answered.subject) + 1;
+    if (run.slot !== expected) problems.push({ property: 'P3', run, expected, answered: answered.subject });
+  }
+  return problems;
+}
+
+function describe(problem) {
+  const schedule = JSON.stringify(problem.schedule);
+  if (problem.property === 'P1' && problem.probe !== undefined) {
+    const cleared = clearedBy(problem.log, problem.failure, problem.probe.index);
+    return `  ${schedule} P1 breaker on ${problem.subject} read unblocked at@${problem.probe.index} after fail@${problem.failure.index} (${problem.failure.invoke}); ${cleared}`;
+  }
+  if (problem.property === 'P1') {
+    const cleared = clearedBy(problem.log, problem.failure, problem.call.index);
+    return `  ${schedule} P1 ${problem.subject} still cooling after fail@${problem.failure.index} (${problem.failure.invoke}:${problem.failure.subject}), yet ${problem.call.invoke}:${problem.call.subject} called it at@${problem.call.index}; ${cleared}`;
+  }
+  if (problem.property === 'P2') {
+    return `  ${schedule} P2 ${problem.run.id}: ${problem.detail}`;
+  }
+  return `  ${schedule} P3 ${problem.run.id} answered on ${problem.answered} (slot ${problem.expected}) but lastKeySlot() read ${String(problem.run.slot)} after it returned`;
+}
+
+function judged(state, referee) {
+  return referee(state.log, state.runs).map((problem) => ({ ...problem, schedule: state.schedule, log: state.log }));
+}
+
+function tally(problems) {
+  const counts = new Map();
+  for (const problem of problems) counts.set(problem.property, (counts.get(problem.property) ?? 0) + 1);
+  return [...counts.entries()].map(([property, count]) => `${property} ${count}`).join(' / ');
+}
+
+function p2CatchesAnEarlyStop() {
+  const early = quotaError('ka');
+  const log = [
+    { index: 0, kind: 'enter', invoke: 'X', subject: undefined },
+    { index: 1, kind: 'call', invoke: 'X', subject: 'ka' },
+    { index: 2, kind: 'fail', invoke: 'X', subject: 'ka', startedAt: 1, error: early },
+  ];
+  const run = { id: 'X', keys: KEYS, enter: log[0], outcome: { error: early } };
+  ok(
+    candidatesKept(log, [run]).length > 0,
+    'the P2 judge accepted an invoke that threw on the first key while the second key was still open',
+  );
+}
+
+async function s2KeyringInterleavings() {
+  p2CatchesAnEarlyStop();
+  const problems = [];
+  const race = await enumerate(keyringSurface((invoke, key) => !(invoke === 'A' && key === 'ka'), ['A', 'B'], 'C'));
+  for (const state of race) {
+    const follow = state.follow();
+    state.runs.push(follow);
+    await follow.promise;
+    problems.push(...judged(state, coolingRespected), ...judged(state, slotAttributed));
+  }
+  const walks = [];
+  for (const failing of [['ka'], ['ka', 'kb']]) {
+    for (const state of await enumerate(keyringSurface((invoke, key) => !failing.includes(key), ['A']))) {
+      walks.push(state);
+      problems.push(...judged(state, candidatesKept), ...judged(state, slotAttributed), ...judged(state, coolingRespected));
+    }
+  }
+  ok(race.length >= 3, `the keyring race only produced ${race.length} interleaving(s), so the enumerator went vacuous`);
+  ok(walks.length >= 2, `the keyring candidate walk only produced ${walks.length} schedule(s), so the enumerator went vacuous`);
+  ok(
+    race.some((state) => state.schedule.some((step) => step.includes(' + '))),
+    'no keyring schedule released two await points in one batch, so the slot race was never reachable',
+  );
+  if (problems.length > 0) {
+    throw new Error(
+      `${tally(problems)} across ${race.length} keyring interleaving(s) and ${walks.length} candidate walk(s):\n${problems.map(describe).join('\n')}`,
+    );
+  }
+  return `${race.length} keyring interleaving(s) and ${walks.length} candidate walk(s) keep P1, P2 and P3`;
+}
+
+async function s3BreakerInterleavings() {
+  const problems = [];
+  const leaves = await enumerate(breakerSurface);
+  for (const state of leaves) {
+    record(state.log, 'probe', undefined, 'p', { blocked: state.runner.health.blocked('p', undefined) });
+    problems.push(...judged(state, breakerRespected));
+  }
+  ok(leaves.length >= 2, `the breaker race only produced ${leaves.length} interleaving(s), so the enumerator went vacuous`);
+  if (problems.length > 0) {
+    throw new Error(`${tally(problems)} across ${leaves.length} breaker interleaving(s):\n${problems.map(describe).join('\n')}`);
+  }
+  return `${leaves.length} breaker interleaving(s) keep P1`;
+}
+
+const CHECKS = [
+  ['S2', s2KeyringInterleavings],
+  ['S3', s3BreakerInterleavings],
+];
+
+let passed = 0;
+let failed = 0;
+for (const [id, run] of CHECKS) {
+  try {
+    const detail = await run();
+    passed += 1;
+    console.log(`${id} ok: ${detail}`);
+  } catch (error) {
+    failed += 1;
+    console.log(`${id} FAIL: ${error.message}`);
+  }
+}
+console.log(`passed ${passed} / failed ${failed} / skipped 0`);
+if (failed > 0) process.exitCode = 1;
