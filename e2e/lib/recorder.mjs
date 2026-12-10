@@ -23,7 +23,8 @@ const REPLAY_DNS_ADDRESS = Object.freeze({ address: '93.184.216.34', family: 4 }
 
 const SECRET_PARAM =
   /^(?:x[-_])?(?:api[-_]?key|apikey|key|token|access[-_]?token|refresh[-_]?token|auth|authorization|secret|client[-_]?secret|password|passwd|pwd|sig|signature|cookie|session|session[-_]?id|credential)$/iu;
-const SECRET_HEADER = /^(?:authorization|proxy-authorization|cookie|set-cookie)$|(?:api[-_]?key|token|secret|credential|password)/u;
+const SECRET_HEADER =
+  /^(?:authorization|proxy-authorization|cookie|set-cookie|auth|pwd|csrf|appkey|accesskey|sig|signature|session|session-id|x-sig|x-signature|x-sign)$|(?:api[-_]?key|token|secret|credential|password)/u;
 
 export function fixturePath(name) {
   return join(FIXTURE_DIR, `${name}.json`);

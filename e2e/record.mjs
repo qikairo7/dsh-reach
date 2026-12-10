@@ -8,8 +8,11 @@ import { installRecorder } from './lib/recorder.mjs';
 import { select } from './lib/run.mjs';
 
 export function recordEnv(entry, machineEnv, withEnv) {
-  const pinned = entry.env ?? {};
-  return withEnv === true ? { ...pinned, ...machineEnv } : { ...pinned };
+  if (entry.isolatedEnv === true) return { ...(entry.env ?? {}) };
+  const env = withEnv === true ? { ...(entry.env ?? {}), ...machineEnv } : { ...(entry.env ?? {}) };
+  if (entry.singleKey === undefined) return env;
+  for (const name of Object.keys(env)) if (name.startsWith(`${entry.singleKey}_`)) delete env[name];
+  return env;
 }
 
 export function recordArgs(argv) {
