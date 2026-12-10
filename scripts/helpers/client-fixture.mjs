@@ -386,7 +386,7 @@ export function createFakeCtx(options = {}) {
     },
     async mutate(ops, expectedRevision) {
       formMutateCalls.push({ ops, expectedRevision });
-      const accepted = options.formMutate === undefined ? true : options.formMutate(ops, expectedRevision);
+      const accepted = options.formMutate === undefined ? true : await options.formMutate(ops, expectedRevision);
       if (accepted === true) {
         for (const op of ops) {
           if (op.op === 'set') section.value = { ...section.value, [op.path[0]]: op.value };

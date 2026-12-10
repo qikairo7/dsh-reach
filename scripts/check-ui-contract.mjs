@@ -29,7 +29,17 @@ import {
   settingsSection,
   textOf,
 } from './helpers/client-fixture.mjs';
-import { englishVerifyReason, keySlotCap, partialKeySave, probeSignals } from './helpers/ui-cases.mjs';
+import {
+  editDuringAcceptedSave,
+  editDuringBlockedSave,
+  editDuringCleanSave,
+  editDuringLostSave,
+  editDuringRefusedSave,
+  englishVerifyReason,
+  keySlotCap,
+  partialKeySave,
+  probeSignals,
+} from './helpers/ui-cases.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -938,6 +948,12 @@ invariant('C125', async () => {
   if (!/changed elsewhere/u.test(conflictText)) throw new Error(`a revision conflict reported ${JSON.stringify(conflictText)}`);
   report([], 'a plain refusal never claims a conflict, and a stale write says the settings changed elsewhere');
 });
+
+invariant('C440', editDuringAcceptedSave);
+invariant('C441', editDuringCleanSave);
+invariant('C442', editDuringRefusedSave);
+invariant('C443', editDuringLostSave);
+invariant('C444', editDuringBlockedSave);
 
 invariant('C193', partialKeySave);
 invariant('C194', probeSignals);

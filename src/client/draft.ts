@@ -265,6 +265,7 @@ export function createDraft(scope: ConfigForm) {
     async save() {
       const shell = this.shell();
       if (saving || !shell.available || !shell.writable || shell.invalid) return 'blocked';
+      const committed = new Map(staged);
       const operations: SettingsOperation[] = [];
       for (const [key, value] of staged) {
         const planned = planField(rowOf(key), value);
@@ -282,8 +283,11 @@ export function createDraft(scope: ConfigForm) {
       try {
         const accepted = await scope.mutate(operations, baselineRevision);
         if (accepted === true) {
-          staged.clear();
-          baselineRevision = undefined;
+          const revision = scope.getSnapshot().revision;
+          for (const [key, value] of committed) {
+            if (staged.get(key) === value) staged.delete(key);
+          }
+          baselineRevision = staged.size === 0 ? undefined : revision;
           return 'saved';
         } else {
           const revision = scope.getSnapshot().revision;
