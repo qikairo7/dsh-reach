@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 386 条命题：手写说明 55 条，待补 331 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 411 条命题：手写说明 55 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                         | 所在脚本                             |
@@ -289,6 +289,10 @@
 | C262         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
 | C263         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
 | C264         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
+| C265         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
+| C266         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
+| C267         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
+| C268         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
 | C270         | 覆盖率基线的放宽理由从独立参数读，缺失或空白拒绝，理由记在基线顶部。                         | scripts/check-coverage.mjs           |
 | C271         | （待补）                                                                                     | scripts/check-coverage.mjs           |
 | C272         | 没有理由的放宽被拒，有理由的放宽带日期追加，收紧永远放行。                                   | scripts/check-coverage.mjs           |
@@ -315,6 +319,22 @@
 | C312         | 核心文件之间的运行期 import 边必须扫得到，白名单静默失效会红。                               | scripts/check-architecture.mjs       |
 | C313         | 类型导入、运行期导入、require 与动态 import 的区分判得对，外壳文件不误报。                   | scripts/check-architecture.mjs       |
 | C314         | 还在 import 宿主模块的文件留在核心白名单外，拆掉依赖前不许收回。                             | scripts/check-architecture.mjs       |
+| C320         | （待补）                                                                                     | scripts/check-quality-pipeline.mjs   |
+| C321         | （待补）                                                                                     | scripts/check-quality-pipeline.mjs   |
+| C322         | （待补）                                                                                     | scripts/check-quality-pipeline.mjs   |
+| C323         | （待补）                                                                                     | scripts/check-quality-pipeline.mjs   |
+| C324         | （待补）                                                                                     | scripts/check-quality-pipeline.mjs   |
+| C325         | （待补）                                                                                     | scripts/check-quality-pipeline.mjs   |
+| C326         | （待补）                                                                                     | scripts/check-quality-pipeline.mjs   |
+| C327         | （待补）                                                                                     | scripts/check-quality-pipeline.mjs   |
+| C328         | （待补）                                                                                     | scripts/check-quality-pipeline.mjs   |
+| C329         | （待补）                                                                                     | scripts/check-cache-keys.mjs         |
+| C330         | （待补）                                                                                     | scripts/check-property-laws.mjs      |
+| C331         | （待补）                                                                                     | scripts/check-property-laws.mjs      |
+| C332         | （待补）                                                                                     | scripts/check-property-laws.mjs      |
+| C333         | （待补）                                                                                     | scripts/check-property-laws.mjs      |
+| C334         | （待补）                                                                                     | scripts/check-property-laws.mjs      |
+| C335         | （待补）                                                                                     | scripts/check-property-laws.mjs      |
 | C360         | （待补）                                                                                     | scripts/check-propositions.mjs       |
 | C361         | （待补）                                                                                     | scripts/check-propositions.mjs       |
 | C362         | （待补）                                                                                     | scripts/check-propositions.mjs       |
@@ -325,6 +345,11 @@
 | C367         | （待补）                                                                                     | scripts/check-propositions.mjs       |
 | C368         | （待补）                                                                                     | scripts/check-propositions.mjs       |
 | C369         | （待补）                                                                                     | scripts/check-propositions.mjs       |
+| C381         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
+| C382         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
+| C383         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
+| C384         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
+| C385         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
 | D1           | （待补）                                                                                     | scripts/check-settings-spec.mjs      |
 | D2           | （待补）                                                                                     | scripts/check-settings-spec.mjs      |
 | D3           | （待补）                                                                                     | scripts/check-settings-spec.mjs      |

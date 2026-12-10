@@ -113,10 +113,18 @@ function c368EmptyInputIsRejected() {
   return '空侧车与空用例表都被拒，避免生成一张空清单还判绿';
 }
 function c369RealRepositoryIsFresh() {
-  const output = execFileSync(process.execPath, [join(ROOT, 'scripts/gen-propositions.mjs'), '--check'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-  });
+  let output;
+  try {
+    output = execFileSync(process.execPath, [join(ROOT, 'scripts/gen-propositions.mjs'), '--check'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    });
+  } catch (error) {
+    const detail = String(error.stderr || error.stdout || error.message)
+      .trim()
+      .split(/\r?\n/u)[0];
+    throw new Error(`生成器 --check 在真实仓库失败（exit ${String(error.status ?? '?')}）：${detail}`);
+  }
   ok(/PROPOSITIONS\.md is up to date/u.test(output), `真实仓库的清单必须新鲜，实际输出：${output.trim()}`);
   const text = readFileSync(LIST_PATH, 'utf8');
   ok(parseCounts(text) !== null, '仓库里的清单必须带三个数');
