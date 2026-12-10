@@ -16,6 +16,7 @@ interface BreakerState {
   failures: number;
   blockedUntil?: number;
   reference?: string;
+  stamp?: number;
 }
 
 export interface RunnerSettings {
@@ -60,9 +61,11 @@ function credentialReference(settings: RunnerSettings, name: string): string | u
 
 export class ProviderHealth {
   declare state: Map<string, BreakerState>;
+  declare stamp: number;
 
   constructor() {
     this.state = new Map();
+    this.stamp = 0;
   }
 
   blocked(name: string, reference: string | undefined): boolean {
@@ -88,14 +91,19 @@ export class ProviderHealth {
       state.reference = reference;
       state.failures = 0;
     }
+    this.stamp += 1;
+    state.stamp = this.stamp;
     this.state.set(name, state);
   }
 
   exhausted(name: string, settings: RunnerSettings, reference: string | undefined): void {
-    this.state.set(name, { failures: 0, blockedUntil: cooldownUntil(settings), reference });
+    this.stamp += 1;
+    this.state.set(name, { failures: 0, blockedUntil: cooldownUntil(settings), reference, stamp: this.stamp });
   }
 
-  success(name: string): void {
+  success(name: string, since: number): void {
+    const state = this.state.get(name);
+    if (state !== undefined && (state.stamp ?? 0) > since) return;
     this.state.delete(name);
   }
 }
@@ -185,11 +193,12 @@ export class ProviderRunner<Request, Result> {
   async attempt(name: string, capability: Capability, request: Request, signal?: AbortSignal): Promise<Result> {
     const settings = this.settings();
     const allowed = allowedFailureClasses(settings);
+    const since = this.health.stamp;
     const { provider, reason } = await this.inspect(name, capability);
     if (provider === undefined) throw new ProviderSkipError(reason);
     try {
       const result = await provider[capability]!(request, signal);
-      this.health.success(name);
+      this.health.success(name, since);
       return result;
     } catch (error) {
       if (!isRecoverable(error) || !allowed.has(classifyFailure(error))) throw error;

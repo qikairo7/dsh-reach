@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { classifyFailure } from './errors.ts';
 
 const KEYED_METHODS = new Set(['search', 'fetch', 'searchAdvanced', 'extractMany', 'searchWithDomains']);
@@ -58,8 +59,9 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
   resolveKeys,
 }: MultiKeyOptions<Provider>): Provider {
   const instances = new Map<string, Provider>();
-  const restingUntil = new Map<string, number>();
-  let answeringSlot: number | undefined;
+  const restingUntil = new Map<string, { until: number; stamp: number }>();
+  const answering = new AsyncLocalStorage<{ slot: number | undefined }>();
+  let restStamp = 0;
   const instanceFor = (key: string): Provider => {
     let instance = instances.get(key);
     if (instance === undefined) {
@@ -70,27 +72,31 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
   };
 
   const invoke = async (method: string, args: unknown[]): Promise<unknown> => {
+    const answer: { slot: number | undefined } = { slot: undefined };
+    answering.enterWith(answer);
+    const startedStamp = restStamp;
     const keys = [...new Set(await resolveKeys())];
-    answeringSlot = undefined;
     if (keys.length === 0) return provider[method](...args);
     if (keys.length === 1) {
       const result = await instanceFor(keys[0])[method](...args);
-      answeringSlot = 1;
+      answer.slot = 1;
       return result;
     }
     const now = Date.now();
-    const readyKeys = keys.filter((key) => (restingUntil.get(key) ?? 0) <= now);
+    const readyKeys = keys.filter((key) => (restingUntil.get(key)?.until ?? 0) <= now);
     const candidates = readyKeys.length === 0 ? keys : readyKeys;
     let lastError: unknown;
     for (const key of candidates) {
       try {
         const result = await instanceFor(key)[method](...args);
-        restingUntil.delete(key);
-        answeringSlot = keys.indexOf(key) + 1;
+        const resting = restingUntil.get(key);
+        if (resting === undefined || resting.stamp <= startedStamp) restingUntil.delete(key);
+        answer.slot = keys.indexOf(key) + 1;
         return result;
       } catch (error) {
         if (!shouldRotateKey(error)) throw error;
-        restingUntil.set(key, Date.now() + restMilliseconds(error));
+        restStamp += 1;
+        restingUntil.set(key, { until: Date.now() + restMilliseconds(error), stamp: restStamp });
         lastError = error;
       }
     }
@@ -99,7 +105,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
 
   return new Proxy(provider, {
     get(target, property, receiver) {
-      if (property === 'lastKeySlot') return () => answeringSlot;
+      if (property === 'lastKeySlot') return () => answering.getStore()?.slot;
       if (property === 'ready') {
         return async () => {
           const keys = await resolveKeys();
