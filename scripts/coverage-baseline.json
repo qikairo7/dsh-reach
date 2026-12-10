@@ -32,8 +32,8 @@
   "src/news.ts": [77],
   "src/officialDocs.ts": [],
   "src/pinnedFetch.ts": [],
-  "src/probe.ts": [87, 88, 89, 90, 91, 92, 93, 137, 138, 139, 140],
-  "src/providerRunner.ts": [158, 162, 163, 164, 165, 166, 167, 181, 188, 255, 256],
+  "src/probe.ts": [],
+  "src/providerRunner.ts": [],
   "src/providers/aihot.ts": [],
   "src/providers/anysearch.ts": [57, 88, 170],
   "src/providers/anysearchClient.ts": [122, 158, 217, 243, 244, 245, 260, 261, 262, 263, 273, 274, 275, 276, 277, 290, 354, 359, 378, 394],
@@ -49,9 +49,7 @@
   ],
   "src/providers/http.ts": [157],
   "src/providers/keenable.ts": [218],
-  "src/providers/router.ts": [
-    180, 184, 185, 186, 187, 191, 195, 273, 277, 278, 279, 280, 290, 294, 309, 310, 311, 312, 313, 314, 315, 330, 331
-  ],
+  "src/providers/router.ts": [273, 277, 278, 279, 280, 290, 294, 309, 310, 311, 312, 313, 314, 315, 330, 331],
   "src/providers/shared.ts": [82, 148],
   "src/providers/tavily.ts": [170, 173, 178, 223, 224, 315, 316, 317, 318, 319, 320],
   "src/providers/x.ts": [39, 54, 119, 127, 131],

@@ -37,6 +37,8 @@ import {
   c294OversizeResponseCancelsBeforeReading,
   c340ProbeRejectsBeforeAnyExchange,
 } from './fetch-safety/cases.mjs';
+import { c341ProbeFetchCapabilityAndModelUrl, c342AutoSearchOrderAndRealtimeShortcuts } from './fetch-safety/routing.mjs';
+import { c343RunnerSkipsWeakResultsAndReasons } from './fetch-safety/runner.mjs';
 import {
   fakeRequest,
   httpSettings,
@@ -1133,6 +1135,9 @@ const CHECKS = {
   C293: c293RouterDeadlineRewritesToFetchTimeout,
   C294: c294OversizeResponseCancelsBeforeReading,
   C340: c340ProbeRejectsBeforeAnyExchange,
+  C341: c341ProbeFetchCapabilityAndModelUrl,
+  C342: c342AutoSearchOrderAndRealtimeShortcuts,
+  C343: c343RunnerSkipsWeakResultsAndReasons,
 };
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
