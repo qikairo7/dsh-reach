@@ -300,7 +300,7 @@ export async function c36DeadlineConstantsAndDateBounds() {
 
 export async function d15RemainingMsFloor() {
   const now = Date.now();
-  equal(remainingMs(now - 60_000), 1, 'a spent budget returned 0 or a negative number');
-  equal(remainingMs(now - 1), 1, 'a budget one millisecond past due did not floor at 1');
-  ok(remainingMs(now + 5_000) > 4_000, 'a live budget is not reported in milliseconds');
+  equal(remainingMs(now - 60_000, now), 1, 'a spent budget returned 0 or a negative number');
+  equal(remainingMs(now - 1, now), 1, 'a budget one millisecond past due did not floor at 1');
+  ok(remainingMs(now + 5_000, now) > 4_000, 'a live budget is not reported in milliseconds');
 }

@@ -106,7 +106,7 @@ export class FirecrawlProvider {
     const settings = this.settings();
     const config = settings.firecrawl;
     const apiKey = await this.resolveKey(config.apiKeyEnv);
-    const { intent, syntax } = resolveRouting(request, settings);
+    const { intent, syntax } = resolveRouting(request, settings, Date.now());
     const note = operatorNote('Firecrawl', syntax, APPLIED_OPERATORS);
     const news = intent === 'news';
     const body: Record<string, unknown> = {

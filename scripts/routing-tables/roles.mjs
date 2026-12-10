@@ -189,7 +189,7 @@ export async function c90RoutingIsPure() {
   ];
   const queries = ['DeepSeek 插件开发', '怎么评价 DeepSeek', '2026年11月 AI 最新新闻', 'Node.js fetch timeout', 'USD CNY exchange rate'];
   const outputs = (query, settings) => {
-    const intent = classifyIntent(query);
+    const intent = classifyIntent(query, Date.now());
     return { intent, fastOrder: fastOrder(query, settings, intent), qualityPair: qualityPair(query, intent) };
   };
   const baseline = variants.map((settings) => {
@@ -241,10 +241,10 @@ export async function c91TechnicalVocabulary() {
   for (const query of ['digital marketing tips', 'a success story', 'recommend a restaurant', 'legitimate business', '这个数字怎么读']) {
     ok(isTechnicalQuery(query) === false, `${query} is wrongly technical, so a short word lost its word boundary`);
   }
-  equal(classifyIntent('react useEffect 闭包陷阱'), 'technical', 'a front-end query no longer classifies as technical');
-  equal(classifyIntent('docker compose 网络'), 'technical', 'an ops query no longer classifies as technical');
+  equal(classifyIntent('react useEffect 闭包陷阱', Date.now()), 'technical', 'a front-end query no longer classifies as technical');
+  equal(classifyIntent('docker compose 网络', Date.now()), 'technical', 'an ops query no longer classifies as technical');
   for (const query of ['这个数字怎么读', 'recommend a restaurant', '今天天气怎么样']) {
-    ok(classifyIntent(query) !== 'technical', `${query} wrongly classifies as technical`);
+    ok(classifyIntent(query, Date.now()) !== 'technical', `${query} wrongly classifies as technical`);
   }
   ok(wantsGithub('facebook/react') === true, 'a repo slug no longer routes to GitHub');
   ok(wantsGithub('input/output format') === false, 'a generic slash pair wrongly routes to GitHub');

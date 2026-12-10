@@ -57,7 +57,11 @@ function engineWith({
     attempt: async () => ({ ...main, truncated: false }),
     recordTrail: (capability, tried, answered) => trail.push({ capability, tried, answered }),
   };
-  return { engine: new QualityEngine({ settings: () => settings, providers: { tavily: provider }, runner }), calls, trail };
+  return {
+    engine: new QualityEngine({ settings: () => settings, providers: { tavily: provider }, runner, clock: Date.now }),
+    calls,
+    trail,
+  };
 }
 
 const newsSource = fc.record({
@@ -159,14 +163,14 @@ invariant('C324', async () => {
   const settings = { enrichEnabled: true, enrichTopN: 1, enrichSummaryMinChars: 200, enrichSummaryMaxChars: 600 };
   const sources = [{ url: 'https://acme.example/garden', title: 'Garden notes' }];
   const working = { fetch: async () => ({ url: sources[0].url, statusCode: 200, body: { kind: 'html', content: longHtml } }) };
-  const [enriched] = await enrichSources({ sources, query: 'garden', settings, fetcher: working });
+  const [enriched] = await enrichSources({ sources, query: 'garden', settings, fetcher: working, now: Date.now() });
   ok(typeof enriched.summary === 'string' && enriched.summary.length >= 200, 'an HTML page must be turned into a long enough summary');
   const broken = {
     fetch: async () => {
       throw new Error('upstream is down');
     },
   };
-  const [kept] = await enrichSources({ sources, query: 'garden', settings, fetcher: broken });
+  const [kept] = await enrichSources({ sources, query: 'garden', settings, fetcher: broken, now: Date.now() });
   equal(kept, sources[0], 'a failing fetch must hand back the source untouched');
 });
 

@@ -18,8 +18,8 @@ export function isAiQuery(query: string): boolean {
   return AI_PATTERN.test(query);
 }
 
-export function classifyIntent(query: string): SearchIntent {
-  const year = new Date().getFullYear();
+export function classifyIntent(query: string, now: number): SearchIntent {
+  const year = new Date(now).getFullYear();
   if (year !== newsCache.year) {
     newsCache = {
       year,
@@ -39,9 +39,9 @@ const BODY_NEEDED_PATTERN =
   /(怎么|如何|为什么|对比|比较|差异|区别|选型|教程|指南|入门|踩坑|排查|\bhow\s+(?:to|do|does)\b|\bwhy\b|\bcompare\b|comparison|\bdiffer|\bversus\b|\bvs\.?\b|tutorial|\btroubleshoot)/iu;
 const LATIN_WORD_PATTERN = /[A-Za-z]{2,}/u;
 
-export function researchDepth(query: unknown, base: number): number {
+export function researchDepth(query: unknown, base: number, now: number): number {
   const value = typeof query === 'string' ? query : '';
-  if (classifyIntent(value) === 'news') return base;
+  if (classifyIntent(value, now) === 'news') return base;
   if (isTechnicalQuery(value)) return base * 2;
   if (BODY_NEEDED_PATTERN.test(value) && LATIN_WORD_PATTERN.test(value)) return base * 2;
   return base;

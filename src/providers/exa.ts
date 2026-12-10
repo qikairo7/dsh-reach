@@ -91,7 +91,7 @@ export class ExaProvider {
     const settings = this.settings();
     const config = settings.exa;
     const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'Exa API key');
-    const { syntax } = resolveRouting(request, settings);
+    const { syntax } = resolveRouting(request, settings, Date.now());
     const body: Record<string, unknown> = {
       query: queryWithoutOperators(request.query, syntax),
       type: 'auto',

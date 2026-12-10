@@ -1,6 +1,7 @@
 import type { WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import { isAbortLike, webError } from './errors.ts';
 import { isInternalDeadline } from './deadline.ts';
+import type { Clock } from './deadline.ts';
 import { hostMatchesDomain, normalizeHostname } from './domains.ts';
 import { sortByAuthority } from './authority.ts';
 import { isAiQuery, qualityPair } from './intent.ts';
@@ -50,6 +51,7 @@ interface QualityEngineOptions {
   runner: QualityRunner;
   embeddings?: SiliconFlowEmbeddings;
   fetcher?: SourceFetcher;
+  clock: Clock;
 }
 
 interface SuccessEntry {
@@ -170,18 +172,21 @@ export class QualityEngine {
   declare runner: QualityRunner;
   declare embeddings: SiliconFlowEmbeddings | undefined;
   declare fetcher: SourceFetcher | undefined;
+  declare clock: Clock;
 
-  constructor({ settings, providers, runner, embeddings, fetcher }: QualityEngineOptions) {
+  constructor({ settings, providers, runner, embeddings, fetcher, clock }: QualityEngineOptions) {
     this.settings = settings;
     this.providers = providers;
     this.runner = runner;
     this.embeddings = embeddings;
     this.fetcher = fetcher;
+    this.clock = clock;
   }
 
   async search(request: QualitySearchRequest, signal?: AbortSignal): Promise<WebSearchResult | undefined> {
     const settings = this.settings();
-    const { intent, syntax, language } = resolveRouting(request, settings);
+    const now = this.clock();
+    const { intent, syntax, language } = resolveRouting(request, settings, now);
     const hasDateBounds = syntax.after !== undefined || syntax.before !== undefined;
     const pair = qualityPair(request.query, intent);
     const excluded = new Set(Array.isArray(settings.qualityExcludedProviders) ? settings.qualityExcludedProviders : []);
@@ -233,7 +238,7 @@ export class QualityEngine {
       intent === 'news' &&
       !aiNews &&
       !hasDateBounds &&
-      successes.reduce((total, { result }) => total + countFreshSources(result.sources), 0) < NEWS_FRESHNESS_MIN_DATED
+      successes.reduce((total, { result }) => total + countFreshSources(result.sources, now), 0) < NEWS_FRESHNESS_MIN_DATED
     ) {
       const supplement = await searchNewsSupplement({
         request,
@@ -320,6 +325,7 @@ export class QualityEngine {
         settings,
         fetcher: this.fetcher,
         signal,
+        now,
       });
     } catch (error) {
       if (!isInternalDeadline(signal)) throw error;

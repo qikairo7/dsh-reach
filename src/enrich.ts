@@ -26,6 +26,7 @@ interface EnrichContext {
 interface EnrichPass extends Omit<EnrichContext, 'fetcher'> {
   sources: WebSearchSource[];
   fetcher?: SourceFetcher;
+  now: number;
 }
 
 function isTechnicalSource(source: WebSearchSource): boolean {
@@ -66,9 +67,9 @@ async function enrichSource(source: WebSearchSource, { query, settings, fetcher,
   }
 }
 
-export async function enrichSources({ sources, query, settings, fetcher, signal }: EnrichPass): Promise<WebSearchSource[]> {
+export async function enrichSources({ sources, query, settings, fetcher, signal, now }: EnrichPass): Promise<WebSearchSource[]> {
   if (settings.enrichEnabled === false || fetcher === undefined) return sources;
-  const topN = Math.min(researchDepth(query, Math.max(Number(settings.enrichTopN), 0)), sources.length);
+  const topN = Math.min(researchDepth(query, Math.max(Number(settings.enrichTopN), 0), now), sources.length);
   if (topN === 0) return sources;
   return Promise.all(sources.map((source, index) => (index < topN ? enrichSource(source, { query, settings, fetcher, signal }) : source)));
 }

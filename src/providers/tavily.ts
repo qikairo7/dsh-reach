@@ -232,7 +232,7 @@ export class TavilyProvider {
     const settings = this.settings();
     const config = settings.tavily;
     const apiKey = await this.resolveKey(config.apiKeyEnv);
-    const { intent, syntax, language } = resolveRouting(request, settings);
+    const { intent, syntax, language } = resolveRouting(request, settings, Date.now());
     const news = intent === 'news';
     const body: TavilySearchBody = {
       query: queryWithoutOperators(request.query, syntax, STRIPPED_OPERATORS),
@@ -259,7 +259,7 @@ export class TavilyProvider {
     const settings = this.settings();
     const config = settings.tavily;
     const apiKey = await this.resolveKey(config.apiKeyEnv);
-    const { syntax } = resolveRouting(request, settings);
+    const { syntax } = resolveRouting(request, settings, Date.now());
     return providerOperation({
       settings,
       provider: 'Tavily',

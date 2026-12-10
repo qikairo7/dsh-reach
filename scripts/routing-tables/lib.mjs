@@ -100,6 +100,7 @@ export function makeEngine({ settings, providers, embeddings, fetcher, debug }) 
     runner: new ProviderRunner({ settings, providers, debug, clock: Date.now }),
     embeddings,
     fetcher,
+    clock: Date.now,
   });
 }
 

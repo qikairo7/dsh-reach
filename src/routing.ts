@@ -30,9 +30,9 @@ export function routingFacts(query: string, settings: RoutingSettings, intent: S
   return { intent, language, syntax };
 }
 
-export function resolveRouting(request: RoutingRequest, settings: RoutingSettings): RoutingFacts {
+export function resolveRouting(request: RoutingRequest, settings: RoutingSettings, now: number): RoutingFacts {
   const syntax = request.routing?.syntax ?? parseQuerySyntax(request.query);
-  const intent = request.routing?.intent ?? classifyIntent(request.query);
+  const intent = request.routing?.intent ?? classifyIntent(request.query, now);
   const language = request.routing?.language ?? deriveLanguage(syntax, request.query, settings);
   return { intent, syntax, language };
 }

@@ -156,7 +156,7 @@ export class BingProvider {
     const url = new URL(joinURL(config.baseURL, '/search'));
     url.searchParams.set('q', String(request.query ?? ''));
     if (market.length > 0) url.searchParams.set('mkt', market);
-    const { language } = resolveRouting(request, settings);
+    const { language } = resolveRouting(request, settings, Date.now());
     const result = await providerOperation({
       settings,
       provider: 'Bing',

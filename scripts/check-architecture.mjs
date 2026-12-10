@@ -52,6 +52,48 @@ export const CORE_FILES = Object.freeze([
   'src/text.ts',
 ]);
 
+export const CORE_FILES_PINNED = Object.freeze([
+  'src/authority.ts',
+  'src/cache.ts',
+  'src/cacheKey.ts',
+  'src/catalog.ts',
+  'src/clean.ts',
+  'src/deadline.ts',
+  'src/domains.ts',
+  'src/enrich.ts',
+  'src/errors.ts',
+  'src/intent.ts',
+  'src/keyring.ts',
+  'src/news.ts',
+  'src/officialDocs.ts',
+  'src/providerRunner.ts',
+  'src/quality.ts',
+  'src/query.ts',
+  'src/quotaStore.ts',
+  'src/roles.ts',
+  'src/routing.ts',
+  'src/settings.ts',
+  'src/summarize.ts',
+  'src/technical.ts',
+  'src/text.ts',
+]);
+
+export async function c453CoreWhitelistMembershipIsPinned() {
+  const pinned = new Set(CORE_FILES_PINNED);
+  const missing = CORE_FILES_PINNED.filter((file) => !CORE_FILES.includes(file));
+  const extra = CORE_FILES.filter((file) => !pinned.has(file));
+  if (missing.length > 0 || extra.length > 0) {
+    const parts = [];
+    if (missing.length > 0) parts.push(`钉死清单里有而 CORE_FILES 没了：${missing.join(', ')}`);
+    if (extra.length > 0) parts.push(`CORE_FILES 多出来的：${extra.join(', ')}`);
+    throw new Error(`核心白名单成员清单漂移（c453CoreWhitelistMembershipIsPinned）：${parts.join('；')}`);
+  }
+  if (CORE_FILES.length !== CORE_FILES_PINNED.length) {
+    throw new Error(`核心白名单成员清单漂移：CORE_FILES 有 ${CORE_FILES.length} 项，钉死清单有 ${CORE_FILES_PINNED.length} 项`);
+  }
+  return `${CORE_FILES.length} 个核心文件与钉死清单逐项一致`;
+}
+
 export const PAID_DEEPSEEK_MARKERS = Object.freeze([
   ['api.deepseek', 'com'].join('.'),
   ['/v1/tools', 'search'].join('/'),
@@ -532,6 +574,71 @@ export function c313RuntimeEdgeClassifier() {
   return `${CORE_EDGE_CORPUS.length} 条语料分类正确，核心 import 外壳与外部模块判红，非核心文件不判`;
 }
 
+export function findCoreClockReads(source) {
+  const tokens = scanTokens(source).filter((token) => !TRIVIA_KINDS.has(token.kind));
+  const starts = lineStarts(source);
+  const text = (token) => source.slice(token.start, token.end);
+  const reads = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.kind === SyntaxKind.NewKeyword) {
+      const ctor = tokens[index + 1];
+      if (ctor?.kind === SyntaxKind.Identifier && text(ctor) === 'Date') {
+        const after = tokens[index + 2];
+        if (after === undefined || after.kind !== SyntaxKind.OpenParenToken) {
+          reads.push(lineOf(starts, token.start));
+          continue;
+        }
+        if (tokens[index + 3]?.kind === SyntaxKind.CloseParenToken) reads.push(lineOf(starts, token.start));
+      }
+      continue;
+    }
+    if (token.kind !== SyntaxKind.Identifier || text(token) !== 'Date') continue;
+    let cursor = index + 1;
+    if (tokens[cursor]?.kind === SyntaxKind.CloseParenToken) cursor += 1;
+    if (tokens[cursor]?.kind !== SyntaxKind.DotToken) continue;
+    const member = tokens[cursor + 1];
+    if (member?.kind === SyntaxKind.Identifier && text(member) === 'now') reads.push(lineOf(starts, token.start));
+  }
+  return reads;
+}
+
+const CORE_CLOCK_CORPUS = [
+  ['const t = "Date.now()";', []],
+  ['const t = `Date.now()`;', []],
+  ['// Date.now();', []],
+  ['const re = /Date\\.now\\(\\)/u;', []],
+  ['const t = new Date(0);', []],
+  ["const t = Date.parse('2026-01-01');", []],
+  ['const s = "Date." +\n  "now()";', []],
+  ['const f = () => /Date\\.now\\(\\)/u;', []],
+  ['const t = Date.now();', [1]],
+  ['const t = new Date();', [1]],
+  ['const t = (Date).now();', [1]],
+  ['const t = new Date;', [1]],
+  ['const t = `x ${Date.now()} y`;', [1]],
+  ['const t = Date?.now?.();', []],
+  ['const t = new globalThis.Date();', []],
+  ['const t = new Date(...[]);', []],
+  ['const t = Date["now"]();', []],
+];
+
+export async function c452CoreClockReadsStayInjected() {
+  for (const [source, expected] of CORE_CLOCK_CORPUS) {
+    const found = findCoreClockReads(source);
+    if (JSON.stringify(found) !== JSON.stringify(expected)) {
+      throw new Error(`核心时钟语料判错：${JSON.stringify(source)} 期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(found)}`);
+    }
+  }
+  const { texts } = await scanSources();
+  const violations = [];
+  for (const file of CORE_FILES) {
+    for (const line of findCoreClockReads(texts.get(file) ?? '')) violations.push(`${file}:${line}`);
+  }
+  if (violations.length > 0) throw new Error(`核心文件直接读了当前时间：${violations.join(', ')}`);
+  return `${CORE_CLOCK_CORPUS.length} 条语料判对，${CORE_FILES.length} 个核心文件都没有直接取当前时间`;
+}
+
 const CHECKS = {
   A7: a7EnvironmentReadsStayAllowlisted,
   'A10/C68': a10DirectFetchStaysAllowlisted,
@@ -546,6 +653,8 @@ const CHECKS = {
   C311: c311CoreHasNoShellDependency,
   C312: c312CoreEdgesAreScanned,
   C313: c313RuntimeEdgeClassifier,
+  C452: c452CoreClockReadsStayInjected,
+  C453: c453CoreWhitelistMembershipIsPinned,
 };
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

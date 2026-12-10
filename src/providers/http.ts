@@ -103,7 +103,7 @@ export class HttpFetchProvider {
     }
     let addresses = await assertPublicHttpUrl(request.url, { lookup: this.lookup });
     const startedAt = Date.now();
-    const timeoutMs = attemptTimeoutMs(settings.requestTimeoutMs, request.fetchDeadlineAt);
+    const timeoutMs = attemptTimeoutMs(settings.requestTimeoutMs, request.fetchDeadlineAt, Date.now());
     const timeout = AbortSignal.timeout(timeoutMs);
     const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
     const timedOut = (cause: unknown) =>
