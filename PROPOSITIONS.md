@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 508 条命题：手写说明 252 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 514 条命题：手写说明 258 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -517,3 +517,9 @@
 | S9           | 缓存过期后两次相同请求串行执行只出网一次，第二次命中刚刷新的缓存，说明双倍出网只发生在并发下。                                                                                                                                              | scripts/check-scheduling.mjs               |
 | S10          | 击穿宽度裁判对合成日志一红一绿判对：同键两次出网判红，单次出网判绿。                                                                                                                                                                        | scripts/check-scheduling.mjs               |
 | S11          | 新旧覆盖裁判对合成日志一红一绿判对：早请求的写入晚于晚请求判红，反序判绿。                                                                                                                                                                  | scripts/check-scheduling.mjs               |
+| S12          | 领头请求被上游拒绝时，等待方各自重新发起自己的一次并拿到自己的结果，出网次数如实记录。                                                                                                                                                      | scripts/check-scheduling.mjs               |
+| S13          | 领头请求被自己的调用方取消时，等待方照常发起自己的请求并成功，取消不连带。                                                                                                                                                                  | scripts/check-scheduling.mjs               |
+| S14          | 等待方在等待中被取消时立刻以 WEB_ABORTED 结束，缓存层收到的那个信号上不留监听器，领头请求不受影响仍然成功。                                                                                                                                 | scripts/check-scheduling.mjs               |
+| S15          | 领头请求成功结束后在飞表清空，下一次过期同键请求重新领头出网，不跟随已完结的在飞项。                                                                                                                                                        | scripts/check-scheduling.mjs               |
+| S16          | 领头请求失败并在飞表清空后，下一次过期同键请求重新领头拿到自己的结果。                                                                                                                                                                      | scripts/check-scheduling.mjs               |
+| S22          | 领头以上游错误失败、在飞项清空后，同键重发请求重新领头出网一次，并发的重复请求跟随其结果而不是各自出网。                                                                                                                                    | scripts/check-scheduling.mjs               |
