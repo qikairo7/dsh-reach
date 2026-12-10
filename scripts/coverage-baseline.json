@@ -23,10 +23,14 @@
     {
       "date": "2026-12-11",
       "reason": "站点品牌头：x/profile.ts 顶部加 import 与 UA 常量使既有的 cross-site 未执行行移位，逻辑未变"
+    },
+    {
+      "date": "2026-12-11",
+      "reason": "本支变基到 main dba7db6（#195、#197 已合入），未执行行随合并位移；合流的失败与取消分支由 n3c 覆盖，抓取侧等待打断与搜索超时归类由 n3d 覆盖"
     }
   ],
   "src/authority.ts": [],
-  "src/cache.ts": [],
+  "src/cache.ts": [10, 11, 139, 140, 141, 142],
   "src/cacheKey.ts": [],
   "src/catalog.ts": [],
   "src/clean.ts": [],
@@ -61,7 +65,7 @@
   "src/providers/github.ts": [],
   "src/providers/http.ts": [157],
   "src/providers/keenable.ts": [221],
-  "src/providers/router.ts": [273, 315],
+  "src/providers/router.ts": [214, 215, 216, 217, 218, 298, 340, 403],
   "src/providers/shared.ts": [148],
   "src/providers/tavily.ts": [],
   "src/providers/x.ts": [39, 54, 119, 127, 131],

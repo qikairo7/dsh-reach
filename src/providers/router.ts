@@ -19,7 +19,7 @@ import { fetchCacheKey, searchCacheKey } from '../cacheKey.ts';
 import { realtimeSearch } from '../realtime.ts';
 import type { RealtimeSettings } from '../realtime.ts';
 import { assertPublicLiteralHost, bilibiliFetchTarget, githubFetchTarget } from '../host.ts';
-import { fetchDeadlineMs, internalDeadlineMs, remainingMs } from '../deadline.ts';
+import { fetchDeadlineMs, internalDeadlineMs, isInternalDeadline, remainingMs } from '../deadline.ts';
 
 interface RoutedSearchRequest extends WebSearchRequest {
   routing?: RoutingFacts;
@@ -209,16 +209,15 @@ export class AutoSearchProvider {
       return await this.cache.run(cacheKey, settings, requestSignal, () =>
         this.loadSearch(request, routed, settings, cacheKey, requestSignal, deadline, mode, intent, signal),
       );
-    } catch (error) {
-      if (error instanceof CacheWaitInterrupted) {
-        if (signal?.aborted) throw webError('Web search aborted', 'WEB_ABORTED', { cause: error.cause });
-        throw webError(
-          `Web search timed out while waiting for an in-flight request (internal deadline ${internalDeadlineMs(settings)} ms)`,
-          'WEB_FETCH_TIMEOUT',
-          { cause: error.cause },
-        );
+    } catch (caught) {
+      if (caught instanceof CacheWaitInterrupted) {
+        const cause = caught.cause;
+        if (isInternalDeadline(requestSignal)) {
+          throw webError('Web search timed out while waiting for an in-flight request', 'WEB_FETCH_TIMEOUT', { cause });
+        }
+        throw webError('Web search aborted', 'WEB_ABORTED', { cause });
       }
-      throw error;
+      throw caught;
     }
   }
 
@@ -398,18 +397,19 @@ export class AutoFetchProvider {
     };
     try {
       return await this.cache.run(cacheKey, settings, requestSignal, loadFetch);
-    } catch (error) {
-      if (error instanceof CacheWaitInterrupted && signal?.aborted) {
-        throw webError('Web fetch aborted', 'WEB_ABORTED', { cause: error.cause });
+    } catch (caught) {
+      const error = caught instanceof CacheWaitInterrupted ? caught.cause : caught;
+      if (caught instanceof CacheWaitInterrupted && !isInternalDeadline(requestSignal)) {
+        throw webError('Web fetch aborted', 'WEB_ABORTED', { cause: error });
       }
-      if (deadlineController.signal.aborted === true && !signal?.aborted && !hasErrorCode(error, 'WEB_FETCH_TIMEOUT')) {
+      if (isInternalDeadline(requestSignal) && !hasErrorCode(error, 'WEB_FETCH_TIMEOUT')) {
         throw webError(
           `Web fetch timed out after ${Date.now() - startedAt} ms (internal deadline ${deadlineMs} ms): ${errorMessage(error)}`,
           'WEB_FETCH_TIMEOUT',
           { cause: error },
         );
       }
-      throw error;
+      throw caught;
     } finally {
       clearTimeout(timer);
     }
