@@ -165,7 +165,7 @@ export function createProviders({
       new KeenableProvider({
         settings,
         resolveKey: resolver,
-        onUsage: (usage) => recordProviderUsage('keenable', usage),
+        onUsage: (usage, observed) => recordProviderUsage('keenable', usage, observed),
       }),
     tavily: (resolver) => new TavilyProvider({ settings, resolveKey: resolver }),
     firecrawl: (resolver) => new FirecrawlProvider({ settings, resolveKey: resolver }),

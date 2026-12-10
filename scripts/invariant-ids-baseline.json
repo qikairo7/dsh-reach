@@ -290,7 +290,7 @@
     "D34",
     "D5"
   ],
-  "scripts/check-scheduling.mjs": ["S2", "S3"],
+  "scripts/check-scheduling.mjs": ["S2", "S3", "S4", "S5", "S6"],
   "scripts/check-settings-spec.mjs": ["A16", "A17", "A19", "C135", "C54", "D1", "D17", "D2", "D25", "D3", "D4"],
   "scripts/check-translation-pairs.mjs": ["C169", "C170", "C171", "C172", "C177", "C178"],
   "scripts/check-ui-contract.mjs": [

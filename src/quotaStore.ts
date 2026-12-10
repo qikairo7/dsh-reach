@@ -10,11 +10,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const readings: Map<string, ProviderUsageReading> = new Map();
+const observations: Map<string, number> = new Map();
 
-export function recordProviderUsage(providerId: string, usage: unknown): void {
+let lastObservation = 0;
+
+export function nextUsageObservation(): number {
+  lastObservation += 1;
+  return lastObservation;
+}
+
+export function recordProviderUsage(providerId: string, usage: unknown, observed: number): void {
   if (!isRecord(usage)) return;
   const remaining = Number(usage.credits_remaining ?? usage.creditsRemaining ?? usage.remaining);
   if (!Number.isFinite(remaining)) return;
+  const known = observations.get(providerId);
+  if (known !== undefined && observed < known) return;
+  observations.set(providerId, observed);
   readings.set(providerId, {
     remaining,
     at: Date.now(),

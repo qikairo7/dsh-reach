@@ -19,7 +19,7 @@ import {
   resolveSettings,
   settingDefault,
 } from '../src/settings.ts';
-import { recordProviderUsage, readProviderUsage } from '../src/quotaStore.ts';
+import { nextUsageObservation, recordProviderUsage, readProviderUsage } from '../src/quotaStore.ts';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -264,20 +264,20 @@ invariant('D17', () => {
 invariant('D25', () => {
   const names = ['credits_remaining', 'creditsRemaining', 'remaining'];
   for (const name of names) {
-    recordProviderUsage(`d25-${name}`, { [name]: 3 });
+    recordProviderUsage(`d25-${name}`, { [name]: 3 }, nextUsageObservation());
     assert.equal(readProviderUsage(`d25-${name}`)?.remaining, 3, `the quota store must read ${name}`);
   }
-  recordProviderUsage('d25-text', { credits_remaining: 'n/a' });
+  recordProviderUsage('d25-text', { credits_remaining: 'n/a' }, nextUsageObservation());
   assert.equal(readProviderUsage('d25-text'), undefined, 'a reading that does not parse to a finite number is not kept');
-  recordProviderUsage('d25-nan', { remaining: Number.NaN });
+  recordProviderUsage('d25-nan', { remaining: Number.NaN }, nextUsageObservation());
   assert.equal(readProviderUsage('d25-nan'), undefined, 'NaN is not finite and is not kept');
-  recordProviderUsage('d25-infinite', { remaining: Number.POSITIVE_INFINITY });
+  recordProviderUsage('d25-infinite', { remaining: Number.POSITIVE_INFINITY }, nextUsageObservation());
   assert.equal(readProviderUsage('d25-infinite'), undefined, 'an infinite reading is not recorded');
-  recordProviderUsage('d25-sku', { remaining: 1, sku: 'pro' });
+  recordProviderUsage('d25-sku', { remaining: 1, sku: 'pro' }, nextUsageObservation());
   assert.equal(readProviderUsage('d25-sku')?.sku, 'pro');
-  recordProviderUsage('d25-empty', { remaining: 1, sku: '' });
+  recordProviderUsage('d25-empty', { remaining: 1, sku: '' }, nextUsageObservation());
   assert.equal('sku' in readProviderUsage('d25-empty'), false, 'an empty sku is not attached');
-  recordProviderUsage('d25-number-sku', { remaining: 1, sku: 7 });
+  recordProviderUsage('d25-number-sku', { remaining: 1, sku: 7 }, nextUsageObservation());
   assert.equal('sku' in readProviderUsage('d25-number-sku'), false, 'a non-string sku is not attached');
 });
 

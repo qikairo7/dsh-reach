@@ -7,6 +7,10 @@
     {
       "date": "2026-12-10",
       "reason": "核心纯度拆分把 src/host.ts 原 19/29/152/204 四行从未执行行搬到 src/domains.ts:12 与 src/host.ts:17/140/192，是纯位移不是新增分支"
+    },
+    {
+      "date": "2026-12-11",
+      "reason": "keenable.ts 与 quota.ts 的观测序号改动使原有未覆盖行下移（218→221、136→137），语句未变"
     }
   ],
   "src/authority.ts": [],
@@ -44,7 +48,7 @@
   "src/providers/firecrawl.ts": [],
   "src/providers/github.ts": [],
   "src/providers/http.ts": [157],
-  "src/providers/keenable.ts": [218],
+  "src/providers/keenable.ts": [221],
   "src/providers/router.ts": [273, 315],
   "src/providers/shared.ts": [148],
   "src/providers/tavily.ts": [],
@@ -53,7 +57,7 @@
   "src/providers/zhihu.ts": [],
   "src/quality.ts": [],
   "src/query.ts": [],
-  "src/quota.ts": [136],
+  "src/quota.ts": [137],
   "src/quotaStore.ts": [],
   "src/realtime.ts": [188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201],
   "src/roles.ts": [],
