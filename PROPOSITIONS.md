@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 439 条命题：手写说明 81 条，待补 358 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 439 条命题：手写说明 83 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                               | 所在脚本                                   |
@@ -336,8 +336,8 @@
 | C334         | （待补）                                                                                                                           | scripts/check-property-laws.mjs            |
 | C335         | （待补）                                                                                                                           | scripts/check-property-laws.mjs            |
 | C340         | 设置页点验证时，没配置、被禁用、就绪检查不过与不支持该能力的后端都明确报不可用，不会拿空结果冒充成功。                             | scripts/check-fetch-safety.mjs             |
-| C341         | （待补）                                                                                                                           | scripts/check-fetch-safety.mjs             |
-| C342         | （待补）                                                                                                                           | scripts/check-fetch-safety.mjs             |
+| C341         | 设置页的抓取探测按声明的探测地址发请求并带回状态码与 Key 槽位，模型列表探测的地址、鉴权与去重排序都按文档口径来。                  | scripts/check-fetch-safety.mjs             |
+| C342         | 搜索路由按设置的优先后端与站点限定排顺序，路由自身的可用性与就绪状态如实转发给调用方。                                             | scripts/check-fetch-safety.mjs             |
 | C343         | 搜索的回退按四种理由跳过不合格的后端，弱结果只回填一次，连续失败的后端进冷却不再重试。                                             | scripts/check-fetch-safety.mjs             |
 | C344         | B 站视频页的站点抓取失败不会拖死整条抓取，超时与跳过都换直连兜底继续，用户取消时立刻停止。                                         | scripts/check-fetch-safety.mjs             |
 | C345         | 设置页的管理接口在请求体损坏、超大或类型混淆时照样给出可读的失败说明，单家配额查询失败不拖垮整条响应。                             | scripts/check-fetch-safety.mjs             |
