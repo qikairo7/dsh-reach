@@ -1,4 +1,4 @@
-import { normalizeHostname } from './host.ts';
+import { normalizeHostname } from './domains.ts';
 import { newsBoostValue } from './news.ts';
 import { isDeprecatedDocUrl } from './officialDocs.ts';
 

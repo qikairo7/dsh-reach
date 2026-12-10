@@ -1,4 +1,4 @@
-import { normalizeHostname } from './host.ts';
+import { normalizeHostname } from './domains.ts';
 import { hasHan } from './text.ts';
 
 interface LanguageSource {

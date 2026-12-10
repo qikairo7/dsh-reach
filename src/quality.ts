@@ -1,7 +1,7 @@
 import type { WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import { isAbortLike, webError } from './errors.ts';
 import { isInternalDeadline } from './deadline.ts';
-import { hostMatchesDomain, normalizeHostname } from './host.ts';
+import { hostMatchesDomain, normalizeHostname } from './domains.ts';
 import { sortByAuthority } from './authority.ts';
 import { isAiQuery, qualityPair } from './intent.ts';
 import { filterOfficialDocs, officialDomainsForQuery } from './officialDocs.ts';

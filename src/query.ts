@@ -1,4 +1,4 @@
-import { normalizeHostname } from './host.ts';
+import { normalizeHostname } from './domains.ts';
 
 const SITE_PATTERN = /(?:^|\s)site:([^\s]+)/iu;
 const SITE_CHARSET = /^[a-z0-9.-]+$/iu;
