@@ -1,0 +1,36 @@
+{
+  "case": "quota-keenable",
+  "recordedAt": "2026-12-10T09:21:47.011Z",
+  "exchanges": [
+    {
+      "key": "1b7f996a7286293858e78605",
+      "request": {
+        "method": "POST",
+        "url": "https://api.keenable.ai/v1/search",
+        "body": "{\"query\":\"DeepSeek Harness\",\"snippet_max_length\":4000,\"disable_cards\":true,\"max_results\":1}",
+        "headers": {
+          "accept": "application/json",
+          "user-agent": "dsh-reach/0.0.1",
+          "x-keenable-title": "dsh-reach",
+          "content-type": "application/json",
+          "x-api-key": "<redacted>"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-credentials": "true",
+          "access-control-expose-headers": "Content-Type,Authorization,X-Request-Id,Server-Timing,PAYMENT-REQUIRED,PAYMENT-RESPONSE,Retry-After,X-RateLimit-Limit,X-RateLimit-Remaining,X-RateLimit-Reset,keenable-data-policy,Idempotent-Replayed,Deprecation,Sunset,Link",
+          "alt-svc": "h3=\":443\"; ma=2592000",
+          "content-type": "application/json; charset=utf-8",
+          "date": "Thu, 10 Dec 2026 09:21:52 GMT",
+          "etag": "W/\"974-NTttbq3HkqldewbM7jTMOkd0Vk4\"",
+          "vary": "Origin, Accept-Encoding",
+          "via": "1.1 google",
+          "x-request-id": "01a25f42-55d2-7579-ba25-535a6828d95a"
+        },
+        "body": "{\"query\":\"DeepSeek Harness\",\"mode\":\"pro\",\"results\":[{\"title\":\"GitHub - deepseek-ai/deepseek-harness: DeepSeek Harness: Everything is a Plugin.\",\"url\":\"https://github.com/deepseek-ai/deepseek-harness\",\"description\":\"\",\"snippet\":\"DeepSeek Harness (`dsh`) is an open-source agent harness developed by [DeepSeek AI](https://deepseek.com).\\nIt is built on an **everything-is-a-plugin** architecture and powered by [Cordis](https://github.com/cordiverse/cordis), whose design is described in [*A Programming Paradigm for Spatiotemporal Composability*](https://arxiv.org/abs/2608.25512).\\nDocumentation: [https://deepseek-harness.github.io/deepseek-harness/](https://deepseek-harness.github.io/deepseek-harness/)\\n\\n### Run from `npm`\\nInstall `Node.js`, then run:\\n```\\nnpx @deepseek-ai/dsh web\\n```\\nThe command starts the Web UI at `http://127.0.0.1:3080` by default and opens it in the default browser for a local launch. An SSH launch only prints the host URL because the SSH client or editor owns the local forwarded address. Pass `--no-open` to run the server without opening a browser. See [Web UI guide](/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/index.md).\\n### Run from source\\nTo run from a repository checkout:\\n```\\ngit clone https://github.com/deepseek-ai/deepseek-harness.git\\ncd deepseek-harness\\npnpm install\\npnpm run build\\npnpm dsh web\\n```\\n`pnpm run build` prepares the repository artifacts. `pnpm dsh web` uses those built artifacts without rebuilding.\\n\\nStart with the [development guide](/deepseek-ai/deepseek-harness/blob/master/docs/development.md) and [architecture documentation](/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md).\\n`pnpm run dev:web` builds, serves, and rebuilds client bundles on source edits in one terminal, and `make help` lists the matching Make targets for Web and Desktop; the guide's application commands section owns the full table.\\n\\n## Citation\\n```\\n@misc{deepseek-harness2026,\\ntitle={DeepSeek Harness: Everything is a Plugin},\\nauthor={DeepSeek-AI},\\nyear={2026},\\npublisher={GitHub},\\nhowpublished={\\\\url{https://github.com/deepseek-ai/deepseek-harness}},\\n}\\n```\",\"acquired_at\":\"2026-12-03T15:49:51Z\"}],\"usage\":{\"sku\":\"search.pro\",\"amount\":1,\"credits\":1,\"paid\":false,\"credits_remaining\":93012,\"cost\":{\"amount\":0.004,\"amount_decimal\":\"0.004\",\"currency\":\"usd\"},\"balance\":{\"amount\":372.048,\"amount_decimal\":\"372.048\",\"currency\":\"usd\"}}}"
+      }
+    }
+  ]
+}

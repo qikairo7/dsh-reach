@@ -220,7 +220,7 @@
 
 | 文件                 | 公开导出                                                                                                                | 依赖（本仓库）                                               |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| e2e/lib/cases.mjs    | casesFor、default                                                                                                       | e2e/lib/harness.mjs                                          |
+| e2e/lib/cases.mjs    | casesFor、default                                                                                                       | e2e/lib/harness.mjs、src/quota.ts                            |
 | e2e/lib/harness.mjs  | readEnvFile、keyResolver、createHarness、PRIVATE_URLS、isHTTPURL、isPrivateHost、assertShape、assertNoPrivateHosts      | src/index.ts、src/providers/router.ts、src/settings.ts       |
 | e2e/lib/recorder.mjs | fixturePath、loadFixture、saveFixture、canonicalUrl、ReplayMissError、installReplay、verifyReplayGuard、installRecorder | （无）                                                       |
 | e2e/lib/run.mjs      | parseArgs、select、runReplayCase、formatLine                                                                            | e2e/lib/cases.mjs、e2e/lib/harness.mjs、e2e/lib/recorder.mjs |
@@ -234,6 +234,7 @@
 | 模块                                       | 依赖                                      |
 | ------------------------------------------ | ----------------------------------------- |
 | e2e/lib/cases.mjs                          | e2e/lib/harness.mjs                       |
+| e2e/lib/cases.mjs                          | src/quota.ts                              |
 | e2e/lib/harness.mjs                        | src/index.ts                              |
 | e2e/lib/harness.mjs                        | src/providers/router.ts                   |
 | e2e/lib/harness.mjs                        | src/settings.ts                           |

@@ -293,6 +293,112 @@ const cases = [
       return problems;
     },
   },
+  {
+    name: 'quota-tavily',
+    describe: 'the tavily quota probe reads the real /usage endpoint and prefers the plan budget over the per-key budget',
+    env: { TAVILY_API_KEY: ['replay', 'quota', 'placeholder'].join('-') },
+    settings: {
+      tavilyEnabled: true,
+      tavilyApiKeyEnv: 'TAVILY_API_KEY',
+      requestTimeoutMs: 8000,
+    },
+    async run({ settings, resolveKey }) {
+      const problems = [];
+      const { fetchProviderQuota } = await import('../../src/quota.ts');
+      const reading = await fetchProviderQuota('tavily', { settings, resolveKey, providers: undefined });
+      if (reading.ok !== true) problems.push(`${this.name}: the reading is not ok`);
+      if (reading.providerId !== 'tavily') problems.push(`${this.name}: providerId is ${String(reading.providerId)}`);
+      if (reading.remaining !== 920)
+        problems.push(`${this.name}: remaining is ${String(reading.remaining)}, the plan budget must answer 1000-80`);
+      if (reading.limit !== 1000) problems.push(`${this.name}: limit is ${String(reading.limit)}, the plan limit must win`);
+      if (reading.used !== 80) problems.push(`${this.name}: used is ${String(reading.used)}, the plan usage must win`);
+      return problems;
+    },
+  },
+  {
+    name: 'quota-github',
+    describe: 'the github quota probe reads the real /rate_limit endpoint and reports the search bucket',
+    env: { GITHUB_TOKEN: ['replay', 'quota', 'placeholder'].join('-') },
+    settings: {
+      githubEnabled: true,
+      githubApiKeyEnv: 'GITHUB_TOKEN',
+      requestTimeoutMs: 8000,
+    },
+    async run({ settings, resolveKey }) {
+      const problems = [];
+      const { fetchProviderQuota } = await import('../../src/quota.ts');
+      const reading = await fetchProviderQuota('github', { settings, resolveKey, providers: undefined });
+      if (reading.ok !== true) problems.push(`${this.name}: the reading is not ok`);
+      if (reading.remaining !== 30)
+        problems.push(`${this.name}: remaining is ${String(reading.remaining)}, the search bucket must answer 30`);
+      if (reading.limit !== 30) problems.push(`${this.name}: limit is ${String(reading.limit)}, the search bucket limit must win`);
+      return problems;
+    },
+  },
+  {
+    name: 'quota-zhihu',
+    describe: 'the zhihu quota probe reads the real quota endpoint and sums the rows into one reading',
+    env: { ZHIHU_API_KEY: ['replay', 'quota', 'placeholder'].join('-') },
+    settings: {
+      zhihuEnabled: true,
+      zhihuApiKeyEnv: 'ZHIHU_API_KEY',
+      requestTimeoutMs: 8000,
+    },
+    async run({ settings, resolveKey }) {
+      const problems = [];
+      const { fetchProviderQuota } = await import('../../src/quota.ts');
+      const reading = await fetchProviderQuota('zhihu', { settings, resolveKey, providers: undefined });
+      if (reading.ok !== true) problems.push(`${this.name}: the reading is not ok`);
+      if (reading.remaining !== 10000)
+        problems.push(`${this.name}: remaining is ${String(reading.remaining)}, the two quota rows must sum to 5000+5000`);
+      if (reading.limit !== 10000) problems.push(`${this.name}: limit is ${String(reading.limit)}, the two rows must sum to 10000`);
+      if (reading.used !== 0) problems.push(`${this.name}: used is ${String(reading.used)}`);
+      return problems;
+    },
+  },
+  {
+    name: 'quota-firecrawl',
+    describe: 'the firecrawl quota probe reads the real credit-usage endpoint and reports the remaining credits',
+    env: { FIRECRAWL_API_KEY: ['replay', 'quota', 'placeholder'].join('-') },
+    settings: {
+      firecrawlEnabled: true,
+      firecrawlApiKeyEnv: 'FIRECRAWL_API_KEY',
+      requestTimeoutMs: 8000,
+    },
+    async run({ settings, resolveKey }) {
+      const problems = [];
+      const { fetchProviderQuota } = await import('../../src/quota.ts');
+      const reading = await fetchProviderQuota('firecrawl', { settings, resolveKey, providers: undefined });
+      if (reading.ok !== true) problems.push(`${this.name}: the reading is not ok`);
+      if (reading.remaining !== 1375)
+        problems.push(`${this.name}: remaining is ${String(reading.remaining)}, the endpoint must answer 1375`);
+      if (reading.limit !== 1000) problems.push(`${this.name}: limit is ${String(reading.limit)}, the plan credits must answer 1000`);
+      return problems;
+    },
+  },
+  {
+    name: 'quota-keenable',
+    describe: 'the keenable quota probe runs one real search and reads the usage block out of the search response',
+    env: { KEENABLE_API_KEY: ['replay', 'quota', 'placeholder'].join('-') },
+    settings: {
+      keenableEnabled: true,
+      keenableApiKeyEnv: 'KEENABLE_API_KEY',
+      requestTimeoutMs: 8000,
+    },
+    async run({ settings, resolveKey, providers }) {
+      const problems = [];
+      const { fetchProviderQuota } = await import('../../src/quota.ts');
+      const reading = await fetchProviderQuota('keenable', { settings, resolveKey, providers });
+      if (reading.ok !== true) problems.push(`${this.name}: the reading is not ok`);
+      if (reading.cached === true) problems.push(`${this.name}: the reading came from the cache instead of a fresh search`);
+      if (reading.remaining !== 93012)
+        problems.push(`${this.name}: remaining is ${String(reading.remaining)}, the usage block must answer credits_remaining 93012`);
+      if (reading.sku !== 'search.pro') problems.push(`${this.name}: sku is ${String(reading.sku)}`);
+      if (reading.paid !== false) problems.push(`${this.name}: paid is ${String(reading.paid)}`);
+      if (reading.at === undefined) problems.push(`${this.name}: the reading carries no time`);
+      return problems;
+    },
+  },
 ];
 
 export function casesFor(mode) {

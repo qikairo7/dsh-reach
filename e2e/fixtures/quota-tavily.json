@@ -1,0 +1,32 @@
+{
+  "case": "quota-tavily",
+  "recordedAt": "2026-12-10T09:21:43.877Z",
+  "exchanges": [
+    {
+      "key": "3ec0556467892ba7e7f17483",
+      "request": {
+        "method": "GET",
+        "url": "https://api.tavily.com/usage",
+        "body": null,
+        "headers": {
+          "accept": "application/json",
+          "authorization": "<redacted>"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "alt-svc": "h3=\":443\"; ma=86400",
+          "content-security-policy": "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self';base-uri 'self';form-action 'self'; require-trusted-types-for 'script'; upgrade-insecure-requests;",
+          "content-type": "application/json",
+          "date": "Thu, 10 Dec 2026 09:21:49 GMT",
+          "via": "1.1 4ba901855539db34c69cebe9b6979e2c.cloudfront.net (CloudFront)",
+          "x-amz-cf-id": "hg1Z8_rw3xpWfk6b60uMN2UHwMgRW3ZpRab5PhBoBDPlM0J8LjLqOA==",
+          "x-amz-cf-pop": "HKG61-P1",
+          "x-cache": "Miss from cloudfront"
+        },
+        "body": "{\"key\":{\"usage\":80,\"limit\":null,\"search_usage\":77,\"crawl_usage\":0,\"extract_usage\":3,\"map_usage\":0,\"research_usage\":0},\"account\":{\"current_plan\":\"Researcher\",\"plan_usage\":80,\"plan_limit\":1000,\"search_usage\":77,\"crawl_usage\":0,\"extract_usage\":3,\"map_usage\":0,\"research_usage\":0,\"paygo_usage\":0,\"paygo_limit\":null}}"
+      }
+    }
+  ]
+}
