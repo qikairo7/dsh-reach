@@ -40,6 +40,7 @@ import {
   e7ToolBodiesAreBoundedAndValidated,
   e8PlatformScriptFailuresAreNotCached,
   c134BingSerpQuirks,
+  c500BingBadSchemeHref,
   c93KeenableSearchQuirks,
   f1TavilyDateBoundsAndZhihuSort,
 } from './provider-contract/cases-tools.mjs';
@@ -82,6 +83,7 @@ const CHECKS = [
   ['E7', e7ToolBodiesAreBoundedAndValidated],
   ['E8', e8PlatformScriptFailuresAreNotCached],
   ['C134', c134BingSerpQuirks],
+  ['C500', c500BingBadSchemeHref],
   ['C93', c93KeenableSearchQuirks],
   ['F1', f1TavilyDateBoundsAndZhihuSort],
 ];

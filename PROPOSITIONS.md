@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 502 条命题：手写说明 246 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 503 条命题：手写说明 247 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -433,6 +433,7 @@
 | C487         | B 站的请求头里 sec-ch-ua 逐字等于按 UA 大版本号生成的品牌列表，且 UA 大版本与 TLS 档位相等。                                                                                                                                                | scripts/check-provider-contract.mjs        |
 | C488         | 小红书的 UA 大版本与其 TLS 档位相等，它不发 sec-ch-ua，没有可漂移的品牌列表。                                                                                                                                                               | scripts/check-provider-contract.mjs        |
 | C489         | 生成函数对 120、131、146、149、158 五个大版本的输出钉死，其中 158 与本机真实 Chrome 逐字一致，改算法任何一位都会红。                                                                                                                        | scripts/check-provider-contract.mjs        |
+| C500         | 前缀正则按 /iu 折叠进来但 URL 解析器拒绝的 scheme（如 U+017F 冒充 s）原样返回，只跳过这一条链接，不拖垮整次 Bing 搜索。                                                                                                                     | scripts/check-provider-contract.mjs        |
 | D1           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |
 | D2           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |
 | D3           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |

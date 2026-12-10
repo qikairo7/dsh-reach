@@ -70,12 +70,8 @@ export function newsDomainLanguage(url: string): 'zh' | 'en' | undefined {
 export function newsBoostValue(url: string, language: string | undefined): number {
   const domainLanguage = newsDomainLanguage(url);
   if (domainLanguage === undefined || domainLanguage !== language) return 0;
-  try {
-    const host = normalizeHostname(new URL(url).hostname);
-    if (domainLanguage === 'zh' && hostInDomainSet(ZH_MAINSTREAM_HOSTS, host)) return 0.5;
-  } catch {
-    return 0;
-  }
+  const host = normalizeHostname(new URL(url).hostname);
+  if (domainLanguage === 'zh' && hostInDomainSet(ZH_MAINSTREAM_HOSTS, host)) return 0.5;
   return 0.12;
 }
 

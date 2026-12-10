@@ -40,10 +40,6 @@ export class XhsState {
     return this.cookies.a1 ?? '';
   }
 
-  get xsecToken(): string {
-    return this.cookies.xsec_token ?? '';
-  }
-
   get documentCookie(): string {
     const hidden = new Set(['web_session', 'secure_session', 'id_token', 'acw_tc']);
     return Object.entries(this.cookies)
