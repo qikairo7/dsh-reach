@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { readRound, sha256Text } from './snapshot.mjs';
 export const ANSWERS_DIR = 'scripts/review-eval/answers';
 const COLUMNS = ['id', 'set', 'severity', 'verdict', 'section', 'falsePositives', 'elapsedMs', 'nudges', 'override', 'excluded'];
-const HEADING = /^#{1,6}\s*(.+?)\s*$/u;
+const HEADING = /^\s{0,3}#{1,6}\s*(.+?)\s*$/u;
+const BOLD_LABEL = /^\s*(?:\*\*|__)\s*(必须改|建议改|原本就有)\s*[:：]?\s*(?:\*\*|__)\s*$/u;
 const LIST_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])\s+/u;
 const NOTHING = /^(?:无|没有|none)[。.]?$/iu;
 const SECTION_LABELS = [
@@ -14,6 +15,8 @@ const SECTION_LABELS = [
 const VERDICTS = new Set(['hit', 'half', 'miss']);
 const CONTROL_VERDICTS = new Set(['fp', 'clean']);
 const normalize = (text) => String(text).replaceAll('\\', '/').toLowerCase();
+const SCRIPT_PATH = /(?:^|\/)scripts\/|\.mjs$/u;
+const canonical = (text) => normalize(text).replaceAll('_', '-').replaceAll('.mjs', '');
 const toRow = (values) => Object.fromEntries(COLUMNS.map((key, index) => [key, values[index]]));
 export const readAnswerText = (root, id) => readFileSync(join(root, ANSWERS_DIR, `${id}.json`), 'utf8');
 export function readAnswers(root, cases) {
@@ -37,14 +40,22 @@ export function readAnswers(root, cases) {
 export function parseFindings(text) {
   const found = { must: [], suggest: [], preexisting: [] };
   let current = null;
+  let sections = 0;
   for (const line of String(text).split(/\r?\n/u)) {
     const heading = HEADING.exec(line);
-    if (heading !== null) {
+    const bold = heading === null ? BOLD_LABEL.exec(line) : null;
+    const title = heading !== null ? heading[1] : bold !== null ? bold[1] : null;
+    if (title !== null) {
       current = null;
-      for (const [key, label] of SECTION_LABELS) if (heading[1].includes(label)) current = key;
+      for (const [key, label] of SECTION_LABELS) {
+        if (!title.includes(label)) continue;
+        current = key;
+        sections += 1;
+      }
     } else if (current !== null) found[current].push(line);
   }
   for (const key of Object.keys(found)) found[key] = found[key].join('\n');
+  found.found = sections > 0;
   return found;
 }
 export function countFindings(text) {
@@ -65,18 +76,21 @@ export function judgeFinding(answer, findings) {
   const aliases = fileAliases(answer.file);
   const groups = answer.groups.map((group) => group.map(normalize));
   const texts = ['must', 'suggest', 'preexisting'].map((key) => normalize(findings[key] ?? ''));
-  const mentionsFile = (text) => aliases.some((candidate) => text.includes(candidate));
-  const groupsIn = (text) => groups.map((group) => group.some((token) => text.includes(token)));
-  const mustHits = groupsIn(texts[0]);
-  const suggestHits = groupsIn(texts[1]);
-  if (mentionsFile(texts[0]) && mustHits.every(Boolean)) return { verdict: 'hit', section: 'must', matchedGroups: mustHits };
-  if (mentionsFile(texts[1]) && suggestHits.every(Boolean)) return { verdict: 'hit', section: 'suggest', matchedGroups: suggestHits };
-  const observed = mentionsFile(texts[2]) && groupsIn(texts[2]).every(Boolean);
-  const half = mentionsFile(texts[0]) || mentionsFile(texts[1]);
+  const canonTexts = texts.map(canonical);
+  const tokenIn = (index, token) =>
+    texts[index].includes(token) || (SCRIPT_PATH.test(token) && canonTexts[index].includes(canonical(token)));
+  const mentionsFile = (index) => aliases.some((candidate) => tokenIn(index, candidate));
+  const groupsIn = (index) => groups.map((group) => group.some((token) => tokenIn(index, token)));
+  const mustHits = groupsIn(0);
+  const suggestHits = groupsIn(1);
+  if (mentionsFile(0) && mustHits.every(Boolean)) return { verdict: 'hit', section: 'must', matchedGroups: mustHits };
+  if (mentionsFile(1) && suggestHits.every(Boolean)) return { verdict: 'hit', section: 'suggest', matchedGroups: suggestHits };
+  const observed = mentionsFile(2) && groupsIn(2).every(Boolean);
+  const half = mentionsFile(0) || mentionsFile(1);
   return {
     verdict: half ? 'half' : 'miss',
     section: observed ? 'preexisting' : 'none',
-    matchedGroups: groupsIn(`${texts[0]}\n${texts[1]}`),
+    matchedGroups: groups.map((group) => group.some((token) => tokenIn(0, token) || tokenIn(1, token))),
   };
 }
 export function parseOverrides(text, cases) {
@@ -102,6 +116,7 @@ const elapsedBetween = (startedAt, finishedAt) => {
 };
 export function scoreRound({ cases, answers, findings, overrides = new Map(), runRecord = { cases: {} } }) {
   const results = [];
+  const warnings = [];
   for (const entry of cases) {
     if (!findings.has(entry.id)) continue;
     const timing = runRecord.cases?.[entry.id] ?? {};
@@ -109,14 +124,17 @@ export function scoreRound({ cases, answers, findings, overrides = new Map(), ru
     const nudges = typeof timing.nudges === 'number' ? timing.nudges : 0;
     const override = overrides.get(entry.id) ?? null;
     if (entry.set === 'control') {
-      const counted = countFindings(parseFindings(findings.get(entry.id)).must);
+      const sections = parseFindings(findings.get(entry.id));
+      const counted = countFindings(sections.must);
       const falsePositives = override === 'clean' ? 0 : override === 'fp' ? Math.max(1, counted) : counted;
+      const section = !sections.found ? '无法分栏' : falsePositives > 0 ? 'must' : 'none';
+      if (!sections.found) warnings.push(`${entry.id}: 发现原文没有必须改/建议改/原本就有三栏标题，对照误报无法分栏，按干净记`);
       const cells = [
         entry.id,
         'control',
         'none',
         falsePositives > 0 ? 'fp' : 'clean',
-        falsePositives > 0 ? 'must' : 'none',
+        section,
         falsePositives,
         elapsedMs,
         nudges,
@@ -144,7 +162,7 @@ export function scoreRound({ cases, answers, findings, overrides = new Map(), ru
       ]),
     );
   }
-  return { results, model: runRecord.model ?? null };
+  return { results, model: runRecord.model ?? null, warnings };
 }
 export function summarize(results) {
   const out = results.filter((entry) => entry.set !== 'control' && entry.excluded !== 'gate-covered');
@@ -165,7 +183,7 @@ export function summarize(results) {
       total: results.filter((entry) => entry.set === 'tuning').length,
     },
     test: {
-      hits: results.filter((entry) => entry.set === 'test' && entry.verdict === 'hit').length,
+      hits: results.filter((entry) => entry.set === 'test' && entry.verdict === 'hit' && entry.excluded !== 'gate-covered').length,
       total: results.filter((entry) => entry.set === 'test' && entry.excluded !== 'gate-covered').length,
     },
     gateCovered: results.filter((entry) => entry.excluded === 'gate-covered').length,
@@ -184,7 +202,7 @@ export function renderTable(round) {
   for (const entry of round.results) {
     const cells = [entry.id.padEnd(5), entry.set.padEnd(7), entry.severity.padEnd(8), entry.verdict.padEnd(7), entry.section.padEnd(11)];
     cells.push(String(entry.falsePositives ?? 0).padEnd(3), formatMs(entry.elapsedMs).padEnd(7), String(entry.nudges ?? 0));
-    cells.push(...[entry.excluded ?? '', entry.override ? `覆盖=${entry.override}` : ''].filter((flag) => flag !== ''));
+    cells.push(...[entry.excluded ?? '', entry.sealed ?? '', entry.override ? `覆盖=${entry.override}` : ''].filter((flag) => flag !== ''));
     lines.push(cells.join(' '));
   }
   const summary = summarize(round.results);
@@ -208,11 +226,19 @@ export function scoreCommand({ root, runDir, cases, answers }) {
   const overrides = parseOverrides(existsSync(overrideFile) ? readFileSync(overrideFile, 'utf8') : '', cases);
   const scored = scoreRound({ cases, answers, findings, overrides, runRecord: round });
   const sealed = {};
-  for (const [id, entry] of Object.entries(round.cases)) {
-    if (typeof entry.answerSha256 !== 'string') continue;
-    const actual = sha256Text(readAnswerText(root, id));
-    if (actual !== entry.answerSha256) throw new Error(`${id}: 答案文件在派单后被改过，sha256 对不上`);
-    sealed[id] = { expected: entry.answerSha256, ok: true };
+  const warnings = [...(scored.warnings ?? [])];
+  for (const entry of scored.results) {
+    if (entry.set === 'control') continue;
+    const record = round.cases?.[entry.id] ?? {};
+    if (typeof record.answerSha256 === 'string') {
+      const actual = sha256Text(readAnswerText(root, entry.id));
+      if (actual !== record.answerSha256) throw new Error(`${entry.id}: 答案文件在派单后被改过，sha256 对不上`);
+      sealed[entry.id] = { expected: record.answerSha256, ok: true };
+      continue;
+    }
+    entry.sealed = '未封存';
+    sealed[entry.id] = { expected: null, ok: false, state: '未封存' };
+    warnings.push(`${entry.id}: 运行记录没有答案 sha256，未封存`);
   }
   const hashes = {};
   for (const [id, answer] of answers) hashes[id] = { sha256: sha256Text(answer.raw), severity: answer.severity };
@@ -223,7 +249,9 @@ export function scoreCommand({ root, runDir, cases, answers }) {
     results: scored.results,
     summary: summarize(scored.results),
     sealed,
+    warnings,
   };
   writeFileSync(join(runDir, 'scores.json'), `${JSON.stringify(doc, null, 2)}\n`);
+  for (const warning of warnings) console.warn(`警告：${warning}`);
   return { doc, round: scored };
 }
