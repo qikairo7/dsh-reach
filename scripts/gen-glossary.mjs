@@ -7,8 +7,6 @@ import { fileURLToPath } from 'node:url';
 
 import { format } from 'prettier';
 
-import { PROVIDER_IDS } from '../src/catalog.ts';
-import { SETTINGS_SPEC } from '../src/settings.ts';
 import { exportsOf } from './gen-code-map.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -23,7 +21,6 @@ const ANCHOR_PATTERN = /^([\w./-]+)\s+·\s+(.+)$/u;
 const SYMBOL_SEPARATOR = '、';
 const GROUP_SEPARATOR = /[；;]/u;
 const COLUMNS = 6;
-const WARNING_SAMPLE = 8;
 const PROBLEM_SAMPLE = 12;
 
 function readText(file) {
@@ -135,16 +132,6 @@ export function relatedProblems(rows) {
   return problems;
 }
 
-function escaped(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-}
-
-export function coverageGaps(rows, providerIds, settingKeys) {
-  const haystack = rows.map((row) => `${row.name} ${row.cells[2]} ${row.cells[4]}`).join('\n');
-  const missing = (values) => values.filter((value) => !new RegExp(`(?<![\\w-])${escaped(value)}(?![\\w-])`, 'u').test(haystack));
-  return { providers: missing(providerIds), settings: missing(settingKeys) };
-}
-
 export function renderRegion(rows) {
   const byFile = new Map();
   for (const row of rows) {
@@ -195,21 +182,6 @@ function checkProblems(source) {
     .sort()
     .map((name) => readText(`${SCRIPTS_DIR}/${name}`));
   const known = knownIds(JSON.parse(readText(BASELINE_FILE)), scripts);
-  const gaps = coverageGaps(
-    rows,
-    PROVIDER_IDS,
-    SETTINGS_SPEC.map((spec) => spec.key),
-  );
-  if (gaps.providers.length > 0) {
-    console.warn(
-      `glossary: 覆盖度缺口：后端清单里 ${gaps.providers.length} 个 id 没在任何术语行出现（例：${gaps.providers.slice(0, WARNING_SAMPLE).join('、')}）`,
-    );
-  }
-  if (gaps.settings.length > 0) {
-    console.warn(
-      `glossary: 覆盖度缺口：设置规格里 ${gaps.settings.length} 个 key 没在任何术语行出现（例：${gaps.settings.slice(0, WARNING_SAMPLE).join('、')}）`,
-    );
-  }
   return [...anchorProblems(rows, tracked, read), ...idProblems(source, known), ...relatedProblems(rows)];
 }
 
