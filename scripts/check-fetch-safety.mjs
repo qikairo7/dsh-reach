@@ -29,7 +29,14 @@ import {
   c284PinnedErrorRemovesAbortListener,
   c285JoinUrlRefusesNonHttpBase,
   c286DirectFetchRejectsNonHttpAndBinary,
+  c287DirectFetchClassifiesCancellationAndTimeout,
+  c288ResponseReadClassifiesThreeFailures,
+  c289AnySearchClassifiesThreeFailures,
   c290RequestJsonUsesPinnedTransportWhenGuarded,
+  c291ToolSeamsRethrowCancellation,
+  c292ZhihuSupplementRethrowsCancellation,
+  c293RouterDeadlineRewritesToFetchTimeout,
+  c294OversizeResponseCancelsBeforeReading,
 } from './fetch-safety/cases.mjs';
 import { fakeRequest, httpSettings, providerWith, PUBLIC_LOOKUP, routerSettings, textResponse } from './fetch-safety/harness.mjs';
 
@@ -1209,7 +1216,14 @@ const CHECKS = {
   C284: c284PinnedErrorRemovesAbortListener,
   C285: c285JoinUrlRefusesNonHttpBase,
   C286: c286DirectFetchRejectsNonHttpAndBinary,
+  C287: c287DirectFetchClassifiesCancellationAndTimeout,
+  C288: c288ResponseReadClassifiesThreeFailures,
+  C289: c289AnySearchClassifiesThreeFailures,
   C290: c290RequestJsonUsesPinnedTransportWhenGuarded,
+  C291: c291ToolSeamsRethrowCancellation,
+  C292: c292ZhihuSupplementRethrowsCancellation,
+  C293: c293RouterDeadlineRewritesToFetchTimeout,
+  C294: c294OversizeResponseCancelsBeforeReading,
 };
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
