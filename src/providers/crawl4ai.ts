@@ -100,10 +100,10 @@ export class crawl4aiProvider {
   }
 
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
-    const observed = nextUsageObservation();
     const settings = this.settings();
     const config = settings.crawl4ai;
     const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'Crawl4AI API key');
+    const observed = nextUsageObservation();
     return providerOperation({
       settings,
       provider: 'Crawl4AI',
@@ -121,11 +121,11 @@ export class crawl4aiProvider {
   }
 
   async fetch(request: { url: string }, signal?: AbortSignal): Promise<WebFetchResult> {
-    const observed = nextUsageObservation();
     const settings = this.settings();
     const config = settings.crawl4ai;
     if (!isHTTPURL(request.url)) throw webError('Crawl4AI fetch requires an absolute HTTP(S) URL', 'WEB_INVALID_URL');
     const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'Crawl4AI API key');
+    const observed = nextUsageObservation();
     const body = {
       url: request.url,
       format: 'md',

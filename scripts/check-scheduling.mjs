@@ -2,6 +2,7 @@
 
 import { webError } from '../src/errors.ts';
 import { createMultiKeyProvider } from '../src/keyring.ts';
+import { KeenableProvider } from '../src/providers/keenable.ts';
 import { ProviderRunner } from '../src/providerRunner.ts';
 import { fetchProviderQuota } from '../src/quota.ts';
 import { readProviderUsage, recordProviderUsage } from '../src/quotaStore.ts';
@@ -229,6 +230,56 @@ function quotaSurface(remainingByInvoke, invokes) {
     reader.promise = (async () => {
       await Promise.all(runs.map((run) => run.promise));
       const final = readProviderUsage('keenable');
+      record(log, 'read', undefined, 'keenable', { value: final?.remaining });
+      return reader;
+    })();
+    return { runs: [...runs, reader] };
+  };
+}
+
+function keenableProviderSurface(remainingByInvoke, invokes) {
+  return (gates, log) => {
+    const pending = [...invokes];
+    const provider = new KeenableProvider({
+      settings: () => ({
+        keenable: { baseURL: 'https://keenable.invalid' },
+        requestTimeoutMs: 1_000,
+        maxSnippetChars: 500,
+        maxFetchChars: 1_000,
+      }),
+      resolveKey: async () => undefined,
+      onUsage: (usage, observed) => recordProviderUsage('quota-probe', usage, observed),
+    });
+    const offline = globalThis.fetch;
+    globalThis.fetch = async () => {
+      const invoke = pending.shift();
+      const entry = record(log, 'call', invoke, 'keenable');
+      await gates.hold(`${invoke}:call`);
+      const remaining = remainingByInvoke[invoke];
+      record(log, 'ok', invoke, 'keenable', { startedAt: entry.index, remaining });
+      return new Response(JSON.stringify({ results: [], usage: { credits_remaining: remaining } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const runs = invokes.map((id) => {
+      const run = { id, outcome: undefined };
+      run.enter = record(log, 'enter', id, 'keenable');
+      run.promise = (async () => {
+        try {
+          run.outcome = { value: await provider.search({ query: 'DeepSeek Harness', maxResults: 1 }, AbortSignal.timeout(10_000)) };
+        } catch (error) {
+          run.outcome = { error };
+        }
+        return run;
+      })();
+      return run;
+    });
+    const reader = { id: 'read', outcome: undefined };
+    reader.promise = (async () => {
+      await Promise.all(runs.map((run) => run.promise));
+      globalThis.fetch = offline;
+      const final = readProviderUsage('quota-probe');
       record(log, 'read', undefined, 'keenable', { value: final?.remaining });
       return reader;
     })();
@@ -484,11 +535,33 @@ function s5QuotaStoreOrdering() {
   return 'the store keeps the newest observation, writes newer or equal ones and discards stale ones';
 }
 
+async function s6KeenableUsagePassthrough() {
+  const problems = [];
+  const leaves = await enumerate(keenableProviderSurface({ A: 900, B: 500 }, ['A', 'B']));
+  for (const state of leaves) {
+    problems.push(...judged(state, newestReadingKept));
+  }
+  ok(leaves.length >= 3, `the keenable usage race only produced ${leaves.length} interleaving(s), so the enumerator went vacuous`);
+  ok(
+    leaves.some((state) => {
+      const first = state.schedule.indexOf('A:call');
+      const second = state.schedule.indexOf('B:call');
+      return first >= 0 && second >= 0 && second < first;
+    }),
+    'no keenable schedule released the later-started search first, so the stale overwrite was never reachable',
+  );
+  if (problems.length > 0) {
+    throw new Error(`${tally(problems)} across ${leaves.length} keenable interleaving(s):\n${problems.map(describe).join('\n')}`);
+  }
+  return `${leaves.length} keenable interleaving(s) keep P4 through the real onUsage passthrough`;
+}
+
 const CHECKS = [
   ['S2', s2KeyringInterleavings],
   ['S3', s3BreakerInterleavings],
   ['S4', s4QuotaInterleavings],
   ['S5', s5QuotaStoreOrdering],
+  ['S6', s6KeenableUsagePassthrough],
 ];
 
 let passed = 0;

@@ -7,7 +7,7 @@ import { XhsProvider } from '../src/providers/xhs.ts';
 import { ZhihuProvider } from '../src/providers/zhihu.ts';
 import { createKeyResolver } from '../src/credentials.ts';
 import { fetchProviderQuota, parseFirecrawlQuota, parseGithubQuota, parseTavilyQuota, parseZhihuQuota } from '../src/quota.ts';
-import { recordProviderUsage } from '../src/quotaStore.ts';
+import { nextUsageObservation, recordProviderUsage } from '../src/quotaStore.ts';
 import { requireKey } from '../src/providers/shared.ts';
 import { XClient } from '../src/tools/x/client.ts';
 import { XhsState } from '../src/tools/xhs/state.ts';
@@ -142,7 +142,7 @@ invariant('C420', async () => {
     'WEB_PROVIDER_UNAVAILABLE',
     'Crawl4AI has no credit reading yet; fetch one page first',
   );
-  recordProviderUsage(CRAWL4AI_PROVIDER_ID, { credits_remaining: 12, sku: 'search', paid: true });
+  recordProviderUsage(CRAWL4AI_PROVIDER_ID, { credits_remaining: 12, sku: 'search', paid: true }, nextUsageObservation());
   const reading = await fetchProviderQuota('crawl4ai', noReading);
   equal(reading.ok, true, 'the cached reading must answer ok');
   equal(reading.remaining, 12, 'the cached reading must carry the recorded remaining credits');

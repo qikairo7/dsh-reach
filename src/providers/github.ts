@@ -430,12 +430,12 @@ export class GithubProvider {
   }
 
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
-    const observed = nextUsageObservation();
     const settings = this.settings();
     const config = settings.github;
     const token = await this.apiKey(config);
     const auth: Record<string, string> = token === undefined ? {} : { authorization: `Bearer ${token}` };
     const headers = { accept: 'application/vnd.github+json', ...API_HEADERS, ...auth };
+    const observed = nextUsageObservation();
     const discussions = parseGithubDiscussionsQuery(request.query);
     if (discussions !== undefined) {
       try {
@@ -547,7 +547,6 @@ export class GithubProvider {
   }
 
   async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
-    const observed = nextUsageObservation();
     const settings = this.settings();
     const config = settings.github;
     const target = githubFetchTarget(request.url);
@@ -556,6 +555,7 @@ export class GithubProvider {
     }
     const token = await this.apiKey(config);
     const auth: Record<string, string> = token === undefined ? {} : { authorization: `Bearer ${token}` };
+    const observed = nextUsageObservation();
     try {
       if (target.kind === 'readme') {
         const url = joinURL(config.baseURL, `/repos/${target.owner}/${target.repo}/readme`);
