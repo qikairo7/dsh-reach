@@ -1,25 +1,47 @@
 #!/usr/bin/env node
 
-import { select } from './lib/run.mjs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { createHarness, readEnvFile } from './lib/harness.mjs';
 import { installRecorder } from './lib/recorder.mjs';
+import { select } from './lib/run.mjs';
 
-const filters = process.argv.slice(2);
-const chosen = select(filters, 'replay');
-if (chosen.length === 0) {
-  console.error('e2e record: no replayable case matched the filter');
-  process.exitCode = 2;
-} else {
-  const available = Object.keys(readEnvFile()).filter((key) => readEnvFile()[key].length > 0).length;
-  console.log(`e2e record: ${chosen.length} case(s), ${available} environment variable(s) present but unused`);
-  console.log('e2e record: fixtures are recorded keyless so that replay never depends on this machine');
+export function recordEnv(entry, machineEnv, withEnv) {
+  if (withEnv !== true) return { ...(entry.env ?? {}) };
+  return { ...machineEnv, ...(entry.env ?? {}) };
+}
+
+export function recordArgs(argv) {
+  return { withEnv: argv.includes('--with-env'), filters: argv.filter((arg) => !arg.startsWith('--')) };
+}
+
+export async function main(argv) {
+  const { withEnv, filters } = recordArgs(argv);
+  const machineEnv = withEnv ? readEnvFile() : {};
+  const loaded = Object.keys(machineEnv).filter((name) => machineEnv[name].length > 0).length;
+  const chosen = select(filters, 'replay');
+  if (chosen.length === 0) {
+    console.error('e2e record: no replayable case matched the filter');
+    process.exitCode = 2;
+    return;
+  }
+  const source = withEnv
+    ? `${loaded} machine key(s) read from .env, values never printed`
+    : 'keyless, pass --with-env to read keys from .env';
+  console.log(`e2e record: ${chosen.length} case(s), ${source}`);
+  console.log('e2e record: fixtures are recorded without credentials so that replay never depends on this machine');
   let failed = 0;
   for (const entry of chosen) {
+    if (entry.requiresKey !== undefined && (machineEnv[entry.requiresKey] ?? '').length === 0) {
+      console.log(`SKIP ${entry.name} (needs ${entry.requiresKey}; run with --with-env)`);
+      continue;
+    }
     const recorder = installRecorder(entry.name);
     let problems = [];
     let error;
     try {
-      const harness = createHarness({ overrides: entry.settings ?? {}, env: entry.env ?? {} });
+      const harness = createHarness({ overrides: entry.settings ?? {}, env: recordEnv(entry, machineEnv, withEnv) });
       problems = await entry.run(harness);
     } catch (failure) {
       error = failure;
@@ -37,3 +59,6 @@ if (chosen.length === 0) {
   }
   if (failed > 0) process.exitCode = 1;
 }
+
+const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) await main(process.argv.slice(2));
