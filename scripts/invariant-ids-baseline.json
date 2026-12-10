@@ -145,6 +145,7 @@
     "Q08"
   ],
   "scripts/check-propositions.mjs": ["C360", "C361", "C362", "C363", "C364", "C365", "C366", "C367", "C368", "C369"],
+  "scripts/check-provider-adapters.mjs": ["C430", "C431", "C432", "C433", "C434", "C435", "C436", "C437", "C438"],
   "scripts/check-provider-contract.mjs": [
     "A1",
     "A2",
