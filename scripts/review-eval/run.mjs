@@ -24,7 +24,7 @@ export function helpText() {
     '分段：sets 里的 tuning 与 test 不重叠，gateCovered 列出的案例跑分时不算分母，对照案例不进命中统计。',
     '合基点：diff 范围一律用 <mergeBase>...<head>，mergeBase 必须等于 git merge-base base head，不等就报错不猜；头提交只认 fetch 下来的对象。',
     '运行记录：<out>/run.json 留每条案例的提交三元组、合基点、快照路径与答案 sha256；答案文件在 scripts/review-eval/answers/，prepare 时封存、score 时复核。',
-    '算分：只看必须改与建议改两栏。同栏同时提到答案文件的 file 与每组至少一个标识符记命中，只提文件半中，两栏都没提文件记漏；原本就有栏只记观察不升命中。对照只数必须改级误报。',
+    '算分：只看必须改与建议改两栏，扫描不越出这两栏。同栏同时提到答案文件的 file 与每组至少一个标识符（组里可以写机制关键词，散文词也计入，不限于代码名）记命中；只提到文件记半中；两栏都没提文件记漏。落在原本就有栏的不计分，即使机制说中也只记 section=preexisting 供观察，按栏计。对照只数必须改级误报。',
     '统计：必须改、建议改、调参段、固定测试段、对照误报分开，gate-covered 不进分母。覆盖：<目录>/overrides.txt 一行「案例 判定」，拼错即报错。耗时：run.json 的 startedAt、finishedAt 与 nudges 进 scores.json。',
     '本命令不进 pnpm check 串，也不登记观察名单：清单与快照只做可达性与还原，不产 pass/fail。自测不联网、不碰真 git。',
   ].join('\n');
