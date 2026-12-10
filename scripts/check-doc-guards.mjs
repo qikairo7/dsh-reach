@@ -61,6 +61,7 @@ const DOC_ALLOWLIST = new Set([
   'README.en.md',
   'README.md',
   'docs/decisions/DECISIONS.md',
+  'docs/requirements/GLOSSARY.md',
   'docs/requirements/REQUIREMENTS.md',
   'docs/requirements/SAFETY.en.md',
   'docs/requirements/SAFETY.md',
