@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { checkMergeBase } from './cases.mjs';
 
@@ -80,12 +80,18 @@ export function prepareCase({ caseMeta, out, answers = new Map(), tempRoot = TEM
   return round.cases[entry.id];
 }
 
-export function cleanupRun({ out, git }) {
+const normalizePath = (path) => resolve(path).replaceAll('\\', '/').toLowerCase();
+
+export function cleanupRun({ out, tempRoot = TEMP_ROOT, git }) {
   const round = readRound(out);
   const removed = [];
   const problems = [];
   for (const [id, entry] of Object.entries(round.cases)) {
     if (typeof entry.worktree !== 'string' || entry.worktree === '') continue;
+    if (normalizePath(entry.worktree) !== normalizePath(join(tempRoot, `${id}-${entry.head}`))) {
+      problems.push(`${id}: 记录里的路径不在预期快照路径下，拒绝删除`);
+      continue;
+    }
     try {
       git(['worktree', 'remove', '--force', entry.worktree]);
       removed.push(entry.worktree);

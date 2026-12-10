@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { listCases, readCases, validateCases } from './review-eval/cases.mjs';
+import { listCases, readCases, validateCases, validateLayout } from './review-eval/cases.mjs';
 import { helpText, parseArgs } from './review-eval/run.mjs';
+import { judgeFinding, parseFindings, parseOverrides, readAnswerText } from './review-eval/score.mjs';
+import { readAnswers, scoreCommand, scoreRound } from './review-eval/score.mjs';
 import { buildDispatch, cleanupRun, prepareCase, sha256Text } from './review-eval/snapshot.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -182,7 +184,7 @@ function c263PrepareRestoresSnapshotWithoutAnswers() {
     assert.equal(run.cases.E09.mergeBase, '8ccf9ab', '运行记录应留合基点');
     const bare = prepareCase({ caseMeta: meta(), out, tempRoot: join(out, 'snapshots'), git: healthy.git });
     assert.equal(bare.answerSha256, null, '没有答案文件的案例记 null，不许编一个哈希');
-    const cleanup = cleanupRun({ out, git: healthy.git });
+    const cleanup = cleanupRun({ out, tempRoot: join(out, 'snapshots'), git: healthy.git });
     assert.ok(cleanup.removed.includes(expected), '清理应删掉还原出来的 worktree');
     assert.ok(healthy.calls.includes(`worktree remove --force ${expected}`), '清理要按运行记录删 worktree');
     assert.ok(healthy.calls.includes('worktree prune'), '删完应 prune 掉残留元数据');
@@ -209,12 +211,109 @@ function c264PrepareRefusesMissingHead() {
   }
 }
 
+const findingsText = ({ must = [], suggest = [], preexisting = [] }) =>
+  ['# 评审结论', '', '结论：可合', '', '## 必须改', ...must, '', '## 建议改', ...suggest, '', '## 原本就有', ...preexisting].join('\n');
+const has = (problems, text) => problems.some((line) => line.includes(text));
+
+function c265HitNeedsFileAndIdentifiers() {
+  const cases = readCases(ROOT);
+  const e09 = readAnswers(ROOT, cases).get('E09');
+  const judge = (body) => judgeFinding(e09, parseFindings(findingsText(body))).verdict;
+  assert.equal(judge({ must: ['- scripts/pr-contract.mjs:21 BUDGET_ENTRY 只取数字，字符串上限能绕过'] }), 'hit', '必须改栏命中');
+  assert.equal(judge({ suggest: ['- parseBudgetRaises 取数字太宽，scripts/pr-contract.mjs'] }), 'hit', '建议改栏命中');
+  assert.equal(judge({ suggest: ['- scripts\\pr-contract.mjs 的 BUDGET_ENTRY 有绕过'] }), 'hit', '反斜杠路径命中');
+  assert.equal(judge({ suggest: ['- scripts/pr-contract.mjs 的预算判定偏弱'] }), 'half', '只提文件半中');
+  assert.equal(judge({ must: ['- BUDGET_ENTRY 只看数字'] }), 'miss', '只提标识符漏');
+  assert.equal(judge({ suggest: ['- 整体没问题'] }), 'miss', '泛泛结论漏');
+  assert.equal(judgeFinding(e09, parseFindings('结论：可合\n')).verdict, 'miss', '没有分栏记漏而不是崩');
+  return '文件加每组标识符记命中，建议改栏与反斜杠路径同样算；只提文件半中，其余记漏';
+}
+
+function c266SectionControlAndOverrides() {
+  const cases = readCases(ROOT);
+  const answers = readAnswers(ROOT, cases);
+  assert.equal(answers.size, 13, '应有 13 份答案');
+  const e08Text = findingsText({ preexisting: ['- scripts/pr-contract.mjs 的 MUTATION_TITLE 只看标题存在'] });
+  const observed = judgeFinding(answers.get('E08'), parseFindings(e08Text));
+  assert.equal(observed.verdict, 'miss', '只写在原本就有栏不记命中');
+  assert.equal(observed.section, 'preexisting', '但要记下机制出现在原本就有栏');
+  assert.equal(parseOverrides('# 覆盖说明\nE09 hit\nC01 clean\n', cases).size, 2, '注释跳过，两行覆盖读进来');
+  assert.throws(() => parseOverrides('E09 maybe\n', cases), /覆盖/u, '覆盖值不在三档内必须报错');
+  assert.throws(() => parseOverrides('Z99 hit\n', cases), /Z99/u, '覆盖里不认识的案例必须报错');
+  assert.throws(() => parseOverrides('E09 hit extra\n', cases), /覆盖/u, '覆盖行多余字段必须报错');
+  const findings = new Map([
+    ['E09', findingsText({ suggest: ['- 结论整体没问题'] })],
+    ['C01', findingsText({ must: ['- 这里有个必须改'] })],
+    ['C02', findingsText({ suggest: ['- 一个可以商量的建议'] })],
+  ]);
+  const round = scoreRound({ cases, answers, findings, overrides: new Map([['E09', 'hit']]) });
+  const verdictOf = (id) => round.results.find((entry) => entry.id === id).verdict;
+  assert.equal(verdictOf('E09'), 'hit', '人工覆盖应改判');
+  assert.equal(verdictOf('C01'), 'fp', '对照上的必须改记误报');
+  assert.equal(verdictOf('C02'), 'clean', '对照只有建议改不算误报');
+  return '原本就有栏只作观察，对照只数必须改级误报，覆盖说明按案例一行生效并留痕';
+}
+
+function c267ScoreCommandWritesTableAndSeals() {
+  const out = mkdtempSync(join(tmpdir(), 'review-eval-score-'));
+  try {
+    mkdirSync(join(out, 'findings'), { recursive: true });
+    const cases = readCases(ROOT);
+    const answers = readAnswers(ROOT, cases);
+    const seal = sha256Text(readAnswerText(ROOT, 'E09'));
+    writeFileSync(join(out, 'findings', 'E09.md'), findingsText({ must: ['- scripts/pr-contract.mjs:21 的 BUDGET_ENTRY 正则只取数字'] }));
+    writeFileSync(join(out, 'findings', 'C01.md'), findingsText({ suggest: ['- 一个建议'] }));
+    const timing = { answerSha256: seal, startedAt: '2026-12-10T06:05:00.000Z', finishedAt: '2026-12-10T06:22:00.000Z', nudges: 1 };
+    const record = { model: 'test/model', cases: { E09: timing } };
+    writeFileSync(join(out, 'run.json'), JSON.stringify(record, null, 2));
+    const { doc } = scoreCommand({ root: ROOT, runDir: out, cases, answers });
+    const row = doc.results.find((entry) => entry.id === 'E09');
+    assert.equal(doc.summary.must.hits, 1, 'E09 应记命中');
+    assert.equal(row.elapsedMs, 1020000, '耗时应来自起止时刻');
+    assert.equal(row.nudges, 1, '催促次数应一并记下');
+    assert.equal(doc.sealed.E09.ok, true, '答案 sha256 应复核通过');
+    assert.equal(JSON.parse(readFileSync(join(out, 'scores.json'), 'utf8')).results.length, 2, 'scores.json 应落两条结果');
+    record.cases.E09.answerSha256 = '0'.repeat(64);
+    writeFileSync(join(out, 'run.json'), JSON.stringify(record, null, 2));
+    assert.throws(() => scoreCommand({ root: ROOT, runDir: out, cases, answers }), /sha256/u, '答案在派单后被改过必须报错');
+    return '发现原文算分写 scores.json、附耗时与催促、复核答案 sha256，漂移即报错';
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+function c268HardeningReportsOverlapDuplicatesAndTamper() {
+  const overlap = validateLayout({ test: ['E01', 'E01'] }, [], new Set(['E01']));
+  const unknown = validateLayout({ test: ['E01'] }, ['E99'], new Set(['E01']));
+  assert.ok(has(overlap, '两段'), '同一 id 进两段必须报错');
+  assert.ok(has(unknown, 'E99'), 'gateCovered 写不存在的 id 必须报错');
+  assert.deepEqual(validateCases(readCases(ROOT)), [], '仓库清单本身应无重叠、无拼错');
+  const dup = parseArgs(['--prepare', '--case', 'E09', '--case', 'E08', '--out', 'C:/tmp/r']);
+  assert.ok(has(dup.errors, '--case'), '重复取值必须报错');
+  const out = mkdtempSync(join(tmpdir(), 'review-eval-clean-'));
+  try {
+    const fake = fakeGit();
+    const tampered = { cases: { E09: { head: '1d2fd67', worktree: 'D:\\elsewhere\\not-a-snapshot' } } };
+    writeFileSync(join(out, 'run.json'), JSON.stringify(tampered));
+    const refused = cleanupRun({ out, git: fake.git });
+    assert.ok(has(refused.problems, '拒绝删除'), '改指向的工作树必须拒绝删除');
+    assert.ok(!fake.calls.some((call) => call.startsWith('worktree remove')), '被拒的那条不许真的删');
+    return '分段重叠、拼错的 gateCovered、重复取值、被手改的清理记录都报错且不删错';
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
 const CHECKS = [
   ['C260', c260ArgumentsAreParsed],
   ['C261', c261CasesAreConsistent],
   ['C262', c262ReachabilityFailsLoudly],
   ['C263', c263PrepareRestoresSnapshotWithoutAnswers],
   ['C264', c264PrepareRefusesMissingHead],
+  ['C265', c265HitNeedsFileAndIdentifiers],
+  ['C266', c266SectionControlAndOverrides],
+  ['C267', c267ScoreCommandWritesTableAndSeals],
+  ['C268', c268HardeningReportsOverlapDuplicatesAndTamper],
 ];
 
 let passed = 0;
