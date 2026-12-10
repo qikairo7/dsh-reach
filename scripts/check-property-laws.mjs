@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { readFile } from 'node:fs/promises';
+
 import * as fc from 'fast-check';
 
 import { cleanMarkdown, htmlToText } from '../src/clean.ts';
@@ -9,6 +11,7 @@ import { mapBingSearch, unwrapBingUrl } from '../src/providers/bing.ts';
 import { normalizeUrl } from '../src/quality.ts';
 import { parseQuerySyntax } from '../src/query.ts';
 import { SETTINGS_SPEC, resolveSettings } from '../src/settings.ts';
+import { clock } from '../src/tools/bili/normalize.ts';
 import { renderSubtitles } from '../src/tools/bili/subtitles.ts';
 import { GraphQLOperation } from '../src/tools/x/graphql.ts';
 import { searchTweets } from '../src/tools/x/search.ts';
@@ -241,6 +244,28 @@ invariant('C330', async () => {
   const signed = material.generate('GET', '/i/api/graphql/x', 1_700_000_000, 7);
   equal(signed, material.generate('GET', '/i/api/graphql/x', 1_700_000_000, 7), 'the same inputs must sign the same payload');
   ok(/^[A-Za-z0-9+/]+$/u.test(signed), 'the signature must be base64 without padding');
+  const paths = fc.webUrl().map((url) => new URL(url).pathname);
+  await fc.assert(
+    fc.property(
+      fc.constantFrom('GET', 'POST'),
+      paths,
+      fc.integer({ min: 0, max: 4_294_967_295 }),
+      fc.integer({ min: 0, max: 255 }),
+      (method, path, timeNow, randomByte) => {
+        const first = material.generate(method, path, timeNow, randomByte);
+        const decoded = Buffer.from(first, 'base64');
+        const later = Buffer.from(material.generate(method, path, (timeNow + 1) & 0xffffffff, randomByte), 'base64');
+        const digestAt = 1 + material.keyBytes.length + 4;
+        equal(decoded[0], randomByte, 'the explicit random byte must lead the decoded payload');
+        equal(decoded[1], material.keyBytes[0] ^ randomByte, 'the key must be masked with the random byte');
+        equal(decoded.length, material.keyBytes.length + 22, 'the payload must be key, time, digest and the extra byte');
+        ok(
+          !later.slice(digestAt, digestAt + 16).equals(decoded.slice(digestAt, digestAt + 16)),
+          'the digest must still cover the signing time',
+        );
+      },
+    ),
+  );
 });
 
 invariant('C331', async () => {
@@ -265,9 +290,70 @@ invariant('C331', async () => {
   equal(calls[1].variables.product, 'Top', 'an unknown sort must fall back to the Top product');
   const looping = await searchTweets(client, { query: 'quiet harbor', cursor: 'next-cursor' });
   equal(looping.cursor, null, 'a cursor equal to the one asked for must not be followed again');
+  const queryArb = fc
+    .array(fc.constantFrom('quiet', 'harbor', 'storm', 'morning', '类型', '测试'), { minLength: 1, maxLength: 4 })
+    .map((words) => words.join(' '));
+  const sortArb = fc.oneof(
+    fc.constantFrom('general', 'latest', 'top', 'bogus'),
+    fc.stringMatching(/[a-z]{1,8}/u).filter((sort) => sort !== 'latest'),
+  );
+  const cursorArb = fc.option(fc.constantFrom('c1', 'c2', 'c3'), { nil: undefined });
+  const entryArb = fc.oneof(
+    fc.record({
+      kind: fc.constant('tweet'),
+      restId: fc.integer({ min: 1, max: 9_999_999 }).map((value) => String(value)),
+      text: fc.string({ maxLength: 60 }),
+    }),
+    fc.record({ kind: fc.constant('cursor'), value: fc.constantFrom('c1', 'c2', 'c3') }),
+  );
+  const lineOf = (entry, index) =>
+    entry.kind === 'tweet'
+      ? {
+          entryId: `tweet-${index}`,
+          content: { itemContent: { tweet_results: { result: { rest_id: entry.restId, legacy: { full_text: entry.text } } } } },
+        }
+      : { entryId: `cursor-bottom-${index}`, content: { cursorType: 'Bottom', value: entry.value } };
+  await fc.assert(
+    fc.asyncProperty(queryArb, sortArb, cursorArb, fc.array(entryArb, { maxLength: 6 }), async (query, sort, cursor, generated) => {
+      const timeline = {
+        data: { search_by_raw_query: { search_timeline: { timeline: { instructions: [{ entries: generated.map(lineOf) }] } } } },
+      };
+      const calls = [];
+      const client = {
+        graphqlPostQuery: async (operation, variables, options) => {
+          calls.push({ operation, variables, options });
+          return timeline;
+        },
+      };
+      const result = await searchTweets(client, { query, sort, cursor });
+      equal(calls[0].variables.product, sort === 'latest' ? 'Latest' : 'Top', 'the sort must map through the product table');
+      equal(calls[0].variables.rawQuery, query, 'the query must reach rawQuery verbatim');
+      equal(calls[0].variables.querySource, 'typed_query', 'the search must declare a typed query source');
+      equal(calls[0].variables.cursor, cursor, 'the requested cursor must be forwarded when present');
+      equal(calls[0].variables.count, 20, 'the default count must be forwarded');
+      equal(new URL(String(calls[0].options.referer)).searchParams.get('q'), query, 'the referer must carry the query');
+      const tweets = generated.filter((entry) => entry.kind === 'tweet');
+      same(
+        result.results.map((tweet) => tweet.id),
+        tweets.map((entry) => entry.restId),
+        'tweet entries must normalize in order with their rest ids',
+      );
+      same(
+        result.results.map((tweet) => tweet.text),
+        tweets.map((entry) => (entry.text === '' ? null : entry.text)),
+        'tweet text must come from full_text, empty normalizing to null',
+      );
+      const bottom = generated.find((entry) => entry.kind === 'cursor');
+      equal(
+        result.cursor,
+        bottom !== undefined && bottom.value !== cursor ? bottom.value : null,
+        'the bottom cursor must come back unless it was the one asked for',
+      );
+    }),
+  );
 });
 
-invariant('C332', () => {
+invariant('C332', async () => {
   const search = new GraphQLOperation('SearchTimeline');
   equal(search.fieldToggles(), null, 'SearchTimeline must keep the browser field-toggle list');
   const fallback = GraphQLOperation.prototype.fieldToggles.call({ name: 'OtherTimeline', meta: search.meta });
@@ -276,6 +362,21 @@ invariant('C332', () => {
   ok(
     Object.values(fallback).every((value) => typeof value === 'boolean'),
     'every toggle must fall back to a boolean',
+  );
+  const registry = JSON.parse(await readFile(new URL('../src/tools/x/static/graphql.json', import.meta.url), 'utf8'));
+  const missing = 'gate_probe_toggle_not_in_defaults';
+  ok(registry.featureDefaults[missing] === undefined, 'the probe key must stay outside featureDefaults for the fallback to have a sample');
+  const toggleKeys = [...new Set(search.meta.fieldToggles)];
+  await fc.assert(
+    fc.property(fc.array(fc.constantFrom(...toggleKeys), { maxLength: 12 }), (keys) => {
+      const unique = [...new Set([...keys, missing])];
+      const fallback = GraphQLOperation.prototype.fieldToggles.call({ name: 'OtherTimeline', meta: { fieldToggles: unique } });
+      same(
+        fallback,
+        Object.fromEntries(unique.map((key) => [key, registry.featureDefaults[key] ?? false])),
+        'the fallback must map declared toggles through the registry defaults and default unknown keys to false',
+      );
+    }),
   );
 });
 
@@ -304,9 +405,52 @@ invariant('C333', async () => {
     'an unclosed block must still be mapped',
   );
   same(mapBingSearch(serp, '天气预报').sources, [], 'a Chinese query with no overlapping titles must return nothing');
+  const blockOf = (url, text) => `<li class="b_algo"><h2><a href="${url}">${text}</a></h2><p>${text}</p></li>`;
+  await fc.assert(
+    fc.property(
+      fc.webUrl().filter((url) => !/bing\.com\/ck\/a/iu.test(url)),
+      (url) => {
+        equal(unwrapBingUrl(url), url, 'a plain url must be handed back untouched');
+      },
+    ),
+  );
+  await fc.assert(
+    fc.property(fc.array(fc.webUrl(), { minLength: 3, maxLength: 3 }), fc.array(fc.nat(2), { maxLength: 8 }), (pool, picks) => {
+      const blocks = picks
+        .map((pick) => `<li class="b_algo"><h2><a href="${pool[pick]}">quiet harbor guide</a></h2><p>quiet harbor news</p></li>`)
+        .join('');
+      const mapped = mapBingSearch(blocks, 'quiet harbor').sources.map((source) => source.url);
+      const expected = [];
+      const seen = new Set();
+      for (const pick of picks) {
+        if (!seen.has(pool[pick])) {
+          seen.add(pool[pick]);
+          expected.push(pool[pick]);
+        }
+      }
+      same(mapped, expected, 'sources must be the first occurrence of each distinct url, in order');
+    }),
+  );
+  await fc.assert(
+    fc.property(
+      fc.array(
+        fc.webUrl().filter((url) => !url.includes('"') && !url.includes('<') && !url.includes('>')),
+        { maxLength: 3 },
+      ),
+      (urls) => {
+        const tail = 'https://tail.example/unclosed';
+        const html = `${urls.map((url) => blockOf(url, 'quiet harbor guide')).join('')}${blockOf(tail, 'quiet harbor tail').replace('</li>', '')}`;
+        same(
+          mapBingSearch(html, 'quiet harbor').sources.map((source) => source.url),
+          [...new Set(urls), tail],
+          'a block left unclosed at the end must still be mapped',
+        );
+      },
+    ),
+  );
 });
 
-invariant('C334', () => {
+invariant('C334', async () => {
   const direct = { intentRouting: false, chineseSearchOrder: ['bing'], defaultSearchOrder: ['bing', 'tavily'] };
   same(
     fastOrder('github.com/acme/tools', direct, 'general'),
@@ -323,9 +467,71 @@ invariant('C334', () => {
   ok(rendered.includes('已截断于 160 字'), 'a long subtitle track must be cut with a marker');
   ok(rendered.split('\n').length < lines.length, 'the cut must drop the lines past the limit');
   same(renderSubtitles([{ ...track, lines: [] }], 160), '', 'a track with no usable lines must render nothing');
+  const providerOrderArb = fc.array(fc.constantFrom('bing', 'tavily', 'keenable', 'exa'), { maxLength: 4 });
+  const slugWord = fc.nat(100).map((n) => `w${n}`);
+  await fc.assert(
+    fc.property(
+      fc.tuple(slugWord, slugWord).map(([owner, repo]) => `${owner}/${repo}`),
+      providerOrderArb,
+      (slug, order) => {
+        const settings = { intentRouting: false, chineseSearchOrder: ['bing'], defaultSearchOrder: order };
+        same(
+          [...fastOrder(slug, settings, 'general')],
+          ['github', ...order.filter((id) => id !== 'github')],
+          'a repo-slug query must move github to the front',
+        );
+      },
+    ),
+  );
+  const lineArb = fc.record({
+    from: fc.nat(86_400),
+    to: fc.nat(86_400),
+    content: fc
+      .string({ maxLength: 40 })
+      .filter((content) => !content.includes('截断') && !content.includes('\n') && !content.includes('\r')),
+  });
+  const rowOf = (line) => `[${clock(line.from)}] ${line.content}`;
+  await fc.assert(
+    fc.property(fc.array(lineArb, { minLength: 1, maxLength: 12 }), fc.integer({ min: 24, max: 220 }), (lines, maxChars) => {
+      const track = { lan: 'en', name: 'track', url: 'https://acme.example/srt', lines };
+      const header = '【字幕】可选：track（正文用 track）';
+      const rows = lines.map(rowOf);
+      let used = header.length;
+      let kept = 0;
+      for (const row of rows) {
+        if (used + row.length + 1 > maxChars) break;
+        used += row.length + 1;
+        kept += 1;
+      }
+      const renderedRows = renderSubtitles([track], maxChars).split('\n');
+      const cut = renderedRows.at(-1).includes('已截断于');
+      const body = cut ? renderedRows.slice(1, -1) : renderedRows.slice(1);
+      same(body, rows.slice(0, kept), 'the cut render must keep exactly the greedy prefix of independently computed rows');
+      equal(cut, kept < lines.length, 'the marker must appear exactly when a line was dropped');
+      equal(renderedRows[0], header, 'the header must be composed from the track name');
+      if (cut) equal(renderedRows.at(-1), `（字幕过长，已截断于 ${maxChars} 字）`, 'the cut marker must name the budget');
+    }),
+    { numRuns: 600 },
+  );
+  const boundaryTrack = { lan: 'en', name: 'track', url: 'https://acme.example/srt', lines: [{ from: 0, to: 1, content: 'x' }] };
+  const boundaryHeader = '【字幕】可选：track（正文用 track）';
+  const boundaryRow = '[00:00] x';
+  const fit = boundaryHeader.length + boundaryRow.length + 1;
+  same(
+    renderSubtitles([boundaryTrack], fit).split('\n'),
+    [boundaryHeader, boundaryRow],
+    'a row that exactly fills the budget must survive the strict boundary check',
+  );
+  ok(
+    renderSubtitles([boundaryTrack], fit - 1)
+      .split('\n')
+      .at(-1)
+      .includes('已截断于'),
+    'one character less must cut the same row',
+  );
 });
 
-invariant('C335', () => {
+invariant('C335', async () => {
   const signer = loadPlatformModule('sign.js');
   let message = '';
   try {
@@ -334,6 +540,34 @@ invariant('C335', () => {
     message = String(error.message);
   }
   equal(message, '签名的隔离上下文不执行服务端下发的程序', 'the sandbox must refuse to run a server-issued program');
+  await fc.assert(
+    fc.property(
+      fc.string({ maxLength: 60 }),
+      fc.constantFrom('__$c', '_dsf'),
+      fc.array(fc.integer({ min: 0, max: 255 }), { maxLength: 8 }),
+      (program, marker, input) => {
+        try {
+          signer.runDsfProgram(`${program}${marker}${program}`, input);
+          return false;
+        } catch (error) {
+          return String(error.message) === '签名的隔离上下文不执行服务端下发的程序';
+        }
+      },
+    ),
+  );
+  await fc.assert(
+    fc.property(
+      fc.string({ maxLength: 60 }).filter((program) => !program.includes('__$c') && !program.includes('_dsf')),
+      (program) => {
+        try {
+          signer.runDsfProgram(program, [1, 2, 3]);
+          return false;
+        } catch (error) {
+          return String(error.message) === 'Creator DS program is missing or invalid';
+        }
+      },
+    ),
+  );
 });
 
 invariant('C493', async () => {
