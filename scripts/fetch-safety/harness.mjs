@@ -1,6 +1,114 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 
 import { HttpFetchProvider } from '../../src/providers/http.ts';
+import { registerProviderManagementRoutes, registerSearchHealthRoute } from '../../src/health.ts';
+
+export const STUBBED_FETCH = () => {
+  throw new Error('offline gate: fetch is stubbed out while this gate runs');
+};
+
+export const REAL_FETCH = globalThis.fetch;
+
+export const loopbackFetch = (input, init) => {
+  const url = new URL(typeof input === 'string' ? input : input.url);
+  if (url.hostname !== '127.0.0.1') throw new Error(`offline gate: only loopback exchanges are allowed, got ${url.hostname}`);
+  return REAL_FETCH(input, init);
+};
+
+export async function startLoopback(handler) {
+  const sockets = new Set();
+  const server = createServer(handler);
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+  await new Promise((accept, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      accept();
+    });
+  });
+  const address = server.address();
+  assert.ok(address !== null && typeof address === 'object', '回环服务没有地址');
+  return {
+    origin: `http://127.0.0.1:${address.port}`,
+    async close() {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((done) => server.close(done));
+    },
+  };
+}
+
+export function managementRoutes(options = {}) {
+  const routes = [];
+  const state = { decision: { peer: {} }, calls: 0 };
+  const webContext = {
+    webServer: {
+      register(route) {
+        routes.push(route);
+        return () => {};
+      },
+    },
+    get(name) {
+      if (name !== 'connection') return undefined;
+      return {
+        admit(_request) {
+          state.calls += 1;
+          if (state.decision instanceof Error) throw state.decision;
+          return state.decision;
+        },
+      };
+    },
+    plugin(spec) {
+      spec.apply(webContext);
+    },
+  };
+  const ctx = {
+    inject(names, callback) {
+      assert.deepEqual(names, ['webServer']);
+      callback(webContext);
+    },
+  };
+  registerProviderManagementRoutes(ctx, {
+    settings: () => ({
+      requestTimeoutMs: 5_000,
+      siliconflow: { enabled: true, apiKeyEnv: 'SILICONFLOW_API_KEY', baseURL: 'https://api.siliconflow.example/v1' },
+      ...options.settings,
+    }),
+    resolveKey: async () => undefined,
+  });
+  registerSearchHealthRoute(ctx, {
+    providers: {
+      keenable: {
+        available: () => true,
+        ready: async () => true,
+        search: async () => ({ sources: [{ url: 'https://example.com/' }], truncated: false }),
+      },
+    },
+    settings: () => ({ requestTimeoutMs: 5_000 }),
+  });
+  assert.equal(routes.length, 3, '三条管理路由必须都注册');
+  return { routes, state };
+}
+
+export async function startManagementServer({ routes }) {
+  return startLoopback((request, response) => {
+    const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+    const route = routes.find((candidate) => candidate.path === path);
+    if (route === undefined) {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+    Promise.resolve(route.handler(request, response)).catch(() => {
+      if (!response.headersSent) response.writeHead(500);
+      response.end();
+    });
+  });
+}
 
 export const PUBLIC_LOOKUP = async () => [{ address: '93.184.216.34', family: 4 }];
 

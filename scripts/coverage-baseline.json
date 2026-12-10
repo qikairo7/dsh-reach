@@ -32,9 +32,7 @@
   "src/news.ts": [77],
   "src/officialDocs.ts": [],
   "src/pinnedFetch.ts": [],
-  "src/probe.ts": [
-    87, 88, 89, 90, 91, 92, 93, 107, 110, 113, 120, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 153, 154
-  ],
+  "src/probe.ts": [87, 88, 89, 90, 91, 92, 93, 137, 138, 139, 140],
   "src/providerRunner.ts": [158, 162, 163, 164, 165, 166, 167, 181, 188, 255, 256],
   "src/providers/aihot.ts": [],
   "src/providers/anysearch.ts": [57, 88, 170],

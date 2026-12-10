@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import http from 'node:http';
 import https from 'node:https';
 import { readdirSync } from 'node:fs';
@@ -17,7 +16,6 @@ import { fetchPinned } from '../src/pinnedFetch.ts';
 import { HttpFetchProvider } from '../src/providers/http.ts';
 import { AutoFetchProvider } from '../src/providers/router.ts';
 import { AnySearchProvider } from '../src/providers/anysearch.ts';
-import { registerProviderManagementRoutes, registerSearchHealthRoute } from '../src/health.ts';
 import { isRecoverable, webError } from '../src/errors.ts';
 import { sandboxGlobalType, sandboxReadThrows, sandboxRequireThrows } from '../src/tools/xhs/vm.ts';
 import { readSubtitleTracks } from '../src/tools/bili/subtitles.ts';
@@ -37,20 +35,23 @@ import {
   c292ZhihuSupplementRethrowsCancellation,
   c293RouterDeadlineRewritesToFetchTimeout,
   c294OversizeResponseCancelsBeforeReading,
+  c340ProbeRejectsBeforeAnyExchange,
 } from './fetch-safety/cases.mjs';
-import { fakeRequest, httpSettings, providerWith, PUBLIC_LOOKUP, routerSettings, textResponse } from './fetch-safety/harness.mjs';
+import {
+  fakeRequest,
+  httpSettings,
+  loopbackFetch,
+  managementRoutes,
+  providerWith,
+  PUBLIC_LOOKUP,
+  routerSettings,
+  startLoopback,
+  startManagementServer,
+  STUBBED_FETCH,
+  textResponse,
+} from './fetch-safety/harness.mjs';
 
-const STUBBED_FETCH = () => {
-  throw new Error('offline gate: fetch is stubbed out while this gate runs');
-};
-const REAL_FETCH = globalThis.fetch;
 globalThis.fetch = STUBBED_FETCH;
-
-const loopbackFetch = (input, init) => {
-  const url = new URL(typeof input === 'string' ? input : input.url);
-  if (url.hostname !== '127.0.0.1') throw new Error(`offline gate: only loopback exchanges are allowed, got ${url.hostname}`);
-  return REAL_FETCH(input, init);
-};
 
 const PUBLIC_SUBTITLE_URL = 'https://93.184.216.34/bfs/subtitle/x.json';
 
@@ -86,31 +87,6 @@ function byteStream(total) {
   });
 }
 
-async function startLoopback(handler) {
-  const sockets = new Set();
-  const server = createServer(handler);
-  server.on('connection', (socket) => {
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
-  });
-  await new Promise((accept, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject);
-      accept();
-    });
-  });
-  const address = server.address();
-  assert.ok(address !== null && typeof address === 'object', '回环服务没有地址');
-  return {
-    origin: `http://127.0.0.1:${address.port}`,
-    async close() {
-      for (const socket of sockets) socket.destroy();
-      await new Promise((done) => server.close(done));
-    },
-  };
-}
-
 async function withEscapeHatch(fn) {
   const previous = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
   process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = '1';
@@ -133,74 +109,6 @@ function fakeFetchProvider(name, calls, { fail } = {}) {
       return { url: `https://${name}.example/`, statusCode: 200, body: { kind: 'text', content: name }, truncated: false };
     },
   };
-}
-
-function managementRoutes(options = {}) {
-  const routes = [];
-  const state = { decision: { peer: {} }, calls: 0 };
-  const webContext = {
-    webServer: {
-      register(route) {
-        routes.push(route);
-        return () => {};
-      },
-    },
-    get(name) {
-      if (name !== 'connection') return undefined;
-      return {
-        admit(_request) {
-          state.calls += 1;
-          if (state.decision instanceof Error) throw state.decision;
-          return state.decision;
-        },
-      };
-    },
-    plugin(spec) {
-      spec.apply(webContext);
-    },
-  };
-  const ctx = {
-    inject(names, callback) {
-      assert.deepEqual(names, ['webServer']);
-      callback(webContext);
-    },
-  };
-  registerProviderManagementRoutes(ctx, {
-    settings: () => ({
-      requestTimeoutMs: 5_000,
-      siliconflow: { enabled: true, apiKeyEnv: 'SILICONFLOW_API_KEY', baseURL: 'https://api.siliconflow.example/v1' },
-      ...options.settings,
-    }),
-    resolveKey: async () => undefined,
-  });
-  registerSearchHealthRoute(ctx, {
-    providers: {
-      keenable: {
-        available: () => true,
-        ready: async () => true,
-        search: async () => ({ sources: [{ url: 'https://example.com/' }], truncated: false }),
-      },
-    },
-    settings: () => ({ requestTimeoutMs: 5_000 }),
-  });
-  assert.equal(routes.length, 3, '三条管理路由必须都注册');
-  return { routes, state };
-}
-
-async function startManagementServer({ routes }) {
-  return startLoopback((request, response) => {
-    const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
-    const route = routes.find((candidate) => candidate.path === path);
-    if (route === undefined) {
-      response.writeHead(404);
-      response.end();
-      return;
-    }
-    Promise.resolve(route.handler(request, response)).catch(() => {
-      if (!response.headersSent) response.writeHead(500);
-      response.end();
-    });
-  });
 }
 
 export async function a9HttpHelpersOwnTheWirePolicy() {
@@ -1224,8 +1132,8 @@ const CHECKS = {
   C292: c292ZhihuSupplementRethrowsCancellation,
   C293: c293RouterDeadlineRewritesToFetchTimeout,
   C294: c294OversizeResponseCancelsBeforeReading,
+  C340: c340ProbeRejectsBeforeAnyExchange,
 };
-
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   let passed = 0;
