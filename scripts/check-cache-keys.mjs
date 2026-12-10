@@ -354,6 +354,40 @@ async function d16CacheFieldMapIsDeclaredOnce() {
   }
 }
 
+async function c329CacheExpiryAndRealtimeWrite() {
+  const cache = new TtlLruCache();
+  cache.set('fresh', 'value', 4);
+  equal(cache.get('fresh', 60_000), 'value', 'a live entry was not readable');
+  const realNow = Date.now;
+  Date.now = () => realNow() + 60_000;
+  try {
+    equal(cache.get('fresh', 1_000), undefined, 'an expired entry was still served');
+    equal(cache.entries.size, 0, 'an expired entry was left in the store');
+  } finally {
+    Date.now = realNow;
+  }
+  cache.set('a', 1, 4);
+  cache.set('b', 2, 4);
+  cache.clear();
+  equal(cache.entries.size, 0, 'clear() left entries behind');
+  equal(cache.get('a', 60_000), undefined, 'clear() left an entry readable');
+
+  const settings = routerSettings();
+  const router = new AutoSearchProvider({ settings: () => settings, providers: {} });
+  const body = { rates: { CNY: 7.12 }, time_last_update_utc: 'Wed, 10 Dec 2026 00:00:00 +0000' };
+  const rate = new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  const realtime = await withFakeFetch(
+    async () => rate,
+    () => router.search({ query: '美元兑人民币汇率' }),
+  );
+  ok(realtime !== undefined && realtime.sources.length === 1, 'the realtime rate was not returned as a source');
+  equal(
+    await router.search({ query: '美元兑人民币汇率' }),
+    realtime,
+    'a repeated realtime query was not served from the cache just written',
+  );
+}
+
 const CHECKS = [
   ['C6', c6ResultAffectingSettingsInFingerprint],
   ['C7', c7CacheControlFieldsStayOut],
@@ -361,6 +395,7 @@ const CHECKS = [
   ['C53', c53SemanticDedupeStaysInsideOneDomain],
   ['D16', d16CacheRules],
   ['D16b', d16CacheFieldMapIsDeclaredOnce],
+  ['C329', c329CacheExpiryAndRealtimeWrite],
 ];
 
 let passed = 0;

@@ -15,7 +15,7 @@
     "C67",
     "C69"
   ],
-  "scripts/check-cache-keys.mjs": ["C26", "C53", "C6", "C7", "D16", "D16b"],
+  "scripts/check-cache-keys.mjs": ["C26", "C329", "C53", "C6", "C7", "D16", "D16b"],
   "scripts/check-commit-title.mjs": ["C113", "C114", "C115", "C116", "C117"],
   "scripts/check-coverage.mjs": ["C202", "C203", "C204", "C270", "C271", "C272", "C273", "C274", "C275"],
   "scripts/check-credential-leaks.mjs": ["L1", "L2", "L3", "L4", "L5"],
@@ -119,7 +119,22 @@
     "C238"
   ],
   "scripts/check-properties.mjs": ["D29a", "D29b", "D29c", "D29d"],
-  "scripts/check-property-laws.mjs": ["Q01", "Q02", "Q03", "Q04", "Q05", "Q06", "Q07", "Q08"],
+  "scripts/check-property-laws.mjs": [
+    "C330",
+    "C331",
+    "C332",
+    "C333",
+    "C334",
+    "C335",
+    "Q01",
+    "Q02",
+    "Q03",
+    "Q04",
+    "Q05",
+    "Q06",
+    "Q07",
+    "Q08"
+  ],
   "scripts/check-provider-contract.mjs": [
     "A1",
     "A2",
