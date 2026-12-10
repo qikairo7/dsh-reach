@@ -49,7 +49,7 @@ function recordBalance(response: Response | undefined, observed: number): void {
   const raw = response?.headers?.get?.('x-c4-balance');
   if (raw === null || raw === undefined || raw.trim().length === 0) return;
   const remaining = Number(raw);
-  if (Number.isFinite(remaining)) recordProviderUsage(CRAWL4AI_PROVIDER_ID, { remaining }, observed);
+  if (Number.isFinite(remaining)) recordProviderUsage(CRAWL4AI_PROVIDER_ID, { remaining }, observed, Date.now());
 }
 
 export function mapCrawl4aiSearch(data: unknown, maxChars = 800): WebSearchResult {

@@ -292,14 +292,14 @@ async function c53SemanticDedupeStaysInsideOneDomain() {
   const normalized = new QualityEngine({
     settings: mergeSettings,
     providers: mergeProviders,
-    runner: new ProviderRunner({ settings: mergeSettings, providers: mergeProviders }),
+    runner: new ProviderRunner({ settings: mergeSettings, providers: mergeProviders, clock: Date.now }),
   });
   const outcome = await normalized.search({ query: 'quiet harbor', maxResults: 10 });
   equal(outcome.sources.length, 1, 'a www / tracking-parameter / fragment variant of one page was not merged into one source');
 }
 
 async function d16CacheRules() {
-  const cache = new ResultCache('search');
+  const cache = new ResultCache('search', Date.now);
   const writable = { searchCacheTtlMs: 60_000, searchCacheMaxEntries: 5 };
   cache.write('k', 'value', writable);
   equal(cache.read('k', writable), 'value', 'a fresh entry was not readable');
@@ -308,7 +308,7 @@ async function d16CacheRules() {
   }
 
   for (const capacity of [0, -1, 1.5, Number.NaN, undefined]) {
-    const bounded = new ResultCache('search');
+    const bounded = new ResultCache('search', Date.now);
     bounded.write('k', 'value', { searchCacheTtlMs: 60_000, searchCacheMaxEntries: capacity });
     equal(
       bounded.read('k', { searchCacheTtlMs: 60_000, searchCacheMaxEntries: 5 }),
@@ -317,25 +317,25 @@ async function d16CacheRules() {
     );
   }
 
-  const evicting = new ResultCache('search');
+  const evicting = new ResultCache('search', Date.now);
   for (const key of ['a', 'b', 'c']) evicting.write(key, key, { searchCacheTtlMs: 60_000, searchCacheMaxEntries: 2 });
   equal(evicting.read('a', { searchCacheTtlMs: 60_000, searchCacheMaxEntries: 2 }), undefined, 'the oldest entry was not evicted');
   equal(evicting.read('c', { searchCacheTtlMs: 60_000, searchCacheMaxEntries: 2 }), 'c', 'the newest entry was lost');
 
-  const raw = new TtlLruCache();
+  const raw = new TtlLruCache(Date.now);
   raw.set('a', 1, 1);
   equal(raw.get('a', 0), undefined, 'the raw TTL cache served an entry under a zero TTL');
 
   let threw = undefined;
   try {
-    new ResultCache('realtime');
+    new ResultCache('realtime', Date.now);
   } catch (error) {
     threw = error;
   }
   ok(threw instanceof TypeError, 'an unknown cache capability did not throw a TypeError at construction');
   ok(/unknown cache capability/u.test(threw.message), `the unknown-capability error lost its message: ${threw.message}`);
 
-  const scoped = new ResultCache('fetch');
+  const scoped = new ResultCache('fetch', Date.now);
   scoped.write('k', 'fetch-first', { fetchCacheTtlMs: 60_000, fetchCacheMaxEntries: 5, searchCacheMaxEntries: 0 });
   equal(
     scoped.read('k', { fetchCacheTtlMs: 60_000, fetchCacheMaxEntries: 5 }),
@@ -355,17 +355,15 @@ async function d16CacheFieldMapIsDeclaredOnce() {
 }
 
 async function c329CacheExpiryAndRealtimeWrite() {
-  const cache = new TtlLruCache();
+  const cache = new TtlLruCache(Date.now);
   cache.set('fresh', 'value', 4);
   equal(cache.get('fresh', 60_000), 'value', 'a live entry was not readable');
-  const realNow = Date.now;
-  Date.now = () => realNow() + 60_000;
-  try {
-    equal(cache.get('fresh', 1_000), undefined, 'an expired entry was still served');
-    equal(cache.entries.size, 0, 'an expired entry was left in the store');
-  } finally {
-    Date.now = realNow;
-  }
+  let shifted = Date.now();
+  const expiring = new TtlLruCache(() => shifted);
+  expiring.set('fresh', 'value', 4);
+  shifted += 60_000;
+  equal(expiring.get('fresh', 1_000), undefined, 'an expired entry was still served');
+  equal(expiring.entries.size, 0, 'an expired entry was left in the store');
   cache.set('a', 1, 4);
   cache.set('b', 2, 4);
   cache.clear();
@@ -388,6 +386,19 @@ async function c329CacheExpiryAndRealtimeWrite() {
   );
 }
 
+async function c450FakeClockCacheExpiry() {
+  let now = 1_000_000;
+  const cache = new TtlLruCache(() => now);
+  cache.set('hit', 'value', 5);
+  equal(cache.get('hit', 60_000), 'value', 'an entry written at the fake now was not readable while the fake clock stood still');
+  now += 60_001;
+  equal(cache.get('hit', 60_000), undefined, 'an entry stayed readable after the fake clock walked past its TTL');
+  equal(cache.entries.size, 0, 'the expired entry survived on the fake clock');
+  now = 1_000_000;
+  cache.set('hit', 'again', 5);
+  equal(cache.get('hit', 60_000), 'again', 'a fresh entry written at the reset fake now was not readable');
+}
+
 const CHECKS = [
   ['C6', c6ResultAffectingSettingsInFingerprint],
   ['C7', c7CacheControlFieldsStayOut],
@@ -396,6 +407,7 @@ const CHECKS = [
   ['D16', d16CacheRules],
   ['D16b', d16CacheFieldMapIsDeclaredOnce],
   ['C329', c329CacheExpiryAndRealtimeWrite],
+  ['C450', c450FakeClockCacheExpiry],
 ];
 
 let passed = 0;

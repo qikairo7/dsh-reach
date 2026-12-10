@@ -119,7 +119,7 @@ async function keenableQuota({ providerId, settings, providers }: QuotaContext) 
     const result = await provider.search({ query: 'DeepSeek Harness', maxResults: 1 }, AbortSignal.timeout(probeTimeoutMs(settings)));
     const reading = result?.usage;
     const usage = isRecord(reading) ? reading : undefined;
-    if (usage !== undefined) recordProviderUsage(providerId, usage, observed);
+    if (usage !== undefined) recordProviderUsage(providerId, usage, observed, Date.now());
     const remaining = Number(usage?.credits_remaining);
     if (Number.isFinite(remaining)) {
       return {

@@ -14,7 +14,7 @@
     "C67",
     "C69"
   ],
-  "scripts/check-cache-keys.mjs": ["C26", "C329", "C53", "C6", "C7", "D16", "D16b"],
+  "scripts/check-cache-keys.mjs": ["C26", "C329", "C450", "C53", "C6", "C7", "D16", "D16b"],
   "scripts/check-commit-title.mjs": ["C113", "C114", "C115", "C116", "C117"],
   "scripts/check-coverage.mjs": ["C202", "C203", "C204", "C270", "C271", "C272", "C273", "C274", "C275"],
   "scripts/check-credential-leaks.mjs": ["L1", "L2", "L3", "L4", "L5"],
@@ -289,7 +289,7 @@
     "D34",
     "D5"
   ],
-  "scripts/check-scheduling.mjs": ["S2", "S3", "S4", "S5", "S6"],
+  "scripts/check-scheduling.mjs": ["C451", "S2", "S3", "S4", "S5", "S6"],
   "scripts/check-settings-spec.mjs": ["A16", "A17", "A19", "C135", "C54", "D1", "D17", "D2", "D25", "D3", "D4"],
   "scripts/check-translation-pairs.mjs": ["C169", "C170", "C171", "C172", "C177", "C178"],
   "scripts/check-ui-contract.mjs": [

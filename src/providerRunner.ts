@@ -1,4 +1,5 @@
 import { FAILURE_CLASSES, classifyFailure, errorMessage, failureStatus, isRecoverable, webError } from './errors.ts';
+import type { Clock } from './deadline.ts';
 import { providerSettings } from './settings.ts';
 
 type Capability = 'search' | 'fetch';
@@ -50,8 +51,8 @@ function allowedFailureClasses(settings: RunnerSettings): Set<string> {
   return new Set(settings.fallbackFailureClasses ?? FAILURE_CLASSES);
 }
 
-function cooldownUntil(settings: RunnerSettings): number {
-  return Date.now() + (settings.breakerCooldownMs ?? 300_000);
+function cooldownUntil(settings: RunnerSettings, now: number): number {
+  return now + (settings.breakerCooldownMs ?? 300_000);
 }
 
 function credentialReference(settings: RunnerSettings, name: string): string | undefined {
@@ -62,10 +63,12 @@ function credentialReference(settings: RunnerSettings, name: string): string | u
 export class ProviderHealth {
   declare state: Map<string, BreakerState>;
   declare stamp: number;
+  declare clock: Clock;
 
-  constructor() {
+  constructor(clock: Clock) {
     this.state = new Map();
     this.stamp = 0;
+    this.clock = clock;
   }
 
   blocked(name: string, reference: string | undefined): boolean {
@@ -75,7 +78,7 @@ export class ProviderHealth {
       this.state.delete(name);
       return false;
     }
-    if (Date.now() >= state.blockedUntil) {
+    if (this.clock() >= state.blockedUntil) {
       this.state.delete(name);
       return false;
     }
@@ -87,7 +90,7 @@ export class ProviderHealth {
     state.failures += 1;
     const threshold = settings.breakerFailureThreshold ?? 3;
     if (state.failures >= threshold) {
-      state.blockedUntil = cooldownUntil(settings);
+      state.blockedUntil = cooldownUntil(settings, this.clock());
       state.reference = reference;
       state.failures = 0;
     }
@@ -98,7 +101,7 @@ export class ProviderHealth {
 
   exhausted(name: string, settings: RunnerSettings, reference: string | undefined): void {
     this.stamp += 1;
-    this.state.set(name, { failures: 0, blockedUntil: cooldownUntil(settings), reference, stamp: this.stamp });
+    this.state.set(name, { failures: 0, blockedUntil: cooldownUntil(settings, this.clock()), reference, stamp: this.stamp });
   }
 
   success(name: string, since: number): void {
@@ -128,14 +131,16 @@ export class ProviderRunner<Request, Result> {
     settings,
     providers,
     debug,
+    clock,
   }: {
     settings: () => RunnerSettings;
     providers: Record<string, RunnerProvider<Request, Result>>;
     debug?: unknown;
+    clock: Clock;
   }) {
     this.settings = settings;
     this.providers = providers;
-    this.health = new ProviderHealth();
+    this.health = new ProviderHealth(clock);
     this.debug = typeof debug === 'function' ? (debug as DebugSink) : undefined;
   }
 

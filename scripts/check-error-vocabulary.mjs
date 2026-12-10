@@ -113,7 +113,7 @@ function runnerOver(providers, sections = {}) {
     breakerCooldownMs: 300_000,
     ...sections,
   };
-  return new ProviderRunner({ settings: () => settings, providers });
+  return new ProviderRunner({ settings: () => settings, providers, clock: Date.now });
 }
 
 export async function a11WebErrorVocabulary() {

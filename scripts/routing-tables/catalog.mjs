@@ -206,6 +206,7 @@ export async function d12CapabilitySwitchUsesNotFalse() {
   };
   const runner = new ProviderRunner({
     providers,
+    clock: Date.now,
     settings: () => ({
       alpha: { enabled: true, searchEnabled: false, fetchEnabled: true },
       beta: { enabled: true, searchEnabled: true, fetchEnabled: false },
