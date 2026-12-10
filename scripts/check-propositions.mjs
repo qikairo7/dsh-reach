@@ -16,12 +16,8 @@ const OWNERS = new Map([
   ['scripts/check-beta.mjs', ['C35B', 'C35']],
 ]);
 
-function rowsFor(owners, labels) {
-  return buildRows(owners, labels);
-}
-function rendered(owners, labels) {
-  return renderPropositions(rowsFor(owners, labels));
-}
+const rowsFor = (owners, labels) => buildRows(owners, labels);
+const rendered = (owners, labels) => renderPropositions(buildRows(owners, labels));
 function c360IdsAreOrdered() {
   const rows = rowsFor(OWNERS, new Map());
   same(

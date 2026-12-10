@@ -102,23 +102,13 @@ export function parseCounts(text) {
   if (total === null || written === null || pending === null) return null;
   return { total: Number(total[1]), written: Number(written[1]), pending: Number(pending[1]) };
 }
-function idsIn(text) {
-  const ids = [];
-  for (const line of text.split(/\r?\n/u)) {
-    if (!line.startsWith('|')) continue;
-    const first = line.split('|')[1] ?? '';
-    const id = first.trim();
-    if (id !== '' && id !== '编号' && !/^-+$/u.test(id)) ids.push(id);
-  }
-  return ids;
-}
 export function freshProblem(current, generated, rows) {
   if (current === null) return `${LIST_FILE} 不存在，先跑 node scripts/gen-propositions.mjs ${WRITE_FLAG}`;
   const recorded = parseCounts(current);
   if (recorded === null) return `${LIST_FILE} 的生成头读不到条数，先跑 node scripts/gen-propositions.mjs ${WRITE_FLAG} 重新生成`;
   const wanted = countOf(rows);
   if (wanted.pending > recorded.pending) {
-    const before = new Set(idsIn(current));
+    const before = new Set([...current.matchAll(/\|\s*([A-Z][A-Z0-9_/]*)\s*\|/gu)].map((match) => match[1]));
     const fresh = rows.filter((row) => !before.has(row.id) && row.label === PENDING).map((row) => row.id);
     return `待补条数从 ${recorded.pending} 涨到 ${wanted.pending}：新加的用例 ${fresh.join(', ')} 还没有一句话说明，先补 ${LABEL_FILE} 再生成`;
   }

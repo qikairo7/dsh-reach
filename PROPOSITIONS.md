@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 411 条命题：手写说明 55 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 412 条命题：手写说明 56 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                         | 所在脚本                             |
@@ -350,6 +350,7 @@
 | C383         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
 | C384         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
 | C385         | （待补）                                                                                     | scripts/check-review-eval.mjs        |
+| C386         | PR 行数统计排除由脚本生成的命题清单与代码地图，只算手写改动。                                | scripts/check-pr-contract.mjs        |
 | D1           | （待补）                                                                                     | scripts/check-settings-spec.mjs      |
 | D2           | （待补）                                                                                     | scripts/check-settings-spec.mjs      |
 | D3           | （待补）                                                                                     | scripts/check-settings-spec.mjs      |

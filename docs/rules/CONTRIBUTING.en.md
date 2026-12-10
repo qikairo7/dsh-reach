@@ -29,7 +29,7 @@ Run `pnpm check` after a change. Exit code 0 is the finish line. Merge waits for
 
 - Do not start a code review until lint, type checks, and tests pass.
 - Write a failing test before fixing a defect, and keep it until the fix turns it green.
-- Keep a pull request to at most 400 changed lines, or add a section titled `超出行数` with the overage reasons and red and green evidence.
+- Keep a pull request to at most 400 changed lines, not counting generated files such as CODE-MAP.md and PROPOSITIONS.md, lock files, or pairing records. If the count still exceeds the limit, add a section titled `超出行数` with the overage reasons and red and green evidence.
 - The reviewer's model vendor must differ from the author's vendor, so blind spots do not overlap.
 
 ## Code style

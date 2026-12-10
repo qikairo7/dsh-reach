@@ -116,7 +116,8 @@
     "C235",
     "C236",
     "C237",
-    "C238"
+    "C238",
+    "C386"
   ],
   "scripts/check-properties.mjs": ["D29a", "D29b", "D29c", "D29d"],
   "scripts/check-property-laws.mjs": [
