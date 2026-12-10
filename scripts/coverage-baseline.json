@@ -3,6 +3,10 @@
     {
       "date": "2026-12-10",
       "reason": "仅行号位移：本 PR 在 src/providerRunner.ts 与 src/keyring.ts 前面插入了行"
+    },
+    {
+      "date": "2026-12-10",
+      "reason": "核心纯度拆分把 src/host.ts 原 19/29/152/204 四行从未执行行搬到 src/domains.ts:12 与 src/host.ts:17/140/192，是纯位移不是新增分支"
     }
   ],
   "src/authority.ts": [64],
@@ -12,11 +16,12 @@
   "src/clean.ts": [21],
   "src/credentials.ts": [27, 28, 29, 30, 31],
   "src/deadline.ts": [],
+  "src/domains.ts": [12],
   "src/embeddings.ts": [46, 60, 61, 65, 66, 102, 103, 106],
   "src/enrich.ts": [51, 65],
   "src/errors.ts": [46],
   "src/health.ts": [],
-  "src/host.ts": [19, 29, 152, 204],
+  "src/host.ts": [17, 140, 192],
   "src/http.ts": [
     73, 118, 143, 144, 145, 146, 147, 148, 151, 152, 153, 154, 155, 156, 157, 160, 161, 162, 163, 164, 194, 195, 196, 197, 265, 266, 267,
     268, 269, 270, 271, 272, 273, 330, 371, 372, 377, 380, 381, 382, 383
