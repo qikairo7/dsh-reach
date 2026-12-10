@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 433 条命题：手写说明 77 条，待补 356 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 436 条命题：手写说明 78 条，待补 358 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                               | 所在脚本                                   |
@@ -336,6 +336,9 @@
 | C334         | （待补）                                                                                                                           | scripts/check-property-laws.mjs            |
 | C335         | （待补）                                                                                                                           | scripts/check-property-laws.mjs            |
 | C340         | 设置页点验证时，没配置、被禁用、就绪检查不过与不支持该能力的后端都明确报不可用，不会拿空结果冒充成功。                             | scripts/check-fetch-safety.mjs             |
+| C341         | （待补）                                                                                                                           | scripts/check-fetch-safety.mjs             |
+| C342         | （待补）                                                                                                                           | scripts/check-fetch-safety.mjs             |
+| C343         | 搜索的回退按四种理由跳过不合格的后端，弱结果只回填一次，连续失败的后端进冷却不再重试。                                             | scripts/check-fetch-safety.mjs             |
 | C360         | （待补）                                                                                                                           | scripts/check-propositions.mjs             |
 | C361         | （待补）                                                                                                                           | scripts/check-propositions.mjs             |
 | C362         | （待补）                                                                                                                           | scripts/check-propositions.mjs             |
