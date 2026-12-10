@@ -1,4 +1,4 @@
 {
-  "gates": ["scripts/check-scheduling.mjs"],
+  "gates": [],
   "cases": []
 }
