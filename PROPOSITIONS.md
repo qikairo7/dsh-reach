@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 484 条命题：手写说明 228 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 487 条命题：手写说明 231 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -413,6 +413,9 @@
 | C451         | 熔断的冷却到期用注入的时钟判断，假时钟走到期前 blocked 为真、走到期后为假，不用真等冷却或改全局钟。                                                                                                                                         | scripts/check-scheduling.mjs               |
 | C452         | 核心文件里不许直接取当前时间，字符串、模板串、注释、正则与跨行拼接里的写法不误报，带参 new Date 与 Date.parse 放行，括号包住的 Date 与无参 new Date 判红。核心 quality 一次 search 用同一个时刻快照、其余行为不变，解构与变量别名它管不到。 | scripts/check-architecture.mjs             |
 | C453         | 核心白名单的成员清单钉死成 23 个文件，CORE_FILES 少一个、多一个或改成员都判红，删掉 keyring 这类成员不会让核心纯度检查静默变松。                                                                                                            | scripts/check-architecture.mjs             |
+| C470         | 快照里规则在旧位置时，派单列 docs/ 下的规则文件并写明以快照里实际存在的为准，不写死 docs/rules/ 路径。                                                                                                                                      | scripts/check-review-eval.mjs              |
+| C471         | 快照里规则在新位置时，派单探测并列出 docs/rules/ 下的 REVIEW 与 LESSONS，探测只扫新旧两个历史位置。                                                                                                                                         | scripts/check-review-eval.mjs              |
+| C472         | 新旧两个位置都没有规则文件时，派单明说没有并要求评审者自己找。                                                                                                                                                                              | scripts/check-review-eval.mjs              |
 | C473         | --prepare 接受 --model，--score 的 --run 直接指模型目录，--panel 解析成合并子命令，缺 --run、带错参数的组合都报错。                                                                                                                         | scripts/check-review-eval.mjs              |
 | C474         | prepare 带 --model 时派单、运行记录与 findings 目录都落到 <目录>/<模型>/ 下，运行记录写 model 字段，顶层记录留给清理。                                                                                                                      | scripts/check-review-eval.mjs              |
 | C475         | score 的 --run 直接指模型目录，model 字段从运行记录取出写进 scores.json，一层 findings/ 的旧形状运行记录照样算分。                                                                                                                          | scripts/check-review-eval.mjs              |

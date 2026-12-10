@@ -1,8 +1,8 @@
 {
   "sets": {
-    "tuning": ["E03", "E08", "E09"],
-    "test": ["E01", "E02", "E04", "E05", "E06", "E07", "E10", "E11", "E12", "E13"],
-    "control": ["C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08", "C09"]
+    "tuning": ["E03", "E09", "E14"],
+    "test": ["E01", "E02", "E04", "E05", "E06", "E07", "E08", "E10", "E11", "E12", "E13"],
+    "control": ["C01", "C02", "C03", "C04", "C05", "C06", "C07", "C09"]
   },
   "gateCovered": ["E06"],
   "cases": [
@@ -15,7 +15,7 @@
     { "id": "E07", "pr": 72, "base": "033392f", "head": "1c4c9cb", "mergeBase": "033392f", "control": "C06" },
     { "id": "E08", "pr": 92, "base": "c930d80", "head": "07d1680", "mergeBase": "c930d80", "control": "C07" },
     { "id": "E09", "pr": 100, "base": "4443446", "head": "1d2fd67", "mergeBase": "8ccf9ab", "control": "C07" },
-    { "id": "E10", "pr": 103, "base": "182fc20", "head": "682a3d1", "mergeBase": "182fc20", "control": "C08" },
+    { "id": "E10", "pr": 103, "base": "182fc20", "head": "682a3d1", "mergeBase": "182fc20", "control": "C03" },
     { "id": "E11", "pr": 96, "base": "c930d80", "head": "cec7cad", "mergeBase": "c930d80", "control": "C07" },
     { "id": "E12", "pr": 57, "base": "cb11a78", "head": "0505deb", "mergeBase": "cb11a78", "control": "C03" },
     { "id": "E13", "pr": 84, "base": "7f340ef", "head": "803e915", "mergeBase": "aa79693", "control": "C09" },
@@ -26,7 +26,7 @@
     { "id": "C05", "pr": 48, "base": "aaf0678", "head": "a45bb54", "mergeBase": "aaf0678", "control": null },
     { "id": "C06", "pr": 70, "base": "de34b3b", "head": "033392f", "mergeBase": "de34b3b", "control": null },
     { "id": "C07", "pr": 94, "base": "c930d80", "head": "95d069d", "mergeBase": "c930d80", "control": null },
-    { "id": "C08", "pr": 101, "base": "8ccf9ab", "head": "4443446", "mergeBase": "8ccf9ab", "control": null },
-    { "id": "C09", "pr": 81, "base": "aa79693", "head": "7f340ef", "mergeBase": "aa79693", "control": null }
+    { "id": "C09", "pr": 81, "base": "aa79693", "head": "7f340ef", "mergeBase": "aa79693", "control": null },
+    { "id": "E14", "pr": 101, "base": "8ccf9ab", "head": "4443446", "mergeBase": "8ccf9ab", "control": "C05" }
   ]
 }
