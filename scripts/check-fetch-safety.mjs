@@ -21,7 +21,16 @@ import { registerProviderManagementRoutes, registerSearchHealthRoute } from '../
 import { isRecoverable, webError } from '../src/errors.ts';
 import { sandboxGlobalType, sandboxReadThrows, sandboxRequireThrows } from '../src/tools/xhs/vm.ts';
 import { readSubtitleTracks } from '../src/tools/bili/subtitles.ts';
-import { c280ManagementTrustsSameOrigin, c281TrustAdmitsAndResetsOnUnload } from './fetch-safety/cases.mjs';
+import {
+  c280ManagementTrustsSameOrigin,
+  c281TrustAdmitsAndResetsOnUnload,
+  c282LiteralPublicAddressPinsWithoutDns,
+  c283PinnedResponseKeepsMultiValueHeaders,
+  c284PinnedErrorRemovesAbortListener,
+  c285JoinUrlRefusesNonHttpBase,
+  c286DirectFetchRejectsNonHttpAndBinary,
+  c290RequestJsonUsesPinnedTransportWhenGuarded,
+} from './fetch-safety/cases.mjs';
 import { fakeRequest, httpSettings, providerWith, PUBLIC_LOOKUP, routerSettings, textResponse } from './fetch-safety/harness.mjs';
 
 const STUBBED_FETCH = () => {
@@ -1195,6 +1204,12 @@ const CHECKS = {
   D31: d31BilibiliSubtitleTransport,
   C280: c280ManagementTrustsSameOrigin,
   C281: c281TrustAdmitsAndResetsOnUnload,
+  C282: c282LiteralPublicAddressPinsWithoutDns,
+  C283: c283PinnedResponseKeepsMultiValueHeaders,
+  C284: c284PinnedErrorRemovesAbortListener,
+  C285: c285JoinUrlRefusesNonHttpBase,
+  C286: c286DirectFetchRejectsNonHttpAndBinary,
+  C290: c290RequestJsonUsesPinnedTransportWhenGuarded,
 };
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

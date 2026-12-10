@@ -1,0 +1,49 @@
+{
+  "case": "fetch-github-repo",
+  "recordedAt": "2026-12-10T02:42:24.694Z",
+  "exchanges": [
+    {
+      "key": "f8842dab88b5338a0276e03c",
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/qikairo7/dsh-reach/readme",
+        "body": null,
+        "headers": {
+          "accept": "application/vnd.github.raw",
+          "x-github-api-version": "2022-11-28"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "accept-ranges": "bytes",
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "ETag, Link, Location, Retry-After, X-GitHub-OTP, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Used, X-RateLimit-Resource, X-RateLimit-Reset, X-OAuth-Scopes, X-Accepted-OAuth-Scopes, X-Poll-Interval, X-GitHub-Media-Type, X-GitHub-SSO, X-GitHub-Request-Id, Deprecation, Sunset, Warning",
+          "cache-control": "public, max-age=60, s-maxage=60",
+          "content-security-policy": "default-src 'none'",
+          "content-type": "application/vnd.github.raw; charset=utf-8",
+          "date": "Thu, 10 Dec 2026 02:42:28 GMT",
+          "etag": "\"3b1c8f3402a23343e58e1bb66fcb3252f274c821\"",
+          "last-modified": "Thu, 10 Dec 2026 02:14:56 GMT",
+          "referrer-policy": "origin-when-cross-origin, strict-origin-when-cross-origin",
+          "server": "github.com",
+          "strict-transport-security": "max-age=31536000; includeSubdomains; preload",
+          "vary": "Accept,Accept-Encoding, Accept, X-Requested-With",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "deny",
+          "x-github-api-version-selected": "2022-11-28",
+          "x-github-edge-region": "southeastasia",
+          "x-github-media-type": "github.v3; param=raw",
+          "x-github-request-id": "42A0:2FAC2B:5B1DE6:90B14E:6B1A1194",
+          "x-ratelimit-limit": "60",
+          "x-ratelimit-remaining": "48",
+          "x-ratelimit-reset": "1796872419",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "12",
+          "x-xss-protection": "0"
+        },
+        "body": "<div align=\"center\">\n\n<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"assets/wordmark-light.png\">\n  <img src=\"assets/wordmark.png\" alt=\"DSH-Reach\" width=\"420\">\n</picture>\n\n# DSH-Reach\n\n<p align=\"center\"><code>web_search</code> 还是 <code>web_fetch</code>，背后是整个互联网</p>\n\n[English](README.en.md) | 中文\n\n<a href=\"https://github.com/qikairo7/dsh-reach/releases\">Releases</a> · <a href=\"https://github.com/qikairo7/dsh-reach/blob/main/CONFIGURATION.md\">配置</a> · <a href=\"https://github.com/qikairo7/dsh-reach/issues\">问题反馈</a>\n\n[![License](https://img.shields.io/badge/license-MIT-111111?style=flat-square)](LICENSE)\n[![powered by dsh](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)\n[![checks](https://img.shields.io/github/actions/workflow/status/qikairo7/dsh-reach/check.yml?branch=main&style=flat-square&label=checks)](https://github.com/qikairo7/dsh-reach/actions/workflows/check.yml)\n\n</div>\n\nDSH-Reach 是 DeepSeek Harness 的插件。装上以后，`web_search` 与 `web_fetch` 还是这两个工具，模型照常调用。为什么需要它、它怎么解决，见[需求](docs/requirements/REQUIREMENTS.md)的用户问题一节。\n\n## 它接通了什么\n\n<!-- gen:sources start -->\n\n| 来源         | 搜索 | 抓取 | 凭据          | 额度                                      | 注册                                                        |\n| ------------ | ---- | ---- | ------------- | ----------------------------------------- | ----------------------------------------------------------- |\n| AnySearch    | ✓    | ✓    | 可选          | 1,000 次/日                               | [注册](https://www.anysearch.com/login?mode=signUp)         |\n| Keenable     | ✓    | ✓    | 可选          | 100,000 次/月                             | [注册](https://app.keenable.ai/signup)                      |\n| Exa          | ✓    | ✓    | 必需          | 每月 $10 额度，注册再送 $10               | [注册](https://dashboard.exa.ai)                            |\n| 知乎全网搜索 | ✓    |      | 必需          | 5,000 次/天                               | [注册](https://developer.zhihu.com)                         |\n| 知乎站内搜索 | ✓    |      | 必需          | 5,000 次/天，与全网搜索分开计             | [注册](https://developer.zhihu.com)                         |\n| AIHOT        | ✓    |      | 不需要        | 无需 Key，60 次/分                        | [API 页](https://aihot.news/agent?tab=api)                  |\n| Bing         | ✓    |      | 不需要        | 官网未公布                                | 不需要                                                      |\n| GitHub       | ✓    | ✓    | 可选          | 搜索 10 次/分，抓取 60 次/时              | [建 Token](https://github.com/settings/tokens)              |\n| X            | ✓    |      | 登录态 Cookie | 走网页端限流                              | [登录](https://x.com)                                       |\n| B 站         | ✓    | ✓    | 登录态 Cookie | 走网页端限流                              | [登录](https://www.bilibili.com)                            |\n| 小红书       | ✓    |      | 登录态 Cookie | 走网页端限流，风控最严                    | [登录](https://www.xiaohongshu.com)                         |\n| Tavily       | ✓    | ✓    | 可选          | 1,000 credits/月                          | [注册](https://app.tavily.com)                              |\n| Firecrawl    | ✓    | ✓    | 可选          | 1,000 credits/月，推荐链接注册多送 20,000 | [推荐链接](https://www.firecrawl.dev/referral?rid=WUS6B3V8) |\n| Crawl4AI     | ✓    | ✓    | 必需          | 1,000 credits/月                          | [推荐链接](https://crawl4ai.com/r/qhyqhy-aaf3)              |\n| 直连 HTTP    |      | ✓    | 不需要        | 你的机器直接出网                          | 不需要                                                      |\n\n语义去重要用到硅基流动的向量模型。它不是搜索或抓取的来源，不填也能用，只按网址归并。\n\n| 辅助服务 | 用途               | 凭据 | 额度                                                                                                      | 注册                                                |\n| -------- | ------------------ | ---- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |\n| 硅基流动 | 语义去重的向量模型 | 可选 | 首次实名认证送 ¥16 奖励券（[活动页](https://cloud.siliconflow.cn/me/campaigns/real-name)，至 2026-12-31） | [推荐链接](https://cloud.siliconflow.cn/i/E3nhNFP4) |\n\n<!-- gen:sources end -->\n\n## 装\n\n<!-- gen:facts start -->\n\n需要 DSH `>=0.2.2-rc.5 <0.4.0-0`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。\n<!-- gen:facts end -->\n\n从源码装用下面的命令。也可以从 [Releases](https://github.com/qikairo7/dsh-reach/releases) 下载 `.tgz`，跑 `dsh plugin --profile web add <安装包路径>`。让 agent 装、装完确认与升级见[操作指南](GUIDE.md)。\n\n```\ngit clone https://github.com/qikairo7/dsh-reach.git\ncd dsh-reach && pnpm install --frozen-lockfile\ndsh plugin --profile web add .\n```\n\n## 链接索引\n\n- [操作指南](GUIDE.md)：装插件、配凭据、打开登录态来源、升级。每一步做完都能看到结果。\n- [配置参考](CONFIGURATION.md)：每个字段、默认值、额度与路由规则。\n- [需求](docs/requirements/REQUIREMENTS.md)：要解决的问题与每个业务域的需求。\n- [安全边界](docs/requirements/SAFETY.md)：什么数据离开本机、私网拦截、登录态的条款风险。\n- [漏洞报告](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md)：发现漏洞时走 GitHub 私密漏洞报告，不要开公开 issue。\n- [决策](docs/decisions/DECISIONS.md)：产品方向、非目标与发布渠道的取舍。\n- [参与贡献](CONTRIBUTING.md)：怎么在本地跑起来、怎么报问题。\n\n![设置页：搜索质量三档与后端列表](https://github.com/qikairo7/dsh-reach/raw/main/assets/settings-quality.png)\n\n## 许可\n\n项目用 MIT 许可。商标与归属见[商标](https://github.com/qikairo7/dsh-reach/blob/main/.github/TRADEMARKS.md)，移植源码和依赖的许可证见[第三方声明](.github/THIRD_PARTY_NOTICES.md)。\n"
+      }
+    }
+  ]
+}

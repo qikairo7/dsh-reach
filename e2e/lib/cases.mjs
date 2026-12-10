@@ -147,6 +147,25 @@ const cases = [
     },
   },
   {
+    name: 'fetch-github-repo',
+    describe: 'a real GitHub repository page comes back as Markdown through the direct HTTP backend',
+    settings: { ...HTTP_ONLY, requestTimeoutMs: 15000 },
+    async run({ fetch }) {
+      const result = await fetch.fetch({ url: 'https://github.com/qikairo7/dsh-reach' }, AbortSignal.timeout(90_000));
+      const problems = [];
+      if (result.statusCode !== 200) problems.push(`${this.name}: statusCode is ${String(result.statusCode)} instead of 200`);
+      if (result.body === null || typeof result.body !== 'object') problems.push(`${this.name}: body is not an object`);
+      else if (result.body.kind !== 'text')
+        problems.push(`${this.name}: GitHub HTML must be converted to text, got ${String(result.body.kind)}`);
+      else {
+        if (result.body.content.trim().length === 0) problems.push(`${this.name}: converted body is empty`);
+        if (/<html|<body|<h[1-6]/iu.test(result.body.content)) problems.push(`${this.name}: raw HTML leaked into the converted body`);
+        if (!/dsh-reach/iu.test(result.body.content)) problems.push(`${this.name}: converted body lost the repository name`);
+      }
+      return problems;
+    },
+  },
+  {
     name: 'search-auth-failure',
     describe: 'a real 401 from the provider surfaces as an error instead of fabricated success',
     modes: ['live'],
