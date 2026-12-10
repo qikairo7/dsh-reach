@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import z from '@deepseek-ai/schemastery';
 import type { Context } from '@deepseek-ai/cordis';
 import { WebError } from '@deepseek-ai/dsh-web';
@@ -196,6 +198,7 @@ export function createProviders({
       };
       if (!isKeyedProvider(provider)) throw new TypeError(`${id}: provider cannot rotate keys`);
       const keyed = createMultiKeyProvider({
+        slots: new AsyncLocalStorage<{ slot: number | undefined }>(),
         provider,
         factory: (key) => {
           const instance = factory(async () => key);

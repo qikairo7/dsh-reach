@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { webError } from '../src/errors.ts';
 import { createMultiKeyProvider } from '../src/keyring.ts';
 import { KeenableProvider } from '../src/providers/keenable.ts';
@@ -147,6 +149,7 @@ function keyringSurface(answers, invokes, follow) {
       search: (request) => call(key, request),
     });
     const wrapped = createMultiKeyProvider({
+      slots: new AsyncLocalStorage(),
       provider: instance('unkeyed'),
       factory: (key) => instance(key),
       resolveKeys: async () => KEYS,

@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
+import type { AsyncLocalStorage } from 'node:async_hooks';
 import { classifyFailure } from './errors.ts';
 
 const KEYED_METHODS = new Set(['search', 'fetch', 'searchAdvanced', 'extractMany', 'searchWithDomains']);
@@ -9,6 +9,7 @@ interface MultiKeyOptions<Provider extends KeyedProvider> {
   readonly provider: Provider;
   readonly factory: (key: string) => Provider;
   readonly resolveKeys: () => Promise<string[]>;
+  readonly slots: AsyncLocalStorage<{ slot: number | undefined }>;
 }
 
 type KeyedCall = (...args: unknown[]) => unknown;
@@ -57,10 +58,10 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
   provider,
   factory,
   resolveKeys,
+  slots,
 }: MultiKeyOptions<Provider>): Provider {
   const instances = new Map<string, Provider>();
   const restingUntil = new Map<string, { until: number; stamp: number }>();
-  const answering = new AsyncLocalStorage<{ slot: number | undefined }>();
   let restStamp = 0;
   const instanceFor = (key: string): Provider => {
     let instance = instances.get(key);
@@ -73,7 +74,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
 
   const invoke = async (method: string, args: unknown[]): Promise<unknown> => {
     const answer: { slot: number | undefined } = { slot: undefined };
-    answering.enterWith(answer);
+    slots.enterWith(answer);
     const startedStamp = restStamp;
     const keys = [...new Set(await resolveKeys())];
     if (keys.length === 0) return provider[method](...args);
@@ -105,7 +106,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
 
   return new Proxy(provider, {
     get(target, property, receiver) {
-      if (property === 'lastKeySlot') return () => answering.getStore()?.slot;
+      if (property === 'lastKeySlot') return () => slots.getStore()?.slot;
       if (property === 'ready') {
         return async () => {
           const keys = await resolveKeys();

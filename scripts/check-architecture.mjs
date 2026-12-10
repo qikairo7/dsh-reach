@@ -37,6 +37,7 @@ export const CORE_FILES = Object.freeze([
   'src/enrich.ts',
   'src/errors.ts',
   'src/intent.ts',
+  'src/keyring.ts',
   'src/news.ts',
   'src/officialDocs.ts',
   'src/providerRunner.ts',
@@ -531,16 +532,6 @@ export function c313RuntimeEdgeClassifier() {
   return `${CORE_EDGE_CORPUS.length} 条语料分类正确，核心 import 外壳与外部模块判红，非核心文件不判`;
 }
 
-export async function c314KeyringStaysOutUntilInjected() {
-  const { texts } = await scanSources();
-  if (CORE_FILES.includes('src/keyring.ts')) throw new Error('src/keyring.ts 还在 CORE_FILES 里，但它 import 了宿主模块，白名单要把它去掉');
-  const hostImports = scanRuntimeEdges(texts.get('src/keyring.ts') ?? '').filter(
-    (edge) => !edge.typeOnly && !edge.specifier.startsWith('.'),
-  );
-  if (hostImports.length === 0) throw new Error('src/keyring.ts 已经没有运行期宿主 import，把它收回 CORE_FILES');
-  return `src/keyring.ts 还在 import 宿主模块 ${hostImports.map((edge) => edge.specifier).join(', ')}，所以留在白名单外`;
-}
-
 const CHECKS = {
   A7: a7EnvironmentReadsStayAllowlisted,
   'A10/C68': a10DirectFetchStaysAllowlisted,
@@ -555,7 +546,6 @@ const CHECKS = {
   C311: c311CoreHasNoShellDependency,
   C312: c312CoreEdgesAreScanned,
   C313: c313RuntimeEdgeClassifier,
-  C314: c314KeyringStaysOutUntilInjected,
 };
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
