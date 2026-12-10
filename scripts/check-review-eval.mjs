@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { listCases, readCases, validateCases, validateLayout } from './review-eval/cases.mjs';
-import { helpText, parseArgs } from './review-eval/run.mjs';
+import { helpText, listCommand, parseArgs } from './review-eval/run.mjs';
 import { judgeFinding, parseFindings, parseOverrides, readAnswerText } from './review-eval/score.mjs';
-import { readAnswers, scoreCommand, scoreRound, summarize } from './review-eval/score.mjs';
+import { panelCommand, readAnswers, scoreCommand, scoreRound, summarize } from './review-eval/score.mjs';
 import { buildDispatch, cleanupRun, prepareCase, sha256Text } from './review-eval/snapshot.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -383,6 +383,174 @@ function c385ParsingGapsCovered() {
   return '前导空格标题、粗体栏名与脚本路径的下划线/缺后缀写法都算提到';
 }
 
+const HIT_FINDINGS = () => findingsText({ must: ['- scripts/pr-contract.mjs:21 的 BUDGET_ENTRY 正则只取数字'] });
+const MUST_ITEM = () => findingsText({ must: ['- 这里有个必须改'] });
+const WIRE_ITEM = () => findingsText({ must: ['- src/tools/wire.ts 的发送接缝值得商榷'] });
+const SEAM_ITEM = () => findingsText({ must: ['- setSenderForTests 该用构造注入'] });
+const MISS_ITEM = () => findingsText({ suggest: ['- 整体没问题'] });
+const NOCOL_ITEM = '结论：可合。\n\n两个模型各自只说了一半，没有分栏标题。\n';
+const T = (from, to, nudges) => ({ E09: { startedAt: `2026-12-10T06:${from}Z`, finishedAt: `2026-12-10T06:${to}Z`, nudges } });
+const BAD_CASES = '{"cases":[{"id":"E01","base":"a","head":"b","mergeBase":"c","control":"C99","set":"test"}]}';
+const rowOf = (doc, id) => doc.results.find((entry) => entry.id === id);
+
+function evalInputs() {
+  const cases = readCases(ROOT);
+  return { cases, answers: readAnswers(ROOT, cases) };
+}
+
+const sealOf = (id) => sha256Text(readAnswerText(ROOT, id));
+
+function modelRun(out, model, files, records = {}, sealOverride = {}) {
+  mkdirSync(join(out, model, 'findings'), { recursive: true });
+  for (const [id, text] of Object.entries(files)) writeFileSync(join(out, model, 'findings', `${id}.md`), text);
+  const cases = {};
+  for (const id of new Set([...Object.keys(records), ...Object.keys(sealOverride)])) {
+    cases[id] = { ...(records[id] ?? {}), answerSha256: sealOverride[id] ?? sealOf(id) };
+  }
+  writeFileSync(join(out, model, 'run.json'), JSON.stringify({ model, cases }));
+}
+
+function c473ArgumentsAcceptModelAndPanel() {
+  assert.equal(parseArgs(['--prepare', '--case', 'E09', '--out', 'C:/tmp/r', '--model', 'glm']).model, 'glm', '--prepare 要接受 --model');
+  assert.ok(parseArgs(['--score', '--run', 'C:/tmp/r', '--model', 'ds']).errors.length > 0, '--score 不接受 --model，--run 直接指模型目录');
+  assert.equal(parseArgs(['--panel', '--run', 'C:/tmp/r']).command, 'panel', '--panel 要解析成 panel');
+  assert.ok(parseArgs(['--panel']).errors.join('\n').includes('--panel'), '--panel 缺 --run 报错');
+  assert.ok(parseArgs(['--panel', '--run', 'C:/tmp/r', '--model', 'glm']).errors.length > 0, '--panel 不接受 --model');
+  assert.ok(parseArgs(['--list', '--model', 'glm']).errors.length > 0, '--list 不接受 --model');
+  assert.ok(helpText().includes('--panel') && helpText().includes('--model'), '帮助要写清 --panel 与 --model');
+  return '--prepare 接受 --model，--score 的 --run 直接指模型目录，--panel 解析成新子命令，错误组合都报出来';
+}
+
+function c474PrepareWritesPerModelRecord() {
+  const out = mkdtempSync(join(tmpdir(), 'review-eval-model-'));
+  try {
+    prepareCase({
+      caseMeta: meta({ id: 'E09', pr: 100, base: '4443446', head: '1d2fd67', mergeBase: '8ccf9ab', pullRef: 'refs/pull/100/head' }),
+      out,
+      tempRoot: join(out, 'snapshots'),
+      git: fakeGit().git,
+      model: 'glm',
+    });
+    const record = JSON.parse(readFileSync(join(out, 'glm', 'run.json'), 'utf8'));
+    assert.equal(record.model, 'glm', '按模型的运行记录要写 model 字段');
+    assert.ok(record.cases.E09.worktree, '按模型的运行记录要留快照信息');
+    assert.ok(existsSync(join(out, 'glm', 'findings')), '要建好 <模型>/findings/ 目录');
+    assert.ok(existsSync(join(out, 'glm', 'dispatch', 'E09.md')), '派单副本要落在 <模型>/dispatch/ 下');
+    const top = JSON.parse(readFileSync(join(out, 'run.json'), 'utf8'));
+    assert.ok(top.cases.E09.worktree, '顶层运行记录仍留快照信息，清理逻辑照旧读它');
+    return 'prepare 给 --model 时写 <模型>/run.json（含 model 字段）、派单与 findings 目录，顶层记录留给清理';
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+function c475ScorePerModelKeepsOldShape() {
+  const out = mkdtempSync(join(tmpdir(), 'review-eval-scorem-'));
+  try {
+    const { cases, answers } = evalInputs();
+    modelRun(out, 'glm', { E09: HIT_FINDINGS() }, { E09: { startedAt: '2026-12-10T06:05Z', finishedAt: '2026-12-10T06:22Z', nudges: 0 } });
+    const { doc } = scoreCommand({ root: ROOT, runDir: join(out, 'glm'), cases, answers });
+    assert.equal(doc.model, 'glm', 'score 的 --run 指模型目录时 model 字段从运行记录取出，不能再是空');
+    assert.ok(existsSync(join(out, 'glm', 'scores.json')), '分数表落在 <模型>/scores.json');
+    assert.equal(doc.summary.must.hits, 1, 'E09 应记命中');
+    assert.equal(existsSync(join(out, 'scores.json')), false, '只写运行目录的 scores.json，不往上写');
+    mkdirSync(join(out, 'findings'), { recursive: true });
+    writeFileSync(join(out, 'findings', 'E09.md'), HIT_FINDINGS());
+    writeFileSync(join(out, 'run.json'), JSON.stringify({ cases: { E09: { answerSha256: sealOf('E09') } } }));
+    const old = scoreCommand({ root: ROOT, runDir: out, cases, answers });
+    assert.equal(old.doc.model, null, '旧形状运行记录没有 model 字段时记 null，不崩');
+    assert.ok(existsSync(join(out, 'scores.json')), '旧形状（一层 findings/）的运行记录照样算分写顶层 scores.json');
+    return 'score 的 --run 直接指模型目录，model 字段从运行记录取，旧形状一层 findings/ 的记录兼容';
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+function c476PanelMergesByAnyHit() {
+  const out = mkdtempSync(join(tmpdir(), 'review-eval-panel-'));
+  try {
+    const { cases, answers } = evalInputs();
+    modelRun(out, 'glm', { E09: HIT_FINDINGS(), E03: WIRE_ITEM(), C01: MUST_ITEM(), C02: MISS_ITEM() }, T('05', '22', 0));
+    modelRun(out, 'ds', { E09: MISS_ITEM(), E03: SEAM_ITEM(), C01: MUST_ITEM(), E12: NOCOL_ITEM, C02: MUST_ITEM() }, T('05', '30', 1));
+    const { doc, models } = panelCommand({ root: ROOT, runDir: out, cases, answers });
+    assert.deepEqual(models, ['ds', 'glm'], '模型目录按名字排序合并');
+    const merged = (id) => doc.results.find((entry) => entry.id === id);
+    assert.ok(merged('E09').verdict === 'hit' && merged('E09').section === 'must', '说中的模型带来说中且栏随它');
+    assert.equal(merged('E03').verdict, 'hit', '同栏合并后文件与标识符凑齐也判说中，照第一轮 E12 的口径');
+    assert.ok(merged('E09').elapsedMs === 1020000 && merged('E09').nudges === 1, '耗时取先交的模型，催促取最多的');
+    assert.equal(merged('C01').falsePositives, 2, '两个模型同栏各一条误报，合计记 2');
+    assert.ok(merged('C02').falsePositives === 1 && merged('C02').verdict === 'fp', '单模型误报也合计进来且判 fp');
+    const written = JSON.parse(readFileSync(join(out, 'panel', 'scores.json'), 'utf8'));
+    assert.ok(written.model === 'panel' && written.models.join() === 'ds,glm', '合并分数表记 panel 并列出参与模型');
+    const mergedText = readFileSync(join(out, 'panel', 'findings', 'E03.md'), 'utf8');
+    assert.ok(mergedText.includes('glm：') && mergedText.includes('ds：'), '合并发现原文要带模型名前缀留档');
+    assert.ok(doc.warnings.join('\n').includes('E12') && doc.warnings.join('\n').includes('ds'), '无法分栏的原文要告警');
+    assert.equal(merged('E12').verdict, 'miss', '无标题原文的模型不进算分文本，按漏记');
+    const single = join(out, 'single');
+    mkdirSync(join(single, 'glm', 'findings'), { recursive: true });
+    assert.throws(() => panelCommand({ root: ROOT, runDir: single, cases, answers }), /少于 2/u, '只有一个模型的发现目录时合并要报错');
+    return 'panel 把各模型发现按栏合并成一份再重算，同栏凑齐即说中，同栏误报合计记 2，无法分栏告警，写 panel/scores.json 与合并原文';
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+function c477PanelSealsAnswers() {
+  const out = mkdtempSync(join(tmpdir(), 'review-eval-seal-'));
+  try {
+    const { cases, answers } = evalInputs();
+    modelRun(out, 'glm', { E09: HIT_FINDINGS() }, { E09: {} });
+    modelRun(out, 'ds', { E09: HIT_FINDINGS() }, {}, { E09: '0'.repeat(64) });
+    assert.throws(() => panelCommand({ root: ROOT, runDir: out, cases, answers }), /E09.*sha256/u, 'panel 必须报错而不是出表');
+    modelRun(out, 'ds', { E09: HIT_FINDINGS() }, { E09: {} });
+    const { doc } = panelCommand({ root: ROOT, runDir: out, cases, answers });
+    assert.equal(doc.sealed.E09.ok, true, '指纹都对上时 sealed 记 ok');
+    assert.ok(JSON.parse(readFileSync(join(out, 'panel', 'scores.json'), 'utf8')).sealed.E09.ok, 'sealed 要写进 panel/scores.json');
+    return 'panel 复核各模型运行记录里的答案 sha256，漂移即报错，封存结果随合并分数表落盘';
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+function c478OverridesStayInTheirOwnDir() {
+  const out = mkdtempSync(join(tmpdir(), 'review-eval-override-'));
+  try {
+    const { cases, answers } = evalInputs();
+    modelRun(out, 'glm', { E09: HIT_FINDINGS() }, { E09: {} });
+    modelRun(out, 'ds', { E09: findingsText({ suggest: ['- scripts/pr-contract.mjs 的预算判定偏弱'] }) }, { E09: {} });
+    writeFileSync(join(out, 'overrides.txt'), 'E09 half\n');
+    writeFileSync(join(out, 'glm', 'overrides.txt'), 'E09 miss\n');
+    const singleRow = rowOf(scoreCommand({ root: ROOT, runDir: join(out, 'glm'), cases, answers }).doc, 'E09');
+    assert.ok(singleRow.override === 'miss' && singleRow.verdict === 'miss', 'score 只读自己运行目录的覆盖并直接改判');
+    const { doc } = panelCommand({ root: ROOT, runDir: out, cases, answers });
+    const panelRow = rowOf(doc, 'E09');
+    assert.ok(panelRow.override === 'half' && panelRow.verdict === 'half', 'panel 只读顶层覆盖并对合并表生效');
+    return 'score 读 <run 目录>/overrides.txt，panel 读顶层 overrides.txt，互不串用且不静默吞掉';
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+function c479ListStopsOnBrokenCases() {
+  const root = mkdtempSync(join(tmpdir(), 'review-eval-badcases-'));
+  const errors = [];
+  const error = console.error;
+  console.error = (line) => errors.push(String(line));
+  try {
+    mkdirSync(join(root, 'scripts', 'review-eval'), { recursive: true });
+    writeFileSync(join(root, 'scripts', 'review-eval', 'cases.json'), BAD_CASES);
+    listCommand(root);
+    assert.equal(process.exitCode, 2, '清单不自洽时 --list 退出码 2');
+    const stderr = errors.join('\n');
+    assert.ok(stderr.includes('C99') && !stderr.includes('iterable'), 'stderr 点名原因，不抛内部异常');
+    return '清单不自洽时 --list 退出码 2、stderr 点名原因，不抛内部异常';
+  } finally {
+    console.error = error;
+    process.exitCode = 0;
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 const CHECKS = [
   ['C260', c260ArgumentsAreParsed],
   ['C261', c261CasesAreConsistent],
@@ -398,6 +566,13 @@ const CHECKS = [
   ['C383', c383GateCoveredLeavesBothSides],
   ['C384', c384ControlWithoutColumnsWarns],
   ['C385', c385ParsingGapsCovered],
+  ['C473', c473ArgumentsAcceptModelAndPanel],
+  ['C474', c474PrepareWritesPerModelRecord],
+  ['C475', c475ScorePerModelKeepsOldShape],
+  ['C476', c476PanelMergesByAnyHit],
+  ['C477', c477PanelSealsAnswers],
+  ['C478', c478OverridesStayInTheirOwnDir],
+  ['C479', c479ListStopsOnBrokenCases],
 ];
 
 let passed = 0;

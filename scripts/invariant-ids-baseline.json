@@ -229,7 +229,14 @@
     "C382",
     "C383",
     "C384",
-    "C385"
+    "C385",
+    "C473",
+    "C474",
+    "C475",
+    "C476",
+    "C477",
+    "C478",
+    "C479"
   ],
   "scripts/check-review-identifiers.mjs": ["R01", "R02", "R03", "R04", "R05"],
   "scripts/check-routing-tables.mjs": [
