@@ -12,6 +12,7 @@ import { ProviderHealth, ProviderRunner } from '../src/providerRunner.ts';
 import { fetchProviderQuota } from '../src/quota.ts';
 import { readProviderUsage, recordProviderUsage } from '../src/quotaStore.ts';
 import { equal, ok } from './gates-lib.mjs';
+import { failureCancelChecks } from './scheduling/failure-cancel.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -326,19 +327,46 @@ function markerOf(value) {
   return value?.sources?.[0]?.url;
 }
 
-function cacheSurface({ expire, serial }) {
+function cacheSurface({ expire, serial, failFor, cancel, relaunch, pair, watchRun }) {
   return (gates, log) => {
     let now = 1_000_000;
     const cacheKey = searchCacheKey(STAMPEDE_SETTINGS, STAMPEDE_REQUEST);
-    const pending = ['warm', 'A', 'B'];
+    const pending = ['warm', 'A'];
+    if (failFor !== undefined || (cancel !== undefined && cancel.invoke === 'A')) pending.push('B');
+    if (relaunch === true) pending.push('C');
+    if (pair === true) pending.push('C', 'D');
+    const controllers = { A: new AbortController(), B: new AbortController() };
+    let listeners = 0;
+    let listenerPeak = 0;
+    let cancelSeen = false;
     const backend = {
       id: 'fake',
       available: () => true,
       ready: async () => true,
-      search: async () => {
+      search: async (request, signal) => {
         const invoke = pending.shift();
         const entry = record(log, 'call', invoke, 'fake', { key: cacheKey });
-        if (invoke !== undefined && invoke !== 'warm') await gates.hold(`${invoke}:call`);
+        if (invoke === 'A' || invoke === 'B') {
+          let onAbort = () => {};
+          const gone = new Promise((_done, reject) => {
+            onAbort = () => reject(signal.reason);
+            signal?.addEventListener('abort', onAbort, { once: true });
+          });
+          try {
+            await Promise.race([gates.hold(`${invoke}:call`), gone]);
+          } catch (error) {
+            gates.release([`${invoke}:call`]);
+            record(log, 'fail', invoke, 'fake', { startedAt: entry.index, error });
+            throw error;
+          } finally {
+            signal?.removeEventListener('abort', onAbort);
+          }
+        }
+        if (invoke === failFor) {
+          const error = webError(`fake refused ${invoke}`, 'WEB_PROVIDER_ERROR');
+          record(log, 'fail', invoke, 'fake', { startedAt: entry.index, error });
+          throw error;
+        }
         const value = { sources: [{ url: `https://fake.invalid/${invoke}` }], truncated: false };
         record(log, 'ok', invoke, 'fake', { startedAt: entry.index, marker: markerOf(value) });
         return value;
@@ -358,6 +386,25 @@ function cacheSurface({ expire, serial }) {
       record(log, 'cacheWrite', undefined, key, { marker: markerOf(value) });
     };
     auto.cache = cache;
+    if (watchRun === true) {
+      const rawRun = cache.run.bind(cache);
+      cache.run = (key, cacheSettings, signal, load) => {
+        if (signal !== undefined) {
+          const add = signal.addEventListener.bind(signal);
+          const remove = signal.removeEventListener.bind(signal);
+          signal.addEventListener = (type, handler, options) => {
+            listeners += 1;
+            listenerPeak = Math.max(listenerPeak, listeners);
+            return add(type, handler, options);
+          };
+          signal.removeEventListener = (type, handler, options) => {
+            listeners -= 1;
+            return remove(type, handler, options);
+          };
+        }
+        return rawRun(key, cacheSettings, signal, load);
+      };
+    }
     const warm = { id: 'warm', outcome: undefined, racing: false };
     warm.enter = record(log, 'enter', 'warm', 'search');
     warm.promise = (async () => {
@@ -376,16 +423,71 @@ function cacheSurface({ expire, serial }) {
         if (expire === true && index === 0) now += STAMPEDE_TTL_MS + 1;
         run.enter = record(log, 'enter', id, 'search');
         try {
-          run.outcome = { value: await auto.search(STAMPEDE_REQUEST) };
+          run.outcome = { value: await auto.search(STAMPEDE_REQUEST, controllers[id].signal) };
         } catch (error) {
           run.outcome = { error };
         }
+        record(log, 'settle', id, 'search');
         return run;
       })();
       return run;
     });
+    const runs = [warm, ...racing];
+    if (relaunch === true) {
+      const rerun = { id: 'C', outcome: undefined, racing: false };
+      rerun.promise = (async () => {
+        await Promise.all(racing.map((run) => run.promise));
+        now += STAMPEDE_TTL_MS + 1;
+        rerun.enter = record(log, 'enter', 'C', 'search');
+        try {
+          rerun.outcome = { value: await auto.search(STAMPEDE_REQUEST) };
+        } catch (error) {
+          rerun.outcome = { error };
+        }
+        record(log, 'settle', 'C', 'search');
+        return rerun;
+      })();
+      runs.push(rerun);
+    }
+    if (pair === true) {
+      const later = ['C', 'D'].map((id) => {
+        const run = { id, outcome: undefined, racing: false };
+        run.promise = (async () => {
+          await Promise.all(racing.map((entry) => entry.promise));
+          now += STAMPEDE_TTL_MS + 1;
+          run.enter = record(log, 'enter', id, 'search');
+          try {
+            run.outcome = { value: await auto.search(STAMPEDE_REQUEST) };
+          } catch (error) {
+            run.outcome = { error };
+          }
+          record(log, 'settle', id, 'search');
+          return run;
+        })();
+        return run;
+      });
+      runs.push(...later);
+    }
+    if (cancel !== undefined) {
+      const driver = { id: `cancel-${cancel.invoke}`, outcome: undefined, racing: false };
+      driver.promise = (async () => {
+        for (let waited = 0; waited < 100; waited += 1) {
+          if (log.find((event) => event.kind === cancel.on && event.invoke === cancel.invoke) !== undefined) {
+            cancelSeen = true;
+            break;
+          }
+          await new Promise((resolveTick) => setImmediate(resolveTick));
+        }
+        controllers[cancel.invoke].abort(webError(`caller canceled ${cancel.invoke}`, 'WEB_ABORTED'));
+      })();
+      runs.push(driver);
+    }
     return {
-      runs: [warm, ...racing],
+      runs,
+      listenerCount: () => listeners,
+      listenerPeak: () => listenerPeak,
+      cancelSeen: () => cancelSeen,
+      inflightSize: () => cache.inflight.size,
       readFinal: () => {
         const value = rawRead(cacheKey, STAMPEDE_SETTINGS);
         record(log, 'finalRead', undefined, cacheKey, { marker: markerOf(value) });
@@ -824,6 +926,7 @@ const CHECKS = [
   ['S9', s9ExpiredCacheServesSerialDuplicate],
   ['S10', s10StampedeWidthJudgeSelfCheck],
   ['S11', s11NewestWriteJudgeSelfCheck],
+  ...Object.entries(failureCancelChecks({ enumerate, cacheSurface, markerOf })),
   ['C451', c451FakeClockBreakerExpiry],
 ];
 
