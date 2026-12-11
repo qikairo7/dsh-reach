@@ -24,6 +24,7 @@ import {
   c507Crawl4aiBalanceHeaderRecording,
   c508ExaFetchRejectsNonHttpUrl,
   c509ResultListRequiresAnArray,
+  c537ApplyAssemblyWiresHostContext,
 } from './provider-contract/cases-c.mjs';
 import {
   c485XRequestHeadersRideGeneratedBrands,
@@ -116,6 +117,7 @@ const CHECKS = [
   ['C507', c507Crawl4aiBalanceHeaderRecording],
   ['C508', c508ExaFetchRejectsNonHttpUrl],
   ['C509', c509ResultListRequiresAnArray],
+  ['C537', c537ApplyAssemblyWiresHostContext],
   ['C515', c515BiliFetchFailureCodes],
   ['C516', c516XSearchMapRejectsJunk],
   ['C517', c517XProviderGuards],

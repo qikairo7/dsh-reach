@@ -268,6 +268,17 @@ invariant('C330', async () => {
   );
 });
 
+invariant('C538', () => {
+  const material = transaction();
+  const row = material.frameRows()[material.keyBytes[material.indices[0]] % 16];
+  const fallback = ClientTransaction.animate(row, NaN);
+  ok(/^[0-9a-f]+$/u.test(fallback), 'a NaN target time must reach the binary-search fallback and still yield a hex payload');
+  equal(ClientTransaction.animate(row, NaN), fallback, 'the NaN fallback must stay deterministic');
+  const wild = new ClientTransaction(material.key, material.frames, [0, 999]);
+  ok(/^[0-9a-f]+$/u.test(wild.animationKey), 'an out-of-range material index must turn into NaN frame time and reach the same fallback');
+  return 'the cubicValue fallback return is reachable through a NaN target time and an out-of-range material index';
+});
+
 invariant('C331', async () => {
   const entries = [
     { entryId: 'tweet-1', content: { itemContent: { tweet_results: { result: { rest_id: '1', legacy: { full_text: 'hello' } } } } } },

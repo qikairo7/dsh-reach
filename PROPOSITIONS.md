@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 550 条命题：手写说明 550 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 552 条命题：手写说明 552 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -466,6 +466,8 @@
 | C525         | 签名沙箱的载入预算常量不小于 8000 毫秒：约为覆盖插桩下实测首载长尾 3.9 秒的两倍，旧 1000 毫秒预算就是抖红根源，不许回来。                                                                                                                   | scripts/check-property-laws.mjs            |
 | C535         | 对照案例 C07 改成缺陷案例 E15 后，建议改栏只提文件与 planRelease 判半中，不提文件判漏，必须改栏点名 latestTag 与 prev 记命中，只提祖先不点 prev 的自然写法与正面句判半中。                                                                  | scripts/check-review-eval.mjs              |
 | C536         | 对照案例 C02 改成缺陷案例 E16 后，快照逐字写法记命中（secChUa 品牌串里的 v="8" 与档位对不上），Chrome 120 旧档位与无关的 149 原文判半中，不提文件判漏。                                                                                     | scripts/check-review-eval.mjs              |
+| C537         | 宿主装配段在普通对象桩上跑通：apply 注册的提供方暴露 search 与 fetch，available() 答布尔，tool-web 缺失警告落到 logger.warn 或 console.warn。                                                                                               | scripts/check-provider-contract.mjs        |
+| C538         | cubicValue 的二分兜底 return 在目标时间为 NaN 时可达：显式 NaN 与材料 index 越界两种输入都产出十六进制 animationKey。                                                                                                                       | scripts/check-property-laws.mjs            |
 | D1           | fallbackFailureClasses 默认取六个失败类，null 回默认，空数组全关，未知类与重复项剔除，字符串按分隔符拆，纯拼错回默认，非字符串类型也回默认。                                                                                                | scripts/check-settings-spec.mjs            |
 | D2           | 设置数值超过上限时回落默认，positiveInteger 自身不判上限，nonNegativeInteger 超过自己的上限也回落，范围顶部照常通过。                                                                                                                       | scripts/check-settings-spec.mjs            |
 | D3           | NaN 与无穷大通过无 coerce 的数值字段原样透传，语义去重阈值用 ?? 接住 NaN 也不回落。                                                                                                                                                         | scripts/check-settings-spec.mjs            |
