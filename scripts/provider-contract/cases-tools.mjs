@@ -710,6 +710,65 @@ export async function c464WireInjectedSenderSkipsLoader() {
   if (loaderCalled) throw new Error('an injected sender must not touch the transport loader');
   return 'injected sender keeps working without the loader';
 }
+
+export async function c539WireTransportFailureRetriesNextSend() {
+  const transport = { tag: 'second-attempt-transport' };
+  const attempts = [];
+  const fetchCalls = [];
+  const module = {
+    createTransport: async (options) => {
+      attempts.push(options);
+      if (attempts.length === 1) throw new Error('transport refused');
+      return transport;
+    },
+    fetch: async (input, init) => {
+      fetchCalls.push({ input, init });
+      return new Response('ok', { status: 200 });
+    },
+  };
+  const wire = createWireSender(WIRE_CONFIGS.x, undefined, async () => module);
+  const request = { url: 'https://example.com/retry', headers: [] };
+  const options = { browser: 'firefox', os: 'windows' };
+  let failure;
+  try {
+    await wire.send(request, options);
+  } catch (error) {
+    failure = error;
+  }
+  if (failure === undefined) throw new Error('a rejected createTransport must still fail the first caller');
+  if (!(failure instanceof XSearchError) || failure.code !== 'X_NETWORK') {
+    throw new Error(`the first failure must degrade to XSearchError X_NETWORK, saw ${String(failure)}`);
+  }
+  if (!failure.message.includes('transport refused')) {
+    throw new Error(`the first failure must keep the createTransport reason, saw ${failure.message}`);
+  }
+  if (attempts.length !== 1) throw new Error(`the first send must build exactly one transport, saw ${attempts.length}`);
+  if (fetchCalls.length !== 0) throw new Error(`no fetch may run after createTransport rejected, saw ${fetchCalls.length}`);
+  const response = await wire.send(request, options);
+  if (response.status !== 200) throw new Error(`the retried send must reach the fake module: ${response.status}`);
+  if (attempts.length !== 2) {
+    throw new Error(`the second send must build the transport again after a rejection, createTransport ran ${attempts.length} times`);
+  }
+  if (fetchCalls.length !== 1) throw new Error(`the retried send must fetch once, saw ${fetchCalls.length}`);
+  if (fetchCalls[0].init.transport !== transport) throw new Error('the retried send must hand the second transport to wreq.fetch');
+  return 'a rejected transport stays off the slot cache: first caller fails, second send rebuilds and fetches';
+}
+
+export async function c540WireTransportBuiltOncePerSlotOnSuccess() {
+  const fake = fakeWreqModule();
+  const wire = createWireSender(WIRE_CONFIGS.xhs, undefined, async () => fake.module);
+  const request = { url: 'https://example.com/once', headers: [] };
+  const options = { browser: 'chrome', os: 'windows' };
+  for (let attempt = 0; attempt < 3; attempt += 1) await wire.send(request, options);
+  if (fake.transportCalls.length !== 1) {
+    throw new Error(`a settled slot must keep one transport across three sends, createTransport ran ${fake.transportCalls.length} times`);
+  }
+  if (fake.fetchCalls.length !== 3) throw new Error(`three sends must fetch three times, saw ${fake.fetchCalls.length}`);
+  if (fake.fetchCalls.some(({ init }) => init.transport !== fake.transport)) {
+    throw new Error('every send on a settled slot must reuse the same transport');
+  }
+  return 'three sends on one slot build one transport and reuse it';
+}
 export async function c515BiliFetchFailureCodes() {
   const codeOf = async (biliCode) => {
     const wire = wireWith('bilibili', async () => {

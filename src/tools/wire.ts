@@ -60,11 +60,14 @@ export function createWireSender(
 
   function transportFor(browser: BrowserProfile | BrowserAlias | undefined, os: EmulationOS): Promise<Transport> {
     const slot = `${String(browser)}|${os}`;
-    let pending = transports.get(slot);
-    if (pending === undefined) {
-      pending = loadWreq().then((wreq) => wreq.createTransport({ browser: browser as BrowserProfile, os }));
-      transports.set(slot, pending);
-    }
+    const cached = transports.get(slot);
+    if (cached !== undefined) return cached;
+    const created = loadWreq().then((wreq) => wreq.createTransport({ browser: browser as BrowserProfile, os }));
+    const pending = created.catch((error: unknown) => {
+      if (transports.get(slot) === pending) transports.delete(slot);
+      throw error;
+    });
+    transports.set(slot, pending);
     return pending;
   }
 
