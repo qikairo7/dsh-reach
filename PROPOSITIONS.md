@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 497 条命题：手写说明 241 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 502 条命题：手写说明 246 条，待补 256 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -506,3 +506,8 @@
 | S4           | 并发额度刷新在枚举出的放行顺序下，后发起刷新带回的新读数不被先发起刷新的旧读数盖掉。                                                                                                                                                        | scripts/check-scheduling.mjs               |
 | S5           | 额度存储按观测序号拒绝更旧的写入，序号相同照常写入，读数不回退。                                                                                                                                                                            | scripts/check-scheduling.mjs               |
 | S6           | keenable 真提供方经 onUsage 透传的并发额度刷新，在枚举出的放行顺序下读数同样不回退。                                                                                                                                                        | scripts/check-scheduling.mjs               |
+| S7           | 搜索结果缓存过期后两次相同请求并发，穷举放行顺序：同键合流为一次出网，等待方拿到领头结果，P5 与 P6 逐调度判过。                                                                                                                             | scripts/check-scheduling.mjs               |
+| S8           | 缓存未过期时两次相同请求并发只命中缓存不出网，证明击穿面真的接在结果缓存上。                                                                                                                                                                | scripts/check-scheduling.mjs               |
+| S9           | 缓存过期后两次相同请求串行执行只出网一次，第二次命中刚刷新的缓存，说明双倍出网只发生在并发下。                                                                                                                                              | scripts/check-scheduling.mjs               |
+| S10          | 击穿宽度裁判对合成日志一红一绿判对：同键两次出网判红，单次出网判绿。                                                                                                                                                                        | scripts/check-scheduling.mjs               |
+| S11          | 新旧覆盖裁判对合成日志一红一绿判对：早请求的写入晚于晚请求判红，反序判绿。                                                                                                                                                                  | scripts/check-scheduling.mjs               |

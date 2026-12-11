@@ -2,11 +2,12 @@ import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult
 import { errorMessage, hasErrorCode, webError } from '../errors.ts';
 import { ProviderRunner, ProviderSkipError } from '../providerRunner.ts';
 import type { RunnerSettings } from '../providerRunner.ts';
-import { ResultCache } from '../cache.ts';
+import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
 import type { CacheSettings } from '../cache.ts';
 import { providerEntry } from '../catalog.ts';
 import { htmlToText } from '../clean.ts';
 import { classifyIntent, fastOrder } from '../intent.ts';
+import type { SearchIntent } from '../intent.ts';
 import { routingFacts } from '../routing.ts';
 import type { RoutingFacts } from '../routing.ts';
 import { SITE_BACKENDS } from '../query.ts';
@@ -18,7 +19,7 @@ import { fetchCacheKey, searchCacheKey } from '../cacheKey.ts';
 import { realtimeSearch } from '../realtime.ts';
 import type { RealtimeSettings } from '../realtime.ts';
 import { assertPublicLiteralHost, bilibiliFetchTarget, githubFetchTarget } from '../host.ts';
-import { fetchDeadlineMs, internalDeadlineMs, remainingMs } from '../deadline.ts';
+import { fetchDeadlineMs, internalDeadlineMs, isInternalDeadline, remainingMs } from '../deadline.ts';
 
 interface RoutedSearchRequest extends WebSearchRequest {
   routing?: RoutingFacts;
@@ -204,9 +205,33 @@ export class AutoSearchProvider {
     const intent = classifyIntent(request.query, Date.now());
     const routed: RoutedSearchRequest = { ...request, routing: routingFacts(request.query, settings, intent) };
     const cacheKey = searchCacheKey(settings, request);
-    const cached = this.cache.read(cacheKey, settings);
-    if (cached !== undefined) return cached;
+    try {
+      return await this.cache.run(cacheKey, settings, requestSignal, () =>
+        this.loadSearch(request, routed, settings, cacheKey, requestSignal, deadline, mode, intent, signal),
+      );
+    } catch (caught) {
+      if (caught instanceof CacheWaitInterrupted) {
+        const cause = caught.cause;
+        if (isInternalDeadline(requestSignal)) {
+          throw webError('Web search timed out while waiting for an in-flight request', 'WEB_FETCH_TIMEOUT', { cause });
+        }
+        throw webError('Web search aborted', 'WEB_ABORTED', { cause });
+      }
+      throw caught;
+    }
+  }
 
+  private async loadSearch(
+    request: RoutedSearchRequest,
+    routed: RoutedSearchRequest,
+    settings: RouterSettings,
+    cacheKey: string,
+    requestSignal: AbortSignal,
+    deadline: AbortSignal,
+    mode: string,
+    intent: SearchIntent,
+    signal: AbortSignal | undefined,
+  ): Promise<WebSearchResult> {
     const realtime = await realtimeSearch(request.query, settings, requestSignal);
     if (realtime !== undefined) {
       this.cache.write(cacheKey, realtime, settings);
@@ -331,9 +356,6 @@ export class AutoFetchProvider {
       effectiveOrder = ['bilibili', ...effectiveOrder.filter((name) => name !== 'bilibili')];
     }
     const cacheKey = fetchCacheKey(settings, request, effectiveOrder);
-    const cached = this.cache.read(cacheKey, settings);
-    if (cached !== undefined) return cached;
-
     const startedAt = Date.now();
     const deadlineMs = fetchDeadlineMs(settings);
     const deadlineAt = startedAt + deadlineMs;
@@ -345,7 +367,7 @@ export class AutoFetchProvider {
       remainingMs(deadlineAt, Date.now()),
     );
     const requestSignal = signal === undefined ? deadlineController.signal : AbortSignal.any([signal, deadlineController.signal]);
-    try {
+    const loadFetch = async (): Promise<WebFetchResult> => {
       const siteResult =
         siteProvider === undefined
           ? undefined
@@ -372,15 +394,22 @@ export class AutoFetchProvider {
         this.cache.write(cacheKey, result, settings);
       }
       return result;
-    } catch (error) {
-      if (deadlineController.signal.aborted === true && !signal?.aborted && !hasErrorCode(error, 'WEB_FETCH_TIMEOUT')) {
+    };
+    try {
+      return await this.cache.run(cacheKey, settings, requestSignal, loadFetch);
+    } catch (caught) {
+      const error = caught instanceof CacheWaitInterrupted ? caught.cause : caught;
+      if (caught instanceof CacheWaitInterrupted && !isInternalDeadline(requestSignal)) {
+        throw webError('Web fetch aborted', 'WEB_ABORTED', { cause: error });
+      }
+      if (isInternalDeadline(requestSignal) && !hasErrorCode(error, 'WEB_FETCH_TIMEOUT')) {
         throw webError(
           `Web fetch timed out after ${Date.now() - startedAt} ms (internal deadline ${deadlineMs} ms): ${errorMessage(error)}`,
           'WEB_FETCH_TIMEOUT',
           { cause: error },
         );
       }
-      throw error;
+      throw caught;
     } finally {
       clearTimeout(timer);
     }

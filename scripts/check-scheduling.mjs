@@ -2,9 +2,12 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import { ResultCache } from '../src/cache.ts';
+import { searchCacheKey } from '../src/cacheKey.ts';
 import { webError } from '../src/errors.ts';
 import { createMultiKeyProvider } from '../src/keyring.ts';
 import { KeenableProvider } from '../src/providers/keenable.ts';
+import { AutoSearchProvider } from '../src/providers/router.ts';
 import { ProviderHealth, ProviderRunner } from '../src/providerRunner.ts';
 import { fetchProviderQuota } from '../src/quota.ts';
 import { readProviderUsage, recordProviderUsage } from '../src/quotaStore.ts';
@@ -205,6 +208,7 @@ function c451FakeClockBreakerExpiry() {
   equal(health.blocked('p', undefined), true, 'a tripped breaker read unblocked before its cooldown expired on the fake clock');
   now += 300_001;
   equal(health.blocked('p', undefined), false, 'a tripped breaker stayed blocked after the fake clock walked past its cooldown');
+  return 'a tripped breaker reads blocked before its cooldown and unblocked after, judged on the injected fake clock';
 }
 
 function quotaSurface(remainingByInvoke, invokes) {
@@ -262,7 +266,7 @@ function keenableProviderSurface(remainingByInvoke, invokes) {
         maxFetchChars: 1_000,
       }),
       resolveKey: async () => undefined,
-      onUsage: (usage, observed) => recordProviderUsage('quota-probe', usage, observed, Date.now()),
+      onUsage: (usage, observed) => recordProviderUsage('keenable-probe', usage, observed, Date.now()),
     });
     const offline = globalThis.fetch;
     globalThis.fetch = async () => {
@@ -293,11 +297,101 @@ function keenableProviderSurface(remainingByInvoke, invokes) {
     reader.promise = (async () => {
       await Promise.all(runs.map((run) => run.promise));
       globalThis.fetch = offline;
-      const final = readProviderUsage('quota-probe');
+      const final = readProviderUsage('keenable-probe');
       record(log, 'read', undefined, 'keenable', { value: final?.remaining });
       return reader;
     })();
     return { runs: [...runs, reader] };
+  };
+}
+
+const STAMPEDE_TTL_MS = 5_000;
+const STAMPEDE_REQUEST = { query: 'stampede probe concurrent' };
+const STAMPEDE_SETTINGS = Object.freeze({
+  requestTimeoutMs: 5_000,
+  searchMode: 'fast',
+  fallbackFailureClasses: ['transient'],
+  breakerCooldownMs: 300_000,
+  breakerFailureThreshold: 3,
+  searchCacheTtlMs: STAMPEDE_TTL_MS,
+  searchCacheMaxEntries: 8,
+  intentRouting: false,
+  chineseSearchOrder: ['fake'],
+  defaultSearchOrder: ['fake'],
+  fastPrimaryProvider: 'fake',
+  fastMaxFallbacks: 1,
+});
+
+function markerOf(value) {
+  return value?.sources?.[0]?.url;
+}
+
+function cacheSurface({ expire, serial }) {
+  return (gates, log) => {
+    let now = 1_000_000;
+    const cacheKey = searchCacheKey(STAMPEDE_SETTINGS, STAMPEDE_REQUEST);
+    const pending = ['warm', 'A', 'B'];
+    const backend = {
+      id: 'fake',
+      available: () => true,
+      ready: async () => true,
+      search: async () => {
+        const invoke = pending.shift();
+        const entry = record(log, 'call', invoke, 'fake', { key: cacheKey });
+        if (invoke !== undefined && invoke !== 'warm') await gates.hold(`${invoke}:call`);
+        const value = { sources: [{ url: `https://fake.invalid/${invoke}` }], truncated: false };
+        record(log, 'ok', invoke, 'fake', { startedAt: entry.index, marker: markerOf(value) });
+        return value;
+      },
+    };
+    const auto = new AutoSearchProvider({ settings: () => STAMPEDE_SETTINGS, providers: { fake: backend } });
+    const cache = new ResultCache('search', () => now);
+    const rawRead = cache.read.bind(cache);
+    const rawWrite = cache.write.bind(cache);
+    cache.read = (key, cacheSettings) => {
+      const value = rawRead(key, cacheSettings);
+      record(log, 'cacheRead', undefined, key, { hit: value !== undefined, marker: markerOf(value) });
+      return value;
+    };
+    cache.write = (key, value, cacheSettings) => {
+      rawWrite(key, value, cacheSettings);
+      record(log, 'cacheWrite', undefined, key, { marker: markerOf(value) });
+    };
+    auto.cache = cache;
+    const warm = { id: 'warm', outcome: undefined, racing: false };
+    warm.enter = record(log, 'enter', 'warm', 'search');
+    warm.promise = (async () => {
+      try {
+        warm.outcome = { value: await auto.search(STAMPEDE_REQUEST) };
+      } catch (error) {
+        warm.outcome = { error };
+      }
+      return warm;
+    })();
+    const racing = ['A', 'B'].map((id, index) => {
+      const run = { id, outcome: undefined, racing: true };
+      run.promise = (async () => {
+        await warm.promise;
+        if (serial === true && index === 1) await racing[0].promise;
+        if (expire === true && index === 0) now += STAMPEDE_TTL_MS + 1;
+        run.enter = record(log, 'enter', id, 'search');
+        try {
+          run.outcome = { value: await auto.search(STAMPEDE_REQUEST) };
+        } catch (error) {
+          run.outcome = { error };
+        }
+        return run;
+      })();
+      return run;
+    });
+    return {
+      runs: [warm, ...racing],
+      readFinal: () => {
+        const value = rawRead(cacheKey, STAMPEDE_SETTINGS);
+        record(log, 'finalRead', undefined, cacheKey, { marker: markerOf(value) });
+        return value;
+      },
+    };
   };
 }
 
@@ -412,6 +506,58 @@ function newestReadingKept(log) {
   return problems;
 }
 
+function stampedeWidthKept(log, runs) {
+  const problems = [];
+  const ids = new Set(runs.map((run) => run.id));
+  const byKey = new Map();
+  for (const call of log) {
+    if (call.kind !== 'call' || call.key === undefined || !ids.has(call.invoke)) continue;
+    const invokes = byKey.get(call.key) ?? [];
+    invokes.push(call.invoke);
+    byKey.set(call.key, invokes);
+  }
+  for (const [key, invokes] of byKey) {
+    if (invokes.length > 1) problems.push({ property: 'P5', key, invokes });
+  }
+  return problems;
+}
+
+function newestWriteKept(log, runs) {
+  const problems = [];
+  const ids = new Set(runs.map((run) => run.id));
+  const enters = log.filter((event) => event.kind === 'enter' && ids.has(event.invoke));
+  if (enters.length < 2) return problems;
+  const older = enters[0];
+  const newer = enters[enters.length - 1];
+  const invokeOf = new Map();
+  for (const event of log) {
+    if (event.kind === 'ok' && ids.has(event.invoke) && event.marker !== undefined) invokeOf.set(event.marker, event.invoke);
+  }
+  const writes = log
+    .filter((event) => event.kind === 'cacheWrite' && invokeOf.has(event.marker))
+    .map((event) => ({ index: event.index, invoke: invokeOf.get(event.marker) }));
+  const writeBy = (invoke) => writes.find((write) => write.invoke === invoke);
+  const olderWrite = writeBy(older.invoke);
+  const newerWrite = writeBy(newer.invoke);
+  if (olderWrite === undefined || newerWrite === undefined || olderWrite.index < newerWrite.index) return problems;
+  problems.push({
+    property: 'P6',
+    detail: `${newer.invoke} started later and cached its result at@${newerWrite.index}, yet ${older.invoke} that started earlier cached its own at@${olderWrite.index}, leaving the older result in the cache`,
+  });
+  return problems;
+}
+
+function judgeRacing(state, referee) {
+  return referee(
+    state.log,
+    state.runs.filter((run) => run.racing === true),
+  ).map((problem) => ({
+    ...problem,
+    schedule: state.schedule,
+    log: state.log,
+  }));
+}
+
 function describe(problem) {
   const schedule = JSON.stringify(problem.schedule);
   if (problem.property === 'P1' && problem.probe !== undefined) {
@@ -424,6 +570,12 @@ function describe(problem) {
   }
   if (problem.property === 'P4') {
     return `  ${schedule} P4 ${problem.detail}`;
+  }
+  if (problem.property === 'P5') {
+    return `  ${schedule} P5 the expired cache key was fetched ${problem.invokes.length} time(s) by concurrent misses (${problem.invokes.join(', ')}); expected 1 through request coalescing`;
+  }
+  if (problem.property === 'P6') {
+    return `  ${schedule} P6 ${problem.detail}`;
   }
   if (problem.property === 'P2') {
     return `  ${schedule} P2 ${problem.run.id}: ${problem.detail}`;
@@ -570,12 +722,108 @@ async function s6KeenableUsagePassthrough() {
   return `${leaves.length} keenable interleaving(s) keep P4 through the real onUsage passthrough`;
 }
 
+async function s7CacheStampedeInterleavings() {
+  const problems = [];
+  const leaves = await enumerate(cacheSurface({ expire: true }));
+  for (const state of leaves) {
+    state.readFinal();
+    problems.push(...judgeRacing(state, stampedeWidthKept), ...judgeRacing(state, newestWriteKept));
+  }
+  ok(leaves.length >= 1, 'the cache stampede race produced no schedule, so the enumerator went vacuous');
+  ok(
+    leaves.every((state) => {
+      const [older, newer] = state.runs.filter((run) => run.racing === true);
+      const misses = state.log.filter((event) => event.kind === 'cacheRead' && event.hit === false && event.index > older.enter.index);
+      const calls = state.log.filter((event) => event.kind === 'call' && event.invoke !== 'warm');
+      return (
+        older.enter.index < newer.enter.index &&
+        misses.length === 2 &&
+        calls.length === 1 &&
+        calls[0].invoke === older.id &&
+        markerOf(newer.outcome?.value) === markerOf(older.outcome?.value)
+      );
+    }),
+    'the coalescing did not turn two racing misses into one network call with the follower taking the leader result',
+  );
+  if (problems.length > 0) {
+    throw new Error(`${tally(problems)} across ${leaves.length} cache interleaving(s):\n${problems.map(describe).join('\n')}`);
+  }
+  return `${leaves.length} cache interleaving(s) keep P5 and P6 through request coalescing`;
+}
+
+async function s8FreshCacheServesConcurrentDuplicates() {
+  const leaves = await enumerate(cacheSurface({ expire: false }));
+  equal(leaves.length, 1, 'the fresh-cache control enumerated more than one schedule');
+  const state = leaves[0];
+  state.readFinal();
+  const calls = state.log.filter((event) => event.kind === 'call' && event.invoke !== 'warm');
+  equal(calls.length, 0, `two identical requests raced past a fresh cache entry and still made ${calls.length} network call(s)`);
+  const hits = state.log.filter((event) => event.kind === 'cacheRead' && event.hit === true);
+  equal(hits.length, 2, 'the fresh-cache control did not record two cache hits, so the face is not wired to the cache');
+  const warmMarker = markerOf(state.runs[0].outcome?.value);
+  for (const run of state.runs.filter((candidate) => candidate.racing === true)) {
+    equal(markerOf(run.outcome?.value), warmMarker, `the racing duplicate ${run.id} did not return the warm cached result`);
+  }
+  return 'two concurrent duplicates on a fresh cache entry: 2 cache hits, 0 network calls';
+}
+
+async function s9ExpiredCacheServesSerialDuplicate() {
+  const leaves = await enumerate(cacheSurface({ expire: true, serial: true }));
+  equal(leaves.length, 1, 'the serial control enumerated more than one schedule');
+  const state = leaves[0];
+  state.readFinal();
+  const calls = state.log.filter((event) => event.kind === 'call' && event.invoke !== 'warm');
+  equal(calls.length, 1, `the serial duplicate made ${calls.length} network call(s); expected 1`);
+  const hits = state.log.filter((event) => event.kind === 'cacheRead' && event.hit === true);
+  equal(hits.length, 1, 'the serial duplicate did not record a cache hit, so the face is not wired to the cache');
+  equal(
+    markerOf(state.runs[2].outcome?.value),
+    markerOf(state.runs[1].outcome?.value),
+    'the serial duplicate did not return the result the first request had just cached',
+  );
+  return 'a serial duplicate after expiry: 1 network call, the second request served from the refreshed cache';
+}
+
+function s10StampedeWidthJudgeSelfCheck() {
+  const racing = [
+    { id: 'A', racing: true },
+    { id: 'B', racing: true },
+  ];
+  const calls = (invokes) => invokes.map((invoke, index) => ({ index, kind: 'call', invoke, subject: 'fake', key: 'k' }));
+  ok(stampedeWidthKept(calls(['A', 'B']), racing).length > 0, 'the P5 judge accepted two concurrent misses that both went to the network');
+  ok(stampedeWidthKept(calls(['A']), racing).length === 0, 'the P5 judge flagged a single network call behind two misses');
+  return 'the P5 judge flags a key fetched twice behind concurrent misses and passes a single fetch';
+}
+
+function s11NewestWriteJudgeSelfCheck() {
+  const racing = [
+    { id: 'A', racing: true },
+    { id: 'B', racing: true },
+  ];
+  const log = (last) => [
+    { index: 0, kind: 'enter', invoke: 'A', subject: 'search' },
+    { index: 1, kind: 'enter', invoke: 'B', subject: 'search' },
+    { index: 2, kind: 'ok', invoke: 'A', subject: 'fake', marker: 'mA' },
+    { index: 3, kind: 'ok', invoke: 'B', subject: 'fake', marker: 'mB' },
+    { index: 4, kind: 'cacheWrite', invoke: undefined, subject: 'k', marker: 'mB' },
+    { index: 5, kind: 'cacheWrite', invoke: undefined, subject: 'k', marker: last },
+  ];
+  ok(newestWriteKept(log('mA'), racing).length > 0, 'the P6 judge accepted an older result overwriting the newer write');
+  ok(newestWriteKept(log('mB'), racing).length === 0, 'the P6 judge flagged a schedule where the newer result was written last');
+  return 'the P6 judge flags an older result landing after the newer write and passes the reverse order';
+}
+
 const CHECKS = [
   ['S2', s2KeyringInterleavings],
   ['S3', s3BreakerInterleavings],
   ['S4', s4QuotaInterleavings],
   ['S5', s5QuotaStoreOrdering],
   ['S6', s6KeenableUsagePassthrough],
+  ['S7', s7CacheStampedeInterleavings],
+  ['S8', s8FreshCacheServesConcurrentDuplicates],
+  ['S9', s9ExpiredCacheServesSerialDuplicate],
+  ['S10', s10StampedeWidthJudgeSelfCheck],
+  ['S11', s11NewestWriteJudgeSelfCheck],
   ['C451', c451FakeClockBreakerExpiry],
 ];
 
