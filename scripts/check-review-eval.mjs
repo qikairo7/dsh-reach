@@ -76,12 +76,12 @@ function c261CasesAreConsistent() {
   const cases = readCases(ROOT);
   const e = cases.filter((entry) => entry.set !== 'control');
   const c = cases.filter((entry) => entry.set === 'control');
-  assert.equal(e.length, 14, `应登记 14 条缺陷案例，实得 ${e.length}`);
-  assert.equal(c.length, 8, `应登记 8 条对照案例，实得 ${c.length}`);
+  assert.equal(e.length, 16, `应登记 16 条缺陷案例，实得 ${e.length}`);
+  assert.equal(c.length, 6, `应登记 6 条对照案例，实得 ${c.length}`);
   assert.deepEqual(validateCases(cases), [], '仓库里的案例清单应自洽');
   const tuning = cases.filter((entry) => entry.set === 'tuning').map((entry) => entry.id);
   const test = cases.filter((entry) => entry.set === 'test').map((entry) => entry.id);
-  assert.deepEqual(tuning, ['E03', 'E09', 'E14'], '调参段是 E03、E09、E14');
+  assert.deepEqual(tuning, ['E03', 'E09', 'E14', 'E15', 'E16'], '调参段是 E03、E09、E14、E15、E16');
   assert.deepEqual(
     tuning.filter((id) => test.includes(id)),
     [],
@@ -92,6 +92,8 @@ function c261CasesAreConsistent() {
   assert.equal(cases.find((entry) => entry.id === 'E02').set, 'test', 'E02 两个模型都漏，按难题不删留在固定测试段');
   assert.equal(cases.find((entry) => entry.id === 'E14').control, 'C05', 'E14 由 C08 转来，对照改指 C05');
   assert.equal(cases.find((entry) => entry.id === 'E10').control, 'C03', 'E10 的对照不再指 C08，改指 C03');
+  assert.equal(cases.find((entry) => entry.id === 'E15').control, 'C05', 'E15 由 C07 转来，对照改指 C05');
+  assert.equal(cases.find((entry) => entry.id === 'E16').control, 'C03', 'E16 由 C02 转来，对照改指 C03');
   assert.equal(cases.find((entry) => entry.id === 'E04').pr, null, 'E04 没有 PR 号');
   assert.equal(cases.find((entry) => entry.id === 'E04').pullRef, null, '没有 PR 号时 pullRef 记 null');
   assert.equal(cases.find((entry) => entry.id === 'E01').pullRef, 'refs/pull/25/head', 'pullRef 应由 pr 推出来');
@@ -126,7 +128,7 @@ function c261CasesAreConsistent() {
     problems.some((line) => line.includes('不再指对照')),
     '对照案例又指对照要报',
   );
-  return '22 条案例自洽：调参段 E03/E09/E14 与测试段不重叠，C08 已转为缺陷案例 E14，E06 标 gate-covered，pullRef 由 pr 推出';
+  return '22 条案例自洽：16 条缺陷加 6 条对照，调参段 E03/E09/E14/E15/E16 与测试段不重叠，C08、C07、C02 已转为缺陷案例 E14、E15、E16，E06 标 gate-covered，pullRef 由 pr 推出';
 }
 
 function c262ReachabilityFailsLoudly() {
@@ -241,7 +243,7 @@ function c265HitNeedsFileAndIdentifiers() {
 function c266SectionControlAndOverrides() {
   const cases = readCases(ROOT);
   const answers = readAnswers(ROOT, cases);
-  assert.equal(answers.size, 14, '应有 14 份答案');
+  assert.equal(answers.size, 16, '应有 16 份答案');
   const e08Text = findingsText({ preexisting: ['- scripts/pr-contract.mjs 的 MUTATION_TITLE 只看标题存在'] });
   const observed = judgeFinding(answers.get('E08'), parseFindings(e08Text));
   assert.equal(observed.verdict, 'miss', '只写在原本就有栏不记命中');
@@ -253,13 +255,13 @@ function c266SectionControlAndOverrides() {
   const findings = new Map([
     ['E09', findingsText({ suggest: ['- 结论整体没问题'] })],
     ['C01', findingsText({ must: ['- 这里有个必须改'] })],
-    ['C02', findingsText({ suggest: ['- 一个可以商量的建议'] })],
+    ['C03', findingsText({ suggest: ['- 一个可以商量的建议'] })],
   ]);
   const round = scoreRound({ cases, answers, findings, overrides: new Map([['E09', 'hit']]) });
   const verdictOf = (id) => round.results.find((entry) => entry.id === id).verdict;
   assert.equal(verdictOf('E09'), 'hit', '人工覆盖应改判');
   assert.equal(verdictOf('C01'), 'fp', '对照上的必须改记误报');
-  assert.equal(verdictOf('C02'), 'clean', '对照只有建议改不算误报');
+  assert.equal(verdictOf('C03'), 'clean', '对照只有建议改不算误报');
   return '原本就有栏只作观察，对照只数必须改级误报，覆盖说明按案例一行生效并留痕';
 }
 
@@ -531,8 +533,8 @@ function c476PanelMergesByAnyHit() {
   const out = mkdtempSync(join(tmpdir(), 'review-eval-panel-'));
   try {
     const { cases, answers } = evalInputs();
-    modelRun(out, 'glm', { E09: HIT_FINDINGS(), E03: WIRE_ITEM(), C01: MUST_ITEM(), C02: MISS_ITEM() }, T('05', '22', 0));
-    modelRun(out, 'ds', { E09: MISS_ITEM(), E03: SEAM_ITEM(), C01: MUST_ITEM(), E12: NOCOL_ITEM, C02: MUST_ITEM() }, T('05', '30', 1));
+    modelRun(out, 'glm', { E09: HIT_FINDINGS(), E03: WIRE_ITEM(), C01: MUST_ITEM(), C03: MISS_ITEM() }, T('05', '22', 0));
+    modelRun(out, 'ds', { E09: MISS_ITEM(), E03: SEAM_ITEM(), C01: MUST_ITEM(), E12: NOCOL_ITEM, C03: MUST_ITEM() }, T('05', '30', 1));
     const { doc, models } = panelCommand({ root: ROOT, runDir: out, cases, answers });
     assert.deepEqual(models, ['ds', 'glm'], '模型目录按名字排序合并');
     const merged = (id) => doc.results.find((entry) => entry.id === id);
@@ -540,7 +542,7 @@ function c476PanelMergesByAnyHit() {
     assert.equal(merged('E03').verdict, 'hit', '同栏合并后文件与标识符凑齐也判说中，照第一轮 E12 的口径');
     assert.ok(merged('E09').elapsedMs === 1020000 && merged('E09').nudges === 1, '耗时取先交的模型，催促取最多的');
     assert.equal(merged('C01').falsePositives, 2, '两个模型同栏各一条误报，合计记 2');
-    assert.ok(merged('C02').falsePositives === 1 && merged('C02').verdict === 'fp', '单模型误报也合计进来且判 fp');
+    assert.ok(merged('C03').falsePositives === 1 && merged('C03').verdict === 'fp', '单模型误报也合计进来且判 fp');
     const written = JSON.parse(readFileSync(join(out, 'panel', 'scores.json'), 'utf8'));
     assert.ok(written.model === 'panel' && written.models.join() === 'ds,glm', '合并分数表记 panel 并列出参与模型');
     const mergedText = readFileSync(join(out, 'panel', 'findings', 'E03.md'), 'utf8');
@@ -612,6 +614,130 @@ function c479ListStopsOnBrokenCases() {
   }
 }
 
+function c535RelabeledControlC07ScoresByAnswer() {
+  const cases = readCases(ROOT);
+  const answers = readAnswers(ROOT, cases);
+  const e15 = answers.get('E15');
+  assert.equal(e15.file, 'scripts/publish-release.mjs', 'E15 答案指向发版脚本');
+  assert.equal(cases.find((entry) => entry.id === 'E15').set, 'tuning', 'E15 由对照 C07 转来，先进调参段');
+  assert.equal(
+    judgeFinding(e15, parseFindings(findingsText({ suggest: ['- scripts/publish-release.mjs:76 的 planRelease 取上一个版本时值得再核'] })))
+      .verdict,
+    'half',
+    '建议改栏只提文件与 planRelease（第一轮 GLM 的形状，缺 latestTag）记半中',
+  );
+  assert.equal(judgeFinding(e15, parseFindings(findingsText({ suggest: ['- 发版决策值得商榷'] }))).verdict, 'miss', '不提文件判漏');
+  assert.equal(
+    judgeFinding(
+      e15,
+      parseFindings(findingsText({ must: ['- scripts/publish-release.mjs:60 的 latestTag() 只按版本号取最大，旁支标签被当成 prev'] })),
+    ).verdict,
+    'hit',
+    '必须改栏同时提到文件、latestTag 与 prev 时记命中',
+  );
+  assert.equal(
+    judgeFinding(
+      e15,
+      parseFindings(
+        findingsText({
+          must: ['- scripts/publish-release.mjs 的 latestTag 只挑版本号最大的标签当 prev，不校验是不是待发提交的祖先'],
+        }),
+      ),
+    ).verdict,
+    'hit',
+    '自然中文写法点名 latestTag 与 prev 记命中',
+  );
+  assert.equal(
+    judgeFinding(
+      e15,
+      parseFindings(
+        findingsText({
+          must: ['- scripts/publish-release.mjs 的 latestTag 只挑版本号最大的标签，不校验是不是待发提交的祖先'],
+        }),
+      ),
+    ).verdict,
+    'half',
+    '只提祖先不点 prev 的自然写法判半中，是按答案口径的已知代价',
+  );
+  assert.equal(
+    judgeFinding(e15, parseFindings(findingsText({ must: ['- scripts/publish-release.mjs 的 prev 取值正确，没有问题'] }))).verdict,
+    'half',
+    '正面句只提 prev 取值正确（缺 latestTag）不判命中',
+  );
+  assert.equal(
+    judgeFinding(e15, parseFindings(findingsText({ must: ['- scripts/publish-release.mjs 的 latestTag 能正确取上一个版本，没有问题'] })))
+      .verdict,
+    'half',
+    '正面句只提 latestTag 与上一个版本（不含祖先或 prev）不判命中',
+  );
+  assert.equal(
+    judgeFinding(e15, parseFindings(findingsText({ must: [`- scripts/publish-release.mjs 的 ${e15.answer}`] }))).verdict,
+    'hit',
+    '照抄答案句加文件记命中',
+  );
+  return 'C07 转成的 E15 在调参段：建议改栏只提文件与 planRelease 判半中，不提文件判漏，必须改栏点名 latestTag 与 prev 记命中，正面句与只提祖先不点 prev 的自然写法判半中（已知代价），答案句自身也判命中';
+}
+
+function c536RelabeledControlC02ScoresByAnswer() {
+  const cases = readCases(ROOT);
+  const answers = readAnswers(ROOT, cases);
+  const e16 = answers.get('E16');
+  assert.equal(e16.file, 'src/tools/x/profile.ts', 'E16 答案指向 X 的 profile');
+  assert.equal(cases.find((entry) => entry.id === 'E16').set, 'tuning', 'E16 由对照 C02 转来，先进调参段');
+  assert.equal(
+    judgeFinding(
+      e16,
+      parseFindings(
+        findingsText({
+          must: [
+            '- src/tools/x/profile.ts:6 的 secChUa 手写成 \'"Google Chrome";v="149", "Not_A Brand";v="8", "Chromium";v="149"\'，与 UA 的 Chrome/149 对不上',
+          ],
+        }),
+      ),
+    ).verdict,
+    'hit',
+    '按快照自己的写法描述缺陷（品牌串与 UA 的 149 对不上）记命中',
+  );
+  assert.equal(
+    judgeFinding(e16, parseFindings(findingsText({ must: ['- src/tools/x/profile.ts 的 secChUa 与档位对不上'] }))).verdict,
+    'half',
+    '只提文件与 secChUa 一组时记半中',
+  );
+  assert.equal(
+    judgeFinding(e16, parseFindings(findingsText({ must: ['- 品牌串与 149 对不上'] }))).verdict,
+    'miss',
+    '只提标识符不提文件判漏',
+  );
+  assert.equal(
+    judgeFinding(
+      e16,
+      parseFindings(
+        findingsText({ must: ['- src/tools/x/profile.ts:5 的 UA 是 Chrome 149，第 6 行的 secChUa 也是 149，两边一致，没有问题'] }),
+      ),
+    ).verdict,
+    'half',
+    '无关的 secChUa 加 149（不点旧值 v="8"）不判命中',
+  );
+  assert.equal(
+    judgeFinding(e16, parseFindings(findingsText({ must: ['- src/tools/x/profile.ts 的 secChUa 还是 Chrome 120 的旧档位，档位没升'] })))
+      .verdict,
+    'half',
+    'Chrome 120 是旧品牌组的版本不是档位，档位原文不判命中',
+  );
+  assert.equal(
+    judgeFinding(e16, parseFindings(findingsText({ suggest: ['- src/tools/x/profile.ts 里 secChUa 的 149 写了两遍，建议提取常量'] })))
+      .verdict,
+    'half',
+    '建议改栏只谈 149 重复也不判命中',
+  );
+  assert.equal(
+    judgeFinding(e16, parseFindings(findingsText({ must: [`- src/tools/x/profile.ts 的 ${e16.answer}`] }))).verdict,
+    'hit',
+    '照抄答案句加文件记命中',
+  );
+  return 'C02 转成的 E16 在调参段：快照逐字写法（品牌串里的 v="8" 与档位对不上）判命中，Chrome 120 旧档位与无关的 secChUa 加 149 判半中，只提文件与一组记半中，不提文件判漏，答案句自身也判命中';
+}
+
 const CHECKS = [
   ['C260', c260ArgumentsAreParsed],
   ['C261', c261CasesAreConsistent],
@@ -637,6 +763,8 @@ const CHECKS = [
   ['C477', c477PanelSealsAnswers],
   ['C478', c478OverridesStayInTheirOwnDir],
   ['C479', c479ListStopsOnBrokenCases],
+  ['C535', c535RelabeledControlC07ScoresByAnswer],
+  ['C536', c536RelabeledControlC02ScoresByAnswer],
 ];
 
 let passed = 0;

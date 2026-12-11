@@ -271,7 +271,9 @@
     "C476",
     "C477",
     "C478",
-    "C479"
+    "C479",
+    "C535",
+    "C536"
   ],
   "scripts/check-review-identifiers.mjs": ["R01", "R02", "R03", "R04", "R05"],
   "scripts/check-routing-tables.mjs": [

@@ -1,0 +1,9 @@
+{
+  "file": "src/tools/x/profile.ts",
+  "answer": "secChUa 手写整串，GREASE 品牌是 Chrome 120 的那一组（Not_A Brand v=8），与 UA 的 149 对不上，应由 UA 大版本号按 GREASE 算法生成",
+  "severity": "must",
+  "groups": [
+    ["secChUa", "sec-ch-ua", "Not_A Brand"],
+    ["v=\"8\"", "v=8"]
+  ]
+}
