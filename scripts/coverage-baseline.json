@@ -92,7 +92,7 @@
   "src/tools/bili/subtitles.ts": [],
   "src/tools/bili/wbi.ts": [],
   "src/tools/ch-ua.ts": [],
-  "src/tools/wire.ts": [56, 57, 58, 59, 60, 61, 62, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76],
+  "src/tools/wire.ts": [],
   "src/tools/x/client.ts": [36, 37, 62, 112, 134, 146],
   "src/tools/x/errors.ts": [],
   "src/tools/x/graphql.ts": [],

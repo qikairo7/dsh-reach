@@ -9,6 +9,7 @@ import { XhsState, XHS_USER_AGENT } from '../../src/tools/xhs/state.ts';
 import { readJson as readXhsJson } from '../../src/tools/xhs/errors.ts';
 import { loadPlatformModule } from '../../src/tools/xhs/vm.ts';
 import { XClient } from '../../src/tools/x/client.ts';
+import { createWireSender, WIRE_CONFIGS } from '../../src/tools/wire.ts';
 import { json, html } from './respond.mjs';
 import { SEARCH_QUERY } from './fixtures.mjs';
 import {
@@ -561,4 +562,142 @@ export async function f1TavilyDateBoundsAndZhihuSort() {
     throw new Error('the global Zhihu endpoint sent SortBy, which only the site endpoint accepts');
   }
   return '4 Tavily bodies, 4 Zhihu URLs';
+}
+
+function fakeWreqModule() {
+  const transportCalls = [];
+  const fetchCalls = [];
+  const transport = { tag: 'fake-transport' };
+  const module = {
+    createTransport: async (options) => {
+      transportCalls.push(options);
+      return transport;
+    },
+    fetch: async (input, init) => {
+      fetchCalls.push({ input, init });
+      return new Response('ok', { status: 200 });
+    },
+  };
+  return { module, transportCalls, fetchCalls, transport };
+}
+
+export async function c460WireTransportInjectionPositiveProbe() {
+  const fake = fakeWreqModule();
+  const wire = createWireSender(WIRE_CONFIGS.x, undefined, async () => fake.module);
+  const controller = new AbortController();
+  const headers = [['x-probe', '1']];
+  const response = await wire.send(
+    { url: 'https://example.com/a', headers },
+    { browser: 'firefox', os: 'windows', timeoutMs: 5000, signal: controller.signal },
+  );
+  if (response.status !== 200) throw new Error(`the fake transport answer did not reach the sender: ${response.status}`);
+  if (fake.fetchCalls.length !== 1) throw new Error(`expected exactly one fetch through the fake module, saw ${fake.fetchCalls.length}`);
+  const { input, init } = fake.fetchCalls[0];
+  if (input !== 'https://example.com/a') throw new Error(`the url did not reach wreq.fetch: ${String(input)}`);
+  for (const banned of ['browser', 'os', 'proxy', 'insecure', 'resolve']) {
+    if (Object.keys(init).includes(banned)) {
+      throw new Error(
+        `transport is set, so RequestInit must not also set ${banned} (wreq-js 3.3.0 fetch.mdx: When provided, you must not also set browser, os, proxy, insecure, or resolve), saw ${JSON.stringify(Object.keys(init))}`,
+      );
+    }
+  }
+  if (init.method !== 'GET') throw new Error(`a methodless request must default to GET, saw ${String(init.method)}`);
+  if (init.headers !== headers) throw new Error('the header pairs must pass through by reference');
+  if (init.body !== undefined) throw new Error(`a bodyless request must send undefined body, saw ${JSON.stringify(init.body)}`);
+  if (init.transport !== fake.transport) throw new Error('the transport from the injected loader must be the one handed to wreq.fetch');
+  if (init.timeout !== 5000) throw new Error(`timeoutMs must reach the fetch init timeout, saw ${String(init.timeout)}`);
+  if (init.redirect !== 'manual')
+    throw new Error(`wreq fetch must stay redirect:'manual' so each hop is vetted, saw ${String(init.redirect)}`);
+  if (init.disableDefaultHeaders !== true)
+    throw new Error('disableDefaultHeaders must stay on: the business headers are already the full set');
+  if (init.signal !== controller.signal) throw new Error('the caller abort signal must pass through to wreq.fetch');
+  if (fake.transportCalls.length !== 1) {
+    throw new Error(`createTransport must run once per new slot, saw ${fake.transportCalls.length}`);
+  }
+  if (fake.transportCalls[0].browser !== 'firefox') {
+    throw new Error(`createTransport must receive the browser verbatim, saw ${JSON.stringify(fake.transportCalls[0])}`);
+  }
+  if (fake.transportCalls[0].os !== 'windows') {
+    throw new Error(`createTransport must receive the os verbatim, saw ${JSON.stringify(fake.transportCalls[0])}`);
+  }
+  await wire.send({ url: 'https://example.com/a', headers }, { browser: 'firefox', os: 'windows', timeoutMs: 5000 });
+  if (fake.transportCalls.length !== 1) {
+    throw new Error(`the same browser|os slot must reuse the cached transport, createTransport ran ${fake.transportCalls.length} times`);
+  }
+  if (fake.fetchCalls.length !== 2) throw new Error(`the second send must still reach fetch, saw ${fake.fetchCalls.length}`);
+  return 'fake transport reached, transport-only init per wreq-js docs, slot cached once';
+}
+
+export async function c461WireTierSlotting() {
+  const fake = fakeWreqModule();
+  const wire = createWireSender(WIRE_CONFIGS.bilibili, undefined, async () => fake.module);
+  await wire.send({ url: 'https://example.com/t', headers: [] }, { browser: 'chrome' });
+  await wire.send({ url: 'https://example.com/t', headers: [] }, { browser: 'firefox', os: 'macos' });
+  await wire.send({ url: 'https://example.com/t', headers: [] }, {});
+  if (fake.transportCalls.length !== 3) throw new Error(`three tiers must build three transports, saw ${fake.transportCalls.length}`);
+  const [chrome, firefox, fallback] = fake.transportCalls;
+  if (chrome.browser !== 'chrome' || chrome.os !== 'windows')
+    throw new Error(`the chrome tier lost the config os fallback: ${JSON.stringify(chrome)}`);
+  if (firefox.browser !== 'firefox' || firefox.os !== 'macos')
+    throw new Error(`an explicit tier must pass through verbatim: ${JSON.stringify(firefox)}`);
+  if (fallback.browser !== undefined || fallback.os !== 'windows') {
+    throw new Error(`a browserless request must keep its own slot with the config os: ${JSON.stringify(fallback)}`);
+  }
+  return 'three tiers build three transports; os falls back to the config value';
+}
+
+export async function c462WireRequestAssembly() {
+  const fake = fakeWreqModule();
+  const wire = createWireSender(WIRE_CONFIGS.xhs, undefined, async () => fake.module);
+  const headers = [['content-type', 'application/json']];
+  await wire.send({ url: 'https://example.com/p', method: 'POST', headers, body: '{"a":1}' }, { timeoutMs: 2500 });
+  await wire.send({ url: 'https://example.com/p', method: 'POST', headers, body: null }, {});
+  const [withBody, withoutBody] = fake.fetchCalls.map((call) => call.init);
+  if (withBody.method !== 'POST' || withBody.body !== '{"a":1}' || withBody.timeout !== 2500) {
+    throw new Error(`POST assembly drifted: ${JSON.stringify(withBody)}`);
+  }
+  if (withoutBody.body !== undefined || withoutBody.timeout !== undefined) {
+    throw new Error(`a null body must send undefined and a missing timeoutMs must stay undefined: ${JSON.stringify(withoutBody)}`);
+  }
+  return 'POST body/headers/timeout assembled verbatim; null body collapses to undefined';
+}
+
+export async function c463WireLoaderFailureDegrades() {
+  const boom = new Error('wreq module unavailable');
+  const wire = createWireSender(WIRE_CONFIGS.x, undefined, async () => {
+    throw boom;
+  });
+  const outcomes = [];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await wire.send({ url: 'https://example.com/x', headers: [] }, {});
+      outcomes.push('resolved');
+    } catch (error) {
+      outcomes.push(`${error.name}:${error.code}`);
+      if (error.cause !== boom) throw new Error(`the original load failure must stay on cause, saw ${String(error.cause)}`);
+      if (!error.message.startsWith('X 网络错误：') || !error.message.includes('wreq module unavailable')) {
+        throw new Error(`the degraded error lost the config prefix or the original message: ${error.message}`);
+      }
+    }
+  }
+  if (outcomes.join(',') !== 'XSearchError:X_NETWORK,XSearchError:X_NETWORK') {
+    throw new Error(`a failed transport load must degrade to the config network error twice, saw ${outcomes.join(',')}`);
+  }
+  return 'loader rejection degrades to XSearchError X_NETWORK with cause kept, twice';
+}
+
+export async function c464WireInjectedSenderSkipsLoader() {
+  let loaderCalled = false;
+  const wire = createWireSender(
+    WIRE_CONFIGS.x,
+    async () => new Response('ok', { status: 201 }),
+    async () => {
+      loaderCalled = true;
+      throw new Error('no module');
+    },
+  );
+  const response = await wire.send({ url: 'https://example.com/y', headers: [] }, {});
+  if (response.status !== 201) throw new Error(`the injected sender answer did not pass through: ${response.status}`);
+  if (loaderCalled) throw new Error('an injected sender must not touch the transport loader');
+  return 'injected sender keeps working without the loader';
 }
