@@ -299,3 +299,95 @@ export async function c509ResultListRequiresAnArray() {
   if (JSON.stringify(resultList({ results: [] })) !== '[]') throw new Error('an empty results array must pass through');
   return 'six bad shapes rejected, empty array passes';
 }
+
+export async function c537ApplyAssemblyWiresHostContext() {
+  const silentWarns = [];
+  const consoleWarns = [];
+  const silent = {
+    debug() {},
+    warn(message) {
+      silentWarns.push(message);
+    },
+  };
+  const debugOnly = { debug() {} };
+  const scenarios = [
+    { profile: { startedBundles: ['@deepseek-ai/dsh-tool-web'] } },
+    { profile: { startedBundles: [] }, warned: 1 },
+    { profile: {}, logger: () => debugOnly, consoled: 1 },
+    { profile: null },
+    { profile: undefined, getThrows: true },
+    {
+      profile: { startedBundles: [] },
+      logger: () => {
+        throw new Error('logger unavailable');
+      },
+      throws: 'logger unavailable',
+    },
+  ];
+  const originalWarn = console.warn;
+  console.warn = (message) => {
+    consoleWarns.push(String(message));
+  };
+  try {
+    for (const scenario of scenarios) {
+      const search = [];
+      const fetch = [];
+      const ctx = {
+        web: {
+          registerSearchProvider(provider) {
+            search.push(provider);
+          },
+          registerFetchProvider(provider) {
+            fetch.push(provider);
+          },
+        },
+        credentials: { resolve: async () => undefined },
+        tools: { register() {} },
+        get() {
+          if (scenario.getThrows === true) throw new Error('profileContext is not available in this host');
+          return scenario.profile;
+        },
+        logger: scenario.logger ?? (() => silent),
+      };
+      const warnedBefore = silentWarns.length;
+      const consoledBefore = consoleWarns.length;
+      let failure;
+      try {
+        apply(ctx, {});
+      } catch (error) {
+        failure = error;
+      }
+      if (scenario.throws !== undefined) {
+        if (failure?.message !== scenario.throws) {
+          throw new Error(`apply must surface the host logger failure, saw ${String(failure?.message)}`);
+        }
+      } else if (failure !== undefined) {
+        throw new Error(`apply must run on a plain host stub, saw ${String(failure?.message)}`);
+      }
+      if (search.length === 0 || fetch.length === 0) throw new Error('apply must register search and fetch providers on the stub');
+      for (const provider of search) {
+        if (typeof provider.search !== 'function') throw new Error('a registered search provider must expose search');
+        const ready = provider.available();
+        if (ready !== true && ready !== false)
+          throw new Error(`a registered search provider must answer available() with a boolean, saw ${String(ready)}`);
+      }
+      for (const provider of fetch) {
+        if (typeof provider.fetch !== 'function') throw new Error('a registered fetch provider must expose fetch');
+      }
+      const warned = silentWarns.length - warnedBefore;
+      const consoled = consoleWarns.length - consoledBefore;
+      if (warned !== (scenario.warned ?? 0) || consoled !== (scenario.consoled ?? 0)) {
+        throw new Error(
+          `the tool-web warning must land ${scenario.warned ?? 0} time(s) in logger.warn and ${scenario.consoled ?? 0} time(s) in console.warn, saw ${warned}/${consoled}`,
+        );
+      }
+      for (const message of [...silentWarns.slice(warnedBefore), ...consoleWarns.slice(consoledBefore)]) {
+        if (!message.includes('@deepseek-ai/dsh-tool-web'))
+          throw new Error(`the missing-tool-web warning must name the bundle, saw ${message}`);
+      }
+    }
+  } finally {
+    console.warn = originalWarn;
+  }
+  return '6 host stubs wire search/fetch providers, available() answers booleans, the missing-tool-web warning lands in logger.warn or console.warn';
+}

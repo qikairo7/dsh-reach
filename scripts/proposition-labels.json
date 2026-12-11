@@ -544,6 +544,8 @@
   "C522": "小红书搜索带时间筛选时请求体带上五段 filters，类型与时间标签取平台筛选档位表。",
   "C523": "小红书 readJson：429 报限流，坏响应体保留自己的读失败而不吞成上游已变。",
   "C524": "小红书笔记标题剥掉 HTML 标签取纯文本，token 仍进笔记链接。",
+  "C537": "宿主装配段在普通对象桩上跑通：apply 注册的提供方暴露 search 与 fetch，available() 答布尔，tool-web 缺失警告落到 logger.warn 或 console.warn。",
+  "C538": "cubicValue 的二分兜底 return 在目标时间为 NaN 时可达：显式 NaN 与材料 index 越界两种输入都产出十六进制 animationKey。",
   "C490": "open-pr.mjs 认得 --help，单独传入时把用法打到标准输出并退出码 0；未知旗标照旧退出码 1，消息与用法都走标准错误。",
   "C491": "HTTP 直连抓取在传输层没有给出响应时报缺响应的人话，归类 WEB_PROVIDER_ERROR，错误消息里不再混入 TypeError 原文。",
   "C492": "e2e/record.mjs 认得 --help 并以退出码 0 打印用法；不带任何筛选参数时打印用法并以退出码 2 收场，一条夹具都不录。",

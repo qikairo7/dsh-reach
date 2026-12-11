@@ -27,6 +27,14 @@
     {
       "date": "2026-12-11",
       "reason": "本支变基到 main dba7db6（#195、#197 已合入），未执行行随合并位移；合流的失败与取消分支由 n3c 覆盖，抓取侧等待打断与搜索超时归类由 n3d 覆盖"
+    },
+    {
+      "date": "2026-12-11",
+      "reason": "src/tools/xhs/http.ts:96 是 X-s 签名结果的形状守卫：试过用真实材料走 signFull（返回的 x3 恒为 mns 前缀且长度 200，即守卫的 MNS_LENGTH 阈值本身，守卫不触发；xs 的长度才是 416）与伪造 tier 0401（上游静态脚本自己抛 unsupported mns tier，走不到 96），都到不了这行；构造不出「签名成功但 x3 形状错」的输入，保留作上游签名材料变化的防御"
+    },
+    {
+      "date": "2026-12-11",
+      "reason": "src/providers/x.ts:39 是 authorHandle 的 new URL catch：tweet.author.url 恒由 src/tools/x/normalize.ts 的 userRef 用 X_HOST 常量拼出（合法 URL 或 null）；试过空格、换行、NUL、%zz、#、?、反斜杠、4096 字符等 13 组畸形 screen_name 经 mapXTweetSearch 都不让 new URL 抛错，保留作上游数据变化的防御"
     }
   ],
   "src/authority.ts": [],
@@ -43,10 +51,7 @@
   "src/health.ts": [],
   "src/host.ts": [],
   "src/http.ts": [],
-  "src/index.ts": [
-    114, 115, 116, 117, 153, 154, 219, 220, 221, 222, 223, 224, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 244,
-    245, 246, 247, 248, 249, 251
-  ],
+  "src/index.ts": [],
   "src/intent.ts": [],
   "src/keyring.ts": [],
   "src/news.ts": [],
@@ -63,7 +68,7 @@
   "src/providers/exa.ts": [],
   "src/providers/firecrawl.ts": [],
   "src/providers/github.ts": [],
-  "src/providers/http.ts": [157],
+  "src/providers/http.ts": [],
   "src/providers/keenable.ts": [],
   "src/providers/router.ts": [],
   "src/providers/shared.ts": [],
@@ -101,7 +106,7 @@
   "src/tools/x/profile.ts": [],
   "src/tools/x/py.ts": [],
   "src/tools/x/search.ts": [],
-  "src/tools/x/transaction.ts": [55],
+  "src/tools/x/transaction.ts": [],
   "src/tools/x/verify.ts": [],
   "src/tools/xhs/api.ts": [],
   "src/tools/xhs/errors.ts": [],
