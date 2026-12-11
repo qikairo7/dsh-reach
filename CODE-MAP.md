@@ -101,7 +101,7 @@
 | src/tools/xhs/normalize.ts  | noteUrl、searchNoteSources                                                                                                | （无）                                                                                                                                                 |
 | src/tools/xhs/sign.ts       | SignResult、signFull、generateB1                                                                                          | src/tools/xhs/vm.ts                                                                                                                                    |
 | src/tools/xhs/state.ts      | XHS_USER_AGENT、XhsState                                                                                                  | src/errors.ts、src/tools/xhs/sign.ts                                                                                                                   |
-| src/tools/xhs/vm.ts         | loadPlatformModule、sandboxGlobalType、sandboxRequireThrows、sandboxReadThrows                                            | src/errors.ts                                                                                                                                          |
+| src/tools/xhs/vm.ts         | SANDBOX_LOAD_TIMEOUT_MS、evalInSandbox、loadPlatformModule、sandboxGlobalType、sandboxRequireThrows、sandboxReadThrows    | src/errors.ts                                                                                                                                          |
 
 ## 设置页
 
