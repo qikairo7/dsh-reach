@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 539 条命题：手写说明 539 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 543 条命题：手写说明 543 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -548,3 +548,7 @@
 | S20          | 抓取的等待方被自己的调用方取消时以 WEB_ABORTED 结束，文案不带内部标记，自己不出网。                                                                                                                                                         | scripts/check-scheduling.mjs               |
 | S21          | 抓取的等待方在自己的内部期限到期后按抓取超时收场，文案只带预算与用时、不带内部标记，自己不出网。                                                                                                                                            | scripts/check-scheduling.mjs               |
 | S22          | 领头以上游错误失败、在飞项清空后，同键重发请求重新领头出网一次，并发的重复请求跟随其结果而不是各自出网。                                                                                                                                    | scripts/check-scheduling.mjs               |
+| S23          | 第二个 Key 抛不可轮换错误时轮换立刻停止并原样抛出，不再试后面的 Key，收紧后的裁判判绿。                                                                                                                                                     | scripts/check-scheduling.mjs               |
+| S24          | 全额度错误的走查与样本上，收紧后的裁判与冻结的收紧前参照裁判判定逐字相同。                                                                                                                                                                  | scripts/check-scheduling.mjs               |
+| S25          | 裁判自检：不可轮换失败后立刻停判绿，继续换下一把 Key 判红，可轮换的提前停仍判红。                                                                                                                                                           | scripts/check-scheduling.mjs               |
+| S26          | 第一个 Key 抛不可轮换错误时立刻原样抛出，不再碰第二个 Key，裁判判绿。                                                                                                                                                                       | scripts/check-scheduling.mjs               |
