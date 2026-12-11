@@ -54,6 +54,8 @@ import {
   c462WireRequestAssembly,
   c463WireLoaderFailureDegrades,
   c464WireInjectedSenderSkipsLoader,
+  c539WireTransportFailureRetriesNextSend,
+  c540WireTransportBuiltOncePerSlotOnSuccess,
   c515BiliFetchFailureCodes,
   c516XSearchMapRejectsJunk,
   c517XProviderGuards,
@@ -128,6 +130,8 @@ const CHECKS = [
   ['C522', c522XhsSearchFiltersBody],
   ['C523', c523XhsReadJsonStatusAndReadErrors],
   ['C524', c524XhsTitleStripsMarkup],
+  ['C539', c539WireTransportFailureRetriesNextSend],
+  ['C540', c540WireTransportBuiltOncePerSlotOnSuccess],
 ];
 
 function oneLine(message) {
