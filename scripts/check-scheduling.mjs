@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ResultCache } from '../src/cache.ts';
 import { searchCacheKey } from '../src/cacheKey.ts';
 import { webError } from '../src/errors.ts';
-import { createMultiKeyProvider } from '../src/keyring.ts';
+import { createMultiKeyProvider, shouldRotateKey } from '../src/keyring.ts';
 import { KeenableProvider } from '../src/providers/keenable.ts';
 import { AutoSearchProvider } from '../src/providers/router.ts';
 import { ProviderHealth, ProviderRunner } from '../src/providerRunner.ts';
@@ -14,6 +14,7 @@ import { readProviderUsage, recordProviderUsage } from '../src/quotaStore.ts';
 import { equal, ok } from './gates-lib.mjs';
 import { failureCancelChecks } from './scheduling/failure-cancel.mjs';
 import { cacheWaitDeadlineChecks } from './scheduling/cache-wait-deadline.mjs';
+import { keyRotationChecks } from './scheduling/key-rotation.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -77,8 +78,8 @@ function quotaError(subject) {
   return Object.assign(new Error(`quota exhausted on ${subject}`), { status: 429, retryAfterMs: COOLDOWN_MS });
 }
 
-function invokeRun(wrapped, id, log) {
-  const run = { id, keys: KEYS, outcome: undefined, slot: undefined };
+function invokeRun(wrapped, id, log, keys = KEYS) {
+  const run = { id, keys, outcome: undefined, slot: undefined };
   run.enter = record(log, 'enter', id, undefined);
   run.promise = (async () => {
     try {
@@ -134,15 +135,20 @@ async function enumerate(scenario) {
   return leaves;
 }
 
-function keyringSurface(answers, invokes, follow) {
+function keyringSurface(answers, invokes, follow, keys = KEYS, failureFor = undefined) {
   return (gates, log) => {
     const call = async (key, request) => {
       const entry = record(log, 'call', request.invoke, key);
       await gates.hold(`${request.invoke}:${key}`);
-      if (!answers(request.invoke, key)) {
+      const planned = failureFor === undefined ? (answers(request.invoke, key) ? undefined : false) : failureFor(request.invoke, key);
+      if (planned === false) {
         const error = quotaError(key);
         record(log, 'fail', request.invoke, key, { startedAt: entry.index, error });
         throw error;
+      }
+      if (planned !== undefined) {
+        record(log, 'fail', request.invoke, key, { startedAt: entry.index, error: planned });
+        throw planned;
       }
       record(log, 'ok', request.invoke, key, { startedAt: entry.index });
       return `${request.invoke} answered on ${key}`;
@@ -158,12 +164,12 @@ function keyringSurface(answers, invokes, follow) {
       clock: Date.now,
       provider: instance('unkeyed'),
       factory: (key) => instance(key),
-      resolveKeys: async () => KEYS,
+      resolveKeys: async () => keys,
     });
     return {
       wrapped,
-      runs: invokes.map((id) => invokeRun(wrapped, id, log)),
-      follow: follow === undefined ? undefined : () => invokeRun(wrapped, follow, log),
+      runs: invokes.map((id) => invokeRun(wrapped, id, log, keys)),
+      follow: follow === undefined ? undefined : () => invokeRun(wrapped, follow, log, keys),
     };
   };
 }
@@ -559,6 +565,13 @@ function candidatesKept(log, runs) {
       if (settles[index]?.kind === 'ok') {
         problems.push({ property: 'P2', run, detail: `${calls[index].subject} answered and the invoke still walked to a later key` });
       }
+      if (settles[index]?.kind === 'fail' && !shouldRotateKey(settles[index].error)) {
+        problems.push({
+          property: 'P2',
+          run,
+          detail: `${calls[index].subject} failed with a non-rotatable error and the invoke still walked to a later key`,
+        });
+      }
     }
     if (run.outcome?.error === undefined) continue;
     const last = settles[settles.length - 1];
@@ -570,9 +583,11 @@ function candidatesKept(log, runs) {
     if (run.outcome.error !== last.error) {
       problems.push({ property: 'P2', run, detail: 'the thrown error is not the error of the last attempt' });
     }
-    for (const key of run.keys.slice(run.keys.indexOf(lastCall.subject) + 1)) {
-      const rested = log.some((event) => event.kind === 'fail' && event.subject === key && event.index < run.enter.index);
-      if (!rested) problems.push({ property: 'P2', run, detail: `the invoke threw on ${lastCall.subject} while ${key} was still open` });
+    if (shouldRotateKey(run.outcome.error)) {
+      for (const key of run.keys.slice(run.keys.indexOf(lastCall.subject) + 1)) {
+        const rested = log.some((event) => event.kind === 'fail' && event.subject === key && event.index < run.enter.index);
+        if (!rested) problems.push({ property: 'P2', run, detail: `the invoke threw on ${lastCall.subject} while ${key} was still open` });
+      }
     }
   }
   return problems;
@@ -929,6 +944,7 @@ const CHECKS = [
   ...Object.entries(failureCancelChecks({ enumerate, cacheSurface, markerOf })),
   ['C451', c451FakeClockBreakerExpiry],
   ...Object.entries(cacheWaitDeadlineChecks({ record, Gates, enumerate, markerOf, cacheSurface, stampedeRequest: STAMPEDE_REQUEST })),
+  ...Object.entries(keyRotationChecks({ Gates, keyringSurface, enumerate, candidatesKept, quotaError })),
 ];
 
 let passed = 0;
