@@ -112,29 +112,48 @@ async function requiredKey({ config, resolveKey }: QuotaContext): Promise<string
   return apiKey;
 }
 
+function errorCodeOf(error: unknown): string {
+  return isRecord(error) && typeof error.code === 'string' ? error.code : 'unknown';
+}
+
 async function keenableQuota({ providerId, settings, providers }: QuotaContext) {
   const provider = providers?.keenable;
+  let probeFailure: unknown;
   if (provider !== undefined && (typeof provider.available !== 'function' || provider.available())) {
-    const observed = nextUsageObservation();
-    const result = await provider.search({ query: 'DeepSeek Harness', maxResults: 1 }, AbortSignal.timeout(probeTimeoutMs(settings)));
-    const reading = result?.usage;
-    const usage = isRecord(reading) ? reading : undefined;
-    if (usage !== undefined) recordProviderUsage(providerId, usage, observed, Date.now());
-    const remaining = Number(usage?.credits_remaining);
-    if (Number.isFinite(remaining)) {
-      return {
-        ok: true,
-        providerId,
-        remaining,
-        at: Date.now(),
-        ...(typeof usage?.sku === 'string' ? { sku: usage.sku } : {}),
-        ...(typeof usage?.paid === 'boolean' ? { paid: usage.paid } : {}),
-      };
+    try {
+      const observed = nextUsageObservation();
+      const result = await provider.search({ query: 'DeepSeek Harness', maxResults: 1 }, AbortSignal.timeout(probeTimeoutMs(settings)));
+      const reading = result?.usage;
+      const usage = isRecord(reading) ? reading : undefined;
+      if (usage !== undefined) recordProviderUsage(providerId, usage, observed, Date.now());
+      const remaining = Number(usage?.credits_remaining);
+      if (Number.isFinite(remaining)) {
+        return {
+          ok: true,
+          providerId,
+          remaining,
+          at: Date.now(),
+          ...(typeof usage?.sku === 'string' ? { sku: usage.sku } : {}),
+          ...(typeof usage?.paid === 'boolean' ? { paid: usage.paid } : {}),
+        };
+      }
+    } catch (error) {
+      probeFailure = error;
+      console.warn(
+        `[dsh-reach] Keenable quota probe failed (${errorCodeOf(error)}); falling back to the cached reading when available`,
+        error,
+      );
     }
   }
   const cached = readProviderUsage(providerId);
   if (cached !== undefined) {
     return { ok: true, providerId, remaining: cached.remaining, at: cached.at, cached: true };
+  }
+  if (probeFailure !== undefined) {
+    const detail = probeFailure instanceof Error ? probeFailure.message : String(probeFailure);
+    throw Object.assign(requestError(`Keenable quota probe failed and no cached reading exists: ${detail}`, 'WEB_PROVIDER_UNAVAILABLE'), {
+      cause: probeFailure,
+    });
   }
   throw requestError('Keenable has no quota reading yet; run a search first', 'WEB_PROVIDER_UNAVAILABLE');
 }

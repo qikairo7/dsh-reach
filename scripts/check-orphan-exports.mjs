@@ -11,6 +11,7 @@ const DECLARATION_WORDS = new Set(['const', 'let', 'var', 'function', 'class', '
 const GATE_MODULE_DIRS = ['scripts/routing-tables/', 'scripts/provider-contract/'];
 const GATE_ONLY = new Map([
   ['BLOCKED_IPV4_RANGES', ['scripts/check-property-laws.mjs']],
+  ['clearProviderUsage', ['scripts/check-quota-behavior.mjs']],
   ['normalizeUrl', ['scripts/check-property-laws.mjs']],
   ['sandboxGlobalType', ['scripts/check-credential-leaks.mjs', 'scripts/check-fetch-safety.mjs']],
   ['sandboxReadThrows', ['scripts/check-fetch-safety.mjs']],
