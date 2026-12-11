@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 554 条命题：手写说明 554 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 556 条命题：手写说明 556 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -470,6 +470,8 @@
 | C538         | cubicValue 的二分兜底 return 在目标时间为 NaN 时可达：显式 NaN 与材料 index 越界两种输入都产出十六进制 animationKey。                                                                                                                       | scripts/check-property-laws.mjs            |
 | C539         | 建传输被拒时该档位不留在缓存里：第一次调用方仍拿到降级后的网络错误，第二次发送会重建传输并真的发出请求。                                                                                                                                    | scripts/check-provider-contract.mjs        |
 | C540         | 成功建好的传输按档位只建一次，同档位连发三次都用同一个传输，不因缓存清理逻辑退化成每次新建。                                                                                                                                                | scripts/check-provider-contract.mjs        |
+| C541         | Keenable 配额探测抛错但本地有缓存时回落缓存，读数带 cached:true 与缓存记录的时刻，并打一条带原始错误码的告警。                                                                                                                              | scripts/check-quota-behavior.mjs           |
+| C542         | Keenable 配额探测抛错且没有缓存时抛 WEB_PROVIDER_UNAVAILABLE，消息写明探测失败且无缓存，cause 保留原始错误，告警可见。                                                                                                                      | scripts/check-quota-behavior.mjs           |
 | D1           | fallbackFailureClasses 默认取六个失败类，null 回默认，空数组全关，未知类与重复项剔除，字符串按分隔符拆，纯拼错回默认，非字符串类型也回默认。                                                                                                | scripts/check-settings-spec.mjs            |
 | D2           | 设置数值超过上限时回落默认，positiveInteger 自身不判上限，nonNegativeInteger 超过自己的上限也回落，范围顶部照常通过。                                                                                                                       | scripts/check-settings-spec.mjs            |
 | D3           | NaN 与无穷大通过无 coerce 的数值字段原样透传，语义去重阈值用 ?? 接住 NaN 也不回落。                                                                                                                                                         | scripts/check-settings-spec.mjs            |

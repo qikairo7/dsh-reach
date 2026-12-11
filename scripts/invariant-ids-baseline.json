@@ -233,7 +233,9 @@
     "C427",
     "C428",
     "C429",
-    "C513"
+    "C513",
+    "C541",
+    "C542"
   ],
   "scripts/check-realtime-and-x-normalize.mjs": [
     "C390",

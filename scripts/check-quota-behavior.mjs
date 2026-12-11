@@ -7,7 +7,7 @@ import { XhsProvider } from '../src/providers/xhs.ts';
 import { ZhihuProvider } from '../src/providers/zhihu.ts';
 import { createKeyResolver } from '../src/credentials.ts';
 import { fetchProviderQuota, parseFirecrawlQuota, parseGithubQuota, parseTavilyQuota, parseZhihuQuota } from '../src/quota.ts';
-import { nextUsageObservation, recordProviderUsage } from '../src/quotaStore.ts';
+import { clearProviderUsage, nextUsageObservation, recordProviderUsage } from '../src/quotaStore.ts';
 import { requireKey } from '../src/providers/shared.ts';
 import { XClient } from '../src/tools/x/client.ts';
 import { XhsState } from '../src/tools/xhs/state.ts';
@@ -300,6 +300,69 @@ invariant('C513', async () => {
   equal(reading.ok, true, '拿不到实时读数时必须回缓存');
   equal(reading.remaining, 7, '缓存读数要带出之前记录的 remaining');
   equal(reading.cached, true, '兜底读数必须标 cached:true');
+});
+
+const FAKE_NOW = 1_700_000_000_000;
+
+const failingKeenable = (error) => ({
+  available: () => true,
+  search: async () => {
+    throw error;
+  },
+});
+
+const withWarningCapture = async (run) => {
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (...args) => warnings.push(args.map((arg) => String(arg)).join(' '));
+  try {
+    return { value: await run(), warnings };
+  } finally {
+    console.warn = original;
+  }
+};
+
+invariant('C541', async () => {
+  clearProviderUsage('keenable');
+  recordProviderUsage('keenable', { credits_remaining: 9 }, nextUsageObservation(), FAKE_NOW);
+  const failure = Object.assign(new Error('upstream answered 503'), { code: 'WEB_PROVIDER_ERROR' });
+  const { value: reading, warnings } = await withWarningCapture(() =>
+    fetchProviderQuota('keenable', {
+      settings: quotaSettings(),
+      resolveKey: async () => 'k',
+      providers: { keenable: failingKeenable(failure) },
+    }),
+  );
+  equal(reading.ok, true, '探测抛错但本地有缓存时仍要返回读数');
+  equal(reading.cached, true, '探测失败后的读数必须标 cached:true');
+  equal(reading.remaining, 9, '探测失败后要返回缓存里记录的 remaining');
+  equal(reading.at, FAKE_NOW, '探测失败后的读数时刻必须来自缓存记录');
+  equal(warnings.length, 1, '探测失败必须打一条可见告警，不能静默');
+  ok(warnings[0].includes('WEB_PROVIDER_ERROR'), '告警必须带原始错误码');
+});
+
+invariant('C542', async () => {
+  clearProviderUsage('keenable');
+  const failure = Object.assign(new Error('socket hang up'), { code: 'WEB_PROVIDER_TIMEOUT' });
+  const { warnings } = await withWarningCapture(async () => {
+    let thrown;
+    try {
+      await fetchProviderQuota('keenable', {
+        settings: quotaSettings(),
+        resolveKey: async () => 'k',
+        providers: { keenable: failingKeenable(failure) },
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    ok(thrown !== undefined, '探测抛错且没有缓存时必须抛错，不能返回假读数');
+    equal(thrown.code, 'WEB_PROVIDER_UNAVAILABLE', '没有缓存时的失败必须归类为 WEB_PROVIDER_UNAVAILABLE');
+    ok(/probe failed/iu.test(String(thrown.message)), '错误消息必须写明探测失败');
+    ok(/no cached/iu.test(String(thrown.message)), '错误消息必须写明没有缓存');
+    same(thrown.cause, failure, '原始探测错误必须挂在 cause 上');
+  });
+  equal(warnings.length, 1, '探测失败必须打一条可见告警，不能静默');
+  ok(warnings[0].includes('WEB_PROVIDER_TIMEOUT'), '告警必须带原始错误码');
 });
 
 let passed = 0;

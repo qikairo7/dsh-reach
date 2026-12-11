@@ -37,3 +37,8 @@ export function recordProviderUsage(providerId: string, usage: unknown, observed
 export function readProviderUsage(providerId: string): ProviderUsageReading | undefined {
   return readings.get(providerId);
 }
+
+export function clearProviderUsage(providerId: string): void {
+  readings.delete(providerId);
+  observations.delete(providerId);
+}

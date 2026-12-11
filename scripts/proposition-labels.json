@@ -454,6 +454,8 @@
   "C511": "管理路由 /dsh-reach/models 成功时回 200 与去重排序后的模型名，上游请求带 sub_type=embedding 与 Bearer 凭据。",
   "C512": "管理路由与健康路由的注入回调把注销闭包交还宿主，调用一次就逐个 dispose 自己注册的路由。",
   "C513": "Keenable 配额拿不到实时读数时回缓存 usage，读数带 cached 标记与之前记录的 remaining。",
+  "C541": "Keenable 配额探测抛错但本地有缓存时回落缓存，读数带 cached:true 与缓存记录的时刻，并打一条带原始错误码的告警。",
+  "C542": "Keenable 配额探测抛错且没有缓存时抛 WEB_PROVIDER_UNAVAILABLE，消息写明探测失败且无缓存，cause 保留原始错误，告警可见。",
   "C514": "readConfigValue 对带 get() 的宿主配置取 get()，settingDefault 遇到路径缺失或类型不符的 spec 抛 TypeError 并点名 key。",
   "C332": "SearchTimeline 的字段开关取空，其他操作回落到通用开关且每个开关都是布尔值。",
   "C333": "Bing 跳转链接解开为 a1 前缀编码的目标，解不开或形状不对原样返回，映射去重，中文查询无重合标题时返回空。",
