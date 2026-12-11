@@ -44,12 +44,18 @@ export async function startLoopback(handler) {
 
 export function managementRoutes(options = {}) {
   const routes = [];
+  const disposeCounts = [];
+  const injected = [];
   const state = { decision: { peer: {} }, calls: 0 };
   const webContext = {
     webServer: {
       register(route) {
         routes.push(route);
-        return () => {};
+        disposeCounts.push(0);
+        const slot = disposeCounts.length - 1;
+        return () => {
+          disposeCounts[slot] += 1;
+        };
       },
     },
     get(name) {
@@ -69,7 +75,7 @@ export function managementRoutes(options = {}) {
   const ctx = {
     inject(names, callback) {
       assert.deepEqual(names, ['webServer']);
-      callback(webContext);
+      injected.push(callback(webContext));
     },
   };
   registerProviderManagementRoutes(ctx, {
@@ -78,7 +84,7 @@ export function managementRoutes(options = {}) {
       siliconflow: { enabled: true, apiKeyEnv: 'SILICONFLOW_API_KEY', baseURL: 'https://api.siliconflow.example/v1' },
       ...options.settings,
     }),
-    resolveKey: async () => undefined,
+    resolveKey: options.resolveKey ?? (async () => undefined),
   });
   registerSearchHealthRoute(ctx, {
     providers: {
@@ -91,7 +97,7 @@ export function managementRoutes(options = {}) {
     settings: () => ({ requestTimeoutMs: 5_000 }),
   });
   assert.equal(routes.length, 3, '三条管理路由必须都注册');
-  return { routes, state };
+  return { routes, state, injected, disposeCounts };
 }
 
 export async function startManagementServer({ routes }) {

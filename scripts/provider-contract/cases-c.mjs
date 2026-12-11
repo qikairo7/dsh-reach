@@ -2,6 +2,12 @@ import { resolve } from 'node:path';
 import { PROVIDER_IDS, providerEntry } from '../../src/catalog.ts';
 import { apply, inject } from '../../src/index.ts';
 import { isRecoverable } from '../../src/errors.ts';
+import { AnySearchProvider, anySearchErrorCode } from '../../src/providers/anysearch.ts';
+import { AnySearchClientError } from '../../src/providers/anysearchClient.ts';
+import { resultList } from '../../src/providers/shared.ts';
+import { CRAWL4AI_PROVIDER_ID } from '../../src/providers/crawl4ai.ts';
+import { readProviderUsage } from '../../src/quotaStore.ts';
+import { resolveSettings } from '../../src/settings.ts';
 import { json } from './respond.mjs';
 import { ROOT, FETCH_URL, FAKE_API_KEY, CASES } from './fixtures.mjs';
 import {
@@ -16,6 +22,8 @@ import {
   collectSources,
   assertFetchShape,
   wireFor,
+  applyPatch,
+  clone,
 } from './lib.mjs';
 
 export async function c1KeylessHeaderTable() {
@@ -192,4 +200,102 @@ export async function c40NoProviderToolNames() {
     }
   }
   return `${forbidden.length} names absent from ${sources.length} files`;
+}
+
+export async function c505AnySearchTimeoutCredentialAndEmptyFetch() {
+  for (const operation of ['extract', 'fetch']) {
+    const code = anySearchErrorCode(new AnySearchClientError('late', { kind: 'timeout', operation }));
+    if (code !== 'WEB_FETCH_TIMEOUT') throw new Error(`${operation} timeout must map to WEB_FETCH_TIMEOUT, saw ${code}`);
+  }
+  if (anySearchErrorCode(new AnySearchClientError('late', { kind: 'timeout', operation: 'search' })) !== 'WEB_PROVIDER_ERROR') {
+    throw new Error('a search timeout must stay WEB_PROVIDER_ERROR');
+  }
+  const provider = new AnySearchProvider({
+    settings: defaultSettings(),
+    resolveKey: async () => {
+      throw new Error('vault down');
+    },
+  });
+  const credential = await rejected(() => provider.search({ query: 'deepseek harness' }));
+  if (credential.code !== 'WEB_PROVIDER_ERROR') {
+    throw new Error(`a non-client error must surface as WEB_PROVIDER_ERROR, saw ${String(credential.code)}`);
+  }
+  if (!credential.message.includes('vault down')) {
+    throw new Error(`the plain error message must survive, saw ${credential.message}`);
+  }
+  const settings = () => applyPatch(clone(resolveSettings()), { anysearch: { cleanContent: false } });
+  const empty = await rejected(() =>
+    runCase('anysearch', 'fetch', { settings, respond: () => json({ code: 0, data: { url: FETCH_URL, title: 'Example', content: '' } }) }),
+  );
+  if (empty.code !== 'WEB_INVALID_RESPONSE') {
+    throw new Error(`an empty extract must be WEB_INVALID_RESPONSE, saw ${String(empty.code)}`);
+  }
+  if (!empty.message.includes('extract response has no content')) throw new Error('the empty-content detail was dropped');
+  return 'timeout split, plain-error fallback, empty extract';
+}
+
+export async function c506KeenableFetchTruncationMarkers() {
+  const flagged = await runCase('keenable', 'fetch', {
+    respond: () => json({ results: [{ url: FETCH_URL, title: 'Example', content: 'body text', truncated: true }] }),
+  });
+  if (flagged.result.truncated !== true) throw new Error('page.truncated === true must mark the fetch result truncated');
+  const byChars = await runCase('keenable', 'fetch', {
+    respond: () => json({ results: [{ url: FETCH_URL, content: 'x'.repeat(10), total_chars: 11 }] }),
+  });
+  if (byChars.result.truncated !== true) throw new Error('total_chars above the content length must mark the result truncated');
+  const intact = await runCase('keenable', 'fetch');
+  if (intact.result.truncated !== false) throw new Error('a full page must stay untruncated');
+  return 'truncated flag + total_chars overrun, intact stays false';
+}
+
+export async function c507Crawl4aiBalanceHeaderRecording() {
+  const respond = (balance) =>
+    new Response(
+      JSON.stringify({ tool: 'search', request_id: 'req-c507', rows: [{ title: 'T', url: 'https://c.example/one', snippet: 's' }] }),
+      { status: 200, headers: { 'content-type': 'application/json', ...(balance === undefined ? {} : { 'x-c4-balance': balance }) } },
+    );
+  const untouched = readProviderUsage(CRAWL4AI_PROVIDER_ID);
+  await runCase('crawl4ai', 'search', { respond: () => respond(undefined) });
+  if (readProviderUsage(CRAWL4AI_PROVIDER_ID) !== untouched) {
+    throw new Error('a response without the balance header must not touch the quota store');
+  }
+  await runCase('crawl4ai', 'search', { respond: () => respond('not-a-number') });
+  if (readProviderUsage(CRAWL4AI_PROVIDER_ID) !== untouched) {
+    throw new Error('a non-numeric balance must not be recorded');
+  }
+  await runCase('crawl4ai', 'search', { respond: () => respond('42') });
+  const reading = readProviderUsage(CRAWL4AI_PROVIDER_ID);
+  if (reading?.remaining !== 42) {
+    throw new Error(`the x-c4-balance header must be recorded as remaining, saw ${String(reading?.remaining)}`);
+  }
+  return 'no header / non-numeric stay silent, 42 lands in the store';
+}
+
+export async function c508ExaFetchRejectsNonHttpUrl() {
+  const transport = createTransport(() => {
+    throw new Error('exa fetch must not reach the wire for a non-HTTP URL');
+  });
+  const provider = providerFor('exa', defaultSettings(), transport, defaultResolverFor('exa'));
+  const previous = globalThis.fetch;
+  globalThis.fetch = transport.impl;
+  let error;
+  try {
+    error = await rejected(() => provider.fetch({ url: 'ftp://example.com/file' }));
+  } finally {
+    globalThis.fetch = previous;
+  }
+  if (error.code !== 'WEB_INVALID_URL') throw new Error(`a non-HTTP fetch URL must be WEB_INVALID_URL, saw ${String(error.code)}`);
+  if (transport.calls.length !== 0) throw new Error('the rejected URL must stay off the wire');
+  return 'ftp:// rejected before any request';
+}
+
+export async function c509ResultListRequiresAnArray() {
+  for (const bad of [undefined, null, 'rows', {}, { results: 'x' }, { results: 7 }]) {
+    const error = await rejected(async () => resultList(bad));
+    if (error.code !== 'WEB_INVALID_RESPONSE') {
+      throw new Error(`results=${JSON.stringify(bad)} must be WEB_INVALID_RESPONSE, saw ${String(error.code)}`);
+    }
+  }
+  if (JSON.stringify(resultList({ results: [] })) !== '[]') throw new Error('an empty results array must pass through');
+  return 'six bad shapes rejected, empty array passes';
 }

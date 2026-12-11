@@ -19,6 +19,11 @@ import {
   c38NoToolRegistration,
   c39NoXSearchTool,
   c40NoProviderToolNames,
+  c505AnySearchTimeoutCredentialAndEmptyFetch,
+  c506KeenableFetchTruncationMarkers,
+  c507Crawl4aiBalanceHeaderRecording,
+  c508ExaFetchRejectsNonHttpUrl,
+  c509ResultListRequiresAnArray,
 } from './provider-contract/cases-c.mjs';
 import {
   c485XRequestHeadersRideGeneratedBrands,
@@ -96,6 +101,11 @@ const CHECKS = [
   ['C462', c462WireRequestAssembly],
   ['C463', c463WireLoaderFailureDegrades],
   ['C464', c464WireInjectedSenderSkipsLoader],
+  ['C505', c505AnySearchTimeoutCredentialAndEmptyFetch],
+  ['C506', c506KeenableFetchTruncationMarkers],
+  ['C507', c507Crawl4aiBalanceHeaderRecording],
+  ['C508', c508ExaFetchRejectsNonHttpUrl],
+  ['C509', c509ResultListRequiresAnArray],
 ];
 
 function oneLine(message) {

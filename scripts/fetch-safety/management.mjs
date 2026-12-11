@@ -239,3 +239,81 @@ export async function c346GithubRateLimitRewrite() {
     globalThis.fetch = STUBBED_FETCH;
   }
 }
+
+export async function c510RouterTitleAndSiteFetchRethrowsPlainErrors() {
+  const calls = [];
+  const httpTracker = {
+    id: 'http',
+    available: () => true,
+    ready: async () => true,
+    async fetch() {
+      calls.push('http');
+      return { url: 'https://http.example/', statusCode: 200, body: { kind: 'text', content: 'http body' }, truncated: false };
+    },
+  };
+  const router = new AutoFetchProvider({
+    settings: () => routerSettings({ fetchOrder: ['http'] }),
+    providers: {
+      bilibili: {
+        id: 'bilibili',
+        available: () => true,
+        ready: async () => true,
+        get fetch() {
+          calls.push('bilibili');
+          return async () => {
+            throw webError('site backend exploded', 'WEB_PROVIDER_ERROR');
+          };
+        },
+      },
+      http: httpTracker,
+    },
+  });
+  assert.equal(router.title, '自动路由', 'AutoFetch 的 title 固定为「自动路由」');
+  await assert.rejects(
+    () => router.fetch({ url: 'https://bilibili.com/video/BV1AbCdeFgHi' }),
+    (error) => error.code === 'WEB_PROVIDER_ERROR' && /site backend exploded/u.test(error.message),
+    '非跳过、非超时、非取消的站点错误必须原样上抛',
+  );
+  assert.equal(calls.includes('http'), false, '站点错误上抛时直连兜底不许再跑');
+}
+
+export async function c511ManagementModelsSuccessPayload() {
+  const { routes } = managementRoutes({ resolveKey: async () => 'gate-fake-siliconflow-key' });
+  const server = await startManagementServer({ routes });
+  const seen = [];
+  globalThis.fetch = async (url, init = {}) => {
+    seen.push({ url: String(url), authorization: init?.headers?.authorization });
+    return new Response(JSON.stringify({ data: [{ id: 'b' }, { id: 'a ' }, { id: 'a' }, { id: 7 }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  try {
+    const response = await loopbackFetch(`${server.origin}/dsh-reach/models`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: server.origin, 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify({ kind: 'embedding' }),
+    });
+    const payload = await response.json();
+    assert.equal(payload.ok, true, 'models 成功路径必须回 ok:true');
+    assert.deepEqual(payload.models, ['a', 'b'], 'models 要去重排序，非字符串 id 丢弃');
+    assert.match(seen[0].url, /\/models\?sub_type=embedding$/u, '上游请求要带 sub_type=embedding');
+    assert.equal(seen[0].authorization, 'Bearer gate-fake-siliconflow-key', '凭据要带 Bearer 头');
+  } finally {
+    globalThis.fetch = STUBBED_FETCH;
+    await server.close();
+  }
+}
+
+export async function c512ManagementRoutesDisposeThroughInject() {
+  const { routes, injected, disposeCounts } = managementRoutes();
+  assert.equal(routes.length, 3, '三条管理路由');
+  assert.equal(injected.length, 2, '两个注入回调都要把注销闭包交还给宿主');
+  for (const [index, disposer] of injected.entries()) {
+    assert.equal(typeof disposer, 'function', `第 ${index + 1} 个注入回调必须返回注销闭包`);
+  }
+  injected[0]();
+  assert.deepEqual(disposeCounts, [1, 1, 0], '管理路由的注销闭包要逐个 dispose 它注册的两条路由');
+  injected[1]();
+  assert.deepEqual(disposeCounts, [1, 1, 1], '健康路由的注销闭包只 dispose 自己那一条');
+}

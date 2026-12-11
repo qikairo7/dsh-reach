@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 519 条命题：手写说明 438 条，待补 81 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 529 条命题：手写说明 448 条，待补 81 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -439,6 +439,16 @@
 | C488         | 小红书的 UA 大版本与其 TLS 档位相等，它不发 sec-ch-ua，没有可漂移的品牌列表。                                                                                                                                                               | scripts/check-provider-contract.mjs        |
 | C489         | 生成函数对 120、131、146、149、158 五个大版本的输出钉死，其中 158 与本机真实 Chrome 逐字一致，改算法任何一位都会红。                                                                                                                        | scripts/check-provider-contract.mjs        |
 | C500         | 前缀正则按 /iu 折叠进来但 URL 解析器拒绝的 scheme（如 U+017F 冒充 s）原样返回，只跳过这一条链接，不拖垮整次 Bing 搜索。                                                                                                                     | scripts/check-provider-contract.mjs        |
+| C505         | AnySearch 超时按操作分流出抓取超时码，非客户端错误兜底成 provider 错误且消息保真，空正文抓取报 invalid response。                                                                                                                           | scripts/check-provider-contract.mjs        |
+| C506         | Keenable 抓取在 page.truncated 为真或 total_chars 超过正文长度时把结果标为截断，完整页保持不截断。                                                                                                                                          | scripts/check-provider-contract.mjs        |
+| C507         | Crawl4AI 响应头 x-c4-balance 的有限数字记入配额商店，无头或非数字不动商店。                                                                                                                                                                 | scripts/check-provider-contract.mjs        |
+| C508         | Exa 抓取对非绝对 HTTP(S) 地址在发出任何请求前就报 invalid URL。                                                                                                                                                                             | scripts/check-provider-contract.mjs        |
+| C509         | resultList 只接受 results 为数组的响应，其余形状一律报 invalid response，空数组放行。                                                                                                                                                       | scripts/check-provider-contract.mjs        |
+| C510         | AutoFetch 的 title 固定为自动路由，站点抓取遇到非跳过、非超时、非取消的错误原样上抛且不再跑直连兜底。                                                                                                                                       | scripts/check-fetch-safety.mjs             |
+| C511         | 管理路由 /dsh-reach/models 成功时回 200 与去重排序后的模型名，上游请求带 sub_type=embedding 与 Bearer 凭据。                                                                                                                                | scripts/check-fetch-safety.mjs             |
+| C512         | 管理路由与健康路由的注入回调把注销闭包交还宿主，调用一次就逐个 dispose 自己注册的路由。                                                                                                                                                     | scripts/check-fetch-safety.mjs             |
+| C513         | Keenable 配额拿不到实时读数时回缓存 usage，读数带 cached 标记与之前记录的 remaining。                                                                                                                                                       | scripts/check-quota-behavior.mjs           |
+| C514         | readConfigValue 对带 get() 的宿主配置取 get()，settingDefault 遇到路径缺失或类型不符的 spec 抛 TypeError 并点名 key。                                                                                                                       | scripts/check-settings-spec.mjs            |
 | D1           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |
 | D2           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |
 | D3           | （待补）                                                                                                                                                                                                                                    | scripts/check-settings-spec.mjs            |
