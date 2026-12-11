@@ -517,6 +517,8 @@
   "E6": "字幕轨私网地址抛 WEB_PRIVATE_URL，失败抛 WEB_PROVIDER_ERROR，取消抛 WEB_ABORTED，四条并发取回且保序，部分失败在渲染文本里可见。",
   "E7": "三个平台 readJson 超 11 MB 拒收，null 体拒收，视频与播放信息缺 data 抛对应 UPSTREAM_CHANGED。",
   "E8": "加载缺失的平台脚本连试三次都抛 WEB_INVALID_RESPONSE。",
+  "E9": "B 站 readJson 遇到 412/429 之外的非成功状态报 BILI_UPSTREAM_CHANGED，消息里带状态码。",
+  "E10": "B 站响应体读到一半失败时原样再抛读取错误，保持 WEB_PROVIDER_ERROR 与原始消息，不吞成上游已变。",
   "F1": "Tavily 日期下界改写 start_date 且开发布日期过滤，新闻查询默认周范围，带日期后不再发 time_range，知乎 site 搜索带日期按最新编辑排序。",
   "L1": "src/tools 与 src/providers 里的错误消息不引用凭据名，不把请求头拼进错误串。",
   "L2": "X 工具层各风险场景抛出的错误表面不携带假 cookie 值，假 cookie 确认进了请求头。",
