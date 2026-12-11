@@ -8,6 +8,8 @@ import { webError } from '../../errors.ts';
 
 const SCRIPT_DIR = resolve(fileURLToPath(new URL('./static/xhs_core/js/', import.meta.url)));
 
+export const SANDBOX_LOAD_TIMEOUT_MS = 10_000;
+
 const READABLE = new Set(['mns_keystreams.json', 'mns_0101_keystream.json']);
 
 type Exports = Record<string, unknown>;
@@ -58,17 +60,23 @@ function makeRequire(dir: string): (id: string) => unknown {
   };
 }
 
+export function evalInSandbox(source: string, filename: string): unknown {
+  return vm.runInContext(source, (context ??= vm.createContext({ Buffer })), { filename, timeout: SANDBOX_LOAD_TIMEOUT_MS });
+}
+
 function loadScript(file: string): Exports {
   const cached = modules.get(file);
   if (cached !== undefined) return cached.exports;
   assertInside(file);
   const fileModule: { exports: Exports } = { exports: {} };
   const dir = dirname(file);
-  const wrapper = vm.runInContext(
-    `(function (exports, require, module, __filename, __dirname) {${readFileSync(file, 'utf8')}\n})`,
-    (context ??= vm.createContext({ Buffer })),
-    { filename: file, timeout: 1_000 },
-  ) as (exports: Exports, require: (id: string) => unknown, module: { exports: Exports }, filename: string, dirname: string) => void;
+  const wrapper = evalInSandbox(`(function (exports, require, module, __filename, __dirname) {${readFileSync(file, 'utf8')}\n})`, file) as (
+    exports: Exports,
+    require: (id: string) => unknown,
+    module: { exports: Exports },
+    filename: string,
+    dirname: string,
+  ) => void;
   wrapper(fileModule.exports, makeRequire(dir), fileModule, file, dir);
   modules.set(file, fileModule);
   return fileModule.exports;

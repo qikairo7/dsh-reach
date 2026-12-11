@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-
 import * as fc from 'fast-check';
 
 import { cleanMarkdown, htmlToText } from '../src/clean.ts';
@@ -16,7 +16,7 @@ import { renderSubtitles } from '../src/tools/bili/subtitles.ts';
 import { GraphQLOperation } from '../src/tools/x/graphql.ts';
 import { searchTweets } from '../src/tools/x/search.ts';
 import { ClientTransaction, transaction } from '../src/tools/x/transaction.ts';
-import { loadPlatformModule } from '../src/tools/xhs/vm.ts';
+import { SANDBOX_LOAD_TIMEOUT_MS, evalInSandbox, loadPlatformModule } from '../src/tools/xhs/vm.ts';
 import { fencedBlocks, fencedLines } from './helpers/fences.mjs';
 import { equal, ok, same, Skipped } from './gates-lib.mjs';
 
@@ -529,6 +529,29 @@ invariant('C334', async () => {
       .includes('已截断于'),
     'one character less must cut the same row',
   );
+});
+
+invariant('C525', () => {
+  ok(
+    SANDBOX_LOAD_TIMEOUT_MS >= 8000,
+    `the sandbox load budget must stay at 8000 ms or above: twice the instrumented first-load tail measured up to 3894 ms under NODE_V8_COVERAGE, and the old 1000 ms budget is the flake root`,
+  );
+  const source = readFileSync(new URL('../src/tools/xhs/vm.ts', import.meta.url), 'utf8');
+  ok(
+    /(timeout: *SANDBOX_LOAD_TIMEOUT_MS|= *SANDBOX_LOAD_TIMEOUT_MS)/u.test(source),
+    'the sandbox call site must pass the exported budget constant, directly or through an alias, not a numeric literal',
+  );
+  const started = Date.now();
+  const outcome = evalInSandbox(`const start = Date.now(); while (Date.now() - start < 1500) {} 'survived'`, 'gate-budget-probe.js');
+  equal(
+    outcome,
+    'survived',
+    'a script that busy-waits 1500 ms must finish inside the sandbox budget instead of tripping the old 1000 ms timeout',
+  );
+  ok(Date.now() - started >= 1500, 'the busy-wait must actually run its full duration inside the budget');
+  const signer = loadPlatformModule('sign.js');
+  equal(typeof signer.signFull, 'function', 'the first load must land a usable signFull export');
+  equal(typeof loadPlatformModule('b1.js').generateB1, 'function', 'the first load must land a usable generateB1 export');
 });
 
 invariant('C335', async () => {

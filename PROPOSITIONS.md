@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 549 条命题：手写说明 549 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 550 条命题：手写说明 550 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -463,6 +463,7 @@
 | C522         | 小红书搜索带时间筛选时请求体带上五段 filters，类型与时间标签取平台筛选档位表。                                                                                                                                                              | scripts/check-provider-contract.mjs        |
 | C523         | 小红书 readJson：429 报限流，坏响应体保留自己的读失败而不吞成上游已变。                                                                                                                                                                     | scripts/check-provider-contract.mjs        |
 | C524         | 小红书笔记标题剥掉 HTML 标签取纯文本，token 仍进笔记链接。                                                                                                                                                                                  | scripts/check-provider-contract.mjs        |
+| C525         | 签名沙箱的载入预算常量不小于 8000 毫秒：约为覆盖插桩下实测首载长尾 3.9 秒的两倍，旧 1000 毫秒预算就是抖红根源，不许回来。                                                                                                                   | scripts/check-property-laws.mjs            |
 | C535         | 对照案例 C07 改成缺陷案例 E15 后，建议改栏只提文件与 planRelease 判半中，不提文件判漏，必须改栏点名 latestTag 与 prev 记命中，只提祖先不点 prev 的自然写法与正面句判半中。                                                                  | scripts/check-review-eval.mjs              |
 | C536         | 对照案例 C02 改成缺陷案例 E16 后，快照逐字写法记命中（secChUa 品牌串里的 v="8" 与档位对不上），Chrome 120 旧档位与无关的 149 原文判半中，不提文件判漏。                                                                                     | scripts/check-review-eval.mjs              |
 | D1           | fallbackFailureClasses 默认取六个失败类，null 回默认，空数组全关，未知类与重复项剔除，字符串按分隔符拆，纯拼错回默认，非字符串类型也回默认。                                                                                                | scripts/check-settings-spec.mjs            |
