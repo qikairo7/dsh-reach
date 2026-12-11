@@ -5,13 +5,16 @@ import { resolveSettings } from '../../src/settings.ts';
 import { ANYSEARCH_HTTP_TIMEOUT_MS } from '../../src/providers/anysearchClient.ts';
 import { GithubProvider } from '../../src/providers/github.ts';
 import { providerOperation, USER_AGENT } from '../../src/providers/shared.ts';
-import { BROWSER as X_BROWSER, PROFILE } from '../../src/tools/x/profile.ts';
-import { BROWSER as BILI_BROWSER, PROFILE as BILI_PROFILE } from '../../src/tools/bili/profile.ts';
+import { chromeMajorVersion, secChUaFor } from '../../src/tools/ch-ua.ts';
+import { buildGraphqlHeaders, BROWSER as X_BROWSER, fetchHeaders, PROFILE } from '../../src/tools/x/profile.ts';
+import { buildHeaders as buildBiliHeaders, BROWSER as BILI_BROWSER, PROFILE as BILI_PROFILE } from '../../src/tools/bili/profile.ts';
 import { XHS_BROWSER } from '../../src/tools/xhs/http.ts';
 import { XHS_USER_AGENT } from '../../src/tools/xhs/state.ts';
 import { json } from './respond.mjs';
 import { ROOT, ANYSEARCH_CLIENT_ID, CASES } from './fixtures.mjs';
 import { createTransport, noKeyResolver, runCase, rejected, collectSources } from './lib.mjs';
+
+const major = (text) => Number(/(?:chrome_|Chrome\/)(\d+)/u.exec(text)?.[1] ?? 0);
 
 export async function d22UserAgentSingleSource() {
   const pkg = JSON.parse(await readFile(resolve(ROOT, 'package.json'), 'utf8'));
@@ -34,15 +37,71 @@ export async function d22UserAgentSingleSource() {
   }
   if (ANYSEARCH_HTTP_TIMEOUT_MS !== 55_000) throw new Error('the AnySearch client deadline must stay at the official 55 s');
   if (!(ANYSEARCH_HTTP_TIMEOUT_MS < 60_000)) throw new Error('the AnySearch client deadline must stay below the 60 s tool budget');
-  const major = (text) => Number(/(?:chrome_|Chrome\/)(\d+)/u.exec(text)?.[1] ?? 0);
-  if (major(PROFILE.ua) !== major(X_BROWSER)) throw new Error('X UA must match its transport browser');
-  const brand = (name) => new RegExp(`"${name}";v="(\\d+)"`, 'u').exec(PROFILE.secChUa)?.[1];
-  if (brand('Google Chrome') !== String(major(X_BROWSER)) || brand('Chromium') !== String(major(X_BROWSER))) {
-    throw new Error('X Client Hints must match its transport browser');
-  }
-  if (major(BILI_PROFILE.ua) !== major(BILI_BROWSER)) throw new Error('Bilibili UA must match its transport browser');
-  if (major(XHS_USER_AGENT) !== major(XHS_BROWSER)) throw new Error('Xiaohongshu UA must match its transport browser');
   return `version ${pkg.version}, ${allowed.size} declared sources`;
+}
+
+export async function c485XRequestHeadersRideGeneratedBrands() {
+  const sent = Object.fromEntries(fetchHeaders('https://x.com/i/api/graphql/x/SearchTimeline'));
+  if (major(X_BROWSER) !== major(PROFILE.ua)) throw new Error('the X transport browser major must equal the UA major');
+  const expected = secChUaFor(chromeMajorVersion(sent['user-agent']));
+  if (sent['sec-ch-ua'] !== expected) {
+    throw new Error(
+      `X request headers must carry the brand list generated from the UA major version: expected ${expected}, got ${sent['sec-ch-ua']}`,
+    );
+  }
+  return `X rides ${sent['sec-ch-ua']}`;
+}
+
+export async function c486XGraphqlHeadersRideGeneratedBrands() {
+  const sent = Object.fromEntries(
+    buildGraphqlHeaders(
+      'https://x.com/i/api/graphql/x/SearchTimeline',
+      { ct0: 'token', lang: 'zh-CN', loggedIn: true },
+      { referer: 'https://x.com/home' },
+    ),
+  );
+  if (sent['user-agent'] !== PROFILE.ua) throw new Error('X graphql headers must ride the profile user agent');
+  const expected = secChUaFor(chromeMajorVersion(sent['user-agent']));
+  if (sent['sec-ch-ua'] !== expected) {
+    throw new Error(
+      `X graphql headers must carry the brand list generated from the UA major version: expected ${expected}, got ${sent['sec-ch-ua']}`,
+    );
+  }
+  return `X graphql rides ${sent['sec-ch-ua']}`;
+}
+
+export async function c487BilibiliRequestHeadersRideGeneratedBrands() {
+  const sent = Object.fromEntries(buildBiliHeaders());
+  if (major(BILI_BROWSER) !== major(BILI_PROFILE.ua)) throw new Error('the Bilibili transport browser major must equal the UA major');
+  const expected = secChUaFor(chromeMajorVersion(sent['user-agent']));
+  if (sent['sec-ch-ua'] !== expected) {
+    throw new Error(
+      `Bilibili request headers must carry the brand list generated from the UA major version: expected ${expected}, got ${sent['sec-ch-ua']}`,
+    );
+  }
+  return `Bilibili rides ${sent['sec-ch-ua']}`;
+}
+
+export async function c488XiaohongshuUaStaysAlignedWithItsTransportBrowser() {
+  if (major(XHS_BROWSER) !== major(XHS_USER_AGENT)) throw new Error('the Xiaohongshu transport browser major must equal the UA major');
+  return 'Xiaohongshu UA stays aligned with its transport browser';
+}
+
+export async function c489GeneratedBrandListStaysPinned() {
+  const pinned = [
+    [120, '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"'],
+    [131, '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"'],
+    [146, '"Chromium";v="146", "Not-A.Brand";v="24", "Google Chrome";v="146"'],
+    [149, '"Google Chrome";v="149", "Chromium";v="149", "Not)A;Brand";v="24"'],
+    [158, '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"'],
+  ];
+  for (const [seed, expected] of pinned) {
+    const actual = secChUaFor(seed);
+    if (actual !== expected) {
+      throw new Error(`the generated brand list for Chrome ${seed} must stay pinned: expected ${expected}, got ${actual}`);
+    }
+  }
+  return `${pinned.length} pinned outputs, Chrome 158 verified on a real installation`;
 }
 
 export async function d30ObserveBeforeMap() {

@@ -19,6 +19,10 @@
     {
       "date": "2026-12-11",
       "reason": "仅行号位移：本 PR 在 src/index.ts 的 createMultiKeyProvider 调用处插入 clock 一行，warnIfToolWebMissing 与 createTrailSink 的未执行行整体下移一号"
+    },
+    {
+      "date": "2026-12-11",
+      "reason": "站点品牌头：x/profile.ts 顶部加 import 与 UA 常量使既有的 cross-site 未执行行移位，逻辑未变"
     }
   ],
   "src/authority.ts": [],
@@ -83,13 +87,14 @@
   "src/tools/bili/sign.ts": [],
   "src/tools/bili/subtitles.ts": [],
   "src/tools/bili/wbi.ts": [],
+  "src/tools/ch-ua.ts": [],
   "src/tools/wire.ts": [56, 57, 58, 59, 60, 61, 62, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76],
   "src/tools/x/client.ts": [36, 37, 62, 112, 134, 146],
   "src/tools/x/errors.ts": [],
   "src/tools/x/graphql.ts": [],
   "src/tools/x/http.ts": [38, 39, 40, 41, 42, 43, 44, 68],
   "src/tools/x/normalize.ts": [],
-  "src/tools/x/profile.ts": [31],
+  "src/tools/x/profile.ts": [35],
   "src/tools/x/py.ts": [],
   "src/tools/x/search.ts": [],
   "src/tools/x/transaction.ts": [55],

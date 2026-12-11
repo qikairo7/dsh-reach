@@ -1,9 +1,13 @@
+import { chromeMajorVersion, secChUaFor } from '../ch-ua.ts';
+
 export const PUBLIC_BEARER =
   'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
 
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36';
+
 export const PROFILE = {
-  ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36',
-  secChUa: '"Google Chrome";v="149", "Not_A Brand";v="8", "Chromium";v="149"',
+  ua: UA,
+  secChUa: secChUaFor(chromeMajorVersion(UA)),
   secChUaMobile: '?0',
   secChUaPlatform: '"Windows"',
   acceptLanguage: 'zh-CN,zh;q=0.9,en;q=0.8,zh-TW;q=0.7,ja;q=0.6',
