@@ -1,19 +1,27 @@
 import { resolveSettings } from '../../src/settings.ts';
+import { ProviderRequestError } from '../../src/http.ts';
 import { mapBingSearch, unwrapBingUrl } from '../../src/providers/bing.ts';
+import { mapXTweetSearch, XProvider } from '../../src/providers/x.ts';
+import { XhsProvider } from '../../src/providers/xhs.ts';
 import { readSubtitleTracks, renderSubtitles } from '../../src/tools/bili/subtitles.ts';
 import { playerInfo, videoInfo } from '../../src/tools/bili/api.ts';
-import { readJson as readBiliJson } from '../../src/tools/bili/errors.ts';
-import { searchNotes } from '../../src/tools/xhs/api.ts';
+import { BiliSearchError, readJson as readBiliJson } from '../../src/tools/bili/errors.ts';
+import { searchNotes, searchNotesBody } from '../../src/tools/xhs/api.ts';
 import { createHttp, XHS_BROWSER } from '../../src/tools/xhs/http.ts';
 import { XhsState, XHS_USER_AGENT } from '../../src/tools/xhs/state.ts';
-import { readJson as readXhsJson } from '../../src/tools/xhs/errors.ts';
+import { XhsError, readJson as readXhsJson } from '../../src/tools/xhs/errors.ts';
+import { searchNoteSources } from '../../src/tools/xhs/normalize.ts';
 import { loadPlatformModule } from '../../src/tools/xhs/vm.ts';
+import { XSearchError } from '../../src/tools/x/errors.ts';
 import { XClient } from '../../src/tools/x/client.ts';
 import { createWireSender, WIRE_CONFIGS } from '../../src/tools/wire.ts';
+import { CookieJar, parseCookies } from '../../src/tools/x/http.ts';
+import { fetchHeaders } from '../../src/tools/x/profile.ts';
 import { json, html } from './respond.mjs';
-import { SEARCH_QUERY } from './fixtures.mjs';
+import { BILIBILI_VIDEO_URL, FAKE_XHS_COOKIE, SEARCH_QUERY } from './fixtures.mjs';
 import {
   createTransport,
+  defaultResolverFor,
   noKeyResolver,
   providerFor,
   runCase,
@@ -21,6 +29,7 @@ import {
   applyPatch,
   defaultSettings,
   assertSearchShape,
+  rejected,
   withEscapeHatch,
   wireWith,
 } from './lib.mjs';
@@ -700,4 +709,191 @@ export async function c464WireInjectedSenderSkipsLoader() {
   if (response.status !== 201) throw new Error(`the injected sender answer did not pass through: ${response.status}`);
   if (loaderCalled) throw new Error('an injected sender must not touch the transport loader');
   return 'injected sender keeps working without the loader';
+}
+export async function c515BiliFetchFailureCodes() {
+  const codeOf = async (biliCode) => {
+    const wire = wireWith('bilibili', async () => {
+      throw new BiliSearchError(`gate ${biliCode}`, biliCode);
+    });
+    const provider = providerFor(
+      'bilibili',
+      defaultSettings(),
+      createTransport(() => json({ code: -404 })),
+      defaultResolverFor('bilibili'),
+      wire,
+    );
+    const error = await rejected(() => provider.fetch({ url: BILIBILI_VIDEO_URL }));
+    if (error?.code === undefined) throw new Error(`a ${biliCode} wire failure during fetch surfaced no web error`);
+    return String(error.code);
+  };
+  const cookie = await codeOf('BILI_COOKIE_MISSING');
+  if (cookie !== 'WEB_PROVIDER_CREDENTIAL_MISSING') throw new Error(`a missing SESSDATA during fetch mapped to ${cookie}`);
+  const risk = await codeOf('BILI_RISK_CONTROL');
+  if (risk !== 'WEB_RATE_LIMITED') throw new Error(`a risk-control failure during fetch mapped to ${risk}`);
+  const rest = await codeOf('BILI_UPSTREAM_CHANGED');
+  if (rest !== 'WEB_PROVIDER_ERROR') throw new Error(`an unmapped bilibili code during fetch mapped to ${rest}`);
+  return 'cookie → credential missing, risk → rate limited, everything else → provider error';
+}
+
+export async function c516XSearchMapRejectsJunk() {
+  for (const junk of [null, 42, 'nope']) {
+    const error = await rejected(async () => mapXTweetSearch(junk));
+    if (error?.code !== 'WEB_INVALID_RESPONSE') {
+      throw new Error(`mapXTweetSearch(${String(junk)}) surfaced ${String(error?.code)} instead of WEB_INVALID_RESPONSE`);
+    }
+  }
+  const empty = mapXTweetSearch({ data: {} });
+  if (empty.sources.length !== 0 || empty.truncated !== false) {
+    throw new Error(`a response without tweet entries became ${JSON.stringify(empty)}`);
+  }
+  return 'non-object responses throw WEB_INVALID_RESPONSE; entry-less objects stay an empty search';
+}
+
+export async function c517XProviderGuards() {
+  const failing = new XProvider({
+    settings: () => applyPatch(clone(resolveSettings()), { xTools: { enabled: true, cookieRef: 'gate-x-cookie' } }),
+    resolveKey: async () => {
+      throw new Error('vault down');
+    },
+  });
+  if ((await failing.ready()) !== false) throw new Error('a throwing key resolver must report X as not ready');
+  const disabled = new XProvider({
+    settings: () => applyPatch(clone(resolveSettings()), { xTools: { enabled: false, cookieRef: 'gate-x-cookie' } }),
+    resolveKey: noKeyResolver,
+  });
+  const off = await rejected(() => disabled.search({ query: 'deepseek harness' }));
+  if (off?.code !== 'WEB_PROVIDER_UNAVAILABLE' || !String(off.message).includes('disabled')) {
+    throw new Error(`a disabled X tool surfaced ${String(off?.code)} instead of WEB_PROVIDER_UNAVAILABLE`);
+  }
+  const unref = new XProvider({
+    settings: () => applyPatch(clone(resolveSettings()), { xTools: { enabled: true, cookieRef: '  ' } }),
+    resolveKey: noKeyResolver,
+  });
+  const missingRef = await rejected(() => unref.search({ query: 'deepseek harness' }));
+  if (missingRef?.code !== 'WEB_PROVIDER_CREDENTIAL_MISSING') {
+    throw new Error(`an empty cookie reference surfaced ${String(missingRef?.code)} instead of WEB_PROVIDER_CREDENTIAL_MISSING`);
+  }
+  return 'a throwing resolver stays not ready; disabled tools and empty references are refused before any request';
+}
+
+export async function c518XhsOpenClientNeedsSession() {
+  const settings = () => ({ requestTimeoutMs: 1000, maxSnippetChars: 200, xhsTools: { enabled: true, cookieRef: 'gate-xhs-cookie' } });
+  const provider = new XhsProvider({ settings, resolveKey: async () => 'guest=gate; other=gate2' });
+  const error = await rejected(() => provider.openClient('gate-xhs-cookie'));
+  if (!(error instanceof XhsError) || error.code !== 'XHS_COOKIE_MISSING') {
+    throw new Error(`a cookie without a1/web_session surfaced ${String(error?.code)} instead of XHS_COOKIE_MISSING`);
+  }
+  const ok = new XhsProvider({ settings, resolveKey: async () => FAKE_XHS_COOKIE });
+  const opened = await ok.openClient('gate-xhs-cookie');
+  if (!(opened.state instanceof XhsState) || typeof opened.http.send !== 'function') {
+    throw new Error('a session cookie must open into a state and an http sender');
+  }
+  return 'cookies without a1/web_session are refused; the gate fixture cookie opens into state + http';
+}
+
+export async function c519XClientViewPieces() {
+  const client = new XClient({ cookie: 'auth_token=gate; ct0=gate; twid=u=gate-user"42"' });
+  if (client.userId !== 'gate-user42') {
+    throw new Error(`the twid cookie must yield the bare user id, saw ${String(client.userId)}`);
+  }
+  const jar = new CookieJar(parseCookies('ct0=gate'));
+  if (jar.has('ct0') !== true || jar.has('auth_token') !== false) {
+    throw new Error(
+      `jar.has must answer true for a stored name and false for a missing one, saw ${String(jar.has('ct0'))}/${String(jar.has('auth_token'))}`,
+    );
+  }
+  const site = fetchHeaders('https://example.com/a').find(([name]) => name === 'sec-fetch-site')?.[1];
+  if (site !== 'cross-site') throw new Error(`an off-domain header url must be cross-site, saw ${String(site)}`);
+  return 'twid yields the user id, jar.has answers both sides, off-domain headers are cross-site';
+}
+
+export async function c520XClientReadJsonSurfacesRealErrors() {
+  const client = new XClient({ cookie: 'auth_token=gate; ct0=gate' });
+  const broken = () =>
+    new Response(new ReadableStream({ start: (controller) => controller.error(new Error('socket closed')) }), {
+      headers: { 'content-type': 'application/json' },
+    });
+  const readError = await rejected(() => client.readJson(broken()));
+  if (!(readError instanceof ProviderRequestError) || readError.code !== 'WEB_PROVIDER_ERROR') {
+    throw new Error(`a broken body surfaced ${String(readError?.code)} instead of its own read failure`);
+  }
+  const forbidden = await rejected(() => client.readJson(new Response('forbidden page', { status: 403 })));
+  if (!(forbidden instanceof XSearchError) || forbidden.code !== 'X_COOKIE_INVALID' || !forbidden.message.includes('403')) {
+    throw new Error(`an HTTP 403 with a non-json body surfaced ${String(forbidden?.code)} instead of X_COOKIE_INVALID`);
+  }
+  const upstream = client.mapErrors([{ code: 999999, message: 'weird' }]);
+  if (!(upstream instanceof XSearchError) || upstream.code !== 'X_UPSTREAM_CHANGED' || !upstream.message.includes('weird')) {
+    throw new Error(`an unknown graphql error code surfaced ${String(upstream?.code)} instead of X_UPSTREAM_CHANGED`);
+  }
+  return 'broken bodies keep their read failure, 403 maps to the cookie error, unknown graphql codes stay upstream-changed';
+}
+
+export async function c521XCookieJsonArrayForm() {
+  const pairs = parseCookies('[{"name":"ct0","value":"v"},{"name":"auth_token","value":"t"}]');
+  if (
+    JSON.stringify(pairs) !==
+    JSON.stringify([
+      { name: 'ct0', value: 'v' },
+      { name: 'auth_token', value: 't' },
+    ])
+  ) {
+    throw new Error(`a json array cookie must parse into its pairs, saw ${JSON.stringify(pairs)}`);
+  }
+  const bad = await rejected(async () => parseCookies('[bad'));
+  if (!(bad instanceof XSearchError) || bad.code !== 'X_COOKIE_INVALID') {
+    throw new Error(`a broken json array cookie surfaced ${String(bad?.code)} instead of X_COOKIE_INVALID`);
+  }
+  return 'json array cookies parse into pairs and broken ones throw X_COOKIE_INVALID';
+}
+
+export async function c522XhsSearchFiltersBody() {
+  const body = searchNotesBody('露营', { sort: 'time', noteType: 2, noteTime: 1 });
+  const want = [
+    { tags: ['time'], type: 'sort_type' },
+    { tags: ['普通笔记'], type: 'filter_note_type' },
+    { tags: ['一天内'], type: 'filter_note_time' },
+    { tags: ['不限'], type: 'filter_note_range' },
+    { tags: ['不限'], type: 'filter_pos_distance' },
+  ];
+  if (JSON.stringify(body.filters) !== JSON.stringify(want)) {
+    throw new Error(`a timed search must carry the five filter slots, saw ${JSON.stringify(body.filters)}`);
+  }
+  if (body.keyword !== '露营' || body.note_type !== 2 || body.sort !== 'time') {
+    throw new Error(
+      `the base fields drifted beside the filters: ${JSON.stringify({ keyword: body.keyword, note_type: body.note_type, sort: body.sort })}`,
+    );
+  }
+  return 'noteTime≠0 attaches the five search filters with the note-type and time tags';
+}
+
+export async function c523XhsReadJsonStatusAndReadErrors() {
+  const limited = await rejected(() => readXhsJson(new Response('too many', { status: 429 })));
+  if (!(limited instanceof XhsError) || limited.code !== 'XHS_RATE_LIMITED' || !limited.message.includes('429')) {
+    throw new Error(`an HTTP 429 surfaced ${String(limited?.code)} instead of XHS_RATE_LIMITED`);
+  }
+  const broken = () =>
+    new Response(new ReadableStream({ start: (controller) => controller.error(new Error('socket closed')) }), {
+      headers: { 'content-type': 'application/json' },
+    });
+  const readError = await rejected(() => readXhsJson(broken()));
+  if (!(readError instanceof ProviderRequestError) || readError.code !== 'WEB_PROVIDER_ERROR') {
+    throw new Error(`a broken body surfaced ${String(readError?.code)} instead of its own read failure`);
+  }
+  return '429 maps to rate limited and a broken body keeps its own read failure';
+}
+
+export async function c524XhsTitleStripsMarkup() {
+  const sources = searchNoteSources([
+    {
+      id: '65f0a1b2c3d4e5f60718293a',
+      xsec_token: 'gate-token',
+      note_card: { display_title: '<b><i>露营</i></b>笔记', desc: 'deepseek harness note body' },
+    },
+  ]);
+  if (sources.length !== 1) throw new Error(`a tagged card vanished: ${sources.length} source(s)`);
+  if (sources[0].title !== '露营笔记') throw new Error(`markup stayed in the title: ${String(sources[0].title)}`);
+  if (!String(sources[0].url).includes('xsec_token=gate-token')) {
+    throw new Error(`the card token was dropped from the note url: ${String(sources[0].url)}`);
+  }
+  return 'markup in display_title is stripped down to the plain text';
 }
