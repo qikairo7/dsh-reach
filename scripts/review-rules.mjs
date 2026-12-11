@@ -62,7 +62,7 @@ const MOUNT_ROWS = [
     patterns: ['scripts/check-*.mjs', 'scripts/helpers/**'],
     rules: ['D04', 'D12'],
   },
-  { name: 'e2e', patterns: ['e2e/**'], rules: ['B11', 'D13'] },
+  { name: 'e2e', patterns: ['e2e/**'], rules: ['B11', 'D13', 'D35'] },
   { name: 'workflows', patterns: ['.github/workflows/**'], rules: ['C06'] },
   {
     name: 'docs',
@@ -82,7 +82,7 @@ const MOUNT_ROWS = [
   { name: 'host-config', patterns: ['config/cordis.patch.yml'], rules: [] },
   { name: 'src', patterns: ['src/**'], rules: ['A06', 'A09', 'A10', 'D11'] },
   { name: 'config', patterns: ['config/**'], rules: ['D11'] },
-  { name: 'scripts', patterns: ['scripts/**'], rules: ['A06', 'D12'] },
+  { name: 'scripts', patterns: ['scripts/**'], rules: ['A06', 'D12', 'D35'] },
 ];
 
 const RULE_CHANGE_PATHS = [
