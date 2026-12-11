@@ -570,6 +570,7 @@ invariant('C525', () => {
 });
 
 const SANDBOX_CHOKEPOINT = 'runInContext';
+const SANDBOX_FILE = 'src/tools/xhs/vm.ts';
 
 function chokepointTokens(text) {
   return scanTokens(text)
@@ -586,12 +587,12 @@ function bodySpanOf(tokens, name) {
     const params = closingOf(tokens, index + 1);
     if (params < 0) continue;
     let open = params + 1;
-    while (open < tokens.length && tokens[open].kind !== SyntaxKind.OpenBraceToken) open += 1;
-    let close = open < tokens.length ? closingOf(tokens, open) : -1;
-    while (close > 0 && tokens[close + 1]?.kind === SyntaxKind.OpenBraceToken) {
-      open = close + 1;
-      close = closingOf(tokens, open);
+    while (open < tokens.length && tokens[open].kind !== SyntaxKind.OpenBraceToken) {
+      if (tokens[open].kind === SyntaxKind.SemicolonToken) break;
+      open += 1;
     }
+    if (tokens[open]?.kind !== SyntaxKind.OpenBraceToken) continue;
+    const close = closingOf(tokens, open);
     if (close > 0) return { start: tokens[open].start, end: tokens[close].end };
   }
   return null;
@@ -599,7 +600,7 @@ function bodySpanOf(tokens, name) {
 
 function sandboxChokepointProblems(file, text) {
   const tokens = chokepointTokens(text);
-  const span = bodySpanOf(tokens, 'evalInSandbox');
+  const span = file === SANDBOX_FILE ? bodySpanOf(tokens, 'evalInSandbox') : null;
   const starts = lineStarts(text);
   const problems = [];
   for (const token of tokens) {
@@ -624,46 +625,77 @@ async function sandboxChokepointProblemsInSrc() {
 const SANDBOX_CHOKEPOINT_CORPUS = [
   [
     'the sanctioned call inside evalInSandbox',
+    SANDBOX_FILE,
     'export function evalInSandbox(source, filename) {\n  return vm.runInContext(source, ctx, { filename });\n}\n',
     0,
   ],
   [
     'a second inline call in another function',
+    SANDBOX_FILE,
     'export function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\nfunction loadScript(file) {\n  return vm.runInContext(file, ctx);\n}\n',
     1,
   ],
   [
     'an alias import',
+    SANDBOX_FILE,
     "import { runInContext as run } from 'node:vm';\nexport function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\n",
     1,
   ],
   [
     'a computed member access',
+    SANDBOX_FILE,
     "export function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\nfunction loadScript(file) {\n  return vm['runInContext'](file, ctx);\n}\n",
     1,
   ],
-  ['a template member access', 'function loadScript(file) {\n  return vm[`runInContext`](file, ctx);\n}\n', 1],
+  ['a template member access', SANDBOX_FILE, 'function loadScript(file) {\n  return vm[`runInContext`](file, ctx);\n}\n', 1],
   [
     'the vm object handed to a helper that calls it',
+    SANDBOX_FILE,
     'function callOutside(target, source) {\n  return target.runInContext(source, ctx);\n}\nexport function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\n',
     1,
   ],
   [
     'a bare string naming the call',
+    SANDBOX_FILE,
     "const name = 'runInContext';\nexport function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\n",
     1,
   ],
-  ['a file that declares no evalInSandbox', 'export function loadScript(file) {\n  return vm.runInContext(file, ctx);\n}\n', 1],
+  [
+    'a file that declares no evalInSandbox',
+    'src/tools/xhs/load.ts',
+    'export function loadScript(file) {\n  return vm.runInContext(file, ctx);\n}\n',
+    1,
+  ],
   [
     'a comment mention',
+    SANDBOX_FILE,
     '// vm.runInContext stays inside evalInSandbox\nexport function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\n',
     0,
+  ],
+  [
+    'a same-name declaration in another file',
+    'src/tools/xhs/load.ts',
+    'export function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\n',
+    1,
+  ],
+  [
+    'an async same-name declaration in another file',
+    'src/tools/xhs/load.ts',
+    'export async function evalInSandbox(source: string) {\n  const ctx = vm.createContext({});\n  return vm.runInContext(source, ctx);\n}\n',
+    1,
+  ],
+  ['an empty shell followed by a bare block', SANDBOX_FILE, 'export function evalInSandbox() {}\n{\n  vm.runInContext("1", ctx);\n}\n', 1],
+  [
+    'a real body followed by a bare block',
+    SANDBOX_FILE,
+    'export function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\n{\n  vm.runInContext("1", ctx);\n  vm.runInContext("2", ctx);\n}\n',
+    2,
   ],
 ];
 
 invariant('C543', async () => {
-  for (const [label, text, expected] of SANDBOX_CHOKEPOINT_CORPUS) {
-    const problems = sandboxChokepointProblems('src/corpus.ts', text);
+  for (const [label, file, text, expected] of SANDBOX_CHOKEPOINT_CORPUS) {
+    const problems = sandboxChokepointProblems(file, text);
     if (problems.length !== expected) {
       throw new Error(`${label}: expected ${expected} hit(s), got ${problems.length} (${problems.join(' | ')})`);
     }
