@@ -460,6 +460,34 @@ export async function e8PlatformScriptFailuresAreNotCached() {
   return 'a missing platform script keeps reporting WEB_INVALID_RESPONSE';
 }
 
+export async function e9BiliUnmappedStatusStaysUpstreamChanged() {
+  const error = await rejected(() => readBiliJson(new Response('{}', { status: 500 })));
+  if (!(error instanceof BiliSearchError) || error.code !== 'BILI_UPSTREAM_CHANGED' || !String(error.message).includes('500')) {
+    throw new Error(`an HTTP 500 surfaced ${String(error?.code ?? error)} instead of BILI_UPSTREAM_CHANGED naming 500`);
+  }
+  return 'a status outside 412/429 is rejected as an upstream change that names it';
+}
+
+export async function e10BiliBodyReadFailureStaysRaw() {
+  const broken = () =>
+    new Response(
+      new ReadableStream({
+        start: (controller) => controller.enqueue(new TextEncoder().encode('{"code":')),
+        pull: (controller) => controller.error(new Error('gate socket closed mid-body')),
+      }),
+      { headers: { 'content-type': 'application/json' } },
+    );
+  const error = await rejected(() => readBiliJson(broken()));
+  const message = String(error?.message ?? '');
+  if (!(error instanceof ProviderRequestError) || error.code !== 'WEB_PROVIDER_ERROR') {
+    throw new Error(`a body that broke mid-read surfaced ${String(error?.code)} instead of its own read failure`);
+  }
+  if (error instanceof BiliSearchError || !message.includes('response read failed') || !message.includes('gate socket closed mid-body')) {
+    throw new Error(`a body that broke mid-read lost its own read failure: ${message}`);
+  }
+  return 'a body that breaks mid-read keeps its own read failure instead of becoming an upstream change';
+}
+
 export async function c134BingSerpQuirks() {
   const target = 'https://example.com/real?q=1';
   const encoded = Buffer.from(target, 'utf8').toString('base64url');

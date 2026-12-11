@@ -89,7 +89,7 @@
   "src/technical.ts": [],
   "src/text.ts": [],
   "src/tools/bili/api.ts": [],
-  "src/tools/bili/errors.ts": [33, 41],
+  "src/tools/bili/errors.ts": [],
   "src/tools/bili/http.ts": [],
   "src/tools/bili/normalize.ts": [],
   "src/tools/bili/profile.ts": [],
