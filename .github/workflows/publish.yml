@@ -14,6 +14,7 @@ on:
 permissions:
   contents: write
   checks: read
+  actions: write
 
 concurrency:
   group: publish
@@ -151,3 +152,42 @@ jobs:
           set -euo pipefail
           node scripts/publish-release.mjs tag "$TAG" "$SHA"
           node scripts/publish-release.mjs release "$TAG" notes.md "$TARBALL" pack/SHA256SUMS
+
+      - name: Commit the bumped version back to main
+        id: version-commit
+        if: steps.version.outputs.action == 'release'
+        shell: bash
+        env:
+          SHA: ${{ steps.target.outputs.sha }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add package.json
+          if git diff --cached --quiet; then
+            echo "package.json already carries $VERSION, nothing to commit"
+            exit 0
+          fi
+          git commit -s \
+            -m "维护(发版): 发布 $TAG 后同步仓库版本号" \
+            -m "发版流程的一部分：$SHA 上的 tag $TAG 与 GitHub Release 已经建好，这一步把同一份工作副本里已经 bump 好的 package.json 版本提交回 main，仓库版本号才跟得上发版。" \
+            -m "Verified-by: 发版工作流先按 $SHA 的检查结果打包、做冒烟检查并建好 Release $TAG，本次提交只改 package.json 的 version 字段"
+          git fetch origin main
+          if ! git merge-base --is-ancestor origin/main HEAD; then
+            echo "::error::origin/main carries commits after $SHA, so the version commit cannot fast-forward" >&2
+            git log --oneline -5 origin/main >&2
+            exit 1
+          fi
+          git push origin HEAD:main
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Run the checks on the version commit
+        if: steps.version-commit.outputs.pushed == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh workflow run check.yml --ref main
