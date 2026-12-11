@@ -157,7 +157,7 @@ jobs:
         if: steps.version.outputs.action == 'release'
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           REPO: ${{ github.repository }}
           SHA: ${{ steps.target.outputs.sha }}
           TAG: ${{ steps.version.outputs.tag }}
@@ -201,7 +201,7 @@ jobs:
             '- 本条 PR 的 4 项必需检查就是这次版本提交的验证。' \
             '- 发版任务在建 Release 之前已经跑过打包与冒烟检查。' \
             '' \
-            '## Merge Danger' \
+            '## 风险' \
             '' \
             '- 自动合入没走完时版本号会滞后，需要人工补 PR 或手动合入。' \
             '- 合入前 main 又有新提交时，`strict_required_status_checks_policy` 会让本 PR 等一次「Update branch」。' \
