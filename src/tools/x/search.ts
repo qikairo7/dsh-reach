@@ -38,7 +38,7 @@ export function searchWork(
 }
 
 export async function searchTweets(client: XClient, { query, sort = 'general', cursor, count = 20, signal }: SearchTweetsOptions) {
-  const product = SEARCH_PRODUCT[sort] ?? 'Top';
+  const product = Object.prototype.hasOwnProperty.call(SEARCH_PRODUCT, sort) ? SEARCH_PRODUCT[sort] : 'Top';
   const response = await searchWork(client, query, { cursor, product, count, signal });
   const results = tweetResults(response).map(item);
   const next = cursorOf(response, 'Bottom');

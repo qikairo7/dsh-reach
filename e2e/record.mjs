@@ -19,8 +19,24 @@ export function recordArgs(argv) {
   return { withEnv: argv.includes('--with-env'), filters: argv.filter((arg) => !arg.startsWith('--')) };
 }
 
-export async function main(argv) {
+const USAGE =
+  '用法：node e2e/record.mjs [--with-env] <用例筛选>…\n  筛选参数按用例名的子串匹配，命中任一即录；--help 打印本用法；不带筛选参数不录任何夹具，防止全量重录。';
+
+export function recordStartup(argv) {
+  if (argv.includes('--help')) return { usage: true, exitCode: 0 };
   const { withEnv, filters } = recordArgs(argv);
+  if (filters.length === 0) return { usage: true, exitCode: 2 };
+  return { usage: false, withEnv, filters };
+}
+
+export async function main(argv) {
+  const startup = recordStartup(argv);
+  if (startup.usage) {
+    (startup.exitCode === 0 ? console.log : console.error)(USAGE);
+    process.exitCode = startup.exitCode;
+    return;
+  }
+  const { withEnv, filters } = startup;
   const machineEnv = withEnv ? readEnvFile() : {};
   const loaded = Object.keys(machineEnv).filter((name) => machineEnv[name].length > 0).length;
   const chosen = select(filters, 'replay');

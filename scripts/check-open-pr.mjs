@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { equal, ok, same } from './gates-lib.mjs';
 import { ISSUE_TYPE_ID, numberFromUrl, parseOpenPrArgs, runOpenPr, withClosesLine } from './open-pr.mjs';
 
@@ -188,6 +189,24 @@ const CASES = [
       const typo = await expectThrow(async () => parseOpenPrArgs([...ARGV, '--titel', 'x']));
       ok(typo.message.includes('未知参数') && typo.message.includes('--titel'), 'unknown flag rejected');
       return 'all six open-pr parameters parse and every missing one is named';
+    },
+  ],
+  [
+    'C490',
+    async () => {
+      const { spawnSync } = await import('node:child_process');
+      const script = fileURLToPath(new URL('./open-pr.mjs', import.meta.url));
+      const help = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf8' });
+      equal(help.status, 0, '--help must exit 0');
+      ok((help.stdout ?? '').includes('用法'), 'usage printed on stdout');
+      equal((help.stderr ?? '').trim(), '', 'no error output for --help');
+      const unknown = spawnSync(process.execPath, [script, '--titel', 'x'], { encoding: 'utf8' });
+      equal(unknown.status, 1, 'an unknown flag still exits 1');
+      ok(
+        (unknown.stderr ?? '').includes('未知参数') && (unknown.stderr ?? '').includes('用法'),
+        'the error path keeps the message and the usage on stderr',
+      );
+      return 'node scripts/open-pr.mjs --help prints the usage with exit 0; unknown flags still exit 1 with the usage on stderr';
     },
   ],
 ];

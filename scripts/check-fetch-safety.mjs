@@ -36,6 +36,7 @@ import {
   c293RouterDeadlineRewritesToFetchTimeout,
   c294OversizeResponseCancelsBeforeReading,
   c340ProbeRejectsBeforeAnyExchange,
+  c491DirectFetchNamesTheMissingResponse,
 } from './fetch-safety/cases.mjs';
 import { c341ProbeFetchCapabilityAndModelUrl, c342AutoSearchOrderAndRealtimeShortcuts } from './fetch-safety/routing.mjs';
 import { c343RunnerSkipsWeakResultsAndReasons } from './fetch-safety/runner.mjs';
@@ -1152,6 +1153,7 @@ const CHECKS = {
   C510: c510RouterTitleAndSiteFetchRethrowsPlainErrors,
   C511: c511ManagementModelsSuccessPayload,
   C512: c512ManagementRoutesDisposeThroughInject,
+  C491: c491DirectFetchNamesTheMissingResponse,
 };
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {

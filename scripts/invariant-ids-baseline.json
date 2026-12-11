@@ -41,7 +41,7 @@
     "LOCALE"
   ],
   "scripts/check-doc-style.mjs": ["C210", "C211", "C212", "C213", "C214", "C215", "C216", "C217", "C218", "C219", "C231"],
-  "scripts/check-e2e-fixtures.mjs": ["C410", "C411", "C412", "C413", "C414"],
+  "scripts/check-e2e-fixtures.mjs": ["C410", "C411", "C412", "C413", "C414", "C492"],
   "scripts/check-effect-cleanup.mjs": ["C164", "C165", "C166", "C167", "C168"],
   "scripts/check-error-vocabulary.mjs": ["A11", "A12", "A14", "A15", "A8", "C13", "C198", "C27", "C32", "D13", "D14"],
   "scripts/check-fetch-safety.mjs": [
@@ -89,6 +89,7 @@
     "C344",
     "C345",
     "C346",
+    "C491",
     "C510",
     "C511",
     "C512",
@@ -105,7 +106,7 @@
   "scripts/check-keyref-ring.mjs": ["C10", "C11", "C9", "C92", "D10", "D11", "D6", "D7", "D8", "D9"],
   "scripts/check-land-pr.mjs": ["C248", "C249", "C250", "C251", "C252", "C253", "C254", "C255", "C256", "C257"],
   "scripts/check-method-signatures.mjs": ["S1"],
-  "scripts/check-open-pr.mjs": ["C240", "C241", "C242", "C243", "C244", "C245", "C246", "C247"],
+  "scripts/check-open-pr.mjs": ["C240", "C241", "C242", "C243", "C244", "C245", "C246", "C247", "C490"],
   "scripts/check-orphan-exports.mjs": ["C138", "C179"],
   "scripts/check-pr-contract.mjs": [
     "C118",
@@ -139,6 +140,7 @@
     "C333",
     "C334",
     "C335",
+    "C493",
     "Q01",
     "Q02",
     "Q03",
