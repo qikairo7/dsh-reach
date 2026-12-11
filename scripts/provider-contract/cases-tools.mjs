@@ -492,6 +492,20 @@ export async function c134BingSerpQuirks() {
   return 'unwrap, nested li, relevance gate, market, empty throw';
 }
 
+export function c500BingBadSchemeHref() {
+  const bad = 'http\u017f://bing.com/ck/a?u=a1!!';
+  if (unwrapBingUrl(bad) !== bad)
+    throw new Error('a scheme the /iu prefix regex folds in but the URL parser rejects must come back untouched');
+  const serp =
+    '<ol><li class="b_algo"><h2><a href="https://example.com/good">good</a></h2><p>good snippet</p></li>' +
+    `<li class="b_algo"><h2><a href="${bad}">bad</a></h2><p>bad snippet</p></li></ol>`;
+  const parsed = mapBingSearch(serp, 'good');
+  const urls = parsed.sources.map((source) => source.url);
+  if (urls.join(',') !== 'https://example.com/good')
+    throw new Error(`an href the URL parser rejects must be skipped, not crash the whole serp: ${urls.join(',')}`);
+  return 'unparseable /iu-folded scheme comes back untouched and skips one link';
+}
+
 export async function c93KeenableSearchQuirks() {
   const { calls, result } = await runCase('keenable', 'search');
   if (JSON.parse(String(calls[0].body)).disable_cards !== true)

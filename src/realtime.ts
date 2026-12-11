@@ -184,22 +184,6 @@ async function weatherSearch(query: string, settings: RealtimeSettings, signal?:
 async function fxSearch(query: string, settings: RealtimeSettings, signal?: AbortSignal): Promise<WebSearchResult | undefined> {
   const parsed = parseFxQuery(query);
   if (parsed === undefined) return undefined;
-  if (parsed.base === parsed.target) {
-    const now = new Date().toISOString();
-    const summary = '1 ' + parsed.base + ' = 1 ' + parsed.target + '；数据时间：' + now;
-    return {
-      sources: [
-        {
-          url: 'https://www.exchangerate-api.com/',
-          title: parsed.base + '→' + parsed.target + ' 汇率',
-          summary,
-          snippet: summary,
-          publishedAt: now,
-        },
-      ],
-      truncated: false,
-    };
-  }
   let rate: number | undefined;
   let updated: string | undefined;
   let source = 'ExchangeRate-API';
