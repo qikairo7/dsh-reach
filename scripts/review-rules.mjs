@@ -83,6 +83,7 @@ const MOUNT_ROWS = [
   { name: 'src', patterns: ['src/**'], rules: ['A06', 'A09', 'A10', 'D11'] },
   { name: 'config', patterns: ['config/**'], rules: ['D11'] },
   { name: 'scripts', patterns: ['scripts/**'], rules: ['A06', 'D12', 'D35'] },
+  { name: 'evidence', patterns: ['src/**', 'e2e/**', 'scripts/**', 'docs/**', 'config/**', '.github/**'], rules: ['D36', 'D37'] },
 ];
 
 const RULE_CHANGE_PATHS = [
