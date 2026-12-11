@@ -92,8 +92,7 @@ export function loadPlatformModule(file: string): Exports {
 }
 
 export function sandboxGlobalType(name: string): string {
-  const ctx = (context ??= vm.createContext({ Buffer }));
-  return String(vm.runInContext(`typeof ${name}`, ctx));
+  return String(evalInSandbox(`typeof ${name}`, 'sandbox-global-type.js'));
 }
 
 export function sandboxRequireThrows(id: string): boolean {

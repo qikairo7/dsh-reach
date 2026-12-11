@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 
 import { readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as fc from 'fast-check';
+import { SyntaxKind } from 'typescript/unstable/ast';
 
 import { cleanMarkdown, htmlToText } from '../src/clean.ts';
 import { BLOCKED_IPV4_RANGES, assertPublicHttpUrl, assertPublicLiteralHost, isPrivateAddress } from '../src/host.ts';
@@ -18,12 +21,13 @@ import { searchTweets } from '../src/tools/x/search.ts';
 import { ClientTransaction, transaction } from '../src/tools/x/transaction.ts';
 import { SANDBOX_LOAD_TIMEOUT_MS, evalInSandbox, loadPlatformModule } from '../src/tools/xhs/vm.ts';
 import { fencedBlocks, fencedLines } from './helpers/fences.mjs';
-import { equal, ok, same, Skipped } from './gates-lib.mjs';
+import { closingOf, equal, lineOf, lineStarts, ok, same, scanTokens, Skipped, TRIVIA_KINDS } from './gates-lib.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
 };
 
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CASES = [];
 const invariant = (id, body) => CASES.push({ id, body });
 
@@ -563,6 +567,109 @@ invariant('C525', () => {
   const signer = loadPlatformModule('sign.js');
   equal(typeof signer.signFull, 'function', 'the first load must land a usable signFull export');
   equal(typeof loadPlatformModule('b1.js').generateB1, 'function', 'the first load must land a usable generateB1 export');
+});
+
+const SANDBOX_CHOKEPOINT = 'runInContext';
+
+function chokepointTokens(text) {
+  return scanTokens(text)
+    .filter((token) => !TRIVIA_KINDS.has(token.kind))
+    .map((token) => ({ kind: token.kind, start: token.start, end: token.end, word: text.slice(token.start, token.end) }));
+}
+
+function bodySpanOf(tokens, name) {
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.kind !== SyntaxKind.Identifier || token.word !== name) continue;
+    if (tokens[index + 1]?.kind !== SyntaxKind.OpenParenToken) continue;
+    if (tokens[index - 1]?.word !== 'function' && tokens[index - 1]?.word !== 'async') continue;
+    const params = closingOf(tokens, index + 1);
+    if (params < 0) continue;
+    let open = params + 1;
+    while (open < tokens.length && tokens[open].kind !== SyntaxKind.OpenBraceToken) open += 1;
+    let close = open < tokens.length ? closingOf(tokens, open) : -1;
+    while (close > 0 && tokens[close + 1]?.kind === SyntaxKind.OpenBraceToken) {
+      open = close + 1;
+      close = closingOf(tokens, open);
+    }
+    if (close > 0) return { start: tokens[open].start, end: tokens[close].end };
+  }
+  return null;
+}
+
+function sandboxChokepointProblems(file, text) {
+  const tokens = chokepointTokens(text);
+  const span = bodySpanOf(tokens, 'evalInSandbox');
+  const starts = lineStarts(text);
+  const problems = [];
+  for (const token of tokens) {
+    if (!token.word.includes(SANDBOX_CHOKEPOINT)) continue;
+    if (span !== null && token.start >= span.start && token.end <= span.end) continue;
+    problems.push(`${file}:${lineOf(starts, token.start)} ${SANDBOX_CHOKEPOINT} outside the evalInSandbox body`);
+  }
+  return problems;
+}
+
+async function sandboxChokepointProblemsInSrc() {
+  const entries = await readdir(join(ROOT, 'src'), { withFileTypes: true, recursive: true });
+  const problems = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.ts')) continue;
+    const file = relative(ROOT, join(entry.parentPath, entry.name)).replaceAll('\\', '/');
+    problems.push(...sandboxChokepointProblems(file, await readFile(join(ROOT, file), 'utf8')));
+  }
+  return problems;
+}
+
+const SANDBOX_CHOKEPOINT_CORPUS = [
+  [
+    'the sanctioned call inside evalInSandbox',
+    'export function evalInSandbox(source, filename) {\n  return vm.runInContext(source, ctx, { filename });\n}\n',
+    0,
+  ],
+  [
+    'a second inline call in another function',
+    'export function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\nfunction loadScript(file) {\n  return vm.runInContext(file, ctx);\n}\n',
+    1,
+  ],
+  [
+    'an alias import',
+    "import { runInContext as run } from 'node:vm';\nexport function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\n",
+    1,
+  ],
+  [
+    'a computed member access',
+    "export function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\nfunction loadScript(file) {\n  return vm['runInContext'](file, ctx);\n}\n",
+    1,
+  ],
+  ['a template member access', 'function loadScript(file) {\n  return vm[`runInContext`](file, ctx);\n}\n', 1],
+  [
+    'the vm object handed to a helper that calls it',
+    'function callOutside(target, source) {\n  return target.runInContext(source, ctx);\n}\nexport function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\n',
+    1,
+  ],
+  [
+    'a bare string naming the call',
+    "const name = 'runInContext';\nexport function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\n",
+    1,
+  ],
+  ['a file that declares no evalInSandbox', 'export function loadScript(file) {\n  return vm.runInContext(file, ctx);\n}\n', 1],
+  [
+    'a comment mention',
+    '// vm.runInContext stays inside evalInSandbox\nexport function evalInSandbox(source) {\n  return vm.runInContext(source, ctx);\n}\n',
+    0,
+  ],
+];
+
+invariant('C543', async () => {
+  for (const [label, text, expected] of SANDBOX_CHOKEPOINT_CORPUS) {
+    const problems = sandboxChokepointProblems('src/corpus.ts', text);
+    if (problems.length !== expected) {
+      throw new Error(`${label}: expected ${expected} hit(s), got ${problems.length} (${problems.join(' | ')})`);
+    }
+  }
+  const problems = await sandboxChokepointProblemsInSrc();
+  if (problems.length > 0) throw new Error(`${SANDBOX_CHOKEPOINT} outside the evalInSandbox body: ${problems.join(' | ')}`);
 });
 
 invariant('C335', async () => {
