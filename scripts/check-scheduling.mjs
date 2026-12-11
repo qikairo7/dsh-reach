@@ -13,6 +13,7 @@ import { fetchProviderQuota } from '../src/quota.ts';
 import { readProviderUsage, recordProviderUsage } from '../src/quotaStore.ts';
 import { equal, ok } from './gates-lib.mjs';
 import { failureCancelChecks } from './scheduling/failure-cancel.mjs';
+import { cacheWaitDeadlineChecks } from './scheduling/cache-wait-deadline.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -323,11 +324,9 @@ const STAMPEDE_SETTINGS = Object.freeze({
   fastMaxFallbacks: 1,
 });
 
-function markerOf(value) {
-  return value?.sources?.[0]?.url;
-}
+const markerOf = (value) => value?.sources?.[0]?.url;
 
-function cacheSurface({ expire, serial, failFor, cancel, relaunch, pair, watchRun }) {
+function cacheSurface({ expire, serial, failFor, cancel, relaunch, pair, watchRun, trio }) {
   return (gates, log) => {
     let now = 1_000_000;
     const cacheKey = searchCacheKey(STAMPEDE_SETTINGS, STAMPEDE_REQUEST);
@@ -335,7 +334,7 @@ function cacheSurface({ expire, serial, failFor, cancel, relaunch, pair, watchRu
     if (failFor !== undefined || (cancel !== undefined && cancel.invoke === 'A')) pending.push('B');
     if (relaunch === true) pending.push('C');
     if (pair === true) pending.push('C', 'D');
-    const controllers = { A: new AbortController(), B: new AbortController() };
+    const controllers = Object.fromEntries((trio === true ? ['A', 'B', 'C'] : ['A', 'B']).map((id) => [id, new AbortController()]));
     let listeners = 0;
     let listenerPeak = 0;
     let cancelSeen = false;
@@ -415,7 +414,7 @@ function cacheSurface({ expire, serial, failFor, cancel, relaunch, pair, watchRu
       }
       return warm;
     })();
-    const racing = ['A', 'B'].map((id, index) => {
+    const racing = Object.keys(controllers).map((id, index) => {
       const run = { id, outcome: undefined, racing: true };
       run.promise = (async () => {
         await warm.promise;
@@ -842,6 +841,7 @@ async function s7CacheStampedeInterleavings() {
         misses.length === 2 &&
         calls.length === 1 &&
         calls[0].invoke === older.id &&
+        newer.outcome?.value === older.outcome?.value &&
         markerOf(newer.outcome?.value) === markerOf(older.outcome?.value)
       );
     }),
@@ -928,6 +928,7 @@ const CHECKS = [
   ['S11', s11NewestWriteJudgeSelfCheck],
   ...Object.entries(failureCancelChecks({ enumerate, cacheSurface, markerOf })),
   ['C451', c451FakeClockBreakerExpiry],
+  ...Object.entries(cacheWaitDeadlineChecks({ record, Gates, enumerate, markerOf, cacheSurface, stampedeRequest: STAMPEDE_REQUEST })),
 ];
 
 let passed = 0;
