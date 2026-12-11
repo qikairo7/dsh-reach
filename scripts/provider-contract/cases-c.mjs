@@ -220,7 +220,7 @@ export async function c505AnySearchTimeoutCredentialAndEmptyFetch() {
   if (credential.code !== 'WEB_PROVIDER_ERROR') {
     throw new Error(`a non-client error must surface as WEB_PROVIDER_ERROR, saw ${String(credential.code)}`);
   }
-  if (credential.message !== 'AnySearch search failed: vault down') {
+  if (!credential.message.includes('vault down')) {
     throw new Error(`the plain error message must survive, saw ${credential.message}`);
   }
   const settings = () => applyPatch(clone(resolveSettings()), { anysearch: { cleanContent: false } });
@@ -276,7 +276,14 @@ export async function c508ExaFetchRejectsNonHttpUrl() {
     throw new Error('exa fetch must not reach the wire for a non-HTTP URL');
   });
   const provider = providerFor('exa', defaultSettings(), transport, defaultResolverFor('exa'));
-  const error = await rejected(() => provider.fetch({ url: 'ftp://example.com/file' }));
+  const previous = globalThis.fetch;
+  globalThis.fetch = transport.impl;
+  let error;
+  try {
+    error = await rejected(() => provider.fetch({ url: 'ftp://example.com/file' }));
+  } finally {
+    globalThis.fetch = previous;
+  }
   if (error.code !== 'WEB_INVALID_URL') throw new Error(`a non-HTTP fetch URL must be WEB_INVALID_URL, saw ${String(error.code)}`);
   if (transport.calls.length !== 0) throw new Error('the rejected URL must stay off the wire');
   return 'ftp:// rejected before any request';

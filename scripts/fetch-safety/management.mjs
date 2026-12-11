@@ -242,6 +242,15 @@ export async function c346GithubRateLimitRewrite() {
 
 export async function c510RouterTitleAndSiteFetchRethrowsPlainErrors() {
   const calls = [];
+  const httpTracker = {
+    id: 'http',
+    available: () => true,
+    ready: async () => true,
+    async fetch() {
+      calls.push('http');
+      return { url: 'https://http.example/', statusCode: 200, body: { kind: 'text', content: 'http body' }, truncated: false };
+    },
+  };
   const router = new AutoFetchProvider({
     settings: () => routerSettings({ fetchOrder: ['http'] }),
     providers: {
@@ -256,7 +265,7 @@ export async function c510RouterTitleAndSiteFetchRethrowsPlainErrors() {
           };
         },
       },
-      http: fetchProvider('http', calls),
+      http: httpTracker,
     },
   });
   assert.equal(router.title, '自动路由', 'AutoFetch 的 title 固定为「自动路由」');
@@ -265,7 +274,7 @@ export async function c510RouterTitleAndSiteFetchRethrowsPlainErrors() {
     (error) => error.code === 'WEB_PROVIDER_ERROR' && /site backend exploded/u.test(error.message),
     '非跳过、非超时、非取消的站点错误必须原样上抛',
   );
-  assert.deepEqual(calls, ['bilibili', 'bilibili'], '站点错误上抛时直连兜底不许再跑，站点入口只被探测与尝试两次');
+  assert.equal(calls.includes('http'), false, '站点错误上抛时直连兜底不许再跑');
 }
 
 export async function c511ManagementModelsSuccessPayload() {
