@@ -1,3 +1,45 @@
+import type { WebFetchProvider, WebFetchResult, WebSearchProvider, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+
+interface ForwardedProvider {
+  readonly id: string;
+  readonly title?: string;
+  readonly description?: WebSearchProvider['description'];
+  available(): boolean;
+  ready?(llmProvider: string | undefined): Promise<boolean>;
+}
+
+function forwarding(provider: ForwardedProvider): ForwardedProvider {
+  return {
+    id: provider.id,
+    title: provider.title,
+    description: provider.description,
+    available: () => provider.available(),
+    ready: (llmProvider) => (typeof provider.ready === 'function' ? provider.ready(llmProvider) : Promise.resolve(true)),
+  };
+}
+
+export function markUntrustedSearch<T extends WebSearchResult>(result: T): T & { readonly untrusted: true } {
+  return { ...result, untrusted: true };
+}
+
+export function markUntrustedFetch<T extends WebFetchResult>(result: T): T & { readonly untrusted: true } {
+  return { ...result, untrusted: true };
+}
+
+export function untrustedSearchProvider(provider: WebSearchProvider): WebSearchProvider {
+  return {
+    ...forwarding(provider),
+    search: async (request, signal) => markUntrustedSearch(await provider.search(request, signal)),
+  };
+}
+
+export function untrustedFetchProvider(provider: WebFetchProvider): WebFetchProvider {
+  return {
+    ...forwarding(provider),
+    fetch: async (request, signal) => markUntrustedFetch(await provider.fetch(request, signal)),
+  };
+}
+
 const BOILERPLATE =
   /^(?:\[(?:skip to content|sign in|sign up|navigation menu|reload|dismiss alert)[^\]]*\]|skip to content|sign in|sign up|navigation menu|you signed in with another tab|reload|dismiss alert)(?!\w)/iu;
 const BOILERPLATE_HEADING =

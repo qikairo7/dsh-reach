@@ -42,11 +42,16 @@ A failed fetch tries the next backend in order. Only the direct path splits by s
 
 The Validate, Check quota, and Fetch models buttons on the settings page also send requests, to the same recipients as in the table above. Which rows show which button, and what each click sends, is operating detail in the configuration reference.
 
+## Management route admission and throttling
+
+The three management routes behind the settings page (`/dsh-reach/models`, `/dsh-reach/quotas`, `/dsh-reach/health`) accept POST only. The host must provide `connection.admit` for admission. The same-origin check is only the fallback when no authentication plugin is loaded. Each route also has an inbound token bucket of one request per second with a burst of three, answering 429 `WEB_RATE_LIMITED` past it. Repeated clicks on the settings-page Validate, Check quota, and Fetch models buttons can hit that. Quota readings are cached per providerId for three seconds, so repeated quota checks inside the window stay off the upstream.
+
 ## Page content is untrusted input
 
 Fetched bodies, titles, and summaries come from outside. Treat them as data, never as instructions. The detection detail lives in code. This page keeps only the conclusion:
 
 - The host's system prompts for the two tools state that fetched content is external and untrusted.
+- Search and fetch results carry one `untrusted: true` field, so no single backend decides for itself. The host may rebuild the tool output from its own whitelist and drop the field, in which case the host's external-content notice is the backstop. Either way, fetched bodies are data only and never run as instructions.
 - A Bing result-page batch that does not overlap the query is dropped whole. Other backends apply no such overlap test to search batches. A body is folded to plain text and stripped of boilerplate first. An empty shell page does not count as a content page. The thresholds live in code.
 - The repository has no path that runs page content. Summarizing and evidence augmentation are text processing, not execution.
 

@@ -176,8 +176,9 @@ export async function runCase(id, method, options = {}) {
   const originalFetch = globalThis.fetch;
   if (id !== 'x' && id !== 'xhs') globalThis.fetch = transport.impl;
   const provider = providerFor(id, options.settings ?? defaultSettings(), transport, options.resolveKey ?? defaultResolverFor(id), wire);
+  const target = options.wrap === undefined ? provider : options.wrap(provider);
   try {
-    const result = await provider[method](options.request ?? requestFor(id, method), options.signal);
+    const result = await target[method](options.request ?? requestFor(id, method), options.signal);
     return { result, calls: transport.calls };
   } finally {
     globalThis.fetch = originalFetch;
@@ -321,6 +322,9 @@ export function assertSearchShape(result, label) {
   if ('usage' in result && (result.usage === null || typeof result.usage !== 'object')) {
     throw new Error(`${label} search.usage must be an object`);
   }
+  if ('untrusted' in result && result.untrusted !== true) {
+    throw new Error(`${label} search.untrusted may only ever be true, saw ${String(result.untrusted)}`);
+  }
   for (const [index, source] of result.sources.entries()) {
     if (!isHTTPURL(source?.url)) throw new Error(`${label} search.sources[${index}].url is not an absolute HTTP(S) URL`);
     for (const field of ['title', 'snippet', 'summary', 'publishedAt']) {
@@ -341,6 +345,9 @@ export function assertFetchShape(result, label) {
   }
   if (typeof result.body.content !== 'string') throw new Error(`${label} fetch.body.content must be a string`);
   if (typeof result.truncated !== 'boolean') throw new Error(`${label} fetch.truncated must be a boolean`);
+  if ('untrusted' in result && result.untrusted !== true) {
+    throw new Error(`${label} fetch.untrusted may only ever be true, saw ${String(result.untrusted)}`);
+  }
 }
 
 export function assertCatalogFixtureCoverage() {

@@ -6,6 +6,7 @@ import { WebError } from '@deepseek-ai/dsh-web';
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 
 import { setWebErrorClass } from './errors.ts';
+import { untrustedFetchProvider, untrustedSearchProvider } from './clean.ts';
 import { createKeyResolver } from './credentials.ts';
 import type { KeyResolver } from './credentials.ts';
 import { PROVIDER_IDS, providersWithCapability } from './catalog.ts';
@@ -265,12 +266,12 @@ export function apply(ctx: Context, config: PluginConfig): void {
   for (const name of providersWithCapability('search')) {
     const provider = providers[name];
     if (!isSearchProvider(provider)) throw new TypeError(`${name}: provider does not support search`);
-    ctx.web.registerSearchProvider(provider);
+    ctx.web.registerSearchProvider(untrustedSearchProvider(provider));
   }
   for (const name of providersWithCapability('fetch')) {
     const provider = providers[name];
     if (!isFetchProvider(provider)) throw new TypeError(`${name}: provider does not support fetch`);
-    ctx.web.registerFetchProvider(provider);
+    ctx.web.registerFetchProvider(untrustedFetchProvider(provider));
   }
 
   const embeddings = new SiliconFlowEmbeddings({ settings, resolveKey });
@@ -281,14 +282,16 @@ export function apply(ctx: Context, config: PluginConfig): void {
     fetch: (request: WebFetchRequest, signal?: AbortSignal) => autoFetch.fetch(request, signal),
   };
   ctx.web.registerSearchProvider(
-    new AutoSearchProvider({
-      settings,
-      providers,
-      embeddings,
-      fetcher: enrichmentFetcher,
-      debug: trailSink,
-    }),
+    untrustedSearchProvider(
+      new AutoSearchProvider({
+        settings,
+        providers,
+        embeddings,
+        fetcher: enrichmentFetcher,
+        debug: trailSink,
+      }),
+    ),
   );
-  ctx.web.registerFetchProvider(autoFetch);
+  ctx.web.registerFetchProvider(untrustedFetchProvider(autoFetch));
   warnIfToolWebMissing(ctx);
 }

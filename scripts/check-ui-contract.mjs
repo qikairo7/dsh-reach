@@ -876,7 +876,7 @@ invariant('C124', async () => {
   const integerSpecs = SETTINGS_SPEC.filter(
     (spec) => spec.kind === 'number' && (spec.coerce === 'positive-integer' || spec.coerce === 'non-negative-integer'),
   );
-  const decimalSpec = SETTINGS_SPEC.find((spec) => spec.kind === 'number' && spec.coerce === 'number');
+  const decimalSpec = SETTINGS_SPEC.find((spec) => spec.kind === 'number' && spec.coerce === 'ratio');
   const problems = [];
   if (integerSpecs.length !== 15) problems.push(`${integerSpecs.length} integer-coerce fields in the spec, expected 15`);
   const page = await open();

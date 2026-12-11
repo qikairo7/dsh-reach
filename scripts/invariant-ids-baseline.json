@@ -93,6 +93,8 @@
     "C510",
     "C511",
     "C512",
+    "C544",
+    "C545",
     "C70",
     "D20",
     "D21",
@@ -202,6 +204,7 @@
     "C537",
     "C539",
     "C540",
+    "C546",
     "C93",
     "D22",
     "D30",
@@ -373,7 +376,7 @@
     "S8",
     "S9"
   ],
-  "scripts/check-settings-spec.mjs": ["A16", "A17", "A19", "C135", "C514", "C54", "D1", "D17", "D2", "D25", "D3", "D4"],
+  "scripts/check-settings-spec.mjs": ["A16", "A17", "A19", "C135", "C514", "C54", "C547", "D1", "D17", "D2", "D25", "D3", "D4"],
   "scripts/check-translation-pairs.mjs": ["C169", "C170", "C171", "C172", "C177", "C178"],
   "scripts/check-ui-contract.mjs": [
     "A18",

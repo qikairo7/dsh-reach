@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { AutoFetchProvider } from '../../src/providers/router.ts';
 import { GithubProvider } from '../../src/providers/github.ts';
 import { webError } from '../../src/errors.ts';
-import { loopbackFetch, managementRoutes, routerSettings, startManagementServer, STUBBED_FETCH } from './harness.mjs';
+import { clearProviderUsage, nextUsageObservation, recordProviderUsage } from '../../src/quotaStore.ts';
+import { loopbackFetch, managementRoutes, routerSettings, startManagementServer, steppedClock, STUBBED_FETCH } from './harness.mjs';
 import { ProviderSkipError } from '../../src/providerRunner.ts';
 const fetchProvider = (name, { failWith, content } = {}) => ({
   id: name,
@@ -119,7 +120,7 @@ export async function c344SiteFetchSkipAndTimeoutSwallowed() {
 }
 
 export async function c345ManagementFailurePayloads() {
-  const { routes } = managementRoutes();
+  const { routes } = managementRoutes({ now: steppedClock() });
   globalThis.fetch = loopbackFetch;
   const server = await startManagementServer({ routes });
   const post = async (path, body) => {
@@ -316,4 +317,105 @@ export async function c512ManagementRoutesDisposeThroughInject() {
   assert.deepEqual(disposeCounts, [1, 1, 0], '管理路由的注销闭包要逐个 dispose 它注册的两条路由');
   injected[1]();
   assert.deepEqual(disposeCounts, [1, 1, 1], '健康路由的注销闭包只 dispose 自己那一条');
+}
+
+const QUOTAS_PATH = '/dsh-reach/quotas';
+const MODELS_PATH = '/dsh-reach/models';
+const HEALTH_PATH = '/dsh-reach/health';
+
+export async function c544ManagementRoutesRateLimitPerRoute() {
+  let now = 1_700_000_000_000;
+  const { routes, state } = managementRoutes({ now: () => now });
+  globalThis.fetch = loopbackFetch;
+  const server = await startManagementServer({ routes });
+  const post = async (path, body) => {
+    const response = await fetch(`${server.origin}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: server.origin, 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, payload: await response.json() };
+  };
+  const exhaust = async (path, body, label) => {
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const allowed = await post(path, body);
+      assert.equal(allowed.status, 200, `${label} 的第 ${attempt} 次落在 burst 里，必须放行`);
+    }
+    const limited = await post(path, body);
+    assert.equal(limited.status, 429, `${label} 的第 4 次必须被限流`);
+    assert.equal(limited.payload.ok, false, `${label} 被限流时 ok 必须是 false`);
+    assert.equal(limited.payload.code, 'WEB_RATE_LIMITED', `${label} 被限流时错误码必须是 WEB_RATE_LIMITED`);
+  };
+  try {
+    await exhaust(QUOTAS_PATH, { providerIds: [] }, 'quotas');
+    const admitsBefore = state.calls;
+    const throttled = await post(QUOTAS_PATH, { providerIds: [] });
+    assert.equal(throttled.status, 429, 'burst 用完后 /quotas 继续打必须 429');
+    assert.equal(state.calls, admitsBefore, '被限流的请求必须在 trustCheck 之前就被挡下');
+    await exhaust(MODELS_PATH, { kind: 'embedding' }, 'models');
+    await exhaust(HEALTH_PATH, { providerId: 'keenable', capability: 'search' }, 'health');
+    now += 1_000;
+    const refilled = await post(QUOTAS_PATH, { providerIds: [] });
+    assert.equal(refilled.status, 200, '走过一秒后 /quotas 必须补上一个令牌');
+    const afterRefill = await post(QUOTAS_PATH, { providerIds: [] });
+    assert.equal(afterRefill.status, 429, '一秒只补一个令牌，不许整桶回满');
+  } finally {
+    globalThis.fetch = STUBBED_FETCH;
+    await server.close();
+  }
+}
+
+export async function c545QuotaReadingsStayCachedInsideTheWindow() {
+  clearProviderUsage('keenable');
+  recordProviderUsage('keenable', { credits_remaining: 9 }, nextUsageObservation(), 1_700_000_000_000);
+  let now = 1_700_000_000_000;
+  let probes = 0;
+  let failing = false;
+  const providers = {
+    keenable: {
+      available: () => true,
+      ready: async () => true,
+      search: async () => {
+        probes += 1;
+        if (failing) throw Object.assign(new Error('upstream answered 503'), { code: 'WEB_PROVIDER_ERROR' });
+        return { usage: { credits_remaining: 42 } };
+      },
+    },
+  };
+  const { routes } = managementRoutes({ now: () => now, providers });
+  globalThis.fetch = loopbackFetch;
+  const server = await startManagementServer({ routes });
+  const quota = async () => {
+    const response = await fetch(`${server.origin}${QUOTAS_PATH}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: server.origin, 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify({ providerIds: ['keenable'] }),
+    });
+    return (await response.json()).providers.keenable;
+  };
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  try {
+    assert.equal((await quota()).remaining, 42, '第一次查额度必须打一次上游拿到读数');
+    assert.equal(probes, 1, '第一次查额度必须探测一次');
+    const second = await quota();
+    assert.equal(probes, 1, '窗口内的第二次查额度不许再打上游');
+    assert.equal(second.remaining, 42, '短线缓存要把实时读数原样交回');
+    assert.equal('cached' in second, false, '短线缓存命中不是缓存兜底，不带 cached:true');
+    now += 2_999;
+    await quota();
+    assert.equal(probes, 1, '窗口还差一毫秒没走满时仍然不打上游');
+    now += 1;
+    failing = true;
+    assert.equal((await quota()).cached, true, '探测失败时回落到已记录的读数');
+    assert.equal(probes, 2, '走满窗口必须重新探测');
+    now += 2_999;
+    failing = false;
+    assert.equal((await quota()).remaining, 42, '上游恢复后要重新探测出实时读数');
+    assert.equal(probes, 3, 'cached:true 的兜底读数不许进短线缓存，恢复后必须重新探测');
+  } finally {
+    console.warn = originalWarn;
+    globalThis.fetch = STUBBED_FETCH;
+    await server.close();
+  }
 }
