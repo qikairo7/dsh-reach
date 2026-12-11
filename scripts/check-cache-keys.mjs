@@ -2,6 +2,8 @@
 
 import { readFile } from 'node:fs/promises';
 
+import * as fc from 'fast-check';
+
 import { fetchCacheKey, resultFingerprint, searchCacheKey } from '../src/cacheKey.ts';
 import { ResultCache, TtlLruCache } from '../src/cache.ts';
 import { SiliconFlowEmbeddings } from '../src/embeddings.ts';
@@ -355,21 +357,79 @@ async function d16CacheFieldMapIsDeclaredOnce() {
   }
 }
 
+function cacheStep(cache, model, op, state) {
+  if (op.type === 'tick') {
+    state.now += op.amount;
+    return;
+  }
+  if (op.type === 'clear') {
+    cache.clear();
+    model.clear();
+  } else if (op.type === 'set') {
+    cache.set(op.key, op.value, op.maxEntries);
+    if (Number.isInteger(op.maxEntries) && op.maxEntries >= 1) {
+      model.delete(op.key);
+      model.set(op.key, { at: state.now, value: op.value });
+      while (model.size > op.maxEntries) model.delete(model.keys().next().value);
+    }
+  } else {
+    let expected;
+    const entry = model.get(op.key);
+    if (Number.isFinite(op.ttl) && op.ttl > 0 && entry !== undefined) {
+      if (state.now - entry.at > op.ttl) {
+        model.delete(op.key);
+      } else {
+        model.delete(op.key);
+        model.set(op.key, entry);
+        expected = entry.value;
+      }
+    }
+    equal(cache.get(op.key, op.ttl), expected, `get(${op.key}, ${op.ttl}) must answer what the ttl/lru model expects`);
+  }
+  equal(cache.entries.size, model.size, `after ${op.type} the store must hold exactly the model entries`);
+}
+
+const FILL_PREFIX = ['a', 'b', 'c', 'd'].map((key) => ({ type: 'set', key, value: 0, maxEntries: 4 }));
+
 async function c329CacheExpiryAndRealtimeWrite() {
-  const cache = new TtlLruCache(Date.now);
-  cache.set('fresh', 'value', 4);
-  equal(cache.get('fresh', 60_000), 'value', 'a live entry was not readable');
-  let shifted = Date.now();
-  const expiring = new TtlLruCache(() => shifted);
-  expiring.set('fresh', 'value', 4);
-  shifted += 60_000;
-  equal(expiring.get('fresh', 1_000), undefined, 'an expired entry was still served');
-  equal(expiring.entries.size, 0, 'an expired entry was left in the store');
-  cache.set('a', 1, 4);
-  cache.set('b', 2, 4);
-  cache.clear();
-  equal(cache.entries.size, 0, 'clear() left entries behind');
-  equal(cache.get('a', 60_000), undefined, 'clear() left an entry readable');
+  const opArb = fc.oneof(
+    fc.record({
+      type: fc.constant('set'),
+      key: fc.constantFrom('a', 'b', 'c', 'd', 'e'),
+      value: fc.integer({ min: 0, max: 999 }),
+      maxEntries: fc.oneof(fc.integer({ min: 1, max: 4 }), fc.constant(0), fc.constant(-1), fc.constant(2.5)),
+    }),
+    fc.record({
+      type: fc.constant('get'),
+      key: fc.constantFrom('a', 'b', 'c', 'd', 'e'),
+      ttl: fc.oneof(fc.integer({ min: 1, max: 3_000 }), fc.constant(0), fc.constant(-1), fc.constant(NaN), fc.constant(Infinity)),
+    }),
+    fc.record({ type: fc.constant('clear') }),
+    fc.record({ type: fc.constant('tick'), amount: fc.integer({ min: 1, max: 3_000 }) }),
+  );
+  await fc.assert(
+    fc.property(fc.array(opArb, { minLength: 12, maxLength: 40 }), fc.integer({ min: 0, max: 999 }), (ops, probeValue) => {
+      const state = { now: 0 };
+      const cache = new TtlLruCache(() => state.now);
+      const model = new Map();
+      for (const op of [...FILL_PREFIX, ...ops]) cacheStep(cache, model, op, state);
+      cacheStep(cache, model, { type: 'set', key: 'probe', value: probeValue, maxEntries: 4 }, state);
+      cacheStep(cache, model, { type: 'get', key: 'probe', ttl: 60_000 }, state);
+      state.now += 3_001;
+      cacheStep(cache, model, { type: 'get', key: 'probe', ttl: 1_000 }, state);
+    }),
+    { numRuns: 200 },
+  );
+
+  const state = { now: 0 };
+  const evictionCache = new TtlLruCache(() => state.now);
+  const evictionModel = new Map();
+  for (const op of FILL_PREFIX) cacheStep(evictionCache, evictionModel, op, state);
+  cacheStep(evictionCache, evictionModel, { type: 'get', key: 'a', ttl: 60_000 }, state);
+  cacheStep(evictionCache, evictionModel, { type: 'set', key: 'e', value: 7, maxEntries: 4 }, state);
+  same([...evictionModel.keys()], ['c', 'd', 'a', 'e'], 'the refreshed a must survive and the untouched b must be the eviction victim');
+  equal(evictionCache.get('a', 60_000), 0, 'the refreshed entry must stay readable');
+  equal(evictionCache.get('b', 60_000), undefined, 'the least recently used entry must be evicted first');
 
   const settings = routerSettings();
   const router = new AutoSearchProvider({ settings: () => settings, providers: {} });
