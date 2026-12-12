@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { equal, ok, same } from './gates-lib.mjs';
-import { ISSUE_TYPE_ID, numberFromUrl, parseOpenPrArgs, runOpenPr, withClosesLine } from './open-pr.mjs';
+import { INTERNAL_LABEL, ISSUE_TYPE_ID, REPO, numberFromUrl, parseOpenPrArgs, resultLines, runOpenPr, withClosesLine } from './open-pr.mjs';
 
 const FAIL = { code: 1, stdout: '', stderr: 'boom' };
 const DONE = { code: 0, stdout: '', stderr: '' };
@@ -17,6 +17,8 @@ const OPTS = {
   branch: 'gates/pr-open',
 };
 const ARGV = ['--title', 't', '--body-file', 'b.md', '--label', 'gates', '--milestone', 'm', '--tracking', '107', '--branch', 'gates/x'];
+const INTERNAL_ARGV = ['--title', 't', '--body-file', 'b.md', '--label', 'gates', '--milestone', 'm', '--branch', 'gates/x', '--internal'];
+const INTERNAL_OPTS = { ...OPTS, internal: true, tracking: 0 };
 
 function fakeRun(failStep = '') {
   const calls = [];
@@ -162,7 +164,7 @@ const CASES = [
       const parsed = parseOpenPrArgs(ARGV);
       same(
         parsed,
-        { title: 't', bodyFile: 'b.md', label: 'gates', milestone: 'm', branch: 'gates/x', tracking: 107, issue: 0 },
+        { title: 't', bodyFile: 'b.md', label: 'gates', milestone: 'm', branch: 'gates/x', internal: false, tracking: 107, issue: 0 },
         'parsed args',
       );
       equal(parseOpenPrArgs([...ARGV, '--issue', '4300']).issue, 4300, '--issue parsed');
@@ -206,7 +208,43 @@ const CASES = [
         (unknown.stderr ?? '').includes('未知参数') && (unknown.stderr ?? '').includes('用法'),
         'the error path keeps the message and the usage on stderr',
       );
-      return 'node scripts/open-pr.mjs --help prints the usage with exit 0; unknown flags still exit 1 with the usage on stderr';
+      ok((help.stdout ?? '').includes('--internal'), 'usage names the internal switch');
+      ok((help.stdout ?? '').includes('--tracking'), 'usage still lists the tracking flag');
+      return 'node scripts/open-pr.mjs --help prints the usage with exit 0 and names --internal; unknown flags still exit 1 with the usage on stderr';
+    },
+  ],
+  [
+    'C579',
+    async () => {
+      const { run, calls, kinds } = fakeRun();
+      const result = await runOpenPr(run, INTERNAL_OPTS);
+      equal(result.prNumber, 512, 'pr number');
+      equal(result.issueNumber, undefined, 'internal 不建子议题');
+      equal(result.issueUrl, undefined, 'internal 没有子议题链接');
+      same(kinds(), ['pr create'], 'internal 只调一次 pr create');
+      const pr = calls[0];
+      const labels = pr.args.filter((arg, index) => pr.args[index - 1] === '--label');
+      same(labels, ['gates', INTERNAL_LABEL], 'internal 与 --label 指定的标签都在');
+      ok(typeof pr.bodyText === 'string' && !pr.bodyText.includes('Closes'), '正文不加 Closes');
+      same(resultLines(result), [`PR #512 https://github.com/${REPO}/pull/512`], '只打印 PR 链接');
+      return 'internal 只调一次 pr create，带 internal 与 --label，正文不含 Closes，只打印 PR 链接';
+    },
+  ],
+  [
+    'C580',
+    async () => {
+      const parsed = parseOpenPrArgs(INTERNAL_ARGV);
+      equal(parsed.internal, true, '--internal parsed');
+      equal(parsed.tracking, 0, 'internal 下不必填 --tracking');
+      equal(parsed.issue, 0, 'internal 下没有已有子议题');
+      equal(parseOpenPrArgs([...ARGV, '--internal']).internal, true, 'internal 同时给了 tracking 也能解析');
+      const both = await expectThrow(async () => parseOpenPrArgs([...INTERNAL_ARGV, '--issue', '4300']));
+      ok(both.message.includes('--internal') && both.message.includes('--issue'), '互斥报错点名两个参数');
+      const noTracking = await expectThrow(async () =>
+        parseOpenPrArgs(['--title', 't', '--body-file', 'b.md', '--label', 'gates', '--milestone', 'm', '--branch', 'gates/x']),
+      );
+      ok(noTracking.message.includes('--tracking'), '非 internal 仍要求 --tracking');
+      return 'internal 不要求 tracking，--issue 与 --internal 互斥，非 internal 仍要求 tracking';
     },
   ],
 ];

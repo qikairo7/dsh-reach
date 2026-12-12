@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { TITLE_TYPES, parseTitle } from './commit-title.mjs';
-import { isRuleChangePath } from './review-rules.mjs';
+import { isHighRiskPath, isRuleChangePath } from './review-rules.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const FIELD = '\u001f';
@@ -15,13 +15,34 @@ const VERIFIED_BY = /^Verified-by: .+$/mu;
 const RULE_ROW = /^([+-])\|\s*([A-D]\d{2})\s*\|/u;
 const HEADING = /^#{1,6}\s+(.+?)\s*#*\s*$/u;
 const FENCE = /^(?:```|~~~)/u;
+const INTERNAL_LABEL = 'internal';
+const INTERNAL_CHANNEL = '甲';
+const PUBLIC_CHANNEL = '乙';
+const HIGH_RISK_CHANNEL = '丙';
 const VISIBLE_CHANGE_TITLE = '用户可见的变化';
+const VERIFY_TITLE = '验证';
+const DESCRIPTION_TITLE = '描述';
+const REVIEW_TITLE = '独立评审';
+const RISK_TITLE = '风险';
+const CHANNEL_SECTIONS = new Map([
+  [INTERNAL_CHANNEL, [VISIBLE_CHANGE_TITLE, VERIFY_TITLE]],
+  [PUBLIC_CHANNEL, [VISIBLE_CHANGE_TITLE, VERIFY_TITLE, DESCRIPTION_TITLE, REVIEW_TITLE]],
+  [HIGH_RISK_CHANNEL, [VISIBLE_CHANGE_TITLE, VERIFY_TITLE, DESCRIPTION_TITLE, REVIEW_TITLE, RISK_TITLE]],
+]);
 const MUTATION_TITLE = '变异';
 const BUDGET_TITLE = '词数预算';
 const BUDGET_FILE = 'scripts/doc-budgets.json';
 const OVER_LIMIT_TITLE = '超出行数';
 const MAX_CHANGED_LINES = 400;
-const LINE_COUNT_EXCLUDED = new Set(['pnpm-lock.yaml', 'CODE-MAP.md', 'PROPOSITIONS.md']);
+const LINE_COUNT_EXCLUDED = new Set([
+  'pnpm-lock.yaml',
+  'CODE-MAP.md',
+  'PROPOSITIONS.md',
+  'docs/requirements/GLOSSARY.md',
+  'docs/requirements/SAFETY.md',
+  'docs/requirements/SAFETY.en.md',
+]);
+const LINE_COUNT_EXCLUDED_PREFIXES = ['e2e/', 'test/', '.i18n/'];
 
 function git(args) {
   return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
@@ -90,11 +111,24 @@ export function parseChangedLineCount(numstatText) {
     const match = /^(\d+|-)\t(\d+|-)\t(.+)$/u.exec(line);
     if (match === null) continue;
     const file = match[3];
-    if (LINE_COUNT_EXCLUDED.has(file) || file.startsWith('.i18n/')) continue;
+    if (LINE_COUNT_EXCLUDED.has(file) || LINE_COUNT_EXCLUDED_PREFIXES.some((prefix) => file.startsWith(prefix))) continue;
     if (match[1] !== '-') total += Number(match[1]);
     if (match[2] !== '-') total += Number(match[2]);
   }
   return total;
+}
+
+export function parseLabels(text) {
+  return String(text ?? '')
+    .split(',')
+    .map((label) => label.trim())
+    .filter((label) => label !== '');
+}
+
+export function channelOf({ labels = [], changedFiles = [] }) {
+  const highRisk = changedFiles.filter(isHighRiskPath);
+  if (labels.includes(INTERNAL_LABEL)) return { channel: INTERNAL_CHANNEL, highRisk };
+  return { channel: highRisk.length > 0 ? HIGH_RISK_CHANNEL : PUBLIC_CHANNEL, highRisk };
 }
 
 function withoutFences(body) {
@@ -128,9 +162,19 @@ function sectionHasContent(section) {
   });
 }
 
-export function evaluateContract({ title, body = '', commits, changedFiles, changedRules = [], budgetRaises = [], changedLines = 0 }) {
+export function evaluateContract({
+  title,
+  body = '',
+  commits,
+  changedFiles,
+  labels = [],
+  changedRules = [],
+  budgetRaises = [],
+  changedLines = 0,
+}) {
   const errors = [];
   const warnings = [];
+  const { channel, highRisk } = channelOf({ labels, changedFiles });
   for (const commit of commits) {
     if (!SIGNED_OFF.test(commit.body)) errors.push(`提交 ${commit.sha} 缺 Signed-off-by：${commit.subject}`);
     if (!VERIFIED_BY.test(commit.body)) warnings.push(`提交 ${commit.sha} 缺 Verified-by：${commit.subject}`);
@@ -172,15 +216,20 @@ export function evaluateContract({ title, body = '', commits, changedFiles, chan
       errors.push(`「${OVER_LIMIT_TITLE}」小节是空的，把超出部分与理由逐条写进去`);
     }
   }
-  const visible = sections.find((section) => section.title.includes(VISIBLE_CHANGE_TITLE));
-  if (visible === undefined) {
-    errors.push(`PR 正文缺「## ${VISIBLE_CHANGE_TITLE}」一节；没有用户可见的变化就写「无」`);
-  } else if (!sectionHasContent(visible)) {
-    errors.push(`「${VISIBLE_CHANGE_TITLE}」一节是空的；没有用户可见的变化就写「无」`);
+  for (const sectionTitle of CHANNEL_SECTIONS.get(channel)) {
+    const matches = sections.filter((section) => section.title.includes(sectionTitle));
+    if (matches.length === 0) {
+      errors.push(`PR 正文缺「## ${sectionTitle}」一节；${channel}类通道要求这一节，没有内容就写「无」`);
+    } else if (!matches.some(sectionHasContent)) {
+      errors.push(`「${sectionTitle}」一节是空的；${channel}类通道要求这一节有正文，没有内容就写「无」`);
+    }
+  }
+  if (channel === INTERNAL_CHANNEL && highRisk.length > 0) {
+    warnings.push(`PR 打了 ${INTERNAL_LABEL} 标签却改到高风险路径 ${highRisk.join(' ')}；甲类只收内部改动，夹带高风险面就退回乙类重走`);
   }
   const hits = changedFiles.filter(isRuleChangePath);
   const notices = hits.length > 0 ? ['this PR changes the rules that judge it'] : [];
-  return { errors, warnings, notices, hits };
+  return { errors, warnings, notices, hits, channel, highRisk };
 }
 
 function readCommits(base) {
@@ -219,16 +268,23 @@ function main() {
   const base = requireEnv('PR_BASE');
   const title = requireEnv('PR_TITLE');
   const body = process.env.PR_BODY ?? '';
+  const labels = parseLabels(process.env.PR_LABELS);
+  const changedFiles = readChangedFiles(base);
   const commits = readCommits(base);
   const result = evaluateContract({
     title,
     body,
     commits,
-    changedFiles: readChangedFiles(base),
+    changedFiles,
+    labels,
     changedRules: readChangedRules(base),
     budgetRaises: readBudgetRaises(base),
     changedLines: parseChangedLineCount(git(['diff', '--numstat', `${base}...HEAD`])),
   });
+  console.log(
+    `pr-contract: 标签 ${labels.length === 0 ? '无' : labels.join(',')}；改动 ${changedFiles.length} 个文件；判为${result.channel}类`,
+  );
+  for (const file of result.highRisk) console.log(`pr-contract: 高风险路径 ${file}`);
   for (const warning of result.warnings) console.log(`::warning::${warning}`);
   for (const notice of result.notices) console.log(`::notice::${notice}`);
   for (const file of result.hits) process.stdout.write(git(['diff', `${base}...HEAD`, '--', file]));
@@ -237,7 +293,9 @@ function main() {
     process.exitCode = 1;
     return;
   }
-  console.log(`pr-contract ok: ${commits.length} commit(s) carry Signed-off-by, title and body follow the contract`);
+  console.log(
+    `pr-contract ok: ${commits.length} commit(s) carry Signed-off-by, title and the ${result.channel}-channel body follow the contract`,
+  );
 }
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

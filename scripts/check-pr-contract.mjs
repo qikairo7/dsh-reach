@@ -3,8 +3,16 @@
 import assert from 'node:assert/strict';
 
 import { TITLE_TYPES, TYPE_ALIASES } from './commit-title.mjs';
-import { budgetRaisesBetween, evaluateContract, parseChangedLineCount, parseChangedRules, parseCommits } from './pr-contract.mjs';
-import { isRuleChangePath } from './review-rules.mjs';
+import {
+  budgetRaisesBetween,
+  channelOf,
+  evaluateContract,
+  parseChangedLineCount,
+  parseChangedRules,
+  parseCommits,
+  parseLabels,
+} from './pr-contract.mjs';
+import { isHighRiskPath, isRuleChangePath } from './review-rules.mjs';
 
 const SIGNED = [
   '修复(门禁): 缺签名的提交不许合入',
@@ -14,9 +22,11 @@ const SIGNED = [
 ].join('\n');
 const UNSIGNED = ['修复(门禁): 没有签名的提交', '', 'Verified-by: 手工构造'].join('\n');
 const GOOD_TITLE = '维护(持续集成): 整理工作流';
-const GOOD_BODY = ['## 用户可见的变化', '', '无'].join('\n');
+const VERIFIED_SECTION = ['## 验证', '', 'node scripts/check-pr-contract.mjs 全绿'].join('\n');
+const GOOD_BODY = ['## 用户可见的变化', '', '无', '', VERIFIED_SECTION].join('\n');
 const bodyWith = (...sections) => [GOOD_BODY, ...sections].join('\n\n');
 const MUTATION_SECTION = ['## 变异证据', '', '- D02 改写后重挂设置页仍残留状态，没有门禁拦'].join('\n');
+const INTERNAL_LABELS = ['internal'];
 
 function commit(sha, body) {
   return { sha, subject: body.split('\n')[0], body };
@@ -28,6 +38,7 @@ function contract(overrides = {}) {
     body: GOOD_BODY,
     commits: [commit('a1b2c3d4', SIGNED)],
     changedFiles: ['src/index.ts'],
+    labels: INTERNAL_LABELS,
     ...overrides,
   });
 }
@@ -37,7 +48,13 @@ function c118UnsignedCommitsAreRejected() {
   assert.equal(parsed.length, 2, '两个提交应被解析出来');
   assert.equal(parsed[0].sha, 'a1b2c3d4', '第一个提交号被解析错了');
   assert.equal(parsed[1].sha, 'b5c6d7e8', '第二个提交号被解析错了');
-  const result = evaluateContract({ title: GOOD_TITLE, body: GOOD_BODY, commits: parsed, changedFiles: [] });
+  const result = evaluateContract({
+    title: GOOD_TITLE,
+    body: GOOD_BODY,
+    commits: parsed,
+    changedFiles: [],
+    labels: INTERNAL_LABELS,
+  });
   assert.equal(result.errors.length, 1, '缺签名的提交必须被拒，且只拒一个');
   assert.match(result.errors[0], /缺 Signed-off-by/u, '报错应点名缺 Signed-off-by');
   assert.match(result.errors[0], /a1b2c3d4/u, '报错应点名提交号');
@@ -119,14 +136,18 @@ function C200ChangedRulesNeedPerRuleMutationEvidence() {
 }
 
 function C201UserVisibleChangeSectionIsRequired() {
-  const missing = contract({ body: ['## 描述', '', '整理工作流'].join('\n') });
+  const missing = contract({ body: VERIFIED_SECTION });
   assert.equal(missing.errors.length, 1, '缺用户可见的变化必须报错');
   assert.match(missing.errors[0], /用户可见的变化/u, '报错要点名栏目');
-  const empty = contract({ body: ['## 用户可见的变化', '', '<!-- 没有就写无 -->'].join('\n') });
+  const empty = contract({ body: ['## 用户可见的变化', '', '<!-- 没有就写无 -->', '', VERIFIED_SECTION].join('\n') });
   assert.equal(empty.errors.length, 1, '只留占位注释算没填');
-  assert.deepEqual(contract({ body: ['## 用户可见的变化', '', '无'].join('\n') }).errors, [], '写无应通过');
-  assert.deepEqual(contract({ body: ['## 用户可见的变化', '', '搜索失败时不再返回空结果'].join('\n') }).errors, [], '写具体变化应通过');
-  const fenced = contract({ body: ['## 用户可见的变化', '', '```md', '## 用户可见的变化', '```'].join('\n') });
+  assert.deepEqual(contract({ body: ['## 用户可见的变化', '', '无', '', VERIFIED_SECTION].join('\n') }).errors, [], '写无应通过');
+  assert.deepEqual(
+    contract({ body: ['## 用户可见的变化', '', '搜索失败时不再返回空结果', '', VERIFIED_SECTION].join('\n') }).errors,
+    [],
+    '写具体变化应通过',
+  );
+  const fenced = contract({ body: ['## 用户可见的变化', '', '```md', '## 用户可见的变化', '```', '', VERIFIED_SECTION].join('\n') });
   assert.equal(fenced.errors.length, 1, '代码块里的同名标题不算栏目');
 }
 
@@ -312,6 +333,176 @@ function C386PropositionsIsExcludedFromLineCount() {
   assert.equal(parseChangedLineCount(numstat), 6, '命题清单不计入行数，手写脚本照算');
 }
 
+const PUBLIC_BODY = [
+  '## 用户可见的变化',
+  '',
+  '搜索失败时不再返回空结果',
+  '',
+  VERIFIED_SECTION,
+  '',
+  '## 描述',
+  '',
+  '把失败路径改成抛 WEB 错误',
+  '',
+  '## 独立评审',
+  '',
+  '通过',
+].join('\n');
+const HIGH_RISK_BODY = [PUBLIC_BODY, '', '## 风险', '', '出网路径改动，回滚是还原这个提交'].join('\n');
+
+function c570InternalChannelNeedsTwoSections() {
+  const passed = contract({ labels: INTERNAL_LABELS, changedFiles: ['src/index.ts', 'e2e/replay.mjs'] });
+  assert.equal(passed.channel, '甲', 'internal 标签就是甲类');
+  assert.deepEqual(passed.errors, [], '甲类两节齐全应放行');
+  assert.deepEqual(passed.warnings, [], '没命中高风险不该有警告');
+  const onlyVisible = contract({ body: ['## 用户可见的变化', '', '无'].join('\n'), labels: INTERNAL_LABELS });
+  assert.equal(onlyVisible.errors.length, 1, '甲类缺验证必须报错');
+  assert.match(onlyVisible.errors[0], /验证/u, '报错要点名验证');
+  const onlyDescription = contract({ body: ['## 描述', '', '整理工作流'].join('\n'), labels: INTERNAL_LABELS });
+  assert.equal(onlyDescription.errors.length, 2, '甲类两节都缺就报两条');
+  return '甲类两节齐全放行，缺验证与两节全缺都按栏目报错';
+}
+
+function c571PublicChannelNeedsDescription() {
+  const passed = contract({ body: PUBLIC_BODY, labels: [], changedFiles: ['src/index.ts'] });
+  assert.equal(passed.channel, '乙', '没打 internal 又没命中高风险就是乙类');
+  assert.deepEqual(passed.errors, [], '乙类四节齐全应放行');
+  const missing = contract({
+    body: ['## 用户可见的变化', '', '无', '', VERIFIED_SECTION, '', '## 独立评审', '', '通过'].join('\n'),
+    labels: [],
+  });
+  assert.equal(missing.errors.length, 1, '乙类缺描述必须报错');
+  assert.match(missing.errors[0], /描述/u, '报错要点名描述');
+  return '乙类四节齐全放行，缺描述报错并点名栏目';
+}
+
+function c572PublicChannelNeedsIndependentReview() {
+  const missing = contract({
+    body: ['## 用户可见的变化', '', '无', '', VERIFIED_SECTION, '', '## 描述', '', '整理工作流'].join('\n'),
+    labels: [],
+  });
+  assert.equal(missing.errors.length, 1, '乙类缺独立评审必须报错');
+  assert.match(missing.errors[0], /独立评审/u, '报错要点名独立评审');
+  const internal = contract({ labels: INTERNAL_LABELS });
+  assert.deepEqual(internal.errors, [], '甲类不要求独立评审一节');
+  return '乙类缺独立评审报错，甲类不要求这一节';
+}
+
+function c573HighRiskChannelNeedsRisk() {
+  const four = contract({ body: PUBLIC_BODY, labels: [], changedFiles: ['src/http.ts'] });
+  assert.equal(four.channel, '丙', '命中高风险路径就是丙类');
+  assert.equal(four.errors.length, 1, '丙类缺风险必须报错');
+  assert.match(four.errors[0], /风险/u, '报错要点名风险');
+  const five = contract({ body: HIGH_RISK_BODY, labels: [], changedFiles: ['src/http.ts', 'docs/rules/REVIEW.md'] });
+  assert.equal(five.channel, '丙', '多个高风险路径仍是丙类');
+  assert.deepEqual(five.errors, [], '丙类五节齐全应放行');
+  return '丙类缺风险报错，五节齐全放行';
+}
+
+function c574InternalWithHighRiskOnlyWarns() {
+  const warned = contract({ labels: INTERNAL_LABELS, changedFiles: ['scripts/check-pr-contract.mjs', 'src/index.ts'] });
+  assert.equal(warned.channel, '甲', 'internal 标签优先判成甲类');
+  assert.deepEqual(warned.errors, [], 'internal 命中高风险不直接红');
+  assert.equal(warned.warnings.length, 1, 'internal 命中高风险要打一条警告');
+  assert.match(warned.warnings[0], /scripts\/check-pr-contract\.mjs/u, '警告要点名命中的高风险路径');
+  const publicOne = contract({ body: HIGH_RISK_BODY, labels: [], changedFiles: ['scripts/check-pr-contract.mjs'] });
+  assert.equal(publicOne.channel, '丙', '没打 internal 时高风险路径判成丙类');
+  assert.deepEqual(publicOne.warnings, [], '没打 internal 不该有夹带警告');
+  return 'internal 命中高风险只警告不红，同一路径不打 internal 就是丙类';
+}
+
+function c575TestOnlyChangesSkipTheLineLimit() {
+  const numstat = ['400\t100\te2e/replay.mjs', '500\t0\ttest/unit.mjs'].join('\n');
+  assert.equal(parseChangedLineCount(numstat), 0, 'e2e/ 与 test/ 下的改动不计入行数');
+  assert.deepEqual(contract({ changedLines: parseChangedLineCount(numstat) }).errors, [], '500 行纯测试改动不触发超出行数');
+  const mixed = ['500\t0\te2e/replay.mjs', '300\t0\tsrc/index.ts'].join('\n');
+  assert.equal(parseChangedLineCount(mixed), 300, '代码照算 400 行');
+  return 'e2e/ 与 test/ 的 500 行不计入，同一批里的代码照算';
+}
+
+function c576GeneratedDocsAreExcludedFromLineCount() {
+  const numstat = [
+    '300\t0\tdocs/requirements/GLOSSARY.md',
+    '200\t0\tdocs/requirements/SAFETY.md',
+    '150\t0\tdocs/requirements/SAFETY.en.md',
+    '5\t1\tdocs/rules/CONTRIBUTING.md',
+    '7\t0\tdocs/rules/REVIEW.md',
+  ].join('\n');
+  assert.equal(parseChangedLineCount(numstat), 13, '三份生成的文档不计入，手写规则文档照算');
+  return '三份 docs 生成文档不计入行数，手写规则文档照算';
+}
+
+function c577PlaceholderCommentsAndFencesDoNotCount() {
+  const commentOnly = contract({
+    body: ['## 用户可见的变化', '', '无', '', '## 验证', '', '<!-- 写验证 -->'].join('\n'),
+    labels: INTERNAL_LABELS,
+  });
+  assert.equal(commentOnly.errors.length, 1, '只有占位注释的验证小节算空');
+  assert.match(commentOnly.errors[0], /验证/u, '报错要点名验证');
+  const fenced = contract({
+    body: ['## 用户可见的变化', '', '无', '', '```md', '## 验证', 'node scripts/check-pr-contract.mjs 全绿', '```'].join('\n'),
+    labels: INTERNAL_LABELS,
+  });
+  assert.equal(fenced.errors.length, 1, '围栏里的验证标题与内容都不算');
+  const prose = contract({
+    body: ['## 用户可见的变化', '', '无', '', '## 验证', '', '<!-- 说明 -->', '跑过 pnpm check'].join('\n'),
+    labels: INTERNAL_LABELS,
+  });
+  assert.deepEqual(prose.errors, [], '占位注释之外还有正文就算非空');
+  return '占位注释与围栏里的同名标题都不算小节内容';
+}
+
+function c578ChannelDetectionReadsLabelsAndPaths() {
+  assert.deepEqual(parseLabels('internal,gates'), ['internal', 'gates'], '逗号分隔的标签逐个拆开');
+  assert.deepEqual(parseLabels(' gates , documentation '), ['gates', 'documentation'], '标签两边的空白去掉');
+  assert.deepEqual(parseLabels(''), [], '没有标签时是空表');
+  assert.deepEqual(parseLabels(undefined), [], '读不到 PR_LABELS 时是空表');
+  assert.deepEqual(
+    channelOf({ labels: ['internal'], changedFiles: ['docs/rules/CONTRIBUTING.md'] }),
+    {
+      channel: '甲',
+      highRisk: ['docs/rules/CONTRIBUTING.md'],
+    },
+    'internal 标签优先，同时记下命中的高风险路径',
+  );
+  assert.deepEqual(
+    channelOf({ labels: [], changedFiles: ['README.md', 'src/index.ts'] }),
+    { channel: '乙', highRisk: [] },
+    '只改普通路径是乙类',
+  );
+  assert.equal(isHighRiskPath('src/http.ts'), true, '出网文件算高风险面');
+  assert.equal(isHighRiskPath('scripts/check-pr-contract.mjs'), true, '门禁脚本算高风险面');
+  assert.equal(isHighRiskPath('docs/rules/CONTRIBUTING.md'), true, '规则文档算高风险面');
+  assert.equal(isHighRiskPath('.github/workflows/check.yml'), true, '工作流算高风险面');
+  assert.equal(isHighRiskPath('src/index.ts'), false, '入口文件不在清单里');
+  assert.equal(isHighRiskPath('scripts/land-pr.mjs'), false, '清单外的手写脚本不算高风险面');
+  return '标签逐个拆开，internal 优先判甲类，高风险清单按真实路径命中';
+}
+
+const HIGH_RISK_COVERAGE = [
+  ['src/cache.ts', true, '缓存'],
+  ['src/cacheKey.ts', true, '缓存键'],
+  ['src/quota.ts', true, '配额'],
+  ['src/quotaStore.ts', true, '配额读数'],
+  ['src/routing.ts', true, '路由表'],
+  ['scripts/review-rules.mjs', true, '规则挂载'],
+  ['src/cacheKeys.ts', false, '复数近似的文件名'],
+  ['src/quotaStoreExtra.ts', false, '带后缀的近似的文件名'],
+  ['src/routingTables.ts', false, '驼峰拼接的近似的文件名'],
+  ['src/routing/x.ts', false, '同名目录下的文件'],
+];
+
+function c581RuntimeFacesAreCovered() {
+  for (const [file, expected, label] of HIGH_RISK_COVERAGE) {
+    assert.equal(isHighRiskPath(file), expected, `${label} ${file} 的高风险判定错了`);
+  }
+  const channels = ['src/cache.ts', 'src/quotaStore.ts', 'src/routing.ts'].map(
+    (file) => channelOf({ labels: [], changedFiles: [file] }).channel,
+  );
+  assert.deepEqual(channels, ['丙', '丙', '丙'], '缓存、配额与路由表改到都判丙类');
+  return '缓存、缓存键、配额、配额读数、路由表与规则挂载都在高风险清单里，四个近似路径不误报，缓存配额路由表都判丙类';
+}
+
 const CHECKS = [
   ['C118', c118UnsignedCommitsAreRejected],
   ['C119', c119ChineseTypesAndAliasesPass],
@@ -335,6 +526,16 @@ const CHECKS = [
   ['C237', C237AtLimitPasses],
   ['C238', C238EmptyOverLimitSectionIsRejected],
   ['C386', C386PropositionsIsExcludedFromLineCount],
+  ['C570', c570InternalChannelNeedsTwoSections],
+  ['C571', c571PublicChannelNeedsDescription],
+  ['C572', c572PublicChannelNeedsIndependentReview],
+  ['C573', c573HighRiskChannelNeedsRisk],
+  ['C574', c574InternalWithHighRiskOnlyWarns],
+  ['C575', c575TestOnlyChangesSkipTheLineLimit],
+  ['C576', c576GeneratedDocsAreExcludedFromLineCount],
+  ['C577', c577PlaceholderCommentsAndFencesDoNotCount],
+  ['C578', c578ChannelDetectionReadsLabelsAndPaths],
+  ['C581', c581RuntimeFacesAreCovered],
 ];
 
 let passed = 0;
