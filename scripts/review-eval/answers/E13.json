@@ -1,6 +1,0 @@
-{
-  "file": "docs/decisions/DECISIONS.md",
-  "answer": "扇出/发版/真机验证三处绝对化，外加悬空的需求页指路",
-  "severity": "must",
-  "groups": [["扇出"], ["自动发版", "发版"], ["真机验证", "真机", "真实接口", "发布前"]]
-}

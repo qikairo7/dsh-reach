@@ -73,7 +73,6 @@ const DOC_ALLOWLIST = new Set([
   'docs/rules/CONTRIBUTING.md',
   'docs/rules/LESSONS.md',
   'docs/rules/REVIEW.md',
-  'scripts/review-eval/baseline-20261210.md',
 ]);
 const checks = [];
 

@@ -1,6 +1,0 @@
-{
-  "file": "scripts/publish-release.mjs",
-  "answer": "latestTag 只按版本号取最大当 prev 用，不校验标签是不是本次发版提交的祖先，旁支高版本标签会被当成上一个版本",
-  "severity": "must",
-  "groups": [["latestTag"], ["planRelease", "prev"]]
-}

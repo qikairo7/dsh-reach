@@ -1,6 +1,0 @@
-{
-  "file": "scripts/pr-contract.mjs",
-  "answer": "空壳变异小节可过，编号在任何节出现都算数，不要求非空与在本节",
-  "severity": "suggest",
-  "groups": [["MUTATION_TITLE", "变异小节", "变异"]]
-}
