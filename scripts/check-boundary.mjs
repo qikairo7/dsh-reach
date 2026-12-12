@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -14,18 +14,32 @@ const REVIEW_EVAL = 'scripts/review-eval';
 const AGENTS = '.agents';
 const LESSON_HEADING = /^## (L\d+.*)$/u;
 const FENCE = /^\s{0,3}(`{3,}|~{3,})(.*)$/u;
+const ENV_PROBE = 'BOUNDARY_ENV_PROBE';
+const SELF = fileURLToPath(import.meta.url);
 
 export const EXEMPT = Object.freeze([]);
 
-function git(args, cwd) {
-  try {
-    return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (error) {
-    const stderr = String(error.stderr ?? '')
-      .trim()
-      .split(/\r?\n/u)[0];
-    throw new Error(`git ${args.join(' ')} 失败${stderr === '' ? '' : `：${stderr}`}`);
+export class EnvironmentError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'EnvironmentError';
   }
+}
+
+function gitRun(args, cwd) {
+  try {
+    const stdout = execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    return { ok: true, stdout, stderr: '' };
+  } catch (error) {
+    return { ok: false, stdout: '', stderr: String(error.stderr ?? '') };
+  }
+}
+
+function git(args, cwd) {
+  const result = gitRun(args, cwd);
+  if (result.ok) return result.stdout;
+  const stderr = result.stderr.trim().split(/\r?\n/u)[0];
+  throw new EnvironmentError(`git ${args.join(' ')} 失败${stderr === '' ? '' : `：${stderr}`}`);
 }
 
 export function normalizePath(raw) {
@@ -87,7 +101,7 @@ export function lessonHeadings(text) {
     const opened = FENCE.exec(line);
     if (opened !== null) {
       if (fence === null) fence = { char: opened[1][0], size: opened[1].length };
-      else if (opened[1][0] === fence.char && opened[1].length >= fence.size) fence = null;
+      else if (opened[1][0] === fence.char && opened[1].length >= fence.size && opened[2].trim() === '') fence = null;
       continue;
     }
     if (fence !== null) continue;
@@ -104,11 +118,7 @@ export function addedLessonHeadings(before, after) {
 
 function blobAt(cwd, rev, path) {
   const spec = rev === ':' ? `:${path}` : `${rev}:${path}`;
-  try {
-    git(['cat-file', '-e', spec], cwd);
-  } catch {
-    return null;
-  }
+  if (!gitRun(['cat-file', '-e', spec], cwd).ok) return null;
   return git(['show', spec], cwd);
 }
 
@@ -136,11 +146,11 @@ export function collectBoundary({ cwd = ROOT, mode, base = '' }) {
 
 function validateBase(cwd, base) {
   const value = String(base).trim();
-  if (value === '') throw new Error(`${PR_BASE} 为空时不该走 PR diff 模式`);
+  if (value === '') throw new EnvironmentError(`${PR_BASE} 为空时不该走 PR diff 模式`);
   try {
     git(['rev-parse', '--verify', '--quiet', `${value}^{commit}`], cwd);
   } catch {
-    throw new Error(`${PR_BASE}=${value} 在本地取不到对应提交，先 fetch 基线再跑`);
+    throw new EnvironmentError(`${PR_BASE}=${value} 在本地取不到对应提交，先 fetch 基线再跑`);
   }
 }
 
@@ -191,6 +201,19 @@ function c566GitBackedScanCoversBothModes() {
   const cwd = temporaryRepository({ 'README.md': '# 读我\n', [LESSONS]: '# 错题本\n\n## L1 已有教训\n\n证据行。\n' });
   const clean = temporaryRepository({ 'README.md': '# 读我\n' });
   try {
+    if (process.env[ENV_PROBE] !== '1') {
+      const probe = spawnSync(process.execPath, [SELF], {
+        cwd: ROOT,
+        env: { ...process.env, [PR_BASE]: '0'.repeat(40), [ENV_PROBE]: '1' },
+        encoding: 'utf8',
+      });
+      const caseLines = probe.stdout.split(/\r?\n/u).filter((line) => /^C56\d (?:ok|FAIL|ENV-ERROR)/u.test(line));
+      assert.equal(probe.status, 1, `假 PR_BASE 应退码 1，实得 ${String(probe.status)}`);
+      assert.ok(probe.stdout.includes('C562 ENV-ERROR'), `stdout 要点名 C562 ENV-ERROR，实得 ${JSON.stringify(caseLines.join(' | '))}`);
+      assert.ok(!probe.stdout.includes('C562 FAIL'), '环境错误不许打印 C562 FAIL，否则会被观察项放过');
+      assert.equal(caseLines.length, 5, `子进程只该跑一层自测，实得 ${caseLines.length} 行用例`);
+      assert.equal(caseLines.filter((line) => line.startsWith('C562 ')).length, 1, '子进程的 C562 只该出现一次');
+    }
     const empty = scan({ cwd, mode: 'staged' });
     assert.equal(empty.changed, 0, '暂存区干净时应报零条改动');
     assert.deepEqual(empty.hits, [], '暂存区干净时不应有命中');
@@ -250,7 +273,7 @@ function c566GitBackedScanCoversBothModes() {
     const cleanPr = scan({ cwd: clean, mode: 'pr', base: cleanBase });
     assert.equal(cleanPr.changed, 1, '无越界改动的 PR diff 应读到一条改动');
     assert.deepEqual(cleanPr.hits, [], '无越界改动的 PR diff 不应命中');
-    return '暂存区与 PR diff 两种输入都走真实 git：评估集路径、工作台路径、LESSONS 新增小节与整删各命中一次，干净输入零命中，取不到基线即报错';
+    return '暂存区与 PR diff 两种输入都走真实 git：评估集路径、工作台路径、LESSONS 新增小节与整删各命中一次，干净输入零命中，取不到基线即报错；假 PR_BASE 起的子进程只跑一层，C562 打 ENV-ERROR 且退码 1';
   } finally {
     rmSync(cwd, { recursive: true, force: true });
     rmSync(clean, { recursive: true, force: true });
@@ -332,9 +355,17 @@ function c565LessonHeadingsCountOnlyNew() {
     '跨行围栏里的假标题不算，围栏后的真标题照算',
   );
   assert.deepEqual(addedLessonHeadings(base, `${base}\n\n\`\`\`\n## L60 没闭合围栏后的假标题\n`), [], '没闭合的围栏里一律不算');
+  const nested3 = ['', '```', '```js', '## L80 外栏里带 info 的行不算关栏', '```', '', '## L23 真的新小节', ''].join('\n');
+  assert.deepEqual(
+    addedLessonHeadings(base, `${base}\n${nested3}`),
+    ['L23 真的新小节'],
+    '3 反引号外栏里写 ```js 不算关栏，关栏之后的真标题照算',
+  );
+  const nested4 = ['', '````', '````js', '## L81 四反引号外栏里的假标题', '````', ''].join('\n');
+  assert.deepEqual(addedLessonHeadings(base, `${base}\n${nested4}`), [], '4 反引号外栏里写 ````js 不算关栏，栏内假标题不算');
   assert.deepEqual(addedLessonHeadings(base, `${base}\n\n### L70 三级标题\n`), [], '只认二级标题');
   assert.deepEqual(addedLessonHeadings(base, `${base}\n\n## 课程表\n`), [], '不是 L 小节的不算');
-  return '只对新增的二级 L 小节判红：删标题与改证据行放行，围栏、跨行围栏、没闭合围栏与三级标题里的字样都不算';
+  return '只对新增的二级 L 小节判红：删标题与改证据行放行，围栏、跨行围栏、没闭合围栏、带 info 的假关栏与三级标题里的字样都不算';
 }
 
 function c562RealScan() {
@@ -363,7 +394,8 @@ for (const [id, body] of CHECKS) {
     console.log(`${id} ok: ${detail}`);
   } catch (error) {
     failed += 1;
-    console.log(`${id} FAIL: ${String(error.message).split('\n')[0]}`);
+    const kind = error instanceof EnvironmentError ? 'ENV-ERROR' : 'FAIL';
+    console.log(`${id} ${kind}: ${String(error.message).split('\n')[0]}`);
   }
 }
 console.log(`passed ${passed} / failed ${failed} / skipped 0`);
