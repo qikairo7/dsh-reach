@@ -1,9 +1,0 @@
-{
-  "file": "src/pinnedFetch.ts",
-  "answer": "pinnedFetch 钉地址只测拦截不测正向发送",
-  "severity": "must",
-  "groups": [
-    ["fetchPinned", "pinnedFetch"],
-    ["正向", "探针"]
-  ]
-}

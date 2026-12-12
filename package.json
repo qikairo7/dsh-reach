@@ -72,7 +72,7 @@
     "e2e:record": "node e2e/record.mjs",
     "e2e:live": "node e2e/live.mjs",
     "e2e:ui": "node e2e/ui-settings.mjs",
-    "eval:review": "node scripts/review-eval/run.mjs"
+    "eval:review": "node scripts/eval-review.mjs"
   },
   "dsh": {
     "engines": {

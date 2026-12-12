@@ -16,5 +16,12 @@ runs:
         cache: pnpm
     - run: pnpm install --frozen-lockfile
       shell: bash
+    - name: Fetch the pull request base commit
+      if: github.event_name == 'pull_request'
+      env:
+        PR_BASE: ${{ github.event.pull_request.base.sha }}
+      run: git fetch --no-tags --depth=1 origin "$PR_BASE"
     - run: pnpm check
       shell: bash
+      env:
+        PR_BASE: ${{ github.event.pull_request.base.sha }}
