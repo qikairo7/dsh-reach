@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 545 条命题：手写说明 545 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 557 条命题：手写说明 557 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -459,6 +459,18 @@
 | C567         | eval:review 包装器在没设 DSH_REACH_EVAL_DIR 时报错点名变量并退出码 1，一个字节都不转发。                                                                                                                                                    | scripts/check-eval-review.mjs              |
 | C568         | 环境变量指向不存在的目录或目录里没有 run.mjs 时，包装器报错点名并退出码 1。                                                                                                                                                                 | scripts/check-eval-review.mjs              |
 | C569         | 包装器把参数原样转发给 <DIR>/run.mjs，stdout 照常透出，退出码原样透传。                                                                                                                                                                     | scripts/check-eval-review.mjs              |
+| C570         | internal 标签判成甲类，两节齐全放行，缺验证与两节全缺各按栏目报错。                                                                                                                                                                         | scripts/check-pr-contract.mjs              |
+| C571         | 没打 internal 又没命中高风险路径就是乙类，四节齐全放行，缺描述报错并点名栏目。                                                                                                                                                              | scripts/check-pr-contract.mjs              |
+| C572         | 乙类缺独立评审报错并点名栏目，甲类不要求这一节。                                                                                                                                                                                            | scripts/check-pr-contract.mjs              |
+| C573         | 命中高风险路径判成丙类，缺风险报错，五节齐全放行。                                                                                                                                                                                          | scripts/check-pr-contract.mjs              |
+| C574         | internal 命中高风险只警告不红并点名路径，同一路径不打 internal 就判丙类且没有警告。                                                                                                                                                         | scripts/check-pr-contract.mjs              |
+| C575         | e2e/ 与 test/ 下的 500 行不计入行数，同一批里的代码照算。                                                                                                                                                                                   | scripts/check-pr-contract.mjs              |
+| C576         | 三份 docs 生成文档不计入行数，手写规则文档照算。                                                                                                                                                                                            | scripts/check-pr-contract.mjs              |
+| C577         | 只有占位注释的小节算空，代码围栏里的同名标题不算小节内容。                                                                                                                                                                                  | scripts/check-pr-contract.mjs              |
+| C578         | PR 标签按逗号拆开，internal 优先判甲类并记下高风险命中，清单外的手写脚本不算高风险面。                                                                                                                                                      | scripts/check-pr-contract.mjs              |
+| C579         | internal 只调一次 pr create，带 internal 与 --label 指定的标签，正文不含 Closes，只打印 PR 链接。                                                                                                                                           | scripts/check-open-pr.mjs                  |
+| C580         | internal 不要求 tracking，--issue 与 --internal 互斥，非 internal 仍要求 tracking。                                                                                                                                                         | scripts/check-open-pr.mjs                  |
+| C581         | 缓存、缓存键、配额、配额读数、路由表与规则挂载都在高风险清单里，四个近似路径不误报，缓存配额路由表都判丙类。                                                                                                                                | scripts/check-pr-contract.mjs              |
 | D1           | fallbackFailureClasses 默认取六个失败类，null 回默认，空数组全关，未知类与重复项剔除，字符串按分隔符拆，纯拼错回默认，非字符串类型也回默认。                                                                                                | scripts/check-settings-spec.mjs            |
 | D2           | 设置数值超过上限时回落默认，positiveInteger 自身不判上限，nonNegativeInteger 超过自己的上限也回落，范围顶部照常通过。                                                                                                                       | scripts/check-settings-spec.mjs            |
 | D3           | ratio 类数值字段直通 0..1 区间内的数值，非数值类型（含字符串）回默认；语义去重阈值仍用 ?? 兜到管线。                                                                                                                                        | scripts/check-settings-spec.mjs            |

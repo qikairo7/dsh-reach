@@ -287,6 +287,8 @@ function check(root) {
 }
 
 function pairFor(root, anchor) {
+  const direct = anchor.replace(/\.(?:zh|en)\.md$/u, '.md');
+  if (existsSync(resolve(root, direct)) && existsSync(resolve(root, englishOf(root, direct)))) return pathsOf(root, direct);
   const name = posix.basename(anchor).replace(/\.md$/u, '');
   for (const chinese of [`${name}.md`, `${ENGLISH_DIR}${name}.md`]) {
     if (!existsSync(resolve(root, chinese))) continue;

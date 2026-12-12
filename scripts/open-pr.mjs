@@ -8,8 +8,9 @@ import { FlowError, execRunner } from './pr-flow-lib.mjs';
 
 export const REPO = 'qikairo7/dsh-reach';
 export const ISSUE_TYPE_ID = 'IT_kwDOB-1FKs4XTiaH';
+export const INTERNAL_LABEL = 'internal';
 export const OPEN_PR_USAGE =
-  '用法：node scripts/open-pr.mjs --title <标题> --body-file <文件> --label <标签> --milestone <里程碑名> --tracking <跟踪议题号> --branch <分支名> [--issue <已有子议题号>]（--help 打印本用法）';
+  '用法：node scripts/open-pr.mjs --title <标题> --body-file <文件> --label <标签> --milestone <里程碑名> [--tracking <跟踪议题号>] --branch <分支名> [--issue <已有子议题号> | --internal]（--internal 走甲类通道：打 internal 标签，不建子议题、不设 Task 类型、不挂跟踪议题，正文不加 Closes；--help 打印本用法）';
 const UPDATE_QUERY = 'mutation($id: ID!, $type: ID!) { updateIssue(input: { id: $id, issueTypeId: $type }) { issue { number } } }';
 const ATTACH_QUERY = 'mutation($i: ID!, $s: ID!) { addSubIssue(input: { issueId: $i, subIssueId: $s }) { issue { number } } }';
 const FLAGS = {
@@ -20,8 +21,9 @@ const FLAGS = {
   tracking: '--tracking',
   branch: '--branch',
   issue: '--issue',
+  internal: '--internal',
 };
-const REQUIRED = Object.keys(FLAGS).filter((name) => name !== 'issue');
+const REQUIRED = ['title', 'bodyFile', 'label', 'milestone', 'branch'];
 
 export function numberFromUrl(text) {
   const match = /\/(?:issues|pull)\/(\d+)/u.exec(String(text));
@@ -38,7 +40,12 @@ export function parseOpenPrArgs(argv) {
   const unknown = argv.filter((arg) => arg.startsWith('--') && !Object.values(FLAGS).includes(arg));
   if (unknown.length > 0) throw new Error(`未知参数：${unknown.join(' ')}`);
   const values = {};
+  let internal = false;
   for (let index = 0; index < argv.length; index += 1) {
+    if (argv[index] === FLAGS.internal) {
+      internal = true;
+      continue;
+    }
     const name = Object.keys(FLAGS).find((key) => FLAGS[key] === argv[index]);
     if (name === undefined) continue;
     values[name] = argv[index + 1];
@@ -47,7 +54,8 @@ export function parseOpenPrArgs(argv) {
   for (const name of REQUIRED) {
     if (values[name] !== undefined && values[name].startsWith('-')) throw new Error(`参数值不能以 - 开头：${FLAGS[name]} ${values[name]}`);
   }
-  const missing = REQUIRED.filter((name) => values[name] === undefined || values[name] === '');
+  if (internal && values.issue !== undefined) throw new Error(`${FLAGS.internal} 与 ${FLAGS.issue} 互斥：甲类不建子议题，也不接已有子议题`);
+  const missing = [...REQUIRED, ...(internal ? [] : ['tracking'])].filter((name) => values[name] === undefined || values[name] === '');
   if (missing.length > 0) throw new Error(`缺少参数：${missing.map((name) => FLAGS[name]).join(' ')}`);
   const number = (value, flag) => {
     if (!/^\d+$/u.test(value) || Number(value) <= 0) throw new Error(`${flag} 要跟一个正整数，收到：${value}`);
@@ -59,13 +67,15 @@ export function parseOpenPrArgs(argv) {
     label: values.label,
     milestone: values.milestone,
     branch: values.branch,
-    tracking: number(values.tracking, '--tracking'),
+    internal,
+    tracking: values.tracking === undefined ? 0 : number(values.tracking, '--tracking'),
     issue: values.issue === undefined ? 0 : number(values.issue, '--issue'),
   };
 }
 
 export async function runOpenPr(run, opts) {
   const completed = [];
+  const internal = opts.internal === true;
   let issueNumber = opts.issue ?? 0;
   const resume = () =>
     issueNumber > 0 && completed.includes('建子议题') ? `；子议题 #${issueNumber} 已建好，重跑时加 --issue ${issueNumber}` : '';
@@ -105,9 +115,27 @@ export async function runOpenPr(run, opts) {
     'qikairo7',
     '--label',
     opts.label,
+    ...(internal ? ['--label', INTERNAL_LABEL] : []),
     '--milestone',
     opts.milestone,
   ];
+  const openPullRequest = async (bodyText) => {
+    const tmpBody = join(tmpdir(), `dsh-reach-pr-body-${process.pid}.md`);
+    try {
+      return (
+        await step('开 PR', async () => {
+          await writeFile(tmpBody, bodyText, 'utf8');
+          return gh('开 PR', ['pr', 'create', '--base', 'main', '--head', opts.branch, ...panel(tmpBody)]);
+        })
+      ).trim();
+    } finally {
+      await unlink(tmpBody).catch(() => {});
+    }
+  };
+  if (internal) {
+    const prUrl = await openPullRequest(opts.bodyText);
+    return { prNumber: numberFromUrl(prUrl), prUrl, completedSteps: [...completed] };
+  }
   if (issueNumber === 0) {
     const url = (await step('建子议题', () => gh('建子议题', ['issue', 'create', ...panel(opts.bodyFile)]))).trim();
     issueNumber = numberFromUrl(url);
@@ -120,20 +148,16 @@ export async function runOpenPr(run, opts) {
   await step('挂到跟踪议题', () =>
     gh('挂到跟踪议题', ['api', 'graphql', '-f', `query=${ATTACH_QUERY}`, '-f', `i=${trackingNode}`, '-f', `s=${subNode}`]),
   );
-  const tmpBody = join(tmpdir(), `dsh-reach-pr-body-${process.pid}.md`);
-  let prUrl;
-  try {
-    prUrl = (
-      await step('开 PR', async () => {
-        await writeFile(tmpBody, withClosesLine(opts.bodyText, issueNumber), 'utf8');
-        return gh('开 PR', ['pr', 'create', '--base', 'main', '--head', opts.branch, ...panel(tmpBody)]);
-      })
-    ).trim();
-  } finally {
-    await unlink(tmpBody).catch(() => {});
-  }
+  const prUrl = await openPullRequest(withClosesLine(opts.bodyText, issueNumber));
   const issueUrl = `https://github.com/${REPO}/issues/${issueNumber}`;
   return { issueNumber, issueUrl, prNumber: numberFromUrl(prUrl), prUrl, completedSteps: [...completed] };
+}
+
+export function resultLines(result) {
+  const lines = [];
+  if (result.issueNumber !== undefined) lines.push(`子议题 #${result.issueNumber} ${result.issueUrl}`);
+  lines.push(`PR #${result.prNumber} ${result.prUrl}`);
+  return lines;
 }
 
 async function main() {
@@ -161,8 +185,7 @@ async function main() {
   }
   try {
     const result = await runOpenPr(execRunner, { ...parsed, bodyText });
-    console.log(`子议题 #${result.issueNumber} ${result.issueUrl}`);
-    console.log(`PR #${result.prNumber} ${result.prUrl}`);
+    for (const line of resultLines(result)) console.log(line);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

@@ -110,7 +110,7 @@
   "scripts/check-keyref-ring.mjs": ["C10", "C11", "C9", "C92", "D10", "D11", "D6", "D7", "D8", "D9"],
   "scripts/check-land-pr.mjs": ["C248", "C249", "C250", "C251", "C252", "C253", "C254", "C255", "C256", "C257"],
   "scripts/check-method-signatures.mjs": ["S1"],
-  "scripts/check-open-pr.mjs": ["C240", "C241", "C242", "C243", "C244", "C245", "C246", "C247", "C490"],
+  "scripts/check-open-pr.mjs": ["C240", "C241", "C242", "C243", "C244", "C245", "C246", "C247", "C490", "C579", "C580"],
   "scripts/check-orphan-exports.mjs": ["C138", "C179"],
   "scripts/check-pr-contract.mjs": [
     "C118",
@@ -134,7 +134,17 @@
     "C236",
     "C237",
     "C238",
-    "C386"
+    "C386",
+    "C570",
+    "C571",
+    "C572",
+    "C573",
+    "C574",
+    "C575",
+    "C576",
+    "C577",
+    "C578",
+    "C581"
   ],
   "scripts/check-properties.mjs": ["D29a", "D29b", "D29c", "D29d"],
   "scripts/check-property-laws.mjs": [

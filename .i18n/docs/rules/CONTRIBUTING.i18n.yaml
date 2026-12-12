@@ -5,21 +5,24 @@
 /contributing-rules:
   en: 5080a13ba7140b7c
   zh: 474c2074aa36ddaf
+/contributing-rules/three-channels:
+  en: 374d79a66f694811
+  zh: b653541918129e31
 /contributing-rules/how-to-submit-a-change:
-  en: 86bd563c41c5060b
-  zh: 5f66ad1248d15823
+  en: d53fe7c00b521e48
+  zh: 07d89bcf2d96cc36
 /contributing-rules/flow-scripts-in-this-repository:
-  en: 6fcd0d4bb56bcb55
-  zh: b202c9c48be75c9a
+  en: 00894a75353ca958
+  zh: f3062a5c6398a02c
 /contributing-rules/checks-before-merge:
-  en: 938c69ac84836841
-  zh: fff77b4354bf60b3
+  en: 7fe7361f8c9bc004
+  zh: fa894ba530df2b17
 /contributing-rules/code-style:
   en: f7563837f66ee82b
   zh: 1e6c0eee92d0d988
 /contributing-rules/live-verification:
-  en: bb35eaa4988bb26d
-  zh: 6e4624d882f4e574
+  en: 258893d978031845
+  zh: ff2406c29ec95ac9
 /contributing-rules/security:
   en: 37015e94124c8347
   zh: a1301c6d2f41b9f1

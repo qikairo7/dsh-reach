@@ -203,13 +203,39 @@ jobs:
             '' \
             '## 风险' \
             '' \
-            '- 自动合入没走完时版本号会滞后，需要人工补 PR 或手动合入。' \
+            '- 合入没在 10 分钟内完成时版本号会滞后，工作流以失败退出，需要人工补 PR 或手动合入。' \
             '- 合入前 main 又有新提交时，`strict_required_status_checks_policy` 会让本 PR 等一次「Update branch」。' \
+            '' \
+            '## 独立评审' \
+            '' \
+            '- 自动发版没有代码逻辑改动，本次提交只改 `package.json` 的 version 字段。' \
+            '- 四项必需检查就是这次版本提交的独立依据。' \
           )
           pr_url=$(gh pr create --repo "$REPO" --base main --head "$BRANCH" \
             --title "维护(发版): 发布 $TAG 后同步仓库版本号" --body "$body") || {
             echo "::error::cannot open the version pull request: the repository must allow GitHub Actions to create pull requests (Settings, Actions, General, Workflow permissions)" >&2
             exit 1
           }
-          gh pr merge "$pr_url" --repo "$REPO" --auto --squash --delete-branch
-          echo "opened $pr_url and asked for auto-merge"
+          echo "opened $pr_url"
+          gh pr merge "$pr_url" --repo "$REPO" --auto --squash --delete-branch || echo "auto-merge was not accepted, the wait loop below still tries to merge"
+          for attempt in $(seq 1 30); do
+            sleep 20
+            state=$(gh pr view "$pr_url" --repo "$REPO" --json state --jq .state)
+            if [[ "$state" == "MERGED" ]]; then
+              echo "merged $pr_url after $attempt poll(s)"
+              exit 0
+            fi
+            if [[ "$state" != "OPEN" ]]; then
+              echo "::error::the version pull request $pr_url is $state, not merged" >&2
+              exit 1
+            fi
+            merge_state=$(gh pr view "$pr_url" --repo "$REPO" --json mergeStateStatus --jq .mergeStateStatus)
+            if [[ "$merge_state" == "CLEAN" ]]; then
+              gh pr merge "$pr_url" --repo "$REPO" --squash --delete-branch || echo "squash merge attempt $attempt did not go through, keep polling"
+            fi
+            if [[ "$merge_state" == "BEHIND" ]]; then
+              gh pr update-branch "$pr_url" --repo "$REPO" || echo "update-branch attempt $attempt did not go through, keep polling"
+            fi
+          done
+          echo "::error::the version pull request $pr_url did not merge within 10 minutes" >&2
+          exit 1

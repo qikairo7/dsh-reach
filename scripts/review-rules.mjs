@@ -122,6 +122,44 @@ function globToRegExp(pattern) {
 
 const MOUNTS = MOUNT_ROWS.map((row) => ({ ...row, matchers: row.patterns.map(globToRegExp) }));
 
+const HIGH_RISK_PATTERNS = [
+  'src/http.ts',
+  'src/pinnedFetch.ts',
+  'src/deadline.ts',
+  'src/host.ts',
+  'src/keyring.ts',
+  'src/credentials.ts',
+  'src/client/**',
+  'src/quality.ts',
+  'src/providerRunner.ts',
+  'src/routes.ts',
+  'src/health.ts',
+  'src/realtime.ts',
+  'src/cache.ts',
+  'src/cacheKey.ts',
+  'src/quota.ts',
+  'src/quotaStore.ts',
+  'src/routing.ts',
+  'src/providers/**',
+  'src/tools/**',
+  'src/settings.ts',
+  'src/catalog.ts',
+  'src/roles.ts',
+  'scripts/check-*.mjs',
+  'scripts/review-rules.mjs',
+  'scripts/helpers/**',
+  'scripts/routing-tables/**',
+  'scripts/fetch-safety/**',
+  'scripts/provider-contract/**',
+  'scripts/publish-release.mjs',
+  'scripts/release-notes.mjs',
+  '.github/workflows/**',
+  'docs/rules/**',
+  'config/**',
+];
+
+const HIGH_RISK_MATCHERS = HIGH_RISK_PATTERNS.map(globToRegExp);
+
 function mountsOf(file) {
   return MOUNTS.filter((mount) => mount.matchers.some((matcher) => matcher.test(file)));
 }
@@ -132,6 +170,10 @@ function ruleCodesOf(mounts) {
 
 export function isRuleChangePath(file) {
   return RULE_CHANGE_PATHS.some((entry) => (entry.endsWith('/') ? file.startsWith(entry) : file === entry));
+}
+
+export function isHighRiskPath(file) {
+  return HIGH_RISK_MATCHERS.some((matcher) => matcher.test(file));
 }
 
 function normalizePath(entry) {
