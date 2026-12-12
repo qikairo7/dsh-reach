@@ -20,6 +20,7 @@ runs:
       if: github.event_name == 'pull_request'
       env:
         PR_BASE: ${{ github.event.pull_request.base.sha }}
+      shell: bash
       run: git fetch --no-tags --depth=1 origin "$PR_BASE"
     - run: pnpm check
       shell: bash
