@@ -1,7 +1,9 @@
 import { resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { PROVIDER_IDS, providerEntry } from '../../src/catalog.ts';
 import { apply, inject } from '../../src/index.ts';
 import { isRecoverable } from '../../src/errors.ts';
+import { untrustedFetchProvider, untrustedSearchProvider } from '../../src/clean.ts';
 import { AnySearchProvider, anySearchErrorCode } from '../../src/providers/anysearch.ts';
 import { AnySearchClientError } from '../../src/providers/anysearchClient.ts';
 import { resultList } from '../../src/providers/shared.ts';
@@ -20,6 +22,7 @@ import {
   rejected,
   defaultSettings,
   collectSources,
+  assertSearchShape,
   assertFetchShape,
   wireFor,
   applyPatch,
@@ -390,4 +393,54 @@ export async function c537ApplyAssemblyWiresHostContext() {
     console.warn = originalWarn;
   }
   return '6 host stubs wire search/fetch providers, available() answers booleans, the missing-tool-web warning lands in logger.warn or console.warn';
+}
+
+export async function c546UntrustedMarkerOnSearchAndFetch() {
+  const seen = [];
+  const signal = new AbortController().signal;
+  const providerOf = (id, method) => ({
+    id,
+    available: () => true,
+    ...(method === 'search' ? { ready: async () => false } : {}),
+    [method]: async (request, received) => {
+      seen.push(`${method}:${request.query ?? request.url}:${received === signal}`);
+      return method === 'search'
+        ? { content: 'provider answer', sources: [{ url: 'https://example.com/a', title: 'A' }], truncated: false }
+        : { url: request.url, statusCode: 200, body: { kind: 'text', content: 'page body' }, truncated: false };
+    },
+  });
+  const rawSearch = providerOf('probe-search', 'search');
+  const rawFetch = providerOf('probe-fetch', 'fetch');
+  const markedSearch = untrustedSearchProvider(rawSearch);
+  const markedFetch = untrustedFetchProvider(rawFetch);
+  if (markedSearch.id !== rawSearch.id || markedFetch.id !== rawFetch.id) throw new Error('the wrapper must forward the identity');
+  if (markedSearch.available() !== true) throw new Error('the wrapper must forward available()');
+  if ((await markedSearch.ready('llm')) !== false) throw new Error('the wrapper must forward ready()');
+  if ((await markedFetch.ready('llm')) !== true) throw new Error('a provider without ready() must read ready through the wrapper');
+  const searched = await markedSearch.search({ query: 'garden' }, signal);
+  const fetched = await markedFetch.fetch({ url: 'https://example.com/page' }, signal);
+  assertSearchShape(searched, 'marked-search');
+  assertFetchShape(fetched, 'marked-fetch');
+  if (searched.untrusted !== true || fetched.untrusted !== true) throw new Error('both seams must mark the result untrusted');
+  if (searched.content !== 'provider answer' || fetched.body.content !== 'page body') {
+    throw new Error('the marker must keep the payload intact');
+  }
+  if (seen.join('|') !== 'search:garden:true|fetch:https://example.com/page:true') {
+    throw new Error(`the wrapper must forward the request and signal untouched, saw ${seen.join('|')}`);
+  }
+  const { result: exaSearch } = await runCase('exa', 'search', { wrap: untrustedSearchProvider });
+  const { result: httpFetch } = await runCase('http', 'fetch', { wrap: untrustedFetchProvider });
+  assertSearchShape(exaSearch, 'exa+marker');
+  assertFetchShape(httpFetch, 'http+marker');
+  if (exaSearch.untrusted !== true || httpFetch.untrusted !== true)
+    throw new Error('a real adapter result must reach the tool layer marked');
+  const indexSource = await readFile(resolve(ROOT, 'src/index.ts'), 'utf8');
+  const searchSites = [...indexSource.matchAll(/registerSearchProvider\(/gu)].length;
+  const fetchSites = [...indexSource.matchAll(/registerFetchProvider\(/gu)].length;
+  const wrappedSearch = [...indexSource.matchAll(/registerSearchProvider\(\s*untrustedSearchProvider\(/gu)].length;
+  const wrappedFetch = [...indexSource.matchAll(/registerFetchProvider\(\s*untrustedFetchProvider\(/gu)].length;
+  if (searchSites === 0 || fetchSites === 0) throw new Error('apply registers no provider, so the seam check proved nothing');
+  if (wrappedSearch !== searchSites || wrappedFetch !== fetchSites)
+    throw new Error('every registered provider must go through the marker wrapper');
+  return `${searchSites} search + ${fetchSites} fetch registration(s) wrapped, exa search and http fetch marked`;
 }

@@ -47,6 +47,8 @@ import {
   c510RouterTitleAndSiteFetchRethrowsPlainErrors,
   c511ManagementModelsSuccessPayload,
   c512ManagementRoutesDisposeThroughInject,
+  c544ManagementRoutesRateLimitPerRoute,
+  c545QuotaReadingsStayCachedInsideTheWindow,
 } from './fetch-safety/management.mjs';
 import {
   fakeRequest,
@@ -58,6 +60,7 @@ import {
   routerSettings,
   startLoopback,
   startManagementServer,
+  steppedClock,
   STUBBED_FETCH,
   textResponse,
 } from './fetch-safety/harness.mjs';
@@ -508,7 +511,7 @@ export async function b7PinnedLookupAndTransport() {
 }
 
 export async function c12ManagementRoutesTrustTheHost() {
-  const { routes, state } = managementRoutes();
+  const { routes, state } = managementRoutes({ now: steppedClock() });
   globalThis.fetch = loopbackFetch;
   const server = await startManagementServer({ routes });
   const calls = [
@@ -1154,6 +1157,8 @@ const CHECKS = {
   C511: c511ManagementModelsSuccessPayload,
   C512: c512ManagementRoutesDisposeThroughInject,
   C491: c491DirectFetchNamesTheMissingResponse,
+  C544: c544ManagementRoutesRateLimitPerRoute,
+  C545: c545QuotaReadingsStayCachedInsideTheWindow,
 };
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {

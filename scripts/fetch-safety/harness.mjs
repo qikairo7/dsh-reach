@@ -85,6 +85,8 @@ export function managementRoutes(options = {}) {
       ...options.settings,
     }),
     resolveKey: options.resolveKey ?? (async () => undefined),
+    providers: options.providers,
+    now: options.now,
   });
   registerSearchHealthRoute(ctx, {
     providers: {
@@ -95,9 +97,18 @@ export function managementRoutes(options = {}) {
       },
     },
     settings: () => ({ requestTimeoutMs: 5_000 }),
+    now: options.now,
   });
   assert.equal(routes.length, 3, '三条管理路由必须都注册');
   return { routes, state, injected, disposeCounts };
+}
+
+export function steppedClock(stepMs = 1_000) {
+  let now = 1_700_000_000_000;
+  return () => {
+    now += stepMs;
+    return now;
+  };
 }
 
 export async function startManagementServer({ routes }) {

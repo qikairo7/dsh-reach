@@ -4,7 +4,7 @@
 改了说明或增删用例后跑 `node scripts/gen-propositions.mjs --write` 重新生成。
 `pnpm docs:check` 会用 `--check` 验新鲜度。
 
-共 559 条命题：手写说明 559 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
+共 563 条命题：手写说明 563 条，待补 0 条。待补条数只降不升，新加用例必须同时补一句说明。
 要查一个文件依赖谁，见[代码地图](CODE-MAP.md)。
 
 | 编号         | 说明                                                                                                                                                                                                                                        | 所在脚本                                   |
@@ -473,9 +473,13 @@
 | C541         | Keenable 配额探测抛错但本地有缓存时回落缓存，读数带 cached:true 与缓存记录的时刻，并打一条带原始错误码的告警。                                                                                                                              | scripts/check-quota-behavior.mjs           |
 | C542         | Keenable 配额探测抛错且没有缓存时抛 WEB_PROVIDER_UNAVAILABLE，消息写明探测失败且无缓存，cause 保留原始错误，告警可见。                                                                                                                      | scripts/check-quota-behavior.mjs           |
 | C543         | src 里 runInContext 只许出现在 evalInSandbox 的函数体里：别名导入、计算成员、模板成员与传对象出去再调都会报，sandboxGlobalType 也走这个唯一入口。                                                                                           | scripts/check-property-laws.mjs            |
+| C544         | 三条管理路由各自一个 1 次/秒、突发 3 次的令牌桶，第 4 次回 429 WEB_RATE_LIMITED 且不再进 trustCheck，跨路由的桶互不影响，一秒只补一个令牌。                                                                                                 | scripts/check-fetch-safety.mjs             |
+| C545         | 配额读取按 providerId 缓存 3 秒：窗口内重复查额度不打上游且不带 cached:true，走满窗口后重新探测，cached:true 的兜底读数不进短线缓存。                                                                                                       | scripts/check-fetch-safety.mjs             |
+| C546         | 搜索与抓取结果在注册 seam 处统一带 untrusted:true，请求与信号原样转发到后端，真实适配器（Exa 搜索与直连抓取）的结果同样带标记。                                                                                                             | scripts/check-provider-contract.mjs        |
+| C547         | semanticDedupThreshold 走 ratio coerce：NaN 与无穷大回默认，负数夹到 0，大于 1 夹到 1，字段本身声明 ratio。                                                                                                                                 | scripts/check-settings-spec.mjs            |
 | D1           | fallbackFailureClasses 默认取六个失败类，null 回默认，空数组全关，未知类与重复项剔除，字符串按分隔符拆，纯拼错回默认，非字符串类型也回默认。                                                                                                | scripts/check-settings-spec.mjs            |
 | D2           | 设置数值超过上限时回落默认，positiveInteger 自身不判上限，nonNegativeInteger 超过自己的上限也回落，范围顶部照常通过。                                                                                                                       | scripts/check-settings-spec.mjs            |
-| D3           | NaN 与无穷大通过无 coerce 的数值字段原样透传，语义去重阈值用 ?? 接住 NaN 也不回落。                                                                                                                                                         | scripts/check-settings-spec.mjs            |
+| D3           | ratio 类数值字段直通 0..1 区间内的数值，非数值类型（含字符串）回默认；语义去重阈值仍用 ?? 兜到管线。                                                                                                                                        | scripts/check-settings-spec.mjs            |
 | D4           | 顺序列表按逗号、分号、空格拆分，小写去重，未知后端整表回落默认，枚举取值不在名单里回落默认。                                                                                                                                                | scripts/check-settings-spec.mjs            |
 | D5           | 兜底列表里的每个后端都能在目录里解析到，遇到未知 id 直接报错。                                                                                                                                                                              | scripts/check-routing-tables.mjs           |
 | D6           | 多 Key 包装的后端集合与目录声明一致，免 Key 后端不被包装，被包装的每个后端设置里都有 apiKeyEnv。                                                                                                                                            | scripts/check-keyref-ring.mjs              |

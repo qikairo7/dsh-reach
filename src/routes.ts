@@ -5,9 +5,51 @@ import { fetchSiliconFlowModels, isRecord, type HealthProviders, type HealthSett
 import { sendJSON, trustCheck, untrusted, type RouteRequest, type RouteResponse, type TrustCheck } from './trust.ts';
 
 const MAX_REQUEST_BODY_BYTES = 8_192;
+const RATE_LIMIT_PER_SECOND = 1;
+const RATE_LIMIT_BURST = 3;
+const QUOTA_CACHE_WINDOW_MS = 3_000;
 const HEALTH_PATH = '/dsh-reach/health';
 const MODELS_PATH = '/dsh-reach/models';
 const QUOTAS_PATH = '/dsh-reach/quotas';
+
+type TokenBucket = () => boolean;
+
+function tokenBucket(now: () => number, perSecond = RATE_LIMIT_PER_SECOND, burst = RATE_LIMIT_BURST): TokenBucket {
+  let tokens = burst;
+  let updatedAt = now();
+  return () => {
+    const at = now();
+    const elapsed = at - updatedAt;
+    if (elapsed > 0) {
+      tokens = Math.min(burst, tokens + (elapsed / 1_000) * perSecond);
+      updatedAt = at;
+    }
+    if (tokens < 1) return false;
+    tokens -= 1;
+    return true;
+  };
+}
+
+function rateLimited(allow: TokenBucket, res: RouteResponse): boolean {
+  if (allow()) return false;
+  sendJSON(res, 429, { ok: false, code: 'WEB_RATE_LIMITED' });
+  return true;
+}
+
+interface QuotaReading {
+  readonly reading: unknown;
+  readonly at: number;
+}
+
+function shortLivedQuota(store: Map<string, QuotaReading>, providerId: string, at: number): unknown | undefined {
+  const entry = store.get(providerId);
+  if (entry === undefined) return undefined;
+  if (at - entry.at >= QUOTA_CACHE_WINDOW_MS) {
+    store.delete(providerId);
+    return undefined;
+  }
+  return entry.reading;
+}
 
 interface RouteRegistration {
   readonly kind: 'exact';
@@ -31,6 +73,7 @@ export interface ManagementRoutesOptions {
   readonly settings: () => HealthSettings;
   readonly resolveKey: KeyResolver;
   readonly providers?: HealthProviders;
+  readonly now?: () => number;
 }
 
 function isErrorLike(value: unknown): value is ErrorLike {
@@ -71,15 +114,19 @@ function failurePayload(error: unknown, extra: Record<string, unknown> = {}) {
   };
 }
 
-export function registerManagementRoutes(ctx: Context, { settings, resolveKey, providers }: ManagementRoutesOptions): void {
+export function registerManagementRoutes(ctx: Context, { settings, resolveKey, providers, now = Date.now }: ManagementRoutesOptions): void {
   if (typeof ctx?.inject !== 'function') return;
   ctx.inject(['webServer'], (webCtx) => {
     const trust = trustCheck(webCtx);
+    const quotaReadings = new Map<string, QuotaReading>();
+    const modelsLimit = tokenBucket(now);
+    const quotasLimit = tokenBucket(now);
     const disposers = [
       webCtx.webServer.register({
         kind: 'exact',
         path: MODELS_PATH,
         async handler(req, res) {
+          if (rateLimited(modelsLimit, res)) return;
           if (!allowPost(req, res, trust)) return;
           try {
             const payload = await readJSON(req);
@@ -95,6 +142,7 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
         kind: 'exact',
         path: QUOTAS_PATH,
         async handler(req, res) {
+          if (rateLimited(quotasLimit, res)) return;
           if (!allowPost(req, res, trust)) return;
           try {
             const payload = await readJSON(req);
@@ -103,7 +151,14 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
             for (const providerId of providerIds) {
               if (typeof providerId !== 'string') continue;
               try {
-                values[providerId] = await fetchProviderQuota(providerId, { settings, resolveKey, providers });
+                const cached = shortLivedQuota(quotaReadings, providerId, now());
+                if (cached !== undefined) {
+                  values[providerId] = cached;
+                  continue;
+                }
+                const reading = await fetchProviderQuota(providerId, { settings, resolveKey, providers });
+                if (!(isRecord(reading) && reading.cached === true)) quotaReadings.set(providerId, { reading, at: now() });
+                values[providerId] = reading;
               } catch (error) {
                 values[providerId] = failurePayload(error, { providerId });
               }
@@ -121,14 +176,19 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
   });
 }
 
-export function registerHealthRoute(ctx: Context, { probe }: { readonly probe: ProviderProbe }): void {
+export function registerHealthRoute(
+  ctx: Context,
+  { probe, now = Date.now }: { readonly probe: ProviderProbe; readonly now?: () => number },
+): void {
   if (typeof ctx?.inject !== 'function') return;
   ctx.inject(['webServer'], (webCtx) => {
     const trust = trustCheck(webCtx);
+    const healthLimit = tokenBucket(now);
     const dispose = webCtx.webServer.register({
       kind: 'exact',
       path: HEALTH_PATH,
       async handler(req, res) {
+        if (rateLimited(healthLimit, res)) return;
         if (!allowPost(req, res, trust)) return;
         let payload: unknown;
         try {

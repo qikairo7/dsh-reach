@@ -25,6 +25,7 @@ import {
   c508ExaFetchRejectsNonHttpUrl,
   c509ResultListRequiresAnArray,
   c537ApplyAssemblyWiresHostContext,
+  c546UntrustedMarkerOnSearchAndFetch,
 } from './provider-contract/cases-c.mjs';
 import {
   c485XRequestHeadersRideGeneratedBrands,
@@ -136,6 +137,7 @@ const CHECKS = [
   ['C524', c524XhsTitleStripsMarkup],
   ['C539', c539WireTransportFailureRetriesNextSend],
   ['C540', c540WireTransportBuiltOncePerSlotOnSuccess],
+  ['C546', c546UntrustedMarkerOnSearchAndFetch],
 ];
 
 function oneLine(message) {

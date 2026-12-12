@@ -8,6 +8,6 @@ export function registerProviderManagementRoutes(ctx: Context, options: Manageme
   registerManagementRoutes(ctx, options);
 }
 
-export function registerSearchHealthRoute(ctx: Context, options: SearchHealthOptions): void {
-  registerHealthRoute(ctx, { probe: createProbe(options) });
+export function registerSearchHealthRoute(ctx: Context, options: SearchHealthOptions & { readonly now?: () => number }): void {
+  registerHealthRoute(ctx, { probe: createProbe(options), now: options.now });
 }

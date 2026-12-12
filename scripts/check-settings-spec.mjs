@@ -91,7 +91,7 @@ invariant('A16', () => {
     if (spec.values !== undefined && spec.kind !== 'enum' && spec.kind !== 'failure-classes') {
       problems.push(`${spec.key}: values on a ${spec.kind} spec are never read`);
     }
-    if (spec.coerce !== undefined && !['positive-integer', 'non-negative-integer', 'number'].includes(spec.coerce)) {
+    if (spec.coerce !== undefined && !['positive-integer', 'non-negative-integer', 'number', 'ratio'].includes(spec.coerce)) {
       problems.push(`${spec.key}: coerce ${spec.coerce} is unknown`);
     }
     if (spec.kind === 'number' && spec.min !== undefined && spec.max !== undefined && spec.min > spec.max) {
@@ -217,14 +217,32 @@ invariant('D2', () => {
 });
 
 invariant('D3', () => {
-  const settings = resolveSettings({ semanticDedupThreshold: Number.NaN });
-  assert.ok(Number.isNaN(settings.semanticDedupThreshold), 'a number field without coerce passes NaN through the parse layer');
-  assert.equal(resolveSettings({ semanticDedupThreshold: Number.POSITIVE_INFINITY }).semanticDedupThreshold, Number.POSITIVE_INFINITY);
+  assert.equal(
+    resolveSettings({ semanticDedupThreshold: 0.4 }).semanticDedupThreshold,
+    0.4,
+    'a ratio inside the range reaches the pipeline untouched',
+  );
+  assert.equal(
+    resolveSettings({ semanticDedupThreshold: '0.4' }).semanticDedupThreshold,
+    DEFAULT_SETTINGS.semanticDedupThreshold,
+    'a string ratio falls back instead of being coerced',
+  );
   const quality = readFileSync(join(ROOT, 'src/quality.ts'), 'utf8');
   assert.ok(
     quality.includes('settings.semanticDedupThreshold ?? 0.95'),
-    'the dedup threshold reaches the pipeline through ??, so NaN is not caught by the fallback either',
+    'the dedup threshold still reaches the pipeline through ?? as a second guard',
   );
+});
+
+invariant('C547', () => {
+  const fallback = DEFAULT_SETTINGS.semanticDedupThreshold;
+  const resolved = (value) => resolveSettings({ semanticDedupThreshold: value }).semanticDedupThreshold;
+  assert.equal(resolved(Number.NaN), fallback, 'NaN must fall back, never disable dedup silently');
+  assert.equal(resolved(Number.POSITIVE_INFINITY), fallback, 'an infinite ratio must fall back to the default');
+  assert.equal(resolved(-1), 0, 'a negative ratio must clamp to 0');
+  assert.equal(resolved(2), 1, 'a ratio above 1 must clamp to 1');
+  const spec = SETTINGS_SPEC.find((entry) => entry.key === 'semanticDedupThreshold');
+  assert.equal(spec?.coerce, 'ratio', 'the field must declare the ratio coerce so the clamp lives in the resolver');
 });
 
 invariant('D4', () => {

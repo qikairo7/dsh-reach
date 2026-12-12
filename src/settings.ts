@@ -14,7 +14,7 @@ interface SpecBase {
 
 interface NumberFields {
   readonly kind: 'number';
-  readonly coerce?: 'positive-integer' | 'non-negative-integer' | 'number';
+  readonly coerce?: 'positive-integer' | 'non-negative-integer' | 'number' | 'ratio';
   readonly min?: number;
   readonly max?: number;
   readonly step?: number;
@@ -462,7 +462,7 @@ export const SETTINGS_SPEC = Object.freeze([
     key: 'semanticDedupThreshold',
     path: 'semanticDedupThreshold',
     kind: 'number',
-    coerce: 'number',
+    coerce: 'ratio',
     min: 0,
     max: 1,
   },
@@ -673,6 +673,10 @@ function resolveSetting(spec: SettingsSpec, value: unknown): unknown {
       if (spec.coerce === 'positive-integer') {
         const number = positiveInteger(value, fallback);
         return spec.max !== undefined && number > spec.max ? fallback : number;
+      }
+      if (spec.coerce === 'ratio') {
+        const number = typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+        return Math.min(spec.max ?? 1, Math.max(spec.min ?? 0, number));
       }
       return typeof value === 'number' ? value : fallback;
     }

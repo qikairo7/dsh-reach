@@ -8,9 +8,12 @@
 /security-boundaries/who-receives-your-queries-and-urls:
   en: e417f89860d458b0
   zh: 4a3f5ce9f4907e6b
+/security-boundaries/management-route-admission-and-throttling:
+  en: a22cc43638afbacb
+  zh: e6bfc17902e77373
 /security-boundaries/page-content-is-untrusted-input:
-  en: 1ab1bdc3785700c3
-  zh: 10bd678fb36b9d74
+  en: 77ea831bb63f32c7
+  zh: e17b0c249ac8e572
 /security-boundaries/private-network-block-on-direct-fetch:
   en: c597a4d47e265643
   zh: cbcba452fa567548
