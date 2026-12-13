@@ -1,0 +1,30 @@
+{
+  "case": "fetch-http-500",
+  "recordedAt": "2026-12-07T08:10:33.827Z",
+  "exchanges": [
+    {
+      "key": "71743c08bb9a9cdcb663b417",
+      "request": {
+        "method": "GET",
+        "url": "https://httpbin.org/status/500",
+        "body": null,
+        "headers": {
+          "user-agent": "dsh-reach/0.0.1",
+          "accept": "text/html,application/xhtml+xml,text/plain,*/*"
+        }
+      },
+      "response": {
+        "status": 500,
+        "headers": {
+          "access-control-allow-credentials": "true",
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "Retry-After, RateLimit, RateLimit-Policy, WWW-Authenticate",
+          "content-type": "text/html; charset=utf-8",
+          "date": "Mon, 07 Dec 2026 08:10:34 GMT",
+          "x-content-type-options": "nosniff"
+        },
+        "body": ""
+      }
+    }
+  ]
+}

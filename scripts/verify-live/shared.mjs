@@ -1,0 +1,247 @@
+#!/usr/bin/env node
+
+import { spawn } from 'node:child_process';
+import { access, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+
+export const ARTIFACT_ROOT = join(tmpdir(), 'dsh-reach-verify');
+export const VERDICT_CODES = Object.freeze({ VERIFIED: 0, 'NOT VERIFIED': 1, INCONCLUSIVE: 2 });
+export const TAIL_LINES = 20;
+export const TAIL_BYTES = 64 * 1024;
+export const EVIDENCE_BYTES = 32 * 1024;
+
+const SECRET_PATTERNS = Object.freeze([
+  /([?&](?:token|key|api_key|apikey|access_token)=)[^&\s"'`]+/giu,
+  /(Bearer\s+)[A-Za-z0-9._~+/=-]+/gu,
+  /((?:api[_-]?key|apikey|authorization|cookie|secret)\s*[:=]\s*)[^\s"',;]+/giu,
+]);
+const CLAIM_NAME = /^[A-Za-z0-9._-]{1,64}$/u;
+
+export function elapsed(started) {
+  return Number((process.hrtime.bigint() - started) / 1_000_000n);
+}
+
+export function delay(ms) {
+  return new Promise((settle) => setTimeout(settle, ms));
+}
+
+function tailBuffer(limit) {
+  let text = '';
+  return {
+    push(chunk) {
+      text += chunk;
+      if (text.length > limit) text = text.slice(text.length - limit);
+    },
+    text: () => text,
+  };
+}
+
+export function tailLines(text, count = TAIL_LINES) {
+  const lines = text.split(/\r?\n/u).filter((line) => line.trim() !== '');
+  return lines.slice(Math.max(0, lines.length - count)).join('\n');
+}
+
+export function redact(text) {
+  let next = text;
+  for (const pattern of SECRET_PATTERNS) next = next.replace(pattern, '$1[redacted]');
+  return next;
+}
+
+export function lastMatch(text, pattern) {
+  const lines = text.split(/\r?\n/u);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const match = pattern.exec(lines[index]);
+    if (match !== null) return match;
+  }
+  return null;
+}
+
+export function evidenceLine(metric, baseline, treatment, delta, threshold) {
+  return `${metric}：基线 ${baseline}；处理 ${treatment}；差值 ${delta}；阈值 ${threshold}`;
+}
+
+export function claimOf(raw, fallback) {
+  const claim = raw === undefined || raw === '' ? fallback : String(raw);
+  if (!CLAIM_NAME.test(claim)) throw new Error(`主张名只能用字母、数字、点、下划线与连字符：${claim}`);
+  return claim;
+}
+
+export function artifactDirOf(claim) {
+  return join(ARTIFACT_ROOT, claim);
+}
+
+function insideArtifacts(target) {
+  const root = `${resolve(ARTIFACT_ROOT)}${sep}`.toLowerCase();
+  return `${resolve(target)}${sep}`.toLowerCase().startsWith(root);
+}
+
+export async function removeQuietly(target) {
+  if (!insideArtifacts(target)) throw new Error(`拒绝删除 ${target}：它不在 ${ARTIFACT_ROOT} 底下`);
+  await rm(target, { recursive: true, force: true });
+}
+
+export async function pruneArtifactRoot() {
+  const entries = await readdir(ARTIFACT_ROOT).catch(() => []);
+  if (entries.length === 0) await rm(ARTIFACT_ROOT, { recursive: true, force: true });
+}
+
+export function finish(verdict, details) {
+  for (const line of details ?? []) console.log(line);
+  console.log(verdict);
+  process.exitCode = VERDICT_CODES[verdict];
+}
+
+export async function exists(path) {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function pathDirs() {
+  return (process.env.PATH ?? '').split(process.platform === 'win32' ? ';' : ':').filter((entry) => entry !== '');
+}
+
+async function findOnPath(names) {
+  for (const dir of pathDirs()) {
+    for (const name of names) {
+      const full = join(dir, name);
+      try {
+        const info = await stat(full);
+        if (info.isFile()) return full;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return undefined;
+}
+
+export async function resolveDsh() {
+  const configured = process.env.DSH_BIN;
+  if (configured !== undefined && configured !== '') return { command: configured, prefix: [], source: 'DSH_BIN' };
+  const shim = await findOnPath(process.platform === 'win32' ? ['dsh.cmd', 'dsh.ps1', 'dsh'] : ['dsh']);
+  if (shim === undefined) return undefined;
+  const entry = join(dirname(shim), 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
+  if (await exists(entry)) return { command: process.execPath, prefix: [entry], source: shim };
+  if (process.platform !== 'win32') return { command: shim, prefix: [], source: shim };
+  return { command: undefined, prefix: [], source: shim, reason: `${shim} 旁边找不到 node_modules/@deepseek-ai/dsh/lib/bin.js` };
+}
+
+export async function resolvePnpm() {
+  const configured = process.env.PNPM_BIN;
+  if (configured !== undefined && configured !== '') return { command: configured, prefix: [], source: 'PNPM_BIN' };
+  const shim = await findOnPath(process.platform === 'win32' ? ['pnpm.cmd', 'pnpm.ps1', 'pnpm'] : ['pnpm']);
+  if (shim === undefined) return undefined;
+  const entries = [
+    join(dirname(shim), 'node_modules', 'corepack', 'dist', 'pnpm.js'),
+    join(dirname(shim), 'node_modules', 'pnpm', 'bin', 'pnpm.cjs'),
+  ];
+  for (const entry of entries) {
+    if (await exists(entry)) return { command: process.execPath, prefix: [entry], source: shim };
+  }
+  if (process.platform !== 'win32') return { command: shim, prefix: [], source: shim };
+  return undefined;
+}
+
+export function runCapture(command, args, { cwd, env, timeoutMs }) {
+  const started = process.hrtime.bigint();
+  return new Promise((settle) => {
+    const out = tailBuffer(TAIL_BYTES);
+    const err = tailBuffer(TAIL_BYTES);
+    let timedOut = false;
+    let child;
+    try {
+      child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    } catch (error) {
+      settle({ code: -1, out: '', err: String(error?.message ?? error), ms: elapsed(started), timedOut: false });
+      return;
+    }
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, timeoutMs);
+    const done = (code) => {
+      clearTimeout(timer);
+      settle({ code, out: out.text(), err: err.text(), ms: elapsed(started), timedOut });
+    };
+    child.stdout.setEncoding('utf8').on('data', (chunk) => out.push(chunk));
+    child.stderr.setEncoding('utf8').on('data', (chunk) => err.push(chunk));
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      settle({ code: -1, out: out.text(), err: `${err.text()}${String(error?.message ?? error)}`, ms: elapsed(started), timedOut });
+    });
+    child.on('close', (code) => done(code ?? -1));
+  });
+}
+
+export async function runLogged(command, args, { cwd, env, logPath, timeoutMs }) {
+  const result = await runCapture(command, args, { cwd, env, timeoutMs });
+  const body = [`$ ${basename(command)} ${args.join(' ')}`, `exit ${result.code}`, '', result.out, result.err].join('\n');
+  await writeFile(logPath, `${body.trimEnd()}\n`, 'utf8');
+  return { ...result, logPath };
+}
+
+export function envFor(home, profile) {
+  return {
+    ...process.env,
+    DSH_HOME: home,
+    DSH_PROFILE: profile,
+    DSH_PROFILE_DIR: join(home, 'profiles', profile),
+  };
+}
+
+export function portOpen(port) {
+  if (!Number.isInteger(port) || port <= 0) return Promise.resolve(false);
+  return new Promise((settle) => {
+    const socket = connect({ port, host: '127.0.0.1' });
+    const done = (open) => {
+      socket.destroy();
+      settle(open);
+    };
+    socket.setTimeout(1_000);
+    socket.once('connect', () => done(true));
+    socket.once('timeout', () => done(false));
+    socket.once('error', () => done(false));
+  });
+}
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function stopProcess(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return { stopped: true, note: '没有进程号' };
+  if (!alive(pid)) return { stopped: true, note: '进程已经不在了' };
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    return { stopped: !alive(pid), note: '发不出 SIGTERM' };
+  }
+  for (let attempt = 0; attempt < 40 && alive(pid); attempt += 1) await delay(200);
+  if (alive(pid) && process.platform === 'win32') {
+    await runCapture('taskkill', ['/PID', String(pid), '/T', '/F'], { timeoutMs: 30_000 });
+  } else if (alive(pid)) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      return { stopped: !alive(pid), note: '发不出 SIGKILL' };
+    }
+  }
+  for (let attempt = 0; attempt < 40 && alive(pid); attempt += 1) await delay(200);
+  return { stopped: !alive(pid), note: alive(pid) ? `进程 ${pid} 还在` : '已停止' };
+}
+
+export async function readSession(sessionPath) {
+  const text = await readFile(sessionPath, 'utf8');
+  return JSON.parse(text);
+}

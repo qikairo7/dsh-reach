@@ -1,0 +1,78 @@
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { ANYSEARCH_DSH_CLIENT_ID } from '../../../src/providers/anysearchClient.ts';
+import { html, json } from './respond.mjs';
+
+export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+export const SEARCH_QUERY = 'deepseek harness';
+export const FETCH_URL = 'https://example.com/';
+export const FAKE_API_KEY = 'fake-test-credential';
+export const ANYSEARCH_CLIENT_ID = ANYSEARCH_DSH_CLIENT_ID;
+export const EXTRA_ENTRY_POINTS = ['searchAdvanced', 'extractMany', 'searchWithDomains'];
+
+const ANYSEARCH_SEARCH = {
+  code: 0,
+  data: { results: [{ url: 'https://a.example/one', title: 'A', snippet: 'alpha snippet', content: 'alpha content' }] },
+};
+
+const ANYSEARCH_FETCH = { code: 0, data: { url: FETCH_URL, title: 'Example', content: '# Example\n\nbody text' } };
+const KEENABLE_SEARCH = { results: [{ url: 'https://k.example/one', title: 'K', snippet: 'k snippet' }] };
+const KEENABLE_FETCH = { results: [{ url: FETCH_URL, title: 'Example', content: 'body text' }] };
+export const TAVILY_SEARCH = { results: [{ url: 'https://t.example/one', title: 'T', content: 't content' }] };
+const TAVILY_FETCH = { results: [{ url: FETCH_URL, raw_content: 'body text' }] };
+
+const FIRECRAWL_SEARCH = {
+  success: true,
+  data: { web: [{ url: 'https://f.example/one', title: 'F', description: 'f description' }] },
+};
+
+const FIRECRAWL_FETCH = { success: true, data: { markdown: 'body text', metadata: { url: FETCH_URL, statusCode: 200 } } };
+
+const CRAWL4AI_FETCH = {
+  tool: 'scrape',
+  request_id: 'req_fixture',
+  took_ms: 312,
+  usage: { credits: 0.1 },
+  data: { ok: true, markdown: '# Example Domain\n\nbody text', content_hash: 'fp_fixture' },
+};
+
+const CRAWL4AI_SEARCH = {
+  tool: 'search',
+  request_id: 'req_fixture',
+  took_ms: 304,
+  usage: { credits: 0.525 },
+  data: {
+    cached: true,
+    ms: 0,
+    n: 2,
+    usage: { units: 1, remaining_before: { concurrent: 1, credits_month: 2498, requests: 5, search: 18 } },
+  },
+  rows: [
+    { title: 'DeepSeek Harness guide', url: 'https://c.example/one', snippet: 'c snippet one', source: 'gg' },
+    { title: 'DeepSeek Harness notes', url: 'https://c.example/two', snippet: 'c snippet two', source: 'gg' },
+  ],
+};
+
+const ZHIHU_SEARCH = {
+  Code: 0,
+  Data: { Items: [{ Url: 'https://zhuanlan.zhihu.example/one', Title: 'Z', ContentText: 'zhihu body' }] },
+};
+
+const EXA_SEARCH = { results: [{ url: 'https://e.example/one', title: 'E', text: 'exa text' }] };
+const EXA_FETCH = { results: [{ url: FETCH_URL, text: 'body text from exa' }] };
+const HTTP_HTML = `<html><body><p>${'deepseek harness body '.repeat(80)}</p></body></html>`;
+
+const RESPONDS = (bodies) => Object.fromEntries(Object.entries(bodies).map(([method, body]) => [method, () => json(body)]));
+
+export const CASES = {
+  anysearch: { responds: RESPONDS({ search: ANYSEARCH_SEARCH, fetch: ANYSEARCH_FETCH }) },
+  keenable: { responds: RESPONDS({ search: KEENABLE_SEARCH, fetch: KEENABLE_FETCH }) },
+  tavily: { responds: RESPONDS({ search: TAVILY_SEARCH, fetch: TAVILY_FETCH }) },
+  firecrawl: { responds: RESPONDS({ search: FIRECRAWL_SEARCH, fetch: FIRECRAWL_FETCH }) },
+  'crawl4ai': { responds: RESPONDS({ search: CRAWL4AI_SEARCH, fetch: CRAWL4AI_FETCH }) },
+  zhihu: { responds: RESPONDS({ search: ZHIHU_SEARCH }) },
+  'zhihu-site': { responds: RESPONDS({ search: ZHIHU_SEARCH }) },
+  exa: { responds: RESPONDS({ search: EXA_SEARCH, fetch: EXA_FETCH }) },
+  http: { responds: { fetch: () => html(HTTP_HTML) } },
+};

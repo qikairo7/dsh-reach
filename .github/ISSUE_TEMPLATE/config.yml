@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 文档
+    url: https://github.com/qikairo7/dsh-reach-next/blob/main/docs/CONFIGURATION.md
+    about: 配置、来源和字段说明都在这里
+  - name: 安全问题
+    url: https://github.com/qikairo7/dsh-reach-next/blob/main/.github/SECURITY.md
+    about: 凭据泄漏、私网绕过这类问题按这里私下报，不要开公开 issue。

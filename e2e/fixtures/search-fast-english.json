@@ -1,0 +1,29 @@
+{
+  "case": "search-fast-english",
+  "syntheticSource": "Hand-authored for deterministic replay; no live response recorded",
+  "exchanges": [
+    {
+      "key": "7a32cd1c4e05813905a63d5b",
+      "request": {
+        "method": "POST",
+        "url": "https://api.keenable.ai/v1/search/public",
+        "body": "{\"query\":\"TypeScript 7 release notes\",\"snippet_max_length\":4000,\"disable_cards\":true,\"max_results\":10}",
+        "headers": {
+          "accept": "application/json",
+          "user-agent": "dsh-reach/0.0.1",
+          "x-keenable-title": "dsh-reach",
+          "content-type": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-fixture-source": "synthetic"
+        },
+        "body": "{\"query\":\"TypeScript 7 release notes\",\"mode\":\"pro\",\"results\":[{\"title\":\"Synthetic TypeScript release notes\",\"url\":\"https://example.com/typescript-release-notes\",\"description\":\"\",\"snippet\":\"Synthetic release note for deterministic replay.\",\"published_at\":\"2026-01-04T00:00:00Z\",\"acquired_at\":\"2026-01-04T00:00:00Z\"},{\"title\":\"Synthetic compiler migration guide\",\"url\":\"https://example.com/compiler-migration\",\"description\":\"\",\"snippet\":\"Hand-authored migration guidance.\",\"published_at\":\"2026-01-03T00:00:00Z\",\"acquired_at\":\"2026-01-04T00:00:00Z\"},{\"title\":\"Synthetic release checklist\",\"url\":\"https://example.org/release-checklist\",\"description\":\"\",\"snippet\":\"Hand-authored release checklist.\",\"published_at\":\"2026-01-02T00:00:00Z\",\"acquired_at\":\"2026-01-04T00:00:00Z\"}]}"
+      }
+    }
+  ]
+}

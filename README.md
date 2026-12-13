@@ -1,0 +1,64 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-light.png">
+  <img src="assets/wordmark.png" alt="DSH-Reach" width="300">
+</picture>
+
+### 在 DeepSeek Harness 中搜索网页、读原文、核对出处
+
+沿用 `web_search` 和 `web_fetch`，无需密钥即可开始。云端抓取默认关闭。
+
+[本地源码安装](#本地源码安装) · [操作指南](docs/GUIDE.md) · [配置参考](docs/CONFIGURATION.md) · [参与贡献](CONTRIBUTING.md)
+
+</div>
+
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/settings-dark.png">
+  <img src="assets/settings.png" alt="插件详情页中的搜索模式和服务开关" width="900">
+</picture>
+
+</div>
+
+在新会话里试试。
+
+```text
+请在 DeepSeek Harness 官方仓库中搜索插件安装文档。
+找到相关页面后，读取原文并在结论后附上链接。
+```
+
+## 本地源码安装
+
+先确认版本条件。
+
+<!-- gen:facts start -->
+
+需要 DSH `>=0.2.2-rc.5 <0.4.0-0`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
+<!-- gen:facts end -->
+
+在源码根目录执行以下命令。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+dsh plugin --profile web add .
+```
+
+`web` 是示例配置名。实际配置名不同时，换成你的配置名。重启 DSH 后在插件详情页的设置区确认插件已启用，云端抓取保持关闭。
+
+## 模式
+
+- 搜索默认自动，按问题逐步补充来源。也可以改成逐家快速查找，或综合多家结果。
+- 抓取默认快速。两种方式都先尝试本机直连，另一档优先抽取正文。
+- 云端抓取默认关闭。开启后只接受公开 URL。私网地址、签名与凭据参数、登录墙和挑战页会被拒绝。
+
+## 免费边界与隐私
+
+- 默认免密钥使用。AnySearch、Keenable、Tavily、Firecrawl 和 Exa 走免密钥通道，但仍受每日免费额度或服务端限流约束。填写 Key 不会扩大自动路径的免费额度。
+- 知乎需要 Access Secret。全网与站内是两组独立的自然日额度，任一组不足就跳过。
+- `Crawl4AI` 被免费预算拦截，不发送请求。自动路由没有付费兜底，额度用尽时失败或换下一个免费来源。
+- 查询词和网址只在对应来源真实执行时离开本机。实际出网主机见[安全边界](docs/requirements/SAFETY.md)。
+
+项目使用 [MIT 许可](LICENSE)。

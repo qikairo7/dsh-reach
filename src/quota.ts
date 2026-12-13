@@ -1,0 +1,357 @@
+import type { KeyResolver } from './credentials.ts';
+import { joinURL, requestJSON } from './http.ts';
+import { MAX_TEST_TIMEOUT_MS, type HealthProviders, type HealthSettings, type ProviderConfig, requestError } from './probe.ts';
+import { providerSettings } from './settings.ts';
+import {
+  beijingDayKey,
+  nextUsageObservation,
+  readProviderUsage,
+  readQuotaReading,
+  recordQuotaObservation,
+  recordQuotaReading,
+} from './quotaStore.ts';
+
+interface TavilyQuotaResponse {
+  readonly key?: { readonly usage?: unknown; readonly limit?: unknown };
+  readonly account?: {
+    readonly current_plan?: unknown;
+    readonly plan_usage?: unknown;
+    readonly plan_limit?: unknown;
+    readonly paygo_limit?: unknown;
+    readonly paygo_usage?: unknown;
+  };
+}
+
+interface ZhihuQuotaItem {
+  readonly [field: string]: unknown;
+}
+
+interface ZhihuQuotaResponse {
+  readonly Data?: readonly ZhihuQuotaItem[];
+}
+
+interface FirecrawlQuotaResponse {
+  readonly data?: { readonly remainingCredits?: unknown; readonly planCredits?: unknown };
+}
+
+interface Crawl4aiQuotaResponse {
+  readonly credits?: unknown;
+  readonly plan?: unknown;
+  readonly balance?: {
+    readonly credits?: unknown;
+    readonly remaining?: unknown;
+    readonly plan?: unknown;
+  };
+}
+
+export const QUOTA_PROVIDER_IDS = [
+  'anysearch',
+  'keenable',
+  'tavily',
+  'exa',
+  'firecrawl',
+  'crawl4ai',
+  'zhihu',
+  'zhihu-site',
+  'http',
+] as const;
+
+export type QuotaProviderId = (typeof QUOTA_PROVIDER_IDS)[number];
+
+const QUOTA_PROVIDERS: ReadonlySet<string> = new Set(QUOTA_PROVIDER_IDS);
+
+export function isQuotaProviderId(value: string): value is QuotaProviderId {
+  return QUOTA_PROVIDERS.has(value);
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  const parsed = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function remainingFrom(limit: number | undefined, used: number | undefined): number | undefined {
+  return limit !== undefined && limit > 0 && used !== undefined ? Math.max(0, limit - used) : undefined;
+}
+
+export function parseTavilyQuota(data: TavilyQuotaResponse | undefined, providerId: string) {
+  const usage = finiteNumber(data?.key?.usage);
+  const limit = finiteNumber(data?.key?.limit);
+  const planUsage = finiteNumber(data?.account?.plan_usage);
+  const planLimit = finiteNumber(data?.account?.plan_limit);
+  const paygoLimit = finiteNumber(data?.account?.paygo_limit);
+  const paygoUsage = finiteNumber(data?.account?.paygo_usage);
+  const currentPlan = typeof data?.account?.current_plan === 'string' ? data.account.current_plan.trim() : '';
+  const keyRemaining = remainingFrom(limit, usage);
+  const planRemaining = remainingFrom(planLimit, planUsage);
+  const remaining = planRemaining ?? keyRemaining;
+  const explicitFree = currentPlan.toLowerCase() === 'free';
+  const paygoDisabled = paygoLimit === 0 && paygoUsage === 0;
+  const freeEligible = explicitFree && paygoDisabled && remaining !== undefined && remaining > 0;
+  return {
+    ok: true,
+    providerId,
+    remaining,
+    limit: planLimit !== undefined && planLimit > 0 ? planLimit : limit !== undefined && limit > 0 ? limit : undefined,
+    used: planLimit !== undefined && planLimit > 0 ? planUsage : usage,
+    currentPlan: currentPlan.length > 0 ? currentPlan : undefined,
+    paygoLimit,
+    paygoUsage,
+    freeEligible,
+    access: freeEligible ? 'account-free' : 'keyless',
+    reason: freeEligible
+      ? 'The account reports the Free plan with pay-as-you-go disabled and remaining credits.'
+      : 'Account credits are not proven to be free; automatic routing uses Tavily keyless access instead.',
+  };
+}
+
+export function parseZhihuQuota(data: ZhihuQuotaResponse | undefined, providerId: string) {
+  const items = Array.isArray(data?.Data) ? data.Data : [];
+  const readingFor = (apiId: string) => {
+    const item = items.find((candidate) => candidate?.APIID === apiId);
+    return {
+      remaining: finiteNumber(item?.RemainingQuota),
+      limit: finiteNumber(item?.TotalQuota),
+      used: finiteNumber(item?.TotalUsed),
+    };
+  };
+  const global = readingFor('global_search');
+  const site = readingFor('zhihu_search');
+  return {
+    ok: true,
+    providerId,
+    period: 'natural-day',
+    timeZone: 'Asia/Shanghai',
+    freeEligible: {
+      global: global.remaining !== undefined && global.remaining > 0,
+      site: site.remaining !== undefined && site.remaining > 0,
+    },
+    global,
+    site,
+  };
+}
+
+export function parseFirecrawlQuota(data: FirecrawlQuotaResponse | undefined, providerId: string) {
+  return {
+    ok: true,
+    providerId,
+    remaining: typeof data?.data?.remainingCredits === 'number' ? data.data.remainingCredits : undefined,
+    limit: typeof data?.data?.planCredits === 'number' ? data.data.planCredits : undefined,
+    freeEligible: false,
+    reason: 'Firecrawl planCredits and remainingCredits do not identify which credits are free.',
+  };
+}
+
+export function parseCrawl4aiQuota(data: Crawl4aiQuotaResponse | undefined, providerId: string) {
+  const plan = typeof data?.plan === 'string' ? data.plan : typeof data?.balance?.plan === 'string' ? data.balance.plan : undefined;
+  return {
+    ok: true,
+    providerId,
+    remaining: finiteNumber(data?.credits ?? data?.balance?.credits ?? data?.balance?.remaining),
+    plan,
+    freeEligible: false,
+    reason: 'Crawl4AI balance combines monthly plan credits and purchased credits, so the free portion is not distinguishable.',
+  };
+}
+
+interface QuotaContext {
+  readonly providerId: QuotaProviderId;
+  readonly config: ProviderConfig | undefined;
+  readonly settings: () => HealthSettings;
+  readonly resolveKey: KeyResolver;
+  readonly providers: HealthProviders | undefined;
+  readonly signal?: AbortSignal;
+}
+
+type QuotaProbe = (context: QuotaContext) => Promise<unknown>;
+
+async function requiredKey({ config, resolveKey }: QuotaContext): Promise<string> {
+  const apiKey = await resolveKey(config?.apiKeyEnv);
+  if (apiKey === undefined) throw requestError('Provider API key is not configured', 'WEB_PROVIDER_UNAVAILABLE');
+  return apiKey;
+}
+
+function anysearchQuota({ providerId }: QuotaContext) {
+  return Promise.resolve({
+    ok: true,
+    providerId,
+    access: 'keyless',
+    freeEligible: true,
+    period: 'utc-day',
+    freePath: 'anonymous',
+    reason: 'Automatic calls must omit Authorization so they use AnySearch anonymous daily quota, not Pro credits.',
+  });
+}
+
+function keenableQuota({ providerId }: QuotaContext) {
+  const cached = readProviderUsage(providerId);
+  return Promise.resolve({
+    ...cached,
+    ok: true,
+    providerId,
+    access: 'keyless',
+    freeEligible: true,
+    freePath: 'keyless',
+    balanceMixed: true,
+    balanceLagging: true,
+    cached: true,
+    reason: 'Keyless Keenable requests are free; account balance and credits mix allowance with prepaid funds.',
+  });
+}
+
+function exaQuota({ providerId }: QuotaContext) {
+  return Promise.reject(
+    requestError(
+      'Exa credit balance mixes monthly free credits with prepaid credits; automatic free use cannot be verified',
+      'WEB_PROVIDER_UNAVAILABLE',
+    ),
+  ).catch((error: unknown) => {
+    throw Object.assign(error as Error, { providerId });
+  });
+}
+
+async function tavilyQuota(context: QuotaContext) {
+  const apiKey = await requiredKey(context);
+  const { data } = await requestJSON<TavilyQuotaResponse>(joinURL(context.config?.baseURL ?? '', '/usage'), {
+    headers: { authorization: `Bearer ${apiKey}` },
+    signal: context.signal,
+    timeoutMs: MAX_TEST_TIMEOUT_MS,
+    provider: 'Tavily',
+    operation: 'usage',
+  });
+  return parseTavilyQuota(data, context.providerId);
+}
+
+async function zhihuQuota(context: QuotaContext) {
+  const apiKey = await requiredKey(context);
+  const now = Math.floor(Date.now() / 1_000);
+  const url = `${joinURL(context.config?.baseURL ?? '', '/api/v1/quota')}?APIIDs=${encodeURIComponent('global_search,zhihu_search')}`;
+  const { data } = await requestJSON<ZhihuQuotaResponse>(url, {
+    headers: {
+      authorization: `Bearer ${apiKey}`,
+      'x-request-timestamp': String(now),
+    },
+    signal: context.signal,
+    timeoutMs: MAX_TEST_TIMEOUT_MS,
+    provider: 'Zhihu',
+    operation: 'quota',
+  });
+  return parseZhihuQuota(data, context.providerId);
+}
+
+async function firecrawlQuota(context: QuotaContext) {
+  const apiKey = await requiredKey(context);
+  const { data } = await requestJSON<FirecrawlQuotaResponse>(joinURL(context.config?.baseURL ?? '', '/v2/team/credit-usage'), {
+    headers: { authorization: `Bearer ${apiKey}` },
+    signal: context.signal,
+    timeoutMs: MAX_TEST_TIMEOUT_MS,
+    provider: 'Firecrawl',
+    operation: 'usage',
+  });
+  return parseFirecrawlQuota(data, context.providerId);
+}
+
+async function crawl4aiQuota(context: QuotaContext) {
+  await requiredKey(context);
+  return {
+    ok: true,
+    providerId: context.providerId,
+    access: 'blocked',
+    remaining: undefined,
+    plan: undefined,
+    freeEligible: false,
+    reason:
+      'Crawl4AI balance combines monthly plan credits and purchased credits, so the free portion is not distinguishable; no balance request is sent.',
+  };
+}
+
+function localQuota({ providerId }: QuotaContext) {
+  return Promise.resolve({
+    ok: true,
+    providerId,
+    access: 'local',
+    freeEligible: true,
+    reason: 'Direct HTTP does not spend a third-party account balance.',
+  });
+}
+
+const QUOTA_PROBES: Record<QuotaProviderId, QuotaProbe> = {
+  anysearch: anysearchQuota,
+  keenable: keenableQuota,
+  tavily: tavilyQuota,
+  exa: exaQuota,
+  firecrawl: firecrawlQuota,
+  crawl4ai: crawl4aiQuota,
+  zhihu: zhihuQuota,
+  'zhihu-site': zhihuQuota,
+  http: localQuota,
+};
+
+function quotaCacheKey(providerId: QuotaProviderId, config: ProviderConfig | undefined): string {
+  return `${providerId}|${config?.apiKeyEnv ?? ''}|${config?.baseURL ?? ''}`;
+}
+
+function observeZhihuBuckets(providerId: QuotaProviderId, reading: unknown, now: number): void {
+  if (providerId !== 'zhihu' && providerId !== 'zhihu-site') return;
+  if (reading === null || typeof reading !== 'object') return;
+  const grouped = reading as {
+    readonly global?: { readonly remaining?: unknown; readonly limit?: unknown; readonly used?: unknown };
+    readonly site?: { readonly remaining?: unknown; readonly limit?: unknown; readonly used?: unknown };
+  };
+  const period = beijingDayKey(now);
+  for (const bucket of ['global', 'site'] as const) {
+    const value = grouped[bucket];
+    const remaining = finiteNumber(value?.remaining);
+    if (remaining === undefined) continue;
+    recordQuotaObservation({
+      providerId: 'zhihu',
+      bucket,
+      period,
+      remaining,
+      limit: finiteNumber(value?.limit),
+      used: finiteNumber(value?.used),
+      at: now,
+      observed: nextUsageObservation(),
+      freeEligible: remaining > 0,
+      reason: 'Zhihu quota is a natural-day free bucket reported by the official quota endpoint.',
+    });
+  }
+}
+
+export async function fetchProviderQuota(
+  providerId: string,
+  deps: {
+    settings: () => HealthSettings;
+    resolveKey: KeyResolver;
+    providers: HealthProviders | undefined;
+    signal?: AbortSignal;
+    now?: () => number;
+    cacheTtlMs?: number;
+  },
+) {
+  if (!isQuotaProviderId(providerId)) {
+    throw requestError('This provider does not expose a quota endpoint', 'WEB_PROVIDER_UNAVAILABLE');
+  }
+  const config = providerSettings(deps.settings(), providerId) as ProviderConfig | undefined;
+  if (config?.enabled === false) {
+    throw requestError('Provider is disabled', 'WEB_PROVIDER_UNAVAILABLE');
+  }
+  const now = deps.now?.() ?? Date.now();
+  const cacheTtlMs = deps.cacheTtlMs ?? 60_000;
+  const cacheKey = quotaCacheKey(providerId, config);
+  const cacheable = providerId !== 'keenable' && providerId !== 'anysearch' && providerId !== 'http';
+  const cached = cacheable ? readQuotaReading(cacheKey, now, cacheTtlMs) : undefined;
+  if (cached !== undefined) {
+    return cached !== null && typeof cached === 'object' ? { ...cached, cached: true } : cached;
+  }
+  const reading = await QUOTA_PROBES[providerId]({
+    providerId,
+    config,
+    settings: deps.settings,
+    resolveKey: deps.resolveKey,
+    providers: deps.providers,
+    signal: deps.signal,
+  });
+  if (cacheable) recordQuotaReading(cacheKey, reading, now);
+  observeZhihuBuckets(providerId, reading, now);
+  return reading;
+}

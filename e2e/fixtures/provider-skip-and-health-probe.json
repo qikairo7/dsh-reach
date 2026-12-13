@@ -1,0 +1,5 @@
+{
+  "case": "provider-skip-and-health-probe",
+  "syntheticSource": "Hand-authored for deterministic replay; no live response recorded",
+  "exchanges": []
+}

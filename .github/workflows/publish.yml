@@ -1,0 +1,187 @@
+name: 10. Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Create tag and GitHub Release'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Resolve target commit
+        id: target
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_SHA: ${{ github.sha }}
+          EXPECTED_REPOSITORY: ${{ github.repository_owner }}/dsh-reach-next
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::manual publishing must be dispatched from refs/heads/main, got $GITHUB_REF" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_REPOSITORY" != "$EXPECTED_REPOSITORY" ]]; then
+            echo "::error::publishing target must be $EXPECTED_REPOSITORY, got $GITHUB_REPOSITORY" >&2
+            exit 1
+          fi
+          MAIN_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
+          if [[ -z "$REQUESTED_SHA" || "$REQUESTED_SHA" != "$MAIN_SHA" ]]; then
+            echo "::error::requested commit ${REQUESTED_SHA:-missing} is not the exact current main $MAIN_SHA" >&2
+            exit 1
+          fi
+          echo "sha=$MAIN_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the latest successful check workflow run on main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          RUNS_JSON=$(gh api --paginate --slurp \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/check.yml/runs?branch=main&event=push&head_sha=${SHA}&per_page=100")
+          LATEST=$(jq -cer --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" '
+            [
+              .[] | .workflow_runs[]?
+              | select(.head_sha == $sha)
+              | select(.head_branch == "main")
+              | select(.event == "push")
+              | select(.path == ".github/workflows/check.yml")
+              | select(.head_repository.full_name == $repo)
+            ]
+            | sort_by(.id)
+            | last
+            | if . == null then empty else {status, conclusion, run_attempt} end
+          ' <<<"$RUNS_JSON" 2>/dev/null || true)
+          if [[ -z "$LATEST" ]]; then
+            echo "::error::no .github/workflows/check.yml push run exists for $SHA on main" >&2
+            exit 1
+          fi
+          result=$(jq -r '"\(.status):\(.conclusion // "none")"' <<<"$LATEST")
+          if [[ "$result" != "completed:success" ]]; then
+            echo "::error::the latest check.yml run for $SHA is $result, expected completed:success" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 11.28.5
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+
+      - name: Decide the next version and whether to release
+        id: version
+        shell: bash
+        env:
+          SHA: ${{ steps.target.outputs.sha }}
+          EVENT: workflow_dispatch
+          INPUT_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish || 'false' }}
+        run: |
+          set -euo pipefail
+          node scripts/publish-release.mjs plan latest "$SHA" "$EVENT" "${INPUT_PUBLISH:-false}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate the release notes
+        if: steps.version.outputs.action != 'skip'
+        shell: bash
+        env:
+          PREV_TAG: ${{ steps.version.outputs.prev }}
+          SHA: ${{ steps.target.outputs.sha }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: node scripts/release-notes.mjs "$PREV_TAG" "$SHA" "$VERSION" > notes.md
+
+      - name: Bump the working copy version
+        if: steps.version.outputs.action != 'skip'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+
+      - name: Install dependencies
+        if: steps.version.outputs.action != 'skip'
+        shell: bash
+        run: pnpm install --frozen-lockfile
+
+      - name: Pack the installable tarball
+        id: pack
+        if: steps.version.outputs.action != 'skip'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p pack
+          pnpm build
+          pnpm pack --pack-destination pack
+          TARBALL=$(find pack -maxdepth 1 -name '*.tgz' -print -quit)
+          if [[ -z "$TARBALL" ]]; then
+            echo "::error::pnpm pack produced no tarball" >&2
+            exit 1
+          fi
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+          ls -l "$TARBALL"
+
+      - name: Smoke check the tarball entries
+        if: steps.version.outputs.action != 'skip'
+        shell: bash
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          TMP=$(mktemp -d)
+          tar -xzf "$TARBALL" -C "$TMP"
+          node --check "$TMP/package/dist/index.js"
+          node --check "$TMP/package/dist/client.js"
+
+      - name: Generate SHA256SUMS
+        if: steps.version.outputs.action != 'skip'
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd pack && sha256sum -- *.tgz > SHA256SUMS)
+          cat pack/SHA256SUMS
+
+      - name: Tag and create the GitHub Release
+        if: steps.version.outputs.action == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish || 'false' }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ steps.target.outputs.sha }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" != "workflow_dispatch" || "$INPUT_PUBLISH" != "true" ]]; then
+            echo "::error::publishing requires an explicit manual workflow_dispatch with publish=true" >&2
+            exit 1
+          fi
+          MAIN_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
+          if [[ -z "$MAIN_SHA" || "$MAIN_SHA" != "$SHA" ]]; then
+            echo "::error::main moved from ${SHA} to ${MAIN_SHA:-missing} before tag and Release creation" >&2
+            exit 1
+          fi
+          node scripts/publish-release.mjs tag "$TAG" "$SHA"
+          node scripts/publish-release.mjs release "$TAG" notes.md "$TARBALL" pack/SHA256SUMS

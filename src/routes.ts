@@ -1,0 +1,198 @@
+import type { Context } from '@deepseek-ai/cordis';
+import type { KeyResolver } from './credentials.ts';
+import { fetchProviderQuota } from './quota.ts';
+import { isRecord, type HealthProviders, type HealthSettings, type ProviderProbe } from './probe.ts';
+import { sendJSON, trustCheck, untrusted, type RouteRequest, type RouteResponse, type TrustCheck } from './trust.ts';
+
+const MAX_REQUEST_BODY_BYTES = 8_192;
+const RATE_LIMIT_PER_SECOND = 1;
+const RATE_LIMIT_BURST = 3;
+const QUOTA_CACHE_WINDOW_MS = 3_000;
+const HEALTH_PATH = '/dsh-reach/health';
+const QUOTAS_PATH = '/dsh-reach/quotas';
+
+type TokenBucket = () => boolean;
+
+function tokenBucket(now: () => number, perSecond = RATE_LIMIT_PER_SECOND, burst = RATE_LIMIT_BURST): TokenBucket {
+  let tokens = burst;
+  let updatedAt = now();
+  return () => {
+    const at = now();
+    const elapsed = at - updatedAt;
+    if (elapsed > 0) {
+      tokens = Math.min(burst, tokens + (elapsed / 1_000) * perSecond);
+      updatedAt = at;
+    }
+    if (tokens < 1) return false;
+    tokens -= 1;
+    return true;
+  };
+}
+
+function rateLimited(allow: TokenBucket, res: RouteResponse): boolean {
+  if (allow()) return false;
+  sendJSON(res, 429, { ok: false, code: 'WEB_RATE_LIMITED' });
+  return true;
+}
+
+interface QuotaReading {
+  readonly reading: unknown;
+  readonly at: number;
+}
+
+function shortLivedQuota(store: Map<string, QuotaReading>, providerId: string, at: number): unknown | undefined {
+  const entry = store.get(providerId);
+  if (entry === undefined) return undefined;
+  if (at - entry.at >= QUOTA_CACHE_WINDOW_MS) {
+    store.delete(providerId);
+    return undefined;
+  }
+  return entry.reading;
+}
+
+interface RouteRegistration {
+  readonly kind: 'exact';
+  readonly path: string;
+  handler(req: RouteRequest, res: RouteResponse): Promise<void>;
+}
+
+interface WebServerService {
+  register(route: RouteRegistration): () => void;
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    readonly webServer: WebServerService;
+  }
+}
+
+type ErrorLike = { readonly code?: unknown; readonly message?: unknown };
+
+export interface ManagementRoutesOptions {
+  readonly settings: () => HealthSettings;
+  readonly resolveKey: KeyResolver;
+  readonly providers?: HealthProviders;
+  readonly now?: () => number;
+}
+
+function isErrorLike(value: unknown): value is ErrorLike {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+
+async function readJSON(req: RouteRequest): Promise<unknown> {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk.toString();
+    if (Buffer.byteLength(body) > MAX_REQUEST_BODY_BYTES) {
+      throw Object.assign(new Error('request body is too large'), { code: 'bad-request' });
+    }
+  }
+  if (body.length === 0) throw Object.assign(new Error('request body is empty'), { code: 'bad-request' });
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw Object.assign(new Error('request body is not valid JSON'), { code: 'bad-request' });
+  }
+}
+
+function allowPost(req: RouteRequest, res: RouteResponse, trust: TrustCheck): boolean {
+  if (req.method !== 'POST') {
+    sendJSON(res, 405, { ok: false, code: 'bad-request', message: 'method must be POST' });
+    return false;
+  }
+  return !untrusted(res, trust, req);
+}
+
+function failurePayload(error: unknown, extra: Record<string, unknown> = {}) {
+  const problem: ErrorLike = isErrorLike(error) ? error : { message: error };
+  return {
+    ok: false,
+    ...extra,
+    code: typeof problem.code === 'string' ? problem.code : 'WEB_PROVIDER_ERROR',
+    message: String(problem.message ?? problem),
+  };
+}
+
+export function registerManagementRoutes(ctx: Context, { settings, resolveKey, providers, now = Date.now }: ManagementRoutesOptions): void {
+  if (typeof ctx?.inject !== 'function') return;
+  ctx.inject(['webServer'], (webCtx) => {
+    const trust = trustCheck(webCtx);
+    const quotaReadings = new Map<string, QuotaReading>();
+    const quotasLimit = tokenBucket(now);
+    const disposers = [
+      webCtx.webServer.register({
+        kind: 'exact',
+        path: QUOTAS_PATH,
+        async handler(req, res) {
+          if (rateLimited(quotasLimit, res)) return;
+          if (!allowPost(req, res, trust)) return;
+          try {
+            const payload = await readJSON(req);
+            const providerIds = isRecord(payload) && Array.isArray(payload.providerIds) ? payload.providerIds : [];
+            const values: Record<string, unknown> = {};
+            for (const providerId of providerIds) {
+              if (typeof providerId !== 'string') continue;
+              try {
+                const cached = shortLivedQuota(quotaReadings, providerId, now());
+                if (cached !== undefined) {
+                  values[providerId] = cached;
+                  continue;
+                }
+                const reading = await fetchProviderQuota(providerId, { settings, resolveKey, providers });
+                if (!(isRecord(reading) && reading.cached === true)) quotaReadings.set(providerId, { reading, at: now() });
+                values[providerId] = reading;
+              } catch (error) {
+                values[providerId] = failurePayload(error, { providerId });
+              }
+            }
+            sendJSON(res, 200, { ok: true, providers: values });
+          } catch (error) {
+            sendJSON(res, 200, failurePayload(error));
+          }
+        },
+      }),
+    ];
+    return () => {
+      for (const dispose of disposers) dispose();
+    };
+  });
+}
+
+export function registerHealthRoute(
+  ctx: Context,
+  { probe, now = Date.now }: { readonly probe: ProviderProbe; readonly now?: () => number },
+): void {
+  if (typeof ctx?.inject !== 'function') return;
+  ctx.inject(['webServer'], (webCtx) => {
+    const trust = trustCheck(webCtx);
+    const healthLimit = tokenBucket(now);
+    const dispose = webCtx.webServer.register({
+      kind: 'exact',
+      path: HEALTH_PATH,
+      async handler(req, res) {
+        if (rateLimited(healthLimit, res)) return;
+        if (!allowPost(req, res, trust)) return;
+        let payload: unknown;
+        try {
+          payload = await readJSON(req);
+        } catch (error) {
+          sendJSON(res, 400, { ok: false, code: 'bad-request', message: String(error instanceof Error ? error.message : error) });
+          return;
+        }
+        const providerId = isRecord(payload) && typeof payload.providerId === 'string' ? payload.providerId : '';
+        if (providerId.length === 0) {
+          sendJSON(res, 400, { ok: false, code: 'bad-request', message: 'providerId is required' });
+          return;
+        }
+        try {
+          const capability = isRecord(payload) ? payload.capability : undefined;
+          const result = await probe(providerId, capability);
+          sendJSON(res, 200, { ...result, providerId });
+        } catch (error) {
+          sendJSON(res, 200, failurePayload(error, { providerId }));
+        }
+      },
+    });
+    return dispose;
+  });
+}

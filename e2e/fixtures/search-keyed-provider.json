@@ -1,0 +1,29 @@
+{
+  "case": "search-keyed-provider",
+  "syntheticSource": "Hand-authored for deterministic replay; no live response recorded",
+  "exchanges": [
+    {
+      "key": "7498782e33e81ac961c8ba30",
+      "request": {
+        "method": "POST",
+        "url": "https://api.tavily.com/search",
+        "body": "{\"query\":\"TypeScript 7 release notes\",\"search_depth\":\"basic\",\"max_results\":5,\"include_answer\":true,\"include_raw_content\":true,\"language\":\"en\",\"topic\":\"news\",\"time_range\":\"week\",\"include_published_date\":true}",
+        "headers": {
+          "accept": "application/json",
+          "content-type": "application/json",
+          "user-agent": "dsh-reach/0.2.0",
+          "x-tavily-access-mode": "keyless"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-fixture-source": "synthetic"
+        },
+        "body": "{\"answer\":\"Synthetic answer\",\"results\":[{\"title\":\"Synthetic TypeScript release notes\",\"url\":\"https://example.com/typescript-release-notes\",\"content\":\"Synthetic release note content.\",\"raw_content\":\"Synthetic release note content.\",\"published_date\":\"2026-01-02T00:00:00Z\"}]}"
+      }
+    }
+  ]
+}

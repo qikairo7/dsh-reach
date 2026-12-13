@@ -1,0 +1,29 @@
+{
+  "case": "quota-firecrawl",
+  "recordedAt": "2026-12-10T09:21:45.980Z",
+  "exchanges": [
+    {
+      "key": "f43524c5c63c3ecda801c6cc",
+      "request": {
+        "method": "GET",
+        "url": "https://api.firecrawl.dev/v2/team/credit-usage",
+        "body": null,
+        "headers": {
+          "accept": "application/json",
+          "authorization": "<redacted>"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json; charset=utf-8",
+          "date": "Thu, 10 Dec 2026 09:21:51 GMT",
+          "etag": "W/\"a2-N7mGA9RHYfxmQ2yVIPQXWDjw/7I\"",
+          "x-response-time": "97.729ms"
+        },
+        "body": "{\"success\":true,\"data\":{\"remainingCredits\":1375,\"planCredits\":1000,\"billingPeriodStart\":\"2026-11-30T11:17:32.819Z\",\"billingPeriodEnd\":\"2026-12-30T11:17:32.819Z\"}}"
+      }
+    }
+  ]
+}

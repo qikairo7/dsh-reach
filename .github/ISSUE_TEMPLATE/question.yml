@@ -1,0 +1,39 @@
+name: ❓ 问题咨询
+description: 使用或配置问题咨询
+title: '[咨询] '
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: 贡献说明见 [CONTRIBUTING.md](https://github.com/qikairo7/dsh-reach-next/blob/main/CONTRIBUTING.md)。
+
+  - type: dropdown
+    id: question-type
+    attributes:
+      label: 问题类别
+      description: 选最接近的一类
+      options:
+        - 使用方式
+        - 配置与凭据
+        - 兼容性
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: question
+    attributes:
+      label: 你的问题
+      description: 清楚描述你的问题
+      placeholder: 例如：Tavily 的 Key 怎么填？
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 背景信息
+      description: 可选。你试过什么、用的环境、结果如何。贴日志或截图时先删掉 Key、Cookie 和登录态
+      placeholder: 可选
+    validations:
+      required: false
