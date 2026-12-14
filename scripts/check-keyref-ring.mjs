@@ -35,35 +35,25 @@ const FAILURES = {
   unknown: () => new Error('network down'),
 };
 const KEYLESS_PROVIDERS = new Set(['http', 'exa']);
+const EMPTY_RESULT = { sources: [], truncated: false };
+const PRIMARY = fakeSearchProvider('fake', [], { result: EMPTY_RESULT });
 
-function answering(key, calls) {
-  return {
-    id: 'fake',
-    available: () => true,
-    ready: async () => true,
-    async search() {
-      calls.push(key);
-      return { sources: [{ url: `https://${key}.example/` }], truncated: false };
-    },
-  };
+function keyringScenario({ keys, clock, primary, providerFor }) {
+  return createMultiKeyProvider({
+    slots: new AsyncLocalStorage(),
+    clock,
+    provider: primary,
+    factory: providerFor,
+    resolveKeys: async () => keys,
+  });
 }
 
 function rotating(error, calls, keys) {
-  return createMultiKeyProvider({
-    slots: new AsyncLocalStorage(),
+  return keyringScenario({
+    keys,
     clock: Date.now,
-    provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
-    factory: (key) => ({
-      id: 'fake',
-      available: () => true,
-      ready: async () => true,
-      async search() {
-        calls.push(key);
-        if (key === keys[0]) throw error;
-        return { sources: [{ url: `https://${key}.example/` }], truncated: false };
-      },
-    }),
-    resolveKeys: async () => keys,
+    primary: PRIMARY,
+    providerFor: (key) => fakeSearchProvider(key, calls, key === keys[0] ? { fail: error } : {}),
   });
 }
 
@@ -76,12 +66,10 @@ async function c9RotationTruthTable() {
     equal(shouldRotateKey(error), rotatingClasses.includes(failureClass), `shouldRotateKey disagrees with the table for ${failureClass}`);
     const wrapped = rotating(error, calls, keys);
     const expected = rotatingClasses.includes(failureClass) ? ['first', 'second'] : ['first'];
-    let thrown;
-    try {
-      await wrapped.search({ query: 'q' });
-    } catch (caught) {
-      thrown = caught;
-    }
+    const thrown = await wrapped.search({ query: 'q' }).then(
+      () => undefined,
+      (caught) => caught,
+    );
     same(calls, expected, `${failureClass} rotated the wrong way`);
     if (rotatingClasses.includes(failureClass)) {
       equal(thrown, undefined, `a ${failureClass} failure kept the second key from answering`);
@@ -115,18 +103,13 @@ async function c10RingStopsAtTheFirstGap() {
   process.env.GATE_FAKE_GAP_3 = 'fake-third';
   try {
     const resolve = createKeyResolver({});
-    same(await resolve.all('GATE_FAKE_GAP'), [], 'a missing primary key did not stop the ring, so leftover numbered keys rejoined it');
-    const wrapped = createMultiKeyProvider({
-      slots: new AsyncLocalStorage(),
+    const keys = await resolve.all('GATE_FAKE_GAP');
+    same(keys, [], 'a missing primary key did not stop the ring, so leftover numbered keys rejoined it');
+    const wrapped = keyringScenario({
+      keys,
       clock: Date.now,
-      provider: { id: 'fake', available: () => true, ready: async () => false, search: async () => ({ sources: [], truncated: false }) },
-      factory: () => ({
-        id: 'fake',
-        available: () => true,
-        ready: async () => true,
-        search: async () => ({ sources: [], truncated: false }),
-      }),
-      resolveKeys: () => resolve.all('GATE_FAKE_GAP'),
+      primary: { ...PRIMARY, ready: async () => false },
+      providerFor: () => fakeSearchProvider('fake', [], { result: EMPTY_RESULT }),
     });
     equal(await wrapped.ready(), false, 'numbered leftovers made a keyless provider report itself ready');
   } finally {
@@ -155,28 +138,21 @@ async function c10RingStopsAtTheFirstGap() {
 
 async function c11KeyedCooldownReachesTheRouter() {
   const cooldown = { available: () => false };
-  const wrapped = createMultiKeyProvider({
-    slots: new AsyncLocalStorage(),
+  const wrapped = keyringScenario({
+    keys: ['fake-key'],
     clock: Date.now,
-    provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
-    factory: () => ({ ...cooldown, id: 'fake', ready: async () => true, search: async () => ({ sources: [], truncated: false }) }),
-    resolveKeys: async () => ['fake-key'],
+    primary: PRIMARY,
+    providerFor: () => ({ ...PRIMARY, available: cooldown.available }),
   });
   equal(wrapped.available(), true, 'before any keyed instance exists the wrapper must report the primary provider');
   await wrapped.search({ query: 'q' });
   equal(wrapped.available(), false, 'a cooldown written on the keyed instance did not reach available(), so the router keeps calling it');
 
-  const mixed = createMultiKeyProvider({
-    slots: new AsyncLocalStorage(),
+  const mixed = keyringScenario({
+    keys: ['free', 'resting'],
     clock: Date.now,
-    provider: { id: 'fake', available: () => false, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
-    factory: (key) => ({
-      id: 'fake',
-      available: () => key === 'free',
-      ready: async () => true,
-      search: async () => ({ sources: [], truncated: false }),
-    }),
-    resolveKeys: async () => ['free', 'resting'],
+    primary: { ...PRIMARY, available: () => false },
+    providerFor: (key) => ({ ...PRIMARY, available: () => key === 'free' }),
   });
   await mixed.search({ query: 'q' });
   equal(mixed.available(), true, 'available() must read every keyed instance and answer true while one key can still answer');
@@ -304,28 +280,17 @@ async function d7DuplicateKeysAreTriedOnce() {
 async function d8AllRestingRetriesTheWholeRing() {
   const calls = [];
   const exhausted = () => Object.assign(new Error('quota'), { status: 402 });
-  const wrapped = createMultiKeyProvider({
-    slots: new AsyncLocalStorage(),
+  const wrapped = keyringScenario({
+    keys: ['first', 'second'],
     clock: Date.now,
-    provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
-    factory: (key) => ({
-      id: 'fake',
-      available: () => true,
-      ready: async () => true,
-      async search() {
-        calls.push(key);
-        throw exhausted();
-      },
-    }),
-    resolveKeys: async () => ['first', 'second'],
+    primary: PRIMARY,
+    providerFor: (key) => fakeSearchProvider(key, calls, { fail: exhausted() }),
   });
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let threw = false;
-    try {
-      await wrapped.search({ query: 'q' });
-    } catch {
+    await wrapped.search({ query: 'q' }).catch(() => {
       threw = true;
-    }
+    });
     ok(threw, 'an all-resting ring was expected to fail after retrying every key');
   }
   same(
@@ -349,25 +314,21 @@ async function d9RestTiers() {
     const label = status === undefined ? code : `HTTP ${status}`;
     const calls = [];
     await withClock(0, async (advance, now) => {
-      const wrapped = createMultiKeyProvider({
-        slots: new AsyncLocalStorage(),
+      const wrapped = keyringScenario({
+        keys: ['first', 'second'],
         clock: now,
-        provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
-        factory: (key) => ({
-          id: 'fake',
-          available: () => true,
-          ready: async () => true,
-          async search() {
-            calls.push(key);
-            if (key === 'first')
-              throw Object.assign(
-                new Error(label),
-                status === undefined ? { code } : { status, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) },
-              );
-            return { sources: [{ url: 'https://second.example/' }], truncated: false };
-          },
-        }),
-        resolveKeys: async () => ['first', 'second'],
+        primary: PRIMARY,
+        providerFor: (key) =>
+          key === 'first'
+            ? fakeSearchProvider(key, calls, {
+                fail: Object.assign(
+                  new Error(label),
+                  status === undefined ? { code } : { status, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) },
+                ),
+              })
+            : fakeSearchProvider(key, calls, {
+                result: { sources: [{ url: 'https://second.example/' }], truncated: false },
+              }),
       });
       await wrapped.search({ query: 'q' });
       calls.length = 0;
@@ -384,44 +345,35 @@ async function d9RestTiers() {
 
 async function d10LastKeySlotIsOneBased() {
   const calls = [];
-  const single = createMultiKeyProvider({
-    slots: new AsyncLocalStorage(),
+  const single = keyringScenario({
+    keys: ['only'],
     clock: Date.now,
-    provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
-    factory: (key) => answering(key, calls),
-    resolveKeys: async () => ['only'],
+    primary: PRIMARY,
+    providerFor: (key) => fakeSearchProvider(key, calls, {}),
   });
   equal(single.lastKeySlot(), undefined, 'a provider that has not answered yet named a slot');
   await single.search({ query: 'q' });
   equal(single.lastKeySlot(), 1, 'a single-key ring reported the wrong slot');
 
   const keylessCalls = [];
-  const keyless = createMultiKeyProvider({
-    slots: new AsyncLocalStorage(),
+  const keyless = keyringScenario({
+    keys: [],
     clock: Date.now,
-    provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
-    factory: (key) => answering(key, keylessCalls),
-    resolveKeys: async () => [],
+    primary: PRIMARY,
+    providerFor: (key) => fakeSearchProvider(key, keylessCalls, {}),
   });
   await keyless.search({ query: 'q' });
   equal(keyless.lastKeySlot(), undefined, 'an anonymous call named a key slot');
 
   const slotCalls = [];
-  const slot = createMultiKeyProvider({
-    slots: new AsyncLocalStorage(),
+  const slot = keyringScenario({
+    keys: ['first', 'second', 'third'],
     clock: Date.now,
-    provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
-    factory: (key) => ({
-      id: 'fake',
-      available: () => true,
-      ready: async () => true,
-      async search() {
-        slotCalls.push(key);
-        if (key === 'first') throw Object.assign(new Error('quota'), { status: 402 });
-        return { sources: [{ url: 'https://second.example/' }], truncated: false };
-      },
-    }),
-    resolveKeys: async () => ['first', 'second', 'third'],
+    primary: PRIMARY,
+    providerFor: (key) =>
+      key === 'first'
+        ? fakeSearchProvider(key, slotCalls, { fail: Object.assign(new Error('quota'), { status: 402 }) })
+        : fakeSearchProvider(key, slotCalls, { result: { sources: [{ url: 'https://second.example/' }], truncated: false } }),
   });
   await slot.search({ query: 'q' });
   equal(
@@ -434,17 +386,16 @@ async function d10LastKeySlotIsOneBased() {
   same(slotCalls, ['second'], 'the resting key was not skipped on the next call');
   equal(slot.lastKeySlot(), 2, 'the slot must stay the raw keys-array index even when an earlier key is resting');
 
-  let keys = ['first'];
-  const forgetting = createMultiKeyProvider({
-    slots: new AsyncLocalStorage(),
+  const keys = ['first'];
+  const forgetting = keyringScenario({
+    keys,
     clock: Date.now,
-    provider: { id: 'fake', available: () => true, ready: async () => true, search: async () => ({ sources: [], truncated: false }) },
-    factory: (key) => answering(key, []),
-    resolveKeys: async () => keys,
+    primary: PRIMARY,
+    providerFor: (key) => fakeSearchProvider(key, [], {}),
   });
   await forgetting.search({ query: 'q' });
   equal(forgetting.lastKeySlot(), 1, 'the first call reported the wrong slot');
-  keys = [];
+  keys.length = 0;
   await forgetting.search({ query: 'q' });
   equal(forgetting.lastKeySlot(), undefined, 'a stale slot survived into a keyless call');
 }
