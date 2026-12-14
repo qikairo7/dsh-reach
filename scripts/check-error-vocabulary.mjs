@@ -12,11 +12,9 @@ import { FirecrawlProvider } from '../src/providers/firecrawl.ts';
 
 import { ProviderRunner } from '../src/providerRunner.ts';
 import { fakeSearchProvider } from './helpers/fake-provider.mjs';
-import { runChecks } from './gates-lib.mjs';
+import { runChecks, OFFLINE_FETCH_STUB } from './gates-lib.mjs';
 
-globalThis.fetch = () => {
-  throw new Error('offline gate: fetch is stubbed out while this gate runs');
-};
+globalThis.fetch = OFFLINE_FETCH_STUB;
 
 export const EXPECTED_CLASS_BY_CODE = Object.freeze({
   WEB_ABORTED: 'unknown',

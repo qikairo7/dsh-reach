@@ -8,15 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { HTTP_PROVIDER_ID } from '../src/providers/http.ts';
 import { createProviders } from '../src/index.ts';
 import { resolveSettings } from '../src/settings.ts';
-import { runChecks } from './gates-lib.mjs';
+import { runChecks, createInvariantRegistry } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PATCH = 'config/cordis.patch.yml';
-const checks = [];
-
-function invariant(id, body) {
-  checks.push({ id, body });
-}
+const { invariant, asEntries } = createInvariantRegistry();
 
 function readText(file) {
   return readFileSync(join(ROOT, file), 'utf8');
@@ -68,4 +64,4 @@ invariant('C133', () => {
   );
 });
 
-await runChecks(checks.map(({ id, body }) => [id, body]));
+await runChecks(asEntries());

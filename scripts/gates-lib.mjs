@@ -202,6 +202,23 @@ export function equal(actual, expected, message) {
   if (Object.is(actual, expected) !== true) throw new Error(`${message}: expected ${String(expected)}, got ${String(actual)}`);
 }
 
+export const OFFLINE_FETCH_STUB = () => {
+  throw new Error('offline gate: fetch is stubbed out while this gate runs');
+};
+
+export function createInvariantRegistry() {
+  const checks = [];
+  return {
+    checks,
+    invariant(id, body) {
+      checks.push({ id, body });
+    },
+    asEntries() {
+      return checks.map(({ id, body }) => [id, body]);
+    },
+  };
+}
+
 export async function withRecordingFetch(fn, { responder } = {}) {
   const original = globalThis.fetch;
   const calls = [];

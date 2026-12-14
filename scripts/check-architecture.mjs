@@ -4,11 +4,9 @@ import { readFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { SyntaxKind, gateFilesUnder, gateLoadSources, lineOf, lineStarts, tokenize } from './gates-lib.mjs';
+import { SyntaxKind, gateFilesUnder, gateLoadSources, lineOf, lineStarts, tokenize, OFFLINE_FETCH_STUB } from './gates-lib.mjs';
 
-globalThis.fetch = () => {
-  throw new Error('offline gate: fetch is stubbed out while this gate runs');
-};
+globalThis.fetch = OFFLINE_FETCH_STUB;
 
 export const ENV_ALLOWED_FILES = Object.freeze(['src/credentials.ts', 'src/host.ts']);
 

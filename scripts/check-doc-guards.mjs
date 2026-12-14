@@ -8,11 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 import { en as clientEn, zh as clientZh } from '../src/client/locale.ts';
 import { fencedLines } from './helpers/fences.mjs';
-import { runChecks } from './gates-lib.mjs';
+import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry } from './gates-lib.mjs';
 
-globalThis.fetch = () => {
-  throw new Error('offline gate: fetch is stubbed out while this gate runs');
-};
+globalThis.fetch = OFFLINE_FETCH_STUB;
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const EXTERNAL = /^(?:https?|mailto):/iu;
@@ -59,11 +57,7 @@ const PLAN_ARCHIVE_EXEMPT = new Set([
   'assets',
   'dist',
 ]);
-const checks = [];
-
-function invariant(id, body) {
-  checks.push({ id, body });
-}
+const { invariant, asEntries } = createInvariantRegistry();
 
 function report(problems, message) {
   if (problems.length > 0) throw new Error(`${message} (${problems.slice(0, 8).join(' | ')})`);
@@ -493,4 +487,4 @@ invariant('PLAN_ARCHIVE', () => {
   report(blocked, 'new plan/archive directories must not be version controlled');
 });
 
-await runChecks(checks.map(({ id, body }) => [id, body]));
+await runChecks(asEntries());

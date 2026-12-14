@@ -4,11 +4,9 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { SyntaxKind, TRIVIA_KINDS, lineOf, lineStarts, scanTokens, runChecks } from './gates-lib.mjs';
+import { SyntaxKind, closingOf, lineOf, lineStarts, tokenize, runChecks, OFFLINE_FETCH_STUB } from './gates-lib.mjs';
 
-globalThis.fetch = () => {
-  throw new Error('offline gate: fetch is stubbed out while this gate runs');
-};
+globalThis.fetch = OFFLINE_FETCH_STUB;
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_DIRS = Object.freeze(['src/tools', 'src/providers']);
@@ -86,27 +84,11 @@ const ERROR_CALL_NAMES = new Set(['webError', 'upstreamChanged']);
 const ERROR_CLASS_NAMES = new Set(['ProviderError', 'WebError', 'Error']);
 const ERROR_EXTENDS_NAMES = new Set(['Error', 'ProviderError', 'WebError']);
 
-function tokenText(source, token) {
-  return source.slice(token.start, token.end);
-}
-
-function matchingTokenIndex(code, openIndex, openKind, closeKind) {
-  let depth = 0;
-  for (let index = openIndex; index < code.length; index += 1) {
-    if (code[index].kind === openKind) depth += 1;
-    else if (code[index].kind === closeKind) {
-      depth -= 1;
-      if (depth === 0) return index;
-    }
-  }
-  return -1;
-}
-
 export function inspectSource(relPath, source) {
   const problems = [];
   const starts = lineStarts(source);
-  const code = scanTokens(source).filter((token) => !TRIVIA_KINDS.has(token.kind));
-  const nameOf = (index) => (code[index]?.kind === SyntaxKind.Identifier ? tokenText(source, code[index]) : undefined);
+  const code = tokenize(source);
+  const nameOf = (index) => (code[index]?.kind === SyntaxKind.Identifier ? code[index].word : undefined);
   const lineAt = (index) => lineOf(starts, code[index].start);
 
   const scanArguments = (from, to, line, kind) => {
@@ -134,13 +116,13 @@ export function inspectSource(relPath, source) {
       if (className !== undefined && ERROR_CLASS_NAMES.has(className) && code[index + 2]?.kind === SyntaxKind.OpenParenToken) {
         openIndex = index + 2;
       }
-    } else if (code[index].kind === SyntaxKind.Identifier && ERROR_CALL_NAMES.has(tokenText(source, code[index]))) {
+    } else if (code[index].kind === SyntaxKind.Identifier && ERROR_CALL_NAMES.has(code[index].word)) {
       const previous = code[index - 1];
       const chained = previous?.kind === SyntaxKind.DotToken || previous?.kind === SyntaxKind.QuestionDotToken;
       if (!chained && code[index + 1]?.kind === SyntaxKind.OpenParenToken) openIndex = index + 1;
     }
     if (openIndex < 0) continue;
-    const closeIndex = matchingTokenIndex(code, openIndex, SyntaxKind.OpenParenToken, SyntaxKind.CloseParenToken);
+    const closeIndex = closingOf(code, openIndex);
     if (closeIndex < 0) continue;
     scanArguments(openIndex + 1, closeIndex, lineAt(openIndex), 'error-constructor');
   }
@@ -154,11 +136,11 @@ export function inspectSource(relPath, source) {
     let bodyOpen = index + 4;
     while (bodyOpen < code.length && code[bodyOpen].kind !== SyntaxKind.OpenBraceToken) bodyOpen += 1;
     if (bodyOpen >= code.length) continue;
-    const bodyClose = matchingTokenIndex(code, bodyOpen, SyntaxKind.OpenBraceToken, SyntaxKind.CloseBraceToken);
+    const bodyClose = closingOf(code, bodyOpen);
     if (bodyClose < 0) continue;
     for (let cursor = bodyOpen + 1; cursor < bodyClose; cursor += 1) {
       if (code[cursor].kind === SyntaxKind.SuperKeyword && code[cursor + 1]?.kind === SyntaxKind.OpenParenToken) {
-        const closeIndex = matchingTokenIndex(code, cursor + 1, SyntaxKind.OpenParenToken, SyntaxKind.CloseParenToken);
+        const closeIndex = closingOf(code, cursor + 1);
         if (closeIndex > 0 && closeIndex < bodyClose) scanArguments(cursor + 2, closeIndex, lineAt(cursor + 1), 'error-class-super');
       }
       if (code[cursor].kind !== SyntaxKind.ThisKeyword) continue;
