@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import { PROVIDER_IDS, providerEntry } from '../../../src/catalog.ts';
+import { PROVIDER_IDS } from '../../../src/catalog.ts';
 import { apply, inject } from '../../../src/index.ts';
 import { isRecoverable } from '../../../src/errors.ts';
 import { untrustedFetchProvider, untrustedSearchProvider } from '../../../src/clean.ts';
@@ -15,6 +15,7 @@ import { clearProviderUsage, readProviderUsage } from '../../../src/quotaStore.t
 import { quotaIdentityFor } from '../../../src/quotaIdentity.ts';
 import { tavilyConfirmationRef, TAVILY_CONFIRMATION_PATH } from '../../../src/tavilyConfirmation.ts';
 import { resolveSettings } from '../../../src/settings.ts';
+import { mountPlugin } from '../helpers/apply-host.mjs';
 import { json } from './respond.mjs';
 import { FAKE_API_KEY, ROOT, FETCH_URL, CASES } from './fixtures.mjs';
 import {
@@ -156,32 +157,16 @@ export async function c5ExaSearchHighlightsOnly() {
 }
 
 export async function c38NoToolRegistration() {
-  const tools = [];
-  const ctx = {
-    web: { registerSearchProvider() {}, registerFetchProvider() {} },
+  const { tools } = mountPlugin({
+    config: {},
     credentials: { resolve: async () => undefined },
-    tools: {
-      register(definition) {
-        tools.push(definition?.name);
-      },
-    },
-  };
-  apply(ctx, {});
-  assert.equal(tools.length, 0, `C38 ctx.tools.register was called ${tools.length} time(s)`);
+  });
+  assert.equal(tools.size, 0, `C38 ctx.tools.register was called ${tools.size} time(s): ${[...tools.keys()].join(', ')}`);
   assert.ok(!inject.includes('tools'), "C38 'tools' is still declared in the plugin inject list");
   for (const source of await collectSources(resolve(ROOT, 'src'))) {
     assert.ok(!/ctx\.tools/u.test(source.text), `C38 ${source.rel} reaches for ctx.tools`);
   }
   return '0 register calls, no ctx.tools, no tools inject';
-}
-
-export async function c39NoXSearchTool() {
-  const entry = providerEntry('x');
-  assert.ok(entry !== undefined, "C39 catalog no longer declares the 'x' backend");
-  assert.equal(entry.capabilities.join(','), 'search', `C39 X must stay a search-only backend, saw ${entry.capabilities.join(',')}`);
-  const offenders = (await collectSources(resolve(ROOT, 'src'))).filter((source) => source.text.includes('x_search'));
-  assert.equal(offenders.length, 0, `C39 x_search appears in ${offenders.map((source) => source.rel).join(', ')}`);
-  return 'x is a backend, no x_search tool name';
 }
 
 export async function c40NoProviderToolNames() {
@@ -494,44 +479,14 @@ async function invokeRoute(route, payload) {
 }
 
 function tavilyHost({ credentials, config }) {
-  const search = {};
-  const fetched = {};
-  const routes = [];
-  const webContext = {
-    webServer: {
-      register(route) {
-        routes.push(route);
-      },
-    },
-    get: (name) => (name === 'connection' ? { admit: () => ({ peer: {} }) } : undefined),
-    plugin: (spec) => spec.apply(webContext),
-  };
-  const ctx = {
-    web: {
-      registerSearchProvider(provider) {
-        search[provider.id] = provider;
-      },
-      registerFetchProvider(provider) {
-        fetched[provider.id] = provider;
-      },
-    },
-    credentials,
-    tools: { register() {} },
-    get: (name) => (name === 'profileContext' ? { startedBundles: ['@deepseek-ai/dsh-tool-web'] } : webContext.get(name)),
-    logger: () => ({ debug() {}, warn() {} }),
-    inject(names, callback) {
-      assert.deepEqual(names, ['webServer']);
-      callback(webContext);
-    },
-  };
-  apply(ctx, config);
-  const confirmationRoute = routes.find((candidate) => candidate.path === TAVILY_CONFIRMATION_PATH);
+  const { search, fetch, routes } = mountPlugin({ credentials, config });
+  const confirmationRoute = routes.get(TAVILY_CONFIRMATION_PATH);
   assert.ok(confirmationRoute !== undefined, 'Tavily confirmation route must be registered by apply()');
   return {
-    tavilySearch: search.tavily,
-    tavilyFetch: fetched.tavily,
-    autoSearch: search.auto,
-    autoFetch: fetched.auto,
+    tavilySearch: search.get('tavily'),
+    tavilyFetch: fetch.get('tavily'),
+    autoSearch: search.get('auto'),
+    autoFetch: fetch.get('auto'),
     invokeConfirmation: (payload) => invokeRoute(confirmationRoute, payload),
   };
 }

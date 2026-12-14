@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { PROVIDER_IDS, providerEntry } from '../../../src/catalog.ts';
-import { apply, createProviders, inject } from '../../../src/index.ts';
+import { createProviders, inject } from '../../../src/index.ts';
+import { mountPlugin } from '../helpers/apply-host.mjs';
 import { json } from './respond.mjs';
 import { ROOT, SEARCH_QUERY, FETCH_URL, EXTRA_ENTRY_POINTS, TAVILY_SEARCH, CASES } from './fixtures.mjs';
 import {
@@ -193,29 +194,17 @@ async function extraEntryCallers() {
 }
 
 export async function b8ToolRegistryAndCredentialLogs() {
-  const registered = [];
-  const search = [];
-  const fetched = [];
-  const ctx = {
-    web: {
-      registerSearchProvider(provider) {
-        search.push(provider.id);
-      },
-      registerFetchProvider(provider) {
-        fetched.push(provider.id);
-      },
-    },
+  const {
+    search,
+    fetch: fetched,
+    tools,
+  } = mountPlugin({
+    config: {},
     credentials: { resolve: async () => undefined },
-    tools: {
-      register(definition) {
-        registered.push(definition?.name);
-      },
-    },
-  };
-  apply(ctx, {});
-  assert.equal(registered.length, 0, `B8 apply() registered ${registered.length} model-facing tool(s): ${registered.join(', ')}`);
+  });
+  assert.equal(tools.size, 0, `B8 apply() registered ${tools.size} model-facing tool(s): ${[...tools.keys()].join(', ')}`);
   assert.ok(!inject.includes('tools'), "B8 the plugin still injects the host's tools service");
-  assert.ok(search.length > 0 && fetched.length > 0, 'B8 apply() registered no web provider, so the probe proved nothing');
+  assert.ok(search.size > 0 && fetched.size > 0, 'B8 apply() registered no web provider, so the probe proved nothing');
   const sources = await collectSources(resolve(ROOT, 'src/tools'));
   assert.ok(sources.length > 0, 'B8 no source files under src/tools');
   const forbidden = [
@@ -235,7 +224,7 @@ export async function b8ToolRegistryAndCredentialLogs() {
       );
     }
   }
-  return `${search.length} search + ${fetched.length} fetch provider(s), 0 tools, ${sources.length} tool files`;
+  return `${search.size} search + ${fetched.size} fetch provider(s), 0 tools, ${sources.length} tool files`;
 }
 
 export async function b9ProviderBoundaries() {
