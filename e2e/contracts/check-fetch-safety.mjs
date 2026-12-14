@@ -15,7 +15,7 @@ import { HttpFetchProvider } from '../../src/providers/http.ts';
 import { AutoFetchProvider } from '../../src/providers/router.ts';
 import { AnySearchProvider } from '../../src/providers/anysearch.ts';
 import { isRecoverable } from '../../src/errors.ts';
-import { runChecks } from '../../scripts/gates-lib.mjs';
+import { runChecks, OFFLINE_FETCH_STUB } from '../../scripts/gates-lib.mjs';
 import {
   c280ManagementTrustsSameOrigin,
   c281TrustAdmitsAndResetsOnUnload,
@@ -56,7 +56,6 @@ import {
   redirectResponse,
   routerSettings,
   steppedClock,
-  STUBBED_FETCH,
   textResponse,
   withEnv,
   withFetch,
@@ -64,20 +63,13 @@ import {
   withManagementServer,
 } from './fetch-safety/harness.mjs';
 
-globalThis.fetch = STUBBED_FETCH;
+globalThis.fetch = OFFLINE_FETCH_STUB;
 
 function trackedHttpProvider(tracker, lookup) {
-  return new HttpFetchProvider({
-    settings: () =>
-      httpSettings({
-        requestTimeoutMs: 5_000,
-      }),
-    lookup,
-    fetch: async () => {
-      tracker.network += 1;
-      return textResponse('unexpected network response');
-    },
-  });
+  return providerWith(async () => {
+    tracker.network += 1;
+    return textResponse('unexpected network response');
+  }, lookup);
 }
 
 function trackedFetchRouter(tracker, addresses) {

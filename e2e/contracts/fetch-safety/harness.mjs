@@ -6,10 +6,6 @@ import { HttpFetchProvider } from '../../../src/providers/http.ts';
 import { registerProviderManagementRoutes, registerSearchHealthRoute } from '../../../src/health.ts';
 import { webError } from '../../../src/errors.ts';
 
-export const STUBBED_FETCH = () => {
-  throw new Error('offline gate: fetch is stubbed out while this gate runs');
-};
-
 export const REAL_FETCH = globalThis.fetch;
 
 export const loopbackFetch = (input, init) => {
