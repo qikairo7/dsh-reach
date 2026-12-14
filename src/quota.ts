@@ -1,4 +1,5 @@
 import type { KeyResolver } from './credentials.ts';
+import { createHash } from 'node:crypto';
 import { joinURL, requestJSON } from './http.ts';
 import { MAX_TEST_TIMEOUT_MS, type HealthProviders, type HealthSettings, type ProviderConfig, requestError } from './probe.ts';
 import { quotaFamily, quotaIdentityFor } from './quotaIdentity.ts';
@@ -165,6 +166,7 @@ interface QuotaContext {
   readonly providers: HealthProviders | undefined;
   readonly signal?: AbortSignal;
   readonly apiKey?: string;
+  readonly slot?: number;
 }
 
 type QuotaProbe = (context: QuotaContext) => Promise<unknown>;
@@ -187,7 +189,96 @@ function anysearchQuota({ providerId }: QuotaContext) {
   });
 }
 
-function keenableQuota({ providerId, config }: QuotaContext) {
+async function officialBillingGet(url: string, headers: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
+  const { data } = await requestJSON(url, {
+    method: 'GET',
+    headers,
+    signal,
+    timeoutMs: MAX_TEST_TIMEOUT_MS,
+    provider: 'quota',
+    operation: 'billing',
+    redirect: 'error',
+  });
+  return data;
+}
+
+function finiteField(record: Record<string, unknown>, keys: readonly string[]): number | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+async function keenableBillingQuota(context: QuotaContext) {
+  let baseURL = context.config?.baseURL ?? '';
+  while (baseURL.endsWith('/')) baseURL = baseURL.slice(0, -1);
+  if (baseURL !== 'https://api.keenable.ai') {
+    return { ok: false, providerId: context.providerId, status: 'rejected', reason: 'Official endpoint required.' };
+  }
+  let apiKey: string;
+  try {
+    apiKey = await requiredKey(context);
+  } catch {
+    return { ok: false, providerId: context.providerId, status: 'unavailable', reason: 'Billing endpoint unavailable.' };
+  }
+  try {
+    const data = await officialBillingGet(`${baseURL}/v1/billing`, { 'X-API-Key': apiKey, accept: 'application/json' }, context.signal);
+    const record = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+    const nestedRaw = record.data;
+    const nested = nestedRaw !== null && typeof nestedRaw === 'object' ? (nestedRaw as Record<string, unknown>) : record;
+    return {
+      ok: true,
+      providerId: context.providerId,
+      access: 'account',
+      freeEligible: false,
+      balanceMixed: true,
+      remaining: finiteField(nested, ['remaining', 'balance', 'credits', 'credit']),
+      limit: finiteField(nested, ['limit', 'total', 'allowance']),
+      used: finiteField(nested, ['used', 'usage', 'spend', 'spent']),
+      reason: 'Balance cannot be proven free; slot values are not summed.',
+    };
+  } catch {
+    return { ok: false, providerId: context.providerId, status: 'unavailable', reason: 'Billing endpoint unavailable.' };
+  }
+}
+
+async function crawl4aiBillingQuota(context: QuotaContext) {
+  let baseURL = context.config?.baseURL ?? '';
+  while (baseURL.endsWith('/')) baseURL = baseURL.slice(0, -1);
+  if (baseURL !== 'https://api.crawl4ai.com') {
+    return { ok: false, providerId: context.providerId, status: 'rejected', reason: 'Official endpoint required.' };
+  }
+  let apiKey: string;
+  try {
+    apiKey = await requiredKey(context);
+  } catch {
+    return { ok: false, providerId: context.providerId, status: 'unavailable', reason: 'Billing endpoint unavailable.' };
+  }
+  try {
+    await officialBillingGet(
+      `${baseURL}/v1/billing/balance`,
+      { authorization: `Bearer ${apiKey}`, accept: 'application/json' },
+      context.signal,
+    );
+    return {
+      ok: true,
+      providerId: context.providerId,
+      access: 'blocked',
+      remaining: undefined,
+      freeEligible: false,
+      unconfirmed: true,
+      status: 'connected',
+      reason: 'Connected. Free field semantics are not confirmed, so no free quota is shown.',
+    };
+  } catch {
+    return { ok: false, providerId: context.providerId, status: 'unavailable', reason: 'Billing endpoint unavailable.' };
+  }
+}
+
+function keenableQuotaEntry(context: QuotaContext) {
+  if (context.slot !== undefined) return keenableBillingQuota(context);
+  const { providerId, config } = context;
   const cached = readProviderUsage(providerId, quotaIdentityFor('keenable', config?.baseURL ?? ''));
   return Promise.resolve({
     ...cached,
@@ -256,6 +347,7 @@ async function firecrawlQuota(context: QuotaContext) {
 }
 
 async function crawl4aiQuota(context: QuotaContext) {
+  if (context.slot !== undefined) return crawl4aiBillingQuota(context);
   await requiredKey(context);
   return {
     ok: true,
@@ -281,7 +373,7 @@ function localQuota({ providerId }: QuotaContext) {
 
 const QUOTA_PROBES: Record<QuotaProviderId, QuotaProbe> = {
   anysearch: anysearchQuota,
-  keenable: keenableQuota,
+  keenable: keenableQuotaEntry,
   tavily: tavilyQuota,
   exa: exaQuota,
   firecrawl: firecrawlQuota,
@@ -295,6 +387,65 @@ const CREDENTIAL_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['tavily', 'fire
 
 function quotaCacheKey(providerId: QuotaProviderId, config: ProviderConfig | undefined, credential?: string): string {
   return quotaIdentityFor(providerId, config?.baseURL ?? '', credential);
+}
+
+export const SLOT_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['zhihu', 'zhihu-site', 'tavily', 'firecrawl', 'keenable', 'crawl4ai']);
+
+export function quotaSlotRef(reference: string, slot: number): string {
+  return slot === 1 ? reference : `${reference}_${slot}`;
+}
+
+export function isValidQuotaSlot(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 8;
+}
+
+export function slotQuotaCacheKey(providerId: string, slot: number, credential: string): string {
+  const digest = createHash('sha256').update(credential).digest('hex').slice(0, 16);
+  return `${providerId}|slot${slot}|${digest}`;
+}
+
+function slotScope(providerId: string): 'organization' | 'team' | 'account' {
+  return providerId === 'firecrawl' ? 'team' : 'account';
+}
+
+function officialSlotBaseURL(providerId: string): string | undefined {
+  if (providerId === 'zhihu' || providerId === 'zhihu-site') return 'https://developer.zhihu.com';
+  if (providerId === 'tavily') return 'https://api.tavily.com';
+  if (providerId === 'firecrawl') return 'https://api.firecrawl.dev';
+  if (providerId === 'keenable') return 'https://api.keenable.ai';
+  if (providerId === 'crawl4ai') return 'https://api.crawl4ai.com';
+  return undefined;
+}
+
+function slotUnit(providerId: string): string | undefined {
+  if (providerId === 'tavily') return 'tokens';
+  if (providerId === 'firecrawl' || providerId === 'keenable') return 'credits';
+  if (providerId === 'crawl4ai') return 'unconfirmed';
+  return undefined;
+}
+
+function publicSlotReading(providerId: string, reading: unknown, slot: number): Record<string, unknown> {
+  const source = reading !== null && typeof reading === 'object' ? (reading as Record<string, unknown>) : {};
+  const result: Record<string, unknown> = {
+    ok: source.ok === true,
+    providerId,
+    slot,
+    scope: slotScope(providerId),
+    status: typeof source.status === 'string' ? source.status : source.ok === true ? 'connected' : 'unavailable',
+  };
+  for (const field of ['remaining', 'limit', 'used', 'access', 'period', 'timeZone', 'reason', 'unconfirmed']) {
+    if (source[field] !== undefined) result[field] = source[field];
+  }
+  if (providerId === 'zhihu' || providerId === 'zhihu-site') {
+    for (const field of ['global', 'site', 'freeEligible']) {
+      if (source[field] !== undefined) result[field] = source[field];
+    }
+  } else {
+    result.freeEligible = false;
+  }
+  const unit = slotUnit(providerId);
+  if (unit !== undefined) result.unit = unit;
+  return result;
 }
 
 function observeZhihuBuckets(
@@ -364,6 +515,7 @@ export async function fetchProviderQuota(
     signal?: AbortSignal;
     now?: () => number;
     cacheTtlMs?: number;
+    slot?: unknown;
   },
 ) {
   if (!isQuotaProviderId(providerId)) {
@@ -375,6 +527,50 @@ export async function fetchProviderQuota(
   }
   const now = deps.now?.() ?? Date.now();
   const cacheTtlMs = deps.cacheTtlMs ?? 60_000;
+  if (deps.slot !== undefined) {
+    const slot = deps.slot;
+    const slotNumber = Number.isInteger(slot) ? (slot as number) : null;
+    if (!isValidQuotaSlot(slot)) {
+      return { ok: false, providerId, slot: slotNumber, status: 'rejected', reason: 'slot must be an integer from 1 to 8' };
+    }
+    if (!SLOT_QUOTA_PROVIDERS.has(providerId)) {
+      return { ok: false, providerId, slot, status: 'rejected', reason: 'slot quota is not supported for this provider' };
+    }
+    const expectedBaseURL = officialSlotBaseURL(providerId);
+    const configuredBaseURL = typeof config?.baseURL === 'string' ? config.baseURL : '';
+    if (expectedBaseURL === undefined || configuredBaseURL !== expectedBaseURL) {
+      return { ok: false, providerId, slot, status: 'rejected', reason: 'Official endpoint required.' };
+    }
+    const baseReference = typeof config?.apiKeyEnv === 'string' ? config.apiKeyEnv.trim() : '';
+    if (baseReference === '') {
+      return { ok: false, providerId, slot, status: 'unconfigured', reason: 'slot is not configured' };
+    }
+    const credential = await deps.resolveKey(quotaSlotRef(baseReference, slot));
+    if (credential === undefined) {
+      return { ok: false, providerId, slot, status: 'unconfigured', reason: 'slot is not configured' };
+    }
+    const slotCacheKey = slotQuotaCacheKey(providerId, slot, credential);
+    const cacheableSlot = providerId !== 'keenable';
+    const slotCached = cacheableSlot ? readQuotaReading(slotCacheKey, now, cacheTtlMs) : undefined;
+    if (slotCached !== undefined) {
+      return slotCached !== null && typeof slotCached === 'object' ? { ...slotCached, cached: true } : slotCached;
+    }
+    const reading = await QUOTA_PROBES[providerId]({
+      providerId,
+      config,
+      settings: deps.settings,
+      resolveKey: deps.resolveKey,
+      providers: deps.providers,
+      signal: deps.signal,
+      apiKey: credential,
+      slot,
+    });
+    const wrapped = publicSlotReading(providerId, reading, slot);
+    if (cacheableSlot && wrapped.ok === true) {
+      recordQuotaReading(slotCacheKey, wrapped, now);
+    }
+    return wrapped;
+  }
   const credentialRequired = CREDENTIAL_QUOTA_PROVIDERS.has(providerId);
   const credential = credentialRequired ? await deps.resolveKey(config?.apiKeyEnv) : undefined;
   if (credentialRequired && credential === undefined) {

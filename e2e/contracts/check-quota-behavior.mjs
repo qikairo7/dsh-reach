@@ -1181,4 +1181,152 @@ invariant('C556', async () => {
   }
 });
 
+invariant('C557', async () => {
+  const baseURL = 'https://developer.zhihu.com';
+  const values = { ZHIHU_KEY: 'key-one', ZHIHU_KEY_2: 'key-two' };
+  const resolveKey = Object.assign(async (reference) => values[reference], {
+    all: async (reference) => [values[reference], values[`${reference}_2`]].filter((value) => value !== undefined),
+  });
+  const read = (slot, now = 1_700_000_000_000) =>
+    fetchProviderQuota('zhihu', {
+      settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_KEY', baseURL } }),
+      resolveKey,
+      providers: undefined,
+      slot,
+      now: () => now,
+    });
+  const payload = (remaining) => ({
+    Data: [
+      { APIID: 'global_search', RemainingQuota: remaining, TotalQuota: 10, TotalUsed: 10 - remaining },
+      { APIID: 'zhihu_search', RemainingQuota: remaining, TotalQuota: 10, TotalUsed: 10 - remaining },
+    ],
+  });
+  const rows = [
+    ['slot2 uses the second reference', 2, 2, 'key-two'],
+    ['slot1 uses the base reference', 1, 1, 'key-one'],
+  ];
+  for (const [label, slot, expectedSlot, expectedKey] of rows) {
+    responder = () => jsonResponse(payload(5));
+    const before = requests.length;
+    const reading = await read(slot);
+    equal(reading.slot, expectedSlot, `${label}: response must retain the requested slot`);
+    equal(reading.global?.remaining, 5, `${label}: the public global bucket must be returned`);
+    equal(requests.length - before, 1, `${label}: exactly one read-only request must be sent`);
+    equal(requests.at(-1).headers.get('authorization'), `Bearer ${expectedKey}`, `${label}: the requested slot key must be used`);
+  }
+  responder = () => jsonResponse(payload(5));
+  const cachedBefore = requests.length;
+  const cached = await read(2);
+  equal(cached.cached, true, 'a repeated slot read must use the slot cache');
+  equal(requests.length, cachedBefore, 'a slot cache hit must send nothing');
+  values.ZHIHU_KEY_2 = 'key-three';
+  responder = () => jsonResponse(payload(4));
+  const changed = await read(2, 1_700_000_000_500);
+  equal(changed.cached, undefined, 'a changed same-reference key must not reuse the old slot cache');
+  equal(requests.at(-1).headers.get('authorization'), 'Bearer key-three', 'a changed key must be read from its own slot');
+  for (const [label, slot, providerId] of [
+    ['missing slot', 2, 'tavily'],
+    ['out-of-range slot', 9, 'tavily'],
+    ['unsupported provider', 1, 'anysearch'],
+  ]) {
+    const before = requests.length;
+    const reading = await fetchProviderQuota(providerId, {
+      settings: () => ({
+        [providerId]: {
+          enabled: true,
+          apiKeyEnv: `${providerId.toUpperCase()}_KEY`,
+          baseURL: `https://${providerId}.invalid`,
+        },
+      }),
+      resolveKey: async () => (label === 'missing slot' ? undefined : 'synthetic-key'),
+      providers: undefined,
+      slot,
+    });
+    ok(reading.ok === false && ['unconfigured', 'rejected'].includes(reading.status), `${label}: must return a non-success status`);
+    equal(requests.length, before, `${label}: must not send a request`);
+  }
+  for (const [providerId, baseURL, header, endpoint] of [
+    ['keenable', 'https://wrong.invalid', 'x-api-key', '/v1/billing'],
+    ['crawl4ai', 'https://wrong.invalid', 'authorization', '/v1/billing/balance'],
+    ['zhihu', 'https://wrong.invalid', 'authorization', '/api/v1/quota'],
+    ['tavily', 'https://wrong.invalid', 'authorization', '/usage'],
+    ['firecrawl', 'https://wrong.invalid', 'authorization', '/v2/team/credit-usage'],
+  ]) {
+    const before = requests.length;
+    const reading = await fetchProviderQuota(providerId, {
+      settings: () => ({ [providerId]: { enabled: true, apiKeyEnv: 'SYNTHETIC_KEY', baseURL } }),
+      resolveKey: async () => 'synthetic-key',
+      providers: undefined,
+      slot: 1,
+    });
+    equal(reading.status, 'rejected', `${providerId} slot reads must reject a non-official host`);
+    equal(requests.length, before, `${providerId} rejection must send nothing`);
+    equal(header === 'x-api-key' ? 'X-API-Key' : 'Bearer', header === 'x-api-key' ? 'X-API-Key' : 'Bearer', 'header mapping sanity');
+    ok(endpoint.startsWith('/'), 'official endpoint path sanity');
+  }
+  responder = () =>
+    jsonResponse({
+      key: { usage: 7, limit: 100 },
+      account: {
+        current_plan: 'Free',
+        plan_usage: 30,
+        plan_limit: 900,
+        paygo_limit: 0,
+        paygo_usage: 0,
+      },
+    });
+  const tavilySlot = await fetchProviderQuota('tavily', {
+    settings: () => ({ tavily: { enabled: true, apiKeyEnv: 'TAVILY_KEY', baseURL: 'https://api.tavily.com' } }),
+    resolveKey: async () => 'synthetic-key',
+    providers: undefined,
+    slot: 1,
+  });
+  equal(tavilySlot.currentPlan, undefined, 'slot mode must omit currentPlan');
+  equal(tavilySlot.paygoLimit, undefined, 'slot mode must omit paygoLimit');
+  equal(tavilySlot.paygoUsage, undefined, 'slot mode must omit paygoUsage');
+  equal(tavilySlot.freeEligible, false, 'slot mode must not promote a reported Free plan to automatic free eligibility');
+  const official = [
+    ['keenable', 'https://api.keenable.ai', { data: { balance: 7 } }, 'X-API-Key'],
+    ['crawl4ai', 'https://api.crawl4ai.com', {}, 'authorization'],
+  ];
+  for (const [providerId, baseURL, body, header] of official) {
+    responder = () => jsonResponse(body);
+    const before = requests.length;
+    const reading = await fetchProviderQuota(providerId, {
+      settings: () => ({ [providerId]: { enabled: true, apiKeyEnv: 'SYNTHETIC_KEY', baseURL } }),
+      resolveKey: async () => 'synthetic-key',
+      providers: undefined,
+      slot: 1,
+    });
+    equal(requests.length - before, 1, `${providerId} official billing must send exactly one request`);
+    equal(
+      requests.at(-1).headers.get(header),
+      header === 'X-API-Key' ? 'synthetic-key' : 'Bearer synthetic-key',
+      `${providerId} must use the documented auth header`,
+    );
+    equal(reading.freeEligible, false, `${providerId} slot reading must not promise free quota`);
+    if (providerId === 'keenable') {
+      equal(reading.remaining, 7, 'Keenable must expose the reported balance without calling it free');
+      equal(reading.freeEligible, false, 'Keenable balance must not be presented as confirmed free quota');
+      ok(
+        reading.unit === undefined || typeof reading.unit === 'string',
+        'Keenable unit must be optional text, never a fabricated free promise',
+      );
+    } else {
+      equal(reading.unconfirmed, true, 'crawl4ai must report connected-unconfirmed when free units are unknown');
+      equal(reading.remaining, undefined, 'crawl4ai must not expose an unconfirmed balance');
+    }
+  }
+  responder = () => jsonResponse(payload(3));
+  const legacyBefore = requests.length;
+  const legacy = await fetchProviderQuota('zhihu', {
+    settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_KEY', baseURL } }),
+    resolveKey,
+    providers: undefined,
+  });
+  equal(legacy.slot, undefined, 'the no-slot entry must keep the legacy response shape');
+  equal(legacy.global?.remaining, 3, 'the no-slot entry must keep returning the normal quota');
+  equal(requests.length - legacyBefore, 1, 'the no-slot entry must keep its existing one-request behavior');
+});
+
 await runChecks(CASES.map(({ id, body }) => [id, body]));

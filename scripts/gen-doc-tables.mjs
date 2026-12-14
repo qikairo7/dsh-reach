@@ -115,8 +115,14 @@ const SAFETY_HOST_TEXT = {
     },
   },
   'api.keenable.ai': {
-    zh: { sends: '查询词、抓取网址', when: '同上' },
-    en: { sends: 'Query terms, fetch URLs', when: 'As above' },
+    zh: {
+      sends: '查询词、抓取网址；逐槽点查额度时只发余额请求',
+      when: '搜索或抓取路由选中时；或用户点击对应槽查额度时',
+    },
+    en: {
+      sends: 'Query terms and fetch URLs; a balance request only for a slot quota check',
+      when: 'When search or fetch routing selects it, or after the user checks that slot',
+    },
   },
   'mcp.exa.ai': {
     zh: { sends: '查询词、抓取网址、MCP 会话头', when: 'Exa MCP 被搜索或云端抓取路由选中时' },
@@ -147,12 +153,12 @@ const SAFETY_HOST_TEXT = {
   },
   'api.crawl4ai.com': {
     zh: {
-      sends: '抓取网址或搜索词、一个秒级超时上限',
-      when: '自动路由始终跳过 Crawl4AI，不发送请求，因为免费额度无法与套餐或购买积分区分',
+      sends: '抓取网址或搜索词、一个秒级超时上限；逐槽点查额度时只发余额请求',
+      when: '自动搜索与抓取始终跳过 Crawl4AI；仅用户点击对应槽查额度时，发送官方只读余额请求',
     },
     en: {
-      sends: 'The fetch URL or the search query, and a timeout ceiling in seconds',
-      when: 'Automatic routing always skips Crawl4AI and sends no request because its free allowance cannot be distinguished from plan or purchased credits',
+      sends: 'The fetch URL or search query and a timeout ceiling; a balance request only for a slot quota check',
+      when: 'Automatic search and fetch always skip Crawl4AI; the official read-only balance endpoint runs only after the user checks that slot',
     },
   },
   'developer.zhihu.com': {

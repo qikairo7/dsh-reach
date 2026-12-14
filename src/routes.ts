@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { KeyResolver } from './credentials.ts';
-import { fetchProviderQuota } from './quota.ts';
+import { fetchProviderQuota, isValidQuotaSlot, quotaSlotRef, SLOT_QUOTA_PROVIDERS, slotQuotaCacheKey } from './quota.ts';
 import { quotaIdentityFor } from './quotaIdentity.ts';
 import { isRecord, type HealthProviders, type HealthSettings, type ProviderProbe } from './probe.ts';
 import { providerSettings } from './settings.ts';
@@ -132,6 +132,59 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
           try {
             const payload = await readJSON(req);
             const providerIds = isRecord(payload) && Array.isArray(payload.providerIds) ? payload.providerIds : [];
+            const slotValue = isRecord(payload) ? payload.slot : undefined;
+            if (slotValue !== undefined) {
+              const slotValues: Record<string, unknown> = {};
+              const ids = providerIds.filter((id): id is string => typeof id === 'string');
+              if (!isValidQuotaSlot(slotValue) || ids.length !== 1) {
+                for (const id of ids) {
+                  slotValues[id] = {
+                    ok: false,
+                    providerId: id,
+                    slot: Number.isInteger(slotValue) ? slotValue : null,
+                    status: 'rejected',
+                    reason: 'slot quota requires one supported provider and an integer slot from 1 to 8',
+                  };
+                }
+                sendJSON(res, 200, { ok: true, providers: slotValues });
+                return;
+              }
+              const providerId = ids[0];
+              if (!SLOT_QUOTA_PROVIDERS.has(providerId)) {
+                slotValues[providerId] = {
+                  ok: false,
+                  providerId,
+                  slot: slotValue,
+                  status: 'rejected',
+                  reason: 'slot quota is not supported for this provider',
+                };
+                sendJSON(res, 200, { ok: true, providers: slotValues });
+                return;
+              }
+              try {
+                const config = providerSettings(settings(), providerId);
+                const baseReference = typeof config?.apiKeyEnv === 'string' ? config.apiKeyEnv.trim() : '';
+                const credential = baseReference === '' ? undefined : await resolveKey(quotaSlotRef(baseReference, slotValue));
+                const cacheId =
+                  credential === undefined
+                    ? `${providerId}:slot${slotValue}:unconfigured`
+                    : slotQuotaCacheKey(providerId, slotValue, credential);
+                const cached = shortLivedQuota(quotaReadings, cacheId, now());
+                if (cached !== undefined) {
+                  slotValues[providerId] = cached;
+                } else {
+                  const reading = await fetchProviderQuota(providerId, { settings, resolveKey, providers, slot: slotValue });
+                  slotValues[providerId] = reading;
+                  if (!(isRecord(reading) && reading.cached === true)) {
+                    quotaReadings.set(cacheId, { reading, at: now() });
+                  }
+                }
+                sendJSON(res, 200, { ok: true, providers: slotValues });
+              } catch (error) {
+                sendJSON(res, 200, failurePayload(error));
+              }
+              return;
+            }
             const values: Record<string, unknown> = {};
             for (const providerId of providerIds) {
               if (typeof providerId !== 'string') continue;
