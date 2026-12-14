@@ -12,7 +12,7 @@ import { createKeyResolver } from './credentials.ts';
 import type { KeyResolver } from './credentials.ts';
 import { createKeenableKeyPreflight, createTavilyKeyPreflight, createZhihuKeyPreflight, FreeBudgetGuard } from './freeBudget.ts';
 import { PROVIDER_IDS, providersWithCapability } from './catalog.ts';
-import { assertNever, providerSettings, SETTINGS_SPEC, resolveSettings, settingDefault } from './settings.ts';
+import { assertNever, MAX_KEY_REFS, providerSettings, SETTINGS_SPEC, resolveSettings, settingDefault } from './settings.ts';
 import type { SettingsSpec } from './settings.ts';
 import { AnySearchProvider } from './providers/anysearch.ts';
 import { KeenableProvider } from './providers/keenable.ts';
@@ -33,6 +33,7 @@ import { createMultiKeyProvider } from './keyring.ts';
 import { ProviderSkipError } from './providerRunner.ts';
 import type { AttemptContext, AttemptGuard, AttemptPermit } from './providerRunner.ts';
 import { quotaIdentityFor } from './quotaIdentity.ts';
+import { quotaSlotRef } from './quota.ts';
 import { recordProviderUsage } from './quotaStore.ts';
 import { isPublicSearchRequest } from './cacheKey.ts';
 
@@ -248,7 +249,7 @@ export function createProviders({
   resolveKey: KeyResolver;
 }): Record<string, ProviderEntry> {
   const zhihuPreflight = createZhihuKeyPreflight({ settings, clock: Date.now });
-  const tavilyPreflight = createTavilyKeyPreflight({ settings, clock: Date.now });
+  const tavilyPreflight = createTavilyKeyPreflight({ settings, clock: Date.now, resolveDetailed: resolveKey.resolveDetailed });
   const keenablePreflight = createKeenableKeyPreflight({ settings, clock: Date.now });
   const factories: Record<ProviderId, (resolver: ResolveKey, apiKey?: string) => ProviderEntry> = {
     anysearch: (resolver) => new AnySearchProvider({ settings, resolveKey: resolver }),
@@ -293,6 +294,14 @@ export function createProviders({
       const resolveKeys = async () => {
         const reference = providerSettings(settings(), id)?.apiKeyEnv;
         if (typeof reference !== 'string' || reference.trim().length === 0) return [];
+        if (id === 'tavily') {
+          const keys: string[] = [];
+          for (let slot = 1; slot <= MAX_KEY_REFS; slot += 1) {
+            const value = await resolveKey(quotaSlotRef(reference.trim(), slot));
+            if (value !== undefined) keys.push(value);
+          }
+          return keys;
+        }
         if (typeof resolveKey.all === 'function') return resolveKey.all(reference);
         const value = await resolveKey(reference);
         return value === undefined ? [] : [value];

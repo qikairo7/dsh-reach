@@ -24,7 +24,7 @@ const client = {
   dts: false,
   clean: false,
   outExtensions: () => ({ js: '.js' }),
-  outputOptions: { entryFileNames: '[name].js' },
+  outputOptions: { entryFileNames: '[name].js', sourcemapExcludeSources: true },
 };
 
 export default defineConfig([node, client]);

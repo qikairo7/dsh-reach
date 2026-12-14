@@ -5,7 +5,14 @@ import { readCredentialStatus, applyKeyPlan, createDraft, referenceOf, slotCount
 import { isOk, keyRefsFor, safeCall, VERIFY_REASON_KEYS } from './draft.ts';
 import type { CredentialStatus, DraftField } from './draft.ts';
 import { failureClassKey, fieldHintKey, fieldLabelKey, groupTitleKey, optionLabelKey } from './locale.ts';
-import { quotaSlotText, QuotaSlotStatusError, hostPost, humanizeVerifyError } from './probe.ts';
+import {
+  quotaSlotText,
+  QuotaSlotStatusError,
+  hostPost,
+  humanizeVerifyError,
+  fetchTavilyConfirmation,
+  tavilyPaygoMarkerRef,
+} from './probe.ts';
 import type { HostPrimitives, HostReact, LocaleText, PluginCtx, RenderNode } from './host.ts';
 
 const SETTINGS_NS = 'web-search-router';
@@ -16,6 +23,8 @@ type MenuState = { items: Array<{ id: string; label: string }>; label: string; o
 type ActionToken = { key: string; seq: number };
 
 type ActionReading = { text: string; error: boolean };
+
+type PaygoSnapshot = { token: string; confirmed: boolean; ref: string; slot: number };
 
 type RuntimeState = {
   actionSeq: number;
@@ -119,6 +128,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     const [messages, setMessages] = React.useState<Record<string, ActionReading>>({});
     const [verifyReadings, setVerifyReadings] = React.useState<Record<string, ActionReading>>({});
     const [slotQuotaReadings, setSlotQuotaReadings] = React.useState<Record<string, ActionReading>>({});
+    const [paygoSnapshots, setPaygoSnapshots] = React.useState<Record<string, PaygoSnapshot>>({});
     const [pendingActions, setPendingActions] = React.useState<Record<string, boolean>>({});
     const [runtime] = React.useState<RuntimeState>(() => ({
       actionSeq: 0,
@@ -152,12 +162,20 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
 
     const invalidateBackend = (backend: BackendRow) => {
       const targetKeys = verifyTargetsOf(backend).map((target) => target.key);
-      clearActions([...targetKeys, ...[...runtime.active.keys()].filter((key) => key.startsWith(`${backend.id}:quota`))]);
+      clearActions([
+        ...targetKeys,
+        ...[...runtime.active.keys()].filter((key) => key.startsWith(`${backend.id}:quota`) || key.startsWith(`${backend.id}:paygo:`)),
+      ]);
       setVerifyReadings((current) => {
         if (!targetKeys.some((key) => key in current)) return current;
         return Object.fromEntries(Object.entries(current).filter(([key]) => !targetKeys.includes(key)));
       });
       setSlotQuotaReadings((current) => {
+        const prefix = `${backend.id}:`;
+        if (!Object.keys(current).some((key) => key.startsWith(prefix))) return current;
+        return Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(prefix)));
+      });
+      setPaygoSnapshots((current) => {
         const prefix = `${backend.id}:`;
         if (!Object.keys(current).some((key) => key.startsWith(prefix))) return current;
         return Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(prefix)));
@@ -286,6 +304,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         const text = await quotaSlotText(backend.id, slotIndex + 1, t);
         if (!actionCurrent(token)) return;
         setSlotQuotaReadings((current) => ({ ...current, [readingKey]: { text, error: false } }));
+        if (backend.id === 'tavily') observePaygo(slotIndex, loadPaygo(slotIndex));
       } catch (error) {
         if (!actionCurrent(token)) return;
         const reason = error instanceof Error ? error.message : '';
@@ -299,6 +318,150 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       } finally {
         endAction(token);
       }
+    };
+
+    const paygoKey = (index: number) => `tavily:${index}`;
+    const paygoActionKey = (index: number) => `tavily:paygo:${index}`;
+    const observePaygo = (index: number, task: Promise<void>) => {
+      task.catch(() => {
+        setPaygoSnapshots((current) => {
+          const key = paygoKey(index);
+          if (!(key in current)) return current;
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+        note('tavily', t('tavilyPaygoFailed'), true);
+      });
+    };
+    const loadPaygo = async (index: number) => {
+      const token = beginAction(paygoActionKey(index));
+      try {
+        const snapshot = await fetchTavilyConfirmation(index + 1);
+        if (!actionCurrent(token)) return;
+        const backend = BACKENDS.find((candidate) => candidate.id === 'tavily');
+        const ref = backend === undefined ? '' : referenceOf(backend, draft);
+        if (!ref || !snapshot.token) throw new Error();
+        setPaygoSnapshots((current) => ({
+          ...current,
+          [paygoKey(index)]: { ...snapshot, ref, slot: index + 1 },
+        }));
+      } catch {
+        if (actionCurrent(token)) {
+          setPaygoSnapshots((current) => {
+            if (!(paygoKey(index) in current)) return current;
+            const next = { ...current };
+            delete next[paygoKey(index)];
+            return next;
+          });
+          note('tavily', t('tavilyPaygoFailed'), true);
+        }
+      } finally {
+        endAction(token);
+      }
+    };
+
+    React.useEffect(() => {
+      if (!credentialsRead || credentialsError) return;
+      const backend = BACKENDS.find((candidate) => candidate.id === 'tavily');
+      if (backend === undefined) return;
+      const ref = referenceOf(backend, draft);
+      if (!ref || draft.field('tavilyApiKeyEnv').draft || draft.field('tavilyBaseURL').draft) return;
+      keyRefsFor(ref).forEach((candidate, index) => {
+        if (
+          credentials[candidate]?.configured === true &&
+          !draft.keyState(candidate).draft &&
+          paygoSnapshots[paygoKey(index)] === undefined &&
+          pendingActions[paygoActionKey(index)] !== true
+        ) {
+          observePaygo(index, loadPaygo(index));
+        }
+      });
+    }, [credentials, credentialsError, credentialsRead, referenceSignature]);
+
+    const togglePaygo = async (index: number, next: boolean) => {
+      const backend = BACKENDS.find((candidate) => candidate.id === 'tavily');
+      if (backend === undefined) return;
+      const key = paygoKey(index);
+      const ref = referenceOf(backend, draft);
+      const candidate = keyRefsFor(ref)[index] ?? '';
+      const snapshot = paygoSnapshots[key];
+      const marker = tavilyPaygoMarkerRef(index + 1);
+      const token = beginAction(paygoActionKey(index));
+      const same = () =>
+        referenceOf(backend, draft) === ref && credentials[candidate]?.configured === true && !draft.keyState(candidate).draft;
+      try {
+        if (!next) {
+          const removed = await safeCall(() => ctx.remote.credentials.unset(marker));
+          if (!actionCurrent(token)) return;
+          if (!isOk(removed)) throw new Error();
+          setPaygoSnapshots((current) => {
+            if (!(key in current)) return current;
+            const nextState = { ...current };
+            delete nextState[key];
+            return nextState;
+          });
+          setSlotQuotaReadings((current) => {
+            const state = { ...current };
+            delete state[key];
+            return state;
+          });
+          return;
+        }
+        if (!snapshot?.token || snapshot.ref !== ref || snapshot.slot !== index + 1 || !same()) throw new Error();
+        const written = await safeCall(() => ctx.remote.credentials.set(marker, snapshot.token));
+        if (!actionCurrent(token)) {
+          await safeCall(() => ctx.remote.credentials.unset(marker));
+          return;
+        }
+        if (!isOk(written)) throw new Error();
+        const back = await fetchTavilyConfirmation(index + 1).catch(() => null);
+        if (!actionCurrent(token)) {
+          await safeCall(() => ctx.remote.credentials.unset(marker));
+          return;
+        }
+        if (back?.confirmed === true && same()) {
+          setPaygoSnapshots((current) => ({
+            ...current,
+            [key]: { ...snapshot, token: back.token || snapshot.token, confirmed: true },
+          }));
+          return;
+        }
+        await safeCall(() => ctx.remote.credentials.unset(marker));
+        throw new Error();
+      } catch {
+        if (actionCurrent(token)) {
+          setPaygoSnapshots((current) => {
+            if (!(key in current)) return current;
+            const nextState = { ...current };
+            delete nextState[key];
+            return nextState;
+          });
+          note('tavily', t('tavilyPaygoFailed'), true);
+        }
+      } finally {
+        endAction(token);
+      }
+    };
+
+    const clearPaygoMarkers = async (slots: readonly number[]) => {
+      for (const slot of [...new Set(slots)]) {
+        const marker = tavilyPaygoMarkerRef(slot);
+        const removed = await safeCall(() => ctx.remote.credentials.unset(marker));
+        if (!isOk(removed)) {
+          note('tavily', t('tavilyPaygoFailed'), true);
+          return false;
+        }
+        clearActions([paygoActionKey(slot - 1)]);
+        setPaygoSnapshots((current) => {
+          const key = paygoKey(slot - 1);
+          if (!(key in current)) return current;
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+      }
+      return true;
     };
 
     const credentialOwners = () => {
@@ -331,6 +494,14 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       saveLock.active = true;
       try {
         setKeyConflict(null);
+        const tavily = BACKENDS.find((backend) => backend.id === 'tavily');
+        if (
+          tavily !== undefined &&
+          (draft.field('tavilyApiKeyEnv').draft || draft.field('tavilyBaseURL').draft) &&
+          !(await clearPaygoMarkers(Array.from({ length: MAX_KEY_REFS }, (_, index) => index + 1)))
+        ) {
+          return;
+        }
         const report = await draft.save();
         if (report !== 'saved' && report !== 'clean') return;
         if (liveReferenceSignature() !== referenceSignature) {
@@ -356,6 +527,11 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           const reference = referenceOf(backend, draft);
           if (reference === '' || !plannedRefs.some((ref) => keyRefsFor(reference).includes(ref))) continue;
           invalidateBackend(backend);
+        }
+        if (tavily !== undefined) {
+          const refs = keyRefsFor(referenceOf(tavily, draft));
+          const slots = refs.flatMap((ref, index) => (plannedRefs.includes(ref) ? [index + 1] : []));
+          if (!(await clearPaygoMarkers(slots))) return;
         }
         for (const ref of plan.clears) {
           const result = await safeCall(() => ctx.remote.credentials.unset(ref));
@@ -722,11 +898,20 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           const slotLabel = t('keySlot', { n: index + 1 });
           const slotReading = slotQuotaReadings[`${backend.id}:${index}`];
           const slotPending = pendingActions[`${backend.id}:quota:${index}`] === true;
+          const paygo = backend.id === 'tavily' && stored ? paygoSnapshots[paygoKey(index)] : undefined;
+          const paygoReady = paygo !== undefined && paygo.ref === reference && paygo.slot === index + 1 && paygo.token !== '';
+          const paygoDisabled =
+            disabled ||
+            edit.draft ||
+            pendingActions[paygoActionKey(index)] === true ||
+            !paygoReady ||
+            draft.field('tavilyApiKeyEnv').draft ||
+            draft.field('tavilyBaseURL').draft;
           return h(
             'div',
             {
               key: candidate,
-              className: 'dshws-key-slot',
+              className: backend.id === 'tavily' ? 'dshws-key-slot dshws-key-slot-tavily' : 'dshws-key-slot',
               'data-secret': `${backend.id}:${index + 1}`,
             },
             stored
@@ -788,6 +973,31 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
                       'aria-live': 'polite',
                     },
                     slotPending ? '' : (slotReading?.text ?? t('quotaSlotNotRead')),
+                  ),
+                )
+              : null,
+            backend.id === 'tavily' && stored
+              ? h(
+                  'div',
+                  { className: 'dshws-primary-field dshws-paygo-slot', 'data-paygo-slot': `${backend.id}:${index}` },
+                  h(
+                    'div',
+                    { className: 'dshws-primary-copy' },
+                    h('span', { className: 'dshws-field-label' }, t('tavilyPaygoOff')),
+                    h('p', { className: 'dshws-primary-note' }, t('tavilyPaygoOffHint')),
+                  ),
+                  h(
+                    'div',
+                    { className: 'dshws-primary-mode' },
+                    h(UI.Switch, {
+                      checked: paygo?.confirmed === true && !paygoDisabled,
+                      label: t('tavilyPaygoOff'),
+                      disabled: paygoDisabled,
+                      'aria-busy': pendingActions[paygoActionKey(index)] === true,
+                      onChange: (next: boolean) => {
+                        observePaygo(index, togglePaygo(index, next));
+                      },
+                    }),
                   ),
                 )
               : null,
@@ -1023,6 +1233,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       const view = backendView(backend);
       const brand = t(backend.labelKey);
       const shownStatus = view.status.key === 'backendEnabledUnverified' ? t('backendEnabled') : view.status.text;
+      const keylessLabel = backend.id === 'tavily' || backend.id === 'keenable' ? t('backendKeylessSupported') : view.status.text;
       return h(
         'div',
         {
@@ -1067,7 +1278,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
               'div',
               { className: 'dshws-detail-title-row' },
               h('h3', { className: 'dshws-detail-title' }, brand),
-              view.status.key === 'backendKeylessExact' ? h('span', { className: 'dshws-detail-keyless' }, view.status.text) : null,
+              view.status.key === 'backendKeylessExact' ? h('span', { className: 'dshws-detail-keyless' }, keylessLabel) : null,
             ),
             view.status.key === 'backendKeylessExact'
               ? null

@@ -25,6 +25,7 @@ import {
   c537ApplyAssemblyWiresHostContext,
   c546UntrustedMarkerOnSearchAndFetch,
   c570TavilyRegisteredFreeAssembly,
+  c571TavilyPaygoConfirmationGate,
 } from './provider-contract/cases-c.mjs';
 import { c489GeneratedBrandListStaysPinned, d22UserAgentSingleSource, d30ObserveBeforeMap } from './provider-contract/cases-d.mjs';
 import {
@@ -77,6 +78,7 @@ const CHECKS = [
   ['C540', c540WireTransportBuiltOncePerSlotOnSuccess],
   ['C546', c546UntrustedMarkerOnSearchAndFetch],
   ['C570', c570TavilyRegisteredFreeAssembly],
+  ['C571', c571TavilyPaygoConfirmationGate],
 ];
 
 await runChecks(CHECKS, { note: 'paren' });

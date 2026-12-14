@@ -2,7 +2,8 @@ import type { Clock } from './deadline.ts';
 import type { AttemptContext, AttemptGuard, AttemptGuardDecision } from './providerRunner.ts';
 import type { KeyPreflightHandle } from './keyring.ts';
 import { classifyFailure } from './errors.ts';
-import { fetchProviderQuota, tavilyAccountFreeRemaining, type parseTavilyQuota } from './quota.ts';
+import { fetchProviderQuota, tavilyConfirmedFreeRemaining, type parseTavilyQuota } from './quota.ts';
+import { findConfirmedTavilySlot, type DetailedKeyResolver } from './tavilyConfirmation.ts';
 import {
   evaluateKeenableMonthlyFree,
   fetchKeenableBilling,
@@ -330,7 +331,9 @@ export function createKeenableKeyPreflight(options: KeenableKeyPreflightOptions)
         probe = await probeOnce(identity, key, now, signal);
       } catch (error) {
         if (signal?.aborted) throw signal.reason ?? error;
-        if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
+        if (classifyFailure(error) === 'quota' || isIndeterminateOutcome(error)) {
+          sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
+        }
         return null;
       }
       if (signal?.aborted) throw signal.reason ?? new Error('aborted');
@@ -395,7 +398,7 @@ function keenablePeriodKey(now: number): string {
 export interface TavilyKeyPreflightOptions {
   readonly settings: () => HealthSettings;
   readonly clock: Clock;
-  readonly quotaRefreshWindowMs?: number;
+  readonly resolveDetailed?: DetailedKeyResolver;
   readonly reservationTtlMs?: number;
   readonly failureCooldownMs?: number;
 }
@@ -426,8 +429,17 @@ function signalOf(args: readonly unknown[]): AbortSignal | undefined {
   return undefined;
 }
 
+function isIndeterminateOutcome(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false;
+  const code = 'code' in error ? error.code : undefined;
+  if (code === 'WEB_ABORTED' || code === 'WEB_FETCH_TIMEOUT') return true;
+  const name = 'name' in error ? error.name : undefined;
+  if (name === 'AbortError' || name === 'TimeoutError') return true;
+  const message = error instanceof Error ? error.message : '';
+  return /timed out/iu.test(message) || /aborted/iu.test(message);
+}
+
 export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
-  const refreshWindowMs = options.quotaRefreshWindowMs ?? 60_000;
   const reservationTtlMs = options.reservationTtlMs ?? 120_000;
   const failureCooldownMs = options.failureCooldownMs ?? 300_000;
   const probesInFlight = new Map<string, Promise<TavilyReading>>();
@@ -444,6 +456,7 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
         providers: undefined,
         signal,
         now: options.clock,
+        cacheTtlMs: 0,
       });
       return reading as TavilyReading;
     })();
@@ -472,36 +485,46 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
     const amount = tavilyPointAmount(method, args);
     const initiatedAt = options.clock();
     const period = tavilyPeriodKey(initiatedAt);
-    const existing = readQuotaBucket('tavily', 'account', period, identity);
-    const trusted = existing !== undefined && existing.freeEligible && initiatedAt - existing.at < refreshWindowMs;
-    if (!trusted) {
-      const failedUntil = probeFailureUntil.get(identity);
-      if (failedUntil !== undefined && failedUntil > initiatedAt) return null;
-      let reading: TavilyReading;
-      try {
-        reading = await probeOnce(key, identity, signal);
-      } catch (error) {
-        if (signal?.aborted) throw signal.reason ?? new Error('aborted');
-        if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
-        return null;
-      }
+    const baseReference = typeof config?.apiKeyEnv === 'string' ? config.apiKeyEnv : '';
+    const confirmed = await findConfirmedTavilySlot({
+      resolveDetailed: options.resolveDetailed,
+      baseReference,
+      apiKey: key,
+    });
+    if (confirmed === null) return null;
+    if (signal?.aborted) throw signal.reason ?? new Error('aborted');
+    const failedUntil = probeFailureUntil.get(identity);
+    if (failedUntil !== undefined && failedUntil > initiatedAt) return null;
+    let reading: TavilyReading;
+    try {
+      reading = await probeOnce(key, identity, signal);
+    } catch (error) {
       if (signal?.aborted) throw signal.reason ?? new Error('aborted');
-      const remaining = tavilyAccountFreeRemaining(reading);
-      if (remaining === undefined || remaining < amount) return null;
-      recordQuotaObservation({
-        providerId: 'tavily',
-        identity,
-        bucket: 'account',
-        period,
-        remaining,
-        limit: reading.limit,
-        used: reading.used,
-        at: options.clock(),
-        observed: nextUsageObservation(),
-        freeEligible: true,
-        reason: reading.reason,
-      });
+      if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
+      return null;
     }
+    if (signal?.aborted) throw signal.reason ?? new Error('aborted');
+    const remaining = tavilyConfirmedFreeRemaining(reading, true);
+    if (remaining === undefined || remaining < amount) return null;
+    recordQuotaObservation({
+      providerId: 'tavily',
+      identity,
+      bucket: 'account',
+      period,
+      remaining,
+      limit: reading.limit,
+      used: reading.used,
+      at: options.clock(),
+      observed: nextUsageObservation(),
+      freeEligible: true,
+      reason: reading.reason,
+    });
+    const reconfirmed = await findConfirmedTavilySlot({
+      resolveDetailed: options.resolveDetailed,
+      baseReference,
+      apiKey: key,
+    });
+    if (reconfirmed === null) return null;
     if (signal?.aborted) throw signal.reason ?? new Error('aborted');
     const now = options.clock();
     const blockedUntil = quotaCooldownUntil('tavily', 'account', period, identity);
@@ -521,7 +544,9 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
       commit: (token) => commitQuotaReservation((token as QuotaReservation).id, options.clock()),
       release: (token, error) => {
         const held = token as QuotaReservation;
-        if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
+        if (classifyFailure(error) === 'quota' || isIndeterminateOutcome(error)) {
+          sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
+        }
         quarantineQuotaReservation(held.id, options.clock() + failureCooldownMs);
       },
     };

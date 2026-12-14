@@ -58,3 +58,17 @@ export async function quotaSlotText(id: string, slot: number, t: LocaleText): Pr
 }
 
 export class QuotaSlotStatusError extends Error {}
+
+export const tavilyPaygoMarkerRef = (slot: number) => `DSH_REACH_TAVILY_PAYGO_OFF_${slot}`;
+
+export type TavilyConfirmation = { confirmed: boolean; token: string };
+
+export async function fetchTavilyConfirmation(slot: number): Promise<TavilyConfirmation> {
+  const response = await hostPost('/dsh-reach/tavily-confirmation', { slot });
+  const data = await response.json().catch(() => null);
+  if (response.ok !== true || data === null || typeof data !== 'object') throw new Error('unavailable');
+  return {
+    confirmed: data.confirmed === true,
+    token: typeof data.token === 'string' ? data.token : '',
+  };
+}

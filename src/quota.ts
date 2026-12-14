@@ -86,6 +86,8 @@ export function parseTavilyQuota(data: TavilyQuotaResponse | undefined, provider
   const planLimit = finiteNumber(data?.account?.plan_limit);
   const paygoLimit = finiteNumber(data?.account?.paygo_limit);
   const paygoUsage = finiteNumber(data?.account?.paygo_usage);
+  const paygoLimitPresent = data?.account !== null && typeof data?.account === 'object' && Object.hasOwn(data.account, 'paygo_limit');
+  const paygoLimitNull = paygoLimitPresent && data?.account?.paygo_limit === null;
   const paygoEnabled = data?.account?.paygo_enabled === true ? true : data?.account?.paygo_enabled === false ? false : undefined;
   const currentPlan = typeof data?.account?.current_plan === 'string' ? data.account.current_plan.trim() : '';
   const keyRemaining = remainingFrom(limit, usage);
@@ -107,6 +109,8 @@ export function parseTavilyQuota(data: TavilyQuotaResponse | undefined, provider
     planRemaining,
     keyRemaining,
     paygoEnabled,
+    paygoLimitPresent,
+    paygoLimitNull,
     paygoLimit,
     paygoUsage,
     freeEligible,
@@ -117,9 +121,16 @@ export function parseTavilyQuota(data: TavilyQuotaResponse | undefined, provider
   };
 }
 
-export function tavilyAccountFreeRemaining(reading: ReturnType<typeof parseTavilyQuota>): number | undefined {
-  if (!reading.freeEligible || reading.planRemaining === undefined || reading.keyRemaining === undefined) return undefined;
-  return Math.min(reading.planRemaining, reading.keyRemaining);
+export function tavilyConfirmedFreeRemaining(reading: ReturnType<typeof parseTavilyQuota>, confirmed: boolean): number | undefined {
+  if (!confirmed) return undefined;
+  const plan = reading.currentPlan?.toLowerCase();
+  if (plan !== 'free' && plan !== 'researcher') return undefined;
+  if (reading.planRemaining === undefined || reading.keyRemaining === undefined) return undefined;
+  if (reading.paygoEnabled === true) return undefined;
+  if (reading.paygoUsage !== 0) return undefined;
+  if (!(reading.paygoLimit === 0 || reading.paygoLimitNull)) return undefined;
+  const remaining = Math.min(reading.planRemaining, reading.keyRemaining);
+  return remaining >= 1 ? remaining : undefined;
 }
 
 export function parseZhihuQuota(data: ZhihuQuotaResponse | undefined, providerId: string) {

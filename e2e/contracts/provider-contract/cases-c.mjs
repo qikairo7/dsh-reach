@@ -12,6 +12,18 @@ import { resultList } from '../../../src/providers/shared.ts';
 import { CRAWL4AI_PROVIDER_ID } from '../../../src/providers/crawl4ai.ts';
 import { clearProviderUsage, readProviderUsage } from '../../../src/quotaStore.ts';
 import { quotaIdentityFor } from '../../../src/quotaIdentity.ts';
+import { quotaSlotRef } from '../../../src/quota.ts';
+import { createKeyResolver } from '../../../src/credentials.ts';
+import { registerManagementRoutes } from '../../../src/routes.ts';
+import {
+  findConfirmedTavilySlot,
+  issueTavilyConfirmation,
+  mintTavilyConfirmationToken,
+  parseTavilyConfirmationSlot,
+  tavilyConfirmationRef,
+  TAVILY_CONFIRMATION_PATH,
+  verifyTavilyConfirmationToken,
+} from '../../../src/tavilyConfirmation.ts';
 import { resolveSettings } from '../../../src/settings.ts';
 import { json } from './respond.mjs';
 import { FAKE_API_KEY, ROOT, FETCH_URL, CASES } from './fixtures.mjs';
@@ -451,6 +463,8 @@ export async function c570TavilyRegisteredFreeAssembly() {
   let failSearchStatus = 0;
   let failUsageForA = false;
   let holdFirstSearch = false;
+  let holdNextUsage = false;
+  let releaseHeldUsage;
   const json = (body, status = 200, headers = {}) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
   const usageBody = (remaining, overrides = {}) => ({
@@ -478,6 +492,12 @@ export async function c570TavilyRegisteredFreeAssembly() {
     const authorization = headers.authorization?.replace(/^Bearer\s+/u, '') ?? null;
     if (parsed.pathname === '/usage') {
       if (failUsageForA && authorization === 'contract-key-a') return json({ detail: 'synthetic unauthorized' }, 401);
+      if (holdNextUsage) {
+        holdNextUsage = false;
+        return new Promise((accept) => {
+          releaseHeldUsage = () => accept(json(usageFor(authorization)));
+        });
+      }
       return json(usageFor(authorization));
     }
     if (parsed.pathname === '/search') {
@@ -558,7 +578,19 @@ export async function c570TavilyRegisteredFreeAssembly() {
           fetched.push(provider);
         },
       },
-      credentials: { resolve: async () => undefined },
+      credentials: {
+        resolve: async (reference) => {
+          const name = String(reference ?? '').trim();
+          const value = credentialStore.get(name);
+          return value === undefined ? undefined : { value, source: credentialSources.get(name) ?? 'file' };
+        },
+        set: async (reference, value) => {
+          credentialStore.set(String(reference), value);
+        },
+        unset: async (reference) => {
+          credentialStore.delete(String(reference));
+        },
+      },
       tools: { register() {} },
       get(name) {
         return name === 'profileContext' ? { startedBundles: ['@deepseek-ai/dsh-tool-web'] } : undefined;
@@ -574,8 +606,21 @@ export async function c570TavilyRegisteredFreeAssembly() {
     };
   };
   const authOf = (call) => call.headers.authorization?.replace(/^Bearer\s+/u, '') ?? null;
+  const credentialStore = new Map();
+  const credentialSources = new Map();
+  const seedConfirmation = (slot, keyValue) => {
+    const markerRef = tavilyConfirmationRef(slot);
+    credentialStore.set(markerRef, mintTavilyConfirmationToken(keyValue, slot, quotaSlotRef(keyRef, slot)));
+    credentialSources.set(markerRef, 'file');
+  };
   const reset = () => {
     clearProviderUsage('tavily');
+    credentialStore.clear();
+    credentialSources.clear();
+    credentialStore.set(keyRef, 'contract-key-a');
+    credentialStore.set(`${keyRef}_2`, 'contract-key-b');
+    seedConfirmation(1, 'contract-key-a');
+    seedConfirmation(2, 'contract-key-b');
     calls = [];
     sequence = 0;
   };
@@ -583,22 +628,74 @@ export async function c570TavilyRegisteredFreeAssembly() {
     delete process.env[keyRef];
     delete process.env[`${keyRef}_2`];
     process.env[keyRef] = 'contract-key-a';
+    reset();
+    credentialStore.delete(tavilyConfirmationRef(1));
+    credentialStore.delete(`${keyRef}_2`);
+    const unconfirmedByDefault = assemble();
+    await unconfirmedByDefault.tavilySearch.search({ query: 'default anonymous', maxResults: 1 });
+    assert.deepEqual(
+      calls.map((call) => `${call.path}:${authOf(call)}`),
+      ['/search:null'],
+      'C570 a saved but unconfirmed Tavily slot must default to one anonymous request',
+    );
+    usageFor = () => usageBody(5);
+    reset();
+    credentialSources.set(keyRef, 'env');
+    credentialStore.delete(`${keyRef}_2`);
+    calls = [];
+    const envKey = assemble();
+    await envKey.tavilySearch.search({ query: 'env key file marker', maxResults: 1 });
+    assert.deepEqual(
+      calls.map((call) => `${call.path}:${authOf(call)}`),
+      ['/usage:contract-key-a', '/search:contract-key-a'],
+      'C570 an env-backed API key with a host file marker must use the confirmed account path',
+    );
+    reset();
+    credentialSources.set(tavilyConfirmationRef(1), 'env');
+    credentialStore.delete(`${keyRef}_2`);
+    calls = [];
+    const envMarker = assemble();
+    await envMarker.tavilySearch.search({ query: 'env marker rejected', maxResults: 1 });
+    assert.deepEqual(
+      calls.map((call) => `${call.path}:${authOf(call)}`),
+      ['/search:null'],
+      'C570 an env-sourced marker must never count as host confirmation',
+    );
+    reset();
+    credentialStore.delete(`${keyRef}_2`);
+    credentialStore.set(keyRef, 'contract-key-replaced');
+    calls = [];
+    const replacedKey = assemble();
+    await replacedKey.tavilySearch.search({ query: 'replaced key invalidates marker', maxResults: 1 });
+    assert.deepEqual(
+      calls.map((call) => `${call.path}:${authOf(call)}`),
+      ['/search:null'],
+      'C570 replacing the saved key must invalidate the old marker without a usage probe',
+    );
     usageFor = () => usageBody(1);
     reset();
     const first = assemble();
     assert.equal(typeof first.tavilySearch.searchWithDomains, 'function', 'C570 registered Tavily search must expose domain search');
     const domain = await first.tavilySearch.searchWithDomains({ query: '中文域名检索', maxResults: 1 }, ['例子.中国']);
     const page = await first.tavilyFetch.fetch({ url: 'https://93.184.216.34/page' });
-    assert.equal(calls.length, 3, 'C570 one account credit must cover the domain search and fall the fetch back to keyless');
+    assert.equal(
+      calls.length,
+      5,
+      'C570 one account credit must cover the domain search, re-probe both keys, and fall the fetch back to keyless',
+    );
     assert.equal(calls[0].path, '/usage', 'C570 the captured key must be checked against official usage first');
     assert.equal(authOf(calls[0]), 'contract-key-a', 'C570 the usage probe must carry the captured key');
     assert.equal(calls[1].path, '/search', 'C570 the proven free credit must be spent on domain search');
     assert.equal(authOf(calls[1]), 'contract-key-a', 'C570 the domain search must send the captured key');
     assert.equal(calls[1].headers['x-tavily-access-mode'], undefined, 'C570 a keyed call must drop the keyless header');
     assert.deepEqual(calls[1].body.include_domains, ['例子.中国'], 'C570 the Chinese domain was not sent');
-    assert.equal(calls[2].path, '/extract', 'C570 the spent credit must fall the fetch back to keyless');
-    assert.equal(authOf(calls[2]), null, 'C570 the fallback fetch must not send a business key');
-    assert.equal(calls[2].headers['x-tavily-access-mode'], 'keyless', 'C570 the fallback fetch must keep the keyless header');
+    assert.equal(calls[2].path, '/usage', 'C570 the fetch must re-probe usage instead of reusing the cached reading');
+    assert.equal(authOf(calls[2]), 'contract-key-a', 'C570 the re-probe must carry the captured key');
+    assert.equal(calls[3].path, '/usage', 'C570 the second key must also be re-probed for the shared budget');
+    assert.equal(authOf(calls[3]), 'contract-key-b', 'C570 the second probe must carry the second captured key');
+    assert.equal(calls[4].path, '/extract', 'C570 the spent credit must fall the fetch back to keyless');
+    assert.equal(authOf(calls[4]), null, 'C570 the fallback fetch must not send a business key');
+    assert.equal(calls[4].headers['x-tavily-access-mode'], 'keyless', 'C570 the fallback fetch must keep the keyless header');
     for (const call of calls) {
       assert.equal(call.host, 'api.tavily.com', 'C570 every request must stay on the exact official host');
       assert.equal(call.redirect, 'error', 'C570 every request must refuse redirects');
@@ -609,11 +706,67 @@ export async function c570TavilyRegisteredFreeAssembly() {
     usageFor = () => usageBody(5, { paygoLimit: null });
     reset();
     const second = assemble();
-    await second.tavilySearch.search({ query: 'unknown paygo limit', maxResults: 1 });
-    assert.equal(calls.length, 2, 'C570 unknown paygo must probe once and fall back anonymously');
-    assert.equal(authOf(calls[0]), 'contract-key-a', 'C570 the unknown-paygo probe must carry the captured key');
-    assert.equal(authOf(calls[1]), null, 'C570 an unknown paygo limit must never send business authorization');
-    assert.equal(calls[1].headers['x-tavily-access-mode'], 'keyless', 'C570 the unknown-paygo fallback must keep the keyless header');
+    await second.tavilySearch.search({ query: 'confirmed unknown paygo limit', maxResults: 1 });
+    assert.equal(calls.length, 2, 'C570 confirmed unknown paygo must probe once and send the captured key');
+    assert.equal(authOf(calls[0]), 'contract-key-a', 'C570 the confirmed unknown-paygo probe must carry the captured key');
+    assert.equal(authOf(calls[1]), 'contract-key-a', 'C570 a confirmed null paygo limit must send business authorization');
+    assert.equal(calls[1].headers['x-tavily-access-mode'], undefined, 'C570 a confirmed keyed call must drop the keyless header');
+    credentialStore.delete(tavilyConfirmationRef(1));
+    credentialStore.delete(`${keyRef}_2`);
+    calls = [];
+    sequence = 0;
+    const unconfirmed = assemble();
+    await unconfirmed.tavilySearch.search({ query: 'unconfirmed unknown paygo limit', maxResults: 1 });
+    assert.equal(calls.length, 1, 'C570 unconfirmed unknown paygo must not probe or send a key');
+    assert.equal(authOf(calls[0]), null, 'C570 an unconfirmed null paygo limit must never send business authorization');
+    assert.equal(calls[0].headers['x-tavily-access-mode'], 'keyless', 'C570 the unconfirmed fallback must keep the keyless header');
+
+    const missingPaygo = usageBody(5);
+    delete missingPaygo.account.paygo_limit;
+    const rejectedUsageRows = [
+      ['explicit paygo enabled', usageBody(5, { paygoEnabled: true })],
+      ['positive paygo limit', usageBody(5, { paygoLimit: 1 })],
+      ['paid plan', usageBody(5, { plan: 'Research' })],
+      ['used paygo', usageBody(5, { paygoUsage: 1 })],
+      ['missing paygo limit', missingPaygo],
+      ['over quota', usageBody(0)],
+    ];
+    for (const [label, body] of rejectedUsageRows) {
+      reset();
+      credentialStore.delete(`${keyRef}_2`);
+      usageFor = () => body;
+      calls = [];
+      const rejected = assemble();
+      await rejected.tavilySearch.search({ query: label, maxResults: 1 });
+      assert.deepEqual(
+        calls.map((call) => `${call.path}:${authOf(call)}`),
+        ['/usage:contract-key-a', '/search:null'],
+        `C570 confirmed ${label} must fall back anonymously`,
+      );
+    }
+
+    reset();
+    credentialStore.delete(`${keyRef}_2`);
+    usageFor = () => usageBody(5);
+    calls = [];
+    holdNextUsage = true;
+    const revoked = assemble();
+    const pendingRevoked = revoked.tavilySearch.search({ query: 'revoke during probe', maxResults: 1 });
+    for (let spins = 0; spins < 200 && !calls.some((call) => call.path === '/usage'); spins += 1) {
+      await new Promise((resolveSpin) => setTimeout(resolveSpin, 1));
+    }
+    assert.ok(
+      calls.some((call) => call.path === '/usage'),
+      'C570 the revocation case must start a usage probe',
+    );
+    credentialStore.delete(tavilyConfirmationRef(1));
+    releaseHeldUsage();
+    await pendingRevoked;
+    assert.deepEqual(
+      calls.map((call) => `${call.path}:${authOf(call)}`),
+      ['/usage:contract-key-a', '/search:null'],
+      'C570 revocation during the usage probe must prevent keyed business send',
+    );
 
     usageFor = () => usageBody(5);
     process.env[keyRef] = 'contract-key-a';
@@ -650,10 +803,12 @@ export async function c570TavilyRegisteredFreeAssembly() {
 
     usageFor = () => usageBody(5);
     reset();
+    credentialStore.delete(`${keyRef}_2`);
     const third = assemble();
     const query = '同一引用换值缓存契约';
     const searchA = await third.autoSearch.search({ query, maxResults: 1 });
-    process.env[keyRef] = 'contract-key-b';
+    credentialStore.set(keyRef, 'contract-key-b');
+    seedConfirmation(1, 'contract-key-b');
     const searchB = await third.autoSearch.search({ query, maxResults: 1 });
     const searchCalls = calls.filter((call) => call.path === '/search');
     assert.deepEqual(
@@ -664,10 +819,13 @@ export async function c570TavilyRegisteredFreeAssembly() {
     assert.notEqual(searchA.sources[0]?.url, searchB.sources[0]?.url, 'C570 search B reused the account A result');
 
     reset();
+    credentialStore.delete(`${keyRef}_2`);
     const fourth = assemble();
-    process.env[keyRef] = 'contract-key-a';
+    credentialStore.set(keyRef, 'contract-key-a');
+    seedConfirmation(1, 'contract-key-a');
     const fetchA = await fourth.autoFetch.fetch({ url: 'https://93.184.216.34/page' });
-    process.env[keyRef] = 'contract-key-b';
+    credentialStore.set(keyRef, 'contract-key-b');
+    seedConfirmation(1, 'contract-key-b');
     const fetchB = await fourth.autoFetch.fetch({ url: 'https://93.184.216.34/page' });
     const extractCalls = calls.filter((call) => call.path === '/extract');
     assert.deepEqual(
@@ -695,7 +853,7 @@ export async function c570TavilyRegisteredFreeAssembly() {
     assert.equal(authOf(allSearchCalls[1]), null, 'C570 the post-timeout search must not reuse the quarantined credit');
     assert.equal(allSearchCalls[1].headers['x-tavily-access-mode'], 'keyless', 'C570 the post-timeout search must stay keyless');
     assert.ok(afterTimeout.sources.length > 0, 'C570 the anonymous fallback must return sources');
-    return 'domain search spends the single proven credit, unknown paygo stays anonymous, same-reference swaps isolate search and fetch';
+    return 'confirmed free credits, paygo gates, revocation, rotation, timeout quarantine and credential-isolated caches';
   } finally {
     globalThis.fetch = originalFetch;
     if (savedKey === undefined) delete process.env[keyRef];
@@ -704,4 +862,207 @@ export async function c570TavilyRegisteredFreeAssembly() {
     else process.env[`${keyRef}_2`] = savedKey2;
     clearProviderUsage('tavily');
   }
+}
+
+export async function c571TavilyPaygoConfirmationGate() {
+  const store = new Map();
+  const resolveDetailed = async (reference) => {
+    const value = store.get(String(reference ?? '').trim());
+    return value === undefined ? undefined : { value, source: 'file' };
+  };
+  const settingsFor =
+    (baseURL = 'https://api.tavily.com') =>
+    () => ({
+      tavily: { enabled: true, apiKeyEnv: 'TAVILY_API_KEY', baseURL },
+    });
+  store.set('TAVILY_API_KEY_2', 'gate-key-two');
+  const markerTwo = mintTavilyConfirmationToken('gate-key-two', 2, 'TAVILY_API_KEY_2');
+  store.set(tavilyConfirmationRef(2), markerTwo);
+  assert.equal(
+    verifyTavilyConfirmationToken(markerTwo, 'gate-key-two', 2, 'TAVILY_API_KEY_2'),
+    true,
+    'C571 a minted token must verify for its own key slot and ref',
+  );
+  assert.equal(
+    verifyTavilyConfirmationToken(markerTwo, 'gate-key-other', 2, 'TAVILY_API_KEY_2'),
+    false,
+    'C571 a token must not verify for another key',
+  );
+  assert.equal(
+    verifyTavilyConfirmationToken(markerTwo, 'gate-key-two', 3, 'TAVILY_API_KEY_3'),
+    false,
+    'C571 a token must not verify for another slot',
+  );
+  assert.equal(
+    verifyTavilyConfirmationToken('not-a-token', 'gate-key-two', 2, 'TAVILY_API_KEY_2'),
+    false,
+    'C571 a malformed token must not verify',
+  );
+  for (const [slotValue, expected] of [
+    [1, 1],
+    [8, 8],
+    [0, null],
+    [9, null],
+    [1.5, null],
+    ['2', null],
+    [null, null],
+  ]) {
+    assert.equal(parseTavilyConfirmationSlot(slotValue), expected, `C571 slot parse for ${String(slotValue)}`);
+  }
+  const found = await findConfirmedTavilySlot({ resolveDetailed, baseReference: 'TAVILY_API_KEY', apiKey: 'gate-key-two' });
+  assert.deepEqual(found, { slot: 2, credentialRef: 'TAVILY_API_KEY_2' }, 'C571 only slot 2 saved must resolve as real slot 2');
+  const mixedDetailed = async (reference) => {
+    const name = String(reference ?? '').trim();
+    const value = store.get(name);
+    return value === undefined ? undefined : { value, source: name.startsWith('DSH_REACH_TAVILY_PAYGO_OFF_') ? 'file' : 'env' };
+  };
+  assert.deepEqual(
+    await findConfirmedTavilySlot({ resolveDetailed: mixedDetailed, baseReference: 'TAVILY_API_KEY', apiKey: 'gate-key-two' }),
+    { slot: 2, credentialRef: 'TAVILY_API_KEY_2' },
+    'C571 an env-backed API key must confirm with a host file marker',
+  );
+  const mixedIssued = await issueTavilyConfirmation({ resolveDetailed: mixedDetailed, settings: settingsFor(), slot: 2 });
+  assert.equal(mixedIssued.confirmed, true, 'C571 the confirmation issuer must accept an env-backed API key');
+  assert.equal(
+    verifyTavilyConfirmationToken(mixedIssued.token, 'gate-key-two', 2, 'TAVILY_API_KEY_2'),
+    true,
+    'C571 the env-backed token must still bind key slot and ref',
+  );
+  const envMarkerDetailed = async (reference) => {
+    const name = String(reference ?? '').trim();
+    const value = store.get(name);
+    return value === undefined ? undefined : { value, source: name.startsWith('DSH_REACH_TAVILY_PAYGO_OFF_') ? 'env' : 'file' };
+  };
+  assert.equal(
+    await findConfirmedTavilySlot({ resolveDetailed: envMarkerDetailed, baseReference: 'TAVILY_API_KEY', apiKey: 'gate-key-two' }),
+    null,
+    'C571 an env-sourced marker must not count as host confirmation',
+  );
+  assert.equal(
+    (await issueTavilyConfirmation({ resolveDetailed: envMarkerDetailed, settings: settingsFor(), slot: 2 })).confirmed,
+    false,
+    'C571 the issuer must not confirm an env-sourced marker',
+  );
+  store.set('TAVILY_API_KEY_2', 'gate-key-replaced');
+  assert.equal(
+    await findConfirmedTavilySlot({ resolveDetailed, baseReference: 'TAVILY_API_KEY', apiKey: 'gate-key-replaced' }),
+    null,
+    'C571 replacing the actual key must invalidate the old marker',
+  );
+  assert.equal(
+    (await issueTavilyConfirmation({ resolveDetailed, settings: settingsFor(), slot: 2 })).confirmed,
+    false,
+    'C571 the issuer must report unconfirmed after the key changes',
+  );
+  store.set('TAVILY_API_KEY_2', 'gate-key-two');
+  store.delete(tavilyConfirmationRef(2));
+  const pending = await issueTavilyConfirmation({ resolveDetailed, settings: settingsFor(), slot: 2 });
+  assert.equal(pending.confirmed, false, 'C571 a missing marker must remain unconfirmed');
+  assert.ok(pending.token.length > 0, 'C571 the first confirmation must mint a token for the UI to store');
+  assert.equal(
+    verifyTavilyConfirmationToken(pending.token, 'gate-key-two', 2, 'TAVILY_API_KEY_2'),
+    true,
+    'C571 the pending token must verify',
+  );
+  store.set(tavilyConfirmationRef(2), pending.token);
+  const issued = await issueTavilyConfirmation({ resolveDetailed, settings: settingsFor(), slot: 2 });
+  const issuedAgain = await issueTavilyConfirmation({ resolveDetailed, settings: settingsFor(), slot: 2 });
+  assert.equal(issued.confirmed, true, 'C571 a stored marker must issue confirmed true');
+  assert.ok(issued.token.length > 0, 'C571 a stored key must mint a token');
+  assert.notEqual(issued.token, issuedAgain.token, 'C571 each confirmation must use a fresh nonce');
+  assert.ok(!issued.token.includes('gate-key-two'), 'C571 a token must not contain the API key');
+  assert.equal(
+    verifyTavilyConfirmationToken(issued.token, 'gate-key-two', 2, 'TAVILY_API_KEY_2'),
+    true,
+    'C571 the issued token must verify without any client-supplied key',
+  );
+  assert.deepEqual(await issueTavilyConfirmation({ resolveDetailed, settings: settingsFor('https://custom.invalid'), slot: 2 }), {
+    confirmed: false,
+    token: '',
+  });
+  assert.deepEqual(await issueTavilyConfirmation({ resolveDetailed, settings: settingsFor(), slot: 3 }), { confirmed: false, token: '' });
+  const routes = [];
+  let credentialWrites = 0;
+  const webContext = {
+    webServer: {
+      register(route) {
+        routes.push(route);
+        return () => undefined;
+      },
+    },
+    get(name) {
+      return name === 'connection' ? { admit: () => ({ peer: {} }) } : undefined;
+    },
+    plugin(spec) {
+      spec.apply(webContext);
+    },
+  };
+  registerManagementRoutes(
+    {
+      inject(names, callback) {
+        assert.deepEqual(names, ['webServer']);
+        callback(webContext);
+      },
+    },
+    {
+      settings: settingsFor(),
+      resolveKey: createKeyResolver({
+        credentials: {
+          resolve: async (reference) => {
+            const name = String(reference ?? '').trim();
+            const value = store.get(name);
+            return value === undefined ? undefined : { value, source: name.startsWith('DSH_REACH_TAVILY_PAYGO_OFF_') ? 'file' : 'env' };
+          },
+          set: async () => {
+            credentialWrites += 1;
+          },
+          unset: async () => {
+            credentialWrites += 1;
+          },
+        },
+      }),
+    },
+  );
+  const route = routes.find((candidate) => candidate.path === TAVILY_CONFIRMATION_PATH);
+  assert.ok(route !== undefined, 'C571 the confirmation route must be registered');
+  const invoke = async (payload) => {
+    const chunks = [Buffer.from(JSON.stringify(payload))];
+    const req = {
+      method: 'POST',
+      headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' },
+      async *[Symbol.asyncIterator]() {
+        for (const chunk of chunks) yield chunk;
+      },
+    };
+    let status = 0;
+    let headers = {};
+    let body = '';
+    await route.handler(req, {
+      writeHead(nextStatus, nextHeaders) {
+        status = nextStatus;
+        headers = nextHeaders;
+      },
+      end(payloadText) {
+        body = String(payloadText ?? '');
+      },
+    });
+    return { status, headers, body: JSON.parse(body) };
+  };
+  const confirmed = await invoke({ slot: 2 });
+  assert.equal(confirmed.status, 200, 'C571 the confirmation route must answer 200');
+  assert.equal(confirmed.headers['cache-control'], 'no-store', 'C571 confirmation responses must never be cached');
+  assert.equal(confirmed.body.confirmed, true, 'C571 the route must confirm the saved slot');
+  assert.equal(
+    verifyTavilyConfirmationToken(confirmed.body.token, 'gate-key-two', 2, 'TAVILY_API_KEY_2'),
+    true,
+    'C571 the route token must bind the saved key and real slot',
+  );
+  assert.deepEqual((await invoke({ slot: 2, apiKey: 'client-key', ref: 'OTHER', url: 'https://evil.invalid' })).body, {
+    ok: true,
+    confirmed: false,
+    token: '',
+  });
+  assert.equal(credentialWrites, 0, 'C571 the confirmation route must never write credentials');
+  assert.deepEqual((await invoke({ slot: 9 })).body, { ok: true, confirmed: false, token: '' });
+  return 'real slot scan, env source rejection, HMAC binding and same-origin confirmation route';
 }

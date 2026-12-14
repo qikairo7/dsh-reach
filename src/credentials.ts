@@ -2,9 +2,15 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials';
 import { MAX_KEY_REFS } from './settings.ts';
 
+export interface DetailedCredential {
+  readonly value: string;
+  readonly source?: string;
+}
+
 export interface KeyResolver {
   (reference: string | undefined): Promise<string | undefined>;
   all(reference: string | undefined): Promise<string[]>;
+  resolveDetailed?: (reference: string | undefined) => Promise<DetailedCredential | undefined>;
 }
 
 interface CredentialContext {
@@ -18,7 +24,7 @@ function singleLineValue(raw: string | undefined): string | undefined {
 }
 
 export function createKeyResolver(ctx: CredentialContext): KeyResolver {
-  const resolveOne = async (reference: string | undefined): Promise<string | undefined> => {
+  const resolveOne = async (reference: string | undefined): Promise<DetailedCredential | undefined> => {
     const name = typeof reference === 'string' ? reference.trim() : '';
     if (name.length === 0) return undefined;
 
@@ -27,22 +33,26 @@ export function createKeyResolver(ctx: CredentialContext): KeyResolver {
       try {
         const resolved = await credentials.resolve(credentialRef(name));
         const value = singleLineValue(resolved?.value);
-        if (value !== undefined) return value;
+        if (value !== undefined) {
+          return resolved?.source === undefined ? { value } : { value, source: resolved.source };
+        }
       } catch {}
     }
 
-    return singleLineValue(process.env[name]);
+    const fallback = singleLineValue(process.env[name]);
+    return fallback === undefined ? undefined : { value: fallback, source: 'env' };
   };
 
-  const resolve = async (reference: string | undefined): Promise<string | undefined> => resolveOne(reference);
+  const resolve = async (reference: string | undefined): Promise<string | undefined> => (await resolveOne(reference))?.value;
+  resolve.resolveDetailed = resolveOne;
   resolve.all = async (reference: string | undefined): Promise<string[]> => {
     const base = typeof reference === 'string' ? reference.trim() : '';
     if (base.length === 0) return [];
     const keys: string[] = [];
     for (let index = 1; index <= MAX_KEY_REFS; index += 1) {
-      const value = await resolveOne(index === 1 ? base : `${base}_${index}`);
-      if (value === undefined) break;
-      keys.push(value);
+      const resolved = await resolveOne(index === 1 ? base : `${base}_${index}`);
+      if (resolved === undefined) break;
+      keys.push(resolved.value);
     }
     return keys;
   };
