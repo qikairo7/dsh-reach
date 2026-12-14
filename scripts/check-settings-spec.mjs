@@ -153,6 +153,49 @@ invariant('A19', () => {
   );
 });
 
+invariant('C136', () => {
+  const definition = loadSettingsUi();
+  const rows = definition.SETTINGS_UI;
+  const specKeys = SETTINGS_SPEC.map((spec) => spec.key);
+  const uiKeys = rows.map((row) => row.key);
+  assert.deepEqual(
+    [...uiKeys.filter((key, index) => uiKeys.indexOf(key) !== index)],
+    [],
+    'the page field table must not declare a field twice',
+  );
+  assert.deepEqual(
+    [...specKeys.filter((key) => !uiKeys.includes(key))],
+    ['semanticDedupThreshold'],
+    'every spec field except the server-only semanticDedupThreshold must appear in the page field table',
+  );
+  assert.deepEqual(
+    [...uiKeys.filter((key) => !specKeys.includes(key))],
+    [],
+    'the page field table must not declare a field outside the spec',
+  );
+  const allowed = new Set(['key', 'card', 'group', 'level', 'kind', 'control', 'options', 'min', 'max', 'fold']);
+  const leaked = [
+    ...rows.flatMap((row) =>
+      Object.keys(row)
+        .filter((name) => !allowed.has(name))
+        .map((name) => `${row.key}.${name}`),
+    ),
+  ];
+  assert.deepEqual(leaked, [], 'the page field table must not carry server-only spec fields');
+  const broken = [
+    ...rows
+      .filter(
+        (row) =>
+          typeof row.card !== 'string' ||
+          (row.group !== null && typeof row.group !== 'string') ||
+          typeof row.level !== 'string' ||
+          typeof row.control !== 'string',
+      )
+      .map((row) => row.key),
+  ];
+  assert.deepEqual(broken, [], 'every page field row must carry its presentation fields');
+});
+
 invariant('C135', async () => {
   const keys = SETTINGS_SPEC.map((spec) => spec.key);
   assert.deepEqual(
