@@ -16,6 +16,9 @@ import type { SourceFetcher } from '../enrich.ts';
 import { fetchCacheKey, searchCacheKey } from '../cacheKey.ts';
 import { realtimeSearch } from '../realtime.ts';
 import type { RealtimeSettings } from '../realtime.ts';
+import type { KeyResolver } from '../credentials.ts';
+import { quotaFamily, quotaIdentityFor } from '../quotaIdentity.ts';
+import { providerSettings } from '../settings.ts';
 import { fetchDeadlineMs, internalDeadlineMs, isInternalDeadline, remainingMs } from '../deadline.ts';
 import {
   activeCloudFetchOrder,
@@ -74,6 +77,7 @@ interface RouterSettings extends QualitySettings, CacheSettings, RunnerSettings,
 interface AutoSearchProviderOptions {
   settings: () => RouterSettings;
   providers: Record<string, SearchRegistryEntry>;
+  resolveKey?: KeyResolver;
   fetcher?: SourceFetcher;
   debug?: unknown;
 }
@@ -190,13 +194,15 @@ function accessGateError(provider: string, cause: unknown) {
 export class AutoSearchProvider {
   declare settings: () => RouterSettings;
   declare providers: Record<string, SearchRegistryEntry>;
+  declare resolveKey: KeyResolver | undefined;
   declare cache: ResultCache<WebSearchResult>;
   declare runner: ProviderRunner<RoutedSearchRequest, WebSearchResult>;
   declare engine: QualityEngine;
 
-  constructor({ settings, providers, fetcher, debug }: AutoSearchProviderOptions) {
+  constructor({ settings, providers, resolveKey, fetcher, debug }: AutoSearchProviderOptions) {
     this.settings = settings;
     this.providers = providers;
+    this.resolveKey = resolveKey;
     this.cache = new ResultCache('search', Date.now);
     this.runner = new ProviderRunner({ settings, providers: headBudgetedProviders(providers), debug, clock: Date.now });
     this.engine = new QualityEngine({ settings, providers, runner: this.runner, fetcher, clock: Date.now });
@@ -229,6 +235,29 @@ export class AutoSearchProvider {
     return this.runner.ready('search', searchRoute('', 'general', emptySyntax(), mode, [], settings));
   }
 
+  private async credentialSegment(settings: RouterSettings): Promise<string> {
+    if (this.resolveKey === undefined) return '';
+    const segments: string[] = [];
+    for (const providerId of ['zhihu'] as const) {
+      const registered = providerId in this.providers || (providerId === 'zhihu' && 'zhihu-site' in this.providers);
+      if (!registered) continue;
+      const config = providerSettings(settings, providerId) as { readonly apiKeyEnv?: unknown; readonly baseURL?: unknown } | undefined;
+      const reference = typeof config?.apiKeyEnv === 'string' ? config.apiKeyEnv.trim() : '';
+      if (!reference) continue;
+      let values: readonly (string | undefined)[];
+      try {
+        values = typeof this.resolveKey.all === 'function' ? await this.resolveKey.all(reference) : [await this.resolveKey(reference)];
+      } catch {
+        continue;
+      }
+      const unique = [...new Set(values.filter((value): value is string => typeof value === 'string' && value.length > 0))].sort();
+      if (unique.length === 0) continue;
+      const baseURL = typeof config?.baseURL === 'string' ? config.baseURL : '';
+      segments.push(quotaIdentityFor(quotaFamily(providerId), baseURL, unique.join('\n')));
+    }
+    return segments.join('|');
+  }
+
   async search(request: RoutedSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     if (signal?.aborted === true) throw webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
     const settings = this.settings();
@@ -237,7 +266,7 @@ export class AutoSearchProvider {
     const mode = normalizeRouteMode(settings.searchMode);
     const intent = classifyIntent(request.query, Date.now());
     const routed: RoutedSearchRequest = { ...request, routing: routingFacts(request.query, settings, intent) };
-    const cacheKey = searchCacheKey(settings, request);
+    const cacheKey = searchCacheKey(settings, request, await this.credentialSegment(settings));
     try {
       return await this.cache.run(cacheKey, settings, requestSignal, () =>
         this.loadSearch(request, routed, settings, cacheKey, requestSignal, deadline, mode, intent),

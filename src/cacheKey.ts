@@ -64,8 +64,9 @@ export function isPublicSearchRequest(request: unknown): boolean {
   return true;
 }
 
-export function searchCacheKey(settings: unknown, request: unknown): string {
-  return `search-v2|${resultFingerprint(settings)}|${JSON.stringify(stableValue(request))}`;
+export function searchCacheKey(settings: unknown, request: unknown, credentialSegment = ''): string {
+  const base = `search-v2|${resultFingerprint(settings)}|${JSON.stringify(stableValue(request))}`;
+  return credentialSegment ? `${base}|${credentialSegment}` : base;
 }
 
 export function fetchCacheKey(settings: unknown, request: unknown, order: readonly string[] = []): string {

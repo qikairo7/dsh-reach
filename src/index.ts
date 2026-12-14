@@ -414,6 +414,7 @@ export function apply(ctx: Context, config: PluginConfig): void {
   const routedAutoSearch = new AutoSearchProvider({
     settings,
     providers: policyProviders,
+    resolveKey,
     fetcher: enrichmentFetcher,
     debug: trailSink,
   });
