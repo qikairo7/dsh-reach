@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const OFFLINE_GUARD = pathToFileURL(resolve(ROOT, 'e2e/lib/offline-guard.mjs')).href;
 const SIBLING_ENTRIES = new Set(['check-build.mjs', 'check-doc-guards.mjs', 'check-no-comments.mjs', 'check-invariants.mjs']);
 const GATE_ROOTS = ['scripts', 'e2e/contracts'];
 const EXCLUDED_GATES = new Set([...SIBLING_ENTRIES].map((name) => `scripts/${name}`));
@@ -48,7 +49,11 @@ function gateNameOf(entry) {
 export function runGate(script, env) {
   const started = process.hrtime.bigint();
   return new Promise((settle) => {
-    const child = spawn(process.execPath, [resolve(ROOT, script)], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, ['--import', OFFLINE_GUARD, resolve(ROOT, script)], {
+      cwd: ROOT,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SyntaxKind, gateFilesUnder, lineOf, lineStarts, rootOf, tokenize } from './gates-lib.mjs';
-import { discoverGates } from './helpers/run-gates.mjs';
+import { discoverGates, runGate } from './helpers/run-gates.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHARED = 'scripts/gates-lib.mjs';
@@ -204,6 +204,37 @@ await runChecks([
           'duplicate gate names must reject at runner discovery',
         );
         return 'duplicate names, missing roots and empty roots reject at the runner boundary';
+      } finally {
+        await rm(fixture, { recursive: true, force: true });
+      }
+    },
+  ],
+  [
+    'C177',
+    async () => {
+      const fixture = await mkdtemp(join(tmpdir(), 'offline-guard-'));
+      try {
+        const child = join(fixture, 'blocked.mjs');
+        await writeFile(
+          child,
+          `import { request } from 'node:http';
+import { lookup } from 'node:dns/promises';
+let sentinel = false;
+try {
+  request('http://127.0.0.1/', { hostname: 'offline.invalid', port: 80, path: '/', lookup() { sentinel = true; throw new Error('sentinel'); } }).end();
+} catch {}
+try {
+  await lookup('127.0.0.1', { family: 99 });
+} catch {}
+console.log(JSON.stringify({ sentinel }));
+`,
+        );
+        const result = await runGate(child, process.env);
+        assert.equal(result.code, 1, `caught offline violation did not fail the gate:\n${result.stderr}`);
+        assert.equal(JSON.parse(result.stdout.trim()).sentinel, false, 'offline violation reached the net sentinel');
+        assert.match(result.stderr, /channel=http\.request/u);
+        assert.match(result.stderr, /channel=dns\.lookup/u);
+        return 'static named HTTP/DNS imports blocked before transport and force non-zero';
       } finally {
         await rm(fixture, { recursive: true, force: true });
       }
