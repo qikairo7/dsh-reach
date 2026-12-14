@@ -44,6 +44,20 @@ const OWNER_PLACEHOLDERS = new Set(['YOUR_USERNAME']);
 const UNIT_TEST_DIR = /(?:^|\/)(?:tests?|__tests__|spec)\//u;
 const UNIT_TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const E2E_DIR = /(?:^|\/)e2e\//u;
+const PLAN_ARCHIVE_SEGMENT =
+  /^(?:plans?|archives?|计划|归档)(?:[-_.]\d{4}(?:[-_.]\d{1,2}(?:[-_.]\d{1,2})?)?|[-_.]\d{6,8}|[-_.]\d{4}q[1-4]|\d{4}(?:\d{2}(?:\d{2})?)?)?$/iu;
+const PLAN_ARCHIVE_EXEMPT = new Set([
+  'adr',
+  'adrs',
+  'decisions',
+  'fixtures',
+  'fixture',
+  '__fixtures__',
+  'test-fixtures',
+  'testdata',
+  'assets',
+  'dist',
+]);
 const checks = [];
 
 function invariant(id, body) {
@@ -422,6 +436,60 @@ invariant('LOCALE', () => {
       message,
     );
   }
+});
+
+function isPlanArchivePath(file) {
+  const dirs = file
+    .split('/')
+    .slice(0, -1)
+    .map((part) => part.toLowerCase());
+  for (const part of dirs) {
+    if (PLAN_ARCHIVE_EXEMPT.has(part)) return false;
+    if (PLAN_ARCHIVE_SEGMENT.test(part)) return true;
+  }
+  return false;
+}
+
+function gitAddedFiles(baseSha, headSha) {
+  for (const sha of [baseSha, headSha]) {
+    try {
+      execFileSync('git', ['-C', ROOT, 'rev-parse', '--verify', '--quiet', `${sha}^{commit}`], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+    } catch {
+      throw new Error(`plan-archive gate: unavailable commit ${sha}`);
+    }
+  }
+  try {
+    return execFileSync('git', ['-C', ROOT, 'diff', '--no-renames', '--diff-filter=A', '--name-only', '-z', `${baseSha}...${headSha}`], {
+      encoding: 'utf8',
+      windowsHide: true,
+    })
+      .split('\0')
+      .filter(Boolean)
+      .map((file) => file.replaceAll('\\', '/'));
+  } catch (error) {
+    const detail = String(error.stderr ?? error.message)
+      .trim()
+      .split('\n')[0];
+    throw new Error(`plan-archive gate: git diff failed for ${baseSha}...${headSha}: ${detail || 'unknown error'}`);
+  }
+}
+
+invariant('PLAN_ARCHIVE', () => {
+  const baseSha = (process.env.PLAN_ARCHIVE_GATE_BASE_SHA ?? '').trim();
+  const headSha = (process.env.PLAN_ARCHIVE_GATE_HEAD_SHA ?? '').trim();
+  if (baseSha === '' && headSha === '' && process.env.GITHUB_EVENT_NAME !== 'pull_request') {
+    console.log('PLAN_ARCHIVE skipped: no pull_request base/head SHAs supplied');
+    return;
+  }
+  assert.match(baseSha, /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu, 'plan-archive gate: missing or invalid base SHA');
+  assert.match(headSha, /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu, 'plan-archive gate: missing or invalid head SHA');
+  const added = gitAddedFiles(baseSha, headSha);
+  const blocked = added.filter(isPlanArchivePath);
+  console.log(`PLAN_ARCHIVE added=${added.length} blocked=${blocked.length}`);
+  report(blocked, 'new plan/archive directories must not be version controlled');
 });
 
 let passed = 0;
