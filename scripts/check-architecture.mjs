@@ -186,14 +186,6 @@ export async function c66NoPaidMarkersInScripts() {
   files.push(...contractFiles);
   if (files.length === 0) throw new Error('scripts/ 里扫不到任何脚本');
   if (contractFiles.length === 0) throw new Error('e2e/contracts/ 是空的，契约门禁不能算通过');
-  const entryNames = files
-    .filter((file) => /^(?:scripts|e2e\/contracts)\/check-[^/]+\.mjs$/u.test(file))
-    .map((file) => file.split('/').pop());
-  const seenEntries = new Set();
-  for (const name of entryNames) {
-    if (seenEntries.has(name)) throw new Error(`门禁入口名重复：${name}，根路径之间不能重名`);
-    seenEntries.add(name);
-  }
   const hits = [];
   for (const file of files) {
     const text = await readFile(file, 'utf8');

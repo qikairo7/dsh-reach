@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { SyntaxKind, gateFilesUnder, lineOf, lineStarts, rootOf, tokenize, runChecks } from './gates-lib.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SyntaxKind, gateFilesUnder, lineOf, lineStarts, rootOf, tokenize } from './gates-lib.mjs';
+import { discoverGates } from './helpers/run-gates.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHARED = 'scripts/gates-lib.mjs';
@@ -155,6 +158,70 @@ const CASES = [
       }
     },
   ],
+  [
+    'C175',
+    () => {
+      const sharedURL = pathToFileURL(join(root, SHARED)).href;
+      const source = `import { equal, ok, runChecks, same } from ${JSON.stringify(sharedURL)};
+await runChecks([
+  ['ok', () => ok(false, 'ok probe sentinel')],
+  ['same', () => same('left', 'right', 'same probe sentinel')],
+  ['equal', () => equal(1, 2, 'equal probe sentinel')],
+]);
+`;
+      const result = spawnSync(process.execPath, ['--input-type=module', '--eval', source], {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 10_000,
+      });
+      const output = `${result.stdout}\n${result.stderr}`;
+      assert.equal(result.status, 1, output);
+      assert.ok(output.includes('ok probe sentinel'), `ok probe sentinel\n${output}`);
+      assert.ok(output.includes('same probe sentinel'), `same probe sentinel\n${output}`);
+      assert.ok(output.includes('equal probe sentinel'), `equal probe sentinel\n${output}`);
+      assert.match(output, /^passed 0 \/ failed 3 \/ skipped 0$/mu, output);
+      return 'ok, same, equal and runChecks failures propagate';
+    },
+  ],
+  [
+    'C176',
+    async () => {
+      const fixture = await mkdtemp(join(tmpdir(), 'gate-discovery-'));
+      try {
+        await assert.rejects(discoverGates(fixture), /gate root missing: scripts/u, 'missing gate roots must reject at runner discovery');
+        await mkdir(join(fixture, GATE_ROOT));
+        await assert.rejects(
+          discoverGates(fixture),
+          /gate root empty: scripts has no check-\*\.mjs gates/u,
+          'empty gate roots must reject at runner discovery',
+        );
+        await mkdir(join(fixture, CONTRACT_ROOT), { recursive: true });
+        await writeFile(join(fixture, GATE_ROOT, 'check-same.mjs'), '');
+        await writeFile(join(fixture, CONTRACT_ROOT, 'check-same.mjs'), '');
+        await assert.rejects(
+          discoverGates(fixture),
+          /duplicate gate name check-same\.mjs/u,
+          'duplicate gate names must reject at runner discovery',
+        );
+        return 'duplicate names, missing roots and empty roots reject at the runner boundary';
+      } finally {
+        await rm(fixture, { recursive: true, force: true });
+      }
+    },
+  ],
 ];
 
-await runChecks(CASES, { note: 'colon' });
+let passed = 0;
+let failed = 0;
+for (const [id, run] of CASES) {
+  try {
+    const detail = await run();
+    passed += 1;
+    console.log(`${id} ok: ${detail}`);
+  } catch (error) {
+    failed += 1;
+    console.error(`${id} FAIL: ${String(error?.message ?? error)}`);
+  }
+}
+console.log(`passed ${passed} / failed ${failed} / skipped 0`);
+if (failed > 0) process.exitCode = 1;

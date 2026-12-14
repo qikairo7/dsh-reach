@@ -8,13 +8,13 @@ const SIBLING_ENTRIES = new Set(['check-build.mjs', 'check-doc-guards.mjs', 'che
 const GATE_ROOTS = ['scripts', 'e2e/contracts'];
 const EXCLUDED_GATES = new Set([...SIBLING_ENTRIES].map((name) => `scripts/${name}`));
 
-export async function discoverGates() {
+export async function discoverGates(base = ROOT) {
   const gates = [];
   const seen = new Map();
   for (const root of GATE_ROOTS) {
     let names;
     try {
-      names = await readdir(resolve(ROOT, root));
+      names = await readdir(resolve(base, root));
     } catch {
       throw new Error(`gate root missing: ${root}`);
     }
@@ -74,7 +74,7 @@ function dump(result) {
 }
 
 export async function runGates(env) {
-  const gates = await discoverGates();
+  const gates = await discoverGates(ROOT);
   if (gates.length === 0) {
     throw new Error('no check-*.mjs gates found under scripts/ and e2e/contracts/');
   }
