@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -217,6 +217,36 @@ console.log(JSON.stringify({ sentinel }));
         assert.match(result.stderr, /channel=http\.request/u);
         assert.match(result.stderr, /channel=dns\.lookup/u);
         return 'static named HTTP/DNS imports blocked before transport and force non-zero';
+      } finally {
+        await rm(fixture, { recursive: true, force: true });
+      }
+    },
+  ],
+  [
+    'C178',
+    async () => {
+      const fixture = await mkdtemp(join(tmpdir(), 'gate-outcome-'));
+      try {
+        await mkdir(join(fixture, GATE_ROOT, 'helpers'), { recursive: true });
+        await mkdir(join(fixture, 'e2e', 'lib'), { recursive: true });
+        await mkdir(join(fixture, CONTRACT_ROOT), { recursive: true });
+        await copyFile(join(ROOT, 'scripts/helpers/run-gates.mjs'), join(fixture, 'scripts/helpers/run-gates.mjs'));
+        await copyFile(join(ROOT, 'e2e/lib/offline-guard.mjs'), join(fixture, 'e2e/lib/offline-guard.mjs'));
+        await copyFile(join(ROOT, 'e2e/lib/network-guard.mjs'), join(fixture, 'e2e/lib/network-guard.mjs'));
+        await writeFile(
+          join(fixture, 'scripts/check-fail.mjs'),
+          "console.log('passed 0 / failed 3 / skipped 0');\nprocess.exitCode = 1;\n",
+        );
+        await writeFile(join(fixture, 'scripts/check-pass.mjs'), "console.log('passed 1 / failed 0 / skipped 0');\n");
+        await writeFile(join(fixture, 'scripts/check-zero.mjs'), "console.log('passed 0 / failed 0 / skipped 0');\n");
+        await writeFile(join(fixture, CONTRACT_ROOT, 'check-skip.mjs'), "console.log('passed 0 / failed 0 / skipped 1');\n");
+        const { runGates } = await import(pathToFileURL(join(fixture, 'scripts/helpers/run-gates.mjs')).href);
+        const outcome = await runGates(process.env);
+        assert.equal(outcome.count, 4);
+        assert.equal(outcome.passed, 1);
+        assert.equal(outcome.skipped, 1);
+        assert.deepEqual(outcome.failures, ['check-fail.mjs: exit 1, 3 failed', 'check-zero.mjs: exit 0, zero executed']);
+        return 'real runner preserves exit with failure count, rejects zero execution and preserves all-skip';
       } finally {
         await rm(fixture, { recursive: true, force: true });
       }

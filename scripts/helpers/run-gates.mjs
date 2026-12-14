@@ -42,6 +42,14 @@ export function readTally(stdout) {
   return null;
 }
 
+function tallyOutcome(result) {
+  const tally = readTally(result.stdout);
+  if (tally === null) return { tally, failure: `exit ${result.code}, missing tally` };
+  if (tally.failed > 0) return { tally, failure: `exit ${result.code}, ${tally.failed} failed` };
+  if (tally.passed + tally.skipped === 0) return { tally, failure: `exit ${result.code}, zero executed` };
+  return { tally, failure: result.code === 0 ? null : `exit ${result.code}, 0 failed` };
+}
+
 function gateNameOf(entry) {
   return String(entry).replace(/^(?:scripts|e2e\/contracts)\//u, '');
 }
@@ -98,14 +106,14 @@ export async function runGates(env) {
   await Promise.all(Array.from({ length: Math.min(4, gates.length) }, () => worker()));
   for (const [index, result] of results.entries()) {
     const name = gateNameOf(gates[index]);
-    const tally = readTally(result.stdout);
+    const { tally, failure } = tallyOutcome(result);
     const line = report(name, tally, result.ms);
-    if (result.code === 0 && tally?.failed === 0) {
+    if (failure === null) {
       console.log(line);
     } else {
       console.error(`${line}  FAILED`);
       dump(result);
-      failures.push(`${name}: exit ${result.code}, ${tally ? `${tally.failed} failed` : 'missing tally'}`);
+      failures.push(`${name}: ${failure}`);
       continue;
     }
     passed += tally.passed;
