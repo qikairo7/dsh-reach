@@ -1,6 +1,6 @@
 # 参与贡献
 
-本文是开发、检查和提交的唯一入口。安装使用见 [README](README.md)，任务配置与真实验收见 [操作指南](docs/GUIDE.md)。
+本文是通用贡献者开发、检查和提交的唯一入口。Agent 有文件改动的实现另守 [AGENTS.md](AGENTS.md) 的完成门。安装使用见 [README](README.md)，任务配置与真实验收见 [操作指南](docs/GUIDE.md)。
 
 ## 本地环境
 
