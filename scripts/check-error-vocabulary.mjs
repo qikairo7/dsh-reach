@@ -154,16 +154,7 @@ export async function a12TerminalCodes() {
 }
 
 export function a15ClassifyFailureMatrix() {
-  const byCode = {
-    WEB_RATE_LIMITED: 'quota',
-    WEB_PROVIDER_CREDENTIAL_MISSING: 'auth',
-    WEB_BLOCKED_URL: 'bot-wall',
-    WEB_FETCH_TIMEOUT: 'transient',
-    WEB_FETCH_TOO_LARGE: 'invalid-response',
-    WEB_INVALID_RESPONSE: 'invalid-response',
-    WEB_UNSUPPORTED_CONTENT_TYPE: 'invalid-response',
-  };
-  for (const [code, expected] of Object.entries(byCode)) {
+  for (const [code, expected] of Object.entries(EXPECTED_CLASS_BY_CODE)) {
     assert.equal(classifyFailure({ code }), expected, `${code} 应落 ${expected}`);
   }
   assert.equal(classifyFailure({ status: 401 }), 'auth');
