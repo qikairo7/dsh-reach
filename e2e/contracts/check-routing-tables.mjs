@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readdir, readFile } from 'node:fs/promises';
+import '../lib/offline-guard.mjs';
 import { webError, FAILURE_CLASSES } from '../../src/errors.ts';
 import { ProviderRunner } from '../../src/providerRunner.ts';
 import { createProviders } from '../../src/index.ts';
@@ -35,6 +35,7 @@ import { AutoFetchProvider, AutoSearchProvider } from '../../src/providers/route
 import { QualityEngine } from '../../src/quality.ts';
 import { equal, ok, same, JSON_BODY, withRecordingFetch, runChecks } from '../../scripts/gates-lib.mjs';
 import { stubProvider } from './helpers/provider-fixtures.mjs';
+import { mountPlugin } from './helpers/apply-host.mjs';
 import {
   activeCloudFetchOrder,
   activeFetchOrder,
@@ -129,21 +130,6 @@ function recordingSink() {
 
 function sourceAt(url, extra = {}) {
   return { url, title: url, ...extra };
-}
-
-const SOURCE_DIR = new URL('../../src/', import.meta.url);
-
-async function readSources() {
-  const files = new Map();
-  const walk = async (dir, prefix) => {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      const rel = `${prefix}${entry.name}`;
-      if (entry.isDirectory()) await walk(new URL(`${entry.name}/`, dir), `${rel}/`);
-      else if (entry.name.endsWith('.ts')) files.set(rel, await readFile(new URL(entry.name, dir), 'utf8'));
-    }
-  };
-  await walk(SOURCE_DIR, '');
-  return files;
 }
 
 const FAILURE_SHAPES = {
@@ -1204,15 +1190,96 @@ async function c189DirectHttpPrecedesCloudFetch() {
 }
 
 async function d34EnrichmentFetcherUsesDefaultOrder() {
-  const sources = await readSources();
-  const text = sources.get('index.ts') ?? '';
-  ok(text.includes('autoFetch.fetch(request, signal)'), 'the enrichment fetcher does not call fetch() with the request and signal only');
-  ok(
-    !text.includes('order: settings().fetchOrder'),
-    'the enrichment fetcher still overrides the fetch order, bypassing the clean-mode default order',
-  );
-}
+  const response = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  const config = {
+    searchMode: 'quality',
+    fetchMode: 'clean',
+    intentRouting: false,
+    languageRouting: false,
+    officialDocsEnabled: false,
+    newsFreshnessEnabled: false,
+    enrichEnabled: true,
+    enrichTopN: 1,
+    qualityExcludedProviders: 'keenable,tavily,firecrawl,crawl4ai,exa,zhihu,zhihu-site,http',
+    defaultSearchOrder: 'anysearch',
+    chineseSearchOrder: 'anysearch',
+    fetchOrder: 'exa',
+    cleanExtractProviders: 'anysearch',
+    cleanFetchOrder: 'anysearch',
+    httpEnabled: false,
+    cloudFetchEnabled: true,
+  };
+  const expectedCalls = [
+    ['POST', 'https://api.anysearch.com/v1/search', null],
+    ['POST', 'https://api.anysearch.com/v1/extract', 'https://93.184.216.34/article'],
+  ];
+  const assertCalls = (calls, label) => {
+    same(
+      calls.map(({ method, url, body }) => [method, url, body?.url ?? null]),
+      expectedCalls,
+      `the enrichment fetcher did not follow the exact clean-mode fetch sequence for ${label}`,
+    );
+  };
+  const run = async (abortAtExtract) => {
+    const controller = new AbortController();
+    let extractSignal;
+    const recorded = await withRecordingFetch(
+      async () => {
+        const { search } = mountPlugin({ config, credentials: { resolve: async () => undefined } });
+        try {
+          const result = await search.get('auto').search({ query: 'deepseek harness', maxResults: 1 }, controller.signal);
+          return { result, error: undefined };
+        } catch (error) {
+          return { result: undefined, error };
+        }
+      },
+      {
+        responder(url, init) {
+          const target = new URL(url);
+          if (target.pathname === '/v1/search') {
+            return response({
+              code: 0,
+              data: { results: [{ url: 'https://93.184.216.34/article', title: 'Synthetic', snippet: 'short' }] },
+            });
+          }
+          if (target.pathname === '/v1/extract') {
+            if (abortAtExtract) {
+              extractSignal = init?.signal;
+              controller.abort(new DOMException('caller cancelled', 'AbortError'));
+              throw controller.signal.reason;
+            }
+            return response({
+              code: 0,
+              data: { url: 'https://93.184.216.34/article', title: 'Synthetic', content: 'deepseek harness enrichment text '.repeat(40) },
+            });
+          }
+          throw new Error(`D34 unexpected fetch ${url}`);
+        },
+      },
+    );
+    return { calls: recorded.calls, ...recorded.value, extractSignal };
+  };
 
+  const normal = await run(false);
+  assertCalls(normal.calls, 'the normal path');
+  equal(normal.error, undefined, 'the normal enrichment search failed');
+  ok(normal.result !== undefined, 'the normal enrichment search returned no result');
+  same(
+    normal.result.sources.map((source) => source.url),
+    ['https://93.184.216.34/article'],
+    'the normal enrichment search did not return exactly the synthetic source',
+  );
+  const summary = normal.result.sources[0]?.summary;
+  ok(
+    typeof summary === 'string' && summary.includes('deepseek harness enrichment text '),
+    'the enriched source summary did not include the extracted body fragment',
+  );
+
+  const aborted = await run(true);
+  assertCalls(aborted.calls, 'the aborted path');
+  equal(aborted.extractSignal?.aborted, true, 'the caller cancellation did not reach the enrichment fetch signal');
+  equal(aborted.error?.code, 'WEB_ABORTED', 'the public enrichment search did not report the expected cancellation');
+}
 async function c41RetainedOperatorVocabulary() {
   const ids = PROVIDER_CATALOG.map((entry) => entry.id);
   for (const retired of ['aihot', 'bing', 'github', 'bilibili', 'x', 'xhs']) {
