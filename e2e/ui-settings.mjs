@@ -182,6 +182,18 @@ async function closeQuietly(page) {
   if (page !== undefined) await page.close().catch(() => undefined);
 }
 
+async function runSmokeGroup(page, label, file, run) {
+  let passed = false;
+  try {
+    const result = await run();
+    await reportVerdict(typeof page === 'function' ? page() : page, label, result, file);
+    passed = result;
+  } catch (error) {
+    await reportFailure(typeof page === 'function' ? page() : page, label, file, error);
+  }
+  results.push(passed);
+}
+
 async function ensureVisible(page, selector) {
   const target = page.locator(selector).first();
   if (await target.isVisible().catch(() => false)) return;
@@ -348,8 +360,7 @@ try {
   await gotoLogin(page);
   await enterSettings(page);
 
-  let smokeA = false;
-  try {
+  const smokeA = async () => {
     const surface = await page.evaluate(() => ({
       settings: document.querySelectorAll('[data-page="settings"]').length,
       busy: document.querySelector('[data-page="settings"]')?.getAttribute('aria-busy'),
@@ -432,7 +443,7 @@ try {
         `悬停背景变化=${hoverChanges}，键盘焦点环=${focusRingVisible}，均为真才通过`,
       ),
     );
-    smokeA =
+    const passed =
       surface.settings === 1 &&
       surface.busy !== 'true' &&
       missing.length === 0 &&
@@ -457,14 +468,11 @@ try {
         '设置区=1，所需服务齐全，退役服务=0，三段模式与独立云开关存在',
       ),
     );
-    await reportVerdict(page, '甲 设置页挂载', smokeA, 'ui-smoke-fail-a.png');
-  } catch (error) {
-    await reportFailure(page, '甲 设置页挂载', 'ui-smoke-fail-a.png', error);
-  }
-  results.push(smokeA);
+    return passed;
+  };
+  await runSmokeGroup(page, '甲 设置页挂载', 'ui-smoke-fail-a.png', smokeA);
 
-  let smokeB = false;
-  try {
+  const smokeB = async () => {
     const cloudChecked = () =>
       page.evaluate(() => document.querySelector('[data-field="cloudFetchEnabled"] [role="switch"]')?.getAttribute('aria-checked') ?? '');
     const tabs = page.locator('[data-field="searchMode"] [role="tab"]');
@@ -479,7 +487,7 @@ try {
     await tabs.nth(originalMode).click();
     await page.locator('[data-field="cloudFetchEnabled"] [role="switch"]').click();
     const restored = (await selectedTabIndex(page, 'searchMode')) === originalMode && (await cloudChecked()) === originalCloud;
-    smokeB = modeChanged && cloudChanged && restored;
+    const passed = modeChanged && cloudChanged && restored;
     console.log(
       evidenceLine(
         '乙 模式与云授权状态',
@@ -489,101 +497,102 @@ try {
         '模式与云授权均发生可观察变化并恢复',
       ),
     );
-    await reportVerdict(page, '乙 模式与云授权状态', smokeB, 'ui-smoke-fail-b.png');
-  } catch (error) {
-    await reportFailure(page, '乙 模式与云授权状态', 'ui-smoke-fail-b.png', error);
-  }
-  results.push(smokeB);
+    return passed;
+  };
+  await runSmokeGroup(page, '乙 模式与云授权状态', 'ui-smoke-fail-b.png', smokeB);
   await reenter(page);
 
-  let smokeC = false;
   let pageB;
-  try {
-    await setSearchMode(page, 'fast', '快速');
-    await reenter(page);
-    await setSearchMode(page, 'fast', '快速');
-    await openGlobalAdvanced(page);
-    await openCard(page, 'search');
-    await openGroup(page, 'search');
-    await fillField(page, 'fastMaxFallbacks', '2');
-    await page.waitForFunction(() => document.querySelector('[data-field="fastMaxFallbacks"] input')?.value === '2');
-    pageB = await context.newPage();
-    await gotoLogin(pageB);
-    await enterSettings(pageB);
-    await setSearchMode(pageB, 'fast', '快速');
-    await openGlobalAdvanced(pageB);
-    await openCard(pageB, 'search');
-    await openGroup(pageB, 'search');
-    await pageB.waitForFunction(() => document.querySelector('[data-field="fastMaxFallbacks"] input')?.value === '5');
-    await fillField(pageB, 'requestTimeoutMs', '46000');
-    await pageB.waitForFunction(() => document.querySelector('[data-field="requestTimeoutMs"] input')?.value === '46000');
-    await openGlobalAdvanced(pageB);
-    await openCard(pageB, 'search');
-    await openGroup(pageB, 'search');
-    await pageB.waitForFunction(() => document.querySelector('[data-field="fastMaxFallbacks"] input')?.value === '5');
-    await clickSave(pageB);
-    const secondFailure = await pageB.locator('[data-save-failure]').count();
-    await waitSaveEnabled(page);
-    await page.getByRole('button', { name: '保存', exact: true }).click();
-    await page.waitForFunction(() => document.querySelectorAll('[data-save-failure]').length >= 1);
-    const conflictCount = await page.locator('[data-save-failure]').count();
-    await fillField(page, 'fastMaxFallbacks', '3');
-    await page.waitForFunction(() => document.querySelectorAll('[data-save-failure]').length === 0);
-    const clearedCount = await page.locator('[data-save-failure]').count();
-    smokeC = secondFailure === 0 && conflictCount === 1 && clearedCount === 0;
-    console.log(evidenceLine('丙 双页冲突与清零', conflictCount, clearedCount, secondFailure, '第二页保存无横幅、第一页冲突=1、改后=0'));
-    await reportVerdict(page, '丙 双页冲突与清零', smokeC, 'ui-smoke-fail-c.png');
-  } catch (error) {
-    await reportFailure(page, '丙 双页冲突与清零', 'ui-smoke-fail-c.png', error);
-    if (pageB !== undefined) await screenshot(pageB, 'ui-smoke-fail-c-second.png');
-  } finally {
-    await closeQuietly(pageB);
-  }
-  results.push(smokeC);
+  const smokeC = async () => {
+    try {
+      await setSearchMode(page, 'fast', '快速');
+      await reenter(page);
+      await setSearchMode(page, 'fast', '快速');
+      await openGlobalAdvanced(page);
+      await openCard(page, 'search');
+      await openGroup(page, 'search');
+      await fillField(page, 'fastMaxFallbacks', '2');
+      await page.waitForFunction(() => document.querySelector('[data-field="fastMaxFallbacks"] input')?.value === '2');
+      pageB = await context.newPage();
+      await gotoLogin(pageB);
+      await enterSettings(pageB);
+      await setSearchMode(pageB, 'fast', '快速');
+      await openGlobalAdvanced(pageB);
+      await openCard(pageB, 'search');
+      await openGroup(pageB, 'search');
+      await pageB.waitForFunction(() => document.querySelector('[data-field="fastMaxFallbacks"] input')?.value === '5');
+      await fillField(pageB, 'requestTimeoutMs', '46000');
+      await pageB.waitForFunction(() => document.querySelector('[data-field="requestTimeoutMs"] input')?.value === '46000');
+      await openGlobalAdvanced(pageB);
+      await openCard(pageB, 'search');
+      await openGroup(pageB, 'search');
+      await pageB.waitForFunction(() => document.querySelector('[data-field="fastMaxFallbacks"] input')?.value === '5');
+      await clickSave(pageB);
+      const secondFailure = await pageB.locator('[data-save-failure]').count();
+      await waitSaveEnabled(page);
+      await page.getByRole('button', { name: '保存', exact: true }).click();
+      await page.waitForFunction(() => document.querySelectorAll('[data-save-failure]').length >= 1);
+      const conflictCount = await page.locator('[data-save-failure]').count();
+      await fillField(page, 'fastMaxFallbacks', '3');
+      await page.waitForFunction(() => document.querySelectorAll('[data-save-failure]').length === 0);
+      const clearedCount = await page.locator('[data-save-failure]').count();
+      const passed = secondFailure === 0 && conflictCount === 1 && clearedCount === 0;
+      console.log(evidenceLine('丙 双页冲突与清零', conflictCount, clearedCount, secondFailure, '第二页保存无横幅、第一页冲突=1、改后=0'));
+      return passed;
+    } catch (error) {
+      if (pageB !== undefined) await screenshot(pageB, 'ui-smoke-fail-c-second.png');
+      throw error;
+    } finally {
+      await closeQuietly(pageB);
+    }
+  };
+  await runSmokeGroup(page, '丙 双页冲突与清零', 'ui-smoke-fail-c.png', smokeC);
   await reenter(page);
 
-  let smokeD = false;
-  try {
-    let status = 204;
-    await page.route('**/dsh-reach/health', async (route) => {
-      const payload = JSON.parse(route.request().postData() ?? '{}');
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(
-          status === 204
-            ? { ok: true, capability: payload.capability, latencyMs: 12, statusCode: 204, count: 1 }
-            : { ok: false, capability: payload.capability, code: 'WEB_RATE_LIMITED', message: 'HTTP 429 request failed' },
-        ),
+  const smokeD = async () => {
+    try {
+      let status = 204;
+      await page.route('**/dsh-reach/health', async (route) => {
+        const payload = JSON.parse(route.request().postData() ?? '{}');
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(
+            status === 204
+              ? { ok: true, capability: payload.capability, latencyMs: 12, statusCode: 204, count: 1 }
+              : { ok: false, capability: payload.capability, code: 'WEB_RATE_LIMITED', message: 'HTTP 429 request failed' },
+          ),
+        });
       });
-    });
-    await toggleService(page, 'http');
-    const probe = page.locator('[data-probe="http:fetch"]');
-    await probe.waitFor({ state: 'visible' });
-    const statusText = () => probe.locator('[role="status"]').first().innerText();
-    const before = await statusText();
-    await probe.locator('button').first().click();
-    await page.waitForFunction(() => document.querySelector('[data-probe="http:fetch"] [role="status"]')?.textContent.includes('204'));
-    const successText = await statusText();
-    const successError = await probe.locator('.dshws-action-error, [data-state="error"]').count();
-    status = 429;
-    await probe.locator('button').first().click();
-    await page.waitForFunction(() => document.querySelector('[data-probe="http:fetch"] [role="status"]')?.textContent.includes('HTTP 429'));
-    const failureText = await statusText();
-    const failureError = await probe.locator('.dshws-action-error, [data-state="error"]').count();
-    smokeD =
-      before !== successText && successText.includes('204') && successError === 0 && failureText.includes('429') && failureError === 1;
-    console.log(evidenceLine('丁 验证状态变化', successError, failureError, smokeD ? 0 : 1, `${before} → ${successText} → ${failureText}`));
-    await reportVerdict(page, '丁 验证状态变化', smokeD, 'ui-smoke-fail-d.png');
-  } catch (error) {
-    await reportFailure(page, '丁 验证状态变化', 'ui-smoke-fail-d.png', error);
-  } finally {
-    await page.unroute('**/dsh-reach/health').catch(() => undefined);
-  }
-  results.push(smokeD);
+      await toggleService(page, 'http');
+      const probe = page.locator('[data-probe="http:fetch"]');
+      await probe.waitFor({ state: 'visible' });
+      const statusText = () => probe.locator('[role="status"]').first().innerText();
+      const before = await statusText();
+      await probe.locator('button').first().click();
+      await page.waitForFunction(() => document.querySelector('[data-probe="http:fetch"] [role="status"]')?.textContent.includes('204'));
+      const successText = await statusText();
+      const successError = await probe.locator('.dshws-action-error, [data-state="error"]').count();
+      status = 429;
+      await probe.locator('button').first().click();
+      await page.waitForFunction(() =>
+        document.querySelector('[data-probe="http:fetch"] [role="status"]')?.textContent.includes('HTTP 429'),
+      );
+      const failureText = await statusText();
+      const failureError = await probe.locator('.dshws-action-error, [data-state="error"]').count();
+      const passed =
+        before !== successText && successText.includes('204') && successError === 0 && failureText.includes('429') && failureError === 1;
+      console.log(
+        evidenceLine('丁 验证状态变化', successError, failureError, passed ? 0 : 1, `${before} → ${successText} → ${failureText}`),
+      );
+      return passed;
+    } finally {
+      await page.unroute('**/dsh-reach/health').catch(() => undefined);
+    }
+  };
+  await runSmokeGroup(page, '丁 验证状态变化', 'ui-smoke-fail-d.png', smokeD);
 
-  let serviceStructure = false;
-  try {
+  const smokeE = async () => {
     await toggleService(page, 'anysearch');
     const serviceSwitch = page.locator('[data-service-row="anysearch"] [role="switch"]').first();
     const switchBefore = await serviceSwitch.getAttribute('aria-checked');
@@ -625,7 +634,7 @@ try {
     const advancedFields = await page
       .locator('[data-service-detail="keenable"] [data-service-advanced-panel="keenable"] input:visible')
       .count();
-    serviceStructure = switchChanged && anysearchStayedOpen && anysearchClosed && advancedFields > 0;
+    const passed = switchChanged && anysearchStayedOpen && anysearchClosed && advancedFields > 0;
     console.log(
       evidenceLine(
         '戊 服务展开与独立开关',
@@ -635,15 +644,12 @@ try {
         '开关独立生效，切换选择不改开关，详情互斥，高级设置可展开',
       ),
     );
-    await reportVerdict(page, '戊 服务展开与独立开关', serviceStructure, 'ui-smoke-fail-e.png');
-  } catch (error) {
-    await reportFailure(page, '戊 服务展开与独立开关', 'ui-smoke-fail-e.png', error);
-  }
-  results.push(serviceStructure);
+    return passed;
+  };
+  await runSmokeGroup(page, '戊 服务展开与独立开关', 'ui-smoke-fail-e.png', smokeE);
   await reenter(page);
 
-  let saveReload = false;
-  try {
+  const smokeF = async () => {
     const cloudSwitch = page.locator('[data-field="cloudFetchEnabled"] [role="switch"]');
     const original = await cloudSwitch.getAttribute('aria-checked');
     await cloudSwitch.click();
@@ -654,24 +660,21 @@ try {
     await cloudSwitch.click();
     await clickSave(page);
     const restored = await cloudSwitch.getAttribute('aria-checked');
-    saveReload = persisted === changed && persisted !== original && restored === original;
+    const passed = persisted === changed && persisted !== original && restored === original;
     console.log(
       evidenceLine(
         '己 保存后重载',
         persisted === changed ? 1 : 0,
         restored === original ? 1 : 0,
-        saveReload ? 0 : 1,
+        passed ? 0 : 1,
         '云授权保存后重载保持，再恢复原值',
       ),
     );
-    await reportVerdict(page, '己 保存后重载', saveReload, 'ui-smoke-fail-f.png');
-  } catch (error) {
-    await reportFailure(page, '己 保存后重载', 'ui-smoke-fail-f.png', error);
-  }
-  results.push(saveReload);
+    return passed;
+  };
+  await runSmokeGroup(page, '己 保存后重载', 'ui-smoke-fail-f.png', smokeF);
 
-  let draftAndInvalid = false;
-  try {
+  const smokeG = async () => {
     const fieldValue = async () => {
       await expandField(page, 'fastMaxFallbacks');
       return page.locator('[data-field="fastMaxFallbacks"] input').inputValue();
@@ -688,7 +691,7 @@ try {
     const invalidMarked = (await page.locator('[data-field="fastMaxFallbacks"] input[aria-invalid="true"]').count()) === 1;
     await reenter(page);
     const invalidDiscarded = (await fieldValue()) === original;
-    draftAndInvalid = draftReachedSave && discarded && invalidMarked && invalidDiscarded;
+    const passed = draftReachedSave && discarded && invalidMarked && invalidDiscarded;
     console.log(
       evidenceLine(
         '庚 草稿与无效值',
@@ -698,14 +701,11 @@ try {
         '未保存草稿重载后消失，无效值阻止保存且不落盘',
       ),
     );
-    await reportVerdict(page, '庚 草稿与无效值', draftAndInvalid, 'ui-smoke-fail-g.png');
-  } catch (error) {
-    await reportFailure(page, '庚 草稿与无效值', 'ui-smoke-fail-g.png', error);
-  }
-  results.push(draftAndInvalid);
+    return passed;
+  };
+  await runSmokeGroup(page, '庚 草稿与无效值', 'ui-smoke-fail-g.png', smokeG);
 
-  let routingCounts = false;
-  try {
+  const smokeH = async () => {
     const countOf = (value) =>
       value
         .split(',')
@@ -733,16 +733,13 @@ try {
     await setFetchMode(page, '快速');
     await openCard(page, 'routing');
     const restored = await orderValue('fetchOrder');
-    routingCounts = countOf(fast) === 1 && countOf(clean) === 2 && restored === fast;
+    const passed = countOf(fast) === 1 && countOf(clean) === 2 && restored === fast;
     console.log('抓取顺序摘要', fast, '→', clean, '→', restored);
-    await reportVerdict(page, '辛 抓取顺序', routingCounts, 'ui-smoke-fail-h.png');
-  } catch (error) {
-    await reportFailure(page, '辛 抓取顺序', 'ui-smoke-fail-h.png', error);
-  }
-  results.push(routingCounts);
+    return passed;
+  };
+  await runSmokeGroup(page, '辛 抓取顺序', 'ui-smoke-fail-h.png', smokeH);
 
-  let foldDraft = false;
-  try {
+  const smokeI = async () => {
     await reenter(page);
     const disclosureOf = (id) => page.locator(`[data-service-choice="${id}"]`).first();
     const switchOf = (id) => page.locator(`[data-service-row="${id}"] [role="switch"]`).first();
@@ -833,7 +830,7 @@ try {
     await openAdvancedByKeyboard();
     const draftAfterRapidReopen =
       (await tagInput.inputValue()) === 'draftprobe' && (await anysearchSwitch.getAttribute('aria-checked')) === switchDraft;
-    foldDraft = keyboardOpenedAlone && switchKeptFoldOpen && descriptionsLinked && draftAfterSwitch && draftAfterRapidReopen;
+    const passed = keyboardOpenedAlone && switchKeptFoldOpen && descriptionsLinked && draftAfterSwitch && draftAfterRapidReopen;
     console.log(
       evidenceLine(
         '壬 键盘折叠与草稿',
@@ -843,214 +840,212 @@ try {
         '键盘选择不改变开关，切换服务后未保存草稿仍在，开关描述指向本行状态',
       ),
     );
-    await reportVerdict(page, '壬 键盘折叠与草稿', foldDraft, 'ui-smoke-fail-i.png');
     await reenter(page);
-  } catch (error) {
-    await reportFailure(page, '壬 键盘折叠与草稿', 'ui-smoke-fail-i.png', error);
-  }
-  results.push(foldDraft);
+    return passed;
+  };
+  await runSmokeGroup(page, '壬 键盘折叠与草稿', 'ui-smoke-fail-i.png', smokeI);
 
-  let mobileDrill = false;
   const mobileContext = await browser.newContext({ locale: 'zh-CN' });
   let mobilePage;
-  try {
-    mobilePage = await mobileContext.newPage();
-    await gotoLogin(mobilePage);
-    await enterSettings(mobilePage);
-    await mobilePage.setViewportSize({ width: 390, height: 844 });
-    await mobilePage.waitForTimeout(600);
-    const listInitiallyVisible = await mobilePage
-      .locator('[data-service-list]')
-      .first()
-      .isVisible()
-      .catch(() => false);
-    const backInitiallyVisible = await mobilePage
-      .locator('[data-service-back]')
-      .first()
-      .isVisible()
-      .catch(() => false);
-    await mobilePage.locator('[data-service-choice="keenable"]').first().click();
-    await mobilePage.locator('[data-service-detail="keenable"]').first().waitFor({ state: 'visible' });
-    const detailVisible = await mobilePage.locator('[data-service-detail="keenable"]').first().isVisible();
-    const listReplaced = !(await mobilePage
-      .locator('[data-service-list]')
-      .first()
-      .isVisible()
-      .catch(() => false));
-    const backVisible = await mobilePage
-      .locator('[data-service-back]')
-      .first()
-      .isVisible()
-      .catch(() => false);
-    const focusOnBack = await mobilePage
-      .waitForFunction(() => document.activeElement?.hasAttribute('data-service-back'), null, { timeout: 5000 })
-      .then(() => true)
-      .catch(() => false);
-    const detailSwitch = mobilePage
-      .locator('[data-service-detail="keenable"] [data-field="keenableSearchEnabled"] [role="switch"]')
-      .first();
-    const switchBefore = await detailSwitch.getAttribute('aria-checked');
-    await detailSwitch.click();
-    await mobilePage.waitForFunction(
-      ([before]) =>
-        document
-          .querySelector('[data-service-detail="keenable"] [data-field="keenableSearchEnabled"] [role="switch"]')
-          ?.getAttribute('aria-checked') !== before,
-      [switchBefore],
-    );
-    await mobilePage.locator('[data-service-back]').first().click();
-    await mobilePage.waitForFunction(() => {
-      const list = document.querySelector('[data-service-list]');
-      return list !== null && list.getBoundingClientRect().height > 0;
-    });
-    const focusRestored = await mobilePage
-      .waitForFunction(() => document.activeElement?.getAttribute('data-service-choice') === 'keenable', null, { timeout: 5000 })
-      .then(() => true)
-      .catch(() => false);
-    await mobilePage.locator('[data-service-choice="keenable"]').first().click();
-    await mobilePage.locator('[data-service-detail="keenable"]').first().waitFor({ state: 'visible' });
-    const draftKept =
-      (await mobilePage
-        .locator('[data-service-detail="keenable"] [data-field="keenableSearchEnabled"] [role="switch"]')
+  const smokeJ = async () => {
+    try {
+      mobilePage = await mobileContext.newPage();
+      await gotoLogin(mobilePage);
+      await enterSettings(mobilePage);
+      await mobilePage.setViewportSize({ width: 390, height: 844 });
+      await mobilePage.waitForTimeout(600);
+      const listInitiallyVisible = await mobilePage
+        .locator('[data-service-list]')
         .first()
-        .getAttribute('aria-checked')) !== switchBefore;
-    await mobilePage.locator('[data-service-detail="keenable"] [data-field="keenableSearchEnabled"] [role="switch"]').first().click();
-    mobileDrill =
-      listInitiallyVisible &&
-      !backInitiallyVisible &&
-      detailVisible &&
-      listReplaced &&
-      backVisible &&
-      focusOnBack &&
-      focusRestored &&
-      draftKept;
-    console.log(
-      evidenceLine(
-        '癸 窄屏钻入与返回',
-        detailVisible && listReplaced ? 1 : 0,
-        focusOnBack && focusRestored ? 1 : 0,
-        draftKept ? 0 : 1,
-        '窄屏默认列表，选中后原位换详情，返回焦点还原且草稿保留',
-      ),
-    );
-    await reportVerdict(mobilePage, '癸 窄屏钻入与返回', mobileDrill, 'ui-smoke-fail-j.png');
-  } catch (error) {
-    await reportFailure(mobilePage ?? page, '癸 窄屏钻入与返回', 'ui-smoke-fail-j.png', error);
-  } finally {
-    await mobileContext.close().catch(() => undefined);
-  }
-  results.push(mobileDrill);
+        .isVisible()
+        .catch(() => false);
+      const backInitiallyVisible = await mobilePage
+        .locator('[data-service-back]')
+        .first()
+        .isVisible()
+        .catch(() => false);
+      await mobilePage.locator('[data-service-choice="keenable"]').first().click();
+      await mobilePage.locator('[data-service-detail="keenable"]').first().waitFor({ state: 'visible' });
+      const detailVisible = await mobilePage.locator('[data-service-detail="keenable"]').first().isVisible();
+      const listReplaced = !(await mobilePage
+        .locator('[data-service-list]')
+        .first()
+        .isVisible()
+        .catch(() => false));
+      const backVisible = await mobilePage
+        .locator('[data-service-back]')
+        .first()
+        .isVisible()
+        .catch(() => false);
+      const focusOnBack = await mobilePage
+        .waitForFunction(() => document.activeElement?.hasAttribute('data-service-back'), null, { timeout: 5000 })
+        .then(() => true)
+        .catch(() => false);
+      const detailSwitch = mobilePage
+        .locator('[data-service-detail="keenable"] [data-field="keenableSearchEnabled"] [role="switch"]')
+        .first();
+      const switchBefore = await detailSwitch.getAttribute('aria-checked');
+      await detailSwitch.click();
+      await mobilePage.waitForFunction(
+        ([before]) =>
+          document
+            .querySelector('[data-service-detail="keenable"] [data-field="keenableSearchEnabled"] [role="switch"]')
+            ?.getAttribute('aria-checked') !== before,
+        [switchBefore],
+      );
+      await mobilePage.locator('[data-service-back]').first().click();
+      await mobilePage.waitForFunction(() => {
+        const list = document.querySelector('[data-service-list]');
+        return list !== null && list.getBoundingClientRect().height > 0;
+      });
+      const focusRestored = await mobilePage
+        .waitForFunction(() => document.activeElement?.getAttribute('data-service-choice') === 'keenable', null, { timeout: 5000 })
+        .then(() => true)
+        .catch(() => false);
+      await mobilePage.locator('[data-service-choice="keenable"]').first().click();
+      await mobilePage.locator('[data-service-detail="keenable"]').first().waitFor({ state: 'visible' });
+      const draftKept =
+        (await mobilePage
+          .locator('[data-service-detail="keenable"] [data-field="keenableSearchEnabled"] [role="switch"]')
+          .first()
+          .getAttribute('aria-checked')) !== switchBefore;
+      await mobilePage.locator('[data-service-detail="keenable"] [data-field="keenableSearchEnabled"] [role="switch"]').first().click();
+      const passed =
+        listInitiallyVisible &&
+        !backInitiallyVisible &&
+        detailVisible &&
+        listReplaced &&
+        backVisible &&
+        focusOnBack &&
+        focusRestored &&
+        draftKept;
+      console.log(
+        evidenceLine(
+          '癸 窄屏钻入与返回',
+          detailVisible && listReplaced ? 1 : 0,
+          focusOnBack && focusRestored ? 1 : 0,
+          draftKept ? 0 : 1,
+          '窄屏默认列表，选中后原位换详情，返回焦点还原且草稿保留',
+        ),
+      );
+      return passed;
+    } finally {
+      await mobileContext.close().catch(() => undefined);
+    }
+  };
+  await runSmokeGroup(() => mobilePage ?? page, '癸 窄屏钻入与返回', 'ui-smoke-fail-j.png', smokeJ);
 
-  let slotQuota = false;
-  try {
-    await reenter(page);
-    const slotPayload = { current: undefined };
-    const slotOne = { current: undefined };
-    const sentSlots = [];
-    let slotCalls = 0;
-    await page.route('**/dsh-reach/quotas', async (route) => {
-      slotPayload.current = JSON.parse(route.request().postData() ?? '{}');
-      const slot = Number(slotPayload.current.slot ?? 1);
-      sentSlots.push(slot);
-      slotCalls += 1;
-      if (slot === 2) {
+  const smokeK = async () => {
+    try {
+      await reenter(page);
+      const slotPayload = { current: undefined };
+      const slotOne = { current: undefined };
+      const sentSlots = [];
+      let slotCalls = 0;
+      await page.route('**/dsh-reach/quotas', async (route) => {
+        slotPayload.current = JSON.parse(route.request().postData() ?? '{}');
+        const slot = Number(slotPayload.current.slot ?? 1);
+        sentSlots.push(slot);
+        slotCalls += 1;
+        if (slot === 2) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              providers: { keenable: { ok: true, slot: 2, status: 'connected', scope: 'planet', remaining: 99, currency: 'USD' } },
+            }),
+          });
+          return;
+        }
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
             ok: true,
-            providers: { keenable: { ok: true, slot: 2, status: 'connected', scope: 'planet', remaining: 99, currency: 'USD' } },
+            providers: { keenable: { ok: true, slot, status: 'connected', scope: 'organization', remaining: 40 + slot, currency: 'USD' } },
           }),
         });
-        return;
-      }
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          ok: true,
-          providers: { keenable: { ok: true, slot, status: 'connected', scope: 'organization', remaining: 40 + slot, currency: 'USD' } },
-        }),
       });
-    });
-    await toggleService(page, 'keenable');
-    const keenableAdvanced = page.locator('[data-service-advanced-toggle="keenable"]').first();
-    if ((await keenableAdvanced.getAttribute('aria-expanded').catch(() => '')) !== 'true') {
-      await keenableAdvanced.scrollIntoViewIfNeeded().catch(() => undefined);
-      await keenableAdvanced.click();
-      await page.waitForFunction(
-        () => document.querySelector('[data-service-advanced-toggle="keenable"]')?.getAttribute('aria-expanded') === 'true',
+      await toggleService(page, 'keenable');
+      const keenableAdvanced = page.locator('[data-service-advanced-toggle="keenable"]').first();
+      if ((await keenableAdvanced.getAttribute('aria-expanded').catch(() => '')) !== 'true') {
+        await keenableAdvanced.scrollIntoViewIfNeeded().catch(() => undefined);
+        await keenableAdvanced.click();
+        await page.waitForFunction(
+          () => document.querySelector('[data-service-advanced-toggle="keenable"]')?.getAttribute('aria-expanded') === 'true',
+        );
+      }
+      await page.locator('[data-secret="keenable:1"] input').first().fill('fake-slot-one');
+      const disabledBeforeSave = await page.locator('[data-quota-slot="keenable:0"] button').isDisabled();
+      await clickSave(page);
+      await page.waitForFunction(() => document.querySelector('[data-secret="keenable:1"] .dshws-key-saved') !== null);
+      await page.locator('[data-quota-slot="keenable:0"] button').click();
+      await page.waitForFunction(() =>
+        document.querySelector('[data-quota-slot="keenable:0"] [role="status"]')?.textContent.includes('41'),
       );
+      slotOne.current = slotPayload.current;
+      const slotOneText = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
+      await screenshot(page, 'slot-ui-slot1.png');
+      await page.locator('[data-key-block="keenable"]').getByRole('button', { name: '添加 Key', exact: true }).click();
+      await page.waitForFunction(() => document.querySelector('[data-quota-slot="keenable:1"] button') !== null);
+      const slotTwoDisabled = await page.locator('[data-quota-slot="keenable:1"] button').isDisabled();
+      await page.locator('[data-secret="keenable:2"] input').first().fill('fake-slot-two');
+      await clickSave(page);
+      await page.waitForFunction(() => document.querySelector('[data-secret="keenable:2"] .dshws-key-saved') !== null);
+      const slotOneInvalidated = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
+      await page.locator('[data-quota-slot="keenable:1"] button').click();
+      await page.waitForFunction(() =>
+        document.querySelector('[data-quota-slot="keenable:1"] [role="status"]')?.textContent.includes('额度范围不受支持'),
+      );
+      const slotTwoPayload = slotPayload.current;
+      const slotTwoText = await page.locator('[data-quota-slot="keenable:1"] [role="status"]').innerText();
+      await page.locator('[data-quota-slot="keenable:0"] button').click();
+      await page.waitForFunction(() =>
+        document.querySelector('[data-quota-slot="keenable:0"] [role="status"]')?.textContent.includes('41USD'),
+      );
+      const slotOneAfter = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
+      await screenshot(page, 'slot-ui-slot2.png');
+      await page.locator('[data-secret="keenable:1"] .dshws-key-actions button').first().click();
+      const slotOneReset = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
+      const sharedNote = await page.locator('[data-key-block="keenable"] [data-slot-quota-note]').count();
+      await toggleService(page, 'zhihu');
+      const zhihuAdd = page.locator('[data-key-block="zhihu"]').getByRole('button', { name: '添加 Key', exact: true });
+      await zhihuAdd.click();
+      await zhihuAdd.click();
+      await page.waitForTimeout(400);
+      const zhihuSlots = await page.locator('[data-key-block="zhihu"] [data-secret]').count();
+      const passed =
+        disabledBeforeSave &&
+        slotOne.current?.slot === 1 &&
+        sentSlots[0] === 1 &&
+        slotOneText.includes('组织范围') &&
+        slotOneText.includes('41USD') &&
+        slotTwoDisabled &&
+        slotOneInvalidated === '未查询' &&
+        slotTwoText.includes('额度范围不受支持') &&
+        slotTwoPayload?.slot === 2 &&
+        sentSlots[1] === 2 &&
+        slotOneAfter.includes('41USD') &&
+        slotOneReset === '未查询' &&
+        slotCalls === 3 &&
+        sharedNote >= 1 &&
+        zhihuSlots >= 3;
+      console.log(
+        evidenceLine(
+          '子 逐槽额度',
+          disabledBeforeSave ? 1 : 0,
+          slotOne.current?.slot === 1 && sentSlots[0] === 1 ? 1 : 0,
+          zhihuSlots,
+          '未保存禁查、仅查本槽、未配槽禁用、共享说明可见、知乎多槽展开',
+        ),
+      );
+      return passed;
+    } finally {
+      await page.unroute('**/dsh-reach/quotas').catch(() => undefined);
     }
-    await page.locator('[data-secret="keenable:1"] input').first().fill('fake-slot-one');
-    const disabledBeforeSave = await page.locator('[data-quota-slot="keenable:0"] button').isDisabled();
-    await clickSave(page);
-    await page.waitForFunction(() => document.querySelector('[data-secret="keenable:1"] .dshws-key-saved') !== null);
-    await page.locator('[data-quota-slot="keenable:0"] button').click();
-    await page.waitForFunction(() => document.querySelector('[data-quota-slot="keenable:0"] [role="status"]')?.textContent.includes('41'));
-    slotOne.current = slotPayload.current;
-    const slotOneText = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
-    await screenshot(page, 'slot-ui-slot1.png');
-    await page.locator('[data-key-block="keenable"]').getByRole('button', { name: '添加 Key', exact: true }).click();
-    await page.waitForFunction(() => document.querySelector('[data-quota-slot="keenable:1"] button') !== null);
-    const slotTwoDisabled = await page.locator('[data-quota-slot="keenable:1"] button').isDisabled();
-    await page.locator('[data-secret="keenable:2"] input').first().fill('fake-slot-two');
-    await clickSave(page);
-    await page.waitForFunction(() => document.querySelector('[data-secret="keenable:2"] .dshws-key-saved') !== null);
-    const slotOneInvalidated = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
-    await page.locator('[data-quota-slot="keenable:1"] button').click();
-    await page.waitForFunction(() =>
-      document.querySelector('[data-quota-slot="keenable:1"] [role="status"]')?.textContent.includes('额度范围不受支持'),
-    );
-    const slotTwoPayload = slotPayload.current;
-    const slotTwoText = await page.locator('[data-quota-slot="keenable:1"] [role="status"]').innerText();
-    await page.locator('[data-quota-slot="keenable:0"] button').click();
-    await page.waitForFunction(() =>
-      document.querySelector('[data-quota-slot="keenable:0"] [role="status"]')?.textContent.includes('41USD'),
-    );
-    const slotOneAfter = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
-    await screenshot(page, 'slot-ui-slot2.png');
-    await page.locator('[data-secret="keenable:1"] .dshws-key-actions button').first().click();
-    const slotOneReset = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
-    const sharedNote = await page.locator('[data-key-block="keenable"] [data-slot-quota-note]').count();
-    await toggleService(page, 'zhihu');
-    const zhihuAdd = page.locator('[data-key-block="zhihu"]').getByRole('button', { name: '添加 Key', exact: true });
-    await zhihuAdd.click();
-    await zhihuAdd.click();
-    await page.waitForTimeout(400);
-    const zhihuSlots = await page.locator('[data-key-block="zhihu"] [data-secret]').count();
-    slotQuota =
-      disabledBeforeSave &&
-      slotOne.current?.slot === 1 &&
-      sentSlots[0] === 1 &&
-      slotOneText.includes('组织范围') &&
-      slotOneText.includes('41USD') &&
-      slotTwoDisabled &&
-      slotOneInvalidated === '未查询' &&
-      slotTwoText.includes('额度范围不受支持') &&
-      slotTwoPayload?.slot === 2 &&
-      sentSlots[1] === 2 &&
-      slotOneAfter.includes('41USD') &&
-      slotOneReset === '未查询' &&
-      slotCalls === 3 &&
-      sharedNote >= 1 &&
-      zhihuSlots >= 3;
-    console.log(
-      evidenceLine(
-        '子 逐槽额度',
-        disabledBeforeSave ? 1 : 0,
-        slotOne.current?.slot === 1 && sentSlots[0] === 1 ? 1 : 0,
-        zhihuSlots,
-        '未保存禁查、仅查本槽、未配槽禁用、共享说明可见、知乎多槽展开',
-      ),
-    );
-    await reportVerdict(page, '子 逐槽额度', slotQuota, 'ui-smoke-fail-k.png');
-  } catch (error) {
-    await reportFailure(page, '子 逐槽额度', 'ui-smoke-fail-k.png', error);
-  } finally {
-    await page.unroute('**/dsh-reach/quotas').catch(() => undefined);
-  }
-  results.push(slotQuota);
+  };
+  await runSmokeGroup(page, '子 逐槽额度', 'ui-smoke-fail-k.png', smokeK);
 } finally {
   await browser.close();
 }
