@@ -4,13 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const SIBLING_ENTRIES = new Set([
-  'check-build.mjs',
-  'check-doc-guards.mjs',
-  'check-no-comments.mjs',
-  'check-syntax.mjs',
-  'check-invariants.mjs',
-]);
+const SIBLING_ENTRIES = new Set(['check-build.mjs', 'check-doc-guards.mjs', 'check-no-comments.mjs', 'check-invariants.mjs']);
 const GATE_ROOTS = ['scripts', 'e2e/contracts'];
 const EXCLUDED_GATES = new Set([...SIBLING_ENTRIES].map((name) => `scripts/${name}`));
 

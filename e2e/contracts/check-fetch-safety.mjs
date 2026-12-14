@@ -10,12 +10,11 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ProviderRequestError, requestJSON, requestText } from '../../src/http.ts';
-import { assertPublicHttpUrl, assertPublicLiteralHost, isPrivateAddress, privateNetworkAllowed } from '../../src/host.ts';
 import { fetchPinned } from '../../src/pinnedFetch.ts';
 import { HttpFetchProvider } from '../../src/providers/http.ts';
 import { AutoFetchProvider } from '../../src/providers/router.ts';
 import { AnySearchProvider } from '../../src/providers/anysearch.ts';
-import { isRecoverable, webError } from '../../src/errors.ts';
+import { isRecoverable } from '../../src/errors.ts';
 import { runChecks } from './run.mjs';
 import {
   c280ManagementTrustsSameOrigin,
@@ -314,22 +313,6 @@ export async function b3RejectedRedirectsCancelTheirBodies() {
   }
 }
 
-export async function b4PrivateBlockIsTerminal() {
-  const blocked = webError('HTTP fetch blocked: host resolves to a private or reserved address (10.0.0.5)', 'WEB_PRIVATE_URL');
-  assert.equal(isRecoverable(blocked), false, 'WEB_PRIVATE_URL 必须终止');
-  const calls = [];
-  const providers = {
-    http: fakeProvider('http', { calls, failWith: blocked }),
-    tavily: fakeProvider('tavily', { calls }),
-  };
-  const router = new AutoFetchProvider({ settings: () => routerSettings(), providers });
-  await assert.rejects(
-    () => router.fetch({ url: 'http://internal.example/' }),
-    (error) => error.code === 'WEB_PRIVATE_URL',
-  );
-  assert.deepEqual(calls, ['http'], '终止错误之后不许换下一家');
-}
-
 export async function b5AddressGuardTable() {
   const samples = [
     ['0.0.0.1', true],
@@ -373,33 +356,64 @@ export async function b5AddressGuardTable() {
     ['2606:4700::1111', false],
   ];
   for (const [address, blocked] of samples) {
-    assert.equal(isPrivateAddress(address), blocked, `${address} 应${blocked ? '拦' : '放行'}`);
+    const family = address.includes(':') ? 6 : 4;
+    const seen = [];
+    let requested = false;
+    const provider = providerWith(
+      async (_url, init) => {
+        requested = true;
+        seen.push(init.addresses);
+        return textResponse('ok');
+      },
+      async () => [{ address, family }],
+    );
+    if (blocked) {
+      await assert.rejects(
+        () => provider.fetch({ url: 'https://probe.example/' }),
+        (error) => error.code === 'WEB_PRIVATE_URL' && error.message.includes(address),
+        `${address} 应拦且错误点名该地址`,
+      );
+      assert.equal(requested, false, `${address} 被拦后不许发`);
+    } else {
+      await provider.fetch({ url: 'https://probe.example/' });
+      assert.deepEqual(seen, [[{ address, family }]], `${address} 应放行并钉住本次校验地址`);
+    }
   }
-  for (const [address, blocked] of samples) {
-    if (!blocked) continue;
+  const literalBlocked = [
+    'http://172.31.5.5/',
+    'http://192.168.1.1/',
+    'http://100.100.0.1/',
+    'http://[::1]/',
+    'http://[fc00::1]/',
+    'http://[fe80::1]/',
+  ];
+  let literalRequested = false;
+  const literalProvider = providerWith(async () => {
+    literalRequested = true;
+    return textResponse('internal');
+  });
+  for (const url of literalBlocked) {
     await assert.rejects(
-      () => assertPublicHttpUrl(`http://${address.includes(':') ? `[${address}]` : address}/`, { env: {} }),
+      () => literalProvider.fetch({ url }),
       (error) => error.code === 'WEB_PRIVATE_URL',
-      `${address} 必须被 assertPublicHttpUrl 拒`,
+      `${url} 必须拒`,
     );
   }
-  await assert.rejects(
-    () => assertPublicHttpUrl('https://rebind.example/', { lookup: async () => [{ address: '172.31.5.5', family: 4 }], env: {} }),
-    (error) => error.code === 'WEB_PRIVATE_URL',
+  assert.equal(literalRequested, false, '被拦的 URL 一次都不许发');
+  let rebindRequested = false;
+  const rebindProvider = providerWith(
+    async () => {
+      rebindRequested = true;
+      return textResponse('internal');
+    },
+    async () => [{ address: '172.31.5.5', family: 4 }],
   );
-  const pinned = await assertPublicHttpUrl('https://example.com/', { lookup: PUBLIC_LOOKUP, env: {} });
-  assert.deepEqual(pinned, [{ address: '93.184.216.34', family: 4 }]);
-
-  const truthy = { DSH_WEB_HTTP_ALLOW_PRIVATE: '1' };
-  for (const value of ['1', 'true', 'yes', 'on', 'TRUE'])
-    assert.equal(privateNetworkAllowed({ DSH_WEB_HTTP_ALLOW_PRIVATE: value }), true, value);
-  for (const value of ['0', 'false', 'no', 'off', '', ' '])
-    assert.equal(privateNetworkAllowed({ DSH_WEB_HTTP_ALLOW_PRIVATE: value }), false, JSON.stringify(value));
-  assert.equal(privateNetworkAllowed({}), false);
-  assert.equal(privateNetworkAllowed(truthy), true);
-
-  const source = await readFile('src/host.ts', 'utf8');
-  assert.match(source, /DSH_WEB_HTTP_ALLOW_PRIVATE/u);
+  await assert.rejects(
+    () => rebindProvider.fetch({ url: 'https://rebind.example/' }),
+    (error) => error.code === 'WEB_PRIVATE_URL' && error.message.includes('172.31.5.5'),
+    'DNS 改绑到 172.31.5.5 必须以 WEB_PRIVATE_URL 拒',
+  );
+  assert.equal(rebindRequested, false, 'DNS 改绑后一次都不许发');
   const { readdir } = await import('node:fs/promises');
   const { join } = await import('node:path');
   const holders = [];
@@ -417,22 +431,37 @@ export async function b5AddressGuardTable() {
 }
 
 export async function b6EscapeHatchReleasesTheGuard() {
-  const seen = [];
-  await withEnv('DSH_WEB_HTTP_ALLOW_PRIVATE', '1', async () => {
-    assert.equal(await assertPublicHttpUrl('http://127.0.0.1:1/', {}), undefined, '逃生门开着时没有可钉的地址');
-    const provider = providerWith(async (url, init) => {
-      seen.push({ url, init });
-      return textResponse('local debug');
+  const cases = [
+    ...['1', 'true', 'yes', 'on', 'TRUE'].map((value) => [value, 'http://127.0.0.1:1324/', true]),
+    ['1', 'http://10.0.0.1/', true],
+    ['1', 'http://169.254.169.254/', true],
+    ...['0', 'false', 'no', 'off', '', ' '].map((value) => [value, 'http://127.0.0.1:1/', false]),
+    [undefined, 'http://127.0.0.1:1/', false],
+    [undefined, 'http://api.localhost:1/', false],
+  ];
+  for (const [value, url, allowed] of cases) {
+    await withEnv('DSH_WEB_HTTP_ALLOW_PRIVATE', value, async () => {
+      const seen = [];
+      let requested = false;
+      const provider = providerWith(async (_url, init) => {
+        requested = true;
+        seen.push(init);
+        return textResponse(allowed ? 'local debug' : 'internal');
+      });
+      if (allowed) {
+        const result = await provider.fetch({ url });
+        assert.equal(result.body.content, 'local debug', `${JSON.stringify(value)} 逃生门下 ${url} 应放行`);
+        assert.equal(seen[0].addresses, undefined, `${url} 在逃生门下没有可钉的地址`);
+      } else {
+        await assert.rejects(
+          () => provider.fetch({ url }),
+          (error) => error.code === 'WEB_PRIVATE_URL',
+          `${JSON.stringify(value)} 关逃生门后 ${url} 应被拦`,
+        );
+        assert.equal(requested, false, `${JSON.stringify(value)} ${url} 被拦后不许发`);
+      }
     });
-    const result = await provider.fetch({ url: 'http://127.0.0.1:1324/' });
-    assert.equal(result.body.content, 'local debug');
-    assert.equal(seen[0].init.addresses, undefined, '逃生门开着时没有可钉的地址');
-  });
-  await assert.rejects(
-    () => assertPublicHttpUrl('http://127.0.0.1:1/', { env: {} }),
-    (error) => error.code === 'WEB_PRIVATE_URL',
-    '关掉逃生门后回环地址重新被拦',
-  );
+  }
 }
 
 export async function b7PinnedLookupAndTransport() {
@@ -547,30 +576,6 @@ export async function c12ManagementRoutesTrustTheHost() {
   assert.ok(state.calls > 0, '每条路由都要真的调用 admit');
 }
 
-export async function c14ReservedLiteralsBlockedBeforeSending() {
-  const blocked = [
-    'http://172.31.5.5/',
-    'http://192.168.1.1/',
-    'http://100.100.0.1/',
-    'http://[::1]/',
-    'http://[fc00::1]/',
-    'http://[fe80::1]/',
-  ];
-  let requested = false;
-  const provider = providerWith(async () => {
-    requested = true;
-    return textResponse('internal');
-  });
-  for (const url of blocked) {
-    await assert.rejects(
-      () => provider.fetch({ url }),
-      (error) => error.code === 'WEB_PRIVATE_URL',
-      `${url} 必须拒`,
-    );
-  }
-  assert.equal(requested, false, '被拦的 URL 一次都不许发');
-}
-
 export async function c15DnsRebindingIsRejected() {
   let requested = false;
   const provider = providerWith(
@@ -655,25 +660,6 @@ export async function c17ValidationLookupFailureRejects() {
   assert.equal(body.cancelled, 1, '抛错前必须先取消重定向正文');
 }
 
-export async function c18ValidatedAddressesArePinned() {
-  const seen = [];
-  const provider = providerWith(async (url, init) => {
-    seen.push({ url, addresses: init.addresses });
-    return textResponse('ok');
-  });
-  await provider.fetch({ url: 'https://rebind.example/' });
-  assert.deepEqual(
-    seen,
-    [{ url: 'https://rebind.example/', addresses: [{ address: '93.184.216.34', family: 4 }] }],
-    '连接要拿到本次校验过的地址',
-  );
-  assert.equal(
-    seen[0].addresses.some((entry) => entry.address === '127.0.0.1'),
-    false,
-    '连接不能自己再解析一次',
-  );
-}
-
 export async function c19HostProxyKeepsTheGuardWithoutThePin() {
   let requested = false;
   const guarded = new HttpFetchProvider({
@@ -703,33 +689,12 @@ export async function c19HostProxyKeepsTheGuardWithoutThePin() {
   assert.equal(await response.text(), 'via host');
 }
 
-export async function c20EscapeHatchReleasesEverything() {
-  await withEnv('DSH_WEB_HTTP_ALLOW_PRIVATE', '1', async () => {
-    for (const url of ['http://127.0.0.1:1/', 'http://10.0.0.1/', 'http://169.254.169.254/']) {
-      assert.equal(await assertPublicHttpUrl(url, {}), undefined, `${url} 在逃生门下放行`);
-    }
-    assert.doesNotThrow(() => assertPublicLiteralHost('http://127.0.0.1:1/', {}));
-    const seen = [];
-    const provider = providerWith(async (url, init) => {
-      seen.push(init);
-      return textResponse('local debug');
-    });
-    const result = await provider.fetch({ url: 'http://127.0.0.1:1324/' });
-    assert.equal(result.body.content, 'local debug');
-    assert.equal(seen[0].addresses, undefined);
-  });
-  assert.throws(
-    () => assertPublicLiteralHost('http://api.localhost:1/', { env: {} }),
-    (error) => error.code === 'WEB_PRIVATE_URL',
-  );
-}
-
 export async function c21PrivateRefusalStopsTheFetchChain() {
   const tracker = { lookups: 0, network: 0, cloud: 0 };
   const router = trackedFetchRouter(tracker, [{ address: '127.0.0.1', family: 4 }]);
   await assert.rejects(
     () => router.fetch({ url: 'https://internal.example/' }),
-    (error) => error.code === 'WEB_PRIVATE_URL' && error.message.includes('127.0.0.1'),
+    (error) => error.code === 'WEB_PRIVATE_URL' && error.message.includes('127.0.0.1') && isRecoverable(error) === false,
   );
   assert.deepEqual(tracker, { lookups: 1, network: 0, cloud: 0 }, '私网校验后仍然发网或换下一家');
 }
@@ -973,18 +938,14 @@ const CHECKS = {
   B1: b1EveryHopValidatesAndPins,
   B2: b2ValidationDnsFailureIsRejected,
   B3: b3RejectedRedirectsCancelTheirBodies,
-  B4: b4PrivateBlockIsTerminal,
   B5: b5AddressGuardTable,
   B6: b6EscapeHatchReleasesTheGuard,
   B7: b7PinnedLookupAndTransport,
   C12: c12ManagementRoutesTrustTheHost,
-  C14: c14ReservedLiteralsBlockedBeforeSending,
   C15: c15DnsRebindingIsRejected,
   C16: c16RedirectChain,
   C17: c17ValidationLookupFailureRejects,
-  C18: c18ValidatedAddressesArePinned,
   C19: c19HostProxyKeepsTheGuardWithoutThePin,
-  C20: c20EscapeHatchReleasesEverything,
   C21: c21PrivateRefusalStopsTheFetchChain,
   C22: c22FetchEntryRejectsLiterals,
   C127: c127RequestJSONPublicCheckIsOptIn,

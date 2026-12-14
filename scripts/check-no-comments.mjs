@@ -3,13 +3,16 @@
 import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
 
 import { COMMENT_KINDS, lineOf, lineStarts, scanTokens } from './gates-lib.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOTS = ['scripts', 'src', 'internal/gates', 'internal/publish', '.github', 'e2e'];
 const YAML_FILE = /\.ya?ml$/u;
-const SCANNED_FILE = /\.(?:mjs|ts|ya?ml)$/u;
+const SCANNED_FILE = /\.(?:js|mjs|ts|ya?ml)$/u;
+const SYNTAX_ROOTS = ['scripts', 'internal/publish', 'e2e'];
+const JS_FILE = /\.(?:js|mjs)$/u;
 const LIST_FLAG = '--list';
 const YAML_EXEMPT = /^\.i18n\//u;
 export function scanText(text, _file = '') {
@@ -81,6 +84,41 @@ function scannerOf(file) {
   return YAML_FILE.test(file) ? scanYamlText : scanText;
 }
 
+function syntaxTargets(scanned) {
+  return scanned.filter(({ path }) => JS_FILE.test(path) && SYNTAX_ROOTS.some((root) => path.startsWith(`${root}/`)));
+}
+
+function launchNodeCheck(file) {
+  return new Promise((settle) => {
+    const child = spawn(process.execPath, ['--check', file.full], { stdio: 'inherit' });
+    child.on('close', (status) => settle(status));
+    child.on('error', () => settle(null));
+  });
+}
+
+async function runSyntaxChecks(files) {
+  const failures = [];
+  let next = 0;
+  async function lane() {
+    while (next < files.length) {
+      const file = files[next];
+      next += 1;
+      if ((await launchNodeCheck(file)) !== 0) failures.push(file.path);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(8, files.length) }, () => lane()));
+  return failures.sort();
+}
+
+function reportSyntax(failures, count) {
+  if (failures.length > 0) {
+    console.error(`syntax check failed: ${failures.length} file(s)`);
+    return 1;
+  }
+  console.log(`syntax ok: ${count} files`);
+  return 0;
+}
+
 async function main() {
   const listMode = process.argv.includes(LIST_FLAG);
   const targets = listTargets(process.argv.slice(2));
@@ -124,7 +162,9 @@ async function main() {
   for (const line of lines) console.log(line);
   if (listMode) return;
   console.log(`no-comments: scanned ${scanned.length} file(s), found ${totalLines} comment line(s) in ${filesWithHits} file(s)`);
-  if (totalLines > 0) process.exitCode = 1;
+  const syntaxFiles = syntaxTargets(scanned);
+  const syntaxStatus = reportSyntax(await runSyntaxChecks(syntaxFiles), syntaxFiles.length);
+  if (totalLines > 0 || syntaxStatus > 0) process.exitCode = 1;
 }
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

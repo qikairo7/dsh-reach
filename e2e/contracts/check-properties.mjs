@@ -5,7 +5,7 @@ import { classifyIntent } from '../../src/intent.ts';
 import { detectLanguage } from '../../src/text.ts';
 import * as fc from 'fast-check';
 import { cleanMarkdown, htmlToText } from '../../src/clean.ts';
-import { dedupeSources, normalizeSourceUrl } from '../../src/searchResults.ts';
+import { mergeSearchResults, normalizeSourceUrl } from '../../src/searchResults.ts';
 import { BLOCKED_IPV4_RANGES, assertPublicHttpUrl, assertPublicLiteralHost, isPrivateAddress } from '../../src/host.ts';
 import { fastOrder, qualityPair } from '../../src/intent.ts';
 import { normalizeUrl } from '../../src/quality.ts';
@@ -208,12 +208,6 @@ invariant('D29d', () => {
   if (failed.length > 0) throw new Error(failed.join('; '));
 });
 
-globalThis.fetch = () => {
-  throw new Error('offline gate: fetch is stubbed out while this gate runs');
-};
-
-const CASES = [];
-
 const valueAt = (settings, path) => path.split('.').reduce((node, key) => node?.[key], settings);
 
 function conforming(config) {
@@ -308,7 +302,16 @@ const insideBlockedRange = (value) =>
 
 invariant('Q03', async () => {
   await fc.assert(
-    fc.property(fc.integer({ min: 0, max: 0xffffffff }), (value) => isPrivateAddress(ipv4Of(value)) === insideBlockedRange(value)),
+    fc.asyncProperty(fc.integer({ min: 0, max: 0xffffffff }), async (value) => {
+      const address = ipv4Of(value);
+      let addresses;
+      try {
+        addresses = await assertPublicHttpUrl(`http://${address}/`, { env: {}, lookup: async () => [] });
+      } catch (error) {
+        return insideBlockedRange(value) && error?.code === 'WEB_PRIVATE_URL';
+      }
+      return !insideBlockedRange(value) && addresses?.length === 1 && addresses[0]?.address === address && addresses[0]?.family === 4;
+    }),
   );
 });
 
@@ -414,10 +417,10 @@ invariant('C333', async () => {
   await fc.assert(
     fc.property(fc.array(fc.webUrl(), { maxLength: 20 }), (urls) => {
       const sources = urls.map((url, index) => ({ url, title: String(index) }));
-      const once = dedupeSources(sources);
+      const once = mergeSearchResults([{ sources }]).sources;
       const normalized = once.map((source) => normalizeSourceUrl(source.url));
       if (new Set(normalized).size !== normalized.length) return false;
-      same(dedupeSources(once), once, 'deterministic dedupe is not idempotent');
+      same(mergeSearchResults([{ sources: once }]).sources, once, 'deterministic dedupe is not idempotent');
       same(
         once.map((source) => source.title),
         sources.filter((source, index) => normalized.indexOf(normalizeSourceUrl(source.url)) === index).map((source) => source.title),
@@ -431,25 +434,31 @@ invariant('C333', async () => {
 });
 
 invariant('C334', async () => {
-  same(
-    fastOrder(
-      'quiet harbor',
-      { intentRouting: false, chineseSearchOrder: ['anysearch'], defaultSearchOrder: ['exa', 'tavily'] },
-      'general',
-    ),
-    ['exa', 'tavily'],
-    'fast routing ignored the configured default order',
-  );
-  same(
-    fastOrder('DeepSeek 插件', { intentRouting: false, chineseSearchOrder: ['zhihu', 'anysearch'], defaultSearchOrder: [] }, 'general'),
-    ['zhihu', 'anysearch'],
-    'fast routing ignored the configured Chinese order',
-  );
-  same(
-    fastOrder('react timeout', { intentRouting: true, chineseSearchOrder: [], defaultSearchOrder: [] }, 'technical'),
-    ['anysearch', 'keenable', 'exa'],
-    'technical routing left the retained fast role row',
-  );
+  const rows = [
+    [
+      fastOrder(
+        'quiet harbor',
+        { intentRouting: false, chineseSearchOrder: ['anysearch'], defaultSearchOrder: ['exa', 'tavily'] },
+        'general',
+      ),
+      ['exa', 'tavily'],
+      'fast routing ignored the configured default order',
+    ],
+    [
+      fastOrder('DeepSeek 插件', { intentRouting: false, chineseSearchOrder: ['zhihu', 'anysearch'], defaultSearchOrder: [] }, 'general'),
+      ['zhihu', 'anysearch'],
+      'fast routing ignored the configured Chinese order',
+    ],
+    [
+      fastOrder('react timeout', { intentRouting: true, chineseSearchOrder: [], defaultSearchOrder: [] }, 'technical'),
+      ['anysearch', 'keenable', 'exa'],
+      'technical routing left the retained fast role row',
+    ],
+    [qualityPair('state of js', 'general'), ['anysearch', 'keenable', 'exa'], 'quality routing left the retained general row'],
+    [activeFetchOrder(['github', 'http', 'exa', 'bing'], {}), ['http', 'exa'], 'fetch routing kept retired providers'],
+    [activeCloudFetchOrder(['http', 'exa', 'github'], {}), ['exa'], 'cloud fetch routing kept HTTP or a retired provider'],
+  ];
+  for (const [actual, expected, message] of rows) same(actual, expected, message);
   const order = searchProviderOrder({
     query: 'state of js',
     intent: 'general',
@@ -463,13 +472,10 @@ invariant('C334', async () => {
     'search routing returned a retired provider',
   );
   equal(new Set(order).size, order.length, 'search routing returned a duplicate provider');
-  same(qualityPair('state of js', 'general'), ['anysearch', 'keenable', 'exa'], 'quality routing left the retained general row');
-  same(activeFetchOrder(['github', 'http', 'exa', 'bing'], {}), ['http', 'exa'], 'fetch routing kept retired providers');
-  same(activeCloudFetchOrder(['http', 'exa', 'github'], {}), ['exa'], 'cloud fetch routing kept HTTP or a retired provider');
   ok(ACTIVE_FETCH_PROVIDER_IDS.includes('http'), 'direct HTTP is no longer a retained fetch entry');
 });
 
 await runChecks(
-  [...checks, ...CASES].map(({ id, body }) => [id, body]),
+  checks.map(({ id, body }) => [id, body]),
   { skip: true, failure: 'property' },
 );

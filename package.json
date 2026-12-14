@@ -62,10 +62,10 @@
   "scripts": {
     "build": "tsdown --config config/tsdown.config.ts && node scripts/check-build.mjs",
     "prepack": "pnpm build",
-    "check": "pnpm check:types && pnpm build && node scripts/check-syntax.mjs && oxlint --deny-warnings && prettier --check . && node scripts/check-no-comments.mjs && pnpm check:invariants && pnpm docs:check",
+    "check": "pnpm check:types && pnpm build && oxlint --deny-warnings && prettier --check . && node scripts/check-no-comments.mjs && pnpm check:invariants && pnpm docs:check",
     "quick": "pnpm check:types && pnpm lint",
     "check:types": "tsc -p tsconfig.json --noEmit && tsc -p config/tsconfig.client.json --noEmit",
-    "check:syntax": "node scripts/check-syntax.mjs",
+    "check:syntax": "node scripts/check-no-comments.mjs",
     "lint": "oxlint",
     "check:comments": "node scripts/check-no-comments.mjs",
     "docs:gen": "node scripts/gen-doc-tables.mjs --write && node scripts/gen-code-map.mjs --write",
