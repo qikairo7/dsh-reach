@@ -15,7 +15,7 @@ import { HttpFetchProvider } from '../../src/providers/http.ts';
 import { AutoFetchProvider } from '../../src/providers/router.ts';
 import { AnySearchProvider } from '../../src/providers/anysearch.ts';
 import { isRecoverable } from '../../src/errors.ts';
-import { runChecks } from './run.mjs';
+import { runChecks } from '../../scripts/gates-lib.mjs';
 import {
   c280ManagementTrustsSameOrigin,
   c281TrustAdmitsAndResetsOnUnload,

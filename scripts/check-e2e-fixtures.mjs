@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { canonicalUrl, installRecorder } from '../e2e/lib/recorder.mjs';
-import { equal, ok, same } from './gates-lib.mjs';
+import { equal, ok, same, runChecks } from './gates-lib.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURE_DIR = join(ROOT, 'e2e', 'fixtures');
@@ -273,17 +273,4 @@ invariant('C492', async () => {
   return 'record.mjs --help exits 0 with the usage; running it with no filter refuses with exit 2 and records nothing';
 });
 
-let passed = 0;
-let failed = 0;
-for (const { id, body } of CASES) {
-  try {
-    await body();
-    passed += 1;
-    console.log(`${id} ok`);
-  } catch (error) {
-    failed += 1;
-    console.log(`${id} FAIL: ${String(error?.message ?? error).split('\n')[0]}`);
-  }
-}
-console.log(`passed ${passed} / failed ${failed} / skipped 0`);
-if (failed > 0) process.exitCode = 1;
+await runChecks(CASES.map(({ id, body }) => [id, body]));

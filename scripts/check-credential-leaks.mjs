@@ -4,7 +4,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { SyntaxKind, TRIVIA_KINDS, lineOf, lineStarts, scanTokens } from './gates-lib.mjs';
+import { SyntaxKind, TRIVIA_KINDS, lineOf, lineStarts, scanTokens, runChecks } from './gates-lib.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -259,19 +259,5 @@ const CHECKS = {
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  let passed = 0;
-  let failed = 0;
-  for (const [id, check] of Object.entries(CHECKS)) {
-    try {
-      await check();
-      passed += 1;
-      console.log(`${id} ok`);
-    } catch (error) {
-      failed += 1;
-      const message = String(error?.message ?? error).split('\n')[0];
-      console.error(`${id} FAIL: ${message}`);
-    }
-  }
-  console.log(`passed ${passed} / failed ${failed} / skipped 0`);
-  if (failed > 0) process.exitCode = 1;
+  await runChecks(Object.entries(CHECKS), { failStream: 'error' });
 }

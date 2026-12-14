@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { en as clientEn, zh as clientZh } from '../src/client/locale.ts';
 import { fencedLines } from './helpers/fences.mjs';
+import { runChecks } from './gates-lib.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -492,17 +493,4 @@ invariant('PLAN_ARCHIVE', () => {
   report(blocked, 'new plan/archive directories must not be version controlled');
 });
 
-let passed = 0;
-let failed = 0;
-for (const check of checks) {
-  try {
-    await check.body();
-    passed += 1;
-    console.log(`${check.id} ok`);
-  } catch (error) {
-    failed += 1;
-    console.log(`${check.id} FAIL: ${String(error.message).split('\n')[0]}`);
-  }
-}
-console.log(`passed ${passed} / failed ${failed} / skipped 0`);
-if (failed > 0) process.exitCode = 1;
+await runChecks(checks.map(({ id, body }) => [id, body]));

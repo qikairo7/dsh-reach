@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { HTTP_PROVIDER_ID } from '../src/providers/http.ts';
 import { createProviders } from '../src/index.ts';
 import { resolveSettings } from '../src/settings.ts';
+import { runChecks } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PATCH = 'config/cordis.patch.yml';
@@ -67,17 +68,4 @@ invariant('C133', () => {
   );
 });
 
-let passed = 0;
-let failed = 0;
-for (const check of checks) {
-  try {
-    check.body();
-    passed += 1;
-    console.log(`${check.id} ok`);
-  } catch (error) {
-    failed += 1;
-    console.log(`${check.id} FAIL: ${String(error.message).split('\n')[0]}`);
-  }
-}
-console.log(`passed ${passed} / failed ${failed} / skipped 0`);
-if (failed > 0) process.exitCode = 1;
+await runChecks(checks.map(({ id, body }) => [id, body]));

@@ -5,8 +5,7 @@ import { readResponseText, requestJSON } from '../../src/http.ts';
 import { resolveSettings } from '../../src/settings.ts';
 import { TavilyProvider } from '../../src/providers/tavily.ts';
 import { mapZhihuSearch, ZhihuProvider } from '../../src/providers/zhihu.ts';
-import { equal, ok, same, withRecordingFetch } from '../../scripts/gates-lib.mjs';
-import { runChecks } from './run.mjs';
+import { equal, ok, same, withRecordingFetch, runChecks } from '../../scripts/gates-lib.mjs';
 import { json } from './provider-contract/respond.mjs';
 
 globalThis.fetch = () => {

@@ -9,8 +9,7 @@ import { filterOfficialDocs, isDeprecatedDocUrl, officialDomainsForQuery } from 
 import { QualityEngine } from '../../src/quality.ts';
 import { queryTerms, summarizeTechnicalContent } from '../../src/summarize.ts';
 import { parseRepoSlug } from '../../src/technical.ts';
-import { equal, ok, same } from '../../scripts/gates-lib.mjs';
-import { runChecks } from './run.mjs';
+import { equal, ok, same, runChecks } from '../../scripts/gates-lib.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');

@@ -9,7 +9,7 @@ import { ProviderRunner } from '../src/providerRunner.ts';
 import { settingsKeyForProvider } from '../src/catalog.ts';
 import { MAX_KEY_REFS, resolveSettings } from '../src/settings.ts';
 import { FAILURE_CLASSES } from '../src/errors.ts';
-import { Skipped, equal, ok, same } from './gates-lib.mjs';
+import { equal, ok, same, runChecks } from './gates-lib.mjs';
 import { fakeSearchProvider } from './helpers/fake-provider.mjs';
 
 globalThis.fetch = () => {
@@ -485,23 +485,4 @@ const CHECKS = [
   ['D11', d11RingReadsAtMostEightKeys],
 ];
 
-let passed = 0;
-let failed = 0;
-let skipped = 0;
-for (const [id, run] of CHECKS) {
-  try {
-    await run();
-    passed += 1;
-    console.log(`${id} ok`);
-  } catch (error) {
-    if (error instanceof Skipped) {
-      skipped += 1;
-      console.log(`${id} SKIP: ${error.message}`);
-      continue;
-    }
-    failed += 1;
-    console.log(`${id} FAIL: ${error.message}`);
-  }
-}
-console.log(`passed ${passed} / failed ${failed} / skipped ${skipped}`);
-if (failed > 0) process.exitCode = 1;
+await runChecks(CHECKS, { skip: true, failure: 'full' });

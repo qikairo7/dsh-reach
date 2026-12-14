@@ -37,7 +37,7 @@ import {
   c93KeenableSearchQuirks,
   f1TavilyDateBoundsAndZhihuSort,
 } from './provider-contract/cases-tools.mjs';
-import { runChecks } from './run.mjs';
+import { runChecks } from '../../scripts/gates-lib.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');

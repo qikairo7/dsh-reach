@@ -12,8 +12,7 @@ import { ProviderHealth, ProviderRunner } from '../../src/providerRunner.ts';
 import { fetchProviderQuota } from '../../src/quota.ts';
 import { quotaIdentityFor } from '../../src/quotaIdentity.ts';
 import { readProviderUsage, recordProviderUsage } from '../../src/quotaStore.ts';
-import { equal, ok, same } from '../../scripts/gates-lib.mjs';
-import { runChecks } from './run.mjs';
+import { equal, ok, same, runChecks } from '../../scripts/gates-lib.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');

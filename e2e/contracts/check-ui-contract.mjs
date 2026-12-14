@@ -15,7 +15,7 @@ import { FirecrawlProvider } from '../../src/providers/firecrawl.ts';
 import { crawl4aiProvider } from '../../src/providers/crawl4ai.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from '../../src/providers/zhihu.ts';
 import { HttpFetchProvider } from '../../src/providers/http.ts';
-import { runChecks } from './run.mjs';
+import { runChecks } from '../../scripts/gates-lib.mjs';
 import {
   addKeyOf,
   anchorOf as anchorIn,

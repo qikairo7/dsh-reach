@@ -18,8 +18,7 @@ import {
 import { quotaIdentityFor } from '../../src/quotaIdentity.ts';
 import { resolveSettings } from '../../src/settings.ts';
 import { requireKey } from '../../src/providers/shared.ts';
-import { equal, ok, same } from '../../scripts/gates-lib.mjs';
-import { runChecks } from './run.mjs';
+import { equal, ok, same, runChecks } from '../../scripts/gates-lib.mjs';
 
 const requests = [];
 const jsonResponse = (body, status = 200) =>

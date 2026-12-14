@@ -19,8 +19,7 @@ import {
 } from '../../src/routingPolicy.ts';
 import { SETTINGS_SPEC, resolveSettings } from '../../src/settings.ts';
 import { fencedBlocks, fencedLines } from '../../scripts/helpers/fences.mjs';
-import { equal, ok, same } from '../../scripts/gates-lib.mjs';
-import { runChecks } from './run.mjs';
+import { equal, ok, same, runChecks } from '../../scripts/gates-lib.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');

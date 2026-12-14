@@ -33,14 +33,13 @@ import { TavilyProvider } from '../../src/providers/tavily.ts';
 import { ZhihuProvider, ZhihuSiteProvider, isZhihuHost } from '../../src/providers/zhihu.ts';
 import { AutoFetchProvider, AutoSearchProvider } from '../../src/providers/router.ts';
 import { QualityEngine } from '../../src/quality.ts';
-import { equal, ok, same, JSON_BODY, withRecordingFetch } from '../../scripts/gates-lib.mjs';
+import { equal, ok, same, JSON_BODY, withRecordingFetch, runChecks } from '../../scripts/gates-lib.mjs';
 import {
   activeCloudFetchOrder,
   activeFetchOrder,
   ACTIVE_FETCH_PROVIDER_IDS,
   ACTIVE_CLOUD_FETCH_PROVIDER_IDS,
 } from '../../src/routingPolicy.ts';
-import { runChecks } from './run.mjs';
 
 function fakeResolveKey(value = 'gate-fake-key') {
   return async () => value;

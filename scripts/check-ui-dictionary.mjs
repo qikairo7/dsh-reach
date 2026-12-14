@@ -9,6 +9,7 @@ import { FAILURE_CLASSES } from '../src/errors.ts';
 import { BACKENDS, CARDS, SETTINGS_UI } from '../src/client/catalog.ts';
 import { en, zh, failureClassKey, fieldHintKey, fieldLabelKey, groupTitleKey, optionLabelKey } from '../src/client/locale.ts';
 import { SETTINGS_SPEC } from '../src/settings.ts';
+import { runChecks } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const capital = (word) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
@@ -99,17 +100,4 @@ const CASES = [
   ],
 ];
 
-let passed = 0;
-let failed = 0;
-for (const [id, body] of CASES) {
-  try {
-    const detail = await body();
-    passed += 1;
-    console.log(`${id} ok: ${detail}`);
-  } catch (error) {
-    failed += 1;
-    console.log(`${id} FAIL: ${String(error.message).split('\n')[0]}`);
-  }
-}
-console.log(`passed ${passed} / failed ${failed} / skipped 0`);
-if (failed > 0) process.exitCode = 1;
+await runChecks(CASES, { note: 'colon' });
