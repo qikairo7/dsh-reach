@@ -27,16 +27,34 @@ export const humanizeVerifyError = (data: { code?: unknown; message?: unknown } 
   return { text: stripped.replace(/^([^:]{2,60}):\s*\1:\s*/u, '$1: ') };
 };
 
-export async function quotaText(id: string, t: LocaleText): Promise<string> {
-  const response = await hostPost('/dsh-reach/quotas', { providerIds: [id] });
+export async function quotaSlotText(id: string, slot: number, t: LocaleText): Promise<string> {
+  const response = await hostPost('/dsh-reach/quotas', { providerIds: [id], slot });
   const data = await response.json();
   const entry = data?.providers?.[id];
   if (data?.ok !== true || entry?.ok !== true) {
     throw new Error(serverReason(data?.ok === true ? entry : data));
   }
+  const statusKey = { unconfigured: 'quotaSlotNotConfigured', rejected: 'quotaSlotRejected', unavailable: 'quotaUnavailable' }[
+    entry.status as string
+  ] as 'quotaSlotNotConfigured' | 'quotaSlotRejected' | 'quotaUnavailable' | undefined;
+  if (statusKey !== undefined) throw new QuotaSlotStatusError(t(statusKey));
+  if (entry.unconfirmed === true || entry.status === 'connected') {
+    if (entry.remaining === undefined && entry.global === undefined && entry.site === undefined) return t('quotaConnectedUnconfirmed');
+  }
   const remaining = (value: unknown) => (Number.isFinite(value) ? String(value) : t('quotaUnknown'));
   if (id === 'zhihu') return t('quotaZhihu', { global: remaining(entry.global?.remaining), site: remaining(entry.site?.remaining) });
   const value = remaining(entry.remaining);
-  if (entry.cached === true && Number.isFinite(entry.at)) return t('quotaObserved', { value, time: new Date(entry.at).toLocaleString() });
-  return value;
+  const scopeKey = { account: 'quotaScopeAccount', team: 'quotaScopeTeam', organization: 'quotaScopeOrganization' }[
+    entry.scope as string
+  ] as 'quotaScopeAccount' | 'quotaScopeTeam' | 'quotaScopeOrganization' | undefined;
+  if (entry.scope !== undefined && scopeKey === undefined) throw new QuotaSlotStatusError(t('quotaScopeInvalid'));
+  const scope = scopeKey === undefined ? '' : t(scopeKey);
+  const rawUnit = entry.unit ?? entry.currency;
+  const unit = typeof rawUnit === 'string' && rawUnit !== '' ? rawUnit : '';
+  const main = scope === '' ? `${value}${unit}` : `${scope} · ${value}${unit}`;
+  if (entry.cached === true && Number.isFinite(entry.at))
+    return t('quotaObserved', { value: main, time: new Date(entry.at).toLocaleString() });
+  return main;
 }
+
+export class QuotaSlotStatusError extends Error {}

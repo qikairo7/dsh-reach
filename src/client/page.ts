@@ -5,7 +5,7 @@ import { readCredentialStatus, applyKeyPlan, createDraft, referenceOf, slotCount
 import { isOk, keyRefsFor, safeCall, VERIFY_REASON_KEYS } from './draft.ts';
 import type { CredentialStatus, DraftField } from './draft.ts';
 import { failureClassKey, fieldHintKey, fieldLabelKey, groupTitleKey, optionLabelKey } from './locale.ts';
-import { quotaText, hostPost, humanizeVerifyError } from './probe.ts';
+import { quotaSlotText, QuotaSlotStatusError, hostPost, humanizeVerifyError } from './probe.ts';
 import type { HostPrimitives, HostReact, LocaleText, PluginCtx, RenderNode } from './host.ts';
 
 const SETTINGS_NS = 'web-search-router';
@@ -118,7 +118,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     const [openMenu, setOpenMenu] = React.useState<string | null>(null);
     const [messages, setMessages] = React.useState<Record<string, ActionReading>>({});
     const [verifyReadings, setVerifyReadings] = React.useState<Record<string, ActionReading>>({});
-    const [quotaReadings, setQuotaReadings] = React.useState<Record<string, ActionReading>>({});
+    const [slotQuotaReadings, setSlotQuotaReadings] = React.useState<Record<string, ActionReading>>({});
     const [pendingActions, setPendingActions] = React.useState<Record<string, boolean>>({});
     const [runtime] = React.useState<RuntimeState>(() => ({
       actionSeq: 0,
@@ -152,15 +152,15 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
 
     const invalidateBackend = (backend: BackendRow) => {
       const targetKeys = verifyTargetsOf(backend).map((target) => target.key);
-      clearActions([...targetKeys, ...(backend.quota === true ? [`${backend.id}:quota`] : [])]);
+      clearActions([...targetKeys, ...[...runtime.active.keys()].filter((key) => key.startsWith(`${backend.id}:quota`))]);
       setVerifyReadings((current) => {
         if (!targetKeys.some((key) => key in current)) return current;
         return Object.fromEntries(Object.entries(current).filter(([key]) => !targetKeys.includes(key)));
       });
-      if (backend.quota !== true) return;
-      setQuotaReadings((current) => {
-        if (!(backend.id in current)) return current;
-        return Object.fromEntries(Object.entries(current).filter(([key]) => key !== backend.id));
+      setSlotQuotaReadings((current) => {
+        const prefix = `${backend.id}:`;
+        if (!Object.keys(current).some((key) => key.startsWith(prefix))) return current;
+        return Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(prefix)));
       });
     };
 
@@ -190,7 +190,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       runtime.active.clear();
       setPendingActions({});
       setVerifyReadings({});
-      setQuotaReadings({});
+      setSlotQuotaReadings({});
       setMessages({});
       setKeyConflict(null);
       setOpenMenu(null);
@@ -278,19 +278,23 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       }
     };
 
-    const readQuota = async (backend: BackendRow) => {
-      const key = `${backend.id}:quota`;
+    const readQuota = async (backend: BackendRow, slotIndex: number) => {
+      const key = `${backend.id}:quota:${slotIndex}`;
+      const readingKey = `${backend.id}:${slotIndex}`;
       const token = beginAction(key);
       try {
-        const text = await quotaText(backend.id, t);
+        const text = await quotaSlotText(backend.id, slotIndex + 1, t);
         if (!actionCurrent(token)) return;
-        setQuotaReadings((current) => ({ ...current, [backend.id]: { text, error: false } }));
+        setSlotQuotaReadings((current) => ({ ...current, [readingKey]: { text, error: false } }));
       } catch (error) {
         if (!actionCurrent(token)) return;
         const reason = error instanceof Error ? error.message : '';
-        setQuotaReadings((current) => ({
+        setSlotQuotaReadings((current) => ({
           ...current,
-          [backend.id]: { text: reason ? t('quotaFailed', { reason }) : t('quotaUnknown'), error: true },
+          [readingKey]: {
+            text: error instanceof QuotaSlotStatusError ? reason : reason ? t('quotaFailed', { reason }) : t('quotaUnknown'),
+            error: true,
+          },
         }));
       } finally {
         endAction(token);
@@ -346,6 +350,12 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           for (const ref of drifted) noteKey(owners, ref, 'keyChangedElsewhere', true);
           if (drifted.some((ref) => !owners.has(ref))) setKeyConflict('changed');
           return;
+        }
+        const plannedRefs = [...plan.clears, ...plan.writes.map((write) => write.ref)];
+        for (const backend of BACKENDS) {
+          const reference = referenceOf(backend, draft);
+          if (reference === '' || !plannedRefs.some((ref) => keyRefsFor(reference).includes(ref))) continue;
+          invalidateBackend(backend);
         }
         for (const ref of plan.clears) {
           const result = await safeCall(() => ctx.remote.credentials.unset(ref));
@@ -690,7 +700,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       if (referenceRow === undefined) return null;
       const reference = referenceOf(backend, draft);
       const slots = slotCount(backend, reference, credentials, requestedSlots);
-      const visibleSlots = backend.id === 'zhihu' ? Math.min(slots, 1) : slots;
+      const visibleSlots = slots;
       const configured = backendConfigured(backend);
       const unknown = backend.keyKind === 'required' && (credentialsRead !== true || credentialsError);
       const stateText =
@@ -710,6 +720,8 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           const edit = draft.keyState(candidate);
           const stored = slotConfigured && !edit.clear;
           const slotLabel = t('keySlot', { n: index + 1 });
+          const slotReading = slotQuotaReadings[`${backend.id}:${index}`];
+          const slotPending = pendingActions[`${backend.id}:quota:${index}`] === true;
           return h(
             'div',
             {
@@ -749,6 +761,36 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
                 edit.clear ? t('undo') : t('removeKey'),
               ),
             ),
+            backend.quota === true
+              ? h(
+                  'div',
+                  {
+                    className: 'dshws-action',
+                    'data-quota-slot': `${backend.id}:${index}`,
+                    'data-state': slotReading?.error === true ? 'error' : undefined,
+                  },
+                  h(
+                    UI.Button,
+                    {
+                      variant: 'ghost',
+                      size: 'sm',
+                      disabled: disabled || !stored || edit.draft || slotPending,
+                      'aria-busy': slotPending,
+                      onClick: () => void readQuota(backend, index),
+                    },
+                    slotPending ? t('quotaLoading') : t('quotaCheckSlot'),
+                  ),
+                  h(
+                    'span',
+                    {
+                      className: slotReading?.error === true ? 'dshws-action-status dshws-action-error' : 'dshws-action-status',
+                      role: 'status',
+                      'aria-live': 'polite',
+                    },
+                    slotPending ? '' : (slotReading?.text ?? t('quotaSlotNotRead')),
+                  ),
+                )
+              : null,
           );
         });
       return h(
@@ -756,10 +798,11 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         { className: 'dshws-credential-block', 'data-key-block': backend.id },
         h('div', { className: 'dshws-credential-state' }, h('span', {}, stateText)),
         ...slotNodes,
+        backend.needsKey ? h('p', { className: 'dshws-service-hint', 'data-slot-quota-note': 'true' }, t('quotaSharedNote')) : null,
         h(
           'div',
           { className: 'dshws-key-actions' },
-          slots >= MAX_KEY_REFS || backend.id === 'zhihu' || reference === ''
+          slots >= MAX_KEY_REFS || reference === ''
             ? null
             : h(
                 UI.Button,
@@ -840,38 +883,12 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           ),
         );
       });
-      const quotaPending = pendingActions[`${backend.id}:quota`] === true;
-      const quota = quotaReadings[backend.id];
-      const quotaReady = backend.quotaNeedsKey === true ? reference !== '' && configured : credentialReady;
       return h(
         'div',
         { className: 'dshws-actions', 'data-backend-actions': backend.id, role: 'group', 'aria-label': t(backend.labelKey) },
         ...targetNodes,
-        backend.quota === true && backend.freeUnconfirmed !== true
-          ? h(
-              'div',
-              { className: 'dshws-action', 'data-state': quota?.error === true ? 'error' : undefined },
-              h(
-                UI.Button,
-                {
-                  variant: 'ghost',
-                  size: 'sm',
-                  disabled: disabled || !enabled || unsaved || quotaPending || !quotaReady,
-                  'aria-busy': quotaPending,
-                  onClick: () => void readQuota(backend),
-                },
-                quotaPending ? t('quotaLoading') : t('quotaRefresh'),
-              ),
-              h(
-                'span',
-                {
-                  className: quota?.error === true ? 'dshws-action-status dshws-action-error' : 'dshws-action-status',
-                  role: 'status',
-                  'aria-live': 'polite',
-                },
-                quotaPending ? '' : (quota?.text ?? ''),
-              ),
-            )
+        backend.id === 'anysearch'
+          ? h('div', { className: 'dshws-action' }, h('span', { className: 'dshws-action-status' }, t('quotaNoBalance')))
           : null,
       );
     };

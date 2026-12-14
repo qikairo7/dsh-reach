@@ -940,8 +940,119 @@ try {
     await mobileContext.close().catch(() => undefined);
   }
   results.push(mobileDrill);
+
+  let slotQuota = false;
+  try {
+    await reenter(page);
+    const slotPayload = { current: undefined };
+    const slotOne = { current: undefined };
+    const sentSlots = [];
+    let slotCalls = 0;
+    await page.route('**/dsh-reach/quotas', async (route) => {
+      slotPayload.current = JSON.parse(route.request().postData() ?? '{}');
+      const slot = Number(slotPayload.current.slot ?? 1);
+      sentSlots.push(slot);
+      slotCalls += 1;
+      if (slot === 2) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            providers: { keenable: { ok: true, slot: 2, status: 'connected', scope: 'planet', remaining: 99, currency: 'USD' } },
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          providers: { keenable: { ok: true, slot, status: 'connected', scope: 'organization', remaining: 40 + slot, currency: 'USD' } },
+        }),
+      });
+    });
+    await toggleService(page, 'keenable');
+    const keenableAdvanced = page.locator('[data-service-advanced-toggle="keenable"]').first();
+    if ((await keenableAdvanced.getAttribute('aria-expanded').catch(() => '')) !== 'true') {
+      await keenableAdvanced.scrollIntoViewIfNeeded().catch(() => undefined);
+      await keenableAdvanced.click();
+      await page.waitForFunction(
+        () => document.querySelector('[data-service-advanced-toggle="keenable"]')?.getAttribute('aria-expanded') === 'true',
+      );
+    }
+    await page.locator('[data-secret="keenable:1"] input').first().fill('fake-slot-one');
+    const disabledBeforeSave = await page.locator('[data-quota-slot="keenable:0"] button').isDisabled();
+    await clickSave(page);
+    await page.waitForFunction(() => document.querySelector('[data-secret="keenable:1"] .dshws-key-saved') !== null);
+    await page.locator('[data-quota-slot="keenable:0"] button').click();
+    await page.waitForFunction(() => document.querySelector('[data-quota-slot="keenable:0"] [role="status"]')?.textContent.includes('41'));
+    slotOne.current = slotPayload.current;
+    const slotOneText = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
+    await screenshot(page, 'slot-ui-slot1.png');
+    await page.locator('[data-key-block="keenable"]').getByRole('button', { name: '添加 Key', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('[data-quota-slot="keenable:1"] button') !== null);
+    const slotTwoDisabled = await page.locator('[data-quota-slot="keenable:1"] button').isDisabled();
+    await page.locator('[data-secret="keenable:2"] input').first().fill('fake-slot-two');
+    await clickSave(page);
+    await page.waitForFunction(() => document.querySelector('[data-secret="keenable:2"] .dshws-key-saved') !== null);
+    const slotOneInvalidated = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
+    await page.locator('[data-quota-slot="keenable:1"] button').click();
+    await page.waitForFunction(() =>
+      document.querySelector('[data-quota-slot="keenable:1"] [role="status"]')?.textContent.includes('额度范围不受支持'),
+    );
+    const slotTwoPayload = slotPayload.current;
+    const slotTwoText = await page.locator('[data-quota-slot="keenable:1"] [role="status"]').innerText();
+    await page.locator('[data-quota-slot="keenable:0"] button').click();
+    await page.waitForFunction(() =>
+      document.querySelector('[data-quota-slot="keenable:0"] [role="status"]')?.textContent.includes('41USD'),
+    );
+    const slotOneAfter = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
+    await screenshot(page, 'slot-ui-slot2.png');
+    await page.locator('[data-secret="keenable:1"] .dshws-key-actions button').first().click();
+    const slotOneReset = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
+    const sharedNote = await page.locator('[data-key-block="keenable"] [data-slot-quota-note]').count();
+    await toggleService(page, 'zhihu');
+    const zhihuAdd = page.locator('[data-key-block="zhihu"]').getByRole('button', { name: '添加 Key', exact: true });
+    await zhihuAdd.click();
+    await zhihuAdd.click();
+    await page.waitForTimeout(400);
+    const zhihuSlots = await page.locator('[data-key-block="zhihu"] [data-secret]').count();
+    slotQuota =
+      disabledBeforeSave &&
+      slotOne.current?.slot === 1 &&
+      sentSlots[0] === 1 &&
+      slotOneText.includes('组织范围') &&
+      slotOneText.includes('41USD') &&
+      slotTwoDisabled &&
+      slotOneInvalidated === '未查询' &&
+      slotTwoText.includes('额度范围不受支持') &&
+      slotTwoPayload?.slot === 2 &&
+      sentSlots[1] === 2 &&
+      slotOneAfter.includes('41USD') &&
+      slotOneReset === '未查询' &&
+      slotCalls === 3 &&
+      sharedNote >= 1 &&
+      zhihuSlots >= 3;
+    console.log(
+      evidenceLine(
+        '子 逐槽额度',
+        disabledBeforeSave ? 1 : 0,
+        slotOne.current?.slot === 1 && sentSlots[0] === 1 ? 1 : 0,
+        zhihuSlots,
+        '未保存禁查、仅查本槽、未配槽禁用、共享说明可见、知乎多槽展开',
+      ),
+    );
+    await reportVerdict(page, '子 逐槽额度', slotQuota, 'ui-smoke-fail-k.png');
+  } catch (error) {
+    await reportFailure(page, '子 逐槽额度', 'ui-smoke-fail-k.png', error);
+  } finally {
+    await page.unroute('**/dsh-reach/quotas').catch(() => undefined);
+  }
+  results.push(slotQuota);
 } finally {
   await browser.close();
 }
 
-process.exitCode = results.every(Boolean) && results.length === 10 ? 0 : 1;
+process.exitCode = results.every(Boolean) && results.length === 11 ? 0 : 1;
