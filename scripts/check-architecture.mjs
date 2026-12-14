@@ -5,6 +5,7 @@ import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { SyntaxKind, gateFilesUnder, gateLoadSources, lineOf, lineStarts, tokenize, OFFLINE_FETCH_STUB } from './gates-lib.mjs';
+import { moduleSyntax } from './module-syntax.mjs';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
 
@@ -88,11 +89,6 @@ export function findViolations(file, specifiers) {
   return violations;
 }
 
-export async function extractSpecifiers(file) {
-  const source = await readFile(file, 'utf8');
-  return scanRuntimeEdges(source).map((edge) => edge.specifier);
-}
-
 export function findEnvironmentReads(file, source) {
   const tokens = tokenize(source);
   const starts = lineStarts(source);
@@ -121,20 +117,26 @@ export function findDirectFetchCalls(file, source) {
   return [...lines].map((line) => `${file}:${line}`);
 }
 
-export function findOutboundImports(file, source) {
+export function findOutboundImports(file, edges) {
   const socket = [];
   const dns = [];
-  for (const edge of scanRuntimeEdges(source)) {
+  for (const edge of edges) {
     if (edge.specifier === 'node:http' || edge.specifier === 'node:https') socket.push(`${file}:${edge.line}`);
     if (edge.specifier === 'node:dns' || edge.specifier === 'node:dns/promises') dns.push(`${file}:${edge.line}`);
   }
   return { socket, dns };
 }
 
+let sourceBundle;
+
 async function scanSources() {
-  const files = await gateFilesUnder('.', 'src', '.ts');
-  const texts = new Map((await gateLoadSources('.', files)).map(({ file, text }) => [file, text]));
-  return { files, texts };
+  sourceBundle ??= (async () => {
+    const files = await gateFilesUnder('.', 'src', '.ts');
+    const texts = new Map((await gateLoadSources('.', files)).map(({ file, text }) => [file, text]));
+    const syntax = new Map(files.map((file) => [file, moduleSyntax(texts.get(file) ?? '', file)]));
+    return { files, texts, syntax };
+  })();
+  return sourceBundle;
 }
 
 export async function a7EnvironmentReadsStayAllowlisted() {
@@ -206,91 +208,28 @@ export async function c67NoMcpDependency() {
 }
 
 export async function c69SigningSandboxStaysIsolated() {
-  const { files, texts } = await scanSources();
+  const { files, syntax } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
   const spawners = [];
   const vmUsers = [];
   for (const file of files) {
-    const source = texts.get(file) ?? '';
+    const edges = syntax.get(file).edges;
     for (const module of ['child_process', 'worker_threads']) {
-      if (importsModuleAtRuntime(source, module) || importsModuleAtRuntime(source, `node:${module}`)) spawners.push(`${file} -> ${module}`);
+      if (hasRuntimeModule(edges, module) || hasRuntimeModule(edges, `node:${module}`)) spawners.push(`${file} -> ${module}`);
     }
-    if (importsModuleAtRuntime(source, 'vm') || importsModuleAtRuntime(source, 'node:vm')) vmUsers.push(file);
+    if (hasRuntimeModule(edges, 'vm') || hasRuntimeModule(edges, 'node:vm')) vmUsers.push(file);
   }
   if (spawners.length > 0) throw new Error(`src/ 里出现子进程或线程模块：${spawners.join(', ')}`);
   if (vmUsers.length > 0) throw new Error(`src/ 里出现 vm 模块：${vmUsers.join(', ')}`);
   return '子进程、线程与 vm 模块均为 0';
 }
 
-function importClauseIsTypeOnly(tokens, keywordIndex, fromIndex) {
-  if (tokens[keywordIndex + 1]?.kind === SyntaxKind.TypeKeyword) return true;
-  let depth = 0;
-  let expectsSpecifier = false;
-  let sawTypeSpecifier = false;
-  for (let index = keywordIndex + 1; index < fromIndex; index += 1) {
-    const kind = tokens[index].kind;
-    if (kind === SyntaxKind.OpenBraceToken) {
-      depth += 1;
-      if (depth === 1) expectsSpecifier = true;
-      continue;
-    }
-    if (kind === SyntaxKind.CloseBraceToken) {
-      depth -= 1;
-      continue;
-    }
-    if (depth === 0) return false;
-    if (kind === SyntaxKind.CommaToken) {
-      expectsSpecifier = true;
-      continue;
-    }
-    if (!expectsSpecifier) continue;
-    if (kind !== SyntaxKind.TypeKeyword) return false;
-    expectsSpecifier = false;
-    sawTypeSpecifier = true;
-  }
-  return depth === 0 && sawTypeSpecifier;
+function hasRuntimeModule(edges, moduleName) {
+  return edges.some((edge) => edge.specifier === moduleName && edge.typeOnly === false);
 }
 
-export function importsModuleAtRuntime(source, moduleName) {
-  const tokens = tokenize(source);
-  const text = (token) => token.word;
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token.kind !== SyntaxKind.StringLiteral || text(token).slice(1, -1) !== moduleName) continue;
-    const previous = tokens[index - 1];
-    if (previous?.kind === SyntaxKind.ImportKeyword) return true;
-    if (previous?.kind === SyntaxKind.OpenParenToken && tokens[index - 2]?.kind === SyntaxKind.ImportKeyword) {
-      if (tokens[index - 3]?.kind !== SyntaxKind.TypeOfKeyword) return true;
-      continue;
-    }
-    if (previous?.kind === SyntaxKind.OpenParenToken && isRequireCall(tokens, index - 1, text)) return true;
-    if (previous?.kind !== SyntaxKind.FromKeyword) continue;
-    let cursor = index - 2;
-    while (cursor >= 0 && tokens[cursor].kind !== SyntaxKind.ImportKeyword && tokens[cursor].kind !== SyntaxKind.ExportKeyword) {
-      if (tokens[cursor].kind === SyntaxKind.SemicolonToken) break;
-      cursor -= 1;
-    }
-    if (cursor < 0 || tokens[cursor].kind === SyntaxKind.SemicolonToken) continue;
-    if (importClauseIsTypeOnly(tokens, cursor, index - 1)) continue;
-    return true;
-  }
-  return false;
-}
-
-function isRequireCall(tokens, openIndex, text) {
-  const callee = tokens[openIndex - 1];
-  if (callee?.kind === SyntaxKind.RequireKeyword) return true;
-  if (callee?.kind === SyntaxKind.Identifier) return text(callee) === 'createRequire';
-  if (callee?.kind !== SyntaxKind.CloseParenToken) return false;
-  let depth = 0;
-  for (let index = openIndex - 1; index >= 0; index -= 1) {
-    if (tokens[index].kind === SyntaxKind.CloseParenToken) depth += 1;
-    else if (tokens[index].kind === SyntaxKind.OpenParenToken) {
-      depth -= 1;
-      if (depth === 0) return tokens[index - 1]?.kind === SyntaxKind.Identifier && text(tokens[index - 1]) === 'createRequire';
-    }
-  }
-  return false;
+export function importsModuleAtRuntime(source, moduleName, filename) {
+  return hasRuntimeModule(moduleSyntax(source, filename).edges, moduleName);
 }
 
 export async function c126WreqImportersStayRegistered() {
@@ -314,13 +253,13 @@ export async function c126WreqImportersStayRegistered() {
     ["const regex = /from 'wreq-js'/u;", false],
   ];
   for (const [source, expected] of corpus) {
-    if (importsModuleAtRuntime(source, 'wreq-js') !== expected) {
+    if (importsModuleAtRuntime(source, 'wreq-js', 'corpus.ts') !== expected) {
       throw new Error(`wreq-js 登记语料判错：${JSON.stringify(source)} 期望 ${String(expected)}`);
     }
   }
-  const { files, texts } = await scanSources();
+  const { files, syntax } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
-  const importers = files.filter((file) => importsModuleAtRuntime(texts.get(file) ?? '', 'wreq-js'));
+  const importers = files.filter((file) => hasRuntimeModule(syntax.get(file).edges, 'wreq-js'));
   if (importers.length === 0) throw new Error('src/ 里扫不到运行期 import wreq-js 的模块，规则可能已经失效');
   const unregistered = importers.filter((file) => !WREQ_ALLOWED_FILES.includes(file));
   if (unregistered.length > 0) throw new Error(`wreq-js 出网模块未在 WREQ_ALLOWED_FILES 登记：${unregistered.join(', ')}`);
@@ -330,25 +269,29 @@ export async function c126WreqImportersStayRegistered() {
 }
 
 export async function b10DependencyDirection() {
-  const files = await gateFilesUnder('.', 'src', '.ts');
+  const { files, syntax } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
   const violations = [];
   for (const file of files) {
-    const rel = file;
-    violations.push(...findViolations(rel, await extractSpecifiers(file)));
+    violations.push(
+      ...findViolations(
+        file,
+        syntax.get(file).edges.map((edge) => edge.specifier),
+      ),
+    );
   }
   if (violations.length > 0) throw new Error(violations.join('; '));
   return `${files.length} 个模块单向依赖`;
 }
 
 export async function b10OutboundLayersAreSingle() {
-  const { files, texts } = await scanSources();
+  const { files, syntax } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
   const violations = [];
   const socketUsers = [];
   const dnsUsers = [];
   for (const file of files) {
-    const found = findOutboundImports(file, texts.get(file));
+    const found = findOutboundImports(file, syntax.get(file).edges);
     if (!SOCKET_ALLOWED_FILES.includes(file) && found.socket.length > 0) violations.push(...found.socket);
     if (!DNS_ALLOWED_FILES.includes(file) && found.dns.length > 0) violations.push(...found.dns);
     if (found.socket.length > 0) socketUsers.push(file);
@@ -360,39 +303,8 @@ export async function b10OutboundLayersAreSingle() {
   return `socket 只在 ${socketUsers.join(', ')}，DNS 只在 ${dnsUsers.join(', ')}`;
 }
 
-export function scanRuntimeEdges(source) {
-  const tokens = tokenize(source);
-  const starts = lineStarts(source);
-  const text = (token) => token.word;
-  const edges = [];
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token.kind !== SyntaxKind.StringLiteral) continue;
-    const previous = tokens[index - 1];
-    const specifier = text(token).slice(1, -1);
-    const line = lineOf(starts, token.start);
-    if (previous?.kind === SyntaxKind.ImportKeyword) {
-      edges.push({ specifier, line, typeOnly: false });
-      continue;
-    }
-    if (previous?.kind === SyntaxKind.OpenParenToken && tokens[index - 2]?.kind === SyntaxKind.ImportKeyword) {
-      edges.push({ specifier, line, typeOnly: tokens[index - 3]?.kind === SyntaxKind.TypeOfKeyword });
-      continue;
-    }
-    if (previous?.kind === SyntaxKind.OpenParenToken && isRequireCall(tokens, index - 1, text)) {
-      edges.push({ specifier, line, typeOnly: false });
-      continue;
-    }
-    if (previous?.kind !== SyntaxKind.FromKeyword) continue;
-    let cursor = index - 2;
-    while (cursor >= 0 && tokens[cursor].kind !== SyntaxKind.ImportKeyword && tokens[cursor].kind !== SyntaxKind.ExportKeyword) {
-      if (tokens[cursor].kind === SyntaxKind.SemicolonToken) break;
-      cursor -= 1;
-    }
-    if (cursor < 0 || tokens[cursor].kind === SyntaxKind.SemicolonToken) continue;
-    edges.push({ specifier, line, typeOnly: importClauseIsTypeOnly(tokens, cursor, index - 1) });
-  }
-  return edges;
+export function scanRuntimeEdges(source, filename) {
+  return moduleSyntax(source, filename).edges;
 }
 
 function coreTargetOf(file, specifier) {
@@ -430,18 +342,18 @@ export async function c310CoreWhitelistFilesExist() {
 }
 
 export async function c311CoreHasNoShellDependency() {
-  const { files, texts } = await scanSources();
+  const { files, syntax } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
-  const violations = CORE_FILES.flatMap((file) => findCoreViolations(file, scanRuntimeEdges(texts.get(file) ?? '')));
+  const violations = CORE_FILES.flatMap((file) => findCoreViolations(file, syntax.get(file).edges));
   if (violations.length > 0) throw new Error(violations.join('; '));
   return `${CORE_FILES.length} 个核心文件都没有运行期 import 外壳或外部模块`;
 }
 
 export async function c312CoreEdgesAreScanned() {
-  const { texts } = await scanSources();
+  const { syntax } = await scanSources();
   const edges = [];
   for (const file of CORE_FILES) {
-    for (const edge of scanRuntimeEdges(texts.get(file) ?? '')) {
+    for (const edge of syntax.get(file).edges) {
       const target = coreTargetOf(file, edge.specifier);
       if (!edge.typeOnly && target !== null && CORE_FILES.includes(target)) edges.push(`${file}:${edge.line}`);
     }
@@ -496,7 +408,7 @@ export function c313RuntimeEdgeClassifier() {
     ['src/index.ts', "import { x } from './http.ts';", 0],
   ];
   for (const [file, source, expected] of cases) {
-    const found = findCoreViolations(file, scanRuntimeEdges(source)).length;
+    const found = findCoreViolations(file, scanRuntimeEdges(source, file)).length;
     if (found !== expected) throw new Error(`核心边分类判错：${file} import ${source} 期望 ${expected} 条违规，实际 ${found} 条`);
   }
   return '核心文件 import 外壳与外部模块判红，非核心文件放行';

@@ -1,38 +1,22 @@
 #!/usr/bin/env node
 
 import { fileURLToPath } from 'node:url';
-import { SyntaxKind, gateFilesUnder, gateLoadSources, tokenize, runChecks } from './gates-lib.mjs';
+import { gateFilesUnder, gateLoadSources, tokenize, runChecks } from './gates-lib.mjs';
+import { moduleSyntax } from './module-syntax.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const DECLARATION_WORDS = new Set(['const', 'let', 'var', 'function', 'class', 'interface', 'type', 'enum']);
 
 function gateFileOf(file) {
   if (/^(?:scripts|e2e\/contracts)\/.*\.mjs$/u.test(file)) return file;
   return null;
 }
 
-function exportedNames(text) {
-  const tokens = tokenize(text);
+function exportedNames(text, filename) {
   const names = [];
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token.word !== 'export') continue;
-    let next = index + 1;
-    const word = tokens[next]?.word ?? '';
-    if (word === 'default' || word === '*') continue;
-    if (tokens[next]?.kind === SyntaxKind.OpenBraceToken) {
-      next += 1;
-      while (next < tokens.length && tokens[next].kind !== SyntaxKind.CloseBraceToken) {
-        if (tokens[next].kind === SyntaxKind.Identifier) names.push(tokens[next].word);
-        next += 1;
-      }
-      continue;
-    }
-    if (word === 'async') next += 1;
-    const declaration = tokens[next]?.word ?? '';
-    if (!DECLARATION_WORDS.has(declaration)) continue;
-    next += 1;
-    if (tokens[next]?.kind === SyntaxKind.Identifier) names.push(tokens[next].word);
+  for (const entry of moduleSyntax(text, filename).exports) {
+    if (entry.publicName === 'default' || entry.publicName === '*') continue;
+    if (entry.localName !== null && entry.localName !== entry.publicName) names.push(entry.localName);
+    names.push(entry.publicName);
   }
   return names;
 }
@@ -54,7 +38,7 @@ function referenceCounts(sources, names) {
 export function orphanProblems({ sources, users, gateSources }) {
   const declarations = new Map();
   for (const { file, text } of sources) {
-    for (const name of exportedNames(text)) {
+    for (const name of exportedNames(text, file)) {
       if (!declarations.has(name)) declarations.set(name, { count: 0, files: new Set() });
       const entry = declarations.get(name);
       entry.count += 1;

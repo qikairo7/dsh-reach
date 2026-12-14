@@ -6,21 +6,15 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { SyntaxKind, gateFilesUnder, lineOf, lineStarts, rootOf, tokenize } from './gates-lib.mjs';
+import { gateFilesUnder, rootOf } from './gates-lib.mjs';
 import { discoverGates, runGate } from './helpers/run-gates.mjs';
+import { functionDefinitions, moduleSyntax } from './module-syntax.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHARED = 'scripts/gates-lib.mjs';
 const GATE_ROOT = 'scripts';
 const CONTRACT_ROOT = 'e2e/contracts';
 const SKIPPED_TREES = [];
-const DEFINITIONS = new Set([
-  SyntaxKind.FunctionKeyword,
-  SyntaxKind.ClassKeyword,
-  SyntaxKind.ConstKeyword,
-  SyntaxKind.LetKeyword,
-  SyntaxKind.VarKeyword,
-]);
 const PUBLIC_HELPERS = [
   'ok',
   'equal',
@@ -32,61 +26,14 @@ const PUBLIC_HELPERS = [
   'withRecordingFetch',
 ];
 
-export function sharedExportsOf(text) {
-  const tokens = tokenize(text);
-  const names = [];
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token.kind !== SyntaxKind.ExportKeyword) continue;
-    let cursor = index + 1;
-    if (tokens[cursor]?.word === 'default') continue;
-    while (cursor < tokens.length && DEFINITIONS.has(tokens[cursor].kind)) cursor += 1;
-    if (tokens[cursor]?.kind === SyntaxKind.Identifier) names.push(tokens[cursor].word);
-  }
-  return names;
+export function sharedExportsOf(text, filename) {
+  return moduleSyntax(text, filename).exportNames.filter((name) => name !== 'default' && name !== '*');
 }
 
-function functionValued(tokens, equals) {
-  let depth = 0;
-  for (let index = equals + 1; index < tokens.length; index += 1) {
-    const { kind, word } = tokens[index];
-    if (kind === SyntaxKind.EqualsGreaterThanToken && depth === 0) return true;
-    if (word === 'function') return true;
-    if (kind === SyntaxKind.OpenParenToken || kind === SyntaxKind.OpenBracketToken || kind === SyntaxKind.OpenBraceToken) depth += 1;
-    else if (kind === SyntaxKind.CloseParenToken || kind === SyntaxKind.CloseBracketToken || kind === SyntaxKind.CloseBraceToken)
-      depth -= 1;
-    else if (depth === 0 && kind === SyntaxKind.SemicolonToken) return false;
-  }
-  return false;
-}
-
-function declaredName(tokens, index) {
-  const token = tokens[index];
-  if (token.kind === SyntaxKind.FunctionKeyword || token.kind === SyntaxKind.ClassKeyword) {
-    let cursor = index + 1;
-    while (cursor < tokens.length && tokens[cursor].kind === SyntaxKind.AsteriskToken) cursor += 1;
-    const name = tokens[cursor];
-    return name?.kind === SyntaxKind.Identifier ? name : null;
-  }
-  const name = tokens[index + 1];
-  if (name?.kind !== SyntaxKind.Identifier) return null;
-  const equals = tokens[index + 2];
-  if (equals?.kind !== SyntaxKind.EqualsToken || !functionValued(tokens, index + 2)) return null;
-  return name;
-}
-
-export function localDefinitions(text, reserved) {
-  const tokens = tokenize(text);
-  const starts = lineStarts(text);
-  const found = [];
-  for (let index = 0; index < tokens.length; index += 1) {
-    if (!DEFINITIONS.has(tokens[index].kind)) continue;
-    if (tokens[index].depth !== 0) continue;
-    const name = declaredName(tokens, index);
-    if (name === null || !reserved.has(name.word)) continue;
-    found.push(`${lineOf(starts, name.start)} ${name.word}`);
-  }
-  return found;
+export function localDefinitions(text, reserved, filename) {
+  return functionDefinitions(text, filename)
+    .filter((entry) => reserved.has(entry.name))
+    .map((entry) => `${entry.line} ${entry.name}`);
 }
 
 export async function gateSources(root) {
@@ -97,13 +44,13 @@ export async function gateSources(root) {
 
 export async function duplicateProblems(root) {
   const sharedText = await readFile(join(root, SHARED), 'utf8');
-  const shared = sharedExportsOf(sharedText);
+  const shared = sharedExportsOf(sharedText, SHARED);
   const reserved = new Set([...shared, ...PUBLIC_HELPERS]);
   const duplicate = new Map();
   const files = await gateSources(root);
   for (const file of files) {
     const text = await readFile(join(root, file), 'utf8');
-    for (const entry of localDefinitions(text, reserved)) duplicate.set(file, [...(duplicate.get(file) ?? []), entry]);
+    for (const entry of localDefinitions(text, reserved, file)) duplicate.set(file, [...(duplicate.get(file) ?? []), entry]);
   }
   const shadowed = [...duplicate.entries()].filter(([, names]) => names.some((entry) => shared.some((name) => entry.endsWith(` ${name}`))));
   return {
@@ -152,7 +99,42 @@ const CASES = [
         await writeFile(sample, "import { ok } from '../gates-lib.mjs';\nexport const run = ok;\n");
         const clean = await duplicateProblems(fixture);
         if (clean.duplicate.length > 0) throw new Error(`importing ok from the shared layer must pass, got ${clean.duplicate.join(' | ')}`);
-        return 'nested local ok copy flagged; shared import passes';
+        const source = [
+          'const local = 1;',
+          "import type { Input } from './input.ts';",
+          "export { local as publicName } from './source.ts';",
+          "export * as namespace from './namespace.ts';",
+          'export namespace Box { export const inner = 1; }',
+          'export const { first: renamed, nested: [second] } = value;',
+          'export { renamed as "public-name" };',
+          'const lazy = import(`./lazy.ts`);',
+          "type Lazy = typeof import('./types.ts').Lazy;",
+          "const req = require('./req.cjs');",
+          '',
+        ].join('\n');
+        const syntax = moduleSyntax(source, 'fixture.ts');
+        assert.deepEqual(syntax.exportNames, ['publicName', 'namespace', 'Box', 'renamed', 'second', 'public-name']);
+        assert.deepEqual(
+          syntax.edges.map(({ specifier, typeOnly }) => [specifier, typeOnly]),
+          [
+            ['./input.ts', true],
+            ['./source.ts', false],
+            ['./namespace.ts', false],
+            ['./lazy.ts', false],
+            ['./types.ts', true],
+            ['./req.cjs', false],
+          ],
+        );
+        assert.deepEqual(functionDefinitions('function ok() {}\nconst helper = () => 1;\nconst value = 1;\n', 'fixture.ts'), [
+          { name: 'ok', line: 1 },
+          { name: 'helper', line: 2 },
+        ]);
+        assert.throws(
+          () => moduleSyntax('export const = ;', 'broken.ts'),
+          /module syntax parse failed for broken\.ts/u,
+          'syntax errors must fail the gate',
+        );
+        return 'nested local ok copy flagged; shared import passes; alias, namespace, destructuring, template import, CommonJS and type-only facts stay distinct';
       } finally {
         await rm(fixture, { recursive: true, force: true });
       }

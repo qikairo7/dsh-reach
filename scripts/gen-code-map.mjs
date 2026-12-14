@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import * as prettier from 'prettier';
 
-import { TRIVIA_KINDS, scanTokens } from './gates-lib.mjs';
+import { moduleSyntax } from './module-syntax.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const MAP_FILE = 'docs/CODE-MAP.md';
@@ -37,9 +37,6 @@ const PIPELINE_ROOT_FILES = new Set([
   'src/summarize.ts',
   'src/technical.ts',
 ]);
-const DECLARATION_WORDS = new Set(['const', 'let', 'var', 'class', 'function', 'interface', 'type', 'enum', 'namespace']);
-const MODIFIER_WORDS = new Set(['async', 'abstract', 'declare']);
-
 export function layerOf(file) {
   for (const [prefix, layer] of LAYER_PREFIXES) {
     if (file.startsWith(prefix)) return layer;
@@ -48,112 +45,6 @@ export function layerOf(file) {
     return PIPELINE_ROOT_FILES.has(file) ? '检索管线' : '宿主接线与共享层';
   }
   throw new Error(`no layer mapped for ${file}; add it to the layer table in scripts/gen-code-map.mjs`);
-}
-
-function tokensOf(text) {
-  return scanTokens(text)
-    .filter((token) => !TRIVIA_KINDS.has(token.kind))
-    .map((token) => ({ kind: token.kind, word: text.slice(token.start, token.end) }));
-}
-
-function stringValue(token) {
-  return token.word.slice(1, -1);
-}
-
-function parseExportList(tokens, openIndex, names) {
-  let index = openIndex + 1;
-  let entry = [];
-  const flush = () => {
-    const words = entry.filter((word) => word !== '');
-    const rest = words[0] === 'type' && words.length > 1 ? words.slice(1) : words;
-    const aliasIndex = rest.indexOf('as');
-    const publicName = aliasIndex >= 0 ? rest[aliasIndex + 1] : rest[0];
-    if (publicName !== undefined) names.push(publicName);
-    entry = [];
-  };
-  while (index < tokens.length) {
-    const token = tokens[index];
-    if (token.word === '}') {
-      flush();
-      return index;
-    }
-    if (token.word === ',') flush();
-    else entry.push(token.word);
-    index += 1;
-  }
-  return index;
-}
-
-export function exportsOf(text) {
-  const tokens = tokensOf(text);
-  const names = [];
-  for (let index = 0; index < tokens.length; index += 1) {
-    if (tokens[index].word !== 'export') continue;
-    let cursor = index + 1;
-    if (tokens[cursor]?.word === 'default') {
-      names.push('default');
-      continue;
-    }
-    if (tokens[cursor]?.word === 'type' && tokens[cursor + 1]?.word === '{') cursor += 1;
-    if (tokens[cursor]?.word === '{') {
-      parseExportList(tokens, cursor, names);
-      continue;
-    }
-    if (tokens[cursor]?.word === '*') {
-      names.push('*');
-      continue;
-    }
-    while (MODIFIER_WORDS.has(tokens[cursor]?.word)) cursor += 1;
-    if (DECLARATION_WORDS.has(tokens[cursor]?.word)) {
-      const name = tokens[cursor + 1]?.word;
-      if (name !== undefined && name !== '(') names.push(name);
-    }
-  }
-  return [...new Set(names)];
-}
-
-function specAfterFrom(tokens, start, allowBareString) {
-  for (let index = start; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token.word === ';') return null;
-    const nextWord = tokens[index + 1]?.word ?? '';
-    if (token.word === 'from' && (nextWord.startsWith("'") || nextWord.startsWith('"'))) {
-      return stringValue(tokens[index + 1]);
-    }
-    if (allowBareString && (token.word.startsWith("'") || token.word.startsWith('"'))) return stringValue(token);
-    if (token.word === 'export' || token.word === 'import') return null;
-  }
-  return null;
-}
-
-export function importSpecsOf(text) {
-  const tokens = tokensOf(text);
-  const specs = [];
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token.word === 'import') {
-      const next = tokens[index + 1];
-      if (next?.word === '.') continue;
-      if (next?.word === '(') {
-        const arg = tokens[index + 2];
-        if (arg?.word.startsWith("'") || arg?.word.startsWith('"')) specs.push(stringValue(arg));
-        continue;
-      }
-      if (next?.word.startsWith("'") || next?.word.startsWith('"')) {
-        specs.push(stringValue(next));
-        continue;
-      }
-      const spec = specAfterFrom(tokens, index + 1, true);
-      if (spec !== null) specs.push(spec);
-    } else if (token.word === 'export') {
-      const spec = specAfterFrom(tokens, index + 1, false);
-      if (spec !== null) specs.push(spec);
-    } else if (token.word === 'require' && tokens[index + 1]?.word === '(') {
-      const arg = tokens[index + 2];
-      if (arg?.word.startsWith("'") || arg?.word.startsWith('"')) specs.push(stringValue(arg));
-    }
-  }
-  return [...new Set(specs)];
 }
 
 function resolveSpec(fromFile, spec, fileSet) {
@@ -189,11 +80,12 @@ export function buildMap(files, readText) {
   const fileSet = new Set(files);
   const rows = files.map((file) => {
     const text = readText(file);
-    const dependencies = importSpecsOf(text)
-      .map((spec) => resolveSpec(file, spec, fileSet))
+    const syntax = moduleSyntax(text, file);
+    const dependencies = syntax.edges
+      .map((edge) => resolveSpec(file, edge.specifier, fileSet))
       .filter((target) => target !== null && target !== file)
       .sort();
-    return { file, layer: layerOf(file), exports: exportsOf(text), dependencies: [...new Set(dependencies)] };
+    return { file, layer: layerOf(file), exports: syntax.exportNames, dependencies: [...new Set(dependencies)] };
   });
   return rows;
 }
