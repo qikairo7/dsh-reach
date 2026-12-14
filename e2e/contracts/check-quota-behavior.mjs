@@ -2,6 +2,7 @@
 
 import { crawl4aiProvider } from '../../src/providers/crawl4ai.ts';
 import { ZhihuProvider } from '../../src/providers/zhihu.ts';
+import { FreeBudgetGuard } from '../../src/freeBudget.ts';
 import { createKeyResolver } from '../../src/credentials.ts';
 import { apply } from '../../src/index.ts';
 import { fetchProviderQuota, parseCrawl4aiQuota } from '../../src/quota.ts';
@@ -545,6 +546,133 @@ invariant('C544', async () => {
     await expectBlocked('manual Zhihu global search after final credit is spent', () =>
       registeredSearch.get('zhihu')?.search({ query: 'confirmed final quota probe', maxResults: 1 }),
     );
+    const pendingQuota = [];
+    const plannedQuota = [];
+    responder = (url) => {
+      const text = String(url);
+      if (text.includes('/api/v1/quota')) {
+        const snapshot = plannedQuota.shift() ?? confirmedRemaining;
+        return new Promise((resolve) => {
+          pendingQuota.push({ snapshot, resolve });
+        });
+      }
+      if (text.includes('/zhihu_search') || text.includes('/global_search')) {
+        return jsonResponse({
+          Code: 0,
+          Data: {
+            Items: [
+              {
+                Url: 'https://www.zhihu.com/question/1',
+                Title: 'Manual Zhihu result',
+                ContentText: 'recorded synthetic result',
+              },
+            ],
+          },
+        });
+      }
+      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    };
+    const releaseQuota = (index) => {
+      const pending = pendingQuota[index];
+      pending.resolve(
+        jsonResponse({
+          Code: 0,
+          Data: [
+            { APIID: 'global_search', RemainingQuota: pending.snapshot, TotalQuota: 5000, TotalUsed: 5000 - pending.snapshot },
+            { APIID: 'zhihu_search', RemainingQuota: pending.snapshot, TotalQuota: 5000, TotalUsed: 5000 - pending.snapshot },
+          ],
+        }),
+      );
+    };
+    const waitQuota = async (count) => {
+      for (let spins = 0; spins < 10000 && pendingQuota.length < count; spins += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      ok(pendingQuota.length >= count, 'the controlled quota probe never arrived');
+    };
+    const zhihuQuotaDeps = (now) => ({
+      settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL: 'https://developer.zhihu.com' } }),
+      resolveKey: async () => syntheticKey,
+      providers: undefined,
+      now: () => now,
+    });
+    clearProviderUsage('zhihu');
+    plannedQuota.push(1);
+    const primeIndex = pendingQuota.length;
+    const priming = fetchProviderQuota('zhihu', zhihuQuotaDeps(Date.now()));
+    await waitQuota(primeIndex + 1);
+    releaseQuota(primeIndex);
+    equal((await priming).global.remaining, 1, 'the priming quota probe must confirm one credit');
+    const refreshNow = Date.now() + 61_000;
+    plannedQuota.push(1);
+    const refreshIndex = pendingQuota.length;
+    const refresh = fetchProviderQuota('zhihu', zhihuQuotaDeps(refreshNow));
+    await waitQuota(refreshIndex + 1);
+    const committed = await attempt(() => registeredSearch.get('zhihu')?.search({ query: 'spend the confirmed credit', maxResults: 1 }));
+    equal(committed.error, undefined, 'the confirmed final credit must succeed while a refresh is in flight');
+    releaseQuota(refreshIndex);
+    const refreshReading = await refresh;
+    equal(refreshReading.global.remaining, 0, 'the slow response must be corrected to the committed bucket value');
+    equal(refreshReading.site.remaining, 1, 'the accepted site bucket must keep its probed value');
+    equal(refreshReading.cached, undefined, 'an unadopted response must not be marked as a cache hit');
+    await expectBlocked('manual Zhihu global search after an in-flight refresh returns a spent snapshot', () =>
+      registeredSearch.get('zhihu')?.search({ query: 'must not resurrect the spent credit', maxResults: 1 }),
+    );
+    plannedQuota.push(0);
+    const afterRefreshIndex = pendingQuota.length;
+    const afterRefresh = fetchProviderQuota('zhihu', zhihuQuotaDeps(refreshNow));
+    await waitQuota(afterRefreshIndex + 1);
+    releaseQuota(afterRefreshIndex);
+    const afterRefreshReading = await afterRefresh;
+    equal(afterRefreshReading.global.remaining, 0, 'a fresh probe after the rejected refresh must read zero credits');
+    equal(afterRefreshReading.cached, undefined, 'the spent snapshot must not survive in the display cache');
+    clearProviderUsage('zhihu');
+    plannedQuota.push(10, 1);
+    const roundNow = Date.now();
+    const staleIndex = pendingQuota.length;
+    const staleProbe = fetchProviderQuota('zhihu', zhihuQuotaDeps(roundNow));
+    await waitQuota(staleIndex + 1);
+    const freshIndex = pendingQuota.length;
+    const freshProbe = fetchProviderQuota('zhihu', zhihuQuotaDeps(roundNow));
+    await waitQuota(freshIndex + 1);
+    releaseQuota(freshIndex);
+    equal((await freshProbe).global.remaining, 1, 'the later-started probe must confirm one credit');
+    releaseQuota(staleIndex);
+    const staleReading = await staleProbe;
+    equal(staleReading.global.remaining, 1, 'the slow response must be corrected to the fresh bucket value');
+    equal(staleReading.cached, undefined, 'the slow response must not be marked as a cache hit');
+    const quotaRequestsBeforeThird = pendingQuota.length;
+    const thirdReading = await fetchProviderQuota('zhihu', zhihuQuotaDeps(roundNow));
+    equal(thirdReading.global.remaining, 1, 'the late stale response must not overwrite the display cache');
+    equal(thirdReading.cached, true, 'the third reading must come from the fresh cached response');
+    equal(pendingQuota.length, quotaRequestsBeforeThird, 'the third reading must not send another quota request');
+    const spent = await attempt(() => registeredSearch.get('zhihu')?.search({ query: 'spend the fresh confirmed credit', maxResults: 1 }));
+    equal(spent.error, undefined, 'the fresh confirmed credit must succeed once');
+    await expectBlocked('manual Zhihu global search after the fresh credit is spent', () =>
+      registeredSearch.get('zhihu')?.search({ query: 'must not spend the stale ten credits', maxResults: 1 }),
+    );
+    clearProviderUsage('zhihu');
+    const crossInitiatedAt = Date.UTC(2026, 0, 15, 15, 59, 50);
+    let crossClock = crossInitiatedAt;
+    let crossCalls = 0;
+    const crossGuard = new FreeBudgetGuard({
+      settings: () => ({}),
+      clock: () => crossClock,
+      loadQuota: async () => {
+        crossCalls += 1;
+        crossClock = crossInitiatedAt + 20_000;
+        if (crossCalls > 1) throw new Error('synthetic refresh failure');
+        return {
+          global: { remaining: 5, limit: 5000, used: 4995 },
+          site: { remaining: 5, limit: 5000, used: 4995 },
+        };
+      },
+    });
+    const crossContext = { provider: 'zhihu', capability: 'search', request: { query: 'hello' }, settings: {} };
+    const beforeMidnight = await crossGuard.begin(crossContext);
+    ok(beforeMidnight.permit !== undefined, 'a refresh initiated before midnight must use the initiation day bucket');
+    const afterMidnight = await crossGuard.begin(crossContext);
+    ok(afterMidnight.permit === undefined, 'yesterday quota must not appear in the today bucket');
   } finally {
     responder = () => jsonResponse({});
     if (previousAllowPrivate === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;

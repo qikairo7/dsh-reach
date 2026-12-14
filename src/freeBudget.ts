@@ -8,10 +8,11 @@ import {
   quarantineQuotaReservation,
   quotaCooldownUntil,
   readQuotaBucket,
-  recordQuotaObservation,
+  recordZhihuQuotaObservations,
   releaseQuotaReservation,
   reserveQuota,
   type QuotaReservation,
+  type ZhihuQuotaWrite,
 } from './quotaStore.ts';
 import { hasHan } from './text.ts';
 
@@ -144,11 +145,13 @@ export class FreeBudgetGuard<Request, Result = unknown> implements AttemptGuard<
       await active;
       return;
     }
+    const observed = nextUsageObservation();
+    const initiatedAt = this.clock();
     const pending = this.loadQuota('zhihu', signal);
     this.quotaInFlight.set('zhihu', pending);
     try {
       const reading = await pending;
-      this.observeZhihu(reading);
+      this.observeZhihu(reading, observed, initiatedAt);
       this.quotaFailureUntil.delete('zhihu');
     } catch (error) {
       this.quotaFailureUntil.set('zhihu', this.clock() + this.failureCooldownMs);
@@ -158,32 +161,31 @@ export class FreeBudgetGuard<Request, Result = unknown> implements AttemptGuard<
     }
   }
 
-  private observeZhihu(reading: unknown): void {
+  private observeZhihu(reading: unknown, observed: number, now: number): void {
     if (!isRecord(reading)) return;
-    const now = this.clock();
-    const period = beijingDayKey(now);
     const grouped = reading as ZhihuQuotaReading;
+    const writes: ZhihuQuotaWrite[] = [];
     for (const bucket of ['global', 'site'] as const) {
       const value = grouped[bucket];
       const remaining = typeof value?.remaining === 'number' ? value.remaining : Number.NaN;
       if (!Number.isFinite(remaining)) continue;
-      recordQuotaObservation({
-        providerId: 'zhihu',
+      writes.push({
         bucket,
-        period,
         remaining,
         ...(typeof value?.limit === 'number' ? { limit: value.limit } : {}),
         ...(typeof value?.used === 'number' ? { used: value.used } : {}),
-        at: now,
-        observed: nextUsageObservation(),
         freeEligible: remaining > 0,
         reason: 'Zhihu reports independent natural-day free buckets for global and site search.',
       });
     }
+    recordZhihuQuotaObservations(writes, observed, now);
   }
 
-  private async ensureZhihuQuota(buckets: readonly ('global' | 'site')[], signal?: AbortSignal): Promise<string | undefined> {
-    const now = this.clock();
+  private async ensureZhihuQuota(
+    buckets: readonly ('global' | 'site')[],
+    signal?: AbortSignal,
+    now: number = this.clock(),
+  ): Promise<string | undefined> {
     const period = beijingDayKey(now);
     const fresh = buckets.every((bucket) => {
       const reading = readQuotaBucket('zhihu', bucket, period);
@@ -209,8 +211,7 @@ export class FreeBudgetGuard<Request, Result = unknown> implements AttemptGuard<
     return undefined;
   }
 
-  private reserveZhihu(providerId: string, request: unknown): { state?: FreeBudgetState; reason?: string } {
-    const now = this.clock();
+  private reserveZhihu(providerId: string, request: unknown, now: number = this.clock()): { state?: FreeBudgetState; reason?: string } {
     const period = beijingDayKey(now);
     const reserved: QuotaReservation[] = [];
     for (const bucket of zhihuBuckets(providerId, request)) {
@@ -253,9 +254,10 @@ export class FreeBudgetGuard<Request, Result = unknown> implements AttemptGuard<
       };
     }
     const buckets = zhihuBuckets(context.provider, context.request);
-    const problem = await this.ensureZhihuQuota(buckets, context.signal);
+    const initiatedAt = this.clock();
+    const problem = await this.ensureZhihuQuota(buckets, context.signal, initiatedAt);
     if (problem !== undefined) return { skip: `Zhihu ${problem}` };
-    const reserved = this.reserveZhihu(context.provider, context.request);
+    const reserved = this.reserveZhihu(context.provider, context.request, initiatedAt);
     if (reserved.state === undefined) return { skip: `Zhihu ${reserved.reason ?? 'free quota could not be reserved'}` };
     return {
       permit: {

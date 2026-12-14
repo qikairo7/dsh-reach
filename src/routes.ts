@@ -133,13 +133,16 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
             for (const providerId of providerIds) {
               if (typeof providerId !== 'string') continue;
               try {
-                const cached = shortLivedQuota(quotaReadings, providerId, now());
+                const zhihuQuota = providerId === 'zhihu' || providerId === 'zhihu-site';
+                const cached = zhihuQuota ? undefined : shortLivedQuota(quotaReadings, providerId, now());
                 if (cached !== undefined) {
                   values[providerId] = cached;
                   continue;
                 }
                 const reading = await fetchProviderQuota(providerId, { settings, resolveKey, providers });
-                if (!(isRecord(reading) && reading.cached === true)) quotaReadings.set(providerId, { reading, at: now() });
+                if (!zhihuQuota && !(isRecord(reading) && reading.cached === true)) {
+                  quotaReadings.set(providerId, { reading, at: now() });
+                }
                 values[providerId] = reading;
               } catch (error) {
                 values[providerId] = failurePayload(error, { providerId });

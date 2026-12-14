@@ -3,12 +3,13 @@ import { joinURL, requestJSON } from './http.ts';
 import { MAX_TEST_TIMEOUT_MS, type HealthProviders, type HealthSettings, type ProviderConfig, requestError } from './probe.ts';
 import { providerSettings } from './settings.ts';
 import {
-  beijingDayKey,
   nextUsageObservation,
   readProviderUsage,
   readQuotaReading,
-  recordQuotaObservation,
+  readZhihuBucketByIdentity,
+  recordZhihuQuotaObservations,
   recordQuotaReading,
+  type ZhihuQuotaWrite,
 } from './quotaStore.ts';
 
 interface TavilyQuotaResponse {
@@ -290,31 +291,53 @@ function quotaCacheKey(providerId: QuotaProviderId, config: ProviderConfig | und
   return `${providerId}|${config?.apiKeyEnv ?? ''}|${config?.baseURL ?? ''}`;
 }
 
-function observeZhihuBuckets(providerId: QuotaProviderId, reading: unknown, now: number): void {
-  if (providerId !== 'zhihu' && providerId !== 'zhihu-site') return;
-  if (reading === null || typeof reading !== 'object') return;
+function observeZhihuBuckets(
+  providerId: QuotaProviderId,
+  reading: unknown,
+  now: number,
+  observed: number,
+  identity: string,
+): Readonly<Record<string, boolean>> {
+  if (providerId !== 'zhihu' && providerId !== 'zhihu-site') return {};
+  if (reading === null || typeof reading !== 'object') return {};
   const grouped = reading as {
     readonly global?: { readonly remaining?: unknown; readonly limit?: unknown; readonly used?: unknown };
     readonly site?: { readonly remaining?: unknown; readonly limit?: unknown; readonly used?: unknown };
   };
-  const period = beijingDayKey(now);
+  const writes: ZhihuQuotaWrite[] = [];
   for (const bucket of ['global', 'site'] as const) {
     const value = grouped[bucket];
     const remaining = finiteNumber(value?.remaining);
     if (remaining === undefined) continue;
-    recordQuotaObservation({
-      providerId: 'zhihu',
+    writes.push({
       bucket,
-      period,
       remaining,
       limit: finiteNumber(value?.limit),
       used: finiteNumber(value?.used),
-      at: now,
-      observed: nextUsageObservation(),
       freeEligible: remaining > 0,
       reason: 'Zhihu quota is a natural-day free bucket reported by the official quota endpoint.',
     });
   }
+  return recordZhihuQuotaObservations(writes, observed, now, identity);
+}
+
+function correctedZhihuReading(reading: unknown, rejected: readonly string[], now: number, identity: string): unknown {
+  if (reading === null || typeof reading !== 'object') return reading;
+  const grouped = reading as Record<string, unknown>;
+  const corrected: Record<string, unknown> = { ...grouped };
+  const freeEligible: Record<string, unknown> = {
+    ...(grouped.freeEligible !== null && typeof grouped.freeEligible === 'object' ? (grouped.freeEligible as Record<string, unknown>) : {}),
+  };
+  for (const bucket of rejected) {
+    const authoritative = readZhihuBucketByIdentity(bucket, now, identity);
+    corrected[bucket] =
+      authoritative === undefined
+        ? { remaining: undefined, limit: undefined, used: undefined }
+        : { remaining: authoritative.remaining, limit: authoritative.limit, used: authoritative.used };
+    freeEligible[bucket] = authoritative?.freeEligible ?? false;
+  }
+  corrected.freeEligible = freeEligible;
+  return corrected;
 }
 
 export async function fetchProviderQuota(
@@ -343,6 +366,7 @@ export async function fetchProviderQuota(
   if (cached !== undefined) {
     return cached !== null && typeof cached === 'object' ? { ...cached, cached: true } : cached;
   }
+  const observed = providerId === 'zhihu' || providerId === 'zhihu-site' ? nextUsageObservation() : undefined;
   const reading = await QUOTA_PROBES[providerId]({
     providerId,
     config,
@@ -351,7 +375,23 @@ export async function fetchProviderQuota(
     providers: deps.providers,
     signal: deps.signal,
   });
-  if (cacheable) recordQuotaReading(cacheKey, reading, now);
-  observeZhihuBuckets(providerId, reading, now);
-  return reading;
+  let stale = false;
+  let effectiveReading: unknown = reading;
+  if (observed !== undefined) {
+    const identity = `${config?.apiKeyEnv ?? ''}|${config?.baseURL ?? ''}`;
+    const accepted = observeZhihuBuckets(providerId, reading, now, observed, identity);
+    const rejected = Object.keys(accepted).filter((bucket) => accepted[bucket] !== true);
+    if (rejected.length > 0) {
+      stale = true;
+      effectiveReading = correctedZhihuReading(reading, rejected, now, identity);
+    }
+  }
+  if (cacheable) {
+    if (observed !== undefined) {
+      if (!stale && !recordQuotaReading(cacheKey, reading, now, observed)) stale = true;
+    } else {
+      recordQuotaReading(cacheKey, reading, now);
+    }
+  }
+  return effectiveReading;
 }
