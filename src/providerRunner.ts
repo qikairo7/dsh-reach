@@ -9,7 +9,6 @@ type CapabilityCall<Request, Result> = (request: Request, signal?: AbortSignal) 
 interface RunnerProvider<Request, Result> {
   available(): boolean;
   ready(): Promise<boolean>;
-  lastKeySlot?: () => number | undefined;
   search?: CapabilityCall<Request, Result>;
   fetch?: CapabilityCall<Request, Result>;
 }
@@ -20,7 +19,6 @@ export interface AttemptContext<Request> {
   readonly request: Request;
   readonly signal?: AbortSignal;
   readonly settings: object;
-  readonly keySlot?: () => number | undefined;
 }
 
 export interface AttemptPermit {
@@ -229,14 +227,7 @@ export class ProviderRunner<Request, Result> {
     const { provider, reason } = await this.inspect(name, capability);
     if (provider === undefined) throw new ProviderSkipError(reason);
     let guardedRequest = request;
-    const context: AttemptContext<Request> = {
-      provider: name,
-      capability,
-      request,
-      signal,
-      settings,
-      ...(provider.lastKeySlot === undefined ? {} : { keySlot: provider.lastKeySlot.bind(provider) }),
-    };
+    const context: AttemptContext<Request> = { provider: name, capability, request, signal, settings };
     const acquired: Array<{ guard: AttemptGuard<Request, Result>; permit: AttemptPermit }> = [];
     try {
       for (const guard of this.guards) {

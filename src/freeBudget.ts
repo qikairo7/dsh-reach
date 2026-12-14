@@ -1,20 +1,17 @@
 import type { Clock } from './deadline.ts';
-import type { AttemptContext, AttemptGuard, AttemptGuardDecision, AttemptPermit } from './providerRunner.ts';
+import type { AttemptContext, AttemptGuard, AttemptGuardDecision } from './providerRunner.ts';
 import type { KeyPreflightHandle } from './keyring.ts';
 import { fetchProviderQuota } from './quota.ts';
 import {
   availableQuota,
   beijingDayKey,
   commitQuotaReservation,
-  nextUsageObservation,
   quarantineQuotaReservation,
   quotaCooldownUntil,
   readQuotaBucket,
-  recordZhihuQuotaObservations,
   releaseQuotaReservation,
   reserveQuota,
   type QuotaReservation,
-  type ZhihuQuotaWrite,
 } from './quotaStore.ts';
 import { quotaIdentityFor } from './quotaIdentity.ts';
 import type { HealthSettings } from './probe.ts';
@@ -31,18 +28,6 @@ interface FreeBudgetSettings {
 interface FreeBudgetOptions {
   readonly settings: () => FreeBudgetSettings;
   readonly clock: Clock;
-  readonly failureCooldownMs?: number;
-}
-
-interface FreeBudgetState {
-  readonly provider: string;
-  readonly access: FreeAccessMode;
-  readonly reservations: readonly QuotaReservation[];
-}
-
-interface ZhihuQuotaReading {
-  readonly global?: { readonly remaining?: unknown; readonly limit?: unknown; readonly used?: unknown };
-  readonly site?: { readonly remaining?: unknown; readonly limit?: unknown; readonly used?: unknown };
 }
 
 type BudgetRoute =
@@ -105,20 +90,12 @@ function zhihuBuckets(provider: string, request: unknown): readonly ('global' | 
   return hasHan(query) ? ['global', 'site'] : ['global'];
 }
 
-function isBudgetState(value: object | undefined): value is FreeBudgetState {
-  if (value === undefined || !('provider' in value) || !('access' in value) || !('reservations' in value)) return false;
-  return Array.isArray(value.reservations);
-}
-
 export class FreeBudgetGuard<Request, Result = unknown> implements AttemptGuard<Request, Result> {
   declare settings: () => FreeBudgetSettings;
   declare clock: Clock;
-  declare failureCooldownMs: number;
-
-  constructor({ settings, clock, failureCooldownMs }: FreeBudgetOptions) {
+  constructor({ settings, clock }: FreeBudgetOptions) {
     this.settings = settings;
     this.clock = clock;
-    this.failureCooldownMs = failureCooldownMs ?? settings().breakerCooldownMs ?? 300_000;
   }
 
   async begin(context: AttemptContext<Request>): Promise<AttemptGuardDecision<Request>> {
@@ -129,7 +106,7 @@ export class FreeBudgetGuard<Request, Result = unknown> implements AttemptGuard<
       return {
         permit: {
           source: 'free-budget',
-          state: { provider: context.provider, access: 'keyless', reservations: [] },
+          state: { provider: context.provider, access: 'keyless' },
         },
         request: withFreeAccess(context.request, 'keyless'),
       };
@@ -138,37 +115,23 @@ export class FreeBudgetGuard<Request, Result = unknown> implements AttemptGuard<
       return {
         permit: {
           source: 'free-budget',
-          state: { provider: context.provider, access: 'local', reservations: [] },
+          state: { provider: context.provider, access: 'local' },
         },
       };
     }
     return {
       permit: {
         source: 'free-budget',
-        state: { provider: context.provider, access: 'daily-quota', reservations: [] },
+        state: { provider: context.provider, access: 'daily-quota' },
       },
       request: withFreeAccess(context.request, 'daily-quota'),
     };
-  }
-
-  commit(permit: AttemptPermit, result: Result): Result {
-    if (!isBudgetState(permit.state)) return result;
-    const now = this.clock();
-    for (const reservation of permit.state.reservations) commitQuotaReservation(reservation.id, now);
-    return result;
-  }
-
-  fail(permit: AttemptPermit, _error: unknown): void {
-    if (!isBudgetState(permit.state)) return;
-    const until = this.clock() + this.failureCooldownMs;
-    for (const reservation of permit.state.reservations) quarantineQuotaReservation(reservation.id, until);
   }
 }
 
 export interface ZhihuKeyPreflightOptions {
   readonly settings: () => HealthSettings;
   readonly clock: Clock;
-  readonly probeQuota?: (providerId: string, key: string, signal?: AbortSignal) => Promise<unknown>;
   readonly quotaRefreshWindowMs?: number;
   readonly reservationTtlMs?: number;
   readonly failureCooldownMs?: number;
@@ -180,26 +143,6 @@ function abortSignalOf(args: readonly unknown[]): AbortSignal | undefined {
     return candidate as AbortSignal;
   }
   return undefined;
-}
-
-function observeZhihuReading(reading: unknown, observed: number, now: number, identity: string): void {
-  if (!isRecord(reading)) return;
-  const grouped = reading as ZhihuQuotaReading;
-  const writes: ZhihuQuotaWrite[] = [];
-  for (const bucket of ['global', 'site'] as const) {
-    const value = grouped[bucket];
-    const remaining = typeof value?.remaining === 'number' ? value.remaining : Number.NaN;
-    if (!Number.isFinite(remaining)) continue;
-    writes.push({
-      bucket,
-      remaining,
-      ...(typeof value?.limit === 'number' ? { limit: value.limit } : {}),
-      ...(typeof value?.used === 'number' ? { used: value.used } : {}),
-      freeEligible: remaining > 0,
-      reason: 'Zhihu reports independent natural-day free buckets for global and site search.',
-    });
-  }
-  recordZhihuQuotaObservations(writes, observed, now, identity);
 }
 
 export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
@@ -215,20 +158,14 @@ export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
       await active;
       return;
     }
-    const initiatedAt = options.clock();
     const pending = (async (): Promise<void> => {
-      if (options.probeQuota !== undefined) {
-        const reading = await options.probeQuota(providerId, key, signal);
-        observeZhihuReading(reading, nextUsageObservation(), initiatedAt, identity);
-      } else {
-        await fetchProviderQuota(providerId, {
-          settings: options.settings,
-          resolveKey: Object.assign(async () => key, { all: async () => [key] }),
-          providers: undefined,
-          signal,
-          now: options.clock,
-        });
-      }
+      await fetchProviderQuota(providerId, {
+        settings: options.settings,
+        resolveKey: Object.assign(async () => key, { all: async () => [key] }),
+        providers: undefined,
+        signal,
+        now: options.clock,
+      });
     })();
     probesInFlight.set(identity, pending);
     try {

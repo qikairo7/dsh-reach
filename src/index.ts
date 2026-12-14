@@ -102,17 +102,9 @@ async function guardedCall<Request, Result>(
   settings: object,
   guards: readonly AttemptGuard<Request, Result>[],
   call: (request: Request, signal?: AbortSignal) => Promise<Result>,
-  keySlot?: () => number | undefined,
 ): Promise<Result> {
   let guardedRequest = request;
-  const context: AttemptContext<Request> = {
-    provider: providerId,
-    capability,
-    request,
-    signal,
-    settings,
-    ...(keySlot === undefined ? {} : { keySlot }),
-  };
+  const context: AttemptContext<Request> = { provider: providerId, capability, request, signal, settings };
   const acquired: Array<{ guard: AttemptGuard<Request, Result>; permit: AttemptPermit }> = [];
   try {
     for (const guard of guards) {
@@ -154,46 +146,21 @@ function guardProvider(
       ? {}
       : {
           search: (request, signal) =>
-            guardedCall(
-              provider.id,
-              'search',
-              request,
-              signal,
-              settings(),
-              searchGuards,
-              provider.search!.bind(provider),
-              provider.lastKeySlot?.bind(provider),
-            ),
+            guardedCall(provider.id, 'search', request, signal, settings(), searchGuards, provider.search!.bind(provider)),
         }),
     ...(provider.searchWithDomains === undefined
       ? {}
       : {
           searchWithDomains: (request, domains, signal) =>
-            guardedCall(
-              provider.id,
-              'search',
-              request,
-              signal,
-              settings(),
-              searchGuards,
-              (guardedRequest, guardedSignal) => provider.searchWithDomains!(guardedRequest, domains, guardedSignal),
-              provider.lastKeySlot?.bind(provider),
+            guardedCall(provider.id, 'search', request, signal, settings(), searchGuards, (guardedRequest, guardedSignal) =>
+              provider.searchWithDomains!(guardedRequest, domains, guardedSignal),
             ),
         }),
     ...(provider.fetch === undefined
       ? {}
       : {
           fetch: (request, signal) =>
-            guardedCall(
-              provider.id,
-              'fetch',
-              request,
-              signal,
-              settings(),
-              fetchGuards,
-              provider.fetch!.bind(provider),
-              provider.lastKeySlot?.bind(provider),
-            ),
+            guardedCall(provider.id, 'fetch', request, signal, settings(), fetchGuards, provider.fetch!.bind(provider)),
         }),
   };
 }

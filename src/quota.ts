@@ -163,7 +163,6 @@ interface QuotaContext {
   readonly providers: HealthProviders | undefined;
   readonly signal?: AbortSignal;
   readonly apiKey?: string;
-  readonly identity?: string;
 }
 
 type QuotaProbe = (context: QuotaContext) => Promise<unknown>;
@@ -386,7 +385,6 @@ export async function fetchProviderQuota(
     providers: deps.providers,
     signal: deps.signal,
     apiKey: credential,
-    identity,
   });
   let stale = false;
   let effectiveReading: unknown = reading;
