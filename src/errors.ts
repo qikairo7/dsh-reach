@@ -113,6 +113,10 @@ export function classifyFailure(error: unknown): FailureClass {
   return 'unknown';
 }
 
+export function canFallbackFailure(error: unknown, allowedClasses: ReadonlySet<string>): boolean {
+  return isRecoverable(error) && allowedClasses.has(classifyFailure(error));
+}
+
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }

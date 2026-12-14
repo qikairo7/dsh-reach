@@ -1,5 +1,5 @@
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
-import { classifyFailure, errorMessage, hasErrorCode, isRecoverable, webError } from '../errors.ts';
+import { canFallbackFailure, errorMessage, hasErrorCode, webError } from '../errors.ts';
 import { ProviderRunner, ProviderSkipError } from '../providerRunner.ts';
 import type { RunnerSettings } from '../providerRunner.ts';
 import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
@@ -166,10 +166,6 @@ function headBudgetedProviders(providers: Record<string, SearchRegistryEntry>): 
   return wrapped;
 }
 
-function canFallback(error: unknown, settings: RunnerSettings): boolean {
-  return isRecoverable(error) && (settings.fallbackFailureClasses ?? []).includes(classifyFailure(error));
-}
-
 function searchRoute(
   query: string,
   intent: SearchIntent,
@@ -265,6 +261,7 @@ export class AutoSearchProvider {
     settings: RouterSettings,
   ): Promise<WebSearchResult> {
     const names = this.runner.candidates('search', order).slice(0, AUTO_MAX_ENGINES);
+    const allowed = new Set(settings.fallbackFailureClasses ?? []);
     const results: WebSearchResult[] = [];
     const answered: string[] = [];
     const tried: string[] = [];
@@ -294,7 +291,7 @@ export class AutoSearchProvider {
         if (requestSignal.aborted && isInternalDeadline(requestSignal) && results.length > 0) {
           return mergeSearchResults(results);
         }
-        if (!canFallback(error, settings)) throw error;
+        if (!canFallbackFailure(error, allowed)) throw error;
         tried.push(name);
         failures.push(`${name}: ${errorMessage(error)}`);
       }
@@ -441,6 +438,7 @@ export class AutoFetchProvider {
     const failures: string[] = [];
     let attempts = 0;
     let weakResult: WebFetchResult | undefined;
+    const allowed = new Set(settings.fallbackFailureClasses ?? []);
     for (const name of names) {
       if (attempts >= maxAttempts) break;
       try {
@@ -464,7 +462,7 @@ export class AutoFetchProvider {
           this.runner.recordTrail('fetch', tried, []);
           throw accessGateError(name, error);
         }
-        if (!canFallback(error, settings)) {
+        if (!canFallbackFailure(error, allowed)) {
           this.runner.recordTrail('fetch', tried, []);
           throw error;
         }
@@ -490,6 +488,7 @@ export class AutoFetchProvider {
     if (signal?.aborted === true) throw webError('Web fetch aborted', 'WEB_ABORTED', { cause: signal.reason });
     const settings = this.settings();
     const mode = normalizeRouteMode(settings.fetchMode);
+    const allowed = new Set(settings.fallbackFailureClasses ?? []);
     const effectiveOrder = this.effectiveOrder(order, settings);
     const cacheKey = fetchCacheKey(settings, request, effectiveOrder);
     const startedAt = Date.now();
@@ -522,7 +521,7 @@ export class AutoFetchProvider {
             directError = error;
           } else if (isChallengeOrLoginError(error)) {
             throw accessGateError('HTTP', error);
-          } else if (!canFallback(error, settings)) {
+          } else if (!canFallbackFailure(error, allowed)) {
             throw error;
           } else {
             directError = error;

@@ -1,4 +1,4 @@
-import { FAILURE_CLASSES, classifyFailure, errorMessage, failureStatus, isRecoverable, webError } from './errors.ts';
+import { canFallbackFailure, FAILURE_CLASSES, errorMessage, failureStatus, webError } from './errors.ts';
 import type { Clock } from './deadline.ts';
 import { providerSettings } from './settings.ts';
 
@@ -254,7 +254,7 @@ export class ProviderRunner<Request, Result> {
           });
         }
       }
-      if (!isRecoverable(error) || !allowed.has(classifyFailure(error))) throw error;
+      if (!canFallbackFailure(error, allowed)) throw error;
       const reference = credentialReference(settings, name);
       if (failureStatus(error) === 402) this.health.exhausted(name, settings, reference);
       else this.health.failure(name, settings, reference);
@@ -295,7 +295,7 @@ export class ProviderRunner<Request, Result> {
           continue;
         }
         realAttempts += 1;
-        if (!isRecoverable(error) || !allowed.has(classifyFailure(error))) {
+        if (!canFallbackFailure(error, allowed)) {
           tried.push(name);
           this.recordTrail(capability, tried, []);
           throw error;

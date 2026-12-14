@@ -266,6 +266,35 @@ async function c33DisallowedClassSkipsBreakerAndChain() {
   same(included.calls, ['bad', 'good', 'good'], 'an allowed failure class did not trip the breaker at the configured threshold');
 }
 
+async function c54RouterOmittedWhitelistDoesNotFallBack() {
+  const calls = [];
+  const failure = FAILURE_SHAPES.quota();
+  const router = new AutoSearchProvider({
+    settings: () =>
+      routerSettings({
+        searchMode: 'auto',
+        defaultSearchOrder: ['keenable', 'anysearch'],
+        keenable: { enabled: true },
+        anysearch: { enabled: true },
+      }),
+    providers: {
+      keenable: stubProvider('keenable', async () => {
+        calls.push('keenable');
+        throw failure;
+      }),
+      anysearch: fakeSearch({ sources: [sourceAt('https://anysearch.example/')], truncated: false }, calls, 'anysearch'),
+    },
+  });
+  let thrown;
+  try {
+    await router.search({ query: 'quiet harbor' });
+  } catch (error) {
+    thrown = error;
+  }
+  same(calls, ['keenable'], 'an absent router whitelist fell back instead of stopping');
+  equal(thrown, failure, 'an absent router whitelist replaced the first provider error');
+}
+
 async function a22CatalogDeclaresFiveFields() {
   const groups = ['search', 'fetch', 'domainSearch'];
   for (const entry of PROVIDER_CATALOG) {
@@ -2389,6 +2418,7 @@ const ROUTING_SCENARIOS = [
   ['C50', c50SupplementFailuresDegrade],
   ['C51', c51FirecrawlDateShapes],
   ['C52', c52ResearchDepthDerivation],
+  ['C54', c54RouterOmittedWhitelistDoesNotFallBack],
   ['C55', c55SiteRecheckAndSupplementTrail],
   ['C82', c82RoleTablesResolveRetainedProviders],
   ['C83', c83ChineseRowsKeepZhihu],
