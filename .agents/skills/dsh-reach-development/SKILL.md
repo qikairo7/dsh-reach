@@ -5,8 +5,6 @@ description: "修改 DSH-Reach 的 search provider、fetch provider、设置、�
 
 # DSH-Reach 开发
 
-先读仓库根目录的 `CONTRIBUTING.md`，再运行 `git status`。
-
 按任务读取源码：
 
 - 宿主注册和 provider 组装：`src/index.ts`

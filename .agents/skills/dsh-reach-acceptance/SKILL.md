@@ -5,11 +5,9 @@ description: "验收 DSH-Reach 的用户安装、插件详情页的设置区、w
 
 # DSH-Reach 验收
 
-先读[操作指南的真实验收](../../../docs/GUIDE.md#真实验收)和根目录 [CONTRIBUTING.md](../../../CONTRIBUTING.md)，按其中的命令跑确定性检查。`pnpm e2e` 是严格回放。需要真实供应商接口时，再运行 `pnpm e2e:live --with-env`。缺少 Key 的用例只能记为未验证。
+先读[操作指南的真实验收](../../../docs/GUIDE.md#真实验收)，按其中的命令跑确定性检查。`pnpm e2e` 是严格回放。需要真实供应商接口时，再运行 `pnpm e2e:live --with-env`。缺少 Key 的用例只能记为未验证。
 
 ## 启动隔离实例
-
-运行下面的命令。
 
 ```bash
 node scripts/verify-live.mjs --live --claim <主张名>
@@ -20,8 +18,6 @@ node scripts/verify-live.mjs --live --claim <主张名>
 脚本打印的会话文件包含登录令牌，只可用于本机验收。不要把会话内容贴进报告或提交。
 
 ## 执行验收
-
-先跑设置页自动化，用下面的命令。
 
 ```bash
 pnpm e2e:ui <会话文件>
@@ -35,7 +31,7 @@ pnpm e2e:ui <会话文件>
 
 ## 留证、判决与清理
 
-把证据写入一个临时文件。`<判决>` 从 `VERIFIED`、`NOT VERIFIED`、`INCONCLUSIVE` 里选一个，含空格的值要加引号，再运行下面的命令。
+把证据写入临时文件。`<判决>` 从 `VERIFIED`、`NOT VERIFIED`、`INCONCLUSIVE` 里选一个。含空格的值要加引号。
 
 ```bash
 node scripts/verify-live.mjs --verdict '<判决>' --evidence <证据文件> --claim <主张名>
@@ -43,7 +39,7 @@ node scripts/verify-live.mjs --verdict '<判决>' --evidence <证据文件> --cl
 
 只有真实宿主中的适用条目都完成，且观察结果支持主张时才选 `VERIFIED`。证据不足、环境不对或条目未跑完时选 `INCONCLUSIVE`。脚本把结论写到产物目录的 `verdict.md`。
 
-需要保留结论或截图时，先复制到产物目录之外。然后运行下面的命令。
+需要保留结论或截图时，先复制到产物目录之外。
 
 ```bash
 node scripts/verify-live.mjs --teardown <会话文件>
