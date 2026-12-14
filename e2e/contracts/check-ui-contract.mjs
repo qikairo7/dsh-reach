@@ -15,7 +15,7 @@ import { FirecrawlProvider } from '../../src/providers/firecrawl.ts';
 import { crawl4aiProvider } from '../../src/providers/crawl4ai.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from '../../src/providers/zhihu.ts';
 import { HttpFetchProvider } from '../../src/providers/http.ts';
-import { runChecks } from '../../scripts/gates-lib.mjs';
+import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry } from '../../scripts/gates-lib.mjs';
 import {
   addKeyOf,
   anchorOf as anchorIn,
@@ -48,14 +48,12 @@ import {
   probeSignals,
 } from './helpers/ui-cases.mjs';
 
-globalThis.fetch = () => {
-  throw new Error('offline gate: fetch is stubbed out while this gate runs');
-};
+globalThis.fetch = OFFLINE_FETCH_STUB;
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const definition = loadClientDefinition();
 const { SETTINGS_UI, BACKENDS, CARDS } = definition;
-const checks = [];
+const { invariant, asEntries } = createInvariantRegistry();
 
 function clientSource() {
   return readdirSync(`${ROOT}/src/client`)
@@ -63,10 +61,6 @@ function clientSource() {
     .sort()
     .map((name) => readFileSync(`${ROOT}/src/client/${name}`, 'utf8'))
     .join('\n');
-}
-
-function invariant(id, body) {
-  checks.push({ id, body });
 }
 
 function report(problems, message) {
@@ -939,4 +933,4 @@ function settingAt(path) {
   return node;
 }
 
-await runChecks(checks.map(({ id, body }) => [id, body]));
+await runChecks(asEntries());

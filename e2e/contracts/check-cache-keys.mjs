@@ -9,11 +9,9 @@ import { AutoFetchProvider, AutoSearchProvider } from '../../src/providers/route
 import { QualityEngine } from '../../src/quality.ts';
 import { ProviderRunner } from '../../src/providerRunner.ts';
 import { SETTINGS_SPEC, resolveSettings } from '../../src/settings.ts';
-import { equal, ok, same, runChecks } from '../../scripts/gates-lib.mjs';
+import { equal, ok, same, runChecks, OFFLINE_FETCH_STUB } from '../../scripts/gates-lib.mjs';
 
-globalThis.fetch = () => {
-  throw new Error('offline gate: fetch is stubbed out while this gate runs');
-};
+globalThis.fetch = OFFLINE_FETCH_STUB;
 
 function valueAt(settings, path) {
   return path.split('.').reduce((value, key) => value[key], settings);

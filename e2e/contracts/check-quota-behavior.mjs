@@ -455,27 +455,10 @@ invariant('C544', async () => {
   responder = (url) => {
     const text = String(url);
     if (text.includes('/api/v1/quota')) {
-      return jsonResponse({
-        Code: 0,
-        Data: [
-          { APIID: 'global_search', RemainingQuota: confirmedRemaining, TotalQuota: 5000, TotalUsed: 5000 },
-          { APIID: 'zhihu_search', RemainingQuota: 0, TotalQuota: 5000, TotalUsed: 5000 },
-        ],
-      });
+      return quotaResponse(confirmedRemaining, 0, 5000);
     }
     if (text.includes('/zhihu_search') || text.includes('/global_search')) {
-      return jsonResponse({
-        Code: 0,
-        Data: {
-          Items: [
-            {
-              Url: 'https://www.zhihu.com/question/1',
-              Title: 'Manual Zhihu result',
-              ContentText: 'recorded synthetic result',
-            },
-          ],
-        },
-      });
+      return assemblySearchBody('Manual Zhihu result');
     }
     return jsonResponse({ error: 'unexpected synthetic request' }, 599);
   };
@@ -607,32 +590,13 @@ invariant('C544', async () => {
         });
       }
       if (text.includes('/zhihu_search') || text.includes('/global_search')) {
-        return jsonResponse({
-          Code: 0,
-          Data: {
-            Items: [
-              {
-                Url: 'https://www.zhihu.com/question/1',
-                Title: 'Manual Zhihu result',
-                ContentText: 'recorded synthetic result',
-              },
-            ],
-          },
-        });
+        return assemblySearchBody('Manual Zhihu result');
       }
       return jsonResponse({ error: 'unexpected synthetic request' }, 599);
     };
     const releaseQuota = (index) => {
       const pending = pendingQuota[index];
-      pending.resolve(
-        jsonResponse({
-          Code: 0,
-          Data: [
-            { APIID: 'global_search', RemainingQuota: pending.snapshot, TotalQuota: 5000, TotalUsed: 5000 - pending.snapshot },
-            { APIID: 'zhihu_search', RemainingQuota: pending.snapshot, TotalQuota: 5000, TotalUsed: 5000 - pending.snapshot },
-          ],
-        }),
-      );
+      pending.resolve(quotaResponse(pending.snapshot));
     };
     const waitQuota = async (count) => {
       for (let spins = 0; spins < 10000 && pendingQuota.length < count; spins += 1) {
@@ -712,16 +676,7 @@ invariant('C544', async () => {
     responder = (url) =>
       String(url).includes('/api/v1/quota')
         ? new Promise((resolve) => {
-            releaseCrossQuota = () =>
-              resolve(
-                jsonResponse({
-                  Code: 0,
-                  Data: [
-                    { APIID: 'global_search', RemainingQuota: 5, TotalQuota: 5000, TotalUsed: 4995 },
-                    { APIID: 'zhihu_search', RemainingQuota: 5, TotalQuota: 5000, TotalUsed: 4995 },
-                  ],
-                }),
-              );
+            releaseCrossQuota = () => resolve(quotaResponse(5));
           })
         : jsonResponse({});
     const pendingHandle = crossPreflight.beforeKey('zhihu', 'synthetic-zhihu-key', 'search', [{ query: 'hello' }]);
@@ -784,18 +739,7 @@ invariant('C552', async () => {
   const fixedNow = Date.now();
   const identityOf = (key) => quotaIdentityFor('zhihu', baseURL, key);
   const remainingByKey = { 'key-a': 1, 'key-b': 0 };
-  responder = (url, init) => {
-    if (!String(url).includes('/api/v1/quota')) return jsonResponse({ error: 'unexpected synthetic request' }, 599);
-    const key = new Headers(init?.headers).get('authorization') === 'Bearer key-a' ? 'key-a' : 'key-b';
-    const remaining = remainingByKey[key];
-    return jsonResponse({
-      Code: 0,
-      Data: [
-        { APIID: 'global_search', RemainingQuota: remaining, TotalQuota: 5000, TotalUsed: 5000 - remaining },
-        { APIID: 'zhihu_search', RemainingQuota: remaining, TotalQuota: 5000, TotalUsed: 5000 - remaining },
-      ],
-    });
-  };
+  responder = zhihuRemainingResponder(remainingByKey);
   const preflight = createZhihuKeyPreflight({
     settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL } }),
     clock: () => fixedNow,
@@ -892,19 +836,37 @@ const makeAssemblyZhihu = (registered) => {
 };
 const sentTo = (since, urlPart, authorization) =>
   requests.slice(since).filter((entry) => entry.url.includes(urlPart) && entry.headers.get('authorization') === authorization).length;
-const quotaResponse = (globalRemaining, siteRemaining = globalRemaining) =>
+const quotaResponse = (globalRemaining, siteRemaining = globalRemaining, globalUsed = 5000 - globalRemaining) =>
   jsonResponse({
     Code: 0,
     Data: [
-      { APIID: 'global_search', RemainingQuota: globalRemaining, TotalQuota: 5000, TotalUsed: 5000 - globalRemaining },
+      { APIID: 'global_search', RemainingQuota: globalRemaining, TotalQuota: 5000, TotalUsed: globalUsed },
       { APIID: 'zhihu_search', RemainingQuota: siteRemaining, TotalQuota: 5000, TotalUsed: 5000 - siteRemaining },
     ],
   });
-const assemblySearchBody = () =>
+const zhihuRemainingResponder = (remainingByKey) => (url, init) => {
+  if (!String(url).includes('/api/v1/quota')) return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+  const key = new Headers(init?.headers).get('authorization') === 'Bearer key-a' ? 'key-a' : 'key-b';
+  return quotaResponse(remainingByKey[key]);
+};
+const readSlotQuota = (providerId, { baseURL, apiKeyEnv = 'SYNTHETIC_KEY', resolveKey = async () => 'synthetic-key', slot, now }) =>
+  fetchProviderQuota(providerId, {
+    settings: () => ({ [providerId]: { enabled: true, apiKeyEnv, baseURL } }),
+    resolveKey,
+    providers: undefined,
+    slot,
+    ...(now === undefined ? {} : { now: () => now }),
+  });
+const assertSlotFields = (reading, expected, label) => {
+  for (const [field, value] of Object.entries(expected)) {
+    equal(reading?.[field], value, `${label}: ${field} drifted`);
+  }
+};
+const assemblySearchBody = (title = 'Assembly result') =>
   jsonResponse({
     Code: 0,
     Data: {
-      Items: [{ Url: 'https://www.zhihu.com/question/1', Title: 'Assembly result', ContentText: 'recorded synthetic result' }],
+      Items: [{ Url: 'https://www.zhihu.com/question/1', Title: title, ContentText: 'recorded synthetic result' }],
     },
   });
 const runAssemblySearch = async (provider, query = 'rotation assembly probe') => {
@@ -1111,18 +1073,7 @@ invariant('C555', async () => {
   const baseURL = 'https://developer.zhihu.com';
   const fixedNow = Date.now();
   const remainingByKey = { 'key-a': 1, 'key-b': 1 };
-  responder = (url, init) => {
-    if (!String(url).includes('/api/v1/quota')) return jsonResponse({ error: 'unexpected synthetic request' }, 599);
-    const key = new Headers(init?.headers).get('authorization') === 'Bearer key-a' ? 'key-a' : 'key-b';
-    const remaining = remainingByKey[key];
-    return jsonResponse({
-      Code: 0,
-      Data: [
-        { APIID: 'global_search', RemainingQuota: remaining, TotalQuota: 5000, TotalUsed: 5000 - remaining },
-        { APIID: 'zhihu_search', RemainingQuota: remaining, TotalQuota: 5000, TotalUsed: 5000 - remaining },
-      ],
-    });
-  };
+  responder = zhihuRemainingResponder(remainingByKey);
   const preflight = createZhihuKeyPreflight({
     settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL } }),
     clock: () => fixedNow,
@@ -1216,25 +1167,19 @@ invariant('C557', async () => {
     all: async (reference) => [values[reference], values[`${reference}_2`]].filter((value) => value !== undefined),
   });
   const read = (slot, now = 1_700_000_000_000) =>
-    fetchProviderQuota('zhihu', {
-      settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_KEY', baseURL } }),
+    readSlotQuota('zhihu', {
+      baseURL,
+      apiKeyEnv: 'ZHIHU_KEY',
       resolveKey,
-      providers: undefined,
       slot,
-      now: () => now,
+      now,
     });
-  const payload = (remaining) => ({
-    Data: [
-      { APIID: 'global_search', RemainingQuota: remaining, TotalQuota: 10, TotalUsed: 10 - remaining },
-      { APIID: 'zhihu_search', RemainingQuota: remaining, TotalQuota: 10, TotalUsed: 10 - remaining },
-    ],
-  });
   const rows = [
     ['slot2 uses the second reference', 2, 2, 'key-two'],
     ['slot1 uses the base reference', 1, 1, 'key-one'],
   ];
   for (const [label, slot, expectedSlot, expectedKey] of rows) {
-    responder = () => jsonResponse(payload(5));
+    responder = () => quotaResponse(5);
     const before = requests.length;
     const reading = await read(slot);
     equal(reading.slot, expectedSlot, `${label}: response must retain the requested slot`);
@@ -1242,84 +1187,71 @@ invariant('C557', async () => {
     equal(requests.length - before, 1, `${label}: exactly one read-only request must be sent`);
     equal(requests.at(-1).headers.get('authorization'), `Bearer ${expectedKey}`, `${label}: the requested slot key must be used`);
   }
-  responder = () => jsonResponse(payload(5));
+  responder = () => quotaResponse(5);
   const cachedBefore = requests.length;
   const cached = await read(2);
   equal(cached.cached, true, 'a repeated slot read must use the slot cache');
   equal(requests.length, cachedBefore, 'a slot cache hit must send nothing');
   values.ZHIHU_KEY_2 = 'key-three';
-  responder = () => jsonResponse(payload(4));
+  responder = () => quotaResponse(4);
   const changed = await read(2, 1_700_000_000_500);
   equal(changed.cached, undefined, 'a changed same-reference key must not reuse the old slot cache');
   equal(requests.at(-1).headers.get('authorization'), 'Bearer key-three', 'a changed key must be read from its own slot');
-  for (const [label, slot, providerId] of [
-    ['missing slot', 2, 'tavily'],
-    ['out-of-range slot', 9, 'tavily'],
-    ['unsupported provider', 1, 'anysearch'],
+  for (const [label, providerId, slot, resolveKeyOverride] of [
+    ['missing slot', 'tavily', 2, async () => undefined],
+    ['out-of-range slot', 'tavily', 9],
+    ['unsupported provider', 'anysearch', 1],
   ]) {
     const before = requests.length;
-    const reading = await fetchProviderQuota(providerId, {
-      settings: () => ({
-        [providerId]: {
-          enabled: true,
-          apiKeyEnv: `${providerId.toUpperCase()}_KEY`,
-          baseURL: `https://${providerId}.invalid`,
-        },
-      }),
-      resolveKey: async () => (label === 'missing slot' ? undefined : 'synthetic-key'),
-      providers: undefined,
+    const reading = await readSlotQuota(providerId, {
+      baseURL: `https://${providerId}.invalid`,
+      apiKeyEnv: `${providerId.toUpperCase()}_KEY`,
+      resolveKey: resolveKeyOverride,
       slot,
     });
     ok(reading.ok === false && ['unconfigured', 'rejected'].includes(reading.status), `${label}: must return a non-success status`);
     equal(requests.length, before, `${label}: must not send a request`);
   }
-  for (const [providerId, baseURL, header, endpoint] of [
-    ['keenable', 'https://wrong.invalid', 'x-api-key', '/v1/billing'],
-    ['crawl4ai', 'https://wrong.invalid', 'authorization', '/v1/billing/balance'],
-    ['zhihu', 'https://wrong.invalid', 'authorization', '/api/v1/quota'],
-    ['tavily', 'https://wrong.invalid', 'authorization', '/usage'],
-    ['firecrawl', 'https://wrong.invalid', 'authorization', '/v2/team/credit-usage'],
-  ]) {
+  for (const providerId of ['keenable', 'crawl4ai', 'zhihu', 'tavily', 'firecrawl']) {
     const before = requests.length;
-    const reading = await fetchProviderQuota(providerId, {
-      settings: () => ({ [providerId]: { enabled: true, apiKeyEnv: 'SYNTHETIC_KEY', baseURL } }),
-      resolveKey: async () => 'synthetic-key',
-      providers: undefined,
+    const reading = await readSlotQuota(providerId, {
+      baseURL: 'https://wrong.invalid',
       slot: 1,
     });
     equal(reading.status, 'rejected', `${providerId} slot reads must reject a non-official host`);
     equal(requests.length, before, `${providerId} rejection must send nothing`);
-    equal(header === 'x-api-key' ? 'X-API-Key' : 'Bearer', header === 'x-api-key' ? 'X-API-Key' : 'Bearer', 'header mapping sanity');
-    ok(endpoint.startsWith('/'), 'official endpoint path sanity');
   }
-  responder = () =>
-    jsonResponse({
-      key: { usage: 7, limit: 100 },
-      account: {
-        current_plan: 'Free',
-        plan_usage: 30,
-        plan_limit: 900,
-        paygo_limit: 0,
-        paygo_usage: 0,
-      },
-    });
-  const tavilySlot = await fetchProviderQuota('tavily', {
-    settings: () => ({ tavily: { enabled: true, apiKeyEnv: 'TAVILY_KEY', baseURL: 'https://api.tavily.com' } }),
-    resolveKey: async () => 'synthetic-key',
-    providers: undefined,
-    slot: 1,
-  });
-  equal(tavilySlot.currentPlan, undefined, 'slot mode must omit currentPlan');
-  equal(tavilySlot.paygoLimit, undefined, 'slot mode must omit paygoLimit');
-  equal(tavilySlot.paygoUsage, undefined, 'slot mode must omit paygoUsage');
-  equal(tavilySlot.freeEligible, false, 'slot mode must not promote a reported Free plan to automatic free eligibility');
-  equal(tavilySlot.scope, 'account', 'Tavily usage is scoped to the account');
-  equal(tavilySlot.unit, 'credits', 'Tavily account usage must use API credits, not model tokens');
   const official = [
-    [
-      'keenable',
-      'https://api.keenable.ai',
-      {
+    {
+      providerId: 'tavily',
+      baseURL: 'https://api.tavily.com',
+      apiKeyEnv: 'TAVILY_KEY',
+      header: 'authorization',
+      authorization: 'Bearer synthetic-key',
+      body: {
+        key: { usage: 7, limit: 100 },
+        account: {
+          current_plan: 'Free',
+          plan_usage: 30,
+          plan_limit: 900,
+          paygo_limit: 0,
+          paygo_usage: 0,
+        },
+      },
+      expected: {
+        currentPlan: undefined,
+        paygoLimit: undefined,
+        paygoUsage: undefined,
+        scope: 'account',
+        unit: 'credits',
+      },
+    },
+    {
+      providerId: 'keenable',
+      baseURL: 'https://api.keenable.ai',
+      header: 'X-API-Key',
+      authorization: 'synthetic-key',
+      body: {
         object: 'billing',
         prices: [],
         account: {
@@ -1328,50 +1260,43 @@ invariant('C557', async () => {
           },
         },
       },
-      'X-API-Key',
-    ],
-    ['crawl4ai', 'https://api.crawl4ai.com', {}, 'authorization'],
+      expected: {
+        remaining: 12.34,
+        currency: 'usd',
+        unit: 'usd',
+        scope: 'organization',
+      },
+    },
+    {
+      providerId: 'crawl4ai',
+      baseURL: 'https://api.crawl4ai.com',
+      header: 'authorization',
+      authorization: 'Bearer synthetic-key',
+      body: {},
+      expected: {
+        unconfirmed: true,
+        remaining: undefined,
+      },
+    },
   ];
-  for (const [providerId, baseURL, body, header] of official) {
-    responder = () => jsonResponse(body);
+  for (const row of official) {
+    responder = () => jsonResponse(row.body);
     const before = requests.length;
-    const reading = await fetchProviderQuota(providerId, {
-      settings: () => ({ [providerId]: { enabled: true, apiKeyEnv: 'SYNTHETIC_KEY', baseURL } }),
-      resolveKey: async () => 'synthetic-key',
-      providers: undefined,
-      slot: 1,
-    });
-    equal(requests.length - before, 1, `${providerId} official billing must send exactly one request`);
-    equal(
-      requests.at(-1).headers.get(header),
-      header === 'X-API-Key' ? 'synthetic-key' : 'Bearer synthetic-key',
-      `${providerId} must use the documented auth header`,
-    );
-    equal(reading.freeEligible, false, `${providerId} slot reading must not promise free quota`);
-    if (providerId === 'keenable') {
-      equal(reading.remaining, 12.34, 'Keenable must expose the official Money amount without calling it free');
-      equal(reading.currency, 'usd', 'Keenable must preserve the official balance currency');
-      equal(reading.unit, 'usd', 'Keenable must present the balance in its official currency');
-      equal(reading.scope, 'organization', 'Keenable billing balance is organization scoped');
-      equal(reading.freeEligible, false, 'Keenable balance must not be presented as confirmed free quota');
-    } else {
-      equal(reading.unconfirmed, true, 'crawl4ai must report connected-unconfirmed when free units are unknown');
-      equal(reading.remaining, undefined, 'crawl4ai must not expose an unconfirmed balance');
-    }
+    const reading = await readSlotQuota(row.providerId, { ...row, slot: 1 });
+    equal(requests.length - before, 1, `${row.providerId} official billing must send exactly one request`);
+    equal(requests.at(-1).headers.get(row.header), row.authorization, `${row.providerId} must use the documented auth header`);
+    equal(reading.freeEligible, false, `${row.providerId} slot reading must not promise free quota`);
+    assertSlotFields(reading, row.expected, row.providerId);
   }
   responder = () => jsonResponse({ account: { balance: { available: { amount: 9 } } } });
-  const unknownCurrency = await fetchProviderQuota('keenable', {
-    settings: () => ({
-      keenable: { enabled: true, apiKeyEnv: 'SYNTHETIC_KEY', baseURL: 'https://api.keenable.ai' },
-    }),
-    resolveKey: async () => 'synthetic-key',
-    providers: undefined,
+  const unknownCurrency = await readSlotQuota('keenable', {
+    baseURL: 'https://api.keenable.ai',
     slot: 1,
   });
   equal(unknownCurrency.remaining, undefined, 'an unknown Keenable currency must not expose an unlabeled amount');
   equal(unknownCurrency.unit, undefined, 'an unknown Keenable currency must not be guessed');
   equal(unknownCurrency.unconfirmed, true, 'an unknown Keenable balance shape must stay connected-unconfirmed');
-  responder = () => jsonResponse(payload(3));
+  responder = () => quotaResponse(3);
   const legacyBefore = requests.length;
   const legacy = await fetchProviderQuota('zhihu', {
     settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_KEY', baseURL } }),

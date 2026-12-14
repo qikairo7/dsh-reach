@@ -5,15 +5,12 @@ import { readResponseText, requestJSON } from '../../src/http.ts';
 import { resolveSettings } from '../../src/settings.ts';
 import { TavilyProvider } from '../../src/providers/tavily.ts';
 import { mapZhihuSearch, ZhihuProvider } from '../../src/providers/zhihu.ts';
-import { equal, ok, same, withRecordingFetch, runChecks } from '../../scripts/gates-lib.mjs';
+import { equal, ok, same, withRecordingFetch, runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry } from '../../scripts/gates-lib.mjs';
 import { json } from './provider-contract/respond.mjs';
 
-globalThis.fetch = () => {
-  throw new Error('offline gate: fetch is stubbed out while this gate runs');
-};
+globalThis.fetch = OFFLINE_FETCH_STUB;
 
-const CASES = [];
-const invariant = (id, body) => CASES.push({ id, body });
+const { invariant, asEntries } = createInvariantRegistry();
 const AS = 'https://api.anysearch.invalid';
 const Z = 'https://www.zhihu.com/question/';
 
@@ -230,7 +227,4 @@ invariant('C437', async () => {
   }
 });
 
-await runChecks(
-  CASES.map(({ id, body }) => [id, body]),
-  { failure: 'full' },
-);
+await runChecks(asEntries(), { failure: 'full' });

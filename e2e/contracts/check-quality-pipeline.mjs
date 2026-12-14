@@ -9,14 +9,11 @@ import { filterOfficialDocs, isDeprecatedDocUrl, officialDomainsForQuery } from 
 import { QualityEngine } from '../../src/quality.ts';
 import { queryTerms, summarizeTechnicalContent } from '../../src/summarize.ts';
 import { parseRepoSlug } from '../../src/technical.ts';
-import { equal, ok, same, runChecks } from '../../scripts/gates-lib.mjs';
+import { equal, ok, same, runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry } from '../../scripts/gates-lib.mjs';
 
-globalThis.fetch = () => {
-  throw new Error('offline gate: fetch is stubbed out while this gate runs');
-};
+globalThis.fetch = OFFLINE_FETCH_STUB;
 
-const CASES = [];
-const invariant = (id, body) => CASES.push({ id, body });
+const { invariant, asEntries } = createInvariantRegistry();
 const qualitySettings = (overrides = {}) => ({
   languageRouting: false,
   qualityMaxEngines: 4,
@@ -357,4 +354,4 @@ invariant('C328', async () => {
   same(filtered, ['https://www.bbc.com/news/1'], 'a non-empty filtered batch must be used as is');
 });
 
-await runChecks(CASES.map(({ id, body }) => [id, body]));
+await runChecks(asEntries());

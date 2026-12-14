@@ -12,12 +12,10 @@ import { ProviderHealth, ProviderRunner } from '../../src/providerRunner.ts';
 import { fetchProviderQuota } from '../../src/quota.ts';
 import { quotaIdentityFor } from '../../src/quotaIdentity.ts';
 import { readProviderUsage, recordProviderUsage } from '../../src/quotaStore.ts';
-import { equal, ok, same, runChecks } from '../../scripts/gates-lib.mjs';
+import { equal, ok, same, runChecks, OFFLINE_FETCH_STUB } from '../../scripts/gates-lib.mjs';
 import { stubProvider } from './helpers/provider-fixtures.mjs';
 
-globalThis.fetch = () => {
-  throw new Error('offline gate: fetch is stubbed out while this gate runs');
-};
+globalThis.fetch = OFFLINE_FETCH_STUB;
 
 const MAX_RELEASES = 3;
 const KEYS = ['ka', 'kb'];
