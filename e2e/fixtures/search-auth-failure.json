@@ -3,6 +3,28 @@
   "syntheticSource": "Hand-authored for deterministic replay; no live response recorded",
   "exchanges": [
     {
+      "key": "3ec0556467892ba7e7f17483",
+      "request": {
+        "method": "GET",
+        "url": "https://api.tavily.com/usage",
+        "body": "",
+        "headers": {
+          "accept": "application/json",
+          "content-type": "application/json",
+          "user-agent": "dsh-reach/0.2.0"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-fixture-source": "synthetic"
+        },
+        "body": "{\"detail\":\"Unauthorized\"}"
+      }
+    },
+    {
       "key": "02303500d0f1cc234b6a4308",
       "request": {
         "method": "POST",

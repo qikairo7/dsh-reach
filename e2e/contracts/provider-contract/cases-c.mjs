@@ -10,7 +10,7 @@ import { AnySearchClientError } from '../../../src/providers/anysearchClient.ts'
 import { mapExaMcpSearch } from '../../../src/providers/exa.ts';
 import { resultList } from '../../../src/providers/shared.ts';
 import { CRAWL4AI_PROVIDER_ID } from '../../../src/providers/crawl4ai.ts';
-import { readProviderUsage } from '../../../src/quotaStore.ts';
+import { clearProviderUsage, readProviderUsage } from '../../../src/quotaStore.ts';
 import { quotaIdentityFor } from '../../../src/quotaIdentity.ts';
 import { resolveSettings } from '../../../src/settings.ts';
 import { json } from './respond.mjs';
@@ -438,4 +438,220 @@ export async function c546UntrustedMarkerOnSearchAndFetch() {
     'C546 every registered provider must go through the marker wrapper',
   );
   return `${searchSites} search + ${fetchSites} fetch registration(s) wrapped, exa search and http fetch marked`;
+}
+
+export async function c570TavilyRegisteredFreeAssembly() {
+  const keyRef = 'FREE_CONTRACT_TAVILY_KEY';
+  const originalFetch = globalThis.fetch;
+  const savedKey = process.env[keyRef];
+  const savedKey2 = process.env[`${keyRef}_2`];
+  let calls = [];
+  let sequence = 0;
+  let usageFor = () => ({});
+  let failFirstSearch = false;
+  const json = (body, status = 200, headers = {}) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+  const usageBody = (remaining, overrides = {}) => ({
+    key: { usage: 100 - remaining, limit: 100 },
+    account: {
+      current_plan: overrides.plan ?? 'Researcher',
+      plan_usage: 100 - remaining,
+      plan_limit: 100,
+      paygo_limit: Object.hasOwn(overrides, 'paygoLimit') ? overrides.paygoLimit : 0,
+      paygo_usage: overrides.paygoUsage ?? 0,
+      ...(overrides.paygoEnabled === undefined ? {} : { paygo_enabled: overrides.paygoEnabled }),
+    },
+  });
+  globalThis.fetch = async (url, init = {}) => {
+    const parsed = new URL(String(url));
+    const headers = Object.fromEntries(new Headers(init.headers ?? {}).entries());
+    let body;
+    try {
+      body = JSON.parse(String(init.body ?? ''));
+    } catch {
+      body = undefined;
+    }
+    sequence += 1;
+    calls.push({ method: init.method ?? 'GET', host: parsed.host, path: parsed.pathname, redirect: init.redirect, headers, body });
+    const authorization = headers.authorization?.replace(/^Bearer\s+/u, '') ?? null;
+    if (parsed.pathname === '/usage') return json(usageFor(authorization));
+    if (parsed.pathname === '/search') {
+      if (failFirstSearch) {
+        failFirstSearch = false;
+        return json({ detail: 'synthetic quota exhausted' }, 429, { 'retry-after': '1' });
+      }
+      return json({
+        answer: '',
+        results: [
+          {
+            url: `https://example.com/s${sequence}`,
+            title: `Synthetic ${sequence}`,
+            content: `Controlled contract search body ${sequence}`,
+          },
+        ],
+      });
+    }
+    if (parsed.pathname === '/extract') {
+      return json({
+        results: [
+          {
+            url: 'https://93.184.216.34/page',
+            title: `Synthetic ${sequence}`,
+            raw_content: `Controlled contract fetch body ${sequence} with enough visible text for cloud policy`,
+          },
+        ],
+        failed_results: [],
+      });
+    }
+    return json({ error: 'unexpected synthetic path' }, 500);
+  };
+  const config = {
+    searchMode: 'fast',
+    fetchMode: 'fast',
+    intentRouting: false,
+    languageRouting: false,
+    officialDocsEnabled: false,
+    newsFreshnessEnabled: false,
+    enrichEnabled: false,
+    fastPrimaryProvider: 'tavily',
+    fastMaxFallbacks: 0,
+    defaultSearchOrder: ['tavily'],
+    chineseSearchOrder: ['tavily'],
+    fetchOrder: ['tavily'],
+    cleanFetchOrder: ['tavily'],
+    qualityExcludedProviders: ['anysearch', 'keenable', 'exa', 'firecrawl', 'crawl4ai', 'zhihu', 'zhihu-site', 'http'],
+    cloudFetchEnabled: true,
+    httpEnabled: false,
+    tavilyEnabled: true,
+    tavilySearchEnabled: true,
+    tavilyFetchEnabled: true,
+    tavilyApiKeyEnv: keyRef,
+    tavilyBaseURL: 'https://api.tavily.com',
+    tavilyIncludeAnswer: false,
+    requestTimeoutMs: 1_000,
+    searchCacheTtlMs: 60_000,
+    searchCacheMaxEntries: 10,
+    fetchCacheTtlMs: 60_000,
+    fetchCacheMaxEntries: 10,
+  };
+  const assemble = () => {
+    const search = [];
+    const fetched = [];
+    const ctx = {
+      web: {
+        registerSearchProvider(provider) {
+          search.push(provider);
+        },
+        registerFetchProvider(provider) {
+          fetched.push(provider);
+        },
+      },
+      credentials: { resolve: async () => undefined },
+      tools: { register() {} },
+      get(name) {
+        return name === 'profileContext' ? { startedBundles: ['@deepseek-ai/dsh-tool-web'] } : undefined;
+      },
+      logger: () => ({ debug() {}, warn() {} }),
+    };
+    apply(ctx, config);
+    return {
+      tavilySearch: search.find((provider) => provider.id === 'tavily'),
+      tavilyFetch: fetched.find((provider) => provider.id === 'tavily'),
+      autoSearch: search.find((provider) => provider.id === 'auto'),
+      autoFetch: fetched.find((provider) => provider.id === 'auto'),
+    };
+  };
+  const authOf = (call) => call.headers.authorization?.replace(/^Bearer\s+/u, '') ?? null;
+  const reset = () => {
+    clearProviderUsage('tavily');
+    calls = [];
+    sequence = 0;
+  };
+  try {
+    delete process.env[keyRef];
+    delete process.env[`${keyRef}_2`];
+    process.env[keyRef] = 'contract-key-a';
+    usageFor = () => usageBody(1);
+    reset();
+    const first = assemble();
+    assert.equal(typeof first.tavilySearch.searchWithDomains, 'function', 'C570 registered Tavily search must expose domain search');
+    const domain = await first.tavilySearch.searchWithDomains({ query: '中文域名检索', maxResults: 1 }, ['例子.中国']);
+    const page = await first.tavilyFetch.fetch({ url: 'https://93.184.216.34/page' });
+    assert.equal(calls.length, 3, 'C570 one account credit must cover the domain search and fall the fetch back to keyless');
+    assert.equal(calls[0].path, '/usage', 'C570 the captured key must be checked against official usage first');
+    assert.equal(authOf(calls[0]), 'contract-key-a', 'C570 the usage probe must carry the captured key');
+    assert.equal(calls[1].path, '/search', 'C570 the proven free credit must be spent on domain search');
+    assert.equal(authOf(calls[1]), 'contract-key-a', 'C570 the domain search must send the captured key');
+    assert.equal(calls[1].headers['x-tavily-access-mode'], undefined, 'C570 a keyed call must drop the keyless header');
+    assert.deepEqual(calls[1].body.include_domains, ['例子.中国'], 'C570 the Chinese domain was not sent');
+    assert.equal(calls[2].path, '/extract', 'C570 the spent credit must fall the fetch back to keyless');
+    assert.equal(authOf(calls[2]), null, 'C570 the fallback fetch must not send a business key');
+    assert.equal(calls[2].headers['x-tavily-access-mode'], 'keyless', 'C570 the fallback fetch must keep the keyless header');
+    for (const call of calls) {
+      assert.equal(call.host, 'api.tavily.com', 'C570 every request must stay on the exact official host');
+      assert.equal(call.redirect, 'error', 'C570 every request must refuse redirects');
+    }
+    assert.ok(domain.sources.length > 0, 'C570 the domain search returned no sources');
+    assert.ok(page.body.content.length > 0, 'C570 the fallback fetch returned no content');
+
+    usageFor = () => usageBody(5, { paygoLimit: null });
+    reset();
+    const second = assemble();
+    await second.tavilySearch.search({ query: 'unknown paygo limit', maxResults: 1 });
+    assert.equal(calls.length, 2, 'C570 unknown paygo must probe once and fall back anonymously');
+    assert.equal(authOf(calls[0]), 'contract-key-a', 'C570 the unknown-paygo probe must carry the captured key');
+    assert.equal(authOf(calls[1]), null, 'C570 an unknown paygo limit must never send business authorization');
+    assert.equal(calls[1].headers['x-tavily-access-mode'], 'keyless', 'C570 the unknown-paygo fallback must keep the keyless header');
+
+    usageFor = () => usageBody(5);
+    process.env[keyRef] = 'contract-key-a';
+    process.env[`${keyRef}_2`] = 'contract-key-b';
+    failFirstSearch = true;
+    reset();
+    const rotated = assemble();
+    await rotated.tavilySearch.search({ query: 'rotate after quota failure', maxResults: 1 });
+    assert.deepEqual(
+      calls.map((call) => `${call.path}:${authOf(call)}`),
+      ['/usage:contract-key-a', '/search:contract-key-a', '/usage:contract-key-b', '/search:contract-key-b'],
+      'C570 a quota failure must rotate to the next captured key with its own usage probe',
+    );
+    delete process.env[`${keyRef}_2`];
+
+    usageFor = () => usageBody(5);
+    reset();
+    const third = assemble();
+    const query = '同一引用换值缓存契约';
+    const searchA = await third.autoSearch.search({ query, maxResults: 1 });
+    process.env[keyRef] = 'contract-key-b';
+    const searchB = await third.autoSearch.search({ query, maxResults: 1 });
+    const searchCalls = calls.filter((call) => call.path === '/search');
+    assert.deepEqual(
+      searchCalls.map(authOf),
+      ['contract-key-a', 'contract-key-b'],
+      'C570 the same query must not reuse the previous key result',
+    );
+    assert.notEqual(searchA.sources[0]?.url, searchB.sources[0]?.url, 'C570 search B reused the account A result');
+
+    reset();
+    const fourth = assemble();
+    process.env[keyRef] = 'contract-key-a';
+    const fetchA = await fourth.autoFetch.fetch({ url: 'https://93.184.216.34/page' });
+    process.env[keyRef] = 'contract-key-b';
+    const fetchB = await fourth.autoFetch.fetch({ url: 'https://93.184.216.34/page' });
+    const extractCalls = calls.filter((call) => call.path === '/extract');
+    assert.deepEqual(
+      extractCalls.map(authOf),
+      ['contract-key-a', 'contract-key-b'],
+      'C570 the same page must not reuse the previous key fetch',
+    );
+    assert.notEqual(fetchA.body.content, fetchB.body.content, 'C570 fetch B reused the account A result');
+    return 'domain search spends the single proven credit, unknown paygo stays anonymous, same-reference swaps isolate search and fetch';
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (savedKey === undefined) delete process.env[keyRef];
+    else process.env[keyRef] = savedKey;
+    if (savedKey2 === undefined) delete process.env[`${keyRef}_2`];
+    else process.env[`${keyRef}_2`] = savedKey2;
+    clearProviderUsage('tavily');
+  }
 }

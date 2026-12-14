@@ -9,7 +9,7 @@ const MAX_REST_MS = 30 * 60_000;
 export interface KeyPreflightHandle {
   readonly token: unknown;
   commit(token: unknown): void;
-  release(token: unknown): void;
+  release(token: unknown, error?: unknown): void;
 }
 
 interface MultiKeyOptions<Provider extends KeyedProvider> {
@@ -19,6 +19,7 @@ interface MultiKeyOptions<Provider extends KeyedProvider> {
   readonly slots: AsyncLocalStorage<{ slot: number | undefined }>;
   readonly clock: Clock;
   readonly beforeKey?: (key: string, method: string, args: readonly unknown[]) => Promise<KeyPreflightHandle | null>;
+  readonly fallback?: (method: string, args: readonly unknown[]) => Promise<unknown>;
 }
 
 type KeyedCall = (...args: unknown[]) => unknown;
@@ -70,6 +71,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
   slots,
   clock,
   beforeKey,
+  fallback,
 }: MultiKeyOptions<Provider>): Provider {
   const instances = new Map<string, Provider>();
   const restingUntil = new Map<string, { until: number; stamp: number }>();
@@ -104,13 +106,14 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
         preflight?.commit(preflight.token);
         return result;
       } catch (error) {
-        preflight?.release(preflight.token);
+        preflight?.release(preflight.token, error);
         if (!shouldRotateKey(error)) throw error;
         restStamp += 1;
         restingUntil.set(key, { until: clock() + restMilliseconds(error), stamp: restStamp });
         lastError = error;
       }
     }
+    if (fallback !== undefined) return fallback(method, args);
     throw lastError ?? webError('free quota unavailable for every configured credential', 'WEB_RATE_LIMITED');
   };
 

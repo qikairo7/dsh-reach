@@ -16,7 +16,7 @@
 | ------------ | ------------ | ---------- | --------- | ---------------------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------- |
 | `anysearch`  | AnySearch    | 搜索、抓取 | 可选      | 免密钥匿名通道每日免费额度；达到额度即停止，不读取账号 Key 或 Pro 余额 | [anysearch.com/pricing](https://anysearch.com/pricing)       | [注册](https://www.anysearch.com/login?mode=signUp)         |
 | `keenable`   | Keenable     | 搜索、抓取 | 可选      | 免密钥通道按服务端限流；不使用账号余额或预付积分                       | [keenable.ai/pricing](https://keenable.ai/pricing)           | [注册](https://app.keenable.ai/signup)                      |
-| `tavily`     | Tavily       | 搜索、抓取 | 可选      | 免密钥搜索与抓取，按服务端限流；不读取账号 Key，不消耗账户积分         | [tavily.com/pricing](https://www.tavily.com/pricing)         | [注册](https://app.tavily.com)                              |
+| `tavily`     | Tavily       | 搜索、抓取 | 可选      | 能确认免费的账户额度优先，条件不足走免密钥通路，按服务端限流           | [tavily.com/pricing](https://www.tavily.com/pricing)         | [注册](https://app.tavily.com)                              |
 | `firecrawl`  | Firecrawl    | 搜索、抓取 | 可选      | 免密钥搜索与抓取，由服务端按 IP 限流；不读取账号 Key，不消耗账户积分   | [firecrawl.dev/pricing](https://www.firecrawl.dev/pricing)   | [推荐链接](https://www.firecrawl.dev/referral?rid=WUS6B3V8) |
 | `crawl4ai`   | Crawl4AI     | 搜索、抓取 | 必需      | 暂不可用：免费额度无法与套餐或购买积分区分                             | [crawl4ai.com/pricing](https://crawl4ai.com/pricing)         | [推荐链接](https://crawl4ai.com/r/qhyqhy-aaf3)              |
 | `zhihu`      | 知乎全网搜索 | 搜索       | 必需      | 全网与站内分别使用自然日免费额度；额度不足即停止，不使用付费余额       | [developer.zhihu.com/docs](https://developer.zhihu.com/docs) | [注册](https://developer.zhihu.com)                         |
@@ -28,7 +28,7 @@
 
 表由来源目录生成。表中的账户档位描述服务商账户，不代表自动路由会消费付费余额。自动路由只执行经免费预算确认的路径。
 
-AnySearch、Keenable、Tavily、Firecrawl 和 Exa 的自动搜索与抓取使用匿名访问。免 Key 只表示调用不读取账号 Key，仍受每日免费额度或服务端限流约束。注册账号或填写 Key 不会扩大这条自动路径的免费额度。Keenable 的逐槽额度点查会读取账号余额，但该余额不能证明免费，也不能用于自动路由。`Crawl4AI` 的自动搜索与抓取暂停。用户点查对应槽额度时，插件只发官方只读余额请求；免费额度未确认时不显示免费数值。知乎需要 Access Secret。
+AnySearch、Keenable、Firecrawl 和 Exa 的自动搜索与抓取使用匿名访问。免 Key 只表示调用不读取账号 Key，仍受每日免费额度或服务端限流约束。Tavily 存有 Key 时会先查官方 usage，只有能确认免费账户额度时才用该额度发送，条件不足回落免密钥通路。注册账号或填写 Key 不会扩大其它自动路径的免费额度。Keenable 的逐槽额度点查会读取账号余额，但该余额不能证明免费，也不能用于自动路由。`Crawl4AI` 的自动搜索与抓取暂停。用户点查对应槽额度时，插件只发官方只读余额请求；免费额度未确认时不显示免费数值。知乎需要 Access Secret。
 
 ## 凭据
 

@@ -1,5 +1,6 @@
 import type { WebFetchRequest, WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import { joinURL } from '../http.ts';
+import { TAVILY_OFFICIAL_BASE_URL } from '../quotaIdentity.ts';
 import { webError } from '../errors.ts';
 import { resolveRouting } from '../routing.ts';
 import { cleanMarkdown } from '../clean.ts';
@@ -45,7 +46,7 @@ interface TavilySearchBody {
   [key: string]: unknown;
 }
 
-interface TavilySearchAdvancedOptions {
+export interface TavilySearchAdvancedOptions {
   readonly query: string;
   readonly searchDepth?: string;
   readonly maxResults?: number;
@@ -62,13 +63,30 @@ interface TavilySearchAdvancedOptions {
   readonly filterByPublishedDate?: boolean;
 }
 
-interface TavilyExtractOptions {
+export interface TavilyExtractOptions {
   readonly extractDepth?: string;
   readonly format?: string;
   readonly includeImages?: boolean;
   readonly includePublishedDate?: boolean;
   readonly query?: string;
   readonly chunksPerSource?: number;
+}
+
+export interface TavilyExtractedPage {
+  readonly url: string;
+  readonly title?: string;
+  readonly content: string;
+  readonly truncated: boolean;
+}
+
+export interface TavilyExtractFailure {
+  readonly url: string;
+  readonly error: string;
+}
+
+export interface TavilyExtractOutcome {
+  readonly results: readonly TavilyExtractedPage[];
+  readonly failed: readonly TavilyExtractFailure[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -79,13 +97,19 @@ function tavilyHeaders(): Record<string, string> {
   return jsonHeaders(undefined, { 'X-Tavily-Access-Mode': 'keyless' });
 }
 
-function tavilySearch(settings: TavilySettings, config: TavilyConfig, body: TavilySearchBody, signal: AbortSignal | undefined) {
+function tavilySearch(
+  settings: TavilySettings,
+  config: TavilyConfig,
+  body: TavilySearchBody,
+  headers: Record<string, string>,
+  signal: AbortSignal | undefined,
+) {
   return providerOperation({
     settings,
     provider: 'Tavily',
     operation: 'search',
     url: joinURL(config.baseURL, '/search'),
-    request: { method: 'POST', headers: tavilyHeaders(), body, signal },
+    request: { method: 'POST', headers, body, signal },
     map: (data) => mapTavilySearch(data, settings.maxSnippetChars, body.include_answer),
   });
 }
@@ -114,9 +138,16 @@ export function mapTavilySearch(data: unknown, maxChars = 800, includeAnswer = t
 
 export class TavilyProvider {
   declare settings: () => TavilySettings;
+  declare apiKey: string | undefined;
 
-  constructor({ settings }: { settings: () => TavilySettings; resolveKey: TavilyKeyResolver }) {
+  constructor({ settings, apiKey }: { settings: () => TavilySettings; resolveKey: TavilyKeyResolver; apiKey?: string }) {
     this.settings = settings;
+    this.apiKey = apiKey;
+  }
+
+  private headersFor(config: TavilyConfig): Record<string, string> {
+    if (this.apiKey !== undefined && config.baseURL === TAVILY_OFFICIAL_BASE_URL) return jsonHeaders(this.apiKey);
+    return tavilyHeaders();
   }
 
   get id() {
@@ -129,8 +160,8 @@ export class TavilyProvider {
 
   get description() {
     return {
-      en: 'Keyless Tavily Search and Extract, rate limited by Tavily.',
-      zh: 'Tavily 免 Key 搜索与正文提取，由 Tavily 按 IP 限流。',
+      en: 'Tavily Search and Extract; proven free account credits first, otherwise the official keyless route.',
+      zh: 'Tavily 搜索与正文提取；能确认免费账户额度时优先使用，否则走官方免密钥通路。',
     };
   }
 
@@ -168,7 +199,7 @@ export class TavilyProvider {
     if (options.filterByPublishedDate !== undefined) {
       body.filter_by_published_date = options.filterByPublishedDate;
     }
-    return tavilySearch(settings, config, body, signal);
+    return tavilySearch(settings, config, body, this.headersFor(config), signal);
   }
 
   async extractMany(urls: string[], options: TavilyExtractOptions, signal?: AbortSignal) {
@@ -189,7 +220,7 @@ export class TavilyProvider {
       operation: 'extract',
       isFetch: true,
       url: joinURL(config.baseURL, '/extract'),
-      request: { method: 'POST', headers: tavilyHeaders(), body, signal },
+      request: { method: 'POST', headers: this.headersFor(config), body, signal },
       map: (data) => {
         if (!isRecord(data)) throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
         let remaining = MAX_EXTRACT_CONTENT_CHARS;
@@ -241,7 +272,7 @@ export class TavilyProvider {
       body.include_published_date = true;
     }
 
-    return tavilySearch(settings, config, body, signal);
+    return tavilySearch(settings, config, body, this.headersFor(config), signal);
   }
 
   async searchWithDomains(request: WebSearchRequest, domains: string[], signal?: AbortSignal) {
@@ -255,7 +286,7 @@ export class TavilyProvider {
       url: joinURL(config.baseURL, '/search'),
       request: {
         method: 'POST',
-        headers: tavilyHeaders(),
+        headers: this.headersFor(config),
         body: {
           query: queryWithoutOperators(request.query, syntax, DOMAIN_OPERATORS),
           search_depth: 'basic',
@@ -281,7 +312,7 @@ export class TavilyProvider {
       url: joinURL(config.baseURL, '/extract'),
       request: {
         method: 'POST',
-        headers: tavilyHeaders(),
+        headers: this.headersFor(config),
         body: {
           urls: [request.url],
           extract_depth: 'basic',

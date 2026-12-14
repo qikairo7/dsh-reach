@@ -10,14 +10,19 @@ import { untrustedFetchProvider, untrustedSearchProvider } from './clean.ts';
 import { CloudFetchGuard } from './cloudPolicy.ts';
 import { createKeyResolver } from './credentials.ts';
 import type { KeyResolver } from './credentials.ts';
-import { createZhihuKeyPreflight, FreeBudgetGuard } from './freeBudget.ts';
+import { createTavilyKeyPreflight, createZhihuKeyPreflight, FreeBudgetGuard } from './freeBudget.ts';
 import { PROVIDER_IDS, providersWithCapability } from './catalog.ts';
 import { assertNever, providerSettings, SETTINGS_SPEC, resolveSettings, settingDefault } from './settings.ts';
 import type { SettingsSpec } from './settings.ts';
 import { AnySearchProvider } from './providers/anysearch.ts';
 import { KeenableProvider } from './providers/keenable.ts';
 import { ExaProvider } from './providers/exa.ts';
-import { TavilyProvider } from './providers/tavily.ts';
+import {
+  TavilyProvider,
+  type TavilyExtractOptions,
+  type TavilyExtractOutcome,
+  type TavilySearchAdvancedOptions,
+} from './providers/tavily.ts';
 import { FirecrawlProvider } from './providers/firecrawl.ts';
 import { crawl4aiProvider } from './providers/crawl4ai.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from './providers/zhihu.ts';
@@ -87,6 +92,8 @@ interface ProviderEntry {
   ready(): Promise<boolean>;
   search?(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>;
   searchWithDomains?(request: WebSearchRequest, domains: string[], signal?: AbortSignal): Promise<WebSearchResult>;
+  searchAdvanced?(options: TavilySearchAdvancedOptions, signal?: AbortSignal): Promise<WebSearchResult>;
+  extractMany?(urls: string[], options: TavilyExtractOptions, signal?: AbortSignal): Promise<TavilyExtractOutcome>;
   fetch?(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult>;
 }
 
@@ -241,6 +248,7 @@ export function createProviders({
   resolveKey: KeyResolver;
 }): Record<string, ProviderEntry> {
   const zhihuPreflight = createZhihuKeyPreflight({ settings, clock: Date.now });
+  const tavilyPreflight = createTavilyKeyPreflight({ settings, clock: Date.now });
   const factories: Record<ProviderId, (resolver: ResolveKey) => ProviderEntry> = {
     anysearch: (resolver) => new AnySearchProvider({ settings, resolveKey: resolver }),
     keenable: (resolver) =>
@@ -277,13 +285,36 @@ export function createProviders({
         clock: Date.now,
         provider,
         factory: (key) => {
-          const instance = factory(async () => key);
+          const instance =
+            id === 'tavily' ? new TavilyProvider({ settings, resolveKey: async () => key, apiKey: key }) : factory(async () => key);
           if (!isKeyedProvider(instance)) throw new TypeError(`${id}: keyed provider cannot rotate keys`);
           return instance;
         },
         resolveKeys,
         ...(id === 'zhihu' || id === 'zhihu-site'
           ? { beforeKey: (key: string, method: string, args: readonly unknown[]) => zhihuPreflight.beforeKey(id, key, method, args) }
+          : {}),
+        ...(id === 'tavily'
+          ? {
+              beforeKey: (key: string, method: string, args: readonly unknown[]) => tavilyPreflight.beforeKey(key, method, args),
+              fallback: async (method: string, args: readonly unknown[]) => {
+                const entry: ProviderEntry = provider;
+                switch (method) {
+                  case 'search':
+                    return entry.search!(args[0] as never, args[1] as never);
+                  case 'searchWithDomains':
+                    return entry.searchWithDomains!(args[0] as never, args[1] as never, args[2] as never);
+                  case 'searchAdvanced':
+                    return entry.searchAdvanced!(args[0] as never, args[1] as never);
+                  case 'extractMany':
+                    return entry.extractMany!(args[0] as never, args[1] as never, args[2] as never);
+                  case 'fetch':
+                    return entry.fetch!(args[0] as never, args[1] as never);
+                  default:
+                    throw new TypeError(`tavily: unsupported keyed method ${method}`);
+                }
+              },
+            }
           : {}),
       });
       if (!isProviderEntry(keyed)) throw new TypeError(`${id}: keyed provider has no identity`);
@@ -374,7 +405,7 @@ export function apply(ctx: Context, config: PluginConfig): void {
 
   const trailSink = createTrailSink(ctx);
   const fetchRegistry = policyProviders as FetchRegistry;
-  const autoFetch = new AutoFetchProvider({ settings, providers: fetchRegistry, debug: trailSink });
+  const autoFetch = new AutoFetchProvider({ settings, providers: fetchRegistry, resolveKey, debug: trailSink });
   const enrichmentFetcher = {
     fetch: (request: WebFetchRequest, signal?: AbortSignal) => autoFetch.fetch(request, signal),
   };

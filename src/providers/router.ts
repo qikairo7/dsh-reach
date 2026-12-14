@@ -17,7 +17,7 @@ import { fetchCacheKey, searchCacheKey } from '../cacheKey.ts';
 import { realtimeSearch } from '../realtime.ts';
 import type { RealtimeSettings } from '../realtime.ts';
 import type { KeyResolver } from '../credentials.ts';
-import { quotaFamily, quotaIdentityFor } from '../quotaIdentity.ts';
+import { quotaFamily, quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from '../quotaIdentity.ts';
 import { providerSettings } from '../settings.ts';
 import { fetchDeadlineMs, internalDeadlineMs, isInternalDeadline, remainingMs } from '../deadline.ts';
 import {
@@ -85,6 +85,7 @@ interface AutoSearchProviderOptions {
 interface AutoFetchProviderOptions {
   settings: () => RouterSettings;
   providers: Record<string, FetchRegistryEntry>;
+  resolveKey?: KeyResolver;
   debug?: unknown;
 }
 
@@ -191,6 +192,34 @@ function accessGateError(provider: string, cause: unknown) {
   });
 }
 
+async function credentialSegmentFor(
+  providers: Record<string, unknown>,
+  resolveKey: KeyResolver | undefined,
+  settings: RouterSettings,
+): Promise<string> {
+  if (resolveKey === undefined) return '';
+  const segments: string[] = [];
+  for (const providerId of ['zhihu', 'tavily'] as const) {
+    const registered = providerId in providers || (providerId === 'zhihu' && 'zhihu-site' in providers);
+    if (!registered) continue;
+    const config = providerSettings(settings, providerId) as { readonly apiKeyEnv?: unknown; readonly baseURL?: unknown } | undefined;
+    const reference = typeof config?.apiKeyEnv === 'string' ? config.apiKeyEnv.trim() : '';
+    if (!reference) continue;
+    const baseURL = typeof config?.baseURL === 'string' ? config.baseURL : '';
+    if (providerId === 'tavily' && baseURL !== TAVILY_OFFICIAL_BASE_URL) continue;
+    let values: readonly (string | undefined)[];
+    try {
+      values = typeof resolveKey.all === 'function' ? await resolveKey.all(reference) : [await resolveKey(reference)];
+    } catch {
+      continue;
+    }
+    const unique = [...new Set(values.filter((value): value is string => typeof value === 'string' && value.length > 0))].sort();
+    if (unique.length === 0) continue;
+    segments.push(quotaIdentityFor(quotaFamily(providerId), baseURL, unique.join('\n')));
+  }
+  return segments.join('|');
+}
+
 export class AutoSearchProvider {
   declare settings: () => RouterSettings;
   declare providers: Record<string, SearchRegistryEntry>;
@@ -236,26 +265,7 @@ export class AutoSearchProvider {
   }
 
   private async credentialSegment(settings: RouterSettings): Promise<string> {
-    if (this.resolveKey === undefined) return '';
-    const segments: string[] = [];
-    for (const providerId of ['zhihu'] as const) {
-      const registered = providerId in this.providers || (providerId === 'zhihu' && 'zhihu-site' in this.providers);
-      if (!registered) continue;
-      const config = providerSettings(settings, providerId) as { readonly apiKeyEnv?: unknown; readonly baseURL?: unknown } | undefined;
-      const reference = typeof config?.apiKeyEnv === 'string' ? config.apiKeyEnv.trim() : '';
-      if (!reference) continue;
-      let values: readonly (string | undefined)[];
-      try {
-        values = typeof this.resolveKey.all === 'function' ? await this.resolveKey.all(reference) : [await this.resolveKey(reference)];
-      } catch {
-        continue;
-      }
-      const unique = [...new Set(values.filter((value): value is string => typeof value === 'string' && value.length > 0))].sort();
-      if (unique.length === 0) continue;
-      const baseURL = typeof config?.baseURL === 'string' ? config.baseURL : '';
-      segments.push(quotaIdentityFor(quotaFamily(providerId), baseURL, unique.join('\n')));
-    }
-    return segments.join('|');
+    return credentialSegmentFor(this.providers, this.resolveKey, settings);
   }
 
   async search(request: RoutedSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
@@ -400,12 +410,14 @@ export class AutoSearchProvider {
 export class AutoFetchProvider {
   declare settings: () => RouterSettings;
   declare providers: Record<string, FetchRegistryEntry>;
+  declare resolveKey: KeyResolver | undefined;
   declare cache: ResultCache<WebFetchResult>;
   declare runner: ProviderRunner<RoutedFetchRequest, WebFetchResult>;
 
-  constructor({ settings, providers, debug }: AutoFetchProviderOptions) {
+  constructor({ settings, providers, resolveKey, debug }: AutoFetchProviderOptions) {
     this.settings = settings;
     this.providers = providers;
+    this.resolveKey = resolveKey;
     this.cache = new ResultCache('fetch', Date.now);
     this.runner = new ProviderRunner({ settings, providers, debug, clock: Date.now });
   }
@@ -513,13 +525,17 @@ export class AutoFetchProvider {
     );
   }
 
+  private async credentialSegment(settings: RouterSettings): Promise<string> {
+    return credentialSegmentFor(this.providers, this.resolveKey, settings);
+  }
+
   async fetch(request: RoutedFetchRequest, signal?: AbortSignal, { order }: { order?: string[] } = {}): Promise<WebFetchResult> {
     if (signal?.aborted === true) throw webError('Web fetch aborted', 'WEB_ABORTED', { cause: signal.reason });
     const settings = this.settings();
     const mode = normalizeRouteMode(settings.fetchMode);
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
     const effectiveOrder = this.effectiveOrder(order, settings);
-    const cacheKey = fetchCacheKey(settings, request, effectiveOrder);
+    const cacheKey = fetchCacheKey(settings, request, effectiveOrder, await this.credentialSegment(settings));
     const startedAt = Date.now();
     const deadlineMs = fetchDeadlineMs(settings);
     const deadlineAt = startedAt + deadlineMs;

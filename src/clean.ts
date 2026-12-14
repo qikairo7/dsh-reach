@@ -1,4 +1,4 @@
-import type { WebFetchProvider, WebFetchResult, WebSearchProvider, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import type { WebFetchProvider, WebFetchResult, WebSearchProvider, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 
 interface ForwardedProvider {
   readonly id: string;
@@ -26,11 +26,23 @@ export function markUntrustedFetch<T extends WebFetchResult>(result: T): T & { r
   return { ...result, untrusted: true };
 }
 
+interface DomainSearchProvider extends WebSearchProvider {
+  searchWithDomains?(request: WebSearchRequest, domains: string[], signal?: AbortSignal): Promise<WebSearchResult>;
+}
+
 export function untrustedSearchProvider(provider: WebSearchProvider): WebSearchProvider {
-  return {
+  const wrapped: WebSearchProvider = {
     ...forwarding(provider),
     search: async (request, signal) => markUntrustedSearch(await provider.search(request, signal)),
   };
+  const domainSearch = (provider as DomainSearchProvider).searchWithDomains;
+  if (typeof domainSearch === 'function') {
+    Object.assign(wrapped, {
+      searchWithDomains: async (request: WebSearchRequest, domains: string[], signal?: AbortSignal) =>
+        markUntrustedSearch(await domainSearch.call(provider, request, domains, signal)),
+    });
+  }
+  return wrapped;
 }
 
 export function untrustedFetchProvider(provider: WebFetchProvider): WebFetchProvider {

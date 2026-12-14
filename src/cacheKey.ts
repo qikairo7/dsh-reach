@@ -69,6 +69,7 @@ export function searchCacheKey(settings: unknown, request: unknown, credentialSe
   return credentialSegment ? `${base}|${credentialSegment}` : base;
 }
 
-export function fetchCacheKey(settings: unknown, request: unknown, order: readonly string[] = []): string {
-  return `fetch-v2|${resultFingerprint(settings)}|${JSON.stringify(stableValue(request))}|${order.join(',')}`;
+export function fetchCacheKey(settings: unknown, request: unknown, order: readonly string[] = [], credentialSegment = ''): string {
+  const base = `fetch-v2|${resultFingerprint(settings)}|${JSON.stringify(stableValue(request))}|${order.join(',')}`;
+  return credentialSegment ? `${base}|${credentialSegment}` : base;
 }

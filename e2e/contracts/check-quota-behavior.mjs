@@ -219,6 +219,34 @@ const reject = async (run, code, message) => {
   ok(message === undefined || new RegExp(message, 'u').test(String(error.message ?? error)), `the message must mention: ${message}`);
 };
 
+invariant('C558', async () => {
+  const account = (overrides = {}) => ({
+    current_plan: 'Researcher',
+    plan_usage: 10,
+    plan_limit: 100,
+    paygo_limit: 0,
+    paygo_usage: 0,
+    ...overrides,
+  });
+  const rows = [
+    [account(), true],
+    [account({ current_plan: 'Free' }), true],
+    [account({ paygo_limit: null }), false],
+    [account({ paygo_limit: null, paygo_enabled: false }), true],
+    [account({ paygo_usage: 1 }), false],
+    [account({ current_plan: 'Research' }), false],
+  ];
+  for (const [accountOverrides, expected] of rows) {
+    const { reading } = await quotaProbe('tavily', plan({ key: { usage: 10, limit: 100 }, account: accountOverrides }));
+    equal(reading.freeEligible, expected, 'Tavily account-free eligibility must require explicit paygo disablement');
+    equal(reading.access, expected ? 'account-free' : 'keyless', 'Tavily account access must follow the same proof');
+  }
+  const keyExhausted = await quotaProbe('tavily', plan({ key: { usage: 100, limit: 100 }, account: account() }));
+  equal(keyExhausted.reading.freeEligible, false, 'an exhausted Tavily key cap must not be free eligible');
+  const keyUnknown = await quotaProbe('tavily', plan({ key: { usage: 10, limit: null }, account: account() }));
+  equal(keyUnknown.reading.freeEligible, false, 'an unknown Tavily key cap must not be free eligible');
+});
+
 invariant('C419', async () => {
   for (const [providerId, settings, message] of [
     ['not-a-provider', quotaSettings(), 'does not expose a quota endpoint'],

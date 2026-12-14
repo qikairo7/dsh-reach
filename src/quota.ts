@@ -22,6 +22,7 @@ interface TavilyQuotaResponse {
     readonly current_plan?: unknown;
     readonly plan_usage?: unknown;
     readonly plan_limit?: unknown;
+    readonly paygo_enabled?: unknown;
     readonly paygo_limit?: unknown;
     readonly paygo_usage?: unknown;
   };
@@ -85,13 +86,15 @@ export function parseTavilyQuota(data: TavilyQuotaResponse | undefined, provider
   const planLimit = finiteNumber(data?.account?.plan_limit);
   const paygoLimit = finiteNumber(data?.account?.paygo_limit);
   const paygoUsage = finiteNumber(data?.account?.paygo_usage);
+  const paygoEnabled = data?.account?.paygo_enabled === true ? true : data?.account?.paygo_enabled === false ? false : undefined;
   const currentPlan = typeof data?.account?.current_plan === 'string' ? data.account.current_plan.trim() : '';
   const keyRemaining = remainingFrom(limit, usage);
   const planRemaining = remainingFrom(planLimit, planUsage);
   const remaining = planRemaining ?? keyRemaining;
-  const explicitFree = currentPlan.toLowerCase() === 'free';
-  const paygoDisabled = paygoLimit === 0 && paygoUsage === 0;
-  const freeEligible = explicitFree && paygoDisabled && remaining !== undefined && remaining > 0;
+  const explicitFreePlan = currentPlan.toLowerCase() === 'free' || currentPlan.toLowerCase() === 'researcher';
+  const paygoDisabled = paygoUsage === 0 && (paygoLimit === 0 || paygoEnabled === false);
+  const freeEligible =
+    explicitFreePlan && paygoDisabled && planRemaining !== undefined && planRemaining > 0 && keyRemaining !== undefined && keyRemaining > 0;
   return {
     ok: true,
     providerId,
@@ -99,14 +102,24 @@ export function parseTavilyQuota(data: TavilyQuotaResponse | undefined, provider
     limit: planLimit !== undefined && planLimit > 0 ? planLimit : limit !== undefined && limit > 0 ? limit : undefined,
     used: planLimit !== undefined && planLimit > 0 ? planUsage : usage,
     currentPlan: currentPlan.length > 0 ? currentPlan : undefined,
+    keyUsage: usage,
+    keyLimit: limit,
+    planRemaining,
+    keyRemaining,
+    paygoEnabled,
     paygoLimit,
     paygoUsage,
     freeEligible,
     access: freeEligible ? 'account-free' : 'keyless',
     reason: freeEligible
-      ? 'The account reports the Free plan with pay-as-you-go disabled and remaining credits.'
+      ? 'The account reports a free plan with pay-as-you-go disabled and remaining credits.'
       : 'Account credits are not proven to be free; automatic routing uses Tavily keyless access instead.',
   };
+}
+
+export function tavilyAccountFreeRemaining(reading: ReturnType<typeof parseTavilyQuota>): number | undefined {
+  if (!reading.freeEligible || reading.planRemaining === undefined || reading.keyRemaining === undefined) return undefined;
+  return Math.min(reading.planRemaining, reading.keyRemaining);
 }
 
 export function parseZhihuQuota(data: ZhihuQuotaResponse | undefined, providerId: string) {

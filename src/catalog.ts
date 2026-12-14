@@ -35,8 +35,8 @@ export const PROVIDER_CATALOG = Object.freeze([
     settingsKey: 'tavily',
     newsSupplement: true,
     quota: Object.freeze({
-      zh: '免密钥搜索与抓取，按服务端限流；不读取账号 Key，不消耗账户积分',
-      en: 'Keyless search and fetch, rate-limited by the service; no account key or account credits are used',
+      zh: '能确认免费的账户额度优先，条件不足走免密钥通路，按服务端限流',
+      en: 'Proven free account credits first, otherwise the keyless route; rate-limited by the service',
     }),
     website: '[tavily.com/pricing](https://www.tavily.com/pricing)',
     signupUrl: 'https://app.tavily.com',

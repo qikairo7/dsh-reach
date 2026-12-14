@@ -134,11 +134,11 @@ const SAFETY_HOST_TEXT = {
   'api.tavily.com': {
     zh: {
       sends: '查询词（含域名限定与新闻参数）、抓取网址',
-      when: '搜索或抓取路由轮到 Tavily 时，以及官方文档补充、新闻时效补充；没存 Key 时走官方 keyless 通路，请求不带 Authorization，按 IP 限流',
+      when: '搜索或抓取路由轮到 Tavily 时，以及官方文档补充、新闻时效补充；存有 Key 时先查官方 usage，确认免费额度才带 Authorization 发送，条件不足走官方 keyless 通路且不带 Authorization',
     },
     en: {
       sends: 'Query terms (including domain filters and news parameters), fetch URLs',
-      when: 'When search or fetch routing reaches Tavily, and for official-document supplementation and news-recency supplementation; without a stored key it takes the official keyless route, sends no Authorization header, and is rate-limited by IP',
+      when: 'When search or fetch routing reaches Tavily, and for official-document supplementation and news-recency supplementation; with a stored key it first checks official usage and sends Authorization only for proven free credits, otherwise it takes the keyless route without Authorization',
     },
   },
   'api.firecrawl.dev': {

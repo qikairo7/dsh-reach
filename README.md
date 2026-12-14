@@ -56,7 +56,7 @@ dsh plugin --profile web add .
 
 ## 免费边界与隐私
 
-- 默认免密钥使用。AnySearch、Keenable、Tavily、Firecrawl 和 Exa 走免密钥通道，但仍受每日免费额度或服务端限流约束。填写 Key 不会扩大自动路径的免费额度。
+- 默认免密钥使用。AnySearch、Keenable、Firecrawl 和 Exa 走免密钥通道，但仍受每日免费额度或服务端限流约束。Tavily 填写 Key 后先核对官方 usage，确认免费额度才优先使用，条件不足回落免密钥通路。
 - 知乎需要 Access Secret。全网与站内是两组独立的自然日额度，任一组不足就跳过。
 - `Crawl4AI` 被免费预算拦截，不发送请求。自动路由没有付费兜底，额度用尽时失败或换下一个免费来源。
 - 查询词和网址只在对应来源真实执行时离开本机。实际出网主机见[安全边界](docs/requirements/SAFETY.md)。
