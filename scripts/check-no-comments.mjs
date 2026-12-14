@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 
-import { COMMENT_KINDS, lineOf, lineStarts, scanTokens } from './gates-lib.mjs';
+import { COMMENT_KINDS, lineOf, lineStarts, scanTokens, yamlCommentLines } from './gates-lib.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOTS = ['scripts', 'src', 'internal/gates', 'internal/publish', '.github', 'e2e'];
@@ -34,11 +34,7 @@ export function scanText(text, _file = '') {
 
 export function scanYamlText(text, file = '') {
   if (YAML_EXEMPT.test(file)) return [];
-  const hits = [];
-  for (const [index, line] of text.split(/\r?\n/u).entries()) {
-    if (/^\s*#(?!!)/u.test(line)) hits.push(index + 1);
-  }
-  return hits;
+  return yamlCommentLines(text);
 }
 
 const exists = (dir) =>

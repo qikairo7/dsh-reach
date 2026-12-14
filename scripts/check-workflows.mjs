@@ -3,7 +3,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { runChecks } from './gates-lib.mjs';
+import { runChecks, yamlCommentLines } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WORKFLOWS = '.github/workflows';
@@ -36,14 +36,6 @@ const WRITE_SIGNALS = new Map([
 ]);
 export function indentOf(line) {
   return line.length - line.trimStart().length;
-}
-
-export function yamlCommentLines(text) {
-  const hits = [];
-  for (const [index, line] of text.split(/\r?\n/u).entries()) {
-    if (/^\s*#(?!!)/u.test(line)) hits.push(index + 1);
-  }
-  return hits;
 }
 
 function topLevelSection(text, name) {

@@ -84,6 +84,14 @@ export function lineStarts(text) {
   return computeLineStarts(text);
 }
 
+export function yamlCommentLines(text) {
+  const hits = [];
+  for (const [index, line] of text.split(/\r?\n/u).entries()) {
+    if (/^\s*#(?!!)/u.test(line)) hits.push(index + 1);
+  }
+  return hits;
+}
+
 export function lineOf(starts, offset) {
   let low = 0;
   let high = starts.length - 1;
