@@ -133,7 +133,7 @@ jobs:
           set -euo pipefail
           mkdir -p pack
           pnpm build
-          pnpm pack --pack-destination pack
+          pnpm pack --config.ignore-scripts=true --pack-destination pack
           TARBALL=$(find pack -maxdepth 1 -name '*.tgz' -print -quit)
           if [[ -z "$TARBALL" ]]; then
             echo "::error::pnpm pack produced no tarball" >&2

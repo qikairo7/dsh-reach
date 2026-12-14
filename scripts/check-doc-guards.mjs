@@ -332,6 +332,14 @@ invariant('PACK_RECURSION', () => {
   const manifest = JSON.parse(readText('package.json'));
   const prepack = manifest.scripts?.prepack ?? '';
   const build = manifest.scripts?.build ?? '';
+  const expectedPublish = ['pnpm build', 'pnpm pack --config.ignore-scripts=true --pack-destination pack'];
+  const publishCommands = readText('.github/workflows/publish.yml')
+    .split(/\r?\n/u)
+    .map((line) => line.trim().replace(/\s+/gu, ' '))
+    .filter((line) => /^pnpm (?:build|pack)(?: |$)/u.test(line));
+  assert.deepEqual(publishCommands, expectedPublish, 'publish must build once before scriptless pack');
+  assert.ok(!Object.hasOwn(manifest.scripts ?? {}, 'prepare'), 'publish pack must not skip prepare');
+  assert.ok(!Object.hasOwn(manifest.scripts ?? {}, 'postpack'), 'publish pack must not skip postpack');
   assert.match(prepack, /^pnpm build$/u, 'prepack must build artifacts without invoking pack');
   assert.doesNotMatch(build, /\bpnpm\s+pack\b/u, 'build must not invoke pnpm pack');
 });
