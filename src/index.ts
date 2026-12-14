@@ -10,7 +10,7 @@ import { untrustedFetchProvider, untrustedSearchProvider } from './clean.ts';
 import { CloudFetchGuard } from './cloudPolicy.ts';
 import { createKeyResolver } from './credentials.ts';
 import type { KeyResolver } from './credentials.ts';
-import { createTavilyKeyPreflight, createZhihuKeyPreflight, FreeBudgetGuard } from './freeBudget.ts';
+import { createKeenableKeyPreflight, createTavilyKeyPreflight, createZhihuKeyPreflight, FreeBudgetGuard } from './freeBudget.ts';
 import { PROVIDER_IDS, providersWithCapability } from './catalog.ts';
 import { assertNever, providerSettings, SETTINGS_SPEC, resolveSettings, settingDefault } from './settings.ts';
 import type { SettingsSpec } from './settings.ts';
@@ -249,12 +249,14 @@ export function createProviders({
 }): Record<string, ProviderEntry> {
   const zhihuPreflight = createZhihuKeyPreflight({ settings, clock: Date.now });
   const tavilyPreflight = createTavilyKeyPreflight({ settings, clock: Date.now });
-  const factories: Record<ProviderId, (resolver: ResolveKey) => ProviderEntry> = {
+  const keenablePreflight = createKeenableKeyPreflight({ settings, clock: Date.now });
+  const factories: Record<ProviderId, (resolver: ResolveKey, apiKey?: string) => ProviderEntry> = {
     anysearch: (resolver) => new AnySearchProvider({ settings, resolveKey: resolver }),
-    keenable: (resolver) =>
+    keenable: (resolver, apiKey) =>
       new KeenableProvider({
         settings,
         resolveKey: resolver,
+        apiKey,
         onUsage: (usage, observed) =>
           recordProviderUsage('keenable', usage, observed, Date.now(), quotaIdentityFor('keenable', settings().keenable.baseURL)),
       }),
@@ -265,6 +267,22 @@ export function createProviders({
     'zhihu-site': (resolver) => new ZhihuSiteProvider({ settings, resolveKey: resolver }),
     exa: (resolver) => new ExaProvider({ settings, resolveKey: resolver }),
     http: () => new HttpFetchProvider({ settings }),
+  };
+  const keyedFallback = (entry: ProviderEntry) => async (method: string, args: readonly unknown[]) => {
+    switch (method) {
+      case 'search':
+        return entry.search!(args[0] as never, args[1] as never);
+      case 'searchWithDomains':
+        return entry.searchWithDomains!(args[0] as never, args[1] as never, args[2] as never);
+      case 'searchAdvanced':
+        return entry.searchAdvanced!(args[0] as never, args[1] as never);
+      case 'extractMany':
+        return entry.extractMany!(args[0] as never, args[1] as never, args[2] as never);
+      case 'fetch':
+        return entry.fetch!(args[0] as never, args[1] as never);
+      default:
+        throw new TypeError(`${entry.id}: unsupported keyed method ${method}`);
+    }
   };
   return Object.fromEntries(
     PROVIDER_IDS.map((id): [string, ProviderEntry] => {
@@ -286,7 +304,7 @@ export function createProviders({
         provider,
         factory: (key) => {
           const instance =
-            id === 'tavily' ? new TavilyProvider({ settings, resolveKey: async () => key, apiKey: key }) : factory(async () => key);
+            id === 'tavily' ? new TavilyProvider({ settings, resolveKey: async () => key, apiKey: key }) : factory(async () => key, key);
           if (!isKeyedProvider(instance)) throw new TypeError(`${id}: keyed provider cannot rotate keys`);
           return instance;
         },
@@ -297,23 +315,13 @@ export function createProviders({
         ...(id === 'tavily'
           ? {
               beforeKey: (key: string, method: string, args: readonly unknown[]) => tavilyPreflight.beforeKey(key, method, args),
-              fallback: async (method: string, args: readonly unknown[]) => {
-                const entry: ProviderEntry = provider;
-                switch (method) {
-                  case 'search':
-                    return entry.search!(args[0] as never, args[1] as never);
-                  case 'searchWithDomains':
-                    return entry.searchWithDomains!(args[0] as never, args[1] as never, args[2] as never);
-                  case 'searchAdvanced':
-                    return entry.searchAdvanced!(args[0] as never, args[1] as never);
-                  case 'extractMany':
-                    return entry.extractMany!(args[0] as never, args[1] as never, args[2] as never);
-                  case 'fetch':
-                    return entry.fetch!(args[0] as never, args[1] as never);
-                  default:
-                    throw new TypeError(`tavily: unsupported keyed method ${method}`);
-                }
-              },
+              fallback: keyedFallback(provider),
+            }
+          : {}),
+        ...(id === 'keenable'
+          ? {
+              beforeKey: (key: string, method: string, args: readonly unknown[]) => keenablePreflight.beforeKey(key, method, args),
+              fallback: keyedFallback(provider),
             }
           : {}),
       });

@@ -116,12 +116,13 @@ const SAFETY_HOST_TEXT = {
   },
   'api.keenable.ai': {
     zh: {
-      sends: '查询词、抓取网址；逐槽点查额度时只发余额请求',
-      when: '搜索或抓取路由选中时；或用户点击对应槽查额度时',
+      sends: '查询词、抓取网址；存 Key 时先发官方 usage 与 billing 只读查询，逐槽点查额度时只发余额请求',
+      when: '搜索或抓取路由选中时，或用户点击对应槽查额度时；带 Key 时先核对官方月度免费额度，确认充足才发送业务凭据，否则走公开免密钥路径',
     },
     en: {
-      sends: 'Query terms and fetch URLs; a balance request only for a slot quota check',
-      when: 'When search or fetch routing selects it, or after the user checks that slot',
+      sends:
+        'Query terms and fetch URLs; with a stored key, official usage and billing read-only checks first, and a balance request only for a slot quota check',
+      when: 'When search or fetch routing selects it, or after the user checks that slot; with a key it first verifies the official monthly free allowance and sends business credentials only when sufficient, otherwise it uses the public keyless path',
     },
   },
   'mcp.exa.ai': {

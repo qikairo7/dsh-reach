@@ -20,8 +20,8 @@ export const PROVIDER_CATALOG = Object.freeze([
     operators: Object.freeze(['site', 'date']),
     settingsKey: 'keenable',
     quota: Object.freeze({
-      zh: '免密钥通道按服务端限流；不使用账号余额或预付积分',
-      en: 'Keyless access is rate-limited by the service; it does not use account balance or prepaid credits',
+      zh: '官方月度免费额度确认充足时优先使用，条件不足走免密钥通道；不使用预付积分',
+      en: 'Proven monthly free allowance first when sufficient, otherwise the keyless route; prepaid credits are not used',
     }),
     website: '[keenable.ai/pricing](https://keenable.ai/pricing)',
     signupUrl: 'https://app.keenable.ai/signup',

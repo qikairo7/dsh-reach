@@ -12,7 +12,7 @@
 
 只处理普通公开页面时保持云端抓取关闭。需要复杂页面正文抽取时再开启 `cloudFetchEnabled`。开启后，公开 URL 会发给被选中的云端来源，即 AnySearch、Keenable、Tavily、Firecrawl 或 Exa。
 
-`Crawl4AI` 虽在候选顺序中，但免费预算会拦截它，自动搜索与抓取不发送请求。用户可在已保存的凭据槽上点查额度；若免费额度未确认，页面只显示已连接，不显示免费数值。AnySearch、Keenable、Firecrawl 和 Exa 走免 Key 通道，但仍受每日免费额度或服务端限流约束。Tavily 存 Key 时先核对官方 usage，确认免费额度才优先用账号额度，条件不足回落免密钥通路。注册账号或填写 Key 不会触发付费兜底。
+`Crawl4AI` 虽在候选顺序中，但免费预算会拦截它，自动搜索与抓取不发送请求。用户可在已保存的凭据槽上点查额度；若免费额度未确认，页面只显示已连接，不显示免费数值。AnySearch、Firecrawl 和 Exa 走免 Key 通道，但仍受每日免费额度或服务端限流约束。Tavily 存 Key 时先核对官方 usage，确认免费额度才优先用账号额度，条件不足回落免密钥通路。Keenable 存 Key 时先核对官方 usage 与 billing，月度免费额度确认充足才优先使用，条件不足回落公开路径。注册账号或填写 Key 不会触发付费兜底。
 
 ## 排障
 

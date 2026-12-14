@@ -9,6 +9,7 @@ import type {
 import { isHTTPURL, joinURL } from '../http.ts';
 import { webError } from '../errors.ts';
 import { cleanMarkdown } from '../clean.ts';
+import { KEENABLE_OFFICIAL_BASE_URL } from '../quotaIdentity.ts';
 import { resolveRouting } from '../routing.ts';
 import { nextUsageObservation } from '../quotaStore.ts';
 import {
@@ -45,6 +46,8 @@ interface KeenableCallOptions<T> {
   operation: string;
   label: string;
   isFetch?: boolean;
+  apiKey?: string;
+  redirect: 'error' | 'follow';
   map: (data: unknown) => T;
 }
 
@@ -59,6 +62,7 @@ interface KeenableFetchResult {
 interface KeenableProviderOptions {
   settings: () => KeenableRouterSettings;
   resolveKey: KeenableKeyResolver;
+  apiKey?: string;
   onUsage?: (usage: unknown, observed: number) => void;
 }
 
@@ -66,8 +70,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
 
-function endpoint(baseURL: string, path: string): string {
-  return `${joinURL(baseURL, path)}/public`;
+function endpoint(baseURL: string, path: string, accountFree: boolean): string {
+  const url = joinURL(baseURL, path);
+  return accountFree ? url : `${url}/public`;
 }
 
 async function callKeenable<T>({
@@ -79,12 +84,15 @@ async function callKeenable<T>({
   operation,
   label,
   isFetch,
+  apiKey,
+  redirect,
   map,
 }: KeenableCallOptions<T>): Promise<T> {
   const headers: Record<string, string> = {
     'user-agent': USER_AGENT,
     'X-Keenable-Title': 'dsh-reach',
   };
+  if (apiKey !== undefined) headers['x-api-key'] = apiKey;
   if (body !== undefined) headers['content-type'] = 'application/json';
   return providerOperation<T>({
     settings,
@@ -93,7 +101,7 @@ async function callKeenable<T>({
     label,
     isFetch,
     url,
-    request: { method, headers, body, signal, redirect: 'follow' },
+    request: { method, headers, body, signal, redirect },
     map,
   });
 }
@@ -121,11 +129,20 @@ export function mapKeenableSearch(data: unknown, maxSnippetChars = 500): WebSear
 
 export class KeenableProvider {
   declare settings: () => KeenableRouterSettings;
+  declare resolveKey: KeenableKeyResolver;
+  declare apiKey: string | undefined;
   declare onUsage: ((usage: unknown, observed: number) => void) | undefined;
 
-  constructor({ settings, onUsage }: KeenableProviderOptions) {
+  constructor({ settings, resolveKey, apiKey, onUsage }: KeenableProviderOptions) {
     this.settings = settings;
+    this.resolveKey = resolveKey;
+    this.apiKey = apiKey;
     this.onUsage = onUsage;
+  }
+
+  private accountApiKey(config: KeenableRouterSettings['keenable']): string | undefined {
+    if (this.apiKey === undefined || this.apiKey.trim().length === 0) return undefined;
+    return config.baseURL.replace(/\/+$/u, '') === KEENABLE_OFFICIAL_BASE_URL ? this.apiKey : undefined;
   }
 
   get id() {
@@ -136,8 +153,8 @@ export class KeenableProvider {
   }
   get description() {
     return {
-      en: 'Keyless-capable search and clean Markdown fetch through Keenable.',
-      zh: 'Keenable 搜索与干净 Markdown 抓取，可匿名使用。',
+      en: 'Keenable search and clean Markdown fetch; proven monthly free allowance first, otherwise keyless.',
+      zh: 'Keenable 搜索与干净 Markdown 抓取；能确认月度免费额度时优先使用，否则免密钥。',
     };
   }
 
@@ -152,6 +169,7 @@ export class KeenableProvider {
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const settings = this.settings();
     const config = settings.keenable;
+    const apiKey = this.accountApiKey(config);
     const { syntax } = resolveRouting(request, settings, Date.now());
     const body: Record<string, unknown> = {
       query: queryWithoutOperators(request.query, syntax),
@@ -166,13 +184,15 @@ export class KeenableProvider {
     }
     const observed = nextUsageObservation();
     const result = await callKeenable({
-      url: endpoint(config.baseURL, '/v1/search'),
+      url: endpoint(config.baseURL, '/v1/search', apiKey !== undefined),
       method: 'POST',
       body,
       signal,
       settings,
       operation: 'search',
       label: 'Keenable search',
+      apiKey,
+      redirect: apiKey === undefined ? 'follow' : 'error',
       map: (data) => onlyDomainSources(mapKeenableSearch(data, settings.maxSnippetChars), syntax.site),
     });
     if (isRecord(result)) this.onUsage?.(result.usage, observed);
@@ -182,12 +202,13 @@ export class KeenableProvider {
   async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
     const settings = this.settings();
     const config = settings.keenable;
+    const apiKey = this.accountApiKey(config);
     if (!isHTTPURL(request.url)) throw webError('Keenable fetch requires an absolute HTTP(S) URL', 'WEB_INVALID_URL');
     const maxChars = Math.min(settings.maxFetchChars, 199999);
     const body = { urls: [request.url], content: { max_chars: maxChars + 1 }, retrieval: { max_age_hours: 0 } };
     const observed = nextUsageObservation();
     const result = await callKeenable({
-      url: endpoint(config.baseURL, '/v1/fetch'),
+      url: endpoint(config.baseURL, '/v1/fetch', apiKey !== undefined),
       method: 'POST',
       body,
       signal,
@@ -195,6 +216,8 @@ export class KeenableProvider {
       operation: 'fetch',
       label: 'Keenable fetch',
       isFetch: true,
+      apiKey,
+      redirect: apiKey === undefined ? 'follow' : 'error',
       map: (data) => {
         const page = isRecord(data) && Array.isArray(data.results) ? data.results[0] : undefined;
         if (page === null || typeof page !== 'object') throw webError('response.results has no page', 'WEB_INVALID_RESPONSE');

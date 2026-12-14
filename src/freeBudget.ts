@@ -1,7 +1,16 @@
 import type { Clock } from './deadline.ts';
 import type { AttemptContext, AttemptGuard, AttemptGuardDecision } from './providerRunner.ts';
 import type { KeyPreflightHandle } from './keyring.ts';
+import { classifyFailure } from './errors.ts';
 import { fetchProviderQuota, tavilyAccountFreeRemaining, type parseTavilyQuota } from './quota.ts';
+import {
+  evaluateKeenableMonthlyFree,
+  fetchKeenableBilling,
+  fetchKeenableMonthlyUsage,
+  KEENABLE_FREE_SAFETY_MARGIN_UNITS,
+  KEENABLE_MONTHLY_FREE_UNITS,
+  type KeenableFreeOperation,
+} from './keenableFree.ts';
 import {
   availableQuota,
   beijingDayKey,
@@ -15,7 +24,7 @@ import {
   reserveQuota,
   type QuotaReservation,
 } from './quotaStore.ts';
-import { quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from './quotaIdentity.ts';
+import { KEENABLE_OFFICIAL_BASE_URL, quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from './quotaIdentity.ts';
 import type { HealthSettings } from './probe.ts';
 import { providerSettings } from './settings.ts';
 import { hasHan } from './text.ts';
@@ -254,6 +263,135 @@ export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
   return { beforeKey };
 }
 
+export interface KeenableKeyPreflightOptions {
+  readonly settings: () => HealthSettings;
+  readonly clock: Clock;
+  readonly quotaRefreshWindowMs?: number;
+  readonly reservationTtlMs?: number;
+  readonly failureCooldownMs?: number;
+}
+
+interface KeenableProbe {
+  readonly usage: unknown;
+  readonly billing: unknown;
+  readonly at: number;
+  readonly period: string;
+}
+
+export function createKeenableKeyPreflight(options: KeenableKeyPreflightOptions) {
+  const refreshWindowMs = options.quotaRefreshWindowMs ?? 300_000;
+  const reservationTtlMs = options.reservationTtlMs ?? 120_000;
+  const failureCooldownMs = options.failureCooldownMs ?? 300_000;
+  const probes = new Map<string, KeenableProbe>();
+  const probesInFlight = new Map<string, Promise<KeenableProbe>>();
+  const probeFailureUntil = new Map<string, number>();
+  let sharedQuotaBlockedUntil = 0;
+
+  const probeOnce = async (identity: string, key: string, now: number, signal?: AbortSignal): Promise<KeenableProbe> => {
+    const active = probesInFlight.get(identity);
+    if (active !== undefined) return active;
+    const pending = (async (): Promise<KeenableProbe> => {
+      const usage = await fetchKeenableMonthlyUsage({ apiKey: key, now, signal });
+      const billing = await fetchKeenableBilling({ apiKey: key, signal });
+      return { usage, billing, at: options.clock(), period: keenablePeriodKey(now) };
+    })();
+    probesInFlight.set(identity, pending);
+    try {
+      const probe = await pending;
+      probes.set(identity, probe);
+      probeFailureUntil.delete(identity);
+      return probe;
+    } catch (error) {
+      probeFailureUntil.set(identity, options.clock() + failureCooldownMs);
+      throw error;
+    } finally {
+      if (probesInFlight.get(identity) === pending) probesInFlight.delete(identity);
+    }
+  };
+
+  const beforeKey = async (key: string, method: string, args: readonly unknown[]): Promise<KeyPreflightHandle | null> => {
+    const signal = signalOf(args);
+    if (signal?.aborted) throw signal.reason ?? new Error('aborted');
+    const operation: KeenableFreeOperation | undefined = method === 'search' ? 'search' : method === 'fetch' ? 'fetch' : undefined;
+    if (operation === undefined) return null;
+    const config = providerSettings(options.settings(), 'keenable');
+    if (config?.enabled === false) return null;
+    const baseURL = typeof config?.baseURL === 'string' ? config.baseURL.replace(/\/+$/u, '') : '';
+    if (baseURL !== KEENABLE_OFFICIAL_BASE_URL || key.trim().length === 0) return null;
+    if (options.clock() < sharedQuotaBlockedUntil) return null;
+
+    const now = options.clock();
+    const identity = quotaIdentityFor('keenable', KEENABLE_OFFICIAL_BASE_URL, key);
+    let probe = probes.get(identity);
+    const trusted = probe !== undefined && probe.period === keenablePeriodKey(now) && now - probe.at < refreshWindowMs;
+    if (!trusted) {
+      if ((probeFailureUntil.get(identity) ?? 0) > now) return null;
+      try {
+        probe = await probeOnce(identity, key, now, signal);
+      } catch (error) {
+        if (signal?.aborted) throw signal.reason ?? error;
+        if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
+        return null;
+      }
+      if (signal?.aborted) throw signal.reason ?? new Error('aborted');
+    }
+    if (probe === undefined) return null;
+
+    const request = isRecord(args[0]) ? args[0] : undefined;
+    const evaluation = evaluateKeenableMonthlyFree({
+      usage: probe.usage,
+      billing: probe.billing,
+      operation,
+      maxResults: typeof request?.maxResults === 'number' ? request.maxResults : undefined,
+      now: options.clock(),
+    });
+    if (!evaluation.eligible || evaluation.used === undefined || evaluation.remaining === undefined) return null;
+
+    const observedAt = options.clock();
+    recordQuotaObservation({
+      providerId: 'keenable',
+      identity,
+      bucket: 'monthly',
+      period: evaluation.window.period,
+      remaining: evaluation.remaining,
+      limit: KEENABLE_MONTHLY_FREE_UNITS,
+      used: evaluation.used,
+      at: observedAt,
+      observed: nextUsageObservation(),
+      freeEligible: true,
+      reason: evaluation.reason,
+    });
+    const available = availableQuota('keenable', 'monthly', evaluation.window.period, observedAt, identity);
+    if (available === undefined || available <= KEENABLE_FREE_SAFETY_MARGIN_UNITS) return null;
+    const reservation = reserveQuota({
+      providerId: 'keenable',
+      bucket: 'monthly',
+      period: evaluation.window.period,
+      amount: 1,
+      now: observedAt,
+      ttlMs: reservationTtlMs,
+      identity,
+    });
+    if (reservation === undefined) return null;
+    return {
+      token: reservation,
+      commit: (token) => commitQuotaReservation((token as QuotaReservation).id, options.clock()),
+      release: (token, error) => {
+        const held = token as QuotaReservation;
+        if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
+        quarantineQuotaReservation(held.id, options.clock() + failureCooldownMs);
+      },
+    };
+  };
+
+  return { beforeKey };
+}
+
+function keenablePeriodKey(now: number): string {
+  const date = new Date(now);
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
 export interface TavilyKeyPreflightOptions {
   readonly settings: () => HealthSettings;
   readonly clock: Clock;
@@ -288,22 +426,13 @@ function signalOf(args: readonly unknown[]): AbortSignal | undefined {
   return undefined;
 }
 
-function wasInterrupted(error: unknown): boolean {
-  if (error === null || typeof error !== 'object') return false;
-  const code = 'code' in error ? error.code : undefined;
-  if (code === 'WEB_ABORTED' || code === 'WEB_FETCH_TIMEOUT') return true;
-  const name = 'name' in error ? error.name : undefined;
-  if (name === 'AbortError' || name === 'TimeoutError') return true;
-  const message = error instanceof Error ? error.message : '';
-  return /timed out/iu.test(message) || /aborted/iu.test(message);
-}
-
 export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
   const refreshWindowMs = options.quotaRefreshWindowMs ?? 60_000;
   const reservationTtlMs = options.reservationTtlMs ?? 120_000;
   const failureCooldownMs = options.failureCooldownMs ?? 300_000;
   const probesInFlight = new Map<string, Promise<TavilyReading>>();
   const probeFailureUntil = new Map<string, number>();
+  let sharedQuotaBlockedUntil = 0;
 
   const probeOnce = async (key: string, identity: string, signal?: AbortSignal): Promise<TavilyReading> => {
     const active = probesInFlight.get(identity);
@@ -338,6 +467,7 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
     if (config?.enabled === false) return null;
     const baseURL = typeof config?.baseURL === 'string' ? config.baseURL : '';
     if (baseURL !== TAVILY_OFFICIAL_BASE_URL) return null;
+    if (options.clock() < sharedQuotaBlockedUntil) return null;
     const identity = quotaIdentityFor('tavily', baseURL, key);
     const amount = tavilyPointAmount(method, args);
     const initiatedAt = options.clock();
@@ -350,8 +480,9 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
       let reading: TavilyReading;
       try {
         reading = await probeOnce(key, identity, signal);
-      } catch {
+      } catch (error) {
         if (signal?.aborted) throw signal.reason ?? new Error('aborted');
+        if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
         return null;
       }
       if (signal?.aborted) throw signal.reason ?? new Error('aborted');
@@ -390,8 +521,8 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
       commit: (token) => commitQuotaReservation((token as QuotaReservation).id, options.clock()),
       release: (token, error) => {
         const held = token as QuotaReservation;
-        if (wasInterrupted(error)) releaseQuotaReservation(held.id);
-        else quarantineQuotaReservation(held.id, options.clock() + failureCooldownMs);
+        if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
+        quarantineQuotaReservation(held.id, options.clock() + failureCooldownMs);
       },
     };
   };

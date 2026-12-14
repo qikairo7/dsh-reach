@@ -448,7 +448,9 @@ export async function c570TavilyRegisteredFreeAssembly() {
   let calls = [];
   let sequence = 0;
   let usageFor = () => ({});
-  let failFirstSearch = false;
+  let failSearchStatus = 0;
+  let failUsageForA = false;
+  let holdFirstSearch = false;
   const json = (body, status = 200, headers = {}) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
   const usageBody = (remaining, overrides = {}) => ({
@@ -474,11 +476,21 @@ export async function c570TavilyRegisteredFreeAssembly() {
     sequence += 1;
     calls.push({ method: init.method ?? 'GET', host: parsed.host, path: parsed.pathname, redirect: init.redirect, headers, body });
     const authorization = headers.authorization?.replace(/^Bearer\s+/u, '') ?? null;
-    if (parsed.pathname === '/usage') return json(usageFor(authorization));
+    if (parsed.pathname === '/usage') {
+      if (failUsageForA && authorization === 'contract-key-a') return json({ detail: 'synthetic unauthorized' }, 401);
+      return json(usageFor(authorization));
+    }
     if (parsed.pathname === '/search') {
-      if (failFirstSearch) {
-        failFirstSearch = false;
-        return json({ detail: 'synthetic quota exhausted' }, 429, { 'retry-after': '1' });
+      if (holdFirstSearch) {
+        holdFirstSearch = false;
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+        });
+      }
+      if (failSearchStatus !== 0) {
+        const status = failSearchStatus;
+        failSearchStatus = 0;
+        return json({ detail: 'synthetic search failure' }, status, status === 429 ? { 'retry-after': '1' } : {});
       }
       return json({
         answer: '',
@@ -534,7 +546,7 @@ export async function c570TavilyRegisteredFreeAssembly() {
     fetchCacheTtlMs: 60_000,
     fetchCacheMaxEntries: 10,
   };
-  const assemble = () => {
+  const assemble = (overrides = {}) => {
     const search = [];
     const fetched = [];
     const ctx = {
@@ -553,7 +565,7 @@ export async function c570TavilyRegisteredFreeAssembly() {
       },
       logger: () => ({ debug() {}, warn() {} }),
     };
-    apply(ctx, config);
+    apply(ctx, { ...config, ...overrides });
     return {
       tavilySearch: search.find((provider) => provider.id === 'tavily'),
       tavilyFetch: fetched.find((provider) => provider.id === 'tavily'),
@@ -606,14 +618,33 @@ export async function c570TavilyRegisteredFreeAssembly() {
     usageFor = () => usageBody(5);
     process.env[keyRef] = 'contract-key-a';
     process.env[`${keyRef}_2`] = 'contract-key-b';
-    failFirstSearch = true;
+    failSearchStatus = 401;
     reset();
     const rotated = assemble();
-    await rotated.tavilySearch.search({ query: 'rotate after quota failure', maxResults: 1 });
+    await rotated.tavilySearch.search({ query: 'rotate after auth failure', maxResults: 1 });
     assert.deepEqual(
       calls.map((call) => `${call.path}:${authOf(call)}`),
       ['/usage:contract-key-a', '/search:contract-key-a', '/usage:contract-key-b', '/search:contract-key-b'],
-      'C570 a quota failure must rotate to the next captured key with its own usage probe',
+      'C570 an auth failure must rotate to the next captured key with its own usage probe',
+    );
+    failUsageForA = true;
+    reset();
+    const probed = assemble();
+    await probed.tavilySearch.search({ query: 'rotate after usage probe failure', maxResults: 1 });
+    assert.deepEqual(
+      calls.map((call) => `${call.path}:${authOf(call)}`),
+      ['/usage:contract-key-a', '/usage:contract-key-b', '/search:contract-key-b'],
+      'C570 a usage probe failure must not send a business request for the failed key',
+    );
+    failUsageForA = false;
+    failSearchStatus = 429;
+    reset();
+    const quotaBlocked = assemble();
+    await quotaBlocked.tavilySearch.search({ query: 'quota failure blocks rotation', maxResults: 1 });
+    assert.deepEqual(
+      calls.map((call) => `${call.path}:${authOf(call)}`),
+      ['/usage:contract-key-a', '/search:contract-key-a', '/search:null'],
+      'C570 a quota failure must block key rotation and fall back anonymously once',
     );
     delete process.env[`${keyRef}_2`];
 
@@ -645,6 +676,25 @@ export async function c570TavilyRegisteredFreeAssembly() {
       'C570 the same page must not reuse the previous key fetch',
     );
     assert.notEqual(fetchA.body.content, fetchB.body.content, 'C570 fetch B reused the account A result');
+    usageFor = () => usageBody(5);
+    process.env[keyRef] = 'contract-key-a';
+    reset();
+    holdFirstSearch = true;
+    const timed = assemble({ requestTimeoutMs: 20 });
+    const timedOutcome = await timed.tavilySearch.search({ query: 'sent timeout quarantine', maxResults: 1 }).then(
+      (value) => ({ value }),
+      (error) => ({ error }),
+    );
+    assert.ok(timedOutcome.error !== undefined, 'C570 the held keyed search must time out');
+    const keyedSearchCalls = calls.filter((call) => call.path === '/search');
+    assert.equal(keyedSearchCalls.length, 1, 'C570 the timed-out keyed search must not be retried with authorization');
+    assert.equal(authOf(keyedSearchCalls[0]), 'contract-key-a', 'C570 the timed-out search must be the keyed attempt');
+    const afterTimeout = await timed.tavilySearch.search({ query: 'after timeout quarantine', maxResults: 1 });
+    const allSearchCalls = calls.filter((call) => call.path === '/search');
+    assert.equal(allSearchCalls.length, 2, 'C570 the quarantined identity must send only the anonymous fallback');
+    assert.equal(authOf(allSearchCalls[1]), null, 'C570 the post-timeout search must not reuse the quarantined credit');
+    assert.equal(allSearchCalls[1].headers['x-tavily-access-mode'], 'keyless', 'C570 the post-timeout search must stay keyless');
+    assert.ok(afterTimeout.sources.length > 0, 'C570 the anonymous fallback must return sources');
     return 'domain search spends the single proven credit, unknown paygo stays anonymous, same-reference swaps isolate search and fetch';
   } finally {
     globalThis.fetch = originalFetch;

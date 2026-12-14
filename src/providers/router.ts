@@ -17,7 +17,7 @@ import { fetchCacheKey, searchCacheKey } from '../cacheKey.ts';
 import { realtimeSearch } from '../realtime.ts';
 import type { RealtimeSettings } from '../realtime.ts';
 import type { KeyResolver } from '../credentials.ts';
-import { quotaFamily, quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from '../quotaIdentity.ts';
+import { KEENABLE_OFFICIAL_BASE_URL, quotaFamily, quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from '../quotaIdentity.ts';
 import { providerSettings } from '../settings.ts';
 import { fetchDeadlineMs, internalDeadlineMs, isInternalDeadline, remainingMs } from '../deadline.ts';
 import {
@@ -199,7 +199,7 @@ async function credentialSegmentFor(
 ): Promise<string> {
   if (resolveKey === undefined) return '';
   const segments: string[] = [];
-  for (const providerId of ['zhihu', 'tavily'] as const) {
+  for (const providerId of ['zhihu', 'tavily', 'keenable'] as const) {
     const registered = providerId in providers || (providerId === 'zhihu' && 'zhihu-site' in providers);
     if (!registered) continue;
     const config = providerSettings(settings, providerId) as { readonly apiKeyEnv?: unknown; readonly baseURL?: unknown } | undefined;
@@ -207,6 +207,7 @@ async function credentialSegmentFor(
     if (!reference) continue;
     const baseURL = typeof config?.baseURL === 'string' ? config.baseURL : '';
     if (providerId === 'tavily' && baseURL !== TAVILY_OFFICIAL_BASE_URL) continue;
+    if (providerId === 'keenable' && baseURL !== KEENABLE_OFFICIAL_BASE_URL) continue;
     let values: readonly (string | undefined)[];
     try {
       values = typeof resolveKey.all === 'function' ? await resolveKey.all(reference) : [await resolveKey(reference)];

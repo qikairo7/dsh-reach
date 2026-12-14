@@ -2,7 +2,7 @@
 
 import { crawl4aiProvider } from '../../src/providers/crawl4ai.ts';
 import { ZhihuProvider } from '../../src/providers/zhihu.ts';
-import { createZhihuKeyPreflight } from '../../src/freeBudget.ts';
+import { createKeenableKeyPreflight, createZhihuKeyPreflight } from '../../src/freeBudget.ts';
 import { createKeyResolver } from '../../src/credentials.ts';
 import { apply, createProviders } from '../../src/index.ts';
 import { fetchProviderQuota, parseCrawl4aiQuota } from '../../src/quota.ts';
@@ -1381,6 +1381,199 @@ invariant('C557', async () => {
   equal(legacy.slot, undefined, 'the no-slot entry must keep the legacy response shape');
   equal(legacy.global?.remaining, 3, 'the no-slot entry must keep returning the normal quota');
   equal(requests.length - legacyBefore, 1, 'the no-slot entry must keep its existing one-request behavior');
+});
+
+invariant('C559', async () => {
+  const fixedNow = Date.UTC(2026, 11, 14, 12, 0, 0);
+  const keenablePrice = (sku, amountDecimal) => ({
+    sku,
+    unit: sku.startsWith('fetch') ? 'page' : sku === 'search.extra_result' ? 'result' : 'search',
+    unit_price: { amount: Number(amountDecimal), amount_decimal: amountDecimal, currency: 'usd' },
+    list_unit_price: { amount: Number(amountDecimal), amount_decimal: amountDecimal, currency: 'usd' },
+    source: 'list',
+  });
+  const keenableBilling = (prices) => ({
+    object: 'billing',
+    prices,
+    account: {
+      balance: { available: { amount: 400, amount_decimal: '400', currency: 'usd' } },
+      billing_url: 'https://invalid.example/billing',
+      as_of: '2026-12-14T00:00:00.000Z',
+    },
+  });
+  const standardBilling = () =>
+    keenableBilling([
+      keenablePrice('search.pro', '0.004'),
+      keenablePrice('search.realtime', '0.004'),
+      keenablePrice('search.extra_result', '0'),
+      keenablePrice('fetch.live', '0.004'),
+    ]);
+  const keenableUsage = (creditsTotal, from = '2026-12-01', to = '2026-12-14', days = 14) => ({
+    from,
+    to,
+    days,
+    keys: [
+      {
+        key_id: 'synthetic-key-id',
+        label: 'synthetic',
+        display: null,
+        revoked: false,
+        total: creditsTotal,
+        credits_total: creditsTotal,
+        daily: [
+          {
+            date: to,
+            search: creditsTotal,
+            fetch: 0,
+            select: 0,
+            extract: 0,
+            credits: { search: creditsTotal, fetch: 0, select: 0, extract: 0 },
+          },
+        ],
+      },
+    ],
+  });
+  const keenableSettings =
+    (baseURL = 'https://api.keenable.ai') =>
+    () => ({
+      keenable: { enabled: true, apiKeyEnv: 'SYNTHETIC_KEENABLE_KEY', baseURL },
+    });
+  const routeKeenableMeta = (usageBody, billingBody) => (url) => {
+    if (String(url).includes('/v1/usage')) return jsonResponse(usageBody);
+    if (String(url).includes('/v1/billing')) return jsonResponse(billingBody);
+    return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+  };
+
+  responder = routeKeenableMeta(keenableUsage(98_999), standardBilling());
+  const directPreflight = createKeenableKeyPreflight({ settings: keenableSettings(), clock: () => fixedNow });
+  const handles = await Promise.all([
+    directPreflight.beforeKey('synthetic-keenable-a', 'search', [{ query: 'synthetic', maxResults: 10 }]),
+    directPreflight.beforeKey('synthetic-keenable-b', 'search', [{ query: 'synthetic', maxResults: 10 }]),
+  ]);
+  equal(handles.filter((handle) => handle !== null).length, 1, 'Keenable must reserve only down to the safety margin across keys');
+  const reservedHandle = handles.find((handle) => handle !== null);
+  reservedHandle.commit(reservedHandle.token);
+  const afterCommit = await directPreflight.beforeKey('synthetic-keenable-a', 'search', [{ query: 'synthetic', maxResults: 10 }]);
+  equal(afterCommit, null, 'a committed unit at the Keenable safety margin must not be reused');
+
+  responder = routeKeenableMeta(keenableUsage(99_000), standardBilling());
+  const marginPreflight = createKeenableKeyPreflight({ settings: keenableSettings(), clock: () => fixedNow });
+  equal(
+    await marginPreflight.beforeKey('synthetic-keenable-c', 'search', [{ query: 'synthetic', maxResults: 10 }]),
+    null,
+    'Keenable inside the safety margin must return null for anonymous fallback',
+  );
+
+  responder = routeKeenableMeta(
+    keenableUsage(5),
+    keenableBilling([
+      { ...keenablePrice('search.pro', '0.004'), source: 'contract' },
+      keenablePrice('search.realtime', '0.004'),
+      keenablePrice('search.extra_result', '0'),
+      keenablePrice('fetch.live', '0.004'),
+    ]),
+  );
+  const contractPreflight = createKeenableKeyPreflight({ settings: keenableSettings(), clock: () => fixedNow });
+  equal(
+    await contractPreflight.beforeKey('synthetic-keenable-d', 'search', [{ query: 'synthetic', maxResults: 10 }]),
+    null,
+    'a contract Keenable price must return null for anonymous fallback',
+  );
+
+  const businessCalls = [];
+  const routeBusiness = (usageBody) => (url, init) => {
+    const parsed = new URL(String(url));
+    if (parsed.pathname === '/v1/usage') return jsonResponse(usageBody);
+    if (parsed.pathname === '/v1/billing') return jsonResponse(standardBilling());
+    businessCalls.push({
+      path: parsed.pathname,
+      apiKey: new Headers(init?.headers).get('x-api-key'),
+      redirect: init?.redirect,
+    });
+    if (parsed.pathname === '/v1/search' || parsed.pathname === '/v1/search/public') {
+      return jsonResponse({
+        results: [{ title: 'Example', url: 'https://example.com/a', snippet: 'ok' }],
+        usage: { sku: 'search.pro', amount: 1, credits: 1, paid: false, credits_remaining: 99995 },
+      });
+    }
+    if (parsed.pathname === '/v1/fetch' || parsed.pathname === '/v1/fetch/public') {
+      return jsonResponse({
+        results: [{ url: 'https://example.com/a', title: 'Example', content: '# Example\n\nok' }],
+        usage: { sku: 'fetch.live', amount: 1, credits: 1, paid: false, credits_remaining: 99994 },
+      });
+    }
+    return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+  };
+  const realNow = new Date();
+  const realFrom = `${realNow.getUTCFullYear()}-${String(realNow.getUTCMonth() + 1).padStart(2, '0')}-01`;
+  const realTo = realNow.toISOString().slice(0, 10);
+  const providerSettingsFor = (envName, baseURL = 'https://api.keenable.ai') =>
+    resolveSettings({ keenableEnabled: true, keenableApiKeyEnv: envName, keenableBaseURL: baseURL });
+  const providerFor = (envName, baseURL) =>
+    createProviders({ settings: () => providerSettingsFor(envName, baseURL), resolveKey: createKeyResolver({}) }).keenable;
+
+  await withEnv('C559_KEENABLE_KEY', 'synthetic-keenable-provider-key', async () => {
+    responder = routeBusiness(keenableUsage(5, realFrom, realTo, realNow.getUTCDate()));
+    const provider = providerFor('C559_KEENABLE_KEY');
+    const searched = await provider.search({ query: 'synthetic', maxResults: 10 });
+    equal(searched.sources.length, 1, 'the eligible Keenable search must return mapped sources');
+    equal(businessCalls.length, 1, 'the eligible Keenable search must send one business request');
+    equal(businessCalls[0].path, '/v1/search', 'the eligible Keenable search must use the keyed official path');
+    equal(businessCalls[0].apiKey, 'synthetic-keenable-provider-key', 'the eligible Keenable search must use its candidate key');
+    equal(businessCalls[0].redirect, 'error', 'the eligible Keenable search must reject redirects');
+    const fetched = await provider.fetch({ url: 'https://example.com/a' });
+    ok(String(fetched.body?.content ?? '').includes('ok'), 'the eligible Keenable fetch must return mapped content');
+    equal(businessCalls.length, 2, 'the eligible Keenable fetch must send one business request');
+    equal(businessCalls[1].path, '/v1/fetch', 'the eligible Keenable fetch must use the keyed official path');
+    equal(businessCalls[1].redirect, 'error', 'the eligible Keenable fetch must reject redirects');
+  });
+
+  businessCalls.length = 0;
+  await withEnv('C559_KEENABLE_KEY_2', 'synthetic-keenable-exhausted-key', async () => {
+    responder = routeBusiness(keenableUsage(100_000, realFrom, realTo, realNow.getUTCDate()));
+    const searched = await providerFor('C559_KEENABLE_KEY_2').search({ query: 'synthetic', maxResults: 10 });
+    equal(searched.sources.length, 1, 'the exhausted Keenable search must fall back once to anonymous');
+    equal(businessCalls.length, 1, 'the exhausted Keenable search must send exactly one anonymous fallback');
+    equal(businessCalls[0].path, '/v1/search/public', 'an exhausted Keenable allowance must keep the anonymous path');
+    equal(businessCalls[0].apiKey, null, 'the anonymous Keenable fallback must not send a key');
+  });
+
+  businessCalls.length = 0;
+  await withEnv('C559_KEENABLE_KEY_3', 'synthetic-keenable-custom-key', async () => {
+    responder = routeBusiness(keenableUsage(5, realFrom, realTo, realNow.getUTCDate()));
+    const probeCount = () => requests.filter((request) => request.url.includes('/v1/usage') || request.url.includes('/v1/billing')).length;
+    const probesBefore = probeCount();
+    const searched = await providerFor('C559_KEENABLE_KEY_3', 'https://wrong.invalid').search({
+      query: 'synthetic',
+      maxResults: 10,
+    });
+    equal(searched.sources.length, 1, 'a custom Keenable address must fall back to its anonymous provider');
+    equal(businessCalls.length, 1, 'a custom Keenable address must send exactly one anonymous business request');
+    equal(businessCalls[0].path, '/v1/search/public', 'a custom Keenable address must not use the keyed path');
+    equal(businessCalls[0].apiKey, null, 'a custom Keenable address must not receive a key');
+    equal(probeCount(), probesBefore, 'a custom Keenable address must not receive account probes');
+  });
+  clearProviderUsage('keenable');
+  responder = routeKeenableMeta(keenableUsage(5), standardBilling());
+  const releasePreflight = createKeenableKeyPreflight({ settings: keenableSettings(), clock: () => fixedNow });
+  const releaseRequest = { query: 'synthetic', maxResults: 10, freeAccess: 'keyless' };
+  const timedOut = await releasePreflight.beforeKey('synthetic-keenable-timeout', 'search', [releaseRequest]);
+  ok(timedOut !== null, 'the eligible Keenable candidate must reserve before the timeout case');
+  timedOut.release(timedOut.token, new Error('Keenable search timed out after 1000 ms'));
+  const afterTimeoutRequest = { query: 'synthetic', maxResults: 10, freeAccess: 'keyless' };
+  const afterTimeout = await releasePreflight.beforeKey('synthetic-keenable-timeout', 'search', [afterTimeoutRequest]);
+  equal(afterTimeout, null, 'a sent Keenable request with an unknown outcome must quarantine instead of restoring credit');
+  const quotaPreflight = createKeenableKeyPreflight({ settings: keenableSettings(), clock: () => fixedNow });
+  const quotaRequest = { query: 'synthetic', maxResults: 10, freeAccess: 'keyless' };
+  const quotaHandled = await quotaPreflight.beforeKey('synthetic-keenable-quota-a', 'search', [quotaRequest]);
+  ok(quotaHandled !== null, 'the quota case must reserve before the rate-limit case');
+  quotaHandled.release(quotaHandled.token, Object.assign(new Error('rate limited'), { status: 429 }));
+  const requestsBeforeShared = requests.length;
+  const otherKeyRequest = { query: 'synthetic', maxResults: 10, freeAccess: 'keyless' };
+  const otherKey = await quotaPreflight.beforeKey('synthetic-keenable-quota-b', 'search', [otherKeyRequest]);
+  equal(otherKey, null, 'an organization quota failure must not be evaded by rotating keys');
+  equal(requests.length, requestsBeforeShared, 'a shared quota block must not probe or send for another key');
+  responder = () => jsonResponse({});
 });
 
 await runChecks(CASES.map(({ id, body }) => [id, body]));
