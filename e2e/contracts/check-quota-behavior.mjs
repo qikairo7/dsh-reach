@@ -802,8 +802,7 @@ invariant('C552', async () => {
   clearProviderUsage('zhihu');
 });
 
-const assemblyKeyByRef = { ZHIHU_API_KEY: 'key-a' };
-const makeAssemblyZhihu = (registered) => {
+const makeAssemblyZhihu = (registered, keysByRef) => {
   registered.clear();
   const ctx = {
     web: {
@@ -815,7 +814,7 @@ const makeAssemblyZhihu = (registered) => {
     credentials: {
       resolve: async (reference) => {
         const name = String(reference ?? '').trim();
-        return assemblyKeyByRef[name] === undefined ? undefined : { value: assemblyKeyByRef[name] };
+        return keysByRef[name] === undefined ? undefined : { value: keysByRef[name] };
       },
     },
     get: () => ({ startedBundles: ['@deepseek-ai/dsh-tool-web'] }),
@@ -879,19 +878,20 @@ const runAssemblySearch = async (provider, query = 'rotation assembly probe') =>
 
 invariant('C553', async () => {
   const registered = new Map();
+  const assemblyKeys = { ZHIHU_API_KEY: 'key-a' };
   const previousAllowPrivate = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
   process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = '0';
   try {
     clearProviderUsage('zhihu');
-    assemblyKeyByRef.ZHIHU_API_KEY = 'key-a';
-    assemblyKeyByRef.ZHIHU_API_KEY_2 = 'key-b';
+    assemblyKeys.ZHIHU_API_KEY = 'key-a';
+    assemblyKeys.ZHIHU_API_KEY_2 = 'key-b';
     responder = (url, init) => {
       const authorization = new Headers(init?.headers).get('authorization');
       if (String(url).includes('/api/v1/quota')) return quotaResponse(authorization === 'Bearer key-a' ? 0 : 5);
       if (String(url).includes('/global_search')) return assemblySearchBody();
       return jsonResponse({ error: 'unexpected synthetic request' }, 599);
     };
-    let provider = makeAssemblyZhihu(registered);
+    let provider = makeAssemblyZhihu(registered, assemblyKeys);
     let before = requests.length;
     let result = await runAssemblySearch(provider);
     ok(
@@ -910,7 +910,7 @@ invariant('C553', async () => {
       if (String(url).includes('/global_search')) return assemblySearchBody();
       return jsonResponse({ error: 'unexpected synthetic request' }, 599);
     };
-    provider = makeAssemblyZhihu(registered);
+    provider = makeAssemblyZhihu(registered, assemblyKeys);
     before = requests.length;
     result = await runAssemblySearch(provider);
     ok(
@@ -923,14 +923,14 @@ invariant('C553', async () => {
       1,
       'the funded second key must receive the search when the first is unverified',
     );
-    delete assemblyKeyByRef.ZHIHU_API_KEY_2;
+    delete assemblyKeys.ZHIHU_API_KEY_2;
     clearProviderUsage('zhihu');
     responder = (url) => {
       if (String(url).includes('/api/v1/quota')) return quotaResponse(5);
       if (String(url).includes('/global_search')) return assemblySearchBody();
       return jsonResponse({ error: 'unexpected synthetic request' }, 599);
     };
-    provider = makeAssemblyZhihu(registered);
+    provider = makeAssemblyZhihu(registered, assemblyKeys);
     await fetchProviderQuota('zhihu', {
       settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL: 'https://developer.zhihu.com' } }),
       resolveKey: async () => 'key-a',
@@ -941,7 +941,7 @@ invariant('C553', async () => {
     ok(result.error === undefined, `a trusted positive first key must search directly, saw ${result.error?.code ?? result.error}`);
     equal(sentTo(before, '/api/v1/quota', 'Bearer key-a'), 0, 'a trusted bucket must not add a quota probe to a normal request');
     equal(sentTo(before, '/global_search', 'Bearer key-a'), 1, 'a trusted positive first key must send exactly one search');
-    assemblyKeyByRef.ZHIHU_API_KEY_2 = 'key-b';
+    assemblyKeys.ZHIHU_API_KEY_2 = 'key-b';
     clearProviderUsage('zhihu');
     responder = (url, init) => {
       const authorization = new Headers(init?.headers).get('authorization');
@@ -962,7 +962,7 @@ invariant('C553', async () => {
         credentials: {
           resolve: async (reference) => {
             const name = String(reference ?? '').trim();
-            return assemblyKeyByRef[name] === undefined ? undefined : { value: assemblyKeyByRef[name] };
+            return assemblyKeys[name] === undefined ? undefined : { value: assemblyKeys[name] };
           },
         },
       }),
@@ -974,19 +974,20 @@ invariant('C553', async () => {
     if (previousAllowPrivate === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
     else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousAllowPrivate;
     responder = () => jsonResponse({});
-    delete assemblyKeyByRef.ZHIHU_API_KEY_2;
+    delete assemblyKeys.ZHIHU_API_KEY_2;
     clearProviderUsage('zhihu');
   }
 });
 
 invariant('C554', async () => {
   const registered = new Map();
+  const assemblyKeys = { ZHIHU_API_KEY: 'key-a' };
   const previousAllowPrivate = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
   process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = '0';
   const zhihuIdentity = (key) => quotaIdentityFor('zhihu', 'https://developer.zhihu.com', key);
   try {
-    assemblyKeyByRef.ZHIHU_API_KEY = 'key-a';
-    delete assemblyKeyByRef.ZHIHU_API_KEY_2;
+    assemblyKeys.ZHIHU_API_KEY = 'key-a';
+    delete assemblyKeys.ZHIHU_API_KEY_2;
     clearProviderUsage('zhihu');
     const pendingQuota = [];
     const pendingSearch = [];
@@ -995,7 +996,7 @@ invariant('C554', async () => {
       if (String(url).includes('/global_search')) return new Promise((resolve) => pendingSearch.push(resolve));
       return jsonResponse({ error: 'unexpected synthetic request' }, 599);
     };
-    let provider = makeAssemblyZhihu(registered);
+    let provider = makeAssemblyZhihu(registered, assemblyKeys);
     const first = runAssemblySearch(provider);
     const second = runAssemblySearch(provider);
     for (let spins = 0; spins < 10000 && pendingQuota.length === 0; spins += 1) {
@@ -1020,7 +1021,7 @@ invariant('C554', async () => {
       0,
       'the single credit must be spent exactly once',
     );
-    assemblyKeyByRef.ZHIHU_API_KEY_2 = 'key-b';
+    assemblyKeys.ZHIHU_API_KEY_2 = 'key-b';
     clearProviderUsage('zhihu');
     responder = (url, init) => {
       const authorization = new Headers(init?.headers).get('authorization');
@@ -1028,7 +1029,7 @@ invariant('C554', async () => {
       if (String(url).includes('/global_search')) return assemblySearchBody();
       return jsonResponse({ error: 'unexpected synthetic request' }, 599);
     };
-    provider = makeAssemblyZhihu(registered);
+    provider = makeAssemblyZhihu(registered, assemblyKeys);
     let before = requests.length;
     let result = await runAssemblySearch(provider, '知乎问题');
     ok(result.error === undefined, `a partial two-bucket reserve must release and rotate, saw ${result.error?.code ?? result.error}`);
@@ -1048,7 +1049,7 @@ invariant('C554', async () => {
       }
       return jsonResponse({ error: 'unexpected synthetic request' }, 599);
     };
-    provider = makeAssemblyZhihu(registered);
+    provider = makeAssemblyZhihu(registered, assemblyKeys);
     before = requests.length;
     result = await runAssemblySearch(provider);
     ok(result.error !== undefined, 'an exhausted second key must not be sent after the first key fails');
@@ -1064,7 +1065,7 @@ invariant('C554', async () => {
     if (previousAllowPrivate === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
     else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousAllowPrivate;
     responder = () => jsonResponse({});
-    delete assemblyKeyByRef.ZHIHU_API_KEY_2;
+    delete assemblyKeys.ZHIHU_API_KEY_2;
     clearProviderUsage('zhihu');
   }
 });
