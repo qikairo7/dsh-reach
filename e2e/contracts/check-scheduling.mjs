@@ -13,6 +13,7 @@ import { fetchProviderQuota } from '../../src/quota.ts';
 import { quotaIdentityFor } from '../../src/quotaIdentity.ts';
 import { readProviderUsage, recordProviderUsage } from '../../src/quotaStore.ts';
 import { equal, ok, same, runChecks } from '../../scripts/gates-lib.mjs';
+import { stubProvider } from './helpers/provider-fixtures.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -74,12 +75,6 @@ function record(log, kind, invoke, subject, extra = {}) {
 
 function quotaError(subject) {
   return Object.assign(new Error(`quota exhausted on ${subject}`), { status: 429, retryAfterMs: COOLDOWN_MS });
-}
-
-function stubProvider(id, search, extra = {}) {
-  const provider = { id, available: () => true, ready: async () => true, ...extra };
-  if (search) provider.search = search;
-  return provider;
 }
 
 function trackedRun(id, body, extra = {}) {

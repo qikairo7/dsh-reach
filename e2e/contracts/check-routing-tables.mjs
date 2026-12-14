@@ -34,6 +34,7 @@ import { ZhihuProvider, ZhihuSiteProvider, isZhihuHost } from '../../src/provide
 import { AutoFetchProvider, AutoSearchProvider } from '../../src/providers/router.ts';
 import { QualityEngine } from '../../src/quality.ts';
 import { equal, ok, same, JSON_BODY, withRecordingFetch, runChecks } from '../../scripts/gates-lib.mjs';
+import { stubProvider } from './helpers/provider-fixtures.mjs';
 import {
   activeCloudFetchOrder,
   activeFetchOrder,
@@ -108,12 +109,6 @@ function fakeSearch(result, calls = [], name = 'probe', { fail = false } = {}) {
       return typeof result === 'function' ? result() : result;
     },
   };
-}
-
-function stubProvider(id, search, extra = {}) {
-  const provider = { id, available: () => true, ready: async () => true, ...extra };
-  if (search !== null && search !== undefined) provider.search = search;
-  return provider;
 }
 
 function makeEngine({ settings, providers, embeddings, fetcher, debug }) {
@@ -2261,47 +2256,45 @@ async function c87SixCellOrderTable() {
   };
   const settingsOrders = ['keenable', 'anysearch'];
   const flippedSearches = ['anysearch', 'zhihu'];
-  await cell(
-    'fast / intentRouting off / Chinese',
-    routerSettings({ searchMode: 'fast', intentRouting: false, chineseSearchOrder: settingsOrders, defaultSearchOrder: flippedSearches }),
-    'DeepSeek 插件开发',
-    'keenable',
-  );
-  await cell(
-    'fast / intentRouting off / English',
-    routerSettings({ searchMode: 'fast', intentRouting: false, chineseSearchOrder: settingsOrders, defaultSearchOrder: flippedSearches }),
-    'quiet harbor',
-    'anysearch',
-  );
-  await cell(
-    'fast / intentRouting on / general intent',
-    routerSettings({ searchMode: 'fast', intentRouting: true, chineseSearchOrder: settingsOrders, defaultSearchOrder: settingsOrders }),
-    'quiet harbor',
-    'keenable',
-  );
-  await cell(
-    'fast / intentRouting on / technical intent',
-    routerSettings({
-      searchMode: 'fast',
-      intentRouting: true,
-      chineseSearchOrder: settingsOrders,
-      defaultSearchOrder: settingsOrders,
-    }),
-    'react useEffect 闭包陷阱',
-    'anysearch',
-  );
-  await cell(
-    'fast / intentRouting on / AI news',
-    routerSettings({ searchMode: 'fast', intentRouting: true, chineseSearchOrder: settingsOrders, defaultSearchOrder: settingsOrders }),
-    '2026年11月 AI 行业新闻',
-    'anysearch',
-  );
-  await cell(
-    'quality / general',
-    qualitySettings({ officialDocsEnabled: false, newsFreshnessEnabled: false, enrichEnabled: false }),
-    'quiet harbor',
-    'anysearch',
-  );
+  const cells = [
+    [
+      'fast / intentRouting off / Chinese',
+      routerSettings({ searchMode: 'fast', intentRouting: false, chineseSearchOrder: settingsOrders, defaultSearchOrder: flippedSearches }),
+      'DeepSeek 插件开发',
+      'keenable',
+    ],
+    [
+      'fast / intentRouting off / English',
+      routerSettings({ searchMode: 'fast', intentRouting: false, chineseSearchOrder: settingsOrders, defaultSearchOrder: flippedSearches }),
+      'quiet harbor',
+      'anysearch',
+    ],
+    [
+      'fast / intentRouting on / general intent',
+      routerSettings({ searchMode: 'fast', intentRouting: true, chineseSearchOrder: settingsOrders, defaultSearchOrder: settingsOrders }),
+      'quiet harbor',
+      'keenable',
+    ],
+    [
+      'fast / intentRouting on / technical intent',
+      routerSettings({ searchMode: 'fast', intentRouting: true, chineseSearchOrder: settingsOrders, defaultSearchOrder: settingsOrders }),
+      'react useEffect 闭包陷阱',
+      'anysearch',
+    ],
+    [
+      'fast / intentRouting on / AI news',
+      routerSettings({ searchMode: 'fast', intentRouting: true, chineseSearchOrder: settingsOrders, defaultSearchOrder: settingsOrders }),
+      '2026年11月 AI 行业新闻',
+      'anysearch',
+    ],
+    [
+      'quality / general',
+      qualitySettings({ officialDocsEnabled: false, newsFreshnessEnabled: false, enrichEnabled: false }),
+      'quiet harbor',
+      'anysearch',
+    ],
+  ];
+  for (const [label, settings, query, expectedFirst] of cells) await cell(label, settings, query, expectedFirst);
   equal(called.includes('zhihu'), false, 'quality general routing unexpectedly called Zhihu');
 }
 
