@@ -4,7 +4,7 @@ import { assertPublicHttpUrl } from '../host.ts';
 import { fetchPinned } from '../pinnedFetch.ts';
 import { cleanMarkdown, htmlToText, isGitHubHost } from '../clean.ts';
 import { errorMessage } from '../errors.ts';
-import { webError } from '../errors.ts';
+import { webError, webErrorCodeForHttpStatus } from '../errors.ts';
 import { attemptTimeoutMs } from '../deadline.ts';
 import { USER_AGENT } from './shared.ts';
 
@@ -170,7 +170,7 @@ export class HttpFetchProvider {
     if (response.status === 403 || response.status === 429 || response.status >= 500) {
       const failure: Error & { code: string; status?: number } = webError(
         `HTTP fetch failed (HTTP ${response.status})`,
-        response.status === 429 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR',
+        webErrorCodeForHttpStatus(response.status),
       );
       failure.status = response.status;
       await response.body?.cancel().catch(() => {});

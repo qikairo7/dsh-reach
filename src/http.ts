@@ -1,4 +1,4 @@
-import { errorMessage } from './errors.ts';
+import { errorMessage, webErrorCodeForHttpStatus } from './errors.ts';
 import { assertPublicHttpUrl } from './host.ts';
 import type { LookupEntry } from './host.ts';
 import { fetchPinned } from './pinnedFetch.ts';
@@ -335,7 +335,7 @@ export async function requestJSON<T = unknown>(
       provider,
       operation,
       status: response.status,
-      code: response.status === 429 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR',
+      code: webErrorCodeForHttpStatus(response.status),
       retryAfterMs: parseRetryAfterMs(response.headers.get('retry-after')),
       responseBody: text,
       responseHeaders: responseHeadersOf(response),

@@ -96,6 +96,10 @@ export function failureStatus(error: unknown): number | undefined {
   return typeof status === 'number' ? status : undefined;
 }
 
+export function webErrorCodeForHttpStatus(status: number): WebErrorCode {
+  return status === 429 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR';
+}
+
 export function classifyFailure(error: unknown): FailureClass {
   const code = isErrorLike(error) ? error.code : undefined;
   if (typeof code === 'string') {
