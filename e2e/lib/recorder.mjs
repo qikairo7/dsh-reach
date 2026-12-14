@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import dnsPromises from 'node:dns/promises';
+import { EventEmitter } from 'node:events';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import module from 'node:module';
 import { dirname, join } from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -136,7 +138,42 @@ function describeRequest(protocol, input) {
   return { url: `${protocol}//${hostname}${port}${path}`, method };
 }
 
-function installChannelGuards(attempts) {
+function fakeChannelRequest(serve, protocol, methodName, args) {
+  const callback = args.find((arg) => typeof arg === 'function');
+  const options = args.find((arg) => arg !== null && typeof arg === 'object' && !(arg instanceof URL)) ?? {};
+  const described = describeRequest(protocol, args[0]);
+  const request = new EventEmitter();
+  request.destroy = (error) => {
+    if (error !== undefined) request.emit('error', error);
+  };
+  request.end = (body) => {
+    void (async () => {
+      try {
+        const served = await serve(described.url, {
+          method: described.method,
+          headers: options.headers ?? {},
+          body: body === undefined ? undefined : String(body),
+        });
+        if (served === undefined) throw new ReplayMissError(described);
+        const message = Readable.from([Buffer.from(served.body ?? '')]);
+        message.statusCode = served.status;
+        message.headers = served.headers ?? {};
+        message.httpVersion = '1.1';
+        if (callback !== undefined) callback(message);
+      } catch (error) {
+        request.emit('error', error);
+      }
+    })();
+  };
+  if (methodName === 'get') request.end();
+  return request;
+}
+
+export function installFakeChannels(serve) {
+  return installChannelGuards([], (protocol, methodName, args) => fakeChannelRequest(serve, protocol, methodName, args));
+}
+
+function installChannelGuards(attempts, handler) {
   const restores = [];
   for (const [channel, protocol, module] of [
     ['node:http', 'http:', http],
@@ -144,9 +181,10 @@ function installChannelGuards(attempts) {
   ]) {
     for (const method of ['request', 'get']) {
       const original = module[method];
-      module[method] = function guardedRequest() {
-        const described = describeRequest(protocol, arguments[0]);
+      module[method] = function guardedRequest(...args) {
+        const described = describeRequest(protocol, args[0]);
         attempts.push({ channel: `${channel}.${method}`, ...described });
+        if (handler !== undefined) return handler(protocol, method, args);
         throw new ReplayMissError(described);
       };
       restores.push(() => {
@@ -159,7 +197,7 @@ function installChannelGuards(attempts) {
   };
 }
 
-function installDnsGuard(hostnames) {
+export function installDnsGuard(hostnames) {
   const original = dnsPromises.lookup;
   dnsPromises.lookup = async (hostname) => {
     hostnames.push(hostname);

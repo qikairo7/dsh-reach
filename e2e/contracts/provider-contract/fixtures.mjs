@@ -59,11 +59,35 @@ const ZHIHU_SEARCH = {
   Data: { Items: [{ Url: 'https://zhuanlan.zhihu.example/one', Title: 'Z', ContentText: 'zhihu body' }] },
 };
 
-const EXA_SEARCH = { results: [{ url: 'https://e.example/one', title: 'E', text: 'exa text' }] };
-const EXA_FETCH = { results: [{ url: FETCH_URL, text: 'body text from exa' }] };
+const EXA_MCP_SEARCH_TEXT = 'Title: E\nURL: https://e.example/one\nPublished: N/A\nAuthor: Fake\nHighlights:\nexa text';
+const EXA_MCP_FETCH_TEXT = 'body text from exa';
 const HTTP_HTML = `<html><body><p>${'deepseek harness body '.repeat(80)}</p></body></html>`;
 
 const RESPONDS = (bodies) => Object.fromEntries(Object.entries(bodies).map(([method, body]) => [method, () => json(body)]));
+
+const exaMcpResponds = (text) => (url, init) => {
+  let rpc;
+  try {
+    rpc = JSON.parse(String(init?.body ?? ''));
+  } catch {
+    throw new Error(`unmapped exa mcp request: ${url}`);
+  }
+  if (rpc.method === 'initialize') {
+    return new Response(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'fake-exa', version: '1' } },
+      }),
+      { headers: { 'content-type': 'application/json', 'mcp-session-id': 'fake-exa-session' } },
+    );
+  }
+  if (rpc.method === 'notifications/initialized') return new Response('', { status: 200 });
+  if (rpc.method === 'tools/call') {
+    return json({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text }] } });
+  }
+  throw new Error(`unmapped exa mcp method: ${String(rpc.method)}`);
+};
 
 export const CASES = {
   anysearch: { responds: RESPONDS({ search: ANYSEARCH_SEARCH, fetch: ANYSEARCH_FETCH }) },
@@ -73,6 +97,6 @@ export const CASES = {
   'crawl4ai': { responds: RESPONDS({ search: CRAWL4AI_SEARCH, fetch: CRAWL4AI_FETCH }) },
   zhihu: { responds: RESPONDS({ search: ZHIHU_SEARCH }) },
   'zhihu-site': { responds: RESPONDS({ search: ZHIHU_SEARCH }) },
-  exa: { responds: RESPONDS({ search: EXA_SEARCH, fetch: EXA_FETCH }) },
+  exa: { responds: { search: exaMcpResponds(EXA_MCP_SEARCH_TEXT), fetch: exaMcpResponds(EXA_MCP_FETCH_TEXT) } },
   http: { responds: { fetch: () => html(HTTP_HTML) } },
 };

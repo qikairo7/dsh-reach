@@ -5,6 +5,7 @@ import { join, relative } from 'node:path';
 import { PROVIDER_CATALOG, PROVIDER_IDS, providerEntry } from '../../../src/catalog.ts';
 import { isHTTPURL } from '../../../src/http.ts';
 import { resolveSettings } from '../../../src/settings.ts';
+import { installDnsGuard, installFakeChannels } from '../../lib/recorder.mjs';
 import { AnySearchProvider } from '../../../src/providers/anysearch.ts';
 import { ExaProvider } from '../../../src/providers/exa.ts';
 import { FirecrawlProvider } from '../../../src/providers/firecrawl.ts';
@@ -43,6 +44,30 @@ export function createTransport(respond) {
 
 export async function apiKeyResolver() {
   return FAKE_API_KEY;
+}
+
+async function withFakeWire(transport, fn) {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = transport.impl;
+  const restoreDns = installDnsGuard([]);
+  const restoreChannels = installFakeChannels(async (url, { method, headers, body }) => {
+    if (typeof transport.respond !== 'function') {
+      throw new Error(`unmapped fake transport request: ${method} ${url}`);
+    }
+    const response = await transport.impl(url, { method, headers, body });
+    return {
+      status: response.status,
+      headers: Object.fromEntries(response.headers.entries()),
+      body: await response.text(),
+    };
+  });
+  try {
+    return await fn();
+  } finally {
+    restoreChannels();
+    restoreDns();
+    globalThis.fetch = originalFetch;
+  }
 }
 
 export async function noKeyResolver() {
@@ -85,11 +110,9 @@ export async function runCase(id, method, options = {}) {
   const respond = options.respond ?? entry.responds[method];
   if (respond === undefined) throw new Error(`${id} has no ${method} fixture`);
   const transport = createTransport(respond);
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = transport.impl;
   const provider = providerFor(id, options.settings ?? defaultSettings(), transport, options.resolveKey ?? defaultResolverFor(id));
   const target = options.wrap === undefined ? provider : options.wrap(provider);
-  try {
+  return withFakeWire(transport, async () => {
     const result = await target[method](options.request ?? requestFor(id, method), options.signal);
     if (method === 'search' || method === 'fetch') {
       if (method === 'search') assertSearchShape(result, id);
@@ -103,19 +126,11 @@ export async function runCase(id, method, options = {}) {
       }
     }
     return { result, calls: transport.calls };
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  });
 }
 
 export async function withTransport(transport, fn) {
-  const original = globalThis.fetch;
-  globalThis.fetch = transport.impl;
-  try {
-    return await fn();
-  } finally {
-    globalThis.fetch = original;
-  }
+  return withFakeWire(transport, fn);
 }
 
 export async function rejected(run) {
