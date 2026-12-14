@@ -23,6 +23,8 @@ import {
   recordQuotaObservation,
   releaseQuotaReservation,
   reserveQuota,
+  sharedFreeQuotaBlocked,
+  utcMonthKey,
   type QuotaReservation,
 } from './quotaStore.ts';
 import { KEENABLE_OFFICIAL_BASE_URL, quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from './quotaIdentity.ts';
@@ -284,23 +286,28 @@ export function createKeenableKeyPreflight(options: KeenableKeyPreflightOptions)
   const reservationTtlMs = options.reservationTtlMs ?? 120_000;
   const failureCooldownMs = options.failureCooldownMs ?? 300_000;
   const probes = new Map<string, KeenableProbe>();
-  const probesInFlight = new Map<string, Promise<KeenableProbe>>();
+  const probesInFlight = new Map<string, Promise<KeenableProbe | undefined>>();
   const probeFailureUntil = new Map<string, number>();
   let sharedQuotaBlockedUntil = 0;
+  const blocked = (identity: string) => sharedFreeQuotaBlocked('keenable', 'monthly', utcMonthKey(options.clock()), identity);
 
-  const probeOnce = async (identity: string, key: string, now: number, signal?: AbortSignal): Promise<KeenableProbe> => {
+  const probeOnce = async (identity: string, key: string, now: number, signal?: AbortSignal): Promise<KeenableProbe | undefined> => {
     const active = probesInFlight.get(identity);
     if (active !== undefined) return active;
-    const pending = (async (): Promise<KeenableProbe> => {
+    const pending = (async (): Promise<KeenableProbe | undefined> => {
       const usage = await fetchKeenableMonthlyUsage({ apiKey: key, now, signal });
+      if (blocked(identity)) return undefined;
       const billing = await fetchKeenableBilling({ apiKey: key, signal });
-      return { usage, billing, at: options.clock(), period: keenablePeriodKey(now) };
+      if (blocked(identity)) return undefined;
+      return { usage, billing, at: options.clock(), period: utcMonthKey(now) };
     })();
     probesInFlight.set(identity, pending);
     try {
       const probe = await pending;
-      probes.set(identity, probe);
-      probeFailureUntil.delete(identity);
+      if (probe !== undefined) {
+        probes.set(identity, probe);
+        probeFailureUntil.delete(identity);
+      }
       return probe;
     } catch (error) {
       probeFailureUntil.set(identity, options.clock() + failureCooldownMs);
@@ -323,8 +330,9 @@ export function createKeenableKeyPreflight(options: KeenableKeyPreflightOptions)
 
     const now = options.clock();
     const identity = quotaIdentityFor('keenable', KEENABLE_OFFICIAL_BASE_URL, key);
+    if (blocked(identity)) return null;
     let probe = probes.get(identity);
-    const trusted = probe !== undefined && probe.period === keenablePeriodKey(now) && now - probe.at < refreshWindowMs;
+    const trusted = probe !== undefined && probe.period === utcMonthKey(now) && now - probe.at < refreshWindowMs;
     if (!trusted) {
       if ((probeFailureUntil.get(identity) ?? 0) > now) return null;
       try {
@@ -337,6 +345,7 @@ export function createKeenableKeyPreflight(options: KeenableKeyPreflightOptions)
         return null;
       }
       if (signal?.aborted) throw signal.reason ?? new Error('aborted');
+      if (blocked(identity)) return null;
     }
     if (probe === undefined) return null;
 
@@ -378,6 +387,8 @@ export function createKeenableKeyPreflight(options: KeenableKeyPreflightOptions)
     if (reservation === undefined) return null;
     return {
       token: reservation,
+      usable: () => !blocked(identity),
+      discard: (token) => releaseQuotaReservation((token as QuotaReservation).id),
       commit: (token) => commitQuotaReservation((token as QuotaReservation).id, options.clock()),
       release: (token, error) => {
         const held = token as QuotaReservation;
@@ -388,11 +399,6 @@ export function createKeenableKeyPreflight(options: KeenableKeyPreflightOptions)
   };
 
   return { beforeKey };
-}
-
-function keenablePeriodKey(now: number): string {
-  const date = new Date(now);
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
 export interface TavilyKeyPreflightOptions {

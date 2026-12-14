@@ -72,6 +72,11 @@ export function beijingDayKey(now: number): string {
   return dayKey(now, 8 * 60);
 }
 
+export function utcMonthKey(now: number): string {
+  const date = new Date(now);
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
 const readings: Map<string, ProviderUsageReading> = new Map();
 const observations: Map<string, number> = new Map();
 const quotaBuckets: Map<string, QuotaBucketReading> = new Map();
@@ -85,6 +90,7 @@ const bucketProviderFloors: Map<string, number> = new Map();
 interface SharedQuotaLedger {
   readonly contributions: Map<string, number>;
   spent: number;
+  freeBlocked?: boolean;
 }
 
 const sharedLedgers: Map<string, SharedQuotaLedger> = new Map();
@@ -116,9 +122,27 @@ function sharedCeiling(ledger: SharedQuotaLedger): number | undefined {
 
 function sharedRemaining(providerId: string, bucket: string, period: string, identity: string): number | undefined {
   const ledger = sharedLedgers.get(sharedLedgerKey(providerId, bucket, period, identity));
-  const ceiling = ledger === undefined ? undefined : sharedCeiling(ledger);
-  if (ledger === undefined || ceiling === undefined) return undefined;
+  if (ledger === undefined) return undefined;
+  if (ledger.freeBlocked === true) return 0;
+  const ceiling = sharedCeiling(ledger);
+  if (ceiling === undefined) return undefined;
   return Math.max(0, ceiling - ledger.spent - sharedInflight(providerId, bucket, period, identity));
+}
+
+export function blockSharedFreeQuota(providerId: string, bucket: string, period: string, identity = ''): void {
+  const [family = providerId, base = ''] = identity.split('|');
+  const key = sharedLedgerKey(providerId, bucket, period, `${family}|${base.replace(/\/+$/u, '')}`);
+  let ledger = sharedLedgers.get(key);
+  if (ledger === undefined) {
+    ledger = { contributions: new Map(), spent: 0 };
+    sharedLedgers.set(key, ledger);
+  }
+  ledger.freeBlocked = true;
+}
+
+export function sharedFreeQuotaBlocked(providerId: string, bucket: string, period: string, identity = ''): boolean {
+  const [family = providerId, base = ''] = identity.split('|');
+  return sharedLedgers.get(sharedLedgerKey(providerId, bucket, period, `${family}|${base.replace(/\/+$/u, '')}`))?.freeBlocked === true;
 }
 
 let lastObservation = 0;
@@ -131,6 +155,9 @@ export function nextUsageObservation(): number {
 
 export function recordProviderUsage(providerId: string, usage: unknown, observed: number, now: number, identity = ''): void {
   if (!isRecord(usage)) return;
+  if (providerId === 'keenable' && usage.paid === true) {
+    blockSharedFreeQuota(providerId, 'monthly', utcMonthKey(now), identity);
+  }
   const raw = usage.credits_remaining ?? usage.creditsRemaining ?? usage.remaining;
   if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) return;
   const remaining = Number(raw);
@@ -259,6 +286,7 @@ export function availableQuota(providerId: string, bucket: string, period: strin
   clearExpiredReservations(now);
   const reading = readQuotaBucket(providerId, bucket, period, identity);
   if (reading === undefined || !reading.freeEligible) return undefined;
+  if (sharedFreeQuotaBlocked(providerId, bucket, period, identity)) return undefined;
   const own = Math.max(0, reading.remaining - reservedAmount(providerId, bucket, period, identity));
   const shared = sharedRemaining(providerId, bucket, period, identity);
   return shared === undefined ? own : Math.min(own, shared);
@@ -268,6 +296,7 @@ export function effectiveQuotaRemaining(providerId: string, bucket: string, peri
   const reading = readQuotaBucket(providerId, bucket, period, identity);
   if (reading === undefined) return undefined;
   const ledger = sharedLedgers.get(sharedLedgerKey(providerId, bucket, period, identity));
+  if (ledger?.freeBlocked === true) return 0;
   const ceiling = ledger === undefined ? undefined : sharedCeiling(ledger);
   if (ledger === undefined || ceiling === undefined) return reading.remaining;
   const othersInflight = sharedInflight(providerId, bucket, period, identity) - reservedAmount(providerId, bucket, period, identity);

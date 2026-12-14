@@ -10,6 +10,8 @@ export interface KeyPreflightHandle {
   readonly token: unknown;
   commit(token: unknown): void;
   release(token: unknown, error?: unknown): void;
+  usable?(): boolean;
+  discard?(token: unknown): void;
 }
 
 interface MultiKeyOptions<Provider extends KeyedProvider> {
@@ -98,6 +100,11 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
     for (const key of candidates) {
       const preflight = beforeKey === undefined ? undefined : await beforeKey(key, method, args);
       if (preflight === null) continue;
+      if (preflight !== undefined && preflight.usable !== undefined && !preflight.usable()) {
+        if (preflight.discard === undefined) preflight.release(preflight.token);
+        else preflight.discard(preflight.token);
+        continue;
+      }
       try {
         const result = await instanceFor(key)[method](...args);
         const resting = restingUntil.get(key);

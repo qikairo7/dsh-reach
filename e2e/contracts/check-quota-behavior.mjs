@@ -1502,4 +1502,377 @@ invariant('C559', async () => {
   responder = () => jsonResponse({});
 });
 
+invariant('C572', async () => {
+  const originalNow = Date.now;
+  let now = Date.UTC(2026, 11, 14, 12, 0, 0);
+  Date.now = () => now;
+  const price = (sku, amountDecimal) => ({
+    sku,
+    unit: sku.startsWith('fetch') ? 'page' : sku === 'search.extra_result' ? 'result' : 'search',
+    unit_price: { amount: Number(amountDecimal), amount_decimal: amountDecimal, currency: 'usd' },
+    list_unit_price: { amount: Number(amountDecimal), amount_decimal: amountDecimal, currency: 'usd' },
+    source: 'list',
+  });
+  const billing = () => ({
+    object: 'billing',
+    prices: [
+      price('search.pro', '0.004'),
+      price('search.realtime', '0.004'),
+      price('search.extra_result', '0'),
+      price('fetch.live', '0.004'),
+    ],
+    account: { balance: { available: { amount: 400, amount_decimal: '400', currency: 'usd' } } },
+  });
+  const usage = () => {
+    const date = new Date(now);
+    const year = date.getUTCFullYear();
+    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(date.getUTCDate()).padStart(2, '0');
+    const from = `${year}-${month}-01`;
+    const to = `${year}-${month}-${day}`;
+    return {
+      from,
+      to,
+      days: date.getUTCDate(),
+      keys: [
+        {
+          key_id: 'synthetic-key-id',
+          label: 'synthetic',
+          display: null,
+          revoked: false,
+          total: 5,
+          credits_total: 5,
+          daily: [
+            {
+              date: to,
+              search: 5,
+              fetch: 0,
+              select: 0,
+              extract: 0,
+              credits: { search: 5, fetch: 0, select: 0, extract: 0 },
+            },
+          ],
+        },
+      ],
+    };
+  };
+  const searchPayload = (paid) => ({
+    results: [{ title: 'Synthetic paid conflict', url: 'https://example.com/paid', snippet: 'ok' }],
+    usage: { sku: 'search.pro', amount: 1, credits: 1, paid, credits_remaining: 99994 },
+  });
+  const fetchPayload = (paid, nested) => {
+    const page = { url: 'https://example.com/page', title: 'Example', content: '# Example\n\nfetched ok' };
+    const usageRow = { sku: 'fetch.live', amount: 1, credits: 1, paid, credits_remaining: 99994 };
+    return nested ? { results: [{ ...page, usage: usageRow }] } : { results: [page], usage: usageRow };
+  };
+  const providerFor = (envName, baseURL = 'https://api.keenable.ai') =>
+    createProviders({
+      settings: () =>
+        resolveSettings({
+          keenableEnabled: true,
+          keenableApiKeyEnv: envName,
+          keenableBaseURL: baseURL,
+        }),
+      resolveKey: createKeyResolver({}),
+    }).keenable;
+  const callsSince = (start) =>
+    requests.slice(start).map((request) => ({
+      path: new URL(request.url).pathname,
+      keyed: request.headers.has('x-api-key'),
+    }));
+  const count = (calls, predicate) => calls.filter(predicate).length;
+  const probes = (calls) => count(calls, (call) => call.path === '/v1/usage' || call.path === '/v1/billing');
+  try {
+    clearProviderUsage('keenable');
+    now = Date.UTC(2026, 11, 14, 12, 0, 0);
+    let paidSearchSeen = false;
+    responder = (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === '/v1/usage') return jsonResponse(usage());
+      if (path === '/v1/billing') return jsonResponse(billing());
+      if (path === '/v1/search/public') return jsonResponse(searchPayload(false));
+      if (path === '/v1/fetch/public' || path === '/v1/fetch') return jsonResponse(fetchPayload(false, false));
+      if (path === '/v1/search') {
+        const paid = !paidSearchSeen;
+        paidSearchSeen = true;
+        return jsonResponse(searchPayload(paid));
+      }
+      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    };
+    await withEnv('C572_KEY', 'synthetic-keenable-paid-key', async () => {
+      await withEnv('C572_KEY_2', 'synthetic-keenable-paid-key-2', async () => {
+        const provider = providerFor('C572_KEY', 'https://api.keenable.ai/');
+        let start = requests.length;
+        const first = await provider.search({ query: 'paid conflict first', maxResults: 5 });
+        equal(first.sources.length, 1, 'the search carrying usage.paid=true must still return its successful result');
+        let calls = callsSince(start);
+        equal(
+          count(calls, (call) => call.path === '/v1/search' && call.keyed),
+          1,
+          'the first search must use one keyed business request',
+        );
+        equal(probes(calls), 2, 'the first search must complete the existing usage and billing preflight');
+        start = requests.length;
+        const second = await provider.search({ query: 'paid conflict second', maxResults: 5 });
+        equal(second.sources.length, 1, 'the later search must succeed anonymously after a paid response');
+        calls = callsSince(start);
+        equal(
+          count(calls, (call) => call.keyed),
+          0,
+          'a paid response must seal every shared key candidate for later searches',
+        );
+        equal(
+          count(calls, (call) => call.path === '/v1/search/public' && !call.keyed),
+          1,
+          'the later search must use one anonymous request',
+        );
+        equal(probes(calls), 0, 'the sealed organization must not send further keyed probes');
+        start = requests.length;
+        const fetched = await provider.fetch({ url: 'https://example.com/after-paid' });
+        ok(String(fetched.body?.content ?? '').includes('fetched ok'), 'the fetch after a paid search must succeed anonymously');
+        calls = callsSince(start);
+        equal(
+          count(calls, (call) => call.keyed),
+          0,
+          'a paid search must seal shared keys for fetch as well',
+        );
+        equal(
+          count(calls, (call) => call.path === '/v1/fetch/public' && !call.keyed),
+          1,
+          'the sealed fetch must use one anonymous request',
+        );
+        equal(probes(calls), 0, 'the sealed fetch must not send further keyed probes');
+        process.env.C572_KEY = 'synthetic-keenable-rotated-key';
+        const fresh = providerFor('C572_KEY', 'https://api.keenable.ai/');
+        start = requests.length;
+        const rotated = await fresh.search({ query: 'paid conflict rotated key', maxResults: 5 });
+        equal(rotated.sources.length, 1, 'a fresh provider with a rotated key must still succeed anonymously');
+        calls = callsSince(start);
+        equal(
+          count(calls, (call) => call.keyed),
+          0,
+          'a rotated key in a fresh provider must not reopen keyed requests',
+        );
+        equal(
+          count(calls, (call) => call.path === '/v1/search/public' && !call.keyed),
+          1,
+          'the rotated key must fall back to one anonymous search',
+        );
+        equal(probes(calls), 0, 'a fresh provider must not reprobe after the organization paid conflict');
+      });
+    });
+    clearProviderUsage('keenable');
+    now = Date.UTC(2026, 11, 15, 12, 0, 0);
+    let keyedFetchSeen = false;
+    responder = (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === '/v1/usage') return jsonResponse(usage());
+      if (path === '/v1/billing') return jsonResponse(billing());
+      if (path === '/v1/search' || path === '/v1/search/public') return jsonResponse(searchPayload(false));
+      if (path === '/v1/fetch/public') return jsonResponse(fetchPayload(false, true));
+      if (path === '/v1/fetch') {
+        const paid = !keyedFetchSeen;
+        keyedFetchSeen = true;
+        return jsonResponse(fetchPayload(paid, true));
+      }
+      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    };
+    await withEnv('C572_KEY', 'synthetic-keenable-fetch-key', async () => {
+      await withEnv('C572_KEY_2', undefined, async () => {
+        const provider = providerFor('C572_KEY');
+        let start = requests.length;
+        const fetched = await provider.fetch({ url: 'https://example.com/nested-paid' });
+        ok(
+          String(fetched.body?.content ?? '').includes('fetched ok'),
+          'the fetch whose page usage carries paid=true must return its successful result',
+        );
+        let calls = callsSince(start);
+        equal(
+          count(calls, (call) => call.path === '/v1/fetch' && call.keyed),
+          1,
+          'the first fetch must use one keyed business request',
+        );
+        start = requests.length;
+        const searched = await provider.search({ query: 'after nested fetch paid', maxResults: 5 });
+        equal(searched.sources.length, 1, 'a nested fetch paid response must leave search available anonymously');
+        calls = callsSince(start);
+        equal(
+          count(calls, (call) => call.keyed),
+          0,
+          'a nested fetch paid response must seal shared keys for search',
+        );
+        equal(
+          count(calls, (call) => call.path === '/v1/search/public' && !call.keyed),
+          1,
+          'the sealed search after fetch must use one anonymous request',
+        );
+        equal(probes(calls), 0, 'the search after a nested paid fetch must not send more keyed probes');
+        start = requests.length;
+        const fetchedAgain = await provider.fetch({ url: 'https://example.com/after-nested-paid' });
+        ok(
+          String(fetchedAgain.body?.content ?? '').includes('fetched ok'),
+          'the later fetch must succeed anonymously after a nested paid response',
+        );
+        calls = callsSince(start);
+        equal(
+          count(calls, (call) => call.keyed),
+          0,
+          'a nested fetch paid response must seal shared keys for later fetch',
+        );
+        equal(
+          count(calls, (call) => call.path === '/v1/fetch/public' && !call.keyed),
+          1,
+          'the later fetch must use one anonymous request',
+        );
+        equal(probes(calls), 0, 'the later fetch after a nested paid response must not send more keyed probes');
+      });
+    });
+    clearProviderUsage('keenable');
+    now = Date.UTC(2026, 11, 16, 12, 0, 0);
+    const keyA = 'synthetic-keenable-inflight-a';
+    const keyB = 'synthetic-keenable-inflight-b';
+    await withEnv('C572_INFLIGHT_A', keyA, async () => {
+      await withEnv('C572_INFLIGHT_B', keyB, async () => {
+        let delayedUsageStarted = false;
+        let releaseUsage;
+        let keyedSearchSeen = 0;
+        responder = (url, init) => {
+          const path = new URL(String(url)).pathname;
+          const key = new Headers(init?.headers).get('x-api-key');
+          if (path === '/v1/usage') {
+            if (key === keyB) {
+              delayedUsageStarted = true;
+              return new Promise((resolve) => {
+                releaseUsage = () => resolve(jsonResponse(usage()));
+              });
+            }
+            return jsonResponse(usage());
+          }
+          if (path === '/v1/billing') return jsonResponse(billing());
+          if (path === '/v1/search') {
+            const paid = keyedSearchSeen === 0;
+            keyedSearchSeen += 1;
+            return jsonResponse(searchPayload(paid));
+          }
+          if (path === '/v1/search/public') return jsonResponse(searchPayload(false));
+          return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+        };
+        const providerA = providerFor('C572_INFLIGHT_A');
+        const providerB = providerFor('C572_INFLIGHT_B');
+        const startB = requests.length;
+        const pendingB = providerB.search({ query: 'in flight delayed probe', maxResults: 5 });
+        for (let spins = 0; spins < 10000 && !delayedUsageStarted; spins += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        ok(delayedUsageStarted && releaseUsage !== undefined, 'the second in-flight search must wait on the delayed usage probe');
+        const firstA = await providerA.search({ query: 'paid conflicts while second waits', maxResults: 5 });
+        equal(firstA.sources.length, 1, 'the paid response call must still return its successful result');
+        const conflictAt = requests.length;
+        equal(keyedSearchSeen, 1, 'the paid response call must not be retried before the in-flight call settles');
+        ok(
+          requests
+            .slice(startB, conflictAt)
+            .some((request) => new URL(request.url).pathname === '/v1/usage' && request.headers.get('x-api-key') === keyB),
+          'the delayed in-flight call must already have sent its usage probe before the paid conflict',
+        );
+        releaseUsage();
+        const secondB = await pendingB;
+        equal(secondB.sources.length, 1, 'the in-flight search must still resolve through the anonymous fallback');
+        const postConflict = callsSince(conflictAt);
+        equal(
+          count(postConflict, (call) => call.keyed),
+          0,
+          'an in-flight call must not send keyed billing or business requests after the paid conflict',
+        );
+        equal(
+          count(postConflict, (call) => call.path === '/v1/search/public' && !call.keyed),
+          1,
+          'the in-flight search must settle with one anonymous request',
+        );
+        equal(
+          count(postConflict, (call) => call.path === '/v1/billing'),
+          0,
+          'a delayed probe must not start keyed billing after the paid conflict',
+        );
+        equal(
+          count(postConflict, (call) => call.path === '/v1/usage'),
+          0,
+          'a delayed probe must not start another usage request after the paid conflict',
+        );
+        equal(keyedSearchSeen, 1, 'the paid conflict call itself must not be retried or rotated into another keyed search');
+      });
+    });
+    clearProviderUsage('keenable');
+    now = Date.UTC(2026, 11, 31, 23, 59, 0);
+    let keyedSearches = 0;
+    responder = (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === '/v1/usage') return jsonResponse(usage());
+      if (path === '/v1/billing') return jsonResponse(billing());
+      if (path === '/v1/search/public') return jsonResponse(searchPayload(false));
+      if (path === '/v1/search') {
+        const paid = keyedSearches === 0;
+        keyedSearches += 1;
+        return jsonResponse(searchPayload(paid));
+      }
+      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    };
+    await withEnv('C572_KEY', 'synthetic-keenable-month-key', async () => {
+      await withEnv('C572_KEY_2', undefined, async () => {
+        const provider = providerFor('C572_KEY');
+        let start = requests.length;
+        const december = await provider.search({ query: 'december paid conflict', maxResults: 5 });
+        equal(december.sources.length, 1, 'the December search carrying paid=true must still return its successful result');
+        equal(keyedSearches, 1, 'the December paid response must be the first keyed search');
+        now = Date.UTC(2026, 11, 31, 23, 59, 30);
+        start = requests.length;
+        const stillDecember = await provider.search({ query: 'still december anonymous', maxResults: 5 });
+        equal(stillDecember.sources.length, 1, 'the rest of the UTC month must still succeed anonymously');
+        let calls = callsSince(start);
+        equal(
+          count(calls, (call) => call.keyed),
+          0,
+          'the paid conflict must seal shared keys for the rest of the UTC month',
+        );
+        equal(
+          count(calls, (call) => call.path === '/v1/search/public' && !call.keyed),
+          1,
+          'the rest of the UTC month must use one anonymous request',
+        );
+        equal(probes(calls), 0, 'the rest of the UTC month must not send more keyed probes');
+        now = Date.UTC(2027, 0, 1, 0, 0, 1);
+        start = requests.length;
+        const january = await provider.search({ query: 'january fresh verification', maxResults: 5 });
+        equal(january.sources.length, 1, 'the new UTC month must still be able to search');
+        calls = callsSince(start);
+        equal(
+          count(calls, (call) => call.path === '/v1/usage' && call.keyed),
+          1,
+          'the new UTC month must probe usage again',
+        );
+        equal(
+          count(calls, (call) => call.path === '/v1/billing' && call.keyed),
+          1,
+          'the new UTC month must probe billing again',
+        );
+        equal(
+          count(calls, (call) => call.path === '/v1/search' && call.keyed),
+          1,
+          'the new UTC month must allow a newly verified keyed search',
+        );
+        equal(
+          count(calls, (call) => call.path === '/v1/search/public'),
+          0,
+          'the new UTC month must not skip verification into anonymous',
+        );
+        equal(keyedSearches, 2, 'the new UTC month must use the key exactly once after verification');
+      });
+    });
+  } finally {
+    clearProviderUsage('keenable');
+    responder = () => jsonResponse({});
+    Date.now = originalNow;
+  }
+});
+
 await runChecks(CASES.map(({ id, body }) => [id, body]));
