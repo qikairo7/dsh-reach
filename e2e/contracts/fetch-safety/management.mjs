@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { AutoFetchProvider } from '../../../src/providers/router.ts';
 import { webError } from '../../../src/errors.ts';
 import { clearProviderUsage, nextUsageObservation, recordProviderUsage } from '../../../src/quotaStore.ts';
+import { quotaIdentityFor } from '../../../src/quotaIdentity.ts';
 import { fakeProvider, managementRoutes, routerSettings, steppedClock, withManagementServer } from './harness.mjs';
 import { ProviderSkipError } from '../../../src/providerRunner.ts';
 
@@ -243,7 +244,7 @@ export async function c544ManagementRoutesRateLimitPerRoute() {
 
 export async function c545QuotaReadingsStayCachedInsideTheWindow() {
   clearProviderUsage('keenable');
-  recordProviderUsage('keenable', { credits_remaining: 9 }, nextUsageObservation(), 1_700_000_000_000);
+  recordProviderUsage('keenable', { credits_remaining: 9 }, nextUsageObservation(), 1_700_000_000_000, quotaIdentityFor('keenable', ''));
   let now = 1_700_000_000_000;
   let searches = 0;
   const providers = {
@@ -268,7 +269,7 @@ export async function c545QuotaReadingsStayCachedInsideTheWindow() {
     assert.equal(searches, 0);
     assert.equal(first.keenable.remaining, 9);
     now += 2_999;
-    recordProviderUsage('keenable', { credits_remaining: 0 }, nextUsageObservation(), now);
+    recordProviderUsage('keenable', { credits_remaining: 0 }, nextUsageObservation(), now, quotaIdentityFor('keenable', ''));
     const second = await quota();
     assert.equal(second.keenable.remaining, 0);
     assert.equal(second.keenable.at, now);

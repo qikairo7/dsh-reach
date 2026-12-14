@@ -1,6 +1,7 @@
 import type { KeyResolver } from './credentials.ts';
 import { joinURL, requestJSON } from './http.ts';
 import { MAX_TEST_TIMEOUT_MS, type HealthProviders, type HealthSettings, type ProviderConfig, requestError } from './probe.ts';
+import { quotaFamily, quotaIdentityFor } from './quotaIdentity.ts';
 import { providerSettings } from './settings.ts';
 import {
   nextUsageObservation,
@@ -161,12 +162,14 @@ interface QuotaContext {
   readonly resolveKey: KeyResolver;
   readonly providers: HealthProviders | undefined;
   readonly signal?: AbortSignal;
+  readonly apiKey?: string;
+  readonly identity?: string;
 }
 
 type QuotaProbe = (context: QuotaContext) => Promise<unknown>;
 
-async function requiredKey({ config, resolveKey }: QuotaContext): Promise<string> {
-  const apiKey = await resolveKey(config?.apiKeyEnv);
+async function requiredKey({ config, resolveKey, apiKey: capturedKey }: QuotaContext): Promise<string> {
+  const apiKey = capturedKey ?? (await resolveKey(config?.apiKeyEnv));
   if (apiKey === undefined) throw requestError('Provider API key is not configured', 'WEB_PROVIDER_UNAVAILABLE');
   return apiKey;
 }
@@ -183,8 +186,8 @@ function anysearchQuota({ providerId }: QuotaContext) {
   });
 }
 
-function keenableQuota({ providerId }: QuotaContext) {
-  const cached = readProviderUsage(providerId);
+function keenableQuota({ providerId, config }: QuotaContext) {
+  const cached = readProviderUsage(providerId, quotaIdentityFor('keenable', config?.baseURL ?? ''));
   return Promise.resolve({
     ...cached,
     ok: true,
@@ -287,8 +290,10 @@ const QUOTA_PROBES: Record<QuotaProviderId, QuotaProbe> = {
   http: localQuota,
 };
 
-function quotaCacheKey(providerId: QuotaProviderId, config: ProviderConfig | undefined): string {
-  return `${providerId}|${config?.apiKeyEnv ?? ''}|${config?.baseURL ?? ''}`;
+const CREDENTIAL_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['tavily', 'firecrawl', 'crawl4ai', 'zhihu', 'zhihu-site']);
+
+function quotaCacheKey(providerId: QuotaProviderId, config: ProviderConfig | undefined, credential?: string): string {
+  return quotaIdentityFor(providerId, config?.baseURL ?? '', credential);
 }
 
 function observeZhihuBuckets(
@@ -360,7 +365,13 @@ export async function fetchProviderQuota(
   }
   const now = deps.now?.() ?? Date.now();
   const cacheTtlMs = deps.cacheTtlMs ?? 60_000;
-  const cacheKey = quotaCacheKey(providerId, config);
+  const credentialRequired = CREDENTIAL_QUOTA_PROVIDERS.has(providerId);
+  const credential = credentialRequired ? await deps.resolveKey(config?.apiKeyEnv) : undefined;
+  if (credentialRequired && credential === undefined) {
+    throw requestError('Provider API key is not configured', 'WEB_PROVIDER_UNAVAILABLE');
+  }
+  const identity = quotaIdentityFor(quotaFamily(providerId), config?.baseURL ?? '', credential);
+  const cacheKey = quotaCacheKey(providerId, config, credential);
   const cacheable = providerId !== 'keenable' && providerId !== 'anysearch' && providerId !== 'http';
   const cached = cacheable ? readQuotaReading(cacheKey, now, cacheTtlMs) : undefined;
   if (cached !== undefined) {
@@ -374,11 +385,12 @@ export async function fetchProviderQuota(
     resolveKey: deps.resolveKey,
     providers: deps.providers,
     signal: deps.signal,
+    apiKey: credential,
+    identity,
   });
   let stale = false;
   let effectiveReading: unknown = reading;
   if (observed !== undefined) {
-    const identity = `${config?.apiKeyEnv ?? ''}|${config?.baseURL ?? ''}`;
     const accepted = observeZhihuBuckets(providerId, reading, now, observed, identity);
     const rejected = Object.keys(accepted).filter((bucket) => accepted[bucket] !== true);
     if (rejected.length > 0) {

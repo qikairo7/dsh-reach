@@ -11,9 +11,10 @@ import { mapExaMcpSearch } from '../../../src/providers/exa.ts';
 import { resultList } from '../../../src/providers/shared.ts';
 import { CRAWL4AI_PROVIDER_ID } from '../../../src/providers/crawl4ai.ts';
 import { readProviderUsage } from '../../../src/quotaStore.ts';
+import { quotaIdentityFor } from '../../../src/quotaIdentity.ts';
 import { resolveSettings } from '../../../src/settings.ts';
 import { json } from './respond.mjs';
-import { ROOT, FETCH_URL, CASES } from './fixtures.mjs';
+import { FAKE_API_KEY, ROOT, FETCH_URL, CASES } from './fixtures.mjs';
 import {
   createTransport,
   noKeyResolver,
@@ -246,13 +247,22 @@ export async function c507Crawl4aiBalanceHeaderRecording() {
       JSON.stringify({ tool: 'search', request_id: 'req-c507', rows: [{ title: 'T', url: 'https://c.example/one', snippet: 's' }] }),
       { status: 200, headers: { 'content-type': 'application/json', ...(balance === undefined ? {} : { 'x-c4-balance': balance }) } },
     );
-  const untouched = readProviderUsage(CRAWL4AI_PROVIDER_ID);
+  const crawlIdentity = quotaIdentityFor(CRAWL4AI_PROVIDER_ID, defaultSettings()().crawl4ai.baseURL, FAKE_API_KEY);
+  const untouched = readProviderUsage(CRAWL4AI_PROVIDER_ID, crawlIdentity);
   for (const balance of [undefined, 'not-a-number']) {
     await runCase('crawl4ai', 'search', { respond: () => respondWith(balance) });
-    assert.equal(readProviderUsage(CRAWL4AI_PROVIDER_ID), untouched, `C507 balance ${String(balance)} must not touch the quota store`);
+    assert.equal(
+      readProviderUsage(CRAWL4AI_PROVIDER_ID, crawlIdentity),
+      untouched,
+      `C507 balance ${String(balance)} must not touch the quota store`,
+    );
   }
   await runCase('crawl4ai', 'search', { respond: () => respondWith('42') });
-  assert.equal(readProviderUsage(CRAWL4AI_PROVIDER_ID)?.remaining, 42, 'C507 the x-c4-balance header must be recorded as remaining 42');
+  assert.equal(
+    readProviderUsage(CRAWL4AI_PROVIDER_ID, crawlIdentity)?.remaining,
+    42,
+    'C507 the x-c4-balance header must be recorded as remaining 42',
+  );
   return 'no header / non-numeric stay silent, 42 lands in the store';
 }
 

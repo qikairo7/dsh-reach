@@ -1,10 +1,16 @@
 import type { AsyncLocalStorage } from 'node:async_hooks';
 import type { Clock } from './deadline.ts';
-import { classifyFailure } from './errors.ts';
+import { classifyFailure, webError } from './errors.ts';
 
 const KEYED_METHODS = new Set(['search', 'fetch', 'searchAdvanced', 'extractMany', 'searchWithDomains']);
 
 const MAX_REST_MS = 30 * 60_000;
+
+export interface KeyPreflightHandle {
+  readonly token: unknown;
+  commit(token: unknown): void;
+  release(token: unknown): void;
+}
 
 interface MultiKeyOptions<Provider extends KeyedProvider> {
   readonly provider: Provider;
@@ -12,6 +18,7 @@ interface MultiKeyOptions<Provider extends KeyedProvider> {
   readonly resolveKeys: () => Promise<string[]>;
   readonly slots: AsyncLocalStorage<{ slot: number | undefined }>;
   readonly clock: Clock;
+  readonly beforeKey?: (key: string, method: string, args: readonly unknown[]) => Promise<KeyPreflightHandle | null>;
 }
 
 type KeyedCall = (...args: unknown[]) => unknown;
@@ -62,6 +69,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
   resolveKeys,
   slots,
   clock,
+  beforeKey,
 }: MultiKeyOptions<Provider>): Provider {
   const instances = new Map<string, Provider>();
   const restingUntil = new Map<string, { until: number; stamp: number }>();
@@ -81,30 +89,29 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
     const startedStamp = restStamp;
     const keys = [...new Set(await resolveKeys())];
     if (keys.length === 0) return provider[method](...args);
-    if (keys.length === 1) {
-      const result = await instanceFor(keys[0])[method](...args);
-      answer.slot = 1;
-      return result;
-    }
     const now = clock();
     const readyKeys = keys.filter((key) => (restingUntil.get(key)?.until ?? 0) <= now);
     const candidates = readyKeys.length === 0 ? keys : readyKeys;
     let lastError: unknown;
     for (const key of candidates) {
+      const preflight = beforeKey === undefined ? undefined : await beforeKey(key, method, args);
+      if (preflight === null) continue;
       try {
         const result = await instanceFor(key)[method](...args);
         const resting = restingUntil.get(key);
         if (resting === undefined || resting.stamp <= startedStamp) restingUntil.delete(key);
         answer.slot = keys.indexOf(key) + 1;
+        preflight?.commit(preflight.token);
         return result;
       } catch (error) {
+        preflight?.release(preflight.token);
         if (!shouldRotateKey(error)) throw error;
         restStamp += 1;
         restingUntil.set(key, { until: clock() + restMilliseconds(error), stamp: restStamp });
         lastError = error;
       }
     }
-    throw lastError;
+    throw lastError ?? webError('free quota unavailable for every configured credential', 'WEB_RATE_LIMITED');
   };
 
   return new Proxy(provider, {

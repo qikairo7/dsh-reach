@@ -10,7 +10,7 @@ import { untrustedFetchProvider, untrustedSearchProvider } from './clean.ts';
 import { CloudFetchGuard } from './cloudPolicy.ts';
 import { createKeyResolver } from './credentials.ts';
 import type { KeyResolver } from './credentials.ts';
-import { FreeBudgetGuard } from './freeBudget.ts';
+import { createZhihuKeyPreflight, FreeBudgetGuard } from './freeBudget.ts';
 import { PROVIDER_IDS, providersWithCapability } from './catalog.ts';
 import { assertNever, providerSettings, SETTINGS_SPEC, resolveSettings, settingDefault } from './settings.ts';
 import type { SettingsSpec } from './settings.ts';
@@ -27,6 +27,7 @@ import { registerProviderManagementRoutes, registerSearchHealthRoute } from './h
 import { createMultiKeyProvider } from './keyring.ts';
 import { ProviderSkipError } from './providerRunner.ts';
 import type { AttemptContext, AttemptGuard, AttemptPermit } from './providerRunner.ts';
+import { quotaIdentityFor } from './quotaIdentity.ts';
 import { recordProviderUsage } from './quotaStore.ts';
 import { isPublicSearchRequest } from './cacheKey.ts';
 
@@ -101,9 +102,17 @@ async function guardedCall<Request, Result>(
   settings: object,
   guards: readonly AttemptGuard<Request, Result>[],
   call: (request: Request, signal?: AbortSignal) => Promise<Result>,
+  keySlot?: () => number | undefined,
 ): Promise<Result> {
   let guardedRequest = request;
-  const context: AttemptContext<Request> = { provider: providerId, capability, request, signal, settings };
+  const context: AttemptContext<Request> = {
+    provider: providerId,
+    capability,
+    request,
+    signal,
+    settings,
+    ...(keySlot === undefined ? {} : { keySlot }),
+  };
   const acquired: Array<{ guard: AttemptGuard<Request, Result>; permit: AttemptPermit }> = [];
   try {
     for (const guard of guards) {
@@ -145,21 +154,46 @@ function guardProvider(
       ? {}
       : {
           search: (request, signal) =>
-            guardedCall(provider.id, 'search', request, signal, settings(), searchGuards, provider.search!.bind(provider)),
+            guardedCall(
+              provider.id,
+              'search',
+              request,
+              signal,
+              settings(),
+              searchGuards,
+              provider.search!.bind(provider),
+              provider.lastKeySlot?.bind(provider),
+            ),
         }),
     ...(provider.searchWithDomains === undefined
       ? {}
       : {
           searchWithDomains: (request, domains, signal) =>
-            guardedCall(provider.id, 'search', request, signal, settings(), searchGuards, (guardedRequest, guardedSignal) =>
-              provider.searchWithDomains!(guardedRequest, domains, guardedSignal),
+            guardedCall(
+              provider.id,
+              'search',
+              request,
+              signal,
+              settings(),
+              searchGuards,
+              (guardedRequest, guardedSignal) => provider.searchWithDomains!(guardedRequest, domains, guardedSignal),
+              provider.lastKeySlot?.bind(provider),
             ),
         }),
     ...(provider.fetch === undefined
       ? {}
       : {
           fetch: (request, signal) =>
-            guardedCall(provider.id, 'fetch', request, signal, settings(), fetchGuards, provider.fetch!.bind(provider)),
+            guardedCall(
+              provider.id,
+              'fetch',
+              request,
+              signal,
+              settings(),
+              fetchGuards,
+              provider.fetch!.bind(provider),
+              provider.lastKeySlot?.bind(provider),
+            ),
         }),
   };
 }
@@ -239,13 +273,15 @@ export function createProviders({
   settings: () => Settings;
   resolveKey: KeyResolver;
 }): Record<string, ProviderEntry> {
+  const zhihuPreflight = createZhihuKeyPreflight({ settings, clock: Date.now });
   const factories: Record<ProviderId, (resolver: ResolveKey) => ProviderEntry> = {
     anysearch: (resolver) => new AnySearchProvider({ settings, resolveKey: resolver }),
     keenable: (resolver) =>
       new KeenableProvider({
         settings,
         resolveKey: resolver,
-        onUsage: (usage, observed) => recordProviderUsage('keenable', usage, observed, Date.now()),
+        onUsage: (usage, observed) =>
+          recordProviderUsage('keenable', usage, observed, Date.now(), quotaIdentityFor('keenable', settings().keenable.baseURL)),
       }),
     tavily: (resolver) => new TavilyProvider({ settings, resolveKey: resolver }),
     firecrawl: (resolver) => new FirecrawlProvider({ settings, resolveKey: resolver }),
@@ -279,6 +315,9 @@ export function createProviders({
           return instance;
         },
         resolveKeys,
+        ...(id === 'zhihu' || id === 'zhihu-site'
+          ? { beforeKey: (key: string, method: string, args: readonly unknown[]) => zhihuPreflight.beforeKey(id, key, method, args) }
+          : {}),
       });
       if (!isProviderEntry(keyed)) throw new TypeError(`${id}: keyed provider has no identity`);
       return [id, keyed];

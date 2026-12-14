@@ -3,6 +3,7 @@ import { isHTTPURL, joinURL } from '../http.ts';
 import { webError } from '../errors.ts';
 import { cleanMarkdown } from '../clean.ts';
 import { nextUsageObservation, recordProviderUsage } from '../quotaStore.ts';
+import { quotaIdentityFor } from '../quotaIdentity.ts';
 import {
   clampCount,
   hasCredential,
@@ -45,11 +46,11 @@ function scrapeTimeoutSeconds(requestTimeoutMs: number): number {
   return Math.min(MAX_TIMEOUT_SECONDS, Math.max(MIN_TIMEOUT_SECONDS, budget));
 }
 
-function recordBalance(response: Response | undefined, observed: number): void {
+function recordBalance(response: Response | undefined, observed: number, identity?: string): void {
   const raw = response?.headers?.get?.('x-c4-balance');
   if (raw === null || raw === undefined || raw.trim().length === 0) return;
   const remaining = Number(raw);
-  if (Number.isFinite(remaining)) recordProviderUsage(CRAWL4AI_PROVIDER_ID, { remaining }, observed, Date.now());
+  if (Number.isFinite(remaining)) recordProviderUsage(CRAWL4AI_PROVIDER_ID, { remaining }, observed, Date.now(), identity ?? '');
 }
 
 export function mapCrawl4aiSearch(data: unknown, maxChars = 800): WebSearchResult {
@@ -115,7 +116,7 @@ export class crawl4aiProvider {
         body: { q: request.query, limit: clampCount(request.maxResults, 5, 20) },
         signal,
       },
-      observe: (response) => recordBalance(response, observed),
+      observe: (response) => recordBalance(response, observed, quotaIdentityFor(CRAWL4AI_PROVIDER_ID, config.baseURL, apiKey)),
       map: (data: unknown) => mapCrawl4aiSearch(data, settings.maxSnippetChars),
     });
   }
@@ -143,7 +144,7 @@ export class crawl4aiProvider {
         body,
         signal,
       },
-      observe: (response) => recordBalance(response, observed),
+      observe: (response) => recordBalance(response, observed, quotaIdentityFor(CRAWL4AI_PROVIDER_ID, config.baseURL, apiKey)),
       map: (data: unknown) => {
         if (data === null || typeof data !== 'object') throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
         const payload = data as { data?: { markdown?: unknown } };

@@ -1,13 +1,16 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { KeyResolver } from './credentials.ts';
 import { fetchProviderQuota } from './quota.ts';
+import { quotaIdentityFor } from './quotaIdentity.ts';
 import { isRecord, type HealthProviders, type HealthSettings, type ProviderProbe } from './probe.ts';
+import { providerSettings } from './settings.ts';
 import { sendJSON, trustCheck, untrusted, type RouteRequest, type RouteResponse, type TrustCheck } from './trust.ts';
 
 const MAX_REQUEST_BODY_BYTES = 8_192;
 const RATE_LIMIT_PER_SECOND = 1;
 const RATE_LIMIT_BURST = 3;
 const QUOTA_CACHE_WINDOW_MS = 3_000;
+const CREDENTIAL_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['tavily', 'firecrawl', 'crawl4ai']);
 const HEALTH_PATH = '/dsh-reach/health';
 const QUOTAS_PATH = '/dsh-reach/quotas';
 
@@ -134,14 +137,19 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
               if (typeof providerId !== 'string') continue;
               try {
                 const zhihuQuota = providerId === 'zhihu' || providerId === 'zhihu-site';
-                const cached = zhihuQuota ? undefined : shortLivedQuota(quotaReadings, providerId, now());
+                const config = providerSettings(settings(), providerId);
+                const credential = CREDENTIAL_QUOTA_PROVIDERS.has(providerId)
+                  ? await resolveKey(config?.apiKeyEnv as string | undefined)
+                  : undefined;
+                const cacheId = quotaIdentityFor(providerId, typeof config?.baseURL === 'string' ? config.baseURL : '', credential);
+                const cached = zhihuQuota ? undefined : shortLivedQuota(quotaReadings, cacheId, now());
                 if (cached !== undefined) {
                   values[providerId] = cached;
                   continue;
                 }
                 const reading = await fetchProviderQuota(providerId, { settings, resolveKey, providers });
                 if (!zhihuQuota && !(isRecord(reading) && reading.cached === true)) {
-                  quotaReadings.set(providerId, { reading, at: now() });
+                  quotaReadings.set(cacheId, { reading, at: now() });
                 }
                 values[providerId] = reading;
               } catch (error) {

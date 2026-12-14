@@ -10,6 +10,7 @@ import { KeenableProvider } from '../../src/providers/keenable.ts';
 import { AutoFetchProvider, AutoSearchProvider } from '../../src/providers/router.ts';
 import { ProviderHealth, ProviderRunner } from '../../src/providerRunner.ts';
 import { fetchProviderQuota } from '../../src/quota.ts';
+import { quotaIdentityFor } from '../../src/quotaIdentity.ts';
 import { readProviderUsage, recordProviderUsage } from '../../src/quotaStore.ts';
 import { equal, ok, same } from '../../scripts/gates-lib.mjs';
 import { runChecks } from './run.mjs';
@@ -242,7 +243,8 @@ function keenableProviderSurface(remainingByInvoke, invokes, readQuota = false) 
         maxFetchChars: 1_000,
       }),
       resolveKey: async () => undefined,
-      onUsage: (usage, observed) => recordProviderUsage(providerId, usage, observed, Date.now()),
+      onUsage: (usage, observed) =>
+        recordProviderUsage(providerId, usage, observed, Date.now(), readQuota ? quotaIdentityFor('keenable', '') : ''),
     });
     const offline = globalThis.fetch;
     globalThis.fetch = async () => {

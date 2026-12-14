@@ -732,9 +732,16 @@ const cases = [
       const problems = [];
       const { fetchProviderQuota } = await import('../../src/quota.ts');
       const { clearProviderUsage, nextUsageObservation, recordProviderUsage } = await import('../../src/quotaStore.ts');
+      const { quotaIdentityFor } = await import('../../src/quotaIdentity.ts');
       const at = 1_700_000_000_000;
       clearProviderUsage('keenable');
-      recordProviderUsage('keenable', { credits_remaining: 93012, sku: 'search.pro', paid: false }, nextUsageObservation(), at);
+      recordProviderUsage(
+        'keenable',
+        { credits_remaining: 93012, sku: 'search.pro', paid: false },
+        nextUsageObservation(),
+        at,
+        quotaIdentityFor('keenable', (typeof settings === 'function' ? settings() : settings)?.keenable?.baseURL ?? ''),
+      );
       let searches = 0;
       providers.keenable.search = async () => {
         searches += 1;
@@ -859,17 +866,12 @@ const cases = [
     name: 'free-budget-guards',
     async run() {
       const problems = [];
-      const { beijingDayKey, clearProviderUsage, recordQuotaObservation, nextUsageObservation } = await import('../../src/quotaStore.ts');
+      const { clearProviderUsage } = await import('../../src/quotaStore.ts');
       const at = 1_800_000_000_000;
       const clock = () => at;
-      const loadQuota = async () => ({
-        global: { remaining: 5, limit: 5000, used: 4995 },
-        site: { remaining: 5, limit: 5000, used: 4995 },
-      });
       const guard = new FreeBudgetGuard({
         settings: () => resolveSettings({ requestTimeoutMs: 8000, breakerCooldownMs: 300_000 }),
         clock,
-        loadQuota,
       });
       const contexts = [
         ['anysearch', { query: 'free probe' }, 'keyless'],
@@ -902,30 +904,7 @@ const cases = [
       });
       if ('skip' in local || Object.hasOwn(local.request ?? {}, 'freeAccess'))
         problems.push(`${this.name}: local HTTP request was altered by free budget`);
-      recordQuotaObservation({
-        providerId: 'zhihu',
-        bucket: 'global',
-        period: beijingDayKey(at),
-        remaining: 0,
-        limit: 5000,
-        used: 5000,
-        at,
-        observed: nextUsageObservation() + 1000,
-        freeEligible: false,
-      });
-      let exhausted;
-      try {
-        exhausted = await guard.begin({
-          provider: 'zhihu',
-          capability: 'search',
-          request: { query: '知乎问题' },
-          settings: resolveSettings({}),
-        });
-      } finally {
-        clearProviderUsage('zhihu');
-      }
-      if (!('skip' in exhausted) || !/exhausted|unavailable|could not be reserved/iu.test(exhausted.skip))
-        problems.push(`${this.name}: exhausted Zhihu quota did not block the attempt`);
+      clearProviderUsage('zhihu');
       return problems;
     },
   },

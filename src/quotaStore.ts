@@ -9,6 +9,7 @@ export interface ProviderUsageReading {
 
 export interface QuotaBucketReading {
   readonly providerId: string;
+  readonly identity: string;
   readonly bucket: string;
   readonly period: string;
   readonly remaining: number;
@@ -23,6 +24,7 @@ export interface QuotaBucketReading {
 export interface QuotaReservation {
   readonly id: string;
   readonly providerId: string;
+  readonly identity: string;
   readonly bucket: string;
   readonly period: string;
   readonly amount: number;
@@ -32,6 +34,7 @@ export interface QuotaReservation {
 
 interface QuotaObservation {
   readonly providerId: string;
+  readonly identity?: string;
   readonly bucket: string;
   readonly period: string;
   readonly remaining: number;
@@ -53,8 +56,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
 
-function bucketKey(providerId: string, bucket: string, period: string): string {
-  return `${providerId}\u0000${bucket}\u0000${period}`;
+function bucketKey(providerId: string, bucket: string, period: string, identity = ''): string {
+  return `${providerId}\u0000${identity}\u0000${bucket}\u0000${period}`;
 }
 
 function dayKey(now: number, offsetMinutes: number): string {
@@ -78,7 +81,6 @@ const cachedReadings: Map<string, CachedQuotaReading> = new Map();
 const cacheWatermarks: Map<string, number> = new Map();
 const cacheProviderFloors: Map<string, number> = new Map();
 const bucketProviderFloors: Map<string, number> = new Map();
-const bucketIdentities: Map<string, string> = new Map();
 
 let lastObservation = 0;
 let lastReservation = 0;
@@ -88,16 +90,17 @@ export function nextUsageObservation(): number {
   return lastObservation;
 }
 
-export function recordProviderUsage(providerId: string, usage: unknown, observed: number, now: number): void {
+export function recordProviderUsage(providerId: string, usage: unknown, observed: number, now: number, identity = ''): void {
   if (!isRecord(usage)) return;
   const raw = usage.credits_remaining ?? usage.creditsRemaining ?? usage.remaining;
   if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) return;
   const remaining = Number(raw);
   if (!Number.isFinite(remaining)) return;
-  const known = observations.get(providerId);
+  const key = identity ? `${providerId}|${identity}` : providerId;
+  const known = observations.get(key);
   if (known !== undefined && observed < known) return;
-  observations.set(providerId, observed);
-  readings.set(providerId, {
+  observations.set(key, observed);
+  readings.set(key, {
     remaining,
     at: now,
     ...(typeof usage.sku === 'string' && usage.sku.length > 0 ? { sku: usage.sku } : {}),
@@ -105,17 +108,19 @@ export function recordProviderUsage(providerId: string, usage: unknown, observed
   });
 }
 
-export function readProviderUsage(providerId: string): ProviderUsageReading | undefined {
-  return readings.get(providerId);
+export function readProviderUsage(providerId: string, identity = ''): ProviderUsageReading | undefined {
+  return readings.get(identity ? `${providerId}|${identity}` : providerId);
 }
 
 export function recordQuotaObservation(observation: QuotaObservation): boolean {
-  const key = bucketKey(observation.providerId, observation.bucket, observation.period);
+  const identity = observation.identity ?? '';
+  const key = bucketKey(observation.providerId, observation.bucket, observation.period, identity);
   const known = quotaBuckets.get(key);
   const floor = Math.max(known?.observed ?? -1, bucketProviderFloors.get(observation.providerId) ?? -1);
   if (observation.observed < floor) return false;
   quotaBuckets.set(key, {
     providerId: observation.providerId,
+    identity,
     bucket: observation.bucket,
     period: observation.period,
     remaining: Math.max(0, observation.remaining),
@@ -149,6 +154,7 @@ export function recordZhihuQuotaObservations(
   for (const write of writes) {
     accepted[write.bucket] = recordQuotaObservation({
       providerId: 'zhihu',
+      identity,
       bucket: write.bucket,
       period,
       remaining: write.remaining,
@@ -159,21 +165,16 @@ export function recordZhihuQuotaObservations(
       freeEligible: write.freeEligible,
       reason: write.reason,
     });
-    if (accepted[write.bucket] === true) {
-      bucketIdentities.set(bucketKey('zhihu', write.bucket, period), identity);
-    }
   }
   return accepted;
 }
 
 export function readZhihuBucketByIdentity(bucket: string, now: number, identity: string): QuotaBucketReading | undefined {
-  const reading = readQuotaBucket('zhihu', bucket, beijingDayKey(now));
-  if (reading === undefined) return undefined;
-  return bucketIdentities.get(bucketKey('zhihu', bucket, reading.period)) === identity ? reading : undefined;
+  return readQuotaBucket('zhihu', bucket, beijingDayKey(now), identity);
 }
 
-export function readQuotaBucket(providerId: string, bucket: string, period: string): QuotaBucketReading | undefined {
-  return quotaBuckets.get(bucketKey(providerId, bucket, period));
+export function readQuotaBucket(providerId: string, bucket: string, period: string, identity = ''): QuotaBucketReading | undefined {
+  return quotaBuckets.get(bucketKey(providerId, bucket, period, identity));
 }
 
 function clearExpiredReservations(now: number): void {
@@ -182,21 +183,26 @@ function clearExpiredReservations(now: number): void {
   }
 }
 
-function reservedAmount(providerId: string, bucket: string, period: string): number {
+function reservedAmount(providerId: string, bucket: string, period: string, identity = ''): number {
   let total = 0;
   for (const reservation of reservations.values()) {
-    if (reservation.providerId === providerId && reservation.bucket === bucket && reservation.period === period) {
+    if (
+      reservation.providerId === providerId &&
+      reservation.identity === identity &&
+      reservation.bucket === bucket &&
+      reservation.period === period
+    ) {
       total += reservation.amount;
     }
   }
   return total;
 }
 
-export function availableQuota(providerId: string, bucket: string, period: string, now: number): number | undefined {
+export function availableQuota(providerId: string, bucket: string, period: string, now: number, identity = ''): number | undefined {
   clearExpiredReservations(now);
-  const reading = readQuotaBucket(providerId, bucket, period);
+  const reading = readQuotaBucket(providerId, bucket, period, identity);
   if (reading === undefined || !reading.freeEligible) return undefined;
-  return Math.max(0, reading.remaining - reservedAmount(providerId, bucket, period));
+  return Math.max(0, reading.remaining - reservedAmount(providerId, bucket, period, identity));
 }
 
 export function reserveQuota({
@@ -206,6 +212,7 @@ export function reserveQuota({
   amount,
   now,
   ttlMs,
+  identity = '',
 }: {
   readonly providerId: string;
   readonly bucket: string;
@@ -213,17 +220,19 @@ export function reserveQuota({
   readonly amount: number;
   readonly now: number;
   readonly ttlMs: number;
+  readonly identity?: string;
 }): QuotaReservation | undefined {
   if (!Number.isSafeInteger(amount) || amount < 1) return undefined;
   clearExpiredReservations(now);
-  const blockedUntil = cooldowns.get(bucketKey(providerId, bucket, period));
+  const blockedUntil = cooldowns.get(bucketKey(providerId, bucket, period, identity));
   if (blockedUntil !== undefined && blockedUntil > now) return undefined;
-  const available = availableQuota(providerId, bucket, period, now);
+  const available = availableQuota(providerId, bucket, period, now, identity);
   if (available === undefined || available < amount) return undefined;
   lastReservation += 1;
   const reservation = {
     id: `quota-${lastReservation}`,
     providerId,
+    identity,
     bucket,
     period,
     amount,
@@ -242,7 +251,7 @@ export function commitQuotaReservation(id: string, now: number): void {
   const reservation = reservations.get(id);
   if (reservation === undefined) return;
   reservations.delete(id);
-  const key = bucketKey(reservation.providerId, reservation.bucket, reservation.period);
+  const key = bucketKey(reservation.providerId, reservation.bucket, reservation.period, reservation.identity);
   const reading = quotaBuckets.get(key);
   if (reading === undefined) return;
   quotaBuckets.set(key, {
@@ -252,7 +261,18 @@ export function commitQuotaReservation(id: string, now: number): void {
     at: now,
     observed: nextUsageObservation(),
   });
+  const identityParts = reservation.identity.split('|');
   for (const cacheKey of [...cachedReadings.keys()]) {
+    if (identityParts.length >= 3 && identityParts[2] !== '') {
+      const [cacheProvider, cacheBaseURL, cacheFingerprint] = cacheKey.split('|');
+      const familyMatches =
+        cacheProvider === identityParts[0] ||
+        (identityParts[0] === 'zhihu' && (cacheProvider === 'zhihu' || cacheProvider === 'zhihu-site'));
+      if (familyMatches && cacheBaseURL === identityParts[1] && cacheFingerprint === identityParts[2]) {
+        cachedReadings.delete(cacheKey);
+      }
+      continue;
+    }
     const segment = cacheKey.split('|')[0];
     if (segment === reservation.providerId || (reservation.providerId === 'zhihu' && segment === 'zhihu-site')) {
       cachedReadings.delete(cacheKey);
@@ -264,11 +284,11 @@ export function quarantineQuotaReservation(id: string, until: number): void {
   const reservation = reservations.get(id);
   if (reservation === undefined) return;
   reservations.set(id, { ...reservation, expiresAt: Math.max(reservation.expiresAt, until) });
-  cooldowns.set(bucketKey(reservation.providerId, reservation.bucket, reservation.period), until);
+  cooldowns.set(bucketKey(reservation.providerId, reservation.bucket, reservation.period, reservation.identity), until);
 }
 
-export function quotaCooldownUntil(providerId: string, bucket: string, period: string): number | undefined {
-  return cooldowns.get(bucketKey(providerId, bucket, period));
+export function quotaCooldownUntil(providerId: string, bucket: string, period: string, identity = ''): number | undefined {
+  return cooldowns.get(bucketKey(providerId, bucket, period, identity));
 }
 
 export function recordQuotaReading(providerId: string, value: unknown, at: number, observed?: number): boolean {
@@ -296,6 +316,12 @@ export function readQuotaReading(providerId: string, now: number, ttlMs: number)
 
 export function clearProviderUsage(providerId: string): void {
   readings.delete(providerId);
+  for (const key of [...readings.keys()]) {
+    if (key.startsWith(`${providerId}|`)) readings.delete(key);
+  }
+  for (const key of [...observations.keys()]) {
+    if (key.startsWith(`${providerId}|`)) observations.delete(key);
+  }
   observations.set(providerId, nextUsageObservation());
   bucketProviderFloors.set(providerId, nextUsageObservation());
   cacheProviderFloors.set(providerId, nextUsageObservation());
@@ -307,9 +333,6 @@ export function clearProviderUsage(providerId: string): void {
   const prefix = `${providerId}\u0000`;
   for (const key of quotaBuckets.keys()) {
     if (key.startsWith(prefix)) quotaBuckets.delete(key);
-  }
-  for (const key of bucketIdentities.keys()) {
-    if (key.startsWith(prefix)) bucketIdentities.delete(key);
   }
   for (const [id, reservation] of reservations) {
     if (reservation.providerId === providerId) reservations.delete(id);

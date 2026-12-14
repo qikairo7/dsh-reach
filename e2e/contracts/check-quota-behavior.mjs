@@ -2,11 +2,20 @@
 
 import { crawl4aiProvider } from '../../src/providers/crawl4ai.ts';
 import { ZhihuProvider } from '../../src/providers/zhihu.ts';
-import { FreeBudgetGuard } from '../../src/freeBudget.ts';
+import { createZhihuKeyPreflight } from '../../src/freeBudget.ts';
 import { createKeyResolver } from '../../src/credentials.ts';
-import { apply } from '../../src/index.ts';
+import { apply, createProviders } from '../../src/index.ts';
 import { fetchProviderQuota, parseCrawl4aiQuota } from '../../src/quota.ts';
-import { clearProviderUsage, nextUsageObservation, recordProviderUsage } from '../../src/quotaStore.ts';
+import {
+  clearProviderUsage,
+  nextUsageObservation,
+  recordProviderUsage,
+  beijingDayKey,
+  readQuotaBucket,
+  readZhihuBucketByIdentity,
+  recordZhihuQuotaObservations,
+} from '../../src/quotaStore.ts';
+import { quotaIdentityFor } from '../../src/quotaIdentity.ts';
 import { resolveSettings } from '../../src/settings.ts';
 import { requireKey } from '../../src/providers/shared.ts';
 import { equal, ok, same } from '../../scripts/gates-lib.mjs';
@@ -327,7 +336,7 @@ const FAKE_NOW = 1_700_000_000_000;
 
 const seedKeenable = (stored) => {
   clearProviderUsage('keenable');
-  if (stored !== undefined) recordProviderUsage('keenable', stored, nextUsageObservation(), FAKE_NOW);
+  if (stored !== undefined) recordProviderUsage('keenable', stored, nextUsageObservation(), FAKE_NOW, quotaIdentityFor('keenable', ''));
 };
 
 const keenableCachedQuota = async (
@@ -511,6 +520,10 @@ invariant('C544', async () => {
         'manual Crawl4AI fetch without confirmed free quota',
         () => registeredFetch.get('crawl4ai')?.fetch({ url: 'https://example.com/manual' }),
       ],
+    ]) {
+      await expectBlocked(label, run);
+    }
+    for (const [label, run] of [
       [
         'manual Zhihu global search without quota confirmation',
         () => registeredSearch.get('zhihu')?.search({ query: 'manual Zhihu global probe', maxResults: 1 }),
@@ -520,7 +533,14 @@ invariant('C544', async () => {
         () => registeredSearch.get('zhihu-site')?.search({ query: 'site:zhihu.com manual Zhihu site probe', maxResults: 1 }),
       ],
     ]) {
-      await expectBlocked(label, run);
+      const result = await attempt(run);
+      ok(result.error !== undefined, `${label} unexpectedly succeeded without a confirmed free route`);
+      equal(
+        requests.slice(result.before).filter((request) => request.url.includes('/global_search') || request.url.includes('/zhihu_search'))
+          .length,
+        0,
+        `${label} must probe quota on demand without sending a search`,
+      );
     }
     for (const [patterns, label] of [
       [['/content/global_search', '/content/zhihu_search'], 'unconfirmed manual Zhihu search must not send any request'],
@@ -655,10 +675,10 @@ invariant('C544', async () => {
     const crossInitiatedAt = Date.UTC(2026, 0, 15, 15, 59, 50);
     let crossClock = crossInitiatedAt;
     let crossCalls = 0;
-    const crossGuard = new FreeBudgetGuard({
-      settings: () => ({}),
+    const crossPreflight = createZhihuKeyPreflight({
+      settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL: 'https://developer.zhihu.com' } }),
       clock: () => crossClock,
-      loadQuota: async () => {
+      probeQuota: async () => {
         crossCalls += 1;
         crossClock = crossInitiatedAt + 20_000;
         if (crossCalls > 1) throw new Error('synthetic refresh failure');
@@ -668,15 +688,367 @@ invariant('C544', async () => {
         };
       },
     });
-    const crossContext = { provider: 'zhihu', capability: 'search', request: { query: 'hello' }, settings: {} };
-    const beforeMidnight = await crossGuard.begin(crossContext);
-    ok(beforeMidnight.permit !== undefined, 'a refresh initiated before midnight must use the initiation day bucket');
-    const afterMidnight = await crossGuard.begin(crossContext);
-    ok(afterMidnight.permit === undefined, 'yesterday quota must not appear in the today bucket');
+    const beforeMidnight = await crossPreflight.beforeKey('zhihu', 'synthetic-zhihu-key', 'search', [{ query: 'hello' }]);
+    ok(beforeMidnight !== null, 'a refresh initiated before midnight must use the initiation day bucket');
+    beforeMidnight.release(beforeMidnight.token);
+    const afterMidnight = await crossPreflight.beforeKey('zhihu', 'synthetic-zhihu-key', 'search', [{ query: 'hello' }]);
+    ok(afterMidnight === null, 'yesterday quota must not appear in the today bucket');
   } finally {
     responder = () => jsonResponse({});
     if (previousAllowPrivate === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
     else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousAllowPrivate;
+    clearProviderUsage('zhihu');
+  }
+});
+
+invariant('C547', async () => {
+  const baseURL = 'https://offline.invalid/tavily/identity';
+  const t0 = 1_700_000_000_000;
+  let currentKey = 'key-a';
+  let payload = plan();
+  responder = () => jsonResponse(payload);
+  const read = (apiKeyEnv, now) =>
+    fetchProviderQuota('tavily', {
+      settings: () => ({ tavily: { enabled: true, apiKeyEnv, baseURL } }),
+      resolveKey: async () => currentKey,
+      providers: undefined,
+      now: () => now,
+      cacheTtlMs: 60_000,
+    });
+  const before = requests.length;
+  const first = await read('REF_A', t0);
+  equal(first.remaining, 870, 'the first resolved credential must own the first reading');
+  equal(requests.length - before, 1, 'the first reading must send one request');
+  currentKey = 'key-b';
+  payload = plan({ key: { usage: 90, limit: 100 }, account: { plan_usage: '', plan_limit: 0 } });
+  const swapped = await read('REF_A', t0 + 500);
+  equal(swapped.remaining, 10, 'a changed credential value under the same reference must not reuse the old reading');
+  equal(requests.length - before, 2, 'a changed credential value must send a fresh request');
+  const aliased = await read('REF_B', t0 + 600);
+  equal(aliased.remaining, 10, 'an alias resolving to the same credential must share the reading');
+  equal(requests.length - before, 2, 'an alias resolving to the same credential must not send again');
+  currentKey = 'key-a';
+  payload = plan({ key: { usage: 7, limit: 100 }, account: { plan_usage: '', plan_limit: 0 } });
+  const backAgain = await read('REF_A', t0 + 700);
+  equal(backAgain.remaining, 870, 'returning to the first credential must restore its own reading without crossing accounts');
+  equal(requests.length - before, 2, 'returning to the first credential must reuse its cached reading');
+  currentKey = undefined;
+  await reject(() => read('REF_A', t0 + 800), 'WEB_PROVIDER_UNAVAILABLE', 'Provider API key is not configured');
+});
+
+invariant('C552', async () => {
+  const baseURL = 'https://developer.zhihu.com';
+  const fixedNow = Date.now();
+  const identityOf = (key) => quotaIdentityFor('zhihu', baseURL, key);
+  const probeCounts = { 'key-a': 0, 'key-b': 0 };
+  const remainingByKey = { 'key-a': 1, 'key-b': 0 };
+  const preflight = createZhihuKeyPreflight({
+    settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL } }),
+    clock: () => fixedNow,
+    probeQuota: async (_providerId, key) => {
+      probeCounts[key] += 1;
+      const remaining = remainingByKey[key];
+      return {
+        global: { remaining, limit: 5000, used: 5000 - remaining },
+        site: { remaining, limit: 5000, used: 5000 - remaining },
+      };
+    },
+  });
+  const attemptKey = (key) => preflight.beforeKey('zhihu', key, 'search', [{ query: 'hello' }]);
+  clearProviderUsage('zhihu');
+  const zeroFirst = await attemptKey('key-b');
+  equal(zeroFirst, null, 'a zero-balance credential must not be reserved');
+  equal(probeCounts['key-b'], 1, 'the zero-balance turn must probe exactly once');
+  const zeroSecond = await attemptKey('key-b');
+  equal(zeroSecond, null, 'a trusted zero bucket must stay blocked');
+  equal(probeCounts['key-b'], 1, 'a trusted zero bucket must not be revived by a fresh probe');
+  const funded = await attemptKey('key-a');
+  ok(funded !== null, 'a funded credential must be reserved on its turn');
+  equal(probeCounts['key-a'], 1, 'the funded turn must probe exactly once');
+  funded.commit(funded.token);
+  equal(
+    readQuotaBucket('zhihu', 'global', beijingDayKey(fixedNow), identityOf('key-a'))?.remaining,
+    0,
+    'success must spend only the actual reservation',
+  );
+  const afterSpend = await attemptKey('key-a');
+  equal(afterSpend, null, 'a spent credential must not be reserved again');
+  equal(probeCounts['key-a'], 1, 'a spent trusted bucket must not be probed again');
+  remainingByKey['key-b'] = 1;
+  clearProviderUsage('zhihu');
+  const failed = await attemptKey('key-b');
+  ok(failed !== null, 'a funded credential must reserve before a failing send');
+  failed.release(failed.token);
+  equal(
+    readQuotaBucket('zhihu', 'global', beijingDayKey(fixedNow), identityOf('key-b'))?.remaining,
+    1,
+    'a released failure must not restore or spend the bucket',
+  );
+  const afterFailure = await attemptKey('key-b');
+  equal(afterFailure, null, 'failure isolation must keep the credential blocked during cooldown');
+  const firstObservation = nextUsageObservation();
+  const secondObservation = nextUsageObservation();
+  recordZhihuQuotaObservations([{ bucket: 'global', remaining: 10, freeEligible: true }], firstObservation, fixedNow, identityOf('key-a'));
+  recordZhihuQuotaObservations([{ bucket: 'global', remaining: 1, freeEligible: true }], secondObservation, fixedNow, identityOf('key-b'));
+  recordZhihuQuotaObservations([{ bucket: 'global', remaining: 10, freeEligible: true }], firstObservation, fixedNow, identityOf('key-a'));
+  equal(
+    readZhihuBucketByIdentity('global', fixedNow, identityOf('key-a'))?.remaining,
+    10,
+    'a late reply must land in its captured credential bucket',
+  );
+  equal(
+    readZhihuBucketByIdentity('global', fixedNow, identityOf('key-b'))?.remaining,
+    1,
+    'a late reply must not overwrite another credential bucket',
+  );
+  clearProviderUsage('zhihu');
+});
+
+const assemblyKeyByRef = { ZHIHU_API_KEY: 'key-a' };
+const makeAssemblyZhihu = (registered) => {
+  registered.clear();
+  const ctx = {
+    web: {
+      registerSearchProvider(provider) {
+        registered.set(provider.id, provider);
+      },
+      registerFetchProvider() {},
+    },
+    credentials: {
+      resolve: async (reference) => {
+        const name = String(reference ?? '').trim();
+        return assemblyKeyByRef[name] === undefined ? undefined : { value: assemblyKeyByRef[name] };
+      },
+    },
+    get: () => ({ startedBundles: ['@deepseek-ai/dsh-tool-web'] }),
+    logger: () => ({ debug() {}, warn() {} }),
+  };
+  apply(
+    ctx,
+    resolveSettings({
+      zhihuEnabled: true,
+      zhihuApiKeyEnv: 'ZHIHU_API_KEY',
+      zhihuBaseURL: 'https://developer.zhihu.com',
+      requestTimeoutMs: 8000,
+      maxSnippetChars: 4000,
+      breakerCooldownMs: 1,
+    }),
+  );
+  return registered.get('zhihu');
+};
+const sentTo = (since, urlPart, authorization) =>
+  requests.slice(since).filter((entry) => entry.url.includes(urlPart) && entry.headers.get('authorization') === authorization).length;
+const quotaResponse = (globalRemaining, siteRemaining = globalRemaining) =>
+  jsonResponse({
+    Code: 0,
+    Data: [
+      { APIID: 'global_search', RemainingQuota: globalRemaining, TotalQuota: 5000, TotalUsed: 5000 - globalRemaining },
+      { APIID: 'zhihu_search', RemainingQuota: siteRemaining, TotalQuota: 5000, TotalUsed: 5000 - siteRemaining },
+    ],
+  });
+const assemblySearchBody = () =>
+  jsonResponse({
+    Code: 0,
+    Data: {
+      Items: [{ Url: 'https://www.zhihu.com/question/1', Title: 'Assembly result', ContentText: 'recorded synthetic result' }],
+    },
+  });
+const runAssemblySearch = async (provider, query = 'rotation assembly probe') => {
+  try {
+    return { outcome: await provider.search({ query, maxResults: 1 }), error: undefined };
+  } catch (caught) {
+    return { outcome: undefined, error: caught };
+  }
+};
+
+invariant('C553', async () => {
+  const registered = new Map();
+  const previousAllowPrivate = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+  process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = '0';
+  try {
+    clearProviderUsage('zhihu');
+    assemblyKeyByRef.ZHIHU_API_KEY = 'key-a';
+    assemblyKeyByRef.ZHIHU_API_KEY_2 = 'key-b';
+    responder = (url, init) => {
+      const authorization = new Headers(init?.headers).get('authorization');
+      if (String(url).includes('/api/v1/quota')) return quotaResponse(authorization === 'Bearer key-a' ? 0 : 5);
+      if (String(url).includes('/global_search')) return assemblySearchBody();
+      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    };
+    let provider = makeAssemblyZhihu(registered);
+    let before = requests.length;
+    let result = await runAssemblySearch(provider);
+    ok(
+      result.error === undefined,
+      `zero-balance first key must rotate to the funded second key, saw ${result.error?.code ?? result.error}`,
+    );
+    equal(sentTo(before, '/global_search', 'Bearer key-a'), 0, 'a zero-balance key must not be sent a search');
+    equal(sentTo(before, '/global_search', 'Bearer key-b'), 1, 'the funded second key must receive exactly one search');
+    equal(sentTo(before, '/api/v1/quota', 'Bearer key-a'), 1, 'the first key turn must probe its quota once');
+    equal(sentTo(before, '/api/v1/quota', 'Bearer key-b'), 1, 'the second key turn must probe its quota once');
+    clearProviderUsage('zhihu');
+    responder = (url, init) => {
+      const authorization = new Headers(init?.headers).get('authorization');
+      if (String(url).includes('/api/v1/quota'))
+        return authorization === 'Bearer key-a' ? jsonResponse({ error: 'quota down' }, 500) : quotaResponse(5);
+      if (String(url).includes('/global_search')) return assemblySearchBody();
+      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    };
+    provider = makeAssemblyZhihu(registered);
+    before = requests.length;
+    result = await runAssemblySearch(provider);
+    ok(
+      result.error === undefined,
+      `unknown first-key quota must rotate to the funded second key, saw ${result.error?.code ?? result.error}`,
+    );
+    equal(sentTo(before, '/global_search', 'Bearer key-a'), 0, 'an unverified key must not be sent a search');
+    equal(
+      sentTo(before, '/global_search', 'Bearer key-b'),
+      1,
+      'the funded second key must receive the search when the first is unverified',
+    );
+    delete assemblyKeyByRef.ZHIHU_API_KEY_2;
+    clearProviderUsage('zhihu');
+    responder = (url) => {
+      if (String(url).includes('/api/v1/quota')) return quotaResponse(5);
+      if (String(url).includes('/global_search')) return assemblySearchBody();
+      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    };
+    provider = makeAssemblyZhihu(registered);
+    await fetchProviderQuota('zhihu', {
+      settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL: 'https://developer.zhihu.com' } }),
+      resolveKey: async () => 'key-a',
+      providers: undefined,
+    });
+    before = requests.length;
+    result = await runAssemblySearch(provider);
+    ok(result.error === undefined, `a trusted positive first key must search directly, saw ${result.error?.code ?? result.error}`);
+    equal(sentTo(before, '/api/v1/quota', 'Bearer key-a'), 0, 'a trusted bucket must not add a quota probe to a normal request');
+    equal(sentTo(before, '/global_search', 'Bearer key-a'), 1, 'a trusted positive first key must send exactly one search');
+    assemblyKeyByRef.ZHIHU_API_KEY_2 = 'key-b';
+    clearProviderUsage('zhihu');
+    responder = (url, init) => {
+      const authorization = new Headers(init?.headers).get('authorization');
+      if (String(url).includes('/api/v1/quota')) return quotaResponse(authorization === 'Bearer key-a' ? 0 : 5);
+      if (String(url).includes('/global_search')) return assemblySearchBody();
+      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    };
+    const directProviders = createProviders({
+      settings: () =>
+        resolveSettings({
+          zhihuEnabled: true,
+          zhihuApiKeyEnv: 'ZHIHU_API_KEY',
+          zhihuBaseURL: 'https://developer.zhihu.com',
+          requestTimeoutMs: 8000,
+          maxSnippetChars: 4000,
+        }),
+      resolveKey: createKeyResolver({
+        credentials: {
+          resolve: async (reference) => {
+            const name = String(reference ?? '').trim();
+            return assemblyKeyByRef[name] === undefined ? undefined : { value: assemblyKeyByRef[name] };
+          },
+        },
+      }),
+    });
+    const directResult = await runAssemblySearch(directProviders.zhihu, 'slot assembly probe');
+    ok(directResult.error === undefined, `direct multikey rotation must succeed, saw ${directResult.error?.code ?? directResult.error}`);
+    equal(directProviders.zhihu.lastKeySlot?.(), 2, 'the async slot after rotation must name the second key');
+  } finally {
+    if (previousAllowPrivate === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+    else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousAllowPrivate;
+    responder = () => jsonResponse({});
+    delete assemblyKeyByRef.ZHIHU_API_KEY_2;
+    clearProviderUsage('zhihu');
+  }
+});
+
+invariant('C554', async () => {
+  const registered = new Map();
+  const previousAllowPrivate = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+  process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = '0';
+  const zhihuIdentity = (key) => quotaIdentityFor('zhihu', 'https://developer.zhihu.com', key);
+  try {
+    assemblyKeyByRef.ZHIHU_API_KEY = 'key-a';
+    delete assemblyKeyByRef.ZHIHU_API_KEY_2;
+    clearProviderUsage('zhihu');
+    const pendingQuota = [];
+    const pendingSearch = [];
+    responder = (url) => {
+      if (String(url).includes('/api/v1/quota')) return new Promise((resolve) => pendingQuota.push(resolve));
+      if (String(url).includes('/global_search')) return new Promise((resolve) => pendingSearch.push(resolve));
+      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    };
+    let provider = makeAssemblyZhihu(registered);
+    const first = runAssemblySearch(provider);
+    const second = runAssemblySearch(provider);
+    for (let spins = 0; spins < 10000 && pendingQuota.length === 0; spins += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    equal(pendingQuota.length, 1, 'concurrent calls for one account must share a single quota probe');
+    pendingQuota.splice(0).forEach((resolve) => resolve(quotaResponse(1)));
+    for (let spins = 0; spins < 10000 && pendingSearch.length === 0; spins += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    equal(pendingSearch.length, 1, 'exactly one search may be in flight for a single credit');
+    const settledSecond = await Promise.race([second, new Promise((resolve) => setTimeout(() => resolve('pending'), 50))]);
+    ok(
+      settledSecond !== 'pending' && settledSecond.error !== undefined,
+      'the concurrent second call must not send when the single credit is reserved',
+    );
+    pendingSearch.splice(0).forEach((resolve) => resolve(assemblySearchBody()));
+    const settledFirst = await first;
+    ok(settledFirst.error === undefined, `the funded concurrent call must succeed, saw ${settledFirst.error?.code ?? settledFirst.error}`);
+    equal(
+      readQuotaBucket('zhihu', 'global', beijingDayKey(Date.now()), zhihuIdentity('key-a'))?.remaining,
+      0,
+      'the single credit must be spent exactly once',
+    );
+    assemblyKeyByRef.ZHIHU_API_KEY_2 = 'key-b';
+    clearProviderUsage('zhihu');
+    responder = (url, init) => {
+      const authorization = new Headers(init?.headers).get('authorization');
+      if (String(url).includes('/api/v1/quota')) return authorization === 'Bearer key-a' ? quotaResponse(5, 0) : quotaResponse(5, 5);
+      if (String(url).includes('/global_search')) return assemblySearchBody();
+      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    };
+    provider = makeAssemblyZhihu(registered);
+    let before = requests.length;
+    let result = await runAssemblySearch(provider, '知乎问题');
+    ok(result.error === undefined, `a partial two-bucket reserve must release and rotate, saw ${result.error?.code ?? result.error}`);
+    equal(sentTo(before, '/global_search', 'Bearer key-a'), 0, 'a key missing one bucket must not be sent a search');
+    equal(sentTo(before, '/global_search', 'Bearer key-b'), 1, 'the complete second key must receive the search');
+    equal(
+      readQuotaBucket('zhihu', 'global', beijingDayKey(Date.now()), zhihuIdentity('key-a'))?.remaining,
+      5,
+      'the released partial global reserve must not spend the first key bucket',
+    );
+    clearProviderUsage('zhihu');
+    responder = (url, init) => {
+      const authorization = new Headers(init?.headers).get('authorization');
+      if (String(url).includes('/api/v1/quota')) return quotaResponse(authorization === 'Bearer key-a' ? 5 : 0);
+      if (String(url).includes('/global_search')) {
+        return authorization === 'Bearer key-a' ? jsonResponse({ Code: 429, Message: 'rate limited' }, 429) : assemblySearchBody();
+      }
+      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    };
+    provider = makeAssemblyZhihu(registered);
+    before = requests.length;
+    result = await runAssemblySearch(provider);
+    ok(result.error !== undefined, 'an exhausted second key must not be sent after the first key fails');
+    equal(sentTo(before, '/global_search', 'Bearer key-a'), 1, 'the first key attempt must be the only search sent');
+    equal(sentTo(before, '/global_search', 'Bearer key-b'), 0, 'the exhausted second key must not receive a search');
+    before = requests.length;
+    result = await runAssemblySearch(provider);
+    ok(result.error !== undefined, 'a resting first key with an exhausted second key must not send');
+    equal(sentTo(before, '/global_search', 'Bearer key-a'), 0, 'a resting first key must not be retried immediately');
+    equal(sentTo(before, '/global_search', 'Bearer key-b'), 0, 'an exhausted second key must stay unsent on the next call');
+    equal(sentTo(before, '/api/v1/quota', 'Bearer key-b'), 0, 'a trusted zero bucket must not be revived by a fresh probe');
+  } finally {
+    if (previousAllowPrivate === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+    else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousAllowPrivate;
+    responder = () => jsonResponse({});
+    delete assemblyKeyByRef.ZHIHU_API_KEY_2;
     clearProviderUsage('zhihu');
   }
 });
