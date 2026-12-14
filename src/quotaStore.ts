@@ -82,6 +82,45 @@ const cacheWatermarks: Map<string, number> = new Map();
 const cacheProviderFloors: Map<string, number> = new Map();
 const bucketProviderFloors: Map<string, number> = new Map();
 
+interface SharedQuotaLedger {
+  readonly contributions: Map<string, number>;
+  spent: number;
+}
+
+const sharedLedgers: Map<string, SharedQuotaLedger> = new Map();
+
+function sharedLedgerKey(providerId: string, bucket: string, period: string, identity: string): string {
+  const parts = identity.split('|');
+  return `${providerId}\u0000${parts[0] ?? ''}\u0000${parts[1] ?? ''}\u0000${bucket}\u0000${period}`;
+}
+
+function sharedInflight(providerId: string, bucket: string, period: string, identity: string): number {
+  const key = sharedLedgerKey(providerId, bucket, period, identity);
+  let total = 0;
+  for (const reservation of reservations.values()) {
+    if (
+      reservation.providerId === providerId &&
+      reservation.bucket === bucket &&
+      reservation.period === period &&
+      sharedLedgerKey(reservation.providerId, reservation.bucket, reservation.period, reservation.identity) === key
+    ) {
+      total += reservation.amount;
+    }
+  }
+  return total;
+}
+
+function sharedCeiling(ledger: SharedQuotaLedger): number | undefined {
+  return ledger.contributions.size === 0 ? undefined : Math.max(...ledger.contributions.values());
+}
+
+function sharedRemaining(providerId: string, bucket: string, period: string, identity: string): number | undefined {
+  const ledger = sharedLedgers.get(sharedLedgerKey(providerId, bucket, period, identity));
+  const ceiling = ledger === undefined ? undefined : sharedCeiling(ledger);
+  if (ledger === undefined || ceiling === undefined) return undefined;
+  return Math.max(0, ceiling - ledger.spent - sharedInflight(providerId, bucket, period, identity));
+}
+
 let lastObservation = 0;
 let lastReservation = 0;
 
@@ -131,6 +170,24 @@ export function recordQuotaObservation(observation: QuotaObservation): boolean {
     freeEligible: observation.freeEligible === true,
     ...(observation.reason === undefined ? {} : { reason: observation.reason }),
   });
+  const ledgerKey = sharedLedgerKey(observation.providerId, observation.bucket, observation.period, identity);
+  let ledger = sharedLedgers.get(ledgerKey);
+  if (ledger === undefined) {
+    ledger = { contributions: new Map(), spent: 0 };
+    sharedLedgers.set(ledgerKey, ledger);
+  }
+  const inflight = sharedInflight(observation.providerId, observation.bucket, observation.period, identity);
+  const implied = Math.max(0, observation.remaining) + ledger.spent + inflight;
+  const knownContribution = ledger.contributions.get(identity);
+  const contribution =
+    knownContribution === undefined
+      ? ledger.contributions.size === 0
+        ? implied
+        : Math.max(0, observation.remaining)
+      : ledger.spent + inflight > 0
+        ? Math.min(knownContribution, implied)
+        : implied;
+  ledger.contributions.set(identity, contribution);
   return true;
 }
 
@@ -202,7 +259,20 @@ export function availableQuota(providerId: string, bucket: string, period: strin
   clearExpiredReservations(now);
   const reading = readQuotaBucket(providerId, bucket, period, identity);
   if (reading === undefined || !reading.freeEligible) return undefined;
-  return Math.max(0, reading.remaining - reservedAmount(providerId, bucket, period, identity));
+  const own = Math.max(0, reading.remaining - reservedAmount(providerId, bucket, period, identity));
+  const shared = sharedRemaining(providerId, bucket, period, identity);
+  return shared === undefined ? own : Math.min(own, shared);
+}
+
+export function effectiveQuotaRemaining(providerId: string, bucket: string, period: string, identity = ''): number | undefined {
+  const reading = readQuotaBucket(providerId, bucket, period, identity);
+  if (reading === undefined) return undefined;
+  const ledger = sharedLedgers.get(sharedLedgerKey(providerId, bucket, period, identity));
+  const ceiling = ledger === undefined ? undefined : sharedCeiling(ledger);
+  if (ledger === undefined || ceiling === undefined) return reading.remaining;
+  const othersInflight = sharedInflight(providerId, bucket, period, identity) - reservedAmount(providerId, bucket, period, identity);
+  const cap = Math.max(0, ceiling - ledger.spent - othersInflight);
+  return Math.min(reading.remaining, cap);
 }
 
 export function reserveQuota({
@@ -261,6 +331,8 @@ export function commitQuotaReservation(id: string, now: number): void {
     at: now,
     observed: nextUsageObservation(),
   });
+  const ledger = sharedLedgers.get(sharedLedgerKey(reservation.providerId, reservation.bucket, reservation.period, reservation.identity));
+  if (ledger !== undefined) ledger.spent += reservation.amount;
   const identityParts = reservation.identity.split('|');
   for (const cacheKey of [...cachedReadings.keys()]) {
     if (identityParts.length >= 3 && identityParts[2] !== '') {
@@ -331,6 +403,9 @@ export function clearProviderUsage(providerId: string): void {
     if (key.startsWith(cachedPrefix)) cachedReadings.delete(key);
   }
   const prefix = `${providerId}\u0000`;
+  for (const key of [...sharedLedgers.keys()]) {
+    if (key.startsWith(prefix)) sharedLedgers.delete(key);
+  }
   for (const key of quotaBuckets.keys()) {
     if (key.startsWith(prefix)) quotaBuckets.delete(key);
   }

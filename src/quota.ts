@@ -4,6 +4,8 @@ import { MAX_TEST_TIMEOUT_MS, type HealthProviders, type HealthSettings, type Pr
 import { quotaFamily, quotaIdentityFor } from './quotaIdentity.ts';
 import { providerSettings } from './settings.ts';
 import {
+  beijingDayKey,
+  effectiveQuotaRemaining,
   nextUsageObservation,
   readProviderUsage,
   readQuotaReading,
@@ -340,6 +342,15 @@ function correctedZhihuReading(reading: unknown, rejected: readonly string[], no
         : { remaining: authoritative.remaining, limit: authoritative.limit, used: authoritative.used };
     freeEligible[bucket] = authoritative?.freeEligible ?? false;
   }
+  for (const bucket of ['global', 'site'] as const) {
+    const current = corrected[bucket] as { readonly remaining?: unknown } | undefined;
+    if (typeof current?.remaining !== 'number') continue;
+    const effective = effectiveQuotaRemaining('zhihu', bucket, beijingDayKey(now), identity);
+    if (effective !== undefined && effective < current.remaining) {
+      corrected[bucket] = { ...(current as object), remaining: effective };
+      freeEligible[bucket] = effective > 0;
+    }
+  }
   corrected.freeEligible = freeEligible;
   return corrected;
 }
@@ -374,7 +385,10 @@ export async function fetchProviderQuota(
   const cacheable = providerId !== 'keenable' && providerId !== 'anysearch' && providerId !== 'http';
   const cached = cacheable ? readQuotaReading(cacheKey, now, cacheTtlMs) : undefined;
   if (cached !== undefined) {
-    return cached !== null && typeof cached === 'object' ? { ...cached, cached: true } : cached;
+    if (cached === null || typeof cached !== 'object') return cached;
+    const corrected =
+      providerId === 'zhihu' || providerId === 'zhihu-site' ? correctedZhihuReading(cached, [], now, identity) : { ...cached };
+    return { ...(corrected as object), cached: true };
   }
   const observed = providerId === 'zhihu' || providerId === 'zhihu-site' ? nextUsageObservation() : undefined;
   const reading = await QUOTA_PROBES[providerId]({
@@ -391,10 +405,8 @@ export async function fetchProviderQuota(
   if (observed !== undefined) {
     const accepted = observeZhihuBuckets(providerId, reading, now, observed, identity);
     const rejected = Object.keys(accepted).filter((bucket) => accepted[bucket] !== true);
-    if (rejected.length > 0) {
-      stale = true;
-      effectiveReading = correctedZhihuReading(reading, rejected, now, identity);
-    }
+    if (rejected.length > 0) stale = true;
+    effectiveReading = correctedZhihuReading(reading, rejected, now, identity);
   }
   if (cacheable) {
     if (observed !== undefined) {

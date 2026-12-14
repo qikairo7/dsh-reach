@@ -8,12 +8,15 @@ import { apply, createProviders } from '../../src/index.ts';
 import { fetchProviderQuota, parseCrawl4aiQuota } from '../../src/quota.ts';
 import {
   clearProviderUsage,
+  commitQuotaReservation,
   nextUsageObservation,
   recordProviderUsage,
   beijingDayKey,
   readQuotaBucket,
   readZhihuBucketByIdentity,
+  recordQuotaObservation,
   recordZhihuQuotaObservations,
+  reserveQuota,
 } from '../../src/quotaStore.ts';
 import { quotaIdentityFor } from '../../src/quotaIdentity.ts';
 import { resolveSettings } from '../../src/settings.ts';
@@ -1072,6 +1075,108 @@ invariant('C554', async () => {
     else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousAllowPrivate;
     responder = () => jsonResponse({});
     delete assemblyKeyByRef.ZHIHU_API_KEY_2;
+    clearProviderUsage('zhihu');
+  }
+});
+
+invariant('C555', async () => {
+  const baseURL = 'https://developer.zhihu.com';
+  const fixedNow = Date.now();
+  const remainingByKey = { 'key-a': 1, 'key-b': 1 };
+  responder = (url, init) => {
+    if (!String(url).includes('/api/v1/quota')) return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    const key = new Headers(init?.headers).get('authorization') === 'Bearer key-a' ? 'key-a' : 'key-b';
+    const remaining = remainingByKey[key];
+    return jsonResponse({
+      Code: 0,
+      Data: [
+        { APIID: 'global_search', RemainingQuota: remaining, TotalQuota: 5000, TotalUsed: 5000 - remaining },
+        { APIID: 'zhihu_search', RemainingQuota: remaining, TotalQuota: 5000, TotalUsed: 5000 - remaining },
+      ],
+    });
+  };
+  const preflight = createZhihuKeyPreflight({
+    settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL } }),
+    clock: () => fixedNow,
+  });
+  const attempt = (key) => preflight.beforeKey('zhihu', key, 'search', [{ query: 'hello' }]);
+  const fetchFor = (key, now = fixedNow) =>
+    fetchProviderQuota('zhihu', {
+      settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL } }),
+      resolveKey: async () => key,
+      providers: undefined,
+      now: () => now,
+    });
+  try {
+    clearProviderUsage('zhihu');
+    const first = await attempt('key-a');
+    ok(first !== null, 'the first shared key must reserve the single credit');
+    first.commit(first.token);
+    equal(await attempt('key-b'), null, 'the second same-account key must not reserve the spent shared credit');
+    const displayB = await fetchFor('key-b');
+    equal(displayB.global.remaining, 0, 'cache-hit display must apply the shared constraint');
+    clearProviderUsage('zhihu');
+    remainingByKey['key-a'] = 5;
+    const funded = await attempt('key-a');
+    ok(funded !== null, 'a funded key must reserve before the lag check');
+    funded.commit(funded.token);
+    const lagged = await fetchFor('key-a', fixedNow + 61_000);
+    equal(lagged.global.remaining, 4, 'a lagged same-day probe must not restore spent shared balance');
+    clearProviderUsage('zhihu');
+    remainingByKey['key-a'] = 100;
+    remainingByKey['key-b'] = 0;
+    equal(await attempt('key-b'), null, 'a zero key must not borrow shared balance');
+    const high = await attempt('key-a');
+    ok(high !== null, 'a low key must not pollute the high confirmed ceiling');
+    high.commit(high.token);
+    remainingByKey['key-a'] = 90;
+    const tightened = await fetchFor('key-a', fixedNow + 61_000);
+    equal(tightened.global.remaining, 90, 'a lower same-key confirmation must tighten display');
+    remainingByKey['key-b'] = 100;
+    const displayB2 = await fetchFor('key-b', fixedNow + 62_000);
+    equal(displayB2.global.remaining, 90, 'the tightened shared balance must cap the other key display');
+  } finally {
+    responder = () => jsonResponse({});
+    clearProviderUsage('zhihu');
+  }
+});
+
+invariant('C556', async () => {
+  const baseURL = 'https://developer.zhihu.com';
+  const day1 = Date.UTC(2026, 0, 15, 4, 0, 0);
+  const day2 = day1 + 86_400_000;
+  const keyA = quotaIdentityFor('zhihu', baseURL, 'key-a');
+  const keyB = quotaIdentityFor('zhihu', baseURL, 'key-b');
+  const seed = (identity, bucket, period, remaining, at) =>
+    recordQuotaObservation({
+      providerId: 'zhihu',
+      identity,
+      bucket,
+      period,
+      remaining,
+      at,
+      observed: nextUsageObservation(),
+      freeEligible: remaining > 0,
+    });
+  const reserve = (identity, bucket, period, now) =>
+    reserveQuota({ providerId: 'zhihu', identity, bucket, period, amount: 1, now, ttlMs: 120_000 });
+  try {
+    clearProviderUsage('zhihu');
+    const period1 = beijingDayKey(day1);
+    const period2 = beijingDayKey(day2);
+    seed(keyA, 'global', period1, 1, day1);
+    seed(keyB, 'global', period1, 1, day1);
+    seed(keyA, 'site', period1, 1, day1);
+    const first = reserve(keyA, 'global', period1, day1);
+    ok(first !== undefined, 'the first key must reserve the shared global credit');
+    commitQuotaReservation(first.id, day1);
+    equal(reserve(keyB, 'global', period1, day1), undefined, 'the shared global credit must be spent only once');
+    ok(reserve(keyA, 'site', period1, day1) !== undefined, 'the site bucket must remain separate from global');
+    seed(keyA, 'global', period2, 1, day2);
+    seed(keyB, 'global', period2, 1, day2);
+    ok(reserve(keyA, 'global', period2, day2) !== undefined, 'a new day must reset the shared ceiling');
+    equal(reserve(keyB, 'global', period2, day2), undefined, 'the new-day shared credit must also be spent only once');
+  } finally {
     clearProviderUsage('zhihu');
   }
 });
