@@ -14,45 +14,41 @@ interface SearchRoleTable {
   readonly [intent: string]: SearchRoleRow | undefined;
 }
 
+const INTENT_ROLE_RULES: SearchRoleTable = Object.freeze({
+  general: Object.freeze({ quality: ['anysearch', 'keenable', 'exa'], fast: null }),
+  technical: Object.freeze({
+    quality: ['anysearch', 'keenable', 'exa', 'firecrawl', 'crawl4ai', 'tavily'],
+    fast: ['anysearch', 'keenable', 'exa'],
+  }),
+  news: Object.freeze({
+    quality: ['anysearch', 'keenable', 'tavily', 'firecrawl', 'exa'],
+    fast: ['anysearch', 'keenable', 'tavily'],
+  }),
+  'ai-news': Object.freeze({
+    quality: ['anysearch', 'keenable', 'tavily', 'firecrawl', 'exa'],
+    fast: ['anysearch', 'keenable', 'tavily'],
+  }),
+  'chinese-community': Object.freeze({
+    quality: ['anysearch', 'keenable', 'zhihu', 'exa'],
+    fast: ['anysearch', 'keenable', 'zhihu'],
+  }),
+});
+
+function copyRoleTable(rules: SearchRoleTable): SearchRoleTable {
+  const table: Record<string, SearchRoleRow> = {};
+  for (const [intent, row] of Object.entries(rules)) {
+    if (row === undefined) continue;
+    table[intent] = Object.freeze({
+      quality: [...row.quality],
+      fast: row.fast === null ? null : [...row.fast],
+    });
+  }
+  return Object.freeze(table) as SearchRoleTable;
+}
+
 export const SEARCH_ROLES = Object.freeze({
-  zh: Object.freeze({
-    general: Object.freeze({ quality: ['anysearch', 'keenable', 'exa'], fast: null }),
-    technical: Object.freeze({
-      quality: ['anysearch', 'keenable', 'exa', 'firecrawl', 'crawl4ai', 'tavily'],
-      fast: ['anysearch', 'keenable', 'exa'],
-    }),
-    news: Object.freeze({
-      quality: ['anysearch', 'keenable', 'tavily', 'firecrawl', 'exa'],
-      fast: ['anysearch', 'keenable', 'tavily'],
-    }),
-    'ai-news': Object.freeze({
-      quality: ['anysearch', 'keenable', 'tavily', 'firecrawl', 'exa'],
-      fast: ['anysearch', 'keenable', 'tavily'],
-    }),
-    'chinese-community': Object.freeze({
-      quality: ['anysearch', 'keenable', 'zhihu', 'exa'],
-      fast: ['anysearch', 'keenable', 'zhihu'],
-    }),
-  }),
-  en: Object.freeze({
-    general: Object.freeze({ quality: ['anysearch', 'keenable', 'exa'], fast: null }),
-    technical: Object.freeze({
-      quality: ['anysearch', 'keenable', 'exa', 'firecrawl', 'crawl4ai', 'tavily'],
-      fast: ['anysearch', 'keenable', 'exa'],
-    }),
-    news: Object.freeze({
-      quality: ['anysearch', 'keenable', 'tavily', 'firecrawl', 'exa'],
-      fast: ['anysearch', 'keenable', 'tavily'],
-    }),
-    'ai-news': Object.freeze({
-      quality: ['anysearch', 'keenable', 'tavily', 'firecrawl', 'exa'],
-      fast: ['anysearch', 'keenable', 'tavily'],
-    }),
-    'chinese-community': Object.freeze({
-      quality: ['anysearch', 'keenable', 'zhihu', 'exa'],
-      fast: ['anysearch', 'keenable', 'zhihu'],
-    }),
-  }),
+  zh: copyRoleTable(INTENT_ROLE_RULES),
+  en: copyRoleTable(INTENT_ROLE_RULES),
 });
 
 export function searchRole(language: 'zh' | 'en', intent: SearchIntent | 'ai-news'): SearchRoleRow {
