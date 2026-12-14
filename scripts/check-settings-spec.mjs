@@ -20,19 +20,14 @@ import {
   settingDefault,
 } from '../src/settings.ts';
 import { nextUsageObservation, recordProviderUsage, readProviderUsage } from '../src/quotaStore.ts';
+import { createInvariantRegistry, runChecks, Skipped } from './gates-lib.mjs';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
 };
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const checks = [];
-
-function invariant(id, body) {
-  checks.push({ id, body });
-}
-
-class Skip extends Error {}
+const { invariant, asEntries } = createInvariantRegistry();
 
 function leaves(value, prefix = '') {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return [prefix];
@@ -67,7 +62,7 @@ function loadSettingsUi() {
       },
     },
   });
-  if (definition === undefined) throw new Skip('client.js registered no module');
+  if (definition === undefined) throw new Skipped('client.js registered no module');
   return definition;
 }
 
@@ -312,23 +307,4 @@ invariant('C514', () => {
   );
 });
 
-let passed = 0;
-let failed = 0;
-let skipped = 0;
-for (const check of checks) {
-  try {
-    await check.body();
-    passed += 1;
-    console.log(`${check.id} ok`);
-  } catch (error) {
-    if (error instanceof Skip) {
-      skipped += 1;
-      console.log(`${check.id} skipped: ${error.message}`);
-      continue;
-    }
-    failed += 1;
-    console.log(`${check.id} FAIL: ${String(error.message).split('\n')[0]}`);
-  }
-}
-console.log(`passed ${passed} / failed ${failed} / skipped ${skipped}`);
-if (failed > 0) process.exitCode = 1;
+await runChecks(asEntries(), { skip: true });
