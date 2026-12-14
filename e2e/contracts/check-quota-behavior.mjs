@@ -1285,8 +1285,23 @@ invariant('C557', async () => {
   equal(tavilySlot.paygoLimit, undefined, 'slot mode must omit paygoLimit');
   equal(tavilySlot.paygoUsage, undefined, 'slot mode must omit paygoUsage');
   equal(tavilySlot.freeEligible, false, 'slot mode must not promote a reported Free plan to automatic free eligibility');
+  equal(tavilySlot.scope, 'account', 'Tavily usage is scoped to the account');
+  equal(tavilySlot.unit, 'credits', 'Tavily account usage must use API credits, not model tokens');
   const official = [
-    ['keenable', 'https://api.keenable.ai', { data: { balance: 7 } }, 'X-API-Key'],
+    [
+      'keenable',
+      'https://api.keenable.ai',
+      {
+        object: 'billing',
+        prices: [],
+        account: {
+          balance: {
+            available: { amount: 12.34, amount_decimal: '12.34', currency: 'usd' },
+          },
+        },
+      },
+      'X-API-Key',
+    ],
     ['crawl4ai', 'https://api.crawl4ai.com', {}, 'authorization'],
   ];
   for (const [providerId, baseURL, body, header] of official) {
@@ -1306,17 +1321,28 @@ invariant('C557', async () => {
     );
     equal(reading.freeEligible, false, `${providerId} slot reading must not promise free quota`);
     if (providerId === 'keenable') {
-      equal(reading.remaining, 7, 'Keenable must expose the reported balance without calling it free');
+      equal(reading.remaining, 12.34, 'Keenable must expose the official Money amount without calling it free');
+      equal(reading.currency, 'usd', 'Keenable must preserve the official balance currency');
+      equal(reading.unit, 'usd', 'Keenable must present the balance in its official currency');
+      equal(reading.scope, 'organization', 'Keenable billing balance is organization scoped');
       equal(reading.freeEligible, false, 'Keenable balance must not be presented as confirmed free quota');
-      ok(
-        reading.unit === undefined || typeof reading.unit === 'string',
-        'Keenable unit must be optional text, never a fabricated free promise',
-      );
     } else {
       equal(reading.unconfirmed, true, 'crawl4ai must report connected-unconfirmed when free units are unknown');
       equal(reading.remaining, undefined, 'crawl4ai must not expose an unconfirmed balance');
     }
   }
+  responder = () => jsonResponse({ account: { balance: { available: { amount: 9 } } } });
+  const unknownCurrency = await fetchProviderQuota('keenable', {
+    settings: () => ({
+      keenable: { enabled: true, apiKeyEnv: 'SYNTHETIC_KEY', baseURL: 'https://api.keenable.ai' },
+    }),
+    resolveKey: async () => 'synthetic-key',
+    providers: undefined,
+    slot: 1,
+  });
+  equal(unknownCurrency.remaining, undefined, 'an unknown Keenable currency must not expose an unlabeled amount');
+  equal(unknownCurrency.unit, undefined, 'an unknown Keenable currency must not be guessed');
+  equal(unknownCurrency.unconfirmed, true, 'an unknown Keenable balance shape must stay connected-unconfirmed');
   responder = () => jsonResponse(payload(3));
   const legacyBefore = requests.length;
   const legacy = await fetchProviderQuota('zhihu', {

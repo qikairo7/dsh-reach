@@ -202,14 +202,6 @@ async function officialBillingGet(url: string, headers: Record<string, string>, 
   return data;
 }
 
-function finiteField(record: Record<string, unknown>, keys: readonly string[]): number | undefined {
-  for (const key of keys) {
-    const value = record[key];
-    if (typeof value === 'number' && Number.isFinite(value)) return value;
-  }
-  return undefined;
-}
-
 async function keenableBillingQuota(context: QuotaContext) {
   let baseURL = context.config?.baseURL ?? '';
   while (baseURL.endsWith('/')) baseURL = baseURL.slice(0, -1);
@@ -225,17 +217,21 @@ async function keenableBillingQuota(context: QuotaContext) {
   try {
     const data = await officialBillingGet(`${baseURL}/v1/billing`, { 'X-API-Key': apiKey, accept: 'application/json' }, context.signal);
     const record = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : {};
-    const nestedRaw = record.data;
-    const nested = nestedRaw !== null && typeof nestedRaw === 'object' ? (nestedRaw as Record<string, unknown>) : record;
+    const account = record.account !== null && typeof record.account === 'object' ? (record.account as Record<string, unknown>) : undefined;
+    const balance =
+      account?.balance !== null && typeof account?.balance === 'object' ? (account.balance as Record<string, unknown>) : undefined;
+    const available =
+      balance?.available !== null && typeof balance?.available === 'object' ? (balance.available as Record<string, unknown>) : undefined;
+    const amount = finiteNumber(available?.amount) ?? finiteNumber(available?.amount_decimal);
+    const currency =
+      typeof available?.currency === 'string' && /^[a-z]{3}$/iu.test(available.currency) ? available.currency.toLowerCase() : undefined;
     return {
       ok: true,
       providerId: context.providerId,
       access: 'account',
       freeEligible: false,
       balanceMixed: true,
-      remaining: finiteField(nested, ['remaining', 'balance', 'credits', 'credit']),
-      limit: finiteField(nested, ['limit', 'total', 'allowance']),
-      used: finiteField(nested, ['used', 'usage', 'spend', 'spent']),
+      ...(amount !== undefined && currency !== undefined ? { remaining: amount, currency } : { unconfirmed: true }),
       reason: 'Balance cannot be proven free; slot values are not summed.',
     };
   } catch {
@@ -405,6 +401,7 @@ export function slotQuotaCacheKey(providerId: string, slot: number, credential: 
 }
 
 function slotScope(providerId: string): 'organization' | 'team' | 'account' {
+  if (providerId === 'keenable') return 'organization';
   return providerId === 'firecrawl' ? 'team' : 'account';
 }
 
@@ -417,9 +414,9 @@ function officialSlotBaseURL(providerId: string): string | undefined {
   return undefined;
 }
 
-function slotUnit(providerId: string): string | undefined {
-  if (providerId === 'tavily') return 'tokens';
-  if (providerId === 'firecrawl' || providerId === 'keenable') return 'credits';
+function slotUnit(providerId: string, source: Record<string, unknown>): string | undefined {
+  if (providerId === 'tavily' || providerId === 'firecrawl') return 'credits';
+  if (providerId === 'keenable') return typeof source.currency === 'string' ? source.currency : undefined;
   if (providerId === 'crawl4ai') return 'unconfirmed';
   return undefined;
 }
@@ -433,7 +430,7 @@ function publicSlotReading(providerId: string, reading: unknown, slot: number): 
     scope: slotScope(providerId),
     status: typeof source.status === 'string' ? source.status : source.ok === true ? 'connected' : 'unavailable',
   };
-  for (const field of ['remaining', 'limit', 'used', 'access', 'period', 'timeZone', 'reason', 'unconfirmed']) {
+  for (const field of ['remaining', 'limit', 'used', 'access', 'period', 'timeZone', 'reason', 'unconfirmed', 'currency']) {
     if (source[field] !== undefined) result[field] = source[field];
   }
   if (providerId === 'zhihu' || providerId === 'zhihu-site') {
@@ -443,7 +440,7 @@ function publicSlotReading(providerId: string, reading: unknown, slot: number): 
   } else {
     result.freeEligible = false;
   }
-  const unit = slotUnit(providerId);
+  const unit = slotUnit(providerId, source);
   if (unit !== undefined) result.unit = unit;
   return result;
 }
