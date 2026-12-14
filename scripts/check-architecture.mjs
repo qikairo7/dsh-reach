@@ -89,6 +89,32 @@ export function findViolations(file, specifiers) {
   return violations;
 }
 
+function findRuntimeCycle(syntax) {
+  const state = new Map();
+  const stack = [];
+  const visit = (node) => {
+    if (state.get(node) === 'visiting') return stack.slice(stack.indexOf(node)).concat(node);
+    if (state.has(node)) return null;
+    state.set(node, 'visiting');
+    stack.push(node);
+    for (const edge of syntax.get(node).edges) {
+      if (edge.typeOnly) continue;
+      const target = resolveTarget(node, edge.specifier);
+      if (!syntax.has(target)) continue;
+      const cycle = visit(target);
+      if (cycle !== null) return cycle;
+    }
+    stack.pop();
+    state.set(node, 'done');
+    return null;
+  };
+  for (const node of syntax.keys()) {
+    const cycle = visit(node);
+    if (cycle !== null) return cycle;
+  }
+  return null;
+}
+
 export function findEnvironmentReads(file, source) {
   const tokens = tokenize(source);
   const starts = lineStarts(source);
@@ -414,11 +440,63 @@ export function c313RuntimeEdgeClassifier() {
   return '核心文件 import 外壳与外部模块判红，非核心文件放行';
 }
 
+async function b10RuntimeCycleBlocked() {
+  const { files, syntax } = await scanSources();
+  if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
+  const cycle = findRuntimeCycle(syntax);
+  if (cycle !== null) throw new Error(`运行期依赖环：${cycle.join(' -> ')}`);
+  return `${files.length} 个模块运行期图无环`;
+}
+
+function c314RuntimeCycleCases() {
+  const cases = [
+    {
+      name: 'multi-entry-mixed-type',
+      corpus: [
+        [
+          'src/diamond-top.ts',
+          "import { left } from './diamond-left.ts'; import type { Left } from './diamond-left.ts'; import { right } from './diamond-right.ts'; export type Top = Left;",
+        ],
+        ['src/diamond-left.ts', "import './diamond-bottom.ts'; export type Left = string;"],
+        ['src/diamond-right.ts', "import './diamond-bottom.ts';"],
+        ['src/diamond-bottom.ts', 'export const bottom = 1;'],
+        ['src/entry-x.ts', "import './diamond-left.ts';"],
+        ['src/entry-y.ts', "import './diamond-right.ts';"],
+        ['src/type-a.ts', "import type { B } from './type-b.ts'; export type A = B;"],
+        ['src/type-b.ts', "import type { A } from './type-a.ts'; export type B = A;"],
+      ],
+      expected: null,
+    },
+    {
+      name: 'same-layer-three-cycle',
+      corpus: [
+        ['src/three-a.ts', "import './three-b.ts';"],
+        ['src/three-b.ts', "import './three-c.ts';"],
+        ['src/three-c.ts', "import './three-a.ts';"],
+      ],
+      expected: 'src/three-a.ts -> src/three-b.ts -> src/three-c.ts -> src/three-a.ts',
+    },
+    {
+      name: 'self-cycle',
+      corpus: [['src/self.ts', "import './self.ts';"]],
+      expected: 'src/self.ts -> src/self.ts',
+    },
+  ];
+  for (const { name, corpus, expected } of cases) {
+    const syntax = new Map(corpus.map(([file, source]) => [file, { edges: scanRuntimeEdges(source, file) }]));
+    const cycle = findRuntimeCycle(syntax);
+    const actual = cycle === null ? null : cycle.join(' -> ');
+    if (actual !== expected) throw new Error(`运行期环分类判错（${name}）：期望 ${expected}，实际 ${actual}`);
+  }
+  return '多入口混合类型依赖与 type 互指放行；同层三环与自环输出闭合路径';
+}
+
 const CHECKS = {
   A7: a7EnvironmentReadsStayAllowlisted,
   'A10/C68': a10DirectFetchStaysAllowlisted,
   B10: b10DependencyDirection,
   B10_OUTBOUND: b10OutboundLayersAreSingle,
+  B10_CYCLES: b10RuntimeCycleBlocked,
   C65: c65NoPaidMarkersInSource,
   C66: c66NoPaidMarkersInScripts,
   C67: c67NoMcpDependency,
@@ -428,6 +506,7 @@ const CHECKS = {
   C311: c311CoreHasNoShellDependency,
   C312: c312CoreEdgesAreScanned,
   C313: c313RuntimeEdgeClassifier,
+  C314: c314RuntimeCycleCases,
   C452: c452CoreClockReadsStayInjected,
 };
 
