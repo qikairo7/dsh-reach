@@ -1,6 +1,6 @@
 import { MAX_KEY_REFS } from '../settings.ts';
 import { BACKENDS, CAPABILITY_CREDENTIALS, CARDS, SETTINGS_UI, rowOf } from './catalog.ts';
-import type { BackendRow, CardRow, SettingsRow } from './catalog.ts';
+import type { BackendRow, SettingsRow } from './catalog.ts';
 import { readCredentialStatus, applyKeyPlan, createDraft, referenceOf, slotCount } from './draft.ts';
 import { isOk, keyRefsFor, safeCall, VERIFY_REASON_KEYS } from './draft.ts';
 import type { CredentialStatus, DraftField } from './draft.ts';
@@ -94,9 +94,27 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     const [credentialsRead, setCredentialsRead] = React.useState(false);
     const [keyConflict, setKeyConflict] = React.useState<'changed' | 'unreadable' | null>(null);
     const [requestedSlots, setRequestedSlots] = React.useState<Record<string, number>>({});
-    const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
+    const [selectedId, setSelectedId] = React.useState<string | null>(null);
+    const [drill, setDrill] = React.useState(false);
+    const [pendingFocus, setPendingFocus] = React.useState<{ id: string; detail: boolean } | null>(null);
+    const [focusNodes] = React.useState(() => ({
+      choice: new Map<string, HTMLElement | null>(),
+      detail: new Map<string, HTMLElement | null>(),
+      back: new Map<string, HTMLElement | null>(),
+    }));
+    React.useEffect(() => {
+      if (pendingFocus === null) return;
+      const { id, detail } = pendingFocus;
+      if (detail) {
+        focusNodes.detail.get(id)?.scrollIntoView({ block: 'start' });
+        focusNodes.back.get(id)?.focus();
+      } else {
+        focusNodes.choice.get(id)?.focus();
+      }
+      setPendingFocus(null);
+    }, [pendingFocus, selectedId, drill]);
+    const [advancedTab, setAdvancedTab] = React.useState('search');
     const [advancedOpen, setAdvancedOpen] = React.useState<Record<string, boolean>>({});
-    const [openGroups, setOpenGroups] = React.useState<Record<string, boolean>>({});
     const [openMenu, setOpenMenu] = React.useState<string | null>(null);
     const [messages, setMessages] = React.useState<Record<string, ActionReading>>({});
     const [verifyReadings, setVerifyReadings] = React.useState<Record<string, ActionReading>>({});
@@ -413,14 +431,20 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         ),
       );
 
-    const titleRow = (row: SettingsRow, asLabel = false) =>
+    const labelOf = (row: SettingsRow, stripPrefix = '') => {
+      const raw = t(fieldLabelKey(row.key));
+      if (stripPrefix === '' || !raw.startsWith(stripPrefix)) return raw;
+      return raw.slice(stripPrefix.length).replace(/^[ :：]+/u, '');
+    };
+
+    const titleRow = (row: SettingsRow, asLabel = false, stripPrefix = '') =>
       h(
         'div',
         { className: 'dshws-field-title' },
         h(
           asLabel ? 'label' : 'span',
           { className: 'dshws-field-label', ...(asLabel ? { htmlFor: `dsh-reach-${row.key}` } : {}) },
-          t(fieldLabelKey(row.key)),
+          labelOf(row, stripPrefix),
         ),
         helpButton(row),
       );
@@ -463,22 +487,22 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         ),
       });
 
-    const fieldShell = (row: SettingsRow, control: RenderNode, note?: RenderNode) =>
+    const fieldShell = (row: SettingsRow, control: RenderNode, note?: RenderNode, stripPrefix = '') =>
       h(
         'div',
         { ...fieldProps(row), className: 'dshws-field-row' },
-        h('div', { className: 'dshws-field-copy' }, titleRow(row), note ?? null),
+        h('div', { className: 'dshws-field-copy' }, titleRow(row, false, stripPrefix), note ?? null),
         h('div', { className: 'dshws-field-control' }, control),
       );
 
-    const valueField = (row: SettingsRow) =>
+    const valueField = (row: SettingsRow, stripPrefix = '') =>
       h(
         'div',
         { ...fieldProps(row), className: 'dshws-value-field' },
-        titleRow(row, true),
+        h('div', { className: 'dshws-field-title' }, helpButton(row)),
         h(UI.SettingsValueField, {
           id: `dsh-reach-${row.key}`,
-          label: t(fieldLabelKey(row.key)),
+          label: labelOf(row, stripPrefix),
           hint: undefined,
           text: String(draft.field(row.key).value ?? ''),
           overridden: draft.field(row.key).draft,
@@ -493,7 +517,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         }),
       );
 
-    const menuField = (row: SettingsRow) => {
+    const menuField = (row: SettingsRow, stripPrefix = '') => {
       const state = draft.field(row.key);
       return fieldShell(
         row,
@@ -503,10 +527,12 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           open: openMenu === row.key,
           disabled,
         }),
+        undefined,
+        stripPrefix,
       );
     };
 
-    const switchField = (row: SettingsRow) => {
+    const switchField = (row: SettingsRow, stripPrefix = '') => {
       const state = draft.field(row.key);
       return fieldShell(
         row,
@@ -523,17 +549,18 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
               t('capabilityMissingKey'),
             )
           : null,
+        stripPrefix,
       );
     };
 
-    const checkGroupField = (row: SettingsRow) => {
+    const checkGroupField = (row: SettingsRow, stripPrefix = '') => {
       const state = draft.field(row.key);
       const selected = new Set(Array.isArray(state.value) ? state.value : []);
       const options = row.options ?? [];
       return h(
         'div',
         { ...fieldProps(row), className: 'dshws-field-stack' },
-        titleRow(row),
+        titleRow(row, false, stripPrefix),
         h(
           'div',
           { className: 'dshws-checks' },
@@ -558,11 +585,11 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       );
     };
 
-    const fieldNode = (row: SettingsRow) => {
-      if (row.control === 'switch') return switchField(row);
-      if (row.control === 'menu') return menuField(row);
-      if (row.control === 'checkgroup') return checkGroupField(row);
-      return valueField(row);
+    const fieldNode = (row: SettingsRow, stripPrefix = '') => {
+      if (row.control === 'switch') return switchField(row, stripPrefix);
+      if (row.control === 'menu') return menuField(row, stripPrefix);
+      if (row.control === 'checkgroup') return checkGroupField(row, stripPrefix);
+      return valueField(row, stripPrefix);
     };
 
     const primarySettings = () => {
@@ -582,7 +609,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         { className: 'dshws-primary', 'data-card': 'quick', 'aria-label': t('quickTitle') },
         h(
           'div',
-          { className: 'dshws-primary-field', ...fieldProps(rowOf('searchMode')) },
+          { className: 'dshws-primary-field dshws-mode-field', ...fieldProps(rowOf('searchMode')) },
           h(
             'div',
             { className: 'dshws-primary-copy' },
@@ -617,40 +644,46 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     const backendStatus = (
       backend: BackendRow,
       targets: VerifyTarget[],
-    ): { dot: 'idle' | 'warning' | 'done' | null; tone: string; text: string; srOnly?: boolean } => {
+    ): { dot: 'idle' | 'warning' | 'done' | null; tone: string; text: string; key: string; srOnly?: boolean } => {
       const enabled = draft.field(backend.toggleKey).value === true;
-      if (!enabled) return { dot: 'idle', tone: 'neutral', text: t('backendOff') };
-      if (backend.freeUnconfirmed === true) return { dot: 'warning', tone: 'warning', text: t('backendFreeUnconfirmed') };
+      if (!enabled) return { dot: 'idle', tone: 'neutral', key: 'backendOff', text: t('backendOff') };
+      if (backend.freeUnconfirmed === true) {
+        return { dot: 'warning', tone: 'warning', key: 'backendFreeUnconfirmed', text: t('backendFreeUnconfirmed') };
+      }
       const readings = targets.map((target) => verifyReadings[target.key]).filter((entry) => entry !== undefined);
       const failed = readings.filter((entry) => entry.error).length;
-      if (failed > 0) return { dot: 'warning', tone: 'warning', text: t('backendProbeFailedCount', { count: failed }) };
+      if (failed > 0) {
+        return {
+          dot: 'warning',
+          tone: 'warning',
+          key: 'backendProbeFailedCount',
+          text: t('backendProbeFailedCount', { count: failed }),
+        };
+      }
       if (targets.length > 0 && readings.length === targets.length) {
-        return { dot: 'done', tone: 'success', text: t('backendProbesPassed') };
+        return { dot: 'done', tone: 'success', key: 'backendProbesPassed', text: t('backendProbesPassed') };
       }
       const verified = targets.filter((target) => verifyReadings[target.key]?.error === false);
       if (verified.length > 0) {
         const search = verified.some((target) => target.capability === 'search');
         const fetch = verified.some((target) => target.capability === 'fetch');
-        return {
-          dot: 'done',
-          tone: 'success',
-          text: search && !fetch ? t('backendVerified') : fetch && !search ? t('backendFetchVerified') : t('backendProbesPassed'),
-        };
+        const key = search && !fetch ? 'backendVerified' : fetch && !search ? 'backendFetchVerified' : 'backendProbesPassed';
+        return { dot: 'done', tone: 'success', key, text: t(key) };
       }
       const reference = referenceOf(backend, draft);
       if (backend.keyKind === 'required' && (credentialsRead !== true || credentialsError)) {
-        return { dot: null, tone: 'neutral', text: t('backendCredentialUnknown') };
+        return { dot: null, tone: 'neutral', key: 'backendCredentialUnknown', text: t('backendCredentialUnknown') };
       }
       if (backend.keyKind === 'required' && (reference === '' || !backendConfigured(backend))) {
-        return { dot: 'warning', tone: 'warning', text: t('backendPending') };
+        return { dot: 'warning', tone: 'warning', key: 'backendPending', text: t('backendPending') };
       }
       if (backend.keyKind === 'none' || backend.freeAccess === 'none') {
-        return { dot: null, tone: 'neutral', text: t('backendKeylessExact'), srOnly: true };
+        return { dot: null, tone: 'neutral', key: 'backendKeylessExact', text: t('backendKeylessExact'), srOnly: true };
       }
       if (backend.freeAccess === 'ip' || backend.keyKind === 'optional') {
-        return { dot: null, tone: 'neutral', text: t('backendKeylessExact'), srOnly: true };
+        return { dot: null, tone: 'neutral', key: 'backendKeylessExact', text: t('backendKeylessExact'), srOnly: true };
       }
-      return { dot: null, tone: 'neutral', text: t('backendEnabledUnverified') };
+      return { dot: null, tone: 'neutral', key: 'backendEnabledUnverified', text: t('backendEnabledUnverified') };
     };
 
     const credentialBlock = (backend: BackendRow, referenceRow: SettingsRow | undefined) => {
@@ -769,7 +802,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         const reading = verifyReadings[target.key];
         const available = enabled && (target.enabledKey === undefined || draft.field(target.enabledKey).value === true);
         const cloudBlocked = target.capability === 'fetch' && backend.id !== 'http' && draft.field('cloudFetchEnabled').value !== true;
-        let hint = reading?.text ?? t('probeNotRun');
+        let hint = reading?.text ?? '';
         if (backend.freeUnconfirmed === true) hint = t('backendFreeUnconfirmed');
         else if (pending) hint = '';
         else if (!available) hint = t('capabilityOff');
@@ -778,7 +811,12 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         else if (!credentialReady) hint = t('backendPending');
         return h(
           'div',
-          { key: target.key, className: 'dshws-action', 'data-probe': target.key },
+          {
+            key: target.key,
+            className: 'dshws-action',
+            'data-probe': target.key,
+            'data-state': reading?.error === true ? 'error' : undefined,
+          },
           h(
             UI.Button,
             {
@@ -812,7 +850,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         backend.quota === true && backend.freeUnconfirmed !== true
           ? h(
               'div',
-              { className: 'dshws-action' },
+              { className: 'dshws-action', 'data-state': quota?.error === true ? 'error' : undefined },
               h(
                 UI.Button,
                 {
@@ -831,20 +869,19 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
                   role: 'status',
                   'aria-live': 'polite',
                 },
-                quotaPending ? '' : (quota?.text ?? t('quotaNotRead')),
+                quotaPending ? '' : (quota?.text ?? ''),
               ),
             )
           : null,
       );
     };
 
-    const backendRow = (backend: BackendRow) => {
+    const backendView = (backend: BackendRow) => {
       const rowsOfBackend = SETTINGS_UI.filter((row) => row.group === `backend:${backend.id}`);
       const referenceRow = backend.refKey === null ? undefined : rowOf(backend.refKey);
       const reference = referenceOf(backend, draft);
       const enabled = draft.field(backend.toggleKey).value === true;
       const targets = verifyTargetsOf(backend);
-      const open = expanded[backend.id] === true;
       const advanced = advancedOpen[backend.id] === true;
       const mainRows = rowsOfBackend.filter((row) => row.level === 'common' && row.key !== backend.toggleKey && row.key !== backend.refKey);
       const advancedRows = rowsOfBackend.filter((row) => row.level === 'advanced' && row.key !== referenceRow?.key);
@@ -855,270 +892,294 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         (reference !== '' && keyRefsFor(reference).some((ref) => draft.keyState(ref).draft)) ||
         (backend.id !== 'http' && draft.field('cloudFetchEnabled').draft);
       const message = messages[backend.id];
-      const bodyId = `dsh-reach-service-${backend.id}`;
-      const advancedId = `${bodyId}-advanced`;
-      const hasSearch = targets.some((target) => target.capability === 'search');
-      const hasFetch = targets.some((target) => target.capability === 'fetch');
-      const capabilityText =
-        backend.freeUnconfirmed === true
-          ? t('capabilityFreeUnconfirmed')
-          : hasSearch && hasFetch
-            ? t('capabilitySearchFetch')
-            : hasFetch
-              ? t('capabilityFetchOnly')
-              : t('capabilitySearchOnly');
+      const advancedId = `dsh-reach-service-${backend.id}-advanced`;
+      const detailId = `dsh-reach-service-${backend.id}-detail`;
       const statusId = `dsh-reach-${backend.id}-status`;
-      const toggleOpen = () => setExpanded((current) => (current[backend.id] === true ? {} : { [backend.id]: true }));
+      return {
+        referenceRow,
+        reference,
+        enabled,
+        targets,
+        advanced,
+        mainRows,
+        advancedRows,
+        mainCredentials,
+        status,
+        unsaved,
+        message,
+        advancedId,
+        detailId,
+        statusId,
+      };
+    };
+
+    const workspaceNarrow = () => {
+      const workspace = document.querySelector('[data-service-workspace]');
+      return workspace !== null && workspace.clientWidth < 660;
+    };
+
+    const focusChoice = (id: string) => {
+      setPendingFocus({ id, detail: false });
+    };
+
+    const focusDetail = (id: string) => {
+      setPendingFocus({ id, detail: true });
+    };
+
+    const serviceRow = (backend: BackendRow, selected: boolean) => {
+      const view = backendView(backend);
+      const freeUnconfirmed = backend.freeUnconfirmed === true;
+      const showShort = view.status.tone === 'warning' || view.status.key === 'backendCredentialUnknown';
       return h(
         'div',
         {
           key: backend.id,
-          className: 'dshws-service',
+          className: selected ? 'dshws-service-row dshws-service-row-selected' : 'dshws-service-row',
+          'data-service-row': backend.id,
           'data-backend': backend.id,
           'data-key-tier': backend.keyKind,
-          'data-open': open ? 'true' : 'false',
+          'data-selected': selected ? 'true' : 'false',
         },
         h(
-          'div',
-          { className: 'dshws-service-row', ...fieldProps(rowOf(backend.toggleKey)) },
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dshws-service-identity dshws-backend-disclosure',
-              'data-expand-on-row': 'true',
-              'data-disclosure-toggle': true,
-              'aria-expanded': open,
-              'aria-controls': bodyId,
-              onClick: toggleOpen,
+          'button',
+          {
+            type: 'button',
+            className: 'dshws-service-select',
+            'data-service-choice': backend.id,
+            'aria-pressed': selected ? 'true' : 'false',
+            'aria-controls': view.detailId,
+            ref: (node: HTMLElement | null) => {
+              if (node === null) focusNodes.choice.delete(backend.id);
+              else focusNodes.choice.set(backend.id, node);
             },
-            h('span', {
-              className: 'dshws-backend-logo',
-              'aria-hidden': 'true',
-              dangerouslySetInnerHTML: { __html: backend.logo },
-            }),
-            h(
-              'span',
-              { className: 'dshws-service-nameblock' },
-              h('span', { className: 'dshws-service-name' }, t(backend.labelKey)),
-              h('span', { className: 'dshws-service-capability' }, capabilityText),
-            ),
+            onClick: () => {
+              setSelectedId(backend.id);
+              setDrill(true);
+              if (workspaceNarrow()) focusDetail(backend.id);
+            },
+            onKeyDown: (event: { key: string; preventDefault: () => void }) => {
+              if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+              event.preventDefault();
+              const ids = serviceOrder.filter((id) => BACKENDS.some((candidate) => candidate.id === id));
+              const index = ids.indexOf(backend.id);
+              const next = ids[event.key === 'ArrowDown' ? Math.min(ids.length - 1, index + 1) : Math.max(0, index - 1)];
+              if (next === undefined) return;
+              setSelectedId(next);
+              setDrill(true);
+              if (workspaceNarrow()) focusDetail(next);
+              else focusChoice(next);
+            },
+          },
+          h('span', {
+            className: 'dshws-backend-logo',
+            'aria-hidden': 'true',
+            dangerouslySetInnerHTML: { __html: backend.logo },
+          }),
+          h(
+            'span',
+            { className: 'dshws-service-nameblock' },
+            h('span', { className: 'dshws-service-name' }, t(backend.labelKey)),
+            showShort
+              ? h('span', { className: `dshws-service-row-status dshws-service-row-status-${view.status.tone}` }, view.status.text)
+              : null,
           ),
           h(
             'span',
-            {
-              id: statusId,
-              className: status.srOnly === true ? 'dshws-status dshws-sr-only' : `dshws-status dshws-status-${status.tone}`,
-              role: 'status',
-              'aria-live': 'polite',
+            { className: 'dshws-row-arrow', 'aria-hidden': 'true' },
+            h(UI.IconChevronDownOutlineRegular, { size: 14, className: 'dshws-chevron dshws-chevron-right' }),
+          ),
+        ),
+        h('span', { id: view.statusId, className: 'dshws-sr-only', role: 'status', 'aria-live': 'polite' }, view.status.text),
+        h(UI.Switch, {
+          checked: freeUnconfirmed ? false : view.enabled,
+          label: t('enableBackend', { name: t(backend.labelKey) }),
+          disabled: disabled || freeUnconfirmed,
+          describedBy: view.statusId,
+          onChange: (next) => {
+            if (backend.freeUnconfirmed !== true) draft.edit(backend.toggleKey, next);
+          },
+        }),
+      );
+    };
+
+    const serviceDetail = (backend: BackendRow) => {
+      const view = backendView(backend);
+      const brand = t(backend.labelKey);
+      const shownStatus = view.status.key === 'backendEnabledUnverified' ? t('backendEnabled') : view.status.text;
+      return h(
+        'div',
+        {
+          key: backend.id,
+          id: view.detailId,
+          className: 'dshws-detail',
+          'data-service-detail': backend.id,
+          ref: (node: HTMLElement | null) => {
+            if (node === null) focusNodes.detail.delete(backend.id);
+            else focusNodes.detail.set(backend.id, node);
+          },
+        },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'dshws-back-button',
+            'data-service-back': 'true',
+            ref: (node: HTMLElement | null) => {
+              if (node === null) focusNodes.back.delete(backend.id);
+              else focusNodes.back.set(backend.id, node);
             },
-            status.dot === null ? null : h(UI.StateDot, { state: status.dot, size: 8 }),
-            status.text,
-          ),
-          h(
-            'div',
-            { className: 'dshws-service-controls' },
-            h(UI.Switch, {
-              checked: backend.freeUnconfirmed === true ? false : enabled,
-              label: t('enableBackend', { name: t(backend.labelKey) }),
-              disabled: disabled || backend.freeUnconfirmed === true,
-              describedBy: statusId,
-              onChange: (next) => {
-                if (backend.freeUnconfirmed !== true) draft.edit(backend.toggleKey, next);
-              },
-            }),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dshws-disclosure-button',
-                'aria-label': open ? t('collapseGroup', { name: t(backend.labelKey) }) : t('expandGroup', { name: t(backend.labelKey) }),
-                'aria-expanded': open,
-                'aria-controls': bodyId,
-                onClick: toggleOpen,
-              },
-              h(UI.IconChevronDownOutlineRegular, { size: 14, className: 'dshws-chevron' }),
-            ),
-          ),
+            onClick: () => {
+              setDrill(false);
+              focusChoice(backend.id);
+            },
+          },
+          t('backToServices'),
         ),
         h(
           'div',
-          {
-            id: bodyId,
-            className: 'dshws-service-body',
-            'data-backend-body': backend.id,
-            'data-open': open ? 'true' : 'false',
-            'aria-hidden': open ? undefined : true,
-            inert: open ? undefined : true,
-          },
+          { className: 'dshws-detail-head' },
+          h('span', {
+            className: 'dshws-backend-logo dshws-detail-logo',
+            'aria-hidden': 'true',
+            dangerouslySetInnerHTML: { __html: backend.logo },
+          }),
           h(
             'div',
-            { className: 'dshws-service-body-inner' },
-            h('p', { className: 'dshws-service-description' }, t(backend.descKey)),
-            backend.freeAccess === 'ip' ? h('p', { className: 'dshws-service-hint' }, t('backendKeylessTrialHint')) : null,
-            backend.freeAccess === 'none' || backend.keyKind === 'none'
-              ? h('p', { className: 'dshws-service-hint' }, t('backendKeylessTrialHint'))
-              : null,
-            backend.freeUnconfirmed === true ? h('p', { className: 'dshws-service-hint' }, t(fieldHintKey(backend.toggleKey))) : null,
-            !enabled ? h('p', { className: 'dshws-service-hint' }, t('backendDisabledHint')) : null,
-            ...mainRows.map(fieldNode),
-            mainCredentials ? credentialBlock(backend, referenceRow) : null,
-            backendActions(backend, targets, unsaved),
-            advancedRows.length === 0 && (!referenceRow || mainCredentials)
+            { className: 'dshws-detail-titles' },
+            h(
+              'div',
+              { className: 'dshws-detail-title-row' },
+              h('h3', { className: 'dshws-detail-title' }, brand),
+              view.status.key === 'backendKeylessExact' ? h('span', { className: 'dshws-detail-keyless' }, view.status.text) : null,
+            ),
+            view.status.key === 'backendKeylessExact'
               ? null
               : h(
-                  'div',
-                  {
-                    className: open ? 'dshws-service-advanced' : 'dshws-service-advanced-hidden',
-                    'data-service-advanced': backend.id,
-                  },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'dshws-subtle-toggle',
-                      'aria-expanded': advanced,
-                      'aria-controls': advancedId,
-                      onClick: () => setAdvancedOpen((current) => ({ ...current, [backend.id]: current[backend.id] !== true })),
-                    },
-                    h('span', {}, t('advanced')),
-                    h(UI.IconChevronDownOutlineRegular, { size: 14, className: 'dshws-chevron' }),
-                  ),
-                  h(
-                    'div',
-                    {
-                      id: advancedId,
-                      className: 'dshws-subgroup',
-                      'data-open': advanced ? 'true' : 'false',
-                      'aria-hidden': advanced ? undefined : true,
-                      inert: advanced ? undefined : true,
-                    },
-                    h(
-                      'div',
-                      { className: 'dshws-subgroup-inner' },
-                      referenceRow === undefined ? null : fieldNode(referenceRow),
-                      ...advancedRows.map(fieldNode),
-                      !mainCredentials && referenceRow !== undefined ? credentialBlock(backend, referenceRow) : null,
-                    ),
-                  ),
-                ),
-            message === undefined
-              ? null
-              : h(
-                  'p',
-                  {
-                    role: 'status',
-                    'aria-live': 'polite',
-                    className: message.error ? 'dshws-message dshws-message-error' : 'dshws-message',
-                    'data-message': backend.id,
-                  },
-                  message.text,
+                  'span',
+                  { className: `dshws-status dshws-status-${view.status.tone}` },
+                  view.status.dot === null ? null : h(UI.StateDot, { state: view.status.dot, size: 8 }),
+                  shownStatus,
                 ),
           ),
         ),
+        h('p', { className: 'dshws-service-description' }, t(backend.descKey)),
+        backend.freeAccess === 'ip' ? h('p', { className: 'dshws-service-hint' }, t('backendIpLimitedHint')) : null,
+        backend.freeUnconfirmed === true ? h('p', { className: 'dshws-service-hint' }, t(fieldHintKey(backend.toggleKey))) : null,
+        !view.enabled ? h('p', { className: 'dshws-service-hint' }, t('backendDisabledHint')) : null,
+        view.mainCredentials ? credentialBlock(backend, view.referenceRow) : null,
+        backendActions(backend, view.targets, view.unsaved),
+        ...view.mainRows.map((row) => fieldNode(row, brand)),
+        view.advancedRows.length === 0 && (!view.referenceRow || view.mainCredentials)
+          ? null
+          : h(
+              'div',
+              { className: 'dshws-service-advanced', 'data-service-advanced': backend.id },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dshws-subtle-toggle',
+                  'data-service-advanced-toggle': backend.id,
+                  'aria-expanded': view.advanced,
+                  'aria-controls': view.advancedId,
+                  onClick: () => setAdvancedOpen((current) => ({ ...current, [backend.id]: current[backend.id] !== true })),
+                },
+                h('span', {}, t('serviceAdvanced')),
+                h(UI.IconChevronDownOutlineRegular, { size: 14, className: 'dshws-chevron' }),
+              ),
+              h(
+                'div',
+                {
+                  id: view.advancedId,
+                  className: 'dshws-subgroup',
+                  'data-service-advanced-panel': backend.id,
+                  'data-open': view.advanced ? 'true' : 'false',
+                  'aria-hidden': view.advanced ? undefined : true,
+                  inert: view.advanced ? undefined : true,
+                },
+                h(
+                  'div',
+                  { className: 'dshws-subgroup-inner' },
+                  view.referenceRow === undefined ? null : fieldNode(view.referenceRow, brand),
+                  ...view.advancedRows.map((row) => fieldNode(row, brand)),
+                  !view.mainCredentials && view.referenceRow !== undefined ? credentialBlock(backend, view.referenceRow) : null,
+                ),
+              ),
+            ),
+        view.message === undefined
+          ? null
+          : h(
+              'p',
+              {
+                role: 'status',
+                'aria-live': 'polite',
+                className: view.message.error ? 'dshws-message dshws-message-error' : 'dshws-message',
+                'data-message': backend.id,
+              },
+              view.message.text,
+            ),
       );
     };
 
     const serviceOrder = ['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'crawl4ai', 'zhihu', 'http'];
-    const services = () =>
-      h(
+    const services = () => {
+      const ordered = serviceOrder
+        .map((id) => BACKENDS.find((backend) => backend.id === id))
+        .filter((backend): backend is BackendRow => backend !== undefined);
+      const enabledCount = ordered.filter(
+        (backend) => backend.freeUnconfirmed !== true && draft.field(backend.toggleKey).value === true,
+      ).length;
+      const selected =
+        ordered.find((backend) => backend.id === selectedId) ??
+        ordered.find((backend) => backend.freeUnconfirmed !== true && draft.field(backend.toggleKey).value === true) ??
+        ordered[0];
+      return h(
         'section',
         { className: 'dshws-services', 'data-card': 'backends' },
-        h('h2', { className: 'dshws-section-title' }, t('cardBackends')),
-        BACKENDS.length === 0
+        h(
+          'div',
+          { className: 'dshws-services-head' },
+          h('h2', { className: 'dshws-section-title' }, t('servicesTitle')),
+          h('span', { className: 'dshws-services-count', 'data-enabled-count': 'true' }, t('enabledCount', { count: enabledCount })),
+        ),
+        ordered.length === 0
           ? h('p', { className: 'dshws-empty-state' }, t('servicesEmpty'))
           : h(
               'div',
-              { className: 'dshws-service-list' },
-              ...serviceOrder
-                .map((id) => BACKENDS.find((backend) => backend.id === id))
-                .filter((backend): backend is BackendRow => backend !== undefined)
-                .map(backendRow),
+              { className: 'dshws-workspace', 'data-service-workspace': 'true', 'data-drill': drill ? 'true' : 'false' },
+              h(
+                'div',
+                { className: 'dshws-service-list', 'data-service-list': 'true', role: 'group', 'aria-label': t('servicesTitle') },
+                ...ordered.map((backend) => serviceRow(backend, selected !== undefined && backend.id === selected.id)),
+              ),
+              selected === undefined ? null : serviceDetail(selected),
             ),
-      );
-
-    const groupNode = (card: CardRow, group: string) => {
-      const rowsInGroup = SETTINGS_UI.filter((row) => row.card === card.id && row.group === group);
-      const open = openGroups[`${card.id}:${group}`] === true;
-      const bodyId = `dsh-reach-${card.id}-${group}`;
-      return h(
-        'div',
-        { key: group, className: 'dshws-nested-group', 'data-group': group },
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'dshws-nested-toggle',
-            'aria-expanded': open,
-            'aria-controls': bodyId,
-            onClick: () => setOpenGroups((current) => ({ ...current, [`${card.id}:${group}`]: current[`${card.id}:${group}`] !== true })),
-          },
-          h('span', {}, t(groupTitleKey(group))),
-          h(UI.IconChevronDownOutlineRegular, { size: 14, className: 'dshws-chevron' }),
-        ),
-        h(
-          'div',
-          {
-            id: bodyId,
-            className: 'dshws-nested-body',
-            'data-open': open ? 'true' : 'false',
-            'aria-hidden': open ? undefined : true,
-            inert: open ? undefined : true,
-          },
-          h('div', { className: 'dshws-nested-inner' }, ...rowsInGroup.map(fieldNode)),
-        ),
-      );
-    };
-
-    const cardPanel = (card: CardRow) => {
-      const open = openGroups[card.id] === true;
-      const bodyId = `dsh-reach-advanced-${card.id}`;
-      const parameters = SETTINGS_UI.filter(
-        (row) => row.card === card.id && row.group === null && row.level === 'common' && !QUICK_FIELDS.has(row.key),
-      );
-      const groups = [
-        ...new Set(
-          SETTINGS_UI.filter((row) => row.card === card.id && row.group !== null && !row.group.startsWith('backend:')).map(
-            (row) => row.group!,
-          ),
-        ),
-      ];
-      return h(
-        'section',
-        { key: card.id, className: 'dshws-advanced-card', 'data-card': card.id },
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'dshws-fold-toggle',
-            'aria-expanded': open,
-            'aria-controls': bodyId,
-            onClick: () => setOpenGroups((current) => ({ ...current, [card.id]: current[card.id] !== true })),
-          },
-          h('span', { className: 'dshws-advanced-card-title' }, t(card.titleKey)),
-          h(UI.IconChevronDownOutlineRegular, { size: 14, className: 'dshws-chevron' }),
-        ),
-        h(
-          'div',
-          {
-            id: bodyId,
-            className: 'dshws-advanced-card-body',
-            'data-open': open ? 'true' : 'false',
-            'aria-hidden': open ? undefined : true,
-            inert: open ? undefined : true,
-          },
-          h(
-            'div',
-            { className: 'dshws-advanced-card-inner' },
-            ...parameters.map(fieldNode),
-            ...groups.map((group) => groupNode(card, group)),
-          ),
-        ),
       );
     };
 
     const advancedSettings = () => {
       const open = advancedOpen.global === true;
+      const tabs = CARDS.filter((card) => card.id !== 'backends');
+      const active = tabs.find((card) => card.id === advancedTab) ?? tabs[0];
+      const parameters =
+        active === undefined
+          ? []
+          : SETTINGS_UI.filter(
+              (row) => row.card === active.id && row.group === null && row.level === 'common' && !QUICK_FIELDS.has(row.key),
+            );
+      const groups =
+        active === undefined
+          ? []
+          : [
+              ...new Set(
+                SETTINGS_UI.filter((row) => row.card === active.id && row.group !== null && !row.group.startsWith('backend:')).map(
+                  (row) => row.group!,
+                ),
+              ),
+            ];
+      const errorTabs = tabs.filter(
+        (card) => card.id !== active?.id && SETTINGS_UI.some((row) => row.card === card.id && draft.field(row.key).invalid),
+      );
       return h(
         'section',
         { className: 'dshws-advanced' },
@@ -1131,7 +1192,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
             'aria-controls': 'dsh-reach-advanced',
             onClick: () => setAdvancedOpen((current) => ({ ...current, global: current.global !== true })),
           },
-          h('span', {}, t('advanced')),
+          h('span', {}, t('globalAdvanced')),
           h(UI.IconChevronDownOutlineRegular, { size: 14, className: 'dshws-chevron' }),
         ),
         h(
@@ -1143,7 +1204,54 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
             'aria-hidden': open ? undefined : true,
             inert: open ? undefined : true,
           },
-          h('div', { className: 'dshws-global-advanced-inner' }, ...CARDS.filter((card) => card.id !== 'backends').map(cardPanel)),
+          h(
+            'div',
+            { className: 'dshws-global-advanced-inner' },
+            h(
+              'div',
+              { className: 'dshws-advanced-tabs', 'data-advanced-tabs': 'true' },
+              h(UI.SegmentedControl, {
+                id: 'dsh-reach-advanced-tab',
+                value: active?.id ?? '',
+                options: tabs.map((card) => ({ value: card.id, label: t(card.titleKey) })),
+                onChange: (value) => setAdvancedTab(String(value)),
+                label: t('globalAdvanced'),
+                disabled,
+              }),
+            ),
+            ...errorTabs.map((card) =>
+              h(
+                UI.Button,
+                {
+                  key: card.id,
+                  variant: 'ghost',
+                  size: 'sm',
+                  className: 'dshws-advanced-error-link',
+                  onClick: () => setAdvancedTab(card.id),
+                },
+                t('errorInTab', { name: t(card.titleKey) }),
+              ),
+            ),
+            active === undefined
+              ? null
+              : h(
+                  'div',
+                  {
+                    id: `dsh-reach-advanced-panel-${active.id}`,
+                    className: 'dshws-advanced-panel',
+                    'data-card': active.id,
+                  },
+                  ...parameters.map((row) => fieldNode(row)),
+                  ...groups.map((group) =>
+                    h(
+                      'section',
+                      { key: group, className: 'dshws-advanced-group', 'data-group': group },
+                      h('h3', { className: 'dshws-advanced-group-title' }, t(groupTitleKey(group))),
+                      ...SETTINGS_UI.filter((row) => row.card === active.id && row.group === group).map((row) => fieldNode(row)),
+                    ),
+                  ),
+                ),
+          ),
         ),
       );
     };

@@ -571,12 +571,22 @@ export function addKeyOf(tree, id) {
   return button;
 }
 
+export async function selectBackend(page, id) {
+  const tree0 = page.getTree();
+  const choice = findNode(rowOf(tree0, id), (entry) => entry.props?.['data-service-choice'] === id);
+  if (choice === undefined) throw new Error(`${id} row must offer a service choice`);
+  try {
+    choice.props.onClick();
+  } catch {
+    void 0;
+  }
+  return page.settle();
+}
+
 export async function revealBackend(page, id) {
   let tree = page.getTree();
   if (findAll(tree, (entry) => entry.props?.['data-key-block'] === id).length === 0) {
-    const disclosure = findNode(rowOf(tree, id), (entry) => entry.props?.['data-expand-on-row'] === 'true');
-    findNode(disclosure, (entry) => entry.props?.['data-disclosure-toggle'] === true).props.onClick();
-    tree = await page.settle();
+    tree = await selectBackend(page, id);
   }
   return tree;
 }
@@ -633,6 +643,20 @@ export async function revealSetting(page, key, mode = 'quality') {
   if (advancedToggle.props?.['aria-expanded'] !== true) {
     advancedToggle.props.onClick();
     tree = await page.settle();
+  }
+  const fieldRow = page.definition?.SETTINGS_UI?.find((candidate) => candidate.key === key);
+  if (fieldRow !== undefined && fieldRow.card !== 'backends' && fieldAnchors(tree, key).length === 0) {
+    const tab = findAll(
+      tree,
+      (entry) =>
+        entry.props?.role === 'tab' &&
+        String(entry.props?.id ?? '').startsWith('dsh-reach-advanced-tab-') &&
+        String(entry.props?.['aria-controls'] ?? '').endsWith(`-${fieldRow.card}-panel`),
+    )[0];
+    if (tab !== undefined && tab.props?.['aria-selected'] !== true) {
+      tab.props.onClick();
+      tree = await page.settle();
+    }
   }
   for (let round = 0; round < 8; round += 1) {
     const card = findAll(tree, (entry) => typeof entry.props?.['data-card'] === 'string' && fieldAnchors(entry, key).length > 0)[0];

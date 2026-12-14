@@ -27,6 +27,7 @@ import {
   refusalOf,
   revealBackend,
   revealSetting,
+  selectBackend,
   rowOf,
   saveOf,
   settingsSection,
@@ -422,51 +423,65 @@ invariant('C102', async () => {
   const problems = [];
   for (const backend of BACKENDS) {
     const row = rowOf(tree, backend.id);
-    const anchor = findNode(row, (entry) => entry.props?.['data-field'] === backend.toggleKey);
-    const status = anchor === undefined ? undefined : findNode(anchor, (entry) => entry.props?.role === 'status');
+    const status = findNode(row, (entry) => entry.props?.role === 'status');
     if (status === undefined) problems.push(`${backend.id}: no status word`);
     else if (textOf(status).trim() === '') problems.push(`${backend.id}: an empty status word`);
     if (typeof row.props['data-key-tier'] !== 'string') problems.push(`${backend.id}: no credential tier on the row`);
   }
   report(problems, 'every backend row states its state in words beside its switch');
 });
-
 invariant('C103', async () => {
   const problems = [];
   const fresh = (await open()).getTree();
   const zhihuDefault = rowOf(fresh, 'zhihu');
-  if (!/Key to fill/u.test(textOf(zhihuDefault))) problems.push('a required backend must say the key is to fill');
-  if (findNode(zhihuDefault, (entry) => entry.props?.['data-state'] === 'warning') === undefined) {
-    problems.push('a required backend without a key must wear the warning state');
-  }
+  const zhihuStatus = findNode(zhihuDefault, (entry) => entry.props?.role === 'status');
+  if (!/Key to fill/u.test(zhihuStatus === undefined ? '' : textOf(zhihuStatus)))
+    problems.push('a required backend must say the key is to fill');
+  const warningTone = (node) =>
+    findNode(node, (entry) => String(entry.props?.className ?? '').includes('dshws-service-row-status-warning'));
+  if (warningTone(zhihuDefault) === undefined) problems.push('a required backend without a key must wear the warning state');
   const anysearch = rowOf(fresh, 'anysearch');
-  if (findNode(anysearch, (entry) => entry.props?.['data-state'] !== undefined) !== undefined) {
+  if (warningTone(anysearch) !== undefined || findNode(anysearch, (entry) => entry.props?.['data-state'] === 'warning') !== undefined) {
     problems.push('an optional backend with its keyless route must not warn about a missing key');
   }
   report(problems, 'required backends warn until configured while optional keyless routes stay neutral');
 });
-
 invariant('C104', async () => {
-  const tree = (await open()).getTree();
+  const page = await open();
+  let tree = page.getTree();
   const problems = [];
   for (const backend of BACKENDS) {
     const row = rowOf(tree, backend.id);
-    const anchors = findAll(row, (entry) => entry.props?.['data-field'] === backend.toggleKey);
-    if (anchors.length !== 1) problems.push(`${backend.id}: ${anchors.length} enable field anchors`);
-    else if (findAll(anchors[0], (entry) => entry.props?.role === 'switch').length !== 1) {
-      problems.push(`${backend.id}: the service control row must own one enable switch`);
-    }
+    const switches = findAll(row, (entry) => entry.props?.role === 'switch');
+    if (switches.length !== 1) problems.push(`${backend.id}: ${switches.length} enable switches on the row`);
+  }
+  const advancedToggle = findNode(tree, (entry) => entry.type === 'button' && entry.props?.['aria-controls'] === 'dsh-reach-advanced');
+  if (advancedToggle === undefined) problems.push('the advanced settings have no summary toggle');
+  else if (advancedToggle.props?.['aria-expanded'] !== true) {
+    advancedToggle.props.onClick();
+    tree = await page.settle();
   }
   for (const card of CARDS.map((entry) => entry.id).filter((id) => id !== 'backends')) {
-    const node = findNode(tree, (entry) => entry.props?.['data-card'] === card);
-    if (node === undefined) problems.push(`card ${card} does not render`);
-    else if (findNode(node, (entry) => entry.type === 'button' && entry.props?.['aria-controls'] !== undefined) === undefined) {
-      problems.push(`card ${card} has no summary row`);
+    const tab = findAll(
+      tree,
+      (entry) =>
+        entry.props?.role === 'tab' &&
+        String(entry.props?.id ?? '').startsWith('dsh-reach-advanced-tab-') &&
+        String(entry.props?.['aria-controls'] ?? '').endsWith(`-${card}-panel`),
+    )[0];
+    if (tab === undefined) {
+      problems.push(`card ${card} has no tab in the advanced settings`);
+      continue;
     }
+    if (tab.props?.['aria-selected'] !== true) {
+      tab.props.onClick();
+      tree = await page.settle();
+    }
+    if (findNode(tree, (entry) => entry.props?.['data-card'] === card) === undefined)
+      problems.push(`card ${card} does not render after its tab is selected`);
   }
-  report(problems, 'every backend row carries one enable switch, and every folded card keeps a summary row');
+  report(problems, 'every backend row carries one enable switch, and every advanced card is reachable by its tab');
 });
-
 invariant('C105', async () => {
   const page = await open();
   let tree = page.getTree();
@@ -505,63 +520,48 @@ invariant('C105', async () => {
 
 invariant('C548', async () => {
   const page = await open();
-  const toggle = async (id) => {
-    let tree = page.getTree();
-    const row = rowOf(tree, id);
-    const disclosure = findNode(row, (entry) => entry.props?.['data-expand-on-row'] === 'true');
-    assert.ok(disclosure, `${id}: no service disclosure`);
-    findNode(disclosure, (entry) => entry.props?.['data-disclosure-toggle'] === true).props.onClick();
-    tree = await page.settle();
-    return tree;
-  };
-  const visibleBodies = (tree) =>
+  const visibleDetails = (tree) =>
     findAll(
       tree,
       (entry) =>
-        typeof entry.props?.['data-backend-body'] === 'string' && entry.props?.['aria-hidden'] !== true && entry.props?.inert !== true,
-    ).map((entry) => entry.props['data-backend-body']);
-  let tree = await toggle('anysearch');
-  if (visibleBodies(tree).join() !== 'anysearch') throw new Error(`opening anysearch showed ${visibleBodies(tree).join(',')}`);
-  tree = await toggle('keenable');
-  if (visibleBodies(tree).join() !== 'keenable') throw new Error(`opening keenable left ${visibleBodies(tree).join(',')}`);
-  report([], 'opening one service body closes every other service body');
+        typeof entry.props?.['data-service-detail'] === 'string' && entry.props?.['aria-hidden'] !== true && entry.props?.inert !== true,
+    ).map((entry) => entry.props['data-service-detail']);
+  const pressedChoices = (tree) =>
+    findAll(
+      tree,
+      (entry) => typeof entry.props?.['data-service-choice'] === 'string' && String(entry.props?.['aria-pressed']) === 'true',
+    ).map((entry) => entry.props['data-service-choice']);
+  let tree = await selectBackend(page, 'anysearch');
+  if (visibleDetails(tree).join() !== 'anysearch' || pressedChoices(tree).join() !== 'anysearch')
+    throw new Error(`selecting anysearch showed ${visibleDetails(tree).join(',')}`);
+  tree = await selectBackend(page, 'keenable');
+  if (visibleDetails(tree).join() !== 'keenable' || pressedChoices(tree).join() !== 'keenable')
+    throw new Error(`selecting keenable left ${visibleDetails(tree).join(',')}`);
+  report([], 'selecting one service shows only its detail');
 });
-
 invariant('C549', async () => {
   const page = await open();
-  let tree = page.getTree();
-  const row = rowOf(tree, 'keenable');
-  const disclosure = findNode(row, (entry) => entry.props?.['data-expand-on-row'] === 'true');
+  let tree = await selectBackend(page, 'keenable');
   const switchOf = (node) => findNode(node, (entry) => entry.props?.role === 'switch');
-  const before = switchOf(row)?.props['aria-checked'];
-  const bodyBefore = findAll(
-    tree,
-    (entry) => entry.props?.['data-backend-body'] === 'keenable' && entry.props?.['aria-hidden'] !== true && entry.props?.inert !== true,
-  ).length;
-  switchOf(row).props.onClick();
+  const detailsOf = (node) =>
+    findAll(node, (entry) => typeof entry.props?.['data-service-detail'] === 'string')
+      .map((entry) => entry.props['data-service-detail'])
+      .join();
+  const before = switchOf(rowOf(tree, 'keenable'))?.props['aria-checked'];
+  const detailsBefore = detailsOf(tree);
+  switchOf(rowOf(tree, 'keenable')).props.onClick();
   tree = await page.settle();
-  const changedRow = rowOf(tree, 'keenable');
-  const after = switchOf(changedRow)?.props['aria-checked'];
-  const bodyAfter = findAll(
-    tree,
-    (entry) => entry.props?.['data-backend-body'] === 'keenable' && entry.props?.['aria-hidden'] !== true && entry.props?.inert !== true,
-  ).length;
+  const after = switchOf(rowOf(tree, 'keenable'))?.props['aria-checked'];
   if (after === before) throw new Error('the backend switch did not change state');
-  if (bodyAfter !== bodyBefore) throw new Error('the backend switch expanded or collapsed its service body');
-  if (disclosure?.props?.['data-open'] === 'true' && bodyBefore !== 1)
-    throw new Error('a closed disclosure rendered visible service content');
-  report([], 'each service switch changes only that service state and leaves disclosure state alone');
+  if (detailsBefore !== 'keenable' || detailsOf(tree) !== detailsBefore)
+    throw new Error('the backend switch changed which service detail is shown');
+  report([], 'each service switch changes only that service state and leaves the shown detail alone');
 });
-
 invariant('C550', async () => {
   const page = await open();
-  let tree = page.getTree();
-  const row = rowOf(tree, 'keenable');
-  const disclosure = findNode(row, (entry) => entry.props?.['data-expand-on-row'] === 'true');
-  findNode(disclosure, (entry) => entry.props?.['data-disclosure-toggle'] === true).props.onClick();
-  tree = await page.settle();
-  const bodyOf = (node) => findAll(node, (entry) => entry.props?.['data-backend-body'] === 'keenable')[0];
-  const groupOf = (node) => findAll(bodyOf(node), (entry) => entry.props?.['data-service-advanced'] === 'keenable')[0];
+  let tree = await selectBackend(page, 'keenable');
+  const detailOf = (node) => findNode(node, (entry) => entry.props?.['data-service-detail'] === 'keenable');
+  const groupOf = (node) => findNode(detailOf(node), (entry) => entry.props?.['data-service-advanced'] === 'keenable');
   const group = groupOf(tree);
   assert.ok(group, 'keenable must render an advanced group');
   const toggles = findAll(group, (entry) => entry.type === 'button' && typeof entry.props?.['aria-controls'] === 'string');
@@ -581,7 +581,6 @@ invariant('C550', async () => {
   if (fieldAnchors(openGroup, field.key).length !== 1) throw new Error(`${field.key} did not appear after opening advanced`);
   report([], 'service advanced settings use one disclosure and expose their fields only when open');
 });
-
 invariant('C551', async () => {
   const section = settingsSection();
   const page = await open({ section });
@@ -626,10 +625,12 @@ invariant('C108', async () => {
 });
 
 invariant('C109', async () => {
-  const tree = (await open()).getTree();
+  const page = await open();
   const problems = [];
   for (const backend of BACKENDS) {
-    const actions = findAll(tree, (entry) => entry.props?.['data-backend-actions'] === backend.id)[0];
+    const tree = await selectBackend(page, backend.id);
+    const detail = findNode(tree, (entry) => entry.props?.['data-service-detail'] === backend.id);
+    const actions = detail === undefined ? undefined : findAll(detail, (entry) => entry.props?.['data-backend-actions'] === backend.id)[0];
     if (actions === undefined) {
       problems.push(`${backend.id}: no action row`);
       continue;
@@ -646,7 +647,6 @@ invariant('C109', async () => {
   }
   report(problems, 'the verify button is named for the capability it probes');
 });
-
 invariant('C110', async () => {
   const tree = (await open()).getTree();
   const problems = [];
@@ -804,8 +804,8 @@ invariant('C111', async () => {
       return { ok: true };
     },
   });
-  const clearRow = rowOf(retryClear.getTree(), 'crawl4ai');
-  const marks = findAll(clearRow, (entry) => entry.type === 'button' && textOf(entry) === 'Remove');
+  const clearTree = await revealBackend(retryClear, 'crawl4ai');
+  const marks = findAll(clearTree, (entry) => entry.type === 'button' && textOf(entry) === 'Remove');
   assert.equal(marks.length, 2, 'each configured Crawl4AI key must offer Remove');
   for (const mark of marks) mark.props.onClick();
   tree = await retryClear.settle();

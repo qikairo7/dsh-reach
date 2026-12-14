@@ -9,6 +9,7 @@ import {
   openSettingsPage,
   refusalOf,
   revealBackend,
+  revealSetting,
   rowOf,
   saveOf,
   settingsSection,
@@ -33,7 +34,7 @@ export async function partialKeySave() {
       return { ok: false };
     },
   });
-  let tree = page.getTree();
+  let tree = await revealBackend(page, 'crawl4ai');
   addKeyOf(tree, 'crawl4ai').props.onClick();
   tree = await page.settle();
   addKeyOf(tree, 'crawl4ai').props.onClick();
@@ -60,7 +61,7 @@ export async function partialKeySave() {
     (entry) => entry.type === 'input',
   );
   if (secondInput?.props.value !== 'key-two') throw new Error('the failed second key lost its draft');
-  const message = findAll(rowOf(tree, 'crawl4ai'), (entry) => typeof entry.props?.['data-message'] === 'string')[0];
+  const message = findAll(tree, (entry) => entry.props?.['data-message'] === 'crawl4ai')[0];
   if (message === undefined || !/could not be saved/u.test(textOf(message)))
     throw new Error('the failed second key reported no failure message');
 }
@@ -95,7 +96,8 @@ export async function keySlotCap() {
   }
   const page = await open({ credentialsDescribe: () => ({ ok: true, value: refs }) });
   const tree = await revealBackend(page, 'crawl4ai');
-  const slots = findAll(rowOf(tree, 'crawl4ai'), (entry) => String(entry.props?.['data-secret'] ?? '').startsWith('crawl4ai:'));
+  const detail = findNode(tree, (entry) => entry.props?.['data-service-detail'] === 'crawl4ai');
+  const slots = findAll(detail, (entry) => String(entry.props?.['data-secret'] ?? '').startsWith('crawl4ai:'));
   if (MAX_KEY_REFS !== 8) throw new Error(`the shared key cap moved to ${MAX_KEY_REFS}`);
   if (slots.length !== MAX_KEY_REFS) throw new Error(`the page rendered ${slots.length} key slots for a cap of ${MAX_KEY_REFS}`);
   await sparseKeySlots();
@@ -240,6 +242,7 @@ export async function editDuringCleanSave() {
   tree = await page.settle();
   saveOf(tree).props.onClick();
   tree = await page.settle();
+  tree = await revealSetting(page, 'qualityMaxEngines');
   findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input').props.onChange({ target: { value: '6' } });
   tree = await page.settle();
   if (page.harness.formMutateCalls.length !== 0)
