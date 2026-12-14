@@ -673,23 +673,36 @@ invariant('C544', async () => {
     clearProviderUsage('zhihu');
     const crossInitiatedAt = Date.UTC(2026, 0, 15, 15, 59, 50);
     let crossClock = crossInitiatedAt;
-    let crossCalls = 0;
     const crossPreflight = createZhihuKeyPreflight({
       settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL: 'https://developer.zhihu.com' } }),
       clock: () => crossClock,
-      probeQuota: async () => {
-        crossCalls += 1;
-        crossClock = crossInitiatedAt + 20_000;
-        if (crossCalls > 1) throw new Error('synthetic refresh failure');
-        return {
-          global: { remaining: 5, limit: 5000, used: 4995 },
-          site: { remaining: 5, limit: 5000, used: 4995 },
-        };
-      },
     });
-    const beforeMidnight = await crossPreflight.beforeKey('zhihu', 'synthetic-zhihu-key', 'search', [{ query: 'hello' }]);
+    let releaseCrossQuota;
+    responder = (url) =>
+      String(url).includes('/api/v1/quota')
+        ? new Promise((resolve) => {
+            releaseCrossQuota = () =>
+              resolve(
+                jsonResponse({
+                  Code: 0,
+                  Data: [
+                    { APIID: 'global_search', RemainingQuota: 5, TotalQuota: 5000, TotalUsed: 4995 },
+                    { APIID: 'zhihu_search', RemainingQuota: 5, TotalQuota: 5000, TotalUsed: 4995 },
+                  ],
+                }),
+              );
+          })
+        : jsonResponse({});
+    const pendingHandle = crossPreflight.beforeKey('zhihu', 'synthetic-zhihu-key', 'search', [{ query: 'hello' }]);
+    for (let spins = 0; spins < 10000 && releaseCrossQuota === undefined; spins += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    crossClock = crossInitiatedAt + 20_000;
+    releaseCrossQuota();
+    const beforeMidnight = await pendingHandle;
     ok(beforeMidnight !== null, 'a refresh initiated before midnight must use the initiation day bucket');
     beforeMidnight.release(beforeMidnight.token);
+    responder = () => jsonResponse({});
     const afterMidnight = await crossPreflight.beforeKey('zhihu', 'synthetic-zhihu-key', 'search', [{ query: 'hello' }]);
     ok(afterMidnight === null, 'yesterday quota must not appear in the today bucket');
   } finally {
@@ -739,40 +752,48 @@ invariant('C552', async () => {
   const baseURL = 'https://developer.zhihu.com';
   const fixedNow = Date.now();
   const identityOf = (key) => quotaIdentityFor('zhihu', baseURL, key);
-  const probeCounts = { 'key-a': 0, 'key-b': 0 };
   const remainingByKey = { 'key-a': 1, 'key-b': 0 };
+  responder = (url, init) => {
+    if (!String(url).includes('/api/v1/quota')) return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    const key = new Headers(init?.headers).get('authorization') === 'Bearer key-a' ? 'key-a' : 'key-b';
+    const remaining = remainingByKey[key];
+    return jsonResponse({
+      Code: 0,
+      Data: [
+        { APIID: 'global_search', RemainingQuota: remaining, TotalQuota: 5000, TotalUsed: 5000 - remaining },
+        { APIID: 'zhihu_search', RemainingQuota: remaining, TotalQuota: 5000, TotalUsed: 5000 - remaining },
+      ],
+    });
+  };
   const preflight = createZhihuKeyPreflight({
     settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL } }),
     clock: () => fixedNow,
-    probeQuota: async (_providerId, key) => {
-      probeCounts[key] += 1;
-      const remaining = remainingByKey[key];
-      return {
-        global: { remaining, limit: 5000, used: 5000 - remaining },
-        site: { remaining, limit: 5000, used: 5000 - remaining },
-      };
-    },
   });
   const attemptKey = (key) => preflight.beforeKey('zhihu', key, 'search', [{ query: 'hello' }]);
   clearProviderUsage('zhihu');
-  const zeroFirst = await attemptKey('key-b');
-  equal(zeroFirst, null, 'a zero-balance credential must not be reserved');
-  equal(probeCounts['key-b'], 1, 'the zero-balance turn must probe exactly once');
-  const zeroSecond = await attemptKey('key-b');
-  equal(zeroSecond, null, 'a trusted zero bucket must stay blocked');
-  equal(probeCounts['key-b'], 1, 'a trusted zero bucket must not be revived by a fresh probe');
-  const funded = await attemptKey('key-a');
-  ok(funded !== null, 'a funded credential must be reserved on its turn');
-  equal(probeCounts['key-a'], 1, 'the funded turn must probe exactly once');
-  funded.commit(funded.token);
-  equal(
-    readQuotaBucket('zhihu', 'global', beijingDayKey(fixedNow), identityOf('key-a'))?.remaining,
-    0,
-    'success must spend only the actual reservation',
-  );
-  const afterSpend = await attemptKey('key-a');
-  equal(afterSpend, null, 'a spent credential must not be reserved again');
-  equal(probeCounts['key-a'], 1, 'a spent trusted bucket must not be probed again');
+  const rows = [
+    { key: 'key-b', remaining: 0, reserved: false, probes: 1, label: 'the zero-balance turn must probe exactly once' },
+    { key: 'key-b', remaining: 0, reserved: false, probes: 0, label: 'a trusted zero bucket must not be revived by a fresh probe' },
+    { key: 'key-a', remaining: 1, reserved: 'commit', probes: 1, label: 'the funded turn must probe exactly once' },
+    { key: 'key-a', remaining: 1, reserved: false, probes: 0, label: 'a spent trusted bucket must not be probed again' },
+  ];
+  for (const row of rows) {
+    remainingByKey[row.key] = row.remaining;
+    const before = requests.length;
+    const handle = await attemptKey(row.key);
+    equal(sentTo(before, '/api/v1/quota', `Bearer ${row.key}`), row.probes, row.label);
+    if (row.reserved === 'commit') {
+      ok(handle !== null, 'a funded credential must be reserved on its turn');
+      handle.commit(handle.token);
+      equal(
+        readQuotaBucket('zhihu', 'global', beijingDayKey(fixedNow), identityOf('key-a'))?.remaining,
+        0,
+        'success must spend only the actual reservation',
+      );
+    } else {
+      equal(handle, null, `${row.key} must not be reserved in this state`);
+    }
+  }
   remainingByKey['key-b'] = 1;
   clearProviderUsage('zhihu');
   const failed = await attemptKey('key-b');
@@ -783,8 +804,11 @@ invariant('C552', async () => {
     1,
     'a released failure must not restore or spend the bucket',
   );
+  const beforeFailureRetry = requests.length;
   const afterFailure = await attemptKey('key-b');
   equal(afterFailure, null, 'failure isolation must keep the credential blocked during cooldown');
+  equal(sentTo(beforeFailureRetry, '/api/v1/quota', 'Bearer key-b'), 0, 'a cooling credential must not be probed again');
+  responder = () => jsonResponse({});
   const firstObservation = nextUsageObservation();
   const secondObservation = nextUsageObservation();
   recordZhihuQuotaObservations([{ bucket: 'global', remaining: 10, freeEligible: true }], firstObservation, fixedNow, identityOf('key-a'));
