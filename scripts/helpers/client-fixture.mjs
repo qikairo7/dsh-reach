@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { fileURLToPath } from 'node:url';
 
 import { DEFAULT_SETTINGS, SETTINGS_SPEC } from '../../src/settings.ts';
-
-export const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 export function loadClientDefinition(options = {}) {
   let definition;
@@ -30,7 +27,7 @@ export function loadClientDefinition(options = {}) {
   return definition;
 }
 
-export function createFakeReact() {
+function createFakeReact() {
   const instances = new Map();
   const setterLog = [];
   let current = null;
@@ -139,7 +136,7 @@ export function createFakeReact() {
   };
 }
 
-export function createPrimitivesStubs() {
+function createPrimitivesStubs() {
   const h = (type, props, ...children) => ({ type, props: props ?? {}, children });
 
   const Switch = ({ checked, onChange, label, disabled = false, title }) =>
@@ -383,7 +380,7 @@ function hasValueMessage(invalid, hint) {
   return invalid === true || (typeof hint === 'string' && hint.length > 0);
 }
 
-export function createFakeRequire(React, primitives = createPrimitivesStubs()) {
+function createFakeRequire(React, primitives = createPrimitivesStubs()) {
   return (name) => {
     if (name === 'react') return React;
     if (name === '@deepseek-ai/dsh-client-ui-primitives') return primitives;
@@ -393,7 +390,7 @@ export function createFakeRequire(React, primitives = createPrimitivesStubs()) {
   };
 }
 
-export function createFakeCtx(options = {}) {
+function createFakeCtx(options = {}) {
   const dicts = {};
   const registrations = [];
   const pages = [];
@@ -520,7 +517,7 @@ export function createFakeCtx(options = {}) {
   };
 }
 
-export function flatten(node, out = []) {
+function flatten(node, out = []) {
   if (node === null || node === undefined) return out;
   if (Array.isArray(node)) {
     for (const child of node) flatten(child, out);
@@ -613,7 +610,7 @@ export function refusalOf(tree) {
   return findNode(tree, (entry) => entry.props?.['data-save-failure'] === true);
 }
 
-export async function ensureSearchMode(page, mode) {
+async function ensureSearchMode(page, mode) {
   let tree = page.getTree();
   const tab = findAll(
     tree,
