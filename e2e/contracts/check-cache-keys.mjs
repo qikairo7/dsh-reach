@@ -30,15 +30,12 @@ function setAt(settings, path, value) {
 
 const CACHE_CONTROL_PATHS = ['searchCacheTtlMs', 'searchCacheMaxEntries', 'fetchCacheTtlMs', 'fetchCacheMaxEntries'];
 
-const PROVIDER_NAMES = ['anysearch', 'keenable', 'exa', 'bing', 'github', 'tavily', 'firecrawl', 'zhihu', 'zhihu-site', 'aihot', 'http'];
-
 function alternateSettingValue(spec, current) {
   if (spec.kind === 'enum') return spec.values.find((value) => value !== current);
   if (spec.kind === 'boolean') return !current;
   if (spec.kind === 'order') {
-    if (!Array.isArray(current) || current.length === 0) return ['http'];
-    const other = PROVIDER_NAMES.find((name) => !current.includes(name));
-    return other === undefined ? [...current].reverse() : [...current, other];
+    if (!Array.isArray(current) || current.length === 0) return ['anysearch'];
+    return [...current].reverse();
   }
   if (spec.kind === 'number') {
     const next = current + 1;
