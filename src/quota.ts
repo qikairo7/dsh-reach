@@ -1,13 +1,14 @@
 import type { KeyResolver } from './credentials.ts';
-import { createHash } from 'node:crypto';
 import { joinURL, requestJSON } from './http.ts';
 import { MAX_TEST_TIMEOUT_MS, type HealthProviders, type HealthSettings, type ProviderConfig, requestError } from './probe.ts';
-import { quotaFamily, quotaIdentityFor } from './quotaIdentity.ts';
+import { fingerprintCredential, quotaFamily, quotaIdentityFor } from './quotaIdentity.ts';
 import { providerSettings } from './settings.ts';
 import {
   beijingDayKey,
   effectiveQuotaRemaining,
   nextUsageObservation,
+  quotaCacheVersion,
+  slotQuotaCacheKey,
   readProviderUsage,
   readQuotaReading,
   readZhihuBucketByIdentity,
@@ -419,11 +420,6 @@ export function isValidQuotaSlot(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 8;
 }
 
-export function slotQuotaCacheKey(providerId: string, slot: number, credential: string): string {
-  const digest = createHash('sha256').update(credential).digest('hex').slice(0, 16);
-  return `${providerId}|slot${slot}|${digest}`;
-}
-
 function slotScope(providerId: string): 'organization' | 'team' | 'account' {
   if (providerId === 'keenable') return 'organization';
   return providerId === 'firecrawl' ? 'team' : 'account';
@@ -570,8 +566,9 @@ export async function fetchProviderQuota(
     if (credential === undefined) {
       return { ok: false, providerId, slot, status: 'unconfigured', reason: 'slot is not configured' };
     }
-    const slotCacheKey = slotQuotaCacheKey(providerId, slot, credential);
+    const slotCacheKey = slotQuotaCacheKey(providerId, slot, fingerprintCredential(credential));
     const cacheableSlot = providerId !== 'keenable';
+    const cacheVersion = quotaCacheVersion(slotCacheKey, now);
     const slotCached = cacheableSlot ? readQuotaReading(slotCacheKey, now, cacheTtlMs) : undefined;
     if (slotCached !== undefined) {
       return slotCached !== null && typeof slotCached === 'object' ? { ...slotCached, cached: true } : slotCached;
@@ -587,7 +584,7 @@ export async function fetchProviderQuota(
       slot,
     });
     const wrapped = publicSlotReading(providerId, reading, slot);
-    if (cacheableSlot && wrapped.ok === true) {
+    if (cacheableSlot && wrapped.ok === true && cacheVersion === quotaCacheVersion(slotCacheKey, now)) {
       recordQuotaReading(slotCacheKey, wrapped, now);
     }
     return wrapped;
@@ -600,6 +597,7 @@ export async function fetchProviderQuota(
   const identity = quotaIdentityFor(quotaFamily(providerId), config?.baseURL ?? '', credential);
   const cacheKey = quotaCacheKey(providerId, config, credential);
   const cacheable = providerId !== 'keenable' && providerId !== 'anysearch' && providerId !== 'http';
+  const cacheVersion = cacheable ? quotaCacheVersion(cacheKey, now) : 0;
   const cached = cacheable ? readQuotaReading(cacheKey, now, cacheTtlMs) : undefined;
   if (cached !== undefined) {
     if (cached === null || typeof cached !== 'object') return cached;
@@ -625,7 +623,7 @@ export async function fetchProviderQuota(
     if (rejected.length > 0) stale = true;
     effectiveReading = correctedZhihuReading(reading, rejected, now, identity);
   }
-  if (cacheable) {
+  if (cacheable && cacheVersion === quotaCacheVersion(cacheKey, now)) {
     if (observed !== undefined) {
       if (!stale && !recordQuotaReading(cacheKey, reading, now, observed)) stale = true;
     } else {

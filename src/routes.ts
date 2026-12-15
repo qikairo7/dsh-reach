@@ -1,7 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { KeyResolver } from './credentials.ts';
-import { fetchProviderQuota, isValidQuotaSlot, quotaSlotRef, SLOT_QUOTA_PROVIDERS, slotQuotaCacheKey } from './quota.ts';
-import { quotaIdentityFor } from './quotaIdentity.ts';
+import { fetchProviderQuota, isValidQuotaSlot, quotaSlotRef, SLOT_QUOTA_PROVIDERS } from './quota.ts';
+import { fingerprintCredential, quotaIdentityFor } from './quotaIdentity.ts';
+import { quotaCacheVersion, slotQuotaCacheKey } from './quotaStore.ts';
 import { isRecord, type HealthProviders, type HealthSettings, type ProviderProbe } from './probe.ts';
 import { providerSettings } from './settings.ts';
 import { issueTavilyConfirmation, parseTavilyConfirmationSlot, TAVILY_CONFIRMATION_PATH } from './tavilyConfirmation.ts';
@@ -42,13 +43,14 @@ function rateLimited(allow: TokenBucket, res: RouteResponse): boolean {
 interface QuotaReading {
   readonly reading: unknown;
   readonly at: number;
+  readonly version: number;
 }
 
-function shortLivedQuota(store: Map<string, QuotaReading>, providerId: string, at: number): unknown | undefined {
-  const entry = store.get(providerId);
+function shortLivedQuota(store: Map<string, QuotaReading>, cacheId: string, at: number): unknown | undefined {
+  const entry = store.get(cacheId);
   if (entry === undefined) return undefined;
-  if (at - entry.at >= QUOTA_CACHE_WINDOW_MS) {
-    store.delete(providerId);
+  if (at - entry.at >= QUOTA_CACHE_WINDOW_MS || entry.version !== quotaCacheVersion(cacheId, at)) {
+    store.delete(cacheId);
     return undefined;
   }
   return entry.reading;
@@ -170,15 +172,17 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
                 const cacheId =
                   credential === undefined
                     ? `${providerId}:slot${slotValue}:unconfigured`
-                    : slotQuotaCacheKey(providerId, slotValue, credential);
+                    : slotQuotaCacheKey(providerId, slotValue, fingerprintCredential(credential));
+                const cacheVersion = quotaCacheVersion(cacheId, now());
                 const cached = shortLivedQuota(quotaReadings, cacheId, now());
                 if (cached !== undefined) {
                   slotValues[providerId] = cached;
                 } else {
-                  const reading = await fetchProviderQuota(providerId, { settings, resolveKey, providers, slot: slotValue });
+                  const reading = await fetchProviderQuota(providerId, { settings, resolveKey, providers, slot: slotValue, now });
                   slotValues[providerId] = reading;
-                  if (!(isRecord(reading) && reading.cached === true)) {
-                    quotaReadings.set(cacheId, { reading, at: now() });
+                  const writeAt = now();
+                  if (!(isRecord(reading) && reading.cached === true) && cacheVersion === quotaCacheVersion(cacheId, writeAt)) {
+                    quotaReadings.set(cacheId, { reading, at: writeAt, version: cacheVersion });
                   }
                 }
                 sendJSON(res, 200, { ok: true, providers: slotValues });
@@ -197,14 +201,20 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
                   ? await resolveKey(config?.apiKeyEnv as string | undefined)
                   : undefined;
                 const cacheId = quotaIdentityFor(providerId, typeof config?.baseURL === 'string' ? config.baseURL : '', credential);
+                const cacheVersion = quotaCacheVersion(cacheId, now());
                 const cached = zhihuQuota ? undefined : shortLivedQuota(quotaReadings, cacheId, now());
                 if (cached !== undefined) {
                   values[providerId] = cached;
                   continue;
                 }
-                const reading = await fetchProviderQuota(providerId, { settings, resolveKey, providers });
-                if (!zhihuQuota && !(isRecord(reading) && reading.cached === true)) {
-                  quotaReadings.set(cacheId, { reading, at: now() });
+                const reading = await fetchProviderQuota(providerId, { settings, resolveKey, providers, now });
+                const writeAt = now();
+                if (
+                  !zhihuQuota &&
+                  !(isRecord(reading) && reading.cached === true) &&
+                  cacheVersion === quotaCacheVersion(cacheId, writeAt)
+                ) {
+                  quotaReadings.set(cacheId, { reading, at: writeAt, version: cacheVersion });
                 }
                 values[providerId] = reading;
               } catch (error) {

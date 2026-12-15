@@ -59,6 +59,13 @@ interface CachedQuotaReading {
   readonly observed?: number;
 }
 
+interface CachedQuotaVersion {
+  readonly version: number;
+  readonly at: number;
+}
+
+const QUOTA_CACHE_VERSION_RETENTION_MS = 60_000;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
@@ -84,12 +91,17 @@ export function utcMonthKey(now: number): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+export function slotQuotaCacheKey(providerId: string, slot: number, fingerprint: string): string {
+  return `${providerId}|slot${slot}|${fingerprint.slice(0, 16)}`;
+}
+
 const readings: Map<string, ProviderUsageReading> = new Map();
 const observations: Map<string, number> = new Map();
 const quotaBuckets: Map<string, QuotaBucketReading> = new Map();
 const reservations: Map<string, StoredReservation> = new Map();
 const cooldowns: Map<string, number> = new Map();
 const cachedReadings: Map<string, CachedQuotaReading> = new Map();
+const quotaCacheVersions: Map<string, CachedQuotaVersion> = new Map();
 const cacheWatermarks: Map<string, number> = new Map();
 const cacheProviderFloors: Map<string, number> = new Map();
 const bucketProviderFloors: Map<string, number> = new Map();
@@ -285,7 +297,7 @@ function reservedAmount(providerId: string, bucket: string, period: string, iden
   return total;
 }
 
-function invalidateQuotaCaches(reservation: QuotaReservation): void {
+function invalidateQuotaCaches(reservation: QuotaReservation, now: number): void {
   const identityParts = reservation.identity.split('|');
   for (const cacheKey of [...cachedReadings.keys()]) {
     if (identityParts.length >= 3 && identityParts[2] !== '') {
@@ -294,15 +306,40 @@ function invalidateQuotaCaches(reservation: QuotaReservation): void {
         cacheProvider === identityParts[0] ||
         (identityParts[0] === 'zhihu' && (cacheProvider === 'zhihu' || cacheProvider === 'zhihu-site'));
       if (familyMatches && cacheBaseURL === identityParts[1] && cacheFingerprint === identityParts[2]) {
-        cachedReadings.delete(cacheKey);
+        invalidateQuotaCache(cacheKey, now);
       }
       continue;
     }
     const segment = cacheKey.split('|')[0];
     if (segment === reservation.providerId || (reservation.providerId === 'zhihu' && segment === 'zhihu-site')) {
-      cachedReadings.delete(cacheKey);
+      invalidateQuotaCache(cacheKey, now);
     }
   }
+  if (identityParts.length >= 3 && identityParts[2].length >= 16) {
+    const providers = new Set([identityParts[0], ...(identityParts[0] === 'zhihu' ? ['zhihu-site'] : [])]);
+    for (const providerId of providers) {
+      for (let slot = 1; slot <= 8; slot += 1) {
+        invalidateQuotaCache(slotQuotaCacheKey(providerId, slot, identityParts[2]), now);
+      }
+    }
+  }
+}
+
+function pruneQuotaCacheVersions(now: number): void {
+  for (const [cacheId, entry] of quotaCacheVersions) {
+    if (now - entry.at >= QUOTA_CACHE_VERSION_RETENTION_MS) quotaCacheVersions.delete(cacheId);
+  }
+}
+
+function invalidateQuotaCache(cacheId: string, now: number): void {
+  pruneQuotaCacheVersions(now);
+  cachedReadings.delete(cacheId);
+  quotaCacheVersions.set(cacheId, { version: (quotaCacheVersions.get(cacheId)?.version ?? 0) + 1, at: now });
+}
+
+export function quotaCacheVersion(cacheId: string, now: number): number {
+  pruneQuotaCacheVersions(now);
+  return quotaCacheVersions.get(cacheId)?.version ?? 0;
 }
 
 function settleReservation(reservation: StoredReservation, now: number): void {
@@ -327,7 +364,7 @@ function settleReservation(reservation: StoredReservation, now: number): void {
   });
   const ledger = sharedLedgers.get(sharedLedgerKey(reservation.providerId, reservation.bucket, reservation.period, reservation.identity));
   if (ledger !== undefined) ledger.spent += reservation.amount;
-  invalidateQuotaCaches(reservation);
+  invalidateQuotaCaches(reservation, now);
 }
 
 function settleExpiredReservations(now: number): void {

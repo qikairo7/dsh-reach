@@ -30,6 +30,7 @@ import { resolveSettings } from '../../src/settings.ts';
 import { requireKey } from '../../src/providers/shared.ts';
 import { equal, ok, same, runChecks } from '../../scripts/gates-lib.mjs';
 import { mountPlugin } from './helpers/apply-host.mjs';
+import { managementRoutes } from './fetch-safety/harness.mjs';
 
 const jsonResponse = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -2654,6 +2655,349 @@ invariant('C577', async (session) => {
     for (const entry of calls) entry.respond(payload(1));
     await flush();
     clearProviderUsage('tavily');
+    session.responder = () => jsonResponse({});
+  }
+});
+
+invariant('C578', async (session) => {
+  const now = Date.UTC(2026, 11, 15, 12, 0, 0);
+  const providerId = 'tavily';
+  const bucket = 'account';
+  const period = beijingDayKey(now).slice(0, 7);
+  const baseReference = 'C578_TAVILY_KEY';
+  const credential = 'C578-synthetic-key';
+  const otherCredential = 'C578-credential-b';
+  const replacementCredential = 'C578-credential-new';
+  const firecrawlCredential = 'C578-firecrawl-credential';
+  const firecrawlReference = 'C578_FIRECRAWL_KEY';
+  const identity = quotaIdentityFor(providerId, TAVILY_OFFICIAL_BASE_URL, credential);
+  const slotKeys = new Map([
+    [quotaSlotRef(baseReference, 1), credential],
+    [quotaSlotRef(baseReference, 2), otherCredential],
+    [quotaSlotRef(firecrawlReference, 1), firecrawlCredential],
+  ]);
+  const settings = () =>
+    resolveSettings({
+      tavilyEnabled: true,
+      tavilyApiKeyEnv: baseReference,
+      tavilyBaseURL: TAVILY_OFFICIAL_BASE_URL,
+      tavilySearchEnabled: true,
+      tavilyFetchEnabled: true,
+      firecrawlEnabled: true,
+      firecrawlApiKeyEnv: firecrawlReference,
+      firecrawlBaseURL: 'https://api.firecrawl.dev',
+    });
+  const resolveKey = async (reference) => slotKeys.get(reference);
+  const payload = (limit) => ({
+    key: { usage: 0, limit: 100 },
+    account: {
+      current_plan: 'free',
+      plan_usage: 0,
+      plan_limit: limit,
+      paygo_enabled: false,
+      paygo_limit: 0,
+      paygo_usage: 0,
+    },
+  });
+  let fetchCount = 0;
+  let upstreamRemaining = 100;
+  session.responder = (url) => {
+    fetchCount += 1;
+    if (String(url).includes('api.firecrawl.dev')) return jsonResponse({ data: { remainingCredits: 55, planCredits: 100 } });
+    return jsonResponse(payload(upstreamRemaining));
+  };
+  try {
+    clearProviderUsage(providerId);
+    recordQuotaObservation({
+      providerId,
+      identity,
+      bucket,
+      period,
+      remaining: 100,
+      limit: 100,
+      used: 0,
+      at: now,
+      observed: nextUsageObservation(),
+      freeEligible: true,
+    });
+    const first = await fetchProviderQuota(providerId, {
+      settings,
+      resolveKey,
+      providers: undefined,
+      now: () => now,
+      cacheTtlMs: 60_000,
+      slot: 1,
+    });
+    equal(first.remaining, 100, 'C578 the initial slot reading must return the pre-commit balance');
+    equal(fetchCount, 1, 'C578 the initial slot reading must fetch once');
+    const reservation = reserveQuota({
+      providerId,
+      identity,
+      bucket,
+      period,
+      amount: 1,
+      now: now + 1_000,
+      ttlMs: 120_000,
+    });
+    ok(reservation !== undefined, 'C578 the commit case must reserve a unit');
+    commitQuotaReservation(reservation.id, now + 1_000);
+    equal(readQuotaBucket(providerId, bucket, period, identity)?.remaining, 99, 'C578 commit must reduce the bucket');
+    upstreamRemaining = 99;
+    const second = await fetchProviderQuota(providerId, {
+      settings,
+      resolveKey,
+      providers: undefined,
+      now: () => now + 2_000,
+      cacheTtlMs: 60_000,
+      slot: 1,
+    });
+    equal(second.remaining, 99, 'C578 a post-commit slot read within TTL must not return the stale pre-commit value');
+    equal(fetchCount, 2, 'C578 the post-commit slot read must fetch again instead of using stale cache');
+
+    clearProviderUsage(providerId);
+    fetchCount = 0;
+    upstreamRemaining = 100;
+    const routeNow = { value: now };
+    const { routes } = managementRoutes({ settings: settings(), resolveKey, providers: undefined, now: () => routeNow.value });
+    const quotaRoute = routes.find((route) => route.path === '/dsh-reach/quotas');
+    ok(quotaRoute !== undefined, 'C578 the management routes fixture must register the quotas route');
+    const requestQuota = async (route) => {
+      let status = 0;
+      let body = '';
+      const req = {
+        method: 'POST',
+        headers: { host: '127.0.0.1' },
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(JSON.stringify({ providerIds: [providerId], slot: 1 }));
+        },
+      };
+      const res = {
+        writeHead(code) {
+          status = code;
+        },
+        end(text) {
+          body = String(text ?? '');
+        },
+      };
+      await route.handler(req, res);
+      return { status, payload: JSON.parse(body) };
+    };
+    recordQuotaObservation({
+      providerId,
+      identity,
+      bucket,
+      period,
+      remaining: 100,
+      limit: 100,
+      used: 0,
+      at: now,
+      observed: nextUsageObservation(),
+      freeEligible: true,
+    });
+    const firstRoute = await requestQuota(quotaRoute);
+    equal(firstRoute.status, 200, 'C578 the first quota route request must succeed');
+    equal(firstRoute.payload.providers[providerId].remaining, 100, 'C578 the route must prime the old slot value');
+    equal(fetchCount, 1, 'C578 priming the route short cache must fetch once');
+    const routeReservation = reserveQuota({
+      providerId,
+      identity,
+      bucket,
+      period,
+      amount: 1,
+      now: now + 1_000,
+      ttlMs: 120_000,
+    });
+    ok(routeReservation !== undefined, 'C578 the route commit case must reserve a unit');
+    commitQuotaReservation(routeReservation.id, now + 1_000);
+    upstreamRemaining = 99;
+    routeNow.value = now + 2_000;
+    const secondRoute = await requestQuota(quotaRoute);
+    equal(secondRoute.status, 200, 'C578 the second quota route request must succeed');
+    equal(
+      secondRoute.payload.providers[providerId].remaining,
+      99,
+      'C578 the route 3-second short cache must not return the stale pre-commit value',
+    );
+    equal(fetchCount, 2, 'C578 the route short cache must miss after commit and fetch again');
+
+    clearProviderUsage(providerId);
+    recordQuotaObservation({
+      providerId,
+      identity,
+      bucket,
+      period,
+      remaining: 100,
+      limit: 100,
+      used: 0,
+      at: now,
+      observed: nextUsageObservation(),
+      freeEligible: true,
+    });
+    const concurrentNow = { value: now + 1_000 };
+    const { routes: concurrentRoutes } = managementRoutes({
+      settings: settings(),
+      resolveKey,
+      providers: undefined,
+      now: () => concurrentNow.value,
+    });
+    const concurrentRoute = concurrentRoutes.find((route) => route.path === '/dsh-reach/quotas');
+    ok(concurrentRoute !== undefined, 'C578 the concurrent route fixture must register the quotas route');
+    const pending = [];
+    let concurrentFetches = 0;
+    session.responder = () => {
+      concurrentFetches += 1;
+      return new Promise((resolve) => {
+        const entry = {
+          settled: false,
+          respond(limit) {
+            if (entry.settled) return;
+            entry.settled = true;
+            resolve(jsonResponse(payload(limit)));
+          },
+        };
+        pending.push(entry);
+      });
+    };
+    const firstConcurrent = requestQuota(concurrentRoute);
+    for (let spin = 0; spin < 100 && pending.length < 1; spin += 1) await new Promise((resolve) => setImmediate(resolve));
+    equal(pending.length, 1, 'C578 the concurrent route request must start its upstream fetch');
+    const concurrentReservation = reserveQuota({
+      providerId,
+      identity,
+      bucket,
+      period,
+      amount: 1,
+      now: now + 1_000,
+      ttlMs: 120_000,
+    });
+    ok(concurrentReservation !== undefined, 'C578 the concurrent commit case must reserve a unit');
+    commitQuotaReservation(concurrentReservation.id, now + 1_000);
+    pending[0].respond(100);
+    const firstConcurrentResult = await firstConcurrent;
+    equal(
+      firstConcurrentResult.payload.providers[providerId].remaining,
+      100,
+      'C578 the in-flight route request must return the reading from its own fetch',
+    );
+    session.responder = () => {
+      concurrentFetches += 1;
+      return jsonResponse(payload(99));
+    };
+    concurrentNow.value = now + 3_000;
+    const secondConcurrent = await requestQuota(concurrentRoute);
+    equal(
+      secondConcurrent.payload.providers[providerId].remaining,
+      99,
+      'C578 a commit during an in-flight fetch must prevent the old result from becoming a fresh short-cache hit',
+    );
+    equal(concurrentFetches, 2, 'C578 the post-commit route request must refetch after the in-flight result raced a commit');
+
+    clearProviderUsage(providerId);
+    clearProviderUsage('firecrawl');
+    fetchCount = 0;
+    upstreamRemaining = 100;
+    session.responder = (url) => {
+      fetchCount += 1;
+      if (String(url).includes('api.firecrawl.dev')) return jsonResponse({ data: { remainingCredits: 55, planCredits: 100 } });
+      return jsonResponse(payload(upstreamRemaining));
+    };
+    const warmOriginal = await fetchProviderQuota(providerId, {
+      settings,
+      resolveKey,
+      providers: undefined,
+      now: () => now + 3_000,
+      cacheTtlMs: 60_000,
+      slot: 1,
+    });
+    equal(warmOriginal.remaining, 100, 'C578 the original credential slot must warm its cache');
+    upstreamRemaining = 77;
+    const warmOtherSlot = await fetchProviderQuota(providerId, {
+      settings,
+      resolveKey,
+      providers: undefined,
+      now: () => now + 3_000,
+      cacheTtlMs: 60_000,
+      slot: 2,
+    });
+    equal(warmOtherSlot.remaining, 77, 'C578 the unrelated credential slot must warm its cache');
+    const warmFirecrawl = await fetchProviderQuota('firecrawl', {
+      settings,
+      resolveKey,
+      providers: undefined,
+      now: () => now + 3_000,
+      cacheTtlMs: 60_000,
+      slot: 1,
+    });
+    equal(warmFirecrawl.remaining, 55, 'C578 the unrelated provider slot must warm its cache');
+    equal(fetchCount, 3, 'C578 warming three unrelated slot caches must fetch once each');
+    slotKeys.set(quotaSlotRef(baseReference, 1), replacementCredential);
+    upstreamRemaining = 88;
+    const changedKey = await fetchProviderQuota(providerId, {
+      settings,
+      resolveKey,
+      providers: undefined,
+      now: () => now + 3_500,
+      cacheTtlMs: 60_000,
+      slot: 1,
+    });
+    equal(changedKey.remaining, 88, 'C578 changing the slot credential must not reuse the old credential cache');
+    equal(fetchCount, 4, 'C578 the changed slot credential must return its own cached reading');
+    recordQuotaObservation({
+      providerId,
+      identity,
+      bucket,
+      period,
+      remaining: 100,
+      limit: 100,
+      used: 0,
+      at: now + 3_000,
+      observed: nextUsageObservation(),
+      freeEligible: true,
+    });
+    const unrelatedReservation = reserveQuota({
+      providerId,
+      identity,
+      bucket,
+      period,
+      amount: 1,
+      now: now + 4_000,
+      ttlMs: 120_000,
+    });
+    ok(unrelatedReservation !== undefined, 'C578 the unrelated cache case must reserve a unit');
+    commitQuotaReservation(unrelatedReservation.id, now + 4_000);
+    const cachedOtherSlot = await fetchProviderQuota(providerId, {
+      settings,
+      resolveKey,
+      providers: undefined,
+      now: () => now + 4_500,
+      cacheTtlMs: 60_000,
+      slot: 2,
+    });
+    equal(cachedOtherSlot.remaining, 77, 'C578 a different credential slot must remain cached');
+    equal(cachedOtherSlot.cached, true, 'C578 a different credential slot must stay a cache hit');
+    const cachedFirecrawl = await fetchProviderQuota('firecrawl', {
+      settings,
+      resolveKey,
+      providers: undefined,
+      now: () => now + 4_500,
+      cacheTtlMs: 60_000,
+      slot: 1,
+    });
+    equal(cachedFirecrawl.remaining, 55, 'C578 an unrelated provider cache must remain cached');
+    equal(cachedFirecrawl.cached, true, 'C578 an unrelated provider cache must stay a cache hit');
+    const cachedReplacement = await fetchProviderQuota(providerId, {
+      settings,
+      resolveKey,
+      providers: undefined,
+      now: () => now + 4_500,
+      cacheTtlMs: 60_000,
+      slot: 1,
+    });
+    equal(cachedReplacement.remaining, 88, 'C578 the replacement credential cache must remain cached');
+    equal(cachedReplacement.cached, true, 'C578 the replacement credential cache must stay a cache hit');
+    equal(fetchCount, 4, 'C578 committing one credential must not refetch unrelated caches');
+  } finally {
+    clearProviderUsage(providerId);
     session.responder = () => jsonResponse({});
   }
 });
