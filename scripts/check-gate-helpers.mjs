@@ -250,7 +250,7 @@ console.log(JSON.stringify({ sentinel }));
     },
   ],
   [
-    'C179',
+    'C574',
     async () => {
       const fixture = await mkdtemp(join(tmpdir(), 'no-comments-ast-'));
       try {

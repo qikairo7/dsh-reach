@@ -16,8 +16,10 @@ const SYNTAX_ROOTS = ['scripts', 'internal/publish', 'e2e'];
 const JS_FILE = /\.(?:js|mjs)$/u;
 const LIST_FLAG = '--list';
 const YAML_EXEMPT = /^\.i18n\//u;
-export function scanText(text, file = '') {
-  const { parsed, starts } = parseModule(text, file === '' ? 'src/probe.ts' : file);
+const DEFAULT_PARSE_FILE = 'source.ts';
+
+export function scanText(text, file = DEFAULT_PARSE_FILE) {
+  const { parsed, starts } = parseModule(text, file);
   const hits = new Set();
   let shebangEnd = 0;
   if (text.startsWith('#!')) {
@@ -103,12 +105,12 @@ async function runSyntaxChecks(files) {
   return failures.sort();
 }
 
-function reportSyntax(failures, count, quietSuccess) {
+function reportSyntax(failures, syntaxCheckCount, quietSuccess) {
   if (failures.length > 0) {
     console.error(`syntax check failed: ${failures.length} file(s)`);
     return 1;
   }
-  if (!quietSuccess) console.log(`syntax ok: ${count} files`);
+  if (!quietSuccess) console.log(`syntax ok: ${syntaxCheckCount} files`);
   return 0;
 }
 
@@ -143,7 +145,7 @@ async function main() {
   const lines = [];
   let totalLines = 0;
   let filesWithHits = 0;
-  const parseFailures = [];
+  const syntaxErrors = new Map();
   for (const file of scanned) {
     const text = await readFile(file.full, 'utf8');
     let found;
@@ -153,7 +155,7 @@ async function main() {
       try {
         found = scanText(text, file.path);
       } catch (error) {
-        parseFailures.push({ path: file.path, message: String(error?.message ?? error) });
+        syntaxErrors.set(file.path, String(error?.message ?? error));
         continue;
       }
     }
@@ -169,15 +171,14 @@ async function main() {
     }
   }
   for (const line of lines) console.log(line);
-  for (const failure of parseFailures) console.error(`syntax error: ${syntaxDiagnostic(failure)}`);
+  for (const [path, message] of syntaxErrors) console.error(`syntax error: ${syntaxDiagnostic({ path, message })}`);
   if (!listMode) {
     console.log(`no-comments: scanned ${scanned.length} file(s), found ${totalLines} comment line(s) in ${filesWithHits} file(s)`);
   }
   const syntaxFiles = syntaxTargets(scanned);
-  const failedParsePaths = new Set(parseFailures.map(({ path }) => path));
-  const nodeFailures = await runSyntaxChecks(syntaxFiles.filter(({ path }) => !failedParsePaths.has(path)));
-  const failures = [...failedParsePaths, ...nodeFailures].sort();
-  const syntaxStatus = reportSyntax(failures, syntaxFiles.length, listMode);
+  const nodeFailures = await runSyntaxChecks(syntaxFiles.filter(({ path }) => !syntaxErrors.has(path)));
+  for (const path of nodeFailures) if (!syntaxErrors.has(path)) syntaxErrors.set(path, path);
+  const syntaxStatus = reportSyntax([...syntaxErrors.keys()], syntaxFiles.length, listMode);
   if (syntaxStatus > 0 || (!listMode && totalLines > 0)) process.exitCode = 1;
 }
 
