@@ -122,6 +122,14 @@ export async function assertOwnedArtifactPath(target) {
   return resolved;
 }
 
+export async function resolveClaimSessionPath(sessionPath) {
+  const resolved = await assertOwnedArtifactPath(sessionPath);
+  const rel = relative(resolve(ARTIFACT_ROOT), resolved);
+  const parts = rel.split(sep);
+  if (parts.length !== 2 || parts[1] !== 'session.json') throw new Error('会话文件不是主张目录下的 session.json');
+  return { claim: claimOf(parts[0], ''), sessionPath: resolved };
+}
+
 export async function removeQuietly(target) {
   await rm(await assertOwnedArtifactPath(target), { recursive: true, force: true });
 }

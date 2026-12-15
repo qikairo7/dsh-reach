@@ -123,7 +123,7 @@
 |scripts/release-notes.mjs|BUCKET_ORDER、TYPE_TO_BUCKET、bucketOf、entryLines、analyzeRange、hasFeature、hasUserVisible、nextVersion|（无）|
 |scripts/verify-live.mjs|（无）|scripts/verify-live/shared.mjs|
 |scripts/verify-live/features.mjs|FEATURES、default|（无）|
-|scripts/verify-live/shared.mjs|ARTIFACT_ROOT、VERDICT_CODES、TAIL_LINES、TAIL_BYTES、EVIDENCE_BYTES、elapsed、delay、tailLines、redact、lastMatch、evidenceLine、claimOf、artifactDirOf、assertOwnedArtifactPath、removeQuietly、pruneArtifactRoot、finish、exists、resolveDsh、resolvePnpm、runCapture、runLogged、envFor、portOpen、processStartedAt、stopProcess、readSession|e2e/lib/redaction-rules.mjs|
+|scripts/verify-live/shared.mjs|ARTIFACT_ROOT、VERDICT_CODES、TAIL_LINES、TAIL_BYTES、EVIDENCE_BYTES、elapsed、delay、tailLines、redact、lastMatch、evidenceLine、claimOf、artifactDirOf、assertOwnedArtifactPath、resolveClaimSessionPath、removeQuietly、pruneArtifactRoot、finish、exists、resolveDsh、resolvePnpm、runCapture、runLogged、envFor、portOpen、processStartedAt、stopProcess、readSession|e2e/lib/redaction-rules.mjs|
 
 ## 行为验证
 

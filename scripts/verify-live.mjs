@@ -2,11 +2,10 @@
 
 import { spawn } from 'node:child_process';
 import { mkdir, open, readFile, readdir, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  ARTIFACT_ROOT,
   EVIDENCE_BYTES,
   TAIL_LINES,
   VERDICT_CODES,
@@ -26,6 +25,7 @@ import {
   readSession,
   redact,
   removeQuietly,
+  resolveClaimSessionPath,
   resolveDsh,
   resolvePnpm,
   runCapture,
@@ -196,17 +196,6 @@ function claimPaths(claim) {
   const run = join(artifact, 'run');
   const home = join(run, 'home');
   return { artifact, run, home, profile: join(home, 'profiles', 'web'), session: join(artifact, 'session.json') };
-}
-
-function claimFromSessionPath(sessionPath) {
-  const root = resolve(ARTIFACT_ROOT);
-  const rel = relative(root, sessionPath);
-  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-    throw new Error(`会话文件不在 ${ARTIFACT_ROOT} 的主张目录内`);
-  }
-  const parts = rel.split(sep);
-  if (parts.length !== 2 || parts[1] !== 'session.json') throw new Error('会话文件不是主张目录下的 session.json');
-  return claimOf(parts[0], '');
 }
 
 async function validateTeardownLayout(session, claim) {
@@ -393,12 +382,12 @@ async function liveMode(options) {
 }
 
 async function teardownMode(options) {
-  const sessionPath = resolve(options.sessionPath);
+  const requestedSessionPath = resolve(options.sessionPath);
   let claim;
+  let sessionPath;
   try {
-    claim = claimFromSessionPath(sessionPath);
+    ({ claim, sessionPath } = await resolveClaimSessionPath(requestedSessionPath));
     if (options.claim !== undefined && claimOf(options.claim, '') !== claim) throw new Error('--claim 与会话目录不一致');
-    await assertOwnedArtifactPath(sessionPath);
   } catch (error) {
     finish('NOT VERIFIED', [`原因：会话路径或主张校验失败，未发送信号、未删除目录：${String(error.message)}`]);
     return;
