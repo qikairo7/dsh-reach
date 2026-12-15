@@ -374,7 +374,8 @@ const WORKFLOW_CONTRACTS = [
     'C207',
     {
       file: 'publish.yml',
-      result: 'publish binds ref, target repo, main SHA and check.yml push run with actions read only',
+      result:
+        'publish validates main and check.yml with actions read only, creates the tag and GitHub Release, then publishes new tarballs to npm',
       requiredTriggers: ['workflow_dispatch:'],
       forbiddenTriggers: ['push:', 'schedule:', 'workflow_run:'],
       permissions: { contents: 'write', actions: 'read' },
@@ -387,8 +388,20 @@ const WORKFLOW_CONTRACTS = [
         'sort_by(.id)',
         'last',
         'completed:success',
+        "registry-url: 'https://registry.npmjs.org'",
+        'npm view "@qikairo7/dsh-reach@${VERSION}" version',
+        'secrets.NPM_TOKEN',
+        'npm publish "$TARBALL" --access public',
       ],
-      forbiddenText: ['secrets.RELEASE_TOKEN', 'gh pr create', 'git push origin', 'check-runs', 'commits/${SHA}/check-runs'],
+      forbiddenText: [
+        'secrets.RELEASE_TOKEN',
+        'gh pr create',
+        'git push origin',
+        'check-runs',
+        'commits/${SHA}/check-runs',
+        '--tag next',
+        '--provenance',
+      ],
     },
   ],
   [

@@ -92,6 +92,7 @@ jobs:
         with:
           node-version: 24.22.3
           cache: pnpm
+          registry-url: 'https://registry.npmjs.org'
 
       - name: Decide the next version and whether to release
         id: version
@@ -185,3 +186,18 @@ jobs:
           fi
           node scripts/publish-release.mjs tag "$TAG" "$SHA"
           node scripts/publish-release.mjs release "$TAG" notes.md "$TARBALL" pack/SHA256SUMS
+
+      - name: Publish the release tarball to npm
+        if: steps.version.outputs.action == 'release'
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          if npm view "@qikairo7/dsh-reach@${VERSION}" version >/dev/null 2>&1; then
+            echo "::notice::@qikairo7/dsh-reach@${VERSION} already exists on npm; skipping publish"
+            exit 0
+          fi
+          npm publish "$TARBALL" --access public

@@ -24,7 +24,7 @@ pnpm check
 5. 导入或导出变化运行 `pnpm code:map`。
 6. 交付前运行 `pnpm check` 和 `pnpm e2e`，报告实际结果与未运行项。
 
-合入策略（仓库设置待启用）：PR 建议使用 Squash 合入，由维护者手工发起。版本发布只走手动 `workflow_dispatch`，不会由普通提交自动发布。
+合入策略（仓库设置待启用）：PR 建议使用 Squash 合入，由维护者手工发起。版本发布只走手动 `workflow_dispatch`，不会由普通提交自动发布。手动 `workflow_dispatch` 在 `publish=true` 时会同时创建 GitHub Release 并发布到 npm，使用仓库 secret `NPM_TOKEN` 作为凭据。
 
 ## 完成门
 
