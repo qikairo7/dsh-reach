@@ -2118,6 +2118,35 @@ invariant('C576', async (session) => {
     };
     return calls;
   };
+  const deferredFetchIgnoringAbort = () => {
+    const calls = [];
+    deferredGroups.push(calls);
+    session.responder = (url, init = {}) => {
+      const signal = init?.signal;
+      return new Promise((resolve, reject) => {
+        const entry = { url: String(url), signal, aborted: false, settled: false };
+        const finish = (action) => {
+          if (entry.settled) return;
+          entry.settled = true;
+          signal?.removeEventListener('abort', onAbort);
+          action();
+        };
+        const onAbort = () => {
+          entry.aborted = true;
+        };
+        entry.respond = (body, status = 200) => {
+          finish(() => resolve(jsonResponse(body, status)));
+        };
+        entry.fail = (error) => {
+          finish(() => reject(error));
+        };
+        calls.push(entry);
+        if (signal?.aborted) entry.aborted = true;
+        else signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    };
+    return calls;
+  };
   const preflight = () => createZhihuKeyPreflight({ settings: zhihuQuotaSettings, clock: () => now });
   const invoke = (instance, signal) => instance.beforeKey('zhihu', key, 'search', [{ query: 'C576' }, signal]);
   try {
@@ -2200,6 +2229,34 @@ invariant('C576', async (session) => {
     const nextOutcome = await nextPromise;
     ok(nextOutcome.ok && nextOutcome.value !== null, 'C576 the fresh probe after full cancellation must succeed');
     nextOutcome.value.release(nextOutcome.value.token);
+
+    clearProviderUsage('zhihu');
+    const lingeringCalls = deferredFetchIgnoringAbort();
+    const lingeringPreflight = preflight();
+    const lingeringController = new AbortController();
+    const lingeringReason = new DOMException('C576 lingering leader cancelled', 'AbortError');
+    const lingeringPromise = capture(() => invoke(lingeringPreflight, lingeringController.signal));
+    await flush();
+    lingeringController.abort(lingeringReason);
+    const lingeringOutcome = await lingeringPromise;
+    ok(
+      lingeringOutcome.ok === false && lingeringOutcome.error === lingeringReason,
+      'C576 a waiter on a lingering probe must exit with its own reason',
+    );
+    equal(lingeringCalls[0]?.aborted, true, 'C576 cancelling the only waiter must abort the lingering probe controller');
+    const lingeringNextPromise = capture(() => invoke(lingeringPreflight, new AbortController().signal));
+    await flush();
+    await flush();
+    equal(lingeringCalls.length, 2, 'C576 a new request must start fresh work before an abandoned fetch that ignores abort settles');
+    lingeringCalls[1].respond(success);
+    const lingeringNextOutcome = await lingeringNextPromise;
+    ok(
+      lingeringNextOutcome.ok && lingeringNextOutcome.value !== null,
+      'C576 the fresh probe beside a lingering abandoned fetch must succeed',
+    );
+    lingeringNextOutcome.value.release(lingeringNextOutcome.value.token);
+    lingeringCalls[0].respond(success);
+    await flush();
 
     clearProviderUsage('zhihu');
     const failedCalls = deferredFetch();
