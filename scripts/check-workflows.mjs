@@ -199,6 +199,60 @@ function gather(results, pick) {
   return results.flatMap((result) => pick(result));
 }
 
+function unquoteScalar(raw) {
+  const value = raw.trim();
+  if (value.length >= 2 && ((value.startsWith("'") && value.endsWith("'")) || (value.startsWith('"') && value.endsWith('"')))) {
+    return value.slice(1, -1);
+  }
+  return value;
+}
+
+function pnpmSetupVersionProblems(results, expectedVersion) {
+  const versions = [];
+  const problems = [];
+  for (const result of results) {
+    const lines = result.text.split(/\r?\n/u);
+    for (let index = 0; index < lines.length; index += 1) {
+      const match = /^(\s*)(-\s+)?uses:\s*pnpm\/action-setup@\S+\s*$/u.exec(lines[index]);
+      if (match === null) continue;
+      const dashOnUses = match[2] !== undefined;
+      const lineIndent = indentOf(lines[index]);
+      const keyIndent = dashOnUses ? lineIndent + 2 : lineIndent;
+      const stepIndent = dashOnUses ? lineIndent : Math.max(0, keyIndent - 2);
+      let withIndent;
+      const found = [];
+      for (let inner = index + 1; inner < lines.length; inner += 1) {
+        const line = lines[inner];
+        if (line.trim() === '') continue;
+        const indent = indentOf(line);
+        if (indent <= stepIndent) break;
+        const trimmed = line.trim();
+        if (withIndent === undefined) {
+          if (indent >= keyIndent && /^with:\s*$/u.test(trimmed)) withIndent = indent;
+          continue;
+        }
+        if (indent <= withIndent) break;
+        const version = /^version:\s*(.+?)\s*$/u.exec(trimmed);
+        if (version !== null) found.push(unquoteScalar(version[1]));
+      }
+      if (found.length !== 1 || found[0].length === 0) {
+        problems.push(`${result.file}:${index + 1} pnpm/action-setup must set exactly one with.version`);
+        continue;
+      }
+      versions.push({ file: result.file, line: index + 1, version: found[0] });
+    }
+  }
+  if (versions.length === 0 && problems.length === 0) {
+    problems.push('workflows must include at least one pnpm/action-setup with.version');
+  }
+  for (const entry of versions) {
+    if (entry.version !== expectedVersion) {
+      problems.push(`${entry.file}:${entry.line} uses pnpm ${entry.version}, expected ${expectedVersion}`);
+    }
+  }
+  return problems;
+}
+
 const COMPLIANT = [
   'name: 01. Checks',
   'on: push',
@@ -213,6 +267,20 @@ const COMPLIANT = [
   '      - name: Say "#!/bin/sh is not a YAML comment"',
   '        run: echo done',
 ].join('\n');
+
+const pnpmSetupFixture = (versions) =>
+  [
+    'name: 01. Pnpm setup',
+    'jobs:',
+    '  check:',
+    '    runs-on: ubuntu-latest',
+    '    timeout-minutes: 5',
+    '    steps:',
+    ...versions.flatMap((version) => [
+      '      - uses: pnpm/action-setup@0000000000000000000000000000000000000000',
+      ...(version === null ? [] : ['        with:', `          version: ${version}`]),
+    ]),
+  ].join('\n');
 
 const COMMENTED = `name: 02. Bad\n# a real YAML comment\n${COMPLIANT.split('\n').slice(1).join('\n')}`;
 
@@ -471,7 +539,18 @@ const CASES = [
       const deadIssue = problemsOf(DEAD_ISSUE);
       if (!deadIssue.permissions.some((problem) => problem.includes('grants "issues: write" but nothing in the workflow uses it')))
         throw new Error(`issues: write without any issue write must be reported, got ${deadIssue.permissions.join(' | ')}`);
-      return 'a compliant file passes; a job without permissions, an unused write scope, an unpinned uses, an expression in a run body and inline permissions are each caught; gh issue create counts as using issues: write';
+      const pnpmProblems = (versions) => pnpmSetupVersionProblems([{ file: 'probe.yml', text: pnpmSetupFixture(versions) }], '11.28.5');
+      if (pnpmProblems(['11.28.5']).length !== 0)
+        throw new Error(`the normal pnpm/action-setup fixture must pass, got ${pnpmProblems(['11.28.5']).join(' | ')}`);
+      if (!pnpmProblems(['11.28.4']).some((problem) => problem.includes('uses pnpm 11.28.4, expected 11.28.5')))
+        throw new Error(`a drifted pnpm/action-setup version must be reported, got ${pnpmProblems(['11.28.4']).join(' | ')}`);
+      if (!pnpmProblems([null]).some((problem) => problem.includes('must set exactly one with.version')))
+        throw new Error(`a pnpm/action-setup step without with.version must be reported, got ${pnpmProblems([null]).join(' | ')}`);
+      if (!pnpmProblems([]).some((problem) => problem.includes('at least one pnpm/action-setup')))
+        throw new Error(`workflows without pnpm/action-setup must be reported, got ${pnpmProblems([]).join(' | ')}`);
+      if (!pnpmProblems(['11.28.5', '11.28.4']).some((problem) => problem.includes('11.28.4')))
+        throw new Error(`every pnpm/action-setup step must be checked, got ${pnpmProblems(['11.28.5', '11.28.4']).join(' | ')}`);
+      return 'a compliant file passes; a job without permissions, an unused write scope, an unpinned uses, an expression in a run body, inline permissions and every pnpm/action-setup version/missing case are each caught; gh issue create counts as using issues: write';
     },
   ],
   ...contractCases,
@@ -507,11 +586,10 @@ const CASES = [
         for (const match of result.text.matchAll(/^\s*node-version:\s*(\S+)/gmu)) {
           if (!/^24(?:\.\d+){0,2}$/u.test(match[1])) throw new Error(`${result.file} uses unsupported Node ${match[1]}`);
         }
-        for (const match of result.text.matchAll(/^\s*version:\s*(11\.28\.5)\s*$/gmu)) {
-          if (match[1] !== pnpmVersion) throw new Error(`${result.file} uses pnpm ${match[1]}, expected ${pnpmVersion}`);
-        }
       }
-      return `Node 24 and pnpm ${pnpmVersion} match package engines and packageManager`;
+      const pnpmProblems = pnpmSetupVersionProblems(results, pnpmVersion);
+      if (pnpmProblems.length > 0) throw new Error(pnpmProblems.join(' | '));
+      return `Node 24 and every pnpm/action-setup step use pnpm ${pnpmVersion} from packageManager`;
     },
   ],
   [
