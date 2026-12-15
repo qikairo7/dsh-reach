@@ -136,7 +136,13 @@ function render(prevTag, endCommit, currentVersion) {
     blocks.push([`## ${name}`, ...items.map((item) => `- ${item}`)].join('\n'));
   }
   const parts = [];
-  if (prevTag === '-') parts.push('首个版本。');
+  if (prevTag === '-') {
+    parts.push(
+      '这是 `@qikairo7/dsh-reach` 的首个发布版本，可通过 npm 安装。运行 `npm install -g @qikairo7/dsh-reach` 全局安装，再运行 `dsh plugin --profile web add @qikairo7/dsh-reach` 将插件添加到 `web` profile。',
+    );
+  } else {
+    parts.push(`本次更新包含 ${analysis.commitCount} 项变更。`);
+  }
   parts.push(...blocks);
   if (prevTag !== '-') {
     parts.push(`完整变更：${COMPARE_BASE}/v${stripVersion(prevTag)}...v${stripVersion(currentVersion)}`);
