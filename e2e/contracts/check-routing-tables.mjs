@@ -371,11 +371,14 @@ async function d5FallbackIdsResolve() {
 }
 
 async function d12CapabilitySwitchHonoursFlags() {
+  const search = async () => ({ sources: [] });
+  const fetch = async () => ({ body: { kind: 'text', content: '' } });
   const providers = {
-    alpha: stubProvider('alpha', async () => ({ sources: [] })),
-    beta: stubProvider('beta', async () => ({ sources: [] })),
-    gamma: stubProvider('gamma', async () => ({ sources: [] })),
-    delta: stubProvider('delta', null, { fetch: async () => ({ body: { kind: 'text', content: '' } }) }),
+    alpha: stubProvider('alpha', search),
+    beta: stubProvider('beta', search, { fetch }),
+    gamma: stubProvider('gamma', search),
+    delta: stubProvider('delta', null, { fetch }),
+    epsilon: stubProvider('epsilon', search, { fetch }),
   };
   const runner = new ProviderRunner({
     providers,
@@ -385,6 +388,7 @@ async function d12CapabilitySwitchHonoursFlags() {
       beta: { enabled: true, searchEnabled: true, fetchEnabled: false },
       gamma: { enabled: 'false' },
       delta: { enabled: true },
+      epsilon: { enabled: false },
     }),
   });
   const rows = [
@@ -393,6 +397,7 @@ async function d12CapabilitySwitchHonoursFlags() {
     ['fetch', ['alpha', 'beta', 'delta'], ['delta'], 'the fetch capability switch is not honoured'],
     ['search', ['gamma'], ['gamma'], 'a string "false" enabled value was read as off instead of "not false"'],
     ['search', ['missing', 'beta'], ['beta'], 'an unregistered name was returned as a candidate'],
+    ['search', ['epsilon', 'beta'], ['beta'], 'a false global enabled did not remove the provider'],
   ];
   for (const [capability, order, expected, message] of rows) same(runner.candidates(capability, order), expected, message);
 }
