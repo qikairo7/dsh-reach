@@ -200,4 +200,4 @@ jobs:
             echo "::notice::@qikairo7/dsh-reach@${VERSION} already exists on npm; skipping publish"
             exit 0
           fi
-          npm publish "$TARBALL" --access public
+          npm publish "./$TARBALL" --access public

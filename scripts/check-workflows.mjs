@@ -391,7 +391,7 @@ const WORKFLOW_CONTRACTS = [
         "registry-url: 'https://registry.npmjs.org'",
         'npm view "@qikairo7/dsh-reach@${VERSION}" version',
         'secrets.NPM_TOKEN',
-        'npm publish "$TARBALL" --access public',
+        'npm publish "./$TARBALL" --access public',
       ],
       forbiddenText: [
         'secrets.RELEASE_TOKEN',
