@@ -2,10 +2,10 @@
 
 import { crawl4aiProvider } from '../../src/providers/crawl4ai.ts';
 import { ZhihuProvider } from '../../src/providers/zhihu.ts';
-import { createKeenableKeyPreflight, createZhihuKeyPreflight } from '../../src/freeBudget.ts';
+import { createKeenableKeyPreflight, createTavilyKeyPreflight, createZhihuKeyPreflight } from '../../src/freeBudget.ts';
 import { createKeyResolver } from '../../src/credentials.ts';
 import { createProviders } from '../../src/index.ts';
-import { fetchProviderQuota, parseCrawl4aiQuota } from '../../src/quota.ts';
+import { fetchProviderQuota, parseCrawl4aiQuota, quotaSlotRef } from '../../src/quota.ts';
 import {
   availableQuota,
   clearProviderUsage,
@@ -24,7 +24,8 @@ import {
   recordZhihuQuotaObservations,
   reserveQuota,
 } from '../../src/quotaStore.ts';
-import { quotaIdentityFor } from '../../src/quotaIdentity.ts';
+import { quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from '../../src/quotaIdentity.ts';
+import { mintTavilyConfirmationToken, tavilyConfirmationRef } from '../../src/tavilyConfirmation.ts';
 import { resolveSettings } from '../../src/settings.ts';
 import { requireKey } from '../../src/providers/shared.ts';
 import { equal, ok, same, runChecks } from '../../scripts/gates-lib.mjs';
@@ -2020,6 +2021,458 @@ invariant('C575', async () => {
     equal(afterFarFuture.used, 1, 'C575 late commit after tombstone cleanup must keep the single deduction');
   } finally {
     for (const providerId of providers) clearProviderUsage(providerId);
+  }
+});
+
+invariant('C576', async (session) => {
+  const now = 1_800_000_000_000;
+  const key = 'C576-zhihu-key';
+  const success = {
+    Data: [
+      { APIID: 'global_search', RemainingQuota: 10, TotalQuota: 10, TotalUsed: 0 },
+      { APIID: 'zhihu_search', RemainingQuota: 10, TotalQuota: 10, TotalUsed: 0 },
+    ],
+  };
+  const tavilyKey = 'C576-tavily-key';
+  const tavilySuccess = {
+    key: { usage: 0, limit: 100 },
+    account: {
+      current_plan: 'free',
+      plan_usage: 0,
+      plan_limit: 100,
+      paygo_enabled: false,
+      paygo_limit: 0,
+      paygo_usage: 0,
+    },
+  };
+  const tavilySettings = () =>
+    resolveSettings({
+      tavilyEnabled: true,
+      tavilyApiKeyEnv: 'C576_TAVILY_KEY',
+      tavilyBaseURL: TAVILY_OFFICIAL_BASE_URL,
+      tavilySearchEnabled: true,
+      tavilyFetchEnabled: true,
+      requestTimeoutMs: 5_000,
+    });
+  const tavilyReference = quotaSlotRef('C576_TAVILY_KEY', 1);
+  const tavilyToken = mintTavilyConfirmationToken(tavilyKey, 1, tavilyReference);
+  const tavilyValues = new Map([
+    [tavilyReference, tavilyKey],
+    [tavilyConfirmationRef(1), tavilyToken],
+  ]);
+  const tavilyResolveDetailed = async (reference) => {
+    const value = tavilyValues.get(reference);
+    return value === undefined ? undefined : { value, source: 'file' };
+  };
+  const waitForCalls = async (calls, count) => {
+    for (let spin = 0; spin < 100 && calls.length < count; spin += 1) await flush();
+    return calls.length >= count;
+  };
+  const respondKeenable = async (calls, start) => {
+    if (!(await waitForCalls(calls, start + 1))) return false;
+    calls[start].respond(keenableUsage(1_000, now));
+    if (!(await waitForCalls(calls, start + 2))) return false;
+    calls[start + 1].respond(keenableBilling());
+    return true;
+  };
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const capture = async (run) => {
+    try {
+      return { ok: true, value: await run() };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  };
+  const deferredGroups = [];
+  const deferredFetch = () => {
+    const calls = [];
+    deferredGroups.push(calls);
+    session.responder = (url, init = {}) => {
+      const signal = init?.signal;
+      return new Promise((resolve, reject) => {
+        const entry = { url: String(url), signal, aborted: false, settled: false };
+        const cleanup = () => signal?.removeEventListener('abort', onAbort);
+        const finish = (action) => {
+          if (entry.settled) return;
+          entry.settled = true;
+          cleanup();
+          action();
+        };
+        const onAbort = () => {
+          entry.aborted = true;
+          finish(() => reject(signal?.reason ?? new DOMException('aborted', 'AbortError')));
+        };
+        entry.respond = (body, status = 200) => {
+          finish(() => resolve(jsonResponse(body, status)));
+        };
+        entry.fail = (error) => {
+          finish(() => reject(error));
+        };
+        calls.push(entry);
+        if (signal?.aborted) {
+          onAbort();
+          return;
+        }
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    };
+    return calls;
+  };
+  const preflight = () => createZhihuKeyPreflight({ settings: zhihuQuotaSettings, clock: () => now });
+  const invoke = (instance, signal) => instance.beforeKey('zhihu', key, 'search', [{ query: 'C576' }, signal]);
+  try {
+    clearProviderUsage('zhihu');
+    const alreadyAbortedCalls = deferredFetch();
+    const alreadyAbortedReason = new DOMException('C576 already aborted', 'AbortError');
+    const alreadyAbortedController = new AbortController();
+    alreadyAbortedController.abort(alreadyAbortedReason);
+    const alreadyAbortedOutcome = await capture(() => invoke(preflight(), alreadyAbortedController.signal));
+    ok(
+      alreadyAbortedOutcome.ok === false && alreadyAbortedOutcome.error === alreadyAbortedReason,
+      'C576 an already-aborted caller must exit with its own reason',
+    );
+    equal(alreadyAbortedCalls.length, 0, 'C576 an already-aborted caller must not send a request');
+
+    clearProviderUsage('zhihu');
+    const leaderCalls = deferredFetch();
+    const leaderPreflight = preflight();
+    const leaderController = new AbortController();
+    const followerController = new AbortController();
+    const leaderReason = new DOMException('C576 leader cancelled', 'AbortError');
+    const leaderPromise = capture(() => invoke(leaderPreflight, leaderController.signal));
+    await flush();
+    const followerPromise = capture(() => invoke(leaderPreflight, followerController.signal));
+    await flush();
+    leaderController.abort(leaderReason);
+    const leaderOutcome = await leaderPromise;
+    ok(leaderOutcome.ok === false && leaderOutcome.error === leaderReason, 'C576 leader cancellation must exit with its own reason');
+    equal(leaderCalls[0]?.aborted, false, 'C576 leader cancellation must not abort the shared probe');
+    leaderCalls[0].respond(success);
+    const followerOutcome = await followerPromise;
+    ok(followerOutcome.ok && followerOutcome.value !== null, 'C576 an uncancelled follower must finish after leader cancellation');
+    followerOutcome.value.release(followerOutcome.value.token);
+    equal(leaderCalls.length, 1, 'C576 leader and follower must share one probe');
+
+    clearProviderUsage('zhihu');
+    const followerCancelCalls = deferredFetch();
+    const followerCancelPreflight = preflight();
+    const continuingLeader = new AbortController();
+    const cancelledFollower = new AbortController();
+    const followerReason = new DOMException('C576 follower cancelled', 'AbortError');
+    const continuingPromise = capture(() => invoke(followerCancelPreflight, continuingLeader.signal));
+    await flush();
+    const cancelledPromise = capture(() => invoke(followerCancelPreflight, cancelledFollower.signal));
+    await flush();
+    cancelledFollower.abort(followerReason);
+    const cancelledRace = await Promise.race([
+      cancelledPromise.then((outcome) => ({ settled: true, outcome })),
+      new Promise((resolve) => setImmediate(() => resolve({ settled: false }))),
+    ]);
+    ok(
+      cancelledRace.settled && cancelledRace.outcome.ok === false && cancelledRace.outcome.error === followerReason,
+      'C576 a cancelled follower must exit promptly with its own reason',
+    );
+    equal(followerCancelCalls[0]?.aborted, false, 'C576 follower cancellation must not abort the shared probe');
+    followerCancelCalls[0].respond(success);
+    const continuingOutcome = await continuingPromise;
+    ok(continuingOutcome.ok && continuingOutcome.value !== null, 'C576 the leader must finish after follower cancellation');
+    continuingOutcome.value.release(continuingOutcome.value.token);
+    equal(followerCancelCalls.length, 1, 'C576 follower cancellation must keep the single shared probe');
+
+    clearProviderUsage('zhihu');
+    const allCancelCalls = deferredFetch();
+    const allCancelPreflight = preflight();
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    const firstPromise = capture(() => invoke(allCancelPreflight, firstController.signal));
+    await flush();
+    const secondPromise = capture(() => invoke(allCancelPreflight, secondController.signal));
+    await flush();
+    firstController.abort(new DOMException('C576 first cancelled', 'AbortError'));
+    secondController.abort(new DOMException('C576 second cancelled', 'AbortError'));
+    await Promise.all([firstPromise, secondPromise]);
+    await flush();
+    equal(allCancelCalls[0]?.aborted, true, 'C576 cancelling every waiter must abort the abandoned probe');
+    const nextPromise = capture(() => invoke(allCancelPreflight, new AbortController().signal));
+    await flush();
+    equal(allCancelCalls.length, 2, 'C576 a new request must start fresh work after all waiters cancel');
+    allCancelCalls[1].respond(success);
+    const nextOutcome = await nextPromise;
+    ok(nextOutcome.ok && nextOutcome.value !== null, 'C576 the fresh probe after full cancellation must succeed');
+    nextOutcome.value.release(nextOutcome.value.token);
+
+    clearProviderUsage('zhihu');
+    const failedCalls = deferredFetch();
+    const failedPreflight = preflight();
+    const failedPromise = capture(() => invoke(failedPreflight, new AbortController().signal));
+    await flush();
+    failedCalls[0].fail(new Error('C576 zhihu upstream failure'));
+    const failedOutcome = await failedPromise;
+    ok(failedOutcome.ok && failedOutcome.value === null, 'C576 a real upstream failure must keep the null refusal shape');
+    const cooledPromise = capture(() => invoke(failedPreflight, new AbortController().signal));
+    await flush();
+    equal(failedCalls.length, 1, 'C576 a real upstream failure must still apply the cooldown');
+    const cooledOutcome = await cooledPromise;
+    ok(cooledOutcome.ok && cooledOutcome.value === null, 'C576 a cooled request must still return null');
+
+    clearProviderUsage('keenable');
+    const keenableLeaderCalls = deferredFetch();
+    const keenablePreflight = createKeenableKeyPreflight({ settings: keenablePreflightSettings(), clock: () => now });
+    const keenableInvoke = (signal) =>
+      keenablePreflight.beforeKey('C576-keenable-key', 'search', [{ query: 'C576', maxResults: 10 }, signal]);
+    const keenableLeaderController = new AbortController();
+    const keenableFollowerController = new AbortController();
+    const keenableLeaderReason = new DOMException('C576 keenable leader cancelled', 'AbortError');
+    const keenableLeaderPromise = capture(() => keenableInvoke(keenableLeaderController.signal));
+    await waitForCalls(keenableLeaderCalls, 1);
+    const keenableFollowerPromise = capture(() => keenableInvoke(keenableFollowerController.signal));
+    await flush();
+    keenableLeaderController.abort(keenableLeaderReason);
+    const keenableLeaderOutcome = await keenableLeaderPromise;
+    ok(
+      keenableLeaderOutcome.ok === false && keenableLeaderOutcome.error === keenableLeaderReason,
+      'C576 Keenable leader cancellation must exit with its own reason',
+    );
+    equal(keenableLeaderCalls[0]?.aborted, false, 'C576 Keenable leader cancellation must not abort the shared probe');
+    ok(await respondKeenable(keenableLeaderCalls, 0), 'C576 Keenable leader cancellation must allow usage and billing to finish');
+    ok(
+      keenableLeaderCalls[0].url.includes('/v1/usage') && keenableLeaderCalls[1].url.includes('/v1/billing'),
+      'C576 Keenable must keep usage before billing',
+    );
+    const keenableFollowerOutcome = await keenableFollowerPromise;
+    ok(
+      keenableFollowerOutcome.ok && keenableFollowerOutcome.value !== null,
+      'C576 an uncancelled Keenable follower must finish after leader cancellation',
+    );
+    if (keenableFollowerOutcome.ok && keenableFollowerOutcome.value !== null) {
+      keenableFollowerOutcome.value.release(keenableFollowerOutcome.value.token);
+    }
+    equal(keenableLeaderCalls.length, 2, 'C576 Keenable leader and follower must share one usage and billing probe');
+
+    clearProviderUsage('keenable');
+    const keenableFollowerCancelCalls = deferredFetch();
+    const keenableFollowerCancelPreflight = createKeenableKeyPreflight({
+      settings: keenablePreflightSettings(),
+      clock: () => now,
+    });
+    const keenableContinuingInvoke = (signal) =>
+      keenableFollowerCancelPreflight.beforeKey('C576-keenable-key', 'search', [{ query: 'C576', maxResults: 10 }, signal]);
+    const keenableContinuingController = new AbortController();
+    const keenableCancelledController = new AbortController();
+    const keenableFollowerReason = new DOMException('C576 keenable follower cancelled', 'AbortError');
+    const keenableContinuingPromise = capture(() => keenableContinuingInvoke(keenableContinuingController.signal));
+    await waitForCalls(keenableFollowerCancelCalls, 1);
+    const keenableCancelledPromise = capture(() => keenableContinuingInvoke(keenableCancelledController.signal));
+    await flush();
+    keenableCancelledController.abort(keenableFollowerReason);
+    const keenableCancelledRace = await Promise.race([
+      keenableCancelledPromise.then((outcome) => ({ settled: true, outcome })),
+      new Promise((resolve) => setImmediate(() => resolve({ settled: false }))),
+    ]);
+    ok(
+      keenableCancelledRace.settled &&
+        keenableCancelledRace.outcome.ok === false &&
+        keenableCancelledRace.outcome.error === keenableFollowerReason,
+      'C576 a cancelled Keenable follower must exit promptly with its own reason',
+    );
+    equal(keenableFollowerCancelCalls[0]?.aborted, false, 'C576 Keenable follower cancellation must not abort the shared probe');
+    ok(await respondKeenable(keenableFollowerCancelCalls, 0), 'C576 Keenable follower cancellation must keep usage and billing running');
+    const keenableContinuingOutcome = await keenableContinuingPromise;
+    ok(
+      keenableContinuingOutcome.ok && keenableContinuingOutcome.value !== null,
+      'C576 the Keenable leader must finish after follower cancellation',
+    );
+    if (keenableContinuingOutcome.ok && keenableContinuingOutcome.value !== null) {
+      keenableContinuingOutcome.value.release(keenableContinuingOutcome.value.token);
+    }
+    equal(keenableFollowerCancelCalls.length, 2, 'C576 Keenable follower cancellation must keep the single shared probe');
+
+    clearProviderUsage('keenable');
+    const keenableAllCancelCalls = deferredFetch();
+    const keenableAllCancelPreflight = createKeenableKeyPreflight({
+      settings: keenablePreflightSettings(),
+      clock: () => now,
+    });
+    const keenableAllInvoke = (signal) =>
+      keenableAllCancelPreflight.beforeKey('C576-keenable-key', 'search', [{ query: 'C576', maxResults: 10 }, signal]);
+    const keenableFirstController = new AbortController();
+    const keenableSecondController = new AbortController();
+    const keenableFirstPromise = capture(() => keenableAllInvoke(keenableFirstController.signal));
+    await waitForCalls(keenableAllCancelCalls, 1);
+    const keenableSecondPromise = capture(() => keenableAllInvoke(keenableSecondController.signal));
+    await flush();
+    keenableFirstController.abort(new DOMException('C576 keenable first cancelled', 'AbortError'));
+    keenableSecondController.abort(new DOMException('C576 keenable second cancelled', 'AbortError'));
+    await Promise.all([keenableFirstPromise, keenableSecondPromise]);
+    await flush();
+    equal(keenableAllCancelCalls[0]?.aborted, true, 'C576 cancelling every Keenable waiter must abort the abandoned probe');
+    const keenableNextPromise = capture(() => keenableAllInvoke(new AbortController().signal));
+    await waitForCalls(keenableAllCancelCalls, 2);
+    equal(
+      keenableAllCancelCalls.length,
+      2,
+      'C576 a new Keenable request must start fresh work after all waiters cancel without failure or shared quota cooldown',
+    );
+    ok(await respondKeenable(keenableAllCancelCalls, 1), 'C576 Keenable fresh probe must complete usage and billing');
+    const keenableNextOutcome = await keenableNextPromise;
+    ok(keenableNextOutcome.ok && keenableNextOutcome.value !== null, 'C576 the fresh Keenable probe after full cancellation must succeed');
+    if (keenableNextOutcome.ok && keenableNextOutcome.value !== null) {
+      keenableNextOutcome.value.release(keenableNextOutcome.value.token);
+    }
+
+    clearProviderUsage('keenable');
+    const keenableFailedCalls = deferredFetch();
+    const keenableFailedPreflight = createKeenableKeyPreflight({
+      settings: keenablePreflightSettings(),
+      clock: () => now,
+    });
+    const keenableFailedInvoke = (signal) =>
+      keenableFailedPreflight.beforeKey('C576-keenable-key', 'search', [{ query: 'C576', maxResults: 10 }, signal]);
+    const keenableFailedPromise = capture(() => keenableFailedInvoke(new AbortController().signal));
+    await waitForCalls(keenableFailedCalls, 1);
+    keenableFailedCalls[0].fail(new Error('C576 keenable upstream failure'));
+    const keenableFailedOutcome = await keenableFailedPromise;
+    ok(
+      keenableFailedOutcome.ok && keenableFailedOutcome.value === null,
+      'C576 a real Keenable upstream failure must keep the null refusal shape',
+    );
+    const keenableCooledPromise = capture(() => keenableFailedInvoke(new AbortController().signal));
+    await flush();
+    equal(keenableFailedCalls.length, 1, 'C576 a real Keenable upstream failure must still apply the cooldown');
+    const keenableCooledOutcome = await keenableCooledPromise;
+    ok(keenableCooledOutcome.ok && keenableCooledOutcome.value === null, 'C576 a cooled Keenable request must still return null');
+
+    clearProviderUsage('tavily');
+    const tavilyLeaderCalls = deferredFetch();
+    const tavilyPreflight = createTavilyKeyPreflight({
+      settings: tavilySettings,
+      clock: () => now,
+      resolveDetailed: tavilyResolveDetailed,
+    });
+    const tavilyInvoke = (signal) => tavilyPreflight.beforeKey(tavilyKey, 'search', [{ query: 'C576', maxResults: 1 }, signal]);
+    const tavilyLeaderController = new AbortController();
+    const tavilyFollowerController = new AbortController();
+    const tavilyLeaderReason = new DOMException('C576 tavily leader cancelled', 'AbortError');
+    const tavilyLeaderPromise = capture(() => tavilyInvoke(tavilyLeaderController.signal));
+    await waitForCalls(tavilyLeaderCalls, 1);
+    const tavilyFollowerPromise = capture(() => tavilyInvoke(tavilyFollowerController.signal));
+    await flush();
+    tavilyLeaderController.abort(tavilyLeaderReason);
+    const tavilyLeaderOutcome = await tavilyLeaderPromise;
+    ok(
+      tavilyLeaderOutcome.ok === false && tavilyLeaderOutcome.error === tavilyLeaderReason,
+      'C576 Tavily leader cancellation must exit with its own reason',
+    );
+    equal(tavilyLeaderCalls[0]?.aborted, false, 'C576 Tavily leader cancellation must not abort the shared probe');
+    tavilyLeaderCalls[0].respond(tavilySuccess);
+    const tavilyFollowerOutcome = await tavilyFollowerPromise;
+    ok(
+      tavilyFollowerOutcome.ok && tavilyFollowerOutcome.value !== null,
+      'C576 an uncancelled Tavily follower must finish after leader cancellation',
+    );
+    if (tavilyFollowerOutcome.ok && tavilyFollowerOutcome.value !== null) {
+      tavilyFollowerOutcome.value.release(tavilyFollowerOutcome.value.token);
+    }
+    equal(tavilyLeaderCalls.length, 1, 'C576 Tavily leader and follower must share one probe');
+
+    clearProviderUsage('tavily');
+    const tavilyFollowerCancelCalls = deferredFetch();
+    const tavilyFollowerCancelPreflight = createTavilyKeyPreflight({
+      settings: tavilySettings,
+      clock: () => now,
+      resolveDetailed: tavilyResolveDetailed,
+    });
+    const tavilyContinuingInvoke = (signal) =>
+      tavilyFollowerCancelPreflight.beforeKey(tavilyKey, 'search', [{ query: 'C576', maxResults: 1 }, signal]);
+    const tavilyContinuingController = new AbortController();
+    const tavilyCancelledController = new AbortController();
+    const tavilyFollowerReason = new DOMException('C576 tavily follower cancelled', 'AbortError');
+    const tavilyContinuingPromise = capture(() => tavilyContinuingInvoke(tavilyContinuingController.signal));
+    await waitForCalls(tavilyFollowerCancelCalls, 1);
+    const tavilyCancelledPromise = capture(() => tavilyContinuingInvoke(tavilyCancelledController.signal));
+    await flush();
+    tavilyCancelledController.abort(tavilyFollowerReason);
+    const tavilyCancelledRace = await Promise.race([
+      tavilyCancelledPromise.then((outcome) => ({ settled: true, outcome })),
+      new Promise((resolve) => setImmediate(() => resolve({ settled: false }))),
+    ]);
+    ok(
+      tavilyCancelledRace.settled && tavilyCancelledRace.outcome.ok === false && tavilyCancelledRace.outcome.error === tavilyFollowerReason,
+      'C576 a cancelled Tavily follower must exit promptly with its own reason',
+    );
+    equal(tavilyFollowerCancelCalls[0]?.aborted, false, 'C576 Tavily follower cancellation must not abort the shared probe');
+    tavilyFollowerCancelCalls[0].respond(tavilySuccess);
+    const tavilyContinuingOutcome = await tavilyContinuingPromise;
+    ok(
+      tavilyContinuingOutcome.ok && tavilyContinuingOutcome.value !== null,
+      'C576 the Tavily leader must finish after follower cancellation',
+    );
+    if (tavilyContinuingOutcome.ok && tavilyContinuingOutcome.value !== null) {
+      tavilyContinuingOutcome.value.release(tavilyContinuingOutcome.value.token);
+    }
+    equal(tavilyFollowerCancelCalls.length, 1, 'C576 Tavily follower cancellation must keep the single shared probe');
+
+    clearProviderUsage('tavily');
+    const tavilyAllCancelCalls = deferredFetch();
+    const tavilyAllCancelPreflight = createTavilyKeyPreflight({
+      settings: tavilySettings,
+      clock: () => now,
+      resolveDetailed: tavilyResolveDetailed,
+    });
+    const tavilyAllInvoke = (signal) => tavilyAllCancelPreflight.beforeKey(tavilyKey, 'search', [{ query: 'C576', maxResults: 1 }, signal]);
+    const tavilyFirstController = new AbortController();
+    const tavilySecondController = new AbortController();
+    const tavilyFirstPromise = capture(() => tavilyAllInvoke(tavilyFirstController.signal));
+    await waitForCalls(tavilyAllCancelCalls, 1);
+    const tavilySecondPromise = capture(() => tavilyAllInvoke(tavilySecondController.signal));
+    await flush();
+    tavilyFirstController.abort(new DOMException('C576 tavily first cancelled', 'AbortError'));
+    tavilySecondController.abort(new DOMException('C576 tavily second cancelled', 'AbortError'));
+    await Promise.all([tavilyFirstPromise, tavilySecondPromise]);
+    await flush();
+    equal(tavilyAllCancelCalls[0]?.aborted, true, 'C576 cancelling every Tavily waiter must abort the abandoned probe');
+    const tavilyNextPromise = capture(() => tavilyAllInvoke(new AbortController().signal));
+    await waitForCalls(tavilyAllCancelCalls, 2);
+    equal(tavilyAllCancelCalls.length, 2, 'C576 a new Tavily request must start fresh work after all waiters cancel');
+    tavilyAllCancelCalls[1].respond(tavilySuccess);
+    const tavilyNextOutcome = await tavilyNextPromise;
+    ok(tavilyNextOutcome.ok && tavilyNextOutcome.value !== null, 'C576 the fresh Tavily probe after full cancellation must succeed');
+    if (tavilyNextOutcome.ok && tavilyNextOutcome.value !== null) {
+      tavilyNextOutcome.value.release(tavilyNextOutcome.value.token);
+    }
+
+    clearProviderUsage('tavily');
+    const tavilyFailedCalls = deferredFetch();
+    const tavilyFailedPreflight = createTavilyKeyPreflight({
+      settings: tavilySettings,
+      clock: () => now,
+      resolveDetailed: tavilyResolveDetailed,
+    });
+    const tavilyFailedInvoke = (signal) => tavilyFailedPreflight.beforeKey(tavilyKey, 'search', [{ query: 'C576', maxResults: 1 }, signal]);
+    const tavilyFailedPromise = capture(() => tavilyFailedInvoke(new AbortController().signal));
+    await waitForCalls(tavilyFailedCalls, 1);
+    tavilyFailedCalls[0].fail(new Error('C576 tavily upstream failure'));
+    const tavilyFailedOutcome = await tavilyFailedPromise;
+    ok(
+      tavilyFailedOutcome.ok && tavilyFailedOutcome.value === null,
+      'C576 a real Tavily upstream failure must keep the null refusal shape',
+    );
+    const tavilyCooledPromise = capture(() => tavilyFailedInvoke(new AbortController().signal));
+    await flush();
+    equal(tavilyFailedCalls.length, 1, 'C576 a real Tavily upstream failure must still apply the cooldown');
+    const tavilyCooledOutcome = await tavilyCooledPromise;
+    ok(tavilyCooledOutcome.ok && tavilyCooledOutcome.value === null, 'C576 a cooled Tavily request must still return null');
+  } finally {
+    for (let round = 0; round < 4; round += 1) {
+      for (const calls of deferredGroups) {
+        for (const entry of calls) entry.respond({});
+      }
+      await flush();
+    }
+    clearProviderUsage('zhihu');
+    clearProviderUsage('keenable');
+    clearProviderUsage('tavily');
+    session.responder = () => jsonResponse({});
   }
 });
 

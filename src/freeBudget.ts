@@ -159,39 +159,119 @@ function abortSignalOf(args: readonly unknown[]): AbortSignal | undefined {
   return undefined;
 }
 
+interface SharedProbeEntry<T> {
+  readonly promise: Promise<T>;
+  readonly controller: AbortController;
+  waiters: number;
+  settled: boolean;
+  abandoned: boolean;
+}
+
+function createSharedProbe<T>(onSuccess: (identity: string, value: T) => void, onFailure: (identity: string, error: unknown) => void) {
+  const active = new Map<string, SharedProbeEntry<T>>();
+
+  const waitFor = (entry: SharedProbeEntry<T>, identity: string, signal: AbortSignal | undefined): Promise<T> => {
+    entry.waiters += 1;
+    return new Promise<T>((resolve, reject) => {
+      let done = false;
+      const finish = () => {
+        if (done) return false;
+        done = true;
+        signal?.removeEventListener('abort', onAbort);
+        entry.waiters -= 1;
+        return true;
+      };
+      const onAbort = () => {
+        if (!finish()) return;
+        if (entry.waiters === 0 && !entry.settled) {
+          entry.abandoned = true;
+          if (active.get(identity) === entry) active.delete(identity);
+          entry.controller.abort(signal?.reason);
+        }
+        reject(signal?.reason ?? new Error('aborted'));
+      };
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      entry.promise.then(
+        (value) => {
+          if (finish()) resolve(value);
+        },
+        (error) => {
+          if (finish()) reject(error);
+        },
+      );
+    });
+  };
+
+  const run = (identity: string, signal: AbortSignal | undefined, start: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('aborted'));
+    let entry = active.get(identity);
+    if (entry === undefined) {
+      let settle: (value: T) => void = () => undefined;
+      let fail: (error: unknown) => void = () => undefined;
+      const promise = new Promise<T>((resolve, reject) => {
+        settle = resolve;
+        fail = reject;
+      });
+      const created: SharedProbeEntry<T> = {
+        promise,
+        controller: new AbortController(),
+        waiters: 0,
+        settled: false,
+        abandoned: false,
+      };
+      created.promise.catch(() => undefined);
+      active.set(identity, created);
+      (async () => {
+        let value: T;
+        try {
+          value = await start(created.controller.signal);
+        } catch (error) {
+          if (!created.abandoned) onFailure(identity, error);
+          fail(error);
+          return;
+        } finally {
+          created.settled = true;
+          if (active.get(identity) === created) active.delete(identity);
+        }
+        if (!created.abandoned) onSuccess(identity, value);
+        settle(value);
+      })();
+      entry = created;
+    }
+    return waitFor(entry, identity, signal);
+  };
+
+  return { run };
+}
+
 export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
   const refreshWindowMs = options.quotaRefreshWindowMs ?? 300_000;
   const reservationTtlMs = options.reservationTtlMs ?? 120_000;
   const failureCooldownMs = options.failureCooldownMs ?? 300_000;
-  const probesInFlight = new Map<string, Promise<void>>();
   const probeFailureUntil = new Map<string, number>();
+  const probeWork = createSharedProbe<void>(
+    (identity) => {
+      probeFailureUntil.delete(identity);
+    },
+    (identity) => {
+      probeFailureUntil.set(identity, options.clock() + failureCooldownMs);
+    },
+  );
 
-  const probeOnce = async (providerId: string, key: string, identity: string, signal?: AbortSignal): Promise<void> => {
-    const active = probesInFlight.get(identity);
-    if (active !== undefined) {
-      await active;
-      return;
-    }
-    const pending = (async (): Promise<void> => {
+  const probeOnce = (providerId: string, key: string, identity: string, signal: AbortSignal | undefined): Promise<void> =>
+    probeWork.run(identity, signal, async (workSignal) => {
       await fetchProviderQuota(providerId, {
         settings: options.settings,
         resolveKey: Object.assign(async () => key, { all: async () => [key] }),
         providers: undefined,
-        signal,
+        signal: workSignal,
         now: options.clock,
       });
-    })();
-    probesInFlight.set(identity, pending);
-    try {
-      await pending;
-      probeFailureUntil.delete(identity);
-    } catch (error) {
-      probeFailureUntil.set(identity, options.clock() + failureCooldownMs);
-      throw error;
-    } finally {
-      if (probesInFlight.get(identity) === pending) probesInFlight.delete(identity);
-    }
-  };
+    });
 
   const beforeKey = async (
     providerId: string,
@@ -216,7 +296,8 @@ export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
       if (failedUntil !== undefined && failedUntil > initiatedAt) return null;
       try {
         await probeOnce(providerId, key, identity, signal);
-      } catch {
+      } catch (error) {
+        if (signal?.aborted) throw signal.reason ?? error;
         return null;
       }
       if (signal?.aborted) throw signal.reason ?? new Error('aborted');
@@ -286,36 +367,29 @@ export function createKeenableKeyPreflight(options: KeenableKeyPreflightOptions)
   const reservationTtlMs = options.reservationTtlMs ?? 120_000;
   const failureCooldownMs = options.failureCooldownMs ?? 300_000;
   const probes = new Map<string, KeenableProbe>();
-  const probesInFlight = new Map<string, Promise<KeenableProbe | undefined>>();
   const probeFailureUntil = new Map<string, number>();
   let sharedQuotaBlockedUntil = 0;
   const blocked = (identity: string) => sharedFreeQuotaBlocked('keenable', 'monthly', utcMonthKey(options.clock()), identity);
-
-  const probeOnce = async (identity: string, key: string, now: number, signal?: AbortSignal): Promise<KeenableProbe | undefined> => {
-    const active = probesInFlight.get(identity);
-    if (active !== undefined) return active;
-    const pending = (async (): Promise<KeenableProbe | undefined> => {
-      const usage = await fetchKeenableMonthlyUsage({ apiKey: key, now, signal });
-      if (blocked(identity)) return undefined;
-      const billing = await fetchKeenableBilling({ apiKey: key, signal });
-      if (blocked(identity)) return undefined;
-      return { usage, billing, at: options.clock(), period: utcMonthKey(now) };
-    })();
-    probesInFlight.set(identity, pending);
-    try {
-      const probe = await pending;
+  const probeWork = createSharedProbe<KeenableProbe | undefined>(
+    (identity, probe) => {
       if (probe !== undefined) {
         probes.set(identity, probe);
         probeFailureUntil.delete(identity);
       }
-      return probe;
-    } catch (error) {
+    },
+    (identity) => {
       probeFailureUntil.set(identity, options.clock() + failureCooldownMs);
-      throw error;
-    } finally {
-      if (probesInFlight.get(identity) === pending) probesInFlight.delete(identity);
-    }
-  };
+    },
+  );
+
+  const probeOnce = (identity: string, key: string, now: number, signal: AbortSignal | undefined): Promise<KeenableProbe | undefined> =>
+    probeWork.run(identity, signal, async (workSignal) => {
+      const usage = await fetchKeenableMonthlyUsage({ apiKey: key, now, signal: workSignal });
+      if (blocked(identity)) return undefined;
+      const billing = await fetchKeenableBilling({ apiKey: key, signal: workSignal });
+      if (blocked(identity)) return undefined;
+      return { usage, billing, at: options.clock(), period: utcMonthKey(now) };
+    });
 
   const beforeKey = async (key: string, method: string, args: readonly unknown[]): Promise<KeyPreflightHandle | null> => {
     const signal = signalOf(args);
@@ -448,36 +522,29 @@ function isIndeterminateOutcome(error: unknown): boolean {
 export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
   const reservationTtlMs = options.reservationTtlMs ?? 120_000;
   const failureCooldownMs = options.failureCooldownMs ?? 300_000;
-  const probesInFlight = new Map<string, Promise<TavilyReading>>();
   const probeFailureUntil = new Map<string, number>();
   let sharedQuotaBlockedUntil = 0;
+  const probeWork = createSharedProbe<TavilyReading>(
+    (identity) => {
+      probeFailureUntil.delete(identity);
+    },
+    (identity) => {
+      probeFailureUntil.set(identity, options.clock() + failureCooldownMs);
+    },
+  );
 
-  const probeOnce = async (key: string, identity: string, signal?: AbortSignal): Promise<TavilyReading> => {
-    const active = probesInFlight.get(identity);
-    if (active !== undefined) return active;
-    const pending = (async (): Promise<TavilyReading> => {
+  const probeOnce = (key: string, identity: string, signal: AbortSignal | undefined): Promise<TavilyReading> =>
+    probeWork.run(identity, signal, async (workSignal) => {
       const reading = await fetchProviderQuota('tavily', {
         settings: options.settings,
         resolveKey: Object.assign(async () => key, { all: async () => [key] }),
         providers: undefined,
-        signal,
+        signal: workSignal,
         now: options.clock,
         cacheTtlMs: 0,
       });
       return reading as TavilyReading;
-    })();
-    probesInFlight.set(identity, pending);
-    try {
-      const reading = await pending;
-      probeFailureUntil.delete(identity);
-      return reading;
-    } catch (error) {
-      probeFailureUntil.set(identity, options.clock() + failureCooldownMs);
-      throw error;
-    } finally {
-      if (probesInFlight.get(identity) === pending) probesInFlight.delete(identity);
-    }
-  };
+    });
 
   const beforeKey = async (key: string, method: string, args: readonly unknown[]): Promise<KeyPreflightHandle | null> => {
     const signal = signalOf(args);
