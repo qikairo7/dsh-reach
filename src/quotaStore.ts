@@ -32,6 +32,13 @@ export interface QuotaReservation {
   readonly expiresAt: number;
 }
 
+interface StoredReservation extends QuotaReservation {
+  readonly state: 'active' | 'quarantined' | 'settled';
+  readonly retainUntil?: number;
+}
+
+const SETTLED_RETENTION_MS = 30 * 60_000;
+
 interface QuotaObservation {
   readonly providerId: string;
   readonly identity?: string;
@@ -80,7 +87,7 @@ export function utcMonthKey(now: number): string {
 const readings: Map<string, ProviderUsageReading> = new Map();
 const observations: Map<string, number> = new Map();
 const quotaBuckets: Map<string, QuotaBucketReading> = new Map();
-const reservations: Map<string, QuotaReservation> = new Map();
+const reservations: Map<string, StoredReservation> = new Map();
 const cooldowns: Map<string, number> = new Map();
 const cachedReadings: Map<string, CachedQuotaReading> = new Map();
 const cacheWatermarks: Map<string, number> = new Map();
@@ -104,6 +111,7 @@ function sharedInflight(providerId: string, bucket: string, period: string, iden
   const key = sharedLedgerKey(providerId, bucket, period, identity);
   let total = 0;
   for (const reservation of reservations.values()) {
+    if (reservation.state === 'settled') continue;
     if (
       reservation.providerId === providerId &&
       reservation.bucket === bucket &&
@@ -261,15 +269,10 @@ export function readQuotaBucket(providerId: string, bucket: string, period: stri
   return quotaBuckets.get(bucketKey(providerId, bucket, period, identity));
 }
 
-function clearExpiredReservations(now: number): void {
-  for (const [id, reservation] of reservations) {
-    if (reservation.expiresAt <= now) reservations.delete(id);
-  }
-}
-
 function reservedAmount(providerId: string, bucket: string, period: string, identity = ''): number {
   let total = 0;
   for (const reservation of reservations.values()) {
+    if (reservation.state === 'settled') continue;
     if (
       reservation.providerId === providerId &&
       reservation.identity === identity &&
@@ -282,8 +285,67 @@ function reservedAmount(providerId: string, bucket: string, period: string, iden
   return total;
 }
 
+function invalidateQuotaCaches(reservation: QuotaReservation): void {
+  const identityParts = reservation.identity.split('|');
+  for (const cacheKey of [...cachedReadings.keys()]) {
+    if (identityParts.length >= 3 && identityParts[2] !== '') {
+      const [cacheProvider, cacheBaseURL, cacheFingerprint] = cacheKey.split('|');
+      const familyMatches =
+        cacheProvider === identityParts[0] ||
+        (identityParts[0] === 'zhihu' && (cacheProvider === 'zhihu' || cacheProvider === 'zhihu-site'));
+      if (familyMatches && cacheBaseURL === identityParts[1] && cacheFingerprint === identityParts[2]) {
+        cachedReadings.delete(cacheKey);
+      }
+      continue;
+    }
+    const segment = cacheKey.split('|')[0];
+    if (segment === reservation.providerId || (reservation.providerId === 'zhihu' && segment === 'zhihu-site')) {
+      cachedReadings.delete(cacheKey);
+    }
+  }
+}
+
+function settleReservation(reservation: StoredReservation, now: number): void {
+  if (reservation.state === 'settled') return;
+  const key = bucketKey(reservation.providerId, reservation.bucket, reservation.period, reservation.identity);
+  const reading = quotaBuckets.get(key);
+  if (reading === undefined) {
+    reservations.delete(reservation.id);
+    return;
+  }
+  reservations.set(reservation.id, {
+    ...reservation,
+    state: 'settled',
+    retainUntil: Math.max(reservation.expiresAt, now) + SETTLED_RETENTION_MS,
+  });
+  quotaBuckets.set(key, {
+    ...reading,
+    remaining: Math.max(0, reading.remaining - reservation.amount),
+    used: reading.used === undefined ? reservation.amount : reading.used + reservation.amount,
+    at: now,
+    observed: nextUsageObservation(),
+  });
+  const ledger = sharedLedgers.get(sharedLedgerKey(reservation.providerId, reservation.bucket, reservation.period, reservation.identity));
+  if (ledger !== undefined) ledger.spent += reservation.amount;
+  invalidateQuotaCaches(reservation);
+}
+
+function settleExpiredReservations(now: number): void {
+  for (const [id, reservation] of [...reservations]) {
+    if (reservation.state === 'settled') {
+      if ((reservation.retainUntil ?? 0) <= now) reservations.delete(id);
+      continue;
+    }
+    if (reservation.state === 'quarantined') {
+      if (reservation.expiresAt <= now) reservations.delete(id);
+      continue;
+    }
+    if (reservation.expiresAt <= now) settleReservation(reservation, now);
+  }
+}
+
 export function availableQuota(providerId: string, bucket: string, period: string, now: number, identity = ''): number | undefined {
-  clearExpiredReservations(now);
+  settleExpiredReservations(now);
   const reading = readQuotaBucket(providerId, bucket, period, identity);
   if (reading === undefined || !reading.freeEligible) return undefined;
   if (sharedFreeQuotaBlocked(providerId, bucket, period, identity)) return undefined;
@@ -322,13 +384,13 @@ export function reserveQuota({
   readonly identity?: string;
 }): QuotaReservation | undefined {
   if (!Number.isSafeInteger(amount) || amount < 1) return undefined;
-  clearExpiredReservations(now);
+  settleExpiredReservations(now);
   const blockedUntil = cooldowns.get(bucketKey(providerId, bucket, period, identity));
   if (blockedUntil !== undefined && blockedUntil > now) return undefined;
   const available = availableQuota(providerId, bucket, period, now, identity);
   if (available === undefined || available < amount) return undefined;
   lastReservation += 1;
-  const reservation = {
+  const reservation: StoredReservation = {
     id: `quota-${lastReservation}`,
     providerId,
     identity,
@@ -337,55 +399,43 @@ export function reserveQuota({
     amount,
     createdAt: now,
     expiresAt: now + Math.max(1, ttlMs),
+    state: 'active',
   };
   reservations.set(reservation.id, reservation);
-  return reservation;
+  return {
+    id: reservation.id,
+    providerId: reservation.providerId,
+    identity: reservation.identity,
+    bucket: reservation.bucket,
+    period: reservation.period,
+    amount: reservation.amount,
+    createdAt: reservation.createdAt,
+    expiresAt: reservation.expiresAt,
+  };
 }
 
 export function releaseQuotaReservation(id: string): void {
+  const reservation = reservations.get(id);
+  if (reservation === undefined || reservation.state === 'settled') return;
   reservations.delete(id);
 }
 
 export function commitQuotaReservation(id: string, now: number): void {
   const reservation = reservations.get(id);
-  if (reservation === undefined) return;
-  reservations.delete(id);
-  const key = bucketKey(reservation.providerId, reservation.bucket, reservation.period, reservation.identity);
-  const reading = quotaBuckets.get(key);
-  if (reading === undefined) return;
-  quotaBuckets.set(key, {
-    ...reading,
-    remaining: Math.max(0, reading.remaining - reservation.amount),
-    used: reading.used === undefined ? reservation.amount : reading.used + reservation.amount,
-    at: now,
-    observed: nextUsageObservation(),
-  });
-  const ledger = sharedLedgers.get(sharedLedgerKey(reservation.providerId, reservation.bucket, reservation.period, reservation.identity));
-  if (ledger !== undefined) ledger.spent += reservation.amount;
-  const identityParts = reservation.identity.split('|');
-  for (const cacheKey of [...cachedReadings.keys()]) {
-    if (identityParts.length >= 3 && identityParts[2] !== '') {
-      const [cacheProvider, cacheBaseURL, cacheFingerprint] = cacheKey.split('|');
-      const familyMatches =
-        cacheProvider === identityParts[0] ||
-        (identityParts[0] === 'zhihu' && (cacheProvider === 'zhihu' || cacheProvider === 'zhihu-site'));
-      if (familyMatches && cacheBaseURL === identityParts[1] && cacheFingerprint === identityParts[2]) {
-        cachedReadings.delete(cacheKey);
-      }
-      continue;
-    }
-    const segment = cacheKey.split('|')[0];
-    if (segment === reservation.providerId || (reservation.providerId === 'zhihu' && segment === 'zhihu-site')) {
-      cachedReadings.delete(cacheKey);
-    }
-  }
+  if (reservation === undefined || reservation.state === 'settled') return;
+  settleReservation(reservation, now);
 }
 
 export function quarantineQuotaReservation(id: string, until: number): void {
   const reservation = reservations.get(id);
   if (reservation === undefined) return;
-  reservations.set(id, { ...reservation, expiresAt: Math.max(reservation.expiresAt, until) });
   cooldowns.set(bucketKey(reservation.providerId, reservation.bucket, reservation.period, reservation.identity), until);
+  if (reservation.state === 'settled') return;
+  reservations.set(id, {
+    ...reservation,
+    state: 'quarantined',
+    expiresAt: Math.max(reservation.expiresAt, until),
+  });
 }
 
 export function quotaCooldownUntil(providerId: string, bucket: string, period: string, identity = ''): number | undefined {

@@ -7,10 +7,16 @@ import { createKeyResolver } from '../../src/credentials.ts';
 import { createProviders } from '../../src/index.ts';
 import { fetchProviderQuota, parseCrawl4aiQuota } from '../../src/quota.ts';
 import {
+  availableQuota,
   clearProviderUsage,
   commitQuotaReservation,
   nextUsageObservation,
+  quarantineQuotaReservation,
+  quotaCooldownUntil,
+  readQuotaReading,
   recordProviderUsage,
+  recordQuotaReading,
+  releaseQuotaReservation,
   beijingDayKey,
   readQuotaBucket,
   readZhihuBucketByIdentity,
@@ -1775,6 +1781,245 @@ invariant('C572', async (session) => {
     clearProviderUsage('keenable');
     session.responder = () => jsonResponse({});
     Date.now = originalNow;
+  }
+});
+
+invariant('C575', async () => {
+  const seed = (providerId, identity, bucket, period, remaining) =>
+    recordQuotaObservation({
+      providerId,
+      identity,
+      bucket,
+      period,
+      remaining,
+      limit: remaining,
+      used: 0,
+      at: 0,
+      observed: nextUsageObservation(),
+      freeEligible: remaining > 0,
+    });
+  const reserve = (providerId, identity, bucket, period, now, ttlMs) =>
+    reserveQuota({ providerId, identity, bucket, period, amount: 1, now, ttlMs });
+  const bucketOf = (providerId, identity, bucket, period) => readQuotaBucket(providerId, bucket, period, identity);
+  const providers = [];
+  const fresh = (name) => {
+    const providerId = `C575-${name}`;
+    providers.push(providerId);
+    clearProviderUsage(providerId);
+    return providerId;
+  };
+  try {
+    const identity = 'identity-a';
+    const bucket = 'bucket';
+    const period = '2026-12';
+
+    const single = fresh('single');
+    seed(single, identity, bucket, period, 1);
+    const singleReservation = reserve(single, identity, bucket, period, 0, 100);
+    ok(singleReservation !== undefined, 'C575 the first active reservation must be created');
+    same(
+      Object.keys(singleReservation).sort(),
+      ['amount', 'bucket', 'createdAt', 'expiresAt', 'id', 'identity', 'period', 'providerId'],
+      'C575 public reservation fields must remain unchanged and must not expose internal state',
+    );
+    equal(availableQuota(single, bucket, period, 99, identity), 0, 'C575 an active reservation must hold the unit before expiry');
+    equal(
+      reserve(single, identity, bucket, period, 100, 100),
+      undefined,
+      'C575 an expired active reservation must be conservatively settled before a new reserve, so the same balance is not reused',
+    );
+    const settledSingle = bucketOf(single, identity, bucket, period);
+    equal(settledSingle.remaining, 0, 'C575 active expiry must deduct the original reservation once');
+    equal(settledSingle.used, 1, 'C575 active expiry must increment used once');
+    const observedSingle = settledSingle.observed;
+    equal(
+      availableQuota(single, bucket, period, 101, identity),
+      0,
+      'C575 repeated observation must not restore the conservatively spent unit',
+    );
+    commitQuotaReservation(singleReservation.id, 102);
+    commitQuotaReservation(singleReservation.id, 103);
+    releaseQuotaReservation(singleReservation.id);
+    const afterLateSingleOps = bucketOf(single, identity, bucket, period);
+    equal(afterLateSingleOps.remaining, 0, 'C575 late commit and release must not revive a settled reservation');
+    equal(afterLateSingleOps.used, 1, 'C575 late commit must not deduct a settled reservation twice');
+    equal(afterLateSingleOps.observed, observedSingle, 'C575 late operations on a settled reservation must not rewrite the bucket');
+
+    const two = fresh('two');
+    seed(two, identity, bucket, period, 2);
+    const firstOfTwo = reserve(two, identity, bucket, period, 0, 100);
+    const secondOfTwo = reserve(two, identity, bucket, period, 0, 100);
+    ok(firstOfTwo !== undefined && secondOfTwo !== undefined, 'C575 both active reservations must be created');
+    equal(
+      availableQuota(two, bucket, period, 100, identity),
+      0,
+      'C575 availableQuota observing expiry must settle both active reservations',
+    );
+    const settledTwo = bucketOf(two, identity, bucket, period);
+    equal(settledTwo.remaining, 0, 'C575 two expired active reservations must each settle once');
+    equal(settledTwo.used, 2, 'C575 two expired active reservations must add two used units');
+    commitQuotaReservation(firstOfTwo.id, 101);
+    commitQuotaReservation(secondOfTwo.id, 102);
+    const afterLateTwo = bucketOf(two, identity, bucket, period);
+    equal(afterLateTwo.remaining, 0, 'C575 late commits must not deduct two already settled reservations again');
+    equal(afterLateTwo.used, 2, 'C575 repeated commit on settled reservations must be idempotent');
+
+    const released = fresh('released');
+    seed(released, identity, bucket, period, 1);
+    const expiredRelease = reserve(released, identity, bucket, period, 0, 100);
+    ok(expiredRelease !== undefined, 'C575 the release case must reserve first');
+    releaseQuotaReservation(expiredRelease.id);
+    equal(
+      bucketOf(released, identity, bucket, period).remaining,
+      1,
+      'C575 explicit release of an expired active reservation must not trigger passive settlement',
+    );
+    equal(
+      availableQuota(released, bucket, period, 101, identity),
+      1,
+      'C575 a released expired reservation must not settle on a later observation',
+    );
+
+    const quarantined = fresh('quarantined');
+    seed(quarantined, identity, bucket, period, 1);
+    const quarantinedReservation = reserve(quarantined, identity, bucket, period, 0, 100);
+    ok(quarantinedReservation !== undefined, 'C575 the quarantine case must reserve first');
+    quarantineQuotaReservation(quarantinedReservation.id, 500);
+    equal(quotaCooldownUntil(quarantined, bucket, period, identity), 500, 'C575 explicit quarantine must retain the cooldown');
+    equal(
+      bucketOf(quarantined, identity, bucket, period).remaining,
+      1,
+      'C575 explicit quarantine must not settle the expired active reservation',
+    );
+    equal(
+      availableQuota(quarantined, bucket, period, 101, identity),
+      0,
+      'C575 a quarantined reservation must keep occupancy until quarantine expiry',
+    );
+    equal(availableQuota(quarantined, bucket, period, 500, identity), 1, 'C575 quarantine expiry must release the unsettled reservation');
+    const afterQuarantineExpiry = bucketOf(quarantined, identity, bucket, period);
+    equal(afterQuarantineExpiry.remaining, 1, 'C575 quarantine expiry must not deduct the bucket');
+    equal(afterQuarantineExpiry.used, 0, 'C575 quarantine expiry must not increment used');
+
+    const quarantinedReleased = fresh('quarantined-released');
+    seed(quarantinedReleased, identity, bucket, period, 1);
+    const releasedAfterQuarantine = reserve(quarantinedReleased, identity, bucket, period, 0, 100);
+    ok(releasedAfterQuarantine !== undefined, 'C575 the quarantined release case must reserve first');
+    quarantineQuotaReservation(releasedAfterQuarantine.id, 500);
+    releaseQuotaReservation(releasedAfterQuarantine.id);
+    equal(
+      availableQuota(quarantinedReleased, bucket, period, 101, identity),
+      1,
+      'C575 explicit release must delete a quarantined reservation without deduction',
+    );
+
+    const quarantinedCommitted = fresh('quarantined-committed');
+    seed(quarantinedCommitted, identity, bucket, period, 1);
+    const committedAfterQuarantine = reserve(quarantinedCommitted, identity, bucket, period, 0, 100);
+    ok(committedAfterQuarantine !== undefined, 'C575 the quarantined commit case must reserve first');
+    quarantineQuotaReservation(committedAfterQuarantine.id, 500);
+    commitQuotaReservation(committedAfterQuarantine.id, 50);
+    const afterQuarantinedCommit = bucketOf(quarantinedCommitted, identity, bucket, period);
+    equal(afterQuarantinedCommit.remaining, 0, 'C575 commit on a quarantined reservation must settle it once');
+    equal(afterQuarantinedCommit.used, 1, 'C575 commit on a quarantined reservation must increment used once');
+    releaseQuotaReservation(committedAfterQuarantine.id);
+    quarantineQuotaReservation(committedAfterQuarantine.id, 700);
+    const afterSettledQuarantine = bucketOf(quarantinedCommitted, identity, bucket, period);
+    equal(afterSettledQuarantine.remaining, 0, 'C575 late quarantine must not roll back a settled consumption');
+    equal(afterSettledQuarantine.used, 1, 'C575 late quarantine must not change a settled usage count');
+    equal(
+      quotaCooldownUntil(quarantinedCommitted, bucket, period, identity),
+      700,
+      'C575 late quarantine of a settled record must still retain cooldown',
+    );
+    equal(
+      availableQuota(quarantinedCommitted, bucket, period, 1_800_600, identity),
+      0,
+      'C575 a state observation after the retention window must prune the settled tombstone',
+    );
+    quarantineQuotaReservation(committedAfterQuarantine.id, 900);
+    equal(
+      quotaCooldownUntil(quarantinedCommitted, bucket, period, identity),
+      700,
+      'C575 late quarantine must not extend the settled tombstone retention window',
+    );
+
+    const crossPeriod = fresh('cross-period');
+    const oldPeriod = '2026-12-15';
+    const newPeriod = '2026-12-16';
+    seed(crossPeriod, identity, bucket, oldPeriod, 1);
+    seed(crossPeriod, identity, bucket, newPeriod, 1);
+    const oldReservation = reserve(crossPeriod, identity, bucket, oldPeriod, 0, 100);
+    ok(oldReservation !== undefined, 'C575 the cross-period case must reserve in the old period');
+    equal(
+      availableQuota(crossPeriod, bucket, newPeriod, 101, identity),
+      1,
+      'C575 a new-period observation must leave the new period available',
+    );
+    const afterOldPeriod = bucketOf(crossPeriod, identity, bucket, oldPeriod);
+    const afterNewPeriod = bucketOf(crossPeriod, identity, bucket, newPeriod);
+    equal(afterOldPeriod.remaining, 0, 'C575 expired active settlement must charge the original period');
+    equal(afterOldPeriod.used, 1, 'C575 expired active settlement must increment used in the original period');
+    equal(afterNewPeriod.remaining, 1, 'C575 expired active settlement must not charge the new period');
+    equal(afterNewPeriod.used, 0, 'C575 expired active settlement must not increment used in the new period');
+
+    const shared = fresh('shared');
+    const baseURL = 'https://developer.zhihu.com';
+    const sharedA = quotaIdentityFor('zhihu', baseURL, 'C575-key-a');
+    const sharedB = quotaIdentityFor('zhihu', baseURL, 'C575-key-b');
+    seed(shared, sharedA, bucket, period, 2);
+    seed(shared, sharedB, bucket, period, 2);
+    const sharedReservation = reserve(shared, sharedA, bucket, period, 0, 100);
+    ok(sharedReservation !== undefined, 'C575 the shared ledger case must reserve for the first key');
+    equal(
+      availableQuota(shared, bucket, period, 100, sharedB),
+      1,
+      'C575 shared spent must increase once when the first active reservation expires',
+    );
+    commitQuotaReservation(sharedReservation.id, 101);
+    commitQuotaReservation(sharedReservation.id, 102);
+    equal(availableQuota(shared, bucket, period, 103, sharedB), 1, 'C575 late commits must not increase shared spent again');
+    ok(
+      reserve(shared, sharedB, bucket, period, 103, 100) !== undefined,
+      'C575 the remaining shared unit must still be reservable by the other key',
+    );
+
+    const cache = fresh('cache');
+    const cacheIdentity = `${cache}|https://example.invalid|fingerprint`;
+    seed(cache, cacheIdentity, bucket, period, 1);
+    recordQuotaReading(cacheIdentity, { stale: true }, 0);
+    equal(readQuotaReading(cacheIdentity, 50, 60_000)?.stale, true, 'C575 the cache must be primed before expiry settlement');
+    const cacheReservation = reserve(cache, cacheIdentity, bucket, period, 0, 100);
+    ok(cacheReservation !== undefined, 'C575 the cache case must reserve first');
+    equal(
+      availableQuota(cache, bucket, period, 100, cacheIdentity),
+      0,
+      'C575 availableQuota must observe and settle the expired active reservation',
+    );
+    equal(
+      readQuotaReading(cacheIdentity, 100, 60_000),
+      undefined,
+      'C575 automatic expiry settlement must invalidate cache like a normal commit',
+    );
+
+    const tombstone = fresh('tombstone');
+    seed(tombstone, identity, bucket, period, 1);
+    const tombstoneReservation = reserve(tombstone, identity, bucket, period, 0, 100);
+    ok(tombstoneReservation !== undefined, 'C575 the tombstone case must reserve first');
+    equal(availableQuota(tombstone, bucket, period, 100, identity), 0, 'C575 the tombstone case must settle on expiry');
+    const farFuture = 100 + 2 * 60 * 60_000;
+    equal(
+      availableQuota(tombstone, bucket, period, farFuture, identity),
+      0,
+      'C575 a far-future observation must not restore the settled unit',
+    );
+    commitQuotaReservation(tombstoneReservation.id, farFuture + 1);
+    releaseQuotaReservation(tombstoneReservation.id);
+    const afterFarFuture = bucketOf(tombstone, identity, bucket, period);
+    equal(afterFarFuture.remaining, 0, 'C575 late commit after tombstone cleanup must not deduct again');
+    equal(afterFarFuture.used, 1, 'C575 late commit after tombstone cleanup must keep the single deduction');
+  } finally {
+    for (const providerId of providers) clearProviderUsage(providerId);
   }
 });
 
