@@ -1,7 +1,7 @@
 name: ❓ 问题咨询
 description: 使用或配置问题咨询
 title: '[咨询] '
-labels: [question]
+labels: [提问]
 body:
   - type: markdown
     attributes:

@@ -11,9 +11,9 @@ pnpm install --frozen-lockfile
 pnpm check
 ```
 
-提交前可先运行 `pnpm quick`。它执行类型检查和 lint，不替代完整的 `pnpm check`。
+提交前可先运行 `pnpm quick`。它执行类型检查和代码规范检查，不替代完整的 `pnpm check`。
 
-版本范围以 [README](README.md) 的生成事实为准。仓库不要求安装本地 Git hook，CI 负责执行检查。
+版本要求以 [README](README.md) 的生成区为准。仓库不要求安装本地 Git 钩子，持续集成负责执行检查。
 
 ## 修改
 
@@ -24,7 +24,7 @@ pnpm check
 5. 导入或导出变化运行 `pnpm code:map`。
 6. 交付前运行 `pnpm check` 和 `pnpm e2e`，报告实际结果与未运行项。
 
-合入策略（仓库设置待启用）：PR 建议使用 Squash 合入，由维护者手工发起。版本发布只走手动 `workflow_dispatch`，不会由普通提交自动发布。手动 `workflow_dispatch` 在 `publish=true` 时会同时创建 GitHub Release 并发布到 npm，使用仓库 secret `NPM_TOKEN` 作为凭据。
+合入策略（仓库设置待启用）：拉取请求建议使用压缩合入，由维护者手工发起。版本发布只走手动 `workflow_dispatch`，普通提交不会触发自动发布。手动 `workflow_dispatch` 在 `publish=true` 时会同时创建 GitHub 发布版本并发布到 npm，并使用仓库密钥 `NPM_TOKEN` 作为凭据。
 
 ## 完成门
 
@@ -33,7 +33,7 @@ pnpm check
 1. 既有和并发改动归用户并保持原样。冲突时停下并报告路径。
 2. 本地提交、禁止空提交与推送授权遵循根 [AGENTS.md](AGENTS.md)。
 3. 审阅最终 `git diff` 并按风险验证。失败或缺必需证据时不报告完成。
-4. 只暂存本任务文件或单个 hunk。复核 `git diff --cached`。标题默认用英文 `type(scope): summary` 并写具体。同类修复统一 scope。不加署名行。
+4. 只暂存本任务文件或单个 hunk。复核 `git diff --cached`。标题用中文，格式 `类型(范围): 摘要`，摘要写具体。类型词表：功能、修复、重构、文档、测试、构建、杂务、发布。范围可省略。历史提交保持英文不动。同类修复统一范围。不加署名行。
 5. 旧授权无效。合回 `main` 前在临时分支整理为一条或少量有意义的提交。未经明确要求不 `amend`，不改写历史，不擅自合并。
 6. 编排者只清理本任务及其子代理创建的 worktree 与专属分支。已合入即移除。未合入时先提交归属明确的改动。创建并核实 `archive/<worktree-name>` 标签后再移除。移除前删除本任务生成的构建产物和临时文件。用户分支与原目录不动。归属不明或冲突未定时保留并报告路径与原因。
 7. 最终回复列出提交哈希、实际运行项与跳过项。
