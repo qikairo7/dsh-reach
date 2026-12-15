@@ -525,16 +525,16 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
   const probeFailureUntil = new Map<string, number>();
   let sharedQuotaBlockedUntil = 0;
   const probeWork = createSharedProbe<TavilyReading>(
-    (identity) => {
-      probeFailureUntil.delete(identity);
+    (workKey) => {
+      probeFailureUntil.delete(workKey.split('\u0000')[0]);
     },
-    (identity) => {
-      probeFailureUntil.set(identity, options.clock() + failureCooldownMs);
+    (workKey) => {
+      probeFailureUntil.set(workKey.split('\u0000')[0], options.clock() + failureCooldownMs);
     },
   );
 
-  const probeOnce = (key: string, identity: string, signal: AbortSignal | undefined): Promise<TavilyReading> =>
-    probeWork.run(identity, signal, async (workSignal) => {
+  const probeOnce = (key: string, identity: string, period: string, signal: AbortSignal | undefined): Promise<TavilyReading> =>
+    probeWork.run(`${identity}\u0000${period}`, signal, async (workSignal) => {
       const reading = await fetchProviderQuota('tavily', {
         settings: options.settings,
         resolveKey: Object.assign(async () => key, { all: async () => [key] }),
@@ -570,7 +570,7 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
     if (failedUntil !== undefined && failedUntil > initiatedAt) return null;
     let reading: TavilyReading;
     try {
-      reading = await probeOnce(key, identity, signal);
+      reading = await probeOnce(key, identity, period, signal);
     } catch (error) {
       if (signal?.aborted) throw signal.reason ?? new Error('aborted');
       if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;

@@ -2533,4 +2533,129 @@ invariant('C576', async (session) => {
   }
 });
 
+invariant('C577', async (session) => {
+  const oldNow = Date.UTC(2026, 11, 31, 15, 59, 59);
+  const newNow = Date.UTC(2026, 11, 31, 16, 0, 1);
+  const oldPeriod = beijingDayKey(oldNow).slice(0, 7);
+  const newPeriod = beijingDayKey(newNow).slice(0, 7);
+  const key = 'C577-tavily-key';
+  const baseReference = 'C577_TAVILY_KEY';
+  const reference = quotaSlotRef(baseReference, 1);
+  const token = mintTavilyConfirmationToken(key, 1, reference);
+  const values = new Map([
+    [reference, key],
+    [tavilyConfirmationRef(1), token],
+  ]);
+  const resolveDetailed = async (name) => {
+    const value = values.get(name);
+    return value === undefined ? undefined : { value, source: 'file' };
+  };
+  const settings = () =>
+    resolveSettings({
+      tavilyEnabled: true,
+      tavilyApiKeyEnv: baseReference,
+      tavilyBaseURL: TAVILY_OFFICIAL_BASE_URL,
+      tavilySearchEnabled: true,
+      tavilyFetchEnabled: true,
+      requestTimeoutMs: 5_000,
+    });
+  const payload = (limit) => ({
+    key: { usage: 0, limit: 100 },
+    account: {
+      current_plan: 'free',
+      plan_usage: 0,
+      plan_limit: limit,
+      paygo_enabled: false,
+      paygo_limit: 0,
+      paygo_usage: 0,
+    },
+  });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const capture = async (run) => {
+    try {
+      return { ok: true, value: await run() };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  };
+  const calls = [];
+  session.responder = (url) =>
+    new Promise((resolve, reject) => {
+      const entry = { url: String(url), settled: false };
+      entry.respond = (body) => {
+        if (entry.settled) return;
+        entry.settled = true;
+        resolve(jsonResponse(body));
+      };
+      entry.fail = (error) => {
+        if (entry.settled) return;
+        entry.settled = true;
+        reject(error);
+      };
+      calls.push(entry);
+    });
+  const waitForCalls = async (count) => {
+    for (let spin = 0; spin < 200 && calls.length < count; spin += 1) await flush();
+    return calls.length >= count;
+  };
+  const clock = { value: oldNow };
+  const preflight = createTavilyKeyPreflight({
+    settings,
+    clock: () => clock.value,
+    resolveDetailed,
+  });
+  const invoke = (signal) => preflight.beforeKey(key, 'search', [{ query: 'C577', maxResults: 1 }, signal]);
+  const identity = quotaIdentityFor('tavily', TAVILY_OFFICIAL_BASE_URL, key);
+  try {
+    clearProviderUsage('tavily');
+    const oldController = new AbortController();
+    const oldPromise = capture(() => invoke(oldController.signal));
+    ok(await waitForCalls(1), 'C577 the old-month request must start a usage probe');
+    equal(calls.length, 1, 'C577 the old-month request must issue one usage probe');
+    equal(new URL(calls[0].url).pathname, '/usage', 'C577 the old-month probe must be a usage request');
+
+    clock.value = newNow;
+    const newController = new AbortController();
+    const newPromise = capture(() => invoke(newController.signal));
+    await waitForCalls(2);
+    equal(calls.length, 2, 'C577 the new-month request must start its own usage probe instead of joining the old-month work');
+    equal(new URL(calls[1].url).pathname, '/usage', 'C577 the new-month request must issue its own usage request');
+
+    calls[1].respond(payload(20));
+    const newOutcome = await newPromise;
+    ok(
+      newOutcome.ok && newOutcome.value !== null,
+      'C577 the new-month request must complete from its own observation before the old-month probe resolves',
+    );
+    newOutcome.value.commit(newOutcome.value.token);
+    const newMonthAfterNew = readQuotaBucket('tavily', 'account', newPeriod, identity);
+    equal(newMonthAfterNew?.remaining, 19, 'C577 the new-month observation must be the only new-month write');
+    equal(newMonthAfterNew?.used, 1, 'C577 the new-month request must consume one new-month unit');
+    equal(
+      readQuotaBucket('tavily', 'account', oldPeriod, identity),
+      undefined,
+      'C577 the new-month probe must not write the old-month bucket',
+    );
+
+    calls[0].respond(payload(100));
+    const oldOutcome = await oldPromise;
+    ok(
+      oldOutcome.ok && oldOutcome.value !== null,
+      'C577 the old-month request must keep its existing initiated-month authorization semantics',
+    );
+    oldOutcome.value.commit(oldOutcome.value.token);
+    const oldMonthAfterOld = readQuotaBucket('tavily', 'account', oldPeriod, identity);
+    const newMonthAfterOld = readQuotaBucket('tavily', 'account', newPeriod, identity);
+    equal(oldMonthAfterOld?.remaining, 99, 'C577 the late old-month result must write the old-month bucket');
+    equal(oldMonthAfterOld?.used, 1, 'C577 the old-month request must consume one old-month unit');
+    equal(newMonthAfterOld?.remaining, 19, 'C577 the late old-month result must not overwrite the new-month bucket');
+    equal(newMonthAfterOld?.used, 1, 'C577 the late old-month result must not authorize or consume the new-month bucket');
+  } finally {
+    for (const entry of calls) entry.respond(payload(1));
+    await flush();
+    clearProviderUsage('tavily');
+    session.responder = () => jsonResponse({});
+  }
+});
+
 await runChecks(CASES.map(({ id, body }) => [id, body]));
