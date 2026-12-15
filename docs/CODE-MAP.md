@@ -118,7 +118,7 @@
 |scripts/helpers/fake-provider.mjs|fakeSearchProvider|（无）|
 |scripts/helpers/fences.mjs|fencedBlocks、fencedLines|（无）|
 |scripts/helpers/run-gates.mjs|discoverGates、readTally、runGate、runGates|（无）|
-|scripts/module-syntax.mjs|parseModule、memberTail、walk、moduleSyntax、functionDefinitions|scripts/gates-lib.mjs|
+|scripts/module-syntax.mjs|parseModule、exportEntries、memberTail、walk、moduleSyntax、functionDefinitions|scripts/gates-lib.mjs|
 |scripts/publish-release.mjs|tagTarget、ensureTag、releaseExists、upsertRelease、latestTag、planRelease|scripts/release-notes.mjs|
 |scripts/release-notes.mjs|BUCKET_ORDER、TYPE_TO_BUCKET、bucketOf、entryLines、analyzeRange、hasFeature、hasUserVisible、nextVersion|（无）|
 |scripts/verify-live.mjs|（无）|scripts/verify-live/shared.mjs|

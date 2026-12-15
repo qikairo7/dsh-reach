@@ -49,7 +49,7 @@ function localNameOf(entry, node, publicName) {
   return node.specifiers.find((specifier) => specifier.exported.name === publicName)?.local.name ?? null;
 }
 
-function exportEntries(parsed) {
+export function exportEntries(parsed) {
   const exportNodes = parsed.program.body.filter((node) => node.type.startsWith('Export') || node.type === 'TSExportAssignment');
   const entries = parsed.module.staticExports.flatMap((group) =>
     group.entries.map((entry) => {

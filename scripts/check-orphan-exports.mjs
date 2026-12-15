@@ -2,7 +2,7 @@
 
 import { fileURLToPath } from 'node:url';
 import { gateFilesUnder, gateLoadSources, runChecks } from './gates-lib.mjs';
-import { moduleSyntax, walk } from './module-syntax.mjs';
+import { exportEntries, parseModule, walk } from './module-syntax.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -11,9 +11,9 @@ function gateFileOf(file) {
   return null;
 }
 
-function exportedNames(text, filename) {
+function exportedNames(exports) {
   const names = [];
-  for (const entry of moduleSyntax(text, filename).exports) {
+  for (const entry of exports) {
     if (entry.publicName === 'default' || entry.publicName === '*') continue;
     if (entry.localName !== null && entry.localName !== entry.publicName) names.push(entry.localName);
     names.push(entry.publicName);
@@ -21,28 +21,43 @@ function exportedNames(text, filename) {
   return names;
 }
 
-function referenceCounts(sources, names) {
+function referenceCounts(entries, names, summaryOf) {
   const counts = new Map([...names].map((name) => [name, 0]));
-  const files = new Map([...names].map((name) => [name, new Set()]));
-  for (const { file, text } of sources) {
-    const { program } = moduleSyntax(text, file);
-    const seen = new Set();
-    walk(program, (node) => {
-      if (node.type !== 'Identifier') return;
-      if (!counts.has(node.name)) return;
-      if (seen.has(node.start)) return;
-      seen.add(node.start);
-      counts.set(node.name, counts.get(node.name) + 1);
-      files.get(node.name).add(file);
-    });
+  for (const { file, text } of entries) {
+    for (const [name, count] of summaryOf(file, text).identifiers) {
+      if (counts.has(name)) counts.set(name, counts.get(name) + count);
+    }
   }
-  return { counts, files };
+  return counts;
 }
 
 export function orphanProblems({ sources, users, gateSources }) {
+  const summaries = new Map();
+  const summaryOf = (file, text) => {
+    let byText = summaries.get(file);
+    if (byText === undefined) {
+      byText = new Map();
+      summaries.set(file, byText);
+    }
+    let summary = byText.get(text);
+    if (summary !== undefined) return summary;
+    const { parsed } = parseModule(text, file);
+    const exports = exportedNames(exportEntries(parsed));
+    const identifiers = new Map();
+    const seen = new Set();
+    walk(parsed.program, (node) => {
+      if (node.type !== 'Identifier') return;
+      if (seen.has(node.start)) return;
+      seen.add(node.start);
+      identifiers.set(node.name, (identifiers.get(node.name) ?? 0) + 1);
+    });
+    summary = { exports, identifiers };
+    byText.set(text, summary);
+    return summary;
+  };
   const declarations = new Map();
   for (const { file, text } of sources) {
-    for (const name of exportedNames(text, file)) {
+    for (const name of summaryOf(file, text).exports) {
       if (!declarations.has(name)) declarations.set(name, { count: 0, files: new Set() });
       const entry = declarations.get(name);
       entry.count += 1;
@@ -50,12 +65,12 @@ export function orphanProblems({ sources, users, gateSources }) {
     }
   }
   const names = new Set(declarations.keys());
-  const counted = referenceCounts(users, names);
-  const gates = referenceCounts(gateSources, names);
+  const counted = referenceCounts(users, names, summaryOf);
+  const gates = referenceCounts(gateSources, names, summaryOf);
   const problems = [];
   for (const [name, entry] of declarations) {
-    if (counted.counts.get(name) > entry.count) continue;
-    if (gates.counts.get(name) > 0) continue;
+    if (counted.get(name) > entry.count) continue;
+    if (gates.get(name) > 0) continue;
     problems.push(`${name} (${[...entry.files].join(', ')}) is exported but unused in src, e2e, or gate scripts`);
   }
   return { declarations: declarations.size, problems };
