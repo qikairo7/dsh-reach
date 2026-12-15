@@ -24,19 +24,36 @@ import { requireKey } from '../../src/providers/shared.ts';
 import { equal, ok, same, runChecks } from '../../scripts/gates-lib.mjs';
 import { mountPlugin } from './helpers/apply-host.mjs';
 
-const requests = [];
 const jsonResponse = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-let responder = () => jsonResponse({});
-globalThis.fetch = async (input, init = {}) => {
-  const url = String(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
-  const method = String(init?.method ?? 'GET').toUpperCase();
-  requests.push({ method, url, headers: new Headers(init?.headers) });
-  return responder(url, init);
+const unexpectedRequest = () => jsonResponse({ error: 'unexpected synthetic request' }, 599);
+const createQuotaSession = () => {
+  const requests = [];
+  const session = { requests, responder: () => jsonResponse({}) };
+  session.fetch = async (input, init = {}) => {
+    const url = String(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    const method = String(init?.method ?? 'GET').toUpperCase();
+    requests.push({ method, url, headers: new Headers(init?.headers) });
+    return session.responder(url, init);
+  };
+  return session;
 };
 
 const CASES = [];
-const invariant = (id, body) => CASES.push({ id, body });
+const invariant = (id, run) =>
+  CASES.push({
+    id,
+    body: async () => {
+      const session = createQuotaSession();
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = session.fetch;
+      try {
+        return await run(session);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    },
+  });
 
 const withEnv = async (name, value, run) => {
   const previous = process.env[name];
@@ -55,27 +72,33 @@ const plan = (overrides = {}) => ({
   account: { plan_usage: 30, plan_limit: 900 },
   ...overrides,
 });
+const zhihuQuotaSettings = () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL: 'https://developer.zhihu.com' } });
 
 let quotaRow = 0;
-const quotaProbe = async (providerId, payload, options = {}) => {
+const quotaProbe = async (session, providerId, payload, options = {}) => {
   quotaRow += 1;
   const baseURL = `https://offline.invalid/${providerId}/${quotaRow}`;
-  responder = () => jsonResponse(payload);
-  const before = requests.length;
-  const reading = await fetchProviderQuota(providerId, {
-    settings: () => ({ [providerId]: { enabled: true, apiKeyEnv: options.apiKeyEnv ?? 'SYNTHETIC_QUOTA_KEY', baseURL } }),
-    resolveKey: options.resolveKey ?? (async () => 'synthetic-quota-key'),
-    providers: undefined,
-  });
-  const sent = requests.slice(before);
-  equal(sent.length, options.sent ?? 1, 'each quota row must send the expected number of requests');
-  if (options.authorization !== undefined) {
-    equal(sent[0].headers.get('authorization'), options.authorization, 'the quota request must carry the expected key');
+  const previousResponder = session.responder;
+  session.responder = () => jsonResponse(payload);
+  try {
+    const before = session.requests.length;
+    const reading = await fetchProviderQuota(providerId, {
+      settings: () => ({ [providerId]: { enabled: true, apiKeyEnv: options.apiKeyEnv ?? 'SYNTHETIC_QUOTA_KEY', baseURL } }),
+      resolveKey: options.resolveKey ?? (async () => 'synthetic-quota-key'),
+      providers: undefined,
+    });
+    const sent = session.requests.slice(before);
+    equal(sent.length, options.sent ?? 1, 'each quota row must send the expected number of requests');
+    if (options.authorization !== undefined) {
+      equal(sent[0].headers.get('authorization'), options.authorization, 'the quota request must carry the expected key');
+    }
+    return { reading, sent };
+  } finally {
+    session.responder = previousResponder;
   }
-  return { reading, sent };
 };
 
-invariant('C415', async () => {
+invariant('C415', async (session) => {
   const rows = [
     [plan(), { remaining: 870, limit: 900, used: 30 }],
     [plan({ account: { plan_usage: '', plan_limit: 0 } }), { remaining: 93, limit: 100, used: 7 }],
@@ -83,7 +106,7 @@ invariant('C415', async () => {
     [{}, { remaining: undefined, limit: undefined, used: undefined, access: 'keyless', freeEligible: false }],
   ];
   for (const [payload, expected] of rows) {
-    const { reading, sent } = await quotaProbe('tavily', payload, { authorization: 'Bearer synthetic-quota-key' });
+    const { reading, sent } = await quotaProbe(session, 'tavily', payload, { authorization: 'Bearer synthetic-quota-key' });
     ok(sent[0].url.includes('/usage'), 'the Tavily quota request must target the usage endpoint');
     equal(reading.remaining, expected.remaining, 'the Tavily remaining amount must follow the plan and key budgets');
     equal(reading.limit, expected.limit, 'the Tavily limit must follow the plan and key budgets');
@@ -95,7 +118,7 @@ invariant('C415', async () => {
   }
   const t0 = 1_700_000_000_000;
   let payload;
-  responder = () => jsonResponse(payload);
+  session.responder = () => jsonResponse(payload);
   const sharedSettings = { tavily: { enabled: true, apiKeyEnv: 'SYNTHETIC_QUOTA_KEY', baseURL: 'https://offline.invalid/tavily/shared' } };
   const shared = (now) =>
     fetchProviderQuota('tavily', {
@@ -105,7 +128,7 @@ invariant('C415', async () => {
       now: () => now,
       cacheTtlMs: 1000,
     });
-  const beforeShared = requests.length;
+  const beforeShared = session.requests.length;
   const keyOnlyPlan = plan({ account: { plan_usage: '', plan_limit: 0 } });
   for (const [offset, rowPayload, remaining, sentCount, cached] of [
     [0, plan(), 870, 1, undefined],
@@ -116,14 +139,15 @@ invariant('C415', async () => {
     const reading = await shared(t0 + offset);
     equal(reading.remaining, remaining, 'the shared reading must follow the TTL and its own response');
     equal(reading.cached, cached, 'the shared reading cache flag must follow the TTL');
-    equal(requests.length - beforeShared, sentCount, 'the shared reading must send the expected number of requests');
+    equal(session.requests.length - beforeShared, sentCount, 'the shared reading must send the expected number of requests');
   }
-  const isolated = await quotaProbe('tavily', plan());
+  const isolated = await quotaProbe(session, 'tavily', plan());
   equal(isolated.reading.remaining, 870, 'a different endpoint must keep its own reading');
 });
 
-invariant('C416', async () => {
+invariant('C416', async (session) => {
   const main = await quotaProbe(
+    session,
     'zhihu',
     {
       Data: [
@@ -154,14 +178,15 @@ invariant('C416', async () => {
     ],
     [{ Data: 'nope' }, empty, empty],
   ]) {
-    const { reading } = await quotaProbe('zhihu', payload);
+    const { reading } = await quotaProbe(session, 'zhihu', payload);
     same(reading.global, expectedGlobal, 'each Zhihu bucket must keep only its confirmed numbers');
     same(reading.site, expectedSite, 'each Zhihu bucket must keep only its confirmed numbers');
   }
 });
 
-invariant('C417', async () => {
+invariant('C417', async (session) => {
   const main = await quotaProbe(
+    session,
     'firecrawl',
     { data: { remainingCredits: 480, planCredits: 500 } },
     { authorization: 'Bearer synthetic-quota-key' },
@@ -170,14 +195,14 @@ invariant('C417', async () => {
   equal(main.reading.remaining, 480, 'the firecrawl reading must take the remaining credits as they are');
   equal(main.reading.limit, 500, 'the firecrawl reading must take the plan credits as they are');
   for (const payload of [{ data: { remainingCredits: '480' } }, {}]) {
-    const { reading } = await quotaProbe('firecrawl', payload);
+    const { reading } = await quotaProbe(session, 'firecrawl', payload);
     equal(reading.remaining, undefined, 'a missing or non-numeric Firecrawl credit count must stay unknown');
   }
   equal(main.reading.freeEligible, false, 'Firecrawl credits must not be guessed as free');
   ok(/do not identify which credits are free/u.test(main.reading.reason), 'Firecrawl must explain why automatic free use is unproven');
 });
 
-invariant('C418', async () => {
+invariant('C418', async (session) => {
   const account = (current_plan, plan_usage) => ({ current_plan, plan_usage, plan_limit: 100, paygo_limit: 0, paygo_usage: 0 });
   const rows = [
     [plan({ key: { usage: 0, limit: 100 }, account: account('Free', 10) }), { freeEligible: true, access: 'account-free', remaining: 90 }],
@@ -185,12 +210,12 @@ invariant('C418', async () => {
     [plan({ key: { usage: 100, limit: 100 }, account: account('Free', 100) }), { freeEligible: false, access: 'keyless', remaining: 0 }],
   ];
   for (const [payload, expected] of rows) {
-    const { reading } = await quotaProbe('tavily', payload);
+    const { reading } = await quotaProbe(session, 'tavily', payload);
     equal(reading.freeEligible, expected.freeEligible, 'Tavily free eligibility must follow the plan proof');
     equal(reading.access, expected.access, 'Tavily access must follow the plan proof');
     equal(reading.remaining, expected.remaining, 'Tavily remaining must follow the plan proof');
   }
-  const crawlProbe = await quotaProbe('crawl4ai', { plan: 'Free', credits: 500 }, { sent: 0 });
+  const crawlProbe = await quotaProbe(session, 'crawl4ai', { plan: 'Free', credits: 500 }, { sent: 0 });
   equal(crawlProbe.reading.remaining, undefined, 'Crawl4AI automatic quota must leave the balance unknown');
   equal(crawlProbe.reading.freeEligible, false, 'mixed Crawl4AI plan and purchased credits must not be guessed as free');
   ok(/free portion is not distinguishable/u.test(crawlProbe.reading.reason), 'Crawl4AI must explain the mixed balance');
@@ -220,7 +245,7 @@ const reject = async (run, code, message) => {
   ok(message === undefined || new RegExp(message, 'u').test(String(error.message ?? error)), `the message must mention: ${message}`);
 };
 
-invariant('C558', async () => {
+invariant('C558', async (session) => {
   const account = (overrides = {}) => ({
     current_plan: 'Researcher',
     plan_usage: 10,
@@ -238,13 +263,13 @@ invariant('C558', async () => {
     [account({ current_plan: 'Research' }), false],
   ];
   for (const [accountOverrides, expected] of rows) {
-    const { reading } = await quotaProbe('tavily', plan({ key: { usage: 10, limit: 100 }, account: accountOverrides }));
+    const { reading } = await quotaProbe(session, 'tavily', plan({ key: { usage: 10, limit: 100 }, account: accountOverrides }));
     equal(reading.freeEligible, expected, 'Tavily account-free eligibility must require explicit paygo disablement');
     equal(reading.access, expected ? 'account-free' : 'keyless', 'Tavily account access must follow the same proof');
   }
-  const keyExhausted = await quotaProbe('tavily', plan({ key: { usage: 100, limit: 100 }, account: account() }));
+  const keyExhausted = await quotaProbe(session, 'tavily', plan({ key: { usage: 100, limit: 100 }, account: account() }));
   equal(keyExhausted.reading.freeEligible, false, 'an exhausted Tavily key cap must not be free eligible');
-  const keyUnknown = await quotaProbe('tavily', plan({ key: { usage: 10, limit: null }, account: account() }));
+  const keyUnknown = await quotaProbe(session, 'tavily', plan({ key: { usage: 10, limit: null }, account: account() }));
   equal(keyUnknown.reading.freeEligible, false, 'an unknown Tavily key cap must not be free eligible');
 });
 
@@ -289,7 +314,7 @@ const FALLBACK_KEY = ['gate', 'fallback', 'not', 'a', 'key'].join('-');
 
 const withTavilyEnv = (run) => withEnv('TAVILY_API_KEY', FALLBACK_KEY, run);
 
-invariant('C422', async () => {
+invariant('C422', async (session) => {
   await withTavilyEnv(async () => {
     const seen = [];
     const resolveKey = createKeyResolver({
@@ -307,17 +332,21 @@ invariant('C422', async () => {
       [storeWins, 'Bearer from-store'],
       [blankStore, `Bearer ${FALLBACK_KEY}`],
     ]) {
-      await quotaProbe('tavily', plan(), { resolveKey: resolver, apiKeyEnv: 'TAVILY_API_KEY', authorization });
+      await quotaProbe(session, 'tavily', plan(), { resolveKey: resolver, apiKeyEnv: 'TAVILY_API_KEY', authorization });
     }
     same(seen, ['TAVILY_API_KEY'], 'the resolver must ask the store with the plain variable name first');
   });
 });
 
-invariant('C423', async () => {
+invariant('C423', async (session) => {
   await withTavilyEnv(async () => {
     for (const credentials of [{ resolve: async () => undefined }, undefined]) {
       const resolver = createKeyResolver(credentials === undefined ? {} : { credentials });
-      await quotaProbe('tavily', plan(), { resolveKey: resolver, apiKeyEnv: 'TAVILY_API_KEY', authorization: `Bearer ${FALLBACK_KEY}` });
+      await quotaProbe(session, 'tavily', plan(), {
+        resolveKey: resolver,
+        apiKeyEnv: 'TAVILY_API_KEY',
+        authorization: `Bearer ${FALLBACK_KEY}`,
+      });
     }
   });
 });
@@ -327,7 +356,7 @@ invariant('C424', async () => {
   equal(requireKey('present', 'Tavily API key'), 'present', 'a present key must be returned untouched');
 });
 
-invariant('C425', async () => {
+invariant('C425', async (session) => {
   const resolveKey = async () => undefined;
   const attempts = [
     [
@@ -357,9 +386,9 @@ invariant('C425', async () => {
     ],
   ];
   for (const [run, message] of attempts) {
-    const before = requests.length;
+    const before = session.requests.length;
     await reject(run, 'WEB_PROVIDER_CREDENTIAL_MISSING', message);
-    equal(requests.length - before, 0, 'a search without a key must not send a request');
+    equal(session.requests.length - before, 0, 'a search without a key must not send a request');
   }
 });
 
@@ -450,10 +479,10 @@ invariant('C543', async () => {
   equal(exaError.providerId, 'exa', 'Exa refusal must identify the provider');
 });
 
-invariant('C544', async () => {
+invariant('C544', async (session) => {
   const syntheticKey = 'gate-synthetic-key-not-a-real-secret';
   let confirmedRemaining = 0;
-  responder = (url) => {
+  session.responder = (url) => {
     const text = String(url);
     if (text.includes('/api/v1/quota')) {
       return quotaResponse(confirmedRemaining, 0, 5000);
@@ -461,10 +490,10 @@ invariant('C544', async () => {
     if (text.includes('/zhihu_search') || text.includes('/global_search')) {
       return assemblySearchBody('Manual Zhihu result');
     }
-    return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    return unexpectedRequest();
   };
   const attempt = async (run) => {
-    const before = requests.length;
+    const before = session.requests.length;
     let outcome;
     let error;
     try {
@@ -472,7 +501,7 @@ invariant('C544', async () => {
     } catch (caught) {
       error = caught;
     }
-    return { before, after: requests.length, outcome, error };
+    return { before, after: session.requests.length, outcome, error };
   };
   const expectBlocked = async (label, run) => {
     const result = await attempt(run);
@@ -532,8 +561,9 @@ invariant('C544', async () => {
       const result = await attempt(run);
       ok(result.error !== undefined, `${label} unexpectedly succeeded without a confirmed free route`);
       equal(
-        requests.slice(result.before).filter((request) => request.url.includes('/global_search') || request.url.includes('/zhihu_search'))
-          .length,
+        session.requests
+          .slice(result.before)
+          .filter((request) => request.url.includes('/global_search') || request.url.includes('/zhihu_search')).length,
         0,
         `${label} must probe quota on demand without sending a search`,
       );
@@ -542,20 +572,20 @@ invariant('C544', async () => {
       [['/content/global_search', '/content/zhihu_search'], 'unconfirmed manual Zhihu search must not send any request'],
       [['/search/online', '/fetch'], 'unconfirmed manual Crawl4AI calls must not send any request'],
     ]) {
-      equal(requests.filter((request) => patterns.some((pattern) => request.url.includes(pattern))).length, 0, label);
+      equal(session.requests.filter((request) => patterns.some((pattern) => request.url.includes(pattern))).length, 0, label);
     }
 
     confirmedRemaining = 1;
     clearProviderUsage('zhihu');
     const confirmedReading = await fetchProviderQuota('zhihu', {
-      settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL: 'https://developer.zhihu.com' } }),
+      settings: zhihuQuotaSettings,
       resolveKey: async () => syntheticKey,
       providers: undefined,
     });
     equal(confirmedReading.global?.remaining, 1, 'the confirmed quota probe must read one remaining credit');
-    const beforeConfirmed = requests.filter((request) => request.url.includes('/content/global_search')).length;
+    const beforeConfirmed = session.requests.filter((request) => request.url.includes('/content/global_search')).length;
     const confirmed = await attempt(() => registeredSearch.get('zhihu')?.search({ query: 'confirmed final quota probe', maxResults: 1 }));
-    const afterConfirmed = requests.filter((request) => request.url.includes('/content/global_search')).length;
+    const afterConfirmed = session.requests.filter((request) => request.url.includes('/content/global_search')).length;
     equal(confirmed.error, undefined, `confirmed final Zhihu credit must succeed, saw ${confirmed.error?.code ?? confirmed.error?.name}`);
     equal(afterConfirmed - beforeConfirmed, 1, 'confirmed final credit must send exactly one global Zhihu request');
     equal(confirmed.outcome?.sources?.[0]?.url, 'https://www.zhihu.com/question/1', 'confirmed credit must return the synthetic result');
@@ -564,7 +594,7 @@ invariant('C544', async () => {
     );
     const pendingQuota = [];
     const plannedQuota = [];
-    responder = (url) => {
+    session.responder = (url) => {
       const text = String(url);
       if (text.includes('/api/v1/quota')) {
         const snapshot = plannedQuota.shift() ?? confirmedRemaining;
@@ -575,7 +605,7 @@ invariant('C544', async () => {
       if (text.includes('/zhihu_search') || text.includes('/global_search')) {
         return assemblySearchBody('Manual Zhihu result');
       }
-      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+      return unexpectedRequest();
     };
     const releaseQuota = (index) => {
       const pending = pendingQuota[index];
@@ -588,7 +618,7 @@ invariant('C544', async () => {
       ok(pendingQuota.length >= count, 'the controlled quota probe never arrived');
     };
     const zhihuQuotaDeps = (now) => ({
-      settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL: 'https://developer.zhihu.com' } }),
+      settings: zhihuQuotaSettings,
       resolveKey: async () => syntheticKey,
       providers: undefined,
       now: () => now,
@@ -652,11 +682,11 @@ invariant('C544', async () => {
     const crossInitiatedAt = Date.UTC(2026, 0, 15, 15, 59, 50);
     let crossClock = crossInitiatedAt;
     const crossPreflight = createZhihuKeyPreflight({
-      settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL: 'https://developer.zhihu.com' } }),
+      settings: zhihuQuotaSettings,
       clock: () => crossClock,
     });
     let releaseCrossQuota;
-    responder = (url) =>
+    session.responder = (url) =>
       String(url).includes('/api/v1/quota')
         ? new Promise((resolve) => {
             releaseCrossQuota = () => resolve(quotaResponse(5));
@@ -671,23 +701,23 @@ invariant('C544', async () => {
     const beforeMidnight = await pendingHandle;
     ok(beforeMidnight !== null, 'a refresh initiated before midnight must use the initiation day bucket');
     beforeMidnight.release(beforeMidnight.token);
-    responder = () => jsonResponse({});
+    session.responder = () => jsonResponse({});
     const afterMidnight = await crossPreflight.beforeKey('zhihu', 'synthetic-zhihu-key', 'search', [{ query: 'hello' }]);
     ok(afterMidnight === null, 'yesterday quota must not appear in the today bucket');
   } finally {
-    responder = () => jsonResponse({});
+    session.responder = () => jsonResponse({});
     if (previousAllowPrivate === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
     else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousAllowPrivate;
     clearProviderUsage('zhihu');
   }
 });
 
-invariant('C547', async () => {
+invariant('C547', async (session) => {
   const baseURL = 'https://offline.invalid/tavily/identity';
   const t0 = 1_700_000_000_000;
   let currentKey = 'key-a';
   let payload = plan();
-  responder = () => jsonResponse(payload);
+  session.responder = () => jsonResponse(payload);
   const read = (apiKeyEnv, now) =>
     fetchProviderQuota('tavily', {
       settings: () => ({ tavily: { enabled: true, apiKeyEnv, baseURL } }),
@@ -696,33 +726,33 @@ invariant('C547', async () => {
       now: () => now,
       cacheTtlMs: 60_000,
     });
-  const before = requests.length;
+  const before = session.requests.length;
   const first = await read('REF_A', t0);
   equal(first.remaining, 870, 'the first resolved credential must own the first reading');
-  equal(requests.length - before, 1, 'the first reading must send one request');
+  equal(session.requests.length - before, 1, 'the first reading must send one request');
   currentKey = 'key-b';
   payload = plan({ key: { usage: 90, limit: 100 }, account: { plan_usage: '', plan_limit: 0 } });
   const swapped = await read('REF_A', t0 + 500);
   equal(swapped.remaining, 10, 'a changed credential value under the same reference must not reuse the old reading');
-  equal(requests.length - before, 2, 'a changed credential value must send a fresh request');
+  equal(session.requests.length - before, 2, 'a changed credential value must send a fresh request');
   const aliased = await read('REF_B', t0 + 600);
   equal(aliased.remaining, 10, 'an alias resolving to the same credential must share the reading');
-  equal(requests.length - before, 2, 'an alias resolving to the same credential must not send again');
+  equal(session.requests.length - before, 2, 'an alias resolving to the same credential must not send again');
   currentKey = 'key-a';
   payload = plan({ key: { usage: 7, limit: 100 }, account: { plan_usage: '', plan_limit: 0 } });
   const backAgain = await read('REF_A', t0 + 700);
   equal(backAgain.remaining, 870, 'returning to the first credential must restore its own reading without crossing accounts');
-  equal(requests.length - before, 2, 'returning to the first credential must reuse its cached reading');
+  equal(session.requests.length - before, 2, 'returning to the first credential must reuse its cached reading');
   currentKey = undefined;
   await reject(() => read('REF_A', t0 + 800), 'WEB_PROVIDER_UNAVAILABLE', 'Provider API key is not configured');
 });
 
-invariant('C552', async () => {
+invariant('C552', async (session) => {
   const baseURL = 'https://developer.zhihu.com';
   const fixedNow = Date.now();
   const identityOf = (key) => quotaIdentityFor('zhihu', baseURL, key);
   const remainingByKey = { 'key-a': 1, 'key-b': 0 };
-  responder = zhihuRemainingResponder(remainingByKey);
+  session.responder = zhihuRemainingResponder(remainingByKey);
   const preflight = createZhihuKeyPreflight({
     settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL } }),
     clock: () => fixedNow,
@@ -737,9 +767,9 @@ invariant('C552', async () => {
   ];
   for (const row of rows) {
     remainingByKey[row.key] = row.remaining;
-    const before = requests.length;
+    const before = session.requests.length;
     const handle = await attemptKey(row.key);
-    equal(sentTo(before, '/api/v1/quota', `Bearer ${row.key}`), row.probes, row.label);
+    equal(sentTo(session, before, '/api/v1/quota', `Bearer ${row.key}`), row.probes, row.label);
     if (row.reserved === 'commit') {
       ok(handle !== null, 'a funded credential must be reserved on its turn');
       handle.commit(handle.token);
@@ -762,11 +792,11 @@ invariant('C552', async () => {
     1,
     'a released failure must not restore or spend the bucket',
   );
-  const beforeFailureRetry = requests.length;
+  const beforeFailureRetry = session.requests.length;
   const afterFailure = await attemptKey('key-b');
   equal(afterFailure, null, 'failure isolation must keep the credential blocked during cooldown');
-  equal(sentTo(beforeFailureRetry, '/api/v1/quota', 'Bearer key-b'), 0, 'a cooling credential must not be probed again');
-  responder = () => jsonResponse({});
+  equal(sentTo(session, beforeFailureRetry, '/api/v1/quota', 'Bearer key-b'), 0, 'a cooling credential must not be probed again');
+  session.responder = () => jsonResponse({});
   const firstObservation = nextUsageObservation();
   const secondObservation = nextUsageObservation();
   recordZhihuQuotaObservations([{ bucket: 'global', remaining: 10, freeEligible: true }], firstObservation, fixedNow, identityOf('key-a'));
@@ -804,8 +834,9 @@ const makeAssemblyZhihu = (keysByRef) => {
   });
   return search.get('zhihu');
 };
-const sentTo = (since, urlPart, authorization) =>
-  requests.slice(since).filter((entry) => entry.url.includes(urlPart) && entry.headers.get('authorization') === authorization).length;
+const sentTo = (session, since, urlPart, authorization) =>
+  session.requests.slice(since).filter((entry) => entry.url.includes(urlPart) && entry.headers.get('authorization') === authorization)
+    .length;
 const quotaResponse = (globalRemaining, siteRemaining = globalRemaining, globalUsed = 5000 - globalRemaining) =>
   jsonResponse({
     Code: 0,
@@ -815,7 +846,7 @@ const quotaResponse = (globalRemaining, siteRemaining = globalRemaining, globalU
     ],
   });
 const zhihuRemainingResponder = (remainingByKey) => (url, init) => {
-  if (!String(url).includes('/api/v1/quota')) return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+  if (!String(url).includes('/api/v1/quota')) return unexpectedRequest();
   const key = new Headers(init?.headers).get('authorization') === 'Bearer key-a' ? 'key-a' : 'key-b';
   return quotaResponse(remainingByKey[key]);
 };
@@ -847,7 +878,7 @@ const runAssemblySearch = async (provider, query = 'rotation assembly probe') =>
   }
 };
 
-invariant('C553', async () => {
+invariant('C553', async (session) => {
   const assemblyKeys = { ZHIHU_API_KEY: 'key-a' };
   const previousAllowPrivate = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
   process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = '0';
@@ -855,69 +886,69 @@ invariant('C553', async () => {
     clearProviderUsage('zhihu');
     assemblyKeys.ZHIHU_API_KEY = 'key-a';
     assemblyKeys.ZHIHU_API_KEY_2 = 'key-b';
-    responder = (url, init) => {
+    session.responder = (url, init) => {
       const authorization = new Headers(init?.headers).get('authorization');
       if (String(url).includes('/api/v1/quota')) return quotaResponse(authorization === 'Bearer key-a' ? 0 : 5);
       if (String(url).includes('/global_search')) return assemblySearchBody();
-      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+      return unexpectedRequest();
     };
     let provider = makeAssemblyZhihu(assemblyKeys);
-    let before = requests.length;
+    let before = session.requests.length;
     let result = await runAssemblySearch(provider);
     ok(
       result.error === undefined,
       `zero-balance first key must rotate to the funded second key, saw ${result.error?.code ?? result.error}`,
     );
-    equal(sentTo(before, '/global_search', 'Bearer key-a'), 0, 'a zero-balance key must not be sent a search');
-    equal(sentTo(before, '/global_search', 'Bearer key-b'), 1, 'the funded second key must receive exactly one search');
-    equal(sentTo(before, '/api/v1/quota', 'Bearer key-a'), 1, 'the first key turn must probe its quota once');
-    equal(sentTo(before, '/api/v1/quota', 'Bearer key-b'), 1, 'the second key turn must probe its quota once');
+    equal(sentTo(session, before, '/global_search', 'Bearer key-a'), 0, 'a zero-balance key must not be sent a search');
+    equal(sentTo(session, before, '/global_search', 'Bearer key-b'), 1, 'the funded second key must receive exactly one search');
+    equal(sentTo(session, before, '/api/v1/quota', 'Bearer key-a'), 1, 'the first key turn must probe its quota once');
+    equal(sentTo(session, before, '/api/v1/quota', 'Bearer key-b'), 1, 'the second key turn must probe its quota once');
     clearProviderUsage('zhihu');
-    responder = (url, init) => {
+    session.responder = (url, init) => {
       const authorization = new Headers(init?.headers).get('authorization');
       if (String(url).includes('/api/v1/quota'))
         return authorization === 'Bearer key-a' ? jsonResponse({ error: 'quota down' }, 500) : quotaResponse(5);
       if (String(url).includes('/global_search')) return assemblySearchBody();
-      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+      return unexpectedRequest();
     };
     provider = makeAssemblyZhihu(assemblyKeys);
-    before = requests.length;
+    before = session.requests.length;
     result = await runAssemblySearch(provider);
     ok(
       result.error === undefined,
       `unknown first-key quota must rotate to the funded second key, saw ${result.error?.code ?? result.error}`,
     );
-    equal(sentTo(before, '/global_search', 'Bearer key-a'), 0, 'an unverified key must not be sent a search');
+    equal(sentTo(session, before, '/global_search', 'Bearer key-a'), 0, 'an unverified key must not be sent a search');
     equal(
-      sentTo(before, '/global_search', 'Bearer key-b'),
+      sentTo(session, before, '/global_search', 'Bearer key-b'),
       1,
       'the funded second key must receive the search when the first is unverified',
     );
     delete assemblyKeys.ZHIHU_API_KEY_2;
     clearProviderUsage('zhihu');
-    responder = (url) => {
+    session.responder = (url) => {
       if (String(url).includes('/api/v1/quota')) return quotaResponse(5);
       if (String(url).includes('/global_search')) return assemblySearchBody();
-      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+      return unexpectedRequest();
     };
     provider = makeAssemblyZhihu(assemblyKeys);
     await fetchProviderQuota('zhihu', {
-      settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL: 'https://developer.zhihu.com' } }),
+      settings: zhihuQuotaSettings,
       resolveKey: async () => 'key-a',
       providers: undefined,
     });
-    before = requests.length;
+    before = session.requests.length;
     result = await runAssemblySearch(provider);
     ok(result.error === undefined, `a trusted positive first key must search directly, saw ${result.error?.code ?? result.error}`);
-    equal(sentTo(before, '/api/v1/quota', 'Bearer key-a'), 0, 'a trusted bucket must not add a quota probe to a normal request');
-    equal(sentTo(before, '/global_search', 'Bearer key-a'), 1, 'a trusted positive first key must send exactly one search');
+    equal(sentTo(session, before, '/api/v1/quota', 'Bearer key-a'), 0, 'a trusted bucket must not add a quota probe to a normal request');
+    equal(sentTo(session, before, '/global_search', 'Bearer key-a'), 1, 'a trusted positive first key must send exactly one search');
     assemblyKeys.ZHIHU_API_KEY_2 = 'key-b';
     clearProviderUsage('zhihu');
-    responder = (url, init) => {
+    session.responder = (url, init) => {
       const authorization = new Headers(init?.headers).get('authorization');
       if (String(url).includes('/api/v1/quota')) return quotaResponse(authorization === 'Bearer key-a' ? 0 : 5);
       if (String(url).includes('/global_search')) return assemblySearchBody();
-      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+      return unexpectedRequest();
     };
     const directProviders = createProviders({
       settings: () =>
@@ -943,13 +974,13 @@ invariant('C553', async () => {
   } finally {
     if (previousAllowPrivate === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
     else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousAllowPrivate;
-    responder = () => jsonResponse({});
+    session.responder = () => jsonResponse({});
     delete assemblyKeys.ZHIHU_API_KEY_2;
     clearProviderUsage('zhihu');
   }
 });
 
-invariant('C554', async () => {
+invariant('C554', async (session) => {
   const assemblyKeys = { ZHIHU_API_KEY: 'key-a' };
   const previousAllowPrivate = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
   process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = '0';
@@ -960,10 +991,10 @@ invariant('C554', async () => {
     clearProviderUsage('zhihu');
     const pendingQuota = [];
     const pendingSearch = [];
-    responder = (url) => {
+    session.responder = (url) => {
       if (String(url).includes('/api/v1/quota')) return new Promise((resolve) => pendingQuota.push(resolve));
       if (String(url).includes('/global_search')) return new Promise((resolve) => pendingSearch.push(resolve));
-      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+      return unexpectedRequest();
     };
     let provider = makeAssemblyZhihu(assemblyKeys);
     const first = runAssemblySearch(provider);
@@ -992,58 +1023,58 @@ invariant('C554', async () => {
     );
     assemblyKeys.ZHIHU_API_KEY_2 = 'key-b';
     clearProviderUsage('zhihu');
-    responder = (url, init) => {
+    session.responder = (url, init) => {
       const authorization = new Headers(init?.headers).get('authorization');
       if (String(url).includes('/api/v1/quota')) return authorization === 'Bearer key-a' ? quotaResponse(5, 0) : quotaResponse(5, 5);
       if (String(url).includes('/global_search')) return assemblySearchBody();
-      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+      return unexpectedRequest();
     };
     provider = makeAssemblyZhihu(assemblyKeys);
-    let before = requests.length;
+    let before = session.requests.length;
     let result = await runAssemblySearch(provider, '知乎问题');
     ok(result.error === undefined, `a partial two-bucket reserve must release and rotate, saw ${result.error?.code ?? result.error}`);
-    equal(sentTo(before, '/global_search', 'Bearer key-a'), 0, 'a key missing one bucket must not be sent a search');
-    equal(sentTo(before, '/global_search', 'Bearer key-b'), 1, 'the complete second key must receive the search');
+    equal(sentTo(session, before, '/global_search', 'Bearer key-a'), 0, 'a key missing one bucket must not be sent a search');
+    equal(sentTo(session, before, '/global_search', 'Bearer key-b'), 1, 'the complete second key must receive the search');
     equal(
       readQuotaBucket('zhihu', 'global', beijingDayKey(Date.now()), zhihuIdentity('key-a'))?.remaining,
       5,
       'the released partial global reserve must not spend the first key bucket',
     );
     clearProviderUsage('zhihu');
-    responder = (url, init) => {
+    session.responder = (url, init) => {
       const authorization = new Headers(init?.headers).get('authorization');
       if (String(url).includes('/api/v1/quota')) return quotaResponse(authorization === 'Bearer key-a' ? 5 : 0);
       if (String(url).includes('/global_search')) {
         return authorization === 'Bearer key-a' ? jsonResponse({ Code: 429, Message: 'rate limited' }, 429) : assemblySearchBody();
       }
-      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+      return unexpectedRequest();
     };
     provider = makeAssemblyZhihu(assemblyKeys);
-    before = requests.length;
+    before = session.requests.length;
     result = await runAssemblySearch(provider);
     ok(result.error !== undefined, 'an exhausted second key must not be sent after the first key fails');
-    equal(sentTo(before, '/global_search', 'Bearer key-a'), 1, 'the first key attempt must be the only search sent');
-    equal(sentTo(before, '/global_search', 'Bearer key-b'), 0, 'the exhausted second key must not receive a search');
-    before = requests.length;
+    equal(sentTo(session, before, '/global_search', 'Bearer key-a'), 1, 'the first key attempt must be the only search sent');
+    equal(sentTo(session, before, '/global_search', 'Bearer key-b'), 0, 'the exhausted second key must not receive a search');
+    before = session.requests.length;
     result = await runAssemblySearch(provider);
     ok(result.error !== undefined, 'a resting first key with an exhausted second key must not send');
-    equal(sentTo(before, '/global_search', 'Bearer key-a'), 0, 'a resting first key must not be retried immediately');
-    equal(sentTo(before, '/global_search', 'Bearer key-b'), 0, 'an exhausted second key must stay unsent on the next call');
-    equal(sentTo(before, '/api/v1/quota', 'Bearer key-b'), 0, 'a trusted zero bucket must not be revived by a fresh probe');
+    equal(sentTo(session, before, '/global_search', 'Bearer key-a'), 0, 'a resting first key must not be retried immediately');
+    equal(sentTo(session, before, '/global_search', 'Bearer key-b'), 0, 'an exhausted second key must stay unsent on the next call');
+    equal(sentTo(session, before, '/api/v1/quota', 'Bearer key-b'), 0, 'a trusted zero bucket must not be revived by a fresh probe');
   } finally {
     if (previousAllowPrivate === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
     else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousAllowPrivate;
-    responder = () => jsonResponse({});
+    session.responder = () => jsonResponse({});
     delete assemblyKeys.ZHIHU_API_KEY_2;
     clearProviderUsage('zhihu');
   }
 });
 
-invariant('C555', async () => {
+invariant('C555', async (session) => {
   const baseURL = 'https://developer.zhihu.com';
   const fixedNow = Date.now();
   const remainingByKey = { 'key-a': 1, 'key-b': 1 };
-  responder = zhihuRemainingResponder(remainingByKey);
+  session.responder = zhihuRemainingResponder(remainingByKey);
   const preflight = createZhihuKeyPreflight({
     settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL } }),
     clock: () => fixedNow,
@@ -1085,7 +1116,7 @@ invariant('C555', async () => {
     const displayB2 = await fetchFor('key-b', fixedNow + 62_000);
     equal(displayB2.global.remaining, 90, 'the tightened shared balance must cap the other key display');
   } finally {
-    responder = () => jsonResponse({});
+    session.responder = () => jsonResponse({});
     clearProviderUsage('zhihu');
   }
 });
@@ -1130,7 +1161,7 @@ invariant('C556', async () => {
   }
 });
 
-invariant('C557', async () => {
+invariant('C557', async (session) => {
   const baseURL = 'https://developer.zhihu.com';
   const values = { ZHIHU_KEY: 'key-one', ZHIHU_KEY_2: 'key-two' };
   const resolveKey = Object.assign(async (reference) => values[reference], {
@@ -1149,30 +1180,30 @@ invariant('C557', async () => {
     ['slot1 uses the base reference', 1, 1, 'key-one'],
   ];
   for (const [label, slot, expectedSlot, expectedKey] of rows) {
-    responder = () => quotaResponse(5);
-    const before = requests.length;
+    session.responder = () => quotaResponse(5);
+    const before = session.requests.length;
     const reading = await read(slot);
     equal(reading.slot, expectedSlot, `${label}: response must retain the requested slot`);
     equal(reading.global?.remaining, 5, `${label}: the public global bucket must be returned`);
-    equal(requests.length - before, 1, `${label}: exactly one read-only request must be sent`);
-    equal(requests.at(-1).headers.get('authorization'), `Bearer ${expectedKey}`, `${label}: the requested slot key must be used`);
+    equal(session.requests.length - before, 1, `${label}: exactly one read-only request must be sent`);
+    equal(session.requests.at(-1).headers.get('authorization'), `Bearer ${expectedKey}`, `${label}: the requested slot key must be used`);
   }
-  responder = () => quotaResponse(5);
-  const cachedBefore = requests.length;
+  session.responder = () => quotaResponse(5);
+  const cachedBefore = session.requests.length;
   const cached = await read(2);
   equal(cached.cached, true, 'a repeated slot read must use the slot cache');
-  equal(requests.length, cachedBefore, 'a slot cache hit must send nothing');
+  equal(session.requests.length, cachedBefore, 'a slot cache hit must send nothing');
   values.ZHIHU_KEY_2 = 'key-three';
-  responder = () => quotaResponse(4);
+  session.responder = () => quotaResponse(4);
   const changed = await read(2, 1_700_000_000_500);
   equal(changed.cached, undefined, 'a changed same-reference key must not reuse the old slot cache');
-  equal(requests.at(-1).headers.get('authorization'), 'Bearer key-three', 'a changed key must be read from its own slot');
+  equal(session.requests.at(-1).headers.get('authorization'), 'Bearer key-three', 'a changed key must be read from its own slot');
   for (const [label, providerId, slot, resolveKeyOverride] of [
     ['missing slot', 'tavily', 2, async () => undefined],
     ['out-of-range slot', 'tavily', 9],
     ['unsupported provider', 'anysearch', 1],
   ]) {
-    const before = requests.length;
+    const before = session.requests.length;
     const reading = await readSlotQuota(providerId, {
       baseURL: `https://${providerId}.invalid`,
       apiKeyEnv: `${providerId.toUpperCase()}_KEY`,
@@ -1180,16 +1211,16 @@ invariant('C557', async () => {
       slot,
     });
     ok(reading.ok === false && ['unconfigured', 'rejected'].includes(reading.status), `${label}: must return a non-success status`);
-    equal(requests.length, before, `${label}: must not send a request`);
+    equal(session.requests.length, before, `${label}: must not send a request`);
   }
   for (const providerId of ['keenable', 'crawl4ai', 'zhihu', 'tavily', 'firecrawl']) {
-    const before = requests.length;
+    const before = session.requests.length;
     const reading = await readSlotQuota(providerId, {
       baseURL: 'https://wrong.invalid',
       slot: 1,
     });
     equal(reading.status, 'rejected', `${providerId} slot reads must reject a non-official host`);
-    equal(requests.length, before, `${providerId} rejection must send nothing`);
+    equal(session.requests.length, before, `${providerId} rejection must send nothing`);
   }
   const official = [
     {
@@ -1250,15 +1281,15 @@ invariant('C557', async () => {
     },
   ];
   for (const row of official) {
-    responder = () => jsonResponse(row.body);
-    const before = requests.length;
+    session.responder = () => jsonResponse(row.body);
+    const before = session.requests.length;
     const reading = await readSlotQuota(row.providerId, { ...row, slot: 1 });
-    equal(requests.length - before, 1, `${row.providerId} official billing must send exactly one request`);
-    equal(requests.at(-1).headers.get(row.header), row.authorization, `${row.providerId} must use the documented auth header`);
+    equal(session.requests.length - before, 1, `${row.providerId} official billing must send exactly one request`);
+    equal(session.requests.at(-1).headers.get(row.header), row.authorization, `${row.providerId} must use the documented auth header`);
     equal(reading.freeEligible, false, `${row.providerId} slot reading must not promise free quota`);
     assertSlotFields(reading, row.expected, row.providerId);
   }
-  responder = () => jsonResponse({ account: { balance: { available: { amount: 9 } } } });
+  session.responder = () => jsonResponse({ account: { balance: { available: { amount: 9 } } } });
   const unknownCurrency = await readSlotQuota('keenable', {
     baseURL: 'https://api.keenable.ai',
     slot: 1,
@@ -1266,8 +1297,8 @@ invariant('C557', async () => {
   equal(unknownCurrency.remaining, undefined, 'an unknown Keenable currency must not expose an unlabeled amount');
   equal(unknownCurrency.unit, undefined, 'an unknown Keenable currency must not be guessed');
   equal(unknownCurrency.unconfirmed, true, 'an unknown Keenable balance shape must stay connected-unconfirmed');
-  responder = () => quotaResponse(3);
-  const legacyBefore = requests.length;
+  session.responder = () => quotaResponse(3);
+  const legacyBefore = session.requests.length;
   const legacy = await fetchProviderQuota('zhihu', {
     settings: () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_KEY', baseURL } }),
     resolveKey,
@@ -1275,7 +1306,7 @@ invariant('C557', async () => {
   });
   equal(legacy.slot, undefined, 'the no-slot entry must keep the legacy response shape');
   equal(legacy.global?.remaining, 3, 'the no-slot entry must keep returning the normal quota');
-  equal(requests.length - legacyBefore, 1, 'the no-slot entry must keep its existing one-request behavior');
+  equal(session.requests.length - legacyBefore, 1, 'the no-slot entry must keep its existing one-request behavior');
 });
 
 const KEENABLE_FIXED_NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
@@ -1349,10 +1380,10 @@ const keenableProviderFor = (envName, baseURL = 'https://api.keenable.ai') =>
 const routeKeenableMeta = (usageBody, billingBody) => (url) => {
   if (String(url).includes('/v1/usage')) return jsonResponse(usageBody);
   if (String(url).includes('/v1/billing')) return jsonResponse(billingBody);
-  return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+  return unexpectedRequest();
 };
-const keenableCallsSince = (start) =>
-  requests.slice(start).map((request) => ({
+const keenableCallsSince = (session, start) =>
+  session.requests.slice(start).map((request) => ({
     path: new URL(request.url).pathname,
     keyed: request.headers.has('x-api-key'),
   }));
@@ -1385,10 +1416,10 @@ const assertKeenableLedger = (calls, label, expected) => {
   );
 };
 
-invariant('C559', async () => {
+invariant('C559', async (session) => {
   const fixedNow = KEENABLE_FIXED_NOW;
 
-  responder = routeKeenableMeta(keenableUsage(98_999), keenableBilling());
+  session.responder = routeKeenableMeta(keenableUsage(98_999), keenableBilling());
   const directPreflight = createKeenableKeyPreflight({ settings: keenablePreflightSettings(), clock: () => fixedNow });
   const handles = await Promise.all([
     directPreflight.beforeKey('synthetic-keenable-a', 'search', [{ query: 'synthetic', maxResults: 10 }]),
@@ -1400,7 +1431,7 @@ invariant('C559', async () => {
   const afterCommit = await directPreflight.beforeKey('synthetic-keenable-a', 'search', [{ query: 'synthetic', maxResults: 10 }]);
   equal(afterCommit, null, 'a committed unit at the Keenable safety margin must not be reused');
 
-  responder = routeKeenableMeta(keenableUsage(99_000), keenableBilling());
+  session.responder = routeKeenableMeta(keenableUsage(99_000), keenableBilling());
   const marginPreflight = createKeenableKeyPreflight({ settings: keenablePreflightSettings(), clock: () => fixedNow });
   equal(
     await marginPreflight.beforeKey('synthetic-keenable-c', 'search', [{ query: 'synthetic', maxResults: 10 }]),
@@ -1408,7 +1439,7 @@ invariant('C559', async () => {
     'Keenable inside the safety margin must return null for anonymous fallback',
   );
 
-  responder = routeKeenableMeta(
+  session.responder = routeKeenableMeta(
     keenableUsage(5),
     keenableBilling([
       { ...keenablePrice('search.pro', '0.004'), source: 'contract' },
@@ -1446,12 +1477,12 @@ invariant('C559', async () => {
         usage: { sku: 'fetch.live', amount: 1, credits: 1, paid: false, credits_remaining: 99994 },
       });
     }
-    return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+    return unexpectedRequest();
   };
   const realNow = new Date();
 
   await withEnv('C559_KEENABLE_KEY', 'synthetic-keenable-provider-key', async () => {
-    responder = routeBusiness(keenableUsage(5, realNow.getTime()));
+    session.responder = routeBusiness(keenableUsage(5, realNow.getTime()));
     const provider = keenableProviderFor('C559_KEENABLE_KEY');
     const searched = await provider.search({ query: 'synthetic', maxResults: 10 });
     equal(searched.sources.length, 1, 'the eligible Keenable search must return mapped sources');
@@ -1468,7 +1499,7 @@ invariant('C559', async () => {
 
   businessCalls.length = 0;
   await withEnv('C559_KEENABLE_KEY_2', 'synthetic-keenable-exhausted-key', async () => {
-    responder = routeBusiness(keenableUsage(100_000, realNow.getTime()));
+    session.responder = routeBusiness(keenableUsage(100_000, realNow.getTime()));
     const searched = await keenableProviderFor('C559_KEENABLE_KEY_2').search({ query: 'synthetic', maxResults: 10 });
     equal(searched.sources.length, 1, 'the exhausted Keenable search must fall back once to anonymous');
     equal(businessCalls.length, 1, 'the exhausted Keenable search must send exactly one anonymous fallback');
@@ -1478,8 +1509,9 @@ invariant('C559', async () => {
 
   businessCalls.length = 0;
   await withEnv('C559_KEENABLE_KEY_3', 'synthetic-keenable-custom-key', async () => {
-    responder = routeBusiness(keenableUsage(5, realNow.getTime()));
-    const probeCount = () => requests.filter((request) => request.url.includes('/v1/usage') || request.url.includes('/v1/billing')).length;
+    session.responder = routeBusiness(keenableUsage(5, realNow.getTime()));
+    const probeCount = () =>
+      session.requests.filter((request) => request.url.includes('/v1/usage') || request.url.includes('/v1/billing')).length;
     const probesBefore = probeCount();
     const searched = await keenableProviderFor('C559_KEENABLE_KEY_3', 'https://wrong.invalid').search({
       query: 'synthetic',
@@ -1492,7 +1524,7 @@ invariant('C559', async () => {
     equal(probeCount(), probesBefore, 'a custom Keenable address must not receive account probes');
   });
   clearProviderUsage('keenable');
-  responder = routeKeenableMeta(keenableUsage(5), keenableBilling());
+  session.responder = routeKeenableMeta(keenableUsage(5), keenableBilling());
   const releasePreflight = createKeenableKeyPreflight({ settings: keenablePreflightSettings(), clock: () => fixedNow });
   const releaseRequest = { query: 'synthetic', maxResults: 10, freeAccess: 'keyless' };
   const timedOut = await releasePreflight.beforeKey('synthetic-keenable-timeout', 'search', [releaseRequest]);
@@ -1506,15 +1538,15 @@ invariant('C559', async () => {
   const quotaHandled = await quotaPreflight.beforeKey('synthetic-keenable-quota-a', 'search', [quotaRequest]);
   ok(quotaHandled !== null, 'the quota case must reserve before the rate-limit case');
   quotaHandled.release(quotaHandled.token, Object.assign(new Error('rate limited'), { status: 429 }));
-  const requestsBeforeShared = requests.length;
+  const requestsBeforeShared = session.requests.length;
   const otherKeyRequest = { query: 'synthetic', maxResults: 10, freeAccess: 'keyless' };
   const otherKey = await quotaPreflight.beforeKey('synthetic-keenable-quota-b', 'search', [otherKeyRequest]);
   equal(otherKey, null, 'an organization quota failure must not be evaded by rotating keys');
-  equal(requests.length, requestsBeforeShared, 'a shared quota block must not probe or send for another key');
-  responder = () => jsonResponse({});
+  equal(session.requests.length, requestsBeforeShared, 'a shared quota block must not probe or send for another key');
+  session.responder = () => jsonResponse({});
 });
 
-invariant('C572', async () => {
+invariant('C572', async (session) => {
   const originalNow = Date.now;
   let now = Date.UTC(2026, 11, 14, 12, 0, 0);
   Date.now = () => now;
@@ -1532,7 +1564,7 @@ invariant('C572', async () => {
     clearProviderUsage('keenable');
     now = Date.UTC(2026, 11, 14, 12, 0, 0);
     let paidSearchSeen = false;
-    responder = (url) => {
+    session.responder = (url) => {
       const path = new URL(String(url)).pathname;
       if (path === '/v1/usage') return jsonResponse(usage());
       if (path === '/v1/billing') return jsonResponse(keenableBilling());
@@ -1543,15 +1575,15 @@ invariant('C572', async () => {
         paidSearchSeen = true;
         return jsonResponse(searchPayload(paid));
       }
-      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+      return unexpectedRequest();
     };
     await withEnv('C572_KEY', 'synthetic-keenable-paid-key', async () => {
       await withEnv('C572_KEY_2', 'synthetic-keenable-paid-key-2', async () => {
         const provider = keenableProviderFor('C572_KEY', 'https://api.keenable.ai/');
-        let start = requests.length;
+        let start = session.requests.length;
         const first = await provider.search({ query: 'paid conflict first', maxResults: 5 });
         equal(first.sources.length, 1, 'the search carrying usage.paid=true must still return its successful result');
-        let calls = keenableCallsSince(start);
+        let calls = keenableCallsSince(session, start);
         assertKeenableLedger(calls, 'C572 the first search must use one keyed business request and two keyed probes', {
           keyed: 3,
           probes: 2,
@@ -1559,26 +1591,26 @@ invariant('C572', async () => {
           billing: 1,
           searchKeyed: 1,
         });
-        start = requests.length;
+        start = session.requests.length;
         const second = await provider.search({ query: 'paid conflict second', maxResults: 5 });
         equal(second.sources.length, 1, 'the later search must succeed anonymously after a paid response');
-        calls = keenableCallsSince(start);
+        calls = keenableCallsSince(session, start);
         assertKeenableLedger(calls, 'C572 a paid response must seal every shared key candidate for later searches', {
           searchPublic: 1,
         });
-        start = requests.length;
+        start = session.requests.length;
         const fetched = await provider.fetch({ url: 'https://example.com/after-paid' });
         ok(String(fetched.body?.content ?? '').includes('fetched ok'), 'the fetch after a paid search must succeed anonymously');
-        calls = keenableCallsSince(start);
+        calls = keenableCallsSince(session, start);
         assertKeenableLedger(calls, 'C572 a paid search must seal shared keys for fetch as well', {
           fetchPublic: 1,
         });
         process.env.C572_KEY = 'synthetic-keenable-rotated-key';
         const fresh = keenableProviderFor('C572_KEY', 'https://api.keenable.ai/');
-        start = requests.length;
+        start = session.requests.length;
         const rotated = await fresh.search({ query: 'paid conflict rotated key', maxResults: 5 });
         equal(rotated.sources.length, 1, 'a fresh provider with a rotated key must still succeed anonymously');
-        calls = keenableCallsSince(start);
+        calls = keenableCallsSince(session, start);
         assertKeenableLedger(calls, 'C572 a rotated key in a fresh provider must not reopen keyed requests', {
           searchPublic: 1,
         });
@@ -1587,7 +1619,7 @@ invariant('C572', async () => {
     clearProviderUsage('keenable');
     now = Date.UTC(2026, 11, 15, 12, 0, 0);
     let keyedFetchSeen = false;
-    responder = (url) => {
+    session.responder = (url) => {
       const path = new URL(String(url)).pathname;
       if (path === '/v1/usage') return jsonResponse(usage());
       if (path === '/v1/billing') return jsonResponse(keenableBilling());
@@ -1598,18 +1630,18 @@ invariant('C572', async () => {
         keyedFetchSeen = true;
         return jsonResponse(fetchPayload(paid, true));
       }
-      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+      return unexpectedRequest();
     };
     await withEnv('C572_KEY', 'synthetic-keenable-fetch-key', async () => {
       await withEnv('C572_KEY_2', undefined, async () => {
         const provider = keenableProviderFor('C572_KEY');
-        let start = requests.length;
+        let start = session.requests.length;
         const fetched = await provider.fetch({ url: 'https://example.com/nested-paid' });
         ok(
           String(fetched.body?.content ?? '').includes('fetched ok'),
           'the fetch whose page usage carries paid=true must return its successful result',
         );
-        let calls = keenableCallsSince(start);
+        let calls = keenableCallsSince(session, start);
         assertKeenableLedger(calls, 'C572 the first fetch must use one keyed business request', {
           keyed: 3,
           probes: 2,
@@ -1617,20 +1649,20 @@ invariant('C572', async () => {
           billing: 1,
           fetchKeyed: 1,
         });
-        start = requests.length;
+        start = session.requests.length;
         const searched = await provider.search({ query: 'after nested fetch paid', maxResults: 5 });
         equal(searched.sources.length, 1, 'a nested fetch paid response must leave search available anonymously');
-        calls = keenableCallsSince(start);
+        calls = keenableCallsSince(session, start);
         assertKeenableLedger(calls, 'C572 a nested fetch paid response must seal shared keys for search', {
           searchPublic: 1,
         });
-        start = requests.length;
+        start = session.requests.length;
         const fetchedAgain = await provider.fetch({ url: 'https://example.com/after-nested-paid' });
         ok(
           String(fetchedAgain.body?.content ?? '').includes('fetched ok'),
           'the later fetch must succeed anonymously after a nested paid response',
         );
-        calls = keenableCallsSince(start);
+        calls = keenableCallsSince(session, start);
         assertKeenableLedger(calls, 'C572 a nested fetch paid response must seal shared keys for later fetch', {
           fetchPublic: 1,
         });
@@ -1645,7 +1677,7 @@ invariant('C572', async () => {
         let delayedUsageStarted = false;
         let releaseUsage;
         let keyedSearchSeen = 0;
-        responder = (url, init) => {
+        session.responder = (url, init) => {
           const path = new URL(String(url)).pathname;
           const key = new Headers(init?.headers).get('x-api-key');
           if (path === '/v1/usage') {
@@ -1664,11 +1696,11 @@ invariant('C572', async () => {
             return jsonResponse(searchPayload(paid));
           }
           if (path === '/v1/search/public') return jsonResponse(searchPayload(false));
-          return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+          return unexpectedRequest();
         };
         const providerA = keenableProviderFor('C572_INFLIGHT_A');
         const providerB = keenableProviderFor('C572_INFLIGHT_B');
-        const startB = requests.length;
+        const startB = session.requests.length;
         const pendingB = providerB.search({ query: 'in flight delayed probe', maxResults: 5 });
         for (let spins = 0; spins < 10000 && !delayedUsageStarted; spins += 1) {
           await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1676,10 +1708,10 @@ invariant('C572', async () => {
         ok(delayedUsageStarted && releaseUsage !== undefined, 'the second in-flight search must wait on the delayed usage probe');
         const firstA = await providerA.search({ query: 'paid conflicts while second waits', maxResults: 5 });
         equal(firstA.sources.length, 1, 'the paid response call must still return its successful result');
-        const conflictAt = requests.length;
+        const conflictAt = session.requests.length;
         equal(keyedSearchSeen, 1, 'the paid response call must not be retried before the in-flight call settles');
         ok(
-          requests
+          session.requests
             .slice(startB, conflictAt)
             .some((request) => new URL(request.url).pathname === '/v1/usage' && request.headers.get('x-api-key') === keyB),
           'the delayed in-flight call must already have sent its usage probe before the paid conflict',
@@ -1687,7 +1719,7 @@ invariant('C572', async () => {
         releaseUsage();
         const secondB = await pendingB;
         equal(secondB.sources.length, 1, 'the in-flight search must still resolve through the anonymous fallback');
-        const postConflict = keenableCallsSince(conflictAt);
+        const postConflict = keenableCallsSince(session, conflictAt);
         assertKeenableLedger(postConflict, 'C572 an in-flight call must not send keyed requests after the paid conflict', {
           searchPublic: 1,
         });
@@ -1697,7 +1729,7 @@ invariant('C572', async () => {
     clearProviderUsage('keenable');
     now = Date.UTC(2026, 11, 31, 23, 59, 0);
     let keyedSearches = 0;
-    responder = (url) => {
+    session.responder = (url) => {
       const path = new URL(String(url)).pathname;
       if (path === '/v1/usage') return jsonResponse(usage());
       if (path === '/v1/billing') return jsonResponse(keenableBilling());
@@ -1707,28 +1739,28 @@ invariant('C572', async () => {
         keyedSearches += 1;
         return jsonResponse(searchPayload(paid));
       }
-      return jsonResponse({ error: 'unexpected synthetic request' }, 599);
+      return unexpectedRequest();
     };
     await withEnv('C572_KEY', 'synthetic-keenable-month-key', async () => {
       await withEnv('C572_KEY_2', undefined, async () => {
         const provider = keenableProviderFor('C572_KEY');
-        let start = requests.length;
+        let start = session.requests.length;
         const december = await provider.search({ query: 'december paid conflict', maxResults: 5 });
         equal(december.sources.length, 1, 'the December search carrying paid=true must still return its successful result');
         equal(keyedSearches, 1, 'the December paid response must be the first keyed search');
         now = Date.UTC(2026, 11, 31, 23, 59, 30);
-        start = requests.length;
+        start = session.requests.length;
         const stillDecember = await provider.search({ query: 'still december anonymous', maxResults: 5 });
         equal(stillDecember.sources.length, 1, 'the rest of the UTC month must still succeed anonymously');
-        let calls = keenableCallsSince(start);
+        let calls = keenableCallsSince(session, start);
         assertKeenableLedger(calls, 'C572 the paid conflict must seal shared keys for the rest of the UTC month', {
           searchPublic: 1,
         });
         now = Date.UTC(2027, 0, 1, 0, 0, 1);
-        start = requests.length;
+        start = session.requests.length;
         const january = await provider.search({ query: 'january fresh verification', maxResults: 5 });
         equal(january.sources.length, 1, 'the new UTC month must still be able to search');
-        calls = keenableCallsSince(start);
+        calls = keenableCallsSince(session, start);
         assertKeenableLedger(calls, 'C572 the new UTC month must reprobe usage and billing then allow one keyed search', {
           keyed: 3,
           probes: 2,
@@ -1741,7 +1773,7 @@ invariant('C572', async () => {
     });
   } finally {
     clearProviderUsage('keenable');
-    responder = () => jsonResponse({});
+    session.responder = () => jsonResponse({});
     Date.now = originalNow;
   }
 });
