@@ -1,19 +1,8 @@
 #!/usr/bin/env node
 
 import { fileURLToPath } from 'node:url';
-import {
-  SyntaxKind,
-  closingOf,
-  dottedNameAt,
-  dottedNameBefore,
-  gateFilesUnder,
-  gateLoadSources,
-  lineOf,
-  lineStarts,
-  rootOf,
-  tokenize,
-  runChecks,
-} from './gates-lib.mjs';
+import { parseModule, walk } from './module-syntax.mjs';
+import { gateFilesUnder, gateLoadSources, lineOf, rootOf, runChecks } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHARED_EGRESS = new Set(['requestJSON', 'requestText']);
@@ -25,74 +14,76 @@ const TIMERS = new Map([
   ['setTimeout', 'clearTimeout'],
   ['setInterval', 'clearInterval'],
 ]);
+const CLEAR_TO_SET = new Map([...TIMERS].map(([set, clear]) => [clear, set]));
 const EXEMPTIONS = [];
 
-function isDeclaration(tokens, index, close) {
-  const previous = tokens[index - 1];
-  if (previous?.kind === SyntaxKind.AsyncKeyword || previous?.kind === SyntaxKind.FunctionKeyword) return true;
-  const after = tokens[close + 1];
-  return after?.kind === SyntaxKind.OpenBraceToken || after?.kind === SyntaxKind.ColonToken;
+function calleeParts(callee) {
+  if (callee?.type === 'Identifier') return { name: callee.name, receiver: null };
+  if (callee?.type !== 'MemberExpression') return { name: '', receiver: null };
+  const property =
+    callee.computed === false && callee.property?.type === 'Identifier'
+      ? callee.property.name
+      : callee.computed === true && callee.property?.type === 'Literal'
+        ? String(callee.property.value)
+        : '';
+  const receiver = callee.object?.type === 'Identifier' ? callee.object.name : null;
+  return { name: property, receiver };
 }
 
-function carriesSignal(tokens, open, close) {
-  for (let index = open + 1; index < close; index += 1) {
-    if (SIGNAL_NAME.test(tokens[index].word)) return true;
-  }
-  return false;
-}
-
-function firstLiteral(tokens, open) {
-  const token = tokens[open + 1];
-  if (token === undefined) return '';
-  if (token.kind === SyntaxKind.StringLiteral || token.kind === SyntaxKind.NoSubstitutionTemplateLiteral) {
-    return token.word;
-  }
-  return '';
-}
-
-function receiverOf(tokens, index) {
-  const previous = tokens[index - 1];
-  if (previous?.kind !== SyntaxKind.DotToken) return null;
-  const head = tokens[index - 2];
-  return head === undefined ? null : head.word;
-}
-
-function egressName(tokens, index) {
-  const token = tokens[index];
-  if (token.kind !== SyntaxKind.Identifier) return null;
-  const name = token.word;
-  const receiver = receiverOf(tokens, index);
+function egressName(callee) {
+  const { name, receiver } = calleeParts(callee);
   if (receiver === WREQ_RECEIVER) return WREQ_EGRESS.has(name) ? name : null;
   if (receiver === null) return RAW_EGRESS.has(name) || SHARED_EGRESS.has(name) ? name : null;
   return RAW_EGRESS.has(name) ? name : null;
 }
 
-export function deadlineProblems(sources, exemptions = EXEMPTIONS) {
+function staticValue(node) {
+  return node?.type === 'Literal' && typeof node.value === 'string' ? node.value : '';
+}
+
+function callHasSignal(call) {
+  for (const argument of call.arguments) {
+    if (argument.type === 'Identifier' && SIGNAL_NAME.test(argument.name)) return true;
+    if (argument.type === 'ObjectExpression') {
+      for (const property of argument.properties) {
+        if (property.type !== 'Property' || property.key?.name !== 'signal') continue;
+        const value = property.value;
+        if (value.type === 'Identifier' && (value.name === 'undefined' || value.name === 'false' || value.name === 'null')) continue;
+        if (value.type === 'Literal' && (value.value === null || value.value === false)) continue;
+        if (value.type === 'Identifier' && SIGNAL_NAME.test(value.name)) return true;
+        if (value.type === 'CallExpression' || value.type === 'MemberExpression') return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function deadlineProblems(
+  sources,
+  exemptions = EXEMPTIONS,
+  parsedSources = sources.map(({ file, text }) => ({ file, ...parseModule(text, file) })),
+) {
   const permitted = new Map(exemptions.map((entry) => [`${entry.file}|${entry.callee}|${entry.target}`, entry]));
   const matched = new Set();
   const problems = [];
-  for (const { file, text } of sources) {
-    const tokens = tokenize(text);
-    const starts = lineStarts(text);
-    for (let index = 0; index < tokens.length; index += 1) {
-      const name = egressName(tokens, index);
-      if (name === null) continue;
-      const open = tokens[index + 1];
-      if (open?.kind !== SyntaxKind.OpenParenToken) continue;
-      const close = closingOf(tokens, index + 1);
-      if (close < 0 || isDeclaration(tokens, index, close)) continue;
-      if (SHARED_EGRESS.has(name) && receiverOf(tokens, index) === null) continue;
-      if (carriesSignal(tokens, index + 1, close)) continue;
-      const key = `${file}|${name}|${firstLiteral(tokens, index + 1)}`;
+  for (const { file, parsed, starts } of parsedSources) {
+    walk(parsed.program, (node) => {
+      if (node.type !== 'CallExpression') return;
+      const name = egressName(node.callee);
+      if (name === null) return;
+      if (SHARED_EGRESS.has(name) && calleeParts(node.callee).receiver === null) return;
+      if (callHasSignal(node)) return;
+      const target = staticValue(node.arguments[0]);
+      const key = `${file}|${name}|${target === '' ? '' : `'${target}'`}`;
       if (permitted.has(key)) {
         matched.add(key);
-        continue;
+        return;
       }
-      const receiver = receiverOf(tokens, index);
+      const receiver = calleeParts(node.callee).receiver;
       problems.push(
-        `${file}:${lineOf(starts, tokens[index].start)} ${receiver === null ? '' : `${receiver}.`}${name}() has no AbortSignal in its arguments and does not go through src/http.ts`,
+        `${file}:${lineOf(starts, node.start)} ${receiver === null ? '' : `${receiver}.`}${name}() has no AbortSignal in its arguments and does not go through src/http.ts`,
       );
-    }
+    });
   }
   const stale = [...permitted.entries()]
     .filter(([key]) => !matched.has(key))
@@ -100,35 +91,120 @@ export function deadlineProblems(sources, exemptions = EXEMPTIONS) {
   return { problems, stale };
 }
 
-export function timerProblems(sources) {
-  const problems = [];
-  for (const { file, text } of sources) {
-    const tokens = tokenize(text);
-    const starts = lineStarts(text);
-    const cleared = new Set();
-    for (let index = 0; index < tokens.length; index += 1) {
-      const word = tokens[index].word;
-      for (const clear of TIMERS.values()) {
-        if (word !== clear) continue;
-        if (tokens[index + 1]?.kind !== SyntaxKind.OpenParenToken) continue;
-        if (tokens[index + 2]?.kind !== SyntaxKind.Identifier) continue;
-        cleared.add(dottedNameAt(tokens, index + 2).name);
-      }
+const FUNCTION_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
+const LEXICAL_TYPES = new Set(['Program', 'BlockStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'SwitchStatement']);
+
+function bindingNames(pattern, names = []) {
+  if (pattern === null || pattern === undefined) return names;
+  if (pattern.type === 'Identifier') {
+    names.push(pattern.name);
+    return names;
+  }
+  if (pattern.type === 'AssignmentPattern') return bindingNames(pattern.left, names);
+  if (pattern.type === 'RestElement') return bindingNames(pattern.argument, names);
+  if (pattern.type === 'ObjectPattern') {
+    for (const property of pattern.properties) {
+      if (property.type === 'RestElement') bindingNames(property.argument, names);
+      else bindingNames(property.value, names);
     }
-    for (let index = 0; index < tokens.length; index += 1) {
-      const word = tokens[index].word;
-      if (!TIMERS.has(word) || tokens[index].kind !== SyntaxKind.Identifier) continue;
-      if (tokens[index + 1]?.kind !== SyntaxKind.OpenParenToken) continue;
-      const where = `${file}:${lineOf(starts, tokens[index].start)}`;
-      const target =
-        tokens[index - 1]?.kind === SyntaxKind.EqualsToken && tokens[index - 2]?.kind === SyntaxKind.Identifier
-          ? dottedNameBefore(tokens, index - 2)
-          : null;
-      if (target === null) {
-        problems.push(`${where} ${word}() drops its handle, so no ${TIMERS.get(word)}() can run`);
+    return names;
+  }
+  if (pattern.type === 'ArrayPattern') {
+    for (const element of pattern.elements) bindingNames(element, names);
+  }
+  return names;
+}
+
+function bindingScope(kind, ancestors) {
+  for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+    const ancestor = ancestors[index];
+    if (kind === 'var') {
+      if (ancestor.type === 'Program' || FUNCTION_TYPES.has(ancestor.type)) return ancestor;
+    } else if (LEXICAL_TYPES.has(ancestor.type)) {
+      return ancestor;
+    }
+  }
+  return null;
+}
+
+function addBinding(bindings, scope, name) {
+  if (scope === null) return null;
+  let names = bindings.get(scope);
+  if (names === undefined) {
+    names = new Map();
+    bindings.set(scope, names);
+  }
+  let binding = names.get(name);
+  if (binding === undefined) {
+    binding = { name, scope };
+    names.set(name, binding);
+  }
+  return binding;
+}
+
+function resolveBinding(bindings, name, ancestors) {
+  for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+    const binding = bindings.get(ancestors[index])?.get(name);
+    if (binding !== undefined) return binding;
+  }
+  return null;
+}
+
+export function timerProblems(sources, parsedSources = sources.map(({ file, text }) => ({ file, ...parseModule(text, file) }))) {
+  const problems = [];
+  for (const { file, parsed, starts } of parsedSources) {
+    const calls = [];
+    const bindings = new Map();
+    walk(parsed.program, (node, ancestors) => {
+      if (node.type === 'VariableDeclarator') {
+        const declaration = ancestors.at(-1);
+        const kind = declaration?.type === 'VariableDeclaration' ? declaration.kind : 'let';
+        const scope = bindingScope(kind, ancestors);
+        for (const name of bindingNames(node.id)) addBinding(bindings, scope, name);
+        return;
+      }
+      if (node.type === 'FunctionDeclaration' && node.id?.type === 'Identifier') {
+        addBinding(bindings, bindingScope('let', ancestors), node.id.name);
+      }
+      if (FUNCTION_TYPES.has(node.type)) {
+        for (const parameter of node.params) {
+          for (const name of bindingNames(parameter)) addBinding(bindings, node, name);
+        }
+      } else if (node.type === 'CatchClause' && node.param !== null && node.param !== undefined) {
+        for (const name of bindingNames(node.param)) addBinding(bindings, node, name);
+      }
+      if (node.type !== 'CallExpression') return;
+      const { name } = calleeParts(node.callee);
+      if (!TIMERS.has(name) && !CLEAR_TO_SET.has(name)) return;
+      const parent = ancestors.at(-1);
+      let target = '';
+      if (parent?.type === 'VariableDeclarator' && parent.id?.type === 'Identifier' && parent.init === node) {
+        target = parent.id.name;
+      } else if (parent?.type === 'AssignmentExpression' && parent.left?.type === 'Identifier' && parent.right === node) {
+        target = parent.left.name;
+      }
+      calls.push({ node, ancestors: [...ancestors], target });
+    });
+    for (const call of calls) {
+      const name = calleeParts(call.node.callee).name;
+      if (!TIMERS.has(name)) continue;
+      const where = `${file}:${lineOf(starts, call.node.start)}`;
+      const target = call.target;
+      if (target === '') {
+        problems.push(`${where} ${name}() drops its handle, so no ${TIMERS.get(name)}() can run`);
         continue;
       }
-      if (!cleared.has(target)) problems.push(`${where} ${word}() handle "${target}" is never passed to ${TIMERS.get(word)}() in ${file}`);
+      let binding = resolveBinding(bindings, target, call.ancestors);
+      if (binding === null) binding = addBinding(bindings, bindingScope('var', call.ancestors), target);
+      const clearName = TIMERS.get(name);
+      const cleared = calls.some((other) => {
+        const otherName = calleeParts(other.node.callee).name;
+        if (otherName !== clearName) return false;
+        const argument = other.node.arguments[0];
+        if (argument?.type !== 'Identifier' || argument.name !== target) return false;
+        return resolveBinding(bindings, argument.name, other.ancestors) === binding;
+      });
+      if (!cleared) problems.push(`${where} ${name}() handle "${target}" is never passed to ${clearName}() in ${file}`);
     }
   }
   return problems;
@@ -176,9 +252,10 @@ const CASES = [
     'C160',
     async () => {
       const sources = await sourcesUnder(root);
-      const { problems } = deadlineProblems(sources, exemptions);
+      const parsedSources = sources.map(({ file, text }) => ({ file, ...parseModule(text, file) }));
+      const { problems } = deadlineProblems(sources, exemptions, parsedSources);
       if (problems.length > 0) throw new Error(`${problems.length} unguarded outbound call site(s): ${problems.join(' | ')}`);
-      const timers = timerProblems(sources);
+      const timers = timerProblems(sources, parsedSources);
       if (timers.length > 0) throw new Error(`${timers.length} timer site(s) without a clear: ${timers.join(' | ')}`);
       return `${sources.length} files under src/, every outbound call carries a signal or uses src/http.ts, every timer is cleared`;
     },

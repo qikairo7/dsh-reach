@@ -1,31 +1,50 @@
 #!/usr/bin/env node
 
+import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { gateFilesUnder, gateLoadSources, lineOf, lineStarts, tokenize, runChecks } from './gates-lib.mjs';
+import { gateFilesUnder, gateLoadSources, lineOf, runChecks } from './gates-lib.mjs';
+import { parseModule, walk } from './module-syntax.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-function findSequences(sources, sequence) {
+function findPromiseUnknown(sources) {
   const hits = [];
   for (const { file, text } of sources) {
-    const tokens = tokenize(text);
-    const starts = lineStarts(text);
-    for (let index = 0; index + sequence.length <= tokens.length; index += 1) {
-      if (sequence.every((word, offset) => tokens[index + offset].word === word)) {
-        hits.push(`${file}:${lineOf(starts, tokens[index].start)}`);
-      }
-    }
+    const { parsed, starts } = parseModule(text, file);
+    walk(parsed.program, (node, ancestors) => {
+      if (node.type !== 'TSTypeParameterInstantiation') return;
+      if (node.params.length !== 1 || node.params[0].type !== 'TSUnknownKeyword') return;
+      const parent = ancestors.at(-1);
+      if (parent?.type !== 'TSTypeReference') return;
+      if (parent.typeName?.type !== 'Identifier' || parent.typeName.name !== 'Promise') return;
+      hits.push(`${file}:${lineOf(starts, parent.typeName.start)}`);
+    });
+  }
+  return hits;
+}
+
+function findDoubleCast(sources) {
+  const hits = [];
+  for (const { file, text } of sources) {
+    const { parsed, starts } = parseModule(text, file);
+    walk(parsed.program, (node, ancestors) => {
+      if (node.type !== 'TSAsExpression') return;
+      if (node.typeAnnotation?.type !== 'TSUnknownKeyword') return;
+      const parent = ancestors.at(-1);
+      if (parent?.type !== 'TSAsExpression') return;
+      hits.push(`${file}:${lineOf(starts, node.start)}`);
+    });
   }
   return hits;
 }
 
 export async function providerTypeProblems() {
   const providerFiles = await gateFilesUnder(ROOT, 'src/providers', '.ts');
-  return findSequences(await gateLoadSources(ROOT, [...providerFiles, 'src/index.ts']), ['Promise', '<', 'unknown', '>']);
+  return findPromiseUnknown(await gateLoadSources(ROOT, [...providerFiles, 'src/index.ts']));
 }
 
 export async function doubleCastProblems() {
-  return findSequences(await gateLoadSources(ROOT, await gateFilesUnder(ROOT, 'src', '.ts')), ['as', 'unknown', 'as']);
+  return findDoubleCast(await gateLoadSources(ROOT, await gateFilesUnder(ROOT, 'src', '.ts')));
 }
 
 const CORPUS = [
@@ -40,7 +59,7 @@ const CAST_CORPUS = [
   ['a comment that spells the sequence', '// as unknown as\n', 0],
   ['a real double cast', 'const value = raw as unknown as string;\n', 1],
   ['a single cast next to an unrelated unknown', 'const value = raw as unknown;\nconst other = raw as string;\n', 0],
-  ['as unknown as across two lines', 'const value = raw as unknown\n  as string;\n', 1],
+  ['as unknown as across two lines', 'const value = raw as\n  unknown as string;\n', 1],
 ];
 
 const CASES = [
@@ -64,13 +83,18 @@ const CASES = [
     'C180',
     () => {
       for (const [label, text, expected] of CORPUS) {
-        const hits = findSequences([{ file: 'src/corpus.ts', text }], ['Promise', '<', 'unknown', '>']);
+        const hits = findPromiseUnknown([{ file: 'src/corpus.ts', text }]);
         if (hits.length !== expected) throw new Error(`${label}: expected ${expected} hit(s), got ${hits.length}`);
       }
       for (const [label, text, expected] of CAST_CORPUS) {
-        const hits = findSequences([{ file: 'src/corpus.ts', text }], ['as', 'unknown', 'as']);
+        const hits = findDoubleCast([{ file: 'src/corpus.ts', text }]);
         if (hits.length !== expected) throw new Error(`${label}: expected ${expected} hit(s), got ${hits.length}`);
       }
+      assert.throws(
+        () => findDoubleCast([{ file: 'src/corpus.ts', text: 'const value = raw as unknown\n  as string;\n' }]),
+        /module syntax parse failed for src\/corpus\.ts/u,
+        'an invalid cross-line double cast must be rejected by parseModule',
+      );
       return 'string literals, template strings, comments, single casts and nested generics are distinguished from the real shapes';
     },
   ],

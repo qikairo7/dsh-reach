@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 import { fileURLToPath } from 'node:url';
-import { gateFilesUnder, gateLoadSources, tokenize, runChecks } from './gates-lib.mjs';
-import { moduleSyntax } from './module-syntax.mjs';
+import { gateFilesUnder, gateLoadSources, runChecks } from './gates-lib.mjs';
+import { moduleSyntax, walk } from './module-syntax.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -25,12 +25,16 @@ function referenceCounts(sources, names) {
   const counts = new Map([...names].map((name) => [name, 0]));
   const files = new Map([...names].map((name) => [name, new Set()]));
   for (const { file, text } of sources) {
-    for (const token of tokenize(text)) {
-      const word = token.word;
-      if (!counts.has(word)) continue;
-      counts.set(word, counts.get(word) + 1);
-      files.get(word).add(file);
-    }
+    const { program } = moduleSyntax(text, file);
+    const seen = new Set();
+    walk(program, (node) => {
+      if (node.type !== 'Identifier') return;
+      if (!counts.has(node.name)) return;
+      if (seen.has(node.start)) return;
+      seen.add(node.start);
+      counts.set(node.name, counts.get(node.name) + 1);
+      files.get(node.name).add(file);
+    });
   }
   return { counts, files };
 }

@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { SyntaxKind, gateFilesUnder, gateLoadSources, lineOf, lineStarts, tokenize, OFFLINE_FETCH_STUB } from './gates-lib.mjs';
-import { moduleSyntax } from './module-syntax.mjs';
+import { gateFilesUnder, gateLoadSources, lineOf, OFFLINE_FETCH_STUB } from './gates-lib.mjs';
+import { moduleSyntax, walk } from './module-syntax.mjs';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
 
@@ -115,31 +115,27 @@ function findRuntimeCycle(syntax) {
   return null;
 }
 
-export function findEnvironmentReads(file, source) {
-  const tokens = tokenize(source);
-  const starts = lineStarts(source);
+export function findEnvironmentReads(file, parsed) {
   const lines = new Set();
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token.kind === SyntaxKind.Identifier && token.word === 'process') lines.add(lineOf(starts, token.start));
-    if (token.word === 'ctx' && tokens[index + 1]?.kind === SyntaxKind.DotToken && tokens[index + 2]?.word === 'config')
-      lines.add(lineOf(starts, token.start));
-  }
+  walk(parsed.program, (node, ancestors) => {
+    if (node.type === 'Identifier' && node.name === 'process') lines.add(lineOf(parsed.starts, node.start));
+    if (node.type === 'Identifier' && node.name === 'config') {
+      const parent = ancestors.at(-1);
+      if (parent?.type === 'MemberExpression' && !parent.computed && parent.object?.type === 'Identifier' && parent.object.name === 'ctx')
+        lines.add(lineOf(parsed.starts, parent.object.start));
+    }
+  });
   return [...lines].map((line) => `${file}:${line}`);
 }
 
-export function findDirectFetchCalls(file, source) {
-  const tokens = tokenize(source);
-  const starts = lineStarts(source);
+export function findDirectFetchCalls(file, parsed) {
   const lines = new Set();
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token.kind !== SyntaxKind.Identifier || token.word !== 'fetch') continue;
-    if (tokens[index + 1]?.kind !== SyntaxKind.OpenParenToken) continue;
-    const previous = tokens[index - 1];
-    if (previous?.kind === SyntaxKind.DotToken || previous?.kind === SyntaxKind.AsyncKeyword) continue;
-    lines.add(lineOf(starts, token.start));
-  }
+  walk(parsed.program, (node, ancestors) => {
+    if (node.type !== 'CallExpression' || node.callee?.type !== 'Identifier' || node.callee.name !== 'fetch') return;
+    const parent = ancestors.at(-1);
+    if (parent?.type === 'MemberExpression' && parent.property === node.callee) return;
+    lines.add(lineOf(parsed.starts, node.callee.start));
+  });
   return [...lines].map((line) => `${file}:${line}`);
 }
 
@@ -159,22 +155,22 @@ async function scanSources() {
   sourceBundle ??= (async () => {
     const files = await gateFilesUnder('.', 'src', '.ts');
     const texts = new Map((await gateLoadSources('.', files)).map(({ file, text }) => [file, text]));
-    const syntax = new Map(files.map((file) => [file, moduleSyntax(texts.get(file) ?? '', file)]));
-    return { files, texts, syntax };
+    const parsed = new Map(files.map((file) => [file, moduleSyntax(texts.get(file) ?? '', file)]));
+    return { files, texts, parsed };
   })();
   return sourceBundle;
 }
 
 export async function a7EnvironmentReadsStayAllowlisted() {
-  const { files, texts } = await scanSources();
+  const { files, texts, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
   const reads = [];
   for (const file of files) {
     if (ENV_ALLOWED_FILES.includes(file)) continue;
-    reads.push(...findEnvironmentReads(file, texts.get(file)));
+    reads.push(...findEnvironmentReads(file, parsed.get(file)));
   }
   if (reads.length > 0) throw new Error(`模块读了环境或宿主配置：${reads.join(', ')}`);
-  const allowedReads = ENV_ALLOWED_FILES.flatMap((file) => findEnvironmentReads(file, texts.get(file) ?? ''));
+  const allowedReads = ENV_ALLOWED_FILES.flatMap((file) => findEnvironmentReads(file, parsed.get(file)));
   const allowedEnv = ENV_ALLOWED_FILES.filter((file) => /\bprocess\.env\b/u.test(texts.get(file) ?? ''));
   if (allowedReads.length === 0) throw new Error('两个白名单文件里都没扫到 process，规则可能已经失效');
   if (allowedEnv.length === 0) throw new Error('两个白名单文件里都没扫到 process.env，规则可能已经失效');
@@ -182,16 +178,16 @@ export async function a7EnvironmentReadsStayAllowlisted() {
 }
 
 export async function a10DirectFetchStaysAllowlisted() {
-  const { files, texts } = await scanSources();
+  const { files, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
   const calls = [];
   for (const file of files) {
     if (file.startsWith(BROWSER_HALF)) continue;
     if (FETCH_ALLOWED_FILES.includes(file)) continue;
-    calls.push(...findDirectFetchCalls(file, texts.get(file)));
+    calls.push(...findDirectFetchCalls(file, parsed.get(file)));
   }
   if (calls.length > 0) throw new Error(`模块直接调了 fetch(：${calls.join(', ')}`);
-  const allowlisted = FETCH_ALLOWED_FILES.filter((file) => findDirectFetchCalls(file, texts.get(file) ?? '').length > 0);
+  const allowlisted = FETCH_ALLOWED_FILES.filter((file) => findDirectFetchCalls(file, parsed.get(file)).length > 0);
   if (allowlisted.length === 0) throw new Error('三个白名单文件里都没扫到 fetch(，规则可能已经失效');
   return `${allowlisted.length} 个白名单模块各自持有出网入口`;
 }
@@ -234,12 +230,12 @@ export async function c67NoMcpDependency() {
 }
 
 export async function c69SigningSandboxStaysIsolated() {
-  const { files, syntax } = await scanSources();
+  const { files, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
   const spawners = [];
   const vmUsers = [];
   for (const file of files) {
-    const edges = syntax.get(file).edges;
+    const edges = parsed.get(file).edges;
     for (const module of ['child_process', 'worker_threads']) {
       if (hasRuntimeModule(edges, module) || hasRuntimeModule(edges, `node:${module}`)) spawners.push(`${file} -> ${module}`);
     }
@@ -283,9 +279,9 @@ export async function c126WreqImportersStayRegistered() {
       throw new Error(`wreq-js 登记语料判错：${JSON.stringify(source)} 期望 ${String(expected)}`);
     }
   }
-  const { files, syntax } = await scanSources();
+  const { files, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
-  const importers = files.filter((file) => hasRuntimeModule(syntax.get(file).edges, 'wreq-js'));
+  const importers = files.filter((file) => hasRuntimeModule(parsed.get(file).edges, 'wreq-js'));
   if (importers.length === 0) throw new Error('src/ 里扫不到运行期 import wreq-js 的模块，规则可能已经失效');
   const unregistered = importers.filter((file) => !WREQ_ALLOWED_FILES.includes(file));
   if (unregistered.length > 0) throw new Error(`wreq-js 出网模块未在 WREQ_ALLOWED_FILES 登记：${unregistered.join(', ')}`);
@@ -295,14 +291,14 @@ export async function c126WreqImportersStayRegistered() {
 }
 
 export async function b10DependencyDirection() {
-  const { files, syntax } = await scanSources();
+  const { files, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
   const violations = [];
   for (const file of files) {
     violations.push(
       ...findViolations(
         file,
-        syntax.get(file).edges.map((edge) => edge.specifier),
+        parsed.get(file).edges.map((edge) => edge.specifier),
       ),
     );
   }
@@ -311,13 +307,13 @@ export async function b10DependencyDirection() {
 }
 
 export async function b10OutboundLayersAreSingle() {
-  const { files, syntax } = await scanSources();
+  const { files, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
   const violations = [];
   const socketUsers = [];
   const dnsUsers = [];
   for (const file of files) {
-    const found = findOutboundImports(file, syntax.get(file).edges);
+    const found = findOutboundImports(file, parsed.get(file).edges);
     if (!SOCKET_ALLOWED_FILES.includes(file) && found.socket.length > 0) violations.push(...found.socket);
     if (!DNS_ALLOWED_FILES.includes(file) && found.dns.length > 0) violations.push(...found.dns);
     if (found.socket.length > 0) socketUsers.push(file);
@@ -368,18 +364,18 @@ export async function c310CoreWhitelistFilesExist() {
 }
 
 export async function c311CoreHasNoShellDependency() {
-  const { files, syntax } = await scanSources();
+  const { files, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
-  const violations = CORE_FILES.flatMap((file) => findCoreViolations(file, syntax.get(file).edges));
+  const violations = CORE_FILES.flatMap((file) => findCoreViolations(file, parsed.get(file).edges));
   if (violations.length > 0) throw new Error(violations.join('; '));
   return `${CORE_FILES.length} 个核心文件都没有运行期 import 外壳或外部模块`;
 }
 
 export async function c312CoreEdgesAreScanned() {
-  const { syntax } = await scanSources();
+  const { parsed } = await scanSources();
   const edges = [];
   for (const file of CORE_FILES) {
-    for (const edge of syntax.get(file).edges) {
+    for (const edge of parsed.get(file).edges) {
       const target = coreTargetOf(file, edge.specifier);
       if (!edge.typeOnly && target !== null && CORE_FILES.includes(target)) edges.push(`${file}:${edge.line}`);
     }
@@ -388,40 +384,31 @@ export async function c312CoreEdgesAreScanned() {
   return `${edges.length} 条核心内部运行期 import 边被扫到`;
 }
 
-export function findCoreClockReads(source) {
-  const tokens = tokenize(source);
-  const starts = lineStarts(source);
-  const text = (token) => token.word;
+export function findCoreClockReads(parsed) {
   const reads = [];
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token.kind === SyntaxKind.NewKeyword) {
-      const ctor = tokens[index + 1];
-      if (ctor?.kind === SyntaxKind.Identifier && text(ctor) === 'Date') {
-        const after = tokens[index + 2];
-        if (after === undefined || after.kind !== SyntaxKind.OpenParenToken) {
-          reads.push(lineOf(starts, token.start));
-          continue;
-        }
-        if (tokens[index + 3]?.kind === SyntaxKind.CloseParenToken) reads.push(lineOf(starts, token.start));
-      }
-      continue;
+  walk(parsed.program, (node) => {
+    if (node.type === 'NewExpression' && node.callee?.type === 'Identifier' && node.callee.name === 'Date') {
+      if (node.arguments.length === 0) reads.push(lineOf(parsed.starts, node.start));
+      return;
     }
-    if (token.kind !== SyntaxKind.Identifier || text(token) !== 'Date') continue;
-    let cursor = index + 1;
-    if (tokens[cursor]?.kind === SyntaxKind.CloseParenToken) cursor += 1;
-    if (tokens[cursor]?.kind !== SyntaxKind.DotToken) continue;
-    const member = tokens[cursor + 1];
-    if (member?.kind === SyntaxKind.Identifier && text(member) === 'now') reads.push(lineOf(starts, token.start));
-  }
+    if (
+      node.type === 'MemberExpression' &&
+      !node.computed &&
+      node.object?.type === 'Identifier' &&
+      node.object.name === 'Date' &&
+      node.property?.name === 'now'
+    ) {
+      reads.push(lineOf(parsed.starts, node.object.start));
+    }
+  });
   return reads;
 }
 
 export async function c452CoreClockReadsStayInjected() {
-  const { texts } = await scanSources();
+  const { parsed } = await scanSources();
   const violations = [];
   for (const file of CORE_FILES) {
-    for (const line of findCoreClockReads(texts.get(file) ?? '')) violations.push(`${file}:${line}`);
+    for (const line of findCoreClockReads(parsed.get(file))) violations.push(`${file}:${line}`);
   }
   if (violations.length > 0) throw new Error(`核心文件直接读了当前时间：${violations.join(', ')}`);
   return `${CORE_FILES.length} 个核心文件都没有直接取当前时间`;
@@ -441,9 +428,9 @@ export function c313RuntimeEdgeClassifier() {
 }
 
 async function b10RuntimeCycleBlocked() {
-  const { files, syntax } = await scanSources();
+  const { files, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
-  const cycle = findRuntimeCycle(syntax);
+  const cycle = findRuntimeCycle(parsed);
   if (cycle !== null) throw new Error(`运行期依赖环：${cycle.join(' -> ')}`);
   return `${files.length} 个模块运行期图无环`;
 }

@@ -4,7 +4,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { SyntaxKind, closingOf, lineOf, lineStarts, tokenize, runChecks, OFFLINE_FETCH_STUB } from './gates-lib.mjs';
+import { lineOf, runChecks, OFFLINE_FETCH_STUB } from './gates-lib.mjs';
+import { memberTail, parseModule, walk } from './module-syntax.mjs';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
 
@@ -84,77 +85,72 @@ const ERROR_CALL_NAMES = new Set(['webError', 'upstreamChanged']);
 const ERROR_CLASS_NAMES = new Set(['ProviderError', 'WebError', 'Error']);
 const ERROR_EXTENDS_NAMES = new Set(['Error', 'ProviderError', 'WebError']);
 
+function isCredentialName(name) {
+  if (name === undefined) return false;
+  if (!CREDENTIAL_NAME.test(name)) return false;
+  if (CREDENTIAL_NAME_ALLOWLIST.includes(name)) return false;
+  if (/(?:Ref|Reference|RefName|RefKey|Env)$/u.test(name)) return false;
+  return true;
+}
+
 export function inspectSource(relPath, source) {
   const problems = [];
-  const starts = lineStarts(source);
-  const code = tokenize(source);
-  const nameOf = (index) => (code[index]?.kind === SyntaxKind.Identifier ? code[index].word : undefined);
-  const lineAt = (index) => lineOf(starts, code[index].start);
-
-  const scanArguments = (from, to, line, kind) => {
-    for (let index = from; index < to; index += 1) {
-      const name = nameOf(index);
-      if (name === undefined) continue;
-      if (!CREDENTIAL_NAME.test(name)) continue;
-      if (CREDENTIAL_NAME_ALLOWLIST.includes(name)) continue;
-      if (/(?:Ref|Reference|RefName|RefKey|Env)$/u.test(name)) continue;
-      problems.push({ file: relPath, line, name, kind });
-    }
-    for (let index = from; index + 3 < to; index += 1) {
-      if (nameOf(index) !== 'JSON') continue;
-      if (code[index + 1].kind !== SyntaxKind.DotToken || nameOf(index + 2) !== 'stringify') continue;
-      if (code[index + 3].kind !== SyntaxKind.OpenParenToken) continue;
-      problems.push({ file: relPath, line, name: 'JSON.stringify(...)', kind });
+  const { parsed, starts } = parseModule(source, relPath);
+  const scanRange = (range, line, kind, reportJson) => {
+    const names = [];
+    let jsonReported = false;
+    walk(range, (child) => {
+      if (child.type === 'Identifier' && isCredentialName(child.name)) names.push(child.name);
+      if (reportJson && child.type === 'CallExpression' && !jsonReported) {
+        const inner = child.callee;
+        if (
+          inner.type === 'MemberExpression' &&
+          !inner.computed &&
+          inner.object.type === 'Identifier' &&
+          inner.object.name === 'JSON' &&
+          memberTail(inner) === 'stringify'
+        ) {
+          problems.push({ file: relPath, line, name: 'JSON.stringify(...)', kind });
+          jsonReported = true;
+        }
+      }
+    });
+    for (const name of names) problems.push({ file: relPath, line, name, kind });
+  };
+  walk(parsed.program, (node, ancestors) => {
+    if (node.type === 'NewExpression' || node.type === 'CallExpression') {
+      const callee = node.callee;
+      const calleeName = callee.type === 'Identifier' ? callee.name : undefined;
+      const isErrorClass = node.type === 'NewExpression' && calleeName !== undefined && ERROR_CLASS_NAMES.has(calleeName);
+      const parent = ancestors.at(-1);
+      const chained = parent?.type === 'MemberExpression' && parent.property === callee;
+      const isErrorCall = node.type === 'CallExpression' && calleeName !== undefined && ERROR_CALL_NAMES.has(calleeName) && !chained;
+      if (!isErrorClass && !isErrorCall) return;
+      const line = lineOf(starts, node.start);
+      for (const argument of node.arguments) scanRange(argument, line, 'error-constructor', true);
       return;
     }
-  };
-
-  for (let index = 0; index < code.length; index += 1) {
-    let openIndex = -1;
-    if (code[index].kind === SyntaxKind.NewKeyword) {
-      const className = nameOf(index + 1);
-      if (className !== undefined && ERROR_CLASS_NAMES.has(className) && code[index + 2]?.kind === SyntaxKind.OpenParenToken) {
-        openIndex = index + 2;
+    if (node.type !== 'ClassDeclaration' && node.type !== 'ClassExpression') return;
+    if (node.superClass?.type !== 'Identifier' || !ERROR_EXTENDS_NAMES.has(node.superClass.name)) return;
+    walk(node.body, (child, innerAncestors) => {
+      if (innerAncestors.some((entry) => entry.type === 'ClassDeclaration' || entry.type === 'ClassExpression')) return;
+      if (child.type === 'CallExpression' && child.callee.type === 'Super') {
+        const line = lineOf(starts, child.start);
+        for (const argument of child.arguments) scanRange(argument, line, 'error-class-super', true);
       }
-    } else if (code[index].kind === SyntaxKind.Identifier && ERROR_CALL_NAMES.has(code[index].word)) {
-      const previous = code[index - 1];
-      const chained = previous?.kind === SyntaxKind.DotToken || previous?.kind === SyntaxKind.QuestionDotToken;
-      if (!chained && code[index + 1]?.kind === SyntaxKind.OpenParenToken) openIndex = index + 1;
-    }
-    if (openIndex < 0) continue;
-    const closeIndex = closingOf(code, openIndex);
-    if (closeIndex < 0) continue;
-    scanArguments(openIndex + 1, closeIndex, lineAt(openIndex), 'error-constructor');
-  }
-
-  for (let index = 0; index < code.length; index += 1) {
-    if (code[index].kind !== SyntaxKind.ClassKeyword) continue;
-    if (nameOf(index + 1) === undefined) continue;
-    if (code[index + 2]?.kind !== SyntaxKind.ExtendsKeyword) continue;
-    const baseClass = nameOf(index + 3);
-    if (baseClass === undefined || !ERROR_EXTENDS_NAMES.has(baseClass)) continue;
-    let bodyOpen = index + 4;
-    while (bodyOpen < code.length && code[bodyOpen].kind !== SyntaxKind.OpenBraceToken) bodyOpen += 1;
-    if (bodyOpen >= code.length) continue;
-    const bodyClose = closingOf(code, bodyOpen);
-    if (bodyClose < 0) continue;
-    for (let cursor = bodyOpen + 1; cursor < bodyClose; cursor += 1) {
-      if (code[cursor].kind === SyntaxKind.SuperKeyword && code[cursor + 1]?.kind === SyntaxKind.OpenParenToken) {
-        const closeIndex = closingOf(code, cursor + 1);
-        if (closeIndex > 0 && closeIndex < bodyClose) scanArguments(cursor + 2, closeIndex, lineAt(cursor + 1), 'error-class-super');
+      if (child.type !== 'AssignmentExpression') return;
+      const target = child.left;
+      if (
+        target.type !== 'MemberExpression' ||
+        target.computed ||
+        target.object.type !== 'ThisExpression' ||
+        memberTail(target) !== 'message'
+      ) {
+        return;
       }
-      if (code[cursor].kind !== SyntaxKind.ThisKeyword) continue;
-      if (code[cursor + 1]?.kind !== SyntaxKind.DotToken || nameOf(cursor + 2) !== 'message') continue;
-      if (code[cursor + 3]?.kind !== SyntaxKind.EqualsToken) continue;
-      const assignmentLine = lineOf(starts, code[cursor + 3].start);
-      let stop = cursor + 4;
-      while (stop < bodyClose && code[stop].kind !== SyntaxKind.SemicolonToken && lineOf(starts, code[stop].start) === assignmentLine) {
-        stop += 1;
-      }
-      scanArguments(cursor + 4, stop, assignmentLine, 'this.message');
-    }
-  }
-
+      scanRange(child.right, lineOf(starts, child.start), 'this.message', true);
+    });
+  });
   return problems;
 }
 
@@ -211,7 +207,7 @@ export async function l2ToolLayerErrorsCarryNoCredentialValues() {
 export async function l5ScannerCorpusStaysDetectable() {
   const misses = [];
   for (const entry of SCANNER_CORPUS) {
-    const found = inspectSource(entry.label, entry.source).map((problem) => `${problem.line}:${problem.kind}:${problem.name}`);
+    const found = inspectSource(`${entry.label}.ts`, entry.source).map((problem) => `${problem.line}:${problem.kind}:${problem.name}`);
     const got = [...new Set(found)].sort();
     const expected = [...new Set(entry.expected)].sort();
     if (JSON.stringify(got) !== JSON.stringify(expected)) {

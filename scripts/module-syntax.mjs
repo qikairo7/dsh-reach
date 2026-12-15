@@ -4,7 +4,7 @@ import { lineOf, lineStarts } from './gates-lib.mjs';
 const FUNCTION_VALUES = new Set(['FunctionExpression', 'ArrowFunctionExpression']);
 const FUNCTION_DECLARATIONS = new Set(['FunctionDeclaration', 'TSDeclareFunction', 'ClassDeclaration']);
 
-function parseModule(source, filename) {
+export function parseModule(source, filename) {
   if (typeof filename !== 'string' || filename.length === 0) throw new TypeError('moduleSyntax requires a filename');
   const parsed = parseSync(filename, source);
   if (parsed.errors.length > 0) throw new Error(`module syntax parse failed for ${filename}: ${parsed.errors[0].message}`);
@@ -83,16 +83,38 @@ function isCreateRequireCall(node) {
   );
 }
 
-function walk(node, visit) {
-  if (node === null || typeof node !== 'object') return;
-  if (Array.isArray(node)) {
-    for (const value of node) walk(value, visit);
-    return;
-  }
-  if (typeof node.type === 'string') visit(node);
-  for (const [key, value] of Object.entries(node)) {
-    if (key !== 'parent') walk(value, visit);
-  }
+export function memberTail(member) {
+  return !member.computed && member.property.type === 'Identifier' ? member.property.name : undefined;
+}
+function isNode(value) {
+  return value !== null && typeof value === 'object' && typeof value.type === 'string';
+}
+
+export function walk(root, visit) {
+  const ancestors = [];
+  const visitValue = (value) => {
+    if (value === null || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      for (const entry of value) visitValue(entry);
+      return;
+    }
+    if (!isNode(value)) return;
+    visit(value, ancestors);
+    const children = [];
+    for (const [key, entry] of Object.entries(value)) {
+      if (key === 'parent') continue;
+      if (Array.isArray(entry)) {
+        for (const child of entry) if (isNode(child)) children.push(child);
+      } else if (isNode(entry)) {
+        children.push(entry);
+      }
+    }
+    children.sort((left, right) => left.start - right.start);
+    ancestors.push(value);
+    for (const child of children) visitValue(child);
+    ancestors.pop();
+  };
+  visitValue(root);
 }
 
 export function moduleSyntax(source, filename) {
@@ -137,6 +159,8 @@ export function moduleSyntax(source, filename) {
     exports,
     exportNames: [...new Set(exports.map((entry) => entry.publicName))],
     edges: edges.map(({ offset: _offset, ...edge }) => edge),
+    program: parsed.program,
+    starts,
   };
 }
 

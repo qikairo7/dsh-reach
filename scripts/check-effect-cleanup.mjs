@@ -3,22 +3,11 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  SyntaxKind,
-  closingOf,
-  dottedNameAt,
-  gateFilesUnder,
-  gateLoadSources,
-  lineOf,
-  lineStarts,
-  rootOf,
-  tokenize,
-  runChecks,
-} from './gates-lib.mjs';
+import { parseModule, walk } from './module-syntax.mjs';
+import { gateFilesUnder, gateLoadSources, lineOf, rootOf, runChecks } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CLIENT = 'src/client/page.ts';
-const EFFECT_HOOKS = new Set(['useEffect', 'useLayoutEffect']);
 const REGISTRATIONS = new Set(['subscribe', 'addEventListener', 'setInterval', 'setTimeout', 'requestAnimationFrame', 'observe']);
 
 const VOID_EXEMPTIONS = [
@@ -43,225 +32,122 @@ const CATCH_EXEMPTIONS = [
   },
 ];
 
-function callbackBodyOf(tokens, start) {
-  let depth = 0;
-  for (let index = start; index < tokens.length; index += 1) {
-    const { kind } = tokens[index];
-    if (depth === 0 && kind === SyntaxKind.EqualsGreaterThanToken) {
-      const body = tokens[index + 1];
-      if (body === undefined) return null;
-      if (body.kind === SyntaxKind.OpenBraceToken) {
-        const close = closingOf(tokens, index + 1);
-        return close < 0 ? null : { start: index + 1, end: close, expression: false };
-      }
-      return { start: index + 1, end: index + 1, expression: true };
-    }
-    if (depth === 0 && kind === SyntaxKind.OpenBraceToken) {
-      const close = closingOf(tokens, index);
-      return close < 0 ? null : { start: index, end: close, expression: false };
-    }
-    if (depth === 0 && kind === SyntaxKind.SemicolonToken) return null;
-    if (kind === SyntaxKind.OpenParenToken || kind === SyntaxKind.OpenBracketToken) depth += 1;
-    else if (kind === SyntaxKind.CloseParenToken || kind === SyntaxKind.CloseBracketToken) depth -= 1;
-  }
-  return null;
+const EFFECT_HOOK_NAMES = new Set(['useEffect', 'useLayoutEffect']);
+const CALLBACK_TYPES = new Set(['ArrowFunctionExpression', 'FunctionExpression']);
+const FUNCTION_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
+
+function calleeName(callee) {
+  if (callee?.type === 'Identifier') return callee.name;
+  if (callee?.type === 'MemberExpression' && callee.computed === false && callee.property?.type === 'Identifier')
+    return callee.property.name;
+  if (callee?.type === 'MemberExpression' && callee.computed === true && callee.property?.type === 'Literal')
+    return String(callee.property.value);
+  return '';
 }
 
-function statementsOf(tokens, body) {
-  const ranges = [];
-  let start = body.start + 1;
-  const inner = tokens[body.start].depth + 1;
-  for (let index = body.start + 1; index < body.end; index += 1) {
-    if (tokens[index].depth !== inner || tokens[index].kind !== SyntaxKind.SemicolonToken) continue;
-    if (index > start) ranges.push({ start, end: index });
-    start = index + 1;
-  }
-  if (body.end > start) ranges.push({ start, end: body.end });
-  return ranges;
-}
-
-function cleanupOf(tokens, body) {
-  if (body.expression) return null;
-  const ranges = statementsOf(tokens, body);
-  const last = ranges[ranges.length - 1];
-  if (last === undefined) return null;
-  const keyword = tokens[last.start];
-  if (keyword.kind !== SyntaxKind.ReturnKeyword) return null;
-  const value = tokens[last.start + 1];
-  if (value === undefined) return null;
-  if (value.kind === SyntaxKind.FunctionKeyword) return last.start;
-  const arrow = tokens.slice(last.start + 1, last.end + 1).some((entry) => entry.kind === SyntaxKind.EqualsGreaterThanToken);
-  if (arrow) return last.start;
-  if (value.kind === SyntaxKind.Identifier && tokens[last.start + 2]?.kind !== SyntaxKind.DotToken) return last.start;
-  return null;
+function isCleanupValue(node) {
+  if (node === null || node === undefined) return false;
+  if (node.type === 'Identifier') return true;
+  if (node.type === 'MemberExpression') return true;
+  if (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression') return true;
+  return node.type === 'CallExpression' && calleeName(node.callee) === 'subscribe';
 }
 
 export function effectProblems(sources) {
   const problems = [];
   const observed = [];
   for (const { file, text } of sources) {
-    const tokens = tokenize(text);
-    const starts = lineStarts(text);
-    for (let index = 0; index < tokens.length; index += 1) {
-      const token = tokens[index];
-      if (token.kind !== SyntaxKind.Identifier || !EFFECT_HOOKS.has(token.word)) continue;
-      if (tokens[index + 1]?.kind !== SyntaxKind.OpenParenToken) continue;
-      const hookClose = closingOf(tokens, index + 1);
-      if (hookClose < 0 || tokens[hookClose + 1]?.kind === SyntaxKind.ColonToken) continue;
-      const where = `${file}:${lineOf(starts, token.start)}`;
-      const body = callbackBodyOf(tokens, index + 2);
-      if (body === null) {
-        problems.push(`${where} ${token.word} callback is not an inline function, so the scan cannot see its cleanup`);
-        continue;
+    const { parsed, starts } = parseModule(text, file);
+    walk(parsed.program, (node) => {
+      if (node.type !== 'CallExpression' || !EFFECT_HOOK_NAMES.has(calleeName(node.callee))) return;
+      const callback = node.arguments[0];
+      const where = `${file}:${lineOf(starts, node.start)}`;
+      if (callback === undefined || !CALLBACK_TYPES.has(callback.type)) {
+        problems.push(`${where} ${calleeName(node.callee)} callback is not an inline function, so the scan cannot see its cleanup`);
+        return;
       }
       const registered = [];
-      for (let cursor = body.start; cursor <= body.end; cursor += 1) {
-        const entry = tokens[cursor];
-        if (
-          entry.kind === SyntaxKind.Identifier &&
-          REGISTRATIONS.has(entry.word) &&
-          tokens[cursor + 1]?.kind === SyntaxKind.OpenParenToken
-        ) {
-          registered.push(entry.word);
+      const cleanupAt = [];
+      const expressionCleanup =
+        callback.type === 'ArrowFunctionExpression' && callback.body.type !== 'BlockStatement' && isCleanupValue(callback.body);
+      if (expressionCleanup) cleanupAt.push(callback.body.start);
+      else {
+        const helpers = new Map();
+        const directCalls = [];
+        walk(callback.body, (entry, ancestors) => {
+          const nestedFunction = ancestors.some((ancestor) => FUNCTION_TYPES.has(ancestor.type));
+          if (nestedFunction) return;
+          if (entry.type === 'CallExpression') {
+            const name = calleeName(entry.callee);
+            directCalls.push(name);
+            if (REGISTRATIONS.has(name)) registered.push(name);
+          }
+          if (entry.type === 'FunctionDeclaration' && entry.id?.type === 'Identifier') helpers.set(entry.id.name, entry);
+          if (CALLBACK_TYPES.has(entry.type)) {
+            const parent = ancestors.at(-1);
+            if (parent?.type === 'VariableDeclarator' && parent.id?.type === 'Identifier') helpers.set(parent.id.name, entry);
+          }
+        });
+        const visited = new Set();
+        const pending = [...directCalls];
+        while (pending.length > 0) {
+          const name = pending.pop();
+          if (visited.has(name) || !helpers.has(name)) continue;
+          visited.add(name);
+          walk(helpers.get(name).body, (entry, ancestors) => {
+            if (ancestors.some((ancestor) => FUNCTION_TYPES.has(ancestor.type))) return;
+            if (entry.type !== 'CallExpression') return;
+            const called = calleeName(entry.callee);
+            if (REGISTRATIONS.has(called)) registered.push(called);
+            pending.push(called);
+          });
         }
+        const statements = callback.body.body.filter((statement) => statement.type !== 'EmptyStatement');
+        const last = statements.at(-1);
+        if (last?.type === 'ReturnStatement' && isCleanupValue(last.argument)) cleanupAt.push(last.start);
       }
-      const cleanup = cleanupOf(tokens, body);
-      if (cleanup !== null) {
-        observed.push(`${where} returns a cleanup at line ${lineOf(starts, tokens[cleanup].start)}`);
-        continue;
+      if (cleanupAt.length > 0) {
+        observed.push(`${where} returns a cleanup at line ${lineOf(starts, cleanupAt[0])}`);
+        return;
       }
       if (registered.length === 0) {
         observed.push(`${where} registers no subscription, timer or listener, so it needs no cleanup`);
-        continue;
+        return;
       }
       problems.push(`${where} registers ${registered.map((name) => `${name}()`).join(', ')} but never returns a cleanup function`);
-    }
+    });
   }
   return { problems, observed };
 }
 
-const CONTROL = new Set(['if', 'for', 'while', 'switch', 'catch', 'try', 'else', 'do', 'with']);
-const DECLARATION_KEYWORDS = new Set(['const', 'let', 'var', 'async', 'function']);
-
-function matchingOpen(tokens, close, openKind, closeKind) {
-  let depth = 0;
-  for (let index = close; index >= 0; index -= 1) {
-    if (tokens[index].kind === closeKind) depth += 1;
-    else if (tokens[index].kind === openKind) {
-      depth -= 1;
-      if (depth === 0) return index;
-    }
-  }
-  return -1;
-}
-
-function parametersBefore(tokens, index) {
-  let cursor = index - 1;
-  if (tokens[cursor]?.kind === SyntaxKind.Identifier) {
-    return tokens[cursor - 1]?.kind === SyntaxKind.AsyncKeyword ? cursor - 2 : cursor;
-  }
-  let angle = 0;
-  while (cursor >= 0) {
-    const { kind } = tokens[cursor];
-    if (kind === SyntaxKind.GreaterThanToken) angle += 1;
-    else if (kind === SyntaxKind.LessThanToken) angle -= 1;
-    else if (angle === 0 && kind === SyntaxKind.CloseParenToken) break;
-    else if (
-      angle === 0 &&
-      (kind === SyntaxKind.OpenBraceToken || kind === SyntaxKind.SemicolonToken || kind === SyntaxKind.ReturnKeyword)
-    ) {
-      return -1;
-    }
-    cursor -= 1;
-  }
-  if (cursor < 0) return -1;
-  let depth = 0;
-  for (let step = cursor; step >= 0; step -= 1) {
-    const { kind } = tokens[step];
-    if (kind === SyntaxKind.CloseParenToken) depth += 1;
-    else if (kind === SyntaxKind.OpenParenToken) {
-      depth -= 1;
-      if (depth === 0) return step;
-    }
-  }
-  return -1;
-}
-
-function nameBeforeParameters(tokens, open) {
-  let cursor = open - 1;
-  if (tokens[cursor]?.kind === SyntaxKind.GreaterThanToken)
-    cursor = matchingOpen(tokens, cursor, SyntaxKind.LessThanToken, SyntaxKind.GreaterThanToken) - 1;
-  const before = tokens[cursor];
-  if (before?.kind === SyntaxKind.Identifier && !CONTROL.has(before.word) && !DECLARATION_KEYWORDS.has(before.word)) return before.word;
-  if (before !== undefined && DECLARATION_KEYWORDS.has(before.word)) {
-    for (let step = cursor - 1; step >= 0 && step >= cursor - 4; step -= 1) {
-      const token = tokens[step];
-      if (token.kind === SyntaxKind.Identifier && !CONTROL.has(token.word) && !DECLARATION_KEYWORDS.has(token.word)) return token.word;
-      if (
-        token.kind === SyntaxKind.SemicolonToken ||
-        token.kind === SyntaxKind.OpenBraceToken ||
-        token.kind === SyntaxKind.CloseBraceToken
-      ) {
-        return '';
-      }
-    }
-  }
-  if (before?.kind === SyntaxKind.EqualsToken) {
-    const head = tokens[cursor - 1];
-    if (head?.kind === SyntaxKind.Identifier) return head.word;
-  }
+function bindingName(node) {
+  if (node?.type === 'Identifier') return node.name;
+  if (node?.type === 'MemberExpression' && node.computed === false) return node.property?.name ?? '';
   return '';
 }
 
-function functionBodyLabel(tokens, open) {
-  let cursor = open - 1;
-  if (tokens[cursor] === undefined) return '';
-  if (tokens[cursor].kind === SyntaxKind.EqualsGreaterThanToken) {
-    const parameters = parametersBefore(tokens, cursor);
-    if (parameters < 0) return '';
-    if (tokens[parameters].kind === SyntaxKind.Identifier) return tokens[parameters].word;
-    return nameBeforeParameters(tokens, parameters);
-  }
-  let angle = 0;
-  while (cursor >= 0) {
-    const { kind } = tokens[cursor];
-    if (kind === SyntaxKind.GreaterThanToken) angle += 1;
-    else if (kind === SyntaxKind.LessThanToken) angle -= 1;
-    else if (angle === 0) {
-      if (kind === SyntaxKind.CloseParenToken) break;
-      if (
-        kind === SyntaxKind.OpenBraceToken ||
-        kind === SyntaxKind.CloseBraceToken ||
-        kind === SyntaxKind.SemicolonToken ||
-        kind === SyntaxKind.EqualsToken ||
-        kind === SyntaxKind.CommaToken
-      ) {
-        return '';
-      }
-    }
-    cursor -= 1;
-  }
-  if (cursor < 0) return '';
-  const parameters = matchingOpen(tokens, cursor, SyntaxKind.OpenParenToken, SyntaxKind.CloseParenToken);
-  if (parameters < 0) return '';
-  return nameBeforeParameters(tokens, parameters);
+function callName(node) {
+  if (node?.type !== 'CallExpression') return '';
+  return calleeName(node.callee);
 }
 
-function enclosingName(tokens, index) {
-  let best = '';
-  let width = Number.POSITIVE_INFINITY;
-  for (let cursor = 0; cursor < tokens.length; cursor += 1) {
-    if (tokens[cursor].kind !== SyntaxKind.OpenBraceToken) continue;
-    if (cursor >= index) break;
-    const close = closingOf(tokens, cursor);
-    if (close <= index) continue;
-    if (close - cursor >= width) continue;
-    const label = functionBodyLabel(tokens, cursor);
-    if (label === '') continue;
-    width = close - cursor;
-    best = label;
+function emptyCatch(catchNode) {
+  return catchNode.body.body.length === 0 || (catchNode.body.body.length === 1 && catchNode.body.body[0].type === 'EmptyStatement');
+}
+
+function enclosingFunction(ancestors) {
+  for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+    const node = ancestors[index];
+    if (node.type === 'FunctionDeclaration') return node.id?.name ?? '';
+    if (node.type === 'MethodDefinition') return bindingName(node.key);
+    if (node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') {
+      const parent = ancestors[index - 1];
+      if (parent?.type === 'VariableDeclarator') return bindingName(parent.id);
+      if (parent?.type === 'Property' || parent?.type === 'ObjectProperty') return bindingName(parent.key);
+      continue;
+    }
   }
-  return best;
+  return '';
 }
 
 export function fireAndForgetProblems(sources, { voidExemptions = VOID_EXEMPTIONS, catchExemptions = CATCH_EXEMPTIONS } = {}) {
@@ -272,15 +158,15 @@ export function fireAndForgetProblems(sources, { voidExemptions = VOID_EXEMPTION
   const problems = [];
   const observed = [];
   for (const { file, text } of sources) {
-    const tokens = tokenize(text);
-    const starts = lineStarts(text);
-    for (let index = 0; index < tokens.length; index += 1) {
-      const token = tokens[index];
-      const where = `${file}:${lineOf(starts, token.start)}`;
-      if (token.kind === SyntaxKind.VoidKeyword && tokens[index + 1]?.kind === SyntaxKind.Identifier) {
-        const accessor = dottedNameAt(tokens, index + 1);
-        if (tokens[accessor.next]?.kind !== SyntaxKind.OpenParenToken) continue;
-        const callee = accessor.name;
+    const { parsed, starts } = parseModule(text, file);
+    walk(parsed.program, (node, ancestors) => {
+      const where = `${file}:${lineOf(starts, node.start)}`;
+      if (node.type === 'UnaryExpression' && node.operator === 'void') {
+        if (node.argument.type === 'AwaitExpression') return;
+        let expression = node.argument;
+        while (expression?.type === 'ParenthesizedExpression') expression = expression.expression;
+        if (expression?.type !== 'CallExpression' && expression?.type !== 'ChainExpression') return;
+        const callee = expression.type === 'CallExpression' ? callName(expression) : calleeName(expression.expression?.callee);
         const key = `${file}|${callee}`;
         if (voidAllowed.has(key)) {
           matchedVoid.add(key);
@@ -288,13 +174,10 @@ export function fireAndForgetProblems(sources, { voidExemptions = VOID_EXEMPTION
         } else {
           problems.push(`${where} void ${callee}(): nothing observes the rejection`);
         }
-        continue;
+        return;
       }
-      if (token.kind !== SyntaxKind.CatchKeyword) continue;
-      const open = tokens[index + 1];
-      const close = tokens[index + 2];
-      if (open?.kind !== SyntaxKind.OpenBraceToken || close?.kind !== SyntaxKind.CloseBraceToken) continue;
-      const enclosing = enclosingName(tokens, index);
+      if (node.type !== 'CatchClause' || !emptyCatch(node)) return;
+      const enclosing = enclosingFunction(ancestors);
       const key = `${file}|${enclosing}`;
       if (catchAllowed.has(key)) {
         matchedCatch.add(key);
@@ -304,7 +187,7 @@ export function fireAndForgetProblems(sources, { voidExemptions = VOID_EXEMPTION
           `${where} empty catch in ${enclosing === '' ? 'an anonymous scope' : `${enclosing}()`}: nothing observes the failure`,
         );
       }
-    }
+    });
   }
   const staleVoid = voidExemptions.filter((entry) => !matchedVoid.has(`${entry.file}|${entry.callee}`));
   const staleCatch = catchExemptions.filter((entry) => !matchedCatch.has(`${entry.file}|${entry.enclosing}`));

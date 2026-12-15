@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 import { fileURLToPath } from 'node:url';
-import { SyntaxKind, gateFilesUnder, gateLoadSources, lineOf, lineStarts, tokenize, runChecks } from './gates-lib.mjs';
+import { gateFilesUnder, gateLoadSources, lineOf, runChecks } from './gates-lib.mjs';
+import { memberTail, parseModule, walk } from './module-syntax.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BUILTINS = new Set([
@@ -20,65 +21,89 @@ const BUILTINS = new Set([
   'Symbol',
   'BigInt',
 ]);
-const ASSIGNMENT = /^(?:=|\+=|-=|\*=|\/=|%=|\?\?=|&&=|\|\|=)$/u;
 const HTML_ALLOWLIST = new Map([['src/client/page.ts', /^\s*dangerouslySetInnerHTML:\s*\{\s*__html:\s*backend\.logo\s*\}/u]]);
 
-const isAssignment = (entry) => entry !== undefined && ASSIGNMENT.test(entry.word);
-
-function dangerousCalls(file, text, tokens, starts) {
-  const found = [];
-  const at = (entry) => `${file}:${lineOf(starts, entry.start)}`;
-  for (let index = 0; index < tokens.length; index += 1) {
-    const entry = tokens[index];
-    const next = tokens[index + 1];
-    const afterNext = tokens[index + 2];
-    if (entry.word === 'eval' && next?.kind === SyntaxKind.OpenParenToken) found.push(`${at(entry)} eval()`);
-    if (entry.word === 'new' && next?.word === 'Function') found.push(`${at(entry)} new Function`);
-    if (entry.word === 'document' && next?.kind === SyntaxKind.DotToken && afterNext?.word === 'write') {
-      found.push(`${at(entry)} document.write`);
-    }
-    if ((entry.word === 'setTimeout' || entry.word === 'setInterval') && next?.kind === SyntaxKind.OpenParenToken) {
-      const argument = tokens[index + 2];
-      if (
-        argument !== undefined &&
-        (argument.kind === SyntaxKind.StringLiteral ||
-          argument.kind === SyntaxKind.NoSubstitutionTemplateLiteral ||
-          argument.kind === SyntaxKind.TemplateHead)
-      ) {
-        found.push(`${at(entry)} ${entry.word} with a string body`);
-      }
-    }
-    if (
-      BUILTINS.has(entry.word) &&
-      next?.kind === SyntaxKind.DotToken &&
-      afterNext?.word === 'prototype' &&
-      tokens[index + 3]?.kind === SyntaxKind.DotToken &&
-      isAssignment(tokens[index + 5])
-    ) {
-      found.push(`${at(entry)} assignment to ${entry.word}.prototype`);
-    }
-    if (entry.kind === SyntaxKind.DotToken && next?.word === 'innerHTML' && isAssignment(afterNext))
-      found.push(`${at(entry)} innerHTML assignment`);
-  }
-  return found;
+function stringBodyOf(node) {
+  if (node.arguments.length === 0) return false;
+  const argument = node.arguments[0];
+  return (argument.type === 'Literal' && typeof argument.value === 'string') || argument.type === 'TemplateLiteral';
 }
 
-function dangerousHtml(file, text, tokens, starts) {
-  const found = [];
-  for (const entry of tokens) {
-    if (entry.word !== 'dangerouslySetInnerHTML') continue;
-    const allowed = HTML_ALLOWLIST.get(file);
-    const local = text.slice(entry.start, entry.start + 120);
-    if (allowed !== undefined && allowed.test(local)) continue;
-    found.push(`${file}:${lineOf(starts, entry.start)} dangerouslySetInnerHTML outside the allowlist`);
-  }
-  return found;
+function isDocumentWriteTarget(member) {
+  if (memberTail(member) !== 'write') return false;
+  const object = member.object;
+  if (object.type === 'Identifier') return object.name === 'document';
+  return (
+    object.type === 'MemberExpression' && !object.computed && object.property.type === 'Identifier' && object.property.name === 'document'
+  );
 }
 
 export function dangerousIn(file, text) {
-  const tokens = tokenize(text);
-  const starts = lineStarts(text);
-  return [...dangerousCalls(file, text, tokens, starts), ...dangerousHtml(file, text, tokens, starts)];
+  const found = [];
+  const { parsed, starts } = parseModule(text, file);
+  walk(parsed.program, (node, ancestors) => {
+    if (node.type === 'CallExpression' || node.type === 'NewExpression') {
+      const callee = node.callee;
+      const directName = callee.type === 'Identifier' ? callee.name : undefined;
+      const memberName = callee.type === 'MemberExpression' ? memberTail(callee) : undefined;
+      if (node.type === 'CallExpression' && (directName === 'eval' || memberName === 'eval')) {
+        found.push(`${file}:${lineOf(starts, node.start)} eval()`);
+      }
+      if (node.type === 'NewExpression' && directName === 'Function') {
+        found.push(`${file}:${lineOf(starts, node.start)} new Function`);
+      }
+      if (node.type === 'CallExpression' && callee.type === 'MemberExpression' && isDocumentWriteTarget(callee)) {
+        found.push(`${file}:${lineOf(starts, node.start)} document.write`);
+      }
+      const timerName = directName ?? memberName;
+      if ((timerName === 'setTimeout' || timerName === 'setInterval') && stringBodyOf(node)) {
+        found.push(`${file}:${lineOf(starts, node.start)} ${timerName} with a string body`);
+      }
+      return;
+    }
+    if (node.type === 'MemberExpression' && !node.computed && node.property.type === 'Identifier') {
+      const parent = ancestors.at(-1);
+      if (parent !== undefined && parent.type === 'AssignmentExpression' && parent.left === node) {
+        if (node.property.name === 'innerHTML') {
+          found.push(`${file}:${lineOf(starts, node.start)} innerHTML assignment`);
+          return;
+        }
+        const object = node.object;
+        if (
+          node.property.name === 'prototype' &&
+          !object.computed &&
+          object.property?.type === 'Identifier' &&
+          BUILTINS.has(object.property.name)
+        ) {
+          found.push(`${file}:${lineOf(starts, node.start)} assignment to ${object.property.name}.prototype`);
+          return;
+        }
+        if (
+          object.type === 'MemberExpression' &&
+          !object.computed &&
+          object.property.type === 'Identifier' &&
+          object.property.name === 'prototype'
+        ) {
+          const root = object.object;
+          if (root.type === 'Identifier' && BUILTINS.has(root.name)) {
+            found.push(`${file}:${lineOf(starts, node.start)} assignment to ${root.name}.prototype`);
+          }
+        }
+        return;
+      }
+      if (node.property.name === 'write' && isDocumentWriteTarget(node) && parent?.type !== 'CallExpression') {
+        found.push(`${file}:${lineOf(starts, node.start)} document.write`);
+      }
+      return;
+    }
+    if (node.type === 'Identifier' && node.name === 'dangerouslySetInnerHTML') {
+      const local = text.slice(node.start, node.start + 120);
+      const allowed = HTML_ALLOWLIST.get(file);
+      if (allowed !== undefined && allowed.test(local)) return;
+      found.push(`${file}:${lineOf(starts, node.start)} dangerouslySetInnerHTML outside the allowlist`);
+    }
+  });
+  return found;
 }
 
 export async function dangerousProblems() {
@@ -104,6 +129,11 @@ const CORPUS = [
   ['writing innerHTML', 'node.innerHTML = markup;\n', 1],
   ['document.write in a comment', '// document.write(markup)\n', 0],
   ['a real document.write', 'document.write(markup);\n', 1],
+  ['a member eval call', 'obj.eval(code);\n', 1],
+  ['a nested document.write', 'a.document.write(markup);\n', 1],
+  ['a member timer body', 'window.setTimeout(`poll()`, 10);\n', 1],
+  ['a bare document.write member', 'document.write;\n', 1],
+  ['a prototype call with a property', 'Object.prototype.Y(map);\n', 0],
 ];
 
 const CASES = [
@@ -130,9 +160,9 @@ const CASES = [
         const hits = dangerousIn('src/corpus.ts', text).filter((problem) => !problem.includes('dangerouslySetInnerHTML'));
         if (hits.length !== expected) throw new Error(`${label}: expected ${expected} hit(s), got ${hits.length} (${hits.join(' | ')})`);
       }
-      const allowed = dangerousIn('src/client/page.ts', 'dangerouslySetInnerHTML: { __html: backend.logo },\n');
+      const allowed = dangerousIn('src/client/page.ts', 'const value = { dangerouslySetInnerHTML: { __html: backend.logo }, };\n');
       if (allowed.length !== 0) throw new Error(`the LOGOS allowlist entry must pass, got ${allowed.join(' | ')}`);
-      const outside = dangerousIn('src/client/page.ts', 'dangerouslySetInnerHTML: { __html: reply.html },\n');
+      const outside = dangerousIn('src/client/page.ts', 'const value = { dangerouslySetInnerHTML: { __html: reply.html }, };\n');
       if (outside.length !== 1 || !outside[0].includes('outside the allowlist'))
         throw new Error(`dangerouslySetInnerHTML fed external data must be reported, got ${outside.join(' | ')}`);
       return 'string literals, comments and reads are distinguished from the real shapes; the LOGOS entry passes and anything else is caught';

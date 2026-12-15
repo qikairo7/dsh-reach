@@ -3,11 +3,9 @@ import { computeLineStarts, createScanner } from 'typescript/unstable/ast/scanne
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 
-export { SyntaxKind };
-
 export const COMMENT_KINDS = new Set([SyntaxKind.SingleLineCommentTrivia, SyntaxKind.MultiLineCommentTrivia]);
 
-export const TRIVIA_KINDS = new Set([
+const TRIVIA_KINDS = new Set([
   SyntaxKind.SingleLineCommentTrivia,
   SyntaxKind.MultiLineCommentTrivia,
   SyntaxKind.NewLineTrivia,
@@ -101,55 +99,6 @@ export function lineOf(starts, offset) {
     else high = mid - 1;
   }
   return low + 1;
-}
-
-const OPENERS = new Set([SyntaxKind.OpenParenToken, SyntaxKind.OpenBracketToken, SyntaxKind.OpenBraceToken]);
-const CLOSERS = new Set([SyntaxKind.CloseParenToken, SyntaxKind.CloseBracketToken, SyntaxKind.CloseBraceToken]);
-
-export function tokenize(text) {
-  const tokens = [];
-  let depth = 0;
-  for (const token of scanTokens(text)) {
-    if (TRIVIA_KINDS.has(token.kind)) continue;
-    const closer = CLOSERS.has(token.kind);
-    if (closer) depth -= 1;
-    tokens.push({ kind: token.kind, start: token.start, end: token.end, depth, word: text.slice(token.start, token.end) });
-    if (OPENERS.has(token.kind)) depth += 1;
-  }
-  return tokens;
-}
-
-export function closingOf(tokens, open) {
-  let depth = 0;
-  for (let index = open; index < tokens.length; index += 1) {
-    const { kind } = tokens[index];
-    if (OPENERS.has(kind)) depth += 1;
-    else if (CLOSERS.has(kind)) {
-      depth -= 1;
-      if (depth === 0) return index;
-    }
-  }
-  return -1;
-}
-
-export function dottedNameAt(tokens, index) {
-  const parts = [tokens[index].word];
-  let next = index + 1;
-  while (tokens[next]?.kind === SyntaxKind.DotToken && tokens[next + 1]?.kind === SyntaxKind.Identifier) {
-    parts.push(tokens[next + 1].word);
-    next += 2;
-  }
-  return { name: parts.join('.'), next };
-}
-
-export function dottedNameBefore(tokens, index) {
-  const parts = [tokens[index].word];
-  let cursor = index - 1;
-  while (tokens[cursor]?.kind === SyntaxKind.DotToken && tokens[cursor - 1]?.kind === SyntaxKind.Identifier) {
-    parts.unshift(tokens[cursor - 1].word);
-    cursor -= 2;
-  }
-  return parts.join('.');
 }
 
 export async function gateFilesUnder(root, dir, suffix) {
