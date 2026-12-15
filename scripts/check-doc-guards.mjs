@@ -35,9 +35,9 @@ const REQUIRED_DOCS = [
 const RETIRED_SCREENSHOT = 'assets/settings-quality.png';
 const GENERATED_REGION = /<!--\s*gen:([\w-]+) start\s*-->([\s\S]*?)<!--\s*gen:\1 end\s*-->/gu;
 const PLACEHOLDER_ARTIFACTS = ['[object Object]', 'undefined', 'NaN', '[object'];
-const TARGET_REPOSITORY = 'dsh-reach-next';
-const OLD_REPOSITORY = 'dsh-reach';
-const OWNER_LINK = /github\.com\/([^/\s"'<>)]+)\/(dsh-reach-next|dsh-reach)(?:\.git)?(?=$|[/?#\s)"'<>])/gu;
+const TARGET_REPOSITORY = 'dsh-reach';
+const OLD_REPOSITORY = `${TARGET_REPOSITORY}-next`;
+const OWNER_LINK = /github\.com\/([^/\s"'<>)]+)\/(dsh-reach(?:-next)?)(?:\.git)?(?=$|[/?#\s)"'<>])/gu;
 const OWNER_PLACEHOLDERS = new Set(['YOUR_USERNAME']);
 const UNIT_TEST_DIR = /(?:^|\/)(?:tests?|__tests__|spec)\//u;
 const UNIT_TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;

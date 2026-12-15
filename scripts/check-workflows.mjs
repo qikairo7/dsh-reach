@@ -382,7 +382,7 @@ const WORKFLOW_CONTRACTS = [
       forbiddenPermissions: ['checks', 'pull-requests'],
       requiredText: [
         'refs/heads/main',
-        '${{ github.repository_owner }}/dsh-reach-next',
+        '${{ github.repository_owner }}/dsh-reach',
         'actions/workflows/check.yml/runs?branch=main&event=push&head_sha=${SHA}',
         '.github/workflows/check.yml',
         'sort_by(.id)',
@@ -611,9 +611,8 @@ const CASES = [
       const manifest = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
       if (!/^@[^/]+\/dsh-reach$/u.test(String(manifest.name ?? ''))) throw new Error('the package name must stay @<owner>/dsh-reach');
       const notes = await readFile(join(ROOT, 'scripts/release-notes.mjs'), 'utf8');
-      if (!notes.includes('/dsh-reach-next/compare')) throw new Error('release notes must link to the dsh-reach-next repository');
-      if (/\/dsh-reach\/compare/u.test(notes)) throw new Error('release notes must not link to the dsh-reach repository');
-      return 'package identity stays dsh-reach while release links target dsh-reach-next';
+      if (!notes.includes('/dsh-reach/compare')) throw new Error('release notes must link to the dsh-reach repository');
+      return 'package identity and release links both target dsh-reach';
     },
   ],
   [

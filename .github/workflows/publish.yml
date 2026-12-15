@@ -28,7 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_SHA: ${{ github.sha }}
-          EXPECTED_REPOSITORY: ${{ github.repository_owner }}/dsh-reach-next
+          EXPECTED_REPOSITORY: ${{ github.repository_owner }}/dsh-reach
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then

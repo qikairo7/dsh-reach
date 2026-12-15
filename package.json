@@ -13,13 +13,13 @@
     "firecrawl",
     "zhihu"
   ],
-  "homepage": "https://github.com/qikairo7/dsh-reach-next#readme",
+  "homepage": "https://github.com/qikairo7/dsh-reach#readme",
   "bugs": {
-    "url": "https://github.com/qikairo7/dsh-reach-next/issues"
+    "url": "https://github.com/qikairo7/dsh-reach/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/qikairo7/dsh-reach-next.git"
+    "url": "git+https://github.com/qikairo7/dsh-reach.git"
   },
   "license": "MIT",
   "author": "qikairo7",

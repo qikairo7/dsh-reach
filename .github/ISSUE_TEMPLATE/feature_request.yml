@@ -5,7 +5,7 @@ labels: [enhancement]
 body:
   - type: markdown
     attributes:
-      value: 贡献说明见 [CONTRIBUTING.md](https://github.com/qikairo7/dsh-reach-next/blob/main/CONTRIBUTING.md)。
+      value: 贡献说明见 [CONTRIBUTING.md](https://github.com/qikairo7/dsh-reach/blob/main/CONTRIBUTING.md)。
 
   - type: textarea
     id: related-problem

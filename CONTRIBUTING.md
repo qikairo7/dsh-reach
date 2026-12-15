@@ -5,8 +5,8 @@
 ## 本地环境
 
 ```bash
-git clone https://github.com/qikairo7/dsh-reach-next.git
-cd dsh-reach-next
+git clone https://github.com/qikairo7/dsh-reach.git
+cd dsh-reach
 pnpm install --frozen-lockfile
 pnpm check
 ```
@@ -40,8 +40,8 @@ pnpm check
 
 ## 报告问题
 
-- Bug 使用 [Bug 报告模板](https://github.com/qikairo7/dsh-reach-next/issues/new?template=bug_report.yml)。
-- 功能请求使用 [功能请求模板](https://github.com/qikairo7/dsh-reach-next/issues/new?template=feature_request.yml)。
+- Bug 使用 [Bug 报告模板](https://github.com/qikairo7/dsh-reach/issues/new?template=bug_report.yml)。
+- 功能请求使用 [功能请求模板](https://github.com/qikairo7/dsh-reach/issues/new?template=feature_request.yml)。
 - 安全问题按[漏洞报告](.github/SECURITY.md)走私密渠道，不要开公开 issue。
 
 不要把真实 Key、Cookie、会话文件或个人路径写进代码、夹具、截图和 PR。

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const COMPARE_BASE = 'https://github.com/qikairo7/dsh-reach-next/compare';
+const COMPARE_BASE = 'https://github.com/qikairo7/dsh-reach/compare';
 export const BUCKET_ORDER = ['新增功能', '体验优化', '问题修复', '其他变更'];
 export const TYPE_TO_BUCKET = new Map([
   ['功能', '新增功能'],

@@ -1,4 +1,4 @@
-开发、检查和合入流程见 [CONTRIBUTING.md](https://github.com/qikairo7/dsh-reach-next/blob/main/CONTRIBUTING.md)。
+开发、检查和合入流程见 [CONTRIBUTING.md](https://github.com/qikairo7/dsh-reach/blob/main/CONTRIBUTING.md)。
 
 ## 变更
 
