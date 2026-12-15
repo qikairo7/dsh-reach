@@ -1396,40 +1396,35 @@ async function c43KeenableExaOperators() {
 }
 
 async function c44OperatorStrippingAtEveryConstructionPoint() {
-  const settings = () => resolveSettings();
   const probe = 'deepseek site:example.com lang:zh after:2026-01-01 before:2026-06-30';
   const points = [
     {
       name: 'anysearch.search',
-      run: () => new AnySearchProvider({ settings, resolveKey: fakeResolveKey() }).search({ query: probe, maxResults: 5 }),
+      run: () => rawProvider('anysearch').search({ query: probe, maxResults: 5 }),
       payload: (call) => call.body.query,
       translated: [],
     },
     {
       name: 'keenable.search',
-      run: () => new KeenableProvider({ settings, resolveKey: fakeResolveKey() }).search({ query: probe, maxResults: 5 }),
+      run: () => rawProvider('keenable').search({ query: probe, maxResults: 5 }),
       payload: (call) => call.body.query,
       translated: ['site', 'date'],
     },
     {
       name: 'tavily.search',
-      run: () => new TavilyProvider({ settings, resolveKey: fakeResolveKey() }).search({ query: probe, maxResults: 5 }),
+      run: () => rawProvider('tavily').search({ query: probe, maxResults: 5 }),
       payload: (call) => call.body.query,
       translated: ['site', 'lang', 'date'],
     },
     {
       name: 'tavily.searchWithDomains',
-      run: () =>
-        new TavilyProvider({ settings, resolveKey: fakeResolveKey() }).searchWithDomains(
-          { query: 'deepseek site:github.com', maxResults: 3 },
-          ['github.com'],
-        ),
+      run: () => rawProvider('tavily').searchWithDomains({ query: 'deepseek site:github.com', maxResults: 3 }, ['github.com']),
       payload: (call) => call.body.query,
       translated: ['site'],
     },
     {
       name: 'firecrawl.search',
-      run: () => new FirecrawlProvider({ settings, resolveKey: fakeResolveKey() }).search({ query: probe, maxResults: 5 }),
+      run: () => rawProvider('firecrawl').search({ query: probe, maxResults: 5 }),
       payload: (call) => call.body.query,
       translated: ['site', 'lang', 'date'],
     },
