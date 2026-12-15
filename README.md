@@ -9,16 +9,7 @@
 
 沿用 `web_search` 和 `web_fetch`，无需密钥即可开始。云端抓取默认关闭。
 
-[本地源码安装](#本地源码安装) · [操作指南](docs/GUIDE.md) · [配置参考](docs/CONFIGURATION.md) · [参与贡献](CONTRIBUTING.md)
-
-</div>
-
-<div align="center">
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/settings-dark.png">
-  <img src="assets/settings.png" alt="插件详情页中的搜索模式和服务开关" width="900">
-</picture>
+[安装](#安装) · [操作指南](docs/GUIDE.md) · [配置参考](docs/CONFIGURATION.md) · [参与贡献](CONTRIBUTING.md)
 
 </div>
 
@@ -29,7 +20,9 @@
 找到相关页面后，读取原文并在结论后附上链接。
 ```
 
-## 本地源码安装
+## 安装
+
+DSH-Reach 以 npm 包 `@qikairo7/dsh-reach` 发布。下面先介绍 npm 安装，从源码构建放在本节末尾，供开发者使用。
 
 先确认版本条件。
 
@@ -38,9 +31,18 @@
 需要 DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
 <!-- gen:facts end -->
 
-在源码根目录执行以下命令。
+### npm 安装
 
 ```bash
+npm install -g @qikairo7/dsh-reach
+dsh plugin --profile web add @qikairo7/dsh-reach
+```
+
+### 从源码构建
+
+```bash
+git clone https://github.com/qikairo7/dsh-reach.git
+cd dsh-reach
 pnpm install --frozen-lockfile
 pnpm build
 dsh plugin --profile web add .
