@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { canonicalUrl, installRecorder } from '../e2e/lib/recorder.mjs';
+import { redact } from '../scripts/verify-live/shared.mjs';
 import { equal, ok, same, runChecks } from './gates-lib.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -68,7 +69,7 @@ const jsonResponse = (body, status = 200) =>
 
 async function recordBatch(requests, respond = () => jsonResponse({ ok: true })) {
   const original = globalThis.fetch;
-  globalThis.fetch = async () => respond();
+  globalThis.fetch = async (url) => respond(String(url));
   const recorder = installRecorder('fixture-gate-batch');
   try {
     for (const request of requests) await globalThis.fetch(request.url ?? DEFAULT_URL, request.init ?? {});
@@ -271,6 +272,55 @@ invariant('C492', async () => {
     process.exitCode = previousExitCode;
   }
   return 'record.mjs --help exits 0 with the usage; running it with no filter refuses with exit 2 and records nothing';
+});
+
+invariant('C573', async () => {
+  const loginQuery = [
+    'https://127.0.0.1:4317/login?Token=demo-a',
+    'refresh%5Ftoken=demo-b',
+    'X-API-Key=demo-c',
+    'token=demo-d',
+    'beaReR=demo-e',
+    'monkey=keep',
+    'monkey=again',
+  ].join('&');
+  const loginRedacted =
+    'https://127.0.0.1:4317/login?Token=[redacted]&refresh%5Ftoken=[redacted]&X-API-Key=[redacted]&token=[redacted]&beaReR=[redacted]&monkey=keep&monkey=again';
+  same(redact(`open ${loginQuery}`), `open ${loginRedacted}`, 'log redaction must decode names and keep repeated ordinary parameters');
+  same(redact(loginQuery, loginQuery), '[登录链接]', 'an exact login URL must keep its dedicated whole-URL replacement');
+  same(
+    redact(`${loginQuery}&extra=keep`, loginQuery),
+    '[登录链接]&extra=keep',
+    'ordinary appended query keeps exact-login replacement semantics',
+  );
+  const malformed = redact('open https://example.invalid/login?%E0%A4%A=synthetic-malformed&ok=yes');
+  ok(
+    !malformed.includes('synthetic-') && malformed.includes('ok=yes'),
+    'malformed parameter names must fail closed without hiding ordinary keys',
+  );
+  const mixed =
+    'bEaReR synthetic-bearer\naUtHoRiZaTiOn: bEaReR synthetic-auth\nx-api-key: [redacted]synthetic-tail\nbody secret=[redacted]synthetic-body&opaque-tail\nplain=keep';
+  const cleaned = redact(mixed);
+  ok(!cleaned.includes('synthetic-') && !cleaned.includes('opaque-tail'), 'Bearer, Authorization, headers and body tails must not escape');
+  ok(cleaned.includes('plain=keep'), 'ordinary non-secret text must survive');
+  same(redact('Bearer\nplain=keep'), 'Bearer\nplain=keep', 'Bearer whitespace must not cross a line');
+  same(redact('Authorization:\nplain=keep'), 'Authorization:\nplain=keep', 'Authorization whitespace must not cross a line');
+  same(redact('api_key=\nplain=keep'), 'api_key=\nplain=keep', 'credential assignment whitespace must not cross a line');
+  same(
+    redact(`${loginQuery}&extra=keep#access_token=synthetic-fragment\nnext=keep`, loginQuery),
+    '[登录链接]&extra=keep#access_token=[redacted]\nnext=keep',
+    'an appended sensitive fragment must be redacted without hiding the ordinary suffix or next line',
+  );
+  const canonical = loginRedacted.replaceAll('[redacted]', '<redacted>');
+  same(canonicalUrl(loginQuery), canonical, 'recorder canonicalUrl must decode names and keep its own placeholder');
+  const sent = [];
+  const recorder = await recordBatch([{ url: loginQuery }], (url) => {
+    sent.push(url);
+    return jsonResponse({ ok: true });
+  });
+  const [exchange] = recorder.entries();
+  same(sent, [loginQuery], 'redaction must not rewrite the outgoing request');
+  same(exchange?.request.url, canonical, 'the recorded fixture URL must be redacted');
 });
 
 await runChecks(CASES.map(({ id, body }) => [id, body]));

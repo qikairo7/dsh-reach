@@ -2,7 +2,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { evidenceLine } from '../scripts/verify-live/shared.mjs';
+import { evidenceLine, redact } from '../scripts/verify-live/shared.mjs';
 
 const sessionPath = process.argv[2];
 if (sessionPath === undefined || sessionPath === '') {
@@ -15,11 +15,7 @@ const artifactDir = session.artifactDir;
 await mkdir(artifactDir, { recursive: true });
 
 function safeMessage(error) {
-  const raw = String(error?.message ?? error);
-  return raw
-    .split(session.loginUrl)
-    .join('[登录链接]')
-    .replace(/([?&](?:token|key|api_key|apikey|access_token)=)[^&\s"']+/giu, '$1[redacted]');
+  return redact(String(error?.message ?? error), session.loginUrl);
 }
 
 async function gotoLogin(page) {

@@ -6,17 +6,19 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
+import { isSecretParam, SECRET_PARAM_SOURCE } from '../../e2e/lib/redaction-rules.mjs';
+
 export const ARTIFACT_ROOT = join(tmpdir(), 'dsh-reach-verify');
 export const VERDICT_CODES = Object.freeze({ VERIFIED: 0, 'NOT VERIFIED': 1, INCONCLUSIVE: 2 });
 export const TAIL_LINES = 20;
 export const TAIL_BYTES = 64 * 1024;
 export const EVIDENCE_BYTES = 32 * 1024;
 
-const SECRET_PATTERNS = Object.freeze([
-  /([?&](?:token|key|api_key|apikey|access_token)=)[^&\s"'`]+/giu,
-  /(Bearer\s+)[A-Za-z0-9._~+/=-]+/gu,
-  /((?:api[_-]?key|apikey|authorization|cookie|secret)\s*[:=]\s*)[^\s"',;]+/giu,
-]);
+const QUOTED_VALUE = String.raw`"(?:[^"\\\r\n]|\\.)*(?:"|$)|'(?:[^'\\\r\n]|\\.)*(?:'|$)`;
+const SECRET_TEXT = new RegExp(
+  String.raw`(?<query>[?&#](?<queryName>(?:${SECRET_PARAM_SOURCE}|(?=[^=&#?\s"'\x60]*%)[^=&#?\s"'\x60]+))=)(?<queryValue>${QUOTED_VALUE}|(?:[a-z][a-z0-9_-]*[ \t]+)?[^&#?\s"'\x60]*)|(?<authorization>(?:proxy-)?authorization[ \t]*[:=][ \t]*)(?:[a-z][a-z0-9_-]*[ \t]+)?(?:${QUOTED_VALUE}|[^\s"',;]+)|(?<bearer>bearer[ \t]+)[A-Za-z0-9._~+/=-]+|(?<assignment>(?:api[-_]?key|apikey|cookie|secret)[ \t]*[:=][ \t]*)(?:${QUOTED_VALUE}|[^\s"',;]+)`,
+  'gimu',
+);
 const CLAIM_NAME = /^[A-Za-z0-9._-]{1,64}$/u;
 
 export function elapsed(started) {
@@ -43,10 +45,19 @@ export function tailLines(text, count = TAIL_LINES) {
   return lines.slice(Math.max(0, lines.length - count)).join('\n');
 }
 
-export function redact(text) {
-  let next = text;
-  for (const pattern of SECRET_PATTERNS) next = next.replace(pattern, '$1[redacted]');
-  return next;
+const redactText = (text) =>
+  text.replace(SECRET_TEXT, (match, ...args) => {
+    const groups = args.at(-1);
+    if (groups.query !== undefined) {
+      if (isSecretParam(groups.queryName)) return `${groups.query}[redacted]`;
+      return `${groups.query}${redactText(groups.queryValue)}`;
+    }
+    return `${groups.authorization ?? groups.bearer ?? groups.assignment}[redacted]`;
+  });
+
+export function redact(text, loginUrl) {
+  const source = loginUrl === undefined || loginUrl === '' ? text : text.split(loginUrl).join('[登录链接]');
+  return redactText(source);
 }
 
 export function lastMatch(text, pattern) {

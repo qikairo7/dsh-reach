@@ -98,7 +98,7 @@
 |scripts/check-dangerous-apis.mjs|dangerousIn、dangerousProblems|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-deadline-scan.mjs|deadlineProblems、timerProblems|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-doc-guards.mjs|（无）|scripts/gates-lib.mjs、scripts/helpers/fences.mjs、src/client/locale.ts|
-|scripts/check-e2e-fixtures.mjs|（无）|e2e/lib/recorder.mjs、e2e/record.mjs、scripts/gates-lib.mjs|
+|scripts/check-e2e-fixtures.mjs|（无）|e2e/lib/recorder.mjs、e2e/record.mjs、scripts/gates-lib.mjs、scripts/verify-live/shared.mjs|
 |scripts/check-effect-cleanup.mjs|effectProblems、fireAndForgetProblems|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-error-vocabulary.mjs|EXPECTED_CLASS_BY_CODE、collect、a11WebErrorVocabulary、a12TerminalCodes、a15ClassifyFailureMatrix、a8BareErrorsDoNotEscape、findUnwrappedBareThrows、c13AnySearchWithholdsCredentialBodies、c27TerminalCodesStopTheChain、c32AnySearchRefusalIsProviderError、d13AllFailedCodeSplit、d14RedirectBlockedIsRecoverable|scripts/gates-lib.mjs、scripts/helpers/fake-provider.mjs、src/errors.ts、src/providerRunner.ts、src/providers/anysearch.ts、src/providers/anysearchClient.ts、src/providers/firecrawl.ts|
 |scripts/check-gate-helpers.mjs|sharedExportsOf、localDefinitions、gateSources、duplicateProblems|scripts/gates-lib.mjs、scripts/helpers/run-gates.mjs、scripts/module-syntax.mjs|
@@ -123,7 +123,7 @@
 |scripts/release-notes.mjs|BUCKET_ORDER、TYPE_TO_BUCKET、bucketOf、entryLines、analyzeRange、hasFeature、hasUserVisible、nextVersion|（无）|
 |scripts/verify-live.mjs|（无）|scripts/verify-live/shared.mjs|
 |scripts/verify-live/features.mjs|FEATURES、default|（无）|
-|scripts/verify-live/shared.mjs|ARTIFACT_ROOT、VERDICT_CODES、TAIL_LINES、TAIL_BYTES、EVIDENCE_BYTES、elapsed、delay、tailLines、redact、lastMatch、evidenceLine、claimOf、artifactDirOf、removeQuietly、pruneArtifactRoot、finish、exists、resolveDsh、resolvePnpm、runCapture、runLogged、envFor、portOpen、stopProcess、readSession|（无）|
+|scripts/verify-live/shared.mjs|ARTIFACT_ROOT、VERDICT_CODES、TAIL_LINES、TAIL_BYTES、EVIDENCE_BYTES、elapsed、delay、tailLines、redact、lastMatch、evidenceLine、claimOf、artifactDirOf、removeQuietly、pruneArtifactRoot、finish、exists、resolveDsh、resolvePnpm、runCapture、runLogged、envFor、portOpen、stopProcess、readSession|e2e/lib/redaction-rules.mjs|
 
 ## 行为验证
 
@@ -158,7 +158,8 @@
 |e2e/lib/harness.mjs|readEnvFile、keyResolver、createHarness、PRIVATE_URLS、isHTTPURL、isPrivateHost、assertShape、assertNoPrivateHosts|src/index.ts、src/providers/router.ts、src/settings.ts|
 |e2e/lib/network-guard.mjs|REPLAY_DNS_ADDRESS、describeRequest、installChannelGuards、installDnsGuard|（无）|
 |e2e/lib/offline-guard.mjs|（无）|e2e/lib/network-guard.mjs|
-|e2e/lib/recorder.mjs|installDnsGuard、fixturePath、loadFixture、saveFixture、canonicalUrl、requestKey、ReplayMissError、installFakeChannels、installReplay、verifyReplayGuard、installRecorder|e2e/lib/network-guard.mjs|
+|e2e/lib/recorder.mjs|installDnsGuard、fixturePath、loadFixture、saveFixture、canonicalUrl、requestKey、ReplayMissError、installFakeChannels、installReplay、verifyReplayGuard、installRecorder|e2e/lib/network-guard.mjs、e2e/lib/redaction-rules.mjs|
+|e2e/lib/redaction-rules.mjs|SECRET_PARAM_SOURCE、isSecretParam|（无）|
 |e2e/lib/run.mjs|parseArgs、select、resolveCaseEnv、invokeCase、runReplayCase、formatLine|e2e/lib/cases.mjs、e2e/lib/harness.mjs、e2e/lib/recorder.mjs|
 |e2e/live.mjs|（无）|e2e/lib/harness.mjs、e2e/lib/run.mjs|
 |e2e/record.mjs|recordEnv、recordArgs、recordStartup、main|e2e/lib/harness.mjs、e2e/lib/recorder.mjs、e2e/lib/run.mjs|

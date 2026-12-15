@@ -9,6 +9,7 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 import { describeRequest, installChannelGuards, installDnsGuard, REPLAY_DNS_ADDRESS } from './network-guard.mjs';
+import { isSecretParam } from './redaction-rules.mjs';
 
 export { installDnsGuard };
 
@@ -26,8 +27,6 @@ const HOP_BY_HOP = new Set([
 ]);
 const ACCOUNT_HEADERS = new Set(['github-authentication-token-expiration', 'x-oauth-scopes']);
 
-const SECRET_PARAM =
-  /^(?:x[-_])?(?:api[-_]?key|apikey|key|token|access[-_]?token|refresh[-_]?token|auth|authorization|secret|client[-_]?secret|password|passwd|pwd|sig|signature|cookie|session|session[-_]?id|credential)$/iu;
 const SECRET_HEADER =
   /^(?:authorization|proxy-authorization|cookie|set-cookie|auth|pwd|csrf|appkey|accesskey|sig|signature|session|session-id|x-sig|x-signature|x-sign)$|(?:api[-_]?key|token|secret|credential|password)/u;
 
@@ -51,14 +50,6 @@ export function saveFixture(name, exchanges) {
   writeFileSync(fixturePath(name), `${JSON.stringify(payload, null, 2)}\n`);
 }
 
-function decodeParam(name) {
-  try {
-    return decodeURIComponent(name);
-  } catch {
-    return name;
-  }
-}
-
 export function canonicalUrl(url) {
   const split = url.indexOf('?');
   if (split < 0) return url;
@@ -70,7 +61,7 @@ export function canonicalUrl(url) {
     const equals = pair.indexOf('=');
     if (equals <= 0) return pair;
     const name = pair.slice(0, equals);
-    return SECRET_PARAM.test(decodeParam(name)) ? `${name}=<redacted>` : pair;
+    return isSecretParam(name) ? `${name}=<redacted>` : pair;
   });
   return `${head}?${pairs.join('&')}${tail}`;
 }
