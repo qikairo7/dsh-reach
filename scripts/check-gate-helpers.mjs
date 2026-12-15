@@ -87,10 +87,7 @@ const CASES = [
       try {
         await mkdir(join(fixture, GATE_ROOT, 'deep', 'nested'), { recursive: true });
         await mkdir(join(fixture, CONTRACT_ROOT), { recursive: true });
-        await writeFile(
-          join(fixture, SHARED),
-          'export function ok(c, m) { if (!c) throw new Error(m); }\nexport function scanTokens(text) { return text.length; }\n',
-        );
+        await writeFile(join(fixture, SHARED), 'export function ok(c, m) { if (!c) throw new Error(m); }\n');
         const sample = join(fixture, GATE_ROOT, 'deep/nested/check-sample.mjs');
         await writeFile(sample, 'function ok(c, m) { if (!c) throw new Error(m); }\nexport { ok };\n');
         const flagged = await duplicateProblems(fixture);
@@ -247,6 +244,46 @@ console.log(JSON.stringify({ sentinel }));
         assert.equal(outcome.skipped, 1);
         assert.deepEqual(outcome.failures, ['check-fail.mjs: exit 1, 3 failed', 'check-zero.mjs: exit 0, zero executed']);
         return 'real runner preserves exit with failure count, rejects zero execution and preserves all-skip';
+      } finally {
+        await rm(fixture, { recursive: true, force: true });
+      }
+    },
+  ],
+  [
+    'C179',
+    async () => {
+      const fixture = await mkdtemp(join(tmpdir(), 'no-comments-ast-'));
+      try {
+        const scripts = join(fixture, 'scripts');
+        await mkdir(scripts, { recursive: true });
+        const first = join(scripts, 'broken-first.mjs');
+        const middle = join(scripts, 'clean-middle.ts');
+        const last = join(scripts, 'broken-last.ts');
+        await writeFile(first, 'export const broken = ;\n');
+        await writeFile(middle, 'const ok = 1;\n// middle comment\nexport { ok };\n');
+        await writeFile(last, 'export const broken: = 1;\n');
+        const cli = join(ROOT, 'scripts/check-no-comments.mjs');
+        const run = (args) => spawnSync(process.execPath, [cli, ...args], { cwd: ROOT, encoding: 'utf8', timeout: 10_000 });
+        const normalized = fixture.replaceAll('\\', '/');
+        const expectedComment = `${normalized}/scripts/clean-middle.ts:2`;
+        const mixed = run(['--list', fixture]);
+        const mixedOutput = `${mixed.stdout}\n${mixed.stderr}`;
+        assert.equal(mixed.status, 1, mixedOutput);
+        assert.deepEqual(mixed.stdout.trim().split(/\r?\n/u), [expectedComment], mixedOutput);
+        for (const name of ['broken-first.mjs', 'broken-last.ts']) {
+          const diagnostic = mixed.stderr.split(/\r?\n/u).find((line) => line.includes(`${normalized}/scripts/${name}:1:`));
+          assert.ok(diagnostic, mixedOutput);
+          assert.match(diagnostic, /:\d+:\d+: /u, diagnostic);
+          assert.ok(diagnostic.includes('Unexpected token'), diagnostic);
+        }
+        assert.match(mixed.stderr, /syntax check failed: 2 file\(s\)/u, mixedOutput);
+        const cleanList = run(['--list', middle]);
+        assert.equal(cleanList.status, 0, `${cleanList.stdout}\n${cleanList.stderr}`);
+        assert.equal(cleanList.stderr, '');
+        assert.equal(cleanList.stdout.trim(), expectedComment);
+        const { scanText } = await import(pathToFileURL(cli).href);
+        assert.deepEqual(scanText('const ok = 1;\n// normal gate hit\n', 'normal.mjs'), [2]);
+        return 'two bad files do not stop the middle TS comment; --list is non-zero with syntax errors, zero when clean, and normal scanning still finds comments';
       } finally {
         await rm(fixture, { recursive: true, force: true });
       }

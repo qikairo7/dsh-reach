@@ -7,7 +7,18 @@ const FUNCTION_DECLARATIONS = new Set(['FunctionDeclaration', 'TSDeclareFunction
 export function parseModule(source, filename) {
   if (typeof filename !== 'string' || filename.length === 0) throw new TypeError('moduleSyntax requires a filename');
   const parsed = parseSync(filename, source);
-  if (parsed.errors.length > 0) throw new Error(`module syntax parse failed for ${filename}: ${parsed.errors[0].message}`);
+  if (parsed.errors.length > 0) {
+    const error = parsed.errors[0];
+    const starts = lineStarts(source);
+    const label = error.labels?.find(({ start }) => Number.isInteger(start) && start >= 0 && start <= source.length);
+    let location = '';
+    if (label !== undefined) {
+      const line = lineOf(starts, label.start);
+      const column = label.start - starts[line - 1] + 1;
+      location = `:${line}:${column}`;
+    }
+    throw new Error(`module syntax parse failed for ${filename}${location}: ${error.message}`);
+  }
   return { parsed, starts: lineStarts(source) };
 }
 

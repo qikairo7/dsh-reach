@@ -105,13 +105,13 @@
 |scripts/check-host-constraints.mjs|（无）|scripts/gates-lib.mjs、src/index.ts、src/providers/http.ts、src/settings.ts|
 |scripts/check-invariants.mjs|discoverGates、readTally|scripts/helpers/run-gates.mjs|
 |scripts/check-keyref-ring.mjs|（无）|scripts/gates-lib.mjs、scripts/helpers/fake-provider.mjs、src/catalog.ts、src/credentials.ts、src/errors.ts、src/index.ts、src/keyring.ts、src/providerRunner.ts、src/settings.ts|
-|scripts/check-no-comments.mjs|scanText、scanYamlText|scripts/gates-lib.mjs|
+|scripts/check-no-comments.mjs|scanText、scanYamlText|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-orphan-exports.mjs|orphanProblems|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-provider-types.mjs|providerTypeProblems、doubleCastProblems|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-settings-spec.mjs|（无）|scripts/gates-lib.mjs、src/errors.ts、src/index.ts、src/quotaStore.ts、src/settings.ts|
 |scripts/check-ui-dictionary.mjs|dictionaryAudit|scripts/gates-lib.mjs、src/client/catalog.ts、src/client/locale.ts、src/errors.ts、src/settings.ts|
 |scripts/check-workflows.mjs|indentOf|scripts/gates-lib.mjs|
-|scripts/gates-lib.mjs|COMMENT_KINDS、scanTokens、lineStarts、yamlCommentLines、lineOf、gateFilesUnder、gateLoadSources、rootOf、JSON_BODY、Skipped、ok、same、equal、OFFLINE_FETCH_STUB、createInvariantRegistry、withRecordingFetch、runChecks|（无）|
+|scripts/gates-lib.mjs|lineStarts、yamlCommentLines、lineOf、gateFilesUnder、gateLoadSources、rootOf、JSON_BODY、Skipped、ok、same、equal、OFFLINE_FETCH_STUB、createInvariantRegistry、withRecordingFetch、runChecks|（无）|
 |scripts/gen-code-map.mjs|layerOf、buildMap、renderMap|scripts/module-syntax.mjs|
 |scripts/gen-doc-tables.mjs|（无）|scripts/helpers/client-fixture.mjs、src/catalog.ts、src/client/locale.ts、src/roles.ts、src/settings.ts|
 |scripts/helpers/client-fixture.mjs|loadClientDefinition、textOf、findNode、findAll、fieldAnchors、anchorOf、rowOf、saveOf、addKeyOf、selectBackend、revealBackend、settingsSection、refusalOf、revealSetting、stageEdit、openSettingsPage|src/settings.ts|

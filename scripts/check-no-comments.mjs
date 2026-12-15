@@ -5,7 +5,8 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 
-import { COMMENT_KINDS, lineOf, lineStarts, scanTokens, yamlCommentLines } from './gates-lib.mjs';
+import { lineOf, yamlCommentLines } from './gates-lib.mjs';
+import { parseModule } from './module-syntax.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOTS = ['scripts', 'src', 'internal/gates', 'internal/publish', '.github', 'e2e'];
@@ -15,18 +16,18 @@ const SYNTAX_ROOTS = ['scripts', 'internal/publish', 'e2e'];
 const JS_FILE = /\.(?:js|mjs)$/u;
 const LIST_FLAG = '--list';
 const YAML_EXEMPT = /^\.i18n\//u;
-export function scanText(text, _file = '') {
-  const starts = lineStarts(text);
+export function scanText(text, file = '') {
+  const { parsed, starts } = parseModule(text, file === '' ? 'src/probe.ts' : file);
   const hits = new Set();
   let shebangEnd = 0;
   if (text.startsWith('#!')) {
     const lineEnd = text.indexOf('\n');
     shebangEnd = lineEnd < 0 ? text.length : lineEnd;
   }
-  for (const token of scanTokens(text)) {
-    if (!COMMENT_KINDS.has(token.kind) || token.start < shebangEnd) continue;
-    const first = lineOf(starts, token.start);
-    const last = lineOf(starts, Math.max(token.start, token.end - 1));
+  for (const comment of parsed.comments) {
+    if (comment.start < shebangEnd) continue;
+    const first = lineOf(starts, comment.start);
+    const last = lineOf(starts, Math.max(comment.start, comment.end - 1));
     for (let line = first; line <= last; line += 1) hits.add(line);
   }
   return [...hits].sort((left, right) => left - right);
@@ -76,10 +77,6 @@ async function collectTargets(targets) {
   return files;
 }
 
-function scannerOf(file) {
-  return YAML_FILE.test(file) ? scanYamlText : scanText;
-}
-
 function syntaxTargets(scanned) {
   return scanned.filter(({ path }) => JS_FILE.test(path) && SYNTAX_ROOTS.some((root) => path.startsWith(`${root}/`)));
 }
@@ -106,13 +103,17 @@ async function runSyntaxChecks(files) {
   return failures.sort();
 }
 
-function reportSyntax(failures, count) {
+function reportSyntax(failures, count, quietSuccess) {
   if (failures.length > 0) {
     console.error(`syntax check failed: ${failures.length} file(s)`);
     return 1;
   }
-  console.log(`syntax ok: ${count} files`);
+  if (!quietSuccess) console.log(`syntax ok: ${count} files`);
   return 0;
+}
+
+function syntaxDiagnostic({ path, message }) {
+  return message.includes(path) ? message : `${path}: ${message}`;
 }
 
 async function main() {
@@ -142,8 +143,20 @@ async function main() {
   const lines = [];
   let totalLines = 0;
   let filesWithHits = 0;
+  const parseFailures = [];
   for (const file of scanned) {
-    const found = scannerOf(file.full)(await readFile(file.full, 'utf8'), file.path);
+    const text = await readFile(file.full, 'utf8');
+    let found;
+    if (YAML_FILE.test(file.full)) {
+      found = scanYamlText(text, file.path);
+    } else {
+      try {
+        found = scanText(text, file.path);
+      } catch (error) {
+        parseFailures.push({ path: file.path, message: String(error?.message ?? error) });
+        continue;
+      }
+    }
     if (found.length === 0) continue;
     filesWithHits += 1;
     totalLines += found.length;
@@ -156,11 +169,16 @@ async function main() {
     }
   }
   for (const line of lines) console.log(line);
-  if (listMode) return;
-  console.log(`no-comments: scanned ${scanned.length} file(s), found ${totalLines} comment line(s) in ${filesWithHits} file(s)`);
+  for (const failure of parseFailures) console.error(`syntax error: ${syntaxDiagnostic(failure)}`);
+  if (!listMode) {
+    console.log(`no-comments: scanned ${scanned.length} file(s), found ${totalLines} comment line(s) in ${filesWithHits} file(s)`);
+  }
   const syntaxFiles = syntaxTargets(scanned);
-  const syntaxStatus = reportSyntax(await runSyntaxChecks(syntaxFiles), syntaxFiles.length);
-  if (totalLines > 0 || syntaxStatus > 0) process.exitCode = 1;
+  const failedParsePaths = new Set(parseFailures.map(({ path }) => path));
+  const nodeFailures = await runSyntaxChecks(syntaxFiles.filter(({ path }) => !failedParsePaths.has(path)));
+  const failures = [...failedParsePaths, ...nodeFailures].sort();
+  const syntaxStatus = reportSyntax(failures, syntaxFiles.length, listMode);
+  if (syntaxStatus > 0 || (!listMode && totalLines > 0)) process.exitCode = 1;
 }
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
