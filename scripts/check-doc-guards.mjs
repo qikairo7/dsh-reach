@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { en as clientEn, zh as clientZh } from '../src/client/locale.ts';
 import { fencedLines } from './helpers/fences.mjs';
-import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry } from './gates-lib.mjs';
+import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry, PUBLIC_AGENT_SKILLS } from './gates-lib.mjs';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
 
@@ -18,7 +18,6 @@ const NPM_FORCED = [/^package\.json$/u, /^readme(?:\.[^/]*)?$/iu, /^licen[cs]e(?
 const MUST_SHIP = ['LICENSE', 'README.md', '.github/THIRD_PARTY_NOTICES.md', 'dist/index.js'];
 const SHIPPED_DOCS = new Set(['.github/THIRD_PARTY_NOTICES.md']);
 const ROOT_MARKDOWN = new Set(['AGENTS.md', 'CONTRIBUTING.md', 'README.md']);
-const PUBLIC_AGENT_SKILLS = ['.agents/skills/dsh-reach-development/SKILL.md', '.agents/skills/dsh-reach-acceptance/SKILL.md'];
 const PUBLIC_AGENT_SKILL_SET = new Set(PUBLIC_AGENT_SKILLS);
 const REQUIRED_DOCS = [
   'README.md',

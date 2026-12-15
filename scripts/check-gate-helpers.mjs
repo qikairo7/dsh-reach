@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gateFilesUnder, rootOf } from './gates-lib.mjs';
 import { discoverGates, runGate } from './helpers/run-gates.mjs';
-import { functionDefinitions, moduleSyntax } from './module-syntax.mjs';
+import { functionDefinitions, moduleSyntax, walk } from './module-syntax.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHARED = 'scripts/gates-lib.mjs';
@@ -62,6 +62,31 @@ export async function duplicateProblems(root) {
   };
 }
 
+async function publicSkillSourceProblems(root, files) {
+  const problems = [];
+  for (const file of files) {
+    const text = await readFile(join(root, file), 'utf8');
+    const { program } = moduleSyntax(text, file);
+    let imported = false;
+    let local = false;
+    walk(program, (node) => {
+      if (node.type === 'ImportDeclaration' && node.source?.value === './gates-lib.mjs') {
+        for (const specifier of node.specifiers ?? []) {
+          if (specifier.type === 'ImportSpecifier' && specifier.imported?.name === 'PUBLIC_AGENT_SKILLS') imported = true;
+        }
+      }
+      if (node.type === 'VariableDeclaration') {
+        for (const declaration of node.declarations ?? []) {
+          if (declaration.id?.type === 'Identifier' && declaration.id.name === 'PUBLIC_AGENT_SKILLS') local = true;
+        }
+      }
+    });
+    if (!imported) problems.push(`${file} must import PUBLIC_AGENT_SKILLS from ./gates-lib.mjs`);
+    if (local) problems.push(`${file} must not declare PUBLIC_AGENT_SKILLS locally`);
+  }
+  return problems;
+}
+
 const root = rootOf(ROOT, process.argv.slice(2));
 
 const CASES = [
@@ -75,6 +100,8 @@ const CASES = [
         const scanned = await gateSources(root);
         if (!scanned.some((file) => file.startsWith(`${CONTRACT_ROOT}/`)))
           throw new Error(`no gate file under ${CONTRACT_ROOT}/ was scanned; an empty or missing contract root must not pass`);
+        const sourceProblems = await publicSkillSourceProblems(root, ['scripts/check-boundary.mjs', 'scripts/check-doc-guards.mjs']);
+        if (sourceProblems.length > 0) throw new Error(sourceProblems.join(' | '));
       }
       if (duplicate.length > 0) throw new Error(`${duplicate.length} gate file(s) redefine a public helper: ${duplicate.join(' | ')}`);
       return `${files} gate file(s) defer to the ${shared.length} export(s) of ${SHARED}`;
@@ -87,7 +114,10 @@ const CASES = [
       try {
         await mkdir(join(fixture, GATE_ROOT, 'deep', 'nested'), { recursive: true });
         await mkdir(join(fixture, CONTRACT_ROOT), { recursive: true });
-        await writeFile(join(fixture, SHARED), 'export function ok(c, m) { if (!c) throw new Error(m); }\n');
+        await writeFile(
+          join(fixture, SHARED),
+          "export function ok(c, m) { if (!c) throw new Error(m); }\nexport const PUBLIC_AGENT_SKILLS = Object.freeze(['.agents/skills/a/SKILL.md']);\n",
+        );
         const sample = join(fixture, GATE_ROOT, 'deep/nested/check-sample.mjs');
         await writeFile(sample, 'function ok(c, m) { if (!c) throw new Error(m); }\nexport { ok };\n');
         const flagged = await duplicateProblems(fixture);
@@ -96,6 +126,22 @@ const CASES = [
         await writeFile(sample, "import { ok } from '../gates-lib.mjs';\nexport const run = ok;\n");
         const clean = await duplicateProblems(fixture);
         if (clean.duplicate.length > 0) throw new Error(`importing ok from the shared layer must pass, got ${clean.duplicate.join(' | ')}`);
+        const sharedSkillGate = "import { PUBLIC_AGENT_SKILLS } from './gates-lib.mjs';\nexport const skills = PUBLIC_AGENT_SKILLS;\n";
+        await writeFile(join(fixture, GATE_ROOT, 'check-boundary.mjs'), sharedSkillGate);
+        await writeFile(join(fixture, GATE_ROOT, 'check-doc-guards.mjs'), sharedSkillGate);
+        const sharedSkills = await publicSkillSourceProblems(fixture, ['scripts/check-boundary.mjs', 'scripts/check-doc-guards.mjs']);
+        if (sharedSkills.length > 0)
+          throw new Error(`two gates importing PUBLIC_AGENT_SKILLS from the shared helper must pass, got ${sharedSkills.join(' | ')}`);
+        await writeFile(
+          join(fixture, GATE_ROOT, 'check-doc-guards.mjs'),
+          "export const PUBLIC_AGENT_SKILLS = Object.freeze(['.agents/skills/a/SKILL.md']);\n",
+        );
+        const localSkills = await publicSkillSourceProblems(fixture, ['scripts/check-boundary.mjs', 'scripts/check-doc-guards.mjs']);
+        if (
+          !localSkills.some((problem) => problem.includes('check-doc-guards.mjs must import PUBLIC_AGENT_SKILLS')) ||
+          !localSkills.some((problem) => problem.includes('check-doc-guards.mjs must not declare PUBLIC_AGENT_SKILLS locally'))
+        )
+          throw new Error(`a gate locally redefining PUBLIC_AGENT_SKILLS must be reported, got ${localSkills.join(' | ')}`);
         const source = [
           'const local = 1;',
           "import type { Input } from './input.ts';",

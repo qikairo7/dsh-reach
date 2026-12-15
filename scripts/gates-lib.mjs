@@ -2,6 +2,11 @@ import { computeLineStarts } from 'typescript/unstable/ast/scanner';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 
+export const PUBLIC_AGENT_SKILLS = Object.freeze([
+  '.agents/skills/dsh-reach-development/SKILL.md',
+  '.agents/skills/dsh-reach-acceptance/SKILL.md',
+]);
+
 export function lineStarts(text) {
   return computeLineStarts(text);
 }

@@ -6,12 +6,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PUBLIC_AGENT_SKILLS } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PR_BASE = 'PR_BASE';
 const REVIEW_EVAL = 'scripts/review-eval';
 const AGENTS = '.agents';
-const PUBLIC_SKILLS = new Set(['.agents/skills/dsh-reach-acceptance/SKILL.md', '.agents/skills/dsh-reach-development/SKILL.md']);
 const ENV_PROBE = 'BOUNDARY_ENV_PROBE';
 const SELF = fileURLToPath(import.meta.url);
 const PROBE_ENV_STRIP = Object.freeze([
@@ -87,7 +87,7 @@ export function isForbiddenPath(raw) {
   const path = normalizePath(raw);
   if (path === '') return false;
   if (isExempt(path)) return false;
-  if (PUBLIC_SKILLS.has(path)) return false;
+  if (PUBLIC_AGENT_SKILLS.includes(path)) return false;
   const privateAgentPath = path === AGENTS || path.startsWith(`${AGENTS}/`);
   const privateLocalPath = path === '.local' || path.startsWith('.local/');
   return privateAgentPath || privateLocalPath || path === REVIEW_EVAL || path.startsWith(`${REVIEW_EVAL}/`);
