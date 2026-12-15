@@ -4,8 +4,6 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import * as prettier from 'prettier';
-
 import { moduleSyntax } from './module-syntax.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -105,10 +103,10 @@ export function renderMap(rows) {
   ];
   for (const layer of LAYERS) {
     lines.push(`## ${layer}`, '');
-    lines.push('| 文件 | 公开导出 | 依赖（本仓库） |');
-    lines.push('| --- | --- | --- |');
+    lines.push('|文件|公开导出|依赖（本仓库）|');
+    lines.push('|---|---|---|');
     for (const row of rows.filter((entry) => entry.layer === layer)) {
-      lines.push(`| ${row.file} | ${cellOf(row.exports)} | ${cellOf(row.dependencies)} |`);
+      lines.push(`|${row.file}|${cellOf(row.exports)}|${cellOf(row.dependencies)}|`);
     }
     lines.push('');
   }
@@ -117,9 +115,7 @@ export function renderMap(rows) {
 
 async function generatedText() {
   const rows = buildMap(sourceFiles(), (file) => readFileSync(join(ROOT, file), 'utf8'));
-  const path = join(ROOT, MAP_FILE);
-  const options = await prettier.resolveConfig(path);
-  return { text: await prettier.format(renderMap(rows), { ...options, filepath: path }), rows };
+  return { text: renderMap(rows), rows };
 }
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
