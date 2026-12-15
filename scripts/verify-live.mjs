@@ -2,14 +2,16 @@
 
 import { spawn } from 'node:child_process';
 import { mkdir, open, readFile, readdir, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  ARTIFACT_ROOT,
   EVIDENCE_BYTES,
   TAIL_LINES,
   VERDICT_CODES,
   artifactDirOf,
+  assertOwnedArtifactPath,
   claimOf,
   delay,
   elapsed,
@@ -19,6 +21,7 @@ import {
   finish,
   lastMatch,
   portOpen,
+  processStartedAt,
   pruneArtifactRoot,
   readSession,
   redact,
@@ -188,13 +191,66 @@ async function waitForAddress(logPath, child, timeoutMs) {
   }
 }
 
-async function liveMode(options) {
-  const claim = claimOf(options.claim, 'live');
+function claimPaths(claim) {
   const artifact = artifactDirOf(claim);
   const run = join(artifact, 'run');
   const home = join(run, 'home');
+  return { artifact, run, home, profile: join(home, 'profiles', 'web'), session: join(artifact, 'session.json') };
+}
+
+function claimFromSessionPath(sessionPath) {
+  const root = resolve(ARTIFACT_ROOT);
+  const rel = relative(root, sessionPath);
+  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new Error(`会话文件不在 ${ARTIFACT_ROOT} 的主张目录内`);
+  }
+  const parts = rel.split(sep);
+  if (parts.length !== 2 || parts[1] !== 'session.json') throw new Error('会话文件不是主张目录下的 session.json');
+  return claimOf(parts[0], '');
+}
+
+async function validateTeardownLayout(session, claim) {
+  if (session === null || typeof session !== 'object' || Array.isArray(session) || typeof session.claim !== 'string') {
+    throw new Error('会话缺少 claim');
+  }
+  if (claimOf(session.claim, '') !== claim) throw new Error('会话 claim 与目录不一致');
+  const paths = claimPaths(claim);
+  const records = [
+    ['artifactDir', session.artifactDir, paths.artifact],
+    ['tempDir', session.tempDir, paths.run],
+    ['homeDir', session.homeDir, paths.home],
+    ['profileDir', session.profileDir, paths.profile],
+  ];
+  for (const [label, value, expected] of records) {
+    if (typeof value !== 'string' || !isAbsolute(value) || normalize(value) !== value || relative(value, expected) !== '') {
+      throw new Error(`${label} 不属于会话 claim`);
+    }
+  }
+  await assertOwnedArtifactPath(paths.profile);
+  return paths;
+}
+
+function stopHeldChild(child) {
+  if (child.exitCode !== null && child.exitCode !== undefined) return Promise.resolve(true);
+  return new Promise((settle) => {
+    const done = (stopped) => {
+      clearTimeout(timer);
+      settle(stopped);
+    };
+    const timer = setTimeout(() => done(child.exitCode !== null && child.exitCode !== undefined), 2_000);
+    child.once('exit', () => done(true));
+    try {
+      if (!child.kill()) done(child.exitCode !== null && child.exitCode !== undefined);
+    } catch {
+      done(child.exitCode !== null && child.exitCode !== undefined);
+    }
+  });
+}
+
+async function liveMode(options) {
+  const claim = claimOf(options.claim, 'live');
+  const { artifact, run, home, profile: profileDir, session: sessionPath } = claimPaths(claim);
   const profile = 'web';
-  const profileDir = join(home, 'profiles', profile);
   const logDir = join(run, 'logs');
   const packDir = join(run, 'pack');
   const dsh = await resolveDsh();
@@ -218,7 +274,11 @@ async function liveMode(options) {
     await liveFailure(artifact, '找不到 pnpm 命令：构建与打包要用它，PATH 里没有 pnpm 也没有设置 PNPM_BIN', 'INCONCLUSIVE');
     return;
   }
-  for (const dir of [logDir, packDir, profileDir]) await mkdir(dir, { recursive: true });
+  const isolatedTemp = join(home, 'tmp');
+  const appData = join(home, 'AppData');
+  for (const dir of [logDir, packDir, profileDir, isolatedTemp, join(appData, 'Local'), join(appData, 'Roaming')]) {
+    await mkdir(dir, { recursive: true });
+  }
   const env = envFor(home, profile);
   console.log(`DSH_HOME=${home}`);
   console.log(`DSH_PROFILE=${profile}`);
@@ -258,9 +318,27 @@ async function liveMode(options) {
   const child = spawn(dsh.command, args, { cwd: run, env, stdio: ['ignore', handle.fd, handle.fd], windowsHide: true, detached: true });
   await handle.close();
   child.unref();
+  let startedAt;
+  try {
+    startedAt = await processStartedAt(child.pid);
+  } catch (error) {
+    const why = String(error?.message ?? error);
+    if (!(await stopHeldChild(child))) {
+      finish('INCONCLUSIVE', [`原因：无法登记实例进程身份（${why}），实例进程未确认退出，保留现场：${run}`]);
+      return;
+    }
+    await liveFailure(artifact, `无法登记实例进程身份：${why}`, 'INCONCLUSIVE', { run, logPath });
+    return;
+  }
   const ready = await waitForAddress(logPath, child, options.timeoutMs);
   if (ready.url === undefined) {
-    if (child.exitCode === null || child.exitCode === undefined) await stopProcess(child.pid);
+    if ((child.exitCode === null || child.exitCode === undefined) && startedAt !== undefined) {
+      const stop = await stopProcess(child.pid, startedAt);
+      if (!stop.stopped) {
+        finish('INCONCLUSIVE', [`原因：实例启动失败且进程未确认退出（${stop.note}），保留现场：${run}`]);
+        return;
+      }
+    }
     const why =
       ready.exitCode === undefined
         ? `实例 ${options.timeoutMs} ms 内没有打印地址`
@@ -279,6 +357,10 @@ async function liveMode(options) {
   } catch {
     origin = ready.url;
   }
+  if (startedAt === undefined) {
+    await liveFailure(artifact, '实例在登记进程身份前已退出', 'INCONCLUSIVE', { run, port: options.port, logPath });
+    return;
+  }
   const version = await runCapture(dsh.command, [...dsh.prefix, '--version'], { timeoutMs: 30_000 });
   const session = {
     claim,
@@ -286,6 +368,7 @@ async function liveMode(options) {
     origin,
     loginUrl: ready.url,
     pid: child.pid,
+    pidStartedAt: startedAt,
     port,
     artifactDir: artifact,
     tempDir: run,
@@ -298,7 +381,6 @@ async function liveMode(options) {
     nodeVersion: process.version,
     repoRoot: ROOT,
   };
-  const sessionPath = join(artifact, 'session.json');
   await writeFile(sessionPath, `${JSON.stringify(session, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
   for (const line of evidence) console.log(line);
   console.log(`产物目录：${artifact}`);
@@ -312,6 +394,15 @@ async function liveMode(options) {
 
 async function teardownMode(options) {
   const sessionPath = resolve(options.sessionPath);
+  let claim;
+  try {
+    claim = claimFromSessionPath(sessionPath);
+    if (options.claim !== undefined && claimOf(options.claim, '') !== claim) throw new Error('--claim 与会话目录不一致');
+    await assertOwnedArtifactPath(sessionPath);
+  } catch (error) {
+    finish('NOT VERIFIED', [`原因：会话路径或主张校验失败，未发送信号、未删除目录：${String(error.message)}`]);
+    return;
+  }
   let session;
   try {
     session = await readSession(sessionPath);
@@ -319,29 +410,73 @@ async function teardownMode(options) {
     finish('INCONCLUSIVE', [`原因：会话文件读不到或不是 JSON：${sessionPath}（${String(error.message)}）`]);
     return;
   }
-  const claim = claimOf(options.claim, session.claim ?? 'live');
-  const artifact = artifactDirOf(claim);
-  const run = session.tempDir === undefined ? join(artifact, 'run') : resolve(String(session.tempDir));
-  const verdictText = await readFile(join(artifact, 'verdict.md'), 'utf8').catch(() => '');
+  let paths;
+  let startedAt;
+  try {
+    paths = await validateTeardownLayout(session, claim);
+    if (Object.hasOwn(session, 'pidStartedAt')) {
+      if (typeof session.pidStartedAt !== 'string' || session.pidStartedAt === '' || session.pidStartedAt.length > 128) {
+        throw new Error('pidStartedAt 格式无效');
+      }
+      startedAt = session.pidStartedAt;
+    }
+  } catch (error) {
+    finish('NOT VERIFIED', [`原因：会话归属或格式校验失败，未发送信号、未删除目录：${String(error.message)}`]);
+    return;
+  }
   const lines = [];
-  const port = Number(session.port ?? 0);
-  const portKnown = Number.isInteger(port) && port > 0;
-  const listeningBefore = portKnown && (await portOpen(port));
-  const stop =
-    portKnown && !listeningBefore
-      ? { stopped: true, note: '端口已释放，实例应已退出，不按进程号结束进程' }
-      : await stopProcess(Number(session.pid ?? 0));
-  lines.push(evidenceLine('实例进程', '无', stop.note, '无', '进程号已消失'));
-  await delay(300);
-  const listening = portKnown && (await portOpen(port));
-  const portNote = portKnown ? (listening ? `仍在监听 ${port}` : `已释放 ${port}`) : '会话文件没有记端口';
-  lines.push(evidenceLine('端口', '无', portNote, '无', '不再监听'));
-  const runGone = await removeQuietly(run).then(
+  const pid = session.pid;
+  const port = session.port;
+  if (!Number.isSafeInteger(pid) || pid <= 0) {
+    finish('NOT VERIFIED', ['原因：会话没有有效进程号，未发送信号、未删除目录']);
+    return;
+  }
+  if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
+    finish('NOT VERIFIED', ['原因：会话没有可核实的端口，未发送信号、未删除目录']);
+    return;
+  }
+  if (await portOpen(port)) {
+    if (startedAt === undefined) {
+      finish('NOT VERIFIED', [`原因：旧会话缺少进程启动时间且端口 ${port} 仍在监听，未发送信号、未删除目录`]);
+      return;
+    }
+    const stop = await stopProcess(pid, startedAt);
+    await delay(300);
+    const listeningAfter = await portOpen(port);
+    if (!stop.stopped || listeningAfter) {
+      const why = listeningAfter ? `端口 ${port} 仍在监听` : stop.note;
+      finish('NOT VERIFIED', [`原因：${why}，实例与端口未同时确认，保留现场`]);
+      return;
+    }
+    lines.push(evidenceLine('实例进程', '无', stop.note, '无', '已退出'));
+    lines.push(evidenceLine('端口', '无', `已释放 ${port}`, '无', '不再监听'));
+  } else {
+    let current;
+    try {
+      current = await processStartedAt(pid);
+    } catch (error) {
+      finish('NOT VERIFIED', [`原因：${String(error?.message ?? error)}，保留现场且不删除目录`]);
+      return;
+    }
+    if (current !== undefined) {
+      finish('NOT VERIFIED', [`原因：端口 ${port} 已释放但记录 PID ${pid} 仍存活，保留现场且不发送信号`]);
+      return;
+    }
+    lines.push(evidenceLine('实例进程', '无', '记录进程号已不存在', '无', '已退出'));
+    lines.push(evidenceLine('端口', '无', `已释放 ${port}`, '无', '不再监听'));
+  }
+  const verdictText = await readFile(join(paths.artifact, 'verdict.md'), 'utf8').catch(() => '');
+  const runGone = await removeQuietly(paths.run).then(
     () => true,
     () => false,
   );
   lines.push(evidenceLine('临时目录', '无', runGone ? '已删除' : '没有删掉', '无', '已删除'));
-  const artifactGone = await removeQuietly(artifact).then(
+  if (!runGone) {
+    console.log(`会话文件：${sessionPath}`);
+    finish('NOT VERIFIED', [...lines, '原因：临时目录未删除，保留产物现场']);
+    return;
+  }
+  const artifactGone = await removeQuietly(paths.artifact).then(
     () => true,
     () => false,
   );
@@ -349,16 +484,11 @@ async function teardownMode(options) {
   lines.push(evidenceLine('产物目录', '无', artifactGone ? '已删除' : '没有删掉', '无', '已删除'));
   if (verdictText !== '') lines.push(`结论文件摘要（目录删除前带出）：\n${redact(verdictText).trim()}`);
   console.log(`会话文件：${sessionPath}`);
-  for (const line of lines) console.log(line);
-  if (!runGone || !artifactGone) {
-    finish('NOT VERIFIED', ['原因：清理后仍有残留，见上面的行']);
+  if (!artifactGone) {
+    finish('NOT VERIFIED', [...lines, '原因：清理后仍有残留，见上面的行']);
     return;
   }
-  if (!stop.stopped || listening) {
-    finish('NOT VERIFIED', ['原因：进程或端口没有收干净']);
-    return;
-  }
-  finish('VERIFIED');
+  finish('VERIFIED', lines);
 }
 
 async function verdictMode(options) {

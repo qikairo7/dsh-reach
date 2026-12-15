@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
 import { spawn } from 'node:child_process';
-import { access, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, lstat, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { isSecretParam, SECRET_PARAM_SOURCE } from '../../e2e/lib/redaction-rules.mjs';
 
@@ -20,6 +20,23 @@ const SECRET_TEXT = new RegExp(
   'gimu',
 );
 const CLAIM_NAME = /^[A-Za-z0-9._-]{1,64}$/u;
+const SYSTEM_ENV_KEYS = Object.freeze([
+  'SystemDrive',
+  'SystemRoot',
+  'windir',
+  'ComSpec',
+  'PATH',
+  'PATHEXT',
+  'TEMP',
+  'TMP',
+  'OS',
+  'PROCESSOR_ARCHITECTURE',
+  'PROCESSOR_IDENTIFIER',
+  'PROCESSOR_LEVEL',
+  'PROCESSOR_REVISION',
+  'NUMBER_OF_PROCESSORS',
+  'PSModulePath',
+]);
 
 export function elapsed(started) {
   return Number((process.hrtime.bigint() - started) / 1_000_000n);
@@ -75,27 +92,46 @@ export function evidenceLine(metric, baseline, treatment, delta, threshold) {
 
 export function claimOf(raw, fallback) {
   const claim = raw === undefined || raw === '' ? fallback : String(raw);
-  if (!CLAIM_NAME.test(claim)) throw new Error(`主张名只能用字母、数字、点、下划线与连字符：${claim}`);
+  if (!CLAIM_NAME.test(claim) || claim === '.' || claim === '..' || claim.endsWith('.')) {
+    throw new Error(`主张名只能用字母、数字、点、下划线与连字符，且不能是点路径：${claim}`);
+  }
   return claim;
 }
 
 export function artifactDirOf(claim) {
-  return join(ARTIFACT_ROOT, claim);
+  return join(ARTIFACT_ROOT, claimOf(claim, ''));
 }
 
-function insideArtifacts(target) {
-  const root = `${resolve(ARTIFACT_ROOT)}${sep}`.toLowerCase();
-  return `${resolve(target)}${sep}`.toLowerCase().startsWith(root);
+export async function assertOwnedArtifactPath(target) {
+  const root = resolve(ARTIFACT_ROOT);
+  const resolved = resolve(target);
+  const rel = relative(root, resolved);
+  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new Error(`拒绝访问 ${target}：它不在 ${ARTIFACT_ROOT} 的 claim 内`);
+  }
+  let current = root;
+  for (const part of [null, ...rel.split(sep).filter((segment) => segment !== '')]) {
+    if (part !== null) current = join(current, part);
+    try {
+      if ((await lstat(current)).isSymbolicLink()) throw new Error(`拒绝访问 ${current}：检测到符号链接或目录联接`);
+    } catch (error) {
+      if (error?.code === 'ENOENT') break;
+      throw error;
+    }
+  }
+  return resolved;
 }
 
 export async function removeQuietly(target) {
-  if (!insideArtifacts(target)) throw new Error(`拒绝删除 ${target}：它不在 ${ARTIFACT_ROOT} 底下`);
-  await rm(target, { recursive: true, force: true });
+  await rm(await assertOwnedArtifactPath(target), { recursive: true, force: true });
 }
 
 export async function pruneArtifactRoot() {
-  const entries = await readdir(ARTIFACT_ROOT).catch(() => []);
-  if (entries.length === 0) await rm(ARTIFACT_ROOT, { recursive: true, force: true });
+  const root = resolve(ARTIFACT_ROOT);
+  const info = await lstat(root).catch(() => null);
+  if (info === null || info.isSymbolicLink()) return;
+  const entries = await readdir(root).catch(() => null);
+  if (entries?.length === 0) await rmdir(root).catch(() => undefined);
 }
 
 export function finish(verdict, details) {
@@ -197,9 +233,25 @@ export async function runLogged(command, args, { cwd, env, logPath, timeoutMs })
   return { ...result, logPath };
 }
 
+function systemEnv() {
+  const env = {};
+  for (const key of SYSTEM_ENV_KEYS) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  return env;
+}
+
 export function envFor(home, profile) {
+  const temp = join(home, 'tmp');
+  const appData = join(home, 'AppData');
   return {
-    ...process.env,
+    ...systemEnv(),
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(appData, 'Roaming'),
+    LOCALAPPDATA: join(appData, 'Local'),
+    TEMP: temp,
+    TMP: temp,
     DSH_HOME: home,
     DSH_PROFILE: profile,
     DSH_PROFILE_DIR: join(home, 'profiles', profile),
@@ -221,35 +273,68 @@ export function portOpen(port) {
   });
 }
 
-function alive(pid) {
+export async function processStartedAt(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('没有有效进程号');
   try {
     process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (error?.code === 'ESRCH') return undefined;
+    throw new Error('无法核实进程状态');
   }
+  const windows = process.platform === 'win32';
+  const command = windows ? 'powershell.exe' : 'ps';
+  const args = windows
+    ? ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`]
+    : ['-p', String(pid), '-o', 'lstart='];
+  const env = windows ? systemEnv() : { ...systemEnv(), LC_ALL: 'C', LANG: 'C', TZ: 'UTC' };
+  const result = await runCapture(command, args, { cwd: process.cwd(), env, timeoutMs: windows ? 15_000 : 5_000 });
+  const startedAt = result.out.trim().replace(/\s+/gu, ' ');
+  if (result.timedOut || result.code !== 0 || startedAt === '') {
+    throw new Error(`无法核实进程身份（${command} 退出码 ${result.code}）`);
+  }
+  return startedAt;
 }
 
-export async function stopProcess(pid) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return { stopped: true, note: '没有进程号' };
-  if (!alive(pid)) return { stopped: true, note: '进程已经不在了' };
-  try {
-    process.kill(pid, 'SIGTERM');
-  } catch {
-    return { stopped: !alive(pid), note: '发不出 SIGTERM' };
+export async function stopProcess(pid, expectedStartedAt) {
+  if (
+    !Number.isSafeInteger(pid) ||
+    pid <= 0 ||
+    typeof expectedStartedAt !== 'string' ||
+    expectedStartedAt === '' ||
+    expectedStartedAt.length > 128
+  ) {
+    return { stopped: false, note: '缺少可核实的进程启动时间，拒绝发送信号' };
   }
-  for (let attempt = 0; attempt < 40 && alive(pid); attempt += 1) await delay(200);
-  if (alive(pid) && process.platform === 'win32') {
-    await runCapture('taskkill', ['/PID', String(pid), '/T', '/F'], { timeoutMs: 30_000 });
-  } else if (alive(pid)) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let current;
     try {
-      process.kill(pid, 'SIGKILL');
+      current = await processStartedAt(pid);
+    } catch (error) {
+      return { stopped: false, note: String(error?.message ?? error) };
+    }
+    if (current === undefined) return { stopped: true, note: attempt === 0 ? '进程号已不存在' : '已停止' };
+    if (current !== expectedStartedAt) {
+      return attempt === 0
+        ? { stopped: false, note: '进程启动时间不符，拒绝发送信号' }
+        : { stopped: true, note: '原进程已退出，进程号已被复用' };
+    }
+    const signal = attempt === 0 ? 'SIGTERM' : 'SIGKILL';
+    try {
+      process.kill(pid, signal);
     } catch {
-      return { stopped: !alive(pid), note: '发不出 SIGKILL' };
+      return { stopped: false, note: `发不出 ${signal}` };
+    }
+    for (let wait = 0; wait < 40; wait += 1) {
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        if (error?.code === 'ESRCH') return { stopped: true, note: '已停止' };
+        return { stopped: false, note: '无法核实进程状态' };
+      }
+      await delay(200);
     }
   }
-  for (let attempt = 0; attempt < 40 && alive(pid); attempt += 1) await delay(200);
-  return { stopped: !alive(pid), note: alive(pid) ? `进程 ${pid} 还在` : '已停止' };
+  return { stopped: false, note: `进程 ${pid} 还在` };
 }
 
 export async function readSession(sessionPath) {
