@@ -30,19 +30,6 @@ const QUALITY_PAIR = {
   enrichEnabled: false,
 };
 
-const WRONG_SHAPE_PROVIDER = {
-  searchMode: 'fast',
-  intentRouting: false,
-  fastPrimaryProvider: 'tavily',
-  defaultSearchOrder: 'tavily',
-  chineseSearchOrder: 'tavily',
-  fallbackFailureClasses: [],
-  requestTimeoutMs: 8000,
-  tavilyEnabled: true,
-  tavilyApiKeyEnv: 'TAVILY_API_KEY',
-  tavilyBaseURL: 'https://httpbin.org/status/204',
-};
-
 const AUTH_FAILURE_PROVIDER = {
   searchMode: 'fast',
   intentRouting: false,
@@ -53,6 +40,11 @@ const AUTH_FAILURE_PROVIDER = {
   requestTimeoutMs: 8000,
   tavilyEnabled: true,
   tavilyApiKeyEnv: 'TAVILY_API_KEY',
+};
+
+const WRONG_SHAPE_PROVIDER = {
+  ...AUTH_FAILURE_PROVIDER,
+  tavilyBaseURL: 'https://httpbin.org/status/204',
 };
 
 const source = (url, title, publishedAt) => ({ url, title, publishedAt });
@@ -498,7 +490,6 @@ const cases = [
   }),
   {
     name: 'fetch-repository-page',
-    settings: {},
     async run() {
       const settings = () => resolveSettings({ ...HTTP_ONLY, requestTimeoutMs: 15_000 });
       const provider = new HttpFetchProvider({
@@ -648,7 +639,6 @@ const cases = [
   }),
   {
     name: 'fetch-timeout',
-    settings: {},
     async run() {
       const problems = [];
       const startedAt = Date.now();
@@ -766,7 +756,6 @@ const cases = [
   },
   {
     name: 'candidate-catalog',
-    settings: {},
     async run() {
       const problems = [];
       const ids = PROVIDER_CATALOG.map((entry) => entry.id);
