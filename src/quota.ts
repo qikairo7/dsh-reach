@@ -55,13 +55,8 @@ interface TinyfishQuotaResponse {
 }
 
 interface Crawl4aiQuotaResponse {
-  readonly credits?: unknown;
+  readonly credit?: unknown;
   readonly plan?: unknown;
-  readonly balance?: {
-    readonly credits?: unknown;
-    readonly remaining?: unknown;
-    readonly plan?: unknown;
-  };
 }
 
 export const QUOTA_PROVIDER_IDS = [
@@ -205,8 +200,8 @@ export function parseTinyfishQuota(data: TinyfishQuotaResponse | undefined, prov
 }
 
 export function parseCrawl4aiQuota(data: Crawl4aiQuotaResponse | undefined, providerId: string) {
-  const plan = typeof data?.plan === 'string' ? data.plan : typeof data?.balance?.plan === 'string' ? data.balance.plan : undefined;
-  const remaining = finiteNumber(data?.credits ?? data?.balance?.credits ?? data?.balance?.remaining);
+  const plan = typeof data?.plan === 'string' ? data.plan : undefined;
+  const remaining = finiteNumber(data?.credit);
   return {
     ok: true,
     providerId,
@@ -216,10 +211,10 @@ export function parseCrawl4aiQuota(data: Crawl4aiQuotaResponse | undefined, prov
     access: remaining !== undefined && remaining > 0 ? 'prepaid' : 'blocked',
     reason:
       remaining === undefined
-        ? 'Crawl4AI prepaid balance is unavailable; automatic use is skipped.'
+        ? 'Crawl4AI prepaid credit balance is unavailable; automatic use is skipped.'
         : remaining > 0
-          ? 'Crawl4AI uses a prepaid balance; automatic use is allowed while the balance is positive.'
-          : 'Crawl4AI prepaid balance is zero; automatic use is skipped.',
+          ? 'Crawl4AI uses a prepaid credit balance; automatic use is allowed while the balance is positive.'
+          : 'Crawl4AI prepaid credit balance is zero; automatic use is skipped.',
   };
 }
 
