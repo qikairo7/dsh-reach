@@ -254,15 +254,11 @@ export class AutoSearchProvider {
   }
 
   available(): boolean {
-    const settings = this.settings();
-    const mode = normalizeRouteMode(settings.searchMode);
-    return this.runner.available('search', searchRoute('', 'general', emptySyntax(), mode, [], settings));
+    return this.runner.available('search');
   }
 
   async ready(): Promise<boolean> {
-    const settings = this.settings();
-    const mode = normalizeRouteMode(settings.searchMode);
-    return this.runner.ready('search', searchRoute('', 'general', emptySyntax(), mode, [], settings));
+    return this.runner.ready('search');
   }
 
   private async credentialSegment(settings: RouterSettings): Promise<string> {

@@ -2459,6 +2459,36 @@ async function c91TechnicalVocabulary() {
   ok(wantsGithub('utf-8') === false, 'a standard spec id wrongly routes to GitHub');
   ok(wantsGithub('dsh-reach') === true, 'a bare package name no longer routes to GitHub');
 }
+
+async function c580AutoAvailabilityUsesEnabledProviders() {
+  const ids = ['anysearch', 'keenable', 'exa', 'tinyfish', 'crawl4ai'];
+  const makeRouter = (enabledId) => {
+    const providers = Object.fromEntries(
+      ids.map((id) => [
+        id,
+        stubProvider(id, async () => ({ sources: [], truncated: false }), {
+          available: () => id === enabledId,
+        }),
+      ]),
+    );
+    const settings = routerSettings({
+      searchMode: 'auto',
+      anysearch: { enabled: enabledId === 'anysearch' },
+      keenable: { enabled: enabledId === 'keenable' },
+      exa: { enabled: enabledId === 'exa' },
+      tinyfish: { enabled: enabledId === 'tinyfish' },
+      'crawl4ai': { enabled: enabledId === 'crawl4ai' },
+    });
+    return new AutoSearchProvider({ settings: () => settings, providers });
+  };
+  for (const id of ['tinyfish', 'crawl4ai']) {
+    const router = makeRouter(id);
+    equal(router.available(), true, `only ${id} enabled must keep auto search available`);
+    equal(await router.ready(), true, `only ${id} enabled must keep auto search ready`);
+  }
+  equal(makeRouter('none').available(), false, 'auto search must stay unavailable when every search provider is disabled');
+}
+
 const ROUTING_SCENARIOS = [
   ['A23', a23ExtraEntrypointsDeclared],
   ['A13', a13FallbackWhitelistTruthTable],
@@ -2480,6 +2510,7 @@ const ROUTING_SCENARIOS = [
   ['C189', c189DirectHttpPrecedesCloudFetch],
   ['C191', c191FallbackCapCountsOnlyRealAttempts],
   ['C192', c192DefaultConfigHonorsFastFallbackCap],
+  ['C580', c580AutoAvailabilityUsesEnabledProviders],
   ['C41', c41RetainedOperatorVocabulary],
   ['C42', c42ZhihuHostRouting],
   ['C43', c43KeenableExaOperators],
