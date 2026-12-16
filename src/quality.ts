@@ -179,15 +179,15 @@ export class QualityEngine {
     const { intent, syntax, language } = resolveRouting(request, settings, now);
     const hasDateBounds = syntax.after !== undefined || syntax.before !== undefined;
     const maxEngines = Number.isSafeInteger(settings.qualityMaxEngines) && settings.qualityMaxEngines > 0 ? settings.qualityMaxEngines : 4;
-    const names = searchProviderOrder({
+    const order = searchProviderOrder({
       query: request.query,
       intent,
       syntax,
       mode: 'quality',
       baseOrder: qualityPair(request.query, intent),
       settings,
-    }).slice(0, maxEngines);
-    const selected = this.runner.candidates('search', names);
+    });
+    const selected = this.runner.candidates('search', order).slice(0, maxEngines);
     if (selected.length === 0) return undefined;
 
     const tasks = selected.map((name) => ({

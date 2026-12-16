@@ -2029,11 +2029,9 @@ async function c55SiteRecheckAndSupplementTrail() {
       anysearch: fakeSearch({ sources: [sourceAt('https://deepseek-harness.github.io/guide')], truncated: false }, [], 'anysearch'),
     },
   });
-  equal(
-    await emptyNarrowing.search({ query: 'deepseek harness site:github.com', maxResults: 10 }),
-    undefined,
-    'a fully filtered site: result did not fall through to the caller',
-  );
+  const narrowed = await emptyNarrowing.search({ query: 'deepseek harness site:github.com', maxResults: 10 });
+  same(narrowed?.sources, [], 'a fully filtered site: result kept an off-domain source');
+  ok(narrowed?.content?.includes('站外') === true, 'a fully filtered site: result dropped the exclusion explanation');
 
   const runOfficialDocsTrail = async (
     supplementSources,
@@ -2489,6 +2487,60 @@ async function c580AutoAvailabilityUsesEnabledProviders() {
   equal(makeRouter('none').available(), false, 'auto search must stay unavailable when every search provider is disabled');
 }
 
+function qualityProviderSettings(enabledIds) {
+  const enabledKeys = new Set(enabledIds.map((id) => settingsKeyForProvider(id)));
+  const keys = [...new Set(providersWithCapability('search').map((id) => settingsKeyForProvider(id)))];
+  return Object.fromEntries(keys.map((key) => [key, { enabled: enabledKeys.has(key) }]));
+}
+
+function qualitySearchStubs(calls) {
+  return Object.fromEntries(
+    providersWithCapability('search').map((id, index) => [
+      id,
+      fakeSearch({ sources: [sourceAt(`https://example.com/${index + 1}`)], truncated: false }, calls, id),
+    ]),
+  );
+}
+
+function onlyQualitySearchSettings(enabledIds, overrides = {}) {
+  return qualitySettings({
+    intentRouting: true,
+    languageRouting: true,
+    ...qualityProviderSettings(enabledIds),
+    ...overrides,
+  });
+}
+
+async function qualityTechnicalSearch(enabledIds, overrides = {}) {
+  const calls = [];
+  const outcome = await makeEngine({
+    settings: () => onlyQualitySearchSettings(enabledIds, overrides),
+    providers: qualitySearchStubs(calls),
+  }).search({ query: 'react useEffect 闭包陷阱', maxResults: 10 });
+  return { calls, outcome };
+}
+
+async function c581QualityIncludesFifthEnabledProvider() {
+  const { calls, outcome } = await qualityTechnicalSearch(['crawl4ai'], { qualityMaxEngines: 4 });
+  ok(outcome !== undefined, 'C581 the lone enabled fifth technical provider produced no result');
+  same(calls, ['crawl4ai'], 'C581 the lone enabled fifth technical provider was not called');
+  ok((outcome?.sources.length ?? 0) > 0, 'C581 the fifth technical provider returned no sources');
+}
+
+async function c582QualityIncludesSeventhEnabledProvider() {
+  const { calls, outcome } = await qualityTechnicalSearch(['tinyfish'], { qualityMaxEngines: 4 });
+  ok(outcome !== undefined, 'C582 the lone enabled seventh technical provider produced no result');
+  same(calls, ['tinyfish'], 'C582 the lone enabled seventh technical provider was not called');
+  ok((outcome?.sources.length ?? 0) > 0, 'C582 the seventh technical provider returned no sources');
+}
+
+async function c583QualityTruncatesAfterEnabledFilter() {
+  const { calls, outcome } = await qualityTechnicalSearch(['anysearch', 'crawl4ai'], { qualityMaxEngines: 1 });
+  ok(outcome !== undefined, 'C583 the filtered quality candidate produced no result');
+  same(calls, ['anysearch'], 'C583 qualityMaxEngines=1 did not choose anysearch before a later enabled provider');
+  ok((outcome?.sources.length ?? 0) > 0, 'C583 the first enabled technical provider returned no sources');
+}
+
 const ROUTING_SCENARIOS = [
   ['A23', a23ExtraEntrypointsDeclared],
   ['A13', a13FallbackWhitelistTruthTable],
@@ -2511,6 +2563,9 @@ const ROUTING_SCENARIOS = [
   ['C191', c191FallbackCapCountsOnlyRealAttempts],
   ['C192', c192DefaultConfigHonorsFastFallbackCap],
   ['C580', c580AutoAvailabilityUsesEnabledProviders],
+  ['C581', c581QualityIncludesFifthEnabledProvider],
+  ['C582', c582QualityIncludesSeventhEnabledProvider],
+  ['C583', c583QualityTruncatesAfterEnabledFilter],
   ['C41', c41RetainedOperatorVocabulary],
   ['C42', c42ZhihuHostRouting],
   ['C43', c43KeenableExaOperators],
