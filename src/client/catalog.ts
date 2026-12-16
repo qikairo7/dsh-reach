@@ -279,7 +279,6 @@ export const BACKENDS: BackendRow[] = [
     quotaNeedsKey: true,
     canVerify: true,
     special: null,
-    freeUnconfirmed: true,
   },
   {
     id: 'crawl4ai',

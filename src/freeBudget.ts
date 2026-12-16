@@ -2,7 +2,7 @@ import type { Clock } from './deadline.ts';
 import type { AttemptContext, AttemptGuard, AttemptGuardDecision } from './providerRunner.ts';
 import type { KeyPreflightHandle } from './keyring.ts';
 import { classifyFailure } from './errors.ts';
-import { fetchProviderQuota, tavilyConfirmedFreeRemaining, type parseCrawl4aiQuota, type parseTavilyQuota } from './quota.ts';
+import { fetchProviderQuota, tavilyConfirmedFreeRemaining, type parseTavilyQuota } from './quota.ts';
 import { findConfirmedTavilySlot, type DetailedKeyResolver } from './tavilyConfirmation.ts';
 import {
   evaluateKeenableMonthlyFree,
@@ -27,7 +27,7 @@ import {
   utcMonthKey,
   type QuotaReservation,
 } from './quotaStore.ts';
-import { CRAWL4AI_OFFICIAL_BASE_URL, KEENABLE_OFFICIAL_BASE_URL, quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from './quotaIdentity.ts';
+import { KEENABLE_OFFICIAL_BASE_URL, quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from './quotaIdentity.ts';
 import type { HealthSettings } from './probe.ts';
 import { providerSettings } from './settings.ts';
 import { hasHan } from './text.ts';
@@ -77,9 +77,8 @@ const ROUTES: Readonly<Record<string, BudgetRoute>> = Object.freeze({
     reason: 'Crawl4AI uses a prepaid balance; the key preflight checks the official balance before each automatic use.',
   },
   tinyfish: {
-    kind: 'blocked',
-    reason:
-      'TinyFish requires an API key, and usage beyond the daily free allowance draws from the wallet, so automatic routing cannot confirm a free request.',
+    kind: 'prepaid',
+    reason: 'TinyFish uses a prepaid wallet balance; the key preflight checks the official balance before each automatic use.',
   },
   zhihu: { kind: 'zhihu' },
   'zhihu-site': { kind: 'zhihu' },
@@ -643,19 +642,25 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
   return { beforeKey };
 }
 
-export interface Crawl4aiKeyPreflightOptions {
+export interface PrepaidReading {
+  readonly remaining?: number;
+  readonly reason: string;
+}
+
+export interface PrepaidKeyPreflightOptions {
+  readonly providerId: string;
   readonly settings: () => HealthSettings;
   readonly clock: Clock;
   readonly failureCooldownMs?: number;
+  readonly validateBaseURL: (settings: HealthSettings) => string | null;
+  readonly readBalance: (key: string, signal: AbortSignal) => Promise<PrepaidReading>;
 }
 
-type Crawl4aiReading = ReturnType<typeof parseCrawl4aiQuota>;
-
-export function createCrawl4aiKeyPreflight(options: Crawl4aiKeyPreflightOptions) {
+export function createPrepaidKeyPreflight(options: PrepaidKeyPreflightOptions) {
   const failureCooldownMs = options.failureCooldownMs ?? 300_000;
   const probeFailureUntil = new Map<string, number>();
   let sharedQuotaBlockedUntil = 0;
-  const probeWork = createSharedProbe<Crawl4aiReading>(
+  const probeWork = createSharedProbe<PrepaidReading>(
     (identity) => {
       probeFailureUntil.delete(identity);
     },
@@ -664,32 +669,23 @@ export function createCrawl4aiKeyPreflight(options: Crawl4aiKeyPreflightOptions)
     },
   );
 
-  const probeOnce = (key: string, identity: string, signal: AbortSignal | undefined): Promise<Crawl4aiReading> =>
-    probeWork.run(identity, signal, async (workSignal) => {
-      const reading = await fetchProviderQuota('crawl4ai', {
-        settings: options.settings,
-        resolveKey: Object.assign(async () => key, { all: async () => [key] }),
-        providers: undefined,
-        signal: workSignal,
-        now: options.clock,
-        cacheTtlMs: 0,
-      });
-      return reading as Crawl4aiReading;
-    });
+  const probeOnce = (key: string, identity: string, signal: AbortSignal | undefined): Promise<PrepaidReading> =>
+    probeWork.run(identity, signal, (workSignal) => options.readBalance(key, workSignal));
 
   const beforeKey = async (key: string, method: string, args: readonly unknown[]): Promise<KeyPreflightHandle | null> => {
     const signal = signalOf(args);
     if (signal?.aborted) throw signal.reason ?? new Error('aborted');
-    const config = providerSettings(options.settings(), 'crawl4ai');
+    const settings = options.settings();
+    const config = providerSettings(settings, options.providerId);
     if (config?.enabled === false) return null;
-    const baseURL = typeof config?.baseURL === 'string' ? config.baseURL.replace(/\/+$/u, '') : '';
-    if (baseURL !== CRAWL4AI_OFFICIAL_BASE_URL || key.trim().length === 0) return null;
+    const baseURL = options.validateBaseURL(settings);
+    if (baseURL === null || key.trim().length === 0) return null;
     if (options.clock() < sharedQuotaBlockedUntil) return null;
-    const identity = quotaIdentityFor('crawl4ai', baseURL, key);
+    const identity = quotaIdentityFor(options.providerId, baseURL, key);
     const initiatedAt = options.clock();
     const failedUntil = probeFailureUntil.get(identity);
     if (failedUntil !== undefined && failedUntil > initiatedAt) return null;
-    let reading: Crawl4aiReading;
+    let reading: PrepaidReading;
     try {
       reading = await probeOnce(key, identity, signal);
     } catch (error) {
@@ -700,7 +696,7 @@ export function createCrawl4aiKeyPreflight(options: Crawl4aiKeyPreflightOptions)
     if (signal?.aborted) throw signal.reason ?? new Error('aborted');
     if (reading.remaining === undefined || reading.remaining <= 0) return null;
     recordQuotaObservation({
-      providerId: 'crawl4ai',
+      providerId: options.providerId,
       identity,
       bucket: 'prepaid',
       period: 'prepaid',

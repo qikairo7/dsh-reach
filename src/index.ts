@@ -11,11 +11,12 @@ import { CloudFetchGuard } from './cloudPolicy.ts';
 import { createKeyResolver } from './credentials.ts';
 import type { KeyResolver } from './credentials.ts';
 import {
-  createCrawl4aiKeyPreflight,
   createKeenableKeyPreflight,
+  createPrepaidKeyPreflight,
   createTavilyKeyPreflight,
   createZhihuKeyPreflight,
   FreeBudgetGuard,
+  type PrepaidReading,
 } from './freeBudget.ts';
 import { PROVIDER_IDS, providersWithCapability } from './catalog.ts';
 import { assertNever, MAX_KEY_REFS, providerSettings, SETTINGS_SPEC, resolveSettings, settingDefault } from './settings.ts';
@@ -39,8 +40,13 @@ import { registerProviderManagementRoutes, registerSearchHealthRoute } from './h
 import { createMultiKeyProvider } from './keyring.ts';
 import { ProviderSkipError } from './providerRunner.ts';
 import type { AttemptContext, AttemptGuard, AttemptPermit } from './providerRunner.ts';
-import { quotaIdentityFor } from './quotaIdentity.ts';
-import { quotaSlotRef } from './quota.ts';
+import {
+  CRAWL4AI_OFFICIAL_BASE_URL,
+  quotaIdentityFor,
+  TINYFISH_OFFICIAL_FETCH_BASE_URL,
+  TINYFISH_OFFICIAL_SEARCH_BASE_URL,
+} from './quotaIdentity.ts';
+import { fetchProviderQuota, quotaSlotRef } from './quota.ts';
 import { recordProviderUsage } from './quotaStore.ts';
 import { isPublicSearchRequest } from './cacheKey.ts';
 
@@ -259,7 +265,41 @@ export function createProviders({
   const zhihuPreflight = createZhihuKeyPreflight({ settings, clock: Date.now });
   const tavilyPreflight = createTavilyKeyPreflight({ settings, clock: Date.now, resolveDetailed: resolveKey.resolveDetailed });
   const keenablePreflight = createKeenableKeyPreflight({ settings, clock: Date.now });
-  const crawl4aiPreflight = createCrawl4aiKeyPreflight({ settings, clock: Date.now });
+  const readPrepaidBalance =
+    (providerId: string) =>
+    async (key: string, signal: AbortSignal): Promise<PrepaidReading> =>
+      (await fetchProviderQuota(providerId, {
+        settings,
+        resolveKey: Object.assign(async () => key, { all: async () => [key] }),
+        providers: undefined,
+        signal,
+        now: Date.now,
+        cacheTtlMs: 0,
+      })) as PrepaidReading;
+  const crawl4aiPreflight = createPrepaidKeyPreflight({
+    providerId: 'crawl4ai',
+    settings,
+    clock: Date.now,
+    validateBaseURL: (current) => {
+      const config = providerSettings(current, 'crawl4ai');
+      const baseURL = typeof config?.baseURL === 'string' ? config.baseURL.replace(/\/+$/u, '') : '';
+      return baseURL === CRAWL4AI_OFFICIAL_BASE_URL ? baseURL : null;
+    },
+    readBalance: readPrepaidBalance('crawl4ai'),
+  });
+  const tinyfishPreflight = createPrepaidKeyPreflight({
+    providerId: 'tinyfish',
+    settings,
+    clock: Date.now,
+    validateBaseURL: (current) => {
+      const config = providerSettings(current, 'tinyfish');
+      const baseURL = typeof config?.baseURL === 'string' ? config.baseURL.replace(/\/+$/u, '') : '';
+      const fetchBaseURL = typeof config?.fetchBaseURL === 'string' ? config.fetchBaseURL.replace(/\/+$/u, '') : '';
+      if (baseURL !== TINYFISH_OFFICIAL_SEARCH_BASE_URL || fetchBaseURL !== TINYFISH_OFFICIAL_FETCH_BASE_URL) return null;
+      return baseURL;
+    },
+    readBalance: readPrepaidBalance('tinyfish'),
+  });
   const factories: Record<ProviderId, (resolver: ResolveKey, apiKey?: string) => ProviderEntry> = {
     anysearch: (resolver) => new AnySearchProvider({ settings, resolveKey: resolver }),
     keenable: (resolver, apiKey) =>
@@ -341,6 +381,14 @@ export function createProviders({
           ? {
               beforeKey: (key: string, method: string, args: readonly unknown[]) => keenablePreflight.beforeKey(key, method, args),
               fallback: keyedFallback(provider),
+            }
+          : {}),
+        ...(id === 'tinyfish'
+          ? {
+              beforeKey: (key: string, method: string, args: readonly unknown[]) => tinyfishPreflight.beforeKey(key, method, args),
+              fallback: async () => {
+                throw new ProviderSkipError('TinyFish: prepaid balance unavailable');
+              },
             }
           : {}),
         ...(id === 'crawl4ai'

@@ -16,7 +16,7 @@ DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件。它保留宿主的 `we
 - 免密钥开始，自动路由只走确认可用的免密钥、免费额度或预付余额路径，没有额外付费兜底 → [免费边界与隐私](#免费边界与隐私)
 - 搜索按问题逐步补来源，抓取先本机直连再云端抽取 → [模式](#模式)
 - 云端抓取默认关闭，开启后拒绝私网、签名链接、登录墙 → [模式](#模式)
-- 知乎、Tavily、Keenable、Crawl4AI 可填 Key 用账号额度，每家有不同的额度规则 → [免费边界与隐私](#免费边界与隐私)
+- 知乎、Tavily、Keenable、Crawl4AI、TinyFish 可填 Key 用账号额度，每家有不同的额度规则 → [免费边界与隐私](#免费边界与隐私)
 
 ## 安装
 
@@ -67,7 +67,7 @@ dsh plugin --profile web add .
 
 - 默认免密钥使用。AnySearch、Firecrawl 和 Exa 走免密钥通道，但仍受每日免费额度或服务端限流约束。
 - Tavily 填写 Key 后先核对官方 usage，确认免费额度才优先使用，条件不足回落免密钥通路。要使用账户额度，先在 Tavily 服务商后台关闭按量付费，再在设置页逐槽启用「已在服务商关闭按量付费」确认项，默认关闭。换 Key 或引用后确认自动撤销，重新验证后才能再次生效。确认项不等同实际账单。
-- Keenable 填写 Key 后先核对官方 usage 与 billing，确认 UTC 当月免费额度充足才优先使用，条件不足回落公开路径。额度上限 100,000 单位，插件保守保留 1,000 单位安全余量，多槽共享同一额度池。插件不阻止其他工具或进程消耗同一账号额度。TinyFish 需要 Key，使用 `X-API-Key`；Hobby 每日免费额度为搜索 12,000 次、抓取 1,000 个 URL，UTC 00:00 重置，超出后由钱包余额计费，因此自动路由暂不启用。
+- Keenable 填写 Key 后先核对官方 usage 与 billing，确认 UTC 当月免费额度充足才优先使用，条件不足回落公开路径。额度上限 100,000 单位，插件保守保留 1,000 单位安全余量，多槽共享同一额度池。插件不阻止其他工具或进程消耗同一账号额度。TinyFish 需要 Key，使用 `X-API-Key`，每日免费额度为搜索 12,000 次、抓取 1,000 个 URL，UTC 00:00 重置；存有 Key 时先查官方钱包余额，余额大于 0 才参与自动搜索与抓取，余额归零或查询失败时跳过。
 - 知乎需要 Access Secret。全网与站内是两组独立的自然日额度，任一组不足就跳过。
 - `Crawl4AI` 存有 Key 时先查官方余额，余额大于 0 才参与自动搜索与抓取，余额归零或查询失败时跳过。自动路由没有付费兜底，额度用尽时失败或换下一个可用来源。
 - 查询词和网址只在对应来源真实执行时离开本机。实际出网主机见[安全边界](docs/requirements/SAFETY.md)。
@@ -83,7 +83,7 @@ DSH-Reach is a search and fetch plugin for DeepSeek Harness. It keeps the host `
 - You can start without keys. Automatic routing uses only keyless, free-quota, or prepaid-balance paths that it confirms before use, and it has no extra paid fallback. See [Free tier and privacy](#free-tier-and-privacy).
 - Search adds sources step by step for the question. Fetch tries a direct connection from the local machine first and then cloud extraction. See [Modes](#modes).
 - Cloud fetch is off by default. When you turn it on, it rejects private networks, signed links, and login walls. See [Modes](#modes).
-- You can add a Key for Zhihu, Tavily, Keenable, and Crawl4AI to use account quota. Each provider has different quota rules. See [Free tier and privacy](#free-tier-and-privacy).
+- You can add a Key for Zhihu, Tavily, Keenable, Crawl4AI, and TinyFish to use account quota. Each provider has different quota rules. See [Free tier and privacy](#free-tier-and-privacy).
 
 ## Installation
 
@@ -129,7 +129,7 @@ After you find the relevant page, read the original text. Add the link after you
 
 - DSH-Reach works without keys by default. AnySearch, Firecrawl, and Exa use keyless routes, but daily free quotas or server-side rate limits still apply.
 - After you add a Tavily Key, DSH-Reach checks official usage first. It prefers the account quota only when it confirms free quota. If the conditions are not met, it falls back to keyless routes. To use account quota, you first turn off pay-as-you-go in the Tavily provider console. Then you enable the **Pay-as-you-go is off at the provider** confirmation item for each slot in the settings page. The item is off by default. DSH-Reach revokes the confirmation automatically after you change the Key or the credential reference. The confirmation item takes effect again only after you verify it again. The confirmation item is not the same as the actual bill.
-- After you add a Keenable Key, DSH-Reach checks official usage and billing first. It prefers the account quota only when it confirms sufficient free quota for the current UTC month. If the conditions are not met, it falls back to public routes. The quota limit is 100,000 units. DSH-Reach reserves 1,000 units as a safety margin. Multiple slots share the same quota pool. DSH-Reach does not prevent other tools or processes from using quota from the same account. TinyFish requires a Key and uses `X-API-Key`; its Hobby daily free allowance covers 12,000 searches and 1,000 fetched URLs, resets at 00:00 UTC, and draws from the wallet beyond that, so automatic routing is paused for now.
+- After you add a Keenable Key, DSH-Reach checks official usage and billing first. It prefers the account quota only when it confirms sufficient free quota for the current UTC month. If the conditions are not met, it falls back to public routes. The quota limit is 100,000 units. DSH-Reach reserves 1,000 units as a safety margin. Multiple slots share the same quota pool. DSH-Reach does not prevent other tools or processes from using quota from the same account. TinyFish requires a Key and uses `X-API-Key`; its Hobby daily free allowance covers 12,000 searches and 1,000 fetched URLs and resets at 00:00 UTC. When a key is set, DSH-Reach checks the official wallet balance first and uses TinyFish automatically only while the balance is positive; it skips TinyFish when the balance is zero or unavailable.
 - Zhihu requires an Access Secret. Web and site search use two independent natural-day quotas. DSH-Reach skips Zhihu when either quota is insufficient.
 - When a `Crawl4AI` key is set, DSH-Reach checks the official balance first. It uses the account only while the balance is positive and skips it when the balance is zero or unavailable. Automatic routing has no paid fallback. When a quota is exhausted, automatic routing fails or switches to the next available source.
 - Query terms and URLs leave the local machine only when the corresponding source actually runs the request. See [Safety boundaries](docs/requirements/SAFETY.md) for the actual outbound hosts.

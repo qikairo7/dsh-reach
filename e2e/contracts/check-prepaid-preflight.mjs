@@ -5,30 +5,73 @@ import { clearProviderUsage } from '../../src/quotaStore.ts';
 import { equal, ok, runChecks } from '../../scripts/gates-lib.mjs';
 import { mountPlugin } from './helpers/apply-host.mjs';
 
-const CRAWL_KEY = 'synthetic-prepaid-key';
-const BALANCE_PATH = '/v1/billing/balance';
-const SEARCH_PATH = '/tools/search';
-const SCRAPE_PATH = '/tools/scrape';
 const FETCH_URL = 'https://example.com/prepaid-page';
+const PREPAID_BODY = '# Prepaid page\n\nPrepaid page body with enough visible text for cloud policy validation and retrieval.';
+const FALLBACK_BODY = '# Fallback page\n\nFallback page body with enough visible text for cloud policy validation and retrieval.';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-const defaultResponse = (url, method) => {
-  const parsed = new URL(url);
-  if (parsed.hostname === 'api.crawl4ai.com') {
-    if (parsed.pathname === BALANCE_PATH) return json({ credits: 12 });
-    if (parsed.pathname === SEARCH_PATH) {
-      return json({
-        rows: [{ title: 'Prepaid result', url: 'https://prepaid.example/result', snippet: 'prepaid snippet' }],
-      });
-    }
-    if (parsed.pathname === SCRAPE_PATH) {
-      return json({
-        data: {
-          markdown: '# Prepaid page\n\nPrepaid page body with enough visible text for cloud policy validation and retrieval.',
+const PREPAID_PROVIDERS = [
+  {
+    id: 'crawl4ai',
+    keyRef: 'CRAWL4AI_API_KEY',
+    key: 'synthetic-prepaid-key',
+    balanceHost: 'api.crawl4ai.com',
+    balancePath: '/v1/billing/balance',
+    balancePayload: (balance) => ({ credits: balance }),
+    balanceHeader: (key) => ['authorization', `Bearer ${key}`],
+    searchHost: 'api.crawl4ai.com',
+    searchPath: '/tools/search',
+    searchPayload: () => ({
+      rows: [{ title: 'Prepaid result', url: 'https://prepaid.example/result', snippet: 'prepaid snippet' }],
+    }),
+    fetchHost: 'api.crawl4ai.com',
+    fetchPath: '/tools/scrape',
+    fetchPayload: () => ({ data: { markdown: PREPAID_BODY } }),
+    config: { crawl4aiEnabled: true },
+  },
+  {
+    id: 'tinyfish',
+    keyRef: 'TINYFISH_API_KEY',
+    key: 'tinyfish-prepaid-key',
+    balanceHost: 'agent.tinyfish.ai',
+    balancePath: '/v1/wallet',
+    balancePayload: (balance) => ({ available_balance: balance, currency: 'USD' }),
+    balanceHeader: (key) => ['x-api-key', key],
+    searchHost: 'api.search.tinyfish.ai',
+    searchPath: '/',
+    searchPayload: () => ({
+      results: [{ title: 'Prepaid result', url: 'https://prepaid.example/result', snippet: 'prepaid snippet' }],
+    }),
+    fetchHost: 'api.fetch.tinyfish.ai',
+    fetchPath: '/',
+    fetchPayload: () => ({
+      results: [
+        {
+          url: FETCH_URL,
+          final_url: FETCH_URL,
+          title: 'Prepaid page',
+          text: PREPAID_BODY,
+          format: 'markdown',
         },
-      });
-    }
+      ],
+      errors: [],
+    }),
+    config: {
+      tinyfishEnabled: true,
+      tinyfishBaseURL: 'https://api.search.tinyfish.ai',
+      tinyfishFetchBaseURL: 'https://api.fetch.tinyfish.ai',
+    },
+  },
+];
+
+const defaultResponse = (url, method, provider) => {
+  const parsed = new URL(url);
+  if (parsed.hostname === provider.searchHost && parsed.pathname === provider.searchPath) {
+    return json(provider.searchPayload());
+  }
+  if (parsed.hostname === provider.fetchHost && parsed.pathname === provider.fetchPath) {
+    return json(provider.fetchPayload());
   }
   if (parsed.hostname === 'api.firecrawl.dev') {
     if (parsed.pathname === '/v2/search') {
@@ -41,7 +84,7 @@ const defaultResponse = (url, method) => {
       return json({
         success: true,
         data: {
-          markdown: '# Fallback page\n\nFallback page body with enough visible text for cloud policy validation and retrieval.',
+          markdown: FALLBACK_BODY,
           metadata: { url: FETCH_URL, statusCode: 200 },
         },
       });
@@ -50,7 +93,7 @@ const defaultResponse = (url, method) => {
   return json({ error: `unexpected ${method} ${parsed.pathname}` }, 599);
 };
 
-const config = () => ({
+const config = (provider) => ({
   searchMode: 'fast',
   fetchMode: 'fast',
   intentRouting: false,
@@ -58,56 +101,59 @@ const config = () => ({
   officialDocsEnabled: false,
   newsFreshnessEnabled: false,
   enrichEnabled: false,
-  fastPrimaryProvider: 'crawl4ai',
+  fastPrimaryProvider: provider.id,
   fastMaxFallbacks: 0,
-  defaultSearchOrder: ['crawl4ai', 'firecrawl'],
-  chineseSearchOrder: ['crawl4ai', 'firecrawl'],
-  fetchOrder: ['crawl4ai', 'firecrawl'],
-  cleanFetchOrder: ['crawl4ai', 'firecrawl'],
+  defaultSearchOrder: [provider.id, 'firecrawl'],
+  chineseSearchOrder: [provider.id, 'firecrawl'],
+  fetchOrder: [provider.id, 'firecrawl'],
+  cleanFetchOrder: [provider.id, 'firecrawl'],
   anysearchEnabled: false,
   keenableEnabled: false,
   tavilyEnabled: false,
   exaEnabled: false,
   firecrawlEnabled: true,
-  crawl4aiEnabled: true,
+  crawl4aiEnabled: false,
+  tinyfishEnabled: false,
+  ...provider.config,
   zhihuEnabled: false,
   httpEnabled: false,
   cloudFetchEnabled: true,
   requestTimeoutMs: 1_000,
 });
 
-const withHarness = async ({ keyed, balance }, run) => {
+const withHarness = async ({ provider, keyed, balance }, run) => {
   const originalFetch = globalThis.fetch;
-  const savedKey = process.env.CRAWL4AI_API_KEY;
-  delete process.env.CRAWL4AI_API_KEY;
+  const savedKey = process.env[provider.keyRef];
+  delete process.env[provider.keyRef];
   const restoreDns = installDnsGuard([]);
   const calls = [];
   globalThis.fetch = async (input, init = {}) => {
     const url = String(typeof input === 'string' || input instanceof URL ? input : input.url);
     const method = String(init?.method ?? 'GET').toUpperCase();
     calls.push({ url, method, headers: new Headers(init?.headers), body: init?.body });
-    if (new URL(url).pathname === BALANCE_PATH) {
-      if (balance === 'network') throw new Error('synthetic balance network failure');
-      if (balance === 'no_credit') return json({ error: 'no_credit' }, 402);
-      return json({ credits: balance });
+    const parsed = new URL(url);
+    if (parsed.hostname === provider.balanceHost && parsed.pathname === provider.balancePath) {
+      if (balance === 'network') throw new Error(`synthetic ${provider.id} balance network failure`);
+      if (balance === 402 || balance === 429) return json({ error: 'no_credit' }, balance);
+      return json(provider.balancePayload(balance));
     }
-    return defaultResponse(url, method);
+    return defaultResponse(url, method, provider);
   };
-  clearProviderUsage('crawl4ai');
+  clearProviderUsage(provider.id);
   clearProviderUsage('firecrawl');
   try {
     const { search, fetch } = mountPlugin({
-      config: config(),
+      config: config(provider),
       credentials: {
-        resolve: async (reference) => (keyed && String(reference).trim() === 'CRAWL4AI_API_KEY' ? { value: CRAWL_KEY } : undefined),
+        resolve: async (reference) => (keyed && String(reference).trim() === provider.keyRef ? { value: provider.key } : undefined),
       },
     });
     return await run({ search: search.get('auto'), fetch: fetch.get('auto'), calls });
   } finally {
     globalThis.fetch = originalFetch;
     restoreDns();
-    if (savedKey === undefined) delete process.env.CRAWL4AI_API_KEY;
-    else process.env.CRAWL4AI_API_KEY = savedKey;
+    if (savedKey === undefined) delete process.env[provider.keyRef];
+    else process.env[provider.keyRef] = savedKey;
   }
 };
 
@@ -117,83 +163,85 @@ const callsTo = (calls, pathname, hostname) =>
     return parsed.pathname === pathname && (hostname === undefined || parsed.hostname === hostname);
   });
 
-const checks = [
+const providerCalls = (calls, provider, capability) =>
+  capability === 'search'
+    ? callsTo(calls, provider.searchPath, provider.searchHost)
+    : callsTo(calls, provider.fetchPath, provider.fetchHost);
+
+const balanceCalls = (calls, provider) => callsTo(calls, provider.balancePath, provider.balanceHost);
+
+const checksFor = (provider) => [
   [
-    'P1',
+    `P1:${provider.id}`,
     async () => {
-      await withHarness({ keyed: true, balance: 12 }, async ({ search, fetch, calls }) => {
+      await withHarness({ provider, keyed: true, balance: 12 }, async ({ search, fetch, calls }) => {
         const searchResult = await search.search({ query: 'prepaid balance search', maxResults: 3 });
         equal(searchResult.sources[0]?.url, 'https://prepaid.example/result', 'positive balance must use prepaid search');
-        equal(callsTo(calls, BALANCE_PATH).length, 1, 'prepaid search must check the official balance once');
-        equal(callsTo(calls, SEARCH_PATH).length, 1, 'prepaid search must call the prepaid search endpoint');
+        equal(balanceCalls(calls, provider).length, 1, 'prepaid search must check the official balance once');
+        equal(providerCalls(calls, provider, 'search').length, 1, 'prepaid search must call the provider search endpoint');
         equal(callsTo(calls, '/v2/search').length, 0, 'prepaid search must not fall back when balance is positive');
-        equal(
-          callsTo(calls, BALANCE_PATH)[0]?.headers.get('authorization'),
-          `Bearer ${CRAWL_KEY}`,
-          'prepaid balance check must use the configured bearer key',
-        );
+        const [headerName, headerValue] = provider.balanceHeader(provider.key);
+        equal(balanceCalls(calls, provider)[0]?.headers.get(headerName), headerValue, 'prepaid balance check must use the configured key');
         const beforeFetch = calls.length;
         const fetchResult = await fetch.fetch({ url: FETCH_URL });
         ok(fetchResult.body.content.includes('Prepaid page'), 'positive balance must use prepaid fetch');
         const fetchCalls = calls.slice(beforeFetch);
-        equal(callsTo(fetchCalls, BALANCE_PATH).length, 1, 'prepaid fetch must check the official balance once');
-        equal(callsTo(fetchCalls, SCRAPE_PATH).length, 1, 'prepaid fetch must call the prepaid scrape endpoint');
+        equal(balanceCalls(fetchCalls, provider).length, 1, 'prepaid fetch must check the official balance once');
+        equal(providerCalls(fetchCalls, provider, 'fetch').length, 1, 'prepaid fetch must call the provider fetch endpoint');
         equal(callsTo(fetchCalls, '/v2/scrape').length, 0, 'prepaid fetch must not fall back when balance is positive');
       });
       return 'positive prepaid balance allows search and fetch';
     },
   ],
   [
-    'P2',
+    `P2:${provider.id}`,
     async () => {
-      await withHarness({ keyed: true, balance: 0 }, async ({ search, fetch, calls }) => {
+      await withHarness({ provider, keyed: true, balance: 0 }, async ({ search, fetch, calls }) => {
         const searchResult = await search.search({ query: 'zero balance search', maxResults: 3 });
         equal(searchResult.sources[0]?.url, 'https://fallback.example/result', 'zero balance search must use the next provider');
-        equal(callsTo(calls, BALANCE_PATH).length, 1, 'zero balance search must check the official balance once');
-        equal(callsTo(calls, SEARCH_PATH).length, 0, 'zero balance search must not call the prepaid endpoint');
+        equal(balanceCalls(calls, provider).length, 1, 'zero balance search must check the official balance once');
+        equal(providerCalls(calls, provider, 'search').length, 0, 'zero balance search must not call the provider endpoint');
         equal(callsTo(calls, '/v2/search').length, 1, 'zero balance search must fall through to the next provider');
         const beforeFetch = calls.length;
         const fetchResult = await fetch.fetch({ url: FETCH_URL });
         ok(fetchResult.body.content.includes('Fallback page'), 'zero balance fetch must use the next provider');
         const fetchCalls = calls.slice(beforeFetch);
-        equal(callsTo(fetchCalls, BALANCE_PATH).length, 1, 'zero balance fetch must check the official balance once');
-        equal(callsTo(fetchCalls, SCRAPE_PATH).length, 0, 'zero balance fetch must not call the prepaid endpoint');
+        equal(balanceCalls(fetchCalls, provider).length, 1, 'zero balance fetch must check the official balance once');
+        equal(providerCalls(fetchCalls, provider, 'fetch').length, 0, 'zero balance fetch must not call the provider endpoint');
         equal(callsTo(fetchCalls, '/v2/scrape').length, 1, 'zero balance fetch must fall through to the next provider');
       });
       return 'zero balance skips prepaid search and fetch';
     },
   ],
   [
-    'P3',
+    `P3:${provider.id}`,
     async () => {
-      await withHarness({ keyed: true, balance: 'no_credit' }, async ({ search, calls }) => {
-        const searchResult = await search.search({ query: 'no credit search', maxResults: 3 });
-        equal(searchResult.sources[0]?.url, 'https://fallback.example/result', '402 search must use the next provider');
-        equal(callsTo(calls, BALANCE_PATH).length, 1, '402 search must check the official balance once');
-        equal(callsTo(calls, SEARCH_PATH).length, 0, '402 search must not call the prepaid endpoint');
-      });
-      await withHarness({ keyed: true, balance: 'no_credit' }, async ({ fetch, calls }) => {
-        const fetchResult = await fetch.fetch({ url: FETCH_URL });
-        ok(fetchResult.body.content.includes('Fallback page'), '402 fetch must use the next provider');
-        equal(callsTo(calls, BALANCE_PATH).length, 1, '402 fetch must check the official balance once');
-        equal(callsTo(calls, SCRAPE_PATH).length, 0, '402 fetch must not call the prepaid endpoint');
-      });
-      return '402 balance skips prepaid search and fetch';
+      for (const status of [402, 429]) {
+        await withHarness({ provider, keyed: true, balance: status }, async ({ search, calls }) => {
+          const searchResult = await search.search({ query: 'no credit search', maxResults: 3 });
+          equal(searchResult.sources[0]?.url, 'https://fallback.example/result', `${status} search must use the next provider`);
+          equal(balanceCalls(calls, provider).length, 1, `${status} search must check the official balance once`);
+          equal(providerCalls(calls, provider, 'search').length, 0, `${status} search must not call the provider endpoint`);
+        });
+        await withHarness({ provider, keyed: true, balance: status }, async ({ fetch, calls }) => {
+          const fetchResult = await fetch.fetch({ url: FETCH_URL });
+          ok(fetchResult.body.content.includes('Fallback page'), `${status} fetch must use the next provider`);
+          equal(balanceCalls(calls, provider).length, 1, `${status} fetch must check the official balance once`);
+          equal(providerCalls(calls, provider, 'fetch').length, 0, `${status} fetch must not call the provider endpoint`);
+        });
+      }
+      return '402 and 429 balance failures skip prepaid search and fetch';
     },
   ],
   [
-    'P4',
+    `P4:${provider.id}`,
     async () => {
-      await withHarness({ keyed: false, balance: 12 }, async ({ search, fetch, calls }) => {
+      await withHarness({ provider, keyed: false, balance: 12 }, async ({ search, fetch, calls }) => {
         const searchResult = await search.search({ query: 'missing key search', maxResults: 3 });
         equal(searchResult.sources[0]?.url, 'https://fallback.example/result', 'missing key search must use the next provider');
         const fetchResult = await fetch.fetch({ url: FETCH_URL });
         ok(fetchResult.body.content.includes('Fallback page'), 'missing key fetch must use the next provider');
-        equal(
-          calls.filter((call) => new URL(call.url).hostname === 'api.crawl4ai.com').length,
-          0,
-          'missing key must not send any prepaid request',
-        );
+        equal(balanceCalls(calls, provider).length, 0, 'missing key must not send any balance request');
         ok(
           callsTo(calls, '/v2/search').length === 1 && callsTo(calls, '/v2/scrape').length === 1,
           'missing key must fall through both paths',
@@ -203,23 +251,25 @@ const checks = [
     },
   ],
   [
-    'P5',
+    `P5:${provider.id}`,
     async () => {
-      await withHarness({ keyed: true, balance: 'network' }, async ({ search, calls }) => {
+      await withHarness({ provider, keyed: true, balance: 'network' }, async ({ search, calls }) => {
         const searchResult = await search.search({ query: 'network failure search', maxResults: 3 });
         equal(searchResult.sources[0]?.url, 'https://fallback.example/result', 'balance network failure search must use the next provider');
-        equal(callsTo(calls, BALANCE_PATH).length, 1, 'balance network failure search must try the official balance once');
-        equal(callsTo(calls, SEARCH_PATH).length, 0, 'balance network failure search must not call the prepaid endpoint');
+        equal(balanceCalls(calls, provider).length, 1, 'balance network failure search must try the official balance once');
+        equal(providerCalls(calls, provider, 'search').length, 0, 'balance network failure search must not call the provider endpoint');
       });
-      await withHarness({ keyed: true, balance: 'network' }, async ({ fetch, calls }) => {
+      await withHarness({ provider, keyed: true, balance: 'network' }, async ({ fetch, calls }) => {
         const fetchResult = await fetch.fetch({ url: FETCH_URL });
         ok(fetchResult.body.content.includes('Fallback page'), 'balance network failure fetch must use the next provider');
-        equal(callsTo(calls, BALANCE_PATH).length, 1, 'balance network failure fetch must try the official balance once');
-        equal(callsTo(calls, SCRAPE_PATH).length, 0, 'balance network failure fetch must not call the prepaid endpoint');
+        equal(balanceCalls(calls, provider).length, 1, 'balance network failure fetch must try the official balance once');
+        equal(providerCalls(calls, provider, 'fetch').length, 0, 'balance network failure fetch must not call the provider endpoint');
       });
       return 'balance network failure skips prepaid search and fetch without interrupting routing';
     },
   ],
 ];
+
+const checks = PREPAID_PROVIDERS.flatMap(checksFor);
 
 await runChecks(checks, { note: 'none' });

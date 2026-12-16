@@ -165,7 +165,7 @@ export const en = {
   hFirecrawlFetchEnabled: 'Off removes it from fetch routing.',
   fTinyfishEnabled: 'Enable TinyFish',
   hTinyfishEnabled:
-    'Daily free allowance overage draws from the TinyFish wallet, so automatic routing is paused until free use can be proven.',
+    'Checks the official prepaid balance before automatic use; positive balance is allowed, and zero or unavailable balance is skipped.',
   fTinyfishApiKeyEnv: 'Credential reference',
   hTinyfishApiKeyEnv: 'For example TINYFISH_API_KEY. The key itself goes in the key boxes below.',
   fTinyfishBaseURL: 'Search API base URL',
@@ -479,7 +479,7 @@ export const zh = {
   fFirecrawlFetchEnabled: 'Firecrawl 抓取',
   hFirecrawlFetchEnabled: '关掉后不参与抓取路由。',
   fTinyfishEnabled: '启用 TinyFish',
-  hTinyfishEnabled: '每日免费额度超出后由 TinyFish 钱包余额计费，自动路由在能确认免费前暂停。',
+  hTinyfishEnabled: '有 Key 时先查官方预付余额，余额大于 0 才参与自动搜索与抓取；余额归零或查询失败时跳过。',
   fTinyfishApiKeyEnv: '凭据引用名',
   hTinyfishApiKeyEnv: '例如 TINYFISH_API_KEY。Key 本体写在下面的密钥框里。',
   fTinyfishBaseURL: '搜索 API 地址',

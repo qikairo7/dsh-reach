@@ -884,9 +884,7 @@ const cases = [
           request: { query: 'free probe' },
           settings: resolveSettings({}),
         });
-        if (provider === 'tinyfish') {
-          if (!('skip' in decision)) problems.push(`${this.name}: ${provider} blocked route was admitted`);
-        } else if ('skip' in decision) {
+        if ('skip' in decision) {
           problems.push(`${this.name}: ${provider} prepaid route was skipped: ${decision.skip}`);
         } else if (decision.request?.freeAccess !== 'prepaid') {
           problems.push(`${this.name}: ${provider} access is ${String(decision.request?.freeAccess)}`);

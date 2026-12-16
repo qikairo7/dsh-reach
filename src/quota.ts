@@ -1,7 +1,13 @@
 import type { KeyResolver } from './credentials.ts';
 import { joinURL, requestJSON } from './http.ts';
 import { MAX_TEST_TIMEOUT_MS, type HealthProviders, type HealthSettings, type ProviderConfig, requestError } from './probe.ts';
-import { CRAWL4AI_OFFICIAL_BASE_URL, fingerprintCredential, quotaFamily, quotaIdentityFor } from './quotaIdentity.ts';
+import {
+  CRAWL4AI_OFFICIAL_BASE_URL,
+  fingerprintCredential,
+  quotaFamily,
+  quotaIdentityFor,
+  TINYFISH_OFFICIAL_SEARCH_BASE_URL,
+} from './quotaIdentity.ts';
 import { providerSettings } from './settings.ts';
 import {
   beijingDayKey,
@@ -181,14 +187,20 @@ export function parseFirecrawlQuota(data: FirecrawlQuotaResponse | undefined, pr
 
 export function parseTinyfishQuota(data: TinyfishQuotaResponse | undefined, providerId: string) {
   const currency = typeof data?.currency === 'string' && data.currency.trim().length > 0 ? data.currency.trim().toLowerCase() : undefined;
+  const remaining = finiteNumber(data?.available_balance);
   return {
     ok: true,
     providerId,
-    remaining: finiteNumber(data?.available_balance),
+    remaining,
     ...(currency === undefined ? {} : { currency }),
-    access: 'account',
     freeEligible: false,
-    reason: 'TinyFish wallet balance mixes the daily free allowance with paid funds; automatic free use cannot be proven.',
+    access: remaining !== undefined && remaining > 0 ? 'prepaid' : 'blocked',
+    reason:
+      remaining === undefined
+        ? 'TinyFish prepaid balance is unavailable; automatic use is skipped.'
+        : remaining > 0
+          ? 'TinyFish uses a prepaid balance; automatic use is allowed while the balance is positive.'
+          : 'TinyFish prepaid balance is zero; automatic use is skipped.',
   };
 }
 
@@ -466,7 +478,7 @@ function officialSlotBaseURL(providerId: string): string | undefined {
   if (providerId === 'zhihu' || providerId === 'zhihu-site') return 'https://developer.zhihu.com';
   if (providerId === 'tavily') return 'https://api.tavily.com';
   if (providerId === 'firecrawl') return 'https://api.firecrawl.dev';
-  if (providerId === 'tinyfish') return 'https://api.search.tinyfish.ai';
+  if (providerId === 'tinyfish') return TINYFISH_OFFICIAL_SEARCH_BASE_URL;
   if (providerId === 'keenable') return 'https://api.keenable.ai';
   if (providerId === 'crawl4ai') return CRAWL4AI_OFFICIAL_BASE_URL;
   return undefined;

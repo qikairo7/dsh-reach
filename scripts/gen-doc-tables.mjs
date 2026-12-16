@@ -85,15 +85,15 @@ const SAFETY_HOST_TEXT = {
   },
   'api.search.tinyfish.ai': {
     sends: '查询词、语言、域名、日期与结果类型参数',
-    when: 'TinyFish 搜索被调用时；自动路由当前因每日免费额度超出后走钱包而被免费预算拦截',
+    when: 'TinyFish 搜索被调用时；自动路由先查官方钱包余额，余额大于 0 才发送业务请求，余额归零或查询失败时跳过',
   },
   'api.fetch.tinyfish.ai': {
     sends: '抓取网址',
-    when: 'TinyFish 抓取被调用且云端抓取开启、公开 URL 校验通过时；自动路由当前由免费预算拦截',
+    when: 'TinyFish 抓取被调用且云端抓取开启、公开 URL 校验通过时；自动路由先查官方钱包余额，余额大于 0 才发送业务请求，余额归零或查询失败时跳过',
   },
   'agent.tinyfish.ai': {
     sends: '只读钱包余额请求',
-    when: '用户点击 TinyFish 的查额度按钮时',
+    when: '用户点击 TinyFish 的查额度按钮时，以及自动路由使用 TinyFish 前查询官方钱包余额时',
   },
   'api.crawl4ai.com': {
     sends: '查询词或抓取网址、一个秒级超时上限；有 Key 时先发官方余额查询，逐槽点查额度时只发余额请求',

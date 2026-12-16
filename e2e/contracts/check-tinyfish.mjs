@@ -362,8 +362,9 @@ invariant('C576', async () => {
     request: { query: 'free probe' },
     settings: resolveSettings({}),
   });
-  ok('skip' in decision, 'TinyFish must stay off automatic paid routing');
-  ok(/wallet/iu.test(decision.skip), 'TinyFish skip reason must mention wallet billing');
+  ok('permit' in decision, 'TinyFish must be admitted on the prepaid route');
+  equal(decision.request?.freeAccess, 'prepaid', 'TinyFish automatic use must follow the prepaid balance');
+  equal(decision.permit?.state?.access, 'prepaid', 'TinyFish permit state must be prepaid');
 });
 
 invariant('C577', async () => {
@@ -394,7 +395,23 @@ invariant('C577', async () => {
   equal(run.value.remaining, 21.44, 'wallet remaining');
   equal(run.value.currency, 'usd', 'wallet currency');
   equal(run.value.freeEligible, false, 'wallet balance is not free allowance proof');
-  ok(/daily free allowance|free allowance/iu.test(run.value.reason), 'wallet quota reason');
+  equal(run.value.access, 'prepaid', 'positive wallet balance must allow automatic use');
+  ok(/prepaid/u.test(run.value.reason), 'wallet quota reason must explain the prepaid balance');
+  const zeroRun = await withRecordingFetch(
+    () =>
+      fetchProviderQuota('tinyfish', {
+        settings: settingsWith,
+        resolveKey: withKey,
+        providers: undefined,
+        cacheTtlMs: 0,
+      }),
+    {
+      responder: () => jsonResponse({ available_balance: '0', currency: 'USD' }),
+    },
+  );
+  equal(zeroRun.value.remaining, 0, 'zero wallet remaining');
+  equal(zeroRun.value.access, 'blocked', 'zero wallet balance must block automatic use');
+  ok(/zero/u.test(zeroRun.value.reason), 'zero wallet reason must explain the skipped use');
 });
 
 invariant('C578', async () => {
@@ -423,13 +440,23 @@ invariant('C578', async () => {
       const fetched = await fetch.fetch({ url: FETCH_TARGET });
       return { searched, fetched };
     },
-    { responder: (url) => jsonResponse(url.startsWith(FETCH_URL) ? fetchPayload : searchPayload) },
+    {
+      responder: (url) => {
+        if (url === 'https://agent.tinyfish.ai/v1/wallet') {
+          return jsonResponse({ available_balance: '21.44', currency: 'USD' });
+        }
+        return jsonResponse(url.startsWith(FETCH_URL) ? fetchPayload : searchPayload);
+      },
+    },
   );
-  equal(run.calls.length, 2, 'auto assembly call count');
-  equal(new URL(run.calls[0].url).origin, SEARCH_URL, 'auto search origin');
-  equal(new URL(run.calls[1].url).origin, FETCH_URL, 'auto fetch origin');
-  equal(headerOf(run.calls[0].headers, 'x-api-key'), KEY, 'auto search X-API-Key');
-  equal(headerOf(run.calls[1].headers, 'x-api-key'), KEY, 'auto fetch X-API-Key');
+  equal(run.calls.length, 4, 'auto assembly call count');
+  equal(run.calls[0].url, 'https://agent.tinyfish.ai/v1/wallet', 'auto search wallet endpoint');
+  equal(new URL(run.calls[1].url).origin, SEARCH_URL, 'auto search origin');
+  equal(run.calls[2].url, 'https://agent.tinyfish.ai/v1/wallet', 'auto fetch wallet endpoint');
+  equal(new URL(run.calls[3].url).origin, FETCH_URL, 'auto fetch origin');
+  equal(headerOf(run.calls[0].headers, 'x-api-key'), KEY, 'auto wallet X-API-Key');
+  equal(headerOf(run.calls[1].headers, 'x-api-key'), KEY, 'auto search X-API-Key');
+  equal(headerOf(run.calls[3].headers, 'x-api-key'), KEY, 'auto fetch X-API-Key');
   equal(run.value.searched.sources[0]?.url, 'https://example.com/result', 'auto search parsed source');
   equal(run.value.fetched.url, 'https://example.com/final', 'auto fetch parsed final URL');
 });

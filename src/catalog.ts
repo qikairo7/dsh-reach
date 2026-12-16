@@ -63,8 +63,8 @@ export const PROVIDER_CATALOG = Object.freeze([
     operators: Object.freeze(['site', 'lang', 'date', 'language', 'news']),
     settingsKey: 'tinyfish',
     quota: Object.freeze({
-      zh: 'Hobby 每日免费额度：搜索 12,000 次、抓取 1,000 个 URL，UTC 00:00 重置；超出后走钱包余额',
-      en: 'Hobby daily free allowance: 12,000 searches and 1,000 fetched URLs, reset at 00:00 UTC; overage draws from the wallet',
+      zh: '有 Key 时先查官方钱包余额，余额大于 0 才参与自动搜索与抓取；余额归零或查询失败时跳过',
+      en: 'Checks the official wallet balance first when a key is set; positive balance is used and zero or unavailable balance is skipped',
     }),
     website: '[agent.tinyfish.ai/wallet](https://agent.tinyfish.ai/wallet)',
     signupUrl: 'https://agent.tinyfish.ai/api-keys',
