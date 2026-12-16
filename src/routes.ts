@@ -12,7 +12,7 @@ const MAX_REQUEST_BODY_BYTES = 8_192;
 const RATE_LIMIT_PER_SECOND = 1;
 const RATE_LIMIT_BURST = 3;
 const QUOTA_CACHE_WINDOW_MS = 3_000;
-const CREDENTIAL_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['tavily', 'firecrawl', 'tinyfish', 'crawl4ai']);
+const CREDENTIAL_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['tavily', 'firecrawl', 'tinyfish']);
 const HEALTH_PATH = '/dsh-reach/health';
 const QUOTAS_PATH = '/dsh-reach/quotas';
 

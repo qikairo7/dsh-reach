@@ -75,7 +75,7 @@ const ROUTES: Readonly<Record<string, BudgetRoute>> = Object.freeze({
   },
   crawl4ai: {
     kind: 'keyed',
-    reason: 'Crawl4AI uses the configured key directly; server billing errors stop use without a balance precheck.',
+    reason: 'Crawl4AI uses the configured key directly; view the remaining balance in the provider dashboard.',
   },
   tinyfish: {
     kind: 'prepaid',

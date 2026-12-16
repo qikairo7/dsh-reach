@@ -1,13 +1,7 @@
 import type { KeyResolver } from './credentials.ts';
 import { joinURL, requestJSON } from './http.ts';
 import { MAX_TEST_TIMEOUT_MS, type HealthProviders, type HealthSettings, type ProviderConfig, requestError } from './probe.ts';
-import {
-  CRAWL4AI_OFFICIAL_BASE_URL,
-  fingerprintCredential,
-  quotaFamily,
-  quotaIdentityFor,
-  TINYFISH_OFFICIAL_SEARCH_BASE_URL,
-} from './quotaIdentity.ts';
+import { fingerprintCredential, quotaFamily, quotaIdentityFor, TINYFISH_OFFICIAL_SEARCH_BASE_URL } from './quotaIdentity.ts';
 import { providerSettings } from './settings.ts';
 import {
   beijingDayKey,
@@ -54,11 +48,6 @@ interface TinyfishQuotaResponse {
   readonly currency?: unknown;
 }
 
-interface Crawl4aiQuotaResponse {
-  readonly credit?: unknown;
-  readonly plan?: unknown;
-}
-
 export const QUOTA_PROVIDER_IDS = [
   'anysearch',
   'keenable',
@@ -66,7 +55,6 @@ export const QUOTA_PROVIDER_IDS = [
   'exa',
   'firecrawl',
   'tinyfish',
-  'crawl4ai',
   'zhihu',
   'zhihu-site',
   'http',
@@ -199,20 +187,6 @@ export function parseTinyfishQuota(data: TinyfishQuotaResponse | undefined, prov
   };
 }
 
-export function parseCrawl4aiQuota(data: Crawl4aiQuotaResponse | undefined, providerId: string) {
-  const plan = typeof data?.plan === 'string' ? data.plan : undefined;
-  const remaining = finiteNumber(data?.credit);
-  return {
-    ok: true,
-    providerId,
-    remaining,
-    plan,
-    freeEligible: false,
-    access: 'keyed',
-    reason: 'Crawl4AI is usable whenever a key is configured; view the remaining balance in the provider dashboard.',
-  };
-}
-
 interface QuotaContext {
   readonly providerId: QuotaProviderId;
   readonly config: ProviderConfig | undefined;
@@ -291,38 +265,6 @@ async function keenableBillingQuota(context: QuotaContext) {
     };
   } catch {
     return { ok: false, providerId: context.providerId, status: 'unavailable', reason: 'Billing endpoint unavailable.' };
-  }
-}
-
-async function crawl4aiBillingQuota(context: QuotaContext) {
-  let baseURL = context.config?.baseURL ?? '';
-  while (baseURL.endsWith('/')) baseURL = baseURL.slice(0, -1);
-  if (baseURL !== CRAWL4AI_OFFICIAL_BASE_URL) {
-    return { ok: false, providerId: context.providerId, status: 'rejected', reason: 'Official endpoint required.' };
-  }
-  let apiKey: string;
-  try {
-    apiKey = await requiredKey(context);
-  } catch {
-    return { ok: false, providerId: context.providerId, status: 'unavailable', reason: 'Billing endpoint unavailable.' };
-  }
-  try {
-    const data = await officialBillingGet(
-      `${baseURL}/v1/billing/balance`,
-      { authorization: `Bearer ${apiKey}`, accept: 'application/json' },
-      context.signal,
-    );
-    const reading = parseCrawl4aiQuota(data as Crawl4aiQuotaResponse | undefined, context.providerId);
-    return {
-      ...reading,
-      status: 'connected',
-      ...(reading.remaining === undefined ? { unconfirmed: true } : {}),
-    };
-  } catch (error) {
-    if (context.slot !== undefined) {
-      return { ok: false, providerId: context.providerId, status: 'unavailable', reason: 'Billing endpoint unavailable.' };
-    }
-    throw error;
   }
 }
 
@@ -408,10 +350,6 @@ async function tinyfishQuota(context: QuotaContext) {
   return parseTinyfishQuota(data, context.providerId);
 }
 
-async function crawl4aiQuota(context: QuotaContext) {
-  return crawl4aiBillingQuota(context);
-}
-
 function localQuota({ providerId }: QuotaContext) {
   return Promise.resolve({
     ok: true,
@@ -429,27 +367,18 @@ const QUOTA_PROBES: Record<QuotaProviderId, QuotaProbe> = {
   exa: exaQuota,
   firecrawl: firecrawlQuota,
   tinyfish: tinyfishQuota,
-  crawl4ai: crawl4aiQuota,
   zhihu: zhihuQuota,
   'zhihu-site': zhihuQuota,
   http: localQuota,
 };
 
-const CREDENTIAL_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'zhihu-site']);
+const CREDENTIAL_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['tavily', 'firecrawl', 'tinyfish', 'zhihu', 'zhihu-site']);
 
 function quotaCacheKey(providerId: QuotaProviderId, config: ProviderConfig | undefined, credential?: string): string {
   return quotaIdentityFor(providerId, config?.baseURL ?? '', credential);
 }
 
-export const SLOT_QUOTA_PROVIDERS: ReadonlySet<string> = new Set([
-  'zhihu',
-  'zhihu-site',
-  'tavily',
-  'firecrawl',
-  'tinyfish',
-  'keenable',
-  'crawl4ai',
-]);
+export const SLOT_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['zhihu', 'zhihu-site', 'tavily', 'firecrawl', 'tinyfish', 'keenable']);
 
 export function quotaSlotRef(reference: string, slot: number): string {
   return slot === 1 ? reference : `${reference}_${slot}`;
@@ -470,7 +399,6 @@ function officialSlotBaseURL(providerId: string): string | undefined {
   if (providerId === 'firecrawl') return 'https://api.firecrawl.dev';
   if (providerId === 'tinyfish') return TINYFISH_OFFICIAL_SEARCH_BASE_URL;
   if (providerId === 'keenable') return 'https://api.keenable.ai';
-  if (providerId === 'crawl4ai') return CRAWL4AI_OFFICIAL_BASE_URL;
   return undefined;
 }
 
@@ -478,7 +406,6 @@ function slotUnit(providerId: string, source: Record<string, unknown>): string |
   if (providerId === 'tavily' || providerId === 'firecrawl') return 'credits';
   if (providerId === 'tinyfish') return typeof source.currency === 'string' ? source.currency : 'usd';
   if (providerId === 'keenable') return typeof source.currency === 'string' ? source.currency : undefined;
-  if (providerId === 'crawl4ai') return 'credits';
   return undefined;
 }
 

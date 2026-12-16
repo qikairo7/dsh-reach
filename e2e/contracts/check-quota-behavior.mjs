@@ -5,7 +5,7 @@ import { ZhihuProvider } from '../../src/providers/zhihu.ts';
 import { createKeenableKeyPreflight, createTavilyKeyPreflight, createZhihuKeyPreflight } from '../../src/freeBudget.ts';
 import { createKeyResolver } from '../../src/credentials.ts';
 import { createProviders } from '../../src/index.ts';
-import { fetchProviderQuota, parseCrawl4aiQuota, quotaSlotRef } from '../../src/quota.ts';
+import { fetchProviderQuota, quotaSlotRef } from '../../src/quota.ts';
 import {
   availableQuota,
   clearProviderUsage,
@@ -80,28 +80,6 @@ const plan = (overrides = {}) => ({
   account: { plan_usage: 30, plan_limit: 900 },
   ...overrides,
 });
-const CRAWL4AI_BALANCE_FIXTURE = {
-  allowance_mc: 2500000,
-  billing_email: '',
-  credit: '10052.28',
-  credit_mc: 10052275,
-  free: '0.00',
-  free_mc: 0,
-  free_period: '2026-12',
-  has_card: false,
-  plan: '',
-  plan_cancels: false,
-  plan_month_mc: 0,
-  plan_name: '',
-  plan_renews: '',
-  recharge: {},
-  spend_cap_mc: 0,
-  spend_month: '3.78',
-  spend_month_mc: 3775,
-  tier: 'community',
-  topups: 0,
-};
-const CRAWL4AI_EMPTY_BALANCE_FIXTURE = { ...CRAWL4AI_BALANCE_FIXTURE, credit: '0.00', credit_mc: 0 };
 const zhihuQuotaSettings = () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL: 'https://developer.zhihu.com' } });
 
 let quotaRow = 0;
@@ -245,24 +223,6 @@ invariant('C418', async (session) => {
     equal(reading.access, expected.access, 'Tavily access must follow the plan proof');
     equal(reading.remaining, expected.remaining, 'Tavily remaining must follow the plan proof');
   }
-  const crawlProbe = await quotaProbe(session, 'crawl4ai', CRAWL4AI_BALANCE_FIXTURE, {
-    sent: 1,
-    baseURL: 'https://api.crawl4ai.com',
-    authorization: 'Bearer synthetic-quota-key',
-  });
-  equal(crawlProbe.reading.remaining, 10052.28, 'Crawl4AI automatic quota must read the credit balance');
-  equal(crawlProbe.reading.freeEligible, false, 'Crawl4AI balance must not be reported as free quota');
-  equal(crawlProbe.reading.access, 'keyed', 'Crawl4AI with a key must stay keyed regardless of balance');
-  ok(/dashboard/u.test(crawlProbe.reading.reason), 'Crawl4AI must point balance checks to the provider dashboard');
-  const crawl = parseCrawl4aiQuota(CRAWL4AI_BALANCE_FIXTURE, 'crawl4ai');
-  equal(crawl.remaining, 10052.28, 'Crawl4AI must read the available credit balance');
-  equal(crawl.freeEligible, false, 'Crawl4AI balance must not be reported as free quota');
-  equal(crawl.access, 'keyed', 'parsed Crawl4AI quota must stay keyed');
-  ok(/dashboard/u.test(crawl.reason), 'Crawl4AI must point balance checks to the provider dashboard');
-  const exhausted = parseCrawl4aiQuota(CRAWL4AI_EMPTY_BALANCE_FIXTURE, 'crawl4ai');
-  equal(exhausted.remaining, 0, 'Crawl4AI must preserve a zero balance');
-  equal(exhausted.access, 'keyed', 'zero Crawl4AI balance must remain keyed until the server rejects it');
-  ok(/dashboard/u.test(exhausted.reason), 'Crawl4AI must point zero balances to the provider dashboard');
 });
 
 const quotaSettings =
@@ -316,7 +276,7 @@ invariant('C419', async () => {
   for (const [providerId, settings, message] of [
     ['not-a-provider', quotaSettings(), 'does not expose a quota endpoint'],
     ['tavily', quotaSettings({ tavily: { enabled: false } }), 'disabled'],
-    ['crawl4ai', quotaSettings(), 'Provider API key is not configured'],
+    ['crawl4ai', quotaSettings(), 'does not expose a quota endpoint'],
   ]) {
     await reject(
       () => fetchProviderQuota(providerId, { settings, resolveKey: async () => undefined, providers: undefined }),
@@ -525,9 +485,6 @@ invariant('C544', async (session) => {
     const text = String(url);
     if (text.includes('/api/v1/quota')) {
       return quotaResponse(confirmedRemaining, 0, 5000);
-    }
-    if (text.includes('/v1/billing/balance')) {
-      return jsonResponse(CRAWL4AI_EMPTY_BALANCE_FIXTURE);
     }
     if (text.includes('/tools/search')) {
       return jsonResponse({ rows: [{ title: 'Manual result', url: 'https://manual.example/result', snippet: 'manual snippet' }] });
@@ -1278,7 +1235,7 @@ invariant('C557', async (session) => {
     ok(reading.ok === false && ['unconfigured', 'rejected'].includes(reading.status), `${label}: must return a non-success status`);
     equal(session.requests.length, before, `${label}: must not send a request`);
   }
-  for (const providerId of ['keenable', 'crawl4ai', 'zhihu', 'tavily', 'firecrawl']) {
+  for (const providerId of ['keenable', 'zhihu', 'tavily', 'firecrawl']) {
     const before = session.requests.length;
     const reading = await readSlotQuota(providerId, {
       baseURL: 'https://wrong.invalid',
@@ -1333,18 +1290,6 @@ invariant('C557', async (session) => {
         scope: 'organization',
       },
     },
-    {
-      providerId: 'crawl4ai',
-      baseURL: 'https://api.crawl4ai.com',
-      header: 'authorization',
-      authorization: 'Bearer synthetic-key',
-      body: CRAWL4AI_BALANCE_FIXTURE,
-      expected: {
-        remaining: 10052.28,
-        unit: 'credits',
-        scope: 'account',
-      },
-    },
   ];
   for (const row of official) {
     session.responder = () => jsonResponse(row.body);
@@ -1355,13 +1300,6 @@ invariant('C557', async (session) => {
     equal(reading.freeEligible, false, `${row.providerId} slot reading must not promise free quota`);
     assertSlotFields(reading, row.expected, row.providerId);
   }
-  session.responder = () => jsonResponse({});
-  const crawlUnconfirmed = await readSlotQuota('crawl4ai', {
-    baseURL: 'https://api.crawl4ai.com',
-    slot: 2,
-  });
-  equal(crawlUnconfirmed.remaining, undefined, 'Crawl4AI without credit must not invent a balance');
-  equal(crawlUnconfirmed.unconfirmed, true, 'Crawl4AI without credit must stay connected-unconfirmed');
   session.responder = () => jsonResponse({ account: { balance: { available: { amount: 9 } } } });
   const unknownCurrency = await readSlotQuota('keenable', {
     baseURL: 'https://api.keenable.ai',
@@ -3011,23 +2949,6 @@ invariant('C578', async (session) => {
     clearProviderUsage(providerId);
     session.responder = () => jsonResponse({});
   }
-});
-
-invariant('C579', async (session) => {
-  clearProviderUsage('crawl4ai');
-  const { reading, sent } = await quotaProbe(session, 'crawl4ai', CRAWL4AI_BALANCE_FIXTURE, {
-    baseURL: 'https://api.crawl4ai.com',
-    authorization: 'Bearer synthetic-quota-key',
-  });
-  ok(sent[0].url.endsWith('/v1/billing/balance'), 'Crawl4AI quota must call the official balance endpoint');
-  equal(reading.status, 'connected', 'Crawl4AI balance must be connected');
-  equal(reading.remaining, 10052.28, 'Crawl4AI remaining must be the numeric credit balance');
-  equal(reading.unconfirmed, undefined, 'Crawl4AI with credit must not stay unconfirmed');
-  equal(reading.access, 'keyed', 'Crawl4AI quota reading must stay keyed');
-  equal(reading.freeEligible, false, 'Crawl4AI credit must not be reported as free quota');
-  const parsed = parseCrawl4aiQuota(CRAWL4AI_BALANCE_FIXTURE, 'crawl4ai');
-  equal(parsed.remaining, 10052.28, 'parseCrawl4aiQuota must read the real credit field');
-  ok(/dashboard/u.test(parsed.reason), 'parseCrawl4aiQuota must point balance checks to the provider dashboard');
 });
 
 await runChecks(CASES.map(({ id, body }) => [id, body]));

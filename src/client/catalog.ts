@@ -290,7 +290,7 @@ export const BACKENDS: BackendRow[] = [
     refKey: 'crawl4aiApiKeyEnv',
     needsKey: true,
     keyKind: 'required',
-    quota: true,
+    quota: false,
     canVerify: true,
     special: null,
   },

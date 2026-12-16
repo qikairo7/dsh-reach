@@ -16,6 +16,7 @@ import { FirecrawlProvider } from '../../src/providers/firecrawl.ts';
 import { crawl4aiProvider } from '../../src/providers/crawl4ai.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from '../../src/providers/zhihu.ts';
 import { HttpFetchProvider } from '../../src/providers/http.ts';
+import { SLOT_QUOTA_PROVIDERS } from '../../src/quota.ts';
 import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry } from '../../scripts/gates-lib.mjs';
 import {
   addKeyOf,
@@ -928,6 +929,18 @@ invariant('C193', partialKeySave);
 invariant('C194', probeSignals);
 invariant('C195', keySlotCap);
 invariant('C196', englishVerifyReason);
+
+invariant('C584', async () => {
+  const problems = [];
+  if (SLOT_QUOTA_PROVIDERS.has('crawl4ai')) problems.push('Crawl4AI must not be in SLOT_QUOTA_PROVIDERS');
+  const page = await open({
+    credentialsDescribe: () => ({ ok: true, value: { CRAWL4AI_API_KEY: { configured: true, masked: 'c4_***' } } }),
+  });
+  const tree = await revealBackend(page, 'crawl4ai');
+  const quotaSlots = findAll(tree, (entry) => String(entry.props?.['data-quota-slot'] ?? '').startsWith('crawl4ai:'));
+  if (quotaSlots.length !== 0) problems.push(`Crawl4AI settings rendered ${quotaSlots.length} quota control(s)`);
+  report(problems, 'Crawl4AI has no slot quota control because its official billing endpoint is closed');
+});
 
 function settingAt(path) {
   let node = DEFAULT_SETTINGS;
