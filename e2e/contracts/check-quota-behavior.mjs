@@ -250,19 +250,19 @@ invariant('C418', async (session) => {
     baseURL: 'https://api.crawl4ai.com',
     authorization: 'Bearer synthetic-quota-key',
   });
-  equal(crawlProbe.reading.remaining, 10052.28, 'Crawl4AI automatic quota must read the prepaid credit balance');
-  equal(crawlProbe.reading.freeEligible, false, 'prepaid Crawl4AI balance must not be reported as free quota');
-  equal(crawlProbe.reading.access, 'prepaid', 'positive Crawl4AI balance must allow automatic use');
-  ok(/prepaid credit/u.test(crawlProbe.reading.reason), 'Crawl4AI must explain the prepaid credit balance');
+  equal(crawlProbe.reading.remaining, 10052.28, 'Crawl4AI automatic quota must read the credit balance');
+  equal(crawlProbe.reading.freeEligible, false, 'Crawl4AI balance must not be reported as free quota');
+  equal(crawlProbe.reading.access, 'keyed', 'Crawl4AI with a key must stay keyed regardless of balance');
+  ok(/dashboard/u.test(crawlProbe.reading.reason), 'Crawl4AI must point balance checks to the provider dashboard');
   const crawl = parseCrawl4aiQuota(CRAWL4AI_BALANCE_FIXTURE, 'crawl4ai');
   equal(crawl.remaining, 10052.28, 'Crawl4AI must read the available credit balance');
-  equal(crawl.freeEligible, false, 'prepaid Crawl4AI balance must not be reported as free quota');
-  equal(crawl.access, 'prepaid', 'positive parsed Crawl4AI balance must allow automatic use');
-  ok(/prepaid credit/u.test(crawl.reason), 'Crawl4AI must explain the prepaid credit balance');
+  equal(crawl.freeEligible, false, 'Crawl4AI balance must not be reported as free quota');
+  equal(crawl.access, 'keyed', 'parsed Crawl4AI quota must stay keyed');
+  ok(/dashboard/u.test(crawl.reason), 'Crawl4AI must point balance checks to the provider dashboard');
   const exhausted = parseCrawl4aiQuota(CRAWL4AI_EMPTY_BALANCE_FIXTURE, 'crawl4ai');
   equal(exhausted.remaining, 0, 'Crawl4AI must preserve a zero balance');
-  equal(exhausted.access, 'blocked', 'zero Crawl4AI balance must block automatic use');
-  ok(/zero/u.test(exhausted.reason), 'Crawl4AI must explain the zero balance');
+  equal(exhausted.access, 'keyed', 'zero Crawl4AI balance must remain keyed until the server rejects it');
+  ok(/dashboard/u.test(exhausted.reason), 'Crawl4AI must point zero balances to the provider dashboard');
 });
 
 const quotaSettings =
@@ -529,6 +529,14 @@ invariant('C544', async (session) => {
     if (text.includes('/v1/billing/balance')) {
       return jsonResponse(CRAWL4AI_EMPTY_BALANCE_FIXTURE);
     }
+    if (text.includes('/tools/search')) {
+      return jsonResponse({ rows: [{ title: 'Manual result', url: 'https://manual.example/result', snippet: 'manual snippet' }] });
+    }
+    if (text.includes('/tools/scrape')) {
+      return jsonResponse({
+        data: { markdown: '# Manual page\n\nManual page body with enough visible text for cloud policy validation and retrieval.' },
+      });
+    }
     if (text.includes('/zhihu_search') || text.includes('/global_search')) {
       return assemblySearchBody('Manual Zhihu result');
     }
@@ -551,12 +559,12 @@ invariant('C544', async (session) => {
     equal(result.after - result.before, 0, `${label} must not send a request before failing`);
     return result;
   };
-  const expectBalanceSkipped = async (label, run) => {
+  const expectKeyedDirect = async (label, run, path) => {
     const result = await attempt(run);
-    ok(result.error !== undefined, `${label} unexpectedly succeeded without a positive prepaid balance`);
+    ok(result.error === undefined, `${label} unexpectedly failed: ${result.error?.message}`);
     const sent = session.requests.slice(result.before);
-    equal(sent.length, 1, `${label} must send exactly one balance request before skipping`);
-    ok(sent[0].url.includes('/v1/billing/balance'), `${label} must send the official balance request`);
+    equal(sent.filter((request) => request.url.includes('/v1/billing/balance')).length, 0, `${label} must not query the balance endpoint`);
+    equal(sent.filter((request) => request.url.includes(path)).length, 1, `${label} must call the provider endpoint once`);
     return result;
   };
   const previousAllowPrivate = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
@@ -586,17 +594,23 @@ invariant('C544', async (session) => {
         },
       },
     });
-    for (const [label, run] of [
+    for (const [label, run, path, verify] of [
       [
-        'manual Crawl4AI search without confirmed free quota',
+        'manual Crawl4AI search with a key',
         () => registeredSearch.get('crawl4ai')?.search({ query: 'manual free budget probe', maxResults: 1 }),
+        '/tools/search',
+        (outcome) =>
+          equal(outcome?.sources?.[0]?.url, 'https://manual.example/result', 'keyed manual search must return the provider result'),
       ],
       [
-        'manual Crawl4AI fetch without confirmed free quota',
+        'manual Crawl4AI fetch with a key',
         () => registeredFetch.get('crawl4ai')?.fetch({ url: 'https://93.184.216.34/manual' }),
+        '/tools/scrape',
+        (outcome) => ok(outcome?.body?.content?.includes('Manual page'), 'keyed manual fetch must return the provider content'),
       ],
     ]) {
-      await expectBalanceSkipped(label, run);
+      const result = await expectKeyedDirect(label, run, path);
+      verify(result.outcome);
     }
     for (const [label, run] of [
       [
@@ -618,12 +632,12 @@ invariant('C544', async (session) => {
         `${label} must probe quota on demand without sending a search`,
       );
     }
-    for (const [patterns, label] of [
-      [['/content/global_search', '/content/zhihu_search'], 'unconfirmed manual Zhihu search must not send any request'],
-      [['/tools/search', '/tools/scrape'], 'zero-balance manual Crawl4AI calls must not send business requests'],
-    ]) {
-      equal(session.requests.filter((request) => patterns.some((pattern) => request.url.includes(pattern))).length, 0, label);
-    }
+    equal(
+      session.requests.filter((request) => request.url.includes('/content/global_search') || request.url.includes('/content/zhihu_search'))
+        .length,
+      0,
+      'unconfirmed manual Zhihu search must not send any request',
+    );
 
     confirmedRemaining = 1;
     clearProviderUsage('zhihu');
@@ -3009,11 +3023,11 @@ invariant('C579', async (session) => {
   equal(reading.status, 'connected', 'Crawl4AI balance must be connected');
   equal(reading.remaining, 10052.28, 'Crawl4AI remaining must be the numeric credit balance');
   equal(reading.unconfirmed, undefined, 'Crawl4AI with credit must not stay unconfirmed');
-  equal(reading.access, 'prepaid', 'positive Crawl4AI credit must allow automatic use');
+  equal(reading.access, 'keyed', 'Crawl4AI quota reading must stay keyed');
   equal(reading.freeEligible, false, 'Crawl4AI credit must not be reported as free quota');
   const parsed = parseCrawl4aiQuota(CRAWL4AI_BALANCE_FIXTURE, 'crawl4ai');
   equal(parsed.remaining, 10052.28, 'parseCrawl4aiQuota must read the real credit field');
-  ok(/prepaid credit/u.test(parsed.reason), 'parseCrawl4aiQuota must explain the prepaid credit balance');
+  ok(/dashboard/u.test(parsed.reason), 'parseCrawl4aiQuota must point balance checks to the provider dashboard');
 });
 
 await runChecks(CASES.map(({ id, body }) => [id, body]));

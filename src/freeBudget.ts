@@ -32,7 +32,7 @@ import type { HealthSettings } from './probe.ts';
 import { providerSettings } from './settings.ts';
 import { hasHan } from './text.ts';
 
-export type FreeAccessMode = 'keyless' | 'daily-quota' | 'local' | 'prepaid';
+export type FreeAccessMode = 'keyless' | 'daily-quota' | 'local' | 'keyed' | 'prepaid';
 
 interface FreeBudgetSettings {
   readonly requestTimeoutMs?: number;
@@ -47,6 +47,7 @@ interface FreeBudgetOptions {
 type BudgetRoute =
   | { readonly kind: 'keyless'; readonly reason: string }
   | { readonly kind: 'local'; readonly reason: string }
+  | { readonly kind: 'keyed'; readonly reason: string }
   | { readonly kind: 'prepaid'; readonly reason: string }
   | { readonly kind: 'zhihu' }
   | { readonly kind: 'blocked'; readonly reason: string };
@@ -73,8 +74,8 @@ const ROUTES: Readonly<Record<string, BudgetRoute>> = Object.freeze({
     reason: 'Firecrawl Search and Scrape are officially keyless and rate limited per IP.',
   },
   crawl4ai: {
-    kind: 'prepaid',
-    reason: 'Crawl4AI uses a prepaid balance; the key preflight checks the official balance before each automatic use.',
+    kind: 'keyed',
+    reason: 'Crawl4AI uses the configured key directly; server billing errors stop use without a balance precheck.',
   },
   tinyfish: {
     kind: 'prepaid',
@@ -136,6 +137,15 @@ export class FreeBudgetGuard<Request, Result = unknown> implements AttemptGuard<
           source: 'free-budget',
           state: { provider: context.provider, access: 'local' },
         },
+      };
+    }
+    if (route.kind === 'keyed') {
+      return {
+        permit: {
+          source: 'free-budget',
+          state: { provider: context.provider, access: 'keyed' },
+        },
+        request: withFreeAccess(context.request, 'keyed'),
       };
     }
     if (route.kind === 'prepaid') {

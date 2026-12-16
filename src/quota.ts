@@ -208,13 +208,8 @@ export function parseCrawl4aiQuota(data: Crawl4aiQuotaResponse | undefined, prov
     remaining,
     plan,
     freeEligible: false,
-    access: remaining !== undefined && remaining > 0 ? 'prepaid' : 'blocked',
-    reason:
-      remaining === undefined
-        ? 'Crawl4AI prepaid credit balance is unavailable; automatic use is skipped.'
-        : remaining > 0
-          ? 'Crawl4AI uses a prepaid credit balance; automatic use is allowed while the balance is positive.'
-          : 'Crawl4AI prepaid credit balance is zero; automatic use is skipped.',
+    access: 'keyed',
+    reason: 'Crawl4AI is usable whenever a key is configured; view the remaining balance in the provider dashboard.',
   };
 }
 

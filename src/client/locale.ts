@@ -177,8 +177,7 @@ export const en = {
   fTinyfishFetchEnabled: 'TinyFish fetch',
   hTinyfishFetchEnabled: 'Off removes it from fetch routing.',
   fCrawl4aiEnabled: 'Enable Crawl4AI',
-  hCrawl4aiEnabled:
-    'Checks the official prepaid balance before automatic use; positive balance is allowed, and zero or unavailable balance is skipped.',
+  hCrawl4aiEnabled: 'Participates in automatic search and fetch whenever a Key is set; view the balance in the provider dashboard.',
   fCrawl4aiApiKeyEnv: 'Credential reference',
   hCrawl4aiApiKeyEnv: 'For example CRAWL4AI_API_KEY. The key itself goes in the key boxes below.',
   fCrawl4aiBaseURL: 'API base URL',
@@ -491,7 +490,7 @@ export const zh = {
   fTinyfishFetchEnabled: 'TinyFish 抓取',
   hTinyfishFetchEnabled: '关掉后不参与抓取路由。',
   fCrawl4aiEnabled: '启用 Crawl4AI',
-  hCrawl4aiEnabled: '有 Key 时先查官方余额，余额大于 0 才参与自动搜索与抓取；余额归零或查询失败时跳过。',
+  hCrawl4aiEnabled: '有 Key 即参与，余额在服务商后台查看。',
   fCrawl4aiApiKeyEnv: '凭据引用名',
   hCrawl4aiApiKeyEnv: '例如 CRAWL4AI_API_KEY。Key 本体写在下面的密钥框里。',
   fCrawl4aiBaseURL: 'API 地址',

@@ -877,7 +877,10 @@ const cases = [
         else if (decision.request?.freeAccess !== expectedAccess)
           problems.push(`${this.name}: ${provider} access is ${String(decision.request?.freeAccess)}`);
       }
-      for (const provider of ['crawl4ai', 'tinyfish']) {
+      for (const [provider, expectedAccess] of [
+        ['crawl4ai', 'keyed'],
+        ['tinyfish', 'prepaid'],
+      ]) {
         const decision = await guard.begin({
           provider,
           capability: 'search',
@@ -885,9 +888,11 @@ const cases = [
           settings: resolveSettings({}),
         });
         if ('skip' in decision) {
-          problems.push(`${this.name}: ${provider} prepaid route was skipped: ${decision.skip}`);
-        } else if (decision.request?.freeAccess !== 'prepaid') {
+          problems.push(`${this.name}: ${provider} ${expectedAccess} route was skipped: ${decision.skip}`);
+        } else if (decision.request?.freeAccess !== expectedAccess) {
           problems.push(`${this.name}: ${provider} access is ${String(decision.request?.freeAccess)}`);
+        } else if (decision.permit?.state?.access !== expectedAccess) {
+          problems.push(`${this.name}: ${provider} permit access is ${String(decision.permit?.state?.access)}`);
         }
       }
       const local = await guard.begin({

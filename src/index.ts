@@ -40,12 +40,7 @@ import { registerProviderManagementRoutes, registerSearchHealthRoute } from './h
 import { createMultiKeyProvider } from './keyring.ts';
 import { ProviderSkipError } from './providerRunner.ts';
 import type { AttemptContext, AttemptGuard, AttemptPermit } from './providerRunner.ts';
-import {
-  CRAWL4AI_OFFICIAL_BASE_URL,
-  quotaIdentityFor,
-  TINYFISH_OFFICIAL_FETCH_BASE_URL,
-  TINYFISH_OFFICIAL_SEARCH_BASE_URL,
-} from './quotaIdentity.ts';
+import { quotaIdentityFor, TINYFISH_OFFICIAL_FETCH_BASE_URL, TINYFISH_OFFICIAL_SEARCH_BASE_URL } from './quotaIdentity.ts';
 import { fetchProviderQuota, quotaSlotRef } from './quota.ts';
 import { recordProviderUsage } from './quotaStore.ts';
 import { isPublicSearchRequest } from './cacheKey.ts';
@@ -276,17 +271,6 @@ export function createProviders({
         now: Date.now,
         cacheTtlMs: 0,
       })) as PrepaidReading;
-  const crawl4aiPreflight = createPrepaidKeyPreflight({
-    providerId: 'crawl4ai',
-    settings,
-    clock: Date.now,
-    validateBaseURL: (current) => {
-      const config = providerSettings(current, 'crawl4ai');
-      const baseURL = typeof config?.baseURL === 'string' ? config.baseURL.replace(/\/+$/u, '') : '';
-      return baseURL === CRAWL4AI_OFFICIAL_BASE_URL ? baseURL : null;
-    },
-    readBalance: readPrepaidBalance('crawl4ai'),
-  });
   const tinyfishPreflight = createPrepaidKeyPreflight({
     providerId: 'tinyfish',
     settings,
@@ -393,9 +377,8 @@ export function createProviders({
           : {}),
         ...(id === 'crawl4ai'
           ? {
-              beforeKey: (key: string, method: string, args: readonly unknown[]) => crawl4aiPreflight.beforeKey(key, method, args),
               fallback: async () => {
-                throw new ProviderSkipError('Crawl4AI: prepaid balance unavailable');
+                throw new ProviderSkipError('Crawl4AI: key unavailable');
               },
             }
           : {}),

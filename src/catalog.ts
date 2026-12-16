@@ -77,8 +77,8 @@ export const PROVIDER_CATALOG = Object.freeze([
     operators: Object.freeze([]),
     settingsKey: 'crawl4ai',
     quota: Object.freeze({
-      zh: '有 Key 时先查官方余额，余额大于 0 才参与自动搜索与抓取；余额归零或查询失败时跳过',
-      en: 'Checks the official balance first when a key is set; positive balance is used and zero or unavailable balance is skipped',
+      zh: '有 Key 即参与自动搜索与抓取，余额在服务商后台查看；余额归零时服务端拒绝后跳过',
+      en: 'Uses the configured key automatically and skips after a server rejection when the balance is zero; view the balance in the provider dashboard',
     }),
     website: '[crawl4ai.com/pricing](https://crawl4ai.com/pricing)',
     signupUrl: 'https://crawl4ai.com/r/qhyqhy-aaf3',
