@@ -30,6 +30,7 @@ import {
   type TavilySearchAdvancedOptions,
 } from './providers/tavily.ts';
 import { FirecrawlProvider } from './providers/firecrawl.ts';
+import { TinyFishProvider } from './providers/tinyfish.ts';
 import { crawl4aiProvider } from './providers/crawl4ai.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from './providers/zhihu.ts';
 import { HttpFetchProvider } from './providers/http.ts';
@@ -68,6 +69,7 @@ type DeclaredSettings = ClassSettings<typeof AnySearchProvider> &
   ClassSettings<typeof ExaProvider> &
   ClassSettings<typeof TavilyProvider> &
   ClassSettings<typeof FirecrawlProvider> &
+  ClassSettings<typeof TinyFishProvider> &
   ClassSettings<typeof crawl4aiProvider> &
   ClassSettings<typeof ZhihuProvider> &
   ClassSettings<typeof ZhihuSiteProvider> &
@@ -270,6 +272,7 @@ export function createProviders({
       }),
     tavily: (resolver) => new TavilyProvider({ settings, resolveKey: resolver }),
     firecrawl: (resolver) => new FirecrawlProvider({ settings, resolveKey: resolver }),
+    tinyfish: (resolver) => new TinyFishProvider({ settings, resolveKey: resolver }),
     crawl4ai: (resolver) => new crawl4aiProvider({ settings, resolveKey: resolver }),
     zhihu: (resolver) => new ZhihuProvider({ settings, resolveKey: resolver }),
     'zhihu-site': (resolver) => new ZhihuSiteProvider({ settings, resolveKey: resolver }),

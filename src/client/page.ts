@@ -1349,7 +1349,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       );
     };
 
-    const serviceOrder = ['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'crawl4ai', 'zhihu', 'http'];
+    const serviceOrder = ['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'http'];
     const services = () => {
       const ordered = serviceOrder
         .map((id) => BACKENDS.find((backend) => backend.id === id))

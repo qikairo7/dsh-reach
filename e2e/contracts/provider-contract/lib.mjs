@@ -13,6 +13,7 @@ import { crawl4aiProvider } from '../../../src/providers/crawl4ai.ts';
 import { HttpFetchProvider } from '../../../src/providers/http.ts';
 import { KeenableProvider } from '../../../src/providers/keenable.ts';
 import { TavilyProvider } from '../../../src/providers/tavily.ts';
+import { TinyFishProvider } from '../../../src/providers/tinyfish.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from '../../../src/providers/zhihu.ts';
 import { FAKE_API_KEY, FETCH_URL, ROOT, SEARCH_QUERY, CASES } from './fixtures.mjs';
 
@@ -83,6 +84,7 @@ const PROVIDER_FACTORIES = {
   keenable: (settings, resolveKey) => new KeenableProvider({ settings, resolveKey, onUsage: () => {} }),
   tavily: (settings, resolveKey) => new TavilyProvider({ settings, resolveKey }),
   firecrawl: (settings, resolveKey) => new FirecrawlProvider({ settings, resolveKey }),
+  tinyfish: (settings, resolveKey) => new TinyFishProvider({ settings, resolveKey }),
   'crawl4ai': (settings, resolveKey) => new crawl4aiProvider({ settings, resolveKey }),
   zhihu: (settings, resolveKey) => new ZhihuProvider({ settings, resolveKey }),
   'zhihu-site': (settings, resolveKey) => new ZhihuSiteProvider({ settings, resolveKey }),

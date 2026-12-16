@@ -23,7 +23,7 @@
         enrichSummaryMaxChars: 1500
         keenableEnabled: true
         exaEnabled: true
-        chineseSearchOrder: keenable,anysearch,zhihu,exa,tavily,crawl4ai,firecrawl
-        defaultSearchOrder: keenable,anysearch,exa,tavily,crawl4ai,firecrawl
-        fetchOrder: http,keenable,anysearch,exa,tavily,crawl4ai,firecrawl
-        cleanFetchOrder: keenable,anysearch,exa,http,tavily,crawl4ai,firecrawl
+        chineseSearchOrder: keenable,anysearch,zhihu,exa,tavily,crawl4ai,firecrawl,tinyfish
+        defaultSearchOrder: keenable,anysearch,exa,tavily,crawl4ai,firecrawl,tinyfish
+        fetchOrder: http,keenable,anysearch,exa,tavily,crawl4ai,firecrawl,tinyfish
+        cleanFetchOrder: keenable,anysearch,exa,http,tavily,crawl4ai,firecrawl,tinyfish

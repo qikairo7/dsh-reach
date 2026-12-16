@@ -76,6 +76,11 @@ const ROUTES: Readonly<Record<string, BudgetRoute>> = Object.freeze({
     kind: 'prepaid',
     reason: 'Crawl4AI uses a prepaid balance; the key preflight checks the official balance before each automatic use.',
   },
+  tinyfish: {
+    kind: 'blocked',
+    reason:
+      'TinyFish requires an API key, and usage beyond the daily free allowance draws from the wallet, so automatic routing cannot confirm a free request.',
+  },
   zhihu: { kind: 'zhihu' },
   'zhihu-site': { kind: 'zhihu' },
   http: { kind: 'local', reason: 'Direct HTTP does not spend a provider account balance.' },

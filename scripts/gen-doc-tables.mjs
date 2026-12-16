@@ -83,6 +83,18 @@ const SAFETY_HOST_TEXT = {
     sends: '查询词、抓取网址',
     when: '搜索或抓取路由轮到 Firecrawl 时；没存 Key 时走官方 keyless 通路，请求不带 Authorization，按 IP 限流',
   },
+  'api.search.tinyfish.ai': {
+    sends: '查询词、语言、域名、日期与结果类型参数',
+    when: 'TinyFish 搜索被调用时；自动路由当前因每日免费额度超出后走钱包而被免费预算拦截',
+  },
+  'api.fetch.tinyfish.ai': {
+    sends: '抓取网址',
+    when: 'TinyFish 抓取被调用且云端抓取开启、公开 URL 校验通过时；自动路由当前由免费预算拦截',
+  },
+  'agent.tinyfish.ai': {
+    sends: '只读钱包余额请求',
+    when: '用户点击 TinyFish 的查额度按钮时',
+  },
   'api.crawl4ai.com': {
     sends: '查询词或抓取网址、一个秒级超时上限；有 Key 时先发官方余额查询，逐槽点查额度时只发余额请求',
     when: '自动搜索或抓取路由轮到 Crawl4AI 且存有 Key 时，先查官方余额，余额大于 0 才发送业务请求；余额归零或查询失败时跳过。用户点击对应槽查额度时发送官方只读余额请求',
@@ -278,10 +290,14 @@ function configuredRequestHosts() {
     const file = join(root, 'src/providers', `${provider.id}.ts`);
     if (!existsSync(file)) continue;
     const source = readFileSync(file, 'utf8');
-    if (!source.includes('config.baseURL')) continue;
     const settingsKey = providerEntry(provider.id)?.settingsKey ?? provider.id;
-    const baseURL = DEFAULT_SETTINGS[settingsKey]?.baseURL;
-    if (typeof baseURL === 'string') hosts.add(hostOf(baseURL));
+    const section = DEFAULT_SETTINGS[settingsKey];
+    if (section === null || typeof section !== 'object') continue;
+    for (const [field, value] of Object.entries(section)) {
+      if (typeof value !== 'string' || !/baseURL$/iu.test(field)) continue;
+      if (!/^https?:\/\//u.test(value) || !source.includes(`config.${field}`)) continue;
+      hosts.add(hostOf(value));
+    }
   }
   return hosts;
 }

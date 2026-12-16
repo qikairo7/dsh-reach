@@ -30,6 +30,7 @@ import { crawl4aiProvider } from '../../src/providers/crawl4ai.ts';
 import { HttpFetchProvider } from '../../src/providers/http.ts';
 import { KeenableProvider } from '../../src/providers/keenable.ts';
 import { TavilyProvider } from '../../src/providers/tavily.ts';
+import { TinyFishProvider } from '../../src/providers/tinyfish.ts';
 import { ZhihuProvider, ZhihuSiteProvider, isZhihuHost } from '../../src/providers/zhihu.ts';
 import { AutoFetchProvider, AutoSearchProvider } from '../../src/providers/router.ts';
 import { QualityEngine } from '../../src/quality.ts';
@@ -54,6 +55,7 @@ function rawProvider(id, { resolveKey = fakeResolveKey() } = {}) {
     keenable: () => new KeenableProvider({ settings, resolveKey }),
     tavily: () => new TavilyProvider({ settings, resolveKey }),
     firecrawl: () => new FirecrawlProvider({ settings, resolveKey }),
+    tinyfish: () => new TinyFishProvider({ settings, resolveKey }),
     crawl4ai: () => new crawl4aiProvider({ settings, resolveKey }),
     zhihu: () => new ZhihuProvider({ settings, resolveKey }),
     'zhihu-site': () => new ZhihuSiteProvider({ settings, resolveKey }),
@@ -309,7 +311,7 @@ async function c97TierAndOperatorsDeclared() {
   for (const [index, tier] of tiers.entries())
     ok(['free', 'keyless', 'paid'].includes(tier), `${PROVIDER_IDS[index]} declares tier ${tier}`);
   const paid = PROVIDER_CATALOG.filter((entry) => entry.tier === 'paid').map((entry) => entry.id);
-  same(paid.slice().sort(), ['crawl4ai', 'firecrawl', 'tavily'], 'the paid tier set drifted');
+  same(paid.slice().sort(), ['crawl4ai', 'firecrawl', 'tavily', 'tinyfish'], 'the paid tier set drifted');
   const keyless = PROVIDER_CATALOG.filter((entry) => entry.tier === 'keyless').map((entry) => entry.id);
   same(keyless, [], 'a retired keyless provider remains in the catalog');
   const vocabulary = ['site', 'lang', 'date', 'language', 'news'];
@@ -322,12 +324,12 @@ async function c97TierAndOperatorsDeclared() {
   }
   same(
     providersWithCapability('search'),
-    ['anysearch', 'keenable', 'tavily', 'firecrawl', 'crawl4ai', 'zhihu', 'zhihu-site', 'exa'],
+    ['anysearch', 'keenable', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'zhihu-site', 'exa'],
     'the search-capable provider list drifted',
   );
   same(
     providersWithCapability('fetch'),
-    ['anysearch', 'keenable', 'tavily', 'firecrawl', 'crawl4ai', 'exa', 'http'],
+    ['anysearch', 'keenable', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'exa', 'http'],
     'the fetch-capable list drifted',
   );
   same(
@@ -1434,6 +1436,12 @@ async function c44OperatorStrippingAtEveryConstructionPoint() {
       translated: ['site', 'lang', 'date'],
     },
     {
+      name: 'tinyfish.search',
+      run: () => rawProvider('tinyfish').search({ query: probe, maxResults: 5 }),
+      payload: (call) => new URL(call.url).searchParams.get('query'),
+      translated: ['site', 'lang', 'date'],
+    },
+    {
       name: 'zhihu.search(global)',
       run: () =>
         new ZhihuProvider({ settings: ZHIHU_SETTINGS, resolveKey: fakeResolveKey() }).search({
@@ -1532,6 +1540,13 @@ const OPERATOR_WIRE = {
     site: { probe: PROBES.site, field: 'includeDomains', value: 'example.com' },
     date: { probe: PROBES.date, field: 'tbs', value: '01/01/2026' },
     news: { probe: PROBES.news, field: 'sources', value: 'news' },
+  },
+  tinyfish: {
+    site: { probe: PROBES.site, field: 'include_domains', value: 'example.com' },
+    lang: { probe: PROBES.lang, field: 'language', value: 'ja' },
+    date: { probe: PROBES.date, field: 'after_date', value: '2026-01-01' },
+    language: { probe: PROBES.language, field: 'language', value: 'zh' },
+    news: { probe: PROBES.news, field: 'domain_type', value: 'news' },
   },
   exa: {
     site: { probe: PROBES.site, applied: false },

@@ -11,6 +11,7 @@ import { AnySearchProvider } from '../../src/providers/anysearch.ts';
 import { KeenableProvider } from '../../src/providers/keenable.ts';
 import { ExaProvider } from '../../src/providers/exa.ts';
 import { TavilyProvider } from '../../src/providers/tavily.ts';
+import { TinyFishProvider } from '../../src/providers/tinyfish.ts';
 import { FirecrawlProvider } from '../../src/providers/firecrawl.ts';
 import { crawl4aiProvider } from '../../src/providers/crawl4ai.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from '../../src/providers/zhihu.ts';
@@ -264,6 +265,7 @@ invariant('C99', async () => {
     keenable: () => new KeenableProvider({ settings, resolveKey }),
     tavily: () => new TavilyProvider({ settings, resolveKey }),
     firecrawl: () => new FirecrawlProvider({ settings, resolveKey }),
+    tinyfish: () => new TinyFishProvider({ settings, resolveKey }),
     crawl4ai: () => new crawl4aiProvider({ settings, resolveKey }),
     zhihu: () => new ZhihuProvider({ settings, resolveKey }),
     'zhihu-site': () => new ZhihuSiteProvider({ settings, resolveKey }),

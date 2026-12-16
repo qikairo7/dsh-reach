@@ -29,6 +29,36 @@ const FIRECRAWL_SEARCH = {
 
 const FIRECRAWL_FETCH = { success: true, data: { markdown: 'body text', metadata: { url: FETCH_URL, statusCode: 200 } } };
 
+const TINYFISH_SEARCH = {
+  query: 'deepseek harness',
+  results: [
+    {
+      position: 1,
+      site_name: 'tf.example',
+      title: 'TinyFish result',
+      snippet: 'tinyfish snippet',
+      url: 'https://tf.example/one',
+      date: '2026-12-15',
+    },
+  ],
+  total_results: 1,
+  page: 0,
+};
+
+const TINYFISH_FETCH = {
+  results: [
+    {
+      url: FETCH_URL,
+      final_url: FETCH_URL,
+      title: 'Example',
+      text: 'body text',
+      format: 'markdown',
+      latency_ms: 1,
+    },
+  ],
+  errors: [],
+};
+
 const CRAWL4AI_FETCH = {
   tool: 'scrape',
   request_id: 'req_fixture',
@@ -94,6 +124,7 @@ export const CASES = {
   keenable: { responds: RESPONDS({ search: KEENABLE_SEARCH, fetch: KEENABLE_FETCH }) },
   tavily: { responds: RESPONDS({ search: TAVILY_SEARCH, fetch: TAVILY_FETCH }) },
   firecrawl: { responds: RESPONDS({ search: FIRECRAWL_SEARCH, fetch: FIRECRAWL_FETCH }) },
+  tinyfish: { responds: RESPONDS({ search: TINYFISH_SEARCH, fetch: TINYFISH_FETCH }) },
   'crawl4ai': { responds: RESPONDS({ search: CRAWL4AI_SEARCH, fetch: CRAWL4AI_FETCH }) },
   zhihu: { responds: RESPONDS({ search: ZHIHU_SEARCH }) },
   'zhihu-site': { responds: RESPONDS({ search: ZHIHU_SEARCH }) },

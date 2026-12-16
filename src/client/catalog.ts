@@ -94,6 +94,12 @@ const UI_PRESENTATION: readonly SettingsPresentationRow[] = [
   { key: 'firecrawlBaseURL', card: 'backends', group: 'backend:firecrawl', level: 'advanced', control: 'text' },
   { key: 'firecrawlSearchEnabled', card: 'backends', group: 'backend:firecrawl', level: 'common', control: 'switch', fold: 'search' },
   { key: 'firecrawlFetchEnabled', card: 'backends', group: 'backend:firecrawl', level: 'common', control: 'switch', fold: 'fetch' },
+  { key: 'tinyfishEnabled', card: 'backends', group: 'backend:tinyfish', level: 'common', control: 'switch' },
+  { key: 'tinyfishApiKeyEnv', card: 'backends', group: 'backend:tinyfish', level: 'advanced', control: 'text' },
+  { key: 'tinyfishBaseURL', card: 'backends', group: 'backend:tinyfish', level: 'advanced', control: 'text' },
+  { key: 'tinyfishFetchBaseURL', card: 'backends', group: 'backend:tinyfish', level: 'advanced', control: 'text' },
+  { key: 'tinyfishSearchEnabled', card: 'backends', group: 'backend:tinyfish', level: 'common', control: 'switch', fold: 'search' },
+  { key: 'tinyfishFetchEnabled', card: 'backends', group: 'backend:tinyfish', level: 'common', control: 'switch', fold: 'fetch' },
   { key: 'crawl4aiEnabled', card: 'backends', group: 'backend:crawl4ai', level: 'common', control: 'switch' },
   { key: 'crawl4aiApiKeyEnv', card: 'backends', group: 'backend:crawl4ai', level: 'advanced', control: 'text' },
   { key: 'crawl4aiBaseURL', card: 'backends', group: 'backend:crawl4ai', level: 'advanced', control: 'text' },
@@ -157,6 +163,8 @@ const LOGOS = {
     '<svg viewBox="0 0 55 55" fill="none"><path fill="currentColor" fill-rule="evenodd" d="M38.8 0C44.5 0 47.3 9.2e-05 49.5 1.1C51.4 2.1 52.9 3.6 53.9 5.5C55 7.7 55 10.5 55 16.2V38.8C55 44.5 55 47.3 53.9 49.5C52.9 51.4 51.4 52.9 49.5 53.9C47.3 55 44.5 55 38.8 55H16.2C10.5 55 7.7 55 5.5 53.9C3.6 52.9 2.1 51.4 1.1 49.5C0 47.3 0 44.5 0 38.8V16.2C0 10.5 0 7.7 1.1 5.5C2.1 3.6 3.6 2.1 5.5 1.1C7.7 8.9e-05 10.5 0 16.2 0H38.8ZM23.4 30.4C23.1 30.4 22.8 30.5 22.5 30.6C22.2 30.7 22 30.9 21.8 31.1L17.5 35.4L16.3 34.3C15.5 33.4 14 33.8 13.7 35L12.1 42.3C12 42.6 12.1 42.8 12.1 43.1C12.2 43.3 12.3 43.5 12.5 43.7L12.5 43.7C12.7 43.9 12.9 44 13.2 44.1C13.4 44.2 13.7 44.2 13.9 44.1L21.2 42.5C22.4 42.2 22.8 40.8 21.9 39.9L20.8 38.8L25.1 34.4C25.5 34 25.8 33.4 25.8 32.8C25.8 32.2 25.5 31.6 25.1 31.2L25 31.1L25 31.1L25 31.1C24.8 30.9 24.5 30.7 24.3 30.6C24 30.5 23.7 30.4 23.4 30.4ZM39 27.7C38 27 36.7 27.8 36.7 29V30.6H27.4C27.7 31.2 27.9 31.9 27.9 32.6C27.9 33.6 27.5 34.6 26.9 35.3L36.7 35.3L36.7 36.9C36.7 38.1 38 38.9 39 38.2L45.3 34.2C45.8 33.9 46 33.4 46 32.9C46 32.5 45.8 32 45.3 31.7L39 27.7ZM23.6 10.2C23.4 10.2 23.1 10.3 22.9 10.4C22.7 10.5 22.5 10.7 22.3 10.9L18.3 17.3H18.3C17.7 18.3 18.4 19.6 19.6 19.6H21.3V29C21.9 28.5 22.7 28.3 23.6 28.3C24.5 28.3 25.3 28.5 26 29V19.6H27.6C28.8 19.6 29.5 18.3 28.9 17.3L24.9 10.9C24.6 10.5 24.1 10.2 23.6 10.2Z"/></svg>',
   firecrawl:
     '<svg viewBox="0 0 200 284" fill="none"><path fill="#FA5D19" d="M166.9 90.8C155.8 94.1 147.5 101.5 141.4 109.5C140.1 111.3 137.3 110 137.9 107.8C149.5 59.8 134.1 19.9 86 0.2C83.6 -0.8 81 1.4 81.7 4C103.6 91.8 11.5 84.4 23.2 184C23.4 185.7 21.4 186.9 20 185.9C15.7 182.8 10.8 176.2 7.5 171.6C6.5 170.3 4.4 170.7 3.9 172.3C1.3 181.9 0 191 0 200C0 235 18 265.8 45.2 283.6C46.8 284.6 48.8 283.2 48.2 281.4C46.8 276.7 46.1 271.7 46 266.6C46 263.5 46.2 260.2 46.7 257.2C47.8 249.7 50.4 242.5 54.8 236C69.9 213.3 100.2 191.5 95.4 161.7C95 159.9 97.3 158.6 98.7 159.9C120 179.4 124.2 205.6 120.7 229.1C120.4 231.1 123 232.2 124.2 230.6C127.5 226.5 131.5 222.9 135.8 220.2C136.9 219.6 138.3 220.1 138.7 221.3C141.2 228.3 144.7 234.9 148.1 241.5C152.2 249.4 154.3 258.4 154 268C153.8 272.6 153 277.1 151.7 281.4C151.2 283.2 153.2 284.7 154.8 283.7C182 265.8 200 235 200 200C200 187.8 197.9 175.9 193.8 164.7C185.4 141.2 164 123.6 169.4 93.1C169.6 91.6 168.3 90.4 166.9 90.8Z"/></svg>',
+  tinyfish:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12c3-4 7-5 10-2 2 2 4 2 8-1-1 4-3 6-6 7-4 1-9 0-12-4z"/><circle cx="8" cy="11" r="1" fill="currentColor" stroke="none"/></svg>',
   zhihu:
     '<svg viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M5.721 0C2.251 0 0 2.25 0 5.719V18.28C0 21.751 2.252 24 5.721 24h12.56C21.751 24 24 21.75 24 18.281V5.72C24 2.249 21.75 0 18.281 0zm1.964 4.078c-.271.73-.5 1.434-.68 2.11h4.587c.545-.006.445 1.168.445 1.171H9.384a58.104 58.104 0 01-.112 3.797h2.712c.388.023.393 1.251.393 1.266H9.183a9.223 9.223 0 01-.408 2.102l.757-.604c.452.456 1.512 1.712 1.906 2.177.473.681.063 2.081.063 2.081l-2.794-3.382c-.653 2.518-1.845 3.607-1.845 3.607-.523.468-1.58.82-2.64.516 2.218-1.73 3.44-3.917 3.667-6.497H4.491c0-.015.197-1.243.806-1.266h2.71c.024-.32.086-3.254.086-3.797H6.598c-.136.406-.158.447-.268.753-.594 1.095-1.603 1.122-1.907 1.155.906-1.821 1.416-3.6 1.591-4.064.425-1.124 1.671-1.125 1.671-1.125zM13.078 6h6.377v11.33h-2.573l-2.184 1.373-.401-1.373h-1.219zm1.313 1.219v8.86h.623l.263.937 1.455-.938h1.456v-8.86z"/></svg>',
 
@@ -256,6 +264,22 @@ export const BACKENDS: BackendRow[] = [
     canVerify: true,
     special: null,
     freeAccess: 'ip',
+  },
+  {
+    id: 'tinyfish',
+    logo: LOGOS.tinyfish,
+    providers: ['tinyfish'],
+    labelKey: 'backendTinyfish',
+    descKey: 'backendTinyfishDesc',
+    toggleKey: 'tinyfishEnabled',
+    refKey: 'tinyfishApiKeyEnv',
+    needsKey: true,
+    keyKind: 'required',
+    quota: true,
+    quotaNeedsKey: true,
+    canVerify: true,
+    special: null,
+    freeUnconfirmed: true,
   },
   {
     id: 'crawl4ai',

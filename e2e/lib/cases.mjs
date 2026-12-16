@@ -759,7 +759,7 @@ const cases = [
     async run() {
       const problems = [];
       const ids = PROVIDER_CATALOG.map((entry) => entry.id);
-      const expected = ['anysearch', 'keenable', 'tavily', 'firecrawl', 'crawl4ai', 'zhihu', 'zhihu-site', 'exa', 'http'];
+      const expected = ['anysearch', 'keenable', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'zhihu-site', 'exa', 'http'];
       if (ids.join() !== expected.join()) problems.push(`${this.name}: catalog is ${ids.join(',')}`);
       for (const [entry, capabilities] of [
         [PROVIDER_CATALOG.find((item) => item.id === 'zhihu'), ['search']],
@@ -767,6 +767,7 @@ const cases = [
         [PROVIDER_CATALOG.find((item) => item.id === 'exa'), ['search', 'fetch']],
         [PROVIDER_CATALOG.find((item) => item.id === 'tavily'), ['search', 'fetch', 'domainSearch']],
         [PROVIDER_CATALOG.find((item) => item.id === 'firecrawl'), ['search', 'fetch']],
+        [PROVIDER_CATALOG.find((item) => item.id === 'tinyfish'), ['search', 'fetch']],
         [PROVIDER_CATALOG.find((item) => item.id === 'crawl4ai'), ['search', 'fetch']],
         [PROVIDER_CATALOG.find((item) => item.id === 'http'), ['fetch']],
       ]) {
@@ -876,16 +877,20 @@ const cases = [
         else if (decision.request?.freeAccess !== expectedAccess)
           problems.push(`${this.name}: ${provider} access is ${String(decision.request?.freeAccess)}`);
       }
-      for (const provider of ['crawl4ai']) {
+      for (const provider of ['crawl4ai', 'tinyfish']) {
         const decision = await guard.begin({
           provider,
           capability: 'search',
           request: { query: 'free probe' },
           settings: resolveSettings({}),
         });
-        if ('skip' in decision) problems.push(`${this.name}: ${provider} prepaid route was skipped: ${decision.skip}`);
-        else if (decision.request?.freeAccess !== 'prepaid')
+        if (provider === 'tinyfish') {
+          if (!('skip' in decision)) problems.push(`${this.name}: ${provider} blocked route was admitted`);
+        } else if ('skip' in decision) {
+          problems.push(`${this.name}: ${provider} prepaid route was skipped: ${decision.skip}`);
+        } else if (decision.request?.freeAccess !== 'prepaid') {
           problems.push(`${this.name}: ${provider} access is ${String(decision.request?.freeAccess)}`);
+        }
       }
       const local = await guard.begin({
         provider: 'http',
@@ -931,6 +936,20 @@ const cases = [
         if (publicPage && 'skip' in decision) problems.push(`${this.name}: public page was blocked: ${decision.skip}`);
         if (!publicPage && !('skip' in decision)) problems.push(`${this.name}: sensitive URL was admitted: ${url}`);
       }
+      const tinyPublic = await enabled.begin({
+        provider: 'tinyfish',
+        capability: 'fetch',
+        request: { url: 'https://example.com/' },
+        settings: resolveSettings({}),
+      });
+      if ('skip' in tinyPublic) problems.push(`${this.name}: TinyFish public page was blocked: ${tinyPublic.skip}`);
+      const tinyPrivate = await enabled.begin({
+        provider: 'tinyfish',
+        capability: 'fetch',
+        request: { url: 'http://127.0.0.1/private' },
+        settings: resolveSettings({}),
+      });
+      if (!('skip' in tinyPrivate)) problems.push(`${this.name}: TinyFish private URL was admitted`);
       const direct = await enabled.begin({
         provider: 'http',
         capability: 'fetch',

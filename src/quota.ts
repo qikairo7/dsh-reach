@@ -17,6 +17,8 @@ import {
   type ZhihuQuotaWrite,
 } from './quotaStore.ts';
 
+const TINYFISH_WALLET_URL = 'https://agent.tinyfish.ai/v1/wallet';
+
 interface TavilyQuotaResponse {
   readonly key?: { readonly usage?: unknown; readonly limit?: unknown };
   readonly account?: {
@@ -41,6 +43,11 @@ interface FirecrawlQuotaResponse {
   readonly data?: { readonly remainingCredits?: unknown; readonly planCredits?: unknown };
 }
 
+interface TinyfishQuotaResponse {
+  readonly available_balance?: unknown;
+  readonly currency?: unknown;
+}
+
 interface Crawl4aiQuotaResponse {
   readonly credits?: unknown;
   readonly plan?: unknown;
@@ -57,6 +64,7 @@ export const QUOTA_PROVIDER_IDS = [
   'tavily',
   'exa',
   'firecrawl',
+  'tinyfish',
   'crawl4ai',
   'zhihu',
   'zhihu-site',
@@ -168,6 +176,19 @@ export function parseFirecrawlQuota(data: FirecrawlQuotaResponse | undefined, pr
     limit: typeof data?.data?.planCredits === 'number' ? data.data.planCredits : undefined,
     freeEligible: false,
     reason: 'Firecrawl planCredits and remainingCredits do not identify which credits are free.',
+  };
+}
+
+export function parseTinyfishQuota(data: TinyfishQuotaResponse | undefined, providerId: string) {
+  const currency = typeof data?.currency === 'string' && data.currency.trim().length > 0 ? data.currency.trim().toLowerCase() : undefined;
+  return {
+    ok: true,
+    providerId,
+    remaining: finiteNumber(data?.available_balance),
+    ...(currency === undefined ? {} : { currency }),
+    access: 'account',
+    freeEligible: false,
+    reason: 'TinyFish wallet balance mixes the daily free allowance with paid funds; automatic free use cannot be proven.',
   };
 }
 
@@ -373,6 +394,18 @@ async function firecrawlQuota(context: QuotaContext) {
   return parseFirecrawlQuota(data, context.providerId);
 }
 
+async function tinyfishQuota(context: QuotaContext) {
+  const apiKey = await requiredKey(context);
+  const { data } = await requestJSON<TinyfishQuotaResponse>(TINYFISH_WALLET_URL, {
+    headers: { 'X-API-Key': apiKey },
+    signal: context.signal,
+    timeoutMs: MAX_TEST_TIMEOUT_MS,
+    provider: 'TinyFish',
+    operation: 'wallet',
+  });
+  return parseTinyfishQuota(data, context.providerId);
+}
+
 async function crawl4aiQuota(context: QuotaContext) {
   return crawl4aiBillingQuota(context);
 }
@@ -393,19 +426,28 @@ const QUOTA_PROBES: Record<QuotaProviderId, QuotaProbe> = {
   tavily: tavilyQuota,
   exa: exaQuota,
   firecrawl: firecrawlQuota,
+  tinyfish: tinyfishQuota,
   crawl4ai: crawl4aiQuota,
   zhihu: zhihuQuota,
   'zhihu-site': zhihuQuota,
   http: localQuota,
 };
 
-const CREDENTIAL_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['tavily', 'firecrawl', 'crawl4ai', 'zhihu', 'zhihu-site']);
+const CREDENTIAL_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'zhihu-site']);
 
 function quotaCacheKey(providerId: QuotaProviderId, config: ProviderConfig | undefined, credential?: string): string {
   return quotaIdentityFor(providerId, config?.baseURL ?? '', credential);
 }
 
-export const SLOT_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['zhihu', 'zhihu-site', 'tavily', 'firecrawl', 'keenable', 'crawl4ai']);
+export const SLOT_QUOTA_PROVIDERS: ReadonlySet<string> = new Set([
+  'zhihu',
+  'zhihu-site',
+  'tavily',
+  'firecrawl',
+  'tinyfish',
+  'keenable',
+  'crawl4ai',
+]);
 
 export function quotaSlotRef(reference: string, slot: number): string {
   return slot === 1 ? reference : `${reference}_${slot}`;
@@ -424,6 +466,7 @@ function officialSlotBaseURL(providerId: string): string | undefined {
   if (providerId === 'zhihu' || providerId === 'zhihu-site') return 'https://developer.zhihu.com';
   if (providerId === 'tavily') return 'https://api.tavily.com';
   if (providerId === 'firecrawl') return 'https://api.firecrawl.dev';
+  if (providerId === 'tinyfish') return 'https://api.search.tinyfish.ai';
   if (providerId === 'keenable') return 'https://api.keenable.ai';
   if (providerId === 'crawl4ai') return CRAWL4AI_OFFICIAL_BASE_URL;
   return undefined;
@@ -431,6 +474,7 @@ function officialSlotBaseURL(providerId: string): string | undefined {
 
 function slotUnit(providerId: string, source: Record<string, unknown>): string | undefined {
   if (providerId === 'tavily' || providerId === 'firecrawl') return 'credits';
+  if (providerId === 'tinyfish') return typeof source.currency === 'string' ? source.currency : 'usd';
   if (providerId === 'keenable') return typeof source.currency === 'string' ? source.currency : undefined;
   if (providerId === 'crawl4ai') return 'credits';
   return undefined;

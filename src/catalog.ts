@@ -57,6 +57,20 @@ export const PROVIDER_CATALOG = Object.freeze([
     signupLabel: Object.freeze({ zh: '推荐链接', en: 'Referral link' }),
   }),
   Object.freeze({
+    id: 'tinyfish',
+    capabilities: Object.freeze(['search', 'fetch']),
+    tier: 'paid',
+    operators: Object.freeze(['site', 'lang', 'date', 'language', 'news']),
+    settingsKey: 'tinyfish',
+    quota: Object.freeze({
+      zh: 'Hobby 每日免费额度：搜索 12,000 次、抓取 1,000 个 URL，UTC 00:00 重置；超出后走钱包余额',
+      en: 'Hobby daily free allowance: 12,000 searches and 1,000 fetched URLs, reset at 00:00 UTC; overage draws from the wallet',
+    }),
+    website: '[agent.tinyfish.ai/wallet](https://agent.tinyfish.ai/wallet)',
+    signupUrl: 'https://agent.tinyfish.ai/api-keys',
+    signupLabel: Object.freeze({ zh: '获取 Key', en: 'Get a key' }),
+  }),
+  Object.freeze({
     id: 'crawl4ai',
     capabilities: Object.freeze(['search', 'fetch']),
     tier: 'paid',
@@ -134,9 +148,9 @@ export type ProviderCatalogEntry = (typeof PROVIDER_CATALOG)[number];
 
 export type ProviderCapability = 'search' | 'fetch' | 'domainSearch';
 
-const PAID_SEARCH_FALLBACK = Object.freeze(['tavily', 'crawl4ai', 'firecrawl']);
+const PAID_SEARCH_FALLBACK = Object.freeze(['tavily', 'crawl4ai', 'firecrawl', 'tinyfish']);
 
-const PAID_FETCH_FALLBACK = Object.freeze(['tavily', 'crawl4ai', 'firecrawl']);
+const PAID_FETCH_FALLBACK = Object.freeze(['tavily', 'crawl4ai', 'firecrawl', 'tinyfish']);
 
 const KEYLESS_SEARCH_FALLBACK = Object.freeze([]);
 

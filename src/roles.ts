@@ -17,15 +17,15 @@ interface SearchRoleTable {
 const INTENT_ROLE_RULES: SearchRoleTable = Object.freeze({
   general: Object.freeze({ quality: ['anysearch', 'keenable', 'exa'], fast: null }),
   technical: Object.freeze({
-    quality: ['anysearch', 'keenable', 'exa', 'firecrawl', 'crawl4ai', 'tavily'],
+    quality: ['anysearch', 'keenable', 'exa', 'firecrawl', 'crawl4ai', 'tavily', 'tinyfish'],
     fast: ['anysearch', 'keenable', 'exa'],
   }),
   news: Object.freeze({
-    quality: ['anysearch', 'keenable', 'tavily', 'firecrawl', 'exa'],
+    quality: ['anysearch', 'keenable', 'tavily', 'firecrawl', 'exa', 'tinyfish'],
     fast: ['anysearch', 'keenable', 'tavily'],
   }),
   'ai-news': Object.freeze({
-    quality: ['anysearch', 'keenable', 'tavily', 'firecrawl', 'exa'],
+    quality: ['anysearch', 'keenable', 'tavily', 'firecrawl', 'exa', 'tinyfish'],
     fast: ['anysearch', 'keenable', 'tavily'],
   }),
   'chinese-community': Object.freeze({
@@ -57,8 +57,8 @@ export function searchRole(language: 'zh' | 'en', intent: SearchIntent | 'ai-new
 }
 
 export const DEFAULT_SEARCH_ORDERS = Object.freeze({
-  chineseSearchOrder: Object.freeze(['anysearch', 'keenable', 'zhihu', 'exa', 'tavily', 'firecrawl', 'crawl4ai']),
-  defaultSearchOrder: Object.freeze(['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'crawl4ai']),
-  fetchOrder: Object.freeze(['http', 'anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'crawl4ai']),
-  cleanFetchOrder: Object.freeze(['http', 'keenable', 'anysearch', 'exa', 'tavily', 'firecrawl', 'crawl4ai']),
+  chineseSearchOrder: Object.freeze(['anysearch', 'keenable', 'zhihu', 'exa', 'tavily', 'firecrawl', 'crawl4ai', 'tinyfish']),
+  defaultSearchOrder: Object.freeze(['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'crawl4ai', 'tinyfish']),
+  fetchOrder: Object.freeze(['http', 'anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'crawl4ai', 'tinyfish']),
+  cleanFetchOrder: Object.freeze(['http', 'keenable', 'anysearch', 'exa', 'tavily', 'firecrawl', 'crawl4ai', 'tinyfish']),
 });

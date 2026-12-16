@@ -14,10 +14,19 @@ export const ACTIVE_SEARCH_PROVIDER_IDS = Object.freeze([
   'tavily',
   'exa',
   'firecrawl',
+  'tinyfish',
   'crawl4ai',
 ]);
 
-export const ACTIVE_CLOUD_FETCH_PROVIDER_IDS = Object.freeze(['anysearch', 'keenable', 'tavily', 'exa', 'firecrawl', 'crawl4ai']);
+export const ACTIVE_CLOUD_FETCH_PROVIDER_IDS = Object.freeze([
+  'anysearch',
+  'keenable',
+  'tavily',
+  'exa',
+  'firecrawl',
+  'tinyfish',
+  'crawl4ai',
+]);
 
 export const ACTIVE_FETCH_PROVIDER_IDS = Object.freeze(['http', ...ACTIVE_CLOUD_FETCH_PROVIDER_IDS]);
 

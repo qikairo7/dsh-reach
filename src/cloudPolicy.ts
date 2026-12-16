@@ -4,7 +4,15 @@ import { webError } from './errors.ts';
 import { assertPublicHttpUrl, requiresDirectFetch, type LookupEntry } from './host.ts';
 import type { AttemptContext, AttemptGuard, AttemptGuardDecision, AttemptPermit } from './providerRunner.ts';
 
-export const CLOUD_FETCH_PROVIDERS: ReadonlySet<string> = new Set(['anysearch', 'keenable', 'tavily', 'exa', 'firecrawl', 'crawl4ai']);
+export const CLOUD_FETCH_PROVIDERS: ReadonlySet<string> = new Set([
+  'anysearch',
+  'keenable',
+  'tavily',
+  'exa',
+  'firecrawl',
+  'tinyfish',
+  'crawl4ai',
+]);
 
 interface CloudPolicySettings {
   readonly cloudFetchEnabled?: boolean;

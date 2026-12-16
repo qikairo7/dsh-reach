@@ -377,7 +377,7 @@ try {
       cloudSwitches: document.querySelectorAll('[data-field="cloudFetchEnabled"] [role="switch"]').length,
       pageColor: getComputedStyle(document.querySelector('.dshws-page')).color,
     }));
-    const required = ['zhihu', 'anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'crawl4ai', 'http'];
+    const required = ['zhihu', 'anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'http'];
     const retired = ['aihot', 'bing', 'github', 'bilibili', 'siliconflow'];
     const missing = required.filter((id) => !surface.backends.includes(id));
     const stale = retired.filter((id) => surface.backends.includes(id));

@@ -2,5 +2,11 @@
   "meta": {
     "title": "DSH-Reach",
     "description": "Search and fetch inside DeepSeek Harness, backed by the whole internet: Zhihu site search and multiple global providers in one place, ready to search and fetch after install."
+  },
+  "providers": {
+    "tinyfish": {
+      "name": "TinyFish",
+      "description": "Web search and cloud page extraction with daily free allowances and wallet billing beyond them."
+    }
   }
 }

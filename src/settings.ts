@@ -111,6 +111,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
     apiKeyEnv: 'FIRECRAWL_API_KEY',
     baseURL: 'https://api.firecrawl.dev',
   }),
+  tinyfish: Object.freeze({
+    enabled: true,
+    searchEnabled: true,
+    fetchEnabled: true,
+    apiKeyEnv: 'TINYFISH_API_KEY',
+    baseURL: 'https://api.search.tinyfish.ai',
+    fetchBaseURL: 'https://api.fetch.tinyfish.ai',
+  }),
   crawl4ai: Object.freeze({
     enabled: true,
     searchEnabled: true,
@@ -303,6 +311,29 @@ export const SETTINGS_SPEC = Object.freeze([
   },
   { key: 'firecrawlSearchEnabled', path: 'firecrawl.searchEnabled', kind: 'boolean' },
   { key: 'firecrawlFetchEnabled', path: 'firecrawl.fetchEnabled', kind: 'boolean' },
+  {
+    key: 'tinyfishEnabled',
+    path: 'tinyfish.enabled',
+    kind: 'boolean',
+  },
+  {
+    key: 'tinyfishApiKeyEnv',
+    path: 'tinyfish.apiKeyEnv',
+    kind: 'string',
+    role: 'credential-ref',
+  },
+  {
+    key: 'tinyfishBaseURL',
+    path: 'tinyfish.baseURL',
+    kind: 'string',
+  },
+  {
+    key: 'tinyfishFetchBaseURL',
+    path: 'tinyfish.fetchBaseURL',
+    kind: 'string',
+  },
+  { key: 'tinyfishSearchEnabled', path: 'tinyfish.searchEnabled', kind: 'boolean' },
+  { key: 'tinyfishFetchEnabled', path: 'tinyfish.fetchEnabled', kind: 'boolean' },
   {
     key: 'crawl4aiEnabled',
     path: 'crawl4ai.enabled',
