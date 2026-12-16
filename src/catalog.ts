@@ -63,8 +63,8 @@ export const PROVIDER_CATALOG = Object.freeze([
     operators: Object.freeze([]),
     settingsKey: 'crawl4ai',
     quota: Object.freeze({
-      zh: '暂不可用：免费额度无法与套餐或购买积分区分',
-      en: 'Unavailable: free allowance cannot be distinguished from plan or purchased credits',
+      zh: '有 Key 时先查官方余额，余额大于 0 才参与自动搜索与抓取；余额归零或查询失败时跳过',
+      en: 'Checks the official balance first when a key is set; positive balance is used and zero or unavailable balance is skipped',
     }),
     website: '[crawl4ai.com/pricing](https://crawl4ai.com/pricing)',
     signupUrl: 'https://crawl4ai.com/r/qhyqhy-aaf3',

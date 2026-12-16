@@ -84,8 +84,8 @@ const SAFETY_HOST_TEXT = {
     when: '搜索或抓取路由轮到 Firecrawl 时；没存 Key 时走官方 keyless 通路，请求不带 Authorization，按 IP 限流',
   },
   'api.crawl4ai.com': {
-    sends: '抓取网址或搜索词、一个秒级超时上限；逐槽点查额度时只发余额请求',
-    when: '自动搜索与抓取始终跳过 Crawl4AI；仅用户点击对应槽查额度时，发送官方只读余额请求',
+    sends: '查询词或抓取网址、一个秒级超时上限；有 Key 时先发官方余额查询，逐槽点查额度时只发余额请求',
+    when: '自动搜索或抓取路由轮到 Crawl4AI 且存有 Key 时，先查官方余额，余额大于 0 才发送业务请求；余额归零或查询失败时跳过。用户点击对应槽查额度时发送官方只读余额请求',
   },
   'developer.zhihu.com': {
     sends: '查询词（含站点限定）、额度查询',

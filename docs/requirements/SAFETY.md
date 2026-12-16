@@ -13,7 +13,7 @@
 | `mcp.exa.ai`                   | 查询词、抓取网址、MCP 会话头                                                              | Exa MCP 被搜索或云端抓取路由选中时                                                                                                                                            |
 | `api.tavily.com`               | 查询词（含域名限定与新闻参数）、抓取网址                                                  | 搜索或抓取路由轮到 Tavily 时，以及官方文档补充、新闻时效补充；存有 Key 时先查官方 usage，确认免费额度才带 Authorization 发送，条件不足走官方 keyless 通路且不带 Authorization |
 | `api.firecrawl.dev`            | 查询词、抓取网址                                                                          | 搜索或抓取路由轮到 Firecrawl 时；没存 Key 时走官方 keyless 通路，请求不带 Authorization，按 IP 限流                                                                           |
-| `api.crawl4ai.com`             | 抓取网址或搜索词、一个秒级超时上限；逐槽点查额度时只发余额请求                            | 自动搜索与抓取始终跳过 Crawl4AI；仅用户点击对应槽查额度时，发送官方只读余额请求                                                                                               |
+| `api.crawl4ai.com`             | 查询词或抓取网址、一个秒级超时上限；有 Key 时先发官方余额查询，逐槽点查额度时只发余额请求 | 自动搜索或抓取路由轮到 Crawl4AI 且存有 Key 时，先查官方余额，余额大于 0 才发送业务请求；余额归零或查询失败时跳过。用户点击对应槽查额度时发送官方只读余额请求                  |
 | `developer.zhihu.com`          | 查询词（含站点限定）、额度查询                                                            | 搜索路由轮到知乎时                                                                                                                                                            |
 | `geocoding-api.open-meteo.com` | 天气查询里抽出的城市名                                                                    | 查询被识别为天气时                                                                                                                                                            |
 | `api.open-meteo.com`           | 经纬度与时区                                                                              | 同上                                                                                                                                                                          |
@@ -24,13 +24,13 @@
 
 <!-- gen:hosts end -->
 
-表格只列接收请求的主机。逐槽点查额度时，Keenable 还会只读访问 `api.keenable.ai/v1/billing`，Crawl4AI 只读访问 `api.crawl4ai.com/v1/billing/balance`。这些请求只在用户点击对应槽的查额度时发出，不属于搜索或自动抓取流量。结果正文中的来源链接不会自动访问。
+表格只列接收请求的主机。逐槽点查额度时，Keenable 还会只读访问 `api.keenable.ai/v1/billing`，Crawl4AI 只读访问 `api.crawl4ai.com/v1/billing/balance`。Crawl4AI 在自动搜索或抓取前也会先发同一个只读余额请求；其余额度点查请求只在用户点击对应槽时发出。结果正文中的来源链接不会自动访问。
 
 ## 搜索出网
 
 搜索查询会按模式发给一个或多个来源。`fast` 逐家尝试，`auto` 逐步补充，`quality` 在配置上限内并行。AnySearch、Keenable、Tavily、Firecrawl、Exa、知乎、天气和汇率主机只在对应查询或路由命中时收到请求。请不要把内网地址或密钥写进搜索词，因为搜索词会发给实际执行搜索的来源并可能进入缓存，而私网拦截只针对抓取目标，搜索词没有通用脱敏处理。
 
-自动搜索只执行确认免费的路径。AnySearch、Firecrawl 和 Exa 走免 Key 通道，但仍受每日免费额度或服务端限流约束。Tavily 在官方 usage 能确认免费账户额度、且对应槽位的“已在服务商关闭按量付费”确认项已启用时才发送业务凭据，否则走免密钥通路。Keenable 在官方 usage 与 billing 能确认 UTC 当月免费额度充足时才发送业务凭据，预付积分不进入自动路径，否则走公开路径。知乎需要 Access Secret，并分别使用全网与站内自然日额度。`Crawl4AI` 在候选顺序中保留，但免费预算在发送前拦截，自动搜索和抓取不向其主机发送请求。用户点查该槽额度时，插件只发官方只读余额请求。
+自动搜索只执行符合各家免费或预付余额规则的路径。AnySearch、Firecrawl 和 Exa 走免 Key 通道，但仍受每日免费额度或服务端限流约束。Tavily 在官方 usage 能确认免费账户额度、且对应槽位的“已在服务商关闭按量付费”确认项已启用时才发送业务凭据，否则走免密钥通路。Keenable 在官方 usage 与 billing 能确认 UTC 当月免费额度充足时才发送业务凭据，预付积分不进入自动路径，否则走公开路径。知乎需要 Access Secret，并分别使用全网与站内自然日额度。`Crawl4AI` 在候选顺序中保留；存有 Key 时先查官方只读余额，余额大于 0 才发送业务请求，余额归零或查询失败时跳过。
 
 ## 云端抓取
 

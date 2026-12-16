@@ -10,7 +10,13 @@ import { untrustedFetchProvider, untrustedSearchProvider } from './clean.ts';
 import { CloudFetchGuard } from './cloudPolicy.ts';
 import { createKeyResolver } from './credentials.ts';
 import type { KeyResolver } from './credentials.ts';
-import { createKeenableKeyPreflight, createTavilyKeyPreflight, createZhihuKeyPreflight, FreeBudgetGuard } from './freeBudget.ts';
+import {
+  createCrawl4aiKeyPreflight,
+  createKeenableKeyPreflight,
+  createTavilyKeyPreflight,
+  createZhihuKeyPreflight,
+  FreeBudgetGuard,
+} from './freeBudget.ts';
 import { PROVIDER_IDS, providersWithCapability } from './catalog.ts';
 import { assertNever, MAX_KEY_REFS, providerSettings, SETTINGS_SPEC, resolveSettings, settingDefault } from './settings.ts';
 import type { SettingsSpec } from './settings.ts';
@@ -251,6 +257,7 @@ export function createProviders({
   const zhihuPreflight = createZhihuKeyPreflight({ settings, clock: Date.now });
   const tavilyPreflight = createTavilyKeyPreflight({ settings, clock: Date.now, resolveDetailed: resolveKey.resolveDetailed });
   const keenablePreflight = createKeenableKeyPreflight({ settings, clock: Date.now });
+  const crawl4aiPreflight = createCrawl4aiKeyPreflight({ settings, clock: Date.now });
   const factories: Record<ProviderId, (resolver: ResolveKey, apiKey?: string) => ProviderEntry> = {
     anysearch: (resolver) => new AnySearchProvider({ settings, resolveKey: resolver }),
     keenable: (resolver, apiKey) =>
@@ -331,6 +338,14 @@ export function createProviders({
           ? {
               beforeKey: (key: string, method: string, args: readonly unknown[]) => keenablePreflight.beforeKey(key, method, args),
               fallback: keyedFallback(provider),
+            }
+          : {}),
+        ...(id === 'crawl4ai'
+          ? {
+              beforeKey: (key: string, method: string, args: readonly unknown[]) => crawl4aiPreflight.beforeKey(key, method, args),
+              fallback: async () => {
+                throw new ProviderSkipError('Crawl4AI: prepaid balance unavailable');
+              },
             }
           : {}),
       });

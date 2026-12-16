@@ -2,7 +2,7 @@ import type { Clock } from './deadline.ts';
 import type { AttemptContext, AttemptGuard, AttemptGuardDecision } from './providerRunner.ts';
 import type { KeyPreflightHandle } from './keyring.ts';
 import { classifyFailure } from './errors.ts';
-import { fetchProviderQuota, tavilyConfirmedFreeRemaining, type parseTavilyQuota } from './quota.ts';
+import { fetchProviderQuota, tavilyConfirmedFreeRemaining, type parseCrawl4aiQuota, type parseTavilyQuota } from './quota.ts';
 import { findConfirmedTavilySlot, type DetailedKeyResolver } from './tavilyConfirmation.ts';
 import {
   evaluateKeenableMonthlyFree,
@@ -27,12 +27,12 @@ import {
   utcMonthKey,
   type QuotaReservation,
 } from './quotaStore.ts';
-import { KEENABLE_OFFICIAL_BASE_URL, quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from './quotaIdentity.ts';
+import { CRAWL4AI_OFFICIAL_BASE_URL, KEENABLE_OFFICIAL_BASE_URL, quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from './quotaIdentity.ts';
 import type { HealthSettings } from './probe.ts';
 import { providerSettings } from './settings.ts';
 import { hasHan } from './text.ts';
 
-export type FreeAccessMode = 'keyless' | 'daily-quota' | 'local';
+export type FreeAccessMode = 'keyless' | 'daily-quota' | 'local' | 'prepaid';
 
 interface FreeBudgetSettings {
   readonly requestTimeoutMs?: number;
@@ -47,6 +47,7 @@ interface FreeBudgetOptions {
 type BudgetRoute =
   | { readonly kind: 'keyless'; readonly reason: string }
   | { readonly kind: 'local'; readonly reason: string }
+  | { readonly kind: 'prepaid'; readonly reason: string }
   | { readonly kind: 'zhihu' }
   | { readonly kind: 'blocked'; readonly reason: string };
 
@@ -72,8 +73,8 @@ const ROUTES: Readonly<Record<string, BudgetRoute>> = Object.freeze({
     reason: 'Firecrawl Search and Scrape are officially keyless and rate limited per IP.',
   },
   crawl4ai: {
-    kind: 'blocked',
-    reason: 'Crawl4AI balance combines monthly plan and purchased credits, so automatic use cannot prove it spends free credit.',
+    kind: 'prepaid',
+    reason: 'Crawl4AI uses a prepaid balance; the key preflight checks the official balance before each automatic use.',
   },
   zhihu: { kind: 'zhihu' },
   'zhihu-site': { kind: 'zhihu' },
@@ -131,6 +132,15 @@ export class FreeBudgetGuard<Request, Result = unknown> implements AttemptGuard<
           source: 'free-budget',
           state: { provider: context.provider, access: 'local' },
         },
+      };
+    }
+    if (route.kind === 'prepaid') {
+      return {
+        permit: {
+          source: 'free-budget',
+          state: { provider: context.provider, access: 'prepaid' },
+        },
+        request: withFreeAccess(context.request, 'prepaid'),
       };
     }
     return {
@@ -621,6 +631,87 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
           sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
         }
         quarantineQuotaReservation(held.id, options.clock() + failureCooldownMs);
+      },
+    };
+  };
+
+  return { beforeKey };
+}
+
+export interface Crawl4aiKeyPreflightOptions {
+  readonly settings: () => HealthSettings;
+  readonly clock: Clock;
+  readonly failureCooldownMs?: number;
+}
+
+type Crawl4aiReading = ReturnType<typeof parseCrawl4aiQuota>;
+
+export function createCrawl4aiKeyPreflight(options: Crawl4aiKeyPreflightOptions) {
+  const failureCooldownMs = options.failureCooldownMs ?? 300_000;
+  const probeFailureUntil = new Map<string, number>();
+  let sharedQuotaBlockedUntil = 0;
+  const probeWork = createSharedProbe<Crawl4aiReading>(
+    (identity) => {
+      probeFailureUntil.delete(identity);
+    },
+    (identity) => {
+      probeFailureUntil.set(identity, options.clock() + failureCooldownMs);
+    },
+  );
+
+  const probeOnce = (key: string, identity: string, signal: AbortSignal | undefined): Promise<Crawl4aiReading> =>
+    probeWork.run(identity, signal, async (workSignal) => {
+      const reading = await fetchProviderQuota('crawl4ai', {
+        settings: options.settings,
+        resolveKey: Object.assign(async () => key, { all: async () => [key] }),
+        providers: undefined,
+        signal: workSignal,
+        now: options.clock,
+        cacheTtlMs: 0,
+      });
+      return reading as Crawl4aiReading;
+    });
+
+  const beforeKey = async (key: string, method: string, args: readonly unknown[]): Promise<KeyPreflightHandle | null> => {
+    const signal = signalOf(args);
+    if (signal?.aborted) throw signal.reason ?? new Error('aborted');
+    const config = providerSettings(options.settings(), 'crawl4ai');
+    if (config?.enabled === false) return null;
+    const baseURL = typeof config?.baseURL === 'string' ? config.baseURL.replace(/\/+$/u, '') : '';
+    if (baseURL !== CRAWL4AI_OFFICIAL_BASE_URL || key.trim().length === 0) return null;
+    if (options.clock() < sharedQuotaBlockedUntil) return null;
+    const identity = quotaIdentityFor('crawl4ai', baseURL, key);
+    const initiatedAt = options.clock();
+    const failedUntil = probeFailureUntil.get(identity);
+    if (failedUntil !== undefined && failedUntil > initiatedAt) return null;
+    let reading: Crawl4aiReading;
+    try {
+      reading = await probeOnce(key, identity, signal);
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason ?? error;
+      if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
+      return null;
+    }
+    if (signal?.aborted) throw signal.reason ?? new Error('aborted');
+    if (reading.remaining === undefined || reading.remaining <= 0) return null;
+    recordQuotaObservation({
+      providerId: 'crawl4ai',
+      identity,
+      bucket: 'prepaid',
+      period: 'prepaid',
+      remaining: reading.remaining,
+      at: options.clock(),
+      observed: nextUsageObservation(),
+      freeEligible: false,
+      reason: reading.reason,
+    });
+    return {
+      token: identity,
+      commit: () => undefined,
+      release: (_token, error) => {
+        if (classifyFailure(error) === 'quota' || isIndeterminateOutcome(error)) {
+          sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
+        }
       },
     };
   };

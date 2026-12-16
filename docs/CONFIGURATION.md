@@ -12,23 +12,23 @@
 
 <!-- gen:backends start -->
 
-| 后端 id      | 显示名       | 能力       | 要 Key 吗 | 免费边界                                                                 | 官网                                                         | 注册                                                        |
-| ------------ | ------------ | ---------- | --------- | ------------------------------------------------------------------------ | ------------------------------------------------------------ | ----------------------------------------------------------- |
-| `anysearch`  | AnySearch    | 搜索、抓取 | 可选      | 免密钥匿名通道每日免费额度；达到额度即停止，不读取账号 Key 或 Pro 余额   | [anysearch.com/pricing](https://anysearch.com/pricing)       | [注册](https://www.anysearch.com/login?mode=signUp)         |
-| `keenable`   | Keenable     | 搜索、抓取 | 可选      | 官方月度免费额度确认充足时优先使用，条件不足走免密钥通道；不使用预付积分 | [keenable.ai/pricing](https://keenable.ai/pricing)           | [注册](https://app.keenable.ai/signup)                      |
-| `tavily`     | Tavily       | 搜索、抓取 | 可选      | 能确认免费的账户额度优先，条件不足走免密钥通路，按服务端限流             | [tavily.com/pricing](https://www.tavily.com/pricing)         | [注册](https://app.tavily.com)                              |
-| `firecrawl`  | Firecrawl    | 搜索、抓取 | 可选      | 免密钥搜索与抓取，由服务端按 IP 限流；不读取账号 Key，不消耗账户积分     | [firecrawl.dev/pricing](https://www.firecrawl.dev/pricing)   | [推荐链接](https://www.firecrawl.dev/referral?rid=WUS6B3V8) |
-| `crawl4ai`   | Crawl4AI     | 搜索、抓取 | 必需      | 暂不可用：免费额度无法与套餐或购买积分区分                               | [crawl4ai.com/pricing](https://crawl4ai.com/pricing)         | [推荐链接](https://crawl4ai.com/r/qhyqhy-aaf3)              |
-| `zhihu`      | 知乎全网搜索 | 搜索       | 必需      | 全网与站内分别使用自然日免费额度；额度不足即停止，不使用付费余额         | [developer.zhihu.com/docs](https://developer.zhihu.com/docs) | [注册](https://developer.zhihu.com)                         |
-| `zhihu-site` | 知乎站内搜索 | 搜索       | 必需      | 站内使用自然日免费额度；额度不足即停止，不使用付费余额                   | [developer.zhihu.com/docs](https://developer.zhihu.com/docs) | [注册](https://developer.zhihu.com)                         |
-| `exa`        | Exa          | 搜索、抓取 | 不需要    | 免密钥 MCP 通道，按服务端限流；不读取账号 Key 或赠送额度                 | [exa.ai/pricing](https://exa.ai/pricing)                     | [注册](https://dashboard.exa.ai)                            |
-| `http`       | 直连 HTTP    | 抓取       | 不需要    | 从本机直连，不消耗第三方抓取额度                                         | 无                                                           | 不需要                                                      |
+| 后端 id      | 显示名       | 能力       | 要 Key 吗 | 免费边界                                                                         | 官网                                                         | 注册                                                        |
+| ------------ | ------------ | ---------- | --------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------- |
+| `anysearch`  | AnySearch    | 搜索、抓取 | 可选      | 免密钥匿名通道每日免费额度；达到额度即停止，不读取账号 Key 或 Pro 余额           | [anysearch.com/pricing](https://anysearch.com/pricing)       | [注册](https://www.anysearch.com/login?mode=signUp)         |
+| `keenable`   | Keenable     | 搜索、抓取 | 可选      | 官方月度免费额度确认充足时优先使用，条件不足走免密钥通道；不使用预付积分         | [keenable.ai/pricing](https://keenable.ai/pricing)           | [注册](https://app.keenable.ai/signup)                      |
+| `tavily`     | Tavily       | 搜索、抓取 | 可选      | 能确认免费的账户额度优先，条件不足走免密钥通路，按服务端限流                     | [tavily.com/pricing](https://www.tavily.com/pricing)         | [注册](https://app.tavily.com)                              |
+| `firecrawl`  | Firecrawl    | 搜索、抓取 | 可选      | 免密钥搜索与抓取，由服务端按 IP 限流；不读取账号 Key，不消耗账户积分             | [firecrawl.dev/pricing](https://www.firecrawl.dev/pricing)   | [推荐链接](https://www.firecrawl.dev/referral?rid=WUS6B3V8) |
+| `crawl4ai`   | Crawl4AI     | 搜索、抓取 | 必需      | 有 Key 时先查官方余额，余额大于 0 才参与自动搜索与抓取；余额归零或查询失败时跳过 | [crawl4ai.com/pricing](https://crawl4ai.com/pricing)         | [推荐链接](https://crawl4ai.com/r/qhyqhy-aaf3)              |
+| `zhihu`      | 知乎全网搜索 | 搜索       | 必需      | 全网与站内分别使用自然日免费额度；额度不足即停止，不使用付费余额                 | [developer.zhihu.com/docs](https://developer.zhihu.com/docs) | [注册](https://developer.zhihu.com)                         |
+| `zhihu-site` | 知乎站内搜索 | 搜索       | 必需      | 站内使用自然日免费额度；额度不足即停止，不使用付费余额                           | [developer.zhihu.com/docs](https://developer.zhihu.com/docs) | [注册](https://developer.zhihu.com)                         |
+| `exa`        | Exa          | 搜索、抓取 | 不需要    | 免密钥 MCP 通道，按服务端限流；不读取账号 Key 或赠送额度                         | [exa.ai/pricing](https://exa.ai/pricing)                     | [注册](https://dashboard.exa.ai)                            |
+| `http`       | 直连 HTTP    | 抓取       | 不需要    | 从本机直连，不消耗第三方抓取额度                                                 | 无                                                           | 不需要                                                      |
 
 <!-- gen:backends end -->
 
 表由来源目录生成。表中的账户档位描述服务商账户，不代表自动路由会消费付费余额。自动路由只执行经免费预算确认的路径。
 
-AnySearch、Firecrawl 和 Exa 的自动搜索与抓取使用匿名访问。免 Key 只表示调用不读取账号 Key，仍受每日免费额度或服务端限流约束。Tavily 存有 Key 时会先查官方 usage，只有能确认免费账户额度时才用该额度发送，条件不足回落免密钥通路。要使用账户额度，你先在 Tavily 服务商后台关闭按量付费，再在设置页逐槽启用“已在服务商关闭按量付费”确认项，默认关闭。换 Key 或引用后确认自动撤销，重新验证后才能再次生效。确认项只代表服务商状态，不等同实际账单。Keenable 存有 Key 时会先查官方 usage 与 billing，只有 UTC 当月免费额度确认充足时才用该额度发送，预付余额不作证明，条件不足回落公开路径。额度上限 100,000 单位，插件保守保留 1,000 单位安全余量，多槽共享同一额度池。插件不阻止其他工具或进程消耗同一账号额度。注册账号或填写 Key 不会扩大其它自动路径的免费额度。Keenable 的逐槽额度点查只展示混合余额，不能证明免费。`Crawl4AI` 的自动搜索与抓取暂停。用户点查对应槽额度时，插件只发官方只读余额请求；免费额度未确认时不显示免费数值。知乎需要 Access Secret。
+AnySearch、Firecrawl 和 Exa 的自动搜索与抓取使用匿名访问。免 Key 只表示调用不读取账号 Key，仍受每日免费额度或服务端限流约束。Tavily 存有 Key 时会先查官方 usage，只有能确认免费账户额度时才用该额度发送，条件不足回落免密钥通路。要使用账户额度，你先在 Tavily 服务商后台关闭按量付费，再在设置页逐槽启用“已在服务商关闭按量付费”确认项，默认关闭。换 Key 或引用后确认自动撤销，重新验证后才能再次生效。确认项只代表服务商状态，不等同实际账单。Keenable 存有 Key 时会先查官方 usage 与 billing，只有 UTC 当月免费额度确认充足时才用该额度发送，预付余额不作证明，条件不足回落公开路径。额度上限 100,000 单位，插件保守保留 1,000 单位安全余量，多槽共享同一额度池。插件不阻止其他工具或进程消耗同一账号额度。注册账号或填写 Key 不会扩大其它自动路径的免费额度。Keenable 的逐槽额度点查只展示混合余额，不能证明免费。`Crawl4AI` 存有 Key 时先查官方余额，余额大于 0 才参与自动搜索与抓取，余额归零或查询失败时跳过。用户点查对应槽额度时，插件只发官方只读余额请求；无法取得数值时只显示已连接。知乎需要 Access Secret。
 
 ## 凭据
 
@@ -55,7 +55,7 @@ AnySearch、Firecrawl 和 Exa 的自动搜索与抓取使用匿名访问。免 K
 
 <!-- gen:roles end -->
 
-角色表是候选顺序。来源关闭、缺少必要凭据、额度不能确认或 URL 不满足云端条件时，实际路由会跳过该来源。`Crawl4AI` 也在候选顺序中，但免费预算类型为 `blocked`，真实调用前就跳过，不发送请求。
+角色表是候选顺序。来源关闭、缺少必要凭据、额度不能确认或 URL 不满足云端条件时，实际路由会跳过该来源。`Crawl4AI` 也在候选顺序中；有 Key 时先查官方余额，余额大于 0 才放行，余额归零或查询失败时跳过。
 
 ## 字段
 
@@ -111,7 +111,7 @@ AnySearch、Firecrawl 和 Exa 的自动搜索与抓取使用匿名访问。免 K
 | `firecrawlBaseURL`         | `https://api.firecrawl.dev`                              | 字符串                                                                  | 留空用默认地址。                                                                                                                     |
 | `firecrawlSearchEnabled`   | `true`                                                   | `true`、`false`                                                         | 关掉后不参与搜索路由。                                                                                                               |
 | `firecrawlFetchEnabled`    | `true`                                                   | `true`、`false`                                                         | 关掉后不参与抓取路由。                                                                                                               |
-| `crawl4aiEnabled`          | `true`                                                   | `true`、`false`                                                         | 无法确认本次抓取只扣免费额度，因此暂停自动抓取。更换密钥不会解除此限制。                                                             |
+| `crawl4aiEnabled`          | `true`                                                   | `true`、`false`                                                         | 有 Key 时先查官方余额，余额大于 0 才参与自动搜索与抓取；余额归零或查询失败时跳过。                                                   |
 | `crawl4aiApiKeyEnv`        | `CRAWL4AI_API_KEY`                                       | 环境变量名                                                              | 例如 CRAWL4AI_API_KEY。Key 本体写在下面的密钥框里。                                                                                  |
 | `crawl4aiBaseURL`          | `https://api.crawl4ai.com`                               | 字符串                                                                  | 清空后这一家不参与抓取。                                                                                                             |
 | `crawl4aiSearchEnabled`    | `true`                                                   | `true`、`false`                                                         | 关掉后不参与搜索路由。                                                                                                               |

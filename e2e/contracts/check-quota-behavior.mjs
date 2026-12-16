@@ -85,7 +85,7 @@ const zhihuQuotaSettings = () => ({ zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_AP
 let quotaRow = 0;
 const quotaProbe = async (session, providerId, payload, options = {}) => {
   quotaRow += 1;
-  const baseURL = `https://offline.invalid/${providerId}/${quotaRow}`;
+  const baseURL = options.baseURL ?? `https://offline.invalid/${providerId}/${quotaRow}`;
   const previousResponder = session.responder;
   session.responder = () => jsonResponse(payload);
   try {
@@ -223,15 +223,25 @@ invariant('C418', async (session) => {
     equal(reading.access, expected.access, 'Tavily access must follow the plan proof');
     equal(reading.remaining, expected.remaining, 'Tavily remaining must follow the plan proof');
   }
-  const crawlProbe = await quotaProbe(session, 'crawl4ai', { plan: 'Free', credits: 500 }, { sent: 0 });
-  equal(crawlProbe.reading.remaining, undefined, 'Crawl4AI automatic quota must leave the balance unknown');
-  equal(crawlProbe.reading.freeEligible, false, 'mixed Crawl4AI plan and purchased credits must not be guessed as free');
-  ok(/free portion is not distinguishable/u.test(crawlProbe.reading.reason), 'Crawl4AI must explain the mixed balance');
-  ok(/no balance request is sent/u.test(crawlProbe.reading.reason), 'Crawl4AI must state that no balance request is sent');
+  const crawlProbe = await quotaProbe(
+    session,
+    'crawl4ai',
+    { plan: 'Free', credits: 500 },
+    { sent: 1, baseURL: 'https://api.crawl4ai.com', authorization: 'Bearer synthetic-quota-key' },
+  );
+  equal(crawlProbe.reading.remaining, 500, 'Crawl4AI automatic quota must read the prepaid balance');
+  equal(crawlProbe.reading.freeEligible, false, 'prepaid Crawl4AI balance must not be reported as free quota');
+  equal(crawlProbe.reading.access, 'prepaid', 'positive Crawl4AI balance must allow automatic use');
+  ok(/prepaid/u.test(crawlProbe.reading.reason), 'Crawl4AI must explain the prepaid balance');
   const crawl = parseCrawl4aiQuota({ plan: 'Free', credits: 500 }, 'crawl4ai');
   equal(crawl.remaining, 500, 'Crawl4AI must read the available balance');
-  equal(crawl.freeEligible, false, 'mixed Crawl4AI plan and purchased credits must not be guessed as free');
-  ok(/free portion is not distinguishable/u.test(crawl.reason), 'Crawl4AI must explain the mixed balance');
+  equal(crawl.freeEligible, false, 'prepaid Crawl4AI balance must not be reported as free quota');
+  equal(crawl.access, 'prepaid', 'positive parsed Crawl4AI balance must allow automatic use');
+  ok(/prepaid/u.test(crawl.reason), 'Crawl4AI must explain the prepaid balance');
+  const exhausted = parseCrawl4aiQuota({ credits: 0 }, 'crawl4ai');
+  equal(exhausted.remaining, 0, 'Crawl4AI must preserve a zero balance');
+  equal(exhausted.access, 'blocked', 'zero Crawl4AI balance must block automatic use');
+  ok(/zero/u.test(exhausted.reason), 'Crawl4AI must explain the zero balance');
 });
 
 const quotaSettings =
@@ -495,6 +505,9 @@ invariant('C544', async (session) => {
     if (text.includes('/api/v1/quota')) {
       return quotaResponse(confirmedRemaining, 0, 5000);
     }
+    if (text.includes('/v1/billing/balance')) {
+      return jsonResponse({ credits: 0 });
+    }
     if (text.includes('/zhihu_search') || text.includes('/global_search')) {
       return assemblySearchBody('Manual Zhihu result');
     }
@@ -515,6 +528,14 @@ invariant('C544', async (session) => {
     const result = await attempt(run);
     ok(result.error !== undefined, `${label} unexpectedly succeeded without a confirmed free route`);
     equal(result.after - result.before, 0, `${label} must not send a request before failing`);
+    return result;
+  };
+  const expectBalanceSkipped = async (label, run) => {
+    const result = await attempt(run);
+    ok(result.error !== undefined, `${label} unexpectedly succeeded without a positive prepaid balance`);
+    const sent = session.requests.slice(result.before);
+    equal(sent.length, 1, `${label} must send exactly one balance request before skipping`);
+    ok(sent[0].url.includes('/v1/billing/balance'), `${label} must send the official balance request`);
     return result;
   };
   const previousAllowPrivate = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
@@ -551,10 +572,10 @@ invariant('C544', async (session) => {
       ],
       [
         'manual Crawl4AI fetch without confirmed free quota',
-        () => registeredFetch.get('crawl4ai')?.fetch({ url: 'https://example.com/manual' }),
+        () => registeredFetch.get('crawl4ai')?.fetch({ url: 'https://93.184.216.34/manual' }),
       ],
     ]) {
-      await expectBlocked(label, run);
+      await expectBalanceSkipped(label, run);
     }
     for (const [label, run] of [
       [
@@ -578,7 +599,7 @@ invariant('C544', async (session) => {
     }
     for (const [patterns, label] of [
       [['/content/global_search', '/content/zhihu_search'], 'unconfirmed manual Zhihu search must not send any request'],
-      [['/search/online', '/fetch'], 'unconfirmed manual Crawl4AI calls must not send any request'],
+      [['/tools/search', '/tools/scrape'], 'zero-balance manual Crawl4AI calls must not send business requests'],
     ]) {
       equal(session.requests.filter((request) => patterns.some((pattern) => request.url.includes(pattern))).length, 0, label);
     }
@@ -717,6 +738,7 @@ invariant('C544', async (session) => {
     if (previousAllowPrivate === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
     else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousAllowPrivate;
     clearProviderUsage('zhihu');
+    clearProviderUsage('crawl4ai');
   }
 });
 

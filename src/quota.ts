@@ -1,7 +1,7 @@
 import type { KeyResolver } from './credentials.ts';
 import { joinURL, requestJSON } from './http.ts';
 import { MAX_TEST_TIMEOUT_MS, type HealthProviders, type HealthSettings, type ProviderConfig, requestError } from './probe.ts';
-import { fingerprintCredential, quotaFamily, quotaIdentityFor } from './quotaIdentity.ts';
+import { CRAWL4AI_OFFICIAL_BASE_URL, fingerprintCredential, quotaFamily, quotaIdentityFor } from './quotaIdentity.ts';
 import { providerSettings } from './settings.ts';
 import {
   beijingDayKey,
@@ -173,13 +173,20 @@ export function parseFirecrawlQuota(data: FirecrawlQuotaResponse | undefined, pr
 
 export function parseCrawl4aiQuota(data: Crawl4aiQuotaResponse | undefined, providerId: string) {
   const plan = typeof data?.plan === 'string' ? data.plan : typeof data?.balance?.plan === 'string' ? data.balance.plan : undefined;
+  const remaining = finiteNumber(data?.credits ?? data?.balance?.credits ?? data?.balance?.remaining);
   return {
     ok: true,
     providerId,
-    remaining: finiteNumber(data?.credits ?? data?.balance?.credits ?? data?.balance?.remaining),
+    remaining,
     plan,
     freeEligible: false,
-    reason: 'Crawl4AI balance combines monthly plan credits and purchased credits, so the free portion is not distinguishable.',
+    access: remaining !== undefined && remaining > 0 ? 'prepaid' : 'blocked',
+    reason:
+      remaining === undefined
+        ? 'Crawl4AI prepaid balance is unavailable; automatic use is skipped.'
+        : remaining > 0
+          ? 'Crawl4AI uses a prepaid balance; automatic use is allowed while the balance is positive.'
+          : 'Crawl4AI prepaid balance is zero; automatic use is skipped.',
   };
 }
 
@@ -267,7 +274,7 @@ async function keenableBillingQuota(context: QuotaContext) {
 async function crawl4aiBillingQuota(context: QuotaContext) {
   let baseURL = context.config?.baseURL ?? '';
   while (baseURL.endsWith('/')) baseURL = baseURL.slice(0, -1);
-  if (baseURL !== 'https://api.crawl4ai.com') {
+  if (baseURL !== CRAWL4AI_OFFICIAL_BASE_URL) {
     return { ok: false, providerId: context.providerId, status: 'rejected', reason: 'Official endpoint required.' };
   }
   let apiKey: string;
@@ -277,23 +284,22 @@ async function crawl4aiBillingQuota(context: QuotaContext) {
     return { ok: false, providerId: context.providerId, status: 'unavailable', reason: 'Billing endpoint unavailable.' };
   }
   try {
-    await officialBillingGet(
+    const data = await officialBillingGet(
       `${baseURL}/v1/billing/balance`,
       { authorization: `Bearer ${apiKey}`, accept: 'application/json' },
       context.signal,
     );
+    const reading = parseCrawl4aiQuota(data as Crawl4aiQuotaResponse | undefined, context.providerId);
     return {
-      ok: true,
-      providerId: context.providerId,
-      access: 'blocked',
-      remaining: undefined,
-      freeEligible: false,
-      unconfirmed: true,
+      ...reading,
       status: 'connected',
-      reason: 'Connected. Free field semantics are not confirmed, so no free quota is shown.',
+      ...(reading.remaining === undefined ? { unconfirmed: true } : {}),
     };
-  } catch {
-    return { ok: false, providerId: context.providerId, status: 'unavailable', reason: 'Billing endpoint unavailable.' };
+  } catch (error) {
+    if (context.slot !== undefined) {
+      return { ok: false, providerId: context.providerId, status: 'unavailable', reason: 'Billing endpoint unavailable.' };
+    }
+    throw error;
   }
 }
 
@@ -368,18 +374,7 @@ async function firecrawlQuota(context: QuotaContext) {
 }
 
 async function crawl4aiQuota(context: QuotaContext) {
-  if (context.slot !== undefined) return crawl4aiBillingQuota(context);
-  await requiredKey(context);
-  return {
-    ok: true,
-    providerId: context.providerId,
-    access: 'blocked',
-    remaining: undefined,
-    plan: undefined,
-    freeEligible: false,
-    reason:
-      'Crawl4AI balance combines monthly plan credits and purchased credits, so the free portion is not distinguishable; no balance request is sent.',
-  };
+  return crawl4aiBillingQuota(context);
 }
 
 function localQuota({ providerId }: QuotaContext) {
@@ -430,14 +425,14 @@ function officialSlotBaseURL(providerId: string): string | undefined {
   if (providerId === 'tavily') return 'https://api.tavily.com';
   if (providerId === 'firecrawl') return 'https://api.firecrawl.dev';
   if (providerId === 'keenable') return 'https://api.keenable.ai';
-  if (providerId === 'crawl4ai') return 'https://api.crawl4ai.com';
+  if (providerId === 'crawl4ai') return CRAWL4AI_OFFICIAL_BASE_URL;
   return undefined;
 }
 
 function slotUnit(providerId: string, source: Record<string, unknown>): string | undefined {
   if (providerId === 'tavily' || providerId === 'firecrawl') return 'credits';
   if (providerId === 'keenable') return typeof source.currency === 'string' ? source.currency : undefined;
-  if (providerId === 'crawl4ai') return 'unconfirmed';
+  if (providerId === 'crawl4ai') return 'credits';
   return undefined;
 }
 

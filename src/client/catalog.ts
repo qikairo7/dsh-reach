@@ -270,7 +270,6 @@ export const BACKENDS: BackendRow[] = [
     quota: true,
     canVerify: true,
     special: null,
-    freeUnconfirmed: true,
   },
   {
     id: 'http',
