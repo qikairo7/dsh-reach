@@ -10,13 +10,7 @@ import { BLOCKED_IPV4_RANGES, assertPublicHttpUrl, assertPublicLiteralHost, isPr
 import { fastOrder, qualityPair } from '../../src/intent.ts';
 import { normalizeUrl } from '../../src/quality.ts';
 import { parseQuerySyntax } from '../../src/query.ts';
-import {
-  ACTIVE_FETCH_PROVIDER_IDS,
-  ACTIVE_SEARCH_PROVIDER_IDS,
-  activeCloudFetchOrder,
-  activeFetchOrder,
-  searchProviderOrder,
-} from '../../src/routingPolicy.ts';
+import { ACTIVE_SEARCH_PROVIDER_IDS, searchProviderOrder } from '../../src/routingPolicy.ts';
 import { SETTINGS_SPEC, resolveSettings } from '../../src/settings.ts';
 import { fencedBlocks, fencedLines } from '../../scripts/helpers/fences.mjs';
 import { equal, ok, same, runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry } from '../../scripts/gates-lib.mjs';
@@ -448,8 +442,6 @@ invariant('C334', async () => {
       'technical routing left the retained fast role row',
     ],
     [qualityPair('state of js', 'general'), ['anysearch', 'keenable', 'exa'], 'quality routing left the retained general row'],
-    [activeFetchOrder(['github', 'http', 'exa', 'bing'], {}), ['http', 'exa'], 'fetch routing kept retired providers'],
-    [activeCloudFetchOrder(['http', 'exa', 'github'], {}), ['exa'], 'cloud fetch routing kept HTTP or a retired provider'],
   ];
   for (const [actual, expected, message] of rows) same(actual, expected, message);
   const order = searchProviderOrder({
@@ -465,7 +457,6 @@ invariant('C334', async () => {
     'search routing returned a retired provider',
   );
   equal(new Set(order).size, order.length, 'search routing returned a duplicate provider');
-  ok(ACTIVE_FETCH_PROVIDER_IDS.includes('http'), 'direct HTTP is no longer a retained fetch entry');
 });
 
 await runChecks(asEntries(), { skip: true, failure: 'property' });

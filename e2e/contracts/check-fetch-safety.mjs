@@ -15,7 +15,8 @@ import { HttpFetchProvider } from '../../src/providers/http.ts';
 import { AutoFetchProvider } from '../../src/providers/router.ts';
 import { AnySearchProvider } from '../../src/providers/anysearch.ts';
 import { isRecoverable } from '../../src/errors.ts';
-import { runChecks, OFFLINE_FETCH_STUB } from '../../scripts/gates-lib.mjs';
+import { runChecks, OFFLINE_FETCH_STUB, withRecordingFetch } from '../../scripts/gates-lib.mjs';
+import { mountPlugin } from './helpers/apply-host.mjs';
 import {
   c280ManagementTrustsSameOrigin,
   c281TrustAdmitsAndResetsOnUnload,
@@ -925,6 +926,59 @@ export async function c70SigningSandboxRefusesHostReach() {
   return 'X/Twitter 与小红书专用适配器均不在工作树';
 }
 
+export async function c589AnySearchInvalidEchoStopsFallback() {
+  const target = 'https://93.184.216.34/start';
+  const extract = 'https://api.anysearch.com/v1/extract';
+  const ordinary = 'Synthetic article with enough visible text to pass the cloud page check.';
+  const restricted = '访问受限。当前页面暂时无法访问，请联系站点管理员确认访问权限，或稍后再试。';
+  async function run(data) {
+    const { fetch } = mountPlugin({
+      config: {
+        httpEnabled: false,
+        cloudFetchEnabled: true,
+        fetchMode: 'clean',
+        cleanExtractProviders: 'anysearch,firecrawl',
+        cleanFetchOrder: 'anysearch,firecrawl',
+      },
+      credentials: { resolve: async () => undefined },
+    });
+    const { calls, value } = await withRecordingFetch(
+      async () => {
+        try {
+          await fetch.get('auto').fetch({ url: target });
+          return { code: 'success' };
+        } catch (error) {
+          return { code: error.code, message: error.message, cause: error.cause };
+        }
+      },
+      {
+        responder: (url) =>
+          String(url) === extract
+            ? Response.json({ code: 0, data })
+            : Response.json({ success: true, data: { markdown: 'Synthetic fallback page. '.repeat(40) } }),
+      },
+    );
+    return { ...value, requests: calls.map((call) => call.url) };
+  }
+  assert.deepEqual(await run({ url: target, title: 42, content: ordinary }), {
+    code: 'success',
+    requests: [extract, 'https://api.firecrawl.dev/v2/scrape'],
+  });
+  const challenge = await run({ url: target, content: restricted.repeat(2) });
+  assert.equal(challenge.code, 'WEB_BLOCKED_URL');
+  assert.match(challenge.message, /challenge or login page/u);
+  assert.deepEqual(challenge.requests, [extract]);
+  for (const content of [ordinary, restricted]) {
+    for (const url of ['https://93.184.216.34/other', 'https://[bad', 'ftp://93.184.216.34/start', 'http://127.0.0.1/', null, 42]) {
+      const { code, message, cause, requests } = await run({ url, content });
+      assert.deepEqual({ code, requests }, { code: 'WEB_BLOCKED_URL', requests: [extract] });
+      assert.equal(cause.code, 'WEB_BLOCKED_URL');
+      assert.doesNotMatch(message, /challenge|login|https?:\/\//iu);
+      assert.match(message, /blocked by safety policy/u);
+    }
+  }
+}
+
 const CHECKS = {
   A9: a9HttpHelpersOwnTheWirePolicy,
   B1: b1EveryHopValidatesAndPins,
@@ -971,6 +1025,7 @@ const CHECKS = {
   C512: c512ManagementRoutesDisposeThroughInject,
   C544: c544ManagementRoutesRateLimitPerRoute,
   C545: c545QuotaReadingsStayCachedInsideTheWindow,
+  C589: c589AnySearchInvalidEchoStopsFallback,
 };
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {

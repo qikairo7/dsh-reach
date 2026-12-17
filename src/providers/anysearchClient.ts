@@ -12,7 +12,7 @@ const MAX_CANONICAL_CONTENT_CHARS = 200_000;
 const MAX_UPSTREAM_ERROR_CHARS = 2_000;
 const CREDENTIAL_BEARING_STATUSES = new Set([401, 402, 403]);
 
-type AnySearchErrorKind = 'provider' | 'aborted' | 'timeout';
+type AnySearchErrorKind = 'provider' | 'aborted' | 'timeout' | 'invalid-echo';
 
 interface AnySearchClientErrorOptions {
   readonly kind?: AnySearchErrorKind;
@@ -270,6 +270,7 @@ function parseOperationData<T>(operation: string, envelope: AnySearchEnvelope, p
   try {
     return parse(envelope);
   } catch (error) {
+    if (error instanceof AnySearchClientError) throw error;
     throw new AnySearchClientError(`AnySearch ${operation} returned an invalid response: ${errorMessage(error)}`, {
       operation,
       ...(envelope.requestId === undefined ? {} : { requestId: envelope.requestId }),
@@ -318,15 +319,24 @@ function parseSearchData(envelope: AnySearchEnvelope): AnySearchSearchResult {
     },
   };
 }
-function parseExtractData(envelope: AnySearchEnvelope, fallbackURL = ''): AnySearchExtractResult {
+function parseExtractData(envelope: AnySearchEnvelope, requestURL: string): AnySearchExtractResult {
   const data = envelope.data;
-  const rawURL = optionalStringRecordField(data, 'url', 'data.url') ?? fallbackURL;
-  const url = rawURL.length === 0 ? '' : isAbsoluteHTTPURL(rawURL) ? rawURL : '';
+  const echo = data.url;
+  if (echo !== undefined && echo !== '') {
+    const url = typeof echo === 'string' ? URL.parse(echo) : null;
+    if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:') || url.href !== new URL(requestURL).href) {
+      throw new AnySearchClientError('AnySearch extract data.url must match the requested HTTP(S) URL', {
+        kind: 'invalid-echo',
+        operation: 'extract',
+        ...(envelope.requestId === undefined ? {} : { requestId: envelope.requestId }),
+      });
+    }
+  }
   const title = optionalStringRecordField(data, 'title', 'data.title') ?? '';
   const content = stringField(data, 'content', 'data.content');
   return {
     ...(envelope.requestId === undefined ? {} : { requestId: envelope.requestId }),
-    url,
+    url: requestURL,
     title,
     content,
   };

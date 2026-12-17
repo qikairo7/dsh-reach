@@ -406,6 +406,7 @@ async function d12CapabilitySwitchHonoursFlags() {
 
 async function d26RetainedFetchTargets() {
   same(activeFetchOrder(['github', 'http', 'exa', 'bing'], {}), ['http', 'exa'], 'retained fetch order kept retired providers');
+  same(activeCloudFetchOrder(['http', 'exa', 'github'], {}), ['exa'], 'cloud fetch routing kept HTTP or a retired provider');
   same(
     activeCloudFetchOrder(['http', 'anysearch', 'github', 'exa'], {}),
     ['anysearch', 'exa'],

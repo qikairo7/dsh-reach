@@ -11,6 +11,7 @@ import { TinyFishProvider } from '../../src/providers/tinyfish.ts';
 import { fetchProviderQuota } from '../../src/quota.ts';
 import { resolveSettings } from '../../src/settings.ts';
 import { createInvariantRegistry, equal, ok, runChecks, withRecordingFetch } from '../../scripts/gates-lib.mjs';
+import { mountPlugin } from './helpers/apply-host.mjs';
 
 const { invariant, asEntries } = createInvariantRegistry();
 
@@ -459,6 +460,33 @@ invariant('C578', async () => {
   equal(headerOf(run.calls[3].headers, 'x-api-key'), KEY, 'auto fetch X-API-Key');
   equal(run.value.searched.sources[0]?.url, 'https://example.com/result', 'auto search parsed source');
   equal(run.value.fetched.url, 'https://example.com/final', 'auto fetch parsed final URL');
+});
+
+invariant('C588', async () => {
+  const target = 'https://93.184.216.34/start';
+  const { fetch } = mountPlugin({
+    config: { tinyfishEnabled: true, cloudFetchEnabled: true, httpEnabled: false, fetchOrder: 'tinyfish', fetchMode: 'fast' },
+    credentials: { resolve: async () => ({ value: KEY }) },
+  });
+  const fetchPage = () => fetch.get('auto').fetch({ url: target });
+  const publicURL = 'https://93.184.216.34/final';
+  for (const finalURL of [publicURL, 'https://127.0.0.1/final']) {
+    const run = await withRecordingFetch(
+      async () => {
+        if (finalURL === publicURL) equal((await fetchPage()).url, publicURL, 'public TinyFish final URL');
+        else await assert.rejects(fetchPage, { code: 'WEB_PRIVATE_URL' }, 'private TinyFish final URL');
+      },
+      {
+        responder: (url) => {
+          if (url === 'https://agent.tinyfish.ai/v1/wallet') return jsonResponse({ available_balance: '21.44', currency: 'USD' });
+          return jsonResponse({ ...fetchPayload, results: [{ ...fetchPayload.results[0], url: target, final_url: finalURL }] });
+        },
+      },
+    );
+    const requests = run.calls.filter((call) => new URL(call.url).origin === FETCH_URL);
+    equal(requests.length, 1, 'one TinyFish fetch before checking the final URL');
+    assert.deepEqual(requests[0].body.urls, [target]);
+  }
 });
 
 await runChecks(asEntries(), { failure: 'full' });

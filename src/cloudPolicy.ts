@@ -112,7 +112,7 @@ export async function assertCloudFetchUrl(
   }
   await assertPublicHttpUrl(value, {
     ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
-    ...(options.env === undefined ? {} : { env: options.env }),
+    env: {},
   });
 }
 
