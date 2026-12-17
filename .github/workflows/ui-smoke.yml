@@ -5,12 +5,13 @@ on:
     paths:
       - 'src/client/**'
       - 'src/settings.ts'
-      - 'e2e/ui-*.mjs'
-      - 'e2e/contracts/check-ui-contract.mjs'
+      - 'e2e/ui-*.ts'
+      - 'e2e/contracts/check-ui-contract.ts'
       - 'e2e/contracts/helpers/**'
       - 'scripts/helpers/**'
       - 'scripts/verify-live/**'
-      - 'scripts/verify-live.mjs'
+      - 'scripts/verify-live.ts'
+      - 'config/tsconfig.tools.json'
       - 'config/cordis.patch.yml'
       - 'package.json'
       - 'pnpm-lock.yaml'
@@ -34,6 +35,8 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Build TypeScript tools
+        run: pnpm build:tools
       - run: pnpm exec playwright install --with-deps chromium
       - run: |
           version=$(node -p "require('./package.json').devDependencies['@deepseek-ai/dsh-web']")
@@ -42,7 +45,7 @@ jobs:
       - id: live
         run: |
           set +e
-          node scripts/verify-live.mjs --live > live-output.txt 2>&1
+          node scripts/verify-live.js --live > live-output.txt 2>&1
           code=$?
           cat live-output.txt
           if [[ "$code" != "2" ]]; then
@@ -61,4 +64,4 @@ jobs:
       - if: always() && steps.live.outputs.session_file != ''
         env:
           SESSION_FILE: ${{ steps.live.outputs.session_file }}
-        run: node scripts/verify-live.mjs --teardown "$SESSION_FILE"
+        run: node scripts/verify-live.js --teardown "$SESSION_FILE"

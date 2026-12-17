@@ -1,6 +1,14 @@
 # Build output is generated, not authored: tsdown writes dist/ from src/.
 dist/
 
+# TypeScript tool output generated in place during CI.
+scripts/**/*.js
+!scripts/**/fixtures/**/*.js
+e2e/**/*.js
+!e2e/**/fixtures/**/*.js
+src/**/*.js
+config/build-pr-artifacts.js
+
 # Exact-format data the runtime compares byte-for-byte.
 pnpm-lock.yaml
 

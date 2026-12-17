@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
           version: 11.28.5
@@ -30,10 +30,101 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         shell: bash
-      - run: pnpm check
+      - name: Build TypeScript tools
+        run: pnpm build:tools
+        shell: bash
+      - name: Check commit messages and PR title
+        run: node scripts/check-commits.js
+        env:
+          COMMIT_GATE_EVENT: ${{ github.event_name }}
+          COMMIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
+          COMMIT_GATE_HEAD: ${{ github.event.pull_request.head.sha }}
+          COMMIT_GATE_TITLE: ${{ github.event.pull_request.title }}
+          COMMIT_GATE_BEFORE: ${{ github.event.before }}
+          COMMIT_GATE_AFTER: ${{ github.event.after }}
+      - name: Install AEL 0.3.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          AEL_HOME="${RUNNER_TEMP}/ael"
+          mkdir -p "$AEL_HOME"
+          curl -fsSL -o "$AEL_HOME/ael-x86_64-unknown-linux-gnu.tar.gz" \
+            https://github.com/0xff-ai/ael/releases/download/v0.3.0/ael-x86_64-unknown-linux-gnu.tar.gz
+          echo "77fb50379f891f3ae3923cd16dbd9d64b5da8dfcbc3b19fc58583ac9240c4b4c  $AEL_HOME/ael-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c -
+          tar -xzf "$AEL_HOME/ael-x86_64-unknown-linux-gnu.tar.gz" -C "$AEL_HOME"
+          echo "$AEL_HOME" >> "$GITHUB_PATH"
+          export PATH="$AEL_HOME:$PATH"
+          ael --version
+      - name: Check AEL contracts
+        shell: bash
+        run: ael check --strict
+      - name: Vet AEL specification
+        shell: bash
+        run: ael vet
+      - name: Install elan 4.5.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          ELAN_INSTALL="${RUNNER_TEMP}/elan-install"
+          ELAN_HOME="${RUNNER_TEMP}/elan-home"
+          mkdir -p "$ELAN_INSTALL" "$ELAN_HOME"
+          curl -fsSL -o "$ELAN_INSTALL/elan-x86_64-unknown-linux-gnu.tar.gz" \
+            https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  $ELAN_INSTALL/elan-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c -
+          tar -xzf "$ELAN_INSTALL/elan-x86_64-unknown-linux-gnu.tar.gz" -C "$ELAN_INSTALL"
+          ELAN_INIT=$(find "$ELAN_INSTALL" -type f -name elan-init -print -quit)
+          if [[ -z "$ELAN_INIT" ]]; then
+            echo "::error::elan-init not found in archive" >&2
+            exit 1
+          fi
+          ELAN_HOME="$ELAN_HOME" "$ELAN_INIT" -y --default-toolchain none --no-modify-path
+          echo "ELAN_HOME=$ELAN_HOME" >> "$GITHUB_ENV"
+          echo "$ELAN_HOME/bin" >> "$GITHUB_PATH"
+      - name: Check Lean proof
+        shell: bash
+        run: lean -DwarningAsError=true proofs/CloudIsolation.lean
+      - name: Run pnpm check
+        run: pnpm check
         shell: bash
         env:
           PLAN_ARCHIVE_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PLAN_ARCHIVE_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      - run: pnpm e2e
+      - name: Run pnpm e2e
+        id: e2e
+        run: pnpm e2e
         shell: bash
+      - name: E2E summary ${{ steps.e2e.outputs.e2e_counts }}
+        if: always()
+        run: 'true'
+        shell: bash
+      - name: Audit contracts
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/check-contracts.js audit "$BASE_SHA" "$HEAD_SHA"
+      - name: Preview the release plan
+        id: plan
+        shell: bash
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/publish-release.js plan latest "$SHA" push false >> "$GITHUB_OUTPUT"
+      - name: Generate the release preview
+        shell: bash
+        env:
+          PREV_TAG: ${{ steps.plan.outputs.prev }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          OUTPUT_DIR: ${{ runner.temp }}/release-preview
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUTPUT_DIR"
+          node scripts/release-notes.js generate "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-preview
+          path: |
+            ${{ runner.temp }}/release-preview/release-notes.md
+            ${{ runner.temp }}/release-preview/engineering-changelog.json
+            ${{ runner.temp }}/release-preview/engineering-changelog.md
+          if-no-files-found: error

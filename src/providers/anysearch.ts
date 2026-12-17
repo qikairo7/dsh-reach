@@ -52,6 +52,7 @@ export function mapAnySearchSource(item: AnySearchSourceItem, maxChars = 800, qu
 
 export function anySearchErrorCode(error: unknown): string {
   if (error instanceof AnySearchClientError && error.kind === 'aborted') return 'WEB_ABORTED';
+  if (error instanceof AnySearchClientError && error.kind === 'invalid-echo') return 'WEB_BLOCKED_URL';
   if (error instanceof AnySearchClientError && error.httpStatus === 429) return 'WEB_RATE_LIMITED';
   if (error instanceof AnySearchClientError && error.kind === 'timeout') {
     return error.operation === 'extract' || error.operation === 'fetch' ? 'WEB_FETCH_TIMEOUT' : 'WEB_PROVIDER_ERROR';

@@ -24,6 +24,8 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Build TypeScript tools
+        run: pnpm build:tools
       - name: Run the live suite
         env:
           CI: 'true'

@@ -187,7 +187,9 @@ function emptySyntax(): RoutingFacts['syntax'] {
 }
 
 function accessGateError(provider: string, cause: unknown) {
-  return webError(`${provider} fetch stopped at a challenge or login page; cloud fallback was not attempted`, 'WEB_BLOCKED_URL', {
+  const challenge = `${provider} fetch stopped at a challenge or login page; cloud fallback was not attempted`;
+  const blocked = hasErrorCode(cause, 'WEB_BLOCKED_URL') && !(cause instanceof Error && cause.message === challenge);
+  return webError(blocked ? `${provider} fetch blocked by safety policy. No cloud fallback was attempted.` : challenge, 'WEB_BLOCKED_URL', {
     cause,
   });
 }

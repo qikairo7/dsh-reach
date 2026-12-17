@@ -40,7 +40,7 @@ pnpm e2e
 运行时改动还需要隔离实例。确认当前环境可以使用 DSH 和所需测试凭据后运行：
 
 ```bash
-node scripts/verify-live.mjs --live --claim first-run
+pnpm exec tsx scripts/verify-live.ts --live --claim first-run
 ```
 
 从输出读取会话文件，再检查插件详情页的设置区：
@@ -52,7 +52,7 @@ pnpm e2e:ui <会话文件>
 在隔离实例里分别使用 `web_search` 和 `web_fetch`，观察公开结果、错误码和工作树版本。验收结束按脚本输出清理：
 
 ```bash
-node scripts/verify-live.mjs --teardown <会话文件>
+pnpm exec tsx scripts/verify-live.ts --teardown <会话文件>
 ```
 
 记录实际命令、退出码、观察结果和未运行项。回放通过只能作为补充证据。没有 DSH、凭据或可观察结果时标为未完成，不要写成通过。
