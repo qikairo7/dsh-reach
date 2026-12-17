@@ -1,4 +1,4 @@
-import { computeLineStarts } from 'typescript/unstable/ast/scanner';
+import { computeLineStarts } from 'typescript/ast/scanner';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, posix, relative, resolve } from 'node:path';
 
