@@ -4,9 +4,9 @@ import { lineOf, lineStarts } from './gates-lib.mjs';
 const FUNCTION_VALUES = new Set(['FunctionExpression', 'ArrowFunctionExpression']);
 const FUNCTION_DECLARATIONS = new Set(['FunctionDeclaration', 'TSDeclareFunction', 'ClassDeclaration']);
 
-export function parseModule(source, filename) {
+export function parseModule(source, filename, options) {
   if (typeof filename !== 'string' || filename.length === 0) throw new TypeError('moduleSyntax requires a filename');
-  const parsed = parseSync(filename, source);
+  const parsed = parseSync(filename, source, options);
   if (parsed.errors.length > 0) {
     const error = parsed.errors[0];
     const starts = lineStarts(source);

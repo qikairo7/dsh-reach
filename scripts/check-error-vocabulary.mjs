@@ -5,6 +5,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { analyze } from '@typescript-eslint/scope-manager';
+
 import { FAILURE_CLASSES, classifyFailure, isRecoverable, isSeamError, toWebError, webError } from '../src/errors.ts';
 import { AnySearchClient, AnySearchClientError } from '../src/providers/anysearchClient.ts';
 import { AnySearchProvider, anySearchErrorCode } from '../src/providers/anysearch.ts';
@@ -27,6 +29,7 @@ const BARE_ERROR_NAMES = new Set([
   'URIError',
   'AggregateError',
 ]);
+const GLOBAL_OBJECT_NAMES = new Set(['globalThis', 'global', 'window']);
 const FUNCTION_NODE_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
 const TRANSPARENT_NODE_TYPES = new Set([
   'ParenthesizedExpression',
@@ -36,7 +39,7 @@ const TRANSPARENT_NODE_TYPES = new Set([
   'TSTypeAssertion',
   'ChainExpression',
 ]);
-const TS_EXPRESSION_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSTypeAssertion', 'TSNonNullExpression']);
+const SHARED_PROVIDER_OPERATION_SOURCE = /(?:^|\/)shared\.[cm]?[jt]s$/u;
 
 export const EXPECTED_CLASS_BY_CODE = Object.freeze({
   WEB_ABORTED: 'unknown',
@@ -316,6 +319,218 @@ normalize(value);
 `,
       expected: ['fixture.ts:3'],
     },
+    {
+      name: 'local Error shadowed by SafeError',
+      source: `const Error = SafeError;
+function fail() {
+  throw new Error('safe');
+}
+`,
+      expected: [],
+    },
+    {
+      name: 'providerOperation const alias used for map',
+      source: `import { providerOperation } from './shared.ts';
+const run = providerOperation;
+run({
+  map: (value) => {
+    throw new Error(value);
+  },
+});
+`,
+      expected: [],
+    },
+    {
+      name: 'escaping closure created in map',
+      source: `import { providerOperation } from './shared.ts';
+let fail;
+providerOperation({
+  map: (value) => {
+    fail = () => {
+      throw new Error(value);
+    };
+    return value;
+  },
+});
+fail();
+`,
+      expected: ['fixture.ts:6'],
+    },
+    {
+      name: 'Error aliased to globalThis.Error',
+      source: `const Error = globalThis.Error;
+function fail() {
+  throw new Error('native');
+}
+`,
+      expected: ['fixture.ts:3'],
+    },
+    {
+      name: 'helper only referenced or returned in map',
+      source: `import { providerOperation } from './shared.ts';
+function normalize(value) {
+  if (!value) throw new TypeError('missing');
+  return value;
+}
+providerOperation({
+  map: () => {
+    const unused = normalize;
+    return normalize;
+  },
+});
+`,
+      expected: ['fixture.ts:3'],
+    },
+    {
+      name: 'helper called inside escaping closure',
+      source: `import { providerOperation } from './shared.ts';
+function normalize(value) {
+  if (!value) throw new TypeError('missing');
+  return value;
+}
+let run;
+providerOperation({
+  map: (value) => {
+    run = () => normalize(value);
+    return value;
+  },
+});
+run();
+`,
+      expected: ['fixture.ts:3'],
+    },
+    {
+      name: 'fake providerOperation const alias',
+      source: `import { providerOperation } from './shared.ts';
+const run = other;
+run({
+  map: (value) => {
+    throw new Error(value);
+  },
+});
+`,
+      expected: ['fixture.ts:5'],
+    },
+    {
+      name: 'mutable providerOperation alias',
+      source: `import { providerOperation } from './shared.ts';
+let run = providerOperation;
+run({
+  map: (value) => {
+    throw new Error(value);
+  },
+});
+`,
+      expected: ['fixture.ts:5'],
+    },
+    {
+      name: 'map callback called outside providerOperation',
+      source: `import { providerOperation } from './shared.ts';
+const normalize = (value) => {
+  if (!value) throw new TypeError('missing');
+  return value;
+};
+providerOperation({ map: normalize });
+normalize(value);
+`,
+      expected: ['fixture.ts:3'],
+    },
+    {
+      name: 'synchronous IIFE immediately called in map',
+      source: `import { providerOperation } from './shared.ts';
+providerOperation({
+  map: (value) => {
+    (() => {
+      throw new Error(value);
+    })();
+    (function () {
+      throw new TypeError(value);
+    })();
+    return value;
+  },
+});
+`,
+      expected: [],
+    },
+    {
+      name: 'async IIFE in map is not protected',
+      source: `import { providerOperation } from './shared.ts';
+providerOperation({
+  map: (value) => {
+    void (async () => {
+      throw new Error(value);
+    })();
+    return value;
+  },
+});
+`,
+      expected: ['fixture.ts:5'],
+    },
+    {
+      name: 'async helper called in map is not protected',
+      source: `import { providerOperation } from './shared.ts';
+async function normalize(value) {
+  throw new Error(value);
+}
+providerOperation({
+  map: (value) => {
+    void normalize(value);
+    return value;
+  },
+});
+`,
+      expected: ['fixture.ts:3'],
+    },
+    {
+      name: 'generator helper called in map is not protected',
+      source: `import { providerOperation } from './shared.ts';
+function* normalize(value) {
+  throw new Error(value);
+}
+providerOperation({
+  map: (value) => {
+    void normalize(value);
+    return value;
+  },
+});
+`,
+      expected: ['fixture.ts:3'],
+    },
+    {
+      name: 'escaped IIFE-shaped function called outside map',
+      source: `import { providerOperation } from './shared.ts';
+let run;
+providerOperation({
+  map: (value) => {
+    run = (() => {
+      throw new Error(value);
+    });
+    return value;
+  },
+});
+run();
+`,
+      expected: ['fixture.ts:6'],
+    },
+    {
+      name: 'factory-returned function called outside map',
+      source: `import { providerOperation } from './shared.ts';
+function makeFailure(value) {
+  return () => {
+    throw new Error(value);
+  };
+}
+let run;
+providerOperation({
+  map: (value) => {
+    run = makeFailure(value);
+    return value;
+  },
+});
+run();
+`,
+      expected: ['fixture.ts:4'],
+    },
   ];
   for (const testCase of cases) {
     assert.deepEqual(findUnwrappedBareThrows('fixture.ts', testCase.source), testCase.expected, testCase.name);
@@ -323,17 +538,22 @@ normalize(value);
 }
 
 export function findUnwrappedBareThrows(file, source) {
-  const { parsed, starts } = parseModule(source, file);
-  const { bindings, byName, declarationIds } = collectBindings(parsed.program);
-  collectReferences(parsed.program, byName, declarationIds);
+  const { parsed, starts } = parseModule(source, file, { range: true });
+  const { bindings, resolveIdentifier } = analyzeScopes(parsed.program);
   const protectedFunctions = new Set();
   const allowedMapReferences = new Set();
-  findProviderOperationMaps(parsed.program, byName, protectedFunctions, allowedMapReferences);
-  protectExclusiveHelpers(bindings, protectedFunctions, allowedMapReferences);
+  findProviderOperationMaps(parsed.program, resolveIdentifier, protectedFunctions, allowedMapReferences);
+  let expanded = true;
+  while (expanded) {
+    const helpersExpanded = protectExclusiveHelpers(bindings, protectedFunctions, allowedMapReferences);
+    const iifesExpanded = protectSynchronousIifes(parsed.program, protectedFunctions);
+    expanded = helpersExpanded || iifesExpanded;
+  }
   const violations = [];
-  walk(parsed.program, (node) => {
-    if (node.type !== 'ThrowStatement' || !isBareError(node.argument, byName)) return;
-    if ([...protectedFunctions].some((fn) => containsNode(fn, node))) return;
+  walk(parsed.program, (node, ancestors) => {
+    if (node.type !== 'ThrowStatement' || !isBareError(node.argument, resolveIdentifier)) return;
+    const owner = nearestFunction(ancestors);
+    if (owner !== null && protectedFunctions.has(owner)) return;
     violations.push(`${file}:${lineOf(starts, node.start)}`);
   });
   return violations;
@@ -345,146 +565,72 @@ function unwrapNode(node) {
   return current;
 }
 
-function patternIdentifiers(pattern, found = []) {
-  if (pattern === null || pattern === undefined) return found;
-  if (pattern.type === 'Identifier') {
-    found.push(pattern);
-    return found;
-  }
-  if (pattern.type === 'AssignmentPattern' || pattern.type === 'RestElement') {
-    return patternIdentifiers(pattern.left ?? pattern.argument, found);
-  }
-  if (pattern.type === 'TSParameterProperty') return patternIdentifiers(pattern.parameter, found);
-  if (pattern.type === 'ObjectPattern') {
-    for (const property of pattern.properties) {
-      patternIdentifiers(property.type === 'RestElement' ? property.argument : property.value, found);
-    }
-    return found;
-  }
-  if (pattern.type === 'ArrayPattern') {
-    for (const element of pattern.elements) patternIdentifiers(element, found);
-  }
-  return found;
-}
-
-function enclosingScope(ancestors, program) {
+function nearestFunction(ancestors) {
   for (let index = ancestors.length - 1; index >= 0; index -= 1) {
-    const node = ancestors[index];
-    if (node.type === 'Program' || node.type === 'BlockStatement' || FUNCTION_NODE_TYPES.has(node.type)) return node;
+    if (FUNCTION_NODE_TYPES.has(ancestors[index].type)) return ancestors[index];
   }
-  return program;
+  return null;
 }
 
-function collectBindings(program) {
+function nearestFunctionScope(scope) {
+  for (let current = scope; current !== null; current = current.upper) {
+    if (FUNCTION_NODE_TYPES.has(current.block?.type)) return current.block;
+  }
+  return null;
+}
+
+function importedNameOf(specifier) {
+  if (specifier.type === 'ImportSpecifier') {
+    return specifier.imported.type === 'Identifier' ? specifier.imported.name : String(specifier.imported.value);
+  }
+  return specifier.type === 'ImportDefaultSpecifier' ? 'default' : '*';
+}
+
+function bindingFromVariable(variable, parentByIdentifier) {
+  const definition = variable.defs[0];
+  if (definition === undefined) return null;
+  const binding = { init: null, kind: definition.type, references: [] };
+  if (definition.type === 'ImportBinding') {
+    const specifier = definition.node;
+    const declaration = definition.parent;
+    binding.kind = 'import';
+    binding.importedName = importedNameOf(specifier);
+    binding.source = declaration.source.value;
+    binding.typeOnly = declaration.importKind === 'type' || specifier.importKind === 'type';
+  } else if (definition.type === 'Variable') {
+    binding.kind = definition.parent?.kind ?? 'let';
+    binding.init = definition.node.init ?? null;
+  } else if (definition.type === 'FunctionName') {
+    binding.kind = 'function';
+    binding.init = definition.node;
+  }
+  const definitionNames = new Set(variable.defs.map((entry) => entry.name));
+  for (const reference of variable.references) {
+    if (definitionNames.has(reference.identifier)) continue;
+    const parent = parentByIdentifier.get(reference.identifier);
+    const invoked =
+      (parent?.type === 'CallExpression' || parent?.type === 'NewExpression') && unwrapNode(parent.callee) === reference.identifier;
+    binding.references.push({ node: reference.identifier, functionNode: nearestFunctionScope(reference.from), invoked });
+  }
+  return binding;
+}
+
+function analyzeScopes(program) {
+  const parentByIdentifier = new WeakMap();
+  walk(program, (node, ancestors) => {
+    if (node.type === 'Identifier') parentByIdentifier.set(node, ancestors.at(-1));
+  });
+  const manager = analyze(program, { sourceType: 'module', ecmaVersion: 2024, lib: [] });
   const bindings = [];
-  const byName = new Map();
-  const declarationIds = new Set();
-  const add = (name, value, scope, start, extra = {}) => {
-    const binding = { name, value, scope, start, kind: 'local', references: [], ...extra };
+  const identifierToBinding = new WeakMap();
+  for (const variable of manager.variables) {
+    const binding = bindingFromVariable(variable, parentByIdentifier);
+    if (binding === null) continue;
     bindings.push(binding);
-    const named = byName.get(name);
-    if (named === undefined) byName.set(name, [binding]);
-    else named.push(binding);
-  };
-  const addPattern = (pattern, scope, start) => {
-    for (const identifier of patternIdentifiers(pattern)) {
-      declarationIds.add(identifier);
-      add(identifier.name, null, scope, start);
-    }
-  };
-  walk(program, (node, ancestors) => {
-    if (node.type === 'ImportDeclaration') {
-      for (const specifier of node.specifiers) {
-        declarationIds.add(specifier.local);
-        const imported =
-          specifier.type === 'ImportSpecifier'
-            ? specifier.imported.type === 'Identifier'
-              ? specifier.imported.name
-              : String(specifier.imported.value)
-            : specifier.type === 'ImportDefaultSpecifier'
-              ? 'default'
-              : '*';
-        add(specifier.local.name, null, program, node.start, {
-          kind: 'import',
-          importedName: imported,
-          source: node.source.value,
-        });
-      }
-      return;
-    }
-    if (node.type === 'VariableDeclarator') {
-      const scope = enclosingScope(ancestors, program);
-      if (node.id.type === 'Identifier') {
-        declarationIds.add(node.id);
-        add(node.id.name, node.init, scope, node.start);
-      } else {
-        addPattern(node.id, scope, node.start);
-      }
-      return;
-    }
-    if (node.type === 'CatchClause' && node.param !== null) {
-      addPattern(node.param, node, node.start);
-      return;
-    }
-    if (!FUNCTION_NODE_TYPES.has(node.type)) return;
-    if (node.type === 'FunctionDeclaration' && node.id !== null) {
-      declarationIds.add(node.id);
-      add(node.id.name, node, enclosingScope(ancestors, program), node.start);
-    } else if (node.type === 'FunctionExpression' && node.id !== null) {
-      declarationIds.add(node.id);
-      add(node.id.name, node, node, node.start);
-    }
-    for (const param of node.params) addPattern(param, node, param.start);
-  });
-  return { bindings, byName, declarationIds };
-}
-
-function resolveBinding(byName, name, offset) {
-  const candidates = (byName.get(name) ?? []).filter((binding) => offset >= binding.scope.start && offset <= binding.scope.end);
-  candidates.sort((left, right) => {
-    const size = left.scope.end - left.scope.start - (right.scope.end - right.scope.start);
-    if (size !== 0) return size;
-    const leftBefore = left.start <= offset ? 0 : 1;
-    const rightBefore = right.start <= offset ? 0 : 1;
-    if (leftBefore !== rightBefore) return leftBefore - rightBefore;
-    return right.start - left.start;
-  });
-  return candidates[0];
-}
-
-function isTypePosition(ancestors) {
-  for (let index = ancestors.length - 1; index >= 0; index -= 1) {
-    const node = ancestors[index];
-    if (node.type === 'Program' || node.type === 'BlockStatement' || FUNCTION_NODE_TYPES.has(node.type)) return false;
-    if (node.type.startsWith('TS') && !TS_EXPRESSION_WRAPPERS.has(node.type)) return true;
+    for (const reference of variable.references) identifierToBinding.set(reference.identifier, binding);
   }
-  return false;
-}
-
-function isReferenceIdentifier(node, ancestors, declarationIds) {
-  if (declarationIds.has(node) || isTypePosition(ancestors)) return false;
-  const parent = ancestors.at(-1);
-  if (parent === undefined) return false;
-  if ((parent.type === 'Property' || parent.type === 'PropertyDefinition' || parent.type === 'MethodDefinition') && !parent.computed) {
-    if (parent.key === node) return false;
-  }
-  if (parent.type === 'MemberExpression' && !parent.computed && parent.property === node) return false;
-  if (
-    (parent.type === 'LabeledStatement' || parent.type === 'BreakStatement' || parent.type === 'ContinueStatement') &&
-    parent.label === node
-  ) {
-    return false;
-  }
-  if (parent.type === 'ExportSpecifier' && parent.exported === node && parent.local !== node) return false;
-  return true;
-}
-
-function collectReferences(program, byName, declarationIds) {
-  walk(program, (node, ancestors) => {
-    if (node.type !== 'Identifier' || !isReferenceIdentifier(node, ancestors, declarationIds)) return;
-    const binding = resolveBinding(byName, node.name, node.start);
-    if (binding !== undefined) binding.references.push(node);
-  });
+  const resolveIdentifier = (node) => identifierToBinding.get(node);
+  return { bindings, resolveIdentifier };
 }
 
 function propertyName(property) {
@@ -494,25 +640,24 @@ function propertyName(property) {
   return undefined;
 }
 
-function resolveObjectExpression(node, byName, seen = new Set()) {
+function resolveObjectExpression(node, resolveIdentifier, seen = new Set()) {
   const value = unwrapNode(node);
-  if (value === null || value === undefined) return null;
-  if (value.type === 'ObjectExpression') return value;
-  if (value.type !== 'Identifier') return null;
-  const binding = resolveBinding(byName, value.name, value.start);
-  if (binding === undefined || binding.value === null || seen.has(binding)) return null;
+  if (value?.type === 'ObjectExpression') return value;
+  if (value?.type !== 'Identifier') return null;
+  const binding = resolveIdentifier(value);
+  if (binding === undefined || binding.kind === 'import' || binding.init === null || seen.has(binding)) return null;
   seen.add(binding);
-  return resolveObjectExpression(binding.value, byName, seen);
+  return resolveObjectExpression(binding.init, resolveIdentifier, seen);
 }
 
-function findMapValue(object, byName, seen = new Set()) {
+function findMapValue(object, resolveIdentifier, seen = new Set()) {
   if (object === null || seen.has(object)) return null;
   seen.add(object);
   for (let index = object.properties.length - 1; index >= 0; index -= 1) {
     const property = object.properties[index];
     if (property.type === 'SpreadElement') {
-      const spread = resolveObjectExpression(property.argument, byName);
-      const found = findMapValue(spread, byName, seen);
+      const spread = resolveObjectExpression(property.argument, resolveIdentifier);
+      const found = findMapValue(spread, resolveIdentifier, seen);
       if (found !== null) return found;
       continue;
     }
@@ -521,19 +666,25 @@ function findMapValue(object, byName, seen = new Set()) {
   return null;
 }
 
-function isProviderOperationBinding(binding) {
-  return binding?.kind === 'import' && binding.importedName === 'providerOperation' && /(?:^|\/)shared\.[cm]?[jt]s$/u.test(binding.source);
+function isProviderOperationBinding(binding, resolveIdentifier, seen = new Set()) {
+  if (binding === undefined || seen.has(binding)) return false;
+  seen.add(binding);
+  if (binding.kind === 'import') {
+    return !binding.typeOnly && binding.importedName === 'providerOperation' && SHARED_PROVIDER_OPERATION_SOURCE.test(binding.source);
+  }
+  if (binding.kind !== 'const') return false;
+  const value = unwrapNode(binding.init);
+  return value?.type === 'Identifier' && isProviderOperationBinding(resolveIdentifier(value), resolveIdentifier, seen);
 }
 
-function findProviderOperationMaps(program, byName, protectedFunctions, allowedMapReferences) {
+function findProviderOperationMaps(program, resolveIdentifier, protectedFunctions, allowedMapReferences) {
   walk(program, (node) => {
     if (node.type !== 'CallExpression') return;
     const callee = unwrapNode(node.callee);
     if (callee?.type !== 'Identifier') return;
-    const binding = resolveBinding(byName, callee.name, callee.start);
-    if (!isProviderOperationBinding(binding)) return;
-    const object = resolveObjectExpression(node.arguments[0], byName);
-    const mapValue = findMapValue(object, byName);
+    if (!isProviderOperationBinding(resolveIdentifier(callee), resolveIdentifier)) return;
+    const object = resolveObjectExpression(node.arguments[0], resolveIdentifier);
+    const mapValue = findMapValue(object, resolveIdentifier);
     if (mapValue === null) return;
     if (FUNCTION_NODE_TYPES.has(mapValue.type)) protectedFunctions.add(mapValue);
     else if (mapValue.type === 'Identifier') allowedMapReferences.add(mapValue);
@@ -541,64 +692,104 @@ function findProviderOperationMaps(program, byName, protectedFunctions, allowedM
 }
 
 function functionNodeOfBinding(binding) {
-  const value = unwrapNode(binding?.value);
+  const value = unwrapNode(binding?.init);
   return FUNCTION_NODE_TYPES.has(value?.type) ? value : null;
 }
 
-function containsNode(outer, inner) {
-  return inner.start >= outer.start && inner.end <= outer.end;
-}
-
 function protectExclusiveHelpers(bindings, protectedFunctions, allowedMapReferences) {
-  let expanded = true;
-  while (expanded) {
-    expanded = false;
-    for (const binding of bindings) {
-      const fn = functionNodeOfBinding(binding);
-      if (fn === null || protectedFunctions.has(fn) || binding.references.length === 0) continue;
-      let usedByProtectedCaller = false;
-      let exclusive = true;
-      for (const reference of binding.references) {
-        const fromMap = allowedMapReferences.has(reference) || [...protectedFunctions].some((outer) => containsNode(outer, reference));
-        if (fromMap) usedByProtectedCaller = true;
-        else if (!containsNode(fn, reference)) {
-          exclusive = false;
-          break;
-        }
-      }
-      if (exclusive && usedByProtectedCaller) {
-        protectedFunctions.add(fn);
-        expanded = true;
+  let added = false;
+  for (const binding of bindings) {
+    const fn = functionNodeOfBinding(binding);
+    if (fn === null || !isSynchronousFunction(fn) || protectedFunctions.has(fn)) continue;
+    let used = false;
+    let exclusive = true;
+    for (const reference of binding.references) {
+      if (reference.functionNode === fn) continue;
+      if (allowedMapReferences.has(reference.node)) {
+        used = true;
+      } else if (reference.invoked && reference.functionNode !== null && protectedFunctions.has(reference.functionNode)) {
+        used = true;
+      } else {
+        exclusive = false;
+        break;
       }
     }
+    if (used && exclusive) {
+      protectedFunctions.add(fn);
+      added = true;
+    }
   }
+  return added;
 }
 
-function isBareErrorConstructor(callee) {
+function isSynchronousFunction(fn) {
+  return fn.async !== true && fn.generator !== true;
+}
+
+function synchronousIife(callee) {
+  const fn = unwrapNode(callee);
+  if (fn?.type !== 'FunctionExpression' && fn?.type !== 'ArrowFunctionExpression') return null;
+  return isSynchronousFunction(fn) ? fn : null;
+}
+
+function protectSynchronousIifes(program, protectedFunctions) {
+  let added = false;
+  walk(program, (node, ancestors) => {
+    if (node.type !== 'CallExpression') return;
+    const fn = synchronousIife(node.callee);
+    if (fn === null || protectedFunctions.has(fn)) return;
+    const owner = nearestFunction(ancestors);
+    if (owner === null || !protectedFunctions.has(owner)) return;
+    protectedFunctions.add(fn);
+    added = true;
+  });
+  return added;
+}
+
+function isBareErrorConstructor(callee, resolveIdentifier, seen = new Set()) {
   const node = unwrapNode(callee);
-  if (node?.type === 'Identifier') return BARE_ERROR_NAMES.has(node.name);
-  if (node?.type !== 'MemberExpression' || node.computed || node.property.type !== 'Identifier') return false;
-  if (node.object.type !== 'Identifier' || !['globalThis', 'global', 'window'].includes(node.object.name)) return false;
-  return BARE_ERROR_NAMES.has(node.property.name);
+  if (node?.type === 'Identifier') {
+    const binding = resolveIdentifier(node);
+    if (binding === undefined) return BARE_ERROR_NAMES.has(node.name);
+    if (binding.kind === 'import' || binding.init === null || seen.has(binding)) return false;
+    seen.add(binding);
+    return isBareErrorConstructor(binding.init, resolveIdentifier, seen);
+  }
+  if (node?.type !== 'MemberExpression') return false;
+  const name =
+    !node.computed && node.property.type === 'Identifier'
+      ? node.property.name
+      : node.computed && node.property.type === 'Literal' && typeof node.property.value === 'string'
+        ? node.property.value
+        : null;
+  const object = unwrapNode(node.object);
+  return (
+    name !== null &&
+    object?.type === 'Identifier' &&
+    GLOBAL_OBJECT_NAMES.has(object.name) &&
+    resolveIdentifier(object) === undefined &&
+    BARE_ERROR_NAMES.has(name)
+  );
 }
 
-function isBareError(expression, byName, seen = new Set()) {
+function isBareError(expression, resolveIdentifier, seen = new Set()) {
   const node = unwrapNode(expression);
   if (node === null || node === undefined) return false;
-  if (node.type === 'NewExpression' || node.type === 'CallExpression') return isBareErrorConstructor(node.callee);
+  if (node.type === 'NewExpression' || node.type === 'CallExpression') return isBareErrorConstructor(node.callee, resolveIdentifier);
   if (node.type === 'Identifier') {
-    const binding = resolveBinding(byName, node.name, node.start);
-    if (binding === undefined || binding.kind === 'import' || binding.value === null || seen.has(binding)) return false;
+    const binding = resolveIdentifier(node);
+    if (binding === undefined || binding.kind === 'import' || binding.init === null || seen.has(binding)) return false;
     seen.add(binding);
-    return isBareError(binding.value, byName, seen);
+    return isBareError(binding.init, resolveIdentifier, seen);
   }
-  if (node.type === 'ConditionalExpression') {
-    return isBareError(node.consequent, byName, seen) || isBareError(node.alternate, byName, seen);
+  if (node.type === 'ConditionalExpression' || node.type === 'LogicalExpression') {
+    return (
+      isBareError(node.consequent ?? node.left, resolveIdentifier, new Set(seen)) ||
+      isBareError(node.alternate ?? node.right, resolveIdentifier, new Set(seen))
+    );
   }
-  if (node.type === 'LogicalExpression') return isBareError(node.left, byName, seen) || isBareError(node.right, byName, seen);
-  if (node.type === 'SequenceExpression') return isBareError(node.expressions.at(-1), byName, seen);
-  if (node.type === 'AssignmentExpression') return isBareError(node.right, byName, seen);
-  return false;
+  if (node.type === 'SequenceExpression') return isBareError(node.expressions.at(-1), resolveIdentifier, seen);
+  return node.type === 'AssignmentExpression' && isBareError(node.right, resolveIdentifier, seen);
 }
 
 async function a8FirecrawlBareErrorWrapped() {

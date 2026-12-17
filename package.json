@@ -114,6 +114,7 @@
     "@deepseek-ai/dsh-web": "0.3.0-rc.3",
     "@tanstack/oracles": "0.0.7",
     "@types/node": "26.6.11",
+    "@typescript-eslint/scope-manager": "8.76.0",
     "conventional-commits-parser": "7.1.5",
     "fast-check": "4.11.0",
     "knip": "6.56.2",
