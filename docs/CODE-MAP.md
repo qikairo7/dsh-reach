@@ -92,6 +92,7 @@
 
 |文件|公开导出|依赖（本仓库）|
 |---|---|---|
+|scripts/benchmark-relative.mjs|（无）|scripts/helpers/performance-probes.mjs|
 |scripts/check-architecture.mjs|ENV_ALLOWED_FILES、FETCH_ALLOWED_FILES、WREQ_ALLOWED_FILES、SOCKET_ALLOWED_FILES、DNS_ALLOWED_FILES、CORE_FILES、PAID_DEEPSEEK_MARKERS、layerOf、findViolations、findEnvironmentReads、findDirectFetchCalls、findOutboundImports、a7EnvironmentReadsStayAllowlisted、a10DirectFetchStaysAllowlisted、c65NoPaidMarkersInSource、c66NoPaidMarkersInScripts、c67NoMcpDependency、c69SigningSandboxStaysIsolated、importsModuleAtRuntime、c126WreqImportersStayRegistered、b10DependencyDirection、b10OutboundLayersAreSingle、scanRuntimeEdges、findCoreViolations、c310CoreWhitelistFilesExist、c311CoreHasNoShellDependency、c312CoreEdgesAreScanned、findCoreClockReads、c452CoreClockReadsStayInjected、c313RuntimeEdgeClassifier|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-boundary.mjs|EXEMPT、EnvironmentError、normalizePath、isExempt、isForbiddenPath、parseNameStatus、pathHits、collectBoundary、scan|scripts/gates-lib.mjs|
 |scripts/check-build.mjs|collectFiles、checkEntry、removedAdapterPaths、compareTrees、checkBrowserArtifact、artifactProblems、sizeBudgetProbeProblems|scripts/gates-lib.mjs、scripts/helpers/client-fixture.mjs|
@@ -122,6 +123,7 @@
 |scripts/helpers/client-fixture.mjs|loadClientDefinition、textOf、findNode、findAll、fieldAnchors、anchorOf、rowOf、saveOf、addKeyOf、selectBackend、revealBackend、settingsSection、refusalOf、revealSetting、stageEdit、openSettingsPage|src/settings.ts|
 |scripts/helpers/fake-provider.mjs|fakeSearchProvider|（无）|
 |scripts/helpers/fences.mjs|fencedBlocks、fencedLines|（无）|
+|scripts/helpers/performance-probes.mjs|summarize、measure、compare|（无）|
 |scripts/helpers/run-gates.mjs|discoverGates、readTally、runGate、runGates|（无）|
 |scripts/module-syntax.mjs|parseModule、exportEntries、memberTail、walk、moduleSyntax、functionDefinitions|scripts/gates-lib.mjs|
 |scripts/publish-release.mjs|tagTarget、ensureTag、releaseExists、upsertRelease、latestTag、planRelease|scripts/release-notes.mjs|
@@ -138,7 +140,7 @@
 |e2e/contracts/check-cache-keys.mjs|（无）|scripts/gates-lib.mjs、src/cache.ts、src/cacheKey.ts、src/providerRunner.ts、src/providers/router.ts、src/quality.ts、src/searchResults.ts、src/settings.ts|
 |e2e/contracts/check-fetch-safety.mjs|a9HttpHelpersOwnTheWirePolicy、b1EveryHopValidatesAndPins、b2ValidationDnsFailureIsRejected、b3RejectedRedirectsCancelTheirBodies、b5AddressGuardTable、b6EscapeHatchReleasesTheGuard、b7PinnedLookupAndTransport、c12ManagementRoutesTrustTheHost、c15DnsRebindingIsRejected、c16RedirectChain、c17ValidationLookupFailureRejects、c19HostProxyKeepsTheGuardWithoutThePin、c21PrivateRefusalStopsTheFetchChain、c22FetchEntryRejectsLiterals、c127RequestJSONPublicCheckIsOptIn、c128AnySearchResponseBudget、c31DirectStatusPolicy、d20TwoResponseCaps、d21SpaShellThresholds、c70SigningSandboxRefusesHostReach、retiredAdapterPathRegression、c589AnySearchInvalidEchoStopsFallback|e2e/contracts/fetch-safety/cases.mjs、e2e/contracts/fetch-safety/harness.mjs、e2e/contracts/fetch-safety/management.mjs、e2e/contracts/fetch-safety/routing.mjs、e2e/contracts/fetch-safety/runner.mjs、e2e/contracts/helpers/apply-host.mjs、scripts/gates-lib.mjs、src/errors.ts、src/http.ts、src/pinnedFetch.ts、src/providers/anysearch.ts、src/providers/http.ts、src/providers/router.ts|
 |e2e/contracts/check-prepaid-preflight.mjs|（无）|e2e/contracts/helpers/apply-host.mjs、e2e/lib/network-guard.mjs、e2e/lib/offline-guard.mjs、scripts/gates-lib.mjs、src/quotaStore.ts|
-|e2e/contracts/check-properties.mjs|（无）|scripts/gates-lib.mjs、scripts/helpers/fences.mjs、src/clean.ts、src/errors.ts、src/host.ts、src/intent.ts、src/quality.ts、src/query.ts、src/routingPolicy.ts、src/searchResults.ts、src/settings.ts、src/text.ts|
+|e2e/contracts/check-properties.mjs|（无）|scripts/gates-lib.mjs、scripts/helpers/fences.mjs、scripts/helpers/performance-probes.mjs、src/clean.ts、src/errors.ts、src/host.ts、src/intent.ts、src/quality.ts、src/query.ts、src/routingPolicy.ts、src/searchResults.ts、src/settings.ts、src/text.ts|
 |e2e/contracts/check-provider-adapters.mjs|（无）|e2e/contracts/provider-contract/respond.mjs、scripts/gates-lib.mjs、src/http.ts、src/providers/anysearchClient.ts、src/providers/tavily.ts、src/providers/zhihu.ts、src/settings.ts|
 |e2e/contracts/check-provider-contract.mjs|（无）|e2e/contracts/provider-contract/cases-a.mjs、e2e/contracts/provider-contract/cases-c.mjs、e2e/contracts/provider-contract/cases-d.mjs、e2e/contracts/provider-contract/cases-tools.mjs、scripts/gates-lib.mjs|
 |e2e/contracts/check-quality-pipeline.mjs|（无）|scripts/gates-lib.mjs、src/clean.ts、src/enrich.ts、src/news.ts、src/officialDocs.ts、src/quality.ts、src/summarize.ts、src/technical.ts|

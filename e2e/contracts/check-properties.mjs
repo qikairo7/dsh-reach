@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { throws } from 'node:assert/strict';
 import { classifyFailure, FAILURE_CLASSES } from '../../src/errors.ts';
 import { classifyIntent } from '../../src/intent.ts';
 import { detectLanguage } from '../../src/text.ts';
@@ -13,6 +14,7 @@ import { parseQuerySyntax } from '../../src/query.ts';
 import { ACTIVE_SEARCH_PROVIDER_IDS, searchProviderOrder } from '../../src/routingPolicy.ts';
 import { SETTINGS_SPEC, resolveSettings } from '../../src/settings.ts';
 import { fencedBlocks, fencedLines } from '../../scripts/helpers/fences.mjs';
+import { compare, measure, summarize } from '../../scripts/helpers/performance-probes.mjs';
 import { equal, ok, same, runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry } from '../../scripts/gates-lib.mjs';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
@@ -29,11 +31,11 @@ const KNOWN_CODES = [
 const UNKNOWN_CODES = ['WEB_RANDOM_999', 'WEB_ABORTED', 'WEB_INVALID_URL', 'NOT_A_WEB_CODE'];
 const STATUSES = [0, 100, 200, 301, 400, 401, 402, 403, 404, 408, 418, 429, 500, 501, 503, 999, -1, 1_000_000];
 const QUERY = 'how to parse json in node.js site:stackoverflow.com';
-const FIXED_NOW = Date.now();
-const TENTH_OF_BASELINE_FLOORS = [
-  { id: 'classifyIntent', floor: 200_000, iterations: 200_000, call: () => classifyIntent(QUERY, FIXED_NOW) },
-  { id: 'classifyFailure', floor: 1_500_000, iterations: 2_000_000, call: () => classifyFailure({ code: 'WEB_RATE_LIMITED' }) },
-  { id: 'detectLanguage', floor: 2_500_000, iterations: 2_000_000, call: () => detectLanguage(QUERY) },
+const FIXED_NOW = Date.UTC(2026, 0, 1);
+const PROBE_TARGETS = [
+  { id: 'classifyIntent', floor: 200_000 },
+  { id: 'classifyFailure', floor: 1_500_000 },
+  { id: 'detectLanguage', floor: 2_500_000 },
 ];
 const { invariant, asEntries } = createInvariantRegistry();
 
@@ -54,18 +56,6 @@ function shapes() {
   out.push({ label: 'cause:null', error: { cause: null } });
   out.push({ label: 'throw:array', error: [] });
   return out;
-}
-
-function bestOfFiveRoundsPerSecond(fn, iterations, warmup = 50_000) {
-  for (let i = 0; i < warmup; i += 1) fn();
-  let best = 0;
-  for (let round = 0; round < 5; round += 1) {
-    const start = process.hrtime.bigint();
-    for (let i = 0; i < iterations; i += 1) fn();
-    const seconds = Number(process.hrtime.bigint() - start) / 1e9;
-    best = Math.max(best, iterations / seconds);
-  }
-  return best;
 }
 
 invariant('D29a', () => {
@@ -183,16 +173,184 @@ invariant('D29c', () => {
   if (problems.length > 0) throw new Error(problems.join('; '));
 });
 
+function passesFloor(entry, median) {
+  return median > entry.floor;
+}
+
 invariant('D29d', () => {
+  const measured = measure({ classifyIntent, classifyFailure, detectLanguage });
   const readings = [];
   const failed = [];
-  for (const entry of TENTH_OF_BASELINE_FLOORS) {
-    const measured = bestOfFiveRoundsPerSecond(entry.call, entry.iterations);
-    readings.push(`${entry.id} ${Math.round(measured)}/s (floor ${entry.floor})`);
-    if (!(measured > entry.floor)) failed.push(`${entry.id} at ${Math.round(measured)}/s is under its floor of ${entry.floor}`);
+  same(
+    measured.map(({ id, floor }) => ({ id, floor })),
+    PROBE_TARGETS,
+    'measure returned unexpected targets or floors',
+  );
+  for (const entry of measured) {
+    const median = summarize(entry.samples);
+    readings.push(`${entry.id} ${Math.round(median)}/s (floor ${entry.floor})`);
+    if (!passesFloor(entry, median)) failed.push(`${entry.id} median ${Math.round(median)}/s is not above its floor of ${entry.floor}`);
   }
   for (const reading of readings) console.log(`  floor ${reading}`);
   if (failed.length > 0) throw new Error(failed.join('; '));
+});
+
+function scaledRuns(factors) {
+  const byTarget = Array.isArray(factors) ? Object.fromEntries(PROBE_TARGETS.map(({ id }) => [id, factors])) : factors;
+  return [0, 1, 2, 3].map((processIndex) =>
+    PROBE_TARGETS.map(({ id, floor }) => ({
+      id,
+      floor,
+      samples: new Array(5).fill(floor * byTarget[id][processIndex]),
+    })),
+  );
+}
+
+function compareScaled(baseFactors, headFactors) {
+  return compare(scaledRuns(baseFactors), scaledRuns(headFactors));
+}
+
+function sameStatuses(results, expected, message) {
+  same(
+    results.map((entry) => entry.status),
+    Array.isArray(expected) ? expected : [expected, expected, expected],
+    message,
+  );
+}
+
+invariant('D29e', () => {
+  const belowFloor = PROBE_TARGETS.map(({ id, floor }) => ({
+    id,
+    floor,
+    samples: [floor / 2, floor * 2, floor / 2, floor / 2, floor / 2],
+  }));
+  for (const entry of belowFloor) {
+    const median = summarize(entry.samples);
+    equal(median, entry.floor / 2, `${entry.id} single fast sample must not move the median`);
+    ok(!passesFloor(entry, median), `${entry.id} median below floor must fail`);
+  }
+  const atFloor = PROBE_TARGETS.map(({ id, floor }) => ({
+    id,
+    floor,
+    samples: [floor, floor * 2, floor, floor, floor],
+  }));
+  for (const entry of atFloor) {
+    const median = summarize(entry.samples);
+    equal(median, entry.floor, `${entry.id} single fast sample must not move an at-floor median`);
+    ok(!passesFloor(entry, median), `${entry.id} median equal to floor must fail`);
+  }
+  const aboveFloor = PROBE_TARGETS.map(({ id, floor }) => ({
+    id,
+    floor,
+    samples: [floor * 2, floor / 2, floor * 2, floor * 2, floor * 2],
+  }));
+  for (const entry of aboveFloor) {
+    const median = summarize(entry.samples);
+    equal(median, entry.floor * 2, `${entry.id} single slow sample must not move the median`);
+    ok(passesFloor(entry, median), `${entry.id} median above floor must pass`);
+  }
+});
+
+invariant('D29f', () => {
+  const flat = (value) => [value, value, value, value];
+  const stable = compareScaled(flat(10), flat(9.5));
+  same(
+    stable.map(({ id, floor }) => ({ id, floor })),
+    PROBE_TARGETS,
+    'compare must return fixed targets and floors in order',
+  );
+  equal(stable[0].baseMedian, 2_000_000, 'baseMedian did not use the four-process median');
+  equal(stable[0].headMedian, 1_900_000, 'headMedian did not use the four-process median');
+  equal(stable[0].drop, 1 - 1_900_000 / 2_000_000, 'drop must equal 1 - headMedian / baseMedian');
+  for (const [label, head, expected] of [
+    ['5% drop', 9.5, 'stable'],
+    ['9.9% drop', 9.01, 'stable'],
+    ['10% drop', 9, 'warning'],
+    ['19.9% drop', 8.01, 'warning'],
+    ['20% drop', 8, 'regression'],
+    ['20.1% drop', 7.99, 'regression'],
+  ]) {
+    sameStatuses(compareScaled(flat(10), flat(head)), expected, label);
+  }
+  const warning = compareScaled(flat(10), flat(9));
+  equal(warning[0].drop, 1 - 9 / 10, 'warning drop changed');
+  const regression = compareScaled(flat(10), flat(8));
+  equal(regression[0].drop, 1 - 8 / 10, 'regression drop changed');
+  sameStatuses(compareScaled([9, 9, 11, 11], [9, 9, 11, 11]), 'stable', 'MAD/median at exactly 10% must not be unstable');
+  sameStatuses(compareScaled([9, 9, 9, 11], [9, 9, 9, 11]), 'stable', 'a single outlier process must not trigger noise');
+  sameStatuses(compareScaled([8, 8, 10, 10], flat(10)), 'unstable', 'baseline MAD/median above 10% must be unstable');
+  sameStatuses(compareScaled(flat(10), [8, 8, 10, 10]), 'unstable', 'candidate noise must override a 10% warning');
+  sameStatuses(
+    compareScaled([0.2, 0.2, 0.8, 0.8], [0.1, 0.1, 0.1, 0.1]),
+    'floor',
+    'candidate at or below floor must win over noise, baseline floor, and regression',
+  );
+  sameStatuses(compareScaled(flat(2), flat(1)), 'floor', 'candidate equal to floor must fail');
+  sameStatuses(
+    compareScaled(flat(1), flat(1.1)),
+    'unstable',
+    'baseline at or below floor must be unstable when the candidate clears the floor',
+  );
+  const heterogeneous = compareScaled(
+    {
+      classifyIntent: [8, 9.5, 10.5, 11],
+      classifyFailure: [9, 9.5, 10.5, 12],
+      detectLanguage: [8.5, 9.5, 10.5, 11.5],
+    },
+    {
+      classifyIntent: flat(9.5),
+      classifyFailure: flat(9),
+      detectLanguage: flat(8),
+    },
+  );
+  sameStatuses(heterogeneous, ['stable', 'warning', 'regression'], 'each target must keep its own status');
+  same(
+    heterogeneous.map(({ baseMedian }) => baseMedian),
+    PROBE_TARGETS.map(({ floor }) => floor * 10),
+    'baseline medians must use the median of four unequal process runs',
+  );
+});
+
+invariant('D29g', () => {
+  const invalidSamples = [
+    ['not an array', '12345'],
+    ['four rounds', [1, 2, 3, 4]],
+    ['six rounds', [1, 2, 3, 4, 5, 6]],
+    ['an undefined round', [1, 2, 3, 4, undefined]],
+    ['NaN', [1, 2, 3, 4, Number.NaN]],
+    ['Infinity', [1, 2, 3, 4, Number.POSITIVE_INFINITY]],
+    ['zero', [1, 2, 3, 4, 0]],
+    ['negative', [1, 2, 3, 4, -1]],
+    ['a string', [1, 2, 3, 4, '5']],
+  ];
+  for (const [label, samples] of invalidSamples) {
+    throws(() => summarize(samples), /samples|positive finite/, label);
+  }
+  const base = scaledRuns([10, 10, 10, 10]);
+  const head = scaledRuns([10, 10, 10, 10]);
+  throws(() => compare(base.slice(0, 3), head), /base requires exactly 4 process runs/);
+  throws(() => compare(base, [...head, head[0]]), /head requires exactly 4 process runs/);
+  const incomplete = scaledRuns([10, 10, 10, 10]);
+  incomplete[1].splice(1, 1);
+  throws(() => compare(base, incomplete), /requires 3 measured probes/);
+  const truncatedBase = base.map((run) => run.slice(0, 2));
+  const truncatedHead = head.map((run) => run.slice(0, 2));
+  throws(() => compare(truncatedBase, truncatedHead), /requires 3 measured probes/);
+  const reordered = scaledRuns([10, 10, 10, 10]);
+  reordered[0].reverse();
+  throws(() => compare(base, reordered), /probe 0 must be classifyIntent/);
+  const wrongId = scaledRuns([10, 10, 10, 10]);
+  wrongId[1][1].id = 'classifyIntent';
+  throws(() => compare(base, wrongId), /probe 1 must be classifyFailure/);
+  const differentFloor = scaledRuns([10, 10, 10, 10]);
+  differentFloor[2][0].floor += 1;
+  throws(() => compare(base, differentFloor), /has a different floor/);
+  const short = scaledRuns([10, 10, 10, 10]);
+  short[2][0].samples.pop();
+  throws(() => compare(base, short), /expected exactly 5 samples/);
+  const bad = scaledRuns([10, 10, 10, 10]);
+  bad[3][2].samples[0] = Number.NaN;
+  throws(() => compare(base, bad), /positive finite number/);
 });
 
 const valueAt = (settings, path) => path.split('.').reduce((node, key) => node?.[key], settings);

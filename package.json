@@ -76,6 +76,7 @@
     "format:check": "prettier --check .",
     "check:invariants": "node scripts/check-invariants.mjs",
     "test:oracles": "vitest run e2e/oracles",
+    "bench:relative": "node scripts/benchmark-relative.mjs",
     "e2e": "node e2e/replay.mjs",
     "e2e:record": "node e2e/record.mjs",
     "e2e:live": "node e2e/live.mjs",
