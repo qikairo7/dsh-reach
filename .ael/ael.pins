@@ -1,0 +1,35 @@
+{
+  "entities": {
+    "invariant.cloud_fetch_private_isolation": {
+      "verifier_files": {
+        "e2e/oracles/anysearch-private-matrix.test.mjs": {
+          "content_hash": "f88b95283e4fa565b8a9eced3c09fda0f1eb7fa0cc8567560577e1424a4a5617"
+        }
+      }
+    },
+    "component.cloud_fetch_guard": {
+      "signatures": {
+        "src::cloudPolicy::CloudFetchGuard": {
+          "file": "src/cloudPolicy.ts",
+          "signature_hash": "c3b59ddeb4b3cda153474342b2d83f0519676165cd4a358c0214c4493f89a327"
+        },
+        "src::cloudPolicy::CloudFetchGuard::begin": {
+          "file": "src/cloudPolicy.ts",
+          "signature_hash": "1efd806490943b064005235e5f5a42f6be65fa05ef8e209efada28af0e626d7f"
+        },
+        "src::cloudPolicy::CloudFetchGuard::commit": {
+          "file": "src/cloudPolicy.ts",
+          "signature_hash": "439ea4b0b79a3750ae42ff791829589e6afce78268a1d54e22c6c807e6680b58"
+        },
+        "src::cloudPolicy::assertCloudFetchUrl": {
+          "file": "src/cloudPolicy.ts",
+          "signature_hash": "18b5d0b7a2e3cc0794d9e54b147038c2275298829c51d4932904f7fff4145ecd"
+        },
+        "src::settings::DEFAULT_SETTINGS": {
+          "file": "src/settings.ts",
+          "signature_hash": "38d3d8c1a66e7f46882c4ed4a07f595c3a999f1881eb52a2c1bef35792618629"
+        }
+      }
+    }
+  }
+}

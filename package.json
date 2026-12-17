@@ -62,7 +62,8 @@
   "scripts": {
     "build": "tsdown --config config/tsdown.config.ts && node scripts/check-build.mjs",
     "prepack": "pnpm build",
-    "check": "pnpm check:types && pnpm build && oxlint --deny-warnings && prettier --check . && node scripts/check-no-comments.mjs && pnpm check:invariants && pnpm docs:check",
+    "verify": "node scripts/verify.mjs",
+    "check": "pnpm check:types && pnpm build && oxlint --deny-warnings && prettier --check . && node scripts/check-no-comments.mjs && pnpm test:oracles && pnpm check:invariants && pnpm docs:check",
     "quick": "pnpm check:types && pnpm lint",
     "check:types": "tsc -p tsconfig.json --noEmit && tsc -p config/tsconfig.client.json --noEmit",
     "check:syntax": "node scripts/check-no-comments.mjs",
@@ -74,6 +75,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:invariants": "node scripts/check-invariants.mjs",
+    "test:oracles": "vitest run e2e/oracles",
     "e2e": "node e2e/replay.mjs",
     "e2e:record": "node e2e/record.mjs",
     "e2e:live": "node e2e/live.mjs",
@@ -110,13 +112,17 @@
     "@deepseek-ai/dsh-tool-web": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tools": "0.3.0-rc.3",
     "@deepseek-ai/dsh-web": "0.3.0-rc.3",
+    "@tanstack/oracles": "0.0.7",
     "@types/node": "26.6.11",
+    "conventional-commits-parser": "7.1.5",
     "fast-check": "4.11.0",
     "oxlint": "1.96.0",
     "playwright": "1.65.2",
     "prettier": "3.10.2",
     "rolldown": "1.3.4",
+    "semver": "7.8.6",
     "tsdown": "0.23.8",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "vitest": "4.1.12"
   }
 }

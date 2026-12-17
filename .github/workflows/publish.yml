@@ -94,6 +94,10 @@ jobs:
           cache: pnpm
           registry-url: 'https://registry.npmjs.org'
 
+      - name: Install dependencies
+        shell: bash
+        run: pnpm install --frozen-lockfile
+
       - name: Decide the next version and whether to release
         id: version
         shell: bash
@@ -105,14 +109,18 @@ jobs:
           set -euo pipefail
           node scripts/publish-release.mjs plan latest "$SHA" "$EVENT" "${INPUT_PUBLISH:-false}" >> "$GITHUB_OUTPUT"
 
-      - name: Generate the release notes
+      - name: Generate release notes and engineering logs
         if: steps.version.outputs.action != 'skip'
         shell: bash
         env:
           PREV_TAG: ${{ steps.version.outputs.prev }}
           SHA: ${{ steps.target.outputs.sha }}
           VERSION: ${{ steps.version.outputs.version }}
-        run: node scripts/release-notes.mjs "$PREV_TAG" "$SHA" "$VERSION" > notes.md
+          OUTPUT_DIR: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUTPUT_DIR"
+          node scripts/release-notes.mjs generate "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR"
 
       - name: Bump the working copy version
         if: steps.version.outputs.action != 'skip'
@@ -121,26 +129,24 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: npm version "$VERSION" --no-git-tag-version --allow-same-version
 
-      - name: Install dependencies
-        if: steps.version.outputs.action != 'skip'
-        shell: bash
-        run: pnpm install --frozen-lockfile
-
       - name: Pack the installable tarball
         id: pack
         if: steps.version.outputs.action != 'skip'
         shell: bash
+        env:
+          PACK_DIR: ${{ runner.temp }}/pack
         run: |
           set -euo pipefail
-          mkdir -p pack
+          mkdir -p "$PACK_DIR"
           pnpm build
-          pnpm pack --config.ignore-scripts=true --pack-destination pack
-          TARBALL=$(find pack -maxdepth 1 -name '*.tgz' -print -quit)
+          pnpm pack --config.ignore-scripts=true --pack-destination "$PACK_DIR"
+          TARBALL=$(find "$PACK_DIR" -maxdepth 1 -name '*.tgz' -print -quit)
           if [[ -z "$TARBALL" ]]; then
             echo "::error::pnpm pack produced no tarball" >&2
             exit 1
           fi
-          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+          TARBALL_REL=$(realpath --relative-to="$PWD" "$TARBALL")
+          echo "tarball=$TARBALL_REL" >> "$GITHUB_OUTPUT"
           ls -l "$TARBALL"
 
       - name: Smoke check the tarball entries
@@ -150,7 +156,7 @@ jobs:
           TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
           set -euo pipefail
-          TMP=$(mktemp -d)
+          TMP=$(mktemp -d "${RUNNER_TEMP}/smoke.XXXXXX")
           tar -xzf "$TARBALL" -C "$TMP"
           node --check "$TMP/package/dist/index.js"
           node --check "$TMP/package/dist/client.js"
@@ -158,10 +164,24 @@ jobs:
       - name: Generate SHA256SUMS
         if: steps.version.outputs.action != 'skip'
         shell: bash
+        env:
+          PACK_DIR: ${{ runner.temp }}/pack
         run: |
           set -euo pipefail
-          (cd pack && sha256sum -- *.tgz > SHA256SUMS)
-          cat pack/SHA256SUMS
+          (cd "$PACK_DIR" && sha256sum -- *.tgz > SHA256SUMS)
+          cat "$PACK_DIR/SHA256SUMS"
+
+      - name: Preflight the release
+        if: steps.version.outputs.action != 'skip'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREV_TAG: ${{ steps.version.outputs.prev }}
+          SHA: ${{ steps.target.outputs.sha }}
+          VERSION: ${{ steps.version.outputs.version }}
+          OUTPUT_DIR: ${{ runner.temp }}/release
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: node scripts/publish-release.mjs preflight "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR" "$TARBALL"
 
       - name: Tag and create the GitHub Release
         if: steps.version.outputs.action == 'release'
@@ -173,6 +193,8 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
           SHA: ${{ steps.target.outputs.sha }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
+          OUTPUT_DIR: ${{ runner.temp }}/release
+          PACK_DIR: ${{ runner.temp }}/pack
         run: |
           set -euo pipefail
           if [[ "$EVENT" != "workflow_dispatch" || "$INPUT_PUBLISH" != "true" ]]; then
@@ -185,19 +207,12 @@ jobs:
             exit 1
           fi
           node scripts/publish-release.mjs tag "$TAG" "$SHA"
-          node scripts/publish-release.mjs release "$TAG" notes.md "$TARBALL" pack/SHA256SUMS
+          node scripts/publish-release.mjs release "$TAG" "$OUTPUT_DIR/release-notes.md" "$TARBALL" "$PACK_DIR/SHA256SUMS" "$OUTPUT_DIR/engineering-changelog.json" "$OUTPUT_DIR/engineering-changelog.md"
 
       - name: Publish the release tarball to npm
         if: steps.version.outputs.action == 'release'
         shell: bash
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: |
-          set -euo pipefail
-          if npm view "@qikairo7/dsh-reach@${VERSION}" version >/dev/null 2>&1; then
-            echo "::notice::@qikairo7/dsh-reach@${VERSION} already exists on npm; skipping publish"
-            exit 0
-          fi
-          npm publish "./$TARBALL" --access public
+        run: npm publish "./$TARBALL" --access public

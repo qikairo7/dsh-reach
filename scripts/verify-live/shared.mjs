@@ -9,6 +9,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isSecretParam, SECRET_PARAM_SOURCE } from '../../e2e/lib/redaction-rules.mjs';
 
 export const ARTIFACT_ROOT = join(tmpdir(), 'dsh-reach-verify');
+export const BUILD_TIMEOUT_MS = 600_000;
+export const RUN_TIMEOUT_MS = 300_000;
+export const INVARIANT_TALLY = /^invariant gates: (\d+) scripts, (\d+) passed \/ (\d+) failing \/ (\d+) skipped in (\d+) ms$/u;
+export const REPLAY_TALLY = /^e2e replay: (\d+)\/(\d+) passed in (\d+)ms$/u;
 export const VERDICT_CODES = Object.freeze({ VERIFIED: 0, 'NOT VERIFIED': 1, INCONCLUSIVE: 2 });
 export const TAIL_LINES = 20;
 export const TAIL_BYTES = 64 * 1024;

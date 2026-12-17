@@ -95,6 +95,9 @@
 |scripts/check-architecture.mjs|ENV_ALLOWED_FILES、FETCH_ALLOWED_FILES、WREQ_ALLOWED_FILES、SOCKET_ALLOWED_FILES、DNS_ALLOWED_FILES、CORE_FILES、PAID_DEEPSEEK_MARKERS、layerOf、findViolations、findEnvironmentReads、findDirectFetchCalls、findOutboundImports、a7EnvironmentReadsStayAllowlisted、a10DirectFetchStaysAllowlisted、c65NoPaidMarkersInSource、c66NoPaidMarkersInScripts、c67NoMcpDependency、c69SigningSandboxStaysIsolated、importsModuleAtRuntime、c126WreqImportersStayRegistered、b10DependencyDirection、b10OutboundLayersAreSingle、scanRuntimeEdges、findCoreViolations、c310CoreWhitelistFilesExist、c311CoreHasNoShellDependency、c312CoreEdgesAreScanned、findCoreClockReads、c452CoreClockReadsStayInjected、c313RuntimeEdgeClassifier|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-boundary.mjs|EXEMPT、EnvironmentError、normalizePath、isExempt、isForbiddenPath、parseNameStatus、pathHits、collectBoundary、scan|scripts/gates-lib.mjs|
 |scripts/check-build.mjs|collectFiles、checkEntry、removedAdapterPaths、compareTrees、checkBrowserArtifact、artifactProblems、sizeBudgetProbeProblems|scripts/helpers/client-fixture.mjs|
+|scripts/check-changelog.mjs|（无）|scripts/gates-lib.mjs|
+|scripts/check-commits.mjs|validateEvent、validateHookFile|scripts/gates-lib.mjs、scripts/release-notes.mjs|
+|scripts/check-contracts.mjs|（无）|scripts/gates-lib.mjs|
 |scripts/check-credential-leaks.mjs|inspectSource、l1CredentialValuesStayOutOfErrorMessages、l2ToolLayerErrorsCarryNoCredentialValues、l5ScannerCorpusStaysDetectable、l4SigningSandboxHidesProcessEnv|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-dangerous-apis.mjs|dangerousIn、dangerousProblems|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-deadline-scan.mjs|deadlineProblems、timerProblems|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
@@ -109,9 +112,10 @@
 |scripts/check-no-comments.mjs|scanText、scanYamlText|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-orphan-exports.mjs|orphanProblems|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-provider-types.mjs|providerTypeProblems、doubleCastProblems|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
+|scripts/check-release-preflight.mjs|（无）|scripts/gates-lib.mjs|
 |scripts/check-settings-spec.mjs|（无）|scripts/gates-lib.mjs、src/errors.ts、src/index.ts、src/quotaStore.ts、src/settings.ts|
 |scripts/check-ui-dictionary.mjs|dictionaryAudit|scripts/gates-lib.mjs、src/client/catalog.ts、src/client/locale.ts、src/errors.ts、src/settings.ts|
-|scripts/check-workflows.mjs|indentOf|scripts/gates-lib.mjs|
+|scripts/check-workflows.mjs|indentOf|scripts/gates-lib.mjs、scripts/module-syntax.mjs、scripts/publish-release.mjs、scripts/release-notes.mjs|
 |scripts/gates-lib.mjs|PUBLIC_AGENT_SKILLS、isPublicAgentFile、lineStarts、yamlCommentLines、lineOf、gateFilesUnder、gateLoadSources、rootOf、JSON_BODY、Skipped、ok、same、equal、OFFLINE_FETCH_STUB、createInvariantRegistry、withRecordingFetch、runChecks|（无）|
 |scripts/gen-code-map.mjs|layerOf、buildMap、renderMap|scripts/module-syntax.mjs|
 |scripts/gen-doc-tables.mjs|（无）|scripts/helpers/client-fixture.mjs、src/catalog.ts、src/client/locale.ts、src/roles.ts、src/settings.ts|
@@ -121,10 +125,11 @@
 |scripts/helpers/run-gates.mjs|discoverGates、readTally、runGate、runGates|（无）|
 |scripts/module-syntax.mjs|parseModule、exportEntries、memberTail、walk、moduleSyntax、functionDefinitions|scripts/gates-lib.mjs|
 |scripts/publish-release.mjs|tagTarget、ensureTag、releaseExists、upsertRelease、latestTag、planRelease|scripts/release-notes.mjs|
-|scripts/release-notes.mjs|BUCKET_ORDER、TYPE_TO_BUCKET、bucketOf、entryLines、analyzeRange、hasFeature、hasUserVisible、nextVersion|（无）|
+|scripts/release-notes.mjs|BUCKET_ORDER、TYPE_TO_BUCKET、parseStableTag、bucketOf、validateCommit、entryLines、analyzeRange、hasFeature、hasUserVisible、nextVersion|e2e/lib/redaction-rules.mjs|
 |scripts/verify-live.mjs|（无）|scripts/verify-live/shared.mjs|
 |scripts/verify-live/features.mjs|FEATURES、default|（无）|
-|scripts/verify-live/shared.mjs|ARTIFACT_ROOT、VERDICT_CODES、TAIL_LINES、TAIL_BYTES、EVIDENCE_BYTES、elapsed、delay、tailLines、redact、lastMatch、evidenceLine、claimOf、artifactDirOf、assertOwnedArtifactPath、resolveClaimSessionPath、removeQuietly、pruneArtifactRoot、finish、exists、resolveDsh、resolvePnpm、runCapture、runLogged、envFor、portOpen、processStartedAt、stopProcess、readSession|e2e/lib/redaction-rules.mjs|
+|scripts/verify-live/shared.mjs|ARTIFACT_ROOT、BUILD_TIMEOUT_MS、RUN_TIMEOUT_MS、INVARIANT_TALLY、REPLAY_TALLY、VERDICT_CODES、TAIL_LINES、TAIL_BYTES、EVIDENCE_BYTES、elapsed、delay、tailLines、redact、lastMatch、evidenceLine、claimOf、artifactDirOf、assertOwnedArtifactPath、resolveClaimSessionPath、removeQuietly、pruneArtifactRoot、finish、exists、resolveDsh、resolvePnpm、runCapture、runLogged、envFor、portOpen、processStartedAt、stopProcess、readSession|e2e/lib/redaction-rules.mjs|
+|scripts/verify.mjs|（无）|scripts/verify-live/shared.mjs|
 
 ## 行为验证
 
@@ -138,10 +143,12 @@
 |e2e/contracts/check-provider-contract.mjs|（无）|e2e/contracts/provider-contract/cases-a.mjs、e2e/contracts/provider-contract/cases-c.mjs、e2e/contracts/provider-contract/cases-d.mjs、e2e/contracts/provider-contract/cases-tools.mjs、scripts/gates-lib.mjs|
 |e2e/contracts/check-quality-pipeline.mjs|（无）|scripts/gates-lib.mjs、src/clean.ts、src/enrich.ts、src/news.ts、src/officialDocs.ts、src/quality.ts、src/summarize.ts、src/technical.ts|
 |e2e/contracts/check-quota-behavior.mjs|（无）|e2e/contracts/fetch-safety/harness.mjs、e2e/contracts/helpers/apply-host.mjs、scripts/gates-lib.mjs、src/credentials.ts、src/freeBudget.ts、src/index.ts、src/providers/crawl4ai.ts、src/providers/shared.ts、src/providers/zhihu.ts、src/quota.ts、src/quotaIdentity.ts、src/quotaStore.ts、src/settings.ts、src/tavilyConfirmation.ts|
+|e2e/contracts/check-replay-parallel.mjs|（无）|scripts/gates-lib.mjs|
 |e2e/contracts/check-routing-tables.mjs|（无）|e2e/contracts/helpers/apply-host.mjs、e2e/contracts/helpers/provider-fixtures.mjs、e2e/lib/offline-guard.mjs、scripts/gates-lib.mjs、src/catalog.ts、src/deadline.ts、src/enrich.ts、src/errors.ts、src/index.ts、src/intent.ts、src/news.ts、src/providerRunner.ts、src/providers/anysearch.ts、src/providers/crawl4ai.ts、src/providers/exa.ts、src/providers/firecrawl.ts、src/providers/http.ts、src/providers/keenable.ts、src/providers/router.ts、src/providers/shared.ts、src/providers/tavily.ts、src/providers/tinyfish.ts、src/providers/zhihu.ts、src/quality.ts、src/query.ts、src/realtime.ts、src/roles.ts、src/routingPolicy.ts、src/settings.ts、src/technical.ts|
 |e2e/contracts/check-scheduling.mjs|（无）|e2e/contracts/helpers/provider-fixtures.mjs、scripts/gates-lib.mjs、src/cache.ts、src/cacheKey.ts、src/errors.ts、src/keyring.ts、src/providerRunner.ts、src/providers/keenable.ts、src/providers/router.ts、src/quota.ts、src/quotaIdentity.ts、src/quotaStore.ts|
 |e2e/contracts/check-tinyfish.mjs|（无）|e2e/contracts/helpers/apply-host.mjs、scripts/gates-lib.mjs、src/cloudPolicy.ts、src/errors.ts、src/freeBudget.ts、src/index.ts、src/providers/router.ts、src/providers/tinyfish.ts、src/quota.ts、src/settings.ts|
 |e2e/contracts/check-ui-contract.mjs|（无）|e2e/contracts/helpers/ui-cases.mjs、scripts/gates-lib.mjs、scripts/helpers/client-fixture.mjs、src/catalog.ts、src/providers/anysearch.ts、src/providers/crawl4ai.ts、src/providers/exa.ts、src/providers/firecrawl.ts、src/providers/http.ts、src/providers/keenable.ts、src/providers/tavily.ts、src/providers/tinyfish.ts、src/providers/zhihu.ts、src/quota.ts、src/settings.ts|
+|e2e/contracts/check-verify.mjs|（无）|scripts/gates-lib.mjs|
 |e2e/contracts/fetch-safety/cases.mjs|c280ManagementTrustsSameOrigin、c281TrustAdmitsAndResetsOnUnload、c282LiteralPublicAddressPinsWithoutDns、c283PinnedResponseKeepsMultiValueHeaders、c284PinnedErrorRemovesAbortListener、c285JoinUrlRefusesNonHttpBase、c286DirectFetchRejectsNonHttpAndBinary、c290RequestJsonUsesPinnedTransportWhenGuarded、c287DirectFetchClassifiesCancellationAndTimeout、c288ResponseReadClassifiesThreeFailures、c289AnySearchClassifiesThreeFailures、c291ToolSeamsRethrowCancellation、c292ZhihuSupplementRethrowsCancellation、c293RouterDeadlineRewritesToFetchTimeout、c294OversizeResponseCancelsBeforeReading、c340ProbeRejectsBeforeAnyExchange|e2e/contracts/fetch-safety/harness.mjs、src/host.ts、src/http.ts、src/pinnedFetch.ts、src/probe.ts、src/providers/anysearchClient.ts、src/providers/router.ts、src/providers/zhihu.ts、src/realtime.ts、src/tools/wire.ts、src/trust.ts|
 |e2e/contracts/fetch-safety/harness.mjs|REAL_FETCH、loopbackFetch、startLoopback、managementRoutes、steppedClock、startManagementServer、withFetch、withLoopback、withManagementServer、withEnv、fakeProvider、htmlResponse、redirectResponse、byteStream、PUBLIC_LOOKUP、httpSettings、providerWith、textResponse、incoming、fakeRequest、routerSettings、trackedStream、erroringStream、abortLike、trustContextFor|src/errors.ts、src/health.ts、src/providers/http.ts|
 |e2e/contracts/fetch-safety/management.mjs|c344DirectFetchFallbackAndCancellation、c345ManagementFailurePayloads、c510RouterTitleAndSiteFetchRethrowsPlainErrors、c512ManagementRoutesDisposeThroughInject、c544ManagementRoutesRateLimitPerRoute、c545QuotaReadingsStayCachedInsideTheWindow|e2e/contracts/fetch-safety/harness.mjs、src/errors.ts、src/providerRunner.ts、src/providers/router.ts、src/quotaIdentity.ts、src/quotaStore.ts|
@@ -165,6 +172,7 @@
 |e2e/lib/redaction-rules.mjs|SECRET_PARAM_SOURCE、isSecretParam|（无）|
 |e2e/lib/run.mjs|parseArgs、select、resolveCaseEnv、invokeCase、runReplayCase、formatLine|e2e/lib/cases.mjs、e2e/lib/harness.mjs、e2e/lib/recorder.mjs|
 |e2e/live.mjs|（无）|e2e/lib/harness.mjs、e2e/lib/run.mjs|
+|e2e/oracles/anysearch-private-matrix.test.mjs|（无）|e2e/contracts/helpers/apply-host.mjs|
 |e2e/record.mjs|recordEnv、recordArgs、recordStartup、main|e2e/lib/harness.mjs、e2e/lib/recorder.mjs、e2e/lib/run.mjs|
-|e2e/replay.mjs|（无）|e2e/lib/recorder.mjs、e2e/lib/run.mjs|
+|e2e/replay.mjs|（无）|e2e/lib/offline-guard.mjs、e2e/lib/recorder.mjs、e2e/lib/run.mjs|
 |e2e/ui-settings.mjs|（无）|scripts/verify-live/shared.mjs|

@@ -6,7 +6,11 @@ import { basename, dirname, isAbsolute, join, normalize, relative, resolve } fro
 import { fileURLToPath } from 'node:url';
 
 import {
+  BUILD_TIMEOUT_MS,
   EVIDENCE_BYTES,
+  INVARIANT_TALLY,
+  REPLAY_TALLY,
+  RUN_TIMEOUT_MS,
   TAIL_LINES,
   VERDICT_CODES,
   artifactDirOf,
@@ -35,12 +39,8 @@ import {
 } from './verify-live/shared.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const BUILD_TIMEOUT_MS = 600_000;
-const RUN_TIMEOUT_MS = 300_000;
 const INSTALL_TIMEOUT_MS = 600_000;
 const DEFAULT_READY_TIMEOUT_MS = 180_000;
-const INVARIANT_TALLY = /^invariant gates: (\d+) scripts, (\d+) passed \/ (\d+) failing \/ (\d+) skipped in (\d+) ms$/u;
-const REPLAY_TALLY = /^e2e replay: (\d+)\/(\d+) passed in (\d+)ms$/u;
 const URL_LINE = /dsh web:\s*(https?:\/\/\S+)/u;
 const LOOPBACK_URL = /(https?:\/\/127\.0\.0\.1:\d+\S*)/u;
 const ADDRESS_IN_USE = /EADDRINUSE|address already in use/iu;
