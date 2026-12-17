@@ -584,13 +584,22 @@ export const SETTINGS_STYLE = `
     flex-direction: column;
   }
 
+  .dshws-key-slot > .dshws-key-actions > button,
+  .dshws-key-slot > .dshws-action > button {
+    white-space: nowrap;
+  }
+
+  .dshws-key-slot > .dshws-action {
+    width: auto;
+    min-width: min-content;
+  }
+
   .dshws-key-slot-tavily {
     align-items: center;
     gap: var(--dshws-space-item);
   }
 
   .dshws-key-slot-tavily > .dshws-action {
-    width: auto;
     flex-direction: row;
     align-items: center;
     flex-wrap: wrap;
@@ -749,8 +758,10 @@ export const SETTINGS_STYLE = `
 }
 .dshws-detail-logo {
   width: 20px;
+  height: 24px;
+}
+.dshws-detail-logo svg {
   height: 20px;
-  margin-top: 0;
 }
 .dshws-detail-titles {
   display: flex;

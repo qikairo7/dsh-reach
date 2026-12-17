@@ -26,7 +26,7 @@ DSH-Reach 以 npm 包 `@qikairo7/dsh-reach` 发布。下面先介绍 npm 安装�
 
 <!-- gen:facts start -->
 
-需要 DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
+需要 DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
 <!-- gen:facts end -->
 
 ### npm 安装
@@ -89,7 +89,7 @@ DSH-Reach is a search and fetch plugin for DeepSeek Harness. It keeps the host `
 
 Install `@qikairo7/dsh-reach` from npm with the commands below. To build from source as a developer, use the steps at the end of this section.
 
-Check the version requirements first. You need DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2`, Node `^22.19.0 || >=24.0.0`, and pnpm 11.28.5.
+Check the version requirements first. You need DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3`, Node `^22.19.0 || >=24.0.0`, and pnpm 11.28.5.
 
 ### Install with npm
 
