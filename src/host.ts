@@ -4,7 +4,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { normalizeHostname } from './domains.ts';
 import { webError } from './errors.ts';
 
-export { hostMatchesDomain, normalizeHostname } from './domains.ts';
+export { hostMatchesDomain } from './domains.ts';
 
 const ALLOW_PRIVATE_ENV = 'DSH_WEB_HTTP_ALLOW_PRIVATE';
 

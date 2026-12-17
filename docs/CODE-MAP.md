@@ -19,7 +19,7 @@
 |src/errors.ts|ProviderError、setWebErrorClass、webError、isSeamError、isAbortLike、hasErrorCode、WebErrorCode、isRecoverable、FailureClass、FAILURE_CLASSES、failureStatus、webErrorCodeForHttpStatus、classifyFailure、canFallbackFailure、errorMessage、toWebError|（无）|
 |src/freeBudget.ts|FreeAccessMode、FreeBudgetGuard、ZhihuKeyPreflightOptions、createZhihuKeyPreflight、KeenableKeyPreflightOptions、createKeenableKeyPreflight、TavilyKeyPreflightOptions、createTavilyKeyPreflight、PrepaidReading、PrepaidKeyPreflightOptions、createPrepaidKeyPreflight|src/deadline.ts、src/errors.ts、src/keenableFree.ts、src/keyring.ts、src/probe.ts、src/providerRunner.ts、src/quota.ts、src/quotaIdentity.ts、src/quotaStore.ts、src/settings.ts、src/tavilyConfirmation.ts、src/text.ts|
 |src/health.ts|ManagementRoutesOptions、SearchHealthOptions、registerProviderManagementRoutes、registerSearchHealthRoute|src/probe.ts、src/routes.ts|
-|src/host.ts|hostMatchesDomain、normalizeHostname、registrableDomain、resolveAllAddresses、privateNetworkAllowed、LookupEntry、PublicUrlOptions、BLOCKED_IPV4_RANGES、isPrivateAddress、assertPublicLiteralHost、requiresDirectFetch、assertPublicHttpUrl|src/domains.ts、src/errors.ts|
+|src/host.ts|hostMatchesDomain、registrableDomain、resolveAllAddresses、privateNetworkAllowed、LookupEntry、PublicUrlOptions、BLOCKED_IPV4_RANGES、isPrivateAddress、assertPublicLiteralHost、requiresDirectFetch、assertPublicHttpUrl|src/domains.ts、src/errors.ts|
 |src/http.ts|ProviderRequestError、isHTTPURL、MAX_RESPONSE_BODY_BYTES、readResponseText、joinURL、requestJSON、requestText|src/errors.ts、src/host.ts、src/pinnedFetch.ts|
 |src/index.ts|name、inject、Config、createProviders、apply|src/cacheKey.ts、src/catalog.ts、src/clean.ts、src/cloudPolicy.ts、src/credentials.ts、src/errors.ts、src/freeBudget.ts、src/health.ts、src/keyring.ts、src/providerRunner.ts、src/providers/anysearch.ts、src/providers/crawl4ai.ts、src/providers/exa.ts、src/providers/firecrawl.ts、src/providers/http.ts、src/providers/keenable.ts、src/providers/router.ts、src/providers/tavily.ts、src/providers/tinyfish.ts、src/providers/zhihu.ts、src/quota.ts、src/quotaIdentity.ts、src/quotaStore.ts、src/settings.ts|
 |src/keenableFree.ts|KEENABLE_MONTHLY_FREE_UNITS、KEENABLE_FREE_SAFETY_MARGIN_UNITS、KeenableUtcMonthWindow、KeenableFreeOperation、KeenableFreeEvaluation、keenableUtcMonthWindow、evaluateKeenableMonthlyFree、fetchKeenableMonthlyUsage、fetchKeenableBilling|src/http.ts、src/quotaIdentity.ts|
@@ -110,7 +110,7 @@
 |scripts/check-invariants.mjs|discoverGates、readTally|scripts/helpers/run-gates.mjs|
 |scripts/check-keyref-ring.mjs|（无）|scripts/gates-lib.mjs、scripts/helpers/fake-provider.mjs、src/catalog.ts、src/credentials.ts、src/errors.ts、src/index.ts、src/keyring.ts、src/providerRunner.ts、src/settings.ts|
 |scripts/check-no-comments.mjs|scanText、scanYamlText|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
-|scripts/check-orphan-exports.mjs|orphanProblems|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
+|scripts/check-orphan-exports.mjs|（无）|scripts/gates-lib.mjs|
 |scripts/check-provider-types.mjs|providerTypeProblems、doubleCastProblems|scripts/gates-lib.mjs、scripts/module-syntax.mjs|
 |scripts/check-release-preflight.mjs|（无）|scripts/gates-lib.mjs|
 |scripts/check-settings-spec.mjs|（无）|e2e/contracts/helpers/ui-cases.mjs、scripts/gates-lib.mjs、src/errors.ts、src/index.ts、src/quotaStore.ts、src/settings.ts|

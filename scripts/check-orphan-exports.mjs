@@ -1,154 +1,162 @@
 #!/usr/bin/env node
 
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gateFilesUnder, gateLoadSources, runChecks } from './gates-lib.mjs';
-import { exportEntries, parseModule, walk } from './module-syntax.mjs';
+import { runChecks } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const KNIP_BIN = fileURLToPath(new URL('../node_modules/knip/bin/knip.js', import.meta.url));
+const REPORT_TYPES = ['files', 'exports', 'types'];
+const SOURCE_EXEMPTIONS = new Set(['src/index.ts:name']);
 
-function gateFileOf(file) {
-  if (/^(?:scripts|e2e\/contracts)\/.*\.mjs$/u.test(file)) return file;
-  return null;
+function normalizeSourceFile(file, root) {
+  if (typeof file !== 'string' || file.length === 0) throw new Error('Knip report contains an invalid file path');
+  return relative(root, resolve(root, file)).replaceAll('\\', '/');
 }
 
-function exportedNames(exports) {
-  const names = [];
-  for (const entry of exports) {
-    if (entry.publicName === 'default' || entry.publicName === '*') continue;
-    if (entry.localName !== null && entry.localName !== entry.publicName) names.push(entry.localName);
-    names.push(entry.publicName);
-  }
-  return names;
+function issueName(issue) {
+  if (typeof issue === 'string' && issue.length > 0) return issue;
+  if (issue !== null && typeof issue === 'object' && typeof issue.name === 'string' && issue.name.length > 0) return issue.name;
+  throw new Error('Knip report contains an invalid issue');
 }
 
-function referenceCounts(entries, names, summaryOf) {
-  const counts = new Map([...names].map((name) => [name, 0]));
-  for (const { file, text } of entries) {
-    for (const [name, count] of summaryOf(file, text).identifiers) {
-      if (counts.has(name)) counts.set(name, counts.get(name) + count);
-    }
+function parseKnipReport(stdout) {
+  let report;
+  try {
+    report = JSON.parse(stdout);
+  } catch (error) {
+    throw new Error(`Knip report is not valid JSON: ${String(error?.message ?? error)}`);
   }
-  return counts;
+  if (report === null || typeof report !== 'object' || !Array.isArray(report.issues)) {
+    throw new Error('Knip report must contain an issues array');
+  }
+  if (report.suppressed?.length > 0) throw new Error(`Knip report contains ${report.suppressed.length} suppressed issue(s)`);
+  return report;
 }
 
-export function orphanProblems({ sources, users, gateSources }) {
-  const summaries = new Map();
-  const summaryOf = (file, text) => {
-    let byText = summaries.get(file);
-    if (byText === undefined) {
-      byText = new Map();
-      summaries.set(file, byText);
-    }
-    let summary = byText.get(text);
-    if (summary !== undefined) return summary;
-    const { parsed } = parseModule(text, file);
-    const exports = exportedNames(exportEntries(parsed));
-    const identifiers = new Map();
-    const seen = new Set();
-    walk(parsed.program, (node) => {
-      if (node.type !== 'Identifier') return;
-      if (seen.has(node.start)) return;
-      seen.add(node.start);
-      identifiers.set(node.name, (identifiers.get(node.name) ?? 0) + 1);
-    });
-    summary = { exports, identifiers };
-    byText.set(text, summary);
-    return summary;
-  };
-  const declarations = new Map();
-  for (const { file, text } of sources) {
-    for (const name of summaryOf(file, text).exports) {
-      if (!declarations.has(name)) declarations.set(name, { count: 0, files: new Set() });
-      const entry = declarations.get(name);
-      entry.count += 1;
-      entry.files.add(file);
-    }
-  }
-  const names = new Set(declarations.keys());
-  const counted = referenceCounts(users, names, summaryOf);
-  const gates = referenceCounts(gateSources, names, summaryOf);
-  const problems = [];
-  for (const [name, entry] of declarations) {
-    if (counted.get(name) > entry.count) continue;
-    if (gates.get(name) > 0) continue;
-    problems.push(`${name} (${[...entry.files].join(', ')}) is exported but unused in src, e2e, or gate scripts`);
-  }
-  return { declarations: declarations.size, problems };
-}
-
-async function audit() {
-  const sourceFiles = await gateFilesUnder(ROOT, 'src', '.ts');
-  const e2eFiles = await gateFilesUnder(ROOT, 'e2e', '.mjs');
-  const gateFiles = [...(await gateFilesUnder(ROOT, 'scripts', '.mjs')), ...(await gateFilesUnder(ROOT, 'e2e/contracts', '.mjs'))].filter(
-    (file) => gateFileOf(file) !== null,
+function runKnip(cwd) {
+  const result = spawnSync(
+    process.execPath,
+    [
+      KNIP_BIN,
+      '--config',
+      'knip.json',
+      '--include',
+      REPORT_TYPES.join(','),
+      '--reporter',
+      'json',
+      '--no-progress',
+      '--no-config-hints',
+      '--no-tag-hints',
+    ],
+    { cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
   );
-  const sources = await gateLoadSources(ROOT, sourceFiles);
-  return orphanProblems({
-    sources,
-    users: [...sources, ...(await gateLoadSources(ROOT, e2eFiles))],
-    gateSources: await gateLoadSources(ROOT, gateFiles),
-  });
+  if (result.error !== undefined) throw result.error;
+  const report = parseKnipReport(result.stdout);
+  if (result.status !== 0 && result.status !== 1) {
+    const details = result.stderr.trim();
+    throw new Error(`Knip exited abnormally with code ${String(result.status)}${details === '' ? '' : ` | ${details}`}`);
+  }
+  if (result.status === 1 && report.issues.length === 0) {
+    throw new Error('Knip exited 1 without reporting an issue');
+  }
+  return report;
+}
+
+function sourceProblems(report, root = ROOT) {
+  const problems = [];
+  for (const entry of report.issues) {
+    const file = normalizeSourceFile(entry.file, root);
+    if (!file.startsWith('src/')) continue;
+    for (const type of REPORT_TYPES) {
+      for (const issue of entry[type] ?? []) {
+        const name = issueName(issue);
+        if (type === 'exports' && SOURCE_EXEMPTIONS.has(`${file}:${name}`)) continue;
+        if (type === 'files') problems.push(`files ${normalizeSourceFile(name, root)}`);
+        else problems.push(`${type} ${file}${Number.isInteger(issue.line) ? `:${issue.line}` : ''} ${name}`);
+      }
+    }
+  }
+  return [...new Set(problems)].sort();
+}
+
+function writeFixtureFile(root, file, text) {
+  const path = resolve(root, file);
+  mkdirSync(resolve(path, '..'), { recursive: true });
+  writeFileSync(path, text);
+}
+
+function fixtureProblems() {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-reach-knip-'));
+  try {
+    writeFixtureFile(root, 'package.json', JSON.stringify({ name: 'orphan-fixture', private: true, type: 'module' }));
+    copyFileSync(resolve(ROOT, 'knip.json'), resolve(root, 'knip.json'));
+    writeFixtureFile(
+      root,
+      'src/index.ts',
+      [
+        "import { DUP } from './same-used.ts';",
+        "import { PRESENT } from './same-orphan.ts';",
+        "import { USED } from './used.ts';",
+        "import { LOCAL_USED } from './same-file.ts';",
+        "export const name = 'orphan-fixture';",
+        'export const entryUnused = USED + DUP + PRESENT + LOCAL_USED;',
+        '',
+      ].join('\n'),
+    );
+    writeFixtureFile(root, 'src/used.ts', 'export const USED = 1;\nexport type ORPHAN_TYPE = string;\n');
+    writeFixtureFile(root, 'src/same-used.ts', 'export const DUP = 1;\n');
+    writeFixtureFile(root, 'src/same-orphan.ts', 'export const DUP = 2;\nexport const PRESENT = 1;\n');
+    writeFixtureFile(root, 'src/same-file.ts', 'export const LOCAL = 1;\nexport const LOCAL_USED = LOCAL + 1;\n');
+    writeFixtureFile(root, 'src/isolated.ts', 'export const ISOLATED = 1;\n');
+    writeFixtureFile(root, 'src/script-consumed.ts', 'export const SCRIPT_VALUE = 1;\n');
+    writeFixtureFile(root, 'src/e2e-consumed.ts', 'export const E2E_VALUE = 1;\n');
+    writeFixtureFile(root, 'src/contract-consumed.ts', 'export const CONTRACT_VALUE = 1;\n');
+    writeFixtureFile(
+      root,
+      'scripts/check-consume.mjs',
+      "import { SCRIPT_VALUE } from '../src/script-consumed.ts';\nconsole.log(SCRIPT_VALUE);\n",
+    );
+    writeFixtureFile(root, 'e2e/use.mjs', "import { E2E_VALUE } from '../src/e2e-consumed.ts';\nconsole.log(E2E_VALUE);\n");
+    writeFixtureFile(
+      root,
+      'e2e/contracts/check-consume.mjs',
+      "import { CONTRACT_VALUE } from '../../src/contract-consumed.ts';\nconsole.log(CONTRACT_VALUE);\n",
+    );
+    return sourceProblems(runKnip(root), root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 const CASES = [
   [
     'C138',
-    async () => {
-      const { declarations, problems } = await audit();
-      if (problems.length > 0) throw new Error(`${problems.length} orphan export(s): ${problems.join(' | ')}`);
-      return `${declarations} exports all have a user or a gate-only allowlist entry`;
+    () => {
+      const problems = sourceProblems(runKnip(ROOT));
+      if (problems.length > 0) throw new Error(`${problems.length} source orphan export(s): ${problems.join(' | ')}`);
+      return 'no source file, value export, or type export is orphaned after the exact src/index.ts name exemption';
     },
   ],
   [
     'C179',
     () => {
-      const sources = [
-        {
-          file: 'src/used.ts',
-          text: 'export const USED = 1;\nexport function READ_BY_E2E() { return USED; }\nexport const ORPHAN = 2;\nexport const GATE_ONLY_VALUE = 3;\n',
-        },
+      const problems = fixtureProblems();
+      const expected = [
+        'exports src/index.ts:6 entryUnused',
+        'exports src/same-orphan.ts:1 DUP',
+        'files src/isolated.ts',
+        'types src/used.ts:2 ORPHAN_TYPE',
       ];
-      const users = [...sources, { file: 'src/other.ts', text: 'import { READ_BY_E2E } from "./used.ts";\n' }];
-      const gateSources = [{ file: 'scripts/check-x.mjs', text: 'const value = GATE_ONLY_VALUE;\n' }];
-      const { problems } = orphanProblems({ sources, users, gateSources });
-      if (problems.length !== 1 || !problems[0].startsWith('ORPHAN (')) {
-        throw new Error(`only the unlisted orphan must be reported, got ${problems.join(' | ') || 'nothing'}`);
-      }
-      const missingGate = orphanProblems({ sources, users, gateSources: [] });
-      if (missingGate.problems.length !== 2 || !missingGate.problems.some((problem) => problem.startsWith('GATE_ONLY_VALUE (')))
-        throw new Error(`an export with no remaining gate reader must be reported, got ${missingGate.problems.join(' | ')}`);
-      const counted = orphanProblems({
-        sources: [{ file: 'src/twice.ts', text: 'export const TWICE = 1;\n' }],
-        users: [
-          { file: 'src/twice.ts', text: 'export const TWICE = 1;\n' },
-          { file: 'src/twice.ts', text: 'const value = TWICE;\n' },
-        ],
-        gateSources: [],
-      });
-      if (counted.problems.length !== 0)
-        throw new Error(`a name used inside its own file must count as used, got ${counted.problems.join(' | ')}`);
-      const coverageSources = [
-        {
-          file: 'src/coverage.ts',
-          text: 'export const CONTRACT_TOP = 1;\nexport const CONTRACT_SUB = 2;\nexport const SCRIPT_HELPER = 3;\nexport const EXCLUDED_READER = 4;\n',
-        },
-      ];
-      const candidates = [
-        { file: 'e2e/contracts/check-top.mjs', text: 'const value = CONTRACT_TOP;\n' },
-        { file: 'e2e/contracts/routing-tables/lib.mjs', text: 'const value = CONTRACT_SUB;\n' },
-        { file: 'scripts/helpers/run-gates.mjs', text: 'const value = SCRIPT_HELPER;\n' },
-        { file: 'e2e/lib/not-a-gate.mjs', text: 'const value = EXCLUDED_READER;\n' },
-      ];
-      const coverage = orphanProblems({
-        sources: coverageSources,
-        users: coverageSources,
-        gateSources: candidates.filter((candidate) => gateFileOf(candidate.file) !== null),
-      });
-      if (coverage.problems.length !== 1 || !coverage.problems[0].startsWith('EXCLUDED_READER ('))
+      if (JSON.stringify(problems) !== JSON.stringify(expected)) {
         throw new Error(
-          `exports read only by scripts or e2e/contracts gates must pass, and a read outside those trees must be reported, got ${coverage.problems.join(' | ') || 'nothing'}`,
+          `Knip fixture must preserve each isolated finding and consumer exemption, got ${problems.join(' | ') || 'nothing'}`,
         );
-      return 'an orphan is caught, a gate-only export is accepted only while a gate reads it, an in-file use passes, and scripts plus e2e/contracts coverage is proven by a negative sample';
+      }
+      return 'real Knip run proves script/e2e consumption, same-name isolation, isolated files, entry exports, types, and the exact host-name exemption';
     },
   ],
 ];

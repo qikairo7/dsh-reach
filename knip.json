@@ -1,0 +1,18 @@
+{
+  "entry": [
+    "src/index.ts",
+    "src/client/index.ts",
+    "scripts/check-*.mjs",
+    "scripts/publish-release.mjs",
+    "scripts/release-notes.mjs",
+    "scripts/verify.mjs",
+    "scripts/verify-live/**/*.mjs",
+    "config/tsdown.config.ts",
+    "e2e/*.mjs",
+    "e2e/contracts/check-*.mjs",
+    "e2e/oracles/**/*.test.mjs"
+  ],
+  "project": ["src/**/*.ts", "scripts/**/*.mjs", "e2e/**/*.mjs", "config/**/*.ts"],
+  "includeEntryExports": true,
+  "ignoreExportsUsedInFile": true
+}
