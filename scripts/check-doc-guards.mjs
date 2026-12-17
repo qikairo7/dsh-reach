@@ -7,7 +7,7 @@ import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { decodeHTMLStrict } from 'entities';
-import GithubSlugger, { slug as githubSlug } from 'github-slugger';
+import GithubSlugger from 'github-slugger';
 import { marked } from 'marked';
 
 import { en as clientEn, zh as clientZh } from '../src/client/locale.ts';
@@ -339,8 +339,7 @@ function checkLinks(files, existing, read = readText) {
         problems.push(`${file}:${link.line} link target is missing: ${link.target}`);
         continue;
       }
-      if (!headingSlugs(targetText).has(githubSlug(decodeSafely(anchor))))
-        problems.push(`${file}:${link.line} anchor is missing: ${link.target}`);
+      if (!headingSlugs(targetText).has(decodeSafely(anchor))) problems.push(`${file}:${link.line} anchor is missing: ${link.target}`);
     }
   }
   return problems;
@@ -673,7 +672,12 @@ const CASES = [
         );
       }
       const anchorSources = new Map([
-        ['guide.md', ['# A < B > C', '# A <span>B</span> &amp; C', '# Numeric &#38; Entity', '# Same', '# Same', '# Same'].join('\n')],
+        [
+          'guide.md',
+          ['# A < B > C', '# A <span>B</span> &amp; C', '# Numeric &#38; Entity', '# Same', '# Same', '# Same', '# A B', '# 中文'].join(
+            '\n',
+          ),
+        ],
         [
           'links.md',
           [
@@ -685,6 +689,10 @@ const CASES = [
             '[bad-angle](guide.md#a-c)',
             '[bad-entity](guide.md#numeric-38-entity)',
             '[bad-duplicate](guide.md#same-3)',
+            '[slug](guide.md#a-b)',
+            '[encoded-chinese](guide.md#%E4%B8%AD%E6%96%87)',
+            '[bad-decoded-space](guide.md#A%20B)',
+            '[bad-case](guide.md#Same)',
           ].join('\n'),
         ],
       ]);
@@ -695,6 +703,8 @@ const CASES = [
           'links.md:6 anchor is missing: guide.md#a-c',
           'links.md:7 anchor is missing: guide.md#numeric-38-entity',
           'links.md:8 anchor is missing: guide.md#same-3',
+          'links.md:11 anchor is missing: guide.md#A%20B',
+          'links.md:12 anchor is missing: guide.md#Same',
         ],
       );
       return 'single-line scalars and JSON strings parse; duplicate keys, empty/null/comment values, multiline YAML, duplicate skill names, missing entries and .agents/ leaks fail; GitHub heading anchors handle literal angle brackets, inline HTML, entities, duplicates and missing targets';
