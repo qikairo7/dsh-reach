@@ -25,18 +25,19 @@ secrets.local.*
 .agents/*
 !.agents/skills/
 .agents/skills/*
-!.agents/skills/dsh-reach-acceptance/
-.agents/skills/dsh-reach-acceptance/*
-!.agents/skills/dsh-reach-acceptance/SKILL.md
-!.agents/skills/dsh-reach-development/
-.agents/skills/dsh-reach-development/*
-!.agents/skills/dsh-reach-development/SKILL.md
+!.agents/skills/dsh-reach-*/
+.agents/skills/dsh-reach-*/*
+!.agents/skills/dsh-reach-*/SKILL.md
+!.agents/skills/dsh-reach-*/references/
+.agents/skills/dsh-reach-*/references/*
+!.agents/skills/dsh-reach-*/references/*.md
 .codex/
 .codegraph/
 .codebase-memory/
 .local/
 /.autocorrectrc
 /.autocorrectignore
+/docs/
 
 node_modules/
 .pnpm-store/

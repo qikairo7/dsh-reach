@@ -112,7 +112,7 @@
 |scripts/check-settings-spec.mjs|（无）|scripts/gates-lib.mjs、src/errors.ts、src/index.ts、src/quotaStore.ts、src/settings.ts|
 |scripts/check-ui-dictionary.mjs|dictionaryAudit|scripts/gates-lib.mjs、src/client/catalog.ts、src/client/locale.ts、src/errors.ts、src/settings.ts|
 |scripts/check-workflows.mjs|indentOf|scripts/gates-lib.mjs|
-|scripts/gates-lib.mjs|PUBLIC_AGENT_SKILLS、lineStarts、yamlCommentLines、lineOf、gateFilesUnder、gateLoadSources、rootOf、JSON_BODY、Skipped、ok、same、equal、OFFLINE_FETCH_STUB、createInvariantRegistry、withRecordingFetch、runChecks|（无）|
+|scripts/gates-lib.mjs|PUBLIC_AGENT_SKILLS、isPublicAgentFile、lineStarts、yamlCommentLines、lineOf、gateFilesUnder、gateLoadSources、rootOf、JSON_BODY、Skipped、ok、same、equal、OFFLINE_FETCH_STUB、createInvariantRegistry、withRecordingFetch、runChecks|（无）|
 |scripts/gen-code-map.mjs|layerOf、buildMap、renderMap|scripts/module-syntax.mjs|
 |scripts/gen-doc-tables.mjs|（无）|scripts/helpers/client-fixture.mjs、src/catalog.ts、src/client/locale.ts、src/roles.ts、src/settings.ts|
 |scripts/helpers/client-fixture.mjs|loadClientDefinition、textOf、findNode、findAll、fieldAnchors、anchorOf、rowOf、saveOf、addKeyOf、selectBackend、revealBackend、settingsSection、refusalOf、revealSetting、stageEdit、openSettingsPage|src/settings.ts|

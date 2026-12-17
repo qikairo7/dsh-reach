@@ -2,13 +2,13 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { en as clientEn, zh as clientZh } from '../src/client/locale.ts';
 import { fencedLines } from './helpers/fences.mjs';
-import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry, PUBLIC_AGENT_SKILLS } from './gates-lib.mjs';
+import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry, PUBLIC_AGENT_SKILLS, isPublicAgentFile } from './gates-lib.mjs';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
 
@@ -18,7 +18,6 @@ const NPM_FORCED = [/^package\.json$/u, /^readme(?:\.[^/]*)?$/iu, /^licen[cs]e(?
 const MUST_SHIP = ['LICENSE', 'README.md', '.github/THIRD_PARTY_NOTICES.md', 'dist/index.js'];
 const SHIPPED_DOCS = new Set(['.github/THIRD_PARTY_NOTICES.md']);
 const ROOT_MARKDOWN = new Set(['AGENTS.md', 'CONTRIBUTING.md', 'README.md']);
-const PUBLIC_AGENT_SKILL_SET = new Set(PUBLIC_AGENT_SKILLS);
 const REQUIRED_DOCS = [
   'README.md',
   'AGENTS.md',
@@ -41,6 +40,7 @@ const OWNER_LINK = /github\.com\/([^/\s"'<>)]+)\/(dsh-reach(?:-next)?)(?:\.git)?
 const OWNER_PLACEHOLDERS = new Set(['YOUR_USERNAME']);
 const UNIT_TEST_DIR = /(?:^|\/)(?:tests?|__tests__|spec)\//u;
 const UNIT_TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+const PACKED_AGENTS = /^\.agents(?:\/|$)/u;
 const E2E_DIR = /(?:^|\/)e2e\//u;
 const PLAN_ARCHIVE_SEGMENT =
   /^(?:plans?|archives?|计划|归档)(?:[-_.]\d{4}(?:[-_.]\d{1,2}(?:[-_.]\d{1,2})?)?|[-_.]\d{6,8}|[-_.]\d{4}q[1-4]|\d{4}(?:\d{2}(?:\d{2})?)?)?$/iu;
@@ -60,6 +60,81 @@ const { invariant, asEntries } = createInvariantRegistry();
 
 function report(problems, message) {
   if (problems.length > 0) throw new Error(`${message} (${problems.slice(0, 8).join(' | ')})`);
+}
+
+function frontMatter(source) {
+  const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(source);
+  if (match === null) return null;
+  const fields = new Map();
+  const seen = new Set();
+  const problems = [];
+  const lines = match[1].split(/\r?\n/u);
+  for (const line of lines) {
+    if (line.trim() === '' || /^\s*#/u.test(line)) continue;
+    if (/^\s/u.test(line)) {
+      problems.push(`multiline values are not supported: ${line.trim()}`);
+      continue;
+    }
+    const entry = /^([A-Za-z0-9_-]+):[ \t]*(.*?)\s*$/u.exec(line);
+    if (entry === null) continue;
+    const [, key, raw] = entry;
+    if (key !== 'name' && key !== 'description') continue;
+    if (seen.has(key)) {
+      problems.push(`${key} is duplicated`);
+      continue;
+    }
+    seen.add(key);
+    let value;
+    if (raw.startsWith('"')) {
+      try {
+        value = JSON.parse(raw);
+      } catch {
+        problems.push(`${key} must be a single-line JSON string`);
+        continue;
+      }
+    } else {
+      if (/^['>|[{]/u.test(raw)) {
+        problems.push(`${key} must be a plain scalar or JSON string`);
+        continue;
+      }
+      value = raw.replace(/(?:^|\s+)#.*$/u, '').trim();
+    }
+    value = value.trim();
+    if (value === '' || /^(?:null|~)$/iu.test(value) || value.startsWith('#')) {
+      problems.push(`${key} must not be empty, null, or a comment`);
+      continue;
+    }
+    fields.set(key, value);
+  }
+  return { fields, problems };
+}
+
+function skillProblems(entries) {
+  const problems = [];
+  const names = new Map();
+  for (const { file, text } of entries) {
+    if (typeof text !== 'string') {
+      problems.push(`${file}: required skill entry is missing`);
+      continue;
+    }
+    const parsed = frontMatter(text);
+    if (parsed === null) {
+      problems.push(`${file}: missing YAML frontmatter`);
+      continue;
+    }
+    problems.push(...parsed.problems.map((problem) => `${file}: ${problem}`));
+    const directory = posix.basename(posix.dirname(file));
+    const name = parsed.fields.get('name') ?? '';
+    const description = parsed.fields.get('description') ?? '';
+    if (name === '') problems.push(`${file}: name is required`);
+    else if (name !== directory) problems.push(`${file}: name ${name} must match directory ${directory}`);
+    if (description === '') problems.push(`${file}: description is required`);
+    if (name !== '') {
+      if (names.has(name)) problems.push(`${file}: duplicate skill name ${name} (also in ${names.get(name)})`);
+      else names.set(name, file);
+    }
+  }
+  return problems;
 }
 
 function readText(file) {
@@ -86,7 +161,10 @@ function existingFiles() {
   return [
     ...rootFiles,
     ...['src', 'scripts', 'e2e', 'config', 'docs', '.github', 'assets', 'locale'].flatMap(filesUnder),
-    ...PUBLIC_AGENT_SKILLS,
+    ...['proofs/CloudIsolation.lean', '.ael/cloud-fetch.k'].filter((file) =>
+      statSync(join(ROOT, file), { throwIfNoEntry: false })?.isFile(),
+    ),
+    ...filesUnder('.agents').filter((file) => isPublicAgentFile(file)),
   ].sort();
 }
 
@@ -212,11 +290,11 @@ function decodeSafely(text) {
   }
 }
 
-function checkLinks(files, existing) {
+function checkLinks(files, existing, read = readText) {
   const cache = new Map();
   const existingSet = new Set(existing);
   const textOf = (file) => {
-    if (!cache.has(file)) cache.set(file, readText(file));
+    if (!cache.has(file)) cache.set(file, read(file));
     return cache.get(file);
   };
   const problems = [];
@@ -278,6 +356,10 @@ invariant('PACKAGE', () => {
     'no Markdown file other than the third-party notices may ride along in the package',
   );
   report(
+    packedPaths.filter((file) => PACKED_AGENTS.test(file)),
+    'the package must not carry .agents/ files',
+  );
+  report(
     packedPaths.filter((file) => /^dist\/.*\.test\.js$/u.test(file)),
     'no test file may ride along in dist/',
   );
@@ -294,7 +376,7 @@ invariant('LAYOUT', () => {
     'root Markdown is limited to README.md, AGENTS.md, and CONTRIBUTING.md',
   );
   const allowed = (file) =>
-    ROOT_MARKDOWN.has(file) || /^docs\/.+\.md$/u.test(file) || PUBLIC_AGENT_SKILL_SET.has(file) || /^\.github\/.+\.md$/u.test(file);
+    ROOT_MARKDOWN.has(file) || /^docs\/.+\.md$/u.test(file) || isPublicAgentFile(file) || /^\.github\/.+\.md$/u.test(file);
   report(
     markdown.filter((file) => !allowed(file)),
     'Markdown lives at the root, under docs/, .agents/skills/, or .github/',
@@ -315,8 +397,8 @@ invariant('PRIVATE_AGENTS', () => {
     .filter(Boolean)
     .map((file) => file.replaceAll('\\', '/'));
   report(
-    tracked.filter((file) => !PUBLIC_AGENT_SKILL_SET.has(file)),
-    'only the two public skills may be tracked under .agents/',
+    tracked.filter((file) => !isPublicAgentFile(file)),
+    'only approved public skill files may be tracked under .agents/',
   );
 });
 
@@ -331,12 +413,12 @@ invariant('PACK_RECURSION', () => {
   const manifest = JSON.parse(readText('package.json'));
   const prepack = manifest.scripts?.prepack ?? '';
   const build = manifest.scripts?.build ?? '';
-  const expectedPublish = ['pnpm build', 'pnpm pack --config.ignore-scripts=true --pack-destination pack'];
+  const expectedPublish = ['pnpm build', 'pnpm pack --config.ignore-scripts=true --pack-destination "$PACK_DIR"'];
   const publishCommands = readText('.github/workflows/publish.yml')
     .split(/\r?\n/u)
     .map((line) => line.trim().replace(/\s+/gu, ' '))
     .filter((line) => /^pnpm (?:build|pack)(?: |$)/u.test(line));
-  assert.deepEqual(publishCommands, expectedPublish, 'publish must build once before scriptless pack');
+  assert.deepEqual(publishCommands, expectedPublish, 'publish must build once before scriptless pack into "$PACK_DIR"');
   assert.ok(!Object.hasOwn(manifest.scripts ?? {}, 'prepare'), 'publish pack must not skip prepare');
   assert.ok(!Object.hasOwn(manifest.scripts ?? {}, 'postpack'), 'publish pack must not skip postpack');
   assert.match(prepack, /^pnpm build$/u, 'prepack must build artifacts without invoking pack');
@@ -347,6 +429,13 @@ invariant('REQUIRED_DOCS', () => {
   report(
     REQUIRED_DOCS.filter((file) => !existsSync(join(ROOT, file))),
     'every required documentation file must exist',
+  );
+});
+
+invariant('SKILLS', () => {
+  report(
+    skillProblems(PUBLIC_AGENT_SKILLS.map((file) => ({ file, text: readText(file) }))),
+    'required skills must exist with matching unique names and non-empty descriptions',
   );
 });
 
@@ -494,4 +583,79 @@ invariant('PLAN_ARCHIVE', () => {
   report(blocked, 'new plan/archive directories must not be version controlled');
 });
 
-await runChecks(asEntries());
+const CASES = [
+  [
+    'DOC_GUARD_BEHAVIOR',
+    () => {
+      const skill = PUBLIC_AGENT_SKILLS.find((file) => file.endsWith('/SKILL.md'));
+      assert.ok(skill, 'public skill list has no SKILL.md entry');
+      const directory = posix.basename(posix.dirname(skill));
+      const reference = `${posix.dirname(skill)}/references/guide.md`;
+      const nested = `${posix.dirname(skill)}/references/deep/guide.md`;
+      const validSkill = `---\nname: ${directory}\ndescription: "Use when checking docs."\n---\n`;
+      const plainSkill = `---\nname: ${directory}\ndescription: Use when checking docs.\n---\n`;
+      assert.deepEqual(skillProblems([{ file: skill, text: validSkill }]), []);
+      assert.deepEqual(skillProblems([{ file: skill, text: plainSkill }]), []);
+      assert.ok(
+        skillProblems([{ file: skill, text: '---\nname: wrong\ndescription: ok\n---\n' }]).some((problem) =>
+          problem.includes(`name wrong must match directory ${directory}`),
+        ),
+      );
+      assert.match(
+        skillProblems([{ file: skill, text: `---\nname: ${directory}\ndescription: ok\ndescription: again\n---\n` }]).join('\n'),
+        /description is duplicated/u,
+      );
+      assert.match(
+        skillProblems([{ file: skill, text: `---\nname: ${directory}\nname: ${directory}\ndescription: ok\n---\n` }]).join('\n'),
+        /name is duplicated/u,
+      );
+      for (const description of ['" "', 'null', '"null"', '~', '# comment', '"# comment"', '>']) {
+        assert.match(
+          skillProblems([{ file: skill, text: `---\nname: ${directory}\ndescription: ${description}\n---\n` }]).join('\n'),
+          /description/u,
+        );
+      }
+      assert.match(
+        skillProblems([{ file: skill, text: `---\nname: ${directory}\ndescription: >\n  folded\n---\n` }]).join('\n'),
+        /multiline values are not supported/u,
+      );
+      assert.match(
+        skillProblems([
+          { file: `.agents/skills/fixture-a/${directory}/SKILL.md`, text: validSkill },
+          { file: `.agents/skills/fixture-b/${directory}/SKILL.md`, text: validSkill },
+        ]).join('\n'),
+        /duplicate skill name/u,
+      );
+      assert.match(skillProblems([{ file: skill, text: null }]).join('\n'), /required skill entry is missing/u);
+      assert.equal(isPublicAgentFile(skill), true);
+      assert.equal(isPublicAgentFile(reference), true);
+      assert.equal(isPublicAgentFile(nested), false);
+      assert.equal(isPublicAgentFile('.agents/workbench/private.md'), false);
+      assert.deepEqual(
+        ['README.md', skill, '.agents/settings.json'].filter((file) => PACKED_AGENTS.test(file)),
+        [skill, '.agents/settings.json'],
+      );
+      const sources = new Map([
+        [skill, '[guide](references/guide.md)\n'],
+        [reference, '[missing](missing.md)\n'],
+      ]);
+      const existing = [...sources.keys()].filter((file) => isPublicAgentFile(file));
+      const linkProblems = checkLinks([skill, reference], existing, (file) => sources.get(file) ?? null);
+      assert.equal(linkProblems.length, 1);
+      assert.ok(linkProblems[0].startsWith(`${reference}:1 `));
+      for (const [target, missing] of [
+        ['proofs/CloudIsolation.lean', 'proofs/missing.lean'],
+        ['.ael/cloud-fetch.k', '.ael/missing.k'],
+      ]) {
+        const links = `[real](../../../../${target})\n[missing](../../../../${missing})`;
+        assert.deepEqual(
+          checkLinks([reference], existingPaths, () => links),
+          [`${reference}:2 link target is missing: ../../../../${missing}`],
+        );
+      }
+      return 'single-line scalars and JSON strings parse; duplicate keys, empty/null/comment values, multiline YAML, duplicate skill names, missing entries and .agents/ leaks fail';
+    },
+  ],
+];
+
+await runChecks([...asEntries(), ...CASES]);

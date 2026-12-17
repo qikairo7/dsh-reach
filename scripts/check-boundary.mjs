@@ -4,14 +4,15 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PUBLIC_AGENT_SKILLS } from './gates-lib.mjs';
+import { isPublicAgentFile, PUBLIC_AGENT_SKILLS } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PR_BASE = 'PR_BASE';
 const REVIEW_EVAL = 'scripts/review-eval';
 const AGENTS = '.agents';
+const LEGACY_PUBLIC_SKILL = /^\.agents\/skills\/dsh-reach-[^/]+\/(?:SKILL\.md|references\/[a-z0-9-]+\.md)$/u;
 const ENV_PROBE = 'BOUNDARY_ENV_PROBE';
 const SELF = fileURLToPath(import.meta.url);
 const PROBE_ENV_STRIP = Object.freeze([
@@ -87,7 +88,7 @@ export function isForbiddenPath(raw) {
   const path = normalizePath(raw);
   if (path === '') return false;
   if (isExempt(path)) return false;
-  if (PUBLIC_AGENT_SKILLS.includes(path)) return false;
+  if (isPublicAgentFile(path)) return false;
   const privateAgentPath = path === AGENTS || path.startsWith(`${AGENTS}/`);
   const privateLocalPath = path === '.local' || path.startsWith('.local/');
   return privateAgentPath || privateLocalPath || path === REVIEW_EVAL || path.startsWith(`${REVIEW_EVAL}/`);
@@ -110,18 +111,42 @@ export function parseNameStatus(text) {
   return entries;
 }
 
-export function pathHits(entries) {
+export function pathHits(entries, symlinks = new Set()) {
   const hits = [];
   for (const entry of entries) {
     const seen = new Set();
-    for (const path of [entry.from, entry.to]) {
+    const removed = entry.status === 'D' || entry.status.startsWith('R');
+    const sides =
+      entry.status === 'D'
+        ? [[entry.from, true]]
+        : [
+            [entry.from, removed],
+            [entry.to, false],
+          ];
+    for (const [path, isRemoved] of sides) {
       const normalized = normalizePath(path);
-      if (seen.has(normalized) || !isForbiddenPath(normalized)) continue;
+      const forbidden = isForbiddenPath(normalized);
+      const symlink = symlinks.has(normalized);
+      if (forbidden && isRemoved && LEGACY_PUBLIC_SKILL.test(normalized)) continue;
+      if (!forbidden && !(symlink && isPublicAgentFile(normalized))) continue;
+      if (seen.has(normalized)) continue;
       seen.add(normalized);
-      hits.push({ path: normalized, status: entry.status });
+      hits.push(symlink ? { path: normalized, status: entry.status, reason: '符号链接' } : { path: normalized, status: entry.status });
     }
   }
   return hits;
+}
+
+function symlinkPaths(text) {
+  const links = new Set();
+  for (const record of String(text).split('\0')) {
+    if (record === '') continue;
+    const tab = record.indexOf('\t');
+    const mode = tab < 0 ? '' : (record.slice(0, tab).split(' ')[0] ?? '');
+    if (!/^[0-7]{6}$/u.test(mode)) throw new Error(`git 模式记录读不懂：${JSON.stringify(record)}`);
+    if (mode === '120000') links.add(normalizePath(record.slice(tab + 1)));
+  }
+  return links;
 }
 
 export function collectBoundary({ cwd = ROOT, mode, base = '' }) {
@@ -135,7 +160,8 @@ export function collectBoundary({ cwd = ROOT, mode, base = '' }) {
           git(mode === 'pr' ? ['diff', '--name-status', '-z', base, 'HEAD'] : ['diff', '--cached', '--name-status', '-z'], cwd),
         );
   if (entries.length === 0) return { changed: 0, hits: [] };
-  const hits = pathHits(entries);
+  const symlinks = symlinkPaths(git(mode === 'pr' ? ['ls-tree', '-r', '-z', 'HEAD'] : ['ls-files', '--stage', '-z'], cwd));
+  const hits = pathHits(entries, symlinks);
   return { changed: entries.length, hits };
 }
 
@@ -166,6 +192,10 @@ function writeFileAt(cwd, path, text) {
 
 function commitAll(cwd, message) {
   git(['-c', `core.excludesFile=${devNull}`, 'add', '-A'], cwd);
+  commitStaged(cwd, message);
+}
+
+function commitStaged(cwd, message) {
   git(
     [
       '-c',
@@ -183,6 +213,16 @@ function commitAll(cwd, message) {
     ],
     cwd,
   );
+}
+
+function stageSymlink(cwd, path, target) {
+  const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+    cwd,
+    env: gitEnvFor(cwd),
+    input: target,
+    encoding: 'utf8',
+  }).trim();
+  git(['update-index', '--add', '--cacheinfo', `120000,${blob},${path}`], cwd);
 }
 
 function temporaryRepository(files) {
@@ -256,6 +296,75 @@ function c566GitBackedScanCoversBothModes() {
     commitAll(clean, 'add public skill');
     assert.deepEqual(scan({ cwd: clean, mode: 'index' }).hits, [], 'the public project skill path stays allowed in the full index');
 
+    const skillDir = posix.dirname(PUBLIC_AGENT_SKILLS[0]);
+    const reference = `${skillDir}/references/guide-1.md`;
+    writeFileAt(clean, reference, '# 公开参考\n');
+    commitAll(clean, 'add public reference');
+    assert.deepEqual(scan({ cwd: clean, mode: 'index' }).hits, [], 'an approved reference stays allowed in the full index');
+
+    const badReference = `${skillDir}/references/Guide.md`;
+    writeFileAt(clean, badReference, '# 未批准参考\n');
+    git(['add', '-f', badReference], clean);
+    const badReferenceScan = scan({ cwd: clean, mode: 'staged' });
+    assert.ok(
+      badReferenceScan.hits.some((hit) => hit.path === badReference),
+      `an unapproved reference must be rejected, got ${JSON.stringify(badReferenceScan.hits)}`,
+    );
+    git(['reset', '--hard', '--quiet'], clean);
+    rmSync(join(clean, badReference), { force: true });
+
+    const beforeRemoval = git(['rev-parse', 'HEAD'], clean).trim();
+    mkdirSync(join(clean, 'docs'), { recursive: true });
+    git(['mv', PUBLIC_AGENT_SKILLS[0], 'docs/retired-skill.md'], clean);
+    assert.deepEqual(scan({ cwd: clean, mode: 'staged' }).hits, [], 'renaming an old public skill out of .agents is allowed');
+    git(['reset', '--hard', '--quiet'], clean);
+    rmSync(join(clean, 'docs'), { recursive: true, force: true });
+
+    const newSkill = '.agents/skills/dsh-reach-next/SKILL.md';
+    mkdirSync(join(clean, '.agents/skills/dsh-reach-next'), { recursive: true });
+    git(['mv', PUBLIC_AGENT_SKILLS[0], newSkill], clean);
+    const renamed = scan({ cwd: clean, mode: 'staged' });
+    assert.deepEqual(
+      renamed.hits.map((hit) => hit.path),
+      [newSkill],
+      'renaming an old skill to an unapproved path must only hit the new path',
+    );
+    git(['reset', '--hard', '--quiet'], clean);
+    rmSync(join(clean, '.agents/skills/dsh-reach-next'), { recursive: true, force: true });
+
+    git(['rm', '--quiet', PUBLIC_AGENT_SKILLS[0]], clean);
+    assert.deepEqual(scan({ cwd: clean, mode: 'staged' }).hits, [], 'removing an old public skill is allowed');
+    commitStaged(clean, 'remove old skill');
+    assert.deepEqual(scan({ cwd: clean, mode: 'pr', base: beforeRemoval }).hits, [], 'an old skill removal stays allowed in PR diff');
+
+    const symlinkRepo = temporaryRepository({ 'README.md': '# 读我\n' });
+    const symlinkBase = git(['rev-parse', 'HEAD'], symlinkRepo).trim();
+    const symlinkReference = `${skillDir}/references/linked.md`;
+    try {
+      stageSymlink(symlinkRepo, symlinkReference, '../../../../README.md');
+      const linkedStaged = scan({ cwd: symlinkRepo, mode: 'staged' });
+      assert.deepEqual(
+        linkedStaged.hits,
+        [{ path: symlinkReference, status: 'A', reason: '符号链接' }],
+        'a staged symlink at an approved reference path must be rejected',
+      );
+      const linkedIndex = scan({ cwd: symlinkRepo, mode: 'index' });
+      assert.deepEqual(
+        linkedIndex.hits.map((hit) => [hit.path, hit.reason]),
+        [[symlinkReference, '符号链接']],
+        'a cached symlink at an approved reference path must be rejected',
+      );
+      commitStaged(symlinkRepo, 'add linked reference');
+      const linkedPr = scan({ cwd: symlinkRepo, mode: 'pr', base: symlinkBase });
+      assert.deepEqual(
+        linkedPr.hits.map((hit) => [hit.path, hit.reason]),
+        [[symlinkReference, '符号链接']],
+        'a PR diff symlink at an approved reference path must be rejected',
+      );
+    } finally {
+      rmSync(symlinkRepo, { recursive: true, force: true });
+    }
+
     writeFileAt(cwd, '.agents/workbench/probe.md', '# 私有工作台\n');
     writeFileAt(cwd, '.agents/workbench/staged-after-head.md', '# 暂存私有文件\n');
     writeFileAt(cwd, 'scripts/review-eval/probe.json', '{}\n');
@@ -314,6 +423,34 @@ function c563NameStatusIsParsed() {
   );
   const deleted = pathHits(parseNameStatus('D\0scripts/review-eval/cases.json\0'));
   assert.deepEqual(deleted, [{ path: 'scripts/review-eval/cases.json', status: 'D' }], '删除的评估集文件要命中');
+  const [skill, secondSkill] = PUBLIC_AGENT_SKILLS;
+  const skillDir = posix.dirname(skill);
+  assert.deepEqual(pathHits(parseNameStatus(`D\0${skill}\0`)), [], '旧公开 skill 允许删除');
+  assert.deepEqual(pathHits(parseNameStatus(`R100\0${skill}\0docs/retired-skill.md\0`)), [], '旧公开 skill 允许重命名到受保护目录之外');
+  assert.deepEqual(pathHits(parseNameStatus(`A\0${skillDir}/references/guide-2.md\0`)), [], '公开 skill 下新增单层正常参考应放行');
+  assert.deepEqual(
+    pathHits(parseNameStatus(`R100\0${skill}\0.agents/skills/dsh-reach-next/SKILL.md\0`)).map((hit) => hit.path),
+    ['.agents/skills/dsh-reach-next/SKILL.md'],
+    '重命名为未批准 skill 时只拦截新路径',
+  );
+  assert.deepEqual(
+    pathHits(parseNameStatus('D\0.agents/skills/dsh-reach-retired/SKILL.md\0')),
+    [],
+    '未列入当前清单的旧 dsh-reach skill 也允许移除',
+  );
+  assert.deepEqual(
+    pathHits(parseNameStatus('R100\0.agents/skills/dsh-reach-retired/SKILL.md\0.agents/skills/dsh-reach-new/SKILL.md\0')).map(
+      (hit) => hit.path,
+    ),
+    ['.agents/skills/dsh-reach-new/SKILL.md'],
+    '旧 skill 重命名到未批准路径仍要拦截',
+  );
+  assert.deepEqual(
+    pathHits(parseNameStatus('D\0.agents/skills/private-third/SKILL.md\0')).map((hit) => hit.path),
+    ['.agents/skills/private-third/SKILL.md'],
+    '非旧公开 skill 的私有路径删除仍要命中',
+  );
+  assert.equal(secondSkill.startsWith('.agents/skills/dsh-reach-'), true, '第二份公开 skill 保持在粗筛命名下');
   const spaced = pathHits(parseNameStatus('M\0scripts/review-eval/probe file.json\0'));
   assert.equal(spaced.length, 1, '带空格的路径照常命中');
   assert.throws(() => parseNameStatus('?'), /状态读不懂/u, '坏状态要报错');
@@ -343,14 +480,41 @@ function c564PathsAreNormalized() {
   ]) {
     assert.equal(isForbiddenPath(path), false, `${path} 不应命中`);
   }
-  assert.equal(isForbiddenPath('.agents/skills/dsh-reach-development/SKILL.md'), false, 'public project skills are allowed');
-  assert.equal(isForbiddenPath('.agents/skills/dsh-reach-acceptance/SKILL.md'), false, 'the second public project skill is allowed');
-  assert.equal(isForbiddenPath('.agents/skills/private-third/SKILL.md'), true, 'a third private skill must be rejected');
+  const verify = '.agents/skills/dsh-reach-verify/SKILL.md';
+  assert.ok(PUBLIC_AGENT_SKILLS.includes(verify), `${verify} must be a public skill entry`);
+  for (const skill of PUBLIC_AGENT_SKILLS) {
+    const dir = posix.dirname(skill);
+    assert.equal(isPublicAgentFile(skill), true, `${skill} is a public skill entry`);
+    assert.equal(isForbiddenPath(skill), false, `${skill} stays allowed`);
+    const names = skill === verify ? ['oracles', 'formal-verification', 'evidence'] : ['guide', 'guide-2', '123'];
+    for (const name of names) {
+      const reference = `${dir}/references/${name}.md`;
+      assert.equal(isPublicAgentFile(reference), true, `${reference} is a valid single-level reference`);
+      assert.equal(isForbiddenPath(reference), false, `${reference} stays allowed`);
+    }
+    for (const bad of [
+      ...(skill === verify ? [`${dir}/references/guide.md`, `${dir}/references/oracles-extra.md`] : []),
+      `${dir}/references/Guide.md`,
+      `${dir}/references/guide_2.md`,
+      `${dir}/references/guide.v2.md`,
+      `${dir}/references/nested/guide.md`,
+      `${dir}/references/SKILL.md`,
+      `${dir}/references/guide.txt`,
+      `${dir}/references/../SKILL.md`,
+      `${dir}/scripts/run.mjs`,
+      `${dir}/extra.md`,
+    ]) {
+      assert.equal(isPublicAgentFile(bad), false, `${bad} must not be a public agent file`);
+      assert.equal(isForbiddenPath(bad), true, `${bad} must be rejected by the boundary`);
+    }
+  }
+  assert.equal(isPublicAgentFile('.agents/skills/private-third/references/guide.md'), false, 'private references stay rejected');
   assert.equal(
-    isForbiddenPath('.agents/skills/dsh-reach-development/extra.md'),
+    isForbiddenPath('.agents/skills/private-third/references/guide.md'),
     true,
-    'a non-skill file inside a public skill directory must be rejected',
+    'a reference under an unapproved skill must be rejected',
   );
+  assert.equal(isForbiddenPath('.agents/skills/private-third/SKILL.md'), true, 'a third private skill must be rejected');
   assert.equal(isForbiddenPath('.local/LESSONS.md'), true, 'the local lessons file must be rejected');
   assert.equal(isForbiddenPath('.local'), true, 'the local directory itself must be rejected');
   for (const path of ['.agents', '.agents/x', './.agents/x', '.agents\\workbench\\probe.md', '.agents//workbench/probe.md']) {
@@ -362,7 +526,7 @@ function c564PathsAreNormalized() {
   assert.equal(normalizePath('.//scripts\\review-eval//x'), 'scripts/review-eval/x', '反斜杠、./ 与 // 都要归一');
   assert.deepEqual(EXEMPT, [], '豁免清单默认是空数组');
   assert.ok(Object.isFrozen(EXEMPT), '豁免清单冻结，调用方不能放宽');
-  return '反斜杠、./、// 先归一，评估集、工作台、.local 与非公开技能整目录命中，两个公开技能放行，近似前缀不误报，豁免清单冻结且为空';
+  return '路径归一后仅放行公开技能及允许的参考文件，dsh-reach-verify 只允许三份参考文件，豁免清单冻结且为空';
 }
 
 function c562RealScan() {
