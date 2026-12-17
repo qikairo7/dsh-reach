@@ -131,6 +131,7 @@
 |scripts/module-syntax.ts|SyntaxNode、ParsedModule、ExportEntry、SyntaxEdge、ModuleSyntax、FunctionDefinition、parseModule、exportEntries、memberTail、walk、moduleSyntax、functionDefinitions|scripts/gates-lib.ts|
 |scripts/publish-release.ts|tagTarget、ensureTag、releaseExists、upsertRelease、latestTag、planRelease|scripts/release-notes.ts|
 |scripts/release-notes.ts|BUCKET_ORDER、TYPE_TO_BUCKET、parseStableTag、bucketOf、validateCommit、entryLines、analyzeRange、hasFeature、hasUserVisible、nextVersion|e2e/lib/redaction-rules.ts|
+|scripts/verify-dshq.ts|（无）|（无）|
 |scripts/verify-live.ts|（无）|scripts/verify-live/shared.ts|
 |scripts/verify-live/features.ts|FEATURES、default|（无）|
 |scripts/verify-live/shared.ts|ARTIFACT_ROOT、BUILD_TIMEOUT_MS、RUN_TIMEOUT_MS、INVARIANT_TALLY、REPLAY_TALLY、VERDICT_CODES、Verdict、RunResult、RunOptions、RunLoggedResult、ResolvedDsh、ResolvedPnpm、TAIL_LINES、TAIL_BYTES、EVIDENCE_BYTES、elapsed、delay、tailLines、redact、lastMatch、evidenceLine、claimOf、artifactDirOf、assertOwnedArtifactPath、resolveClaimSessionPath、removeQuietly、pruneArtifactRoot、finish、exists、resolveDsh、resolvePnpm、runCapture、runLogged、envFor、portOpen、processStartedAt、stopProcess、readSession|e2e/lib/redaction-rules.ts|

@@ -2,3 +2,6 @@ minimumReleaseAge: 0
 
 allowBuilds:
   esbuild: false
+
+patchedDependencies:
+  '@dshq/core@2.1.3': patches/@dshq__core@2.1.3.patch
