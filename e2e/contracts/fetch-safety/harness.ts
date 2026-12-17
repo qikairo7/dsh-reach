@@ -17,7 +17,7 @@ import type { AutoFetchProvider, AutoSearchProvider } from '../../../src/provide
 type HttpProviderOptions = ConstructorParameters<typeof HttpFetchProvider>[0];
 type HttpRouterSettings = ReturnType<HttpProviderOptions['settings']>;
 type HttpLookup = NonNullable<HttpProviderOptions['lookup']>;
-type PinnedFetchOptions = Parameters<NonNullable<HttpProviderOptions['fetch']>>[1];
+type PinnedFetchOptions = NonNullable<Parameters<NonNullable<HttpProviderOptions['fetch']>>[1]>;
 type RouteRegistration = Parameters<Context['webServer']['register']>[0];
 type SearchRegistry = ConstructorParameters<typeof AutoSearchProvider>[0]['providers'];
 type FetchRegistry = ConstructorParameters<typeof AutoFetchProvider>[0]['providers'];
@@ -151,7 +151,7 @@ export function managementRoutes(options: ManagementHarnessOptions = {}): Manage
     get(name) {
       if (name !== 'connection') return undefined;
       return {
-        admit(_request) {
+        admit(_request: unknown) {
           state.calls += 1;
           if (state.decision instanceof Error) throw state.decision;
           return state.decision;

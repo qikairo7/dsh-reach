@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import http from 'node:http';
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import https from 'node:https';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -91,6 +91,15 @@ interface ManagementPayload {
 
 type ProviderLookup = NonNullable<Parameters<typeof providerWith>[1]>;
 type ProviderAddresses = Awaited<ReturnType<typeof PUBLIC_LOOKUP>>;
+type PinnedFetchOptions = NonNullable<Parameters<typeof fetchPinned>[1]>;
+
+interface RecordedHop {
+  url: string;
+  addresses: PinnedFetchOptions['addresses'];
+  viaHostProxy: PinnedFetchOptions['viaHostProxy'];
+}
+
+type AnySearchSettings = ReturnType<ConstructorParameters<typeof AnySearchProvider>[0]['settings']>;
 
 const payloadOf = async (response: Response): Promise<ManagementPayload> => (await response.json()) as ManagementPayload;
 
@@ -144,7 +153,9 @@ export async function a9HttpHelpersOwnTheWirePolicy() {
   await withFetch(
     (_url, init) =>
       new Promise((_accept, reject) => {
-        init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'TimeoutError')), { once: true });
+        const signal = init?.signal;
+        assert.ok(signal !== undefined && signal !== null, 'requestJSON 超时测试必须传入取消信号');
+        signal.addEventListener('abort', () => reject(new DOMException('aborted', 'TimeoutError')), { once: true });
       }),
     async () => {
       await assert.rejects(
@@ -251,9 +262,9 @@ export async function a9HttpHelpersOwnTheWirePolicy() {
 }
 
 export async function b1EveryHopValidatesAndPins() {
-  const requests = [];
-  const lookups = [];
-  const lookup = async (hostname) => {
+  const requests: RecordedHop[] = [];
+  const lookups: string[] = [];
+  const lookup: ProviderLookup = async (hostname) => {
     lookups.push(hostname);
     return [{ address: `93.184.216.${50 + lookups.length}`, family: 4 }];
   };
@@ -386,7 +397,7 @@ export async function b5AddressGuardTable() {
   ];
   for (const [address, blocked] of samples) {
     const family = address.includes(':') ? 6 : 4;
-    const seen = [];
+    const seen: Array<PinnedFetchOptions['addresses']> = [];
     let requested = false;
     const provider = providerWith(
       async (_url, init) => {
@@ -451,8 +462,8 @@ export async function b5AddressGuardTable() {
   assert.equal(rebindRequested, false, 'DNS 改绑后一次都不许发');
   const { readdir } = await import('node:fs/promises');
   const { join } = await import('node:path');
-  const holders = [];
-  const walk = async (dir) => {
+  const holders: string[] = [];
+  const walk = async (dir: string): Promise<void> => {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) await walk(full);
@@ -476,7 +487,7 @@ export async function b6EscapeHatchReleasesTheGuard() {
   ];
   for (const [value, url, allowed] of cases) {
     await withEnv('DSH_WEB_HTTP_ALLOW_PRIVATE', value, async () => {
-      const seen = [];
+      const seen: PinnedFetchOptions[] = [];
       let requested = false;
       const provider = providerWith(async (_url, init) => {
         requested = true;
@@ -503,6 +514,7 @@ export async function b7PinnedLookupAndTransport() {
   const captured = fakeRequest();
   await fetchPinned('http://example.com/', { addresses: [{ address: '93.184.216.34', family: 4 }], request: captured.request });
   const { lookup } = captured.options;
+  assert.ok(lookup !== undefined, '钉住的 fetchPinned 必须设置 lookup');
   const many = await new Promise((accept, reject) =>
     lookup('example.com', { all: true }, (error, value) => (error ? reject(error) : accept(value))),
   );
@@ -560,6 +572,7 @@ export async function b7PinnedLookupAndTransport() {
   });
   const response = await pending;
   controller.abort(new DOMException('stop', 'AbortError'));
+  assert.ok(response.body !== null, '响应必须带正文');
   const outcome = await response.body
     .getReader()
     .read()
@@ -628,11 +641,12 @@ export async function c15DnsRebindingIsRejected() {
 }
 
 export async function c16RedirectChain() {
-  let origin;
+  let origin: string | undefined;
   await withLoopback(
     (request, response) => {
       const hop = Number(/(\d+)/u.exec(new URL(request.url ?? '/', 'http://127.0.0.1').pathname)?.[1] ?? 0);
       if (hop < 4) {
+        assert.ok(origin !== undefined, '回环服务地址尚未就绪');
         response.writeHead(302, { location: `${origin}/h${hop + 1}` });
         response.end();
         return;
@@ -641,13 +655,14 @@ export async function c16RedirectChain() {
       response.end('<html><body>final page</body></html>');
     },
     async (server) => {
-      origin = server.origin;
+      const base = server.origin;
+      origin = base;
       await withEnv('DSH_WEB_HTTP_ALLOW_PRIVATE', '1', async () => {
         const provider = new HttpFetchProvider({ settings: () => httpSettings({ requestTimeoutMs: 5_000 }), lookup: PUBLIC_LOOKUP });
-        const result = await provider.fetch({ url: `${origin}/h1` });
+        const result = await provider.fetch({ url: `${base}/h1` });
         assert.equal(result.statusCode, 200);
         assert.match(result.body.content, /final page/u);
-        assert.equal(result.url, `${origin}/h4`);
+        assert.equal(result.url, `${base}/h4`);
       });
     },
   );
@@ -766,9 +781,10 @@ export async function c22FetchEntryRejectsLiterals() {
 }
 
 export async function c127RequestJSONPublicCheckIsOptIn() {
-  const hits = [];
+  const hits: string[] = [];
   await withLoopback(
     (request, response) => {
+      assert.ok(request.url !== undefined, '回环请求必须带 URL');
       hits.push(request.url);
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ ok: true }));
@@ -808,7 +824,7 @@ export async function c127RequestJSONPublicCheckIsOptIn() {
   );
 }
 
-function anysearchSettings(baseURL) {
+function anysearchSettings(baseURL: string): AnySearchSettings {
   return {
     anysearch: { enabled: true, baseURL, cleanContent: false },
     languageRouting: false,
@@ -818,11 +834,11 @@ function anysearchSettings(baseURL) {
   };
 }
 
-function anysearchProvider(baseURL, settings = anysearchSettings(baseURL)) {
+function anysearchProvider(baseURL: string, settings: AnySearchSettings = anysearchSettings(baseURL)) {
   return new AnySearchProvider({ settings: () => settings, resolveKey: async () => undefined });
 }
 
-function sendOversizeBody(response, total, withContentLength) {
+function sendOversizeBody(response: ServerResponse, total: number, withContentLength: boolean) {
   if (withContentLength) response.writeHead(200, { 'content-type': 'application/json', 'content-length': String(total) });
   else response.writeHead(200, { 'content-type': 'application/json' });
   const chunk = Buffer.alloc(1_000_000, 0x20);
@@ -849,21 +865,23 @@ export async function c128AnySearchResponseBudget() {
   await withLoopback(
     (request, response) => {
       response.on('error', () => {});
-      if (request.url.startsWith('/small/v1/extract')) {
+      const path = request.url;
+      assert.ok(path !== undefined, '回环请求必须带 URL');
+      if (path.startsWith('/small/v1/extract')) {
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(extractBody);
         return;
       }
-      if (request.url.startsWith('/small/v1/search')) {
+      if (path.startsWith('/small/v1/search')) {
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(searchBody);
         return;
       }
-      if (request.url.startsWith('/mid/')) {
+      if (path.startsWith('/mid/')) {
         sendOversizeBody(response, 2_500_000, false);
         return;
       }
-      if (request.url.startsWith('/large/')) {
+      if (path.startsWith('/large/')) {
         sendOversizeBody(response, 10_500_000, true);
         return;
       }
@@ -996,7 +1014,7 @@ export async function c70SigningSandboxRefusesHostReach(root = resolve('.')) {
 
 export async function retiredAdapterPathRegression() {
   const root = await mkdtemp(resolve(tmpdir(), 'dsh-retired-paths-'));
-  const put = async (file) => {
+  const put = async (file: string): Promise<void> => {
     const path = resolve(root, file);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, "export const label = 'x xhs providers/x.js tools/xhs/vm.ts';\n");
@@ -1052,7 +1070,7 @@ export async function c589AnySearchInvalidEchoStopsFallback() {
   const extract = 'https://api.anysearch.com/v1/extract';
   const ordinary = 'Synthetic article with enough visible text to pass the cloud page check.';
   const restricted = '访问受限。当前页面暂时无法访问，请联系站点管理员确认访问权限，或稍后再试。';
-  async function run(data) {
+  async function run(data: unknown) {
     const { fetch } = mountPlugin({
       config: {
         httpEnabled: false,
@@ -1065,11 +1083,15 @@ export async function c589AnySearchInvalidEchoStopsFallback() {
     });
     const { calls, value } = await withRecordingFetch(
       async () => {
+        const auto = fetch.get('auto');
+        assert.ok(auto !== undefined && auto.fetch !== undefined, 'auto fetch provider 必须注册');
+        const fetchPage = auto.fetch.bind(auto);
         try {
-          await fetch.get('auto').fetch({ url: target });
+          await fetchPage({ url: target });
           return { code: 'success' };
         } catch (error) {
-          return { code: error.code, message: error.message, cause: error.cause };
+          const failure = caughtError(error);
+          return { code: failure.code, message: failure.message, cause: failure.cause };
         }
       },
       {
@@ -1087,12 +1109,15 @@ export async function c589AnySearchInvalidEchoStopsFallback() {
   });
   const challenge = await run({ url: target, content: restricted.repeat(2) });
   assert.equal(challenge.code, 'WEB_BLOCKED_URL');
+  assert.ok(typeof challenge.message === 'string', '挑战页阻断必须带 message');
   assert.match(challenge.message, /challenge or login page/u);
   assert.deepEqual(challenge.requests, [extract]);
   for (const content of [ordinary, restricted]) {
     for (const url of ['https://93.184.216.34/other', 'https://[bad', 'ftp://93.184.216.34/start', 'http://127.0.0.1/', null, 42]) {
       const { code, message, cause, requests } = await run({ url, content });
       assert.deepEqual({ code, requests }, { code: 'WEB_BLOCKED_URL', requests: [extract] });
+      assert.ok(cause !== undefined, '阻断错误必须带 cause');
+      assert.ok(typeof message === 'string', '阻断错误必须带 message');
       assert.equal(cause.code, 'WEB_BLOCKED_URL');
       assert.doesNotMatch(message, /challenge|login|https?:\/\//iu);
       assert.match(message, /blocked by safety policy/u);

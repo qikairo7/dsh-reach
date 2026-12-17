@@ -2,7 +2,7 @@
 
 import { fileURLToPath } from 'node:url';
 import { gateFilesUnder, gateLoadSources, lineOf, runChecks } from './gates-lib.ts';
-import { memberTail, parseModule, walk } from './module-syntax.ts';
+import { memberTail, parseModule, walk, type SyntaxNode } from './module-syntax.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BUILTINS = new Set([
@@ -23,13 +23,16 @@ const BUILTINS = new Set([
 ]);
 const HTML_ALLOWLIST = new Map([['src/client/page.ts', /^\s*dangerouslySetInnerHTML:\s*\{\s*__html:\s*backend\.logo\s*\}/u]]);
 
-function stringBodyOf(node) {
+type CallLikeNode = Extract<SyntaxNode, { type: 'CallExpression' | 'NewExpression' }>;
+
+function stringBodyOf(node: CallLikeNode): boolean {
   if (node.arguments.length === 0) return false;
   const argument = node.arguments[0];
   return (argument.type === 'Literal' && typeof argument.value === 'string') || argument.type === 'TemplateLiteral';
 }
 
-function isDocumentWriteTarget(member) {
+function isDocumentWriteTarget(member: SyntaxNode | null | undefined): boolean {
+  if (member?.type !== 'MemberExpression') return false;
   if (memberTail(member) !== 'write') return false;
   const object = member.object;
   if (object.type === 'Identifier') return object.name === 'document';
@@ -38,8 +41,8 @@ function isDocumentWriteTarget(member) {
   );
 }
 
-export function dangerousIn(file, text) {
-  const found = [];
+export function dangerousIn(file: string, text: string): string[] {
+  const found: string[] = [];
   const { parsed, starts } = parseModule(text, file);
   walk(parsed.program, (node, ancestors) => {
     if (node.type === 'CallExpression' || node.type === 'NewExpression') {
@@ -107,15 +110,15 @@ export function dangerousIn(file, text) {
   return found;
 }
 
-export async function dangerousProblems() {
-  const problems = [];
+export async function dangerousProblems(): Promise<string[]> {
+  const problems: string[] = [];
   for (const { file, text } of await gateLoadSources(ROOT, await gateFilesUnder(ROOT, 'src', '.ts'))) {
     problems.push(...dangerousIn(file, text));
   }
   return problems;
 }
 
-const CORPUS = [
+const CORPUS: Array<readonly [string, string, number]> = [
   ['eval() in a string literal', 'const note = "eval(x)";\n', 0],
   ['eval() in a comment', '// eval(x)\n', 0],
   ['a real eval() call', 'eval(code);\n', 1],
@@ -137,7 +140,7 @@ const CORPUS = [
   ['a prototype call with a property', 'Object.prototype.Y(map);\n', 0],
 ];
 
-let sourceAudit;
+let sourceAudit: Promise<string[]> | undefined;
 const audit = () => (sourceAudit ??= dangerousProblems());
 
 const CASES = [

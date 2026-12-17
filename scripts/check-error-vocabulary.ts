@@ -5,8 +5,6 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { analyze } from '@typescript-eslint/scope-manager';
-
 import type { WebSearchProvider, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 
 import { FAILURE_CLASSES, classifyFailure, isRecoverable, isSeamError, toWebError, webError } from '../src/errors.ts';
@@ -18,7 +16,7 @@ import { ProviderRunner } from '../src/providerRunner.ts';
 import type { RunnerSettings } from '../src/providerRunner.ts';
 import { fakeSearchProvider } from './helpers/fake-provider.ts';
 import { lineOf, runChecks, OFFLINE_FETCH_STUB } from './gates-lib.ts';
-import { parseModule, walk } from './module-syntax.ts';
+import { parseModule, walk, type ModuleSyntax, type SyntaxNode } from './module-syntax.ts';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
 
@@ -33,15 +31,6 @@ const BARE_ERROR_NAMES = new Set([
   'AggregateError',
 ]);
 const GLOBAL_OBJECT_NAMES = new Set(['globalThis', 'global', 'window']);
-const FUNCTION_NODE_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
-const TRANSPARENT_NODE_TYPES = new Set([
-  'ParenthesizedExpression',
-  'TSAsExpression',
-  'TSSatisfiesExpression',
-  'TSNonNullExpression',
-  'TSTypeAssertion',
-  'ChainExpression',
-]);
 const SHARED_PROVIDER_OPERATION_SOURCE = /(?:^|\/)shared\.[cm]?[jt]s$/u;
 
 export const EXPECTED_CLASS_BY_CODE = Object.freeze({
@@ -62,9 +51,9 @@ export const EXPECTED_CLASS_BY_CODE = Object.freeze({
 
 const TERMINAL_CODES = Object.freeze(['WEB_ABORTED', 'WEB_INVALID_URL', 'WEB_PRIVATE_URL']);
 
-export async function collect(dir) {
-  const found = [];
-  const walk = async (current) => {
+export async function collect(dir: string): Promise<string[]> {
+  const found: string[] = [];
+  const walk = async (current: string): Promise<void> => {
     const entries = await readdir(current, { withFileTypes: true });
     for (const entry of entries) {
       const full = join(current, entry.name);
@@ -76,7 +65,7 @@ export async function collect(dir) {
   return found.sort();
 }
 
-async function withFetch(impl, fn) {
+async function withFetch<T>(impl: typeof fetch, fn: () => T | Promise<T>): Promise<Awaited<T>> {
   const original = globalThis.fetch;
   globalThis.fetch = impl;
   try {
@@ -86,27 +75,27 @@ async function withFetch(impl, fn) {
   }
 }
 
-function jsonResponse(body, status = 200, headers = {}) {
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json', ...headers },
   });
 }
 
-function codedError(code, message = 'boom') {
+function codedError(code: string, message = 'boom'): ReturnType<typeof webError> {
   return webError(message, code);
-}
-
-function rawCodedError(code, message = 'boom') {
-  return Object.assign(new Error(message), { code });
-}
-
-function propertyOf(value: unknown, key: string): unknown {
-  return value !== null && typeof value === 'object' && key in value ? (value as Record<string, unknown>)[key] : undefined;
 }
 
 interface CodedError extends Error {
   code: string;
+}
+
+function rawCodedError(code: string, message = 'boom'): CodedError {
+  return Object.assign(new Error(message), { code });
+}
+
+function propertyOf(value: unknown, key: string): unknown {
+  return value !== null && typeof value === 'object' ? Reflect.get(value, key) : undefined;
 }
 
 function isCodedError(error: unknown): error is CodedError {
@@ -205,7 +194,7 @@ function a11EveryCodeIsClassified() {
 export async function a12TerminalCodes() {
   for (const code of TERMINAL_CODES) assert.equal(isRecoverable(codedError(code)), false, `${code} 必须终止`);
   assert.equal(isRecoverable(Object.assign(new Error('x'), { name: 'AbortError' })), false, 'AbortError 必须终止');
-  const recoverable = [];
+  const recoverable: Array<[string, boolean]> = [];
   for (const code of Object.keys(EXPECTED_CLASS_BY_CODE)) {
     if (!TERMINAL_CODES.includes(code)) recoverable.push([code, isRecoverable(codedError(code))]);
   }
@@ -566,17 +555,117 @@ run();
 `,
       expected: ['fixture.ts:4'],
     },
+    {
+      name: 'hoisted synchronous helper declared after providerOperation call',
+      source: `import { providerOperation } from './shared.ts';
+providerOperation({
+  map: (value) => normalize(value),
+});
+function normalize(value) {
+  if (!value) throw new TypeError('missing');
+  return value;
+}
+`,
+      expected: [],
+    },
+    {
+      name: 'hoisted function named Error shadows the global constructor',
+      source: `function fail() {
+  throw new Error('local');
+}
+function Error(message) {
+  return { message };
+}
+`,
+      expected: [],
+    },
+    {
+      name: 'hoisted var binding named Error shadows the global constructor',
+      source: `throw new Error('before');
+var Error = SafeError;
+`,
+      expected: [],
+    },
+    {
+      name: 'block-local Error shadow ends at the block boundary',
+      source: `const SafeError = class {};
+{
+  const Error = SafeError;
+  throw new Error('safe');
+}
+throw new Error('bare');
+`,
+      expected: ['fixture.ts:6'],
+    },
+    {
+      name: 'parameter named Error shadows only inside its function',
+      source: `function fail(Error) {
+  throw new Error('parameter');
+}
+throw new Error('bare');
+`,
+      expected: ['fixture.ts:4'],
+    },
+    {
+      name: 'parameter named globalThis shadows only inside its function',
+      source: `function fail(globalThis) {
+  throw new globalThis.Error('shadowed');
+}
+function bare() {
+  throw new globalThis.Error('bare');
+}
+`,
+      expected: ['fixture.ts:5'],
+    },
+    {
+      name: 'parameter shadows imported providerOperation',
+      source: `import { providerOperation } from './shared.ts';
+function run(providerOperation) {
+  providerOperation({
+    map: (value) => {
+      throw new Error(value);
+    },
+  });
+}
+`,
+      expected: ['fixture.ts:5'],
+    },
+    {
+      name: 'destructured catch binding named Error shadows the global constructor',
+      source: `try {
+  run();
+} catch ({ Error }) {
+  throw new Error('caught property');
+}
+`,
+      expected: [],
+    },
+    {
+      name: 'catch parameter shadows imported providerOperation',
+      source: `import { providerOperation } from './shared.ts';
+try {
+  run();
+} catch (providerOperation) {
+  providerOperation({
+    map: (value) => {
+      throw new Error(value);
+    },
+  });
+}
+`,
+      expected: ['fixture.ts:7'],
+    },
   ];
   for (const testCase of cases) {
     assert.deepEqual(findUnwrappedBareThrows('fixture.ts', testCase.source), testCase.expected, testCase.name);
   }
 }
 
-export function findUnwrappedBareThrows(file, source) {
+export function findUnwrappedBareThrows(file: string, source: string): string[] {
   const { parsed, starts } = parseModule(source, file, { range: true });
   const { bindings, resolveIdentifier } = analyzeScopes(parsed.program);
-  const protectedFunctions = new Set();
-  const allowedMapReferences = new Set();
+  const protectedFunctions = new Set<FunctionNode>();
+  const allowedMapReferences = new Set<SyntaxNode>();
   findProviderOperationMaps(parsed.program, resolveIdentifier, protectedFunctions, allowedMapReferences);
   let expanded = true;
   while (expanded) {
@@ -584,7 +673,7 @@ export function findUnwrappedBareThrows(file, source) {
     const iifesExpanded = protectSynchronousIifes(parsed.program, protectedFunctions);
     expanded = helpersExpanded || iifesExpanded;
   }
-  const violations = [];
+  const violations: string[] = [];
   walk(parsed.program, (node, ancestors) => {
     if (node.type !== 'ThrowStatement' || !isBareError(node.argument, resolveIdentifier)) return;
     const owner = nearestFunction(ancestors);
@@ -594,41 +683,53 @@ export function findUnwrappedBareThrows(file, source) {
   return violations;
 }
 
-function unwrapNode(node) {
+function unwrapNode(node: SyntaxNode | null | undefined): SyntaxNode | null | undefined {
   let current = node;
-  while (current !== null && current !== undefined && TRANSPARENT_NODE_TYPES.has(current.type)) current = current.expression;
+  while (current !== null && current !== undefined) {
+    if (
+      current.type === 'ParenthesizedExpression' ||
+      current.type === 'TSAsExpression' ||
+      current.type === 'TSSatisfiesExpression' ||
+      current.type === 'TSNonNullExpression' ||
+      current.type === 'TSTypeAssertion' ||
+      current.type === 'ChainExpression'
+    ) {
+      current = current.expression;
+      continue;
+    }
+    break;
+  }
   return current;
 }
 
-function nearestFunction(ancestors) {
+type FunctionNode = Extract<SyntaxNode, { async: boolean; generator: boolean; body: SyntaxNode | null }>;
+
+function isFunctionNode(node: SyntaxNode | null | undefined): node is FunctionNode {
+  return node?.type === 'FunctionDeclaration' || node?.type === 'FunctionExpression' || node?.type === 'ArrowFunctionExpression';
+}
+
+function nearestFunction(ancestors: readonly SyntaxNode[]): FunctionNode | null {
   for (let index = ancestors.length - 1; index >= 0; index -= 1) {
-    if (FUNCTION_NODE_TYPES.has(ancestors[index].type)) return ancestors[index];
+    const node = ancestors[index];
+    if (isFunctionNode(node)) return node;
   }
   return null;
 }
 
-function nearestFunctionScope(scope) {
-  for (let current = scope; current !== null; current = current.upper) {
-    if (FUNCTION_NODE_TYPES.has(current.block?.type)) return current.block;
-  }
-  return null;
-}
-
-function importedNameOf(specifier) {
-  if (specifier.type === 'ImportSpecifier') {
-    return specifier.imported.type === 'Identifier' ? specifier.imported.name : String(specifier.imported.value);
-  }
-  return specifier.type === 'ImportDefaultSpecifier' ? 'default' : '*';
+interface LexicalScope {
+  parent: LexicalScope | null;
+  varScope: LexicalScope | undefined;
+  bindings: Map<string, AnalyzedBinding>;
 }
 
 interface AnalyzedReference {
-  node: unknown;
-  functionNode: unknown | null;
+  node: SyntaxNode;
+  functionNode: FunctionNode | null;
   invoked: boolean;
 }
 
 interface AnalyzedBinding {
-  init: unknown;
+  init: SyntaxNode | null;
   kind: string;
   importedName?: string;
   source?: string;
@@ -636,61 +737,309 @@ interface AnalyzedBinding {
   references: AnalyzedReference[];
 }
 
-function bindingFromVariable(variable, parentByIdentifier): AnalyzedBinding | null {
-  const definition = variable.defs[0];
-  if (definition === undefined) return null;
-  const binding: AnalyzedBinding = { init: null, kind: definition.type, references: [] };
-  if (definition.type === 'ImportBinding') {
-    const specifier = definition.node;
-    const declaration = definition.parent;
-    binding.kind = 'import';
-    binding.importedName = importedNameOf(specifier);
-    binding.source = declaration.source.value;
-    binding.typeOnly = declaration.importKind === 'type' || specifier.importKind === 'type';
-  } else if (definition.type === 'Variable') {
-    binding.kind = definition.parent?.kind ?? 'let';
-    binding.init = definition.node.init ?? null;
-  } else if (definition.type === 'FunctionName') {
-    binding.kind = 'function';
-    binding.init = definition.node;
+type ResolveIdentifier = (node: SyntaxNode) => AnalyzedBinding | undefined;
+type IdentifierNode = Extract<SyntaxNode, { type: 'Identifier' }>;
+type ImportBindingSpecifier = Extract<SyntaxNode, { type: 'ImportSpecifier' | 'ImportDefaultSpecifier' | 'ImportNamespaceSpecifier' }>;
+
+const TYPE_ONLY_NODE_TYPES = new Set([
+  'TSAbstractAccessorProperty',
+  'TSAbstractMethodDefinition',
+  'TSAbstractPropertyDefinition',
+  'TSArrayType',
+  'TSCallSignatureDeclaration',
+  'TSClassImplements',
+  'TSConditionalType',
+  'TSConstructSignatureDeclaration',
+  'TSConstructorType',
+  'TSDeclareFunction',
+  'TSEmptyBodyFunctionExpression',
+  'TSFunctionType',
+  'TSImportType',
+  'TSIndexSignature',
+  'TSIndexedAccessType',
+  'TSInferType',
+  'TSInterfaceDeclaration',
+  'TSInterfaceHeritage',
+  'TSIntersectionType',
+  'TSLiteralType',
+  'TSMappedType',
+  'TSMethodSignature',
+  'TSNamedTupleMember',
+  'TSNamespaceExportDeclaration',
+  'TSOptionalType',
+  'TSPropertySignature',
+  'TSQualifiedName',
+  'TSRestType',
+  'TSTemplateLiteralType',
+  'TSTupleType',
+  'TSTypeAliasDeclaration',
+  'TSTypeAnnotation',
+  'TSTypeLiteral',
+  'TSTypeOperator',
+  'TSTypeParameter',
+  'TSTypeParameterDeclaration',
+  'TSTypeParameterInstantiation',
+  'TSTypePredicate',
+  'TSTypeQuery',
+  'TSTypeReference',
+  'TSUnionType',
+]);
+
+function importedNameOf(specifier: ImportBindingSpecifier): string {
+  if (specifier.type === 'ImportSpecifier') {
+    return specifier.imported.type === 'Identifier' ? specifier.imported.name : String(specifier.imported.value);
   }
-  const definitionNames = new Set(variable.defs.map((entry) => entry.name));
-  for (const reference of variable.references) {
-    if (definitionNames.has(reference.identifier)) continue;
-    const parent = parentByIdentifier.get(reference.identifier);
-    const invoked =
-      (parent?.type === 'CallExpression' || parent?.type === 'NewExpression') && unwrapNode(parent.callee) === reference.identifier;
-    binding.references.push({ node: reference.identifier, functionNode: nearestFunctionScope(reference.from), invoked });
-  }
-  return binding;
+  return specifier.type === 'ImportDefaultSpecifier' ? 'default' : '*';
 }
 
-function analyzeScopes(program) {
-  const parentByIdentifier = new WeakMap();
-  walk(program, (node, ancestors) => {
-    if (node.type === 'Identifier') parentByIdentifier.set(node, ancestors.at(-1));
-  });
-  const manager = analyze(program, { sourceType: 'module', lib: [] });
-  const bindings = [];
-  const identifierToBinding = new WeakMap();
-  for (const variable of manager.variables) {
-    const binding = bindingFromVariable(variable, parentByIdentifier);
-    if (binding === null) continue;
-    bindings.push(binding);
-    for (const reference of variable.references) identifierToBinding.set(reference.identifier, binding);
+function createScope(parent: LexicalScope | null, ownsVar: boolean): LexicalScope {
+  const scope: LexicalScope = { parent, varScope: undefined, bindings: new Map<string, AnalyzedBinding>() };
+  scope.varScope = ownsVar || parent === null ? scope : (parent.varScope ?? scope);
+  return scope;
+}
+
+function varScopeOf(scope: LexicalScope): LexicalScope {
+  return scope.varScope ?? scope;
+}
+
+function scopeForAncestors(
+  ancestors: readonly SyntaxNode[],
+  rootScope: LexicalScope,
+  scopes: WeakMap<SyntaxNode, LexicalScope>,
+): LexicalScope {
+  let scope = rootScope;
+  for (const ancestor of ancestors) {
+    const nested = scopes.get(ancestor);
+    if (nested !== undefined) scope = nested;
   }
-  const resolveIdentifier = (node) => identifierToBinding.get(node);
+  return scope;
+}
+
+function collectPatternIdentifiers(pattern: SyntaxNode | null | undefined, identifiers: IdentifierNode[] = []): IdentifierNode[] {
+  if (pattern === null || pattern === undefined) return identifiers;
+  if (pattern.type === 'Identifier') {
+    identifiers.push(pattern);
+    return identifiers;
+  }
+  if (pattern.type === 'AssignmentPattern') return collectPatternIdentifiers(pattern.left, identifiers);
+  if (pattern.type === 'RestElement') return collectPatternIdentifiers(pattern.argument, identifiers);
+  if (pattern.type === 'TSParameterProperty') return collectPatternIdentifiers(pattern.parameter, identifiers);
+  if (pattern.type === 'ObjectPattern') {
+    for (const property of pattern.properties) {
+      if (property.type === 'RestElement') collectPatternIdentifiers(property.argument, identifiers);
+      else collectPatternIdentifiers(property.value, identifiers);
+    }
+    return identifiers;
+  }
+  if (pattern.type === 'ArrayPattern') {
+    for (const element of pattern.elements) collectPatternIdentifiers(element, identifiers);
+  }
+  return identifiers;
+}
+
+function isInsideTypeOnlyNode(ancestors: readonly SyntaxNode[]): boolean {
+  for (const ancestor of ancestors) {
+    if (TYPE_ONLY_NODE_TYPES.has(ancestor.type)) return true;
+    if (ancestor.type === 'TSModuleDeclaration' && ancestor.kind === 'global') return true;
+  }
+  return false;
+}
+
+function isValueReference(node: IdentifierNode, ancestors: readonly SyntaxNode[], bindingIdentifiers: ReadonlySet<SyntaxNode>): boolean {
+  if (bindingIdentifiers.has(node) || isInsideTypeOnlyNode(ancestors)) return false;
+  const parent = ancestors.at(-1);
+  if (parent === undefined) return false;
+  switch (parent.type) {
+    case 'MemberExpression':
+      return parent.object === node || parent.computed;
+    case 'Property':
+      return (parent.computed && parent.key === node) || parent.value === node;
+    case 'MethodDefinition':
+    case 'PropertyDefinition':
+    case 'AccessorProperty':
+    case 'TSAbstractMethodDefinition':
+    case 'TSAbstractPropertyDefinition':
+    case 'TSAbstractAccessorProperty':
+      return (parent.computed && parent.key === node) || parent.value === node;
+    case 'ImportSpecifier':
+    case 'ImportDefaultSpecifier':
+    case 'ImportNamespaceSpecifier':
+    case 'ImportAttribute':
+    case 'MetaProperty':
+    case 'LabeledStatement':
+    case 'BreakStatement':
+    case 'ContinueStatement':
+      return false;
+    case 'TSEnumMember':
+      return parent.id !== node;
+    case 'ExportSpecifier': {
+      if (parent.local !== node) return false;
+      const declaration = ancestors.at(-2);
+      if (declaration?.type !== 'ExportNamedDeclaration') return false;
+      if (declaration.source !== null) return false;
+      return declaration.exportKind !== 'type' && parent.exportKind !== 'type';
+    }
+    case 'ExportAllDeclaration':
+      return false;
+    case 'V8IntrinsicExpression':
+      return parent.name !== node;
+  }
+  return true;
+}
+
+function resolveBinding(scope: LexicalScope, name: string): AnalyzedBinding | undefined {
+  let current: LexicalScope | null = scope;
+  while (current !== null) {
+    const binding = current.bindings.get(name);
+    if (binding !== undefined) return binding;
+    current = current.parent;
+  }
+  return undefined;
+}
+
+function analyzeScopes(program: ModuleSyntax['program']): {
+  bindings: AnalyzedBinding[];
+  resolveIdentifier: ResolveIdentifier;
+} {
+  const bindings: AnalyzedBinding[] = [];
+  const bindingIdentifiers = new Set<SyntaxNode>();
+  const rootScope = createScope(null, true);
+  const scopes = new WeakMap<SyntaxNode, LexicalScope>();
+  scopes.set(program, rootScope);
+  const defineBinding = (scope: LexicalScope, identifier: IdentifierNode, kind: string, init: SyntaxNode | null): AnalyzedBinding => {
+    bindingIdentifiers.add(identifier);
+    const existing = scope.bindings.get(identifier.name);
+    if (existing !== undefined) return existing;
+    const binding: AnalyzedBinding = { init, kind, references: [] };
+    scope.bindings.set(identifier.name, binding);
+    bindings.push(binding);
+    return binding;
+  };
+  walk(program, (node, ancestors) => {
+    if (node.type === 'Program') return;
+    const currentScope = scopeForAncestors(ancestors, rootScope, scopes);
+    switch (node.type) {
+      case 'ImportDeclaration': {
+        for (const specifier of node.specifiers) {
+          const binding = defineBinding(currentScope, specifier.local, 'import', null);
+          binding.importedName = importedNameOf(specifier);
+          binding.source = node.source.value;
+          binding.typeOnly = node.importKind === 'type' || (specifier.type === 'ImportSpecifier' && specifier.importKind === 'type');
+        }
+        return;
+      }
+      case 'VariableDeclaration': {
+        const owner = node.kind === 'var' ? varScopeOf(currentScope) : currentScope;
+        for (const declarator of node.declarations) {
+          for (const identifier of collectPatternIdentifiers(declarator.id)) {
+            defineBinding(owner, identifier, node.kind, declarator.init);
+          }
+        }
+        return;
+      }
+      case 'FunctionDeclaration': {
+        if (node.id !== null) defineBinding(currentScope, node.id, 'function', node);
+        const functionScope = createScope(currentScope, true);
+        scopes.set(node, functionScope);
+        for (const param of node.params) {
+          for (const identifier of collectPatternIdentifiers(param)) defineBinding(functionScope, identifier, 'Parameter', null);
+        }
+        return;
+      }
+      case 'FunctionExpression': {
+        const nameScope = createScope(currentScope, false);
+        const functionScope = createScope(nameScope, true);
+        scopes.set(node, functionScope);
+        if (node.id !== null) defineBinding(nameScope, node.id, 'function', node);
+        for (const param of node.params) {
+          for (const identifier of collectPatternIdentifiers(param)) defineBinding(functionScope, identifier, 'Parameter', null);
+        }
+        return;
+      }
+      case 'ArrowFunctionExpression': {
+        const functionScope = createScope(currentScope, true);
+        scopes.set(node, functionScope);
+        for (const param of node.params) {
+          for (const identifier of collectPatternIdentifiers(param)) defineBinding(functionScope, identifier, 'Parameter', null);
+        }
+        return;
+      }
+      case 'BlockStatement': {
+        const parent = ancestors.at(-1);
+        if (parent !== undefined && isFunctionNode(parent) && parent.body === node) return;
+        scopes.set(node, createScope(currentScope, false));
+        return;
+      }
+      case 'CatchClause': {
+        const catchScope = createScope(currentScope, false);
+        scopes.set(node, catchScope);
+        for (const identifier of collectPatternIdentifiers(node.param)) defineBinding(catchScope, identifier, 'CatchClause', null);
+        return;
+      }
+      case 'ForStatement':
+      case 'ForInStatement':
+      case 'ForOfStatement':
+      case 'SwitchStatement':
+        scopes.set(node, createScope(currentScope, false));
+        return;
+      case 'StaticBlock':
+      case 'TSModuleBlock':
+        scopes.set(node, createScope(currentScope, true));
+        return;
+      case 'ClassDeclaration': {
+        const classScope = createScope(currentScope, false);
+        scopes.set(node, classScope);
+        if (node.id !== null) defineBinding(currentScope, node.id, 'ClassName', null);
+        return;
+      }
+      case 'ClassExpression': {
+        const classScope = createScope(currentScope, false);
+        scopes.set(node, classScope);
+        if (node.id !== null) defineBinding(classScope, node.id, 'ClassName', null);
+        return;
+      }
+      case 'TSEnumDeclaration':
+        defineBinding(currentScope, node.id, 'TSEnumDeclaration', null);
+        return;
+      case 'TSModuleDeclaration':
+        if (node.kind !== 'global' && node.id.type === 'Identifier') defineBinding(currentScope, node.id, 'TSModuleDeclaration', null);
+        return;
+      case 'TSImportEqualsDeclaration':
+        defineBinding(currentScope, node.id, 'TSImportEqualsDeclaration', null);
+        return;
+    }
+  });
+  const identifierToBinding = new WeakMap<SyntaxNode, AnalyzedBinding>();
+  walk(program, (node, ancestors) => {
+    if (node.type !== 'Identifier' || identifierToBinding.has(node) || !isValueReference(node, ancestors, bindingIdentifiers)) return;
+    const scope = scopeForAncestors(ancestors, rootScope, scopes);
+    const binding = resolveBinding(scope, node.name);
+    if (binding === undefined) return;
+    const parent = ancestors.at(-1);
+    let invoked = false;
+    if (parent?.type === 'CallExpression' || parent?.type === 'NewExpression') invoked = unwrapNode(parent.callee) === node;
+    binding.references.push({ node, functionNode: nearestFunction(ancestors), invoked });
+    identifierToBinding.set(node, binding);
+  });
+  const resolveIdentifier = (node: SyntaxNode): AnalyzedBinding | undefined => identifierToBinding.get(node);
   return { bindings, resolveIdentifier };
 }
 
-function propertyName(property) {
+function propertyName(property: SyntaxNode): string | undefined {
   if (property.type !== 'Property' || property.computed) return undefined;
   if (property.key.type === 'Identifier') return property.key.name;
   if (property.key.type === 'Literal' && typeof property.key.value === 'string') return property.key.value;
   return undefined;
 }
 
-function resolveObjectExpression(node, resolveIdentifier, seen = new Set()) {
+type ObjectExpressionNode = Extract<SyntaxNode, { type: 'ObjectExpression' }>;
+type SeenObject = Set<AnalyzedBinding | ObjectExpressionNode>;
+
+function resolveObjectExpression(
+  node: SyntaxNode | null | undefined,
+  resolveIdentifier: ResolveIdentifier,
+  seen: SeenObject = new Set(),
+): ObjectExpressionNode | null {
   const value = unwrapNode(node);
   if (value?.type === 'ObjectExpression') return value;
   if (value?.type !== 'Identifier') return null;
@@ -700,34 +1049,55 @@ function resolveObjectExpression(node, resolveIdentifier, seen = new Set()) {
   return resolveObjectExpression(binding.init, resolveIdentifier, seen);
 }
 
-function findMapValue(object, resolveIdentifier, seen = new Set()) {
+function findMapValue(
+  object: ObjectExpressionNode | null,
+  resolveIdentifier: ResolveIdentifier,
+  seen: SeenObject = new Set(),
+): SyntaxNode | null {
   if (object === null || seen.has(object)) return null;
   seen.add(object);
   for (let index = object.properties.length - 1; index >= 0; index -= 1) {
     const property = object.properties[index];
     if (property.type === 'SpreadElement') {
       const spread = resolveObjectExpression(property.argument, resolveIdentifier);
-      const found = findMapValue(spread, resolveIdentifier, seen);
+      const found: SyntaxNode | null = findMapValue(spread, resolveIdentifier, seen);
       if (found !== null) return found;
       continue;
     }
-    if (propertyName(property) === 'map') return unwrapNode(property.value);
+    if (propertyName(property) === 'map') {
+      const value = unwrapNode(property.value);
+      return value === null || value === undefined ? null : value;
+    }
   }
   return null;
 }
 
-function isProviderOperationBinding(binding, resolveIdentifier, seen = new Set()) {
+function isProviderOperationBinding(
+  binding: AnalyzedBinding | undefined,
+  resolveIdentifier: ResolveIdentifier,
+  seen: Set<AnalyzedBinding> = new Set(),
+): boolean {
   if (binding === undefined || seen.has(binding)) return false;
   seen.add(binding);
   if (binding.kind === 'import') {
-    return !binding.typeOnly && binding.importedName === 'providerOperation' && SHARED_PROVIDER_OPERATION_SOURCE.test(binding.source);
+    return (
+      !binding.typeOnly &&
+      binding.importedName === 'providerOperation' &&
+      typeof binding.source === 'string' &&
+      SHARED_PROVIDER_OPERATION_SOURCE.test(binding.source)
+    );
   }
   if (binding.kind !== 'const') return false;
   const value = unwrapNode(binding.init);
   return value?.type === 'Identifier' && isProviderOperationBinding(resolveIdentifier(value), resolveIdentifier, seen);
 }
 
-function findProviderOperationMaps(program, resolveIdentifier, protectedFunctions, allowedMapReferences) {
+function findProviderOperationMaps(
+  program: ModuleSyntax['program'],
+  resolveIdentifier: ResolveIdentifier,
+  protectedFunctions: Set<FunctionNode>,
+  allowedMapReferences: Set<SyntaxNode>,
+): void {
   walk(program, (node) => {
     if (node.type !== 'CallExpression') return;
     const callee = unwrapNode(node.callee);
@@ -736,17 +1106,21 @@ function findProviderOperationMaps(program, resolveIdentifier, protectedFunction
     const object = resolveObjectExpression(node.arguments[0], resolveIdentifier);
     const mapValue = findMapValue(object, resolveIdentifier);
     if (mapValue === null) return;
-    if (FUNCTION_NODE_TYPES.has(mapValue.type)) protectedFunctions.add(mapValue);
+    if (isFunctionNode(mapValue)) protectedFunctions.add(mapValue);
     else if (mapValue.type === 'Identifier') allowedMapReferences.add(mapValue);
   });
 }
 
-function functionNodeOfBinding(binding) {
+function functionNodeOfBinding(binding: AnalyzedBinding | undefined): FunctionNode | null {
   const value = unwrapNode(binding?.init);
-  return FUNCTION_NODE_TYPES.has(value?.type) ? value : null;
+  return isFunctionNode(value) ? value : null;
 }
 
-function protectExclusiveHelpers(bindings, protectedFunctions, allowedMapReferences) {
+function protectExclusiveHelpers(
+  bindings: readonly AnalyzedBinding[],
+  protectedFunctions: Set<FunctionNode>,
+  allowedMapReferences: ReadonlySet<SyntaxNode>,
+): boolean {
   let added = false;
   for (const binding of bindings) {
     const fn = functionNodeOfBinding(binding);
@@ -772,17 +1146,17 @@ function protectExclusiveHelpers(bindings, protectedFunctions, allowedMapReferen
   return added;
 }
 
-function isSynchronousFunction(fn) {
+function isSynchronousFunction(fn: FunctionNode): boolean {
   return fn.async !== true && fn.generator !== true;
 }
 
-function synchronousIife(callee) {
+function synchronousIife(callee: SyntaxNode | null | undefined): FunctionNode | null {
   const fn = unwrapNode(callee);
   if (fn?.type !== 'FunctionExpression' && fn?.type !== 'ArrowFunctionExpression') return null;
   return isSynchronousFunction(fn) ? fn : null;
 }
 
-function protectSynchronousIifes(program, protectedFunctions) {
+function protectSynchronousIifes(program: ModuleSyntax['program'], protectedFunctions: Set<FunctionNode>): boolean {
   let added = false;
   walk(program, (node, ancestors) => {
     if (node.type !== 'CallExpression') return;
@@ -796,7 +1170,11 @@ function protectSynchronousIifes(program, protectedFunctions) {
   return added;
 }
 
-function isBareErrorConstructor(callee, resolveIdentifier, seen = new Set()) {
+function isBareErrorConstructor(
+  callee: SyntaxNode | null | undefined,
+  resolveIdentifier: ResolveIdentifier,
+  seen: Set<AnalyzedBinding> = new Set(),
+): boolean {
   const node = unwrapNode(callee);
   if (node?.type === 'Identifier') {
     const binding = resolveIdentifier(node);
@@ -822,7 +1200,11 @@ function isBareErrorConstructor(callee, resolveIdentifier, seen = new Set()) {
   );
 }
 
-function isBareError(expression, resolveIdentifier, seen = new Set()) {
+function isBareError(
+  expression: SyntaxNode | null | undefined,
+  resolveIdentifier: ResolveIdentifier,
+  seen: Set<AnalyzedBinding> = new Set(),
+): boolean {
   const node = unwrapNode(expression);
   if (node === null || node === undefined) return false;
   if (node.type === 'NewExpression' || node.type === 'CallExpression') return isBareErrorConstructor(node.callee, resolveIdentifier);
@@ -832,11 +1214,11 @@ function isBareError(expression, resolveIdentifier, seen = new Set()) {
     seen.add(binding);
     return isBareError(binding.init, resolveIdentifier, seen);
   }
-  if (node.type === 'ConditionalExpression' || node.type === 'LogicalExpression') {
-    return (
-      isBareError(node.consequent ?? node.left, resolveIdentifier, new Set(seen)) ||
-      isBareError(node.alternate ?? node.right, resolveIdentifier, new Set(seen))
-    );
+  if (node.type === 'ConditionalExpression') {
+    return isBareError(node.consequent, resolveIdentifier, new Set(seen)) || isBareError(node.alternate, resolveIdentifier, new Set(seen));
+  }
+  if (node.type === 'LogicalExpression') {
+    return isBareError(node.left, resolveIdentifier, new Set(seen)) || isBareError(node.right, resolveIdentifier, new Set(seen));
   }
   if (node.type === 'SequenceExpression') return isBareError(node.expressions.at(-1), resolveIdentifier, seen);
   return node.type === 'AssignmentExpression' && isBareError(node.right, resolveIdentifier, seen);
@@ -915,7 +1297,7 @@ export async function c13AnySearchWithholdsCredentialBodies() {
 
 export async function c27TerminalCodesStopTheChain() {
   for (const code of TERMINAL_CODES) {
-    const calls = [];
+    const calls: string[] = [];
     const providers = {
       first: fakeSearchProvider('first', calls, { fail: codedError(code, `${code} failure`) }),
       second: fakeSearchProvider('second', calls),
@@ -972,7 +1354,7 @@ export async function c32AnySearchRefusalIsProviderError() {
 }
 
 export async function d13AllFailedCodeSplit() {
-  const called = [];
+  const called: string[] = [];
   const calledRunner = runnerOver(
     {
       a: fakeSearchProvider('a', called, { fail: new Error('network down') }),
@@ -1003,7 +1385,7 @@ export async function d13AllFailedCodeSplit() {
 
 export function d14RedirectBlockedIsRecoverable() {
   const redirectBlocked = codedError('WEB_REDIRECT_BLOCKED', 'HTTP fetch exceeded 5 redirects');
-  const calls = [];
+  const calls: string[] = [];
   const providers = {
     first: fakeSearchProvider('first', calls, { fail: redirectBlocked }),
     second: fakeSearchProvider('second', calls),

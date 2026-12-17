@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { parseSync, type ESTree, type ParseResult, type ParserOptions } from 'rolldown/utils';
 import { lineOf, lineStarts } from './gates-lib.ts';
 
@@ -84,7 +85,12 @@ function declarationOf(node: SyntaxNode): SyntaxNode | null | undefined {
 }
 
 function publicNameOf(specifier: StaticExportEntry['exportName']): string {
-  return specifier.kind === 'Default' ? 'default' : specifier.kind === 'Name' ? specifier.name : '*';
+  if (specifier.kind === 'Default') return 'default';
+  if (specifier.kind === 'Name') {
+    assert(specifier.name !== null);
+    return specifier.name;
+  }
+  return '*';
 }
 
 function moduleExportName(node: { type: string; name?: string | null; value?: unknown }): string | null {
@@ -223,7 +229,7 @@ export function functionDefinitions(source: string, filename: string): FunctionD
     if (declaration === null || declaration === undefined) continue;
     if (declaration.type === 'VariableDeclaration') {
       for (const entry of declaration.declarations) {
-        if (!FUNCTION_VALUES.has(entry.init?.type)) continue;
+        if (entry.init === null || entry.init === undefined || !FUNCTION_VALUES.has(entry.init.type)) continue;
         for (const name of bindingNames(entry.id)) definitions.push({ name, line: lineOf(starts, declaration.start) });
       }
       continue;

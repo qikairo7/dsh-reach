@@ -41,12 +41,20 @@ export interface MountPluginOptions {
   credentials: PluginCredentialFixture;
 }
 
+interface WebContext {
+  webServer: {
+    register(route: HostRoute): () => boolean;
+  };
+  get(name: string): { admit: () => { peer: {} } } | undefined;
+  plugin(spec: { apply(context: WebContext): unknown }): unknown;
+}
+
 export function mountPlugin({ config, credentials }: MountPluginOptions) {
   const search = new Map<string, RegisteredProvider>();
   const fetch = new Map<string, RegisteredProvider>();
   const routes = new Map<string, HostRoute>();
-  const tools = new Map<string | undefined, { name?: string }>();
-  const webContext = {
+  const tools = new Map<string | undefined, { name?: string } | undefined>();
+  const webContext: WebContext = {
     webServer: {
       register(route: HostRoute) {
         routes.set(route.path, route);

@@ -198,11 +198,12 @@ invariant('C413', async () => {
   const problems = [];
   for (const name of names) {
     const text = readFileSync(join(FIXTURE_DIR, name), 'utf8');
-    let fixture;
+    let fixture: { case?: unknown; exchanges?: unknown } = {};
     try {
       fixture = JSON.parse(text);
     } catch (error) {
-      problems.push(`${name}: not valid JSON (${String(error?.message ?? error)})`);
+      const message = error instanceof Error ? error.message : String(error);
+      problems.push(`${name}: not valid JSON (${message})`);
       continue;
     }
     if (fixture.case !== name.slice(0, -'.json'.length)) problems.push(`${name}: the case name inside does not match the file name`);
@@ -252,7 +253,7 @@ invariant('C492', async () => {
     { usage: false, withEnv: true, filters: ['quota'] },
     'the flag next to a filter keeps the run going',
   );
-  const lines = [];
+  const lines: Array<[string, string]> = [];
   const originalLog = console.log;
   const originalError = console.error;
   const previousExitCode = process.exitCode;

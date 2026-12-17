@@ -1,4 +1,4 @@
-import { defineConfig } from 'tsdown';
+import { defineConfig, type UserConfig } from 'tsdown';
 
 const node = {
   cwd: '..',
@@ -12,7 +12,7 @@ const node = {
   clean: true,
   outExtensions: () => ({ js: '.js' }),
   deps: { neverBundle: true },
-};
+} satisfies UserConfig;
 
 const client = {
   cwd: '..',
@@ -25,6 +25,6 @@ const client = {
   clean: false,
   outExtensions: () => ({ js: '.js' }),
   outputOptions: { entryFileNames: '[name].js', sourcemapExcludeSources: true },
-};
+} satisfies UserConfig;
 
 export default defineConfig([node, client]);

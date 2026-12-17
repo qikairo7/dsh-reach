@@ -15,7 +15,7 @@ const RUNTIME_EXTENSION = import.meta.url.endsWith('.ts') ? '.ts' : '.js';
 const SHARED = 'scripts/gates-lib.ts';
 const GATE_ROOT = 'scripts';
 const CONTRACT_ROOT = 'e2e/contracts';
-const SKIPPED_TREES = [];
+const SKIPPED_TREES: readonly string[] = [];
 const PUBLIC_HELPERS = [
   'ok',
   'equal',
@@ -51,7 +51,7 @@ export async function duplicateProblems(root: string) {
   const sharedText = await readFile(join(root, SHARED), 'utf8');
   const shared = sharedExportsOf(sharedText, SHARED);
   const reserved = new Set([...shared, ...PUBLIC_HELPERS]);
-  const duplicate = new Map();
+  const duplicate = new Map<string, string[]>();
   const files = await gateSources(root);
   for (const file of files) {
     const text = await readFile(join(root, file), 'utf8');
@@ -466,7 +466,11 @@ for (const [id, run] of CASES) {
     console.log(`${id} ok: ${detail}`);
   } catch (error) {
     failed += 1;
-    console.error(`${id} FAIL: ${String(error?.message ?? error)}`);
+    const detail =
+      error !== null && (typeof error === 'object' || typeof error === 'function') && 'message' in error && error.message !== undefined
+        ? error.message
+        : error;
+    console.error(`${id} FAIL: ${String(detail)}`);
   }
 }
 console.log(`passed ${passed} / failed ${failed} / skipped 0`);

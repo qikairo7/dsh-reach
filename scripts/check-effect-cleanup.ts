@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
+import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseModule, walk } from './module-syntax.ts';
-import type { SyntaxNode } from './module-syntax.ts';
-import { gateFilesUnder, lineOf, rootOf, runChecks } from './gates-lib.ts';
+import type { ParsedModule, SyntaxNode } from './module-syntax.ts';
+import { gateFilesUnder, lineOf, rootOf, runChecks, type GateSource } from './gates-lib.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CLIENT = 'src/client/page.ts';
@@ -25,7 +26,29 @@ const CLEANUP_KINDS = new Map([
   ['disconnect', 'observer'],
 ]);
 
-const VOID_EXEMPTIONS = [
+interface VoidExemption {
+  file: string;
+  callee: string;
+  reason: string;
+}
+interface CatchExemption {
+  file: string;
+  enclosing: string;
+  reason: string;
+}
+interface EffectResource {
+  kind: string;
+  key: string | null;
+}
+interface ParsedSource extends ParsedModule {
+  file: string;
+}
+type SourceInput = GateSource | ParsedSource;
+type CallExpressionNode = Extract<SyntaxNode, { type: 'CallExpression' }>;
+type CatchClauseNode = Extract<SyntaxNode, { type: 'CatchClause' }>;
+type HelperNode = Extract<SyntaxNode, { async: boolean; generator: boolean; body: SyntaxNode | null }>;
+
+const VOID_EXEMPTIONS: VoidExemption[] = [
   {
     file: 'src/client/page.ts',
     callee: 'readCredentials',
@@ -36,7 +59,7 @@ const VOID_EXEMPTIONS = [
   { file: 'src/client/page.ts', callee: 'savePage', reason: 'draft.save 的返回值与 noteKey 覆盖失败分支，事件回调不需要再挂 catch' },
 ];
 
-const CATCH_EXEMPTIONS = [
+const CATCH_EXEMPTIONS: CatchExemption[] = [
   { file: 'src/credentials.ts', enclosing: 'resolveOne', reason: '凭据服务解析失败时回落到 process.env 同名变量，调用方拿到回落值' },
   { file: 'src/enrich.ts', enclosing: 'isTechnicalSource', reason: 'URL 解析失败时回落到标题与网址的文本判定，返回值仍然确定' },
   { file: 'src/providerRunner.ts', enclosing: 'ready', reason: 'ready 抛错的 provider 按不可用跳过，由候选循环的返回值观察' },
@@ -48,7 +71,6 @@ const CATCH_EXEMPTIONS = [
 ];
 
 const EFFECT_HOOK_NAMES = new Set(['useEffect', 'useLayoutEffect']);
-const CALLBACK_TYPES = new Set(['ArrowFunctionExpression', 'FunctionExpression']);
 const FUNCTION_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
 type CallbackNode = Extract<SyntaxNode, { type: 'ArrowFunctionExpression' | 'FunctionExpression' }>;
 
@@ -56,7 +78,7 @@ function isCallbackNode(node: SyntaxNode | null | undefined): node is CallbackNo
   return node?.type === 'ArrowFunctionExpression' || node?.type === 'FunctionExpression';
 }
 
-function calleeName(callee) {
+function calleeName(callee: SyntaxNode | null | undefined): string {
   if (callee?.type === 'Identifier') return callee.name;
   if (callee?.type === 'MemberExpression' && callee.computed === false && callee.property?.type === 'Identifier')
     return callee.property.name;
@@ -65,35 +87,44 @@ function calleeName(callee) {
   return '';
 }
 
-function unwrap(node) {
-  while (
-    node !== null &&
-    node !== undefined &&
-    ['ChainExpression', 'ParenthesizedExpression', 'TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression'].includes(node.type)
-  ) {
-    node = node.expression;
+function unwrap(node: SyntaxNode | null | undefined): SyntaxNode | null | undefined {
+  while (node !== null && node !== undefined) {
+    if (
+      node.type === 'ChainExpression' ||
+      node.type === 'ParenthesizedExpression' ||
+      node.type === 'TSAsExpression' ||
+      node.type === 'TSNonNullExpression' ||
+      node.type === 'TSSatisfiesExpression'
+    ) {
+      node = node.expression;
+      continue;
+    }
+    break;
   }
   return node;
 }
 
-function effectHelpers(callback) {
-  const helpers = new Map();
-  const cleanupBindings = new Set();
+function effectHelpers(callback: CallbackNode): { helpers: Map<string, HelperNode>; cleanupBindings: Set<string> } {
+  const helpers = new Map<string, HelperNode>();
+  const cleanupBindings = new Set<string>();
   walk(callback.body, (node, ancestors) => {
     if (ancestors.some((ancestor) => FUNCTION_TYPES.has(ancestor.type))) return;
     if (node.type === 'FunctionDeclaration' && node.id?.type === 'Identifier') helpers.set(node.id.name, node);
     if (node.type !== 'VariableDeclarator' || node.id?.type !== 'Identifier') return;
-    if (CALLBACK_TYPES.has(node.init?.type)) helpers.set(node.id.name, node.init);
+    if (isCallbackNode(node.init)) helpers.set(node.id.name, node.init);
     const init = unwrap(node.init);
     if (init?.type === 'CallExpression' && calleeName(init.callee) === 'subscribe') cleanupBindings.add(node.id.name);
   });
   return { helpers, cleanupBindings };
 }
 
-function reachableCalls(body, helpers) {
-  const calls = [];
-  const pending = [body];
-  const visited = new Set();
+function reachableCalls(
+  body: SyntaxNode | null | undefined,
+  helpers: ReadonlyMap<string, HelperNode>,
+): Array<{ node: CallExpressionNode; ancestors: SyntaxNode[] }> {
+  const calls: Array<{ node: CallExpressionNode; ancestors: SyntaxNode[] }> = [];
+  const pending: Array<SyntaxNode | null | undefined> = [body];
+  const visited = new Set<SyntaxNode>();
   while (pending.length > 0) {
     const root = pending.pop();
     if (root === null || root === undefined || visited.has(root)) continue;
@@ -109,7 +140,7 @@ function reachableCalls(body, helpers) {
   return calls;
 }
 
-function staticReference(raw) {
+function staticReference(raw: SyntaxNode | null | undefined): string | null {
   const node = unwrap(raw);
   if (node?.type === 'Identifier') return `id:${node.name}`;
   if (node?.type === 'Literal' && ['number', 'string'].includes(typeof node.value)) return `literal:${String(node.value)}`;
@@ -120,13 +151,13 @@ function staticReference(raw) {
   return null;
 }
 
-function listenerKey(call) {
+function listenerKey(call: CallExpressionNode): string | null {
   const event = unwrap(call.arguments[0]);
   const handler = staticReference(call.arguments[1]);
   return event?.type !== 'Literal' || typeof event.value !== 'string' || handler === null ? null : `${event.value}\u0000${handler}`;
 }
 
-function resourceKey(kind, call, ancestors) {
+function resourceKey(kind: string, call: CallExpressionNode, ancestors: readonly SyntaxNode[]): string | null {
   if (kind === 'interval' || kind === 'timeout') {
     for (let index = ancestors.length - 1; index >= 0; index -= 1) {
       const ancestor = ancestors[index];
@@ -139,12 +170,17 @@ function resourceKey(kind, call, ancestors) {
   return kind === 'listener' ? listenerKey(call) : null;
 }
 
-function cleanupKey(kind, call) {
+function cleanupKey(kind: string, call: CallExpressionNode): string | null {
   if (kind === 'interval' || kind === 'timeout') return staticReference(call.arguments[0]);
   return kind === 'listener' ? listenerKey(call) : null;
 }
 
-function cleanupKindsOf(value, helpers, cleanupBindings, seen = new Set()) {
+function cleanupKindsOf(
+  value: SyntaxNode | null | undefined,
+  helpers: ReadonlyMap<string, HelperNode>,
+  cleanupBindings: ReadonlySet<string>,
+  seen: Set<HelperNode> = new Set(),
+): EffectResource[] {
   const node = unwrap(value);
   if (node === null || node === undefined) return [];
   if (node.type === 'Identifier') {
@@ -154,10 +190,10 @@ function cleanupKindsOf(value, helpers, cleanupBindings, seen = new Set()) {
     seen.add(helper);
     return cleanupKindsOf(helper, helpers, cleanupBindings, seen);
   }
-  if (!FUNCTION_TYPES.has(node.type)) {
+  if (node.type !== 'FunctionDeclaration' && node.type !== 'FunctionExpression' && node.type !== 'ArrowFunctionExpression') {
     return node.type === 'CallExpression' && calleeName(node.callee) === 'subscribe' ? [{ kind: 'subscription', key: null }] : [];
   }
-  const kinds = [];
+  const kinds: EffectResource[] = [];
   for (const { node: call } of reachableCalls(node.body, helpers)) {
     const name = calleeName(call.callee);
     const kind = CLEANUP_KINDS.get(name);
@@ -167,15 +203,19 @@ function cleanupKindsOf(value, helpers, cleanupBindings, seen = new Set()) {
   return kinds;
 }
 
-function parseSource({ file, text }) {
+function parseSource({ file, text }: GateSource): ParsedSource {
   return { file, ...parseModule(text, file) };
 }
 
-export function effectProblems(sources) {
-  const problems = [];
-  const observed = [];
+function parsedSourceOf(source: SourceInput): ParsedSource {
+  return 'parsed' in source ? source : parseSource(source);
+}
+
+export function effectProblems(sources: readonly SourceInput[]): { problems: string[]; observed: string[] } {
+  const problems: string[] = [];
+  const observed: string[] = [];
   for (const source of sources) {
-    const { file, parsed, starts } = source.parsed ? source : parseSource(source);
+    const { file, parsed, starts } = parsedSourceOf(source);
     walk(parsed.program, (node) => {
       if (node.type !== 'CallExpression' || !EFFECT_HOOK_NAMES.has(calleeName(node.callee))) return;
       const callback = node.arguments[0];
@@ -185,7 +225,7 @@ export function effectProblems(sources) {
         return;
       }
       const { helpers, cleanupBindings } = effectHelpers(callback);
-      const registered = [];
+      const registered: EffectResource[] = [];
       for (const { node: call, ancestors } of reachableCalls(callback.body, helpers)) {
         const kind = RESOURCE_CLEANUPS.get(calleeName(call.callee));
         if (kind !== undefined) registered.push({ kind, key: resourceKey(kind, call, ancestors) });
@@ -207,6 +247,7 @@ export function effectProblems(sources) {
       );
       const registeredKinds = [...new Set(registered.map(({ kind }) => kind))];
       if (missing.length === 0) {
+        assert.ok(returned !== null && returned !== undefined);
         observed.push(`${where} cleans up ${registeredKinds.join(', ')} at line ${lineOf(starts, returned.start)}`);
         return;
       }
@@ -217,22 +258,22 @@ export function effectProblems(sources) {
   return { problems, observed };
 }
 
-function bindingName(node) {
+function bindingName(node: SyntaxNode | null | undefined): string {
   if (node?.type === 'Identifier') return node.name;
-  if (node?.type === 'MemberExpression' && node.computed === false) return node.property?.name ?? '';
+  if (node?.type === 'MemberExpression' && node.computed === false) return node.property.name;
   return '';
 }
 
-function callName(node) {
+function callName(node: SyntaxNode | null | undefined): string {
   if (node?.type !== 'CallExpression') return '';
   return calleeName(node.callee);
 }
 
-function emptyCatch(catchNode) {
+function emptyCatch(catchNode: CatchClauseNode): boolean {
   return catchNode.body.body.length === 0 || (catchNode.body.body.length === 1 && catchNode.body.body[0].type === 'EmptyStatement');
 }
 
-function enclosingFunction(ancestors) {
+function enclosingFunction(ancestors: readonly SyntaxNode[]): string {
   for (let index = ancestors.length - 1; index >= 0; index -= 1) {
     const node = ancestors[index];
     if (node.type === 'FunctionDeclaration') return node.id?.name ?? '';
@@ -240,22 +281,28 @@ function enclosingFunction(ancestors) {
     if (node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') {
       const parent = ancestors[index - 1];
       if (parent?.type === 'VariableDeclarator') return bindingName(parent.id);
-      if (parent?.type === 'Property' || parent?.type === 'ObjectProperty') return bindingName(parent.key);
+      if (parent?.type === 'Property') return bindingName(parent.key);
       continue;
     }
   }
   return '';
 }
 
-export function fireAndForgetProblems(sources, { voidExemptions = VOID_EXEMPTIONS, catchExemptions = CATCH_EXEMPTIONS } = {}) {
+export function fireAndForgetProblems(
+  sources: readonly SourceInput[],
+  {
+    voidExemptions = VOID_EXEMPTIONS,
+    catchExemptions = CATCH_EXEMPTIONS,
+  }: { voidExemptions?: readonly VoidExemption[]; catchExemptions?: readonly CatchExemption[] } = {},
+): { problems: string[]; observed: string[]; staleVoid: VoidExemption[]; staleCatch: CatchExemption[] } {
   const voidAllowed = new Map(voidExemptions.map((entry) => [`${entry.file}|${entry.callee}`, entry]));
   const catchAllowed = new Map(catchExemptions.map((entry) => [`${entry.file}|${entry.enclosing}`, entry]));
-  const matchedVoid = new Set();
-  const matchedCatch = new Set();
-  const problems = [];
-  const observed = [];
+  const matchedVoid = new Set<string>();
+  const matchedCatch = new Set<string>();
+  const problems: string[] = [];
+  const observed: string[] = [];
   for (const source of sources) {
-    const { file, parsed, starts } = source.parsed ? source : parseSource(source);
+    const { file, parsed, starts } = parsedSourceOf(source);
     walk(parsed.program, (node, ancestors) => {
       const where = `${file}:${lineOf(starts, node.start)}`;
       if (node.type === 'UnaryExpression' && node.operator === 'void') {
@@ -270,9 +317,10 @@ export function fireAndForgetProblems(sources, { voidExemptions = VOID_EXEMPTION
               ? calleeName(expression.expression.callee)
               : '';
         const key = `${file}|${callee}`;
-        if (voidAllowed.has(key)) {
+        const exemption = voidAllowed.get(key);
+        if (exemption !== undefined) {
           matchedVoid.add(key);
-          observed.push(`${where} void ${callee}() — ${voidAllowed.get(key).reason}`);
+          observed.push(`${where} void ${callee}() — ${exemption.reason}`);
         } else {
           problems.push(`${where} void ${callee}(): nothing observes the rejection`);
         }
@@ -281,9 +329,10 @@ export function fireAndForgetProblems(sources, { voidExemptions = VOID_EXEMPTION
       if (node.type !== 'CatchClause' || !emptyCatch(node)) return;
       const enclosing = enclosingFunction(ancestors);
       const key = `${file}|${enclosing}`;
-      if (catchAllowed.has(key)) {
+      const exemption = catchAllowed.get(key);
+      if (exemption !== undefined) {
         matchedCatch.add(key);
-        observed.push(`${where} empty catch in ${enclosing}() — ${catchAllowed.get(key).reason}`);
+        observed.push(`${where} empty catch in ${enclosing}() — ${exemption.reason}`);
       } else {
         problems.push(
           `${where} empty catch in ${enclosing === '' ? 'an anonymous scope' : `${enclosing}()`}: nothing observes the failure`,
@@ -296,7 +345,7 @@ export function fireAndForgetProblems(sources, { voidExemptions = VOID_EXEMPTION
   return { problems, observed, staleVoid, staleCatch };
 }
 
-const sample = (text) => [{ file: CLIENT, text }];
+const sample = (text: string): GateSource[] => [{ file: CLIENT, text }];
 
 const CLEAN_EFFECTS = sample(
   [
@@ -481,11 +530,11 @@ const root = rootOf(ROOT, process.argv.slice(2));
 const voidExemptions = root === ROOT ? VOID_EXEMPTIONS : [];
 const catchExemptions = root === ROOT ? CATCH_EXEMPTIONS : [];
 
-async function readSource(file) {
+async function readSource(file: string): Promise<GateSource> {
   return { file, text: await readFile(join(root, file), 'utf8') };
 }
 
-let sources;
+let sources: Promise<ParsedSource[]> | undefined;
 const loadSources = () =>
   (sources ??= gateFilesUnder(root, 'src', '.ts').then((files) =>
     Promise.all(files.map(async (file) => parseSource(await readSource(file)))),
@@ -495,10 +544,10 @@ async function auditFireAndForget() {
   return fireAndForgetProblems(await loadSources(), { voidExemptions, catchExemptions });
 }
 
-let sourceAudit;
+let sourceAudit: Promise<ReturnType<typeof fireAndForgetProblems>> | undefined;
 const audit = () => (sourceAudit ??= auditFireAndForget());
 
-let effectAudit;
+let effectAudit: Promise<ReturnType<typeof effectProblems>> | undefined;
 const auditEffects = () =>
   (effectAudit ??= loadSources().then((loaded) => effectProblems(loaded.filter(({ file }) => file.startsWith('src/client/')))));
 
@@ -514,7 +563,7 @@ const CASES = [
   [
     'C165',
     () => {
-      const rows = [
+      const rows: Array<readonly [string, readonly SourceInput[], number]> = [
         ['leaking', LEAKING_EFFECT, 1],
         ['clean', [...CLEAN_EFFECTS, ...OBSERVED_SITES], 0],
       ];

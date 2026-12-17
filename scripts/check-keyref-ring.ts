@@ -19,7 +19,7 @@ globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
 };
 
-function withClock(start, fn) {
+function withClock<T>(start: number, fn: (advance: (ms: number) => void, now: () => number) => T): T {
   let current = start;
   return fn(
     (ms) => {
@@ -60,17 +60,39 @@ function toRunnerSearchProvider(provider: WebSearchProvider): RunnerSearchProvid
   };
 }
 
-function keyringScenario({ keys, clock, primary, providerFor }) {
+interface KeyringScenarioOptions {
+  keys: string[];
+  clock: () => number;
+  primary: WebSearchProvider;
+  providerFor: (key: string) => WebSearchProvider;
+}
+
+type KeyedProvider = Parameters<typeof createMultiKeyProvider>[0]['provider'];
+type KeyedSearchProvider = WebSearchProvider &
+  KeyedProvider & {
+    ready(llmProvider: string | undefined): Promise<boolean>;
+  };
+
+function isKeyedSearchProvider(provider: WebSearchProvider): provider is KeyedSearchProvider {
+  return typeof provider.id === 'string' && typeof provider.available === 'function' && typeof provider.ready === 'function';
+}
+
+function keyringScenario({ keys, clock, primary, providerFor }: KeyringScenarioOptions) {
+  if (!isKeyedSearchProvider(primary)) throw new TypeError('primary provider cannot rotate keys');
   return createMultiKeyProvider({
-    slots: new AsyncLocalStorage(),
+    slots: new AsyncLocalStorage<{ slot: number | undefined }>(),
     clock,
     provider: primary,
-    factory: providerFor,
+    factory: (key) => {
+      const instance = providerFor(key);
+      if (!isKeyedSearchProvider(instance)) throw new TypeError(`${key}: provider cannot rotate keys`);
+      return instance;
+    },
     resolveKeys: async () => keys,
   });
 }
 
-function rotating(error, calls, keys) {
+function rotating(error: unknown, calls: string[], keys: string[]) {
   return keyringScenario({
     keys,
     clock: Date.now,
@@ -82,15 +104,15 @@ function rotating(error, calls, keys) {
 async function c9RotationTruthTable() {
   const rotatingClasses = ['quota', 'auth'];
   for (const failureClass of FAILURE_CLASSES) {
-    const calls = [];
+    const calls: string[] = [];
     const keys = ['first', 'second'];
     const error = FAILURES[failureClass]();
     equal(shouldRotateKey(error), rotatingClasses.includes(failureClass), `shouldRotateKey disagrees with the table for ${failureClass}`);
     const wrapped = rotating(error, calls, keys);
     const expected = rotatingClasses.includes(failureClass) ? ['first', 'second'] : ['first'];
-    const thrown = await wrapped.search({ query: 'q' }).then(
+    const thrown: unknown = await wrapped.search({ query: 'q' }).then(
       () => undefined,
-      (caught) => caught,
+      (caught: unknown) => caught,
     );
     same(calls, expected, `${failureClass} rotated the wrong way`);
     if (rotatingClasses.includes(failureClass)) {
@@ -213,7 +235,7 @@ async function c92BreakerStateTransitions() {
     ['an unchanged reference let the provider back in before its cooldown', cost, ['anysearch', 'keenable', 'keenable']],
   ];
   for (const [message, makeError, expected] of tripRows) {
-    const calls = [];
+    const calls: string[] = [];
     const runner = runnerOver(
       { anysearch: providerOf('anysearch', calls, makeError()), keenable: providerOf('keenable', calls) },
       settingsOf({ anysearch: { enabled: true, apiKeyEnv: 'GATE_FAKE_ANYSEARCH' } }),
@@ -224,7 +246,7 @@ async function c92BreakerStateTransitions() {
     same(calls, expected, message);
   }
   {
-    const calls = [];
+    const calls: string[] = [];
     await withClock(0, async (advance, now) => {
       const runner = runnerOver(
         { anysearch: providerOf('anysearch', calls, cost()), keenable: providerOf('keenable', calls) },
@@ -238,7 +260,7 @@ async function c92BreakerStateTransitions() {
     same(calls, ['anysearch', 'keenable', 'anysearch', 'keenable'], 'the trip did not end at breakerCooldownMs');
   }
   {
-    const calls = [];
+    const calls: string[] = [];
     let reference = 'GATE_FAKE_ANYSEARCH';
     const base = settingsOf({ anysearch: { enabled: true, apiKeyEnv: reference } });
     const runner = new ProviderRunner({
@@ -257,7 +279,7 @@ async function c92BreakerStateTransitions() {
     );
   }
   {
-    const calls = [];
+    const calls: string[] = [];
     const health = providerOf('anysearch', calls, cost());
     const runner = runnerOver(
       { anysearch: health },
@@ -268,6 +290,7 @@ async function c92BreakerStateTransitions() {
       await runner.run({ capability: 'search', order: ['anysearch'], request: { query: 'q' } });
     } catch {}
     const state = runner.health.state.get('anysearch');
+    ok(state !== undefined, 'the anysearch breaker state must exist after a failed run');
     equal(state.failures, 0, 'an exhausted trip must reset the consecutive-failure counter instead of leaving a partial count');
     ok(typeof state.blockedUntil === 'number', 'an exhausted trip recorded no cooldown deadline');
   }
@@ -302,7 +325,7 @@ async function d6WrapperSetMatchesTheCatalog() {
 }
 
 async function d7DuplicateKeysAreTriedOnce() {
-  const calls = [];
+  const calls: string[] = [];
   const wrapped = rotating(Object.assign(new Error('quota'), { status: 402 }), calls, ['alpha', 'alpha', 'beta']);
   await wrapped.search({ query: 'q' });
   same(calls, ['alpha', 'beta'], 'a key listed twice in the ring was tried twice, so each failure booked a second rest for one credential');
@@ -310,7 +333,7 @@ async function d7DuplicateKeysAreTriedOnce() {
 }
 
 async function d8AllRestingRetriesTheWholeRing() {
-  const calls = [];
+  const calls: string[] = [];
   const exhausted = () => Object.assign(new Error('quota'), { status: 402 });
   const wrapped = keyringScenario({
     keys: ['first', 'second'],
@@ -333,7 +356,7 @@ async function d8AllRestingRetriesTheWholeRing() {
 }
 
 async function d9RestTiers() {
-  const cases = [
+  const cases: Array<{ status?: number; code?: string; retryAfterMs?: number; restMs: number }> = [
     { status: 429, restMs: 30_000 },
     { code: 'WEB_RATE_LIMITED', restMs: 30_000 },
     { status: 402, restMs: 20 * 60_000 },
@@ -344,7 +367,7 @@ async function d9RestTiers() {
   for (const { status, code, retryAfterMs, restMs } of cases) {
     const other = restMs - 1;
     const label = status === undefined ? code : `HTTP ${status}`;
-    const calls = [];
+    const calls: string[] = [];
     await withClock(0, async (advance, now) => {
       const wrapped = keyringScenario({
         keys: ['first', 'second'],
@@ -376,7 +399,7 @@ async function d9RestTiers() {
 }
 
 async function d10LastKeySlotIsOneBased() {
-  const calls = [];
+  const calls: string[] = [];
   const single = keyringScenario({
     keys: ['only'],
     clock: Date.now,
@@ -387,7 +410,7 @@ async function d10LastKeySlotIsOneBased() {
   await single.search({ query: 'q' });
   equal(single.lastKeySlot(), 1, 'a single-key ring reported the wrong slot');
 
-  const keylessCalls = [];
+  const keylessCalls: string[] = [];
   const keyless = keyringScenario({
     keys: [],
     clock: Date.now,
@@ -397,7 +420,7 @@ async function d10LastKeySlotIsOneBased() {
   await keyless.search({ query: 'q' });
   equal(keyless.lastKeySlot(), undefined, 'an anonymous call named a key slot');
 
-  const slotCalls = [];
+  const slotCalls: string[] = [];
   const slot = keyringScenario({
     keys: ['first', 'second', 'third'],
     clock: Date.now,

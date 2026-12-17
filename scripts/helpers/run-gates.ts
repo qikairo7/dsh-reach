@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import type { Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
@@ -143,14 +144,14 @@ export async function runGates(env: NodeJS.ProcessEnv = process.env): Promise<Ga
     const name = gateNameOf(gates[index]);
     const { tally, failure } = tallyOutcome(result);
     const line = report(name, tally, result.ms);
-    if (failure === null) {
-      console.log(line);
-    } else {
+    if (failure !== null) {
       console.error(`${line}  FAILED`);
       dump(result);
       failures.push(`${name}: ${failure}`);
       continue;
     }
+    assert(tally !== null);
+    console.log(line);
     passed += tally.passed;
     skipped += tally.skipped;
   }

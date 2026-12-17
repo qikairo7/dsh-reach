@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
+import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { gateFilesUnder, gateLoadSources, gateSourceFilesUnder, lineOf, OFFLINE_FETCH_STUB, same } from './gates-lib.ts';
-import { moduleSyntax, walk, type ModuleSyntax, type SyntaxEdge } from './module-syntax.ts';
+import { moduleSyntax, walk, type ModuleSyntax, type SyntaxEdge, type SyntaxNode } from './module-syntax.ts';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
 
@@ -99,7 +100,9 @@ function findRuntimeCycle(syntax: ReadonlyMap<string, { edges: readonly SyntaxEd
     if (state.has(node)) return null;
     state.set(node, 'visiting');
     stack.push(node);
-    for (const edge of syntax.get(node).edges) {
+    const entry = syntax.get(node);
+    assert(entry !== undefined, `missing syntax entry for ${node}`);
+    for (const edge of entry.edges) {
       if (edge.typeOnly) continue;
       const target = resolveTarget(node, edge.specifier);
       if (!syntax.has(target)) continue;
@@ -117,7 +120,7 @@ function findRuntimeCycle(syntax: ReadonlyMap<string, { edges: readonly SyntaxEd
   return null;
 }
 
-function staticMemberName(member) {
+function staticMemberName(member: SyntaxNode | null | undefined): string | undefined {
   if (member?.type !== 'MemberExpression') return undefined;
   if (!member.computed && member.property?.type === 'Identifier') return member.property.name;
   if (member.computed && member.property?.type === 'Literal' && typeof member.property.value === 'string') return member.property.value;
@@ -131,22 +134,24 @@ function staticMemberName(member) {
   return undefined;
 }
 
-function unwrapExpression(node) {
+function unwrapExpression(node: SyntaxNode | null | undefined): SyntaxNode | null | undefined {
   if (node?.type === 'ParenthesizedExpression' || node?.type === 'TSNonNullExpression' || node?.type === 'TSAsExpression')
     return unwrapExpression(node.expression);
   if (node?.type === 'ChainExpression' || node?.type === 'TSSatisfiesExpression') return unwrapExpression(node.expression);
   return node;
 }
 
-function directFetchCall(callee) {
+function directFetchCall(callee: SyntaxNode | null | undefined): boolean {
   const target = unwrapExpression(callee);
   if (target?.type === 'Identifier') return target.name === 'fetch';
-  const member = target?.type === 'MemberExpression' ? target : target?.type === 'CallExpression' ? unwrapExpression(target.callee) : null;
+  const candidate =
+    target?.type === 'MemberExpression' ? target : target?.type === 'CallExpression' ? unwrapExpression(target.callee) : null;
+  const member = candidate?.type === 'MemberExpression' ? candidate : null;
   const object = unwrapExpression(member?.object);
   return object?.type === 'Identifier' && object.name === 'globalThis' && staticMemberName(member) === 'fetch';
 }
 
-function environmentReadLine(node, parent) {
+function environmentReadLine(node: SyntaxNode | null | undefined, parent: SyntaxNode | undefined): number | null {
   const target = unwrapExpression(node);
   if (target?.type === 'Identifier') {
     if (target.name !== 'process') return null;
@@ -197,6 +202,18 @@ interface SourceBundle {
 
 let sourceBundle: Promise<SourceBundle> | undefined;
 
+function syntaxOf(parsed: ReadonlyMap<string, ModuleSyntax>, file: string): ModuleSyntax {
+  const syntax = parsed.get(file);
+  assert(syntax !== undefined, `missing syntax entry for ${file}`);
+  return syntax;
+}
+
+function textOf(texts: ReadonlyMap<string, string>, file: string): string {
+  const text = texts.get(file);
+  assert(text !== undefined, `missing source text for ${file}`);
+  return text;
+}
+
 async function scanSources(): Promise<SourceBundle> {
   sourceBundle ??= (async () => {
     const files = await gateFilesUnder('.', 'src', '.ts');
@@ -234,10 +251,10 @@ export async function a7EnvironmentReadsStayAllowlisted() {
   const reads: string[] = [];
   for (const file of files) {
     if (ENV_ALLOWED_FILES.includes(file)) continue;
-    reads.push(...findEnvironmentReads(file, parsed.get(file)));
+    reads.push(...findEnvironmentReads(file, syntaxOf(parsed, file)));
   }
   if (reads.length > 0) throw new Error(`模块读了环境或宿主配置：${reads.join(', ')}`);
-  const allowedReads = ENV_ALLOWED_FILES.flatMap((file) => findEnvironmentReads(file, parsed.get(file)));
+  const allowedReads = ENV_ALLOWED_FILES.flatMap((file) => findEnvironmentReads(file, syntaxOf(parsed, file)));
   const allowedEnv = ENV_ALLOWED_FILES.filter((file) => /\bprocess\.env\b/u.test(texts.get(file) ?? ''));
   return `${allowedReads.length} 处环境读取只落在 ${ENV_ALLOWED_FILES.join(' 与 ')}，${allowedEnv.length} 个文件包含 process.env；零使用允许`;
 }
@@ -273,11 +290,11 @@ export async function a10DirectFetchStaysAllowlisted() {
   for (const file of files) {
     if (file.startsWith(BROWSER_HALF)) continue;
     if (FETCH_ALLOWED_FILES.includes(file)) continue;
-    calls.push(...findDirectFetchCalls(file, parsed.get(file)));
+    calls.push(...findDirectFetchCalls(file, syntaxOf(parsed, file)));
   }
   if (calls.length > 0) throw new Error(`模块直接调了 fetch(：${calls.join(', ')}`);
   const allowlisted = FETCH_ALLOWED_FILES.filter((file) => parsed.has(file));
-  const imported = allowlisted.filter((file) => findDirectFetchCalls(file, parsed.get(file)).length > 0);
+  const imported = allowlisted.filter((file) => findDirectFetchCalls(file, syntaxOf(parsed, file)).length > 0);
   return `${allowlisted.length} 个白名单模块已存在，${imported.length} 个模块直接调用 fetch；其余模块允许零使用`;
 }
 
@@ -287,7 +304,7 @@ export async function c65NoPaidMarkersInSource() {
   const hits: string[] = [];
   for (const file of files) {
     for (const marker of PAID_DEEPSEEK_MARKERS) {
-      if (texts.get(file).includes(marker)) hits.push(`${file} contains ${marker}`);
+      if (textOf(texts, file).includes(marker)) hits.push(`${file} contains ${marker}`);
     }
   }
   if (hits.length > 0) throw new Error(hits.join('; '));
@@ -324,7 +341,7 @@ export async function c69SigningSandboxStaysIsolated() {
   const spawners: string[] = [];
   const vmUsers: string[] = [];
   for (const file of files) {
-    const edges = parsed.get(file).edges;
+    const edges = syntaxOf(parsed, file).edges;
     for (const module of ['child_process', 'worker_threads']) {
       if (hasRuntimeModule(edges, module) || hasRuntimeModule(edges, `node:${module}`)) spawners.push(`${file} -> ${module}`);
     }
@@ -371,7 +388,7 @@ export async function c126WreqImportersStayRegistered() {
   }
   const { files, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
-  const importers = files.filter((file) => hasRuntimeModule(parsed.get(file).edges, 'wreq-js'));
+  const importers = files.filter((file) => hasRuntimeModule(syntaxOf(parsed, file).edges, 'wreq-js'));
   if (importers.length === 0) return '运行期 wreq-js 导入为 0；语料已验证登记规则，允许合法零使用';
   const unregistered = importers.filter((file) => !WREQ_ALLOWED_FILES.includes(file));
   if (unregistered.length > 0) throw new Error(`wreq-js 出网模块未在 WREQ_ALLOWED_FILES 登记：${unregistered.join(', ')}`);
@@ -388,7 +405,7 @@ export async function b10DependencyDirection() {
     violations.push(
       ...findViolations(
         file,
-        parsed.get(file).edges.map((edge) => edge.specifier),
+        syntaxOf(parsed, file).edges.map((edge) => edge.specifier),
       ),
     );
   }
@@ -403,7 +420,7 @@ export async function b10OutboundLayersAreSingle() {
   const socketUsers = [];
   const dnsUsers = [];
   for (const file of files) {
-    const found = findOutboundImports(file, parsed.get(file).edges);
+    const found = findOutboundImports(file, syntaxOf(parsed, file).edges);
     if (!SOCKET_ALLOWED_FILES.includes(file) && found.socket.length > 0) violations.push(...found.socket);
     if (!DNS_ALLOWED_FILES.includes(file) && found.dns.length > 0) violations.push(...found.dns);
     if (found.socket.length > 0) socketUsers.push(file);
@@ -456,7 +473,7 @@ export async function c310CoreWhitelistFilesExist() {
 export async function c311CoreHasNoShellDependency() {
   const { files, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
-  const violations = CORE_FILES.flatMap((file) => findCoreViolations(file, parsed.get(file).edges));
+  const violations = CORE_FILES.flatMap((file) => findCoreViolations(file, syntaxOf(parsed, file).edges));
   if (violations.length > 0) throw new Error(violations.join('; '));
   return `${CORE_FILES.length} 个核心文件都没有运行期 import 外壳或外部模块`;
 }
@@ -472,7 +489,10 @@ export async function c312CoreEdgesAreScanned() {
   ].join('\n');
   same(
     scanRuntimeEdges(source, sample)
-      .filter((edge) => !edge.typeOnly && CORE_FILES.includes(coreTargetOf(sample, edge.specifier)))
+      .filter((edge) => {
+        const target = coreTargetOf(sample, edge.specifier);
+        return !edge.typeOnly && target !== null && CORE_FILES.includes(target);
+      })
       .map((edge) => edge.line),
     [1, 3],
     '核心运行期依赖语料',
@@ -480,7 +500,7 @@ export async function c312CoreEdgesAreScanned() {
   const { parsed } = await scanSources();
   const edges = [];
   for (const file of CORE_FILES) {
-    for (const edge of parsed.get(file).edges) {
+    for (const edge of syntaxOf(parsed, file).edges) {
       const target = coreTargetOf(file, edge.specifier);
       if (!edge.typeOnly && target !== null && CORE_FILES.includes(target)) edges.push(`${file}:${edge.line}`);
     }
@@ -513,7 +533,7 @@ export async function c452CoreClockReadsStayInjected() {
   const { parsed } = await scanSources();
   const violations = [];
   for (const file of CORE_FILES) {
-    for (const line of findCoreClockReads(parsed.get(file))) violations.push(`${file}:${line}`);
+    for (const line of findCoreClockReads(syntaxOf(parsed, file))) violations.push(`${file}:${line}`);
   }
   if (violations.length > 0) throw new Error(`核心文件直接读了当前时间：${violations.join(', ')}`);
   return `${CORE_FILES.length} 个核心文件都没有直接取当前时间`;
@@ -613,7 +633,7 @@ if (isMain) {
       console.log(`${id} ok${typeof detail === 'string' ? `: ${detail}` : ''}`);
     } catch (error) {
       failed += 1;
-      const message = String(error?.message ?? error).split('\n')[0];
+      const message = String(error instanceof Error ? error.message : error).split('\n')[0];
       console.error(`${id} FAIL: ${message}`);
     }
   }

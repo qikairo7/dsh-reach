@@ -62,16 +62,16 @@ const PLAN_ARCHIVE_EXEMPT = new Set([
 ]);
 const { invariant, asEntries } = createInvariantRegistry();
 
-function report(problems, message) {
+function report(problems: readonly string[], message: string): void {
   if (problems.length > 0) throw new Error(`${message} (${problems.slice(0, 8).join(' | ')})`);
 }
 
-function frontMatter(source) {
+function frontMatter(source: string): { fields: Map<string, string>; problems: string[] } | null {
   const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(source);
   if (match === null) return null;
-  const fields = new Map();
-  const seen = new Set();
-  const problems = [];
+  const fields = new Map<string, string>();
+  const seen = new Set<string>();
+  const problems: string[] = [];
   const lines = match[1].split(/\r?\n/u);
   for (const line of lines) {
     if (line.trim() === '' || /^\s*#/u.test(line)) continue;
@@ -88,10 +88,15 @@ function frontMatter(source) {
       continue;
     }
     seen.add(key);
-    let value;
+    let value: string;
     if (raw.startsWith('"')) {
       try {
-        value = JSON.parse(raw);
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed !== 'string') {
+          problems.push(`${key} must be a single-line JSON string`);
+          continue;
+        }
+        value = parsed;
       } catch {
         problems.push(`${key} must be a single-line JSON string`);
         continue;
@@ -113,9 +118,9 @@ function frontMatter(source) {
   return { fields, problems };
 }
 
-function skillProblems(entries) {
-  const problems = [];
-  const names = new Map();
+function skillProblems(entries: ReadonlyArray<{ file: string; text: string | null }>): string[] {
+  const problems: string[] = [];
+  const names = new Map<string, string>();
   for (const { file, text } of entries) {
     if (typeof text !== 'string') {
       problems.push(`${file}: required skill entry is missing`);
@@ -141,7 +146,7 @@ function skillProblems(entries) {
   return problems;
 }
 
-function readText(file) {
+function readText(file: string): string | null {
   try {
     return readFileSync(join(ROOT, file), 'utf8');
   } catch {
@@ -149,10 +154,16 @@ function readText(file) {
   }
 }
 
-function filesUnder(dir) {
+function readRequiredText(file: string): string {
+  const text = readText(file);
+  if (text === null) throw new Error(`missing required file: ${file}`);
+  return text;
+}
+
+function filesUnder(dir: string): string[] {
   const path = join(ROOT, dir);
   if (!existsSync(path)) return [];
-  return readdirSync(path, { recursive: true })
+  return readdirSync(path, { recursive: true, encoding: 'utf8' })
     .map((entry) => entry.replaceAll('\\', '/'))
     .map((entry) => `${dir}/${entry}`)
     .filter((entry) => existsSync(join(ROOT, entry)));
@@ -172,7 +183,7 @@ function existingFiles() {
   ].sort();
 }
 
-function packList() {
+function packList(): string[] {
   const command = process.platform === 'win32' ? (process.env.ComSpec ?? 'cmd.exe') : 'pnpm';
   const args =
     process.platform === 'win32'
@@ -188,13 +199,23 @@ function packList() {
   const markerAt = stdout.lastIndexOf(marker);
   const start = markerAt < 0 ? stdout.indexOf('{\n  "name"') : markerAt + 1;
   if (start < 0) throw new Error('pnpm pack returned no JSON');
-  const payload = JSON.parse(stdout.slice(start));
-  if (!Array.isArray(payload.files)) throw new Error('pnpm pack returned no file list');
-  return payload.files.map((entry) => entry.path).sort();
+  const payload: unknown = JSON.parse(stdout.slice(start));
+  if (payload === null || typeof payload !== 'object' || !('files' in payload) || !Array.isArray(payload.files)) {
+    throw new Error('pnpm pack returned no file list');
+  }
+  const files: unknown[] = payload.files;
+  return files
+    .map((entry) => {
+      if (entry === null || typeof entry !== 'object' || !('path' in entry) || typeof entry.path !== 'string') {
+        throw new Error('pnpm pack returned a file without a path');
+      }
+      return entry.path;
+    })
+    .sort();
 }
 
-function targetsIn(line) {
-  const targets = [];
+function targetsIn(line: string): string[] {
+  const targets: string[] = [];
   const text = line.replace(/(`+)[^`]*?\1/gu, '');
   for (let index = 0; index < text.length - 1; index += 1) {
     if (text[index] !== ']' || text[index + 1] !== '(') continue;
@@ -228,8 +249,8 @@ function targetsIn(line) {
   return targets;
 }
 
-function collectLinks(source) {
-  const links = [];
+function collectLinks(source: string): Array<{ target: string; line: number }> {
+  const links: Array<{ target: string; line: number }> = [];
   const fenced = fencedLines(source);
   source.split(/\r?\n/u).forEach((line, index) => {
     if (fenced.has(index + 1)) return;
@@ -265,30 +286,42 @@ function collectLinks(source) {
   return links;
 }
 
-function inlineText(tokens) {
+function inlineText(tokens: readonly unknown[] | undefined): string {
   let text = '';
   for (const token of tokens ?? []) {
-    if (token.type === 'html' || token.type === 'br') continue;
-    if (Array.isArray(token.tokens) && token.tokens.length > 0) {
-      text += inlineText(token.tokens);
-    } else if (typeof token.text === 'string') {
-      text += token.type === 'text' ? decodeHTMLStrict(token.text) : token.text;
+    if (token === null || typeof token !== 'object') continue;
+    const type: unknown = Reflect.get(token, 'type');
+    if (type === 'html' || type === 'br') continue;
+    const nested: unknown = Reflect.get(token, 'tokens');
+    if (Array.isArray(nested) && nested.length > 0) {
+      text += inlineText(nested);
+    } else {
+      const raw: unknown = Reflect.get(token, 'text');
+      if (typeof raw === 'string') text += type === 'text' ? decodeHTMLStrict(raw) : raw;
     }
   }
   return text;
 }
 
-function headingsOf(source) {
-  const headings = [];
-  const visit = (tokens) => {
+function headingsOf(source: string): string[] {
+  const headings: string[] = [];
+  const visit = (tokens: readonly unknown[] | undefined): void => {
     for (const token of tokens ?? []) {
-      if (token.type === 'heading') {
-        headings.push(inlineText(token.tokens));
+      if (token === null || typeof token !== 'object') continue;
+      const type: unknown = Reflect.get(token, 'type');
+      const nested: unknown = Reflect.get(token, 'tokens');
+      if (type === 'heading') {
+        headings.push(inlineText(Array.isArray(nested) ? nested : undefined));
         continue;
       }
-      if (Array.isArray(token.tokens)) visit(token.tokens);
-      if (Array.isArray(token.items)) {
-        for (const item of token.items) visit(item.tokens);
+      if (Array.isArray(nested)) visit(nested);
+      const items: unknown = Reflect.get(token, 'items');
+      if (Array.isArray(items)) {
+        for (const item of items) {
+          if (item === null || typeof item !== 'object') continue;
+          const itemTokens: unknown = Reflect.get(item, 'tokens');
+          if (Array.isArray(itemTokens)) visit(itemTokens);
+        }
       }
     }
   };
@@ -296,12 +329,12 @@ function headingsOf(source) {
   return headings;
 }
 
-function headingSlugs(source) {
+function headingSlugs(source: string): Set<string> {
   const slugger = new GithubSlugger();
   return new Set(headingsOf(source).map((heading) => slugger.slug(heading)));
 }
 
-function decodeSafely(text) {
+function decodeSafely(text: string): string {
   try {
     return decodeURIComponent(text);
   } catch {
@@ -309,14 +342,14 @@ function decodeSafely(text) {
   }
 }
 
-function checkLinks(files, existing, read = readText) {
-  const cache = new Map();
+function checkLinks(files: readonly string[], existing: readonly string[], read: (file: string) => string | null = readText): string[] {
+  const cache = new Map<string, string | null>();
   const existingSet = new Set(existing);
-  const textOf = (file) => {
+  const textOf = (file: string): string | null => {
     if (!cache.has(file)) cache.set(file, read(file));
-    return cache.get(file);
+    return cache.get(file) ?? null;
   };
-  const problems = [];
+  const problems: string[] = [];
   for (const file of files) {
     const source = textOf(file);
     if (typeof source !== 'string') continue;
@@ -345,7 +378,7 @@ function checkLinks(files, existing, read = readText) {
   return problems;
 }
 
-function leafPaths(value, prefix = '') {
+function leafPaths(value: unknown, prefix = ''): string[] {
   if (value === null || typeof value !== 'object') return [prefix];
   return Object.entries(value).flatMap(([key, child]) => leafPaths(child, prefix === '' ? key : `${prefix}.${key}`));
 }
@@ -356,8 +389,13 @@ const markdown = existingPaths.filter((file) => file.endsWith('.md'));
 
 invariant('PACKAGE', () => {
   assert.ok(packedPaths.length > 0, 'pack list is empty');
-  const manifest = JSON.parse(readText('package.json'));
-  const patterns = manifest.files ?? [];
+  const manifest: unknown = JSON.parse(readRequiredText('package.json'));
+  const files = manifest !== null && typeof manifest === 'object' && 'files' in manifest ? manifest.files : undefined;
+  assert.ok(Array.isArray(files), 'package.json must declare a files whitelist');
+  const patterns = files.map((pattern: unknown) => {
+    assert.ok(typeof pattern === 'string', 'package.json must declare a files whitelist');
+    return pattern;
+  });
   assert.ok(patterns.length > 0, 'package.json must declare a files whitelist');
   report(
     packedPaths.filter(
@@ -393,7 +431,7 @@ invariant('LAYOUT', () => {
     markdown.filter((file) => !file.includes('/') && !ROOT_MARKDOWN.has(file)),
     'root Markdown is limited to README.md, AGENTS.md, and CONTRIBUTING.md',
   );
-  const allowed = (file) =>
+  const allowed = (file: string): boolean =>
     ROOT_MARKDOWN.has(file) || /^docs\/.+\.md$/u.test(file) || isPublicAgentFile(file) || /^\.github\/.+\.md$/u.test(file);
   report(
     markdown.filter((file) => !allowed(file)),
@@ -428,17 +466,20 @@ invariant('TESTS', () => {
 });
 
 invariant('PACK_RECURSION', () => {
-  const manifest = JSON.parse(readText('package.json'));
-  const prepack = manifest.scripts?.prepack ?? '';
-  const build = manifest.scripts?.build ?? '';
+  const manifest: unknown = JSON.parse(readRequiredText('package.json'));
+  const scripts = manifest !== null && typeof manifest === 'object' && 'scripts' in manifest ? manifest.scripts : undefined;
+  const scriptRecord = scripts !== null && typeof scripts === 'object' && !Array.isArray(scripts) ? scripts : undefined;
+  const prepack =
+    scriptRecord !== undefined && 'prepack' in scriptRecord && typeof scriptRecord.prepack === 'string' ? scriptRecord.prepack : '';
+  const build = scriptRecord !== undefined && 'build' in scriptRecord && typeof scriptRecord.build === 'string' ? scriptRecord.build : '';
   const expectedPublish = ['pnpm build', 'pnpm pack --config.ignore-scripts=true --pack-destination "$PACK_DIR"'];
-  const publishCommands = readText('.github/workflows/publish.yml')
+  const publishCommands = readRequiredText('.github/workflows/publish.yml')
     .split(/\r?\n/u)
     .map((line) => line.trim().replace(/\s+/gu, ' '))
     .filter((line) => /^pnpm (?:build|pack)(?: |$)/u.test(line));
   assert.deepEqual(publishCommands, expectedPublish, 'publish must build once before scriptless pack into "$PACK_DIR"');
-  assert.ok(!Object.hasOwn(manifest.scripts ?? {}, 'prepare'), 'publish pack must not skip prepare');
-  assert.ok(!Object.hasOwn(manifest.scripts ?? {}, 'postpack'), 'publish pack must not skip postpack');
+  assert.ok(!Object.hasOwn(scriptRecord ?? {}, 'prepare'), 'publish pack must not skip prepare');
+  assert.ok(!Object.hasOwn(scriptRecord ?? {}, 'postpack'), 'publish pack must not skip postpack');
   assert.match(prepack, /^pnpm build$/u, 'prepack must build artifacts without invoking pack');
   assert.doesNotMatch(build, /\bpnpm\s+pack\b/u, 'build must not invoke pnpm pack');
 });
@@ -458,7 +499,7 @@ invariant('SKILLS', () => {
 });
 
 invariant('GENERATED', () => {
-  const problems = [];
+  const problems: string[] = [];
   let regions = 0;
   for (const file of markdown) {
     const text = readText(file);
@@ -474,11 +515,12 @@ invariant('GENERATED', () => {
 });
 
 invariant('OWNER', () => {
-  const manifest = JSON.parse(readText('package.json'));
-  const scoped = /^@([^/]+)\//u.exec(manifest.name);
+  const manifest: unknown = JSON.parse(readRequiredText('package.json'));
+  const packageName = manifest !== null && typeof manifest === 'object' && 'name' in manifest ? manifest.name : undefined;
+  const scoped = typeof packageName === 'string' ? /^@([^/]+)\//u.exec(packageName) : null;
   assert.ok(scoped !== null, 'package.json name must carry a scope');
   const owner = scoped[1];
-  const problems = [];
+  const problems: string[] = [];
   for (const file of markdown) {
     const text = readText(file);
     if (text === null) continue;
@@ -501,11 +543,17 @@ invariant('OWNER', () => {
       else if (repository !== TARGET_REPOSITORY) problems.push(`${file}: GitHub repository ${repository} must be ${TARGET_REPOSITORY}`);
     }
   }
-  for (const [field, actual, expected] of [
-    ['homepage', manifest.homepage, `https://github.com/${owner}/${TARGET_REPOSITORY}#readme`],
-    ['bugs.url', manifest.bugs?.url, `https://github.com/${owner}/${TARGET_REPOSITORY}/issues`],
-    ['repository.url', manifest.repository?.url, `git+https://github.com/${owner}/${TARGET_REPOSITORY}.git`],
-  ]) {
+  const homepage = manifest !== null && typeof manifest === 'object' && 'homepage' in manifest ? manifest.homepage : undefined;
+  const bugs = manifest !== null && typeof manifest === 'object' && 'bugs' in manifest ? manifest.bugs : undefined;
+  const bugsUrl = bugs !== null && typeof bugs === 'object' && 'url' in bugs ? bugs.url : undefined;
+  const repository = manifest !== null && typeof manifest === 'object' && 'repository' in manifest ? manifest.repository : undefined;
+  const repositoryUrl = repository !== null && typeof repository === 'object' && 'url' in repository ? repository.url : undefined;
+  const links: Array<readonly [string, unknown, string]> = [
+    ['homepage', homepage, `https://github.com/${owner}/${TARGET_REPOSITORY}#readme`],
+    ['bugs.url', bugsUrl, `https://github.com/${owner}/${TARGET_REPOSITORY}/issues`],
+    ['repository.url', repositoryUrl, `git+https://github.com/${owner}/${TARGET_REPOSITORY}.git`],
+  ];
+  for (const [field, actual, expected] of links) {
     if (actual !== expected) problems.push(`package.json ${field} must be ${expected}`);
   }
   report(problems, `repository links must match the package scope and use ${TARGET_REPOSITORY}`);
@@ -518,7 +566,7 @@ invariant('ASSETS', () => {
     .filter((file) => file.endsWith('.md') || file === 'package.json')
     .map((file) => readText(file) ?? '')
     .join('\n');
-  const retiredProblems = [];
+  const retiredProblems: string[] = [];
   if (assets.includes(RETIRED_SCREENSHOT)) retiredProblems.push(`${RETIRED_SCREENSHOT} is retired and must not exist`);
   if (corpus.includes(RETIRED_SCREENSHOT))
     retiredProblems.push(`documents must not reference the retired screenshot ${RETIRED_SCREENSHOT}`);
@@ -530,10 +578,12 @@ invariant('ASSETS', () => {
 });
 
 invariant('LOCALE', () => {
-  const zh = leafPaths(JSON.parse(readText('locale/zh.json'))).sort();
-  const en = leafPaths(JSON.parse(readText('locale/en.json'))).sort();
+  const zhJson: unknown = JSON.parse(readRequiredText('locale/zh.json'));
+  const enJson: unknown = JSON.parse(readRequiredText('locale/en.json'));
+  const zh = leafPaths(zhJson).sort();
+  const en = leafPaths(enJson).sort();
   assert.ok(zh.length > 0, 'locale/ must carry at least one key');
-  const pairs = [
+  const pairs: Array<readonly [readonly string[], readonly string[], string, string]> = [
     [en, zh, 'en only', 'both locale files must carry the same leaf keys'],
     [zh, en, 'zh only', 'both locale files must carry the same leaf keys'],
     [Object.keys(clientEn), Object.keys(clientZh), 'en only', 'the two settings dictionaries must carry the same keys'],
@@ -547,7 +597,7 @@ invariant('LOCALE', () => {
   }
 });
 
-function isPlanArchivePath(file) {
+function isPlanArchivePath(file: string): boolean {
   const dirs = file
     .split('/')
     .slice(0, -1)
@@ -559,7 +609,7 @@ function isPlanArchivePath(file) {
   return false;
 }
 
-function gitAddedFiles(baseSha, headSha) {
+function gitAddedFiles(baseSha: string, headSha: string): string[] {
   for (const sha of [baseSha, headSha]) {
     try {
       execFileSync('git', ['-C', ROOT, 'rev-parse', '--verify', '--quiet', `${sha}^{commit}`], {
@@ -579,7 +629,9 @@ function gitAddedFiles(baseSha, headSha) {
       .filter(Boolean)
       .map((file) => file.replaceAll('\\', '/'));
   } catch (error) {
-    const detail = String(error.stderr ?? error.message)
+    const stderr = error !== null && typeof error === 'object' && 'stderr' in error ? error.stderr : undefined;
+    const message = error instanceof Error ? error.message : String(error);
+    const detail = String(stderr ?? message)
       .trim()
       .split('\n')[0];
     throw new Error(`plan-archive gate: git diff failed for ${baseSha}...${headSha}: ${detail || 'unknown error'}`);

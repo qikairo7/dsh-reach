@@ -22,6 +22,7 @@ import {
 import { nextUsageObservation, recordProviderUsage, readProviderUsage } from '../src/quotaStore.ts';
 import { checkSettingsProjection } from '../e2e/contracts/helpers/ui-cases.ts';
 import { createInvariantRegistry, runChecks, Skipped } from './gates-lib.ts';
+import type { SettingsSpec } from '../src/settings.ts';
 
 globalThis.fetch = () => {
   throw new Error('offline gate: fetch is stubbed out while this gate runs');
@@ -30,35 +31,76 @@ globalThis.fetch = () => {
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const { invariant, asEntries } = createInvariantRegistry();
 
-function leaves(value, prefix = '') {
+interface AuditedSpec {
+  readonly key: unknown;
+  readonly path: unknown;
+  readonly kind: unknown;
+  readonly values?: unknown;
+  readonly coerce?: unknown;
+  readonly min?: unknown;
+  readonly max?: unknown;
+  readonly step?: unknown;
+  readonly role?: unknown;
+}
+
+function leaves(value: unknown, prefix = ''): string[] {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return [prefix];
   return Object.entries(value).flatMap(([key, child]) => leaves(child, prefix === '' ? key : `${prefix}.${key}`));
 }
 
-function valueAt(target, path) {
-  return path.split('.').reduce((value, part) => value?.[part], target);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object';
 }
 
-let configCache;
+function valueAt(target: unknown, path: string): unknown {
+  let value = target;
+  for (const part of path.split('.')) {
+    if (!isRecord(value)) return undefined;
+    value = value[part];
+  }
+  return value;
+}
+
+function defaultFor(spec: SettingsSpec): unknown {
+  switch (spec.kind) {
+    case 'enum':
+    case 'boolean':
+    case 'order':
+    case 'failure-classes':
+    case 'string':
+    case 'number':
+      return settingDefault(spec);
+  }
+}
+
+function configDictOf(Config: Awaited<ReturnType<typeof loadConfig>>): NonNullable<typeof Config.dict> {
+  assert.ok(Config.dict !== undefined, 'Config must expose its dict');
+  return Config.dict;
+}
+
+let configCache: (typeof import('../src/index.ts'))['Config'] | undefined;
 async function loadConfig() {
   if (configCache === undefined) {
     try {
       configCache = (await import('../src/index.ts')).Config;
     } catch (error) {
-      throw new Error(`Config 装不上，spec 与 DEFAULT_SETTINGS 对不上：${String(error.message)}`);
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`Config 装不上，spec 与 DEFAULT_SETTINGS 对不上：${message}`);
     }
   }
   return configCache;
 }
 
-let uiScript;
-function loadSettingsUi() {
+let uiScript: vm.Script | undefined;
+type SettingsUiDefinition = { SETTINGS_UI: Parameters<typeof checkSettingsProjection>[0] };
+
+function loadSettingsUi(): SettingsUiDefinition {
   uiScript ??= new vm.Script(readFileSync(join(ROOT, 'dist/client.js'), 'utf8'));
-  let definition;
+  let definition: SettingsUiDefinition | undefined;
   uiScript.runInNewContext({
     window: {
       __ModuleLoader__: {
-        load(value) {
+        load(value: SettingsUiDefinition) {
           definition = value;
         },
       },
@@ -68,43 +110,46 @@ function loadSettingsUi() {
   return definition;
 }
 
-const declarationProblems = [];
-const specKeys = [];
-const seenKeys = new Set();
-const seenPaths = new Set();
-const kinds = new Set();
+const declarationProblems: string[] = [];
+const specKeys: string[] = [];
+const seenKeys = new Set<string>();
+const seenPaths = new Set<string>();
+const kinds = new Set<string>();
 const SPEC_KEYS = new Set(['key', 'path', 'kind', 'values', 'min', 'max', 'step', 'coerce', 'role']);
 const COERCES = new Set(['positive-integer', 'non-negative-integer', 'number', 'ratio']);
 for (const spec of SETTINGS_SPEC) {
+  const audited: AuditedSpec = spec;
   const role = (spec as { role?: unknown }).role;
   kinds.add(spec.kind);
   const unknownKeys = Object.keys(spec).filter((key) => !SPEC_KEYS.has(key));
-  if (unknownKeys.length > 0) declarationProblems.push(`${spec.key}: unknown declaration ${unknownKeys.join(',')}`);
-  if (typeof spec.key !== 'string' || spec.key === '') declarationProblems.push(`${String(spec.key)}: key is not a flat name`);
-  else if (seenKeys.has(spec.key)) declarationProblems.push(`${spec.key}: declared twice`);
-  specKeys.push(spec.key);
-  seenKeys.add(spec.key);
-  if (typeof spec.path !== 'string' || spec.path === '') declarationProblems.push(`${spec.key}: path is not a nested shape`);
-  else if (seenPaths.has(spec.path)) declarationProblems.push(`${spec.key}: path ${spec.path} is also declared`);
-  seenPaths.add(spec.path);
-  if (spec.kind === 'enum' && (!Array.isArray(spec.values) || spec.values.length === 0))
+  if (unknownKeys.length > 0) declarationProblems.push(`${audited.key}: unknown declaration ${unknownKeys.join(',')}`);
+  if (typeof audited.key !== 'string' || audited.key === '') declarationProblems.push(`${String(audited.key)}: key is not a flat name`);
+  else if (seenKeys.has(audited.key)) declarationProblems.push(`${audited.key}: declared twice`);
+  if (typeof audited.key === 'string') specKeys.push(audited.key);
+  if (typeof audited.key === 'string') seenKeys.add(audited.key);
+  if (typeof audited.path !== 'string' || audited.path === '') declarationProblems.push(`${spec.key}: path is not a nested shape`);
+  else if (seenPaths.has(audited.path)) declarationProblems.push(`${spec.key}: path ${audited.path} is also declared`);
+  if (typeof audited.path === 'string') seenPaths.add(audited.path);
+  if (audited.kind === 'enum' && (!Array.isArray(audited.values) || audited.values.length === 0))
     declarationProblems.push(`${spec.key}: an enum spec needs values`);
-  if (spec.values !== undefined && spec.kind !== 'enum' && spec.kind !== 'failure-classes')
-    declarationProblems.push(`${spec.key}: values on a ${spec.kind} spec are never read`);
-  if (spec.coerce !== undefined && spec.kind !== 'number')
+  if (audited.values !== undefined && audited.kind !== 'enum' && audited.kind !== 'failure-classes')
+    declarationProblems.push(`${spec.key}: values on a ${String(audited.kind)} spec are never read`);
+  if (audited.coerce !== undefined && audited.kind !== 'number')
     declarationProblems.push(`${spec.key}: coerce on a non-number spec is never read`);
-  if (spec.coerce !== undefined && !COERCES.has(spec.coerce)) declarationProblems.push(`${spec.key}: coerce ${spec.coerce} is unknown`);
-  if ((spec.min !== undefined || spec.max !== undefined || spec.step !== undefined) && spec.kind !== 'number')
+  if (audited.coerce !== undefined && (typeof audited.coerce !== 'string' || !COERCES.has(audited.coerce)))
+    declarationProblems.push(`${spec.key}: coerce ${String(audited.coerce)} is unknown`);
+  if ((audited.min !== undefined || audited.max !== undefined || audited.step !== undefined) && audited.kind !== 'number')
     declarationProblems.push(`${spec.key}: numeric bounds on a non-number spec are never read`);
-  if (role !== undefined && spec.kind !== 'string') declarationProblems.push(`${spec.key}: a role is only read on a string spec`);
+  if (role !== undefined && audited.kind !== 'string') declarationProblems.push(`${spec.key}: a role is only read on a string spec`);
   if (role !== undefined && role !== 'credential-ref') declarationProblems.push(`${spec.key}: role ${String(role)} is unknown`);
-  if (spec.kind === 'number' && spec.min !== undefined && spec.max !== undefined && spec.min > spec.max)
-    declarationProblems.push(`${spec.key}: min ${spec.min} is above max ${spec.max}`);
-  let fallback;
+  if (audited.kind === 'number' && typeof audited.min === 'number' && typeof audited.max === 'number' && audited.min > audited.max)
+    declarationProblems.push(`${spec.key}: min ${audited.min} is above max ${audited.max}`);
+  let fallback: unknown;
   try {
-    fallback = settingDefault(spec);
+    fallback = defaultFor(spec);
   } catch (error) {
-    declarationProblems.push(`${spec.key}: path ${spec.path} leaves DEFAULT_SETTINGS (${error.message})`);
+    const message = error instanceof Error ? error.message : String(error);
+    declarationProblems.push(`${spec.key}: path ${spec.path} leaves DEFAULT_SETTINGS (${message})`);
     continue;
   }
   if (fallback === undefined) declarationProblems.push(`${spec.key}: path ${spec.path} names no default`);
@@ -126,10 +171,12 @@ invariant('A17', async () => {
   assert.ok(orderSpec, 'the spec declares at least one order field');
   assert.deepEqual(resolveSettings({ [orderSpec.key]: 'zhihu, anysearch' })[orderSpec.path], ['zhihu', 'anysearch']);
   const Config = await loadConfig();
-  assert.equal(typeof Config.dict[orderSpec.key].meta.default, 'string', 'an order field stores a comma string in Config');
+  const dict = configDictOf(Config);
+  assert.equal(typeof dict[orderSpec.key].meta.default, 'string', 'an order field stores a comma string in Config');
   assert.throws(() => assertNever('enumx' as never, 'unknown setting kind: enumx'), TypeError, 'assertNever must throw TypeError');
   for (const kind of kinds) {
     const spec = SETTINGS_SPEC.find((entry) => entry.kind === kind);
+    assert.ok(spec, `no spec entry for kind ${kind}`);
     const mutableSpec = spec as { kind: string };
     const saved = mutableSpec.kind;
     mutableSpec.kind = '__unknown__';
@@ -138,7 +185,7 @@ invariant('A17', async () => {
     } finally {
       mutableSpec.kind = saved;
     }
-    assert.deepEqual(valueAt(resolveSettings(), spec.path), settingDefault(spec), 'restoring the kind restores the default');
+    assert.deepEqual(valueAt(resolveSettings(), spec.path), defaultFor(spec), 'restoring the kind restores the default');
   }
 });
 
@@ -159,9 +206,10 @@ invariant('C136', () => checkSettingsProjection(loadSettingsUi().SETTINGS_UI));
 invariant('C135', async () => {
   assert.equal(seenKeys.size, specKeys.length, 'a setting declared twice would be written by whichever declaration loads last');
   const Config = await loadConfig();
-  assert.deepEqual(Object.keys(Config.dict), specKeys, 'Config must be generated from the spec in spec order with nothing hand-added');
+  const dict = configDictOf(Config);
+  assert.deepEqual(Object.keys(dict), specKeys, 'Config must be generated from the spec in spec order with nothing hand-added');
   for (const spec of SETTINGS_SPEC) {
-    assert.equal(Config.dict[spec.key].meta?.role, spec.role, `${spec.key}: Config role must match the spec role`);
+    assert.equal(dict[spec.key].meta?.role, spec.role, `${spec.key}: Config role must match the spec role`);
   }
 });
 
@@ -245,9 +293,13 @@ invariant('D25', () => {
   recordProviderUsage('d25-sku', { remaining: 1, sku: 'pro' }, nextUsageObservation(), Date.now());
   assert.equal(readProviderUsage('d25-sku')?.sku, 'pro');
   recordProviderUsage('d25-empty', { remaining: 1, sku: '' }, nextUsageObservation(), Date.now());
-  assert.equal('sku' in readProviderUsage('d25-empty'), false, 'an empty sku is not attached');
+  const emptySku = readProviderUsage('d25-empty');
+  assert.ok(emptySku !== undefined, 'the empty sku reading must exist');
+  assert.equal('sku' in emptySku, false, 'an empty sku is not attached');
   recordProviderUsage('d25-number-sku', { remaining: 1, sku: 7 }, nextUsageObservation(), Date.now());
-  assert.equal('sku' in readProviderUsage('d25-number-sku'), false, 'a non-string sku is not attached');
+  const numberSku = readProviderUsage('d25-number-sku');
+  assert.ok(numberSku !== undefined, 'the numeric sku reading must exist');
+  assert.equal('sku' in numberSku, false, 'a non-string sku is not attached');
 });
 
 invariant('C514', () => {

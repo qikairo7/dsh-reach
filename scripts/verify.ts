@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type StdioOptions } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { BUILD_TIMEOUT_MS, INVARIANT_TALLY, REPLAY_TALLY, RUN_TIMEOUT_MS } from './verify-live/shared.ts';
@@ -12,7 +12,7 @@ for (const task of requested) {
 }
 
 const offline = requested.has('verify-live');
-const tasks = [];
+const tasks: string[] = [];
 if (!requested.size || requested.has('check')) tasks.push('check');
 else {
   if (requested.has('quick')) tasks.push('quick');
@@ -20,18 +20,26 @@ else {
 }
 if (!requested.size || requested.has('e2e') || offline) tasks.push('e2e');
 
+const npmExecPath = process.env.npm_execpath;
+if (npmExecPath === undefined || npmExecPath === '') {
+  console.error('未找到 npm_execpath，无法调用 pnpm 脚本。');
+  process.exit(1);
+}
+
 for (const task of tasks) {
   const monitored = offline && task !== 'quick';
   const replay = task === 'e2e';
   const tally = replay ? REPLAY_TALLY : INVARIANT_TALLY;
-  const child = spawn(process.execPath, [process.env.npm_execpath, task], {
-    stdio: ['inherit', monitored ? 'pipe' : 'inherit', 'inherit'],
+  const stdio: StdioOptions = monitored ? ['inherit', 'pipe', 'inherit'] : 'inherit';
+  const child = spawn(process.execPath, [npmExecPath, task], {
+    stdio,
     windowsHide: true,
     timeout: monitored ? (replay ? RUN_TIMEOUT_MS : BUILD_TIMEOUT_MS) : 0,
     killSignal: 'SIGKILL',
   });
   let found = false;
   if (monitored) {
+    if (child.stdout === null) throw new Error(`pnpm ${task} 未提供可监听的输出流`);
     child.stdout.pipe(process.stdout, { end: false });
     createInterface({ input: child.stdout }).on('line', (line) => {
       if (tally.test(line)) found = true;

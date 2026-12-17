@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import assert from 'node:assert/strict';
+
 import { AnySearchClient } from '../../src/providers/anysearchClient.ts';
 import { readResponseText, requestJSON } from '../../src/http.ts';
 import { resolveSettings } from '../../src/settings.ts';
@@ -40,7 +42,7 @@ const caughtOf = async (fn: () => unknown): Promise<Caught | undefined> => {
 
 const throwsCode = async (fn: () => unknown, code: string, label: string): Promise<Caught> => {
   const error = await caughtOf(fn);
-  ok(error !== undefined, `${label}: nothing was thrown`);
+  assert(error !== undefined, `${label}: nothing was thrown`);
   equal(error.code, code, label);
   return error;
 };
@@ -55,7 +57,7 @@ const messageHas = (error: Caught | undefined, pattern: RegExp, label: string) =
 const noKey = async (): Promise<string | undefined> => undefined;
 const anysearch = (baseURL: string = AS, resolveApiKey: () => Promise<string | undefined> = noKey, apiKeyReference?: string) =>
   new AnySearchClient({ baseURL, resolveApiKey, ...(apiKeyReference === undefined ? {} : { apiKeyReference }), timeoutMs: 2_000 });
-const zhihuItem = (url) => ({ Url: url, Title: '标题', ContentText: '正文', AuthorName: '知乎用户' });
+const zhihuItem = (url: string) => ({ Url: url, Title: '标题', ContentText: '正文', AuthorName: '知乎用户' });
 invariant('C433', async () => {
   equal(anysearch().available(), true, 'available');
   equal(anysearch('not a url').available(), false, 'unparsable base');
@@ -90,7 +92,9 @@ invariant('C433', async () => {
     found.set(label, error);
     messageHas(error, pattern, label);
   }
-  equal(found.get('upstream').requestId, 'req-7', 'request id');
+  const upstream = found.get('upstream');
+  assert(upstream !== undefined, 'upstream failure missing');
+  equal(upstream.requestId, 'req-7', 'request id');
   ok(!String(found.get('credential')?.message).includes('invalid api key'), 'no upstream echo');
 });
 
@@ -141,8 +145,10 @@ invariant('C435', async () => {
       }),
     json({ results: [] }),
   );
-  same(advanced.calls[0].body.include_domains, ['a.example', 'b.example'], 'include domains');
-  equal(advanced.calls[0].body.filter_by_published_date, true, 'date filter');
+  const advancedCall = advanced.calls[0];
+  assert(advancedCall?.body !== undefined, 'advanced call body missing');
+  same(advancedCall.body.include_domains, ['a.example', 'b.example'], 'include domains');
+  equal(advancedCall.body.filter_by_published_date, true, 'date filter');
   const extracted = await replay(
     () => tavily().extractMany(['https://a.example/page'], {}),
     json({ results: [], failed_results: [{ url: 'https://b.example/page' }, { error: 'site blocked the crawler' }] }),
@@ -232,6 +238,7 @@ invariant('C437', async () => {
   for (const [label, payload, expected] of faults) {
     const response: Response = typeof payload === 'string' ? new Response(payload, { status: 400 }) : json(payload, 400);
     const run = await failedRun(() => requestJSON('https://probe.example/page'), response);
+    assert(run.value !== undefined, `${label}: nothing was thrown`);
     equal(run.value.code, 'WEB_PROVIDER_ERROR', `${label}: code`);
     messageHas(run.value, new RegExp(`: ${expected}$`, 'u'), `${label}: detail`);
   }

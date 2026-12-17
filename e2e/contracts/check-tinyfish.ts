@@ -23,7 +23,6 @@ type TestSettings = ReturnType<Parameters<typeof createProviders>[0]['settings']
 type FetchRegistry = ConstructorParameters<typeof AutoFetchProvider>[0]['providers'];
 type CloudRequest = { url: string };
 type SearchRequestWithAccess = { query: string; freeAccess?: string };
-type CodedError = Error & { code?: string };
 
 interface QuotaReading {
   remaining: number;
@@ -61,25 +60,31 @@ const keyResolver = (resolve: (reference: string | undefined) => Promise<string 
 const withKey = keyResolver(async (reference) => (reference === KEY_REF ? KEY : undefined));
 const withoutKey = keyResolver(async () => undefined);
 
-const codedError = (error: unknown): CodedError => error as CodedError;
+const errorCode = (error: unknown): string | undefined => {
+  if (!(error instanceof Error) || !('code' in error)) return undefined;
+  return typeof error.code === 'string' ? error.code : undefined;
+};
 
 function ensure(condition: unknown, message: string): asserts condition {
   ok(condition, message);
 }
 
-const jsonResponse = (body, status = 200, headers = {}) =>
+const jsonResponse = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json', ...headers },
   });
 
-const headerOf = (headers, name) => {
+const headerOf = (headers: RequestInit['headers'], name: string): string | undefined => {
+  if (headers === undefined || headers instanceof Headers || Array.isArray(headers)) return undefined;
   const target = name.toLowerCase();
-  for (const [key, value] of Object.entries(headers ?? {})) {
+  for (const [key, value] of Object.entries(headers)) {
     if (key.toLowerCase() === target) return String(value);
   }
   return undefined;
 };
+
+const OPERATIONS: readonly ('search' | 'fetch')[] = ['search', 'fetch'];
 
 const searchPayload = {
   query: 'deepseek harness 最新新闻',
@@ -118,7 +123,7 @@ const fetchPayload = {
   errors: [],
 };
 
-const tinyfishMockResponse = (url) => {
+const tinyfishMockResponse = (url: string): Response => {
   const { origin } = new URL(url);
   if (origin === SEARCH_URL) return jsonResponse(searchPayload);
   if (origin === FETCH_URL) return jsonResponse(fetchPayload);
@@ -202,15 +207,17 @@ invariant('C573', async () => {
   equal(await provider.ready(), false, 'ready without key');
 
   const noWire = await withRecordingFetch(async () => {
-    for (const operation of ['search', 'fetch']) {
-      let failure;
+    for (const operation of OPERATIONS) {
+      let failure: unknown;
       try {
-        await provider[operation](operation === 'search' ? { query: 'no key' } : { url: FETCH_TARGET });
+        if (operation === 'search') await provider.search({ query: 'no key' });
+        else await provider.fetch({ url: FETCH_TARGET });
       } catch (error) {
         failure = error;
       }
-      equal(failure?.code, 'WEB_PROVIDER_CREDENTIAL_MISSING', `${operation} missing key code`);
-      equal(failure?.message.includes('TinyFish API key'), true, `${operation} missing key message`);
+      equal(errorCode(failure), 'WEB_PROVIDER_CREDENTIAL_MISSING', `${operation} missing key code`);
+      ensure(failure instanceof Error, `${operation} missing key must reject`);
+      equal(failure.message.includes('TinyFish API key'), true, `${operation} missing key message`);
     }
   });
   equal(noWire.calls.length, 0, 'missing key must not send a request');
@@ -250,8 +257,8 @@ invariant('C573', async () => {
     return { searchFailure, fetchFailure };
   });
   equal(autoNoWire.calls.length, 0, 'auto routing without key must not send a request');
-  equal(autoNoWire.value.searchFailure?.code, 'WEB_PROVIDER_UNAVAILABLE', 'auto search without key');
-  equal(autoNoWire.value.fetchFailure?.code, 'WEB_PROVIDER_UNAVAILABLE', 'auto fetch without key');
+  equal(errorCode(autoNoWire.value.searchFailure), 'WEB_PROVIDER_UNAVAILABLE', 'auto search without key');
+  equal(errorCode(autoNoWire.value.fetchFailure), 'WEB_PROVIDER_UNAVAILABLE', 'auto fetch without key');
 });
 
 invariant('C574', async () => {
@@ -266,11 +273,12 @@ invariant('C574', async () => {
     ],
   ];
   for (const [status, body] of rows) {
-    for (const operation of ['search', 'fetch']) {
+    for (const operation of OPERATIONS) {
       const run = await withRecordingFetch(
         async () => {
           try {
-            await provider[operation](operation === 'search' ? { query: 'quota probe' } : { url: FETCH_TARGET });
+            if (operation === 'search') await provider.search({ query: 'quota probe' });
+            else await provider.fetch({ url: FETCH_TARGET });
           } catch (error) {
             return error;
           }
@@ -280,13 +288,12 @@ invariant('C574', async () => {
       );
       const error = run.value;
       ensure(error instanceof Error, `${operation} HTTP ${status} must reject`);
-      const failure = codedError(error);
-      equal(classifyFailure(failure), 'quota', `${operation} HTTP ${status} failure class`);
-      equal(failureStatus(failure), status, `${operation} HTTP ${status} failure status`);
-      if (status === 429) equal(failure.code, 'WEB_RATE_LIMITED', `${operation} HTTP 429 code`);
-      else equal(failure.code, 'WEB_PROVIDER_ERROR', `${operation} HTTP 402 code`);
+      equal(classifyFailure(error), 'quota', `${operation} HTTP ${status} failure class`);
+      equal(failureStatus(error), status, `${operation} HTTP ${status} failure status`);
+      if (status === 429) equal(errorCode(error), 'WEB_RATE_LIMITED', `${operation} HTTP 429 code`);
+      else equal(errorCode(error), 'WEB_PROVIDER_ERROR', `${operation} HTTP 402 code`);
       equal(run.calls.length, 1, `${operation} HTTP ${status} must not retry`);
-      ok(failure.message.includes(body.error.message), `${operation} HTTP ${status} message detail`);
+      ok(error.message.includes(body.error.message), `${operation} HTTP ${status} message detail`);
     }
   }
 
@@ -301,7 +308,7 @@ invariant('C574', async () => {
     },
     { responder: () => jsonResponse({ results: 'nope' }) },
   );
-  equal(malformed.value?.code, 'WEB_INVALID_RESPONSE', 'malformed search response code');
+  equal(errorCode(malformed.value), 'WEB_INVALID_RESPONSE', 'malformed search response code');
 
   const perUrlError = await withRecordingFetch(
     async () => {
@@ -321,7 +328,8 @@ invariant('C574', async () => {
         }),
     },
   );
-  equal(perUrlError.value?.code, 'WEB_PROVIDER_ERROR', 'per-URL error code');
+  equal(errorCode(perUrlError.value), 'WEB_PROVIDER_ERROR', 'per-URL error code');
+  ensure(perUrlError.value instanceof Error, 'per-URL error must reject');
   ok(perUrlError.value.message.includes('bot_blocked'), 'per-URL error detail');
   ok(perUrlError.value.message.includes('req-tinyfish-1'), 'per-URL request id');
 
@@ -336,7 +344,7 @@ invariant('C574', async () => {
     },
     { responder: () => jsonResponse({ results: [{ url: FETCH_TARGET, text: null }], errors: [] }) },
   );
-  equal(emptyFetch.value?.code, 'WEB_INVALID_RESPONSE', 'missing fetch text code');
+  equal(errorCode(emptyFetch.value), 'WEB_INVALID_RESPONSE', 'missing fetch text code');
 });
 
 invariant('C575', async () => {
@@ -384,7 +392,7 @@ invariant('C575', async () => {
         },
         context(FETCH_TARGET),
       ),
-    (error) => codedError(error).code === 'WEB_PRIVATE_URL' || codedError(error).code === 'WEB_BLOCKED_URL',
+    (error) => errorCode(error) === 'WEB_PRIVATE_URL' || errorCode(error) === 'WEB_BLOCKED_URL',
     'TinyFish result URL must stay under cloud policy',
   );
 });
@@ -507,7 +515,10 @@ invariant('C588', async () => {
     config: { tinyfishEnabled: true, cloudFetchEnabled: true, httpEnabled: false, fetchOrder: 'tinyfish', fetchMode: 'fast' },
     credentials: { resolve: async () => ({ value: KEY }) },
   });
-  const fetchPage = () => fetch.get('auto').fetch({ url: target });
+  const auto = fetch.get('auto');
+  assert.ok(auto !== undefined && auto.fetch !== undefined, 'auto fetch provider 必须注册');
+  const autoFetch = auto.fetch.bind(auto);
+  const fetchPage = () => autoFetch({ url: target });
   const publicURL = 'https://93.184.216.34/final';
   for (const finalURL of [publicURL, 'https://127.0.0.1/final']) {
     const run = await withRecordingFetch(
@@ -524,6 +535,7 @@ invariant('C588', async () => {
     );
     const requests = run.calls.filter((call) => new URL(call.url).origin === FETCH_URL);
     equal(requests.length, 1, 'one TinyFish fetch before checking the final URL');
+    assert.ok(requests[0].body !== undefined, 'TinyFish fetch must send a JSON body');
     assert.deepEqual(requests[0].body.urls, [target]);
   }
 });

@@ -3,7 +3,7 @@ export const SECRET_PARAM_SOURCE =
 
 const SECRET_PARAM = new RegExp(`^${SECRET_PARAM_SOURCE}$`, 'iu');
 
-export function isSecretParam(name) {
+export function isSecretParam(name: string): boolean {
   let decoded;
   try {
     decoded = decodeURIComponent(name);

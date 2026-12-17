@@ -2,47 +2,52 @@
 
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { gateFilesUnder, gateLoadSources, lineOf, runChecks } from './gates-lib.ts';
+import { gateFilesUnder, gateLoadSources, lineOf, runChecks, type GateSource } from './gates-lib.ts';
 import { parseModule, walk } from './module-syntax.ts';
-import type { SyntaxNode } from './module-syntax.ts';
+import type { ModuleSyntax, SyntaxNode } from './module-syntax.ts';
+import type { ESTree } from 'rolldown/utils';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 type MethodDefinitionNode = Extract<SyntaxNode, { type: 'MethodDefinition' | 'TSAbstractMethodDefinition' }>;
 type TypeAssertionNode = Extract<SyntaxNode, { type: 'TSAsExpression' | 'TSTypeAssertion' }>;
+type TypeAliasNode = Extract<SyntaxNode, { type: 'TSTypeAliasDeclaration' }>;
 
-function unwrapParenthesizedType(node) {
+function unwrapParenthesizedType(node: ESTree.TSType | null | undefined): ESTree.TSType | null | undefined {
   let current = node;
   while (current?.type === 'TSParenthesizedType') current = current.typeAnnotation;
   return current;
 }
 
-function unwrapParenthesizedExpression(node) {
+function unwrapParenthesizedExpression(node: SyntaxNode | null | undefined): SyntaxNode | null | undefined {
   let current = node;
   while (current?.type === 'ParenthesizedExpression') current = current.expression;
   return current;
 }
 
-function typeArgumentsOf(node) {
-  return node?.typeArguments?.params ?? node?.typeParameters?.params ?? [];
+function typeArgumentsOf(node: ESTree.TSType | null | undefined): readonly ESTree.TSType[] {
+  if (node?.type === 'TSTypeReference') return node.typeArguments?.params ?? [];
+  return [];
 }
 
-function declarationOfExport(node) {
+function declarationOfExport(node: SyntaxNode): SyntaxNode | null | undefined {
   return node.type === 'ExportNamedDeclaration' || node.type === 'ExportDefaultDeclaration' ? node.declaration : node;
 }
 
-function exportedNames(program) {
-  const names = new Set();
+function exportedNames(program: ModuleSyntax['program']): Set<string> {
+  const names = new Set<string>();
   for (const node of program.body) {
     const declaration = declarationOfExport(node);
     if (declaration?.type === 'ClassDeclaration' && declaration.id !== null) names.add(declaration.id.name);
     if (node.type !== 'ExportNamedDeclaration') continue;
-    for (const specifier of node.specifiers) names.add(specifier.local.name);
+    for (const specifier of node.specifiers) {
+      if (specifier.local.type === 'Identifier') names.add(specifier.local.name);
+    }
   }
   return names;
 }
 
-function typeAliases(program) {
-  const aliases = new Map();
+function typeAliases(program: ModuleSyntax['program']): Map<string, TypeAliasNode> {
+  const aliases = new Map<string, TypeAliasNode>();
   for (const node of program.body) {
     const declaration = declarationOfExport(node);
     if (declaration?.type === 'TSTypeAliasDeclaration') aliases.set(declaration.id.name, declaration);
@@ -50,7 +55,12 @@ function typeAliases(program) {
   return aliases;
 }
 
-function resolveType(node, aliases, bindings = new Map(), seen = new Set()) {
+function resolveType(
+  node: ESTree.TSType | null | undefined,
+  aliases: ReadonlyMap<string, TypeAliasNode>,
+  bindings: ReadonlyMap<string, ESTree.TSType | null | undefined> = new Map(),
+  seen: ReadonlySet<string> = new Set(),
+): ESTree.TSType | null | undefined {
   const current = unwrapParenthesizedType(node);
   if (current?.type !== 'TSTypeReference' || current.typeName?.type !== 'Identifier') return current;
   const name = current.typeName.name;
@@ -58,8 +68,14 @@ function resolveType(node, aliases, bindings = new Map(), seen = new Set()) {
   if (parameters.length === 0 && bindings.has(name)) return resolveType(bindings.get(name), aliases, new Map(), seen);
   const alias = aliases.get(name);
   if (alias === undefined) {
-    const resolved = parameters.map((parameter) => resolveType(parameter, aliases, bindings, seen));
+    const resolved: ESTree.TSType[] = [];
+    for (const parameter of parameters) {
+      const next = resolveType(parameter, aliases, bindings, seen);
+      if (next === null || next === undefined) return current;
+      resolved.push(next);
+    }
     if (resolved.every((parameter, index) => parameter === parameters[index])) return current;
+    if (current.typeArguments === null || current.typeArguments === undefined) return current;
     return { ...current, typeArguments: { ...current.typeArguments, params: resolved } };
   }
   const declared = alias.typeParameters?.params ?? [];
@@ -70,7 +86,7 @@ function resolveType(node, aliases, bindings = new Map(), seen = new Set()) {
   return resolveType(alias.typeAnnotation, aliases, nextBindings, new Set([...seen, name]));
 }
 
-function isPromiseUnknownType(node, aliases) {
+function isPromiseUnknownType(node: ESTree.TSType | null | undefined, aliases: ReadonlyMap<string, TypeAliasNode>): boolean {
   const resolved = resolveType(node, aliases);
   if (resolved?.type !== 'TSTypeReference') return false;
   if (resolved.typeName?.type !== 'Identifier' || resolved.typeName.name !== 'Promise') return false;
@@ -82,8 +98,8 @@ function isMethodDefinition(node: SyntaxNode | null | undefined): node is Method
   return (node?.type === 'MethodDefinition' || node?.type === 'TSAbstractMethodDefinition') && node.kind === 'method';
 }
 
-function findPromiseUnknown(sources) {
-  const hits = [];
+function findPromiseUnknown(sources: readonly GateSource[]): string[] {
+  const hits: string[] = [];
   for (const { file, text } of sources) {
     const { parsed, starts } = parseModule(text, file);
     const exported = exportedNames(parsed.program);
@@ -106,12 +122,12 @@ function isTypeAssertion(node: SyntaxNode | null | undefined): node is TypeAsser
   return node?.type === 'TSAsExpression' || node?.type === 'TSTypeAssertion';
 }
 
-function isUnknownTypeAssertion(node) {
+function isUnknownTypeAssertion(node: TypeAssertionNode | null | undefined): boolean {
   return unwrapParenthesizedType(node?.typeAnnotation)?.type === 'TSUnknownKeyword';
 }
 
-function findDoubleCast(sources) {
-  const hits = [];
+function findDoubleCast(sources: readonly GateSource[]): string[] {
+  const hits: string[] = [];
   for (const { file, text } of sources) {
     const { parsed, starts } = parseModule(text, file);
     walk(parsed.program, (node) => {
@@ -134,7 +150,7 @@ export async function doubleCastProblems() {
   return findDoubleCast(await gateLoadSources(ROOT, await gateFilesUnder(ROOT, 'src', '.ts')));
 }
 
-const CORPUS = [
+const CORPUS: Array<readonly [string, string, number]> = [
   ["'Promise<unknown>' inside a string literal", 'const note = "Promise<unknown>";\n', 0],
   [
     'a public provider method with Promise<unknown>',
@@ -171,7 +187,7 @@ const CORPUS = [
   ],
 ];
 
-const CAST_CORPUS = [
+const CAST_CORPUS: Array<readonly [string, string, number]> = [
   ['a comment that spells the sequence', '// as unknown as\n', 0],
   ['a real double cast', 'const value = raw as unknown as string;\n', 1],
   ['a single cast next to an unrelated unknown', 'const value = raw as unknown;\nconst other = raw as string;\n', 0],

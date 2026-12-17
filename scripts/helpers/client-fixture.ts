@@ -52,7 +52,7 @@ export interface FixtureProps {
 }
 
 export interface FixtureNode {
-  type: string;
+  type: string | undefined;
   props: FixtureProps;
   children: FixtureElement[];
 }
@@ -61,7 +61,7 @@ export interface FixtureText {
   text: string;
 }
 
-export type FixtureElement = FixtureNode | FixtureText;
+export type FixtureElement = FixtureNode | FixtureText | FixtureElement[];
 
 export interface FakeReactHarness {
   React: Record<string, unknown>;
@@ -99,9 +99,19 @@ export interface SettingsPage {
   remount(): Promise<FixtureElement>;
 }
 
+interface ClientSandbox extends Record<string, unknown> {
+  window: {
+    __ModuleLoader__: {
+      load(value: ClientDefinition): void;
+    };
+  };
+  AbortSignal: typeof AbortSignal;
+  fetch?: typeof fetch;
+}
+
 export function loadClientDefinition(options: ClientFixtureOptions = {}): ClientDefinition | undefined {
   let definition: ClientDefinition | undefined;
-  const sandbox: Record<string, unknown> = {
+  const sandbox: ClientSandbox = {
     window: {
       __ModuleLoader__: {
         load(value) {
@@ -112,24 +122,63 @@ export function loadClientDefinition(options: ClientFixtureOptions = {}): Client
     AbortSignal,
   };
   if (typeof options.fetch === 'function') sandbox.fetch = options.fetch;
-  let source;
+  let source: string;
   try {
     source = readFileSync(new URL('../../dist/client.js', import.meta.url), 'utf8');
   } catch (error) {
-    throw new Error(`client.js 是 src/client/index.ts 的构建产物，读不到：先跑 pnpm build（${error.message}）`);
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`client.js 是 src/client/index.ts 的构建产物，读不到：先跑 pnpm build（${detail}）`);
   }
   vm.runInNewContext(source, sandbox);
   return definition;
 }
 
-function createFakeReact(): FakeReactHarness {
-  const instances = new Map();
-  const setterLog = [];
-  let current = null;
-  let dirty = false;
-  let pendingEffects = [];
+type Callable = (...args: unknown[]) => unknown;
 
-  const instanceFor = (component) => {
+interface HookInstance {
+  hooks: unknown[];
+  cursor: number;
+}
+
+interface VirtualNode {
+  type: string | Callable | undefined;
+  props: FixtureProps;
+  children: unknown[];
+}
+
+type ExpandResult = FixtureElement | null;
+
+function isCallable(value: unknown): value is Callable {
+  return typeof value === 'function';
+}
+
+function isFixtureProps(value: unknown): value is FixtureProps {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  if ('onClick' in value && value.onClick !== undefined && !isCallable(value.onClick)) return false;
+  if ('onChange' in value && value.onChange !== undefined && !isCallable(value.onChange)) return false;
+  if ('disabled' in value && value.disabled !== undefined && typeof value.disabled !== 'boolean') return false;
+  if ('value' in value && value.value !== undefined && typeof value.value !== 'string') return false;
+  return true;
+}
+
+function isVirtualNode(value: unknown): value is VirtualNode {
+  if (value === null || typeof value !== 'object') return false;
+  if (!('type' in value) || !('props' in value) || !('children' in value)) return false;
+  return (
+    (value.type === undefined || typeof value.type === 'string' || isCallable(value.type)) &&
+    isFixtureProps(value.props) &&
+    Array.isArray(value.children)
+  );
+}
+
+function createFakeReact(): FakeReactHarness {
+  const instances = new Map<Callable, HookInstance>();
+  const setterLog: Array<{ value: unknown }> = [];
+  let current: HookInstance | null = null;
+  let dirty = false;
+  let pendingEffects: Callable[] = [];
+
+  const instanceFor = (component: Callable): HookInstance => {
     let instance = instances.get(component);
     if (instance === undefined) {
       instance = { hooks: [], cursor: 0 };
@@ -139,30 +188,36 @@ function createFakeReact(): FakeReactHarness {
   };
 
   const React = {
-    createElement(type, props, ...children) {
+    createElement(type: unknown, props: FixtureProps | null | undefined, ...children: unknown[]): VirtualNode {
+      assert(type === undefined || typeof type === 'string' || isCallable(type));
       return { type, props: props ?? {}, children };
     },
-    useState(initial) {
+    useState(initial: unknown) {
+      assert(current !== null);
       const instance = current;
       const slot = instance.cursor++;
       if (!(slot in instance.hooks)) {
-        instance.hooks[slot] = typeof initial === 'function' ? initial() : initial;
+        instance.hooks[slot] = isCallable(initial) ? initial() : initial;
       }
-      const setter = (next) => {
+      const setter = (next: unknown) => {
         setterLog.push({ value: next });
         const previous = instance.hooks[slot];
-        instance.hooks[slot] = typeof next === 'function' ? next(previous) : next;
+        instance.hooks[slot] = isCallable(next) ? next(previous) : next;
         dirty = true;
       };
       return [instance.hooks[slot], setter];
     },
-    useCallback(callback) {
+    useCallback(callback: unknown) {
+      assert(current !== null);
+      assert(isCallable(callback));
       const instance = current;
       const slot = instance.cursor++;
       if (!(slot in instance.hooks)) instance.hooks[slot] = callback;
       return instance.hooks[slot];
     },
-    useEffect(effect) {
+    useEffect(effect: unknown) {
+      assert(current !== null);
+      assert(isCallable(effect));
       const instance = current;
       const slot = instance.cursor++;
       if (!(slot in instance.hooks)) {
@@ -172,7 +227,7 @@ function createFakeReact(): FakeReactHarness {
     },
   };
 
-  const renderComponent = (component, props) => {
+  const renderComponent = (component: Callable, props: FixtureProps): unknown => {
     const instance = instanceFor(component);
     const previous = current;
     current = instance;
@@ -184,15 +239,23 @@ function createFakeReact(): FakeReactHarness {
     }
   };
 
-  const expand = (node) => {
+  const expand = (node: unknown): ExpandResult => {
     if (node === null || node === undefined || typeof node === 'boolean') return null;
     if (typeof node === 'string' || typeof node === 'number') return { text: String(node) };
-    if (Array.isArray(node)) return node.map(expand).filter((child) => child !== null);
-    if (typeof node.type === 'function') {
+    if (Array.isArray(node)) {
+      const expanded: FixtureElement[] = [];
+      for (const child of node) {
+        const result = expand(child);
+        if (result !== null) expanded.push(result);
+      }
+      return expanded;
+    }
+    if (!isVirtualNode(node)) throw new Error('React render returned an unsupported node');
+    if (isCallable(node.type)) {
       const children = node.children.length > 0 ? node.children : node.props.children;
       return expand(renderComponent(node.type, { ...node.props, children }));
     }
-    const children = [];
+    const children: FixtureElement[] = [];
     for (const child of node.children) {
       const expanded = expand(child);
       if (expanded === null) continue;
@@ -210,9 +273,11 @@ function createFakeReact(): FakeReactHarness {
       instances.clear();
     },
     render(page) {
+      assert(isCallable(page));
       pendingEffects = [];
       dirty = false;
       const tree = expand(renderComponent(page, {}));
+      assert(tree !== null);
       for (const effect of pendingEffects) effect();
       return tree;
     },
@@ -231,10 +296,140 @@ function createFakeReact(): FakeReactHarness {
   };
 }
 
-function createPrimitivesStubs() {
-  const h = (type, props, ...children) => ({ type, props: props ?? {}, children });
+interface SwitchProps {
+  checked?: boolean;
+  onChange: (value: boolean) => void;
+  label?: string;
+  disabled?: boolean;
+  title?: string;
+}
 
-  const Switch = ({ checked, onChange, label, disabled = false, title }) =>
+interface SegmentedControlOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+  title?: string;
+}
+
+interface SegmentedControlProps {
+  id: string;
+  value: string;
+  options: readonly SegmentedControlOption[];
+  onChange: (value: string) => void;
+  label: string;
+  disabled?: boolean;
+}
+
+interface SettingsValueFieldProps {
+  id: string;
+  label: string;
+  hint?: string;
+  text: string;
+  overridden: boolean;
+  invalid: boolean;
+  overriddenLabel: string;
+  resetLabel: string;
+  invalidLabel: string;
+  disabled: boolean;
+  onEdit: (text: string) => void;
+  onReset: () => void;
+  numeric: boolean;
+  placeholder?: string;
+}
+
+interface SettingsSecretFieldProps {
+  id: string;
+  label: string;
+  hint: string;
+  text: string;
+  disabled: boolean;
+  onEdit: (text: string) => void;
+  configured: boolean;
+  stateLabel: string;
+}
+
+interface SettingsFormProps {
+  labels: {
+    unavailable: string;
+    readOnly: string;
+    saveFailed: string;
+    save: string;
+    saving: string;
+  };
+  state: {
+    available: boolean;
+    writable: boolean;
+    failed: boolean;
+    dirty: boolean;
+    invalid: boolean;
+    saving: boolean;
+  };
+  onSave: () => void;
+  onDiscard?: () => void;
+  children?: unknown;
+}
+
+interface MenuItem {
+  id: string;
+  label: string;
+  disabled?: boolean;
+  title?: string;
+}
+
+interface MenuProps {
+  open: boolean;
+  anchor?: unknown;
+  items?: readonly MenuItem[];
+  children?: readonly unknown[];
+  selectedId?: string;
+  onSelect: (id: string) => void;
+  onClose: () => void;
+}
+
+interface MenuItemButtonProps {
+  children?: unknown;
+  onSelect?: () => void;
+  current?: boolean;
+  disabled?: boolean;
+}
+
+interface StateDotProps {
+  state?: string;
+  size?: number;
+}
+
+interface ButtonProps extends FixtureProps {
+  variant?: string;
+  size?: string;
+  icon?: unknown;
+  children?: unknown;
+}
+
+interface TagProps {
+  tone?: string;
+  children?: unknown;
+}
+
+interface DisclosureRowProps {
+  icon?: unknown;
+  title?: unknown;
+  open?: boolean;
+  expandable?: boolean;
+  expandOnRowClick?: boolean;
+  onToggle?: () => void;
+  collapsedContent?: unknown;
+  headerAccessory?: unknown;
+  children?: unknown;
+}
+
+function createPrimitivesStubs() {
+  const h = (type: string, props: FixtureProps | null | undefined, ...children: unknown[]): VirtualNode => ({
+    type,
+    props: props ?? {},
+    children,
+  });
+
+  const Switch = ({ checked, onChange, label, disabled = false, title }: SwitchProps) =>
     h('button', {
       type: 'button',
       role: 'switch',
@@ -247,7 +442,7 @@ function createPrimitivesStubs() {
       },
     });
 
-  const SegmentedControl = ({ id, value, options, onChange, label, disabled = false }) =>
+  const SegmentedControl = ({ id, value, options, onChange, label, disabled = false }: SegmentedControlProps) =>
     h(
       'div',
       { role: 'tablist', 'aria-label': label },
@@ -288,7 +483,7 @@ function createPrimitivesStubs() {
     onReset,
     numeric,
     placeholder,
-  }) =>
+  }: SettingsValueFieldProps) =>
     h(
       'div',
       { 'data-control': 'value' },
@@ -304,13 +499,15 @@ function createPrimitivesStubs() {
         placeholder: placeholder ?? '',
         disabled,
         onChange: (event) => {
-          onEdit(event.target.value);
+          const value = event.target.value;
+          assert(value !== undefined);
+          onEdit(value);
         },
       }),
       hasValueMessage(invalid, hint) ? h('p', { 'data-invalid': invalid === true }, invalid ? invalidLabel : hint) : null,
     );
 
-  const SettingsSecretField = ({ id, label, hint, text, disabled, onEdit, configured, stateLabel }) =>
+  const SettingsSecretField = ({ id, label, hint, text, disabled, onEdit, configured, stateLabel }: SettingsSecretFieldProps) =>
     h(
       'div',
       { 'data-control': 'secret' },
@@ -323,13 +520,15 @@ function createPrimitivesStubs() {
         value: text,
         disabled,
         onChange: (event) => {
-          onEdit(event.target.value);
+          const value = event.target.value;
+          assert(value !== undefined);
+          onEdit(value);
         },
       }),
       h('p', null, hint),
     );
 
-  const SettingsForm = ({ labels, state, onSave, onDiscard, children }) =>
+  const SettingsForm = ({ labels, state, onSave, onDiscard, children }: SettingsFormProps) =>
     state.available !== true
       ? h('p', { role: 'status' }, labels.unavailable)
       : h(
@@ -354,7 +553,7 @@ function createPrimitivesStubs() {
           onDiscard === undefined ? null : h('span', { 'data-discard': true }),
         );
 
-  const Menu = ({ open, anchor, items = [], children, selectedId, onSelect, onClose }) =>
+  const Menu = ({ open, anchor, items = [], children, selectedId, onSelect, onClose }: MenuProps) =>
     h(
       'div',
       { 'data-menu': true },
@@ -386,7 +585,7 @@ function createPrimitivesStubs() {
         : null,
     );
 
-  const MenuItemButton = ({ children, onSelect, current, disabled }) =>
+  const MenuItemButton = ({ children, onSelect, current, disabled }: MenuItemButtonProps) =>
     h(
       'button',
       {
@@ -399,7 +598,7 @@ function createPrimitivesStubs() {
       children,
     );
 
-  const Checkbox = ({ checked, onChange, label, disabled = false, title }) =>
+  const Checkbox = ({ checked, onChange, label, disabled = false, title }: SwitchProps) =>
     h(
       'label',
       { title },
@@ -408,20 +607,32 @@ function createPrimitivesStubs() {
         checked: checked === true,
         disabled,
         onChange: (event) => {
-          onChange(event.target.checked);
+          const next = event.target.checked;
+          assert(next !== undefined);
+          onChange(next);
         },
       }),
       h('span', null, label),
     );
 
-  const StateDot = ({ state, size }) => h('span', { 'data-state': state, 'aria-hidden': 'true', 'data-size': size });
+  const StateDot = ({ state, size }: StateDotProps) => h('span', { 'data-state': state, 'aria-hidden': 'true', 'data-size': size });
 
-  const Button = ({ variant: _variant, size: _size, icon, children, ...rest }) =>
+  const Button = ({ variant: _variant, size: _size, icon, children, ...rest }: ButtonProps) =>
     h('button', { type: 'button', ...rest }, icon ?? null, children);
 
-  const Tag = ({ tone = 'outline', children }) => h('span', { 'data-tone': tone }, children);
+  const Tag = ({ tone = 'outline', children }: TagProps) => h('span', { 'data-tone': tone }, children);
 
-  const DisclosureRow = ({ icon, title, open, expandable, expandOnRowClick, onToggle, collapsedContent, headerAccessory, children }) =>
+  const DisclosureRow = ({
+    icon,
+    title,
+    open,
+    expandable,
+    expandOnRowClick,
+    onToggle,
+    collapsedContent,
+    headerAccessory,
+    children,
+  }: DisclosureRowProps) =>
     h(
       'div',
       {
@@ -471,12 +682,12 @@ function createPrimitivesStubs() {
   };
 }
 
-function hasValueMessage(invalid, hint) {
+function hasValueMessage(invalid: boolean | undefined, hint: string | undefined): boolean {
   return invalid === true || (typeof hint === 'string' && hint.length > 0);
 }
 
 function createFakeRequire(React: Record<string, unknown>, primitives: Record<string, unknown> = createPrimitivesStubs()) {
-  return (name) => {
+  return (name: string) => {
     if (name === 'react') return React;
     if (name === '@deepseek-ai/dsh-client-ui-primitives') return primitives;
     throw new Error(
@@ -508,7 +719,7 @@ function createFakeCtx(options: ClientFixtureOptions = {}): SettingsHarness {
 
   const form = {
     getSnapshot: () => section,
-    subscribe(listener) {
+    subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
@@ -534,7 +745,7 @@ function createFakeCtx(options: ClientFixtureOptions = {}): SettingsHarness {
   };
 
   const ctx = {
-    effect(effect) {
+    effect(effect: () => unknown) {
       effect();
       return () => {};
     },
@@ -629,6 +840,7 @@ function flatten(node: unknown, out: FixtureElement[] = []): FixtureElement[] {
 }
 
 export function textOf(node: FixtureElement): string {
+  if (Array.isArray(node)) return node.map(textOf).join('');
   if ('text' in node && typeof node.text === 'string') return node.text;
   return 'children' in node ? (node.children ?? []).map(textOf).join('') : '';
 }
@@ -678,8 +890,10 @@ export async function selectBackend(page: SettingsPage, id: string): Promise<Fix
   const tree0 = page.getTree();
   const choice = findNode(rowOf(tree0, id), (entry) => entry.props?.['data-service-choice'] === id);
   if (choice === undefined) throw new Error(`${id} row must offer a service choice`);
+  const onClick = choice.props.onClick;
+  assert(onClick !== undefined, `${id} service choice must handle clicks`);
   try {
-    choice.props.onClick();
+    onClick();
   } catch {
     void 0;
   }
@@ -726,7 +940,9 @@ async function ensureSearchMode(page: SettingsPage, mode: string): Promise<Fixtu
   )[0];
   if (tab === undefined) throw new Error(`search mode ${mode} must render a controlled tab`);
   if (tab.props?.['aria-selected'] !== true) {
-    tab.props.onClick();
+    const onClick = tab.props.onClick;
+    assert(onClick !== undefined, `search mode ${mode} must handle tab clicks`);
+    onClick();
     tree = await page.settle();
   }
   const selected = findAll(
@@ -746,7 +962,9 @@ export async function revealSetting(page: SettingsPage, key: string, mode = 'qua
   const advancedToggle = globalToggle();
   if (advancedToggle === undefined) throw new Error('global advanced settings must render a disclosure');
   if (advancedToggle.props?.['aria-expanded'] !== true) {
-    advancedToggle.props.onClick();
+    const onClick = advancedToggle.props.onClick;
+    assert(onClick !== undefined, 'global advanced settings must handle clicks');
+    onClick();
     tree = await page.settle();
   }
   const fieldRow = page.definition?.SETTINGS_UI?.find((candidate) => candidate.key === key);
@@ -759,7 +977,9 @@ export async function revealSetting(page: SettingsPage, key: string, mode = 'qua
         String(entry.props?.['aria-controls'] ?? '').endsWith(`-${fieldRow.card}-panel`),
     )[0];
     if (tab !== undefined && tab.props?.['aria-selected'] !== true) {
-      tab.props.onClick();
+      const onClick = tab.props.onClick;
+      assert(onClick !== undefined, `settings tab for ${key} must handle clicks`);
+      onClick();
       tree = await page.settle();
     }
   }
@@ -774,7 +994,9 @@ export async function revealSetting(page: SettingsPage, key: string, mode = 'qua
         String(entry.props?.className ?? '').match(/dshws-(?:fold|nested)-toggle/u) !== null,
     )[0];
     if (toggle === undefined) break;
-    toggle.props.onClick();
+    const onClick = toggle.props.onClick;
+    assert(onClick !== undefined, `settings toggle for ${key} must handle clicks`);
+    onClick();
     tree = await page.settle();
   }
   if (fieldAnchors(tree, key).filter((entry) => entry.props?.hidden !== true).length !== 1)
@@ -786,7 +1008,11 @@ export async function stageEdit(page: SettingsPage, id = 'keenable'): Promise<Fi
   await revealSetting(page, 'qualityMaxEngines');
   const row = findAll(page.getTree(), (entry) => entry.props?.['data-backend'] === id)[0];
   assert.ok(row, `the ${id} row must render`);
-  findNode(row, (entry) => entry.type === 'button' && entry.props?.role === 'switch').props.onClick();
+  const toggle = findNode(row, (entry) => entry.type === 'button' && entry.props?.role === 'switch');
+  assert.ok(toggle, `the ${id} row must offer a switch`);
+  const onClick = toggle.props.onClick;
+  assert.ok(onClick, `the ${id} switch must handle clicks`);
+  onClick();
   return page.settle();
 }
 

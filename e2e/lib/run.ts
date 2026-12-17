@@ -1,8 +1,22 @@
-import cases, { casesFor } from './cases.ts';
+import cases, { casesFor, type CaseEntry, type CaseMode } from './cases.ts';
 import { installReplay } from './recorder.ts';
 
-export function parseArgs(argv) {
-  const filters = [];
+export type CaseEnvSpec = Pick<CaseEntry, 'env' | 'isolatedEnv' | 'singleKey'>;
+
+export interface ReplayCaseResult {
+  name: string;
+  elapsedMs: number;
+  problems: string[];
+  error: unknown;
+  exchangesUsed: number;
+  exchangesTotal: number;
+  unused: string[];
+  misses: number;
+  channelAttempts: number;
+}
+
+export function parseArgs(argv: string[]) {
+  const filters: string[] = [];
   let strict = true;
   let keepGoing = false;
   for (const arg of argv) {
@@ -14,13 +28,13 @@ export function parseArgs(argv) {
   return { filters, strict, keepGoing };
 }
 
-export function select(filters, mode) {
+export function select(filters: readonly string[], mode?: CaseMode): CaseEntry[] {
   const pool = mode === undefined ? cases : casesFor(mode);
   if (filters.length === 0) return pool;
   return pool.filter((entry) => filters.some((filter) => entry.name.includes(filter)));
 }
 
-export function resolveCaseEnv(entry, machineEnv, mode) {
+export function resolveCaseEnv(entry: CaseEnvSpec, machineEnv: Readonly<Record<string, string>>, mode: CaseMode): Record<string, string> {
   const own = { ...(entry.env ?? {}) };
   if (entry.isolatedEnv === true || mode === 'replay') return own;
   const env = mode === 'record' ? { ...own, ...machineEnv } : { ...machineEnv, ...own };
@@ -30,10 +44,10 @@ export function resolveCaseEnv(entry, machineEnv, mode) {
   return env;
 }
 
-export async function invokeCase(entry, env, mode) {
+export async function invokeCase(entry: CaseEntry, env: Readonly<Record<string, string>>, mode: CaseMode) {
   const startedAt = Date.now();
-  let problems = [];
-  let error;
+  let problems: string[] = [];
+  let error: unknown;
   try {
     const { createHarness } = await import('./harness.ts');
     const harness = createHarness({ overrides: entry.settings ?? {}, env });
@@ -44,11 +58,11 @@ export async function invokeCase(entry, env, mode) {
   return { problems, error, elapsedMs: Date.now() - startedAt };
 }
 
-export async function runReplayCase(entry, { strict }) {
+export async function runReplayCase(entry: CaseEntry, { strict }: { strict: boolean }): Promise<ReplayCaseResult> {
   const replay = installReplay(entry.name, { strict });
   const privateAccess = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
   process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = '0';
-  let outcome;
+  let outcome: Awaited<ReturnType<typeof invokeCase>>;
   try {
     outcome = await invokeCase(entry, resolveCaseEnv(entry, {}, 'replay'), 'replay');
   } finally {
@@ -84,8 +98,13 @@ export async function runReplayCase(entry, { strict }) {
   };
 }
 
-export function formatLine(result) {
+export function formatLine(result: ReplayCaseResult): string {
   const status = result.error === undefined && result.problems.length === 0 ? 'PASS' : 'FAIL';
-  const detail = result.error === undefined ? `${result.problems.length} problem(s)` : result.error.message;
+  const detail =
+    result.error === undefined
+      ? `${result.problems.length} problem(s)`
+      : result.error instanceof Error
+        ? result.error.message
+        : String(result.error);
   return `${status} ${result.name} (${result.exchangesUsed}/${result.exchangesTotal} exchanges, ${result.elapsedMs}ms) ${detail}`;
 }

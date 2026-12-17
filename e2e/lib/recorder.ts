@@ -311,11 +311,15 @@ export async function verifyReplayGuard() {
     try {
       pending = await attempt();
     } catch (error) {
-      if (error?.name === 'ReplayMissError') {
+      const failureName =
+        error !== null && (typeof error === 'object' || typeof error === 'function') && 'name' in error ? error.name : undefined;
+      if (failureName === 'ReplayMissError') {
         refused.push(label);
         return;
       }
-      throw new Error(`replay guard: ${label} failed with ${error?.name ?? error?.message} instead of ReplayMissError`);
+      const failureMessage =
+        error !== null && (typeof error === 'object' || typeof error === 'function') && 'message' in error ? error.message : undefined;
+      throw new Error(`replay guard: ${label} failed with ${String(failureName ?? failureMessage)} instead of ReplayMissError`);
     }
     if (isProbeHandle(pending)) {
       if (typeof pending.on === 'function') pending.on('error', () => {});

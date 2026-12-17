@@ -3,8 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CommitParser } from 'conventional-commits-parser';
-import semver from 'semver';
+import { CommitParser, type CommitNote } from 'conventional-commits-parser';
+import semver, { type SemVer } from 'semver';
 import { SECRET_PARAM_SOURCE } from '../e2e/lib/redaction-rules.ts';
 
 const COMPARE_BASE = 'https://github.com/qikairo7/dsh-reach/compare';
@@ -50,12 +50,60 @@ const TYPE_ALIASES = new Map([
   ['revert', '维护'],
 ]);
 
-function canonicalOf(word) {
+interface ParsedMessage {
+  header: string;
+  type: string | null;
+  scope: string | null;
+  subject: string;
+  body: string;
+  footer: string;
+  notes: CommitNote[];
+  breaking: boolean;
+  merge: boolean;
+  raw: string;
+}
+interface CommitRecord {
+  hash: string;
+  parents: string[];
+  raw: string;
+}
+interface AnalyzedCommit extends ParsedMessage {
+  hash: string;
+  parents: string[];
+  canonicalType: string | null;
+  bucket: string;
+}
+interface Analysis {
+  buckets: Map<string, string[]>;
+  commitCount: number;
+  breaking: boolean;
+  commits: AnalyzedCommit[];
+}
+interface ChangelogCommit {
+  hash: string;
+  type: string | null;
+  scope: string | null;
+  summary: string;
+  breaking: boolean;
+}
+interface ChangelogPayload {
+  version: string;
+  prev: string;
+  sha: string;
+  commits: ChangelogCommit[];
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function canonicalOf(word: string | null): string | null {
+  if (word === null) return null;
   if (TYPE_TO_BUCKET.has(word)) return word;
   return TYPE_ALIASES.get(word) ?? null;
 }
 
-function parseMessage(message) {
+function parseMessage(message: unknown): ParsedMessage {
   const normalized = String(message).replace(/\r\n?/gu, '\n');
   const parsed = commitParser.parse(normalized);
   const header = parsed.header ?? '';
@@ -79,19 +127,19 @@ function parseMessage(message) {
   };
 }
 
-export function parseStableTag(tag) {
+export function parseStableTag(tag: unknown): SemVer | null {
   if (typeof tag !== 'string' || !tag.startsWith('v') || tag !== tag.trim()) return null;
   const parsed = semver.parse(tag);
   if (parsed === null || parsed.prerelease.length > 0 || parsed.build.length > 0) return null;
   return `v${parsed.version}` === tag ? parsed : null;
 }
 
-export function bucketOf(type) {
+export function bucketOf(type: unknown): string | undefined {
   const canonical = canonicalOf(String(type ?? ''));
   return canonical === null ? undefined : TYPE_TO_BUCKET.get(canonical);
 }
 
-export function validateCommit(message, { titleOnly = false } = {}) {
+export function validateCommit(message: unknown, { titleOnly = false }: { titleOnly?: boolean } = {}): ParsedMessage {
   if (typeof message !== 'string') throw new TypeError('提交信息必须是字符串');
   const normalized = message.replace(/\r\n?/gu, '\n');
   const lines = normalized.split('\n');
@@ -114,14 +162,14 @@ export function validateCommit(message, { titleOnly = false } = {}) {
   return parsed;
 }
 
-function fail(message) {
+function fail(message: string): never {
   process.stderr.write(
     `${message}\n用法：${NODE_COMMAND} scripts/release-notes${SCRIPT_EXT} <上一个tag|-> <提交sha> [当前版本]\n      ${NODE_COMMAND} scripts/release-notes${SCRIPT_EXT} generate <上一个tag|-> <提交sha> <当前版本> <输出目录>\n`,
   );
   process.exit(2);
 }
 
-function stripVersion(tag) {
+function stripVersion(tag: string): string {
   return tag.replace(/^v/, '');
 }
 
@@ -143,7 +191,7 @@ const MARKDOWN_ENTITIES = new Map([
   ['\\', '&#92;'],
 ]);
 
-function markdownText(value) {
+function markdownText(value: unknown): string {
   const normalized = String(value ?? '').replace(/\r\n?|\n/gu, ' ');
   let escaped = '';
   for (const char of normalized) {
@@ -153,7 +201,7 @@ function markdownText(value) {
   return escaped;
 }
 
-function compareUrl(prevTag, currentVersion) {
+function compareUrl(prevTag: string, currentVersion: string): string {
   return `${COMPARE_BASE}/${encodeURIComponent(`v${stripVersion(prevTag)}`)}...${encodeURIComponent(`v${stripVersion(currentVersion)}`)}`;
 }
 
@@ -179,14 +227,14 @@ const SECRET_TOKEN_PATTERNS = [
   /\beyj[a-z0-9_-]*\.[a-z0-9_-]+\.[a-z0-9_-]+\b/giu,
 ];
 
-function redactSecrets(value) {
+function redactSecrets(value: string): string {
   let text = value.replace(SECRET_ASSIGNMENT, `$1${REDACTED}`);
   for (const pattern of SECRET_TOKEN_PATTERNS) text = text.replace(pattern, REDACTED);
   return text;
 }
 
-export function entryLines(body) {
-  const entries = [];
+export function entryLines(body: unknown): Array<{ text: string; type: string | null }> {
+  const entries: Array<{ text: string; type: string | null }> = [];
   for (const line of String(body).split(/\r?\n/u)) {
     const match = ENTRY.exec(line.trim());
     if (match === null) continue;
@@ -197,7 +245,7 @@ export function entryLines(body) {
   return entries;
 }
 
-function commitsOf(range: string[], cwd?: string) {
+function commitsOf(range: string[], cwd?: string): CommitRecord[] {
   const log = execFileSync('git', ['log', '--first-parent', '--format=%H%x00%P%x00%B%x1e', ...range], {
     cwd,
     encoding: 'utf8',
@@ -221,21 +269,23 @@ function commitsOf(range: string[], cwd?: string) {
     .filter((commit) => commit.raw !== '');
 }
 
-export function analyzeRange(prevTag: string, endCommit: string, cwd?: string) {
+export function analyzeRange(prevTag: string, endCommit: string, cwd?: string): Analysis {
   const range = prevTag === '-' ? [endCommit] : [`${prevTag}..${endCommit}`];
-  let commits;
+  let commits: CommitRecord[];
   try {
     commits = commitsOf(range, cwd);
   } catch (error) {
-    throw new Error(`git log 执行失败：${error.message}`);
+    throw new Error(`git log 执行失败：${errorMessage(error)}`);
   }
-  const buckets = new Map(BUCKET_ORDER.map((name) => [name, []]));
+  const buckets = new Map<string, string[]>(BUCKET_ORDER.map((name): [string, string[]] => [name, []]));
   let breaking = false;
   const structured = commits.map(({ hash, parents, raw }) => {
     const parsed = parseMessage(raw);
     const canonicalType = canonicalOf(parsed.type);
     const bucketName = bucketOf(canonicalType) ?? '其他变更';
-    buckets.get(bucketName).push(parsed.subject);
+    const bucket = buckets.get(bucketName);
+    if (bucket === undefined) throw new Error(`未知变更分组：${bucketName}`);
+    bucket.push(parsed.subject);
     if (parsed.breaking) breaking = true;
     return {
       hash,
@@ -249,24 +299,27 @@ export function analyzeRange(prevTag: string, endCommit: string, cwd?: string) {
   return { buckets, commitCount: commits.length, breaking, commits: structured };
 }
 
-export function hasFeature(buckets) {
+export function hasFeature(buckets: ReadonlyMap<string, readonly string[]>): boolean {
   return (buckets.get('新增功能')?.length ?? 0) > 0;
 }
 
-export function hasUserVisible(buckets, breaking = false) {
+export function hasUserVisible(buckets: ReadonlyMap<string, readonly string[]>, breaking = false): boolean {
   return Boolean(breaking) || ['新增功能', '体验优化', '问题修复'].some((name) => (buckets.get(name)?.length ?? 0) > 0);
 }
 
-export function nextVersion(prevTag, buckets, breaking = false) {
+export function nextVersion(prevTag: string, buckets: ReadonlyMap<string, readonly string[]>, breaking = false): string {
   if (prevTag === '-') return breaking || hasFeature(buckets) ? '0.1.0' : '0.0.1';
   const prev = parseStableTag(prevTag);
   if (prev === null) throw new Error(`无法解析上一个版本号：${prevTag}`);
-  if (breaking) return semver.inc(prev.version, prev.major > 0 ? 'major' : 'minor');
-  return semver.inc(prev.version, hasFeature(buckets) ? 'minor' : 'patch');
+  const next = breaking
+    ? semver.inc(prev.version, prev.major > 0 ? 'major' : 'minor')
+    : semver.inc(prev.version, hasFeature(buckets) ? 'minor' : 'patch');
+  if (next === null) throw new Error(`无法提升版本号：${prev.version}`);
+  return next;
 }
 
-function renderAnalysis(analysis, prevTag, currentVersion) {
-  const blocks = [];
+function renderAnalysis(analysis: Analysis, prevTag: string, currentVersion: string | undefined): string {
+  const blocks: string[] = [];
   for (const name of BUCKET_ORDER) {
     const items = analysis.commits.filter((commit) => commit.bucket === name);
     if (items.length === 0) continue;
@@ -277,7 +330,7 @@ function renderAnalysis(analysis, prevTag, currentVersion) {
       ].join('\n'),
     );
   }
-  const parts = [];
+  const parts: string[] = [];
   if (prevTag === '-') {
     parts.push(
       '这是 `@qikairo7/dsh-reach` 的首个发布版本，可通过 npm 安装。运行 `npm install -g @qikairo7/dsh-reach` 全局安装，再运行 `dsh plugin --profile web add @qikairo7/dsh-reach` 将插件添加到 `web` profile。',
@@ -288,23 +341,24 @@ function renderAnalysis(analysis, prevTag, currentVersion) {
   if (analysis.breaking) parts.push('> 本次更新包含破坏性变更，相关条目已标记为 ⚠ BREAKING CHANGE。');
   parts.push(...blocks);
   if (prevTag !== '-') {
+    if (currentVersion === undefined) throw new Error('非首版需要给出当前版本');
     parts.push(`完整变更：${compareUrl(prevTag, currentVersion)}`);
   }
   return `${parts.join('\n\n')}\n`;
 }
 
-function render(prevTag, endCommit, currentVersion) {
-  let analysis;
+function render(prevTag: string, endCommit: string, currentVersion: string | undefined): string {
+  let analysis: Analysis;
   try {
     analysis = analyzeRange(prevTag, endCommit);
   } catch (error) {
-    fail(error.message);
+    fail(errorMessage(error));
   }
   if (analysis.commitCount === 0) fail('范围内没有任何提交');
   return renderAnalysis(analysis, prevTag, currentVersion);
 }
 
-function resolveCommit(sha, cwd) {
+function resolveCommit(sha: string, cwd: string): string {
   try {
     const resolved = execFileSync('git', ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], {
       cwd,
@@ -318,7 +372,7 @@ function resolveCommit(sha, cwd) {
   }
 }
 
-function engineeringMarkdown(payload) {
+function engineeringMarkdown(payload: ChangelogPayload): string {
   const breakingCount = payload.commits.filter((commit) => commit.breaking).length;
   const lines = [
     '# 工程变更日志',
@@ -347,16 +401,16 @@ function engineeringMarkdown(payload) {
   return `${lines.join('\n')}\n`;
 }
 
-function generateArtifacts(prevTag, endCommit, currentVersion, outputDir) {
-  let analysis;
-  let sha;
+function generateArtifacts(prevTag: string, endCommit: string, currentVersion: string, outputDir: string): void {
+  let analysis: Analysis;
+  let sha: string;
   try {
     sha = resolveCommit(endCommit, process.cwd());
     analysis = analyzeRange(prevTag, sha, process.cwd());
     const computedVersion = nextVersion(prevTag, analysis.buckets, analysis.breaking);
     if (currentVersion === '-') currentVersion = computedVersion;
   } catch (error) {
-    fail(error instanceof Error ? error.message : String(error));
+    fail(errorMessage(error));
   }
   const payload = {
     version: currentVersion,
@@ -370,7 +424,7 @@ function generateArtifacts(prevTag, endCommit, currentVersion, outputDir) {
       breaking: Boolean(commit.breaking),
     })),
   };
-  const files = [
+  const files: Array<readonly [string, string]> = [
     ['engineering-changelog.json', `${JSON.stringify(payload, null, 2)}\n`],
     ['engineering-changelog.md', engineeringMarkdown(payload)],
     ['release-notes.md', renderAnalysis(analysis, prevTag, currentVersion)],
@@ -379,7 +433,7 @@ function generateArtifacts(prevTag, endCommit, currentVersion, outputDir) {
     mkdirSync(outputDir, { recursive: true });
     for (const [name, content] of files) writeFileSync(join(outputDir, name), content, 'utf8');
   } catch (error) {
-    fail(`写入输出目录失败：${error instanceof Error ? error.message : String(error)}`);
+    fail(`写入输出目录失败：${errorMessage(error)}`);
   }
 }
 

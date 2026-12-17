@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, open, readFile, readdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,7 @@ import {
   TAIL_LINES,
   VERDICT_CODES,
   type Verdict,
+  type ResolvedPnpm,
   artifactDirOf,
   assertOwnedArtifactPath,
   claimOf,
@@ -50,6 +51,37 @@ const URL_LINE = /dsh web:\s*(https?:\/\/\S+)/u;
 const LOOPBACK_URL = /(https?:\/\/127\.0\.0\.1:\d+\S*)/u;
 const ADDRESS_IN_USE = /EADDRINUSE|address already in use/iu;
 const NETWORK_HINTS = /ERR_PNPM_FETCH|ERR_PNPM_META_FETCH|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT/iu;
+interface VerifyLayer {
+  name: string;
+  script: string;
+  tally: RegExp;
+  timeoutMs: number;
+  counted: (match: RegExpExecArray) => string;
+  threshold: (match: RegExpExecArray | null) => string;
+}
+interface ClaimPaths {
+  artifact: string;
+  run: string;
+  home: string;
+  profile: string;
+  session: string;
+}
+interface TeardownSession {
+  pid: unknown;
+  port: unknown;
+  pidStartedAt: unknown;
+  hasPidStartedAt: boolean;
+}
+interface TeardownLayout {
+  paths: ClaimPaths;
+  session: TeardownSession;
+}
+type PackResult = { failure: string; logPath: string } | { failure?: undefined; tarball: string; buildMs: number; packName: string };
+type AddressResult =
+  | { url: string; exitCode?: undefined; text?: undefined }
+  | { url?: undefined; exitCode: number; text: string }
+  | { url?: undefined; exitCode?: undefined; text: string };
+
 const LAYERS = Object.freeze([
   {
     name: '离线门禁',
@@ -67,7 +99,18 @@ const LAYERS = Object.freeze([
     counted: (match) => `${match[1]}/${match[2]} passed`,
     threshold: (match) => (match === null ? '要打印一行汇总' : `${match[2]}/${match[2]} passed`),
   },
-]);
+] satisfies VerifyLayer[]);
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function installedVersionOf(manifest: unknown): string {
+  if (manifest === null || typeof manifest !== 'object' || !('dependencies' in manifest)) return '';
+  const dependencies = manifest.dependencies;
+  if (dependencies === null || typeof dependencies !== 'object' || !('@qikairo7/dsh-reach' in dependencies)) return '';
+  return String(dependencies['@qikairo7/dsh-reach'] ?? '');
+}
 
 function usage() {
   return [
@@ -209,7 +252,7 @@ async function liveFailure(
   finish(verdict, details);
 }
 
-async function buildAndPack(pnpm, logDir, packDir) {
+async function buildAndPack(pnpm: ResolvedPnpm, logDir: string, packDir: string): Promise<PackResult> {
   const pack = await runLogged(pnpm.command, [...pnpm.prefix, 'pack', '--pack-destination', packDir], {
     cwd: ROOT,
     env: process.env,
@@ -221,7 +264,7 @@ async function buildAndPack(pnpm, logDir, packDir) {
   return { tarball: join(packDir, produced[0]), buildMs: pack.ms, packName: produced[0] };
 }
 
-async function waitForAddress(logPath, child, timeoutMs) {
+async function waitForAddress(logPath: string, child: ChildProcess, timeoutMs: number): Promise<AddressResult> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const text = await readFile(logPath, 'utf8').catch(() => '');
@@ -233,24 +276,23 @@ async function waitForAddress(logPath, child, timeoutMs) {
   }
 }
 
-function claimPaths(claim) {
+function claimPaths(claim: string): ClaimPaths {
   const artifact = artifactDirOf(claim);
   const run = join(artifact, 'run');
   const home = join(run, 'home');
   return { artifact, run, home, profile: join(home, 'profiles', 'web'), session: join(artifact, 'session.json') };
 }
 
-async function validateTeardownLayout(session, claim) {
-  if (session === null || typeof session !== 'object' || Array.isArray(session) || typeof session.claim !== 'string') {
-    throw new Error('会话缺少 claim');
-  }
-  if (claimOf(session.claim, '') !== claim) throw new Error('会话 claim 与目录不一致');
+async function validateTeardownLayout(rawSession: unknown, claim: string): Promise<TeardownLayout> {
+  if (rawSession === null || typeof rawSession !== 'object' || Array.isArray(rawSession)) throw new Error('会话缺少 claim');
+  if (!('claim' in rawSession) || typeof rawSession.claim !== 'string') throw new Error('会话缺少 claim');
+  if (claimOf(rawSession.claim, '') !== claim) throw new Error('会话 claim 与目录不一致');
   const paths = claimPaths(claim);
-  const records = [
-    ['artifactDir', session.artifactDir, paths.artifact],
-    ['tempDir', session.tempDir, paths.run],
-    ['homeDir', session.homeDir, paths.home],
-    ['profileDir', session.profileDir, paths.profile],
+  const records: Array<[label: string, value: unknown, expected: string]> = [
+    ['artifactDir', 'artifactDir' in rawSession ? rawSession.artifactDir : undefined, paths.artifact],
+    ['tempDir', 'tempDir' in rawSession ? rawSession.tempDir : undefined, paths.run],
+    ['homeDir', 'homeDir' in rawSession ? rawSession.homeDir : undefined, paths.home],
+    ['profileDir', 'profileDir' in rawSession ? rawSession.profileDir : undefined, paths.profile],
   ];
   for (const [label, value, expected] of records) {
     if (typeof value !== 'string' || !isAbsolute(value) || normalize(value) !== value || relative(value, expected) !== '') {
@@ -258,13 +300,21 @@ async function validateTeardownLayout(session, claim) {
     }
   }
   await assertOwnedArtifactPath(paths.profile);
-  return paths;
+  return {
+    paths,
+    session: {
+      pid: 'pid' in rawSession ? rawSession.pid : undefined,
+      port: 'port' in rawSession ? rawSession.port : undefined,
+      pidStartedAt: 'pidStartedAt' in rawSession ? rawSession.pidStartedAt : undefined,
+      hasPidStartedAt: Object.hasOwn(rawSession, 'pidStartedAt'),
+    },
+  };
 }
 
-function stopHeldChild(child) {
+function stopHeldChild(child: ChildProcess): Promise<boolean> {
   if (child.exitCode !== null && child.exitCode !== undefined) return Promise.resolve(true);
-  return new Promise((settle) => {
-    const done = (stopped) => {
+  return new Promise<boolean>((settle) => {
+    const done = (stopped: boolean): void => {
       clearTimeout(timer);
       settle(stopped);
     };
@@ -314,16 +364,21 @@ async function liveMode(options: VerifyOptions): Promise<void> {
   console.log(`DSH_HOME=${home}`);
   console.log(`DSH_PROFILE=${profile}`);
   console.log(`DSH_PROFILE_DIR=${profileDir}`);
-  const evidence = [];
+  const evidence: string[] = [];
   let tarball = options.packagePath;
   if (tarball === undefined) {
-    const packed = await buildAndPack(await resolvePnpm(), logDir, packDir);
+    const pnpm = await resolvePnpm();
+    if (pnpm === undefined) {
+      await liveFailure(artifact, '找不到 pnpm 命令：构建与打包要用它，PATH 里没有 pnpm 也没有设置 PNPM_BIN', 'INCONCLUSIVE');
+      return;
+    }
+    const packed = await buildAndPack(pnpm, logDir, packDir);
     evidence.push(evidenceLine('构建与打包', '无', packed.failure === undefined ? `成功，${packed.packName}` : '失败', '无', '成功'));
-    if (packed.buildMs !== undefined) evidence.push(evidenceLine('构建耗时', '无', `${packed.buildMs} ms`, '无', '不设'));
     if (packed.failure !== undefined) {
       await liveFailure(artifact, packed.failure, 'INCONCLUSIVE', { run, logPath: packed.logPath });
       return;
     }
+    if (packed.buildMs !== undefined) evidence.push(evidenceLine('构建耗时', '无', `${packed.buildMs} ms`, '无', '不设'));
     tarball = packed.tarball;
   }
   const install = await runLogged(dsh.command, [...dsh.prefix, 'plugin', '--profile', profile, 'add', tarball], {
@@ -339,8 +394,8 @@ async function liveMode(options: VerifyOptions): Promise<void> {
     await liveFailure(artifact, why, offline, { run, logPath: install.logPath });
     return;
   }
-  const manifest = JSON.parse(await readFile(join(profileDir, 'package.json'), 'utf8'));
-  const installed = String(manifest?.dependencies?.['@qikairo7/dsh-reach'] ?? '');
+  const manifest: unknown = JSON.parse(await readFile(join(profileDir, 'package.json'), 'utf8'));
+  const installed = installedVersionOf(manifest);
   evidence.push(evidenceLine('已装版本', '无', installed === '' ? '清单里没有本插件' : installed, '无', '与 package.json 一致'));
 
   const logPath = join(logDir, 'web.log');
@@ -349,11 +404,11 @@ async function liveMode(options: VerifyOptions): Promise<void> {
   const child = spawn(dsh.command, args, { cwd: run, env, stdio: ['ignore', handle.fd, handle.fd], windowsHide: true, detached: true });
   await handle.close();
   child.unref();
-  let startedAt;
+  let startedAt: string | undefined;
   try {
     startedAt = await processStartedAt(child.pid);
   } catch (error) {
-    const why = String(error?.message ?? error);
+    const why = errorMessage(error);
     if (!(await stopHeldChild(child))) {
       finish('INCONCLUSIVE', [`原因：无法登记实例进程身份（${why}），实例进程未确认退出，保留现场：${run}`]);
       return;
@@ -424,45 +479,55 @@ async function liveMode(options: VerifyOptions): Promise<void> {
 }
 
 async function teardownMode(options: VerifyOptions): Promise<void> {
-  const requestedSessionPath = resolve(options.sessionPath);
-  let claim;
-  let sessionPath;
+  const sessionPathArg = options.sessionPath;
+  if (sessionPathArg === undefined) {
+    finish('NOT VERIFIED', ['原因：缺少会话文件路径，未发送信号、未删除目录']);
+    return;
+  }
+  const requestedSessionPath = resolve(sessionPathArg);
+  let claim: string;
+  let sessionPath: string;
   try {
     ({ claim, sessionPath } = await resolveClaimSessionPath(requestedSessionPath));
     if (options.claim !== undefined && claimOf(options.claim, '') !== claim) throw new Error('--claim 与会话目录不一致');
   } catch (error) {
-    finish('NOT VERIFIED', [`原因：会话路径或主张校验失败，未发送信号、未删除目录：${String(error.message)}`]);
+    finish('NOT VERIFIED', [`原因：会话路径或主张校验失败，未发送信号、未删除目录：${errorMessage(error)}`]);
     return;
   }
-  let session;
+  let rawSession: unknown;
   try {
-    session = await readSession(sessionPath);
+    rawSession = await readSession(sessionPath);
   } catch (error) {
-    finish('INCONCLUSIVE', [`原因：会话文件读不到或不是 JSON：${sessionPath}（${String(error.message)}）`]);
+    finish('INCONCLUSIVE', [`原因：会话文件读不到或不是 JSON：${sessionPath}（${errorMessage(error)}）`]);
     return;
   }
-  let paths;
-  let startedAt;
+  let layout: TeardownLayout;
+  let startedAt: string | undefined;
   try {
-    paths = await validateTeardownLayout(session, claim);
-    if (Object.hasOwn(session, 'pidStartedAt')) {
-      if (typeof session.pidStartedAt !== 'string' || session.pidStartedAt === '' || session.pidStartedAt.length > 128) {
+    layout = await validateTeardownLayout(rawSession, claim);
+    if (layout.session.hasPidStartedAt) {
+      if (
+        typeof layout.session.pidStartedAt !== 'string' ||
+        layout.session.pidStartedAt === '' ||
+        layout.session.pidStartedAt.length > 128
+      ) {
         throw new Error('pidStartedAt 格式无效');
       }
-      startedAt = session.pidStartedAt;
+      startedAt = layout.session.pidStartedAt;
     }
   } catch (error) {
-    finish('NOT VERIFIED', [`原因：会话归属或格式校验失败，未发送信号、未删除目录：${String(error.message)}`]);
+    finish('NOT VERIFIED', [`原因：会话归属或格式校验失败，未发送信号、未删除目录：${errorMessage(error)}`]);
     return;
   }
-  const lines = [];
+  const { paths, session } = layout;
+  const lines: string[] = [];
   const pid = session.pid;
   const port = session.port;
-  if (!Number.isSafeInteger(pid) || pid <= 0) {
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) {
     finish('NOT VERIFIED', ['原因：会话没有有效进程号，未发送信号、未删除目录']);
     return;
   }
-  if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
+  if (typeof port !== 'number' || !Number.isInteger(port) || port <= 0 || port > 65_535) {
     finish('NOT VERIFIED', ['原因：会话没有可核实的端口，未发送信号、未删除目录']);
     return;
   }
@@ -486,7 +551,7 @@ async function teardownMode(options: VerifyOptions): Promise<void> {
     try {
       current = await processStartedAt(pid);
     } catch (error) {
-      finish('NOT VERIFIED', [`原因：${String(error?.message ?? error)}，保留现场且不删除目录`]);
+      finish('NOT VERIFIED', [`原因：${errorMessage(error)}，保留现场且不删除目录`]);
       return;
     }
     if (current !== undefined) {
@@ -525,11 +590,17 @@ async function teardownMode(options: VerifyOptions): Promise<void> {
 async function verdictMode(options: VerifyOptions): Promise<void> {
   const claim = claimOf(options.claim, 'live');
   const artifact = artifactDirOf(claim);
-  let raw;
+  const evidencePath = options.evidencePath;
+  const verdict = options.verdict;
+  if (evidencePath === undefined || verdict === undefined) {
+    finish('INCONCLUSIVE', ['原因：--verdict 缺少证据文件或判决']);
+    return;
+  }
+  let raw: string;
   try {
-    raw = await readFile(options.evidencePath, 'utf8');
+    raw = await readFile(evidencePath, 'utf8');
   } catch (error) {
-    finish('INCONCLUSIVE', [`原因：证据文件读不到：${options.evidencePath}（${String(error.message)}）`]);
+    finish('INCONCLUSIVE', [`原因：证据文件读不到：${evidencePath}（${errorMessage(error)}）`]);
     return;
   }
   const evidence = redact(raw).slice(0, EVIDENCE_BYTES);
@@ -538,9 +609,9 @@ async function verdictMode(options: VerifyOptions): Promise<void> {
   const body = [
     `# 验证结论：${claim}`,
     '',
-    `判决：${options.verdict}`,
+    `判决：${verdict}`,
     `时间：${new Date().toISOString()}`,
-    `证据来源：${basename(options.evidencePath)}`,
+    `证据来源：${basename(evidencePath)}`,
     '',
     '## 证据',
     '',
@@ -551,7 +622,7 @@ async function verdictMode(options: VerifyOptions): Promise<void> {
   console.log(`产物目录：${artifact}`);
   console.log(`结论文件：${verdictFile}`);
   console.log(`证据行数：${evidence.split(/\r?\n/u).filter((line) => line.trim() !== '').length}`);
-  finish(options.verdict);
+  finish(verdict);
 }
 
 async function main(): Promise<void> {
@@ -559,7 +630,7 @@ async function main(): Promise<void> {
   try {
     options = parseArgs(process.argv.slice(2));
   } catch (error) {
-    finish('INCONCLUSIVE', [`原因：${String(error.message)}`, usage()]);
+    finish('INCONCLUSIVE', [`原因：${errorMessage(error)}`, usage()]);
     return;
   }
   if (options.mode === 'help') {

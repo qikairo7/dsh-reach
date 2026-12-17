@@ -5,27 +5,30 @@ import { fileURLToPath } from 'node:url';
 
 import { readEnvFile } from './lib/harness.ts';
 import { installRecorder } from './lib/recorder.ts';
-import { invokeCase, resolveCaseEnv, select } from './lib/run.ts';
+import { invokeCase, resolveCaseEnv, select, type CaseEnvSpec } from './lib/run.ts';
+import { errorMessage } from '../src/errors.ts';
 
-export function recordEnv(entry, machineEnv, withEnv) {
+export function recordEnv(entry: CaseEnvSpec, machineEnv: Readonly<Record<string, string>>, withEnv: boolean): Record<string, string> {
   return resolveCaseEnv(entry, withEnv === true ? machineEnv : {}, 'record');
 }
 
-export function recordArgs(argv) {
+export function recordArgs(argv: string[]): { withEnv: boolean; filters: string[] } {
   return { withEnv: argv.includes('--with-env'), filters: argv.filter((arg) => !arg.startsWith('--')) };
 }
 
 const USAGE =
   '用法：pnpm e2e:record [--with-env] <用例筛选>…\n  筛选参数按用例名的子串匹配，命中任一即录；--help 打印本用法；不带筛选参数不录任何夹具，防止全量重录。';
 
-export function recordStartup(argv) {
+type RecordStartup = { usage: true; exitCode: number } | { usage: false; withEnv: boolean; filters: string[] };
+
+export function recordStartup(argv: string[]): RecordStartup {
   if (argv.includes('--help')) return { usage: true, exitCode: 0 };
   const { withEnv, filters } = recordArgs(argv);
   if (filters.length === 0) return { usage: true, exitCode: 2 };
   return { usage: false, withEnv, filters };
 }
 
-export async function main(argv) {
+export async function main(argv: string[]): Promise<void> {
   const startup = recordStartup(argv);
   if (startup.usage) {
     (startup.exitCode === 0 ? console.log : console.error)(USAGE);
@@ -62,7 +65,7 @@ export async function main(argv) {
       console.log(`RECORDED ${entry.name} (${recorder.count()} exchange(s))`);
     } else {
       failed += 1;
-      console.error(`FAILED ${entry.name}: ${error === undefined ? problems.join('; ') : error.message}`);
+      console.error(`FAILED ${entry.name}: ${error === undefined ? problems.join('; ') : errorMessage(error)}`);
     }
   }
   if (failed > 0) process.exitCode = 1;

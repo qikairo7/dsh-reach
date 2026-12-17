@@ -9,6 +9,13 @@ import { caughtError, fakeProvider, type FakeProviderOptions } from './harness.t
 
 type SearchRunnerOptions = ConstructorParameters<typeof ProviderRunner<WebSearchRequest, WebSearchResult>>[0];
 type SearchRunnerProvider = SearchRunnerOptions['providers'][string];
+type SearchCapability = Parameters<ProviderRunner<WebSearchRequest, WebSearchResult>['recordTrail']>[0];
+
+interface Trail {
+  capability: SearchCapability;
+  tried: string[];
+  answered: Array<string | undefined>;
+}
 
 const runnerSettings = (overrides: Record<string, unknown> = {}): RunnerSettings & Record<string, unknown> =>
   ({
@@ -18,9 +25,21 @@ const runnerSettings = (overrides: Record<string, unknown> = {}): RunnerSettings
     ...overrides,
   }) as RunnerSettings & Record<string, unknown>;
 
-const searchProvider = (name: string, options: FakeProviderOptions = {}): SearchRunnerProvider =>
-  fakeProvider(name, options) as unknown as SearchRunnerProvider;
-const searchRequest = (): WebSearchRequest => ({}) as WebSearchRequest;
+const searchProvider = (name: string, options: FakeProviderOptions = {}): SearchRunnerProvider => {
+  const provider = fakeProvider(name, options);
+  return {
+    available: () => provider.available(),
+    ready: () => provider.ready(),
+    search: (request, signal) => provider.search(request, signal),
+  };
+};
+const searchRequest = (): WebSearchRequest => ({ query: 'probe' });
+
+async function reasonOf(runner: ProviderRunner<WebSearchRequest, WebSearchResult>, name: string): Promise<string> {
+  const inspection = await runner.inspect(name, 'search');
+  assert.ok(inspection.reason !== undefined, `${name} 必须给出跳过原因`);
+  return inspection.reason;
+}
 
 export async function c343RunnerSkipsWeakResultsAndReasons() {
   const empty = new ProviderRunner({ settings: () => runnerSettings(), providers: {}, clock: Date.now });
@@ -50,12 +69,12 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
     providers: { nokey: noKey, broken: brokenReady },
     clock: Date.now,
   });
-  assert.match((await reasons.inspect('nokey', 'search')).reason, /^nokey:.*credential/u);
-  assert.match((await reasons.inspect('broken', 'search')).reason, /^broken:.*readiness/u);
-  assert.match((await reasons.inspect('ghost', 'search')).reason, /^ghost:.*unavailable/u, '名单外的 provider 按不可用跳过');
+  assert.match(await reasonOf(reasons, 'nokey'), /^nokey:.*credential/u);
+  assert.match(await reasonOf(reasons, 'broken'), /^broken:.*readiness/u);
+  assert.match(await reasonOf(reasons, 'ghost'), /^ghost:.*unavailable/u, '名单外的 provider 按不可用跳过');
 
   const capabilityRunner = new ProviderRunner({ settings, providers: { capoff: capabilityOff }, clock: Date.now });
-  assert.match((await capabilityRunner.inspect('capoff', 'search')).reason, /^capoff:.*capability/u);
+  assert.match(await reasonOf(capabilityRunner, 'capoff'), /^capoff:.*capability/u);
 
   const brokenReady2 = searchProvider('broken2', {
     readyState: async () => {
@@ -84,10 +103,10 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
       (error) => caughtError(error).code === 'WEB_PROVIDER_ERROR',
     );
   }
-  assert.match((await cooldownRunner.inspect('flaky', 'search')).reason, /^flaky:.*cooling/u, '连续失败到阈值后进入冷却');
+  assert.match(await reasonOf(cooldownRunner, 'flaky'), /^flaky:.*cooling/u, '连续失败到阈值后进入冷却');
 
   const weak = { isWeak: (result: WebSearchResult) => (result?.sources?.length ?? 0) === 0, isFree: () => true, maxFallbacks: 1 };
-  const calls = [];
+  const calls: string[] = [];
 
   const emptyProvider = searchProvider('empty', { calls, result: { sources: [], truncated: false } });
   const solid = searchProvider('solid', { calls, result: { sources: [{ url: 'https://solid.example/' }], truncated: false } });
@@ -96,12 +115,12 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
   assert.deepEqual(calls, ['empty', 'solid'], '弱结果必须继续追下一家');
   assert.equal(result.sources[0].url, 'https://solid.example/', '最终交给非弱结果');
 
-  const trail = [];
+  const trail: Trail[] = [];
   const weakOnly = searchProvider('weakonly', { result: { sources: [], truncated: false } });
   const trailRunner = new ProviderRunner({
     settings: () => runnerSettings(),
     providers: { weakonly: weakOnly },
-    debug: (message, details) => trail.push(details),
+    debug: (_message: string, details: Trail) => trail.push(details),
     clock: Date.now,
   });
   const weakResult = await trailRunner.run({ capability: 'search', order: ['weakonly'], request: searchRequest(), weak });
@@ -109,7 +128,7 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
   assert.equal(trail.length, 1, '回填路径也要留一次 trail');
   assert.deepEqual(trail[0].answered, ['weakonly'], '弱结果回填的 trail 要记下给结果的 provider');
 
-  const deadlineCalls = [];
+  const deadlineCalls: string[] = [];
   const slowWeak = searchProvider('slowweak', { calls: deadlineCalls, result: { sources: [], truncated: false } });
   const nextProvider = searchProvider('next', {
     calls: deadlineCalls,
@@ -133,9 +152,9 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
   assert.deepEqual(deadlineCalls, ['slowweak', 'next'], '两家都要试过');
   assert.equal(backfilled.sources[0].url, 'https://next.example/', '弱结果之后追到非弱结果，最终交给非弱结果');
 
-  const deadlineCalls2 = [];
+  const deadlineCalls2: string[] = [];
   const weakController = new AbortController();
-  const trail2 = [];
+  const trail2: Trail[] = [];
   const abortingSearch = searchProvider('weakfirst', {
     calls: deadlineCalls2,
     searchImpl: async () => {
@@ -148,7 +167,7 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
   const weakRunner = new ProviderRunner({
     settings: () => runnerSettings(),
     providers: { weakfirst: abortingSearch, failing },
-    debug: (message, details) => trail2.push(details),
+    debug: (_message: string, details: Trail) => trail2.push(details),
     clock: Date.now,
   });
   const rescued = await weakRunner.run({

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -15,6 +15,31 @@ const TSX_LOADER = COMPILED ? '' : import.meta.resolve('tsx');
 const CLI = join(ROOT, `scripts/publish-release${SCRIPT_EXT}`);
 const GENERATOR = join(ROOT, `scripts/release-notes${SCRIPT_EXT}`);
 const PACKAGE_NAME = '@test/dsh-reach';
+interface RepoContext {
+  root: string;
+  cwd: string;
+  env: Record<string, string>;
+  git: (args: string[]) => string;
+  origin: string;
+  outputDir: string;
+  tarball: string;
+}
+interface TemplateContext {
+  base: string;
+  head: string;
+  prev: string;
+  version: string;
+}
+interface PreflightInputs {
+  prev: string;
+  sha: string;
+  version: string;
+  outputDir: string;
+  tarball: string;
+}
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
 
 const FAKE_TOOL = `
 import { appendFileSync } from 'node:fs';
@@ -111,14 +136,14 @@ function buildEnv(root: string): Record<string, string> {
   return env;
 }
 
-function repo(root) {
+function repo(root: string): RepoContext {
   const cwd = join(root, 'repo');
   const env = buildEnv(root);
   const git = (args: string[]): string => execFileSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true }).trim();
   return { root, cwd, env, git, origin: join(root, 'origin.git'), outputDir: join(root, 'artifacts'), tarball: join(root, 'release.tgz') };
 }
 
-function createTemplate(root, objectFormat) {
+function createTemplate(root: string, objectFormat: 'sha1' | 'sha256'): TemplateContext {
   const { cwd, env, git, outputDir, tarball } = repo(root);
   mkdirSync(cwd, { recursive: true });
   mkdirSync(join(root, 'bin'));
@@ -142,7 +167,7 @@ function createTemplate(root, objectFormat) {
   git(['remote', 'add', 'origin', '../origin.git']);
   writeFileSync(join(cwd, 'package.json'), `${JSON.stringify({ name: PACKAGE_NAME, version: '0.0.0' }, null, 2)}\n`, 'utf8');
   let files = 0;
-  const commit = (message) => {
+  const commit = (message: string): void => {
     files += 1;
     writeFileSync(join(cwd, `change-${files}.txt`), `${files}\n`, 'utf8');
     git(['add', '--all']);
@@ -167,24 +192,26 @@ function createTemplate(root, objectFormat) {
   return { base, head, prev, version };
 }
 
-type RepoContext = ReturnType<typeof repo>;
-type TemplateContext = ReturnType<typeof createTemplate>;
-const templates = new Map<string, TemplateContext>();
+const templates = new Map<'sha1' | 'sha256', TemplateContext>();
 
-function withRepo<T>(run: (context: RepoContext & TemplateContext) => T, objectFormat = 'sha1'): T {
-  const template = join(suite, objectFormat);
-  if (!templates.has(objectFormat)) templates.set(objectFormat, createTemplate(template, objectFormat));
+function withRepo<T>(run: (context: RepoContext & TemplateContext) => T, objectFormat: 'sha1' | 'sha256' = 'sha1'): T {
+  const templateRoot = join(suite, objectFormat);
+  let template = templates.get(objectFormat);
+  if (template === undefined) {
+    template = createTemplate(templateRoot, objectFormat);
+    templates.set(objectFormat, template);
+  }
   const root = mkdtempSync(join(suite, 'case-'));
   try {
-    cpSync(template, root, { recursive: true, preserveTimestamps: true });
+    cpSync(templateRoot, root, { recursive: true, preserveTimestamps: true });
     writeShims(join(root, 'bin'), join(root, 'fake-tool.mjs'));
-    return run({ ...repo(root), ...templates.get(objectFormat) });
+    return run({ ...repo(root), ...template });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }
 
-function generate(cwd, env, prev, sha, version, outputDir) {
+function generate(cwd: string, env: Record<string, string>, prev: string, sha: string, version: string, outputDir: string): void {
   const result = spawnSync(process.execPath, nodeScriptArgs(GENERATOR, ['generate', prev, sha, version, outputDir]), {
     cwd,
     env,
@@ -194,7 +221,7 @@ function generate(cwd, env, prev, sha, version, outputDir) {
   if (result.status !== 0) throw new Error(`生成产物失败：${(result.stderr || result.stdout).trim()}`);
 }
 
-function writeTarball(path, manifest, env) {
+function writeTarball(path: string, manifest: Record<string, unknown> | null, env: Record<string, string>): void {
   const cwd = dirname(path);
   const entry = manifest === null ? 'package/index.js' : 'package/package.json';
   mkdirSync(join(cwd, 'package'), { recursive: true });
@@ -202,7 +229,11 @@ function writeTarball(path, manifest, env) {
   execFileSync('tar', ['-czf', path, entry], { cwd, env, windowsHide: true });
 }
 
-function preflight(cwd, env, { prev, sha, version, outputDir, tarball }) {
+function preflight(
+  cwd: string,
+  env: Record<string, string>,
+  { prev, sha, version, outputDir, tarball }: PreflightInputs,
+): SpawnSyncReturns<string> {
   return spawnSync(process.execPath, nodeScriptArgs(CLI, ['preflight', prev, sha, version, outputDir, tarball]), {
     cwd,
     env,
@@ -211,12 +242,12 @@ function preflight(cwd, env, { prev, sha, version, outputDir, tarball }) {
   });
 }
 
-function expectOk(result) {
+function expectOk(result: SpawnSyncReturns<string>): void {
   assert.equal(result.status, 0, `preflight 应成功：${(result.stderr || result.stdout).trim()}`);
   assert.ok(result.stdout.includes('preflight=ok'), `成功输出应包含 preflight=ok：${result.stdout}`);
 }
 
-function expectFail(result, fragment) {
+function expectFail(result: SpawnSyncReturns<string>, fragment?: string): void {
   assert.equal(result.status, 1, `preflight 应拒绝发布：${result.stderr || result.stdout}`);
   const output = `${result.stderr}\n${result.stdout}`;
   assert.doesNotMatch(output, /private-diagnostic|preflight=ok/u);
@@ -234,12 +265,19 @@ function tailLog(path: string): FakeToolCall[] {
     .split(/\r?\n/u)
     .filter(Boolean)
     .map((line) => {
-      const call: FakeToolCall = JSON.parse(line);
-      return call;
+      const parsed: unknown = JSON.parse(line);
+      assert.ok(isRecord(parsed));
+      const tool: unknown = parsed.tool;
+      const rawArgs: unknown = parsed.args;
+      assert.ok(typeof tool === 'string');
+      assert.ok(Array.isArray(rawArgs));
+      const args: unknown[] = rawArgs;
+      assert.ok(args.every((arg: unknown): arg is string => typeof arg === 'string'));
+      return { tool, args };
     });
 }
 
-function baseEnv(env, latest = 'version:1.0.0') {
+function baseEnv(env: Record<string, string>, latest = 'version:1.0.0'): Record<string, string> {
   return { ...env, FAKE_GH_RELEASE: 'missing', FAKE_NPM_LATEST: latest, FAKE_NPM_TARGET: 'missing' };
 }
 
@@ -267,7 +305,7 @@ const CASES: CheckEntry[] = [
     () =>
       withRepo((ctx) => {
         const { base, head } = ctx;
-        const plan = (sha) =>
+        const plan = (sha: string): string =>
           execFileSync(process.execPath, nodeScriptArgs(CLI, ['plan', 'latest', sha, 'workflow_dispatch', 'false']), {
             cwd: ctx.cwd,
             env: ctx.env,
@@ -324,8 +362,14 @@ const CASES: CheckEntry[] = [
         assert.ok(result.stdout.includes('npm_latest=-'));
         assert.equal(git(['ls-remote', '--tags', '--refs', 'origin']), '');
         assert.equal(head.length, 64);
-        const payload = JSON.parse(readFileSync(join(outputDir, 'engineering-changelog.json'), 'utf8'));
-        assert.equal(payload.commits[0].breaking, true);
+        const payload: unknown = JSON.parse(readFileSync(join(outputDir, 'engineering-changelog.json'), 'utf8'));
+        assert.ok(isRecord(payload));
+        const rawCommits: unknown = payload.commits;
+        assert.ok(Array.isArray(rawCommits));
+        const commits: unknown[] = rawCommits;
+        const first: unknown = commits[0];
+        assert.ok(isRecord(first));
+        assert.equal(first.breaking, true);
         const existingLatest = preflight(
           cwd,
           { ...runEnv, FAKE_NPM_LATEST: 'version:0.9.0' },
@@ -360,7 +404,8 @@ const CASES: CheckEntry[] = [
       withRepo((ctx) => {
         const { cwd, env, head, prev, version, outputDir, tarball } = ctx;
         rmSync(tarball);
-        const check = (overrides) => preflight(cwd, baseEnv(env), { prev, sha: head, version, outputDir, tarball, ...overrides });
+        const check = (overrides: Partial<PreflightInputs>) =>
+          preflight(cwd, baseEnv(env), { prev, sha: head, version, outputDir, tarball, ...overrides });
         for (const sha of ['HEAD', head.slice(0, 12), `${head}0`, 'z'.repeat(40)]) expectFail(check({ sha }), 'sha');
         expectFail(check({ version: '1.1.0&echo' }), '稳定版本');
         for (const name of ['@test/pkg%PATH%', 'pkg&echo', '@test/K']) {
@@ -380,10 +425,14 @@ const CASES: CheckEntry[] = [
         const runEnv = baseEnv(env);
         const jsonFile = join(outputDir, 'engineering-changelog.json');
         const original = readFileSync(jsonFile, 'utf8');
-        const runMutated = (mutate, fragment) => {
-          const payload = JSON.parse(original);
-          mutate(payload);
-          writeFileSync(jsonFile, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+        const runMutated = (mutate: (payload: Record<string, unknown>, commits: unknown[]) => void, fragment: string): void => {
+          const parsed: unknown = JSON.parse(original);
+          assert.ok(isRecord(parsed));
+          const rawCommits: unknown = parsed.commits;
+          assert.ok(Array.isArray(rawCommits));
+          const commits: unknown[] = rawCommits;
+          mutate(parsed, commits);
+          writeFileSync(jsonFile, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
           try {
             expectFail(preflight(cwd, runEnv, { prev, sha: head, version, outputDir, tarball }), fragment);
           } finally {
@@ -399,23 +448,29 @@ const CASES: CheckEntry[] = [
         runMutated((payload) => {
           payload.sha = base;
         }, 'sha');
-        runMutated((payload) => {
-          payload.commits.pop();
+        runMutated((_payload, commits) => {
+          commits.pop();
         }, 'commits');
-        runMutated((payload) => {
-          payload.commits.push({ hash: base, type: 'fix', scope: null, summary: '越界提交' });
+        runMutated((_payload, commits) => {
+          commits.push({ hash: base, type: 'fix', scope: null, summary: '越界提交' });
         }, 'commits');
-        runMutated((payload) => {
-          payload.commits[0].hash = base;
+        runMutated((_payload, commits) => {
+          const commit = commits[0];
+          assert.ok(isRecord(commit));
+          commit.hash = base;
         }, 'commits');
-        runMutated((payload) => {
-          payload.commits[0] = 'invalid';
+        runMutated((_payload, commits) => {
+          commits[0] = 'invalid';
         }, 'commits[0]');
-        runMutated((payload) => {
-          payload.commits[0].breaking = !payload.commits[0].breaking;
+        runMutated((_payload, commits) => {
+          const commit = commits[0];
+          assert.ok(isRecord(commit));
+          commit.breaking = !commit.breaking;
         }, 'engineering-changelog.json');
-        runMutated((payload) => {
-          payload.commits[0].summary = '错误摘要';
+        runMutated((_payload, commits) => {
+          const commit = commits[0];
+          assert.ok(isRecord(commit));
+          commit.summary = '错误摘要';
         }, 'engineering-changelog.json');
         writeFileSync(jsonFile, '{broken', 'utf8');
         expectFail(preflight(cwd, runEnv, { prev, sha: head, version, outputDir, tarball }), 'JSON');
@@ -479,7 +534,8 @@ const CASES: CheckEntry[] = [
       withRepo((ctx) => {
         const { cwd, env, git, base, head, prev, version, outputDir, tarball } = ctx;
         const runEnv = baseEnv(env);
-        const check = (state) => preflight(cwd, { ...runEnv, FAKE_GH_RELEASE: state }, { prev, sha: head, version, outputDir, tarball });
+        const check = (state: string) =>
+          preflight(cwd, { ...runEnv, FAKE_GH_RELEASE: state }, { prev, sha: head, version, outputDir, tarball });
         expectFail(check('exists'), 'Release');
         expectFail(check('ambiguous'), '失败关闭');
         expectFail(check('error'), '失败关闭');
@@ -509,7 +565,8 @@ const CASES: CheckEntry[] = [
       withRepo((ctx) => {
         const { cwd, env, head, prev, version, outputDir, tarball } = ctx;
         const runEnv = baseEnv(env);
-        const check = (overrides) => preflight(cwd, { ...runEnv, ...overrides }, { prev, sha: head, version, outputDir, tarball });
+        const check = (overrides: Record<string, string>) =>
+          preflight(cwd, { ...runEnv, ...overrides }, { prev, sha: head, version, outputDir, tarball });
         expectFail(check({ FAKE_NPM_LATEST: 'version:1.0.1' }), 'latest');
         expectFail(check({ FAKE_NPM_LATEST: 'missing' }), 'npm');
         expectFail(check({ FAKE_NPM_LATEST: 'error' }), '失败关闭');

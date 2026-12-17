@@ -9,7 +9,7 @@ import { runChecks } from './gates-lib.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const KNIP_BIN = fileURLToPath(new URL('../node_modules/knip/bin/knip.js', import.meta.url));
-const REPORT_TYPES = ['files', 'exports', 'types'];
+const REPORT_TYPES: ReadonlyArray<keyof Pick<KnipIssueRecord, 'files' | 'exports' | 'types'>> = ['files', 'exports', 'types'];
 const SOURCE_EXEMPTIONS = new Set(['src/index.ts:name']);
 
 interface KnipIssueRecord {

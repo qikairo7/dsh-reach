@@ -49,7 +49,8 @@ export async function checkEntry(file = 'dist/index.js'): Promise<string[]> {
   try {
     entry = await import(`../${file}`);
   } catch (error) {
-    return [`${file} 导入失败：${error.message}；产物缺失或过期，先跑 pnpm build`];
+    const message = error instanceof Error ? error.message : String(error);
+    return [`${file} 导入失败：${message}；产物缺失或过期，先跑 pnpm build`];
   }
   const problems: string[] = [];
   if (typeof entry.name !== 'string' || entry.name === '') problems.push(`${file} 没有导出插件名 name`);
@@ -85,7 +86,8 @@ export async function checkBrowserArtifact(): Promise<string[]> {
   try {
     definition = loadClientDefinition();
   } catch (error) {
-    return [`client.js 载入失败：${error.message}；产物缺失或过期，先跑 pnpm build`];
+    const message = error instanceof Error ? error.message : String(error);
+    return [`client.js 载入失败：${message}；产物缺失或过期，先跑 pnpm build`];
   }
   if (definition === undefined) return ['client.js 没有调到 window.__ModuleLoader__.load：产物缺失或过期，先跑 pnpm build'];
   const problems: string[] = [];

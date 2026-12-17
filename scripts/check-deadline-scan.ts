@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 import { fileURLToPath } from 'node:url';
-import { parseModule, walk } from './module-syntax.ts';
-import { gateFilesUnder, gateLoadSources, lineOf, rootOf, runChecks } from './gates-lib.ts';
+import { parseModule, walk, type ParsedModule, type SyntaxNode } from './module-syntax.ts';
+import { gateFilesUnder, gateLoadSources, lineOf, rootOf, runChecks, type GateSource } from './gates-lib.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHARED_EGRESS = new Set(['requestJSON', 'requestText']);
@@ -15,9 +15,23 @@ const TIMERS = new Map([
   ['setInterval', 'clearInterval'],
 ]);
 const CLEAR_TO_SET = new Map([...TIMERS].map(([set, clear]) => [clear, set]));
-const EXEMPTIONS = [];
+interface Exemption {
+  file: string;
+  callee: string;
+  target: string;
+  reason: string;
+}
+type CallExpressionNode = Extract<SyntaxNode, { type: 'CallExpression' }>;
+type ParsedSource = ParsedModule & { file: string };
+interface Binding {
+  name: string;
+  scope: SyntaxNode;
+}
+type BindingMap = Map<SyntaxNode, Map<string, Binding>>;
 
-function calleeParts(callee) {
+const EXEMPTIONS: Exemption[] = [];
+
+function calleeParts(callee: SyntaxNode | null | undefined): { name: string; receiver: string | null } {
   if (callee?.type === 'Identifier') return { name: callee.name, receiver: null };
   if (callee?.type !== 'MemberExpression') return { name: '', receiver: null };
   const property =
@@ -30,23 +44,23 @@ function calleeParts(callee) {
   return { name: property, receiver };
 }
 
-function egressName(callee) {
+function egressName(callee: SyntaxNode | null | undefined): string | null {
   const { name, receiver } = calleeParts(callee);
   if (receiver === WREQ_RECEIVER) return WREQ_EGRESS.has(name) ? name : null;
   if (receiver === null) return RAW_EGRESS.has(name) || SHARED_EGRESS.has(name) ? name : null;
   return RAW_EGRESS.has(name) ? name : null;
 }
 
-function staticValue(node) {
+function staticValue(node: SyntaxNode | null | undefined): string {
   return node?.type === 'Literal' && typeof node.value === 'string' ? node.value : '';
 }
 
-function callHasSignal(call) {
+function callHasSignal(call: CallExpressionNode): boolean {
   for (const argument of call.arguments) {
     if (argument.type === 'Identifier' && SIGNAL_NAME.test(argument.name)) return true;
     if (argument.type === 'ObjectExpression') {
       for (const property of argument.properties) {
-        if (property.type !== 'Property' || property.key?.name !== 'signal') continue;
+        if (property.type !== 'Property' || property.key.type !== 'Identifier' || property.key.name !== 'signal') continue;
         const value = property.value;
         if (value.type === 'Identifier' && (value.name === 'undefined' || value.name === 'false' || value.name === 'null')) continue;
         if (value.type === 'Literal' && (value.value === null || value.value === false)) continue;
@@ -59,13 +73,13 @@ function callHasSignal(call) {
 }
 
 export function deadlineProblems(
-  sources,
-  exemptions = EXEMPTIONS,
-  parsedSources = sources.map(({ file, text }) => ({ file, ...parseModule(text, file) })),
-) {
+  sources: readonly GateSource[],
+  exemptions: readonly Exemption[] = EXEMPTIONS,
+  parsedSources: readonly ParsedSource[] = sources.map(({ file, text }) => ({ file, ...parseModule(text, file) })),
+): { problems: string[]; stale: string[] } {
   const permitted = new Map(exemptions.map((entry) => [`${entry.file}|${entry.callee}|${entry.target}`, entry]));
-  const matched = new Set();
-  const problems = [];
+  const matched = new Set<string>();
+  const problems: string[] = [];
   for (const { file, parsed, starts } of parsedSources) {
     walk(parsed.program, (node) => {
       if (node.type !== 'CallExpression') return;
@@ -94,7 +108,7 @@ export function deadlineProblems(
 const FUNCTION_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
 const LEXICAL_TYPES = new Set(['Program', 'BlockStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'SwitchStatement']);
 
-function bindingNames(pattern, names = []) {
+function bindingNames(pattern: SyntaxNode | null | undefined, names: string[] = []): string[] {
   if (pattern === null || pattern === undefined) return names;
   if (pattern.type === 'Identifier') {
     names.push(pattern.name);
@@ -115,7 +129,7 @@ function bindingNames(pattern, names = []) {
   return names;
 }
 
-function bindingScope(kind, ancestors) {
+function bindingScope(kind: string, ancestors: readonly SyntaxNode[]): SyntaxNode | null {
   for (let index = ancestors.length - 1; index >= 0; index -= 1) {
     const ancestor = ancestors[index];
     if (kind === 'var') {
@@ -127,7 +141,7 @@ function bindingScope(kind, ancestors) {
   return null;
 }
 
-function addBinding(bindings, scope, name) {
+function addBinding(bindings: BindingMap, scope: SyntaxNode | null, name: string): Binding | null {
   if (scope === null) return null;
   let names = bindings.get(scope);
   if (names === undefined) {
@@ -142,7 +156,7 @@ function addBinding(bindings, scope, name) {
   return binding;
 }
 
-function resolveBinding(bindings, name, ancestors) {
+function resolveBinding(bindings: BindingMap, name: string, ancestors: readonly SyntaxNode[]): Binding | null {
   for (let index = ancestors.length - 1; index >= 0; index -= 1) {
     const binding = bindings.get(ancestors[index])?.get(name);
     if (binding !== undefined) return binding;
@@ -150,11 +164,14 @@ function resolveBinding(bindings, name, ancestors) {
   return null;
 }
 
-export function timerProblems(sources, parsedSources = sources.map(({ file, text }) => ({ file, ...parseModule(text, file) }))) {
-  const problems = [];
+export function timerProblems(
+  sources: readonly GateSource[],
+  parsedSources: readonly ParsedSource[] = sources.map(({ file, text }) => ({ file, ...parseModule(text, file) })),
+): string[] {
+  const problems: string[] = [];
   for (const { file, parsed, starts } of parsedSources) {
-    const calls = [];
-    const bindings = new Map();
+    const calls: Array<{ node: CallExpressionNode; ancestors: SyntaxNode[]; target: string }> = [];
+    const bindings: BindingMap = new Map();
     walk(parsed.program, (node, ancestors) => {
       if (node.type === 'VariableDeclarator') {
         const declaration = ancestors.at(-1);
@@ -210,7 +227,7 @@ export function timerProblems(sources, parsedSources = sources.map(({ file, text
   return problems;
 }
 
-const sample = (file, text) => ({ file, text });
+const sample = (file: string, text: string): GateSource => ({ file, text });
 
 const UNGUARDED = [
   sample('bad-fetch.ts', "export async function probe(url: string) {\n  return fetch(url, { method: 'GET' });\n}\n"),

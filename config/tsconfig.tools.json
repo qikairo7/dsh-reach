@@ -8,12 +8,12 @@
     "rewriteRelativeImportExtensions": true,
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
-    "strict": false,
+    "strict": true,
     "skipLibCheck": true,
     "noEmit": false,
     "noEmitOnError": true,
     "rootDir": "..",
     "outDir": "../tmp/tools-build"
   },
-  "include": ["./tools.ts", "./pr-artifacts.ts", "./build-pr-artifacts.ts", "../scripts/**/*.ts", "../e2e/**/*.ts"]
+  "include": ["./*.ts", "../scripts/**/*.ts", "../e2e/**/*.ts"]
 }

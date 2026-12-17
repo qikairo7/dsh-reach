@@ -73,7 +73,7 @@ function withTempRepo<T>(run: (repo: TempRepo) => T): T {
     git(['init', '--quiet', '-b', 'main']);
     if (!existsSync(join(cwd, '.git'))) throw new Error('临时仓库未在隔离目录初始化');
     const history = (tag: string | null, messages: string[]): string[] => {
-      const data = (text) => `data ${Buffer.byteLength(text)}\n${text}`;
+      const data = (text: string): string => `data ${Buffer.byteLength(text)}\n${text}`;
       const commands = messages.flatMap((message, index) => {
         const mark = index + 1;
         return [
@@ -291,8 +291,12 @@ const CASES: CheckEntry[] = [
           summary: '轮换 [redacted] 与 [redacted] 凭据',
           breaking: false,
         });
-        assert.equal(byHash.get(assigned).summary, '更新 api_key=[redacted] 配置');
-        assert.equal(byHash.get(docs).summary, '说明 Bearer [redacted] 与 令牌: [redacted]');
+        const assignedCommit = byHash.get(assigned);
+        assert.ok(assignedCommit);
+        assert.equal(assignedCommit.summary, '更新 api_key=[redacted] 配置');
+        const docsCommit = byHash.get(docs);
+        assert.ok(docsCommit);
+        assert.equal(docsCommit.summary, '说明 Bearer [redacted] 与 令牌: [redacted]');
         for (const item of payload.commits) {
           assert.equal(typeof item.breaking, 'boolean');
           assert.ok(artifacts['engineering-changelog.md'].includes(item.hash), '工程日志必须包含提交 hash');

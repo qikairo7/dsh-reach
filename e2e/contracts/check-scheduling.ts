@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
@@ -46,15 +47,57 @@ interface LogEvent {
   [name: string]: unknown;
 }
 
-interface TrackedRun<Result = unknown> {
+interface RunRecord<Result = unknown> {
   id: string;
   keys?: string[];
   slot?: number;
   enter?: LogEvent;
   racing?: boolean;
   outcome?: { value?: Result; error?: unknown };
+}
+
+interface TrackedRun<Result = unknown> extends RunRecord<Result> {
   promise: Promise<unknown>;
 }
+
+interface SurfaceBase {
+  runs: TrackedRun<unknown>[];
+}
+
+interface JudgeState {
+  log: LogEvent[];
+  runs: RunRecord[];
+  schedule: string[];
+}
+
+interface RawProblem {
+  property: string;
+  subject?: string;
+  failure?: LogEvent;
+  call?: LogEvent;
+  probe?: LogEvent;
+  run?: RunRecord;
+  detail?: string;
+  expected?: number;
+  answered?: string;
+  invokes?: string[];
+  key?: string;
+}
+
+interface ReportedProblem extends RawProblem {
+  schedule: string[];
+  log: LogEvent[];
+}
+
+type Judge = (log: LogEvent[], runs: RunRecord[]) => RawProblem[];
+type Scenario<Built extends SurfaceBase> = (gates: Gates, log: LogEvent[]) => Built;
+type Settled<Built extends SurfaceBase> = Built & {
+  log: LogEvent[];
+  schedule: string[];
+  pending: string[];
+  labels: string[];
+};
+type Enumerate = <Built extends SurfaceBase>(scenario: Scenario<Built>) => Promise<Array<Settled<Built>>>;
 
 const NO_KEYS: KeyResolver = Object.assign(async (_reference: string | undefined) => undefined, {
   all: async (_reference: string | undefined) => [],
@@ -96,6 +139,7 @@ class Gates {
     const labels: string[] = [];
     while (this.pending.length > 0) {
       const slot = this.pending.shift();
+      if (slot === undefined) break;
       labels.push(slot.label);
       slot.release();
     }
@@ -158,14 +202,14 @@ function invokeRun(wrapped: KeyringWrapped, id: string, log: LogEvent[], keys = 
   );
 }
 
-async function settle(path, scenario) {
+async function settle<Built extends SurfaceBase>(path: string[][], scenario: Scenario<Built>): Promise<Settled<Built>> {
   const gates = new Gates();
-  const log = [];
+  const log: LogEvent[] = [];
   const built = scenario(gates, log);
   const settled = Promise.allSettled(built.runs.map((run) => run.promise));
-  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
   await flush();
-  const released = [];
+  const released: string[] = [];
   for (const step of path) {
     released.push(gates.release(step) ? step.join(' + ') : `${step.join(' + ')}!missing`);
     await flush();
@@ -178,9 +222,9 @@ async function settle(path, scenario) {
   return { ...built, log, schedule, pending, labels: [...new Set(schedule)] };
 }
 
-async function enumerate(scenario) {
-  const leaves = [];
-  const walk = async (path) => {
+async function enumerate<Built extends SurfaceBase>(scenario: Scenario<Built>): Promise<Array<Settled<Built>>> {
+  const leaves: Array<Settled<Built>> = [];
+  const walk = async (path: string[][]): Promise<void> => {
     const state = await settle(path, scenario);
     if (state.labels.length > MAX_RELEASES) {
       throw new Error(`a schedule holds ${state.labels.length} await points, above the ${MAX_RELEASES} this gate enumerates`);
@@ -200,7 +244,11 @@ async function enumerate(scenario) {
   return leaves;
 }
 
-async function singleLeaf(enumerate, surface, face) {
+async function singleLeaf<Built extends SurfaceBase & { readFinal(): unknown }>(
+  enumerate: Enumerate,
+  surface: Scenario<Built>,
+  face: string,
+): Promise<Settled<Built>> {
   const leaves = await enumerate(surface);
   equal(leaves.length, 1, `the ${face} race enumerated more than one schedule`);
   const state = leaves[0];
@@ -301,6 +349,7 @@ function keenableProviderSurface(remainingByInvoke: Record<string, number>, invo
       const invoke = pending.shift();
       const entry = record(log, 'call', invoke, 'keenable');
       await gates.hold(`${invoke}:call`);
+      if (invoke === undefined) throw new Error('keenable surface exhausted its invokes');
       const remaining = remainingByInvoke[invoke];
       record(log, 'ok', invoke, 'keenable', { startedAt: entry.index, remaining });
       return new Response(JSON.stringify({ results: [], usage: { credits_remaining: remaining } }), {
@@ -389,10 +438,11 @@ function cacheSurface({ expire, serial, failFor, cancel, relaunch, pair, watchRu
         const invoke = pending.shift();
         const entry = record(log, 'call', invoke, 'keenable', { key: cacheKey });
         if (invoke === 'A' || invoke === 'B') {
+          if (signal === undefined) throw new Error('racing cache call must carry a signal');
           let onAbort = () => {};
           const gone = new Promise((_done, reject) => {
             onAbort = () => reject(signal.reason);
-            signal?.addEventListener('abort', onAbort, { once: true });
+            signal.addEventListener('abort', onAbort, { once: true });
           });
           try {
             await Promise.race([gates.hold(`${invoke}:call`), gone]);
@@ -401,7 +451,7 @@ function cacheSurface({ expire, serial, failFor, cancel, relaunch, pair, watchRu
             record(log, 'fail', invoke, 'keenable', { startedAt: entry.index, error });
             throw error;
           } finally {
-            signal?.removeEventListener('abort', onAbort);
+            signal.removeEventListener('abort', onAbort);
           }
         }
         if (invoke === failFor) {
@@ -434,12 +484,20 @@ function cacheSurface({ expire, serial, failFor, cancel, relaunch, pair, watchRu
         if (signal !== undefined) {
           const add = signal.addEventListener.bind(signal);
           const remove = signal.removeEventListener.bind(signal);
-          signal.addEventListener = (type, handler, options) => {
+          signal.addEventListener = (
+            type: string,
+            handler: EventListener | EventListenerObject,
+            options?: boolean | AddEventListenerOptions,
+          ) => {
             listeners += 1;
             listenerPeak = Math.max(listenerPeak, listeners);
             return add(type, handler, options);
           };
-          signal.removeEventListener = (type, handler, options) => {
+          signal.removeEventListener = (
+            type: string,
+            handler: EventListener | EventListenerObject,
+            options?: boolean | EventListenerOptions,
+          ) => {
             listeners -= 1;
             return remove(type, handler, options);
           };
@@ -538,34 +596,42 @@ function cacheSurface({ expire, serial, failFor, cancel, relaunch, pair, watchRu
   };
 }
 
-function freshSuccess(log, subject, afterIndex, beforeIndex) {
+type RecordEvent = typeof record;
+type GatesConstructor = typeof Gates;
+type MarkerOf = typeof markerOf;
+type CacheSurfaceFactory = typeof cacheSurface;
+
+function freshSuccess(log: LogEvent[], subject: string | undefined, afterIndex: number, beforeIndex: number): LogEvent | undefined {
   return log.find(
     (event) =>
       event.kind === 'ok' &&
       event.subject === subject &&
       event.index > afterIndex &&
       event.index < beforeIndex &&
+      event.startedAt !== undefined &&
       event.startedAt > afterIndex,
   );
 }
 
-function successBetween(log, subject, afterIndex, beforeIndex) {
+function successBetween(log: LogEvent[], subject: string | undefined, afterIndex: number, beforeIndex: number): LogEvent | undefined {
   const found = log.filter(
     (event) => event.kind === 'ok' && event.subject === subject && event.index > afterIndex && event.index < beforeIndex,
   );
   return found[found.length - 1];
 }
 
-function clearedBy(log, failure, beforeIndex) {
+function clearedBy(log: LogEvent[], failure: LogEvent, beforeIndex: number): string {
   const success = successBetween(log, failure.subject, failure.index, beforeIndex);
   if (success === undefined) return 'no success happened in between';
   const earned =
-    success.startedAt > failure.index ? 'earned after the failure' : `from a call started@${success.startedAt}, before the failure`;
+    success.startedAt !== undefined && success.startedAt > failure.index
+      ? 'earned after the failure'
+      : `from a call started@${success.startedAt}, before the failure`;
   return `the only success in between was ok@${success.index} (${success.invoke}:${success.subject}) ${earned}`;
 }
 
-function coolingRespected(log) {
-  const problems = [];
+function coolingRespected(log: LogEvent[]): RawProblem[] {
+  const problems: RawProblem[] = [];
   for (const failure of log) {
     if (failure.kind !== 'fail') continue;
     for (const call of log) {
@@ -577,8 +643,8 @@ function coolingRespected(log) {
   return problems;
 }
 
-function breakerRespected(log) {
-  const problems = [];
+function breakerRespected(log: LogEvent[]): RawProblem[] {
+  const problems: RawProblem[] = [];
   for (const probe of log) {
     if (probe.kind !== 'probe' || probe.blocked !== false) continue;
     const failures = log.filter((event) => event.kind === 'fail' && event.subject === probe.subject && event.index < probe.index);
@@ -590,18 +656,19 @@ function breakerRespected(log) {
   return problems;
 }
 
-function candidatesKept(log, runs) {
-  const problems = [];
+function candidatesKept(log: LogEvent[], runs: RunRecord[]): RawProblem[] {
+  const problems: RawProblem[] = [];
   for (const run of runs) {
     const calls = callsOf(log, run.id);
     const settles = calls.map((call) =>
       log.find((event) => (event.kind === 'ok' || event.kind === 'fail') && event.startedAt === call.index),
     );
     for (let index = 0; index < calls.length - 1; index += 1) {
-      if (settles[index]?.kind === 'ok') {
+      const settle = settles[index];
+      if (settle?.kind === 'ok') {
         problems.push({ property: 'P2', run, detail: `${calls[index].subject} answered and the invoke still walked to a later key` });
       }
-      if (settles[index]?.kind === 'fail' && !shouldRotateKey(settles[index].error)) {
+      if (settle?.kind === 'fail' && !shouldRotateKey(settle.error)) {
         problems.push({
           property: 'P2',
           run,
@@ -610,6 +677,7 @@ function candidatesKept(log, runs) {
       }
     }
     if (run.outcome?.error === undefined) continue;
+    assert(run.keys !== undefined && run.enter !== undefined, 'keyring run must retain keys and enter');
     const last = settles[settles.length - 1];
     const lastCall = calls[calls.length - 1];
     if (last?.kind !== 'fail') {
@@ -620,8 +688,11 @@ function candidatesKept(log, runs) {
       problems.push({ property: 'P2', run, detail: 'the thrown error is not the error of the last attempt' });
     }
     if (shouldRotateKey(run.outcome.error)) {
-      for (const key of run.keys.slice(run.keys.indexOf(lastCall.subject) + 1)) {
-        const rested = log.some((event) => event.kind === 'fail' && event.subject === key && event.index < run.enter.index);
+      const lastSubject = lastCall.subject;
+      const nextKey = lastSubject === undefined ? 0 : run.keys.indexOf(lastSubject) + 1;
+      const enterIndex = run.enter.index;
+      for (const key of run.keys.slice(nextKey)) {
+        const rested = log.some((event) => event.kind === 'fail' && event.subject === key && event.index < enterIndex);
         if (!rested) problems.push({ property: 'P2', run, detail: `the invoke threw on ${lastCall.subject} while ${key} was still open` });
       }
     }
@@ -629,24 +700,25 @@ function candidatesKept(log, runs) {
   return problems;
 }
 
-function slotAttributed(log, runs) {
-  const problems = [];
+function slotAttributed(log: LogEvent[], runs: RunRecord[]): RawProblem[] {
+  const problems: RawProblem[] = [];
   for (const run of runs) {
     if (run.outcome?.value === undefined) continue;
     const answered = log.find((event) => event.kind === 'ok' && event.invoke === run.id);
     if (answered === undefined) continue;
-    const expected = run.keys.indexOf(answered.subject) + 1;
+    assert(run.keys !== undefined, 'keyring run must retain keys');
+    const expected = answered.subject === undefined ? 0 : run.keys.indexOf(answered.subject) + 1;
     if (run.slot !== expected) problems.push({ property: 'P3', run, expected, answered: answered.subject });
   }
   return problems;
 }
 
-function newestReadingKept(log) {
-  const problems = [];
+function newestReadingKept(log: LogEvent[]): RawProblem[] {
+  const problems: RawProblem[] = [];
   const enters = log.filter((event) => event.kind === 'enter' && event.subject === 'keenable');
   if (enters.length !== 2) return problems;
   const [older, newer] = enters;
-  const readingOf = (enter) => log.find((event) => event.kind === 'ok' && event.invoke === enter.invoke)?.remaining;
+  const readingOf = (enter: LogEvent) => log.find((event) => event.kind === 'ok' && event.invoke === enter.invoke)?.remaining;
   const finalRead = [...log].reverse().find((event) => event.kind === 'read');
   if (finalRead === undefined) return problems;
   if (finalRead.value !== readingOf(newer)) {
@@ -658,12 +730,12 @@ function newestReadingKept(log) {
   return problems;
 }
 
-function stampedeWidthKept(log, runs) {
-  const problems = [];
+function stampedeWidthKept(log: LogEvent[], runs: RunRecord[]): RawProblem[] {
+  const problems: RawProblem[] = [];
   const ids = new Set(runs.map((run) => run.id));
-  const byKey = new Map();
+  const byKey = new Map<string, string[]>();
   for (const call of log) {
-    if (call.kind !== 'call' || call.key === undefined || !ids.has(call.invoke)) continue;
+    if (call.kind !== 'call' || call.key === undefined || call.invoke === undefined || !ids.has(call.invoke)) continue;
     const invokes = byKey.get(call.key) ?? [];
     invokes.push(call.invoke);
     byKey.set(call.key, invokes);
@@ -674,21 +746,26 @@ function stampedeWidthKept(log, runs) {
   return problems;
 }
 
-function newestWriteKept(log, runs) {
-  const problems = [];
+function newestWriteKept(log: LogEvent[], runs: RunRecord[]): RawProblem[] {
+  const problems: RawProblem[] = [];
   const ids = new Set(runs.map((run) => run.id));
-  const enters = log.filter((event) => event.kind === 'enter' && ids.has(event.invoke));
+  const enters = log.filter((event) => event.kind === 'enter' && event.invoke !== undefined && ids.has(event.invoke));
   if (enters.length < 2) return problems;
   const older = enters[0];
   const newer = enters[enters.length - 1];
-  const invokeOf = new Map();
+  const invokeOf = new Map<string, string>();
   for (const event of log) {
-    if (event.kind === 'ok' && ids.has(event.invoke) && event.marker !== undefined) invokeOf.set(event.marker, event.invoke);
+    if (event.kind === 'ok' && event.invoke !== undefined && ids.has(event.invoke) && event.marker !== undefined) {
+      invokeOf.set(event.marker, event.invoke);
+    }
   }
-  const writes = log
-    .filter((event) => event.kind === 'cacheWrite' && invokeOf.has(event.marker))
-    .map((event) => ({ index: event.index, invoke: invokeOf.get(event.marker) }));
-  const writeBy = (invoke) => writes.find((write) => write.invoke === invoke);
+  const writes: Array<{ index: number; invoke: string }> = [];
+  for (const event of log) {
+    if (event.kind !== 'cacheWrite' || event.marker === undefined) continue;
+    const invoke = invokeOf.get(event.marker);
+    if (invoke !== undefined) writes.push({ index: event.index, invoke });
+  }
+  const writeBy = (invoke: string | undefined) => writes.find((write) => write.invoke === invoke);
   const olderWrite = writeBy(older.invoke);
   const newerWrite = writeBy(newer.invoke);
   if (olderWrite === undefined || newerWrite === undefined || olderWrite.index < newerWrite.index) return problems;
@@ -699,7 +776,7 @@ function newestWriteKept(log, runs) {
   return problems;
 }
 
-function judgeRacing(state, referee) {
+function judgeRacing<State extends JudgeState>(state: State, referee: Judge): ReportedProblem[] {
   return referee(
     state.log,
     state.runs.filter((run) => run.racing === true),
@@ -710,37 +787,49 @@ function judgeRacing(state, referee) {
   }));
 }
 
-function describe(problem) {
+function describe(problem: ReportedProblem): string {
   const schedule = JSON.stringify(problem.schedule);
   if (problem.property === 'P1' && problem.probe !== undefined) {
-    const cleared = clearedBy(problem.log, problem.failure, problem.probe.index);
-    return `  ${schedule} P1 breaker on ${problem.subject} read unblocked at@${problem.probe.index} after fail@${problem.failure.index} (${problem.failure.invoke}); ${cleared}`;
+    const failure = problem.failure;
+    const probe = problem.probe;
+    assert(failure !== undefined, 'P1 breaker problem must retain its failure');
+    const cleared = clearedBy(problem.log, failure, probe.index);
+    return `  ${schedule} P1 breaker on ${problem.subject} read unblocked at@${probe.index} after fail@${failure.index} (${failure.invoke}); ${cleared}`;
   }
   if (problem.property === 'P1') {
-    const cleared = clearedBy(problem.log, problem.failure, problem.call.index);
-    return `  ${schedule} P1 ${problem.subject} still cooling after fail@${problem.failure.index} (${problem.failure.invoke}:${problem.failure.subject}), yet ${problem.call.invoke}:${problem.call.subject} called it at@${problem.call.index}; ${cleared}`;
+    const failure = problem.failure;
+    const call = problem.call;
+    assert(failure !== undefined && call !== undefined, 'P1 cooling problem must retain failure and call');
+    const cleared = clearedBy(problem.log, failure, call.index);
+    return `  ${schedule} P1 ${problem.subject} still cooling after fail@${failure.index} (${failure.invoke}:${failure.subject}), yet ${call.invoke}:${call.subject} called it at@${call.index}; ${cleared}`;
   }
   if (problem.property === 'P4') {
     return `  ${schedule} P4 ${problem.detail}`;
   }
   if (problem.property === 'P5') {
-    return `  ${schedule} P5 the expired cache key was fetched ${problem.invokes.length} time(s) by concurrent misses (${problem.invokes.join(', ')}); expected 1 through request coalescing`;
+    const invokes = problem.invokes;
+    assert(invokes !== undefined, 'P5 problem must retain its invokes');
+    return `  ${schedule} P5 the expired cache key was fetched ${invokes.length} time(s) by concurrent misses (${invokes.join(', ')}); expected 1 through request coalescing`;
   }
   if (problem.property === 'P6') {
     return `  ${schedule} P6 ${problem.detail}`;
   }
   if (problem.property === 'P2') {
-    return `  ${schedule} P2 ${problem.run.id}: ${problem.detail}`;
+    const run = problem.run;
+    assert(run !== undefined, 'P2 problem must retain its run');
+    return `  ${schedule} P2 ${run.id}: ${problem.detail}`;
   }
-  return `  ${schedule} P3 ${problem.run.id} answered on ${problem.answered} (slot ${problem.expected}) but lastKeySlot() read ${String(problem.run.slot)} after it returned`;
+  const run = problem.run;
+  assert(run !== undefined, 'P3 problem must retain its run');
+  return `  ${schedule} P3 ${run.id} answered on ${problem.answered} (slot ${problem.expected}) but lastKeySlot() read ${String(run.slot)} after it returned`;
 }
 
-function judged(state, referee) {
+function judged<State extends JudgeState>(state: State, referee: Judge): ReportedProblem[] {
   return referee(state.log, state.runs).map((problem) => ({ ...problem, schedule: state.schedule, log: state.log }));
 }
 
-function tally(problems) {
-  const counts = new Map();
+function tally(problems: RawProblem[]): string {
+  const counts = new Map<string, number>();
   for (const problem of problems) counts.set(problem.property, (counts.get(problem.property) ?? 0) + 1);
   return [...counts.entries()].map(([property, count]) => `${property} ${count}`).join(' / ');
 }
@@ -780,7 +869,8 @@ async function s2KeyringInterleavings() {
   const problems = [];
   const race = await enumerate(keyringSurface((invoke, key) => !(invoke === 'A' && key === 'ka'), ['A', 'B'], 'C'));
   for (const state of race) {
-    const follow = state.follow();
+    const follow = state.follow?.();
+    assert(follow !== undefined, 'keyring surface must expose its follow run');
     state.runs.push(follow);
     await follow.promise;
     problems.push(...judged(state, coolingRespected), ...judged(state, slotAttributed));
@@ -885,10 +975,13 @@ async function s7CacheStampedeInterleavings() {
   ok(
     leaves.every((state) => {
       const [older, newer] = state.runs.filter((run) => run.racing === true);
-      const misses = state.log.filter((event) => event.kind === 'cacheRead' && event.hit === false && event.index > older.enter.index);
+      const olderEnter = older.enter;
+      const newerEnter = newer.enter;
+      assert(olderEnter !== undefined && newerEnter !== undefined, 'racing runs must record enter');
+      const misses = state.log.filter((event) => event.kind === 'cacheRead' && event.hit === false && event.index > olderEnter.index);
       const calls = state.log.filter((event) => event.kind === 'call' && event.invoke !== 'warm');
       return (
-        older.enter.index < newer.enter.index &&
+        olderEnter.index < newerEnter.index &&
         misses.length === 2 &&
         calls.length === 1 &&
         calls[0].invoke === older.id &&
@@ -942,7 +1035,8 @@ function s10StampedeWidthJudgeSelfCheck() {
     { id: 'A', racing: true },
     { id: 'B', racing: true },
   ];
-  const calls = (invokes) => invokes.map((invoke, index) => ({ index, kind: 'call', invoke, subject: 'fake', key: 'k' }));
+  const calls = (invokes: string[]) =>
+    invokes.map((invoke: string, index: number) => ({ index, kind: 'call', invoke, subject: 'fake', key: 'k' }));
   ok(stampedeWidthKept(calls(['A', 'B']), racing).length > 0, 'the P5 judge accepted two concurrent misses that both went to the network');
   ok(stampedeWidthKept(calls(['A']), racing).length === 0, 'the P5 judge flagged a single network call behind two misses');
   return 'the P5 judge flags a key fetched twice behind concurrent misses and passes a single fetch';
@@ -953,7 +1047,7 @@ function s11NewestWriteJudgeSelfCheck() {
     { id: 'A', racing: true },
     { id: 'B', racing: true },
   ];
-  const log = (last) => [
+  const log = (last: string) => [
     { index: 0, kind: 'enter', invoke: 'A', subject: 'search' },
     { index: 1, kind: 'enter', invoke: 'B', subject: 'search' },
     { index: 2, kind: 'ok', invoke: 'A', subject: 'fake', marker: 'mA' },
@@ -966,14 +1060,22 @@ function s11NewestWriteJudgeSelfCheck() {
   return 'the P6 judge flags an older result landing after the newer write and passes the reverse order';
 }
 
-function failureCancelChecks({ enumerate, cacheSurface, markerOf }) {
+function failureCancelChecks({
+  enumerate,
+  cacheSurface,
+  markerOf,
+}: {
+  enumerate: Enumerate;
+  cacheSurface: CacheSurfaceFactory;
+  markerOf: MarkerOf;
+}) {
   async function s12UpstreamRefusalSendsFollowerToItsOwnRetry() {
     const state = await singleLeaf(enumerate, cacheSurface({ expire: true, failFor: 'A' }), 'upstream-refusal');
     const [older, newer] = state.runs.filter((run) => run.racing === true);
     const fail = state.log.find((event) => event.kind === 'fail' && event.invoke === 'A');
     const retry = callOf(state.log, 'B');
     ok(fail !== undefined, 'the upstream refusal never reached the log, so the face went vacuous');
-    ok(retry !== undefined && fail.index < retry.index, 'the follower did not start its own retry after the leader was refused');
+    assert(retry !== undefined && fail.index < retry.index, 'the follower did not start its own retry after the leader was refused');
     ok(hasErrorCode(older.outcome?.error, 'WEB_PROVIDER_ERROR'), 'the leader outcome lost its upstream refusal');
     equal(markerOf(newer.outcome?.value), 'https://fake.invalid/B', 'the follower did not return its own retried result');
     return 'the follower started its own retry after the upstream refusal and returned its own result';
@@ -986,7 +1088,7 @@ function failureCancelChecks({ enumerate, cacheSurface, markerOf }) {
     const retry = callOf(state.log, 'B');
     ok(hasErrorCode(older.outcome?.error, 'WEB_ABORTED'), 'the leader outcome lost its own caller cancellation');
     ok(state.cancelSeen() === true, 'the cancel driver never saw the leader call, so the cancel point under test was not reached');
-    ok(
+    assert(
       retry !== undefined && fail !== undefined && fail.index < retry.index,
       'the follower did not start its own retry after the leader was canceled',
     );
@@ -1046,7 +1148,7 @@ function failureCancelChecks({ enumerate, cacheSurface, markerOf }) {
       fail !== undefined && retry !== undefined && fail.index < retry.index,
       'the follower retry never happened, so the face went vacuous',
     );
-    ok(
+    assert(
       relaunchCall !== undefined && retry.index < relaunchCall.index,
       'the next expired request did not re-lead after the failure cleared',
     );
@@ -1100,14 +1202,28 @@ interface TimeoutSurfaceOptions {
   requestTimeoutMs?: number;
 }
 
-function cacheWaitDeadlineChecks({ record, Gates, enumerate, markerOf, cacheSurface, stampedeRequest }) {
+function cacheWaitDeadlineChecks({
+  record,
+  Gates,
+  enumerate,
+  markerOf,
+  cacheSurface,
+  stampedeRequest,
+}: {
+  record: RecordEvent;
+  Gates: GatesConstructor;
+  enumerate: Enumerate;
+  markerOf: MarkerOf;
+  cacheSurface: CacheSurfaceFactory;
+  stampedeRequest: WebSearchRequest;
+}) {
   function timeoutSurface({ expire, requestTimeoutMs }: TimeoutSurfaceOptions = {}) {
-    return (gates, log) => {
+    return (gates: InstanceType<GatesConstructor>, log: LogEvent[]) => {
       let now = 1_000_000;
       const settings = Object.freeze({ ...TIMEOUT_SETTINGS, requestTimeoutMs: requestTimeoutMs ?? 5_000 });
       const cacheKey = searchCacheKey(settings, stampedeRequest);
       const pending = ['warm', 'warm', 'A', 'A'];
-      const controllers = { A: new AbortController(), B: new AbortController() };
+      const controllers: Record<string, AbortController> = { A: new AbortController(), B: new AbortController() };
       const providers = {
         anysearch: stubProvider('anysearch', async () => {
           const invoke = pending.shift();
@@ -1173,7 +1289,7 @@ function cacheWaitDeadlineChecks({ record, Gates, enumerate, markerOf, cacheSurf
   }
   async function s17HeldLeaderEndsFollowerAtItsOwnDeadline() {
     const gates = new Gates();
-    const log = [];
+    const log: LogEvent[] = [];
     const built = timeoutSurface({ expire: true, requestTimeoutMs: 5 })(gates, log);
     const settled = Promise.allSettled(built.runs.map((run) => run.promise));
     await settleAfter({ gates, settled }, 50);
@@ -1226,16 +1342,19 @@ function cacheWaitDeadlineChecks({ record, Gates, enumerate, markerOf, cacheSurf
     );
     return 'three concurrent duplicates made one network call and all received the same result object';
   }
-  const settleAfter = async function ({ gates, settled }, ms) {
-    await new Promise((resolveFlush) => setImmediate(resolveFlush));
-    if (ms > 0) await new Promise((resolveWait) => setTimeout(resolveWait, ms));
+  const settleAfter = async function (
+    { gates, settled }: { gates: InstanceType<GatesConstructor>; settled: Promise<PromiseSettledResult<unknown>[]> },
+    ms: number,
+  ): Promise<void> {
+    await new Promise<void>((resolveFlush) => setImmediate(resolveFlush));
+    if (ms > 0) await new Promise<void>((resolveWait) => setTimeout(resolveWait, ms));
     gates.close();
     gates.releaseAll();
     await settled;
   };
   async function s20FetchFollowerCanceledByItsCaller() {
     const gates = new Gates();
-    const log = [];
+    const log: LogEvent[] = [];
     const built = fetchFollowSurface({ record, markerOf })({ expire: true, cancel: { invoke: 'B', on: 'enter' } })(gates, log);
     const settled = Promise.allSettled(built.runs.map((run) => run.promise));
     await settleAfter({ gates, settled }, 0);
@@ -1251,7 +1370,7 @@ function cacheWaitDeadlineChecks({ record, Gates, enumerate, markerOf, cacheSurf
   }
   async function s21FetchFollowerEndsAtItsOwnDeadline() {
     const gates = new Gates();
-    const log = [];
+    const log: LogEvent[] = [];
     const built = fetchFollowSurface({ record, markerOf })({ expire: true, requestTimeoutMs: 5 })(gates, log);
     const settled = Promise.allSettled(built.runs.map((run) => run.promise));
     await settleAfter({ gates, settled }, 60);
@@ -1309,7 +1428,7 @@ function fetchFollowSurface({
       const request: WebFetchRequest = { url: 'https://1.1.1.1/cache-follow-probe' };
       const cacheKey = fetchCacheKey(settings, request, settings.fetchOrder);
       const pending = ['warm', 'A'];
-      const controllers = { A: new AbortController(), B: new AbortController() };
+      const controllers: Record<string, AbortController> = { A: new AbortController(), B: new AbortController() };
       const backend = stubProvider('http', null, {
         fetch: async (): Promise<WebFetchResult> => {
           const invoke = pending.shift();
@@ -1382,8 +1501,8 @@ function fetchFollowSurface({
     };
 }
 
-function candidatesKeptBeforeTightening(log, runs) {
-  const problems = [];
+function candidatesKeptBeforeTightening(log: LogEvent[], runs: RunRecord[]): RawProblem[] {
+  const problems: RawProblem[] = [];
   for (const run of runs) {
     const calls = callsOf(log, run.id);
     const settles = calls.map((call) =>
@@ -1395,6 +1514,7 @@ function candidatesKeptBeforeTightening(log, runs) {
       }
     }
     if (run.outcome?.error === undefined) continue;
+    assert(run.keys !== undefined && run.enter !== undefined, 'keyring run must retain keys and enter');
     const last = settles[settles.length - 1];
     const lastCall = calls[calls.length - 1];
     if (last?.kind !== 'fail') {
@@ -1404,20 +1524,40 @@ function candidatesKeptBeforeTightening(log, runs) {
     if (run.outcome.error !== last.error) {
       problems.push({ property: 'P2', run, detail: 'the thrown error is not the error of the last attempt' });
     }
-    for (const key of run.keys.slice(run.keys.indexOf(lastCall.subject) + 1)) {
-      const rested = log.some((event) => event.kind === 'fail' && event.subject === key && event.index < run.enter.index);
+    const lastSubject = lastCall.subject;
+    const nextKey = lastSubject === undefined ? 0 : run.keys.indexOf(lastSubject) + 1;
+    const enterIndex = run.enter.index;
+    for (const key of run.keys.slice(nextKey)) {
+      const rested = log.some((event) => event.kind === 'fail' && event.subject === key && event.index < enterIndex);
       if (!rested) problems.push({ property: 'P2', run, detail: `the invoke threw on ${lastCall.subject} while ${key} was still open` });
     }
   }
   return problems;
 }
 
-function keyRotationChecks({ Gates, keyringSurface, enumerate, candidatesKept, quotaError }) {
-  const flush = () => new Promise((resolve) => setImmediate(resolve));
+type KeyringSurfaceFactory = typeof keyringSurface;
+type CandidatesKeptJudge = typeof candidatesKept;
+type QuotaErrorFactory = typeof quotaError;
 
-  const failOn = (table) => (_invoke, key) => table[key];
+function keyRotationChecks({
+  Gates,
+  keyringSurface,
+  enumerate,
+  candidatesKept,
+  quotaError,
+}: {
+  Gates: GatesConstructor;
+  keyringSurface: KeyringSurfaceFactory;
+  enumerate: Enumerate;
+  candidatesKept: CandidatesKeptJudge;
+  quotaError: QuotaErrorFactory;
+}) {
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-  const verdictOf = (judge, log, run) => judge(log, [run]).map((problem) => problem.detail);
+  const failOn = (table: Record<string, unknown>) => (_invoke: string, key: string) => table[key];
+
+  const verdictOf = (judge: Judge, log: LogEvent[], run: RunRecord): Array<string | undefined> =>
+    judge(log, [run]).map((problem) => problem.detail);
 
   const attemptLog = (invoke: string, attempts: Array<[string, unknown]>): LogEvent[] => {
     const log: LogEvent[] = [{ index: 0, kind: 'enter', invoke, subject: undefined }];
@@ -1453,9 +1593,25 @@ function keyRotationChecks({ Gates, keyringSurface, enumerate, candidatesKept, q
     ];
   };
 
-  async function nonRotatableStop({ keys, failures, releases, walkedKey, code, atKey, judgeMessage }) {
+  async function nonRotatableStop({
+    keys,
+    failures,
+    releases,
+    walkedKey,
+    code,
+    atKey,
+    judgeMessage,
+  }: {
+    keys: string[];
+    failures: Record<string, unknown>;
+    releases: string[];
+    walkedKey: string;
+    code: string;
+    atKey: string;
+    judgeMessage: string;
+  }): Promise<void> {
     const gates = new Gates();
-    const log = [];
+    const log: LogEvent[] = [];
     const built = keyringSurface(() => true, ['A'], undefined, keys, failOn(failures))(gates, log);
     const run = built.runs[0];
     await flush();

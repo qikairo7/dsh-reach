@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import assert from 'node:assert/strict';
+
 import * as fc from 'fast-check';
 
 import type { WebFetchBody, WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
@@ -11,21 +13,38 @@ import { AutoFetchProvider, AutoSearchProvider } from '../../src/providers/route
 import { QualityEngine } from '../../src/quality.ts';
 import { ProviderRunner } from '../../src/providerRunner.ts';
 import { SETTINGS_SPEC, resolveSettings } from '../../src/settings.ts';
+import type { SettingsSpec } from '../../src/settings.ts';
 import { equal, ok, same, runChecks, OFFLINE_FETCH_STUB } from '../../scripts/gates-lib.ts';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
 
-function valueAt(settings, path) {
-  return path.split('.').reduce((value, key) => value[key], settings);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function setAt(settings, path, value) {
+function valueAt(settings: Record<string, unknown>, path: string): unknown {
+  let value: unknown = settings;
+  for (const key of path.split('.')) {
+    if (!isRecord(value)) return undefined;
+    value = value[key];
+  }
+  return value;
+}
+
+function setAt(settings: Record<string, unknown>, path: string, value: unknown): void {
   const parts = path.split('.');
   const leaf = parts.pop();
-  let node = settings;
+  if (leaf === undefined) return;
+  let node: Record<string, unknown> = settings;
   for (const part of parts) {
-    node[part] ??= {};
-    node = node[part];
+    const child = node[part];
+    if (isRecord(child)) {
+      node = child;
+    } else {
+      const next: Record<string, unknown> = {};
+      node[part] = next;
+      node = next;
+    }
   }
   node[leaf] = value;
 }
@@ -35,20 +54,21 @@ type RouterSettings = ReturnType<ConstructorParameters<typeof AutoSearchProvider
 
 const cacheSettings = (settings: Partial<CacheSettings>): CacheSettings => settings as CacheSettings;
 
-function alternateSettingValue(spec, current) {
+function alternateSettingValue(spec: SettingsSpec, current: unknown): unknown {
   if (spec.kind === 'enum') return spec.values.find((value) => value !== current);
-  if (spec.kind === 'boolean') return !current;
+  if (spec.kind === 'boolean') return typeof current === 'boolean' ? !current : true;
   if (spec.kind === 'order') {
     if (!Array.isArray(current) || current.length === 0) return ['anysearch'];
     return [...current].reverse();
   }
   if (spec.kind === 'number') {
-    const next = current + 1;
-    if (spec.max !== undefined && next > spec.max) return Math.max(spec.min ?? 1, current - 1);
+    const base = typeof current === 'number' ? current : (spec.min ?? 1);
+    const next = base + 1;
+    if (spec.max !== undefined && next > spec.max) return Math.max(spec.min ?? 1, base - 1);
     return next;
   }
-  if (spec.kind === 'failure-classes') return current.length > 0 ? current.slice(0, -1) : ['quota'];
-  return `${current}-changed`;
+  if (spec.kind === 'failure-classes') return Array.isArray(current) && current.length > 0 ? current.slice(0, -1) : ['quota'];
+  return `${String(current)}-changed`;
 }
 
 function routerSettings(overrides: Record<string, unknown> = {}): RouterSettings {
@@ -168,7 +188,7 @@ async function c7CacheControlFieldsStayOut() {
 }
 
 async function c26WeakResultsAreNotCached() {
-  const searchCalls = [];
+  const searchCalls: string[] = [];
   const searchRouter = new AutoSearchProvider({
     settings: () => routerSettings({ defaultSearchOrder: ['anysearch'], anysearch: { enabled: true } }),
     providers: { anysearch: searchProvider(searchCalls, { sources: [], truncated: false }) },
@@ -177,7 +197,7 @@ async function c26WeakResultsAreNotCached() {
   await searchRouter.search({ query: 'quiet harbor' });
   equal(searchCalls.length, 2, 'an all-weak search result was served from the cache instead of re-running the chain');
 
-  const strongCalls = [];
+  const strongCalls: string[] = [];
   const strongRouter = new AutoSearchProvider({
     settings: () => routerSettings({ defaultSearchOrder: ['anysearch'], anysearch: { enabled: true } }),
     providers: { anysearch: searchProvider(strongCalls, { sources: [{ url: 'https://probe.example/hit' }], truncated: false }) },
@@ -186,7 +206,7 @@ async function c26WeakResultsAreNotCached() {
   await strongRouter.search({ query: 'quiet harbor' });
   equal(strongCalls.length, 1, 'a strong search result was not cached, so the fingerprint gate proves nothing about the weak path');
 
-  const fetchCalls = [];
+  const fetchCalls: string[] = [];
   const fetchRouter = new AutoFetchProvider({
     settings: () => routerSettings({ fetchOrder: ['http'], http: { enabled: true } }),
     providers: { http: fetchProvider(fetchCalls, { kind: 'text', content: '' }) },
@@ -195,7 +215,7 @@ async function c26WeakResultsAreNotCached() {
   await fetchRouter.fetch({ url: 'https://probe.example/page' });
   equal(fetchCalls.length, 2, 'an all-weak fetch result was cached, so the next call never retried the chain');
 
-  const shellCalls = [];
+  const shellCalls: string[] = [];
   const shellRouter = new AutoFetchProvider({
     settings: () => routerSettings({ fetchOrder: ['http'], http: { enabled: true } }),
     providers: { http: fetchProvider(shellCalls, { kind: 'html', content: '<div id="root"></div>' }) },
@@ -204,7 +224,7 @@ async function c26WeakResultsAreNotCached() {
   await shellRouter.fetch({ url: 'https://probe.example/shell' });
   equal(shellCalls.length, 2, 'a blank HTML shell was cached as a good page');
 
-  const bodyCalls = [];
+  const bodyCalls: string[] = [];
   const bodyRouter = new AutoFetchProvider({
     settings: () => routerSettings({ fetchOrder: ['http'], http: { enabled: true } }),
     providers: { http: fetchProvider(bodyCalls, { kind: 'text', content: 'real body' }) },
@@ -265,6 +285,7 @@ async function c53DeterministicDedupeUsesPublicSources() {
     clock: Date.now,
   });
   const outcome = await normalized.search({ query: 'quiet harbor', maxResults: 10 });
+  assert(outcome !== undefined, 'normalized search must return an outcome');
   equal(outcome.sources.length, 1, 'a www / tracking-parameter / fragment variant of one page was not merged into one source');
 }
 
@@ -304,13 +325,13 @@ async function d16CacheRules() {
   raw.set('a', 1, 1);
   equal(raw.get('a', 0), undefined, 'the raw TTL cache served an entry under a zero TTL');
 
-  let threw = undefined;
+  let threw: unknown;
   try {
     new ResultCache('realtime' as unknown as 'search', Date.now);
   } catch (error) {
     threw = error;
   }
-  ok(threw instanceof TypeError, 'an unknown cache capability did not throw a TypeError at construction');
+  assert(threw instanceof TypeError, 'an unknown cache capability did not throw a TypeError at construction');
   ok(/unknown cache capability/u.test(threw.message), `the unknown-capability error lost its message: ${threw.message}`);
 
   const scoped = new ResultCache('fetch', Date.now);
@@ -322,7 +343,18 @@ async function d16CacheRules() {
   );
 }
 
-function cacheStep(cache, model, op, state) {
+type CacheOp =
+  | { type: 'tick'; amount: number }
+  | { type: 'clear' }
+  | { type: 'set'; key: string; value: number; maxEntries: number }
+  | { type: 'get'; key: string; ttl: number };
+
+interface CacheModelEntry {
+  at: number;
+  value: number;
+}
+
+function cacheStep(cache: TtlLruCache<number>, model: Map<string, CacheModelEntry>, op: CacheOp, state: { now: number }): void {
   if (op.type === 'tick') {
     state.now += op.amount;
     return;
@@ -335,10 +367,13 @@ function cacheStep(cache, model, op, state) {
     if (Number.isInteger(op.maxEntries) && op.maxEntries >= 1) {
       model.delete(op.key);
       model.set(op.key, { at: state.now, value: op.value });
-      while (model.size > op.maxEntries) model.delete(model.keys().next().value);
+      while (model.size > op.maxEntries) {
+        const oldest = model.keys().next().value;
+        if (oldest !== undefined) model.delete(oldest);
+      }
     }
   } else {
-    let expected;
+    let expected: number | undefined;
     const entry = model.get(op.key);
     if (Number.isFinite(op.ttl) && op.ttl > 0 && entry !== undefined) {
       if (state.now - entry.at > op.ttl) {
@@ -354,7 +389,7 @@ function cacheStep(cache, model, op, state) {
   equal(cache.entries.size, model.size, `after ${op.type} the store must hold exactly the model entries`);
 }
 
-const FILL_PREFIX = ['a', 'b', 'c', 'd'].map((key) => ({ type: 'set', key, value: 0, maxEntries: 4 }));
+const FILL_PREFIX: CacheOp[] = ['a', 'b', 'c', 'd'].map((key) => ({ type: 'set', key, value: 0, maxEntries: 4 }));
 
 async function c329CacheExpiryAndRealtimeWrite() {
   const opArb = fc.oneof(
@@ -375,8 +410,8 @@ async function c329CacheExpiryAndRealtimeWrite() {
   await fc.assert(
     fc.property(fc.array(opArb, { minLength: 12, maxLength: 40 }), fc.integer({ min: 0, max: 999 }), (ops, probeValue) => {
       const state = { now: 0 };
-      const cache = new TtlLruCache(() => state.now);
-      const model = new Map();
+      const cache = new TtlLruCache<number>(() => state.now);
+      const model = new Map<string, CacheModelEntry>();
       for (const op of [...FILL_PREFIX, ...ops]) cacheStep(cache, model, op, state);
       cacheStep(cache, model, { type: 'set', key: 'probe', value: probeValue, maxEntries: 4 }, state);
       cacheStep(cache, model, { type: 'get', key: 'probe', ttl: 60_000 }, state);
@@ -387,8 +422,8 @@ async function c329CacheExpiryAndRealtimeWrite() {
   );
 
   const state = { now: 0 };
-  const evictionCache = new TtlLruCache(() => state.now);
-  const evictionModel = new Map();
+  const evictionCache = new TtlLruCache<number>(() => state.now);
+  const evictionModel = new Map<string, CacheModelEntry>();
   for (const op of FILL_PREFIX) cacheStep(evictionCache, evictionModel, op, state);
   cacheStep(evictionCache, evictionModel, { type: 'get', key: 'a', ttl: 60_000 }, state);
   cacheStep(evictionCache, evictionModel, { type: 'set', key: 'e', value: 7, maxEntries: 4 }, state);
