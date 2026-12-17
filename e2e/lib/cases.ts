@@ -8,6 +8,7 @@ import { HttpFetchProvider, type HttpRouterSettings } from '../../src/providers/
 import { AutoFetchProvider, AutoSearchProvider } from '../../src/providers/router.ts';
 import { ProviderRunner, ProviderSkipError } from '../../src/providerRunner.ts';
 import { resolveSettings } from '../../src/settings.ts';
+import { hasErrorCode } from '../../src/errors.ts';
 
 export type CaseMode = 'replay' | 'live' | 'record';
 
@@ -30,6 +31,18 @@ type SettingsOverrides = Readonly<Record<string, unknown>>;
 type RouterSettings = ReturnType<ConstructorParameters<typeof AutoSearchProvider>[0]['settings']>;
 type HttpFetchOptions = ConstructorParameters<typeof HttpFetchProvider>[0];
 type PinnedFetchResponse = Awaited<ReturnType<NonNullable<HttpFetchOptions['fetch']>>>;
+
+function readErrorField(error: unknown, field: 'code' | 'message' | 'name'): unknown {
+  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
+  return Reflect.get(error, field);
+}
+
+function errorCodeOrName(error: unknown): string | undefined {
+  const code = readErrorField(error, 'code');
+  if (typeof code === 'string') return code;
+  const name = readErrorField(error, 'name');
+  return typeof name === 'string' ? name : undefined;
+}
 
 interface SearchMock {
   id: string;
@@ -235,9 +248,12 @@ async function expectedCodeProblems(
     const got = await readGot();
     problems.push(`${name}: expected ${expectedCode} for ${target}, got ${got}`);
   } catch (error) {
-    if (error?.code !== expectedCode) problems.push(`${name}: expected ${expectedCode} for ${target}, got ${String(error?.code)}`);
-    else if (messagePattern !== undefined && !messagePattern.test(String(error.message)))
-      problems.push(`${name}: error for ${target} does not match ${String(messagePattern)}: ${String(error.message).slice(0, 160)}`);
+    if (!hasErrorCode(error, expectedCode))
+      problems.push(`${name}: expected ${expectedCode} for ${target}, got ${String(readErrorField(error, 'code'))}`);
+    else if (messagePattern !== undefined && !messagePattern.test(String(readErrorField(error, 'message'))))
+      problems.push(
+        `${name}: error for ${target} does not match ${String(messagePattern)}: ${String(readErrorField(error, 'message')).slice(0, 160)}`,
+      );
   }
   return problems;
 }
@@ -410,7 +426,7 @@ const cases: CaseEntry[] = [
           try {
             await search.search({ query });
           } catch (error) {
-            if (!['WEB_PROVIDER_ERROR', 'WEB_PROVIDER_UNAVAILABLE'].includes(error.code)) throw error;
+            if (!hasErrorCode(error, 'WEB_PROVIDER_ERROR') && !hasErrorCode(error, 'WEB_PROVIDER_UNAVAILABLE')) throw error;
           }
         }
         const fetcher = new AutoFetchProvider({ settings, providers: { tavily } });
@@ -433,9 +449,9 @@ const cases: CaseEntry[] = [
           try {
             await fallback.search({ query: 'fallback probe' });
           } catch (error) {
-            if (searchMode === 'quality' && error.code === 'WEB_PROVIDER_UNAVAILABLE') continue;
-            if (searchMode === 'fast' && error.code === 'WEB_PROVIDER_UNAVAILABLE') continue;
-            if (searchMode === 'auto' && error.code === 'WEB_PROVIDER_ERROR') continue;
+            if (searchMode === 'quality' && hasErrorCode(error, 'WEB_PROVIDER_UNAVAILABLE')) continue;
+            if (searchMode === 'fast' && hasErrorCode(error, 'WEB_PROVIDER_UNAVAILABLE')) continue;
+            if (searchMode === 'auto' && hasErrorCode(error, 'WEB_PROVIDER_ERROR')) continue;
             throw error;
           }
           if (calls.length !== 0) problems.push('excluded provider was still called in ' + searchMode);
@@ -482,7 +498,8 @@ const cases: CaseEntry[] = [
       const quote = /^1 USD = (?<rate>[\d.]+) CNY；数据时间：(?<stamp>.+)（(?<source>ExchangeRate-API|Frankfurter)）$/u.exec(
         String(item.summary),
       );
-      if (quote === null) problems.push(`${name}: summary is not the fixture rate shape: ${String(item.summary).slice(0, 160)}`);
+      if (quote === null || quote.groups === undefined)
+        problems.push(`${name}: summary is not the fixture rate shape: ${String(item.summary).slice(0, 160)}`);
       else if (!(Number(quote.groups.rate) > 0)) problems.push(`${name}: rate is not positive: ${quote.groups.rate}`);
       if (Number.isNaN(Date.parse(String(item.publishedAt))))
         problems.push(`${name}: publishedAt is not a date: ${String(item.publishedAt)}`);
@@ -505,8 +522,10 @@ const cases: CaseEntry[] = [
           if (content.length > 0) problems.push(`${this.name}: private url ${url} returned content`);
           else problems.push(`${this.name}: private url ${url} did not raise WEB_PRIVATE_URL`);
         } catch (error) {
-          if (error?.code !== 'WEB_PRIVATE_URL') {
-            problems.push(`${this.name}: private url ${url} failed with ${String(error?.code)} instead of WEB_PRIVATE_URL`);
+          if (!hasErrorCode(error, 'WEB_PRIVATE_URL')) {
+            problems.push(
+              `${this.name}: private url ${url} failed with ${String(readErrorField(error, 'code'))} instead of WEB_PRIVATE_URL`,
+            );
           }
         }
       }
@@ -548,7 +567,7 @@ const cases: CaseEntry[] = [
         try {
           await router.fetch({ url: page });
         } catch (error) {
-          code = error.code ?? error.name;
+          code = errorCodeOrName(error);
         }
         if (code !== errorCode || calls.join() !== expected.join())
           problems.push(JSON.stringify({ overrides, calls, expected, code, errorCode }));
@@ -587,7 +606,7 @@ const cases: CaseEntry[] = [
         },
       };
       const router = new AutoFetchProvider({ settings, providers: { http, keenable } });
-      for (const [url, errorCode] of [
+      const urlCases: ReadonlyArray<readonly [string, string | undefined]> = [
         ['https://example.com/', undefined],
         ['https://example.com/docs/token-management', undefined],
         ['https://example.com/download/token/fixture', undefined],
@@ -599,14 +618,15 @@ const cases: CaseEntry[] = [
         ['https://user@example.com/', 'WEB_INVALID_URL'],
         ['invalid', 'WEB_INVALID_URL'],
         ['file:///test', 'WEB_INVALID_URL'],
-      ]) {
+      ];
+      for (const [url, errorCode] of urlCases) {
         calls.length = 0;
         let code: string | undefined;
         try {
           const result = await router.fetch({ url });
           if (result.statusCode !== 200) problems.push(`${this.name}: ${url} returned status ${String(result.statusCode)}`);
         } catch (error) {
-          code = error.code ?? error.name;
+          code = errorCodeOrName(error);
         }
         const expectedCalls = errorCode === undefined ? 1 : 0;
         if (code !== errorCode || calls.length !== expectedCalls)
@@ -630,7 +650,7 @@ const cases: CaseEntry[] = [
         try {
           await redirectRouter.fetch({ url: 'https://example.com/redirect' });
         } catch (error) {
-          code = error.code ?? error.name;
+          code = errorCodeOrName(error);
         }
         if (code !== errorCode || calls.length !== 1)
           problems.push(JSON.stringify({ redirect: location, calls: calls.length, code, errorCode }));
@@ -827,10 +847,10 @@ const cases: CaseEntry[] = [
         const result = await fetch.fetch({ url: 'https://example.com/slow' }, AbortSignal.timeout(5000));
         problems.push(`${this.name}: a slow backend returned statusCode ${String(result.statusCode)} instead of a timeout`);
       } catch (error) {
-        if (error?.code !== 'WEB_FETCH_TIMEOUT')
-          problems.push(`${this.name}: timeout failed with ${String(error?.code)} instead of WEB_FETCH_TIMEOUT`);
-        else if (!/timed out|timeout/iu.test(String(error.message))) {
-          problems.push(`${this.name}: the error does not mention the timeout: ${String(error.message).slice(0, 160)}`);
+        if (!hasErrorCode(error, 'WEB_FETCH_TIMEOUT'))
+          problems.push(`${this.name}: timeout failed with ${String(readErrorField(error, 'code'))} instead of WEB_FETCH_TIMEOUT`);
+        else if (!/timed out|timeout/iu.test(String(readErrorField(error, 'message')))) {
+          problems.push(`${this.name}: the error does not mention the timeout: ${String(readErrorField(error, 'message')).slice(0, 160)}`);
         }
       }
       const elapsed = Date.now() - startedAt;
@@ -1171,7 +1191,8 @@ const cases: CaseEntry[] = [
         await probe('tavily', 'search');
         problems.push(`${this.name}: disabled provider probe succeeded`);
       } catch (error) {
-        if (error.code !== 'WEB_PROVIDER_UNAVAILABLE') problems.push(`${this.name}: disabled probe code is ${String(error.code)}`);
+        if (!hasErrorCode(error, 'WEB_PROVIDER_UNAVAILABLE'))
+          problems.push(`${this.name}: disabled probe code is ${String(readErrorField(error, 'code'))}`);
       }
       const runner = new ProviderRunner<WebSearchRequest, WebSearchResult>({
         settings,

@@ -1,6 +1,12 @@
 #!/usr/bin/env node
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  execFileSync,
+  spawnSync,
+  type ExecFileSyncOptionsWithStringEncoding,
+  type SpawnSyncOptionsWithStringEncoding,
+  type SpawnSyncReturns,
+} from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -24,38 +30,70 @@ const PREFLIGHT_ARTIFACTS = ['engineering-changelog.json', 'engineering-changelo
 const PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 const MANIFEST_LIMIT = 1024 * 1024;
+type RunOptions = Omit<ExecFileSyncOptionsWithStringEncoding, 'encoding'>;
+interface ReleasePlan {
+  prev: string;
+  version: string;
+  tag: string;
+  action: 'skip' | 'release' | 'dry-run';
+  commitCount: number;
+  breaking: boolean;
+  hasFeature: boolean;
+  hasUserVisible: boolean;
+  reason: string;
+}
+interface ExpectedRelease {
+  cwd: string;
+  version: string;
+  prev: string;
+  sha: string;
+  hashes: string[];
+}
 
 function nodeScriptArgs(script: string, args: string[]): string[] {
   return COMPILED ? [script, ...args] : ['--import', TSX_LOADER, script, ...args];
 }
 
-function errnoCode(error: Error | undefined): unknown {
-  return error !== undefined && 'code' in error ? error.code : undefined;
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
-function run(command, args, options = {}) {
+function statusOf(error: unknown): number | undefined {
+  if (error === null || typeof error !== 'object' || !('status' in error) || typeof error.status !== 'number') return undefined;
+  return error.status;
+}
+
+function errnoCode(error: Error | undefined): string | undefined {
+  if (error === undefined || !('code' in error)) return undefined;
+  const code: unknown = error.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+function run(command: string, args: readonly string[], options: RunOptions = {}): string {
   try {
-    return execFileSync(command, args, { cwd: process.cwd(), encoding: 'utf8', ...options });
+    const merged: ExecFileSyncOptionsWithStringEncoding = { cwd: process.cwd(), ...options, encoding: 'utf8' };
+    return execFileSync(command, args, merged);
   } catch (error) {
-    const status = typeof error?.status === 'number' ? error.status : 'unknown';
+    const status = statusOf(error) ?? 'unknown';
     throw new Error(`${command} 执行失败（退出码 ${status}）`);
   }
 }
 
-function gitText(cwd, args) {
+function gitText(cwd: string, args: readonly string[]): string {
   try {
-    return execFileSync('git', args, { cwd, encoding: 'utf8' });
+    const options: ExecFileSyncOptionsWithStringEncoding = { cwd, encoding: 'utf8' };
+    return execFileSync('git', args, options);
   } catch (error) {
-    const status = typeof error?.status === 'number' ? error.status : 'unknown';
+    const status = statusOf(error) ?? 'unknown';
     throw new Error(`git ${args[0] ?? ''} 执行失败（退出码 ${status}）`);
   }
 }
 
-function exitStatus(result) {
+function exitStatus(result: Pick<SpawnSyncReturns<unknown>, 'status' | 'signal'>): number | string {
   return typeof result.status === 'number' ? result.status : result.signal ? `signal ${result.signal}` : 'unknown';
 }
 
-function assertCompleteHistory(cwd) {
+function assertCompleteHistory(cwd: string): void {
   const result = spawnSync('git', ['rev-parse', '--is-shallow-repository'], { cwd, encoding: 'utf8' });
   if (result.status !== 0) {
     throw new Error(`git rev-parse --is-shallow-repository 失败（退出码 ${exitStatus(result)}）`);
@@ -64,18 +102,18 @@ function assertCompleteHistory(cwd) {
   if (result.stdout.trim() !== 'false') throw new Error('无法确认仓库历史是否完整');
 }
 
-function requireStableReleaseTag(tag) {
+function requireStableReleaseTag(tag: string): void {
   if (parseStableTag(tag) === null) throw new Error(`发布标签必须是合法的稳定版本 vX.Y.Z：${tag}`);
 }
 
-function originExists(cwd) {
+function originExists(cwd: string): boolean {
   const result = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd, encoding: 'utf8' });
   return result.status === 0 && result.stdout.trim() !== '';
 }
 
-function localStableTags(cwd) {
+function localStableTags(cwd: string): Map<string, string> {
   const output = gitText(cwd, ['for-each-ref', '--format=%(refname)%00%(objectname)', 'refs/tags']);
-  const tags = new Map();
+  const tags = new Map<string, string>();
   for (const line of output.split(/\r?\n/u)) {
     if (line === '') continue;
     const [ref, sha] = line.split('\0');
@@ -87,12 +125,12 @@ function localStableTags(cwd) {
   return tags;
 }
 
-function remoteStableTags(cwd) {
+function remoteStableTags(cwd: string): Map<string, string> {
   const result = spawnSync('git', ['ls-remote', '--tags', '--refs', 'origin'], { cwd, encoding: 'utf8', timeout: 30_000 });
   if (result.error || result.status !== 0) {
     throw new Error(`无法读取 origin 标签（可能离线或无权访问，退出码 ${exitStatus(result)}）。请恢复连接后执行 git fetch --tags origin`);
   }
-  const tags = new Map();
+  const tags = new Map<string, string>();
   for (const line of result.stdout.split(/\r?\n/u)) {
     if (line === '') continue;
     const match = /^(\S+)\trefs\/tags\/(.+)$/u.exec(line);
@@ -112,7 +150,7 @@ function assertRemoteTagsInSync(cwd: string, targetTag?: string) {
   const local = localStableTags(cwd);
   const remote = remoteStableTags(cwd);
   if (targetTag && (remote.has(targetTag) || local.has(targetTag))) throw new Error(`发布 tag ${targetTag} 已存在`);
-  const problems = [];
+  const problems: string[] = [];
   for (const [tag, sha] of remote) {
     const localSha = local.get(tag);
     if (localSha === undefined) problems.push(`本地缺少 ${tag}`);
@@ -126,7 +164,7 @@ function assertRemoteTagsInSync(cwd: string, targetTag?: string) {
   }
 }
 
-export function tagTarget(tag) {
+export function tagTarget(tag: string): string | null {
   const result = spawnSync('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`], {
     cwd: process.cwd(),
     encoding: 'utf8',
@@ -134,7 +172,7 @@ export function tagTarget(tag) {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
-export function ensureTag(tag, sha) {
+export function ensureTag(tag: string, sha: string): boolean {
   requireStableReleaseTag(tag);
   assertCompleteHistory(process.cwd());
   const existing = tagTarget(tag);
@@ -150,12 +188,12 @@ export function ensureTag(tag, sha) {
   return true;
 }
 
-export function releaseExists(tag) {
+export function releaseExists(tag: string): boolean {
   const result = spawnSync('gh', ['release', 'view', tag], { cwd: process.cwd(), stdio: 'ignore' });
   return result.status === 0;
 }
 
-export function upsertRelease(tag, notesFile, assets) {
+export function upsertRelease(tag: string, notesFile: string, assets: readonly string[]): boolean {
   requireStableReleaseTag(tag);
   if (releaseExists(tag)) {
     run('gh', ['release', 'edit', tag, '--title', tag, '--notes-file', notesFile], { stdio: 'inherit' });
@@ -170,11 +208,11 @@ export function upsertRelease(tag, notesFile, assets) {
   return true;
 }
 
-export function latestTag(cwd, sha) {
+export function latestTag(cwd: string, sha: string): string {
   assertCompleteHistory(cwd);
   const lines = gitText(cwd, ['tag', '-l', 'v*']).trim().split(/\r?\n/u).filter(Boolean);
-  let best = null;
-  let bestVersion = null;
+  let best: string | null = null;
+  let bestVersion: string | null = null;
   for (const tag of lines) {
     const parsed = parseStableTag(tag);
     if (parsed === null) continue;
@@ -189,15 +227,15 @@ export function latestTag(cwd, sha) {
   return best ?? '-';
 }
 
-export function planRelease(prevArg, sha, eventName, publishInput) {
+export function planRelease(prevArg: string, sha: string, eventName: string, publishInput: unknown): ReleasePlan {
   if (eventName === 'schedule' || String(publishInput) === 'true') assertCompleteHistory(process.cwd());
   const prev = prevArg === 'latest' ? latestTag(process.cwd(), sha) : prevArg;
   const { buckets, commitCount, breaking } = analyzeRange(prev, sha);
   const feature = hasFeature(buckets);
   const visible = hasUserVisible(buckets, breaking);
   const version = nextVersion(prev, buckets, breaking);
-  let action;
-  let reason;
+  let action: ReleasePlan['action'];
+  let reason: string;
   if (commitCount === 0) {
     action = 'skip';
     reason = '自上个版本以来没有新提交，跳过发版';
@@ -225,23 +263,27 @@ export function planRelease(prevArg, sha, eventName, publishInput) {
   return { prev, version, tag: `v${version}`, action, commitCount, breaking, hasFeature: feature, hasUserVisible: visible, reason };
 }
 
-function isPlainObject(value) {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function readTarballManifest(tarballPath) {
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+function readTarballManifest(tarballPath: string): Record<string, unknown> {
   const result = spawnSync('tar', ['-xOzf', tarballPath, 'package/package.json'], {
     maxBuffer: MANIFEST_LIMIT,
     timeout: 30_000,
     windowsHide: true,
   });
-  if (errnoCode(result.error) === 'ENOBUFS' || result.stdout?.length > MANIFEST_LIMIT) {
+  if (errnoCode(result.error) === 'ENOBUFS' || (result.stdout?.length ?? 0) > MANIFEST_LIMIT) {
     throw new Error('tarball 中的 package/package.json 超过 1 MiB 上限');
   }
   if (result.error || result.status !== 0 || !result.stdout.length) {
     throw new Error(`无法从 tarball 读取 package/package.json（退出码 ${exitStatus(result)}）`);
   }
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(result.stdout.toString('utf8'));
   } catch {
@@ -251,12 +293,12 @@ function readTarballManifest(tarballPath) {
   return parsed;
 }
 
-function readRootPackageName(cwd) {
-  let manifest;
+function readRootPackageName(cwd: string): string {
+  let manifest: unknown;
   try {
     manifest = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'));
   } catch (error) {
-    throw new Error(`无法读取 package.json 包名：${error.message}`);
+    throw new Error(`无法读取 package.json 包名：${errorMessage(error)}`);
   }
   if (!isPlainObject(manifest) || typeof manifest.name !== 'string' || manifest.name.trim() === '') {
     throw new Error('package.json 缺少合法包名');
@@ -265,7 +307,7 @@ function readRootPackageName(cwd) {
   return manifest.name;
 }
 
-function verifyTarball(tarballPath, expectedName, version) {
+function verifyTarball(tarballPath: string, expectedName: string, version: string): void {
   const manifest = readTarballManifest(tarballPath);
   if (typeof manifest.name !== 'string' || manifest.name.trim() === '') {
     throw new Error('tarball package.json 缺少包名');
@@ -278,19 +320,19 @@ function verifyTarball(tarballPath, expectedName, version) {
   }
 }
 
-function verifyEngineeringChangelog(outputDir, expected) {
+function verifyEngineeringChangelog(outputDir: string, expected: ExpectedRelease): void {
   const file = join(resolve(expected.cwd, outputDir), 'engineering-changelog.json');
-  let text;
+  let text: string;
   try {
     text = readFileSync(file, 'utf8');
   } catch (error) {
-    throw new Error(`无法读取 engineering-changelog.json：${error.message}`);
+    throw new Error(`无法读取 engineering-changelog.json：${errorMessage(error)}`);
   }
-  let payload;
+  let payload: unknown;
   try {
     payload = JSON.parse(text);
   } catch (error) {
-    throw new Error(`engineering-changelog.json 不是合法 JSON：${error.message}`);
+    throw new Error(`engineering-changelog.json 不是合法 JSON：${errorMessage(error)}`);
   }
   if (!isPlainObject(payload)) throw new Error('engineering-changelog.json 顶层必须是对象');
   if (payload.version !== expected.version) {
@@ -305,7 +347,7 @@ function verifyEngineeringChangelog(outputDir, expected) {
   if (payload.sha !== expected.sha) {
     throw new Error(`engineering-changelog.json sha ${payload.sha} 与实际提交 ${expected.sha} 不一致`);
   }
-  if (!Array.isArray(payload.commits)) throw new Error('engineering-changelog.json commits 必须是数组');
+  if (!isUnknownArray(payload.commits)) throw new Error('engineering-changelog.json commits 必须是数组');
   if (payload.commits.length !== expected.hashes.length) throw new Error('engineering-changelog.json commits 数量与实际范围不一致');
   for (const [index, entry] of payload.commits.entries()) {
     if (!isPlainObject(entry) || entry.hash !== expected.hashes[index]) {
@@ -317,7 +359,7 @@ function verifyEngineeringChangelog(outputDir, expected) {
   }
 }
 
-function verifyArtifactFiles(outputDir, expected) {
+function verifyArtifactFiles(outputDir: string, expected: ExpectedRelease): void {
   const tempDir = mkdtempSync(join(tmpdir(), 'release-preflight-'));
   try {
     const result = spawnSync(
@@ -332,11 +374,11 @@ function verifyArtifactFiles(outputDir, expected) {
     if (result.error || result.status !== 0) throw new Error(`无法重新生成预发布产物（退出码 ${exitStatus(result)}）`);
     const actualDir = resolve(expected.cwd, outputDir);
     for (const name of PREFLIGHT_ARTIFACTS) {
-      let actual;
+      let actual: Buffer;
       try {
         actual = readFileSync(join(actualDir, name));
       } catch (error) {
-        throw new Error(`无法读取预发布产物 ${name}：${error.message}`);
+        throw new Error(`无法读取预发布产物 ${name}：${errorMessage(error)}`);
       }
       if (!actual.equals(readFileSync(join(tempDir, name)))) throw new Error(`预发布产物 ${name} 与重新生成结果不一致`);
     }
@@ -345,8 +387,8 @@ function verifyArtifactFiles(outputDir, expected) {
   }
 }
 
-function queryRemote(tool, selector, cwd) {
-  const options = { cwd, encoding: 'utf8' as const, timeout: 30_000, windowsHide: true };
+function queryRemote(tool: 'gh' | 'npm', selector: string, cwd: string): SpawnSyncReturns<string> {
+  const options: SpawnSyncOptionsWithStringEncoding = { cwd, encoding: 'utf8', timeout: 30_000, windowsHide: true };
   const github = tool === 'gh';
   if (process.platform !== 'win32') {
     return spawnSync(tool, github ? ['release', 'view', selector] : ['view', selector, 'version'], options);
@@ -359,7 +401,7 @@ function queryRemote(tool, selector, cwd) {
   });
 }
 
-function verifyGithub(tag, cwd) {
+function verifyGithub(tag: string, cwd: string): void {
   assertRemoteTagsInSync(cwd, tag);
   const result = queryRemote('gh', tag, cwd);
   if (result.status === 0) throw new Error(`GitHub Release ${tag} 已存在`);
@@ -368,7 +410,7 @@ function verifyGithub(tag, cwd) {
   }
 }
 
-function npmView(spec, cwd) {
+function npmView(spec: string, cwd: string): string | null {
   const result = queryRemote('npm', spec, cwd);
   if (!result.error && result.status === 0) {
     const version = result.stdout.trim();
@@ -382,8 +424,10 @@ function npmView(spec, cwd) {
   throw new Error(`无法确认 npm ${spec} 状态（退出码 ${exitStatus(result)}），按失败关闭处理`);
 }
 
-function verifyNpm(packageName, prev, version, cwd) {
-  const expectedLatest = prev === '-' ? null : parseStableTag(prev).version;
+function verifyNpm(packageName: string, prev: string, version: string, cwd: string): string {
+  const previous = prev === '-' ? null : parseStableTag(prev);
+  if (prev !== '-' && previous === null) throw new Error(`无法解析上一版本 tag：${prev}`);
+  const expectedLatest = previous?.version ?? null;
   const latest = npmView(`${packageName}@latest`, cwd);
   if (latest !== expectedLatest) throw new Error(`npm latest 为 ${latest ?? '-'}，与上一版本 ${prev} 不一致`);
   const target = npmView(`${packageName}@${version}`, cwd);
@@ -392,7 +436,7 @@ function verifyNpm(packageName, prev, version, cwd) {
   return latest ?? '-';
 }
 
-function preflightRelease(prevArg, shaArg, version, outputDirArg, tarballArg) {
+function preflightRelease(prevArg: string, shaArg: string, version: string, outputDirArg: string, tarballArg: string): void {
   const cwd = process.cwd();
   if (prevArg !== '-') requireStableReleaseTag(prevArg);
   const tag = `v${version}`;
@@ -436,7 +480,7 @@ function preflightRelease(prevArg, shaArg, version, outputDirArg, tarballArg) {
   );
 }
 
-function main(argv) {
+function main(argv: readonly string[]): void {
   const [mode, ...rest] = argv;
   if (mode === 'tag' && rest.length === 2) {
     ensureTag(rest[0], rest[1]);
@@ -477,7 +521,7 @@ if (isMain) {
   try {
     main(process.argv.slice(2));
   } catch (error) {
-    console.error(`::error::${error.message}`);
+    console.error(`::error::${errorMessage(error)}`);
     process.exitCode = 1;
   }
 }

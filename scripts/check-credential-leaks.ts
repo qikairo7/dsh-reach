@@ -5,7 +5,7 @@ import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { assertNoRetiredAdapterPaths, lineOf, runChecks, OFFLINE_FETCH_STUB } from './gates-lib.ts';
-import { memberTail, parseModule, walk } from './module-syntax.ts';
+import { memberTail, parseModule, walk, type SyntaxNode } from './module-syntax.ts';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
 
@@ -85,7 +85,7 @@ const ERROR_CALL_NAMES = new Set(['webError', 'upstreamChanged']);
 const ERROR_CLASS_NAMES = new Set(['ProviderError', 'WebError', 'Error']);
 const ERROR_EXTENDS_NAMES = new Set(['Error', 'ProviderError', 'WebError']);
 
-function isCredentialName(name) {
+function isCredentialName(name: string | undefined): boolean {
   if (name === undefined) return false;
   if (!CREDENTIAL_NAME.test(name)) return false;
   if (CREDENTIAL_NAME_ALLOWLIST.includes(name)) return false;
@@ -93,11 +93,11 @@ function isCredentialName(name) {
   return true;
 }
 
-export function inspectSource(relPath, source) {
-  const problems = [];
+export function inspectSource(relPath: string, source: string): Array<{ file: string; line: number; name: string; kind: string }> {
+  const problems: Array<{ file: string; line: number; name: string; kind: string }> = [];
   const { parsed, starts } = parseModule(source, relPath);
-  const scanRange = (range, line, kind, reportJson) => {
-    const names = [];
+  const scanRange = (range: SyntaxNode, line: number, kind: string, reportJson: boolean): void => {
+    const names: string[] = [];
     let jsonReported = false;
     walk(range, (child) => {
       if (child.type === 'Identifier' && isCredentialName(child.name)) names.push(child.name);
@@ -154,8 +154,8 @@ export function inspectSource(relPath, source) {
   return problems;
 }
 
-async function listSourceFiles(dir) {
-  const out = [];
+async function listSourceFiles(dir: string): Promise<string[]> {
+  const out: string[] = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const full = resolve(dir, entry.name);
     if (entry.isDirectory()) out.push(...(await listSourceFiles(full)));
@@ -165,9 +165,9 @@ async function listSourceFiles(dir) {
 }
 
 export async function l1CredentialValuesStayOutOfErrorMessages() {
-  const files = [];
+  const files: string[] = [];
   for (const dir of SCAN_DIRS) {
-    let found;
+    let found: string[];
     try {
       found = await listSourceFiles(resolve(ROOT, dir));
     } catch {

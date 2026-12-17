@@ -30,6 +30,17 @@ export interface RunOptions {
 export interface RunLoggedResult extends RunResult {
   logPath: string;
 }
+export interface ResolvedDsh {
+  command: string | undefined;
+  prefix: string[];
+  source: string;
+  reason?: string;
+}
+export interface ResolvedPnpm {
+  command: string;
+  prefix: string[];
+  source: string;
+}
 export const TAIL_LINES = 20;
 export const TAIL_BYTES = 64 * 1024;
 export const EVIDENCE_BYTES = 32 * 1024;
@@ -82,14 +93,31 @@ export function tailLines(text: string, count = TAIL_LINES): string {
   return lines.slice(Math.max(0, lines.length - count)).join('\n');
 }
 
-const redactText = (text) =>
-  text.replace(SECRET_TEXT, (match, ...args) => {
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (error === null || typeof error !== 'object' || !('code' in error) || typeof error.code !== 'string') return undefined;
+  return error.code;
+}
+
+const redactText = (text: string): string =>
+  text.replace(SECRET_TEXT, (match: string, ...args: unknown[]) => {
     const groups = args.at(-1);
-    if (groups.query !== undefined) {
-      if (isSecretParam(groups.queryName)) return `${groups.query}[redacted]`;
-      return `${groups.query}${redactText(groups.queryValue)}`;
+    if (typeof groups !== 'object' || groups === null) return match;
+    const query = 'query' in groups && typeof groups.query === 'string' ? groups.query : undefined;
+    const queryName = 'queryName' in groups && typeof groups.queryName === 'string' ? groups.queryName : undefined;
+    const queryValue = 'queryValue' in groups && typeof groups.queryValue === 'string' ? groups.queryValue : undefined;
+    if (query !== undefined && queryName !== undefined && queryValue !== undefined) {
+      if (isSecretParam(queryName)) return `${query}[redacted]`;
+      return `${query}${redactText(queryValue)}`;
     }
-    return `${groups.authorization ?? groups.bearer ?? groups.assignment}[redacted]`;
+    const authorization = 'authorization' in groups && typeof groups.authorization === 'string' ? groups.authorization : undefined;
+    const bearer = 'bearer' in groups && typeof groups.bearer === 'string' ? groups.bearer : undefined;
+    const assignment = 'assignment' in groups && typeof groups.assignment === 'string' ? groups.assignment : undefined;
+    const prefix = authorization ?? bearer ?? assignment;
+    return prefix === undefined ? match : `${prefix}[redacted]`;
   });
 
 export function redact(text: string, loginUrl?: string): string {
@@ -135,7 +163,7 @@ export async function assertOwnedArtifactPath(target: string): Promise<string> {
     try {
       if ((await lstat(current)).isSymbolicLink()) throw new Error(`拒绝访问 ${current}：检测到符号链接或目录联接`);
     } catch (error) {
-      if (error?.code === 'ENOENT') break;
+      if (errorCode(error) === 'ENOENT') break;
       throw error;
     }
   }
@@ -196,7 +224,7 @@ async function findOnPath(names: string[]): Promise<string | undefined> {
   return undefined;
 }
 
-export async function resolveDsh() {
+export async function resolveDsh(): Promise<ResolvedDsh | undefined> {
   const configured = process.env.DSH_BIN;
   if (configured !== undefined && configured !== '') return { command: configured, prefix: [], source: 'DSH_BIN' };
   const shim = await findOnPath(process.platform === 'win32' ? ['dsh.cmd', 'dsh.ps1', 'dsh'] : ['dsh']);
@@ -207,7 +235,7 @@ export async function resolveDsh() {
   return { command: undefined, prefix: [], source: shim, reason: `${shim} 旁边找不到 node_modules/@deepseek-ai/dsh/lib/bin.js` };
 }
 
-export async function resolvePnpm() {
+export async function resolvePnpm(): Promise<ResolvedPnpm | undefined> {
   const configured = process.env.PNPM_BIN;
   if (configured !== undefined && configured !== '') return { command: configured, prefix: [], source: 'PNPM_BIN' };
   const shim = await findOnPath(process.platform === 'win32' ? ['pnpm.cmd', 'pnpm.ps1', 'pnpm'] : ['pnpm']);
@@ -233,7 +261,7 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
     try {
       child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     } catch (error) {
-      settle({ code: -1, out: '', err: String(error?.message ?? error), ms: elapsed(started), timedOut: false });
+      settle({ code: -1, out: '', err: errorMessage(error), ms: elapsed(started), timedOut: false });
       return;
     }
     const timer = setTimeout(() => {
@@ -244,11 +272,16 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
       clearTimeout(timer);
       settle({ code, out: out.text(), err: err.text(), ms: elapsed(started), timedOut });
     };
+    if (child.stdout === null || child.stderr === null) {
+      clearTimeout(timer);
+      settle({ code: -1, out: out.text(), err: `${err.text()}子进程未提供输出流`, ms: elapsed(started), timedOut });
+      return;
+    }
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => out.push(chunk));
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => err.push(chunk));
     child.on('error', (error) => {
       clearTimeout(timer);
-      settle({ code: -1, out: out.text(), err: `${err.text()}${String(error?.message ?? error)}`, ms: elapsed(started), timedOut });
+      settle({ code: -1, out: out.text(), err: `${err.text()}${errorMessage(error)}`, ms: elapsed(started), timedOut });
     });
     child.on('close', (code) => done(code ?? -1));
   });
@@ -306,12 +339,12 @@ export function portOpen(port: number): Promise<boolean> {
   });
 }
 
-export async function processStartedAt(pid: number): Promise<string | undefined> {
-  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('没有有效进程号');
+export async function processStartedAt(pid: unknown): Promise<string | undefined> {
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) throw new Error('没有有效进程号');
   try {
     process.kill(pid, 0);
   } catch (error) {
-    if (error?.code === 'ESRCH') return undefined;
+    if (errorCode(error) === 'ESRCH') return undefined;
     throw new Error('无法核实进程状态');
   }
   const windows = process.platform === 'win32';
@@ -328,8 +361,9 @@ export async function processStartedAt(pid: number): Promise<string | undefined>
   return startedAt;
 }
 
-export async function stopProcess(pid: number, expectedStartedAt: string): Promise<{ stopped: boolean; note: string }> {
+export async function stopProcess(pid: unknown, expectedStartedAt: string): Promise<{ stopped: boolean; note: string }> {
   if (
+    typeof pid !== 'number' ||
     !Number.isSafeInteger(pid) ||
     pid <= 0 ||
     typeof expectedStartedAt !== 'string' ||
@@ -343,7 +377,7 @@ export async function stopProcess(pid: number, expectedStartedAt: string): Promi
     try {
       current = await processStartedAt(pid);
     } catch (error) {
-      return { stopped: false, note: String(error?.message ?? error) };
+      return { stopped: false, note: errorMessage(error) };
     }
     if (current === undefined) return { stopped: true, note: attempt === 0 ? '进程号已不存在' : '已停止' };
     if (current !== expectedStartedAt) {
@@ -361,7 +395,7 @@ export async function stopProcess(pid: number, expectedStartedAt: string): Promi
       try {
         process.kill(pid, 0);
       } catch (error) {
-        if (error?.code === 'ESRCH') return { stopped: true, note: '已停止' };
+        if (errorCode(error) === 'ESRCH') return { stopped: true, note: '已停止' };
         return { stopped: false, note: '无法核实进程状态' };
       }
       await delay(200);
@@ -370,7 +404,8 @@ export async function stopProcess(pid: number, expectedStartedAt: string): Promi
   return { stopped: false, note: `进程 ${pid} 还在` };
 }
 
-export async function readSession(sessionPath) {
+export async function readSession(sessionPath: string): Promise<unknown> {
   const text = await readFile(sessionPath, 'utf8');
-  return JSON.parse(text);
+  const parsed: unknown = JSON.parse(text);
+  return parsed;
 }

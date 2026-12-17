@@ -48,7 +48,7 @@ export async function c489GeneratedBrandListStaysPinned() {
 }
 
 export async function d30ObserveBeforeMap() {
-  const order = [];
+  const order: string[] = [];
   const transport = createTransport(() => json({ ok: true }));
   const result = await withTransport(transport, () =>
     providerOperation({

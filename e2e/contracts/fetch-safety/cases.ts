@@ -72,7 +72,7 @@ export async function c281TrustAdmitsAndResetsOnUnload() {
     },
   };
   const trust = trustCheck(webContext as unknown as Parameters<typeof trustCheck>[0]);
-  assert.equal(typeof dispose, 'function', '认证插件必须交回卸载回调');
+  assert.ok(typeof dispose === 'function', '认证插件必须交回卸载回调');
   const request = routeRequest({ host: 'dsh.example', origin: 'https://evil.example' });
   assert.equal(trust(request), undefined, '有认证插件时同源判定交给 admit，origin 不再参与');
   const decisionTable: Array<[unknown, number, string]> = [
@@ -90,15 +90,15 @@ export async function c281TrustAdmitsAndResetsOnUnload() {
   given.decision = new Error('verification failed');
   assert.equal(trust(request)?.status, 503, 'admit 抛错按不可用拒，不许当成放行');
   given.decision = { peer: {} };
-  (dispose as () => void)();
+  dispose();
   const afterUnload = trust(routeRequest({ host: 'dsh.example', origin: 'https://dsh.example' }));
   assert.equal(afterUnload?.status, 503, '插件卸载后必须复位成 503，不许退回同源判定');
   assert.equal(afterUnload?.code, 'unavailable');
 }
 
 export async function c282LiteralPublicAddressPinsWithoutDns() {
-  const lookups = [];
-  const lookup = async (hostname) => {
+  const lookups: string[] = [];
+  const lookup = async (hostname: string) => {
     lookups.push(hostname);
     return [{ address: '10.0.0.9', family: 4 }];
   };
@@ -141,24 +141,32 @@ export async function c283PinnedResponseKeepsMultiValueHeaders() {
 export async function c284PinnedErrorRemovesAbortListener() {
   const controller = new AbortController();
   let removed = 0;
-  const remove = controller.signal.removeEventListener.bind(controller.signal);
-  controller.signal.removeEventListener = (...args) => {
+  const remove: AbortSignal['removeEventListener'] = controller.signal.removeEventListener.bind(controller.signal);
+  controller.signal.removeEventListener = (
+    type: string,
+    callback: EventListener | EventListenerObject,
+    options?: EventListenerOptions | boolean,
+  ) => {
     removed += 1;
-    return remove(...args);
+    remove(type, callback, options);
   };
-  const failingRequest = (() => {
-    const handlers: Record<string, ((error: Error) => void) | undefined> = {};
-    return {
-      on(event: string, handler: (error: Error) => void) {
-        handlers[event] = handler;
-        return this;
-      },
-      destroy() {},
-      end() {
-        setImmediate(() => handlers.error?.(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })));
-      },
+  const failingRequest: typeof http.request = (
+    _options: http.RequestOptions | string | URL,
+    _optionsOrCallback?: http.RequestOptions | ((response: http.IncomingMessage) => void),
+    _callback?: (response: http.IncomingMessage) => void,
+  ) => {
+    const request = new http.ClientRequest({
+      protocol: 'http:',
+      hostname: 'example.com',
+      path: '/',
+      createConnection: () => null,
+    });
+    request.end = () => {
+      setImmediate(() => request.emit('error', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })));
+      return request;
     };
-  }) as unknown as NonNullable<Parameters<typeof fetchPinned>[1]['request']>;
+    return request;
+  };
   await assert.rejects(
     () =>
       fetchPinned('http://example.com/', {
@@ -218,7 +226,7 @@ export async function c286DirectFetchRejectsNonHttpAndBinary() {
 }
 
 export async function c290RequestJsonUsesPinnedTransportWhenGuarded() {
-  const lookups = [];
+  const lookups: string[] = [];
   const captured = fakeRequest(incoming({ statusCode: 200, headers: { 'content-type': 'application/json' }, body: '{"pinned":true}' }));
   const originalRequest = http.request;
   http.request = captured.request;
@@ -236,9 +244,11 @@ export async function c290RequestJsonUsesPinnedTransportWhenGuarded() {
     assert.deepEqual(lookups, ['pinned.example']);
     assert.equal(captured.calls, 1, '校验过地址之后必须改走 fetchPinned，不再交给宿主 fetch');
     assert.equal(captured.ended, true);
+    const { lookup } = captured.options;
+    assert.ok(lookup !== undefined, '校验过地址之后必须设置钉住的 lookup');
     assert.deepEqual(
       await new Promise((accept, reject) =>
-        captured.options.lookup('pinned.example', { all: true }, (error, value) => (error ? reject(error) : accept(value))),
+        lookup('pinned.example', { all: true }, (error, value) => (error ? reject(error) : accept(value))),
       ),
       [{ address: '93.184.216.34', family: 4 }],
       '连接必须用这一轮校验过的地址',
@@ -277,7 +287,9 @@ export async function c287DirectFetchClassifiesCancellationAndTimeout() {
       url: 'https://slow.example/',
       fetchImpl: (_url, init) =>
         new Promise<Response>((_accept, reject) => {
-          init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'TimeoutError')), { once: true });
+          const signal = init.signal;
+          assert.ok(signal !== undefined, '直接抓取超时测试必须传入取消信号');
+          signal.addEventListener('abort', () => reject(new DOMException('aborted', 'TimeoutError')), { once: true });
         }),
       overrides: { requestTimeoutMs: 20 },
       hang: true,
@@ -382,6 +394,7 @@ export async function c289AnySearchClassifiesThreeFailures() {
       '调用方取消必须保持 aborted 分类',
       true,
       (controller) => async () => {
+        assert.ok(controller !== undefined, '取消场景必须创建 AbortController');
         controller.abort(abortLike());
         throw new Error('socket closed');
       },
@@ -394,7 +407,9 @@ export async function c289AnySearchClassifiesThreeFailures() {
       () =>
         (_url: Parameters<typeof globalThis.fetch>[0], init: RequestInit = {}) =>
           new Promise<Response>((_accept, reject) => {
-            init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+            const signal = init.signal;
+            assert.ok(signal !== undefined && signal !== null, 'AnySearch 超时测试必须传入取消信号');
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
           }),
       'timeout',
       /AnySearch search timed out after 50 ms/u,
@@ -518,11 +533,12 @@ export async function c292ZhihuSupplementRethrowsCancellation() {
 }
 
 export async function c293RouterDeadlineRewritesToFetchTimeout() {
-  const calls = [];
+  const calls: string[] = [];
   const slow = fakeProvider('http', {
     fetchImpl: (request, signal) => {
       calls.push(request.url);
       return new Promise<never>((_accept, reject) => {
+        assert.ok(signal !== undefined, 'AutoFetch 截止时间测试必须传入取消信号');
         signal.addEventListener('abort', () => reject(new DOMException('aborted', 'TimeoutError')), { once: true });
       });
     },
@@ -568,8 +584,8 @@ export async function c294OversizeResponseCancelsBeforeReading() {
 }
 
 export async function c340ProbeRejectsBeforeAnyExchange() {
-  const exchanged = [];
-  const exchange = (label) => async () => {
+  const exchanged: string[] = [];
+  const exchange = (label: string) => async () => {
     exchanged.push(label);
     return { sources: [] };
   };

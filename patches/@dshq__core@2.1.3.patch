@@ -1,0 +1,12 @@
+diff --git a/dist/index.js b/dist/index.js
+index d8a8c69036a155f91439e5ee8415ff7f06bace4e..66c9efeb93a3014506b9715d4487da0e0104df34 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1037,6 +1037,7 @@ var DSH_SERVICES = /* @__PURE__ */ new Set([
+   "compaction",
+   "computerUse",
+   "connection",
++  "connection.authentication",
+   "cordisInspect",
+   "cotTranslation",
+   "credentials",

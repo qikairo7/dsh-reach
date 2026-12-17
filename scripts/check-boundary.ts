@@ -67,7 +67,7 @@ function isProbeChild(): boolean {
 export const EXEMPT: readonly string[] = Object.freeze([]);
 
 export class EnvironmentError extends Error {
-  constructor(message) {
+  constructor(message: string) {
     super(message);
     this.name = 'EnvironmentError';
   }
@@ -140,7 +140,7 @@ export function parseNameStatus(text: string): BoundaryEntry[] {
 export function pathHits(entries: readonly BoundaryEntry[], symlinks: ReadonlySet<string> = new Set()): BoundaryHit[] {
   const hits: BoundaryHit[] = [];
   for (const entry of entries) {
-    const seen = new Set();
+    const seen = new Set<string>();
     const removed = entry.status === 'D' || entry.status.startsWith('R');
     const sides: Array<[string, boolean]> =
       entry.status === 'D'

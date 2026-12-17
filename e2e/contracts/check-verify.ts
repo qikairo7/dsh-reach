@@ -5,7 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runChecks } from '../../scripts/gates-lib.ts';
 
-const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+const manifest: unknown = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+assert.ok(typeof manifest === 'object' && manifest !== null && 'scripts' in manifest, 'package.json missing scripts');
+const { scripts } = manifest;
+assert.ok(typeof scripts === 'object' && scripts !== null && 'verify' in scripts, 'package.json missing pnpm verify');
+const verifyScriptValue = scripts.verify;
+if (typeof verifyScriptValue !== 'string' || verifyScriptValue.length === 0) {
+  assert.fail('package.json missing pnpm verify');
+}
+const verifyScript = verifyScriptValue;
 const root = mkdtempSync(join(tmpdir(), 'verify-contract-'));
 const pnpm = join(root, 'pnpm.mjs');
 const stub = `
@@ -20,9 +28,8 @@ if (task !== process.env.MISSING) {
 }
 `;
 
-function verify(args, expected, status = 0, flags = {}) {
-  assert.ok(scripts.verify, 'package.json missing pnpm verify');
-  const [node, ...entry] = scripts.verify.split(' ');
+function verify(args: readonly string[], expected: readonly string[], status = 0, flags: Readonly<Record<string, string>> = {}) {
+  const [node, ...entry] = verifyScript.split(' ');
   assert.equal(node, 'node');
   const result = spawnSync(process.execPath, [...entry, ...args], {
     env: { SystemRoot: process.env.SystemRoot, npm_execpath: pnpm, ...flags },

@@ -12,13 +12,13 @@ import { SETTINGS_SPEC } from '../src/settings.ts';
 import { runChecks } from './gates-lib.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const capital = (word) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+const capital = (word: string): string => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
 
-function usedKeys(text) {
-  const used = new Set();
+function usedKeys(text: string): Set<string> {
+  const used = new Set<string>();
   for (const match of text.matchAll(/'([^'\n]*)'|"([^"\n]*)"/gu)) {
     const literal = match[1] ?? match[2];
-    if (/^[A-Za-z][\w]*$/u.test(literal)) used.add(literal);
+    if (literal !== undefined && /^[A-Za-z][\w]*$/u.test(literal)) used.add(literal);
   }
   for (const row of SETTINGS_UI) {
     used.add(fieldLabelKey(row.key));
@@ -39,7 +39,11 @@ function usedKeys(text) {
   return used;
 }
 
-export function dictionaryAudit(enDict, zhDict, used) {
+export function dictionaryAudit(
+  enDict: Readonly<Record<string, string>>,
+  zhDict: Readonly<Record<string, string>>,
+  used: ReadonlySet<string>,
+) {
   const enKeys = new Set(Object.keys(enDict));
   const zhKeys = new Set(Object.keys(zhDict));
   return {

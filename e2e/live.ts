@@ -2,6 +2,7 @@
 
 import { invokeCase, resolveCaseEnv, select } from './lib/run.ts';
 import { readEnvFile } from './lib/harness.ts';
+import { errorMessage } from '../src/errors.ts';
 
 const args = process.argv.slice(2);
 const withEnv = args.includes('--with-env');
@@ -29,7 +30,7 @@ if (chosen.length === 0) {
     rows.push({ name: entry.name, state: ok ? 'pass' : 'fail', elapsedMs: outcome.elapsedMs });
     if (!ok) {
       failed += 1;
-      console.error(`FAIL ${entry.name}: ${outcome.error === undefined ? outcome.problems.join('; ') : outcome.error.message}`);
+      console.error(`FAIL ${entry.name}: ${outcome.error === undefined ? outcome.problems.join('; ') : errorMessage(outcome.error)}`);
     } else console.log(`PASS ${entry.name} (${outcome.elapsedMs}ms)`);
   }
   console.table(rows.map((row) => ({ case: row.name, result: row.state, ms: row.elapsedMs })));

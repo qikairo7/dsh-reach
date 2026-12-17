@@ -124,7 +124,10 @@ export async function c460WireTransportInjectionPositiveProbe() {
   );
   assert.equal(response.status, 200, `C460 the fake transport answer did not reach the sender: ${response.status}`);
   assert.equal(fake.fetchCalls.length, 1, `C460 expected one fetch through the fake module, saw ${fake.fetchCalls.length}`);
-  const { input, init } = fake.fetchCalls[0];
+  const firstFetch = fake.fetchCalls[0];
+  assert.ok(firstFetch, 'C460 the fake module must record the fetch call');
+  const { input, init } = firstFetch;
+  assert.ok(init, 'C460 wreq.fetch must receive a request init');
   assert.equal(input, 'https://example.com/a', `C460 the url did not reach wreq.fetch: ${String(input)}`);
   for (const banned of ['browser', 'os', 'proxy', 'insecure', 'resolve']) {
     assert.ok(!Object.keys(init).includes(banned), `C460 transport is set, so RequestInit must not also set ${banned}`);
@@ -144,9 +147,11 @@ export async function c460WireTransportInjectionPositiveProbe() {
     assert.equal(actual, expected, `C460 ${label}, saw ${String(actual)}`);
   }
   assert.equal(fake.transportCalls.length, 1, `C460 createTransport must run once, saw ${fake.transportCalls.length}`);
+  const firstTransport = fake.transportCalls[0];
+  assert.ok(firstTransport, 'C460 createTransport must record its options');
   assert.ok(
-    fake.transportCalls[0].browser === 'firefox' && fake.transportCalls[0].os === 'windows',
-    `C460 createTransport received ${JSON.stringify(fake.transportCalls[0])}`,
+    firstTransport.browser === 'firefox' && firstTransport.os === 'windows',
+    `C460 createTransport received ${JSON.stringify(firstTransport)}`,
   );
   await wire.send({ url: 'https://example.com/a', headers }, { browser: 'firefox', os: 'windows', timeoutMs: 5000 });
   assert.equal(fake.transportCalls.length, 1, 'C460 the same browser and os slot must reuse the cached transport');
@@ -161,6 +166,7 @@ export async function c461WireTierSlotting() {
   await wire.send({ url: 'https://example.com/t', headers: [] }, {});
   assert.equal(fake.transportCalls.length, 3, `C461 three tiers must build three transports, saw ${fake.transportCalls.length}`);
   const [chrome, firefox, fallback] = fake.transportCalls;
+  assert.ok(chrome && firefox && fallback, 'C461 all three tiers must record their transport options');
   assert.ok(chrome.browser === 'chrome' && chrome.os === 'windows', 'C461 the chrome tier lost the config fallback');
   assert.ok(firefox.browser === 'firefox' && firefox.os === 'macos', 'C461 an explicit tier must pass through');
   assert.ok(fallback.browser === undefined && fallback.os === 'windows', 'C461 a browserless request kept the wrong slot');
@@ -173,6 +179,7 @@ export async function c462WireRequestAssembly() {
   await wire.send({ url: 'https://example.com/p', method: 'POST', headers, body: '{"a":1}' }, { timeoutMs: 2500 });
   await wire.send({ url: 'https://example.com/p', method: 'POST', headers, body: null }, {});
   const [withBody, withoutBody] = fake.fetchCalls.map((call) => call.init);
+  assert.ok(withBody && withoutBody, 'C462 both POST calls must receive request init');
   assert.ok(
     withBody.method === 'POST' && withBody.body === '{"a":1}' && withBody.timeout === 2500,
     `C462 POST assembly drifted: ${JSON.stringify(withBody)}`,
@@ -195,6 +202,7 @@ export async function c463WireLoaderFailureDegrades() {
       await wire.send({ url: 'https://example.com/x', headers: [] }, {});
       outcomes.push('resolved');
     } catch (error) {
+      assert.ok(error instanceof WireGateError, 'C463 a loader failure must use the configured WireGateError');
       outcomes.push(`${error.name}:${error.code}`);
       assert.equal(error.cause, boom, 'C463 the original load failure must stay on cause');
       assert.ok(
@@ -246,7 +254,7 @@ export async function c539WireTransportFailureRetriesNextSend() {
   const request: WireRequest = { url: 'https://example.com/retry', headers: [] };
   const options: WireOptions = { browser: 'firefox', os: 'windows' };
   const count = (items: readonly unknown[]) => items.length;
-  let failure;
+  let failure: unknown;
   try {
     await wire.send(request, options);
   } catch (error) {
@@ -264,7 +272,9 @@ export async function c539WireTransportFailureRetriesNextSend() {
     response.status === 200 && count(attempts) === 2 && count(fetchCalls) === 1,
     'C539 the second send did not rebuild the transport and fetch once',
   );
-  assert.equal(fetchCalls[0].init.transport, transport, 'C539 the retried send did not use the rebuilt transport');
+  const retriedFetch = fetchCalls[0];
+  assert.ok(retriedFetch?.init, 'C539 the retried send must record its request init');
+  assert.equal(retriedFetch.init.transport, transport, 'C539 the retried send did not use the rebuilt transport');
   return 'a rejected transport stays off the slot cache';
 }
 
@@ -276,7 +286,7 @@ export async function c540WireTransportBuiltOncePerSlotOnSuccess() {
   assert.equal(fake.transportCalls.length, 1, `C540 a settled slot must keep one transport, saw ${fake.transportCalls.length}`);
   assert.equal(fake.fetchCalls.length, 3, `C540 three sends must fetch three times, saw ${fake.fetchCalls.length}`);
   assert.ok(
-    fake.fetchCalls.every(({ init }) => init.transport === fake.transport),
+    fake.fetchCalls.every(({ init }) => init?.transport === fake.transport),
     'C540 every send on a settled slot must reuse the same transport',
   );
   return 'three sends on one slot build one transport';

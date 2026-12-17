@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import type { SettingsRow } from '../../../src/client/catalog.ts';
 import { MAX_KEY_REFS, SETTINGS_SPEC } from '../../../src/settings.ts';
 import {
-  addKeyOf,
+  addKeyOf as findAddKeyOf,
   anchorOf,
   findAll,
   findNode,
@@ -11,12 +12,47 @@ import {
   revealBackend,
   revealSetting,
   rowOf,
-  saveOf,
+  saveOf as findSaveOf,
   settingsSection,
   stageEdit,
   textOf,
 } from '../../../scripts/helpers/client-fixture.ts';
-import type { ClientFixtureOptions } from '../../../scripts/helpers/client-fixture.ts';
+import type { ClientFixtureOptions, FixtureElement, FixtureNode, FixtureProps } from '../../../scripts/helpers/client-fixture.ts';
+
+type ClickableFixtureNode = FixtureNode & { props: FixtureProps & { onClick: () => void } };
+type ChangeableFixtureNode = FixtureNode & {
+  props: FixtureProps & { onChange: (event: { target: { value?: string; checked?: boolean } }) => void };
+};
+
+function isClickable(node: FixtureNode | undefined): node is ClickableFixtureNode {
+  return node !== undefined && typeof node.props.onClick === 'function';
+}
+
+function isChangeable(node: FixtureNode | undefined): node is ChangeableFixtureNode {
+  return node !== undefined && typeof node.props.onChange === 'function';
+}
+
+function clickable(node: FixtureNode | undefined, message: string): ClickableFixtureNode {
+  assert.ok(isClickable(node), message);
+  return node;
+}
+
+function inputOf(
+  node: FixtureElement | readonly FixtureElement[] | null | undefined,
+  message = 'expected an input with an onChange handler',
+): ChangeableFixtureNode {
+  const input = findNode(node, (entry) => entry.type === 'input');
+  assert.ok(isChangeable(input), message);
+  return input;
+}
+
+function saveOf(tree: FixtureElement): ClickableFixtureNode {
+  return clickable(findSaveOf(tree), 'the page must render a clickable Save button');
+}
+
+function addKeyOf(tree: FixtureElement, id: string): ClickableFixtureNode {
+  return clickable(findAddKeyOf(tree, id), `${id} must render a clickable Add key button`);
+}
 
 function open(options: ClientFixtureOptions = {}) {
   const definition = options.definition ?? loadClientDefinition();
@@ -24,8 +60,10 @@ function open(options: ClientFixtureOptions = {}) {
 }
 
 const rowFields = new Set(['key', 'card', 'group', 'level', 'kind', 'control', 'options', 'min', 'max', 'fold']);
+const stringRowFields: readonly (keyof SettingsRow)[] = ['card', 'level', 'control'];
+const specRowFields: readonly ('kind' | 'min' | 'max')[] = ['kind', 'min', 'max'];
 
-function assertProjection(rows) {
+function assertProjection(rows: readonly SettingsRow[]) {
   const remaining = new Map(SETTINGS_SPEC.map((spec) => [spec.key, spec]));
   assert.ok(remaining.delete('semanticDedupThreshold'), 'the spec must declare the server-only semanticDedupThreshold');
   const seen = new Set();
@@ -37,23 +75,23 @@ function assertProjection(rows) {
     assert.ok(spec, `${key}: unknown or server-only setting`);
     remaining.delete(key);
     for (const name of Object.keys(row)) assert.ok(rowFields.has(name), `${key}: unexpected property ${name}`);
-    for (const name of ['card', 'level', 'control']) assert.equal(typeof row[name], 'string', `${key}: invalid ${name}`);
+    for (const name of stringRowFields) assert.equal(typeof row[name], 'string', `${key}: invalid ${name}`);
     assert.ok(row.group === null || typeof row.group === 'string', `${key}: invalid group`);
-    for (const name of ['kind', 'min', 'max']) assert.equal(row[name], spec[name], `${key}: ${name} differs from the spec`);
+    for (const name of specRowFields) assert.equal(row[name], spec[name], `${key}: ${name} differs from the spec`);
     const options = Array.isArray(row.options) ? [...row.options] : row.options;
     assert.deepEqual(options, spec.values, `${key}: options differ from the spec`);
   }
   assert.equal(remaining.size, 0, `missing settings rows: ${[...remaining.keys()].join(', ')}`);
 }
 
-export function checkSettingsProjection(rows) {
+export function checkSettingsProjection(rows: readonly SettingsRow[]) {
   assertProjection(rows);
   const tag = rows.find((row) => row.key === 'anysearchTag');
   assert.ok(tag, 'anysearchTag must be available for the projection cases');
   assert.ok(!rows.some((row) => row.key === 'semanticDedupThreshold'), 'the server-only threshold stays hidden');
-  const changed = (key, patch) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row));
-  const hidden = { ...tag, key: 'semanticDedupThreshold', kind: 'number', min: 0, max: 1, control: 'number' };
-  for (const [fault, invalid] of [
+  const changed = (key: string, patch: Record<string, unknown>) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row));
+  const hidden: SettingsRow = { ...tag, key: 'semanticDedupThreshold', kind: 'number', min: 0, max: 1, control: 'number' };
+  const faults: ReadonlyArray<readonly [string, readonly SettingsRow[]]> = [
     ['missing anysearchTag', rows.filter((row) => row !== tag)],
     ['wrong kind', changed('anysearchTag', { kind: 'boolean' })],
     ['unknown key', [...rows, { ...tag, key: 'unknownSetting' }]],
@@ -65,13 +103,14 @@ export function checkSettingsProjection(rows) {
     ['reordered options', changed('anysearchZone', { options: ['cn', 'auto', 'intl'] })],
     ['missing options', changed('anysearchZone', { options: undefined })],
     ['extra options', changed('anysearchTag', { options: [] })],
-  ]) {
+  ];
+  for (const [fault, invalid] of faults) {
     assert.throws(() => assertProjection(invalid), assert.AssertionError, fault);
   }
 }
 
 export async function partialKeySave() {
-  let stored = {};
+  let stored: Record<string, { configured: boolean }> = {};
   const page = await open({
     credentialsDescribe: () => ({ ok: true, value: stored }),
     setCredential: (ref) => {
@@ -91,10 +130,9 @@ export async function partialKeySave() {
     [1, 'key-one'],
     [2, 'key-two'],
   ] as Array<[number, string]>) {
-    findNode(
-      findAll(tree, (entry) => entry.props?.['data-secret'] === `crawl4ai:${slot}`)[0],
-      (entry) => entry.type === 'input',
-    ).props.onChange({ target: { value } });
+    inputOf(findAll(tree, (entry) => entry.props?.['data-secret'] === `crawl4ai:${slot}`)[0]).props.onChange({
+      target: { value },
+    });
     tree = await page.settle();
   }
   saveOf(tree).props.onClick();
@@ -104,10 +142,7 @@ export async function partialKeySave() {
   const first = findAll(tree, (entry) => entry.props?.['data-secret'] === 'crawl4ai:1')[0];
   if (findNode(first, (entry) => entry.type === 'input') !== undefined) throw new Error('the first key was saved but kept its input box');
   if (!/configured/u.test(textOf(first))) throw new Error('the saved first key does not read as configured');
-  const secondInput = findNode(
-    findAll(tree, (entry) => entry.props?.['data-secret'] === 'crawl4ai:2')[0],
-    (entry) => entry.type === 'input',
-  );
+  const secondInput = inputOf(findAll(tree, (entry) => entry.props?.['data-secret'] === 'crawl4ai:2')[0]);
   if (secondInput?.props.value !== 'key-two') throw new Error('the failed second key lost its draft');
   const message = findAll(tree, (entry) => entry.props?.['data-message'] === 'crawl4ai')[0];
   if (message === undefined || !/could not be saved/u.test(textOf(message)))
@@ -115,7 +150,7 @@ export async function partialKeySave() {
 }
 
 export async function probeSignals() {
-  const calls = [];
+  const calls: Array<{ input: string; init?: RequestInit }> = [];
   const definition = loadClientDefinition({
     fetch: (input, init) => {
       calls.push({ input: String(input), init });
@@ -128,7 +163,7 @@ export async function probeSignals() {
     (entry) => entry.type === 'button' && textOf(entry) === 'Verify search' && entry.props?.disabled === false,
   )[0];
   assert.ok(probe, 'the page must offer a Verify search button');
-  probe.props.onClick();
+  clickable(probe, 'the Verify search button must be clickable').props.onClick();
   const tree = await page.settle();
   if (calls.length === 0) throw new Error('the verify probe reached no host request');
   for (const call of calls) {
@@ -138,7 +173,7 @@ export async function probeSignals() {
 }
 
 export async function keySlotCap() {
-  const refs = {};
+  const refs: Record<string, { configured: boolean }> = {};
   for (let slot = 1; slot <= MAX_KEY_REFS; slot += 1) {
     refs[slot === 1 ? 'CRAWL4AI_API_KEY' : `CRAWL4AI_API_KEY_${slot}`] = { configured: true };
   }
@@ -152,7 +187,7 @@ export async function keySlotCap() {
 }
 
 async function sparseKeySlots() {
-  const stored = {};
+  const stored: Record<string, { configured: boolean }> = {};
   const sparse = await open({
     credentialsDescribe: () => ({ ok: true, value: stored }),
     setCredential: (key) => {
@@ -167,7 +202,7 @@ async function sparseKeySlots() {
   }
   for (const slot of [1, 3]) {
     const field = findNode(sparseTree, (node) => node.props?.['data-secret'] === 'crawl4ai:' + slot);
-    findNode(field, (node) => node.type === 'input').props.onChange({ target: { value: 'fixture' } });
+    inputOf(field).props.onChange({ target: { value: 'fixture' } });
     sparseTree = await sparse.settle();
   }
   saveOf(sparseTree).props.onClick();
@@ -186,9 +221,9 @@ async function sparseKeySlots() {
     setCredential: () => ({ ok: page.harness.credentialSetCalls.length > 1 }),
   });
   let tree = await revealBackend(page, 'crawl4ai');
-  const secret = (slot) => findNode(tree, (node) => node.props?.['data-secret'] === 'crawl4ai:' + slot);
+  const secret = (slot: number) => findNode(tree, (node) => node.props?.['data-secret'] === 'crawl4ai:' + slot);
   const third = secret(3);
-  findNode(secret(2), (node) => node.type === 'input').props.onChange({ target: { value: 'fixture' } });
+  inputOf(secret(2)).props.onChange({ target: { value: 'fixture' } });
   tree = await page.settle();
   const save = saveOf(tree);
   for (let i = 0; i < 10; i += 1) save.props.onClick();
@@ -218,7 +253,7 @@ export async function englishVerifyReason() {
     (entry) => entry.type === 'button' && textOf(entry) === 'Verify search' && entry.props?.disabled === false,
   )[0];
   assert.ok(probe, 'the page must offer a Verify search button');
-  probe.props.onClick();
+  clickable(probe, 'the Verify search button must be clickable').props.onClick();
   const tree = await page.settle();
   const message = findAll(
     tree,
@@ -234,7 +269,7 @@ export async function englishVerifyReason() {
 export async function editDuringAcceptedSave() {
   const section = settingsSection();
   let calls = 0;
-  let release;
+  let release: ((value: boolean) => void) | undefined;
   const page = await open({
     section,
     formMutate: () => {
@@ -249,13 +284,14 @@ export async function editDuringAcceptedSave() {
   });
   let tree = await stageEdit(page);
   saveOf(tree).props.onClick();
-  findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input').props.onChange({ target: { value: '6' } });
+  inputOf(anchorOf(tree, 'qualityMaxEngines')).props.onChange({ target: { value: '6' } });
   tree = await page.settle();
+  assert.ok(release, 'the accepted save must wait for the test release');
   release(true);
   tree = await page.settle();
-  const inputOf = () => findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input');
-  if (inputOf().props.value !== '6')
-    throw new Error(`an edit made while the save was in flight was cleared (input reads ${JSON.stringify(inputOf().props.value)})`);
+  const editInput = () => inputOf(anchorOf(tree, 'qualityMaxEngines'));
+  if (editInput().props.value !== '6')
+    throw new Error(`an edit made while the save was in flight was cleared (input reads ${JSON.stringify(editInput().props.value)})`);
   if (saveOf(tree).props.disabled !== false) throw new Error('an edit made while the save was in flight left Save disabled');
   if (page.harness.formMutateCalls.length !== 1)
     throw new Error(`the accepted save issued ${page.harness.formMutateCalls.length} mutations`);
@@ -273,7 +309,7 @@ export async function editDuringAcceptedSave() {
 }
 
 export async function editDuringCleanSave() {
-  let release;
+  let release: ((value: unknown) => void) | undefined;
   const page = await open({
     credentialsDescribe: () => ({ ok: true, value: {} }),
     setCredential: () =>
@@ -284,22 +320,23 @@ export async function editDuringCleanSave() {
   let tree = await revealBackend(page, 'crawl4ai');
   addKeyOf(tree, 'crawl4ai').props.onClick();
   tree = await page.settle();
-  findNode(findAll(tree, (entry) => entry.props?.['data-secret'] === 'crawl4ai:2')[0], (entry) => entry.type === 'input').props.onChange({
+  inputOf(findAll(tree, (entry) => entry.props?.['data-secret'] === 'crawl4ai:2')[0]).props.onChange({
     target: { value: 'fresh-key' },
   });
   tree = await page.settle();
   saveOf(tree).props.onClick();
   tree = await page.settle();
   tree = await revealSetting(page, 'qualityMaxEngines');
-  findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input').props.onChange({ target: { value: '6' } });
+  inputOf(anchorOf(tree, 'qualityMaxEngines')).props.onChange({ target: { value: '6' } });
   tree = await page.settle();
   if (page.harness.formMutateCalls.length !== 0)
     throw new Error(`a save with only a key edit issued ${page.harness.formMutateCalls.length} settings mutations`);
+  assert.ok(release, 'the key write must wait for the test release');
   release({ ok: true });
   tree = await page.settle();
-  const inputOf = () => findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input');
-  if (inputOf().props.value !== '6')
-    throw new Error(`an edit made while the key write was in flight was cleared (input reads ${JSON.stringify(inputOf().props.value)})`);
+  const editInput = () => inputOf(anchorOf(tree, 'qualityMaxEngines'));
+  if (editInput().props.value !== '6')
+    throw new Error(`an edit made while the key write was in flight was cleared (input reads ${JSON.stringify(editInput().props.value)})`);
   saveOf(tree).props.onClick();
   tree = await page.settle();
   const retry = page.harness.formMutateCalls[0];
@@ -311,7 +348,7 @@ export async function editDuringCleanSave() {
 
 export async function editDuringRefusedSave() {
   let calls = 0;
-  let release;
+  let release: ((value: boolean) => void) | undefined;
   const page = await open({
     formMutate: () => {
       calls += 1;
@@ -324,8 +361,9 @@ export async function editDuringRefusedSave() {
   });
   let tree = await stageEdit(page);
   saveOf(tree).props.onClick();
-  findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input').props.onChange({ target: { value: '6' } });
+  inputOf(anchorOf(tree, 'qualityMaxEngines')).props.onChange({ target: { value: '6' } });
   tree = await page.settle();
+  assert.ok(release, 'the refused save must wait for the test release');
   release(false);
   tree = await page.settle();
   const refusal = refusalOf(tree);
@@ -333,7 +371,7 @@ export async function editDuringRefusedSave() {
     throw new Error(
       `a refused save with an edit in flight reported ${refusal === undefined ? 'nothing' : JSON.stringify(textOf(refusal))}`,
     );
-  if (findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input').props.value !== '6')
+  if (inputOf(anchorOf(tree, 'qualityMaxEngines')).props.value !== '6')
     throw new Error('a refused save cleared an edit made while it was in flight');
   saveOf(tree).props.onClick();
   tree = await page.settle();
@@ -346,12 +384,12 @@ export async function editDuringRefusedSave() {
 
 export async function editDuringLostSave() {
   let calls = 0;
-  let release;
+  let release: ((reason?: unknown) => void) | undefined;
   const page = await open({
     formMutate: () => {
       calls += 1;
       if (calls === 1)
-        return new Promise((_resolve, reject) => {
+        return new Promise<boolean>((_resolve, reject) => {
           release = reject;
         });
       return true;
@@ -359,14 +397,15 @@ export async function editDuringLostSave() {
   });
   let tree = await stageEdit(page);
   saveOf(tree).props.onClick();
-  findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input').props.onChange({ target: { value: '6' } });
+  inputOf(anchorOf(tree, 'qualityMaxEngines')).props.onChange({ target: { value: '6' } });
   tree = await page.settle();
+  assert.ok(release, 'the lost save must wait for the test release');
   release(new Error('wire down'));
   tree = await page.settle();
   const failure = refusalOf(tree);
   if (failure === undefined || !/Could not reach the host/u.test(textOf(failure)))
     throw new Error('a lost write with an edit in flight was not reported as unreachable');
-  if (findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input').props.value !== '6')
+  if (inputOf(anchorOf(tree, 'qualityMaxEngines')).props.value !== '6')
     throw new Error('a lost write cleared an edit made while it was in flight');
   saveOf(tree).props.onClick();
   tree = await page.settle();
@@ -376,7 +415,7 @@ export async function editDuringLostSave() {
 }
 
 export async function editDuringBlockedSave() {
-  let release;
+  let release: ((value: boolean) => void) | undefined;
   const page = await open({
     formMutate: () =>
       new Promise((resolve) => {
@@ -385,32 +424,38 @@ export async function editDuringBlockedSave() {
   });
   let tree = await stageEdit(page);
   saveOf(tree).props.onClick();
-  findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input').props.onChange({ target: { value: '6' } });
+  inputOf(anchorOf(tree, 'qualityMaxEngines')).props.onChange({ target: { value: '6' } });
   tree = await page.settle();
   saveOf(tree).props.onClick();
   tree = await page.settle();
   if (page.harness.formMutateCalls.length !== 1)
     throw new Error(`a save blocked by an in-flight save issued ${page.harness.formMutateCalls.length} mutations`);
+  assert.ok(release, 'the blocked save must wait for the test release');
   release(true);
   tree = await page.settle();
-  if (findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input').props.value !== '6')
+  if (inputOf(anchorOf(tree, 'qualityMaxEngines')).props.value !== '6')
     throw new Error('the edit made during the wait was cleared even though the blocked save wrote nothing');
 }
 
 export async function editSameKeyDuringAcceptedSave() {
-  let release;
+  let release: ((value: boolean) => void) | undefined;
   const page = await open({
     formMutate: () =>
       new Promise((resolve) => {
         release = resolve;
       }),
   });
-  const switchOf = (tree) => findNode(rowOf(tree, 'keenable'), (entry) => entry.type === 'button' && entry.props?.role === 'switch');
+  const switchOf = (tree: FixtureElement) =>
+    clickable(
+      findNode(rowOf(tree, 'keenable'), (entry) => entry.type === 'button' && entry.props?.role === 'switch'),
+      'keenable must render a clickable switch',
+    );
   const initial = switchOf(page.getTree()).props['aria-checked'] === true;
   let tree = await stageEdit(page);
   saveOf(tree).props.onClick();
   switchOf(tree).props.onClick();
   tree = await page.settle();
+  assert.ok(release, 'the accepted key save must wait for the test release');
   release(true);
   tree = await page.settle();
   const committed = page.harness.formMutateCalls[0].ops[0];
@@ -437,7 +482,7 @@ export async function fenceAfterEmptySaveFollowsHostRevision() {
   if (saveOf(tree).props.disabled !== true) throw new Error('this case needs an accepted save that empties the draft');
   section.revision += 7;
   const bumped = section.revision;
-  findNode(anchorOf(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input').props.onChange({ target: { value: '6' } });
+  inputOf(anchorOf(tree, 'qualityMaxEngines')).props.onChange({ target: { value: '6' } });
   tree = await page.settle();
   saveOf(tree).props.onClick();
   tree = await page.settle();

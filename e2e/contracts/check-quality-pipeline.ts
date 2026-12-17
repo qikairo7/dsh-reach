@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import assert from 'node:assert/strict';
+
 import * as fc from 'fast-check';
 
 import type { WebFetchBody, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
@@ -296,14 +298,15 @@ invariant('C324', async () => {
   equal(sameClue.calls, 1, 'a partial visible query clue must still allow one enrichment read');
   ok(sameClue.result === partial, 'a longer replacement that adds no visible query clue must be rejected');
   const gained = await single(partial, 'garden plants', { kind: 'text', content: `Garden plants ${'detail '.repeat(60)}` });
-  ok(
-    gained.result.summary.length > partial.summary.length,
-    'a longer replacement must still be accepted when it adds a visible query clue',
-  );
-  ok(gained.result.summary.includes('plants'), 'the accepted replacement must expose the added query clue');
+  const gainedSummary = gained.result.summary;
+  const partialSummary = partial.summary;
+  assert(gainedSummary !== undefined, 'the gained summary must be present');
+  assert(partialSummary !== undefined, 'the partial summary must be present');
+  ok(gainedSummary.length > partialSummary.length, 'a longer replacement must still be accepted when it adds a visible query clue');
+  ok(gainedSummary.includes('plants'), 'the accepted replacement must expose the added query clue');
 
   const mixed = [summarySource('complete', complete), summarySource('short', 'Garden')];
-  const requested = [];
+  const requested: string[] = [];
   const mixedResult = await enrichSources({
     sources: mixed,
     query: 'garden',
@@ -322,7 +325,11 @@ invariant('C324', async () => {
     mixed.map((source) => source.url),
     'enrichment must preserve result count and order',
   );
-  ok(mixedResult[1].summary.length >= 200, 'a short summary must still be replaced by a long enough one');
+  const mixedShort = mixedResult[1];
+  assert(mixedShort !== undefined, 'the short mixed source must be present');
+  const mixedShortSummary = mixedShort.summary;
+  assert(mixedShortSummary !== undefined, 'the short mixed source must gain a summary');
+  ok(mixedShortSummary.length >= 200, 'a short summary must still be replaced by a long enough one');
 
   const clueSource = summarySource('release', `Garden v2 ${'original '.repeat(25)}…`);
   const [protectedSource] = await enrichSources({

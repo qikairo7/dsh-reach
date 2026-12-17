@@ -8,13 +8,16 @@ import * as fc from 'fast-check';
 import { cleanMarkdown, htmlToText } from '../../src/clean.ts';
 import { mergeSearchResults, normalizeSourceUrl } from '../../src/searchResults.ts';
 import { BLOCKED_IPV4_RANGES, assertPublicHttpUrl, assertPublicLiteralHost, isPrivateAddress } from '../../src/host.ts';
+import { hasErrorCode } from '../../src/errors.ts';
 import { fastOrder, qualityPair } from '../../src/intent.ts';
 import { normalizeUrl } from '../../src/quality.ts';
 import { parseQuerySyntax } from '../../src/query.ts';
 import { ACTIVE_SEARCH_PROVIDER_IDS, searchProviderOrder } from '../../src/routingPolicy.ts';
 import { SETTINGS_SPEC, resolveSettings } from '../../src/settings.ts';
+import type { SettingsSpec } from '../../src/settings.ts';
 import { fencedBlocks, fencedLines } from '../../scripts/helpers/fences.ts';
 import { compare, measure, summarize } from '../../scripts/helpers/performance-probes.ts';
+import type { PerformanceComparison, PerformanceProbe } from '../../scripts/helpers/performance-probes.ts';
 import { equal, ok, same, runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry } from '../../scripts/gates-lib.ts';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
@@ -97,12 +100,16 @@ invariant('D29a', () => {
   if (problems.length > 0) throw new Error(problems.join('; '));
 });
 
-function describeValue(value) {
+function describeValue(value: unknown): string {
   try {
     return String(value);
   } catch {
     return '<a value whose String() throws>';
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 invariant('D29b', () => {
@@ -146,7 +153,7 @@ invariant('D29b', () => {
     try {
       language = detectLanguage(value);
     } catch (error) {
-      problems.push(`${describeValue(value)} threw ${String(error.message)}`);
+      problems.push(`${describeValue(value)} threw ${error instanceof Error ? error.message : String(error)}`);
       continue;
     }
     if (language !== 'zh' && language !== 'en') problems.push(`${describeValue(value)} answered ${String(language)}`);
@@ -173,7 +180,7 @@ invariant('D29c', () => {
   if (problems.length > 0) throw new Error(problems.join('; '));
 });
 
-function passesFloor(entry, median) {
+function passesFloor(entry: PerformanceProbe, median: number): boolean {
   return median > entry.floor;
 }
 
@@ -195,7 +202,9 @@ invariant('D29d', () => {
   if (failed.length > 0) throw new Error(failed.join('; '));
 });
 
-function scaledRuns(factors) {
+type ScaleFactors = number[] | Record<string, readonly number[]>;
+
+function scaledRuns(factors: ScaleFactors) {
   const byTarget = Array.isArray(factors) ? Object.fromEntries(PROBE_TARGETS.map(({ id }) => [id, factors])) : factors;
   return [0, 1, 2, 3].map((processIndex) =>
     PROBE_TARGETS.map(({ id, floor }) => ({
@@ -206,11 +215,11 @@ function scaledRuns(factors) {
   );
 }
 
-function compareScaled(baseFactors, headFactors) {
+function compareScaled(baseFactors: ScaleFactors, headFactors: ScaleFactors): PerformanceComparison[] {
   return compare(scaledRuns(baseFactors), scaledRuns(headFactors));
 }
 
-function sameStatuses(results, expected, message) {
+function sameStatuses(results: PerformanceComparison[], expected: string | string[], message: string): void {
   same(
     results.map((entry) => entry.status),
     Array.isArray(expected) ? expected : [expected, expected, expected],
@@ -252,7 +261,7 @@ invariant('D29e', () => {
 });
 
 invariant('D29f', () => {
-  const flat = (value) => [value, value, value, value];
+  const flat = (value: number): number[] => [value, value, value, value];
   const stable = compareScaled(flat(10), flat(9.5));
   same(
     stable.map(({ id, floor }) => ({ id, floor })),
@@ -262,14 +271,15 @@ invariant('D29f', () => {
   equal(stable[0].baseMedian, 2_000_000, 'baseMedian did not use the four-process median');
   equal(stable[0].headMedian, 1_900_000, 'headMedian did not use the four-process median');
   equal(stable[0].drop, 1 - 1_900_000 / 2_000_000, 'drop must equal 1 - headMedian / baseMedian');
-  for (const [label, head, expected] of [
+  const scenarios: Array<[string, number, string]> = [
     ['5% drop', 9.5, 'stable'],
     ['9.9% drop', 9.01, 'stable'],
     ['10% drop', 9, 'warning'],
     ['19.9% drop', 8.01, 'warning'],
     ['20% drop', 8, 'regression'],
     ['20.1% drop', 7.99, 'regression'],
-  ]) {
+  ];
+  for (const [label, head, expected] of scenarios) {
     sameStatuses(compareScaled(flat(10), flat(head)), expected, label);
   }
   const warning = compareScaled(flat(10), flat(9));
@@ -353,9 +363,16 @@ invariant('D29g', () => {
   throws(() => compare(base, bad), /positive finite number/);
 });
 
-const valueAt = (settings, path) => path.split('.').reduce((node, key) => node?.[key], settings);
+function valueAt(settings: Record<string, unknown>, path: string): unknown {
+  let value: unknown = settings;
+  for (const key of path.split('.')) {
+    if (!isRecord(value)) return undefined;
+    value = value[key];
+  }
+  return value;
+}
 
-function conforming(config) {
+function conforming(config: Record<string, unknown>): string[] {
   const settings = resolveSettings(config);
   const problems = [];
   for (const spec of SETTINGS_SPEC) {
@@ -375,7 +392,7 @@ function conforming(config) {
   return problems;
 }
 
-function valueOfKind(spec) {
+function valueOfKind(spec: SettingsSpec): fc.Arbitrary<unknown> {
   if (spec.kind === 'boolean') return fc.boolean();
   if (spec.kind === 'number') return fc.oneof(fc.integer(), fc.double({ noNaN: true, noDefaultInfinity: true }));
   if (spec.kind === 'enum') return fc.oneof(fc.constantFrom(...spec.values), fc.string());
@@ -437,9 +454,9 @@ invariant('Q02', async () => {
   await fc.assert(fc.property(fc.jsonValue({ maxDepth: 3 }), (value) => typeof htmlToText(value) === 'string'));
 });
 
-const ipv4Of = (value) => [value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255].join('.');
-const ipv4Value = (address) => address.split('.').reduce((total, part) => total * 256 + Number(part), 0);
-const insideBlockedRange = (value) =>
+const ipv4Of = (value: number): string => [value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255].join('.');
+const ipv4Value = (address: string): number => address.split('.').reduce((total, part) => total * 256 + Number(part), 0);
+const insideBlockedRange = (value: number): boolean =>
   BLOCKED_IPV4_RANGES.some(([network, prefix]) => {
     const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
     return (value & mask) === (ipv4Value(network) & mask);
@@ -449,11 +466,11 @@ invariant('Q03', async () => {
   await fc.assert(
     fc.asyncProperty(fc.integer({ min: 0, max: 0xffffffff }), async (value) => {
       const address = ipv4Of(value);
-      let addresses;
+      let addresses: Awaited<ReturnType<typeof assertPublicHttpUrl>>;
       try {
         addresses = await assertPublicHttpUrl(`http://${address}/`, { env: {}, lookup: async () => [] });
       } catch (error) {
-        return insideBlockedRange(value) && error?.code === 'WEB_PRIVATE_URL';
+        return insideBlockedRange(value) && hasErrorCode(error, 'WEB_PRIVATE_URL');
       }
       return !insideBlockedRange(value) && addresses?.length === 1 && addresses[0]?.address === address && addresses[0]?.family === 4;
     }),
@@ -469,7 +486,7 @@ invariant('Q04', async () => {
   );
 });
 
-function withParsedOperators(query) {
+function withParsedOperators(query: string): string {
   const parsed = parseQuerySyntax(query);
   const tokens = [
     parsed.site === undefined ? undefined : `site:${parsed.site}`,
@@ -509,7 +526,7 @@ invariant('Q07', async () => {
         assertPublicLiteralHost(value, { env: {} });
         return true;
       } catch (error) {
-        return typeof error?.code === 'string';
+        return error instanceof Error && 'code' in error && typeof error.code === 'string';
       }
     }),
   );
@@ -519,13 +536,13 @@ invariant('Q07', async () => {
         const addresses = await assertPublicHttpUrl(url, { env: {}, lookup: async () => [{ address: '93.184.216.34', family: 4 }] });
         return Array.isArray(addresses);
       } catch (error) {
-        return typeof error?.code === 'string';
+        return error instanceof Error && 'code' in error && typeof error.code === 'string';
       }
     }),
   );
 });
 
-function fenceProblem(source) {
+function fenceProblem(source: string): string | null {
   const blocks = fencedBlocks(source);
   const lines = source.split(/\r?\n/u);
   const covered = new Set();

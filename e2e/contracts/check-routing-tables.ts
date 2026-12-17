@@ -1,7 +1,10 @@
 #!/usr/bin/env node
-import type { WebFetchRequest, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import assert from 'node:assert/strict';
+
+import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import '../lib/offline-guard.ts';
 import { webError, FAILURE_CLASSES } from '../../src/errors.ts';
+import type { FailureClass } from '../../src/errors.ts';
 import { ProviderRunner } from '../../src/providerRunner.ts';
 import { createProviders } from '../../src/index.ts';
 import type { KeyResolver } from '../../src/credentials.ts';
@@ -15,6 +18,7 @@ import {
   keylessSearchFallback,
   providersWithCapability,
 } from '../../src/catalog.ts';
+import type { ProviderCapability } from '../../src/catalog.ts';
 import { DEFAULT_SEARCH_ORDERS, SEARCH_ROLES, searchRole } from '../../src/roles.ts';
 import { DEFAULT_SETTINGS, providerSettings, resolveSettings as resolveSettingsRaw } from '../../src/settings.ts';
 import { fetchDeadlineMs, HOST_TOOL_DEADLINE_MS, internalDeadlineMs, remainingMs } from '../../src/deadline.ts';
@@ -64,7 +68,10 @@ type FetchProviders = AutoFetchOptions['providers'];
 type QualityOptions = ConstructorParameters<typeof QualityEngine>[0];
 type QualityProviders = QualityOptions['providers'];
 type EngineProviders = Record<string, QualityProviders[string] & { id?: string }>;
-type RouterSettingsFixture = Partial<RouterSettings> & { [providerId: string]: unknown };
+type RouterSettingsFixture = Omit<Partial<RouterSettings>, 'fallbackFailureClasses'> & {
+  fallbackFailureClasses?: readonly string[] | null;
+  [providerId: string]: unknown;
+};
 type RunnerSettingsFixture = Partial<RunnerSettings> & { [providerId: string]: unknown };
 type TestSource = {
   url: string;
@@ -114,6 +121,15 @@ type OfficialDocsInput = { queryHits: boolean; hasOfficialSource: boolean; withS
 type OfficialDocsOptions = { enabled?: boolean; sources?: TestSource[]; supplementSources?: TestSource[] };
 type NewsGroups = { keenable?: TestSource[]; anysearch?: TestSource[] };
 type NewsCaseInput = { query: string; groups: NewsGroups; languageRouting?: boolean };
+type FailureShape = keyof typeof FAILURE_SHAPES;
+type FailureWhitelist = readonly string[] | null | undefined;
+type FetchBody = WebFetchResult['body'];
+type OperatorWireRow = { probe: string; field: string; value: string } | { probe: string; applied: false };
+type OperatorVocabulary = 'site' | 'lang' | 'date' | 'language' | 'news';
+
+const errorCode = (error: unknown): string | undefined =>
+  error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 const resolveSettings = (config: Readonly<Record<string, unknown>> = {}): PluginSettings => resolveSettingsRaw(config) as PluginSettings;
 const asRouterSettings = (settings: RouterSettingsFixture): RouterSettings => settings as unknown as RouterSettings;
@@ -149,6 +165,18 @@ function rawProvider(id: string, { resolveKey = fakeResolveKey() }: { resolveKey
     http: () => new HttpFetchProvider({ settings }),
   };
   return factories[id]() as RawProvider;
+}
+
+function rawSearch(id: string, request: WebSearchRequest): Promise<WebSearchResult> {
+  const provider = rawProvider(id);
+  assert(provider.search !== undefined, `${id} must expose search`);
+  return provider.search(request);
+}
+
+function rawSearchWithDomains(id: string, request: WebSearchRequest, domains: string[]): Promise<WebSearchResult> {
+  const provider = rawProvider(id);
+  assert(provider.searchWithDomains !== undefined, `${id} must expose searchWithDomains`);
+  return provider.searchWithDomains(request, domains);
 }
 
 function routerSettings(overrides: RouterSettingsFixture = {}): RouterSettings {
@@ -197,7 +225,7 @@ function fakeSearch(
     id: name,
     available: () => true,
     ready: async () => true,
-    async search(): Promise<WebSearchResult> {
+    async search(_request: WebSearchRequest, _signal?: AbortSignal): Promise<WebSearchResult> {
       calls.push(name);
       if (fail) throw new Error(`${name} failed`);
       return typeof result === 'function' ? result() : (result as WebSearchResult);
@@ -236,8 +264,12 @@ const FAILURE_SHAPES = {
   terminal: () => webError('search aborted', 'WEB_ABORTED'),
 };
 
-async function runWhitelistCell(failureClass, whitelist, { threshold = 99, runs = 1 } = {}) {
-  const calls = [];
+async function runWhitelistCell(
+  failureClass: FailureShape,
+  whitelist: FailureWhitelist,
+  { threshold = 99, runs = 1 }: { threshold?: number; runs?: number } = {},
+) {
+  const calls: string[] = [];
   const error = FAILURE_SHAPES[failureClass]();
   const providers = {
     bad: asRunnerProviderView(
@@ -258,7 +290,7 @@ async function runWhitelistCell(failureClass, whitelist, { threshold = 99, runs 
     good: { enabled: true },
   });
   const runner = new ProviderRunner({ settings: () => settings, providers, clock: Date.now });
-  let thrown;
+  let thrown: unknown;
   for (let run = 0; run < runs; run += 1) {
     try {
       await runner.run({ capability: 'search', order: ['bad', 'good'], request: { query: 'quiet harbor' } });
@@ -296,7 +328,7 @@ async function a23ExtraEntrypointsDeclared() {
 }
 
 async function a13FallbackWhitelistTruthTable() {
-  const classes = [...FAILURE_CLASSES, 'terminal'];
+  const classes: Array<FailureClass | 'terminal'> = [...FAILURE_CLASSES, 'terminal'];
   for (const failureClass of classes) {
     const all = [...FAILURE_CLASSES];
     const full = await runWhitelistCell(failureClass, all);
@@ -343,7 +375,7 @@ async function c33DisallowedClassSkipsBreakerAndChain() {
 }
 
 async function c54RouterOmittedWhitelistDoesNotFallBack() {
-  const calls = [];
+  const calls: string[] = [];
   const failure = FAILURE_SHAPES.quota();
   const router = new AutoSearchProvider({
     settings: () =>
@@ -361,7 +393,7 @@ async function c54RouterOmittedWhitelistDoesNotFallBack() {
       anysearch: fakeSearch({ sources: [sourceAt('https://anysearch.example/')], truncated: false }, calls, 'anysearch'),
     },
   });
-  let thrown;
+  let thrown: unknown;
   try {
     await router.search({ query: 'quiet harbor' });
   } catch (error) {
@@ -374,9 +406,11 @@ async function c54RouterOmittedWhitelistDoesNotFallBack() {
 async function a22CatalogDeclaresFiveFields() {
   const groups = ['search', 'fetch', 'domainSearch'];
   for (const entry of PROVIDER_CATALOG) {
-    for (const field of ['id', 'capabilities', 'tier', 'operators', 'settingsKey']) {
-      ok(entry[field] !== undefined, `${entry.id} declares no ${field}`);
-    }
+    ok(entry.id !== undefined, `${entry.id} declares no id`);
+    ok(entry.capabilities !== undefined, `${entry.id} declares no capabilities`);
+    ok(entry.tier !== undefined, `${entry.id} declares no tier`);
+    ok(entry.operators !== undefined, `${entry.id} declares no operators`);
+    ok(entry.settingsKey !== undefined, `${entry.id} declares no settingsKey`);
     ok(typeof entry.id === 'string' && entry.id.length > 0, 'a catalog entry has an empty id');
     ok(Array.isArray(entry.capabilities) && entry.capabilities.length > 0, `${entry.id} declares no capability`);
     for (const capability of entry.capabilities) {
@@ -396,7 +430,7 @@ async function a22CatalogDeclaresFiveFields() {
   for (const entry of PROVIDER_CATALOG) {
     equal(settingsKeyForProvider(entry.id), entry.settingsKey, `${entry.id} resolves through another settings section`);
     const section = providerSettings(settings, entry.id);
-    ok(section !== null && typeof section === 'object', `${entry.id} resolves to no settings section`);
+    assert(section !== null && typeof section === 'object', `${entry.id} resolves to no settings section`);
     equal(typeof section.enabled, 'boolean', `${entry.id} settings section carries no enabled flag`);
   }
   equal(providerSettings(settings, 'zhihu-site'), settings.zhihu, 'zhihu-site no longer shares the zhihu settings section');
@@ -417,7 +451,9 @@ async function c97TierAndOperatorsDeclared() {
     for (const operator of entry.operators) ok(vocabulary.includes(operator), `${entry.id} declares the unknown operator ${operator}`);
   }
   for (const id of ['keenable', 'exa']) {
-    same(providerEntry(id).operators, ['site', 'date'], `${id} operator declaration changed`);
+    const entry = providerEntry(id);
+    assert(entry !== undefined, `${id} must exist in the provider catalog`);
+    same(entry.operators, ['site', 'date'], `${id} operator declaration changed`);
   }
   same(
     providersWithCapability('search'),
@@ -437,7 +473,7 @@ async function c97TierAndOperatorsDeclared() {
 }
 
 async function c98FallbackListsMatchCatalogTiers() {
-  const tierIds = (tier, capability) =>
+  const tierIds = (tier: string, capability: ProviderCapability) =>
     PROVIDER_CATALOG.filter((entry) => entry.tier === tier && entry.capabilities.includes(capability)).map((entry) => entry.id);
   same(
     paidSearchFallback().slice().sort(),
@@ -459,7 +495,7 @@ async function d5FallbackIdsResolve() {
   for (const list of [paidSearchFallback(), keylessSearchFallback()]) {
     for (const id of list) {
       const entry = providerEntry(id);
-      ok(entry !== undefined, `${id} appears in a fallback list but the catalog does not resolve it`);
+      assert(entry !== undefined, `${id} appears in a fallback list but the catalog does not resolve it`);
       equal(entry.id, id, `the catalog resolves ${id} to another provider`);
     }
   }
@@ -522,7 +558,7 @@ async function d26bCloudFetchOrderFiltersRetiredProviders() {
   same(activeFetchOrder(['anysearch', 'http', 'xhs'], {}), ['http', 'anysearch'], 'retired fetch providers survived');
 }
 
-function fakeFetchProvider(name, calls, body) {
+function fakeFetchProvider(name: string, calls: string[], body: FetchBody) {
   return stubProvider(name, null, {
     async fetch() {
       calls.push(name);
@@ -531,9 +567,9 @@ function fakeFetchProvider(name, calls, body) {
   });
 }
 
-async function runFetchChain(order, bodies, settingsOverrides = {}) {
-  const calls = [];
-  const providers = {};
+async function runFetchChain(order: string[], bodies: Record<string, FetchBody>, settingsOverrides: RouterSettingsFixture = {}) {
+  const calls: string[] = [];
+  const providers: FetchProviders = {};
   for (const name of order) providers[name] = fakeFetchProvider(name, calls, bodies[name]);
   const router = new AutoFetchProvider({
     settings: () =>
@@ -549,7 +585,7 @@ async function runFetchChain(order, bodies, settingsOverrides = {}) {
 }
 
 async function c23WeakSearchBudget() {
-  const calls = [];
+  const calls: string[] = [];
   const router = new AutoSearchProvider({
     settings: () =>
       routerSettings({
@@ -567,7 +603,7 @@ async function c23WeakSearchBudget() {
   const result = await router.search({ query: 'quiet harbor' });
   same(calls, ['keenable', 'anysearch'], 'the weak-result budget is not exactly one extra free provider');
   equal(result.sources.length, 0, 'the all-weak chain did not return the weak result it kept');
-  const single = [];
+  const single: string[] = [];
   const direct = new AutoSearchProvider({
     settings: () => routerSettings({ defaultSearchOrder: ['keenable'], keenable: { enabled: true } }),
     providers: { keenable: fakeSearch({ sources: [], truncated: false }, single, 'keenable') },
@@ -603,7 +639,7 @@ async function c24WeakFetchShapes() {
 }
 
 async function c25WeakNeverEscalatesToPaid() {
-  const calls = [];
+  const calls: string[] = [];
   const router = new AutoSearchProvider({
     settings: () => routerSettings({ defaultSearchOrder: ['keenable', 'tavily'], keenable: { enabled: true }, tavily: { enabled: true } }),
     providers: {
@@ -615,7 +651,7 @@ async function c25WeakNeverEscalatesToPaid() {
   same(calls, ['keenable'], 'a weak result escalated into the paid tail');
   equal(result.sources.length, 0, 'the weak result was replaced instead of returned');
 
-  const errorCalls = [];
+  const errorCalls: string[] = [];
   const overError = new AutoSearchProvider({
     settings: () => routerSettings({ defaultSearchOrder: ['keenable', 'tavily'], keenable: { enabled: true }, tavily: { enabled: true } }),
     providers: {
@@ -637,7 +673,7 @@ async function c25WeakNeverEscalatesToPaid() {
 const TRAIL_KEYS = ['answered', 'capability', 'tried'];
 
 async function c28TrailShapeSnapshot() {
-  const successCalls = [];
+  const successCalls: string[] = [];
   const successSink = recordingSink();
   const successRouter = new AutoSearchProvider({
     settings: () => routerSettings({ defaultSearchOrder: ['keenable'], keenable: { enabled: true } }),
@@ -646,7 +682,9 @@ async function c28TrailShapeSnapshot() {
   });
   await successRouter.search({ query: 'quiet harbor' });
   equal(successSink.trails.length, 1, 'a successful search recorded no trail');
-  same(Object.keys(successSink.trails[0].fields).sort(), TRAIL_KEYS, 'the trail fields changed shape');
+  const successFields = successSink.trails[0]?.fields;
+  assert(successFields !== undefined, 'a successful search must record trail fields');
+  same(Object.keys(successFields).sort(), TRAIL_KEYS, 'the trail fields changed shape');
 
   const terminalSink = recordingSink();
   const terminalRouter = new AutoSearchProvider({
@@ -659,17 +697,19 @@ async function c28TrailShapeSnapshot() {
     },
     debug: terminalSink.debug,
   });
-  let terminalError;
+  let terminalError: unknown;
   try {
     await terminalRouter.search({ query: 'quiet harbor' });
   } catch (error) {
     terminalError = error;
   }
-  equal(terminalError?.code, 'WEB_PRIVATE_URL', 'the terminal error did not escape the search');
+  equal(errorCode(terminalError), 'WEB_PRIVATE_URL', 'the terminal error did not escape the search');
   equal(terminalSink.trails.length, 1, 'a terminal failure recorded no trail');
-  same(Object.keys(terminalSink.trails[0].fields).sort(), TRAIL_KEYS, 'the terminal trail fields changed shape');
-  same(terminalSink.trails[0].fields.tried, ['keenable'], 'the terminal trail did not name the backend that failed');
-  same(terminalSink.trails[0].fields.answered, [], 'the terminal trail named an answerer');
+  const terminalFields = terminalSink.trails[0]?.fields;
+  assert(terminalFields !== undefined, 'a terminal failure must record trail fields');
+  same(Object.keys(terminalFields).sort(), TRAIL_KEYS, 'the terminal trail fields changed shape');
+  same(terminalFields.tried, ['keenable'], 'the terminal trail did not name the backend that failed');
+  same(terminalFields.answered, [], 'the terminal trail named an answerer');
 
   const failedSink = recordingSink();
   const failedRouter = new AutoSearchProvider({
@@ -687,9 +727,11 @@ async function c28TrailShapeSnapshot() {
   });
   await failedRouter.search({ query: 'quiet harbor' }).catch(() => {});
   equal(failedSink.trails.length, 1, 'an exhausted chain recorded no trail');
-  same(Object.keys(failedSink.trails[0].fields).sort(), TRAIL_KEYS, 'the exhausted trail fields changed shape');
-  same(failedSink.trails[0].fields.tried, ['keenable', 'anysearch'], 'the exhausted trail lost a tried backend');
-  same(failedSink.trails[0].fields.answered, [], 'the exhausted trail named an answerer');
+  const failedFields = failedSink.trails[0]?.fields;
+  assert(failedFields !== undefined, 'an exhausted chain must record trail fields');
+  same(Object.keys(failedFields).sort(), TRAIL_KEYS, 'the exhausted trail fields changed shape');
+  same(failedFields.tried, ['keenable', 'anysearch'], 'the exhausted trail lost a tried backend');
+  same(failedFields.answered, [], 'the exhausted trail named an answerer');
 }
 
 async function c34InternalDeadlineDegrades() {
@@ -705,7 +747,7 @@ async function c34InternalDeadlineDegrades() {
     },
   });
   const outcome = await engine.search({ query: 'fan-out budget query' }, controller.signal);
-  ok(outcome !== undefined, 'an internal deadline discarded the settled sources');
+  assert(outcome !== undefined, 'an internal deadline discarded the settled sources');
   same(
     outcome.sources.map((source) => source.url),
     ['https://example.com/a'],
@@ -718,7 +760,7 @@ async function c34InternalDeadlineDegrades() {
   ];
   for (const [name, query, sources] of timedStages) {
     const stageController = new AbortController();
-    const supplementCalls = [];
+    const supplementCalls: string[] = [];
     let tavilySearchCalls = 0;
     const stage = makeEngine({
       settings: () =>
@@ -754,6 +796,7 @@ async function c34InternalDeadlineDegrades() {
       },
     });
     const result = await stage.search({ query, maxResults: 10 }, stageController.signal);
+    assert(result !== undefined, `the internal deadline lost the ${name} main result`);
     same(
       result.sources.map((source) => source.url),
       sources.map((source) => source.url),
@@ -785,6 +828,7 @@ async function c34InternalDeadlineDegrades() {
     },
   });
   const sorted = await ordered.search({ query: 'quiet harbor', maxResults: 10 }, enrichController.signal);
+  assert(sorted !== undefined, 'the internal deadline lost the sorted result');
   same(
     sorted.sources.map((source) => source.url),
     orderedUrls,
@@ -822,13 +866,16 @@ async function c34InternalDeadlineDegrades() {
     },
   });
   const partiallyEnriched = await partial.search({ query: 'quiet harbor', maxResults: 10 }, partialController.signal);
+  assert(partiallyEnriched !== undefined, 'the internal deadline lost the partially enriched result');
   same(
     partiallyEnriched.sources.map((source) => source.url),
     [first.url, second.url],
     'the internal deadline reordered the partially enriched sources',
   );
   ok(
-    partiallyEnriched.sources[0].summary !== firstSummary && partiallyEnriched.sources[0].summary.length > firstSummary.length,
+    partiallyEnriched.sources[0]?.summary !== undefined &&
+      partiallyEnriched.sources[0].summary !== firstSummary &&
+      partiallyEnriched.sources[0].summary.length > firstSummary.length,
     'the internal deadline discarded the completed long summary',
   );
   equal(partiallyEnriched.sources[1].summary, secondSummary, 'the aborted source did not keep its original summary');
@@ -840,6 +887,7 @@ async function c34InternalDeadlineDegrades() {
     },
   });
   const newsSorted = await news.search({ query: '2026年11月 行业新闻', maxResults: 10 });
+  assert(newsSorted !== undefined, 'news search must return a result');
   same(
     newsSorted.sources.map((source) => source.url),
     orderedUrls,
@@ -848,8 +896,12 @@ async function c34InternalDeadlineDegrades() {
 }
 
 async function c37CallerCancellationAtEveryStage() {
-  const readySupplementCalls = [];
-  const stages = [
+  const readySupplementCalls: string[] = [];
+  const stages: Array<{
+    name: string;
+    engine: (controller: AbortController) => ReturnType<typeof makeEngine>;
+    request: WebSearchRequest;
+  }> = [
     {
       name: 'fan-out',
       engine: (controller) =>
@@ -944,20 +996,20 @@ async function c37CallerCancellationAtEveryStage() {
   for (const stage of stages) {
     const controller = new AbortController();
     const engine = stage.engine(controller);
-    let thrown;
+    let thrown: unknown;
     try {
       await engine.search(stage.request, controller.signal);
     } catch (error) {
       thrown = error;
     }
-    equal(thrown?.code, 'WEB_ABORTED', `caller cancellation was swallowed at the ${stage.name} stage`);
+    equal(errorCode(thrown), 'WEB_ABORTED', `caller cancellation was swallowed at the ${stage.name} stage`);
   }
   equal(readySupplementCalls.length, 0, 'caller cancellation during provider readiness still started a supplement');
 }
 
 async function c35FastHeadBudget() {
-  const calls = [];
-  const seenSecond = [];
+  const calls: string[] = [];
+  const seenSecond: Array<{ name: string; timeoutMs: number } | undefined> = [];
   const router = new AutoSearchProvider({
     settings: () =>
       routerSettings({
@@ -986,12 +1038,12 @@ async function c35FastHeadBudget() {
   ok(elapsed < 120, `the head provider was allowed to run ${elapsed} ms, so it did not get the halved budget`);
   equal(seenSecond.length, 1, 'the provider after the head was not called');
   same(seenSecond[0], { name: 'tavily', timeoutMs: 60 }, 'the fallback provider did not receive the head budget under the head name');
-  ok(seenSecond[0].name !== 'exa', 'the second provider received a head budget of its own instead of the full per-provider timeout');
+  ok(seenSecond[0]?.name !== 'exa', 'the second provider received a head budget of its own instead of the full per-provider timeout');
 }
 
 async function c35bFloorProviderKeepsCallerSignal() {
   const caller = new AbortController();
-  const received = [];
+  const received: Array<AbortSignal | undefined> = [];
   const router = new AutoSearchProvider({
     settings: () =>
       routerSettings({
@@ -1047,7 +1099,7 @@ async function c36DeadlineConstantsAndDateBounds() {
   ok(internalDeadlineMs({ requestTimeoutMs: 60_000 }) < HOST_TOOL_DEADLINE_MS, 'a search may outlive the host tool deadline');
 
   for (const query of ['after:2026-11-01 node 新闻', 'before:2026-11-01 node 新闻']) {
-    const calls = [];
+    const calls: string[] = [];
     const router = new AutoSearchProvider({
       settings: () =>
         qualitySettings({
@@ -1085,11 +1137,11 @@ async function d15RemainingMsFloor() {
   ok(remainingMs(now + 5_000, now) > 4_000, 'a live budget is not reported in milliseconds');
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const SEARCH_PROVIDERS = ['anysearch', 'keenable', 'tavily', 'exa', 'firecrawl', 'crawl4ai'];
 
-function failingSearchProviders(called, attemptMs = 0) {
-  const providers = {};
+function failingSearchProviders(called: string[], attemptMs = 0) {
+  const providers: Record<string, StubProvider> = {};
   for (const name of SEARCH_PROVIDERS) {
     providers[name] = stubProvider(name, async () => {
       called.push(name);
@@ -1100,7 +1152,7 @@ function failingSearchProviders(called, attemptMs = 0) {
   return providers;
 }
 
-function searchSettings(overrides = {}) {
+function searchSettings(overrides: RouterSettingsFixture = {}) {
   return routerSettings({
     searchMode: 'quality',
     chineseSearchOrder: SEARCH_PROVIDERS,
@@ -1111,24 +1163,24 @@ function searchSettings(overrides = {}) {
 
 async function c186SearchHandsInternalDeadlineToRunner() {
   const attemptMs = 250;
-  const called = [];
+  const called: string[] = [];
   const router = new AutoSearchProvider({
     settings: () => searchSettings({ requestTimeoutMs: attemptMs, fastMaxFallbacks: 4 }),
     providers: failingSearchProviders(called, attemptMs),
   });
-  let thrown;
+  let thrown: unknown;
   try {
     await router.search({ query: 'quiet harbor' });
   } catch (error) {
     thrown = error;
   }
-  equal(thrown?.code, 'WEB_PROVIDER_ERROR', 'the exhausted fast chain did not surface the provider error');
+  equal(errorCode(thrown), 'WEB_PROVIDER_ERROR', 'the exhausted fast chain did not surface the provider error');
   ok(called.length < SEARCH_PROVIDERS.length, `the chain tried all ${called.length} providers after its internal budget expired`);
 }
 
 async function c187FastFallbackCapStandsAlone() {
-  const attempts = async (primary, maxFallbacks) => {
-    const called = [];
+  const attempts = async (primary: string, maxFallbacks: number) => {
+    const called: string[] = [];
     const router = new AutoSearchProvider({
       settings: () =>
         searchSettings({
@@ -1164,12 +1216,12 @@ function hangingFetch(_url: Parameters<typeof fetch>[0], init?: RequestInit): Pr
   });
 }
 
-async function realtimeOutcome(signal) {
+async function realtimeOutcome(signal: AbortSignal) {
   try {
     const result = await realtimeSearch('北京天气', { requestTimeoutMs: 30_000 }, signal);
     return result === undefined ? 'undefined' : `sources:${result.sources.length}`;
   } catch (error) {
-    return `threw:${error.code ?? error.name}`;
+    return `threw:${errorCode(error) ?? (error instanceof Error ? error.name : String(error))}`;
   }
 }
 
@@ -1195,8 +1247,8 @@ async function c188RealtimeDistinguishesInternalDeadlineFromCancel() {
 }
 
 async function c191FallbackCapCountsOnlyRealAttempts() {
-  const called = [];
-  const heads = [];
+  const called: string[] = [];
+  const heads: Array<{ name: string; timeoutMs: number } | undefined> = [];
   const router = new AutoSearchProvider({
     settings: () =>
       searchSettings({
@@ -1239,7 +1291,7 @@ async function c191FallbackCapCountsOnlyRealAttempts() {
 
 async function c192DefaultConfigHonorsFastFallbackCap() {
   const names = SEARCH_PROVIDERS;
-  const called = [];
+  const called: string[] = [];
   const settings = {
     ...resolveSettings({}),
     searchMode: 'fast',
@@ -1251,19 +1303,19 @@ async function c192DefaultConfigHonorsFastFallbackCap() {
     searchCacheMaxEntries: 0,
   };
   const router = new AutoSearchProvider({ settings: () => settings, providers: failingSearchProviders(called) });
-  let thrown;
+  let thrown: unknown;
   try {
     await router.search({ query: 'quiet harbor' });
   } catch (error) {
     thrown = error;
   }
-  equal(thrown?.code, 'WEB_PROVIDER_ERROR', 'the capped fast chain did not surface the provider error');
+  equal(errorCode(thrown), 'WEB_PROVIDER_ERROR', 'the capped fast chain did not surface the provider error');
   equal(typeof settings.fastMaxFallbacks, 'number', 'the shipped default lost its fast fallback cap');
   same(called, names.slice(0, 2), 'the default fast cap did not stop after the primary and one fallback');
 }
 
 async function c189DirectHttpPrecedesCloudFetch() {
-  const routes = [];
+  const routes: string[] = [];
   const providers: FetchProviders = {};
   for (const name of ['http', 'exa']) {
     providers[name] = fetchProviderFixture(name, async (request) => {
@@ -1294,7 +1346,7 @@ async function c189DirectHttpPrecedesCloudFetch() {
 }
 
 async function d34EnrichmentFetcherUsesDefaultOrder() {
-  const response = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  const response = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
   const config = {
     searchMode: 'quality',
     fetchMode: 'clean',
@@ -1317,21 +1369,23 @@ async function d34EnrichmentFetcherUsesDefaultOrder() {
     ['POST', 'https://api.anysearch.com/v1/search', null],
     ['POST', 'https://api.anysearch.com/v1/extract', 'https://93.184.216.34/article'],
   ];
-  const assertCalls = (calls, label) => {
+  const assertCalls = (calls: RecordedFetchCall[], label: string) => {
     same(
       calls.map(({ method, url, body }) => [method, url, body?.url ?? null]),
       expectedCalls,
       `the enrichment fetcher did not follow the exact clean-mode fetch sequence for ${label}`,
     );
   };
-  const run = async (abortAtExtract) => {
+  const run = async (abortAtExtract: boolean) => {
     const controller = new AbortController();
-    let extractSignal;
+    let extractSignal: AbortSignal | null | undefined;
     const recorded = await withRecordingFetch(
       async () => {
         const { search } = mountPlugin({ config, credentials: { resolve: async () => undefined } });
+        const auto = search.get('auto');
+        assert(auto?.search !== undefined, 'auto search provider must be registered');
         try {
-          const result = await search.get('auto').search({ query: 'deepseek harness', maxResults: 1 }, controller.signal);
+          const result = await auto.search({ query: 'deepseek harness', maxResults: 1 }, controller.signal);
           return { result, error: undefined };
         } catch (error) {
           return { result: undefined, error };
@@ -1367,7 +1421,7 @@ async function d34EnrichmentFetcherUsesDefaultOrder() {
   const normal = await run(false);
   assertCalls(normal.calls, 'the normal path');
   equal(normal.error, undefined, 'the normal enrichment search failed');
-  ok(normal.result !== undefined, 'the normal enrichment search returned no result');
+  assert(normal.result !== undefined, 'the normal enrichment search returned no result');
   same(
     normal.result.sources.map((source) => source.url),
     ['https://93.184.216.34/article'],
@@ -1382,14 +1436,17 @@ async function d34EnrichmentFetcherUsesDefaultOrder() {
   const aborted = await run(true);
   assertCalls(aborted.calls, 'the aborted path');
   equal(aborted.extractSignal?.aborted, true, 'the caller cancellation did not reach the enrichment fetch signal');
-  equal(aborted.error?.code, 'WEB_ABORTED', 'the public enrichment search did not report the expected cancellation');
+  equal(errorCode(aborted.error), 'WEB_ABORTED', 'the public enrichment search did not report the expected cancellation');
 }
 async function c41RetainedOperatorVocabulary() {
   const ids: string[] = PROVIDER_CATALOG.map((entry) => entry.id);
   for (const retired of ['aihot', 'bing', 'github', 'bilibili', 'x', 'xhs']) {
     equal(ids.includes(retired), false, `${retired} remains in the operator catalog`);
   }
-  const declared = new Set(PROVIDER_CATALOG.flatMap((entry) => entry.operators));
+  const declared = new Set<string>();
+  for (const entry of PROVIDER_CATALOG) {
+    for (const operator of entry.operators) declared.add(operator);
+  }
   for (const operator of ['site', 'lang', 'date', 'language', 'news']) {
     equal(declared.has(operator), true, `${operator} is declared by no retained provider`);
   }
@@ -1401,7 +1458,7 @@ async function c42ZhihuHostRouting() {
   for (const host of ['notzhihu.com', 'zhihu.com.evil.com', 'zhihu.co', 'example.com', '', undefined]) {
     ok(isZhihuHost(host) === false, `${host} is wrongly read as a Zhihu host`);
   }
-  const runZhihuSearch = async (query, settings = ZHIHU_SETTINGS) => {
+  const runZhihuSearch = async (query: string, settings = ZHIHU_SETTINGS) => {
     const run = await withRecordingFetch(
       async (calls) => {
         const provider = new ZhihuProvider({ settings, resolveKey: fakeResolveKey() });
@@ -1437,7 +1494,7 @@ async function c42ZhihuHostRouting() {
     const settings = ZHIHU_SETTINGS();
     const { calls } = await runZhihuSearch(`site:${host} node timeout`, () => settings);
     const global = calls.find((call) => new URL(call.url).pathname.endsWith('/global_search'));
-    ok(global !== undefined, `site:${host} left global search, so the suffix match is too loose`);
+    assert(global !== undefined, `site:${host} left global search, so the suffix match is too loose`);
     equal(new URL(global.url).searchParams.get('Filter'), expected, `site:${host} built the wrong host filter`);
     equal(new URL(global.url).searchParams.get('Query'), 'node timeout', `site:${host} left the operators in the query text`);
   }
@@ -1482,6 +1539,7 @@ async function c43KeenableExaOperators() {
       { responder: () => new Response(lookalike, { status: 200, headers: { 'content-type': 'application/json' } }) },
     );
     const body = run.value.calls[0].body;
+    assert(body !== undefined, `${name} must send a JSON body`);
     equal(body.query, 'deepseek', `${name} left an operator it translated in the query text`);
     same(
       run.value.result.sources.map((source) => source.url),
@@ -1504,40 +1562,44 @@ async function c43KeenableExaOperators() {
 
 async function c44OperatorStrippingAtEveryConstructionPoint() {
   const probe = 'deepseek site:example.com lang:zh after:2026-01-01 before:2026-06-30';
+  const bodyQuery = (call: RecordedFetchCall): unknown => {
+    assert(call.body !== undefined, 'search request must carry a JSON body');
+    return call.body.query;
+  };
   const points: OperatorPoint[] = [
     {
       name: 'anysearch.search',
-      run: () => rawProvider('anysearch').search({ query: probe, maxResults: 5 }),
-      payload: (call) => call.body.query,
+      run: () => rawSearch('anysearch', { query: probe, maxResults: 5 }),
+      payload: bodyQuery,
       translated: [],
     },
     {
       name: 'keenable.search',
-      run: () => rawProvider('keenable').search({ query: probe, maxResults: 5 }),
-      payload: (call) => call.body.query,
+      run: () => rawSearch('keenable', { query: probe, maxResults: 5 }),
+      payload: bodyQuery,
       translated: ['site', 'date'],
     },
     {
       name: 'tavily.search',
-      run: () => rawProvider('tavily').search({ query: probe, maxResults: 5 }),
-      payload: (call) => call.body.query,
+      run: () => rawSearch('tavily', { query: probe, maxResults: 5 }),
+      payload: bodyQuery,
       translated: ['site', 'lang', 'date'],
     },
     {
       name: 'tavily.searchWithDomains',
-      run: () => rawProvider('tavily').searchWithDomains({ query: 'deepseek site:github.com', maxResults: 3 }, ['github.com']),
-      payload: (call) => call.body.query,
+      run: () => rawSearchWithDomains('tavily', { query: 'deepseek site:github.com', maxResults: 3 }, ['github.com']),
+      payload: bodyQuery,
       translated: ['site'],
     },
     {
       name: 'firecrawl.search',
-      run: () => rawProvider('firecrawl').search({ query: probe, maxResults: 5 }),
-      payload: (call) => call.body.query,
+      run: () => rawSearch('firecrawl', { query: probe, maxResults: 5 }),
+      payload: bodyQuery,
       translated: ['site', 'lang', 'date'],
     },
     {
       name: 'tinyfish.search',
-      run: () => rawProvider('tinyfish').search({ query: probe, maxResults: 5 }),
+      run: () => rawSearch('tinyfish', { query: probe, maxResults: 5 }),
       payload: (call) => new URL(call.url).searchParams.get('query'),
       translated: ['site', 'lang', 'date'],
     },
@@ -1626,7 +1688,7 @@ const PROBES = {
   news: 'DeepSeek 最新 发布 新闻',
 };
 
-const OPERATOR_WIRE = {
+const OPERATOR_WIRE: Partial<Record<string, Partial<Record<string, OperatorWireRow>>>> = {
   anysearch: { language: { probe: PROBES.language, field: 'language', value: 'zh' } },
   keenable: {
     site: { probe: PROBES.site, field: 'site', value: 'example.com' },
@@ -1663,19 +1725,21 @@ const OPERATOR_WIRE = {
 };
 
 async function c46DeclaredOperatorReachesRequest() {
-  for (const kind of ['site', 'date', 'lang', 'language', 'news']) {
-    const declaring = PROVIDER_CATALOG.filter((entry) => entry.operators.includes(kind));
+  const operatorKinds: readonly OperatorVocabulary[] = ['site', 'date', 'lang', 'language', 'news'];
+  for (const kind of operatorKinds) {
+    const declaring = PROVIDER_CATALOG.filter((entry) => entry.operators.some((operator) => operator === kind));
     ok(declaring.length > 0, `no provider declares the ${kind} operator, so the map is stale`);
     for (const entry of declaring) {
       const row = OPERATOR_WIRE[entry.id]?.[kind];
-      ok(row !== undefined, `${entry.id} declares ${kind} but the wire map has no row for it`);
+      assert(row !== undefined, `${entry.id} declares ${kind} but the wire map has no row for it`);
       if (entry.id === 'exa') {
-        ok(row.applied === false, `Exa row for ${kind} must be marked as unsupported`);
+        ok('applied' in row && row.applied === false, `Exa row for ${kind} must be marked as unsupported`);
         continue;
       }
+      assert('field' in row && 'value' in row, `${entry.id} ${kind} row must declare field and value`);
       const run = await withRecordingFetch(
         async (calls) => {
-          await rawProvider(entry.id).search({ query: row.probe, maxResults: 5 });
+          await rawSearch(entry.id, { query: row.probe, maxResults: 5 });
           return calls;
         },
         { responder: () => new Response(JSON_BODY, { status: 200, headers: { 'content-type': 'application/json' } }) },
@@ -1705,6 +1769,7 @@ async function c45SingleDateBoundaryImplementation() {
 async function c47RetiredSiteAdaptersFallThrough() {
   for (const table of [SEARCH_ROLES.zh, SEARCH_ROLES.en]) {
     for (const row of Object.values(table)) {
+      assert(row !== undefined, 'search role rows must be defined');
       ok(!row.quality.includes('x'), 'X joined a quality role row');
       ok(!row.quality.includes('xhs'), 'Xiaohongshu joined a quality role row');
       for (const retired of ['aihot', 'bing', 'bilibili', 'github']) {
@@ -1733,17 +1798,16 @@ async function c47RetiredSiteAdaptersFallThrough() {
   equal(Object.hasOwn(DEFAULT_SETTINGS, 'xTools'), false, 'removed X settings still exist');
   equal(Object.hasOwn(DEFAULT_SETTINGS, 'xhsTools'), false, 'removed Xiaohongshu settings still exist');
 
-  const makeRouter = (mode) => {
+  const makeRouter = (mode: string) => {
     const trails = recordingSink();
-    const requests = [];
-    const recordingProvider = (name, result) => {
+    const requests: Array<{ name: string; request: WebSearchRequest }> = [];
+    const recordingProvider = (name: string, result: WebSearchResult) => {
       const provider = fakeSearch(result, [], name);
-      const search = provider.search as unknown as (request: WebSearchRequest, signal?: AbortSignal) => Promise<WebSearchResult>;
       return {
         ...provider,
-        async search(request, signal) {
+        async search(request: WebSearchRequest, signal?: AbortSignal) {
           requests.push({ name, request });
-          return search(request, signal);
+          return provider.search(request, signal);
         },
       };
     };
@@ -1774,7 +1838,8 @@ async function c47RetiredSiteAdaptersFallThrough() {
       }),
     };
   };
-  const tried = (sink) => sink.trails.find((trail) => trail.fields?.capability === 'search')?.fields.tried ?? [];
+  const tried = (sink: ReturnType<typeof recordingSink>) =>
+    sink.trails.find((trail) => trail.fields?.capability === 'search')?.fields?.tried ?? [];
   for (const query of ['site:x.com AI', 'site:xiaohongshu.com AI']) {
     const { router, trails, requests } = makeRouter('fast');
     await router.search({ query });
@@ -1824,17 +1889,17 @@ async function c51FirecrawlDateShapes() {
     data: { web: [{ title: 'F', url: 'https://f.example/', description: 'description' }] },
   });
   equal(mapped.sources[0].snippet, 'description', 'a web result lost its description');
-  let threw;
+  let threw: unknown;
   try {
     mapFirecrawlSearch({ success: false, error: 'bad request' });
   } catch (error) {
     threw = error;
   }
-  ok(threw !== undefined && /bad request/u.test(threw.message), 'a failed Firecrawl envelope no longer throws its message');
+  ok(threw !== undefined && /bad request/u.test(errorText(threw)), 'a failed Firecrawl envelope no longer throws its message');
 }
 
 async function c52ResearchDepthDerivation() {
-  const scenarios = [
+  const scenarios: Array<[string, boolean]> = [
     ['2026年11月 AI 行业新闻', false],
     ['DeepSeek Harness 最新版本', false],
     ['BGE 向量模型怎么用', true],
@@ -1858,7 +1923,7 @@ async function c52ResearchDepthDerivation() {
 }
 
 async function officialDocsRow({ queryHits, hasOfficialSource, withSite, withDate }: OfficialDocsInput, options: OfficialDocsOptions = {}) {
-  const supplement = [];
+  const supplement: string[] = [];
   const query = `${queryHits ? 'node.js fs promises' : 'quiet harbor'}${withSite ? ' site:example.com' : ''}${withDate ? ' after:2026-01-01' : ''}`;
   const sources =
     options.sources ??
@@ -1918,8 +1983,20 @@ async function c48OfficialDocsFourConditions() {
   equal(deprecated.length, 1, 'a deprecated Node.js page counted as an existing official source');
 }
 
-async function newsFreshnessRow({ enabled, isNews, isAi, withDate, freshCount }) {
-  const supplement = [];
+async function newsFreshnessRow({
+  enabled,
+  isNews,
+  isAi,
+  withDate,
+  freshCount,
+}: {
+  enabled: boolean;
+  isNews: boolean;
+  isAi: boolean;
+  withDate: boolean;
+  freshCount: number;
+}) {
+  const supplement: string[] = [];
   const base = isNews ? (isAi ? '2026年11月 AI 行业新闻' : '2026年11月 行业新闻') : 'quiet harbor';
   const query = `${base}${withDate ? ' after:2026-01-01' : ''}`;
   const publishedAt = new Date().toISOString();
@@ -1973,9 +2050,9 @@ async function c49NewsFreshnessFiveGates() {
 
   const publishedAt = new Date().toISOString();
   const supplementUrl = 'https://www.sohu.com/a/fresh';
-  const fresh = (url, extra = {}) => sourceAt(url, { publishedAt, ...extra });
+  const fresh = (url: string, extra: Record<string, unknown> = {}) => sourceAt(url, { publishedAt, ...extra });
   const runCase = async ({ query, groups, languageRouting = false }: NewsCaseInput) => {
-    const calls = [];
+    const calls: string[] = [];
     let tavilyCalls = 0;
     const settings = () =>
       qualitySettings({
@@ -2013,6 +2090,7 @@ async function c49NewsFreshnessFiveGates() {
       anysearch: [fresh('https://www.sohu.com/a/story#fragment')],
     },
   });
+  assert(duplicate.outcome !== undefined, 'the news supplement query must return a result');
   equal(duplicate.calls.length, 1, 'two normalized news URLs did not trigger the supplement');
   same(
     duplicate.outcome.sources.map((source) => source.url),
@@ -2072,7 +2150,7 @@ async function c50SupplementFailuresDegrade() {
     },
   });
   const kept = await officialFailing.search({ query: 'node.js fs promises', maxResults: 10 });
-  ok(kept !== undefined, 'a failing official-docs supplement discarded the whole search');
+  assert(kept !== undefined, 'a failing official-docs supplement discarded the whole search');
   same(
     kept.sources.map((source) => source.url),
     ['https://stackoverflow.com/questions/1'],
@@ -2089,6 +2167,7 @@ async function c50SupplementFailuresDegrade() {
     },
   });
   const news = await newsFailing.search({ query: '2026年11月 行业新闻', maxResults: 10 });
+  assert(news !== undefined, 'a failing news supplement discarded the whole search');
   same(
     news.sources.map((source) => source.url),
     ['https://www.sohu.com/a/free'],
@@ -2122,6 +2201,7 @@ async function c55SiteRecheckAndSupplementTrail() {
     },
   });
   const outcome = await dropping.search({ query: 'deepseek harness site:github.com', maxResults: 10 });
+  assert(outcome !== undefined, 'site filtering must return a result');
   same(
     outcome.sources.map((source) => source.url),
     ['https://github.com/deepseek-ai/DeepSeek-V3', 'https://github.com/deepseek-ai/DeepSeek-R1'],
@@ -2139,10 +2219,10 @@ async function c55SiteRecheckAndSupplementTrail() {
   ok(narrowed?.content?.includes('站外') === true, 'a fully filtered site: result dropped the exclusion explanation');
 
   const runOfficialDocsTrail = async (
-    supplementSources,
-    settingsOverrides = {},
+    supplementSources: TestSource[],
+    settingsOverrides: RouterSettingsFixture = {},
     firstSourceUrl = 'https://stackoverflow.com/questions/8752138',
-  ) => {
+  ): Promise<TrailFields> => {
     const sink = recordingSink();
     const engine = makeEngine({
       settings: () => qualitySettings({ officialDocsEnabled: true, ...settingsOverrides }),
@@ -2157,7 +2237,9 @@ async function c55SiteRecheckAndSupplementTrail() {
       debug: sink.debug,
     });
     await engine.search({ query: 'node.js fs promises', maxResults: 10 });
-    return sink.trails.find((trail) => trail.fields?.capability === 'search').fields;
+    const trail = sink.trails.find((entry) => entry.fields?.capability === 'search');
+    assert(trail?.fields !== undefined, 'the official-docs search must record trail fields');
+    return trail.fields;
   };
   const emptyTrail = await runOfficialDocsTrail([]);
   same(emptyTrail.tried, ['keenable', 'official-docs'], 'a supplement that ran and found nothing left the trail');
@@ -2196,6 +2278,7 @@ async function d18ProviderOrder() {
   const settings = () => qualitySettings({ newsFreshnessEnabled: false, officialDocsEnabled: false });
   for (const query of ['quiet harbor', 'industry news']) {
     const result = await makeEngine({ settings, providers }).search({ query, maxResults: urls.length });
+    assert(result !== undefined, `${query} must return a result`);
     same(
       result.sources.map(({ url }) => url),
       urls,
@@ -2205,6 +2288,7 @@ async function d18ProviderOrder() {
   const extra = ['https://example.org/a?utm_source=test', 'https://other.example/2'];
   const anysearch = fakeSearch({ sources: extra.map((url) => sourceAt(url)), truncated: false }, [], 'anysearch');
   const merged = await makeEngine({ settings, providers: { ...providers, anysearch } }).search({ query: 'quiet harbor', maxResults: 4 });
+  assert(merged !== undefined, 'the merged search must return a result');
   same(
     merged.sources.map(({ url }) => url),
     [extra[0], extra[1], urls[1], urls[2]],
@@ -2222,6 +2306,7 @@ async function d19TruncatedFromCandidateCount() {
       fetcher: enrichEnabled ? { fetch: async () => ({ body: { kind: 'text', content: 'short' } }) } : undefined,
     });
     const outcome = await engine.search({ query: 'quiet harbor', maxResults: 5 });
+    assert(outcome !== undefined, 'the truncated search must return a result');
     equal(outcome.sources.length, 5, 'the engine returned the wrong number of sources');
     equal(outcome.truncated, true, `truncated is not derived from candidates > target (enrichEnabled=${enrichEnabled})`);
   }
@@ -2232,10 +2317,11 @@ async function d19TruncatedFromCandidateCount() {
     },
   });
   const outcome = await few.search({ query: 'quiet harbor', maxResults: 5 });
+  assert(outcome !== undefined, 'the untruncated search must return a result');
   equal(outcome.truncated, false, 'a result set under the target is still reported as truncated');
 }
 
-function prose(count) {
+function prose(count: number) {
   return Array.from({ length: count }, (_, index) => `The orbital station log entry number ${index} recorded the daily supply run.`).join(
     '\n',
   );
@@ -2272,8 +2358,10 @@ async function d23EnrichmentThresholds() {
     fetcher: pageFetcher(prose(60)),
     now: Date.now(),
   });
-  ok(first[0].summary !== 'old', 'a long body no longer replaces the summary at all');
-  const sameLength = 'y'.repeat(first[0].summary.length);
+  const firstSummary = first[0]?.summary;
+  assert(firstSummary !== undefined, 'a long body must produce a summary');
+  ok(firstSummary !== 'old', 'a long body no longer replaces the summary at all');
+  const sameLength = 'y'.repeat(firstSummary.length);
   const equalLength = await enrichSources({
     sources: [sourceAt('https://freshgreens.net/log', { title: 'Garden log', summary: sameLength })],
     query: 'quiet harbor',
@@ -2282,7 +2370,7 @@ async function d23EnrichmentThresholds() {
     now: Date.now(),
   });
   ok(equalLength[0].summary === sameLength, 'a summary of equal length replaced the original, so the rule is not strictly-longer');
-  const requested = [];
+  const requested: string[] = [];
   const pages = [599, 600, 601].map((length) => sourceAt(`https://freshgreens.net/${length}`, { summary: 'x'.repeat(length) }));
   const results = await enrichSources({
     sources: pages,
@@ -2308,8 +2396,9 @@ async function d23EnrichmentThresholds() {
     fetcher: pageFetcher(prose(400)),
     now: Date.now(),
   });
+  const nanSummary = nanBound[0]?.summary;
   ok(
-    nanBound[0].summary !== 'old' && nanBound[0].summary.length <= 1_500,
+    nanSummary !== undefined && nanSummary !== 'old' && nanSummary.length <= 1_500,
     'a NaN min bound must fall back to the module default: every NaN comparison is false, so an untruncated summary would pass the acceptance ladder and overwrite the provider summary',
   );
 }
@@ -2332,6 +2421,7 @@ async function c82RoleTablesResolveRetainedProviders() {
   const searchProviders = providersWithCapability('search');
   for (const table of [SEARCH_ROLES.zh, SEARCH_ROLES.en]) {
     for (const row of Object.values(table)) {
+      assert(row !== undefined, 'search role rows must be defined');
       for (const id of row.quality) {
         ok(providerEntry(id) !== undefined, `${id} sits in a quality role row without a catalog entry`);
         ok(searchProviders.includes(id), `${id} sits in a quality role row but cannot search`);
@@ -2363,7 +2453,7 @@ async function c83ChineseRowsKeepZhihu() {
 }
 
 async function c84DefaultOrdersEndWithPaidTail() {
-  const tails = {
+  const tails: Record<string, readonly string[]> = {
     chineseSearchOrder: paidSearchFallback(),
     defaultSearchOrder: paidSearchFallback(),
     fetchOrder: paidFetchFallback(),
@@ -2372,10 +2462,12 @@ async function c84DefaultOrdersEndWithPaidTail() {
   const fetchProviders = providersWithCapability('fetch');
   for (const [key, order] of Object.entries(DEFAULT_SEARCH_ORDERS)) {
     const tail = tails[key];
+    assert(tail !== undefined, `${key} must declare a paid tail`);
     same(Object.keys(tails), Object.keys(DEFAULT_SEARCH_ORDERS), `${key} has no declared paid tail`);
     same(order.slice(-tail.length).toSorted(), tail.toSorted(), `${key} does not end with its catalog paid tail`);
     for (const id of order.slice(0, -tail.length)) {
-      ok(['free', 'keyless'].includes(providerEntry(id)?.tier), `${key} puts ${id} (tier ${providerEntry(id)?.tier}) before the paid tail`);
+      const tier = providerEntry(id)?.tier;
+      ok(tier !== undefined && ['free', 'keyless'].includes(tier), `${key} puts ${id} (tier ${tier}) before the paid tail`);
     }
   }
   for (const id of DEFAULT_SEARCH_ORDERS.fetchOrder) ok(fetchProviders.includes(id), `${id} in fetchOrder cannot fetch`);
@@ -2398,8 +2490,8 @@ async function c86OrdersDeriveFromRoleTable() {
   const resolved = resolveSettings();
   equal(resolved.searchMode, 'auto', 'the default search mode moved away from auto');
   equal(resolved.fetchOrder[0], 'http', 'public pages should try direct HTTP first');
-  const called = [];
-  const providers = {};
+  const called: string[] = [];
+  const providers: Record<string, StubProvider> = {};
   for (const entry of PROVIDER_CATALOG) {
     providers[entry.id] = stubProvider(entry.id, async () => {
       called.push(entry.id);
@@ -2415,8 +2507,8 @@ async function c86OrdersDeriveFromRoleTable() {
 }
 
 async function c87SixCellOrderTable() {
-  const called = [];
-  const make = (settings) =>
+  const called: string[] = [];
+  const make = (settings: RouterSettings) =>
     new AutoSearchProvider({
       settings: () => settings,
       providers: {
@@ -2434,14 +2526,14 @@ async function c87SixCellOrderTable() {
     exa: { enabled: true },
     tavily: { enabled: true },
   };
-  const cell = async (label, settings, query, expectedFirst) => {
+  const cell = async (label: string, settings: RouterSettings, query: string, expectedFirst: string) => {
     called.length = 0;
     await make({ ...settings, ...providerSettingsFor }).search({ query });
     same(called.slice(0, 1), [expectedFirst], `the ${label} cell routed to the wrong provider chain`);
   };
   const settingsOrders = ['keenable', 'anysearch'];
   const flippedSearches = ['anysearch', 'zhihu'];
-  const cells = [
+  const cells: Array<[string, RouterSettings, string, string]> = [
     [
       'fast / intentRouting off / Chinese',
       routerSettings({ searchMode: 'fast', intentRouting: false, chineseSearchOrder: settingsOrders, defaultSearchOrder: flippedSearches }),
@@ -2496,7 +2588,7 @@ async function c90RoutingIsPure() {
     { ...resolveSettings(), intentRouting: false },
   ];
   const queries = ['DeepSeek 插件开发', '怎么评价 DeepSeek', '2026年11月 AI 最新新闻', 'Node.js fetch timeout', 'USD CNY exchange rate'];
-  const outputs = (query, settings) => {
+  const outputs = (query: string, settings: RouterSettings) => {
     const intent = classifyIntent(query, Date.now());
     return { intent, fastOrder: fastOrder(query, settings, intent), qualityPair: qualityPair(query, intent) };
   };
@@ -2504,7 +2596,7 @@ async function c90RoutingIsPure() {
     const pristine = JSON.stringify(settings);
     const snapshot = queries.map((query) => outputs(query, settings));
     equal(JSON.stringify(settings), pristine, 'routing mutated the settings it was handed');
-    return JSON.parse(JSON.stringify(snapshot));
+    return structuredClone(snapshot);
   });
   const originalNow = Date.now;
   const originalRandom = Math.random;
@@ -2565,7 +2657,7 @@ async function c91TechnicalVocabulary() {
 
 async function c580AutoAvailabilityUsesEnabledProviders() {
   const ids = ['anysearch', 'keenable', 'exa', 'tinyfish', 'crawl4ai'];
-  const makeRouter = (enabledId) => {
+  const makeRouter = (enabledId: string) => {
     const providers = Object.fromEntries(
       ids.map((id) => [
         id,
@@ -2592,13 +2684,13 @@ async function c580AutoAvailabilityUsesEnabledProviders() {
   equal(makeRouter('none').available(), false, 'auto search must stay unavailable when every search provider is disabled');
 }
 
-function qualityProviderSettings(enabledIds) {
+function qualityProviderSettings(enabledIds: string[]) {
   const enabledKeys = new Set(enabledIds.map((id) => settingsKeyForProvider(id)));
   const keys = [...new Set(providersWithCapability('search').map((id) => settingsKeyForProvider(id)))];
   return Object.fromEntries(keys.map((key) => [key, { enabled: enabledKeys.has(key) }]));
 }
 
-function qualitySearchStubs(calls) {
+function qualitySearchStubs(calls: string[]) {
   return Object.fromEntries(
     providersWithCapability('search').map((id, index) => [
       id,
@@ -2607,7 +2699,7 @@ function qualitySearchStubs(calls) {
   );
 }
 
-function onlyQualitySearchSettings(enabledIds, overrides = {}) {
+function onlyQualitySearchSettings(enabledIds: string[], overrides: RouterSettingsFixture = {}) {
   return qualitySettings({
     intentRouting: true,
     languageRouting: true,
@@ -2616,8 +2708,8 @@ function onlyQualitySearchSettings(enabledIds, overrides = {}) {
   });
 }
 
-async function qualityTechnicalSearch(enabledIds, overrides = {}) {
-  const calls = [];
+async function qualityTechnicalSearch(enabledIds: string[], overrides: RouterSettingsFixture = {}) {
+  const calls: string[] = [];
   const outcome = await makeEngine({
     settings: () => onlyQualitySearchSettings(enabledIds, overrides),
     providers: qualitySearchStubs(calls),

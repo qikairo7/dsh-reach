@@ -755,6 +755,7 @@ const releaseOnly = "steps.version.outputs.action == 'release'";
 const publishInput = "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish || 'false' }}";
 const packEnv = { PACK_DIR: '${{ runner.temp }}/pack' };
 const tarball = '${{ steps.pack.outputs.tarball }}';
+const DSHQ_COMMAND = 'node scripts/verify-dshq.js --tarball "$TARBALL"';
 const releaseEnv = {
   PREV_TAG: '${{ steps.version.outputs.prev }}',
   SHA: '${{ steps.target.outputs.sha }}',
@@ -793,6 +794,11 @@ const publishCommands: Record<string, StepExpectation> = {
     env: packEnv,
     run: 'set -euo pipefail\n(cd "$PACK_DIR" && sha256sum -- *.tgz > SHA256SUMS)\ncat "$PACK_DIR/SHA256SUMS"',
   },
+  dshq: {
+    if: prepare,
+    run: DSHQ_COMMAND,
+    env: { TARBALL: tarball },
+  },
   preflight: {
     if: prepare,
     run: 'node scripts/publish-release.js preflight "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR" "$TARBALL"',
@@ -802,6 +808,9 @@ const publishCommands: Record<string, StepExpectation> = {
     if: releaseOnly,
     env: {
       GH_TOKEN: '${{ github.token }}',
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'credential.https://github.com.helper',
+      GIT_CONFIG_VALUE_0: '!gh auth git-credential',
       EVENT: '${{ github.event_name }}',
       INPUT_PUBLISH: publishInput,
       TAG: '${{ steps.version.outputs.tag }}',
@@ -834,6 +843,7 @@ const publishCommands: Record<string, StepExpectation> = {
 
 function releaseWorkflowProblems(checkText: string, publishText: string): string[] {
   const problems: string[] = [];
+  let publishSteps: WorkflowStep[] = [];
   const workflows: Array<[string, string, Record<string, StepExpectation>]> = [
     ['check', checkText, checkCommands],
     ['publish', publishText, publishCommands],
@@ -842,12 +852,16 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
     const file = `${job}.yml`;
     try {
       const steps = workflowSteps(text, job, file);
+      if (job === 'publish') publishSteps = steps;
       problems.push(...stepOrderProblems(steps, Object.entries(commands), file));
     } catch (error) {
       problems.push(`${file}: ${errorMessage(error)}`);
     }
   }
   if (checkText.includes('merge_commit_sha')) problems.push('check.yml must use the real head SHA instead of a merge commit SHA');
+  const checkout = publishSteps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'));
+  if (checkout?.with?.['persist-credentials'] !== false && checkout?.with?.['persist-credentials'] !== 'false')
+    problems.push('publish.yml checkout must set persist-credentials: false');
   for (const forbidden of ['> notes.md', 'pack/SHA256SUMS', '--pack-destination pack']) {
     if (publishText.includes(forbidden)) problems.push(`publish.yml must write release outputs only under runner.temp, saw ${forbidden}`);
   }
@@ -927,6 +941,7 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
         '(cd ',
         'pnpm build:tools',
         'node scripts/release-notes.js generate',
+        'node scripts/verify-dshq.js',
         'node scripts/publish-release.js preflight',
         'node scripts/publish-release.js tag',
         'node scripts/publish-release.js release',
@@ -950,6 +965,56 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
   });
   verify('wrong publish job', (candidate) => {
     candidate.publishName = 'other';
+  });
+  verify('persisted publish checkout', ({ publishSteps }) => {
+    const checkout = publishSteps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'));
+    assert.ok(checkout?.with);
+    checkout.with['persist-credentials'] = true;
+  });
+  verify('tag Git credentials missing', ({ publishSteps }) => {
+    const tag = step(publishSteps, 'node scripts/publish-release.js tag');
+    assert.ok(tag.env);
+    delete tag.env.GIT_CONFIG_COUNT;
+    delete tag.env.GIT_CONFIG_KEY_0;
+    delete tag.env.GIT_CONFIG_VALUE_0;
+  });
+  verify('tag Git credentials wrong host', ({ publishSteps }) => {
+    const tag = step(publishSteps, 'node scripts/publish-release.js tag');
+    assert.ok(tag.env);
+    tag.env.GIT_CONFIG_KEY_0 = 'credential.https://example.com.helper';
+  });
+  verify('tag Git credentials wrong helper', ({ publishSteps }) => {
+    const tag = step(publishSteps, 'node scripts/publish-release.js tag');
+    assert.ok(tag.env);
+    tag.env.GIT_CONFIG_VALUE_0 = '!gh auth token';
+  });
+  verify('tag Git credentials leaked to DSHQ', ({ publishSteps }) => {
+    const tag = step(publishSteps, 'node scripts/publish-release.js tag');
+    const dshq = step(publishSteps, 'node scripts/verify-dshq.js');
+    assert.ok(tag.env);
+    assert.ok(dshq.env);
+    for (const key of ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0']) {
+      assert.ok(key in tag.env);
+      dshq.env[key] = tag.env[key];
+    }
+  });
+  verify('missing DSHQ step', ({ publishSteps }) => {
+    const dshq = step(publishSteps, 'node scripts/verify-dshq.js');
+    publishSteps.splice(publishSteps.indexOf(dshq), 1);
+  });
+  verify('wrong DSHQ tarball', ({ publishSteps }) => {
+    const dshq = step(publishSteps, 'node scripts/verify-dshq.js');
+    assert.ok(dshq.env);
+    dshq.env.TARBALL = '${{ steps.pack.outputs.wrong }}';
+  });
+  verify('token-bearing DSHQ step', ({ publishSteps }) => {
+    const dshq = step(publishSteps, 'node scripts/verify-dshq.js');
+    assert.ok(dshq.env);
+    dshq.env.GH_TOKEN = '${{ github.token }}';
+  });
+  verify('source-run DSHQ step', ({ publishSteps }) => {
+    const dshq = step(publishSteps, 'node scripts/verify-dshq.js');
+    dshq.run = 'node config/tools.ts run scripts/verify-dshq --tarball "$TARBALL"';
   });
   verify('tag/release order', ({ publishSteps }) => {
     const release = step(publishSteps, 'node scripts/publish-release.js tag');
@@ -1838,7 +1903,7 @@ const CASES: Case[] = [
         if (problems.length > 0) throw new Error(problems.join(' | '));
         checkReleaseRegressions(checks, publish);
       }
-      return 'check and publish workflows pin verified tool installs, preview notes, audit contracts, preflight before tag and attach both engineering logs from runner.temp';
+      return 'workflows isolate checkout credentials, give only the tag step a GitHub Git helper, check the packed tarball without credentials, and keep release assets in runner.temp';
     },
   ],
   [

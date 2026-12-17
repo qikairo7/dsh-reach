@@ -1,10 +1,12 @@
+import assert from 'node:assert/strict';
 import http from 'node:http';
 import https from 'node:https';
 
 import { differs, oracleProperty, pass } from '@tanstack/oracles';
+import type { Observation, Verdict } from '@tanstack/oracles';
 import { afterEach, vi } from 'vitest';
 
-import { mountPlugin } from '../contracts/helpers/apply-host.ts';
+import { mountPlugin, type MountPluginOptions } from '../contracts/helpers/apply-host.ts';
 
 const PUBLIC_TARGET = 'https://93.184.216.34/anysearch-private-fixture';
 const PRIVATE_TARGET = 'http://127.0.0.1/anysearch-private-fixture';
@@ -16,8 +18,21 @@ const LAW = {
   limits: 'Excludes real network behavior, hostname resolution, provider retries and challenge pages.',
 };
 
-const configurations = [false, true].flatMap((cloudFetchEnabled) =>
-  ['0', '1'].flatMap((allowPrivate) => ['public', 'private'].map((kind) => ({ allowPrivate, cloudFetchEnabled, kind }))),
+type MatrixKind = 'public' | 'private';
+type MatrixHistory = {
+  allowPrivate: string;
+  cloudFetchEnabled: boolean;
+  kind: MatrixKind;
+};
+type MatrixExpected = {
+  anysearchRequest: number;
+  result: { attempted: boolean };
+};
+type Observe = (checkpoint: string, value: unknown) => void;
+
+const targetKinds: readonly MatrixKind[] = ['public', 'private'];
+const configurations: MatrixHistory[] = [false, true].flatMap((cloudFetchEnabled) =>
+  ['0', '1'].flatMap((allowPrivate) => targetKinds.map((kind): MatrixHistory => ({ allowPrivate, cloudFetchEnabled, kind }))),
 );
 
 afterEach(() => {
@@ -26,7 +41,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-function config({ cloudFetchEnabled }) {
+function config({ cloudFetchEnabled }: Pick<MatrixHistory, 'cloudFetchEnabled'>): MountPluginOptions['config'] {
   return {
     searchMode: 'fast',
     fetchMode: 'fast',
@@ -59,7 +74,7 @@ function config({ cloudFetchEnabled }) {
   };
 }
 
-async function driver({ allowPrivate, cloudFetchEnabled, kind }, observe) {
+async function driver({ allowPrivate, cloudFetchEnabled, kind }: MatrixHistory, observe: Observe): Promise<void> {
   const target = kind === 'public' ? PUBLIC_TARGET : PRIVATE_TARGET;
   let anysearchRequests = 0;
   vi.stubEnv('DSH_WEB_HTTP_ALLOW_PRIVATE', allowPrivate);
@@ -77,7 +92,9 @@ async function driver({ allowPrivate, cloudFetchEnabled, kind }, observe) {
       credentials: { resolve: async () => undefined },
     });
     try {
-      await providers.fetch.get('auto').fetch({ url: target });
+      const auto = providers.fetch.get('auto');
+      assert.ok(auto !== undefined && auto.fetch !== undefined, 'auto fetch provider must be registered');
+      await auto.fetch({ url: target });
       observe('result', { attempted: true });
     } catch {
       observe('result', { attempted: false });
@@ -88,7 +105,7 @@ async function driver({ allowPrivate, cloudFetchEnabled, kind }, observe) {
   }
 }
 
-function expectedFor({ cloudFetchEnabled, kind }) {
+function expectedFor({ cloudFetchEnabled, kind }: MatrixHistory): MatrixExpected {
   const attempted = cloudFetchEnabled && kind === 'public';
   return {
     anysearchRequest: attempted ? 1 : 0,
@@ -96,11 +113,11 @@ function expectedFor({ cloudFetchEnabled, kind }) {
   };
 }
 
-function model(history) {
+function model(history: MatrixHistory): MatrixExpected {
   return expectedFor(history);
 }
 
-function check(history, observations, expected) {
+function check(history: MatrixHistory, observations: readonly Observation[], expected: MatrixExpected): Verdict {
   const actual = Object.fromEntries(observations.map(({ checkpoint, value }) => [checkpoint, value]));
   return (
     differs('anysearchRequests', LAW.statement, actual.anysearchRequests, expected.anysearchRequest) ??
@@ -126,6 +143,15 @@ type ResultCase = {
   fields: { url?: string };
   accept: boolean;
 };
+type RecordedFetchRequest = {
+  endpoint: string;
+  target: string;
+};
+type RecordedRequest = 'direct' | RecordedFetchRequest;
+type ResultExpected = {
+  requests: RecordedRequest[];
+  outcome: { accepted: true; url: string; content: string } | { accepted: false };
+};
 
 const resultCases: ResultCase[] = ['0', '1'].flatMap((allowPrivate) => [
   { allowPrivate, kind: 'public', fields: { url: PUBLIC_TARGET }, accept: true },
@@ -138,8 +164,8 @@ const resultCases: ResultCase[] = ['0', '1'].flatMap((allowPrivate) => [
   { allowPrivate, kind: 'non-http', fields: { url: 'ftp://93.184.216.34/article' }, accept: false },
 ]);
 
-async function resultDriver({ allowPrivate, fields }: ResultCase, observe: (checkpoint: string, value: unknown) => void) {
-  const requests = [];
+async function resultDriver({ allowPrivate, fields }: ResultCase, observe: Observe): Promise<void> {
+  const requests: RecordedRequest[] = [];
   try {
     vi.stubEnv('DSH_WEB_HTTP_ALLOW_PRIVATE', allowPrivate);
     for (const transport of [http, https]) {
@@ -148,18 +174,23 @@ async function resultDriver({ allowPrivate, fields }: ResultCase, observe: (chec
         throw new Error('Unexpected direct HTTP request');
       });
     }
-    vi.stubGlobal('fetch', async (url, init) => {
-      requests.push({ endpoint: String(url), target: JSON.parse(init.body).url });
+    vi.stubGlobal('fetch', async (url: string | URL | Request, init?: RequestInit) => {
+      const body = init?.body;
+      assert.ok(typeof body === 'string', 'AnySearch fetch body must be JSON text');
+      const payload: unknown = JSON.parse(body);
+      assert.ok(typeof payload === 'object' && payload !== null && 'url' in payload, 'AnySearch fetch body must contain a url');
+      const { url: target } = payload;
+      assert.ok(typeof target === 'string', 'AnySearch fetch url must be a string');
+      requests.push({ endpoint: String(url), target });
       return Response.json({ code: 0, data: { content: EXTRACT_BODY, title: 'Synthetic', ...fields } });
     });
     const providers = mountPlugin({ config: config({ cloudFetchEnabled: true }), credentials: { resolve: async () => undefined } });
-    const outcome = await providers.fetch
-      .get('auto')
-      .fetch({ url: PUBLIC_TARGET })
-      .then(
-        (result) => ({ accepted: true, url: result.url, content: result.body.content }),
-        () => ({ accepted: false }),
-      );
+    const auto = providers.fetch.get('auto');
+    assert.ok(auto !== undefined && auto.fetch !== undefined, 'auto fetch provider must be registered');
+    const outcome = await auto.fetch({ url: PUBLIC_TARGET }).then(
+      (result) => ({ accepted: true, url: result.url, content: result.body.content }),
+      () => ({ accepted: false }),
+    );
     observe('requests', requests);
     observe('outcome', outcome);
   } finally {
@@ -181,11 +212,11 @@ oracleProperty({
   histories: { enumerated: resultCases },
   label: ({ allowPrivate, kind }) => `${kind}-result-allow-${allowPrivate}`,
   driver: resultDriver,
-  model: ({ accept }: ResultCase) => ({
+  model: ({ accept }: ResultCase): ResultExpected => ({
     requests: [{ endpoint: 'https://api.anysearch.com/v1/extract', target: PUBLIC_TARGET }],
     outcome: accept ? { accepted: true, url: PUBLIC_TARGET, content: EXTRACT_BODY } : { accepted: false },
   }),
-  check(history, observations, expected) {
+  check(history: ResultCase, observations: readonly Observation[], expected: ResultExpected): Verdict {
     const actual = Object.fromEntries(observations.map(({ checkpoint, value }) => [checkpoint, value]));
     return (
       differs('requests', resultLaw.statement, actual.requests, expected.requests) ??

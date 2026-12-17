@@ -6,13 +6,14 @@ import { fileURLToPath } from 'node:url';
 
 import * as prettier from 'prettier';
 
-import { PROVIDER_CATALOG, providerEntry } from '../src/catalog.ts';
+import { PROVIDER_CATALOG, providerEntry, type ProviderCatalogEntry } from '../src/catalog.ts';
 import { zh, fieldHintKey, fieldLabelKey } from '../src/client/locale.ts';
 import { SEARCH_ROLES } from '../src/roles.ts';
-import { DEFAULT_SETTINGS, SETTINGS_SPEC, settingDefault } from '../src/settings.ts';
-import { loadClientDefinition } from './helpers/client-fixture.ts';
+import { DEFAULT_SETTINGS, SETTINGS_SPEC, settingDefault, type SettingsSpec } from '../src/settings.ts';
+import { loadClientDefinition, type ClientDefinition } from './helpers/client-fixture.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+type BackendRow = NonNullable<ReturnType<typeof loadClientDefinition>>['BACKENDS'][number];
 const COMPILED = import.meta.url.endsWith('.js');
 const RUN_COMMAND = COMPILED ? 'node scripts/gen-doc-tables.js' : 'node --import tsx scripts/gen-doc-tables.ts';
 const DOC_PATH = join(root, 'docs/CONFIGURATION.md');
@@ -23,6 +24,9 @@ const BACKEND_MARKER = 'backends';
 const ROLE_MARKER = 'roles';
 
 const CAPABILITY_TEXT = { search: '搜索', fetch: '抓取' };
+type LocaleMap = Readonly<Record<string, string>>;
+type LocalizedText = string | Readonly<Record<'zh' | 'en', string>>;
+type CapabilityTextKey = keyof typeof CAPABILITY_TEXT;
 
 const FIELD_HEADERS = ['字段', '默认值', '取值范围', '说明'];
 
@@ -41,8 +45,8 @@ const EMPTY_TEXT = '空';
 const RANGE_TEXT = {
   enumSeparator: '、',
   boolean: '`true`、`false`',
-  between: (min, max) => `${min}～${max}`,
-  atLeast: (min) => `${min} 以上`,
+  between: (min: number, max: number): string => `${min}～${max}`,
+  atLeast: (min: number): string => `${min} 以上`,
   number: '数值',
   order: '逗号分隔的后端 id',
   credentialRef: '环境变量名',
@@ -51,7 +55,7 @@ const RANGE_TEXT = {
 
 const KEY_REQUIREMENT = { none: '不需要', optional: '可选', required: '必需', cookie: '必需（Cookie）' };
 
-const SHARED_SETTINGS = (label) => `与${label}共用一组设置`;
+const SHARED_SETTINGS = (label: string): string => `与${label}共用一组设置`;
 
 const BACKEND_TABLE_NAMES = {
   zhihu: '知乎全网搜索',
@@ -63,14 +67,15 @@ const FACTS_MARKER = 'facts';
 const FACTS_PATH = join(root, 'README.md');
 
 const FACTS_TEXT = {
-  zh: ({ dsh, node, pnpm }) => `需要 DSH \`${dsh}\`、Node \`${node}\` 和 pnpm ${pnpm}。`,
+  zh: ({ dsh, node, pnpm }: { dsh: string; node: string; pnpm: string }): string =>
+    `需要 DSH \`${dsh}\`、Node \`${node}\` 和 pnpm ${pnpm}。`,
 };
 
 const HOST_MARKER = 'hosts';
 
 const SAFETY_HEADERS = ['第三方主机', '发什么', '什么时候发'];
 
-const SAFETY_HOST_TEXT = {
+const SAFETY_HOST_TEXT: Readonly<Record<string, { sends: string; when: string }>> = {
   'api.anysearch.com': { sends: '查询词（含垂直 tag、区域与语言参数）、抓取网址', when: '后端参与搜索或抓取路由时' },
   'api.keenable.ai': {
     sends: '查询词、抓取网址；存 Key 时先发官方 usage 与 billing 只读查询，逐槽点查额度时只发余额请求',
@@ -129,17 +134,17 @@ const SAFETY_HOST_TEXT = {
 
 const SAFETY_REQUESTED_URL = { host: '你要求的那个网址本身', sends: '该网址与请求头', when: '抓取轮到直连 HTTP 后端时' };
 
-function capitalize(text) {
+function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-const locales = { zh };
+const locales: { zh: LocaleMap } = { zh };
 
-function cell(text) {
+function cell(text: unknown): string {
   return String(text).replace(/\r?\n/gu, ' ').replace(/\\/gu, '\\\\').replace(/\|/gu, '\\|').trim();
 }
 
-function formatDefault(spec) {
+function formatDefault(spec: SettingsSpec): string {
   const value = settingDefault(spec);
   if (Array.isArray(value)) return value.length === 0 ? EMPTY_TEXT : `\`${value.join(',')}\``;
   if (typeof value === 'boolean') return `\`${value}\``;
@@ -148,7 +153,7 @@ function formatDefault(spec) {
   return String(value);
 }
 
-function formatRange(spec) {
+function formatRange(spec: SettingsSpec): string {
   const text = RANGE_TEXT;
   switch (spec.kind) {
     case 'enum':
@@ -169,29 +174,30 @@ function formatRange(spec) {
   }
 }
 
-function markdown(headers, rows) {
+function markdown(headers: readonly string[], rows: ReadonlyArray<readonly string[]>): string {
   const head = `| ${headers.join(' | ')} |`;
   const divider = `| ${headers.map(() => '---').join(' | ')} |`;
   const body = rows.map((row) => `| ${row.join(' | ')} |`);
   return [head, divider, ...body].join('\n');
 }
 
-function helpText(map, spec) {
+function helpText(map: LocaleMap, spec: SettingsSpec): string {
   const key = fieldHintKey(spec.key);
   const text = map[key];
   if (typeof text !== 'string') throw new Error(`gen-doc-tables: no help text ${key} for ${spec.key}`);
   return text;
 }
 
-function fieldTable(map) {
+function fieldTable(map: LocaleMap): string {
   const rows = SETTINGS_SPEC.filter(
     (spec) => typeof map[fieldLabelKey(spec.key)] === 'string' && typeof map[fieldHintKey(spec.key)] === 'string',
   ).map((spec) => [`\`${spec.key}\``, formatDefault(spec), cell(formatRange(spec)), cell(helpText(map, spec))]);
   return markdown(FIELD_HEADERS, rows);
 }
 
-function backendFor(provider, backendsById) {
-  if (backendsById.has(provider.id)) return backendsById.get(provider.id);
+function backendFor(provider: ProviderCatalogEntry, backendsById: ReadonlyMap<string, BackendRow>): BackendRow {
+  const direct = backendsById.get(provider.id);
+  if (direct !== undefined) return direct;
   const sibling = PROVIDER_CATALOG.find((entry) => entry.id !== provider.id && entry.settingsKey === provider.settingsKey);
   const backend = sibling === undefined ? undefined : backendsById.get(sibling.id);
   if (backend === undefined) {
@@ -200,19 +206,25 @@ function backendFor(provider, backendsById) {
   return backend;
 }
 
-function displayName(provider, map, backendsById) {
-  const tableName = BACKEND_TABLE_NAMES[provider.id];
+function backendTableName(id: string): string | undefined {
+  if (id === 'zhihu') return BACKEND_TABLE_NAMES.zhihu;
+  if (id === 'zhihu-site') return BACKEND_TABLE_NAMES['zhihu-site'];
+  return undefined;
+}
+
+function displayName(provider: ProviderCatalogEntry, map: LocaleMap, backendsById: ReadonlyMap<string, BackendRow>): string {
+  const tableName = backendTableName(provider.id);
   if (tableName !== undefined) return tableName;
   const direct = backendsById.get(provider.id);
   if (direct !== undefined) return map[direct.labelKey];
   return SHARED_SETTINGS(map[backendFor(provider, backendsById).labelKey]);
 }
 
-function localized(value, lang) {
-  return typeof value === 'string' ? value : (value?.[lang] ?? '');
+function localized(value: LocalizedText, lang: 'zh' | 'en'): string {
+  return typeof value === 'string' ? value : value[lang];
 }
 
-function keyRequirement(provider, backendsById) {
+function keyRequirement(provider: ProviderCatalogEntry, backendsById: ReadonlyMap<string, BackendRow>): string {
   const backend = backendFor(provider, backendsById);
   if (backend.keyKind === 'none') return KEY_REQUIREMENT.none;
   if (backend.keyKind === 'optional') return KEY_REQUIREMENT.optional;
@@ -220,19 +232,23 @@ function keyRequirement(provider, backendsById) {
   throw new Error(`gen-doc-tables: provider "${provider.id}" has an unknown keyKind "${backend.keyKind}"`);
 }
 
-function capabilityText(provider) {
+function isCapabilityTextKey(value: string): value is CapabilityTextKey {
+  return Object.hasOwn(CAPABILITY_TEXT, value);
+}
+
+function capabilityText(provider: ProviderCatalogEntry): string {
   return provider.capabilities
-    .filter((capability) => CAPABILITY_TEXT[capability] !== undefined)
+    .filter(isCapabilityTextKey)
     .map((capability) => CAPABILITY_TEXT[capability])
     .join('、');
 }
 
-function signupCell(provider) {
+function signupCell(provider: ProviderCatalogEntry): string {
   const label = localized(provider.signupLabel, 'zh');
   return provider.signupUrl === null ? label : `[${label}](${provider.signupUrl})`;
 }
 
-function backendTable(map, client) {
+function backendTable(map: LocaleMap, client: ClientDefinition): string {
   const backendsById = new Map(client.BACKENDS.map((backend) => [backend.id, backend]));
   const rows = PROVIDER_CATALOG.map((provider) => [
     `\`${provider.id}\``,
@@ -246,7 +262,7 @@ function backendTable(map, client) {
   return markdown(BACKEND_HEADERS, rows);
 }
 
-function replaceRegion(source, name, body) {
+function replaceRegion(source: string, name: string, body: string): string {
   const startMarker = `<!-- gen:${name} start -->`;
   const endMarker = `<!-- gen:${name} end -->`;
   const startAt = source.indexOf(startMarker);
@@ -257,7 +273,7 @@ function replaceRegion(source, name, body) {
   return `${source.slice(0, bodyStart)}${body}\n${source.slice(endLineStart)}`;
 }
 
-function hostOf(url) {
+function hostOf(url: string): string {
   return new URL(url).hostname;
 }
 
@@ -269,7 +285,7 @@ function sourceFiles(): string[] {
     .map((entry) => join(root, 'src', entry));
 }
 
-function literalConstants(text) {
+function literalConstants(text: string): Map<string, string> {
   return new Map(
     [...text.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(['"])(https:\/\/[^'"]+)\2/gu)].map((match) => [match[1], match[3]]),
   );
@@ -288,6 +304,8 @@ function hostsFromRequestCalls(text: string): Set<string> {
   return hosts;
 }
 
+const DEFAULT_SETTINGS_BY_KEY: Readonly<Record<string, unknown>> = DEFAULT_SETTINGS;
+
 function configuredRequestHosts(): Set<string> {
   const hosts = new Set<string>();
   for (const provider of PROVIDER_CATALOG) {
@@ -295,9 +313,10 @@ function configuredRequestHosts(): Set<string> {
     if (!existsSync(file)) continue;
     const source = readFileSync(file, 'utf8');
     const settingsKey = providerEntry(provider.id)?.settingsKey ?? provider.id;
-    const section = DEFAULT_SETTINGS[settingsKey];
+    const section = Object.hasOwn(DEFAULT_SETTINGS_BY_KEY, settingsKey) ? DEFAULT_SETTINGS_BY_KEY[settingsKey] : undefined;
     if (section === null || typeof section !== 'object') continue;
-    for (const [field, value] of Object.entries(section)) {
+    const entries: Array<[string, unknown]> = Object.entries(section);
+    for (const [field, value] of entries) {
       if (typeof value !== 'string' || !/baseURL$/iu.test(field)) continue;
       if (!/^https?:\/\//u.test(value) || !source.includes(`config.${field}`)) continue;
       hosts.add(hostOf(value));
@@ -328,7 +347,7 @@ function safetyHosts(): string[] {
   return Object.keys(SAFETY_HOST_TEXT);
 }
 
-function safetyTable() {
+function safetyTable(): string {
   const rows = safetyHosts().map((host) => {
     const entry = SAFETY_HOST_TEXT[host];
     if (entry === undefined) throw new Error(`gen-doc-tables: no row text for ${host}`);
@@ -341,13 +360,15 @@ function safetyTable() {
 
 function roleTable() {
   const text = ROLE_TEXT;
+  const languageText: Readonly<Record<string, string>> = text.language;
+  const intentText: Readonly<Record<string, string>> = text.intent;
   const rows: string[][] = [];
   const tables: Record<string, Record<string, SearchRoleRow | undefined>> = SEARCH_ROLES;
   for (const [language, table] of Object.entries(tables)) {
-    const languageLabel = text.language[language] ?? language;
+    const languageLabel = languageText[language] ?? language;
     for (const [intent, row] of Object.entries(table)) {
       if (row === undefined) continue;
-      const intentLabel = text.intent[intent] ?? capitalize(intent);
+      const intentLabel = intentText[intent] ?? capitalize(intent);
       rows.push([
         languageLabel,
         intentLabel,
@@ -359,46 +380,60 @@ function roleTable() {
   return markdown(ROLE_HEADERS, rows);
 }
 
-function renderTables(source) {
+function renderTables(source: string): string {
   const map = locales.zh;
   const client = loadClientDefinition();
+  if (client === undefined) throw new Error('gen-doc-tables: client.js registered no module');
   const withFields = replaceRegion(source, FIELD_MARKER, fieldTable(map));
   const withBackends = replaceRegion(withFields, BACKEND_MARKER, backendTable(map, client));
   return replaceRegion(withBackends, ROLE_MARKER, roleTable());
 }
 
-function renderSafety(source) {
+function renderSafety(source: string): string {
   return replaceRegion(source, HOST_MARKER, safetyTable());
 }
 
-function hasFacts(source) {
+function hasFacts(source: string): boolean {
   return source.includes(`<!-- gen:${FACTS_MARKER} start -->`);
 }
 
-function environmentFacts() {
-  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const read = (field, value) => {
+function environmentFacts(): { dsh: string; node: string; pnpm: string } {
+  const manifest: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const record = manifest !== null && typeof manifest === 'object' && !Array.isArray(manifest) ? manifest : undefined;
+  const engines = record !== undefined && 'engines' in record ? record.engines : undefined;
+  const engineRecord = engines !== null && typeof engines === 'object' && !Array.isArray(engines) ? engines : undefined;
+  const dsh = engineRecord !== undefined && 'dsh' in engineRecord ? engineRecord.dsh : undefined;
+  const node = engineRecord !== undefined && 'node' in engineRecord ? engineRecord.node : undefined;
+  const packageManager = record !== undefined && 'packageManager' in record ? record.packageManager : undefined;
+  const read = (field: string, value: unknown): string => {
     if (typeof value !== 'string' || value === '') throw new Error(`gen-doc-tables: package.json has no ${field}`);
     return value;
   };
   return {
-    dsh: read('engines.dsh', manifest.engines?.dsh),
-    node: read('engines.node', manifest.engines?.node),
-    pnpm: read('packageManager', manifest.packageManager?.replace(/^pnpm@/u, '')),
+    dsh: read('engines.dsh', dsh),
+    node: read('engines.node', node),
+    pnpm: read('packageManager', typeof packageManager === 'string' ? packageManager.replace(/^pnpm@/u, '') : packageManager),
   };
 }
 
-function renderFacts(source) {
+function renderFacts(source: string): string {
   return replaceRegion(source, FACTS_MARKER, FACTS_TEXT.zh(environmentFacts()));
 }
 
-function splitLines(text) {
+function splitLines(text: string): string[] {
   const lines = text.split('\n');
   if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
   return lines;
 }
 
-function unifiedDiff(before, after, beforeLabel, afterLabel, context = 3) {
+interface DiffOp {
+  type: ' ' | '-' | '+';
+  text: string;
+  a?: number;
+  b?: number;
+}
+
+function unifiedDiff(before: string, after: string, beforeLabel: string, afterLabel: string, context = 3): string {
   const a = splitLines(before);
   const b = splitLines(after);
   const n = a.length;
@@ -409,7 +444,7 @@ function unifiedDiff(before, after, beforeLabel, afterLabel, context = 3) {
       lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
     }
   }
-  const ops = [];
+  const ops: DiffOp[] = [];
   let i = 0;
   let j = 0;
   while (i < n && j < m) {
@@ -433,9 +468,9 @@ function unifiedDiff(before, after, beforeLabel, afterLabel, context = 3) {
     ops.push({ type: '+', text: b[j], b: j + 1 });
     j += 1;
   }
-  const changed = ops.map((op, index) => (op.type === ' ' ? -1 : index)).filter((index) => index >= 0);
+  const changed: number[] = ops.map((op, index) => (op.type === ' ' ? -1 : index)).filter((index) => index >= 0);
   if (changed.length === 0) return '';
-  const hunks = [];
+  const hunks: Array<[number, number]> = [];
   let start = Math.max(0, changed[0] - context);
   let stop = Math.min(ops.length - 1, changed[0] + context);
   for (const index of changed.slice(1)) {
@@ -448,7 +483,7 @@ function unifiedDiff(before, after, beforeLabel, afterLabel, context = 3) {
     }
   }
   hunks.push([start, stop]);
-  const out = [`--- ${beforeLabel}`, `+++ ${afterLabel}`];
+  const out: string[] = [`--- ${beforeLabel}`, `+++ ${afterLabel}`];
   for (const [hunkStart, hunkStop] of hunks) {
     const slice = ops.slice(hunkStart, hunkStop + 1);
     const oldStart = slice.find((op) => op.a !== undefined)?.a ?? 0;
@@ -461,45 +496,56 @@ function unifiedDiff(before, after, beforeLabel, afterLabel, context = 3) {
   return out.join('\n');
 }
 
-async function formatDoc(text, path) {
+async function formatDoc(text: string, path: string): Promise<string> {
   const options = await prettier.resolveConfig(path);
   return prettier.format(text, { ...options, filepath: path });
 }
 
-function docTargets() {
+interface DocTarget {
+  path: string;
+  render: (source: string) => string;
+  reportMissing?: boolean;
+  skip?: (source: string) => boolean;
+  checked: string;
+  mismatch: (name: string) => string;
+  diffLabel: string;
+  written: (name: string) => string;
+}
+
+function docTargets(): DocTarget[] {
   return [
     {
       path: DOC_PATH,
-      render: (source) => renderTables(source),
+      render: (source: string) => renderTables(source),
       reportMissing: true,
       checked: '字段表、后端表与角色表与代码一致',
-      mismatch: (name) => `生成结果与 ${name} 不一致（下面 - 是当前文档，+ 是代码生成）`,
+      mismatch: (name: string) => `生成结果与 ${name} 不一致（下面 - 是当前文档，+ 是代码生成）`,
       diffLabel: '代码生成结果',
-      written: (name) =>
+      written: (name: string) =>
         `docs:gen 已写入 ${name}（字段表 ${fieldTable(locales.zh).split('\n').length - 2} 行，后端表 ${PROVIDER_CATALOG.length} 行，角色表，lang=zh）`,
     },
     {
       path: SAFETY_PATH,
-      render: (source) => renderSafety(source),
+      render: (source: string) => renderSafety(source),
       reportMissing: true,
       checked: '出网主机表与代码一致',
-      mismatch: (name) => `生成结果与 ${name} 不一致（下面 - 是当前文档，+ 是代码生成）`,
+      mismatch: (name: string) => `生成结果与 ${name} 不一致（下面 - 是当前文档，+ 是代码生成）`,
       diffLabel: '代码生成结果',
-      written: (name) => `docs:gen 已写入 ${name}（出网主机表 ${safetyHosts().length + 1} 行，lang=zh）`,
+      written: (name: string) => `docs:gen 已写入 ${name}（出网主机表 ${safetyHosts().length + 1} 行，lang=zh）`,
     },
     {
       path: FACTS_PATH,
-      render: (source) => renderFacts(source),
-      skip: (source) => !hasFacts(source),
+      render: (source: string) => renderFacts(source),
+      skip: (source: string) => !hasFacts(source),
       checked: '环境事实行与 package.json 一致',
-      mismatch: (name) => `${name} 环境事实行与 package.json 不一致（下面 - 是当前文档，+ 是 package.json 生成）`,
+      mismatch: (name: string) => `${name} 环境事实行与 package.json 不一致（下面 - 是当前文档，+ 是 package.json 生成）`,
       diffLabel: 'package.json 生成结果',
-      written: (name) => `docs:gen 已写入 ${name}（环境事实行，lang=zh）`,
+      written: (name: string) => `docs:gen 已写入 ${name}（环境事实行，lang=zh）`,
     },
   ];
 }
 
-async function syncDoc(target, mode) {
+async function syncDoc(target: DocTarget, mode: 'check' | 'write'): Promise<void> {
   if (mode === 'check' && target.reportMissing && !existsSync(target.path)) {
     console.error(`docs:check 失败：找不到 ${basename(target.path)}`);
     process.exitCode = 1;

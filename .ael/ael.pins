@@ -3,7 +3,7 @@
     "invariant.cloud_fetch_private_isolation": {
       "verifier_files": {
         "e2e/oracles/anysearch-private-matrix.test.ts": {
-          "content_hash": "0d9076483a9c79a6425f7c6ab20e596ab9fa2f6462a5bb775c36be59b0676fec"
+          "content_hash": "1e7f95466bead2d8013b1ca47d42246500fd122336c46766962e0d6bc2794623"
         }
       }
     },

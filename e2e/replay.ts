@@ -7,10 +7,40 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { formatLine, parseArgs, runReplayCase, select } from './lib/run.ts';
 import { verifyReplayGuard } from './lib/recorder.ts';
+import type { CaseEntry } from './lib/cases.ts';
 
 const CASE_TIMEOUT_MS = 60_000;
 const active = new Set<ChildProcess>();
 let interrupted: string | undefined;
+
+interface ReplayChildResult {
+  ok: boolean;
+  text: string;
+}
+
+interface ReplayCounts {
+  passed: number;
+  executed: number;
+  selected: number;
+}
+
+interface ReplayOptions {
+  filters: string[];
+  strict: boolean;
+  keepGoing: boolean;
+  jobs: number;
+}
+
+function isReplayChildResult(value: unknown): value is ReplayChildResult {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    'ok' in value &&
+    typeof value.ok === 'boolean' &&
+    'text' in value &&
+    typeof value.text === 'string'
+  );
+}
 
 function interrupt(signal: string, code: number): void {
   interrupted = signal;
@@ -41,18 +71,25 @@ async function runChild(name: string, strict: boolean): Promise<void> {
     }
     process.exit(1);
   });
-  process.channel.unref();
+  process.channel?.unref();
   const entry = select([], 'replay').find((candidate) => candidate.name === name);
   if (!entry) throw new Error(`unknown replay case: ${name}`);
   const result = await runReplayCase(entry, { strict });
   const { error, problems } = result;
   const lines = [formatLine(result)];
   if (error !== undefined) {
-    lines.push(String(error.stack ?? error.message));
-    if (error.request !== undefined) {
-      lines.push(`  request: ${error.request.method} ${error.request.url}`, `  key: ${error.request.key}`);
+    lines.push(error instanceof Error ? (error.stack ?? error.message) : String(error));
+    if (error !== null && (typeof error === 'object' || typeof error === 'function') && 'request' in error) {
+      const request = error.request;
+      if (request !== null && (typeof request === 'object' || typeof request === 'function')) {
+        lines.push(
+          `  request: ${String(Reflect.get(request, 'method'))} ${String(Reflect.get(request, 'url'))}`,
+          `  key: ${String(Reflect.get(request, 'key'))}`,
+        );
+      }
     }
   } else for (const problem of problems) lines.push(`  - ${problem}`);
+  if (process.send === undefined) throw new Error('replay child requires an IPC channel');
   process.send({ ok: error === undefined && problems.length === 0, text: lines.join('\n') });
 }
 
@@ -61,7 +98,7 @@ function replayExecArgv() {
   return ['--import', process.env.E2E_TSX_LOADER ?? import.meta.resolve('tsx')];
 }
 
-async function isolatedCase(name: string, strict: boolean) {
+async function isolatedCase(name: string, strict: boolean): Promise<ReplayChildResult> {
   const root = mkdtempSync(join(tmpdir(), 'dsh-replay-'));
   try {
     const env: NodeJS.ProcessEnv = {
@@ -74,7 +111,7 @@ async function isolatedCase(name: string, strict: boolean) {
       LOCALAPPDATA: root,
     };
     if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
-    return await new Promise((resolve, reject) => {
+    return await new Promise<ReplayChildResult>((resolve, reject) => {
       const child = fork(new URL(import.meta.url), ['--replay-child', name, strict ? 'strict' : 'loose'], {
         cwd: root,
         env,
@@ -83,22 +120,26 @@ async function isolatedCase(name: string, strict: boolean) {
         windowsHide: true,
       });
       active.add(child);
-      let result;
-      let failure;
+      let result: ReplayChildResult | undefined;
+      let failure: Error | undefined;
       let stderr = '';
       const timer = setTimeout(() => {
         failure = new Error(`replay child timed out after ${CASE_TIMEOUT_MS}ms`);
         child.kill('SIGKILL');
       }, CASE_TIMEOUT_MS);
-      child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
-      child.once('message', (message) => (result = message));
-      child.once('error', (error) => (failure ??= error));
+      child.stderr?.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
+      child.once('message', (message) => {
+        if (isReplayChildResult(message)) result = message;
+      });
+      child.once('error', (error) => {
+        failure ??= error;
+      });
       child.once('close', (code, signal) => {
         clearTimeout(timer);
         active.delete(child);
-        if (failure) reject(failure);
+        if (failure !== undefined) reject(failure);
         else if (interrupted) reject(new Error(`replay interrupted by ${interrupted}`));
-        else if (code === 0 && result) resolve(result);
+        else if (code === 0 && result !== undefined) resolve(result);
         else reject(new Error(`replay child exited ${signal ?? code} ${stderr.trim()}`));
       });
     });
@@ -107,12 +148,12 @@ async function isolatedCase(name: string, strict: boolean) {
   }
 }
 
-async function replay(chosen, { jobs, strict, keepGoing }, counts) {
+async function replay(chosen: readonly CaseEntry[], { jobs, strict, keepGoing }: ReplayOptions, counts: ReplayCounts): Promise<void> {
   try {
     const refused = await verifyReplayGuard();
     console.log(`PASS replay-guard (${refused} real channel(s) refused during replay)`);
   } catch (error) {
-    console.error(`FAIL replay-guard: ${error.message}`);
+    console.error(`FAIL replay-guard: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
     return;
   }
@@ -129,7 +170,11 @@ async function replay(chosen, { jobs, strict, keepGoing }, counts) {
         console.log(row.value.text);
       } else {
         if (!interrupted) process.exitCode = 1;
-        console.error(row.status === 'rejected' ? `FAIL ${batch[index].name}: ${row.reason.message}` : row.value.text);
+        console.error(
+          row.status === 'rejected'
+            ? `FAIL ${batch[index].name}: ${row.reason instanceof Error ? row.reason.message : String(row.reason)}`
+            : row.value.text,
+        );
       }
     }
     if (!keepGoing && counts.passed < counts.executed) break;
@@ -153,7 +198,7 @@ async function main() {
     await replay(chosen, options, counts);
     console.log(`e2e replay: ${counts.passed}/${counts.executed} passed in ${Math.round(performance.now())}ms`);
   } catch (error) {
-    console.error(error.message);
+    console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = error instanceof RangeError ? 2 : 1;
   } finally {
     if (process.env.GITHUB_OUTPUT) {

@@ -56,7 +56,12 @@ const compiled = import.meta.url.endsWith('.js');
 const ext = compiled ? '.js' : '.ts';
 const loader = compiled ? '' : import.meta.resolve('tsx');
 
-function replay(args, flags, status, counts) {
+interface ReplayTrace {
+  pid: number;
+  root: string;
+}
+
+function replay(args: readonly string[], flags: readonly string[], status: number, counts: string) {
   const root = mkdtempSync(join(tmpdir(), 'replay-contract-'));
   try {
     const lib = join(root, 'lib');
@@ -66,7 +71,7 @@ function replay(args, flags, status, counts) {
     mkdirSync(temp);
     writeFileSync(join(root, 'package.json'), '{"type":"module"}\n');
     for (const file of [`replay${ext}`, `lib/run${ext}`]) copyFileSync(new URL(`../${file}`, import.meta.url), join(root, file));
-    const writeFixture = (name, source) => {
+    const writeFixture = (name: string, source: string) => {
       writeFileSync(join(lib, `${name}.mjs`), source);
       writeFileSync(join(lib, `${name}${ext}`), `export * from './${name}.mjs';`);
     };
@@ -105,7 +110,13 @@ function replay(args, flags, status, counts) {
     assert.deepEqual(readdirSync(temp), []);
     const traces = readdirSync(root)
       .filter((name) => /^(?:fetch-|auto-)/u.test(name))
-      .map((name) => JSON.parse(readFileSync(join(root, name), 'utf8')));
+      .map((name): ReplayTrace => {
+        const trace: unknown = JSON.parse(readFileSync(join(root, name), 'utf8'));
+        assert.ok(trace !== null && typeof trace === 'object', `${name} trace 必须是对象`);
+        assert.ok('pid' in trace && typeof trace.pid === 'number', `${name} trace 必须带 pid`);
+        assert.ok('root' in trace && typeof trace.root === 'string', `${name} trace 必须带 root`);
+        return { pid: trace.pid, root: trace.root };
+      });
     const executed = Number(counts.split('/')[1]);
     assert.equal(traces.length, executed);
     assert.equal(new Set(traces.map(({ pid }) => pid)).size, executed);

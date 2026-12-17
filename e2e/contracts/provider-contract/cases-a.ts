@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { PROVIDER_IDS, providerEntry } from '../../../src/catalog.ts';
 import { createProviders, inject } from '../../../src/index.ts';
+import type { WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import type { TavilyExtractOutcome } from '../../../src/providers/tavily.ts';
 import type { ProviderContract } from './lib.ts';
 import { mountPlugin } from '../helpers/apply-host.ts';
 import { json } from './respond.ts';
@@ -33,13 +35,15 @@ export async function a2IdentityTriplet() {
   const providers = createProviders({ settings: defaultSettings(), resolveKey: noKeyResolver });
   for (const id of PROVIDER_IDS) {
     const entry = providerEntry(id);
+    assert.ok(entry, `A2 ${id}: catalog entry must exist`);
     const provider = providers[id];
     assert.ok(provider !== undefined, `A2 ${id}: catalog id has no provider`);
     assert.equal(provider.id, entry.id, `A2 ${id}: get id() returned ${String(provider.id)}`);
     assert.ok(typeof provider.title === 'string' && provider.title.trim().length > 0, `A2 ${id}: get title() is empty`);
     const description = provider.description;
     assert.ok(description !== null && typeof description === 'object', `A2 ${id}: get description() must return an object`);
-    for (const language of ['en', 'zh']) {
+    const languages: readonly ('en' | 'zh')[] = ['en', 'zh'];
+    for (const language of languages) {
       assert.ok(
         typeof description[language] === 'string' && description[language].trim().length > 0,
         `A2 ${id}: description.${language} must be a non-empty sentence`,
@@ -99,14 +103,18 @@ export async function a5SettingsReadLive() {
   const urlProviders = ['anysearch', 'keenable', 'tavily', 'firecrawl', 'crawl4ai', 'zhihu'];
   for (const id of urlProviders) {
     const harness = settingsHarness({ [SECTION_BY_ID[id]]: { baseURL: 'https://first.example' } });
-    const transport = createTransport(() => CASES[id].responds.search());
+    const respond = CASES[id].responds.search;
+    assert.ok(respond, `A5 ${id}: search fixture must exist`);
+    const transport = createTransport(() => respond());
     await withTransport(transport, async () => {
       const provider = providerFor(id, harness.source, transport, apiKeyResolver);
-      await provider.search(requestFor(id, 'search'), undefined);
+      const search = provider.search;
+      assert.ok(search, `A5 ${id}: provider must expose search`);
+      await search.call(provider, requestFor(id, 'search'), undefined);
       const first = transport.calls[0]?.url ?? '';
       assert.equal(originOf(first), 'https://first.example', `A5 ${id}: first search did not use the first baseURL (${first})`);
       harness.patch({ [SECTION_BY_ID[id]]: { baseURL: 'https://second.example' } });
-      await provider.search(requestFor(id, 'search'), undefined);
+      await search.call(provider, requestFor(id, 'search'), undefined);
       const second = transport.calls[1]?.url ?? '';
       assert.equal(
         originOf(second),
@@ -132,7 +140,11 @@ export async function a6ExtraEntryPoints() {
       if (typeof methodOf(direct[id], name) === 'function') implemented.add(name);
     }
   }
-  const domains = PROVIDER_IDS.filter((id) => providerEntry(id).capabilities.includes('domainSearch'));
+  const domains = PROVIDER_IDS.filter((id) => {
+    const entry = providerEntry(id);
+    assert.ok(entry, `A6 ${id}: catalog entry must exist`);
+    return entry.capabilities.includes('domainSearch');
+  });
   assert.ok(domains.length > 0, 'A6 no catalog entry declares the domainSearch capability');
   for (const id of domains) {
     assert.equal(
@@ -153,20 +165,25 @@ export async function a6ExtraEntryPoints() {
   const ghosts = keyed.filter((name) => !PROVIDER_IDS.some((id) => typeof methodOf(direct[id], name) === 'function'));
   assert.equal(ghosts.length, 0, `A6 KEYED_METHODS lists ${ghosts.join(', ')} but no provider implements it`);
   const raw = direct.tavily;
+  assert.ok(raw, 'A6 tavily provider must exist');
   for (const name of EXTRA_ENTRY_POINTS) {
     assert.equal(typeof methodOf(raw, name), 'function', `A6 Tavily must implement ${EXTRA_ENTRY_POINTS.join(', ')}`);
   }
   const transport = createTransport(() => json(TAVILY_SEARCH));
-  let advanced;
-  let domainsResult;
-  let extracted;
+  let advanced: WebSearchResult | undefined;
+  let domainsResult: WebSearchResult | undefined;
+  let extracted: TavilyExtractOutcome | undefined;
   await withTransport(transport, async () => {
     try {
-      advanced = await raw.searchAdvanced({ query: SEARCH_QUERY, maxResults: 5 }, undefined);
-      domainsResult = await raw.searchWithDomains(requestFor('tavily', 'search'), ['nodejs.org'], undefined);
-      extracted = await raw.extractMany([FETCH_URL], {}, undefined);
+      const searchAdvanced = raw.searchAdvanced;
+      const searchWithDomains = raw.searchWithDomains;
+      const extractMany = raw.extractMany;
+      assert.ok(searchAdvanced && searchWithDomains && extractMany, 'A6 Tavily must expose all additional entry points');
+      advanced = await searchAdvanced.call(raw, { query: SEARCH_QUERY, maxResults: 5 }, undefined);
+      domainsResult = await searchWithDomains.call(raw, requestFor('tavily', 'search'), ['nodejs.org'], undefined);
+      extracted = await extractMany.call(raw, [FETCH_URL], {}, undefined);
     } catch (error) {
-      assert.fail(`A6 Tavily additional entry point threw: ${oneLine(error?.message ?? error)}`);
+      assert.fail(`A6 Tavily additional entry point threw: ${oneLine(error instanceof Error ? error.message : error)}`);
     }
   });
   assertSearchShape(advanced, 'tavily searchAdvanced');
@@ -175,7 +192,8 @@ export async function a6ExtraEntryPoints() {
     transport.calls.some((call) => includeDomainsOf(call.body).includes('nodejs.org')),
     'A6 Tavily searchWithDomains dropped the supplied domains',
   );
-  assert.ok(Array.isArray(extracted?.results) && Array.isArray(extracted?.failed), 'A6 Tavily extractMany must answer { results, failed }');
+  assert.ok(extracted, 'A6 Tavily extractMany must return an outcome');
+  assert.ok(Array.isArray(extracted.results) && Array.isArray(extracted.failed), 'A6 Tavily extractMany must answer { results, failed }');
   assert.ok(extracted.results.length > 0, 'A6 Tavily extractMany mapped the batch response to zero results');
   const callers = await extraEntryCallers();
   return `${domains.join(', ')} implements ${defined.join(', ')}; keyed methods cover them; ${callers} caller probe(s) checked`;
@@ -256,6 +274,7 @@ export async function b9ProviderBoundaries() {
   const providersById = createProviders({ settings: defaultSettings(), resolveKey: noKeyResolver });
   for (const id of PROVIDER_IDS) {
     const entry = providerEntry(id);
+    assert.ok(entry, `B9 ${id}: catalog entry must exist`);
     assert.ok(entry.capabilities.length > 0, `B9 ${id}: catalog entry declares no capability`);
     assert.ok(entry.settingsKey !== undefined, `B9 ${id}: catalog entry declares no settingsKey`);
     assert.ok(['free', 'keyless', 'paid'].includes(entry.tier), `B9 ${id}: catalog entry declares tier ${String(entry.tier)}`);

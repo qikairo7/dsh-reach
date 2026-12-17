@@ -226,6 +226,7 @@ export async function rejected(run: () => Promise<unknown> | unknown): Promise<E
   try {
     await run();
   } catch (error) {
+    assert.ok(error instanceof Error, 'expected the operation to reject with an Error');
     return error;
   }
   throw new Error('expected the operation to reject');
@@ -349,8 +350,13 @@ export function assertCatalogFixtureCoverage() {
   const stale = Object.keys(CASES).filter((id) => !(PROVIDER_IDS as readonly string[]).includes(id));
   if (stale.length > 0) throw new Error(`fixtures for ids the catalog no longer declares: ${stale.join(', ')}`);
   for (const id of PROVIDER_IDS) {
+    const fixture = CASES[id];
+    assert.ok(fixture, `${id}: fixture must exist`);
+    const entry = providerEntry(id);
+    assert.ok(entry, `${id}: catalog entry must exist`);
     for (const method of ['search', 'fetch']) {
-      if (CASES[id].responds[method] !== undefined && !providerEntry(id).capabilities.includes(method)) {
+      const respond = method === 'search' ? fixture.responds.search : fixture.responds.fetch;
+      if (respond !== undefined && !entry.capabilities.includes(method)) {
         throw new Error(`${id}: has a ${method} fixture but the catalog does not declare ${method}`);
       }
     }

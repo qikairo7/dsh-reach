@@ -12,6 +12,7 @@
     "scripts/publish-release.ts",
     "scripts/release-notes.ts",
     "scripts/verify.ts",
+    "scripts/verify-dshq.ts",
     "scripts/verify-live/**/*.ts",
     "config/tsdown.config.ts",
     "e2e/*.ts",

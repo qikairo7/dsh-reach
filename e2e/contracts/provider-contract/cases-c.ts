@@ -124,7 +124,9 @@ export async function c1KeylessHeaderTable() {
       noKeyResolver,
     );
     assert.equal(provider.available(), true, `C1 ${id} available() must stay true without a credential`);
-    assert.equal(await provider.ready(), true, `C1 ${id} ready() must stay true without a credential (official keyless route)`);
+    const ready = provider.ready;
+    assert.ok(ready, `C1 ${id} must expose ready()`);
+    assert.equal(await ready.call(provider), true, `C1 ${id} ready() must stay true without a credential (official keyless route)`);
   }
   return '8 header sets, 2 ready() answers';
 }
@@ -182,7 +184,7 @@ export async function c29AbortedSignalStaysOffTheWire() {
       const transport = createTransport(() => {
         throw new Error('transport must not be reached for an already-cancelled call');
       });
-      let error;
+      let error: unknown;
       let completed = false;
       await withTransport(transport, async () => {
         const provider = providerFor(id, defaultSettings(), transport, defaultResolverFor(id));
@@ -196,6 +198,7 @@ export async function c29AbortedSignalStaysOffTheWire() {
       });
       assert.equal(transport.calls.length, 0, `${label}: an aborted call still sent a request`);
       assert.equal(completed, false, `${label}: an aborted call completed instead of ending as WEB_ABORTED`);
+      assert.ok(error instanceof Error && 'code' in error, `${label}: cancelled call must reject with an Error carrying code`);
       assert.equal(error.code, 'WEB_ABORTED', `${label}: cancelled call surfaced ${String(error.code)} instead of WEB_ABORTED`);
       assert.equal(isRecoverable(error), false, `${label}: WEB_ABORTED must stay a terminal error`);
       checked += 1;
@@ -212,7 +215,9 @@ export async function c5ExaSearchHighlightsOnly() {
     noKeyResolver,
   );
   assert.ok(provider.available(), 'C5 Exa MCP must be available without a credential');
-  assert.equal(await provider.ready(), true, 'C5 Exa MCP must be ready without a credential');
+  const ready = provider.ready;
+  assert.ok(ready, 'C5 Exa MCP must expose ready()');
+  assert.equal(await ready.call(provider), true, 'C5 Exa MCP must be ready without a credential');
   return 'keyless Exa MCP availability';
 }
 
@@ -290,7 +295,7 @@ export async function c506KeenableFetchTruncationMarkers() {
 }
 
 export async function c507Crawl4aiBalanceHeaderRecording() {
-  const respondWith = (balance) =>
+  const respondWith = (balance?: string) =>
     new Response(
       JSON.stringify({ tool: 'search', request_id: 'req-c507', rows: [{ title: 'T', url: 'https://c.example/one', snippet: 's' }] }),
       { status: 200, headers: { 'content-type': 'application/json', ...(balance === undefined ? {} : { 'x-c4-balance': balance }) } },
@@ -319,7 +324,9 @@ export async function c508ExaFetchRejectsNonHttpUrl() {
     throw new Error('exa fetch must not reach the wire for a non-HTTP URL');
   });
   const provider = providerFor('exa', defaultSettings(), transport, defaultResolverFor('exa'));
-  const error = await withTransport(transport, () => rejected(() => provider.fetch({ url: 'ftp://example.com/file' })));
+  const fetch = provider.fetch;
+  assert.ok(fetch, 'C508 Exa must expose fetch');
+  const error = await withTransport(transport, () => rejected(() => fetch.call(provider, { url: 'ftp://example.com/file' })));
   assert.equal(error.code, 'WEB_INVALID_URL', `C508 a non-HTTP fetch URL must be WEB_INVALID_URL, saw ${String(error.code)}`);
   assert.equal(transport.calls.length, 0, 'C508 the rejected URL must stay off the wire');
   return 'ftp:// rejected before any request';
@@ -393,6 +400,7 @@ export async function c537ApplyAssemblyWiresHostContext() {
       try {
         apply(ctx as unknown as Context, {} as Parameters<typeof apply>[1]);
       } catch (error) {
+        assert.ok(error instanceof Error, `${label}: apply must throw an Error`);
         failure = error;
       }
       if (scenario.throws !== undefined) {
@@ -455,8 +463,15 @@ export async function c546UntrustedMarkerOnSearchAndFetch() {
   assert.equal(markedSearch.id, rawSearch.id, 'C546 the wrapper must forward the search identity');
   assert.equal(markedFetch.id, rawFetch.id, 'C546 the wrapper must forward the fetch identity');
   assert.equal(markedSearch.available(), true, 'C546 the wrapper must forward available()');
-  assert.equal(await markedSearch.ready('llm'), false, 'C546 the wrapper must forward ready()');
-  assert.equal(await markedFetch.ready('llm'), true, 'C546 a provider without ready() must read ready through the wrapper');
+  const markedSearchReady = markedSearch.ready;
+  const markedFetchReady = markedFetch.ready;
+  assert.ok(markedSearchReady && markedFetchReady, 'C546 marked providers must expose ready()');
+  assert.equal(await markedSearchReady.call(markedSearch, 'llm'), false, 'C546 the wrapper must forward ready()');
+  assert.equal(
+    await markedFetchReady.call(markedFetch, 'llm'),
+    true,
+    'C546 a provider without ready() must read ready through the wrapper',
+  );
   const searched = await markedSearch.search({ query: 'garden' }, signal);
   const fetched = await markedFetch.fetch({ url: 'https://example.com/page' }, signal);
   assertSearchShape(searched, 'marked-search');
@@ -482,7 +497,7 @@ export async function c546UntrustedMarkerOnSearchAndFetch() {
   assertSearchShape(exaSearch, 'exa+marker');
   assert.ok(exaSearch.untrusted === true && httpFetch.untrusted === true, 'C546 a real adapter result must reach the tool layer marked');
   const indexSource = await readFile(resolve(ROOT, 'src/index.ts'), 'utf8');
-  const count = (pattern) => [...indexSource.matchAll(pattern)].length;
+  const count = (pattern: RegExp) => [...indexSource.matchAll(pattern)].length;
   const searchSites = count(/registerSearchProvider\(/gu);
   const fetchSites = count(/registerFetchProvider\(/gu);
   assert.ok(searchSites > 0 && fetchSites > 0, 'C546 apply registers no provider, so the seam check proved nothing');
@@ -558,11 +573,11 @@ function tavilyHost({ credentials, config }: { credentials: PluginCredentialFixt
     tavilyFetch: fetch.get('tavily'),
     autoSearch: search.get('auto'),
     autoFetch: fetch.get('auto'),
-    invokeConfirmation: (payload) => invokeRoute(confirmationRoute, payload),
+    invokeConfirmation: (payload: unknown) => invokeRoute(confirmationRoute, payload),
   };
 }
 
-const tavilyAuth = (call) => call.headers.authorization?.replace(/^Bearer\s+/u, '') ?? null;
+const tavilyAuth = (call: TransportCall) => call.headers.authorization?.replace(/^Bearer\s+/u, '') ?? null;
 const assertTavilyLedger = (calls: TransportCall[], expected: string[], message: string) => {
   const actual = calls.map((call) => `${call.path}:${tavilyAuth(call)}`);
   assert.deepEqual(actual, expected, `${message}; saw ${actual.join(', ')}`);
@@ -610,6 +625,7 @@ export async function c570TavilyRegisteredFreeAssembly() {
   const transport = createTransport(async (url, init: RequestInit = {}) => {
     const parsed = new URL(url);
     const call = transport.calls.at(-1);
+    assert.ok(call, 'C570 the transport must record the active call');
     call.host = parsed.host;
     call.path = parsed.pathname;
     call.redirect = init.redirect;
@@ -636,7 +652,8 @@ export async function c570TavilyRegisteredFreeAssembly() {
       if (state.holdFirstSearch) {
         state.holdFirstSearch = false;
         return new Promise((_resolve, reject) => {
-          init.signal?.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+          const signal = init.signal;
+          if (signal !== null && signal !== undefined) signal.addEventListener('abort', () => reject(signal.reason), { once: true });
         });
       }
       if (state.failSearchStatus !== 0) {
@@ -729,7 +746,9 @@ export async function c570TavilyRegisteredFreeAssembly() {
   };
   const searchWith = async (query: string, overrides?: Record<string, unknown>) => {
     const assembled = assemble(overrides);
-    await assembled.tavilySearch.search({ query, maxResults: 1 });
+    const tavilySearch = assembled.tavilySearch;
+    assert.ok(tavilySearch?.search, 'C570 registered Tavily search must expose search');
+    await tavilySearch.search({ query, maxResults: 1 });
     return assembled;
   };
   try {
@@ -742,8 +761,9 @@ export async function c570TavilyRegisteredFreeAssembly() {
       credentialStore.set(ref, key);
       const reply = await tokenHost.invokeConfirmation({ slot });
       assert.equal(reply.status, 200, `C570 slot ${slot} confirmation route must answer 200`);
-      assert.ok(reply.body.token.length > 0, `C570 slot ${slot} route returned no token: ${JSON.stringify(reply.body)}`);
-      confirmationTokens.set(`${slot}:${key}`, reply.body.token);
+      const token = reply.body.token;
+      assert.ok(token !== undefined && token.length > 0, `C570 slot ${slot} route returned no token: ${JSON.stringify(reply.body)}`);
+      confirmationTokens.set(`${slot}:${key}`, token);
     };
     await issueToken(1, keyRef, keyA);
     await issueToken(2, secondKeyRef, keyB);
@@ -784,9 +804,14 @@ export async function c570TavilyRegisteredFreeAssembly() {
 
     resetWithUsage({ saved: { [keyRef]: keyA, [secondKeyRef]: keyB }, markers: { 1: keyA, 2: keyB } }, tavilyUsage(1));
     const first = assemble();
-    assert.equal(typeof first.tavilySearch.searchWithDomains, 'function', 'C570 registered Tavily search must expose domain search');
-    const domain = await first.tavilySearch.searchWithDomains({ query: '中文域名检索', maxResults: 1 }, ['例子.中国']);
-    const page = await first.tavilyFetch.fetch({ url: 'https://93.184.216.34/page' });
+    const firstSearch = first.tavilySearch;
+    assert.ok(firstSearch, 'C570 registered Tavily search provider must exist');
+    const searchWithDomains = firstSearch.searchWithDomains;
+    assert.ok(searchWithDomains, 'C570 registered Tavily search must expose domain search');
+    const domain = await searchWithDomains.call(firstSearch, { query: '中文域名检索', maxResults: 1 }, ['例子.中国']);
+    const firstFetch = first.tavilyFetch;
+    assert.ok(firstFetch?.fetch, 'C570 registered Tavily fetch provider must expose fetch');
+    const page = await firstFetch.fetch({ url: 'https://93.184.216.34/page' });
     assertTavilyLedger(
       transport.calls,
       [usagePathA, searchPathA, usagePathA, usagePathB, '/extract:null'],
@@ -805,7 +830,9 @@ export async function c570TavilyRegisteredFreeAssembly() {
     resetWithUsage();
     state.holdNextUsage = true;
     const revoked = assemble();
-    const pendingRevoked = revoked.tavilySearch.search({ query: 'revoke during probe', maxResults: 1 });
+    const revokedSearch = revoked.tavilySearch;
+    assert.ok(revokedSearch?.search, 'C570 revoked case must expose Tavily search');
+    const pendingRevoked = revokedSearch.search({ query: 'revoke during probe', maxResults: 1 });
     for (let spins = 0; spins < 200 && !transport.calls.some((call) => call.path === '/usage'); spins += 1) {
       await new Promise((resolveSpin) => setTimeout(resolveSpin, 1));
     }
@@ -814,7 +841,9 @@ export async function c570TavilyRegisteredFreeAssembly() {
       'C570 the revocation case must start a usage probe',
     );
     credentialStore.delete(tavilyConfirmationRef(1));
-    state.releaseHeldUsage();
+    const releaseHeldUsage = state.releaseHeldUsage;
+    assert.ok(releaseHeldUsage, 'C570 the held usage probe must expose its release');
+    releaseHeldUsage();
     await pendingRevoked;
     assertTavilyLedger(transport.calls, rejectedSearchA, 'C570 revocation during the usage probe prevents keyed business send');
 
@@ -837,10 +866,12 @@ export async function c570TavilyRegisteredFreeAssembly() {
     resetWithUsage();
     const third = assemble();
     const query = '同一引用换值缓存契约';
-    const searchA = await third.autoSearch.search({ query, maxResults: 1 });
+    const autoSearch = third.autoSearch;
+    assert.ok(autoSearch?.search, 'C570 auto search provider must expose search');
+    const searchA = await autoSearch.search({ query, maxResults: 1 });
     credentialStore.set(keyRef, keyB);
     seedConfirmation(1, keyB);
-    const searchB = await third.autoSearch.search({ query, maxResults: 1 });
+    const searchB = await autoSearch.search({ query, maxResults: 1 });
     const searchCalls = transport.calls.filter((call) => call.path === '/search');
     assert.deepEqual(searchCalls.map(tavilyAuth), [keyA, keyB], 'C570 the same query must not reuse the previous key result');
     assert.notEqual(searchA.sources[0]?.url, searchB.sources[0]?.url, 'C570 search B reused the account A result');
@@ -849,10 +880,12 @@ export async function c570TavilyRegisteredFreeAssembly() {
     const fourth = assemble();
     credentialStore.set(keyRef, keyA);
     seedConfirmation(1, keyA);
-    const fetchA = await fourth.autoFetch.fetch({ url: 'https://93.184.216.34/page' });
+    const autoFetch = fourth.autoFetch;
+    assert.ok(autoFetch?.fetch, 'C570 auto fetch provider must expose fetch');
+    const fetchA = await autoFetch.fetch({ url: 'https://93.184.216.34/page' });
     credentialStore.set(keyRef, keyB);
     seedConfirmation(1, keyB);
-    const fetchB = await fourth.autoFetch.fetch({ url: 'https://93.184.216.34/page' });
+    const fetchB = await autoFetch.fetch({ url: 'https://93.184.216.34/page' });
     const extractCalls = transport.calls.filter((call) => call.path === '/extract');
     assert.deepEqual(extractCalls.map(tavilyAuth), [keyA, keyB], 'C570 the same page must not reuse the previous key fetch');
     assert.notEqual(fetchA.body.content, fetchB.body.content, 'C570 fetch B reused the account A result');
@@ -861,8 +894,11 @@ export async function c570TavilyRegisteredFreeAssembly() {
     resetWithUsage();
     state.holdFirstSearch = true;
     const timed = assemble({ requestTimeoutMs: 20 });
-    const timedOutcome: { value?: WebSearchResult; error?: unknown } = await timed.tavilySearch
-      .search({ query: 'sent timeout quarantine', maxResults: 1 })
+    const timedSearch = timed.tavilySearch;
+    assert.ok(timedSearch?.search, 'C570 timed case must expose Tavily search');
+    const searchTimed = timedSearch.search;
+    const timedOutcome: { value?: WebSearchResult; error?: unknown } = await searchTimed
+      .call(timedSearch, { query: 'sent timeout quarantine', maxResults: 1 })
       .then(
         (value) => ({ value }),
         (error) => ({ error }),
@@ -871,7 +907,7 @@ export async function c570TavilyRegisteredFreeAssembly() {
     const keyedSearchCalls = transport.calls.filter((call) => call.path === '/search');
     assert.equal(keyedSearchCalls.length, 1, 'C570 the timed-out keyed search must not be retried with authorization');
     assert.equal(tavilyAuth(keyedSearchCalls[0]), keyA, 'C570 the timed-out search must be the keyed attempt');
-    const afterTimeout = await timed.tavilySearch.search({ query: 'after timeout quarantine', maxResults: 1 });
+    const afterTimeout = await searchTimed.call(timedSearch, { query: 'after timeout quarantine', maxResults: 1 });
     const allSearchCalls = transport.calls.filter((call) => call.path === '/search');
     assert.equal(allSearchCalls.length, 2, 'C570 the quarantined identity must send only the anonymous fallback');
     assert.equal(tavilyAuth(allSearchCalls[1]), null, 'C570 the post-timeout search must not reuse the quarantined credit');
@@ -928,8 +964,12 @@ export async function c571TavilyPaygoConfirmationGate() {
     let result: WebSearchResult | undefined;
     let error: { code?: unknown; message?: unknown } | undefined;
     try {
-      result = await withTransport(transport, () => host.tavilySearch.search({ query: 'confirmation contract', maxResults: 1 }));
+      const tavilySearch = host.tavilySearch;
+      assert.ok(tavilySearch?.search, 'C571 host must expose Tavily search');
+      const search = tavilySearch.search;
+      result = await withTransport(transport, () => search.call(tavilySearch, { query: 'confirmation contract', maxResults: 1 }));
     } catch (caught) {
+      assert.ok(caught instanceof Error, 'C571 provider failure must be an Error');
       error = caught;
     }
     return { result, error, ledger: calls() };
@@ -941,8 +981,10 @@ export async function c571TavilyPaygoConfirmationGate() {
   const assertConfirmation = (reply: ConfirmationReply, label: string, confirmed: boolean, tokenPresent: boolean) => {
     assertRoute(reply, label);
     assert.equal(reply.body.confirmed, confirmed, `C571 ${label} returned the wrong confirmation state`);
-    if (tokenPresent) assert.ok(reply.body.token.length > 0, `C571 ${label} must return a token`);
-    else assert.deepEqual(reply.body, denied, `C571 ${label} must return the denied body`);
+    if (tokenPresent) {
+      const token = reply.body.token;
+      assert.ok(token !== undefined && token.length > 0, `C571 ${label} must return a token`);
+    } else assert.deepEqual(reply.body, denied, `C571 ${label} must return the denied body`);
   };
   const assertOutcome = (
     { result, error, ledger }: { result?: WebSearchResult; error?: { code?: unknown; message?: unknown }; ledger: string[] },
@@ -950,6 +992,7 @@ export async function c571TavilyPaygoConfirmationGate() {
     label: string,
   ) => {
     assert.equal(error, undefined, `C571 ${label} must succeed, saw ${String(error?.code ?? error?.message)}`);
+    assert.ok(result, `C571 ${label} returned no result`);
     assert.ok(result.sources.length > 0, `C571 ${label} returned no sources`);
     assert.deepEqual(ledger, expected, `C571 ${label} used the wrong Tavily path`);
   };
@@ -976,14 +1019,18 @@ export async function c571TavilyPaygoConfirmationGate() {
     const routeHost = makeHost();
     const pending = await routeHost.invokeConfirmation({ slot: 2 });
     assertConfirmation(pending, 'the first confirmation response', false, true);
+    const pendingToken = pending.body.token;
+    assert.ok(pendingToken !== undefined, 'C571 the first confirmation response must return a token');
     const missing = await callProvider();
     assertAnonymous(missing, 'a missing marker');
 
-    credentialStore.set(markerTwo, pending.body.token);
+    credentialStore.set(markerTwo, pendingToken);
     const issued = await routeHost.invokeConfirmation({ slot: 2 });
     assertConfirmation(issued, 'the stored-marker confirmation response', true, true);
-    assert.notEqual(issued.body.token, pending.body.token, 'C571 each confirmation must use a fresh nonce');
-    assert.ok(!issued.body.token.includes('gate-key-two'), 'C571 a token must not contain the API key');
+    const issuedToken = issued.body.token;
+    assert.ok(issuedToken !== undefined, 'C571 the stored-marker response must return a token');
+    assert.notEqual(issuedToken, pendingToken, 'C571 each confirmation must use a fresh nonce');
+    assert.ok(!issuedToken.includes('gate-key-two'), 'C571 a token must not contain the API key');
     assertConfirmed(await callProvider(), 'a route-issued file marker');
 
     await assertDenied(routeHost, { slot: 2, apiKey: 'client-key', ref: 'OTHER', url: 'https://evil.invalid' }, 'malformed extra fields');
@@ -1001,22 +1048,22 @@ export async function c571TavilyPaygoConfirmationGate() {
     seed(
       [
         ['TAVILY_API_KEY_2', 'gate-key-two'],
-        [markerTwo, issued.body.token],
+        [markerTwo, issuedToken],
       ],
       'env',
     );
     assertConfirmed(await callProvider(), 'an env-backed key with a file marker');
 
     const keyTwo: [string, string] = ['TAVILY_API_KEY_2', 'gate-key-two'];
-    const marker: [string, string] = [markerTwo, issued.body.token];
-    const tampered = `${issued.body.token.slice(0, -1)}${issued.body.token.endsWith('0') ? '1' : '0'}`;
+    const marker: [string, string] = [markerTwo, issuedToken];
+    const tampered = `${issuedToken.slice(0, -1)}${issuedToken.endsWith('0') ? '1' : '0'}`;
     const negativeRows: Array<[string, Array<[string, string]>, string?, string?]> = [
       ['a replaced key', [['TAVILY_API_KEY_2', 'gate-key-replaced'], marker]],
       [
         'a token bound to another slot',
         [
           ['TAVILY_API_KEY', 'gate-key-two'],
-          [markerOne, issued.body.token],
+          [markerOne, issuedToken],
         ],
       ],
       ['an env-sourced marker', [keyTwo, marker], 'file', 'env'],
@@ -1030,7 +1077,7 @@ export async function c571TavilyPaygoConfirmationGate() {
 
     seed([
       ['ALT_API_KEY_2', 'gate-key-two'],
-      [markerTwo, issued.body.token],
+      [markerTwo, issuedToken],
     ]);
     const wrongReference = await callProvider({ tavilyApiKeyEnv: 'ALT_API_KEY' });
     assertAnonymous(wrongReference, 'a token bound to another credential reference');

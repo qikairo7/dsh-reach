@@ -19,7 +19,7 @@ import { HttpFetchProvider } from '../../src/providers/http.ts';
 import { SLOT_QUOTA_PROVIDERS } from '../../src/quota.ts';
 import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry } from '../../scripts/gates-lib.ts';
 import {
-  addKeyOf,
+  addKeyOf as findAddKeyOf,
   anchorOf as anchorIn,
   fieldAnchors,
   findAll,
@@ -31,12 +31,12 @@ import {
   revealSetting,
   selectBackend,
   rowOf,
-  saveOf,
+  saveOf as findSaveOf,
   settingsSection,
   stageEdit,
   textOf,
 } from '../../scripts/helpers/client-fixture.ts';
-import type { ClientFixtureOptions } from '../../scripts/helpers/client-fixture.ts';
+import type { ClientFixtureOptions, FixtureElement, FixtureNode, FixtureProps } from '../../scripts/helpers/client-fixture.ts';
 import {
   checkSettingsProjection,
   editDuringAcceptedSave,
@@ -56,9 +56,66 @@ import type { ProviderSettings } from './provider-contract/lib.ts';
 globalThis.fetch = OFFLINE_FETCH_STUB;
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const definition = loadClientDefinition();
+const loadedDefinition = loadClientDefinition();
+assert.ok(loadedDefinition, 'client definition must load');
+const definition = loadedDefinition;
 const { SETTINGS_UI, BACKENDS, CARDS } = definition;
 const { invariant, asEntries } = createInvariantRegistry();
+
+type ClickableFixtureNode = FixtureNode & { props: FixtureProps & { onClick: () => void } };
+type ChangeableFixtureNode = FixtureNode & {
+  props: FixtureProps & { onChange: (event: { target: { value?: string; checked?: boolean } }) => void };
+};
+
+function isClickable(node: FixtureNode | undefined): node is ClickableFixtureNode {
+  return node !== undefined && typeof node.props.onClick === 'function';
+}
+
+function isChangeable(node: FixtureNode | undefined): node is ChangeableFixtureNode {
+  return node !== undefined && typeof node.props.onChange === 'function';
+}
+
+function clickable(node: FixtureNode | undefined, message: string): ClickableFixtureNode {
+  assert.ok(isClickable(node), message);
+  return node;
+}
+
+function clickableMatch(
+  node: FixtureElement | readonly FixtureElement[] | null | undefined,
+  predicate: (entry: FixtureNode) => boolean,
+  message: string,
+): ClickableFixtureNode {
+  return clickable(findNode(node, predicate), message);
+}
+
+function switchOf(
+  node: FixtureElement | readonly FixtureElement[] | null | undefined,
+  message = 'expected a clickable switch',
+): ClickableFixtureNode {
+  return clickableMatch(node, (entry) => entry.type === 'button' && entry.props?.role === 'switch', message);
+}
+
+function inputOf(
+  node: FixtureElement | readonly FixtureElement[] | null | undefined,
+  message = 'expected an input with an onChange handler',
+): ChangeableFixtureNode {
+  const input = findNode(node, (entry) => entry.type === 'input');
+  assert.ok(isChangeable(input), message);
+  return input;
+}
+
+function saveOf(tree: FixtureElement): ClickableFixtureNode {
+  return clickable(findSaveOf(tree), 'the page must render a clickable Save button');
+}
+
+function addKeyOf(tree: FixtureElement, id: string): ClickableFixtureNode {
+  return clickable(findAddKeyOf(tree, id), `${id} must render a clickable Add key button`);
+}
+
+function refusalTextOf(tree: FixtureElement): string {
+  const refusal = refusalOf(tree);
+  return refusal === undefined ? '' : textOf(refusal);
+}
 
 function clientSource() {
   return readdirSync(`${ROOT}/src/client`)
@@ -72,7 +129,9 @@ function report(problems: string[], message: string) {
   if (problems.length > 0) throw new Error(`${message} (${problems.slice(0, 8).join(' | ')})`);
 }
 
-function plainFromSandbox<T>(value: T): T {
+function plainFromSandbox<T>(value: T): T;
+function plainFromSandbox(value: undefined): undefined;
+function plainFromSandbox<T>(value: T | undefined): T | undefined {
   return value === undefined ? undefined : (JSON.parse(JSON.stringify(value)) as T);
 }
 
@@ -87,7 +146,7 @@ invariant('A18', async () => {
     if (role === undefined) continue;
     if (role !== 'credential-ref') problems.push(`${spec.key}: role ${role} is not a known role`);
     if (spec.kind !== 'string') problems.push(`${spec.key}: role credential-ref sits on a ${spec.kind} field`);
-    if (typeof DEFAULT_SETTINGS[spec.path] !== 'string' && typeof settingAt(spec.path) !== 'string') {
+    if (typeof settingAt(spec.path) !== 'string') {
       problems.push(`${spec.key}: a credential reference must default to a name, not a key`);
     }
   }
@@ -175,11 +234,11 @@ invariant('C64', () => {
 });
 
 invariant('C112', () => {
-  let definition;
+  let definition: unknown;
   const sandbox = {
     window: {
       __ModuleLoader__: {
-        load(value) {
+        load(value: unknown) {
           definition = value;
         },
       },
@@ -207,7 +266,7 @@ invariant('C95', () => {
   for (const id of PROVIDER_IDS) if (!unique.has(id)) problems.push(`${id} is claimed by no row`);
   for (const id of unique) if (!(PROVIDER_IDS as readonly string[]).includes(id)) problems.push(`${id} is not a catalog provider`);
   if (claimed.length !== unique.size) problems.push('two rows claim the same provider id');
-  if (plainFromSandbox(BACKENDS.find((backend) => backend.id === 'zhihu')?.providers).join() !== 'zhihu,zhihu-site') {
+  if (plainFromSandbox(BACKENDS.find((backend) => backend.id === 'zhihu')?.providers)?.join() !== 'zhihu,zhihu-site') {
     problems.push('the zhihu row must claim both zhihu and its zhihu-site alias');
   }
   for (const backend of BACKENDS) {
@@ -220,10 +279,10 @@ invariant('C95', () => {
 
 invariant('C96', async () => {
   const problems = [];
-  const probe = async (text) => {
+  const probe = async (text: string) => {
     const page = await open();
     let tree = await revealSetting(page, 'defaultSearchOrder');
-    findNode(anchorIn(tree, 'defaultSearchOrder'), (entry) => entry.type === 'input').props.onChange({ target: { value: text } });
+    inputOf(anchorIn(tree, 'defaultSearchOrder')).props.onChange({ target: { value: text } });
     tree = await page.settle();
     const invalid = findNode(anchorIn(tree, 'defaultSearchOrder'), (entry) => entry.type === 'p' && entry.props?.['data-invalid'] === true);
     return { page, tree, message: invalid === undefined ? '' : textOf(invalid) };
@@ -278,7 +337,7 @@ invariant('C99', async () => {
 
 invariant('C8', async () => {
   const problems = [];
-  const order = [];
+  const order: string[] = [];
   const page = await open({
     credentialsDescribe: () => ({ ok: true, value: { CRAWL4AI_API_KEY: { configured: true, masked: 'c4_***' } } }),
     formMutate: () => {
@@ -293,11 +352,11 @@ invariant('C8', async () => {
   let tree = await revealBackend(page, 'crawl4ai');
   addKeyOf(tree, 'crawl4ai').props.onClick();
   tree = await page.settle();
-  findNode(findAll(tree, (entry) => entry.props?.['data-secret'] === 'crawl4ai:2')[0], (entry) => entry.type === 'input').props.onChange({
+  inputOf(findAll(tree, (entry) => entry.props?.['data-secret'] === 'crawl4ai:2')[0]).props.onChange({
     target: { value: 'fresh-key' },
   });
   tree = await page.settle();
-  findNode(anchorIn(tree, 'cloudFetchEnabled'), (entry) => entry.props?.role === 'switch').props.onClick();
+  switchOf(anchorIn(tree, 'cloudFetchEnabled')).props.onClick();
   tree = await page.settle();
   saveOf(tree).props.onClick();
   await page.settle();
@@ -310,14 +369,11 @@ invariant('C8', async () => {
   let refusedTree = await revealBackend(refused, 'crawl4ai');
   addKeyOf(refusedTree, 'crawl4ai').props.onClick();
   refusedTree = await refused.settle();
-  findNode(
-    findAll(refusedTree, (entry) => entry.props?.['data-secret'] === 'crawl4ai:2')[0],
-    (entry) => entry.type === 'input',
-  ).props.onChange({
+  inputOf(findAll(refusedTree, (entry) => entry.props?.['data-secret'] === 'crawl4ai:2')[0]).props.onChange({
     target: { value: 'fresh-key' },
   });
   refusedTree = await refused.settle();
-  findNode(anchorIn(refusedTree, 'cloudFetchEnabled'), (entry) => entry.props?.role === 'switch').props.onClick();
+  switchOf(anchorIn(refusedTree, 'cloudFetchEnabled')).props.onClick();
   refusedTree = await refused.settle();
   saveOf(refusedTree).props.onClick();
   await refused.settle();
@@ -373,7 +429,7 @@ invariant('C101', async () => {
   let tree = await stageEdit(refused);
   saveOf(tree).props.onClick();
   tree = await refused.settle();
-  findNode(rowOf(tree, 'exa'), (entry) => entry.type === 'button' && entry.props?.role === 'switch').props.onClick();
+  switchOf(rowOf(tree, 'exa')).props.onClick();
   tree = await refused.settle();
   saveOf(tree).props.onClick();
   await refused.settle();
@@ -392,7 +448,7 @@ invariant('C101', async () => {
   tree = await stageEdit(unreachable);
   saveOf(tree).props.onClick();
   tree = await unreachable.settle();
-  findNode(rowOf(tree, 'exa'), (entry) => entry.type === 'button' && entry.props?.role === 'switch').props.onClick();
+  switchOf(rowOf(tree, 'exa')).props.onClick();
   tree = await unreachable.settle();
   saveOf(tree).props.onClick();
   await unreachable.settle();
@@ -420,7 +476,7 @@ invariant('C103', async () => {
   const zhihuStatus = findNode(zhihuDefault, (entry) => entry.props?.role === 'status');
   if (!/Key to fill/u.test(zhihuStatus === undefined ? '' : textOf(zhihuStatus)))
     problems.push('a required backend must say the key is to fill');
-  const warningTone = (node) =>
+  const warningTone = (node: FixtureElement) =>
     findNode(node, (entry) => String(entry.props?.className ?? '').includes('dshws-service-row-status-warning'));
   if (warningTone(zhihuDefault) === undefined) problems.push('a required backend without a key must wear the warning state');
   const anysearch = rowOf(fresh, 'anysearch');
@@ -441,7 +497,7 @@ invariant('C104', async () => {
   const advancedToggle = findNode(tree, (entry) => entry.type === 'button' && entry.props?.['aria-controls'] === 'dsh-reach-advanced');
   if (advancedToggle === undefined) problems.push('the advanced settings have no summary toggle');
   else if (advancedToggle.props?.['aria-expanded'] !== true) {
-    advancedToggle.props.onClick();
+    clickable(advancedToggle, 'the advanced settings toggle must be clickable').props.onClick();
     tree = await page.settle();
   }
   for (const card of CARDS.map((entry) => entry.id).filter((id) => id !== 'backends')) {
@@ -457,7 +513,7 @@ invariant('C104', async () => {
       continue;
     }
     if (tab.props?.['aria-selected'] !== true) {
-      tab.props.onClick();
+      clickable(tab, 'the advanced card tab must be clickable').props.onClick();
       tree = await page.settle();
     }
     if (findNode(tree, (entry) => entry.props?.['data-card'] === card) === undefined)
@@ -483,7 +539,7 @@ invariant('C105', async () => {
   const alternative = tabs.find((entry) => entry !== selected[0]);
   if (alternative === undefined) problems.push('searchMode has no alternative tab to activate');
   else {
-    alternative.props.onClick();
+    clickable(alternative, 'the alternative search mode tab must be clickable').props.onClick();
     tree = await page.settle();
     const changed = findAll(
       anchorIn(tree, 'searchMode'),
@@ -503,13 +559,13 @@ invariant('C105', async () => {
 
 invariant('C548', async () => {
   const page = await open();
-  const visibleDetails = (tree) =>
+  const visibleDetails = (tree: FixtureElement) =>
     findAll(
       tree,
       (entry) =>
         typeof entry.props?.['data-service-detail'] === 'string' && entry.props?.['aria-hidden'] !== true && entry.props?.inert !== true,
     ).map((entry) => entry.props['data-service-detail']);
-  const pressedChoices = (tree) =>
+  const pressedChoices = (tree: FixtureElement) =>
     findAll(
       tree,
       (entry) => typeof entry.props?.['data-service-choice'] === 'string' && String(entry.props?.['aria-pressed']) === 'true',
@@ -525,16 +581,15 @@ invariant('C548', async () => {
 invariant('C549', async () => {
   const page = await open();
   let tree = await selectBackend(page, 'keenable');
-  const switchOf = (node) => findNode(node, (entry) => entry.props?.role === 'switch');
-  const detailsOf = (node) =>
+  const detailsOf = (node: FixtureElement) =>
     findAll(node, (entry) => typeof entry.props?.['data-service-detail'] === 'string')
       .map((entry) => entry.props['data-service-detail'])
       .join();
-  const before = switchOf(rowOf(tree, 'keenable'))?.props['aria-checked'];
+  const before = switchOf(rowOf(tree, 'keenable')).props['aria-checked'];
   const detailsBefore = detailsOf(tree);
   switchOf(rowOf(tree, 'keenable')).props.onClick();
   tree = await page.settle();
-  const after = switchOf(rowOf(tree, 'keenable'))?.props['aria-checked'];
+  const after = switchOf(rowOf(tree, 'keenable')).props['aria-checked'];
   if (after === before) throw new Error('the backend switch did not change state');
   if (detailsBefore !== 'keenable' || detailsOf(tree) !== detailsBefore)
     throw new Error('the backend switch changed which service detail is shown');
@@ -543,17 +598,18 @@ invariant('C549', async () => {
 invariant('C550', async () => {
   const page = await open();
   let tree = await selectBackend(page, 'keenable');
-  const detailOf = (node) => findNode(node, (entry) => entry.props?.['data-service-detail'] === 'keenable');
-  const groupOf = (node) => findNode(detailOf(node), (entry) => entry.props?.['data-service-advanced'] === 'keenable');
+  const detailOf = (node: FixtureElement) => findNode(node, (entry) => entry.props?.['data-service-detail'] === 'keenable');
+  const groupOf = (node: FixtureElement) => findNode(detailOf(node), (entry) => entry.props?.['data-service-advanced'] === 'keenable');
   const group = groupOf(tree);
   assert.ok(group, 'keenable must render an advanced group');
   const toggles = findAll(group, (entry) => entry.type === 'button' && typeof entry.props?.['aria-controls'] === 'string');
   if (toggles.length !== 1) throw new Error(`keenable advanced uses ${toggles.length} controlled disclosures`);
   const field = SETTINGS_UI.find((row) => row.group === 'backend:keenable' && row.level === 'advanced' && row.key !== 'keenableApiKeyEnv');
   assert.ok(field, 'keenable must declare an advanced field');
-  toggles[0].props.onClick();
+  clickable(toggles[0], 'keenable must render a clickable advanced disclosure').props.onClick();
   tree = await page.settle();
   const openGroup = groupOf(tree);
+  assert.ok(openGroup, 'keenable must keep its advanced group open');
   const openToggles = findAll(openGroup, (entry) => entry.type === 'button' && typeof entry.props?.['aria-controls'] === 'string');
   if (openToggles.length !== 1 || openToggles[0].props?.['aria-expanded'] !== true)
     throw new Error('the advanced disclosure did not report its open state');
@@ -568,22 +624,22 @@ invariant('C551', async () => {
   const section = settingsSection();
   const page = await open({ section });
   let tree = page.getTree();
-  const switchOf = (node) => findNode(rowOf(node, 'keenable'), (entry) => entry.props?.role === 'switch');
-  const initial = switchOf(tree).props['aria-checked'];
-  switchOf(tree).props.onClick();
+  const keenableSwitch = () => switchOf(rowOf(tree, 'keenable'));
+  const initial = keenableSwitch().props['aria-checked'];
+  keenableSwitch().props.onClick();
   tree = await page.settle();
   if (saveOf(tree).props.disabled !== false) throw new Error('an unsaved switch left Save disabled');
   tree = await page.remount();
   if (saveOf(tree).props.disabled !== true) throw new Error('a remount kept an abandoned draft');
-  if (switchOf(tree).props['aria-checked'] !== initial) throw new Error('a remount changed the stored switch value');
+  if (keenableSwitch().props['aria-checked'] !== initial) throw new Error('a remount changed the stored switch value');
   if (page.harness.formMutateCalls.length !== 0) throw new Error('a discarded draft reached the host');
-  switchOf(tree).props.onClick();
+  keenableSwitch().props.onClick();
   tree = await page.settle();
   saveOf(tree).props.onClick();
   tree = await page.settle();
-  const saved = switchOf(tree).props['aria-checked'];
+  const saved = keenableSwitch().props['aria-checked'];
   tree = await page.remount();
-  if (switchOf(tree).props['aria-checked'] !== saved) throw new Error('a saved switch value did not survive remount');
+  if (keenableSwitch().props['aria-checked'] !== saved) throw new Error('a saved switch value did not survive remount');
   if (saveOf(tree).props.disabled !== true) throw new Error('a saved switch left a stale draft after remount');
   report([], 'leaving the page discards an unsaved draft and remounting preserves a saved value');
 });
@@ -658,16 +714,16 @@ invariant('C110', async () => {
 invariant('C111', async () => {
   const problems = [];
   const baseline = { CRAWL4AI_API_KEY: { configured: true } };
-  const stageKey = async (page) => {
+  const stageKey = async (page: Awaited<ReturnType<typeof open>>) => {
     const revealed = await revealBackend(page, 'crawl4ai');
     addKeyOf(revealed, 'crawl4ai').props.onClick();
     const tree = await page.settle();
-    findNode(findAll(tree, (entry) => entry.props?.['data-secret'] === 'crawl4ai:2')[0], (entry) => entry.type === 'input').props.onChange({
+    inputOf(findAll(tree, (entry) => entry.props?.['data-secret'] === 'crawl4ai:2')[0]).props.onChange({
       target: { value: 'fresh-key' },
     });
     return page.settle();
   };
-  const warned = (tree) =>
+  const warned = (tree: FixtureElement) =>
     findNode(tree, (entry) => typeof entry.props?.['data-message'] === 'string' && /changed elsewhere/u.test(textOf(entry)));
 
   const fenced = await open({ credentialsDescribe: () => ({ ok: true, value: baseline }) });
@@ -679,10 +735,10 @@ invariant('C111', async () => {
   if (fenced.harness.credentialSetCalls[0]?.[0] !== 'CRAWL4AI_API_KEY_2') problems.push('a fenced save wrote the wrong reference');
   if (warned(tree) !== undefined) problems.push('a save over an unchanged store warned about a change that did not happen');
 
-  let live = { ...baseline };
+  let live: Record<string, { configured: boolean }> = { ...baseline };
   const blocked = await open({ credentialsDescribe: () => ({ ok: true, value: live }) });
   tree = await stageKey(blocked);
-  findNode(anchorIn(tree, 'cloudFetchEnabled'), (entry) => entry.props?.role === 'switch').props.onClick();
+  switchOf(anchorIn(tree, 'cloudFetchEnabled')).props.onClick();
   tree = await blocked.settle();
   live = { CRAWL4AI_API_KEY: { configured: false } };
   saveOf(tree).props.onClick();
@@ -702,14 +758,17 @@ invariant('C111', async () => {
 
   const settings = await open({ credentialsDescribe: () => ({ ok: true, value: baseline }) });
   tree = await stageKey(settings);
-  findNode(anchorIn(tree, 'cloudFetchEnabled'), (entry) => entry.props?.role === 'switch').props.onClick();
+  switchOf(anchorIn(tree, 'cloudFetchEnabled')).props.onClick();
   tree = await settings.settle();
   saveOf(tree).props.onClick();
   tree = await settings.settle();
   if (settings.harness.credentialSetCalls.length !== 1) problems.push('a settings-only change elsewhere blocked the key write');
   if (warned(tree) !== undefined) problems.push('a settings-only change elsewhere warned about a credential change');
 
-  let orphaned = { CRAWL4AI_API_KEY: { configured: true }, ORPHAN_API_KEY: { configured: true } };
+  let orphaned: Record<string, { configured: boolean }> = {
+    CRAWL4AI_API_KEY: { configured: true },
+    ORPHAN_API_KEY: { configured: true },
+  };
   const orphan = await open({ credentialsDescribe: () => ({ ok: true, value: orphaned }) });
   tree = await stageKey(orphan);
   orphaned = { CRAWL4AI_API_KEY: { configured: true }, ORPHAN_API_KEY: { configured: false } };
@@ -740,7 +799,7 @@ invariant('C111', async () => {
   if (keptBlind === undefined || keptBlind.props.value !== 'fresh-key')
     problems.push('a save that could not re-read the store dropped the draft');
 
-  let stored = { CRAWL4AI_API_KEY: { configured: true } };
+  let stored: Record<string, { configured: boolean }> = { CRAWL4AI_API_KEY: { configured: true } };
   let failedOnce = false;
   const retryWrite = await open({
     credentialsDescribe: () => ({ ok: true, value: stored }),
@@ -762,10 +821,7 @@ invariant('C111', async () => {
     [2, 'key-two'],
     [3, 'key-three'],
   ] as Array<[number, string]>) {
-    findNode(
-      findAll(tree, (entry) => entry.props?.['data-secret'] === `crawl4ai:${slot}`)[0],
-      (entry) => entry.type === 'input',
-    ).props.onChange({
+    inputOf(findAll(tree, (entry) => entry.props?.['data-secret'] === `crawl4ai:${slot}`)[0]).props.onChange({
       target: { value },
     });
     tree = await retryWrite.settle();
@@ -778,7 +834,10 @@ invariant('C111', async () => {
     problems.push(`a retry after a partial write made ${retryWrite.harness.credentialSetCalls.length} set calls instead of 3`);
   if (warned(tree) !== undefined) problems.push('a retry after a partial write was blocked by its own earlier write');
 
-  let clearable = { CRAWL4AI_API_KEY: { configured: true }, CRAWL4AI_API_KEY_2: { configured: true } };
+  let clearable: Record<string, { configured: boolean }> = {
+    CRAWL4AI_API_KEY: { configured: true },
+    CRAWL4AI_API_KEY_2: { configured: true },
+  };
   let unsetFailedOnce = false;
   const retryClear = await open({
     credentialsDescribe: () => ({ ok: true, value: clearable }),
@@ -796,7 +855,7 @@ invariant('C111', async () => {
   const clearTree = await revealBackend(retryClear, 'crawl4ai');
   const marks = findAll(clearTree, (entry) => entry.type === 'button' && textOf(entry) === 'Remove');
   assert.equal(marks.length, 2, 'each configured Crawl4AI key must offer Remove');
-  for (const mark of marks) mark.props.onClick();
+  for (const mark of marks) clickable(mark, 'each Remove control must be clickable').props.onClick();
   tree = await retryClear.settle();
   saveOf(tree).props.onClick();
   tree = await retryClear.settle();
@@ -812,9 +871,9 @@ invariant('C111', async () => {
 invariant('C123', async () => {
   const page = await open({ formMutate: () => false });
   let tree = await revealSetting(page, 'qualityMaxEngines');
-  const inputOf = () => findNode(anchorIn(tree, 'qualityMaxEngines'), (entry) => entry.type === 'input');
-  const stored = inputOf().props.value;
-  inputOf().props.onChange({ target: { value: '3' } });
+  const editInput = () => inputOf(anchorIn(tree, 'qualityMaxEngines'));
+  const stored = editInput().props.value;
+  editInput().props.onChange({ target: { value: '3' } });
   tree = await page.settle();
   assert.ok(
     findNode(anchorIn(tree, 'qualityMaxEngines'), (entry) => entry.props?.['data-overridden'] === true) !== undefined,
@@ -826,7 +885,7 @@ invariant('C123', async () => {
   tree = await page.remount();
   if (refusalOf(tree) !== undefined) throw new Error('the failure banner survived a remount, so it belongs to the previous page instance');
   if (saveOf(tree).props.disabled !== true) throw new Error('a remounted page with an empty draft must keep Save disabled');
-  if (inputOf().props.value !== stored) throw new Error(`a remounted page kept the draft value ${inputOf().props.value}`);
+  if (editInput().props.value !== stored) throw new Error(`a remounted page kept the draft value ${editInput().props.value}`);
   report([], 'the failure banner and the draft both end with the page instance that showed them');
 });
 
@@ -843,16 +902,17 @@ invariant('C124', async () => {
     (spec) => spec.kind === 'number' && spec.coerce === 'ratio' && fieldAnchors(tree, spec.key).length === 1,
   );
   const problems = [];
-  const inputOf = (key) => findNode(anchorIn(tree, key), (entry) => entry.type === 'input');
-  const invalidNodeOf = (key) => findNode(anchorIn(tree, key), (entry) => entry.type === 'p' && entry.props?.['data-invalid'] === true);
-  const invalidOf = (key) => invalidNodeOf(key) !== undefined;
-  const modeFor = (key) => {
+  const editInputOf = (key: string) => inputOf(anchorIn(tree, key));
+  const invalidNodeOf = (key: string) =>
+    findNode(anchorIn(tree, key), (entry) => entry.type === 'p' && entry.props?.['data-invalid'] === true);
+  const invalidOf = (key: string) => invalidNodeOf(key) !== undefined;
+  const modeFor = (key: string) => {
     const row = SETTINGS_UI.find((entry) => entry.key === key);
     return row?.group === 'quality' && key.startsWith('fast') ? 'fast' : 'quality';
   };
   for (const spec of integerSpecs) {
     tree = await revealSetting(page, spec.key, modeFor(spec.key));
-    inputOf(spec.key).props.onChange({ target: { value: '2.5' } });
+    editInputOf(spec.key).props.onChange({ target: { value: '2.5' } });
     tree = await page.settle();
     const invalidNode = invalidNodeOf(spec.key);
     if (invalidNode === undefined) problems.push(`${spec.key}: 2.5 carried no invalid mark`);
@@ -860,25 +920,25 @@ invariant('C124', async () => {
       problems.push(`${spec.key}: 2.5 reported ${JSON.stringify(textOf(invalidNode))}`);
     }
     if (saveOf(tree).props.disabled !== true) problems.push(`${spec.key}: 2.5 left Save enabled`);
-    inputOf(spec.key).props.onChange({ target: { value: '3' } });
+    editInputOf(spec.key).props.onChange({ target: { value: '3' } });
     tree = await page.settle();
     if (invalidOf(spec.key)) problems.push(`${spec.key}: 3 stayed invalid`);
     if (saveOf(tree).props.disabled !== false) problems.push(`${spec.key}: 3 left Save disabled`);
   }
   if (decimalSpec !== undefined) {
     tree = await revealSetting(page, decimalSpec.key);
-    inputOf(decimalSpec.key).props.onChange({ target: { value: '0.5' } });
+    editInputOf(decimalSpec.key).props.onChange({ target: { value: '0.5' } });
     tree = await page.settle();
     if (invalidOf(decimalSpec.key)) problems.push(`${decimalSpec.key}: an integer rerun rejected a decimal field`);
   }
   const beyondSafe = integerSpecs.find((spec) => spec.max === undefined);
   if (beyondSafe !== undefined) {
     tree = await revealSetting(page, beyondSafe.key, modeFor(beyondSafe.key));
-    inputOf(beyondSafe.key).props.onChange({ target: { value: '1e21' } });
+    editInputOf(beyondSafe.key).props.onChange({ target: { value: '1e21' } });
     tree = await page.settle();
     if (!invalidOf(beyondSafe.key)) problems.push(`${beyondSafe.key}: 1e21 is not a safe integer and stayed valid`);
     if (saveOf(tree).props.disabled !== true) problems.push(`${beyondSafe.key}: 1e21 left Save enabled`);
-    inputOf(beyondSafe.key).props.onChange({ target: { value: '3' } });
+    editInputOf(beyondSafe.key).props.onChange({ target: { value: '3' } });
     tree = await page.settle();
     if (invalidOf(beyondSafe.key)) problems.push(`${beyondSafe.key}: 3 stayed invalid`);
   }
@@ -890,7 +950,7 @@ invariant('C125', async () => {
   let tree = await stageEdit(refused);
   saveOf(tree).props.onClick();
   tree = await refused.settle();
-  const refusedText = refusalOf(tree) === undefined ? '' : textOf(refusalOf(tree));
+  const refusedText = refusalTextOf(tree);
   if (!/refused the save/u.test(refusedText)) throw new Error(`a plain refusal reported ${JSON.stringify(refusedText)}`);
   if (/changed elsewhere/u.test(refusedText)) throw new Error('a plain refusal claimed the settings changed elsewhere');
   const section = settingsSection();
@@ -904,7 +964,7 @@ invariant('C125', async () => {
   tree = await stageEdit(conflicted);
   saveOf(tree).props.onClick();
   tree = await conflicted.settle();
-  const conflictText = refusalOf(tree) === undefined ? '' : textOf(refusalOf(tree));
+  const conflictText = refusalTextOf(tree);
   if (!/changed elsewhere/u.test(conflictText)) throw new Error(`a revision conflict reported ${JSON.stringify(conflictText)}`);
   report([], 'a plain refusal never claims a conflict, and a stale write says the settings changed elsewhere');
 });
@@ -934,9 +994,12 @@ invariant('C584', async () => {
   report(problems, 'Crawl4AI has no slot quota control because its official billing endpoint is closed');
 });
 
-function settingAt(path) {
-  let node = DEFAULT_SETTINGS;
-  for (const part of path.split('.')) node = node?.[part];
+function settingAt(path: string): unknown {
+  let node: unknown = DEFAULT_SETTINGS;
+  for (const part of path.split('.')) {
+    if (node === null || typeof node !== 'object') return undefined;
+    node = Object.entries(node).find(([key]) => key === part)?.[1];
+  }
   return node;
 }
 

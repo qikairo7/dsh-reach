@@ -27,7 +27,7 @@ interface ManagementPayload {
 const payloadOf = async (response: Response): Promise<ManagementPayload> => (await response.json()) as ManagementPayload;
 
 export async function c344DirectFetchFallbackAndCancellation() {
-  const calls = [];
+  const calls: string[] = [];
   const httpTracker = fakeProvider('http', { calls, content: 'http body' });
   const plain = new AutoFetchProvider({
     settings: () =>
@@ -125,6 +125,7 @@ export async function c345ManagementFailurePayloads() {
     assert.equal(brokenJson.status, 200, 'readJSON 抛错被外层 catch 收口成 200 的 failure payload');
     assert.equal(brokenJson.payload.ok, false);
     assert.equal(brokenJson.payload.code, 'bad-request');
+    assert.ok(typeof brokenJson.payload.message === 'string', 'failure payload 必须带 message');
     assert.match(brokenJson.payload.message, /not valid JSON/u);
 
     const emptyBody = await post('/dsh-reach/quotas', '');
@@ -153,6 +154,7 @@ export async function c345ManagementFailurePayloads() {
     const noProviderId = await post('/dsh-reach/health', JSON.stringify({ capability: 'search' }));
     assert.equal(noProviderId.status, 400, '缺 providerId 的健康探测必须按 400 拒');
     assert.equal(noProviderId.payload.code, 'bad-request');
+    assert.ok(typeof noProviderId.payload.message === 'string', '400 payload 必须带 message');
     assert.match(noProviderId.payload.message, /providerId is required/u);
 
     const healthBadJson = await post('/dsh-reach/health', '{broken');
@@ -172,12 +174,13 @@ export async function c345ManagementFailurePayloads() {
     assert.equal(overHuge.status, 200, '超过 8 KB 的请求体按外层 catch 收口');
     assert.equal(overHuge.payload.ok, false, '超大请求体要报 failure payload');
     assert.equal(overHuge.payload.code, 'bad-request');
+    assert.ok(typeof overHuge.payload.message === 'string', '超大请求体 payload 必须带 message');
     assert.match(overHuge.payload.message, /too large/u);
   });
 }
 
 export async function c510RouterTitleAndSiteFetchRethrowsPlainErrors() {
-  const calls = [];
+  const calls: string[] = [];
   const router = new AutoFetchProvider({
     settings: () =>
       routerSettings({

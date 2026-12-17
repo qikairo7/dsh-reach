@@ -82,8 +82,8 @@ async function main() {
         writeFileSync(target, content);
       }
     }
-    const baseRuns = [];
-    const headRuns = [];
+    const baseRuns: unknown[] = [];
+    const headRuns: unknown[] = [];
     for (const side of RUN_ORDER) {
       const stdout = execFileSync(process.execPath, CHILD_NODE_ARGS, {
         cwd: join(tempDir, side),

@@ -15,13 +15,13 @@ const PATCH = 'config/cordis.patch.yml';
 const { invariant, asEntries } = createInvariantRegistry();
 type CreateProvidersOptions = Parameters<typeof createProviders>[0];
 
-function readText(file) {
+function readText(file: string): string {
   return readFileSync(join(ROOT, file), 'utf8');
 }
 
-function blocks(source) {
-  const map = new Map();
-  let current = null;
+function blocks(source: string): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  let current: string[] | null = null;
   for (const line of source.split(/\r?\n/u)) {
     const head = /^- id: (\S+)\s*$/u.exec(line);
     if (head !== null) {

@@ -1,4 +1,4 @@
-import { computeLineStarts } from 'typescript/unstable/ast/scanner';
+import { computeLineStarts } from 'typescript/ast/scanner';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, posix, relative, resolve } from 'node:path';
 
@@ -177,13 +177,15 @@ export const JSON_BODY = JSON.stringify({
 });
 
 export class Skipped extends Error {
-  constructor(reason) {
+  constructor(reason: string) {
     super(reason);
     this.name = 'Skipped';
   }
 }
 
-export function ok(condition: unknown, message: string): asserts condition is true {
+export function ok(condition: boolean, message: string): asserts condition;
+export function ok(condition: unknown, message: string): asserts condition is true;
+export function ok(condition: unknown, message: string): void {
   if (condition !== true) throw new Error(message);
 }
 

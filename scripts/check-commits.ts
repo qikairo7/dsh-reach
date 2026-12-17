@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,27 +11,29 @@ import { validateCommit } from './release-notes.ts';
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu;
 const ZERO_SHA = /^0+$/u;
+type GitOptions = Pick<ExecFileSyncOptionsWithStringEncoding, 'cwd' | 'env' | 'input'>;
 
-function git(args, options = {}) {
-  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', windowsHide: true, ...options });
+function git(args: string[], options: GitOptions = {}): string {
+  const merged: ExecFileSyncOptionsWithStringEncoding = { cwd: ROOT, encoding: 'utf8', windowsHide: true, ...options };
+  return execFileSync('git', args, merged);
 }
 
-function normalizeCommitMessage(raw, cwd = ROOT) {
+function normalizeCommitMessage(raw: string, cwd = ROOT): string {
   return git(['stripspace', '--strip-comments'], { cwd, input: raw });
 }
 
-function validateCommitMessage(raw, cwd = ROOT) {
+function validateCommitMessage(raw: string, cwd = ROOT) {
   return validateCommit(normalizeCommitMessage(raw, cwd));
 }
 
-function checkedSha(label, raw) {
+function checkedSha(label: string, raw: unknown): string {
   const value = String(raw ?? '').trim();
   if (!SHA.test(value)) throw new Error(`${label} 缺失或格式无效`);
   if (ZERO_SHA.test(value)) throw new Error(`${label} 为全零，拒绝猜测历史范围`);
   return value;
 }
 
-function collect(problems, label, check) {
+function collect(problems: string[], label: string, check: () => void): void {
   try {
     check();
   } catch (error) {
@@ -39,8 +41,8 @@ function collect(problems, label, check) {
   }
 }
 
-function collectRange(base, head, problems, cwd) {
-  let commits;
+function collectRange(base: string, head: string, problems: string[], cwd: string): void {
+  let commits: string[];
   try {
     commits = git(['rev-list', '--reverse', `${base}..${head}`], { cwd })
       .trim()
@@ -59,12 +61,12 @@ function collectRange(base, head, problems, cwd) {
   }
 }
 
-export function validateEvent(env, cwd = ROOT) {
+export function validateEvent(env: NodeJS.ProcessEnv, cwd = ROOT): void {
   const event = String(env.COMMIT_GATE_EVENT ?? '').trim();
-  const problems = [];
-  const validateRange = (baseLabel, baseValue, headLabel, headValue) => {
-    let base;
-    let head;
+  const problems: string[] = [];
+  const validateRange = (baseLabel: string, baseValue: unknown, headLabel: string, headValue: unknown): void => {
+    let base: string;
+    let head: string;
     try {
       base = checkedSha(baseLabel, baseValue);
       head = checkedSha(headLabel, headValue);
@@ -85,20 +87,20 @@ export function validateEvent(env, cwd = ROOT) {
   if (problems.length > 0) throw new Error(problems.join('\n'));
 }
 
-export function validateHookFile(file, cwd = ROOT) {
+export function validateHookFile(file: string, cwd = ROOT): void {
   validateCommitMessage(readFileSync(file, 'utf8'), cwd);
 }
 
-function runGit(cwd, args, options = {}) {
+function runGit(cwd: string, args: string[], options: GitOptions = {}): string {
   return git(args, { cwd, ...options }).trim();
 }
 
-function cleanGitEnv() {
+function cleanGitEnv(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')));
 }
 
-function withGitEnv(env, run) {
-  const saved = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase().startsWith('GIT_')));
+function withGitEnv<T>(env: NodeJS.ProcessEnv, run: () => T): T {
+  const saved: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase().startsWith('GIT_')));
   for (const key of Object.keys(saved)) delete process.env[key];
   Object.assign(process.env, env);
   try {
@@ -109,7 +111,7 @@ function withGitEnv(env, run) {
   }
 }
 
-function withTempRepo(run) {
+function withTempRepo<T>(run: (cwd: string) => T): T {
   const root = mkdtempSync(join(tmpdir(), 'commit-gate-'));
   const cwd = join(root, 'repo');
   const hooks = join(root, 'hooks');
@@ -118,7 +120,7 @@ function withTempRepo(run) {
     mkdirSync(cwd);
     mkdirSync(hooks);
     writeFileSync(config, '');
-    const env = {
+    const env: NodeJS.ProcessEnv = {
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: config,
       GIT_ATTR_NOSYSTEM: '1',
@@ -145,7 +147,7 @@ function withTempRepo(run) {
   }
 }
 
-function tempCommit(cwd, message, file, cleanup = 'default') {
+function tempCommit(cwd: string, message: string, file: string, cleanup = 'default'): string {
   writeFileSync(join(cwd, file), `${file}\n`, 'utf8');
   runGit(cwd, ['add', file]);
   runGit(cwd, [
@@ -164,7 +166,7 @@ function tempCommit(cwd, message, file, cleanup = 'default') {
   return runGit(cwd, ['rev-parse', 'HEAD']);
 }
 
-function mustReject(check, label) {
+function mustReject(check: () => unknown, label: string): void {
   let rejected = false;
   try {
     check();

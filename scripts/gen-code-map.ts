@@ -72,7 +72,7 @@ function sourceFiles(): string[] {
     .flatMap((dir) => {
       const path = join(ROOT, dir);
       if (!existsSync(path)) return [];
-      const entries = readdirSync(path, { recursive: true })
+      const entries = readdirSync(path, { recursive: true, encoding: 'utf8' })
         .map((entry) => entry.replaceAll('\\', '/'))
         .filter((entry) => !entry.includes('/static/'));
       const set = new Set(entries);
@@ -88,10 +88,12 @@ export function buildMap(files: readonly string[], readText: (file: string) => s
   const rows = files.map((file) => {
     const text = readText(file);
     const syntax = moduleSyntax(text, file);
-    const dependencies = syntax.edges
-      .map((edge) => resolveSpec(file, edge.specifier, fileSet))
-      .filter((target) => target !== null && target !== file)
-      .sort();
+    const dependencies: string[] = [];
+    for (const edge of syntax.edges) {
+      const target = resolveSpec(file, edge.specifier, fileSet);
+      if (target !== null && target !== file) dependencies.push(target);
+    }
+    dependencies.sort();
     return { file, layer: layerOf(file), exports: syntax.exportNames, dependencies: [...new Set(dependencies)] };
   });
   return rows;
