@@ -87,6 +87,13 @@ const fetchPayload = {
   errors: [],
 };
 
+const tinyfishMockResponse = (url) => {
+  const { origin } = new URL(url);
+  if (origin === SEARCH_URL) return jsonResponse(searchPayload);
+  if (origin === FETCH_URL) return jsonResponse(fetchPayload);
+  throw new Error(`unexpected TinyFish origin: ${origin}`);
+};
+
 invariant('C572', async () => {
   const settings = settingsWith();
   const provider = new TinyFishProvider({ settings: () => settings, resolveKey: withKey });
@@ -96,7 +103,6 @@ invariant('C572', async () => {
   equal(provider.available(), true, 'provider available');
   equal(await provider.ready(), true, 'provider ready with key');
 
-  let mode = 'search';
   const run = await withRecordingFetch(
     async () => {
       const searched = await provider.search(
@@ -107,13 +113,7 @@ invariant('C572', async () => {
       return { searched, fetched };
     },
     {
-      responder: (url) => {
-        if (mode === 'search') {
-          mode = 'fetch';
-          return jsonResponse(searchPayload);
-        }
-        return jsonResponse(url.startsWith(FETCH_URL) ? fetchPayload : searchPayload);
-      },
+      responder: (url) => tinyfishMockResponse(url),
     },
   );
 
@@ -446,7 +446,7 @@ invariant('C578', async () => {
         if (url === 'https://agent.tinyfish.ai/v1/wallet') {
           return jsonResponse({ available_balance: '21.44', currency: 'USD' });
         }
-        return jsonResponse(url.startsWith(FETCH_URL) ? fetchPayload : searchPayload);
+        return tinyfishMockResponse(url);
       },
     },
   );
@@ -486,6 +486,25 @@ invariant('C588', async () => {
     const requests = run.calls.filter((call) => new URL(call.url).origin === FETCH_URL);
     equal(requests.length, 1, 'one TinyFish fetch before checking the final URL');
     assert.deepEqual(requests[0].body.urls, [target]);
+  }
+});
+
+invariant('C591', async () => {
+  const searchResponse = tinyfishMockResponse(`${SEARCH_URL}/search?query=probe`);
+  equal(searchResponse.status, 200, 'search mock status');
+  assert.deepEqual(await searchResponse.json(), searchPayload, 'search mock payload');
+  const fetchResponse = tinyfishMockResponse(`${FETCH_URL}/`);
+  equal(fetchResponse.status, 200, 'fetch mock status');
+  assert.deepEqual(await fetchResponse.json(), fetchPayload, 'fetch mock payload');
+
+  for (const url of [
+    'https://api.search.tinyfish.ai.evil.example/search',
+    'https://api.fetch.tinyfish.ai.evil.example/',
+    'http://api.search.tinyfish.ai/search',
+    'https://api.fetch.tinyfish.ai:444/',
+    'https://example.com/',
+  ]) {
+    assert.throws(() => tinyfishMockResponse(url), /unexpected TinyFish origin/u, `unexpected TinyFish origin: ${url}`);
   }
 });
 

@@ -6,6 +6,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { decodeHTMLStrict } from 'entities';
+import GithubSlugger, { slug as githubSlug } from 'github-slugger';
+import { marked } from 'marked';
+
 import { en as clientEn, zh as clientZh } from '../src/client/locale.ts';
 import { fencedLines } from './helpers/fences.mjs';
 import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry, PUBLIC_AGENT_SKILLS, isPublicAgentFile } from './gates-lib.mjs';
@@ -261,25 +265,40 @@ function collectLinks(source) {
   return links;
 }
 
+function inlineText(tokens) {
+  let text = '';
+  for (const token of tokens ?? []) {
+    if (token.type === 'html' || token.type === 'br') continue;
+    if (Array.isArray(token.tokens) && token.tokens.length > 0) {
+      text += inlineText(token.tokens);
+    } else if (typeof token.text === 'string') {
+      text += token.type === 'text' ? decodeHTMLStrict(token.text) : token.text;
+    }
+  }
+  return text;
+}
+
 function headingsOf(source) {
   const headings = [];
-  const fenced = fencedLines(source);
-  for (const [index, line] of source.split(/\r?\n/u).entries()) {
-    if (fenced.has(index + 1)) continue;
-    const atx = /^\s{0,3}#{1,6}\s+(.+?)\s*$/u.exec(line);
-    if (atx !== null) headings.push(atx[1].replace(/\s+#+$/u, ''));
-  }
+  const visit = (tokens) => {
+    for (const token of tokens ?? []) {
+      if (token.type === 'heading') {
+        headings.push(inlineText(token.tokens));
+        continue;
+      }
+      if (Array.isArray(token.tokens)) visit(token.tokens);
+      if (Array.isArray(token.items)) {
+        for (const item of token.items) visit(item.tokens);
+      }
+    }
+  };
+  visit(marked.lexer(source));
   return headings;
 }
 
-function slug(text) {
-  return text
-    .replace(/<[^>]*>/gu, '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
-    .trim()
-    .replace(/\s+/gu, '-');
+function headingSlugs(source) {
+  const slugger = new GithubSlugger();
+  return new Set(headingsOf(source).map((heading) => slugger.slug(heading)));
 }
 
 function decodeSafely(text) {
@@ -320,8 +339,8 @@ function checkLinks(files, existing, read = readText) {
         problems.push(`${file}:${link.line} link target is missing: ${link.target}`);
         continue;
       }
-      const slugs = new Set(headingsOf(targetText).map(slug));
-      if (!slugs.has(slug(decodeSafely(anchor)))) problems.push(`${file}:${link.line} anchor is missing: ${link.target}`);
+      if (!headingSlugs(targetText).has(githubSlug(decodeSafely(anchor))))
+        problems.push(`${file}:${link.line} anchor is missing: ${link.target}`);
     }
   }
   return problems;
@@ -653,7 +672,32 @@ const CASES = [
           [`${reference}:2 link target is missing: ../../../../${missing}`],
         );
       }
-      return 'single-line scalars and JSON strings parse; duplicate keys, empty/null/comment values, multiline YAML, duplicate skill names, missing entries and .agents/ leaks fail';
+      const anchorSources = new Map([
+        ['guide.md', ['# A < B > C', '# A <span>B</span> &amp; C', '# Numeric &#38; Entity', '# Same', '# Same', '# Same'].join('\n')],
+        [
+          'links.md',
+          [
+            '[angle](guide.md#a--b--c)',
+            '[html-entity](guide.md#a-b--c)',
+            '[numeric-entity](guide.md#numeric--entity)',
+            '[duplicate](guide.md#same-1)',
+            '[duplicate-last](guide.md#same-2)',
+            '[bad-angle](guide.md#a-c)',
+            '[bad-entity](guide.md#numeric-38-entity)',
+            '[bad-duplicate](guide.md#same-3)',
+          ].join('\n'),
+        ],
+      ]);
+      const anchorFiles = [...anchorSources.keys()];
+      assert.deepEqual(
+        checkLinks(anchorFiles, anchorFiles, (file) => anchorSources.get(file) ?? null),
+        [
+          'links.md:6 anchor is missing: guide.md#a-c',
+          'links.md:7 anchor is missing: guide.md#numeric-38-entity',
+          'links.md:8 anchor is missing: guide.md#same-3',
+        ],
+      );
+      return 'single-line scalars and JSON strings parse; duplicate keys, empty/null/comment values, multiline YAML, duplicate skill names, missing entries and .agents/ leaks fail; GitHub heading anchors handle literal angle brackets, inline HTML, entities, duplicates and missing targets';
     },
   ],
 ];
