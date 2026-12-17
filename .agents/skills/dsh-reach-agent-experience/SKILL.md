@@ -1,6 +1,6 @@
 ---
 name: dsh-reach-agent-experience
-description: "调整模型可见的 web_search 或 web_fetch 工具契约、参数、错误可恢复性、结果信息密度及下一步验证时使用。普通人类 UI、文档与内部重构不触发。"
+description: "调整模型可见的 web_search 或 web_fetch 工具契约、参数、错误可恢复性、结果信息密度或下一步验证时使用。仅润色、压缩、审校工具描述或错误提示且不改语义时用 dsh-reach-prose；普通人类 UI、文档与内部重构不触发。"
 ---
 
 # DSH-Reach Agent 体验

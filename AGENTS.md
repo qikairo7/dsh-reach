@@ -5,7 +5,8 @@
 ## 导航
 
 - 改代码、跑检查或提交时读 [CONTRIBUTING.md](CONTRIBUTING.md)。运行 `pnpm check` 和 `pnpm e2e`。
-- 改 provider、设置页、凭据、云端策略或宿主接线时加载 [开发技能](.agents/skills/dsh-reach-development/SKILL.md)。
+- 改 provider、设置页行为或实现、凭据、云端策略或宿主接线时加载 [开发技能](.agents/skills/dsh-reach-development/SKILL.md)。
+- 只改文档、工具描述、UI 或错误提示的措辞，加载 [文字编辑技能](.agents/skills/dsh-reach-prose/SKILL.md)。
 - 在真实宿主验收安装、设置页、搜索、抓取或发布包时加载 [验收技能](.agents/skills/dsh-reach-acceptance/SKILL.md)。
 - 按主问题只选一个项目入口。设计功能结构、判断规则、状态归属或依赖方向时加载 [架构技能](.agents/skills/dsh-reach-architect/SKILL.md)。评估拟议变化或 diff 的后果、隐藏影响、事实反例或最小实证时加载 [影响分析技能](.agents/skills/dsh-reach-impact/SKILL.md)，不替代验收。
 - 判断改动该测什么、哪些证据可复用、还缺哪些反例或何时停止验证时加载 [变更验证技能](.agents/skills/dsh-reach-verify/SKILL.md)。影响分析、AEL 契约维护和真实宿主验收各用对应入口。

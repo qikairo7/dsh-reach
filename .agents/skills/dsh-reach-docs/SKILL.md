@@ -1,6 +1,6 @@
 ---
 name: dsh-reach-docs
-description: "编写、修改或审阅 DSH-Reach 的用户与贡献者公开文档时使用。内部开发、UI 文案、验收或其他 Skill 不触发。"
+description: "编写、修改或审阅 DSH-Reach 用户与贡献者公开文档的语义、结构或事实时使用。仅润色、压缩、审校文字且不改语义时用 dsh-reach-prose；内部开发、UI 文案、验收或其他 Skill 不触发。"
 ---
 
 # DSH-Reach 公开文档

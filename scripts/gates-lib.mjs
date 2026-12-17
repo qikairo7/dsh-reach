@@ -9,6 +9,7 @@ export const PUBLIC_AGENT_SKILLS = Object.freeze([
   '.agents/skills/dsh-reach-development/SKILL.md',
   '.agents/skills/dsh-reach-acceptance/SKILL.md',
   '.agents/skills/dsh-reach-docs/SKILL.md',
+  '.agents/skills/dsh-reach-prose/SKILL.md',
   '.agents/skills/dsh-reach-simplify/SKILL.md',
   '.agents/skills/dsh-reach-agent-experience/SKILL.md',
   '.agents/skills/dsh-reach-explore/SKILL.md',
