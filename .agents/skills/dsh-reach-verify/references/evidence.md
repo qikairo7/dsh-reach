@@ -2,7 +2,7 @@
 
 先查同一主张的已有记录。核对提交 SHA、未提交差异、输入、依赖、配置和环境，再看命令、退出码及关键断言。只有记录能覆盖当前主张时才复用。条件变化时只补受影响的观察，注明原记录位置和未验证项。
 
-查 [package.json](../../../../package.json) 和 [verify-live.mjs](../../../../scripts/verify-live.mjs) 确认命令包含哪些子项，再从日志确认执行到了哪一步。`pnpm check` 包含 `pnpm test:oracles`。`node scripts/verify-live.mjs` 默认运行不变量检查和离线回放。真实宿主行为按[验收技能](../../dsh-reach-acceptance/SKILL.md)取证。
+查 [package.json](../../../../package.json) 和 [verify-live.ts](../../../../scripts/verify-live.ts) 确认命令包含哪些子项，再从日志确认执行到了哪一步。`pnpm check` 包含 `pnpm test:oracles`。`pnpm exec tsx scripts/verify-live.ts` 默认运行不变量检查和离线回放。真实宿主行为按[验收技能](../../dsh-reach-acceptance/SKILL.md)取证。
 
 ## 先核对阶段证据
 
@@ -18,6 +18,6 @@
 
 例如，`probe` 返回 `B` 只建议先查第二项。Agent 必须从公开入口独立复验，凭实际观察判断反例是否成立。
 
-[C585](oracles.md) 检查 AnySearch 的 `data.url` 回显，不能证明重定向终点安全。核对 TinyFish 的模拟终点直接看 [C588](../../../../e2e/contracts/check-tinyfish.mjs)，它只改变 `final_url`，分别断言返回公网终点和拒绝私网终点。这两项的覆盖范围已知，无需分诊。真实重定向仍需独立取证。
+[C585](oracles.md) 检查 AnySearch 的 `data.url` 回显，不能证明重定向终点安全。核对 TinyFish 的模拟终点直接看 [C588](../../../../e2e/contracts/check-tinyfish.ts)，它只改变 `final_url`，分别断言返回公网终点和拒绝私网终点。这两项的覆盖范围已知，无需分诊。真实重定向仍需独立取证。
 
 按全局技能核对修订和回执。分开报告门禁结果、分诊提示和未测项。提示不能充当测试结果或授权。

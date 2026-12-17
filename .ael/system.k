@@ -83,10 +83,10 @@ ael.Component("verification_support") {
 
 impl.Bind(ref.component("verification_support")) {
     owns = [
-        impl.glob("scripts/gates-lib.mjs")
+        impl.glob("scripts/gates-lib.ts")
         impl.glob("scripts/helpers/**")
-        impl.glob("scripts/verify-live/shared.mjs")
-        impl.glob("e2e/lib/redaction-rules.mjs")
+        impl.glob("scripts/verify-live/shared.ts")
+        impl.glob("e2e/lib/redaction-rules.ts")
     ]
 }
 
@@ -107,15 +107,15 @@ ael.Component("repository_scripts") {
 
 impl.Bind(ref.component("repository_scripts")) {
     owns = [
-        impl.glob("scripts/benchmark-relative.mjs")
-        impl.glob("scripts/check-*.mjs")
-        impl.glob("scripts/gen-*.mjs")
-        impl.glob("scripts/module-syntax.mjs")
-        impl.glob("scripts/publish-release.mjs")
-        impl.glob("scripts/release-notes.mjs")
-        impl.glob("scripts/verify.mjs")
-        impl.glob("scripts/verify-live.mjs")
-        impl.glob("scripts/verify-live/features.mjs")
+        impl.glob("scripts/benchmark-relative.ts")
+        impl.glob("scripts/check-*.ts")
+        impl.glob("scripts/gen-*.ts")
+        impl.glob("scripts/module-syntax.ts")
+        impl.glob("scripts/publish-release.ts")
+        impl.glob("scripts/release-notes.ts")
+        impl.glob("scripts/verify.ts")
+        impl.glob("scripts/verify-live.ts")
+        impl.glob("scripts/verify-live/features.ts")
     ]
 }
 
@@ -133,9 +133,9 @@ ael.Component("behavior_verification") {
 
 impl.Bind(ref.component("behavior_verification")) {
     owns = [
-        impl.glob("e2e/*.mjs")
+        impl.glob("e2e/*.ts")
         impl.glob("e2e/contracts/**")
         impl.glob("e2e/oracles/**")
-        impl.glob("e2e/lib/{cases,harness,network-guard,offline-guard,recorder,run}.mjs")
+        impl.glob("e2e/lib/{cases,harness,network-guard,offline-guard,recorder,run}.ts")
     ]
 }

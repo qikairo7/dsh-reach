@@ -506,7 +506,7 @@ export async function fetchProviderQuota(
   if (!isQuotaProviderId(providerId)) {
     throw requestError('This provider does not expose a quota endpoint', 'WEB_PROVIDER_UNAVAILABLE');
   }
-  const config = providerSettings(deps.settings(), providerId) as ProviderConfig | undefined;
+  const config = providerSettings(deps.settings(), providerId) as (ProviderConfig & Record<string, unknown>) | undefined;
   if (config?.enabled === false) {
     throw requestError('Provider is disabled', 'WEB_PROVIDER_UNAVAILABLE');
   }

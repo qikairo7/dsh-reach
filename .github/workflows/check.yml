@@ -30,8 +30,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         shell: bash
+      - name: Build TypeScript tools
+        run: pnpm build:tools
+        shell: bash
       - name: Check commit messages and PR title
-        run: node scripts/check-commits.mjs
+        run: node scripts/check-commits.js
         env:
           COMMIT_GATE_EVENT: ${{ github.event_name }}
           COMMIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
@@ -99,13 +102,13 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: node scripts/check-contracts.mjs audit "$BASE_SHA" "$HEAD_SHA"
+        run: node scripts/check-contracts.js audit "$BASE_SHA" "$HEAD_SHA"
       - name: Preview the release plan
         id: plan
         shell: bash
         env:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: node scripts/publish-release.mjs plan latest "$SHA" push false >> "$GITHUB_OUTPUT"
+        run: node scripts/publish-release.js plan latest "$SHA" push false >> "$GITHUB_OUTPUT"
       - name: Generate the release preview
         shell: bash
         env:
@@ -116,7 +119,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$OUTPUT_DIR"
-          node scripts/release-notes.mjs generate "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR"
+          node scripts/release-notes.js generate "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: release-preview

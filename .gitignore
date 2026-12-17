@@ -42,6 +42,12 @@ secrets.local.*
 node_modules/
 .pnpm-store/
 dist/
+/scripts/**/*.js
+!/scripts/**/fixtures/**/*.js
+/e2e/**/*.js
+!/e2e/**/fixtures/**/*.js
+/src/**/*.js
+/config/build-pr-artifacts.js
 pack/
 *.tgz
 *.log

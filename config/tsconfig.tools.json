@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "target": "es2024",
+    "lib": ["es2024"],
+    "types": ["node"],
+    "rewriteRelativeImportExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "strict": false,
+    "skipLibCheck": true,
+    "noEmit": false,
+    "noEmitOnError": true,
+    "rootDir": "..",
+    "outDir": "../tmp/tools-build"
+  },
+  "include": ["./tools.ts", "./pr-artifacts.ts", "./build-pr-artifacts.ts", "../scripts/**/*.ts", "../e2e/**/*.ts"]
+}

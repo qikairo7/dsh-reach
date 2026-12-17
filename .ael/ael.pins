@@ -2,8 +2,8 @@
   "entities": {
     "invariant.cloud_fetch_private_isolation": {
       "verifier_files": {
-        "e2e/oracles/anysearch-private-matrix.test.mjs": {
-          "content_hash": "f88b95283e4fa565b8a9eced3c09fda0f1eb7fa0cc8567560577e1424a4a5617"
+        "e2e/oracles/anysearch-private-matrix.test.ts": {
+          "content_hash": "0d9076483a9c79a6425f7c6ab20e596ab9fa2f6462a5bb775c36be59b0676fec"
         }
       }
     },

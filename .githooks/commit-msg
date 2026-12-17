@@ -5,4 +5,4 @@ if [ "$#" -lt 1 ] || [ -z "$1" ]; then
 fi
 COMMIT_GATE_FILE="$1"
 export COMMIT_GATE_FILE
-exec node scripts/check-commits.mjs
+exec node --import tsx scripts/check-commits.ts

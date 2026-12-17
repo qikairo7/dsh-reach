@@ -23,4 +23,4 @@ description: "编写、修改或审阅 DSH-Reach 用户与贡献者公开文档�
 
 ## 兼容性与校验
 
-改标题、文件名或相对链接后同步引用与锚点，不新增 `.en.md` 或 `.zh.md` 副本。文档改动运行 `pnpm docs:check`，涉及 `.agents/` 或路径边界时运行 `node scripts/check-boundary.mjs`。报告实际运行项与跳过项。
+改标题、文件名或相对链接后同步引用与锚点，不新增 `.en.md` 或 `.zh.md` 副本。文档改动运行 `pnpm docs:check`，涉及 `.agents/` 或路径边界时运行 `pnpm exec tsx scripts/check-boundary.ts`。报告实际运行项与跳过项。

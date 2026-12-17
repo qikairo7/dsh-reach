@@ -98,6 +98,10 @@ jobs:
         shell: bash
         run: pnpm install --frozen-lockfile
 
+      - name: Build TypeScript tools
+        shell: bash
+        run: pnpm build:tools
+
       - name: Decide the next version and whether to release
         id: version
         shell: bash
@@ -107,7 +111,7 @@ jobs:
           INPUT_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish || 'false' }}
         run: |
           set -euo pipefail
-          node scripts/publish-release.mjs plan latest "$SHA" "$EVENT" "${INPUT_PUBLISH:-false}" >> "$GITHUB_OUTPUT"
+          node scripts/publish-release.js plan latest "$SHA" "$EVENT" "${INPUT_PUBLISH:-false}" >> "$GITHUB_OUTPUT"
 
       - name: Generate release notes and engineering logs
         if: steps.version.outputs.action != 'skip'
@@ -120,7 +124,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$OUTPUT_DIR"
-          node scripts/release-notes.mjs generate "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR"
+          node scripts/release-notes.js generate "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR"
 
       - name: Bump the working copy version
         if: steps.version.outputs.action != 'skip'
@@ -181,7 +185,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           OUTPUT_DIR: ${{ runner.temp }}/release
           TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: node scripts/publish-release.mjs preflight "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR" "$TARBALL"
+        run: node scripts/publish-release.js preflight "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR" "$TARBALL"
 
       - name: Tag and create the GitHub Release
         if: steps.version.outputs.action == 'release'
@@ -206,8 +210,8 @@ jobs:
             echo "::error::main moved from ${SHA} to ${MAIN_SHA:-missing} before tag and Release creation" >&2
             exit 1
           fi
-          node scripts/publish-release.mjs tag "$TAG" "$SHA"
-          node scripts/publish-release.mjs release "$TAG" "$OUTPUT_DIR/release-notes.md" "$TARBALL" "$PACK_DIR/SHA256SUMS" "$OUTPUT_DIR/engineering-changelog.json" "$OUTPUT_DIR/engineering-changelog.md"
+          node scripts/publish-release.js tag "$TAG" "$SHA"
+          node scripts/publish-release.js release "$TAG" "$OUTPUT_DIR/release-notes.md" "$TARBALL" "$PACK_DIR/SHA256SUMS" "$OUTPUT_DIR/engineering-changelog.json" "$OUTPUT_DIR/engineering-changelog.md"
 
       - name: Publish the release tarball to npm
         if: steps.version.outputs.action == 'release'
