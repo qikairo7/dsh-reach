@@ -4,7 +4,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { lineOf, runChecks, OFFLINE_FETCH_STUB } from './gates-lib.mjs';
+import { assertNoRetiredAdapterPaths, lineOf, runChecks, OFFLINE_FETCH_STUB } from './gates-lib.mjs';
 import { memberTail, parseModule, walk } from './module-syntax.mjs';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
@@ -197,13 +197,6 @@ async function sourceFiles() {
   return files;
 }
 
-export async function l2ToolLayerErrorsCarryNoCredentialValues() {
-  const removed = (await sourceFiles())
-    .map((file) => relative(ROOT, file).replaceAll('\\', '/'))
-    .filter((file) => /^(?:providers\/(?:x|xhs)\.ts|tools\/(?:x|xhs)\/)/u.test(file));
-  if (removed.length > 0) throw new Error(`已移除的专用适配器仍在工作树：${removed.join(', ')}`);
-}
-
 export async function l5ScannerCorpusStaysDetectable() {
   const misses = [];
   for (const entry of SCANNER_CORPUS) {
@@ -230,7 +223,7 @@ export async function l4SigningSandboxHidesProcessEnv() {
 
 const CHECKS = {
   L1: l1CredentialValuesStayOutOfErrorMessages,
-  L2: l2ToolLayerErrorsCarryNoCredentialValues,
+  L2: () => assertNoRetiredAdapterPaths(ROOT),
   L4: l4SigningSandboxHidesProcessEnv,
   L5: l5ScannerCorpusStaysDetectable,
 };

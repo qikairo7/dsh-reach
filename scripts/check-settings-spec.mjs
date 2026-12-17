@@ -20,6 +20,7 @@ import {
   settingDefault,
 } from '../src/settings.ts';
 import { nextUsageObservation, recordProviderUsage, readProviderUsage } from '../src/quotaStore.ts';
+import { checkSettingsProjection } from '../e2e/contracts/helpers/ui-cases.mjs';
 import { createInvariantRegistry, runChecks, Skipped } from './gates-lib.mjs';
 
 globalThis.fetch = () => {
@@ -50,10 +51,11 @@ async function loadConfig() {
   return configCache;
 }
 
+let uiScript;
 function loadSettingsUi() {
-  const source = readFileSync(join(ROOT, 'dist/client.js'), 'utf8');
+  uiScript ??= new vm.Script(readFileSync(join(ROOT, 'dist/client.js'), 'utf8'));
   let definition;
-  vm.runInNewContext(source, {
+  uiScript.runInNewContext({
     window: {
       __ModuleLoader__: {
         load(value) {
@@ -67,6 +69,7 @@ function loadSettingsUi() {
 }
 
 const declarationProblems = [];
+const specKeys = [];
 const seenKeys = new Set();
 const seenPaths = new Set();
 const kinds = new Set();
@@ -78,6 +81,7 @@ for (const spec of SETTINGS_SPEC) {
   if (unknownKeys.length > 0) declarationProblems.push(`${spec.key}: unknown declaration ${unknownKeys.join(',')}`);
   if (typeof spec.key !== 'string' || spec.key === '') declarationProblems.push(`${String(spec.key)}: key is not a flat name`);
   else if (seenKeys.has(spec.key)) declarationProblems.push(`${spec.key}: declared twice`);
+  specKeys.push(spec.key);
   seenKeys.add(spec.key);
   if (typeof spec.path !== 'string' || spec.path === '') declarationProblems.push(`${spec.key}: path is not a nested shape`);
   else if (seenPaths.has(spec.path)) declarationProblems.push(`${spec.key}: path ${spec.path} is also declared`);
@@ -148,58 +152,12 @@ invariant('A19', () => {
   );
 });
 
-invariant('C136', () => {
-  const definition = loadSettingsUi();
-  const rows = definition.SETTINGS_UI;
-  const specKeys = SETTINGS_SPEC.map((spec) => spec.key);
-  const uiKeys = rows.map((row) => row.key);
-  assert.deepEqual(
-    [...uiKeys.filter((key, index) => uiKeys.indexOf(key) !== index)],
-    [],
-    'the page field table must not declare a field twice',
-  );
-  assert.deepEqual(
-    [...specKeys.filter((key) => !uiKeys.includes(key))],
-    ['semanticDedupThreshold'],
-    'every spec field except the server-only semanticDedupThreshold must appear in the page field table',
-  );
-  assert.deepEqual(
-    [...uiKeys.filter((key) => !specKeys.includes(key))],
-    [],
-    'the page field table must not declare a field outside the spec',
-  );
-  const allowed = new Set(['key', 'card', 'group', 'level', 'kind', 'control', 'options', 'min', 'max', 'fold']);
-  const leaked = [
-    ...rows.flatMap((row) =>
-      Object.keys(row)
-        .filter((name) => !allowed.has(name))
-        .map((name) => `${row.key}.${name}`),
-    ),
-  ];
-  assert.deepEqual(leaked, [], 'the page field table must not carry server-only spec fields');
-  const broken = [
-    ...rows
-      .filter(
-        (row) =>
-          typeof row.card !== 'string' ||
-          (row.group !== null && typeof row.group !== 'string') ||
-          typeof row.level !== 'string' ||
-          typeof row.control !== 'string',
-      )
-      .map((row) => row.key),
-  ];
-  assert.deepEqual(broken, [], 'every page field row must carry its presentation fields');
-});
+invariant('C136', () => checkSettingsProjection(loadSettingsUi().SETTINGS_UI));
 
 invariant('C135', async () => {
-  const keys = SETTINGS_SPEC.map((spec) => spec.key);
-  assert.deepEqual(
-    keys.filter((key, index) => keys.indexOf(key) !== index),
-    [],
-    'a setting declared twice would be written by whichever declaration loads last',
-  );
+  assert.equal(seenKeys.size, specKeys.length, 'a setting declared twice would be written by whichever declaration loads last');
   const Config = await loadConfig();
-  assert.deepEqual(Object.keys(Config.dict), keys, 'Config must be generated from the spec in spec order with nothing hand-added');
+  assert.deepEqual(Object.keys(Config.dict), specKeys, 'Config must be generated from the spec in spec order with nothing hand-added');
   for (const spec of SETTINGS_SPEC) {
     assert.equal(Config.dict[spec.key].meta?.role, spec.role, `${spec.key}: Config role must match the spec role`);
   }

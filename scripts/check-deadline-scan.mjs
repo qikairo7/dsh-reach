@@ -210,10 +210,6 @@ export function timerProblems(sources, parsedSources = sources.map(({ file, text
   return problems;
 }
 
-async function sourcesUnder(root) {
-  return gateLoadSources(root, await gateFilesUnder(root, 'src', '.ts'));
-}
-
 const sample = (file, text) => ({ file, text });
 
 const UNGUARDED = [
@@ -247,13 +243,20 @@ const CLEARED = [
 const root = rootOf(ROOT, process.argv.slice(2));
 const exemptions = root === ROOT ? EXEMPTIONS : [];
 
+async function auditSources() {
+  const sources = await gateLoadSources(root, await gateFilesUnder(root, 'src', '.ts'));
+  const parsedSources = sources.map(({ file, text }) => ({ file, ...parseModule(text, file) }));
+  return { sources, parsedSources, ...deadlineProblems(sources, exemptions, parsedSources) };
+}
+
+let sourceAudit;
+const audit = () => (sourceAudit ??= auditSources());
+
 const CASES = [
   [
     'C160',
     async () => {
-      const sources = await sourcesUnder(root);
-      const parsedSources = sources.map(({ file, text }) => ({ file, ...parseModule(text, file) }));
-      const { problems } = deadlineProblems(sources, exemptions, parsedSources);
+      const { sources, parsedSources, problems } = await audit();
       if (problems.length > 0) throw new Error(`${problems.length} unguarded outbound call site(s): ${problems.join(' | ')}`);
       const timers = timerProblems(sources, parsedSources);
       if (timers.length > 0) throw new Error(`${timers.length} timer site(s) without a clear: ${timers.join(' | ')}`);
@@ -290,7 +293,7 @@ const CASES = [
   [
     'C163',
     async () => {
-      const { stale } = deadlineProblems(await sourcesUnder(root), exemptions);
+      const { stale } = await audit();
       if (stale.length > 0) throw new Error(`exemption(s) that no longer match a call site: ${stale.join(' | ')}`);
       if (exemptions.some((entry) => typeof entry.reason !== 'string' || entry.reason.length === 0)) {
         throw new Error('every exemption must state a reason');

@@ -37,6 +37,7 @@ import {
   textOf,
 } from '../../scripts/helpers/client-fixture.mjs';
 import {
+  checkSettingsProjection,
   editDuringAcceptedSave,
   editDuringBlockedSave,
   editDuringCleanSave,
@@ -100,25 +101,7 @@ invariant('A18', async () => {
   report(problems, 'a credential reference is a name on a string field, and the page never echoes the value');
 });
 
-invariant('A20', () => {
-  const problems = [];
-  const specKeys = SETTINGS_SPEC.map((spec) => spec.key);
-  const uiKeys = [...SETTINGS_UI.map((row) => row.key)];
-  for (const key of uiKeys.filter((key) => !specKeys.includes(key))) problems.push(`a row names ${key}, which the spec does not declare`);
-  for (const spec of SETTINGS_SPEC) {
-    const row = SETTINGS_UI.find((entry) => entry.key === spec.key);
-    if (row === undefined) continue;
-    if (row.kind !== spec.kind) problems.push(`${spec.key}: kind ${row.kind} != ${spec.kind}`);
-    if (row.min !== spec.min) problems.push(`${spec.key}: min ${String(row.min)} != ${String(spec.min)}`);
-    if (row.max !== spec.max) problems.push(`${spec.key}: max ${String(row.max)} != ${String(spec.max)}`);
-    const options = plainFromSandbox(row.options);
-    if (spec.values === undefined && options !== undefined) problems.push(`${spec.key}: the row declares options the spec does not`);
-    if (spec.values !== undefined && JSON.stringify(options) !== JSON.stringify([...spec.values])) {
-      problems.push(`${spec.key}: options ${JSON.stringify(options)} != ${JSON.stringify([...spec.values])}`);
-    }
-  }
-  report(problems, 'the page field table must mirror the spec field for field, in both directions');
-});
+invariant('A20', () => checkSettingsProjection(SETTINGS_UI));
 
 invariant('C94', () => {
   const keys = [...SETTINGS_UI.map((row) => row.key)];

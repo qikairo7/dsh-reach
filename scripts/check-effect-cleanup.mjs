@@ -4,11 +4,25 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseModule, walk } from './module-syntax.mjs';
-import { gateFilesUnder, gateLoadSources, lineOf, rootOf, runChecks } from './gates-lib.mjs';
+import { gateFilesUnder, lineOf, rootOf, runChecks } from './gates-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CLIENT = 'src/client/page.ts';
-const REGISTRATIONS = new Set(['subscribe', 'addEventListener', 'setInterval', 'setTimeout', 'requestAnimationFrame', 'observe']);
+const RESOURCE_CLEANUPS = new Map([
+  ['subscribe', 'subscription'],
+  ['addEventListener', 'listener'],
+  ['setInterval', 'interval'],
+  ['setTimeout', 'timeout'],
+  ['requestAnimationFrame', 'frame'],
+  ['observe', 'observer'],
+]);
+const CLEANUP_KINDS = new Map([
+  ['removeEventListener', 'listener'],
+  ['clearInterval', 'interval'],
+  ['clearTimeout', 'timeout'],
+  ['cancelAnimationFrame', 'frame'],
+  ['disconnect', 'observer'],
+]);
 
 const VOID_EXEMPTIONS = [
   {
@@ -45,19 +59,117 @@ function calleeName(callee) {
   return '';
 }
 
-function isCleanupValue(node) {
-  if (node === null || node === undefined) return false;
-  if (node.type === 'Identifier') return true;
-  if (node.type === 'MemberExpression') return true;
-  if (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression') return true;
-  return node.type === 'CallExpression' && calleeName(node.callee) === 'subscribe';
+function unwrap(node) {
+  while (
+    node !== null &&
+    node !== undefined &&
+    ['ChainExpression', 'ParenthesizedExpression', 'TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression'].includes(node.type)
+  ) {
+    node = node.expression;
+  }
+  return node;
+}
+
+function effectHelpers(callback) {
+  const helpers = new Map();
+  const cleanupBindings = new Set();
+  walk(callback.body, (node, ancestors) => {
+    if (ancestors.some((ancestor) => FUNCTION_TYPES.has(ancestor.type))) return;
+    if (node.type === 'FunctionDeclaration' && node.id?.type === 'Identifier') helpers.set(node.id.name, node);
+    if (node.type !== 'VariableDeclarator' || node.id?.type !== 'Identifier') return;
+    if (CALLBACK_TYPES.has(node.init?.type)) helpers.set(node.id.name, node.init);
+    const init = unwrap(node.init);
+    if (init?.type === 'CallExpression' && calleeName(init.callee) === 'subscribe') cleanupBindings.add(node.id.name);
+  });
+  return { helpers, cleanupBindings };
+}
+
+function reachableCalls(body, helpers) {
+  const calls = [];
+  const pending = [body];
+  const visited = new Set();
+  while (pending.length > 0) {
+    const root = pending.pop();
+    if (root === null || root === undefined || visited.has(root)) continue;
+    visited.add(root);
+    walk(root, (node, ancestors) => {
+      if (ancestors.some((ancestor) => FUNCTION_TYPES.has(ancestor.type))) return;
+      if (node.type !== 'CallExpression') return;
+      calls.push({ node, ancestors: [...ancestors] });
+      const helper = helpers.get(calleeName(node.callee));
+      if (helper !== undefined) pending.push(helper.body);
+    });
+  }
+  return calls;
+}
+
+function staticReference(raw) {
+  const node = unwrap(raw);
+  if (node?.type === 'Identifier') return `id:${node.name}`;
+  if (node?.type === 'Literal' && ['number', 'string'].includes(typeof node.value)) return `literal:${String(node.value)}`;
+  if (node?.type === 'MemberExpression' && node.computed === false && node.property?.type === 'Identifier') {
+    const object = staticReference(node.object);
+    return object === null ? null : `${object}.${node.property.name}`;
+  }
+  return null;
+}
+
+function listenerKey(call) {
+  const event = unwrap(call.arguments[0]);
+  const handler = staticReference(call.arguments[1]);
+  return event?.type !== 'Literal' || typeof event.value !== 'string' || handler === null ? null : `${event.value}\u0000${handler}`;
+}
+
+function resourceKey(kind, call, ancestors) {
+  if (kind === 'interval' || kind === 'timeout') {
+    for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+      const ancestor = ancestors[index];
+      if (ancestor.type === 'VariableDeclarator' && unwrap(ancestor.init) === call && ancestor.id?.type === 'Identifier') {
+        return `id:${ancestor.id.name}`;
+      }
+    }
+    return null;
+  }
+  return kind === 'listener' ? listenerKey(call) : null;
+}
+
+function cleanupKey(kind, call) {
+  if (kind === 'interval' || kind === 'timeout') return staticReference(call.arguments[0]);
+  return kind === 'listener' ? listenerKey(call) : null;
+}
+
+function cleanupKindsOf(value, helpers, cleanupBindings, seen = new Set()) {
+  const node = unwrap(value);
+  if (node === null || node === undefined) return [];
+  if (node.type === 'Identifier') {
+    if (cleanupBindings.has(node.name)) return [{ kind: 'subscription', key: null }];
+    const helper = helpers.get(node.name);
+    if (helper === undefined || seen.has(helper)) return [];
+    seen.add(helper);
+    return cleanupKindsOf(helper, helpers, cleanupBindings, seen);
+  }
+  if (!FUNCTION_TYPES.has(node.type)) {
+    return node.type === 'CallExpression' && calleeName(node.callee) === 'subscribe' ? [{ kind: 'subscription', key: null }] : [];
+  }
+  const kinds = [];
+  for (const { node: call } of reachableCalls(node.body, helpers)) {
+    const name = calleeName(call.callee);
+    const kind = CLEANUP_KINDS.get(name);
+    if (kind !== undefined) kinds.push({ kind, key: cleanupKey(kind, call) });
+    if (cleanupBindings.has(name)) kinds.push({ kind: 'subscription', key: null });
+  }
+  return kinds;
+}
+
+function parseSource({ file, text }) {
+  return { file, ...parseModule(text, file) };
 }
 
 export function effectProblems(sources) {
   const problems = [];
   const observed = [];
-  for (const { file, text } of sources) {
-    const { parsed, starts } = parseModule(text, file);
+  for (const source of sources) {
+    const { file, parsed, starts } = source.parsed ? source : parseSource(source);
     walk(parsed.program, (node) => {
       if (node.type !== 'CallExpression' || !EFFECT_HOOK_NAMES.has(calleeName(node.callee))) return;
       const callback = node.arguments[0];
@@ -66,55 +178,34 @@ export function effectProblems(sources) {
         problems.push(`${where} ${calleeName(node.callee)} callback is not an inline function, so the scan cannot see its cleanup`);
         return;
       }
+      const { helpers, cleanupBindings } = effectHelpers(callback);
       const registered = [];
-      const cleanupAt = [];
-      const expressionCleanup =
-        callback.type === 'ArrowFunctionExpression' && callback.body.type !== 'BlockStatement' && isCleanupValue(callback.body);
-      if (expressionCleanup) cleanupAt.push(callback.body.start);
-      else {
-        const helpers = new Map();
-        const directCalls = [];
-        walk(callback.body, (entry, ancestors) => {
-          const nestedFunction = ancestors.some((ancestor) => FUNCTION_TYPES.has(ancestor.type));
-          if (nestedFunction) return;
-          if (entry.type === 'CallExpression') {
-            const name = calleeName(entry.callee);
-            directCalls.push(name);
-            if (REGISTRATIONS.has(name)) registered.push(name);
-          }
-          if (entry.type === 'FunctionDeclaration' && entry.id?.type === 'Identifier') helpers.set(entry.id.name, entry);
-          if (CALLBACK_TYPES.has(entry.type)) {
-            const parent = ancestors.at(-1);
-            if (parent?.type === 'VariableDeclarator' && parent.id?.type === 'Identifier') helpers.set(parent.id.name, entry);
-          }
-        });
-        const visited = new Set();
-        const pending = [...directCalls];
-        while (pending.length > 0) {
-          const name = pending.pop();
-          if (visited.has(name) || !helpers.has(name)) continue;
-          visited.add(name);
-          walk(helpers.get(name).body, (entry, ancestors) => {
-            if (ancestors.some((ancestor) => FUNCTION_TYPES.has(ancestor.type))) return;
-            if (entry.type !== 'CallExpression') return;
-            const called = calleeName(entry.callee);
-            if (REGISTRATIONS.has(called)) registered.push(called);
-            pending.push(called);
-          });
-        }
-        const statements = callback.body.body.filter((statement) => statement.type !== 'EmptyStatement');
-        const last = statements.at(-1);
-        if (last?.type === 'ReturnStatement' && isCleanupValue(last.argument)) cleanupAt.push(last.start);
-      }
-      if (cleanupAt.length > 0) {
-        observed.push(`${where} returns a cleanup at line ${lineOf(starts, cleanupAt[0])}`);
-        return;
+      for (const { node: call, ancestors } of reachableCalls(callback.body, helpers)) {
+        const kind = RESOURCE_CLEANUPS.get(calleeName(call.callee));
+        if (kind !== undefined) registered.push({ kind, key: resourceKey(kind, call, ancestors) });
       }
       if (registered.length === 0) {
         observed.push(`${where} registers no subscription, timer or listener, so it needs no cleanup`);
         return;
       }
-      problems.push(`${where} registers ${registered.map((name) => `${name}()`).join(', ')} but never returns a cleanup function`);
+      const statements =
+        callback.body.type === 'BlockStatement' ? callback.body.body.filter((statement) => statement.type !== 'EmptyStatement') : [];
+      const last = statements.at(-1);
+      const returned = callback.body.type === 'BlockStatement' ? (last?.type === 'ReturnStatement' ? last.argument : null) : callback.body;
+      const cleanupKinds = cleanupKindsOf(returned, helpers, cleanupBindings);
+      const missing = registered.filter(
+        (resource) =>
+          !cleanupKinds.some(
+            (cleanup) => cleanup.kind === resource.kind && (resource.key === null || cleanup.key === null || cleanup.key === resource.key),
+          ),
+      );
+      const registeredKinds = [...new Set(registered.map(({ kind }) => kind))];
+      if (missing.length === 0) {
+        observed.push(`${where} cleans up ${registeredKinds.join(', ')} at line ${lineOf(starts, returned.start)}`);
+        return;
+      }
+      const missingKinds = [...new Set(missing.map(({ kind }) => kind))];
+      problems.push(`${where} registers ${registeredKinds.join(', ')} but its cleanup does not release ${missingKinds.join(', ')}`);
     });
   }
   return { problems, observed };
@@ -157,8 +248,8 @@ export function fireAndForgetProblems(sources, { voidExemptions = VOID_EXEMPTION
   const matchedCatch = new Set();
   const problems = [];
   const observed = [];
-  for (const { file, text } of sources) {
-    const { parsed, starts } = parseModule(text, file);
+  for (const source of sources) {
+    const { file, parsed, starts } = source.parsed ? source : parseSource(source);
     walk(parsed.program, (node, ancestors) => {
       const where = `${file}:${lineOf(starts, node.start)}`;
       if (node.type === 'UnaryExpression' && node.operator === 'void') {
@@ -192,11 +283,6 @@ export function fireAndForgetProblems(sources, { voidExemptions = VOID_EXEMPTION
   const staleVoid = voidExemptions.filter((entry) => !matchedVoid.has(`${entry.file}|${entry.callee}`));
   const staleCatch = catchExemptions.filter((entry) => !matchedCatch.has(`${entry.file}|${entry.enclosing}`));
   return { problems, observed, staleVoid, staleCatch };
-}
-
-async function sourceFiles(root, only) {
-  if (only !== undefined) return [{ file: only, text: await readFile(join(root, only), 'utf8') }];
-  return gateLoadSources(root, await gateFilesUnder(root, 'src', '.ts'));
 }
 
 const sample = (text) => [{ file: CLIENT, text }];
@@ -235,6 +321,146 @@ const OBSERVED_SITES = sample(
   ].join('\n'),
 );
 
+const EFFECT_REGRESSIONS = [
+  {
+    name: 'no effects',
+    sources: [],
+    expected: 0,
+  },
+  {
+    name: 'single effect without resources',
+    sources: sample(['const page = () => {', '  React.useEffect(() => {', '    focus();', '  }, []);', '};', ''].join('\n')),
+    expected: 0,
+  },
+  {
+    name: 'undefined cleanup',
+    sources: sample(
+      [
+        'const page = () => {',
+        '  React.useEffect(() => {',
+        '    window.addEventListener("resize", bump);',
+        '    return undefined;',
+        '  }, [bump]);',
+        '};',
+        '',
+      ].join('\n'),
+    ),
+    expected: 1,
+  },
+  {
+    name: 'empty cleanup',
+    sources: sample(
+      [
+        'const page = () => {',
+        '  React.useEffect(() => {',
+        '    const timer = setTimeout(poll, 1_000);',
+        '    void timer;',
+        '    return () => {};',
+        '  }, [poll]);',
+        '};',
+        '',
+      ].join('\n'),
+    ),
+    expected: 1,
+  },
+  {
+    name: 'partial helper cleanup',
+    sources: sample(
+      [
+        'const page = () => {',
+        '  React.useEffect(() => {',
+        '    const bind = () => {',
+        '      window.addEventListener("resize", bump);',
+        '      return setInterval(poll, 1_000);',
+        '    };',
+        '    const timer = bind();',
+        '    return () => clearInterval(timer);',
+        '  }, [bump, poll]);',
+        '};',
+        '',
+      ].join('\n'),
+    ),
+    expected: 1,
+  },
+  {
+    name: 'one of two timers cleared',
+    sources: sample(
+      [
+        'const page = () => {',
+        '  React.useEffect(() => {',
+        '    const fast = setInterval(pollFast, 100);',
+        '    const slow = setInterval(pollSlow, 1_000);',
+        '    return () => clearInterval(fast);',
+        '  }, [pollFast, pollSlow]);',
+        '};',
+        '',
+      ].join('\n'),
+    ),
+    expected: 1,
+  },
+  {
+    name: 'listener removed with another handler',
+    sources: sample(
+      [
+        'const page = () => {',
+        '  React.useEffect(() => {',
+        '    window.addEventListener("resize", onResize);',
+        '    return () => window.removeEventListener("resize", onOther);',
+        '  }, [onResize, onOther]);',
+        '};',
+        '',
+      ].join('\n'),
+    ),
+    expected: 1,
+  },
+  {
+    name: 'refactored cleanup',
+    sources: sample(
+      [
+        'const page = () => {',
+        '  React.useEffect(() => {',
+        '    const bind = () => {',
+        '      window.addEventListener("resize", bump);',
+        '      return setInterval(poll, 1_000);',
+        '    };',
+        '    const timer = bind();',
+        '    const unbind = () => {',
+        '      window.removeEventListener("resize", bump);',
+        '      clearInterval(timer);',
+        '    };',
+        '    return unbind;',
+        '  }, [bump, poll]);',
+        '  React.useLayoutEffect(async () => {',
+        '    await refresh();',
+        '  }, []);',
+        '};',
+        '',
+      ].join('\n'),
+    ),
+    expected: 0,
+  },
+  {
+    name: 'observer and animation frame cleanup',
+    sources: sample(
+      [
+        'const page = () => {',
+        '  React.useEffect(() => {',
+        '    const observer = new ResizeObserver(render);',
+        '    observer.observe(node);',
+        '    const frame = requestAnimationFrame(render);',
+        '    return () => {',
+        '      observer.disconnect();',
+        '      cancelAnimationFrame(frame);',
+        '    };',
+        '  }, [node, render]);',
+        '};',
+        '',
+      ].join('\n'),
+    ),
+    expected: 0,
+  },
+];
+
 const SILENT_SITES = [
   ...sample(['const probe = async () => {', '  try {', '    await run();', '  } catch {}', '};', ''].join('\n')),
   ...sample(['const probe = () => {', '  void refresh();', '  return 1;', '};', ''].join('\n')),
@@ -244,13 +470,33 @@ const root = rootOf(ROOT, process.argv.slice(2));
 const voidExemptions = root === ROOT ? VOID_EXEMPTIONS : [];
 const catchExemptions = root === ROOT ? CATCH_EXEMPTIONS : [];
 
+async function readSource(file) {
+  return { file, text: await readFile(join(root, file), 'utf8') };
+}
+
+let sources;
+const loadSources = () =>
+  (sources ??= gateFilesUnder(root, 'src', '.ts').then((files) =>
+    Promise.all(files.map(async (file) => parseSource(await readSource(file)))),
+  ));
+
+async function auditFireAndForget() {
+  return fireAndForgetProblems(await loadSources(), { voidExemptions, catchExemptions });
+}
+
+let sourceAudit;
+const audit = () => (sourceAudit ??= auditFireAndForget());
+
+let effectAudit;
+const auditEffects = () =>
+  (effectAudit ??= loadSources().then((loaded) => effectProblems(loaded.filter(({ file }) => file.startsWith('src/client/')))));
+
 const CASES = [
   [
     'C164',
     async () => {
-      const { problems, observed } = effectProblems(await sourceFiles(root, CLIENT));
+      const { problems, observed } = await auditEffects();
       if (problems.length > 0) throw new Error(`${problems.length} effect(s) without cleanup: ${problems.join(' | ')}`);
-      if (observed.length < 2) throw new Error(`only ${observed.length} effect(s) found in ${CLIENT}; the scan drifted`);
       return `${observed.length} effect(s): ${observed.join('; ')}`;
     },
   ],
@@ -270,9 +516,20 @@ const CASES = [
     },
   ],
   [
+    'C169',
+    () => {
+      for (const { name, sources, expected } of EFFECT_REGRESSIONS) {
+        const { problems } = effectProblems(sources);
+        if (problems.length !== expected)
+          throw new Error(`${name}: expected ${expected} problem(s), got ${problems.join(' | ') || 'none'}`);
+      }
+      return 'fake cleanups and partial cleanup are caught; refactored cleanup and an async effect without resources are allowed';
+    },
+  ],
+  [
     'C166',
     async () => {
-      const { problems } = fireAndForgetProblems(await sourceFiles(root), { voidExemptions, catchExemptions });
+      const { problems } = await audit();
       if (problems.length > 0) throw new Error(`${problems.length} fire-and-forget site(s): ${problems.join(' | ')}`);
       return 'every void promise and empty catch either names an observer or carries an exemption that does';
     },
@@ -280,12 +537,13 @@ const CASES = [
   [
     'C167',
     () => {
-      const { problems } = fireAndForgetProblems(SILENT_SITES);
+      const sources = SILENT_SITES.map(parseSource);
+      const { problems } = fireAndForgetProblems(sources);
       const silent = problems.filter((problem) => problem.includes('nothing observes'));
       if (silent.length !== 2 || !silent[0].startsWith(`${CLIENT}:4 `) || !silent[1].startsWith(`${CLIENT}:2 `)) {
         throw new Error(`an empty catch and a bare void call must both be reported, got ${problems.join(' | ')}`);
       }
-      const exempt = fireAndForgetProblems(SILENT_SITES, {
+      const exempt = fireAndForgetProblems(sources, {
         voidExemptions: [{ file: CLIENT, callee: 'refresh', reason: 'the caller renders the returned flag' }],
         catchExemptions: [{ file: CLIENT, enclosing: 'probe', reason: 'the fallback value observes the failure' }],
       });
@@ -296,7 +554,7 @@ const CASES = [
   [
     'C168',
     async () => {
-      const { staleVoid, staleCatch } = fireAndForgetProblems(await sourceFiles(root), { voidExemptions, catchExemptions });
+      const { staleVoid, staleCatch } = await audit();
       const stale = [
         ...staleVoid.map((entry) => `${entry.file} void ${entry.callee}()`),
         ...staleCatch.map((entry) => `${entry.file} ${entry.enclosing}()`),

@@ -13,17 +13,20 @@ export async function discoverGates(base = ROOT) {
   const gates = [];
   const seen = new Map();
   for (const root of GATE_ROOTS) {
-    let names;
+    let entries;
     try {
-      names = await readdir(resolve(base, root));
+      entries = await readdir(resolve(base, root), { withFileTypes: true });
     } catch {
       throw new Error(`gate root missing: ${root}`);
     }
-    const candidates = names.filter((name) => /^check-.+\.mjs$/u.test(name)).sort();
+    const candidates = entries
+      .filter((entry) => entry.isFile() && /^check-.+\.mjs$/u.test(entry.name))
+      .map((entry) => `${root}/${entry.name}`)
+      .filter((path) => !EXCLUDED_GATES.has(path))
+      .sort();
     if (candidates.length === 0) throw new Error(`gate root empty: ${root} has no check-*.mjs gates`);
-    for (const name of candidates) {
-      const path = `${root}/${name}`;
-      if (EXCLUDED_GATES.has(path)) continue;
+    for (const path of candidates) {
+      const name = path.slice(root.length + 1);
       if (seen.has(name)) throw new Error(`duplicate gate name ${name}: ${seen.get(name)} and ${path}`);
       seen.set(name, path);
       gates.push(path);

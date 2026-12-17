@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gateFilesUnder, rootOf } from './gates-lib.mjs';
 import { discoverGates, runGate } from './helpers/run-gates.mjs';
@@ -95,7 +95,6 @@ const CASES = [
     async () => {
       const { shared, files, duplicate } = await duplicateProblems(root);
       if (shared.length === 0) throw new Error(`${SHARED} exports nothing, so there is no shared layer to defer to`);
-      if (root === ROOT && files < 20) throw new Error(`only ${files} gate file(s) scanned; the scan drifted`);
       if (root === ROOT) {
         const scanned = await gateSources(root);
         if (!scanned.some((file) => file.startsWith(`${CONTRACT_ROOT}/`)))
@@ -215,20 +214,56 @@ await runChecks([
       try {
         await assert.rejects(discoverGates(fixture), /gate root missing: scripts/u, 'missing gate roots must reject at runner discovery');
         await mkdir(join(fixture, GATE_ROOT));
+        await writeFile(
+          join(fixture, 'package.json'),
+          JSON.stringify({ scripts: { build: 'node scripts/check-build.mjs --flag', alias: 'node scripts/check-one.mjs' } }),
+        );
+        await mkdir(join(fixture, GATE_ROOT, 'helpers'));
+        await writeFile(join(fixture, GATE_ROOT, 'helper.mjs'), '');
+        await writeFile(join(fixture, GATE_ROOT, 'helpers', 'check-helper.mjs'), '');
+        await writeFile(join(fixture, GATE_ROOT, 'check-build.mjs'), '');
         await assert.rejects(
           discoverGates(fixture),
           /gate root empty: scripts has no check-\*\.mjs gates/u,
-          'empty gate roots must reject at runner discovery',
+          'helpers and the explicit sibling exclusion must not satisfy the scripts gate root',
         );
+        await writeFile(join(fixture, GATE_ROOT, 'check-one.mjs'), '');
+        await assert.rejects(discoverGates(fixture), /gate root missing: e2e\/contracts/u);
         await mkdir(join(fixture, CONTRACT_ROOT), { recursive: true });
-        await writeFile(join(fixture, GATE_ROOT, 'check-same.mjs'), '');
-        await writeFile(join(fixture, CONTRACT_ROOT, 'check-same.mjs'), '');
+        await mkdir(join(fixture, CONTRACT_ROOT, 'helpers'));
+        await writeFile(join(fixture, CONTRACT_ROOT, 'helpers', 'check-helper.mjs'), '');
         await assert.rejects(
           discoverGates(fixture),
-          /duplicate gate name check-same\.mjs/u,
+          /gate root empty: e2e\/contracts has no check-\*\.mjs gates/u,
+          'contract helpers must not satisfy the contract gate root',
+        );
+        await writeFile(join(fixture, CONTRACT_ROOT, 'check-two.mjs'), '');
+        assert.deepEqual(
+          await discoverGates(fixture),
+          ['scripts/check-one.mjs', 'e2e/contracts/check-two.mjs'],
+          'two legal gates must pass while helper modules stay excluded and a package shortcut alias still executes',
+        );
+        await writeFile(join(fixture, GATE_ROOT, 'check-added.mjs'), '');
+        await writeFile(join(fixture, CONTRACT_ROOT, 'check-contract-added.mjs'), '');
+        assert.deepEqual(
+          await discoverGates(fixture),
+          ['scripts/check-added.mjs', 'scripts/check-one.mjs', 'e2e/contracts/check-contract-added.mjs', 'e2e/contracts/check-two.mjs'],
+          'newly added gates must appear on the next real discovery',
+        );
+        await rm(join(fixture, GATE_ROOT, 'check-added.mjs'));
+        await rm(join(fixture, CONTRACT_ROOT, 'check-contract-added.mjs'));
+        assert.deepEqual(
+          await discoverGates(fixture),
+          ['scripts/check-one.mjs', 'e2e/contracts/check-two.mjs'],
+          'removed gates must disappear on the next real discovery',
+        );
+        await writeFile(join(fixture, CONTRACT_ROOT, 'check-one.mjs'), '');
+        await assert.rejects(
+          discoverGates(fixture),
+          /duplicate gate name check-one\.mjs/u,
           'duplicate gate names must reject at runner discovery',
         );
-        return 'duplicate names, missing roots and empty roots reject at the runner boundary';
+        return 'real discovery tracks additions and removals, allows a small legal set, excludes helpers and standalone scripts, and rejects duplicates, missing roots and roots with no discovered gates';
       } finally {
         await rm(fixture, { recursive: true, force: true });
       }
@@ -273,6 +308,7 @@ console.log(JSON.stringify({ sentinel }));
         await mkdir(join(fixture, GATE_ROOT, 'helpers'), { recursive: true });
         await mkdir(join(fixture, 'e2e', 'lib'), { recursive: true });
         await mkdir(join(fixture, CONTRACT_ROOT), { recursive: true });
+        await writeFile(join(fixture, 'package.json'), JSON.stringify({ scripts: { alias: 'node scripts/check-pass.mjs' } }));
         await copyFile(join(ROOT, 'scripts/helpers/run-gates.mjs'), join(fixture, 'scripts/helpers/run-gates.mjs'));
         await copyFile(join(ROOT, 'e2e/lib/offline-guard.mjs'), join(fixture, 'e2e/lib/offline-guard.mjs'));
         await copyFile(join(ROOT, 'e2e/lib/network-guard.mjs'), join(fixture, 'e2e/lib/network-guard.mjs'));
@@ -332,6 +368,71 @@ console.log(JSON.stringify({ sentinel }));
         return 'two bad files do not stop the middle TS comment; --list is non-zero with syntax errors, zero when clean, and normal scanning still finds comments';
       } finally {
         await rm(fixture, { recursive: true, force: true });
+      }
+    },
+  ],
+  [
+    'C590',
+    async () => {
+      if (process.env.GATE_HELPERS_REGRESSION_CHILD === '1') return 'child copy already verified by the outer regression';
+      const fixture = await mkdtemp(join(ROOT, '.gate-helper-probe-'));
+      let alternate;
+      try {
+        const copied = [
+          'scripts/check-gate-helpers.mjs',
+          'scripts/check-no-comments.mjs',
+          'scripts/gates-lib.mjs',
+          'scripts/module-syntax.mjs',
+          'scripts/helpers/run-gates.mjs',
+          'e2e/lib/offline-guard.mjs',
+          'e2e/lib/network-guard.mjs',
+        ];
+        for (const file of copied) {
+          await mkdir(dirname(join(fixture, file)), { recursive: true });
+          await copyFile(join(ROOT, file), join(fixture, file));
+        }
+        await writeFile(
+          join(fixture, 'package.json'),
+          JSON.stringify({
+            scripts: {
+              check: 'node scripts/check-no-comments.mjs',
+              docs: 'node scripts/check-doc-guards.mjs',
+              extra: 'node scripts/check-one.mjs',
+            },
+          }),
+        );
+        const sharedSkillGate = "import { PUBLIC_AGENT_SKILLS } from './gates-lib.mjs';\nexport const skills = PUBLIC_AGENT_SKILLS;\n";
+        await writeFile(join(fixture, GATE_ROOT, 'check-boundary.mjs'), sharedSkillGate);
+        await writeFile(join(fixture, GATE_ROOT, 'check-doc-guards.mjs'), sharedSkillGate);
+        await writeFile(join(fixture, GATE_ROOT, 'check-build.mjs'), "console.log('passed 1 / failed 0 / skipped 0');\n");
+        await writeFile(join(fixture, GATE_ROOT, 'check-one.mjs'), "console.log('passed 1 / failed 0 / skipped 0');\n");
+        await mkdir(join(fixture, CONTRACT_ROOT), { recursive: true });
+        await writeFile(join(fixture, CONTRACT_ROOT, 'check-two.mjs'), "console.log('passed 1 / failed 0 / skipped 0');\n");
+        const run = (cwd, args = []) =>
+          spawnSync(process.execPath, [join(fixture, 'scripts/check-gate-helpers.mjs'), ...args], {
+            cwd,
+            env: { ...process.env, GATE_HELPERS_REGRESSION_CHILD: '1' },
+            encoding: 'utf8',
+            timeout: 30_000,
+          });
+        const small = run(fixture);
+        const smallOutput = `${small.stdout}\n${small.stderr}`;
+        assert.equal(small.status, 0, smallOutput);
+        assert.match(small.stdout, /^C173 ok: 9 gate file\(s\) defer to /mu, smallOutput);
+        alternate = await mkdtemp(join(ROOT, '.gate-helper-root-'));
+        await mkdir(join(alternate, GATE_ROOT), { recursive: true });
+        await mkdir(join(alternate, CONTRACT_ROOT), { recursive: true });
+        await copyFile(join(ROOT, SHARED), join(alternate, SHARED));
+        await writeFile(join(alternate, GATE_ROOT, 'check-only.mjs'), "console.log('passed 1 / failed 0 / skipped 0');\n");
+        await writeFile(join(alternate, CONTRACT_ROOT, 'check-contract.mjs'), "console.log('passed 1 / failed 0 / skipped 0');\n");
+        const rooted = run(ROOT, ['--root', alternate]);
+        const rootedOutput = `${rooted.stdout}\n${rooted.stderr}`;
+        assert.equal(rooted.status, 0, rootedOutput);
+        assert.match(rooted.stdout, /^C173 ok: 2 gate file\(s\) defer to /mu, rootedOutput);
+        return 'copied gate suite accepts a small repository and preserves independent --root discovery';
+      } finally {
+        await rm(fixture, { recursive: true, force: true });
+        if (alternate !== undefined) await rm(alternate, { recursive: true, force: true });
       }
     },
   ],

@@ -51,11 +51,14 @@ export function dictionaryAudit(enDict, zhDict, used) {
   };
 }
 
-async function audit() {
+async function auditSources() {
   const names = (await readdir(join(ROOT, 'src/client'))).filter((name) => name.endsWith('.ts') && name !== 'locale.ts').sort();
   const text = (await Promise.all(names.map((name) => readFile(join(ROOT, 'src/client', name), 'utf8')))).join('\n');
   return dictionaryAudit(en, zh, usedKeys(text));
 }
+
+let sourceAudit;
+const audit = () => (sourceAudit ??= auditSources());
 
 const CASES = [
   [

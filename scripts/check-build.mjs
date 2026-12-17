@@ -5,9 +5,9 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
+import { isRetiredAdapterPath } from './gates-lib.mjs';
 import { loadClientDefinition } from './helpers/client-fixture.mjs';
 
-const REMOVED_ADAPTER = /^(?:providers\/(?:x|xhs)\.ts|tools\/(?:x|xhs)\/)/u;
 const CLIENT_ARTIFACT = 'dist/client.js';
 const ENTRY_ARTIFACT = 'dist/index.js';
 const SIZE_BUDGET = Object.freeze({
@@ -29,7 +29,7 @@ export async function collectFiles(dir, extensions) {
       if (entry.name === 'node_modules') continue;
       const full = join(current, entry.name);
       if (entry.isDirectory()) await walk(full);
-      else if (extensions.some((extension) => entry.name.endsWith(extension))) {
+      else if (extensions === undefined || extensions.some((extension) => entry.name.endsWith(extension))) {
         found.push(full.slice(dir.length + 1).replaceAll('\\', '/'));
       }
     }
@@ -53,7 +53,7 @@ export async function checkEntry(file = 'dist/index.js') {
 }
 
 export function removedAdapterPaths(files) {
-  return files.filter((file) => REMOVED_ADAPTER.test(file));
+  return files.filter(isRetiredAdapterPath);
 }
 
 export function compareTrees({ sources, outputs }) {
@@ -175,25 +175,35 @@ export function sizeBudgetProbeProblems() {
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const sourceFiles = await collectFiles('src', ['.ts', '.js', '.json']);
+  const sourceFiles = await collectFiles('src');
   const sources = sourceFiles.filter((file) => file.endsWith('.ts') && !file.startsWith('client/'));
-  const outputs = (await collectFiles('dist', ['.js'])).filter((file) => file !== 'client.js');
-  const present = await collectFiles('dist', ['.json', '.js']);
+  const present = await collectFiles('dist');
+  const outputs = present.filter((file) => file.endsWith('.js') && file !== 'client.js');
   const removedSources = removedAdapterPaths(sourceFiles);
   const removedOutputs = removedAdapterPaths(present);
-  const negativeProbe = removedAdapterPaths([
-    'providers/x.ts',
-    'providers/xhs.ts',
-    'tools/x/static/graphql.json',
-    'tools/xhs/vm.ts',
-    'providers/bilibili.ts',
-  ]);
+  const adapterProbe = [
+    ['providers/x.ts', true],
+    ['providers/xhs.ts', true],
+    ['providers/x.js', true],
+    ['tools/x/static/graphql.json', true],
+    ['tools/xhs/vm.ts', true],
+    ['dist/tools/xhs/vm.ts', true],
+    ['dist/providers/x.js', true],
+    ['SRC/Providers/X.TS', true],
+    ['providers/bilibili.ts', false],
+    ['providers/xlsx.ts', false],
+    ['providers/xhsExtra.ts', false],
+    ['tools/xhsExtra/vm.ts', false],
+    ['tools/bilibili/vm.ts', false],
+    ['dist/index.js', false],
+  ];
+  const probeMisses = adapterProbe.filter(([file, expected]) => isRetiredAdapterPath(file) !== expected).map(([file]) => file);
   const sizeAudit = await auditDistSizes();
   const problems = [
     ...compareTrees({ sources, outputs }),
     ...removedSources.map((file) => `src/${file} 仍在工作树里`),
     ...removedOutputs.map((file) => `dist/${file} 仍被打进产物`),
-    ...(negativeProbe.length === 4 ? [] : [`专用适配器残留反例只命中 ${negativeProbe.length}/4`]),
+    ...(probeMisses.length > 0 ? [`退役适配器路径判定失败：${probeMisses.join(', ')}`] : []),
     ...(await checkEntry()),
     ...(await checkBrowserArtifact()),
     ...sizeBudgetProbeProblems().map((problem) => `size budget probe: ${problem}`),

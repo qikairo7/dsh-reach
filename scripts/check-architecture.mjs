@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { gateFilesUnder, gateLoadSources, lineOf, OFFLINE_FETCH_STUB } from './gates-lib.mjs';
+import { gateFilesUnder, gateLoadSources, lineOf, OFFLINE_FETCH_STUB, same } from './gates-lib.mjs';
 import { moduleSyntax, walk } from './module-syntax.mjs';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
@@ -115,25 +115,63 @@ function findRuntimeCycle(syntax) {
   return null;
 }
 
+function staticMemberName(member) {
+  if (member?.type !== 'MemberExpression') return undefined;
+  if (!member.computed && member.property?.type === 'Identifier') return member.property.name;
+  if (member.computed && member.property?.type === 'Literal' && typeof member.property.value === 'string') return member.property.value;
+  if (
+    member.computed &&
+    member.property?.type === 'TemplateLiteral' &&
+    member.property.expressions.length === 0 &&
+    member.property.quasis.length === 1
+  )
+    return member.property.quasis[0].value.cooked ?? member.property.quasis[0].value.raw;
+  return undefined;
+}
+
+function unwrapExpression(node) {
+  if (node?.type === 'ParenthesizedExpression' || node?.type === 'TSNonNullExpression' || node?.type === 'TSAsExpression')
+    return unwrapExpression(node.expression);
+  if (node?.type === 'ChainExpression' || node?.type === 'TSSatisfiesExpression') return unwrapExpression(node.expression);
+  return node;
+}
+
+function directFetchCall(callee) {
+  const target = unwrapExpression(callee);
+  if (target?.type === 'Identifier') return target.name === 'fetch';
+  const member = target?.type === 'MemberExpression' ? target : target?.type === 'CallExpression' ? unwrapExpression(target.callee) : null;
+  const object = unwrapExpression(member?.object);
+  return object?.type === 'Identifier' && object.name === 'globalThis' && staticMemberName(member) === 'fetch';
+}
+
+function environmentReadLine(node, parent) {
+  const target = unwrapExpression(node);
+  if (target?.type === 'Identifier') {
+    if (target.name !== 'process') return null;
+    if (parent?.type === 'MemberExpression' && !parent.computed && parent.property === node) return null;
+    if (parent?.type === 'Property' && !parent.computed && !parent.shorthand && parent.key === node) return null;
+    return target.start;
+  }
+  if (target?.type !== 'MemberExpression') return null;
+  const object = unwrapExpression(target.object);
+  return object?.type === 'Identifier' && (object.name === 'process' || object.name === 'ctx') && staticMemberName(target) === 'config'
+    ? object.start
+    : null;
+}
+
 export function findEnvironmentReads(file, parsed) {
   const lines = new Set();
   walk(parsed.program, (node, ancestors) => {
-    if (node.type === 'Identifier' && node.name === 'process') lines.add(lineOf(parsed.starts, node.start));
-    if (node.type === 'Identifier' && node.name === 'config') {
-      const parent = ancestors.at(-1);
-      if (parent?.type === 'MemberExpression' && !parent.computed && parent.object?.type === 'Identifier' && parent.object.name === 'ctx')
-        lines.add(lineOf(parsed.starts, parent.object.start));
-    }
+    const start = environmentReadLine(node, ancestors.at(-1));
+    if (start !== null && start !== undefined) lines.add(lineOf(parsed.starts, start));
   });
   return [...lines].map((line) => `${file}:${line}`);
 }
 
 export function findDirectFetchCalls(file, parsed) {
   const lines = new Set();
-  walk(parsed.program, (node, ancestors) => {
-    if (node.type !== 'CallExpression' || node.callee?.type !== 'Identifier' || node.callee.name !== 'fetch') return;
-    const parent = ancestors.at(-1);
-    if (parent?.type === 'MemberExpression' && parent.property === node.callee) return;
+  walk(parsed.program, (node) => {
+    if (node.type !== 'CallExpression' || !directFetchCall(node.callee)) return;
     lines.add(lineOf(parsed.starts, node.callee.start));
   });
   return [...lines].map((line) => `${file}:${line}`);
@@ -162,6 +200,27 @@ async function scanSources() {
 }
 
 export async function a7EnvironmentReadsStayAllowlisted() {
+  const sample = 'src/environment-sample.ts';
+  const source = [
+    'const value = process.env[name];',
+    'const settings = ctx.config;',
+    "const nested = ctx?.['config']?.search;",
+    'const checked = (ctx satisfies Context).config;',
+    'const member = provider[process];',
+    'const computed = { [process]: run };',
+    'const shorthand = { process };',
+    'provider.process(input);',
+    'const job = { process: run };',
+    'const forms = ctx.configForms;',
+    'const other = provider.config;',
+    'const label = "process.env and ctx.config";',
+    '// ctx.config',
+  ].join('\n');
+  same(
+    findEnvironmentReads(sample, moduleSyntax(source, sample)),
+    [1, 2, 3, 4, 5, 6, 7].map((line) => `${sample}:${line}`),
+    '环境读取语料',
+  );
   const { files, texts, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
   const reads = [];
@@ -172,12 +231,34 @@ export async function a7EnvironmentReadsStayAllowlisted() {
   if (reads.length > 0) throw new Error(`模块读了环境或宿主配置：${reads.join(', ')}`);
   const allowedReads = ENV_ALLOWED_FILES.flatMap((file) => findEnvironmentReads(file, parsed.get(file)));
   const allowedEnv = ENV_ALLOWED_FILES.filter((file) => /\bprocess\.env\b/u.test(texts.get(file) ?? ''));
-  if (allowedReads.length === 0) throw new Error('两个白名单文件里都没扫到 process，规则可能已经失效');
-  if (allowedEnv.length === 0) throw new Error('两个白名单文件里都没扫到 process.env，规则可能已经失效');
-  return `${allowedReads.length} 处环境读取只落在 ${ENV_ALLOWED_FILES.join(' 与 ')}`;
+  return `${allowedReads.length} 处环境读取只落在 ${ENV_ALLOWED_FILES.join(' 与 ')}，${allowedEnv.length} 个文件包含 process.env；零使用允许`;
 }
 
 export async function a10DirectFetchStaysAllowlisted() {
+  const sample = 'src/fetch-sample.ts';
+  const source = [
+    'await fetch(url);',
+    'await globalThis.fetch(url);',
+    "await globalThis['fetch'](url);",
+    'await globalThis?.[`fetch`]?.(url);',
+    'await globalThis.fetch?.(url);',
+    'await (globalThis?.fetch)(url);',
+    'await (globalThis as typeof globalThis).fetch!(url);',
+    'await (fetch)(url);',
+    'await (globalThis.fetch satisfies typeof fetch)(url);',
+    'await provider.fetch(request, signal);',
+    "await wreq['fetch'](url, options);",
+    'const sendHost = hostFetch ?? globalThis.fetch;',
+    'type Send = typeof globalThis.fetch;',
+    'await globalThis[method](url);',
+    'const label = "globalThis.fetch(url)";',
+    '// fetch(url)',
+  ].join('\n');
+  same(
+    findDirectFetchCalls(sample, moduleSyntax(source, sample)),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9].map((line) => `${sample}:${line}`),
+    'fetch 调用语料',
+  );
   const { files, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
   const calls = [];
@@ -187,9 +268,9 @@ export async function a10DirectFetchStaysAllowlisted() {
     calls.push(...findDirectFetchCalls(file, parsed.get(file)));
   }
   if (calls.length > 0) throw new Error(`模块直接调了 fetch(：${calls.join(', ')}`);
-  const allowlisted = FETCH_ALLOWED_FILES.filter((file) => findDirectFetchCalls(file, parsed.get(file)).length > 0);
-  if (allowlisted.length === 0) throw new Error('三个白名单文件里都没扫到 fetch(，规则可能已经失效');
-  return `${allowlisted.length} 个白名单模块各自持有出网入口`;
+  const allowlisted = FETCH_ALLOWED_FILES.filter((file) => parsed.has(file));
+  const imported = allowlisted.filter((file) => findDirectFetchCalls(file, parsed.get(file)).length > 0);
+  return `${allowlisted.length} 个白名单模块已存在，${imported.length} 个模块直接调用 fetch；其余模块允许零使用`;
 }
 
 export async function c65NoPaidMarkersInSource() {
@@ -261,6 +342,7 @@ export async function c126WreqImportersStayRegistered() {
     ["import { type Transport } from 'wreq-js';", false],
     ["import { type Transport, createTransport } from 'wreq-js';", true],
     ["export type { Transport } from 'wreq-js';", false],
+    ["export { createTransport } from 'wreq-js';", true],
     ["export { type Transport } from 'wreq-js';", false],
     ["import defaultExport from 'wreq-js';", true],
     ["const wreq = await import('wreq-js');", true],
@@ -282,7 +364,7 @@ export async function c126WreqImportersStayRegistered() {
   const { files, parsed } = await scanSources();
   if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
   const importers = files.filter((file) => hasRuntimeModule(parsed.get(file).edges, 'wreq-js'));
-  if (importers.length === 0) throw new Error('src/ 里扫不到运行期 import wreq-js 的模块，规则可能已经失效');
+  if (importers.length === 0) return '运行期 wreq-js 导入为 0；语料已验证登记规则，允许合法零使用';
   const unregistered = importers.filter((file) => !WREQ_ALLOWED_FILES.includes(file));
   if (unregistered.length > 0) throw new Error(`wreq-js 出网模块未在 WREQ_ALLOWED_FILES 登记：${unregistered.join(', ')}`);
   const stale = WREQ_ALLOWED_FILES.filter((file) => !importers.includes(file));
@@ -372,6 +454,21 @@ export async function c311CoreHasNoShellDependency() {
 }
 
 export async function c312CoreEdgesAreScanned() {
+  const sample = 'src/quality.ts';
+  const source = [
+    "import './text.ts';",
+    "import type { Settings } from './settings.ts';",
+    "const query = await import('./query.ts');",
+    "import './http.ts';",
+    "const label = `import './cache.ts'`;",
+  ].join('\n');
+  same(
+    scanRuntimeEdges(source, sample)
+      .filter((edge) => !edge.typeOnly && CORE_FILES.includes(coreTargetOf(sample, edge.specifier)))
+      .map((edge) => edge.line),
+    [1, 3],
+    '核心运行期依赖语料',
+  );
   const { parsed } = await scanSources();
   const edges = [];
   for (const file of CORE_FILES) {
@@ -380,8 +477,7 @@ export async function c312CoreEdgesAreScanned() {
       if (!edge.typeOnly && target !== null && CORE_FILES.includes(target)) edges.push(`${file}:${edge.line}`);
     }
   }
-  if (edges.length === 0) throw new Error('核心文件之间一条运行期 import 都扫不到，CORE_FILES 或扫描逻辑可能已经失效');
-  return `${edges.length} 条核心内部运行期 import 边被扫到`;
+  return `${edges.length} 条核心内部运行期 import 边被扫到；语料已验证扫描器可识别正反向输入`;
 }
 
 export function findCoreClockReads(parsed) {

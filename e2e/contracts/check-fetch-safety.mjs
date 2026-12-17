@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import http from 'node:http';
 import https from 'node:https';
-import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ProviderRequestError, requestJSON, requestText } from '../../src/http.ts';
@@ -15,7 +16,7 @@ import { HttpFetchProvider } from '../../src/providers/http.ts';
 import { AutoFetchProvider } from '../../src/providers/router.ts';
 import { AnySearchProvider } from '../../src/providers/anysearch.ts';
 import { isRecoverable } from '../../src/errors.ts';
-import { runChecks, OFFLINE_FETCH_STUB, withRecordingFetch } from '../../scripts/gates-lib.mjs';
+import { assertNoRetiredAdapterPaths, runChecks, OFFLINE_FETCH_STUB, withRecordingFetch } from '../../scripts/gates-lib.mjs';
 import { mountPlugin } from './helpers/apply-host.mjs';
 import {
   c280ManagementTrustsSameOrigin,
@@ -920,10 +921,58 @@ export async function d21SpaShellThresholds() {
   assert.equal((await custom.fetch({ url: 'https://static.example/' })).statusCode, 200, '尺寸门槛取自设置');
 }
 
-export async function c70SigningSandboxRefusesHostReach() {
-  const present = ['src/tools/x', 'src/tools/xhs', 'src/providers/x.ts', 'src/providers/xhs.ts'].filter(existsSync);
-  if (present.length > 0) throw new Error(`已移除的专用适配器仍在工作树：${present.join(', ')}`);
+export async function c70SigningSandboxRefusesHostReach(root = resolve('.')) {
+  await assertNoRetiredAdapterPaths(root);
   return 'X/Twitter 与小红书专用适配器均不在工作树';
+}
+
+export async function retiredAdapterPathRegression() {
+  const root = await mkdtemp(resolve(tmpdir(), 'dsh-retired-paths-'));
+  const put = async (file) => {
+    const path = resolve(root, file);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, "export const label = 'x xhs providers/x.js tools/xhs/vm.ts';\n");
+  };
+  const build = () => {
+    const script = fileURLToPath(new URL('../../scripts/check-build.mjs', import.meta.url));
+    const guard = new URL('../lib/offline-guard.mjs', import.meta.url).href;
+    return spawnSync(process.execPath, ['--import', guard, script], { cwd: root, encoding: 'utf8', timeout: 10_000 });
+  };
+  try {
+    for (const name of ['index', 'providers/bilibili', 'providers/xlsx', 'tools/xhsExtra/vm']) {
+      await put(`src/${name}.ts`);
+      await put(`dist/${name}.js`);
+    }
+    await put('dist/client.js');
+    await assertNoRetiredAdapterPaths(root);
+    await c70SigningSandboxRefusesHostReach(root);
+    const clean = build();
+    assert.equal(clean.status, 0, clean.stderr);
+
+    const sources = ['src/providers/x.ts', 'src/providers/XHS.JS', 'src/tools/x/static/graphql.json'];
+    const outputs = ['dist/tools/xhs/vm.ts', 'dist/providers/x.js', 'dist/providers/XhS.MJS'];
+    for (const file of [...sources, ...outputs]) await put(file);
+    await mkdir(resolve(root, 'src/tools/XhS'));
+    const misses = [];
+    for (const [id, check, paths] of [
+      ['L2', () => assertNoRetiredAdapterPaths(root), sources],
+      ['C70', c70SigningSandboxRefusesHostReach, ['src/providers/x.ts', 'src/providers/XHS.JS', 'src/tools/x', 'src/tools/XhS']],
+    ]) {
+      const message = await check(root).then(
+        () => '',
+        (error) => error.message,
+      );
+      for (const file of paths) if (!message.includes(file)) misses.push(`${id} ${file}`);
+    }
+    const dirty = build();
+    assert.equal(dirty.status, 1, dirty.stderr);
+    for (const file of [...sources, ...outputs]) {
+      if (!dirty.stderr.includes(`${file} 仍`)) misses.push(`build ${file}`);
+    }
+    assert.deepEqual(misses, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 }
 
 export async function c589AnySearchInvalidEchoStopsFallback() {
@@ -1000,6 +1049,7 @@ const CHECKS = {
   D20: d20TwoResponseCaps,
   D21: d21SpaShellThresholds,
   C70: c70SigningSandboxRefusesHostReach,
+  C70Paths: retiredAdapterPathRegression,
   C280: c280ManagementTrustsSameOrigin,
   C281: c281TrustAdmitsAndResetsOnUnload,
   C282: c282LiteralPublicAddressPinsWithoutDns,

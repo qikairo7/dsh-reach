@@ -201,3 +201,15 @@ export async function runChecks(entries, options = {}) {
   console.log(`passed ${passed} / failed ${failed} / skipped ${skipped}`);
   if (failed > 0) process.exitCode = 1;
 }
+
+export function isRetiredAdapterPath(raw) {
+  const path = posix.normalize(String(raw).replaceAll('\\', '/'));
+  return /^(?:(?:src|dist)\/)?(?:providers\/(?:x|xhs)\.[^/]+$|tools\/(?:x|xhs)(?:\/|$))/iu.test(path);
+}
+
+export async function assertNoRetiredAdapterPaths(root) {
+  const removed = (await readdir(resolve(root, 'src'), { recursive: true }))
+    .map((file) => `src/${String(file).replaceAll('\\', '/')}`)
+    .filter(isRetiredAdapterPath);
+  if (removed.length > 0) throw new Error(`已移除的专用适配器仍在工作树：${removed.join(', ')}`);
+}

@@ -7,31 +7,115 @@ import { parseModule, walk } from './module-syntax.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
+function unwrapParenthesizedType(node) {
+  let current = node;
+  while (current?.type === 'TSParenthesizedType') current = current.typeAnnotation;
+  return current;
+}
+
+function unwrapParenthesizedExpression(node) {
+  let current = node;
+  while (current?.type === 'ParenthesizedExpression') current = current.expression;
+  return current;
+}
+
+function typeArgumentsOf(node) {
+  return node?.typeArguments?.params ?? node?.typeParameters?.params ?? [];
+}
+
+function declarationOfExport(node) {
+  return node.type === 'ExportNamedDeclaration' || node.type === 'ExportDefaultDeclaration' ? node.declaration : node;
+}
+
+function exportedNames(program) {
+  const names = new Set();
+  for (const node of program.body) {
+    const declaration = declarationOfExport(node);
+    if (declaration?.type === 'ClassDeclaration' && declaration.id !== null) names.add(declaration.id.name);
+    if (node.type !== 'ExportNamedDeclaration') continue;
+    for (const specifier of node.specifiers) names.add(specifier.local.name);
+  }
+  return names;
+}
+
+function typeAliases(program) {
+  const aliases = new Map();
+  for (const node of program.body) {
+    const declaration = declarationOfExport(node);
+    if (declaration?.type === 'TSTypeAliasDeclaration') aliases.set(declaration.id.name, declaration);
+  }
+  return aliases;
+}
+
+function resolveType(node, aliases, bindings = new Map(), seen = new Set()) {
+  const current = unwrapParenthesizedType(node);
+  if (current?.type !== 'TSTypeReference' || current.typeName?.type !== 'Identifier') return current;
+  const name = current.typeName.name;
+  const parameters = typeArgumentsOf(current);
+  if (parameters.length === 0 && bindings.has(name)) return resolveType(bindings.get(name), aliases, new Map(), seen);
+  const alias = aliases.get(name);
+  if (alias === undefined) {
+    const resolved = parameters.map((parameter) => resolveType(parameter, aliases, bindings, seen));
+    if (resolved.every((parameter, index) => parameter === parameters[index])) return current;
+    return { ...current, typeArguments: { ...current.typeArguments, params: resolved } };
+  }
+  const declared = alias.typeParameters?.params ?? [];
+  if (declared.length !== parameters.length || seen.has(name)) return current;
+  const nextBindings = new Map(
+    declared.map((parameter, index) => [parameter.name.name, resolveType(parameters[index], aliases, bindings, seen)]),
+  );
+  return resolveType(alias.typeAnnotation, aliases, nextBindings, new Set([...seen, name]));
+}
+
+function isPromiseUnknownType(node, aliases) {
+  const resolved = resolveType(node, aliases);
+  if (resolved?.type !== 'TSTypeReference') return false;
+  if (resolved.typeName?.type !== 'Identifier' || resolved.typeName.name !== 'Promise') return false;
+  const parameters = typeArgumentsOf(resolved);
+  return parameters.length === 1 && resolveType(parameters[0], aliases)?.type === 'TSUnknownKeyword';
+}
+
+function isMethodDefinition(node) {
+  return (node?.type === 'MethodDefinition' || node?.type === 'TSAbstractMethodDefinition') && node.kind === 'method';
+}
+
 function findPromiseUnknown(sources) {
   const hits = [];
   for (const { file, text } of sources) {
     const { parsed, starts } = parseModule(text, file);
+    const exported = exportedNames(parsed.program);
+    const aliases = typeAliases(parsed.program);
     walk(parsed.program, (node, ancestors) => {
-      if (node.type !== 'TSTypeParameterInstantiation') return;
-      if (node.params.length !== 1 || node.params[0].type !== 'TSUnknownKeyword') return;
-      const parent = ancestors.at(-1);
-      if (parent?.type !== 'TSTypeReference') return;
-      if (parent.typeName?.type !== 'Identifier' || parent.typeName.name !== 'Promise') return;
-      hits.push(`${file}:${lineOf(starts, parent.typeName.start)}`);
+      if (!isMethodDefinition(node)) return;
+      if (node.accessibility === 'private' || node.accessibility === 'protected') return;
+      if (node.key?.type === 'PrivateIdentifier') return;
+      const owner = ancestors.at(-2);
+      if (owner?.type !== 'ClassDeclaration' || owner.id === null || !/Provider$/u.test(owner.id.name)) return;
+      if (!exported.has(owner.id.name)) return;
+      if (!isPromiseUnknownType(node.value?.returnType?.typeAnnotation, aliases)) return;
+      hits.push(`${file}:${lineOf(starts, node.key.start)}`);
     });
   }
   return hits;
+}
+
+function isTypeAssertion(node) {
+  return node?.type === 'TSAsExpression' || node?.type === 'TSTypeAssertion';
+}
+
+function isUnknownTypeAssertion(node) {
+  return unwrapParenthesizedType(node?.typeAnnotation)?.type === 'TSUnknownKeyword';
 }
 
 function findDoubleCast(sources) {
   const hits = [];
   for (const { file, text } of sources) {
     const { parsed, starts } = parseModule(text, file);
-    walk(parsed.program, (node, ancestors) => {
-      if (node.type !== 'TSAsExpression') return;
-      if (node.typeAnnotation?.type !== 'TSUnknownKeyword') return;
-      const parent = ancestors.at(-1);
-      if (parent?.type !== 'TSAsExpression') return;
+    walk(parsed.program, (node) => {
+      if (!isTypeAssertion(node)) return;
+      const inner = unwrapParenthesizedExpression(node.expression);
+      if (!isTypeAssertion(inner)) return;
+      if (!isUnknownTypeAssertion(node) && !isUnknownTypeAssertion(inner)) return;
       hits.push(`${file}:${lineOf(starts, node.start)}`);
     });
   }
@@ -49,10 +133,39 @@ export async function doubleCastProblems() {
 
 const CORPUS = [
   ["'Promise<unknown>' inside a string literal", 'const note = "Promise<unknown>";\n', 0],
-  ['a real Promise<unknown> return type', 'export function pick(): Promise<unknown> {\n  return read();\n}\n', 1],
+  [
+    'a public provider method with Promise<unknown>',
+    'export class ExampleProvider {\n  search(): Promise<unknown> {\n    return read();\n  }\n}\n',
+    1,
+  ],
+  [
+    'an abstract public provider method with Promise<unknown>',
+    'export abstract class ExampleProvider {\n  abstract search(): Promise<unknown>;\n}\n',
+    1,
+  ],
   ['Promise<"" + "unknown">' + '> split across two strings', 'const note = "Promise<" + "unknown>";\n', 0],
   ['Promise<Record<string, unknown>>', 'export function pick(): Promise<Record<string, unknown>> {\n  return read();\n}\n', 0],
   ['a template string that spells Promise<unknown>', 'const note = `Promise<unknown>`;\n', 0],
+  [
+    'a provider method returning through a parenthesized alias',
+    'type ProviderResult = Promise<(unknown)>;\nexport class ExampleProvider {\n  search(): (ProviderResult) {\n    return read();\n  }\n}\n',
+    1,
+  ],
+  [
+    'a provider method returning a generic alias with unknown',
+    'type P<T> = Promise<T>;\nexport class ExampleProvider {\n  search(): P<unknown> {\n    return read();\n  }\n}\n',
+    1,
+  ],
+  [
+    'provider inputs and internal implementations with Promise<unknown>',
+    'export class ExampleProvider {\n  search(input: Promise<unknown>): void {}\n  private internal(): Promise<unknown> {\n    return read();\n  }\n}\nexport function helper(): Promise<unknown> {\n  return read();\n}\n',
+    0,
+  ],
+  [
+    'an exported non-provider client with raw unknown input and output',
+    'type P<T> = Promise<T>;\nexport class ExampleClient {\n  request(input: P<unknown>): Promise<unknown> {\n    return read();\n  }\n}\n',
+    0,
+  ],
 ];
 
 const CAST_CORPUS = [
@@ -60,6 +173,9 @@ const CAST_CORPUS = [
   ['a real double cast', 'const value = raw as unknown as string;\n', 1],
   ['a single cast next to an unrelated unknown', 'const value = raw as unknown;\nconst other = raw as string;\n', 0],
   ['as unknown as across two lines', 'const value = raw as\n  unknown as string;\n', 1],
+  ['a parenthesized as double cast', 'const value = (raw as (unknown)) as string;\n', 1],
+  ['a parenthesized angle-bracket double cast', 'const value = <string>(<unknown>raw);\n', 1],
+  ['a single parenthesized angle-bracket cast', 'const value = (<unknown>raw);\n', 0],
 ];
 
 const CASES = [

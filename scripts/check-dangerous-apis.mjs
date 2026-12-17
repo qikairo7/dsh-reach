@@ -136,11 +136,14 @@ const CORPUS = [
   ['a prototype call with a property', 'Object.prototype.Y(map);\n', 0],
 ];
 
+let sourceAudit;
+const audit = () => (sourceAudit ??= dangerousProblems());
+
 const CASES = [
   [
     'C146',
     async () => {
-      const problems = (await dangerousProblems()).filter((problem) => !problem.includes('dangerouslySetInnerHTML'));
+      const problems = (await audit()).filter((problem) => !problem.includes('dangerouslySetInnerHTML'));
       if (problems.length > 0) throw new Error(`dangerous APIs in src: ${problems.join(' | ')}`);
       return 'no eval, Function constructor, string timers, document.write, prototype writes or innerHTML writes';
     },
@@ -148,7 +151,7 @@ const CASES = [
   [
     'C147',
     async () => {
-      const problems = (await dangerousProblems()).filter((problem) => problem.includes('dangerouslySetInnerHTML'));
+      const problems = (await audit()).filter((problem) => problem.includes('dangerouslySetInnerHTML'));
       if (problems.length > 0) throw new Error(`dangerouslySetInnerHTML: ${problems.join(' | ')}`);
       return 'dangerouslySetInnerHTML stays on the LOGOS-backed allowlist';
     },

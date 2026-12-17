@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { MAX_KEY_REFS } from '../../../src/settings.ts';
+import { MAX_KEY_REFS, SETTINGS_SPEC } from '../../../src/settings.ts';
 import {
   addKeyOf,
   anchorOf,
@@ -20,6 +20,53 @@ import {
 function open(options = {}) {
   const definition = options.definition ?? loadClientDefinition();
   return openSettingsPage({ definition, section: settingsSection({ searchMode: 'quality' }), ...options });
+}
+
+const rowFields = new Set(['key', 'card', 'group', 'level', 'kind', 'control', 'options', 'min', 'max', 'fold']);
+
+function assertProjection(rows) {
+  const remaining = new Map(SETTINGS_SPEC.map((spec) => [spec.key, spec]));
+  assert.ok(remaining.delete('semanticDedupThreshold'), 'the spec must declare the server-only semanticDedupThreshold');
+  const seen = new Set();
+  for (const row of rows) {
+    const { key } = row;
+    assert.ok(!seen.has(key), `${key}: duplicate settings row`);
+    seen.add(key);
+    const spec = remaining.get(key);
+    assert.ok(spec, `${key}: unknown or server-only setting`);
+    remaining.delete(key);
+    for (const name of Object.keys(row)) assert.ok(rowFields.has(name), `${key}: unexpected property ${name}`);
+    for (const name of ['card', 'level', 'control']) assert.equal(typeof row[name], 'string', `${key}: invalid ${name}`);
+    assert.ok(row.group === null || typeof row.group === 'string', `${key}: invalid group`);
+    for (const name of ['kind', 'min', 'max']) assert.equal(row[name], spec[name], `${key}: ${name} differs from the spec`);
+    const options = Array.isArray(row.options) ? [...row.options] : row.options;
+    assert.deepEqual(options, spec.values, `${key}: options differ from the spec`);
+  }
+  assert.equal(remaining.size, 0, `missing settings rows: ${[...remaining.keys()].join(', ')}`);
+}
+
+export function checkSettingsProjection(rows) {
+  assertProjection(rows);
+  const tag = rows.find((row) => row.key === 'anysearchTag');
+  assert.ok(tag, 'anysearchTag must be available for the projection cases');
+  assert.ok(!rows.some((row) => row.key === 'semanticDedupThreshold'), 'the server-only threshold stays hidden');
+  const changed = (key, patch) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row));
+  const hidden = { ...tag, key: 'semanticDedupThreshold', kind: 'number', min: 0, max: 1, control: 'number' };
+  for (const [fault, invalid] of [
+    ['missing anysearchTag', rows.filter((row) => row !== tag)],
+    ['wrong kind', changed('anysearchTag', { kind: 'boolean' })],
+    ['unknown key', [...rows, { ...tag, key: 'unknownSetting' }]],
+    ['extra server-only row', [...rows, hidden]],
+    ['duplicate anysearchTag', [...rows, { ...tag }]],
+    ['extra property', changed('anysearchTag', { path: 'anysearch.tag' })],
+    ['wrong min', changed('enrichTopN', { min: 1 })],
+    ['wrong max', changed('enrichTopN', { max: 9 })],
+    ['reordered options', changed('anysearchZone', { options: ['cn', 'auto', 'intl'] })],
+    ['missing options', changed('anysearchZone', { options: undefined })],
+    ['extra options', changed('anysearchTag', { options: [] })],
+  ]) {
+    assert.throws(() => assertProjection(invalid), assert.AssertionError, fault);
+  }
 }
 
 export async function partialKeySave() {
