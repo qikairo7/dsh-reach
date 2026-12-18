@@ -14,6 +14,7 @@ export const hostPost = (path: string, payload: unknown) =>
 export const humanizeVerifyError = (data: { providerId?: unknown; code?: unknown; message?: unknown } | null | undefined) => {
   const code = typeof data?.code === 'string' ? data.code : '';
   const message = typeof data?.message === 'string' ? data.message : '';
+  const providerId = typeof data?.providerId === 'string' ? data.providerId.trim().toLowerCase() : '';
   const raw = message.length > 0 ? message : code;
   const stripped = raw.replace(/^[A-Z][A-Z0-9_]*:\s*/u, '').trim();
   const status =
@@ -21,12 +22,28 @@ export const humanizeVerifyError = (data: { providerId?: unknown; code?: unknown
       /\bHTTP\s+(\d{3})\b/iu.exec(stripped) ||
       /(?:status|code)\s*[:=]?\s*(\d{3})\b/iu.exec(stripped) ||
       [])[1] ?? '';
-  if (status === '403' && /\bupstream service rejected the anonymous request\b/iu.test(stripped)) {
+  if (
+    status === '403' &&
+    providerId === 'firecrawl' &&
+    /\bupstream service rejected the anonymous request from a suspected VPN or proxy exit\b/iu.test(stripped)
+  ) {
+    return { key: 'verifyReasonAnonymousVpnProxyRejected', params: { status } };
+  }
+  if (status === '403' && providerId === 'firecrawl' && /\bupstream service rejected the anonymous request\b/iu.test(stripped)) {
     return { key: 'verifyReasonAnonymousRejected', params: { status } };
   }
   if (status === '401' || status === '403') return { key: 'verifyReasonAuth', params: { status } };
   if (status === '429') return { key: 'verifyReasonRateLimited', params: { status } };
   if (status.length === 3 && Number(status) >= 500) return { key: 'verifyReasonServer', params: { status } };
+  const timeout = /\btimed out after (\d+) ms$/u.exec(stripped);
+  if (
+    status === '' &&
+    (code === 'WEB_PROVIDER_ERROR' || code === 'WEB_FETCH_TIMEOUT') &&
+    timeout !== null &&
+    !/\b(?:aborted|cancelled|canceled)\b/iu.test(stripped)
+  ) {
+    return { key: 'verifyReasonTimeout', params: { ms: timeout[1] } };
+  }
   return { text: stripped.replace(/^([^:]{2,60}):\s*\1:\s*/u, '$1: ') };
 };
 

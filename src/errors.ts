@@ -34,6 +34,24 @@ function isErrorLike(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
 
+function isFirecrawlProvider(provider: string): boolean {
+  return provider.trim().toLowerCase() === 'firecrawl';
+}
+
+function hasFirecrawlVpnProxyRestriction(error: unknown): boolean {
+  if (!isErrorLike(error) || typeof error.responseBody !== 'string') return false;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(error.responseBody);
+  } catch {
+    return false;
+  }
+  if (!isErrorLike(payload) || Array.isArray(payload) || payload.success !== false || typeof payload.error !== 'string') {
+    return false;
+  }
+  return /\byour ip address looks like a vpn or proxy\b/iu.test(payload.error.replace(/\s+/gu, ' '));
+}
+
 export function isSeamError(error: unknown): error is SeamError {
   return isErrorLike(error) && error.name === 'WebError' && typeof error.code === 'string';
 }
@@ -133,12 +151,19 @@ export function toWebError(
   }
   const code = isErrorLike(error) && typeof error.code === 'string' && /^WEB_/u.test(error.code) ? error.code : undefined;
   if (options.anonymous === true && code === 'WEB_PROVIDER_ERROR' && failureStatus(error) === 403) {
-    return webError(`${provider} ${operation} failed: the upstream service rejected the anonymous request (HTTP 403)`, code, {
-      cause: error,
-    });
+    const detail =
+      isFirecrawlProvider(provider) && hasFirecrawlVpnProxyRestriction(error)
+        ? 'the upstream service rejected the anonymous request from a suspected VPN or proxy exit (HTTP 403)'
+        : 'the upstream service rejected the anonymous request (HTTP 403)';
+    return webError(`${provider} ${operation} failed: ${detail}`, code, { cause: error });
   }
   if (code === 'WEB_RATE_LIMITED') {
-    return webError(`${provider} ${operation} rate limited: ${errorMessage(error)}`, 'WEB_RATE_LIMITED', { cause: error });
+    const status = failureStatus(error);
+    const message =
+      options.anonymous === true && isFirecrawlProvider(provider) && status === 429
+        ? `${provider} ${operation} rate limited (HTTP ${status})`
+        : `${provider} ${operation} rate limited: ${errorMessage(error)}`;
+    return webError(message, 'WEB_RATE_LIMITED', { cause: error });
   }
   if (code === 'WEB_FETCH_TIMEOUT') {
     return webError(`${provider} ${operation} timed out: ${errorMessage(error)}`, 'WEB_FETCH_TIMEOUT', {

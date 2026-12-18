@@ -37,7 +37,11 @@ import {
   c294OversizeResponseCancelsBeforeReading,
   c340ProbeRejectsBeforeAnyExchange,
 } from './fetch-safety/cases.ts';
-import { c341ProbeFetchCapability, c342AutoSearchOrderAndRealtimeShortcuts } from './fetch-safety/routing.ts';
+import {
+  c341ProbeFetchCapability,
+  c342AutoSearchOrderAndRealtimeShortcuts,
+  c346ProbeTimeoutClassification,
+} from './fetch-safety/routing.ts';
 import { c343RunnerSkipsWeakResultsAndReasons } from './fetch-safety/runner.ts';
 import {
   c344DirectFetchFallbackAndCancellation,
@@ -1168,6 +1172,7 @@ const CHECKS = {
   C343: c343RunnerSkipsWeakResultsAndReasons,
   C344: c344DirectFetchFallbackAndCancellation,
   C345: c345ManagementFailurePayloads,
+  C346: c346ProbeTimeoutClassification,
   C510: c510RouterTitleAndSiteFetchRethrowsPlainErrors,
   C512: c512ManagementRoutesDisposeThroughInject,
   C544: c544ManagementRoutesRateLimitPerRoute,
