@@ -190,6 +190,7 @@ export function parseTinyfishQuota(data: TinyfishQuotaResponse | undefined, prov
 interface QuotaContext {
   readonly providerId: QuotaProviderId;
   readonly config: ProviderConfig | undefined;
+  readonly networkMode?: string;
   readonly settings: () => HealthSettings;
   readonly resolveKey: KeyResolver;
   readonly providers: HealthProviders | undefined;
@@ -218,7 +219,12 @@ function anysearchQuota({ providerId }: QuotaContext) {
   });
 }
 
-async function officialBillingGet(url: string, headers: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
+async function officialBillingGet(
+  url: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal,
+  networkMode?: string,
+): Promise<unknown> {
   const { data } = await requestJSON(url, {
     method: 'GET',
     headers,
@@ -227,6 +233,7 @@ async function officialBillingGet(url: string, headers: Record<string, string>, 
     provider: 'quota',
     operation: 'billing',
     redirect: 'error',
+    ...(networkMode === undefined ? {} : { networkMode }),
   });
   return data;
 }
@@ -244,7 +251,12 @@ async function keenableBillingQuota(context: QuotaContext) {
     return { ok: false, providerId: context.providerId, status: 'unavailable', reason: 'Billing endpoint unavailable.' };
   }
   try {
-    const data = await officialBillingGet(`${baseURL}/v1/billing`, { 'X-API-Key': apiKey, accept: 'application/json' }, context.signal);
+    const data = await officialBillingGet(
+      `${baseURL}/v1/billing`,
+      { 'X-API-Key': apiKey, accept: 'application/json' },
+      context.signal,
+      context.networkMode,
+    );
     const record = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : {};
     const account = record.account !== null && typeof record.account === 'object' ? (record.account as Record<string, unknown>) : undefined;
     const balance =
@@ -305,6 +317,7 @@ async function tavilyQuota(context: QuotaContext) {
     timeoutMs: MAX_TEST_TIMEOUT_MS,
     provider: 'Tavily',
     operation: 'usage',
+    ...(context.networkMode === undefined ? {} : { networkMode: context.networkMode }),
   });
   return parseTavilyQuota(data, context.providerId);
 }
@@ -322,6 +335,7 @@ async function zhihuQuota(context: QuotaContext) {
     timeoutMs: MAX_TEST_TIMEOUT_MS,
     provider: 'Zhihu',
     operation: 'quota',
+    ...(context.networkMode === undefined ? {} : { networkMode: context.networkMode }),
   });
   return parseZhihuQuota(data, context.providerId);
 }
@@ -334,6 +348,7 @@ async function firecrawlQuota(context: QuotaContext) {
     timeoutMs: MAX_TEST_TIMEOUT_MS,
     provider: 'Firecrawl',
     operation: 'usage',
+    ...(context.networkMode === undefined ? {} : { networkMode: context.networkMode }),
   });
   return parseFirecrawlQuota(data, context.providerId);
 }
@@ -346,6 +361,7 @@ async function tinyfishQuota(context: QuotaContext) {
     timeoutMs: MAX_TEST_TIMEOUT_MS,
     provider: 'TinyFish',
     operation: 'wallet',
+    ...(context.networkMode === undefined ? {} : { networkMode: context.networkMode }),
   });
   return parseTinyfishQuota(data, context.providerId);
 }
@@ -374,8 +390,8 @@ const QUOTA_PROBES: Record<QuotaProviderId, QuotaProbe> = {
 
 const CREDENTIAL_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['tavily', 'firecrawl', 'tinyfish', 'zhihu', 'zhihu-site']);
 
-function quotaCacheKey(providerId: QuotaProviderId, config: ProviderConfig | undefined, credential?: string): string {
-  return quotaIdentityFor(providerId, config?.baseURL ?? '', credential);
+export function quotaReadingCacheKey(providerId: string, baseURL: string, credential?: string, networkMode?: string): string {
+  return `${quotaIdentityFor(providerId, baseURL, credential)}|${networkMode ?? 'auto'}`;
 }
 
 export const SLOT_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['zhihu', 'zhihu-site', 'tavily', 'firecrawl', 'tinyfish', 'keenable']);
@@ -510,6 +526,7 @@ export async function fetchProviderQuota(
   if (config?.enabled === false) {
     throw requestError('Provider is disabled', 'WEB_PROVIDER_UNAVAILABLE');
   }
+  const networkMode = typeof config?.networkMode === 'string' ? config.networkMode : undefined;
   const now = deps.now?.() ?? Date.now();
   const cacheTtlMs = deps.cacheTtlMs ?? 60_000;
   if (deps.slot !== undefined) {
@@ -534,7 +551,7 @@ export async function fetchProviderQuota(
     if (credential === undefined) {
       return { ok: false, providerId, slot, status: 'unconfigured', reason: 'slot is not configured' };
     }
-    const slotCacheKey = slotQuotaCacheKey(providerId, slot, fingerprintCredential(credential));
+    const slotCacheKey = slotQuotaCacheKey(providerId, slot, fingerprintCredential(credential), networkMode);
     const cacheableSlot = providerId !== 'keenable';
     const cacheVersion = quotaCacheVersion(slotCacheKey, now);
     const slotCached = cacheableSlot ? readQuotaReading(slotCacheKey, now, cacheTtlMs) : undefined;
@@ -544,6 +561,7 @@ export async function fetchProviderQuota(
     const reading = await QUOTA_PROBES[providerId]({
       providerId,
       config,
+      networkMode,
       settings: deps.settings,
       resolveKey: deps.resolveKey,
       providers: deps.providers,
@@ -563,7 +581,7 @@ export async function fetchProviderQuota(
     throw requestError('Provider API key is not configured', 'WEB_PROVIDER_UNAVAILABLE');
   }
   const identity = quotaIdentityFor(quotaFamily(providerId), config?.baseURL ?? '', credential);
-  const cacheKey = quotaCacheKey(providerId, config, credential);
+  const cacheKey = quotaReadingCacheKey(providerId, config?.baseURL ?? '', credential, networkMode);
   const cacheable = providerId !== 'keenable' && providerId !== 'anysearch' && providerId !== 'http';
   const cacheVersion = cacheable ? quotaCacheVersion(cacheKey, now) : 0;
   const cached = cacheable ? readQuotaReading(cacheKey, now, cacheTtlMs) : undefined;
@@ -577,6 +595,7 @@ export async function fetchProviderQuota(
   const reading = await QUOTA_PROBES[providerId]({
     providerId,
     config,
+    networkMode,
     settings: deps.settings,
     resolveKey: deps.resolveKey,
     providers: deps.providers,

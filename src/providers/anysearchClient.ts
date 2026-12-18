@@ -30,6 +30,7 @@ interface AnySearchClientOptions {
   readonly apiKeyReference?: string;
   readonly timeoutMs?: number;
   readonly resolveApiKey: () => Promise<string | undefined>;
+  readonly networkMode?: string;
 }
 
 interface AnySearchSearchRequest {
@@ -179,6 +180,7 @@ export class AnySearchClient {
         operation,
         maxBytes: MAX_ANYSEARCH_BODY_BYTES,
         tooLargeCode,
+        networkMode: this.options.networkMode,
       }));
     } catch (error) {
       if (signal?.aborted === true) {

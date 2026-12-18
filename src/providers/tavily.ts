@@ -30,6 +30,7 @@ interface TavilySettings {
     baseURL: string;
     apiKeyEnv?: string;
     includeAnswer?: boolean;
+    networkMode?: string;
   };
   languageRouting?: boolean;
   requestTimeoutMs: number;
@@ -108,6 +109,7 @@ function tavilySearch(
     settings,
     provider: 'Tavily',
     operation: 'search',
+    networkMode: config.networkMode,
     url: joinURL(config.baseURL, '/search'),
     request: { method: 'POST', headers, body, signal },
     map: (data) => mapTavilySearch(data, settings.maxSnippetChars, body.include_answer),
@@ -217,6 +219,7 @@ export class TavilyProvider {
     return providerOperation({
       settings,
       provider: 'Tavily',
+      networkMode: config.networkMode,
       operation: 'extract',
       isFetch: true,
       url: joinURL(config.baseURL, '/extract'),
@@ -282,6 +285,7 @@ export class TavilyProvider {
     return providerOperation({
       settings,
       provider: 'Tavily',
+      networkMode: config.networkMode,
       operation: 'search',
       url: joinURL(config.baseURL, '/search'),
       request: {
@@ -307,6 +311,7 @@ export class TavilyProvider {
     return providerOperation({
       settings,
       provider: 'Tavily',
+      networkMode: config.networkMode,
       operation: 'fetch',
       isFetch: true,
       url: joinURL(config.baseURL, '/extract'),

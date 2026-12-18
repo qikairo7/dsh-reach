@@ -12,6 +12,10 @@
 
 只处理普通公开页面时保持云端抓取关闭。需要复杂页面正文抽取时再开启 `cloudFetchEnabled`。开启后，公开 URL 会发给路由实际选中的云端来源。云端抓取涉及的完整接收方和发送内容见[安全边界中的第三方主机表](requirements/SAFETY.md#第三方主机)。
 
+需要让某个外部服务绕过应用 HTTP 代理时，在对应服务的高级设置里把网络模式设为 `direct`。系统 VPN、TUN 或系统代理仍可能接管流量。需要让某个服务使用 DSH 已配置的代理时选 `host`，并检查宿主代理规则与 `NO_PROXY`；命中 `NO_PROXY` 时仍会直连。默认保持 `auto`，让每个服务沿用原有路径。
+
+例如希望 AnySearch（`api.anysearch.com`）和 Keenable（`api.keenable.ai`）应用直连，Firecrawl（`api.firecrawl.dev`）和 Exa（`mcp.exa.ai/mcp`）跟随宿主代理，可分别设为 `direct` 和 `host`。这是按服务手动选择，不会按域名后缀或查询语言自动判断，也不会在失败时切换出口重发。网页直连仍由 `fetchViaHostProxy` 控制。
+
 `Crawl4AI` 和 TinyFish 在候选顺序中；`Crawl4AI` 有 Key 即可用，余额归零时服务端拒绝后跳过，余额在服务商后台查看；TinyFish 存有 Key 时先查官方余额，余额大于 0 才参与自动搜索与抓取，余额归零或查询失败时跳过。用户可在已保存的凭据槽上点查余额；`Crawl4AI` 设置页不提供查询，余额在服务商后台查看。AnySearch、Firecrawl 和 Exa 走免 Key 通道，但仍受每日免费额度或服务端限流约束。Tavily 存 Key 时先核对官方 usage，确认免费额度才优先用账号额度，条件不足回落免密钥通路。Keenable 存 Key 时先核对官方 usage 与 billing，月度免费额度确认充足才优先使用，条件不足回落公开路径。注册账号或填写 Key 不会触发付费兜底。
 
 ## 排障

@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { KeyResolver } from './credentials.ts';
-import { fetchProviderQuota, isValidQuotaSlot, quotaSlotRef, SLOT_QUOTA_PROVIDERS } from './quota.ts';
-import { fingerprintCredential, quotaIdentityFor } from './quotaIdentity.ts';
+import { fetchProviderQuota, isValidQuotaSlot, quotaReadingCacheKey, quotaSlotRef, SLOT_QUOTA_PROVIDERS } from './quota.ts';
+import { fingerprintCredential } from './quotaIdentity.ts';
 import { quotaCacheVersion, slotQuotaCacheKey } from './quotaStore.ts';
 import { isRecord, type HealthProviders, type HealthSettings, type ProviderProbe } from './probe.ts';
 import { providerSettings } from './settings.ts';
@@ -169,10 +169,11 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
                 const config = providerSettings(settings(), providerId);
                 const baseReference = typeof config?.apiKeyEnv === 'string' ? config.apiKeyEnv.trim() : '';
                 const credential = baseReference === '' ? undefined : await resolveKey(quotaSlotRef(baseReference, slotValue));
+                const networkMode = typeof config?.networkMode === 'string' ? config.networkMode : undefined;
                 const cacheId =
                   credential === undefined
-                    ? `${providerId}:slot${slotValue}:unconfigured`
-                    : slotQuotaCacheKey(providerId, slotValue, fingerprintCredential(credential));
+                    ? `${providerId}:slot${slotValue}:unconfigured:${networkMode ?? 'auto'}`
+                    : slotQuotaCacheKey(providerId, slotValue, fingerprintCredential(credential), networkMode);
                 const cacheVersion = quotaCacheVersion(cacheId, now());
                 const cached = shortLivedQuota(quotaReadings, cacheId, now());
                 if (cached !== undefined) {
@@ -200,7 +201,13 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
                 const credential = CREDENTIAL_QUOTA_PROVIDERS.has(providerId)
                   ? await resolveKey(config?.apiKeyEnv as string | undefined)
                   : undefined;
-                const cacheId = quotaIdentityFor(providerId, typeof config?.baseURL === 'string' ? config.baseURL : '', credential);
+                const networkMode = typeof config?.networkMode === 'string' ? config.networkMode : undefined;
+                const cacheId = quotaReadingCacheKey(
+                  providerId,
+                  typeof config?.baseURL === 'string' ? config.baseURL : '',
+                  credential,
+                  networkMode,
+                );
                 const cacheVersion = quotaCacheVersion(cacheId, now());
                 const cached = zhihuQuota ? undefined : shortLivedQuota(quotaReadings, cacheId, now());
                 if (cached !== undefined) {

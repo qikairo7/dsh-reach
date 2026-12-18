@@ -1,9 +1,10 @@
 import { FAILURE_CLASSES } from './errors.ts';
 import type { FailureClass } from './errors.ts';
-import { providerEntry, settingsKeyForProvider } from './catalog.ts';
+import { PROVIDER_CATALOG, providerEntry, settingsKeyForProvider } from './catalog.ts';
 import { DEFAULT_SEARCH_ORDERS } from './roles.ts';
 
 export const MAX_KEY_REFS = 8;
+const NETWORK_MODES: readonly string[] = ['auto', 'direct', 'host'];
 
 const isFailureClass = (value: string): value is FailureClass => FAILURE_CLASSES.some((known) => known === value);
 
@@ -81,6 +82,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     tag: '',
     zone: 'auto',
     cleanContent: true,
+    networkMode: 'auto',
   }),
   keenable: Object.freeze({
     enabled: true,
@@ -88,6 +90,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     fetchEnabled: true,
     apiKeyEnv: 'KEENABLE_API_KEY',
     baseURL: 'https://api.keenable.ai',
+    networkMode: 'auto',
   }),
   exa: Object.freeze({
     enabled: true,
@@ -95,6 +98,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     fetchEnabled: true,
     apiKeyEnv: 'EXA_API_KEY',
     baseURL: 'https://api.exa.ai',
+    networkMode: 'auto',
   }),
   tavily: Object.freeze({
     enabled: true,
@@ -103,6 +107,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     apiKeyEnv: 'TAVILY_API_KEY',
     baseURL: 'https://api.tavily.com',
     includeAnswer: true,
+    networkMode: 'auto',
   }),
   firecrawl: Object.freeze({
     enabled: true,
@@ -110,6 +115,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     fetchEnabled: true,
     apiKeyEnv: 'FIRECRAWL_API_KEY',
     baseURL: 'https://api.firecrawl.dev',
+    networkMode: 'auto',
   }),
   tinyfish: Object.freeze({
     enabled: true,
@@ -118,12 +124,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
     apiKeyEnv: 'TINYFISH_API_KEY',
     baseURL: 'https://api.search.tinyfish.ai',
     fetchBaseURL: 'https://api.fetch.tinyfish.ai',
+    networkMode: 'auto',
   }),
   crawl4ai: Object.freeze({
     enabled: true,
     searchEnabled: true,
     fetchEnabled: true,
     apiKeyEnv: 'CRAWL4AI_API_KEY',
+    networkMode: 'auto',
     baseURL: 'https://api.crawl4ai.com',
   }),
   zhihu: Object.freeze({
@@ -133,6 +141,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     baseURL: 'https://developer.zhihu.com',
     includeMetadata: true,
     searchMode: 'global',
+    networkMode: 'auto',
   }),
   http: Object.freeze({ enabled: true }),
   semanticDedupThreshold: 0.95,
@@ -153,7 +162,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   fallbackFailureClasses: FAILURE_CLASSES,
 });
 
-export const SETTINGS_SPEC = Object.freeze([
+const BASE_SETTINGS_SPEC = [
   {
     key: 'searchMode',
     path: 'searchMode',
@@ -500,7 +509,34 @@ export const SETTINGS_SPEC = Object.freeze([
     min: 1,
     step: 1,
   },
-] satisfies readonly SettingsSpec[]);
+] satisfies readonly SettingsSpec[];
+
+const NETWORK_MODE_SERVICES = Object.freeze([
+  ...new Set(PROVIDER_CATALOG.map((entry) => entry.settingsKey).filter((service) => service !== 'http')),
+]);
+
+type NetworkModeSpec = Extract<SettingsSpec, { readonly kind: 'enum' }> & {
+  readonly role?: undefined;
+  readonly coerce?: undefined;
+  readonly min?: undefined;
+  readonly max?: undefined;
+  readonly step?: undefined;
+};
+
+const NETWORK_MODE_SPECS: readonly NetworkModeSpec[] = NETWORK_MODE_SERVICES.map((service): NetworkModeSpec => {
+  const enabled = BASE_SETTINGS_SPEC.find((spec) => spec.path === `${service}.enabled`);
+  if (enabled === undefined || !enabled.key.endsWith('Enabled')) {
+    throw new TypeError(`network mode service has no enabled setting: ${service}`);
+  }
+  return {
+    key: `${enabled.key.slice(0, -'Enabled'.length)}NetworkMode`,
+    path: `${service}.networkMode`,
+    kind: 'enum',
+    values: NETWORK_MODES,
+  } satisfies SettingsSpec;
+});
+
+export const SETTINGS_SPEC = Object.freeze([...BASE_SETTINGS_SPEC, ...NETWORK_MODE_SPECS] satisfies readonly SettingsSpec[]);
 
 export function parseOrder(value: unknown, fallback: readonly string[]): string[] {
   const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,;\s]+/u) : [];

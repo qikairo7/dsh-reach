@@ -145,8 +145,30 @@ AnySearch、Firecrawl 和 Exa 的自动搜索与抓取使用匿名访问。免 K
 | `fallbackFailureClasses`   | `quota,auth,bot-wall,transient,invalid-response,unknown`          | `quota`、`auth`、`bot-wall`、`transient`、`invalid-response`、`unknown` | 全不选表示任何失败都直接中止，不换下一家。                                                                                           |
 | `breakerFailureThreshold`  | 3                                                                 | 1 以上                                                                  | 连续失败多少次后开始冷却。                                                                                                           |
 | `breakerCooldownMs`        | 300000                                                            | 1 以上                                                                  | 熔断后这个后端停多久。                                                                                                               |
+| `anysearchNetworkMode`     | `auto`                                                            | `auto`、`direct`、`host`                                                | 自动沿用服务默认设置。应用直连跳过 HTTP 代理，仍可能经过系统 VPN 或 TUN。跟随宿主使用 DSH 的代理和 NO_PROXY 规则。                   |
+| `keenableNetworkMode`      | `auto`                                                            | `auto`、`direct`、`host`                                                | 自动沿用服务默认设置。应用直连跳过 HTTP 代理，仍可能经过系统 VPN 或 TUN。跟随宿主使用 DSH 的代理和 NO_PROXY 规则。                   |
+| `tavilyNetworkMode`        | `auto`                                                            | `auto`、`direct`、`host`                                                | 自动沿用服务默认设置。应用直连跳过 HTTP 代理，仍可能经过系统 VPN 或 TUN。跟随宿主使用 DSH 的代理和 NO_PROXY 规则。                   |
+| `firecrawlNetworkMode`     | `auto`                                                            | `auto`、`direct`、`host`                                                | 自动沿用服务默认设置。应用直连跳过 HTTP 代理，仍可能经过系统 VPN 或 TUN。跟随宿主使用 DSH 的代理和 NO_PROXY 规则。                   |
+| `tinyfishNetworkMode`      | `auto`                                                            | `auto`、`direct`、`host`                                                | 自动沿用服务默认设置。应用直连跳过 HTTP 代理，仍可能经过系统 VPN 或 TUN。跟随宿主使用 DSH 的代理和 NO_PROXY 规则。                   |
+| `crawl4aiNetworkMode`      | `auto`                                                            | `auto`、`direct`、`host`                                                | 自动沿用服务默认设置。应用直连跳过 HTTP 代理，仍可能经过系统 VPN 或 TUN。跟随宿主使用 DSH 的代理和 NO_PROXY 规则。                   |
+| `zhihuNetworkMode`         | `auto`                                                            | `auto`、`direct`、`host`                                                | 自动沿用服务默认设置。应用直连跳过 HTTP 代理，仍可能经过系统 VPN 或 TUN。跟随宿主使用 DSH 的代理和 NO_PROXY 规则。                   |
+| `exaNetworkMode`           | `auto`                                                            | `auto`、`direct`、`host`                                                | 自动沿用服务默认设置。应用直连跳过 HTTP 代理，仍可能经过系统 VPN 或 TUN。跟随宿主使用 DSH 的代理和 NO_PROXY 规则。                   |
 
 <!-- gen:fields end -->
+
+## 按服务选择网络模式
+
+八个外部服务各自支持 `networkMode`，默认 `auto`。该字段只改变对应服务的应用请求路径，不修改系统代理、系统路由或 DNS。网页直连 `http` 仍由 `fetchViaHostProxy` 控制，天气和汇率不读取该字段。
+
+| 取值     | 行为                                                                                                    |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| `auto`   | 默认，沿用服务原有路径。普通 API 使用宿主 `fetch`，无代理时直连；Exa 保留原有公开地址校验后的直连路径。 |
+| `direct` | 应用直连。跳过应用 HTTP 代理，只连接公开目标地址。系统 VPN、TUN 或系统代理仍可能接管流量。              |
+| `host`   | 跟随宿主。使用 DSH 的宿主 `fetch` 与代理规则，并尊重 `NO_PROXY`。命中排除项或没有可用代理时可能直连。   |
+
+`NO_PROXY` 只在宿主代理策略生效时起作用。`host` 和 `auto` 中走宿主 `fetch` 的请求会按它排除代理，`direct` 不经过应用代理，也不读取该列表。应用直连不等于公网直出，系统 VPN、TUN 或系统代理仍可接管流量。网络模式不会在连接失败、限流或拒绝时自动切换出口重发。云端抓取仍由 `cloudFetchEnabled` 显式开启，私网、凭据与签名边界不变。
+
+例如，希望 AnySearch（默认 `api.anysearch.com`）和 Keenable（默认 `api.keenable.ai`）跳过应用代理，Firecrawl（默认 `api.firecrawl.dev`）和 Exa（实际 MCP 地址 `mcp.exa.ai/mcp`）跟随宿主代理时，可分别把前两者设为 `direct`，后两者设为 `host`。这些选择需要按服务手动设置，插件不会按域名后缀或查询语言判断线路。要让某个服务真正经过宿主代理，还要确认该域名不在 `NO_PROXY` 中。
 
 ## 运行时边界
 

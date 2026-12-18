@@ -118,10 +118,6 @@ Fetch modes:
 
 Open **Plugins > Installed plugins > DSH-Reach**. Start with the common controls, then review services and advanced settings.
 
-<img src="https://raw.githubusercontent.com/qikairo7/dsh-reach/main/assets/settings-mobile.png" alt="DSH-Reach mobile settings page showing search modes, the cloud fetch switch, service list, and save button" width="393">
-
-On narrow screens, search modes, the cloud fetch switch, service list, and save button stay in one column.
-
 - Search uses `auto`, fetch uses `fast`, and cloud fetch is off by default.
 - **Search and reading** contains the search mode, fetch mode, and cloud fetch switch.
 - **Services** lists backends, their search and fetch capabilities, credential state, and quota actions.

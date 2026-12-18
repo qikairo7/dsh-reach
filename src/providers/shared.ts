@@ -41,11 +41,13 @@ interface ProviderRequestOptions {
 
 export interface ProviderOperationOptions<T> {
   readonly settings: { readonly requestTimeoutMs: number };
+  readonly networkMode?: string;
   readonly provider: string;
   readonly operation: string;
   readonly url: string;
   readonly request?: ProviderRequestOptions;
   readonly isFetch?: boolean;
+  readonly anonymous?: boolean;
   readonly label?: string;
   readonly text?: boolean;
   readonly observe?: (response: Response) => void;
@@ -156,11 +158,13 @@ export async function hasCredential(resolveKey: KeyLookup, config: CredentialChe
 
 export async function providerOperation<T>({
   settings,
+  networkMode,
   provider,
   operation,
   url,
   request = {},
   isFetch = false,
+  anonymous = false,
   label = operation,
   text = false,
   observe = undefined,
@@ -169,6 +173,7 @@ export async function providerOperation<T>({
   const options = {
     timeoutMs: settings.requestTimeoutMs,
     ...(isFetch === true ? { timeoutCode: 'WEB_FETCH_TIMEOUT' } : {}),
+    ...(networkMode === undefined ? {} : { networkMode }),
     provider,
     operation: label,
     ...request,
@@ -178,6 +183,6 @@ export async function providerOperation<T>({
     if (typeof observe === 'function') observe(response);
     return map(data);
   } catch (error) {
-    throw toWebError(error, provider, operation, { fetch: isFetch === true });
+    throw toWebError(error, provider, operation, { fetch: isFetch === true, anonymous: anonymous === true });
   }
 }

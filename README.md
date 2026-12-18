@@ -118,10 +118,6 @@ dsh plugin --profile web update @qikairo7/dsh-reach@latest
 
 打开「插件 > 已安装插件 > DSH-Reach」进入设置页。先看「搜索与阅读」中的常用选项，再进入服务和高级设置。
 
-<img src="https://raw.githubusercontent.com/qikairo7/dsh-reach/main/assets/settings-mobile.png" alt="DSH-Reach 移动端设置页，展示搜索模式、云端抓取开关、服务列表和保存按钮" width="393">
-
-窄屏下，搜索模式、云端抓取开关、服务列表和保存按钮保持在同一列内。
-
 - 搜索默认使用 `auto`，抓取默认使用 `fast`，云端抓取默认关闭。
 - 「搜索与阅读」提供搜索模式、抓取模式和云端抓取开关。
 - 「服务」列出后端、搜索和抓取能力、凭据状态与额度操作。

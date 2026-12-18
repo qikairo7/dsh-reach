@@ -30,6 +30,7 @@ export interface crawl4aiSettings {
   baseURL: string;
   fetchEnabled?: boolean;
   searchEnabled?: boolean;
+  networkMode?: string;
 }
 
 export interface crawl4aiRouterSettings {
@@ -108,6 +109,7 @@ export class crawl4aiProvider {
     return providerOperation({
       settings,
       provider: 'Crawl4AI',
+      networkMode: config.networkMode,
       operation: 'search',
       url: joinURL(config.baseURL, '/tools/search'),
       request: {
@@ -135,6 +137,7 @@ export class crawl4aiProvider {
     return providerOperation({
       settings,
       provider: 'Crawl4AI',
+      networkMode: config.networkMode,
       operation: 'fetch',
       isFetch: true,
       url: joinURL(config.baseURL, '/tools/scrape'),

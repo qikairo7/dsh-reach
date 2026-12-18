@@ -25,6 +25,7 @@ interface ZhihuRouterSettings {
     baseURL: string;
     apiKeyEnv?: string;
     includeMetadata?: boolean;
+    networkMode?: string;
   };
   languageRouting?: boolean;
   requestTimeoutMs: number;
@@ -173,6 +174,7 @@ async function requestZhihu({ mode, query, count, settings, resolveKey, routing,
     timeoutMs: settings.requestTimeoutMs,
     provider: 'Zhihu',
     operation: 'search',
+    networkMode: config.networkMode,
   });
   const mapped = mapZhihuSearch(data, settings.maxSnippetChars, config.includeMetadata);
   return content === undefined ? mapped : { ...mapped, content };

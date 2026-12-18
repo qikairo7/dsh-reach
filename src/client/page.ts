@@ -1232,7 +1232,12 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     const serviceDetail = (backend: BackendRow) => {
       const view = backendView(backend);
       const brand = t(backend.labelKey);
-      const shownStatus = view.status.key === 'backendEnabledUnverified' ? t('backendEnabled') : view.status.text;
+      const shownStatus =
+        view.status.key === 'backendEnabledUnverified'
+          ? t('backendEnabled')
+          : view.status.key === 'backendPending'
+            ? t('capabilityMissingKey')
+            : view.status.text;
       const keylessLabel = backend.id === 'tavily' || backend.id === 'keenable' ? t('backendKeylessSupported') : view.status.text;
       return h(
         'div',

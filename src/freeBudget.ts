@@ -183,6 +183,79 @@ function abortSignalOf(args: readonly unknown[]): AbortSignal | undefined {
   return undefined;
 }
 
+const CONNECTION_FAILURE_CODES: ReadonlySet<string> = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'EHOSTUNREACH',
+  'EHOSTDOWN',
+  'ENETUNREACH',
+  'ENETDOWN',
+  'ENETRESET',
+  'EPIPE',
+]);
+
+const INDETERMINATE_FAILURE_CODES: ReadonlySet<string> = new Set([
+  'WEB_ABORTED',
+  'ABORT_ERR',
+  'WEB_FETCH_TIMEOUT',
+  'ETIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'ERR_SOCKET_CONNECTION_TIMEOUT',
+]);
+
+const CONNECTION_FAILURE_MESSAGE =
+  /^(?:(?:connect|read|write)\s+)?(?:ECONNREFUSED|ECONNRESET|ECONNABORTED|EHOSTUNREACH|EHOSTDOWN|ENETUNREACH|ENETDOWN|ENETRESET|EPIPE)\b|^socket hang up$/u;
+
+function errorCodeOf(error: object): string | undefined {
+  if (!('code' in error)) return undefined;
+  return typeof error.code === 'string' ? error.code : undefined;
+}
+
+function errorNameOf(error: object): string | undefined {
+  if (!('name' in error)) return undefined;
+  return typeof error.name === 'string' ? error.name : undefined;
+}
+
+function errorMessageOf(error: object): string {
+  if (error instanceof Error) return error.message;
+  if ('message' in error && typeof error.message === 'string') return error.message;
+  return '';
+}
+
+function walkErrorChain(error: unknown, visit: (error: object) => boolean, visited: Set<object> = new Set<object>()): boolean {
+  if (error === null || typeof error !== 'object') return false;
+  if (visited.has(error)) return false;
+  visited.add(error);
+  if (visit(error)) return true;
+  if ('cause' in error && walkErrorChain(error.cause, visit, visited)) return true;
+  if ('errors' in error && Array.isArray(error.errors)) {
+    for (const nested of error.errors) {
+      if (walkErrorChain(nested, visit, visited)) return true;
+    }
+  }
+  return false;
+}
+
+function isConnectionFailure(error: unknown): boolean {
+  if (classifyFailure(error) !== 'unknown' || isIndeterminateOutcome(error)) return false;
+  return walkErrorChain(error, (node) => {
+    const code = errorCodeOf(node);
+    if (code !== undefined && CONNECTION_FAILURE_CODES.has(code)) return true;
+    return CONNECTION_FAILURE_MESSAGE.test(errorMessageOf(node));
+  });
+}
+
+function networkModeKey(identity: string, networkMode: string | undefined): string {
+  return `${identity}\u0000${networkMode ?? 'auto'}`;
+}
+
+function failureCooldownUntil(map: ReadonlyMap<string, number>, identity: string, networkMode: string | undefined): number {
+  return Math.max(map.get(identity) ?? 0, map.get(networkModeKey(identity, networkMode)) ?? 0);
+}
+
 interface SharedProbeEntry<T> {
   readonly promise: Promise<T>;
   readonly controller: AbortController;
@@ -230,7 +303,12 @@ function createSharedProbe<T>(onSuccess: (identity: string, value: T) => void, o
     });
   };
 
-  const run = (identity: string, signal: AbortSignal | undefined, start: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+  const run = (
+    identity: string,
+    signal: AbortSignal | undefined,
+    start: (signal: AbortSignal) => Promise<T>,
+    failureIdentity?: (error: unknown) => string,
+  ): Promise<T> => {
     if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('aborted'));
     let entry = active.get(identity);
     if (entry === undefined) {
@@ -254,7 +332,7 @@ function createSharedProbe<T>(onSuccess: (identity: string, value: T) => void, o
         try {
           value = await start(created.controller.signal);
         } catch (error) {
-          if (!created.abandoned) onFailure(identity, error);
+          if (!created.abandoned) onFailure(failureIdentity === undefined ? identity : failureIdentity(error), error);
           fail(error);
           return;
         } finally {
@@ -278,24 +356,37 @@ export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
   const failureCooldownMs = options.failureCooldownMs ?? 300_000;
   const probeFailureUntil = new Map<string, number>();
   const probeWork = createSharedProbe<void>(
-    (identity) => {
-      probeFailureUntil.delete(identity);
+    (workKey) => {
+      probeFailureUntil.delete(workKey.split('\u0000')[0] ?? workKey);
     },
     (identity) => {
       probeFailureUntil.set(identity, options.clock() + failureCooldownMs);
     },
   );
 
-  const probeOnce = (providerId: string, key: string, identity: string, signal: AbortSignal | undefined): Promise<void> =>
-    probeWork.run(identity, signal, async (workSignal) => {
-      await fetchProviderQuota(providerId, {
-        settings: options.settings,
-        resolveKey: Object.assign(async () => key, { all: async () => [key] }),
-        providers: undefined,
-        signal: workSignal,
-        now: options.clock,
-      });
-    });
+  const probeOnce = async (
+    providerId: string,
+    key: string,
+    identity: string,
+    signal: AbortSignal | undefined,
+    networkMode: string | undefined,
+  ): Promise<void> => {
+    await probeWork.run(
+      networkModeKey(identity, networkMode),
+      signal,
+      async (workSignal) => {
+        await fetchProviderQuota(providerId, {
+          settings: options.settings,
+          resolveKey: Object.assign(async () => key, { all: async () => [key] }),
+          providers: undefined,
+          signal: workSignal,
+          now: options.clock,
+        });
+      },
+      (error) => (isConnectionFailure(error) ? networkModeKey(identity, networkMode) : identity),
+    );
+    probeFailureUntil.delete(networkModeKey(identity, networkMode));
+  };
 
   const beforeKey = async (
     providerId: string,
@@ -307,6 +398,7 @@ export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
     if (signal?.aborted) throw signal.reason ?? new Error('aborted');
     const config = providerSettings(options.settings(), 'zhihu');
     const baseURL = typeof config?.baseURL === 'string' ? config.baseURL : '';
+    const networkMode = typeof config?.networkMode === 'string' ? config.networkMode : undefined;
     const identity = quotaIdentityFor('zhihu', baseURL, key);
     const buckets = zhihuBuckets(providerId, args[0]);
     const initiatedAt = options.clock();
@@ -316,10 +408,9 @@ export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
       return reading !== undefined && initiatedAt - reading.at < refreshWindowMs;
     });
     if (!trusted) {
-      const failedUntil = probeFailureUntil.get(identity);
-      if (failedUntil !== undefined && failedUntil > initiatedAt) return null;
+      if (failureCooldownUntil(probeFailureUntil, identity, networkMode) > initiatedAt) return null;
       try {
-        await probeOnce(providerId, key, identity, signal);
+        await probeOnce(providerId, key, identity, signal, networkMode);
       } catch (error) {
         if (signal?.aborted) throw signal.reason ?? error;
         return null;
@@ -395,10 +486,10 @@ export function createKeenableKeyPreflight(options: KeenableKeyPreflightOptions)
   let sharedQuotaBlockedUntil = 0;
   const blocked = (identity: string) => sharedFreeQuotaBlocked('keenable', 'monthly', utcMonthKey(options.clock()), identity);
   const probeWork = createSharedProbe<KeenableProbe | undefined>(
-    (identity, probe) => {
+    (workKey, probe) => {
       if (probe !== undefined) {
-        probes.set(identity, probe);
-        probeFailureUntil.delete(identity);
+        probes.set(workKey, probe);
+        probeFailureUntil.delete(workKey);
       }
     },
     (identity) => {
@@ -406,14 +497,37 @@ export function createKeenableKeyPreflight(options: KeenableKeyPreflightOptions)
     },
   );
 
-  const probeOnce = (identity: string, key: string, now: number, signal: AbortSignal | undefined): Promise<KeenableProbe | undefined> =>
-    probeWork.run(identity, signal, async (workSignal) => {
-      const usage = await fetchKeenableMonthlyUsage({ apiKey: key, now, signal: workSignal });
-      if (blocked(identity)) return undefined;
-      const billing = await fetchKeenableBilling({ apiKey: key, signal: workSignal });
-      if (blocked(identity)) return undefined;
-      return { usage, billing, at: options.clock(), period: utcMonthKey(now) };
-    });
+  const probeOnce = async (
+    identity: string,
+    key: string,
+    now: number,
+    signal: AbortSignal | undefined,
+    networkMode: string | undefined,
+  ): Promise<KeenableProbe | undefined> => {
+    const probe = await probeWork.run(
+      networkModeKey(identity, networkMode),
+      signal,
+      async (workSignal) => {
+        const usage = await fetchKeenableMonthlyUsage({
+          apiKey: key,
+          now,
+          signal: workSignal,
+          ...(networkMode === undefined ? {} : { networkMode }),
+        });
+        if (blocked(identity)) return undefined;
+        const billing = await fetchKeenableBilling({
+          apiKey: key,
+          signal: workSignal,
+          ...(networkMode === undefined ? {} : { networkMode }),
+        });
+        if (blocked(identity)) return undefined;
+        return { usage, billing, at: options.clock(), period: utcMonthKey(now) };
+      },
+      (error) => (isConnectionFailure(error) ? networkModeKey(identity, networkMode) : identity),
+    );
+    probeFailureUntil.delete(networkModeKey(identity, networkMode));
+    return probe;
+  };
 
   const beforeKey = async (key: string, method: string, args: readonly unknown[]): Promise<KeyPreflightHandle | null> => {
     const signal = signalOf(args);
@@ -424,17 +538,18 @@ export function createKeenableKeyPreflight(options: KeenableKeyPreflightOptions)
     if (config?.enabled === false) return null;
     const baseURL = typeof config?.baseURL === 'string' ? config.baseURL.replace(/\/+$/u, '') : '';
     if (baseURL !== KEENABLE_OFFICIAL_BASE_URL || key.trim().length === 0) return null;
+    const networkMode = typeof config?.networkMode === 'string' ? config.networkMode : undefined;
     if (options.clock() < sharedQuotaBlockedUntil) return null;
 
     const now = options.clock();
     const identity = quotaIdentityFor('keenable', KEENABLE_OFFICIAL_BASE_URL, key);
     if (blocked(identity)) return null;
-    let probe = probes.get(identity);
+    let probe = probes.get(networkModeKey(identity, networkMode));
     const trusted = probe !== undefined && probe.period === utcMonthKey(now) && now - probe.at < refreshWindowMs;
     if (!trusted) {
-      if ((probeFailureUntil.get(identity) ?? 0) > now) return null;
+      if (failureCooldownUntil(probeFailureUntil, identity, networkMode) > now) return null;
       try {
-        probe = await probeOnce(identity, key, now, signal);
+        probe = await probeOnce(identity, key, now, signal, networkMode);
       } catch (error) {
         if (signal?.aborted) throw signal.reason ?? error;
         if (classifyFailure(error) === 'quota' || isIndeterminateOutcome(error)) {
@@ -534,13 +649,14 @@ function signalOf(args: readonly unknown[]): AbortSignal | undefined {
 }
 
 function isIndeterminateOutcome(error: unknown): boolean {
-  if (error === null || typeof error !== 'object') return false;
-  const code = 'code' in error ? error.code : undefined;
-  if (code === 'WEB_ABORTED' || code === 'WEB_FETCH_TIMEOUT') return true;
-  const name = 'name' in error ? error.name : undefined;
-  if (name === 'AbortError' || name === 'TimeoutError') return true;
-  const message = error instanceof Error ? error.message : '';
-  return /timed out/iu.test(message) || /aborted/iu.test(message);
+  return walkErrorChain(error, (node) => {
+    const code = errorCodeOf(node);
+    if (code !== undefined && INDETERMINATE_FAILURE_CODES.has(code)) return true;
+    const name = errorNameOf(node);
+    if (name === 'AbortError' || name === 'TimeoutError') return true;
+    const message = errorMessageOf(node);
+    return /timed out/iu.test(message) || /aborted/iu.test(message);
+  });
 }
 
 export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
@@ -550,25 +666,39 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
   let sharedQuotaBlockedUntil = 0;
   const probeWork = createSharedProbe<TavilyReading>(
     (workKey) => {
-      probeFailureUntil.delete(workKey.split('\u0000')[0]);
+      probeFailureUntil.delete(workKey.split('\u0000')[0] ?? workKey);
     },
-    (workKey) => {
-      probeFailureUntil.set(workKey.split('\u0000')[0], options.clock() + failureCooldownMs);
+    (failureKey) => {
+      probeFailureUntil.set(failureKey, options.clock() + failureCooldownMs);
     },
   );
 
-  const probeOnce = (key: string, identity: string, period: string, signal: AbortSignal | undefined): Promise<TavilyReading> =>
-    probeWork.run(`${identity}\u0000${period}`, signal, async (workSignal) => {
-      const reading = await fetchProviderQuota('tavily', {
-        settings: options.settings,
-        resolveKey: Object.assign(async () => key, { all: async () => [key] }),
-        providers: undefined,
-        signal: workSignal,
-        now: options.clock,
-        cacheTtlMs: 0,
-      });
-      return reading as TavilyReading;
-    });
+  const probeOnce = async (
+    key: string,
+    identity: string,
+    period: string,
+    signal: AbortSignal | undefined,
+    networkMode: string | undefined,
+  ): Promise<TavilyReading> => {
+    const reading = await probeWork.run(
+      `${identity}\u0000${period}\u0000${networkMode ?? 'auto'}`,
+      signal,
+      async (workSignal) => {
+        const reading = await fetchProviderQuota('tavily', {
+          settings: options.settings,
+          resolveKey: Object.assign(async () => key, { all: async () => [key] }),
+          providers: undefined,
+          signal: workSignal,
+          now: options.clock,
+          cacheTtlMs: 0,
+        });
+        return reading as TavilyReading;
+      },
+      (error) => (isConnectionFailure(error) ? networkModeKey(identity, networkMode) : identity),
+    );
+    probeFailureUntil.delete(networkModeKey(identity, networkMode));
+    return reading;
+  };
 
   const beforeKey = async (key: string, method: string, args: readonly unknown[]): Promise<KeyPreflightHandle | null> => {
     const signal = signalOf(args);
@@ -577,6 +707,7 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
     if (config?.enabled === false) return null;
     const baseURL = typeof config?.baseURL === 'string' ? config.baseURL : '';
     if (baseURL !== TAVILY_OFFICIAL_BASE_URL) return null;
+    const networkMode = typeof config?.networkMode === 'string' ? config.networkMode : undefined;
     if (options.clock() < sharedQuotaBlockedUntil) return null;
     const identity = quotaIdentityFor('tavily', baseURL, key);
     const amount = tavilyPointAmount(method, args);
@@ -590,11 +721,10 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
     });
     if (confirmed === null) return null;
     if (signal?.aborted) throw signal.reason ?? new Error('aborted');
-    const failedUntil = probeFailureUntil.get(identity);
-    if (failedUntil !== undefined && failedUntil > initiatedAt) return null;
+    if (failureCooldownUntil(probeFailureUntil, identity, networkMode) > initiatedAt) return null;
     let reading: TavilyReading;
     try {
-      reading = await probeOnce(key, identity, period, signal);
+      reading = await probeOnce(key, identity, period, signal, networkMode);
     } catch (error) {
       if (signal?.aborted) throw signal.reason ?? new Error('aborted');
       if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
@@ -671,16 +801,29 @@ export function createPrepaidKeyPreflight(options: PrepaidKeyPreflightOptions) {
   const probeFailureUntil = new Map<string, number>();
   let sharedQuotaBlockedUntil = 0;
   const probeWork = createSharedProbe<PrepaidReading>(
-    (identity) => {
-      probeFailureUntil.delete(identity);
+    (workKey) => {
+      probeFailureUntil.delete(workKey.split('\u0000')[0] ?? workKey);
     },
     (identity) => {
       probeFailureUntil.set(identity, options.clock() + failureCooldownMs);
     },
   );
 
-  const probeOnce = (key: string, identity: string, signal: AbortSignal | undefined): Promise<PrepaidReading> =>
-    probeWork.run(identity, signal, (workSignal) => options.readBalance(key, workSignal));
+  const probeOnce = async (
+    key: string,
+    identity: string,
+    signal: AbortSignal | undefined,
+    networkMode: string | undefined,
+  ): Promise<PrepaidReading> => {
+    const reading = await probeWork.run(
+      networkModeKey(identity, networkMode),
+      signal,
+      (workSignal) => options.readBalance(key, workSignal),
+      (error) => (isConnectionFailure(error) ? networkModeKey(identity, networkMode) : identity),
+    );
+    probeFailureUntil.delete(networkModeKey(identity, networkMode));
+    return reading;
+  };
 
   const beforeKey = async (key: string, method: string, args: readonly unknown[]): Promise<KeyPreflightHandle | null> => {
     const signal = signalOf(args);
@@ -688,16 +831,16 @@ export function createPrepaidKeyPreflight(options: PrepaidKeyPreflightOptions) {
     const settings = options.settings();
     const config = providerSettings(settings, options.providerId);
     if (config?.enabled === false) return null;
+    const networkMode = typeof config?.networkMode === 'string' ? config.networkMode : undefined;
     const baseURL = options.validateBaseURL(settings);
     if (baseURL === null || key.trim().length === 0) return null;
     if (options.clock() < sharedQuotaBlockedUntil) return null;
     const identity = quotaIdentityFor(options.providerId, baseURL, key);
     const initiatedAt = options.clock();
-    const failedUntil = probeFailureUntil.get(identity);
-    if (failedUntil !== undefined && failedUntil > initiatedAt) return null;
+    if (failureCooldownUntil(probeFailureUntil, identity, networkMode) > initiatedAt) return null;
     let reading: PrepaidReading;
     try {
-      reading = await probeOnce(key, identity, signal);
+      reading = await probeOnce(key, identity, signal, networkMode);
     } catch (error) {
       if (signal?.aborted) throw signal.reason ?? error;
       if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
