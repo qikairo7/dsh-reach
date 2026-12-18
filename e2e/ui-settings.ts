@@ -17,16 +17,21 @@ interface BrowserElement {
   focus(): void;
   closest(selector: string): BrowserElement | null;
   querySelector(selector: string): BrowserElement | null;
-  querySelectorAll(selector: string): BrowserElement[];
+  querySelectorAll(selector: string): BrowserNodeList;
   getBoundingClientRect(): { readonly height: number };
   contains(other: BrowserElement | null): boolean;
+}
+
+interface BrowserNodeList extends Iterable<BrowserElement> {
+  readonly length: number;
+  readonly [index: number]: BrowserElement;
 }
 
 interface BrowserDocument {
   readonly activeElement: BrowserElement | null;
   readonly body: { readonly scrollHeight: number };
   querySelector(selector: string): BrowserElement | null;
-  querySelectorAll(selector: string): BrowserElement[];
+  querySelectorAll(selector: string): BrowserNodeList;
   getElementById(id: string): BrowserElement | null;
 }
 
@@ -310,8 +315,8 @@ async function motionReportOf(page: Page): Promise<MotionReport> {
         },
       };
     }
-    const rows = root.querySelectorAll('[data-service-row]');
-    const details = root.querySelectorAll('[data-service-detail]');
+    const rows = [...root.querySelectorAll('[data-service-row]')];
+    const details = [...root.querySelectorAll('[data-service-detail]')];
     return {
       rootPresent: true,
       moving: [root, ...root.querySelectorAll('*')].filter((element) =>
