@@ -27,7 +27,7 @@
         },
         "src::settings::DEFAULT_SETTINGS": {
           "file": "src/settings.ts",
-          "signature_hash": "38d3d8c1a66e7f46882c4ed4a07f595c3a999f1881eb52a2c1bef35792618629"
+          "signature_hash": "96242508905f4142c8f95a411b26310e091360f40a412e721db0ea4cdcdb9f9e"
         }
       }
     }

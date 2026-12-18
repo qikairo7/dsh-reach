@@ -111,6 +111,7 @@ impl.Bind(ref.component("repository_scripts")) {
         impl.glob("scripts/check-*.ts")
         impl.glob("scripts/gen-*.ts")
         impl.glob("scripts/module-syntax.ts")
+        impl.glob("scripts/pr-artifacts/*.mjs")
         impl.glob("scripts/publish-release.ts")
         impl.glob("scripts/release-notes.ts")
         impl.glob("scripts/verify.ts")
@@ -135,6 +136,7 @@ ael.Component("behavior_verification") {
 impl.Bind(ref.component("behavior_verification")) {
     owns = [
         impl.glob("e2e/*.ts")
+        impl.glob("e2e/ui-*.mjs")
         impl.glob("e2e/contracts/**")
         impl.glob("e2e/oracles/**")
         impl.glob("e2e/lib/{cases,harness,network-guard,offline-guard,recorder,run}.ts")
