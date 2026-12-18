@@ -105,7 +105,7 @@
 |scripts/check-credential-leaks.ts|inspectSource、l1CredentialValuesStayOutOfErrorMessages、l5ScannerCorpusStaysDetectable、l4SigningSandboxHidesProcessEnv|scripts/gates-lib.ts、scripts/module-syntax.ts|
 |scripts/check-dangerous-apis.ts|dangerousIn、dangerousProblems|scripts/gates-lib.ts、scripts/module-syntax.ts|
 |scripts/check-deadline-scan.ts|deadlineProblems、timerProblems|scripts/gates-lib.ts、scripts/module-syntax.ts|
-|scripts/check-doc-guards.ts|（无）|scripts/gates-lib.ts、scripts/helpers/fences.ts、src/client/locale.ts|
+|scripts/check-doc-guards.ts|（无）|scripts/gates-lib.ts、scripts/gen-doc-tables.ts、scripts/helpers/fences.ts、src/client/locale.ts|
 |scripts/check-e2e-fixtures.ts|（无）|e2e/lib/recorder.ts、e2e/record.ts、scripts/gates-lib.ts、scripts/verify-live/shared.ts|
 |scripts/check-effect-cleanup.ts|effectProblems、fireAndForgetProblems|scripts/gates-lib.ts、scripts/module-syntax.ts|
 |scripts/check-error-vocabulary.ts|EXPECTED_CLASS_BY_CODE、collect、a11WebErrorVocabulary、a12TerminalCodes、a15ClassifyFailureMatrix、a8BareErrorsDoNotEscape、findUnwrappedBareThrows、c13AnySearchWithholdsCredentialBodies、c27TerminalCodesStopTheChain、c32AnySearchRefusalIsProviderError、d13AllFailedCodeSplit、d14RedirectBlockedIsRecoverable|scripts/gates-lib.ts、scripts/helpers/fake-provider.ts、scripts/module-syntax.ts、src/errors.ts、src/providerRunner.ts、src/providers/anysearch.ts、src/providers/anysearchClient.ts、src/providers/firecrawl.ts|
@@ -122,7 +122,7 @@
 |scripts/check-workflows.ts|indentOf|scripts/gates-lib.ts、scripts/module-syntax.ts、scripts/publish-release.ts、scripts/release-notes.ts|
 |scripts/gates-lib.ts|GateSource、CheckDetail、CheckBody、CheckEntry、CheckEntryInput、CheckNote、CheckFailure、CheckFailStream、RunChecksOptions、InvariantCheck、InvariantRegistry、RecordedFetchCall、FetchResponder、RecordingFetchOptions、RecordingFetchResult、PUBLIC_AGENT_SKILLS、isPublicAgentFile、lineStarts、yamlCommentLines、lineOf、gateFilesUnder、gateSourceFilesUnder、gateLoadSources、rootOf、JSON_BODY、Skipped、ok、same、equal、OFFLINE_FETCH_STUB、createInvariantRegistry、withRecordingFetch、runChecks、isRetiredAdapterPath、assertNoRetiredAdapterPaths|（无）|
 |scripts/gen-code-map.ts|CodeMapRow、layerOf、buildMap、renderMap|scripts/module-syntax.ts|
-|scripts/gen-doc-tables.ts|（无）|scripts/helpers/client-fixture.ts、src/catalog.ts、src/client/locale.ts、src/roles.ts、src/settings.ts|
+|scripts/gen-doc-tables.ts|renderFacts|scripts/helpers/client-fixture.ts、src/catalog.ts、src/client/locale.ts、src/roles.ts、src/settings.ts|
 |scripts/helpers/client-fixture.ts|ClientDefinition、SettingsSection、ClientFixtureOptions、FixtureProps、FixtureNode、FixtureText、FixtureElement、FakeReactHarness、SettingsHarness、SettingsPage、loadClientDefinition、textOf、findNode、findAll、fieldAnchors、anchorOf、rowOf、saveOf、addKeyOf、selectBackend、revealBackend、settingsSection、refusalOf、revealSetting、stageEdit、openSettingsPage|src/client/catalog.ts、src/client/host.ts、src/settings.ts|
 |scripts/helpers/fake-provider.ts|FakeSearchProviderOptions、fakeSearchProvider|（无）|
 |scripts/helpers/fences.ts|FencedBlock、fencedBlocks、fencedLines|（无）|

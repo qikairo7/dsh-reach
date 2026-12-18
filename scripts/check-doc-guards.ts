@@ -11,6 +11,7 @@ import GithubSlugger from 'github-slugger';
 import { marked } from 'marked';
 
 import { en as clientEn, zh as clientZh } from '../src/client/locale.ts';
+import { renderFacts } from './gen-doc-tables.ts';
 import { fencedLines } from './helpers/fences.ts';
 import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry, PUBLIC_AGENT_SKILLS, isPublicAgentFile } from './gates-lib.ts';
 
@@ -19,11 +20,17 @@ globalThis.fetch = OFFLINE_FETCH_STUB;
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const EXTERNAL = /^(?:https?|mailto):/iu;
 const NPM_FORCED = [/^package\.json$/u, /^readme(?:\.[^/]*)?$/iu, /^licen[cs]e(?:\.[^/]*)?$/iu, /^changelog(?:\.[^/]*)?$/iu];
-const MUST_SHIP = ['LICENSE', 'README.md', '.github/THIRD_PARTY_NOTICES.md', 'dist/index.js'];
-const SHIPPED_DOCS = new Set(['.github/THIRD_PARTY_NOTICES.md']);
-const ROOT_MARKDOWN = new Set(['AGENTS.md', 'CONTRIBUTING.md', 'README.md']);
+const MUST_SHIP = ['LICENSE', 'README.md', 'README.en.md', '.github/THIRD_PARTY_NOTICES.md', 'dist/index.js'];
+const EXPLICIT_DOC_WHITELIST = ['README.md', 'README.en.md', '.github/THIRD_PARTY_NOTICES.md'];
+const SHIPPED_DOCS = new Set(EXPLICIT_DOC_WHITELIST);
+const ROOT_MARKDOWN = new Set(['AGENTS.md', 'CONTRIBUTING.md', 'README.md', 'README.en.md']);
+const README_LANGUAGES = [
+  { file: 'README.md', other: 'README.en.md' },
+  { file: 'README.en.md', other: 'README.md' },
+] as const;
 const REQUIRED_DOCS = [
   'README.md',
+  'README.en.md',
   'AGENTS.md',
   'CONTRIBUTING.md',
   'LICENSE',
@@ -378,6 +385,47 @@ function checkLinks(files: readonly string[], existing: readonly string[], read:
   return problems;
 }
 
+function visibleMarkdown(source: string): string {
+  return source.replace(/<!--[\s\S]*?-->/gu, (comment) => comment.replace(/[^\n]/gu, ''));
+}
+
+function relativeLinkFiles(source: string, file: string): Set<string> {
+  const files = new Set<string>();
+  for (const link of collectLinks(visibleMarkdown(source))) {
+    if (EXTERNAL.test(link.target) || link.target.startsWith('#')) continue;
+    const beforeHash = link.target.split('#')[0].split('?')[0];
+    const pathPart = decodeSafely(beforeHash);
+    if (pathPart === '') continue;
+    files.add(posix.normalize(posix.join(posix.dirname(file), pathPart.replace(/^\/+/u, ''))));
+  }
+  return files;
+}
+
+function readmePairProblems(sources: ReadonlyMap<string, string | null>): string[] {
+  const problems: string[] = [];
+  for (const { file, other } of README_LANGUAGES) {
+    const source = sources.get(file);
+    if (source === null || source === undefined) {
+      problems.push(`${file}: required README is missing`);
+      continue;
+    }
+    if (!relativeLinkFiles(source, file).has(other)) problems.push(`${file}: required language link is missing: ${other}`);
+  }
+  return problems;
+}
+
+function disallowedPackedMarkdown(files: readonly string[]): string[] {
+  return files.filter((file) => file.endsWith('.md') && !SHIPPED_DOCS.has(file));
+}
+
+function disallowedLocaleSuffixes(files: readonly string[]): string[] {
+  return files.filter((file) => (file.endsWith('.en.md') || file.endsWith('.zh.md')) && file !== 'README.en.md');
+}
+
+function missingExplicitDocWhitelist(patterns: readonly string[]): string[] {
+  return EXPLICIT_DOC_WHITELIST.filter((file) => !patterns.includes(file));
+}
+
 function leafPaths(value: unknown, prefix = ''): string[] {
   if (value === null || typeof value !== 'object') return [prefix];
   return Object.entries(value).flatMap(([key, child]) => leafPaths(child, prefix === '' ? key : `${prefix}.${key}`));
@@ -398,6 +446,10 @@ invariant('PACKAGE', () => {
   });
   assert.ok(patterns.length > 0, 'package.json must declare a files whitelist');
   report(
+    missingExplicitDocWhitelist(patterns),
+    'the files whitelist must name both README languages and the third-party notices explicitly',
+  );
+  report(
     packedPaths.filter(
       (file) => !patterns.some((pattern) => posix.matchesGlob(file, pattern)) && !NPM_FORCED.some((match) => match.test(file)),
     ),
@@ -405,11 +457,11 @@ invariant('PACKAGE', () => {
   );
   report(
     MUST_SHIP.filter((file) => !packedPaths.includes(file)),
-    'the package must carry every licence and legal file it redistributes under',
+    'the package must carry every licence, README language, and legal file it redistributes under',
   );
   report(
-    packedPaths.filter((file) => file.endsWith('.md') && !SHIPPED_DOCS.has(file) && !NPM_FORCED.some((match) => match.test(file))),
-    'no Markdown file other than the third-party notices may ride along in the package',
+    disallowedPackedMarkdown(packedPaths),
+    'the package may carry only README.md, README.en.md, and the third-party notices as Markdown',
   );
   report(
     packedPaths.filter((file) => PACKED_AGENTS.test(file)),
@@ -426,10 +478,17 @@ invariant('LINKS', () => {
   report(checkLinks(markdown, existingPaths), 'every relative link must point at an existing file with a real anchor');
 });
 
+invariant('README_PAIR', () => {
+  report(
+    readmePairProblems(new Map(README_LANGUAGES.map(({ file }) => [file, readText(file)]))),
+    'Chinese and English READMEs must link to each other in both directions',
+  );
+});
+
 invariant('LAYOUT', () => {
   report(
     markdown.filter((file) => !file.includes('/') && !ROOT_MARKDOWN.has(file)),
-    'root Markdown is limited to README.md, AGENTS.md, and CONTRIBUTING.md',
+    'root Markdown is limited to README.md, README.en.md, AGENTS.md, and CONTRIBUTING.md',
   );
   const allowed = (file: string): boolean =>
     ROOT_MARKDOWN.has(file) || /^docs\/.+\.md$/u.test(file) || isPublicAgentFile(file) || /^\.github\/.+\.md$/u.test(file);
@@ -437,10 +496,7 @@ invariant('LAYOUT', () => {
     markdown.filter((file) => !allowed(file)),
     'Markdown lives at the root, under docs/, .agents/skills/, or .github/',
   );
-  report(
-    markdown.filter((file) => file.endsWith('.en.md') || file.endsWith('.zh.md')),
-    'English copies and locale-suffixed documents are not used',
-  );
+  report(disallowedLocaleSuffixes(markdown), 'README.en.md is the only locale-suffixed Markdown document; .zh.md files are not used');
 });
 
 invariant('PRIVATE_AGENTS', () => {
@@ -760,6 +816,55 @@ const CASES = [
         ],
       );
       return 'single-line scalars and JSON strings parse; duplicate keys, empty/null/comment values, multiline YAML, duplicate skill names, missing entries and .agents/ leaks fail; GitHub heading anchors handle literal angle brackets, inline HTML, entities, duplicates and missing targets';
+    },
+  ],
+  [
+    'README_LOCALES_BEHAVIOR',
+    () => {
+      const source = 'before\n<!-- gen:facts start -->\nstale\n<!-- gen:facts end -->\nafter\n';
+      const zh = renderFacts(source, 'zh');
+      const en = renderFacts(source, 'en');
+      assert.match(zh, /需要 DSH/u);
+      assert.doesNotMatch(zh, /Requires DSH/u);
+      assert.match(en, /Requires DSH/u);
+      assert.doesNotMatch(en, /需要 DSH/u);
+      assert.throws(() => renderFacts('no markers', 'zh'), /missing region markers/u);
+
+      const linked = new Map([
+        ['README.md', '[English](README.en.md)\n'],
+        ['README.en.md', '[简体中文](./README.md#安装)\n'],
+      ]);
+      assert.deepEqual(readmePairProblems(linked), []);
+      assert.deepEqual(
+        readmePairProblems(
+          new Map([
+            ['README.md', '[English](#english)\n'],
+            ['README.en.md', '[简体中文](README.md)\n'],
+          ]),
+        ),
+        ['README.md: required language link is missing: README.en.md'],
+      );
+      assert.deepEqual(
+        readmePairProblems(
+          new Map([
+            ['README.md', '[English](README.en.md)\n'],
+            ['README.en.md', '<!-- [简体中文](README.md) -->\n'],
+          ]),
+        ),
+        ['README.en.md: required language link is missing: README.md'],
+      );
+
+      assert.deepEqual(missingExplicitDocWhitelist(EXPLICIT_DOC_WHITELIST), []);
+      assert.deepEqual(missingExplicitDocWhitelist(['README.md', 'README.*.md', '.github/THIRD_PARTY_NOTICES.md']), ['README.en.md']);
+      assert.deepEqual(
+        disallowedPackedMarkdown(['README.md', 'README.en.md', '.github/THIRD_PARTY_NOTICES.md', 'README.fr.md', 'docs/GUIDE.md']),
+        ['README.fr.md', 'docs/GUIDE.md'],
+      );
+      assert.deepEqual(disallowedLocaleSuffixes(['README.md', 'README.en.md', 'README.zh.md', 'docs/GUIDE.en.md']), [
+        'README.zh.md',
+        'docs/GUIDE.en.md',
+      ]);
+      return 'Chinese and English facts use separate templates; README language links are required in both directions and comments do not count; only explicit README.md, README.en.md and third-party notices survive package and locale-suffix checks';
     },
   ],
 ];
