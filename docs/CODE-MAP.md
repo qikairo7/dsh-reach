@@ -129,6 +129,9 @@
 |scripts/helpers/performance-probes.ts|PerformanceProbe、PerformanceComparison、ProbeFunctions、summarize、measure、compare|（无）|
 |scripts/helpers/run-gates.ts|GateTally、GateResult、GateRunSummary、discoverGates、readTally、runGate、runGates|（无）|
 |scripts/module-syntax.ts|SyntaxNode、ParsedModule、ExportEntry、SyntaxEdge、ModuleSyntax、FunctionDefinition、parseModule、exportEntries、memberTail、walk、moduleSyntax、functionDefinitions|scripts/gates-lib.ts|
+|scripts/pr-artifacts/preview.mjs|collectPreviewInput、runPreview、main|scripts/pr-artifacts/render.mjs|
+|scripts/pr-artifacts/render.mjs|render|（无）|
+|scripts/pr-artifacts/review.mjs|（无）|（无）|
 |scripts/publish-release.ts|tagTarget、ensureTag、releaseExists、upsertRelease、latestTag、planRelease|scripts/release-notes.ts|
 |scripts/release-notes.ts|BUCKET_ORDER、TYPE_TO_BUCKET、parseStableTag、bucketOf、validateCommit、entryLines、analyzeRange、hasFeature、hasUserVisible、nextVersion|e2e/lib/redaction-rules.ts|
 |scripts/verify-dshq.ts|（无）|（无）|
@@ -185,6 +188,10 @@
 |e2e/lib/run.ts|CaseEnvSpec、ReplayCaseResult、parseArgs、select、resolveCaseEnv、invokeCase、runReplayCase、formatLine|e2e/lib/cases.ts、e2e/lib/harness.ts、e2e/lib/recorder.ts|
 |e2e/live.ts|（无）|e2e/lib/harness.ts、e2e/lib/run.ts、src/errors.ts|
 |e2e/oracles/anysearch-private-matrix.test.ts|（无）|e2e/contracts/helpers/apply-host.ts|
+|e2e/pr-artifacts/preview.test.mjs|（无）|scripts/pr-artifacts/preview.mjs、scripts/pr-artifacts/render.mjs|
+|e2e/pr-artifacts/render.test.mjs|（无）|scripts/pr-artifacts/render.mjs|
+|e2e/pr-artifacts/review.test.mjs|（无）|scripts/pr-artifacts/render.mjs|
+|e2e/pr-artifacts/workflow.test.mjs|（无）|config/build-pr-artifacts.ts|
 |e2e/record.ts|recordEnv、recordArgs、recordStartup、main|e2e/lib/harness.ts、e2e/lib/recorder.ts、e2e/lib/run.ts、src/errors.ts|
 |e2e/replay.ts|（无）|e2e/lib/cases.ts、e2e/lib/offline-guard.ts、e2e/lib/recorder.ts、e2e/lib/run.ts|
 |e2e/ui-footer.mjs|checkSettingsFooterOcclusion|（无）|

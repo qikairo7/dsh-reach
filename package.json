@@ -65,7 +65,7 @@
     "build:tools": "node config/tools.ts clean && tsc -p config/tsconfig.tools.json && node config/tools.ts install",
     "prepack": "pnpm build",
     "verify": "node config/tools.ts run scripts/verify",
-    "check": "pnpm check:types && pnpm check:tools && pnpm check:pr-artifacts && pnpm build && oxlint --deny-warnings && prettier --check . && pnpm check:comments && pnpm test:oracles && pnpm check:invariants && pnpm docs:check && pnpm check:dshq --skip-build",
+    "check": "pnpm check:types && pnpm check:tools && pnpm check:pr-artifacts && node --test e2e/pr-artifacts/*.test.mjs && pnpm build && oxlint --deny-warnings && prettier --check . && pnpm check:comments && pnpm test:oracles && pnpm check:invariants && pnpm docs:check && pnpm check:dshq --skip-build",
     "check:dshq": "node config/tools.ts run scripts/verify-dshq",
     "quick": "pnpm check:types && pnpm lint",
     "check:types": "tsc -p tsconfig.json --noEmit && tsc -p config/tsconfig.client.json --noEmit",

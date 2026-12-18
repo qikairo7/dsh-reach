@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Script, createContext } from 'node:vm';
 import { parsers } from 'prettier/plugins/yaml';
 import { runChecks, type CheckEntry, yamlCommentLines } from './gates-lib.ts';
-import { memberTail, parseModule, walk } from './module-syntax.ts';
+import { parseModule, walk } from './module-syntax.ts';
 import { analyzeRange, hasFeature, hasUserVisible, nextVersion } from './release-notes.ts';
 import { latestTag, planRelease } from './publish-release.ts';
 
@@ -52,6 +52,7 @@ const ELAN_LINUX_SHA256 = '797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca
 const UPLOAD_ARTIFACT_PIN = 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02';
 const REAL_HEAD_SHA = '${{ github.event.pull_request.head.sha || github.sha }}';
 const REAL_BASE_SHA = '${{ github.event.pull_request.base.sha || github.event.before }}';
+const MAX_RUN_CHARACTERS = 21000;
 
 type WorkflowMapping = { [key: string]: WorkflowValue };
 type WorkflowValue = string | null | WorkflowValue[] | WorkflowMapping;
@@ -94,9 +95,15 @@ type SyntaxNode = {
   id?: SyntaxNode | null;
   callee?: SyntaxNode;
   object?: SyntaxNode;
+  property?: SyntaxNode;
+  computed?: boolean;
+  left?: SyntaxNode;
+  right?: SyntaxNode;
+  operator?: string;
   regex?: unknown;
   arguments?: SyntaxNode[];
   quasis?: Array<{ value: { cooked?: string } }>;
+  expressions?: SyntaxNode[];
   properties?: SyntaxNode[];
   shorthand?: boolean;
   key?: SyntaxNode;
@@ -118,7 +125,26 @@ type ReplayChanges = {
   latest?: Record<string, unknown>;
   runs?: Record<string, unknown>;
   pr?: Record<string, unknown>;
+  files?: unknown;
+  mutation?: { stage: 'files' | 'checks' | 'demo'; field: 'head' | 'base' | 'attempt' };
 };
+type ReplayRequest = {
+  method: 'GET' | 'PUT';
+  args: string[];
+  input: string | null;
+  optionKeys: string[];
+  maxBuffer?: unknown;
+};
+type ReplayWrite = { path: string; payload: { type?: unknown; body: string; commit_oid?: unknown } };
+type ReplayResult = {
+  outcome: string;
+  body: string;
+  writes: ReplayWrite[];
+  requests: ReplayRequest[];
+  rendered: unknown[];
+  tempFiles: Array<{ path: string; content: string; encoding?: unknown }>;
+};
+type PrArtifactsAccess = { script: Script; renderer: string };
 type RangeExpectation = {
   bucket?: [string, string];
   feature?: boolean;
@@ -286,6 +312,29 @@ function runProblems(file: string, text: string): string[] {
       if (line.includes('${{')) problems.push(`${file}:${inner + 1} run body embeds a workflow expression`);
     }
   }
+  let workflow: WorkflowMapping;
+  try {
+    workflow = workflowDocument(file, text);
+  } catch {
+    return problems;
+  }
+  const visit = (value: WorkflowValue, path: string): void => {
+    if (Array.isArray(value)) {
+      for (const [index, item] of value.entries()) visit(item, `${path}[${index}]`);
+      return;
+    }
+    if (!isWorkflowMapping(value)) return;
+    for (const [key, child] of Object.entries(value)) {
+      const childPath = path === '' ? key : `${path}.${key}`;
+      if (key === 'run' && typeof child === 'string') {
+        if (child.length > MAX_RUN_CHARACTERS)
+          problems.push(`${file} ${childPath} is ${child.length} characters, exceeding the ${MAX_RUN_CHARACTERS}-character limit`);
+        continue;
+      }
+      visit(child, childPath);
+    }
+  };
+  visit(workflow, '');
   return problems;
 }
 
@@ -332,94 +381,417 @@ function workflowValue(node: YamlNode | undefined): WorkflowValue {
   return node.value;
 }
 
+function syntaxName(node: SyntaxNode | null | undefined): string | undefined {
+  return node?.type === 'Identifier' ? node.name : undefined;
+}
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isSyntaxNode(value: unknown): value is SyntaxNode {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'type' in value &&
+    typeof value.type === 'string' &&
+    'start' in value &&
+    typeof value.start === 'number'
+  );
+}
+
+function syntaxMemberPath(node: SyntaxNode | null | undefined): string | undefined {
+  if (!node) return undefined;
+  if (node.type === 'Identifier') return node.name;
+  if (node.type !== 'MemberExpression' || node.computed === true) return undefined;
+  const base = syntaxMemberPath(node.object);
+  const property = syntaxName(node.property);
+  return base !== undefined && property !== undefined ? `${base}.${property}` : undefined;
+}
+
+function syntaxLiteralString(node: SyntaxNode | null | undefined): string | undefined {
+  return node?.type === 'Literal' && typeof node.value === 'string' ? node.value : undefined;
+}
+
+function syntaxConstantNumber(node: SyntaxNode | null | undefined): number | undefined {
+  if (!node) return undefined;
+  if (node.type === 'Literal' && typeof node.value === 'number') return node.value;
+  if (node.type !== 'BinaryExpression' || node.operator === undefined) return undefined;
+  const left = syntaxConstantNumber(node.left);
+  const right = syntaxConstantNumber(node.right);
+  if (left === undefined || right === undefined) return undefined;
+  if (node.operator === '*') return left * right;
+  if (node.operator === '+') return left + right;
+  if (node.operator === '-') return left - right;
+  if (node.operator === '/') return left / right;
+  return undefined;
+}
+
+function syntaxExpressionSignature(node: SyntaxNode | null | undefined): string | undefined {
+  const path = syntaxMemberPath(node);
+  if (path !== undefined) return path;
+  if (node?.type === 'Literal' && typeof node.value === 'string') return JSON.stringify(node.value);
+  if (node?.type === 'Literal' && typeof node.value === 'number') return String(node.value);
+  return undefined;
+}
+
+function syntaxTemplate(node: SyntaxNode | null | undefined): string | undefined {
+  if (node?.type !== 'TemplateLiteral' || !node.quasis || !node.expressions) return undefined;
+  if (node.quasis.length !== node.expressions.length + 1) return undefined;
+  let output = node.quasis[0]?.value.cooked ?? '';
+  for (const [index, expression] of node.expressions.entries()) {
+    const signature = syntaxExpressionSignature(expression);
+    if (signature === undefined) return undefined;
+    output += '${' + signature + '}' + (node.quasis[index + 1]?.value.cooked ?? '');
+  }
+  return output;
+}
+
+function syntaxObjectProperties(node: SyntaxNode | null | undefined): Map<string, SyntaxNode> | undefined {
+  if (node?.type !== 'ObjectExpression' || !node.properties) return undefined;
+  const properties = new Map<string, SyntaxNode>();
+  for (const property of node.properties) {
+    if (property.type !== 'Property' || property.computed === true) return undefined;
+    const key = syntaxName(property.key);
+    const value = isSyntaxNode(property.value) ? property.value : undefined;
+    if (key === undefined || value === undefined || properties.has(key)) return undefined;
+    properties.set(key, value);
+  }
+  return properties;
+}
+
+function isReplayRequest(value: unknown): value is ReplayRequest {
+  return (
+    isRecordValue(value) &&
+    (value.method === 'GET' || value.method === 'PUT') &&
+    isStringArray(value.args) &&
+    (value.input === null || typeof value.input === 'string') &&
+    isStringArray(value.optionKeys) &&
+    'maxBuffer' in value
+  );
+}
+
+function isReplayTempFile(value: unknown): value is { path: string; content: string; encoding?: unknown } {
+  return isRecordValue(value) && typeof value.path === 'string' && typeof value.content === 'string';
+}
+
+function isArtifactPayload(value: unknown): value is ReplayWrite['payload'] {
+  return (
+    isRecordValue(value) && typeof value.body === 'string' && isDeepStrictEqual(Object.keys(value).sort(), ['body', 'commit_oid', 'type'])
+  );
+}
+
 function checkReportScript(script: string): Script {
   const source = /^node <<'NODE'\n([\s\S]+)\nNODE\s*$/u.exec(script)?.[1];
   if (!source || /^NODE$/mu.test(source)) throw new Error('pr-artifacts.yml must run only the inline Node report');
   const { parsed } = parseModule(source, 'pr-artifacts.cjs', undefined);
-  const modules = new Map<string, string>([
-    ['node:child_process', 'execFileSync'],
-    ['node:fs', 'readFileSync'],
+  const methods = new Set('parse stringify isSafeInteger isArray test filter map get join some sort startsWith includes'.split(' '));
+  const constructors = new Set(['Map', 'Error']);
+  const helpers = new Set<string>();
+  const trustedBindings = new Set([
+    'childProcess',
+    'fileSystem',
+    'env',
+    'eventPath',
+    'repo',
+    'server',
+    'runnerTemp',
+    'rendererSource',
+    'rendererFile',
+    'rendererModule',
+    'render',
   ]);
-  const methods = new Set('parse stringify isSafeInteger isArray exit test filter map get join some sort'.split(' '));
-  const helpers = new Set(['Map', 'Error']);
-  const endpoints: Array<[string | undefined, number]> = [];
+  const seenBindings = new Set<string>();
+  const allowedPushes = new Set(['args', 'links', 'jobs', 'steps', 'workflowRuns', 'files']);
+  const endpoints: Array<[string, number]> = [];
+  const publishes: Array<{ path: string; type: string; body: string }> = [];
+  let childProcessRequires = 0;
+  let fileSystemRequires = 0;
+  let rendererRequires = 0;
+  let fileReads = 0;
+  let fileWrites = 0;
   let commands = 0;
+  let argsPushes = 0;
+  let exitCalls = 0;
+  let renderCalls = 0;
+  let apiWrappers = 0;
   walk(parsed.program, (node, ancestors) => {
     const syntax = node as unknown as SyntaxNode;
     if (['ImportExpression', 'ImportDeclaration', 'TaggedTemplateExpression', 'ThisExpression'].includes(syntax.type))
       throw new Error('pr-artifacts.yml must not load external code');
-    if (syntax.type === 'FunctionDeclaration' && syntax.id?.name) helpers.add(syntax.id.name);
-    if (syntax.type === 'VariableDeclarator' && syntax.init?.type === 'ArrowFunctionExpression' && syntax.id?.name)
+    if (syntax.type === 'AssignmentExpression' && syntax.left?.type === 'Identifier')
+      throw new Error('pr-artifacts.yml must not reassign trusted bindings');
+    if (syntax.type === 'FunctionDeclaration' && syntax.id?.name) {
+      if (trustedBindings.has(syntax.id.name) || helpers.has(syntax.id.name))
+        throw new Error(`pr-artifacts.yml must not redeclare ${syntax.id.name}`);
       helpers.add(syntax.id.name);
-    if (syntax.type !== 'CallExpression' && syntax.type !== 'NewExpression') return;
+      return;
+    }
+    if (syntax.type === 'VariableDeclarator' && syntax.id?.type === 'Identifier' && syntax.id.name) {
+      const name = syntax.id.name;
+      if (trustedBindings.has(name)) {
+        if (seenBindings.has(name)) throw new Error(`pr-artifacts.yml must bind ${name} once`);
+        seenBindings.add(name);
+      }
+      const init = syntax.init;
+      if (init?.type === 'ArrowFunctionExpression') {
+        if (helpers.has(name)) throw new Error(`pr-artifacts.yml must not redeclare ${name}`);
+        helpers.add(name);
+      }
+      if (name === 'env' && syntaxMemberPath(init) !== 'process.env')
+        throw new Error('pr-artifacts.yml must read the workflow environment directly');
+      const expectedEnv: Record<string, string> = {
+        eventPath: 'env.GITHUB_EVENT_PATH',
+        repo: 'env.GITHUB_REPOSITORY',
+        server: 'env.GITHUB_SERVER_URL',
+        runnerTemp: 'env.RUNNER_TEMP',
+        rendererSource: 'env.PR_ARTIFACTS_RENDERER',
+      };
+      if (expectedEnv[name] !== undefined && syntaxMemberPath(init) !== expectedEnv[name])
+        throw new Error(`pr-artifacts.yml must read ${name} from ${expectedEnv[name]}`);
+      if (name === 'rendererFile' && syntaxTemplate(init) !== '${runnerTemp}/pr-artifacts-renderer-${process.pid}.mjs')
+        throw new Error('pr-artifacts.yml must write the renderer to the fixed runner temp path');
+      if (name === 'render') {
+        if (syntaxMemberPath(init) !== 'rendererModule.render') throw new Error('pr-artifacts.yml must use only the trusted render export');
+        helpers.add('render');
+      }
+    }
+    if (syntax.type === 'NewExpression') {
+      const constructor = syntaxName(syntax.callee);
+      if (constructor === undefined || !constructors.has(constructor))
+        throw new Error(`pr-artifacts.yml unexpected constructor at offset ${syntax.start}`);
+      return;
+    }
+    if (syntax.type !== 'CallExpression') return;
     const callee = syntax.callee;
     if (!callee) return;
-    const tail = callee.type === 'MemberExpression' ? memberTail(callee as unknown as Parameters<typeof memberTail>[0]) : undefined;
-    if (tail !== undefined && methods.has(tail)) return;
-    if (callee.type === 'MemberExpression' && callee.object?.regex && tail === 'exec') return;
-    const [first] = syntax.arguments ?? [];
-    const name = callee.type === 'Identifier' ? callee.name : undefined;
+    const args = syntax.arguments ?? [];
+    const [first, second, third] = args;
+    const name = syntaxName(callee);
+    const property = callee.type === 'MemberExpression' && callee.computed !== true ? syntaxName(callee.property) : undefined;
     if (name === 'require') {
       const parent = ancestors.at(-1) as unknown as SyntaxNode | undefined;
-      const bindings = parent?.id?.properties;
-      const binding = modules.get(typeof first?.value === 'string' ? first.value : '');
-      if (binding && bindings?.length === 1 && bindings[0].shorthand && bindings[0].key?.name === binding) return;
+      const declarator = parent?.type === 'VariableDeclarator' ? parent : undefined;
+      const binding = syntaxName(declarator?.id);
+      const moduleName = syntaxLiteralString(first);
+      if (moduleName === 'node:child_process' && binding === 'childProcess') {
+        childProcessRequires += 1;
+        return;
+      }
+      if (moduleName === 'node:fs' && binding === 'fileSystem') {
+        fileSystemRequires += 1;
+        return;
+      }
+      if (moduleName === undefined && syntaxName(first) === 'rendererFile' && binding === 'rendererModule') {
+        rendererRequires += 1;
+        return;
+      }
+      throw new Error('pr-artifacts.yml must not load external code');
     }
-    if (name === 'readFileSync' && first?.name === 'GITHUB_EVENT_PATH') return;
-    if (name === 'execFileSync' && first?.value === 'gh') {
-      const options = syntax.arguments?.[2]?.properties?.map((item) => item.key?.name);
-      assert.deepEqual(options?.sort(), ['encoding', 'input', 'stdio']);
+    if (property === 'readFileSync' && syntaxName(callee.object) === 'fileSystem') {
+      assert.equal(args.length, 2);
+      assert.equal(syntaxName(first), 'eventPath');
+      assert.equal(syntaxLiteralString(second), 'utf8');
+      fileReads += 1;
+      return;
+    }
+    if (property === 'writeFileSync' && syntaxName(callee.object) === 'fileSystem') {
+      assert.equal(args.length, 3);
+      assert.equal(syntaxName(first), 'rendererFile');
+      assert.equal(syntaxName(second), 'rendererSource');
+      assert.equal(syntaxLiteralString(third), 'utf8');
+      fileWrites += 1;
+      return;
+    }
+    if (property === 'execFileSync' && syntaxName(callee.object) === 'childProcess') {
+      assert.equal(syntaxLiteralString(first), 'gh');
+      assert.equal(syntaxName(second), 'args');
+      const options = syntaxObjectProperties(third);
+      if (options === undefined) throw new Error('pr-artifacts.yml execFileSync must use explicit options');
+      assert.deepEqual([...options.keys()].sort(), ['encoding', 'input', 'maxBuffer', 'stdio']);
+      assert.equal(syntaxName(options.get('input')), 'input');
+      assert.equal(syntaxLiteralString(options.get('encoding')), 'utf8');
+      assert.equal(syntaxLiteralString(options.get('stdio')), 'pipe');
+      assert.equal(syntaxConstantNumber(options.get('maxBuffer')), 16 * 1024 * 1024);
       commands += 1;
       return;
     }
+    if (syntaxMemberPath(callee) === 'process.exit') {
+      assert.equal(args.length, 1);
+      assert.equal(syntaxConstantNumber(first), 0);
+      exitCalls += 1;
+      return;
+    }
+    if (property === 'push') {
+      const target = syntaxName(callee.object);
+      if (target === 'args') {
+        assert.deepEqual(
+          args.map((arg) => syntaxLiteralString(arg)),
+          ['--method', 'PUT', '--input', '-', '--silent'],
+        );
+        argsPushes += 1;
+        return;
+      }
+      if (target !== undefined && allowedPushes.has(target)) return;
+      throw new Error(`pr-artifacts.yml unexpected push at offset ${syntax.start}`);
+    }
     if (name === 'api') {
-      const path = first?.quasis?.map((part) => part.value.cooked).join('*');
-      endpoints.push([path, syntax.arguments?.length ?? 0]);
+      if (args.length === 1) {
+        const endpoint = syntaxTemplate(first);
+        if (endpoint === undefined) throw new Error('pr-artifacts.yml api path must be a fixed template');
+        endpoints.push([endpoint, 1]);
+        return;
+      }
+      if (args.length === 2 && syntaxName(first) === 'path') {
+        const insidePublish = ancestors.some(
+          (ancestor) => ancestor.type === 'FunctionDeclaration' && syntaxName(ancestor.id) === 'publish',
+        );
+        if (!insidePublish) throw new Error('pr-artifacts.yml api wrapper must be the publish helper');
+        apiWrappers += 1;
+        return;
+      }
+      throw new Error(`pr-artifacts.yml unexpected api call at offset ${syntax.start}`);
+    }
+    if (name === 'publish') {
+      const path = syntaxTemplate(first);
+      if (path === undefined) throw new Error('pr-artifacts.yml publish path must be a fixed template');
+      const payload = syntaxObjectProperties(second);
+      if (payload === undefined) throw new Error('pr-artifacts.yml publish payload must be an object');
+      assert.deepEqual([...payload.keys()].sort(), ['body', 'commit_oid', 'type']);
+      const expectedType = path.endsWith('/checks') ? 'generic' : 'embedded_html';
+      const expectedBody = path.endsWith('/checks') ? 'body' : path.endsWith('/demo') ? 'rendered.demo' : 'rendered.tour';
+      assert.equal(syntaxLiteralString(payload.get('type')), expectedType);
+      assert.equal(syntaxMemberPath(payload.get('body')), expectedBody);
+      assert.equal(syntaxName(payload.get('commit_oid')), 'sha');
+      publishes.push({ path, type: expectedType, body: expectedBody });
       return;
     }
-    if (callee.type === 'Identifier' && name !== undefined && helpers.has(name)) return;
-    if (callee.type === 'MemberExpression' && tail === 'push') {
-      const flags = (syntax.arguments ?? []).map((arg) => arg.value);
-      assert.deepEqual(flags, ['--method', 'PUT', '--input', '-', '--silent']);
+    if (name === 'render') {
+      if (!helpers.has('render')) throw new Error('pr-artifacts.yml must load the trusted render export');
+      assert.equal(args.length, 1);
+      const input = syntaxObjectProperties(first);
+      if (input === undefined) throw new Error('pr-artifacts.yml render input must be an object');
+      assert.deepEqual([...input.keys()].sort(), ['attempt', 'base', 'files', 'number', 'repo', 'runId', 'sha', 'total']);
+      renderCalls += 1;
       return;
     }
+    if (name !== undefined && helpers.has(name)) return;
+    if (property !== undefined && methods.has(property)) return;
+    if (callee.type === 'MemberExpression' && callee.object?.regex && property === 'exec') return;
     throw new Error(`pr-artifacts.yml unexpected call at offset ${syntax.start}`);
   });
+  assert.equal(childProcessRequires, 1, 'report must bind node:child_process once');
+  assert.equal(fileSystemRequires, 1, 'report must bind node:fs once');
+  assert.equal(rendererRequires, 1, 'report must load the trusted renderer once');
+  assert.equal(fileReads, 1, 'report must read only the event file');
+  assert.equal(fileWrites, 1, 'report must write the trusted renderer once');
   assert.equal(commands, 1, 'report must invoke gh through one entry point');
+  assert.equal(argsPushes, 1, 'report must set fixed gh PUT flags once');
+  assert.equal(exitCalls, 1, 'report must exit only through the skip helper');
+  assert.equal(renderCalls, 1, 'report must render the pages once');
+  assert.equal(apiWrappers, 1, 'report must publish through one checked wrapper');
   assert.deepEqual(endpoints, [
-    ['actions/runs/*/attempts/*/jobs?per_page=100', 1],
-    ['actions/workflows/check.yml/runs?event=pull_request&head_sha=*&per_page=100', 1],
-    ['pulls/*', 1],
-    ['pulls/*/artifacts/checks', 2],
+    ['actions/runs/${id}/attempts/${attempt}/jobs?per_page=100', 1],
+    ['actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100', 1],
+    ['pulls/${number}', 1],
+    ['pulls/${number}/files?per_page=100&page=1', 1],
+  ]);
+  assert.deepEqual(publishes, [
+    { path: 'pulls/${number}/artifacts/checks', type: 'generic', body: 'body' },
+    { path: 'pulls/${number}/artifacts/demo', type: 'embedded_html', body: 'rendered.demo' },
+    { path: 'pulls/${number}/artifacts/tour', type: 'embedded_html', body: 'rendered.tour' },
   ]);
   return new Script(source, { filename: PR_ARTIFACTS });
 }
 
 const reportMocks = new Script(`
-  const { event, responses } = JSON.parse(fixture);
+  const { event, responses, mutations } = JSON.parse(fixture);
   const process = {
-    env: { GITHUB_EVENT_PATH: 'event', GITHUB_REPOSITORY: 'example/project', GITHUB_SERVER_URL: 'https://example.invalid' },
+    env: {
+      GITHUB_EVENT_PATH: 'event',
+      GITHUB_REPOSITORY: 'example/project',
+      GITHUB_SERVER_URL: 'https://example.invalid',
+      RUNNER_TEMP: '/tmp/pr-artifacts-test',
+      PR_ARTIFACTS_RENDERER: 'trusted-renderer',
+    },
+    pid: 4242,
     exit(code) { throw code === 0 ? 'report skipped' : 'unexpected exit'; },
   };
   const requests = [];
+  const tempFiles = [];
+  const renderedInputs = [];
+  const rendererPath = '/tmp/pr-artifacts-test/pr-artifacts-renderer-4242.mjs';
+  const filesPath = 'repos/example/project/pulls/23/files?per_page=100&page=1';
+  let puts = 0;
+  function apply(stage) {
+    for (const mutation of mutations ?? []) {
+      if (mutation.stage === stage) responses[mutation.path] = mutation.response;
+    }
+  }
   function require(name) {
-    if (name === 'node:fs') return { readFileSync(path) {
-      if (path !== 'event') throw 'unexpected file';
-      return JSON.stringify(event);
-    } };
-    if (name === 'node:child_process') return { execFileSync(command, args, options) {
-      requests.push([command, args, options.input]);
-      return JSON.stringify(responses[args[3]]);
-    } };
+    if (name === 'node:fs') return {
+      readFileSync(path, encoding) {
+        if (path !== 'event' || encoding !== 'utf8') throw 'unexpected file';
+        return JSON.stringify(event);
+      },
+      writeFileSync(path, content, encoding) {
+        tempFiles.push({ path, content, encoding });
+      },
+    };
+    if (name === 'node:child_process') return {
+      execFileSync(command, args, options) {
+        if (command !== 'gh') throw 'unexpected command';
+        const isPut = args.includes('--method');
+        const path = args[3];
+        requests.push({
+          method: isPut ? 'PUT' : 'GET',
+          args: [...args],
+          input: options.input === undefined ? null : options.input,
+          optionKeys: Object.keys(options).sort(),
+          maxBuffer: options.maxBuffer,
+        });
+        if (isPut) {
+          puts += 1;
+          if (puts === 1) apply('checks');
+          if (puts === 2) apply('demo');
+          return '';
+        }
+        const output = JSON.stringify(responses[path]);
+        if (path === filesPath) apply('files');
+        return output;
+      },
+    };
+    if (name === rendererPath) {
+      if (tempFiles.length !== 1 || tempFiles[0].path !== rendererPath || tempFiles[0].content !== process.env.PR_ARTIFACTS_RENDERER)
+        throw 'untrusted renderer file';
+      return {
+        render(input) {
+          renderedInputs.push(input);
+          const run = input.runId + ':' + input.attempt;
+          return {
+            demo: '<!doctype html><html lang="zh-CN"><head><meta name="dsh-run" content="' + run + '"></head><body>runId ' + input.runId + ' attempt ' + input.attempt + '</body></html>',
+            tour: '<!doctype html><html lang="zh-CN"><head><meta name="dsh-run" content="' + run + '"></head><body>runId ' + input.runId + ' attempt ' + input.attempt + '</body></html>',
+          };
+        },
+      };
+    }
     throw 'unexpected module';
   }
 `);
-const readRequests = new Script('JSON.stringify(requests)');
+const readReplayState = new Script('JSON.stringify({ requests, tempFiles, renderedInputs })');
 
-function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChanges = {}): { outcome: string; body: string } {
+function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChanges = {}): ReplayResult {
   const repo = { id: 7, full_name: 'example/project' };
   const sha = 'a'.repeat(40);
-  const pr = { number: 23, state: 'open', head: { repo, sha }, base: { repo } };
+  const baseSha = 'b'.repeat(40);
+  const other = 'c'.repeat(40);
+  const prBase = { number: 23, state: 'open', changed_files: 1, head: { repo, sha }, base: { repo, sha: baseSha } };
+  const pr = { ...prBase, ...changes.pr };
+  const link = { ...prBase, ...changes.link };
   const run = {
     id: 42,
     run_attempt: 2,
@@ -430,23 +802,53 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
     path: '.github/workflows/check.yml',
     repository: repo,
     head_repository: repo,
-    pull_requests: [pr],
+    pull_requests: [link],
   };
-  const job = { name: 'check', run_id: 42, run_attempt: 2, head_sha: sha, status: 'completed', conclusion: run.conclusion, steps };
+  const job = {
+    name: 'check',
+    run_id: 42,
+    run_attempt: 2,
+    head_sha: sha,
+    status: 'completed',
+    conclusion: run.conclusion,
+    steps,
+  };
   const root = `repos/${repo.full_name}`;
-  const link = { ...pr, ...changes.link };
   const event = { repository: repo, workflow_run: { ...run, pull_requests: [link], ...changes.run } };
+  const jobsPath = `${root}/actions/runs/42/attempts/2/jobs?per_page=100`;
+  const runsPath = `${root}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`;
+  const prPath = `${root}/pulls/23`;
+  const filesPath = `${root}/pulls/23/files?per_page=100&page=1`;
+  const defaultFiles = [{ filename: 'src/app.ts', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' }];
   const responses: Record<string, unknown> = {
-    [`${root}/actions/runs/42/attempts/2/jobs?per_page=100`]: { total_count: 1, jobs: [{ ...job, ...changes.job }], ...changes.jobs },
-    [`${root}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`]: {
+    [jobsPath]: { total_count: 1, jobs: [{ ...job, ...changes.job }], ...changes.jobs },
+    [runsPath]: {
       total_count: 1,
       workflow_runs: [{ ...run, ...changes.latest }],
       ...changes.runs,
     },
-    [`${root}/pulls/23`]: { ...pr, ...changes.pr },
+    [prPath]: pr,
+    [filesPath]: changes.files ?? defaultFiles,
   };
+  const mutations: Array<{ stage: string; path: string; response: unknown }> = [];
+  if (changes.mutation !== undefined) {
+    const { stage, field } = changes.mutation;
+    if (field === 'attempt') {
+      const mutatedRun = { ...run, run_attempt: 3, ...changes.latest };
+      const currentRunsResponse = responses[runsPath];
+      if (!isRecordValue(currentRunsResponse)) throw new Error('replay runs response must be an object');
+      mutations.push({ stage, path: runsPath, response: { ...currentRunsResponse, workflow_runs: [mutatedRun] } });
+    } else {
+      const mutatedPr = {
+        ...pr,
+        head: { ...pr.head, ...(field === 'head' ? { sha: other } : {}) },
+        base: { ...pr.base, ...(field === 'base' ? { sha: other } : {}) },
+      };
+      mutations.push({ stage, path: prPath, response: mutatedPr });
+    }
+  }
   const context = createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false }, microtaskMode: 'afterEvaluate' });
-  context.fixture = JSON.stringify({ event, responses });
+  context.fixture = JSON.stringify({ event, responses, mutations });
   const options = { timeout: 500 };
   reportMocks.runInContext(context, options);
   let outcome = 'completed';
@@ -456,29 +858,114 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
     if (typeof error !== 'string') throw error;
     outcome = error;
   }
-  const writes: string[] = [];
-  const requests = JSON.parse(readRequests.runInContext(context, options)) as Array<[string, string[], string | null]>;
-  for (const [command, args, input] of requests) {
-    const path = args[3];
-    assert.equal(command, 'gh');
-    assert.deepEqual(args.slice(0, 3), ['api', '-H', 'X-GitHub-Api-Version: 2026-03-10']);
-    if (Object.hasOwn(responses, path)) {
-      assert.equal(args.length, 4);
-      assert.equal(input, null);
+  const stateValue: unknown = JSON.parse(readReplayState.runInContext(context, options));
+  if (
+    !isRecordValue(stateValue) ||
+    !Array.isArray(stateValue.requests) ||
+    !Array.isArray(stateValue.tempFiles) ||
+    !Array.isArray(stateValue.renderedInputs)
+  )
+    throw new Error('replay returned an invalid state');
+  const requests: ReplayRequest[] = [];
+  for (const request of stateValue.requests) {
+    if (!isReplayRequest(request)) throw new Error('replay returned an invalid request');
+    requests.push(request);
+  }
+  const tempFiles: Array<{ path: string; content: string; encoding?: unknown }> = [];
+  for (const file of stateValue.tempFiles) {
+    if (!isReplayTempFile(file)) throw new Error('replay returned an invalid temp file');
+    tempFiles.push(file);
+  }
+  const renderedInputs: unknown[] = stateValue.renderedInputs;
+  const state = { requests, tempFiles, renderedInputs };
+  assert.equal(state.tempFiles.length, 1);
+  assert.deepEqual(state.tempFiles[0], {
+    path: '/tmp/pr-artifacts-test/pr-artifacts-renderer-4242.mjs',
+    content: 'trusted-renderer',
+    encoding: 'utf8',
+  });
+  for (const request of state.requests) {
+    assert.equal(request.method === 'PUT' ? request.args.includes('--method') : !request.args.includes('--method'), true);
+    assert.deepEqual(request.args.slice(0, 3), ['api', '-H', 'X-GitHub-Api-Version: 2026-03-10']);
+    assert.equal(typeof request.args[3], 'string');
+    assert.deepEqual(request.optionKeys, ['encoding', 'input', 'maxBuffer', 'stdio']);
+    assert.equal(request.maxBuffer, 16 * 1024 * 1024);
+    if (request.method === 'PUT') {
+      assert.deepEqual(request.args.slice(4), ['--method', 'PUT', '--input', '-', '--silent']);
+      assert.equal(typeof request.input, 'string');
     } else {
-      assert.deepEqual(args.slice(3), [`${root}/pulls/23/artifacts/checks`, '--method', 'PUT', '--input', '-', '--silent']);
-      const payload = JSON.parse(input as string) as { type?: unknown; body: string; commit_oid?: unknown };
-      assert.deepEqual(payload, { type: 'generic', body: payload.body, commit_oid: sha });
-      writes.push(payload.body);
+      assert.equal(request.args.length, 4);
+      assert.equal(request.input, null);
+      assert.ok(Object.hasOwn(responses, request.args[3]), `unexpected GET ${request.args[3]}`);
     }
   }
-  if (outcome !== 'completed') assert.equal(writes.length, 0, outcome);
-  else {
-    assert.equal(writes.length, 1, 'expected one PR report');
-    const reads = requests.slice(0, -1).map(([, args]) => args[3]);
-    assert.deepEqual(reads, Object.keys(responses));
+  const writes: ReplayWrite[] = [];
+  for (const request of state.requests) {
+    if (request.method !== 'PUT') continue;
+    if (typeof request.input !== 'string') throw new Error('artifact PUT must use stdin JSON');
+    const payload: unknown = JSON.parse(request.input);
+    if (!isArtifactPayload(payload)) throw new Error('artifact PUT payload must have type, body and commit_oid');
+    writes.push({ path: request.args[3], payload });
   }
-  return { outcome, body: writes[0] ?? '' };
+  for (const write of writes) {
+    assert.ok(
+      [`${root}/pulls/23/artifacts/checks`, `${root}/pulls/23/artifacts/demo`, `${root}/pulls/23/artifacts/tour`].includes(write.path),
+      `unexpected PUT ${write.path}`,
+    );
+    assert.equal(write.payload.commit_oid, sha);
+    assert.equal(typeof write.payload.body, 'string');
+    assert.ok(write.payload.body.length > 0);
+  }
+  if (outcome === 'completed') {
+    assert.deepEqual(
+      state.requests.map((request) => `${request.method} ${request.args[3]}`),
+      [
+        `GET ${root}/actions/runs/42/attempts/2/jobs?per_page=100`,
+        `GET ${root}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`,
+        `GET ${root}/pulls/23`,
+        `GET ${root}/pulls/23/files?per_page=100&page=1`,
+        `GET ${root}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`,
+        `GET ${root}/pulls/23`,
+        `PUT ${root}/pulls/23/artifacts/checks`,
+        `GET ${root}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`,
+        `GET ${root}/pulls/23`,
+        `PUT ${root}/pulls/23/artifacts/demo`,
+        `GET ${root}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`,
+        `GET ${root}/pulls/23`,
+        `PUT ${root}/pulls/23/artifacts/tour`,
+      ],
+    );
+    assert.equal(state.renderedInputs.length, 1);
+    assert.deepEqual(state.renderedInputs[0], {
+      repo: 'example/project',
+      number: 23,
+      sha,
+      base: baseSha,
+      files: defaultFiles,
+      total: 1,
+      runId: 42,
+      attempt: 2,
+    });
+    assert.deepEqual(
+      writes.map((write) => [write.path, write.payload.type]),
+      [
+        [`${root}/pulls/23/artifacts/checks`, 'generic'],
+        [`${root}/pulls/23/artifacts/demo`, 'embedded_html'],
+        [`${root}/pulls/23/artifacts/tour`, 'embedded_html'],
+      ],
+    );
+    assert.match(writes[1].payload.body, /content="42:2"/u);
+    assert.match(writes[2].payload.body, /content="42:2"/u);
+  }
+  if (outcome !== 'completed' && outcome !== 'report skipped') assert.equal(writes.length, 0, outcome);
+  return {
+    outcome,
+    body: writes[0]?.payload.body ?? '',
+    writes,
+    requests: state.requests,
+    rendered: state.renderedInputs,
+    tempFiles: state.tempFiles,
+  };
 }
 
 function workflowDocument(file: string, text: string): WorkflowMapping {
@@ -487,7 +974,7 @@ function workflowDocument(file: string, text: string): WorkflowMapping {
   return workflowValue(documents[0].children?.[1]?.children?.[0]) as WorkflowMapping;
 }
 
-function checkWorkflowAccess({ file, text }: { file: string; text: string }): Script | undefined {
+function checkWorkflowAccess({ file, text }: { file: string; text: string }): PrArtifactsAccess | undefined {
   const workflow = workflowDocument(file, text);
   const jobsValue = workflow.jobs;
   if (!isWorkflowMapping(jobsValue)) throw new Error(`${file} must define jobs`);
@@ -534,11 +1021,21 @@ function checkWorkflowAccess({ file, text }: { file: string; text: string }): Sc
     throw new Error(`${file} must run only the same-repository PR report job`);
   const [firstStep] = steps;
   if (!isWorkflowMapping(firstStep)) throw new Error(`${file} must use only bash and the workflow token`);
-  const { run, name: _stepName, ...options } = firstStep;
-  if (!isDeepStrictEqual(options, { shell: 'bash', env: { GH_TOKEN: '${{ github.token }}' } }))
+  const { run, name, shell, env, ...options } = firstStep;
+  if (
+    Object.keys(options).length !== 0 ||
+    name !== 'Update the PR checks report' ||
+    shell !== 'bash' ||
+    !isWorkflowMapping(env) ||
+    Object.keys(env).length !== 2 ||
+    env.GH_TOKEN !== '${{ github.token }}'
+  )
     throw new Error(`${file} must use only bash and the workflow token`);
+  const renderer = env.PR_ARTIFACTS_RENDERER;
+  if (typeof renderer !== 'string' || renderer.trim() === '' || renderer.includes('${{'))
+    throw new Error(`${file} must carry only the trusted renderer environment`);
   if (typeof run !== 'string') throw new Error(`${file} must run only the inline Node report`);
-  return checkReportScript(run);
+  return { script: checkReportScript(run), renderer };
 }
 
 async function audit(): Promise<AuditedWorkflow[]> {
@@ -1644,18 +2141,51 @@ const CASES: Case[] = [
       return 'a compliant file passes; a job without permissions, an unused write scope, an unpinned uses, an expression in a run body, inline permissions and every pnpm/action-setup version/missing case are each caught; gh issue create counts as using issues: write';
     },
   ],
+  [
+    'C232',
+    () => {
+      const fixture = (script: string): string =>
+        [
+          'name: 06. Run limit',
+          'jobs:',
+          '  check:',
+          '    runs-on: ubuntu-latest',
+          '    timeout-minutes: 5',
+          '    steps:',
+          '      - shell: bash',
+          '        run: |-',
+          ...script.split('\n').map((line) => `          ${line}`),
+        ].join('\n');
+      const atLimit = problemsOf(fixture('x'.repeat(21000)));
+      if (atLimit.runs.length !== 0) throw new Error(`a 21000-character run script must pass, got ${atLimit.runs.join(' | ')}`);
+      const overLimit = problemsOf(fixture('x'.repeat(21001)));
+      if (!overLimit.runs.some((problem) => problem.includes('21000') && problem.includes('21001')))
+        throw new Error(`a 21001-character run script must be reported with both lengths, got ${overLimit.runs.join(' | ')}`);
+      const multiline = problemsOf(fixture(['x'.repeat(20000), 'y'.repeat(1000)].join('\n')));
+      if (!multiline.runs.some((problem) => problem.includes('21001')))
+        throw new Error(`a multiline run script over the limit must be reported by its parsed length, got ${multiline.runs.join(' | ')}`);
+      return 'run scripts allow exactly 21000 characters and reject 21001 in inline and multiline YAML';
+    },
+  ],
   ...contractCases,
   [
     'C211',
     async () => {
       const results = await workflowAudit;
+      const rendererSource = (await readFile(join(ROOT, 'scripts/pr-artifacts/render.mjs'), 'utf8')).replaceAll('\r\n', '\n').trimEnd();
       const files = results.map((result) => result.file.split('/').at(-1));
       for (const retired of ['dependabot-auto-merge.yml', 'live-signal.yml', 'stale.yml']) {
         if (files.includes(retired)) throw new Error(`${retired} must stay removed`);
       }
       if (!results.some((result) => result.file === PR_ARTIFACTS)) throw new Error(`${PR_ARTIFACTS} is missing`);
-      for (const result of results) checkWorkflowAccess(result);
-      return 'only publish.yml may write contents and only the same-repository checks report may write PR artifacts';
+      for (const result of results) {
+        const access = checkWorkflowAccess(result);
+        if (result.file !== PR_ARTIFACTS) continue;
+        if (access === undefined) throw new Error(`${PR_ARTIFACTS} must run the inline Node report`);
+        if (access.renderer.replaceAll('\r\n', '\n').trimEnd() !== rendererSource)
+          throw new Error(`${PR_ARTIFACTS} PR_ARTIFACTS_RENDERER must match scripts/pr-artifacts/render.mjs`);
+      }
+      return 'only publish.yml may write contents and the PR workflow carries the synchronized trusted renderer';
     },
   ],
   [
@@ -1678,24 +2208,40 @@ const CASES: Case[] = [
         ['    steps:', '    steps:\n      - uses: actions/checkout@v4'],
         ["node <<'NODE'", "node pr.js\n          node <<'NODE'"],
         ["node <<'NODE'", "node <<'NODE'\n          require('./pr.js');"],
-        ["node <<'NODE'", "node <<'NODE'\n          api(`pulls/${number}/artifacts/checks`, {});"],
+        ["node <<'NODE'", "node <<'NODE'\n          api(`pulls/${number}/artifacts/merge`, {});"],
         ['/jobs?per_page=100', '/logs'],
         ['/jobs?per_page=100', '/artifacts'],
+        ['files?per_page=100&page=1', 'files?per_page=100&page=2'],
         ['head_repository.full_name == github.repository', 'head_repository.full_name != github.repository'],
         ['/artifacts/checks', '/merge'],
+        ['/artifacts/demo', '/merge'],
+        ['PR_ARTIFACTS_RENDERER: |', 'PR_ARTIFACTS_RENDERER_ALT: |'],
+        ['GH_TOKEN: ${{ github.token }}', 'GH_TOKEN: ${{ github.token }}\n          EXTRA_ENV: value'],
+        ['const MAX_FILES = 100;', 'const MAX_FILES = ${{ github.event.pull_request.title }};'],
+        ['const rendererFile = `${runnerTemp}/pr-artifacts-renderer-${process.pid}.mjs`;', 'const rendererFile = "/tmp/arbitrary.mjs";'],
+        [
+          'fileSystem.writeFileSync(rendererFile, rendererSource, "utf8");',
+          'fileSystem.writeFileSync("/tmp/arbitrary.mjs", rendererSource, "utf8");',
+        ],
+        ['const rendered = render({', 'const rendered = require("./pr.js").render({'],
+        ['type: "generic"', 'type: "embedded_html"'],
+        ['commit_oid: sha', 'commit_oid: number'],
+        ['args.push("--method", "PUT", "--input", "-", "--silent");', 'args.push("--method", "PUT", "--input", "-");'],
       ]) {
         const changed = text.replace(before, after);
         if (changed === text || !doesThrow(() => checkWorkflowAccess({ file: PR_ARTIFACTS, text: changed })))
           throw new Error(`pr-artifacts.yml must reject replacing ${before} with ${after}`);
       }
-      return 'alternate writers, triggers, permissions, checkout and external code are rejected';
+      return 'alternate writers, triggers, permissions, checkout, renderer drift, extra env and external code are rejected';
     },
   ],
   [
     'C229',
     async () => {
       const text = await readFile(join(ROOT, PR_ARTIFACTS), 'utf8');
-      const script = checkWorkflowAccess({ file: PR_ARTIFACTS, text }) as Script;
+      const access = checkWorkflowAccess({ file: PR_ARTIFACTS, text });
+      if (access === undefined) throw new Error(`${PR_ARTIFACTS} must run the inline Node report`);
+      const { script } = access;
       const checks = await readFile(join(ROOT, WORKFLOWS, 'check.yml'), 'utf8');
       const workflow = workflowValue(yamlParser.parse(checks).children?.[0]?.children?.[1]?.children?.[0]) as WorkflowMapping;
       assert.equal(workflow.name, '01. Checks');
@@ -1723,21 +2269,47 @@ const CASES: Case[] = [
       assert.match(success.body, /actions\/runs\/42\/attempts\/2/u);
       assert.match(success.body, /Run pnpm check \| 通过/u);
       assert.match(success.body, /Run pnpm e2e \| 通过/u);
+      assert.equal(success.writes.length, 3);
+      assert.deepEqual(
+        success.writes.map(({ path, payload }) => [path, payload.type, payload.commit_oid]),
+        [
+          ['repos/example/project/pulls/23/artifacts/checks', 'generic', 'a'.repeat(40)],
+          ['repos/example/project/pulls/23/artifacts/demo', 'embedded_html', 'a'.repeat(40)],
+          ['repos/example/project/pulls/23/artifacts/tour', 'embedded_html', 'a'.repeat(40)],
+        ],
+      );
+      assert.equal(success.rendered.length, 1);
+      assert.deepEqual(success.rendered[0], {
+        repo: 'example/project',
+        number: 23,
+        sha: 'a'.repeat(40),
+        base: 'b'.repeat(40),
+        files: [{ filename: 'src/app.ts', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' }],
+        total: 1,
+        runId: 42,
+        attempt: 2,
+      });
       const failed = steps.map((step) => (step.name === 'Run pnpm e2e' ? { ...step, conclusion: 'failure' } : step));
       const failure = replayReport(script, failed, { conclusion: 'failure' });
+      assert.equal(failure.writes.length, 3);
       assert.match(failure.body, /attempts\/2\) · 失败/u);
       assert.match(failure.body, /Run pnpm check \| 通过/u);
       assert.match(failure.body, /Run pnpm e2e \| 失败/u);
+      const repo = { id: 7, full_name: 'example/project' };
       const fork = { id: 8, full_name: 'fork/project' };
-      const other = 'b'.repeat(40);
+      const baseSha = 'b'.repeat(40);
+      const other = 'c'.repeat(40);
       const skippedChanges: ReplayChanges[] = [
         { run: { event: 'push' } },
         { run: { path: '.github/workflows/publish.yml' } },
         { run: { head_repository: fork } },
+        { run: { repository: fork } },
         { run: { pull_requests: [] } },
         { link: { head: { repo: fork, sha: 'a'.repeat(40) } } },
         { link: { head: { repo: { id: 7 }, sha: other } } },
-        { link: { base: { repo: fork } } },
+        { link: { base: { repo: fork, sha: baseSha } } },
+        { link: { base: { repo, sha: other } } },
+        { link: { base: { repo, sha: 'not-a-sha' } } },
         { job: { head_sha: other } },
         { job: { run_attempt: 1 } },
         { latest: { id: 43 } },
@@ -1746,24 +2318,44 @@ const CASES: Case[] = [
         { latest: { conclusion: 'failure' } },
         { pr: { state: 'closed' } },
         { pr: { number: 24 } },
-        { pr: { base: { repo: fork } } },
+        { pr: { base: { repo: fork, sha: baseSha } } },
+        { pr: { base: { repo, sha: other } } },
+        { pr: { base: { repo, sha: 'not-a-sha' } } },
+        { pr: { changed_files: -1 } },
+        { pr: { changed_files: '1' } },
         { pr: { head: { repo: fork, sha: 'a'.repeat(40) } } },
-        { pr: { head: { repo: { full_name: 'example/project' }, sha: other } } },
+        { pr: { head: { repo: { id: 7, full_name: 'example/project' }, sha: other } } },
       ];
       for (const changes of skippedChanges) {
         assert.equal(replayReport(script, steps, changes).outcome, 'report skipped', JSON.stringify(changes));
       }
-      const incompleteChanges: ReplayChanges[] = [{ jobs: { total_count: 2 } }, { runs: { total_count: 2 } }, { job: { steps: [] } }];
+      const file = { filename: 'src/app.ts', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' };
+      const incompleteChanges: ReplayChanges[] = [
+        { jobs: { total_count: 2 } },
+        { jobs: { total_count: 101 } },
+        { runs: { total_count: 2 } },
+        { runs: { total_count: 101 } },
+        { job: { steps: [] } },
+        { pr: { changed_files: 0 } },
+        { files: {} },
+        { files: Array.from({ length: 101 }, (_, index) => ({ ...file, filename: `src/${index}.ts` })) },
+        { files: [{ ...file, status: 'bogus' }] },
+        { files: [{ ...file, patch: 42 }] },
+        { files: [{ ...file, filename: '' }] },
+        { files: [{ ...file, additions: -1 }] },
+      ];
       for (const changes of incompleteChanges) {
-        assert.match(replayReport(script, steps, changes).outcome, /incomplete/iu);
+        assert.match(replayReport(script, steps, changes).outcome, /incomplete|exceed/iu, JSON.stringify(changes));
       }
-      return 'offline PR reports bind the current attempt and head, report failures, skip stale or foreign runs and reject missing data';
+      return 'offline PR reports bind head, base, attempt and files, report failures, skip stale or foreign runs and reject incomplete data';
     },
   ],
   [
     'C230',
     async () => {
-      const script = checkWorkflowAccess({ file: PR_ARTIFACTS, text: await readFile(join(ROOT, PR_ARTIFACTS), 'utf8') }) as Script;
+      const access = checkWorkflowAccess({ file: PR_ARTIFACTS, text: await readFile(join(ROOT, PR_ARTIFACTS), 'utf8') });
+      if (access === undefined) throw new Error(`${PR_ARTIFACTS} must run the inline Node report`);
+      const { script } = access;
       const replay: ReplayStep = { name: 'Run pnpm e2e', status: 'completed', conclusion: 'success' };
       const summary = (counts: string): ReplayStep => ({ ...replay, name: `E2E summary ${counts}` });
       const report = (steps: ReplayStep[], conclusion = 'success'): string => replayReport(script, steps, { conclusion }).body;
@@ -1800,7 +2392,13 @@ const CASES: Case[] = [
         [failed, summary('0/1/2')],
       ];
       for (const steps of invalidReports) {
-        unknown(report(steps));
+        if (steps.some((step) => Array.isArray(step.name))) {
+          const result = replayReport(script, steps);
+          assert.match(result.outcome, /incomplete/iu);
+          assert.equal(result.writes.length, 0);
+        } else {
+          unknown(report(steps));
+        }
       }
       for (const counts of ['1/1/1', '2/1/3', '0/2/1', '0/0/1', '0/1/10001']) unknown(report([failed, summary(counts)], 'failure'));
       const skipped = report([{ ...replay, ...timing, conclusion: 'skipped' }, valid], 'failure');
@@ -1812,6 +2410,30 @@ const CASES: Case[] = [
       const check: ReplayStep = { ...replay, ...timing, name: 'Run pnpm check', completed_at: '2026-12-17T02:00:03.500Z' };
       assert.match(report([check, replay, valid]), /Run pnpm check \| 通过 \| 5.5 秒/u);
       return 'PR-reported replay counts and step durations reject missing, ambiguous, inconsistent and untrusted data';
+    },
+  ],
+  [
+    'C233',
+    async () => {
+      const access = checkWorkflowAccess({ file: PR_ARTIFACTS, text: await readFile(join(ROOT, PR_ARTIFACTS), 'utf8') });
+      if (access === undefined) throw new Error(`${PR_ARTIFACTS} must run the inline Node report`);
+      const { script } = access;
+      const replay: ReplayStep = { name: 'Run pnpm e2e', status: 'completed', conclusion: 'success' };
+      const steps = [replay, { ...replay, name: 'E2E summary 1/1/1' }];
+      const stages: Array<{ stage: 'files' | 'checks' | 'demo'; writes: number }> = [
+        { stage: 'files', writes: 0 },
+        { stage: 'checks', writes: 1 },
+        { stage: 'demo', writes: 2 },
+      ];
+      const fields: Array<'head' | 'base' | 'attempt'> = ['head', 'base', 'attempt'];
+      for (const { stage, writes } of stages) {
+        for (const field of fields) {
+          const result = replayReport(script, steps, { mutation: { stage, field } });
+          assert.equal(result.outcome, 'report skipped', `${stage}/${field}`);
+          assert.equal(result.writes.length, writes, `${stage}/${field}`);
+        }
+      }
+      return 'each artifact PUT rechecks the current run and PR; head, base and attempt drift stop later writes';
     },
   ],
   [
@@ -1828,6 +2450,9 @@ const CASES: Case[] = [
       if (pnpmVersion === undefined) throw new Error('packageManager must pin pnpm');
       if (manifest.scripts?.quick !== 'pnpm check:types && pnpm lint')
         throw new Error('package quick must stay a focused type-check and lint command');
+      const checkScript = manifest.scripts?.check;
+      if (typeof checkScript !== 'string' || !checkScript.split(' && ').includes('node --test e2e/pr-artifacts/*.test.mjs'))
+        throw new Error('package check must run node --test e2e/pr-artifacts/*.test.mjs as its own gate');
       if (Object.hasOwn(manifest.scripts ?? {}, 'check:compat')) throw new Error('the duplicate compatibility entry must stay removed');
       const results = await workflowAudit;
       for (const result of results) {
