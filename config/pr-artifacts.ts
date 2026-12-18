@@ -303,10 +303,55 @@ function duration(step: JobStep | undefined): string {
   const elapsed = timestamp(step.completed_at) - timestamp(step.started_at);
   return elapsed >= 0 ? `${elapsed / 1000} 秒` : '—';
 }
+function uiSmokeStatus(): { label: string; link: string } {
+  const response = api(`actions/workflows/ui-smoke.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`);
+  if (
+    !isRecord(response) ||
+    !nonnegative(response.total_count) ||
+    !Array.isArray(response.workflow_runs) ||
+    response.workflow_runs.length !== response.total_count
+  )
+    throw 'Incomplete UI Smoke runs API response';
+  if (response.total_count > 100) throw 'UI Smoke runs API total_count exceeds the 100-run page limit';
+  const candidates: WorkflowRun[] = [];
+  for (const rawRun of response.workflow_runs) {
+    const candidate = readRun(rawRun);
+    if (!candidate) throw 'Incomplete UI Smoke runs API response';
+    if (
+      candidate.event === 'pull_request' &&
+      candidate.path === '.github/workflows/ui-smoke.yml' &&
+      candidate.headSha === sha &&
+      candidate.repository.id === repositoryId &&
+      candidate.repository.full_name === repo &&
+      candidate.headRepository.id === repositoryId &&
+      candidate.headRepository.full_name === repo &&
+      candidate.links.length === 1 &&
+      sameLink(candidate.links[0], expectedLink)
+    )
+      candidates.push(candidate);
+  }
+  if (!candidates.length) return { label: '待定（尚未创建）', link: `${server}/${repo}/commit/${sha}/checks` };
+  candidates.sort((left, right) => right.id - left.id || right.attempt - left.attempt);
+  const uiSmoke = candidates[0];
+  const link = `${server}/${repo}/actions/runs/${uiSmoke.id}/attempts/${uiSmoke.attempt}`;
+  if (uiSmoke.status !== 'completed') {
+    const label =
+      uiSmoke.status === 'in_progress'
+        ? '待定（进行中）'
+        : ['queued', 'requested', 'waiting', 'pending'].includes(uiSmoke.status)
+          ? '待定（排队中）'
+          : '待定';
+    return { label, link };
+  }
+  return { label: labels.get(uiSmoke.conclusion) ?? '未知', link };
+}
+const uiSmoke = uiSmokeStatus();
 const body = [
   '## 01. Checks',
   '',
   `[查看第 ${attempt} 次运行](${server}/${repo}/actions/runs/${id}/attempts/${attempt}) · ${labels.get(runConclusion) ?? '未知'}`,
+  '',
+  `独立 [03. UI Smoke](${uiSmoke.link}) · ${uiSmoke.label}`,
   '',
   `离线测试（PR 自报） · ${replayCounts()}`,
   '',

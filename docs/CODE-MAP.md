@@ -188,6 +188,9 @@
 |e2e/lib/run.ts|CaseEnvSpec、ReplayCaseResult、parseArgs、select、resolveCaseEnv、invokeCase、runReplayCase、formatLine|e2e/lib/cases.ts、e2e/lib/harness.ts、e2e/lib/recorder.ts|
 |e2e/live.ts|（无）|e2e/lib/harness.ts、e2e/lib/run.ts、src/errors.ts|
 |e2e/oracles/anysearch-private-matrix.test.ts|（无）|e2e/contracts/helpers/apply-host.ts|
+|e2e/pr-artifacts/checks-ui-smoke.test.mjs|（无）|config/build-pr-artifacts.ts|
+|e2e/pr-artifacts/long-patch.test.mjs|（无）|scripts/pr-artifacts/render.mjs|
+|e2e/pr-artifacts/native-interaction.test.mjs|（无）|scripts/pr-artifacts/render.mjs|
 |e2e/pr-artifacts/preview.test.mjs|（无）|scripts/pr-artifacts/preview.mjs、scripts/pr-artifacts/render.mjs|
 |e2e/pr-artifacts/render.test.mjs|（无）|scripts/pr-artifacts/render.mjs|
 |e2e/pr-artifacts/review.test.mjs|（无）|scripts/pr-artifacts/render.mjs|

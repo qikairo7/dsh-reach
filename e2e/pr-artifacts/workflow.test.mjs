@@ -13,6 +13,7 @@ const RUN_ID = 42;
 const ATTEMPT = 2;
 const NUMBER = 23;
 const RUNS = `${ROOT}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${SHA}&per_page=100`;
+const UI_RUNS = `${ROOT}/actions/workflows/ui-smoke.yml/runs?event=pull_request&head_sha=${SHA}&per_page=100`;
 const JOBS = `${ROOT}/actions/runs/${RUN_ID}/attempts/${ATTEMPT}/jobs?per_page=100`;
 const PR = `${ROOT}/pulls/${NUMBER}`;
 const FILES = `${ROOT}/pulls/${NUMBER}/files?per_page=100&page=1`;
@@ -81,6 +82,26 @@ function createSandbox({
             status: 'completed',
             conclusion: 'success',
             steps: steps(),
+          },
+        ],
+      };
+    }
+    if (path === UI_RUNS) {
+      const pull = { number: NUMBER, head: { sha: mutable.head, repo }, base: { sha: mutable.base, repo } };
+      return {
+        total_count: 1,
+        workflow_runs: [
+          {
+            id: 77,
+            run_attempt: 1,
+            head_sha: mutable.head,
+            status: 'completed',
+            conclusion: 'success',
+            event: 'pull_request',
+            path: '.github/workflows/ui-smoke.yml',
+            repository: repo,
+            head_repository: repo,
+            pull_requests: [pull],
           },
         ],
       };
@@ -244,6 +265,7 @@ test('workflow fetches bounded files, rechecks run and PR before every PUT, and 
     sandbox.requests.map((request) => `${request.isPut ? 'PUT' : 'GET'} ${request.path}`),
     [
       `GET ${JOBS}`,
+      `GET ${UI_RUNS}`,
       `GET ${RUNS}`,
       `GET ${PR}`,
       `GET ${FILES}`,
@@ -276,6 +298,10 @@ test('workflow fetches bounded files, rechecks run and PR before every PUT, and 
     ],
   );
   assert.match(sandbox.writes[0].payload.body, /actions\/runs\/42\/attempts\/2/u);
+  assert.match(
+    sandbox.writes[0].payload.body,
+    /独立 \[03\. UI Smoke\]\(https:\/\/example\.invalid\/example\/project\/actions\/runs\/77\/attempts\/1\) · 通过/u,
+  );
   assert.match(sandbox.writes[1].payload.body, /content="42:2"/u);
   assert.match(sandbox.writes[2].payload.body, /content="42:2"/u);
   for (const request of sandbox.requests.filter((item) => item.isPut)) {

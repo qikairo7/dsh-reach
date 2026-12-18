@@ -506,7 +506,7 @@ function checkReportScript(script: string): Script {
     'render',
   ]);
   const seenBindings = new Set<string>();
-  const allowedPushes = new Set(['args', 'links', 'jobs', 'steps', 'workflowRuns', 'files']);
+  const allowedPushes = new Set(['args', 'links', 'jobs', 'steps', 'workflowRuns', 'files', 'candidates']);
   const endpoints: Array<[string, number]> = [];
   const publishes: Array<{ path: string; type: string; body: string }> = [];
   let childProcessRequires = 0;
@@ -696,6 +696,7 @@ function checkReportScript(script: string): Script {
   assert.equal(apiWrappers, 1, 'report must publish through one checked wrapper');
   assert.deepEqual(endpoints, [
     ['actions/runs/${id}/attempts/${attempt}/jobs?per_page=100', 1],
+    ['actions/workflows/ui-smoke.yml/runs?event=pull_request&head_sha=${sha}&per_page=100', 1],
     ['actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100', 1],
     ['pulls/${number}', 1],
     ['pulls/${number}/files?per_page=100&page=1', 1],
@@ -804,6 +805,13 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
     head_repository: repo,
     pull_requests: [link],
   };
+  const uiSmokeRun = {
+    ...run,
+    id: 77,
+    run_attempt: 1,
+    conclusion: 'success',
+    path: '.github/workflows/ui-smoke.yml',
+  };
   const job = {
     name: 'check',
     run_id: 42,
@@ -816,12 +824,14 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
   const root = `repos/${repo.full_name}`;
   const event = { repository: repo, workflow_run: { ...run, pull_requests: [link], ...changes.run } };
   const jobsPath = `${root}/actions/runs/42/attempts/2/jobs?per_page=100`;
+  const uiRunsPath = `${root}/actions/workflows/ui-smoke.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`;
   const runsPath = `${root}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`;
   const prPath = `${root}/pulls/23`;
   const filesPath = `${root}/pulls/23/files?per_page=100&page=1`;
   const defaultFiles = [{ filename: 'src/app.ts', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' }];
   const responses: Record<string, unknown> = {
     [jobsPath]: { total_count: 1, jobs: [{ ...job, ...changes.job }], ...changes.jobs },
+    [uiRunsPath]: { total_count: 1, workflow_runs: [uiSmokeRun] },
     [runsPath]: {
       total_count: 1,
       workflow_runs: [{ ...run, ...changes.latest }],
@@ -921,6 +931,7 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
       state.requests.map((request) => `${request.method} ${request.args[3]}`),
       [
         `GET ${root}/actions/runs/42/attempts/2/jobs?per_page=100`,
+        `GET ${root}/actions/workflows/ui-smoke.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`,
         `GET ${root}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`,
         `GET ${root}/pulls/23`,
         `GET ${root}/pulls/23/files?per_page=100&page=1`,
@@ -2211,6 +2222,8 @@ const CASES: Case[] = [
         ["node <<'NODE'", "node <<'NODE'\n          api(`pulls/${number}/artifacts/merge`, {});"],
         ['/jobs?per_page=100', '/logs'],
         ['/jobs?per_page=100', '/artifacts'],
+        ['actions/workflows/ui-smoke.yml/runs?event=pull_request', 'actions/workflows/ui-smoke.yml/runs?event=push'],
+        ['actions/workflows/ui-smoke.yml/runs?event=pull_request', 'actions/workflows/other.yml/runs?event=pull_request'],
         ['files?per_page=100&page=1', 'files?per_page=100&page=2'],
         ['head_repository.full_name == github.repository', 'head_repository.full_name != github.repository'],
         ['/artifacts/checks', '/merge'],
@@ -2267,6 +2280,10 @@ const CASES: Case[] = [
       const steps = named.map(({ name }) => ({ name, conclusion: 'success' }));
       const success = replayReport(script, steps);
       assert.match(success.body, /actions\/runs\/42\/attempts\/2/u);
+      assert.match(
+        success.body,
+        /独立 \[03\. UI Smoke\]\(https:\/\/example\.invalid\/example\/project\/actions\/runs\/77\/attempts\/1\) · 通过/u,
+      );
       assert.match(success.body, /Run pnpm check \| 通过/u);
       assert.match(success.body, /Run pnpm e2e \| 通过/u);
       assert.equal(success.writes.length, 3);
