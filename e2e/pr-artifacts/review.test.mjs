@@ -272,7 +272,7 @@ test('real renderer output passes the artifact parser without executing page cod
   assert.ok(output.demo.sections.includes('按模块试用'));
   assert.ok(output.demo.items.includes('src/app.ts'));
   assert.equal(output.tour.title, 'PR 代码导览');
-  assert.ok(output.tour.sections.includes('真实文件'));
+  assert.ok(output.tour.sections.includes('src/app.ts'));
   assert.ok(output.tour.items.includes('src/app.ts'));
   assert.equal(output.demo.total, 1);
   assert.equal(output.demo.shown, 1);

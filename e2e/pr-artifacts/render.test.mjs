@@ -505,3 +505,132 @@ test('worst-case capped patches and long paths remain below 450 KB per page', ()
   assert.ok(Buffer.byteLength(tour, 'utf8') < LIMIT, `tour is ${Buffer.byteLength(tour, 'utf8')} bytes`);
   assert.ok(demoData.items.reduce((sum, item) => sum + decodePatch(item).length, 0) <= 60000);
 });
+
+test('redesigned workbench uses compact shared components, bounded source, and explicit no-script copy', async () => {
+  const source = await readFile(new URL('../../scripts/pr-artifacts/render.mjs', import.meta.url), 'utf8');
+  assert.ok(Buffer.byteLength(source, 'utf8') < 115 * 1024, `render.mjs is ${Buffer.byteLength(source, 'utf8')} bytes`);
+  const { demo, tour } = render(fixture({ total: 2 }));
+  for (const html of [demo, tour]) {
+    assert.match(html, /class="topbar"/u);
+    assert.match(html, /data-branch-mark/u);
+    assert.match(html, /data-topbar-repo/u);
+    assert.match(html, /data-topbar-revision/u);
+    assert.match(html, /--paper:#fffef9/u);
+    assert.match(html, /--ink:#191918/u);
+    assert.match(html, /--accent:#1f4fff/u);
+    assert.match(html, /1100px/u);
+    assert.match(html, /<noscript>[\s\S]*启用 JavaScript[\s\S]*<\/noscript>/u);
+    assert.match(html, /<details class="warning" data-truncation/u);
+    assert.doesNotMatch(html, /transition:\s*all/u);
+  }
+});
+
+test('network demo opens on left controls and interactive desktop/mobile circuit diagrams', () => {
+  const files = [
+    file({
+      filename: 'src/settings.ts',
+      additions: 4,
+      deletions: 1,
+      patch: [
+        '@@ -10,6 +10,9 @@',
+        ' export const DEFAULT_SETTINGS = {',
+        '   alpha: Object.freeze({',
+        "+    networkMode: 'auto',",
+        '   }),',
+        ' };',
+        "+const NETWORK_MODES = ['auto', 'direct', 'host'];",
+      ].join('\n'),
+    }),
+  ];
+  const { demo } = render(fixture({ files }));
+  assert.match(demo, /data-network-lab/u);
+  assert.match(demo, /class="network-layout"/u);
+  assert.match(demo, /data-network-diagram="desktop"/u);
+  assert.match(demo, /data-network-diagram="mobile"/u);
+  for (const mode of ['auto', 'direct', 'host']) {
+    assert.match(demo, new RegExp(`data-route="${mode}"`, 'u'));
+  }
+  assert.match(demo, /class="route-flow"/u);
+  assert.match(demo, /data-service="alpha"/u);
+  assert.match(demo, /data-net-service-option/u);
+  assert.match(demo, /data-network-result[^>]*aria-live="polite"/u);
+  assert.match(demo, /data-impact-app/u);
+  assert.match(demo, /data-impact-host/u);
+  assert.match(demo, /本地模拟/u);
+  assert.doesNotMatch(demo, /<select[^>]+data-net-service/u);
+  assert.match(demo, /data-route[^)]*data-active/u);
+});
+
+test('generic demo selects modules and renders real before/after code on the first screen', () => {
+  const files = [
+    file({
+      filename: 'src/core.ts',
+      additions: 2,
+      deletions: 1,
+      patch: '@@ -4,2 +4,3 @@\n const value = 1;\n-return value;\n+return value + 1;\n+export { value };',
+    }),
+    file({ filename: 'docs/NOTES.md', status: 'added', additions: 2, deletions: 0, patch: '@@ -0,0 +1,2 @@\n+# Notes\n+Details.' }),
+  ];
+  const { demo } = render(fixture({ files, total: 2 }));
+  assert.match(demo, /data-generic-lab/u);
+  assert.match(demo, /data-module-preview/u);
+  assert.match(demo, /data-module-preview-before/u);
+  assert.match(demo, /data-module-preview-after/u);
+  assert.match(demo, /data-module-result[^>]*aria-live="polite"/u);
+  assert.match(demo, /data-module-choice="core"/u);
+  assert.match(demo, /data-module-choice="docs"/u);
+  assert.match(demo, /return value \+ 1/u);
+  assert.match(demo, /class="code-line code-add"/u);
+  assert.match(demo, /class="code-line code-del"/u);
+});
+
+test('tour opens on file navigation and a readable diff workspace with next, previous, progress, and folded controls', () => {
+  const files = [
+    file({
+      filename: 'src/http.ts',
+      additions: 2,
+      deletions: 1,
+      patch: '@@ -1,2 +1,3 @@\n const old = true;\n-fetch(old)\n+fetchPinned(next)\n+return next;',
+    }),
+    file({ filename: 'src/settings.ts', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-const a = 1;\n+const networkMode = 1;' }),
+    file({ filename: 'docs/GUIDE.md', additions: 1, deletions: 0, patch: '@@ -1 +1 @@\n-old\n+guide' }),
+  ];
+  const { tour } = render(fixture({ files, total: 3 }));
+  assert.match(tour, /data-tour-workspace/u);
+  assert.match(tour, /data-tour-nav/u);
+  assert.match(tour, /data-tour-reader/u);
+  assert.match(tour, /class="tour-toolbar"/u);
+  assert.match(tour, /class="toolbar-progress"/u);
+  assert.match(tour, /data-change-summary/u);
+  assert.doesNotMatch(tour, /class="status-strip"/u);
+  assert.match(tour, /data-tour-reader-title[^>]*>src\/http\.ts/u);
+  assert.match(tour, /data-tour-prev/u);
+  assert.match(tour, /data-tour-next/u);
+  assert.match(tour, /data-tour-code/u);
+  assert.match(tour, /class="code-line code-add"/u);
+  assert.match(tour, /class="code-line code-del"/u);
+  assert.match(tour, /data-tour-filters[^>]*><summary>/u);
+  assert.doesNotMatch(tour, /<details[^>]*data-tour-filters[^>]*\sopen/u);
+  assert.match(tour, /data-progress-track/u);
+  assert.match(tour, /data-reset-progress/u);
+  assert.match(tour, /data-tour-item/u);
+  assert.match(tour, /data-reviewed/u);
+});
+
+test('shared motion tokens, mobile layout, reduced motion, and no-script fallback are present on both pages', () => {
+  const { demo, tour } = render(fixture());
+  for (const html of [demo, tour]) {
+    assert.match(html, /200ms/u);
+    assert.match(html, /cubic-bezier\(\.2,\.7,\.2,1\)/u);
+    assert.match(html, /@media\(max-width:720px\)/u);
+    assert.match(html, /@media\(prefers-reduced-motion:reduce\)/u);
+    assert.match(html, /animation:none!important/u);
+    assert.match(html, /transition:none!important/u);
+    assert.match(html, /min-height:44px/u);
+    assert.match(html, /appearance:none/u);
+    assert.match(html, /<noscript>[\s\S]*启用 JavaScript[\s\S]*<\/noscript>/u);
+  }
+  assert.match(demo, /data-network-diagram="desktop"/u);
+  assert.match(demo, /data-network-diagram="mobile"/u);
+  assert.match(demo, /@media\(max-width:720px\)\{[\s\S]*data-network-diagram="mobile"/u);
+});
