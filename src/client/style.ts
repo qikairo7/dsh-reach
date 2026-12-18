@@ -254,6 +254,7 @@ export const SETTINGS_STYLE = `
   overflow: hidden;
 }
 
+.dshws-subgroup[data-open='true'] .dshws-subgroup-inner,
 .dshws-global-advanced-body[data-open='true'] .dshws-global-advanced-inner {
   overflow: visible;
 }
@@ -578,6 +579,11 @@ export const SETTINGS_STYLE = `
 
   .dshws-field-control {
     justify-content: flex-end;
+  }
+
+  .dshws-field-control [role='menu'] {
+    right: 0;
+    left: auto;
   }
 
   .dshws-action {

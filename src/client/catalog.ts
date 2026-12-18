@@ -47,6 +47,16 @@ interface SettingsPresentationRow {
 
 const specByKey = new Map(SETTINGS_SPEC.map((spec) => [spec.key, spec]));
 
+const NETWORK_MODE_PRESENTATION: readonly SettingsPresentationRow[] = SETTINGS_SPEC.filter(
+  (spec) => spec.kind === 'enum' && spec.path.endsWith('.networkMode'),
+).map((spec) => ({
+  key: spec.key,
+  card: 'backends',
+  group: `backend:${spec.path.split('.')[0]}`,
+  level: 'advanced',
+  control: 'menu',
+}));
+
 const UI_PRESENTATION: readonly SettingsPresentationRow[] = [
   { key: 'searchMode', card: 'search', group: null, level: 'common', control: 'menu' },
   { key: 'fetchMode', card: 'fetch', group: null, level: 'common', control: 'menu' },
@@ -127,6 +137,7 @@ const UI_PRESENTATION: readonly SettingsPresentationRow[] = [
   { key: 'fallbackFailureClasses', card: 'routing', group: 'fallback', level: 'advanced', control: 'checkgroup' },
   { key: 'breakerFailureThreshold', card: 'routing', group: 'fallback', level: 'advanced', control: 'number' },
   { key: 'breakerCooldownMs', card: 'routing', group: 'fallback', level: 'advanced', control: 'number' },
+  ...NETWORK_MODE_PRESENTATION,
 ];
 
 export const SETTINGS_UI: SettingsRow[] = UI_PRESENTATION.map((row) => {

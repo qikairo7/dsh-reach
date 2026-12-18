@@ -10,7 +10,7 @@ import type { OperatorKind } from './shared.ts';
 export const EXA_PROVIDER_ID = 'exa';
 
 export interface ExaRouterSettings {
-  exa: { enabled?: boolean; apiKeyEnv?: string; baseURL: string };
+  exa: { enabled?: boolean; apiKeyEnv?: string; baseURL: string; networkMode?: string };
   languageRouting?: boolean;
   requestTimeoutMs: number;
   maxSnippetChars: number;
@@ -93,6 +93,7 @@ async function mcpPost(
     assertPublic: true,
     maxBytes: EXA_MCP_MAX_BYTES,
     lookup: async (hostname) => (await resolveAllAddresses(hostname)).filter((entry) => entry.family === 4),
+    networkMode: settings.exa.networkMode,
   });
 }
 

@@ -41,6 +41,7 @@ interface ProviderRequestOptions {
 
 export interface ProviderOperationOptions<T> {
   readonly settings: { readonly requestTimeoutMs: number };
+  readonly networkMode?: string;
   readonly provider: string;
   readonly operation: string;
   readonly url: string;
@@ -157,6 +158,7 @@ export async function hasCredential(resolveKey: KeyLookup, config: CredentialChe
 
 export async function providerOperation<T>({
   settings,
+  networkMode,
   provider,
   operation,
   url,
@@ -171,6 +173,7 @@ export async function providerOperation<T>({
   const options = {
     timeoutMs: settings.requestTimeoutMs,
     ...(isFetch === true ? { timeoutCode: 'WEB_FETCH_TIMEOUT' } : {}),
+    ...(networkMode === undefined ? {} : { networkMode }),
     provider,
     operation: label,
     ...request,

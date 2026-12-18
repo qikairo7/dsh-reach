@@ -1,3 +1,5 @@
+import { SETTINGS_SPEC } from './settings.ts';
+
 export interface ProviderUsageReading {
   readonly remaining: number;
   readonly at: number;
@@ -65,6 +67,11 @@ interface CachedQuotaVersion {
 }
 
 const QUOTA_CACHE_VERSION_RETENTION_MS = 60_000;
+const QUOTA_CACHE_NETWORK_MODES = (() => {
+  const spec = SETTINGS_SPEC.find((candidate) => candidate.kind === 'enum' && candidate.path.endsWith('.networkMode'));
+  if (spec === undefined || spec.kind !== 'enum') throw new TypeError('missing networkMode setting spec');
+  return spec.values;
+})();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
@@ -91,8 +98,8 @@ export function utcMonthKey(now: number): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-export function slotQuotaCacheKey(providerId: string, slot: number, fingerprint: string): string {
-  return `${providerId}|slot${slot}|${fingerprint.slice(0, 16)}`;
+export function slotQuotaCacheKey(providerId: string, slot: number, fingerprint: string, networkMode?: string): string {
+  return `${providerId}|slot${slot}|${fingerprint.slice(0, 16)}|${networkMode ?? 'auto'}`;
 }
 
 const readings: Map<string, ProviderUsageReading> = new Map();
@@ -315,11 +322,24 @@ function invalidateQuotaCaches(reservation: QuotaReservation, now: number): void
       invalidateQuotaCache(cacheKey, now);
     }
   }
+  if (identityParts.length >= 3 && identityParts[2] !== '') {
+    const [family, baseURL, fingerprint] = identityParts;
+    if (family !== undefined && baseURL !== undefined && fingerprint !== undefined) {
+      const providers = new Set([family, ...(family === 'zhihu' ? ['zhihu-site'] : [])]);
+      for (const providerId of providers) {
+        for (const networkMode of QUOTA_CACHE_NETWORK_MODES) {
+          invalidateQuotaCache(`${providerId}|${baseURL}|${fingerprint}|${networkMode}`, now);
+        }
+      }
+    }
+  }
   if (identityParts.length >= 3 && identityParts[2].length >= 16) {
     const providers = new Set([identityParts[0], ...(identityParts[0] === 'zhihu' ? ['zhihu-site'] : [])]);
     for (const providerId of providers) {
       for (let slot = 1; slot <= 8; slot += 1) {
-        invalidateQuotaCache(slotQuotaCacheKey(providerId, slot, identityParts[2]), now);
+        for (const networkMode of QUOTA_CACHE_NETWORK_MODES) {
+          invalidateQuotaCache(slotQuotaCacheKey(providerId, slot, identityParts[2], networkMode), now);
+        }
       }
     }
   }

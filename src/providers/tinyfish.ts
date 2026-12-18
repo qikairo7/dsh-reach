@@ -26,6 +26,7 @@ export interface TinyFishRouterSettings {
     apiKeyEnv?: string;
     baseURL: string;
     fetchBaseURL: string;
+    networkMode?: string;
   };
   languageRouting?: boolean;
   requestTimeoutMs: number;
@@ -146,6 +147,7 @@ export class TinyFishProvider {
     return providerOperation({
       settings,
       provider: 'TinyFish',
+      networkMode: config.networkMode,
       operation: 'search',
       url: searchEndpoint(config.baseURL, params),
       request: { method: 'GET', headers: tinyfishHeaders(apiKey, false), signal },
@@ -161,6 +163,7 @@ export class TinyFishProvider {
     return providerOperation({
       settings,
       provider: 'TinyFish',
+      networkMode: config.networkMode,
       operation: 'fetch',
       isFetch: true,
       url: joinURL(config.fetchBaseURL, '/'),

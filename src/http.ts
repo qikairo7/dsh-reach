@@ -216,6 +216,33 @@ interface RequestOptions {
   maxBytes?: number;
   tooLargeCode?: string;
   lookup?: (hostname: string) => Promise<readonly LookupEntry[]>;
+  networkMode?: string | undefined;
+}
+
+function withAbortSignal<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    let pending: Promise<T>;
+    try {
+      pending = run();
+    } catch (error) {
+      signal.removeEventListener('abort', onAbort);
+      reject(error);
+      return;
+    }
+    pending.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 export async function requestJSON<T = unknown>(
@@ -237,31 +264,86 @@ export async function requestJSON<T = unknown>(
     maxBytes,
     tooLargeCode,
     lookup,
+    networkMode,
   } = options;
 
-  let addresses: Array<{ address: string; family: number }> | undefined;
-  if (assertPublic) {
-    if (!isHTTPURL(url)) {
-      throw new ProviderRequestError(`${provider} ${operation} requires an absolute HTTP(S) URL`, {
+  if (networkMode !== undefined && networkMode !== 'auto' && networkMode !== 'direct' && networkMode !== 'host') {
+    throw new ProviderRequestError('invalid networkMode', {
+      provider,
+      operation,
+      code: 'WEB_PROVIDER_ERROR',
+    });
+  }
+  const transport = networkMode ?? 'auto';
+
+  const timeoutController = new AbortController();
+  const deadlineError = (error: unknown): ProviderRequestError | undefined => {
+    if (signal?.aborted === true) {
+      return new ProviderRequestError(`${provider} ${operation} aborted`, {
         provider,
         operation,
-        code: 'WEB_INVALID_URL',
+        code: 'WEB_ABORTED',
+        cause: signal.reason ?? error,
       });
     }
+    if (timeoutController.signal.aborted) {
+      return new ProviderRequestError(`${provider} ${operation} timed out after ${timeoutMs} ms`, {
+        provider,
+        operation,
+        code: timeoutCode,
+        cause: error,
+      });
+    }
+    return undefined;
+  };
+
+  let addresses: Array<{ address: string; family: number }> | undefined;
+  if ((assertPublic || transport === 'direct') && !isHTTPURL(url)) {
+    throw new ProviderRequestError(`${provider} ${operation} requires an absolute HTTP(S) URL`, {
+      provider,
+      operation,
+      code: 'WEB_INVALID_URL',
+    });
+  }
+  if (assertPublic && transport !== 'direct') {
     addresses = await assertPublicHttpUrl(url, lookup === undefined ? {} : { lookup });
   }
 
-  const timeoutController = new AbortController();
   const timer = setTimeout(() => {
     timeoutController.abort(new DOMException(`${provider} ${operation} timed out after ${timeoutMs} ms`, 'TimeoutError'));
   }, timeoutMs);
   const requestSignal = signal === undefined ? timeoutController.signal : AbortSignal.any([signal, timeoutController.signal]);
 
+  if (transport === 'direct') {
+    try {
+      addresses = await withAbortSignal(
+        () =>
+          assertPublicHttpUrl(url, {
+            ...(lookup === undefined ? {} : { lookup }),
+            env: {},
+          }),
+        requestSignal,
+      );
+    } catch (error) {
+      clearTimeout(timer);
+      const failure = deadlineError(error);
+      if (failure !== undefined) throw failure;
+      throw error;
+    }
+  }
+
   let response: Response;
   try {
     const requestHeaders = { accept: 'application/json', ...headers };
     const requestBody = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
-    if (addresses !== undefined && addresses.length > 0) {
+    if (transport === 'direct' || (transport === 'auto' && addresses !== undefined && addresses.length > 0)) {
+      if (addresses === undefined || addresses.length === 0) {
+        throw new ProviderRequestError(`${provider} ${operation} direct transport requires validated public addresses`, {
+          provider,
+          operation,
+          code: 'WEB_PRIVATE_URL',
+        });
+      }
       const pinned = await fetchPinned(url, {
         addresses,
         headers: requestHeaders,
@@ -282,22 +364,8 @@ export async function requestJSON<T = unknown>(
     }
   } catch (error) {
     clearTimeout(timer);
-    if (signal?.aborted === true) {
-      throw new ProviderRequestError(`${provider} ${operation} aborted`, {
-        provider,
-        operation,
-        code: 'WEB_ABORTED',
-        cause: signal.reason ?? error,
-      });
-    }
-    if (timeoutController.signal.aborted) {
-      throw new ProviderRequestError(`${provider} ${operation} timed out after ${timeoutMs} ms`, {
-        provider,
-        operation,
-        code: timeoutCode,
-        cause: error,
-      });
-    }
+    const failure = deadlineError(error);
+    if (failure !== undefined) throw failure;
     throw new ProviderRequestError(`${provider} ${operation} request failed: ${errorMessage(error)}`, {
       provider,
       operation,

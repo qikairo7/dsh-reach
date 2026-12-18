@@ -173,10 +173,12 @@ export async function fetchKeenableMonthlyUsage({
   apiKey,
   now,
   signal,
+  networkMode,
 }: {
   readonly apiKey: string;
   readonly now: number;
   readonly signal?: AbortSignal;
+  readonly networkMode?: string;
 }): Promise<unknown> {
   const window = keenableUtcMonthWindow(now);
   const url = `${KEENABLE_OFFICIAL_BASE_URL}/v1/usage?from=${window.from}&to=${window.to}`;
@@ -188,6 +190,7 @@ export async function fetchKeenableMonthlyUsage({
     provider: 'Keenable',
     operation: 'usage',
     redirect: 'error',
+    ...(networkMode === undefined ? {} : { networkMode }),
   });
   return data;
 }
@@ -195,9 +198,11 @@ export async function fetchKeenableMonthlyUsage({
 export async function fetchKeenableBilling({
   apiKey,
   signal,
+  networkMode,
 }: {
   readonly apiKey: string;
   readonly signal?: AbortSignal;
+  readonly networkMode?: string;
 }): Promise<unknown> {
   const { data } = await requestJSON(`${KEENABLE_OFFICIAL_BASE_URL}/v1/billing`, {
     method: 'GET',
@@ -207,6 +212,7 @@ export async function fetchKeenableBilling({
     provider: 'Keenable',
     operation: 'billing',
     redirect: 'error',
+    ...(networkMode === undefined ? {} : { networkMode }),
   });
   return data;
 }

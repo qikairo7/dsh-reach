@@ -20,7 +20,7 @@ import {
 export const FIRECRAWL_PROVIDER_ID = 'firecrawl';
 
 export interface FirecrawlRouterSettings {
-  firecrawl: { enabled?: boolean; apiKeyEnv?: string; baseURL: string };
+  firecrawl: { enabled?: boolean; apiKeyEnv?: string; baseURL: string; networkMode?: string };
   languageRouting?: boolean;
   requestTimeoutMs: number;
   maxSnippetChars: number;
@@ -123,6 +123,7 @@ export class FirecrawlProvider {
     return providerOperation({
       settings,
       provider: 'Firecrawl',
+      networkMode: config.networkMode,
       operation: 'search',
       anonymous: true,
       url: joinURL(config.baseURL, '/v2/search'),
@@ -140,6 +141,7 @@ export class FirecrawlProvider {
     return providerOperation({
       settings,
       provider: 'Firecrawl',
+      networkMode: config.networkMode,
       operation: 'fetch',
       isFetch: true,
       anonymous: true,

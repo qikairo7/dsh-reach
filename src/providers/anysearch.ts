@@ -22,6 +22,7 @@ interface AnySearchSettings {
     tag?: string;
     zone?: 'auto' | 'cn' | 'intl';
     cleanContent?: boolean;
+    networkMode?: string;
   };
   languageRouting?: boolean;
   requestTimeoutMs: number;
@@ -125,6 +126,7 @@ export class AnySearchProvider {
       baseURL: config.baseURL,
       timeoutMs: Math.max(settings.requestTimeoutMs ?? 0, ANYSEARCH_HTTP_TIMEOUT_MS),
       resolveApiKey: async () => undefined,
+      networkMode: config.networkMode,
     });
   }
 

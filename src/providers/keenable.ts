@@ -28,7 +28,7 @@ import {
 export const KEENABLE_PROVIDER_ID = 'keenable';
 
 export interface KeenableRouterSettings {
-  keenable: { enabled?: boolean; apiKeyEnv?: string; baseURL: string };
+  keenable: { enabled?: boolean; apiKeyEnv?: string; baseURL: string; networkMode?: string };
   languageRouting?: boolean;
   requestTimeoutMs: number;
   maxSnippetChars: number;
@@ -48,6 +48,7 @@ interface KeenableCallOptions<T> {
   isFetch?: boolean;
   apiKey?: string;
   redirect: 'error' | 'follow';
+  networkMode?: string;
   map: (data: unknown) => T;
 }
 
@@ -86,6 +87,7 @@ async function callKeenable<T>({
   isFetch,
   apiKey,
   redirect,
+  networkMode,
   map,
 }: KeenableCallOptions<T>): Promise<T> {
   const headers: Record<string, string> = {
@@ -97,6 +99,7 @@ async function callKeenable<T>({
   return providerOperation<T>({
     settings,
     provider: 'Keenable',
+    networkMode,
     operation,
     label,
     isFetch,
@@ -193,6 +196,7 @@ export class KeenableProvider {
       label: 'Keenable search',
       apiKey,
       redirect: apiKey === undefined ? 'follow' : 'error',
+      networkMode: config.networkMode,
       map: (data) => onlyDomainSources(mapKeenableSearch(data, settings.maxSnippetChars), syntax.site),
     });
     if (isRecord(result)) this.onUsage?.(result.usage, observed);
@@ -218,6 +222,7 @@ export class KeenableProvider {
       isFetch: true,
       apiKey,
       redirect: apiKey === undefined ? 'follow' : 'error',
+      networkMode: config.networkMode,
       map: (data) => {
         const page = isRecord(data) && Array.isArray(data.results) ? data.results[0] : undefined;
         if (page === null || typeof page !== 'object') throw webError('response.results has no page', 'WEB_INVALID_RESPONSE');
