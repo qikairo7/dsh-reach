@@ -36,7 +36,24 @@ interface BrowserComputedStyle {
   readonly fontWeight: string;
   readonly boxSizing: string;
   readonly transitionDuration: string;
+  readonly animationDuration: string;
   readonly outlineStyle: string;
+}
+
+interface MotionReport {
+  readonly rootPresent: boolean;
+  readonly moving: number;
+  readonly rowTransition: number;
+  readonly detailAnimation: number;
+  readonly controls: {
+    readonly rows: number;
+    readonly choices: number;
+    readonly details: number;
+    readonly cloudSwitch: number;
+    readonly searchTabs: number;
+    readonly advancedToggle: number;
+    readonly advancedBody: number;
+  };
 }
 
 declare const document: BrowserDocument;
@@ -273,6 +290,81 @@ async function openGlobalAdvanced(page: Page): Promise<void> {
   await ensureVisible(page, '.dshws-global-advanced-body');
 }
 
+async function motionReportOf(page: Page): Promise<MotionReport> {
+  return page.evaluate(() => {
+    const root = document.querySelector('[data-page="settings"]');
+    if (root === null) {
+      return {
+        rootPresent: false,
+        moving: 0,
+        rowTransition: 0,
+        detailAnimation: 0,
+        controls: {
+          rows: 0,
+          choices: 0,
+          details: 0,
+          cloudSwitch: 0,
+          searchTabs: 0,
+          advancedToggle: 0,
+          advancedBody: 0,
+        },
+      };
+    }
+    const rows = root.querySelectorAll('[data-service-row]');
+    const details = root.querySelectorAll('[data-service-detail]');
+    return {
+      rootPresent: true,
+      moving: [root, ...root.querySelectorAll('*')].filter((element) =>
+        [getComputedStyle(element).transitionDuration, getComputedStyle(element).animationDuration].some((value) =>
+          value.split(',').some((part) => Number.parseFloat(part.trim()) > 0),
+        ),
+      ).length,
+      rowTransition: rows.reduce((maximum, element) => {
+        const durations = getComputedStyle(element)
+          .transitionDuration.split(',')
+          .map((value) => Number.parseFloat(value.trim()));
+        return durations.reduce((current, value) => (Number.isFinite(value) ? Math.max(current, value) : current), maximum);
+      }, 0),
+      detailAnimation: details.reduce((maximum, element) => {
+        const durations = getComputedStyle(element)
+          .animationDuration.split(',')
+          .map((value) => Number.parseFloat(value.trim()));
+        return durations.reduce((current, value) => (Number.isFinite(value) ? Math.max(current, value) : current), maximum);
+      }, 0),
+      controls: {
+        rows: rows.length,
+        choices: root.querySelectorAll('[data-service-choice]').length,
+        details: details.length,
+        cloudSwitch: root.querySelectorAll('[data-field="cloudFetchEnabled"] [role="switch"]').length,
+        searchTabs: root.querySelectorAll('[data-field="searchMode"] [role="tab"]').length,
+        advancedToggle: root.querySelectorAll('.dshws-global-advanced-toggle').length,
+        advancedBody: root.querySelectorAll('.dshws-global-advanced-body').length,
+      },
+    };
+  });
+}
+
+function motionControlsPresent(report: MotionReport): boolean {
+  return (
+    report.rootPresent &&
+    report.controls.rows > 0 &&
+    report.controls.choices > 0 &&
+    report.controls.details > 0 &&
+    report.controls.cloudSwitch > 0 &&
+    report.controls.searchTabs > 0 &&
+    report.controls.advancedToggle > 0 &&
+    report.controls.advancedBody > 0
+  );
+}
+
+function normalMotionOk(report: MotionReport): boolean {
+  return motionControlsPresent(report) && report.rowTransition > 0 && report.detailAnimation > 0;
+}
+
+function reducedMotionOk(report: MotionReport): boolean {
+  return motionControlsPresent(report) && report.moving === 0;
+}
+
 const ADVANCED_TAB_LABELS = { search: '搜索选项', fetch: '阅读选项', routing: '来源顺序与重试' };
 
 async function openCard(page: Page, card: keyof typeof ADVANCED_TAB_LABELS): Promise<void> {
@@ -458,7 +550,8 @@ try {
     const hostProbe = await context.newPage();
     let hostUnpolluted = false;
     let themeAdapted = false;
-    let reducedMotionOk = false;
+    let normalMotionPassed = false;
+    let reducedMotionPassed = false;
     let hoverChanges = false;
     let focusRingVisible = false;
     try {
@@ -474,6 +567,7 @@ try {
       const hostBefore = await hostStyleOf();
       await enterSettings(hostProbe);
       hostUnpolluted = hostBefore !== null && hostBefore === (await hostStyleOf());
+      normalMotionPassed = normalMotionOk(await motionReportOf(page));
       const darkContext = await browser.newContext({ locale: 'zh-CN', colorScheme: 'dark', reducedMotion: 'reduce' });
       try {
         const darkPage = await darkContext.newPage();
@@ -484,10 +578,8 @@ try {
           if (pageElement === null) throw new Error('settings page element is missing');
           return getComputedStyle(pageElement).color !== lightColor;
         }, surface.pageColor);
-        reducedMotionOk = await darkPage.evaluate(() => {
-          const detail = document.querySelector('[data-service-detail]');
-          return detail !== null && getComputedStyle(detail).transitionDuration === '0s';
-        });
+        await openGlobalAdvanced(darkPage);
+        reducedMotionPassed = reducedMotionOk(await motionReportOf(darkPage));
       } finally {
         await darkContext.close();
       }
@@ -511,8 +603,8 @@ try {
         '甲 样式与主题',
         hostUnpolluted ? 1 : 0,
         themeAdapted ? 1 : 0,
-        reducedMotionOk ? 1 : 0,
-        `悬停背景变化=${hoverChanges}，键盘焦点环=${focusRingVisible}，均为真才通过`,
+        reducedMotionPassed ? 1 : 0,
+        `悬停背景变化=${hoverChanges}，键盘焦点环=${focusRingVisible}，普通动效=${normalMotionPassed}，减少动效=${reducedMotionPassed}，均为真才通过`,
       ),
     );
     const passed =
@@ -528,7 +620,8 @@ try {
       surface.pressedChoices === 1 &&
       hostUnpolluted &&
       themeAdapted &&
-      reducedMotionOk &&
+      normalMotionPassed &&
+      reducedMotionPassed &&
       hoverChanges &&
       focusRingVisible;
     console.log(
