@@ -37,13 +37,83 @@ function footer(html) {
   return /<footer class="footer">([\s\S]*?)<\/footer>/u.exec(html)?.[1] ?? '';
 }
 
+function embeddedTagBlocks(html, tagName) {
+  const source = html.toLowerCase();
+  const name = tagName.toLowerCase();
+  const blocks = [];
+  let cursor = 0;
+  while (cursor < source.length) {
+    const open = source.indexOf(`<${name}`, cursor);
+    if (open === -1) break;
+    const attributesStart = open + name.length + 1;
+    const boundary = source[attributesStart] ?? '';
+    if (boundary !== '>' && boundary !== '/' && boundary.trim() !== '') {
+      cursor = attributesStart;
+      continue;
+    }
+    const openEnd = source.indexOf('>', attributesStart);
+    if (openEnd === -1) break;
+    const closeStart = source.indexOf(`</${name}`, openEnd + 1);
+    if (closeStart === -1) break;
+    const closeEnd = source.indexOf('>', closeStart + name.length + 2);
+    if (closeEnd === -1) break;
+    blocks.push({
+      attributes: html.slice(attributesStart, openEnd),
+      content: html.slice(openEnd + 1, closeStart),
+      start: open,
+      end: closeEnd + 1,
+    });
+    cursor = closeEnd + 1;
+  }
+  return blocks;
+}
+
 function styleText(html) {
-  return [...html.matchAll(/<style>([\s\S]*?)<\/style>/gu)].map((match) => match[1]).join('\n');
+  return embeddedTagBlocks(html, 'style')
+    .map((block) => block.content)
+    .join('\n');
 }
 
 function visibleMarkup(html) {
-  return html.replace(/<style>[\s\S]*?<\/style>/gu, '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gu, '');
+  const blocks = ['style', 'script'].flatMap((name) => embeddedTagBlocks(html, name)).sort((left, right) => left.start - right.start);
+  const parts = [];
+  let cursor = 0;
+  for (const block of blocks) {
+    if (block.start < cursor) continue;
+    parts.push(html.slice(cursor, block.start));
+    cursor = block.end;
+  }
+  parts.push(html.slice(cursor));
+  return parts.join('');
 }
+
+function scriptBlocks(html) {
+  return embeddedTagBlocks(html, 'script');
+}
+
+test('styleText reads mixed-case style blocks without matching longer tag names', () => {
+  const markup = '<styles>keep</styles><StYlE>.leaked{display:block}</sTyLe >';
+  assert.equal(styleText(markup), '.leaked{display:block}');
+});
+
+test('visibleMarkup excludes mixed-case style and script blocks without dropping similar names', () => {
+  const markup =
+    '<styles>keep</styles><StYlE>.leaked{display:block}</sTyLe ><ScRiPt type="application/json">{"css":"leak"}</sCrIpT><ScRiPt>paintDiff()</sCrIpT ><main>visible</main>';
+  assert.equal(visibleMarkup(markup), '<styles>keep</styles><main>visible</main>');
+});
+
+test('scriptBlocks reads mixed-case script attributes and bodies without matching longer tag names', () => {
+  const markup =
+    '<scripture>keep</scripture><ScRiPt type="application/json" id="render-data">{"ok":true}</sCrIpT><ScRiPt>paintDiff()</sCrIpT >';
+  const scripts = scriptBlocks(markup);
+  assert.deepEqual(
+    scripts.map(({ attributes, content }) => [attributes.trim(), content]),
+    [
+      ['type="application/json" id="render-data"', '{"ok":true}'],
+      ['', 'paintDiff()'],
+    ],
+  );
+});
 
 test('both page footers show the real PR number', () => {
   const { demo, tour } = render(fixture());
@@ -129,7 +199,7 @@ test('diff viewer updates per-side line counts for the selected file', () => {
   const { demo } = render(fixture());
   assert.match(demo, /<span data-diff-before-count>1 行删除<\/span>/u);
   assert.match(demo, /<span data-diff-after-count>3 行新增<\/span>/u);
-  const script = [...demo.matchAll(/<script>([\s\S]*?)<\/script>/gu)][0]?.[1] ?? '';
+  const script = scriptBlocks(demo).find((block) => block.attributes.trim() === '')?.content ?? '';
   const paint = /function paintDiff\(item\)\{([\s\S]*?)\nvar pickButtons=/u.exec(script)?.[1] ?? '';
   assert.match(paint, /data-diff-before-count[\s\S]*item\.deletions\+' 行删除'/u);
   assert.match(paint, /data-diff-after-count[\s\S]*item\.additions\+' 行新增'/u);
@@ -138,11 +208,11 @@ test('diff viewer updates per-side line counts for the selected file', () => {
 test('interaction script stays syntactically valid and self-contained', () => {
   const { demo, tour } = render(fixture());
   for (const html of [demo, tour]) {
-    const scripts = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gu)];
+    const scripts = scriptBlocks(html);
     assert.equal(scripts.length, 2);
-    assert.match(scripts[0][1], /application\/json/u);
-    assert.doesNotThrow(() => JSON.parse(scripts[0][2]));
-    assert.doesNotThrow(() => new Function(scripts[1][2]));
-    assert.doesNotMatch(scripts[1][2], /\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|eval|Function)\b/u);
+    assert.match(scripts[0].attributes, /application\/json/u);
+    assert.doesNotThrow(() => JSON.parse(scripts[0].content));
+    assert.doesNotThrow(() => new Function(scripts[1].content));
+    assert.doesNotMatch(scripts[1].content, /\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|eval|Function)\b/u);
   }
 });
