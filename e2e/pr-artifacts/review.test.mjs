@@ -220,6 +220,53 @@ test('successful review returns compact JSON with verified identity and real pag
   assert.equal(output.grantsAuthority, false);
 });
 
+test('workflow_run pull request links accept only the exact compact GitHub repository shape', async () => {
+  const compact = { id: 1495172634, url: `https://api.github.com/repos/${REPO}`, name: 'dsh-reach' };
+  const link = workflowRun().pull_requests[0];
+  const compactRun = workflowRun({
+    pull_requests: [
+      {
+        ...link,
+        head: { ...link.head, repo: compact },
+        base: { ...link.base, repo: { ...compact } },
+      },
+    ],
+  });
+  const accepted = await invoke({ responses: fixture({ run: compactRun }) });
+  assert.equal(accepted.exitCode, 0, accepted.stderr);
+
+  const invalidRepos = [
+    { ...compact, id: 1 },
+    { ...compact, url: `https://api.github.com/repos/fork/dsh-reach` },
+    { ...compact, name: 'fork' },
+    { id: compact.id, name: compact.name },
+    { id: compact.id, url: compact.url },
+    { ...compact, full_name: 'fork/dsh-reach' },
+  ];
+  for (const repo of invalidRepos) {
+    const run = workflowRun({
+      pull_requests: [
+        {
+          ...link,
+          head: { ...link.head, repo },
+          base: { ...link.base, repo: { ...compact } },
+        },
+      ],
+    });
+    const result = await invoke({ responses: fixture({ run }) });
+    assert.notEqual(result.exitCode, 0, JSON.stringify(repo));
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /拒审/u);
+  }
+
+  const strictPull = await invoke({
+    responses: fixture({ pull: { head: { sha: SHA, repo: compact } } }),
+  });
+  assert.notEqual(strictPull.exitCode, 0);
+  assert.equal(strictPull.stdout, '');
+  assert.match(strictPull.stderr, /拒审/u);
+});
+
 test('real renderer output passes the artifact parser without executing page code', async () => {
   const run = workflowRun({
     id: 50193766762,
@@ -282,11 +329,41 @@ test('real renderer output passes the artifact parser without executing page cod
   assert.equal(output.grantsAuthority, false);
 });
 
+test('render-data rejects ambiguous or non-canonical script end tags', async () => {
+  const base = page('demo');
+  const renderOpen = '<script type="application/json" id="render-data">';
+  const renderStart = base.indexOf(renderOpen);
+  assert.ok(renderStart >= 0);
+  const dataStart = renderStart + renderOpen.length;
+  const dataEnd = base.indexOf('</script>', dataStart);
+  assert.ok(dataEnd >= 0);
+  const data = base.slice(dataStart, dataEnd);
+  const beforeRender = base.slice(0, dataStart);
+  const afterRender = base.slice(dataEnd + '</script>'.length);
+  const interaction = '<script>globalThis.evil = true</script>';
+  assert.ok(afterRender.startsWith(interaction));
+  const renderOnlyTail = '</body></html>';
+  const cases = [
+    `${beforeRender}${data}</script\t\n bar>${renderOnlyTail}`,
+    `${beforeRender}${data}</script/>${renderOnlyTail}`,
+    `${beforeRender}${data}</script >${renderOnlyTail}`,
+    `${beforeRender}${data}</SCRIPT>${renderOnlyTail}`,
+    `${base.slice(0, base.lastIndexOf('</script>'))}</script\t\n bar></body></html>`,
+  ];
+  for (const demo of cases) {
+    const result = await invoke({ responses: fixture({ demo }) });
+    assert.notEqual(result.exitCode, 0, JSON.stringify(demo));
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /拒审/u);
+  }
+});
+
 test('only GET requests to fixed repository endpoints are issued in order', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-review-calls-'));
   const callsPath = join(directory, 'calls.json');
   const result = await invoke({
-    hook: `(args, paginate) => { process.getBuiltinModule('node:fs').appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify({ args, paginate: Boolean(paginate) }) + '\\n'); }`,
+    hook: `(args, paginate) => { process.getBuiltinModule('node:fs').appendFileSync(process.env.DSH_REVIEW_TEST_CALLS_PATH, JSON.stringify({ args, paginate: Boolean(paginate) }) + '\\n'); }`,
+    env: { DSH_REVIEW_TEST_CALLS_PATH: callsPath },
   });
   assert.equal(result.exitCode, 0, result.stderr);
   const calls = (await readFile(callsPath, 'utf8'))

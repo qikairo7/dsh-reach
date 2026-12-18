@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 
 const REPOSITORY = 'qikairo7/dsh-reach';
 const REPOSITORY_ID = 1495172634;
+const REPOSITORY_NAME = 'dsh-reach';
+const REPOSITORY_API_URL = `https://api.github.com/repos/${REPOSITORY}`;
 const API_VERSION = '2026-03-10';
 const BOT = 'github-actions[bot]';
 const SHA_PATTERN = /^[0-9a-f]{40}$/u;
@@ -53,6 +55,12 @@ function sameRepository(repository) {
   return repository?.id === REPOSITORY_ID && repository?.full_name === REPOSITORY;
 }
 
+function sameWorkflowRepository(repository) {
+  if (!isRecord(repository) || repository.id !== REPOSITORY_ID) return false;
+  if (repository.full_name !== undefined) return repository.full_name === REPOSITORY;
+  return repository.url === REPOSITORY_API_URL && repository.name === REPOSITORY_NAME;
+}
+
 function verifyPull(pull, number) {
   if (
     !isRecord(pull) ||
@@ -92,9 +100,9 @@ function verifyRun(run, pull, number) {
     links.length !== 1 ||
     link?.number !== number ||
     link?.head?.sha !== pull.headSha ||
-    !sameRepository(link?.head?.repo) ||
+    !sameWorkflowRepository(link?.head?.repo) ||
     link?.base?.sha !== pull.baseSha ||
-    !sameRepository(link?.base?.repo)
+    !sameWorkflowRepository(link?.base?.repo)
   ) {
     reject('当前 head 没有唯一的成功 check.yml pull_request run');
   }
@@ -251,14 +259,35 @@ function metaContent(html, name) {
 }
 
 function readRenderData(html) {
-  const scripts = [...html.matchAll(/<script\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/script\s*>/giu)].filter(
-    (match) => /(?:^|\s)id\s*=\s*["']render-data["']/iu.test(match[1]) && /(?:^|\s)type\s*=\s*["']application\/json["']/iu.test(match[1]),
-  );
-  if (scripts.length === 0) return null;
-  if (scripts.length !== 1) reject('页面 render-data 数据块不唯一');
+  const opening = '<script type="application/json" id="render-data">';
+  const closing = '</script>';
+  const prefix = '</script';
+  let lower = '';
+  for (const character of html) {
+    const code = character.charCodeAt(0);
+    lower += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : character;
+  }
+  let cursor = 0;
+  while ((cursor = lower.indexOf(prefix, cursor)) >= 0) {
+    const next = html[cursor + prefix.length] ?? '';
+    if (html.slice(cursor, cursor + closing.length) === closing) {
+      cursor += closing.length;
+      continue;
+    }
+    if (next === '>' || next === '/' || next === ' ' || next === '\t' || next === '\n' || next === '\f' || next === '\r') {
+      reject('页面存在歧义脚本结束标记');
+    }
+    cursor += prefix.length;
+  }
+  const start = html.indexOf(opening);
+  if (start < 0) return null;
+  if (html.indexOf(opening, start + opening.length) >= 0) reject('页面 render-data 数据块不唯一');
+  const bodyStart = start + opening.length;
+  const end = html.indexOf(closing, bodyStart);
+  if (end < 0) reject('页面 render-data 缺少规范脚本结束标记');
   let data;
   try {
-    data = JSON.parse(scripts[0][2]);
+    data = JSON.parse(html.slice(bodyStart, end));
   } catch {
     reject('页面 render-data JSON 无效');
   }

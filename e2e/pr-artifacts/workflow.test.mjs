@@ -212,7 +212,9 @@ test('workflow keeps environment renderer, one node heredoc, bounded script, and
   assert.equal(generated, current);
   assert.match(generated, /PR_ARTIFACTS_RENDERER: \|\n/);
   assert.equal((generated.match(/node <<'NODE'/gu) ?? []).length, 1);
-  assert.doesNotMatch(generated, /<!--|-->/u);
+  assert.equal(generated.includes('<!--'), false);
+  assert.equal(generated.includes('-->'), false);
+  assert.equal(generated.includes('--!>'), false);
   assert.doesNotMatch(generated, /uses:\s*actions\/checkout/u);
   assert.match(generated, /permissions:\n  actions: read\n  pull-requests: write/u);
   const lines = generated.split('\n');
