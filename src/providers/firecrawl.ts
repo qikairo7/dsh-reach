@@ -124,6 +124,7 @@ export class FirecrawlProvider {
       settings,
       provider: 'Firecrawl',
       operation: 'search',
+      anonymous: true,
       url: joinURL(config.baseURL, '/v2/search'),
       request: { method: 'POST', headers: jsonHeaders(undefined), body, signal },
       map: (data) => {
@@ -141,6 +142,7 @@ export class FirecrawlProvider {
       provider: 'Firecrawl',
       operation: 'fetch',
       isFetch: true,
+      anonymous: true,
       url: joinURL(config.baseURL, '/v2/scrape'),
       request: {
         method: 'POST',

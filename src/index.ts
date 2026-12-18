@@ -326,6 +326,7 @@ export function createProviders({
       if (!isProviderEntry(provider)) throw new TypeError(`${id}: provider is missing its identity`);
       if (id === 'http' || id === 'exa') return [id, provider];
       const resolveKeys = async () => {
+        if (id === 'firecrawl') return [];
         const reference = providerSettings(settings(), id)?.apiKeyEnv;
         if (typeof reference !== 'string' || reference.trim().length === 0) return [];
         if (id === 'tavily') {

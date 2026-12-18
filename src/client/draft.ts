@@ -69,7 +69,12 @@ export const applyKeyPlan = async (
   return { status: 'saved', saved };
 };
 
-export const VERIFY_REASON_KEYS: readonly string[] = ['verifyReasonAuth', 'verifyReasonRateLimited', 'verifyReasonServer'];
+export const VERIFY_REASON_KEYS: readonly string[] = [
+  'verifyReasonAuth',
+  'verifyReasonAnonymousRejected',
+  'verifyReasonRateLimited',
+  'verifyReasonServer',
+];
 
 export const keyRefsFor = (reference: string) => [
   reference,

@@ -121,12 +121,22 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function toWebError(error: unknown, provider: string, operation: string, options: { readonly fetch?: boolean } = {}): SeamError {
+export function toWebError(
+  error: unknown,
+  provider: string,
+  operation: string,
+  options: { readonly fetch?: boolean; readonly anonymous?: boolean } = {},
+): SeamError {
   if (isSeamError(error)) return error;
   if (isAbortLike(error)) {
     return webError(`${provider} ${operation} aborted`, 'WEB_ABORTED', { cause: error });
   }
   const code = isErrorLike(error) && typeof error.code === 'string' && /^WEB_/u.test(error.code) ? error.code : undefined;
+  if (options.anonymous === true && code === 'WEB_PROVIDER_ERROR' && failureStatus(error) === 403) {
+    return webError(`${provider} ${operation} failed: the upstream service rejected the anonymous request (HTTP 403)`, code, {
+      cause: error,
+    });
+  }
   if (code === 'WEB_RATE_LIMITED') {
     return webError(`${provider} ${operation} rate limited: ${errorMessage(error)}`, 'WEB_RATE_LIMITED', { cause: error });
   }

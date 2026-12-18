@@ -1,8 +1,6 @@
 export const SETTINGS_STYLE = `
 
 .dshws-page {
-  --dshws-savebar: calc(57px + 16px);
-  --dshws-panel-foot: 48px;
   --dshws-space-tight: 4px;
   --dshws-space-item: 8px;
   --dshws-space-group: 16px;
@@ -13,7 +11,6 @@ export const SETTINGS_STYLE = `
   min-width: 0;
   margin-inline: auto;
   container-type: inline-size;
-  padding-bottom: var(--dshws-savebar);
   color: var(--dsw-alias-label-primary);
   font: inherit;
 }
@@ -257,6 +254,10 @@ export const SETTINGS_STYLE = `
   overflow: hidden;
 }
 
+.dshws-global-advanced-body[data-open='true'] .dshws-global-advanced-inner {
+  overflow: visible;
+}
+
 
 .dshws-subgroup[data-open='false'] .dshws-subgroup-inner,
 .dshws-global-advanced-body[data-open='false'] .dshws-global-advanced-inner {
@@ -274,6 +275,10 @@ export const SETTINGS_STYLE = `
 
 .dshws-service-hint {
   margin-bottom: var(--dshws-space-item);
+}
+
+.dshws-page [data-field][hidden] {
+  display: none;
 }
 
 .dshws-field-row {
@@ -473,9 +478,6 @@ export const SETTINGS_STYLE = `
 }
 
 .dshws-page > div > :last-child:has(> button) {
-  position: sticky;
-  bottom: calc(-1 * var(--dshws-panel-foot));
-  z-index: 1;
   justify-content: flex-end;
   margin: var(--dshws-space-group) 0 0;
   padding: var(--dshws-space-item) 0;
@@ -624,8 +626,8 @@ export const SETTINGS_STYLE = `
   .dshws-page *::before,
   .dshws-page *::after {
     scroll-behavior: auto;
-    transition-duration: 0ms;
-    animation-duration: 0ms;
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
   }
 }
 

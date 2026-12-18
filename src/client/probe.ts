@@ -11,7 +11,7 @@ export const hostPost = (path: string, payload: unknown) =>
     signal: AbortSignal.timeout(HOST_PROBE_TIMEOUT_MS),
   });
 
-export const humanizeVerifyError = (data: { code?: unknown; message?: unknown } | null | undefined) => {
+export const humanizeVerifyError = (data: { providerId?: unknown; code?: unknown; message?: unknown } | null | undefined) => {
   const code = typeof data?.code === 'string' ? data.code : '';
   const message = typeof data?.message === 'string' ? data.message : '';
   const raw = message.length > 0 ? message : code;
@@ -21,6 +21,9 @@ export const humanizeVerifyError = (data: { code?: unknown; message?: unknown } 
       /\bHTTP\s+(\d{3})\b/iu.exec(stripped) ||
       /(?:status|code)\s*[:=]?\s*(\d{3})\b/iu.exec(stripped) ||
       [])[1] ?? '';
+  if (status === '403' && /\bupstream service rejected the anonymous request\b/iu.test(stripped)) {
+    return { key: 'verifyReasonAnonymousRejected', params: { status } };
+  }
   if (status === '401' || status === '403') return { key: 'verifyReasonAuth', params: { status } };
   if (status === '429') return { key: 'verifyReasonRateLimited', params: { status } };
   if (status.length === 3 && Number(status) >= 500) return { key: 'verifyReasonServer', params: { status } };

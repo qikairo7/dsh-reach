@@ -46,6 +46,7 @@ export interface ProviderOperationOptions<T> {
   readonly url: string;
   readonly request?: ProviderRequestOptions;
   readonly isFetch?: boolean;
+  readonly anonymous?: boolean;
   readonly label?: string;
   readonly text?: boolean;
   readonly observe?: (response: Response) => void;
@@ -161,6 +162,7 @@ export async function providerOperation<T>({
   url,
   request = {},
   isFetch = false,
+  anonymous = false,
   label = operation,
   text = false,
   observe = undefined,
@@ -178,6 +180,6 @@ export async function providerOperation<T>({
     if (typeof observe === 'function') observe(response);
     return map(data);
   } catch (error) {
-    throw toWebError(error, provider, operation, { fetch: isFetch === true });
+    throw toWebError(error, provider, operation, { fetch: isFetch === true, anonymous: anonymous === true });
   }
 }

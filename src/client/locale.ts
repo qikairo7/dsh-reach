@@ -258,6 +258,8 @@ export const en = {
   verifyFailed: 'Verify failed: {reason}',
   verifyFailedNoDetail: 'Verify failed. Check the network and try again.',
   verifyReasonAuth: 'The credential is invalid or expired (HTTP {status}). Create a new one and save it.',
+  verifyReasonAnonymousRejected:
+    'The upstream service rejected the anonymous request (HTTP {status}). If you use a VPN or proxy, check Firecrawl routing rules or use another provider.',
   verifyReasonRateLimited: 'Rate limited (HTTP {status}). Try again later.',
   verifyReasonServer: 'Provider temporarily unavailable (HTTP {status}). Try again later.',
   quotaUnknown: 'Unknown',
@@ -571,6 +573,8 @@ export const zh = {
   verifyFailed: '验证失败：{reason}',
   verifyFailedNoDetail: '验证失败，请检查网络后重试。',
   verifyReasonAuth: '凭据无效或已过期（HTTP {status}），请重新生成后保存',
+  verifyReasonAnonymousRejected:
+    '上游服务拒绝了匿名请求（HTTP {status}）。如使用 VPN 或代理，请检查 Firecrawl 的分流规则，或改用其他来源。',
   verifyReasonRateLimited: '触发限流（HTTP {status}），请稍后重试',
   verifyReasonServer: 'Provider 暂时不可用（HTTP {status}），请稍后重试',
   quotaUnknown: '未知',
