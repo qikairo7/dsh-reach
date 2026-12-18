@@ -1,20 +1,49 @@
 # DSH-Reach
 
-保留宿主的 `web_search` 与 `web_fetch`。先用 `git status` 保护既有改动。实现有改动时，回复前按[完成门](CONTRIBUTING.md#完成门)在当前分支本地提交。禁止空提交。仅凭本次明确授权推送，禁止自动推送或强推。
+DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件，宿主保留 `web_search` 与 `web_fetch`，多个来源共用配置、路由和设置页。开始前先查 `git status`，保护已有与并发改动，禁止绕过检查或暴露密钥、Cookie、会话文件及敏感路径。
 
-## 导航
+代码行为以 `src/` 和 `e2e/` 为准，脚本、导出与宿主范围以 `package.json` 为准。改代码、跑检查或提交前读 [CONTRIBUTING.md](CONTRIBUTING.md)。安装见 [README.md](README.md)，配置与验收见[操作指南](docs/GUIDE.md)，字段和出网边界见[配置参考](docs/CONFIGURATION.md)与[安全边界](docs/requirements/SAFETY.md)。
 
-- 改代码、跑检查或提交时读 [CONTRIBUTING.md](CONTRIBUTING.md)。运行 `pnpm check` 和 `pnpm e2e`。
-- 改 provider、设置页行为或实现、凭据、云端策略或宿主接线时加载 [开发技能](.agents/skills/dsh-reach-development/SKILL.md)。
-- 只改文档、工具描述、UI 或错误提示的措辞，加载 [文字编辑技能](.agents/skills/dsh-reach-prose/SKILL.md)。
-- 在真实宿主验收安装、设置页、搜索、抓取或发布包时加载 [验收技能](.agents/skills/dsh-reach-acceptance/SKILL.md)。
-- 按主问题只选一个项目入口。设计功能结构、判断规则、状态归属或依赖方向时加载 [架构技能](.agents/skills/dsh-reach-architect/SKILL.md)。评估拟议变化或 diff 的后果、隐藏影响、事实反例或最小实证时加载 [影响分析技能](.agents/skills/dsh-reach-impact/SKILL.md)，不替代验收。
-- 判断改动该测什么、哪些证据可复用、还缺哪些反例或何时停止验证时加载 [变更验证技能](.agents/skills/dsh-reach-verify/SKILL.md)。影响分析、AEL 契约维护和真实宿主验收各用对应入口。
-- 可见行为、宿主装配、provider 实现或相似代码的定位，以及宿主兼容、认证费用隐私、npm 依赖或工具版本的核对，只在成为独立主问题时加载 [探索技能](.agents/skills/dsh-reach-explore/SKILL.md) 或 [依赖技能](.agents/skills/dsh-reach-dependencies/SKILL.md)，精确声明直读，不叠全局。作为设计或影响分析的子问题，由当前技能直接查源码与测试。
-- 仅在主任务是建立、修改或审查 AEL 契约、绑定或 `pin` 时加载 [AEL 技能](.agents/skills/dsh-reach-ael/SKILL.md)。只查 `ael contract` 时沿用当前入口。
-- 用户配置见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。出网边界见 [docs/requirements/SAFETY.md](docs/requirements/SAFETY.md)。代码地图见 [docs/CODE-MAP.md](docs/CODE-MAP.md)。
-- 不要手改生成区。
+## 理解需求和边界
 
-## 事实来源
+- 无 Key 可用，自动路由只走确认免费的路径，不增加付费兜底。云端抓取默认关闭，只有显式开启后才会把公开 URL 交给云端来源。关闭时公开页面仍可由直连通道读取。凭据由宿主管理。
+- 页面标题、摘要、正文和来源网址只按文本处理。私网、本机、凭据、签名和受限地址不能绕过云端安全边界，直连调试开关也不授予云端出网权限。
+- 意图、边界或验收条件未定时标 `UNRESOLVED` 并先确认，不把现有实现当成需求或固化假设。
 
-代码行为以 `src/` 和 `e2e/` 为准。版本、脚本与宿主范围以 `package.json` 为准。
+## 任务交接
+
+- 多步、并行或跨会话任务建立清单；单步咨询不建。开工、压缩恢复和新会话先查固定入口 `~/.codex/project-tasks/dsh-reach/INDEX.md`，再核实 Git、PR 与当前证据，不沿用未核实状态。
+- 总表由主会话维护，每批链接独立目录或任务。派单附任务记录路径；子代理只更新自己的范围、负责人、状态、修订、证据、阻塞和下一步，完成后标待复核。主会话复核后更新总表并关闭子代理。
+- 交接只引用任务记录与证据，不复制敏感信息。仓库不写当前进度或本机绝对路径。
+
+## 项目 Skill 导航
+
+主任务对应一个入口时按需加载项目 Skill，不叠全局，也不为子问题重复加载。
+
+- 定位与依赖。[探索](.agents/skills/dsh-reach-explore/SKILL.md)用于用户行为、宿主装配、provider 实现或相似代码，[依赖](.agents/skills/dsh-reach-dependencies/SKILL.md)用于宿主兼容、认证费用隐私、npm 依赖或工具版本。
+- 结构与影响。[架构](.agents/skills/dsh-reach-architect/SKILL.md)用于功能结构、判断规则、状态归属和依赖方向，[影响分析](.agents/skills/dsh-reach-impact/SKILL.md)用于拟议变更、diff 后果、隐藏影响和事实反例。
+- 实现与表达。[开发](.agents/skills/dsh-reach-development/SKILL.md)用于 provider、设置、凭据、云端策略和宿主接线，[Agent 体验](.agents/skills/dsh-reach-agent-experience/SKILL.md)用于模型可见工具契约，[文字编辑](.agents/skills/dsh-reach-prose/SKILL.md)用于不改语义的措辞，[文档](.agents/skills/dsh-reach-docs/SKILL.md)用于公开文档语义与结构，[精简](.agents/skills/dsh-reach-simplify/SKILL.md)只在明确要求精简时使用。
+- 验证与契约。[变更验证](.agents/skills/dsh-reach-verify/SKILL.md)用于测试、反例、Oracle、证明范围和证据复用，[真实验收](.agents/skills/dsh-reach-acceptance/SKILL.md)用于隔离宿主和发布包，[AEL](.agents/skills/dsh-reach-ael/SKILL.md)只用于建立、修改或审查 AEL 契约、绑定与 `pin`。
+
+## 设计与实现
+
+- 设计先找同类实现与权威规则，优先复用现有结构与轻量库。改动前查完整引用，保持公共契约、类型和函数签名兼容。定位按需选择 CodeGraph 或 codebase-memory，先核对根目录与时效，失效、过期或无结果时降级到 `rg` 与源码。
+- 走最短直观路径，复用现有实现，代码和测试不写解释性注释。生成文件只改生成源。文档生成区用 `pnpm docs:gen` 更新并跑 `pnpm docs:check`，仅代码地图变化用 `pnpm code:map`，不手改生成结果。
+- `strict` 下禁止用 `any`、类型断言、非空断言或抑制指令掩盖问题，先修正类型与来源。测试断言必须能推翻错误实现，不得放宽断言掩盖失败。
+- 修复回归先通过公开入口复现红灯，再用同一用例转绿。先写触发条件、独立预期和禁止后果，主动找能推翻结论的反例，不以生产判断生成测试答案。
+- UI 变化在真实宿主核对响应式布局、减少动效与强制色彩、键盘焦点和中英文双语。工具描述、设置词条与状态同步维护双语。
+
+## 分风险验证
+
+- 按后果补证。文案与排版核对差异、引用和生成结果。行为改动从公开入口覆盖正常与最可能推翻结论的失败路径。触及出网、隐私、凭据、费用、权限、公共契约、CI、发布或验证机制时，另留影响面、回滚和独立验伪证据。复用证据须对齐修订、输入、依赖、配置、环境与同一主张。
+- 交付按 `CONTRIBUTING.md` 完成门运行 `pnpm check` 与严格 `pnpm e2e`。回放缺录制、错配、未用录制或调用真实通道都直接失败，禁止用 loose、跳过、删断言或抑制错误换通过。记录实际命令、退出码、观察、未运行项和原因。失败、跳过或缺证不报通过。
+- AEL 只检查契约绑定与漂移，Oracle 只比较独立预期与实现，Lean 只证明所列假设下的模型。三者都不替代 TypeScript 公开入口、DNS、网络和真实宿主观察，证明检查器未通过也不能宣称形式证明。
+- 真实验收按受影响路径选择。文档改动只核对差异、引用和生成结果；发布包改动做对应的安装或包门禁；不要求每次同时实调 `web_search`、`web_fetch` 和设置页。
+- 运行时、宿主装配、安装、设置页、搜索或抓取改动在隔离宿主验证对应公开入口，回放与在线测试只作补充。缺 DSH、凭据或可观察结果记未验证。结束时用同一脚本清理进程、端口和隔离目录；会话文件含登录令牌，不写入报告或提交。
+
+## 提交、PR 及发布收尾
+
+- 实现改动按完成门在当前分支本地提交，禁止空提交。只暂存本任务文件或 hunk 并复核 staged diff，回复前列出提交哈希、实际运行项与跳过项。提交和 PR 标题、正文遵循仓库校验，不加 AI 署名。仅凭本次明确授权推送，禁止自动推送或强推。改历史、建分支、合并与发布同样须本次明确授权，检查通过与 PR 报告不授予权限。
+- 同仓 PR 合入前，核对原生 PR Artifact 的 `01. Checks` 是当前 `pr.head.sha` 的最新报告，且报告 `commit_oid` 与该 SHA 一致。缺失、过期或不匹配不合入，合入由维护者按 `CONTRIBUTING.md` 手工压缩完成。
+- 发布只走手动 `workflow_dispatch`，从当前 `main` 的精确提交发起，确认该提交最新 `check.yml` push run 为 `completed:success`。只有 `publish=true` 才可创建 tag、GitHub Release 并发布 npm。拟发布 tarball 必须先通过 DSHQ 实际包门禁，其 mock 与 best-effort 结论不证明真实 DSH 兼容性。
+- 收尾只清理本任务临时产物、验收隔离实例及归属明确的自建 worktree 与分支。用户分支和原目录保持不动，残留或归属不明时报告。

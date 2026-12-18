@@ -51,6 +51,7 @@
     "locale/*.json",
     "assets/icon.png",
     "README.md",
+    "README.en.md",
     "LICENSE",
     ".github/THIRD_PARTY_NOTICES.md",
     "dist/client.js"

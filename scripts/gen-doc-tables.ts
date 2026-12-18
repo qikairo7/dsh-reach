@@ -64,11 +64,16 @@ const BACKEND_TABLE_NAMES = {
 
 const FACTS_MARKER = 'facts';
 
-const FACTS_PATH = join(root, 'README.md');
+const README_FACTS_TARGETS: ReadonlyArray<{ language: 'zh' | 'en'; path: string }> = [
+  { language: 'zh', path: join(root, 'README.md') },
+  { language: 'en', path: join(root, 'README.en.md') },
+];
 
 const FACTS_TEXT = {
   zh: ({ dsh, node, pnpm }: { dsh: string; node: string; pnpm: string }): string =>
     `需要 DSH \`${dsh}\`、Node \`${node}\` 和 pnpm ${pnpm}。`,
+  en: ({ dsh, node, pnpm }: { dsh: string; node: string; pnpm: string }): string =>
+    `Requires DSH \`${dsh}\`, Node \`${node}\`, and pnpm ${pnpm}.`,
 };
 
 const HOST_MARKER = 'hosts';
@@ -393,10 +398,6 @@ function renderSafety(source: string): string {
   return replaceRegion(source, HOST_MARKER, safetyTable());
 }
 
-function hasFacts(source: string): boolean {
-  return source.includes(`<!-- gen:${FACTS_MARKER} start -->`);
-}
-
 function environmentFacts(): { dsh: string; node: string; pnpm: string } {
   const manifest: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const record = manifest !== null && typeof manifest === 'object' && !Array.isArray(manifest) ? manifest : undefined;
@@ -416,8 +417,8 @@ function environmentFacts(): { dsh: string; node: string; pnpm: string } {
   };
 }
 
-function renderFacts(source: string): string {
-  return replaceRegion(source, FACTS_MARKER, FACTS_TEXT.zh(environmentFacts()));
+export function renderFacts(source: string, language: 'zh' | 'en'): string {
+  return replaceRegion(source, FACTS_MARKER, FACTS_TEXT[language](environmentFacts()));
 }
 
 function splitLines(text: string): string[] {
@@ -502,22 +503,21 @@ async function formatDoc(text: string, path: string): Promise<string> {
 }
 
 interface DocTarget {
+  language: 'zh' | 'en';
   path: string;
   render: (source: string) => string;
-  reportMissing?: boolean;
-  skip?: (source: string) => boolean;
   checked: string;
   mismatch: (name: string) => string;
   diffLabel: string;
   written: (name: string) => string;
 }
 
-function docTargets(): DocTarget[] {
-  return [
+function docTargets(language?: 'zh' | 'en'): DocTarget[] {
+  const targets: DocTarget[] = [
     {
+      language: 'zh',
       path: DOC_PATH,
       render: (source: string) => renderTables(source),
-      reportMissing: true,
       checked: '字段表、后端表与角色表与代码一致',
       mismatch: (name: string) => `生成结果与 ${name} 不一致（下面 - 是当前文档，+ 是代码生成）`,
       diffLabel: '代码生成结果',
@@ -525,35 +525,42 @@ function docTargets(): DocTarget[] {
         `docs:gen 已写入 ${name}（字段表 ${fieldTable(locales.zh).split('\n').length - 2} 行，后端表 ${PROVIDER_CATALOG.length} 行，角色表，lang=zh）`,
     },
     {
+      language: 'zh',
       path: SAFETY_PATH,
       render: (source: string) => renderSafety(source),
-      reportMissing: true,
       checked: '出网主机表与代码一致',
       mismatch: (name: string) => `生成结果与 ${name} 不一致（下面 - 是当前文档，+ 是代码生成）`,
       diffLabel: '代码生成结果',
       written: (name: string) => `docs:gen 已写入 ${name}（出网主机表 ${safetyHosts().length + 1} 行，lang=zh）`,
     },
-    {
-      path: FACTS_PATH,
-      render: (source: string) => renderFacts(source),
-      skip: (source: string) => !hasFacts(source),
+    ...README_FACTS_TARGETS.map(({ language, path }): DocTarget => ({
+      language,
+      path,
+      render: (source: string) => renderFacts(source, language),
       checked: '环境事实行与 package.json 一致',
       mismatch: (name: string) => `${name} 环境事实行与 package.json 不一致（下面 - 是当前文档，+ 是 package.json 生成）`,
       diffLabel: 'package.json 生成结果',
-      written: (name: string) => `docs:gen 已写入 ${name}（环境事实行，lang=zh）`,
-    },
+      written: (name: string) => `docs:gen 已写入 ${name}（环境事实行，lang=${language}）`,
+    })),
   ];
+  return language === undefined ? targets : targets.filter((target) => target.language === language);
 }
 
 async function syncDoc(target: DocTarget, mode: 'check' | 'write'): Promise<void> {
-  if (mode === 'check' && target.reportMissing && !existsSync(target.path)) {
-    console.error(`docs:check 失败：找不到 ${basename(target.path)}`);
+  if (!existsSync(target.path)) {
+    console.error(`docs:${mode} 失败：找不到 ${basename(target.path)}`);
     process.exitCode = 1;
     return;
   }
   const source = readFileSync(target.path, 'utf8');
-  if (target.skip?.(source)) return;
-  const formatted = await formatDoc(target.render(source), target.path);
+  let formatted: string;
+  try {
+    formatted = await formatDoc(target.render(source), target.path);
+  } catch (error) {
+    console.error(`docs:${mode} 失败：${target.path} ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+    return;
+  }
   if (mode === 'write') {
     writeFileSync(target.path, formatted);
     console.log(target.written(basename(target.path)));
@@ -572,21 +579,22 @@ async function syncDoc(target: DocTarget, mode: 'check' | 'write'): Promise<void
 async function main() {
   const args = process.argv.slice(2);
   const langArg = args.find((arg) => arg.startsWith('--lang='));
-  if (langArg !== undefined && langArg !== '--lang=zh') {
-    console.error('只生成中文文档');
+  const language = langArg === '--lang=zh' ? 'zh' : langArg === '--lang=en' ? 'en' : undefined;
+  if (langArg !== undefined && language === undefined) {
+    console.error('--lang 只接受 zh 或 en');
     process.exitCode = 2;
     return;
   }
   if (args.includes('--write')) {
-    for (const target of docTargets()) await syncDoc(target, 'write');
+    for (const target of docTargets(language)) await syncDoc(target, 'write');
     return;
   }
   if (args.includes('--check')) {
-    for (const target of docTargets()) await syncDoc(target, 'check');
+    for (const target of docTargets(language)) await syncDoc(target, 'check');
     if (process.exitCode === 1) console.error('生成区由代码产出：跑 pnpm docs:gen 重新生成，别手改生成的表。');
     return;
   }
-  console.error(`用法：${RUN_COMMAND} --write | --check [--lang=zh]`);
+  console.error(`用法：${RUN_COMMAND} --write | --check [--lang=zh|en]`);
   process.exitCode = 2;
 }
 

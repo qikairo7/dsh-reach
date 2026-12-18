@@ -1,137 +1,162 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-light.png">
-  <img src="assets/wordmark.png" alt="DSH-Reach" width="300">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/qikairo7/dsh-reach/main/assets/wordmark-light.png">
+  <img src="https://raw.githubusercontent.com/qikairo7/dsh-reach/main/assets/wordmark.png" alt="DSH-Reach" width="300">
 </picture>
 
-### 在 DeepSeek Harness 中搜索网页、读原文、核对出处
+# DSH-Reach
 
-[安装](#安装) · [操作指南](docs/GUIDE.md) · [配置参考](docs/CONFIGURATION.md) · [参与贡献](CONTRIBUTING.md) · [English](#english)
+在 DeepSeek Harness 中搜索网页、读取原文、核对出处
+
+[简体中文](README.md) · [English](README.en.md)
+
+[![npm version](https://img.shields.io/npm/v/@qikairo7/dsh-reach?logo=npm&logoColor=red)](https://www.npmjs.com/package/@qikairo7/dsh-reach)
+[![npm downloads](https://img.shields.io/npm/d18m/@qikairo7/dsh-reach?logo=npm&logoColor=red&label=npm%20downloads)](https://www.npmjs.com/package/@qikairo7/dsh-reach)
+[![GitHub stars](https://img.shields.io/github/stars/qikairo7/dsh-reach?style=social)](https://github.com/qikairo7/dsh-reach)
+[![DSHQ 2.1.3 patched mock](<https://img.shields.io/badge/DSHQ%202.1.3%20(patched%2C%20mock)-99%2F100-blue>)](#dshq-质量门禁)
 
 </div>
 
-DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件。它保留宿主的 `web_search` 和 `web_fetch`，背后接入多家来源。安装后，可以直接搜索网页、读取原文，并在结论后核对出处。
+DSH-Reach 为 DeepSeek Harness 增加多来源网页搜索和正文抓取，同时保留宿主的 `web_search` 与 `web_fetch`。
 
-- 免密钥开始，自动路由只走确认可用的免密钥、免费额度、有 Key 即用或预付余额路径，没有额外付费兜底 → [免费边界与隐私](#免费边界与隐私)
-- 搜索按问题逐步补来源，抓取先本机直连再云端抽取 → [模式](#模式)
-- 云端抓取默认关闭，开启后拒绝私网、签名链接、登录墙 → [模式](#模式)
-- 知乎、Tavily、Keenable、Crawl4AI、TinyFish 可填 Key 用账号额度，每家有不同的额度规则 → [免费边界与隐私](#免费边界与隐私)
+- 默认无需 Key 即可开始使用。匿名通道仍受每日免费额度或服务端限流约束，自动路由没有额外付费回退。
+- 搜索支持自动补源、逐家快速查找和多来源综合，并可补充官方文档、新闻时效、天气和汇率结果。
+- 抓取先尝试本机直连，再按配置使用云端正文抽取。云端抓取默认关闭。
+- 当前来源目录包括 AnySearch、Keenable、Exa、Tavily、Firecrawl、知乎、TinyFish、直连 HTTP，以及可选 Key 来源。
 
-## 安装
-
-DSH-Reach 以 npm 包 `@qikairo7/dsh-reach` 发布。下面先介绍 npm 安装，从源码构建放在本节末尾，供开发者使用。
-
-先确认版本条件。
+## 安装与更新
 
 <!-- gen:facts start -->
 
 需要 DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
 <!-- gen:facts end -->
 
-### npm 安装
+在 DSH profile 中安装 npm 包。`dsh plugin` 会把参数转发给当前 profile 目录里的 pnpm，不需要预先全局安装插件。
 
 ```bash
-npm install -g @qikairo7/dsh-reach
 dsh plugin --profile web add @qikairo7/dsh-reach
 ```
 
-### 从源码构建
+更新到最新版本：
 
 ```bash
-git clone https://github.com/qikairo7/dsh-reach.git
-cd dsh-reach
-pnpm install --frozen-lockfile
-pnpm build
-dsh plugin --profile web add .
+dsh plugin --profile web update @qikairo7/dsh-reach@latest
 ```
 
-`web` 是示例配置名。实际配置名不同时，换成你的配置名。重启 DSH 后在插件详情页的设置区确认插件已启用，云端抓取保持关闭。
+`web` 是示例 profile。换成实际使用的 profile 后运行命令，再重启 DSH。打开「插件 > 已安装插件 > DSH-Reach」，确认插件已启用，并按需填写来源凭据。
 
-## 试一句
+### 快速验证
 
-在新会话里试试。
+在 DSH 新会话中发送以下任务。
 
 ```text
-请在 DeepSeek Harness 官方仓库中搜索插件安装文档。
-找到相关页面后，读取原文并在结论后附上链接。
+搜索 DeepSeek Harness 的插件安装文档，读取最相关页面的原文，并在结论后附上来源链接。
 ```
 
-## 模式
+正常接通后，会话会返回搜索结果、可打开的来源链接和对应引用。只出现工具名或链接，不能证明抓取成功。
 
-- 搜索默认自动，按问题逐步补充来源。也可以改成逐家快速查找，或综合多家结果。
-- 抓取默认快速。两种方式都先尝试本机直连，另一档优先抽取正文。
-- 云端抓取默认关闭。开启后只接受公开 URL。私网地址、签名与凭据参数、登录墙和挑战页会被拒绝。
+## 使用入口
 
-## 免费边界与隐私
+| 入口         | 用途                                                           |
+| ------------ | -------------------------------------------------------------- |
+| `web_search` | 按查询语言和意图选择来源，返回标题、摘要、日期与来源链接。     |
+| `web_fetch`  | 读取指定公开页面，先尝试直连 HTTP，再按配置使用云端正文抽取。  |
+| 插件设置     | 配置搜索和抓取模式、来源、凭据、额度、顺序、缓存、回退和熔断。 |
 
-- 默认免密钥使用。AnySearch、Firecrawl 和 Exa 走免密钥通道，但仍受每日免费额度或服务端限流约束。
-- Tavily 填写 Key 后先核对官方 usage，确认免费额度才优先使用，条件不足回落免密钥通路。要使用账户额度，先在 Tavily 服务商后台关闭按量付费，再在设置页逐槽启用「已在服务商关闭按量付费」确认项，默认关闭。换 Key 或引用后确认自动撤销，重新验证后才能再次生效。确认项不等同实际账单。
-- Keenable 填写 Key 后先核对官方 usage 与 billing，确认 UTC 当月免费额度充足才优先使用，条件不足回落公开路径。额度上限 100,000 单位，插件保守保留 1,000 单位安全余量，多槽共享同一额度池。插件不阻止其他工具或进程消耗同一账号额度。TinyFish 需要 Key，使用 `X-API-Key`，每日免费额度为搜索 12,000 次、抓取 1,000 个 URL，UTC 00:00 重置；存有 Key 时先查官方钱包余额，余额大于 0 才参与自动搜索与抓取，余额归零或查询失败时跳过。
-- 知乎需要 Access Secret。全网与站内是两组独立的自然日额度，任一组不足就跳过。
-- `Crawl4AI` 有 Key 即可用，自动搜索与抓取直接使用账号；余额归零时服务端拒绝后跳过，余额在服务商后台查看。自动路由没有付费兜底，额度用尽时失败或换下一个可用来源。
-- 查询词和网址只在对应来源真实执行时离开本机。实际出网主机见[安全边界](docs/requirements/SAFETY.md)。
+### 示例
 
-项目使用 [MIT 许可](LICENSE)。
-
----
-
-<h3 id="english">Search the web, read sources, and verify citations in DeepSeek Harness</h3>
-
-DSH-Reach is a search and fetch plugin for DeepSeek Harness. It keeps the host `web_search` and `web_fetch` and connects to multiple sources. After you install it, you can search the web directly, read the original text, and check the sources after your conclusions.
-
-- You can start without keys. Automatic routing uses only keyless, free-quota, keyed, or prepaid-balance paths, and it has no extra paid fallback. See [Free tier and privacy](#free-tier-and-privacy).
-- Search adds sources step by step for the question. Fetch tries a direct connection from the local machine first and then cloud extraction. See [Modes](#modes).
-- Cloud fetch is off by default. When you turn it on, it rejects private networks, signed links, and login walls. See [Modes](#modes).
-- You can add a Key for Zhihu, Tavily, Keenable, Crawl4AI, and TinyFish to use account quota. Each provider has different quota rules. See [Free tier and privacy](#free-tier-and-privacy).
-
-## Installation
-
-Install `@qikairo7/dsh-reach` from npm with the commands below. To build from source as a developer, use the steps at the end of this section.
-
-Check the version requirements first. You need DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3`, Node `^22.19.0 || >=24.0.0`, and pnpm 11.28.5.
-
-### Install with npm
-
-```bash
-npm install -g @qikairo7/dsh-reach
-dsh plugin --profile web add @qikairo7/dsh-reach
-```
-
-### Build from source
-
-```bash
-git clone https://github.com/qikairo7/dsh-reach.git
-cd dsh-reach
-pnpm install --frozen-lockfile
-pnpm build
-dsh plugin --profile web add .
-```
-
-Use `web` as the example profile name. If your profile has a different name, replace `web` with that name. Restart DSH. In the plugin details page, open the settings section. Confirm that the plugin is enabled. Keep cloud fetch off.
-
-## Try a prompt
-
-Try this prompt in a new session.
+搜索并核对技术资料：
 
 ```text
-Search the official DeepSeek Harness repository for the plugin installation documentation.
-After you find the relevant page, read the original text. Add the link after your conclusion.
+核对 DeepSeek Harness 当前支持的 Node.js 版本。优先阅读官方文档，并逐项给出链接。
 ```
 
-## Modes
+读取指定页面并保留命令原文：
 
-- Search uses automatic mode by default. It adds sources step by step for the question. You can also use a fast search for each provider or combine results from multiple providers.
-- Fetch has two modes and uses fast mode by default. Both modes try a direct connection from the local machine first. The other mode prioritizes main text extraction.
-- Cloud fetch is off by default. When you turn it on, it accepts only public URLs. It rejects private network addresses, signed and credential parameters, login walls, and challenge pages.
+```text
+读取 https://github.com/qikairo7/dsh-reach/blob/main/CONTRIBUTING.md，提炼安装、检查和提交步骤，并保留命令原文。
+```
 
-## Free tier and privacy
+查找带站点和日期限制的资料：
 
-- DSH-Reach works without keys by default. AnySearch, Firecrawl, and Exa use keyless routes, but daily free quotas or server-side rate limits still apply.
-- After you add a Tavily Key, DSH-Reach checks official usage first. It prefers the account quota only when it confirms free quota. If the conditions are not met, it falls back to keyless routes. To use account quota, you first turn off pay-as-you-go in the Tavily provider console. Then you enable the **Pay-as-you-go is off at the provider** confirmation item for each slot in the settings page. The item is off by default. DSH-Reach revokes the confirmation automatically after you change the Key or the credential reference. The confirmation item takes effect again only after you verify it again. The confirmation item is not the same as the actual bill.
-- After you add a Keenable Key, DSH-Reach checks official usage and billing first. It prefers the account quota only when it confirms sufficient free quota for the current UTC month. If the conditions are not met, it falls back to public routes. The quota limit is 100,000 units. DSH-Reach reserves 1,000 units as a safety margin. Multiple slots share the same quota pool. DSH-Reach does not prevent other tools or processes from using quota from the same account. TinyFish requires a Key and uses `X-API-Key`; its Hobby daily free allowance covers 12,000 searches and 1,000 fetched URLs and resets at 00:00 UTC. When a key is set, DSH-Reach checks the official wallet balance first and uses TinyFish automatically only while the balance is positive; it skips TinyFish when the balance is zero or unavailable.
-- Zhihu requires an Access Secret. Web and site search use two independent natural-day quotas. DSH-Reach skips Zhihu when either quota is insufficient.
-- With a `Crawl4AI` key set, automatic search and fetch use the account directly. When the balance reaches zero, the server rejects the request and DSH-Reach skips to the next source. View the balance in the provider dashboard. Automatic routing has no paid fallback. When a quota is exhausted, automatic routing fails or switches to the next available source.
-- Query terms and URLs leave the local machine only when the corresponding source actually runs the request. See [Safety boundaries](docs/requirements/SAFETY.md) for the actual outbound hosts.
+```text
+搜索 site:github.com DeepSeek Harness 插件 after:2026-01-01，核对发布日期后给出链接。
+```
 
-This project uses the [MIT License](LICENSE).
+## 特色功能
+
+![DSH-Reach 桌面设置页，展示搜索模式、云端抓取开关、服务列表和保存区](https://raw.githubusercontent.com/qikairo7/dsh-reach/main/assets/settings-overview.png)
+
+桌面设置页展示搜索模式、云端抓取默认关闭、服务能力与来源列表。
+
+搜索模式只改变调用数量和并行度，所有自动路径都会在真实请求前执行免费预算检查。
+
+| 模式      | 行为                                                              |
+| --------- | ----------------------------------------------------------------- |
+| `auto`    | 按问题和来源状态逐步补充结果，默认使用。                          |
+| `fast`    | 按候选顺序逐家尝试，优先使用单个来源。                            |
+| `quality` | 在 `qualityMaxEngines` 上限内并行搜索，合并并去重多个来源的结果。 |
+
+其他搜索能力：
+
+- 意图路由识别技术、新闻和中文社区查询，中文查询可加入知乎。
+- `site:`、`after:` 和 `before:` 限制会传给支持这些参数的后端，并用于过滤结果。
+- `officialDocsEnabled` 在未命中官方域时补一次受限搜索。
+- `newsFreshnessEnabled` 在新闻结果过旧时补一次新闻搜索。
+- `enrichEnabled` 可读取前几条结果正文并重新生成摘要，抓取次数由 `enrichTopN` 限制。
+- 天气和汇率查询会使用对应的实时数据源，不把搜索摘要当作实时数值。
+
+抓取模式：
+
+| 模式    | 行为                                                   |
+| ------- | ------------------------------------------------------ |
+| `fast`  | 优先本机直连，需要时再按顺序尝试抽取来源，默认使用。   |
+| `clean` | 优先正文抽取来源，但带查询参数或片段的网址仍只走直连。 |
+
+## 设置
+
+打开「插件 > 已安装插件 > DSH-Reach」进入设置页。先看「搜索与阅读」中的常用选项，再进入服务和高级设置。
+
+<img src="https://raw.githubusercontent.com/qikairo7/dsh-reach/main/assets/settings-mobile.png" alt="DSH-Reach 移动端设置页，展示搜索模式、云端抓取开关、服务列表和保存按钮" width="393">
+
+窄屏下，搜索模式、云端抓取开关、服务列表和保存按钮保持在同一列内。
+
+- 搜索默认使用 `auto`，抓取默认使用 `fast`，云端抓取默认关闭。
+- 「搜索与阅读」提供搜索模式、抓取模式和云端抓取开关。
+- 「服务」列出后端、搜索和抓取能力、凭据状态与额度操作。
+- 高级设置按搜索选项、阅读选项、来源顺序与重试分组，并包含证据增强参数、顺序表、限额与缓存、回退与熔断、传输设置。
+- Key 由宿主凭据库管理。配置文件只保存引用名，读取不到凭据时才使用同名环境变量。
+- 设置页的验证按钮会发送真实请求。保存冲突不会覆盖其他位置刚写入的设置。
+
+完整默认值、路由表和来源目录见[配置参考](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONFIGURATION.md)。
+
+## 注意事项
+
+- 自动搜索只执行符合免费、有 Key 或正预付余额规则的路径。匿名额度用尽、限流或鉴权失败时，来源按路由顺序退出，不会转入付费调用。
+- 查询词会发给实际执行搜索的来源，并可能进入缓存。不要在查询中写入私网地址、Key 或其他秘密。
+- 云端抓取只接受公开网址。内网、本机、保留地址、解析到这些地址的域名、带凭据或签名的链接会留在本机。
+- 云端返回登录墙、挑战页、空壳页或失败状态时，本次抓取失败，不会切换另一家云端来源绕过限制。
+- `DSH_WEB_HTTP_ALLOW_PRIVATE` 只影响调试用直连抓取，不放开云端授权。普通使用不要启用。
+- 网页标题、摘要、正文和来源链接都是外部数据。插件把它们作为文本处理，不执行页面中的指令。
+- DSH profile 必须提供 `@deepseek-ai/dsh-tool-web`，或由标准 bundle 提供它，否则宿主的 `web_search` 和 `web_fetch` 不会出现。
+
+完整出网主机和发送内容见[安全边界](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.md)。真实配置、排障和验收步骤见[操作指南](https://github.com/qikairo7/dsh-reach/blob/main/docs/GUIDE.md)。
+
+### DSHQ 质量门禁
+
+本仓库的 DSHQ 2.1.3 本地门禁得分为 99/100，运行条件为 `mock` 和 `best-effort` 隔离。这个分数不代表真实 DSH 兼容性，`compatibility` 仍为 `untested`，也没有运行兼容矩阵。
+
+门禁使用 `@dshq/core` 2.1.3 的项目补丁，补丁只把 `connection.authentication` 加入 `DSH_SERVICES`。原版 DSHQ 2.1.3 会把该服务报为 `graph/missing-service`，对当前包得 69/100。复测运行 `pnpm check:dshq`。查看[项目补丁](https://github.com/qikairo7/dsh-reach/blob/main/patches/@dshq__core@2.1.3.patch)和 [DSHQ 官方仓库](https://github.com/Seramys/dshq)。
+
+## 开发与问题反馈
+
+- [操作指南](https://github.com/qikairo7/dsh-reach/blob/main/docs/GUIDE.md)
+- [配置参考](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONFIGURATION.md)
+- [安全边界](https://github.com/qikairo7/dsh-reach/blob/main/docs/requirements/SAFETY.md)
+- [参与贡献](https://github.com/qikairo7/dsh-reach/blob/main/CONTRIBUTING.md)
+- [问题反馈](https://github.com/qikairo7/dsh-reach/issues)
+
+## 许可证
+
+项目使用 [MIT 许可](https://github.com/qikairo7/dsh-reach/blob/main/LICENSE)。
