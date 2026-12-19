@@ -16,7 +16,8 @@ import { createInvariantRegistry, equal, runChecks } from '../../scripts/gates-l
 
 const { invariant, asEntries } = createInvariantRegistry();
 
-type Mode = 'direct' | 'host';
+type Mode = 'auto' | 'direct' | 'host';
+type Transport = 'host' | 'direct';
 
 interface ObservedRequest {
   readonly url: string;
@@ -35,6 +36,7 @@ type ReplyFor = (request: ObservedRequest) => Reply;
 interface TransportCounts {
   host: number;
   direct: number;
+  dns: string[];
 }
 
 const MODES: readonly Mode[] = ['direct', 'host'];
@@ -261,8 +263,9 @@ function zhihuReply(): Reply {
 
 async function withTransport(reply: ReplyFor, run: () => Promise<unknown>): Promise<TransportCounts> {
   const originalFetch = globalThis.fetch;
-  const counts: TransportCounts = { host: 0, direct: 0 };
-  const restoreDns = installDnsGuard([], async () => [{ address: '93.184.216.34', family: 4 }]);
+  const dns: string[] = [];
+  const counts: TransportCounts = { host: 0, direct: 0, dns };
+  const restoreDns = installDnsGuard(dns, async () => [{ address: '93.184.216.34', family: 4 }]);
   const restoreChannels = installFakeChannels((url, request) => {
     counts.direct += 1;
     return reply({
@@ -302,72 +305,103 @@ async function expectModes(
   }
 }
 
+async function expectAuto(
+  label: string,
+  expectedCalls: number,
+  expectedTransport: Transport,
+  reply: ReplyFor,
+  exercise: (networkMode: Mode) => Promise<unknown>,
+): Promise<TransportCounts> {
+  const counts = await withTransport(reply, () => exercise('auto'));
+  equal(counts.host, expectedTransport === 'host' ? expectedCalls : 0, `${label} auto host calls`);
+  equal(counts.direct, expectedTransport === 'direct' ? expectedCalls : 0, `${label} auto direct calls`);
+  return counts;
+}
+
 invariant('N10-01', async () => {
-  await expectModes('anysearch', 2, anySearchReply, async (networkMode) => {
+  const exercise = async (networkMode: Mode) => {
     const provider = new AnySearchProvider({ settings: () => anySearchSettings(networkMode), resolveKey });
     await provider.search(SEARCH_REQUEST);
     await provider.fetch(FETCH_REQUEST);
-  });
+  };
+  await expectModes('anysearch', 2, anySearchReply, exercise);
+  await expectAuto('anysearch', 2, 'host', anySearchReply, exercise);
 });
 
 invariant('N10-02', async () => {
-  await expectModes('keenable', 2, keenableReply, async (networkMode) => {
+  const exercise = async (networkMode: Mode) => {
     const provider = new KeenableProvider({ settings: () => keenableSettings(networkMode), resolveKey, onUsage: () => {} });
     await provider.search(SEARCH_REQUEST);
     await provider.fetch(FETCH_REQUEST);
-  });
+  };
+  await expectModes('keenable', 2, keenableReply, exercise);
+  await expectAuto('keenable', 2, 'host', keenableReply, exercise);
 });
 
 invariant('N10-03', async () => {
-  await expectModes('tavily', 5, tavilyReply, async (networkMode) => {
+  const exercise = async (networkMode: Mode) => {
     const provider = new TavilyProvider({ settings: () => tavilySettings(networkMode), resolveKey });
     await provider.search(SEARCH_REQUEST);
     await provider.fetch(FETCH_REQUEST);
     await provider.searchAdvanced({ query: SEARCH_REQUEST.query, maxResults: 1 });
     await provider.searchWithDomains(SEARCH_REQUEST, ['example.com']);
     await provider.extractMany([FETCH_REQUEST.url], {});
-  });
+  };
+  await expectModes('tavily', 5, tavilyReply, exercise);
+  await expectAuto('tavily', 5, 'host', tavilyReply, exercise);
 });
 
 invariant('N10-04', async () => {
-  await expectModes('firecrawl', 2, firecrawlReply, async (networkMode) => {
+  const exercise = async (networkMode: Mode) => {
     const provider = new FirecrawlProvider({ settings: () => firecrawlSettings(networkMode), resolveKey });
     await provider.search(SEARCH_REQUEST);
     await provider.fetch(FETCH_REQUEST);
-  });
+  };
+  await expectModes('firecrawl', 2, firecrawlReply, exercise);
+  await expectAuto('firecrawl', 2, 'host', firecrawlReply, exercise);
 });
 
 invariant('N10-05', async () => {
-  await expectModes('tinyfish', 2, tinyfishReply, async (networkMode) => {
+  const exercise = async (networkMode: Mode) => {
     const provider = new TinyFishProvider({ settings: () => tinyfishSettings(networkMode), resolveKey });
     await provider.search(SEARCH_REQUEST);
     await provider.fetch(FETCH_REQUEST);
-  });
+  };
+  await expectModes('tinyfish', 2, tinyfishReply, exercise);
+  await expectAuto('tinyfish', 2, 'host', tinyfishReply, exercise);
 });
 
 invariant('N10-06', async () => {
-  await expectModes('crawl4ai', 2, crawl4aiReply, async (networkMode) => {
+  const exercise = async (networkMode: Mode) => {
     const provider = new crawl4aiProvider({ settings: () => crawl4aiSettings(networkMode), resolveKey });
     await provider.search(SEARCH_REQUEST);
     await provider.fetch(FETCH_REQUEST);
-  });
+  };
+  await expectModes('crawl4ai', 2, crawl4aiReply, exercise);
+  await expectAuto('crawl4ai', 2, 'host', crawl4aiReply, exercise);
 });
 
 invariant('N10-07', async () => {
-  await expectModes('exa', 6, exaReply, async (networkMode) => {
+  const exercise = async (networkMode: Mode) => {
     const provider = new ExaProvider({ settings: () => exaSettings(networkMode), resolveKey });
     await provider.search(SEARCH_REQUEST);
     await provider.fetch(FETCH_REQUEST);
-  });
+  };
+  await expectModes('exa', 6, exaReply, exercise);
+  const auto = await expectAuto('exa', 6, 'direct', exaReply, exercise);
+  equal(auto.dns.length, 6, 'exa auto public lookups');
+  for (const hostname of auto.dns) equal(hostname, 'mcp.exa.ai', 'exa auto public lookup host');
 });
 
 invariant('N10-08', async () => {
-  await expectModes('zhihu', 2, zhihuReply, async (networkMode) => {
+  const exercise = async (networkMode: Mode) => {
     const globalProvider = new ZhihuProvider({ settings: () => zhihuSettings(networkMode), resolveKey });
     const siteProvider = new ZhihuSiteProvider({ settings: () => zhihuSettings(networkMode), resolveKey });
     await globalProvider.search(SEARCH_REQUEST);
     await siteProvider.search(SEARCH_REQUEST);
-  });
+  };
+  await expectModes('zhihu', 2, zhihuReply, exercise);
+  await expectAuto('zhihu', 2, 'host', zhihuReply, exercise);
 });
 
 invariant('N10-09', async () => {
@@ -379,6 +413,15 @@ invariant('N10-09', async () => {
   const counts = await withTransport(anySearchReply, () => probe('anysearch', 'search'));
   equal(counts.host, 0, 'probe host calls');
   equal(counts.direct, 1, 'probe direct calls');
+
+  const autoProvider = new AnySearchProvider({ settings: () => anySearchSettings('auto'), resolveKey });
+  const autoProbe = createProbe({
+    providers: { anysearch: autoProvider },
+    settings: () => ({ requestTimeoutMs: 2_000 }),
+  });
+  const autoCounts = await withTransport(anySearchReply, () => autoProbe('anysearch', 'search'));
+  equal(autoCounts.host, 1, 'probe auto host calls');
+  equal(autoCounts.direct, 0, 'probe auto direct calls');
 });
 
 await runChecks(asEntries(), { failure: 'full' });

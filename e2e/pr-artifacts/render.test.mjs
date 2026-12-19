@@ -384,7 +384,7 @@ test('visible truncation covers file count, patch limits, total mismatch, missin
       filename: 'src/long.ts',
       additions: 3100,
       deletions: 0,
-      patch: `@@ -1 +1 @@\n+${'x'.repeat(3100)}TAIL_SENTINEL`,
+      patch: `@@ -1 +1 @@\n+${'x'.repeat(1600)}MIDDLE_OMITTED_SENTINEL${'x'.repeat(1700)}TAIL_SENTINEL`,
     }),
   );
   for (let index = 1; index < 24; index += 1) {
@@ -410,8 +410,13 @@ test('visible truncation covers file count, patch limits, total mismatch, missin
   const tourData = extractData(produced.tour);
   assert.equal(demoData.items.length, 25);
   assert.equal(demoData.items[0].patchTruncated, true);
-  assert.equal(decodePatch(demoData.items[0]).length, 3000);
-  assert.doesNotMatch(decodePatch(demoData.items[0]), /TAIL_SENTINEL/u);
+  const longPatch = decodePatch(demoData.items[0]);
+  assert.equal(demoData.items[0].patchChars, 3000);
+  assert.equal(longPatch.length, 3000);
+  assert.match(longPatch, /^@@ -1 \+1 @@\n\+x{32}/u);
+  assert.match(longPatch, /TAIL_SENTINEL/u);
+  assert.doesNotMatch(longPatch, /MIDDLE_OMITTED_SENTINEL/u);
+  assert.match(longPatch, /\[截断：省略部分差异\]/u);
   assert.ok(demoData.items.some((item) => item.aggregateTruncated || item.aggregateOmitted));
   const decodedTotal = demoData.items.reduce((sum, item) => sum + decodePatch(item).length, 0);
   assert.ok(decodedTotal <= 60000);

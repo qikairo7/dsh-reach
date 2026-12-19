@@ -21,6 +21,11 @@ export class ProviderError extends Error {
 }
 
 let WebErrorClass: WebErrorConstructor = ProviderError;
+export type InternalErrorMark =
+  | { readonly source: 'fetch-target-access' }
+  | { readonly source: 'upstream-network-restriction' }
+  | { readonly source: 'cloud-safety'; readonly code: string; readonly message: string };
+const internalErrorMarks = new WeakMap<object, InternalErrorMark>();
 
 export function setWebErrorClass(ctor: WebErrorConstructor | undefined): void {
   WebErrorClass = typeof ctor === 'function' ? ctor : ProviderError;
@@ -34,6 +39,24 @@ function isErrorLike(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
 
+function isFirecrawlProvider(provider: string): boolean {
+  return provider.trim().toLowerCase() === 'firecrawl';
+}
+
+function hasFirecrawlVpnProxyRestriction(error: unknown): boolean {
+  if (!isErrorLike(error) || typeof error.responseBody !== 'string') return false;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(error.responseBody);
+  } catch {
+    return false;
+  }
+  if (!isErrorLike(payload) || Array.isArray(payload) || payload.success !== false || typeof payload.error !== 'string') {
+    return false;
+  }
+  return /\byour ip address looks like a vpn or proxy\b/iu.test(payload.error.replace(/\s+/gu, ' '));
+}
+
 export function isSeamError(error: unknown): error is SeamError {
   return isErrorLike(error) && error.name === 'WebError' && typeof error.code === 'string';
 }
@@ -44,6 +67,15 @@ export function isAbortLike(error: unknown): boolean {
 
 export function hasErrorCode(error: unknown, code: string): boolean {
   return (typeof error === 'object' || typeof error === 'function') && error !== null && 'code' in error && error.code === code;
+}
+
+export function markInternalError<T extends object>(error: T, mark: InternalErrorMark): T {
+  internalErrorMarks.set(error, mark);
+  return error;
+}
+
+export function internalErrorMark(error: unknown): InternalErrorMark | undefined {
+  return typeof error === 'object' && error !== null ? internalErrorMarks.get(error) : undefined;
 }
 
 export type WebErrorCode =
@@ -100,6 +132,58 @@ export function webErrorCodeForHttpStatus(status: number): WebErrorCode {
   return status === 429 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR';
 }
 
+export function safeServiceFailureReason(service: string, operation: string, status?: number): string {
+  const prefix = operation.length > 0 ? `${service} ${operation}` : service;
+  if (status === 401 || status === 403) {
+    return `${prefix} failed (HTTP ${status}). Check the API key and permissions, then try again.`;
+  }
+  if (status === 429) return `${prefix} rate limited (HTTP ${status}). Try again later.`;
+  if (status !== undefined && status >= 500 && status <= 599) {
+    return `${prefix} failed (HTTP ${status}). The service is temporarily unavailable. Try again later.`;
+  }
+  return `${prefix} endpoint unavailable. Try again later.`;
+}
+
+export function httpFailureMessage(service: string, operation: string, status: number): string {
+  const prefix = operation.length > 0 ? `${service} ${operation}` : service;
+  if (status === 401 || status === 403) {
+    return `${prefix} failed (HTTP ${status}). Check the API key and permissions, then try again.`;
+  }
+  if (status === 402) return `${prefix} failed (HTTP 402). Check the account credits or quota, then try again.`;
+  if (status === 408) return `${prefix} timed out (HTTP 408). Try again later.`;
+  if (status === 429) return `${prefix} rate limited (HTTP 429). Try again later.`;
+  if (status >= 500 && status <= 599) {
+    return `${prefix} failed (HTTP ${status}). The service is temporarily unavailable. Try again later.`;
+  }
+  if (status >= 300 && status <= 599) return `${prefix} failed (HTTP ${status}). Check the service configuration and try again.`;
+  return `${service} request failed. Check the service configuration and try again.`;
+}
+
+export function serviceLabel(providerId: unknown, detail: { readonly provider?: string } | undefined): string {
+  const id = typeof providerId === 'string' ? providerId.trim().toLowerCase() : '';
+  const candidate = id.length > 0 ? id : (detail?.provider ?? '').trim().toLowerCase();
+  switch (candidate) {
+    case 'zhihu':
+      return 'Zhihu';
+    case 'zhihu-site':
+      return 'Zhihu site';
+    case 'tinyfish':
+      return 'TinyFish';
+    case 'tavily':
+      return 'Tavily';
+    case 'firecrawl':
+      return 'Firecrawl';
+    case 'keenable':
+      return 'Keenable';
+    default:
+      return 'Provider';
+  }
+}
+
+export function serviceRequestFailureMessage(service: string): string {
+  return `${service} request failed. Check the service URL and network, then try again.`;
+}
+
 export function classifyFailure(error: unknown): FailureClass {
   const code = isErrorLike(error) ? error.code : undefined;
   if (typeof code === 'string') {
@@ -133,12 +217,21 @@ export function toWebError(
   }
   const code = isErrorLike(error) && typeof error.code === 'string' && /^WEB_/u.test(error.code) ? error.code : undefined;
   if (options.anonymous === true && code === 'WEB_PROVIDER_ERROR' && failureStatus(error) === 403) {
-    return webError(`${provider} ${operation} failed: the upstream service rejected the anonymous request (HTTP 403)`, code, {
-      cause: error,
-    });
+    const vpnProxyRestriction = isFirecrawlProvider(provider) && hasFirecrawlVpnProxyRestriction(error);
+    const detail = vpnProxyRestriction
+      ? 'the upstream service rejected the anonymous request from a suspected VPN or proxy exit (HTTP 403)'
+      : 'the upstream service rejected the anonymous request (HTTP 403)';
+    const failure = webError(`${provider} ${operation} failed: ${detail}`, code, { cause: error });
+    if (vpnProxyRestriction) markInternalError(failure, { source: 'upstream-network-restriction' });
+    return failure;
   }
   if (code === 'WEB_RATE_LIMITED') {
-    return webError(`${provider} ${operation} rate limited: ${errorMessage(error)}`, 'WEB_RATE_LIMITED', { cause: error });
+    const status = failureStatus(error);
+    const message =
+      options.anonymous === true && isFirecrawlProvider(provider) && status === 429
+        ? `${provider} ${operation} rate limited (HTTP ${status})`
+        : `${provider} ${operation} rate limited: ${errorMessage(error)}`;
+    return webError(message, 'WEB_RATE_LIMITED', { cause: error });
   }
   if (code === 'WEB_FETCH_TIMEOUT') {
     return webError(`${provider} ${operation} timed out: ${errorMessage(error)}`, 'WEB_FETCH_TIMEOUT', {
@@ -157,3 +250,10 @@ export function toWebError(
     cause: error,
   });
 }
+
+export const PROBE_PAUSED_LOCALLY_MESSAGE =
+  'DSH-Reach paused verification after an earlier request failed. No new search or fetch request was sent. Try again later.';
+export const ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE =
+  'DSH-Reach could not confirm available free quota for Zhihu. No search request was sent. Check your quota or try again later.';
+export const TINYFISH_BALANCE_UNCONFIRMED_MESSAGE =
+  'DSH-Reach could not confirm an available TinyFish balance. No search or fetch request was sent. Check your balance or try again later.';

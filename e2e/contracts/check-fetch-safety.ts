@@ -13,11 +13,13 @@ import { fileURLToPath } from 'node:url';
 
 import { ProviderRequestError, requestJSON, requestText } from '../../src/http.ts';
 import { fetchPinned } from '../../src/pinnedFetch.ts';
+import { CloudFetchGuard, cloudPageProblem } from '../../src/cloudPolicy.ts';
 import { HttpFetchProvider } from '../../src/providers/http.ts';
 import { AutoFetchProvider } from '../../src/providers/router.ts';
 import { AnySearchProvider } from '../../src/providers/anysearch.ts';
 import { isRecoverable } from '../../src/errors.ts';
 import { assertNoRetiredAdapterPaths, runChecks, OFFLINE_FETCH_STUB, withRecordingFetch } from '../../scripts/gates-lib.ts';
+import type { WebFetchResult } from '@deepseek-ai/dsh-web/types';
 import { mountPlugin } from './helpers/apply-host.ts';
 import {
   c280ManagementTrustsSameOrigin,
@@ -37,8 +39,13 @@ import {
   c294OversizeResponseCancelsBeforeReading,
   c340ProbeRejectsBeforeAnyExchange,
 } from './fetch-safety/cases.ts';
-import { c341ProbeFetchCapability, c342AutoSearchOrderAndRealtimeShortcuts } from './fetch-safety/routing.ts';
-import { c343RunnerSkipsWeakResultsAndReasons } from './fetch-safety/runner.ts';
+import {
+  c341ProbeFetchCapability,
+  c342AutoSearchOrderAndRealtimeShortcuts,
+  c346ProbeTimeoutClassification,
+} from './fetch-safety/routing.ts';
+import { c343RunnerSkipsWeakResultsAndReasons, c619FetchTargetRejectionsDoNotTripBreaker } from './fetch-safety/runner.ts';
+import { c620CloudFetchAttributionAndZeroCallErrors } from './fetch-safety/failure-attribution.ts';
 import {
   c344DirectFetchFallbackAndCancellation,
   c345ManagementFailurePayloads,
@@ -1125,6 +1132,123 @@ export async function c589AnySearchInvalidEchoStopsFallback() {
   }
 }
 
+export async function c618CloudAccessGateStopsFallback() {
+  type CloudCase = readonly [
+    label: string,
+    order: 'anysearch,firecrawl' | 'firecrawl,anysearch',
+    firstResponse: () => Response,
+    expectedUrls: readonly string[],
+    expected: 'blocked' | 'success',
+  ];
+  const target = 'https://93.184.216.34/start';
+  const anysearch = 'https://api.anysearch.com/v1/extract';
+  const firecrawl = 'https://api.firecrawl.dev/v2/scrape';
+  const finalMarker = 'FINAL_SYNTHETIC_ARTICLE_BODY';
+  const finalBody = `${finalMarker}. Synthetic article with enough visible text to pass the cloud page check.`;
+  const weakBody = 'Short weak page.';
+  const challengeBody = 'Verify that you are human. Enable JavaScript and cookies to continue.';
+  const loginBody = 'Please sign in to continue. Authentication required.';
+  const shortChallenge = 'Just a moment';
+  const shortLogin = '请先登录';
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const anysearchPage = (content: string) => json({ code: 0, data: { url: target, title: 'Synthetic title', content } });
+  const firecrawlPage = (content: string, statusCode = 200) =>
+    json({ success: true, data: { markdown: content, metadata: { url: target, statusCode } } });
+  const anysearchError = (status: number) => json({ code: status, message: 'synthetic provider failure' }, status);
+  const firecrawlError = (status: number) => json({ success: false, error: 'synthetic provider failure' }, status);
+  const successResponse = (url: string) => {
+    if (url === anysearch) return anysearchPage(finalBody);
+    if (url === firecrawl) return firecrawlPage(finalBody);
+    throw new Error(`unexpected cloud request: ${url}`);
+  };
+  const cases: readonly CloudCase[] = [
+    ['云端挑战页', 'anysearch,firecrawl', () => anysearchPage(challengeBody), [anysearch], 'blocked'],
+    ['云端登录墙', 'anysearch,firecrawl', () => anysearchPage(loginBody), [anysearch], 'blocked'],
+    ['Firecrawl 目标 metadata 401', 'firecrawl,anysearch', () => firecrawlPage(finalBody, 401), [firecrawl], 'blocked'],
+    ['Firecrawl 目标 metadata 403', 'firecrawl,anysearch', () => firecrawlPage(finalBody, 403), [firecrawl], 'blocked'],
+    ['短挑战文本', 'anysearch,firecrawl', () => anysearchPage(shortChallenge), [anysearch], 'blocked'],
+    ['短登录文本', 'anysearch,firecrawl', () => anysearchPage(shortLogin), [anysearch], 'blocked'],
+    ['普通短弱正文', 'anysearch,firecrawl', () => anysearchPage(weakBody), [anysearch, firecrawl], 'success'],
+    ['AnySearch API 401', 'anysearch,firecrawl', () => anysearchError(401), [anysearch, firecrawl], 'success'],
+    ['AnySearch API 403', 'anysearch,firecrawl', () => anysearchError(403), [anysearch, firecrawl], 'success'],
+    ['Firecrawl API 401', 'firecrawl,anysearch', () => firecrawlError(401), [firecrawl, anysearch], 'success'],
+    ['Firecrawl API 403', 'firecrawl,anysearch', () => firecrawlError(403), [firecrawl, anysearch], 'success'],
+    ['普通云端 API 500', 'anysearch,firecrawl', () => anysearchError(500), [anysearch, firecrawl], 'success'],
+    ['目标 metadata 500', 'firecrawl,anysearch', () => firecrawlPage(finalBody, 500), [firecrawl, anysearch], 'success'],
+  ];
+  const credentials = { resolve: async () => undefined };
+  for (const [label, order, firstResponse, expectedUrls, expected] of cases) {
+    const { fetch } = mountPlugin({
+      config: {
+        httpEnabled: false,
+        cloudFetchEnabled: true,
+        fetchMode: 'clean',
+        cleanExtractProviders: order,
+        cleanFetchOrder: order,
+      },
+      credentials,
+    });
+    const { calls } = await withRecordingFetch(
+      async () => {
+        const auto = fetch.get('auto');
+        assert.ok(auto !== undefined && auto.fetch !== undefined, 'auto fetch provider 必须注册');
+        const pending = auto.fetch({ url: target });
+        if (expected === 'blocked') {
+          await assert.rejects(pending, (error) => caughtError(error).code === 'WEB_BLOCKED_URL', `${label} 必须返回 WEB_BLOCKED_URL`);
+          return;
+        }
+        const result = await pending;
+        assert.equal(result.statusCode, 200, label);
+        assert.ok(result.body.content.includes(finalMarker), label);
+      },
+      { responder: (url) => (url === expectedUrls[0] ? firstResponse() : successResponse(String(url))) },
+    );
+    assert.deepEqual(
+      calls.map((call) => call.url),
+      expectedUrls,
+      `${label} 的云端请求顺序发生变化`,
+    );
+  }
+
+  const guard = new CloudFetchGuard<{ url: string }, WebFetchResult>({
+    settings: () => ({ cloudFetchEnabled: true }),
+  });
+  const permit = { source: 'cloud-policy', state: { cloud: true } };
+  const weakResult: WebFetchResult = {
+    url: target,
+    statusCode: 200,
+    body: { kind: 'text', content: weakBody },
+    truncated: false,
+  };
+  const shellResult: WebFetchResult = {
+    url: target,
+    statusCode: 200,
+    body: {
+      kind: 'html',
+      content:
+        '<html><body><div id="root"></div><script src="/app.js"></script><p>Ordinary client-rendered shell text without any access gate.</p></body></html>',
+    },
+    truncated: false,
+  };
+  const assertGuardInvalid = async (label: string, result: WebFetchResult, expectedProblem: string) => {
+    assert.equal(cloudPageProblem(result), expectedProblem, `${label} 的导出消息发生变化`);
+    await assert.rejects(
+      () =>
+        guard.commit(permit, result, {
+          provider: 'anysearch',
+          capability: 'fetch',
+          request: { url: target },
+          settings: { cloudFetchEnabled: true },
+        }),
+      (error) => caughtError(error).code === 'WEB_INVALID_RESPONSE',
+      `${label} 仍必须返回 WEB_INVALID_RESPONSE`,
+    );
+  };
+  await assertGuardInvalid('普通短弱正文', weakResult, 'page body has only 16 visible characters');
+  await assertGuardInvalid('普通 HTML 空壳', shellResult, 'page is an empty client-rendered shell');
+}
+
 const CHECKS = {
   A9: a9HttpHelpersOwnTheWirePolicy,
   B1: b1EveryHopValidatesAndPins,
@@ -1168,11 +1292,15 @@ const CHECKS = {
   C343: c343RunnerSkipsWeakResultsAndReasons,
   C344: c344DirectFetchFallbackAndCancellation,
   C345: c345ManagementFailurePayloads,
+  C346: c346ProbeTimeoutClassification,
   C510: c510RouterTitleAndSiteFetchRethrowsPlainErrors,
   C512: c512ManagementRoutesDisposeThroughInject,
   C544: c544ManagementRoutesRateLimitPerRoute,
   C545: c545QuotaReadingsStayCachedInsideTheWindow,
   C589: c589AnySearchInvalidEchoStopsFallback,
+  C618: c618CloudAccessGateStopsFallback,
+  C619: c619FetchTargetRejectionsDoNotTripBreaker,
+  C620: c620CloudFetchAttributionAndZeroCallErrors,
 };
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {

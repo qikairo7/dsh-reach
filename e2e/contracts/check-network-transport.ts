@@ -739,6 +739,107 @@ export async function c614DirectDnsFailurePreservesWebErrorType() {
   );
 }
 
+export async function c615AutoHostFailureDoesNotRetryThroughPinnedDirect() {
+  await withHostFetch(
+    () => {
+      throw new Error('synthetic auto host failure');
+    },
+    async (hostCalls) => {
+      await withPinnedRequest(
+        'https',
+        () => incoming(200, '{"unexpected":true}', { 'content-type': 'application/json' }),
+        async (pinnedCalls) => {
+          await assert.rejects(
+            () => requestJSON('https://auto-host-failure.example/', { networkMode: 'auto' }),
+            (error) =>
+              error instanceof ProviderRequestError &&
+              error.code === 'WEB_PROVIDER_ERROR' &&
+              /synthetic auto host failure/u.test(error.message),
+          );
+          assert.equal(hostCalls.length, 1);
+          assert.equal(pinnedCalls.length, 0);
+        },
+      );
+    },
+  );
+}
+
+export async function c616AutoPublicPinsValidatedAddressWithoutHostFallback() {
+  await withHostFetch(
+    () => jsonResponse({ unexpected: true }),
+    async (hostCalls) => {
+      await withPinnedRequest(
+        'https',
+        () => incoming(200, '{"pinned":true}', { 'content-type': 'application/json' }),
+        async (pinnedCalls) => {
+          let lookups = 0;
+          const result = await requestJSON('https://auto-public.example/mcp', {
+            networkMode: 'auto',
+            assertPublic: true,
+            method: 'POST',
+            body: { query: 'auto' },
+            lookup: async (hostname) => {
+              assert.equal(hostname, 'auto-public.example');
+              lookups += 1;
+              return PUBLIC_LOOKUP();
+            },
+          });
+          assert.deepEqual(result.data, { pinned: true });
+          assert.equal(lookups, 1);
+          assert.equal(hostCalls.length, 0);
+          assert.equal(pinnedCalls.length, 1);
+          const call = pinnedCalls[0];
+          assert.ok(call !== undefined);
+          assert.equal(call.options.hostname, 'auto-public.example');
+          assert.ok(call.options.agent instanceof https.Agent);
+          assert.equal(call.body, '{"query":"auto"}');
+          const lookup = call.options.lookup;
+          assert.ok(lookup !== undefined);
+          const pinned = await new Promise((accept, reject) =>
+            lookup('auto-public.example', { all: true }, (error, value) => (error ? reject(error) : accept(value))),
+          );
+          assert.deepEqual(pinned, [{ address: '93.184.216.34', family: 4 }]);
+        },
+      );
+    },
+  );
+}
+
+export async function c617AutoPinnedFailureDoesNotRetryThroughHost() {
+  await withHostFetch(
+    () => jsonResponse({ unexpected: true }),
+    async (hostCalls) => {
+      await withPinnedRequest(
+        'https',
+        () => {
+          throw Object.assign(new Error('synthetic auto pinned failure'), { code: 'ECONNREFUSED' });
+        },
+        async (pinnedCalls) => {
+          let lookups = 0;
+          await assert.rejects(
+            () =>
+              requestJSON('https://auto-pinned-failure.example/', {
+                networkMode: 'auto',
+                assertPublic: true,
+                lookup: async () => {
+                  lookups += 1;
+                  return PUBLIC_LOOKUP();
+                },
+              }),
+            (error) =>
+              error instanceof ProviderRequestError &&
+              error.code === 'WEB_PROVIDER_ERROR' &&
+              /synthetic auto pinned failure/u.test(error.message),
+          );
+          assert.equal(lookups, 1);
+          assert.equal(hostCalls.length, 0);
+          assert.equal(pinnedCalls.length, 1);
+        },
+      );
+    },
+  );
+}
+
 const CHECKS = {
   C601: c601DefaultAndAutoKeepLegacyRouting,
   C602: c602DirectPinsPostAndNeverFallsBackToHost,
@@ -754,6 +855,9 @@ const CHECKS = {
   C612: c612PreAbortedDirectSkipsDnsAndExchange,
   C613: c613LateDirectDnsResolutionDoesNotSendRequest,
   C614: c614DirectDnsFailurePreservesWebErrorType,
+  C615: c615AutoHostFailureDoesNotRetryThroughPinnedDirect,
+  C616: c616AutoPublicPinsValidatedAddressWithoutHostFallback,
+  C617: c617AutoPinnedFailureDoesNotRetryThroughHost,
 };
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

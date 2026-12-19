@@ -1,4 +1,4 @@
-import { canFallbackFailure, FAILURE_CLASSES, errorMessage, failureStatus, webError } from './errors.ts';
+import { canFallbackFailure, FAILURE_CLASSES, errorMessage, failureStatus, internalErrorMark, webError } from './errors.ts';
 import type { Clock } from './deadline.ts';
 import { providerSettings } from './settings.ts';
 
@@ -26,7 +26,18 @@ export interface AttemptPermit {
   readonly state?: object;
 }
 
-export type AttemptGuardDecision<Request> = { readonly permit: AttemptPermit; readonly request?: Request } | { readonly skip: string };
+export interface ProviderSkipDetails {
+  readonly code: string;
+  readonly message: string;
+  readonly status?: number;
+  readonly retryAfterMs?: number;
+}
+
+export type ProviderSkipFailure =
+  (ProviderSkipDetails & { readonly attempted?: false }) | (ProviderSkipDetails & { readonly attempted: true });
+
+export type AttemptGuardDecision<Request> =
+  { readonly permit: AttemptPermit; readonly request?: Request } | { readonly skip: string; readonly failure?: ProviderSkipFailure };
 
 export interface AttemptGuard<Request, Result> {
   begin(context: AttemptContext<Request>): Promise<AttemptGuardDecision<Request>>;
@@ -140,11 +151,21 @@ export class ProviderHealth {
 
 export class ProviderSkipError extends Error {
   declare reason: string;
+  declare failure: ProviderSkipFailure | undefined;
 
-  constructor(reason: string) {
+  constructor(reason: string, failure?: ProviderSkipFailure) {
     super(reason);
     this.name = 'ProviderSkipError';
     this.reason = reason;
+    this.failure = failure;
+  }
+
+  get status(): number | undefined {
+    return this.failure?.status;
+  }
+
+  get retryAfterMs(): number | undefined {
+    return this.failure?.retryAfterMs;
   }
 }
 
@@ -232,7 +253,7 @@ export class ProviderRunner<Request, Result> {
     try {
       for (const guard of this.guards) {
         const decision = await guard.begin({ ...context, request: guardedRequest });
-        if ('skip' in decision) throw new ProviderSkipError(`${name}: ${decision.skip}`);
+        if ('skip' in decision) throw new ProviderSkipError(`${name}: ${decision.skip}`, decision.failure);
         acquired.push({ guard, permit: decision.permit });
         if (decision.request !== undefined) guardedRequest = decision.request;
       }
@@ -254,10 +275,15 @@ export class ProviderRunner<Request, Result> {
           });
         }
       }
-      if (!canFallbackFailure(error, allowed)) throw error;
-      const reference = credentialReference(settings, name);
-      if (failureStatus(error) === 402) this.health.exhausted(name, settings, reference);
-      else this.health.failure(name, settings, reference);
+      const attemptedFailure = error instanceof ProviderSkipError && error.failure?.attempted === true ? error.failure : undefined;
+      if (error instanceof ProviderSkipError && attemptedFailure === undefined) throw error;
+      const failure = attemptedFailure ?? error;
+      if (!canFallbackFailure(failure, allowed)) throw error;
+      if (attemptedFailure !== undefined || capability !== 'fetch' || internalErrorMark(error)?.source !== 'fetch-target-access') {
+        const reference = credentialReference(settings, name);
+        if (failureStatus(failure) === 402) this.health.exhausted(name, settings, reference);
+        else this.health.failure(name, settings, reference);
+      }
       throw error;
     }
   }
@@ -271,6 +297,7 @@ export class ProviderRunner<Request, Result> {
     let weakResult: Result | undefined;
     let weakFallbacks = 0;
     let realAttempts = 0;
+    let calledFailure = false;
     for (const name of order) {
       const chasing = weakResult !== undefined;
       if (weakResult !== undefined && (weak === undefined || !weak.isFree(name) || weakFallbacks >= weak.maxFallbacks)) {
@@ -292,6 +319,7 @@ export class ProviderRunner<Request, Result> {
       } catch (error) {
         if (error instanceof ProviderSkipError) {
           attempts.push(error.reason);
+          if (error.failure?.attempted === true) calledFailure = true;
           continue;
         }
         realAttempts += 1;
@@ -320,7 +348,7 @@ export class ProviderRunner<Request, Result> {
     this.recordTrail(capability, tried, []);
     throw webError(
       `All ${capability} providers failed (${attempts.length > 0 ? attempts.join('; ') : 'no providers configured'})`,
-      eligible === 0 ? 'WEB_PROVIDER_UNAVAILABLE' : 'WEB_PROVIDER_ERROR',
+      eligible === 0 && !calledFailure ? 'WEB_PROVIDER_UNAVAILABLE' : 'WEB_PROVIDER_ERROR',
     );
   }
 }

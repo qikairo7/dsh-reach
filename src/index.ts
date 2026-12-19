@@ -5,7 +5,14 @@ import type { Context } from '@deepseek-ai/cordis';
 import { WebError } from '@deepseek-ai/dsh-web';
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 
-import { setWebErrorClass } from './errors.ts';
+import {
+  failureStatus,
+  PROBE_PAUSED_LOCALLY_MESSAGE,
+  setWebErrorClass,
+  TINYFISH_BALANCE_UNCONFIRMED_MESSAGE,
+  webError,
+  ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE,
+} from './errors.ts';
 import { untrustedFetchProvider, untrustedSearchProvider } from './clean.ts';
 import { CloudFetchGuard } from './cloudPolicy.ts';
 import { createKeyResolver } from './credentials.ts';
@@ -37,9 +44,10 @@ import { ZhihuProvider, ZhihuSiteProvider } from './providers/zhihu.ts';
 import { HttpFetchProvider } from './providers/http.ts';
 import { AutoFetchProvider, AutoSearchProvider } from './providers/router.ts';
 import { registerProviderManagementRoutes, registerSearchHealthRoute } from './health.ts';
-import { createMultiKeyProvider } from './keyring.ts';
+import { createMultiKeyProvider, ENTER_KEY_SLOT } from './keyring.ts';
+import type { KeyPreflightSkipObserver } from './keyring.ts';
 import { ProviderSkipError } from './providerRunner.ts';
-import type { AttemptContext, AttemptGuard, AttemptPermit } from './providerRunner.ts';
+import type { AttemptContext, AttemptGuard, AttemptPermit, ProviderSkipFailure } from './providerRunner.ts';
 import { quotaIdentityFor, TINYFISH_OFFICIAL_FETCH_BASE_URL, TINYFISH_OFFICIAL_SEARCH_BASE_URL } from './quotaIdentity.ts';
 import { fetchProviderQuota, quotaSlotRef } from './quota.ts';
 import { recordProviderUsage } from './quotaStore.ts';
@@ -97,6 +105,7 @@ interface ProviderEntry {
   readonly title?: string;
   readonly description?: { readonly en: string; readonly zh: string };
   readonly probeUrl?: string;
+  [ENTER_KEY_SLOT]?(): void;
   lastKeySlot?(): number | undefined;
   available(): boolean;
   ready(): Promise<boolean>;
@@ -126,7 +135,7 @@ async function guardedCall<Request, Result>(
   try {
     for (const guard of guards) {
       const decision = await guard.begin({ ...context, request: guardedRequest });
-      if ('skip' in decision) throw new ProviderSkipError(`${providerId}: ${decision.skip}`);
+      if ('skip' in decision) throw new ProviderSkipError(`${providerId}: ${decision.skip}`, decision.failure);
       acquired.push({ guard, permit: decision.permit });
       if (decision.request !== undefined) guardedRequest = decision.request;
     }
@@ -145,12 +154,49 @@ async function guardedCall<Request, Result>(
   }
 }
 
+function retryAfterMilliseconds(error: unknown): number | undefined {
+  if (error === null || typeof error !== 'object') return undefined;
+  const direct = 'retryAfterMs' in error ? error.retryAfterMs : undefined;
+  if (typeof direct === 'number' && Number.isFinite(direct) && direct > 0) return direct;
+  if ('cause' in error && error.cause !== null && typeof error.cause === 'object') {
+    const nested = 'retryAfterMs' in error.cause ? error.cause.retryAfterMs : undefined;
+    if (typeof nested === 'number' && Number.isFinite(nested) && nested > 0) return nested;
+  }
+  return undefined;
+}
+
+function safeKeyedFailure(providerId: string, method: string, error: unknown): ProviderSkipFailure {
+  const status = failureStatus(error);
+  const retryAfterMs = retryAfterMilliseconds(error);
+  let code = 'WEB_PROVIDER_ERROR';
+  if (error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && error.code.startsWith('WEB_')) {
+    code = error.code;
+  }
+  if (status === 429) code = 'WEB_RATE_LIMITED';
+  const statusText = status === undefined ? '' : ` (HTTP ${status})`;
+  return {
+    attempted: true,
+    code,
+    message: `${providerId} ${method} failed${statusText}`,
+    ...(status === undefined ? {} : { status }),
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+  };
+}
+
+function keyedSkip(failure: ProviderSkipFailure) {
+  return new ProviderSkipError(failure.message, failure);
+}
+
 function guardProvider(
   provider: ProviderEntry,
   settings: () => object,
   searchGuards: readonly AttemptGuard<WebSearchRequest, WebSearchResult>[],
   fetchGuards: readonly AttemptGuard<WebFetchRequest, WebFetchResult>[],
 ): ProviderEntry {
+  const prepareKeySlot = provider[ENTER_KEY_SLOT]?.bind(provider);
+  const search = provider.search?.bind(provider);
+  const searchWithDomains = provider.searchWithDomains?.bind(provider);
+  const fetch = provider.fetch?.bind(provider);
   return {
     id: provider.id,
     ...(provider.title === undefined ? {} : { title: provider.title }),
@@ -159,25 +205,31 @@ function guardProvider(
     ...(provider.lastKeySlot === undefined ? {} : { lastKeySlot: provider.lastKeySlot.bind(provider) }),
     available: () => provider.available(),
     ready: () => provider.ready(),
-    ...(provider.search === undefined
+    ...(search === undefined
       ? {}
       : {
-          search: (request, signal) =>
-            guardedCall(provider.id, 'search', request, signal, settings(), searchGuards, provider.search!.bind(provider)),
+          search: (request, signal) => {
+            prepareKeySlot?.();
+            return guardedCall(provider.id, 'search', request, signal, settings(), searchGuards, search);
+          },
         }),
-    ...(provider.searchWithDomains === undefined
+    ...(searchWithDomains === undefined
       ? {}
       : {
-          searchWithDomains: (request, domains, signal) =>
-            guardedCall(provider.id, 'search', request, signal, settings(), searchGuards, (guardedRequest, guardedSignal) =>
-              provider.searchWithDomains!(guardedRequest, domains, guardedSignal),
-            ),
+          searchWithDomains: (request, domains, signal) => {
+            prepareKeySlot?.();
+            return guardedCall(provider.id, 'search', request, signal, settings(), searchGuards, (guardedRequest, guardedSignal) =>
+              searchWithDomains(guardedRequest, domains, guardedSignal),
+            );
+          },
         }),
-    ...(provider.fetch === undefined
+    ...(fetch === undefined
       ? {}
       : {
-          fetch: (request, signal) =>
-            guardedCall(provider.id, 'fetch', request, signal, settings(), fetchGuards, provider.fetch!.bind(provider)),
+          fetch: (request, signal) => {
+            prepareKeySlot?.();
+            return guardedCall(provider.id, 'fetch', request, signal, settings(), fetchGuards, fetch);
+          },
         }),
   };
 }
@@ -354,7 +406,18 @@ export function createProviders({
         },
         resolveKeys,
         ...(id === 'zhihu' || id === 'zhihu-site'
-          ? { beforeKey: (key: string, method: string, args: readonly unknown[]) => zhihuPreflight.beforeKey(id, key, method, args) }
+          ? {
+              beforeKey: (key: string, method: string, args: readonly unknown[], onSkip?: KeyPreflightSkipObserver) =>
+                zhihuPreflight.beforeKey(id, key, method, args, onSkip),
+              fallback: async (_method, _args, context) => {
+                if (context.attempted && context.lastError !== undefined) throw context.lastError;
+                if (context.skipReason === 'paused') throw webError(PROBE_PAUSED_LOCALLY_MESSAGE, 'WEB_RATE_LIMITED');
+                if (context.skipReason === 'unconfirmed') {
+                  throw webError(ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE, 'WEB_RATE_LIMITED');
+                }
+                throw webError('free quota unavailable for every configured credential', 'WEB_RATE_LIMITED');
+              },
+            }
           : {}),
         ...(id === 'tavily'
           ? {
@@ -370,16 +433,25 @@ export function createProviders({
           : {}),
         ...(id === 'tinyfish'
           ? {
-              beforeKey: (key: string, method: string, args: readonly unknown[]) => tinyfishPreflight.beforeKey(key, method, args),
-              fallback: async () => {
-                throw new ProviderSkipError('TinyFish: prepaid balance unavailable');
+              beforeKey: (key: string, method: string, args: readonly unknown[], onSkip?: KeyPreflightSkipObserver) =>
+                tinyfishPreflight.beforeKey(key, method, args, onSkip),
+              fallback: async (method, _args, context) => {
+                if (!context.attempted) {
+                  if (context.skipReason === 'paused') throw new ProviderSkipError(PROBE_PAUSED_LOCALLY_MESSAGE);
+                  if (context.skipReason === 'unconfirmed') {
+                    throw new ProviderSkipError(TINYFISH_BALANCE_UNCONFIRMED_MESSAGE);
+                  }
+                  throw new ProviderSkipError('TinyFish: prepaid balance unavailable');
+                }
+                throw keyedSkip(safeKeyedFailure(id, method, context.lastError));
               },
             }
           : {}),
         ...(id === 'crawl4ai'
           ? {
-              fallback: async () => {
-                throw new ProviderSkipError('Crawl4AI: key unavailable');
+              fallback: async (method, _args, context) => {
+                if (!context.attempted) throw new ProviderSkipError('Crawl4AI: key unavailable');
+                throw keyedSkip(safeKeyedFailure(id, method, context.lastError));
               },
             }
           : {}),

@@ -1,5 +1,17 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { KeyResolver } from './credentials.ts';
+import {
+  failureStatus,
+  httpFailureMessage,
+  internalErrorMark,
+  isSeamError,
+  PROBE_PAUSED_LOCALLY_MESSAGE,
+  serviceLabel,
+  serviceRequestFailureMessage,
+  TINYFISH_BALANCE_UNCONFIRMED_MESSAGE,
+  ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE,
+} from './errors.ts';
+import { ProviderRequestError } from './http.ts';
 import { fetchProviderQuota, isValidQuotaSlot, quotaReadingCacheKey, quotaSlotRef, SLOT_QUOTA_PROVIDERS } from './quota.ts';
 import { fingerprintCredential } from './quotaIdentity.ts';
 import { quotaCacheVersion, slotQuotaCacheKey } from './quotaStore.ts';
@@ -109,13 +121,130 @@ function allowPost(req: RouteRequest, res: RouteResponse, trust: TrustCheck): bo
   return !untrusted(res, trust, req);
 }
 
+function providerRequestErrorOf(error: unknown): ProviderRequestError | undefined {
+  let current: unknown = error;
+  const seen = new Set<object>();
+  while (current !== null && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    if (current instanceof ProviderRequestError) return current;
+    current = 'cause' in current ? current.cause : undefined;
+  }
+  return undefined;
+}
+
+function hasTimeoutCause(error: unknown): boolean {
+  let current: unknown = error;
+  const seen = new Set<object>();
+  while (current !== null && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    if ('name' in current && current.name === 'TimeoutError') return true;
+    current = 'cause' in current ? current.cause : undefined;
+  }
+  return false;
+}
+
+const KNOWN_OPERATIONS: ReadonlySet<string> = new Set(['billing', 'extract', 'fetch', 'quota', 'search', 'usage', 'wallet']);
+
+function operationLabel(detail: ProviderRequestError | undefined): string {
+  return typeof detail?.operation === 'string' && KNOWN_OPERATIONS.has(detail.operation) ? detail.operation : '';
+}
+
+function firecrawlAnonymousFailure(
+  error: unknown,
+  detail: ProviderRequestError | undefined,
+  status: number | undefined,
+  code: string,
+): string | undefined {
+  if (status !== 403 || code !== 'WEB_PROVIDER_ERROR' || detail === undefined || !isSeamError(error)) return undefined;
+  if (detail.provider?.trim().toLowerCase() !== 'firecrawl') return undefined;
+  if (detail.operation !== 'search' && detail.operation !== 'fetch') return undefined;
+  const reason =
+    internalErrorMark(error)?.source === 'upstream-network-restriction'
+      ? 'the upstream service rejected the anonymous request from a suspected VPN or proxy exit (HTTP 403)'
+      : 'the upstream service rejected the anonymous request (HTTP 403)';
+  return `Firecrawl ${detail.operation} failed: ${reason}`;
+}
+
+const SAFE_RATE_LIMIT_MESSAGE = /^Zhihu(?: site)? search rate limit reached(?: \(business code -?\d{1,6}\))?\. Try again later\.$/u;
+const SAFE_BAD_REQUEST_MESSAGES: ReadonlySet<string> = new Set([
+  'capability must be search or fetch',
+  'request body is empty',
+  'request body is not valid JSON',
+  'request body is too large',
+]);
+const SAFE_UNAVAILABLE_MESSAGES: ReadonlySet<string> = new Set([
+  'Provider API key is not configured',
+  'provider credential is not configured',
+  'TinyFish: credential missing',
+  'TinyFish: prepaid balance unavailable',
+  PROBE_PAUSED_LOCALLY_MESSAGE,
+  TINYFISH_BALANCE_UNCONFIRMED_MESSAGE,
+]);
+
+function normalizedTimeoutMessage(error: unknown, providerId: unknown, code: string, service: string): string | undefined {
+  if (isSeamError(error) || typeof providerId !== 'string') return undefined;
+  if (code !== 'WEB_PROVIDER_ERROR' && code !== 'WEB_FETCH_TIMEOUT') return undefined;
+  const message = error instanceof Error ? error.message : '';
+  const prefix = `${providerId} `;
+  if (!message.startsWith(prefix) || !message.endsWith(' ms')) return undefined;
+  const match = /^(search|fetch) timed out after ([1-9]\d{0,5})$/u.exec(message.slice(prefix.length, -3));
+  return match === null ? undefined : `${service} ${match[1]} timed out after ${match[2]} ms`;
+}
+
+function failureMessage(error: unknown, problem: ErrorLike, extra: Record<string, unknown>, code: string): string {
+  const status = failureStatus(error);
+  const detail = providerRequestErrorOf(error);
+  const service = serviceLabel(extra.providerId, detail);
+  const firecrawlFailure = firecrawlAnonymousFailure(error, detail, status, code);
+  if (firecrawlFailure !== undefined) return firecrawlFailure;
+  if (status !== undefined) return httpFailureMessage(service, operationLabel(detail), status);
+  if (detail !== undefined) {
+    if (code === 'WEB_ABORTED') return `${service} request aborted`;
+    if (code === 'WEB_RATE_LIMITED') return `${service} rate limited. Try again later.`;
+    if (code === 'WEB_FETCH_TIMEOUT' || hasTimeoutCause(error)) return `${service} request timed out. Try again later.`;
+    if (code === 'WEB_INVALID_URL' || code === 'WEB_PRIVATE_URL' || code === 'WEB_BLOCKED_URL') {
+      return `${service} request URL is not allowed. Check the service URL and try again.`;
+    }
+    return serviceRequestFailureMessage(service);
+  }
+  const timeout = normalizedTimeoutMessage(error, extra.providerId, code, service);
+  if (timeout !== undefined) return timeout;
+  const message = typeof problem.message === 'string' ? problem.message : '';
+  if (code === 'WEB_RATE_LIMITED') {
+    return SAFE_RATE_LIMIT_MESSAGE.test(message) ||
+      message === PROBE_PAUSED_LOCALLY_MESSAGE ||
+      message === ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE
+      ? message
+      : `${service} rate limited. Try again later.`;
+  }
+  if (code === 'WEB_FETCH_TIMEOUT') return `${service} request timed out. Try again later.`;
+  if (code === 'WEB_ABORTED') return `${service} request aborted`;
+  if (code === 'WEB_BLOCKED_URL') return `${service} request blocked by safety policy.`;
+  if (code === 'WEB_INVALID_URL' || code === 'WEB_PRIVATE_URL') {
+    return `${service} request URL is not allowed. Check the service URL and try again.`;
+  }
+  if (code === 'WEB_INVALID_RESPONSE') return `${service} returned an invalid response. Try again later.`;
+  if (code === 'WEB_PROVIDER_CREDENTIAL_MISSING') return `${service} credential is not configured.`;
+  const explicitCode = isErrorLike(problem) && typeof problem.code === 'string';
+  if (
+    explicitCode &&
+    !isSeamError(error) &&
+    ((code === 'bad-request' && SAFE_BAD_REQUEST_MESSAGES.has(message)) ||
+      (code === 'WEB_PROVIDER_UNAVAILABLE' && SAFE_UNAVAILABLE_MESSAGES.has(message)))
+  ) {
+    return message;
+  }
+  return `${service} request failed. Check the service configuration and network, then try again.`;
+}
+
 function failurePayload(error: unknown, extra: Record<string, unknown> = {}) {
   const problem: ErrorLike = isErrorLike(error) ? error : { message: error };
+  const code = typeof problem.code === 'string' ? problem.code : 'WEB_PROVIDER_ERROR';
   return {
     ok: false,
     ...extra,
-    code: typeof problem.code === 'string' ? problem.code : 'WEB_PROVIDER_ERROR',
-    message: String(problem.message ?? problem),
+    code,
+    message: failureMessage(error, problem, extra, code),
   };
 }
 

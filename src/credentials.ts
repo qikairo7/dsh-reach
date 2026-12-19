@@ -1,6 +1,6 @@
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials';
-import { MAX_KEY_REFS } from './settings.ts';
+import { credentialReferenceKind, MAX_KEY_REFS } from './settings.ts';
 
 export interface DetailedCredential {
   readonly value: string;
@@ -13,9 +13,11 @@ export interface KeyResolver {
   resolveDetailed?: (reference: string | undefined) => Promise<DetailedCredential | undefined>;
 }
 
+type CredentialReader = Pick<CredentialProvider, 'resolve'>;
+
 interface CredentialContext {
-  readonly credentials?: CredentialProvider | undefined;
-  get?(name: string): CredentialProvider | undefined;
+  readonly credentials?: CredentialReader | undefined;
+  get?(name: string): CredentialReader | undefined;
 }
 
 function singleLineValue(raw: string | undefined): string | undefined {
@@ -26,7 +28,7 @@ function singleLineValue(raw: string | undefined): string | undefined {
 export function createKeyResolver(ctx: CredentialContext): KeyResolver {
   const resolveOne = async (reference: string | undefined): Promise<DetailedCredential | undefined> => {
     const name = typeof reference === 'string' ? reference.trim() : '';
-    if (name.length === 0) return undefined;
+    if (credentialReferenceKind(name) !== 'valid') return undefined;
 
     const credentials = ctx.credentials ?? (typeof ctx.get === 'function' ? ctx.get('credentials') : undefined);
     if (credentials !== null && credentials !== undefined && typeof credentials.resolve === 'function') {
@@ -47,7 +49,7 @@ export function createKeyResolver(ctx: CredentialContext): KeyResolver {
   resolve.resolveDetailed = resolveOne;
   resolve.all = async (reference: string | undefined): Promise<string[]> => {
     const base = typeof reference === 'string' ? reference.trim() : '';
-    if (base.length === 0) return [];
+    if (credentialReferenceKind(base) !== 'valid') return [];
     const keys: string[] = [];
     for (let index = 1; index <= MAX_KEY_REFS; index += 1) {
       const resolved = await resolveOne(index === 1 ? base : `${base}_${index}`);

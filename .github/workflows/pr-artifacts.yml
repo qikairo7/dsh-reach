@@ -55,6 +55,9 @@ jobs:
               core: '核心',
             };
             const RISK_ORDER = ['network', 'config', 'services', 'quota', 'release', 'tests', 'gap', 'core', 'docs'];
+            const PATCH_GAP = '\n… [截断：省略部分差异] …\n';
+            const MAX_KEY_BLOCKS = 6;
+            const MAX_KEY_CHARS = 420;
 
             function text(value, limit = MAX_FIELD_CHARS) {
               const raw = typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value);
@@ -194,14 +197,85 @@ jobs:
               );
             }
 
+            function patchBlockScore(lines) {
+              const content = lines.map((line) => line.text.slice(1)).join('\n');
+              const signals =
+                content.match(
+                  /(?<![A-Za-z0-9_$])(?:if|else|for|while|switch|return|throw|catch|assert|expect|test)(?![A-Za-z0-9_$])|&&|\|\||===|!==|==|!=|>=|<=|=>|[<>]/gu,
+                ) ?? [];
+              return (
+                10 +
+                Math.min(lines.length, 8) +
+                Math.min(signals.length, 8) * 2 +
+                (lines.some((line) => line.text.startsWith('+')) ? 1 : 0) +
+                (lines.some((line) => line.text.startsWith('-')) ? 1 : 0)
+              );
+            }
+
+            function patchExcerpt(value, limit) {
+              if (value.length <= limit) return value;
+              const gap = PATCH_GAP;
+              if (limit < gap.length + 3) return value.slice(0, limit);
+              const edge = Math.floor(limit / 3);
+              const safeEdge = Math.floor(limit / 2);
+              const budget = limit - edge * 2 - (MAX_KEY_BLOCKS + 1) * gap.length;
+              const pool = [];
+              if (budget > 0) {
+                let unit = [];
+                let start = 0;
+                const flush = () => {
+                  const length = unit.length ? unit.at(-1).end - unit[0].start : 0;
+                  if (length && length <= MAX_KEY_CHARS && length <= budget)
+                    pool.push({ start: unit[0].start, end: unit.at(-1).end, length, score: patchBlockScore(unit) });
+                  unit = [];
+                };
+                for (const text of value.split('\n')) {
+                  const end = start + text.length + (start + text.length < value.length ? 1 : 0);
+                  const sign = text[0];
+                  const content = (sign === '+' || sign === '-') && !/^(?:\+\+\+|---)/u.test(text) ? text.slice(1).trim() : '';
+                  const changed = Boolean(content) && !/^(?:\/\/|\/\*|\*)/u.test(content) && start >= safeEdge && end <= value.length - safeEdge;
+                  if (changed) unit.push({ start, end, text });
+                  else flush();
+                  start = end;
+                }
+                flush();
+              }
+              pool.sort((left, right) => right.score - left.score || left.start - right.start);
+              const blocks = [];
+              let used = 0;
+              for (const item of pool) {
+                if (blocks.length >= MAX_KEY_BLOCKS) break;
+                if (used + item.length <= budget) {
+                  blocks.push(item);
+                  used += item.length;
+                }
+              }
+              blocks.sort((left, right) => left.start - right.start);
+              if (!blocks.length) {
+                const available = limit - gap.length;
+                const head = Math.floor(available / 2);
+                return `${value.slice(0, head)}${gap}${value.slice(value.length - (available - head))}`;
+              }
+              const extra = Math.max(0, limit - edge * 2 - used - (blocks.length + 1) * gap.length);
+              const head = edge + Math.floor(extra / 2);
+              const tail = edge + extra - Math.floor(extra / 2);
+              let result = value.slice(0, head);
+              for (const block of blocks) result += gap + value.slice(block.start, block.end);
+              return `${result}${gap}${value.slice(value.length - tail)}`;
+            }
+
             function normalizeFile(raw, index, patchBudget, warnings) {
               const source = raw !== null && typeof raw === 'object' ? raw : {};
               const filename = text(source.filename, MAX_FIELD_CHARS);
               const previous = text(source.previous_filename, MAX_FIELD_CHARS);
-              const patch = text(source.patch, MAX_PATCH_CHARS);
+              const fullPatch = text(source.patch, Number.MAX_SAFE_INTEGER).value;
               const additions = count(source.additions);
               const deletions = count(source.deletions);
               const status = STATUSES.has(source.status) ? source.status : 'modified';
+              const perFileTruncated = fullPatch.length > MAX_PATCH_CHARS;
+              const pageLimit = patchBudget.remaining > 0 ? Math.min(MAX_PATCH_CHARS, patchBudget.remaining) : 0;
+              const excerpt = pageLimit > 0 && fullPatch ? patchExcerpt(fullPatch, pageLimit) : undefined;
+              const retention = excerpt && excerpt.length > PATCH_GAP.length + 2 ? '，保留关键变更与尾部' : '';
               const item = {
                 index,
                 filename: filename.value || '（未提供路径）',
@@ -213,23 +287,23 @@ jobs:
                 deletions,
                 patchEncoded: '',
                 patchChars: 0,
-                patchTruncated: patch.truncated,
+                patchTruncated: perFileTruncated,
                 aggregateTruncated: false,
                 aggregateOmitted: false,
-                patchMissing: !patch.value || !/^@@ /mu.test(patch.value),
+                patchMissing: !fullPatch || !/^@@ /mu.test(fullPatch),
               };
-              if (patch.truncated) warnings.push(`第 ${index + 1} 个文件的 patch 超过 ${MAX_PATCH_CHARS} 字符，已截断。`);
+              if (perFileTruncated) warnings.push(`第 ${index + 1} 个文件的 patch 超过 ${MAX_PATCH_CHARS} 字符，已截断${retention}。`);
               if (item.filenameTruncated || item.previousFilenameTruncated)
                 warnings.push(`第 ${index + 1} 个文件的路径超过 ${MAX_FIELD_CHARS} 字符，已截断。`);
               if (item.patchMissing) warnings.push(`第 ${index + 1} 个文件未提供 patch，导览保留路径、状态和行数。`);
-              if (patchBudget.remaining > 0 && patch.value) {
-                const kept = patch.value.slice(0, patchBudget.remaining);
-                item.patchEncoded = encodePatch(kept);
-                item.patchChars = kept.length;
-                item.aggregateTruncated = kept.length < patch.value.length;
-                patchBudget.remaining -= kept.length;
-                if (item.aggregateTruncated) warnings.push(`第 ${index + 1} 个文件的 patch 因累计 ${MAX_PAGE_PATCH_CHARS} 字符上限被截断。`);
-              } else if (patch.value) {
+              if (excerpt) {
+                item.patchEncoded = encodePatch(excerpt);
+                item.patchChars = excerpt.length;
+                item.aggregateTruncated = excerpt.length < Math.min(fullPatch.length, MAX_PATCH_CHARS);
+                patchBudget.remaining -= excerpt.length;
+                if (item.aggregateTruncated)
+                  warnings.push(`第 ${index + 1} 个文件的 patch 因累计 ${MAX_PAGE_PATCH_CHARS} 字符上限被截断${retention}。`);
+              } else if (fullPatch) {
                 item.aggregateOmitted = true;
                 item.aggregateTruncated = true;
                 warnings.push(`第 ${index + 1} 个文件的 patch 因页面累计 ${MAX_PAGE_PATCH_CHARS} 字符上限被省略。`);
@@ -603,6 +677,7 @@ jobs:
             .diff-workspace{display:grid;grid-template-columns:270px minmax(0,1fr);gap:16px;align-items:start}.file-pick-list{display:grid;gap:3px;max-height:560px;overflow-x:auto;overflow-y:auto;padding:4px}.file-pick{display:grid;gap:4px;min-height:54px;padding:8px 9px;border:1px solid transparent;border-radius:var(--radius-sm);background:none;text-align:left;color:var(--body);transition:background-color 200ms var(--ease),border-color 200ms var(--ease),color 200ms var(--ease),transform 140ms var(--out)}.file-pick:hover{border-color:var(--line);background:var(--warm2)}.file-pick[aria-pressed="true"]{border-color:#b9c6ff;background:var(--accent-soft);color:var(--ink)}.file-pick span{font-size:12px;font-weight:680;overflow-wrap:anywhere}.file-pick small{color:var(--muted);font-size:11px}.reader-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}.reader-toolbar .segmented{min-width:210px}.diff-body{display:grid;grid-template-columns:1fr;background:var(--warm2)}.diff-body[data-diff-layout="split"]{grid-template-columns:repeat(2,minmax(0,1fr))}.diff-side{min-width:0}.diff-side+.diff-side{border-left:1px solid var(--line)}.diff-side h3{margin:0}.empty{padding:32px 0;border-bottom:1px solid var(--line);color:var(--muted)}.footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);color:var(--faint);font-size:12px}.noscript-note{margin:0 0 12px;padding:10px 12px;border:1px solid #c7d2ff;border-radius:var(--radius-sm);background:var(--accent-soft);color:var(--accent-ink);font-size:13px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
             @media(max-width:720px){.wrap{padding:0 14px}.doc{padding:10px 0 40px}.topbar .wrap{min-height:52px;gap:8px}.page-crumb{display:none}.repo-name{max-width:132px}.workbench-head{display:grid;gap:10px;padding-bottom:10px}.props{justify-content:flex-start}.page-title{font-size:20px}.segmented button,.btn,.icon-btn,.module-choice,.service-option,.file-pick,.tour-file,.select-wrap select,.search-wrap input,.filter-drawer>summary,.warning summary,.tour-check,.links a,.links span,.top-action,.repo-button,.rev-button{min-height:44px}.tabs{max-width:none}.module-workspace,.network-layout,.tour-workspace,.diff-workspace{grid-template-columns:1fr}.module-list{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}.module-choice{min-width:190px}.preview-grid{grid-template-columns:1fr}.code-panel+.code-panel{border-left:0;border-top:1px solid var(--line)}.network-svg[data-network-diagram="desktop"]{display:none}.network-svg[data-network-diagram="mobile"]{display:block}.network-canvas{min-height:0;padding:4px}.stage-top{min-height:44px}.service-grid{max-height:168px}.filter-grid{grid-template-columns:1fr}.risk-summary,.filter-note{grid-column:auto}.tour-list{display:flex;gap:6px;max-height:none;overflow-x:auto;overflow-y:hidden;padding:5px}.group-heading{display:none}.tour-item{flex:0 0 238px;border:1px solid var(--line);background:var(--surface)}.tour-item[aria-current="true"]{border-color:var(--accent)}.tour-file{min-height:64px}.file-pick-list{display:flex;gap:6px;max-height:none;overflow-x:auto;padding:5px}.file-pick{flex:0 0 230px;border-color:var(--line);background:var(--surface)}.diff-body[data-diff-layout="split"]{grid-template-columns:1fr}.diff-side+.diff-side{border-left:0;border-top:1px solid var(--line)}.reader-head{display:grid}.reader-nav{width:100%}.reader-nav .icon-btn{flex:1}.reader-summary{display:grid}.code-lines,.tour-reader .code-lines,.diff-card .code-lines{max-height:320px}.progress-panel{grid-template-columns:1fr}.progress-panel .btn{grid-row:auto;grid-column:auto;width:100%}}
             @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}button:active,.module-choice:active,.service-option:active,.file-pick:active,.tour-file:active{transform:none!important}}
+            html:not([data-js-ready]) [data-js-only]{display:none!important}html:not([data-js-ready]) .tour-workspace>[data-nojs-tour]{display:none}html[data-js-ready] [data-nojs],html[data-js-ready] [data-nojs-demo],html[data-js-ready] [data-nojs-tour]{display:none!important}.demo-switch>.panel{display:none}.demo-switch #view-demo:checked~#panelDemo,.demo-switch #view-files:checked~#panelFiles{display:block}.demo-switch>.tabs::before,.diff-fallback .segmented::before{display:none}.segmented label{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;border-radius:7px;padding:0 10px;font-size:12px;font-weight:680;white-space:nowrap;cursor:pointer;color:var(--muted);transition:color 200ms var(--ease),background-color 200ms var(--ease)}.demo-switch #view-demo:checked~.tabs [data-view="demo"],.demo-switch #view-files:checked~.tabs [data-view="files"],.diff-fallback:has(#diff-mode-before:checked) [data-diff-mode="before"],.diff-fallback:has(#diff-mode-after:checked) [data-diff-mode="after"],.diff-fallback:has(#diff-mode-split:checked) [data-diff-mode="split"]{background:var(--accent);color:#fff}#view-demo:focus-visible~.tabs [data-view="demo"],#view-files:focus-visible~.tabs [data-view="files"],#diff-mode-before:focus-visible~[data-diff-mode="before"],#diff-mode-after:focus-visible~[data-diff-mode="after"],#diff-mode-split:focus-visible~[data-diff-mode="split"]{outline:2px solid var(--accent);outline-offset:2px}.diff-fallback{grid-column:2;min-width:0}.diff-fallback [data-nojs-demo],.diff-fallback:has(#diff-mode-before:checked) [data-nojs-demo] [data-diff-after],.diff-fallback:has(#diff-mode-after:checked) [data-nojs-demo] [data-diff-before]{display:none}.diff-fallback:has(#diff-mode-split:checked) [data-nojs-demo] .diff-body{grid-template-columns:repeat(2,minmax(0,1fr))}.nojs-patch{margin:0;padding:10px 14px;white-space:pre-wrap}.nojs-progress{margin:10px 0;color:var(--muted);font-size:12px}.tour-switch{counter-reset:reviewed}.tour-check input:checked{counter-increment:reviewed}.nojs-progress::before{content:counter(reviewed) " / " attr(data-total) " 项已核对"}.nojs-filter{display:flex;flex-wrap:wrap;gap:6px;padding:10px}.nojs-filter label{display:inline-flex;align-items:center;min-height:32px;padding:0 8px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);font-size:12px;cursor:pointer}.file-pick,.tour-file{cursor:pointer}.check-box{pointer-events:none}.filter-drawer:not([open])>:not(summary){display:none}@media(max-width:720px){.diff-fallback{grid-column:1}.diff-fallback:has(#diff-mode-split:checked) [data-nojs-demo] .diff-body{grid-template-columns:1fr}}
             `;
             }
 
@@ -658,7 +733,7 @@ jobs:
             }
 
             function tabs() {
-              return `<nav class="tabs segmented" data-segmented role="tablist" aria-label="页面视图" style="--seg-count:2;--seg-index:0"><button class="tab" id="tabDemo" role="tab" aria-controls="panelDemo" aria-selected="true" data-view="demo">${icon('play')}<span>交互演示</span></button><button class="tab" id="tabFiles" role="tab" aria-controls="panelFiles" aria-selected="false" tabindex="-1" data-view="files">${icon('code')}<span>逐项对照</span></button></nav>`;
+              return `<nav class="tabs segmented" data-segmented role="tablist" aria-label="页面视图" style="--seg-count:2;--seg-index:0"><label class="tab" id="tabDemo" for="view-demo" data-segment-item role="tab" aria-controls="panelDemo" aria-selected="true" tabindex="-1" data-view="demo">${icon('play')}<span>交互演示</span></label><label class="tab" id="tabFiles" for="view-files" data-segment-item role="tab" aria-controls="panelFiles" aria-selected="false" tabindex="-1" data-view="files">${icon('code')}<span>逐项对照</span></label></nav>`;
             }
 
             function emptyState(label) {
@@ -674,7 +749,7 @@ jobs:
                 model.items[0];
               const before = patchCodeMarkup(firstItem.patchEncoded, 'before', firstItem.patchMissing);
               const after = patchCodeMarkup(firstItem.patchEncoded, 'after', firstItem.patchMissing);
-              return `<section class="generic-lab" data-generic-lab aria-labelledby="generic-title"><div class="section-head"><div><h2 class="section-title" id="generic-title">按模块试用</h2><p class="copy">选择真实改动模块，直接查看对应文件的前后代码，不执行 PR 代码。</p></div><span class="count">${model.modules.length} 个模块</span></div><div class="module-workspace"><div class="module-list" role="group" aria-label="选择模块">${model.modules
+              return `<section class="generic-lab" data-generic-lab aria-labelledby="generic-title"><div class="section-head"><div><h2 class="section-title" id="generic-title">按模块试用</h2><p class="copy">选择真实改动模块，直接查看对应文件的前后代码，不执行 PR 代码。</p></div><span class="count">${model.modules.length} 个模块</span></div><div class="module-workspace"><div class="module-list" role="group" aria-label="选择模块" data-js-only>${model.modules
                 .map(
                   (module) =>
                     `<button type="button" class="module-choice" data-module-choice="${attr(module.id)}" aria-pressed="${module === firstModule}"><span class="choice-icon">${icon('layers')}</span><span><strong>${escapeHtml(module.label)}</strong><small>${module.files} 个文件 · +${module.additions}/-${module.deletions} · ${module.patches} 个 patch</small></span></button>`,
@@ -705,7 +780,7 @@ jobs:
               const removedNote = network.removedModes.length
                 ? `<p class="copy">删除记录：${network.removedModes.map((mode) => escapeHtml(mode)).join('、')}。</p>`
                 : '';
-              return `<section class="network-section" data-network-lab aria-labelledby="network-title"><div class="section-head"><div><h2 class="section-title" id="network-title">网络路径模拟</h2><p class="copy">切换服务或模式查看应用层路径；不发起请求。</p></div></div><div class="network-layout"><div class="network-controls"><div class="control-block"><div class="control-label"><span>服务</span></div><div class="service-grid" role="group" aria-label="选择服务">${network.services
+              return `<section class="network-section" data-network-lab aria-labelledby="network-title"><div class="section-head"><div><h2 class="section-title" id="network-title">网络路径模拟</h2><p class="copy">切换服务或模式查看应用层路径；不发起请求。</p></div></div><div class="network-layout"><div class="network-controls" data-js-only><div class="control-block"><div class="control-label"><span>服务</span></div><div class="service-grid" role="group" aria-label="选择服务">${network.services
                 .map(
                   (service, index) =>
                     `<button type="button" class="service-option" data-service="${attr(service.id)}" data-net-service-option aria-pressed="${index === 0}"><span class="service-glyph">${icon(serviceIcon(service.id))}</span><span>${escapeHtml(service.label)}</span></button>`,
@@ -719,27 +794,100 @@ jobs:
               return `${item.filename}${item.previousFilename ? ` ← ${item.previousFilename}` : ''}`;
             }
 
+            function patchText(item, side, limit) {
+              if (item.patchMissing) return '未提供 patch。';
+              const lines = decodePatch(item.patchEncoded)
+                .split('\n')
+                .filter((raw) => {
+                  if (/^(?:@@|\+\+\+|---|diff )/u.test(raw)) return side === 'all';
+                  return side === 'before' ? !raw.startsWith('+') : side === 'after' ? !raw.startsWith('-') : true;
+                });
+              const value = lines.join('\n');
+              return value.length > limit ? `${value.slice(0, limit)}…` : value;
+            }
+
+            function diffFallback(model) {
+              const limit = model.items.length > 40 ? 20 : 3000;
+              const cards = model.items
+                .map(
+                  (item) =>
+                    `<article class="diff-card" data-nojs-demo="${item.index}"><header class="reader-head"><h3 class="reader-title">${escapeHtml(text(diffTitle(item), limit > 100 ? MAX_FIELD_CHARS : 32).value)}</h3></header><div class="diff-body"><section class="diff-side code-panel" data-diff-before><div class="code-panel-head"><span>前</span></div><pre class="code-lines nojs-patch">${escapeHtml(patchText(item, 'before', limit))}</pre></section><section class="diff-side code-panel" data-diff-after><div class="code-panel-head"><span>后</span></div><pre class="code-lines nojs-patch">${escapeHtml(patchText(item, 'after', limit))}</pre></section></div></article>`,
+                )
+                .join('');
+              const style = model.items
+                .map((item) => `#demo-file-${item.index}:checked~.diff-fallback [data-nojs-demo="${item.index}"]{display:block}`)
+                .join('');
+              return `<div class="diff-fallback" data-nojs><style>${style}</style><div class="segmented" role="group" aria-label="对照方式" style="--seg-count:3;--seg-index:1"><input class="sr-only" type="radio" name="diff-mode" id="diff-mode-before"><input class="sr-only" type="radio" name="diff-mode" id="diff-mode-after" checked><input class="sr-only" type="radio" name="diff-mode" id="diff-mode-split"><label for="diff-mode-before" data-diff-mode="before">仅前</label><label for="diff-mode-after" data-diff-mode="after">仅后</label><label for="diff-mode-split" data-diff-mode="split">并排</label></div>${cards}</div>`;
+            }
+
+            function tourFallback(model) {
+              const limit = model.items.length > 40 ? 20 : 3000;
+              const modules = [...new Set(model.items.map((item) => item.module))];
+              const risks = RISK_ORDER.filter((risk) => model.items.some((item) => item.risks.some((entry) => entry.id === risk)));
+              const selected = model.items.find((item) => item.patchChars) ?? model.items[0];
+              const radios =
+                model.items
+                  .map(
+                    (item) =>
+                      `<input class="sr-only" type="radio" name="tour-file" id="tour-file-${item.index}" data-nojs${item.index === selected?.index ? ' checked' : ''}>`,
+                  )
+                  .join('') +
+                '<input class="sr-only" type="radio" name="tour-module" id="tour-module-all" data-nojs checked>' +
+                modules.map((id) => `<input class="sr-only" type="radio" name="tour-module" id="tour-module-${attr(id)}" data-nojs>`).join('') +
+                '<input class="sr-only" type="radio" name="tour-risk" id="tour-risk-all" data-nojs checked>' +
+                risks.map((id) => `<input class="sr-only" type="radio" name="tour-risk" id="tour-risk-${attr(id)}" data-nojs>`).join('');
+              const style =
+                model.items.map((item) => `#tour-file-${item.index}:checked~.tour-workspace [data-nojs-tour="${item.index}"]{display:block}`).join('') +
+                modules
+                  .map(
+                    (id) =>
+                      `#tour-module-${attr(id)}:checked~.tour-workspace [data-tour-item]:not([data-module="${attr(id)}"]),#tour-module-${attr(id)}:checked~.tour-workspace [data-nojs-tour]:not([data-module="${attr(id)}"]){display:none}#tour-module-${attr(id)}:checked~.tour-controls [for="tour-module-${attr(id)}"]{background:var(--accent);color:#fff}`,
+                  )
+                  .join('') +
+                risks
+                  .map(
+                    (id) =>
+                      `#tour-risk-${attr(id)}:checked~.tour-workspace [data-tour-item]:not([data-risks~="${attr(id)}"]),#tour-risk-${attr(id)}:checked~.tour-workspace [data-nojs-tour]:not([data-risks~="${attr(id)}"]){display:none}#tour-risk-${attr(id)}:checked~.tour-controls [for="tour-risk-${attr(id)}"]{background:var(--accent);color:#fff}`,
+                  )
+                  .join('');
+              const filters = `<div class="nojs-filter" data-nojs><span>模块</span>${['all', ...modules].map((id) => `<label for="tour-module-${attr(id)}">${id === 'all' ? '全部' : escapeHtml(MODULE_LABELS[id] ?? id)}</label>`).join('')}<span>风险</span>${['all', ...risks].map((id) => `<label for="tour-risk-${attr(id)}">${id === 'all' ? '全部' : escapeHtml(RISK_LABELS[id])}</label>`).join('')}</div>`;
+              const readers = model.items
+                .map((item, index) => {
+                  const prev = model.items[index - 1];
+                  const next = model.items[index + 1];
+                  return `<article class="tour-reader" data-nojs-tour="${item.index}" data-module="${attr(item.module)}" data-risks="${attr(item.risks.map((risk) => risk.id).join(' '))}"><header class="reader-head"><h2 class="reader-title">${escapeHtml(text(diffTitle(item), limit > 100 ? MAX_FIELD_CHARS : 32).value)}</h2><div class="reader-nav">${prev ? `<label class="icon-btn" for="tour-file-${prev.index}">← 上一项</label>` : ''}${next ? `<label class="icon-btn" for="tour-file-${next.index}">下一项 →</label>` : ''}</div></header><pre class="code-lines nojs-patch">${escapeHtml(patchText(item, 'all', limit))}</pre></article>`;
+                })
+                .join('');
+              return { radios, style, filters, readers };
+            }
+
             function renderDiffItems(model) {
               if (!model.items.length) return emptyState('没有可展示的文件。');
               const missingPatch = model.items.find((item) => item.patchMissing);
               const first = model.items.find((item) => item.patchChars) ?? model.items[0];
               const before = patchCodeMarkup(first.patchEncoded, 'before', first.patchMissing);
               const after = patchCodeMarkup(first.patchEncoded, 'after', first.patchMissing);
-              return `<section class="diff-section" aria-labelledby="diff-title"><div class="section-head"><div><h2 class="section-title" id="diff-title">逐项前后对照</h2><p class="copy">选择文件并切换前后或并排视图。展示内容只来自真实 patch；缺失、截断或输入不完整时会保留提示。</p></div><span class="count">${model.items.length} / ${model.meta.total} 项</span></div>${missingPatch ? `<p class="check-gap" data-patch-missing>${escapeHtml(missingPatch.filename)} 未提供 patch，无法生成前后内容。</p>` : ''}<div class="diff-workspace"><aside class="file-nav" data-diff-nav aria-label="选择文件"><div class="pane-head"><span>文件</span><span>${model.items.length} 项</span></div><div class="file-pick-list">${model.items
+              const radios = model.items
                 .map(
                   (item) =>
-                    `<button type="button" class="file-pick" data-diff-pick="${item.index}" aria-pressed="${item === first}"><span>${escapeHtml(item.filename)}</span><small>${escapeHtml(item.statusLabel)} · +${item.additions}/-${item.deletions}${item.patchMissing ? ' · 未提供 patch' : ''}${item.patchTruncated || item.aggregateTruncated ? ' · 已截断' : ''}</small></button>`,
+                    `<input class="sr-only" type="radio" name="demo-file" id="demo-file-${item.index}" data-nojs${item === first ? ' checked' : ''}>`,
+                )
+                .join('');
+              return `<section class="diff-section" aria-labelledby="diff-title"><div class="section-head"><div><h2 class="section-title" id="diff-title">逐项前后对照</h2><p class="copy">选择文件并切换前后或并排视图。展示内容只来自真实 patch；缺失、截断或输入不完整时会保留提示。</p></div><span class="count">${model.items.length} / ${model.meta.total} 项</span></div>${missingPatch ? `<p class="check-gap" data-patch-missing>${escapeHtml(missingPatch.filename)} 未提供 patch，无法生成前后内容。</p>` : ''}<div class="diff-workspace">${radios}<aside class="file-nav" data-diff-nav aria-label="选择文件"><div class="pane-head"><span>文件</span><span>${model.items.length} 项</span></div><div class="file-pick-list">${model.items
+                .map(
+                  (item) =>
+                    `<label class="file-pick" for="demo-file-${item.index}" data-diff-pick="${item.index}" aria-pressed="${item === first}"><span>${escapeHtml(item.filename)}</span><small>${escapeHtml(item.statusLabel)} · +${item.additions}/-${item.deletions}${item.patchMissing ? ' · 未提供 patch' : ''}${item.patchTruncated || item.aggregateTruncated ? ' · 已截断' : ''}</small></label>`,
                 )
                 .join(
                   '',
-                )}</div></aside><article class="diff-card" data-diff-item data-index="${first.index}"><header class="reader-head"><div class="reader-title-wrap"><span class="reader-kicker">${escapeHtml(first.moduleLabel)} · ${escapeHtml(first.statusLabel)}</span><h3 class="reader-title" data-diff-title>${escapeHtml(diffTitle(first))}</h3><div class="meta-row" data-diff-tags><span class="tag">${escapeHtml(first.statusLabel)}</span><span class="tag">+${first.additions}/-${first.deletions}</span>${first.patchMissing ? '<span class="tag config" data-patch-missing>未提供 patch</span>' : ''}${first.patchTruncated || first.aggregateTruncated ? '<span class="tag config">已截断</span>' : ''}</div></div><div class="links" data-diff-links>${sourceLink('查看当前源码', first.sourceUrl)}${sourceLink('查看基线源码', first.baseUrl)}</div></header><div class="reader-toolbar"><div class="segmented" data-segmented role="group" aria-label="对照方式" style="--seg-count:3;--seg-index:1"><button type="button" data-diff-mode="before" aria-pressed="false">仅前</button><button type="button" data-diff-mode="after" aria-pressed="true">仅后</button><button type="button" data-diff-mode="split" aria-pressed="false">并排</button></div><span class="count">真实 patch ${first.patchChars} 字符${first.patchTruncated || first.aggregateTruncated ? '，已按边界截断' : ''}</span></div><div class="diff-body" data-diff-layout="after"><section class="diff-side code-panel" data-diff-before hidden><div class="code-panel-head"><span>前</span><span>${first.deletions} 行删除</span></div><div data-diff-before-pre>${before}</div></section><section class="diff-side code-panel" data-diff-after><div class="code-panel-head"><span>后</span><span>${first.additions} 行新增</span></div><div data-diff-after-pre>${after}</div></section></div></article></div></section>`;
+                )}</div></aside><article class="diff-card" data-diff-item data-js-only data-index="${first.index}"><header class="reader-head"><div class="reader-title-wrap"><span class="reader-kicker">${escapeHtml(first.moduleLabel)} · ${escapeHtml(first.statusLabel)}</span><h3 class="reader-title" data-diff-title>${escapeHtml(diffTitle(first))}</h3><div class="meta-row" data-diff-tags><span class="tag">${escapeHtml(first.statusLabel)}</span><span class="tag">+${first.additions}/-${first.deletions}</span>${first.patchMissing ? '<span class="tag config" data-patch-missing>未提供 patch</span>' : ''}${first.patchTruncated || first.aggregateTruncated ? '<span class="tag config">已截断</span>' : ''}</div></div><div class="links" data-diff-links>${sourceLink('查看当前源码', first.sourceUrl)}${sourceLink('查看基线源码', first.baseUrl)}</div></header><div class="reader-toolbar"><div class="segmented" data-segmented role="group" aria-label="对照方式" style="--seg-count:3;--seg-index:1"><button type="button" data-diff-mode="before" aria-pressed="false">仅前</button><button type="button" data-diff-mode="after" aria-pressed="true">仅后</button><button type="button" data-diff-mode="split" aria-pressed="false">并排</button></div><span class="count">真实 patch ${first.patchChars} 字符${first.patchTruncated || first.aggregateTruncated ? '，已按边界截断' : ''}</span></div><div class="diff-body" data-diff-layout="after"><section class="diff-side code-panel" data-diff-before><div class="code-panel-head"><span>前</span><span data-diff-before-count>${first.deletions} 行删除</span></div><div data-diff-before-pre>${before}</div></section><section class="diff-side code-panel" data-diff-after><div class="code-panel-head"><span>后</span><span data-diff-after-count>${first.additions} 行新增</span></div><div data-diff-after-pre>${after}</div></section></div></article>${diffFallback(model)}</div></section>`;
             }
 
-            function renderTourControls(model, externalLinks = '') {
+            function renderTourControls(model, externalLinks = '', filters = '') {
               const compactSummary = model.items.length
                 ? `实际变动：+${model.additions}/-${model.deletions} 行 · ${model.modules.length} 个模块`
                 : '实际变动：没有可展示的文件明细。';
-              return `<section class="tour-controls" aria-label="导览工具栏"><div class="tour-toolbar"><div class="toolbar-summary"><strong data-change-summary>${escapeHtml(compactSummary)}</strong></div>${warningsHtml(model.warnings)}<div class="toolbar-progress"><span id="tourCount" aria-live="polite">${model.items.length} / ${model.meta.total} 项</span><span class="progress-sep" aria-hidden="true">·</span><span id="progressText" aria-live="polite">0 / ${model.items.length} 项已核对</span><div class="progress-track" data-progress-track role="progressbar" aria-label="核对进度" aria-valuemin="0" aria-valuemax="${model.items.length}" aria-valuenow="0"><div class="progress-fill" id="progressFill"></div></div><button type="button" class="icon-btn toolbar-reset" data-reset-progress aria-label="重置核对进度" title="重置进度">${icon('refresh')}</button></div><details class="filter-drawer" data-tour-filters><summary>${icon('filter')}<span>筛选</span></summary><div class="disclosure-body filter-grid"><label class="field"><span class="field-label">模块</span><span class="select-wrap">${icon('layers')}<select id="moduleFilter" data-filter-module><option value="all">全部模块</option>${model.modules
+              return `<section class="tour-controls" aria-label="导览工具栏"><form id="tourForm" hidden></form><div class="tour-toolbar"><div class="toolbar-summary"><strong data-change-summary>${escapeHtml(compactSummary)}</strong></div>${warningsHtml(model.warnings)}<div class="toolbar-progress"><span id="tourCount" aria-live="polite">${model.items.length} / ${model.meta.total} 项</span><span class="progress-sep" aria-hidden="true">·</span><span id="progressText" aria-live="polite" data-js-only>0 / ${model.items.length} 项已核对</span><div class="progress-track" data-progress-track role="progressbar" aria-label="核对进度" aria-valuemin="0" aria-valuemax="${model.items.length}" aria-valuenow="0" data-js-only><div class="progress-fill" id="progressFill"></div></div><button type="reset" class="icon-btn toolbar-reset" form="tourForm" data-reset-progress aria-label="重置核对进度" title="重置进度">${icon('refresh')}</button></div><details class="filter-drawer" data-tour-filters><summary>${icon('filter')}<span>筛选</span></summary>${filters}<div class="disclosure-body filter-grid" data-js-only><label class="field"><span class="field-label">模块</span><span class="select-wrap">${icon('layers')}<select id="moduleFilter" data-filter-module><option value="all">全部模块</option>${model.modules
                 .map((module) => `<option value="${attr(module.id)}">${escapeHtml(module.label)} · ${module.files}</option>`)
                 .join(
                   '',
@@ -762,13 +910,13 @@ jobs:
               return `<div class="tour-list" data-tour-list>${model.items
                 .map(
                   (item) =>
-                    `<article class="tour-item" data-tour-item data-index="${item.index}" data-module="${attr(item.module)}" data-risks="${attr(item.risks.map((risk) => risk.id).join(' '))}" tabindex="-1" aria-labelledby="tour-${item.index}-title" aria-current="${item.index === selectedIndex}"><button type="button" class="tour-file" data-tour-select="${item.index}" aria-pressed="${item.index === selectedIndex}"><span class="tour-path" id="tour-${item.index}-title">${escapeHtml(item.filename)}</span><span class="tour-sub"><span class="tag">${escapeHtml(item.statusLabel)}</span><span>+${item.additions}/-${item.deletions}</span>${item.patchMissing ? '<span>未提供 patch</span>' : ''}</span></button><label class="tour-check" aria-label="核对 ${attr(item.filename)}"><input type="checkbox" data-reviewed data-index="${item.index}"><span class="check-box">${icon('check')}</span></label></article>`,
+                    `<article class="tour-item" data-tour-item data-index="${item.index}" data-module="${attr(item.module)}" data-risks="${attr(item.risks.map((risk) => risk.id).join(' '))}" tabindex="-1" aria-labelledby="tour-${item.index}-title" aria-current="${item.index === selectedIndex}"><label class="tour-file" for="tour-file-${item.index}" data-tour-select="${item.index}" aria-pressed="${item.index === selectedIndex}"><span class="tour-path" id="tour-${item.index}-title">${escapeHtml(item.filename)}</span><span class="tour-sub"><span class="tag">${escapeHtml(item.statusLabel)}</span><span>+${item.additions}/-${item.deletions}</span>${item.patchMissing ? '<span>未提供 patch</span>' : ''}</span></label><label class="tour-check" aria-label="核对 ${attr(item.filename)}"><input type="checkbox" form="tourForm" data-reviewed data-index="${item.index}"><span class="check-box">${icon('check')}</span></label></article>`,
                 )
                 .join('')}</div>`;
             }
 
             function renderTourReader(model, first) {
-              if (!first) return `<article class="tour-reader" data-tour-reader>${emptyState('没有可展示的文件。')}</article>`;
+              if (!first) return `<article class="tour-reader" data-tour-reader data-js-only>${emptyState('没有可展示的文件。')}</article>`;
               const position = model.items.findIndex((item) => item.index === first.index);
               const tags = [
                 `<span class="tag">${escapeHtml(first.statusLabel)}</span>`,
@@ -781,13 +929,13 @@ jobs:
               const summary = first.patchMissing
                 ? '输入没有提供 patch，无法核对逐行差异。'
                 : `真实 patch ${first.patchChars} 字符${first.patchTruncated || first.aggregateTruncated ? '，已按边界截断' : ''}。`;
-              return `<article class="tour-reader" data-tour-reader data-current-index="${first.index}"><header class="reader-head"><div class="reader-title-wrap"><span class="reader-kicker">${escapeHtml(first.moduleLabel)} · ${escapeHtml(first.statusLabel)}</span><h2 class="reader-title" data-tour-reader-title>${escapeHtml(diffTitle(first))}</h2><div class="meta-row" data-tour-reader-tags>${tags}</div></div><div class="reader-nav"><button type="button" class="icon-btn" data-tour-prev ${position <= 0 ? 'disabled' : ''}>${icon('arrowLeft')}<span>上一项</span></button><button type="button" class="icon-btn" data-tour-next ${position < 0 || position >= model.items.length - 1 ? 'disabled' : ''}><span>下一项</span>${icon('arrowRight')}</button></div></header><div class="reader-summary"><p data-tour-reader-summary>${escapeHtml(summary)}</p><div class="links" data-tour-reader-links>${sourceLink('当前源码', first.sourceUrl)}${sourceLink('基线源码', first.baseUrl)}</div></div><p class="check-gap" data-tour-reader-gap ${first.patchMissing ? '' : 'hidden'}>未提供可核对的 patch。</p><div class="code-panel"><div class="code-panel-head"><span>真实差异</span><span data-tour-code-meta>${first.patchMissing ? '未提供 patch' : `patch ${first.patchChars} 字符`}</span></div><div data-tour-code>${patchCodeMarkup(first.patchEncoded, 'all', first.patchMissing)}</div></div></article>`;
+              return `<article class="tour-reader" data-tour-reader data-js-only data-current-index="${first.index}"><header class="reader-head"><div class="reader-title-wrap"><span class="reader-kicker">${escapeHtml(first.moduleLabel)} · ${escapeHtml(first.statusLabel)}</span><h2 class="reader-title" data-tour-reader-title>${escapeHtml(diffTitle(first))}</h2><div class="meta-row" data-tour-reader-tags>${tags}</div></div><div class="reader-nav"><button type="button" class="icon-btn" data-tour-prev ${position <= 0 ? 'disabled' : ''}>${icon('arrowLeft')}<span>上一项</span></button><button type="button" class="icon-btn" data-tour-next ${position < 0 || position >= model.items.length - 1 ? 'disabled' : ''}><span>下一项</span>${icon('arrowRight')}</button></div></header><div class="reader-summary"><p data-tour-reader-summary>${escapeHtml(summary)}</p><div class="links" data-tour-reader-links>${sourceLink('当前源码', first.sourceUrl)}${sourceLink('基线源码', first.baseUrl)}</div></div><p class="check-gap" data-tour-reader-gap ${first.patchMissing ? '' : 'hidden'}>未提供可核对的 patch。</p><div class="code-panel"><div class="code-panel-head"><span>真实差异</span><span data-tour-code-meta>${first.patchMissing ? '未提供 patch' : `patch ${first.patchChars} 字符`}</span></div><div data-tour-code>${patchCodeMarkup(first.patchEncoded, 'all', first.patchMissing)}</div></div></article>`;
             }
 
-            function renderTourWorkspace(model) {
+            function renderTourWorkspace(model, readers = '') {
               if (!model.items.length) return emptyState('没有可展示的文件。');
               const first = model.items.find((item) => item.patchChars) ?? model.items[0];
-              return `<div class="tour-workspace" data-tour-workspace><aside class="tour-nav" data-tour-nav aria-label="文件导航"><div class="pane-head"><span>文件</span><span data-tour-nav-count>${model.items.length} 项</span></div>${renderTourItems(model, first.index)}</aside>${renderTourReader(model, first)}</div>`;
+              return `<div class="tour-workspace" data-tour-workspace><aside class="tour-nav" data-tour-nav aria-label="文件导航"><div class="pane-head"><span>文件</span><span data-tour-nav-count>${model.items.length} 项</span></div>${renderTourItems(model, first.index)}</aside>${renderTourReader(model, first)}${readers}</div>`;
             }
 
             function interactionScript() {
@@ -799,15 +947,16 @@ jobs:
             var scrollMode=reduce?'auto':'smooth';
             function setSegment(button){
             var group=button&&button.closest('[data-segmented]');if(!group)return;
-            var buttons=Array.from(group.querySelectorAll('button')),index=buttons.indexOf(button);if(index<0)return;
+            var buttons=Array.from(group.querySelectorAll('button,[data-segment-item]')),index=buttons.indexOf(button);if(index<0)return;
             group.style.setProperty('--seg-count',String(buttons.length));group.style.setProperty('--seg-index',String(index));
             }
-            qa('[data-segmented]').forEach(function(group){var active=group.querySelector('button[aria-pressed="true"],button[aria-selected="true"]')||group.querySelector('button');if(active)setSegment(active)});
+            qa('[data-segmented]').forEach(function(group){var active=group.querySelector('[aria-pressed="true"],[aria-selected="true"]')||group.querySelector('button,[data-segment-item]');if(active)setSegment(active)});
             var tabs=qa('.tab'),panels=qa('.panel');
             function setView(name){
             var panelId='panel'+name.charAt(0).toUpperCase()+name.slice(1);
-            tabs.forEach(function(tab){var on=tab.dataset.view===name;tab.setAttribute('aria-selected',String(on));tab.tabIndex=on?0:-1;if(on)setSegment(tab)});
+            tabs.forEach(function(tab){var on=tab.dataset.view===name;tab.setAttribute('aria-selected',String(on));tab.tabIndex=-1;if(on)setSegment(tab)});
             panels.forEach(function(panel){panel.hidden=panel.id!==panelId});
+            qa('[data-view-radio]').forEach(function(radio){radio.checked=radio.dataset.viewRadio===name});
             }
             tabs.forEach(function(tab,index,list){
             tab.addEventListener('click',function(){setView(tab.dataset.view)});
@@ -821,6 +970,8 @@ jobs:
             list[next].focus();list[next].click();
             });
             });
+            qa('[data-view-radio]').forEach(function(radio){radio.addEventListener('change',function(){if(radio.checked)setView(radio.dataset.viewRadio)})});
+            var initialTab=tabs.find(function(tab){return tab.getAttribute('aria-selected')==='true'})||tabs[0];if(initialTab)setView(initialTab.dataset.view);
             var data=JSON.parse(q('#render-data').textContent);
             var patchById=new Map(data.items.map(function(item){return [String(item.index),item.patchEncoded||'']}));
             function decodePatch(value){
@@ -872,6 +1023,7 @@ jobs:
             var before=q('[data-diff-before]',diffViewer),after=q('[data-diff-after]',diffViewer),beforeBody=q('[data-diff-before-pre]',diffViewer),afterBody=q('[data-diff-after-pre]',diffViewer);
             var encoded=patchById.get(String(item.index))||'';
             renderCode(beforeBody,encoded,item.patchMissing,'before');renderCode(afterBody,encoded,item.patchMissing,'after');
+            var beforeCount=q('[data-diff-before-count]',diffViewer),afterCount=q('[data-diff-after-count]',diffViewer);if(beforeCount)beforeCount.textContent=item.deletions+' 行删除';if(afterCount)afterCount.textContent=item.additions+' 行新增';
             if(before)before.hidden=diffMode==='after';if(after)after.hidden=diffMode==='before';
             var body=q('.diff-body',diffViewer);if(body)body.dataset.diffLayout=diffMode;
             qa('[data-diff-mode]',diffViewer).forEach(function(button){button.setAttribute('aria-pressed',String(button.dataset.diffMode===diffMode));var active=qa('[data-diff-mode]',diffViewer).find(function(candidate){return candidate.getAttribute('aria-pressed')==='true'});if(active)setSegment(active)});
@@ -1001,6 +1153,7 @@ jobs:
             if(prev)prev.addEventListener('click',function(){moveTour(-1)});
             if(next)next.addEventListener('click',function(){moveTour(1)});
             updateProgress();
+            document.documentElement.dataset.jsReady='true';
             })();`;
             }
 
@@ -1030,8 +1183,9 @@ jobs:
               ];
               const networkLab = renderNetworkLab(model);
               const overview = `<section class="panel" id="panelDemo" role="tabpanel" aria-labelledby="tabDemo">${networkLab || renderGenericLab(model)}${summaryCard(model)}${warningsHtml(model.warnings)}</section>`;
-              const files = `<section class="panel" id="panelFiles" role="tabpanel" aria-labelledby="tabFiles" hidden>${renderDiffItems(model)}</section>`;
-              return `${workbenchHead('grid', 'PR 交互演示', '真实 diff 驱动的交互演示。', props)}${tabs()}${overview}${files}<footer class="footer"><p>${model.meta.localPreview ? '本地预览' : `PR #${model.number}`} · head <code>${escapeHtml(shortSha(model.meta.sha))}</code> · 自包含页面，不联网。</p></footer>`;
+              const files = `<section class="panel" id="panelFiles" role="tabpanel" aria-labelledby="tabFiles">${renderDiffItems(model)}</section>`;
+              const views = `<input class="sr-only" type="radio" name="demo-view" id="view-demo" data-view-radio="demo" checked><input class="sr-only" type="radio" name="demo-view" id="view-files" data-view-radio="files">${tabs()}${overview}${files}`;
+              return `${workbenchHead('grid', 'PR 交互演示', '真实 diff 驱动的交互演示。', props)}<div class="demo-switch">${views}</div><footer class="footer"><p>${model.meta.localPreview ? '本地预览' : `PR #${model.meta.number}`} · head <code>${escapeHtml(shortSha(model.meta.sha))}</code> · 自包含页面，不联网。</p></footer>`;
             }
 
             function tourBody(model) {
@@ -1048,7 +1202,8 @@ jobs:
               ]
                 .filter(Boolean)
                 .join('');
-              return `${workbenchHead('code', 'PR 代码导览', '按模块、风险与真实文件定位改动。', [])}${renderTourControls(model, externalLinks)}${renderTourWorkspace(model)}<footer class="footer"><p>${model.meta.localPreview ? '本地预览' : `PR #${model.number}`} · 报告绑定 head <code>${escapeHtml(shortSha(model.meta.sha))}</code> · 不授予合并或发布权限。</p></footer>`;
+              const fallback = tourFallback(model);
+              return `${workbenchHead('code', 'PR 代码导览', '按模块、风险与真实文件定位改动。', [])}<div class="tour-switch">${fallback.radios}<style>${fallback.style}</style>${renderTourControls(model, externalLinks, fallback.filters)}${renderTourWorkspace(model, fallback.readers)}<p class="nojs-progress" data-nojs data-total="${model.items.length}"></p></div><footer class="footer"><p>${model.meta.localPreview ? '本地预览' : `PR #${model.meta.number}`} · 报告绑定 head <code>${escapeHtml(shortSha(model.meta.sha))}</code> · 不授予合并或发布权限。</p></footer>`;
             }
 
             function attachDerived(model) {
@@ -1261,10 +1416,47 @@ jobs:
             const elapsed = timestamp(step.completed_at) - timestamp(step.started_at);
             return elapsed >= 0 ? `${elapsed / 1e3} 秒` : "—";
           }
+          function uiSmokeStatus() {
+            const response = api(`actions/workflows/ui-smoke.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`);
+            if (!isRecord(response) || !nonnegative(response.total_count) || !Array.isArray(response.workflow_runs) || response.workflow_runs.length !== response.total_count) throw "Incomplete UI Smoke runs API response";
+            if (response.total_count > 100) throw "UI Smoke runs API total_count exceeds the 100-run page limit";
+            const candidates = [];
+            for (const rawRun of response.workflow_runs) {
+              const candidate = readRun(rawRun);
+              if (!candidate) throw "Incomplete UI Smoke runs API response";
+              if (candidate.event === "pull_request" && candidate.path === ".github/workflows/ui-smoke.yml" && candidate.headSha === sha && candidate.repository.id === repositoryId && candidate.repository.full_name === repo && candidate.headRepository.id === repositoryId && candidate.headRepository.full_name === repo && candidate.links.length === 1 && sameLink(candidate.links[0], expectedLink)) candidates.push(candidate);
+            }
+            if (!candidates.length) return {
+              label: "待定（尚未创建）",
+              link: `${server}/${repo}/commit/${sha}/checks`
+            };
+            candidates.sort((left, right) => right.id - left.id || right.attempt - left.attempt);
+            const uiSmoke = candidates[0];
+            const link = `${server}/${repo}/actions/runs/${uiSmoke.id}/attempts/${uiSmoke.attempt}`;
+            if (uiSmoke.status !== "completed") {
+              const label = uiSmoke.status === "in_progress" ? "待定（进行中）" : [
+                "queued",
+                "requested",
+                "waiting",
+                "pending"
+              ].includes(uiSmoke.status) ? "待定（排队中）" : "待定";
+              return {
+                label,
+                link
+              };
+            }
+            return {
+              label: labels.get(uiSmoke.conclusion) ?? "未知",
+              link
+            };
+          }
+          const uiSmoke = uiSmokeStatus();
           const body = [
             "## 01. Checks",
             "",
             `[查看第 ${attempt} 次运行](${server}/${repo}/actions/runs/${id}/attempts/${attempt}) · ${labels.get(runConclusion) ?? "未知"}`,
+            "",
+            `独立 [03. UI Smoke](${uiSmoke.link}) · ${uiSmoke.label}`,
             "",
             `离线测试（PR 自报） · ${replayCounts()}`,
             "",

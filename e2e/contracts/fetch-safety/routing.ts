@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 
+import { webError } from '../../../src/errors.ts';
 import { createProbe } from '../../../src/probe.ts';
+import { ProviderSkipError } from '../../../src/providerRunner.ts';
 import { AutoSearchProvider } from '../../../src/providers/router.ts';
 import { fakeProvider } from './harness.ts';
 
@@ -81,6 +83,117 @@ export async function c341ProbeFetchCapability() {
   });
   const outcome3 = await empty('f', 'fetch');
   assert.equal(outcome3.statusCode, 0, '探测结果缺 statusCode 时状态码必须回落到 0');
+}
+
+export async function c346ProbeTimeoutClassification() {
+  const waitForAbort = (signal: AbortSignal | undefined) =>
+    new Promise<void>((resolve) => {
+      const keepAlive = setTimeout(() => resolve(), 5_000);
+      if (signal?.aborted === true) {
+        clearTimeout(keepAlive);
+        resolve();
+        return;
+      }
+      signal?.addEventListener(
+        'abort',
+        () => {
+          clearTimeout(keepAlive);
+          resolve();
+        },
+        { once: true },
+      );
+    });
+  const settings = () => ({ requestTimeoutMs: 1_000 });
+  const timed = createProbe({
+    providers: {
+      timed: {
+        available: () => true,
+        ready: async () => true,
+        search: async (_request, signal) => {
+          await waitForAbort(signal);
+          throw Object.assign(new Error('provider search aborted'), { code: 'WEB_ABORTED' });
+        },
+        fetch: async (_request, signal) => {
+          await waitForAbort(signal);
+          throw new DOMException('provider fetch aborted', 'AbortError');
+        },
+      },
+    },
+    settings,
+  });
+  const blocked = createProbe({
+    providers: {
+      blocked: {
+        available: () => true,
+        ready: async () => true,
+        fetch: async (_request, signal) => {
+          await waitForAbort(signal);
+          throw webError('blocked by safety policy', 'WEB_BLOCKED_URL');
+        },
+      },
+    },
+    settings,
+  });
+  await Promise.all([
+    assert.rejects(
+      () => timed('timed', 'search'),
+      { code: 'WEB_PROVIDER_ERROR', message: 'timed search timed out after 1000 ms' },
+      '健康探测自身超时导致的搜索中止必须规范为现有搜索错误码与 timed out after N ms',
+    ),
+    assert.rejects(
+      () => timed('timed', 'fetch'),
+      { code: 'WEB_FETCH_TIMEOUT', message: 'timed fetch timed out after 1000 ms' },
+      '健康探测自身超时导致的抓取中止必须规范为现有抓取超时码与 timed out after N ms',
+    ),
+    assert.rejects(
+      () => blocked('blocked', 'fetch'),
+      { code: 'WEB_BLOCKED_URL', message: 'blocked by safety policy' },
+      '探测信号已超时但 provider 返回安全拒绝时必须保留原错误',
+    ),
+  ]);
+
+  const externalAbort = Object.assign(new Error('caller cancelled'), { code: 'WEB_ABORTED' });
+  const externalAbortError = new DOMException('caller aborted', 'AbortError');
+  const skipped = new ProviderSkipError('provider skipped');
+  const immediate = createProbe({
+    providers: {
+      external: {
+        available: () => true,
+        ready: async () => true,
+        search: async () => {
+          throw externalAbort;
+        },
+        fetch: async () => {
+          throw externalAbortError;
+        },
+      },
+      skipped: {
+        available: () => true,
+        ready: async () => true,
+        search: async () => {
+          throw skipped;
+        },
+      },
+    },
+    settings: () => ({ requestTimeoutMs: 5_000 }),
+  });
+  await Promise.all([
+    assert.rejects(
+      () => immediate('external', 'search'),
+      (error: unknown) => error === externalAbort,
+      '真实外部取消码必须原样保留',
+    ),
+    assert.rejects(
+      () => immediate('external', 'fetch'),
+      (error: unknown) => error === externalAbortError,
+      '真实 AbortError 必须原样保留',
+    ),
+    assert.rejects(
+      () => immediate('skipped', 'search'),
+      { code: 'WEB_PROVIDER_UNAVAILABLE', message: 'provider skipped' },
+      'ProviderSkip 必须继续映射为不可用',
+    ),
+  ]);
 }
 
 export async function c342AutoSearchOrderAndRealtimeShortcuts() {

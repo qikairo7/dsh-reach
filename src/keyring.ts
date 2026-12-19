@@ -6,6 +6,12 @@ const KEYED_METHODS = new Set(['search', 'fetch', 'searchAdvanced', 'extractMany
 
 const MAX_REST_MS = 30 * 60_000;
 
+export const ENTER_KEY_SLOT: unique symbol = Symbol('dsh-reach.enter-key-slot');
+
+export type KeyPreflightSkipReason = 'paused' | 'unconfirmed';
+
+export type KeyPreflightSkipObserver = (reason: KeyPreflightSkipReason) => void;
+
 export interface KeyPreflightHandle {
   readonly token: unknown;
   commit(token: unknown): void;
@@ -14,14 +20,25 @@ export interface KeyPreflightHandle {
   discard?(token: unknown): void;
 }
 
+export interface KeyFallbackContext {
+  readonly attempted: boolean;
+  readonly lastError: unknown;
+  readonly skipReason?: KeyPreflightSkipReason;
+}
+
 interface MultiKeyOptions<Provider extends KeyedProvider> {
   readonly provider: Provider;
   readonly factory: (key: string) => Provider;
   readonly resolveKeys: () => Promise<string[]>;
   readonly slots: AsyncLocalStorage<{ slot: number | undefined }>;
   readonly clock: Clock;
-  readonly beforeKey?: (key: string, method: string, args: readonly unknown[]) => Promise<KeyPreflightHandle | null>;
-  readonly fallback?: (method: string, args: readonly unknown[]) => Promise<unknown>;
+  readonly beforeKey?: (
+    key: string,
+    method: string,
+    args: readonly unknown[],
+    onSkip?: KeyPreflightSkipObserver,
+  ) => Promise<KeyPreflightHandle | null>;
+  readonly fallback?: (method: string, args: readonly unknown[], context: KeyFallbackContext) => Promise<unknown>;
 }
 
 type KeyedCall = (...args: unknown[]) => unknown;
@@ -77,6 +94,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
 }: MultiKeyOptions<Provider>): Provider {
   const instances = new Map<string, Provider>();
   const restingUntil = new Map<string, { until: number; stamp: number }>();
+  const preparedSlots = new WeakSet<{ slot: number | undefined }>();
   let restStamp = 0;
   const instanceFor = (key: string): Provider => {
     let instance = instances.get(key);
@@ -88,24 +106,48 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
   };
 
   const invoke = async (method: string, args: unknown[]): Promise<unknown> => {
-    const answer: { slot: number | undefined } = { slot: undefined };
-    slots.enterWith(answer);
+    const inherited = slots.getStore();
+    let answer: { slot: number | undefined };
+    if (inherited !== undefined && preparedSlots.has(inherited)) {
+      preparedSlots.delete(inherited);
+      answer = inherited;
+      answer.slot = undefined;
+    } else {
+      answer = { slot: undefined };
+      slots.enterWith(answer);
+    }
     const startedStamp = restStamp;
     const keys = [...new Set(await resolveKeys())];
     if (keys.length === 0) return provider[method](...args);
     const now = clock();
     const readyKeys = keys.filter((key) => (restingUntil.get(key)?.until ?? 0) <= now);
     const candidates = readyKeys.length === 0 ? keys : readyKeys;
+    let attempted = false;
     let lastError: unknown;
+    let allPaused = candidates.length > 0;
+    let allUnconfirmed = candidates.length > 0;
     for (const key of candidates) {
-      const preflight = beforeKey === undefined ? undefined : await beforeKey(key, method, args);
-      if (preflight === null) continue;
+      let skipReason: KeyPreflightSkipReason | undefined;
+      const preflight =
+        beforeKey === undefined
+          ? undefined
+          : await beforeKey(key, method, args, (reason) => {
+              skipReason = reason;
+            });
+      if (preflight === null) {
+        allPaused = allPaused && skipReason === 'paused';
+        allUnconfirmed = allUnconfirmed && skipReason === 'unconfirmed';
+        continue;
+      }
+      allPaused = false;
+      allUnconfirmed = false;
       if (preflight !== undefined && preflight.usable !== undefined && !preflight.usable()) {
         if (preflight.discard === undefined) preflight.release(preflight.token);
         else preflight.discard(preflight.token);
         continue;
       }
       try {
+        attempted = true;
         const result = await instanceFor(key)[method](...args);
         const resting = restingUntil.get(key);
         if (resting === undefined || resting.stamp <= startedStamp) restingUntil.delete(key);
@@ -120,13 +162,23 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
         lastError = error;
       }
     }
-    if (fallback !== undefined) return fallback(method, args);
+    const skipReason = attempted ? undefined : allPaused ? 'paused' : allUnconfirmed ? 'unconfirmed' : undefined;
+    if (fallback !== undefined) {
+      return fallback(method, args, { attempted, lastError, ...(skipReason === undefined ? {} : { skipReason }) });
+    }
     throw lastError ?? webError('free quota unavailable for every configured credential', 'WEB_RATE_LIMITED');
   };
 
   return new Proxy(provider, {
     get(target, property, receiver) {
       if (property === 'lastKeySlot') return () => slots.getStore()?.slot;
+      if (property === ENTER_KEY_SLOT) {
+        return () => {
+          const state = { slot: undefined };
+          preparedSlots.add(state);
+          slots.enterWith(state);
+        };
+      }
       if (property === 'ready') {
         return async () => {
           const keys = await resolveKeys();

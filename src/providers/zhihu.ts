@@ -1,7 +1,7 @@
 import type { WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import { joinURL, requestJSON, isHTTPURL } from '../http.ts';
 import { decodeHtmlEntities } from '../clean.ts';
-import { isAbortLike, toWebError, webError } from '../errors.ts';
+import { failureStatus, isAbortLike, isSeamError, webError } from '../errors.ts';
 import { hasHan } from '../text.ts';
 import { resolveRouting } from '../routing.ts';
 import type { RoutingFacts } from '../routing.ts';
@@ -57,6 +57,85 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
 
+function safeZhihuBusinessCode(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return String(value);
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return /^-?\d{1,6}$/u.test(trimmed) ? trimmed : undefined;
+}
+
+function zhihuBusinessError(code: unknown) {
+  const safeCode = safeZhihuBusinessCode(code);
+  const suffix = safeCode === undefined ? '' : ` (business code ${safeCode})`;
+  if (safeCode === '30001') {
+    return webError(`Zhihu search rate limit reached${suffix}. Try again later.`, 'WEB_RATE_LIMITED');
+  }
+  return webError(`Zhihu search failed${suffix}`, 'WEB_PROVIDER_ERROR');
+}
+
+function safeZhihuCause(error: unknown): { status?: number; retryAfterMs?: number } | undefined {
+  if (!isRecord(error)) return undefined;
+  const status = failureStatus(error);
+  const cause = isRecord(error.cause) ? error.cause : undefined;
+  const retryAfterMs =
+    typeof error.retryAfterMs === 'number' && Number.isFinite(error.retryAfterMs) && error.retryAfterMs > 0
+      ? error.retryAfterMs
+      : cause !== undefined && typeof cause.retryAfterMs === 'number' && Number.isFinite(cause.retryAfterMs) && cause.retryAfterMs > 0
+        ? cause.retryAfterMs
+        : undefined;
+  if (status === undefined && retryAfterMs === undefined) return undefined;
+  return {
+    ...(status === undefined ? {} : { status }),
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+  };
+}
+
+function normalizeZhihuSearchError(error: unknown, label: string, timeoutMs: number) {
+  if (isSeamError(error)) return error;
+  const cause = safeZhihuCause(error);
+  const options = cause === undefined ? {} : { cause };
+  if (isAbortLike(error)) {
+    return webError(`${label} search aborted`, 'WEB_ABORTED', options);
+  }
+  const code = isRecord(error) && typeof error.code === 'string' ? error.code : undefined;
+  const rawCause = isRecord(error) && isRecord(error.cause) ? error.cause : undefined;
+  const causeName = rawCause !== undefined && typeof rawCause.name === 'string' ? rawCause.name : undefined;
+  if (code === 'WEB_FETCH_TIMEOUT' || (isRecord(error) && error.name === 'TimeoutError') || causeName === 'TimeoutError') {
+    return webError(
+      `${label} search timed out after ${timeoutMs} ms`,
+      code === 'WEB_FETCH_TIMEOUT' ? 'WEB_FETCH_TIMEOUT' : 'WEB_PROVIDER_ERROR',
+      options,
+    );
+  }
+  const status = failureStatus(error);
+  if (status === 429) {
+    return webError(`${label} search rate limited (HTTP 429). Try again later.`, 'WEB_RATE_LIMITED', options);
+  }
+  if (status === 401 || status === 403) {
+    return webError(`${label} search failed (HTTP ${status}). Check the API key and permissions.`, 'WEB_PROVIDER_ERROR', options);
+  }
+  if (status !== undefined && status >= 500 && status <= 599) {
+    return webError(
+      `${label} search failed (HTTP ${status}). Provider temporarily unavailable. Try again later.`,
+      'WEB_PROVIDER_ERROR',
+      options,
+    );
+  }
+  if (status !== undefined) {
+    return webError(`${label} search failed (HTTP ${status})`, 'WEB_PROVIDER_ERROR', options);
+  }
+  if (code === 'WEB_RATE_LIMITED') {
+    return webError(`${label} search rate limited. Try again later.`, code, options);
+  }
+  if (code === 'WEB_INVALID_RESPONSE') {
+    return webError(`${label} search returned an invalid response`, code, options);
+  }
+  if (code === 'WEB_PROVIDER_CREDENTIAL_MISSING') {
+    return webError(`${label} search credential is not configured`, code, options);
+  }
+  return webError(`${label} search failed. Check the network and try again.`, 'WEB_PROVIDER_ERROR', options);
+}
+
 export function isZhihuHost(value: unknown): boolean {
   if (typeof value !== 'string') return false;
   const host = value.trim().toLowerCase().split(/[/?#]/u)[0].split(':')[0].replace(/\.+$/u, '');
@@ -106,8 +185,7 @@ export function mapZhihuSearch(data: unknown, maxChars = 800, includeMetadata = 
     throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
   }
   if (data.Code !== 0) {
-    const message = typeof data.Message === 'string' && data.Message.length > 0 ? data.Message : `API error ${String(data.Code)}`;
-    throw webError(message, data.Code === 30001 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR');
+    throw zhihuBusinessError(data.Code);
   }
   const items: unknown[] = isRecord(data.Data) && Array.isArray(data.Data.Items) ? data.Data.Items : [];
   const sources = items
@@ -198,7 +276,7 @@ abstract class ZhihuSearchProviderBase {
     try {
       return await this.runSearch(request, settings, target, signal);
     } catch (error) {
-      throw toWebError(error, this.label, 'search');
+      throw normalizeZhihuSearchError(error, this.label, settings.requestTimeoutMs);
     }
   }
 
