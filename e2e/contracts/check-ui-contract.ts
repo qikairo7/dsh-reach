@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 import { PROVIDER_IDS, providerEntry } from '../../src/catalog.ts';
 import { DEFAULT_SETTINGS, SETTINGS_SPEC, resolveSettings } from '../../src/settings.ts';
+import { createKeyResolver } from '../../src/credentials.ts';
 import { AnySearchProvider } from '../../src/providers/anysearch.ts';
 import { KeenableProvider } from '../../src/providers/keenable.ts';
 import { ExaProvider } from '../../src/providers/exa.ts';
@@ -17,7 +19,8 @@ import { crawl4aiProvider } from '../../src/providers/crawl4ai.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from '../../src/providers/zhihu.ts';
 import { HttpFetchProvider } from '../../src/providers/http.ts';
 import { SLOT_QUOTA_PROVIDERS } from '../../src/quota.ts';
-import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry } from '../../scripts/gates-lib.ts';
+import type { RouteRequest, RouteResponse } from '../../src/trust.ts';
+import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry, withRecordingFetch } from '../../scripts/gates-lib.ts';
 import {
   addKeyOf as findAddKeyOf,
   anchorOf as anchorIn,
@@ -38,6 +41,8 @@ import {
 } from '../../scripts/helpers/client-fixture.ts';
 import type { ClientFixtureOptions, FixtureElement, FixtureNode, FixtureProps } from '../../scripts/helpers/client-fixture.ts';
 import {
+  c632CredentialSaveInFlight,
+  c633CredentialSaveRefusalRecovery,
   checkSettingsProjection,
   editDuringAcceptedSave,
   editDuringBlockedSave,
@@ -52,6 +57,7 @@ import {
   probeSignals,
 } from './helpers/ui-cases.ts';
 import type { ProviderSettings } from './provider-contract/lib.ts';
+import { mountPlugin } from './helpers/apply-host.ts';
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
 
@@ -138,6 +144,101 @@ function plainFromSandbox<T>(value: T | undefined): T | undefined {
 async function open(options: ClientFixtureOptions = {}) {
   return openSettingsPage({ definition, section: settingsSection(), ...options });
 }
+
+interface HostRequest {
+  readonly input: string;
+  readonly body: unknown;
+}
+
+const mountHealthHost = () =>
+  mountPlugin({
+    config: {
+      requestTimeoutMs: 2_000,
+      searchMode: 'quality',
+      cloudFetchEnabled: true,
+      firecrawlEnabled: true,
+      firecrawlSearchEnabled: true,
+      firecrawlBaseURL: 'https://api.firecrawl.dev',
+      firecrawlNetworkMode: 'auto',
+    },
+    credentials: { resolve: async () => undefined },
+  });
+
+const jsonRecord = (raw: string): Record<string, unknown> => {
+  const value: unknown = JSON.parse(raw);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('route response must be a JSON object');
+  return Object.fromEntries(Object.entries(value));
+};
+
+const wireHealthClient = (host: ReturnType<typeof mountPlugin>, hostRequests: HostRequest[], routeResponses: string[], label: string) => {
+  const routeFetch: typeof fetch = async (input, init) => {
+    const path = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const rawBody = typeof init?.body === 'string' ? init.body : '';
+    let body: unknown;
+    try {
+      body = rawBody.length > 0 ? JSON.parse(rawBody) : undefined;
+    } catch {
+      body = rawBody;
+    }
+    if (path === '/dsh-reach/tavily-confirmation') {
+      return new Response(JSON.stringify({ confirmed: false, token: '' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    assert.equal(path, '/dsh-reach/health', `${label}: only the health route reaches the host`);
+    hostRequests.push({ input: path, body });
+    const route = host.routes.get('/dsh-reach/health');
+    assert.ok(route !== undefined, `${label}: health route must be registered`);
+    let status = 0;
+    let raw = '';
+    const request: RouteRequest = {
+      method: init?.method ?? 'POST',
+      headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' },
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from(rawBody, 'utf8');
+      },
+    };
+    const response: RouteResponse = {
+      writeHead(code) {
+        status = code;
+      },
+      end(payload) {
+        raw = String(payload ?? '');
+      },
+    };
+    await route.handler(request, response);
+    routeResponses.push(raw);
+    return new Response(raw, { status, headers: { 'content-type': 'application/json' } });
+  };
+  const client = loadClientDefinition({ fetch: routeFetch });
+  assert.ok(client !== undefined, `${label}: client definition must load`);
+  return client;
+};
+
+const clickVerify = async (page: Awaited<ReturnType<typeof open>>, label: string) => {
+  const tree = await revealBackend(page, 'firecrawl');
+  const action = findNode(tree, (entry) => entry.props?.['data-probe'] === 'firecrawl:search');
+  assert.ok(action, `${label}: verify action must render`);
+  const button = clickable(
+    findNode(action, (entry) => entry.type === 'button'),
+    `${label}: verify button must be clickable`,
+  );
+  assert.equal(button.props.disabled, false, `${label}: verify button must be enabled`);
+  button.props.onClick();
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const settled = await page.settle();
+    const settledAction = findNode(settled, (entry) => entry.props?.['data-probe'] === 'firecrawl:search');
+    assert.ok(settledAction, `${label}: verify action must remain rendered`);
+    if (settledAction.props?.['data-state'] === 'error') {
+      const status = findNode(settledAction, (entry) => entry.props?.role === 'status');
+      assert.ok(status, `${label}: verify status must render`);
+      return { settled, actual: textOf(status) };
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  throw new Error(`${label}: failed verification state did not render`);
+};
 
 invariant('A18', async () => {
   const problems = [];
@@ -868,6 +969,284 @@ invariant('C111', async () => {
   report(problems, 'a key save re-reads the credentials and stops before writing when another page moved one');
 });
 
+invariant('C621', async () => {
+  const referencePattern = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+  const badReference = 'bad-name';
+  const invalidShortEnglish = 'Invalid reference name.';
+  const invalidEnglish = 'Start with a letter or underscore and use only letters, digits, and underscores. Leave blank to use the default.';
+  const invalidChinese = '以英文字母或下划线开头，只能包含英文字母、数字和下划线。留空使用默认名称。';
+  const problems: string[] = [];
+  const record = (name: string, issues: string[]) => {
+    if (issues.length > 0) problems.push(`${name}: ${issues.join('; ')}`);
+  };
+  const describeWith = (configured: ReadonlySet<string>) => (refs: string[]) => {
+    if (refs.some((ref) => !referencePattern.test(ref))) return { ok: false };
+    return {
+      ok: true,
+      value: Object.fromEntries(refs.filter((ref) => configured.has(ref)).map((ref) => [ref, { configured: true }])),
+    };
+  };
+  const invalidDescribe = (page: Awaited<ReturnType<typeof open>>) =>
+    page.harness.credentialsDescribeCalls.some((refs) =>
+      refs.some((ref) => !referencePattern.test(ref) || ref === badReference || ref.startsWith(`${badReference}_`)),
+    );
+  const openAdvanced = async (page: Awaited<ReturnType<typeof open>>, id: string) => {
+    let tree = await revealBackend(page, id);
+    const panel = findNode(tree, (entry) => entry.props?.['data-service-advanced-panel'] === id);
+    if (panel?.props.inert === true) {
+      clickable(
+        findNode(tree, (entry) => entry.props?.['data-service-advanced-toggle'] === id),
+        `${id} must expose an advanced settings toggle`,
+      ).props.onClick();
+      tree = await page.settle();
+    }
+    return tree;
+  };
+  const fieldError = (tree: FixtureElement, key: string) => {
+    const node = findNode(anchorIn(tree, key), (entry) => entry.type === 'p' && entry.props?.['data-invalid'] === true);
+    return node === undefined ? '' : textOf(node);
+  };
+  const credentialBlockOf = (tree: FixtureElement, id: string) => findNode(tree, (entry) => entry.props?.['data-key-block'] === id);
+  const configuredBlock = (tree: FixtureElement, id: string) => {
+    const block = credentialBlockOf(tree, id);
+    return block !== undefined && textOf(block).includes('Configured');
+  };
+  const credentialWrites = (page: Awaited<ReturnType<typeof open>>) =>
+    page.harness.credentialSetCalls.length + page.harness.credentialUnsetCalls.length;
+  const setField = async (page: Awaited<ReturnType<typeof open>>, key: string, value: string) => {
+    inputOf(anchorIn(page.getTree(), key)).props.onChange({ target: { value } });
+    return page.settle();
+  };
+
+  {
+    const issues: string[] = [];
+    const page = await open({ credentialsDescribe: describeWith(new Set()) });
+    await openAdvanced(page, 'tinyfish');
+    await setField(page, 'tinyfishApiKeyEnv', '9bad');
+    await setField(page, 'tinyfishApiKeyEnv', 'bad-');
+    let tree = await setField(page, 'tinyfishApiKeyEnv', badReference);
+    const message = fieldError(tree, 'tinyfishApiKeyEnv');
+    if (message !== invalidEnglish) issues.push(`English error was ${JSON.stringify(message)}`);
+    if (saveOf(tree).props.disabled !== true) issues.push('Save stayed enabled');
+    await openAdvanced(page, 'tavily');
+    tree = await setField(page, 'tavilyBaseURL', 'https://api.example.invalid');
+    if (saveOf(tree).props.disabled !== true) issues.push('another edit made the invalid draft saveable');
+    saveOf(tree).props.onClick();
+    await page.settle();
+    if (page.harness.formMutateCalls.length !== 0) issues.push('settings mutation ran');
+    if (credentialWrites(page) !== 0) issues.push('credential writes ran');
+    if (invalidDescribe(page)) issues.push('invalid reference reached credentials.describe');
+    if (issues.length > 0) record('A-en', issues);
+  }
+
+  {
+    const issues: string[] = [];
+    const page = await open({ locale: 'zh', credentialsDescribe: describeWith(new Set()) });
+    await openAdvanced(page, 'tinyfish');
+    const tree = await setField(page, 'tinyfishApiKeyEnv', badReference);
+    const message = fieldError(tree, 'tinyfishApiKeyEnv');
+    if (message !== invalidChinese) issues.push(`Chinese error was ${JSON.stringify(message)}`);
+    if (saveOf(tree).props.disabled !== true) issues.push('Save stayed enabled');
+    if (issues.length > 0) record('A-zh', issues);
+  }
+
+  {
+    const issues: string[] = [];
+    const page = await open({
+      section: settingsSection({ tinyfishApiKeyEnv: badReference }),
+      credentialsDescribe: describeWith(new Set(['ANYSEARCH_API_KEY'])),
+    });
+    let tree = await openAdvanced(page, 'tinyfish');
+    const message = fieldError(tree, 'tinyfishApiKeyEnv');
+    if (message !== invalidEnglish) issues.push(`stored error was ${JSON.stringify(message)}`);
+    const tinyfishBlock = credentialBlockOf(tree, 'tinyfish');
+    if (tinyfishBlock === undefined) issues.push('TinyFish credential block was missing');
+    else {
+      const blockText = textOf(tinyfishBlock);
+      if (!blockText.includes(invalidShortEnglish)) issues.push('invalid reference block lacked the short notice');
+      if (blockText.includes(invalidEnglish)) issues.push('invalid reference block repeated the full guidance');
+      if (findAll(tinyfishBlock, (entry) => typeof entry.props?.['data-secret'] === 'string').length !== 0)
+        issues.push('invalid reference rendered key slots');
+      if (findNode(tinyfishBlock, (entry) => entry.type === 'button' && textOf(entry) === 'Add key') !== undefined)
+        issues.push('invalid reference kept Add key');
+    }
+    tree = await openAdvanced(page, 'anysearch');
+    if (!configuredBlock(tree, 'anysearch')) issues.push('other service lost its configured state');
+    if (textOf(tree).includes('The credential status could not be read')) issues.push('page showed a credential read failure');
+    if (page.harness.formMutateCalls.length !== 0 || credentialWrites(page) !== 0) issues.push('opening the page wrote data');
+    if (invalidDescribe(page)) issues.push('stored invalid reference reached credentials.describe');
+    if (issues.length > 0) record('B', issues);
+  }
+
+  {
+    const issues: string[] = [];
+    const section = settingsSection({ tinyfishApiKeyEnv: badReference });
+    const page = await open({ section, credentialsDescribe: describeWith(new Set(['ANYSEARCH_API_KEY'])) });
+    let tree = page.getTree();
+    switchOf(rowOf(tree, 'keenable')).props.onClick();
+    tree = await page.settle();
+    if (saveOf(tree).props.disabled !== false) issues.push('stored invalid reference blocked another service');
+    saveOf(tree).props.onClick();
+    await page.settle();
+    const mutations = page.harness.formMutateCalls;
+    const operation = mutations[0]?.ops[0];
+    if (
+      mutations.length !== 1 ||
+      mutations[0]?.ops.length !== 1 ||
+      operation?.op !== 'set' ||
+      operation.path.join('.') !== 'keenableEnabled' ||
+      operation.value !== false
+    )
+      issues.push('other-service save sent unexpected settings operations');
+    if (credentialWrites(page) !== 0) issues.push('other-service save wrote credentials');
+    if (section.value.tinyfishApiKeyEnv !== badReference) issues.push('stored invalid reference was rewritten');
+    await page.remount();
+    tree = await openAdvanced(page, 'tinyfish');
+    if (fieldError(tree, 'tinyfishApiKeyEnv') !== invalidEnglish) issues.push('stored invalid reference lost its error');
+    if (invalidDescribe(page)) issues.push('invalid reference reached credentials.describe');
+    if (issues.length > 0) record('C', issues);
+  }
+
+  {
+    const issues: string[] = [];
+    const valid = await open({ credentialsDescribe: describeWith(new Set()) });
+    await openAdvanced(valid, 'tinyfish');
+    let tree = await setField(valid, 'tinyfishApiKeyEnv', 'CUSTOM_TINYFISH_KEY');
+    if (fieldError(tree, 'tinyfishApiKeyEnv') !== '') issues.push('valid custom reference was rejected');
+    if (saveOf(tree).props.disabled !== false) issues.push('valid custom reference disabled Save');
+    addKeyOf(tree, 'tinyfish').props.onClick();
+    tree = await valid.settle();
+    const slotTwo = findAll(tree, (entry) => entry.props?.['data-secret'] === 'tinyfish:2')[0];
+    if (slotTwo === undefined) issues.push('valid custom reference did not offer slot 2');
+    else {
+      inputOf(slotTwo).props.onChange({ target: { value: 'synthetic-slot-two' } });
+      tree = await valid.settle();
+      saveOf(tree).props.onClick();
+      await valid.settle();
+    }
+    const validOperation = valid.harness.formMutateCalls[0]?.ops[0];
+    if (
+      valid.harness.formMutateCalls.length !== 1 ||
+      validOperation?.op !== 'set' ||
+      validOperation.path.join('.') !== 'tinyfishApiKeyEnv' ||
+      validOperation.value !== 'CUSTOM_TINYFISH_KEY'
+    )
+      issues.push('valid custom reference did not save');
+    const setCalls = valid.harness.credentialSetCalls;
+    if (setCalls.length !== 1 || setCalls[0]?.[0] !== 'CUSTOM_TINYFISH_KEY_2' || setCalls[0]?.[1] !== 'synthetic-slot-two')
+      issues.push('valid custom reference did not keep slot 2 writes');
+
+    const section = settingsSection();
+    const blank = await open({ section, credentialsDescribe: describeWith(new Set(['TINYFISH_API_KEY'])) });
+    await openAdvanced(blank, 'tinyfish');
+    tree = await setField(blank, 'tinyfishApiKeyEnv', '   ');
+    if (fieldError(tree, 'tinyfishApiKeyEnv') !== '') issues.push('blank reference was rejected');
+    if (saveOf(tree).props.disabled !== false) issues.push('blank reference disabled Save');
+    saveOf(tree).props.onClick();
+    await blank.settle();
+    const blankOperation = blank.harness.formMutateCalls[0]?.ops[0];
+    if (
+      blank.harness.formMutateCalls.length !== 1 ||
+      blankOperation?.op !== 'unset' ||
+      blankOperation.path.join('.') !== 'tinyfishApiKeyEnv'
+    )
+      issues.push('blank reference did not send unset');
+    if (credentialWrites(blank) !== 0) issues.push('blank reference wrote credentials');
+    section.value = { ...section.value, tinyfishApiKeyEnv: 'TINYFISH_API_KEY' };
+    blank.harness.notify();
+    await blank.settle();
+    tree = await openAdvanced(blank, 'tinyfish');
+    if (inputOf(anchorIn(tree, 'tinyfishApiKeyEnv')).props.value !== 'TINYFISH_API_KEY')
+      issues.push('host fallback to the default reference was not shown');
+    const restoredBlock = credentialBlockOf(tree, 'tinyfish');
+    if (restoredBlock === undefined || findNode(restoredBlock, (entry) => typeof entry.props?.['data-secret'] === 'string') === undefined)
+      issues.push('host fallback did not restore the default key slot');
+
+    const missingSection = settingsSection({ tinyfishEnabled: false });
+    const missing = await open({ section: missingSection, credentialsDescribe: describeWith(new Set()) });
+    tree = missing.getTree();
+    switchOf(rowOf(tree, 'tinyfish')).props.onClick();
+    tree = await missing.settle();
+    if (saveOf(tree).props.disabled !== false) issues.push('missing key blocked enabling TinyFish');
+    saveOf(tree).props.onClick();
+    await missing.settle();
+    const missingOperation = missing.harness.formMutateCalls[0]?.ops[0];
+    if (
+      missing.harness.formMutateCalls.length !== 1 ||
+      missingOperation?.op !== 'set' ||
+      missingOperation.path.join('.') !== 'tinyfishEnabled' ||
+      missingOperation.value !== true
+    )
+      issues.push('missing key did not save only the enable switch');
+    if (credentialWrites(missing) !== 0) issues.push('missing key save wrote credentials');
+    if (issues.length > 0) record('D', issues);
+  }
+
+  {
+    const issues: string[] = [];
+    const configured = new Set(['ANYSEARCH_API_KEY', 'VALID_KEENABLE_KEY']);
+    const section = settingsSection();
+    const page = await open({ section, credentialsDescribe: describeWith(configured) });
+    let tree = await openAdvanced(page, 'anysearch');
+    if (!configuredBlock(tree, 'anysearch')) issues.push('initial AnySearch state was missing');
+    section.value = { ...section.value, keenableApiKeyEnv: '9-bad' };
+    page.harness.notify();
+    await page.settle();
+    tree = await openAdvanced(page, 'keenable');
+    if (fieldError(tree, 'keenableApiKeyEnv') !== invalidEnglish) issues.push('hot invalid reference showed no error');
+    tree = await openAdvanced(page, 'anysearch');
+    if (!configuredBlock(tree, 'anysearch')) issues.push('hot invalid reference cleared another service');
+    if (invalidDescribe(page)) issues.push('hot invalid reference reached credentials.describe');
+    section.value = { ...section.value, keenableApiKeyEnv: 'VALID_KEENABLE_KEY' };
+    page.harness.notify();
+    await page.settle();
+    tree = await openAdvanced(page, 'keenable');
+    if (fieldError(tree, 'keenableApiKeyEnv') !== '') issues.push('hot valid reference kept its error');
+    if (!configuredBlock(tree, 'keenable')) issues.push('hot valid reference did not read the new credential');
+    if (!page.harness.credentialsDescribeCalls.flat().includes('VALID_KEENABLE_KEY'))
+      issues.push('hot valid reference was not sent to credentials.describe');
+    if (issues.length > 0) record('E', issues);
+  }
+
+  {
+    const issues: string[] = [];
+    const invalid = '9BAD-REF';
+    const valid = 'DSH_REACH_34_VALID_REF';
+    const previousInvalid = process.env[invalid];
+    const previousValid = process.env[valid];
+    try {
+      process.env[invalid] = 'synthetic-env-invalid';
+      process.env[valid] = 'synthetic-env-valid';
+      const hostCalls: string[] = [];
+      const resolver = createKeyResolver({
+        credentials: {
+          resolve: async (reference) => {
+            hostCalls.push(String(reference));
+            return { value: 'synthetic-host', source: 'file' };
+          },
+        },
+      });
+      const direct = await resolver(invalid);
+      const all = await resolver.all(invalid);
+      const detailed = resolver.resolveDetailed === undefined ? undefined : await resolver.resolveDetailed(invalid);
+      if (direct !== undefined || all.length !== 0 || detailed !== undefined || hostCalls.length !== 0)
+        issues.push('invalid reference reached the host or environment fallback');
+      const fromHost = await resolver(valid);
+      if (fromHost !== 'synthetic-host' || hostCalls.join(',') !== valid) issues.push('valid reference no longer reaches the host');
+      const fromEnvironment = await createKeyResolver({})(valid);
+      if (fromEnvironment !== 'synthetic-env-valid') issues.push('valid reference no longer uses the environment fallback');
+    } finally {
+      if (previousInvalid === undefined) delete process.env[invalid];
+      else process.env[invalid] = previousInvalid;
+      if (previousValid === undefined) delete process.env[valid];
+      else process.env[valid] = previousValid;
+    }
+    if (issues.length > 0) record('runtime', issues);
+  }
+
+  report(problems, 'credential references must stay valid without disturbing other services');
+});
+
 invariant('C123', async () => {
   const page = await open({ formMutate: () => false });
   let tree = await revealSetting(page, 'qualityMaxEngines');
@@ -976,11 +1355,1274 @@ invariant('C443', editDuringLostSave);
 invariant('C444', editDuringBlockedSave);
 invariant('C445', editSameKeyDuringAcceptedSave);
 invariant('C446', fenceAfterEmptySaveFollowsHostRevision);
+invariant('C632', c632CredentialSaveInFlight);
+invariant('C633', c633CredentialSaveRefusalRecovery);
 
 invariant('C193', partialKeySave);
 invariant('C194', probeSignals);
 invariant('C195', keySlotCap);
 invariant('C196', englishVerifyReason);
+
+invariant('C627', async () => {
+  type Locale = 'en' | 'zh';
+  type VerifyKind = 'generic' | 'anonymous' | 'proxy' | 'rateLimited' | 'server';
+  interface VerifyScenario {
+    readonly name: string;
+    readonly providerId: string;
+    readonly keyed: boolean;
+    readonly kind: VerifyKind;
+    readonly status: string;
+    readonly message: string;
+  }
+
+  const expectedCopy: Record<Locale, Record<VerifyKind, (status: string) => string>> = {
+    en: {
+      generic: (status) =>
+        `Verify failed: The service rejected the request (HTTP ${status}). Check your access permissions. If you use an API key, make sure it is still valid.`,
+      anonymous: (status) =>
+        `Verify failed: The upstream service rejected the anonymous request (HTTP ${status}). If you use a VPN or proxy, check Firecrawl routing rules or use another provider.`,
+      proxy: (status) =>
+        `Verify failed: Firecrawl rejected the anonymous request from a suspected VPN or proxy exit (HTTP ${status}). Check Firecrawl routing rules or use another provider.`,
+      rateLimited: (status) => `Verify failed: Rate limited (HTTP ${status}). Try again later.`,
+      server: (status) => `Verify failed: Provider temporarily unavailable (HTTP ${status}). Try again later.`,
+    },
+    zh: {
+      generic: (status) => `验证失败：服务拒绝了请求（HTTP ${status}）。请检查访问权限。如果使用了 Key，也请确认它仍然有效。`,
+      anonymous: (status) =>
+        `验证失败：上游服务拒绝了匿名请求（HTTP ${status}）。如使用 VPN 或代理，请检查 Firecrawl 的分流规则，或改用其他来源。`,
+      proxy: (status) =>
+        `验证失败：Firecrawl 疑似判定当前为 VPN 或代理出口，拒绝了匿名请求（HTTP ${status}）。请检查 Firecrawl 的分流规则，或改用其他来源。`,
+      rateLimited: (status) => `验证失败：触发限流（HTTP ${status}），请稍后重试`,
+      server: (status) => `验证失败：Provider 暂时不可用（HTTP ${status}），请稍后重试`,
+    },
+  };
+  const scenarios: readonly VerifyScenario[] = [
+    {
+      name: 'AnySearch keyless HTTP 401',
+      providerId: 'anysearch',
+      keyed: false,
+      kind: 'generic',
+      status: '401',
+      message: 'AnySearch search failed (HTTP 401)',
+    },
+    {
+      name: 'AnySearch keyless HTTP 403',
+      providerId: 'anysearch',
+      keyed: false,
+      kind: 'generic',
+      status: '403',
+      message: 'AnySearch search failed (HTTP 403)',
+    },
+    {
+      name: 'Exa keyless HTTP 401',
+      providerId: 'exa',
+      keyed: false,
+      kind: 'generic',
+      status: '401',
+      message: 'Exa search failed (HTTP 401)',
+    },
+    {
+      name: 'Exa keyless HTTP 403',
+      providerId: 'exa',
+      keyed: false,
+      kind: 'generic',
+      status: '403',
+      message: 'Exa search failed (HTTP 403)',
+    },
+    {
+      name: 'Firecrawl generic anonymous HTTP 401',
+      providerId: 'firecrawl',
+      keyed: false,
+      kind: 'generic',
+      status: '401',
+      message: 'Firecrawl search failed (HTTP 401)',
+    },
+    {
+      name: 'Firecrawl generic anonymous HTTP 403',
+      providerId: 'firecrawl',
+      keyed: false,
+      kind: 'generic',
+      status: '403',
+      message: 'Firecrawl search failed (HTTP 403)',
+    },
+    {
+      name: 'TinyFish required key HTTP 401',
+      providerId: 'tinyfish',
+      keyed: true,
+      kind: 'generic',
+      status: '401',
+      message: 'TinyFish search failed (HTTP 401)',
+    },
+    {
+      name: 'TinyFish required key HTTP 403',
+      providerId: 'tinyfish',
+      keyed: true,
+      kind: 'generic',
+      status: '403',
+      message: 'TinyFish search failed (HTTP 403)',
+    },
+    {
+      name: 'Firecrawl anonymous HTTP 403',
+      providerId: 'firecrawl',
+      keyed: false,
+      kind: 'anonymous',
+      status: '403',
+      message: 'Firecrawl search failed: the upstream service rejected the anonymous request (HTTP 403)',
+    },
+    {
+      name: 'Firecrawl proxy HTTP 403',
+      providerId: 'firecrawl',
+      keyed: false,
+      kind: 'proxy',
+      status: '403',
+      message: 'Firecrawl search failed: the upstream service rejected the anonymous request from a suspected VPN or proxy exit (HTTP 403)',
+    },
+    {
+      name: 'Firecrawl HTTP 429',
+      providerId: 'firecrawl',
+      keyed: false,
+      kind: 'rateLimited',
+      status: '429',
+      message: 'Firecrawl search rate limited (HTTP 429)',
+    },
+    {
+      name: 'Firecrawl HTTP 503',
+      providerId: 'firecrawl',
+      keyed: false,
+      kind: 'server',
+      status: '503',
+      message: 'Firecrawl search failed (HTTP 503)',
+    },
+  ];
+  const locales: readonly Locale[] = ['en', 'zh'];
+  const problems: string[] = [];
+
+  for (const scenario of scenarios) {
+    for (const locale of locales) {
+      const requests: Array<{ readonly input: string; readonly body: unknown }> = [];
+      const definition = loadClientDefinition({
+        fetch: (input, init) => {
+          const raw = typeof init?.body === 'string' ? init.body : '';
+          let body: unknown;
+          try {
+            body = JSON.parse(raw);
+          } catch {
+            body = raw;
+          }
+          requests.push({ input: String(input), body });
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                ok: false,
+                providerId: scenario.providerId,
+                code: scenario.kind === 'rateLimited' ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR',
+                message: scenario.message,
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            ),
+          );
+        },
+      });
+      assert.ok(definition, `C627 ${scenario.name} ${locale}: client definition must load`);
+      const page = await open({
+        definition,
+        locale,
+        section: settingsSection({ searchMode: 'quality', tinyfishEnabled: true }),
+        credentialsDescribe: () => ({
+          ok: true,
+          value: scenario.keyed ? { TINYFISH_API_KEY: { configured: true } } : {},
+        }),
+      });
+      const tree = await revealBackend(page, scenario.providerId);
+      const probeId = `${scenario.providerId}:search`;
+      const action = findNode(tree, (entry) => entry.props?.['data-probe'] === probeId);
+      const button = findNode(action, (entry) => entry.type === 'button');
+      const click = button?.props?.onClick;
+      if (button === undefined || button.props?.disabled !== false || click === undefined) {
+        problems.push(`${scenario.name} ${locale}: verify button was unavailable`);
+        continue;
+      }
+      click();
+      const settled = await page.settle();
+      const settledAction = findNode(settled, (entry) => entry.props?.['data-probe'] === probeId);
+      const status = findNode(settledAction, (entry) => entry.props?.role === 'status');
+      const actual = status === undefined ? '' : textOf(status);
+      const expected = expectedCopy[locale][scenario.kind](scenario.status);
+      if (actual !== expected) {
+        problems.push(`${scenario.name} ${locale}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+      }
+      if (requests.length !== 1) {
+        problems.push(`${scenario.name} ${locale}: verify made ${requests.length} host requests`);
+        continue;
+      }
+      const request = requests[0];
+      if (request === undefined) {
+        problems.push(`${scenario.name} ${locale}: host request was not recorded`);
+        continue;
+      }
+      if (request.input !== '/dsh-reach/health') {
+        problems.push(`${scenario.name} ${locale}: verify reached ${JSON.stringify(request.input)}`);
+      }
+      const expectedRequest = { providerId: scenario.providerId, capability: 'search' };
+      if (JSON.stringify(request.body) !== JSON.stringify(expectedRequest)) {
+        problems.push(
+          `${scenario.name} ${locale}: verify sent ${JSON.stringify(request.body)} instead of ${JSON.stringify(expectedRequest)}`,
+        );
+      }
+    }
+  }
+
+  report(
+    problems,
+    'generic 401/403 feedback states access status without inventing an expired credential, while specific failures keep their cause',
+  );
+});
+
+invariant('C631', async () => {
+  type Locale = 'en' | 'zh';
+  interface HostRequest {
+    readonly input: string;
+    readonly body: unknown;
+  }
+  interface QuotaView {
+    readonly state: unknown;
+    readonly text: string;
+    readonly button: ClickableFixtureNode;
+  }
+
+  const token = (prefix: string) => `${prefix}_${randomUUID().replaceAll('-', '')}`;
+  const responseJson = (body: unknown, status: number) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const statuses = [401, 403, 429, 502, 503] as const;
+  type QuotaStatus = (typeof statuses)[number];
+  const expectedCopy: Record<Locale, Record<QuotaStatus, string>> = {
+    en: {
+      401: 'Usage could not be read: The service rejected the request (HTTP 401). Check your access permissions. If you use an API key, make sure it is still valid.',
+      403: 'Usage could not be read: The service rejected the request (HTTP 403). Check your access permissions. If you use an API key, make sure it is still valid.',
+      429: 'Usage could not be read: Rate limited (HTTP 429). Try again later.',
+      502: 'Usage could not be read: Provider temporarily unavailable (HTTP 502). Try again later.',
+      503: 'Usage could not be read: Provider temporarily unavailable (HTTP 503). Try again later.',
+    },
+    zh: {
+      401: '额度读取失败：服务拒绝了请求（HTTP 401）。请检查访问权限。如果使用了 Key，也请确认它仍然有效。',
+      403: '额度读取失败：服务拒绝了请求（HTTP 403）。请检查访问权限。如果使用了 Key，也请确认它仍然有效。',
+      429: '额度读取失败：触发限流（HTTP 429），请稍后重试',
+      502: '额度读取失败：Provider 暂时不可用（HTTP 502），请稍后重试',
+      503: '额度读取失败：Provider 暂时不可用（HTTP 503），请稍后重试',
+    },
+  };
+  const genericUnavailable: Record<Locale, string> = {
+    en: 'Quota unavailable for this slot',
+    zh: '这个槽位的额度暂不可用',
+  };
+  const genericUnknown: Record<Locale, string> = {
+    en: 'Unknown',
+    zh: '未知',
+  };
+  const mountHost = (reference: string, secret: string) =>
+    mountPlugin({
+      config: {
+        requestTimeoutMs: 2_000,
+        keenableEnabled: true,
+        keenableApiKeyEnv: reference,
+        keenableBaseURL: 'https://api.keenable.ai',
+        keenableNetworkMode: 'auto',
+      },
+      credentials: { resolve: async (name) => (name === reference ? { value: secret } : undefined) },
+    });
+  const wireClient = (host: ReturnType<typeof mountPlugin>, hostRequests: HostRequest[]) => {
+    const routeFetch: typeof fetch = async (input, init) => {
+      const path = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const rawBody = typeof init?.body === 'string' ? init.body : '';
+      let body: unknown;
+      try {
+        body = rawBody.length > 0 ? JSON.parse(rawBody) : undefined;
+      } catch {
+        body = rawBody;
+      }
+      hostRequests.push({ input: path, body });
+      const route = host.routes.get('/dsh-reach/quotas');
+      assert.ok(route !== undefined, 'Keenable UI quota route must be registered');
+      let status = 0;
+      let raw = '';
+      const request: RouteRequest = {
+        method: init?.method ?? 'POST',
+        headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' },
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(rawBody, 'utf8');
+        },
+      };
+      const response: RouteResponse = {
+        writeHead(code) {
+          status = code;
+        },
+        end(payload) {
+          raw = String(payload ?? '');
+        },
+      };
+      await route.handler(request, response);
+      return new Response(raw, { status, headers: { 'content-type': 'application/json' } });
+    };
+    const client = loadClientDefinition({ fetch: routeFetch });
+    assert.ok(client !== undefined, 'Keenable UI client definition must load');
+    return client;
+  };
+  const quotaView = (tree: FixtureElement, providerId: string, label: string): QuotaView => {
+    const slot = findNode(tree, (entry) => entry.props?.['data-quota-slot'] === `${providerId}:0`);
+    assert.ok(slot !== undefined, `${label}: quota slot must render`);
+    const statusNode = findNode(slot, (entry) => entry.props?.role === 'status');
+    assert.ok(statusNode !== undefined, `${label}: quota status must render`);
+    const button = clickable(
+      findNode(slot, (entry) => entry.type === 'button'),
+      `${label}: quota button must be clickable`,
+    );
+    return { state: slot.props?.['data-state'], text: textOf(statusNode), button };
+  };
+  const clickQuota = async (page: Awaited<ReturnType<typeof open>>, providerId: string, label: string) => {
+    const before = quotaView(page.getTree(), providerId, `${label} before click`);
+    assert.equal(before.button.props.disabled, false, `${label}: quota button must be enabled`);
+    before.button.props.onClick();
+    return quotaView(await page.settle(), providerId, `${label} after click`);
+  };
+  const assertNoLeak = (text: string, needles: readonly string[], label: string) => {
+    for (const needle of needles) {
+      assert.equal(text.includes(needle), false, `${label}: must not reflect upstream content`);
+    }
+  };
+  const assertBillingCalls = (
+    calls: readonly { url: string; method: string; headers: RequestInit['headers'] }[],
+    secret: string,
+    count: number,
+    label: string,
+  ) => {
+    assert.equal(calls.length, count, `${label}: upstream request count ${calls.length}, expected ${count}`);
+    for (const call of calls) {
+      assert.equal(call.url, 'https://api.keenable.ai/v1/billing', `${label}: official billing endpoint`);
+      assert.equal(call.method, 'GET', `${label}: billing method`);
+      const headers = new Headers(call.headers);
+      assert.equal(headers.get('x-api-key'), secret, `${label}: configured slot credential is sent`);
+      assert.equal(headers.has('authorization'), false, `${label}: Keenable uses its billing header`);
+    }
+  };
+  const assertHostRequests = (requests: readonly HostRequest[], count: number, label: string) => {
+    assert.equal(requests.length, count, `${label}: public quota route requests ${requests.length}, expected ${count}`);
+    for (const request of requests) {
+      assert.equal(request.input, '/dsh-reach/quotas', `${label}: public quota route path`);
+      assert.deepEqual(request.body, { providerIds: ['keenable'], slot: 1 }, `${label}: public quota route payload`);
+    }
+  };
+
+  for (const locale of ['zh', 'en'] as const) {
+    for (const status of statuses) {
+      const secret = token('TASK56_UI_KEY');
+      const bodyMarker = token('TASK56_UI_BODY');
+      const urlMarker = `https://${token('task56uiurl').toLowerCase()}.invalid/${token('path').toLowerCase()}`;
+      const reference = token('DSH_REACH_56_UI_REF').toUpperCase();
+      const label = `Keenable UI ${locale} HTTP ${status} independent state`;
+      const host = mountHost(reference, secret);
+      const hostRequests: HostRequest[] = [];
+      const client = wireClient(host, hostRequests);
+      const page = await open({
+        definition: client,
+        locale,
+        credentialsDescribe: () => ({ ok: true, value: { KEENABLE_API_KEY: { configured: true } } }),
+      });
+      await revealBackend(page, 'keenable');
+      assert.equal(hostRequests.length, 0, `${label}: opening settings must not query quota`);
+      const run = await withRecordingFetch(() => clickQuota(page, 'keenable', label), {
+        responder: () =>
+          responseJson(
+            {
+              error: `forged HTTP 200 expired key ${bodyMarker}`,
+              detail: `${secret} ${urlMarker}`,
+            },
+            status,
+          ),
+      });
+      assertBillingCalls(run.calls, secret, 1, label);
+      assertHostRequests(hostRequests, 1, label);
+      assert.equal(run.value.state, 'error', `${label}: error state`);
+      assert.equal(run.value.text, expectedCopy[locale][status], `${label}: exact localized feedback`);
+      assertNoLeak(run.value.text, [bodyMarker, secret, urlMarker, 'forged HTTP 200'], label);
+    }
+
+    {
+      const secret = token('TASK56_UI_CACHE_KEY');
+      const reference = token('DSH_REACH_56_UI_CACHE_REF').toUpperCase();
+      const firstMarker = token('TASK56_UI_CACHE_FIRST');
+      const expiryMarker = token('TASK56_UI_CACHE_EXPIRY');
+      const urlMarker = `https://${token('task56uicacheurl').toLowerCase()}.invalid/${token('path').toLowerCase()}`;
+      const label = `Keenable UI ${locale} same-root cache`;
+      let fakeNow = 1_800_000_000_000;
+      const mountAtFakeClock = () => {
+        const realDateNow = Date.now;
+        Date.now = () => fakeNow;
+        try {
+          return mountHost(reference, secret);
+        } finally {
+          Date.now = realDateNow;
+        }
+      };
+      const host = mountAtFakeClock();
+      const hostRequests: HostRequest[] = [];
+      const client = wireClient(host, hostRequests);
+      const page = await open({
+        definition: client,
+        locale,
+        credentialsDescribe: () => ({ ok: true, value: { KEENABLE_API_KEY: { configured: true } } }),
+      });
+      await revealBackend(page, 'keenable');
+      assert.equal(hostRequests.length, 0, `${label}: opening settings must not query quota`);
+      let upstreamIndex = 0;
+      const run = await withRecordingFetch(
+        async () => {
+          fakeNow = 1_800_000_000_000;
+          const first = await clickQuota(page, 'keenable', `${label} first`);
+          fakeNow = 1_800_000_002_999;
+          const cached = await clickQuota(page, 'keenable', `${label} cached`);
+          fakeNow = 1_800_000_003_000;
+          const expired = await clickQuota(page, 'keenable', `${label} expired`);
+          return { first, cached, expired };
+        },
+        {
+          responder: () => {
+            const index = upstreamIndex;
+            upstreamIndex += 1;
+            return index === 0
+              ? responseJson({ message: firstMarker }, 401)
+              : responseJson({ message: `${expiryMarker} ${urlMarker}` }, 503);
+          },
+        },
+      );
+      assertBillingCalls(run.calls, secret, 2, label);
+      assertHostRequests(hostRequests, 3, label);
+      assert.equal(run.value.first.state, 'error', `${label}: first click error state`);
+      assert.equal(run.value.cached.state, 'error', `${label}: cached click error state`);
+      assert.equal(run.value.expired.state, 'error', `${label}: expired click error state`);
+      assert.equal(run.value.first.text, expectedCopy[locale][401], `${label}: first click exact feedback`);
+      assert.equal(run.value.cached.text, expectedCopy[locale][401], `${label}: cached click exact feedback`);
+      assert.equal(run.value.expired.text, expectedCopy[locale][503], `${label}: expired click exact feedback`);
+      assert.equal(run.value.cached.text, run.value.first.text, `${label}: cache hit shows the same feedback`);
+      assert.equal(run.value.expired.text === run.value.first.text, false, `${label}: cache expiry uses the new response`);
+      for (const [index, view] of [run.value.first, run.value.cached, run.value.expired].entries()) {
+        assertNoLeak(view.text, [firstMarker, expiryMarker, secret, urlMarker, 'forged HTTP 200'], `${label} view ${index}`);
+      }
+    }
+
+    const reasonCases: readonly {
+      readonly name: string;
+      readonly providerId: 'keenable' | 'tavily';
+      readonly reference: string;
+      readonly reason: (marker: string) => string;
+      readonly expected: string;
+    }[] = [
+      {
+        name: 'Keenable arbitrary reason',
+        providerId: 'keenable',
+        reference: 'KEENABLE_API_KEY',
+        reason: (marker) => `upstream ${marker}`,
+        expected: genericUnavailable[locale],
+      },
+      {
+        name: 'Keenable forged HTTP reason',
+        providerId: 'keenable',
+        reference: 'KEENABLE_API_KEY',
+        reason: (marker) => `Keenable billing failed (HTTP 401). Check the API key and permissions, then try again. ${marker}`,
+        expected: genericUnavailable[locale],
+      },
+      {
+        name: 'non-Keenable arbitrary reason',
+        providerId: 'tavily',
+        reference: 'TAVILY_API_KEY',
+        reason: (marker) => `upstream ${marker}`,
+        expected: genericUnknown[locale],
+      },
+    ];
+    for (const reasonCase of reasonCases) {
+      const marker = token('TASK56_REASON_MARKER');
+      const requests: HostRequest[] = [];
+      const label = `C631 ${locale} ${reasonCase.name}`;
+      const client = loadClientDefinition({
+        fetch: async (input, init) => {
+          const path = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          const rawBody = typeof init?.body === 'string' ? init.body : '';
+          let body: unknown;
+          try {
+            body = rawBody.length > 0 ? JSON.parse(rawBody) : undefined;
+          } catch {
+            body = rawBody;
+          }
+          requests.push({ input: path, body });
+          if (path === '/dsh-reach/tavily-confirmation') {
+            return responseJson({ confirmed: false, token: '' }, 200);
+          }
+          return responseJson(
+            {
+              ok: true,
+              providers: {
+                [reasonCase.providerId]: {
+                  ok: false,
+                  providerId: reasonCase.providerId,
+                  slot: 1,
+                  scope: reasonCase.providerId === 'keenable' ? 'organization' : 'account',
+                  status: 'unavailable',
+                  reason: reasonCase.reason(marker),
+                  freeEligible: false,
+                },
+              },
+            },
+            200,
+          );
+        },
+      });
+      assert.ok(client !== undefined, `${label}: client definition must load`);
+      const page = await open({
+        definition: client,
+        locale,
+        credentialsDescribe: () => ({ ok: true, value: { [reasonCase.reference]: { configured: true } } }),
+      });
+      await revealBackend(page, reasonCase.providerId);
+      const view = await clickQuota(page, reasonCase.providerId, label);
+      const quotaRequests = requests.filter((request) => request.input === '/dsh-reach/quotas');
+      assert.equal(quotaRequests.length, 1, `${label}: one public quota request`);
+      assert.deepEqual(quotaRequests[0]?.body, { providerIds: [reasonCase.providerId], slot: 1 }, `${label}: public quota payload`);
+      assert.equal(view.state, 'error', `${label}: error state`);
+      assert.equal(view.text, reasonCase.expected, `${label}: exact safe fallback`);
+      assertNoLeak(view.text, [marker, 'HTTP 401', 'Check the API key'], label);
+    }
+  }
+});
+
+invariant('C636', async () => {
+  type Locale = 'en' | 'zh';
+  type Capability = 'search' | 'fetch';
+  type ExpectedKind = 'paused' | 'zhihuQuota' | 'tinyfishBalance' | 'httpAuth' | 'httpRateLimited' | 'generic';
+  interface HealthScenario {
+    readonly name: string;
+    readonly backendId: string;
+    readonly probeKey: string;
+    readonly requestProviderId: string;
+    readonly capability: Capability;
+    readonly responseProviderId: string;
+    readonly code: string;
+    readonly message: (marker: string) => string;
+    readonly expected: ExpectedKind;
+    readonly status?: string;
+  }
+
+  const pausedMessage =
+    'DSH-Reach paused verification after an earlier request failed. No new search or fetch request was sent. Try again later.';
+  const zhihuQuotaMessage =
+    'DSH-Reach could not confirm available free quota for Zhihu. No search request was sent. Check your quota or try again later.';
+  const tinyfishBalanceMessage =
+    'DSH-Reach could not confirm an available TinyFish balance. No search or fetch request was sent. Check your balance or try again later.';
+  const expectedCopy: Record<Locale, Record<ExpectedKind, (status: string) => string>> = {
+    en: {
+      paused: () =>
+        'Verify failed: DSH-Reach paused verification after an earlier request failed. No new search or fetch request was sent. Try again later.',
+      zhihuQuota: () =>
+        'Verify failed: DSH-Reach could not confirm available free quota for Zhihu. No search request was sent. Check your quota or try again later.',
+      tinyfishBalance: () =>
+        'Verify failed: DSH-Reach could not confirm an available TinyFish balance. No search or fetch request was sent. Check your balance or try again later.',
+      httpAuth: (status) =>
+        `Verify failed: The service rejected the request (HTTP ${status}). Check your access permissions. If you use an API key, make sure it is still valid.`,
+      httpRateLimited: (status) => `Verify failed: Rate limited (HTTP ${status}). Try again later.`,
+      generic: () => 'Verify failed. Check the network and try again.',
+    },
+    zh: {
+      paused: () => '验证失败：DSH-Reach 此前请求失败后已在本机暂停验证。本次未发送新的搜索或抓取请求。请稍后再试。',
+      zhihuQuota: () => '验证失败：DSH-Reach 无法确认知乎当前有可用的免费额度。本次未发送搜索请求。请查看额度或稍后再试。',
+      tinyfishBalance: () => '验证失败：DSH-Reach 无法确认 TinyFish 当前有可用余额。本次未发送搜索或抓取请求。请查看余额或稍后再试。',
+      httpAuth: (status) => `验证失败：服务拒绝了请求（HTTP ${status}）。请检查访问权限。如果使用了 Key，也请确认它仍然有效。`,
+      httpRateLimited: (status) => `验证失败：触发限流（HTTP ${status}），请稍后重试`,
+      generic: () => '验证失败，请检查网络后重试。',
+    },
+  };
+  const scenarios: readonly HealthScenario[] = [
+    {
+      name: 'Zhihu global local pause',
+      backendId: 'zhihu',
+      probeKey: 'zhihu:zhihu:search',
+      requestProviderId: 'zhihu',
+      capability: 'search',
+      responseProviderId: 'zhihu',
+      code: 'WEB_RATE_LIMITED',
+      message: () => pausedMessage,
+      expected: 'paused',
+    },
+    {
+      name: 'Zhihu site local pause',
+      backendId: 'zhihu',
+      probeKey: 'zhihu:zhihu-site:search',
+      requestProviderId: 'zhihu-site',
+      capability: 'search',
+      responseProviderId: 'zhihu-site',
+      code: 'WEB_RATE_LIMITED',
+      message: () => pausedMessage,
+      expected: 'paused',
+    },
+    {
+      name: 'TinyFish search local pause',
+      backendId: 'tinyfish',
+      probeKey: 'tinyfish:search',
+      requestProviderId: 'tinyfish',
+      capability: 'search',
+      responseProviderId: 'tinyfish',
+      code: 'WEB_PROVIDER_UNAVAILABLE',
+      message: () => pausedMessage,
+      expected: 'paused',
+    },
+    {
+      name: 'TinyFish fetch local pause',
+      backendId: 'tinyfish',
+      probeKey: 'tinyfish:fetch',
+      requestProviderId: 'tinyfish',
+      capability: 'fetch',
+      responseProviderId: 'tinyfish',
+      code: 'WEB_PROVIDER_UNAVAILABLE',
+      message: () => pausedMessage,
+      expected: 'paused',
+    },
+    {
+      name: 'Zhihu global free quota unconfirmed',
+      backendId: 'zhihu',
+      probeKey: 'zhihu:zhihu:search',
+      requestProviderId: 'zhihu',
+      capability: 'search',
+      responseProviderId: 'zhihu',
+      code: 'WEB_RATE_LIMITED',
+      message: () => zhihuQuotaMessage,
+      expected: 'zhihuQuota',
+    },
+    {
+      name: 'Zhihu site free quota unconfirmed',
+      backendId: 'zhihu',
+      probeKey: 'zhihu:zhihu-site:search',
+      requestProviderId: 'zhihu-site',
+      capability: 'search',
+      responseProviderId: 'zhihu-site',
+      code: 'WEB_RATE_LIMITED',
+      message: () => zhihuQuotaMessage,
+      expected: 'zhihuQuota',
+    },
+    {
+      name: 'TinyFish search balance unconfirmed',
+      backendId: 'tinyfish',
+      probeKey: 'tinyfish:search',
+      requestProviderId: 'tinyfish',
+      capability: 'search',
+      responseProviderId: 'tinyfish',
+      code: 'WEB_PROVIDER_UNAVAILABLE',
+      message: () => tinyfishBalanceMessage,
+      expected: 'tinyfishBalance',
+    },
+    {
+      name: 'TinyFish fetch balance unconfirmed',
+      backendId: 'tinyfish',
+      probeKey: 'tinyfish:fetch',
+      requestProviderId: 'tinyfish',
+      capability: 'fetch',
+      responseProviderId: 'tinyfish',
+      code: 'WEB_PROVIDER_UNAVAILABLE',
+      message: () => tinyfishBalanceMessage,
+      expected: 'tinyfishBalance',
+    },
+    {
+      name: 'Zhihu HTTP 401 stays auth feedback',
+      backendId: 'zhihu',
+      probeKey: 'zhihu:zhihu:search',
+      requestProviderId: 'zhihu',
+      capability: 'search',
+      responseProviderId: 'zhihu',
+      code: 'WEB_PROVIDER_ERROR',
+      message: (marker) => `Zhihu failed (HTTP 401). Check the API key and permissions, then try again. ${marker}`,
+      expected: 'httpAuth',
+      status: '401',
+    },
+    {
+      name: 'TinyFish HTTP 403 stays auth feedback',
+      backendId: 'tinyfish',
+      probeKey: 'tinyfish:search',
+      requestProviderId: 'tinyfish',
+      capability: 'search',
+      responseProviderId: 'tinyfish',
+      code: 'WEB_PROVIDER_ERROR',
+      message: (marker) => `TinyFish failed (HTTP 403). Check the API key and permissions, then try again. ${marker}`,
+      expected: 'httpAuth',
+      status: '403',
+    },
+    {
+      name: 'Zhihu HTTP 429 stays rate-limit feedback',
+      backendId: 'zhihu',
+      probeKey: 'zhihu:zhihu-site:search',
+      requestProviderId: 'zhihu-site',
+      capability: 'search',
+      responseProviderId: 'zhihu-site',
+      code: 'WEB_RATE_LIMITED',
+      message: (marker) => `Zhihu site rate limited (HTTP 429). Try again later. ${marker}`,
+      expected: 'httpRateLimited',
+      status: '429',
+    },
+    {
+      name: 'Paused message with HTTP suffix stays rate-limit feedback',
+      backendId: 'zhihu',
+      probeKey: 'zhihu:zhihu:search',
+      requestProviderId: 'zhihu',
+      capability: 'search',
+      responseProviderId: 'zhihu',
+      code: 'WEB_RATE_LIMITED',
+      message: (marker) => `${pausedMessage} (HTTP 429) ${marker}`,
+      expected: 'httpRateLimited',
+      status: '429',
+    },
+    {
+      name: 'Unrelated source paused message uses generic feedback',
+      backendId: 'keenable',
+      probeKey: 'keenable:search',
+      requestProviderId: 'keenable',
+      capability: 'search',
+      responseProviderId: 'keenable',
+      code: 'WEB_RATE_LIMITED',
+      message: () => pausedMessage,
+      expected: 'generic',
+    },
+    {
+      name: 'Unrelated source Zhihu quota message uses generic feedback',
+      backendId: 'keenable',
+      probeKey: 'keenable:search',
+      requestProviderId: 'keenable',
+      capability: 'search',
+      responseProviderId: 'keenable',
+      code: 'WEB_RATE_LIMITED',
+      message: () => zhihuQuotaMessage,
+      expected: 'generic',
+    },
+    {
+      name: 'Unrelated source TinyFish balance message uses generic feedback',
+      backendId: 'keenable',
+      probeKey: 'keenable:search',
+      requestProviderId: 'keenable',
+      capability: 'search',
+      responseProviderId: 'keenable',
+      code: 'WEB_PROVIDER_UNAVAILABLE',
+      message: () => tinyfishBalanceMessage,
+      expected: 'generic',
+    },
+    {
+      name: 'Matching source and wrong code uses generic feedback',
+      backendId: 'zhihu',
+      probeKey: 'zhihu:zhihu:search',
+      requestProviderId: 'zhihu',
+      capability: 'search',
+      responseProviderId: 'zhihu',
+      code: 'WEB_PROVIDER_UNAVAILABLE',
+      message: () => pausedMessage,
+      expected: 'generic',
+    },
+    {
+      name: 'Matching source and code with arbitrary text uses generic feedback',
+      backendId: 'zhihu',
+      probeKey: 'zhihu:zhihu:search',
+      requestProviderId: 'zhihu',
+      capability: 'search',
+      responseProviderId: 'zhihu',
+      code: 'WEB_RATE_LIMITED',
+      message: (marker) => `upstream detail ${marker}`,
+      expected: 'generic',
+    },
+    {
+      name: 'Matching source and code with trailing whitespace uses generic feedback',
+      backendId: 'tinyfish',
+      probeKey: 'tinyfish:search',
+      requestProviderId: 'tinyfish',
+      capability: 'search',
+      responseProviderId: 'tinyfish',
+      code: 'WEB_PROVIDER_UNAVAILABLE',
+      message: () => `${tinyfishBalanceMessage} `,
+      expected: 'generic',
+    },
+  ];
+  const section = settingsSection({
+    searchMode: 'quality',
+    cloudFetchEnabled: true,
+    zhihuEnabled: true,
+    zhihuSearchEnabled: true,
+    tinyfishEnabled: true,
+    tinyfishSearchEnabled: true,
+    tinyfishFetchEnabled: true,
+    keenableEnabled: true,
+    keenableSearchEnabled: true,
+  });
+
+  for (const locale of ['zh', 'en'] as const) {
+    for (const scenario of scenarios) {
+      const marker = `TASK61_HEALTH_MARKER_${randomUUID().replaceAll('-', '')}`;
+      const requests: Array<{ readonly input: string; readonly body: unknown }> = [];
+      const client = loadClientDefinition({
+        fetch: (input, init) => {
+          const path = String(input);
+          const rawBody = typeof init?.body === 'string' ? init.body : '';
+          let body: unknown;
+          try {
+            body = rawBody.length > 0 ? JSON.parse(rawBody) : undefined;
+          } catch {
+            body = rawBody;
+          }
+          requests.push({ input: path, body });
+          if (path === '/dsh-reach/tavily-confirmation') {
+            return Promise.resolve(
+              new Response(JSON.stringify({ confirmed: false, token: '' }), {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              }),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                ok: false,
+                providerId: scenario.responseProviderId,
+                code: scenario.code,
+                message: scenario.message(marker),
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            ),
+          );
+        },
+      });
+      const label = `C636 ${locale} ${scenario.name}`;
+      assert.ok(client, `${label}: client definition must load`);
+      const page = await open({
+        definition: client,
+        locale,
+        section,
+        credentialsDescribe: (refs) => ({
+          ok: true,
+          value: Object.fromEntries(refs.map((ref) => [ref, { configured: true }])),
+        }),
+      });
+      const tree = await revealBackend(page, scenario.backendId);
+      const action = findNode(tree, (entry) => entry.props?.['data-probe'] === scenario.probeKey);
+      assert.ok(action, `${label}: verify action must render`);
+      const button = clickable(
+        findNode(action, (entry) => entry.type === 'button'),
+        `${label}: verify button must be clickable`,
+      );
+      assert.equal(button.props.disabled, false, `${label}: verify button must be enabled`);
+      button.props.onClick();
+      const settled = await page.settle();
+      const healthRequests = requests.filter((request) => request.input === '/dsh-reach/health');
+      assert.equal(healthRequests.length, 1, `${label}: one public health request`);
+      assert.deepEqual(
+        healthRequests[0]?.body,
+        { providerId: scenario.requestProviderId, capability: scenario.capability },
+        `${label}: public health payload`,
+      );
+      const settledAction = findNode(settled, (entry) => entry.props?.['data-probe'] === scenario.probeKey);
+      assert.ok(settledAction, `${label}: verify action must remain rendered`);
+      assert.equal(settledAction.props?.['data-state'], 'error', `${label}: failed verification state`);
+      const status = findNode(settledAction, (entry) => entry.props?.role === 'status');
+      assert.ok(status, `${label}: verify status must render`);
+      const actual = textOf(status);
+      assert.equal(actual, expectedCopy[locale][scenario.expected](scenario.status ?? ''), `${label}: exact localized feedback`);
+      assert.equal(actual.includes(marker), false, `${label}: response detail must not be echoed`);
+    }
+  }
+});
+
+invariant('C637', async () => {
+  type Locale = 'en' | 'zh';
+  type OutcomeKind = 'accountQuota' | 'httpTimeout' | 'configuration';
+  interface MountedScenario {
+    readonly name: string;
+    readonly status: 302 | 304 | 402 | 404 | 408;
+    readonly expected: OutcomeKind;
+    readonly backendMessage: string;
+  }
+  interface ForgedScenario {
+    readonly name: string;
+    readonly providerId: string;
+    readonly code: string;
+    readonly message: (marker: string) => string;
+  }
+
+  const expectedCopy: Record<Locale, Record<OutcomeKind, (status: string) => string>> = {
+    en: {
+      accountQuota: (status) =>
+        `Verify failed: The service request failed (HTTP ${status}). Check the account credits or quota, then try again.`,
+      httpTimeout: (status) => `Verify failed: The service request timed out (HTTP ${status}). Try again later.`,
+      configuration: (status) =>
+        `Verify failed: The service request failed (HTTP ${status}). Check the service configuration and try again.`,
+    },
+    zh: {
+      accountQuota: (status) => `验证失败：服务请求失败（HTTP ${status}）。请检查账户余额或额度后重试。`,
+      httpTimeout: (status) => `验证失败：服务请求超时（HTTP ${status}），请稍后重试。`,
+      configuration: (status) => `验证失败：服务请求失败（HTTP ${status}）。请检查服务配置后重试。`,
+    },
+  };
+  const genericCopy: Record<Locale, string> = {
+    en: 'Verify failed. Check the network and try again.',
+    zh: '验证失败，请检查网络后重试。',
+  };
+  const mountedScenarios: readonly MountedScenario[] = [
+    {
+      name: 'Firecrawl search HTTP 402',
+      status: 402,
+      expected: 'accountQuota',
+      backendMessage: 'Firecrawl search failed (HTTP 402). Check the account credits or quota, then try again.',
+    },
+    {
+      name: 'Firecrawl search HTTP 408',
+      status: 408,
+      expected: 'httpTimeout',
+      backendMessage: 'Firecrawl search timed out (HTTP 408). Try again later.',
+    },
+    {
+      name: 'Firecrawl search HTTP 302 conditional controlled Response mapping',
+      status: 302,
+      expected: 'configuration',
+      backendMessage: 'Firecrawl search failed (HTTP 302). Check the service configuration and try again.',
+    },
+    {
+      name: 'Firecrawl search reachable HTTP 304',
+      status: 304,
+      expected: 'configuration',
+      backendMessage: 'Firecrawl search failed (HTTP 304). Check the service configuration and try again.',
+    },
+    {
+      name: 'Firecrawl search HTTP 404',
+      status: 404,
+      expected: 'configuration',
+      backendMessage: 'Firecrawl search failed (HTTP 404). Check the service configuration and try again.',
+    },
+  ];
+  const forgedScenarios: readonly ForgedScenario[] = [
+    {
+      name: 'safe 402 with trailing text',
+      providerId: 'firecrawl',
+      code: 'WEB_PROVIDER_ERROR',
+      message: (marker) => `Firecrawl search failed (HTTP 402). Check the account credits or quota, then try again. ${marker}`,
+    },
+    {
+      name: 'safe 404 with trailing text',
+      providerId: 'firecrawl',
+      code: 'WEB_PROVIDER_ERROR',
+      message: (marker) => `Firecrawl search failed (HTTP 404). Check the service configuration and try again. ${marker}`,
+    },
+    {
+      name: 'arbitrary HTTP 402 mention',
+      providerId: 'firecrawl',
+      code: 'WEB_PROVIDER_ERROR',
+      message: (marker) => `Firecrawl search failed: upstream says HTTP 402 ${marker}`,
+    },
+    {
+      name: 'business code 404',
+      providerId: 'zhihu-site',
+      code: 'WEB_RATE_LIMITED',
+      message: (marker) => `Zhihu site search rate limit reached (business code 404). Try again later. ${marker}`,
+    },
+    {
+      name: 'mismatched 402 advice',
+      providerId: 'firecrawl',
+      code: 'WEB_PROVIDER_ERROR',
+      message: () => 'Firecrawl search failed (HTTP 402). Check the service configuration and try again.',
+    },
+  ];
+  const section = settingsSection({
+    searchMode: 'quality',
+    cloudFetchEnabled: true,
+    firecrawlEnabled: true,
+    firecrawlSearchEnabled: true,
+  });
+
+  for (const locale of ['zh', 'en'] as const) {
+    for (const scenario of mountedScenarios) {
+      const marker = `TASK65_UPSTREAM_${randomUUID().replaceAll('-', '')}`;
+      const label = `C637 ${locale} ${scenario.name}`;
+      const host = mountHealthHost();
+      const hostRequests: HostRequest[] = [];
+      const routeResponses: string[] = [];
+      const client = wireHealthClient(host, hostRequests, routeResponses, label);
+      const page = await open({
+        definition: client,
+        locale,
+        section,
+        credentialsDescribe: (refs) => ({
+          ok: true,
+          value: Object.fromEntries(refs.map((ref) => [ref, { configured: true }])),
+        }),
+      });
+      const run = await withRecordingFetch(() => clickVerify(page, label), {
+        responder: () =>
+          scenario.status === 304
+            ? new Response(null, { status: 304 })
+            : new Response(JSON.stringify({ error: `upstream ${marker}`, detail: marker }), {
+                status: scenario.status,
+                headers: { 'content-type': 'application/json' },
+              }),
+      });
+      assert.equal(run.calls.length, 1, `${label}: one controlled upstream request`);
+      assert.equal(run.calls[0]?.url, 'https://api.firecrawl.dev/v2/search', `${label}: original Firecrawl search URL`);
+      assert.equal(run.calls[0]?.method, 'POST', `${label}: original Firecrawl search method`);
+      assert.equal(hostRequests.length, 1, `${label}: one public health request`);
+      assert.deepEqual(
+        hostRequests[0],
+        { input: '/dsh-reach/health', body: { providerId: 'firecrawl', capability: 'search' } },
+        `${label}: public health payload`,
+      );
+      assert.equal(routeResponses.length, 1, `${label}: one public health response`);
+      const backend = jsonRecord(routeResponses[0] ?? '');
+      assert.equal(backend.ok, false, `${label}: backend failure flag`);
+      assert.equal(backend.providerId, 'firecrawl', `${label}: backend provider`);
+      assert.equal(backend.code, 'WEB_PROVIDER_ERROR', `${label}: backend error code`);
+      assert.equal(backend.message, scenario.backendMessage, `${label}: exact backend HTTP message`);
+      assert.equal(
+        run.value.actual,
+        expectedCopy[locale][scenario.expected](String(scenario.status)),
+        `${label}: exact localized feedback`,
+      );
+      assert.equal(run.value.actual.includes(marker), false, `${label}: upstream detail must not be echoed`);
+    }
+
+    for (const scenario of forgedScenarios) {
+      const marker = `TASK65_FORGED_${randomUUID().replaceAll('-', '')}`;
+      const label = `C637 ${locale} ${scenario.name}`;
+      const requests: HostRequest[] = [];
+      const client = loadClientDefinition({
+        fetch: async (input, init) => {
+          const path = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          const rawBody = typeof init?.body === 'string' ? init.body : '';
+          let body: unknown;
+          try {
+            body = rawBody.length > 0 ? JSON.parse(rawBody) : undefined;
+          } catch {
+            body = rawBody;
+          }
+          if (path === '/dsh-reach/tavily-confirmation') {
+            return new Response(JSON.stringify({ confirmed: false, token: '' }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          requests.push({ input: path, body });
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              providerId: scenario.providerId,
+              code: scenario.code,
+              message: scenario.message(marker),
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        },
+      });
+      assert.ok(client !== undefined, `${label}: client definition must load`);
+      const page = await open({
+        definition: client,
+        locale,
+        section,
+        credentialsDescribe: (refs) => ({
+          ok: true,
+          value: Object.fromEntries(refs.map((ref) => [ref, { configured: true }])),
+        }),
+      });
+      const run = await clickVerify(page, label);
+      assert.equal(requests.length, 1, `${label}: one public health request`);
+      assert.deepEqual(
+        requests[0],
+        { input: '/dsh-reach/health', body: { providerId: 'firecrawl', capability: 'search' } },
+        `${label}: public health payload`,
+      );
+      assert.equal(run.actual, genericCopy[locale], `${label}: exact generic fallback`);
+      assert.equal(run.actual.includes(marker), false, `${label}: forged detail must not be echoed`);
+    }
+  }
+});
+
+invariant('C638', async () => {
+  type Locale = 'en' | 'zh';
+  interface ForgedScenario {
+    readonly name: string;
+    readonly providerId: string;
+    readonly code: string;
+    readonly message: (marker: string) => string;
+  }
+
+  const backendMessage = 'Firecrawl request failed. Check the service URL and network, then try again.';
+  const expectedCopy: Record<Locale, string> = {
+    en: 'Verify failed: The service request failed. Check the service address and network, then try again.',
+    zh: '验证失败：服务请求失败，请检查服务地址和网络后重试。',
+  };
+  const genericCopy: Record<Locale, string> = {
+    en: 'Verify failed. Check the network and try again.',
+    zh: '验证失败，请检查网络后重试。',
+  };
+  const section = settingsSection({
+    searchMode: 'quality',
+    cloudFetchEnabled: true,
+    firecrawlEnabled: true,
+    firecrawlSearchEnabled: true,
+  });
+  const forgedScenarios: readonly ForgedScenario[] = [
+    {
+      name: 'request failure message with trailing text',
+      providerId: 'firecrawl',
+      code: 'WEB_PROVIDER_ERROR',
+      message: (marker) => `${backendMessage} ${marker}`,
+    },
+    {
+      name: 'request failure message with wrong code',
+      providerId: 'firecrawl',
+      code: 'WEB_FETCH_TIMEOUT',
+      message: () => backendMessage,
+    },
+    {
+      name: 'request failure message with forged prefix',
+      providerId: 'firecrawl',
+      code: 'WEB_PROVIDER_ERROR',
+      message: (marker) => `TASK70_${marker} request failed. Check the service URL and network, then try again.`,
+    },
+    {
+      name: 'request failure message with different controlled provider label',
+      providerId: 'firecrawl',
+      code: 'WEB_PROVIDER_ERROR',
+      message: () => 'Tavily request failed. Check the service URL and network, then try again.',
+    },
+    {
+      name: 'forged message with HTTP and redirect content',
+      providerId: 'firecrawl',
+      code: 'WEB_PROVIDER_ERROR',
+      message: (marker) => `Firecrawl request failed: HTTP 302 redirect ${marker}`,
+    },
+  ];
+
+  for (const locale of ['zh', 'en'] as const) {
+    const marker = `TASK70_FETCH_${randomUUID().replaceAll('-', '')}`;
+    const label = `C638 ${locale} redirect error transport failure`;
+    const host = mountHealthHost();
+    const hostRequests: HostRequest[] = [];
+    const routeResponses: string[] = [];
+    const client = wireHealthClient(host, hostRequests, routeResponses, label);
+    const page = await open({
+      definition: client,
+      locale,
+      section,
+      credentialsDescribe: (refs) => ({
+        ok: true,
+        value: Object.fromEntries(refs.map((ref) => [ref, { configured: true }])),
+      }),
+    });
+    const run = await withRecordingFetch(() => clickVerify(page, label), {
+      responder: (_url, _init, index) => {
+        assert.equal(index, 0, `${label}: redirect failure must not repeat the request`);
+        const failure = new TypeError(`fetch failed: redirect: error blocked HTTP 302 ${marker}`);
+        assert.equal('status' in failure, false, `${label}: simulated TypeError must not carry status`);
+        throw failure;
+      },
+    });
+    assert.equal(run.calls.length, 1, `${label}: one controlled upstream request`);
+    assert.equal(run.calls[0]?.url, 'https://api.firecrawl.dev/v2/search', `${label}: original Firecrawl search URL`);
+    assert.equal(run.calls[0]?.method, 'POST', `${label}: original Firecrawl search method`);
+    assert.equal(run.calls[0]?.redirect, 'error', `${label}: redirect must remain error`);
+    const headerText = JSON.stringify(run.calls[0]?.headers ?? {}).toLowerCase();
+    for (const forbidden of ['authorization', 'cookie', 'x-api-key', 'bearer', marker.toLowerCase()]) {
+      assert.equal(headerText.includes(forbidden), false, `${label}: request headers must not carry ${forbidden}`);
+    }
+    assert.equal(hostRequests.length, 1, `${label}: one public health request`);
+    assert.deepEqual(
+      hostRequests[0],
+      { input: '/dsh-reach/health', body: { providerId: 'firecrawl', capability: 'search' } },
+      `${label}: public health payload`,
+    );
+    assert.equal(routeResponses.length, 1, `${label}: one public health response`);
+    const backend = jsonRecord(routeResponses[0] ?? '');
+    assert.deepEqual(
+      backend,
+      {
+        ok: false,
+        providerId: 'firecrawl',
+        code: 'WEB_PROVIDER_ERROR',
+        message: backendMessage,
+      },
+      `${label}: controlled backend must keep the fixed stateless failure`,
+    );
+    assert.equal(run.value.actual, expectedCopy[locale], `${label}: exact localized feedback`);
+    assert.equal(
+      run.value.actual.includes(locale === 'en' ? 'service address and network' : '服务地址和网络'),
+      true,
+      `${label}: feedback must retain the service address and network advice`,
+    );
+    for (const forbidden of [marker, 'HTTP', '302', 'redirect', '重定向', 'authorization', 'Bearer', 'cookie']) {
+      assert.equal(run.value.actual.includes(forbidden), false, `${label}: feedback must not include ${forbidden}`);
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const settled = await page.settle();
+    assert.equal(run.calls.length, 1, `${label}: redirect failure must not trigger follow-up requests`);
+    assert.equal(routeResponses.length, 1, `${label}: no follow-up health response`);
+    const action = findNode(settled, (entry) => entry.props?.['data-probe'] === 'firecrawl:search');
+    const status = findNode(action, (entry) => entry.props?.role === 'status');
+    assert.ok(status, `${label}: settled error status must remain rendered`);
+    assert.equal(textOf(status), expectedCopy[locale], `${label}: settled feedback must stay unchanged`);
+  }
+
+  for (const locale of ['zh', 'en'] as const) {
+    for (const scenario of forgedScenarios) {
+      const marker = `TASK70_FORGED_${randomUUID().replaceAll('-', '')}`;
+      const label = `C638 ${locale} ${scenario.name}`;
+      const requests: HostRequest[] = [];
+      const client = loadClientDefinition({
+        fetch: async (input, init) => {
+          const path = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          const rawBody = typeof init?.body === 'string' ? init.body : '';
+          let body: unknown;
+          try {
+            body = rawBody.length > 0 ? JSON.parse(rawBody) : undefined;
+          } catch {
+            body = rawBody;
+          }
+          if (path === '/dsh-reach/tavily-confirmation') {
+            return new Response(JSON.stringify({ confirmed: false, token: '' }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          requests.push({ input: path, body });
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              providerId: scenario.providerId,
+              code: scenario.code,
+              message: scenario.message(marker),
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        },
+      });
+      assert.ok(client !== undefined, `${label}: client definition must load`);
+      const page = await open({
+        definition: client,
+        locale,
+        section,
+        credentialsDescribe: (refs) => ({
+          ok: true,
+          value: Object.fromEntries(refs.map((ref) => [ref, { configured: true }])),
+        }),
+      });
+      const run = await clickVerify(page, label);
+      assert.equal(requests.length, 1, `${label}: one public health request`);
+      assert.deepEqual(
+        requests[0],
+        { input: '/dsh-reach/health', body: { providerId: 'firecrawl', capability: 'search' } },
+        `${label}: public health payload`,
+      );
+      assert.equal(run.actual, genericCopy[locale], `${label}: exact generic fallback`);
+      assert.equal(run.actual.includes(marker), false, `${label}: forged detail must not be echoed`);
+      for (const forbidden of ['HTTP', '302', 'redirect', '重定向']) {
+        assert.equal(run.actual.includes(forbidden), false, `${label}: forged status must not be inferred`);
+      }
+    }
+  }
+});
 
 invariant('C584', async () => {
   const problems = [];

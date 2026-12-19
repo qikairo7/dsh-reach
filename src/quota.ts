@@ -1,4 +1,5 @@
 import type { KeyResolver } from './credentials.ts';
+import { failureStatus, safeServiceFailureReason } from './errors.ts';
 import { joinURL, requestJSON } from './http.ts';
 import { MAX_TEST_TIMEOUT_MS, type HealthProviders, type HealthSettings, type ProviderConfig, requestError } from './probe.ts';
 import { fingerprintCredential, quotaFamily, quotaIdentityFor, TINYFISH_OFFICIAL_SEARCH_BASE_URL } from './quotaIdentity.ts';
@@ -275,8 +276,13 @@ async function keenableBillingQuota(context: QuotaContext) {
       ...(amount !== undefined && currency !== undefined ? { remaining: amount, currency } : { unconfirmed: true }),
       reason: 'Balance cannot be proven free; slot values are not summed.',
     };
-  } catch {
-    return { ok: false, providerId: context.providerId, status: 'unavailable', reason: 'Billing endpoint unavailable.' };
+  } catch (error) {
+    return {
+      ok: false,
+      providerId: context.providerId,
+      status: 'unavailable',
+      reason: safeServiceFailureReason('Keenable', 'billing', failureStatus(error)),
+    };
   }
 }
 

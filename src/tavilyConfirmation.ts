@@ -2,13 +2,12 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { HealthSettings } from './probe.ts';
 import { isValidQuotaSlot, quotaSlotRef } from './quota.ts';
 import { TAVILY_OFFICIAL_BASE_URL } from './quotaIdentity.ts';
-import { providerSettings } from './settings.ts';
+import { credentialReferenceKind, providerSettings } from './settings.ts';
 
 export const TAVILY_CONFIRMATION_REF_PREFIX = 'DSH_REACH_TAVILY_PAYGO_OFF_';
 export const TAVILY_CONFIRMATION_PATH = '/dsh-reach/tavily-confirmation';
 
 const CONFIRMATION_DOMAIN = 'dsh-reach-tavily-paygo-confirmation-v1';
-const REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
 export interface DetailedCredential {
   readonly value: string;
@@ -27,7 +26,7 @@ export function parseTavilyConfirmationSlot(value: unknown): number | null {
 
 function canonicalRef(baseReference: string, slot: number): string | undefined {
   const base = baseReference.trim();
-  return REF_PATTERN.test(base) ? quotaSlotRef(base, slot) : undefined;
+  return credentialReferenceKind(base) === 'valid' ? quotaSlotRef(base, slot) : undefined;
 }
 
 function hmacHex(apiKey: string, slot: number, canonical: string, nonce: string): string {

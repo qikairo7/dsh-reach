@@ -1,3 +1,12 @@
+import {
+  httpFailureMessage,
+  PROBE_PAUSED_LOCALLY_MESSAGE,
+  safeServiceFailureReason,
+  serviceLabel,
+  serviceRequestFailureMessage,
+  TINYFISH_BALANCE_UNCONFIRMED_MESSAGE,
+  ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE,
+} from '../errors.ts';
 import type { LocaleText } from './host.ts';
 import { serverReason } from './draft.ts';
 
@@ -11,10 +20,32 @@ export const hostPost = (path: string, payload: unknown) =>
     signal: AbortSignal.timeout(HOST_PROBE_TIMEOUT_MS),
   });
 
-export const humanizeVerifyError = (data: { providerId?: unknown; code?: unknown; message?: unknown } | null | undefined) => {
+const HTTP_FAILURE_SHAPE = /^(.+?) (?:failed|timed out) \(HTTP (\d{3})\)/u;
+
+type SafeHttpFailure = { key: string; params: Record<string, string>; text?: undefined };
+type HumanizedVerifyError = SafeHttpFailure | { key?: undefined; params?: undefined; text: string };
+
+function safeHttpFailure(message: string): SafeHttpFailure | undefined {
+  const match = HTTP_FAILURE_SHAPE.exec(message);
+  if (match === null) return undefined;
+  const prefix = match[1];
+  const statusText = match[2];
+  if (prefix === undefined || statusText === undefined) return undefined;
+  const status = Number(statusText);
+  if (httpFailureMessage(prefix, '', status) !== message) return undefined;
+  if (status === 402) return { key: 'verifyReasonAccountQuota', params: { status: statusText } };
+  if (status === 408) return { key: 'verifyReasonHttpTimeout', params: { status: statusText } };
+  if (status >= 300 && status <= 499) return { key: 'verifyReasonHttpConfiguration', params: { status: statusText } };
+  return undefined;
+}
+
+export const humanizeVerifyError = (
+  data: { providerId?: unknown; code?: unknown; message?: unknown } | null | undefined,
+): HumanizedVerifyError => {
   const code = typeof data?.code === 'string' ? data.code : '';
   const message = typeof data?.message === 'string' ? data.message : '';
   const providerId = typeof data?.providerId === 'string' ? data.providerId.trim().toLowerCase() : '';
+  const sourceId = typeof data?.providerId === 'string' ? data.providerId : '';
   const raw = message.length > 0 ? message : code;
   const stripped = raw.replace(/^[A-Z][A-Z0-9_]*:\s*/u, '').trim();
   const status =
@@ -44,7 +75,25 @@ export const humanizeVerifyError = (data: { providerId?: unknown; code?: unknown
   ) {
     return { key: 'verifyReasonTimeout', params: { ms: timeout[1] } };
   }
-  return { text: stripped.replace(/^([^:]{2,60}):\s*\1:\s*/u, '$1: ') };
+  if ((sourceId === 'zhihu' || sourceId === 'zhihu-site') && code === 'WEB_RATE_LIMITED') {
+    if (message === PROBE_PAUSED_LOCALLY_MESSAGE) return { key: 'verifyReasonProbePausedLocally', params: {} };
+    if (message === ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE) {
+      return { key: 'verifyReasonZhihuFreeQuotaUnconfirmed', params: {} };
+    }
+  }
+  if (sourceId === 'tinyfish' && code === 'WEB_PROVIDER_UNAVAILABLE') {
+    if (message === PROBE_PAUSED_LOCALLY_MESSAGE) return { key: 'verifyReasonProbePausedLocally', params: {} };
+    if (message === TINYFISH_BALANCE_UNCONFIRMED_MESSAGE) {
+      return { key: 'verifyReasonTinyfishBalanceUnconfirmed', params: {} };
+    }
+  }
+  const httpFailure = safeHttpFailure(message);
+  if (httpFailure !== undefined) return httpFailure;
+  const expectedRequestFailure = providerId.length > 0 ? serviceRequestFailureMessage(serviceLabel(sourceId, undefined)) : '';
+  if (code === 'WEB_PROVIDER_ERROR' && expectedRequestFailure.length > 0 && message === expectedRequestFailure) {
+    return { key: 'verifyReasonServiceAddressNetwork', params: {} };
+  }
+  return { text: '' };
 };
 
 export async function quotaSlotText(id: string, slot: number, t: LocaleText): Promise<string> {
@@ -52,7 +101,30 @@ export async function quotaSlotText(id: string, slot: number, t: LocaleText): Pr
   const data = await response.json();
   const entry = data?.providers?.[id];
   if (data?.ok !== true || entry?.ok !== true) {
-    throw new Error(serverReason(data?.ok === true ? entry : data));
+    const source = data?.ok === true ? entry : data;
+    const direct = serverReason(source);
+    if (
+      direct.length === 0 &&
+      id === 'keenable' &&
+      data?.ok === true &&
+      entry?.ok === false &&
+      entry?.providerId === 'keenable' &&
+      entry?.slot === slot &&
+      entry?.status === 'unavailable'
+    ) {
+      const reason = typeof entry.reason === 'string' ? entry.reason : '';
+      const statusText = /\(HTTP (401|403|429|5\d{2})\)/u.exec(reason)?.[1];
+      if (statusText !== undefined) {
+        const status = Number(statusText);
+        if (reason === safeServiceFailureReason('Keenable', 'billing', status)) {
+          if (status === 429) throw new Error(t('verifyReasonRateLimited', { status: statusText }));
+          if (status >= 500) throw new Error(t('verifyReasonServer', { status: statusText }));
+          throw new Error(t('verifyReasonAuth', { status: statusText }));
+        }
+      }
+      throw new QuotaSlotStatusError(t('quotaUnavailable'));
+    }
+    throw new Error(direct);
   }
   const statusKey = { unconfigured: 'quotaSlotNotConfigured', rejected: 'quotaSlotRejected', unavailable: 'quotaUnavailable' }[
     entry.status as string

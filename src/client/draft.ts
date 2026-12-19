@@ -1,17 +1,19 @@
-import { MAX_KEY_REFS, SETTINGS_SPEC } from '../settings.ts';
+import { credentialReferenceKind, MAX_KEY_REFS, SETTINGS_SPEC } from '../settings.ts';
 import { BACKENDS, PROVIDER_IDS, rowOf } from './catalog.ts';
 import type { BackendRow, SettingsRow } from './catalog.ts';
 import type { PluginCtx, ConfigForm, HostAnswer, SettingsOperation, SettingsSnapshot } from './host.ts';
 
 export type KeyPlanWrite = { ref: string; value: string };
 
-export type PlannedWrite = { kind: 'set' | 'unset' | 'invalid'; value?: unknown; unknown?: string[]; reason?: 'integer' };
+type InvalidReason = 'integer' | 'credential-ref';
+
+export type PlannedWrite = { kind: 'set' | 'unset' | 'invalid'; value?: unknown; unknown?: string[]; reason?: InvalidReason };
 
 export type DraftField = {
   value: unknown;
   draft: boolean;
   invalid: boolean;
-  invalidReason?: 'integer';
+  invalidReason?: InvalidReason;
   unknown: string[];
   stored: unknown;
 };
@@ -42,6 +44,7 @@ export interface Draft {
   setCredentialBaseline(ref: string, configured: boolean): void;
   credentialDrift(status: CredentialStatus): string[];
   recordKeyFailure(): void;
+  clearKeyFailure(): void;
   undo(key: string): void;
   discard(): void;
   save(): Promise<'blocked' | 'clean' | 'saved' | 'refused' | 'unreachable'>;
@@ -76,12 +79,20 @@ export const VERIFY_REASON_KEYS: readonly string[] = [
   'verifyReasonRateLimited',
   'verifyReasonServer',
   'verifyReasonTimeout',
+  'verifyReasonAccountQuota',
+  'verifyReasonHttpTimeout',
+  'verifyReasonHttpConfiguration',
+  'verifyReasonServiceAddressNetwork',
+  'verifyReasonProbePausedLocally',
+  'verifyReasonZhihuFreeQuotaUnconfirmed',
+  'verifyReasonTinyfishBalanceUnconfirmed',
 ];
 
-export const keyRefsFor = (reference: string) => [
-  reference,
-  ...Array.from({ length: MAX_KEY_REFS - 1 }, (_, index) => `${reference}_${index + 2}`),
-];
+export const keyRefsFor = (reference: string): string[] => {
+  const base = reference.trim();
+  if (credentialReferenceKind(base) !== 'valid') return [];
+  return [base, ...Array.from({ length: MAX_KEY_REFS - 1 }, (_, index) => `${base}_${index + 2}`)];
+};
 
 export function serverReason(data: { code?: unknown; message?: unknown } | null) {
   if (data === null || typeof data !== 'object') return '';
@@ -118,6 +129,10 @@ const INTEGER_FIELDS: readonly string[] = SETTINGS_SPEC.filter(
   (spec) => spec.kind === 'number' && (spec.coerce === 'positive-integer' || spec.coerce === 'non-negative-integer'),
 ).map((spec) => spec.key);
 
+const CREDENTIAL_REF_FIELDS: ReadonlySet<string> = new Set(
+  SETTINGS_SPEC.filter((spec) => spec.kind === 'string' && spec.role === 'credential-ref').map((spec) => spec.key),
+);
+
 const planField = (row: SettingsRow, draft: unknown): PlannedWrite => {
   if (row.control === 'switch') return { kind: 'set', value: draft === true };
   if (row.control === 'checkgroup') return { kind: 'set', value: Array.isArray(draft) ? draft : [] };
@@ -135,6 +150,12 @@ const planField = (row: SettingsRow, draft: unknown): PlannedWrite => {
   if (row.kind === 'order') {
     const unknown = splitOrderIds(text).filter((id) => !PROVIDER_IDS.includes(id.toLowerCase()));
     if (unknown.length > 0) return { kind: 'invalid', unknown };
+  }
+  if (CREDENTIAL_REF_FIELDS.has(row.key)) {
+    const kind = credentialReferenceKind(text);
+    if (kind === 'blank') return { kind: 'unset' };
+    if (kind === 'invalid') return { kind: 'invalid', reason: 'credential-ref' };
+    return { kind: 'set', value: text };
   }
   return text === '' ? { kind: 'unset' } : { kind: 'set', value: text };
 };
@@ -163,7 +184,17 @@ export function createDraft(scope: ConfigForm) {
     field(key: string) {
       const row = rowOf(key);
       const stored = formatField(row, scope.getSnapshot().value?.[key]);
-      if (!staged.has(key)) return { value: stored, draft: false, invalid: false, unknown: [], stored };
+      if (!staged.has(key)) {
+        const storedPlan = CREDENTIAL_REF_FIELDS.has(key) ? planField(row, stored) : undefined;
+        return {
+          value: stored,
+          draft: false,
+          invalid: storedPlan?.kind === 'invalid',
+          invalidReason: storedPlan?.kind === 'invalid' ? storedPlan.reason : undefined,
+          unknown: [],
+          stored,
+        };
+      }
       const value = staged.get(key);
       const planned = planField(row, value);
       return {
@@ -255,6 +286,11 @@ export function createDraft(scope: ConfigForm) {
       saveFailureKind = 'credentials';
       announce();
     },
+    clearKeyFailure() {
+      if (saveFailureKind !== 'credentials') return;
+      saveFailureKind = null;
+      announce();
+    },
     undo(key: string) {
       if (!staged.delete(key)) return;
       if (staged.size === 0) baselineRevision = undefined;
@@ -315,19 +351,14 @@ export const referenceOf = (backend: BackendRow, draft: Draft) =>
   backend.refKey === null ? '' : String(draft.field(backend.refKey).value ?? '').trim();
 
 export const slotCount = (backend: BackendRow, reference: string, credentials: CredentialStatus, requested: Record<string, number>) => {
-  if (reference === '') return 0;
-  const lastFilled = keyRefsFor(reference).reduce(
-    (last, candidate, index) => (credentials[candidate]?.configured === true ? index + 1 : last),
-    0,
-  );
+  const refs = keyRefsFor(reference);
+  if (refs.length === 0) return 0;
+  const lastFilled = refs.reduce((last, candidate, index) => (credentials[candidate]?.configured === true ? index + 1 : last), 0);
   return Math.min(MAX_KEY_REFS, Math.max(1, lastFilled, requested[backend.id] ?? 0));
 };
 
 export async function readCredentialStatus(ctx: PluginCtx, draft: Draft) {
-  const refs = BACKENDS.flatMap((backend) => {
-    const reference = referenceOf(backend, draft);
-    return reference === '' ? [] : keyRefsFor(reference);
-  });
+  const refs = BACKENDS.flatMap((backend) => keyRefsFor(referenceOf(backend, draft)));
   const status: CredentialStatus = {};
   let failed = false;
   for (let i = 0; i < refs.length; i += 60) {

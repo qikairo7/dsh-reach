@@ -1,7 +1,7 @@
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
-import { canFallbackFailure, errorMessage, hasErrorCode, webError } from '../errors.ts';
+import { canFallbackFailure, errorMessage, failureStatus, hasErrorCode, internalErrorMark, webError } from '../errors.ts';
 import { ProviderRunner, ProviderSkipError } from '../providerRunner.ts';
-import type { RunnerSettings } from '../providerRunner.ts';
+import type { ProviderSkipFailure, RunnerSettings } from '../providerRunner.ts';
 import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
 import type { CacheSettings } from '../cache.ts';
 import { providerEntry } from '../catalog.ts';
@@ -108,6 +108,22 @@ function isWeakFetch(result: WebFetchResult): boolean {
 
 const WEAK_SEARCH = { isWeak: isWeakSearch, isFree: isFreeTier, maxFallbacks: MAX_WEAK_FALLBACKS };
 
+interface CloudFailure {
+  readonly provider: string;
+  readonly status?: number;
+  readonly upstreamNetworkRestriction: boolean;
+}
+
+function cloudFailureSummary(failure: CloudFailure): string {
+  const outcome = failure.status === undefined ? 'request failed' : `HTTP ${failure.status}`;
+  const hint = failure.upstreamNetworkRestriction ? ' (upstream rejected anonymous request from a suspected VPN or proxy exit)' : '';
+  return `${failure.provider}: ${outcome}${hint}`;
+}
+
+function stopsCloudFetchFallback(error: unknown): boolean {
+  return internalErrorMark(error)?.source === 'fetch-target-access' || hasErrorCode(error, 'WEB_BLOCKED_URL');
+}
+
 function fastHeadBudgetMs(settings: RouterSettings): number {
   return Math.max(1, Math.floor((settings.requestTimeoutMs ?? 30_000) / 2));
 }
@@ -188,7 +204,7 @@ function emptySyntax(): RoutingFacts['syntax'] {
 
 function accessGateError(provider: string, cause: unknown) {
   const challenge = `${provider} fetch stopped at a challenge or login page; cloud fallback was not attempted`;
-  const blocked = hasErrorCode(cause, 'WEB_BLOCKED_URL') && !(cause instanceof Error && cause.message === challenge);
+  const blocked = hasErrorCode(cause, 'WEB_BLOCKED_URL') && internalErrorMark(cause)?.source !== 'fetch-target-access';
   return webError(blocked ? `${provider} fetch blocked by safety policy. No cloud fallback was attempted.` : challenge, 'WEB_BLOCKED_URL', {
     cause,
   });
@@ -475,30 +491,36 @@ export class AutoFetchProvider {
     const names = this.runner.candidates('fetch', order);
     const maxAttempts = mode === 'fast' ? 1 : mode === 'auto' ? 2 : Math.min(Math.max(settings.cleanExtractProviders.length, 1), 3);
     const tried: string[] = [];
-    const failures: string[] = [];
+    const failures: CloudFailure[] = [];
+    let safetySkip: ProviderSkipFailure | undefined;
     let attempts = 0;
     let weakResult: WebFetchResult | undefined;
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
     for (const name of names) {
       if (attempts >= maxAttempts) break;
+      let result: WebFetchResult;
       try {
-        const result = await this.runner.attempt(name, 'fetch', request, signal);
-        attempts += 1;
-        tried.push(name);
-        if (isChallengeOrLoginResult(result)) {
-          this.runner.recordTrail('fetch', tried, [name]);
-          throw accessGateError(name, result);
-        }
-        if (!isWeakFetch(result)) {
-          this.runner.recordTrail('fetch', tried, [name]);
-          return result;
-        }
-        weakResult = result;
+        result = await this.runner.attempt(name, 'fetch', request, signal);
       } catch (error) {
-        if (error instanceof ProviderSkipError) continue;
+        if (error instanceof ProviderSkipError) {
+          if (error.failure?.attempted === true) {
+            tried.push(name);
+            failures.push({
+              provider: name,
+              ...(error.failure.status === undefined ? {} : { status: error.failure.status }),
+              upstreamNetworkRestriction: false,
+            });
+            continue;
+          }
+          if (error.failure !== undefined) {
+            safetySkip = error.failure;
+            break;
+          }
+          continue;
+        }
         attempts += 1;
         tried.push(name);
-        if (isChallengeOrLoginError(error)) {
+        if (stopsCloudFetchFallback(error)) {
           this.runner.recordTrail('fetch', tried, []);
           throw accessGateError(name, error);
         }
@@ -506,22 +528,43 @@ export class AutoFetchProvider {
           this.runner.recordTrail('fetch', tried, []);
           throw error;
         }
-        failures.push(`${name}: ${errorMessage(error)}`);
+        const status = failureStatus(error);
+        failures.push({
+          provider: name,
+          ...(status === undefined ? {} : { status }),
+          upstreamNetworkRestriction: internalErrorMark(error)?.source === 'upstream-network-restriction',
+        });
         if (signal.aborted) {
           this.runner.recordTrail('fetch', tried, []);
           if (weakResult !== undefined) return weakResult;
           if (directWeak !== undefined) return directWeak;
           throw error;
         }
+        continue;
       }
+      attempts += 1;
+      tried.push(name);
+      if (isChallengeOrLoginResult(result)) {
+        this.runner.recordTrail('fetch', tried, [name]);
+        throw accessGateError(name, result);
+      }
+      if (!isWeakFetch(result)) {
+        this.runner.recordTrail('fetch', tried, [name]);
+        return result;
+      }
+      weakResult = result;
     }
     this.runner.recordTrail('fetch', tried, weakResult === undefined ? [] : [tried.at(-1) ?? 'cloud']);
     if (weakResult !== undefined) return weakResult;
     if (directWeak !== undefined) return directWeak;
-    throw webError(
-      `All cloud fetch providers failed (${failures.length > 0 ? failures.join('; ') : 'no providers configured'})`,
-      tried.length === 0 ? 'WEB_PROVIDER_UNAVAILABLE' : 'WEB_PROVIDER_ERROR',
-    );
+    if (failures.length > 0) {
+      throw webError(`All cloud fetch providers failed (${failures.map(cloudFailureSummary).join('; ')})`, 'WEB_PROVIDER_ERROR');
+    }
+    if (safetySkip !== undefined) throw webError(safetySkip.message, safetySkip.code);
+    if (names.length > 0) {
+      throw webError('No ready cloud fetch providers; no page was sent for cloud extraction', 'WEB_PROVIDER_UNAVAILABLE');
+    }
+    throw webError('All cloud fetch providers failed (no providers configured)', 'WEB_PROVIDER_UNAVAILABLE');
   }
 
   private async credentialSegment(settings: RouterSettings): Promise<string> {
@@ -550,20 +593,29 @@ export class AutoFetchProvider {
       let weakResult: WebFetchResult | undefined;
       let directError: unknown;
       if (effectiveOrder.includes('http')) {
+        let outcome: { readonly ok: true; readonly result: WebFetchResult } | { readonly ok: false; readonly error: unknown };
         try {
-          const result = await this.runner.attempt('http', 'fetch', { ...request, fetchDeadlineAt: deadlineAt }, requestSignal);
-          this.runner.recordTrail('fetch', ['http'], ['http']);
+          outcome = {
+            ok: true,
+            result: await this.runner.attempt('http', 'fetch', { ...request, fetchDeadlineAt: deadlineAt }, requestSignal),
+          };
+        } catch (error) {
+          outcome = { ok: false, error };
+        }
+        this.runner.recordTrail('fetch', ['http'], outcome.ok ? ['http'] : []);
+        if (outcome.ok) {
+          const result = outcome.result;
           if (isChallengeOrLoginResult(result)) throw accessGateError('HTTP', result);
           if (!isWeakFetch(result)) {
             this.cache.write(cacheKey, result, settings);
             return result;
           }
           weakResult = result;
-        } catch (error) {
-          this.runner.recordTrail('fetch', ['http'], []);
+        } else {
+          const { error } = outcome;
           if (error instanceof ProviderSkipError) {
             directError = error;
-          } else if (isChallengeOrLoginError(error)) {
+          } else if (internalErrorMark(error)?.source === 'fetch-target-access' || isChallengeOrLoginError(error)) {
             throw accessGateError('HTTP', error);
           } else if (!canFallbackFailure(error, allowed)) {
             throw error;
@@ -591,7 +643,7 @@ export class AutoFetchProvider {
         if (!isWeakFetch(result)) this.cache.write(cacheKey, result, settings);
         return result;
       } catch (error) {
-        if (isChallengeOrLoginError(error)) throw error;
+        if (stopsCloudFetchFallback(error)) throw error;
         if (weakResult !== undefined) return weakResult;
         throw error;
       }

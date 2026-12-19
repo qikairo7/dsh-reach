@@ -3,7 +3,7 @@ import { isHTTPURL, ProviderRequestError, readResponseText } from '../http.ts';
 import { assertPublicHttpUrl } from '../host.ts';
 import { fetchPinned } from '../pinnedFetch.ts';
 import { cleanMarkdown, htmlToText, isGitHubHost } from '../clean.ts';
-import { errorMessage } from '../errors.ts';
+import { errorMessage, markInternalError } from '../errors.ts';
 import { webError, webErrorCodeForHttpStatus } from '../errors.ts';
 import { attemptTimeoutMs } from '../deadline.ts';
 import { USER_AGENT } from './shared.ts';
@@ -152,6 +152,16 @@ export class HttpFetchProvider {
         { cause },
       );
     const callerCancelled = () => signal?.aborted === true && signal.reason?.name !== 'TimeoutError';
+    const statusFailure = (status: number, cause?: unknown, code?: string, message?: string) => {
+      const failure: Error & { code: string; status?: number } = webError(
+        message ?? `HTTP fetch failed (HTTP ${status})`,
+        code ?? webErrorCodeForHttpStatus(status),
+        cause === undefined ? undefined : { cause },
+      );
+      failure.status = status;
+      if (status === 401 || status === 403) markInternalError(failure, { source: 'fetch-target-access' });
+      return failure;
+    };
 
     let outcome: { response: PinnedResponse; url: string };
     try {
@@ -167,18 +177,12 @@ export class HttpFetchProvider {
       throw webError(`HTTP fetch failed: ${errorMessage(error)}`, 'WEB_PROVIDER_ERROR', { cause: error });
     }
     const { response, url: current } = outcome;
-    if (response.status === 403 || response.status === 429 || response.status >= 500) {
-      const failure: Error & { code: string; status?: number } = webError(
-        `HTTP fetch failed (HTTP ${response.status})`,
-        webErrorCodeForHttpStatus(response.status),
-      );
-      failure.status = response.status;
-      await response.body?.cancel().catch(() => {});
-      throw failure;
-    }
-
     const contentType = response.headers.get('content-type') ?? '';
     const kind = contentKind(contentType);
+    if (response.status === 403 || response.status === 429 || response.status >= 500 || (response.status === 401 && kind === undefined)) {
+      await response.body?.cancel().catch(() => {});
+      throw statusFailure(response.status);
+    }
     if (kind === undefined) {
       await response.body?.cancel().catch(() => {});
       throw webError(
@@ -204,7 +208,16 @@ export class HttpFetchProvider {
       if (failure?.code === 'WEB_ABORTED' && callerCancelled()) {
         throw webError(errorMessage(error), 'WEB_ABORTED', { cause: error });
       }
-      if (failure?.code === 'WEB_ABORTED' || failure?.code === 'WEB_FETCH_TIMEOUT') throw timedOut(error);
+      if (failure?.code === 'WEB_ABORTED' || failure?.code === 'WEB_FETCH_TIMEOUT') {
+        const timeoutFailure = timedOut(error);
+        if (response.status === 401) {
+          throw statusFailure(response.status, error, 'WEB_FETCH_TIMEOUT', errorMessage(timeoutFailure));
+        }
+        throw timeoutFailure;
+      }
+      if (response.status === 401) {
+        throw statusFailure(response.status, error, failure?.code ?? 'WEB_PROVIDER_ERROR', errorMessage(error));
+      }
       throw webError(errorMessage(error), failure?.code ?? 'WEB_PROVIDER_ERROR', { cause: error });
     }
     if (kind === 'html' && isGitHubHost(current)) {
@@ -220,7 +233,7 @@ export class HttpFetchProvider {
         truncated,
       };
     }
-    if (kind === 'html' && looksLikeSpaShell(text, settings.minDirectHtmlChars)) {
+    if (kind === 'html' && response.status !== 401 && looksLikeSpaShell(text, settings.minDirectHtmlChars)) {
       throw webError('HTTP fetch returned a small client-rendered app shell; fallback to an API fetch provider', 'WEB_INVALID_RESPONSE');
     }
     const truncated = text.length > settings.maxFetchChars;

@@ -86,6 +86,15 @@ function keySlotOf(provider: ProbeProviderHandle) {
   return typeof slot === 'number' && Number.isSafeInteger(slot) && slot > 0 ? { keySlot: slot } : {};
 }
 
+function providerSkipFailure(error: ProviderSkipError) {
+  const failure = error.failure;
+  if (failure === undefined) return requestError(error.reason, 'WEB_PROVIDER_UNAVAILABLE');
+  return Object.assign(requestError(failure.message, failure.code), {
+    ...(failure.status === undefined ? {} : { status: failure.status }),
+    ...(failure.retryAfterMs === undefined ? {} : { retryAfterMs: failure.retryAfterMs }),
+  });
+}
+
 function normalizeProbeFailure(providerId: string, capability: 'search' | 'fetch', timeoutMs: number, signal: AbortSignal, error: unknown) {
   if (signal.aborted && signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' && isAbortLike(error)) {
     return requestError(
@@ -117,7 +126,7 @@ async function runTest(providerId: string, provider: ProbeProviderHandle | undef
     try {
       result = await provider.search({ query: 'DeepSeek Harness', maxResults: 1 }, signal);
     } catch (error) {
-      if (error instanceof ProviderSkipError) throw requestError(error.reason, 'WEB_PROVIDER_UNAVAILABLE');
+      if (error instanceof ProviderSkipError) throw providerSkipFailure(error);
       throw normalizeProbeFailure(providerId, 'search', timeoutMs, signal, error);
     }
     return {
@@ -137,7 +146,7 @@ async function runTest(providerId: string, provider: ProbeProviderHandle | undef
     try {
       result = await provider.fetch({ url: probeUrl, maxFetchChars: 2_000 }, signal);
     } catch (error) {
-      if (error instanceof ProviderSkipError) throw requestError(error.reason, 'WEB_PROVIDER_UNAVAILABLE');
+      if (error instanceof ProviderSkipError) throw providerSkipFailure(error);
       throw normalizeProbeFailure(providerId, 'fetch', timeoutMs, signal, error);
     }
     return {

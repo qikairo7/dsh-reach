@@ -107,7 +107,8 @@ export const SETTINGS_STYLE = `
 .dshws-service-select:focus-visible,
 .dshws-back-button:focus-visible,
 .dshws-subtle-toggle:focus-visible,
-.dshws-global-advanced-toggle:focus-visible {
+.dshws-global-advanced-toggle:focus-visible,
+.dshws-page .dshws-value-field[data-field$='ApiKeyEnv'] input[aria-invalid='true']:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
 }
@@ -648,6 +649,11 @@ export const SETTINGS_STYLE = `
 
   .dshws-page-alert {
     border-color: CanvasText;
+  }
+
+  .dshws-page .dshws-value-field[data-field$='ApiKeyEnv'] input[aria-invalid='true']:focus-visible {
+    border-color: CanvasText;
+    outline-color: Highlight;
   }
 }
 .dshws-services-head {

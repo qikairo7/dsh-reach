@@ -11,6 +11,7 @@ import { FAILURE_CLASSES, classifyFailure, isRecoverable, isSeamError, toWebErro
 import { AnySearchClient, AnySearchClientError } from '../src/providers/anysearchClient.ts';
 import { AnySearchProvider, anySearchErrorCode } from '../src/providers/anysearch.ts';
 import { FirecrawlProvider } from '../src/providers/firecrawl.ts';
+import { providerOperation } from '../src/providers/shared.ts';
 
 import { ProviderRunner } from '../src/providerRunner.ts';
 import type { RunnerSettings } from '../src/providerRunner.ts';
@@ -227,6 +228,7 @@ export function a15ClassifyFailureMatrix() {
 export async function a8BareErrorsDoNotEscape() {
   await a8NoUnwrappedBareThrow();
   await a8FirecrawlBareErrorWrapped();
+  await a8FirecrawlPublicErrorsAreSafe();
 }
 
 async function a8NoUnwrappedBareThrow() {
@@ -1231,6 +1233,50 @@ async function a8FirecrawlBareErrorWrapped() {
     maxSnippetChars: 800,
     firecrawl: { enabled: true, apiKeyEnv: 'FIRECRAWL_API_KEY', baseURL: 'https://api.example.com' },
   });
+  const operations: ReadonlyArray<readonly [operation: 'search' | 'fetch', isFetch: boolean]> = [
+    ['search', false],
+    ['fetch', true],
+  ];
+  await withFetch(
+    async () => jsonResponse({ ok: true }),
+    async () => {
+      for (const [operation, isFetch] of operations) {
+        await assert.rejects(
+          () =>
+            providerOperation({
+              settings: settings(),
+              provider: 'Firecrawl',
+              operation,
+              isFetch,
+              anonymous: true,
+              url: `https://api.example.com/v2/${operation === 'search' ? 'search' : 'scrape'}`,
+              map: () => {
+                throw new Error('upstream says no');
+              },
+            }),
+          (error) => {
+            assert.ok(error instanceof Error, `${operation} 逃出了非 Error 错误`);
+            assert.equal(isSeamError(error), true, `${operation} 逃出了非 seam 错误：${error.name}`);
+            assert.equal(propertyOf(error, 'code'), 'WEB_PROVIDER_ERROR', `${operation} 的裸错误应映射为 WEB_PROVIDER_ERROR`);
+            assert.equal(error.message, `Firecrawl ${operation} failed: upstream says no`, `${operation} 的通用封装应保留裸错上下文`);
+            const cause = propertyOf(error, 'cause');
+            assert.ok(cause instanceof Error, `${operation} 的通用封装应保留原始裸错 cause`);
+            assert.equal(cause.message, 'upstream says no', `${operation} 的原始 cause 消息不应改变`);
+            return true;
+          },
+        );
+      }
+    },
+  );
+}
+
+async function a8FirecrawlPublicErrorsAreSafe() {
+  const settings = () => ({
+    requestTimeoutMs: 5_000,
+    maxFetchChars: 10_000,
+    maxSnippetChars: 800,
+    firecrawl: { enabled: true, apiKeyEnv: 'FIRECRAWL_API_KEY', baseURL: 'https://api.example.com' },
+  });
   const provider = new FirecrawlProvider({ settings, resolveKey: async () => 'fake-key' });
   await withFetch(
     async () => jsonResponse({ success: false, error: 'upstream says no' }),
@@ -1241,10 +1287,18 @@ async function a8FirecrawlBareErrorWrapped() {
       ];
       for (const [operation, invoke] of calls) {
         await assert.rejects(invoke, (error) => {
+          const expected = `Firecrawl ${operation} failed: the upstream service returned an error`;
           assert.ok(error instanceof Error, `${operation} 逃出了非 Error 错误`);
           assert.equal(isSeamError(error), true, `${operation} 逃出了非 seam 错误：${error.name}`);
-          assert.equal(propertyOf(error, 'code'), 'WEB_PROVIDER_ERROR', `${operation} 的裸错误应映射为 WEB_PROVIDER_ERROR`);
-          assert.match(error.message, /Firecrawl .*failed: upstream says no/u);
+          assert.equal(propertyOf(error, 'code'), 'WEB_PROVIDER_ERROR', `${operation} 公开业务错误应为 WEB_PROVIDER_ERROR`);
+          assert.equal(error.message, expected, `${operation} 的公开安全文案必须精确`);
+          assert.equal(propertyOf(error, 'cause'), undefined, `${operation} 的公开安全错误不得保留上游 cause`);
+          assert.doesNotMatch(error.message, /upstream says no/u, `${operation} 的公开错误不得回显注入内容`);
+          assert.doesNotMatch(
+            error.message,
+            /(?:HTTP|status)\s*\d{3}|\b(?:401|403|429|5\d{2})\b|expired|unauthori[sz]ed|forbidden|rate[- ]?limit/iu,
+            `${operation} 的公开错误不得暗示具体错误状态`,
+          );
           return true;
         });
       }

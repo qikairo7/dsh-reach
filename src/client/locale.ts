@@ -279,7 +279,8 @@ export const en = {
   verifyFetchOkSlot: 'Fetch reached HTTP {status} in {ms} ms. Using key #{slot}.',
   verifyFailed: 'Verify failed: {reason}',
   verifyFailedNoDetail: 'Verify failed. Check the network and try again.',
-  verifyReasonAuth: 'The credential is invalid or expired (HTTP {status}). Create a new one and save it.',
+  verifyReasonAuth:
+    'The service rejected the request (HTTP {status}). Check your access permissions. If you use an API key, make sure it is still valid.',
   verifyReasonAnonymousRejected:
     'The upstream service rejected the anonymous request (HTTP {status}). If you use a VPN or proxy, check Firecrawl routing rules or use another provider.',
   verifyReasonAnonymousVpnProxyRejected:
@@ -287,6 +288,16 @@ export const en = {
   verifyReasonRateLimited: 'Rate limited (HTTP {status}). Try again later.',
   verifyReasonServer: 'Provider temporarily unavailable (HTTP {status}). Try again later.',
   verifyReasonTimeout: 'The request timed out after {ms} ms. Check the network and try again.',
+  verifyReasonAccountQuota: 'The service request failed (HTTP {status}). Check the account credits or quota, then try again.',
+  verifyReasonHttpTimeout: 'The service request timed out (HTTP {status}). Try again later.',
+  verifyReasonHttpConfiguration: 'The service request failed (HTTP {status}). Check the service configuration and try again.',
+  verifyReasonServiceAddressNetwork: 'The service request failed. Check the service address and network, then try again.',
+  verifyReasonProbePausedLocally:
+    'DSH-Reach paused verification after an earlier request failed. No new search or fetch request was sent. Try again later.',
+  verifyReasonZhihuFreeQuotaUnconfirmed:
+    'DSH-Reach could not confirm available free quota for Zhihu. No search request was sent. Check your quota or try again later.',
+  verifyReasonTinyfishBalanceUnconfirmed:
+    'DSH-Reach could not confirm an available TinyFish balance. No search or fetch request was sent. Check your balance or try again later.',
   quotaUnknown: 'Unknown',
   quotaObserved: '{value} (last observed {time})',
   quotaZhihu: 'Web {global} · Zhihu {site}',
@@ -322,6 +333,9 @@ export const en = {
   capabilityOff: 'This capability is off',
   credentialUnknown: 'Credential status unknown',
   credentialReferenceEmpty: 'Set a credential reference before adding a key.',
+  credentialReferenceInvalidShort: 'Invalid reference name.',
+  credentialReferenceInvalid:
+    'Start with a letter or underscore and use only letters, digits, and underscores. Leave blank to use the default.',
   probeSearch: 'Verify search',
   probeFetch: 'Verify fetch',
   probeZhihuGlobal: 'Verify web',
@@ -615,7 +629,7 @@ export const zh = {
   verifyFetchOkSlot: '{ms} 毫秒到达 HTTP {status}。用的是第 {slot} 把 Key。',
   verifyFailed: '验证失败：{reason}',
   verifyFailedNoDetail: '验证失败，请检查网络后重试。',
-  verifyReasonAuth: '凭据无效或已过期（HTTP {status}），请重新生成后保存',
+  verifyReasonAuth: '服务拒绝了请求（HTTP {status}）。请检查访问权限。如果使用了 Key，也请确认它仍然有效。',
   verifyReasonAnonymousRejected:
     '上游服务拒绝了匿名请求（HTTP {status}）。如使用 VPN 或代理，请检查 Firecrawl 的分流规则，或改用其他来源。',
   verifyReasonAnonymousVpnProxyRejected:
@@ -623,6 +637,13 @@ export const zh = {
   verifyReasonRateLimited: '触发限流（HTTP {status}），请稍后重试',
   verifyReasonServer: 'Provider 暂时不可用（HTTP {status}），请稍后重试',
   verifyReasonTimeout: '请求在 {ms} 毫秒后超时，请检查网络后重试。',
+  verifyReasonAccountQuota: '服务请求失败（HTTP {status}）。请检查账户余额或额度后重试。',
+  verifyReasonHttpTimeout: '服务请求超时（HTTP {status}），请稍后重试。',
+  verifyReasonHttpConfiguration: '服务请求失败（HTTP {status}）。请检查服务配置后重试。',
+  verifyReasonServiceAddressNetwork: '服务请求失败，请检查服务地址和网络后重试。',
+  verifyReasonProbePausedLocally: 'DSH-Reach 此前请求失败后已在本机暂停验证。本次未发送新的搜索或抓取请求。请稍后再试。',
+  verifyReasonZhihuFreeQuotaUnconfirmed: 'DSH-Reach 无法确认知乎当前有可用的免费额度。本次未发送搜索请求。请查看额度或稍后再试。',
+  verifyReasonTinyfishBalanceUnconfirmed: 'DSH-Reach 无法确认 TinyFish 当前有可用余额。本次未发送搜索或抓取请求。请查看余额或稍后再试。',
   quotaUnknown: '未知',
   quotaObserved: '{value}（上次记录于 {time}）',
   quotaZhihu: '全网 {global} · 站内 {site}',
@@ -658,6 +679,8 @@ export const zh = {
   capabilityOff: '这项能力已关闭',
   credentialUnknown: '凭据状态未知',
   credentialReferenceEmpty: '先填写凭据引用名，再添加 Key。',
+  credentialReferenceInvalidShort: '引用名无效。',
+  credentialReferenceInvalid: '以英文字母或下划线开头，只能包含英文字母、数字和下划线。留空使用默认名称。',
   probeSearch: '验证搜索',
   probeFetch: '验证抓取',
   probeZhihuGlobal: '验证全网',

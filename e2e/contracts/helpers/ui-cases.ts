@@ -54,6 +54,12 @@ function addKeyOf(tree: FixtureElement, id: string): ClickableFixtureNode {
   return clickable(findAddKeyOf(tree, id), `${id} must render a clickable Add key button`);
 }
 
+function secretInputOf(tree: FixtureElement, id: string, slot = 1): ChangeableFixtureNode {
+  const slotNode = findAll(tree, (entry) => entry.props?.['data-secret'] === `${id}:${slot}`)[0];
+  assert.ok(slotNode, `${id} must render key slot ${slot}`);
+  return inputOf(slotNode, `${id} key slot ${slot} must render an editable input`);
+}
+
 function open(options: ClientFixtureOptions = {}) {
   const definition = options.definition ?? loadClientDefinition();
   return openSettingsPage({ definition, section: settingsSection({ searchMode: 'quality' }), ...options });
@@ -489,4 +495,206 @@ export async function fenceAfterEmptySaveFollowsHostRevision() {
   const retry = page.harness.formMutateCalls[1];
   if (retry?.expectedRevision !== bumped)
     throw new Error(`the first edit after an accepted save fenced with ${retry?.expectedRevision} instead of the host revision ${bumped}`);
+}
+
+export async function c632CredentialSaveInFlight() {
+  const oldValue = 'synthetic-old';
+  const newValue = 'synthetic-new';
+  const section = settingsSection({ searchMode: 'quality' });
+  const stored: Record<string, { configured: boolean }> = {};
+  let holdDescribe = false;
+  let releaseDescribe: ((value: unknown) => void) | undefined;
+  let releaseSet: (() => void) | undefined;
+  let setAttempts = 0;
+  const page = await open({
+    section,
+    credentialsDescribe: () => {
+      if (holdDescribe) {
+        holdDescribe = false;
+        return new Promise<unknown>((resolve) => {
+          releaseDescribe = resolve;
+        });
+      }
+      return { ok: true, value: { ...stored } };
+    },
+    setCredential: (ref) => {
+      setAttempts += 1;
+      if (setAttempts === 1) {
+        return new Promise<unknown>((resolve) => {
+          releaseSet = () => {
+            stored[ref] = { configured: true };
+            resolve({ ok: true });
+          };
+        });
+      }
+      stored[ref] = { configured: true };
+      return { ok: true };
+    },
+  });
+  const backend = page.definition.BACKENDS.find(
+    (candidate) => candidate.freeAccess === undefined && candidate.keyKind === 'required' && candidate.refKey !== null,
+  );
+  assert.ok(backend, 'a required-key backend must be available');
+  const refKey = backend.refKey;
+  assert.ok(refKey !== null, 'the required-key backend must expose a credential reference');
+  const ref = String(section.value[refKey] ?? '').trim();
+  assert.ok(ref.length > 0, 'the required-key backend must resolve a credential reference');
+  let tree = await revealBackend(page, backend.id);
+  tree = await page.settle();
+  const initialInput = secretInputOf(tree, backend.id);
+  if (initialInput.props.disabled === true) throw new Error('the initial key input must be editable');
+  initialInput.props.onChange({ target: { value: oldValue } });
+  tree = await page.settle();
+  const startSave = saveOf(tree);
+  if (startSave.props.disabled === true) throw new Error('a pending key edit must enable Save');
+  holdDescribe = true;
+  startSave.props.onClick();
+  tree = await page.settle();
+  const finishDescribe = releaseDescribe;
+  assert.ok(finishDescribe, 'saving a credential must read credential status');
+  const problems: string[] = [];
+  const note = (problem: string) => {
+    if (!problems.includes(problem)) problems.push(problem);
+  };
+  const readSave = saveOf(tree);
+  if (textOf(readSave) !== 'Saving…') note('Save did not show the saving label during the credential read');
+  if (readSave.props.disabled !== true) {
+    note('Save stayed enabled during the credential read');
+    readSave.props.onClick();
+    tree = await page.settle();
+  }
+  finishDescribe({ ok: true, value: { ...stored } });
+  releaseDescribe = undefined;
+  tree = await page.settle();
+  const finishWrite = releaseSet;
+  assert.ok(finishWrite, 'the delayed credential write must be in flight');
+  const writeSave = saveOf(tree);
+  if (textOf(writeSave) !== 'Saving…') note('Save did not show the saving label during the credential write');
+  if (writeSave.props.disabled !== true) {
+    note('Save stayed enabled during the credential write');
+    writeSave.props.onClick();
+    tree = await page.settle();
+  }
+  const writeInput = secretInputOf(tree, backend.id);
+  const editableDuringWrite = writeInput.props.disabled !== true;
+  if (editableDuringWrite) {
+    writeInput.props.onChange({ target: { value: newValue } });
+    tree = await page.settle();
+    const editedSave = saveOf(tree);
+    if (textOf(editedSave) !== 'Saving…') note('Save stopped showing the saving label after a same-slot edit');
+    if (editedSave.props.disabled !== true) note('Save became enabled after a same-slot edit during the credential write');
+  }
+  finishWrite();
+  tree = await page.settle();
+  assert.equal(page.harness.credentialSetCalls.length, 1, 'the first credential write must be issued once');
+  assert.equal(page.harness.credentialUnsetCalls.length, 0, 'a key save must not unset another credential');
+  assert.equal(page.harness.formMutateCalls.length, 0, 'a key-only save must not mutate settings');
+  if (Object.keys(stored).length !== 1 || stored[ref]?.configured !== true)
+    note('the first credential write did not finish with one configured credential');
+  if (editableDuringWrite) {
+    const preservedSlot = findAll(tree, (entry) => entry.props?.['data-secret'] === `${backend.id}:1`)[0];
+    const preserved = preservedSlot === undefined ? undefined : findNode(preservedSlot, (entry) => entry.type === 'input');
+    if (!isChangeable(preserved) || preserved.props.disabled === true || preserved.props.value !== newValue) {
+      note('a newer same-slot draft was not preserved after the credential write succeeded');
+    } else {
+      const retry = saveOf(tree);
+      if (retry.props.disabled === true) {
+        note('the preserved same-slot draft left Save disabled');
+      } else {
+        retry.props.onClick();
+        tree = await page.settle();
+        const calls = page.harness.credentialSetCalls;
+        if (calls.length !== 2) note(`the preserved draft issued ${calls.length} credential writes instead of two`);
+        else if (calls[0]?.[0] !== ref || calls[0]?.[1] !== oldValue || calls[1]?.[0] !== ref || calls[1]?.[1] !== newValue)
+          note('the preserved draft did not save only the newer value');
+      }
+    }
+  } else {
+    const slot = findAll(tree, (entry) => entry.props?.['data-secret'] === `${backend.id}:1`)[0];
+    const action =
+      slot === undefined ? undefined : findNode(slot, (entry) => entry.type === 'button' && typeof entry.props.onClick === 'function');
+    if (action === undefined || action.props.disabled === true)
+      note('the key controls did not become operable after the credential write completed');
+  }
+  assert.equal(page.harness.credentialUnsetCalls.length, 0, 'a key save must not unset another credential');
+  assert.equal(page.harness.formMutateCalls.length, 0, 'a key-only save must not mutate settings');
+  assert.equal(problems.length, 0, problems.join('; '));
+}
+
+export async function c633CredentialSaveRefusalRecovery() {
+  const oldValue = 'synthetic-old';
+  const newValue = 'synthetic-new';
+  const section = settingsSection({ searchMode: 'quality' });
+  const stored: Record<string, { configured: boolean }> = {};
+  let releaseFirst: ((value: unknown) => void) | undefined;
+  let setAttempts = 0;
+  const page = await open({
+    section,
+    credentialsDescribe: () => ({ ok: true, value: { ...stored } }),
+    setCredential: (ref) => {
+      setAttempts += 1;
+      if (setAttempts === 1) {
+        return new Promise<unknown>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      stored[ref] = { configured: true };
+      return { ok: true };
+    },
+  });
+  const backend = page.definition.BACKENDS.find(
+    (candidate) => candidate.freeAccess === undefined && candidate.keyKind === 'required' && candidate.refKey !== null,
+  );
+  assert.ok(backend, 'a required-key backend must be available');
+  const refKey = backend.refKey;
+  assert.ok(refKey !== null, 'the required-key backend must expose a credential reference');
+  const ref = String(section.value[refKey] ?? '').trim();
+  assert.ok(ref.length > 0, 'the required-key backend must resolve a credential reference');
+  let tree = await revealBackend(page, backend.id);
+  tree = await page.settle();
+  const initialInput = secretInputOf(tree, backend.id);
+  if (initialInput.props.disabled === true) throw new Error('the initial key input must be editable');
+  initialInput.props.onChange({ target: { value: oldValue } });
+  tree = await page.settle();
+  const startSave = saveOf(tree);
+  if (startSave.props.disabled === true) throw new Error('a pending key edit must enable Save');
+  startSave.props.onClick();
+  tree = await page.settle();
+  const finishFirst = releaseFirst;
+  assert.ok(finishFirst, 'the first credential write must be in flight');
+  const duringWrite = secretInputOf(tree, backend.id);
+  let expectedPending = oldValue;
+  if (duringWrite.props.disabled !== true) {
+    duringWrite.props.onChange({ target: { value: newValue } });
+    expectedPending = newValue;
+    tree = await page.settle();
+  }
+  finishFirst({ ok: false });
+  tree = await page.settle();
+  const afterRefusal = secretInputOf(tree, backend.id);
+  if (afterRefusal.props.disabled === true) throw new Error('the key input must be editable after a refused write');
+  if (afterRefusal.props.value !== expectedPending) throw new Error('the refused write lost the pending same-slot value');
+  if (refusalOf(tree) === undefined) throw new Error('a refused credential write did not show a failure alert');
+  const retry = saveOf(tree);
+  if (retry.props.disabled === true) throw new Error('a refused credential write left Save disabled');
+  retry.props.onClick();
+  tree = await page.settle();
+  const setCalls = page.harness.credentialSetCalls;
+  assert.equal(setCalls.length, 2, 'refusal recovery must issue exactly two credential writes');
+  if (setCalls[0]?.[0] !== ref || setCalls[1]?.[0] !== ref) throw new Error('refusal recovery wrote an unexpected credential reference');
+  if (setCalls[0]?.[1] !== oldValue) throw new Error('the first credential write did not carry the original pending value');
+  if (setCalls[1]?.[1] !== expectedPending) throw new Error('the retry did not carry the retained same-slot pending value');
+  assert.equal(page.harness.credentialUnsetCalls.length, 0, 'refusal recovery must not unset another credential');
+  assert.equal(page.harness.formMutateCalls.length, 0, 'refusal recovery must not mutate settings');
+  if (Object.keys(stored).length !== 1 || stored[ref]?.configured !== true)
+    throw new Error('refusal recovery did not finish with one configured credential');
+  if (refusalOf(tree) !== undefined) throw new Error('a successful retry left the previous failure alert visible');
+  if (findNode(tree, (entry) => entry.props?.['data-message'] !== undefined) === undefined)
+    throw new Error('a successful retry did not show a result message');
+  const finalSlot = findAll(tree, (entry) => entry.props?.['data-secret'] === `${backend.id}:1`)[0];
+  if (
+    finalSlot === undefined ||
+    findNode(finalSlot, (entry) => String(entry.props?.className ?? '').includes('dshws-key-saved')) === undefined
+  )
+    throw new Error('a successful retry did not show the configured key slot');
 }
