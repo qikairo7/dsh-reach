@@ -1854,7 +1854,7 @@ invariant('C629', async () => {
   const restoreDns = installDnsGuard(dnsLookups);
   try {
     await runC629();
-    assert.equal(dnsLookups.includes('example.com'), true, 'C629 cloud health safety lookup uses the offline DNS replay guard');
+    assert.deepEqual(new Set(dnsLookups), new Set(['example.com']), 'C629 cloud health safety lookup uses the offline DNS replay guard');
   } finally {
     restoreDns();
   }
