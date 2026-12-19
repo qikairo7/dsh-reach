@@ -4,9 +4,17 @@ import { join } from 'node:path';
 import { chromium, type Page } from 'playwright';
 import { evidenceLine, redact } from '../scripts/verify-live/shared.ts';
 import {
+  checkConflictUndoClearsFailure,
   checkFetchModeMenuAccess,
   checkHiddenFieldConsistency,
+  checkLongErrorContainment,
+  checkNonValueHelpTypography,
+  checkNumericFieldHelp,
+  checkSaveConflictInActionArea,
   checkVisibleControlsAndSaveBar,
+  createSettingsContext,
+  measureHoverTransition,
+  type HoverVisualSample,
   type UiBehaviorCheckResult,
 } from './ui-settings-behavior.ts';
 
@@ -24,7 +32,8 @@ interface BrowserElement {
   closest(selector: string): BrowserElement | null;
   querySelector(selector: string): BrowserElement | null;
   querySelectorAll(selector: string): BrowserNodeList;
-  getBoundingClientRect(): { readonly height: number };
+  getBoundingClientRect(): { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
+  getAnimations(options?: { readonly subtree?: boolean }): readonly { readonly playState: string }[];
   contains(other: BrowserElement | null): boolean;
 }
 
@@ -68,7 +77,7 @@ interface MotionReport {
 }
 
 declare const document: BrowserDocument;
-declare const window: { scrollTo(x: number, y: number): void };
+declare const window: { scrollTo(x: number, y: number): void; requestAnimationFrame(callback: (time: number) => void): number };
 declare function getComputedStyle(element: BrowserElement): BrowserComputedStyle;
 
 function evidence(
@@ -248,7 +257,15 @@ async function waitSaveDisabled(page: Page): Promise<void> {
 async function clickSave(page: Page): Promise<void> {
   await waitSaveEnabled(page);
   await page.getByRole('button', { name: '保存', exact: true }).click();
-  await waitSaveDisabled(page);
+  await page.waitForFunction(() => {
+    const button = [...document.querySelectorAll('button')].find((item) => {
+      const label = (item.textContent ?? '').trim();
+      return label === '保存' || label === '保存中…';
+    });
+    if (button === undefined) return false;
+    if ((button.textContent ?? '').trim() !== '保存') return false;
+    return button.disabled || document.querySelector('[data-save-failure]') !== null;
+  });
 }
 
 async function reenter(page: Page): Promise<void> {
@@ -374,6 +391,30 @@ function normalMotionOk(report: MotionReport): boolean {
 
 function reducedMotionOk(report: MotionReport): boolean {
   return motionControlsPresent(report) && report.moving === 0;
+}
+
+async function hoverVisualSampleOf(page: Page, selector: string): Promise<HoverVisualSample> {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((element: BrowserElement): HoverVisualSample => {
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return {
+        backgroundColor: style.backgroundColor,
+        rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+        runningAnimations: element.getAnimations({ subtree: true }).filter((animation) => animation.playState === 'running').length,
+      };
+    });
+}
+
+async function nextAnimationFrame(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      }),
+  );
 }
 
 const ADVANCED_TAB_LABELS = { search: '搜索选项', fetch: '阅读选项', routing: '来源顺序与重试' };
@@ -523,13 +564,13 @@ async function screenshot(page: Page, name: string): Promise<void> {
 const results: boolean[] = [];
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
 try {
-  const context = await browser.newContext({ locale: 'zh-CN' });
+  const context = await createSettingsContext(browser, { locale: 'zh-CN' });
   context.setDefaultTimeout(30_000);
   const page = await context.newPage();
   await gotoLogin(page);
   await enterSettings(page);
 
-  const behaviorContext = await browser.newContext({
+  const behaviorContext = await createSettingsContext(browser, {
     locale: 'zh-CN',
     viewport: { width: 1728, height: 980 },
   });
@@ -592,6 +633,7 @@ try {
     let normalMotionPassed = false;
     let reducedMotionPassed = false;
     let hoverChanges = false;
+    let hoverLayoutStable = false;
     let focusRingVisible = false;
     try {
       await gotoLogin(hostProbe);
@@ -607,7 +649,7 @@ try {
       await enterSettings(hostProbe);
       hostUnpolluted = hostBefore !== null && hostBefore === (await hostStyleOf());
       normalMotionPassed = normalMotionOk(await motionReportOf(page));
-      const darkContext = await browser.newContext({ locale: 'zh-CN', colorScheme: 'dark', reducedMotion: 'reduce' });
+      const darkContext = await createSettingsContext(browser, { locale: 'zh-CN', colorScheme: 'dark', reducedMotion: 'reduce' });
       try {
         const darkPage = await darkContext.newPage();
         await gotoLogin(darkPage);
@@ -624,10 +666,18 @@ try {
       }
       const disclosure = page.locator('[data-service-choice]').first();
       await disclosure.waitFor({ state: 'visible' });
-      const restingBackground = await disclosure.evaluate((element: BrowserElement) => getComputedStyle(element).backgroundColor);
+      await disclosure.scrollIntoViewIfNeeded();
+      await nextAnimationFrame(page);
+      await nextAnimationFrame(page);
+      const resting = await hoverVisualSampleOf(page, '[data-service-choice]');
       await disclosure.hover();
-      hoverChanges =
-        restingBackground !== (await disclosure.evaluate((element: BrowserElement) => getComputedStyle(element).backgroundColor));
+      const hoverTransition = await measureHoverTransition(
+        resting,
+        () => hoverVisualSampleOf(page, '[data-service-choice]'),
+        () => nextAnimationFrame(page),
+      );
+      hoverChanges = hoverTransition.changed;
+      hoverLayoutStable = hoverTransition.layoutStable;
       await disclosure.focus();
       await page.keyboard.press('Tab');
       await page.keyboard.press('Shift+Tab');
@@ -643,7 +693,7 @@ try {
         hostUnpolluted ? 1 : 0,
         themeAdapted ? 1 : 0,
         reducedMotionPassed ? 1 : 0,
-        `悬停背景变化=${hoverChanges}，键盘焦点环=${focusRingVisible}，普通动效=${normalMotionPassed}，减少动效=${reducedMotionPassed}，均为真才通过`,
+        `悬停背景变化=${hoverChanges}，悬停布局稳定=${hoverLayoutStable}，键盘焦点环=${focusRingVisible}，普通动效=${normalMotionPassed}，减少动效=${reducedMotionPassed}，均为真才通过`,
       ),
     );
     const passed =
@@ -662,6 +712,7 @@ try {
       normalMotionPassed &&
       reducedMotionPassed &&
       hoverChanges &&
+      hoverLayoutStable &&
       focusRingVisible;
     console.log(
       evidence(
@@ -691,9 +742,16 @@ try {
     await tabs.nth(originalMode).click();
     await page.locator('[data-field="cloudFetchEnabled"] [role="switch"]').click();
     const restored = (await selectedTabIndex(page, 'searchMode')) === originalMode && (await cloudChecked()) === originalCloud;
-    const passed = modeChanged && cloudChanged && restored;
+    const nonValueHelp = await checkNonValueHelpTypography(page);
+    const passed = modeChanged && cloudChanged && restored && nonValueHelp.passed;
     console.log(
-      evidence('乙 模式与云授权状态', modeChanged ? 1 : 0, cloudChanged ? 1 : 0, restored ? 0 : 1, '模式与云授权均发生可观察变化并恢复'),
+      evidence(
+        '乙 模式与云授权状态',
+        modeChanged ? 1 : 0,
+        cloudChanged ? 1 : 0,
+        restored ? 0 : 1,
+        '模式与云授权均发生可观察变化并恢复，非数值帮助符合面板排版',
+      ),
     );
     return passed;
   };
@@ -704,8 +762,8 @@ try {
   const smokeC = async () => {
     try {
       await setSearchMode(page, 'fast', '快速');
+      await clickSave(page);
       await reenter(page);
-      await setSearchMode(page, 'fast', '快速');
       await openGlobalAdvanced(page);
       await openCard(page, 'search');
       await openGroup(page, 'search');
@@ -731,11 +789,37 @@ try {
       await page.getByRole('button', { name: '保存', exact: true }).click();
       await page.waitForFunction(() => document.querySelectorAll('[data-save-failure]').length >= 1);
       const conflictCount = await page.locator('[data-save-failure]').count();
+      const conflictArea = await checkSaveConflictInActionArea(page);
+      const conflictUndo = await checkConflictUndoClearsFailure(page);
       await fillField(page, 'fastMaxFallbacks', '3');
       await page.waitForFunction(() => document.querySelectorAll('[data-save-failure]').length === 0);
       const clearedCount = await page.locator('[data-save-failure]').count();
-      const passed = secondFailure === 0 && conflictCount === 1 && clearedCount === 0;
-      console.log(evidence('丙 双页冲突与清零', conflictCount, clearedCount, secondFailure, '第二页保存无横幅、第一页冲突=1、改后=0'));
+      await clickSave(page);
+      const savedFailureCount = await page.locator('[data-save-failure]').count();
+      const savedAlertFailureCount = await page.locator('[role="alert"][data-save-failure]').count();
+      const saveDisabled = await page.getByRole('button', { name: '保存', exact: true }).isDisabled();
+      await reenter(page);
+      await expandField(page, 'fastMaxFallbacks');
+      const persistedValue = await page.locator('[data-field="fastMaxFallbacks"] input').inputValue();
+      const passed =
+        secondFailure === 0 &&
+        conflictCount === 1 &&
+        clearedCount === 0 &&
+        conflictArea.passed &&
+        conflictUndo.passed &&
+        savedFailureCount === 0 &&
+        savedAlertFailureCount === 0 &&
+        saveDisabled &&
+        persistedValue === '3';
+      console.log(
+        evidence(
+          '丙 双页冲突与清零',
+          conflictCount,
+          clearedCount,
+          secondFailure,
+          '第二页保存无横幅、第一页冲突=1、撤销和改后均清零、再次保存后值为 3 且按钮禁用',
+        ),
+      );
       return passed;
     } catch (error) {
       if (pageB !== undefined) await screenshot(pageB, 'ui-smoke-fail-c-second.png');
@@ -886,9 +970,10 @@ try {
     await fillField(page, 'fastMaxFallbacks', '6');
     await waitSaveDisabled(page);
     const invalidMarked = (await page.locator('[data-field="fastMaxFallbacks"] input[aria-invalid="true"]').count()) === 1;
+    const numericHelp = await checkNumericFieldHelp(page);
     await reenter(page);
     const invalidDiscarded = (await fieldValue()) === original;
-    const passed = draftReachedSave && discarded && invalidMarked && invalidDiscarded;
+    const passed = draftReachedSave && discarded && invalidMarked && invalidDiscarded && numericHelp.passed;
     console.log(
       evidence(
         '庚 草稿与无效值',
@@ -919,6 +1004,7 @@ try {
     await openGlobalAdvanced(page);
     await openCard(page, 'routing');
     await openGroup(page, 'routing');
+    const longError = await checkLongErrorContainment(page);
     await fillField(page, 'fetchOrder', 'http');
     const fast = await orderValue('fetchOrder');
     await openCard(page, 'fetch');
@@ -930,8 +1016,8 @@ try {
     await setFetchMode(page, '快速');
     await openCard(page, 'routing');
     const restored = await orderValue('fetchOrder');
-    const passed = countOf(fast) === 1 && countOf(clean) === 2 && restored === fast;
-    console.log('抓取顺序摘要', fast, '→', clean, '→', restored);
+    const passed = longError.passed && countOf(fast) === 1 && countOf(clean) === 2 && restored === fast;
+    console.log('抓取顺序摘要', fast, '→', clean, '→', restored, '长错误几何=', longError.passed);
     return passed;
   };
   await runSmokeGroup(page, '辛 抓取顺序', 'ui-smoke-fail-h.png', smokeH);
@@ -1042,7 +1128,7 @@ try {
   };
   await runSmokeGroup(page, '壬 键盘折叠与草稿', 'ui-smoke-fail-i.png', smokeI);
 
-  const mobileContext = await browser.newContext({ locale: 'zh-CN' });
+  const mobileContext = await createSettingsContext(browser, { locale: 'zh-CN' });
   let mobilePage: Page | undefined;
   const smokeJ = async () => {
     try {

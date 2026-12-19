@@ -20,7 +20,15 @@ import { ZhihuProvider, ZhihuSiteProvider } from '../../src/providers/zhihu.ts';
 import { HttpFetchProvider } from '../../src/providers/http.ts';
 import { SLOT_QUOTA_PROVIDERS } from '../../src/quota.ts';
 import type { RouteRequest, RouteResponse } from '../../src/trust.ts';
+import { SETTINGS_STYLE } from '../../src/client/style.ts';
 import { runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry, withRecordingFetch } from '../../scripts/gates-lib.ts';
+import {
+  auditLongErrorGeometry,
+  checkLongErrorContainment,
+  measureHoverTransition,
+  type HoverVisualSample,
+  type LongErrorGeometry,
+} from '../ui-settings-behavior.ts';
 import {
   addKeyOf as findAddKeyOf,
   anchorOf as anchorIn,
@@ -133,6 +141,20 @@ function clientSource() {
 
 function report(problems: string[], message: string) {
   if (problems.length > 0) throw new Error(`${message} (${problems.slice(0, 8).join(' | ')})`);
+}
+
+function styleRule(selector: string): string {
+  for (const match of SETTINGS_STYLE.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+    const selectors = (match[1] ?? '').split(',').map((entry) => entry.trim());
+    if (selectors.includes(selector)) return match[2] ?? '';
+  }
+  assert.fail(`style must define ${selector}`);
+}
+
+function styleRuleValue(selector: string, property: string): string | null {
+  const escaped = property.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const match = styleRule(selector).match(new RegExp(`(?:^|;)\\s*${escaped}\\s*:\\s*([^;]+)`, 'u'));
+  return match?.[1]?.trim() ?? null;
 }
 
 function plainFromSandbox<T>(value: T): T;
@@ -703,7 +725,13 @@ invariant('C550', async () => {
   const groupOf = (node: FixtureElement) => findNode(detailOf(node), (entry) => entry.props?.['data-service-advanced'] === 'keenable');
   const group = groupOf(tree);
   assert.ok(group, 'keenable must render an advanced group');
-  const toggles = findAll(group, (entry) => entry.type === 'button' && typeof entry.props?.['aria-controls'] === 'string');
+  const toggles = findAll(
+    group,
+    (entry) =>
+      entry.type === 'button' &&
+      entry.props?.['data-service-advanced-toggle'] === 'keenable' &&
+      typeof entry.props?.['aria-controls'] === 'string',
+  );
   if (toggles.length !== 1) throw new Error(`keenable advanced uses ${toggles.length} controlled disclosures`);
   const field = SETTINGS_UI.find((row) => row.group === 'backend:keenable' && row.level === 'advanced' && row.key !== 'keenableApiKeyEnv');
   assert.ok(field, 'keenable must declare an advanced field');
@@ -711,11 +739,22 @@ invariant('C550', async () => {
   tree = await page.settle();
   const openGroup = groupOf(tree);
   assert.ok(openGroup, 'keenable must keep its advanced group open');
-  const openToggles = findAll(openGroup, (entry) => entry.type === 'button' && typeof entry.props?.['aria-controls'] === 'string');
+  const openToggles = findAll(
+    openGroup,
+    (entry) =>
+      entry.type === 'button' &&
+      entry.props?.['data-service-advanced-toggle'] === 'keenable' &&
+      typeof entry.props?.['aria-controls'] === 'string',
+  );
   if (openToggles.length !== 1 || openToggles[0].props?.['aria-expanded'] !== true)
     throw new Error('the advanced disclosure did not report its open state');
   const controlled = findNode(tree, (entry) => entry.props?.id === openToggles[0].props?.['aria-controls']);
-  if (controlled === undefined || controlled.props?.['aria-hidden'] === true || controlled.props?.inert === true) {
+  if (
+    controlled === undefined ||
+    controlled.props?.['data-service-advanced-panel'] !== 'keenable' ||
+    controlled.props?.['aria-hidden'] === true ||
+    controlled.props?.inert === true
+  ) {
     throw new Error('the advanced disclosure did not expose its controlled body');
   }
   if (fieldAnchors(openGroup, field.key).length !== 1) throw new Error(`${field.key} did not appear after opening advanced`);
@@ -2622,6 +2661,263 @@ invariant('C638', async () => {
       }
     }
   }
+});
+
+invariant('C639', async () => {
+  const problems = [];
+  const rect = { left: 589.5, top: 110, width: 146, height: 44 };
+  const rest: HoverVisualSample = {
+    backgroundColor: 'rgba(38, 49, 72, 0.1)',
+    rect,
+    runningAnimations: 0,
+  };
+  const sequence: readonly HoverVisualSample[] = [
+    { backgroundColor: 'rgba(38, 49, 72, 0.1)', rect, runningAnimations: 1 },
+    { backgroundColor: 'rgba(38, 49, 72, 0.082)', rect, runningAnimations: 1 },
+    { backgroundColor: 'rgba(38, 49, 72, 0.06)', rect, runningAnimations: 1 },
+    { backgroundColor: 'rgba(38, 49, 72, 0.06)', rect, runningAnimations: 0 },
+    { backgroundColor: 'rgba(38, 49, 72, 0.06)', rect, runningAnimations: 0 },
+    { backgroundColor: 'rgba(38, 49, 72, 0.06)', rect, runningAnimations: 0 },
+  ];
+  const sampleAt = (index: number): HoverVisualSample => sequence[Math.min(index, sequence.length - 1)] ?? rest;
+  if (sequence[0]?.backgroundColor !== rest.backgroundColor) {
+    problems.push('the immediate hover read must still match the resting background to reproduce the 136 timing defect');
+  }
+  let frame = 0;
+  const settled = await measureHoverTransition(
+    rest,
+    () => sampleAt(frame),
+    async () => {
+      frame += 1;
+    },
+    2,
+    10,
+  );
+  if (!settled.changed || settled.hover.backgroundColor !== 'rgba(38, 49, 72, 0.06)') {
+    problems.push(`hover measurement did not reach the settled background ${JSON.stringify(settled)}`);
+  }
+  if (settled.frames < 4) problems.push(`hover measurement settled before the transition sequence ${settled.frames}`);
+  if (!settled.layoutStable) problems.push('hover measurement reported a layout shift for a stable hover target');
+  let unchangedFrames = 0;
+  const unchanged = await measureHoverTransition(
+    rest,
+    () => rest,
+    async () => {
+      unchangedFrames += 1;
+    },
+    2,
+    8,
+  );
+  if (unchanged.changed) problems.push('missing hover styling was reported as a background change');
+  if (unchangedFrames < 2) problems.push('stable-frame confirmation was skipped when no animation ran');
+  const shifted = await measureHoverTransition(
+    rest,
+    () => ({
+      backgroundColor: 'rgba(38, 49, 72, 0.06)',
+      rect: { ...rect, left: rect.left + 1 },
+      runningAnimations: 0,
+    }),
+    async () => undefined,
+    2,
+    8,
+  );
+  if (!shifted.changed || shifted.layoutStable) {
+    problems.push(`layout jump was not detected ${JSON.stringify(shifted)}`);
+  }
+  let reducedFrames = 0;
+  const reduced = await measureHoverTransition(
+    rest,
+    () => ({
+      backgroundColor: 'rgba(38, 49, 72, 0.06)',
+      rect,
+      runningAnimations: 0,
+    }),
+    async () => {
+      reducedFrames += 1;
+    },
+    2,
+    8,
+  );
+  if (!reduced.changed || reducedFrames < 2) {
+    problems.push(`reduced-motion hover did not confirm a stable frame ${JSON.stringify({ reduced, reducedFrames })}`);
+  }
+  await assert.rejects(
+    () =>
+      measureHoverTransition(
+        rest,
+        () => sequence[1] ?? rest,
+        async () => undefined,
+        2,
+        3,
+      ),
+    /did not settle/u,
+  );
+  const smokeSource = readFileSync(`${ROOT}/e2e/ui-settings.ts`, 'utf8');
+  if (!smokeSource.includes('measureHoverTransition(')) {
+    problems.push('UI Smoke hover measurement must use the transition-aware helper');
+  }
+  if (/hoverChanges\s*=\s*restingBackground\s*!==/u.test(smokeSource)) {
+    problems.push('UI Smoke still compares the hover background immediately after hover');
+  }
+  const scrollIntoViewIndex = smokeSource.indexOf('await disclosure.scrollIntoViewIfNeeded();');
+  const restingIndex =
+    scrollIntoViewIndex >= 0 ? smokeSource.indexOf('const resting = await hoverVisualSampleOf(', scrollIntoViewIndex) : -1;
+  const hoverIndex = restingIndex >= 0 ? smokeSource.indexOf('await disclosure.hover();', restingIndex) : -1;
+  const settleSource =
+    scrollIntoViewIndex >= 0 && restingIndex > scrollIntoViewIndex ? smokeSource.slice(scrollIntoViewIndex, restingIndex) : '';
+  const settleFrames = [...settleSource.matchAll(/await nextAnimationFrame\(page\);/gu)].length;
+  if (scrollIntoViewIndex < 0) {
+    problems.push('UI Smoke hover measurement must scroll the target into view before reading resting geometry');
+  }
+  if (settleFrames < 2) {
+    problems.push('UI Smoke hover measurement must wait for stable frames after scrolling and before resting geometry');
+  }
+  if (!(scrollIntoViewIndex >= 0 && restingIndex > scrollIntoViewIndex && hoverIndex > restingIndex)) {
+    problems.push('UI Smoke hover measurement must settle target position before resting sample and hover');
+  }
+  report(problems, 'hover smoke waits for real transition completion and stable frames without masking missing hover styling');
+});
+
+invariant('C640', async () => {
+  const problems = [];
+  for (const selector of ['.dshws-subgroup', '.dshws-global-advanced-body']) {
+    if (styleRuleValue(selector, 'grid-template-columns') !== 'minmax(0, 1fr)') {
+      problems.push(`${selector} must constrain its grid track to minmax(0, 1fr)`);
+    }
+  }
+  for (const [selector, property, expected] of [
+    ['.dshws-value-field > *', 'min-width', '0'],
+    ['.dshws-value-field > *', 'max-width', '100%'],
+    ['.dshws-value-field input', 'width', '100%'],
+    ['.dshws-value-field input', 'min-width', '0'],
+    ['.dshws-value-field input', 'max-width', '100%'],
+    ['.dshws-value-field p', 'max-width', '100%'],
+    ['.dshws-value-field p', 'overflow-wrap', 'anywhere'],
+    ['.dshws-page > div > :last-child:has(> button)', 'flex-wrap', 'wrap'],
+  ] as const) {
+    if (styleRuleValue(selector, property) !== expected) {
+      problems.push(`${selector} must declare ${property}: ${expected}`);
+    }
+  }
+  const page = await open();
+  let tree = await revealSetting(page, 'fetchOrder', 'auto');
+  const original = inputOf(anchorIn(tree, 'fetchOrder')).props.value;
+  assert.equal(typeof original, 'string', 'fetchOrder must expose its initial string value');
+  const longValue = `dsh138${'X'.repeat(180)}`;
+  inputOf(anchorIn(tree, 'fetchOrder')).props.onChange({ target: { value: longValue } });
+  tree = await page.settle();
+  const invalidField = anchorIn(tree, 'fetchOrder');
+  const invalidInput = inputOf(invalidField);
+  if (invalidInput.props.value !== longValue) problems.push('long invalid fetchOrder did not retain the full input value');
+  if (invalidInput.props['aria-invalid'] !== true) problems.push('long invalid fetchOrder was not marked aria-invalid');
+  const message = findNode(invalidField, (entry) => entry.props?.id === 'dsh-reach-fetchOrder-message');
+  if (message === undefined || !textOf(message).includes(longValue)) {
+    problems.push('long invalid fetchOrder did not render the full error message');
+  }
+  const undo = findNode(
+    invalidField,
+    (entry) => entry.type === 'button' && (textOf(entry) === '撤销' || textOf(entry).toLocaleLowerCase('en-US') === 'undo'),
+  );
+  if (!isClickable(undo)) {
+    problems.push('long invalid fetchOrder did not expose an operable undo button');
+  } else {
+    undo.props.onClick();
+    tree = await page.settle();
+    const restoredField = anchorIn(tree, 'fetchOrder');
+    if (inputOf(restoredField).props.value !== original) problems.push('undo did not restore the initial fetchOrder value');
+    if (inputOf(restoredField).props['aria-invalid'] !== undefined) problems.push('undo did not clear aria-invalid');
+    if (findNode(restoredField, (entry) => entry.props?.id === 'dsh-reach-fetchOrder-message') !== undefined) {
+      problems.push('undo did not clear the long error message');
+    }
+    if (saveOf(tree).props.disabled !== true) problems.push('undo left Save enabled after restoring the stored fetchOrder value');
+  }
+  const realOverflow: LongErrorGeometry = {
+    viewportWidth: 1728,
+    root: { left: 115.5, top: -735, width: 880, height: 2776, right: 995.5, bottom: 2041, scrollWidth: 1636, clientWidth: 880 },
+    field: { left: 131.5, top: 784, width: 1604.078125, height: 135, right: 1735.578125, bottom: 919 },
+    input: { left: 131.5, top: 827, width: 1604.078125, height: 34, right: 1735.578125, bottom: 861, valueLength: 186 },
+    message: {
+      left: 131.5,
+      top: 867,
+      width: 1604.078125,
+      height: 40,
+      right: 1735.578125,
+      bottom: 907,
+      scrollWidth: 1604,
+      clientWidth: 1604,
+      lineHeight: 20,
+    },
+    undo: { left: 1707.578125, top: 799, width: 28, height: 20, right: 1735.578125, bottom: 819 },
+    saveBar: { left: 115.5, top: 1993, width: 880, height: 40, right: 995.5, bottom: 2033 },
+    saveButton: { left: 937.5, top: 2001, width: 58, height: 32, right: 995.5, bottom: 2033 },
+    clipped: ['div.X_2TxG_pageBody hidden'],
+  };
+  const overflowFailures = auditLongErrorGeometry(realOverflow);
+  for (const expected of [
+    'settings root scrolls horizontally',
+    'field exceeds settings width',
+    'error message exceeds settings width',
+    'undo button exceeds settings width',
+    'content is horizontally clipped',
+  ]) {
+    if (!overflowFailures.some((failure) => failure.includes(expected))) {
+      problems.push(`136 long error geometry did not report ${expected}: ${overflowFailures.join(' | ')}`);
+    }
+  }
+  const contained: LongErrorGeometry = {
+    viewportWidth: 1728,
+    root: { left: 115.5, top: -735, width: 880, height: 2776, right: 995.5, bottom: 2041, scrollWidth: 880, clientWidth: 880 },
+    field: { left: 131.5, top: 784, width: 848, height: 155, right: 979.5, bottom: 939 },
+    input: { left: 131.5, top: 827, width: 848, height: 34, right: 979.5, bottom: 861, valueLength: 186 },
+    message: {
+      left: 131.5,
+      top: 867,
+      width: 848,
+      height: 40,
+      right: 979.5,
+      bottom: 907,
+      scrollWidth: 848,
+      clientWidth: 848,
+      lineHeight: 20,
+    },
+    undo: { left: 951.5, top: 799, width: 28, height: 20, right: 979.5, bottom: 819 },
+    saveBar: { left: 115.5, top: 1993, width: 880, height: 40, right: 995.5, bottom: 2033 },
+    saveButton: { left: 937.5, top: 2001, width: 58, height: 32, right: 995.5, bottom: 2033 },
+    clipped: [],
+  };
+  assert.deepEqual(auditLongErrorGeometry(contained), [], 'contained long error geometry must pass the audit');
+  const smokeSource = readFileSync(`${ROOT}/e2e/ui-settings.ts`, 'utf8');
+  if (typeof checkLongErrorContainment !== 'function' || !smokeSource.includes('checkLongErrorContainment(')) {
+    problems.push('UI Smoke must run the long error containment check through the public settings page');
+  }
+  report(problems, 'long unbroken errors stay inside the settings width, wrap readably and undo restores the initial value');
+});
+
+invariant('C641', async () => {
+  const problems = [];
+  const markWidth = styleRuleValue('.dshws-checks label span:has(> svg)', 'width');
+  const markHeight = styleRuleValue('.dshws-checks label span:has(> svg)', 'height');
+  const iconWidth = styleRuleValue('.dshws-checks label svg', 'width');
+  const iconHeight = styleRuleValue('.dshws-checks label svg', 'height');
+  if (markWidth !== '14px' || markHeight !== '14px') {
+    problems.push(`panel checkbox mark must center a 14px icon, actual ${String(markWidth)}x${String(markHeight)}`);
+  }
+  if (iconWidth !== '14px' || iconHeight !== '14px') {
+    problems.push(`panel checkbox icon must use 14px, actual ${String(iconWidth)}x${String(iconHeight)}`);
+  }
+  const page = await open();
+  const tree = await revealSetting(page, 'fallbackFailureClasses');
+  const checks = findNode(
+    tree,
+    (entry) => typeof entry.props?.className === 'string' && entry.props.className.split(/\s+/u).includes('dshws-checks'),
+  );
+  if (checks === undefined) {
+    problems.push('panel checkbox group must remain identifiable by .dshws-checks');
+  } else {
+    const boxes = findAll(checks, (entry) => entry.type === 'input' && entry.props?.type === 'checkbox');
+    if (boxes.length === 0) problems.push('panel checkbox group must render native checkboxes');
+  }
+  report(problems, 'panel-local checkbox styling reuses the host sprite at 14px without global pollution');
 });
 
 invariant('C584', async () => {

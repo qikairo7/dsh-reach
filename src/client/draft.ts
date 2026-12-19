@@ -294,13 +294,15 @@ export function createDraft(scope: ConfigForm) {
     undo(key: string) {
       if (!staged.delete(key)) return;
       if (staged.size === 0) baselineRevision = undefined;
+      if (saveFailureKind !== 'credentials') saveFailureKind = null;
       announce(key);
     },
     discard() {
-      if (staged.size === 0 && keyEdits.size === 0) return;
+      if (staged.size === 0 && keyEdits.size === 0 && saveFailureKind === null) return;
       staged.clear();
       keyEdits.clear();
       baselineRevision = undefined;
+      saveFailureKind = null;
       announce();
     },
     async save() {

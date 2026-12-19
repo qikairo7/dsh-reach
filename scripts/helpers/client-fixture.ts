@@ -348,6 +348,7 @@ interface SettingsValueFieldProps {
   id: string;
   label: string;
   hint?: string;
+  help?: { label: string; content: string };
   text: string;
   overridden: boolean;
   invalid: boolean;
@@ -446,7 +447,7 @@ interface DisclosureRowProps {
   children?: unknown;
 }
 
-function createPrimitivesStubs() {
+function createPrimitivesStubs(helpOpenIds: Set<string> = new Set()) {
   const h = (type: string, props: FixtureProps | null | undefined, ...children: unknown[]): VirtualNode => ({
     type,
     props: props ?? {},
@@ -496,6 +497,7 @@ function createPrimitivesStubs() {
     id,
     label,
     hint,
+    help,
     text,
     overridden,
     invalid,
@@ -507,11 +509,28 @@ function createPrimitivesStubs() {
     onReset,
     numeric,
     placeholder,
-  }: SettingsValueFieldProps) =>
-    h(
+  }: SettingsValueFieldProps) => {
+    const helpOpen = helpOpenIds.has(id);
+    const helpId = `${id}-help`;
+    const messageId = `${id}-message`;
+    const hasMessage = hasValueMessage(invalid, hint);
+    const describedBy = [hasMessage ? messageId : '', helpOpen ? helpId : ''].filter(Boolean).join(' ');
+    return h(
       'div',
       { 'data-control': 'value' },
       h('label', { htmlFor: id }, label),
+      help === undefined
+        ? null
+        : h('button', {
+            type: 'button',
+            'aria-label': help.label,
+            'aria-expanded': helpOpen,
+            'aria-controls': helpId,
+            onClick: () => {
+              if (helpOpenIds.has(id)) helpOpenIds.delete(id);
+              else helpOpenIds.add(id);
+            },
+          }),
       overridden
         ? h('span', { 'data-overridden': true }, overriddenLabel, h('button', { type: 'button', disabled, onClick: onReset }, resetLabel))
         : null,
@@ -522,14 +541,18 @@ function createPrimitivesStubs() {
         value: text,
         placeholder: placeholder ?? '',
         disabled,
+        ...(invalid === true ? { 'aria-invalid': true } : {}),
+        'aria-describedby': describedBy || undefined,
         onChange: (event) => {
           const value = event.target.value;
           assert(value !== undefined);
           onEdit(value);
         },
       }),
-      hasValueMessage(invalid, hint) ? h('p', { 'data-invalid': invalid === true }, invalid ? invalidLabel : hint) : null,
+      hasMessage ? h('p', { id: messageId, 'data-invalid': invalid === true }, invalid ? invalidLabel : hint) : null,
+      help !== undefined && helpOpen ? h('div', { id: helpId, role: 'region', 'aria-label': help.label }, help.content) : null,
     );
+  };
 
   const SettingsSecretField = ({ id, label, hint, text, disabled, onEdit, configured, stateLabel }: SettingsSecretFieldProps) =>
     h(
@@ -1054,7 +1077,8 @@ export async function openSettingsPage(options: ClientFixtureOptions = {}): Prom
   if (definition === undefined) throw new Error('client definition did not load');
   const fake = createFakeReact();
   const harness = createFakeCtx(options);
-  const primitives = options.primitives ?? createPrimitivesStubs();
+  const helpOpenIds = new Set<string>();
+  const primitives = options.primitives ?? createPrimitivesStubs(helpOpenIds);
   const plugin = definition.factory(createFakeRequire(fake.React, primitives));
   plugin.apply(harness.ctx);
   const page = harness.pages[0]?.component;
@@ -1076,6 +1100,7 @@ export async function openSettingsPage(options: ClientFixtureOptions = {}): Prom
 
     async remount() {
       fake.reset();
+      helpOpenIds.clear();
       state.tree = await fake.renderUntilSettled(page);
       return state.tree;
     },

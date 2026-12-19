@@ -5,6 +5,7 @@ export interface BehaviorPage {
   readonly waitForFunction: Page['waitForFunction'];
   readonly mouse: Pick<Page['mouse'], 'click'>;
   readonly keyboard: Pick<Page['keyboard'], 'press'>;
+  readonly setViewportSize: Page['setViewportSize'];
 }
 
 export interface UiBehaviorCheckResult {
@@ -14,11 +15,112 @@ export interface UiBehaviorCheckResult {
   readonly observations: readonly Record<string, unknown>[];
 }
 
+export interface HoverVisualSample {
+  readonly backgroundColor: string;
+  readonly rect: {
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly runningAnimations: number;
+}
+
+export interface HoverTransitionResult {
+  readonly changed: boolean;
+  readonly layoutStable: boolean;
+  readonly frames: number;
+  readonly rest: HoverVisualSample;
+  readonly hover: HoverVisualSample;
+}
+
+export interface EvaluationBridgeTarget {
+  addInitScript(script: { content: string }): Promise<unknown>;
+}
+
+export interface EvaluationContextFactory<Options, Context extends EvaluationBridgeTarget> {
+  newContext(options?: Options): Promise<Context>;
+}
+
+export const TSX_EVALUATION_BRIDGE_SOURCE =
+  'Object.defineProperty(globalThis, "__name", { value: function (target) { return target; }, configurable: true, writable: true });';
+
+export async function installTsxEvaluationBridge(context: EvaluationBridgeTarget): Promise<void> {
+  await context.addInitScript({ content: TSX_EVALUATION_BRIDGE_SOURCE });
+}
+
+export async function createSettingsContext<Options, Context extends EvaluationBridgeTarget>(
+  browser: EvaluationContextFactory<Options, Context>,
+  options?: Options,
+): Promise<Context> {
+  const context = await browser.newContext(options);
+  await installTsxEvaluationBridge(context);
+  return context;
+}
+
+function sameHoverRect(left: HoverVisualSample['rect'], right: HoverVisualSample['rect']): boolean {
+  return (
+    Math.abs(left.left - right.left) <= 0.5 &&
+    Math.abs(left.top - right.top) <= 0.5 &&
+    Math.abs(left.width - right.width) <= 0.5 &&
+    Math.abs(left.height - right.height) <= 0.5
+  );
+}
+
+function hoverVisualKey(sample: HoverVisualSample): string {
+  return `${sample.backgroundColor}|${sample.rect.left}|${sample.rect.top}|${sample.rect.width}|${sample.rect.height}`;
+}
+
+export async function measureHoverTransition(
+  rest: HoverVisualSample,
+  read: () => HoverVisualSample | Promise<HoverVisualSample>,
+  nextFrame: () => Promise<void>,
+  stableFrames = 2,
+  maxFrames = 120,
+): Promise<HoverTransitionResult> {
+  let current = await read();
+  let lastKey = hoverVisualKey(current);
+  let stable = 0;
+  for (let frame = 1; frame <= maxFrames; frame += 1) {
+    await nextFrame();
+    current = await read();
+    const key = hoverVisualKey(current);
+    if (current.runningAnimations === 0 && key === lastKey) stable += 1;
+    else stable = 0;
+    lastKey = key;
+    if (current.runningAnimations === 0 && stable >= stableFrames) {
+      return {
+        changed: current.backgroundColor !== rest.backgroundColor,
+        layoutStable: sameHoverRect(rest.rect, current.rect),
+        frames: frame,
+        rest,
+        hover: current,
+      };
+    }
+  }
+  throw new Error(`hover visual state did not settle within ${maxFrames} frames`);
+}
+
 interface Rect {
   readonly left: number;
   readonly top: number;
   readonly width: number;
   readonly height: number;
+}
+interface LayoutBox extends Rect {
+  readonly right: number;
+  readonly bottom: number;
+}
+export interface LongErrorGeometry {
+  readonly viewportWidth: number;
+  readonly root: LayoutBox & { readonly scrollWidth: number; readonly clientWidth: number };
+  readonly field: LayoutBox;
+  readonly input: LayoutBox & { readonly valueLength: number };
+  readonly message: LayoutBox & { readonly scrollWidth: number; readonly clientWidth: number; readonly lineHeight: number };
+  readonly undo: LayoutBox;
+  readonly saveBar: LayoutBox;
+  readonly saveButton: LayoutBox;
+  readonly clipped: readonly string[];
 }
 interface NodeList<T> extends Iterable<T> {
   readonly length: number;
@@ -27,6 +129,11 @@ interface NodeList<T> extends Iterable<T> {
 interface Style {
   readonly display: string;
   readonly visibility: string;
+  readonly opacity: string;
+  readonly fontSize: string;
+  readonly fontWeight: string;
+  readonly fontFamily: string;
+  readonly lineHeight: string;
   readonly overflowX: string;
   readonly overflowY: string;
 }
@@ -37,6 +144,9 @@ interface ElementLike {
   readonly textContent: string | null;
   readonly hidden: boolean;
   readonly disabled: boolean;
+  readonly scrollWidth: number;
+  readonly clientWidth: number;
+  readonly value?: string;
   scrollTop: number;
   readonly scrollHeight: number;
   readonly clientHeight: number;
@@ -51,12 +161,18 @@ interface ElementLike {
   getAnimations(options?: { readonly subtree?: boolean }): readonly { readonly playState: string }[];
   focus(options?: { readonly preventScroll?: boolean }): void;
   contains(other: ElementLike | null): boolean;
+  dispatchEvent(event: DispatchEventLike): boolean;
+}
+
+interface DispatchEventLike {
+  readonly type: string;
 }
 
 interface DocumentLike {
   readonly activeElement: ElementLike | null;
   querySelector(selector: string): ElementLike | null;
   querySelectorAll(selector: string): NodeList<ElementLike>;
+  getElementById(id: string): ElementLike | null;
   elementFromPoint(x: number, y: number): ElementLike | null;
   elementsFromPoint(x: number, y: number): NodeList<ElementLike>;
 }
@@ -70,6 +186,7 @@ interface WindowLike {
 declare const document: DocumentLike;
 declare const window: WindowLike;
 declare function getComputedStyle(element: ElementLike): Style;
+declare const Event: { new (type: string, init?: { readonly bubbles?: boolean }): DispatchEventLike };
 
 interface Hit {
   readonly selector: string;
@@ -84,14 +201,29 @@ interface Hit {
   readonly hidden: boolean;
   readonly disabled: boolean;
   readonly inert: boolean;
+  readonly ariaHidden: boolean;
   readonly label: string;
   readonly display: string;
   readonly visibility: string;
+  readonly opacity: string;
+  readonly role: string | null;
+  readonly saveFailure: boolean;
+  readonly rootContains: boolean;
+  readonly fontSize: string;
+  readonly fontWeight: string;
+  readonly fontFamily: string;
+  readonly lineHeight: string;
 }
 
 interface Expectation {
   readonly visible: readonly string[];
   readonly hidden: readonly string[];
+}
+
+interface NumericDescriptionState {
+  readonly id: string;
+  readonly text: string;
+  readonly visible: boolean;
 }
 
 const ADVANCED_TOGGLE = '[aria-controls="dsh-reach-advanced"]';
@@ -115,6 +247,11 @@ function brief(hit: Hit | null): Record<string, unknown> | null {
     checked: hit.checked,
     disabled: hit.disabled,
     label: hit.label,
+    rootContains: hit.rootContains,
+    fontSize: hit.fontSize,
+    fontWeight: hit.fontWeight,
+    fontFamily: hit.fontFamily,
+    lineHeight: hit.lineHeight,
   };
 }
 
@@ -140,16 +277,62 @@ function done(name: string, failures: string[], observations: Record<string, unk
   return result;
 }
 
+export function auditLongErrorGeometry(geometry: LongErrorGeometry): readonly string[] {
+  const failures: string[] = [];
+  const tolerance = 0.5;
+  if (geometry.viewportWidth <= 0 || geometry.root.width <= 0 || geometry.root.height <= 0) {
+    failures.push('viewport or settings root has no measurable width');
+  }
+  if (geometry.root.left < -tolerance || geometry.root.right > geometry.viewportWidth + tolerance) {
+    failures.push(
+      `settings root exceeds viewport: left=${geometry.root.left} right=${geometry.root.right} viewport=${geometry.viewportWidth}`,
+    );
+  }
+  if (geometry.root.scrollWidth > geometry.root.clientWidth + 1) {
+    failures.push(`settings root scrolls horizontally: scrollWidth=${geometry.root.scrollWidth} clientWidth=${geometry.root.clientWidth}`);
+  }
+  const leftBoundary = Math.max(0, geometry.root.left);
+  const rightBoundary = Math.min(geometry.viewportWidth, geometry.root.right);
+  const boxes: readonly [string, LayoutBox][] = [
+    ['field', geometry.field],
+    ['input', geometry.input],
+    ['error message', geometry.message],
+    ['undo button', geometry.undo],
+    ['save bar', geometry.saveBar],
+    ['save button', geometry.saveButton],
+  ];
+  for (const [label, box] of boxes) {
+    if (box.width <= 0 || box.height <= 0) failures.push(`${label} has no measurable box: ${JSON.stringify(box)}`);
+    if (box.left < leftBoundary - tolerance || box.right > rightBoundary + tolerance) {
+      failures.push(`${label} exceeds settings width: left=${box.left} right=${box.right} bounds=${leftBoundary}-${rightBoundary}`);
+    }
+    if (box.left < -tolerance || box.right > geometry.viewportWidth + tolerance) {
+      failures.push(`${label} exceeds viewport: left=${box.left} right=${box.right} viewport=${geometry.viewportWidth}`);
+    }
+  }
+  if (geometry.input.valueLength <= 0) failures.push('long input value was not retained');
+  if (geometry.message.scrollWidth > geometry.message.clientWidth + 1) {
+    failures.push(
+      `error message scrolls horizontally: scrollWidth=${geometry.message.scrollWidth} clientWidth=${geometry.message.clientWidth}`,
+    );
+  }
+  if (geometry.message.height <= geometry.message.lineHeight + tolerance) {
+    failures.push(`long error message did not wrap: height=${geometry.message.height} lineHeight=${geometry.message.lineHeight}`);
+  }
+  if (geometry.clipped.length > 0) failures.push(`content is horizontally clipped by ancestors: ${geometry.clipped.join(', ')}`);
+  return failures;
+}
+
 async function frames(page: BehaviorPage, count = 2): Promise<void> {
   await page.evaluate(
     (total) =>
       new Promise<void>((resolve) => {
         let remaining = total;
-        const step = () => {
+        function step(): void {
           remaining -= 1;
           if (remaining <= 0) resolve();
           else window.requestAnimationFrame(step);
-        };
+        }
         window.requestAnimationFrame(step);
       }),
     count,
@@ -224,9 +407,18 @@ async function inspect(page: BehaviorPage, selector: string, scope: 'root' | 'do
           hidden: target.hidden,
           disabled: target.disabled || target.hasAttribute('disabled') || target.getAttribute('aria-disabled') === 'true',
           inert: target.closest('[inert]') !== null,
+          ariaHidden: target.closest('[aria-hidden="true"]') !== null,
           label: (target.textContent ?? target.getAttribute('aria-label') ?? '').trim().slice(0, 80),
           display: style.display,
           visibility: style.visibility,
+          opacity: style.opacity,
+          role: target.getAttribute('role'),
+          saveFailure: target.hasAttribute('data-save-failure'),
+          rootContains: root !== null && root.contains(target),
+          fontSize: style.fontSize,
+          fontWeight: style.fontWeight,
+          fontFamily: style.fontFamily,
+          lineHeight: style.lineHeight,
         };
       });
     },
@@ -665,6 +857,758 @@ async function collapseAdvanced(page: BehaviorPage, failures: string[], observat
   ) {
     failures.push(`global advanced collapse failed ${JSON.stringify({ settled, collapsed })}`);
   }
+}
+
+export async function checkSaveConflictInActionArea(page: BehaviorPage): Promise<UiBehaviorCheckResult> {
+  const failures: string[] = [];
+  const observations: Record<string, unknown>[] = [];
+  await ready(page);
+  await frames(page);
+  const messages = await inspect(page, '[data-save-failure], [role="alert"]');
+  const message = messages[0] ?? null;
+  observations.push({
+    name: 'save-conflict-message',
+    count: messages.length,
+    message: brief(message),
+    role: message?.role ?? null,
+    saveFailure: message?.saveFailure ?? false,
+  });
+  if (messages.length !== 1) failures.push(`real save conflict message count expected 1 actual ${messages.length}`);
+  if (message === null || message.role !== 'alert' || !message.saveFailure) {
+    failures.push(`save conflict message must be role=alert with data-save-failure ${JSON.stringify(brief(message))}`);
+  }
+  if (
+    message === null ||
+    message.label === '' ||
+    message.rect.width <= 0 ||
+    message.rect.height <= 0 ||
+    message.hidden ||
+    message.inert ||
+    message.ariaHidden ||
+    message.display === 'none' ||
+    message.visibility !== 'visible' ||
+    Number(message.opacity) <= 0 ||
+    !message.within ||
+    !message.hitOwn
+  ) {
+    failures.push(`save conflict message is not visibly in viewport ${JSON.stringify(brief(message))}`);
+  }
+  const action = await inspectOne(page, SAVE_BUTTON, 'document');
+  observations.push({ name: 'save-action', action: brief(action) });
+  if (!clickable(action)) failures.push(`save action is not visibly reachable ${JSON.stringify(brief(action))}`);
+  if (message !== null && action !== null) {
+    const gap = Math.max(
+      action.rect.top - (message.rect.top + message.rect.height),
+      message.rect.top - (action.rect.top + action.rect.height),
+      0,
+    );
+    const tolerance = Math.max(action.rect.height, message.rect.height) * 2;
+    observations.push({ name: 'save-conflict-adjacency', gap, tolerance });
+    if (gap > tolerance) failures.push(`save conflict message is not adjacent to save action: gap=${gap} tolerance=${tolerance}`);
+  }
+  return done('save-conflict-action-area', failures, observations);
+}
+
+export async function checkConflictUndoClearsFailure(page: BehaviorPage): Promise<UiBehaviorCheckResult> {
+  const failures: string[] = [];
+  const observations: Record<string, unknown>[] = [];
+  const fieldSelector = '[data-field="fastMaxFallbacks"]';
+  const expectedValue = '5';
+  await ready(page);
+  const beforeFailures = await inspect(page, '[data-save-failure]');
+  const beforeAlerts = await inspect(page, '[role="alert"][data-save-failure]');
+  const beforeSave = await inspectOne(page, SAVE_BUTTON, 'document');
+  observations.push({
+    name: 'conflict-before-undo',
+    failures: beforeFailures.map(brief),
+    alerts: beforeAlerts.map(brief),
+    save: brief(beforeSave),
+  });
+  if (beforeFailures.length !== 1 || beforeAlerts.length !== 1) {
+    failures.push(`real conflict before undo expected one failure and one alert actual ${beforeFailures.length}/${beforeAlerts.length}`);
+  }
+  if (!clickable(beforeSave)) failures.push(`save action is not enabled before conflict undo ${JSON.stringify(brief(beforeSave))}`);
+  if (!(await scroll(page, fieldSelector))) failures.push('conflict field could not be scrolled into view for undo');
+  await frames(page);
+  const undoButtons = (await inspect(page, `${fieldSelector} button`)).filter(
+    (hit) => hit.label.includes('撤销') || hit.label.toLocaleLowerCase('en-US').includes('undo'),
+  );
+  const undo = undoButtons[0] ?? null;
+  observations.push({ name: 'conflict-undo-control', count: undoButtons.length, undo: brief(undo) });
+  if (undoButtons.length !== 1) failures.push(`conflict field undo count expected 1 actual ${undoButtons.length}`);
+  if (!(await safeClick(page, undo, 'conflict field undo', failures))) {
+    return done('conflict-undo-clears-failure', failures, observations);
+  }
+  const settled = await timed(() =>
+    page.waitForFunction(
+      ({ targetField, targetValue }) => {
+        const input = document.querySelector(`${targetField} input`);
+        const save = document.querySelector('.dshws-page > div > :last-child:has(> button) > button');
+        return (
+          document.querySelectorAll('[data-save-failure]').length === 0 &&
+          document.querySelectorAll('[role="alert"][data-save-failure]').length === 0 &&
+          save?.disabled === true &&
+          input?.value === targetValue
+        );
+      },
+      { targetField: fieldSelector, targetValue: expectedValue },
+      { timeout: 4000 },
+    ),
+  );
+  const after = await page.evaluate((targetField) => {
+    const input = document.querySelector(`${targetField} input`);
+    const save = document.querySelector('.dshws-page > div > :last-child:has(> button) > button');
+    return {
+      failureCount: document.querySelectorAll('[data-save-failure]').length,
+      alertFailureCount: document.querySelectorAll('[role="alert"][data-save-failure]').length,
+      saveDisabled: save?.disabled ?? null,
+      inputValue: input?.value ?? null,
+    };
+  }, fieldSelector);
+  observations.push({ name: 'conflict-after-undo', settled, ...after });
+  if (
+    !settled ||
+    after.failureCount !== 0 ||
+    after.alertFailureCount !== 0 ||
+    after.saveDisabled !== true ||
+    after.inputValue !== expectedValue
+  ) {
+    failures.push(`conflict undo did not clear failure and restore stored value ${JSON.stringify({ settled, after })}`);
+  }
+  return done('conflict-undo-clears-failure', failures, observations);
+}
+
+export async function checkLongErrorContainment(page: BehaviorPage): Promise<UiBehaviorCheckResult> {
+  const previous = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  await page.setViewportSize({ width: 1728, height: 980 });
+  try {
+    return await runLongErrorContainment(page);
+  } finally {
+    await page.setViewportSize(previous);
+  }
+}
+
+async function runLongErrorContainment(page: BehaviorPage): Promise<UiBehaviorCheckResult> {
+  const failures: string[] = [];
+  const observations: Record<string, unknown>[] = [];
+  const fieldSelector = '[data-field="fetchOrder"]';
+  const longValue = `dsh138${'X'.repeat(180)}`;
+  const isUndoLabel = (label: string) => label.includes('撤销') || label.toLocaleLowerCase('en-US').includes('undo');
+  await ready(page);
+  if (!(await ensureAdvanced(page, failures))) return done('long-error-containment', failures, observations);
+  if (!(await ensureCard(page, 'routing', failures))) return done('long-error-containment', failures, observations);
+  if (!(await scroll(page, fieldSelector))) {
+    failures.push('fetchOrder could not be scrolled into view');
+    return done('long-error-containment', failures, observations);
+  }
+  await frames(page);
+  const initial = await page.evaluate((targetSelector) => {
+    const field = document.querySelector('[data-page="settings"]')?.querySelector(targetSelector) ?? null;
+    const input = field?.querySelector('input') ?? null;
+    return {
+      present: field !== null && input !== null,
+      hidden: field?.hidden ?? true,
+      length: input?.value?.length ?? 0,
+      value: input?.value ?? '',
+    };
+  }, fieldSelector);
+  observations.push({
+    name: 'long-error-initial',
+    present: initial.present,
+    hidden: initial.hidden,
+    length: initial.length,
+  });
+  if (!initial.present || initial.hidden || initial.length === 0) {
+    failures.push(`fetchOrder input was not ready for a long invalid value ${JSON.stringify({ ...initial, value: undefined })}`);
+    return done('long-error-containment', failures, observations);
+  }
+  const edited = await page.evaluate(
+    ({ targetSelector, nextValue }) => {
+      const input = document.querySelector('[data-page="settings"]')?.querySelector(`${targetSelector} input`) ?? null;
+      if (input === null) return false;
+      const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value');
+      if (descriptor === undefined || typeof descriptor.set !== 'function') return false;
+      descriptor.set.call(input, nextValue);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    },
+    { targetSelector: fieldSelector, nextValue: longValue },
+  );
+  const marked =
+    edited &&
+    (await timed(() =>
+      page.waitForFunction(
+        ({ targetSelector, expectedLength }) => {
+          const field = document.querySelector('[data-page="settings"]')?.querySelector(targetSelector) ?? null;
+          const input = field?.querySelector('input') ?? null;
+          const message = field?.querySelector('p[id$="-message"]') ?? null;
+          const save = document.querySelector('.dshws-page > div > :last-child:has(> button) > button');
+          const undoPresent = [...(field?.querySelectorAll('button') ?? [])].some((button) => {
+            const label = (button.textContent ?? '').trim().toLocaleLowerCase('en-US');
+            return label.includes('撤销') || label.includes('undo');
+          });
+          return (
+            input?.getAttribute('aria-invalid') === 'true' &&
+            (input.value?.length ?? 0) === expectedLength &&
+            message !== null &&
+            (message.textContent?.length ?? 0) > expectedLength &&
+            undoPresent &&
+            save?.disabled === true
+          );
+        },
+        { targetSelector: fieldSelector, expectedLength: longValue.length },
+        { timeout: 5000 },
+      ),
+    ));
+  observations.push({ name: 'long-error-marked', edited, marked, length: longValue.length });
+  if (!marked) failures.push('long unbroken fetchOrder did not expose its invalid input, full error, undo and disabled save');
+  if (await scroll(page, fieldSelector)) await frames(page);
+  const geometry = await page.evaluate((targetSelector): LongErrorGeometry | null => {
+    const tolerance = 0.5;
+    const boxOf = (node: ElementLike): LayoutBox => {
+      const rect = node.getBoundingClientRect();
+      return {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        right: rect.left + rect.width,
+        bottom: rect.top + rect.height,
+      };
+    };
+    const describe = (node: ElementLike): string => {
+      const tag = node.tagName.toLowerCase();
+      const classes = String(node.className).trim().split(/\s+/u).filter(Boolean).slice(0, 2).join('.');
+      return classes === '' ? tag : `${tag}.${classes}`;
+    };
+    const horizontalClippers = (node: ElementLike): string[] => {
+      const result: string[] = [];
+      const nodeBox = boxOf(node);
+      let ancestor = node.parentElement;
+      while (ancestor !== null && result.length < 4) {
+        const style = getComputedStyle(ancestor);
+        const ancestorBox = boxOf(ancestor);
+        if (
+          style.overflowX !== 'visible' &&
+          (nodeBox.left < ancestorBox.left - tolerance || nodeBox.right > ancestorBox.right + tolerance)
+        ) {
+          result.push(`${describe(ancestor)} ${style.overflowX}`);
+        }
+        ancestor = ancestor.parentElement;
+      }
+      return result;
+    };
+    const root = document.querySelector('[data-page="settings"]');
+    const field = root?.querySelector(targetSelector) ?? null;
+    const input = field?.querySelector('input') ?? null;
+    const message = field?.querySelector('p[id$="-message"]') ?? null;
+    const undo = [...(field?.querySelectorAll('button') ?? [])].find((button) => {
+      const label = (button.textContent ?? '').trim().toLocaleLowerCase('en-US');
+      return label.includes('撤销') || label.includes('undo');
+    });
+    const saveBar = document.querySelector('.dshws-page > div > :last-child:has(> button)');
+    const saveButton = saveBar?.querySelector('button') ?? null;
+    if (
+      root === null ||
+      field === null ||
+      input === null ||
+      message === null ||
+      undo === undefined ||
+      saveBar === null ||
+      saveButton === null
+    ) {
+      return null;
+    }
+    const lineHeight = Number.parseFloat(getComputedStyle(message).lineHeight);
+    const clipped = [...new Set([field, input, message, undo, saveBar, saveButton].flatMap((node) => horizontalClippers(node)))];
+    return {
+      viewportWidth: window.innerWidth,
+      root: { ...boxOf(root), scrollWidth: root.scrollWidth, clientWidth: root.clientWidth },
+      field: boxOf(field),
+      input: { ...boxOf(input), valueLength: input.value?.length ?? 0 },
+      message: {
+        ...boxOf(message),
+        scrollWidth: message.scrollWidth,
+        clientWidth: message.clientWidth,
+        lineHeight: Number.isFinite(lineHeight) && lineHeight > 0 ? lineHeight : 20,
+      },
+      undo: boxOf(undo),
+      saveBar: boxOf(saveBar),
+      saveButton: boxOf(saveButton),
+      clipped,
+    };
+  }, fieldSelector);
+  if (geometry === null) {
+    failures.push('long error geometry could not be measured');
+  } else {
+    if (geometry.viewportWidth !== 1728) {
+      failures.push(`long error viewport expected 1728 actual ${geometry.viewportWidth}`);
+    }
+    const audit = auditLongErrorGeometry(geometry);
+    observations.push({ name: 'long-error-geometry', geometry, audit });
+    failures.push(...audit.map((failure) => `long error: ${failure}`));
+  }
+  await scroll(page, 'bottom');
+  await frames(page);
+  const saveBar = await inspectOne(page, FOOTER, 'document');
+  const saveButton = await inspectOne(page, SAVE_BUTTON, 'document');
+  observations.push({ name: 'long-error-save-bar', saveBar: brief(saveBar), saveButton: brief(saveButton) });
+  if (
+    saveBar === null ||
+    saveButton === null ||
+    !saveBar.within ||
+    !saveButton.within ||
+    !saveButton.hitOwn ||
+    saveBar.display === 'none' ||
+    saveBar.visibility !== 'visible' ||
+    saveButton.display === 'none' ||
+    saveButton.visibility !== 'visible'
+  ) {
+    failures.push(`save bar is not visibly contained ${JSON.stringify({ saveBar: brief(saveBar), saveButton: brief(saveButton) })}`);
+  }
+  if (saveButton === null || saveButton.disabled !== true) {
+    failures.push(`invalid long fetchOrder must keep save disabled ${JSON.stringify(brief(saveButton))}`);
+  }
+  await scroll(page, fieldSelector);
+  await frames(page);
+  const undoButtons = (await inspect(page, `${fieldSelector} button`)).filter((hit) => isUndoLabel(hit.label));
+  const undo = undoButtons[0] ?? null;
+  observations.push({ name: 'long-error-undo-control', count: undoButtons.length, undo: brief(undo) });
+  if (undoButtons.length !== 1) failures.push(`long error undo count expected 1 actual ${undoButtons.length}`);
+  if (undo !== null && !clickable(undo)) {
+    failures.push(`long error undo is not visibly reachable ${JSON.stringify(brief(undo))}`);
+  }
+  const focused = await page.evaluate((targetSelector) => {
+    const field = document.querySelector('[data-page="settings"]')?.querySelector(targetSelector) ?? null;
+    const button = [...(field?.querySelectorAll('button') ?? [])].find((candidate) => {
+      const label = (candidate.textContent ?? '').trim().toLocaleLowerCase('en-US');
+      return label.includes('撤销') || label.includes('undo');
+    });
+    if (button === undefined || button.disabled) return false;
+    button.focus({ preventScroll: true });
+    return document.activeElement === button;
+  }, fieldSelector);
+  let restored = false;
+  if (!focused) {
+    failures.push('long error undo could not be focused for keyboard activation');
+  } else {
+    await page.keyboard.press('Enter');
+    restored = await timed(() =>
+      page.waitForFunction(
+        ({ targetSelector, initialValue }) => {
+          const field = document.querySelector('[data-page="settings"]')?.querySelector(targetSelector) ?? null;
+          const input = field?.querySelector('input') ?? null;
+          const message = field?.querySelector('p[id$="-message"]') ?? null;
+          const save = document.querySelector('.dshws-page > div > :last-child:has(> button) > button');
+          const undoCount = [...(field?.querySelectorAll('button') ?? [])].filter((button) => {
+            const label = (button.textContent ?? '').trim().toLocaleLowerCase('en-US');
+            return label.includes('撤销') || label.includes('undo');
+          }).length;
+          return (
+            input?.value === initialValue &&
+            input.getAttribute('aria-invalid') !== 'true' &&
+            message === null &&
+            undoCount === 0 &&
+            save?.disabled === true
+          );
+        },
+        { targetSelector: fieldSelector, initialValue: initial.value },
+        { timeout: 5000 },
+      ),
+    );
+  }
+  const after = await page.evaluate(
+    ({ targetSelector, initialValue }) => {
+      const field = document.querySelector('[data-page="settings"]')?.querySelector(targetSelector) ?? null;
+      const input = field?.querySelector('input') ?? null;
+      const save = document.querySelector('.dshws-page > div > :last-child:has(> button) > button');
+      const undoCount = [...(field?.querySelectorAll('button') ?? [])].filter((button) => {
+        const label = (button.textContent ?? '').trim().toLocaleLowerCase('en-US');
+        return label.includes('撤销') || label.includes('undo');
+      }).length;
+      return {
+        inputMatchesInitial: input?.value === initialValue,
+        ariaInvalid: input?.getAttribute('aria-invalid') ?? null,
+        messagePresent: field?.querySelector('p[id$="-message"]') !== null,
+        undoCount,
+        saveDisabled: save?.disabled ?? null,
+      };
+    },
+    { targetSelector: fieldSelector, initialValue: initial.value },
+  );
+  observations.push({ name: 'long-error-after-undo', focused, restored, ...after });
+  if (
+    !restored ||
+    !after.inputMatchesInitial ||
+    after.ariaInvalid !== null ||
+    after.messagePresent ||
+    after.undoCount !== 0 ||
+    after.saveDisabled !== true
+  ) {
+    failures.push(`long error undo did not restore the initial value ${JSON.stringify({ focused, restored, after })}`);
+  }
+  return done('long-error-containment', failures, observations);
+}
+
+async function readNumericHelpState(page: BehaviorPage, field: string, helpId: string, expectedErrors: readonly NumericDescriptionState[]) {
+  return page.evaluate(
+    ({ fieldKey, helpControlsId, errorDescriptions }) => {
+      const container = document.querySelector('[data-page="settings"]')?.querySelector(`[data-field="${fieldKey}"]`) ?? null;
+      const input = container?.querySelector('input') ?? null;
+      const help =
+        [...(container?.querySelectorAll('button[aria-controls][aria-expanded]') ?? [])].find((node) =>
+          (node.getAttribute('aria-controls') ?? '').trim().split(/\s+/u).includes(helpControlsId),
+        ) ?? null;
+      const region = helpControlsId === '' ? null : document.getElementById(helpControlsId);
+      const rect = region?.getBoundingClientRect() ?? null;
+      const style = region === null ? null : getComputedStyle(region);
+      const center = rect === null ? null : { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const hit = center === null ? null : document.elementFromPoint(center.x, center.y);
+      const within =
+        rect !== null &&
+        rect.left >= 0 &&
+        rect.top >= 0 &&
+        rect.left + rect.width <= window.innerWidth &&
+        rect.top + rect.height <= window.innerHeight;
+      const hitOwn = region !== null && hit !== null && (hit === region || region.contains(hit));
+      const ariaHidden = region !== null && region.closest('[aria-hidden="true"]') !== null;
+      const described = (input?.getAttribute('aria-describedby') ?? '').split(/\s+/u).filter(Boolean);
+      const descriptions = described.map((name) => {
+        const target = document.getElementById(name);
+        const targetRect = target?.getBoundingClientRect() ?? null;
+        const targetStyle = target === null ? null : getComputedStyle(target);
+        return {
+          id: name,
+          text: (target?.textContent ?? '').trim(),
+          visible:
+            target !== null &&
+            target.closest('[hidden],[inert],[aria-hidden="true"]') === null &&
+            targetRect !== null &&
+            targetRect.width > 0 &&
+            targetRect.height > 0 &&
+            targetStyle !== null &&
+            targetStyle.display !== 'none' &&
+            targetStyle.visibility === 'visible' &&
+            Number(targetStyle.opacity) > 0,
+        };
+      });
+      const errorLinked =
+        errorDescriptions.length === 1 &&
+        errorDescriptions.every((expected) => {
+          const actual = descriptions.find((item) => item.id === expected.id);
+          return actual !== undefined && actual.visible && actual.text !== '' && actual.text === expected.text;
+        });
+      const regionVisible =
+        region !== null &&
+        region.getAttribute('role') === 'region' &&
+        region.closest('[hidden],[inert],[aria-hidden="true"]') === null &&
+        rect !== null &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style !== null &&
+        style.display !== 'none' &&
+        style.visibility === 'visible' &&
+        Number(style.opacity) > 0 &&
+        within &&
+        hitOwn;
+      return {
+        helpFound: help !== null,
+        expanded: help?.getAttribute('aria-expanded') === 'true',
+        ariaInvalid: input?.getAttribute('aria-invalid') ?? null,
+        regionFound: region !== null && region.getAttribute('role') === 'region',
+        regionNamed: (region?.getAttribute('aria-label') ?? '').trim() !== '',
+        regionTextLength: (region?.textContent ?? '').trim().length,
+        regionWithin: within,
+        regionHitOwn: hitOwn,
+        regionOpacity: style?.opacity ?? null,
+        regionAriaHidden: ariaHidden,
+        regionVisible,
+        descriptionLinked: helpControlsId !== '' && described.includes(helpControlsId),
+        errorLinked,
+      };
+    },
+    { fieldKey: field, helpControlsId: helpId, errorDescriptions: expectedErrors },
+  );
+}
+export async function checkNumericFieldHelp(page: BehaviorPage, field = 'fastMaxFallbacks'): Promise<UiBehaviorCheckResult> {
+  const failures: string[] = [];
+  const observations: Record<string, unknown>[] = [];
+  await ready(page);
+  const fieldSelector = `[data-field="${field}"]`;
+  if (!(await scroll(page, fieldSelector))) failures.push(`field ${field} could not be scrolled into view`);
+  await frames(page);
+  const initial = await page.evaluate((fieldKey) => {
+    const clean = (value: string | null): string =>
+      String(value ?? '')
+        .replace(/\s+/gu, ' ')
+        .trim();
+    const container = document.querySelector('[data-page="settings"]')?.querySelector(`[data-field="${fieldKey}"]`) ?? null;
+    const input = container?.querySelector('input') ?? null;
+    const inputId = input?.getAttribute('id') ?? '';
+    const labels =
+      input === null
+        ? []
+        : [...document.querySelectorAll('label')].filter(
+            (label) => (inputId !== '' && label.getAttribute('for') === inputId) || label.contains(input),
+          );
+    const label = labels[0] ?? null;
+    const labelText = clean(label?.textContent ?? '')
+      .replace(/[：:]+$/u, '')
+      .trim();
+    const helpButtons =
+      container === null || labelText === ''
+        ? []
+        : [...container.querySelectorAll('button[aria-label]')].filter((node) =>
+            clean(node.getAttribute('aria-label') ?? '').includes(labelText),
+          );
+    const help = helpButtons[0] ?? null;
+    const helpName = clean(help?.getAttribute('aria-label') ?? '');
+    const helpControls = (help?.getAttribute('aria-controls') ?? '').trim().split(/\s+/u).filter(Boolean);
+    const helpControlsId = helpControls[0] ?? '';
+    const described = (input?.getAttribute('aria-describedby') ?? '').split(/\s+/u).filter(Boolean);
+    const errorId = inputId === '' ? '' : `${inputId}-message`;
+    const errorTarget = errorId === '' ? null : document.getElementById(errorId);
+    const descriptionVisible = (target: ElementLike | null): boolean => {
+      if (target === null) return false;
+      const rect = target.getBoundingClientRect();
+      const style = getComputedStyle(target);
+      return (
+        target.closest('[hidden],[inert],[aria-hidden="true"]') === null &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style.display !== 'none' &&
+        style.visibility === 'visible' &&
+        Number(style.opacity) > 0
+      );
+    };
+    const errorDescriptions =
+      errorId !== '' && described.includes(errorId)
+        ? [
+            {
+              id: errorId,
+              text: (errorTarget?.textContent ?? '').trim(),
+              visible: descriptionVisible(errorTarget),
+            },
+          ]
+        : [];
+    const labelRect = label?.getBoundingClientRect() ?? null;
+    const helpRect = help?.getBoundingClientRect() ?? null;
+    const sameRow =
+      labelRect !== null &&
+      helpRect !== null &&
+      Math.min(labelRect.top + labelRect.height, helpRect.top + helpRect.height) - Math.max(labelRect.top, helpRect.top) > 0 &&
+      Math.abs(labelRect.top + labelRect.height / 2 - (helpRect.top + helpRect.height / 2)) <=
+        Math.max(labelRect.height, helpRect.height) * 0.5;
+    return {
+      labelCount: labels.length,
+      labelTextLength: labelText.length,
+      helpCount: helpButtons.length,
+      helpNamedForField: helpName !== '' && helpName.includes(labelText),
+      sameRow,
+      ariaInvalid: input?.getAttribute('aria-invalid') ?? null,
+      expanded: help?.getAttribute('aria-expanded') ?? null,
+      hasControls: help?.hasAttribute('aria-controls') === true,
+      hasExpanded: help?.hasAttribute('aria-expanded') === true,
+      helpControlsCount: helpControls.length,
+      helpControlsId,
+      helpDescribed: helpControlsId !== '' && described.includes(helpControlsId),
+      inputId,
+      errorId,
+      errorDescriptions,
+    };
+  }, field);
+  observations.push({ name: 'numeric-field-help-layout', initial });
+  const layoutOk =
+    initial.labelCount === 1 &&
+    initial.labelTextLength > 0 &&
+    initial.helpCount === 1 &&
+    initial.helpNamedForField &&
+    initial.sameRow &&
+    initial.ariaInvalid === 'true' &&
+    initial.expanded === 'false' &&
+    initial.hasControls &&
+    initial.hasExpanded &&
+    initial.helpControlsCount === 1 &&
+    initial.helpControlsId !== '' &&
+    !initial.helpDescribed &&
+    initial.inputId !== '' &&
+    initial.errorId === `${initial.inputId}-message` &&
+    initial.errorId !== initial.helpControlsId &&
+    initial.errorDescriptions.length === 1 &&
+    initial.errorDescriptions.every((target) => target.id === initial.errorId && target.text !== '' && target.visible);
+  if (!layoutOk) {
+    failures.push(`numeric field help layout invalid ${JSON.stringify(initial)}`);
+    return done('numeric-field-help', failures, observations);
+  }
+  const escapedHelpId = initial.helpControlsId.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+  const helpSelector = `${fieldSelector} button[aria-controls="${escapedHelpId}"]`;
+  if (!(await focusSelector(page, helpSelector))) {
+    failures.push('field help button is not keyboard-focusable');
+    return done('numeric-field-help', failures, observations);
+  }
+  await page.keyboard.press('Enter');
+  const opened = await timed(() =>
+    page.waitForFunction(
+      (targetSelector) =>
+        document.querySelector('[data-page="settings"]')?.querySelector(targetSelector)?.getAttribute('aria-expanded') === 'true',
+      helpSelector,
+      { timeout: 4000 },
+    ),
+  );
+  if (!opened) {
+    failures.push('field help content did not open from keyboard Enter');
+    return done('numeric-field-help', failures, observations);
+  }
+  await frames(page);
+  const openState = await readNumericHelpState(page, field, initial.helpControlsId, initial.errorDescriptions);
+  observations.push({ name: 'numeric-field-help-open', ...openState });
+  const openOk =
+    openState.helpFound &&
+    openState.expanded &&
+    openState.regionFound &&
+    openState.regionNamed &&
+    openState.regionTextLength > 0 &&
+    openState.regionVisible &&
+    openState.descriptionLinked &&
+    openState.errorLinked &&
+    openState.ariaInvalid === initial.ariaInvalid;
+  if (!openOk) failures.push(`numeric field help open state invalid ${JSON.stringify(openState)}`);
+  await focusSelector(page, helpSelector);
+  await page.keyboard.press('Enter');
+  const closed = await timed(() =>
+    page.waitForFunction(
+      (targetSelector) =>
+        document.querySelector('[data-page="settings"]')?.querySelector(targetSelector)?.getAttribute('aria-expanded') === 'false',
+      helpSelector,
+      { timeout: 4000 },
+    ),
+  );
+  if (!closed) {
+    failures.push('field help content did not close from keyboard Enter');
+    return done('numeric-field-help', failures, observations);
+  }
+  await frames(page);
+  const closedState = await readNumericHelpState(page, field, initial.helpControlsId, initial.errorDescriptions);
+  observations.push({ name: 'numeric-field-help-closed', ...closedState });
+  if (
+    !closedState.helpFound ||
+    closedState.expanded ||
+    closedState.regionVisible ||
+    closedState.descriptionLinked ||
+    !closedState.errorLinked ||
+    closedState.ariaInvalid !== initial.ariaInvalid
+  ) {
+    failures.push(`numeric field help closed state invalid ${JSON.stringify(closedState)}`);
+  }
+  return done('numeric-field-help', failures, observations);
+}
+
+export async function checkNonValueHelpTypography(page: BehaviorPage): Promise<UiBehaviorCheckResult> {
+  const failures: string[] = [];
+  const observations: Record<string, unknown>[] = [];
+  await ready(page);
+  const helpSelector = '[data-field="searchMode"] button.dshws-help';
+  const helpButtons = await inspect(page, helpSelector);
+  observations.push({ name: 'non-value-help-control', count: helpButtons.length, help: brief(helpButtons[0] ?? null) });
+  if (helpButtons.length !== 1) failures.push(`non-value field help count expected 1 actual ${helpButtons.length}`);
+  if ((await clickSelector(page, helpSelector, 'non-value field help', failures)) === null) {
+    return done('non-value-help-typography', failures, observations);
+  }
+  const opened = await timed(() =>
+    page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('[role="tooltip"]')].some((node) => {
+          const style = getComputedStyle(node);
+          const rect = node.getBoundingClientRect();
+          return (
+            node.closest('[hidden],[inert],[aria-hidden="true"]') === null &&
+            rect.width > 0 &&
+            rect.height > 0 &&
+            style.display !== 'none' &&
+            style.visibility === 'visible' &&
+            Number(style.opacity) > 0
+          );
+        }),
+      undefined,
+      { timeout: 4000 },
+    ),
+  );
+  await frames(page);
+  const pageTypography = await page.evaluate(() => {
+    const root = document.querySelector('[data-page="settings"]');
+    return { fontFamily: root === null ? null : getComputedStyle(root).fontFamily };
+  });
+  const visibleTooltips = (await inspect(page, '[role="tooltip"]', 'document')).filter(
+    (hit) =>
+      hit.hidden === false &&
+      hit.inert === false &&
+      hit.ariaHidden === false &&
+      hit.display !== 'none' &&
+      hit.visibility === 'visible' &&
+      Number(hit.opacity) > 0 &&
+      hit.rect.width > 0 &&
+      hit.rect.height > 0,
+  );
+  const tooltip = visibleTooltips[0];
+  observations.push({
+    name: 'non-value-help-open',
+    opened,
+    pageFontFamily: pageTypography.fontFamily,
+    visibleCount: visibleTooltips.length,
+    tooltip: tooltip === undefined ? null : brief(tooltip),
+  });
+  if (!opened) failures.push('non-value field help did not expose a visible role=tooltip');
+  if (visibleTooltips.length !== 1) failures.push(`visible non-value help tooltip count expected 1 actual ${visibleTooltips.length}`);
+  if (tooltip === undefined) {
+    failures.push('visible non-value help tooltip is missing');
+  } else {
+    if (!tooltip.rootContains) failures.push('non-value help tooltip is outside the .dshws-page subtree');
+    if (tooltip.fontSize !== '14px') failures.push(`non-value help font-size expected 14px actual ${tooltip.fontSize}`);
+    if (tooltip.fontWeight !== '500') failures.push(`non-value help font-weight expected 500 actual ${tooltip.fontWeight}`);
+    if (tooltip.lineHeight !== '20px') failures.push(`non-value help line-height expected 20px actual ${tooltip.lineHeight}`);
+    if (pageTypography.fontFamily === null || tooltip.fontFamily !== pageTypography.fontFamily) {
+      failures.push(`non-value help font-family mismatch page=${String(pageTypography.fontFamily)} tooltip=${tooltip.fontFamily}`);
+    }
+    if (!tooltip.within) failures.push(`non-value help tooltip is outside the viewport ${JSON.stringify(brief(tooltip))}`);
+    if (!tooltip.hitOwn) failures.push(`non-value help tooltip center is occluded ${JSON.stringify(brief(tooltip))}`);
+  }
+  await page.keyboard.press('Escape');
+  await frames(page);
+  const closed = await timed(() =>
+    page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('[role="tooltip"]')].every((node) => {
+          const style = getComputedStyle(node);
+          const rect = node.getBoundingClientRect();
+          return (
+            node.closest('[hidden],[inert],[aria-hidden="true"]') !== null ||
+            rect.width === 0 ||
+            rect.height === 0 ||
+            style.display === 'none' ||
+            style.visibility !== 'visible' ||
+            Number(style.opacity) <= 0
+          );
+        }),
+      undefined,
+      { timeout: 4000 },
+    ),
+  );
+  const closedTooltips = (await inspect(page, '[role="tooltip"]', 'document')).filter(
+    (hit) =>
+      hit.hidden === false &&
+      hit.inert === false &&
+      hit.ariaHidden === false &&
+      hit.display !== 'none' &&
+      hit.visibility === 'visible' &&
+      Number(hit.opacity) > 0 &&
+      hit.rect.width > 0 &&
+      hit.rect.height > 0,
+  );
+  observations.push({ name: 'non-value-help-closed', closed, visibleCount: closedTooltips.length });
+  if (!closed || closedTooltips.length !== 0) {
+    failures.push(`non-value field help did not close from Escape ${JSON.stringify({ closed, visibleCount: closedTooltips.length })}`);
+  }
+  return done('non-value-help-typography', failures, observations);
 }
 
 export async function checkFetchModeMenuAccess(page: BehaviorPage): Promise<UiBehaviorCheckResult> {

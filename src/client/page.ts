@@ -608,7 +608,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           key: 'help',
           label: t(fieldHintKey(row.key)),
           side: 'top',
-          portal: true,
+          portal: false,
           openOnClick: true,
           maxWidth: 320,
         },
@@ -688,15 +688,16 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         h('div', { className: 'dshws-field-control' }, control),
       );
 
-    const valueField = (row: SettingsRow, stripPrefix = '') =>
-      h(
+    const valueField = (row: SettingsRow, stripPrefix = '') => {
+      const label = labelOf(row, stripPrefix);
+      return h(
         'div',
         { ...fieldProps(row), className: 'dshws-value-field' },
-        h('div', { className: 'dshws-field-title' }, helpButton(row)),
         h(UI.SettingsValueField, {
           id: `dsh-reach-${row.key}`,
-          label: labelOf(row, stripPrefix),
+          label,
           hint: undefined,
+          help: { label: t('fieldHelp', { name: label }), content: t(fieldHintKey(row.key)) },
           text: String(draft.field(row.key).value ?? ''),
           overridden: draft.field(row.key).draft,
           overriddenLabel: t('unsaved'),
@@ -709,6 +710,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           onReset: () => draft.undo(row.key),
         }),
       );
+    };
 
     const menuField = (row: SettingsRow, stripPrefix = '') => {
       const state = draft.field(row.key);
@@ -799,7 +801,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       });
       return h(
         'section',
-        { className: 'dshws-primary', 'data-card': 'quick', 'aria-label': t('quickTitle') },
+        { key: 'primary-settings', className: 'dshws-primary', 'data-card': 'quick', 'aria-label': t('quickTitle') },
         h(
           'div',
           { className: 'dshws-primary-field dshws-mode-field', ...fieldProps(rowOf('searchMode')) },
@@ -1377,7 +1379,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         ordered[0];
       return h(
         'section',
-        { className: 'dshws-services', 'data-card': 'backends' },
+        { key: 'services', className: 'dshws-services', 'data-card': 'backends' },
         h(
           'div',
           { className: 'dshws-services-head' },
@@ -1424,7 +1426,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       );
       return h(
         'section',
-        { className: 'dshws-advanced' },
+        { key: 'advanced-settings', className: 'dshws-advanced' },
         h(
           'button',
           {
@@ -1558,6 +1560,8 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
                 },
                 t(keyConflict === 'unreadable' ? 'keyConflictUnreadable' : 'keyChangedElsewhere'),
               ),
+          services(),
+          advancedSettings(),
           draft.failureKind === null
             ? null
             : h(
@@ -1570,8 +1574,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
                 },
                 saveFailureText(),
               ),
-          services(),
-          advancedSettings(),
         ].filter((node) => node !== null),
       }),
     );

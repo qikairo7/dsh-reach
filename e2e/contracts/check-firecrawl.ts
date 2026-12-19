@@ -262,7 +262,48 @@ async function firecrawlKeyWording() {
     fetch: async () => Response.json({ ok: true }),
   });
   const tree = await selectBackend(page, 'firecrawl');
-  assert.ok(JSON.stringify(tree).includes(en.hFirecrawlApiKeyEnv));
+  const field = findNode(tree, (entry) => entry.props['data-field'] === 'firecrawlApiKeyEnv');
+  assert.ok(field);
+  const inputId = 'dsh-reach-firecrawlApiKeyEnv';
+  const helpId = `${inputId}-help`;
+  const helpLabel = en.fieldHelp.replace('{name}', en.fFirecrawlApiKeyEnv);
+  const input = findNode(field, (entry) => entry.type === 'input' && entry.props.id === inputId);
+  assert.ok(input);
+  assert.ok(
+    !String(input.props['aria-describedby'] ?? '')
+      .split(/\s+/u)
+      .includes(helpId),
+  );
+  const helpButton = findNode(field, (entry) => entry.type === 'button' && entry.props['aria-controls'] === helpId);
+  assert.ok(helpButton);
+  assert.equal(helpButton.props['aria-label'], helpLabel);
+  assert.equal(helpButton.props['aria-expanded'], false);
+  assert.equal(
+    findNode(field, (entry) => entry.props.id === helpId),
+    undefined,
+  );
+  const onClick = helpButton.props.onClick;
+  assert.ok(onClick);
+  onClick();
+  const expandedTree = await page.settle();
+  const expandedField = findNode(expandedTree, (entry) => entry.props['data-field'] === 'firecrawlApiKeyEnv');
+  assert.ok(expandedField);
+  const expandedButton = findNode(expandedField, (entry) => entry.type === 'button' && entry.props['aria-controls'] === helpId);
+  assert.ok(expandedButton);
+  assert.equal(expandedButton.props['aria-label'], helpLabel);
+  assert.equal(expandedButton.props['aria-expanded'], true);
+  const region = findNode(expandedField, (entry) => entry.props.id === helpId);
+  assert.ok(region);
+  assert.equal(region.props.role, 'region');
+  assert.equal(region.props['aria-label'], helpLabel);
+  assert.ok(textOf(region).includes(en.hFirecrawlApiKeyEnv));
+  const expandedInput = findNode(expandedField, (entry) => entry.type === 'input' && entry.props.id === inputId);
+  assert.ok(expandedInput);
+  assert.ok(
+    String(expandedInput.props['aria-describedby'] ?? '')
+      .split(/\s+/u)
+      .includes(helpId),
+  );
 }
 
 async function keyedFirecrawl() {
