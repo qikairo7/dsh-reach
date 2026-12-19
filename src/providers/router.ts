@@ -397,6 +397,7 @@ export class AutoSearchProvider {
         signal: requestSignal,
         deadlineSignal: deadline,
         maxAttempts: 1 + Math.min(settings.fastMaxFallbacks ?? 1, 1),
+        countAttemptedSkips: true,
         weak: WEAK_SEARCH,
       });
     } else {

@@ -249,6 +249,37 @@ const providerCalls = (calls: readonly RecordedCall[], provider: PrepaidProvider
 const balanceCalls = (calls: readonly RecordedCall[], provider: PrepaidProvider) =>
   callsTo(calls, provider.balancePath, provider.balanceHost);
 
+const publicSearchFailure = async (search: WebSearchProvider, query: string) => {
+  try {
+    await search.search({ query, maxResults: 3 });
+    return undefined;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && typeof error.code === 'string') {
+      return { code: error.code, message: error.message };
+    }
+    throw error;
+  }
+};
+
+const expectAttemptedSearchFailure = async (
+  search: WebSearchProvider,
+  provider: PrepaidProvider,
+  query: string,
+  label: string,
+  status: number,
+) => {
+  const failure = await publicSearchFailure(search, query);
+  ok(failure !== undefined, `${label} must fail after the provider request`);
+  equal(failure.code, 'WEB_PROVIDER_ERROR', `${label} must surface WEB_PROVIDER_ERROR`);
+  ok(failure.message.includes(`${provider.id} search failed (HTTP ${status})`), `${label} must report the transmitted provider failure`);
+  ok(
+    !/not configured|credential missing|no providers configured|no request was sent|WEB_PROVIDER_UNAVAILABLE|WEB_PROVIDER_CREDENTIAL_MISSING|未发送|未配置/iu.test(
+      failure.message,
+    ),
+    `${label} must not claim the request was unsent or unconfigured`,
+  );
+};
+
 const keyedChecksFor = (provider: PrepaidProvider): CheckEntry[] => [
   [
     `P1:${provider.id}`,
@@ -274,11 +305,14 @@ const keyedChecksFor = (provider: PrepaidProvider): CheckEntry[] => [
     `P2:${provider.id}`,
     async () => {
       await withHarness({ provider, keyed: true, balance: 0, businessStatus: 402 }, async ({ search, fetch, calls }) => {
-        const searchResult = await search.search({ query: 'server 402 search', maxResults: 3 });
-        equal(searchResult.sources[0]?.url, 'https://fallback.example/result', 'server 402 search must use the next provider');
+        await expectAttemptedSearchFailure(search, provider, 'server 402 search', 'server 402 search', 402);
         equal(balanceCalls(calls, provider).length, 0, 'server 402 search must not query the billing endpoint');
-        equal(providerCalls(calls, provider, 'search').length, 1, 'server 402 search must call the provider once before cooling down');
-        equal(callsTo(calls, '/v2/search').length, 1, 'server 402 search must fall through to the next provider');
+        equal(providerCalls(calls, provider, 'search').length, 1, 'server 402 search must call the provider endpoint once');
+        equal(
+          callsTo(calls, '/v2/search').length,
+          0,
+          'server 402 search must stop after the attempted request consumes the fast search budget',
+        );
         const beforeFetch = calls.length;
         const fetchResult = await fetch.fetch({ url: FETCH_URL });
         ok(fetchResult.body.content.includes('Fallback page'), 'server 402 fetch must use the next provider');
@@ -287,7 +321,7 @@ const keyedChecksFor = (provider: PrepaidProvider): CheckEntry[] => [
         equal(providerCalls(fetchCalls, provider, 'fetch').length, 1, 'server 402 fetch must call the provider once before cooling down');
         equal(callsTo(fetchCalls, '/v2/scrape').length, 1, 'server 402 fetch must fall through to the next provider');
       });
-      return 'server 402 cools the key and uses the next provider';
+      return 'server 402 search stops after the attempted request while fetch uses the next provider';
     },
   ],
   [
@@ -295,11 +329,14 @@ const keyedChecksFor = (provider: PrepaidProvider): CheckEntry[] => [
     async () => {
       for (const status of [402, 429]) {
         await withHarness({ provider, keyed: true, balance: 0, businessStatus: status }, async ({ search, calls }) => {
-          const searchResult = await search.search({ query: 'no credit search', maxResults: 3 });
-          equal(searchResult.sources[0]?.url, 'https://fallback.example/result', `${status} search must use the next provider`);
+          await expectAttemptedSearchFailure(search, provider, 'no credit search', `${status} search`, status);
           equal(balanceCalls(calls, provider).length, 0, `${status} search must not query the billing endpoint`);
           equal(providerCalls(calls, provider, 'search').length, 1, `${status} search must call the provider endpoint once`);
-          equal(callsTo(calls, '/v2/search').length, 1, `${status} search must fall through to the next provider`);
+          equal(
+            callsTo(calls, '/v2/search').length,
+            0,
+            `${status} search must stop after the attempted request consumes the fast search budget`,
+          );
         });
         await withHarness({ provider, keyed: true, balance: 0, businessStatus: status }, async ({ fetch, calls }) => {
           const fetchResult = await fetch.fetch({ url: FETCH_URL });
@@ -309,7 +346,7 @@ const keyedChecksFor = (provider: PrepaidProvider): CheckEntry[] => [
           equal(callsTo(calls, '/v2/scrape').length, 1, `${status} fetch must fall through to the next provider`);
         });
       }
-      return '402 and 429 server failures fall back to the next provider';
+      return '402 and 429 search stop after the attempted request while fetch falls back to the next provider';
     },
   ],
   [

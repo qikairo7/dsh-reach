@@ -77,6 +77,7 @@ interface RunOptions<Request, Result> {
   weak?: WeakPolicy<Result>;
   deadlineSignal?: AbortSignal;
   maxAttempts?: number;
+  countAttemptedSkips?: boolean;
 }
 
 export function providerCapabilityEnabled(settings: object, name: string, capability: Capability): boolean {
@@ -288,7 +289,16 @@ export class ProviderRunner<Request, Result> {
     }
   }
 
-  async run({ capability, order, request, signal, weak, deadlineSignal, maxAttempts }: RunOptions<Request, Result>): Promise<Result> {
+  async run({
+    capability,
+    order,
+    request,
+    signal,
+    weak,
+    deadlineSignal,
+    maxAttempts,
+    countAttemptedSkips,
+  }: RunOptions<Request, Result>): Promise<Result> {
     const allowed = allowedFailureClasses(this.settings());
     const attempts: string[] = [];
     const tried: string[] = [];
@@ -319,7 +329,10 @@ export class ProviderRunner<Request, Result> {
       } catch (error) {
         if (error instanceof ProviderSkipError) {
           attempts.push(error.reason);
-          if (error.failure?.attempted === true) calledFailure = true;
+          if (error.failure?.attempted === true) {
+            calledFailure = true;
+            if (countAttemptedSkips === true) realAttempts += 1;
+          }
           continue;
         }
         realAttempts += 1;

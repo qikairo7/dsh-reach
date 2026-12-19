@@ -882,6 +882,125 @@ invariant('C626', async () => {
     assert.equal(anysearchCalls.length, 1, 'AnySearch free fallback is attempted once');
     assert.equal(transport.calls.length, 3, 'called-rejection fallback sends no unexpected request');
   }
+
+  const anysearchResult = 'https://anysearch.example/fast-fallback';
+  const keenableResult = 'https://keenable.example/fast-fallback';
+  type FastSearchCase = 'missing-key' | 'zero-wallet' | 'cap-zero' | 'cap-one-allowed' | 'cap-one-limit';
+  let fastSearchCase: FastSearchCase = 'missing-key';
+  const transport = createTransport((url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === 'agent.tinyfish.ai' && parsed.pathname === '/v1/wallet') {
+      return jsonResponse({ available_balance: fastSearchCase === 'zero-wallet' ? 0 : 12, currency: 'USD' });
+    }
+    if (parsed.hostname === 'api.search.tinyfish.ai') return jsonResponse({ error: 'synthetic upstream rejection' }, 401);
+    if (parsed.hostname === 'api.anysearch.com') {
+      if (fastSearchCase === 'cap-one-limit') return jsonResponse({ error: 'synthetic upstream server failure' }, 500);
+      return jsonResponse({
+        code: 0,
+        data: {
+          results: [{ title: 'Fast fallback result', url: anysearchResult, snippet: 'synthetic fast search result' }],
+        },
+      });
+    }
+    if (parsed.hostname === 'api.keenable.ai' && fastSearchCase === 'cap-one-limit') {
+      return jsonResponse({
+        results: [{ title: 'Fast fallback result', url: keenableResult, snippet: 'synthetic fast search result' }],
+      });
+    }
+    throw new Error(`fast fallback transport received an unexpected request for ${fastSearchCase}: ${parsed.hostname}${parsed.pathname}`);
+  });
+
+  const fastSearchHost = (reference: string, cap: number, fallbacks: readonly string[], key?: string) => {
+    const configured = providerConfig('tinyfish', reference);
+    for (const id of fallbacks) {
+      const enabledKey = settingKeyByPath.get(`${id}.enabled`);
+      assert.ok(enabledKey !== undefined, `${id} fast search enabled setting must exist`);
+      configured[enabledKey] = true;
+    }
+    configured.fastMaxFallbacks = cap;
+    configured.defaultSearchOrder = ['tinyfish', ...fallbacks];
+    configured.chineseSearchOrder = ['tinyfish', ...fallbacks];
+    return autoSearchOf(
+      mountPlugin({
+        config: configured,
+        credentials: { resolve: async (name) => (name === reference && key !== undefined ? { value: key } : undefined) },
+      }),
+    );
+  };
+
+  const runFastSearch = async (name: FastSearchCase, autoSearch: ReturnType<typeof autoSearchOf>, query: string) => {
+    fastSearchCase = name;
+    const start = transport.calls.length;
+    const observedCalls = () => transport.calls.slice(start).map((call) => new URL(call.url).hostname);
+    try {
+      const result = await autoSearch({ query });
+      return { result: 'success', sources: result.sources.map((source) => source.url), calls: observedCalls() };
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && typeof error.code === 'string' && error.code.startsWith('WEB_')) {
+        return { result: error.code, sources: [], calls: observedCalls() };
+      }
+      throw error;
+    }
+  };
+
+  const actual = await withTransport(transport, async () => {
+    const missingKey = await runFastSearch(
+      'missing-key',
+      fastSearchHost(syntheticReference('FAST_SEARCH_MISSING'), 0, ['anysearch']),
+      'fast fallback missing key',
+    );
+    const zeroWallet = await runFastSearch(
+      'zero-wallet',
+      fastSearchHost(syntheticReference('FAST_SEARCH_WALLET'), 0, ['anysearch'], syntheticSecret('FAST_SEARCH_WALLET_KEY', markers)),
+      'fast fallback zero wallet',
+    );
+    const capZero = await runFastSearch(
+      'cap-zero',
+      fastSearchHost(syntheticReference('FAST_SEARCH_CAP_ZERO'), 0, ['anysearch'], syntheticSecret('FAST_SEARCH_CAP_ZERO_KEY', markers)),
+      'fast fallback cap zero',
+    );
+    const capOneAllowed = await runFastSearch(
+      'cap-one-allowed',
+      fastSearchHost(
+        syntheticReference('FAST_SEARCH_CAP_ONE_ALLOWED'),
+        1,
+        ['anysearch'],
+        syntheticSecret('FAST_SEARCH_CAP_ONE_ALLOWED_KEY', markers),
+      ),
+      'fast fallback cap one allowed',
+    );
+    const capOneLimit = await runFastSearch(
+      'cap-one-limit',
+      fastSearchHost(
+        syntheticReference('FAST_SEARCH_CAP_ONE_LIMIT'),
+        1,
+        ['anysearch', 'keenable'],
+        syntheticSecret('FAST_SEARCH_CAP_ONE_LIMIT_KEY', markers),
+      ),
+      'fast fallback cap one limit',
+    );
+    return { missingKey, zeroWallet, capZero, capOneAllowed, capOneLimit };
+  });
+
+  assert.deepEqual(
+    actual,
+    {
+      missingKey: { result: 'success', sources: [anysearchResult], calls: ['api.anysearch.com'] },
+      zeroWallet: { result: 'success', sources: [anysearchResult], calls: ['agent.tinyfish.ai', 'api.anysearch.com'] },
+      capZero: { result: 'WEB_PROVIDER_ERROR', sources: [], calls: ['agent.tinyfish.ai', 'api.search.tinyfish.ai'] },
+      capOneAllowed: {
+        result: 'success',
+        sources: [anysearchResult],
+        calls: ['agent.tinyfish.ai', 'api.search.tinyfish.ai', 'api.anysearch.com'],
+      },
+      capOneLimit: {
+        result: 'WEB_PROVIDER_ERROR',
+        sources: [],
+        calls: ['agent.tinyfish.ai', 'api.search.tinyfish.ai', 'api.anysearch.com'],
+      },
+    },
+    'fast search fallback outcomes must match the independent call counts, order and sources',
+  );
 });
 
 invariant('C628', async () => {
