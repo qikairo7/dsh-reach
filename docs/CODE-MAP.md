@@ -201,4 +201,5 @@
 |e2e/ui-footer.mjs|checkSettingsFooterOcclusion|（无）|
 |e2e/ui-menu.mjs|checkSettingsMenuOverflow|（无）|
 |e2e/ui-motion.mjs|checkSettingsMotionAndVisibility|（无）|
-|e2e/ui-settings.ts|（无）|scripts/verify-live/shared.ts|
+|e2e/ui-settings-behavior.ts|BehaviorPage、UiBehaviorCheckResult、checkFetchModeMenuAccess、checkVisibleControlsAndSaveBar、checkHiddenFieldConsistency|（无）|
+|e2e/ui-settings.ts|（无）|e2e/ui-settings-behavior.ts、scripts/verify-live/shared.ts|

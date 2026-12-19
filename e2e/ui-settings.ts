@@ -3,6 +3,12 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium, type Page } from 'playwright';
 import { evidenceLine, redact } from '../scripts/verify-live/shared.ts';
+import {
+  checkFetchModeMenuAccess,
+  checkHiddenFieldConsistency,
+  checkVisibleControlsAndSaveBar,
+  type UiBehaviorCheckResult,
+} from './ui-settings-behavior.ts';
 
 interface BrowserElement {
   readonly className: string;
@@ -522,6 +528,34 @@ try {
   const page = await context.newPage();
   await gotoLogin(page);
   await enterSettings(page);
+
+  const behaviorContext = await browser.newContext({
+    locale: 'zh-CN',
+    viewport: { width: 1728, height: 980 },
+  });
+  const runBehaviorGroup = async (label: string, file: string, run: (page: Page) => Promise<UiBehaviorCheckResult>): Promise<void> => {
+    let current: Page | undefined;
+    try {
+      current = await behaviorContext.newPage();
+      const active = current;
+      await gotoLogin(active);
+      await enterSettings(active);
+      await runSmokeGroup(active, label, file, async () => (await run(active)).passed);
+    } catch (error) {
+      results.push(false);
+      console.log(`${label}：失败（${safeMessage(error)}）`);
+      if (current !== undefined) await screenshot(current, file);
+    } finally {
+      await closeQuietly(current);
+    }
+  };
+  try {
+    await runBehaviorGroup('丑 抓取模式菜单可点击', 'ui-smoke-fail-l.png', checkFetchModeMenuAccess);
+    await runBehaviorGroup('寅 可见控件与保存栏', 'ui-smoke-fail-m.png', checkVisibleControlsAndSaveBar);
+    await runBehaviorGroup('卯 隐藏字段与收起状态', 'ui-smoke-fail-n.png', checkHiddenFieldConsistency);
+  } finally {
+    await behaviorContext.close().catch(() => undefined);
+  }
 
   const smokeA = async () => {
     const surface = await page.evaluate(() => {
@@ -1219,4 +1253,4 @@ try {
   await browser.close();
 }
 
-process.exitCode = results.every(Boolean) && results.length === 11 ? 0 : 1;
+process.exitCode = results.every(Boolean) && results.length === 14 ? 0 : 1;
