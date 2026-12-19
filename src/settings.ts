@@ -5,6 +5,15 @@ import { DEFAULT_SEARCH_ORDERS } from './roles.ts';
 
 export const MAX_KEY_REFS = 8;
 const NETWORK_MODES: readonly string[] = ['auto', 'direct', 'host'];
+const CREDENTIAL_REFERENCE_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+
+export type CredentialReferenceKind = 'blank' | 'valid' | 'invalid';
+
+export function credentialReferenceKind(value: string): CredentialReferenceKind {
+  const name = value.trim();
+  if (name === '') return 'blank';
+  return CREDENTIAL_REFERENCE_PATTERN.test(name) ? 'valid' : 'invalid';
+}
 
 const isFailureClass = (value: string): value is FailureClass => FAILURE_CLASSES.some((known) => known === value);
 

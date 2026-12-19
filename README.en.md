@@ -132,7 +132,7 @@ See the [configuration reference](https://github.com/qikairo7/dsh-reach/blob/mai
 - Automatic search uses only paths that meet free, keyed, or positive prepaid-balance rules. When an anonymous allowance runs out, a service rate-limits the request, or authentication fails, the source exits in route order. Automatic search does not switch to a paid call.
 - Query text goes to the services that run the search and may enter a cache. Do not put private addresses, keys, or other secrets in a query.
 - Cloud fetch accepts public URLs only. Private, local, and reserved addresses, domains that resolve to those addresses, and links with credentials or signatures stay on the local machine.
-- If a cloud source returns a login wall, challenge page, empty application shell, or a failed status, the fetch fails. DSH-Reach does not try another cloud source to bypass that response.
+- When a target site requires a login or human verification, or returns HTTP 401 or 403, the fetch stops and the URL is not sent to another cloud service. If a fetch returns very little body text or an empty shell, or if a cloud service itself has an authentication failure or rate-limits the request, DSH-Reach decides whether to try another available source according to the fetch mode and fallback rules.
 - `DSH_WEB_HTTP_ALLOW_PRIVATE` affects direct fetch for debugging only. It does not grant cloud access. Do not enable it for normal use.
 - Page titles, excerpts, bodies, and source links are external data. DSH-Reach treats them as text and does not execute instructions in page content.
 - The DSH profile must provide `@deepseek-ai/dsh-tool-web`, either directly or through a standard bundle. Otherwise, the host does not expose `web_search` and `web_fetch`.

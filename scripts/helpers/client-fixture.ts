@@ -34,6 +34,7 @@ export interface ClientFixtureOptions {
   fetch?: typeof fetch;
   definition?: ClientDefinition;
   section?: SettingsSection;
+  locale?: 'en' | 'zh';
   primitives?: Record<string, unknown>;
   describe?: (...args: unknown[]) => unknown | Promise<unknown>;
   mutate?: (namespace: string, operations: SettingsOperation[], revision?: number) => unknown | Promise<unknown>;
@@ -140,6 +141,11 @@ interface HookInstance {
   cursor: number;
 }
 
+interface EffectRecord {
+  deps: unknown[] | undefined;
+  cleanup: Callable | undefined;
+}
+
 interface VirtualNode {
   type: string | Callable | undefined;
   props: FixtureProps;
@@ -150,6 +156,19 @@ type ExpandResult = FixtureElement | null;
 
 function isCallable(value: unknown): value is Callable {
   return typeof value === 'function';
+}
+
+function isEffectRecord(value: unknown): value is EffectRecord {
+  return value !== null && typeof value === 'object' && 'deps' in value && 'cleanup' in value;
+}
+
+function sameDependencies(previous: unknown[] | undefined, next: unknown[] | undefined): boolean {
+  return (
+    previous !== undefined &&
+    next !== undefined &&
+    previous.length === next.length &&
+    previous.every((value, index) => Object.is(value, next[index]))
+  );
 }
 
 function isFixtureProps(value: unknown): value is FixtureProps {
@@ -215,15 +234,20 @@ function createFakeReact(): FakeReactHarness {
       if (!(slot in instance.hooks)) instance.hooks[slot] = callback;
       return instance.hooks[slot];
     },
-    useEffect(effect: unknown) {
+    useEffect(effect: unknown, deps?: unknown) {
       assert(current !== null);
       assert(isCallable(effect));
       const instance = current;
       const slot = instance.cursor++;
-      if (!(slot in instance.hooks)) {
-        instance.hooks[slot] = true;
-        pendingEffects.push(effect);
-      }
+      const nextDeps: unknown[] | undefined = Array.isArray(deps) ? deps : undefined;
+      const previous = instance.hooks[slot];
+      if (isEffectRecord(previous) && sameDependencies(previous.deps, nextDeps)) return;
+      pendingEffects.push(() => {
+        const current = instance.hooks[slot];
+        if (isEffectRecord(current)) current.cleanup?.();
+        const cleanup = effect();
+        instance.hooks[slot] = { deps: nextDeps, cleanup: isCallable(cleanup) ? cleanup : undefined };
+      });
     },
   };
 
@@ -324,6 +348,7 @@ interface SettingsValueFieldProps {
   id: string;
   label: string;
   hint?: string;
+  help?: { label: string; content: string };
   text: string;
   overridden: boolean;
   invalid: boolean;
@@ -422,7 +447,7 @@ interface DisclosureRowProps {
   children?: unknown;
 }
 
-function createPrimitivesStubs() {
+function createPrimitivesStubs(helpOpenIds: Set<string> = new Set()) {
   const h = (type: string, props: FixtureProps | null | undefined, ...children: unknown[]): VirtualNode => ({
     type,
     props: props ?? {},
@@ -472,6 +497,7 @@ function createPrimitivesStubs() {
     id,
     label,
     hint,
+    help,
     text,
     overridden,
     invalid,
@@ -483,11 +509,28 @@ function createPrimitivesStubs() {
     onReset,
     numeric,
     placeholder,
-  }: SettingsValueFieldProps) =>
-    h(
+  }: SettingsValueFieldProps) => {
+    const helpOpen = helpOpenIds.has(id);
+    const helpId = `${id}-help`;
+    const messageId = `${id}-message`;
+    const hasMessage = hasValueMessage(invalid, hint);
+    const describedBy = [hasMessage ? messageId : '', helpOpen ? helpId : ''].filter(Boolean).join(' ');
+    return h(
       'div',
       { 'data-control': 'value' },
       h('label', { htmlFor: id }, label),
+      help === undefined
+        ? null
+        : h('button', {
+            type: 'button',
+            'aria-label': help.label,
+            'aria-expanded': helpOpen,
+            'aria-controls': helpId,
+            onClick: () => {
+              if (helpOpenIds.has(id)) helpOpenIds.delete(id);
+              else helpOpenIds.add(id);
+            },
+          }),
       overridden
         ? h('span', { 'data-overridden': true }, overriddenLabel, h('button', { type: 'button', disabled, onClick: onReset }, resetLabel))
         : null,
@@ -498,14 +541,18 @@ function createPrimitivesStubs() {
         value: text,
         placeholder: placeholder ?? '',
         disabled,
+        ...(invalid === true ? { 'aria-invalid': true } : {}),
+        'aria-describedby': describedBy || undefined,
         onChange: (event) => {
           const value = event.target.value;
           assert(value !== undefined);
           onEdit(value);
         },
       }),
-      hasValueMessage(invalid, hint) ? h('p', { 'data-invalid': invalid === true }, invalid ? invalidLabel : hint) : null,
+      hasMessage ? h('p', { id: messageId, 'data-invalid': invalid === true }, invalid ? invalidLabel : hint) : null,
+      help !== undefined && helpOpen ? h('div', { id: helpId, role: 'region', 'aria-label': help.label }, help.content) : null,
     );
+  };
 
   const SettingsSecretField = ({ id, label, hint, text, disabled, onEdit, configured, stateLabel }: SettingsSecretFieldProps) =>
     h(
@@ -730,10 +777,12 @@ function createFakeCtx(options: ClientFixtureOptions = {}): SettingsHarness {
       const accepted = options.formMutate === undefined ? true : await options.formMutate(ops, expectedRevision);
       if (accepted === true) {
         for (const op of ops) {
-          if (op.op === 'set') section.value = { ...section.value, [op.path[0]]: op.value };
+          const key = op.path[0];
+          if (key === undefined) continue;
+          if (op.op === 'set') section.value = { ...section.value, [key]: op.value };
           else if (op.op === 'unset') {
             const next = { ...section.value };
-            delete next[op.path[0]];
+            delete next[key];
             section.value = next;
           }
         }
@@ -755,11 +804,14 @@ function createFakeCtx(options: ClientFixtureOptions = {}): SettingsHarness {
       },
       bind(namespace: string) {
         const bundle = dicts[namespace];
+        const requested = options.locale ?? 'en';
+        const entries = bundle !== null && typeof bundle === 'object' ? Object.entries(bundle) : [];
         const source =
-          bundle !== null && typeof bundle === 'object' && 'en' in bundle && bundle.en !== null && typeof bundle.en === 'object'
-            ? bundle.en
-            : bundle;
-        const table = source !== null && typeof source === 'object' ? (source as Record<string, unknown>) : {};
+          entries.find(([language]) => language === requested)?.[1] ?? entries.find(([language]) => language === 'en')?.[1] ?? bundle;
+        const table: Record<string, unknown> = {};
+        if (source !== null && typeof source === 'object') {
+          for (const [key, value] of Object.entries(source)) table[key] = value;
+        }
         return (key: string, params?: Record<string, string | number | undefined>) => {
           const template = typeof table[key] === 'string' ? table[key] : key;
           if (params === undefined) return template;
@@ -876,7 +928,11 @@ export function rowOf(tree: FixtureElement, id: string): FixtureNode {
 }
 
 export function saveOf(tree: FixtureElement): FixtureNode | undefined {
-  return findNode(tree, (entry) => entry.type === 'button' && (textOf(entry) === 'Save' || textOf(entry) === 'Saving…'));
+  return findNode(tree, (entry) => {
+    if (entry.type !== 'button') return false;
+    const label = textOf(entry);
+    return label === 'Save' || label === 'Saving…' || label === '保存' || label === '保存中…';
+  });
 }
 
 export function addKeyOf(tree: FixtureElement, id: string): FixtureNode {
@@ -1021,7 +1077,8 @@ export async function openSettingsPage(options: ClientFixtureOptions = {}): Prom
   if (definition === undefined) throw new Error('client definition did not load');
   const fake = createFakeReact();
   const harness = createFakeCtx(options);
-  const primitives = options.primitives ?? createPrimitivesStubs();
+  const helpOpenIds = new Set<string>();
+  const primitives = options.primitives ?? createPrimitivesStubs(helpOpenIds);
   const plugin = definition.factory(createFakeRequire(fake.React, primitives));
   plugin.apply(harness.ctx);
   const page = harness.pages[0]?.component;
@@ -1043,6 +1100,7 @@ export async function openSettingsPage(options: ClientFixtureOptions = {}): Prom
 
     async remount() {
       fake.reset();
+      helpOpenIds.clear();
       state.tree = await fake.renderUntilSettled(page);
       return state.tree;
     },

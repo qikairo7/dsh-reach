@@ -1,6 +1,6 @@
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import { joinURL } from '../http.ts';
-import { webError } from '../errors.ts';
+import { isSeamError, webError } from '../errors.ts';
 import { resolveRouting } from '../routing.ts';
 import { cleanMarkdown } from '../clean.ts';
 import {
@@ -47,6 +47,10 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d
 
 function isIsoDate(value: string): boolean {
   return ISO_DATE.test(value) && Number.isFinite(Date.parse(value));
+}
+
+function businessFailure(operation: 'search' | 'fetch') {
+  return webError(`Firecrawl ${operation} failed: the upstream service returned an error`, 'WEB_PROVIDER_ERROR');
 }
 
 export function mapFirecrawlSearch(data: unknown, maxChars = 800): WebSearchResult {
@@ -129,7 +133,13 @@ export class FirecrawlProvider {
       url: joinURL(config.baseURL, '/v2/search'),
       request: { method: 'POST', headers: jsonHeaders(undefined), body, signal },
       map: (data) => {
-        const result = mapFirecrawlSearch(data, settings.maxSnippetChars);
+        let result: WebSearchResult;
+        try {
+          result = mapFirecrawlSearch(data, settings.maxSnippetChars);
+        } catch (error) {
+          if (isSeamError(error)) throw error;
+          throw businessFailure('search');
+        }
         return note === undefined ? result : { ...result, content: note };
       },
     });
@@ -159,7 +169,7 @@ export class FirecrawlProvider {
       map: (data) => {
         if (!isRecord(data)) throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
         if (data.success !== true) {
-          throw new Error(typeof data.error === 'string' && data.error.length > 0 ? data.error : 'Firecrawl scrape failed');
+          throw businessFailure('fetch');
         }
         const payload = isRecord(data.data) ? data.data : {};
         const metadata = isRecord(payload.metadata) ? payload.metadata : {};

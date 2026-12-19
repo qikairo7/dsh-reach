@@ -1,4 +1,4 @@
-import { MAX_KEY_REFS } from '../settings.ts';
+import { credentialReferenceKind, MAX_KEY_REFS } from '../settings.ts';
 import { BACKENDS, CAPABILITY_CREDENTIALS, CARDS, SETTINGS_UI, rowOf } from './catalog.ts';
 import type { BackendRow, SettingsRow } from './catalog.ts';
 import { readCredentialStatus, applyKeyPlan, createDraft, referenceOf, slotCount } from './draft.ts';
@@ -491,7 +491,9 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
 
     const savePage = async () => {
       if (saveLock.active) return;
+      if (draft.shell().invalid) return;
       saveLock.active = true;
+      bump();
       try {
         setKeyConflict(null);
         const tavily = BACKENDS.find((backend) => backend.id === 'tavily');
@@ -546,6 +548,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         }
         if (plan.writes.length === 0) {
           clearKeyWarnings();
+          draft.clearKeyFailure();
           await readCredentials();
           return;
         }
@@ -565,6 +568,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           return;
         }
         clearKeyWarnings();
+        draft.clearKeyFailure();
         for (const write of plan.writes) {
           draft.keyDrop(write.ref);
           noteKey(owners, write.ref, 'savedKey', false);
@@ -572,14 +576,16 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         await readCredentials();
       } finally {
         saveLock.active = false;
+        bump();
       }
     };
 
-    const disabled = readOnly || draft.shell().saving;
+    const saving = draft.shell().saving || saveLock.active;
+    const disabled = readOnly || saving;
 
     const backendConfigured = (backend: BackendRow) => {
       const reference = referenceOf(backend, draft);
-      return reference !== '' && credentials[reference]?.configured === true;
+      return credentialReferenceKind(reference) === 'valid' && credentials[reference]?.configured === true;
     };
 
     const visible = (row: SettingsRow) => {
@@ -602,7 +608,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           key: 'help',
           label: t(fieldHintKey(row.key)),
           side: 'top',
-          portal: true,
+          portal: false,
           openOnClick: true,
           maxWidth: 320,
         },
@@ -646,6 +652,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
 
     const invalidTextOf = (row: SettingsRow, state: DraftField) => {
       if (row.kind === 'order') return t('orderInvalid', { ids: state.unknown.join(', ') });
+      if (state.invalidReason === 'credential-ref') return t('credentialReferenceInvalid');
       if (state.invalidReason === 'integer') return t('numberIntegerInvalid');
       if (row.min !== undefined && row.max !== undefined) return t('numberRangeInvalid', { min: row.min, max: row.max });
       return t('numberInvalid');
@@ -681,15 +688,16 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         h('div', { className: 'dshws-field-control' }, control),
       );
 
-    const valueField = (row: SettingsRow, stripPrefix = '') =>
-      h(
+    const valueField = (row: SettingsRow, stripPrefix = '') => {
+      const label = labelOf(row, stripPrefix);
+      return h(
         'div',
         { ...fieldProps(row), className: 'dshws-value-field' },
-        h('div', { className: 'dshws-field-title' }, helpButton(row)),
         h(UI.SettingsValueField, {
           id: `dsh-reach-${row.key}`,
-          label: labelOf(row, stripPrefix),
+          label,
           hint: undefined,
+          help: { label: t('fieldHelp', { name: label }), content: t(fieldHintKey(row.key)) },
           text: String(draft.field(row.key).value ?? ''),
           overridden: draft.field(row.key).draft,
           overriddenLabel: t('unsaved'),
@@ -702,6 +710,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           onReset: () => draft.undo(row.key),
         }),
       );
+    };
 
     const menuField = (row: SettingsRow, stripPrefix = '') => {
       const state = draft.field(row.key);
@@ -792,7 +801,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       });
       return h(
         'section',
-        { className: 'dshws-primary', 'data-card': 'quick', 'aria-label': t('quickTitle') },
+        { key: 'primary-settings', className: 'dshws-primary', 'data-card': 'quick', 'aria-label': t('quickTitle') },
         h(
           'div',
           { className: 'dshws-primary-field dshws-mode-field', ...fieldProps(rowOf('searchMode')) },
@@ -879,8 +888,10 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       const visibleSlots = slots;
       const configured = backendConfigured(backend);
       const unknown = backend.keyKind === 'required' && (credentialsRead !== true || credentialsError);
-      const stateText =
-        reference === ''
+      const invalidReference = draft.field(referenceRow.key).invalid;
+      const stateText = invalidReference
+        ? t('credentialReferenceInvalidShort')
+        : reference === ''
           ? t('credentialReferenceEmpty')
           : unknown
             ? t('credentialUnknown')
@@ -1012,7 +1023,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         h(
           'div',
           { className: 'dshws-key-actions' },
-          slots >= MAX_KEY_REFS || reference === ''
+          credentialReferenceKind(reference) !== 'valid' || slots >= MAX_KEY_REFS
             ? null
             : h(
                 UI.Button,
@@ -1368,7 +1379,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         ordered[0];
       return h(
         'section',
-        { className: 'dshws-services', 'data-card': 'backends' },
+        { key: 'services', className: 'dshws-services', 'data-card': 'backends' },
         h(
           'div',
           { className: 'dshws-services-head' },
@@ -1415,7 +1426,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       );
       return h(
         'section',
-        { className: 'dshws-advanced' },
+        { key: 'advanced-settings', className: 'dshws-advanced' },
         h(
           'button',
           {
@@ -1523,7 +1534,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           save: t('save'),
           saving: t('saving'),
         },
-        state: { ...shell, failed: false, saving: shell.saving },
+        state: { ...shell, failed: false, saving },
         onSave: () => {
           void savePage();
         },
@@ -1549,6 +1560,8 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
                 },
                 t(keyConflict === 'unreadable' ? 'keyConflictUnreadable' : 'keyChangedElsewhere'),
               ),
+          services(),
+          advancedSettings(),
           draft.failureKind === null
             ? null
             : h(
@@ -1561,8 +1574,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
                 },
                 saveFailureText(),
               ),
-          services(),
-          advancedSettings(),
         ].filter((node) => node !== null),
       }),
     );

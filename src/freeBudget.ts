@@ -1,6 +1,6 @@
 import type { Clock } from './deadline.ts';
 import type { AttemptContext, AttemptGuard, AttemptGuardDecision } from './providerRunner.ts';
-import type { KeyPreflightHandle } from './keyring.ts';
+import type { KeyPreflightHandle, KeyPreflightSkipObserver } from './keyring.ts';
 import { classifyFailure } from './errors.ts';
 import { fetchProviderQuota, tavilyConfirmedFreeRemaining, type parseTavilyQuota } from './quota.ts';
 import { findConfirmedTavilySlot, type DetailedKeyResolver } from './tavilyConfirmation.ts';
@@ -393,6 +393,7 @@ export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
     key: string,
     method: string,
     args: readonly unknown[],
+    onSkip?: KeyPreflightSkipObserver,
   ): Promise<KeyPreflightHandle | null> => {
     const signal = abortSignalOf(args);
     if (signal?.aborted) throw signal.reason ?? new Error('aborted');
@@ -408,11 +409,15 @@ export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
       return reading !== undefined && initiatedAt - reading.at < refreshWindowMs;
     });
     if (!trusted) {
-      if (failureCooldownUntil(probeFailureUntil, identity, networkMode) > initiatedAt) return null;
+      if (failureCooldownUntil(probeFailureUntil, identity, networkMode) > initiatedAt) {
+        onSkip?.('paused');
+        return null;
+      }
       try {
         await probeOnce(providerId, key, identity, signal, networkMode);
       } catch (error) {
         if (signal?.aborted) throw signal.reason ?? error;
+        onSkip?.('unconfirmed');
         return null;
       }
       if (signal?.aborted) throw signal.reason ?? new Error('aborted');
@@ -424,11 +429,13 @@ export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
     for (const bucket of buckets) {
       const blockedUntil = quotaCooldownUntil('zhihu', bucket, period, identity);
       if (blockedUntil !== undefined && blockedUntil > initiatedAt) {
+        onSkip?.('paused');
         releasePartial();
         return null;
       }
       const available = availableQuota('zhihu', bucket, period, initiatedAt, identity);
       if (available === undefined || available < 1) {
+        onSkip?.('unconfirmed');
         releasePartial();
         return null;
       }
@@ -442,6 +449,7 @@ export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
         identity,
       });
       if (reservation === undefined) {
+        onSkip?.('unconfirmed');
         releasePartial();
         return null;
       }
@@ -825,7 +833,12 @@ export function createPrepaidKeyPreflight(options: PrepaidKeyPreflightOptions) {
     return reading;
   };
 
-  const beforeKey = async (key: string, method: string, args: readonly unknown[]): Promise<KeyPreflightHandle | null> => {
+  const beforeKey = async (
+    key: string,
+    method: string,
+    args: readonly unknown[],
+    onSkip?: KeyPreflightSkipObserver,
+  ): Promise<KeyPreflightHandle | null> => {
     const signal = signalOf(args);
     if (signal?.aborted) throw signal.reason ?? new Error('aborted');
     const settings = options.settings();
@@ -834,20 +847,30 @@ export function createPrepaidKeyPreflight(options: PrepaidKeyPreflightOptions) {
     const networkMode = typeof config?.networkMode === 'string' ? config.networkMode : undefined;
     const baseURL = options.validateBaseURL(settings);
     if (baseURL === null || key.trim().length === 0) return null;
-    if (options.clock() < sharedQuotaBlockedUntil) return null;
+    if (options.clock() < sharedQuotaBlockedUntil) {
+      onSkip?.('paused');
+      return null;
+    }
     const identity = quotaIdentityFor(options.providerId, baseURL, key);
     const initiatedAt = options.clock();
-    if (failureCooldownUntil(probeFailureUntil, identity, networkMode) > initiatedAt) return null;
+    if (failureCooldownUntil(probeFailureUntil, identity, networkMode) > initiatedAt) {
+      onSkip?.('paused');
+      return null;
+    }
     let reading: PrepaidReading;
     try {
       reading = await probeOnce(key, identity, signal, networkMode);
     } catch (error) {
       if (signal?.aborted) throw signal.reason ?? error;
       if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
+      onSkip?.('unconfirmed');
       return null;
     }
     if (signal?.aborted) throw signal.reason ?? new Error('aborted');
-    if (reading.remaining === undefined || reading.remaining <= 0) return null;
+    if (reading.remaining === undefined || reading.remaining <= 0) {
+      onSkip?.('unconfirmed');
+      return null;
+    }
     recordQuotaObservation({
       providerId: options.providerId,
       identity,

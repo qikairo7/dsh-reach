@@ -13,6 +13,7 @@ const ARTIFACT_SPECS = [
   ['tour', 'embedded_html'],
 ];
 const MAX_ARTIFACT_BODY = 2 * 1024 * 1024;
+const GH_OUTPUT_LIMIT = 16 * 1024 * 1024;
 
 function reject(message) {
   throw new Error(`拒审：${message}`);
@@ -26,12 +27,12 @@ function positiveInteger(value) {
   return Number.isSafeInteger(value) && value > 0;
 }
 
-function parseJson(output, label) {
+function parseJson(output, label, path) {
   if (typeof output === 'object' && output !== null) return output;
   try {
     return JSON.parse(output);
   } catch {
-    return reject(`${label} 返回的 JSON 无效`);
+    return reject(`${label} 返回的 JSON 无效：${path}`);
   }
 }
 
@@ -42,10 +43,13 @@ function ghGet(path, paginate = false) {
   try {
     return execFileSync('gh', args, {
       encoding: 'utf8',
+      maxBuffer: GH_OUTPUT_LIMIT,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-  } catch {
-    return reject(`gh api GET 失败：${path}`);
+  } catch (error) {
+    const failure =
+      error?.code === 'ENOBUFS' ? 'ENOBUFS' : Number.isSafeInteger(error?.status) && error.status !== 0 ? 'gh 非零退出' : 'gh 调用错误';
+    return reject(`gh api GET 失败（${failure}）：${path}`);
   }
 }
 
@@ -198,7 +202,8 @@ function verifyArtifacts(response, pull) {
     const matches = items.filter((item) => item?.name === name);
     if (matches.length !== 1 || !positiveInteger(matches[0].number)) reject(`${name} Artifact 必须恰好一份`);
     const listed = verifyArtifact(matches[0], name, type, pull);
-    const detail = parseJson(RUN_GH(`pulls/${pull.number}/artifacts/${matches[0].number}`), `${name} Artifact`);
+    const detailPath = `pulls/${pull.number}/artifacts/${matches[0].number}`;
+    const detail = parseJson(RUN_GH(detailPath), `${name} Artifact`, detailPath);
     if (!isRecord(detail)) reject(`${name} Artifact 详情不是对象`);
     result[name] = verifyArtifact(detail.artifact, name, type, pull);
     if (result[name] !== listed) reject(`${name} Artifact 列表与详情正文不一致`);
@@ -363,13 +368,13 @@ function verifyChecks(body, run) {
 }
 
 function review(number) {
-  const pull = verifyPull(parseJson(RUN_GH(`pulls/${number}`), 'PR'), number);
-  const runs = parseJson(
-    RUN_GH(`actions/workflows/check.yml/runs?event=pull_request&head_sha=${pull.headSha}&per_page=100`),
-    'workflow runs',
-  );
+  const pullPath = `pulls/${number}`;
+  const pull = verifyPull(parseJson(RUN_GH(pullPath), 'PR', pullPath), number);
+  const runsPath = `actions/workflows/check.yml/runs?event=pull_request&head_sha=${pull.headSha}&per_page=100`;
+  const runs = parseJson(RUN_GH(runsPath), 'workflow runs', runsPath);
   const run = verifyRuns(runs, pull, number);
-  const artifacts = verifyArtifacts(parseJson(RUN_GH(`pulls/${number}/artifacts?per_page=100`, true), 'PR Artifacts'), pull);
+  const artifactsPath = `pulls/${number}/artifacts?per_page=100`;
+  const artifacts = verifyArtifacts(parseJson(RUN_GH(artifactsPath, true), 'PR Artifacts', artifactsPath), pull);
   return {
     identity: {
       repository: REPOSITORY,

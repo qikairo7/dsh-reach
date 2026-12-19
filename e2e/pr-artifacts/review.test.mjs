@@ -178,6 +178,68 @@ async function invoke({ responses = fixture(), args = ['42'], hook, env = {} } =
   return { exitCode, stdout, stderr };
 }
 
+async function invokeGh({ response = '', mode = 'normal', path = 'pulls/42/artifacts/2', paginate = false } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-review-gh-'));
+  const hookPath = join(directory, 'exec-hook.mjs');
+  const producerPath = join(directory, 'producer.mjs');
+  const logPath = join(directory, 'calls.jsonl');
+  await writeFile(producerPath, `process.stdout.write(${JSON.stringify(response)});\n`);
+  await writeFile(
+    hookPath,
+    `import { execFileSync as spawn } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+export function execFileSync(command, args, options = {}) {
+  appendFileSync(process.env.DSH_REVIEW_GH_LOG, JSON.stringify({ command, args, maxBuffer: options.maxBuffer }) + '\\n');
+  if (${JSON.stringify(mode)} === 'enobufs') {
+    const error = new Error('SECRET_ENOBUFS_DETAIL');
+    error.code = 'ENOBUFS';
+    error.stdout = 'SECRET_STDOUT_BODY';
+    error.stderr = 'SECRET_STDERR_BODY';
+    throw error;
+  }
+  if (${JSON.stringify(mode)} === 'exit') {
+    const error = new Error('SECRET_EXIT_DETAIL');
+    error.status = 1;
+    error.stdout = 'SECRET_STDOUT_BODY';
+    error.stderr = 'SECRET_STDERR_BODY';
+    throw error;
+  }
+  return spawn(process.execPath, [${JSON.stringify(producerPath)}, ...args], options);
+}
+`,
+  );
+  const scriptPath = join(directory, 'review.mjs');
+  const source = (await readFile(CLI, 'utf8'))
+    .replace(
+      "import { execFileSync } from 'node:child_process';",
+      `import { execFileSync } from ${JSON.stringify(pathToFileURL(hookPath).href)};`,
+    )
+    .replace(
+      'main(process.argv.slice(2));',
+      `const apiPath = process.argv[2];
+const parsed = parseJson(ghGet(apiPath, process.argv[3] === 'paginate'), '测试响应', apiPath);
+process.stdout.write(JSON.stringify({ length: parsed.value.length }));`,
+    );
+  await writeFile(scriptPath, source);
+  const child = spawn(process.execPath, [scriptPath, path, ...(paginate ? ['paginate'] : [])], {
+    cwd: directory,
+    env: { ...process.env, DSH_REVIEW_GH_LOG: logPath },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));
+  child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
+  const exitCode = await new Promise((resolve) => child.on('close', resolve));
+  const calls = (await readFile(logPath, 'utf8').catch(() => ''))
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  await rm(directory, { recursive: true, force: true });
+  return { exitCode, stdout, stderr, calls };
+}
+
 test('successful review returns compact JSON with verified identity and real page extracts', async () => {
   const result = await invoke();
   assert.equal(result.exitCode, 0, result.stderr);
@@ -581,6 +643,40 @@ test('gh and JSON failures are rejected without success output', async () => {
   assert.notEqual(invalid.exitCode, 0);
   assert.equal(invalid.stdout, '');
   assert.match(invalid.stderr, /拒审/u);
+});
+
+test('ghGet reads responses beyond the default 1MiB buffer within a bounded maxBuffer', async () => {
+  const value = 'x'.repeat(1024 * 1024 + 128);
+  const result = await invokeGh({ response: JSON.stringify({ value }), path: 'pulls/42/artifacts/2' });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(JSON.parse(result.stdout), { length: value.length });
+  assert.equal(result.calls.length, 1);
+  assert.equal(result.calls[0].command, 'gh');
+  assert.ok(Number.isSafeInteger(result.calls[0].maxBuffer));
+  assert.ok(result.calls[0].maxBuffer >= 4 * 1024 * 1024);
+  assert.ok(result.calls[0].maxBuffer <= 64 * 1024 * 1024);
+});
+
+test('ghGet distinguishes buffer, exit and JSON failures without leaking response bodies', async () => {
+  const path = 'pulls/42';
+  const buffer = await invokeGh({ mode: 'enobufs', path });
+  assert.equal(buffer.exitCode, 1);
+  assert.equal(buffer.stdout, '');
+  assert.match(buffer.stderr, /拒审：.*ENOBUFS.*pulls\/42/u);
+  assert.doesNotMatch(buffer.stderr, /SECRET_/u);
+
+  const exited = await invokeGh({ mode: 'exit', path });
+  assert.equal(exited.exitCode, 1);
+  assert.equal(exited.stdout, '');
+  assert.match(exited.stderr, /拒审：.*非零.*pulls\/42/u);
+  assert.doesNotMatch(exited.stderr, /SECRET_|ENOBUFS/u);
+
+  const invalid = await invokeGh({ response: 'SECRET_RESPONSE_BODY not json', path });
+  assert.equal(invalid.exitCode, 1);
+  assert.equal(invalid.stdout, '');
+  assert.match(invalid.stderr, /拒审：.*JSON 无效.*pulls\/42/u);
+  assert.doesNotMatch(invalid.stderr, /SECRET_RESPONSE_BODY|ENOBUFS|非零/u);
 });
 
 test('CLI requires exactly one positive PR number', async () => {

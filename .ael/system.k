@@ -107,6 +107,7 @@ ael.Component("repository_scripts") {
 
 impl.Bind(ref.component("repository_scripts")) {
     owns = [
+        impl.glob("scripts/acceptance-run.ts")
         impl.glob("scripts/benchmark-relative.ts")
         impl.glob("scripts/check-*.ts")
         impl.glob("scripts/gen-*.ts")
