@@ -74,6 +74,8 @@
     "check:syntax": "node config/tools.ts run scripts/check-no-comments",
     "lint": "oxlint",
     "check:comments": "node config/tools.ts run scripts/check-no-comments",
+    "acceptance:preflight": "node config/tools.ts run scripts/acceptance-run --preflight",
+    "acceptance:run": "node config/tools.ts run scripts/acceptance-run",
     "docs:gen": "node config/tools.ts run scripts/gen-doc-tables --write && node config/tools.ts run scripts/gen-code-map --write",
     "docs:check": "node config/tools.ts run scripts/gen-doc-tables --check && node config/tools.ts run scripts/gen-code-map --check && node config/tools.ts run scripts/check-doc-guards",
     "code:map": "node config/tools.ts run scripts/gen-code-map --write",
