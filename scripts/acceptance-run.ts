@@ -3,8 +3,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { link, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { claimOf, processStartedAt, redact, resolvePnpm, runCapture } from './verify-live/shared.ts';
 
@@ -15,6 +15,14 @@ const CLOSE_GRACE_MS = 1_000;
 const TERMINATION_COMMAND_TIMEOUT_MS = 5_000;
 const OWNER_FILENAME = 'owner';
 const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const EXTERNAL_ESM_ENTRY_ENV = 'DSH_REACH_ACCEPTANCE_ESM_ENTRY';
+const EXTERNAL_ESM_HOOK = `data:text/javascript,${encodeURIComponent(
+  [
+    "import { registerHooks } from 'node:module';",
+    `const entry = process.env[${JSON.stringify(EXTERNAL_ESM_ENTRY_ENV)}];`,
+    "registerHooks({ resolve(specifier, context, nextResolve) { const resolved = nextResolve(specifier, context); return resolved.url === entry ? { ...resolved, format: 'module' } : resolved; } });",
+  ].join('\n'),
+)}`;
 
 type AttemptStatus = 'running' | 'passed' | 'failed' | 'interrupted';
 
@@ -66,6 +74,11 @@ interface TerminationResult {
   note?: string;
 }
 
+interface PreparedLaunch {
+  args: string[];
+  env: NodeJS.ProcessEnv;
+}
+
 class UsageError extends Error {}
 class BlockedError extends Error {}
 
@@ -89,6 +102,42 @@ function isAttemptStatus(value: unknown): value is AttemptStatus {
 function isInside(root: string, target: string): boolean {
   const rel = relative(root, target);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function isNodeCommand(command: string): boolean {
+  const name = basename(command).toLowerCase();
+  return name === 'node' || name === 'node.exe';
+}
+
+function hasTsxImport(args: readonly string[]): boolean {
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if ((argument === '--import' && args[index + 1] === 'tsx') || argument === '--import=tsx') return true;
+  }
+  return false;
+}
+
+async function prepareLaunch(command: string, args: readonly string[], env: NodeJS.ProcessEnv, cwd: string): Promise<PreparedLaunch> {
+  if (!isNodeCommand(command) || !hasTsxImport(args)) return { args: [...args], env };
+  const repository = await realpath(REPOSITORY_ROOT);
+  for (const argument of args) {
+    if (argument.startsWith('-')) continue;
+    const extension = extname(argument).toLowerCase();
+    if (extension !== '.ts' && extension !== '.tsx') continue;
+    const candidate = isAbsolute(argument) ? argument : resolve(cwd, argument);
+    let entry: string;
+    try {
+      entry = await realpath(candidate);
+    } catch {
+      continue;
+    }
+    if (isInside(repository, entry)) continue;
+    return {
+      args: ['--import', EXTERNAL_ESM_HOOK, ...args],
+      env: { ...env, [EXTERNAL_ESM_ENTRY_ENV]: pathToFileURL(entry).href },
+    };
+  }
+  return { args: [...args], env };
 }
 
 async function canonicalPotentialPath(target: string): Promise<string> {
@@ -902,9 +951,11 @@ async function main(): Promise<number> {
       };
       record = currentRecord;
       try {
-        child = spawn(parsed.command, parsed.args, {
-          cwd: process.cwd(),
-          env: process.env,
+        const cwd = process.cwd();
+        const launch = await prepareLaunch(parsed.command, parsed.args, process.env, cwd);
+        child = spawn(parsed.command, launch.args, {
+          cwd,
+          env: launch.env,
           shell: false,
           stdio: ['ignore', 'pipe', 'pipe'],
           detached: process.platform !== 'win32',

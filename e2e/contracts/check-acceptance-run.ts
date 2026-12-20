@@ -1121,6 +1121,50 @@ registry.invariant('acceptance-run-public-entry', async () => {
   }
 });
 
+registry.invariant('acceptance-run-external-ts-esm', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'dsh-acceptance-external-esm-'));
+  try {
+    const env = await fakePnpmEnvironment(work);
+    const ledgerDir = join(work, 'ledger');
+    const claim = 'external-ts-esm';
+    const fixture = join(work, 'external-entry.ts');
+    const marker = join(work, 'esm-marker.json');
+    await writeFile(join(work, 'package.json'), JSON.stringify({ private: true }), 'utf8');
+    await writeFile(
+      fixture,
+      [
+        "import { writeFile } from 'node:fs/promises';",
+        'const answer: number = await Promise.resolve(42);',
+        "await writeFile(process.argv[2], JSON.stringify({ answer, url: import.meta.url }), 'utf8');",
+        "console.log('external-esm-ran');",
+      ].join('\n'),
+      'utf8',
+    );
+    const counterexample = await runProcess(NODE, ['--import', 'tsx', fixture], env);
+    equal(counterexample.status, 1, `仓库外 .ts 直接交给 tsx 应保留 CJS 失败反例：${counterexample.stderr}`);
+    ok(
+      counterexample.stderr.includes('Top-level await is currently not supported with the "cjs" output format'),
+      '失败反例应命中 CJS 顶层 await 拒绝',
+    );
+    equal(await exists(marker), false, 'CJS 失败反例不得执行入口');
+    const result = await invoke(env, ledgerDir, claim, 10_000, NODE, ['--import', 'tsx', fixture, marker]);
+    equal(result.status, 0, `验收运行器应以 ESM 启动仓库外 .ts：${result.stderr}`);
+    const observed: unknown = JSON.parse(await readFile(marker, 'utf8'));
+    ok(isRecord(observed), '外部入口执行标记必须是对象');
+    equal(observed.answer, 42, '外部入口应完成顶层 await');
+    ok(typeof observed.url === 'string' && observed.url.startsWith('file:'), '外部入口应在 ESM 中提供 import.meta.url');
+    const ledger = await readLedger(ledgerDir, claim);
+    equal(ledger.attempts.length, 1, '外部 .ts 回归应记录一次尝试');
+    const attempt = ledger.attempts[0];
+    ok(attempt !== undefined, '外部 .ts 回归应保存尝试记录');
+    equal(attempt.status, 'passed', '外部 .ts 回归尝试应通过');
+    const log = await readFile(join(ledgerDir, attempt.logBasename), 'utf8');
+    ok(log.includes('external-esm-ran'), '运行器日志应保留外部入口输出');
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+});
+
 registry.invariant('acceptance-run-orphan-log-recovery', async () => {
   const work = await mkdtemp(join(tmpdir(), 'dsh-acceptance-orphan-'));
   try {
