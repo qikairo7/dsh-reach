@@ -18,12 +18,14 @@ Search the web, read sources, and verify citations in DeepSeek Harness
 
 </div>
 
-DSH-Reach adds multi-source web search and page fetch to DeepSeek Harness. It keeps the host `web_search` and `web_fetch` tools.
+DSH-Reach is a unified internet access layer for DeepSeek Harness. It connects eight search, extraction, and browser-grade crawling providers behind the host `web_search` and `web_fetch` tools, helping agents find current sources and read clean page content.
 
-- DSH-Reach works without keys by default. Keyless services still have daily allowances or server-side rate limits, and automatic routing has no additional paid fallback.
+- Register and configure the services you choose to use their free or trial allowances. Some sources support anonymous starts, subject to free allowances or server-side rate limits. Automatic routing never silently switches to paid usage.
 - Search can add sources automatically, try services one at a time, or combine results from several sources. It can also supplement official documentation, fresh news, weather, and currency rates.
-- Fetch tries a direct connection from the local machine first, then uses cloud extraction when configured. Cloud fetch is off by default.
-- The current source catalog includes AnySearch, Keenable, Exa, Tavily, Firecrawl, Zhihu, TinyFish, direct HTTP, and an optional keyed source.
+- Fetch tries a direct connection from the local machine first, then selects ordinary extraction, browser rendering, or complex-page fallbacks by page type. Cloud fetch is off by default.
+- The current source catalog includes AnySearch, Keenable, Exa, Tavily, Firecrawl, Zhihu, TinyFish, Crawl4AI, and direct HTTP.
+
+DSH-Reach does not expose provider-specific tools to the model. Search and fetch always enter through DSH's official `web_search` and `web_fetch` tools. Provider selection, content cleaning, quota checks, fallback behavior, and outbound safety stay inside the plugin. TinyFish, Firecrawl, or Crawl4AI may handle dynamic pages as fallbacks, while login walls, challenges, explicit refusals, and private addresses stop immediately.
 
 ## Install and update
 

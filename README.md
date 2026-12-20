@@ -18,12 +18,14 @@
 
 </div>
 
-DSH-Reach 为 DeepSeek Harness 增加多来源网页搜索和正文抓取，同时保留宿主的 `web_search` 与 `web_fetch`。
+DSH-Reach 是 DeepSeek Harness 的统一互联网访问层。它把八个搜索、提取和浏览器级抓取 provider 接到宿主的 `web_search` 与 `web_fetch`，让 Agent 更容易找到可靠的新资料并读取干净正文。
 
-- 默认无需 Key 即可开始使用。匿名通道仍受每日免费额度或服务端限流约束，自动路由没有额外付费回退。
+- 注册并配置所选服务后，可以使用服务商提供的免费额度或试用额度。部分来源支持匿名开始，仍受免费额度或服务端限流约束，自动路由不会静默转入付费调用。
 - 搜索支持自动补源、逐家快速查找和多来源综合，并可补充官方文档、新闻时效、天气和汇率结果。
-- 抓取先尝试本机直连，再按配置使用云端正文抽取。云端抓取默认关闭。
-- 当前来源目录包括 AnySearch、Keenable、Exa、Tavily、Firecrawl、知乎、TinyFish、直连 HTTP，以及可选 Key 来源。
+- 抓取先尝试本机直连，再按页面类型使用普通提取、浏览器渲染或复杂页面抓取后备。云端抓取默认关闭。
+- 当前来源包括 AnySearch、Keenable、Exa、Tavily、Firecrawl、Zhihu、TinyFish 和 Crawl4AI，另有本机直连 HTTP。
+
+DSH-Reach 不把 provider-specific 工具暴露给模型。搜索和抓取始终通过 DSH 官方的 `web_search` 与 `web_fetch` 进入，provider 选择、正文清洗、额度检查、失败回退和安全出网由插件内部处理。动态页面可以使用 TinyFish、Firecrawl 或 Crawl4AI 作为后备，但登录墙、挑战页、明确拒绝访问和私网地址会立即停止。
 
 ## 安装与更新
 

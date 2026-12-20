@@ -2,6 +2,10 @@
 
 DSH-Reach 是 DeepSeek Harness 的搜索与抓取插件，宿主保留 `web_search` 与 `web_fetch`，多个来源共用配置、路由和设置页。开始前先查 `git status`，保护已有与并发改动，禁止绕过检查或暴露密钥、Cookie、会话文件及敏感路径。
 
+产品定位是统一互联网访问层。用户注册并配置搜索或抓取服务后，插件把八个 provider 统一接到 DSH 官方 `web_search` 与 `web_fetch`。provider-specific 工具、MCP 和 CLI 不进入核心模型入口。插件内部负责搜索、正文提取、额度检查、动态页面后备、来源证据和失败回退。
+
+当前 provider 角色由 `references/providers/` 记录，运行时行为以 `src/` 和 `e2e/` 为准。TinyFish 是免费优先的 Agent Search/Fetch，Firecrawl 和 Crawl4AI 是动态或复杂页面后备，Crawl4AI 还支持开源自托管。反爬后备只表示提高公开页面的渲染和提取成功率，不绕过登录墙、验证码、挑战页、明确拒绝或私网边界。
+
 代码行为以 `src/` 和 `e2e/` 为准，脚本、导出与宿主范围以 `package.json` 为准。改代码、跑检查或提交前读 [CONTRIBUTING.md](CONTRIBUTING.md)。安装见 [README.md](README.md)，配置与验收见[操作指南](docs/GUIDE.md)，字段和出网边界见[配置参考](docs/CONFIGURATION.md)与[安全边界](docs/requirements/SAFETY.md)。
 
 ## 理解需求和边界
