@@ -29,7 +29,7 @@ DSH-Reach 为 DeepSeek Harness 增加多来源网页搜索和正文抓取，同�
 
 <!-- gen:facts start -->
 
-需要 DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
+需要 DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
 <!-- gen:facts end -->
 
 在 DSH profile 中安装 npm 包。`dsh plugin` 会把参数转发给当前 profile 目录里的 pnpm，不需要预先全局安装插件。

@@ -29,7 +29,7 @@ DSH-Reach adds multi-source web search and page fetch to DeepSeek Harness. It ke
 
 <!-- gen:facts start -->
 
-Requires DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3`, Node `^22.19.0 || >=24.0.0`, and pnpm 11.28.5.
+Requires DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4`, Node `^22.19.0 || >=24.0.0`, and pnpm 11.28.5.
 <!-- gen:facts end -->
 
 Install the npm package in a DSH profile. `dsh plugin` forwards its arguments to pnpm in the profile directory, so you do not need to install the plugin globally first.

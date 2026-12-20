@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import semver from 'semver';
+
 import { HTTP_PROVIDER_ID } from '../src/providers/http.ts';
 import { createProviders } from '../src/index.ts';
 import { resolveSettings } from '../src/settings.ts';
@@ -17,6 +19,24 @@ type CreateProvidersOptions = Parameters<typeof createProviders>[0];
 
 function readText(file: string): string {
   return readFileSync(join(ROOT, file), 'utf8');
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readHostManifest(): { dsh: string; toolWeb: string } {
+  const manifest: unknown = JSON.parse(readText('package.json'));
+  assert.ok(isRecord(manifest), 'package.json 必须是对象');
+  const engines = manifest.engines;
+  assert.ok(isRecord(engines), 'package.json 缺少 engines');
+  const dsh = engines.dsh;
+  assert.ok(typeof dsh === 'string' && dsh.trim() !== '', 'DSH 从 package.json 顶层 engines.dsh 读取宿主范围');
+  const peers = manifest.peerDependencies;
+  assert.ok(isRecord(peers), 'package.json 缺少 peerDependencies');
+  const toolWeb = peers['@deepseek-ai/dsh-tool-web'];
+  assert.ok(typeof toolWeb === 'string' && toolWeb.trim() !== '', 'package.json 缺少 @deepseek-ai/dsh-tool-web 的 peer 范围');
+  return { dsh, toolWeb };
 }
 
 function blocks(source: string): Map<string, string[]> {
@@ -41,8 +61,8 @@ function blocks(source: string): Map<string, string[]> {
 const patchBlocks = blocks(readText(PATCH));
 
 invariant('C131', () => {
-  const manifest = JSON.parse(readText('package.json'));
-  assert.ok(manifest.engines?.dsh?.trim(), 'DSH 从 package.json 顶层 engines.dsh 读取宿主范围');
+  const manifest = readHostManifest();
+  assert.ok(manifest.dsh.trim(), 'DSH 从 package.json 顶层 engines.dsh 读取宿主范围');
   assert.equal(patchBlocks.has('tool-web'), false, '网页工具由宿主和智能体预设启用，插件不覆盖');
 });
 
@@ -65,6 +85,28 @@ invariant('C133', () => {
     HTTP_PROVIDER_ID,
     '公开注册入口 createProviders 必须以 HTTP_PROVIDER_ID 注册 http 提供方，关掉 web-fetch-http 就是为了避开这个 id 冲突',
   );
+});
+
+invariant('C134', () => {
+  const manifest = readHostManifest();
+  assert.equal(manifest.dsh, '>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4', 'engines.dsh 必须只追加 0.3.0-rc.4');
+  assert.equal(
+    manifest.toolWeb,
+    '>=0.2.2-rc.3 <0.4.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4',
+    'dsh-tool-web 的 peer 范围必须只追加 0.3.0-rc.4',
+  );
+  for (const version of ['0.2.2-rc.5', '0.2.2', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0']) {
+    assert.equal(semver.satisfies(version, manifest.dsh), true, `engines.dsh 应接受 ${version}`);
+  }
+  for (const version of ['0.2.2-rc.4', '0.3.0-rc.0', '0.3.0-rc.1', '0.4.0-0', '0.4.0-rc.1', '0.4.0']) {
+    assert.equal(semver.satisfies(version, manifest.dsh), false, `engines.dsh 应拒绝 ${version}`);
+  }
+  for (const version of ['0.2.2-rc.3', '0.2.2', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0']) {
+    assert.equal(semver.satisfies(version, manifest.toolWeb), true, `dsh-tool-web peer 应接受 ${version}`);
+  }
+  for (const version of ['0.2.2-rc.2', '0.3.0-rc.0', '0.4.0-0', '0.4.0-rc.1', '0.4.0']) {
+    assert.equal(semver.satisfies(version, manifest.toolWeb), false, `dsh-tool-web peer 应拒绝 ${version}`);
+  }
 });
 
 await runChecks(asEntries());
