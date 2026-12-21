@@ -116,6 +116,7 @@
 |scripts/check-keyref-ring.ts|（无）|scripts/gates-lib.ts、scripts/helpers/fake-provider.ts、src/catalog.ts、src/credentials.ts、src/errors.ts、src/index.ts、src/keyring.ts、src/providerRunner.ts、src/settings.ts|
 |scripts/check-no-comments.ts|scanText、scanYamlText|scripts/gates-lib.ts、scripts/module-syntax.ts|
 |scripts/check-orphan-exports.ts|（无）|scripts/gates-lib.ts|
+|scripts/check-package-version.ts|VersionRange、PackageVersionResult、packageVersionFromManifest、plannedPackageVersion、assertPackageVersionSource、verifyRepositoryPackageVersion|scripts/gates-lib.ts、scripts/publish-release.ts、scripts/release-notes.ts|
 |scripts/check-provider-types.ts|providerTypeProblems、doubleCastProblems|scripts/gates-lib.ts、scripts/module-syntax.ts|
 |scripts/check-release-preflight.ts|（无）|scripts/gates-lib.ts|
 |scripts/check-settings-spec.ts|（无）|e2e/contracts/helpers/ui-cases.ts、scripts/gates-lib.ts、src/errors.ts、src/index.ts、src/quotaStore.ts、src/settings.ts|

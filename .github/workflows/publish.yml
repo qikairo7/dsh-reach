@@ -127,12 +127,12 @@ jobs:
           mkdir -p "$OUTPUT_DIR"
           node scripts/release-notes.js generate "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR"
 
-      - name: Bump the working copy version
+      - name: Verify the package version source
         if: steps.version.outputs.action != 'skip'
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+        run: node scripts/check-package-version.js "$VERSION"
 
       - name: Pack the installable tarball
         id: pack

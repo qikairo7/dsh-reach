@@ -1278,6 +1278,11 @@ const publishCommands: Record<string, StepExpectation> = {
     env: { SHA: releaseEnv.SHA, EVENT: 'workflow_dispatch', INPUT_PUBLISH: publishInput },
   },
   generate: { if: prepare, run: generateNotes, env: releaseEnv },
+  packageVersion: {
+    if: prepare,
+    run: 'node scripts/check-package-version.js "$VERSION"',
+    env: { VERSION: releaseEnv.VERSION },
+  },
   pack: {
     id: 'pack',
     if: prepare,
@@ -1367,6 +1372,8 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
     }
   }
   if (checkText.includes('merge_commit_sha')) problems.push('check.yml must use the real head SHA instead of a merge commit SHA');
+  if (/\bnpm\s+version\b/u.test(publishText))
+    problems.push('publish.yml must verify the package version source without running npm version');
   const checkout = publishSteps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'));
   if (checkout?.with?.['persist-credentials'] !== false && checkout?.with?.['persist-credentials'] !== 'false')
     problems.push('publish.yml checkout must set persist-credentials: false');
@@ -1449,6 +1456,7 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
         '(cd ',
         'pnpm build:tools',
         'node scripts/release-notes.js generate',
+        'node scripts/check-package-version.js',
         'node scripts/verify-dshq.js',
         'node scripts/publish-release.js preflight',
         'node scripts/publish-release.js tag',
@@ -1509,6 +1517,26 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
   verify('missing DSHQ step', ({ publishSteps }) => {
     const dshq = step(publishSteps, 'node scripts/verify-dshq.js');
     publishSteps.splice(publishSteps.indexOf(dshq), 1);
+  });
+  verify('missing package version step', ({ publishSteps }) => {
+    const versionSource = step(publishSteps, 'node scripts/check-package-version.js');
+    publishSteps.splice(publishSteps.indexOf(versionSource), 1);
+  });
+  verify('package version env drift', ({ publishSteps }) => {
+    const versionSource = step(publishSteps, 'node scripts/check-package-version.js');
+    assert.ok(versionSource.env);
+    versionSource.env.VERSION = '${{ steps.version.outputs.wrong }}';
+  });
+  verify('package version order', ({ publishSteps }) => {
+    const versionSource = step(publishSteps, 'node scripts/check-package-version.js');
+    const pack = step(publishSteps, 'pnpm pack --config');
+    const sourceIndex = publishSteps.indexOf(versionSource);
+    const packIndex = publishSteps.indexOf(pack);
+    [publishSteps[sourceIndex], publishSteps[packIndex]] = [publishSteps[packIndex], publishSteps[sourceIndex]];
+  });
+  verify('npm version restored', ({ publishSteps }) => {
+    const versionSource = step(publishSteps, 'node scripts/check-package-version.js');
+    versionSource.run = 'npm version "$VERSION" --no-git-tag-version --allow-same-version';
   });
   verify('wrong DSHQ tarball', ({ publishSteps }) => {
     const dshq = step(publishSteps, 'node scripts/verify-dshq.js');
@@ -1716,9 +1744,14 @@ const WORKFLOW_CONTRACTS: Array<[string, WorkflowContract]> = [
         "registry-url: 'https://registry.npmjs.org'",
         'secrets.NPM_TOKEN',
         'pnpm build:tools',
+        'Verify the package version source',
+        'node scripts/check-package-version.js "$VERSION"',
       ],
       forbiddenText: [
         'npm view',
+        'npm version',
+        '--allow-same-version',
+        'Bump the working copy version',
         'secrets.RELEASE_TOKEN',
         'gh pr create',
         'git push origin',

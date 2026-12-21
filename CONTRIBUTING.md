@@ -27,6 +27,8 @@ pnpm check
 
 合入策略：拉取请求使用压缩合入，由维护者手工发起。版本发布只走手动 `workflow_dispatch`，普通提交不会触发自动发布。手动 `workflow_dispatch` 在 `publish=true` 时会同时创建 GitHub 发布版本并发布到 npm，并使用仓库密钥 `NPM_TOKEN` 作为凭据。
 
+版本发布以根 `package.json` 的 `version` 为版本源。每次准备发布前，先把 `package.json` 的 `version` 更新到 release preview 计算出的版本。持续集成会校验版本源，版本落后或偏离计划版本都会失败。发布工作流只校验版本源，不会回写 `package.json`。
+
 ### PR Artifacts
 
 `04. PR Artifacts` 只处理 head 与 base 都在本仓的 PR。`01. Checks` 完成后，工作流按当前 head、run 和 attempt 发布 `checks`、`demo`、`tour` 三份 GitHub 原生 PR Artifact。首次合入前，默认分支仍运行旧流程，只能取得 `checks`；缺少 `demo`、`tour` 是审查缺口，不能视为审查完成。
