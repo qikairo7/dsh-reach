@@ -162,8 +162,8 @@ export class TavilyProvider {
 
   get description() {
     return {
-      en: 'Tavily Search and Extract; proven free account credits first, otherwise the official keyless route.',
-      zh: 'Tavily 搜索与正文提取；能确认免费账户额度时优先使用，否则走官方免密钥通路。',
+      en: 'Tavily Search and Extract; free account allowance first, then the official public path.',
+      zh: 'Tavily 搜索与正文提取；先用免费账户额度，条件不足时使用官方公共路径。',
     };
   }
 

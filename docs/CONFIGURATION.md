@@ -12,18 +12,18 @@
 
 <!-- gen:backends start -->
 
-| 后端 id      | 显示名       | 能力       | 要 Key 吗 | 免费边界                                                                             | 官网                                                         | 注册                                                        |
-| ------------ | ------------ | ---------- | --------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------ | ----------------------------------------------------------- |
-| `anysearch`  | AnySearch    | 搜索、抓取 | 可选      | 免密钥匿名通道每日免费额度；达到额度即停止，不读取账号 Key 或 Pro 余额               | [anysearch.com/pricing](https://anysearch.com/pricing)       | [注册](https://www.anysearch.com/login?mode=signUp)         |
-| `keenable`   | Keenable     | 搜索、抓取 | 可选      | 官方月度免费额度确认充足时优先使用，条件不足走免密钥通道；不使用预付积分             | [keenable.ai/pricing](https://keenable.ai/pricing)           | [注册](https://app.keenable.ai/signup)                      |
-| `tavily`     | Tavily       | 搜索、抓取 | 可选      | 能确认免费的账户额度优先，条件不足走免密钥通路，按服务端限流                         | [tavily.com/pricing](https://www.tavily.com/pricing)         | [注册](https://app.tavily.com)                              |
-| `firecrawl`  | Firecrawl    | 搜索、抓取 | 可选      | 免密钥搜索与抓取，由服务端按 IP 限流；不读取账号 Key，不消耗账户积分                 | [firecrawl.dev/pricing](https://www.firecrawl.dev/pricing)   | [推荐链接](https://www.firecrawl.dev/referral?rid=WUS6B3V8) |
-| `tinyfish`   | TinyFish     | 搜索、抓取 | 必需      | 有 Key 时先查官方钱包余额，余额大于 0 才参与自动搜索与抓取；余额归零或查询失败时跳过 | [agent.tinyfish.ai/wallet](https://agent.tinyfish.ai/wallet) | [获取 Key](https://agent.tinyfish.ai/api-keys)              |
-| `crawl4ai`   | Crawl4AI     | 搜索、抓取 | 必需      | 有 Key 即参与自动搜索与抓取，余额在服务商后台查看；余额归零时服务端拒绝后跳过        | [crawl4ai.com/pricing](https://crawl4ai.com/pricing)         | [推荐链接](https://crawl4ai.com/r/qhyqhy-aaf3)              |
-| `zhihu`      | 知乎全网搜索 | 搜索       | 必需      | 全网与站内分别使用自然日免费额度；额度不足即停止，不使用付费余额                     | [developer.zhihu.com/docs](https://developer.zhihu.com/docs) | [注册](https://developer.zhihu.com)                         |
-| `zhihu-site` | 知乎站内搜索 | 搜索       | 必需      | 站内使用自然日免费额度；额度不足即停止，不使用付费余额                               | [developer.zhihu.com/docs](https://developer.zhihu.com/docs) | [注册](https://developer.zhihu.com)                         |
-| `exa`        | Exa          | 搜索、抓取 | 不需要    | 免密钥 MCP 通道，按服务端限流；不读取账号 Key 或赠送额度                             | [exa.ai/pricing](https://exa.ai/pricing)                     | [注册](https://dashboard.exa.ai)                            |
-| `http`       | 直连 HTTP    | 抓取       | 不需要    | 从本机直连，不消耗第三方抓取额度                                                     | 无                                                           | 不需要                                                      |
+| 后端 id      | 显示名       | 能力       | 要 Key 吗 | 免费边界                                                                       | 官网                                                         | 注册                                                        |
+| ------------ | ------------ | ---------- | --------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------ | ----------------------------------------------------------- |
+| `anysearch`  | AnySearch    | 搜索、抓取 | 可选      | 当前适配器使用服务商公开路径；注册、额度与限流以 AnySearch 官方规则为准        | [anysearch.com/pricing](https://anysearch.com/pricing)       | [注册](https://www.anysearch.com/login?mode=signUp)         |
+| `keenable`   | Keenable     | 搜索、抓取 | 可选      | 先核对账户月度免费额度，条件不足时使用公开路径；不使用预付积分                 | [keenable.ai/pricing](https://keenable.ai/pricing)           | [注册](https://app.keenable.ai/signup)                      |
+| `tavily`     | Tavily       | 搜索、抓取 | 可选      | 先核对免费账户额度，条件不足时使用官方公共路径；自动路由不使用付费额度         | [tavily.com/pricing](https://www.tavily.com/pricing)         | [注册](https://app.tavily.com)                              |
+| `firecrawl`  | Firecrawl    | 搜索、抓取 | 可选      | 当前适配器使用匿名请求路径，由服务端限流；配置 Key 不进入搜索与抓取请求        | [firecrawl.dev/pricing](https://www.firecrawl.dev/pricing)   | [推荐链接](https://www.firecrawl.dev/referral?rid=WUS6B3V8) |
+| `tinyfish`   | TinyFish     | 搜索、抓取 | 必需      | 需要 Key，并在自动调用前检查官方钱包余额；余额归零或查询失败时跳过             | [agent.tinyfish.ai/wallet](https://agent.tinyfish.ai/wallet) | [获取 Key](https://agent.tinyfish.ai/api-keys)              |
+| `crawl4ai`   | Crawl4AI     | 搜索、抓取 | 必需      | 需要 Key；服务端余额与限流响应决定调用是否可用，插件记录响应余额并在失败后回退 | [crawl4ai.com/pricing](https://crawl4ai.com/pricing)         | [推荐链接](https://crawl4ai.com/r/qhyqhy-aaf3)              |
+| `zhihu`      | 知乎全网搜索 | 搜索       | 必需      | 需要 Key；全网与站内分别使用自然日额度，额度不足即停止，不使用付费余额         | [developer.zhihu.com/docs](https://developer.zhihu.com/docs) | [注册](https://developer.zhihu.com)                         |
+| `zhihu-site` | 知乎站内搜索 | 搜索       | 必需      | 站内使用自然日免费额度；额度不足即停止，不使用付费余额                         | [developer.zhihu.com/docs](https://developer.zhihu.com/docs) | [注册](https://developer.zhihu.com)                         |
+| `exa`        | Exa          | 搜索、抓取 | 不需要    | 当前适配器使用公开 Exa MCP 路径，由服务端限流；不读取账号 Key                  | [exa.ai/pricing](https://exa.ai/pricing)                     | [注册](https://dashboard.exa.ai)                            |
+| `http`       | 直连 HTTP    | 抓取       | 不需要    | 从本机直连，不消耗第三方抓取额度                                               | 无                                                           | 不需要                                                      |
 
 <!-- gen:backends end -->
 

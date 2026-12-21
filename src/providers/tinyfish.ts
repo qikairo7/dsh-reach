@@ -112,8 +112,8 @@ export class TinyFishProvider {
 
   get description() {
     return {
-      en: 'TinyFish search and cloud fetch with daily free allowances and wallet billing beyond them.',
-      zh: 'TinyFish 搜索与云端抓取；每日免费额度，超出后由钱包余额计费。',
+      en: 'TinyFish search and cloud fetch gated by the provider wallet and allowance check.',
+      zh: 'TinyFish 搜索与云端抓取，调用前受服务商钱包和额度检查控制。',
     };
   }
 

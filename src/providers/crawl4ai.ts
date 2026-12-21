@@ -88,8 +88,8 @@ export class crawl4aiProvider {
 
   get description(): { en: string; zh: string } {
     return {
-      en: 'Crawl4AI Cloud search and scrape: a real Chrome and residential proxies for pages that refuse a plain fetch.',
-      zh: 'Crawl4AI Cloud 搜索与抓取：真 Chrome 加住宅代理，专治拒绝直连的页面。',
+      en: 'Crawl4AI Cloud search and scrape for complex public pages, subject to provider access controls.',
+      zh: 'Crawl4AI Cloud 搜索与抓取，面向复杂公开页面并遵守服务商访问控制。',
     };
   }
 

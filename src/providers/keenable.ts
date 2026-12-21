@@ -156,8 +156,8 @@ export class KeenableProvider {
   }
   get description() {
     return {
-      en: 'Keenable search and clean Markdown fetch; proven monthly free allowance first, otherwise keyless.',
-      zh: 'Keenable 搜索与干净 Markdown 抓取；能确认月度免费额度时优先使用，否则免密钥。',
+      en: 'Keenable search and clean Markdown fetch; account allowance first, then the public path.',
+      zh: 'Keenable 搜索与干净 Markdown 抓取；先用账户额度，条件不足时使用公开路径。',
     };
   }
 

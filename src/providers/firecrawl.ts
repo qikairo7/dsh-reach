@@ -91,8 +91,8 @@ export class FirecrawlProvider {
 
   get description() {
     return {
-      en: 'Keyless Firecrawl Search and Scrape, rate limited by Firecrawl.',
-      zh: 'Firecrawl 免 Key 搜索与抓取，由 Firecrawl 按 IP 限流。',
+      en: 'Firecrawl Search and Scrape through its anonymous request path, subject to service limits.',
+      zh: '通过 Firecrawl 匿名请求路径搜索与抓取，受服务端限制。',
     };
   }
 

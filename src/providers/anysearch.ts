@@ -107,8 +107,8 @@ export class AnySearchProvider {
 
   get description() {
     return {
-      en: 'Anonymous-capable web search and cleaned Extract fetch through AnySearch.',
-      zh: '通过 AnySearch 提供可匿名使用的网页搜索与正文提取。',
+      en: 'AnySearch web search and cleaned Extract fetch through the provider public path.',
+      zh: '通过 AnySearch 服务商公开路径提供网页搜索与正文提取。',
     };
   }
 
