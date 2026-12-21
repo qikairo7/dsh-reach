@@ -18,14 +18,14 @@ Search the web, read sources, and verify citations in DeepSeek Harness
 
 </div>
 
-DSH-Reach is a unified internet access layer for DeepSeek Harness. It connects eight search, extraction, and browser-grade crawling providers behind the host `web_search` and `web_fetch` tools, helping agents find current sources and read clean page content.
+DSH-Reach is a unified internet access layer for DeepSeek Harness. It keeps only the host `web_search` and `web_fetch` tools visible to the model, while coordinating eight search, page-extraction, and dynamic-page sources inside the plugin so agents can find current material, read clean content, and retain sources.
 
-- Register and configure the services you choose to use their free or trial allowances. Some sources support anonymous starts, subject to free allowances or server-side rate limits. Automatic routing never silently switches to paid usage.
+- Register with the services you need and configure their credentials as described, then reuse their free allowances, trials, or configured balance. Some services still expose a public path, but “no key” is not this project's product position. Automatic routing never silently switches to paid usage.
 - Search can add sources automatically, try services one at a time, or combine results from several sources. It can also supplement official documentation, fresh news, weather, and currency rates.
-- Fetch tries a direct connection from the local machine first, then selects ordinary extraction, browser rendering, or complex-page fallbacks by page type. Cloud fetch is off by default.
-- The current source catalog includes AnySearch, Keenable, Exa, Tavily, Firecrawl, Zhihu, TinyFish, Crawl4AI, and direct HTTP.
+- Fetch tries a direct connection from the local machine first, then tries page extraction or dynamic-page sources according to the fetch mode and configured source order. Cloud fetch is off by default.
+- The current source catalog includes AnySearch, Keenable, Exa, Tavily, Firecrawl, Zhihu, TinyFish, and Crawl4AI. Zhihu participates in search only. Local direct HTTP is also available.
 
-DSH-Reach does not expose provider-specific tools to the model. Search and fetch always enter through DSH's official `web_search` and `web_fetch` tools. Provider selection, content cleaning, quota checks, fallback behavior, and outbound safety stay inside the plugin. TinyFish, Firecrawl, or Crawl4AI may handle dynamic pages as fallbacks, while login walls, challenges, explicit refusals, and private addresses stop immediately.
+DSH-Reach does not expose provider-specific tools to the model. Search and fetch always enter through DSH's official `web_search` and `web_fetch` tools. Provider selection, content cleaning, quota checks, fallback behavior, and outbound safety stay inside the plugin. TinyFish and Crawl4AI have been verified in an isolated DSH instance for dynamic-page fetching. Firecrawl provides search and page-extraction fallback. Login walls, challenges, explicit refusals, and private addresses stop immediately.
 
 ## Install and update
 
@@ -105,7 +105,7 @@ Other search features:
 - Intent routing recognizes technical, news, and Chinese-community queries. Chinese-community queries can include Zhihu.
 - `site:`, `after:`, and `before:` limits go to services that support them and also filter returned results.
 - `officialDocsEnabled` adds one restricted search when no official domain matched.
-- `newsFreshnessEnabled` adds one news search when free results are too old.
+- `newsFreshnessEnabled` adds one news search when free news results are too old.
 - `enrichEnabled` can read the first few result pages and regenerate summaries. `enrichTopN` limits those fetches.
 - Weather and currency queries use dedicated real-time sources. Search excerpts do not supply the final values.
 
@@ -124,7 +124,7 @@ Open **Plugins > Installed plugins > DSH-Reach**. Start with the common controls
 - **Search and reading** contains the search mode, fetch mode, and cloud fetch switch.
 - **Services** lists backends, their search and fetch capabilities, credential state, and quota actions.
 - Advanced settings group controls under Search options, Reading options, and Source order and retries. They also contain evidence enrichment, order tables, limits and caches, fallback and breaker, and transport settings.
-- Keys are stored in the host credential store. The profile saves credential references and reads a same-name environment variable only when the matching credential is unavailable.
+- Keys are stored in the host credential store. The host writes settings to the current profile, the configuration stores credential references, and a same-name environment variable is read only when the matching credential is unavailable.
 - The verify button sends a real request. A save conflict does not overwrite settings written elsewhere.
 
 See the [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONFIGURATION.md) for every default, route, and source.

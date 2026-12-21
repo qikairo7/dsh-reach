@@ -3,6 +3,11 @@ id: 'crawl4ai'
 name: 'Crawl4AI'
 status: evaluating
 catalog_ids: [crawl4ai]
+integration:
+  search_role: 'cloud search for complex public pages'
+  fetch_role: 'cloud scrape for complex public pages'
+  applied_operators: []
+  request_paths: ['/tools/search', '/tools/scrape']
 official_docs: 'https://docs.crawl4ai.com/'
 official_pricing: 'https://crawl4ai.com/pricing'
 official_signup: 'https://crawl4ai.com/r/qhyqhy-aaf3'
@@ -15,7 +20,8 @@ capabilities:
   domain_search: false
   dynamic_rendering: true
 quota:
-  description: 'Uses the configured key automatically and skips after a server rejection when the balance is zero; view the balance in the provider dashboard'
+  description: 'Requires a key; provider balance and rate-limit responses determine availability, while the adapter records returned balance and falls back after failure'
+  enforcement: 'response-observation'
   credits: '1000 credits/month'
   rate_limit: '10 requests/minute'
   concurrency: 2
@@ -29,13 +35,16 @@ quota:
   wallet: UNRESOLVED
 routing:
   model_visible_tools: [web_search, web_fetch]
-  free_access_mode: keyed
+  access:
+    credential: 'required'
+    registration: 'required'
+    route: 'key-and-provider-response'
+    automatic_paid_calls: false
   search_default_order: true
   chinese_search_order: true
   fetch_order: true
   clean_fetch_order: true
-  paid_search_fallback: true
-  paid_fetch_fallback: true
+  fallback_class: 'eligible-source-tail'
   quality_intents: [technical]
   fast_intents: []
   primary_role: 'cloud scrape, extract, search and page fetch'
@@ -46,14 +55,10 @@ safety:
   challenge_page_behavior: stop
   source_url_validation: required
 boundaries:
-  dynamic_rendering: 'Cloud handles JavaScript-heavy pages and bot walls automatically; self-hosted use requires operator-managed browser and proxy settings'
+  dynamic_rendering: 'A dynamic public page was fetched successfully in isolated DSH; provider-side rendering and proxy details remain external observations'
   self_hosted: 'Open-source library can run locally or in Docker; browser, proxy and hosting costs remain with the operator'
-  cloud: 'Hosted API uses one key and shared monthly credits; cloud handles browsers and proxies'
+  cloud: 'Hosted API uses one key and provider-managed service capacity; browser and proxy behavior remains provider-defined'
 validation:
   status: UNRESOLVED
   last_checked: '2026-12-18'
 ---
-
-# Crawl4AI
-
-This reference is an external-source index. Runtime behavior and tests remain authoritative.

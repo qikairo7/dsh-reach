@@ -3,6 +3,11 @@ id: 'anysearch'
 name: 'AnySearch'
 status: evaluating
 catalog_ids: [anysearch]
+integration:
+  search_role: 'general web search and source discovery'
+  fetch_role: 'ordinary URL extraction and Markdown cleaning'
+  applied_operators: ['language']
+  request_paths: ['/v1/search', '/v1/extract']
 official_docs: 'https://www.anysearch.com/docs/auth'
 official_pricing: 'https://anysearch.com/pricing'
 official_signup: 'https://www.anysearch.com/login?mode=signUp'
@@ -14,7 +19,8 @@ capabilities:
   domain_search: false
   dynamic_rendering: UNRESOLVED
 quota:
-  description: 'Keyless anonymous daily allowance; stops at the allowance and never reads an account key or Pro balance'
+  description: 'The adapter uses the provider public path; AnySearch account, allowance, and rate-limit rules remain authoritative'
+  enforcement: 'upstream-response'
   credits: UNRESOLVED
   rate_limit: UNRESOLVED
   concurrency: UNRESOLVED
@@ -28,13 +34,16 @@ quota:
   wallet: UNRESOLVED
 routing:
   model_visible_tools: [web_search, web_fetch]
-  free_access_mode: keyless
+  access:
+    credential: 'unused'
+    registration: 'recommended'
+    route: 'public-anonymous'
+    automatic_paid_calls: false
   search_default_order: true
   chinese_search_order: true
   fetch_order: true
   clean_fetch_order: true
-  paid_search_fallback: false
-  paid_fetch_fallback: false
+  fallback_class: 'none'
   quality_intents: [general, technical, news, ai-news, chinese-community]
   fast_intents: [technical, news, ai-news, chinese-community]
   primary_role: 'search and ordinary URL extraction'
@@ -52,7 +61,3 @@ validation:
   status: UNRESOLVED
   last_checked: '2026-12-18'
 ---
-
-# AnySearch
-
-This reference is an external-source index. Runtime behavior and tests remain authoritative.

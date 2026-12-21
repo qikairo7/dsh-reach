@@ -3,6 +3,11 @@ id: 'zhihu'
 name: 'Zhihu'
 status: evaluating
 catalog_ids: [zhihu, zhihu-site]
+integration:
+  search_role: 'Chinese web and Zhihu site search'
+  fetch_role: 'not supported'
+  applied_operators: ['site', 'date', 'news']
+  request_paths: ['/api/v1/search', '/api/v1/quota']
 official_docs: 'https://developer.zhihu.com/docs'
 official_pricing: UNRESOLVED
 official_signup: 'https://developer.zhihu.com'
@@ -14,7 +19,8 @@ capabilities:
   domain_search: false
   dynamic_rendering: UNRESOLVED
 quota:
-  description: 'Web and site search use separate natural-day free allowances; stops when either is insufficient and never uses paid balance'
+  description: 'Requires a key; web and site search use separate daily allowances, stopping when either is insufficient and never using paid balance'
+  enforcement: 'local-preflight'
   credits: UNRESOLVED
   rate_limit: UNRESOLVED
   concurrency: UNRESOLVED
@@ -28,13 +34,16 @@ quota:
   wallet: UNRESOLVED
 routing:
   model_visible_tools: [web_search]
-  free_access_mode: daily-quota
+  access:
+    credential: 'required'
+    registration: 'required'
+    route: 'key-and-daily-quota'
+    automatic_paid_calls: false
   search_default_order: false
   chinese_search_order: true
   fetch_order: false
   clean_fetch_order: false
-  paid_search_fallback: false
-  paid_fetch_fallback: false
+  fallback_class: 'none'
   quality_intents: [chinese-community]
   fast_intents: [chinese-community]
   primary_role: 'Chinese and Zhihu site search'
@@ -52,7 +61,3 @@ validation:
   status: UNRESOLVED
   last_checked: '2026-12-18'
 ---
-
-# Zhihu
-
-This reference is an external-source index. Runtime behavior and tests remain authoritative.

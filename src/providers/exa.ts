@@ -196,7 +196,10 @@ export class ExaProvider {
     return 'Exa';
   }
   get description() {
-    return { en: 'Keyless Exa MCP web search and page fetch.', zh: 'Exa MCP 免 Key 搜索与网页抓取。' };
+    return {
+      en: 'Exa MCP semantic web search and page fetch through its public MCP path.',
+      zh: '通过 Exa 公开 MCP 路径进行语义网页搜索与网页抓取。',
+    };
   }
 
   available() {

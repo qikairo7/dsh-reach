@@ -3,6 +3,11 @@ id: 'firecrawl'
 name: 'Firecrawl'
 status: evaluating
 catalog_ids: [firecrawl]
+integration:
+  search_role: 'search with site, date, and news support'
+  fetch_role: 'ordinary page extraction'
+  applied_operators: ['site', 'date', 'news']
+  request_paths: ['/v2/search', '/v2/scrape']
 official_docs: 'https://docs.firecrawl.dev/features/scrape'
 official_pricing: 'https://www.firecrawl.dev/pricing'
 official_signup: 'https://www.firecrawl.dev/referral?rid=WUS6B3V8'
@@ -14,7 +19,8 @@ capabilities:
   domain_search: false
   dynamic_rendering: UNRESOLVED
 quota:
-  description: 'Keyless search and fetch, IP-rate-limited by the service; no account key or account credits are used'
+  description: 'The adapter uses the provider anonymous request path and is rate-limited by the service; configured keys are not sent with search or fetch requests'
+  enforcement: 'upstream-response'
   credits: UNRESOLVED
   rate_limit: UNRESOLVED
   concurrency: UNRESOLVED
@@ -28,13 +34,16 @@ quota:
   wallet: UNRESOLVED
 routing:
   model_visible_tools: [web_search, web_fetch]
-  free_access_mode: keyless
+  access:
+    credential: 'ignored'
+    registration: 'recommended'
+    route: 'anonymous'
+    automatic_paid_calls: false
   search_default_order: true
   chinese_search_order: true
   fetch_order: true
   clean_fetch_order: true
-  paid_search_fallback: true
-  paid_fetch_fallback: true
+  fallback_class: 'eligible-source-tail'
   quality_intents: [technical, news, ai-news]
   fast_intents: []
   primary_role: 'search and page extraction fallback'
@@ -52,7 +61,3 @@ validation:
   status: UNRESOLVED
   last_checked: '2026-12-18'
 ---
-
-# Firecrawl
-
-This reference is an external-source index. Runtime behavior and tests remain authoritative.

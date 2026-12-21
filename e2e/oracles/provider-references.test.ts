@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { paidFetchFallback, paidSearchFallback, providerEntry, type ProviderCatalogEntry } from '../../src/catalog.ts';
+import { providerEntry, type ProviderCatalogEntry } from '../../src/catalog.ts';
 import { DEFAULT_SEARCH_ORDERS, SEARCH_ROLES } from '../../src/roles.ts';
 
 type ParsedValue = string | number | boolean | ParsedValue[] | ParsedMap;
@@ -12,17 +12,15 @@ interface ParsedMap {
 
 const root = join(import.meta.dirname, '..', '..', 'references', 'providers');
 const providers = ['anysearch', 'keenable', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'exa'] as const;
-const paidSearch = new Set(paidSearchFallback());
-const paidFetch = new Set(paidFetchFallback());
-const accessModes: Readonly<Record<string, string>> = Object.freeze({
-  anysearch: 'keyless',
-  keenable: 'keyless',
-  tavily: 'keyless',
-  firecrawl: 'keyless',
-  tinyfish: 'prepaid',
-  'crawl4ai': 'keyed',
-  zhihu: 'daily-quota',
-  exa: 'keyless',
+const accessPaths: Readonly<Record<string, { credential: string; registration: string; route: string }>> = Object.freeze({
+  anysearch: { credential: 'unused', registration: 'recommended', route: 'public-anonymous' },
+  keenable: { credential: 'optional', registration: 'recommended', route: 'account-free-then-public' },
+  tavily: { credential: 'optional', registration: 'recommended', route: 'account-free-then-public' },
+  firecrawl: { credential: 'ignored', registration: 'recommended', route: 'anonymous' },
+  tinyfish: { credential: 'required', registration: 'required', route: 'key-and-wallet-preflight' },
+  'crawl4ai': { credential: 'required', registration: 'required', route: 'key-and-provider-response' },
+  zhihu: { credential: 'required', registration: 'required', route: 'key-and-daily-quota' },
+  exa: { credential: 'unused', registration: 'recommended', route: 'public-mcp' },
 });
 const quotaKeys = [
   'credits',
@@ -147,13 +145,10 @@ function expectedRouting(id: string): ParsedMap {
     .filter(([, row]) => row?.fast?.includes(id) === true)
     .map(([intent]) => intent);
   return {
-    free_access_mode: accessModes[id],
     search_default_order: DEFAULT_SEARCH_ORDERS.defaultSearchOrder.includes(id),
     chinese_search_order: DEFAULT_SEARCH_ORDERS.chineseSearchOrder.includes(id),
     fetch_order: DEFAULT_SEARCH_ORDERS.fetchOrder.includes(id),
     clean_fetch_order: DEFAULT_SEARCH_ORDERS.cleanFetchOrder.includes(id),
-    paid_search_fallback: paidSearch.has(id),
-    paid_fetch_fallback: paidFetch.has(id),
     quality_intents: qualityIntents,
     fast_intents: fastIntents,
   };
@@ -167,6 +162,8 @@ describe('provider references', () => {
       const capabilities = objectValue(reference.capabilities, `${provider} capabilities`);
       const quota = objectValue(reference.quota, `${provider} quota`);
       const routing = objectValue(reference.routing, `${provider} routing`);
+      const access = objectValue(routing.access, `${provider} routing.access`);
+      const integration = objectValue(reference.integration, `${provider} integration`);
       const safety = objectValue(reference.safety, `${provider} safety`);
       const validation = objectValue(reference.validation, `${provider} validation`);
       const boundaries = objectValue(reference.boundaries, `${provider} boundaries`);
@@ -183,7 +180,17 @@ describe('provider references', () => {
       );
       expect(stringValue(quota.description, `${provider} quota.description`)).toBe(catalog.quota.en);
 
-      expect(stringValue(routing.free_access_mode, `${provider} routing.free_access_mode`)).toBe(accessModes[provider]);
+      const expectedAccess = accessPaths[provider];
+      expect(stringValue(access.credential, `${provider} routing.access.credential`)).toBe(expectedAccess.credential);
+      expect(stringValue(access.registration, `${provider} routing.access.registration`)).toBe(expectedAccess.registration);
+      expect(stringValue(access.route, `${provider} routing.access.route`)).toBe(expectedAccess.route);
+      expect(booleanValue(access.automatic_paid_calls, `${provider} routing.access.automatic_paid_calls`)).toBe(false);
+      expect(stringValue(routing.fallback_class, `${provider} routing.fallback_class`).length).toBeGreaterThan(0);
+      expect(stringValue(quota.enforcement, `${provider} quota.enforcement`).length).toBeGreaterThan(0);
+      expect(stringValue(integration.search_role, `${provider} integration.search_role`).length).toBeGreaterThan(0);
+      expect(stringValue(integration.fetch_role, `${provider} integration.fetch_role`).length).toBeGreaterThan(0);
+      expect(stringArrayValue(integration.applied_operators, `${provider} integration.applied_operators`).length).toBeGreaterThanOrEqual(0);
+      expect(stringArrayValue(integration.request_paths, `${provider} integration.request_paths`).length).toBeGreaterThan(0);
       expect(booleanValue(routing.search_default_order, `${provider} routing.search_default_order`)).toBe(
         DEFAULT_SEARCH_ORDERS.defaultSearchOrder.includes(provider),
       );
@@ -196,8 +203,6 @@ describe('provider references', () => {
       expect(booleanValue(routing.clean_fetch_order, `${provider} routing.clean_fetch_order`)).toBe(
         DEFAULT_SEARCH_ORDERS.cleanFetchOrder.includes(provider),
       );
-      expect(booleanValue(routing.paid_search_fallback, `${provider} routing.paid_search_fallback`)).toBe(paidSearch.has(provider));
-      expect(booleanValue(routing.paid_fetch_fallback, `${provider} routing.paid_fetch_fallback`)).toBe(paidFetch.has(provider));
       const expected = expectedRouting(provider);
       expect(stringArrayValue(routing.quality_intents, `${provider} routing.quality_intents`)).toEqual(expected.quality_intents);
       expect(stringArrayValue(routing.fast_intents, `${provider} routing.fast_intents`)).toEqual(expected.fast_intents);
@@ -246,7 +251,7 @@ describe('provider references', () => {
     expect(stringValue(quota.wallet, 'tinyfish wallet')).toBe('Search and Fetch do not consume Wallet balance');
     expect(stringValue(quota.credits, 'tinyfish credits')).toBe('UNRESOLVED');
     expect(stringValue(quota.concurrency, 'tinyfish concurrency')).toBe('UNRESOLVED');
-    expect(stringValue(boundaries.dynamic_rendering, 'tinyfish dynamic_rendering')).toContain('JavaScript-heavy pages');
+    expect(stringValue(boundaries.dynamic_rendering, 'tinyfish dynamic_rendering')).toContain('public pages');
     expect(stringValue(reference.official_search_docs, 'tinyfish official_search_docs')).toBe('https://docs.tinyfish.ai/tinysearch');
     expect(stringValue(reference.official_fetch_docs, 'tinyfish official_fetch_docs')).toBe('https://docs.tinyfish.ai/tinyfetch');
   });
@@ -266,7 +271,7 @@ describe('provider references', () => {
       'scrape, extract, search, serp and answer share the same monthly credit pool',
     );
     expect(stringValue(quota.wallet, 'Crawl4AI wallet')).toBe('UNRESOLVED');
-    expect(stringValue(boundaries.dynamic_rendering, 'Crawl4AI dynamic_rendering')).toContain('JavaScript-heavy pages');
+    expect(stringValue(boundaries.dynamic_rendering, 'Crawl4AI dynamic_rendering')).toContain('dynamic public page');
     expect(stringValue(boundaries.self_hosted, 'Crawl4AI self_hosted')).toContain('Open-source library');
     expect(stringValue(boundaries.cloud, 'Crawl4AI cloud')).toContain('Hosted API');
     expect(stringValue(reference.official_docs, 'Crawl4AI official_docs')).toBe('https://docs.crawl4ai.com/');

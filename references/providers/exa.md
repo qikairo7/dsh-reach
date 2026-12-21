@@ -3,18 +3,24 @@ id: 'exa'
 name: 'Exa'
 status: evaluating
 catalog_ids: [exa]
+integration:
+  search_role: 'semantic web search and source discovery'
+  fetch_role: 'page fetch through the Exa MCP tool'
+  applied_operators: []
+  request_paths: ['https://mcp.exa.ai/mcp']
 official_docs: UNRESOLVED
 official_pricing: 'https://exa.ai/pricing'
 official_signup: 'https://dashboard.exa.ai'
 repository: UNRESOLVED
-api_base_url: 'https://api.exa.ai'
+api_base_url: 'https://mcp.exa.ai/mcp'
 capabilities:
   search: true
   fetch: true
   domain_search: false
   dynamic_rendering: UNRESOLVED
 quota:
-  description: 'Keyless MCP access, rate-limited by the service; no account key or bonus credits are used'
+  description: 'The adapter uses the public Exa MCP path and is rate-limited by the service; account keys are not read'
+  enforcement: 'none'
   credits: UNRESOLVED
   rate_limit: UNRESOLVED
   concurrency: UNRESOLVED
@@ -28,13 +34,16 @@ quota:
   wallet: UNRESOLVED
 routing:
   model_visible_tools: [web_search, web_fetch]
-  free_access_mode: keyless
+  access:
+    credential: 'unused'
+    registration: 'recommended'
+    route: 'public-mcp'
+    automatic_paid_calls: false
   search_default_order: true
   chinese_search_order: true
   fetch_order: true
   clean_fetch_order: true
-  paid_search_fallback: false
-  paid_fetch_fallback: false
+  fallback_class: 'none'
   quality_intents: [general, technical, news, ai-news, chinese-community]
   fast_intents: [technical]
   primary_role: 'semantic search and source discovery'
@@ -52,7 +61,3 @@ validation:
   status: UNRESOLVED
   last_checked: '2026-12-18'
 ---
-
-# Exa
-
-This reference is an external-source index. Runtime behavior and tests remain authoritative.

@@ -18,14 +18,14 @@
 
 </div>
 
-DSH-Reach 是 DeepSeek Harness 的统一互联网访问层。它把八个搜索、提取和浏览器级抓取 provider 接到宿主的 `web_search` 与 `web_fetch`，让 Agent 更容易找到可靠的新资料并读取干净正文。
+DSH-Reach 是 DeepSeek Harness 的统一互联网访问层。它只向模型保留宿主的 `web_search` 与 `web_fetch`，在插件内部协调八个搜索、正文提取和动态页面来源，让 Agent 找到当前资料、读取干净正文并保留出处。
 
-- 注册并配置所选服务后，可以使用服务商提供的免费额度或试用额度。部分来源支持匿名开始，仍受免费额度或服务端限流约束，自动路由不会静默转入付费调用。
+- 先在需要的服务商注册并按说明配置凭据，复用服务商提供的免费额度、试用额度或已配置余额。部分来源仍提供公开路径，但“免 Key”不是本项目的产品定位，自动路由不会静默转入付费调用。
 - 搜索支持自动补源、逐家快速查找和多来源综合，并可补充官方文档、新闻时效、天气和汇率结果。
-- 抓取先尝试本机直连，再按页面类型使用普通提取、浏览器渲染或复杂页面抓取后备。云端抓取默认关闭。
-- 当前来源包括 AnySearch、Keenable、Exa、Tavily、Firecrawl、Zhihu、TinyFish 和 Crawl4AI，另有本机直连 HTTP。
+- 抓取先尝试本机直连，再按抓取模式和来源顺序尝试正文提取或动态页面来源。云端抓取默认关闭。
+- 当前来源包括 AnySearch、Keenable、Exa、Tavily、Firecrawl、Zhihu、TinyFish 和 Crawl4AI。其中 Zhihu 只参与搜索，另有本机直连 HTTP。
 
-DSH-Reach 不把 provider-specific 工具暴露给模型。搜索和抓取始终通过 DSH 官方的 `web_search` 与 `web_fetch` 进入，provider 选择、正文清洗、额度检查、失败回退和安全出网由插件内部处理。动态页面可以使用 TinyFish、Firecrawl 或 Crawl4AI 作为后备，但登录墙、挑战页、明确拒绝访问和私网地址会立即停止。
+DSH-Reach 不把 provider-specific 工具暴露给模型。搜索和抓取始终通过 DSH 官方的 `web_search` 与 `web_fetch` 进入，provider 选择、正文清洗、额度检查、失败回退和安全出网由插件内部处理。TinyFish 和 Crawl4AI 已在隔离 DSH 中验证过动态页面抓取，Firecrawl 负责搜索和正文提取后备。登录墙、挑战页、明确拒绝访问和私网地址会立即停止。
 
 ## 安装与更新
 
@@ -102,10 +102,10 @@ dsh plugin --profile web update @qikairo7/dsh-reach@latest
 
 其他搜索能力：
 
-- 意图路由识别技术、新闻和中文社区查询，中文查询可加入知乎。
+- 意图路由识别技术、新闻和中文社区查询，中文社区查询可加入知乎。
 - `site:`、`after:` 和 `before:` 限制会传给支持这些参数的后端，并用于过滤结果。
 - `officialDocsEnabled` 在未命中官方域时补一次受限搜索。
-- `newsFreshnessEnabled` 在新闻结果过旧时补一次新闻搜索。
+- `newsFreshnessEnabled` 在免费新闻结果过旧时补一次新闻搜索。
 - `enrichEnabled` 可读取前几条结果正文并重新生成摘要，抓取次数由 `enrichTopN` 限制。
 - 天气和汇率查询会使用对应的实时数据源，不把搜索摘要当作实时数值。
 
@@ -124,7 +124,7 @@ dsh plugin --profile web update @qikairo7/dsh-reach@latest
 - 「搜索与阅读」提供搜索模式、抓取模式和云端抓取开关。
 - 「服务」列出后端、搜索和抓取能力、凭据状态与额度操作。
 - 高级设置按搜索选项、阅读选项、来源顺序与重试分组，并包含证据增强参数、顺序表、限额与缓存、回退与熔断、传输设置。
-- Key 由宿主凭据库管理。配置文件只保存引用名，读取不到凭据时才使用同名环境变量。
+- Key 由宿主凭据库管理。宿主把配置写入当前 profile，配置文件只保存凭据引用名，读取不到凭据时才使用同名环境变量。
 - 设置页的验证按钮会发送真实请求。保存冲突不会覆盖其他位置刚写入的设置。
 
 完整默认值、路由表和来源目录见[配置参考](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONFIGURATION.md)。

@@ -3,6 +3,11 @@ id: 'tavily'
 name: 'Tavily'
 status: evaluating
 catalog_ids: [tavily]
+integration:
+  search_role: 'AI search, domain search, date filtering, and news freshness'
+  fetch_role: 'basic Markdown extraction'
+  applied_operators: ['site', 'language', 'date', 'news']
+  request_paths: ['/search', '/extract']
 official_docs: UNRESOLVED
 official_pricing: 'https://www.tavily.com/pricing'
 official_signup: 'https://app.tavily.com'
@@ -14,7 +19,8 @@ capabilities:
   domain_search: true
   dynamic_rendering: UNRESOLVED
 quota:
-  description: 'Proven free account credits first, otherwise the keyless route; rate-limited by the service'
+  description: 'Checks free account allowance first, then uses the official public path when the account route is not eligible; automatic routing does not use paid allowance'
+  enforcement: 'local-preflight'
   credits: UNRESOLVED
   rate_limit: UNRESOLVED
   concurrency: UNRESOLVED
@@ -28,13 +34,16 @@ quota:
   wallet: UNRESOLVED
 routing:
   model_visible_tools: [web_search, web_fetch]
-  free_access_mode: keyless
+  access:
+    credential: 'optional'
+    registration: 'recommended'
+    route: 'account-free-then-public'
+    automatic_paid_calls: false
   search_default_order: true
   chinese_search_order: true
   fetch_order: true
   clean_fetch_order: true
-  paid_search_fallback: true
-  paid_fetch_fallback: true
+  fallback_class: 'eligible-source-tail'
   quality_intents: [technical, news, ai-news]
   fast_intents: [news, ai-news]
   primary_role: 'AI search, extract and crawl'
@@ -52,7 +61,3 @@ validation:
   status: UNRESOLVED
   last_checked: '2026-12-18'
 ---
-
-# Tavily
-
-This reference is an external-source index. Runtime behavior and tests remain authoritative.

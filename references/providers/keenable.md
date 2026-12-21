@@ -3,6 +3,11 @@ id: 'keenable'
 name: 'Keenable'
 status: evaluating
 catalog_ids: [keenable]
+integration:
+  search_role: 'search with site and date constraints'
+  fetch_role: 'ordinary URL extraction and Markdown cleaning'
+  applied_operators: ['site', 'date']
+  request_paths: ['/v1/search', '/v1/search/public', '/v1/fetch', '/v1/fetch/public']
 official_docs: UNRESOLVED
 official_pricing: 'https://keenable.ai/pricing'
 official_signup: 'https://app.keenable.ai/signup'
@@ -14,7 +19,8 @@ capabilities:
   domain_search: false
   dynamic_rendering: UNRESOLVED
 quota:
-  description: 'Proven monthly free allowance first when sufficient, otherwise the keyless route; prepaid credits are not used'
+  description: 'Checks the account monthly free allowance first, then uses the public path when the account route is not eligible; prepaid credits are not used'
+  enforcement: 'local-preflight'
   credits: UNRESOLVED
   rate_limit: UNRESOLVED
   concurrency: UNRESOLVED
@@ -28,13 +34,16 @@ quota:
   wallet: UNRESOLVED
 routing:
   model_visible_tools: [web_search, web_fetch]
-  free_access_mode: keyless
+  access:
+    credential: 'optional'
+    registration: 'recommended'
+    route: 'account-free-then-public'
+    automatic_paid_calls: false
   search_default_order: true
   chinese_search_order: true
   fetch_order: true
   clean_fetch_order: true
-  paid_search_fallback: false
-  paid_fetch_fallback: false
+  fallback_class: 'none'
   quality_intents: [general, technical, news, ai-news, chinese-community]
   fast_intents: [technical, news, ai-news, chinese-community]
   primary_role: 'search and fetch with quota preflight'
@@ -52,7 +61,3 @@ validation:
   status: UNRESOLVED
   last_checked: '2026-12-18'
 ---
-
-# Keenable
-
-This reference is an external-source index. Runtime behavior and tests remain authoritative.
