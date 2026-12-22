@@ -29,6 +29,10 @@ pnpm check
 
 版本发布以根 `package.json` 的 `version` 为版本源。每次准备发布前，先把 `package.json` 的 `version` 更新到 release preview 计算出的版本。持续集成会校验版本源，版本落后或偏离计划版本都会失败。发布工作流只校验版本源，不会回写 `package.json`。
 
+### 搜索和抓取的请求次数
+
+`pnpm check:tla` 使用 [TLA-ts](https://tla-ts.com/llms.txt) 编译有限状态模型和实际策略函数。检查配置、跳过计数、拒绝后停止、尝试上限和首选范围，并用五个错误实现检验断言。离线检查也会将独立预期逐项对照 TypeScript 和 Wasm。另装 Zero 与 Z3 后可运行 `pnpm prove:zero`，证明范围和工具版本见[机器码验证](proofs/zero/README.md)。
+
 ### 按工单交付
 
 先核对现状，再把需要维护者决定的行为、文案、交互和技术取舍集中确认一次。把确认结果写进[开发工单](.github/ISSUE_TEMPLATE/delivery.md)。有多项独立结果时按用户能验收的行为拆分，只标实际阻塞关系。复用已有规格，避免重复写同一份需求。
