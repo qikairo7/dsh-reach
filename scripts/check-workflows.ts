@@ -1382,6 +1382,18 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
     try {
       const steps = workflowSteps(text, job, file);
       if (job === 'publish') publishSteps = steps;
+      if (job === 'check') {
+        const checkouts = steps.filter((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'));
+        const options = checkouts[0]?.with;
+        if (
+          checkouts.length !== 1 ||
+          options?.ref !== REAL_HEAD_SHA ||
+          String(options['fetch-depth']) !== '0' ||
+          String(options['persist-credentials']) !== 'false'
+        ) {
+          problems.push('check.yml must use the actual pull request head, full history and no persisted credentials');
+        }
+      }
       problems.push(...stepOrderProblems(steps, Object.entries(commands), file));
     } catch (error) {
       problems.push(`${file}: ${errorMessage(error)}`);
@@ -1440,6 +1452,11 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
   for (const [label, change] of mutations) {
     verify(label, ({ checkSteps }) => Object.assign(step(checkSteps, 'ael vet'), change));
   }
+  verify('synthetic merge checked as the version source', ({ checkSteps }) => {
+    const checkout = checkSteps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'));
+    assert.ok(checkout?.with);
+    delete checkout.with.ref;
+  });
   verify('disabled issue evidence', ({ checkSteps }) => Object.assign(step(checkSteps, 'scripts/helpers/pr-evidence.js'), { if: 'false' }));
   verify('missing issue evidence', ({ checkSteps }) => {
     checkSteps.splice(checkSteps.indexOf(step(checkSteps, 'scripts/helpers/pr-evidence.js')), 1);
