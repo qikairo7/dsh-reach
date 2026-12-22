@@ -1370,6 +1370,10 @@ const publishCommands: Record<string, StepExpectation> = {
   },
 };
 
+function isCheckout(step: WorkflowStep) {
+  return typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@');
+}
+
 function releaseWorkflowProblems(checkText: string, publishText: string): string[] {
   const problems: string[] = [];
   let publishSteps: WorkflowStep[] = [];
@@ -1383,7 +1387,7 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
       const steps = workflowSteps(text, job, file);
       if (job === 'publish') publishSteps = steps;
       if (job === 'check') {
-        const checkouts = steps.filter((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'));
+        const checkouts = steps.filter(isCheckout);
         const options = checkouts[0]?.with;
         if (
           checkouts.length !== 1 ||
@@ -1402,7 +1406,7 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
   if (checkText.includes('merge_commit_sha')) problems.push('check.yml must use the real head SHA instead of a merge commit SHA');
   if (/\bnpm\s+version\b/u.test(publishText))
     problems.push('publish.yml must verify the package version source without running npm version');
-  const checkout = publishSteps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'));
+  const checkout = publishSteps.find(isCheckout);
   if (checkout?.with?.['persist-credentials'] !== false && checkout?.with?.['persist-credentials'] !== 'false')
     problems.push('publish.yml checkout must set persist-credentials: false');
   for (const forbidden of ['> notes.md', 'pack/SHA256SUMS', '--pack-destination pack']) {
@@ -1453,9 +1457,24 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
     verify(label, ({ checkSteps }) => Object.assign(step(checkSteps, 'ael vet'), change));
   }
   verify('synthetic merge checked as the version source', ({ checkSteps }) => {
-    const checkout = checkSteps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'));
+    const checkout = checkSteps.find(isCheckout);
     assert.ok(checkout?.with);
     delete checkout.with.ref;
+  });
+  verify('shallow check checkout', ({ checkSteps }) => {
+    const checkout = checkSteps.find(isCheckout);
+    assert.ok(checkout?.with);
+    checkout.with['fetch-depth'] = 1;
+  });
+  verify('persisted check checkout', ({ checkSteps }) => {
+    const checkout = checkSteps.find(isCheckout);
+    assert.ok(checkout?.with);
+    checkout.with['persist-credentials'] = true;
+  });
+  verify('duplicate check checkout', ({ checkSteps }) => {
+    const checkout = checkSteps.find(isCheckout);
+    assert.ok(checkout);
+    checkSteps.push({ ...checkout });
   });
   verify('disabled issue evidence', ({ checkSteps }) => Object.assign(step(checkSteps, 'scripts/helpers/pr-evidence.js'), { if: 'false' }));
   verify('missing issue evidence', ({ checkSteps }) => {
@@ -1521,7 +1540,7 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
     candidate.publishName = 'other';
   });
   verify('persisted publish checkout', ({ publishSteps }) => {
-    const checkout = publishSteps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'));
+    const checkout = publishSteps.find(isCheckout);
     assert.ok(checkout?.with);
     checkout.with['persist-credentials'] = true;
   });

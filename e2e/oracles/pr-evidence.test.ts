@@ -1,7 +1,18 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { expect, test } from 'vitest';
-import { issueNumber, verifyReview, verifyChecks, mergeRisk, validateEvidence, verifyIssue } from '../../scripts/helpers/pr-evidence.ts';
+import {
+  changedPaths,
+  issueNumber,
+  verifyReview,
+  verifyChecks,
+  mergeRisk,
+  validateEvidence,
+  verifyIssue,
+} from '../../scripts/helpers/pr-evidence.ts';
 
 const sha = 'a'.repeat(40);
 const issue = '## 验收标准\n\n- [ ] A1 请求成功\n- [ ] A2 关闭后不外发\n\n## 风险与回退\n\n回退';
@@ -25,6 +36,34 @@ const noImage = () => {
   throw new Error('unexpected image');
 };
 const validate = (body = pull, spec = issue, paths = ['docs/GUIDE.md']) => validateEvidence(body, spec, sha, paths, noImage);
+
+test('a PR includes both rename paths and deletions but excludes changes confined to the base', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pr-paths-'));
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgsign=false', ...args], {
+      cwd,
+      encoding: 'utf8',
+    }).trim();
+  try {
+    git('init', '-q', '--object-format=sha1', '-b', 'main');
+    writeFileSync(join(cwd, 'old.ts'), 'original');
+    writeFileSync(join(cwd, 'delete.ts'), 'removed');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+    const fork = git('rev-parse', 'HEAD');
+    writeFileSync(join(cwd, 'main.ts'), 'unrelated');
+    git('add', '.');
+    git('commit', '-qm', 'main');
+    const base = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '--detach', fork);
+    git('mv', 'old.ts', 'new name.ts');
+    git('rm', '-q', 'delete.ts');
+    git('commit', '-qm', 'candidate');
+    expect(changedPaths(base, git('rev-parse', 'HEAD'), cwd)).toEqual(['delete.ts', 'new name.ts', 'old.ts']);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 15000);
 
 test('one open same-repository issue and all of its criteria are required', () => {
   expect(issueNumber(pull)).toBe(17);
@@ -57,6 +96,14 @@ test('one open same-repository issue and all of its criteria are required', () =
     issue + '\n- [ ] A4 unrelated'.replace('unrelated', '') + '\n## 验收标准\n- [ ] A1 不同',
   ])
     expect(() => validate(pull, wrong)).toThrow();
+});
+
+test('visible type arguments and links are allowed without accepting hidden evidence', () => {
+  const details = (value: string) => pull.replace('启用时观察到一次请求。', value);
+  for (const value of ['`Array<string>` 有 2 项。', '上游 <https://example.org> 返回 200。', '`<!--` 被当成 1 个文本片段。'])
+    expect(() => validate(details(value))).not.toThrow();
+  for (const value of ['<span hidden>观察到 2 项。</span>', '结果 <!-- 抓取了 2 次 -->', '结果 <!-- 抓取了 2 次'])
+    expect(() => validate(details(value))).toThrow();
 });
 
 test('evidence is bound to the head and records completion, checks, omissions and rollback', () => {

@@ -3,16 +3,19 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lexer } from 'marked';
+import { lexer, walkTokens } from 'marked';
 import { PNG } from 'pngjs';
 
 export const repository = 'qikairo7/dsh-reach';
 export const revision = /^[0-9a-f]{40}$/u;
 
 function visible(markdown: string) {
-  assert(!/<(?:!--|\/?[a-z][\w:-]*(?:[\s/>]|$))/iu.test(markdown), '请使用可见 Markdown，移除原始 HTML 和注释');
-  return lexer(markdown.replaceAll('\r', ''))
-    .filter((token) => token.type !== 'code' && token.type !== 'html')
+  const tokens = lexer(markdown.replaceAll('\r', ''));
+  walkTokens(tokens, (token) => {
+    assert(token.type !== 'html' && !(token.type === 'text' && token.raw.includes('<!--')), '请使用可见 Markdown，移除原始 HTML 和注释');
+  });
+  return tokens
+    .filter((token) => token.type !== 'code')
     .map((token) => token.raw)
     .join('')
     .trim();
@@ -155,9 +158,9 @@ export function validateEvidence(body: string, spec: string, sha: string, paths:
     desktopShots(text, sha, paths, read);
 }
 
-export function changedPaths(base: string, head: string) {
+export function changedPaths(base: string, head: string, cwd = process.cwd()) {
   assert(revision.test(base) && revision.test(head), '无效的 PR 提交范围');
-  return execFileSync('git', ['diff', '--name-only', '-z', '--no-renames', base + '...' + head, '--'], { encoding: 'utf8' })
+  return execFileSync('git', ['diff', '--name-only', '-z', '--no-renames', base + '...' + head, '--'], { cwd, encoding: 'utf8' })
     .split('\0')
     .filter(Boolean);
 }
