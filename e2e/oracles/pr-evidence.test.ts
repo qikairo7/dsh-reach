@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
@@ -38,13 +38,19 @@ const noImage = () => {
 const validate = (body = pull, spec = issue, paths = ['docs/GUIDE.md']) => validateEvidence(body, spec, sha, paths, noImage);
 
 test('a PR includes both rename paths and deletions but excludes changes confined to the base', () => {
-  const cwd = mkdtempSync(join(tmpdir(), 'pr-paths-'));
+  const root = mkdtempSync(join(tmpdir(), 'pr-paths-'));
+  const cwd = join(root, 'repo');
+  const hooks = join(root, 'empty');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
   const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgsign=false', ...args], {
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'core.hooksPath=' + hooks, ...args], {
       cwd,
+      env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'gitconfig'), GIT_TEMPLATE_DIR: hooks },
       encoding: 'utf8',
     }).trim();
   try {
+    mkdirSync(cwd);
+    mkdirSync(hooks);
     git('init', '-q', '--object-format=sha1', '-b', 'main');
     writeFileSync(join(cwd, 'old.ts'), 'original');
     writeFileSync(join(cwd, 'delete.ts'), 'removed');
@@ -61,7 +67,7 @@ test('a PR includes both rename paths and deletions but excludes changes confine
     git('commit', '-qm', 'candidate');
     expect(changedPaths(base, git('rev-parse', 'HEAD'), cwd)).toEqual(['delete.ts', 'new name.ts', 'old.ts']);
   } finally {
-    rmSync(cwd, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }, 15000);
 
@@ -100,9 +106,20 @@ test('one open same-repository issue and all of its criteria are required', () =
 
 test('visible type arguments and links are allowed without accepting hidden evidence', () => {
   const details = (value: string) => pull.replace('启用时观察到一次请求。', value);
-  for (const value of ['`Array<string>` 有 2 项。', '上游 <https://example.org> 返回 200。', '`<!--` 被当成 1 个文本片段。'])
+  for (const value of [
+    '`Array<string>` 有 2 项。',
+    '上游 <https://example.org> 返回 200。',
+    '页面已显示 [校验结果](https://example.org "报告")。',
+    '`<!--` 被当成 1 个文本片段。',
+  ])
     expect(() => validate(details(value))).not.toThrow();
-  for (const value of ['<span hidden>观察到 2 项。</span>', '结果 <!-- 抓取了 2 次 -->', '结果 <!-- 抓取了 2 次'])
+  for (const value of [
+    '<span hidden>观察到 2 项。</span>',
+    '结果 <!-- 抓取了 2 次 -->',
+    '结果 <!-- 抓取了 2 次',
+    '上游 [页面](https://example.org "<!-- 2 次 -->") 返回 200。',
+    '正文 [文档](https://example.org "3 项请求成功")。',
+  ])
     expect(() => validate(details(value))).toThrow();
 });
 

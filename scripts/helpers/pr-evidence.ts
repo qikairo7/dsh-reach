@@ -12,6 +12,9 @@ export const revision = /^[0-9a-f]{40}$/u;
 function visible(markdown: string) {
   const tokens = lexer(markdown.replaceAll('\r', ''));
   walkTokens(tokens, (token) => {
+    if (token.type === 'link' || token.type === 'image' || token.type === 'def') {
+      assert(!token.href.includes('<!--') && !token.title?.includes('<!--'), '链接不得隐藏注释');
+    }
     assert(token.type !== 'html' && !(token.type === 'text' && token.raw.includes('<!--')), '请使用可见 Markdown，移除原始 HTML 和注释');
   });
   return tokens
@@ -73,8 +76,16 @@ function criteria(body: string, done: boolean) {
     assert(meaningful(detail) && (!done || !/^未测/u.test(detail)), '缺少具体验收内容 ' + row[2]);
     if (done) {
       const reference = /`[^`\n]+`|https:\/\/\S+|[\w./-]+\.\w+:\d+|\d+|[零一二三四五六七八九十两]+(?:次|项|组|条|张|个|份|行|秒)/u;
+      let observation = detail;
+      let linked = false;
+      walkTokens(lexer(detail), (token) => {
+        if (token.type === 'link' || token.type === 'image') {
+          if (token.type === 'link' && token.href.startsWith('https://')) linked = true;
+          observation = observation.replace(token.raw, '');
+        }
+      });
       assert(
-        reference.test(detail) && meaningful(detail.replace(reference, '')),
+        (linked || reference.test(observation)) && meaningful(observation.replace(reference, '')),
         '验收项需提供可核对的命令、位置或数量和实际观察 ' + row[2],
       );
     }
