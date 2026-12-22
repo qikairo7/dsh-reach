@@ -34,10 +34,10 @@ type PullState = {
 
 type JobStep = {
   name: string;
-  status?: string;
+  status?: unknown;
   conclusion: string;
-  started_at?: string;
-  completed_at?: string;
+  started_at?: unknown;
+  completed_at?: unknown;
 };
 
 type PullFile = {
@@ -68,6 +68,7 @@ type RenderInput = {
 type PageKey = 'visual' | 'behavior' | 'tour' | 'collision';
 type RenderResult = Partial<Record<PageKey, string>> & {
   summary: string;
+  waitForWrite: (error?: unknown) => boolean;
   smaller: (body: string, cause: unknown) => RenderResult | undefined;
   supplements?: { index: number; body: string }[];
   bindSummary: (index: number, id: number) => void;
@@ -99,11 +100,10 @@ if (typeof rendererModule.render !== 'function') throw 'Invalid native renderer'
 const render = rendererModule.render;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const nonnegative = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const positive = (value: unknown): value is number => nonnegative(value) && value > 0;
 const isText = (value: unknown): value is string => typeof value === 'string';
 const nonempty = (value: unknown): value is string => isText(value) && value.length > 0;
-const optionalText = (value: unknown) => (isText(value) ? value : undefined);
 const commit = (value: unknown): value is string => isText(value) && /^[0-9a-f]{40}$/.test(value);
 function skip(): never {
   return process.exit(0);
@@ -218,7 +218,7 @@ if (expectedLink.headRepoId !== repositoryId || expectedLink.baseRepoId !== repo
 
 function api(path: string, payload?: unknown): unknown {
   const args = ['api', '-H', 'X-GitHub-Api-Version: 2026-03-10', `repos/${repo}/${path}`];
-  if (payload !== undefined) args.push('--method', 'PUT', '--input', '-', '--jq', '.number');
+  if (payload !== undefined) args.push('--method', 'PUT', '--input', '-', '--include');
   const input = payload === undefined ? undefined : JSON.stringify(payload);
   const output = childProcess.execFileSync('gh', args, {
     input,
@@ -226,7 +226,7 @@ function api(path: string, payload?: unknown): unknown {
     stdio: 'pipe',
     maxBuffer: 144 * 1024 * 1024,
   });
-  const parsed: unknown = JSON.parse(output);
+  const parsed: unknown = JSON.parse(/^HTTP\/.*?\r?\n\r?\n(.*)$/su.exec(output)?.[1] ?? output);
   return parsed;
 }
 
@@ -271,17 +271,13 @@ const job = checks[0];
 if (job.run_id !== id || job.run_attempt !== attempt || job.head_sha !== sha || job.status !== 'completed') skip();
 if (!nonempty(eventRun.conclusion) || !nonempty(job.conclusion) || !Array.isArray(job.steps) || !job.steps.length)
   throw 'Incomplete check results';
-const steps: JobStep[] = [];
-for (const step of job.steps) {
-  if (!isRecord(step) || !nonempty(step.name) || !nonempty(step.conclusion)) throw 'Incomplete check results';
-  steps.push({
-    name: step.name,
-    status: optionalText(step.status),
-    conclusion: step.conclusion,
-    started_at: optionalText(step.started_at),
-    completed_at: optionalText(step.completed_at),
-  });
+function isJobStep(value: unknown): value is JobStep {
+  return isRecord(value) && nonempty(value.name) && nonempty(value.conclusion);
 }
+const steps = job.steps.map((step: unknown) => {
+  if (!isJobStep(step)) throw 'Incomplete check results';
+  return step;
+});
 const runConclusion = eventRun.conclusion;
 const jobConclusion = job.conclusion;
 
@@ -470,21 +466,25 @@ const sent = new Map<string, { body: string; number: number }>();
 function publish(path: string, payload: { type: string; body: string; commit_oid: string }) {
   const prior = sent.get(path);
   if (prior?.body === payload.body) return prior.number;
-  const current = verifyCurrent();
-  if (
-    current.title !== initial.title ||
-    current.body !== initial.body ||
-    current.target !== initial.target ||
-    current.changed !== initial.changed
-  )
-    skip();
-  try {
-    const artifact = api(path, payload);
-    if (!positive(artifact)) throw 'Missing artifact number';
-    sent.set(path, { body: payload.body, number: artifact });
-    return artifact;
-  } catch (error) {
-    throw { rejected: payload.body, cause: error };
+  if (sent.size) rendered.waitForWrite();
+  for (let retries = 0; ; retries++) {
+    const current = verifyCurrent();
+    if (
+      current.title !== initial.title ||
+      current.body !== initial.body ||
+      current.target !== initial.target ||
+      current.changed !== initial.changed
+    )
+      skip();
+    try {
+      const artifact = api(path, payload);
+      if (!isRecord(artifact) || !positive(artifact.number)) throw 'Missing artifact number';
+      sent.set(path, { body: payload.body, number: artifact.number });
+      return artifact.number;
+    } catch (error) {
+      if (retries < 2 && error !== undefined && rendered.waitForWrite(error)) continue;
+      throw { rejected: payload.body, cause: error };
+    }
   }
 }
 
@@ -558,7 +558,7 @@ function deliver(result: RenderResult) {
   } catch (error) {
     if (!isRecord(error) || !isText(error.rejected)) throw error;
     const next = result.smaller(error.rejected, error.cause);
-    if (!next) throw error.cause;
+    if (!next) throw isRecord(error.cause) && isText(error.cause.message) ? error.cause.message : 'Artifact upload failed';
     deliver(next);
   }
 }

@@ -1,15 +1,16 @@
 import { completeSnapshot, completeSources, treeFiles } from './native-files.ts';
 import { imageTiles } from './native-tiles.ts';
-import { budget, pageSizes, volumes, type Volume } from './native-volumes.ts';
+import { budget, minimumPageBytes, names, pageSizes, uploadBytes, volumes, type PageKey, type Volume } from './native-volumes.ts';
 import { behaviorPages } from './native-behavior.ts';
 import { readChecks, readImages } from './native-collect.ts';
 import type { Images, Overlap, ReadApi, Snapshot } from './native-model.ts';
 import { artifactPlan } from './native-plan.ts';
-import { visualPage } from './native-shell.ts';
+import { visualFrameBytes, visualPage } from './native-shell.ts';
 import { reviewSections } from './native-summary.ts';
 import { collisionPages, findOverlaps, tourVolumes } from './native-tour.ts';
 
 type Report = ReturnType<typeof volumes> & {
+  waitForWrite: (cause?: unknown) => boolean;
   smaller: (rejected: string, cause: unknown) => Report | undefined;
 };
 
@@ -19,7 +20,7 @@ function rejectedSize(cause: unknown) {
   if (!/^gh: (?:HTTP 422|.+ \(HTTP 422\))\r?$/mu.test(cause.stderr) || !('stdout' in cause) || typeof cause.stdout !== 'string')
     return false;
   try {
-    const response: unknown = JSON.parse(cause.stdout);
+    const response: unknown = JSON.parse(cause.stdout.replace(/^HTTP\/.*?\r?\n\r?\n/su, ''));
     if (!response || typeof response !== 'object' || !('errors' in response) || !Array.isArray(response.errors) || !response.errors.length)
       return false;
     return response.errors.every((item: unknown) => {
@@ -37,12 +38,30 @@ function rejectedSize(cause: unknown) {
   }
 }
 
+function sleep(ms: number) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function writeDelay(cause: unknown) {
+  if (!cause || typeof cause !== 'object' || !('stdout' in cause) || typeof cause.stdout !== 'string') return;
+  const headers = /^HTTP\/\S+ 429\b(.*?)\r?\n\r?\n/su.exec(cause.stdout)?.[1];
+  if (!headers) return;
+  const seconds = Number(/^retry-after:[ \t]*(\d+)[ \t]*\r?$/imu.exec(headers)?.[1]);
+  if (!Number.isSafeInteger(seconds)) return;
+  let ms = Math.max(1, seconds) * 1000;
+  if (/^x-ratelimit-remaining:[ \t]*0[ \t]*\r?$/imu.test(headers)) {
+    const reset = Number(/^x-ratelimit-reset:[ \t]*(\d+)[ \t]*\r?$/imu.exec(headers)?.[1]);
+    if (!Number.isSafeInteger(reset)) return;
+    ms = Math.max(ms, reset * 1000 - Date.now());
+  }
+  return ms < 15 * 60_000 ? ms : undefined;
+}
+
 function waitForIndependentChecks() {
   const deadline = Date.now() + 160_000;
-  const clock = new Int32Array(new SharedArrayBuffer(4));
   return () => {
     if (Date.now() + 8_000 > deadline) return false;
-    Atomics.wait(clock, 0, 0, 8_000);
+    sleep(8_000);
     return true;
   };
 }
@@ -53,6 +72,7 @@ export function render(
   wait: () => boolean = waitForIndependentChecks(),
   offlinePeers: Overlap[] = [],
   smoke?: () => { label: string; link: string },
+  delay: (ms: number) => void = sleep,
 ) {
   const s = completeSnapshot(input, read);
   const checks = s.local ? { rows: [], complete: false } : readChecks(s, read, wait);
@@ -61,28 +81,50 @@ export function render(
   const plan = artifactPlan(s, peers);
   const images = plan.visual ? readImages(s, read) : undefined;
   const sources = plan.tour ? completeSources(s, read) : undefined;
-  function layout(pageBytes?: number): Report {
-    const current = { ...s, pageBytes };
+  function waitForWrite(cause?: unknown) {
+    const ms = cause === undefined ? 1000 : writeDelay(cause);
+    if (ms === undefined) return false;
+    delay(ms);
+    return true;
+  }
+  const keys: PageKey[] = ['visual', 'behavior', 'tour', 'collision'];
+  const cache = new Map<PageKey, { limit: number | undefined; pages: Volume[] }>();
+  function layout(pageBytes?: number, htmlLimits: Snapshot['htmlLimits'] = {}): Report {
+    const current = { ...s, pageBytes, htmlLimits };
+    function section(key: PageKey, input: Snapshot, draw: (snapshot: Snapshot) => Volume[]) {
+      const limit = htmlLimits[key];
+      const cached = cache.get(key);
+      if (cached && cached.limit === limit) return cached.pages;
+      const navigationBytes = 1_024;
+      const pages = draw({ ...input, pageBytes: limit === undefined ? undefined : limit - navigationBytes });
+      cache.set(key, { limit, pages });
+      return pages;
+    }
     const summary = (links: ReadonlyMap<string, string>) => reviewSections(current, plan, checks, ui, links);
     const result = volumes(current, summary, {
-      visual: images ? visualVolumes(current, images) : undefined,
-      behavior: plan.behavior ? behaviorPages(current) : undefined,
-      tour: sources ? tourVolumes({ ...sources, pageBytes }) : undefined,
-      collision: plan.collision ? collisionPages(current, peers) : undefined,
+      visual: images ? section('visual', s, (html) => visualVolumes(html, images)) : undefined,
+      behavior: plan.behavior ? section('behavior', s, behaviorPages) : undefined,
+      tour: sources ? section('tour', sources, tourVolumes) : undefined,
+      collision: plan.collision ? section('collision', s, (html) => collisionPages(html, peers)) : undefined,
     });
     function smaller(rejected: string, cause: unknown) {
       if (!rejectedSize(cause)) return;
-      const ceiling = Math.min(pageBytes ?? budget, Buffer.byteLength(rejected));
-      const next = pageSizes.find((size) => size < ceiling);
-      return next ? layout(next) : undefined;
+      const key = keys.find((kind) => rejected.includes('<meta name="dsh-kind" content="' + names[kind] + '">'));
+      if (!key && !rejected.startsWith('# Review Summary\n')) return;
+      const previous = key ? htmlLimits[key] : pageBytes;
+      const ceiling = Math.min(previous ?? budget, uploadBytes(key ? 'embedded_html' : 'generic', rejected, s.sha));
+      const next = pageSizes.find((size) => size < ceiling && (!key || size >= minimumPageBytes(key)));
+      if (!next) return;
+      return key ? layout(Math.min(pageBytes ?? budget, next), { ...htmlLimits, [key]: next }) : layout(next, htmlLimits);
     }
-    return Object.assign(result, { smaller });
+    return Object.assign(result, { smaller, waitForWrite });
   }
-  return layout(s.pageBytes);
+  return layout(s.pageBytes, s.htmlLimits);
 }
 
 function visualVolumes(s: Snapshot, source: Images): Volume[] {
-  const tiles = imageTiles(source, s.pageBytes ? s.pageBytes - 25_000 : 1_800_000);
+  const capacity = Math.max(256, (s.pageBytes ?? budget) - visualFrameBytes(s, source) - 64);
+  const tiles = imageTiles(source, capacity);
   return tiles.map((tile) => ({
     body: visualPage(s, { ...tile, tile: tiles.length > 1, beforePath: source.beforePath, afterPath: source.afterPath }),
     description:

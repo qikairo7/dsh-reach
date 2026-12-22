@@ -137,9 +137,9 @@ function createSandbox({
         state: 'open',
         title: mutable.title ?? 'Test PR',
         body: mutable.body ?? 'Text',
-        changed_files: changedFiles,
+        changed_files: mutable.changed ?? changedFiles,
         head: { sha: mutable.head, repo },
-        base: { sha: mutable.base, repo, ref: 'main' },
+        base: { sha: mutable.base, repo, ref: mutable.target ?? 'main' },
       };
     }
     if (pages && path.startsWith(PR + '/files?per_page=100&page=')) return pages[Number(path.split('=').at(-1)) - 1];
@@ -176,12 +176,12 @@ function createSandbox({
           const copiedArgs = Array.from(args);
           requests.push({ path, args: copiedArgs, input: options.input ?? null, isPut });
           if (isPut) {
-            assert.deepEqual(copiedArgs.slice(4), ['--method', 'PUT', '--input', '-', '--jq', '.number']);
+            assert.deepEqual(copiedArgs.slice(4), ['--method', 'PUT', '--input', '-', '--include']);
             assert.equal(typeof options.input, 'string');
             const payload = JSON.parse(options.input);
             writes.push({ path, payload });
             if (onPut) onPut(writes.length, mutable);
-            return JSON.stringify(writes.length);
+            return JSON.stringify({ number: writes.length });
           }
           assert.equal(args.length, 4);
           assert.equal(options.input, undefined);
@@ -220,8 +220,14 @@ function createSandbox({
             '"><meta name="dsh-base" content="' +
             input.base +
             '"></head><body>变更</body></html>';
-          if (extras) return extras({ input, html });
-          return { summary: input.checks + '\n独立 [03. UI Smoke](' + ui.link + ') · ' + ui.label, behavior: html, tour: html, parts: [] };
+          if (extras) return { waitForWrite: () => true, ...extras({ input, html }) };
+          return {
+            summary: input.checks + '\n独立 [03. UI Smoke](' + ui.link + ') · ' + ui.label,
+            behavior: html,
+            tour: html,
+            parts: [],
+            waitForWrite: () => true,
+          };
         },
       };
     }
@@ -344,7 +350,7 @@ for (const [stage, expectedWrites, mutateAfter] of [
   ['tour', 1, 'behavior'],
   ['summary', 2, 'tour'],
 ]) {
-  for (const field of ['head', 'base', 'attempt', 'title', 'body']) {
+  for (const field of ['head', 'base', 'attempt', 'title', 'body', 'target', 'changed']) {
     test(`drift before ${stage} PUT rejects ${field} changes after ${mutateAfter}`, async () => {
       await prepare();
       const state = { head: SHA, base: BASE, attempt: ATTEMPT };
@@ -353,6 +359,8 @@ for (const [stage, expectedWrites, mutateAfter] of [
         if (field === 'base') state.base = NEXT;
         if (field === 'attempt') state.attempt = ATTEMPT + 1;
         if (field === 'title' || field === 'body') state[field] = 'Edited';
+        if (field === 'target') state.target = 'release';
+        if (field === 'changed') state.changed = 2;
       };
       const sandbox = createSandbox({
         state,

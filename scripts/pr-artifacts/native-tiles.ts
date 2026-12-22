@@ -1,5 +1,5 @@
 import { PNG } from 'pngjs';
-import type { Images } from './native-model.ts';
+import { MAX_DESKTOP_PIXELS, type Images } from './native-model.ts';
 
 export interface Tile extends Images {
   x: number;
@@ -32,7 +32,12 @@ function readDimensions(encoded: string, label: string): Dimensions {
 }
 
 function decodeImage(encoded: string, label: string, expected: Dimensions): PNG {
-  const image = PNG.sync.read(Buffer.from(encoded, 'base64'));
+  let image: PNG;
+  try {
+    image = PNG.sync.read(Buffer.from(encoded, 'base64'));
+  } catch (cause) {
+    throw new Error(`${label}无法解码为完整的 PNG`, { cause });
+  }
   if (image.width !== expected.width) {
     throw new Error(`${label}宽度必须是 ${expected.width}`);
   }
@@ -86,9 +91,23 @@ function largestSpan(
   while (count < limit) {
     const next = Math.min(limit, count * 2);
     const candidate = fit(next);
-    if (!candidate) break;
-    count = next;
-    best = candidate;
+    if (candidate) {
+      count = next;
+      best = candidate;
+      continue;
+    }
+    let upper = next;
+    while (count + 1 < upper) {
+      const mid = Math.floor((count + upper) / 2);
+      const trial = fit(mid);
+      if (trial) {
+        count = mid;
+        best = trial;
+      } else {
+        upper = mid;
+      }
+    }
+    break;
   }
   return { count, images: best };
 }
@@ -117,8 +136,8 @@ export function imageTiles(images: Images, maxBytes: number): Tile[] {
   if (afterDimensions.height !== beforeDimensions.height) {
     throw new Error(`变更后图片高度必须是 ${beforeDimensions.height}`);
   }
-  if (beforeDimensions.width * beforeDimensions.height > 16777216) {
-    throw new Error('桌面图片不能超过 16777216 像素');
+  if (beforeDimensions.width * beforeDimensions.height > MAX_DESKTOP_PIXELS) {
+    throw new Error(`桌面图片不能超过 ${MAX_DESKTOP_PIXELS} 像素`);
   }
   const before = decodeImage(images.before, '变更前图片', beforeDimensions);
   const after = decodeImage(images.after, '变更后图片', afterDimensions);
@@ -134,6 +153,27 @@ export function imageTiles(images: Images, maxBytes: number): Tile[] {
     return [{ ...full, width: beforeDimensions.width, height: beforeDimensions.height, x: 0, y: 0 }];
   }
   const tiles: Tile[] = [];
+  function divide(x: number, y: number, width: number, height: number, pair = encodeRegion(before, after, x, y, width, height)) {
+    if (fits(pair, maxBytes)) {
+      tiles.push({ ...pair, x, y, width, height });
+      return;
+    }
+    if (width === 1 && height === 1) throw new Error('图片预算不足以容纳任何分片');
+    if (width > height * 1.5 || height === 1) {
+      const left = Math.floor(width / 2);
+      divide(x, y, left, height);
+      divide(x + left, y, width - left, height);
+    } else {
+      const top = Math.floor(height / 2);
+      divide(x, y, width, top);
+      divide(x, y + top, width, height - top);
+    }
+  }
+  const minimumBand = 32;
+  if (images.height >= minimumBand && !fits(full, maxBytes * 2)) {
+    divide(0, 0, images.width, images.height, full);
+    return tiles.sort((a, b) => a.y - b.y || a.x - b.x);
+  }
   let y = 0;
   while (y < beforeDimensions.height) {
     const remainingHeight = beforeDimensions.height - y;

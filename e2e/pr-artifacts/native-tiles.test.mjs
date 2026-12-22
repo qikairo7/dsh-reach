@@ -80,12 +80,16 @@ test('imageTiles returns one unchanged tile when both desktop PNGs fit', () => {
   after.data[1] = 43;
   after.data[2] = 21;
   after.data[3] = 255;
+  before.gamma = 0.45455;
+  after.gamma = 0.45455;
   const images = {
     before: PNG.sync.write(before).toString('base64'),
     after: PNG.sync.write(after).toString('base64'),
     width: 2,
     height: 2,
   };
+  assert.ok(Buffer.from(images.before, 'base64').includes('gAMA'));
+  assert.ok(Buffer.from(images.after, 'base64').includes('gAMA'));
   const maxBytes = images.before.length + images.after.length;
   const tiles = imageTiles(images, maxBytes);
   assert.deepEqual(tiles, [{ ...images, x: 0, y: 0 }]);
@@ -166,6 +170,96 @@ test('imageTiles prefers complete rows before splitting columns', () => {
   }
 });
 
+test('imageTiles uses the rows between consecutive powers of two', () => {
+  const width = 64;
+  const height = 12;
+  const before = new PNG({ width, height });
+  const after = new PNG({ width, height });
+  fillNoise(before, 17);
+  fillNoise(after, 23);
+  const a = PNG.sync.write(before).toString('base64');
+  const b = PNG.sync.write(after).toString('base64');
+  const size = (y, rows) => encodedPair(a, b, 0, y, width, rows);
+  const limit = Math.max(size(0, 6), size(6, 6));
+  assert.ok(size(0, 7) > limit && size(0, 8) > limit);
+  const tiles = imageTiles({ before: a, after: b, width, height }, limit);
+  assert.deepEqual(
+    tiles.map(({ y, height }) => [y, height]),
+    [
+      [0, 6],
+      [6, 6],
+    ],
+  );
+  for (const tile of tiles) {
+    assert.ok(tile.before.length + tile.after.length <= limit);
+    assertPixels(tile, b, tile.x, tile.y);
+  }
+});
+
+test('small image budgets keep usable width on a noisy desktop row', () => {
+  const width = 1024;
+  const height = 3;
+  const limit = 7768;
+  const before = new PNG({ width, height });
+  const after = new PNG({ width, height });
+  fillNoise(before, 31);
+  fillNoise(after, 43);
+  const a = PNG.sync.write(before).toString('base64');
+  const b = PNG.sync.write(after).toString('base64');
+  const tiles = imageTiles({ before: a, after: b, width, height }, limit);
+  assert.equal(tiles.length, 6);
+  let offset = 0;
+  for (const tile of tiles) {
+    assert.ok(tile.before.length + tile.after.length <= limit);
+    assert.equal(tile.height, 1);
+    assert.equal(tile.y * width + tile.x, offset);
+    assert.ok(tile.x ? tile.width > 1 : tile.width > 640);
+    assertPixels(tile, b, tile.x, tile.y);
+    offset += tile.width;
+  }
+  assert.equal(offset, width * height);
+});
+
+test('a tight budget preserves a visible two-dimensional region', () => {
+  const width = 320;
+  const height = 184;
+  const limit = 7768;
+  const before = new PNG({ width, height });
+  const after = new PNG({ width, height });
+  fillNoise(before, 109);
+  fillNoise(after, 113);
+  const source = {
+    width,
+    height,
+    before: PNG.sync.write(before).toString('base64'),
+    after: PNG.sync.write(after).toString('base64'),
+  };
+  const tiles = imageTiles(source, limit);
+  const pixels = new Uint8Array(width * height);
+  assert.ok(tiles.length > 1);
+  for (const tile of tiles) {
+    assert.ok(tile.width <= 4 * tile.height && tile.height <= 2 * tile.width, 'a comparison region must remain visible in both dimensions');
+    assert.ok(tile.before.length + tile.after.length <= limit);
+    const originals = [before, after];
+    for (const [index, png] of [tile.before, tile.after].entries()) {
+      const decoded = PNG.sync.read(Buffer.from(png, 'base64'));
+      assert.equal(decoded.width, tile.width);
+      assert.equal(decoded.height, tile.height);
+      for (let y = 0; y < tile.height; y++) {
+        const offset = (tile.y + y) * width + tile.x;
+        assert.ok(tile.x + tile.width <= width && tile.y + y < height);
+        assert.ok(
+          originals[index].data
+            .subarray(offset * 4, (offset + tile.width) * 4)
+            .equals(decoded.data.subarray(y * tile.width * 4, (y + 1) * tile.width * 4)),
+        );
+        if (!index) for (let x = 0; x < tile.width; x++) pixels[offset + x]++;
+      }
+    }
+  }
+  assert.ok(pixels.every((count) => count === 1));
+});
+
 test('imageTiles keeps high-entropy desktop tiling within the performance boundary', (context) => {
   const width = 1024;
   const height = 600;
@@ -224,6 +318,30 @@ test('imageTiles keeps high-entropy desktop tiling within the performance bounda
   assert.ok(covered.every((value) => value === 1));
 });
 
+test('imageTiles decodes both originals before returning a single page', () => {
+  const png = new PNG({ width: 2, height: 2 });
+  const valid = PNG.sync.write(png).toString('base64');
+  png.data.fill(255);
+  const broken = PNG.sync.write(png);
+  const offset = broken.indexOf('IDAT', 0, 'ascii');
+  assert.ok(offset > 0);
+  broken[offset + 4] ^= 1;
+  const damaged = broken.toString('base64');
+  for (const [before, after, label] of [
+    [damaged, valid, '变更前图片'],
+    [valid, damaged, '变更后图片'],
+  ]) {
+    assert.throws(
+      () => imageTiles({ before, after, width: 2, height: 2 }, 100_000),
+      (error) => {
+        assert.equal(error.message, label + '无法解码为完整的 PNG');
+        assert.match(error.cause.message, /unrecognised content at end of stream/u);
+        return true;
+      },
+    );
+  }
+});
+
 test('imageTiles rejects mismatched dimensions, oversized desktops, identical images and impossible budgets', () => {
   const before = new PNG({ width: 2, height: 2 });
   const after = new PNG({ width: 2, height: 2 });
@@ -245,5 +363,8 @@ test('imageTiles rejects mismatched dimensions, oversized desktops, identical im
     /16777216/u,
   );
   assert.throws(() => imageTiles({ ...base, after: base.before }, 100000), /不同/u);
-  assert.throws(() => imageTiles(base, 1), /预算/u);
+  for (const value of [0, -1, 1.5, NaN, Infinity]) {
+    assert.throws(() => imageTiles(base, value), { message: '图片预算必须大于零' });
+  }
+  assert.throws(() => imageTiles(base, 1), { message: '图片预算不足以容纳任何分片' });
 });

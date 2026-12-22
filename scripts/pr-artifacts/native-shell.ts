@@ -2,7 +2,7 @@ import type { Images, PageName, Snapshot } from './native-model.ts';
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-const BASE_CSS = `
+const THEME_CSS = `
 :root {
   color-scheme: light dark;
   --fg: #1f2328;
@@ -56,7 +56,11 @@ body {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-h1,
+`;
+
+const COMMON_CSS =
+  THEME_CSS +
+  `h1,
 h2,
 h3,
 p,
@@ -167,70 +171,8 @@ tr:last-child td {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
-.panel,
-.card {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--card);
-}
-.panel {
-  padding: 14px 18px;
-}
-.hero {
-  padding: 19px 22px 18px;
-}
 .muted {
   color: var(--muted);
-}
-.kicker {
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-.pill,
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--subtle);
-  color: var(--fg);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
-.chip--blue {
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-  background: color-mix(in srgb, var(--accent) 12%, var(--card));
-  color: var(--accent);
-}
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.stack {
-  display: grid;
-  gap: 10px;
-}
-.meta,
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-}
-.title-line {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .table-wrap {
   max-width: 100%;
@@ -303,9 +245,227 @@ tr:last-child td {
 .page-main {
   min-width: 0;
 }
+@media (max-width: 640px) {
+  body {
+    padding: 8px;
+  }
+  .report {
+    padding: 12px;
+  }
+}
+@media (forced-colors: active) {
+  :root {
+    --fg: CanvasText;
+    --muted: CanvasText;
+    --bg: Canvas;
+    --page: Canvas;
+    --card: Canvas;
+    --subtle: Canvas;
+    --inset: Canvas;
+    --line: CanvasText;
+    --line-subtle: CanvasText;
+    --divider: CanvasText;
+    --accent: Highlight;
+    --success: CanvasText;
+    --danger: CanvasText;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation: none !important;
+    transition: none !important;
+  }
+}
+`;
+
+const BASE_CSS =
+  COMMON_CSS +
+  `
+.panel,
+.card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+.panel {
+  padding: 14px 18px;
+}
+.hero {
+  padding: 19px 22px 18px;
+}
+.kicker {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.pill,
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.chip--blue {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+  color: var(--accent);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.stack {
+  display: grid;
+  gap: 10px;
+}
+.meta,
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.title-line {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .page-header {
   gap: 8px;
 }
+`;
+
+const VISUAL_STATES = `
+input#vd-mode-curtain:checked ~ .vd-toolbar label[for="vd-mode-curtain"],
+input#vd-mode-split:checked ~ .vd-toolbar label[for="vd-mode-split"],
+input#vd-mode-onion:checked ~ .vd-toolbar label[for="vd-mode-onion"],
+input#vd-size-fit:checked ~ .vd-toolbar label[for="vd-size-fit"],
+input#vd-size-original:checked ~ .vd-toolbar label[for="vd-size-original"] {
+  background: var(--card);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgba(31, 35, 40, 0.09);
+}
+input#vd-mode-curtain:focus-visible ~ .vd-toolbar label[for="vd-mode-curtain"],
+input#vd-mode-split:focus-visible ~ .vd-toolbar label[for="vd-mode-split"],
+input#vd-mode-onion:focus-visible ~ .vd-toolbar label[for="vd-mode-onion"],
+input#vd-size-fit:focus-visible ~ .vd-toolbar label[for="vd-size-fit"],
+input#vd-size-original:focus-visible ~ .vd-toolbar label[for="vd-size-original"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+`;
+
+const VISUAL_PANES = `
+.vd-canvas {
+  position: relative;
+  width: 100%;
+  aspect-ratio: var(--image-ratio);
+  background: var(--inset);
+  overflow: hidden;
+  line-height: 0;
+}
+.vd-pane {
+  position: absolute;
+  inset: 0;
+}
+.vd-pane img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.vd-pane-head {
+  z-index: 1;
+}
+.vd-pane-base {
+  z-index: 2;
+}
+input#vd-mode-curtain:checked ~ .vd-stage .vd-pane-base {
+  clip-path: inset(0 calc(100% - var(--split, 50%)) 0 0);
+}
+`;
+
+const VISUAL_MODES = `
+input#vd-mode-split:checked ~ .vd-stage .vd-canvas {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  height: auto;
+  aspect-ratio: calc(2 * var(--image-ratio));
+  background: var(--card);
+  overflow: visible;
+}
+input#vd-mode-split:checked ~ .vd-stage .vd-pane {
+  position: relative;
+  inset: auto;
+  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+input#vd-mode-split:checked ~ .vd-stage .vd-pane-base {
+  order: -1;
+}
+input#vd-mode-split:checked ~ .vd-stage .vd-pane img {
+  object-fit: contain;
+}
+input#vd-mode-split:checked ~ .vd-stage .vd-curtain-divider {
+  display: none;
+}
+input#vd-mode-split:checked ~ .vd-stage .vd-slider-bar {
+  display: none;
+}
+input#vd-mode-onion:checked ~ .vd-stage .vd-curtain-divider {
+  display: none;
+}
+input#vd-mode-onion:checked ~ .vd-stage .vd-pane-head {
+  z-index: 3;
+  opacity: var(--onion, 0.5);
+}
+input#vd-size-original:checked ~ .vd-stage .vd-canvas {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--image-height);
+  aspect-ratio: auto;
+  grid-template-columns: repeat(2, var(--image-width));
+  overflow: auto;
+}
+input#vd-size-original:checked ~ .vd-stage .vd-pane {
+  inset: 0 auto auto 0;
+  width: var(--image-width);
+  height: var(--image-height);
+}
+input#vd-size-original:checked ~ .vd-stage .vd-pane img {
+  width: var(--image-width);
+  height: var(--image-height);
+  max-width: none;
+  object-fit: fill;
+}
+input#vd-size-original:checked ~ .vd-stage .vd-curtain-divider {
+  left: calc(var(--image-width) * var(--split-ratio, 0.5));
+}
+`;
+
+const VISUAL_CSS = `
 .vd-shell {
   max-width: 960px;
   margin: 0 auto;
@@ -456,27 +616,7 @@ tr:last-child td {
   cursor: pointer;
   user-select: none;
 }
-input#vd-mode-curtain:checked ~ .vd-toolbar label[for="vd-mode-curtain"],
-input#vd-mode-split:checked ~ .vd-toolbar label[for="vd-mode-split"],
-input#vd-mode-onion:checked ~ .vd-toolbar label[for="vd-mode-onion"] {
-  background: var(--card);
-  color: var(--fg);
-  box-shadow: 0 1px 2px rgba(31, 35, 40, 0.09);
-}
-input#vd-size-fit:checked ~ .vd-toolbar label[for="vd-size-fit"],
-input#vd-size-original:checked ~ .vd-toolbar label[for="vd-size-original"] {
-  background: var(--card);
-  color: var(--fg);
-  box-shadow: 0 1px 2px rgba(31, 35, 40, 0.09);
-}
-input#vd-mode-curtain:focus-visible ~ .vd-toolbar label[for="vd-mode-curtain"],
-input#vd-mode-split:focus-visible ~ .vd-toolbar label[for="vd-mode-split"],
-input#vd-mode-onion:focus-visible ~ .vd-toolbar label[for="vd-mode-onion"],
-input#vd-size-fit:focus-visible ~ .vd-toolbar label[for="vd-size-fit"],
-input#vd-size-original:focus-visible ~ .vd-toolbar label[for="vd-size-original"] {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
+${VISUAL_STATES}
 .vd-stage {
   margin-top: 10px;
 }
@@ -522,34 +662,7 @@ input#vd-size-original:focus-visible ~ .vd-toolbar label[for="vd-size-original"]
   font-family: var(--font-mono);
   font-weight: 500;
 }
-.vd-canvas {
-  position: relative;
-  width: 100%;
-  aspect-ratio: var(--image-ratio);
-  background: var(--inset);
-  overflow: hidden;
-  line-height: 0;
-}
-.vd-pane {
-  position: absolute;
-  inset: 0;
-}
-.vd-pane img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top left;
-  user-select: none;
-  -webkit-user-drag: none;
-}
-.vd-pane-head {
-  z-index: 1;
-}
-.vd-pane-base {
-  z-index: 2;
-  clip-path: inset(0 calc(100% - var(--split, 50%)) 0 0);
-}
+${VISUAL_PANES}
 .vd-curtain-divider {
   position: absolute;
   top: 0;
@@ -607,60 +720,7 @@ input#vd-size-original:focus-visible ~ .vd-toolbar label[for="vd-size-original"]
   accent-color: var(--accent);
   cursor: ew-resize;
 }
-input#vd-mode-split:checked ~ .vd-stage .vd-canvas {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  height: auto;
-  aspect-ratio: calc(2 * var(--image-ratio));
-  background: var(--card);
-  overflow: visible;
-}
-input#vd-mode-split:checked ~ .vd-stage .vd-pane {
-  position: relative;
-  inset: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  overflow: hidden;
-}
-input#vd-mode-split:checked ~ .vd-stage .vd-pane img {
-  object-fit: contain;
-}
-input#vd-mode-split:checked ~ .vd-stage .vd-curtain-divider {
-  display: none;
-}
-input#vd-mode-split:checked ~ .vd-stage .vd-slider-bar {
-  display: none;
-}
-input#vd-mode-onion:checked ~ .vd-stage .vd-curtain-divider {
-  display: none;
-}
-input#vd-mode-onion:checked ~ .vd-stage .vd-pane-head {
-  opacity: var(--onion, 0.5);
-}
-input#vd-size-original:checked ~ .vd-stage .vd-canvas {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  height: var(--image-height);
-  aspect-ratio: auto;
-  grid-template-columns: repeat(2, var(--image-width));
-  overflow: auto;
-}
-input#vd-size-original:checked ~ .vd-stage .vd-pane {
-  inset: 0 auto auto 0;
-  width: var(--image-width);
-  height: var(--image-height);
-}
-input#vd-size-original:checked ~ .vd-stage .vd-pane img {
-  width: var(--image-width);
-  height: var(--image-height);
-  max-width: none;
-  object-fit: fill;
-}
-input#vd-size-original:checked ~ .vd-stage .vd-curtain-divider {
-  left: calc(var(--image-width) * var(--split-ratio, 0.5));
-}
+${VISUAL_MODES}
 .vd-section {
   margin-top: 12px;
   padding-top: 10px;
@@ -701,11 +761,7 @@ input#vd-size-original:checked ~ .vd-stage .vd-curtain-divider {
   background: var(--card);
 }
 @media (max-width: 640px) {
-  body {
-    padding: 8px;
-  }
-  .vd-root,
-  .report {
+  .vd-root {
     padding: 12px;
   }
   input#vd-mode-split:checked ~ .vd-stage .vd-canvas {
@@ -714,21 +770,6 @@ input#vd-size-original:checked ~ .vd-stage .vd-curtain-divider {
   }
 }
 @media (forced-colors: active) {
-  :root {
-    --fg: CanvasText;
-    --muted: CanvasText;
-    --bg: Canvas;
-    --page: Canvas;
-    --card: Canvas;
-    --subtle: Canvas;
-    --inset: Canvas;
-    --line: CanvasText;
-    --line-subtle: CanvasText;
-    --divider: CanvasText;
-    --accent: Highlight;
-    --success: CanvasText;
-    --danger: CanvasText;
-  }
   .vd-pane img,
   .vd-seg-btn,
   .vd-curtain-knob {
@@ -738,39 +779,56 @@ input#vd-size-original:checked ~ .vd-stage .vd-curtain-divider {
     accent-color: Highlight;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    animation: none !important;
-    transition: none !important;
-  }
-}
 `;
+
+const VISUAL_STYLES = (COMMON_CSS + VISUAL_CSS).replace(/\n[ \t]*/gu, ' ');
+
+const TILE_STYLES = (
+  THEME_CSS +
+  `
+.vd-shell{max-width:960px;margin:auto}
+.vd-root{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:12px}
+.vd-state{position:absolute;width:1px;height:1px;opacity:0}
+.vd-title{font-size:20px;margin:4px 0}
+.skip-link:not(:focus){position:absolute;clip-path:inset(100%)}
+.vd-kicker,.vd-revs,.vd-drawer-left{display:inline-flex;gap:8px;align-items:center}
+.vd-revs,.vd-pill-neutral,.vd-summary{color:var(--muted)}
+.vd-revs{font-family:var(--font-mono)}
+a,.vd-pill-accent{color:var(--link)}
+.vd-toolbar,.vd-toolbar-group,.vd-caption-bar,.vd-slider-bar,.vd-header{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
+.vd-toolbar,.vd-caption-bar,.vd-slider-bar,summary{padding:6px 0}
+.vd-seg,button{background:var(--inset);border:1px solid var(--line);border-radius:6px;color:inherit}
+.vd-seg-btn,button,summary{display:inline-block;padding:10px;min-height:44px;cursor:pointer}
+.vd-curtain-divider{position:absolute;left:var(--split,50%);top:0;bottom:0;z-index:3;background:var(--accent);width:2px;color:transparent}
+.vd-range{flex:1;accent-color:var(--accent);min-height:44px}
+table{width:100%;table-layout:fixed;text-align:left}
+th{width:110px}
+@media(forced-colors:active){.vd-seg-btn,.vd-pane img{forced-color-adjust:none}.vd-range{accent-color:Highlight}}
+` +
+  VISUAL_STATES +
+  VISUAL_PANES +
+  VISUAL_MODES
+)
+  .replace(/\s*([{};,])\s*/gu, '$1')
+  .replace(/\n[ \t]*/gu, ' ');
 
 const VISUAL_SCRIPT = `
 (() => {
-  const form = document.getElementById('vd-form');
-  const range = document.getElementById('vd-range');
-  const stage = document.getElementById('vd-stage');
-  const splitValue = document.getElementById('vd-split-value');
-  const splitRest = document.getElementById('vd-split-rest');
-  const onionValue = document.getElementById('vd-onion-value');
-  if (!(form instanceof HTMLFormElement) || !(range instanceof HTMLInputElement) || !(stage instanceof HTMLElement)) return;
+  const field = id => document.getElementById('vd-' + id);
+  const range = field('range'), style = field('stage').style;
   const paint = () => {
-    const value = range.value;
-    stage.style.setProperty('--split', value + '%');
-    stage.style.setProperty('--split-ratio', String(Number(value) / 100));
-    stage.style.setProperty('--onion', String(Number(value) / 100));
-    range.setAttribute('aria-valuetext', value + '%');
-    if (splitValue instanceof HTMLElement) splitValue.textContent = value + '%';
-    if (splitRest instanceof HTMLElement) splitRest.textContent = (100 - Number(value)) + '%';
-    if (onionValue instanceof HTMLElement) onionValue.textContent = value + '%';
+    const value = range.valueAsNumber, percent = value + '%';
+    style.setProperty('--split', percent);
+    style.setProperty('--split-ratio', value / 100);
+    style.setProperty('--onion', value / 100);
+    range.setAttribute('aria-valuetext', percent);
+    field('split-value').textContent = percent;
+    field('split-rest').textContent = (100 - value) + '%';
+    field('onion-value').textContent = percent;
   };
   range.disabled = false;
   range.addEventListener('input', paint);
-  form.addEventListener('reset', () => window.requestAnimationFrame(paint));
+  field('form').addEventListener('reset', () => requestAnimationFrame(paint));
   paint();
 })();
 `;
@@ -813,16 +871,13 @@ function linksFor(s: Snapshot) {
   const runId = integer(s.runId, local ? 0 : 1, '运行编号');
   const attempt = integer(s.attempt, local ? 0 : 1, '检查次数');
   const number = integer(s.number, local ? 0 : 1, 'PR 编号');
-  const run =
-    local || repository === undefined || runId === '0'
-      ? undefined
-      : `https://github.com/${repository}/actions/runs/${runId}${attempt === '0' ? '' : `/attempts/${attempt}`}`;
+  const run = local || repository === undefined ? undefined : `https://github.com/${repository}/actions/runs/${runId}/attempts/${attempt}`;
   return {
     attempt,
-    attemptText: runId === '0' ? '无线上检查记录' : `第 ${attempt} 次检查`,
+    attemptText: `第 ${attempt} 次检查`,
     base: revision(s.base),
     head: revision(s.sha),
-    pull: local || repository === undefined || number === '0' ? undefined : `https://github.com/${repository}/pull/${number}`,
+    pull: local || repository === undefined ? undefined : `https://github.com/${repository}/pull/${number}`,
     run,
     runId,
   };
@@ -830,7 +885,7 @@ function linksFor(s: Snapshot) {
 
 function evidenceMarkup(s: Snapshot, links: ReturnType<typeof linksFor>): string {
   if (s.local === true) return '';
-  const source = s.runId > 0 ? activeLink(`GitHub Actions #${s.runId}`, links.run) : '<span>无线上运行记录</span>';
+  const source = activeLink(`GitHub Actions #${s.runId}`, links.run);
   return `${source}<span class="muted">${links.attemptText}</span>`;
 }
 
@@ -890,19 +945,48 @@ function pageHeader(s: Snapshot, kind: PageName, heading: string, intro: string)
 </header>`;
 }
 
-export function page(s: Snapshot, kind: PageName, heading: string, intro: string, content: string, css = '', script = ''): string {
+const CONTINUATION_CSS =
+  THEME_CSS +
+  `
+.page-main{max-width:1200px;margin:auto}
+header,.panel{padding:12px;margin:0 0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+h1,h2,p{margin:4px 0}h1{font-size:20px;font-weight:600}
+h2{font-size:16px}a{color:var(--link)}.muted,.source,details{color:var(--muted)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+summary{cursor:pointer}pre,code,.revision{font-family:var(--font-mono)}
+.skip-link:not(:focus){position:absolute;clip-path:inset(100%)}
+`;
+
+export function page(
+  s: Snapshot & { continuation?: boolean },
+  kind: PageName,
+  heading: string,
+  intro: string,
+  content: string,
+  css = '',
+  script = '',
+): string {
   const links = linksFor(s);
-  const shell = kind === 'Code Tour' ? 'tour' : kind === 'Visual Diff' ? 'vd-shell' : 'report';
-  const header = kind === 'Visual Diff' ? '' : pageHeader(s, kind, heading, intro);
+  const shells: Partial<Record<PageName, string>> = { 'Code Tour': 'tour', 'Visual Diff': 'vd-shell' };
+  const shell = shells[kind] ?? 'report';
+  const compact = s.continuation && s.pageBytes !== undefined && s.pageBytes < 32_768;
+  let header = '';
+  if (compact) {
+    const origin = s.local ? '本地预览' : activeLink(`PR #${s.number}`, links.pull);
+    header = `<header><div class="row">${escapeHtml(kind)} · ${origin}</div><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(intro)}</p><details><summary>完整修订与来源</summary><span class="revision">${escapeHtml(links.base.value)} → ${escapeHtml(links.head.value)}</span><div class="row">${evidenceMarkup(s, links)}</div></details></header>`;
+  } else if (kind !== 'Visual Diff') header = pageHeader(s, kind, heading, intro);
   const local = s.local === true ? 'true' : 'false';
-  const pageTitle = s.local === true ? kind : `${kind} · PR #${s.number} · ${s.title}`;
+  let styles = kind === 'Visual Diff' ? VISUAL_STYLES : BASE_CSS;
+  if (compact) styles = CONTINUATION_CSS;
+  const tile = kind === 'Visual Diff' && s.pageBytes !== undefined && s.pageBytes < 24_576;
+  const pageTitle = s.local === true || tile || compact ? kind : `${kind} · PR #${s.number} · ${s.title}`;
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; font-src 'none'; frame-ancestors 'none'; img-src data:; object-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; font-src 'none'; frame-ancestors 'none'; img-src data:; object-src 'none'; script-src '${script === '' ? 'none' : 'unsafe-inline'}'; style-src 'unsafe-inline'">
   <meta name="dsh-run" content="${links.runId}:${links.attempt}">
   <meta name="dsh-head" content="${escapeHtml(s.sha)}">
   <meta name="dsh-base" content="${escapeHtml(s.base)}">
@@ -911,11 +995,11 @@ export function page(s: Snapshot, kind: PageName, heading: string, intro: string
   <meta name="dsh-repo" content="${escapeHtml(s.repo)}">
   <meta name="dsh-local" content="${local}">
   <title>${escapeHtml(pageTitle)}</title>
-  <style>${BASE_CSS}${css}</style>
+  <style>${tile ? TILE_STYLES : styles}${css}</style>
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳到主要内容</a>
-  <main id="main-content" class="${shell} page-main" tabindex="-1">${header}${content}</main>
+  <main id="main-content" class="${shell} page-main" tabindex="-1">${header}${tile ? content.replace(/>\n\s*</gu, '><') : content}</main>
   ${script === '' ? '' : `<script>${script}</script>`}
 </body>
 </html>`;
@@ -961,8 +1045,17 @@ export function visualPage(s: Snapshot, images: Images): string {
   if (before.width !== images.width || before.height !== images.height) {
     throw new Error('Visual Diff 图片尺寸与声明不一致');
   }
+  return visualDocument(s, images);
+}
+
+export function visualFrameBytes(s: Snapshot, images: Images): number {
+  return Buffer.byteLength(JSON.stringify(visualDocument(s, { ...images, tile: true, before: '', after: '' })));
+}
+
+function visualDocument(s: Snapshot, images: Images): string {
   const links = linksFor(s);
-  const ratio = (before.width / before.height).toFixed(4);
+  const evidence = evidenceMarkup(s, links);
+  const ratio = (images.width / images.height).toFixed(4);
   const tile = 'tile' in images && images.tile === true;
   const repository = repositoryPath(s.repo);
   const beforePath = 'beforePath' in images ? reviewedImagePath(images.beforePath) : undefined;
@@ -983,7 +1076,7 @@ export function visualPage(s: Snapshot, images: Images): string {
     repository === undefined || links.base.full === undefined || links.head.full === undefined
       ? undefined
       : `https://github.com/${repository}/compare/${links.base.full}...${links.head.full}`;
-  const content = `<article class="vd-root" style="--image-ratio: ${ratio}; --image-width: ${before.width}px; --image-height: ${before.height}px">
+  const content = `<article class="vd-root" style="--image-ratio: ${ratio}; --image-width: ${images.width}px; --image-height: ${images.height}px">
   <form id="vd-form">
     <input class="vd-state" type="radio" name="vd-mode" id="vd-mode-curtain" value="curtain" checked>
     <input class="vd-state" type="radio" name="vd-mode" id="vd-mode-split" value="split">
@@ -1002,12 +1095,12 @@ export function visualPage(s: Snapshot, images: Images): string {
       </div>
       <div class="vd-revs">
         <span class="vd-rev-base">${escapeHtml(links.base.value.slice(0, 7))}</span>
-        <span>&larr;</span>
+        <span>&rarr;</span>
         <span class="vd-rev-head">${escapeHtml(links.head.value.slice(0, 7))}</span>
       </div>
     </header>
     <div class="vd-metrics">
-      <span class="vd-metric"><strong>${before.width} × ${before.height}</strong> ${tile ? '分片尺寸' : '分辨率 · 同一视口'}</span>
+      <span class="vd-metric"><strong>${images.width} × ${images.height}</strong> ${tile ? '分片尺寸' : '分辨率 · 同一视口'}</span>
     </div>
     <div class="vd-toolbar" role="toolbar" aria-label="视觉对照控制">
       <div class="vd-toolbar-group">
@@ -1032,10 +1125,10 @@ export function visualPage(s: Snapshot, images: Images): string {
         </div>
         <div class="vd-canvas">
           <div class="vd-pane vd-pane-head">
-            <img src="data:image/png;base64,${after.base64}" width="${after.width}" height="${after.height}" alt="变更后界面" draggable="false">
+            <img src="data:image/png;base64,${images.after}" width="${images.width}" height="${images.height}" alt="变更后界面" draggable="false">
           </div>
           <div class="vd-pane vd-pane-base">
-            <img src="data:image/png;base64,${before.base64}" width="${before.width}" height="${before.height}" alt="变更前界面" draggable="false">
+            <img src="data:image/png;base64,${images.before}" width="${images.width}" height="${images.height}" alt="变更前界面" draggable="false">
           </div>
           <div class="vd-curtain-divider" aria-hidden="true"><div class="vd-curtain-knob">&lsaquo;&rsaquo;</div></div>
         </div>
@@ -1046,13 +1139,13 @@ export function visualPage(s: Snapshot, images: Images): string {
         </div>
       </div>
     </section>
-    <noscript><p class="muted">分割与叠加的滑杆需要 JavaScript；分割、并排和叠加本身可用原生控件切换。</p></noscript>
+    <noscript><p class="muted">可切换分割、并排和叠加模式。启用 JavaScript 后可拖动滑杆。</p></noscript>
     <section class="vd-section" aria-label="证据详情">
       <details class="vd-drawer">
         <summary><span class="vd-drawer-left"><span class="vd-caret">&#9654;</span>完整修订与来源</span></summary>
         <div class="vd-drawer-body">
-          <div class="vd-table-wrap">
-            <table class="vd-table">
+          <div class="table-wrap">
+            <table>
               <tbody>
                 <tr><th scope="row">仓库</th><td>${escapeHtml(s.repo)}</td></tr>
                 ${s.local === true ? '' : `<tr><th scope="row">PR</th><td>${activeLink(`#${s.number}`, links.pull)}</td></tr>`}
@@ -1069,7 +1162,7 @@ export function visualPage(s: Snapshot, images: Images): string {
                     ? ''
                     : `<tr><th scope="row">变更后原图</th><td>${activeLink(afterPath ?? '变更后原图', afterImageUrl)}</td></tr>`
                 }
-                ${evidenceMarkup(s, links) === '' ? '' : `<tr><th scope="row">证据出处</th><td>${evidenceMarkup(s, links)}</td></tr>`}
+                ${evidence === '' ? '' : `<tr><th scope="row">证据出处</th><td>${evidence}</td></tr>`}
               </tbody>
             </table>
           </div>

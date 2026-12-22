@@ -1,6 +1,6 @@
 import type { Snapshot } from './native-model.ts';
 import { escapeHtml, page } from './native-shell.ts';
-import { filePages, splitPages, textPages, type Volume } from './native-volumes.ts';
+import { budget, encodedBytes, filePages, splitPages, textPages, type Volume } from './native-volumes.ts';
 
 type EvidenceStatus = '真实观察' | '离线测试' | '未验证';
 
@@ -34,7 +34,6 @@ interface FieldSpec {
   key: string;
   label: string;
   value: string;
-  render: (fragment: string) => string;
 }
 
 interface LinkContext {
@@ -46,8 +45,23 @@ interface LinkContext {
 
 const PATH_RE = /(?:^|[\s(（,，;；:：`])((?:src|e2e|tests|test|docs|config|scripts|assets|references|\.github)\/[^\s|，。；;）)]+)/gu;
 
-const CSS = `
+const FIELD_CSS = `
 .behavior-page{width:100%;color:var(--fg);background:var(--bg);font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:14px;font-weight:500;line-height:1.6}
+.behavior-summary-title{flex:1 1 240px;min-width:0;color:var(--fg);font-size:20px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+.behavior-field{padding:16px}
+.behavior-field h2{margin:12px 0 0;color:var(--fg);font-size:20px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+.behavior-field-value{margin-top:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.behavior-origin{margin:0;padding:0 4px;color:var(--muted)}
+.behavior-notice{border-color:var(--danger)}
+.behavior-notice p{margin:4px 0 0;color:var(--danger)}
+.status-observed{color:var(--success);border-color:var(--success)}
+.status-test{color:var(--accent);border-color:var(--accent)}
+.status-unverified{color:var(--danger);border-color:var(--danger)}
+`;
+
+const CSS =
+  FIELD_CSS +
+  `
 .behavior-browser{display:flex;flex-direction:column;gap:12px}
 .behavior-case{padding:0;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
 .behavior-case>summary{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:16px;cursor:pointer;list-style:none}
@@ -55,14 +69,10 @@ const CSS = `
 .behavior-case>summary::before{content:"›";flex:0 0 auto;color:var(--muted);font-size:20px;line-height:1;transition:transform .12s ease}
 .behavior-case[open]>summary::before{transform:rotate(90deg)}
 .behavior-case[open]>summary{border-bottom:1px solid var(--line)}
-.behavior-summary-title{flex:1 1 240px;min-width:0;color:var(--fg);font-size:20px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
 .behavior-summary-meta{display:flex;align-items:center;gap:8px;flex:0 0 auto;margin-left:auto}
 .behavior-case-body{padding:16px}
 .behavior-case h3{margin:0 0 8px;color:var(--muted);font-size:16px;font-weight:500;line-height:1.4}
 .behavior-case p{margin:8px 0 0;overflow-wrap:anywhere}
-.behavior-field{padding:16px}
-.behavior-field h2{margin:12px 0 0;color:var(--fg);font-size:20px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
-.behavior-field-value{margin-top:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .behavior-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:0}
 .behavior-side{min-width:0;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--subtle)}
 .behavior-side-before{border-top:3px solid var(--accent)}
@@ -72,16 +82,10 @@ const CSS = `
 .behavior-result{white-space:pre-wrap}
 .behavior-evidence{display:flex;gap:8px;align-items:flex-start;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
 .behavior-evidence>span:last-child{min-width:0;overflow-wrap:anywhere}
-.behavior-origin{margin:0;padding:0 4px;color:var(--muted)}
 .behavior-file-list{display:flex;flex-direction:column;gap:8px;margin:8px 0 0;padding:0;list-style:none}
 .behavior-file-list li{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;min-width:0;margin:0}
 .behavior-file-list a{flex:0 1 auto;overflow-wrap:anywhere}
 .behavior-empty h2{margin-top:12px}
-.behavior-notice{border-color:var(--danger)}
-.behavior-notice p{margin:4px 0 0;color:var(--danger)}
-.status-observed{color:var(--success);border-color:var(--success)}
-.status-test{color:var(--accent);border-color:var(--accent)}
-.status-unverified{color:var(--danger);border-color:var(--danger)}
 @media (max-width:520px){.behavior-compare{grid-template-columns:1fr}.behavior-case>summary,.behavior-case-body{padding:12px}}
 @media (forced-colors:active){.behavior-case,.behavior-side{border-color:CanvasText}.behavior-case>summary:focus-visible{outline-color:Highlight}}
 @media (prefers-reduced-motion:reduce){.behavior-case,.behavior-case>summary{transition:none}}
@@ -99,32 +103,40 @@ function safe(value: string): string {
   return escapeText(value);
 }
 
-function renderInline(value: string): string {
-  return value
-    .split('`')
-    .map((part, index) => (index % 2 ? `<code>${escapeText(part)}</code>` : escapeText(part)))
-    .join('');
+interface InlinePart {
+  text: string;
+  code: boolean;
+  href?: string;
 }
 
-function renderLinkedText(value: string, context: LinkContext): string {
-  let html = '';
-  let cursor = 0;
-  for (const match of value.matchAll(PATH_RE)) {
-    const index = match.index ?? 0;
-    const pathStart = index + match[0].length - match[1].length;
-    html += escapeText(value.slice(cursor, pathStart));
-    const link = sourceLink(context, normalizePath(match[1]));
-    html += link ? `<a href="${safeUrl(link.href)}">${safe(match[1])}</a>` : safe(match[1]);
-    cursor = pathStart + match[1].length;
+function inlineParts(value: string, context?: LinkContext): InlinePart[] {
+  const parts: InlinePart[] = [];
+  for (const [index, text] of value.split('`').entries()) {
+    const code = index % 2 === 1;
+    let cursor = 0;
+    if (context) {
+      for (const match of text.matchAll(PATH_RE)) {
+        const link = sourceLink(context, normalizePath(match[1]));
+        if (!link) continue;
+        const start = match.index + match[0].length - match[1].length;
+        if (start > cursor) parts.push({ text: text.slice(cursor, start), code });
+        parts.push({ text: match[1], code, href: link.href });
+        cursor = start + match[1].length;
+      }
+    }
+    if (cursor < text.length) parts.push({ text: text.slice(cursor), code });
   }
-  return html + escapeText(value.slice(cursor));
+  return parts;
 }
 
-function renderEvidence(value: string, context: LinkContext): string {
-  return value
-    .split('`')
-    .map((part, index) => (index % 2 ? `<code>${renderLinkedText(part, context)}</code>` : renderLinkedText(part, context)))
-    .join('');
+function renderPart(part: InlinePart) {
+  const text = escapeText(part.text);
+  const content = part.href ? `<a href="${safeUrl(part.href)}">${text}</a>` : text;
+  return part.code ? `<code>${content}</code>` : content;
+}
+
+function renderInline(value: string, context?: LinkContext) {
+  return inlineParts(value, context).map(renderPart).join('');
 }
 
 function safeUrl(value: string): string {
@@ -172,7 +184,7 @@ function structuredScenarios(body: string): Scenario[] {
     const match = /^\s*-\s+\[([^\]]+)\]\s*(.*)$/u.exec(line);
     if (!match) continue;
     const status = statusOf(match[1].trim());
-    if (!status) continue;
+    if (!status || (status === '未验证' && match[2].trim() === '场景 | 修改前 | 修改后 | 依据')) continue;
     const parts = match[2].split('|').map((part) => part.trim());
     if (parts.length < 4 || !parts[0] || !parts[2] || !parts[3]) continue;
     scenarios.push({
@@ -248,7 +260,10 @@ function sourceLink(context: LinkContext, value: string): SourceLink | null {
   const sha = current ? context.head : context.base;
   if (!sha || (!current && !previous)) return null;
   return {
-    href: `https://github.com/${context.repo}/blob/${sha}/${path.split('/').map(encodeURIComponent).join('/')}`,
+    href: `https://github.com/${context.repo}/blob/${sha}/${path
+      .split('/')
+      .map((part) => part.replace(/[ -~]+/gu, encodeURIComponent))
+      .join('/')}`,
     label: path,
   };
 }
@@ -265,7 +280,7 @@ function linkContext(snapshot: Snapshot): LinkContext {
 function renderScenario(item: ScenarioItem, context: LinkContext, open: boolean): string {
   const { scenario, index, total } = item;
   const before = scenario.before ? renderInline(scenario.before) : '未提供修改前观察';
-  const evidence = scenario.evidence ? renderEvidence(scenario.evidence, context) : '未提供依据';
+  const evidence = scenario.evidence ? renderInline(scenario.evidence, context) : '未提供依据';
   return `<details class="panel behavior-case" data-behavior-case="${index}"${open ? ' open' : ''}>
 <summary id="behavior-title-${index}"><span class="behavior-summary-title">${safe(scenario.scene)}</span><span class="behavior-summary-meta"><span class="pill ${statusClass(scenario.status)}">${safe(scenario.status)}</span><span class="muted">场景 ${index + 1} / ${total}</span></span></summary>
 <div class="behavior-case-body">
@@ -356,34 +371,59 @@ function renderBehaviorDocument(snapshot: Snapshot, items: ScenarioItem[], sourc
   );
 }
 
-function renderFieldDocument(snapshot: Snapshot, item: ScenarioItem, source: BehaviorSource, field: FieldSpec, valueHtml: string): string {
+function renderFieldDocument(
+  snapshot: Snapshot,
+  item: ScenarioItem,
+  source: BehaviorSource,
+  field: FieldSpec,
+  valueHtml: string,
+  heading: string,
+): string {
   const content = `<div class="behavior-page stack">${renderNotices(source, [item])}<p class="behavior-origin">来源：PR 正文，需与实际检查交叉核对。</p><article class="panel behavior-field" data-behavior-case="${item.index}" data-behavior-field="${field.key}">
 <div class="row"><span class="pill ${statusClass(item.scenario.status)}">${safe(item.scenario.status)}</span><span class="muted">场景 ${item.index + 1} / ${item.total}</span></div>
-<h2>${safe(field.label)}</h2><div class="behavior-field-value">${valueHtml}</div>
+${heading}<h2>${safe(field.label)}</h2><div class="behavior-field-value">${valueHtml}</div>
 </article></div>`;
-  return page(pageSnapshot(snapshot), 'Behavior Diff', '行为对照', '按字段查看超长场景的完整内容。', content, CSS, '');
+  return page(
+    { ...pageSnapshot(snapshot), continuation: true },
+    'Behavior Diff',
+    '行为对照',
+    '按字段查看超长场景的完整内容。',
+    content,
+    FIELD_CSS,
+    '',
+  );
 }
 
 function divideScenario(snapshot: Snapshot, item: ScenarioItem, source: BehaviorSource, context: LinkContext): Volume[] {
   const fields: FieldSpec[] = [
-    { key: 'scene', label: '场景', value: item.scenario.scene, render: (fragment) => safe(fragment) },
-    { key: 'before', label: '修改前', value: item.scenario.before || '未提供修改前观察', render: (fragment) => renderInline(fragment) },
-    { key: 'after', label: '修改后', value: item.scenario.after, render: (fragment) => renderInline(fragment) },
-    {
-      key: 'evidence',
-      label: '依据',
-      value: item.scenario.evidence || '未提供依据',
-      render: (fragment) => renderEvidence(fragment, context),
-    },
+    { key: 'scene', label: '场景', value: item.scenario.scene },
+    { key: 'before', label: '修改前', value: item.scenario.before || '未提供修改前观察' },
+    { key: 'after', label: '修改后', value: item.scenario.after },
+    { key: 'evidence', label: '依据', value: item.scenario.evidence || '未提供依据' },
   ];
-  return fields.flatMap((field) =>
-    textPages(field.value, (fragment) => renderFieldDocument(snapshot, item, source, field, field.render(fragment)), snapshot.pageBytes),
-  );
-}
-
-export function behaviorPage(snapshot: Snapshot): string {
-  const model = parseBehavior(snapshot);
-  return renderBehaviorDocument(snapshot, model.items, model.source, linkContext(snapshot));
+  const scene = safe(item.scenario.scene);
+  const capacity = snapshot.pageBytes ?? budget;
+  return fields.flatMap((field) => {
+    const draw = (body: string, heading = '') => renderFieldDocument(snapshot, item, source, field, body, heading);
+    if (field.key === 'scene') return textPages(field.value, (text) => draw(safe(text)), capacity);
+    const room = capacity - encodedBytes(draw(''));
+    const heading = encodedBytes(scene) < room / 2 ? `<p class="behavior-summary-title">${scene}</p>` : '';
+    const parts = inlineParts(field.value, field.key === 'evidence' ? context : undefined);
+    return splitPages(
+      parts,
+      (chunk) => draw(chunk.map(renderPart).join(''), heading),
+      (part) => {
+        const linked = (text: string) => draw(renderPart({ ...part, text }), heading);
+        if (!part.href || encodedBytes(linked('')) + 6 <= capacity) return textPages(part.text, linked, capacity);
+        return [
+          ...textPages(part.text, (text) => draw(renderPart({ code: part.code, text }), heading), capacity),
+          ...textPages(part.href, (text) => draw('<p>源码网址</p><code data-source-url>' + safeUrl(text) + '</code>'), capacity),
+        ];
+      },
+      undefined,
+      capacity,
+    );
+  });
 }
 
 export function behaviorPages(snapshot: Snapshot): Volume[] {

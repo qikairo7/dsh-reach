@@ -1,4 +1,4 @@
-import type { Images, ReadApi, Snapshot } from './native-model.ts';
+import { MAX_DESKTOP_PIXELS, type Images, type ReadApi, type Snapshot } from './native-model.ts';
 
 export interface CheckSnapshot {
   rows: { name: string; status: string; conclusion: string; url: string }[];
@@ -71,7 +71,6 @@ const IMAGE_PATH_PATTERN = /^assets\/(?:acceptance\/[\w-]+|settings-overview)\.p
 const BASE64_CHARACTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
 const MAX_IMAGE_BYTES = 100 * 1024 * 1024;
-const MAX_DESKTOP_PIXELS = 16_777_216;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

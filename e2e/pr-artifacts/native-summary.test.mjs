@@ -77,6 +77,17 @@ test('failures win over pending rows and only observed successes can pass', () =
   assert.match(report({ ...s, local: true }, [], false), /^## 本地预览/mu);
   assert.match(report(s, [row('check', 'success'), row('ui-smoke', 'success')], true), /^## 检查进行中/mu);
 });
+test('published summaries require a check record and show missing UI links as unverified', () => {
+  for (const checks of [undefined, '', '  ']) {
+    assert.throws(() => report({ ...s, checks }, [row('check', 'success')]), /检查记录/u);
+    assert.match(report({ ...s, checks, local: true }, [], false), /^## 本地预览/mu);
+  }
+  const out = report(s, [row('check', 'success'), row('ui-smoke', 'success')], true, { label: '未知', link: '' });
+  assert.match(out, /^## 检查不完整/mu);
+  assert.match(out, /^\| UI Smoke \| 无法核实 \|$/mu);
+  assert.doesNotMatch(out, /\]\(\)/u);
+});
+
 test('the last acceptance item and the end of long Chinese observations stay readable', () => {
   const proof = Array.from({ length: 45 }, (_, i) => '- [x] A' + (i + 1) + ' ' + '完整证据'.repeat(150) + '末尾' + (i + 1)).join('\n');
   const out = report({ ...s, body: '## 验收证据\n' + proof }, [], false);

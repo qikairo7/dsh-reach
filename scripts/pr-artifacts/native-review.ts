@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { completeSnapshot } from './native-files.ts';
 import type { ChangedFile, ReadApi, Snapshot } from './native-model.ts';
-import { budget, names, pageSizes, type PageKey } from './native-volumes.ts';
+import { budget, minimumPageBytes, names, pageSizes, type PageKey } from './native-volumes.ts';
 import { render } from './native.ts';
 
 type Current = Omit<Snapshot, 'checks' | 'conclusion' | 'files' | 'local'> & { repositoryId: number };
@@ -182,7 +182,19 @@ export function expectedArtifacts(info: Current, read: ReadApi, summary: string,
   const capacity = /^\[dsh-page-bytes\]: #(\d+)$/mu.exec(summary);
   const pageBytes = capacity ? Number(capacity[1]) : undefined;
   assert(pageBytes === undefined || (pageBytes < budget && pageSizes.includes(pageBytes)), '无法核对分卷容量');
-  const s = completeSnapshot({ ...info, files, checks, conclusion: 'success', pageBytes }, read);
+  const keys: PageKey[] = ['visual', 'behavior', 'tour', 'collision'];
+  const htmlLimits: Snapshot['htmlLimits'] = {};
+  for (const key of keys) {
+    const match = new RegExp('^\\[dsh-' + key + '-bytes\\]: #(\\d+)$', 'mu').exec(summary);
+    if (!match) continue;
+    const size = Number(match[1]);
+    assert(
+      pageBytes !== undefined && size >= pageBytes && size >= minimumPageBytes(key) && size < budget && pageSizes.includes(size),
+      '无法核对分卷容量',
+    );
+    htmlLimits[key] = size;
+  }
+  const s = completeSnapshot({ ...info, files, checks, conclusion: 'success', pageBytes, htmlLimits }, read);
   const result = render(
     s,
     read,
@@ -190,9 +202,11 @@ export function expectedArtifacts(info: Current, read: ReadApi, summary: string,
     [],
     () => latestSmoke(info, read),
   );
-  const keys: PageKey[] = ['visual', 'behavior', 'tour', 'collision'];
   for (const key of keys) {
-    if (result[key] === undefined) continue;
+    if (result[key] === undefined) {
+      assert(htmlLimits[key] === undefined, '无法核对分卷容量');
+      continue;
+    }
     const id = numbers.get(names[key]);
     assert(id !== undefined, names[key] + ' 必须恰好一份');
     result.bindVolume(key, 1, id);

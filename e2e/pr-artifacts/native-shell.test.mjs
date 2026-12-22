@@ -147,6 +147,7 @@ test('page 不生成内联事件、外部脚本或外部样式', () => {
 
   assert.doesNotMatch(html, /\s(?:onclick|onerror|onload|oninput|onchange|onsubmit|onmouseover)\s*=/iu);
   assert.doesNotMatch(html, /<script[^>]+src=|<link[^>]+href=/iu);
+  assert.match(html, /script-src 'none'/u);
   assert.match(html, /<style>/u);
 });
 
@@ -219,6 +220,7 @@ test('本地 Code Tour 和 Visual Diff 不重复本地标题与证据', () => {
 test('visualPage 使用官方 vd 结构、完整修订、单标题和两张图各嵌入一次', () => {
   const input = images();
   const html = visualPage(snapshot({ local: false }), input);
+  assert.match(html, /<div class="table-wrap">\s*<table>/u);
 
   assert.equal(html.split(input.before).length - 1, 1);
   assert.equal(html.split(input.after).length - 1, 1);
@@ -298,6 +300,21 @@ test('visualPage 提供浅深色、强制色彩、减少动效、可见焦点、
   assert.match(html, /\.vd-revs\s*\{[^}]*overflow-wrap:\s*anywhere/u);
   assert.match(html, /\.meta-details > summary\s*\{[^}]*padding:\s*10px 14px/u);
   assert.doesNotMatch(html, /text-overflow|line-clamp|\stitle="/iu);
+});
+
+test('visualPage 仅在分割时裁剪旧图，并排时旧图在左，叠加时新图在上', () => {
+  for (const pageBytes of [undefined, 15360]) {
+    const html = visualPage(snapshot({ pageBytes }), images());
+    const style = /<style>([\s\S]*?)<\/style>/u.exec(html)?.[1] ?? '';
+    assert.match(style, /input#vd-mode-curtain:checked\s*~\s*\.vd-stage\s+\.vd-pane-base\s*\{[^}]*clip-path:\s*inset/u);
+    assert.doesNotMatch(style, /\}\s*\.vd-pane-base\s*\{[^}]*clip-path:/u);
+    assert.match(style, /input#vd-mode-split:checked\s*~\s*\.vd-stage\s+\.vd-pane-base\s*\{[^}]*order:\s*-1/u);
+    const base = /\}\s*\.vd-pane-base\s*\{[^}]*z-index:\s*(\d+)/u.exec(style);
+    const top = /input#vd-mode-onion:checked\s*~\s*\.vd-stage\s+\.vd-pane-head\s*\{([^}]*)\}/u.exec(style)?.[1] ?? '';
+    assert.ok(base && Number(/z-index:\s*(\d+)/u.exec(top)?.[1]) > Number(base[1]));
+    assert.match(top, /opacity:\s*var\(--onion/u);
+    if (pageBytes) assert.ok(Buffer.byteLength(JSON.stringify(html)) < pageBytes);
+  }
 });
 
 test('visualPage 提供原尺寸查看并保留自适应回切', () => {

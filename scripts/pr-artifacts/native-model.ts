@@ -25,7 +25,10 @@ export interface Snapshot {
   conclusion: string;
   local?: boolean;
   pageBytes?: number;
+  htmlLimits?: Partial<Record<keyof typeof pageNames, number>>;
 }
+
+export const MAX_DESKTOP_PIXELS = 16_777_216;
 
 export interface Images {
   tile?: boolean;
@@ -47,11 +50,12 @@ export interface Overlap {
 
 export type ReadApi = (path: string) => unknown;
 
-export type PageName = 'Visual Diff' | 'Behavior Diff' | 'Code Tour' | 'PR Collision Detector';
-export type ArtifactName = 'Review Summary' | PageName;
+export const pageNames = {
+  visual: 'Visual Diff',
+  behavior: 'Behavior Diff',
+  tour: 'Code Tour',
+  collision: 'PR Collision Detector',
+} as const;
 
-export interface Artifact {
-  name: ArtifactName;
-  type: 'generic' | 'embedded_html';
-  body: string;
-}
+export type PageName = (typeof pageNames)[keyof typeof pageNames];
+export type ArtifactName = 'Review Summary' | PageName;

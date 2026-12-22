@@ -1,6 +1,7 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { behaviorPage, behaviorPages } from '../../scripts/pr-artifacts/native-behavior.ts';
+import { behaviorPages } from '../../scripts/pr-artifacts/native-behavior.ts';
 
 const SHA = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -27,6 +28,12 @@ function snapshot(overrides = {}) {
     local: true,
     ...overrides,
   };
+}
+
+function behaviorPage(input) {
+  const pages = behaviorPages(input);
+  assert.equal(pages.length, 1);
+  return pages[0].body;
 }
 
 function hrefs(html) {
@@ -208,6 +215,21 @@ test('behaviorPage 对照铺满内容宽度并让标题状态同排', () => {
   assert.doesNotMatch(html, /line-clamp|text-overflow:\s*ellipsis|\stitle=/iu);
 });
 
+test('behaviorPage 跳过 PR 模板的空场景，保留验收证据和真实填写的未验证项', () => {
+  const template = readFileSync(new URL('../../.github/PULL_REQUEST_TEMPLATE.md', import.meta.url), 'utf8').replaceAll('\r', '');
+  const example = '- [未验证] 场景 | 修改前 | 修改后 | 依据';
+  const empty = behaviorPage(snapshot({ body: template }));
+  assert.match(empty, /证据不足/u);
+  assert.doesNotMatch(empty, /data-behavior-case=/u);
+  const filled = template.replace(/^- \[ \] A1 .+$/mu, '- [x] A1 记录了 3 次请求');
+  assert.match(behaviorPage(snapshot({ body: filled })), /验收项 A1/u);
+  const item = '- [未验证] 场景 | 修改前 | 修改后 | 依据待补';
+  const mixed = behaviorPage(snapshot({ body: filled.replace(example, example + '\n' + item) }));
+  assert.match(mixed, /依据待补/u);
+  assert.match(mixed, /场景 1 \/ 1/u);
+  assert.doesNotMatch(mixed, /验收项 A1/u);
+});
+
 test('behaviorPage 缺少依据时不把场景当成有效证据', () => {
   const html = behaviorPage(snapshot({ body: '## 行为对照\n- [真实观察] 没有依据 | 前 | 后 |' }));
 
@@ -348,6 +370,93 @@ test('behaviorPages 分卷保留原编号、总数、依据和链接', () => {
     assert.ok(html.includes(`A${index} 与`));
   }
   assert.ok(html.includes(`href="https://github.com/octo/dsh-reach/blob/${SHA}/src/cloud-policy.ts"`));
+});
+
+test('behaviorPages 在小容量下保留深层文件路径和可以打开的完整地址', () => {
+  const path = 'src/' + '示例目录1234/'.repeat(220) + 'raw#%.ts';
+  const capacity = 15_360;
+  const pages = behaviorPages(
+    snapshot({
+      pageBytes: capacity,
+      local: false,
+      files: [{ filename: path, status: 'modified', additions: 1, deletions: 0 }],
+      total: 1,
+      body: '## 行为对照\n- [真实观察] 验收 | 前 | 后 | A1 `' + path + '`',
+    }),
+  );
+  assert.ok(pages.every(({ body }) => Buffer.byteLength(body) <= capacity));
+  const evidence = pages.filter(({ body }) => body.includes('data-behavior-field="evidence"'));
+  const html = evidence.map(({ body }) => body).join('');
+  const paths = Array.from(html.matchAll(/<code>(?:<a href="[^"]+">)?([^<]*)(?:<\/a>)?<\/code>/gu), (m) => m[1]);
+  assert.equal(paths.join(''), path);
+  const links = hrefs(html).filter((link) => link.includes('/blob/'));
+  assert.ok(links.length > 0);
+  const expected = 'https://github.com/octo/dsh-reach/blob/' + SHA + '/' + path.split('/').map(encodeURIComponent).join('/');
+  for (const link of links) assert.equal(new URL(link).href, expected);
+});
+
+test('behaviorPages 在单条链接也放不下时按序保留整个文件名和源码网址', () => {
+  const path = 'src/' + ('#'.repeat(190) + '/').repeat(19) + 'test.ts';
+  const pages = behaviorPages(
+    snapshot({
+      pageBytes: 15_360,
+      local: false,
+      files: [{ filename: path, status: 'modified', additions: 1, deletions: 0 }],
+      total: 1,
+      body: '## 行为对照\n- [真实观察] 验收 | 前 | 后 | A1 `' + path + '`',
+    }),
+  );
+  const source = pages.map((page) => page.body).join('');
+  const urls = Array.from(source.matchAll(/<code data-source-url>([^<]+)<\/code>/gu), (m) => m[1]);
+  const text = Array.from(source.matchAll(/<code>([#\w/.]+)<\/code>/gu), (m) => m[1]);
+  assert.equal(urls.join(''), 'https://github.com/octo/dsh-reach/blob/' + SHA + '/' + path.replaceAll('#', '%23'));
+  assert.equal(text.join(''), path);
+  assert.ok(pages.every(({ body }) => Buffer.byteLength(body) <= 15_360));
+});
+
+test('behaviorPages 跨卷保留场景标题、行内代码与完整的源码链接', () => {
+  const file = 'src/cloud-policy.ts';
+  const filler = '甲'.repeat(8_000);
+  const before = '`' + '龘'.repeat(12_000) + '` 已结束';
+  const evidence = filler + ' `' + file + '` ' + filler;
+  const pages = behaviorPages(
+    snapshot({ pageBytes: 32_768, body: '## 行为对照\n- [真实观察] 提取正文 <脚本> | ' + before + ' | 新正文 | ' + evidence }),
+  );
+  const fields = (name) => pages.filter(({ body }) => body.includes('data-behavior-field="' + name + '"'));
+  const beforePages = fields('before');
+  const evidencePages = fields('evidence');
+  assert.ok(beforePages.length > 1 && evidencePages.length > 1);
+  const code = beforePages.flatMap(({ body }) => Array.from(body.matchAll(/<code>(龘+)<\/code>/gu), (match) => match[1]));
+  assert.ok(code.join('') === '龘'.repeat(12_000));
+  assert.equal(
+    beforePages
+      .map(({ body }) => body)
+      .join('')
+      .split('已结束').length - 1,
+    1,
+  );
+  const links = evidencePages.flatMap(({ body }) => hrefs(body)).filter((href) => href.endsWith(file));
+  assert.deepEqual(links, ['https://github.com/octo/dsh-reach/blob/' + SHA + '/' + file]);
+  const html = evidencePages.map(({ body }) => body).join('');
+  assert.ok(html.includes('>' + file + '</a></code>'));
+  assert.equal(html.split('甲').length - 1, 16_000);
+  for (const { body } of [...beforePages, ...fields('after'), ...evidencePages]) {
+    assert.ok(Buffer.byteLength(body) <= 32_768);
+    assert.ok(body.includes('提取正文 &lt;脚本&gt;'));
+    assert.ok(!body.includes('<脚本>'));
+  }
+});
+
+test('behaviorPages 场景名自身超长时仍可阅读后续各字段', () => {
+  const scene = '🌃'.repeat(9_800);
+  const pages = behaviorPages(snapshot({ pageBytes: 32_768, body: '## 行为对照\n- [真实观察] ' + scene + ' | 前 | 后 | 依据' }));
+  const all = pages.map(({ body }) => body).join('');
+  assert.equal(all.split('🌃').length - 1, 9_800);
+  for (const { body } of pages) {
+    assert.ok(Buffer.byteLength(body) <= 32_768);
+    assert.ok(body.includes('场景 1 / 1'));
+  }
+  assert.ok(all.includes('依据'));
 });
 
 test('behaviorPages 单个 2MB 场景按字段拆分且开头末尾完整', () => {

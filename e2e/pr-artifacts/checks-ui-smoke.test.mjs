@@ -162,7 +162,7 @@ async function reportSandbox({ uiRuns = { total_count: 1, workflow_runs: [uiRun(
           if (isPut) {
             assert.equal(typeof options.input, 'string');
             writes.push({ path, payload: JSON.parse(options.input) });
-            return JSON.stringify(writes.length);
+            return JSON.stringify({ number: writes.length });
           }
           assert.ok(responses.has(path), `unexpected gh api request: ${path}`);
           return JSON.stringify(responses.get(path));
@@ -195,7 +195,13 @@ async function reportSandbox({ uiRuns = { total_count: 1, workflow_runs: [uiRun(
             '"><meta name="dsh-base" content="' +
             input.base +
             '"></head><body>变更</body></html>';
-          return { summary: input.checks + '\n独立 [03. UI Smoke](' + ui.link + ') · ' + ui.label, behavior: html, tour: html, parts: [] };
+          return {
+            summary: input.checks + '\n独立 [03. UI Smoke](' + ui.link + ') · ' + ui.label,
+            behavior: html,
+            tour: html,
+            parts: [],
+            waitForWrite: () => true,
+          };
         },
       };
     }

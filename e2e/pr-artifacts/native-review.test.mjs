@@ -122,7 +122,7 @@ function fixture(files = ['src/routes.ts'], withImages = false, withPeer = false
   data['pulls?state=open&base=main&per_page=100&page=1'] = open;
   return data;
 }
-function publish(data, beforePut) {
+function publish(data, beforePut, delay = () => {}) {
   const writes = [];
   const seen = [];
   const realRequire = createRequire(import.meta.url);
@@ -162,7 +162,7 @@ function publish(data, beforePut) {
         if (name === '/tmp/pr-artifacts-renderer-123.cjs')
           return {
             ...module.exports,
-            render: (input, read, wait, peers, smoke) => module.exports.render(input, read, () => false, peers, smoke),
+            render: (input, read, wait, peers, smoke) => module.exports.render(input, read, () => false, peers, smoke, delay),
           };
         assert.equal(name, 'node:child_process');
         return {
@@ -177,7 +177,7 @@ function publish(data, beforePut) {
               return JSON.stringify(data[endpoint]);
             }
             assert.equal(args[5], 'PUT');
-            assert.equal(args.at(-1), '.number');
+            assert.deepEqual(Array.from(args).slice(4), ['--method', 'PUT', '--input', '-', '--include']);
             assert.ok(endpoint.startsWith(path + '/artifacts/'));
             const name = decodeURIComponent(endpoint.split('/').at(-1));
             const prior = writes.findIndex((item) => item.name === name);
@@ -190,7 +190,7 @@ function publish(data, beforePut) {
               updated_by_actor: bot,
             };
             assert.ok(Buffer.byteLength(item.body) <= 2 * 1024 * 1024, item.name);
-            if (beforePut) beforePut(item);
+            if (beforePut) beforePut(item, options.input);
             else assert.equal(prior, -1);
             if (prior < 0) writes.push(item);
             else writes[prior] = item;
@@ -203,7 +203,7 @@ function publish(data, beforePut) {
               created_at: '2026-12-21T10:06:00Z',
             };
             data[detail(number)] = { artifact: structuredClone(item), has_next_page: true, versions: [version] };
-            return JSON.stringify(number);
+            return 'HTTP/2.0 201 Created\nContent-Type: application/json\r\n\r\n' + JSON.stringify(item);
           },
         };
       },
@@ -249,6 +249,37 @@ async function review(data, error, extra = []) {
     await rm(folder, { recursive: true, force: true });
   }
 }
+
+test('branding assets trigger a desktop comparison and cannot serve as screenshots', async () => {
+  for (const file of ['assets/icon.png', 'assets/wordmark.png', 'assets/wordmark-light.png']) {
+    assert.throws(() => publish(fixture([file])), /截图/u);
+    const data = fixture([file], true);
+    const { writes, seen } = publish(data);
+    assert.deepEqual(
+      writes.map((item) => item.name),
+      ['Visual Diff', 'Review Summary'],
+    );
+    assert.deepEqual(seen.filter((entry) => entry.startsWith('contents/')).sort(), [
+      'contents/assets/acceptance/after.png?ref=' + sha,
+      'contents/assets/acceptance/before.png?ref=' + sha,
+    ]);
+    assert.equal((await review(data)).artifacts.length, 2);
+  }
+});
+
+test('same-name artifacts are rejected before binding links to the wrong number', async () => {
+  for (const name of ['Review Summary', 'Code Tour']) {
+    const data = fixture();
+    const { writes } = publish(data);
+    const original = writes.find((item) => item.name === name);
+    assert.ok(original);
+    const duplicate = { ...original, number: 999, body: 'stale first page' };
+    const items = name === 'Review Summary' ? [duplicate, ...writes] : [...writes, duplicate];
+    data[versions + 1] = items;
+    data[versions + 2] = [];
+    await review(data, new RegExp(name + ' Artifact 必须恰好一份', 'u'));
+  }
+});
 
 test('trusted workflow and reader agree on all five types, without executing PR text', async () => {
   const data = fixture(['src/client/page.ts'], true, true);
@@ -300,9 +331,23 @@ test('reading across 100 checks and jobs keeps the same attempt and rejects dupl
   const { seen } = publish(data);
   for (const url of [runs, ui, checks, jobs]) assert.ok(seen.includes(url + '&page=2'));
   assert.equal((await review(data)).identity.attempt, 2);
-  data[jobs + '&page=2'].jobs[0].id = 7;
-  await review(data, /检查记录分页重复/u);
-  assert.throws(() => publish(data), /repeated/u);
+  for (const [url, key] of [
+    [jobs, 'jobs'],
+    [ui, 'workflow_runs'],
+    [runs, 'workflow_runs'],
+  ]) {
+    const second = data[url + '&page=2'];
+    second.total_count += 1;
+    await review(data, /检查记录分页不完整/u);
+    assert.throws(() => publish(data), /Incomplete GitHub page/u);
+    second.total_count -= 1;
+    const first = data[url][key][0];
+    const original = first.id;
+    first.id = second[key][0].id;
+    await review(data, /检查记录分页重复/u);
+    assert.throws(() => publish(data), /repeated/u);
+    first.id = original;
+  }
 });
 
 test('long review summaries publish every Markdown volume and reject a missing or modified volume', async () => {
@@ -346,7 +391,7 @@ function sizeLimit(limit, attempts, status = 413) {
     attempts.push(item.name);
     if (Buffer.byteLength(item.body) <= limit) return;
     throw Object.assign(new Error('upload rejected'), {
-      cmd: 'gh api -H X-GitHub-Api-Version: 2026-03-10 repos/qikairo7/dsh-reach/pulls/42/artifacts/Code%20Tour --method PUT --input - --jq .number',
+      cmd: 'gh api -H X-GitHub-Api-Version: 2026-03-10 repos/qikairo7/dsh-reach/pulls/42/artifacts/Code%20Tour --method PUT --input - --include',
       stderr: 'gh: Request rejected (HTTP ' + status + ')\n',
     });
   };
@@ -377,6 +422,117 @@ test('a smaller server limit repaginates the complete source and keeps the accep
   await review(data, /内容有缺失/u);
 });
 
+test('a tight server budget also covers the HTML navigation added to each volume', async () => {
+  const data = fixture();
+  const file = data[path + '/files?per_page=100&page=1'][0];
+  file.patch = '@@ -12,2 +12 @@\n-a\n-b\n+开始' + '龘'.repeat(9_485) + '末尾';
+  const attempts = [];
+  const limit = 32_768;
+  const { writes } = publish(data, sizeLimit(limit, attempts));
+  const pages = writes.filter((item) => item.name.startsWith('Code Tour'));
+  assert.ok(pages.length > 2);
+  assert.ok(writes.every((item) => Buffer.byteLength(item.body) <= limit));
+  const html = pages.map((page) => page.body).join('');
+  assert.ok(html.includes('开始') && html.includes('末尾'));
+  assert.equal(html.split('龘').length - 1, 9_485);
+  assert.equal((await review(data)).artifacts.length, writes.length);
+});
+
+test('a Markdown-only report can shrink below the HTML template size and still be verified', async () => {
+  const data = fixture(['README.md']);
+  data[path].body += '\n## 未测范围\n开头' + '测🌒'.repeat(9_250) + '末尾';
+  const limit = 9_000;
+  const { writes } = publish(data, sizeLimit(limit, []));
+  assert.ok(writes.length > 4);
+  assert.ok(writes.every((item) => item.type === 'generic' && Buffer.byteLength(item.body) <= limit));
+  const text = writes.map((page) => page.body).join('');
+  assert.equal(text.split('🌒').length - 1, 9_250);
+  assert.ok(text.includes('开头') && text.includes('末尾'));
+  assert.equal((await review(data)).artifacts.length, writes.length);
+});
+
+test('a text report can use a smaller frame than the side-by-side image controls', async () => {
+  const data = fixture();
+  const file = data[path + '/files?per_page=100&page=1'][0];
+  file.patch = '@@ -12,2 +12 @@\n-a\n-b\n+开始' + '雪'.repeat(9_485) + '末尾';
+  const attempts = [];
+  const limit = 17_000;
+  const { writes } = publish(data, sizeLimit(limit, attempts));
+  assert.ok(writes.every((item) => Buffer.byteLength(item.body) <= limit));
+  const pages = writes.filter(({ name }) => name.startsWith('Code Tour'));
+  const body = pages.map((page) => page.body).join('');
+  assert.ok(pages.length > 2 && body.includes('开始') && body.includes('末尾'));
+  assert.equal(body.split('雪').length - 1, 9_485);
+  assert.ok(attempts.length > writes.length);
+  assert.equal((await review(data)).artifacts.length, writes.length);
+});
+
+test('HTTP 413 accounts for JSON escaping and metadata on the wire', async () => {
+  for (const kind of ['patch', 'behavior', 'boundary', 'image']) {
+    const image = kind === 'image';
+    const data = image ? fixture(['src/client/view.ts'], true) : fixture();
+    const text = '\\'.repeat(kind === 'boundary' ? 2_100 : 53_000);
+    if (kind === 'patch') data[path + '/files?per_page=100&page=1'][0].patch = '@@ -12,2 +12 @@\n-a\n-b\n+START' + text + 'END';
+    if (kind === 'behavior' || kind === 'boundary')
+      data[path].body += '- [真实观察] 完整传入 | START' + text + 'END | 正文 | e2e/test.ts\n';
+    const limit = image ? 25_000 : 17_000;
+    let rejected = 0;
+    const { writes } = publish(data, (_item, input) => {
+      if (Buffer.byteLength(input) <= limit) return;
+      rejected++;
+      throw Object.assign(new Error('request too large'), { stderr: 'gh: HTTP 413\n' });
+    });
+    assert.ok(rejected > 0);
+    const name = image ? 'Visual Diff' : kind === 'patch' ? 'Code Tour' : 'Behavior Diff';
+    const pages = writes.filter((item) => item.name.startsWith(name));
+    assert.ok(pages.length > 1);
+    if (image) {
+      for (const page of pages) assert.equal(page.body.match(/src="data:image\/png;base64,/gu)?.length, 2);
+    } else {
+      const content = pages.map((page) => page.body).join('');
+      assert.ok(content.includes('START') && content.includes('END'));
+      assert.equal(content.split('\\').length - 1, text.length);
+    }
+    assert.equal((await review(data)).artifacts.length, writes.length);
+  }
+});
+
+test('a tighter image budget accounts for the actual comparison controls and page navigation', async () => {
+  const data = fixture(['src/client/view.ts'], true);
+  const attempts = [];
+  const limit = 25_000;
+  const { writes } = publish(data, sizeLimit(limit, attempts));
+  assert.match(writes.at(-1).body, /^\[dsh-page-bytes\]: #20480$/mu);
+  const pages = writes.filter(({ name }) => name.startsWith('Visual Diff'));
+  assert.ok(attempts.length > writes.length);
+  assert.ok(pages.length > 1);
+  assert.ok(writes.every(({ body }) => Buffer.byteLength(body) <= limit));
+  for (const { body } of pages) {
+    assert.ok(body.includes('vd-mode-curtain') && body.includes('vd-mode-split') && body.includes('vd-mode-onion'));
+    assert.equal(body.match(/src="data:image\/png;base64,/gu)?.length, 2);
+  }
+  assert.equal((await review(data)).artifacts.length, writes.length);
+});
+
+test('a 17 KB upload limit preserves the desktop controls and both image layers', async () => {
+  const data = fixture(['src/client/view.ts'], true);
+  let rejected = 0;
+  const { writes } = publish(data, (_item, input) => {
+    if (Buffer.byteLength(input) <= 17_000) return;
+    rejected++;
+    throw Object.assign(new Error('request too large'), { stderr: 'gh: HTTP 413\n' });
+  });
+  const images = writes.filter((item) => item.name.startsWith('Visual Diff'));
+  assert.ok(rejected && images.length > 1);
+  for (const { body } of images) {
+    assert.equal(body.match(/src="data:image\/png;base64,/gu)?.length, 2);
+    for (const control of ['vd-mode-curtain', 'vd-mode-split', 'vd-mode-onion', 'vd-size-original', 'vd-range']) {
+      assert.ok(body.includes('id="' + control + '"'));
+    }
+  }
+  assert.equal((await review(data)).artifacts.length, writes.length);
+});
+
 test('an oversized summary is retried in order, with every record bound to the same run', async () => {
   const data = fixture(['README.md']);
   data[path].body += '\n## 未测范围\n第一条' + '完整&'.repeat(58000) + '最后一条';
@@ -396,7 +552,14 @@ test('server capacity is recognized in plain gh errors and explicit body length 
   const limit = 48000;
   const cases = [
     ['gh: HTTP 413\n', ''],
+    ['gh: HTTP 413\n', 'Request Entity Too Large'],
+    ['gh: HTTP 413\n', '<html>Request Entity Too Large</html>'],
     ['gh: Validation Failed (HTTP 422)\n', JSON.stringify({ errors: [{ field: 'body', code: 'too_long' }] })],
+    [
+      'gh: HTTP 422\n',
+      'HTTP/1.1 422 Validation Failed\nContent-Type: application/json\r\n\r\n' +
+        JSON.stringify({ errors: [{ field: 'body', code: 'too_long' }] }),
+    ],
     [
       'gh: Validation Failed (HTTP 422)\n',
       JSON.stringify({ errors: [{ field: 'body', code: 'custom', message: 'Body is too long (maximum is 48000 characters)' }] }),
@@ -415,6 +578,48 @@ test('server capacity is recognized in plain gh errors and explicit body length 
     const report = await review(data);
     assert.equal(report.artifacts.length, writes.length);
   }
+});
+
+test('small text volumes retain all fields and code even below the visual comparison frame', async () => {
+  const data = fixture();
+  data[path].body += '- [离线测试] 按字段展开 | ' + '雪'.repeat(12500) + ' | 末项 | e2e/verify.ts\n';
+  const row = data[path + '/files?per_page=100&page=1'][0];
+  row.patch = '@@ -1,2 +1 @@\n-a\n-b\n+' + '甲'.repeat(17000);
+  const { writes } = publish(data, (_item, input) => {
+    if (Buffer.byteLength(input) > 9000) throw Object.assign(new Error('too large'), { stderr: 'gh: HTTP 413\n' });
+  });
+  const contents = (name) =>
+    writes
+      .filter((item) => item.name.startsWith(name))
+      .map(({ body }) => body)
+      .join('');
+  const behavior = contents('Behavior Diff');
+  assert.equal(behavior.split('雪').length - 1, 12500);
+  assert.ok(behavior.includes('末项') && behavior.includes('e2e/verify.ts'));
+  assert.equal(contents('Code Tour').split('甲').length - 1, 17000);
+  assert.equal((await review(data)).artifacts.length, writes.length);
+});
+
+test('a Markdown rejection preserves accepted HTML and its links without new writes', async () => {
+  const data = fixture();
+  data[path].body += '\n## 未测范围\n' + '🌗'.repeat(2200) + '末尾';
+  data[path + '/files?per_page=100&page=1'][0].patch = '@@ -1,2 +1 @@\n-a\n-b\n+' + '雪'.repeat(15000);
+  const html = [];
+  const { writes } = publish(data, (item, input) => {
+    if (item.type === 'embedded_html') html.push(item.name);
+    else if (Buffer.byteLength(input) > 9000) throw Object.assign(new Error('too large'), { stderr: 'gh: HTTP 413\n' });
+  });
+  assert.deepEqual(html, ['Behavior Diff', 'Code Tour']);
+  assert.ok(writes.length > 3);
+  assert.ok(writes.at(-1).body.includes('[Code Tour]('));
+  assert.equal(
+    writes
+      .map((item) => item.body)
+      .join('')
+      .split('🌗').length - 1,
+    2200,
+  );
+  assert.equal((await review(data)).artifacts.length, writes.length);
 });
 
 test('a server that refuses every size cannot produce an incomplete success', () => {
@@ -453,6 +658,77 @@ test('validation of a different field or multiple errors never triggers a retry'
       /validation/u,
     );
     assert.equal(attempts, 1);
+  }
+});
+
+function throttled(headers = 'Retry-After: 3', status = 429) {
+  return Object.assign(new Error('write refused'), {
+    stderr: 'gh: Write refused (HTTP ' + status + ')\n',
+    stdout: 'HTTP/2.0 ' + status + ' Write refused\n' + headers + '\r\n\r\n{"message":"wait"}',
+  });
+}
+
+test('paced uploads honor a server delay and retry only the refused volume', async () => {
+  const data = fixture();
+  const writesAndDelays = [];
+  let rejected;
+  const { writes } = publish(
+    data,
+    (item, input) => {
+      writesAndDelays.push(item.name);
+      if (item.name !== 'Code Tour') return;
+      if (rejected) assert.equal(input, rejected);
+      else {
+        rejected = input;
+        throw throttled();
+      }
+    },
+    (ms) => writesAndDelays.push(ms),
+  );
+  assert.deepEqual(writesAndDelays, ['Behavior Diff', 1000, 'Code Tour', 3000, 'Code Tour', 1000, 'Review Summary']);
+  assert.equal(writes.length, 3);
+  assert.equal((await review(data)).artifacts.length, 3);
+});
+
+test('a changed pull while throttled prevents the next write', () => {
+  const data = fixture();
+  const attempts = [];
+  assert.throws(
+    () =>
+      publish(
+        data,
+        (item) => {
+          attempts.push(item.name);
+          throw throttled();
+        },
+        (ms) => {
+          assert.equal(ms, 3000);
+          data[path].title = 'changed while waiting';
+        },
+      ),
+    /unexpected skip/u,
+  );
+  assert.deepEqual(attempts, ['Behavior Diff']);
+});
+
+test('only a bounded delay from a 429 response header authorizes another upload attempt', () => {
+  for (const [error, expected] of [
+    [throttled('Retry-After: 1'), 3],
+    [throttled('Retry-After: -1'), 1],
+    [throttled('Retry-After: 6000000000'), 1],
+    [throttled('Retry-After: 3', 403), 1],
+    [throttled('Content-Type: text/plain\r\n\r\nRetry-After: 1'), 1],
+  ]) {
+    let attempts = 0;
+    assert.throws(
+      () =>
+        publish(fixture(), () => {
+          attempts++;
+          throw error;
+        }),
+      /write refused/u,
+    );
+    assert.equal(attempts, expected);
   }
 });
 

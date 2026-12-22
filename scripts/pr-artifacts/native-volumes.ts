@@ -1,22 +1,32 @@
 import { escapeHtml, page } from './native-shell.ts';
-import type { PageName, Snapshot } from './native-model.ts';
+import { pageNames as names, type PageName, type Snapshot } from './native-model.ts';
 
-export const names = {
-  visual: 'Visual Diff',
-  behavior: 'Behavior Diff',
-  tour: 'Code Tour',
-  collision: 'PR Collision Detector',
-} satisfies Record<string, PageName>;
+export { names };
 
 export type PageKey = keyof typeof names;
 export type Part = { key: PageKey; index: number; body: string };
 export type Volume = { body: string; description?: string };
 export const budget = 1_900_000;
-export const pageSizes = [budget, 950_000, 475_000, 237_500, 118_750, 59_375, 32_768];
+const imageBytes = 16_384;
+const textBytes = 8_192;
+export function minimumPageBytes(key: PageKey) {
+  return key === 'visual' ? imageBytes : textBytes;
+}
+export const pageSizes = [budget, 950_000, 475_000, 237_500, 118_750, 59_375, 32_768, 20_480, imageBytes, 12_288, textBytes, 4_096];
+
+export function uploadBytes(type: 'generic' | 'embedded_html', body: string, commit_oid: string) {
+  return Buffer.byteLength(JSON.stringify({ type, body, commit_oid }));
+}
+
+export function encodedBytes(value: string): number {
+  return Buffer.byteLength(JSON.stringify(value)) - 2;
+}
 
 export function textPages(value: string, draw: (fragment: string) => string, capacity = budget): Volume[] {
-  const body = draw(value);
-  if (Buffer.byteLength(body) <= capacity) return [{ body }];
+  if (Buffer.byteLength(value) <= capacity) {
+    const body = draw(value);
+    if (encodedBytes(body) <= capacity) return [{ body }];
+  }
   const middle = Math.floor(value.length / 2);
   let end = middle + Number(/[\udc00-\udfff]/u.test(value.charAt(middle)));
   const amp = value.lastIndexOf('&', end);
@@ -29,8 +39,9 @@ export function splitPages<T>(
   items: T[],
   draw: (items: T[]) => string,
   divide: (item: T) => Volume[],
-  measure: (body: string) => number = Buffer.byteLength,
+  measure: (body: string) => number = encodedBytes,
   capacity = budget,
+  minimumBytes?: (item: T) => number,
 ): Volume[] {
   const result: Volume[] = [];
   if (!items.length) return [{ body: draw(items) }];
@@ -42,8 +53,10 @@ export function splitPages<T>(
     let fitted: Volume | undefined;
     let consumed = 0;
     while (true) {
-      const body = draw(items.slice(offset, offset + count));
-      const bytes = measure(body);
+      const chunk = items.slice(offset, offset + count);
+      const minimum = minimumBytes ? chunk.reduce((sum, item) => sum + minimumBytes(item), 0) : 0;
+      const body = minimum > capacity ? '' : draw(chunk);
+      const bytes = minimum > capacity ? minimum : measure(body);
       if (bytes > capacity) {
         if (fitted) break;
         if (count === 1) break;
@@ -52,8 +65,11 @@ export function splitPages<T>(
       }
       fitted = { body };
       consumed = count;
-      size = Math.max(1, Math.floor(count * Math.min(4, (0.94 * capacity) / bytes)));
-      if (bytes > 0.8 * capacity || count === remaining || size <= count) break;
+      size = Math.max(count * 2, Math.floor(count * Math.min(4, (0.94 * capacity) / bytes)));
+      if (count === remaining || (count > 1 && bytes > 0.9 * capacity)) {
+        size = count;
+        break;
+      }
       count = Math.min(remaining, size);
     }
     if (fitted) {
@@ -78,7 +94,7 @@ export function filePages(s: Snapshot, draw: (piece: Snapshot) => string, kind: 
         label,
         (text) =>
           page(
-            s,
+            { ...s, continuation: true },
             kind,
             '文件路径',
             file.status,
@@ -105,8 +121,8 @@ function markdownPages(text: string, capacity: number) {
   let bytes = 0;
   for (const line of text.match(/[^\n]*\n|[^\n]+$/gu) ?? []) {
     for (const piece of textPages(line, (chunk) => chunk, capacity)) {
-      const size = Buffer.byteLength(piece.body);
-      if (bytes + size > capacity && body.trim() && piece.body.trim()) {
+      const size = encodedBytes(piece.body);
+      if (bytes + size > capacity && body) {
         pages.push({ body });
         body = '';
         bytes = 0;
@@ -120,31 +136,62 @@ function markdownPages(text: string, capacity: number) {
 }
 
 function paginateSummary(s: Snapshot, review: Review, contents: string[], links: Map<number, string>) {
-  const capacity = s.pageBytes ?? budget;
+  const capacity = (s.pageBytes ?? budget) - uploadBytes('generic', '', s.sha);
   const directory = contents.length ? ['## 分卷目录', '', ...contents].join('\n').trimEnd() : '';
   const full = directory ? review.full + '\n\n' + directory : review.full;
   const supplements: Supplement[] = [];
-  if (Buffer.byteLength(full) <= capacity) return { summary: full, supplements };
-  const keepDirectory = Buffer.byteLength(review.core) + Buffer.byteLength(directory) <= capacity;
-  const pages = markdownPages(keepDirectory ? review.details : review.details + '\n\n' + directory, capacity);
-  const count = pages.length + 1;
-  const index = [review.core, '', '## 分卷目录', '', '### Review Summary · ' + count + ' 卷', ''];
+  if (encodedBytes(full) <= capacity) return { summary: full, supplements };
   const root = s.local ? 'review-summary.md' : 'https://github.com/' + s.repo + '/pull/' + s.number + '/artifacts';
   const href = (i: number) => (s.local ? 'review-summary-' + i + '.md' : links.get(i));
-  for (const [offset, part] of pages.entries()) {
-    const number = offset + 2;
-    const label = 'Review Summary ' + number;
-    const link = href(number);
-    index.push('- ' + (link ? '[' + label + '](' + link + ')' : label));
+  function header(number: number, count: number) {
     const nav = ['[全部产物](' + root + ')', '第 ' + number + ' / ' + count + ' 卷'];
     if (!s.local) nav.push(`[第 ${s.attempt} 次检查](https://github.com/${s.repo}/actions/runs/${s.runId}/attempts/${s.attempt})`);
     if (s.local && number > 2) nav.push('[上一卷](' + href(number - 1) + ')');
     if (s.local && number < count) nav.push('[下一卷](' + href(number + 1) + ')');
-    const header = ['# Review Summary', '', nav.join(' · '), '', '- 基线 ' + s.base + ' → 提交 ' + s.sha, ''];
-    supplements.push({ index: number, body: [...header, part.body].join('\n') });
+    return ['# Review Summary', '', nav.join(' · '), '', '- 基线 ' + s.base + ' → 提交 ' + s.sha, '', ''].join('\n');
   }
-  if (keepDirectory && directory) index.push('', contents.join('\n').trimEnd());
-  return { summary: index.join('\n'), supplements };
+  const maximum = Number.MAX_SAFE_INTEGER;
+  const room = capacity - encodedBytes(header(maximum - 1, maximum));
+  const title = (count: number) => [review.core, '', '## 分卷目录', '', '### Review Summary · ' + count + ' 卷', ''].join('\n') + '\n';
+  const row = (i: number, url = href(i)) => {
+    const label = 'Review Summary ' + i;
+    return '- ' + (url ? '[' + label + '](' + url + ')' : label);
+  };
+  const rowBytes = encodedBytes(row(maximum, s.local ? href(maximum) : root + '/' + maximum)) + 1;
+  const indexRoom = capacity - encodedBytes(title(maximum));
+  let pages = markdownPages(review.details, room);
+  const keepDirectory = pages.length * rowBytes + encodedBytes(directory) + 2 <= indexRoom;
+  if (!keepDirectory && directory) pages = markdownPages(review.details + '\n\n' + directory, room);
+  const render = pages.map((part) => () => part.body);
+  const rows = (indices: number[]) => indices.map((i) => row(i)).join('\n');
+  let indices = pages.map((_, i) => i + 2);
+  const section = '## 分卷目录\n\n';
+  const perPage = Math.max(2, Math.floor((Math.min(indexRoom, room) - encodedBytes(section)) / rowBytes));
+  while (indices.length > perPage) {
+    const parents: number[] = [];
+    for (let start = 0; start < indices.length; start += perPage) {
+      const group = indices.slice(start, start + perPage);
+      parents.push(render.length + 2);
+      render.push(() => section + rows(group));
+    }
+    indices = parents;
+  }
+  const count = render.length + 1;
+  for (const [offset, content] of render.entries()) {
+    const index = offset + 2;
+    supplements.push({
+      index,
+      get body() {
+        return header(index, count) + content();
+      },
+    });
+  }
+  return {
+    get summary() {
+      return title(count) + rows(indices) + (keepDirectory && directory ? '\n\n' + contents.join('\n').trimEnd() : '');
+    },
+    supplements,
+  };
 }
 
 export function volumes(
@@ -207,14 +254,16 @@ export function volumes(
   add('behavior');
   add('tour');
   add('collision');
+  let cached: ReturnType<typeof paginateSummary> | undefined;
+  const directory = () => (cached ??= paginateSummary(s, review(), contents, links));
   const result = {
     ...first,
     parts,
     get summary() {
-      return paginateSummary(s, review(), contents, links).summary;
+      return directory().summary;
     },
     get supplements() {
-      return paginateSummary(s, review(), contents, links).supplements;
+      return directory().supplements;
     },
     bindSummary(index: number, id: number) {
       if (!Number.isSafeInteger(id) || id <= 0) throw new Error('分卷编号无效');
@@ -222,6 +271,7 @@ export function volumes(
     },
     bindVolume(key: PageKey, index: number, id: number) {
       if (s.local) return;
+      cached = undefined;
       const label = names[key] + (index === 1 ? '' : ' ' + index);
       if (!Number.isSafeInteger(id) || id <= 0) throw new Error('分卷编号无效');
       const url = root + '/' + id;

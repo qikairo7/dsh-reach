@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -199,9 +199,14 @@ export function checkPull(pull: unknown, readIssue: (number: number) => unknown)
   const issue = readIssue(number);
   validateEvidence(body, verifyIssue(issue, number), sha, paths, (path) => {
     const object = sha + ':' + path;
-    const size = Number(execFileSync('git', ['cat-file', '-s', object], { encoding: 'utf8' }).trim());
-    assert(Number.isSafeInteger(size) && size > 0 && size <= 100 * 1024 * 1024, '截图须为可从仓库读取的 Git 文件');
-    return execFileSync('git', ['cat-file', 'blob', object], { maxBuffer: size + 1 });
+    const message = '截图须为可从仓库读取的 Git 文件，当前提交无法读取 ' + path;
+    const info = spawnSync('git', ['cat-file', '-s', object], { encoding: 'utf8' });
+    assert(info.status === 0, message);
+    const size = Number(info.stdout.trim());
+    assert(Number.isSafeInteger(size) && size > 0 && size <= 100 * 1024 * 1024, message);
+    const blob = spawnSync('git', ['cat-file', 'blob', object], { maxBuffer: size + 1 });
+    assert(blob.status === 0 && blob.stdout.length === size, message);
+    return blob.stdout;
   });
   const risk = mergeRisk(paths);
   console.log('工单 #' + number + ' 的验收证据已核对，变更风险 ' + risk);

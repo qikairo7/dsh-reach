@@ -81,9 +81,12 @@ function withGitOutput(cwd, args, consume) {
 }
 
 function readGitText(cwd, args) {
-  const chunks = [];
-  withGitOutput(cwd, args, (chunk) => chunks.push(Buffer.from(chunk)));
-  return Buffer.concat(chunks).toString('utf8');
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+  let text = '';
+  withGitOutput(cwd, args, (chunk) => {
+    text += decoder.decode(chunk, { stream: true });
+  });
+  return text + decoder.decode();
 }
 
 function readNulRecords(cwd, args) {
@@ -246,11 +249,15 @@ export function collectPreviewInput({ cwd = process.cwd(), base = 'origin/main',
     if (change.previous !== undefined) file.previous_filename = change.previous;
     if (deferPatches) {
       let patch;
+      let loaded = false;
       Object.defineProperty(file, 'patch', {
         enumerable: true,
         configurable: true,
         get() {
-          patch ??= patchFor(workingDirectory, baseSha, headSha, change);
+          if (!loaded) {
+            patch = patchFor(workingDirectory, baseSha, headSha, change);
+            loaded = true;
+          }
           return patch;
         },
       });
@@ -340,28 +347,38 @@ function writeLegacyPreviews(outputDirectory, output) {
   );
 }
 
-function writeNativePreviews(outputDirectory, output) {
-  if (typeof output?.summary !== 'string') throw new Error('Renderer must return a review summary string');
-  if (output.parts !== undefined && !Array.isArray(output.parts)) throw new Error('Renderer returned invalid parts');
-  const outputs = [...ARTIFACTS]
-    .filter(([key]) => key === 'summary' || output[key] !== undefined)
-    .map(([key, filename]) => ({ key, filename, content: output[key] }));
-  if (outputs.some(({ content }) => typeof content !== 'string')) throw new Error('Renderer returned an invalid page');
-  for (const part of output.supplements ?? []) {
-    const filename = 'review-summary-' + part.index + '.md';
-    if (!PART_PATTERN.test(filename) || typeof part.body !== 'string') throw new Error('Renderer returned an invalid summary volume');
-    outputs.push({ key: 'summary' + part.index, filename, content: part.body });
+export function writeNativePreviews(outputDirectory, output, input) {
+  if (!output || !Array.isArray(output.parts ?? []) || !Array.isArray(output.supplements ?? [])) {
+    throw new Error('Invalid preview volume list');
   }
-  const seen = new Set();
-  for (const part of output.parts ?? []) {
-    if (!['visual', 'behavior', 'tour', 'collision'].includes(part?.key) || !Number.isSafeInteger(part?.index) || part.index < 2) {
-      throw new Error('Renderer returned an invalid artifact part');
+  const outputs = [];
+  const nextIndex = new Map();
+  const add = (key, index, content) => {
+    const filename = ARTIFACTS.get(key);
+    const expected = nextIndex.get(key) ?? 1;
+    if (!filename || typeof content !== 'string' || index !== expected) {
+      throw new Error(`Invalid preview volume for ${key}, expected ${expected}`);
     }
-    const filename = `${ARTIFACTS.get(part.key).slice(0, -5)}-${part.index}.html`;
-    if (!PART_PATTERN.test(filename)) throw new Error('Renderer returned an invalid artifact part');
-    if (seen.has(filename) || typeof part.body !== 'string') throw new Error('Renderer returned an invalid artifact part');
-    seen.add(filename);
-    outputs.push({ key: `${part.key}${part.index}`, filename, content: part.body });
+    const summary = key === 'summary';
+    const valid = summary
+      ? content.startsWith('# Review Summary\n') && content.includes(`- 基线 ${input.base} → 提交 ${input.sha}`)
+      : content.startsWith('<!doctype html>') &&
+        content.includes(`<meta name="dsh-run" content="${input.runId}:${input.attempt}">`) &&
+        content.includes(`<meta name="dsh-head" content="${input.sha}">`) &&
+        content.includes(`<meta name="dsh-base" content="${input.base}">`);
+    if (!valid) throw new Error(`Invalid preview metadata for ${key} ${index}`);
+    const name = index === 1 ? filename : filename.replace('.', '-' + index + '.');
+    outputs.push({ key: index === 1 ? key : key + index, filename: name, content });
+    nextIndex.set(key, index + 1);
+  };
+  for (const key of ARTIFACTS.keys()) {
+    const content = output[key];
+    if (key === 'summary' || content !== undefined) add(key, 1, content);
+  }
+  for (const part of output.supplements ?? []) add('summary', part.index, part.body);
+  for (const part of output.parts ?? []) {
+    if (!nextIndex.has(part.key) || part.key === 'summary') throw new Error('Invalid preview part without an HTML report');
+    add(part.key, part.index, part.body);
   }
   return writeFiles(
     outputDirectory,
@@ -408,7 +425,7 @@ export async function runPreview({ cwd = process.cwd(), base = 'origin/main', he
     local: true,
   });
   const output = await defaultRenderer(input, localRead(cwd, input), () => false, peers);
-  return { ...writeNativePreviews(outputDirectory, output), input };
+  return { ...writeNativePreviews(outputDirectory, output, input), input };
 }
 
 function parseArguments(args) {

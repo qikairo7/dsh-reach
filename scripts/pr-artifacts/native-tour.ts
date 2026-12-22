@@ -1,11 +1,11 @@
 import { coversChanges } from './native-files.ts';
 import type { ChangedFile, Overlap, ReadApi, Snapshot } from './native-model.ts';
 import { escapeHtml, page } from './native-shell.ts';
-import { localName, splitPages, textPages, type Volume } from './native-volumes.ts';
+import { budget, encodedBytes, localName, splitPages, textPages, type Volume } from './native-volumes.ts';
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/u;
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
-const HUNK_PATTERN = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u;
+const HUNK_PATTERN = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/mu;
 const HIT_PATTERN = /^(.+):(L\d+(?:-\d+)?|L\d+后)×(L\d+(?:-\d+)?|L\d+后)$/u;
 const NOTE_PATTERN = /^(.+):(?:未比较（[^）]*）|无相交)$/u;
 const DOCUMENT_PATTERN = /\.(?:md|mdx|txt|rst|adoc)$/u;
@@ -232,7 +232,7 @@ const STATIONS: readonly StationSpec[] = [
     verify: '工作流只拿只读权限，发布只走手动 workflow_dispatch；生成区由脚本更新，版本与锁文件一致。',
     semantic: true,
     patterns: [
-      /^\.github\//u,
+      /^\.github\/(?!ISSUE_TEMPLATE\/)/u,
       /^\.githooks\//u,
       /^scripts\//u,
       /^config\//u,
@@ -276,6 +276,16 @@ const LIMITS = [
   '超过 3000 个文件的 PR 改用 Git tree 还原的文件清单，并按 changed_files 核对数量；缺少还原或数量不一致会拒绝生成，不生成部分报告。',
 ];
 
+const DIFF_CSS = `
+.patch-wrap{min-width:0;max-width:100%}
+.diff{max-width:100%;margin:0;padding:10px 12px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--subtle);font-family:var(--font-mono);font-size:14px;font-weight:500;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;tab-size:8}
+.diff code{display:block;min-width:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.diff-line{display:block;min-width:0;padding:0 4px;border-radius:4px}
+.diff-add{background:color-mix(in srgb,var(--success) 16%,transparent);color:var(--success)}
+.diff-del{background:color-mix(in srgb,var(--danger) 16%,transparent);color:var(--danger)}
+.diff-hunk{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}
+.diff-meta{color:var(--muted);background:color-mix(in srgb,var(--muted) 6%,transparent)}`;
+
 const CSS = `
 .tour,.report{--purple:#6639ba;--purple-bg:#fbefff;--amber:#7d4e00;--amber-bg:#fff8c5}
 @media (prefers-color-scheme: dark){.tour,.report{--purple:#d2a8ff;--purple-bg:#32234b;--amber:#e3b341;--amber-bg:#382a12}}
@@ -311,14 +321,7 @@ const CSS = `
 .stop-title code{overflow-wrap:anywhere}
 .stop-body{display:grid;gap:9px;padding:12px 14px}
 .source{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
-.patch-wrap{min-width:0;max-width:100%}
-.diff{max-width:100%;margin:0;padding:10px 12px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--subtle);font-family:var(--font-mono);font-size:14px;font-weight:500;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;tab-size:8}
-.diff code{display:block;min-width:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
-.diff-line{display:block;min-width:0;padding:0 4px;border-radius:4px}
-.diff-add{background:color-mix(in srgb,var(--success) 16%,transparent);color:var(--success)}
-.diff-del{background:color-mix(in srgb,var(--danger) 16%,transparent);color:var(--danger)}
-.diff-hunk{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}
-.diff-meta{color:var(--muted);background:color-mix(in srgb,var(--muted) 6%,transparent)}
+${DIFF_CSS}
 .reviewed{display:inline-flex;align-items:center;gap:4px;justify-self:start;color:var(--muted)}
 .nav{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
 .segment,.filters{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
@@ -397,14 +400,16 @@ function hasControlCharacters(value: string): boolean {
   return false;
 }
 
+function encodeComponent(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*~]/gu, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
 function encodePath(path: string): string | undefined {
   if (!path || path.startsWith('/') || path.includes('\\') || hasControlCharacters(path)) return undefined;
   const parts = path.split('/');
   if (parts.some((part) => part === '' || part === '.' || part === '..')) return undefined;
   try {
-    return parts
-      .map((part) => encodeURIComponent(part).replace(/[!'()*]/gu, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`))
-      .join('/');
+    return parts.map(encodeComponent).join('/');
   } catch {
     return undefined;
   }
@@ -422,7 +427,7 @@ function pullFilesUrl(repo: string | undefined, number: number): string | undefi
 
 function openPullsUrl(repo: string | undefined, target: string): string | undefined {
   if (!repo) return undefined;
-  return `https://github.com/${repo}/pulls?q=is%3Apr+is%3Aopen+base%3A${encodeURIComponent(target)}`;
+  return `https://github.com/${repo}/pulls?q=is%3Apr+is%3Aopen+base%3A${encodeComponent(target)}`;
 }
 
 function specFor(station: Station): StationSpec {
@@ -439,9 +444,7 @@ function stationFor(path: string): Station {
 
 function parseHunks(patch: string): Hunk[] {
   const hunks: Hunk[] = [];
-  for (const line of patch.split('\n')) {
-    const match = HUNK_PATTERN.exec(line);
-    if (!match) continue;
+  for (const match of patch.matchAll(new RegExp(HUNK_PATTERN, 'gmu'))) {
     hunks.push({
       oldStart: Number.parseInt(match[1], 10),
       oldLength: match[2] === undefined ? 1 : Number.parseInt(match[2], 10),
@@ -518,10 +521,16 @@ function readPullDetail(read: ReadApi, number: number): Pull {
 
 function readFiles(read: ReadApi, number: number, expected: number): ApiFile[] {
   const files: ApiFile[] = [];
+  const seen = new Set<string>();
   for (let pageNumber = 1; pageNumber <= MAX_FILE_PAGES; pageNumber += 1) {
     const response = read(`pulls/${number}/files?per_page=${PAGE_SIZE}&page=${pageNumber}`);
     if (!isRecordArray(response)) return reject(`PR #${number} 的文件列表第 ${pageNumber} 页无效`);
-    for (const raw of response) files.push(parseApiFile(raw, number));
+    for (const raw of response) {
+      const file = parseApiFile(raw, number);
+      if (seen.has(file.filename)) return reject(`PR #${number} 的文件重复`);
+      seen.add(file.filename);
+      files.push(file);
+    }
     if (files.length === expected) return files;
     if (response.length < PAGE_SIZE) {
       return reject(`PR #${number} 的文件数量 ${files.length} 与 changed_files ${expected} 不一致`);
@@ -534,7 +543,7 @@ function readOpenPulls(read: ReadApi, repo: string, target: string): Map<number,
   const pulls = new Map<number, Pull>();
   let pageNumber = 1;
   for (;;) {
-    const response = read(`pulls?state=open&base=${encodeURIComponent(target)}&per_page=${PAGE_SIZE}&page=${pageNumber}`);
+    const response = read(`pulls?state=open&base=${encodeComponent(target)}&per_page=${PAGE_SIZE}&page=${pageNumber}`);
     if (!isRecordArray(response)) return reject(`在办 PR 列表第 ${pageNumber} 页无效`);
     let fresh = 0;
     for (const raw of response) {
@@ -695,18 +704,33 @@ export function findOverlaps(
   if (s.local === true) return reject('本地预览无法核对并行 PR');
   if (!Array.isArray(s.files) || s.files.length !== s.total) return reject('快照文件清单不完整');
   const self = readPullDetail(read, number);
-  if (self.state !== 'open' || self.headSha !== sha || self.headRepo !== repo || self.baseRepo !== repo || self.baseRef !== target) {
+  if (
+    self.state !== 'open' ||
+    self.headSha !== sha ||
+    self.baseSha !== base ||
+    self.headRepo !== repo ||
+    self.baseRepo !== repo ||
+    self.baseRef !== target
+  ) {
     return reject(`PR #${number} 的身份与快照不一致`);
   }
   const changedFiles = self.changedFiles ?? reject(`PR #${number} 缺少 changed_files`);
   const ours = readSelfFiles(s, read, number, changedFiles);
   const before = readOpenPulls(read, repo, target);
   if (before.get(number)?.headSha !== sha) return reject(`PR #${number} 不在目标分支的在办列表中`);
+  if (before.get(number)?.baseSha !== base) return reject('目标分支在读取期间发生变化，请重新生成');
   const peers = [...before.values()].filter((pull) => pull.number !== number && pull.headRepo === repo);
   const oursIndex = indexFiles(ours);
   const overlaps = peers.flatMap((peer) => {
     const detail = readPullDetail(read, peer.number);
-    if (detail.state !== 'open' || detail.headSha !== peer.headSha || detail.baseSha !== peer.baseSha || detail.headRepo !== repo) {
+    if (
+      detail.state !== 'open' ||
+      detail.headSha !== peer.headSha ||
+      detail.baseSha !== peer.baseSha ||
+      detail.headRepo !== repo ||
+      detail.baseRepo !== repo ||
+      detail.baseRef !== target
+    ) {
       return reject(`PR #${peer.number} 在读取期间发生变化，请重新生成`);
     }
     const peerChanged = detail.changedFiles ?? reject(`PR #${peer.number} 缺少 changed_files`);
@@ -719,13 +743,13 @@ export function findOverlaps(
   return overlaps.sort((left, right) => severity(right) - severity(left) || left.number - right.number);
 }
 
-function relatedStations(test: ChangedFile, sources: readonly ChangedFile[]): Map<Station, string> {
+function relatedStations(test: ChangedFile, groups: ReadonlyMap<Station, ChangedFile[]>): Map<Station, string> {
   const related = new Map<Station, string>();
   const patch = test.patch ?? '';
-  for (const source of sources) {
-    const station = stationFor(source.filename);
-    if (station === 'tests' || station === 'docs' || station === 'other') continue;
-    if (patch.includes(source.filename)) related.set(station, `patch 提到 ${source.filename}`);
+  for (const [station, files] of groups) {
+    if (!patch || station === 'tests' || station === 'docs' || station === 'other') continue;
+    const source = files.findLast(({ filename }) => filename.length <= patch.length && patch.includes(filename));
+    if (source) related.set(station, `patch 提到 ${source.filename}`);
   }
   const lower = test.filename.toLowerCase();
   for (const spec of STATIONS) {
@@ -749,17 +773,15 @@ function tourChapters(s: Snapshot): TourChapter[] {
       return reject(`快照文件 ${file.filename} 的行数无效`);
     }
   }
-  const sources = s.files.filter((file) => stationFor(file.filename) !== 'tests');
-  const tests = s.files.filter((file) => stationFor(file.filename) === 'tests');
   const groups = new Map<Station, ChangedFile[]>();
-  for (const file of sources) {
-    const group = groups.get(stationFor(file.filename));
+  for (const file of s.files) {
+    const station = stationFor(file.filename);
+    const group = groups.get(station);
     if (group) group.push(file);
-    else groups.set(stationFor(file.filename), [file]);
+    else groups.set(station, [file]);
   }
-  if (tests.length > 0) groups.set('tests', tests);
   const relations = new Map<string, Map<Station, string>>();
-  for (const test of tests) relations.set(test.filename, relatedStations(test, sources));
+  for (const test of groups.get('tests') ?? []) relations.set(test.filename, relatedStations(test, groups));
   const order: readonly Station[] = [...STATIONS.map((spec) => spec.id), OTHER.id];
   const chapters: TourChapter[] = [];
   const testNumbers = new Map<string, number>();
@@ -851,8 +873,8 @@ function stopMarkup(
   diffUrl: string | undefined,
 ): string {
   const file = stop.file;
-  const hunks = parseHunks(file.patch ?? '');
-  const anchor = hunks.length > 0 ? `#L${Math.max(1, hunks[0].newStart)}` : '';
+  const hunk = HUNK_PATTERN.exec(file.patch ?? '');
+  const anchor = hunk ? `#L${Math.max(1, Number(hunk[3]))}` : '';
   const basePath = file.status === 'renamed' && file.previous_filename ? file.previous_filename : file.filename;
   const headLink = file.status === 'removed' ? undefined : blobUrl(repo, sha, file.filename, anchor);
   const baseLink = file.status === 'added' ? undefined : blobUrl(repo, file.comparison?.base ?? base, basePath);
@@ -867,11 +889,8 @@ function stopMarkup(
     stop.test ? '<span class="chip chip--green">测试</span>' : `<span class="chip">${escapeHtml(statusLabel(file.status))}</span>`,
     file.status === 'removed' ? '<span class="chip chip--amber">删除</span>' : '',
     file.status === 'renamed' ? '<span class="chip chip--amber">重命名</span>' : '',
-    file.comparison
-      ? '<span class="chip">文件对照</span>'
-      : file.patch === undefined
-        ? '<span class="chip chip--amber">未提供 patch</span>'
-        : '',
+    file.comparison ? '<span class="chip">文件对照</span>' : '',
+    !file.comparison && file.patch === undefined ? '<span class="chip chip--amber">未提供 patch</span>' : '',
     counts,
   ].filter(Boolean);
   const previous = file.status === 'renamed' && file.previous_filename ? file.previous_filename : '';
@@ -997,19 +1016,91 @@ function renderTour(s: Snapshot, parts?: readonly TourPart[], document?: TourDoc
     CSS,
   );
 }
+function detailVolumes(
+  s: Snapshot,
+  kind: 'Code Tour' | 'PR Collision Detector',
+  title: string,
+  intro: string,
+  record: string,
+  number: number,
+  id: string,
+) {
+  const href = pullFilesUrl(validRepository(s.repo), number);
+  const link = href ? `<a href="${href}" target="_blank" rel="noreferrer">查看 PR #${number} 的完整 diff</a>` : '';
+  return textPages(
+    record,
+    (part) =>
+      page(
+        { ...s, continuation: true },
+        kind,
+        title,
+        intro,
+        `<section class="panel stack" id="${id}"><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(part)}</pre>${link}</section>`,
+      ),
+    s.pageBytes,
+  );
+}
 
 function entryVolumes(s: Snapshot, entry: TourEntry, document: TourDocument): Volume[] {
-  if ('reference' in entry) return [{ body: renderTour(s, tourParts([entry]), document) }];
-  const patch = entry.stop.file.comparison?.text ?? entry.stop.file.patch;
-  if (!patch) return [{ body: renderTour(s, tourParts([entry]), document) }];
-  const draw = (text: string, kind?: PatchKind) =>
+  const station = `第 ${entry.chapterIndex} 站 · ${specFor(entry.chapter.station).label}`;
+  if ('reference' in entry) {
+    const reference = entry.reference;
+    return detailVolumes(
+      s,
+      'Code Tour',
+      station,
+      '关联测试 · 第 ' + reference.number + ' 处',
+      reference.filename + '\n' + reference.reason,
+      s.number,
+      'tour-station-' + entry.chapter.station,
+    );
+  }
+  const { file, number, links } = entry.stop;
+  const title = station + ' · 第 ' + number + ' 处';
+  const patch = file.comparison?.text ?? file.patch;
+  const full = (text: string, kind?: PatchKind) =>
     renderTour(s, tourParts([{ ...entry, stop: { ...entry.stop, patchView: { text, split: true, kind } } }]), document);
-  return splitPages(
-    patchLines(patch),
-    (items) => draw(items.map((item) => item.text).join('')),
-    (line) => textPages(line.text, (text) => draw(text, line.kind), s.pageBytes),
-    undefined,
-    s.pageBytes,
+  const separate = !patch || encodedBytes(full('+')) + CROSS_VOLUME_LINK_BYTES * (links.length + 1) > (s.pageBytes ?? budget);
+  const metadata = separate
+    ? detailVolumes(
+        s,
+        'Code Tour',
+        title,
+        specFor(entry.chapter.station).verify,
+        [
+          statusLabel(file.status) + ' · ' + file.filename,
+          file.previous_filename ? '原路径 ' + file.previous_filename : '',
+          file.countsKnown === false ? '' : `+${file.additions} −${file.deletions}`,
+          ...links.map((link) => `关联第 ${link.index} 站 · ${link.reason}`),
+          patch ? '补丁见后续分卷。' : file.comparison ? '两份文件的正文相同。' : '未提供 patch，不生成补丁正文。',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        s.number,
+        'tour-stop-' + number,
+      )
+    : [];
+  if (!patch) return metadata;
+  const draw = separate
+    ? (text: string, kind?: PatchKind) =>
+        page(
+          { ...s, continuation: true },
+          'Code Tour',
+          title,
+          '文件信息见本处首卷。',
+          patchMarkup(text, true, kind, file.comparison),
+          DIFF_CSS,
+        )
+    : full;
+  return metadata.concat(
+    splitPages(
+      patchLines(patch),
+      (items) => draw(items.map((item) => item.text).join('')),
+      (line) => textPages(line.text, (text) => draw(text, line.kind), s.pageBytes),
+      undefined,
+      s.pageBytes,
+      (line) => Buffer.byteLength(line.text),
+    ),
   );
 }
 
@@ -1048,8 +1139,13 @@ export function tourVolumes(s: Snapshot): Volume[] {
       entries,
       (items) => renderTour(s, items.length === entries.length ? undefined : tourParts(items), document),
       (entry) => entryVolumes(s, entry, document),
-      (html) => Buffer.byteLength(html) + CROSS_VOLUME_LINK_BYTES * (html.match(/<a href="#tour-(?:stop|station)-/gu)?.length ?? 0),
+      (html) => encodedBytes(html) + CROSS_VOLUME_LINK_BYTES * (html.match(/<a href="#tour-(?:stop|station)-/gu)?.length ?? 0),
       s.pageBytes,
+      (entry) => {
+        if ('reference' in entry) return 0;
+        const file = entry.stop.file;
+        return Buffer.byteLength(file.comparison?.text ?? file.patch ?? '');
+      },
     ),
   );
 }
@@ -1106,7 +1202,13 @@ function lineItem(line: string, repo: string | undefined, base: string | undefin
   return `<li>${name} 本 PR ${escapeHtml(match[2])}，对方 ${escapeHtml(match[3])}</li>`;
 }
 
-function collisionRow(s: Snapshot, overlap: Overlap, repo: string | undefined, sha: string | undefined, base: string | undefined): string {
+function collisionRow(
+  files: ReadonlyMap<string, ApiFile>,
+  overlap: Overlap,
+  repo: string | undefined,
+  sha: string | undefined,
+  base: string | undefined,
+): string {
   const prUrl = repo ? `https://github.com/${repo}/pull/${overlap.number}` : undefined;
   const commitUrl = repo ? `https://github.com/${repo}/commit/${overlap.sha}` : undefined;
   const peerDiffUrl = pullFilesUrl(repo, overlap.number);
@@ -1119,7 +1221,7 @@ function collisionRow(s: Snapshot, overlap: Overlap, repo: string | undefined, s
   const paths = overlap.paths.length
     ? `<ul class="legend">${overlap.paths
         .map((path) => {
-          const file = s.files.find((candidate) => candidate.filename === path || candidate.previous_filename === path);
+          const file = files.get(path);
           const headLink = file && file.status !== 'removed' ? blobUrl(repo, sha, file.filename) : undefined;
           const baseLink = file && file.status !== 'added' ? blobUrl(repo, base, path) : undefined;
           const text = `<code data-path="${escapeHtml(path)}">${escapeHtml(path)}</code>`;
@@ -1188,13 +1290,7 @@ function collisionContent(s: Snapshot, peers: Overlap[]): string {
     : '<span class="graph-node subject">本 PR</span>';
   const peerNodes = valid.map((overlap) => {
     const kinds = kindsOf(overlap);
-    const kind = kinds.includes('textual')
-      ? 'textual'
-      : kinds.includes('semantic')
-        ? 'semantic'
-        : kinds.includes('shared')
-          ? 'shared'
-          : 'clean';
+    const kind = kinds[0] ?? 'clean';
     const label = kinds.length > 0 ? kinds.join('、') : '无重合';
     return `<a class="graph-node ${kind}" href="#pair-${overlap.number}" aria-label="PR #${overlap.number}：${label}">#${overlap.number}</a>`;
   });
@@ -1202,7 +1298,8 @@ function collisionContent(s: Snapshot, peers: Overlap[]): string {
     ? peerNodes.flatMap((node, index) => (index === 0 ? [node] : ['<span class="arrow" aria-hidden="true">·</span>', node])).join('')
     : '<span class="muted">没有并行 PR</span>';
   const graph = `<section class="stack" aria-labelledby="collision-graph"><h2 class="kicker" id="collision-graph">交集图</h2><div class="graph">${selfNode}${peerNodes.length ? '<span class="arrow" aria-hidden="true">→</span>' : ''}${graphBody}</div><p class="source">节点跳到总表中的对应行，颜色对应重合类型。</p></section>`;
-  const rows = valid.map((overlap) => collisionRow(s, overlap, repo, sha, base)).join('');
+  const files = indexFiles(s.files.map(apiFileOf));
+  const rows = valid.map((overlap) => collisionRow(files, overlap, repo, sha, base)).join('');
   const table = `<section class="stack"><h2 class="kicker" id="collision-table">重合总表</h2><input class="sr-only" type="radio" name="collision-filter" id="collision-filter-all" aria-label="显示全部重合" checked><input class="sr-only" type="radio" name="collision-filter" id="collision-filter-textual" aria-label="只看行范围相交"><input class="sr-only" type="radio" name="collision-filter" id="collision-filter-semantic" aria-label="只看功能域重合"><input class="sr-only" type="radio" name="collision-filter" id="collision-filter-shared" aria-label="只看共有文件"><div class="filters" role="group" aria-label="筛选重合类型"><label for="collision-filter-all">全部 <span>${valid.length}</span></label><label for="collision-filter-textual">行范围相交 <span>${textual}</span></label><label for="collision-filter-semantic">功能域 <span>${semantic}</span></label><label for="collision-filter-shared">共有文件 <span>${shared}</span></label></div>${
     valid.length
       ? `<div class="table-wrap" tabindex="0" role="region" aria-label="重合总表，可横向滚动"><table class="tour-table"><colgroup><col class="col-pr"><col class="col-status"><col class="col-path"><col class="col-lines"><col class="col-domains"><col class="col-advice"></colgroup><thead><tr><th scope="col">PR</th><th scope="col">状态</th><th scope="col">共有路径（事实）</th><th scope="col">行范围（事实）</th><th scope="col">功能域（推断）</th><th scope="col">核对与合入建议</th></tr></thead><tbody>${rows}</tbody></table></div><ul class="legend" aria-label="重合类型图例"><li class="chip chip--red">T · 行范围相交</li><li class="chip chip--purple">S · 功能域推断</li><li class="chip chip--amber">F · 共有文件</li><li class="chip chip--green">✓ · 无重合</li></ul><p class="source">行范围相交按同一基线行号比较得出，是观察到的重合，不等于 Git 一定冲突。能否合入以实际合并结果、同一提交的检查和独立复核为准；本页不执行任何 PR 代码。</p>`
@@ -1267,13 +1364,26 @@ function textVolumes(s: Snapshot, peer: Overlap, part: PathPart, line: string): 
 function lineVolumes(s: Snapshot, peer: Overlap, part: PathPart, total: number): Volume[] {
   const scope = (count: number) =>
     `本卷只列 PR #${peer.number} 在 ${part.path} 的 ${count} / ${part.lines.length} 条行交集；该 PR 的其余 ${total - 1} 个路径见其他卷。`;
-  return splitPages(
-    [...part.lines],
-    (lines) => withScope(collisionPage(s, [partOverlap(peer, [{ path: part.path, lines }])]), scope(lines.length)),
-    (line) => textVolumes(s, peer, part, line),
-    undefined,
-    s.pageBytes,
-  );
+  const draw = (lines: string[]) => withScope(collisionPage(s, [partOverlap(peer, [{ path: part.path, lines }])]), scope(lines.length));
+  if (encodedBytes(draw(['+'])) > (s.pageBytes ?? budget)) {
+    const body = [
+      peer.sha,
+      part.path,
+      ...part.lines,
+      ...peer.domains.map((domain) => domainLabel(domain) + '（推断）'),
+      adviceFor(peer),
+    ].join('\n');
+    return detailVolumes(
+      s,
+      'PR Collision Detector',
+      '与 PR #' + peer.number + ' 的重合',
+      '本卷列出共有路径与行范围。',
+      body,
+      peer.number,
+      'pair-' + peer.number,
+    );
+  }
+  return splitPages([...part.lines], draw, (line) => textVolumes(s, peer, part, line), undefined, s.pageBytes);
 }
 
 function peerVolumes(s: Snapshot, peer: Overlap): Volume[] {

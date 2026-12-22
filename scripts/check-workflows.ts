@@ -536,7 +536,7 @@ function checkReportScript(script: string): Script {
     'render',
   ]);
   const seenBindings = new Set<string>();
-  const allowedPushes = new Set(['args', 'links', 'jobs', 'steps', 'files', 'items', 'totals']);
+  const allowedPushes = new Set(['args', 'links', 'jobs', 'files', 'items', 'totals']);
   const endpoints: Array<[string, number]> = [];
   const publishes: Array<{ path: string; type: string; body: string }> = [];
   let childProcessRequires = 0;
@@ -668,7 +668,7 @@ function checkReportScript(script: string): Script {
       if (target === 'args') {
         assert.deepEqual(
           args.map((arg) => syntaxLiteralString(arg)),
-          ['--method', 'PUT', '--input', '-', '--jq', '.number'],
+          ['--method', 'PUT', '--input', '-', '--include'],
         );
         argsPushes += 1;
         return;
@@ -739,6 +739,8 @@ function checkReportScript(script: string): Script {
       return;
     }
     if (name !== undefined && helpers.has(name)) return;
+    if (syntaxMemberPath(callee) === 'rendered.waitForWrite' && (args.length === 0 || (args.length === 1 && syntaxName(first) === 'error')))
+      return;
     if (
       syntaxMemberPath(callee) === 'result.smaller' &&
       args.length === 2 &&
@@ -830,7 +832,7 @@ const reportMocks = new Script(`
           puts += 1;
           if (puts === 1) apply('checks');
           if (puts === 2) apply('demo');
-          return JSON.stringify(puts);
+          return JSON.stringify({ number: puts });
         }
         const output = JSON.stringify(responses[path]);
         if (path === filesPath) apply('files');
@@ -846,7 +848,7 @@ const reportMocks = new Script(`
           renderedInputs.push(fields);
           const ui = smoke();
           const html = '<!doctype html><html lang="zh-CN"><head><meta name="dsh-run" content="' + input.runId + ':' + input.attempt + '"><meta name="dsh-head" content="' + input.sha + '"><meta name="dsh-base" content="' + input.base + '"></head><body>变更</body></html>';
-          return {summary: input.checks + '\\n独立 [03. UI Smoke](' + ui.link + ') · ' + ui.label,behavior:html,tour:html,parts:[]};
+          return {summary: input.checks + '\\n独立 [03. UI Smoke](' + ui.link + ') · ' + ui.label,behavior:html,tour:html,parts:[],waitForWrite:()=>true};
         },
       };
     }
@@ -979,7 +981,7 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
     assert.deepEqual(request.optionKeys, ['encoding', 'input', 'maxBuffer', 'stdio']);
     assert.equal(request.maxBuffer, 144 * 1024 * 1024);
     if (request.method === 'PUT') {
-      assert.deepEqual(request.args.slice(4), ['--method', 'PUT', '--input', '-', '--jq', '.number']);
+      assert.deepEqual(request.args.slice(4), ['--method', 'PUT', '--input', '-', '--include']);
       assert.equal(typeof request.input, 'string');
     } else {
       assert.equal(request.args.length, 4);
@@ -2927,7 +2929,9 @@ const CASES: Case[] = [
         ['result.smaller(error.rejected, error.cause)', 'result.smaller(error.rejected, env)'],
         ['type: "generic"', 'type: "embedded_html"'],
         ['commit_oid: sha', 'commit_oid: number'],
-        ['args.push("--method", "PUT", "--input", "-", "--jq", ".number");', 'args.push("--method", "PUT", "--input", "-");'],
+        ['args.push("--method", "PUT", "--input", "-", "--include");', 'args.push("--method", "PUT", "--input", "-");'],
+        ['rendered.waitForWrite(error)', 'rendered.waitForWrite(env.GH_TOKEN)'],
+        ['rendered.waitForWrite()', 'rendered.waitForWrite(env)'],
       ]) {
         const changed = text.replace(before, after);
         if (changed === text || !doesThrow(() => checkWorkflowAccess({ file: PR_ARTIFACTS, text: changed })))

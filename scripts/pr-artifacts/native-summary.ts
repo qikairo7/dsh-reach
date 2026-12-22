@@ -67,6 +67,7 @@ export function reviewSections(
   smoke: Smoke,
   links: ReadonlyMap<string, string> = new Map(),
 ) {
+  if (!s.local && (typeof s.checks !== 'string' || !s.checks.trim())) throw new Error('缺少检查记录');
   const root = 'https://github.com/' + s.repo;
   const showUi = result.rows.some((row) => row.name === 'ui-smoke');
   const title = status(s, result, smoke, showUi);
@@ -116,7 +117,15 @@ export function reviewSections(
     '',
     '- 基线 ' + s.base + ' → 提交 ' + s.sha,
     '',
-    ...(s.pageBytes ? ['[dsh-page-bytes]: #' + s.pageBytes, ''] : []),
+    ...(s.pageBytes
+      ? [
+          '[dsh-page-bytes]: #' + s.pageBytes,
+          ...Object.entries(s.htmlLimits ?? {})
+            .sort()
+            .map(([kind, limit]) => '[dsh-' + kind + '-bytes]: #' + limit),
+          '',
+        ]
+      : []),
     '本次产物 · ' + names.join(' · '),
     '',
   ];
@@ -132,6 +141,7 @@ export function reviewSections(
   ];
   const checks: string[] = [];
   if (!s.local) {
+    const uiLink = smoke.link ? '[' + smoke.label + '](' + smoke.link + ')' : '无法核实';
     checks.push(
       '| 检查 | 当前结果 |',
       '| --- | --- |',
@@ -140,7 +150,7 @@ export function reviewSections(
         .map(
           (row) => '| [' + markdownText(row.name) + '](' + row.url + ') | ' + (labels.get(row.conclusion || row.status) ?? '未知') + ' |',
         ),
-      '| UI Smoke | ' + (showUi ? '[' + smoke.label + '](' + smoke.link + ')' : '未触发') + ' |',
+      '| UI Smoke | ' + (showUi ? uiLink : '未触发') + ' |',
       '',
     );
     const ui = result.rows.find((row) => row.name === 'ui-smoke');

@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
-import { collectPreviewInput, main, runPreview } from '../../scripts/pr-artifacts/preview.mjs';
+import { collectPreviewInput, main, runPreview, writeNativePreviews } from '../../scripts/pr-artifacts/preview.mjs';
 import { render } from '../contracts/helpers/legacy-pr-artifacts.mjs';
 
 function runGit(repoDirectory, args) {
@@ -274,6 +274,37 @@ test('renders documentation-only local changes as a review summary', async (test
   const result = await runPreview({ cwd: repoDirectory, base: baseSha, head: headSha, repo: 'local/preview', out: outputDirectory });
   assert.deepEqual(readdirSync(outputDirectory), ['review-summary.md']);
   assert.match(readFileSync(result.summaryPath, 'utf8'), /本地变更预览/u);
+});
+
+test('validates the complete preview before writing any numbered report', (testContext) => {
+  const out = mkdtempSync(join(tmpdir(), 'dsh-reach-volumes-'));
+  testContext.after(() => rmSync(out, { recursive: true, force: true }));
+  const input = { runId: 0, attempt: 0, sha: 'a'.repeat(40), base: 'b'.repeat(40) };
+  const summary = '# Review Summary\n\n- 基线 ' + input.base + ' → 提交 ' + input.sha + '\n';
+  const tour = `<!doctype html><meta name="dsh-run" content="0:0"><meta name="dsh-head" content="${input.sha}"><meta name="dsh-base" content="${input.base}">`;
+  const second = { index: 2, body: summary + '完整记录' };
+  const next = { key: 'tour', index: 2, body: tour + 'next' };
+  const result = { summary, supplements: [second], tour, parts: [next] };
+  for (const invalid of [
+    { supplements: [second, { ...second, body: summary + '重复卷号' }] },
+    { supplements: [{ ...second, index: 3 }] },
+    { supplements: [{ ...second, index: '2' }] },
+    { supplements: [{ ...second, body: summary.replace(input.sha, input.base) }] },
+    { summary: summary.replace(input.base, input.sha) },
+    { parts: [next, next] },
+    { parts: [{ ...next, index: 3 }] },
+    { parts: [{ ...next, key: 'visual' }] },
+    { tour: tour.replace('0:0', '1:1') },
+    { parts: [{ ...next, body: tour.replace(input.base, input.sha) }] },
+    { parts: [{ ...next, body: tour.replace(input.sha, input.base) }] },
+  ]) {
+    assert.throws(() => writeNativePreviews(out, { ...result, ...invalid }, input), /invalid/iu);
+    assert.deepEqual(readdirSync(out), []);
+  }
+  writeNativePreviews(out, result, input);
+  assert.deepEqual(readdirSync(out).sort(), ['code-tour-2.html', 'code-tour.html', 'review-summary-2.md', 'review-summary.md']);
+  assert.equal(readFileSync(join(out, 'review-summary-2.md'), 'utf8'), second.body);
+  assert.equal(readFileSync(join(out, 'code-tour-2.html'), 'utf8'), next.body);
 });
 
 test('renders complete numbered Markdown when a local review summary exceeds one page', async (testContext) => {

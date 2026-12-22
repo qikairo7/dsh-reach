@@ -146,7 +146,7 @@ function largePng(seed) {
   return PNG.sync.write(image);
 }
 
-function imageSnapshot(beforeData, afterData, overrides = {}) {
+function imageSnapshot(overrides = {}) {
   return snapshot({
     files: [
       { filename: BEFORE_PATH, status: 'modified', additions: 1, deletions: 0 },
@@ -613,6 +613,17 @@ test('readChecks requires UI Smoke only for matching paths', () => {
   assert.equal(uiChange.rows.find((row) => row.name === 'ui-smoke').status, 'missing');
 });
 
+test('readChecks keeps an existing skipped UI Smoke visible even on a documentation change', () => {
+  const rows = successRows().map((row) => (row.name === 'ui-smoke' ? { ...row, conclusion: 'skipped' } : row));
+  const result = readChecks(
+    snapshot({ files: [{ filename: 'README.md', status: 'modified' }], total: 1 }),
+    () => response(rows),
+    () => false,
+  );
+  assert.equal(result.complete, false);
+  assert.equal(result.rows.find((row) => row.name === 'ui-smoke').conclusion, 'skipped');
+});
+
 test('readChecks treats a truncated file list as unable to rule out UI Smoke', () => {
   const result = readChecks(
     snapshot({ files: [{ filename: 'README.md', status: 'modified' }], total: 2 }),
@@ -666,7 +677,7 @@ test('readImages accepts two different desktop PNGs and returns pure base64', ()
   const beforeData = png(1024, 600, 20, 40, 60);
   const afterData = png(1024, 600, 60, 40, 20);
   const { read, reads } = imageRead(beforeData, afterData);
-  const result = readImages(imageSnapshot(beforeData, afterData), read);
+  const result = readImages(imageSnapshot(), read);
   assert.deepEqual(reads, [`contents/${BEFORE_PATH}?ref=${SHA}`, `contents/${AFTER_PATH}?ref=${SHA}`]);
   assert.equal(result.beforePath, BEFORE_PATH);
   assert.equal(result.afterPath, AFTER_PATH);
@@ -690,7 +701,7 @@ test('readImages rejects arbitrary URLs, other revisions, unsupported paths and 
     const reads = [];
     assert.throws(
       () =>
-        readImages(imageSnapshot(png(1024, 600, 1, 2, 3), png(1024, 600, 3, 2, 1), { body }), (path) => {
+        readImages(imageSnapshot({ body }), (path) => {
           reads.push(path);
           return contents(png(1024, 600, 1, 2, 3));
         }),
@@ -702,21 +713,19 @@ test('readImages rejects arbitrary URLs, other revisions, unsupported paths and 
 
 test('readImages rejects identical content and mismatched desktop dimensions', () => {
   const beforeData = png(1024, 600, 20, 40, 60);
-  assert.throws(() => readImages(imageSnapshot(beforeData, beforeData), imageRead(beforeData, beforeData).read), /无法读取截图/u);
+  assert.throws(() => readImages(imageSnapshot(), imageRead(beforeData, beforeData).read), /无法读取截图/u);
 
   const afterData = png(1024, 601, 60, 40, 20);
-  assert.throws(() => readImages(imageSnapshot(beforeData, afterData), imageRead(beforeData, afterData).read), /无法读取截图/u);
+  assert.throws(() => readImages(imageSnapshot(), imageRead(beforeData, afterData).read), /无法读取截图/u);
 });
 
 test('readImages rejects non-desktop and truncated images', () => {
   const small = png(800, 600, 1, 2, 3);
-  assert.throws(() => readImages(imageSnapshot(small, png(1024, 600, 3, 2, 1)), imageRead(small, png(1024, 600, 3, 2, 1)).read));
+  assert.throws(() => readImages(imageSnapshot(), imageRead(small, png(1024, 600, 3, 2, 1)).read));
 
   const beforeData = png(1024, 600, 1, 2, 3);
   const truncated = beforeData.subarray(0, beforeData.length - 1);
-  assert.throws(() =>
-    readImages(imageSnapshot(beforeData, png(1024, 600, 3, 2, 1)), imageRead(truncated, png(1024, 600, 3, 2, 1), contents(truncated)).read),
-  );
+  assert.throws(() => readImages(imageSnapshot(), imageRead(truncated, png(1024, 600, 3, 2, 1), contents(truncated)).read));
 });
 
 test('readImages accepts large direct base64 images without blob requests', () => {
@@ -724,7 +733,7 @@ test('readImages accepts large direct base64 images without blob requests', () =
   const afterData = largePng(2);
   assert.ok(beforeData.length > 670_000);
   const { read, reads } = imageRead(beforeData, afterData);
-  const result = readImages(imageSnapshot(beforeData, afterData), read);
+  const result = readImages(imageSnapshot(), read);
   assert.deepEqual(reads, [`contents/${BEFORE_PATH}?ref=${SHA}`, `contents/${AFTER_PATH}?ref=${SHA}`]);
   assert.equal(result.before, beforeData.toString('base64'));
   assert.equal(result.after, afterData.toString('base64'));
@@ -738,7 +747,7 @@ test('readImages follows trusted contents metadata to matching git blobs', () =>
   const beforeSha = 'd'.repeat(40);
   const afterSha = 'e'.repeat(40);
   const reads = [];
-  const result = readImages(imageSnapshot(beforeData, afterData), (path) => {
+  const result = readImages(imageSnapshot(), (path) => {
     reads.push(path);
     if (path === `contents/${BEFORE_PATH}?ref=${SHA}`) return contentsMetadata(beforeData, BEFORE_PATH, beforeSha);
     if (path === `contents/${AFTER_PATH}?ref=${SHA}`) return contentsMetadata(afterData, AFTER_PATH, afterSha);
@@ -774,7 +783,7 @@ test('readImages rejects incomplete or mismatched large-image metadata and blobs
   for (const metadata of missingFields) {
     const reads = [];
     assert.throws(() =>
-      readImages(imageSnapshot(beforeData, afterData), (path) => {
+      readImages(imageSnapshot(), (path) => {
         reads.push(path);
         if (path === `contents/${BEFORE_PATH}?ref=${SHA}`) return metadata;
         if (path === `contents/${AFTER_PATH}?ref=${SHA}`) return afterContents;
@@ -793,7 +802,7 @@ test('readImages rejects incomplete or mismatched large-image metadata and blobs
   for (const badBlob of badBlobs) {
     const reads = [];
     assert.throws(() =>
-      readImages(imageSnapshot(beforeData, afterData), (path) => {
+      readImages(imageSnapshot(), (path) => {
         reads.push(path);
         if (path === `contents/${BEFORE_PATH}?ref=${SHA}`) return contentsMetadata(beforeData, BEFORE_PATH, beforeSha);
         if (path === `contents/${AFTER_PATH}?ref=${SHA}`) return afterContents;
@@ -816,16 +825,15 @@ test('readImages rejects response identity, size, encoding and base64 mismatches
     { ...contents(beforeData), content: '' },
   ];
   for (const bad of badResponses) {
-    assert.throws(() => readImages(imageSnapshot(beforeData, afterData), imageRead(beforeData, afterData, bad).read));
+    assert.throws(() => readImages(imageSnapshot(), imageRead(beforeData, afterData, bad).read));
   }
 });
 
 test('readImages sanitizes permission failures', async () => {
-  const beforeData = png(1024, 600, 1, 2, 3);
   await assert.rejects(
     () =>
       Promise.resolve().then(() =>
-        readImages(imageSnapshot(beforeData, png(1024, 600, 3, 2, 1)), () => {
+        readImages(imageSnapshot(), () => {
           throw new Error('403 token=SECRET');
         }),
       ),

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -66,10 +66,15 @@ test('a PR includes both rename paths and deletions but excludes changes confine
     git('rm', '-q', 'delete.ts');
     git('commit', '-qm', 'candidate');
     expect(changedPaths(base, git('rev-parse', 'HEAD'), cwd)).toEqual(['delete.ts', 'new name.ts', 'old.ts']);
-    const previous = git('rev-parse', 'HEAD');
     const image = new PNG({ width: 1920, height: 1200 });
     image.data.fill(255);
     mkdirSync(join(cwd, 'assets', 'acceptance'), { recursive: true });
+    const deletedPath = join(cwd, 'assets', 'acceptance', '17-deleted.png');
+    writeFileSync(deletedPath, PNG.sync.write(image));
+    git('add', '.');
+    git('commit', '-qm', 'previous screenshot');
+    const previous = git('rev-parse', 'HEAD');
+    rmSync(deletedPath);
     mkdirSync(join(cwd, 'src', 'client'), { recursive: true });
     writeFileSync(join(cwd, 'src', 'client', 'style.ts'), 'export {};');
     const labels = ['变更前', '变更后'];
@@ -77,6 +82,7 @@ test('a PR includes both rename paths and deletions but excludes changes confine
       image.data[0] = index;
       const bytes = PNG.sync.write(image, { deflateLevel: 0 });
       expect(bytes.length).toBeGreaterThan(8 * 1024 * 1024);
+      if (index === 0) writeFileSync(join(cwd, 'assets', 'acceptance', '17-same.png'), PNG.sync.write(image));
       writeFileSync(join(cwd, 'assets', 'acceptance', '17-' + index + '.png'), bytes);
     }
     git('add', '.');
@@ -90,17 +96,28 @@ test('a PR includes both rename paths and deletions but excludes changes confine
       ),
     ].join('\n\n');
     const helper = new URL('../../scripts/helpers/pr-evidence.ts', import.meta.url).href;
-    const script =
-      'import {checkPull} from ' +
-      JSON.stringify(helper) +
-      '; console.log(checkPull(' +
-      JSON.stringify({ body, base: { ref: 'main', sha: previous }, head: { sha: head } }) +
-      ',()=>(' +
-      JSON.stringify({ number: 17, state: 'open', body: issue }) +
-      ')));';
-    expect(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd, env, encoding: 'utf8', stdio: 'pipe' })).toContain(
-      'medium',
-    );
+    const inspect = (evidence: string) => {
+      const script =
+        'import {checkPull} from ' +
+        JSON.stringify(helper) +
+        '; console.log(checkPull(' +
+        JSON.stringify({ body: evidence, base: { ref: 'main', sha: previous }, head: { sha: head } }) +
+        ',()=>(' +
+        JSON.stringify({ number: 17, state: 'open', body: issue }) +
+        ')));';
+      return spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd, env, encoding: 'utf8', stdio: 'pipe' });
+    };
+    const valid = inspect(body);
+    expect(valid.status).toBe(0);
+    expect(valid.stdout).toContain('medium');
+    const duplicate = inspect(body.replace('17-1.png', '17-same.png'));
+    expect(duplicate.status).toBe(1);
+    expect(duplicate.stderr).toContain('变更前后截图内容相同');
+    const missing = inspect(body.replace('17-1.png', '17-deleted.png'));
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('截图须为可从仓库读取的 Git 文件');
+    expect(missing.stderr).toContain('assets/acceptance/17-deleted.png');
+    expect(missing.stderr).not.toContain('fatal:');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

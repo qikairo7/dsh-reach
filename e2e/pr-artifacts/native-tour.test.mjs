@@ -155,8 +155,13 @@ test('tourPage 关联多站的测试只计一次，各站只放链接', () => {
   const html = tourPage(snapshot({ files, total: files.length }));
   assert.deepEqual(paths(html), ['src/settings.ts', 'src/routing.ts', 'e2e/both.test.ts']);
   assert.equal(html.match(/<input type="checkbox" data-tour-check>/gu)?.length, 3);
-  assert.match(html, /id="tour-station-settings"[\s\S]*?href="#tour-stop-3">e2e\/both\.test\.ts/u);
-  assert.match(html, /id="tour-station-policy"[\s\S]*?href="#tour-stop-3">e2e\/both\.test\.ts/u);
+  for (const [from, to] of [
+    ['settings', 'policy'],
+    ['policy', 'tests'],
+  ]) {
+    const section = html.slice(html.indexOf('id="tour-station-' + from + '"'), html.indexOf('id="tour-station-' + to + '"'));
+    assert.match(section, /相关测试：<a href="#tour-stop-3">e2e\/both\.test\.ts/u);
+  }
   assert.match(
     html,
     /id="tour-stop-3"[\s\S]*?关联站点：<a href="#tour-station-settings">第 1 站<\/a>（patch 提到 src\/settings\.ts）、<a href="#tour-station-policy">第 2 站<\/a>/u,
@@ -251,6 +256,35 @@ test('tourVolumes 按关联测试分卷，每个测试链接只出现一次并�
     pages.flatMap(({ body }) => paths(body)),
     files.map(({ filename }) => filename.replaceAll('&', '&amp;')),
   );
+});
+
+test('tourVolumes 和 collisionPages 在小容量下仍保留深层路径、重命名与行范围', () => {
+  const pageBytes = 31_744;
+  const directory = 'src/' + '示例目录1234/'.repeat(150);
+  const path = directory + 'new.ts';
+  const previous = directory + 'old.ts';
+  const text = '@@ -1 +1 @@\n-旧正文\n+' + '龘'.repeat(23_000) + '末尾';
+  for (const patch of [text, undefined]) {
+    const input = snapshot({ pageBytes, files: [file(path, patch, previous)], total: 1 });
+    const parts = tourVolumes(input);
+    const html = parts.map((part) => part.body).join('');
+    assert.ok(parts.every((part) => Buffer.byteLength(part.body) <= pageBytes && part.body.isWellFormed()));
+    assert.ok(html.includes(path) && html.includes(previous));
+    assert.ok(html.includes('重命名'));
+    if (patch) {
+      const lines = Array.from(html.matchAll(/<span class="diff-line diff-[a-z]+">([\s\S]*?)<\/span>/gu), (m) => m[1]);
+      assert.ok(lines.join('') === patch);
+    } else assert.ok(html.includes('未提供 patch'));
+    for (const lines of [[], [path + ':L7-13×L9-15']]) {
+      const overlaps = [{ number: 25, sha: PEER_SHA, paths: [path], domains: ['routing'], lines }];
+      const reports = collisionPages(input, overlaps);
+      const result = reports.map(({ body }) => body).join('');
+      assert.ok(reports.length && reports.every(({ body }) => Buffer.byteLength(body) <= pageBytes && body.isWellFormed()));
+      assert.ok(result.includes(path) && result.includes(PEER_SHA));
+      assert.ok(result.includes('#25'));
+      if (lines.length) assert.ok(result.includes('L7-13') && result.includes('L9-15'));
+    }
+  }
 });
 
 test('tourVolumes 按自然行连续分卷，长补丁首尾和每卷唯一路径完整', () => {
@@ -364,6 +398,21 @@ test('tourPage 与 collisionPage 的样式没有行首井号选择器，避免�
   }
 });
 
+test('findOverlaps 在查询参数里严格编码目标分支，保留分支名原文', () => {
+  const target = "release/(v1)!'中";
+  const mine = pull(24, SHA, { changed_files: 0, base: { sha: BASE, ref: target, repo: { full_name: REPO } } });
+  const paths = [];
+  const result = findOverlaps(snapshot({ target }), (path) => {
+    if (path === 'pulls/24') return mine;
+    if (path.startsWith('pulls/24/files?')) return [];
+    paths.push(path);
+    return [mine];
+  });
+  const expected = 'pulls?state=open&base=release%2F%28v1%29%21%27%E4%B8%AD&per_page=100&page=1';
+  assert.deepEqual(paths, [expected, expected]);
+  assert.deepEqual(result, []);
+});
+
 test('findOverlaps 比较同仓同目标分支，排除自己与 fork，读取两遍列表和一次 PR 详情', () => {
   const files = [file('src/routing.ts', '@@ -1,3 +1,3 @@\n-old\n+new')];
   const peers = [
@@ -406,6 +455,16 @@ test('findOverlaps 推断功能域依赖，纯文档与泛目录不算语义风�
   assert.equal(overlaps.length, 1);
   assert.deepEqual(overlaps[0].paths, []);
   assert.deepEqual(overlaps[0].domains, ['settings', 'policy', 'content', 'release']);
+});
+
+test('Issue 模板归入文档，不会和工作流产生功能域重合', () => {
+  const files = [file('.github/workflows/check.yml'), file('src/routing.ts')];
+  const template = [file('.github/ISSUE_TEMPLATE/bug.yml')];
+  const other = [{ ...pull(25, PEER_SHA), files: template }];
+  assert.deepEqual(findOverlaps(snapshot({ files, total: 2 }), api(files, other).read), []);
+  const html = tourPage(snapshot({ files: template, total: 1 }));
+  assert.match(html, /id="tour-station-docs"/u);
+  assert.doesNotMatch(html, /id="tour-station-release"/u);
 });
 
 test('仅文档与泛目录改动不产生语义误报', () => {
@@ -490,6 +549,26 @@ test('findOverlaps 在身份、文件、快照或列表漂移时拒绝', () => {
   );
   assert.throws(() => findOverlaps(snapshot({ files, total: 2 }), api(files).read), /快照文件清单不完整/u);
   assert.throws(() => findOverlaps(snapshot({ files, total: 1, sha: 'bad' }), api(files).read), /提交/u);
+});
+
+test('findOverlaps 拒绝快照生成后已前进的目标提交', () => {
+  const files = [file('src/routing.ts')];
+  const current = snapshot({ files, total: 1 });
+  const updated = { sha: 'e'.repeat(40), ref: 'main', repo: { full_name: REPO } };
+  assert.throws(() => findOverlaps(current, api(files, [], { self: { base: updated } }).read), /身份与快照不一致/u);
+  assert.throws(() => findOverlaps(current, api(files, [], { onList: ([self]) => [{ ...self, base: updated }] }).read), /发生变化/u);
+});
+
+test('findOverlaps 不把第二页缺少的文件视为没有交集', () => {
+  const files = [file('src/routing.ts')];
+  const other = [...manyFiles(100, 'src/example'), ...files];
+  const peer = [{ ...pull(25, PEER_SHA), files: other }];
+  const first = other.slice(0, 100).map((item) => apiFile(item));
+  const fetch = (last) => api(files, peer, { filePages: { 25: [first, last] } }).read;
+  const current = snapshot({ files, total: 1 });
+  assert.deepEqual(findOverlaps(current, fetch([apiFile(files[0])]))[0].paths, ['src/routing.ts']);
+  assert.throws(() => findOverlaps(current, fetch([])), /文件数量/u);
+  assert.throws(() => findOverlaps(current, fetch([first[0]])), /重复/u);
 });
 
 test('findOverlaps 在 100、300、3000 整页边界按 changed_files 收口且不取多余页', () => {

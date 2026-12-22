@@ -1,4 +1,4 @@
-import type { ArtifactName, Overlap, Snapshot } from './native-model.ts';
+import { pageNames, type ArtifactName, type Overlap, type Snapshot } from './native-model.ts';
 
 export function needsVisualDiff(paths: readonly string[]) {
   return paths.some((path) => /^(?:src\/client\/|locale\/|assets\/(?:settings-overview|icon|wordmark[^/]*)\.png)/u.test(path));
@@ -24,9 +24,9 @@ export function artifactPlan(s: Pick<Snapshot, 'files' | 'total'>, peers: readon
 
 export function plannedNames(plan: ReturnType<typeof artifactPlan>): ArtifactName[] {
   const names: ArtifactName[] = ['Review Summary'];
-  if (plan.visual) names.push('Visual Diff');
-  if (plan.behavior) names.push('Behavior Diff');
-  if (plan.tour) names.push('Code Tour');
-  if (plan.collision) names.push('PR Collision Detector');
+  if (plan.visual) names.push(pageNames.visual);
+  if (plan.behavior) names.push(pageNames.behavior);
+  if (plan.tour) names.push(pageNames.tour);
+  if (plan.collision) names.push(pageNames.collision);
   return names;
 }

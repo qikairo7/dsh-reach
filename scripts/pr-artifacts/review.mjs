@@ -422,8 +422,13 @@ async function review(number, archive) {
       if (page.length < 4) break;
     }
     const all = pages.flat();
-    const numbers = new Map(all.map((item) => [item.name, item.number]));
-    const [summary] = all.filter((item) => item.name === 'Review Summary');
+    const numbers = new Map();
+    for (const item of all) {
+      if (typeof item.name !== 'string' || !item.name) reject('产物分页无效');
+      if (numbers.has(item.name)) reject(`${item.name} Artifact 必须恰好一份`);
+      numbers.set(item.name, item.number);
+    }
+    const summary = all.find((item) => item.name === 'Review Summary');
     if (typeof summary?.body !== 'string') reject('未收到 Review Summary');
     const { expected, files } = expectedArtifacts(
       {

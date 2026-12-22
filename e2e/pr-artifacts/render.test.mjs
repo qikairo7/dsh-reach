@@ -511,9 +511,9 @@ test('worst-case capped patches and long paths remain below 450 KB per page', ()
   assert.ok(demoData.items.reduce((sum, item) => sum + decodePatch(item).length, 0) <= 60000);
 });
 
-test('redesigned workbench uses compact shared components, bounded source, and explicit no-script copy', async () => {
+test('legacy-pr-artifacts.mjs uses compact shared components, bounded source, and explicit no-script copy', async () => {
   const source = await readFile(new URL('../contracts/helpers/legacy-pr-artifacts.mjs', import.meta.url), 'utf8');
-  assert.ok(Buffer.byteLength(source, 'utf8') < 115 * 1024, `render.mjs is ${Buffer.byteLength(source, 'utf8')} bytes`);
+  assert.ok(Buffer.byteLength(source, 'utf8') < 115 * 1024, `legacy-pr-artifacts.mjs is ${Buffer.byteLength(source, 'utf8')} bytes`);
   const { demo, tour } = render(fixture({ total: 2 }));
   for (const html of [demo, tour]) {
     assert.match(html, /class="topbar"/u);
