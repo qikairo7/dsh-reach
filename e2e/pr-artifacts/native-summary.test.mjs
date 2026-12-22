@@ -21,7 +21,7 @@ const s = {
   body: [
     'Closes #12',
     '## 变更',
-    '<script>alert(1)</script> ![1](https://example.com/unsafe) @team',
+    '<script>alert(1)</script> <ScRiPt src=x>演示</ScRiPt> ![1](https://example.com/unsafe) @team',
     '## 验收证据',
     '- [x] A1 已检查 3 个状态',
     '## 验证',
@@ -41,7 +41,9 @@ test('summary separates independent checks, claims and evidence at the exact run
   assert.match(out, /actions\/runs\/21\/attempts\/2/u);
   assert.ok(out.includes(sha) && out.includes(base));
   assert.match(out, /Review Summary/u);
-  assert.doesNotMatch(out, /Visual Diff|Code Tour|Behavior Diff|<script>|@team|https:\/\/example/u);
+  assert.doesNotMatch(out, /Visual Diff|Code Tour|Behavior Diff|[<>]|@team|https:\/\/example/u);
+  assert.ok(out.includes('&#60;script&#62;alert&#40;1&#41;&#60;/script&#62;'));
+  assert.ok(out.includes('&#60;ScRiPt src=x&#62;演示&#60;/ScRiPt&#62;'));
   assert.match(out, /A1 已检查 3 个状态/u);
   assert.match(out, /Open Code Review 已核对 2 个文件/u);
   assert.match(out, /未执行发布/u);

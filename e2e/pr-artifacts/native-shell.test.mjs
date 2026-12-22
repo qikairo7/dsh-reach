@@ -123,14 +123,22 @@ test('page 把长标题、长介绍、长路径、长仓库名和恶意文本完
 test('page 只生成本地片段和 github.com 用户主动链接', () => {
   const html = page(snapshot({ local: false }), 'PR Collision Detector', '并行改动', '查看相关 PR。', '<p>内容</p>');
   const hrefs = attributeValues(html, 'href');
+  const repository = 'https://github.com/octo/dsh-reach';
+  const pull = `${repository}/pull/24`;
+  const compare = `${repository}/compare/${BASE}...${SHA}`;
+  const actions = `${repository}/actions/runs/9001/attempts/2`;
 
-  assert.ok(hrefs.length >= 2);
-  for (const href of hrefs) {
-    assert.ok(href.startsWith('#') || href.startsWith('https://github.com/'), href);
-  }
-  assert.ok(hrefs.includes('#main-content'));
-  assert.ok(hrefs.includes('https://github.com/octo/dsh-reach/pull/24'));
-  assert.ok(hrefs.includes('https://github.com/octo/dsh-reach/actions/runs/9001/attempts/2'));
+  assert.deepEqual(hrefs, [
+    '#main-content',
+    pull,
+    compare,
+    actions,
+    pull,
+    `${repository}/commit/${BASE}`,
+    `${repository}/commit/${SHA}`,
+    compare,
+    actions,
+  ]);
   assert.equal(attributeValues(html, 'src').length, 0);
 });
 
