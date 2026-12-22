@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,6 +15,7 @@ import { runChecks, type CheckEntry, yamlCommentLines } from './gates-lib.ts';
 import { parseModule, walk } from './module-syntax.ts';
 import { analyzeRange, hasFeature, hasUserVisible, nextVersion } from './release-notes.ts';
 import { latestTag, planRelease } from './publish-release.ts';
+import { verifyPublished } from './verify-published.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WORKFLOWS = '.github/workflows';
@@ -49,7 +51,15 @@ const AEL_LINUX_URL = 'https://github.com/0xff-ai/ael/releases/download/v0.3.0/a
 const AEL_LINUX_SHA256 = '77fb50379f891f3ae3923cd16dbd9d64b5da8dfcbc3b19fc58583ac9240c4b4c';
 const ELAN_LINUX_URL = 'https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz';
 const ELAN_LINUX_SHA256 = '797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4';
-const UPLOAD_ARTIFACT_PIN = 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02';
+const UPLOAD_ARTIFACT_PIN = 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9';
+const CHECKOUT_PIN = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1';
+const PNPM_SETUP_PIN = 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115';
+const SETUP_NODE_PIN = 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce';
+const DISPATCH_SHA = '${{ github.sha }}';
+const PUBLISH_ENVIRONMENT = 'publish';
+const PUBLISH_DEPLOYMENT = "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'true' }}";
+const VERIFY_IF = "github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'true' && needs.publish.result == 'success'";
+const VERIFY_PUBLISHED_COMMAND = 'node scripts/verify-published.js "$REPOSITORY" "$TAG" "$SHA" "$VERSION"';
 const REAL_HEAD_SHA = '${{ github.event.pull_request.head.sha || github.sha }}';
 const REAL_BASE_SHA = '${{ github.event.pull_request.base.sha || github.event.before }}';
 const MAX_RUN_CHARACTERS = 21000;
@@ -78,7 +88,15 @@ type WorkflowStep = {
   env?: Record<string, unknown>;
   name?: unknown;
 };
-type StepExpectation = { id?: string; if?: unknown; uses?: string; paths?: string[]; run?: string; env?: Record<string, unknown> };
+type StepExpectation = {
+  id?: string;
+  if?: unknown;
+  uses?: string;
+  with?: Record<string, unknown>;
+  paths?: string[];
+  run?: string;
+  env?: Record<string, unknown>;
+};
 type MutableJob = {
   [key: string]: unknown;
   steps: WorkflowStep[];
@@ -170,10 +188,15 @@ type WorkflowContract = {
 type RegressionCandidate = {
   checkName: string;
   publishName: string;
+  verifyName: string;
   checkJobs: Record<string, MutableJob>;
+  publishJobs: Record<string, MutableJob>;
   checkJob: MutableJob;
+  publishJob: MutableJob;
+  verifyJob: MutableJob;
   checkSteps: WorkflowStep[];
   publishSteps: WorkflowStep[];
+  verifySteps: WorkflowStep[];
 };
 type Case = CheckEntry;
 type RepoOptions = { tag?: string | null; tags?: string[]; messages?: string | string[] };
@@ -353,7 +376,8 @@ function permissionsProblems(parsed: ParsedWorkflow & { text: string }): string[
     }
   }
   const text = parsed.text;
-  for (const [scope, access] of declaredPermissions(parsed)) {
+  const declarations = [...parsed.workflowPermissions, ...parsed.jobs.flatMap((job) => job.permissions)];
+  for (const [scope, access] of declarations) {
     if (access !== 'write') continue;
     if (parsed.file === PR_ARTIFACTS && scope === 'pull-requests' && /\bPUT\b/u.test(text) && text.includes('/artifacts/checks')) continue;
     const signal = WRITE_SIGNALS.get(scope);
@@ -989,17 +1013,26 @@ function checkWorkflowAccess({ file, text }: { file: string; text: string }): Pr
   const workflow = workflowDocument(file, text);
   const jobsValue = workflow.jobs;
   if (!isWorkflowMapping(jobsValue)) throw new Error(`${file} must define jobs`);
-  const jobs = Object.values(jobsValue);
   if (file !== PR_ARTIFACTS) {
     const on = workflow.on;
     const events = Array.isArray(on) ? on.map(String) : typeof on === 'string' ? [on] : Object.keys(mappingOf(on));
     if (events.some((event) => ['workflow_run', 'pull_request_target'].includes(event)))
       throw new Error(`${file} has a privileged trigger`);
-    for (const permissions of [workflow.permissions, ...jobs.map((job) => (isWorkflowMapping(job) ? job.permissions : undefined))]) {
+    const permissionEntries: Array<[string | null, WorkflowValue | undefined]> = [
+      [null, workflow.permissions],
+      ...Object.entries(jobsValue).map(([name, job]): [string, WorkflowValue | undefined] => [
+        name,
+        isWorkflowMapping(job) ? job.permissions : undefined,
+      ]),
+    ];
+    for (const [jobName, permissions] of permissionEntries) {
       if (permissions === undefined) continue;
-      if (typeof permissions !== 'object' || !permissions) throw new Error(`${file} must list permission scopes`);
+      if (!isWorkflowMapping(permissions)) throw new Error(`${file} must list permission scopes`);
       for (const [scope, access] of Object.entries(permissions)) {
-        if (access !== 'read' && !(file === `${WORKFLOWS}/publish.yml` && scope === 'contents' && access === 'write'))
+        if (
+          access !== 'read' &&
+          !(file === `${WORKFLOWS}/publish.yml` && jobName === 'publish' && scope === 'contents' && access === 'write')
+        )
           throw new Error(`${file} must not grant ${scope}: ${access}`);
       }
     }
@@ -1157,12 +1190,17 @@ function matchesStep(step: unknown, expected: StepExpectation): boolean {
   const candidate = step as WorkflowStep;
   if (candidate.if !== expected.if || (expected.id && candidate.id !== expected.id)) return false;
   if (expected.uses) {
+    if ('run' in candidate || candidate.uses !== expected.uses) return false;
+    if (expected.with !== undefined)
+      return (
+        candidate.shell === undefined && isDeepStrictEqual(candidate.with, expected.with) && isDeepStrictEqual(candidate.env, expected.env)
+      );
     const withConfig = candidate.with;
-    if ('run' in candidate || candidate.uses !== expected.uses || !withConfig || withConfig['if-no-files-found'] !== 'error') return false;
+    if (!withConfig || withConfig['if-no-files-found'] !== 'error') return false;
     if (withConfig.name !== 'release-preview') return false;
     return typeof withConfig.path === 'string' && isDeepStrictEqual(withConfig.path.trim().split(/\r?\n/u).sort(), expected.paths);
   }
-  if ('uses' in candidate || (candidate.shell !== undefined && candidate.shell !== 'bash')) return false;
+  if ('uses' in candidate || 'with' in candidate || (candidate.shell !== undefined && candidate.shell !== 'bash')) return false;
   return controlledRun(candidate.run) === controlledRun(expected.run) && isDeepStrictEqual(candidate.env, expected.env);
 }
 
@@ -1220,15 +1258,11 @@ gh api "repos/$GITHUB_REPOSITORY/issues/$number" > "$RUNNER_TEMP/pr-issue.json"`
     run: `set -euo pipefail
 gate="$RUNNER_TEMP/pr-evidence"
 mkdir -p "$gate"
-source_sha="$BASE_SHA"
-if [[ "$source_sha" == "d505d602377e554d47c5b693733fbe095b4ef252" ]]; then
-  source_sha="$HEAD_SHA"
-fi
-git archive "$source_sha" | tar -x -C "$gate"
+git archive "$BASE_SHA" | tar -x -C "$gate"
 pnpm --dir "$gate" install --frozen-lockfile --ignore-scripts
 pnpm --dir "$gate" run build:tools
 node "$gate/scripts/helpers/pr-evidence.js" "$RUNNER_TEMP/pr-issue.json"`,
-    env: { BASE_SHA: REAL_BASE_SHA, HEAD_SHA: REAL_HEAD_SHA },
+    env: { BASE_SHA: REAL_BASE_SHA },
   },
   install: { run: 'pnpm install --frozen-lockfile' },
   buildTools: { run: 'pnpm build:tools' },
@@ -1297,6 +1331,15 @@ const releaseEnv = {
   OUTPUT_DIR: '${{ runner.temp }}/release',
 };
 const publishCommands: Record<string, StepExpectation> = {
+  checkout: {
+    uses: CHECKOUT_PIN,
+    with: { ref: DISPATCH_SHA, 'fetch-depth': '0', 'fetch-tags': 'true', 'persist-credentials': 'false' },
+  },
+  pnpm: { uses: PNPM_SETUP_PIN, with: { version: '11.28.5' } },
+  node: {
+    uses: SETUP_NODE_PIN,
+    with: { 'node-version': '24.22.3', 'package-manager-cache': 'false', 'registry-url': 'https://registry.npmjs.org' },
+  },
   buildTools: { run: 'pnpm build:tools' },
   version: {
     id: 'version',
@@ -1318,11 +1361,12 @@ const publishCommands: Record<string, StepExpectation> = {
       'mkdir -p "$PACK_DIR"',
       'pnpm build',
       'pnpm pack --config.ignore-scripts=true --pack-destination "$PACK_DIR"',
-      `TARBALL=$(find "$PACK_DIR" -maxdepth 1 -name '*.tgz' -print -quit)`,
-      'if [[ -z "$TARBALL" ]]; then',
-      'echo "::error::pnpm pack produced no tarball" >&2',
+      `mapfile -t TARBALLS < <(find "$PACK_DIR" -maxdepth 1 -name '*.tgz' -print)`,
+      'if [[ ${#TARBALLS[@]} -ne 1 ]]; then',
+      'echo "::error::pnpm pack must produce exactly one tarball, got ${#TARBALLS[@]}" >&2',
       'exit 1',
       'fi',
+      'TARBALL=${TARBALLS[0]}',
       'TARBALL_REL=$(realpath --relative-to="$PWD" "$TARBALL")',
       'echo "tarball=$TARBALL_REL" >> "$GITHUB_OUTPUT"',
       'ls -l "$TARBALL"',
@@ -1384,6 +1428,36 @@ function isCheckout(step: WorkflowStep) {
   return typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@');
 }
 
+const verifyEnv = {
+  GH_TOKEN: '${{ github.token }}',
+  REPOSITORY: '${{ github.repository }}',
+  TAG: '${{ needs.publish.outputs.tag }}',
+  SHA: DISPATCH_SHA,
+  VERSION: '${{ needs.publish.outputs.version }}',
+};
+const verifyStepExpectations: ReadonlyArray<readonly [string, StepExpectation]> = [
+  [
+    'checkout',
+    {
+      uses: CHECKOUT_PIN,
+      with: { ref: DISPATCH_SHA, 'persist-credentials': 'false' },
+    },
+  ],
+  ['pnpm', { uses: PNPM_SETUP_PIN, with: { version: '11.28.5' } }],
+  [
+    'node',
+    {
+      uses: SETUP_NODE_PIN,
+      with: { 'node-version': '24.22.3', 'package-manager-cache': 'false' },
+    },
+  ],
+  ['install', { run: 'pnpm install --frozen-lockfile' }],
+  ['buildTools', { run: 'pnpm build:tools' }],
+  ['verifyPublished', { run: VERIFY_PUBLISHED_COMMAND, env: verifyEnv }],
+];
+const VERIFY_JOB_KEYS = new Set(['needs', 'if', 'runs-on', 'timeout-minutes', 'permissions', 'steps']);
+const VERIFY_STEP_KEYS = new Set(['name', 'uses', 'with', 'shell', 'run', 'env']);
+
 function releaseWorkflowProblems(checkText: string, publishText: string): string[] {
   const problems: string[] = [];
   let publishSteps: WorkflowStep[] = [];
@@ -1420,6 +1494,62 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
   const checkout = publishSteps.find(isCheckout);
   if (checkout?.with?.['persist-credentials'] !== false && checkout?.with?.['persist-credentials'] !== 'false')
     problems.push('publish.yml checkout must set persist-credentials: false');
+  try {
+    const workflow = workflowDocument('publish.yml', publishText);
+    const jobs = mappingOf(workflow.jobs);
+    const publishJob = mappingOf(jobs.publish);
+    const verifyJob = jobs.verify;
+    const extraJobs = Object.keys(jobs).filter((name) => name !== 'publish' && name !== 'verify');
+    if (extraJobs.length > 0) problems.push(`publish.yml must not define extra jobs: ${extraJobs.join(', ')}`);
+    if (!isDeepStrictEqual(mappingOf(workflow.permissions), { contents: 'read' }))
+      problems.push('publish.yml must default to contents: read');
+    if (!isDeepStrictEqual(publishJob.environment, { name: PUBLISH_ENVIRONMENT, deployment: PUBLISH_DEPLOYMENT }))
+      problems.push(`publish.yml publish job must use the ${PUBLISH_ENVIRONMENT} environment with deployment only for publish=true`);
+    if (!isDeepStrictEqual(mappingOf(publishJob.permissions), { contents: 'write', actions: 'read' }))
+      problems.push('publish.yml publish job must grant only contents: write and actions: read');
+    if (
+      !isDeepStrictEqual(mappingOf(publishJob.outputs), {
+        version: '${{ steps.version.outputs.version }}',
+        tag: '${{ steps.version.outputs.tag }}',
+      })
+    )
+      problems.push('publish.yml publish job must expose only the version and tag outputs');
+    if (!isWorkflowMapping(verifyJob)) {
+      problems.push('publish.yml must define the read-only verify job');
+    } else {
+      if (verifyJob.needs !== 'publish') problems.push('publish.yml verify job must depend on publish');
+      if (verifyJob.if !== VERIFY_IF)
+        problems.push('publish.yml verify job must run for every successful publish=true dispatch, including existing-tag reruns');
+      if (!isDeepStrictEqual(mappingOf(verifyJob.permissions), { contents: 'read' }))
+        problems.push('publish.yml verify job must grant only contents: read');
+      const extraVerifyKeys = Object.keys(verifyJob).filter((key) => !VERIFY_JOB_KEYS.has(key));
+      if (extraVerifyKeys.length > 0)
+        problems.push(`publish.yml verify job must not define unexpected keys: ${extraVerifyKeys.join(', ')}`);
+      if ('env' in workflow) problems.push('publish.yml workflow env must not affect the verify job');
+      if (mappingOf(workflow.defaults).run) problems.push('publish.yml workflow defaults.run must not affect the verify job');
+      if (verifyJob['runs-on'] !== 'ubuntu-latest') problems.push('publish.yml verify job must run on ubuntu-latest');
+      if (String(verifyJob['timeout-minutes']) !== '15') problems.push('publish.yml verify job must keep the 15 minute timeout');
+      if (!Array.isArray(verifyJob.steps) || verifyJob.steps.some((item) => !isRecordValue(item))) {
+        problems.push('publish.yml verify job must define explicit steps');
+      } else {
+        const verifySteps: WorkflowStep[] = verifyJob.steps.flatMap((item) => (isRecordValue(item) ? [item] : []));
+        if (verifySteps.length !== verifyStepExpectations.length)
+          problems.push('publish.yml verify job must contain exactly the expected steps in order');
+        for (const [index, step] of verifySteps.entries()) {
+          const extraKeys = Object.keys(step).filter((key) => !VERIFY_STEP_KEYS.has(key));
+          if (extraKeys.length > 0)
+            problems.push(`publish.yml verify step ${index + 1} must not define unexpected keys: ${extraKeys.join(', ')}`);
+          if (step.name !== undefined && (typeof step.name !== 'string' || step.name.includes('${{')))
+            problems.push(`publish.yml verify step ${index + 1} name must be static text`);
+        }
+        for (const [index, [name, expected]] of verifyStepExpectations.entries()) {
+          if (!matchesStep(verifySteps[index], expected)) problems.push(`publish.yml verify step ${index + 1} must match ${name}`);
+        }
+      }
+    }
+  } catch (error) {
+    problems.push(`publish.yml verify wiring: ${errorMessage(error)}`);
+  }
   for (const forbidden of ['> notes.md', 'pack/SHA256SUMS', '--pack-destination pack']) {
     if (publishText.includes(forbidden)) problems.push(`publish.yml must write release outputs only under runner.temp, saw ${forbidden}`);
   }
@@ -1428,31 +1558,65 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
 
 function checkReleaseRegressions(checkText: string, publishText: string): void {
   const check = mappingOf(workflowDocument('check.yml', checkText).jobs).check;
-  const publish = mappingOf(workflowDocument('publish.yml', publishText).jobs).publish;
-  if (!isWorkflowMapping(check) || !isWorkflowMapping(publish)) throw new Error('release workflows must define jobs');
+  const publishJobs = mappingOf(workflowDocument('publish.yml', publishText).jobs);
+  const publish = publishJobs.publish;
+  const verifyMapping = publishJobs.verify;
+  if (!isWorkflowMapping(check) || !isWorkflowMapping(publish) || !isWorkflowMapping(verifyMapping))
+    throw new Error('release workflows must define check, publish and verify jobs');
+  const mutableJob = (value: WorkflowMapping): MutableJob => {
+    const stepsValue = value.steps;
+    if (!Array.isArray(stepsValue)) throw new Error('job must define explicit steps');
+    const steps: WorkflowStep[] = [];
+    for (const item of stepsValue) {
+      if (!isRecordValue(item)) throw new Error('job step must be an object');
+      const cloned = structuredClone(item);
+      if (!isRecordValue(cloned)) throw new Error('job step must be an object');
+      steps.push(cloned);
+    }
+    const clone: MutableJob = { steps };
+    for (const [key, entry] of Object.entries(value)) {
+      if (key !== 'steps') clone[key] = structuredClone(entry);
+    }
+    return clone;
+  };
   const step = (steps: WorkflowStep[], needle: string): WorkflowStep => {
     const found = steps.find((candidate) => typeof candidate.run === 'string' && candidate.run.includes(needle));
     assert.ok(found, `missing regression step ${needle}`);
     return found;
   };
   const failures: string[] = [];
-  const verify = (label: string, mutate: (candidate: RegressionCandidate) => void, valid = false): void => {
-    const checkJob = structuredClone(check) as unknown as MutableJob;
-    const publishJob = structuredClone(publish) as unknown as MutableJob;
+  const verify = (label: string, mutate: (candidate: RegressionCandidate) => void, valid = false, message?: string): void => {
+    const checkJob = mutableJob(check);
+    const publishJob = mutableJob(publish);
+    const verifyJob = mutableJob(verifyMapping);
     const candidate: RegressionCandidate = {
       checkName: 'check',
       publishName: 'publish',
+      verifyName: 'verify',
       checkJobs: {},
+      publishJobs: {},
       checkJob,
+      publishJob,
+      verifyJob,
       checkSteps: checkJob.steps,
       publishSteps: publishJob.steps,
+      verifySteps: verifyJob.steps,
     };
     mutate(candidate);
     const problems = releaseWorkflowProblems(
       JSON.stringify({ jobs: { ...candidate.checkJobs, [candidate.checkName]: checkJob } }),
-      JSON.stringify({ jobs: { [candidate.publishName]: publishJob } }),
+      JSON.stringify({
+        permissions: { contents: 'read' },
+        jobs: {
+          ...candidate.publishJobs,
+          [candidate.publishName]: publishJob,
+          [candidate.verifyName]: verifyJob,
+        },
+      }),
     );
     if (valid !== (problems.length === 0)) failures.push(`${label}: ${valid ? problems.join(', ') : 'accepted'}`);
+    else if (message !== undefined && !problems.some((problem) => problem.includes(message)))
+      failures.push(`${label}: expected a problem mentioning ${message}, got ${problems.join(', ')}`);
   };
   const mutations: Array<[string, Record<string, unknown>]> = [
     ['env', { run: 'true', env: { NOTE: 'ael vet' } }],
@@ -1667,6 +1831,195 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
     const vetIndex = checkSteps.indexOf(vet);
     [checkSteps[checkIndex], checkSteps[vetIndex]] = [checkSteps[vetIndex], checkSteps[checkIndex]];
   });
+  const releaseMutations: Array<[string, (candidate: RegressionCandidate) => void]> = [
+    ['publish environment missing', ({ publishJob }) => delete publishJob.environment],
+    [
+      'preview creates deployment',
+      ({ publishJob }) => {
+        publishJob.environment = { name: PUBLISH_ENVIRONMENT, deployment: true };
+      },
+    ],
+    [
+      'verify job missing',
+      (candidate) => {
+        candidate.verifyName = 'other';
+      },
+    ],
+    [
+      'verify condition skips existing tag',
+      ({ verifyJob }) => {
+        verifyJob.if = "needs.publish.outputs.action == 'release'";
+      },
+    ],
+    [
+      'verify condition runs on preview',
+      ({ verifyJob }) => {
+        verifyJob.if = 'always()';
+      },
+    ],
+    [
+      'verify ignores failure',
+      ({ verifyJob }) => {
+        verifyJob['continue-on-error'] = true;
+      },
+    ],
+    [
+      'extra publish job',
+      (candidate) => {
+        candidate.publishJobs.extra = {
+          'runs-on': 'ubuntu-latest',
+          permissions: { contents: 'write' },
+          steps: [{ run: 'true' }],
+        };
+      },
+    ],
+    [
+      'verify permissions write',
+      ({ verifyJob }) => {
+        verifyJob.permissions = { contents: 'write' };
+      },
+    ],
+    [
+      'verify token leaked',
+      ({ verifySteps }) => {
+        const target = step(verifySteps, 'node scripts/verify-published.js');
+        assert.ok(target.env);
+        target.env.NODE_AUTH_TOKEN = '${{ secrets.NPM_TOKEN }}';
+      },
+    ],
+    [
+      'upload artifact old pin',
+      ({ checkSteps }) => {
+        const artifact = checkSteps.find((item) => typeof item.uses === 'string' && item.uses.startsWith('actions/upload-artifact@'));
+        assert.ok(artifact);
+        artifact.uses = 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02';
+      },
+    ],
+    ['preview npm condition missing', ({ publishSteps }) => delete step(publishSteps, 'npm publish').if],
+    [
+      'preview tag condition missing',
+      ({ publishSteps }) => {
+        delete step(publishSteps, 'node scripts/publish-release.js tag').if;
+      },
+    ],
+    [
+      'single tarball guard removed',
+      ({ publishSteps }) => {
+        const pack = step(publishSteps, 'pnpm pack --config');
+        if (typeof pack.run !== 'string') throw new Error('missing pack command');
+        pack.run = pack.run.replace('if [[ ${#TARBALLS[@]} -ne 1 ]]; then', 'if false; then');
+      },
+    ],
+    [
+      'verify extra write run',
+      ({ verifySteps }) => {
+        verifySteps.push({ run: 'gh api -X POST repos/example/dsh-reach/issues' });
+      },
+    ],
+    [
+      'verify extra uses',
+      ({ verifySteps }) => {
+        verifySteps.push({ uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' });
+      },
+    ],
+    [
+      'verify step condition',
+      ({ verifySteps }) => {
+        verifySteps[0].if = 'always()';
+      },
+    ],
+    [
+      'verify job env drift',
+      ({ verifyJob }) => {
+        verifyJob.env = { NODE_OPTIONS: '--require ./synthetic.js' };
+      },
+    ],
+    [
+      'verify timeout drift',
+      ({ verifyJob }) => {
+        verifyJob['timeout-minutes'] = 30;
+      },
+    ],
+    [
+      'verify step timeout drift',
+      ({ verifySteps }) => {
+        verifySteps[1]['timeout-minutes'] = 1;
+      },
+    ],
+    [
+      'verify step name expression',
+      ({ verifySteps }) => {
+        verifySteps[5].name = '${{ secrets.SYNTHETIC_NAME }}';
+      },
+    ],
+    [
+      'publish checkout tracks main',
+      ({ publishSteps }) => {
+        const checkout = publishSteps.find(isCheckout);
+        assert.ok(checkout?.with);
+        checkout.with.ref = 'main';
+      },
+    ],
+    [
+      'publish setup-node cache',
+      ({ publishSteps }) => {
+        const node = publishSteps.find((item) => typeof item.uses === 'string' && item.uses.startsWith('actions/setup-node@'));
+        assert.ok(node?.with);
+        node.with.cache = 'pnpm';
+        delete node.with['package-manager-cache'];
+      },
+    ],
+    [
+      'publish pnpm cache',
+      ({ publishSteps }) => {
+        const pnpm = publishSteps.find((item) => typeof item.uses === 'string' && item.uses.startsWith('pnpm/action-setup@'));
+        assert.ok(pnpm?.with);
+        pnpm.with.cache = 'true';
+      },
+    ],
+    [
+      'verify checkout job output',
+      ({ verifySteps }) => {
+        assert.ok(verifySteps[0].with);
+        verifySteps[0].with.ref = '${{ needs.publish.outputs.sha }}';
+      },
+    ],
+    [
+      'verify setup-node cache',
+      ({ verifySteps }) => {
+        assert.ok(verifySteps[2].with);
+        verifySteps[2].with.cache = 'pnpm';
+        delete verifySteps[2].with['package-manager-cache'];
+      },
+    ],
+    [
+      'verify sha from job output',
+      ({ verifySteps }) => {
+        const target = step(verifySteps, 'node scripts/verify-published.js');
+        assert.ok(target.env);
+        target.env.SHA = '${{ needs.publish.outputs.sha }}';
+      },
+    ],
+    [
+      'publish sha output restored',
+      ({ publishJob }) => {
+        publishJob.outputs = {
+          sha: '${{ steps.target.outputs.sha }}',
+          version: '${{ steps.version.outputs.version }}',
+          tag: '${{ steps.version.outputs.tag }}',
+        };
+      },
+    ],
+  ];
+  for (const [label, mutate] of releaseMutations) verify(label, mutate);
+  verify(
+    'verify step removed',
+    ({ verifySteps }) => {
+      verifySteps.splice(4, 1);
+    },
+    false,
+    'buildTools',
+  );
   if (failures.length) throw new Error(failures.join(' | '));
 }
 
@@ -1811,10 +2164,9 @@ const WORKFLOW_CONTRACTS: Array<[string, WorkflowContract]> = [
     {
       file: 'publish.yml',
       result:
-        'publish validates main and check.yml with actions read only, creates the tag and GitHub Release, then publishes new tarballs to npm',
+        'publish uses the main-only environment with deployment only for publish=true, validates main and check.yml with actions read, creates the tag and GitHub Release, publishes one tarball to npm, then verifies the published release read-only for every publish=true dispatch',
       requiredTriggers: ['workflow_dispatch:'],
       forbiddenTriggers: ['push:', 'schedule:', 'workflow_run:'],
-      permissions: { contents: 'write', actions: 'read' },
       forbiddenPermissions: ['checks', 'pull-requests'],
       requiredText: [
         'refs/heads/main',
@@ -2023,6 +2375,149 @@ function doesThrow(run: () => unknown): boolean {
   }
 }
 
+type SyntheticReleaseAsset = { id: number; name: string; size: number; digest: string; state: string };
+type SyntheticPublishedRequest = { url: string; authorization: string | null; redirect: RequestInit['redirect'] };
+
+const syntheticSha256 = (value: Buffer): string => createHash('sha256').update(value).digest('hex');
+const syntheticIntegrity = (value: Buffer): string => 'sha512-' + createHash('sha512').update(value).digest('base64');
+const syntheticShasum = (value: Buffer): string => createHash('sha1').update(value).digest('hex');
+const syntheticDigest = (value: Buffer): string => `sha256:${syntheticSha256(value)}`;
+const syntheticJsonResponse = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+const syntheticBytesResponse = (value: Buffer) => new Response(new Uint8Array(value), { status: 200 });
+const syntheticRedirectResponse = (location: string) => new Response(null, { status: 302, headers: { location } });
+
+function createPublishedFixture() {
+  const repository = 'example/dsh-reach';
+  const packageName = '@example/dsh-reach';
+  const version = '1.2.3';
+  const tag = 'v1.2.3';
+  const sha = 'a'.repeat(40);
+  const releaseTarball = Buffer.from('synthetic-published-tarball');
+  const releaseTarballName = 'example-dsh-reach-1.2.3.tgz';
+  const checksumsText = `${syntheticSha256(releaseTarball)}  ${releaseTarballName}\n`;
+  const logs = Buffer.from('{}');
+  const npmTarballUrl = 'https://registry.npmjs.org/@example/dsh-reach/-/dsh-reach-1.2.3.tgz';
+  const assets: SyntheticReleaseAsset[] = [
+    { id: 11, name: releaseTarballName, size: releaseTarball.length, digest: syntheticDigest(releaseTarball), state: 'uploaded' },
+    {
+      id: 12,
+      name: 'SHA256SUMS',
+      size: Buffer.byteLength(checksumsText),
+      digest: syntheticDigest(Buffer.from(checksumsText)),
+      state: 'uploaded',
+    },
+    { id: 13, name: 'engineering-changelog.json', size: logs.length, digest: syntheticDigest(logs), state: 'uploaded' },
+    { id: 14, name: 'engineering-changelog.md', size: logs.length, digest: syntheticDigest(logs), state: 'uploaded' },
+  ];
+  const state = {
+    refSha: sha,
+    releaseTag: tag,
+    draft: false,
+    assets,
+    checksumsText,
+    checksumsChunks: new Array<Uint8Array>(),
+    checksumsCancelled: false,
+    checksumsCancelThrows: false,
+    npmLatest: version,
+    npmName: packageName,
+    npmVersion: version,
+    npmTarballUrl,
+    npmIntegrity: syntheticIntegrity(releaseTarball),
+    npmShasum: syntheticShasum(releaseTarball),
+    releaseTarball,
+    npmTarball: releaseTarball,
+    notReady: 0,
+    npmNotReady: 0,
+    npmVersionVisible: true,
+    redirect: 'https://release-assets.githubusercontent.com/synthetic-tarball?sig=redacted',
+  };
+  const requests: SyntheticPublishedRequest[] = [];
+  const fetchImpl = async (url: URL, init: RequestInit): Promise<Response> => {
+    const headers = new Headers(init.headers);
+    requests.push({ url: url.href, authorization: headers.get('authorization'), redirect: init.redirect });
+    if (state.notReady > 0) {
+      state.notReady -= 1;
+      return syntheticJsonResponse({}, 404);
+    }
+    const npmMetadataUrl = `https://registry.npmjs.org/${encodeURIComponent(packageName)}`;
+    if (url.href === npmMetadataUrl && state.npmNotReady > 0) {
+      state.npmNotReady -= 1;
+      return syntheticJsonResponse({}, 404);
+    }
+    const api = `https://api.github.com/repos/${repository}`;
+    if (url.href === `${api}/git/ref/tags/${tag}`)
+      return syntheticJsonResponse({ ref: `refs/tags/${tag}`, object: { type: 'commit', sha: state.refSha } });
+    if (url.href === `${api}/releases/tags/${tag}`)
+      return syntheticJsonResponse({
+        tag_name: state.releaseTag,
+        draft: state.draft,
+        prerelease: false,
+        published_at: '2026-12-22T00:00:00Z',
+        assets: state.assets,
+      });
+    if (url.href === `${api}/releases/assets/11`) return syntheticRedirectResponse(state.redirect);
+    if (url.href === `${api}/releases/assets/12`)
+      return syntheticRedirectResponse('https://release-assets.githubusercontent.com/synthetic-checksums?sig=redacted');
+    if (url.href.startsWith('https://release-assets.githubusercontent.com/synthetic-tarball'))
+      return syntheticBytesResponse(state.releaseTarball);
+    if (url.href.startsWith('https://release-assets.githubusercontent.com/synthetic-checksums')) {
+      if (state.checksumsChunks.length > 0) {
+        let index = 0;
+        return new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              pull(controller) {
+                if (index >= state.checksumsChunks.length) {
+                  controller.close();
+                  return;
+                }
+                const chunk = state.checksumsChunks[index];
+                index += 1;
+                if (chunk !== undefined) controller.enqueue(chunk);
+              },
+              cancel() {
+                state.checksumsCancelled = true;
+                if (state.checksumsCancelThrows) throw new Error('synthetic cancel failure');
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+          { status: 200 },
+        );
+      }
+      return syntheticBytesResponse(Buffer.from(state.checksumsText));
+    }
+    if (url.href === npmMetadataUrl)
+      return syntheticJsonResponse({
+        'dist-tags': { latest: state.npmLatest },
+        versions: state.npmVersionVisible
+          ? {
+              [version]: {
+                name: state.npmName,
+                version: state.npmVersion,
+                dist: { tarball: state.npmTarballUrl, integrity: state.npmIntegrity, shasum: state.npmShasum },
+              },
+            }
+          : {},
+      });
+    if (url.href === new URL(state.npmTarballUrl).href) return syntheticBytesResponse(state.npmTarball);
+    return syntheticJsonResponse({}, 404);
+  };
+  return {
+    state,
+    requests,
+    fetchImpl,
+    repository,
+    packageName,
+    version,
+    tag,
+    sha,
+    tarball: releaseTarball,
+    tarballSha256: syntheticSha256(releaseTarball),
+    releaseTarballName,
+  };
+}
+
 const RANGE_ROWS: Record<string, RangeRow[]> = {
   C216: [
     ['历史中文功能', 'v0.2.3', '功能(搜索): 保留中文类型', '0.3.0', { bucket: ['新增功能', '保留中文类型'], feature: true, visible: true }],
@@ -2137,7 +2632,7 @@ function invalidVersions(): string {
       true,
       `非法版本 ${JSON.stringify(tag)} 应被拒绝`,
     ]),
-    [nextVersion('v1.2.3', new Map<string, string[]>()), '1.2.4', '合法版本无功能时应升修订版本'],
+    [nextVersion('v1.2.3', new Map([['其他变更', ['docs']]])), '1.2.4', '非空且无功能时应升修订版本'],
     [nextVersion('-', new Map<string, string[]>()), '0.0.1', '首个版本无功能时应为 0.0.1'],
     [latest, 'v1.2.3', 'latestTag 应忽略非法版本标签'],
   ]);
@@ -2652,6 +3147,12 @@ const CASES: Case[] = [
     async () => {
       const checkText = await readFile(join(ROOT, WORKFLOWS, 'check.yml'), 'utf8');
       const publishText = await readFile(join(ROOT, WORKFLOWS, 'publish.yml'), 'utf8');
+      const extraWriter = publishText.replace(
+        '  verify:',
+        '  extra:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - run: true\n  verify:',
+      );
+      if (extraWriter === publishText || !doesThrow(() => checkWorkflowAccess({ file: `${WORKFLOWS}/publish.yml`, text: extraWriter })))
+        throw new Error('publish.yml extra job must not receive contents: write');
       const brace = (text: string): string => text.replace(/\$([A-Z][A-Z0-9_]*)\b/gu, (_match: string, key: string) => '${' + key + '}');
       for (const [checks, publish] of [
         [checkText, publishText],
@@ -2661,7 +3162,7 @@ const CASES: Case[] = [
         if (problems.length > 0) throw new Error(problems.join(' | '));
         checkReleaseRegressions(checks, publish);
       }
-      return 'workflows isolate checkout credentials, give only the tag step a GitHub Git helper, check the packed tarball without credentials, and keep release assets in runner.temp';
+      return 'workflows isolate checkout credentials, keep verify read-only and fail-closed, reject extra write jobs, check the packed tarball without credentials, and keep release assets in runner.temp';
     },
   ],
   [
@@ -2670,12 +3171,18 @@ const CASES: Case[] = [
       const plan = withRepo({ tag: 'v1.2.3', messages: ['feat(search): 预览发布说明'] }, ({ cwd, head }) =>
         planned({ cwd, head }, 'latest', 'push', 'false'),
       );
+      const existing = withRepo({ tag: 'v1.2.3', messages: [] }, ({ cwd, head }) =>
+        planned({ cwd, head }, 'latest', 'workflow_dispatch', 'true'),
+      );
       checkAll([
         [plan.prev, 'v1.2.3', 'push preview prev'],
         [plan.version, '1.3.0', 'push preview version'],
         [plan.action === 'release', false, 'push preview must not release'],
+        [existing.prev, 'v1.2.3', 'existing tag prev'],
+        [existing.version, '1.2.3', 'zero commits keep the current version'],
+        [existing.action, 'skip', 'existing tag must not release again'],
       ]);
-      return 'push false plan previews prev and version from the repository head without releasing';
+      return 'push preview computes the next version without releasing; existing-tag publish=true keeps the current version and skips';
     },
   ],
   [
@@ -2696,6 +3203,173 @@ const CASES: Case[] = [
         if (/\.mjs\b/u.test(result.text)) throw new Error(`${result.file} must not reference migrated .mjs tooling`);
       }
       return 'CI compiles TypeScript tools first and invokes compiled script entrypoints';
+    },
+  ],
+  [
+    'C234',
+    async () => {
+      type PublishedFixture = ReturnType<typeof createPublishedFixture>;
+      const run = (fixture: PublishedFixture, attempts = 1, delays: number[] = []) =>
+        verifyPublished({
+          repository: fixture.repository,
+          packageName: fixture.packageName,
+          tag: fixture.tag,
+          sha: fixture.sha,
+          version: fixture.version,
+          token: 'synthetic-token',
+          fetchImpl: fixture.fetchImpl,
+          attempts,
+          delayMs: 7,
+          sleep: async (milliseconds) => {
+            delays.push(milliseconds);
+          },
+          log: () => {},
+        });
+      const reject = async (label: string, fixture: PublishedFixture): Promise<PublishedFixture> => {
+        await assert.rejects(() => run(fixture), Error, label);
+        return fixture;
+      };
+      const fixture = createPublishedFixture();
+      const result = await run(fixture);
+      assert.equal(result.version, fixture.version);
+      assert.equal(result.tarballSha256, fixture.tarballSha256);
+      assert.equal(result.npmLatest, fixture.version);
+      assert.ok(fixture.requests.some((request) => request.url === 'https://registry.npmjs.org/%40example%2Fdsh-reach'));
+      for (const request of fixture.requests) {
+        assert.equal(request.redirect, 'manual');
+        assert.equal(request.authorization, new URL(request.url).hostname === 'api.github.com' ? 'Bearer synthetic-token' : null);
+      }
+      const retry = createPublishedFixture();
+      retry.state.notReady = 1;
+      const delays: number[] = [];
+      await run(retry, 2, delays);
+      assert.deepEqual(delays, [7]);
+      const exhausted = createPublishedFixture();
+      exhausted.state.notReady = 3;
+      await assert.rejects(() => run(exhausted, 2));
+      const budgeted = createPublishedFixture();
+      budgeted.state.notReady = 1;
+      let clock = 0;
+      const budgetDelays: number[] = [];
+      const budgetFetch = async (url: URL, init: RequestInit): Promise<Response> => {
+        const response = await budgeted.fetchImpl(url, init);
+        clock = 10 * 60_000 + 1;
+        return response;
+      };
+      await assert.rejects(
+        () =>
+          verifyPublished({
+            repository: budgeted.repository,
+            packageName: budgeted.packageName,
+            tag: budgeted.tag,
+            sha: budgeted.sha,
+            version: budgeted.version,
+            token: 'synthetic-token',
+            fetchImpl: budgetFetch,
+            attempts: 2,
+            delayMs: 0,
+            now: () => clock,
+            sleep: async (milliseconds) => {
+              budgetDelays.push(milliseconds);
+            },
+            log: () => {},
+          }),
+        /budget exhausted/u,
+      );
+      assert.equal(budgeted.requests.length, 1);
+      assert.deepEqual(budgetDelays, []);
+      const simpleCases: Array<[string, Partial<PublishedFixture['state']>]> = [
+        ['wrong tag', { refSha: 'b'.repeat(40) }],
+        ['draft release', { draft: true }],
+        ['missing npm version', { npmVersionVisible: false }],
+        ['wrong npm latest', { npmLatest: '1.2.2' }],
+        ['wrong npm version', { npmVersion: '1.2.4' }],
+        ['unscoped npm package', { npmName: 'dsh-reach' }],
+        ['other package path', { npmTarballUrl: 'https://registry.npmjs.org/@other/dsh-reach/-/dsh-reach-1.2.3.tgz' }],
+        ['dot segment path', { npmTarballUrl: 'https://registry.npmjs.org/evil/../@example/dsh-reach/-/dsh-reach-1.2.3.tgz' }],
+        ['untrusted npm url', { npmTarballUrl: 'https://evil.example/dsh-reach-1.2.3.tgz' }],
+        ['untrusted release redirect', { redirect: 'https://evil.example/release.tgz' }],
+      ];
+      for (const [label, changes] of simpleCases) {
+        const candidate = createPublishedFixture();
+        Object.assign(candidate.state, changes);
+        await reject(label, candidate);
+        assert.equal(
+          candidate.requests.some((request) => request.url.includes('evil.example') || request.url.endsWith('/dsh-reach-1.2.3.tgz')),
+          false,
+          label,
+        );
+      }
+      const setChecksums = (fixture: PublishedFixture, text: string): void => {
+        fixture.state.checksumsText = text;
+        const checksumsAsset = fixture.state.assets.find((entry) => entry.name === 'SHA256SUMS');
+        assert.ok(checksumsAsset);
+        checksumsAsset.size = Buffer.byteLength(text);
+        checksumsAsset.digest = syntheticDigest(Buffer.from(text));
+      };
+      const checksum = createPublishedFixture();
+      setChecksums(checksum, `${checksum.tarballSha256}  wrong-name.tgz\n`);
+      await assert.rejects(() => run(checksum));
+      const checksumDigest = createPublishedFixture();
+      const checksumsAsset = checksumDigest.state.assets.find((entry) => entry.name === 'SHA256SUMS');
+      assert.ok(checksumsAsset);
+      checksumsAsset.digest = `sha256:${'0'.repeat(64)}`;
+      await assert.rejects(() => run(checksumDigest));
+      const oversized = createPublishedFixture();
+      oversized.state.checksumsChunks.push(new Uint8Array(600 * 1024), new Uint8Array(600 * 1024));
+      await assert.rejects(() => run(oversized), /exceeds 1048576 bytes/u);
+      assert.equal(oversized.state.checksumsCancelled, true, 'oversized checksums stream must be cancelled');
+      const cancelFailure = createPublishedFixture();
+      cancelFailure.state.checksumsChunks.push(new Uint8Array(600 * 1024), new Uint8Array(600 * 1024));
+      cancelFailure.state.checksumsCancelThrows = true;
+      await assert.rejects(() => run(cancelFailure), /exceeds 1048576 bytes/u);
+      assert.equal(cancelFailure.state.checksumsCancelled, true, 'cancel failure must still report the size error');
+      const chunked = createPublishedFixture();
+      const checksumsBytes = Buffer.from(chunked.state.checksumsText);
+      chunked.state.checksumsChunks.push(checksumsBytes.subarray(0, 20), checksumsBytes.subarray(20));
+      let hangGuard: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          run(chunked),
+          new Promise<never>((_resolve, reject) => {
+            hangGuard = setTimeout(() => reject(new Error('chunked checksums stream must close after the last chunk')), 5_000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(hangGuard);
+      }
+      assert.equal(chunked.state.checksumsCancelled, false, 'within-limit chunks must complete without cancellation');
+      const digest = createPublishedFixture();
+      const asset = digest.state.assets.find((entry) => entry.name === digest.releaseTarballName);
+      assert.ok(asset);
+      asset.digest = `sha256:${'0'.repeat(64)}`;
+      await assert.rejects(() => run(digest));
+      const npmLag = createPublishedFixture();
+      npmLag.state.npmNotReady = 1;
+      const lagDelays: number[] = [];
+      await run(npmLag, 2, lagDelays);
+      assert.deepEqual(lagDelays, [7]);
+      assert.equal(npmLag.requests.filter((request) => request.url.includes('/releases/assets/')).length, 2);
+      const encoded = createPublishedFixture();
+      encoded.state.npmTarballUrl = 'https://registry.npmjs.org/%40example%2Fdsh-reach/-/dsh-reach-1.2.3.tgz';
+      const encodedResult = await run(encoded);
+      assert.equal(encodedResult.version, encoded.version);
+      const multiple = createPublishedFixture();
+      multiple.state.assets.push({
+        id: 15,
+        name: 'extra-1.2.3.tgz',
+        size: multiple.tarball.length,
+        digest: `sha256:${multiple.tarballSha256}`,
+        state: 'uploaded',
+      });
+      await reject('multiple tarballs', multiple);
+      const bytes = createPublishedFixture();
+      const wrong = Buffer.from('different-package');
+      bytes.state.npmTarball = wrong;
+      bytes.state.npmIntegrity = syntheticIntegrity(wrong);
+      bytes.state.npmShasum = syntheticShasum(wrong);
+      await reject('npm tarball bytes differ', bytes);
+      return 'published verification binds tag, release assets, scoped npm name, latest version and tarball bytes, retries propagation and rejects mismatches before credential exposure';
     },
   ],
 ];

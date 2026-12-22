@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { rejects } from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -157,13 +158,67 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
   });
 }
 
-async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs: number, message: string): Promise<void> {
+async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs: number, message: string | (() => string)): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await condition()) return;
     await delay(25);
   }
-  ok(await condition(), message);
+  ok(await condition(), typeof message === 'function' ? message() : message);
+}
+
+type LedgerWaitPhase = 'before-running' | 'identity';
+
+function ledgerWaitDiagnostic(phase: LedgerWaitPhase, attempt: LedgerAttempt | undefined, expectedPid?: number): string {
+  const status = attempt?.status;
+  const knownStatuses: ReadonlySet<string> = new Set(['running', 'passed', 'failed', 'interrupted']);
+  let safeStatus = 'other';
+  if (status === undefined) {
+    safeStatus = 'missing';
+  } else if (knownStatuses.has(status)) {
+    safeStatus = status;
+  }
+  const exitCode = attempt?.exitCode ?? null;
+  const diagnostic = `running 记录等待失败：phase=${phase}; status=${safeStatus}; exitCode=${exitCode ?? 'null'}; timedOut=${
+    attempt?.timedOut ?? false
+  }`;
+  return attempt === undefined || expectedPid === undefined ? diagnostic : `${diagnostic}; pidSame=${attempt.pid === expectedPid}`;
+}
+
+function ledgerAttemptState(
+  attempt: LedgerAttempt | undefined,
+  phase: LedgerWaitPhase,
+  expectedPid?: number,
+): 'waiting' | 'ready' | 'failed' {
+  if (attempt === undefined) return 'waiting';
+  if (expectedPid !== undefined && attempt.pid !== expectedPid) return 'failed';
+  if (attempt.status !== 'running') return 'failed';
+  if (attempt.pid === null) return 'waiting';
+  if (phase === 'before-running') return 'ready';
+  return typeof attempt.pidStartedAt === 'string' && attempt.pidStartedAt !== '' ? 'ready' : 'waiting';
+}
+
+async function waitForLedgerAttempt(
+  readAttempt: () => Promise<LedgerAttempt | undefined>,
+  phase: LedgerWaitPhase,
+  timeoutMs: number,
+  expectedPid?: number,
+): Promise<LedgerAttempt> {
+  let latest: LedgerAttempt | undefined;
+  const diagnostic = () => ledgerWaitDiagnostic(phase, latest, expectedPid);
+  await waitFor(
+    async () => {
+      latest = await readAttempt();
+      const state = ledgerAttemptState(latest, phase, expectedPid);
+      if (state === 'failed') throw new Error(diagnostic());
+      return state === 'ready';
+    },
+    timeoutMs,
+    diagnostic,
+  );
+  const attempt = latest;
+  ok(attempt !== undefined && ledgerAttemptState(attempt, phase, expectedPid) === 'ready', diagnostic());
+  return attempt;
 }
 
 function parseProcessPair(value: unknown): { parent: number; grandchild: number } | undefined {
@@ -499,38 +554,18 @@ registry.invariant('acceptance-run-live-concurrency', async () => {
       ready,
     ]);
     await waitFor(() => exists(ready), 15_000, '测试子进程必须先就绪');
-    let running: LedgerAttempt | undefined;
-    for (let index = 0; index < 100; index += 1) {
-      if (await exists(ledgerPath(ledgerDir, claim))) {
-        const current = await readLedger(ledgerDir, claim);
-        if (current.attempts[0]?.status === 'running' && current.attempts[0].pid !== null) {
-          running = current.attempts[0];
-          break;
-        }
-      }
-      await delay(25);
-    }
-    ok(running !== undefined && running.pid !== null, '应观察到 running 记录');
-    const observed = running;
-    await waitFor(
-      async () => {
-        const current = await readLedger(ledgerDir, claim);
-        const attempt = current.attempts[0];
-        return (
-          attempt?.status === 'running' &&
-          attempt.pid === observed.pid &&
-          typeof attempt.pidStartedAt === 'string' &&
-          attempt.pidStartedAt !== ''
-        );
-      },
-      20_000,
-      'running 记录必须在子进程存活期间补齐启动身份',
-    );
-    const identified = (await readLedger(ledgerDir, claim)).attempts[0];
-    ok(identified !== undefined, '应保留 running 记录');
-    ok(identified.pid !== null && identified.pid > 0, 'running 记录必须保留有效 PID');
-    const observedPid = identified.pid;
+    const readCurrentAttempt = async (): Promise<LedgerAttempt | undefined> => {
+      if (!(await exists(ledgerPath(ledgerDir, claim)))) return undefined;
+      return (await readLedger(ledgerDir, claim)).attempts[0];
+    };
+    const running = await waitForLedgerAttempt(readCurrentAttempt, 'before-running', 2_500);
+    const expectedPid = running.pid;
+    ok(expectedPid !== null, 'running 记录必须保留有效 PID');
+    const identified = await waitForLedgerAttempt(readCurrentAttempt, 'identity', 20_000, expectedPid);
+    equal(identified.pid, expectedPid, '身份快照必须保留原 running PID');
     ok(typeof identified.pidStartedAt === 'string' && identified.pidStartedAt !== '', 'running 记录必须保存子进程启动身份');
+    ok(identified.pid !== null && identified.pid > 0, '身份快照必须保留有效 PID');
+    const observedPid = identified.pid;
     ok(processAlive(observedPid), '核实身份时测试子进程必须仍在运行');
     equal(await processStartedAt(observedPid), identified.pidStartedAt, 'running 记录的启动身份必须与当前子进程一致');
     ok(processAlive(observedPid), '第二次身份查询前测试子进程必须仍在运行');
@@ -545,7 +580,7 @@ registry.invariant('acceptance-run-live-concurrency', async () => {
     equal(await exists(marker), false, '并发被拒绝时不得启动子命令');
     let killed = false;
     try {
-      process.kill(running.pid, 'SIGKILL');
+      process.kill(observedPid, 'SIGKILL');
       killed = true;
     } catch {
       killed = false;
@@ -560,6 +595,108 @@ registry.invariant('acceptance-run-live-concurrency', async () => {
     if (first !== undefined) await withTimeout(first, 25_000, '清理时等待首个运行进程').catch(() => undefined);
     await rm(work, { recursive: true, force: true });
   }
+});
+
+registry.invariant('acceptance-run-identity-wait-states', async () => {
+  const baseAttempt: LedgerAttempt = {
+    attempt: 1,
+    pid: 41,
+    startedAt: '2026-12-22T00:00:00.000Z',
+    endedAt: null,
+    exitCode: null,
+    timedOut: false,
+    status: 'running',
+    logBasename: 'private-log-basename',
+  };
+  const writingAttempt: LedgerAttempt = { ...baseAttempt };
+  const readyAttempt: LedgerAttempt = { ...baseAttempt, pidStartedAt: 'started-identity' };
+  const failedAttempt: LedgerAttempt = { ...baseAttempt, status: 'failed', exitCode: 7 };
+  const changedAttempt: LedgerAttempt = { ...baseAttempt, pid: 42 };
+  same(ledgerAttemptState(undefined, 'before-running'), 'waiting', '缺少 running 记录时应继续等待');
+  same(ledgerAttemptState({ ...baseAttempt, pid: null }, 'before-running'), 'waiting', 'running 记录缺少 PID 时应继续等待');
+  same(ledgerAttemptState(failedAttempt, 'before-running'), 'failed', '未观察到 running 前已失败时应立即结束');
+  same(ledgerAttemptState(writingAttempt, 'identity', 41), 'waiting', '身份仍在写入时应继续等待');
+  same(ledgerAttemptState(readyAttempt, 'identity', 41), 'ready', '身份已写入时应就绪');
+  same(ledgerAttemptState(failedAttempt, 'identity', 41), 'failed', '身份阶段提前失败时应立即结束');
+  same(ledgerAttemptState(changedAttempt, 'identity', 41), 'failed', '身份阶段换 PID 时应立即结束');
+
+  let readyReads = 0;
+  const ready = await waitForLedgerAttempt(
+    async () => {
+      readyReads += 1;
+      return readyAttempt;
+    },
+    'identity',
+    100,
+    41,
+  );
+  equal(readyReads, 1, '身份已就绪应一次读取后返回');
+  equal(ready.pidStartedAt, 'started-identity', '应返回已核对的身份快照');
+
+  const expectFailure = async (
+    attempt: LedgerAttempt | undefined,
+    phase: LedgerWaitPhase,
+    expectedMessage: string,
+    timeoutMs = 100,
+  ): Promise<void> => {
+    let reads = 0;
+    await rejects(
+      waitForLedgerAttempt(
+        async () => {
+          reads += 1;
+          return attempt;
+        },
+        phase,
+        timeoutMs,
+        phase === 'identity' ? 41 : undefined,
+      ),
+      { message: expectedMessage },
+    );
+    equal(reads, 1, '等待失败应一次读取后立即报告');
+  };
+
+  await expectFailure(
+    failedAttempt,
+    'identity',
+    'running 记录等待失败：phase=identity; status=failed; exitCode=7; timedOut=false; pidSame=true',
+  );
+  await expectFailure(
+    changedAttempt,
+    'identity',
+    'running 记录等待失败：phase=identity; status=running; exitCode=null; timedOut=false; pidSame=false',
+  );
+  await expectFailure(
+    failedAttempt,
+    'before-running',
+    'running 记录等待失败：phase=before-running; status=failed; exitCode=7; timedOut=false',
+  );
+  await expectFailure(
+    writingAttempt,
+    'identity',
+    'running 记录等待失败：phase=identity; status=running; exitCode=null; timedOut=false; pidSame=true',
+    0,
+  );
+  await expectFailure(undefined, 'identity', 'running 记录等待失败：phase=identity; status=missing; exitCode=null; timedOut=false', 0);
+  await expectFailure(
+    { ...failedAttempt, timedOut: true },
+    'identity',
+    'running 记录等待失败：phase=identity; status=failed; exitCode=7; timedOut=true; pidSame=true',
+  );
+  await expectFailure(
+    { ...baseAttempt, status: 'passed', exitCode: 0 },
+    'identity',
+    'running 记录等待失败：phase=identity; status=passed; exitCode=0; timedOut=false; pidSame=true',
+  );
+  await expectFailure(
+    { ...baseAttempt, status: 'interrupted', endedAt: '2026-12-22T00:00:01.000Z' },
+    'identity',
+    'running 记录等待失败：phase=identity; status=interrupted; exitCode=null; timedOut=false; pidSame=true',
+  );
+  await expectFailure(
+    { ...baseAttempt, status: 'private-status' },
+    'identity',
+    'running 记录等待失败：phase=identity; status=other; exitCode=null; timedOut=false; pidSame=true',
+  );
 });
 
 registry.invariant('acceptance-run-interrupted', async () => {

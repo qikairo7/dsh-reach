@@ -30,6 +30,7 @@ DSH-Reach 是 DeepSeek Harness 的统一互联网访问层，宿主只保留 `we
 - 结构与影响。[架构](.agents/skills/dsh-reach-architect/SKILL.md)用于功能结构、判断规则、状态归属和依赖方向，[影响分析](.agents/skills/dsh-reach-impact/SKILL.md)用于拟议变更、diff 后果、隐藏影响和事实反例。
 - 实现与表达。[开发](.agents/skills/dsh-reach-development/SKILL.md)用于 provider、设置、凭据、云端策略和宿主接线，[Agent 体验](.agents/skills/dsh-reach-agent-experience/SKILL.md)用于模型可见工具契约，[文字编辑](.agents/skills/dsh-reach-prose/SKILL.md)用于不改语义的措辞，[文档](.agents/skills/dsh-reach-docs/SKILL.md)用于公开文档语义与结构，[精简](.agents/skills/dsh-reach-simplify/SKILL.md)只在明确要求精简时使用。
 - 验证与契约。[变更验证](.agents/skills/dsh-reach-verify/SKILL.md)用于测试、反例、Oracle、证明范围和证据复用，[真实验收](.agents/skills/dsh-reach-acceptance/SKILL.md)用于隔离宿主和发布包，[AEL](.agents/skills/dsh-reach-ael/SKILL.md)只用于建立、修改或审查 AEL 契约、绑定与 `pin`。
+- 发布。[发布核对](.agents/skills/dsh-reach-release/SKILL.md)用于版本计划、工作流、发布包与发布后核对。
 
 ## 设计与实现
 
