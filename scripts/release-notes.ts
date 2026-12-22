@@ -73,10 +73,13 @@ interface AnalyzedCommit extends ParsedMessage {
   canonicalType: string | null;
   bucket: string;
 }
-interface Analysis {
-  buckets: Map<string, string[]>;
+export interface VersionRange {
   commitCount: number;
+  buckets: ReadonlyMap<string, readonly string[]>;
   breaking: boolean;
+}
+interface Analysis extends VersionRange {
+  buckets: Map<string, string[]>;
   commits: AnalyzedCommit[];
 }
 interface ChangelogCommit {
@@ -311,15 +314,20 @@ export function nextVersion(prevTag: string, buckets: ReadonlyMap<string, readon
   if (prevTag === '-') return breaking || hasFeature(buckets) ? '0.1.0' : '0.0.1';
   const prev = parseStableTag(prevTag);
   if (prev === null) throw new Error(`无法解析上一个版本号：${prevTag}`);
-  const analyzed = BUCKET_ORDER.every((name) => buckets.has(name));
-  let commitCount = 0;
-  for (const entries of buckets.values()) commitCount += entries.length;
-  if (analyzed && commitCount === 0) return prev.version;
   const next = breaking
     ? semver.inc(prev.version, prev.major > 0 ? 'major' : 'minor')
     : semver.inc(prev.version, hasFeature(buckets) ? 'minor' : 'patch');
   if (next === null) throw new Error(`无法提升版本号：${prev.version}`);
   return next;
+}
+
+export function plannedPackageVersion(latestStableTag: string, range: VersionRange): string {
+  if (range.commitCount === 0) {
+    const stable = parseStableTag(latestStableTag);
+    if (stable === null) throw new Error(`当前没有新提交，且最新稳定标签不合法：${latestStableTag}`);
+    return stable.version;
+  }
+  return nextVersion(latestStableTag, range.buckets, range.breaking);
 }
 
 function renderAnalysis(analysis: Analysis, prevTag: string, currentVersion: string | undefined): string {
@@ -411,7 +419,7 @@ function generateArtifacts(prevTag: string, endCommit: string, currentVersion: s
   try {
     sha = resolveCommit(endCommit, process.cwd());
     analysis = analyzeRange(prevTag, sha, process.cwd());
-    const computedVersion = nextVersion(prevTag, analysis.buckets, analysis.breaking);
+    const computedVersion = plannedPackageVersion(prevTag, analysis);
     if (currentVersion === '-') currentVersion = computedVersion;
   } catch (error) {
     fail(errorMessage(error));

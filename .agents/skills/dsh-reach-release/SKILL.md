@@ -20,11 +20,13 @@ description: "核对 DSH-Reach 的 PR 产物、精确提交、发布授权、实
 - 版本源是根 `package.json` 的 `version`。先按 release preview 更新并运行 `pnpm check:version`，再按 [CONTRIBUTING.md 的完成门](../../../CONTRIBUTING.md#完成门)运行 `pnpm check` 与严格 `pnpm e2e`。
 - 发布只走手动 `workflow_dispatch`，从当前 `main` 的精确提交发起，并确认该提交最新 `.github/workflows/check.yml` push run 为 `completed:success`。只有 `publish=true` 才创建 tag、GitHub Release 并发布 npm。`publish=false` 只做 dry-run 打包检查。
 - 实际包检查运行 `pnpm check:dshq`，或对指定 tarball 运行 `pnpm check:dshq --tarball <package.tgz>`。门禁使用 `@dshq/cli` 的 `mock` 与 `best-effort` 隔离，`compatibility` 仍为 `untested`，不能替代真实 DSH 宿主验收。
-- 发布工作流位于 `.github/workflows/publish.yml`，打包、校验脚本和版本计划分别见 `scripts/publish-release.ts`、`scripts/verify-dshq.ts`、`scripts/release-notes.ts`。
+- `.github/workflows/publish.yml` 负责构建和打包。`scripts/publish-release.ts` 生成发布计划、执行预检和创建发布，`scripts/release-notes.ts` 计算版本并生成发布说明与工程日志，`scripts/verify-dshq.ts` 检查实际包。
 
 ## 发布后核验
 
-正式发布任务使用 `publish` 环境。可对已发布版本运行只读核验，替换下方仓库、版本和完整提交号。
+发布任务使用 `publish` 环境。预演通过 [`environment.deployment`](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/deploy-to-environment) 关闭部署记录。正式发布成功后，独立任务用只读权限核验结果。
+
+手动核验时，先确认当前目录是对应发布提交的仓库根目录，`package.json` 中的包名与版本和目标一致。核验脚本从这里读取包名，版本不匹配会停止。替换下方仓库、版本和完整提交号。
 
 ```bash
 node --import tsx scripts/verify-published.ts <owner/repo> v<版本> <完整提交号> <版本>

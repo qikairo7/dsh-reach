@@ -6,17 +6,13 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import semver, { type SemVer } from 'semver';
 import { runChecks, type CheckEntry } from './gates-lib.ts';
-import { analyzeRange, nextVersion, parseStableTag } from './release-notes.ts';
+import { analyzeRange, plannedPackageVersion } from './release-notes.ts';
 import { latestTag } from './publish-release.ts';
+
+export { plannedPackageVersion, type VersionRange } from './release-notes.ts';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const USAGE = 'usage: node scripts/check-package-version.js [expectedVersion]';
-
-export interface VersionRange {
-  commitCount: number;
-  buckets: ReadonlyMap<string, readonly string[]>;
-  breaking: boolean;
-}
 
 export interface PackageVersionResult {
   packageVersion: string;
@@ -42,15 +38,6 @@ export function packageVersionFromManifest(manifest: unknown): string {
   const version = manifest.version;
   if (typeof version !== 'string' || version.trim() === '') throw new Error('package.json version 必须是非空字符串');
   return version;
-}
-
-export function plannedPackageVersion(latestStableTag: string, range: VersionRange): string {
-  if (range.commitCount === 0) {
-    const stable = parseStableTag(latestStableTag);
-    if (stable === null) throw new Error(`当前没有新提交，且最新稳定标签不合法：${latestStableTag}`);
-    return stable.version;
-  }
-  return nextVersion(latestStableTag, range.buckets, range.breaking);
 }
 
 export function assertPackageVersionSource(packageVersion: string, plannedVersion: string, workflowVersion?: string): void {

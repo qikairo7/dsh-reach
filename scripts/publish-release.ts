@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import semver from 'semver';
 
-import { analyzeRange, hasFeature, hasUserVisible, nextVersion, parseStableTag } from './release-notes.ts';
+import { analyzeRange, hasFeature, hasUserVisible, parseStableTag, plannedPackageVersion } from './release-notes.ts';
 
 const COMPILED = import.meta.url.endsWith('.js');
 const SCRIPT_EXT = COMPILED ? '.js' : '.ts';
@@ -230,10 +230,11 @@ export function latestTag(cwd: string, sha: string): string {
 export function planRelease(prevArg: string, sha: string, eventName: string, publishInput: unknown): ReleasePlan {
   if (eventName === 'schedule' || String(publishInput) === 'true') assertCompleteHistory(process.cwd());
   const prev = prevArg === 'latest' ? latestTag(process.cwd(), sha) : prevArg;
-  const { buckets, commitCount, breaking } = analyzeRange(prev, sha);
+  const range = analyzeRange(prev, sha);
+  const { buckets, commitCount, breaking } = range;
   const feature = hasFeature(buckets);
   const visible = hasUserVisible(buckets, breaking);
-  const version = nextVersion(prev, buckets, breaking);
+  const version = plannedPackageVersion(prev, range);
   let action: ReleasePlan['action'];
   let reason: string;
   if (commitCount === 0) {

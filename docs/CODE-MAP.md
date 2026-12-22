@@ -116,7 +116,7 @@
 |scripts/check-keyref-ring.ts|（无）|scripts/gates-lib.ts、scripts/helpers/fake-provider.ts、src/catalog.ts、src/credentials.ts、src/errors.ts、src/index.ts、src/keyring.ts、src/providerRunner.ts、src/settings.ts|
 |scripts/check-no-comments.ts|scanText、scanYamlText|scripts/gates-lib.ts、scripts/module-syntax.ts|
 |scripts/check-orphan-exports.ts|（无）|scripts/gates-lib.ts|
-|scripts/check-package-version.ts|VersionRange、PackageVersionResult、packageVersionFromManifest、plannedPackageVersion、assertPackageVersionSource、verifyRepositoryPackageVersion|scripts/gates-lib.ts、scripts/publish-release.ts、scripts/release-notes.ts|
+|scripts/check-package-version.ts|plannedPackageVersion、VersionRange、PackageVersionResult、packageVersionFromManifest、assertPackageVersionSource、verifyRepositoryPackageVersion|scripts/gates-lib.ts、scripts/publish-release.ts、scripts/release-notes.ts|
 |scripts/check-provider-types.ts|providerTypeProblems、doubleCastProblems|scripts/gates-lib.ts、scripts/module-syntax.ts|
 |scripts/check-release-preflight.ts|（无）|scripts/gates-lib.ts|
 |scripts/check-settings-spec.ts|（无）|e2e/contracts/helpers/ui-cases.ts、scripts/gates-lib.ts、src/errors.ts、src/index.ts、src/quotaStore.ts、src/settings.ts|
@@ -138,7 +138,7 @@
 |scripts/pr-artifacts/render.mjs|render|（无）|
 |scripts/pr-artifacts/review.mjs|（无）|（无）|
 |scripts/publish-release.ts|tagTarget、ensureTag、releaseExists、upsertRelease、latestTag、planRelease|scripts/release-notes.ts|
-|scripts/release-notes.ts|BUCKET_ORDER、TYPE_TO_BUCKET、parseStableTag、bucketOf、validateCommit、entryLines、analyzeRange、hasFeature、hasUserVisible、nextVersion|e2e/lib/redaction-rules.ts|
+|scripts/release-notes.ts|BUCKET_ORDER、TYPE_TO_BUCKET、VersionRange、parseStableTag、bucketOf、validateCommit、entryLines、analyzeRange、hasFeature、hasUserVisible、nextVersion、plannedPackageVersion|e2e/lib/redaction-rules.ts|
 |scripts/verify-dshq.ts|（无）|（无）|
 |scripts/verify-live.ts|（无）|scripts/verify-live/shared.ts|
 |scripts/verify-live/features.ts|FEATURES、default|（无）|

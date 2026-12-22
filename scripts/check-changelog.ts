@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runChecks, type CheckEntry } from './gates-lib.ts';
-import { analyzeRange, nextVersion } from './release-notes.ts';
+import { analyzeRange, nextVersion, plannedPackageVersion } from './release-notes.ts';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const COMPILED = import.meta.url.endsWith('.js');
@@ -219,11 +219,16 @@ const CASES: CheckEntry[] = [
         const [head] = history('v2.3.4', ['chore: 准备空范围\n\n说明基础提交。']);
         const empty = analyzeRange('v2.3.4', head, cwd);
         assert.equal(empty.commitCount, 0);
-        assert.equal(nextVersion('v2.3.4', empty.buckets), '2.3.4');
+        assert.equal(plannedPackageVersion('v2.3.4', empty), '2.3.4');
+        assert.equal(plannedPackageVersion('v2.3.4', { ...empty, commitCount: 1 }), '2.3.5');
+        assert.equal(plannedPackageVersion('v2.3.4', { ...empty, commitCount: 1, breaking: true }), '3.0.0');
         assert.equal(nextVersion('v2.3.4', new Map([['其他变更', ['docs']]])), '2.3.5');
         assert.equal(nextVersion('v2.3.4', new Map([['新增功能', ['feat']]])), '2.4.0');
         assert.equal(nextVersion('-', new Map<string, string[]>()), '0.0.1');
         const out = join(root, 'empty-artifacts');
+        mustRun(runCli(cwd, env, ['generate', 'v2.3.4', head, '-', out]), '空范围自动版本');
+        const automatic: ChangelogPayload = JSON.parse(readArtifacts(out)['engineering-changelog.json']);
+        assert.deepEqual(automatic, { version: '2.3.4', prev: 'v2.3.4', sha: head, commits: [] });
         mustRun(runCli(cwd, env, ['generate', 'v2.3.4', head, '2.3.5', out]), '空范围 generate');
         const artifacts = readArtifacts(out);
         const payload: ChangelogPayload = JSON.parse(artifacts['engineering-changelog.json']);
