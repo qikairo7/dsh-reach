@@ -49,16 +49,18 @@ invariant('attempt-limits', async () => {
 });
 
 const mutations = [
-  ['configuredLimit', 'fallbacks === 0 ? 1 : 2', 'fallbacks === 0 ? 2 : 2'],
+  ['configuredLimit', 'fallbacks === 0 ? 1 : 2', 'fallbacks === 0 ? 2 : 2', 'fast-search'],
+  ['configuredLimit', 'sources > 3 ? 3 : sources', 'sources > 3 ? 4 : sources', 'cloud-fetch'],
+  ['configuredLimit', 'status === 401 ? 2 : limit', 'status === 403 ? 2 : limit', 'cloud-auth'],
   ['dispatchedOnly', 'dispatched ? attempts + 1 : attempts', 'attempts'],
   ['neverOverspend', 'attempts < limit', 'attempts < limit || attempts === 2'],
   ['noDispatchAfterRejection', 'hasFailure && !dispatched', 'false'],
   ['onlyFastPrefers', "mode === 'fast' && eligible", 'eligible'],
 ];
-for (const [rule, original, wrong] of mutations) {
-  invariant('counterexample-' + rule, async () => {
+for (const [rule, original, wrong, name = rule] of mutations) {
+  invariant('counterexample-' + name, async () => {
     const mutant = implementation.replace(original, wrong);
-    ok(mutant !== implementation, 'mutation no longer applies: ' + rule);
+    ok(mutant !== implementation, 'mutation no longer applies: ' + name);
     const result = await explore(mutant);
     equal(result.status, 'invariant-violation', 'the mutant must fail');
     equal(result.violation?.name, rule, 'wrong counterexample');

@@ -39,7 +39,7 @@ for (const policy of policies) {
     ok(typeof limit === 'function', 'missing Wasm limit');
     equal(policy.cases.length, policy.id === 'fast-search' ? 6 : 66, 'incomplete input table');
     for (const { name, inputs, expected } of policy.cases) {
-      const args = Object.values(inputs);
+      const args = 'fallbacks' in inputs ? [inputs.fallbacks] : [inputs.available, inputs.mode, inputs.sources];
       equal(policy.run(args), expected.attempts, policy.id + ' TypeScript ' + name);
       equal(limit(...args), expected.attempts, policy.id + ' Wasm ' + name);
     }

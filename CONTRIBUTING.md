@@ -31,7 +31,9 @@ pnpm check
 
 ### 搜索和抓取的请求次数
 
-`pnpm check:tla` 使用 [TLA-ts](https://tla-ts.com/llms.txt) 编译有限状态模型和实际策略函数。检查配置、跳过计数、拒绝后停止、尝试上限和首选范围，并用五个错误实现检验断言。离线检查也会将独立预期逐项对照 TypeScript 和 Wasm。另装 Zero 与 Z3 后可运行 `pnpm prove:zero`，证明范围和工具版本见[机器码验证](proofs/zero/README.md)。
+`pnpm check:tla` 使用 [TLA-ts](https://tla-ts.com/llms.txt) 编译有限状态模型和实际策略函数。它检查上限配置、派发计数、请求是否超限、安全拒绝后是否停止和首选来源的作用范围。七个错误实现覆盖这五条规则。
+
+`pnpm check` 自动运行上述检查和[输入对照](e2e/contracts/check-zero.ts)，逐项比较独立预期、TypeScript 和 Wasm 的结果。安装 Zero 与 Z3 后，运行 `pnpm prove:zero` 可先做同一组对照，再验证机器码。证明范围和工具版本见[机器码验证](proofs/zero/README.md)。
 
 ### 按工单交付
 

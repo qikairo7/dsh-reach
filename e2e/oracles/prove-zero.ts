@@ -11,12 +11,20 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function zero(action: string, target: string, spec: string, args: string[], refute = false) {
+function runZero(action: string, target: string, spec: string, args: string[]) {
   const result = spawnSync(process.env.ZERO_BIN ?? 'zero', ['--experimental=prove', action, '--target', target, '--spec', spec, ...args], {
     encoding: 'utf8',
     timeout: 60000,
   });
+  if (result.error && 'code' in result.error && result.error.code === 'ENOENT') {
+    throw new Error('未找到 Zero。请安装 Zero 并将它加入 PATH，或用 ZERO_BIN 指定可执行文件。', { cause: result.error });
+  }
   if (result.error) throw result.error;
+  return result;
+}
+
+function zero(action: string, target: string, spec: string, args: string[], refute = false) {
+  const result = runZero(action, target, spec, args);
   assert.equal(result.status, refute ? 1 : 0, result.stderr || result.stdout.slice(0, 500));
   const output: unknown = JSON.parse(result.stdout);
   assert(record(output));
@@ -26,11 +34,7 @@ function zero(action: string, target: string, spec: string, args: string[], refu
 }
 
 function verifyIntent(id: string, target: string, spec: string) {
-  const result = spawnSync(process.env.ZERO_BIN ?? 'zero', ['--experimental=prove', 'spec-fmt', '--target', target, '--spec', spec], {
-    encoding: 'utf8',
-    timeout: 60000,
-  });
-  if (result.error) throw result.error;
+  const result = runZero('spec-fmt', target, spec, []);
   assert.equal(result.status, 0, result.stderr);
   const expected = [
     'spec (zerolang-spec-v1)',
@@ -73,6 +77,13 @@ function prove(target: string, spec: string, hex: string, refute = false) {
   console.log(hex.split(/[\\/]/u).at(-1), receipt.verdict, 'solver=z3', 'mode=functional');
 }
 
+const mutations = new Map([
+  ['fast-search:wasm32', ['41 02 20', '41 03 20']],
+  ['fast-search:linux-x86_64', ['0f 95 c0', '0f 94 c0']],
+  ['cloud-fetch:wasm32', ['41 03 20 02', '41 04 20 02']],
+  ['cloud-fetch:linux-x86_64', ['b8 03 00', 'b8 04 00']],
+]);
+
 const directory = mkdtempSync(join(tmpdir(), 'dsh-reach-zero-'));
 try {
   for (const policy of policies) {
@@ -105,14 +116,9 @@ try {
       assert(failures.every((failure: unknown) => record(failure) && failure.code === 'ensures-failed'));
       const path = join(folder, target + '.hex');
       prove(target, spec, path);
-      const [before, after] =
-        policy.id === 'fast-search'
-          ? target === 'wasm32'
-            ? ['41 02 20', '41 03 20']
-            : ['0f 95 c0', '0f 94 c0']
-          : target === 'wasm32'
-            ? ['41 03 20 02', '41 04 20 02']
-            : ['b8 03 00', 'b8 04 00'];
+      const mutation = mutations.get(policy.id + ':' + target);
+      assert(mutation, 'missing mutation for ' + policy.id + ' ' + target);
+      const [before, after] = mutation;
       const original = readFileSync(path, 'utf8');
       const mutant = original.replace(before, after);
       assert.notEqual(mutant, original);

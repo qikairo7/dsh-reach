@@ -1,6 +1,13 @@
 import { cloudFetchLimit, fastSearchLimit } from '../../src/attemptPolicy.ts';
 
-const fast = [1, 2, 2, 2, 2, 2].map((attempts, fallbacks) => ({
+const fast = [
+  [0, 1],
+  [1, 2],
+  [2, 2],
+  [3, 2],
+  [4, 2],
+  [5, 2],
+].map(([fallbacks, attempts]) => ({
   name: 'fallbacks-' + fallbacks,
   inputs: { fallbacks },
   expected: { attempts },
@@ -17,7 +24,7 @@ const cloud = [0, 1].flatMap((available) =>
   modes.flatMap((label, mode) =>
     limits[mode].map((limit, sources) => ({
       name: [available, label, sources].join('-'),
-      inputs: { available, mode, sources },
+      inputs: { sources, mode, available },
       expected: { attempts: available === 1 ? limit : 0 },
     })),
   ),

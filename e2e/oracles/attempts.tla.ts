@@ -39,7 +39,12 @@ export function startFetch(
 ) {
   route = mode;
   limit = cloudFetchLimit(enabled, mode, sources);
-  expected = !enabled ? 0 : mode === 'fast' ? 1 : mode === 'auto' ? 2 : sources <= 1 ? 1 : sources === 2 ? 2 : 3;
+  if (!enabled) expected = 0;
+  else if (mode === 'fast') expected = 1;
+  else if (mode === 'auto') expected = 2;
+  else if (sources <= 1) expected = 1;
+  else if (sources === 2) expected = 2;
+  else expected = 3;
   attempts = 0;
   sent = 0;
   stopped = stopAfterCloudSkip(sensitive, false);
