@@ -1443,6 +1443,7 @@ const verifyStepExpectations: ReadonlyArray<readonly [string, StepExpectation]> 
   ['verifyPublished', { run: VERIFY_PUBLISHED_COMMAND, env: verifyEnv }],
 ];
 const VERIFY_JOB_KEYS = new Set(['needs', 'if', 'runs-on', 'timeout-minutes', 'permissions', 'steps']);
+const VERIFY_STEP_KEYS = new Set(['name', 'uses', 'with', 'shell', 'run', 'env']);
 
 function releaseWorkflowProblems(checkText: string, publishText: string): string[] {
   const problems: string[] = [];
@@ -1521,7 +1522,14 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
       } else {
         const verifySteps: WorkflowStep[] = verifyJob.steps.flatMap((item) => (isRecordValue(item) ? [item] : []));
         if (verifySteps.length !== verifyStepExpectations.length)
-          problems.push('publish.yml verify job must contain only the expected steps');
+          problems.push('publish.yml verify job must contain exactly the expected steps in order');
+        for (const [index, step] of verifySteps.entries()) {
+          const extraKeys = Object.keys(step).filter((key) => !VERIFY_STEP_KEYS.has(key));
+          if (extraKeys.length > 0)
+            problems.push(`publish.yml verify step ${index + 1} must not define unexpected keys: ${extraKeys.join(', ')}`);
+          if (step.name !== undefined && (typeof step.name !== 'string' || step.name.includes('${{')))
+            problems.push(`publish.yml verify step ${index + 1} name must be static text`);
+        }
         for (const [index, [name, expected]] of verifyStepExpectations.entries()) {
           if (!matchesStep(verifySteps[index], expected)) problems.push(`publish.yml verify step ${index + 1} must match ${name}`);
         }
@@ -1565,7 +1573,7 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
     return found;
   };
   const failures: string[] = [];
-  const verify = (label: string, mutate: (candidate: RegressionCandidate) => void, valid = false): void => {
+  const verify = (label: string, mutate: (candidate: RegressionCandidate) => void, valid = false, message?: string): void => {
     const checkJob = mutableJob(check);
     const publishJob = mutableJob(publish);
     const verifyJob = mutableJob(verifyMapping);
@@ -1595,6 +1603,8 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
       }),
     );
     if (valid !== (problems.length === 0)) failures.push(`${label}: ${valid ? problems.join(', ') : 'accepted'}`);
+    else if (message !== undefined && !problems.some((problem) => problem.includes(message)))
+      failures.push(`${label}: expected a problem mentioning ${message}, got ${problems.join(', ')}`);
   };
   const mutations: Array<[string, Record<string, unknown>]> = [
     ['env', { run: 'true', env: { NOTE: 'ael vet' } }],
@@ -1918,8 +1928,28 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
         verifyJob['timeout-minutes'] = 30;
       },
     ],
+    [
+      'verify step timeout drift',
+      ({ verifySteps }) => {
+        verifySteps[1]['timeout-minutes'] = 1;
+      },
+    ],
+    [
+      'verify step name expression',
+      ({ verifySteps }) => {
+        verifySteps[5].name = '${{ secrets.SYNTHETIC_NAME }}';
+      },
+    ],
   ];
   for (const [label, mutate] of releaseMutations) verify(label, mutate);
+  verify(
+    'verify step removed',
+    ({ verifySteps }) => {
+      verifySteps.splice(4, 1);
+    },
+    false,
+    'buildTools',
+  );
   if (failures.length) throw new Error(failures.join(' | '));
 }
 
@@ -2364,19 +2394,24 @@ function createPublishedFixture() {
       if (state.checksumsChunks.length > 0) {
         let index = 0;
         return new Response(
-          new ReadableStream<Uint8Array>({
-            pull(controller) {
-              if (index < state.checksumsChunks.length) {
+          new ReadableStream<Uint8Array>(
+            {
+              pull(controller) {
+                if (index >= state.checksumsChunks.length) {
+                  controller.close();
+                  return;
+                }
                 const chunk = state.checksumsChunks[index];
                 index += 1;
                 if (chunk !== undefined) controller.enqueue(chunk);
-              }
+              },
+              cancel() {
+                state.checksumsCancelled = true;
+                if (state.checksumsCancelThrows) throw new Error('synthetic cancel failure');
+              },
             },
-            cancel() {
-              state.checksumsCancelled = true;
-              if (state.checksumsCancelThrows) throw new Error('synthetic cancel failure');
-            },
-          }),
+            { highWaterMark: 0 },
+          ),
           { status: 200 },
         );
       }
@@ -3219,6 +3254,21 @@ const CASES: Case[] = [
       cancelFailure.state.checksumsCancelThrows = true;
       await assert.rejects(() => run(cancelFailure), /exceeds 1048576 bytes/u);
       assert.equal(cancelFailure.state.checksumsCancelled, true, 'cancel failure must still report the size error');
+      const chunked = createPublishedFixture();
+      const checksumsBytes = Buffer.from(chunked.state.checksumsText);
+      chunked.state.checksumsChunks.push(checksumsBytes.subarray(0, 20), checksumsBytes.subarray(20));
+      let hangGuard: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          run(chunked),
+          new Promise<never>((_resolve, reject) => {
+            hangGuard = setTimeout(() => reject(new Error('chunked checksums stream must close after the last chunk')), 5_000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(hangGuard);
+      }
+      assert.equal(chunked.state.checksumsCancelled, false, 'within-limit chunks must complete without cancellation');
       const digest = createPublishedFixture();
       const asset = digest.state.assets.find((entry) => entry.name === digest.releaseTarballName);
       assert.ok(asset);

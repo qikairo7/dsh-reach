@@ -255,7 +255,7 @@ function isRedirectStatus(status: number): boolean {
   return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
 }
 
-async function fetchWithTimeout(fetchImpl: VerifyFetch, url: URL, init: RequestInit, label: string): Promise<Response> {
+async function fetchOrNetworkError(fetchImpl: VerifyFetch, url: URL, init: RequestInit, label: string): Promise<Response> {
   try {
     return await fetchImpl(url, init);
   } catch (error) {
@@ -326,13 +326,13 @@ async function fetchGitHubJson(fetchImpl: VerifyFetch, path: string, token: stri
     'User-Agent': 'dsh-reach-verify-published',
   });
   if (token !== '') headers.set('Authorization', `Bearer ${token}`);
-  const response = await fetchWithTimeout(fetchImpl, githubApiUrl(path), { method: 'GET', headers, redirect: 'manual' }, label);
+  const response = await fetchOrNetworkError(fetchImpl, githubApiUrl(path), { method: 'GET', headers, redirect: 'manual' }, label);
   return parseJsonResponse(response, label);
 }
 
 async function fetchNpmJson(fetchImpl: VerifyFetch, packageName: string): Promise<unknown> {
   const headers = new Headers({ Accept: 'application/json', 'User-Agent': 'dsh-reach-verify-published' });
-  const response = await fetchWithTimeout(
+  const response = await fetchOrNetworkError(
     fetchImpl,
     npmMetadataUrl(packageName),
     { method: 'GET', headers, redirect: 'manual' },
@@ -345,7 +345,7 @@ async function fetchNpmTarball(fetchImpl: VerifyFetch, url: URL): Promise<Buffer
   if (url.origin !== NPM_REGISTRY_ORIGIN || url.username !== '' || url.password !== '')
     throw new PublishedVerificationError('npm tarball URL must use the fixed official registry endpoint');
   const headers = new Headers({ 'User-Agent': 'dsh-reach-verify-published' });
-  const response = await fetchWithTimeout(fetchImpl, url, { method: 'GET', headers, redirect: 'manual' }, 'npm tarball');
+  const response = await fetchOrNetworkError(fetchImpl, url, { method: 'GET', headers, redirect: 'manual' }, 'npm tarball');
   if (isRedirectStatus(response.status))
     throw new PublishedVerificationError('npm tarball must not redirect away from the official registry');
   if (response.status !== 200)
@@ -367,7 +367,7 @@ async function fetchGitHubAsset(
   });
   if (token !== '') apiHeaders.set('Authorization', `Bearer ${token}`);
   let currentUrl = githubApiUrl(`/repos/${repository}/releases/assets/${assetId}`);
-  let response = await fetchWithTimeout(fetchImpl, currentUrl, { method: 'GET', headers: apiHeaders, redirect: 'manual' }, label);
+  let response = await fetchOrNetworkError(fetchImpl, currentUrl, { method: 'GET', headers: apiHeaders, redirect: 'manual' }, label);
   let redirects = 0;
   while (isRedirectStatus(response.status)) {
     if (redirects >= MAX_REDIRECTS) throw new PublishedVerificationError(`${label} exceeded redirect limit`);
@@ -384,7 +384,7 @@ async function fetchGitHubAsset(
       Accept: 'application/octet-stream',
       'User-Agent': 'dsh-reach-verify-published',
     });
-    response = await fetchWithTimeout(fetchImpl, currentUrl, { method: 'GET', headers: redirectHeaders, redirect: 'manual' }, label);
+    response = await fetchOrNetworkError(fetchImpl, currentUrl, { method: 'GET', headers: redirectHeaders, redirect: 'manual' }, label);
     redirects += 1;
   }
   if (response.status !== 200) {

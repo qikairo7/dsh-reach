@@ -220,6 +220,7 @@ const CASES: CheckEntry[] = [
         const empty = analyzeRange('v2.3.4', head, cwd);
         assert.equal(empty.commitCount, 0);
         assert.equal(plannedPackageVersion('v2.3.4', empty), '2.3.4');
+        assert.throws(() => plannedPackageVersion('v2.3.4-rc.1', empty), /最新稳定标签不合法/u);
         assert.equal(plannedPackageVersion('v2.3.4', { ...empty, commitCount: 1 }), '2.3.5');
         assert.equal(plannedPackageVersion('v2.3.4', { ...empty, commitCount: 1, breaking: true }), '3.0.0');
         assert.equal(nextVersion('v2.3.4', new Map([['其他变更', ['docs']]])), '2.3.5');
