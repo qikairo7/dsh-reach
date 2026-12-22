@@ -80,7 +80,7 @@ function criteria(body: string, done: boolean) {
       let linked = false;
       walkTokens(lexer(detail), (token) => {
         if (token.type === 'link' || token.type === 'image') {
-          if (token.type === 'link' && token.href.startsWith('https://')) linked = true;
+          if (token.type === 'link' && (token.href.startsWith('https://') || reference.test(token.text))) linked = true;
           observation = observation.replace(token.raw, '');
         }
       });

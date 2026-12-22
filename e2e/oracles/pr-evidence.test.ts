@@ -109,6 +109,7 @@ test('visible type arguments and links are allowed without accepting hidden evid
   for (const value of [
     '`Array<string>` 有 2 项。',
     '上游 <https://example.org> 返回 200。',
+    '详情见 [3 个报错](logs/app.log "运行日志")，已全部消失。',
     '页面已显示 [校验结果](https://example.org "报告")。',
     '`<!--` 被当成 1 个文本片段。',
   ])
@@ -118,6 +119,7 @@ test('visible type arguments and links are allowed without accepting hidden evid
     '结果 <!-- 抓取了 2 次 -->',
     '结果 <!-- 抓取了 2 次',
     '上游 [页面](https://example.org "<!-- 2 次 -->") 返回 200。',
+    '详情见 [运行日志](logs/app.log "3 个报错")，已全部消失。',
     '正文 [文档](https://example.org "3 项请求成功")。',
   ])
     expect(() => validate(details(value))).toThrow();
