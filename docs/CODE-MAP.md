@@ -128,7 +128,8 @@
 |scripts/helpers/client-fixture.ts|ClientDefinition、SettingsSection、ClientFixtureOptions、FixtureProps、FixtureNode、FixtureText、FixtureElement、FakeReactHarness、SettingsHarness、SettingsPage、loadClientDefinition、textOf、findNode、findAll、fieldAnchors、anchorOf、rowOf、saveOf、addKeyOf、selectBackend、revealBackend、settingsSection、refusalOf、revealSetting、stageEdit、openSettingsPage|src/client/catalog.ts、src/client/host.ts、src/settings.ts|
 |scripts/helpers/fake-provider.ts|FakeSearchProviderOptions、fakeSearchProvider|（无）|
 |scripts/helpers/fences.ts|FencedBlock、fencedBlocks、fencedLines|（无）|
-|scripts/helpers/merge-pr.ts|（无）|scripts/helpers/pr-evidence.ts|
+|scripts/helpers/merge-pr.ts|（无）|scripts/helpers/ocr-review.ts、scripts/helpers/pr-evidence.ts|
+|scripts/helpers/ocr-review.ts|reviewFiles、inspectReview、runReview、checkReviewFile|scripts/helpers/pr-evidence.ts|
 |scripts/helpers/performance-probes.ts|PerformanceProbe、PerformanceComparison、ProbeFunctions、summarize、measure、compare|（无）|
 |scripts/helpers/pr-evidence.ts|repository、revision、issueNumber、record、verifyIssue、mergeRisk、verifyChecks、verifyReview、validateEvidence、changedPaths、checkPull|（无）|
 |scripts/helpers/run-gates.ts|GateTally、GateResult、GateRunSummary、discoverGates、readTally、runGate、runGates|（无）|
@@ -195,6 +196,7 @@
 |e2e/lib/run.ts|CaseEnvSpec、ReplayCaseResult、parseArgs、select、resolveCaseEnv、invokeCase、runReplayCase、formatLine|e2e/lib/cases.ts、e2e/lib/harness.ts、e2e/lib/recorder.ts|
 |e2e/live.ts|（无）|e2e/lib/harness.ts、e2e/lib/run.ts、src/errors.ts|
 |e2e/oracles/anysearch-private-matrix.test.ts|（无）|e2e/contracts/helpers/apply-host.ts|
+|e2e/oracles/ocr-review.test.ts|（无）|scripts/helpers/ocr-review.ts|
 |e2e/oracles/pr-evidence.test.ts|（无）|scripts/helpers/pr-evidence.ts|
 |e2e/oracles/provider-references.test.ts|（无）|src/catalog.ts、src/roles.ts|
 |e2e/pr-artifacts/checks-ui-smoke.test.mjs|（无）|config/build-pr-artifacts.ts|
