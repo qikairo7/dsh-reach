@@ -1208,8 +1208,10 @@ const checkCommands: Record<string, StepExpectation> = {
   issue: {
     if: "github.event_name == 'pull_request'",
     run: String.raw`set -euo pipefail
-number=$(jq -er '.pull_request.body | split("\n")[] | capture("^Closes #(?<id>[1-9][0-9]*)[[:space:]]*$").id' "$GITHUB_EVENT_PATH")
-[[ "$number" =~ ^[1-9][0-9]*$ ]]
+if ! number=$(jq -er '.pull_request.body | split("\n")[] | capture("^Closes #(?<id>[1-9][0-9]*)[[:space:]]*$").id' "$GITHUB_EVENT_PATH") || ! [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
+  echo "::error::请在 PR 正文中单独写一行 Closes #编号，只关联一张本仓工单。" >&2
+  exit 1
+fi
 gh api "repos/$GITHUB_REPOSITORY/issues/$number" > "$RUNNER_TEMP/pr-issue.json"`,
     env: { GH_TOKEN: '${{ github.token }}' },
   },
