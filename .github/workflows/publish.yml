@@ -10,8 +10,7 @@ on:
         default: false
 
 permissions:
-  contents: write
-  actions: read
+  contents: read
 
 concurrency:
   group: publish
@@ -19,6 +18,16 @@ concurrency:
 
 jobs:
   publish:
+    environment:
+      name: publish
+      deployment: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'true' }}
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      sha: ${{ steps.target.outputs.sha }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -145,11 +154,12 @@ jobs:
           mkdir -p "$PACK_DIR"
           pnpm build
           pnpm pack --config.ignore-scripts=true --pack-destination "$PACK_DIR"
-          TARBALL=$(find "$PACK_DIR" -maxdepth 1 -name '*.tgz' -print -quit)
-          if [[ -z "$TARBALL" ]]; then
-            echo "::error::pnpm pack produced no tarball" >&2
+          mapfile -t TARBALLS < <(find "$PACK_DIR" -maxdepth 1 -name '*.tgz' -print)
+          if [[ ${#TARBALLS[@]} -ne 1 ]]; then
+            echo "::error::pnpm pack must produce exactly one tarball, got ${#TARBALLS[@]}" >&2
             exit 1
           fi
+          TARBALL=${TARBALLS[0]}
           TARBALL_REL=$(realpath --relative-to="$PWD" "$TARBALL")
           echo "tarball=$TARBALL_REL" >> "$GITHUB_OUTPUT"
           ls -l "$TARBALL"
@@ -231,3 +241,38 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
         run: npm publish "./$TARBALL" --access public
+
+  verify:
+    needs: publish
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'true' && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.publish.outputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      - name: Install dependencies
+        shell: bash
+        run: pnpm install --frozen-lockfile
+      - name: Build TypeScript tools
+        shell: bash
+        run: pnpm build:tools
+      - name: Verify the published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ needs.publish.outputs.tag }}
+          SHA: ${{ needs.publish.outputs.sha }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: node scripts/verify-published.js "$REPOSITORY" "$TAG" "$SHA" "$VERSION"

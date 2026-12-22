@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runChecks, type CheckEntry } from './gates-lib.ts';
+import { analyzeRange, nextVersion } from './release-notes.ts';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const COMPILED = import.meta.url.endsWith('.js');
@@ -216,6 +217,12 @@ const CASES: CheckEntry[] = [
     () =>
       withTempRepo(({ root, cwd, env, history }) => {
         const [head] = history('v2.3.4', ['chore: 准备空范围\n\n说明基础提交。']);
+        const empty = analyzeRange('v2.3.4', head, cwd);
+        assert.equal(empty.commitCount, 0);
+        assert.equal(nextVersion('v2.3.4', empty.buckets), '2.3.4');
+        assert.equal(nextVersion('v2.3.4', new Map([['其他变更', ['docs']]])), '2.3.5');
+        assert.equal(nextVersion('v2.3.4', new Map([['新增功能', ['feat']]])), '2.4.0');
+        assert.equal(nextVersion('-', new Map<string, string[]>()), '0.0.1');
         const out = join(root, 'empty-artifacts');
         mustRun(runCli(cwd, env, ['generate', 'v2.3.4', head, '2.3.5', out]), '空范围 generate');
         const artifacts = readArtifacts(out);
@@ -228,7 +235,7 @@ const CASES: CheckEntry[] = [
         const original = runCli(cwd, env, ['v2.3.4', head, '2.3.5']);
         assert.notEqual(original.status, 0, '原 CLI 空范围仍应失败');
         assert.ok(original.stderr.includes('范围内没有任何提交'));
-        return '空提交范围可由 generate 生成三份产物，原 CLI 仍拒绝空范围';
+        return '空提交范围保持当前版本且可由 generate 生成三份产物，原 CLI 仍拒绝空范围';
       }),
   ],
   [

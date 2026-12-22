@@ -58,6 +58,7 @@ export interface RecordingFetchResult<T> {
 export const PUBLIC_AGENT_SKILLS = Object.freeze([
   '.agents/skills/dsh-reach-development/SKILL.md',
   '.agents/skills/dsh-reach-acceptance/SKILL.md',
+  '.agents/skills/dsh-reach-release/SKILL.md',
   '.agents/skills/dsh-reach-docs/SKILL.md',
   '.agents/skills/dsh-reach-prose/SKILL.md',
   '.agents/skills/dsh-reach-simplify/SKILL.md',

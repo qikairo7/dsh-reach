@@ -100,7 +100,7 @@
 |scripts/check-architecture.ts|ENV_ALLOWED_FILES、FETCH_ALLOWED_FILES、WREQ_ALLOWED_FILES、SOCKET_ALLOWED_FILES、DNS_ALLOWED_FILES、CORE_FILES、PAID_DEEPSEEK_MARKERS、ArchitectureLayer、layerOf、findViolations、findEnvironmentReads、findDirectFetchCalls、findOutboundImports、a7EnvironmentReadsStayAllowlisted、a10DirectFetchStaysAllowlisted、c65NoPaidMarkersInSource、c66NoPaidMarkersInScripts、c67NoMcpDependency、c69SigningSandboxStaysIsolated、importsModuleAtRuntime、c126WreqImportersStayRegistered、b10DependencyDirection、b10OutboundLayersAreSingle、scanRuntimeEdges、findCoreViolations、c310CoreWhitelistFilesExist、c311CoreHasNoShellDependency、c312CoreEdgesAreScanned、findCoreClockReads、c452CoreClockReadsStayInjected、c313RuntimeEdgeClassifier|scripts/gates-lib.ts、scripts/module-syntax.ts|
 |scripts/check-boundary.ts|EXEMPT、EnvironmentError、normalizePath、isExempt、isForbiddenPath、parseNameStatus、pathHits、collectBoundary、scan|scripts/gates-lib.ts|
 |scripts/check-build.ts|collectFiles、checkEntry、removedAdapterPaths、compareTrees、checkBrowserArtifact、artifactProblems、sizeBudgetProbeProblems|scripts/gates-lib.ts、scripts/helpers/client-fixture.ts|
-|scripts/check-changelog.ts|（无）|scripts/gates-lib.ts|
+|scripts/check-changelog.ts|（无）|scripts/gates-lib.ts、scripts/release-notes.ts|
 |scripts/check-commits.ts|validateEvent、validateHookFile|scripts/gates-lib.ts、scripts/release-notes.ts|
 |scripts/check-contracts.ts|（无）|scripts/gates-lib.ts|
 |scripts/check-credential-leaks.ts|inspectSource、l1CredentialValuesStayOutOfErrorMessages、l5ScannerCorpusStaysDetectable、l4SigningSandboxHidesProcessEnv|scripts/gates-lib.ts、scripts/module-syntax.ts|
@@ -121,7 +121,7 @@
 |scripts/check-release-preflight.ts|（无）|scripts/gates-lib.ts|
 |scripts/check-settings-spec.ts|（无）|e2e/contracts/helpers/ui-cases.ts、scripts/gates-lib.ts、src/errors.ts、src/index.ts、src/quotaStore.ts、src/settings.ts|
 |scripts/check-ui-dictionary.ts|dictionaryAudit|scripts/gates-lib.ts、src/client/catalog.ts、src/client/locale.ts、src/errors.ts、src/settings.ts|
-|scripts/check-workflows.ts|indentOf|scripts/gates-lib.ts、scripts/module-syntax.ts、scripts/publish-release.ts、scripts/release-notes.ts|
+|scripts/check-workflows.ts|indentOf|scripts/gates-lib.ts、scripts/module-syntax.ts、scripts/publish-release.ts、scripts/release-notes.ts、scripts/verify-published.ts|
 |scripts/gates-lib.ts|GateSource、CheckDetail、CheckBody、CheckEntry、CheckEntryInput、CheckNote、CheckFailure、CheckFailStream、RunChecksOptions、InvariantCheck、InvariantRegistry、RecordedFetchCall、FetchResponder、RecordingFetchOptions、RecordingFetchResult、PUBLIC_AGENT_SKILLS、isPublicAgentFile、lineStarts、yamlCommentLines、lineOf、gateFilesUnder、gateSourceFilesUnder、gateLoadSources、rootOf、JSON_BODY、Skipped、ok、same、equal、OFFLINE_FETCH_STUB、createInvariantRegistry、withRecordingFetch、runChecks、isRetiredAdapterPath、assertNoRetiredAdapterPaths|（无）|
 |scripts/gen-code-map.ts|CodeMapRow、layerOf、buildMap、renderMap|scripts/module-syntax.ts|
 |scripts/gen-doc-tables.ts|renderFacts|scripts/helpers/client-fixture.ts、src/catalog.ts、src/client/locale.ts、src/roles.ts、src/settings.ts|
@@ -142,6 +142,7 @@
 |scripts/verify-live.ts|（无）|scripts/verify-live/shared.ts|
 |scripts/verify-live/features.ts|FEATURES、default|（无）|
 |scripts/verify-live/shared.ts|ARTIFACT_ROOT、BUILD_TIMEOUT_MS、RUN_TIMEOUT_MS、INVARIANT_TALLY、REPLAY_TALLY、VERDICT_CODES、Verdict、RunResult、RunOptions、RunLoggedResult、ResolvedDsh、ResolvedPnpm、TAIL_LINES、TAIL_BYTES、EVIDENCE_BYTES、elapsed、delay、tailLines、redact、lastMatch、evidenceLine、claimOf、artifactDirOf、assertOwnedArtifactPath、resolveClaimSessionPath、removeQuietly、pruneArtifactRoot、finish、exists、resolveDsh、resolvePnpm、runCapture、runLogged、envFor、portOpen、processStartedAt、stopProcess、readSession|e2e/lib/redaction-rules.ts|
+|scripts/verify-published.ts|PublishedVerification、VerifyFetch、VerifyPublishedOptions、verifyPublished|（无）|
 |scripts/verify.ts|（无）|scripts/verify-live/shared.ts|
 
 ## 行为验证

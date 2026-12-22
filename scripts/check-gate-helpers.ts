@@ -104,6 +104,13 @@ const root = rootOf(ROOT, process.argv.slice(2));
 
 type GateHelperCase = readonly [id: string, run: () => string | Promise<string>];
 
+const VERSION_GATE = 'scripts/check-package-version.ts';
+const VERSION_SCRIPT = 'scripts/check-package-version';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 const CASES: GateHelperCase[] = [
   [
     'C173',
@@ -453,6 +460,27 @@ console.log(JSON.stringify({ sentinel }));
         await rm(fixture, { recursive: true, force: true });
         if (alternate !== undefined) await rm(alternate, { recursive: true, force: true });
       }
+    },
+  ],
+  [
+    'version-check-single-execution',
+    async () => {
+      const manifestText = await readFile(join(root, 'package.json'), 'utf8').catch(() => null);
+      if (manifestText === null) return '当前根目录没有 package.json，跳过版本检查回归';
+      const manifest: unknown = JSON.parse(manifestText);
+      const scripts = isRecord(manifest) && isRecord(manifest.scripts) ? manifest.scripts : {};
+      const check = typeof scripts.check === 'string' ? scripts.check : '';
+      const versionCommand = typeof scripts['check:version'] === 'string' ? scripts['check:version'] : '';
+      if (!check.includes('check:invariants') && versionCommand === '') {
+        return '最小夹具清单不含真实 check 管线，跳过版本检查回归';
+      }
+      const gates = await discoverGates(root);
+      assert.ok(gates.includes(VERSION_GATE), `discoverGates 必须包含 ${VERSION_GATE}`);
+      assert.ok(versionCommand.includes(VERSION_SCRIPT), `独立 check:version 必须仍然执行 ${VERSION_SCRIPT}`);
+      const invariantsCalls = check.match(/\bpnpm check:invariants\b/gu)?.length ?? 0;
+      assert.equal(invariantsCalls, 1, `check 必须恰好调用一次 pnpm check:invariants，实际 ${invariantsCalls} 次`);
+      assert.ok(!/\bpnpm check:version\b/u.test(check), 'check 不得再显式调用 pnpm check:version');
+      return 'discoverGates 含版本门禁，独立 check:version 有效，check 只调用一次 check:invariants 且不再显式调用 check:version';
     },
   ],
 ];

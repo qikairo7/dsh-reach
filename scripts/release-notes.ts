@@ -311,6 +311,10 @@ export function nextVersion(prevTag: string, buckets: ReadonlyMap<string, readon
   if (prevTag === '-') return breaking || hasFeature(buckets) ? '0.1.0' : '0.0.1';
   const prev = parseStableTag(prevTag);
   if (prev === null) throw new Error(`无法解析上一个版本号：${prevTag}`);
+  const analyzed = BUCKET_ORDER.every((name) => buckets.has(name));
+  let commitCount = 0;
+  for (const entries of buckets.values()) commitCount += entries.length;
+  if (analyzed && commitCount === 0) return prev.version;
   const next = breaking
     ? semver.inc(prev.version, prev.major > 0 ? 'major' : 'minor')
     : semver.inc(prev.version, hasFeature(buckets) ? 'minor' : 'patch');
