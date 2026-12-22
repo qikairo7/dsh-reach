@@ -113,6 +113,7 @@ impl.Bind(ref.component("repository_scripts")) {
         impl.glob("scripts/gen-*.ts")
         impl.glob("scripts/module-syntax.ts")
         impl.glob("scripts/pr-artifacts/*.mjs")
+        impl.glob("scripts/pr-artifacts/*.ts")
         impl.glob("scripts/publish-release.ts")
         impl.glob("scripts/release-notes.ts")
         impl.glob("scripts/verify.ts")

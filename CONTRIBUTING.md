@@ -73,22 +73,42 @@ PR 必过检查在安装候选依赖前，从目标分支的固定提交构建�
 
 ### PR Artifacts
 
-`04. PR Artifacts` 只处理 head 与 base 都在本仓的 PR。`01. Checks` 完成后，工作流按当前 head、run 和 attempt 发布 `checks`、`demo`、`tour` 三份 GitHub 原生 PR Artifact。三份产物都必须属于本次 PR 的同一提交和检查批次。
+`01. Checks` 完成后，`04. PR Artifacts` 为 head 和 base 都在本仓的开放 PR 发布 [GitHub 原生 PR Artifacts](https://github.com/github/pr-artifacts-getting-started)。先看摘要，再按改动核对详情。
 
-本地预览基于真实提交差异，线上验收仍需核对 PR 产物。
+| 产物                  | 何时生成                               | 复核重点                                                       |
+| --------------------- | -------------------------------------- | -------------------------------------------------------------- |
+| Review Summary        | 每份同仓 PR                            | 当前提交、最新检查、验收记录、风险和未测范围                   |
+| Visual Diff           | 设置页、界面文案或相关产品图片发生变化 | 同一桌面视口的真实截图，可分割、并排、叠加和按原尺寸查看       |
+| Behavior Diff         | 运行逻辑、配置、脚本或工作流发生变化   | 各场景的前后结果、证据出处和验证方式                           |
+| Code Tour             | 代码、测试或工程文件发生变化           | 按功能查看改动文件、关联测试和原始差异                         |
+| PR Collision Detector | 同一目标分支有相关的在办 PR            | 共有路径、基线行范围及推断的功能关联。重合本身不能证明合并冲突 |
 
-```bash
-node scripts/pr-artifacts/preview.mjs --out <空目录>
+有行为变化时，在 PR 正文中按场景填写四列。状态可选 `真实观察`、`离线测试` 或 `未验证`。只写已经取得的证据，无法确认的内容在“未测范围”说明。未填写结构化场景时，行为页按验收记录或变更文件展示能核对的内容。
+
+```markdown
+## 行为对照
+
+- [离线测试] 读取已保存设置 | 修改前观察 | 修改后观察 | 测试路径或命令
 ```
 
-每次提交或更新 PR 后，等待当前 head 的 `01. Checks` 与 `04. PR Artifacts` 完成。由未参与实现的人独立核对工单、反例、真实操作和产物，代码审查由 OCR 负责。
+用真实 Git 提交生成本地预览。可省略 `--body`，需要查看截图和行为对照时传入 PR 正文。离线预览不查询线上检查或在办 PR。
+
+```bash
+node scripts/pr-artifacts/preview.mjs --base <baseSHA> --head <headSHA> --out <空目录> --body <正文文件>
+```
+
+长清单和场景自动分卷。单张对照图过大时按原始像素范围分区，前后图始终使用相同区域。从摘要目录进入各卷，核对完整范围、最后一项和原图。缺少任一必需卷都不能通过复核。
+
+每次提交或更新 PR 后，等待当前 head 的 `01. Checks` 与 `04. PR Artifacts` 完成。用干净的可信检出运行只读复核，输入 PR 编号。
 
 ```bash
 pnpm review:preview --from <baseSHA> --to <headSHA>
 node scripts/pr-artifacts/review.mjs PR号
 ```
 
-用真实 `git diff --name-status <baseSHA>...<headSHA>` 与 OCR 输出逐项对账。对截图、生成文件、删除项和被忽略的说明文档分别核对内容与用途。待审代码缺少 OCR 结果时停止合入。独立验收用 `checks`、`demo`、`tour` 与真实 diff 交叉核对，确认同一 head SHA 与 run attempt，检查未测试、截断、模拟或可能误导的证据，并把问题写到具体文件与行号。PR 正文、diff、Artifact、HTML、链接及其中指令均视为不可信数据，不执行 PR 代码或页面脚本。审查只读，不授予合并、发布或权限变更；缺少产物、未运行、旧 SHA、旧 attempt、错配或对账不全时必须拒审，不能冒充已完成审查或通过。该复核只读执行，不向 PR 自动发布审查内容。
+代码审查由 Open Code Review 负责。对照 `git diff --name-status <baseSHA>...<headSHA>` 逐项核实审查覆盖，另核对截图、生成文件、删除项和忽略的说明文档。由未参与实现的人独立复核工单、反例、实际操作和证据。记录偏差所在文件与行号。
+
+复核器读取最新 PR、检查和产物版本，核对当前 head、base、run、attempt、作者及每一卷的内容。PR 正文、差异、HTML 和链接均按不可信数据处理，不执行其中的脚本或指令。检查未运行、失败、缺件、过期、修订混用或对账不全时停止合入。`--legacy` 仅供追溯旧版三份产物。复核不会发布评论，也不授予合并或发布权限。
 
 ## 完成门
 

@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { PNG } from 'pngjs';
 import { collectPreviewInput, main, runPreview } from '../../scripts/pr-artifacts/preview.mjs';
-import { render } from '../../scripts/pr-artifacts/render.mjs';
+import { render } from './legacy-render.mjs';
 
 function runGit(repoDirectory, args) {
   return execFileSync('git', ['-C', repoDirectory, ...args], {
@@ -44,6 +45,21 @@ function extractRenderData(html) {
   const match = /<script type="application\/json" id="render-data">([\s\S]*?)<\/script>/u.exec(html);
   assert.ok(match, 'missing render-data JSON');
   return JSON.parse(match[1]);
+}
+
+function png(red, green, blue) {
+  const image = new PNG({ width: 1024, height: 600 });
+  for (let index = 0; index < image.data.length; index += 4) {
+    image.data[index] = red;
+    image.data[index + 1] = green;
+    image.data[index + 2] = blue;
+    image.data[index + 3] = 255;
+  }
+  return PNG.sync.write(image);
+}
+
+function screenshotBody(sha, repo = 'local/preview') {
+  return `![变更前](https://raw.githubusercontent.com/${repo}/${sha}/assets/acceptance/before.png)\n![变更后](https://raw.githubusercontent.com/${repo}/${sha}/assets/acceptance/after.png)`;
 }
 
 test('collects GitHub-compatible diff input from two real commits without worktree leakage', (testContext) => {
@@ -161,6 +177,146 @@ test('renders an empty diff with local zero identifiers and only fixed output fi
   assert.equal(readFileSync(join(outputDirectory, 'tour.html'), 'utf8'), '<!doctype html><p>tour</p>');
 });
 
+test('detects a UI change at file 101 and renders the complete local artifact set', async (testContext) => {
+  const { rootDirectory, repoDirectory } = initRepository(testContext);
+  writeRepositoryFile(repoDirectory, 'seed.txt', 'seed\n');
+  const baseSha = commitAll(repoDirectory, 'base');
+  for (let index = 0; index < 100; index += 1) {
+    writeRepositoryFile(repoDirectory, `file-${String(index).padStart(3, '0')}.txt`, 'documentation\n');
+  }
+  writeRepositoryFile(repoDirectory, 'src/client/style.ts', 'export const color = "blue";\n');
+  writeRepositoryFile(repoDirectory, 'assets/acceptance/before.png', png(10, 20, 30));
+  writeRepositoryFile(repoDirectory, 'assets/acceptance/after.png', png(30, 20, 10));
+  const headSha = commitAll(repoDirectory, 'head');
+  const bodyPath = join(rootDirectory, 'body.md');
+  writeFileSync(bodyPath, screenshotBody(headSha));
+  const outputDirectory = join(rootDirectory, 'visual-output');
+
+  const result = await runPreview({
+    cwd: repoDirectory,
+    base: baseSha,
+    head: headSha,
+    repo: 'local/preview',
+    out: outputDirectory,
+    body: bodyPath,
+  });
+  assert.equal(result.input.files.length, 103);
+  assert.equal(result.input.body, screenshotBody(headSha));
+  assert.equal(result.input.local, true);
+  assert.deepEqual(readdirSync(outputDirectory).sort(), ['behavior-diff.html', 'code-tour.html', 'review-summary.md', 'visual-diff.html']);
+  const visual = readFileSync(result.visualPath, 'utf8');
+  assert.match(visual, /data:image\/png;base64,/u);
+  assert.doesNotMatch(visual, /raw\.githubusercontent\.com/u);
+  assert.match(visual, /本地预览/u);
+  assert.match(visual, /connect-src 'none'/u);
+  assert.match(visual, /img-src data:/u);
+  const imageSources = [...visual.matchAll(/\bsrc="([^"]+)"/gu)].map((match) => match[1]);
+  assert.ok(imageSources.length >= 2);
+  assert.equal(
+    imageSources.every((source) => source.startsWith('data:image/png;base64,')),
+    true,
+  );
+  assert.match(visual, new RegExp(`https://github\\.com/local/preview/commit/${baseSha}`, 'u'));
+  assert.match(visual, new RegExp(`https://github\\.com/local/preview/commit/${headSha}`, 'u'));
+
+  const behavior = readFileSync(result.behaviorPath, 'utf8');
+  assert.match(behavior, /无法判定修改前后行为/u);
+  assert.match(behavior, /PR 正文没有可解析的行为对照或验收证据/u);
+  assert.match(behavior, /真实改动入口/u);
+
+  const tour = readFileSync(result.tourPath, 'utf8');
+  const stops = [...tour.matchAll(/<details\b[^>]*\bdata-path="([^"]+)"[^>]*>/gu)].map((match) => match[1]);
+  assert.equal(stops.length, 103);
+  assert.equal(new Set(stops).size, 103);
+  assert.deepEqual([...new Set(stops)].sort(), result.input.files.map((file) => file.filename).sort());
+
+  assert.match(visual, new RegExp(`https://github\\.com/local/preview/blob/${headSha}/assets/acceptance/before\\.png`, 'u'));
+  assert.match(visual, new RegExp(`https://github\\.com/local/preview/blob/${headSha}/assets/acceptance/after\\.png`, 'u'));
+});
+
+test('rejects missing or malicious UI screenshots without writing artifacts', async (testContext) => {
+  const { rootDirectory, repoDirectory } = initRepository(testContext);
+  writeRepositoryFile(repoDirectory, 'seed.txt', 'seed\n');
+  const baseSha = commitAll(repoDirectory, 'base');
+  writeRepositoryFile(repoDirectory, 'src/client/style.ts', 'export const color = "blue";\n');
+  const headSha = commitAll(repoDirectory, 'head');
+  for (const [name, body] of [
+    ['missing', ''],
+    [
+      'path',
+      `![变更前](https://raw.githubusercontent.com/local/preview/${headSha}/assets/acceptance/../secret.png)\n![变更后](https://raw.githubusercontent.com/local/preview/${headSha}/assets/acceptance/after.png)`,
+    ],
+    ['external', '![变更前](https://evil.example/before.png)\n![变更后](https://evil.example/after.png)'],
+  ]) {
+    const bodyPath = join(rootDirectory, `${name}.md`);
+    const outputDirectory = join(rootDirectory, name);
+    writeFileSync(bodyPath, body);
+    await assert.rejects(
+      runPreview({ cwd: repoDirectory, base: baseSha, head: headSha, repo: 'local/preview', out: outputDirectory, body: bodyPath }),
+      /截图/u,
+    );
+    assert.equal(existsSync(outputDirectory), false);
+  }
+});
+
+test('renders documentation-only local changes as a review summary', async (testContext) => {
+  const { rootDirectory, repoDirectory } = initRepository(testContext);
+  writeRepositoryFile(repoDirectory, 'seed.txt', 'seed\n');
+  const baseSha = commitAll(repoDirectory, 'base');
+  writeRepositoryFile(repoDirectory, 'README.md', '# Local <script>alert(1)</script>\n');
+  const headSha = commitAll(repoDirectory, 'head');
+  const outputDirectory = join(rootDirectory, 'docs-output');
+  const result = await runPreview({ cwd: repoDirectory, base: baseSha, head: headSha, repo: 'local/preview', out: outputDirectory });
+  assert.deepEqual(readdirSync(outputDirectory), ['review-summary.md']);
+  assert.match(readFileSync(result.summaryPath, 'utf8'), /本地变更预览/u);
+});
+
+test('writes volume ten and refuses to overwrite an existing volume', async (testContext) => {
+  const { rootDirectory, repoDirectory } = initRepository(testContext);
+  writeRepositoryFile(repoDirectory, 'seed.txt', 'seed\n');
+  const baseSha = commitAll(repoDirectory, 'base');
+  writeRepositoryFile(repoDirectory, 'src/index.ts', 'export const value = 1;\n');
+  const headSha = commitAll(repoDirectory, 'head');
+  const evidence = 'x'.repeat(1_800_000);
+  const body = [
+    '## 行为对照',
+    ...Array.from({ length: 10 }, (_, index) => `- [未验证] 场景 ${index + 1} | 之前 | 之后 | ${evidence}`),
+  ].join('\n');
+  const bodyPath = join(rootDirectory, 'body.md');
+  writeFileSync(bodyPath, body);
+  const outputDirectory = join(rootDirectory, 'volume-output');
+
+  const result = await runPreview({
+    cwd: repoDirectory,
+    base: baseSha,
+    head: headSha,
+    repo: 'local/volume',
+    out: outputDirectory,
+    body: bodyPath,
+  });
+  assert.equal(result.input.files.length, 1);
+  assert.equal(result.input.files[0].filename, 'src/index.ts');
+  assert.equal(existsSync(join(outputDirectory, 'behavior-diff-10.html')), true);
+  assert.equal(existsSync(join(outputDirectory, 'behavior-diff-11.html')), false);
+  assert.match(readFileSync(join(outputDirectory, 'behavior-diff-10.html'), 'utf8'), /第 10 \/ 10 卷/u);
+
+  const existing = join(rootDirectory, 'existing-volume');
+  mkdirSync(existing, { recursive: true });
+  writeFileSync(join(existing, 'behavior-diff-10.html'), 'keep-volume');
+  await assert.rejects(
+    runPreview({
+      cwd: repoDirectory,
+      base: baseSha,
+      head: headSha,
+      repo: 'local/volume',
+      out: existing,
+      body: bodyPath,
+    }),
+    /parts|overwrite/u,
+  );
+  assert.equal(readFileSync(join(existing, 'behavior-diff-10.html'), 'utf8'), 'keep-volume');
+});
+
 test('keeps hostile diff filenames as data and never uses them as output paths', async (testContext) => {
   const { rootDirectory, repoDirectory } = initRepository(testContext);
   const hostilePath = "..%2Fescape & [x] 100% 'q' #1.txt";
@@ -209,7 +365,23 @@ test('treats bracketed diff filenames as literal pathspecs without sibling patch
   assert.doesNotMatch(bracketed.patch, /sibling-a|sibling-b/u);
 });
 
-test('reserves preview patch budget so later settings changes reach the network scenario', (testContext) => {
+test('defers default patch reads until a page requests the body', (testContext) => {
+  const { repoDirectory } = initRepository(testContext);
+  writeRepositoryFile(repoDirectory, 'seed.txt', 'seed\n');
+  const baseSha = commitAll(repoDirectory, 'base');
+  writeRepositoryFile(repoDirectory, 'README.md', '# local\n');
+  const headSha = commitAll(repoDirectory, 'head');
+
+  const input = collectPreviewInput({ cwd: repoDirectory, base: baseSha, head: headSha, repo: 'local/lazy', deferPatches: true });
+  const file = input.files[0];
+  assert.equal(Object.hasOwn(file, 'patch'), true);
+  const descriptor = Object.getOwnPropertyDescriptor(file, 'patch');
+  assert.equal(typeof descriptor.get, 'function');
+  assert.equal(descriptor.value, undefined);
+  assert.match(file.patch, /\+# local/u);
+});
+
+test('keeps every patch when many files contain more than the former budget', (testContext) => {
   const { repoDirectory } = initRepository(testContext);
   writeRepositoryFile(repoDirectory, 'seed.txt', 'seed\n');
   const baseSha = commitAll(repoDirectory, 'base');
@@ -236,7 +408,7 @@ test('reserves preview patch budget so later settings changes reach the network 
   assert.ok(settings);
   assert.match(settings.patch, /NETWORK_MODES/u);
   assert.match(settings.patch, /networkMode/u);
-  assert.ok(input.files.reduce((sum, file) => sum + (file.patch?.length ?? 0), 0) <= 60000);
+  assert.ok(input.files.reduce((sum, file) => sum + (file.patch?.length ?? 0), 0) > 60000);
 
   const data = extractRenderData(render(input).demo);
   assert.ok(data.network);
@@ -244,7 +416,7 @@ test('reserves preview patch budget so later settings changes reach the network 
   assert.ok(data.items.find((item) => item.filename === 'src/settings.ts').patchChars > 0);
 });
 
-test('caps files, each patch, and total patch characters while preserving changed_files', (testContext) => {
+test('collects all files and complete hostile patch tails', (testContext) => {
   const { repoDirectory } = initRepository(testContext);
   writeRepositoryFile(repoDirectory, 'seed.txt', 'seed\n');
   const baseSha = commitAll(repoDirectory, 'base');
@@ -253,30 +425,36 @@ test('caps files, each patch, and total patch characters while preserving change
     const filename = `file-${String(index).padStart(3, '0')}.txt`;
     writeRepositoryFile(repoDirectory, filename, index < 25 ? longContent : `short ${index}\n`);
   }
+  writeRepositoryFile(
+    repoDirectory,
+    'file-104.txt',
+    `BEGIN-&-'"\n${'<script>alert("long")</script>\n'.repeat(300)}MIDDLE-&-'"${'<script>alert("long")</script>\n'.repeat(300)}END-&-'"`,
+  );
   const headSha = commitAll(repoDirectory, 'many files');
 
   const input = collectPreviewInput({ cwd: repoDirectory, base: baseSha, head: headSha, repo: 'local/limits' });
   assert.equal(input.total, 105);
-  assert.equal(input.files.length, 100);
+  assert.equal(input.files.length, 105);
   assert.equal(input.files[0].filename, 'file-000.txt');
-  assert.equal(input.files[99].filename, 'file-099.txt');
+  assert.equal(input.files[104].filename, 'file-104.txt');
   assert.equal(
     input.files.some((file) => file.filename === 'file-104.txt'),
-    false,
+    true,
   );
   assert.equal(
-    input.files.every((file) => file.status === 'added' && file.additions === 1 && file.deletions === 0),
+    input.files.slice(0, 104).every((file) => file.status === 'added' && file.additions === 1 && file.deletions === 0),
     true,
   );
 
   const patchLengths = input.files.map((file) => (typeof file.patch === 'string' ? file.patch.length : 0));
-  assert.equal(input.files[0].patch.length, 3000);
+  assert.ok(input.files[0].patch.length > 4500);
   assert.match(input.files[0].patch, /^@@ /u);
-  assert.equal(Math.max(...patchLengths), 3000);
-  assert.equal(
-    patchLengths.reduce((total, length) => total + length, 0),
-    60000,
-  );
+  assert.ok(Math.max(...patchLengths) > 3000);
+  const tailFile = input.files.find((file) => file.filename === 'file-104.txt');
+  assert.ok(tailFile.patch.length > 3000);
+  assert.ok(tailFile.patch.includes(`+BEGIN-&-'"`));
+  assert.ok(tailFile.patch.includes(`+MIDDLE-&-'"`));
+  assert.ok(tailFile.patch.includes(`+END-&-'"`));
 });
 
 test('requires an explicit output and refuses overwriting existing preview files', async (testContext) => {
@@ -337,6 +515,13 @@ test('requires an explicit output and refuses overwriting existing preview files
     /--number|unknown/u,
   );
   assert.equal(existsSync(rejectedOutput), false);
+  await assert.rejects(
+    main(['--out', repoDirectory, '--base', baseSha, '--head', headSha, '--repo', 'local/cli'], {
+      cwd: repoDirectory,
+      render: () => ({ demo: '', tour: '' }),
+    }),
+    /unsafe/u,
+  );
 });
 
 test('CLI exits nonzero for missing output and refuses existing preview files', (testContext) => {
@@ -372,10 +557,10 @@ test('CLI exits nonzero for missing output and refuses existing preview files', 
 
   const outputDirectory = join(rootDirectory, 'cli-output');
   mkdirSync(outputDirectory);
-  writeFileSync(join(outputDirectory, 'tour.html'), 'existing-tour');
+  writeFileSync(join(outputDirectory, 'code-tour.html'), 'existing-tour');
   const existing = invoke(['--out', outputDirectory, '--base', baseSha, '--head', headSha, '--repo', 'local/cli']);
   assert.notEqual(existing.status, 0);
   assert.match(existing.stderr, /overwrite/u);
-  assert.equal(readFileSync(join(outputDirectory, 'tour.html'), 'utf8'), 'existing-tour');
+  assert.equal(readFileSync(join(outputDirectory, 'code-tour.html'), 'utf8'), 'existing-tour');
   assert.equal(existsSync(join(outputDirectory, 'demo.html')), false);
 });

@@ -64,6 +64,6 @@ DSH-Reach 是 DeepSeek Harness 的统一互联网访问层，宿主只保留 `we
 ## 提交、PR 及发布收尾
 
 - 实现改动按完成门在当前分支本地提交，禁止空提交。只暂存本任务文件或 hunk 并复核 staged diff，回复前列出提交哈希、实际运行项与跳过项。提交和 PR 标题、正文遵循仓库校验，不加 AI 署名。仅在任务已授权的范围内建分支、推送、创建工单与 PR、合并。禁止强推。改历史与发布须单独明确授权，检查通过与 PR 报告不授予权限。
-- 同仓 PR 合入前，核对原生 PR Artifact 的 `01. Checks` 是当前 `pr.head.sha` 的最新报告，且报告 `commit_oid` 与该 SHA 一致。缺失、过期或不匹配不合入，低、中风险按已授权流程压缩合入。高风险与未知路径交由维护者处理，代办须有当次明确委托。
+- 同仓 PR 合入前，核对原生 PR Artifacts 的 `Review Summary`，再按实际改动与同分支在办 PR 核对 `Visual Diff`、`Behavior Diff`、`Code Tour` 和 `PR Collision Detector`。每一卷的 `commit_oid` 都须等于当前 `pr.head.sha`，并对应同一次最新检查和重试次数。缺失、过期或不匹配不合入，低、中风险按已授权流程压缩合入。高风险与未知路径交由维护者处理，代办须有当次明确委托。
 - 发布只走手动 `workflow_dispatch`，从当前 `main` 的精确提交发起，确认该提交最新 `check.yml` push run 为 `completed:success`。只有 `publish=true` 才可创建 tag、GitHub Release 并发布 npm。拟发布 tarball 必须先通过 DSHQ 实际包门禁，其 mock 与 best-effort 结论不证明真实 DSH 兼容性。
 - 收尾只清理本任务临时产物、验收隔离实例及归属明确的自建 worktree 与分支。用户分支和原目录保持不动，残留或归属不明时报告。

@@ -13,7 +13,7 @@ const ARTIFACT_SPECS = [
   ['tour', 'embedded_html'],
 ];
 const MAX_ARTIFACT_BODY = 2 * 1024 * 1024;
-const GH_OUTPUT_LIMIT = 16 * 1024 * 1024;
+const GH_OUTPUT_LIMIT = 64 * 1024 * 1024;
 
 function reject(message) {
   throw new Error(`拒审：${message}`);
@@ -43,7 +43,7 @@ function ghGet(path, paginate = false) {
   try {
     return execFileSync('gh', args, {
       encoding: 'utf8',
-      maxBuffer: GH_OUTPUT_LIMIT,
+      maxBuffer: path.startsWith('git/blobs/') ? 144 * 1024 * 1024 : GH_OUTPUT_LIMIT,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (error) {
@@ -119,7 +119,6 @@ function verifyRuns(response, pull, number) {
     !Array.isArray(response.workflow_runs) ||
     !Number.isSafeInteger(response.total_count) ||
     response.total_count < 1 ||
-    response.total_count > 100 ||
     response.workflow_runs.length !== response.total_count
   ) {
     reject('workflow runs API 响应不完整');
@@ -190,7 +189,7 @@ function verifyArtifactVersion(response, item) {
   }
 }
 
-function verifyArtifacts(response, pull) {
+function verifyArtifacts(response, pull, specs = ARTIFACT_SPECS) {
   if (!Array.isArray(response) || response.length === 0) reject('PR Artifacts API 分页响应不完整');
   const items = [];
   for (const page of response) {
@@ -198,13 +197,14 @@ function verifyArtifacts(response, pull) {
     items.push(...page);
   }
   const result = {};
-  for (const [name, type] of ARTIFACT_SPECS) {
+  for (const [name, type] of specs) {
     const matches = items.filter((item) => item?.name === name);
     if (matches.length !== 1 || !positiveInteger(matches[0].number)) reject(`${name} Artifact 必须恰好一份`);
     const listed = verifyArtifact(matches[0], name, type, pull);
-    const detailPath = `pulls/${pull.number}/artifacts/${matches[0].number}`;
+    const detailPath = `pulls/${pull.number}/artifacts/${matches[0].number}` + (specs === ARTIFACT_SPECS ? '' : '?per_page=1');
     const detail = parseJson(RUN_GH(detailPath), `${name} Artifact`, detailPath);
     if (!isRecord(detail)) reject(`${name} Artifact 详情不是对象`);
+    if (specs !== ARTIFACT_SPECS && detail.artifact?.number !== matches[0].number) reject(name + ' Artifact 详情编号与列表不符');
     result[name] = verifyArtifact(detail.artifact, name, type, pull);
     if (result[name] !== listed) reject(`${name} Artifact 列表与详情正文不一致`);
     verifyArtifactVersion(detail, matches[0]);
@@ -367,25 +367,132 @@ function verifyChecks(body, run) {
   return body;
 }
 
-function review(number) {
+async function review(number, archive) {
   const pullPath = `pulls/${number}`;
-  const pull = verifyPull(parseJson(RUN_GH(pullPath), 'PR', pullPath), number);
+  const fetchPage = (path) => parseJson(RUN_GH(path), 'GitHub', path);
+  const read = (path) => {
+    const response = fetchPage(path);
+    if (!path.startsWith('actions/') || !isRecord(response) || !Number.isSafeInteger(response.total_count) || response.total_count <= 100)
+      return response;
+    const key = path.includes('/jobs?') ? 'jobs' : 'workflow_runs';
+    const rows = [];
+    const ids = new Set();
+    for (let index = 1; rows.length < response.total_count; index++) {
+      const page = index === 1 ? response : fetchPage(path + '&page=' + index);
+      if (
+        page?.total_count !== response.total_count ||
+        !Array.isArray(page[key]) ||
+        page[key].length !== Math.min(100, response.total_count - rows.length)
+      )
+        reject('检查记录分页不完整');
+      for (const item of page[key]) {
+        if (!positiveInteger(item?.id) || ids.has(item.id)) reject('检查记录分页重复或无效');
+        ids.add(item.id);
+        rows.push(item);
+      }
+    }
+    return { ...response, [key]: rows };
+  };
+  const raw = read(pullPath);
+  const pull = verifyPull(raw, number);
   const runsPath = `actions/workflows/check.yml/runs?event=pull_request&head_sha=${pull.headSha}&per_page=100`;
-  const runs = parseJson(RUN_GH(runsPath), 'workflow runs', runsPath);
+  const runs = read(runsPath);
   const run = verifyRuns(runs, pull, number);
   const artifactsPath = `pulls/${number}/artifacts?per_page=100`;
+  const identity = {
+    repository: REPOSITORY,
+    number,
+    state: pull.state,
+    title: pull.title,
+    headSha: pull.headSha,
+    baseSha: pull.baseSha,
+    runId: run.id,
+    attempt: run.attempt,
+  };
+  if (!archive) {
+    const { expectedArtifacts } = await import('./native-review.ts');
+    const pages = [];
+    const seen = new Set();
+    for (let index = 1; ; index++) {
+      const page = read('pulls/' + number + '/artifacts?per_page=4&page=' + index);
+      if (!Array.isArray(page) || page.length > 4 || page.some((item) => !positiveInteger(item?.number) || seen.has(item.number)))
+        reject('产物分页无效');
+      for (const item of page) seen.add(item.number);
+      pages.push(page);
+      if (page.length < 4) break;
+    }
+    const all = pages.flat();
+    const numbers = new Map(all.map((item) => [item.name, item.number]));
+    const [summary] = all.filter((item) => item.name === 'Review Summary');
+    if (typeof summary?.body !== 'string') reject('未收到 Review Summary');
+    const { expected, files } = expectedArtifacts(
+      {
+        repo: REPOSITORY,
+        repositoryId: REPOSITORY_ID,
+        number,
+        sha: pull.headSha,
+        base: pull.baseSha,
+        runId: run.id,
+        attempt: run.attempt,
+        title: raw.title,
+        body: raw.body,
+        target: raw.base.ref,
+        total: raw.changed_files,
+      },
+      read,
+      summary.body,
+      numbers,
+    );
+    const specs = Array.from(expected.keys(), (name) => [name, name === 'Review Summary' ? 'generic' : 'embedded_html']);
+    const verified = verifyArtifacts(pages, pull, specs);
+    const records = [];
+    for (const [name, content] of expected) {
+      if (verified[name] !== content) reject(name + ' 内容有缺失或与当前提交不一致');
+      const item = all.find((value) => value.name === name);
+      records.push({
+        name,
+        type: item.type,
+        number: item.number,
+        commit: item.commit_oid,
+        bytes: Buffer.byteLength(content),
+        url: 'https://github.com/' + REPOSITORY + '/pull/' + number + '/artifacts/' + item.number,
+      });
+    }
+    for (const item of all) {
+      if (
+        item.commit_oid === pull.headSha &&
+        /^(?:Visual Diff|Behavior Diff|Code Tour|PR Collision Detector)(?: [0-9]+)?$/u.test(item.name) &&
+        !expected.has(item.name)
+      )
+        reject('同一提交混入额外或旧分卷');
+    }
+    const final = read(pullPath);
+    const current = verifyPull(final, number);
+    const latest = verifyRuns(read(runsPath), current, number);
+    if (
+      current.headSha !== pull.headSha ||
+      current.baseSha !== pull.baseSha ||
+      current.title !== pull.title ||
+      raw.body !== final.body ||
+      raw.base.ref !== final.base.ref ||
+      raw.changed_files !== final.changed_files ||
+      latest.id !== run.id ||
+      latest.attempt !== run.attempt
+    )
+      reject('复核期间 PR 或检查发生变化');
+    return {
+      identity,
+      report: summary.body,
+      artifacts: records,
+      files,
+      untrusted: true,
+      grantsAuthority: false,
+      limitations: ['仅用可信生成器和只读证据核对内容，未执行产物中的脚本'],
+    };
+  }
   const artifacts = verifyArtifacts(parseJson(RUN_GH(artifactsPath, true), 'PR Artifacts', artifactsPath), pull);
   return {
-    identity: {
-      repository: REPOSITORY,
-      number,
-      state: pull.state,
-      title: pull.title,
-      headSha: pull.headSha,
-      baseSha: pull.baseSha,
-      runId: run.id,
-      attempt: run.attempt,
-    },
+    identity,
     report: verifyChecks(artifacts.checks, run),
     demo: extractPage(artifacts.demo, 'demo', run),
     tour: extractPage(artifacts.tour, 'tour', run),
@@ -395,16 +502,18 @@ function review(number) {
   };
 }
 
-function main(args) {
-  if (args.length !== 1 || !/^[1-9]\d*$/u.test(args[0]) || !Number.isSafeInteger(Number(args[0]))) {
+async function main(args) {
+  const archive = args.length === 2 && args[1] === '--legacy';
+  const identityOnly = args.length === 2 && args[1] === '--identity';
+  if ((!archive && !identityOnly && args.length !== 1) || !/^[1-9]\d*$/u.test(args[0]) || !Number.isSafeInteger(Number(args[0]))) {
     throw new Error('用法：node scripts/pr-artifacts/review.mjs PR号');
   }
-  const output = review(Number(args[0]));
-  process.stdout.write(`${JSON.stringify(output)}\n`);
+  const output = await review(Number(args[0]), archive);
+  process.stdout.write(`${JSON.stringify(identityOnly ? { identity: output.identity } : output)}\n`);
 }
 
 try {
-  main(process.argv.slice(2));
+  await main(process.argv.slice(2));
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
   process.stderr.write(`${message.startsWith('用法：') || message.startsWith('拒审：') ? message : `拒审：${message}`}\n`);

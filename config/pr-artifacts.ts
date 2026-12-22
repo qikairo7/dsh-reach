@@ -25,6 +25,9 @@ type WorkflowRun = {
 };
 
 type PullState = {
+  title: string;
+  body: string;
+  target: string;
   baseSha: string;
   changed: number;
 };
@@ -47,6 +50,11 @@ type PullFile = {
 };
 
 type RenderInput = {
+  title: string;
+  body: string;
+  target: string;
+  checks: string;
+  conclusion: string;
   repo: string;
   number: number;
   sha: string;
@@ -57,10 +65,19 @@ type RenderInput = {
   attempt: number;
 };
 
-type RenderResult = {
-  demo?: unknown;
-  tour?: unknown;
+type PageKey = 'visual' | 'behavior' | 'tour' | 'collision';
+type RenderResult = Partial<Record<PageKey, string>> & {
+  summary: string;
+  bindVolume?: (key: PageKey, index: number, id: number) => void;
+  parts: { key: PageKey; index: number; body: string }[];
 };
+type Renderer = (
+  input: RenderInput,
+  read: (path: string) => unknown,
+  wait: undefined,
+  peers: never[],
+  smoke: typeof uiSmokeStatus,
+) => RenderResult;
 
 const childProcess: typeof import('node:child_process') = require('node:child_process');
 const fileSystem: typeof import('node:fs') = require('node:fs');
@@ -69,12 +86,13 @@ const eventPath = env.GITHUB_EVENT_PATH;
 const repo = env.GITHUB_REPOSITORY;
 const server = env.GITHUB_SERVER_URL;
 const runnerTemp = env.RUNNER_TEMP;
-const rendererSource = env.PR_ARTIFACTS_RENDERER;
+if (env.PR_ARTIFACTS_RENDERER === undefined || env.PR_ARTIFACTS_RENDERER_2 === undefined) throw 'Missing renderer';
+const rendererSource = env.PR_ARTIFACTS_RENDERER + env.PR_ARTIFACTS_RENDERER_2;
 if (!eventPath || !repo || !server || !runnerTemp || !rendererSource) throw 'Missing workflow environment';
-const rendererFile = `${runnerTemp}/pr-artifacts-renderer-${process.pid}.mjs`;
+const rendererFile = `${runnerTemp}/pr-artifacts-renderer-${process.pid}.cjs`;
 fileSystem.writeFileSync(rendererFile, rendererSource, 'utf8');
-const rendererModule: { render?: (input: RenderInput) => RenderResult } = require(rendererFile);
-if (typeof rendererModule.render !== 'function') throw 'render.mjs does not export render';
+const rendererModule: { render?: Renderer } = require(rendererFile);
+if (typeof rendererModule.render !== 'function') throw 'Invalid native renderer';
 const render = rendererModule.render;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -192,31 +210,52 @@ if (eventRun.event !== 'pull_request' || eventRun.path !== '.github/workflows/ch
 if (expectedLink.headRepoId !== eventRepository.id || expectedLink.baseRepoId !== eventRepository.id) skip();
 if (!matches(eventRun)) skip();
 
-function api(path: string): unknown;
-function api(path: string, payload: unknown): void;
 function api(path: string, payload?: unknown): unknown {
   const args = ['api', '-H', 'X-GitHub-Api-Version: 2026-03-10', `repos/${repo}/${path}`];
-  if (payload !== undefined) args.push('--method', 'PUT', '--input', '-', '--silent');
+  if (payload !== undefined) args.push('--method', 'PUT', '--input', '-', '--jq', '.number');
   const input = payload === undefined ? undefined : JSON.stringify(payload);
   const output = childProcess.execFileSync('gh', args, {
     input,
     encoding: 'utf8',
     stdio: 'pipe',
-    maxBuffer: 16 * 1024 * 1024,
+    maxBuffer: 144 * 1024 * 1024,
   });
-  if (payload === undefined) {
-    const parsed: unknown = JSON.parse(output);
-    return parsed;
+  const parsed: unknown = JSON.parse(output);
+  return parsed;
+}
+
+function records(kind: 'jobs' | 'ui' | 'checks') {
+  const items: unknown[] = [];
+  const seen = new Map<number, boolean>();
+  const totals: number[] = [];
+  for (let page = 1; ; page++) {
+    const suffix = page === 1 ? '' : '&page=' + page;
+    const response =
+      kind === 'jobs'
+        ? api(`actions/runs/${id}/attempts/${attempt}/jobs?per_page=100${suffix}`)
+        : kind === 'ui'
+          ? api(`actions/workflows/ui-smoke.yml/runs?event=pull_request&head_sha=${sha}&per_page=100${suffix}`)
+          : api(`actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100${suffix}`);
+    if (!isRecord(response) || !nonnegative(response.total_count)) throw 'Incomplete GitHub response';
+    const rows: unknown = kind === 'jobs' ? response.jobs : response.workflow_runs;
+    if (page === 1) totals.push(response.total_count);
+    const total = totals[0];
+    if (response.total_count !== total || !Array.isArray(rows) || rows.length !== Math.min(100, total - items.length))
+      throw 'Incomplete GitHub page';
+    for (const item of rows) {
+      if (total > 100) {
+        if (!isRecord(item) || !positive(item.id) || seen.has(item.id)) throw 'Incomplete or repeated GitHub page';
+        seen.set(item.id, true);
+      }
+      items.push(item);
+    }
+    if (items.length === total) return items;
   }
 }
 
-const jobsResponse = api(`actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`);
-if (!isRecord(jobsResponse) || !nonnegative(jobsResponse.total_count) || !Array.isArray(jobsResponse.jobs))
-  throw 'Incomplete jobs API response';
-if (jobsResponse.total_count > 100) throw 'Jobs API total_count exceeds the 100-job page limit';
-if (jobsResponse.jobs.length !== jobsResponse.total_count) throw 'Incomplete jobs API response';
+if (eventRun.conclusion === 'cancelled') skip();
 const jobs: Record<string, unknown>[] = [];
-for (const rawJob of jobsResponse.jobs) {
+for (const rawJob of records('jobs')) {
   if (!isRecord(rawJob) || typeof rawJob.name !== 'string' || !rawJob.name) throw 'Incomplete jobs API response';
   jobs.push(rawJob);
 }
@@ -304,17 +343,8 @@ function duration(step: JobStep | undefined): string {
   return elapsed >= 0 ? `${elapsed / 1000} 秒` : '—';
 }
 function uiSmokeStatus(): { label: string; link: string } {
-  const response = api(`actions/workflows/ui-smoke.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`);
-  if (
-    !isRecord(response) ||
-    !nonnegative(response.total_count) ||
-    !Array.isArray(response.workflow_runs) ||
-    response.workflow_runs.length !== response.total_count
-  )
-    throw 'Incomplete UI Smoke runs API response';
-  if (response.total_count > 100) throw 'UI Smoke runs API total_count exceeds the 100-run page limit';
   const candidates: WorkflowRun[] = [];
-  for (const rawRun of response.workflow_runs) {
+  for (const rawRun of records('ui')) {
     const candidate = readRun(rawRun);
     if (!candidate) throw 'Incomplete UI Smoke runs API response';
     if (
@@ -345,13 +375,10 @@ function uiSmokeStatus(): { label: string; link: string } {
   }
   return { label: labels.get(uiSmoke.conclusion) ?? '未知', link };
 }
-const uiSmoke = uiSmokeStatus();
 const body = [
   '## 01. Checks',
   '',
   `[查看第 ${attempt} 次运行](${server}/${repo}/actions/runs/${id}/attempts/${attempt}) · ${labels.get(runConclusion) ?? '未知'}`,
-  '',
-  `独立 [03. UI Smoke](${uiSmoke.link}) · ${uiSmoke.label}`,
   '',
   `离线测试（PR 自报） · ${replayCounts()}`,
   '',
@@ -368,17 +395,8 @@ const body = [
 ].join('\n');
 
 function verifyCurrent(): PullState {
-  const runsResponse = api(`actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`);
-  if (
-    !isRecord(runsResponse) ||
-    !nonnegative(runsResponse.total_count) ||
-    !Array.isArray(runsResponse.workflow_runs) ||
-    runsResponse.workflow_runs.length !== runsResponse.total_count
-  )
-    throw 'Incomplete workflow runs API response';
-  if (runsResponse.total_count > 100) throw 'Runs API total_count exceeds the 100-run page limit';
   const workflowRuns: WorkflowRun[] = [];
-  for (const rawRun of runsResponse.workflow_runs) {
+  for (const rawRun of records('checks')) {
     const parsedRun = readRun(rawRun);
     if (!parsedRun) throw 'Incomplete workflow runs API response';
     workflowRuns.push(parsedRun);
@@ -406,67 +424,137 @@ function verifyCurrent(): PullState {
     !nonnegative(prValue.changed_files)
   )
     skip();
-  return { baseSha: prValue.base.sha, changed: prValue.changed_files };
+  if (
+    typeof prValue.title !== 'string' ||
+    (typeof prValue.body !== 'string' && prValue.body !== null) ||
+    typeof prValue.base.ref !== 'string'
+  )
+    throw 'Incomplete PR description';
+  return {
+    baseSha: prValue.base.sha,
+    changed: prValue.changed_files,
+    title: prValue.title,
+    body: prValue.body ?? '',
+    target: prValue.base.ref,
+  };
 }
 
 const initial = verifyCurrent();
-const filesValue = api(`pulls/${number}/files?per_page=100&page=1`);
-if (!Array.isArray(filesValue)) throw 'Incomplete pull files API response';
-if (filesValue.length > 100) throw 'Pull files API exceeds the 100-file page limit';
-if (filesValue.length > initial.changed) throw 'Pull files API exceeds PR changed_files';
 const files: PullFile[] = [];
-for (const rawFile of filesValue) {
-  if (
-    !isRecord(rawFile) ||
-    typeof rawFile.filename !== 'string' ||
-    !rawFile.filename ||
-    typeof rawFile.status !== 'string' ||
-    !['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged'].includes(rawFile.status) ||
-    !nonnegative(rawFile.additions) ||
-    !nonnegative(rawFile.deletions) ||
-    (rawFile.patch !== undefined && typeof rawFile.patch !== 'string') ||
-    (rawFile.previous_filename !== undefined && (typeof rawFile.previous_filename !== 'string' || !rawFile.previous_filename))
-  )
+for (let page = 1; (page === 1 || files.length < initial.changed) && page <= 30; page++) {
+  const filesValue = api(`pulls/${number}/files?per_page=100&page=${page}`);
+  if (!Array.isArray(filesValue) || filesValue.length !== Math.min(100, initial.changed - files.length))
     throw 'Incomplete pull files API response';
-  const file: PullFile = {
-    filename: rawFile.filename,
-    status: rawFile.status,
-    additions: rawFile.additions,
-    deletions: rawFile.deletions,
-  };
-  if (typeof rawFile.patch === 'string') file.patch = rawFile.patch;
-  if (typeof rawFile.previous_filename === 'string') file.previous_filename = rawFile.previous_filename;
-  files.push(file);
+  for (const rawFile of filesValue) {
+    if (
+      !isRecord(rawFile) ||
+      typeof rawFile.filename !== 'string' ||
+      !rawFile.filename ||
+      typeof rawFile.status !== 'string' ||
+      !['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged'].includes(rawFile.status) ||
+      !nonnegative(rawFile.additions) ||
+      !nonnegative(rawFile.deletions) ||
+      (rawFile.patch !== undefined && typeof rawFile.patch !== 'string') ||
+      (rawFile.previous_filename !== undefined && (typeof rawFile.previous_filename !== 'string' || !rawFile.previous_filename))
+    )
+      throw 'Incomplete pull files API response';
+    const file: PullFile = {
+      filename: rawFile.filename,
+      status: rawFile.status,
+      additions: rawFile.additions,
+      deletions: rawFile.deletions,
+    };
+    if (typeof rawFile.patch === 'string') file.patch = rawFile.patch;
+    if (typeof rawFile.previous_filename === 'string') file.previous_filename = rawFile.previous_filename;
+    files.push(file);
+  }
 }
 
-const rendered: unknown = render({
-  repo,
-  number,
-  sha,
-  base: initial.baseSha,
-  files,
-  total: initial.changed,
-  runId: id,
-  attempt,
-});
-if (
-  !isRecord(rendered) ||
-  typeof rendered.demo !== 'string' ||
-  typeof rendered.tour !== 'string' ||
-  !rendered.demo.startsWith('<!doctype html>') ||
-  !rendered.tour.startsWith('<!doctype html>') ||
-  !rendered.demo.includes(`<meta name="dsh-run" content="${id}:${attempt}">`) ||
-  !rendered.tour.includes(`<meta name="dsh-run" content="${id}:${attempt}">`) ||
-  rendered.demo.length > 600000 ||
-  rendered.tour.length > 600000
-)
+function readEvidence(path: string) {
+  if (
+    !/^(?:commits\/[0-9a-f]{40}\/check-runs\?per_page=100(?:&page=[1-9]\d*)?|contents\/assets\/(?:acceptance\/[\w-]+|settings-overview)\.png\?ref=[0-9a-f]{40}|git\/(?:blobs|trees)\/[0-9a-f]{40}|compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}\?per_page=1|pulls\?state=open&base=[\w%.-]+&per_page=100&page=[1-9]\d*|pulls\/[1-9]\d*(?:\/files\?per_page=100&page=[1-9]\d*)?)$/u.test(
+      path,
+    )
+  )
+    throw 'Invalid evidence path';
+  return api(`${path}`);
+}
+
+const rendered = render(
+  {
+    repo,
+    number,
+    sha,
+    base: initial.baseSha,
+    files,
+    total: initial.changed,
+    runId: id,
+    attempt,
+    title: initial.title,
+    body: initial.body,
+    target: initial.target,
+    checks: body,
+    conclusion: runConclusion,
+  },
+  readEvidence,
+  undefined,
+  [],
+  uiSmokeStatus,
+);
+if (!rendered || typeof rendered.summary !== 'string' || !rendered.summary.includes(body) || !Array.isArray(rendered.parts))
   throw 'Incomplete renderer output';
 
-function publish(path: string, payload: unknown): void {
-  verifyCurrent();
-  api(path, payload);
+function publish(path: string, payload: unknown) {
+  const current = verifyCurrent();
+  if (
+    current.title !== initial.title ||
+    current.body !== initial.body ||
+    current.target !== initial.target ||
+    current.changed !== initial.changed
+  )
+    skip();
+  const artifact = api(path, payload);
+  if (!positive(artifact)) throw 'Missing artifact number';
+  return artifact;
 }
 
-publish(`pulls/${number}/artifacts/checks`, { type: 'generic', body, commit_oid: sha });
-publish(`pulls/${number}/artifacts/demo`, { type: 'embedded_html', body: rendered.demo, commit_oid: sha });
-publish(`pulls/${number}/artifacts/tour`, { type: 'embedded_html', body: rendered.tour, commit_oid: sha });
+function page(key: PageKey, html: string | undefined, index: number) {
+  if (html === undefined && index === 1) return;
+  if (
+    !positive(index) ||
+    typeof html !== 'string' ||
+    !html.startsWith('<!doctype html>') ||
+    !html.includes(`<meta name="dsh-run" content="${id}:${attempt}">`) ||
+    !html.includes(`<meta name="dsh-head" content="${sha}">`) ||
+    !html.includes(`<meta name="dsh-base" content="${initial.baseSha}">`) ||
+    html.length > 2097152
+  )
+    throw 'Incomplete renderer output';
+  const suffix = index === 1 ? '' : `%20${index}`;
+  const payloadId =
+    key === 'visual'
+      ? publish(`pulls/${number}/artifacts/Visual%20Diff${suffix}`, { type: 'embedded_html', body: html, commit_oid: sha })
+      : key === 'behavior'
+        ? publish(`pulls/${number}/artifacts/Behavior%20Diff${suffix}`, { type: 'embedded_html', body: html, commit_oid: sha })
+        : key === 'tour'
+          ? publish(`pulls/${number}/artifacts/Code%20Tour${suffix}`, { type: 'embedded_html', body: html, commit_oid: sha })
+          : key === 'collision'
+            ? publish(`pulls/${number}/artifacts/PR%20Collision%20Detector${suffix}`, {
+                type: 'embedded_html',
+                body: html,
+                commit_oid: sha,
+              })
+            : undefined;
+  if (!payloadId) throw 'Invalid page name';
+  if (rendered.bindVolume) rendered.bindVolume(key, index, payloadId);
+}
+
+page('visual', rendered.visual, 1);
+page('behavior', rendered.behavior, 1);
+page('tour', rendered.tour, 1);
+page('collision', rendered.collision, 1);
+for (const part of rendered.parts) {
+  if (!part || !positive(part.index) || part.index < 2 || !rendered[part.key]) throw 'Invalid volume';
+  page(part.key, part.body, part.index);
+}
+publish(`pulls/${number}/artifacts/Review%20Summary`, { type: 'generic', body: rendered.summary, commit_oid: sha });

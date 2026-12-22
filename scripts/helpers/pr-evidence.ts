@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lexer, walkTokens } from 'marked';
 import { PNG } from 'pngjs';
+import { needsVisualDiff } from '../pr-artifacts/native-plan.ts';
 
 export const repository = 'qikairo7/dsh-reach';
 export const revision = /^[0-9a-f]{40}$/u;
@@ -165,13 +167,23 @@ export function validateEvidence(body: string, spec: string, sha: string, paths:
   }
   section(text, '未测范围');
   section(text, '风险与回退');
-  if (paths.some((path) => /^(?:src\/client\/|locale\/|assets\/(?:settings-overview|icon|wordmark[^/]*)\.png)/u.test(path)))
-    desktopShots(text, sha, paths, read);
+  if (needsVisualDiff(paths)) desktopShots(text, sha, paths, read);
+}
+
+function gitText(command: 'diff' | 'log', args: string[], cwd = process.cwd()) {
+  const directory = mkdtempSync(join(tmpdir(), 'dsh-reach-evidence-'));
+  const output = join(directory, 'evidence');
+  try {
+    execFileSync('git', [command, '--output=' + output, ...args, '--'], { cwd, stdio: ['ignore', 'ignore', 'pipe'] });
+    return readFileSync(output, 'utf8');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 export function changedPaths(base: string, head: string, cwd = process.cwd()) {
   assert(revision.test(base) && revision.test(head), '无效的 PR 提交范围');
-  return execFileSync('git', ['diff', '--name-only', '-z', '--no-renames', base + '...' + head, '--'], { cwd, encoding: 'utf8' })
+  return gitText('diff', ['--name-only', '-z', '--no-renames', base + '...' + head], cwd)
     .split('\0')
     .filter(Boolean);
 }
@@ -182,15 +194,15 @@ export function checkPull(pull: unknown, readIssue: (number: number) => unknown)
   const sha = head.sha;
   assert(typeof sha === 'string' && typeof base.sha === 'string' && base.ref === 'main', '需要 main 和有效的提交范围');
   const paths = changedPaths(base.sha, sha);
-  const messages = execFileSync('git', ['log', '--format=%B', base.sha + '..' + sha, '--'], {
-    encoding: 'utf8',
-    maxBuffer: 4 * 1024 * 1024,
-  });
+  const messages = gitText('log', ['--format=%B', base.sha + '..' + sha]);
   const number = issueNumber(body, (typeof pull.title === 'string' ? pull.title : '') + '\n' + messages);
   const issue = readIssue(number);
-  validateEvidence(body, verifyIssue(issue, number), sha, paths, (path) =>
-    execFileSync('git', ['cat-file', 'blob', sha + ':' + path], { maxBuffer: 8 * 1024 * 1024 }),
-  );
+  validateEvidence(body, verifyIssue(issue, number), sha, paths, (path) => {
+    const object = sha + ':' + path;
+    const size = Number(execFileSync('git', ['cat-file', '-s', object], { encoding: 'utf8' }).trim());
+    assert(Number.isSafeInteger(size) && size > 0 && size <= 100 * 1024 * 1024, '截图须为可从仓库读取的 Git 文件');
+    return execFileSync('git', ['cat-file', 'blob', object], { maxBuffer: size + 1 });
+  });
   const risk = mergeRisk(paths);
   console.log('工单 #' + number + ' 的验收证据已核对，变更风险 ' + risk);
   return risk;

@@ -1,0 +1,460 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { promisify } from 'node:util';
+import { Script } from 'node:vm';
+import { PNG } from 'pngjs';
+import { compileRenderer, compilePrArtifacts } from '../../config/build-pr-artifacts.ts';
+
+const repo = { id: 1495172634, full_name: 'qikairo7/dsh-reach' };
+const sha = 'a'.repeat(40);
+const base = 'b'.repeat(40);
+const bot = { login: 'github-actions[bot]' };
+const root = 'https://github.com/' + repo.full_name;
+const path = 'pulls/42';
+const runs = 'actions/workflows/check.yml/runs?event=pull_request&head_sha=' + sha + '&per_page=100';
+const ui = runs.replace('check.yml', 'ui-smoke.yml');
+const jobs = 'actions/runs/420/attempts/2/jobs?per_page=100';
+const checks = 'commits/' + sha + '/check-runs?per_page=100';
+const detail = (number) => path + '/artifacts/' + number + '?per_page=1';
+const versions = path + '/artifacts?per_page=4&page=';
+const testUrl = new URL('../../scripts/pr-artifacts/native-review.ts', import.meta.url);
+const reviewSource = await readFile(new URL('../../scripts/pr-artifacts/review.mjs', import.meta.url), 'utf8');
+const workflowSource = await readFile(new URL('../../config/pr-artifacts.ts', import.meta.url), 'utf8');
+const script = new Script(await compilePrArtifacts(workflowSource));
+const bundle = await compileRenderer();
+
+function check(name, id, run) {
+  const codeql = name === 'CodeQL';
+  const app = codeql ? { id: 57789, slug: 'github-advanced-security' } : { id: 15368, slug: 'github-actions' };
+  const details_url = codeql ? root + '/runs/' + id : root + '/actions/runs/' + run + '/job/' + id;
+  return { name, id, details_url, app, head_sha: sha, status: 'completed', conclusion: 'success' };
+}
+
+function fixture(files = ['src/routes.ts'], withImages = false, withPeer = false) {
+  const link = { number: 42, head: { repo, sha }, base: { repo, sha: base, ref: 'main' } };
+  const title = '更新接口 <script>throw 1</script>';
+  const images = ['assets/acceptance/before.png', 'assets/acceptance/after.png'];
+  const all = withImages ? [...files, ...images] : files;
+  const changed = all.map((filename) => ({
+    filename,
+    status: 'modified',
+    additions: 1,
+    deletions: 2,
+    patch: '@@ -12,2 +12 @@\n-a\n-b\n+c',
+  }));
+  const data = {};
+  let body =
+    'Closes #24\n## 变更\n完整显示 & 核对。\n## 验收证据\n- [x] A1 两次检查的结果为 12 条\n## 行为对照\n- [离线测试] 读取 | 旧 | 新 | e2e/test.ts\n';
+  if (withImages)
+    for (const [i, name] of images.entries()) {
+      const png = new PNG({ width: 1024, height: 600 });
+      png.data.fill(255);
+      png.data[0] = i;
+      const bytes = PNG.sync.write(png);
+      data['contents/' + name + '?ref=' + sha] = {
+        type: 'file',
+        path: name,
+        size: bytes.length,
+        content: bytes.toString('base64'),
+        encoding: 'base64',
+      };
+      body += '![' + (i ? '变更后' : '变更前') + '](https://raw.githubusercontent.com/' + repo.full_name + '/' + sha + '/' + name + ')\n';
+    }
+  const pull = { ...link, state: 'open', title, body, changed_files: all.length };
+  const event = {
+    event: 'pull_request',
+    repository: repo,
+    head_repository: repo,
+    head_sha: sha,
+    pull_requests: [link],
+    status: 'completed',
+    conclusion: 'success',
+    id: 420,
+    run_attempt: 2,
+    path: '.github/workflows/check.yml',
+  };
+  const steps = [
+    'Check commit messages and PR title',
+    'Check AEL contracts',
+    'Vet AEL specification',
+    'Check Lean proof',
+    'Run pnpm check',
+    'Run pnpm e2e',
+    'E2E summary 30/30/30',
+    'Audit contracts',
+    'Preview the release plan',
+    'Generate the release preview',
+  ].map((name) => ({
+    name,
+    status: 'completed',
+    conclusion: 'success',
+    started_at: '2026-12-21T10:01:02Z',
+    completed_at: '2026-12-21T10:01:06Z',
+  }));
+  const job = { id: 701, head_sha: sha, run_id: 420, run_attempt: 2, status: 'completed', conclusion: 'success', name: 'check', steps };
+  const verification = [
+    check('check', 701, 420),
+    check('Analyze (actions)', 702, 421),
+    check('Analyze (javascript-typescript)', 703, 421),
+    check('CodeQL', 704),
+  ];
+  if (withImages) verification.push(check('ui-smoke', 705, 422));
+  data[checks] = { total_count: verification.length, check_runs: verification };
+  data[path] = pull;
+  data[runs] = { total_count: 1, workflow_runs: [event] };
+  data[ui] = withImages
+    ? { total_count: 1, workflow_runs: [{ ...event, id: 422, path: '.github/workflows/ui-smoke.yml' }] }
+    : { total_count: 0, workflow_runs: [] };
+  data[jobs] = { total_count: 1, jobs: [job] };
+  for (let i = 0; i < all.length; i += 100) data[path + '/files?per_page=100&page=' + (1 + i / 100)] = changed.slice(i, i + 100);
+  const open = [pull];
+  if (withPeer) {
+    const other = { ...pull, number: 71, head: { repo, sha: 'c'.repeat(40) }, changed_files: 1 };
+    data['pulls/71'] = other;
+    data['pulls/71/files?per_page=100&page=1'] = [changed[0]];
+    open.push(other);
+  }
+  data['pulls?state=open&base=main&per_page=100&page=1'] = open;
+  return data;
+}
+function publish(data) {
+  const writes = [];
+  const seen = [];
+  const realRequire = createRequire(import.meta.url);
+  const event = (data[runs + '&page=2'] ?? data[runs]).workflow_runs[0];
+  const module = { exports: {} };
+  const load = new Script('(function(require,module,exports){' + bundle + '\n})').runInThisContext();
+  load(realRequire, module, module.exports);
+  const env = {
+    GITHUB_EVENT_PATH: 'event',
+    GITHUB_REPOSITORY: repo.full_name,
+    GITHUB_SERVER_URL: 'https://github.com',
+    RUNNER_TEMP: '/tmp',
+    PR_ARTIFACTS_RENDERER: bundle,
+    PR_ARTIFACTS_RENDERER_2: '',
+  };
+  script.runInNewContext(
+    {
+      process: {
+        env,
+        pid: 123,
+        exit() {
+          throw new Error('unexpected skip');
+        },
+      },
+      require(name) {
+        if (name === 'node:fs')
+          return {
+            readFileSync(file) {
+              assert.equal(file, 'event');
+              return JSON.stringify({ repository: repo, workflow_run: event });
+            },
+            writeFileSync(file, code) {
+              assert.equal(file, '/tmp/pr-artifacts-renderer-123.cjs');
+              assert.equal(code, bundle);
+            },
+          };
+        if (name === '/tmp/pr-artifacts-renderer-123.cjs')
+          return {
+            ...module.exports,
+            render: (input, read, wait, peers, smoke) => module.exports.render(input, read, () => false, peers, smoke),
+          };
+        assert.equal(name, 'node:child_process');
+        return {
+          execFileSync(command, args, options) {
+            assert.equal(command, 'gh');
+            const prefix = 'repos/' + repo.full_name + '/';
+            assert.ok(args[3].startsWith(prefix));
+            const endpoint = args[3].slice(prefix.length);
+            if (options.input === undefined) {
+              seen.push(endpoint);
+              assert.ok(Object.hasOwn(data, endpoint), 'unexpected read ' + endpoint);
+              return JSON.stringify(data[endpoint]);
+            }
+            assert.equal(args[5], 'PUT');
+            assert.equal(args.at(-1), '.number');
+            assert.ok(endpoint.startsWith(path + '/artifacts/'));
+            const number = writes.length + 15;
+            const item = {
+              ...JSON.parse(options.input),
+              number,
+              name: decodeURIComponent(endpoint.split('/').at(-1)),
+              creator: bot,
+              updated_by_actor: bot,
+            };
+            assert.ok(Buffer.byteLength(item.body) <= 2 * 1024 * 1024, item.name);
+            writes.push(item);
+            const version = {
+              version: 3,
+              name: item.name,
+              body: item.body,
+              commit_oid: sha,
+              actor: bot,
+              created_at: '2026-12-21T10:06:00Z',
+            };
+            data[detail(number)] = { artifact: structuredClone(item), has_next_page: true, versions: [version] };
+            return JSON.stringify(number);
+          },
+        };
+      },
+    },
+    { timeout: 20000 },
+  );
+  for (let i = 0; i <= writes.length; i += 4) data[versions + (i / 4 + 1)] = writes.slice(i, i + 4);
+  return { writes, seen };
+}
+
+async function review(data, error, extra = []) {
+  const folder = await mkdtemp(join(tmpdir(), 'dsh-reach-artifacts-'));
+  try {
+    const program = join(folder, 'review.mjs');
+    const source = reviewSource
+      .replace(
+        'const RUN_GH = ghGet;',
+        `import {readFileSync} from 'node:fs';
+    const responses=JSON.parse(readFileSync(new URL('./data.json',import.meta.url),'utf8'));
+    const RUN_GH = path => {
+     if(!Object.hasOwn(responses,path))throw new Error('unexpected path '+path);
+     const item=responses[path];
+     return JSON.stringify(item?.replies?item.replies.shift():item);
+    };`,
+      )
+      .replace(/import\(['"]\.\/native-review\.ts['"]\)/u, 'import(' + JSON.stringify(testUrl.href) + ')');
+    assert.ok(source.includes(testUrl.href) && !source.includes('const RUN_GH = ghGet'));
+    await writeFile(program, source);
+    await writeFile(join(folder, 'data.json'), JSON.stringify(data));
+    const result = promisify(execFile)(process.execPath, [program, '42', ...extra], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+    if (error) {
+      await assert.rejects(result, (e) => {
+        assert.equal(e.code, 1);
+        assert.equal(e.stdout, '');
+        assert.match(e.stderr, /拒审/u);
+        assert.match(e.stderr, error);
+        return true;
+      });
+      return;
+    }
+    return JSON.parse((await result).stdout);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+test('trusted workflow and reader agree on all five types, without executing PR text', async () => {
+  const data = fixture(['src/client/page.ts'], true, true);
+  const { writes } = publish(data);
+  assert.deepEqual(
+    writes.map((item) => item.name),
+    ['Visual Diff', 'Behavior Diff', 'Code Tour', 'PR Collision Detector', 'Review Summary'],
+  );
+  assert.ok(writes.every((item) => !item.body.includes('<script>throw 1</script>')));
+  const report = await review(data);
+  assert.equal(report.grantsAuthority, false);
+  assert.equal(report.untrusted, true);
+  assert.equal(report.artifacts.length, 5);
+  assert.equal(report.identity.attempt, 2);
+  assert.equal(report.files.length, 3);
+  assert.match(report.report, /检查通过/u);
+  assert.match(report.report, /UI Smoke \| \[通过\]/u);
+});
+
+test('a documentation-only change needs just a verified summary', async () => {
+  const data = fixture(['README.md']);
+  const { writes } = publish(data);
+  assert.deepEqual(
+    writes.map((item) => item.name),
+    ['Review Summary'],
+  );
+  assert.deepEqual((await review(data)).files, ['README.md']);
+});
+
+test('reading across 100 checks and jobs keeps the same attempt and rejects duplicate pages', async () => {
+  const data = fixture(['src/client/page.ts'], true);
+  for (const [url, key] of [
+    [jobs, 'jobs'],
+    [ui, 'workflow_runs'],
+    [runs, 'workflow_runs'],
+    [checks, 'check_runs'],
+  ]) {
+    const rows = data[url][key];
+    const filler = Array.from({ length: 100 }, (_, i) => ({ ...rows[0], id: i + 1, name: 'other-' + i }));
+    data[url] = { total_count: 100 + rows.length, [key]: filler };
+    data[url + '&page=2'] = { total_count: 100 + rows.length, [key]: rows };
+  }
+  const { seen } = publish(data);
+  for (const url of [runs, ui, checks, jobs]) assert.ok(seen.includes(url + '&page=2'));
+  assert.equal((await review(data)).identity.attempt, 2);
+  data[jobs + '&page=2'].jobs[0].id = 7;
+  await review(data, /检查记录分页重复/u);
+  assert.throws(() => publish(data), /repeated/u);
+});
+
+test('reconstruction binds the last volume, exact public links and every file', async () => {
+  const files = Array.from({ length: 1400 }, (_, i) => 'src/large/' + '测'.repeat(43) + '-' + i + '.ts');
+  const data = fixture(files);
+  const { writes } = publish(data);
+  const pages = writes.filter((item) => item.name.startsWith('Code Tour'));
+  assert.ok(pages.length >= 2);
+  const summary = writes.at(-1);
+  const url = (item) => root + '/pull/42/artifacts/' + item.number;
+  for (const [index, item] of pages.entries()) {
+    assert.ok(summary.body.includes('[' + item.name + '](' + url(item) + ')'));
+    if (index) assert.ok(item.body.includes(url(pages[index - 1]) + '">上一卷'));
+  }
+  assert.ok(pages.at(-1).body.includes(files.at(-1)));
+  const report = await review(data);
+  assert.deepEqual(report.files, files);
+  assert.equal(report.artifacts.length, writes.length);
+  assert.deepEqual(await review(data, undefined, ['--identity']), { identity: report.identity });
+  const last = pages.at(-1);
+  const id = writes.findIndex((item) => item === last);
+  const list = data[versions + (Math.floor(id / 4) + 1)];
+  list.splice(id % 4, 1);
+  await review(data, /分卷编号无效|必须恰好一份|未收到 Review Summary/u);
+  list.splice(id % 4, 0, last);
+  const modified = last.body.replaceAll(files.at(-1), 'missing.ts');
+  last.body = modified;
+  data[detail(last.number)].artifact.body = modified;
+  data[detail(last.number)].versions[0].body = modified;
+  await review(data, /内容有缺失/u);
+  await review(data, /内容有缺失/u, ['--identity']);
+});
+
+test('reader refuses excluded, stale, mixed, incomplete and untrusted evidence', async () => {
+  const data = fixture(['src/client/page.ts'], true);
+  publish(data);
+  const list = versions + 1;
+  const bad = [
+    [
+      (d) => {
+        d[ui].workflow_runs[0].id = 499;
+      },
+      /最新记录不符/u,
+    ],
+    [
+      (d) => {
+        d[checks].check_runs[4].details_url = root + '/actions/runs/499/job/705';
+      },
+      /最新记录不符/u,
+    ],
+    [
+      (d) => {
+        d[jobs].jobs[0].id = 707;
+      },
+      /检查任务链接与实际记录不符/u,
+    ],
+    [
+      (d) => {
+        d[list][0].creator.login = 'other';
+      },
+      /身份/u,
+    ],
+    [
+      (d) => {
+        d[list][0].commit_oid = base;
+      },
+      /身份/u,
+    ],
+    [
+      (d) => {
+        d[detail(15)].versions[0].body = 'outdated';
+      },
+      /当前版本/u,
+    ],
+    [
+      (d) => {
+        d[detail(15)].artifact.number = 999;
+      },
+      /详情编号/u,
+    ],
+    [
+      (d) => {
+        d[list].push(d[list][0]);
+      },
+      /产物分页/u,
+    ],
+    [
+      (d) => {
+        d[list].splice(1, 1);
+      },
+      /恰好一份/u,
+    ],
+    [
+      (d) => {
+        d[versions + 2] = [{ ...d[list][0], number: 999, name: 'Visual Diff 2' }];
+      },
+      /额外或旧分卷/u,
+    ],
+    [
+      (d) => {
+        d[runs].workflow_runs[0].run_attempt = 3;
+        d[jobs.replace('/2/', '/3/')] = d[jobs];
+      },
+      /检查任务与提交不符/u,
+    ],
+    [
+      (d) => {
+        d[jobs].jobs[0].steps[5].conclusion = 'skipped';
+      },
+      /检查步骤/u,
+    ],
+    [
+      (d) => {
+        d[jobs].jobs[0].steps[6].name = 'E2E summary 29/30/30';
+      },
+      /回放数量/u,
+    ],
+    [
+      (d) => {
+        d[jobs].jobs[0].steps[5].completed_at = '2026-12-21T10:01:26Z';
+      },
+      /实际步骤/u,
+    ],
+    [
+      (d) => {
+        d[checks].check_runs[3].conclusion = 'failure';
+      },
+      /最新记录不符/u,
+    ],
+    [
+      (d) => {
+        d[ui].workflow_runs[0].repository = { ...repo, id: 5 };
+      },
+      /最新记录不符/u,
+    ],
+    [
+      (d) => {
+        d[ui].workflow_runs[0].conclusion = 'failure';
+      },
+      /界面检查/u,
+    ],
+    [
+      (d) => {
+        d[checks].check_runs[4].app.id = 7;
+      },
+      /最新记录不符/u,
+    ],
+    [
+      (d) => {
+        d[path] = { replies: [d[path], d[path], { ...d[path], body: 'changed' }] };
+      },
+      /发生变化/u,
+    ],
+    [
+      (d) => {
+        d[runs] = { replies: [d[runs], { ...d[runs], workflow_runs: [{ ...d[runs].workflow_runs[0], id: 888 }] }] };
+      },
+      /发生变化/u,
+    ],
+  ];
+  for (const [mutate, expected] of bad) {
+    const copy = structuredClone(data);
+    mutate(copy);
+    await review(copy, expected);
+  }
+});

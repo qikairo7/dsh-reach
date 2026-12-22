@@ -33,7 +33,7 @@ const risk = checkPull(pull, (id) => JSON.parse(gh('api', 'repos/' + repository 
 assert(risk !== 'high', '高风险或未知文件须交给维护者决定，自动合并已停止');
 verifyChecks(JSON.parse(gh('pr', 'checks', number, '--repo', repository, '--required', '--json', 'name,state')));
 const artifact: unknown = JSON.parse(
-  execFileSync(process.execPath, ['scripts/pr-artifacts/review.mjs', number], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }),
+  execFileSync(process.execPath, ['scripts/pr-artifacts/review.mjs', number, '--identity'], { encoding: 'utf8' }),
 );
 assert(
   record(artifact) && record(artifact.identity) && artifact.identity.headSha === sha && artifact.identity.baseSha === base,

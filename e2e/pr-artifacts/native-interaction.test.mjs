@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { render } from '../../scripts/pr-artifacts/render.mjs';
+import { render } from './legacy-render.mjs';
 
 const SHA = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);

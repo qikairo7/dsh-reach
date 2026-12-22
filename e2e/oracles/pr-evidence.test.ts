@@ -66,6 +66,41 @@ test('a PR includes both rename paths and deletions but excludes changes confine
     git('rm', '-q', 'delete.ts');
     git('commit', '-qm', 'candidate');
     expect(changedPaths(base, git('rev-parse', 'HEAD'), cwd)).toEqual(['delete.ts', 'new name.ts', 'old.ts']);
+    const previous = git('rev-parse', 'HEAD');
+    const image = new PNG({ width: 1920, height: 1200 });
+    image.data.fill(255);
+    mkdirSync(join(cwd, 'assets', 'acceptance'), { recursive: true });
+    mkdirSync(join(cwd, 'src', 'client'), { recursive: true });
+    writeFileSync(join(cwd, 'src', 'client', 'style.ts'), 'export {};');
+    const labels = ['变更前', '变更后'];
+    for (const [index] of labels.entries()) {
+      image.data[0] = index;
+      const bytes = PNG.sync.write(image, { deflateLevel: 0 });
+      expect(bytes.length).toBeGreaterThan(8 * 1024 * 1024);
+      writeFileSync(join(cwd, 'assets', 'acceptance', '17-' + index + '.png'), bytes);
+    }
+    git('add', '.');
+    git('commit', '-qm', 'large desktop evidence');
+    const head = git('rev-parse', 'HEAD');
+    const body = [
+      pull.replace(sha, head),
+      ...labels.map(
+        (label, index) =>
+          '![' + label + '](https://raw.githubusercontent.com/qikairo7/dsh-reach/' + head + '/assets/acceptance/17-' + index + '.png)',
+      ),
+    ].join('\n\n');
+    const helper = new URL('../../scripts/helpers/pr-evidence.ts', import.meta.url).href;
+    const script =
+      'import {checkPull} from ' +
+      JSON.stringify(helper) +
+      '; console.log(checkPull(' +
+      JSON.stringify({ body, base: { ref: 'main', sha: previous }, head: { sha: head } }) +
+      ',()=>(' +
+      JSON.stringify({ number: 17, state: 'open', body: issue }) +
+      ')));';
+    expect(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd, env, encoding: 'utf8', stdio: 'pipe' })).toContain(
+      'medium',
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
