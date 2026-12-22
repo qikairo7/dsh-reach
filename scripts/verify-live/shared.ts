@@ -86,6 +86,8 @@ export type PrepareDshHostResult =
   { ok: true; host: PreparedDshHost; evidence: string[] } | { ok: false; message: string; shadow?: HostShadowReport };
 export type PluginCandidateResult =
   { ok: true; name: string; version: string; manifestPath: string } | { ok: false; message: string; manifestPath: string };
+const DSH_HOST_PACKAGE = '@deepseek-ai/dsh';
+const DSH_HOST_ENTRY_PARTS = [...DSH_HOST_PACKAGE.split('/'), 'lib', 'bin.js'];
 export const TAIL_LINES = 20;
 export const TAIL_BYTES = 64 * 1024;
 export const EVIDENCE_BYTES = 32 * 1024;
@@ -296,7 +298,7 @@ function samePath(left: string, right: string): boolean {
 export function npmHostLayoutOf(dsh: ResolvedDsh): NpmHostLayout | undefined {
   if (dsh.prefix.length !== 1) return undefined;
   const entry = resolve(dsh.prefix[0]);
-  const expected = ['@deepseek-ai', 'dsh', 'lib', 'bin.js'];
+  const expected = DSH_HOST_ENTRY_PARTS;
   const parts = entry.split(sep);
   if (parts.length < expected.length) return undefined;
   const tail = parts.slice(-expected.length);
@@ -335,12 +337,38 @@ async function inspectCandidate(packageDir: string, packageName: string): Promis
   }
 }
 
+function shadowIdentity(text: string): { name: string; version: string } {
+  try {
+    const manifest: unknown = JSON.parse(text);
+    if (!isRecord(manifest)) return { name: '', version: '' };
+    return { name: manifestString(manifest, 'name'), version: manifestString(manifest, 'version') };
+  } catch {
+    return { name: '', version: '' };
+  }
+}
+
+async function inspectShadowCandidate(packageDir: string): Promise<ShadowCandidate | undefined> {
+  const manifestPath = join(packageDir, 'package.json');
+  const info = await lstat(manifestPath).then(
+    (value) => value,
+    (error: unknown) => {
+      if (errorCode(error) === 'ENOENT') return undefined;
+      throw error;
+    },
+  );
+  if (info === undefined) return undefined;
+  if (!info.isFile()) return { packageDir, manifestPath, name: '', version: '' };
+  const text = await readFile(manifestPath, 'utf8').catch(() => '');
+  const identity = text === '' ? { name: '', version: '' } : shadowIdentity(text);
+  return { packageDir, manifestPath, ...identity };
+}
+
 export async function inspectHostShadowing(anchorPackageJson: string, packageName: string, profileDir?: string): Promise<HostShadowReport> {
   let searchPaths: string[] | null;
   try {
     searchPaths = createRequire(resolve(anchorPackageJson)).resolve.paths(packageName);
-  } catch (error) {
-    return { status: 'unverified', candidates: [], reason: `无法解析 Node 查找路径：${errorMessage(error)}` };
+  } catch {
+    return { status: 'unverified', candidates: [], reason: '无法解析 Node 查找路径' };
   }
   if (searchPaths === null) return { status: 'unverified', candidates: [], reason: 'Node 没有返回包查找路径' };
   const intended = profileDir === undefined ? undefined : join(profileDir, 'node_modules', ...packageName.split('/'));
@@ -349,22 +377,16 @@ export async function inspectHostShadowing(anchorPackageJson: string, packageNam
     const packageDir = join(searchPath, ...packageName.split('/'));
     if (intended !== undefined && samePath(packageDir, intended)) continue;
     try {
-      const candidate = await inspectCandidate(packageDir, packageName);
+      const candidate = await inspectShadowCandidate(packageDir);
       if (candidate !== undefined) candidates.push(candidate);
-    } catch (error) {
-      return { status: 'unverified', candidates, reason: `无法读取候选清单：${errorMessage(error)}` };
+    } catch {
+      return { status: 'unverified', candidates, reason: '无法读取候选清单' };
     }
   }
   return { status: candidates.length === 0 ? 'clean' : 'conflict', candidates };
 }
 
 async function linkDirectory(source: string, target: string): Promise<void> {
-  try {
-    await lstat(target);
-    return;
-  } catch (error) {
-    if (errorCode(error) !== 'ENOENT') throw error;
-  }
   const actual = await realpath(source);
   await symlink(actual, target, process.platform === 'win32' ? 'junction' : 'dir');
 }
@@ -410,14 +432,13 @@ async function createIsolatedHost(
   }
   const tempRoot = await mkdtemp(join(run, 'host-'));
   const privateModules = join(tempRoot, 'node_modules');
-  const tempHost = join(privateModules, '@deepseek-ai', 'dsh');
+  const tempHost = join(privateModules, ...DSH_HOST_PACKAGE.split('/'));
   const tempEntry = join(tempHost, 'lib', 'bin.js');
   await mkdir(tempHost, { recursive: true });
   await copyFile(layout.packageJson, join(tempHost, 'package.json'));
   await cp(layout.libDir, join(tempHost, 'lib'), { recursive: true, force: false, errorOnExist: true });
   for (const dependencyName of declaredDependencies) {
     const target = join(privateModules, ...dependencyName.split('/'));
-    if (await exists(target)) continue;
     const dependency = await resolveDeclaredDependency(layout.packageJson, dependencyName);
     if (dependency === undefined) {
       return {
@@ -452,7 +473,7 @@ async function createIsolatedHost(
   if (probe.code !== 0) {
     return {
       ok: false,
-      message: `隔离入口无法启动，依赖可能不在私有 node_modules，未验证：${tailLines(`${probe.out}\n${probe.err}`)}`,
+      message: '隔离入口无法启动，依赖可能不在私有 node_modules，未验证',
       shadow,
     };
   }
@@ -494,8 +515,8 @@ export async function prepareDshHost(
   if (!(await exists(layout.entry)) || !(await exists(layout.packageJson)) || !(await exists(layout.libDir))) {
     return { ok: false, message: 'npm 宿主缺少入口、package.json 或 lib，无法核验安装锚点，未验证' };
   }
-  const actualProfile =
-    profileDir ?? (env.DSH_PROFILE_DIR === undefined ? join(run, 'home', 'profiles', 'web') : resolve(env.DSH_PROFILE_DIR));
+  const configuredProfile = env.DSH_PROFILE_DIR?.trim() ?? '';
+  const actualProfile = profileDir ?? (configuredProfile === '' ? join(run, 'home', 'profiles', 'web') : resolve(configuredProfile));
   const shadow = await inspectHostShadowing(layout.packageJson, packageName, actualProfile);
   if (shadow.status === 'unverified') {
     return { ok: false, message: `宿主安装锚点未验证：${shadow.reason ?? '未知原因'}`, shadow };
@@ -515,8 +536,8 @@ export async function prepareDshHost(
   }
   try {
     return await createIsolatedHost(layout, packageName, run, env, actualProfile);
-  } catch (error) {
-    return { ok: false, message: `无法准备隔离宿主入口：${errorMessage(error)}`, shadow };
+  } catch {
+    return { ok: false, message: '无法准备隔离宿主入口，未验证', shadow };
   }
 }
 
@@ -530,8 +551,8 @@ export async function readPluginCandidate(profileDir: string, packageName: strin
     if (name !== packageName) return { ok: false, message: `插件候选名称不符，未验证：${name === '' ? '空' : name}`, manifestPath };
     if (version === '') return { ok: false, message: '插件候选版本不可读，未验证', manifestPath };
     return { ok: true, name, version, manifestPath };
-  } catch (error) {
-    return { ok: false, message: `插件候选清单不可读，未验证：${errorMessage(error)}`, manifestPath };
+  } catch {
+    return { ok: false, message: '插件候选清单不可读，未验证', manifestPath };
   }
 }
 

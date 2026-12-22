@@ -361,7 +361,13 @@ async function liveMode(options: VerifyOptions): Promise<void> {
   console.log(`DSH_PROFILE=${profile}`);
   console.log(`DSH_PROFILE_DIR=${profileDir}`);
   const evidence: string[] = [];
-  const repoManifest: unknown = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
+  let repoManifest: unknown;
+  try {
+    repoManifest = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
+  } catch {
+    await liveFailure(artifact, '无法读取或解析仓库 package.json，未验证', 'INCONCLUSIVE', { run });
+    return;
+  }
   const pluginName = packageNameOf(repoManifest);
   if (pluginName === '') {
     await liveFailure(artifact, '仓库 package.json 不是可读取插件名的 JSON 对象', 'INCONCLUSIVE', { run });
@@ -464,7 +470,11 @@ async function liveMode(options: VerifyOptions): Promise<void> {
     await liveFailure(artifact, '实例在登记进程身份前已退出', 'INCONCLUSIVE', { run, port: options.port, logPath });
     return;
   }
-  const version = await runCapture(prepared.host.command, [...prepared.host.prefix, '--version'], { timeoutMs: 30_000 });
+  const version = await runCapture(prepared.host.command, [...prepared.host.prefix, '--version'], {
+    cwd: run,
+    env,
+    timeoutMs: 30_000,
+  });
   const session = {
     claim,
     startedAt: new Date().toISOString(),
@@ -480,6 +490,7 @@ async function liveMode(options: VerifyOptions): Promise<void> {
     tarball,
     logPath,
     dshSource: dsh.source,
+    dshAnchor: prepared.host.anchor,
     dshVersion: version.out.trim(),
     nodeVersion: process.version,
     repoRoot: ROOT,

@@ -49,6 +49,7 @@ interface FixtureOptions {
   profileVersion?: string;
   missingDependency?: boolean;
   unrelatedSibling?: boolean;
+  globalManifest?: 'wrong-name' | 'broken' | 'directory';
 }
 
 interface Fixture {
@@ -109,7 +110,25 @@ function makeFixture(options: FixtureOptions = {}): Fixture {
     });
     writeFileSync(join(modules, 'unrelated-tool', 'index.js'), 'export const unrelated = true;\n');
   }
-  if (options.oldVersion !== undefined) writePlugin(modules, options.oldVersion, 'global');
+  if (options.globalManifest === 'wrong-name') {
+    const packageDir = join(modules, ...PLUGIN_NAME.split('/'));
+    writeJson(join(packageDir, 'package.json'), {
+      name: '@fixture/other',
+      version: '0.5.0',
+      type: 'module',
+      _fixtureSource: 'global',
+    });
+    writeFileSync(join(packageDir, 'index.js'), 'export const version = "0.5.0";\n');
+  } else if (options.globalManifest === 'broken') {
+    const packageDir = join(modules, ...PLUGIN_NAME.split('/'));
+    mkdirSync(packageDir, { recursive: true });
+    writeFileSync(join(packageDir, 'package.json'), '{broken');
+  } else if (options.globalManifest === 'directory') {
+    const packageDir = join(modules, ...PLUGIN_NAME.split('/'));
+    mkdirSync(join(packageDir, 'package.json'), { recursive: true });
+  } else if (options.oldVersion !== undefined) {
+    writePlugin(modules, options.oldVersion, 'global');
+  }
 
   const run = mkdtempSync(join(ARTIFACT_ROOT, 'host-isolation-'));
   const profileDir = join(run, 'home', 'profiles', 'web');
@@ -135,7 +154,7 @@ function makeFixture(options: FixtureOptions = {}): Fixture {
 }
 
 function resolveFromHost(fixture: Fixture, entry: string): string {
-  return execFileSync(process.execPath, [entry, '--resolve-plugin'], {
+  return execFileSync(process.execPath, [entry], {
     cwd: fixture.run,
     env: fixture.env,
     encoding: 'utf8',
@@ -157,7 +176,7 @@ function sourceSnapshot(fixture: Fixture): Record<string, string> {
 }
 
 async function cleanup(fixture: Fixture): Promise<void> {
-  await removeQuietly(fixture.run).catch(() => {});
+  await removeQuietly(fixture.run);
   rmSync(fixture.root, { recursive: true, force: true });
 }
 
@@ -172,6 +191,7 @@ describe('npm host isolation', () => {
       const result = await prepareDshHost(fixture.dsh, PLUGIN_NAME, fixture.run, fixture.env);
       if (!result.ok) throw new Error(result.message);
       expect(result.host.isolated).toBe(false);
+      expect(result.host.anchor).toBe('verified-clean');
       expect(result.host.tempRoot).toBeUndefined();
       expect(result.host.prefix).toEqual([fixture.entry]);
       expect(readdirSync(fixture.run).filter((name) => name.startsWith('host-'))).toEqual([]);
@@ -190,9 +210,12 @@ describe('npm host isolation', () => {
       const result = await prepareDshHost(fixture.dsh, PLUGIN_NAME, fixture.run, fixture.env);
       if (!result.ok) throw new Error(result.message);
       expect(result.host.isolated).toBe(true);
+      expect(result.host.anchor).toBe('isolated');
       if (result.host.tempRoot === undefined) throw new Error('missing temporary host root');
       expect(resolveFromHost(fixture, result.host.prefix[0])).toContain('profile');
-      const after = await inspectHostShadowing(join(result.host.tempRoot, 'package.json'), PLUGIN_NAME);
+      const isolatedPackageJson = join(result.host.tempRoot, 'node_modules', ...HOST_NAME.split('/'), 'package.json');
+      expect(existsSync(isolatedPackageJson)).toBe(true);
+      const after = await inspectHostShadowing(isolatedPackageJson, PLUGIN_NAME);
       expect(after.status).toBe('clean');
     } finally {
       await cleanup(fixture);
@@ -206,6 +229,7 @@ describe('npm host isolation', () => {
       const result = await prepareDshHost(fixture.dsh, PLUGIN_NAME, fixture.run, fixture.env);
       if (!result.ok) throw new Error(result.message);
       expect(result.host.isolated).toBe(true);
+      expect(result.host.anchor).toBe('isolated');
       expect(resolveFromHost(fixture, result.host.prefix[0])).toContain('0.6.0 profile');
     } finally {
       await cleanup(fixture);
@@ -217,6 +241,7 @@ describe('npm host isolation', () => {
     try {
       const result = await prepareDshHost(fixture.dsh, PLUGIN_NAME, fixture.run, fixture.env);
       if (!result.ok) throw new Error(result.message);
+      expect(result.host.anchor).toBe('isolated');
       if (result.host.tempRoot === undefined) throw new Error('missing temporary host root');
       const privateModules = join(result.host.tempRoot, 'node_modules');
       expect(existsSync(join(privateModules, 'fixture-dep', 'package.json'))).toBe(true);
@@ -235,6 +260,26 @@ describe('npm host isolation', () => {
       expect(result.ok).toBe(false);
       if (result.ok) throw new Error('expected isolation to fail');
       expect(result.message).toContain('同名包');
+    } finally {
+      await cleanup(fixture);
+    }
+  });
+
+  const shadowCases: ReadonlyArray<readonly [string, NonNullable<FixtureOptions['globalManifest']>]> = [
+    ['wrong-name manifest', 'wrong-name'],
+    ['broken manifest', 'broken'],
+    ['directory named package.json', 'directory'],
+  ];
+
+  test.each(shadowCases)('a %s in the plugin slot is treated as a shadow', async (_label, globalManifest) => {
+    const fixture = makeFixture({ globalManifest });
+    try {
+      const before = await inspectHostShadowing(join(fixture.hostRoot, 'package.json'), PLUGIN_NAME);
+      expect(before.status).toBe('conflict');
+      const result = await prepareDshHost(fixture.dsh, PLUGIN_NAME, fixture.run, fixture.env);
+      if (!result.ok) throw new Error(result.message);
+      expect(result.host.anchor).toBe('isolated');
+      expect(result.host.isolated).toBe(true);
     } finally {
       await cleanup(fixture);
     }
@@ -271,7 +316,8 @@ describe('npm host isolation', () => {
       const result = await prepareDshHost(fixture.dsh, PLUGIN_NAME, fixture.run, fixture.env);
       expect(result.ok).toBe(false);
       if (result.ok) throw new Error('expected the isolated entry to fail');
-      expect(result.message).toContain('未验证');
+      expect(result.message).toContain('fixture-dep');
+      expect(result.message).toContain('无法从私有目录或外层解析');
     } finally {
       await cleanup(fixture);
     }
@@ -298,6 +344,7 @@ describe('npm host isolation', () => {
       const result = await prepareDshHost(configured, PLUGIN_NAME, fixture.run, fixture.env);
       if (!result.ok) throw new Error(result.message);
       expect(result.host.isolated).toBe(false);
+      expect(result.host.anchor).toBe('unverified');
       expect(result.host.prefix).toEqual([]);
       expect(result.evidence.join('\n')).toContain('未核验');
       expect(npmHostLayoutOf(configured)).toBeUndefined();
