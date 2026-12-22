@@ -88,7 +88,7 @@ export async function compileRenderer(root = ROOT): Promise<string> {
       throw new Error('The workflow must use only the native renderer, node:util and its pinned PNG decoder');
     const code = chunk.code.replaceAll('\r\n', '\n');
     const legal = await Promise.all(
-      ['scripts/pr-artifacts/LICENSE.github', 'node_modules/pngjs/LICENSE'].map(async (path) =>
+      ['scripts/pr-artifacts/LICENSE.github.md', 'node_modules/pngjs/LICENSE'].map(async (path) =>
         (await readFile(resolve(root, path), 'utf8')).replaceAll('\r\n', '\n').trim(),
       ),
     );
