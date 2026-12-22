@@ -271,6 +271,43 @@ test('renders documentation-only local changes as a review summary', async (test
   assert.match(readFileSync(result.summaryPath, 'utf8'), /本地变更预览/u);
 });
 
+test('renders complete numbered Markdown when a local review summary exceeds one page', async (testContext) => {
+  const { rootDirectory, repoDirectory } = initRepository(testContext);
+  writeRepositoryFile(repoDirectory, 'seed.txt', 'seed\n');
+  const base = commitAll(repoDirectory, 'base');
+  writeRepositoryFile(repoDirectory, 'README.md', '# Example\n');
+  const head = commitAll(repoDirectory, 'head');
+  const body = join(rootDirectory, 'body.md');
+  const out = join(rootDirectory, 'large-summary');
+  writeFileSync(body, '## 变更\n开头' + '中文🐈&<>'.repeat(220001) + '收尾\n## 未测范围\n真实接口未测');
+  const result = await runPreview({ cwd: repoDirectory, base, head, repo: 'local/preview', out, body });
+  const root = readFileSync(result.summaryPath, 'utf8');
+  assert.ok(Buffer.byteLength(root) <= 2 * 1024 * 1024);
+  const pages = readdirSync(out).filter((name) => name !== 'review-summary.md');
+  assert.ok(pages.length >= 2);
+  for (const [i, name] of pages.entries()) {
+    assert.equal(name, 'review-summary-' + (i + 2) + '.md');
+    assert.ok(root.includes('](' + name + ')'));
+    const page = readFileSync(join(out, name), 'utf8');
+    assert.ok(page.isWellFormed() && Buffer.byteLength(page) <= 2 * 1024 * 1024);
+    assert.ok(page.includes('](review-summary.md)'));
+    assert.ok(page.includes('🐈'), 'a volume must not contain only a heading or blank lines');
+    if (i > 0) assert.ok(page.includes('](' + pages[i - 1] + ')'));
+    if (i + 1 < pages.length) assert.ok(page.includes('](' + pages[i + 1] + ')'));
+  }
+  const text = pages.map((name) => readFileSync(join(out, name), 'utf8')).join('');
+  assert.equal(text.split('&#38;').length - 1, 220001);
+  assert.equal(text.split('🐈').length - 1, 220001);
+  assert.ok(
+    text.indexOf('开头') >= 0 && text.indexOf('收尾') > text.indexOf('开头') && text.indexOf('真实接口未测') > text.indexOf('收尾'),
+  );
+  const existing = join(rootDirectory, 'existing-summary');
+  mkdirSync(existing);
+  writeFileSync(join(existing, 'review-summary-10.md'), 'previous');
+  await assert.rejects(runPreview({ cwd: repoDirectory, base, head, out: existing }), /overwrite/u);
+  assert.deepEqual(readdirSync(existing), ['review-summary-10.md']);
+});
+
 test('writes volume ten and refuses to overwrite an existing volume', async (testContext) => {
   const { rootDirectory, repoDirectory } = initRepository(testContext);
   writeRepositoryFile(repoDirectory, 'seed.txt', 'seed\n');

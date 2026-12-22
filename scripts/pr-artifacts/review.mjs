@@ -443,7 +443,7 @@ async function review(number, archive) {
       summary.body,
       numbers,
     );
-    const specs = Array.from(expected.keys(), (name) => [name, name === 'Review Summary' ? 'generic' : 'embedded_html']);
+    const specs = Array.from(expected.keys(), (name) => [name, /^Review Summary(?: [0-9]+)?$/u.test(name) ? 'generic' : 'embedded_html']);
     const verified = verifyArtifacts(pages, pull, specs);
     const records = [];
     for (const [name, content] of expected) {
@@ -461,7 +461,7 @@ async function review(number, archive) {
     for (const item of all) {
       if (
         item.commit_oid === pull.headSha &&
-        /^(?:Visual Diff|Behavior Diff|Code Tour|PR Collision Detector)(?: [0-9]+)?$/u.test(item.name) &&
+        /^(?:Review Summary|Visual Diff|Behavior Diff|Code Tour|PR Collision Detector)(?: [0-9]+)?$/u.test(item.name) &&
         !expected.has(item.name)
       )
         reject('同一提交混入额外或旧分卷');

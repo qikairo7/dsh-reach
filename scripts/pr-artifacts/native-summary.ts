@@ -60,7 +60,7 @@ function status(s: Snapshot, result: CheckSnapshot, smoke: Smoke, showUi: boolea
   return '检查通过';
 }
 
-export function reviewSummary(s: Snapshot, plan: Plan, result: CheckSnapshot, smoke: Smoke) {
+export function reviewSections(s: Snapshot, plan: Plan, result: CheckSnapshot, smoke: Smoke) {
   const root = 'https://github.com/' + s.repo;
   const showUi = result.rows.some((row) => row.name === 'ui-smoke');
   const title = status(s, result, smoke, showUi);
@@ -78,7 +78,7 @@ export function reviewSummary(s: Snapshot, plan: Plan, result: CheckSnapshot, sm
     minus: 0,
   });
   const run = root + '/actions/runs/' + s.runId + '/attempts/' + s.attempt;
-  const lines = [
+  const header = [
     '# Review Summary',
     '',
     '## ' + title,
@@ -108,6 +108,8 @@ export function reviewSummary(s: Snapshot, plan: Plan, result: CheckSnapshot, sm
     '',
     '本次产物 · ' + plannedNames(plan).join(' · '),
     '',
+  ];
+  const overview = [
     '## 变更内容',
     '',
     markdownText(section(body, '变更') || s.title || '未提供变更说明'),
@@ -117,8 +119,9 @@ export function reviewSummary(s: Snapshot, plan: Plan, result: CheckSnapshot, sm
     markdownText(section(body, '风险与回退') || '未说明，须核实。'),
     '',
   ];
+  const checks: string[] = [];
   if (!s.local) {
-    lines.push(
+    checks.push(
       '| 检查 | 当前结果 |',
       '| --- | --- |',
       ...result.rows
@@ -131,9 +134,9 @@ export function reviewSummary(s: Snapshot, plan: Plan, result: CheckSnapshot, sm
     );
     const ui = result.rows.find((row) => row.name === 'ui-smoke');
     if (ui && (ui.status !== 'completed' || ui.conclusion !== 'success'))
-      lines.push('UI 作业记录 · ' + (labels.get(ui.conclusion || ui.status) ?? '未知'), '');
+      checks.push('UI 作业记录 · ' + (labels.get(ui.conclusion || ui.status) ?? '未知'), '');
   }
-  lines.push(
+  const notes = [
     '## 验收记录（PR 自报）',
     '',
     ...evidence.map((item) => '- ' + item),
@@ -144,7 +147,15 @@ export function reviewSummary(s: Snapshot, plan: Plan, result: CheckSnapshot, sm
     '## 未测范围',
     '',
     markdownText(section(body, '未测范围') || '未说明，须核实。'),
-  );
-  if (!s.local) lines.push('', s.checks);
-  return lines.join('\n');
+  ];
+  const receipt = s.local ? [] : [s.checks];
+  return {
+    full: [...header, ...overview, ...checks, ...notes, ...(s.local ? [] : ['']), ...receipt].join('\n'),
+    core: [...header, ...checks, ...receipt].join('\n').trimEnd(),
+    details: [...overview, ...notes].join('\n'),
+  };
+}
+
+export function reviewSummary(...args: Parameters<typeof reviewSections>) {
+  return reviewSections(...args).full;
 }

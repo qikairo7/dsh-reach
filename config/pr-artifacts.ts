@@ -68,6 +68,8 @@ type RenderInput = {
 type PageKey = 'visual' | 'behavior' | 'tour' | 'collision';
 type RenderResult = Partial<Record<PageKey, string>> & {
   summary: string;
+  supplements?: { index: number; body: string }[];
+  bindSummary: (index: number, id: number) => void;
   bindVolume?: (key: PageKey, index: number, id: number) => void;
   parts: { key: PageKey; index: number; body: string }[];
 };
@@ -177,7 +179,6 @@ const attempt = eventRun.attempt;
 const sha = eventRun.headSha;
 const number = expectedLink.number;
 if (expectedLink.headSha !== sha) skip();
-if (!positive(eventRepository.id) || !positive(number) || !commit(expectedLink.baseSha)) skip();
 
 function sameLink(left: PullLink, right: PullLink): boolean {
   return (
@@ -189,26 +190,27 @@ function sameLink(left: PullLink, right: PullLink): boolean {
   );
 }
 
-function matches(candidate: WorkflowRun | undefined): candidate is WorkflowRun {
-  if (!candidate) return false;
+function sameRepo(value: Repository | undefined) {
+  return !!value && value.id === repositoryId && value.full_name === repo;
+}
+
+function forPull(run: WorkflowRun, path: string) {
   return (
-    candidate.id === id &&
-    candidate.attempt === attempt &&
-    candidate.status === 'completed' &&
-    candidate.event === 'pull_request' &&
-    candidate.path === '.github/workflows/check.yml' &&
-    candidate.repository.full_name === repo &&
-    candidate.headRepository.full_name === repo &&
-    candidate.headSha === sha &&
-    candidate.links.length === 1 &&
-    sameLink(candidate.links[0], expectedLink)
+    run.event === 'pull_request' &&
+    run.path === path &&
+    sameRepo(run.repository) &&
+    sameRepo(run.headRepository) &&
+    run.headSha === sha &&
+    run.links.length === 1 &&
+    sameLink(run.links[0], expectedLink)
   );
 }
 
-if (eventRun.repository.full_name !== repo || eventRun.headRepository.full_name !== repo) skip();
-if (eventRun.event !== 'pull_request' || eventRun.path !== '.github/workflows/check.yml') skip();
-if (expectedLink.headRepoId !== eventRepository.id || expectedLink.baseRepoId !== eventRepository.id) skip();
-if (!matches(eventRun)) skip();
+function matches(run: WorkflowRun) {
+  return run.id === id && run.attempt === attempt && run.status === 'completed' && forPull(run, '.github/workflows/check.yml');
+}
+
+if (expectedLink.headRepoId !== repositoryId || expectedLink.baseRepoId !== repositoryId || !matches(eventRun)) skip();
 
 function api(path: string, payload?: unknown): unknown {
   const args = ['api', '-H', 'X-GitHub-Api-Version: 2026-03-10', `repos/${repo}/${path}`];
@@ -347,18 +349,7 @@ function uiSmokeStatus(): { label: string; link: string } {
   for (const rawRun of records('ui')) {
     const candidate = readRun(rawRun);
     if (!candidate) throw 'Incomplete UI Smoke runs API response';
-    if (
-      candidate.event === 'pull_request' &&
-      candidate.path === '.github/workflows/ui-smoke.yml' &&
-      candidate.headSha === sha &&
-      candidate.repository.id === repositoryId &&
-      candidate.repository.full_name === repo &&
-      candidate.headRepository.id === repositoryId &&
-      candidate.headRepository.full_name === repo &&
-      candidate.links.length === 1 &&
-      sameLink(candidate.links[0], expectedLink)
-    )
-      candidates.push(candidate);
+    if (forPull(candidate, '.github/workflows/ui-smoke.yml')) candidates.push(candidate);
   }
   if (!candidates.length) return { label: '待定（尚未创建）', link: `${server}/${repo}/commit/${sha}/checks` };
   candidates.sort((left, right) => right.id - left.id || right.attempt - left.attempt);
@@ -408,15 +399,9 @@ function verifyCurrent(): PullState {
   const prValue = api(`pulls/${number}`);
   if (!isRecord(prValue) || prValue.number !== number || prValue.state !== 'open') skip();
   if (!isRecord(prValue.base) || !isRecord(prValue.head)) skip();
-  const baseRepo = readRepository(prValue.base.repo);
-  const headRepo = readRepository(prValue.head.repo);
   if (
-    !baseRepo ||
-    !headRepo ||
-    baseRepo.full_name !== repo ||
-    headRepo.full_name !== repo ||
-    baseRepo.id !== repositoryId ||
-    headRepo.id !== repositoryId ||
+    !sameRepo(readRepository(prValue.base.repo)) ||
+    !sameRepo(readRepository(prValue.head.repo)) ||
     !commit(prValue.base.sha) ||
     prValue.base.sha !== expectedLink.baseSha ||
     !commit(prValue.head.sha) ||
@@ -556,5 +541,23 @@ page('collision', rendered.collision, 1);
 for (const part of rendered.parts) {
   if (!part || !positive(part.index) || part.index < 2 || !rendered[part.key]) throw 'Invalid volume';
   page(part.key, part.body, part.index);
+}
+for (const part of rendered.supplements ?? []) {
+  if (
+    !positive(part.index) ||
+    part.index < 2 ||
+    typeof part.body !== 'string' ||
+    !part.body.startsWith('# Review Summary\n') ||
+    !part.body.includes(sha) ||
+    !part.body.includes(initial.baseSha) ||
+    !part.body.includes(`/actions/runs/${id}/attempts/${attempt})`)
+  )
+    throw 'Invalid summary volume';
+  const artifact = publish(`pulls/${number}/artifacts/Review%20Summary%20${part.index}`, {
+    type: 'generic',
+    body: part.body,
+    commit_oid: sha,
+  });
+  rendered.bindSummary(part.index, artifact);
 }
 publish(`pulls/${number}/artifacts/Review%20Summary`, { type: 'generic', body: rendered.summary, commit_oid: sha });

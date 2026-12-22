@@ -516,7 +516,9 @@ function checkReportScript(script: string): Script {
   if (!source || /^NODE$/mu.test(source)) throw new Error('pr-artifacts.yml must run only the inline Node report');
   const { parsed } = parseModule(source, 'pr-artifacts.cjs', undefined);
   const methods = new Set(
-    'parse stringify isSafeInteger isArray test filter map get join some sort startsWith includes min has set bindVolume'.split(' '),
+    'parse stringify isSafeInteger isArray test filter map get join some sort startsWith includes min has set bindVolume bindSummary'.split(
+      ' ',
+    ),
   );
   const constructors = new Set(['Map', 'Error']);
   const helpers = new Set<string>();
@@ -702,8 +704,9 @@ function checkReportScript(script: string): Script {
       const payload = syntaxObjectProperties(second);
       if (payload === undefined) throw new Error('pr-artifacts.yml publish payload must be an object');
       assert.deepEqual([...payload.keys()].sort(), ['body', 'commit_oid', 'type']);
-      const expectedType = path.endsWith('/Review%20Summary') ? 'generic' : 'embedded_html';
-      const expectedBody = expectedType === 'generic' ? 'rendered.summary' : 'html';
+      const supplement = path.endsWith('/Review%20Summary%20${part.index}');
+      const expectedType = supplement || path.endsWith('/Review%20Summary') ? 'generic' : 'embedded_html';
+      const expectedBody = supplement ? 'part.body' : expectedType === 'generic' ? 'rendered.summary' : 'html';
       assert.equal(syntaxLiteralString(payload.get('type')), expectedType);
       assert.equal(syntaxMemberPath(payload.get('body')), expectedBody);
       assert.equal(syntaxName(payload.get('commit_oid')), 'sha');
@@ -763,6 +766,7 @@ function checkReportScript(script: string): Script {
     { path: 'pulls/${number}/artifacts/Behavior%20Diff${suffix}', type: 'embedded_html', body: 'html' },
     { path: 'pulls/${number}/artifacts/Code%20Tour${suffix}', type: 'embedded_html', body: 'html' },
     { path: 'pulls/${number}/artifacts/PR%20Collision%20Detector${suffix}', type: 'embedded_html', body: 'html' },
+    { path: 'pulls/${number}/artifacts/Review%20Summary%20${part.index}', type: 'generic', body: 'part.body' },
     { path: 'pulls/${number}/artifacts/Review%20Summary', type: 'generic', body: 'rendered.summary' },
   ]);
   return new Script(source, { filename: PR_ARTIFACTS });
@@ -2899,7 +2903,8 @@ const CASES: Case[] = [
         ['/artifacts/Behavior%20Diff', '/merge'],
         ['/artifacts/Code%20Tour', '/merge'],
         ['/artifacts/PR%20Collision%20Detector', '/merge'],
-        ['/artifacts/Review%20Summary', '/merge'],
+        ['/artifacts/Review%20Summary%20${part.index}', '/merge'],
+        ['/artifacts/Review%20Summary`', '/merge`'],
         ['PR_ARTIFACTS_RENDERER: |', 'PR_ARTIFACTS_RENDERER_ALT: |'],
         ['PR_ARTIFACTS_RENDERER_2: |', 'PR_ARTIFACTS_RENDERER_3: |'],
         ['env.PR_ARTIFACTS_RENDERER + env.PR_ARTIFACTS_RENDERER_2', 'env.PR_ARTIFACTS_RENDERER + env.GH_TOKEN'],

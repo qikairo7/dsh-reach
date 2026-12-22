@@ -294,6 +294,42 @@ test('reading across 100 checks and jobs keeps the same attempt and rejects dupl
   assert.throws(() => publish(data), /repeated/u);
 });
 
+test('long review summaries publish every Markdown volume and reject a missing or modified volume', async () => {
+  const data = fixture(['README.md']);
+  data[path].body += '\n## 风险与回退\n起始' + '中文🌐&<>'.repeat(150001) + '结尾';
+  const { writes } = publish(data);
+  const summary = writes.at(-1);
+  const pages = writes.slice(0, -1);
+  assert.equal(summary.name, 'Review Summary');
+  assert.ok(summary.body.includes('## 01. Checks'));
+  assert.ok(pages.length >= 2);
+  for (const [i, item] of pages.entries()) {
+    assert.equal(item.name, 'Review Summary ' + (i + 2));
+    assert.equal(item.type, 'generic');
+    assert.equal(item.commit_oid, sha);
+    assert.ok(item.body.isWellFormed() && item.body.includes(sha));
+    assert.ok(item.body.includes('](' + root + '/actions/runs/420/attempts/2)'));
+    assert.ok(item.body.includes('🌐'), 'the long paragraph should share each volume with its surrounding headings');
+    assert.ok(summary.body.includes('[' + item.name + '](' + root + '/pull/42/artifacts/' + item.number + ')'));
+  }
+  const text = pages.map((page) => page.body).join('');
+  assert.equal(text.split('&#60;').length - 1, 150001);
+  assert.equal(text.split('🌐').length - 1, 150001);
+  assert.ok(text.includes('起始') && text.includes('结尾'));
+  const report = await review(data);
+  assert.equal(report.artifacts.length, writes.length);
+  const list = data[versions + '1'];
+  const first = list.shift();
+  await review(data, /分卷编号无效|必须恰好一份|未收到 Review Summary/u);
+  list.unshift(first);
+  for (const body of [first.body + 'x', first.body.replace('/attempts/2)', '/attempts/1)')]) {
+    first.body = body;
+    data[detail(first.number)].artifact.body = body;
+    data[detail(first.number)].versions[0].body = body;
+    await review(data, /内容有缺失/u);
+  }
+});
+
 test('reconstruction binds the last volume, exact public links and every file', async () => {
   const files = Array.from({ length: 1400 }, (_, i) => 'src/large/' + '测'.repeat(43) + '-' + i + '.ts');
   const data = fixture(files);

@@ -192,8 +192,13 @@ export function expectedArtifacts(info: Current, read: ReadApi, summary: string,
     if (result[key] !== undefined) result.bindVolume(key, 1, numbers.get(names[key]) ?? 0);
   }
   for (const part of result.parts) result.bindVolume(part.key, part.index, numbers.get(names[part.key] + ' ' + part.index) ?? 0);
-  assert(result.summary === summary, 'PR 说明、检查状态或分卷目录与最新记录不符');
   const expected = new Map<string, string>([['Review Summary', summary]]);
+  for (const part of result.supplements) {
+    const name = 'Review Summary ' + part.index;
+    result.bindSummary(part.index, numbers.get(name) ?? 0);
+    expected.set(name, part.body);
+  }
+  assert(result.summary === summary, 'PR 说明、检查状态或分卷目录与最新记录不符');
   for (const key of keys) {
     const body = result[key];
     if (body !== undefined) expected.set(names[key], body);

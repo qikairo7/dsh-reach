@@ -17,7 +17,9 @@ export function textPages(value: string, draw: (fragment: string) => string): Vo
   const body = draw(value);
   if (Buffer.byteLength(body) <= budget) return [{ body }];
   const middle = Math.floor(value.length / 2);
-  const end = middle + Number(/[\udc00-\udfff]/u.test(value.charAt(middle)));
+  let end = middle + Number(/[\udc00-\udfff]/u.test(value.charAt(middle)));
+  const amp = value.lastIndexOf('&', end);
+  if (amp > 0 && end - amp < 6 && /^&#\d{1,3};/u.test(value.slice(amp, amp + 6)) && !value.slice(amp, end).includes(';')) end = amp;
   if (!end || end === value.length) throw new Error('分卷模板缺少正文空间');
   return [...textPages(value.slice(0, end), draw), ...textPages(value.slice(end), draw)];
 }
@@ -82,7 +84,59 @@ export function localName(key: PageKey, index: number) {
   return names[key].toLowerCase().replaceAll(' ', '-') + (index === 1 ? '' : '-' + index) + '.html';
 }
 
-export function volumes(s: Snapshot, summary: string, sets: Partial<Record<PageKey, Volume[]>>) {
+type Review = { full: string; core: string; details: string };
+type Supplement = { index: number; body: string };
+
+function markdownPages(text: string) {
+  const pages: Volume[] = [];
+  let body = '';
+  let bytes = 0;
+  for (const line of text.match(/[^\n]*\n|[^\n]+$/gu) ?? []) {
+    for (const piece of textPages(line, (chunk) => chunk)) {
+      const size = Buffer.byteLength(piece.body);
+      if (bytes + size > budget && body.trim() && piece.body.trim()) {
+        pages.push({ body });
+        body = '';
+        bytes = 0;
+      }
+      body += piece.body;
+      bytes += size;
+    }
+  }
+  if (body) pages.push({ body });
+  return pages;
+}
+
+function paginateSummary(s: Snapshot, review: Review, contents: string[], links: Map<number, string>) {
+  const directory = contents.length ? ['## 分卷目录', '', ...contents].join('\n').trimEnd() : '';
+  const full = directory ? review.full + '\n\n' + directory : review.full;
+  const supplements: Supplement[] = [];
+  if (Buffer.byteLength(full) <= budget) return { summary: full, supplements };
+  const keepDirectory = Buffer.byteLength(review.core) + Buffer.byteLength(directory) <= budget;
+  const pages = markdownPages(keepDirectory ? review.details : review.details + '\n\n' + directory);
+  const count = pages.length + 1;
+  const index = [review.core, '', '## 分卷目录', '', '### Review Summary · ' + count + ' 卷', ''];
+  const root = s.local ? 'review-summary.md' : 'https://github.com/' + s.repo + '/pull/' + s.number + '/artifacts';
+  const href = (i: number) => (s.local ? 'review-summary-' + i + '.md' : links.get(i));
+  for (const [offset, part] of pages.entries()) {
+    const number = offset + 2;
+    const label = 'Review Summary ' + number;
+    const link = href(number);
+    index.push('- ' + (link ? '[' + label + '](' + link + ')' : label));
+    const nav = ['[全部产物](' + root + ')', '第 ' + number + ' / ' + count + ' 卷'];
+    if (!s.local) nav.push(`[第 ${s.attempt} 次检查](https://github.com/${s.repo}/actions/runs/${s.runId}/attempts/${s.attempt})`);
+    if (s.local && number > 2) nav.push('[上一卷](' + href(number - 1) + ')');
+    if (s.local && number < count) nav.push('[下一卷](' + href(number + 1) + ')');
+    const header = ['# Review Summary', '', nav.join(' · '), '', '- 基线 ' + s.base + ' → 提交 ' + s.sha, ''];
+    supplements.push({ index: number, body: [...header, part.body].join('\n') });
+  }
+  if (keepDirectory && directory) index.push('', contents.join('\n').trimEnd());
+  return { summary: index.join('\n'), supplements };
+}
+
+export function volumes(s: Snapshot, input: string | Review, sets: Partial<Record<PageKey, Volume[]>>) {
+  const review = typeof input === 'string' ? { full: input, core: '# Review Summary', details: input } : input;
+  const links = new Map<number, string>();
   const parts: Part[] = [];
   const first: Partial<Record<PageKey, string>> = {};
   const contents: string[] = [];
@@ -138,7 +192,14 @@ export function volumes(s: Snapshot, summary: string, sets: Partial<Record<PageK
     ...first,
     parts,
     get summary() {
-      return contents.length ? [summary, '', '## 分卷目录', '', ...contents].join('\n').trimEnd() : summary;
+      return paginateSummary(s, review, contents, links).summary;
+    },
+    get supplements() {
+      return paginateSummary(s, review, contents, links).supplements;
+    },
+    bindSummary(index: number, id: number) {
+      if (!Number.isSafeInteger(id) || id <= 0) throw new Error('分卷编号无效');
+      links.set(index, root + '/' + id);
     },
     bindVolume(key: PageKey, index: number, id: number) {
       if (s.local) return;

@@ -32,6 +32,18 @@ test('all volumes from two to eleven are linked in reading order', () => {
   }
 });
 
+test('the summary index keeps direct links to both Markdown and HTML volumes', () => {
+  const s = { local: true, base: 'a'.repeat(40), sha: 'b'.repeat(40) };
+  const body = '完整'.repeat(350000);
+  const output = volumes(s, body, { tour: [{ body: shell('one') }, { body: shell('two') }] });
+  assert.ok(output.summary.includes('](review-summary-2.md)'));
+  assert.ok(output.summary.includes('](code-tour.html)'));
+  assert.ok(output.summary.includes('](code-tour-2.html)'));
+  const text = output.supplements.map((part) => part.body.split(s.sha + '\n\n')[1]).join('');
+  assert.ok(text === body);
+  assert.ok(output.supplements.every((part) => Buffer.byteLength(part.body) <= 2 * 1024 * 1024));
+});
+
 test('long lists keep every row in order', () => {
   const source = Array.from({ length: 5201 }, (_, i) => String(i) + '详细'.repeat(80));
   const pages = splitPages(

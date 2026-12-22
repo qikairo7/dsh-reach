@@ -26,7 +26,8 @@ const ARTIFACTS = new Map([
   ['tour', 'code-tour.html'],
   ['collision', 'pr-collision-detector.html'],
 ]);
-const PART_PATTERN = /^(?:visual-diff|behavior-diff|code-tour|pr-collision-detector)-(?:[2-9]\d*|1\d+)\.html$/u;
+const PART_PATTERN =
+  /^(?:(?:visual-diff|behavior-diff|code-tour|pr-collision-detector)-(?:[2-9]\d*|1\d+)\.html|review-summary-(?:[2-9]\d*|1\d+)\.md)$/u;
 const CHUNK_SIZE = 64 * 1024;
 
 function git(cwd, args, maxBuffer = COMMAND_OUTPUT_LIMIT, overflowMessage = 'Git output exceeds 1 MiB') {
@@ -346,6 +347,11 @@ function writeNativePreviews(outputDirectory, output) {
     .filter(([key]) => key === 'summary' || output[key] !== undefined)
     .map(([key, filename]) => ({ key, filename, content: output[key] }));
   if (outputs.some(({ content }) => typeof content !== 'string')) throw new Error('Renderer returned an invalid page');
+  for (const part of output.supplements ?? []) {
+    const filename = 'review-summary-' + part.index + '.md';
+    if (!PART_PATTERN.test(filename) || typeof part.body !== 'string') throw new Error('Renderer returned an invalid summary volume');
+    outputs.push({ key: 'summary' + part.index, filename, content: part.body });
+  }
   const seen = new Set();
   for (const part of output.parts ?? []) {
     if (!['visual', 'behavior', 'tour', 'collision'].includes(part?.key) || !Number.isSafeInteger(part?.index) || part.index < 2) {
