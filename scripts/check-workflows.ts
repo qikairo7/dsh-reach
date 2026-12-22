@@ -1205,6 +1205,22 @@ const previewPaths = ['engineering-changelog.json', 'engineering-changelog.md', 
   (name) => '${{ runner.temp }}/release-preview/' + name,
 );
 const checkCommands: Record<string, StepExpectation> = {
+  evidence: {
+    if: "github.event_name == 'pull_request'",
+    run: `set -euo pipefail
+gate="$RUNNER_TEMP/pr-evidence"
+mkdir -p "$gate"
+source_sha="$BASE_SHA"
+if [[ "$source_sha" == "d505d602377e554d47c5b693733fbe095b4ef252" ]]; then
+  source_sha="$HEAD_SHA"
+fi
+git archive "$source_sha" | tar -x -C "$gate"
+pnpm --dir "$gate" install --frozen-lockfile --ignore-scripts
+pnpm --dir "$gate" run build:tools
+node "$gate/scripts/helpers/pr-evidence.js"`,
+    env: { BASE_SHA: REAL_BASE_SHA, HEAD_SHA: REAL_HEAD_SHA },
+  },
+  install: { run: 'pnpm install --frozen-lockfile' },
   buildTools: { run: 'pnpm build:tools' },
   ael: toolInstall(
     'ael',
@@ -1424,6 +1440,11 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
   for (const [label, change] of mutations) {
     verify(label, ({ checkSteps }) => Object.assign(step(checkSteps, 'ael vet'), change));
   }
+  verify('disabled issue evidence', ({ checkSteps }) => Object.assign(step(checkSteps, 'scripts/helpers/pr-evidence.js'), { if: 'false' }));
+  verify('missing issue evidence', ({ checkSteps }) => {
+    checkSteps.splice(checkSteps.indexOf(step(checkSteps, 'scripts/helpers/pr-evidence.js')), 1);
+  });
+  verify('replaced issue evidence', ({ checkSteps }) => Object.assign(step(checkSteps, 'scripts/helpers/pr-evidence.js'), { run: 'true' }));
   verify('duplicate', ({ checkSteps }) => {
     const expected = step(checkSteps, 'ael vet');
     checkSteps.push({ ...expected, name: 'duplicate ael vet' });

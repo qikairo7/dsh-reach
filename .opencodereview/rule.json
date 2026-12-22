@@ -1,0 +1,36 @@
+{
+  "include": ["e2e/**/*.ts", "e2e/**/*.mjs", "proofs/**/*.lean", ".ael/*.k"],
+  "exclude": [
+    ".env*",
+    "**/.env*",
+    "**/*.pem",
+    "**/*.key",
+    "**/session.json",
+    "**/credentials.json",
+    "**/node_modules/**",
+    "tmp/**",
+    "dist/**",
+    "e2e/fixtures/**",
+    "e2e/recordings/**",
+    "**/observations.jsonl",
+    "**/*.log",
+    "docs/CODE-MAP.md"
+  ],
+  "rules": [
+    {
+      "path": "src/**/*.ts",
+      "rule": "优先追踪会改变实际请求的分支。核对服务及能力开关、官方凭据目标、限流、真实调用次数和空槽编号。启用的网页抓取服务可直接使用。私网和敏感 URL 不得外发，访问受限后不得换来源绕过。报告可复现的具体影响和行号，避免引用密钥或用户内容。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "e2e/**/*",
+      "rule": "用独立反例检查断言能否识别错误实现。核对离线回放、真实网络边界、调用分母、费用未知值、宿主清理与测试隔离。报告触发条件和可观察的错误结果。",
+      "merge_system_rule": true
+    },
+    {
+      "path": ".github/workflows/**",
+      "rule": "核对权限范围、制品来源、分支和精确提交、预览无写入、重复执行及部分发布后的恢复。",
+      "merge_system_rule": true
+    }
+  ]
+}

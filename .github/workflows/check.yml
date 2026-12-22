@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
           version: 11.28.5
@@ -28,6 +29,24 @@ jobs:
         with:
           node-version: 24.22.3
           cache: pnpm
+      - name: Check issue and acceptance evidence
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          gate="$RUNNER_TEMP/pr-evidence"
+          mkdir -p "$gate"
+          source_sha="$BASE_SHA"
+          if [[ "$source_sha" == "d505d602377e554d47c5b693733fbe095b4ef252" ]]; then
+            source_sha="$HEAD_SHA"
+          fi
+          git archive "$source_sha" | tar -x -C "$gate"
+          pnpm --dir "$gate" install --frozen-lockfile --ignore-scripts
+          pnpm --dir "$gate" run build:tools
+          node "$gate/scripts/helpers/pr-evidence.js"
       - run: pnpm install --frozen-lockfile
         shell: bash
       - name: Build TypeScript tools
