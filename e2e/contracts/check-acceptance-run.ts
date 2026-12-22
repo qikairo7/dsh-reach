@@ -171,12 +171,13 @@ type LedgerWaitPhase = 'before-running' | 'identity';
 
 function ledgerWaitDiagnostic(phase: LedgerWaitPhase, attempt: LedgerAttempt | undefined, expectedPid?: number): string {
   const status = attempt?.status;
-  const safeStatus =
-    status === 'running' || status === 'passed' || status === 'failed' || status === 'interrupted'
-      ? status
-      : status === undefined
-        ? 'missing'
-        : 'other';
+  const knownStatuses: ReadonlySet<string> = new Set(['running', 'passed', 'failed', 'interrupted']);
+  let safeStatus = 'other';
+  if (status === undefined) {
+    safeStatus = 'missing';
+  } else if (knownStatuses.has(status)) {
+    safeStatus = status;
+  }
   const exitCode = attempt?.exitCode ?? null;
   const diagnostic = `running 记录等待失败：phase=${phase}; status=${safeStatus}; exitCode=${exitCode ?? 'null'}; timedOut=${
     attempt?.timedOut ?? false
@@ -632,7 +633,12 @@ registry.invariant('acceptance-run-identity-wait-states', async () => {
   equal(readyReads, 1, '身份已就绪应一次读取后返回');
   equal(ready.pidStartedAt, 'started-identity', '应返回已核对的身份快照');
 
-  const expectFailure = async (attempt: LedgerAttempt, phase: LedgerWaitPhase, expectedMessage: string, timeoutMs = 100): Promise<void> => {
+  const expectFailure = async (
+    attempt: LedgerAttempt | undefined,
+    phase: LedgerWaitPhase,
+    expectedMessage: string,
+    timeoutMs = 100,
+  ): Promise<void> => {
     let reads = 0;
     await rejects(
       waitForLedgerAttempt(
@@ -669,6 +675,22 @@ registry.invariant('acceptance-run-identity-wait-states', async () => {
     'identity',
     'running 记录等待失败：phase=identity; status=running; exitCode=null; timedOut=false; pidSame=true',
     0,
+  );
+  await expectFailure(undefined, 'identity', 'running 记录等待失败：phase=identity; status=missing; exitCode=null; timedOut=false', 0);
+  await expectFailure(
+    { ...failedAttempt, timedOut: true },
+    'identity',
+    'running 记录等待失败：phase=identity; status=failed; exitCode=7; timedOut=true; pidSame=true',
+  );
+  await expectFailure(
+    { ...baseAttempt, status: 'passed', exitCode: 0 },
+    'identity',
+    'running 记录等待失败：phase=identity; status=passed; exitCode=0; timedOut=false; pidSame=true',
+  );
+  await expectFailure(
+    { ...baseAttempt, status: 'interrupted', endedAt: '2026-12-22T00:00:01.000Z' },
+    'identity',
+    'running 记录等待失败：phase=identity; status=interrupted; exitCode=null; timedOut=false; pidSame=true',
   );
   await expectFailure(
     { ...baseAttempt, status: 'private-status' },
