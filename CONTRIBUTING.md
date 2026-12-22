@@ -49,7 +49,7 @@ pnpm check
 
 由 [Open Code Review 1.14.17](https://github.com/alibaba/open-code-review/releases/tag/v1.14.17) 使用已配置的模型审查代码。选用 [OCR 直接评审模式](https://github.com/alibaba/open-code-review/blob/v1.14.17/pages/src/content/docs/zh/integrations/coding-agents.md)。确认有权发送差异和上下文、承担调用费用后再启动。CI 只验证提交和证据，不代为调用模型。
 
-先看[项目规则](.opencodereview/rule.json)和预览，再对同一组完整提交编号运行评审，可与隔离宿主验收并行。
+先看[项目规则](.opencodereview/rule.json)和预览，再用相同的起点和终点提交 SHA 运行评审，可与隔离宿主验收并行。
 
 ```bash
 ocr rules check src/providers/router.ts
@@ -59,7 +59,7 @@ pnpm review:pr <baseSHA> <headSHA> <仓库外的新报告.json>
 
 `pnpm review` 直接调用 CLI。默认最多并行 2 组，每组基础时限 60 分钟。`review:pr` 默认使用 `medium`，也可在末尾指定 `low`、`medium` 或 `high`，分别对应 1、2、3 轮。每组总时限按轮数放大，包含工具和重试。单次请求另按服务配置的 `timeout_sec` 秒数计算，详见[官方超时说明](https://github.com/alibaba/open-code-review/blob/v1.14.17/pages/src/content/docs/zh/configuration.md)。
 
-评审入口核对两个提交、预览清单和逐个补丁的结果。中断后有可恢复的记录时，以相同范围和设置调用一次 `--resume`，只处理缺项。保留同目录的 `.initial.json` 首轮记录。若仍有遗漏、意见提交失败、补丁不符或出现豁免，停止合入，记录文件和原因。退出码为零也要检查覆盖。评审意见逐条用实际行为和测试核实。不要上传原始报告、密钥或本机路径。
+评审入口核对两个提交、预览清单和逐个补丁的结果。首轮返回可恢复的缺项时，`review:pr` 在本次调用中自动用相同参数执行一次 `--resume`，只处理缺项。保留同目录的 `.initial.json` 首轮记录。若外层进程被终止，先核对首轮记录和 CLI 会话，按原范围、设置和会话运行 `pnpm review --from <baseSHA> --to <headSHA> --effort <档位> --resume <首轮会话> --format json --audience agent --output <原定报告.json>`。验收时，续审报告必须指向该首轮记录。若仍有遗漏、意见提交失败、补丁不符或出现豁免，停止合入，记录文件和原因。退出码为零也要检查覆盖。评审意见逐条用实际行为和测试核实。不要上传原始报告、密钥或本机路径。
 
 ### 合入与复盘
 

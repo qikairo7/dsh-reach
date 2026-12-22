@@ -24,7 +24,9 @@ export function reviewFiles(preview: unknown) {
       assert(
         (status === 'deleted' && exclude_reason === 'deleted') ||
           (exclude_reason === 'gitignore' && /^docs\/.+\.md$/u.test(path)) ||
-          /^(?:assets\/.+\.png|docs\/CODE-MAP\.md|pnpm-lock\.yaml)$/u.test(path),
+          (exclude_reason === 'binary' && /^assets\/.+\.png$/u.test(path)) ||
+          (exclude_reason === 'default_path' && path === 'pnpm-lock.yaml') ||
+          (exclude_reason === 'user_exclude' && path === 'docs/CODE-MAP.md'),
         'OCR 未选中改动文件 ' + path + ' (' + String(exclude_reason) + ')',
       );
       continue;
@@ -48,6 +50,15 @@ export function inspectReview(value: unknown, base: string, head: string, expect
       input.resolved_head === head,
     'OCR 审查范围与候选提交不一致',
   );
+  const session = result.session_id;
+  const parent = manifest.parent_run_id;
+  assert(typeof session === 'string' && /^[a-z0-9-]+$/iu.test(session) && manifest.run_id === session, 'OCR 缺少有效的运行标识');
+  if (parent || result.resume) {
+    assert(
+      typeof parent === 'string' && parent && parent !== session && object(result.resume).resumed_from === parent,
+      'OCR 续审来源不匹配',
+    );
+  }
   const status = result.status;
   assert(
     manifest.terminal_state === status && (status === 'complete' || status === 'partial' || status === 'failed'),
@@ -98,7 +109,8 @@ export function inspectReview(value: unknown, base: string, head: string, expect
     completed: completed.length,
     reused: reused.length,
     missing,
-    session: result.session_id,
+    session,
+    parent,
     patches: list(coverage.selected).map(signature).sort(),
     finished: completed.map(signature).sort(),
     cached: reused.map(signature).sort(),
@@ -108,7 +120,8 @@ export function inspectReview(value: unknown, base: string, head: string, expect
 type ReviewResult = { status: number | null; report: unknown };
 
 function verifyResume(first: ReturnType<typeof inspectReview>, last: ReturnType<typeof inspectReview>) {
-  assert(!first.reused && first.missing.length, 'OCR 缺少首轮记录');
+  assert(!first.parent && !first.reused && first.missing.length, 'OCR 缺少首轮记录');
+  assert.equal(last.parent, first.session, 'OCR 续审未关联首轮记录');
   assert.deepEqual(last.patches, first.patches, 'OCR 续审改变了补丁');
   assert.deepEqual(last.cached, first.finished, 'OCR 续审的复用项与首轮完成文件不符');
 }
@@ -116,10 +129,9 @@ function verifyResume(first: ReturnType<typeof inspectReview>, last: ReturnType<
 export function runReview(base: string, head: string, paths: string[], run: (resume?: string) => ReviewResult) {
   let result = run();
   let coverage = inspectReview(result.report, base, head, paths);
-  assert(!coverage.reused, '首轮结果不可含未核验的复用项');
+  assert(!coverage.parent && !coverage.reused, '首轮结果不可含未核验的复用项');
   if (coverage.missing.length) {
     const { session } = coverage;
-    assert(typeof session === 'string' && /^[a-z0-9-]+$/iu.test(session), 'OCR 缺少可恢复的会话');
     const initial = coverage;
     result = run(session);
     coverage = inspectReview(result.report, base, head, paths);
@@ -155,7 +167,8 @@ export function checkReviewFile(base: string, head: string, filename: string) {
   const report: unknown = JSON.parse(readFileSync(filename, 'utf8'));
   const coverage = inspectReview(report, base, head, paths);
   const previous = filename + '.initial.json';
-  if (coverage.reused || existsSync(previous)) {
+  if (coverage.parent || coverage.reused || existsSync(previous)) {
+    assert(existsSync(previous), 'OCR 续审需要同名报告的 .initial.json 首轮记录');
     const original: unknown = JSON.parse(readFileSync(previous, 'utf8'));
     verifyResume(inspectReview(original, base, head, paths), coverage);
   }
@@ -168,17 +181,21 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     file && file.endsWith('.json') && ['low', 'medium', 'high'].includes(effort) && !extra.length,
     '用法 pnpm review:pr <base SHA> <head SHA> <仓库外的新报告.json> [low|medium|high]',
   );
+  assert(existsSync(dirname(file)), '请先创建报告目录');
   const output = join(realpathSync(dirname(file)), basename(file));
   const path = relative(realpathSync('.'), output);
   assert(isAbsolute(path) || path.startsWith('..' + sep), '原始评审报告须在仓库外保存');
   const first = output + '.initial.json';
-  assert(!existsSync(output) && !existsSync(first), '请选择新的报告文件名');
+  const failed = output + '.failed.json';
+  assert(!existsSync(output) && !existsSync(first) && !existsSync(failed), '请选择新的报告文件名');
   const expected = preview(base, head);
   console.log('OCR 选中 ' + expected.length + ' 个文件');
   const result = runReview(base, head, expected, (resume) => {
     const run = invoke(base, head, ['--effort', effort, ...(resume ? ['--resume', resume] : [])]);
     const complete = object(run.report).status === 'complete';
-    const path = complete && run.status !== 0 ? output + '.failed.json' : resume || complete ? output : first;
+    let path = output;
+    if (complete && run.status !== 0) path = failed;
+    else if (!resume && !complete) path = first;
     writeFileSync(path, JSON.stringify(run.report), { flag: 'wx', mode: 0o600 });
     if (!resume && !complete) console.log('OCR 首轮未完成，核对清单后仅续审缺项');
     return run;
