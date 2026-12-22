@@ -1725,8 +1725,10 @@ registry.invariant('acceptance-run-dead-candidate-election', async () => {
         same(await activeLockCandidates(lockDir), [], '锁目录不得残留活跃候选');
       } finally {
         await writeFile(release, 'go', 'utf8').catch(() => undefined);
-        await withTimeout(first, 25_000, '清理时等待第一个候选').catch(() => undefined);
-        await withTimeout(second, 25_000, '清理时等待第二个候选').catch(() => undefined);
+        await Promise.all([
+          withTimeout(first, 25_000, '清理时等待第一个候选').catch(() => undefined),
+          withTimeout(second, 25_000, '清理时等待第二个候选').catch(() => undefined),
+        ]);
       }
     }
   } finally {
