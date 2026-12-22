@@ -25,9 +25,12 @@ import {
   exists,
   finish,
   lastMatch,
+  packageNameOf,
   portOpen,
+  prepareDshHost,
   processStartedAt,
   pruneArtifactRoot,
+  readPluginCandidate,
   readSession,
   redact,
   removeQuietly,
@@ -103,13 +106,6 @@ const LAYERS = Object.freeze([
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function installedVersionOf(manifest: unknown): string {
-  if (manifest === null || typeof manifest !== 'object' || !('dependencies' in manifest)) return '';
-  const dependencies = manifest.dependencies;
-  if (dependencies === null || typeof dependencies !== 'object' || !('@qikairo7/dsh-reach' in dependencies)) return '';
-  return String(dependencies['@qikairo7/dsh-reach'] ?? '');
 }
 
 function usage() {
@@ -365,6 +361,18 @@ async function liveMode(options: VerifyOptions): Promise<void> {
   console.log(`DSH_PROFILE=${profile}`);
   console.log(`DSH_PROFILE_DIR=${profileDir}`);
   const evidence: string[] = [];
+  const repoManifest: unknown = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
+  const pluginName = packageNameOf(repoManifest);
+  if (pluginName === '') {
+    await liveFailure(artifact, '仓库 package.json 不是可读取插件名的 JSON 对象', 'INCONCLUSIVE', { run });
+    return;
+  }
+  const prepared = await prepareDshHost(dsh, pluginName, run, env, profileDir);
+  if (!prepared.ok) {
+    await liveFailure(artifact, prepared.message, 'INCONCLUSIVE', { run });
+    return;
+  }
+  evidence.push(evidenceLine('宿主入口', '无', prepared.evidence.join('；'), '无', '已核验或明确标为未核验'));
   let tarball = options.packagePath;
   if (tarball === undefined) {
     const pnpm = await resolvePnpm();
@@ -381,7 +389,7 @@ async function liveMode(options: VerifyOptions): Promise<void> {
     if (packed.buildMs !== undefined) evidence.push(evidenceLine('构建耗时', '无', `${packed.buildMs} ms`, '无', '不设'));
     tarball = packed.tarball;
   }
-  const install = await runLogged(dsh.command, [...dsh.prefix, 'plugin', '--profile', profile, 'add', tarball], {
+  const install = await runLogged(prepared.host.command, [...prepared.host.prefix, 'plugin', '--profile', profile, 'add', tarball], {
     cwd: run,
     env,
     logPath: join(logDir, 'plugin-add.log'),
@@ -394,14 +402,23 @@ async function liveMode(options: VerifyOptions): Promise<void> {
     await liveFailure(artifact, why, offline, { run, logPath: install.logPath });
     return;
   }
-  const manifest: unknown = JSON.parse(await readFile(join(profileDir, 'package.json'), 'utf8'));
-  const installed = installedVersionOf(manifest);
-  evidence.push(evidenceLine('已装版本', '无', installed === '' ? '清单里没有本插件' : installed, '无', '与 package.json 一致'));
+  const candidate = await readPluginCandidate(profileDir, pluginName);
+  if (!candidate.ok) {
+    await liveFailure(artifact, candidate.message, 'INCONCLUSIVE', { run, logPath: install.logPath });
+    return;
+  }
+  evidence.push(evidenceLine('插件候选版本', '无', `${candidate.name}@${candidate.version}`, '无', '名称与版本可读'));
 
   const logPath = join(logDir, 'web.log');
   const handle = await open(logPath, 'w');
-  const args = [...dsh.prefix, 'web', '--no-open', '--port', String(options.port ?? 0)];
-  const child = spawn(dsh.command, args, { cwd: run, env, stdio: ['ignore', handle.fd, handle.fd], windowsHide: true, detached: true });
+  const args = [...prepared.host.prefix, 'web', '--no-open', '--port', String(options.port ?? 0)];
+  const child = spawn(prepared.host.command, args, {
+    cwd: run,
+    env,
+    stdio: ['ignore', handle.fd, handle.fd],
+    windowsHide: true,
+    detached: true,
+  });
   await handle.close();
   child.unref();
   let startedAt: string | undefined;
@@ -447,7 +464,7 @@ async function liveMode(options: VerifyOptions): Promise<void> {
     await liveFailure(artifact, '实例在登记进程身份前已退出', 'INCONCLUSIVE', { run, port: options.port, logPath });
     return;
   }
-  const version = await runCapture(dsh.command, [...dsh.prefix, '--version'], { timeoutMs: 30_000 });
+  const version = await runCapture(prepared.host.command, [...prepared.host.prefix, '--version'], { timeoutMs: 30_000 });
   const session = {
     claim,
     startedAt: new Date().toISOString(),

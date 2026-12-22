@@ -142,7 +142,7 @@
 |scripts/verify-dshq.ts|（无）|（无）|
 |scripts/verify-live.ts|（无）|scripts/verify-live/shared.ts|
 |scripts/verify-live/features.ts|FEATURES、default|（无）|
-|scripts/verify-live/shared.ts|ARTIFACT_ROOT、BUILD_TIMEOUT_MS、RUN_TIMEOUT_MS、INVARIANT_TALLY、REPLAY_TALLY、VERDICT_CODES、Verdict、RunResult、RunOptions、RunLoggedResult、ResolvedDsh、ResolvedPnpm、TAIL_LINES、TAIL_BYTES、EVIDENCE_BYTES、elapsed、delay、tailLines、redact、lastMatch、evidenceLine、claimOf、artifactDirOf、assertOwnedArtifactPath、resolveClaimSessionPath、removeQuietly、pruneArtifactRoot、finish、exists、resolveDsh、resolvePnpm、runCapture、runLogged、envFor、portOpen、processStartedAt、stopProcess、readSession|e2e/lib/redaction-rules.ts|
+|scripts/verify-live/shared.ts|ARTIFACT_ROOT、BUILD_TIMEOUT_MS、RUN_TIMEOUT_MS、INVARIANT_TALLY、REPLAY_TALLY、VERDICT_CODES、Verdict、RunResult、RunOptions、RunLoggedResult、ResolvedDsh、ResolvedPnpm、NpmHostLayout、ShadowCandidate、HostShadowReport、PreparedDshHost、PrepareDshHostResult、PluginCandidateResult、TAIL_LINES、TAIL_BYTES、EVIDENCE_BYTES、elapsed、delay、tailLines、redact、lastMatch、evidenceLine、claimOf、artifactDirOf、assertOwnedArtifactPath、resolveClaimSessionPath、removeQuietly、pruneArtifactRoot、finish、exists、resolveDsh、npmHostLayoutOf、packageNameOf、inspectHostShadowing、prepareDshHost、readPluginCandidate、resolvePnpm、runCapture、runLogged、envFor、portOpen、processStartedAt、stopProcess、readSession|e2e/lib/redaction-rules.ts|
 |scripts/verify.ts|（无）|scripts/verify-live/shared.ts|
 
 ## 行为验证
@@ -196,6 +196,7 @@
 |e2e/lib/run.ts|CaseEnvSpec、ReplayCaseResult、parseArgs、select、resolveCaseEnv、invokeCase、runReplayCase、formatLine|e2e/lib/cases.ts、e2e/lib/harness.ts、e2e/lib/recorder.ts|
 |e2e/live.ts|（无）|e2e/lib/harness.ts、e2e/lib/run.ts、src/errors.ts|
 |e2e/oracles/anysearch-private-matrix.test.ts|（无）|e2e/contracts/helpers/apply-host.ts|
+|e2e/oracles/host-isolation.test.ts|（无）|scripts/verify-live/shared.ts|
 |e2e/oracles/ocr-review.test.ts|（无）|scripts/helpers/ocr-review.ts|
 |e2e/oracles/pr-evidence.test.ts|（无）|scripts/helpers/pr-evidence.ts|
 |e2e/oracles/provider-references.test.ts|（无）|src/catalog.ts、src/roles.ts|
