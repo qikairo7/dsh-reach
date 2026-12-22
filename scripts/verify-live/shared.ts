@@ -276,7 +276,7 @@ export async function resolveDsh(): Promise<ResolvedDsh | undefined> {
   if (configured !== undefined && configured !== '') return { command: configured, prefix: [], source: 'DSH_BIN' };
   const shim = await findOnPath(process.platform === 'win32' ? ['dsh.cmd', 'dsh.ps1', 'dsh'] : ['dsh']);
   if (shim === undefined) return undefined;
-  const entry = join(dirname(shim), 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
+  const entry = join(dirname(shim), 'node_modules', ...DSH_HOST_ENTRY_PARTS);
   if (await exists(entry)) return { command: process.execPath, prefix: [entry], source: shim };
   if (process.platform !== 'win32') return { command: shim, prefix: [], source: shim };
   return { command: undefined, prefix: [], source: shim, reason: `${shim} 旁边找不到 node_modules/@deepseek-ai/dsh/lib/bin.js` };
@@ -473,7 +473,7 @@ async function createIsolatedHost(
   if (probe.code !== 0) {
     return {
       ok: false,
-      message: '隔离入口无法启动，依赖可能不在私有 node_modules，未验证',
+      message: `隔离入口 --version 探针失败，退出码 ${probe.code}${probe.timedOut ? '，超时' : ''}，未验证`,
       shadow,
     };
   }

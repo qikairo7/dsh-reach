@@ -16,6 +16,7 @@ import {
 
 const PLUGIN_NAME = '@fixture/dsh-reach';
 const HOST_NAME = '@deepseek-ai/dsh';
+const PROBE_SENTINEL = 'synthetic-private-probe-sentinel-20';
 const HOST_BIN = `
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
@@ -26,6 +27,11 @@ import { value } from 'fixture-dep';
 const hostRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const hostManifest = JSON.parse(readFileSync(join(hostRoot, 'package.json'), 'utf8'));
 if (process.argv.includes('--version')) {
+  if (process.env.FIXTURE_PROBE_FAIL === '1') {
+    process.stdout.write(${JSON.stringify(PROBE_SENTINEL)});
+    process.stderr.write(${JSON.stringify(PROBE_SENTINEL)});
+    process.exit(7);
+  }
   console.log(hostManifest.version);
   process.exit(0);
 }
@@ -50,6 +56,7 @@ interface FixtureOptions {
   missingDependency?: boolean;
   unrelatedSibling?: boolean;
   globalManifest?: 'wrong-name' | 'broken' | 'directory';
+  probeFailure?: boolean;
 }
 
 interface Fixture {
@@ -110,22 +117,20 @@ function makeFixture(options: FixtureOptions = {}): Fixture {
     });
     writeFileSync(join(modules, 'unrelated-tool', 'index.js'), 'export const unrelated = true;\n');
   }
+  const globalPackageDir = join(modules, ...PLUGIN_NAME.split('/'));
   if (options.globalManifest === 'wrong-name') {
-    const packageDir = join(modules, ...PLUGIN_NAME.split('/'));
-    writeJson(join(packageDir, 'package.json'), {
+    writeJson(join(globalPackageDir, 'package.json'), {
       name: '@fixture/other',
       version: '0.5.0',
       type: 'module',
       _fixtureSource: 'global',
     });
-    writeFileSync(join(packageDir, 'index.js'), 'export const version = "0.5.0";\n');
+    writeFileSync(join(globalPackageDir, 'index.js'), 'export const version = "0.5.0";\n');
   } else if (options.globalManifest === 'broken') {
-    const packageDir = join(modules, ...PLUGIN_NAME.split('/'));
-    mkdirSync(packageDir, { recursive: true });
-    writeFileSync(join(packageDir, 'package.json'), '{broken');
+    mkdirSync(globalPackageDir, { recursive: true });
+    writeFileSync(join(globalPackageDir, 'package.json'), '{broken');
   } else if (options.globalManifest === 'directory') {
-    const packageDir = join(modules, ...PLUGIN_NAME.split('/'));
-    mkdirSync(join(packageDir, 'package.json'), { recursive: true });
+    mkdirSync(join(globalPackageDir, 'package.json'), { recursive: true });
   } else if (options.oldVersion !== undefined) {
     writePlugin(modules, options.oldVersion, 'global');
   }
@@ -140,6 +145,7 @@ function makeFixture(options: FixtureOptions = {}): Fixture {
     ...process.env,
     DSH_PROFILE_DIR: profileDir,
     PLUGIN_NAME: PLUGIN_NAME,
+    ...(options.probeFailure ? { FIXTURE_PROBE_FAIL: '1' } : {}),
   };
   return {
     root,
@@ -176,8 +182,11 @@ function sourceSnapshot(fixture: Fixture): Record<string, string> {
 }
 
 async function cleanup(fixture: Fixture): Promise<void> {
-  await removeQuietly(fixture.run);
-  rmSync(fixture.root, { recursive: true, force: true });
+  try {
+    await removeQuietly(fixture.run);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
 }
 
 afterAll(async () => {
@@ -265,6 +274,22 @@ describe('npm host isolation', () => {
     }
   });
 
+  test('an isolated --version probe failure reports only its fixed stage and exit code', async () => {
+    const fixture = makeFixture({ oldVersion: '0.6.0', probeFailure: true });
+    try {
+      const result = await prepareDshHost(fixture.dsh, PLUGIN_NAME, fixture.run, fixture.env);
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error('expected the isolated probe to fail');
+      expect(result.message).toContain('--version');
+      expect(result.message).toContain('退出码 7');
+      expect(result.message).not.toContain(PROBE_SENTINEL);
+      expect(result.message).not.toContain(fixture.run);
+      expect(result.message).not.toContain(fixture.profileDir);
+    } finally {
+      await cleanup(fixture);
+    }
+  });
+
   const shadowCases: ReadonlyArray<readonly [string, NonNullable<FixtureOptions['globalManifest']>]> = [
     ['wrong-name manifest', 'wrong-name'],
     ['broken manifest', 'broken'],
@@ -333,6 +358,19 @@ describe('npm host isolation', () => {
       expect(existsSync(fixture.run)).toBe(false);
       expect(sourceSnapshot(fixture)).toEqual(before);
     } finally {
+      await cleanup(fixture);
+    }
+  });
+
+  test('fixture cleanup removes its root and rethrows when run cleanup fails', async () => {
+    const fixture = makeFixture();
+    const originalRun = fixture.run;
+    fixture.run = join(fixture.root, 'outside-run');
+    try {
+      await expect(cleanup(fixture)).rejects.toThrow('拒绝访问');
+      expect(existsSync(fixture.root)).toBe(false);
+    } finally {
+      fixture.run = originalRun;
       await cleanup(fixture);
     }
   });
