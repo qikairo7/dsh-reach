@@ -52,6 +52,10 @@ const AEL_LINUX_SHA256 = '77fb50379f891f3ae3923cd16dbd9d64b5da8dfcbc3b19fc58583a
 const ELAN_LINUX_URL = 'https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz';
 const ELAN_LINUX_SHA256 = '797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4';
 const UPLOAD_ARTIFACT_PIN = 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9';
+const CHECKOUT_PIN = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1';
+const PNPM_SETUP_PIN = 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115';
+const SETUP_NODE_PIN = 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce';
+const DISPATCH_SHA = '${{ github.sha }}';
 const PUBLISH_ENVIRONMENT = 'publish';
 const PUBLISH_DEPLOYMENT = "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'true' }}";
 const VERIFY_IF = "github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'true' && needs.publish.result == 'success'";
@@ -1327,6 +1331,15 @@ const releaseEnv = {
   OUTPUT_DIR: '${{ runner.temp }}/release',
 };
 const publishCommands: Record<string, StepExpectation> = {
+  checkout: {
+    uses: CHECKOUT_PIN,
+    with: { ref: DISPATCH_SHA, 'fetch-depth': '0', 'fetch-tags': 'true', 'persist-credentials': 'false' },
+  },
+  pnpm: { uses: PNPM_SETUP_PIN, with: { version: '11.28.5' } },
+  node: {
+    uses: SETUP_NODE_PIN,
+    with: { 'node-version': '24.22.3', 'package-manager-cache': 'false', 'registry-url': 'https://registry.npmjs.org' },
+  },
   buildTools: { run: 'pnpm build:tools' },
   version: {
     id: 'version',
@@ -1419,23 +1432,23 @@ const verifyEnv = {
   GH_TOKEN: '${{ github.token }}',
   REPOSITORY: '${{ github.repository }}',
   TAG: '${{ needs.publish.outputs.tag }}',
-  SHA: '${{ needs.publish.outputs.sha }}',
+  SHA: DISPATCH_SHA,
   VERSION: '${{ needs.publish.outputs.version }}',
 };
 const verifyStepExpectations: ReadonlyArray<readonly [string, StepExpectation]> = [
   [
     'checkout',
     {
-      uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
-      with: { ref: '${{ needs.publish.outputs.sha }}', 'persist-credentials': 'false' },
+      uses: CHECKOUT_PIN,
+      with: { ref: DISPATCH_SHA, 'persist-credentials': 'false' },
     },
   ],
-  ['pnpm', { uses: 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115', with: { version: '11.28.5' } }],
+  ['pnpm', { uses: PNPM_SETUP_PIN, with: { version: '11.28.5' } }],
   [
     'node',
     {
-      uses: 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce',
-      with: { 'node-version': '24.22.3', cache: 'pnpm' },
+      uses: SETUP_NODE_PIN,
+      with: { 'node-version': '24.22.3', 'package-manager-cache': 'false' },
     },
   ],
   ['install', { run: 'pnpm install --frozen-lockfile' }],
@@ -1496,12 +1509,11 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
       problems.push('publish.yml publish job must grant only contents: write and actions: read');
     if (
       !isDeepStrictEqual(mappingOf(publishJob.outputs), {
-        sha: '${{ steps.target.outputs.sha }}',
         version: '${{ steps.version.outputs.version }}',
         tag: '${{ steps.version.outputs.tag }}',
       })
     )
-      problems.push('publish.yml publish job must expose sha, version and tag outputs');
+      problems.push('publish.yml publish job must expose only the version and tag outputs');
     if (!isWorkflowMapping(verifyJob)) {
       problems.push('publish.yml must define the read-only verify job');
     } else {
@@ -1938,6 +1950,64 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
       'verify step name expression',
       ({ verifySteps }) => {
         verifySteps[5].name = '${{ secrets.SYNTHETIC_NAME }}';
+      },
+    ],
+    [
+      'publish checkout tracks main',
+      ({ publishSteps }) => {
+        const checkout = publishSteps.find(isCheckout);
+        assert.ok(checkout?.with);
+        checkout.with.ref = 'main';
+      },
+    ],
+    [
+      'publish setup-node cache',
+      ({ publishSteps }) => {
+        const node = publishSteps.find((item) => typeof item.uses === 'string' && item.uses.startsWith('actions/setup-node@'));
+        assert.ok(node?.with);
+        node.with.cache = 'pnpm';
+        delete node.with['package-manager-cache'];
+      },
+    ],
+    [
+      'publish pnpm cache',
+      ({ publishSteps }) => {
+        const pnpm = publishSteps.find((item) => typeof item.uses === 'string' && item.uses.startsWith('pnpm/action-setup@'));
+        assert.ok(pnpm?.with);
+        pnpm.with.cache = 'true';
+      },
+    ],
+    [
+      'verify checkout job output',
+      ({ verifySteps }) => {
+        assert.ok(verifySteps[0].with);
+        verifySteps[0].with.ref = '${{ needs.publish.outputs.sha }}';
+      },
+    ],
+    [
+      'verify setup-node cache',
+      ({ verifySteps }) => {
+        assert.ok(verifySteps[2].with);
+        verifySteps[2].with.cache = 'pnpm';
+        delete verifySteps[2].with['package-manager-cache'];
+      },
+    ],
+    [
+      'verify sha from job output',
+      ({ verifySteps }) => {
+        const target = step(verifySteps, 'node scripts/verify-published.js');
+        assert.ok(target.env);
+        target.env.SHA = '${{ needs.publish.outputs.sha }}';
+      },
+    ],
+    [
+      'publish sha output restored',
+      ({ publishJob }) => {
+        publishJob.outputs = {
+          sha: '${{ steps.target.outputs.sha }}',
+          version: '${{ steps.version.outputs.version }}',
+          tag: '${{ steps.version.outputs.tag }}',
+        };
       },
     ],
   ];

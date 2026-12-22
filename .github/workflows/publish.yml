@@ -25,7 +25,6 @@ jobs:
       contents: write
       actions: read
     outputs:
-      sha: ${{ steps.target.outputs.sha }}
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
     runs-on: ubuntu-latest
@@ -89,7 +88,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ steps.target.outputs.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -101,7 +100,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24.22.3
-          cache: pnpm
+          package-manager-cache: false
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install dependencies
@@ -252,7 +251,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ needs.publish.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
@@ -260,7 +259,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24.22.3
-          cache: pnpm
+          package-manager-cache: false
       - name: Install dependencies
         shell: bash
         run: pnpm install --frozen-lockfile
@@ -273,6 +272,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           TAG: ${{ needs.publish.outputs.tag }}
-          SHA: ${{ needs.publish.outputs.sha }}
+          SHA: ${{ github.sha }}
           VERSION: ${{ needs.publish.outputs.version }}
         run: node scripts/verify-published.js "$REPOSITORY" "$TAG" "$SHA" "$VERSION"
