@@ -1205,6 +1205,14 @@ const previewPaths = ['engineering-changelog.json', 'engineering-changelog.md', 
   (name) => '${{ runner.temp }}/release-preview/' + name,
 );
 const checkCommands: Record<string, StepExpectation> = {
+  issue: {
+    if: "github.event_name == 'pull_request'",
+    run: String.raw`set -euo pipefail
+number=$(jq -er '.pull_request.body | split("\n")[] | capture("^Closes #(?<id>[1-9][0-9]*)[[:space:]]*$").id' "$GITHUB_EVENT_PATH")
+[[ "$number" =~ ^[1-9][0-9]*$ ]]
+gh api "repos/$GITHUB_REPOSITORY/issues/$number" > "$RUNNER_TEMP/pr-issue.json"`,
+    env: { GH_TOKEN: '${{ github.token }}' },
+  },
   evidence: {
     if: "github.event_name == 'pull_request'",
     run: `set -euo pipefail
@@ -1217,7 +1225,7 @@ fi
 git archive "$source_sha" | tar -x -C "$gate"
 pnpm --dir "$gate" install --frozen-lockfile --ignore-scripts
 pnpm --dir "$gate" run build:tools
-node "$gate/scripts/helpers/pr-evidence.js"`,
+node "$gate/scripts/helpers/pr-evidence.js" "$RUNNER_TEMP/pr-issue.json"`,
     env: { BASE_SHA: REAL_BASE_SHA, HEAD_SHA: REAL_HEAD_SHA },
   },
   install: { run: 'pnpm install --frozen-lockfile' },
@@ -1387,6 +1395,7 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
       const steps = workflowSteps(text, job, file);
       if (job === 'publish') publishSteps = steps;
       if (job === 'check') {
+        if (!matchesStep(steps[0], checkCommands.issue)) problems.push('check.yml must read the issue before checkout');
         const checkouts = steps.filter(isCheckout);
         const options = checkouts[0]?.with;
         if (
@@ -1475,6 +1484,21 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
     const checkout = checkSteps.find(isCheckout);
     assert.ok(checkout);
     checkSteps.push({ ...checkout });
+  });
+  verify('issue lookup after checkout', ({ checkSteps }) => {
+    const lookup = step(checkSteps, '/issues/$number');
+    checkSteps.splice(checkSteps.indexOf(lookup), 1);
+    checkSteps.splice(1, 0, lookup);
+  });
+  verify('missing issue lookup credential', ({ checkSteps }) => {
+    const lookup = step(checkSteps, '/issues/$number');
+    assert.ok(lookup.env);
+    delete lookup.env.GH_TOKEN;
+  });
+  verify('candidate receives issue credential', ({ checkSteps }) => {
+    const gate = step(checkSteps, 'scripts/helpers/pr-evidence.js');
+    assert.ok(gate.env);
+    gate.env.GH_TOKEN = '${{ github.token }}';
   });
   verify('disabled issue evidence', ({ checkSteps }) => Object.assign(step(checkSteps, 'scripts/helpers/pr-evidence.js'), { if: 'false' }));
   verify('missing issue evidence', ({ checkSteps }) => {

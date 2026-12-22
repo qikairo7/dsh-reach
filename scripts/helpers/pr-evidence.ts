@@ -176,7 +176,7 @@ export function changedPaths(base: string, head: string, cwd = process.cwd()) {
     .filter(Boolean);
 }
 
-export async function checkPull(pull: unknown) {
+export function checkPull(pull: unknown, readIssue: (number: number) => unknown) {
   assert(record(pull) && typeof pull.body === 'string' && record(pull.base) && record(pull.head), '缺少 PR 信息');
   const { body, base, head } = pull;
   const sha = head.sha;
@@ -187,12 +187,7 @@ export async function checkPull(pull: unknown) {
     maxBuffer: 4 * 1024 * 1024,
   });
   const number = issueNumber(body, (typeof pull.title === 'string' ? pull.title : '') + '\n' + messages);
-  const response = await fetch('https://api.github.com/repos/' + repository + '/issues/' + number, {
-    redirect: 'error',
-    signal: AbortSignal.timeout(15000),
-  });
-  assert(response.ok, '无法核实工单 #' + number + ' HTTP ' + response.status);
-  const issue: unknown = await response.json();
+  const issue = readIssue(number);
   validateEvidence(body, verifyIssue(issue, number), sha, paths, (path) =>
     execFileSync('git', ['cat-file', 'blob', sha + ':' + path], { maxBuffer: 8 * 1024 * 1024 }),
   );
@@ -204,5 +199,7 @@ export async function checkPull(pull: unknown) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const event: unknown = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? '', 'utf8'));
   assert(record(event) && record(event.repository) && event.repository.full_name === repository, '仅支持本仓 PR 事件');
-  await checkPull(event.pull_request);
+  const issueFile = process.argv[2];
+  assert(issueFile, '缺少工单读取结果');
+  checkPull(event.pull_request, () => JSON.parse(readFileSync(issueFile, 'utf8')));
 }

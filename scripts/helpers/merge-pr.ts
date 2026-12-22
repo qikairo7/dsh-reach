@@ -23,7 +23,7 @@ assert(record(pull.base) && record(pull.base.repo) && pull.base.repo.full_name =
 const base = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 assert.equal(base, pull.base.sha, '请从与当前 main 一致的可信检出运行');
 assert(!execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim(), '需要干净的可信检出');
-const risk = await checkPull(pull);
+const risk = checkPull(pull, (id) => JSON.parse(gh('api', 'repos/' + repository + '/issues/' + id)));
 assert(risk !== 'high', '高风险或未知文件须交给维护者决定，自动合并已停止');
 verifyChecks(JSON.parse(gh('pr', 'checks', number, '--repo', repository, '--required', '--json', 'name,state')));
 const artifact: unknown = JSON.parse(
