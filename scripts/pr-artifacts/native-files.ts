@@ -73,13 +73,27 @@ export function treeFiles(read: ReadApi, base: string, head: string): ChangedFil
   return changes.sort((a, b) => (a.filename < b.filename ? -1 : a.filename > b.filename ? 1 : 0));
 }
 
+export function coversChanges(files: readonly ChangedFile[], expected: number) {
+  if (files.length < expected || new Set(files.map((file) => file.filename)).size !== files.length) return false;
+  const extra = files.length - expected;
+  if (extra === 0) return true;
+  let added = 0;
+  let removed = 0;
+  for (const file of files) {
+    if (file.countsKnown !== false) continue;
+    if (file.status === 'added') added++;
+    if (file.status === 'removed') removed++;
+  }
+  return extra <= Math.min(added, removed);
+}
+
 export function completeSnapshot(s: Snapshot, read: ReadApi): Snapshot {
   if (s.files.length === s.total) return s;
   if (s.total <= 3000 || s.files.length !== 3000) throw new Error('变更文件清单不完整');
   const known = new Set(s.files.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename])));
   const remainder = treeFiles(read, s.base, s.sha).filter((file) => !known.has(file.filename));
   const files = [...s.files, ...remainder];
-  if (files.length < s.total) throw new Error('Git 目录未覆盖全部变更');
+  if (!coversChanges(files, s.total)) throw new Error('Git 目录未覆盖全部变更或路径数与变更不符');
   return { ...s, files, total: files.length };
 }
 

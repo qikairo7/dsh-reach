@@ -83,7 +83,9 @@ export function reviewSummary(s: Snapshot, plan: Plan, result: CheckSnapshot, sm
     '',
     '## ' + title,
     '',
-    '- ' + s.total + ' 个文件' + (s.files.some((file) => file.countsKnown === false) ? '' : '，+' + count.plus + ' −' + count.minus),
+    s.files.some((file) => file.countsKnown === false)
+      ? '- ' + s.total + ' 条变更路径，Git 目录中的重命名可能分别列出旧路径和新路径。'
+      : '- ' + s.total + ' 个文件，+' + count.plus + ' −' + count.minus,
     '',
 
     s.local

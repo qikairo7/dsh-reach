@@ -49,6 +49,16 @@ test('summary separates independent checks, claims and evidence at the exact run
   assert.match(out, /未执行发布/u);
   assert.match(out, /UI Smoke.*未触发/u);
 });
+test('来自 Git 目录的路径不虚报文件数和行数', () => {
+  const files = [
+    { filename: 'src/old.ts', status: 'removed', countsKnown: false, additions: 0, deletions: 0 },
+    { filename: 'src/new.ts', status: 'added', countsKnown: false, additions: 0, deletions: 0 },
+  ];
+  const text = report({ ...s, files, total: files.length }, [row('check', 'success')]);
+  assert.match(text, /2 条变更路径.*重命名/u);
+  assert.doesNotMatch(text, /2 个文件，|\+0 −0/u);
+});
+
 test('failures win over pending rows and only observed successes can pass', () => {
   for (const [code, status, expected] of [
     ['failure', 'completed', '检查失败'],

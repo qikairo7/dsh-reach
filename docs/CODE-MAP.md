@@ -136,14 +136,14 @@
 |scripts/module-syntax.ts|SyntaxNode、ParsedModule、ExportEntry、SyntaxEdge、ModuleSyntax、FunctionDefinition、parseModule、exportEntries、memberTail、walk、moduleSyntax、functionDefinitions|scripts/gates-lib.ts|
 |scripts/pr-artifacts/native-behavior.ts|behaviorPage、behaviorPages|scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-shell.ts、scripts/pr-artifacts/native-volumes.ts|
 |scripts/pr-artifacts/native-collect.ts|CheckSnapshot、needsUiSmoke、readChecks、readImages|scripts/pr-artifacts/native-model.ts|
-|scripts/pr-artifacts/native-files.ts|treeFiles、completeSnapshot、completeSources|scripts/pr-artifacts/native-model.ts|
+|scripts/pr-artifacts/native-files.ts|treeFiles、coversChanges、completeSnapshot、completeSources|scripts/pr-artifacts/native-model.ts|
 |scripts/pr-artifacts/native-model.ts|ChangedFile、Snapshot、Images、Overlap、ReadApi、PageName、ArtifactName、Artifact|（无）|
 |scripts/pr-artifacts/native-plan.ts|needsVisualDiff、artifactPlan、plannedNames|scripts/pr-artifacts/native-model.ts|
 |scripts/pr-artifacts/native-review.ts|expectedArtifacts|scripts/pr-artifacts/native-files.ts、scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-volumes.ts、scripts/pr-artifacts/native.ts|
 |scripts/pr-artifacts/native-shell.ts|escapeHtml、page、visualPage|scripts/pr-artifacts/native-model.ts|
 |scripts/pr-artifacts/native-summary.ts|reviewSummary|scripts/pr-artifacts/native-collect.ts、scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-plan.ts|
 |scripts/pr-artifacts/native-tiles.ts|Tile、imageTiles|scripts/pr-artifacts/native-model.ts|
-|scripts/pr-artifacts/native-tour.ts|findOverlaps、tourPage、tourVolumes、collisionPage、collisionPages|scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-shell.ts、scripts/pr-artifacts/native-volumes.ts|
+|scripts/pr-artifacts/native-tour.ts|findOverlaps、tourPage、tourVolumes、collisionPage、collisionPages|scripts/pr-artifacts/native-files.ts、scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-shell.ts、scripts/pr-artifacts/native-volumes.ts|
 |scripts/pr-artifacts/native-volumes.ts|names、PageKey、Part、Volume、budget、textPages、splitPages、filePages、localName、volumes|scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-shell.ts|
 |scripts/pr-artifacts/native.ts|render|scripts/pr-artifacts/native-behavior.ts、scripts/pr-artifacts/native-collect.ts、scripts/pr-artifacts/native-files.ts、scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-plan.ts、scripts/pr-artifacts/native-shell.ts、scripts/pr-artifacts/native-summary.ts、scripts/pr-artifacts/native-tiles.ts、scripts/pr-artifacts/native-tour.ts、scripts/pr-artifacts/native-volumes.ts|
 |scripts/pr-artifacts/preview.mjs|collectPreviewInput、runPreview、main|scripts/pr-artifacts/native.ts|

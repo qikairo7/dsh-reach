@@ -25,6 +25,14 @@ test('files beyond the REST PR limit are restored relative to the merge base, wi
   const files = Array.from({ length: 3000 }, (_, i) => ({ filename: 'docs/' + i + '.md' }));
   const s = completeSnapshot({ files, total: 3002, base, sha: head }, read);
   assert.equal(s.total, 3002);
+  const moved = completeSnapshot({ files, total: 3001, base, sha: head }, read);
+  assert.deepEqual(moved.files, s.files);
+  const extra = (path) => {
+    const data = read(path);
+    if (data.sha === head) data.tree.push(tree('extra.ts', sha('9'), 'blob'));
+    return data;
+  };
+  assert.throws(() => completeSnapshot({ files, total: 3001, base, sha: head }, extra), /未覆盖/u);
   assert.deepEqual(
     s.files.slice(-2).map((f) => [f.filename, f.status, f.countsKnown]),
     [

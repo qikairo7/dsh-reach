@@ -1,3 +1,4 @@
+import { coversChanges } from './native-files.ts';
 import type { ChangedFile, Overlap, ReadApi, Snapshot } from './native-model.ts';
 import { escapeHtml, page } from './native-shell.ts';
 import { localName, splitPages, textPages, type Volume } from './native-volumes.ts';
@@ -559,7 +560,7 @@ function apiFileOf(file: ChangedFile): ApiFile {
 }
 
 function restoredFiles(files: readonly ChangedFile[], expected: number): ApiFile[] {
-  if (files.length !== expected) return reject(`还原的文件数量 ${files.length} 与 changed_files ${expected} 不一致`);
+  if (!coversChanges(files, expected)) return reject(`还原的文件数量 ${files.length} 与 changed_files ${expected} 不一致`);
   return files.map(apiFileOf);
 }
 

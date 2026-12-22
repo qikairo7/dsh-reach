@@ -526,6 +526,34 @@ test('findOverlaps 对超过 3000 文件的 PR 使用 Git tree 还原清单', ()
   );
 });
 
+test('跨过文件列表边界的重命名按旧新路径完整核对，既保留交集又拒绝无法解释的偏差', () => {
+  const prefix = manyFiles(3000, 'docs/note');
+  const moved = [
+    { ...file('src/old.ts'), status: 'removed', countsKnown: false },
+    { ...file('src/new.ts'), status: 'added', countsKnown: false },
+  ];
+  const restored = [...prefix, ...moved];
+  const small = [file('src/new.ts'), file('src/old.ts')];
+  const peer = (files, changed_files) => ({ ...pull(25, PEER_SHA, { changed_files }), files });
+  const self = (files) => snapshot({ files, total: files.length });
+  const own = api(restored, [peer(small, 2)], { self: { changed_files: 3001 } });
+  const other = api(small, [peer([], 3001)]);
+  for (const matches of [findOverlaps(self(restored), own.read), findOverlaps(self(small), other.read, () => restored)]) {
+    assert.deepEqual(
+      matches.map((item) => item.paths),
+      [['src/new.ts', 'src/old.ts']],
+    );
+  }
+  for (const invalid of [
+    prefix,
+    [...prefix, moved[0], moved[0]],
+    [...prefix, moved[0], file('src/other.ts')],
+    [...restored, file('src/extra.ts')],
+  ]) {
+    assert.throws(() => findOverlaps(self(small), other.read, () => invalid), /还原的文件/u);
+  }
+});
+
 test('collisionPage 区分事实、推断、建议与限制，并提供证据链接', () => {
   const files = [file('src/routing.ts', '@@ -1,3 +1,3 @@\n-old\n+new')];
   const html = collisionPage(snapshot({ files, total: 1 }), [
