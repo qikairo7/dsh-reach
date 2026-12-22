@@ -24,7 +24,12 @@ export function textPages(value: string, draw: (fragment: string) => string): Vo
   return [...textPages(value.slice(0, end), draw), ...textPages(value.slice(end), draw)];
 }
 
-export function splitPages<T>(items: T[], draw: (items: T[]) => string, divide: (item: T) => Volume[]): Volume[] {
+export function splitPages<T>(
+  items: T[],
+  draw: (items: T[]) => string,
+  divide: (item: T) => Volume[],
+  measure: (body: string) => number = Buffer.byteLength,
+): Volume[] {
   const result: Volume[] = [];
   if (!items.length) return [{ body: draw(items) }];
   let offset = 0;
@@ -36,7 +41,7 @@ export function splitPages<T>(items: T[], draw: (items: T[]) => string, divide: 
     let consumed = 0;
     while (true) {
       const body = draw(items.slice(offset, offset + count));
-      const bytes = Buffer.byteLength(body);
+      const bytes = measure(body);
       if (bytes > budget) {
         if (fitted) break;
         if (count === 1) break;

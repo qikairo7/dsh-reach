@@ -13,6 +13,7 @@ const DOCUMENT_NAMES = /^(?:LICENSE|NOTICE|AUTHORS|COPYING)$/u;
 const PAGE_SIZE = 100;
 const MAX_FILE_PAGES = 30;
 const API_FILE_LIMIT = MAX_FILE_PAGES * PAGE_SIZE;
+const CROSS_VOLUME_LINK_BYTES = 48;
 const STATUS_LABELS = new Map([
   ['added', '新增'],
   ['removed', '删除'],
@@ -103,11 +104,10 @@ interface TourReference {
   readonly reason: string;
 }
 
-interface TourEntry {
+type TourEntry = {
   readonly chapter: TourChapter;
   readonly chapterIndex: number;
-  readonly stop: TourStop;
-}
+} & ({ readonly stop: TourStop } | { readonly reference: TourReference });
 
 interface TourPart {
   readonly chapter: TourChapter;
@@ -141,7 +141,7 @@ const STATIONS: readonly StationSpec[] = [
   {
     id: 'settings',
     label: '配置与凭据',
-    verify: '设置字段、默认值与凭据引用；云端抓取默认关闭，凭据只经宿主管理。',
+    verify: '各服务的启用状态、抓取设置和宿主管理的凭据引用。',
     semantic: true,
     patterns: [
       /^src\/settings\.ts$/u,
@@ -158,7 +158,7 @@ const STATIONS: readonly StationSpec[] = [
   {
     id: 'policy',
     label: '策略、路由与安全边界',
-    verify: '自动路由只走确认免费的路径、无付费兜底；私网、本机、签名地址不能绕过云端安全边界。',
+    verify: '来源选择、请求次数和费用影响。私网、本机和签名地址不得发送给云端服务。',
     semantic: true,
     patterns: [
       /^src\/routing\.ts$/u,
@@ -888,6 +888,10 @@ function stopMarkup(
   return `<details class="stop${stop.watch ? ' watch' : ''}" id="tour-stop-${stop.number}" data-path="${escapeHtml(file.filename)}" data-status="${escapeHtml(file.status)}"><summary class="stop-title"><strong>${stop.number}. <code>${escapeHtml(file.filename)}</code></strong>${chips.join('')}</summary><div class="stop-body"><p class="source">${source}</p>${rename}${links}${patch}<label class="reviewed"><input type="checkbox" data-tour-check>已核对</label></div></details>`;
 }
 
+function chapterCount(chapter: TourChapter) {
+  return chapter.stops.length ? chapter.stops.length + ' 项' : chapter.related.length + ' 条关联测试';
+}
+
 function chapterMarkup(
   s: Snapshot,
   chapter: TourChapter,
@@ -904,7 +908,7 @@ function chapterMarkup(
         .map((item) => `<a href="#tour-stop-${item.number}">${escapeHtml(item.filename)}</a>（${escapeHtml(item.reason)}）`)
         .join(' · ')}</p>`
     : '';
-  return `<section class="chapter stack" id="tour-station-${chapter.station}" data-station="${chapter.station}"><h2 class="chapter-title"><span class="chapter-kicker">第 ${index} 站</span>${escapeHtml(spec.label)}<span class="muted"> · ${chapter.stops.length} 项</span></h2><p class="chapter-note">应核实：${escapeHtml(spec.verify)}</p>${stops}${related}</section>`;
+  return `<section class="chapter stack" id="tour-station-${chapter.station}" data-station="${chapter.station}"><h2 class="chapter-title"><span class="chapter-kicker">第 ${index} 站</span>${escapeHtml(spec.label)}<span class="muted"> · ${chapterCount(chapter)}</span></h2><p class="chapter-note">应核实：${escapeHtml(spec.verify)}</p>${stops}${related}</section>`;
 }
 
 function stationVariant(station: Station): string {
@@ -917,7 +921,7 @@ function stationVariant(station: Station): string {
 function routeDiagram(chapters: readonly TourChapter[], indexes: readonly number[] = chapters.map((_, index) => index + 1)): string {
   const items = chapters.map((chapter, index) => {
     const spec = specFor(chapter.station);
-    const node = `<a class="node${stationVariant(chapter.station)}" href="#tour-station-${chapter.station}"><strong>第 ${indexes[index]} 站 · ${escapeHtml(spec.label)}</strong><small>${chapter.stops.length} 项</small></a>`;
+    const node = `<a class="node${stationVariant(chapter.station)}" href="#tour-station-${chapter.station}"><strong>第 ${indexes[index]} 站 · ${escapeHtml(spec.label)}</strong><small>${chapterCount(chapter)}</small></a>`;
     return index === 0 ? node : `<span class="flow-step"><span class="arrow" aria-hidden="true">→</span>${node}</span>`;
   });
   return `<figure class="diagram"><div class="flow">${items.join('')}</div></figure>`;
@@ -935,9 +939,13 @@ function tourDocument(s: Snapshot): TourDocument {
 function tourParts(entries: readonly TourEntry[]): TourPart[] {
   const parts: TourPart[] = [];
   for (const entry of entries) {
-    const previous = parts.at(-1);
-    if (previous?.chapter.station === entry.chapter.station) previous.chapter.stops.push(entry.stop);
-    else parts.push({ chapter: { ...entry.chapter, stops: [entry.stop] }, index: entry.chapterIndex });
+    let part = parts.at(-1);
+    if (part?.chapter.station !== entry.chapter.station) {
+      part = { chapter: { station: entry.chapter.station, stops: [], related: [] }, index: entry.chapterIndex };
+      parts.push(part);
+    }
+    if ('stop' in entry) part.chapter.stops.push(entry.stop);
+    else part.chapter.related.push(entry.reference);
   }
   return parts;
 }
@@ -962,17 +970,21 @@ function tourContent(s: Snapshot, parts?: readonly TourPart[], document = tourDo
     compareUrl ? `<a class="chip" href="${compareUrl}" target="_blank" rel="noreferrer">对照基线与 head</a>` : '',
   ].filter(Boolean);
   const route = chapters
-    .map((chapter, index) => `第 ${indexes[index]} 站 ${specFor(chapter.station).label}（${chapter.stops.length} 项）`)
+    .map((chapter, index) => `第 ${indexes[index]} 站 ${specFor(chapter.station).label}（${chapterCount(chapter)}）`)
     .join(' → ');
   const sections = parts
     ? parts.map((part) => chapterMarkup(s, part.chapter, part.index, repo, sha, base, diffUrl)).join('')
     : chapters.map((chapter, index) => chapterMarkup(s, chapter, index + 1, repo, sha, base, diffUrl)).join('');
   const currentCount = parts ? parts.reduce((sum, part) => sum + part.chapter.stops.length, 0) : total;
-  const note = `<p class="source">「需注意」= 未提供 patch、重命名或删除的文件。测试统一列在测试站，各站只放相关测试链接。</p>${parts ? `<p class="source">本卷 ${currentCount} 个文件 · 全集 ${total} 个文件 · 全集需注意 ${document.watchCount} 个。</p>` : ''}`;
+  const scope = currentCount ? '本卷 ' + currentCount + ' 个文件' : '本卷列出相关测试';
+  const note = `<p class="source">「需注意」= 未提供 patch、重命名或删除的文件。测试统一列在测试站，各站只放相关测试链接。</p>${parts ? `<p class="source">${scope} · 全集 ${total} 个文件 · 全集需注意 ${document.watchCount} 个。</p>` : ''}`;
   const progress = parts
     ? `<span class="chip progress"></span> <span class="count">/ ${currentCount} 本卷已核对 · 全集 ${total}</span>`
     : `<span class="chip progress"></span> <span class="count">/ ${total} 已核对</span>`;
-  return `<div class="tour"><section class="panel stack" aria-labelledby="tour-route"><div class="row"><h2 class="kicker" id="tour-route">阅读路线</h2><div class="segment">${chips.join('')}</div></div>${chapters.length ? routeDiagram(chapters, indexes) : '<p class="muted">本快照没有可导览的变更文件。</p>'}<details><summary>以文本阅读路线</summary><p class="chapter-note">${escapeHtml(route)}</p></details>${note}</section><input class="sr-only" type="radio" name="tour-filter" id="tour-filter-all" aria-label="显示全部站点" checked><input class="sr-only" type="radio" name="tour-filter" id="tour-filter-watch" aria-label="只看需注意的文件"><nav class="nav row" aria-label="导览控制"><div class="segment"><label for="tour-filter-all">全部站点</label><label for="tour-filter-watch">需注意 <span>${watchCount}</span></label></div><span class="muted">${progress}</span></nav>${sections}</div>`;
+  const controls = currentCount
+    ? `<input class="sr-only" type="radio" name="tour-filter" id="tour-filter-all" aria-label="显示全部站点" checked><input class="sr-only" type="radio" name="tour-filter" id="tour-filter-watch" aria-label="只看需注意的文件"><nav class="nav row" aria-label="导览控制"><div class="segment"><label for="tour-filter-all">全部站点</label><label for="tour-filter-watch">需注意 <span>${watchCount}</span></label></div><span class="muted">${progress}</span></nav>`
+    : '';
+  return `<div class="tour"><section class="panel stack" aria-labelledby="tour-route"><div class="row"><h2 class="kicker" id="tour-route">阅读路线</h2><div class="segment">${chips.join('')}</div></div>${chapters.length ? routeDiagram(chapters, indexes) : '<p class="muted">本快照没有可导览的变更文件。</p>'}<details><summary>以文本阅读路线</summary><p class="chapter-note">${escapeHtml(route)}</p></details>${note}</section>${controls}${sections}</div>`;
 }
 
 function renderTour(s: Snapshot, parts?: readonly TourPart[], document?: TourDocument): string {
@@ -987,6 +999,7 @@ function renderTour(s: Snapshot, parts?: readonly TourPart[], document?: TourDoc
 }
 
 function entryVolumes(s: Snapshot, entry: TourEntry, document: TourDocument): Volume[] {
+  if ('reference' in entry) return [{ body: renderTour(s, tourParts([entry]), document) }];
   const patch = entry.stop.file.comparison?.text ?? entry.stop.file.patch;
   if (!patch) return [{ body: renderTour(s, tourParts([entry]), document) }];
   const draw = (text: string, kind?: PatchKind) =>
@@ -1023,13 +1036,17 @@ function linkTourVolumes(s: Snapshot, volumes: Volume[]): Volume[] {
 
 export function tourVolumes(s: Snapshot): Volume[] {
   const document = tourDocument(s);
-  const entries = document.chapters.flatMap((chapter, index) => chapter.stops.map((stop) => ({ chapter, chapterIndex: index + 1, stop })));
+  const entries = document.chapters.flatMap<TourEntry>((chapter, index) => [
+    ...chapter.stops.map((stop) => ({ chapter, chapterIndex: index + 1, stop })),
+    ...chapter.related.map((reference) => ({ chapter, chapterIndex: index + 1, reference })),
+  ]);
   return linkTourVolumes(
     s,
     splitPages(
       entries,
       (items) => renderTour(s, items.length === entries.length ? undefined : tourParts(items), document),
       (entry) => entryVolumes(s, entry, document),
+      (html) => Buffer.byteLength(html) + CROSS_VOLUME_LINK_BYTES * (html.match(/<a href="#tour-(?:stop|station)-/gu)?.length ?? 0),
     ),
   );
 }

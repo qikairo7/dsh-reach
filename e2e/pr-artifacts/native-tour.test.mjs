@@ -228,6 +228,31 @@ test('tourPage 在文件 details 内完整显示安全转义的 patch 与增删�
   assert.deepEqual(tourVolumes(s), [{ body: html }]);
 });
 
+test('tourVolumes 按关联测试分卷，每个测试链接只出现一次并指向完整文件', () => {
+  const folder = ('&'.repeat(240) + '/').repeat(4);
+  const tests = Array.from({ length: 460 }, (_, i) => file('e2e/' + folder + 'settings-' + i + '.test.ts', '+ok'));
+  const files = [file('src/settings.ts', '+edit'), ...tests];
+  const pages = tourVolumes(snapshot({ local: true, files, total: files.length }));
+  const targets = [];
+  for (const { body } of pages) {
+    assert.ok(Buffer.byteLength(body) <= 2 * 1024 * 1024, '分卷必须给目录和导航留出空间');
+    for (const match of body.matchAll(/href="(?:\.\/code-tour(?:-(\d+))?\.html)?#tour-stop-(\d+)">[^<]+settings-(\d+)\.test\.ts<\/a>/gu)) {
+      const destination = match[0].includes('.html#') ? pages[Number(match[1] ?? 1) - 1].body : body;
+      assert.ok(destination.includes('id="tour-stop-' + match[2] + '" data-path="'));
+      assert.equal(Number(match[2]), Number(match[3]) + 2);
+      targets.push(Number(match[3]));
+    }
+  }
+  assert.deepEqual(
+    targets,
+    tests.map((_, i) => i),
+  );
+  assert.deepEqual(
+    pages.flatMap(({ body }) => paths(body)),
+    files.map(({ filename }) => filename.replaceAll('&', '&amp;')),
+  );
+});
+
 test('tourVolumes 按自然行连续分卷，长补丁首尾和每卷唯一路径完整', () => {
   const lines = Array.from({ length: 4000 }, (_, index) => `+第${index}行-${'甲'.repeat(180)}-尾${index}`);
   const patch = ['@@ -0,0 +1,4000 @@', ...lines].join('\n');
