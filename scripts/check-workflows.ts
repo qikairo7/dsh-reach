@@ -84,7 +84,15 @@ type WorkflowStep = {
   env?: Record<string, unknown>;
   name?: unknown;
 };
-type StepExpectation = { id?: string; if?: unknown; uses?: string; paths?: string[]; run?: string; env?: Record<string, unknown> };
+type StepExpectation = {
+  id?: string;
+  if?: unknown;
+  uses?: string;
+  with?: Record<string, unknown>;
+  paths?: string[];
+  run?: string;
+  env?: Record<string, unknown>;
+};
 type MutableJob = {
   [key: string]: unknown;
   steps: WorkflowStep[];
@@ -1178,12 +1186,17 @@ function matchesStep(step: unknown, expected: StepExpectation): boolean {
   const candidate = step as WorkflowStep;
   if (candidate.if !== expected.if || (expected.id && candidate.id !== expected.id)) return false;
   if (expected.uses) {
+    if ('run' in candidate || candidate.uses !== expected.uses) return false;
+    if (expected.with !== undefined)
+      return (
+        candidate.shell === undefined && isDeepStrictEqual(candidate.with, expected.with) && isDeepStrictEqual(candidate.env, expected.env)
+      );
     const withConfig = candidate.with;
-    if ('run' in candidate || candidate.uses !== expected.uses || !withConfig || withConfig['if-no-files-found'] !== 'error') return false;
+    if (!withConfig || withConfig['if-no-files-found'] !== 'error') return false;
     if (withConfig.name !== 'release-preview') return false;
     return typeof withConfig.path === 'string' && isDeepStrictEqual(withConfig.path.trim().split(/\r?\n/u).sort(), expected.paths);
   }
-  if ('uses' in candidate || (candidate.shell !== undefined && candidate.shell !== 'bash')) return false;
+  if ('uses' in candidate || 'with' in candidate || (candidate.shell !== undefined && candidate.shell !== 'bash')) return false;
   return controlledRun(candidate.run) === controlledRun(expected.run) && isDeepStrictEqual(candidate.env, expected.env);
 }
 
@@ -1409,14 +1422,27 @@ const verifyEnv = {
   SHA: '${{ needs.publish.outputs.sha }}',
   VERSION: '${{ needs.publish.outputs.version }}',
 };
-const verifyCommands: Record<string, StepExpectation> = {
-  install: { run: 'pnpm install --frozen-lockfile' },
-  buildTools: { run: 'pnpm build:tools' },
-  verifyPublished: {
-    run: VERIFY_PUBLISHED_COMMAND,
-    env: verifyEnv,
-  },
-};
+const verifyStepExpectations: ReadonlyArray<readonly [string, StepExpectation]> = [
+  [
+    'checkout',
+    {
+      uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+      with: { ref: '${{ needs.publish.outputs.sha }}', 'persist-credentials': 'false' },
+    },
+  ],
+  ['pnpm', { uses: 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115', with: { version: '11.28.5' } }],
+  [
+    'node',
+    {
+      uses: 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce',
+      with: { 'node-version': '24.22.3', cache: 'pnpm' },
+    },
+  ],
+  ['install', { run: 'pnpm install --frozen-lockfile' }],
+  ['buildTools', { run: 'pnpm build:tools' }],
+  ['verifyPublished', { run: VERIFY_PUBLISHED_COMMAND, env: verifyEnv }],
+];
+const VERIFY_JOB_KEYS = new Set(['needs', 'if', 'runs-on', 'timeout-minutes', 'permissions', 'steps']);
 
 function releaseWorkflowProblems(checkText: string, publishText: string): string[] {
   const problems: string[] = [];
@@ -1481,34 +1507,24 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
       if (verifyJob.needs !== 'publish') problems.push('publish.yml verify job must depend on publish');
       if (verifyJob.if !== VERIFY_IF)
         problems.push('publish.yml verify job must run for every successful publish=true dispatch, including existing-tag reruns');
-      if ('environment' in verifyJob) problems.push('publish.yml verify job must not use the publish environment');
       if (!isDeepStrictEqual(mappingOf(verifyJob.permissions), { contents: 'read' }))
         problems.push('publish.yml verify job must grant only contents: read');
-      if ('continue-on-error' in verifyJob || 'uses' in verifyJob || mappingOf(verifyJob.defaults).run || mappingOf(workflow.defaults).run)
-        problems.push('publish.yml verify job must use explicit steps without continue-on-error or shell overrides');
+      const extraVerifyKeys = Object.keys(verifyJob).filter((key) => !VERIFY_JOB_KEYS.has(key));
+      if (extraVerifyKeys.length > 0)
+        problems.push(`publish.yml verify job must not define unexpected keys: ${extraVerifyKeys.join(', ')}`);
+      if ('env' in workflow) problems.push('publish.yml workflow env must not affect the verify job');
+      if (mappingOf(workflow.defaults).run) problems.push('publish.yml workflow defaults.run must not affect the verify job');
+      if (verifyJob['runs-on'] !== 'ubuntu-latest') problems.push('publish.yml verify job must run on ubuntu-latest');
+      if (String(verifyJob['timeout-minutes']) !== '15') problems.push('publish.yml verify job must keep the 15 minute timeout');
       if (!Array.isArray(verifyJob.steps) || verifyJob.steps.some((item) => !isRecordValue(item))) {
         problems.push('publish.yml verify job must define explicit steps');
       } else {
         const verifySteps: WorkflowStep[] = verifyJob.steps.flatMap((item) => (isRecordValue(item) ? [item] : []));
-        problems.push(...stepOrderProblems(verifySteps, Object.entries(verifyCommands), 'publish.yml verify job'));
-        const verifyCheckouts = verifySteps.filter(isCheckout);
-        const verifyCheckout = verifyCheckouts[0];
-        if (
-          verifyCheckouts.length !== 1 ||
-          verifyCheckout?.with?.ref !== '${{ needs.publish.outputs.sha }}' ||
-          (verifyCheckout?.with?.['persist-credentials'] !== false && verifyCheckout?.with?.['persist-credentials'] !== 'false')
-        )
-          problems.push('publish.yml verify checkout must use the exact SHA without persisted credentials');
-        const verifyText = JSON.stringify(verifyJob);
-        if (
-          /(?:secrets\.|NPM_TOKEN|GIT_CONFIG_|continue-on-error)/u.test(verifyText) ||
-          verifySteps.some(
-            (step) =>
-              typeof step.run === 'string' &&
-              /(?:gh release (?:create|edit|upload)|gh api --method (?:POST|PUT|PATCH|DELETE)|git push|npm publish)/u.test(step.run),
-          )
-        )
-          problems.push('publish.yml verify job must remain read-only without publish secrets, Git credentials, or ignored failures');
+        if (verifySteps.length !== verifyStepExpectations.length)
+          problems.push('publish.yml verify job must contain only the expected steps');
+        for (const [index, [name, expected]] of verifyStepExpectations.entries()) {
+          if (!matchesStep(verifySteps[index], expected)) problems.push(`publish.yml verify step ${index + 1} must match ${name}`);
+        }
       }
     }
   } catch (error) {
@@ -1870,6 +1886,36 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
         const pack = step(publishSteps, 'pnpm pack --config');
         if (typeof pack.run !== 'string') throw new Error('missing pack command');
         pack.run = pack.run.replace('if [[ ${#TARBALLS[@]} -ne 1 ]]; then', 'if false; then');
+      },
+    ],
+    [
+      'verify extra write run',
+      ({ verifySteps }) => {
+        verifySteps.push({ run: 'gh api -X POST repos/example/dsh-reach/issues' });
+      },
+    ],
+    [
+      'verify extra uses',
+      ({ verifySteps }) => {
+        verifySteps.push({ uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' });
+      },
+    ],
+    [
+      'verify step condition',
+      ({ verifySteps }) => {
+        verifySteps[0].if = 'always()';
+      },
+    ],
+    [
+      'verify job env drift',
+      ({ verifyJob }) => {
+        verifyJob.env = { NODE_OPTIONS: '--require ./synthetic.js' };
+      },
+    ],
+    [
+      'verify timeout drift',
+      ({ verifyJob }) => {
+        verifyJob['timeout-minutes'] = 30;
       },
     ],
   ];
@@ -2269,6 +2315,9 @@ function createPublishedFixture() {
     draft: false,
     assets,
     checksumsText,
+    checksumsChunks: new Array<Uint8Array>(),
+    checksumsCancelled: false,
+    checksumsCancelThrows: false,
     npmLatest: version,
     npmName: packageName,
     npmVersion: version,
@@ -2311,8 +2360,28 @@ function createPublishedFixture() {
       return syntheticRedirectResponse('https://release-assets.githubusercontent.com/synthetic-checksums?sig=redacted');
     if (url.href.startsWith('https://release-assets.githubusercontent.com/synthetic-tarball'))
       return syntheticBytesResponse(state.releaseTarball);
-    if (url.href.startsWith('https://release-assets.githubusercontent.com/synthetic-checksums'))
+    if (url.href.startsWith('https://release-assets.githubusercontent.com/synthetic-checksums')) {
+      if (state.checksumsChunks.length > 0) {
+        let index = 0;
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (index < state.checksumsChunks.length) {
+                const chunk = state.checksumsChunks[index];
+                index += 1;
+                if (chunk !== undefined) controller.enqueue(chunk);
+              }
+            },
+            cancel() {
+              state.checksumsCancelled = true;
+              if (state.checksumsCancelThrows) throw new Error('synthetic cancel failure');
+            },
+          }),
+          { status: 200 },
+        );
+      }
       return syntheticBytesResponse(Buffer.from(state.checksumsText));
+    }
     if (url.href === npmMetadataUrl)
       return syntheticJsonResponse({
         'dist-tags': { latest: state.npmLatest },
@@ -3073,6 +3142,37 @@ const CASES: Case[] = [
       const exhausted = createPublishedFixture();
       exhausted.state.notReady = 3;
       await assert.rejects(() => run(exhausted, 2));
+      const budgeted = createPublishedFixture();
+      budgeted.state.notReady = 1;
+      let clock = 0;
+      const budgetDelays: number[] = [];
+      const budgetFetch = async (url: URL, init: RequestInit): Promise<Response> => {
+        const response = await budgeted.fetchImpl(url, init);
+        clock = 10 * 60_000 + 1;
+        return response;
+      };
+      await assert.rejects(
+        () =>
+          verifyPublished({
+            repository: budgeted.repository,
+            packageName: budgeted.packageName,
+            tag: budgeted.tag,
+            sha: budgeted.sha,
+            version: budgeted.version,
+            token: 'synthetic-token',
+            fetchImpl: budgetFetch,
+            attempts: 2,
+            delayMs: 0,
+            now: () => clock,
+            sleep: async (milliseconds) => {
+              budgetDelays.push(milliseconds);
+            },
+            log: () => {},
+          }),
+        /budget exhausted/u,
+      );
+      assert.equal(budgeted.requests.length, 1);
+      assert.deepEqual(budgetDelays, []);
       const simpleCases: Array<[string, Partial<PublishedFixture['state']>]> = [
         ['wrong tag', { refSha: 'b'.repeat(40) }],
         ['draft release', { draft: true }],
@@ -3110,6 +3210,15 @@ const CASES: Case[] = [
       assert.ok(checksumsAsset);
       checksumsAsset.digest = `sha256:${'0'.repeat(64)}`;
       await assert.rejects(() => run(checksumDigest));
+      const oversized = createPublishedFixture();
+      oversized.state.checksumsChunks.push(new Uint8Array(600 * 1024), new Uint8Array(600 * 1024));
+      await assert.rejects(() => run(oversized), /exceeds 1048576 bytes/u);
+      assert.equal(oversized.state.checksumsCancelled, true, 'oversized checksums stream must be cancelled');
+      const cancelFailure = createPublishedFixture();
+      cancelFailure.state.checksumsChunks.push(new Uint8Array(600 * 1024), new Uint8Array(600 * 1024));
+      cancelFailure.state.checksumsCancelThrows = true;
+      await assert.rejects(() => run(cancelFailure), /exceeds 1048576 bytes/u);
+      assert.equal(cancelFailure.state.checksumsCancelled, true, 'cancel failure must still report the size error');
       const digest = createPublishedFixture();
       const asset = digest.state.assets.find((entry) => entry.name === digest.releaseTarballName);
       assert.ok(asset);

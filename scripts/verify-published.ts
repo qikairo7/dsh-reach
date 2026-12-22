@@ -17,6 +17,7 @@ const SHA512_INTEGRITY = /^sha512-[A-Za-z0-9+/]+={0,2}$/u;
 const SHA1SUM = /^[0-9a-f]{40}$/u;
 const GITHUB_ASSET_DIGEST = /^sha256:[0-9a-f]{64}$/u;
 const REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_BUDGET_MS = 10 * 60_000;
 const DEFAULT_ATTEMPTS = 8;
 const DEFAULT_DELAY_MS = 15_000;
 const MAX_ATTEMPTS = 12;
@@ -52,6 +53,7 @@ export interface VerifyPublishedOptions {
   fetchImpl?: VerifyFetch;
   attempts?: number;
   delayMs?: number;
+  now?: () => number;
   sleep?: (milliseconds: number) => Promise<void>;
   log?: (message: string) => void;
 }
@@ -255,8 +257,9 @@ function isRedirectStatus(status: number): boolean {
 
 async function fetchWithTimeout(fetchImpl: VerifyFetch, url: URL, init: RequestInit, label: string): Promise<Response> {
   try {
-    return await fetchImpl(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-  } catch {
+    return await fetchImpl(url, init);
+  } catch (error) {
+    if (error instanceof PublishedVerificationError) throw error;
     throw new PublishedVerificationError(`${label} network request failed`, true);
   }
 }
@@ -277,6 +280,14 @@ async function parseJsonResponse(response: Response, label: string): Promise<unk
   }
 }
 
+async function cancelReader(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  try {
+    await reader.cancel();
+  } catch {
+    return;
+  }
+}
+
 async function responseBuffer(response: Response, label: string, maxBytes: number): Promise<Buffer> {
   const lengthHeader = response.headers.get('content-length');
   if (lengthHeader !== null) {
@@ -284,14 +295,28 @@ async function responseBuffer(response: Response, label: string, maxBytes: numbe
     if (!Number.isSafeInteger(declared) || declared < 0 || declared > maxBytes)
       throw new PublishedVerificationError(`${label} has invalid size`);
   }
-  let arrayBuffer: ArrayBuffer;
+  if (response.body === null) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   try {
-    arrayBuffer = await response.arrayBuffer();
-  } catch {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength === 0) continue;
+      if (total + value.byteLength > maxBytes) {
+        await cancelReader(reader);
+        throw new PublishedVerificationError(`${label} exceeds ${maxBytes} bytes`);
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } catch (error) {
+    if (error instanceof PublishedVerificationError) throw error;
+    await cancelReader(reader);
     throw new PublishedVerificationError(`${label} response body could not be read`, true);
   }
-  if (arrayBuffer.byteLength > maxBytes) throw new PublishedVerificationError(`${label} exceeds ${maxBytes} bytes`);
-  return Buffer.from(arrayBuffer);
+  return Buffer.concat(chunks, total);
 }
 
 async function fetchGitHubJson(fetchImpl: VerifyFetch, path: string, token: string, label: string): Promise<unknown> {
@@ -535,8 +560,6 @@ async function verifyOnce(options: VerifyPublishedOptions, token: string, fetchI
   const npmTarball = await verifyNpmTarball(fetchImpl, npmMetadata);
   if (!release.tarballBuffer.equals(npmTarball))
     throw new PublishedVerificationError('npm tarball does not match the GitHub Release tarball');
-  if (sha256Hex(npmTarball) !== release.tarballSha256)
-    throw new PublishedVerificationError('npm tarball digest does not match the GitHub Release tarball');
   return {
     repository: options.repository,
     packageName: options.packageName,
@@ -569,10 +592,27 @@ export async function verifyPublished(options: VerifyPublishedOptions): Promise<
   if (!Number.isSafeInteger(delayMs) || delayMs < 0 || delayMs > MAX_DELAY_MS)
     throw new PublishedVerificationError(`delayMs must be between 0 and ${MAX_DELAY_MS}`);
   const token = options.token ?? '';
-  const fetchImpl = options.fetchImpl ?? defaultFetch;
+  const baseFetch = options.fetchImpl ?? defaultFetch;
   const sleep = options.sleep ?? defaultSleep;
   const log = options.log ?? (() => {});
+  const now = options.now ?? Date.now;
+  const deadline = now() + DEFAULT_BUDGET_MS;
+  const remaining = () => deadline - now();
+  const fetchImpl: VerifyFetch = async (url, init) => {
+    const left = remaining();
+    if (!Number.isFinite(left) || left <= 0) throw new PublishedVerificationError('published verification budget exhausted');
+    try {
+      return await baseFetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(Math.max(1, Math.min(REQUEST_TIMEOUT_MS, Math.ceil(left)))),
+      });
+    } catch (error) {
+      if (remaining() <= 0) throw new PublishedVerificationError('published verification budget exhausted');
+      throw error;
+    }
+  };
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    if (remaining() <= 0) throw new PublishedVerificationError('published verification budget exhausted');
     try {
       return await verifyOnce(options, token, fetchImpl);
     } catch (error) {
@@ -580,7 +620,9 @@ export async function verifyPublished(options: VerifyPublishedOptions): Promise<
       if (!error.retryable) throw error;
       if (attempt === attempts) throw new PublishedVerificationError(`${error.message} after ${attempts} attempts`);
       log(`published verification attempt ${attempt}/${attempts} not ready: ${error.message}`);
-      await sleep(delayMs);
+      const left = remaining();
+      if (left <= 0) throw new PublishedVerificationError('published verification budget exhausted');
+      await sleep(Math.min(delayMs, left));
     }
   }
   throw new PublishedVerificationError('published verification failed');
