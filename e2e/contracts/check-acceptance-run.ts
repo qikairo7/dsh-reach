@@ -79,6 +79,8 @@ interface BoundedProcessResult extends ProcessResult {
   timedOut: boolean;
 }
 
+type RaceProcessOutcome = { source: 'first'; result: ProcessResult } | { source: 'second'; result: ProcessResult };
+
 function runProcessBounded(
   command: string,
   args: readonly string[],
@@ -491,11 +493,12 @@ registry.invariant('acceptance-run-live-concurrency', async () => {
     const ledgerDir = join(work, 'ledger');
     const claim = 'live-concurrency';
     const ready = join(work, 'ready');
-    first = invoke(env, ledgerDir, claim, 10_000, NODE, [
+    first = invoke(env, ledgerDir, claim, 20_000, NODE, [
       '-e',
       "require('node:fs').writeFileSync(process.argv[1], 'ready'); setInterval(() => {}, 1000)",
       ready,
     ]);
+    await waitFor(() => exists(ready), 15_000, '测试子进程必须先就绪');
     let running: LedgerAttempt | undefined;
     for (let index = 0; index < 100; index += 1) {
       if (await exists(ledgerPath(ledgerDir, claim))) {
@@ -520,13 +523,18 @@ registry.invariant('acceptance-run-live-concurrency', async () => {
           attempt.pidStartedAt !== ''
         );
       },
-      8_000,
+      20_000,
       'running 记录必须在子进程存活期间补齐启动身份',
     );
     const identified = (await readLedger(ledgerDir, claim)).attempts[0];
     ok(identified !== undefined, '应保留 running 记录');
+    ok(identified.pid !== null && identified.pid > 0, 'running 记录必须保留有效 PID');
+    const observedPid = identified.pid;
     ok(typeof identified.pidStartedAt === 'string' && identified.pidStartedAt !== '', 'running 记录必须保存子进程启动身份');
-    equal(await processStartedAt(observed.pid), identified.pidStartedAt, 'running 记录的启动身份必须与当前子进程一致');
+    ok(processAlive(observedPid), '核实身份时测试子进程必须仍在运行');
+    equal(await processStartedAt(observedPid), identified.pidStartedAt, 'running 记录的启动身份必须与当前子进程一致');
+    ok(processAlive(observedPid), '第二次身份查询前测试子进程必须仍在运行');
+    equal(await processStartedAt(observedPid), identified.pidStartedAt, '同一存活 PID 的第二次身份查询必须一致');
     const marker = join(work, 'concurrent-ran');
     const second = await invoke(env, ledgerDir, claim, 5_000, NODE, [
       '-e',
@@ -549,7 +557,7 @@ registry.invariant('acceptance-run-live-concurrency', async () => {
     equal(finalLedger.attempts.length, 1, '并发拒绝不得追加 attempt');
     equal(finalLedger.attempts[0].status, 'failed', '被终止的尝试应落为 failed');
   } finally {
-    if (first !== undefined) await first.catch(() => undefined);
+    if (first !== undefined) await withTimeout(first, 25_000, '清理时等待首个运行进程').catch(() => undefined);
     await rm(work, { recursive: true, force: true });
   }
 });
@@ -1654,26 +1662,74 @@ registry.invariant('acceptance-run-dead-candidate-election', async () => {
         'utf8',
       );
       const launches = join(roundRoot, 'launches.txt');
-      const script = `require('node:fs').appendFileSync(process.argv[1], process.pid + '\\n'); setTimeout(() => {}, 500)`;
-      const [first, second] = await Promise.all([
-        invoke(roundEnv, ledgerDir, claim, 10_000, NODE, ['-e', script, launches]),
-        invoke(roundEnv, ledgerDir, claim, 10_000, NODE, ['-e', script, launches]),
-      ]);
-      ok(first.status !== null && second.status !== null, '双进程都应正常退出');
-      same(
-        [first.status, second.status].sort((left, right) => left - right),
-        [0, 2],
-        '死亡候选存在时应恰好一成一阻',
-      );
-      const lines = (await readFile(launches, 'utf8'))
-        .trim()
-        .split(/\r?\n/u)
-        .filter((line) => line !== '');
-      equal(lines.length, 1, '死亡候选清理时仍只允许一个真实子进程');
-      const ledger = await readLedger(ledgerDir, claim);
-      equal(ledger.attempts.length, 1, '双进程启动应只记录一次尝试');
-      equal(ledger.attempts[0].status, 'passed', '获准尝试应通过');
-      same(await activeLockCandidates(lockDir), [], '锁目录不得残留活跃候选');
+      const release = join(roundRoot, 'release');
+      const durations = join(roundRoot, 'durations.txt');
+      const script = [
+        "const fs = require('node:fs');",
+        'const started = Date.now();',
+        "fs.appendFileSync(process.argv[1], process.pid + '\\n');",
+        'const wait = new Int32Array(new SharedArrayBuffer(4));',
+        'while (!fs.existsSync(process.argv[2]) && Date.now() - started < 18000) {',
+        '  Atomics.wait(wait, 0, 0, 10);',
+        '}',
+        "fs.appendFileSync(process.argv[3], Date.now() - started + '\\n');",
+        'if (!fs.existsSync(process.argv[2])) process.exit(3);',
+      ].join(' ');
+      const first = invoke(roundEnv, ledgerDir, claim, 20_000, NODE, ['-e', script, launches, release, durations]);
+      const second = invoke(roundEnv, ledgerDir, claim, 20_000, NODE, ['-e', script, launches, release, durations]);
+      try {
+        const observed = await withTimeout(
+          Promise.race<RaceProcessOutcome>([
+            first.then((result): RaceProcessOutcome => ({ source: 'first', result })),
+            second.then((result): RaceProcessOutcome => ({ source: 'second', result })),
+          ]),
+          26_000,
+          '双进程选举观察必须明确有界',
+        );
+        ok(observed.result.status === 2, `被拒绝候选必须先于赢家正常结束：${observed.result.stderr}`);
+        await waitFor(
+          async () => {
+            if (!(await exists(launches))) return false;
+            return (await readFile(launches, 'utf8')).trim() !== '';
+          },
+          20_000,
+          '获准候选的真实子进程必须先写入启动记录',
+        );
+        await delay(700);
+        await writeFile(release, 'go', 'utf8');
+        const winner = observed.source === 'first' ? second : first;
+        const winnerResult = await withTimeout(winner, 15_000, '获准候选被释放后应在有界时间内结束');
+        const loserResult = observed.result;
+        const loserStatus = loserResult.status;
+        const winnerStatus = winnerResult.status;
+        ok(loserStatus !== null && winnerStatus !== null, '双进程都应正常退出');
+        same(
+          [loserStatus, winnerStatus].sort((left, right) => left - right),
+          [0, 2],
+          '死亡候选存在时应恰好一成一阻',
+        );
+        const lines = (await readFile(launches, 'utf8'))
+          .trim()
+          .split(/\r?\n/u)
+          .filter((line) => line !== '');
+        equal(lines.length, 1, '死亡候选清理时仍只允许一个真实子进程');
+        const durationsText = (await readFile(durations, 'utf8'))
+          .trim()
+          .split(/\r?\n/u)
+          .filter((line) => line !== '');
+        equal(durationsText.length, 1, '获准候选应记录一次确定等待时长');
+        ok(Number(durationsText[0]) > 500, '获准候选必须在被拒候选之后存活超过原固定驻留时间');
+        const ledger = await readLedger(ledgerDir, claim);
+        equal(ledger.attempts.length, 1, '双进程启动应只记录一次尝试');
+        equal(ledger.attempts[0].status, 'passed', '获准尝试应通过');
+        same(await activeLockCandidates(lockDir), [], '锁目录不得残留活跃候选');
+      } finally {
+        await writeFile(release, 'go', 'utf8').catch(() => undefined);
+        await Promise.all([
+          withTimeout(first, 25_000, '清理时等待第一个候选').catch(() => undefined),
+          withTimeout(second, 25_000, '清理时等待第二个候选').catch(() => undefined),
+        ]);
+      }
     }
   } finally {
     await rm(work, { recursive: true, force: true });

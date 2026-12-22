@@ -1,5 +1,15 @@
 {
-  "include": ["e2e/**/*.ts", "e2e/**/*.mjs", "proofs/**/*.lean", ".ael/*.k"],
+  "include": [
+    "e2e/**/*.ts",
+    "e2e/**/*.mjs",
+    "proofs/**/*.lean",
+    "scripts/pr-artifacts/*.mts",
+    "proofs/zero/**/*.hex",
+    ".ael/*.k",
+    ".ael/ael.pins",
+    "*.md",
+    "**/*.md"
+  ],
   "exclude": [
     ".env*",
     "**/.env*",

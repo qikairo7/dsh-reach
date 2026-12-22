@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { checkReviewFile } from './ocr-review.ts';
 import { checkPull, issueNumber, verifyChecks, verifyReview, record, repository, revision } from './pr-evidence.ts';
 
-const [number, sha, flag, file, ...extra] = process.argv.slice(2);
+const [number, sha, flag, file, report, ...extra] = process.argv.slice(2);
 assert(
-  number && /^[1-9]\d*$/u.test(number) && sha && revision.test(sha) && (!flag || (flag === '--apply' && file)) && !extra.length,
-  '用法 pnpm pr:merge <PR号> <已独立复核的完整 SHA> [--apply 独立复核记录.json]',
+  number &&
+    /^[1-9]\d*$/u.test(number) &&
+    sha &&
+    revision.test(sha) &&
+    ((flag === undefined && file === undefined && report === undefined) || (flag === '--apply' && file && report)) &&
+    !extra.length,
+  '用法 pnpm pr:merge <PR号> <已独立复核的完整 SHA> [--apply 独立复核记录.json OCR报告.json]',
 );
 
 function gh(...args: string[]) {
@@ -34,7 +40,8 @@ assert(
   '工件与独立复核的修订不一致',
 );
 if (flag === '--apply') {
-  assert(file, '请提供独立复核记录');
+  assert(file && report, '请提供独立验收记录和 OCR 报告');
+  checkReviewFile(base, sha, report);
   verifyReview(JSON.parse(readFileSync(file, 'utf8')), artifact.identity);
   assert(typeof pull.title === 'string' && typeof pull.body === 'string');
   process.stdout.write(
