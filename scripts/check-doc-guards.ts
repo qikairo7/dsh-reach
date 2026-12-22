@@ -183,7 +183,7 @@ function existingFiles() {
   return [
     ...rootFiles,
     ...['src', 'scripts', 'e2e', 'config', 'docs', '.github', 'assets', 'locale'].flatMap(filesUnder),
-    ...['proofs/CloudIsolation.lean', '.ael/cloud-fetch.k'].filter((file) =>
+    ...['proofs/CloudIsolation.lean', '.ael/cloud-fetch.k', '.opencodereview/rule.json'].filter((file) =>
       statSync(join(ROOT, file), { throwIfNoEntry: false })?.isFile(),
     ),
     ...filesUnder('.agents').filter((file) => isPublicAgentFile(file)),

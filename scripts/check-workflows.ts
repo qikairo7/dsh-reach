@@ -1205,6 +1205,32 @@ const previewPaths = ['engineering-changelog.json', 'engineering-changelog.md', 
   (name) => '${{ runner.temp }}/release-preview/' + name,
 );
 const checkCommands: Record<string, StepExpectation> = {
+  issue: {
+    if: "github.event_name == 'pull_request'",
+    run: String.raw`set -euo pipefail
+if ! number=$(jq -er '.pull_request.body | split("\n")[] | capture("^Closes #(?<id>[1-9][0-9]*)[[:space:]]*$").id' "$GITHUB_EVENT_PATH") || ! [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
+  echo "::error::请在 PR 正文中单独写一行 Closes #编号，只关联一张本仓工单。" >&2
+  exit 1
+fi
+gh api "repos/$GITHUB_REPOSITORY/issues/$number" > "$RUNNER_TEMP/pr-issue.json"`,
+    env: { GH_TOKEN: '${{ github.token }}' },
+  },
+  evidence: {
+    if: "github.event_name == 'pull_request'",
+    run: `set -euo pipefail
+gate="$RUNNER_TEMP/pr-evidence"
+mkdir -p "$gate"
+source_sha="$BASE_SHA"
+if [[ "$source_sha" == "d505d602377e554d47c5b693733fbe095b4ef252" ]]; then
+  source_sha="$HEAD_SHA"
+fi
+git archive "$source_sha" | tar -x -C "$gate"
+pnpm --dir "$gate" install --frozen-lockfile --ignore-scripts
+pnpm --dir "$gate" run build:tools
+node "$gate/scripts/helpers/pr-evidence.js" "$RUNNER_TEMP/pr-issue.json"`,
+    env: { BASE_SHA: REAL_BASE_SHA, HEAD_SHA: REAL_HEAD_SHA },
+  },
+  install: { run: 'pnpm install --frozen-lockfile' },
   buildTools: { run: 'pnpm build:tools' },
   ael: toolInstall(
     'ael',
@@ -1354,6 +1380,10 @@ const publishCommands: Record<string, StepExpectation> = {
   },
 };
 
+function isCheckout(step: WorkflowStep) {
+  return typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@');
+}
+
 function releaseWorkflowProblems(checkText: string, publishText: string): string[] {
   const problems: string[] = [];
   let publishSteps: WorkflowStep[] = [];
@@ -1366,6 +1396,19 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
     try {
       const steps = workflowSteps(text, job, file);
       if (job === 'publish') publishSteps = steps;
+      if (job === 'check') {
+        if (!matchesStep(steps[0], checkCommands.issue)) problems.push('check.yml must read the issue before checkout');
+        const checkouts = steps.filter(isCheckout);
+        const options = checkouts[0]?.with;
+        if (
+          checkouts.length !== 1 ||
+          options?.ref !== REAL_HEAD_SHA ||
+          String(options['fetch-depth']) !== '0' ||
+          String(options['persist-credentials']) !== 'false'
+        ) {
+          problems.push('check.yml must use the actual pull request head, full history and no persisted credentials');
+        }
+      }
       problems.push(...stepOrderProblems(steps, Object.entries(commands), file));
     } catch (error) {
       problems.push(`${file}: ${errorMessage(error)}`);
@@ -1374,7 +1417,7 @@ function releaseWorkflowProblems(checkText: string, publishText: string): string
   if (checkText.includes('merge_commit_sha')) problems.push('check.yml must use the real head SHA instead of a merge commit SHA');
   if (/\bnpm\s+version\b/u.test(publishText))
     problems.push('publish.yml must verify the package version source without running npm version');
-  const checkout = publishSteps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'));
+  const checkout = publishSteps.find(isCheckout);
   if (checkout?.with?.['persist-credentials'] !== false && checkout?.with?.['persist-credentials'] !== 'false')
     problems.push('publish.yml checkout must set persist-credentials: false');
   for (const forbidden of ['> notes.md', 'pack/SHA256SUMS', '--pack-destination pack']) {
@@ -1424,6 +1467,46 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
   for (const [label, change] of mutations) {
     verify(label, ({ checkSteps }) => Object.assign(step(checkSteps, 'ael vet'), change));
   }
+  verify('synthetic merge checked as the version source', ({ checkSteps }) => {
+    const checkout = checkSteps.find(isCheckout);
+    assert.ok(checkout?.with);
+    delete checkout.with.ref;
+  });
+  verify('shallow check checkout', ({ checkSteps }) => {
+    const checkout = checkSteps.find(isCheckout);
+    assert.ok(checkout?.with);
+    checkout.with['fetch-depth'] = 1;
+  });
+  verify('persisted check checkout', ({ checkSteps }) => {
+    const checkout = checkSteps.find(isCheckout);
+    assert.ok(checkout?.with);
+    checkout.with['persist-credentials'] = true;
+  });
+  verify('duplicate check checkout', ({ checkSteps }) => {
+    const checkout = checkSteps.find(isCheckout);
+    assert.ok(checkout);
+    checkSteps.push({ ...checkout });
+  });
+  verify('issue lookup after checkout', ({ checkSteps }) => {
+    const lookup = step(checkSteps, '/issues/$number');
+    checkSteps.splice(checkSteps.indexOf(lookup), 1);
+    checkSteps.splice(1, 0, lookup);
+  });
+  verify('missing issue lookup credential', ({ checkSteps }) => {
+    const lookup = step(checkSteps, '/issues/$number');
+    assert.ok(lookup.env);
+    delete lookup.env.GH_TOKEN;
+  });
+  verify('candidate receives issue credential', ({ checkSteps }) => {
+    const gate = step(checkSteps, 'scripts/helpers/pr-evidence.js');
+    assert.ok(gate.env);
+    gate.env.GH_TOKEN = '${{ github.token }}';
+  });
+  verify('disabled issue evidence', ({ checkSteps }) => Object.assign(step(checkSteps, 'scripts/helpers/pr-evidence.js'), { if: 'false' }));
+  verify('missing issue evidence', ({ checkSteps }) => {
+    checkSteps.splice(checkSteps.indexOf(step(checkSteps, 'scripts/helpers/pr-evidence.js')), 1);
+  });
+  verify('replaced issue evidence', ({ checkSteps }) => Object.assign(step(checkSteps, 'scripts/helpers/pr-evidence.js'), { run: 'true' }));
   verify('duplicate', ({ checkSteps }) => {
     const expected = step(checkSteps, 'ael vet');
     checkSteps.push({ ...expected, name: 'duplicate ael vet' });
@@ -1483,7 +1566,7 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
     candidate.publishName = 'other';
   });
   verify('persisted publish checkout', ({ publishSteps }) => {
-    const checkout = publishSteps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'));
+    const checkout = publishSteps.find(isCheckout);
     assert.ok(checkout?.with);
     checkout.with['persist-credentials'] = true;
   });
