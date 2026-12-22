@@ -31,7 +31,7 @@ export function render(
   const ui = smoke?.() ?? { label: '未知', link: '' };
   const peers = s.local ? offlinePeers : findOverlaps(s, read, (_number, base, head) => treeFiles(read, base, head));
   const plan = artifactPlan(s, peers);
-  const summary = reviewSections(s, plan, checks, ui);
+  const summary = (links: ReadonlyMap<string, string>) => reviewSections(s, plan, checks, ui, links);
   return volumes(s, summary, {
     visual: plan.visual ? visualVolumes(s, read) : undefined,
     behavior: plan.behavior ? behaviorPages(s) : undefined,

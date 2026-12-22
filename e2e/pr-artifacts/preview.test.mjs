@@ -204,6 +204,11 @@ test('detects a UI change at file 101 and renders the complete local artifact se
   assert.equal(result.input.body, screenshotBody(headSha));
   assert.equal(result.input.local, true);
   assert.deepEqual(readdirSync(outputDirectory).sort(), ['behavior-diff.html', 'code-tour.html', 'review-summary.md', 'visual-diff.html']);
+  const summary = readFileSync(join(outputDirectory, 'review-summary.md'), 'utf8');
+  assert.ok(summary.includes('[Visual Diff](visual-diff.html)'));
+  assert.ok(summary.includes('[Behavior Diff](behavior-diff.html)'));
+  assert.ok(summary.includes('[Code Tour](code-tour.html)'));
+  assert.ok(!summary.includes('pr-collision-detector.html'));
   const visual = readFileSync(result.visualPath, 'utf8');
   assert.match(visual, /data:image\/png;base64,/u);
   assert.doesNotMatch(visual, /raw\.githubusercontent\.com/u);

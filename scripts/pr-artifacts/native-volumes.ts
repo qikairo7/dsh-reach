@@ -139,8 +139,13 @@ function paginateSummary(s: Snapshot, review: Review, contents: string[], links:
   return { summary: index.join('\n'), supplements };
 }
 
-export function volumes(s: Snapshot, input: string | Review, sets: Partial<Record<PageKey, Volume[]>>) {
-  const review = typeof input === 'string' ? { full: input, core: '# Review Summary', details: input } : input;
+export function volumes(
+  s: Snapshot,
+  input: string | ((urls: ReadonlyMap<string, string>) => Review),
+  sets: Partial<Record<PageKey, Volume[]>>,
+) {
+  const urls = new Map<string, string>();
+  const review = () => (typeof input === 'string' ? { full: input, core: '# Review Summary', details: input } : input(urls));
   const links = new Map<number, string>();
   const parts: Part[] = [];
   const first: Partial<Record<PageKey, string>> = {};
@@ -152,6 +157,7 @@ export function volumes(s: Snapshot, input: string | Review, sets: Partial<Recor
     if (!pages?.length) return;
     const kind = names[key];
     const count = pages.length;
+    if (s.local && count === 1) urls.set(kind, localName(key, 1));
     if (count > 1) contents.push('### ' + kind + ' · ' + count + ' 卷', '');
     for (const [offset, page] of pages.entries()) {
       const index = offset + 1;
@@ -197,10 +203,10 @@ export function volumes(s: Snapshot, input: string | Review, sets: Partial<Recor
     ...first,
     parts,
     get summary() {
-      return paginateSummary(s, review, contents, links).summary;
+      return paginateSummary(s, review(), contents, links).summary;
     },
     get supplements() {
-      return paginateSummary(s, review, contents, links).supplements;
+      return paginateSummary(s, review(), contents, links).supplements;
     },
     bindSummary(index: number, id: number) {
       if (!Number.isSafeInteger(id) || id <= 0) throw new Error('分卷编号无效');
@@ -209,10 +215,13 @@ export function volumes(s: Snapshot, input: string | Review, sets: Partial<Recor
     bindVolume(key: PageKey, index: number, id: number) {
       if (s.local) return;
       const label = names[key] + (index === 1 ? '' : ' ' + index);
-      const position = entries.get(label);
-      if (position === undefined) return;
       if (!Number.isSafeInteger(id) || id <= 0) throw new Error('分卷编号无效');
       const url = root + '/' + id;
+      const position = entries.get(label);
+      if (position === undefined) {
+        if (index === 1) urls.set(names[key], url);
+        return;
+      }
       contents[position] = contents[position].replace('- ' + label, '- [' + label + '](' + url + ')');
       const next = parts.find((part) => part.key === key && part.index === index + 1);
       if (next) next.body = next.body.replace('</nav>', '<a href="' + url + '">上一卷</a></nav>');

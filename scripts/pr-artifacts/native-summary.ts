@@ -60,7 +60,13 @@ function status(s: Snapshot, result: CheckSnapshot, smoke: Smoke, showUi: boolea
   return '检查通过';
 }
 
-export function reviewSections(s: Snapshot, plan: Plan, result: CheckSnapshot, smoke: Smoke) {
+export function reviewSections(
+  s: Snapshot,
+  plan: Plan,
+  result: CheckSnapshot,
+  smoke: Smoke,
+  links: ReadonlyMap<string, string> = new Map(),
+) {
   const root = 'https://github.com/' + s.repo;
   const showUi = result.rows.some((row) => row.name === 'ui-smoke');
   const title = status(s, result, smoke, showUi);
@@ -78,6 +84,10 @@ export function reviewSections(s: Snapshot, plan: Plan, result: CheckSnapshot, s
     minus: 0,
   });
   const run = root + '/actions/runs/' + s.runId + '/attempts/' + s.attempt;
+  const names = plannedNames(plan).map((name) => {
+    const href = links.get(name);
+    return href ? '[' + name + '](' + href + ')' : name;
+  });
   const header = [
     '# Review Summary',
     '',
@@ -106,7 +116,7 @@ export function reviewSections(s: Snapshot, plan: Plan, result: CheckSnapshot, s
     '',
     '- 基线 ' + s.base + ' → 提交 ' + s.sha,
     '',
-    '本次产物 · ' + plannedNames(plan).join(' · '),
+    '本次产物 · ' + names.join(' · '),
     '',
   ];
   const overview = [

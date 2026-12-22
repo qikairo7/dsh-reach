@@ -189,7 +189,10 @@ export function expectedArtifacts(info: Current, read: ReadApi, summary: string,
   );
   const keys: PageKey[] = ['visual', 'behavior', 'tour', 'collision'];
   for (const key of keys) {
-    if (result[key] !== undefined) result.bindVolume(key, 1, numbers.get(names[key]) ?? 0);
+    if (result[key] === undefined) continue;
+    const id = numbers.get(names[key]);
+    assert(id !== undefined, names[key] + ' 必须恰好一份');
+    result.bindVolume(key, 1, id);
   }
   for (const part of result.parts) result.bindVolume(part.key, part.index, numbers.get(names[part.key] + ' ' + part.index) ?? 0);
   const expected = new Map<string, string>([['Review Summary', summary]]);

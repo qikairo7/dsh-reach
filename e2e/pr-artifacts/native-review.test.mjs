@@ -253,6 +253,10 @@ test('trusted workflow and reader agree on all five types, without executing PR 
     ['Visual Diff', 'Behavior Diff', 'Code Tour', 'PR Collision Detector', 'Review Summary'],
   );
   assert.ok(writes.every((item) => !item.body.includes('<script>throw 1</script>')));
+  const summary = writes.at(-1);
+  for (const item of writes.slice(0, -1)) {
+    assert.ok(summary.body.includes('[' + item.name + '](' + root + '/pull/42/artifacts/' + item.number + ')'), item.name);
+  }
   const report = await review(data);
   assert.equal(report.grantsAuthority, false);
   assert.equal(report.untrusted, true);
@@ -270,7 +274,9 @@ test('a documentation-only change needs just a verified summary', async () => {
     writes.map((item) => item.name),
     ['Review Summary'],
   );
-  assert.deepEqual((await review(data)).files, ['README.md']);
+  const report = await review(data);
+  assert.deepEqual(report.files, ['README.md']);
+  assert.doesNotMatch(report.report, /\/pull\/42\/artifacts\//u);
 });
 
 test('reading across 100 checks and jobs keeps the same attempt and rejects duplicate pages', async () => {
@@ -339,7 +345,7 @@ test('reconstruction binds the last volume, exact public links and every file', 
   const summary = writes.at(-1);
   const url = (item) => root + '/pull/42/artifacts/' + item.number;
   for (const [index, item] of pages.entries()) {
-    assert.ok(summary.body.includes('[' + item.name + '](' + url(item) + ')'));
+    assert.equal(summary.body.split('[' + item.name + '](' + url(item) + ')').length, 2, item.name);
     if (index) assert.ok(item.body.includes(url(pages[index - 1]) + '">上一卷'));
   }
   assert.ok(pages.at(-1).body.includes(files.at(-1)));
@@ -392,6 +398,12 @@ test('reader refuses excluded, stale, mixed, incomplete and untrusted evidence',
     ],
     [
       (d) => {
+        d[list][0].number = 999;
+      },
+      /最新记录不符/u,
+    ],
+    [
+      (d) => {
         d[list][0].commit_oid = base;
       },
       /身份/u,
@@ -418,7 +430,7 @@ test('reader refuses excluded, stale, mixed, incomplete and untrusted evidence',
       (d) => {
         d[list].splice(1, 1);
       },
-      /恰好一份/u,
+      /Behavior Diff 必须恰好一份/u,
     ],
     [
       (d) => {
