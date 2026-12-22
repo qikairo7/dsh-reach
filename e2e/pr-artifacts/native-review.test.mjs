@@ -122,7 +122,7 @@ function fixture(files = ['src/routes.ts'], withImages = false, withPeer = false
   data['pulls?state=open&base=main&per_page=100&page=1'] = open;
   return data;
 }
-function publish(data) {
+function publish(data, beforePut) {
   const writes = [];
   const seen = [];
   const realRequire = createRequire(import.meta.url);
@@ -179,16 +179,21 @@ function publish(data) {
             assert.equal(args[5], 'PUT');
             assert.equal(args.at(-1), '.number');
             assert.ok(endpoint.startsWith(path + '/artifacts/'));
-            const number = writes.length + 15;
+            const name = decodeURIComponent(endpoint.split('/').at(-1));
+            const prior = writes.findIndex((item) => item.name === name);
+            const number = prior < 0 ? writes.length + 15 : writes[prior].number;
             const item = {
               ...JSON.parse(options.input),
               number,
-              name: decodeURIComponent(endpoint.split('/').at(-1)),
+              name,
               creator: bot,
               updated_by_actor: bot,
             };
             assert.ok(Buffer.byteLength(item.body) <= 2 * 1024 * 1024, item.name);
-            writes.push(item);
+            if (beforePut) beforePut(item);
+            else assert.equal(prior, -1);
+            if (prior < 0) writes.push(item);
+            else writes[prior] = item;
             const version = {
               version: 3,
               name: item.name,
@@ -334,6 +339,145 @@ test('long review summaries publish every Markdown volume and reject a missing o
     data[detail(first.number)].versions[0].body = body;
     await review(data, /内容有缺失/u);
   }
+});
+
+function sizeLimit(limit, attempts, status = 413) {
+  return (item) => {
+    attempts.push(item.name);
+    if (Buffer.byteLength(item.body) <= limit) return;
+    throw Object.assign(new Error('upload rejected'), {
+      cmd: 'gh api -H X-GitHub-Api-Version: 2026-03-10 repos/qikairo7/dsh-reach/pulls/42/artifacts/Code%20Tour --method PUT --input - --jq .number',
+      stderr: 'gh: Request rejected (HTTP ' + status + ')\n',
+    });
+  };
+}
+
+test('a smaller server limit repaginates the complete source and keeps the accepted first report', async () => {
+  const data = fixture();
+  const file = data[path + '/files?per_page=100&page=1'][0];
+  const patch = '开始' + '🌕超长'.repeat(121001) + '末尾';
+  file.patch = '@@ -12,2 +12 @@\n-a\n-b\n+' + patch;
+  const attempts = [];
+  const { writes } = publish(data, sizeLimit(510000, attempts));
+  assert.equal(attempts.filter((name) => name === 'Behavior Diff').length, 1);
+  assert.ok(attempts.filter((name) => name === 'Code Tour').length > 1);
+  assert.equal(writes.at(-1).name, 'Review Summary');
+  const pages = writes.filter((item) => item.name.startsWith('Code Tour'));
+  assert.ok(pages.length >= 3);
+  const all = pages.map((item) => item.body).join('');
+  assert.equal(all.split('🌕').length - 1, 121001);
+  assert.ok(all.includes('开始') && all.includes('末尾') && all.isWellFormed());
+  const report = await review(data);
+  assert.deepEqual(report.files, ['src/routes.ts']);
+  assert.equal(report.artifacts.length, writes.length);
+  const changed = pages.at(-1);
+  changed.body = changed.body.replace('末尾', '替换');
+  data[detail(changed.number)].artifact.body = changed.body;
+  data[detail(changed.number)].versions[0].body = changed.body;
+  await review(data, /内容有缺失/u);
+});
+
+test('an oversized summary is retried in order, with every record bound to the same run', async () => {
+  const data = fixture(['README.md']);
+  data[path].body += '\n## 未测范围\n第一条' + '完整&'.repeat(58000) + '最后一条';
+  const attempts = [];
+  const { writes } = publish(data, sizeLimit(280000, attempts));
+  assert.ok(attempts.length > writes.length);
+  assert.ok(writes.length > 2);
+  assert.equal(writes.at(-1).name, 'Review Summary');
+  assert.ok(writes.every((item) => item.body.includes('/actions/runs/420/attempts/2)')));
+  const all = writes.map((item) => item.body).join('');
+  assert.equal(all.split('&#38;').length - 1, 58001);
+  assert.ok(all.includes('第一条') && all.includes('最后一条'));
+  assert.equal((await review(data)).artifacts.length, writes.length);
+});
+
+test('server capacity is recognized in plain gh errors and explicit body length errors only', async () => {
+  const limit = 48000;
+  const cases = [
+    ['gh: HTTP 413\n', ''],
+    ['gh: Validation Failed (HTTP 422)\n', JSON.stringify({ errors: [{ field: 'body', code: 'too_long' }] })],
+    [
+      'gh: Validation Failed (HTTP 422)\n',
+      JSON.stringify({ errors: [{ field: 'body', code: 'custom', message: 'Body is too long (maximum is 48000 characters)' }] }),
+    ],
+  ];
+  for (const [stderr, stdout] of cases) {
+    const data = fixture(['README.md']);
+    data[path].body += '\n## 未测范围\n' + '记录🌗'.repeat(12000) + '最后一项';
+    const { writes } = publish(data, (item) => {
+      if (Buffer.byteLength(item.body) > limit) throw Object.assign(new Error('capacity'), { stderr, stdout });
+    });
+    assert.ok(writes.length > 2);
+    const complete = writes.map((item) => item.body).join('');
+    assert.equal(complete.split('🌗').length - 1, 12000);
+    assert.ok(complete.includes('最后一项'));
+    const report = await review(data);
+    assert.equal(report.artifacts.length, writes.length);
+  }
+});
+
+test('a server that refuses every size cannot produce an incomplete success', () => {
+  const data = fixture(['README.md']);
+  data[path].body += '\n## 未测范围\n' + '超长'.repeat(90000);
+  const attempts = [];
+  assert.throws(() => publish(data, sizeLimit(1, attempts)), /upload rejected/u);
+  assert.ok(attempts.length > 1 && attempts.length < 10);
+});
+
+test('rejects a forged volume size even if the list and detail agree', async () => {
+  const data = fixture(['README.md']);
+  data[path].body += '\n## 未测范围\n' + '证据'.repeat(45000);
+  const { writes } = publish(data, sizeLimit(155000, []));
+  const item = writes.at(-1);
+  const changed = item.body.replace(/\[dsh-page-bytes\]: #\d+/u, '[dsh-page-bytes]: #1');
+  assert.notEqual(item.body, changed);
+  item.body = changed;
+  data[detail(item.number)].artifact.body = changed;
+  data[detail(item.number)].versions[0].body = changed;
+  await review(data, /无法核对分卷容量/u);
+});
+
+test('validation of a different field or multiple errors never triggers a retry', () => {
+  const sizeError = { field: 'body', code: 'too_long' };
+  for (const errors of [[{ field: 'name', code: 'too_long' }], [sizeError, { field: 'body', code: 'invalid' }], []]) {
+    const data = fixture(['README.md']);
+    data[path].body += '\n## 未测范围\n' + '未测'.repeat(64000);
+    let attempts = 0;
+    assert.throws(
+      () =>
+        publish(data, () => {
+          attempts++;
+          throw Object.assign(new Error('validation'), { stderr: 'gh: Validation Failed (HTTP 422)', stdout: JSON.stringify({ errors }) });
+        }),
+      /validation/u,
+    );
+    assert.equal(attempts, 1);
+  }
+});
+
+test('upload authorization and unrelated validation errors are never size retries', () => {
+  for (const status of [403, 422, 429, 500]) {
+    const attempts = [];
+    assert.throws(() => publish(fixture(), sizeLimit(1, attempts, status)), /upload rejected/u);
+    assert.equal(attempts.length, 1);
+  }
+});
+
+test('a pull change during a size retry prevents all subsequent writes', () => {
+  const data = fixture();
+  const attempts = [];
+  data[path + '/files?per_page=100&page=1'][0].patch += '内容'.repeat(80000);
+  const reject = sizeLimit(200000, attempts);
+  assert.throws(
+    () =>
+      publish(data, (item) => {
+        if (item.name === 'Code Tour') data[path].title = 'changed during upload';
+        reject(item);
+      }),
+    /unexpected skip/u,
+  );
+  assert.deepEqual(attempts, ['Behavior Diff', 'Code Tour']);
 });
 
 test('reconstruction binds the last volume, exact public links and every file', async () => {

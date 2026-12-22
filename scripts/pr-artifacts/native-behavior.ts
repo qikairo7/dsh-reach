@@ -377,7 +377,7 @@ function divideScenario(snapshot: Snapshot, item: ScenarioItem, source: Behavior
     },
   ];
   return fields.flatMap((field) =>
-    textPages(field.value, (fragment) => renderFieldDocument(snapshot, item, source, field, field.render(fragment))),
+    textPages(field.value, (fragment) => renderFieldDocument(snapshot, item, source, field, field.render(fragment)), snapshot.pageBytes),
   );
 }
 
@@ -395,5 +395,7 @@ export function behaviorPages(snapshot: Snapshot): Volume[] {
     model.items,
     (items) => renderBehaviorDocument(snapshot, items, model.source, linkContext(snapshot)),
     (item) => divideScenario(snapshot, item, model.source, linkContext(snapshot)),
+    undefined,
+    snapshot.pageBytes,
   );
 }

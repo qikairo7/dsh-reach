@@ -24,6 +24,7 @@ export interface Snapshot {
   checks: string;
   conclusion: string;
   local?: boolean;
+  pageBytes?: number;
 }
 
 export interface Images {

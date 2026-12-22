@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { completeSnapshot } from './native-files.ts';
 import type { ChangedFile, ReadApi, Snapshot } from './native-model.ts';
-import { names, type PageKey } from './native-volumes.ts';
+import { budget, names, pageSizes, type PageKey } from './native-volumes.ts';
 import { render } from './native.ts';
 
 type Current = Omit<Snapshot, 'checks' | 'conclusion' | 'files' | 'local'> & { repositoryId: number };
@@ -179,7 +179,10 @@ export function expectedArtifacts(info: Current, read: ReadApi, summary: string,
     files.push(...response.map(file));
   }
   const checks = verifyReceipt(info, read, summary);
-  const s = completeSnapshot({ ...info, files, checks, conclusion: 'success' }, read);
+  const capacity = /^\[dsh-page-bytes\]: #(\d+)$/mu.exec(summary);
+  const pageBytes = capacity ? Number(capacity[1]) : undefined;
+  assert(pageBytes === undefined || (pageBytes < budget && pageSizes.includes(pageBytes)), '无法核对分卷容量');
+  const s = completeSnapshot({ ...info, files, checks, conclusion: 'success', pageBytes }, read);
   const result = render(
     s,
     read,

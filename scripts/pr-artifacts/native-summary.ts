@@ -116,6 +116,7 @@ export function reviewSections(
     '',
     '- 基线 ' + s.base + ' → 提交 ' + s.sha,
     '',
+    ...(s.pageBytes ? ['[dsh-page-bytes]: #' + s.pageBytes, ''] : []),
     '本次产物 · ' + names.join(' · '),
     '',
   ];

@@ -536,7 +536,7 @@ function checkReportScript(script: string): Script {
     'render',
   ]);
   const seenBindings = new Set<string>();
-  const allowedPushes = new Set(['args', 'links', 'jobs', 'steps', 'workflowRuns', 'files', 'candidates', 'items', 'totals']);
+  const allowedPushes = new Set(['args', 'links', 'jobs', 'steps', 'files', 'items', 'totals']);
   const endpoints: Array<[string, number]> = [];
   const publishes: Array<{ path: string; type: string; body: string }> = [];
   let childProcessRequires = 0;
@@ -739,6 +739,13 @@ function checkReportScript(script: string): Script {
       return;
     }
     if (name !== undefined && helpers.has(name)) return;
+    if (
+      syntaxMemberPath(callee) === 'result.smaller' &&
+      args.length === 2 &&
+      syntaxMemberPath(first) === 'error.rejected' &&
+      syntaxMemberPath(second) === 'error.cause'
+    )
+      return;
     if (property !== undefined && methods.has(property)) return;
     if (callee.type === 'MemberExpression' && callee.object?.regex && property === 'exec') return;
     throw new Error(`pr-artifacts.yml unexpected call at offset ${syntax.start}`);
@@ -2916,6 +2923,8 @@ const CASES: Case[] = [
           'fileSystem.writeFileSync("/tmp/arbitrary.mjs", rendererSource, "utf8");',
         ],
         ['const rendered = render({', 'const rendered = require("./pr.js").render({'],
+        ['result.smaller(error.rejected, error.cause)', 'result.smaller(env.GH_TOKEN, error.cause)'],
+        ['result.smaller(error.rejected, error.cause)', 'result.smaller(error.rejected, env)'],
         ['type: "generic"', 'type: "embedded_html"'],
         ['commit_oid: sha', 'commit_oid: number'],
         ['args.push("--method", "PUT", "--input", "-", "--jq", ".number");', 'args.push("--method", "PUT", "--input", "-");'],

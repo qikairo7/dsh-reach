@@ -68,6 +68,7 @@ type RenderInput = {
 type PageKey = 'visual' | 'behavior' | 'tour' | 'collision';
 type RenderResult = Partial<Record<PageKey, string>> & {
   summary: string;
+  smaller: (body: string, cause: unknown) => RenderResult | undefined;
   supplements?: { index: number; body: string }[];
   bindSummary: (index: number, id: number) => void;
   bindVolume?: (key: PageKey, index: number, id: number) => void;
@@ -100,13 +101,16 @@ const render = rendererModule.render;
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const nonnegative = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-const commit = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+const isText = (value: unknown): value is string => typeof value === 'string';
+const nonempty = (value: unknown): value is string => isText(value) && value.length > 0;
+const optionalText = (value: unknown) => (isText(value) ? value : undefined);
+const commit = (value: unknown): value is string => isText(value) && /^[0-9a-f]{40}$/.test(value);
 function skip(): never {
   return process.exit(0);
 }
 
 function readRepository(value: unknown): Repository | undefined {
-  if (!isRecord(value) || !positive(value.id) || typeof value.full_name !== 'string' || !value.full_name) return;
+  if (!isRecord(value) || !positive(value.id) || !nonempty(value.full_name)) return;
   return { id: value.id, full_name: value.full_name };
 }
 
@@ -135,15 +139,15 @@ function readRun(value: unknown): WorkflowRun | undefined {
     !positive(value.id) ||
     !positive(value.run_attempt) ||
     !commit(value.head_sha) ||
-    typeof value.status !== 'string' ||
-    typeof value.event !== 'string' ||
-    typeof value.path !== 'string'
+    !isText(value.status) ||
+    !isText(value.event) ||
+    !isText(value.path)
   )
     return;
   const repository = readRepository(value.repository);
   const headRepository = readRepository(value.head_repository);
   if (!repository || !headRepository) return;
-  const conclusion = typeof value.conclusion === 'string' ? value.conclusion : null;
+  const conclusion = isText(value.conclusion) ? value.conclusion : null;
   const rawLinks = value.pull_requests;
   const links: PullLink[] = [];
   if (Array.isArray(rawLinks)) {
@@ -257,39 +261,25 @@ function records(kind: 'jobs' | 'ui' | 'checks') {
 
 if (eventRun.conclusion === 'cancelled') skip();
 const jobs: Record<string, unknown>[] = [];
-for (const rawJob of records('jobs')) {
-  if (!isRecord(rawJob) || typeof rawJob.name !== 'string' || !rawJob.name) throw 'Incomplete jobs API response';
-  jobs.push(rawJob);
+for (const item of records('jobs')) {
+  if (!isRecord(item) || !nonempty(item.name)) throw 'Incomplete jobs API response';
+  jobs.push(item);
 }
 const checks = jobs.filter((job) => job.name === 'check');
 if (checks.length !== 1) skip();
 const job = checks[0];
 if (job.run_id !== id || job.run_attempt !== attempt || job.head_sha !== sha || job.status !== 'completed') skip();
-if (
-  typeof eventRun.conclusion !== 'string' ||
-  !eventRun.conclusion ||
-  typeof job.conclusion !== 'string' ||
-  !job.conclusion ||
-  !Array.isArray(job.steps) ||
-  !job.steps.length
-)
+if (!nonempty(eventRun.conclusion) || !nonempty(job.conclusion) || !Array.isArray(job.steps) || !job.steps.length)
   throw 'Incomplete check results';
 const steps: JobStep[] = [];
-for (const rawStep of job.steps) {
-  if (
-    !isRecord(rawStep) ||
-    typeof rawStep.name !== 'string' ||
-    !rawStep.name ||
-    typeof rawStep.conclusion !== 'string' ||
-    !rawStep.conclusion
-  )
-    throw 'Incomplete check results';
+for (const step of job.steps) {
+  if (!isRecord(step) || !nonempty(step.name) || !nonempty(step.conclusion)) throw 'Incomplete check results';
   steps.push({
-    name: rawStep.name,
-    status: typeof rawStep.status === 'string' ? rawStep.status : undefined,
-    conclusion: rawStep.conclusion,
-    started_at: typeof rawStep.started_at === 'string' ? rawStep.started_at : undefined,
-    completed_at: typeof rawStep.completed_at === 'string' ? rawStep.completed_at : undefined,
+    name: step.name,
+    status: optionalText(step.status),
+    conclusion: step.conclusion,
+    started_at: optionalText(step.started_at),
+    completed_at: optionalText(step.completed_at),
   });
 }
 const runConclusion = eventRun.conclusion;
@@ -340,19 +330,23 @@ function replayCounts(): string {
 function duration(step: JobStep | undefined): string {
   if (!step || step.conclusion === 'skipped') return '—';
   const timestamp = (value: unknown): number =>
-    typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/u.test(value) ? Date.parse(value) : NaN;
+    isText(value) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/u.test(value) ? Date.parse(value) : NaN;
   const elapsed = timestamp(step.completed_at) - timestamp(step.started_at);
   return elapsed >= 0 ? `${elapsed / 1000} 秒` : '—';
 }
+function latestRuns(kind: 'ui' | 'checks') {
+  return records(kind)
+    .map((raw) => {
+      const run = readRun(raw);
+      if (!run) throw 'Incomplete workflow runs API response';
+      return run;
+    })
+    .sort((left, right) => right.id - left.id || right.attempt - left.attempt);
+}
+
 function uiSmokeStatus(): { label: string; link: string } {
-  const candidates: WorkflowRun[] = [];
-  for (const rawRun of records('ui')) {
-    const candidate = readRun(rawRun);
-    if (!candidate) throw 'Incomplete UI Smoke runs API response';
-    if (forPull(candidate, '.github/workflows/ui-smoke.yml')) candidates.push(candidate);
-  }
+  const candidates = latestRuns('ui').filter((run) => forPull(run, '.github/workflows/ui-smoke.yml'));
   if (!candidates.length) return { label: '待定（尚未创建）', link: `${server}/${repo}/commit/${sha}/checks` };
-  candidates.sort((left, right) => right.id - left.id || right.attempt - left.attempt);
   const uiSmoke = candidates[0];
   const link = `${server}/${repo}/actions/runs/${uiSmoke.id}/attempts/${uiSmoke.attempt}`;
   if (uiSmoke.status !== 'completed') {
@@ -386,71 +380,56 @@ const body = [
 ].join('\n');
 
 function verifyCurrent(): PullState {
-  const workflowRuns: WorkflowRun[] = [];
-  for (const rawRun of records('checks')) {
-    const parsedRun = readRun(rawRun);
-    if (!parsedRun) throw 'Incomplete workflow runs API response';
-    workflowRuns.push(parsedRun);
-  }
-  const latest = workflowRuns
-    .filter((candidate) => !candidate.links.length || candidate.links.some((link) => link.number === number))
-    .sort((left, right) => right.id - left.id || right.attempt - left.attempt)[0];
+  const latest = latestRuns('checks').filter((run) => !run.links.length || run.links.some((link) => link.number === number))[0];
   if (!latest || !matches(latest) || latest.conclusion !== runConclusion) skip();
-  const prValue = api(`pulls/${number}`);
-  if (!isRecord(prValue) || prValue.number !== number || prValue.state !== 'open') skip();
-  if (!isRecord(prValue.base) || !isRecord(prValue.head)) skip();
+  const pr = api(`pulls/${number}`);
+  if (!isRecord(pr) || pr.number !== number || pr.state !== 'open') skip();
+  if (!isRecord(pr.base) || !isRecord(pr.head)) skip();
   if (
-    !sameRepo(readRepository(prValue.base.repo)) ||
-    !sameRepo(readRepository(prValue.head.repo)) ||
-    !commit(prValue.base.sha) ||
-    prValue.base.sha !== expectedLink.baseSha ||
-    !commit(prValue.head.sha) ||
-    prValue.head.sha !== sha ||
-    !nonnegative(prValue.changed_files)
+    !sameRepo(readRepository(pr.base.repo)) ||
+    !sameRepo(readRepository(pr.head.repo)) ||
+    !commit(pr.base.sha) ||
+    pr.base.sha !== expectedLink.baseSha ||
+    !commit(pr.head.sha) ||
+    pr.head.sha !== sha ||
+    !nonnegative(pr.changed_files)
   )
     skip();
-  if (
-    typeof prValue.title !== 'string' ||
-    (typeof prValue.body !== 'string' && prValue.body !== null) ||
-    typeof prValue.base.ref !== 'string'
-  )
-    throw 'Incomplete PR description';
+  if (!isText(pr.title) || (!isText(pr.body) && pr.body !== null) || !isText(pr.base.ref)) throw 'Incomplete PR description';
   return {
-    baseSha: prValue.base.sha,
-    changed: prValue.changed_files,
-    title: prValue.title,
-    body: prValue.body ?? '',
-    target: prValue.base.ref,
+    baseSha: pr.base.sha,
+    changed: pr.changed_files,
+    title: pr.title,
+    body: pr.body ?? '',
+    target: pr.base.ref,
   };
 }
 
 const initial = verifyCurrent();
 const files: PullFile[] = [];
 for (let page = 1; (page === 1 || files.length < initial.changed) && page <= 30; page++) {
-  const filesValue = api(`pulls/${number}/files?per_page=100&page=${page}`);
-  if (!Array.isArray(filesValue) || filesValue.length !== Math.min(100, initial.changed - files.length))
-    throw 'Incomplete pull files API response';
-  for (const rawFile of filesValue) {
+  const rows = api(`pulls/${number}/files?per_page=100&page=${page}`);
+  if (!Array.isArray(rows) || rows.length !== Math.min(100, initial.changed - files.length)) throw 'Incomplete pull files API response';
+  for (const raw of rows) {
     if (
-      !isRecord(rawFile) ||
-      typeof rawFile.filename !== 'string' ||
-      !rawFile.filename ||
-      typeof rawFile.status !== 'string' ||
-      !['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged'].includes(rawFile.status) ||
-      !nonnegative(rawFile.additions) ||
-      !nonnegative(rawFile.deletions) ||
-      (rawFile.patch !== undefined && typeof rawFile.patch !== 'string') ||
-      (rawFile.previous_filename !== undefined && (typeof rawFile.previous_filename !== 'string' || !rawFile.previous_filename))
+      !isRecord(raw) ||
+      !nonempty(raw.filename) ||
+      !isText(raw.status) ||
+      !['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged'].includes(raw.status) ||
+      !nonnegative(raw.additions) ||
+      !nonnegative(raw.deletions) ||
+      (raw.patch !== undefined && !isText(raw.patch)) ||
+      (raw.previous_filename !== undefined && !nonempty(raw.previous_filename))
     )
       throw 'Incomplete pull files API response';
     const file: PullFile = {
-      filename: rawFile.filename,
-      status: rawFile.status,
-      additions: rawFile.additions,
-      deletions: rawFile.deletions,
+      filename: raw.filename,
+      status: raw.status,
+      additions: raw.additions,
+      deletions: raw.deletions,
     };
-    if (typeof rawFile.patch === 'string') file.patch = rawFile.patch;
-    if (typeof rawFile.previous_filename === 'string') file.previous_filename = rawFile.previous_filename;
+    if (isText(raw.patch)) file.patch = raw.patch;
+    if (isText(raw.previous_filename)) file.previous_filename = raw.previous_filename;
     files.push(file);
   }
 }
@@ -486,10 +465,11 @@ const rendered = render(
   [],
   uiSmokeStatus,
 );
-if (!rendered || typeof rendered.summary !== 'string' || !rendered.summary.includes(body) || !Array.isArray(rendered.parts))
-  throw 'Incomplete renderer output';
+const sent = new Map<string, { body: string; number: number }>();
 
-function publish(path: string, payload: unknown) {
+function publish(path: string, payload: { type: string; body: string; commit_oid: string }) {
+  const prior = sent.get(path);
+  if (prior?.body === payload.body) return prior.number;
   const current = verifyCurrent();
   if (
     current.title !== initial.title ||
@@ -498,66 +478,89 @@ function publish(path: string, payload: unknown) {
     current.changed !== initial.changed
   )
     skip();
-  const artifact = api(path, payload);
-  if (!positive(artifact)) throw 'Missing artifact number';
-  return artifact;
+  try {
+    const artifact = api(path, payload);
+    if (!positive(artifact)) throw 'Missing artifact number';
+    sent.set(path, { body: payload.body, number: artifact });
+    return artifact;
+  } catch (error) {
+    throw { rejected: payload.body, cause: error };
+  }
 }
 
-function page(key: PageKey, html: string | undefined, index: number) {
-  if (html === undefined && index === 1) return;
-  if (
-    !positive(index) ||
-    typeof html !== 'string' ||
-    !html.startsWith('<!doctype html>') ||
-    !html.includes(`<meta name="dsh-run" content="${id}:${attempt}">`) ||
-    !html.includes(`<meta name="dsh-head" content="${sha}">`) ||
-    !html.includes(`<meta name="dsh-base" content="${initial.baseSha}">`) ||
-    html.length > 2097152
-  )
+function upload(rendered: RenderResult) {
+  if (!rendered || !isText(rendered.summary) || !rendered.summary.includes(body) || !Array.isArray(rendered.parts))
     throw 'Incomplete renderer output';
-  const suffix = index === 1 ? '' : `%20${index}`;
-  const payloadId =
-    key === 'visual'
-      ? publish(`pulls/${number}/artifacts/Visual%20Diff${suffix}`, { type: 'embedded_html', body: html, commit_oid: sha })
-      : key === 'behavior'
-        ? publish(`pulls/${number}/artifacts/Behavior%20Diff${suffix}`, { type: 'embedded_html', body: html, commit_oid: sha })
-        : key === 'tour'
-          ? publish(`pulls/${number}/artifacts/Code%20Tour${suffix}`, { type: 'embedded_html', body: html, commit_oid: sha })
-          : key === 'collision'
-            ? publish(`pulls/${number}/artifacts/PR%20Collision%20Detector${suffix}`, {
-                type: 'embedded_html',
-                body: html,
-                commit_oid: sha,
-              })
-            : undefined;
-  if (!payloadId) throw 'Invalid page name';
-  if (rendered.bindVolume) rendered.bindVolume(key, index, payloadId);
+
+  function page(key: PageKey, html: string | undefined, index: number) {
+    if (html === undefined && index === 1) return;
+    if (
+      !positive(index) ||
+      !isText(html) ||
+      !html.startsWith('<!doctype html>') ||
+      !html.includes(`<meta name="dsh-run" content="${id}:${attempt}">`) ||
+      !html.includes(`<meta name="dsh-head" content="${sha}">`) ||
+      !html.includes(`<meta name="dsh-base" content="${initial.baseSha}">`) ||
+      html.length > 2097152
+    )
+      throw 'Incomplete renderer output';
+    const suffix = index === 1 ? '' : `%20${index}`;
+    const payloadId =
+      key === 'visual'
+        ? publish(`pulls/${number}/artifacts/Visual%20Diff${suffix}`, { type: 'embedded_html', body: html, commit_oid: sha })
+        : key === 'behavior'
+          ? publish(`pulls/${number}/artifacts/Behavior%20Diff${suffix}`, { type: 'embedded_html', body: html, commit_oid: sha })
+          : key === 'tour'
+            ? publish(`pulls/${number}/artifacts/Code%20Tour${suffix}`, { type: 'embedded_html', body: html, commit_oid: sha })
+            : key === 'collision'
+              ? publish(`pulls/${number}/artifacts/PR%20Collision%20Detector${suffix}`, {
+                  type: 'embedded_html',
+                  body: html,
+                  commit_oid: sha,
+                })
+              : undefined;
+    if (!payloadId) throw 'Invalid page name';
+    if (rendered.bindVolume) rendered.bindVolume(key, index, payloadId);
+  }
+
+  page('visual', rendered.visual, 1);
+  page('behavior', rendered.behavior, 1);
+  page('tour', rendered.tour, 1);
+  page('collision', rendered.collision, 1);
+  for (const part of rendered.parts) {
+    if (!part || !positive(part.index) || part.index < 2 || !rendered[part.key]) throw 'Invalid volume';
+    page(part.key, part.body, part.index);
+  }
+  for (const part of rendered.supplements ?? []) {
+    if (
+      !positive(part.index) ||
+      part.index < 2 ||
+      !isText(part.body) ||
+      !part.body.startsWith('# Review Summary\n') ||
+      !part.body.includes(sha) ||
+      !part.body.includes(initial.baseSha) ||
+      !part.body.includes(`/actions/runs/${id}/attempts/${attempt})`)
+    )
+      throw 'Invalid summary volume';
+    const artifact = publish(`pulls/${number}/artifacts/Review%20Summary%20${part.index}`, {
+      type: 'generic',
+      body: part.body,
+      commit_oid: sha,
+    });
+    rendered.bindSummary(part.index, artifact);
+  }
+  publish(`pulls/${number}/artifacts/Review%20Summary`, { type: 'generic', body: rendered.summary, commit_oid: sha });
 }
 
-page('visual', rendered.visual, 1);
-page('behavior', rendered.behavior, 1);
-page('tour', rendered.tour, 1);
-page('collision', rendered.collision, 1);
-for (const part of rendered.parts) {
-  if (!part || !positive(part.index) || part.index < 2 || !rendered[part.key]) throw 'Invalid volume';
-  page(part.key, part.body, part.index);
+function deliver(result: RenderResult) {
+  try {
+    upload(result);
+  } catch (error) {
+    if (!isRecord(error) || !isText(error.rejected)) throw error;
+    const next = result.smaller(error.rejected, error.cause);
+    if (!next) throw error.cause;
+    deliver(next);
+  }
 }
-for (const part of rendered.supplements ?? []) {
-  if (
-    !positive(part.index) ||
-    part.index < 2 ||
-    typeof part.body !== 'string' ||
-    !part.body.startsWith('# Review Summary\n') ||
-    !part.body.includes(sha) ||
-    !part.body.includes(initial.baseSha) ||
-    !part.body.includes(`/actions/runs/${id}/attempts/${attempt})`)
-  )
-    throw 'Invalid summary volume';
-  const artifact = publish(`pulls/${number}/artifacts/Review%20Summary%20${part.index}`, {
-    type: 'generic',
-    body: part.body,
-    commit_oid: sha,
-  });
-  rendered.bindSummary(part.index, artifact);
-}
-publish(`pulls/${number}/artifacts/Review%20Summary`, { type: 'generic', body: rendered.summary, commit_oid: sha });
+
+deliver(rendered);

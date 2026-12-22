@@ -1007,7 +1007,9 @@ function entryVolumes(s: Snapshot, entry: TourEntry, document: TourDocument): Vo
   return splitPages(
     patchLines(patch),
     (items) => draw(items.map((item) => item.text).join('')),
-    (line) => textPages(line.text, (text) => draw(text, line.kind)),
+    (line) => textPages(line.text, (text) => draw(text, line.kind), s.pageBytes),
+    undefined,
+    s.pageBytes,
   );
 }
 
@@ -1047,6 +1049,7 @@ export function tourVolumes(s: Snapshot): Volume[] {
       (items) => renderTour(s, items.length === entries.length ? undefined : tourParts(items), document),
       (entry) => entryVolumes(s, entry, document),
       (html) => Buffer.byteLength(html) + CROSS_VOLUME_LINK_BYTES * (html.match(/<a href="#tour-(?:stop|station)-/gu)?.length ?? 0),
+      s.pageBytes,
     ),
   );
 }
@@ -1254,7 +1257,11 @@ function withScope(body: string, scope: string): string {
 
 function textVolumes(s: Snapshot, peer: Overlap, part: PathPart, line: string): Volume[] {
   const scope = `本卷是 PR #${peer.number} 在 ${part.path} 的一条超长记录，按 Unicode 拆分后逐段原样列出，各段拼接即原文。`;
-  return textPages(line, (fragment) => withScope(collisionPage(s, [partOverlap(peer, [{ path: part.path, lines: [fragment] }])]), scope));
+  return textPages(
+    line,
+    (fragment) => withScope(collisionPage(s, [partOverlap(peer, [{ path: part.path, lines: [fragment] }])]), scope),
+    s.pageBytes,
+  );
 }
 
 function lineVolumes(s: Snapshot, peer: Overlap, part: PathPart, total: number): Volume[] {
@@ -1264,6 +1271,8 @@ function lineVolumes(s: Snapshot, peer: Overlap, part: PathPart, total: number):
     [...part.lines],
     (lines) => withScope(collisionPage(s, [partOverlap(peer, [{ path: part.path, lines }])]), scope(lines.length)),
     (line) => textVolumes(s, peer, part, line),
+    undefined,
+    s.pageBytes,
   );
 }
 
@@ -1275,6 +1284,8 @@ function peerVolumes(s: Snapshot, peer: Overlap): Volume[] {
     parts,
     (items) => withScope(collisionPage(s, [partOverlap(peer, items)]), scope(items)),
     (part) => lineVolumes(s, peer, part, parts.length),
+    undefined,
+    s.pageBytes,
   );
 }
 
@@ -1283,5 +1294,7 @@ export function collisionPages(s: Snapshot, peers: Overlap[]): Volume[] {
     peers,
     (items) => collisionPage(s, items),
     (peer) => peerVolumes(s, peer),
+    undefined,
+    s.pageBytes,
   );
 }
