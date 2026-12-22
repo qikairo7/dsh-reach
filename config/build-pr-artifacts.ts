@@ -73,7 +73,7 @@ export async function compileRenderer(root = ROOT): Promise<string> {
     if (
       output.length !== 1 ||
       chunk.type !== 'chunk' ||
-      chunk.imports.length ||
+      chunk.imports.join() !== 'node:util' ||
       chunk.dynamicImports.length ||
       chunk.exports.join() !== 'render' ||
       Object.keys(chunk.modules).some((path) => {
@@ -85,7 +85,7 @@ export async function compileRenderer(root = ROOT): Promise<string> {
         );
       })
     )
-      throw new Error('The workflow must use only the native renderer and its pinned PNG decoder');
+      throw new Error('The workflow must use only the native renderer, node:util and its pinned PNG decoder');
     const code = chunk.code.replaceAll('\r\n', '\n');
     const legal = await Promise.all(
       ['scripts/pr-artifacts/LICENSE.github', 'node_modules/pngjs/LICENSE'].map(async (path) =>
@@ -93,7 +93,7 @@ export async function compileRenderer(root = ROOT): Promise<string> {
       ),
     );
     const source = '/*!\n' + legal.join('\n\n') + '\n*/\n' + code;
-    const remaining = code.replace(/\brequire\("(?:util|stream|zlib|assert|buffer)"\)/gu, '');
+    const remaining = code.replace(/\brequire\("(?:node:util|util|stream|zlib|assert|buffer)"\)/gu, '');
     if (/\brequire\s*\(/u.test(remaining) || legal.some((text) => text.includes('*/'))) {
       throw new Error('The trusted bundle loads an unexpected dependency or has invalid license text');
     }

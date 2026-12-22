@@ -136,7 +136,7 @@
 |scripts/module-syntax.ts|SyntaxNode、ParsedModule、ExportEntry、SyntaxEdge、ModuleSyntax、FunctionDefinition、parseModule、exportEntries、memberTail、walk、moduleSyntax、functionDefinitions|scripts/gates-lib.ts|
 |scripts/pr-artifacts/native-behavior.ts|behaviorPage、behaviorPages|scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-shell.ts、scripts/pr-artifacts/native-volumes.ts|
 |scripts/pr-artifacts/native-collect.ts|CheckSnapshot、needsUiSmoke、readChecks、readImages|scripts/pr-artifacts/native-model.ts|
-|scripts/pr-artifacts/native-files.ts|treeFiles、completeSnapshot|scripts/pr-artifacts/native-model.ts|
+|scripts/pr-artifacts/native-files.ts|treeFiles、completeSnapshot、completeSources|scripts/pr-artifacts/native-model.ts|
 |scripts/pr-artifacts/native-model.ts|ChangedFile、Snapshot、Images、Overlap、ReadApi、PageName、ArtifactName、Artifact|（无）|
 |scripts/pr-artifacts/native-plan.ts|needsVisualDiff、artifactPlan、plannedNames|scripts/pr-artifacts/native-model.ts|
 |scripts/pr-artifacts/native-review.ts|expectedArtifacts|scripts/pr-artifacts/native-files.ts、scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-volumes.ts、scripts/pr-artifacts/native.ts|
@@ -190,6 +190,7 @@
 |e2e/contracts/fetch-safety/routing.ts|c341ProbeFetchCapability、c346ProbeTimeoutClassification、c342AutoSearchOrderAndRealtimeShortcuts|e2e/contracts/fetch-safety/harness.ts、src/errors.ts、src/probe.ts、src/providerRunner.ts、src/providers/router.ts|
 |e2e/contracts/fetch-safety/runner.ts|c343RunnerSkipsWeakResultsAndReasons、c619FetchTargetRejectionsDoNotTripBreaker|e2e/contracts/fetch-safety/harness.ts、e2e/contracts/helpers/apply-host.ts、scripts/gates-lib.ts、src/errors.ts、src/providerRunner.ts|
 |e2e/contracts/helpers/apply-host.ts|RegisteredProvider、HostRoute、PluginCredentialFixture、MountPluginOptions、mountPlugin|src/index.ts、src/trust.ts|
+|e2e/contracts/helpers/legacy-pr-artifacts.mjs|render|（无）|
 |e2e/contracts/helpers/provider-fixtures.ts|StubProvider、StubExtra、stubProvider|（无）|
 |e2e/contracts/helpers/ui-cases.ts|checkSettingsProjection、partialKeySave、probeSignals、keySlotCap、englishVerifyReason、editDuringAcceptedSave、editDuringCleanSave、editDuringRefusedSave、editDuringLostSave、editDuringBlockedSave、editSameKeyDuringAcceptedSave、fenceAfterEmptySaveFollowsHostRevision、c632CredentialSaveInFlight、c633CredentialSaveRefusalRecovery|scripts/helpers/client-fixture.ts、src/client/catalog.ts、src/settings.ts|
 |e2e/contracts/provider-contract/cases-a.ts|a2IdentityTriplet、a3AvailabilitySendsNoRequest、a4ReturnShapes、a5SettingsReadLive、a6ExtraEntryPoints、b8ToolRegistryAndCredentialLogs、b9ProviderBoundaries|e2e/contracts/helpers/apply-host.ts、e2e/contracts/provider-contract/fixtures.ts、e2e/contracts/provider-contract/lib.ts、e2e/contracts/provider-contract/respond.ts、src/catalog.ts、src/index.ts、src/providers/tavily.ts|
@@ -213,12 +214,11 @@
 |e2e/oracles/pr-evidence.test.ts|（无）|scripts/helpers/pr-evidence.ts|
 |e2e/oracles/provider-references.test.ts|（无）|src/catalog.ts、src/roles.ts|
 |e2e/pr-artifacts/checks-ui-smoke.test.mjs|（无）|config/build-pr-artifacts.ts|
-|e2e/pr-artifacts/legacy-render.mjs|render|（无）|
-|e2e/pr-artifacts/long-patch.test.mjs|（无）|e2e/pr-artifacts/legacy-render.mjs|
+|e2e/pr-artifacts/long-patch.test.mjs|（无）|e2e/contracts/helpers/legacy-pr-artifacts.mjs|
 |e2e/pr-artifacts/native-behavior.test.mjs|（无）|scripts/pr-artifacts/native-behavior.ts|
 |e2e/pr-artifacts/native-collect.test.mjs|（无）|scripts/pr-artifacts/native-collect.ts|
-|e2e/pr-artifacts/native-files.test.mjs|（无）|scripts/pr-artifacts/native-files.ts|
-|e2e/pr-artifacts/native-interaction.test.mjs|（无）|e2e/pr-artifacts/legacy-render.mjs|
+|e2e/pr-artifacts/native-files.test.mjs|（无）|scripts/pr-artifacts/native-files.ts、scripts/pr-artifacts/native-tour.ts|
+|e2e/pr-artifacts/native-interaction.test.mjs|（无）|e2e/contracts/helpers/legacy-pr-artifacts.mjs|
 |e2e/pr-artifacts/native-plan.test.mjs|（无）|scripts/pr-artifacts/native-plan.ts|
 |e2e/pr-artifacts/native-review.test.mjs|（无）|config/build-pr-artifacts.ts|
 |e2e/pr-artifacts/native-shell.test.mjs|（无）|scripts/pr-artifacts/native-shell.ts|
@@ -226,9 +226,9 @@
 |e2e/pr-artifacts/native-tiles.test.mjs|（无）|scripts/pr-artifacts/native-tiles.ts|
 |e2e/pr-artifacts/native-tour.test.mjs|（无）|scripts/pr-artifacts/native-tour.ts|
 |e2e/pr-artifacts/native-volumes.test.mjs|（无）|scripts/pr-artifacts/native-volumes.ts|
-|e2e/pr-artifacts/preview.test.mjs|（无）|e2e/pr-artifacts/legacy-render.mjs、scripts/pr-artifacts/preview.mjs|
-|e2e/pr-artifacts/render.test.mjs|（无）|e2e/pr-artifacts/legacy-render.mjs|
-|e2e/pr-artifacts/review.test.mjs|（无）|e2e/pr-artifacts/legacy-render.mjs|
+|e2e/pr-artifacts/preview.test.mjs|（无）|e2e/contracts/helpers/legacy-pr-artifacts.mjs、scripts/pr-artifacts/preview.mjs|
+|e2e/pr-artifacts/render.test.mjs|（无）|e2e/contracts/helpers/legacy-pr-artifacts.mjs|
+|e2e/pr-artifacts/review.test.mjs|（无）|e2e/contracts/helpers/legacy-pr-artifacts.mjs|
 |e2e/pr-artifacts/workflow.test.mjs|（无）|config/build-pr-artifacts.ts|
 |e2e/record.ts|recordEnv、recordArgs、recordStartup、main|e2e/lib/harness.ts、e2e/lib/recorder.ts、e2e/lib/run.ts、src/errors.ts|
 |e2e/replay.ts|（无）|e2e/lib/cases.ts、e2e/lib/offline-guard.ts、e2e/lib/recorder.ts、e2e/lib/run.ts|

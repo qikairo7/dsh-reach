@@ -1,3 +1,4 @@
+import { diff } from 'node:util';
 import type { ChangedFile, ReadApi, Snapshot } from './native-model.ts';
 
 type Entry = { sha: string; mode: string; directory: boolean };
@@ -8,7 +9,7 @@ function oid(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{40}$/u.test(value);
 }
 
-export function treeFiles(read: ReadApi, base: string, head: string): ChangedFile[] {
+function compareTrees(read: ReadApi, base: string, head: string) {
   if (!oid(base) || !oid(head)) throw new Error('无效的比较范围');
   const comparison = read('compare/' + base + '...' + head + '?per_page=1');
   if (!record(comparison) || !record(comparison.merge_base_commit) || !oid(comparison.merge_base_commit.sha))
@@ -41,6 +42,11 @@ export function treeFiles(read: ReadApi, base: string, head: string): ChangedFil
     cache.set(sha, result);
     return result;
   }
+  return { entries, common: comparison.merge_base_commit.sha };
+}
+
+export function treeFiles(read: ReadApi, base: string, head: string): ChangedFile[] {
+  const { entries, common } = compareTrees(read, base, head);
   const changes: ChangedFile[] = [];
   function walk(prefix: string, left?: string, right?: string) {
     const before = entries(left),
@@ -63,7 +69,7 @@ export function treeFiles(read: ReadApi, base: string, head: string): ChangedFil
         });
     }
   }
-  walk('', comparison.merge_base_commit.sha, head);
+  walk('', common, head);
   return changes.sort((a, b) => (a.filename < b.filename ? -1 : a.filename > b.filename ? 1 : 0));
 }
 
@@ -75,4 +81,66 @@ export function completeSnapshot(s: Snapshot, read: ReadApi): Snapshot {
   const files = [...s.files, ...remainder];
   if (files.length < s.total) throw new Error('Git 目录未覆盖全部变更');
   return { ...s, files, total: files.length };
+}
+
+function needsSource(file: ChangedFile) {
+  if (file.countsKnown === false) return true;
+  if (!file.additions && !file.deletions) return false;
+  if (!file.patch) return true;
+  let added = 0,
+    removed = 0;
+  for (const line of file.patch.split('\n')) {
+    if (line.startsWith('+')) added++;
+    if (line.startsWith('-')) removed++;
+  }
+  return added !== file.additions || removed !== file.deletions;
+}
+
+function compareText(before: string, after: string) {
+  const rows = (text: string) => text.match(/[^\n]*\n|[^\n]+$/gu) ?? [];
+  const left = rows(before),
+    right = rows(after);
+  const line = (sign: string, text: string) => sign + text + (text.endsWith('\n') ? '' : '\n\\ No newline at end of file\n');
+  if (left.length + right.length <= 5000 && left.length && right.length) {
+    return {
+      kind: 'lines',
+      text: diff(left, right)
+        .map(([op, text]) => line(op === 1 ? '-' : op === -1 ? '+' : ' ', text))
+        .join(''),
+    };
+  }
+  return { kind: 'files', text: left.map((text) => line('-', text)).join('') + right.map((text) => line('+', text)).join('') };
+}
+
+export function completeSources(s: Snapshot, read: ReadApi): Snapshot {
+  if (s.local || !s.files.some(needsSource)) return s;
+  const { entries, common } = compareTrees(read, s.base, s.sha);
+  function source(revision: string, path: string) {
+    let id = revision;
+    const segments = path.split('/');
+    for (const [index, segment] of segments.entries()) {
+      const node = entries(id).get(segment);
+      const directory = index < segments.length - 1;
+      if (!node || node.directory !== directory) throw new Error('无法核对文件路径');
+      if (node.mode === '160000') return 'Subproject commit ' + node.sha + '\n';
+      id = node.sha;
+    }
+    const blob = read('git/blobs/' + id);
+    if (!record(blob) || blob.sha !== id || blob.encoding !== 'base64' || typeof blob.content !== 'string')
+      throw new Error('无法核对文件内容');
+    const encoded = blob.content.replaceAll('\n', '').replaceAll('\r', '');
+    const data = Buffer.from(encoded, 'base64');
+    if (data.length !== blob.size || data.toString('base64') !== encoded) throw new Error('文件内容不完整');
+    const value = data.toString('utf8');
+    return value.includes('\0') || !data.equals(Buffer.from(value, 'utf8')) ? undefined : value;
+  }
+  const files = s.files.map((file) => {
+    if (!needsSource(file)) return file;
+    const before = file.status === 'added' ? '' : source(common, file.previous_filename ?? file.filename);
+    const after = file.status === 'removed' ? '' : source(s.sha, file.filename);
+    if (before === undefined || after === undefined) return { ...file, patch: undefined };
+    const result = compareText(before, after);
+    return { ...file, patch: undefined, comparison: { base: common, text: result.text, paired: result.kind === 'files' } };
+  });
+  return { ...s, files };
 }

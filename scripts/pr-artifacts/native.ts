@@ -1,4 +1,4 @@
-import { completeSnapshot, treeFiles } from './native-files.ts';
+import { completeSnapshot, completeSources, treeFiles } from './native-files.ts';
 import { imageTiles } from './native-tiles.ts';
 import { volumes, type Volume } from './native-volumes.ts';
 import { behaviorPages } from './native-behavior.ts';
@@ -35,7 +35,7 @@ export function render(
   return volumes(s, summary, {
     visual: plan.visual ? visualVolumes(s, read) : undefined,
     behavior: plan.behavior ? behaviorPages(s) : undefined,
-    tour: plan.tour ? tourVolumes(s) : undefined,
+    tour: plan.tour ? tourVolumes(completeSources(s, read)) : undefined,
     collision: plan.collision ? collisionPages(s, peers) : undefined,
   });
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completeSnapshot, treeFiles } from '../../scripts/pr-artifacts/native-files.ts';
+import { tourVolumes } from '../../scripts/pr-artifacts/native-tour.ts';
+import { completeSnapshot, completeSources, treeFiles } from '../../scripts/pr-artifacts/native-files.ts';
 const sha = (value) => value.repeat(40);
 const base = sha('a'),
   head = sha('b'),
@@ -34,4 +35,60 @@ test('files beyond the REST PR limit are restored relative to the merge base, wi
   assert.throws(() => treeFiles((path) => ({ ...read(path), truncated: true }), base, head), /目录/u);
   assert.throws(() => completeSnapshot({ files, total: 3003, base, sha: head }, read), /未覆盖/u);
   assert.throws(() => completeSnapshot({ files: [], total: 1, base, sha: head }, read), /不完整/u);
+});
+
+test('large renamed files keep the full old and new text in successive volumes without a name from the network becoming an endpoint', () => {
+  const name = 'a?ref=tag#file.ts';
+  const first = '旧行\n'.repeat(5500),
+    second = '新行\n'.repeat(5500) + '首' + '汉😀'.repeat(305000) + '尾\n';
+  const file = { filename: 'src/' + name, previous_filename: 'old.ts', status: 'renamed', additions: 5501, deletions: 5500 };
+  const snapshot = {
+    repo: 'test/repo',
+    number: 41,
+    files: [file],
+    total: 1,
+    base,
+    sha: head,
+    runId: 1,
+    attempt: 1,
+    body: '',
+    title: '',
+    target: 'main',
+  };
+  const replies = new Map([['compare/' + base + '...' + head + '?per_page=1', { merge_base_commit: { sha: common } }]]);
+  for (const [id, children] of [
+    [common, [tree('old.ts', sha('1'), 'blob')]],
+    [head, [tree('src', sub)]],
+    [sub, [tree(name, sha('2'), 'blob')]],
+  ]) {
+    replies.set('git/trees/' + id, { sha: id, tree: children, truncated: false });
+  }
+  for (const [digit, text] of [
+    ['1', first],
+    ['2', second],
+  ]) {
+    replies.set('git/blobs/' + sha(digit), {
+      sha: sha(digit),
+      size: Buffer.byteLength(text),
+      encoding: 'base64',
+      content: Buffer.from(text).toString('base64'),
+    });
+  }
+  const fetch = (path) => {
+    assert.ok(replies.has(path));
+    return replies.get(path);
+  };
+  const restored = completeSources(snapshot, fetch);
+  const parts = tourVolumes(restored);
+  assert.ok(parts.length > 1);
+  assert.ok(parts.every((p) => Buffer.byteLength(p.body) <= 1_900_000 && p.body.includes('共同基线') && !p.body.includes('\ufffd')));
+  const rows = parts
+    .flatMap((p) => [...p.body.matchAll(/<span class="diff-line diff-\w+">([\s\S]*?)<\/span>/gu)].map((m) => m[1]))
+    .join('');
+  assert.ok(rows === '-旧行\n'.repeat(5500) + '+新行\n'.repeat(5500) + '+首' + '汉😀'.repeat(305000) + '尾\n');
+  assert.ok(parts[0].body.includes('/blob/' + common + '/old.ts'));
+  assert.equal(completeSources({ ...snapshot, local: true }, () => assert.fail()).files[0], file);
+  const last = replies.get('git/blobs/' + sha('2'));
+  last.size++;
+  assert.throws(() => completeSources(snapshot, fetch), /文件内容不完整/u);
 });

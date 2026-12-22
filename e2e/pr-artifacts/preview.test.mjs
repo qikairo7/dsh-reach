@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { collectPreviewInput, main, runPreview } from '../../scripts/pr-artifacts/preview.mjs';
-import { render } from './legacy-render.mjs';
+import { render } from '../contracts/helpers/legacy-pr-artifacts.mjs';
 
 function runGit(repoDirectory, args) {
   return execFileSync('git', ['-C', repoDirectory, ...args], {

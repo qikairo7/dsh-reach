@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
-import { render } from './legacy-render.mjs';
+import { render } from '../contracts/helpers/legacy-pr-artifacts.mjs';
 
 const SHA = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);

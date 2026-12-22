@@ -6,6 +6,7 @@ export interface ChangedFile {
   deletions: number;
   countsKnown?: false;
   patch?: string;
+  comparison?: { base: string; text: string; paired: boolean };
 }
 
 export interface Snapshot {

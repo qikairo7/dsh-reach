@@ -458,3 +458,42 @@ test('reader refuses excluded, stale, mixed, incomplete and untrusted evidence',
     await review(copy, expected);
   }
 });
+
+test('missing or incomplete patches are rebuilt from both committed files, with the same evidence on readback', async () => {
+  for (const partial of [undefined, '@@ -1 +1 @@\n-old\n+new']) {
+    const data = fixture(['routes.ts']);
+    const target = data[path + '/files?per_page=100&page=1'][0];
+    target.patch = partial;
+    const common = 'd'.repeat(40);
+    data['compare/' + base + '...' + sha + '?per_page=1'] = { merge_base_commit: { sha: common } };
+    for (const [revision, digit, content] of [
+      [common, 'e', 'one\nold\ntwo\n'],
+      [sha, 'f', 'one\nnew <script> & 末尾'],
+    ]) {
+      const oid = digit.repeat(40);
+      data['git/trees/' + revision] = {
+        sha: revision,
+        truncated: false,
+        tree: [{ path: 'routes.ts', sha: oid, type: 'blob', mode: '100644' }],
+      };
+      data['git/blobs/' + oid] = {
+        sha: oid,
+        size: Buffer.byteLength(content),
+        encoding: 'base64',
+        content: Buffer.from(content).toString('base64'),
+      };
+    }
+    const { writes } = publish(data);
+    const html = writes.find((x) => x.name === 'Code Tour').body;
+    assert.ok(
+      html.includes('共同基线') && html.includes('-old') && html.includes('-two') && html.includes('+new &lt;script&gt; &amp; 末尾'),
+    );
+    assert.ok(html.includes('No newline at end of file'));
+    assert.ok(!html.includes('>上游提供的 patch，完整列出。'));
+    assert.deepEqual((await review(data)).files, ['routes.ts']);
+    const blob = data['git/blobs/' + 'f'.repeat(40)];
+    blob.sha = 'd'.repeat(40);
+    await review(data, /文件内容/u);
+    assert.throws(() => publish(data), /文件内容/u);
+  }
+});

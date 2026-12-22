@@ -823,15 +823,21 @@ function diffLine(text: string, kind: PatchKind): string {
   return `<span class="diff-line diff-${kind}">${escapeHtml(text)}</span>`;
 }
 
-function patchMarkup(patch: string | undefined, split = false, forcedKind?: PatchKind): string {
+function patchMarkup(patch: string | undefined, split = false, forcedKind?: PatchKind, comparison?: ChangedFile['comparison']): string {
   if (patch === undefined) return '<p class="source">未提供 patch，不生成补丁正文。</p>';
-  if (patch === '') return '<p class="source">上游提供的 patch 为空。</p>';
+  if (patch === '') return comparison ? '<p class="source">两份文件的正文相同。</p>' : '<p class="source">上游提供的 patch 为空。</p>';
   const content = forcedKind
     ? diffLine(patch, forcedKind)
     : patchLines(patch)
         .map((line) => diffLine(line.text, line.kind))
         .join('');
-  const note = split ? 'patch 连续分卷，以下为本卷对应的完整原文片段。' : '上游提供的 patch，完整列出。';
+  const note = comparison
+    ? '按共同基线和当前提交的完整文件' +
+      (comparison.paired ? '分别列出修改前（−）和修改后（+）的全文。' : '逐行对照，保留未修改行。') +
+      (split ? '本卷接续前后文。' : '')
+    : split
+      ? 'patch 连续分卷，以下为本卷对应的完整原文片段。'
+      : '上游提供的 patch，完整列出。';
   return `<div class="patch-wrap"><p class="source">${note}</p><pre class="diff" data-patch="${split ? 'volume' : 'full'}"><code>${content}</code></pre></div>`;
 }
 
@@ -848,7 +854,7 @@ function stopMarkup(
   const anchor = hunks.length > 0 ? `#L${Math.max(1, hunks[0].newStart)}` : '';
   const basePath = file.status === 'renamed' && file.previous_filename ? file.previous_filename : file.filename;
   const headLink = file.status === 'removed' ? undefined : blobUrl(repo, sha, file.filename, anchor);
-  const baseLink = file.status === 'added' ? undefined : blobUrl(repo, base, basePath);
+  const baseLink = file.status === 'added' ? undefined : blobUrl(repo, file.comparison?.base ?? base, basePath);
   const sourceParts = [
     headLink ? `<a href="${headLink}" target="_blank" rel="noreferrer">当前源码</a>` : '',
     baseLink ? `<a href="${baseLink}" target="_blank" rel="noreferrer">基线源码</a>` : '',
@@ -860,7 +866,11 @@ function stopMarkup(
     stop.test ? '<span class="chip chip--green">测试</span>' : `<span class="chip">${escapeHtml(statusLabel(file.status))}</span>`,
     file.status === 'removed' ? '<span class="chip chip--amber">删除</span>' : '',
     file.status === 'renamed' ? '<span class="chip chip--amber">重命名</span>' : '',
-    file.patch === undefined ? '<span class="chip chip--amber">未提供 patch</span>' : '',
+    file.comparison
+      ? '<span class="chip">文件对照</span>'
+      : file.patch === undefined
+        ? '<span class="chip chip--amber">未提供 patch</span>'
+        : '',
     counts,
   ].filter(Boolean);
   const previous = file.status === 'renamed' && file.previous_filename ? file.previous_filename : '';
@@ -873,7 +883,7 @@ function stopMarkup(
         .join('、')}</p>`
     : '';
   const view = stop.patchView;
-  const patch = patchMarkup(view ? view.text : file.patch, view?.split === true, view?.kind);
+  const patch = patchMarkup(view ? view.text : (file.comparison?.text ?? file.patch), view?.split === true, view?.kind, file.comparison);
   return `<details class="stop${stop.watch ? ' watch' : ''}" id="tour-stop-${stop.number}" data-path="${escapeHtml(file.filename)}" data-status="${escapeHtml(file.status)}"><summary class="stop-title"><strong>${stop.number}. <code>${escapeHtml(file.filename)}</code></strong>${chips.join('')}</summary><div class="stop-body"><p class="source">${source}</p>${rename}${links}${patch}<label class="reviewed"><input type="checkbox" data-tour-check>已核对</label></div></details>`;
 }
 
@@ -976,7 +986,7 @@ function renderTour(s: Snapshot, parts?: readonly TourPart[], document?: TourDoc
 }
 
 function entryVolumes(s: Snapshot, entry: TourEntry, document: TourDocument): Volume[] {
-  const patch = entry.stop.file.patch;
+  const patch = entry.stop.file.comparison?.text ?? entry.stop.file.patch;
   if (!patch) return [{ body: renderTour(s, tourParts([entry]), document) }];
   const draw = (text: string, kind?: PatchKind) =>
     renderTour(s, tourParts([{ ...entry, stop: { ...entry.stop, patchView: { text, split: true, kind } } }]), document);
