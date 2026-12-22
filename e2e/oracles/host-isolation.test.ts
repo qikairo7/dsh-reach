@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, test } from 'vitest';
+import { afterAll, describe, expect, test, vi } from 'vitest';
 import {
   ARTIFACT_ROOT,
   inspectHostShadowing,
@@ -145,7 +145,7 @@ function makeFixture(options: FixtureOptions = {}): Fixture {
     ...process.env,
     DSH_PROFILE_DIR: profileDir,
     PLUGIN_NAME: PLUGIN_NAME,
-    ...(options.probeFailure ? { FIXTURE_PROBE_FAIL: '1' } : {}),
+    FIXTURE_PROBE_FAIL: options.probeFailure ? '1' : '0',
   };
   return {
     root,
@@ -287,6 +287,23 @@ describe('npm host isolation', () => {
       expect(result.message).not.toContain(fixture.profileDir);
     } finally {
       await cleanup(fixture);
+    }
+  });
+
+  test('fixture env overrides a polluted FIXTURE_PROBE_FAIL value', async () => {
+    vi.stubEnv('FIXTURE_PROBE_FAIL', '1');
+    try {
+      const fixture = makeFixture({ oldVersion: '0.6.0' });
+      try {
+        expect(fixture.env.FIXTURE_PROBE_FAIL).toBe('0');
+        const result = await prepareDshHost(fixture.dsh, PLUGIN_NAME, fixture.run, fixture.env);
+        if (!result.ok) throw new Error(result.message);
+        expect(result.host.anchor).toBe('isolated');
+      } finally {
+        await cleanup(fixture);
+      }
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 
