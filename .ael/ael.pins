@@ -9,8 +9,8 @@
     },
     "invariant.cloud_fetch_private_isolation": {
       "verifier_files": {
-        "e2e/oracles/anysearch-private-matrix.test.ts": {
-          "content_hash": "59d72a6bc0082ecf9efea4a53e8a90d0c306295f0a1a87a0e0c84c11eebdad17"
+        "e2e/contracts/check-cloud-fetch-private-isolation.ts": {
+          "content_hash": "01d66a4fa2195b993f5a0ceb181f941a9ec34ddd740bd18c67a23870d5af7057"
         }
       }
     },

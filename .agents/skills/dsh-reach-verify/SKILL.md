@@ -10,7 +10,7 @@ description: "核对 DSH-Reach 文档承诺与实现、验证修复、设计 age
 ## 验证分支
 
 - agent E2E：用户目标写入 `tests/*.e2e.ts`，`agent.act` 只执行目标，`screen` 与浏览器断言核对结果。`pnpm e2e` 在隔离宿主运行；`pnpm e2e:ci` 是无模型严格回放，缺录制、过期、跳过或真实模型调用都必须失败。chrome-devtools MCP 用于 a11y、网络、脚本和截图取证。复杂设计先审，完成后由未参与实现的 agent 独立运行验收。
-- 旧回放与规格：`pnpm e2e:replay` 是旧严格离线回放，只作兼容证据。`pnpm test:oracles` 暂保留，迁移另单处理；Oracle 与 Lean 分支继续保留。
+- 旧回放与规格：`pnpm e2e:replay` 是旧严格离线回放，只作兼容证据。确定性行为与安全反例通过 `pnpm check:invariants` 从公开入口验证，TLA-ts 与 Lean 证明按对应命令单独运行。
 - 专项风险：安全、费用、隐私、权限、CI 和发布另做专项核对，不用 agent E2E、旧回放或静态检查替代。
 
 ## 按风险补证据

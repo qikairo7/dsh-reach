@@ -3348,8 +3348,10 @@ const CASES: Case[] = [
       if (manifest.scripts?.quick !== 'pnpm check:types && pnpm lint')
         throw new Error('package quick must stay a focused type-check and lint command');
       const checkScript = manifest.scripts?.check;
-      if (typeof checkScript !== 'string' || !checkScript.split(' && ').includes('node --test e2e/pr-artifacts/*.test.mjs'))
-        throw new Error('package check must run node --test e2e/pr-artifacts/*.test.mjs as its own gate');
+      if (typeof checkScript !== 'string' || !checkScript.split(' && ').includes('pnpm check:invariants'))
+        throw new Error('package check must run pnpm check:invariants as its own gate');
+      if (/node --test|test:oracles|vitest/u.test(checkScript))
+        throw new Error('package check must not retain the retired unit-test runners');
       if (Object.hasOwn(manifest.scripts ?? {}, 'check:compat')) throw new Error('the duplicate compatibility entry must stay removed');
       const results = await workflowAudit;
       for (const result of results) {

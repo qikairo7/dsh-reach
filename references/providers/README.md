@@ -1,6 +1,6 @@
 # Provider reference schema
 
-Each provider reference is an external-source index. Runtime behavior and tests remain authoritative. The machine-checked schema lives in `e2e/oracles/provider-references.test.ts`.
+Each provider reference is an external-source index. Runtime behavior and tests remain authoritative. The machine-checked schema lives in `scripts/check-provider-references.ts`.
 
 Required provider references:
 

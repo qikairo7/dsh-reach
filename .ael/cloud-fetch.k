@@ -26,7 +26,7 @@ impl.Bind(ref.component("cloud_fetch_guard")) {
 
 impl.Bind(ref.invariant("cloud_fetch_private_isolation")) {
     verified_by = [
-        impl.file("e2e/oracles/anysearch-private-matrix.test.ts", purpose = "C585 checks AnySearch requests and outcomes for public and loopback IPs across all combinations of anysearchFetchEnabled and DSH_WEB_HTTP_ALLOW_PRIVATE. It accepts a missing or empty data.url and requires each nonempty echo to be equivalent to the original HTTP(S) URL.")
+        impl.file("e2e/contracts/check-cloud-fetch-private-isolation.ts", purpose = "Runs the public cloud-fetch isolation behavior across enabled services and direct HTTP debugging, rejecting private targets and private or mismatched result URLs before dispatch.")
     ]
     unverified = [
         impl.Gap { reason = "AnySearch data.url echoes the request URL and cannot reveal the final redirect target. TinyFish C588 separately checks a simulated final_url through auto. Real redirects to private addresses, private DNS answers and host integration for other providers remain unverified." }

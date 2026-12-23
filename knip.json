@@ -19,8 +19,7 @@
     "scripts/e2e-*.ts",
     "tests/**/*.e2e.ts",
     "e2e/*.ts",
-    "e2e/contracts/check-*.ts",
-    "e2e/oracles/**/*.test.ts"
+    "e2e/contracts/check-*.ts"
   ],
   "project": ["src/**/*.ts", "scripts/**/*.ts", "e2e/**/*.ts", "tests/**/*.ts", "config/**/*.ts"],
   "includeEntryExports": true,
