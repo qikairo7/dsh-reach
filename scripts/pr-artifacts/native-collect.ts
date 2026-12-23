@@ -34,11 +34,10 @@ const CODEQL_APP = 'github-advanced-security';
 const CODEQL_APP_ID = 57789;
 const CHECK = 'check';
 const UI_SMOKE = 'ui-smoke';
-const AGENT_E2E = 'agent-e2e';
 const ANALYZE_ACTIONS = 'Analyze (actions)';
 const ANALYZE_TYPESCRIPT = 'Analyze (javascript-typescript)';
 const CODEQL = 'CodeQL';
-const KNOWN_CHECKS = new Set([CHECK, UI_SMOKE, AGENT_E2E, ANALYZE_ACTIONS, ANALYZE_TYPESCRIPT, CODEQL]);
+const KNOWN_CHECKS = new Set([CHECK, UI_SMOKE, ANALYZE_ACTIONS, ANALYZE_TYPESCRIPT, CODEQL]);
 const STATUSES = new Set(['queued', 'in_progress', 'completed', 'waiting', 'requested', 'pending']);
 const CONCLUSIONS = new Set([
   'success',
@@ -235,7 +234,6 @@ function checkRows(snapshot: Snapshot, selected: Map<string, CheckCandidate>): C
   const includeUiSmoke = needsUiSmoke(snapshot) || selected.has(`${UI_SMOKE}\u0000${ACTION_APP}`);
   const names = [CHECK];
   if (includeUiSmoke) names.push(UI_SMOKE);
-  names.push(AGENT_E2E);
   names.push(ANALYZE_ACTIONS, ANALYZE_TYPESCRIPT, CODEQL);
   return names.map((name) => {
     const app = name === CODEQL ? CODEQL_APP : ACTION_APP;

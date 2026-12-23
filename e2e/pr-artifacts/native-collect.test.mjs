@@ -77,7 +77,6 @@ function successRows() {
   return [
     checkRun(),
     actionCheck('ui-smoke', 101, 500),
-    actionCheck('agent-e2e', 105, 423),
     actionCheck('Analyze (actions)', 102, 600),
     actionCheck('Analyze (javascript-typescript)', 103, 600),
     codeqlCheck(),
@@ -189,7 +188,7 @@ test('readChecks accepts real check-run fields and preserves validated details U
   assert.equal(result.complete, true);
   assert.deepEqual(
     result.rows.map((row) => row.name),
-    ['check', 'ui-smoke', 'agent-e2e', 'Analyze (actions)', 'Analyze (javascript-typescript)', 'CodeQL'],
+    ['check', 'ui-smoke', 'Analyze (actions)', 'Analyze (javascript-typescript)', 'CodeQL'],
   );
   assert.deepEqual(
     result.rows.map((row) => row.url),
@@ -244,17 +243,6 @@ test('readChecks validates the real projection and keeps only the latest success
       status: 'completed',
       conclusion: 'success',
       id: 157610309991,
-    },
-    {
-      name: 'agent-e2e',
-      app: { slug: 'github-actions', id: 15368 },
-      head_sha: realSha,
-      run_id: null,
-      run_attempt: null,
-      details_url: 'https://github.com/qikairo7/dsh-reach/actions/runs/51047323178/job/157610304205',
-      status: 'completed',
-      conclusion: 'success',
-      id: 157610304205,
     },
     {
       name: 'Analyze (actions)',
@@ -376,7 +364,7 @@ test('readChecks rejects partial responses without waiting', () => {
 });
 
 function pagedSuccessRows() {
-  const filler = Array.from({ length: 143 }, (_, index) => ({
+  const filler = Array.from({ length: 144 }, (_, index) => ({
     id: 1000 + index,
     name: 'other',
     app: { slug: 'github-actions', id: 15368 },
