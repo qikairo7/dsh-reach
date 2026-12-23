@@ -9,7 +9,13 @@ const windowsPath = /[A-Za-z]:\\[^\s"<>]+/gu;
 const posixPath = /(?:\/tmp\/|\/home\/|\/Users\/|\/var\/folders\/)[^\s"<>]+/gu;
 
 async function files(directory: string): Promise<string[]> {
-  const info = await stat(directory);
+  let info: Awaited<ReturnType<typeof stat>>;
+  try {
+    info = await stat(directory);
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return [];
+    throw error;
+  }
   if (info.isFile()) return extensions.has(extname(directory)) ? [directory] : [];
   const entries = await readdir(directory, { withFileTypes: true });
   const nested = await Promise.all(
