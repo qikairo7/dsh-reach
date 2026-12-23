@@ -10,7 +10,7 @@ import { render } from '../contracts/helpers/legacy-pr-artifacts.mjs';
 const SHA = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
 const REPO = 'qikairo7/dsh-reach';
-const CLI = fileURLToPath(new URL('../../scripts/pr-artifacts/review.mjs', import.meta.url));
+const CLI = fileURLToPath(new URL('../../scripts/pr-artifacts/review.ts', import.meta.url));
 const PR4_CHECK_BODY = `## 01. Checks
 
 [查看第 1 次运行](https://github.com/qikairo7/dsh-reach/actions/runs/50193766762/attempts/1) · 通过
@@ -159,7 +159,7 @@ async function invoke({ responses = fixture(), args = ['42', '--legacy'], hook, 
 }
 `,
   );
-  const script = join(directory, 'review.mjs');
+  const script = join(directory, 'review.ts');
   await writeFile(
     script,
     source.replace('const RUN_GH = ghGet;', `const RUN_GH = (await import(${JSON.stringify(pathToFileURL(hookPath).href)})).runGh;`),
@@ -208,7 +208,7 @@ export function execFileSync(command, args, options = {}) {
 }
 `,
   );
-  const scriptPath = join(directory, 'review.mjs');
+  const scriptPath = join(directory, 'review.ts');
   const source = (await readFile(CLI, 'utf8'))
     .replace(
       "import { execFileSync } from 'node:child_process';",
@@ -684,6 +684,6 @@ test('CLI requires one positive PR number, optionally in historical mode', async
     const result = await invoke({ args });
     assert.notEqual(result.exitCode, 0, JSON.stringify(args));
     assert.equal(result.stdout, '');
-    assert.match(result.stderr, /用法|拒审/u);
+    assert.match(result.stderr, /用法：node scripts\/pr-artifacts\/review\.ts PR号/u);
   }
 });

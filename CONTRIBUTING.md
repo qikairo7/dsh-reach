@@ -29,6 +29,20 @@ pnpm check
 
 版本发布以根 `package.json` 的 `version` 为版本源。每次准备发布前，先把 `package.json` 的 `version` 更新到 release preview 计算出的版本。持续集成会校验版本源，版本落后或偏离计划版本都会失败。发布工作流只校验版本源，不会回写 `package.json`。
 
+### 联网评测
+
+`pnpm quality:live` 需要 `--live` 和一个尚不存在的输出目录。评测会发送公开问题和网址，默认读取当前工作树的 `.env`，可能产生费用。可以用 `--env-file <路径>` 指定本机已有的凭据文件。使用 `--public` 时不读取账户凭据，不能同时传入 `--env-file`。
+
+```bash
+pnpm quality:live --live --public --out tmp/quality-public
+pnpm quality:live --live --all --out tmp/quality-providers
+pnpm quality:live --live --all --routes fast,auto,quality --follow --out tmp/quality-routes
+```
+
+默认运行少量样本。要选题，用 `--cases` 传入逗号分隔的样本编号，省略 `--all`。快速和自动搜索搭配快速抓取，质量搜索搭配干净抓取。可分别指定 `--fallbacks 0`、`--fallbacks 1` 和 `--fallbacks 5` 比较快速回退。搜索会按默认策略读取部分正文，`--follow` 还会从候选结果中选择符合预期的原文进行核对。
+
+每轮在本地保存配置、脱敏观察和报告。搜索时延和请求数包含正文增强。用量按服务商实际回传的每笔记录汇总。请求都没有回传用量时，才从单个结果补记一笔。没有回传的费用保留为未知。核对报告时要区分未就绪、限流、失败和没有候选。关键词匹配无法单独确认语义和时效。
+
 ### 按工单交付
 
 先核对现状，再把需要维护者决定的行为、文案、交互和技术取舍集中确认一次。把确认结果写进[开发工单](.github/ISSUE_TEMPLATE/delivery.md)。有多项独立结果时按用户能验收的行为拆分，只标实际阻塞关系。复用已有规格，避免重复写同一份需求。
@@ -109,8 +123,10 @@ PR 必过检查在安装候选依赖前，从目标分支的固定提交构建�
 用真实 Git 提交生成本地预览。可省略 `--body`，需要查看截图和行为对照时传入 PR 正文。离线预览不查询线上检查或在办 PR。
 
 ```bash
-node scripts/pr-artifacts/preview.mjs --base <baseSHA> --head <headSHA> --out <空目录> --body <正文文件>
+node scripts/pr-artifacts/preview.ts --base <baseSHA> --head <headSHA> --out <空目录> --body <正文文件>
 ```
+
+追加 `--quality <observations.jsonl>` 可在本地生成 `quality.html`。预览分块读取全部观察记录，只显示汇总。它不会调用服务商或上传观察数据。若有记录损坏，命令会指出失败，不会留下部分报告。
 
 长清单、场景和补丁自动分卷。GitHub 省略文本补丁或返回的增删行数不符时，代码导览会读取共同基线与当前提交的文件，逐行对照。大文件也可以分卷查看两份全文。二进制文件提供原件链接。单张对照图过大时按原始像素范围分区，前后图始终使用相同区域。从摘要目录进入各卷，核对完整范围、最后一项和原图。缺少任一必需卷都不能通过复核。
 
@@ -120,7 +136,7 @@ node scripts/pr-artifacts/preview.mjs --base <baseSHA> --head <headSHA> --out <�
 
 ```bash
 git diff --name-status <baseSHA>...<headSHA>
-node scripts/pr-artifacts/review.mjs PR号
+node scripts/pr-artifacts/review.ts PR号
 ```
 
 代码审查由独立子代理负责。对照 `git diff --name-status <baseSHA>...<headSHA>` 逐项核实审查记录覆盖，另核对截图、生成文件、删除项和忽略的说明文档。由未参与实现的人独立复核工单、反例、实际操作和证据。记录偏差所在文件与行号。

@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import {
   closeSync,
   existsSync,
@@ -17,9 +17,15 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { loadQualityObservations, renderQualityPage } from './quality.ts';
+import type { ChangedFile, Overlap, ReadApi, Snapshot } from './native-model.ts';
+import type { PageKey } from './native-volumes.ts';
+
 const COMMAND_OUTPUT_LIMIT = 1024 * 1024;
 const PNG_OUTPUT_LIMIT = 100 * 1024 * 1024;
-const ARTIFACTS = new Map([
+const CHUNK_SIZE = 64 * 1024;
+type PreviewKey = PageKey | 'summary';
+const ARTIFACTS = new Map<PreviewKey, string>([
   ['summary', 'review-summary.md'],
   ['visual', 'visual-diff.html'],
   ['behavior', 'behavior-diff.html'],
@@ -28,9 +34,67 @@ const ARTIFACTS = new Map([
 ]);
 const PART_PATTERN =
   /^(?:(?:visual-diff|behavior-diff|code-tour|pr-collision-detector)-(?:[2-9]\d*|1\d+)\.html|review-summary-(?:[2-9]\d*|1\d+)\.md)$/u;
-const CHUNK_SIZE = 64 * 1024;
 
-function git(cwd, args, maxBuffer = COMMAND_OUTPUT_LIMIT, overflowMessage = 'Git output exceeds 1 MiB') {
+type GitChange = {
+  filename: string;
+  previous?: string;
+  code: string;
+};
+
+type FileCounts = {
+  additions: number;
+  deletions: number;
+};
+
+type PreviewInput = Pick<Snapshot, 'repo' | 'number' | 'sha' | 'base' | 'files' | 'total' | 'runId' | 'attempt'>;
+type PreviewSnapshot = PreviewInput & Partial<Pick<Snapshot, 'title' | 'body' | 'target' | 'checks' | 'conclusion' | 'local'>>;
+type NativeOutput = ReturnType<(typeof import('./native.ts'))['render']>;
+
+type PreviewResult = {
+  readonly input: PreviewSnapshot;
+  readonly qualityPath?: string;
+  readonly [key: string]: string | PreviewSnapshot | undefined;
+};
+
+type LegacyOutput = {
+  demo: string;
+  tour: string;
+};
+
+type LegacyRenderer = (input: PreviewInput) => LegacyOutput | Promise<LegacyOutput>;
+
+type CollectPreviewInputOptions = {
+  cwd?: string;
+  base?: string;
+  head?: string;
+  repo?: string;
+  deferPatches?: boolean;
+};
+
+type RunPreviewOptions = CollectPreviewInputOptions & {
+  out?: string;
+  body?: string;
+  quality?: string;
+  peers?: Overlap[];
+  render?: LegacyRenderer;
+};
+
+type PreviewArguments = {
+  out?: string;
+  base?: string;
+  head?: string;
+  repo?: string;
+  body?: string;
+  quality?: string;
+};
+
+type OutputFile = {
+  key: string;
+  filename: string;
+  content: string;
+};
+
+function git(cwd: string, args: readonly string[], maxBuffer = COMMAND_OUTPUT_LIMIT, overflowMessage = 'Git output exceeds 1 MiB'): string {
   try {
     return execFileSync('git', ['-C', cwd, ...args], {
       encoding: 'utf8',
@@ -38,18 +102,18 @@ function git(cwd, args, maxBuffer = COMMAND_OUTPUT_LIMIT, overflowMessage = 'Git
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (error) {
-    if (error?.code === 'ENOBUFS') throw new Error(overflowMessage);
+    if (error instanceof Error && 'code' in error && error.code === 'ENOBUFS') throw new Error(overflowMessage);
     throw error;
   }
 }
 
-function withGitOutput(cwd, args, consume) {
+function withGitOutput(cwd: string, args: readonly string[], consume: (chunk: Buffer) => void): void {
   const directory = mkdtempSync(join(tmpdir(), 'dsh-reach-preview-'));
   const stdoutPath = join(directory, 'stdout');
   const stderrPath = join(directory, 'stderr');
   const stdoutDescriptor = openSync(stdoutPath, 'wx');
   const stderrDescriptor = openSync(stderrPath, 'wx');
-  let result;
+  let result: SpawnSyncReturns<Buffer>;
   try {
     result = spawnSync('git', ['-C', cwd, ...args], {
       stdio: ['ignore', stdoutDescriptor, stderrDescriptor],
@@ -80,7 +144,7 @@ function withGitOutput(cwd, args, consume) {
   }
 }
 
-function readGitText(cwd, args) {
+function readGitText(cwd: string, args: readonly string[]): string {
   const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
   let text = '';
   withGitOutput(cwd, args, (chunk) => {
@@ -89,8 +153,8 @@ function readGitText(cwd, args) {
   return text + decoder.decode();
 }
 
-function readNulRecords(cwd, args) {
-  const records = [];
+function readNulRecords(cwd: string, args: readonly string[]): string[] {
+  const records: string[] = [];
   let pending = Buffer.alloc(0);
   withGitOutput(cwd, args, (chunk) => {
     const data = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
@@ -107,23 +171,24 @@ function readNulRecords(cwd, args) {
   return records;
 }
 
-function gitBlob(cwd, object) {
+function gitBlob(cwd: string, object: string): Buffer {
   const size = Number(git(cwd, ['cat-file', '-s', object], 1024 * 1024, 'Git object size exceeds 1 MiB').trim());
-  if (!Number.isSafeInteger(size) || size < 0 || size > PNG_OUTPUT_LIMIT)
+  if (!Number.isSafeInteger(size) || size < 0 || size > PNG_OUTPUT_LIMIT) {
     throw new Error('Local image exceeds the 100 MiB repository PNG limit');
+  }
   return execFileSync('git', ['-C', cwd, 'cat-file', 'blob', object], {
     maxBuffer: size + 1,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
 
-function resolveCommit(cwd, revision) {
+function resolveCommit(cwd: string, revision: string): string {
   const sha = git(cwd, ['rev-parse', '--verify', '--end-of-options', `${revision}^{commit}`]).trim();
   if (!/^[0-9a-f]{40}$/u.test(sha)) throw new Error(`Git did not resolve ${revision} to a full commit SHA`);
   return sha;
 }
 
-function parseRepository(value) {
+function parseRepository(value: string): string {
   const match = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u.exec(value);
   if (!match || match[1] === '.' || match[1] === '..' || match[2] === '.' || match[2] === '..') {
     throw new Error('--repo must be an owner/name GitHub repository');
@@ -131,9 +196,9 @@ function parseRepository(value) {
   return `${match[1]}/${match[2]}`;
 }
 
-function repositoryFromOrigin(cwd, explicitRepo) {
+function repositoryFromOrigin(cwd: string, explicitRepo: string | undefined): string {
   if (explicitRepo !== undefined) return parseRepository(explicitRepo);
-  let origin;
+  let origin: string;
   try {
     origin = git(cwd, ['remote', 'get-url', 'origin']).trim();
   } catch {
@@ -144,8 +209,8 @@ function repositoryFromOrigin(cwd, explicitRepo) {
   return parseRepository(`${match[1]}/${match[2]}`);
 }
 
-function parseNameStatus(records) {
-  const changes = [];
+function parseNameStatus(records: readonly string[]): GitChange[] {
+  const changes: GitChange[] = [];
   let index = 0;
   while (index < records.length) {
     const rawStatus = records[index++];
@@ -165,8 +230,8 @@ function parseNameStatus(records) {
   return changes;
 }
 
-function parseNumstat(records) {
-  const counts = new Map();
+function parseNumstat(records: readonly string[]): Map<string, FileCounts> {
+  const counts = new Map<string, FileCounts>();
   let index = 0;
   while (index < records.length) {
     const header = records[index++];
@@ -176,7 +241,7 @@ function parseNumstat(records) {
     const additions = header.slice(0, additionsEnd);
     const deletions = header.slice(additionsEnd + 1, deletionsEnd);
     const filenamePart = header.slice(deletionsEnd + 1);
-    let filename;
+    let filename: string;
     if (filenamePart === '') {
       const previous = records[index++];
       filename = records[index++];
@@ -193,8 +258,8 @@ function parseNumstat(records) {
   return counts;
 }
 
-function statusFor(code) {
-  const statuses = new Map([
+function statusFor(code: string): string {
+  const statuses = new Map<string, string>([
     ['A', 'added'],
     ['D', 'removed'],
     ['M', 'modified'],
@@ -207,7 +272,7 @@ function statusFor(code) {
   return status;
 }
 
-function patchFor(cwd, base, sha, change) {
+function patchFor(cwd: string, base: string, sha: string, change: GitChange): string | undefined {
   const paths = change.previous === undefined ? [change.filename] : [change.previous, change.filename];
   const diff = readGitText(cwd, [
     '--literal-pathspecs',
@@ -227,7 +292,13 @@ function patchFor(cwd, base, sha, change) {
   return diff.slice(hunk);
 }
 
-export function collectPreviewInput({ cwd = process.cwd(), base = 'origin/main', head = 'HEAD', repo, deferPatches = false } = {}) {
+export function collectPreviewInput({
+  cwd = process.cwd(),
+  base = 'origin/main',
+  head = 'HEAD',
+  repo,
+  deferPatches = false,
+}: CollectPreviewInputOptions = {}): PreviewInput {
   const workingDirectory = resolve(cwd);
   const baseSha = resolveCommit(workingDirectory, base);
   const headSha = resolveCommit(workingDirectory, head);
@@ -240,7 +311,8 @@ export function collectPreviewInput({ cwd = process.cwd(), base = 'origin/main',
 
   const files = changes.map((change) => {
     const count = counts.get(change.filename);
-    const file = {
+    if (count === undefined) throw new Error('Git name-status and numstat results do not describe the same files');
+    const file: ChangedFile = {
       filename: change.filename,
       status: statusFor(change.code),
       additions: count.additions,
@@ -248,7 +320,7 @@ export function collectPreviewInput({ cwd = process.cwd(), base = 'origin/main',
     };
     if (change.previous !== undefined) file.previous_filename = change.previous;
     if (deferPatches) {
-      let patch;
+      let patch: string | undefined;
       let loaded = false;
       Object.defineProperty(file, 'patch', {
         enumerable: true,
@@ -280,7 +352,7 @@ export function collectPreviewInput({ cwd = process.cwd(), base = 'origin/main',
   };
 }
 
-function checkOutputDirectory(outputDirectory, filenames = []) {
+function checkOutputDirectory(outputDirectory: string, filenames: readonly string[] = []): void {
   if (!existsSync(outputDirectory)) return;
   if (!statSync(outputDirectory).isDirectory()) throw new Error('Output path must be a directory');
   if (filenames.some((filename) => existsSync(join(outputDirectory, filename)))) {
@@ -288,7 +360,7 @@ function checkOutputDirectory(outputDirectory, filenames = []) {
   }
 }
 
-function checkPartPaths(outputDirectory) {
+function checkPartPaths(outputDirectory: string): void {
   if (!existsSync(outputDirectory)) return;
   if (!statSync(outputDirectory).isDirectory()) throw new Error('Output path must be a directory');
   if (readdirSync(outputDirectory).some((filename) => PART_PATTERN.test(filename))) {
@@ -296,7 +368,7 @@ function checkPartPaths(outputDirectory) {
   }
 }
 
-function outputPath(cwd, out) {
+function outputPath(cwd: string, out: string | undefined): string {
   if (!out) throw new Error('--out <directory> is required');
   const outputDirectory = isAbsolute(out) ? resolve(out) : resolve(cwd, out);
   const root = resolve(cwd);
@@ -306,18 +378,18 @@ function outputPath(cwd, out) {
   return outputDirectory;
 }
 
-function writeFiles(outputDirectory, outputs, filenames) {
+function writeFiles(outputDirectory: string, outputs: readonly OutputFile[], filenames: readonly string[]): Record<string, string> {
   checkOutputDirectory(outputDirectory, filenames);
   mkdirSync(outputDirectory, { recursive: true });
   const suffix = `.tmp-${process.pid}-${Date.now()}`;
   const temporary = outputs.map(({ filename }) => join(outputDirectory, `.${filename}${suffix}`));
-  const created = [];
+  const created: string[] = [];
+  const paths: Record<string, string> = {};
   try {
     for (let index = 0; index < outputs.length; index += 1) {
       writeFileSync(temporary[index], outputs[index].content, { flag: 'wx' });
     }
     checkOutputDirectory(outputDirectory, filenames);
-    const paths = {};
     for (let index = 0; index < outputs.length; index += 1) {
       const { key, filename } = outputs[index];
       const path = join(outputDirectory, filename);
@@ -333,28 +405,32 @@ function writeFiles(outputDirectory, outputs, filenames) {
   }
 }
 
-function writeLegacyPreviews(outputDirectory, output) {
-  if (typeof output?.demo !== 'string' || typeof output?.tour !== 'string') {
-    throw new Error('Renderer must return demo and tour HTML strings');
+function writeLegacyPreviews(outputDirectory: string, output: LegacyOutput, qualityHtml?: string): Record<string, string> {
+  const outputs: OutputFile[] = [
+    { key: 'demo', filename: 'demo.html', content: output.demo },
+    { key: 'tour', filename: 'tour.html', content: output.tour },
+  ];
+  const filenames = ['demo.html', 'tour.html'];
+  if (qualityHtml !== undefined) {
+    outputs.push({ key: 'quality', filename: 'quality.html', content: qualityHtml });
+    filenames.push('quality.html');
   }
-  return writeFiles(
-    outputDirectory,
-    [
-      { key: 'demo', filename: 'demo.html', content: output.demo },
-      { key: 'tour', filename: 'tour.html', content: output.tour },
-    ],
-    ['demo.html', 'tour.html'],
-  );
+  return writeFiles(outputDirectory, outputs, filenames);
 }
 
-export function writeNativePreviews(outputDirectory, output, input) {
+export function writeNativePreviews(
+  outputDirectory: string,
+  output: NativeOutput,
+  input: PreviewInput,
+  qualityHtml?: string,
+): Record<string, string> {
   if (typeof input?.base !== 'string' || typeof input.sha !== 'string') throw new Error('Invalid preview revisions');
   if (!output || !Array.isArray(output.parts ?? []) || !Array.isArray(output.supplements ?? [])) {
     throw new Error('Invalid preview volume list');
   }
-  const outputs = [];
-  const nextIndex = new Map();
-  const add = (key, index, content) => {
+  const outputs: OutputFile[] = [];
+  const nextIndex = new Map<string, number>();
+  const add = (key: PreviewKey, index: number, content: unknown) => {
     const filename = ARTIFACTS.get(key);
     const expected = nextIndex.get(key) ?? 1;
     if (!filename || typeof content !== 'string' || index !== expected) {
@@ -369,7 +445,8 @@ export function writeNativePreviews(outputDirectory, output, input) {
         content.includes(`<meta name="dsh-base" content="${input.base}">`);
     if (!valid) throw new Error(`Invalid preview metadata for ${key} ${index}`);
     const name = index === 1 ? filename : filename.replace('.', '-' + index + '.');
-    outputs.push({ key: index === 1 ? key : key + index, filename: name, content });
+    const body = summary && index === 1 && qualityHtml !== undefined ? content + '\n\n[本地质量报告](quality.html)\n' : content;
+    outputs.push({ key: index === 1 ? key : key + index, filename: name, content: body });
     nextIndex.set(key, index + 1);
   };
   for (const key of ARTIFACTS.keys()) {
@@ -381,9 +458,10 @@ export function writeNativePreviews(outputDirectory, output, input) {
     add('summary', part.index, part.body);
   }
   for (const part of output.parts ?? []) {
-    if (!part || !nextIndex.has(part.key) || part.key === 'summary') throw new Error('Invalid preview part without an HTML report');
+    if (!part || !nextIndex.has(part.key) || String(part.key) === 'summary') throw new Error('Invalid preview part without an HTML report');
     add(part.key, part.index, part.body);
   }
+  if (qualityHtml !== undefined) outputs.push({ key: 'quality', filename: 'quality.html', content: qualityHtml });
   return writeFiles(
     outputDirectory,
     outputs,
@@ -391,13 +469,13 @@ export function writeNativePreviews(outputDirectory, output, input) {
   );
 }
 
-async function defaultRenderer(input, read, wait, peers) {
+async function defaultRenderer(input: Snapshot, read: ReadApi, wait: () => boolean, peers: Overlap[]): Promise<NativeOutput> {
   const { render } = await import('./native.ts');
   if (typeof render !== 'function') throw new Error('scripts/pr-artifacts/native.ts does not export render');
   return render(input, read, wait, peers);
 }
 
-function localRead(cwd, input) {
+function localRead(cwd: string, input: PreviewInput): ReadApi {
   const paths = new Set(input.files.map((file) => file.filename));
   return (request) => {
     const match = /^contents\/(assets\/(?:acceptance\/[\w-]+|settings-overview)\.png)\?ref=([0-9a-f]{40})$/u.exec(request);
@@ -413,40 +491,62 @@ function localRead(cwd, input) {
   };
 }
 
-export async function runPreview({ cwd = process.cwd(), base = 'origin/main', head = 'HEAD', repo, out, body, peers, render } = {}) {
+export async function runPreview({
+  cwd = process.cwd(),
+  base = 'origin/main',
+  head = 'HEAD',
+  repo,
+  out,
+  body,
+  quality,
+  peers,
+  render,
+}: RunPreviewOptions = {}): Promise<PreviewResult> {
   const outputDirectory = outputPath(cwd, out);
   const legacy = render !== undefined;
-  checkOutputDirectory(outputDirectory, legacy ? ['demo.html', 'tour.html'] : [...ARTIFACTS.values()]);
+  const qualityFiles = quality === undefined ? [] : ['quality.html'];
+  checkOutputDirectory(outputDirectory, legacy ? ['demo.html', 'tour.html', ...qualityFiles] : [...ARTIFACTS.values(), ...qualityFiles]);
   if (!legacy) checkPartPaths(outputDirectory);
+  const qualityData =
+    quality === undefined ? undefined : loadQualityObservations(isAbsolute(quality) ? resolve(quality) : resolve(cwd, quality));
   const input = collectPreviewInput({ cwd, base, head, repo, deferPatches: !legacy });
-  if (legacy) return { ...writeLegacyPreviews(outputDirectory, await render(input)), input };
-  Object.assign(input, {
+  const qualityHtml = qualityData === undefined ? undefined : renderQualityPage({ base: input.base, head: input.sha, data: qualityData });
+  if (legacy) {
+    const paths = writeLegacyPreviews(outputDirectory, await render(input), qualityHtml);
+    const result: PreviewResult = { ...paths, input };
+    return result;
+  }
+  const snapshot: Snapshot = {
+    ...input,
     title: '本地变更预览',
     body: body === undefined ? '' : readFileSync(isAbsolute(body) ? body : resolve(cwd, body), 'utf8'),
     target: 'main',
     checks: '',
     conclusion: '',
     local: true,
-  });
-  const output = await defaultRenderer(input, localRead(cwd, input), () => false, peers);
-  return { ...writeNativePreviews(outputDirectory, output, input), input };
+  };
+  const output = await defaultRenderer(snapshot, localRead(cwd, input), () => false, peers ?? []);
+  const paths = writeNativePreviews(outputDirectory, output, snapshot, qualityHtml);
+  const result: PreviewResult = { ...paths, input: snapshot };
+  return result;
 }
 
-function parseArguments(args) {
-  const options = {};
-  const names = new Map([
+function parseArguments(args: readonly string[]): PreviewArguments {
+  const options: PreviewArguments = {};
+  const names = new Map<string, keyof PreviewArguments>([
     ['--out', 'out'],
     ['--base', 'base'],
     ['--head', 'head'],
     ['--repo', 'repo'],
     ['--body', 'body'],
+    ['--quality', 'quality'],
   ]);
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
     const name = names.get(argument);
     if (!name) throw new Error(`Unknown option ${argument}`);
     if (Object.hasOwn(options, name)) throw new Error(`Duplicate option ${argument}`);
-    const value = args[index + 1];
+    const value: string | undefined = args[index + 1];
     if (value === undefined || value.startsWith('--')) throw new Error(`Missing value for ${argument}`);
     options[name] = value;
     index += 1;
@@ -455,7 +555,7 @@ function parseArguments(args) {
   return options;
 }
 
-export async function main(args, options = {}) {
+export async function main(args: readonly string[], options: RunPreviewOptions = {}): Promise<PreviewResult> {
   return runPreview({ ...parseArguments(args), ...options });
 }
 
@@ -468,7 +568,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
           .join('\n')}\n`,
       );
     })
-    .catch((error) => {
+    .catch((error: unknown) => {
       process.stderr.write(`preview: ${error instanceof Error ? error.message : String(error)}\n`);
       process.exitCode = 1;
     });

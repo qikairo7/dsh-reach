@@ -88,6 +88,7 @@
     "bench:relative": "node config/tools.ts run scripts/benchmark-relative",
     "e2e": "node config/tools.ts run e2e/replay",
     "e2e:record": "node config/tools.ts run e2e/record",
+    "quality:live": "node config/tools.ts run e2e/quality/live",
     "e2e:live": "node config/tools.ts run e2e/live",
     "e2e:ui": "node config/tools.ts run e2e/ui-settings"
   },

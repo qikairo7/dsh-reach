@@ -112,7 +112,6 @@ impl.Bind(ref.component("repository_scripts")) {
         impl.glob("scripts/check-*.ts")
         impl.glob("scripts/gen-*.ts")
         impl.glob("scripts/module-syntax.ts")
-        impl.glob("scripts/pr-artifacts/*.mjs")
         impl.glob("scripts/pr-artifacts/*.ts")
         impl.glob("scripts/publish-release.ts")
         impl.glob("scripts/release-notes.ts")
@@ -141,6 +140,7 @@ impl.Bind(ref.component("behavior_verification")) {
         impl.glob("e2e/*.ts")
         impl.glob("e2e/contracts/**")
         impl.glob("e2e/oracles/**")
+        impl.glob("e2e/quality/**")
         impl.glob("e2e/lib/{cases,harness,network-guard,offline-guard,recorder,run}.ts")
     ]
 }

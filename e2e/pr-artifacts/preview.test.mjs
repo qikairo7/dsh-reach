@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
-import { collectPreviewInput, main, runPreview, writeNativePreviews } from '../../scripts/pr-artifacts/preview.mjs';
+import { collectPreviewInput, main, runPreview, writeNativePreviews } from '../../scripts/pr-artifacts/preview.ts';
 import { render } from '../contracts/helpers/legacy-pr-artifacts.mjs';
 
 function runGit(repoDirectory, args) {
@@ -45,6 +45,304 @@ function extractRenderData(html) {
   const match = /<script type="application\/json" id="render-data">([\s\S]*?)<\/script>/u.exec(html);
   assert.ok(match, 'missing render-data JSON');
   return JSON.parse(match[1]);
+}
+
+function writeJsonLines(filePath, rows) {
+  writeFileSync(filePath, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+}
+
+function qualityTableRows(html, tableName) {
+  const tableMatch = new RegExp(`<table[^>]*data-table="${tableName}"[\\s\\S]*?</table>`, 'u').exec(html);
+  assert.ok(tableMatch, `missing quality table ${tableName}`);
+  return [...tableMatch[0].matchAll(/<tr[^>]*data-route="([^"]+)"[^>]*data-task="([^"]+)"[^>]*>([\s\S]*?)<\/tr>/gu)].map((match) => ({
+    route: match[1],
+    task: match[2],
+    cells: [...match[3].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gu)].map((cell) =>
+      cell[1]
+        .replace(/<[^>]+>/gu, '')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .trim(),
+    ),
+  }));
+}
+
+function qualityRowCells(html, tableName, route, task) {
+  const row = qualityTableRows(html, tableName).find((candidate) => candidate.route === route && candidate.task === task);
+  assert.ok(row, `missing quality row ${tableName} ${route} ${task}`);
+  return row.cells;
+}
+
+function zeroSearchScore() {
+  return {
+    top1Official: false,
+    top3Useful: false,
+    results: 0,
+    relevant: 0,
+    duplicates: 0,
+    noise: 0,
+    offSite: 0,
+    dated: 0,
+    outOfDate: 0,
+    unknownDate: 0,
+    characters: 0,
+    evidenceIndex: null,
+  };
+}
+
+function sampleQualityRows() {
+  return [
+    {
+      route: 'fast',
+      id: 'tech-ts-satisfies',
+      category: 'technical',
+      task: 'search',
+      state: 'observed',
+      observation: {
+        ms: 100,
+        requests: 1,
+        services: ['SERVICE_SENTINEL_8c4d'],
+        usage: [{ credits: 1, paid: false, secret: 'USAGE_SECRET_SENTINEL' }],
+        failure: 'OBS_FAILURE_SENTINEL',
+      },
+      search: {
+        top1Official: true,
+        top3Useful: true,
+        results: 5,
+        relevant: 2,
+        duplicates: 1,
+        noise: 1,
+        offSite: 1,
+        dated: 4,
+        outOfDate: 1,
+        unknownDate: 1,
+        characters: 100,
+        evidenceIndex: 0,
+      },
+      url: 'https://secret.invalid/one',
+      body: 'BODY_SENTINEL_9f3c',
+      apiKey: 'DEMO-ONLY',
+      unknownField: 'UNKNOWN_SENTINEL_5b1e',
+    },
+    {
+      route: 'fast',
+      id: 'date-log4shell',
+      category: 'CATEGORY_SENTINEL_2f9a',
+      task: 'search',
+      state: 'observed',
+      observation: { ms: 200, requests: 1, credits: 2 },
+      search: {
+        ...zeroSearchScore(),
+        top3Useful: true,
+        results: 5,
+        relevant: 1,
+        offSite: 5,
+        dated: 4,
+        outOfDate: 1,
+        unknownDate: 1,
+        characters: 200,
+      },
+    },
+    {
+      route: 'fast',
+      id: 'zero-request-search',
+      category: 'technical',
+      task: 'search',
+      state: 'failed',
+      observation: { ms: 999, requests: 0, services: [], failure: 'FAILURE_SENTINEL_3a7c' },
+      search: zeroSearchScore(),
+    },
+    {
+      route: 'fast',
+      id: 'unsupported-search-sample',
+      category: 'technical',
+      task: 'search',
+      state: 'unsupported',
+      observation: { ms: 9999, requests: 9, credits: 50 },
+    },
+    {
+      route: 'fast',
+      id: 'failed-search-one',
+      category: 'technical',
+      task: 'search',
+      state: 'failed',
+      observation: { ms: 500, requests: 1 },
+      search: zeroSearchScore(),
+    },
+    {
+      route: 'fast',
+      id: 'failed-search-two',
+      category: 'technical',
+      task: 'search',
+      state: 'failed',
+      observation: { ms: 1000, requests: 1 },
+      search: zeroSearchScore(),
+    },
+    {
+      route: 'fast',
+      id: 'zero-request-observed-search',
+      category: 'technical',
+      task: 'search',
+      state: 'observed',
+      observation: { ms: 999, requests: 0, credits: 50, paid: true },
+      search: {
+        ...zeroSearchScore(),
+        top1Official: true,
+        top3Useful: true,
+        results: 99,
+        relevant: 99,
+        duplicates: 99,
+        noise: 99,
+        offSite: 99,
+        dated: 99,
+        outOfDate: 99,
+        unknownDate: 99,
+        characters: 999,
+      },
+    },
+    {
+      route: 'fast',
+      id: 'dynamic-element-plus-table-zh',
+      category: 'dynamic-zh',
+      task: 'fetch',
+      state: 'observed',
+      expectedFeatures: ['table', 'code', 'heading'],
+      observation: { ms: 400, requests: 1, services: ['OBS_SERVICE_SENTINEL'] },
+      fetch: {
+        usable: true,
+        matchedTerms: 3,
+        termCount: 4,
+        features: ['table', 'FEATURE_SENTINEL'],
+        truncated: true,
+        characters: 1500,
+        shell: false,
+        blocked: false,
+      },
+      sameSource: true,
+      url: 'https://secret.invalid/fetch',
+      body: 'FETCH_BODY_SENTINEL',
+    },
+    {
+      route: 'fast',
+      id: 'shell-fetch',
+      category: 'official-docs',
+      task: 'fetch',
+      state: 'observed',
+      expectedFeatures: ['heading', 'EXPECTED_SENTINEL'],
+      observation: { ms: 450, requests: 1 },
+      fetch: {
+        usable: false,
+        matchedTerms: 1,
+        termCount: 3,
+        features: ['heading'],
+        truncated: false,
+        characters: 500,
+        shell: true,
+        blocked: true,
+      },
+      sameSource: false,
+    },
+    {
+      route: 'fast',
+      id: 'failed-fetch',
+      category: 'official-docs',
+      task: 'fetch',
+      state: 'failed',
+      observation: { ms: 500, requests: 1 },
+      fetch: {
+        usable: false,
+        matchedTerms: 0,
+        termCount: 2,
+        features: [],
+        truncated: false,
+        characters: 0,
+        shell: false,
+        blocked: false,
+      },
+    },
+    {
+      route: 'fast',
+      id: 'tech-mdn-allsettled',
+      category: 'technical',
+      task: 'citation',
+      state: 'observed',
+      expectedFeatures: ['heading'],
+      observation: { ms: 700, requests: 2, credits: 1 },
+      fetch: {
+        usable: true,
+        matchedTerms: 2,
+        termCount: 2,
+        features: ['heading'],
+        truncated: false,
+        characters: 800,
+        shell: false,
+        blocked: false,
+      },
+      sameSource: true,
+    },
+    {
+      route: 'fast',
+      id: 'unsupported-httpbin-png',
+      category: 'unsupported',
+      task: 'fetch',
+      state: 'failed',
+      observation: { ms: 10, requests: 1, credits: 7 },
+      fetch: {
+        usable: false,
+        matchedTerms: 0,
+        termCount: 0,
+        features: [],
+        truncated: false,
+        characters: 0,
+        shell: false,
+        blocked: false,
+      },
+    },
+    {
+      route: 'http',
+      id: 'http-direct-fetch',
+      category: 'official-docs',
+      task: 'fetch',
+      state: 'observed',
+      observation: { ms: 300, requests: 1 },
+      fetch: {
+        usable: true,
+        matchedTerms: 1,
+        termCount: 1,
+        features: [],
+        truncated: false,
+        characters: 300,
+        shell: false,
+        blocked: false,
+      },
+      sameSource: true,
+    },
+  ];
+}
+
+function createPreviewRepository(testContext) {
+  const { rootDirectory, repoDirectory } = initRepository(testContext);
+  writeRepositoryFile(repoDirectory, 'seed.txt', 'seed\n');
+  const baseSha = commitAll(repoDirectory, 'base');
+  writeRepositoryFile(repoDirectory, 'change.txt', 'change\n');
+  const headSha = commitAll(repoDirectory, 'head');
+  return { rootDirectory, repoDirectory, baseSha, headSha };
+}
+
+function assertQualityPageSafe(html, sentinels) {
+  assert.doesNotMatch(html, /<script\b/iu);
+  assert.doesNotMatch(html, /<(?:iframe|object|embed|svg)\b|\son[a-z]+\s*=/iu);
+  assert.doesNotMatch(html, /(?:javascript|data)\s*:|(?:^|[;{])\s*behavior\s*:|expression\s*\(/imu);
+  assert.doesNotMatch(html, /<link\b/iu);
+  assert.doesNotMatch(html, /<img\b/iu);
+  assert.doesNotMatch(html, /https?:\/\//iu);
+  assert.doesNotMatch(html, /@import\b/iu);
+  assert.doesNotMatch(html, /url\s*\(/iu);
+  for (const sentinel of sentinels) {
+    assert.equal(html.includes(sentinel), false, `quality page leaked ${sentinel}`);
+  }
 }
 
 function png(red, green, blue) {
@@ -380,7 +678,14 @@ test('writes volume ten and refuses to overwrite an existing volume', async (tes
   assert.equal(result.input.files[0].filename, 'src/index.ts');
   assert.equal(existsSync(join(outputDirectory, 'behavior-diff-10.html')), true);
   assert.equal(existsSync(join(outputDirectory, 'behavior-diff-11.html')), false);
-  assert.match(readFileSync(join(outputDirectory, 'behavior-diff-10.html'), 'utf8'), /第 10 \/ 10 卷/u);
+  const firstVolume = readFileSync(result.behaviorPath, 'utf8');
+  const ninthVolume = readFileSync(join(outputDirectory, 'behavior-diff-9.html'), 'utf8');
+  const tenthVolume = readFileSync(join(outputDirectory, 'behavior-diff-10.html'), 'utf8');
+  assert.match(firstVolume, /href="\.\/behavior-diff-2\.html"/u);
+  assert.match(ninthVolume, /href="\.\/behavior-diff-10\.html"/u);
+  assert.match(tenthVolume, /第 10 \/ 10 卷/u);
+  assert.match(tenthVolume, /href="\.\/behavior-diff-9\.html"/u);
+  assert.doesNotMatch(tenthVolume, /behavior-diff-11/u);
 
   const existing = join(rootDirectory, 'existing-volume');
   mkdirSync(existing, { recursive: true });
@@ -612,7 +917,7 @@ test('CLI exits nonzero for missing output and refuses existing preview files', 
   const baseSha = commitAll(repoDirectory, 'base');
   writeRepositoryFile(repoDirectory, 'change.txt', 'change\n');
   const headSha = commitAll(repoDirectory, 'head');
-  const scriptPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'pr-artifacts', 'preview.mjs');
+  const scriptPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'pr-artifacts', 'preview.ts');
   const invoke = (args) => {
     try {
       return {
@@ -645,4 +950,1215 @@ test('CLI exits nonzero for missing output and refuses existing preview files', 
   assert.match(existing.stderr, /overwrite/u);
   assert.equal(readFileSync(join(outputDirectory, 'code-tour.html'), 'utf8'), 'existing-tour');
   assert.equal(existsSync(join(outputDirectory, 'demo.html')), false);
+});
+
+test('keeps default preview output unchanged when quality is omitted', async (testContext) => {
+  const { rootDirectory, repoDirectory, baseSha, headSha } = createPreviewRepository(testContext);
+  const outputDirectory = join(rootDirectory, 'default-output');
+  const result = await runPreview({
+    cwd: repoDirectory,
+    base: baseSha,
+    head: headSha,
+    repo: 'local/default',
+    out: outputDirectory,
+    render: () => ({ demo: '<!doctype html><p>demo</p>', tour: '<!doctype html><p>tour</p>' }),
+  });
+
+  assert.deepEqual(Object.keys(result).sort(), ['demoPath', 'input', 'tourPath']);
+  assert.deepEqual(readdirSync(outputDirectory).sort(), ['demo.html', 'tour.html']);
+  assert.equal('qualityPath' in result, false);
+
+  const cliOutputDirectory = join(rootDirectory, 'default-cli');
+  const scriptPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'pr-artifacts', 'preview.ts');
+  const stdout = execFileSync(
+    process.execPath,
+    [scriptPath, '--out', cliOutputDirectory, '--base', baseSha, '--head', headSha, '--repo', 'local/default-cli'],
+    {
+      cwd: repoDirectory,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  const outputLines = stdout.trimEnd().split(/\r?\n/u);
+  assert.equal(outputLines.length, 1);
+  assert.match(outputLines[0], /review-summary\.md$/u);
+  assert.doesNotMatch(stdout, /quality/u);
+  assert.deepEqual(readdirSync(cliOutputDirectory).sort(), ['review-summary.md']);
+  assert.doesNotMatch(readFileSync(join(cliOutputDirectory, 'review-summary.md'), 'utf8'), /quality\.html/u);
+});
+
+test('renders an isolated local quality summary with denominators and no raw fields', async (testContext) => {
+  const { rootDirectory, repoDirectory, baseSha, headSha } = createPreviewRepository(testContext);
+  const qualityPath = join(repoDirectory, 'observations.jsonl');
+  writeJsonLines(qualityPath, sampleQualityRows());
+  const outputDirectory = join(rootDirectory, 'quality-output');
+
+  const result = await runPreview({
+    cwd: repoDirectory,
+    base: baseSha,
+    head: headSha,
+    repo: 'local/quality',
+    out: outputDirectory,
+    quality: 'observations.jsonl',
+    render: () => ({ demo: '<!doctype html><p>demo</p>', tour: '<!doctype html><p>tour</p>' }),
+  });
+
+  assert.deepEqual(Object.keys(result).sort(), ['demoPath', 'input', 'qualityPath', 'tourPath']);
+  assert.equal(result.qualityPath, join(outputDirectory, 'quality.html'));
+  assert.deepEqual(readdirSync(outputDirectory).sort(), ['demo.html', 'quality.html', 'tour.html']);
+  assert.equal(readFileSync(join(outputDirectory, 'demo.html'), 'utf8'), '<!doctype html><p>demo</p>');
+  assert.equal(readFileSync(join(outputDirectory, 'tour.html'), 'utf8'), '<!doctype html><p>tour</p>');
+
+  const html = readFileSync(join(outputDirectory, 'quality.html'), 'utf8');
+  for (const text of [
+    '本地手动网络观察',
+    '观测未绑定提交',
+    '不能证明精确提交的 CI 成功',
+    '不是 GitHub 云端 PR 工件',
+    '已排除非正文样本 1 条',
+    baseSha,
+    headSha,
+  ]) {
+    assert.ok(html.includes(text), `quality page missing ${text}`);
+  }
+  assertQualityPageSafe(html, [
+    'tech-ts-satisfies',
+    'date-log4shell',
+    'zero-request-search',
+    'zero-request-observed-search',
+    'unsupported-search-sample',
+    'failed-search-one',
+    'failed-search-two',
+    'dynamic-element-plus-table-zh',
+    'shell-fetch',
+    'failed-fetch',
+    'tech-mdn-allsettled',
+    'unsupported-httpbin-png',
+    'http-direct-fetch',
+    'technical',
+    'CATEGORY_SENTINEL_2f9a',
+    'dynamic-zh',
+    'official-docs',
+    'unsupported',
+    'secret.invalid',
+    'BODY_SENTINEL_9f3c',
+    'FETCH_BODY_SENTINEL',
+    'DEMO-ONLY',
+    'UNKNOWN_SENTINEL_5b1e',
+    'FAILURE_SENTINEL_3a7c',
+    'OBS_FAILURE_SENTINEL',
+    'OBS_SERVICE_SENTINEL',
+    'SERVICE_SENTINEL_8c4d',
+    'USAGE_SECRET_SENTINEL',
+    'FEATURE_SENTINEL',
+    'EXPECTED_SENTINEL',
+    'observations.jsonl',
+  ]);
+
+  assert.deepEqual(qualityRowCells(html, 'overview', 'fast', 'search'), [
+    'fast',
+    '搜索',
+    '7',
+    '2',
+    '6',
+    '2/6',
+    '4',
+    '2/4',
+    '2',
+    '1',
+    '2',
+    '1',
+    '1',
+    '0',
+    '0',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'overview', 'fast', 'fetch'), [
+    'fast',
+    '正文',
+    '3',
+    '1',
+    '3',
+    '1/3',
+    '3',
+    '1/3',
+    '2',
+    '0',
+    '1',
+    '0',
+    '0',
+    '0',
+    '0',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'overview', 'fast', 'citation'), [
+    'fast',
+    '连续（引用）',
+    '1',
+    '1',
+    '1',
+    '1/1',
+    '1',
+    '1/1',
+    '1',
+    '0',
+    '0',
+    '0',
+    '0',
+    '0',
+    '0',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'overview', 'http', 'fetch'), [
+    'http',
+    '正文',
+    '1',
+    '1',
+    '1',
+    '1/1',
+    '1',
+    '1/1',
+    '1',
+    '0',
+    '0',
+    '0',
+    '0',
+    '0',
+    '0',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'latency', 'fast', 'search'), [
+    'fast',
+    '搜索',
+    '4',
+    '4',
+    '4',
+    '200',
+    '1000',
+    '3 credits（覆盖 2/4 请求，其余未知）',
+    '0',
+    '1',
+    '1',
+    '2',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'latency', 'fast', 'fetch'), [
+    'fast',
+    '正文',
+    '3',
+    '3',
+    '3',
+    '450',
+    '500',
+    '未报告（未知）',
+    '0',
+    '0',
+    '0',
+    '3',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'latency', 'fast', 'citation'), [
+    'fast',
+    '连续（引用）',
+    '1',
+    '2',
+    '1',
+    '700',
+    '700',
+    '1 credits（覆盖 1/2 请求，其余未知）',
+    '0',
+    '0',
+    '1',
+    '1',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'latency', 'http', 'fetch'), [
+    'http',
+    '正文',
+    '1',
+    '1',
+    '1',
+    '300',
+    '300',
+    '未报告（直连）',
+    '0',
+    '0',
+    '0',
+    '1',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'search-hit', 'fast', 'search'), ['fast', '6', '4', '1/6', '1/4', '2/6', '2/4']);
+  assert.deepEqual(qualityRowCells(html, 'search-candidates', 'fast', 'search'), [
+    'fast',
+    '10',
+    '3/10',
+    '1/10',
+    '1/10',
+    '6/10',
+    '1/4',
+    '2/10',
+    '300',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'article', 'fast', 'fetch'), [
+    'fast',
+    '正文',
+    '3',
+    '1',
+    '1/1',
+    '4/9',
+    '3/5',
+    '1/2',
+    '1/2',
+    '1/2',
+    '3/1',
+    '2000',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'article', 'fast', 'citation'), [
+    'fast',
+    '连续（引用）',
+    '1',
+    '1',
+    '—',
+    '2/2',
+    '1/1',
+    '0/1',
+    '0/1',
+    '0/1',
+    '2/1',
+    '800',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'article', 'http', 'fetch'), [
+    'http',
+    '正文',
+    '1',
+    '1',
+    '—',
+    '1/1',
+    '—',
+    '0/1',
+    '0/1',
+    '0/1',
+    '1/1',
+    '300',
+  ]);
+});
+
+test('matches shared quality report denominators for zero-request, multi-request and paid signals', async (testContext) => {
+  const { rootDirectory, repoDirectory, baseSha, headSha } = createPreviewRepository(testContext);
+  const qualityPath = join(rootDirectory, 'counterexample-observations.jsonl');
+  writeJsonLines(qualityPath, [
+    {
+      route: 'fast',
+      id: 'zero-request-observed-counterexample',
+      category: 'technical',
+      task: 'search',
+      state: 'observed',
+      observation: { ms: 999, requests: 0, credits: 9, paid: true },
+      search: {
+        ...zeroSearchScore(),
+        top1Official: true,
+        top3Useful: true,
+        results: 99,
+        relevant: 99,
+        duplicates: 99,
+        noise: 99,
+        offSite: 99,
+        dated: 99,
+        outOfDate: 99,
+        unknownDate: 99,
+        characters: 999,
+      },
+    },
+    {
+      route: 'fast',
+      id: 'date-log4shell',
+      category: 'technical',
+      task: 'search',
+      state: 'observed',
+      observation: { ms: 100, requests: 2, credits: 3, paid: true },
+      search: {
+        ...zeroSearchScore(),
+        top1Official: true,
+        top3Useful: true,
+        results: 5,
+        relevant: 2,
+        duplicates: 1,
+        noise: 1,
+        offSite: 1,
+        dated: 4,
+        outOfDate: 1,
+        unknownDate: 1,
+        characters: 100,
+      },
+    },
+    {
+      route: 'fast',
+      id: 'multi-request-free',
+      category: 'technical',
+      task: 'search',
+      state: 'observed',
+      observation: { ms: 200, requests: 3, credits: 4, paid: false },
+      search: {
+        ...zeroSearchScore(),
+        top3Useful: true,
+        results: 5,
+        relevant: 1,
+        offSite: 2,
+        dated: 4,
+        outOfDate: 1,
+        unknownDate: 1,
+        characters: 200,
+      },
+    },
+    {
+      route: 'fast',
+      id: 'paid-signal-unknown',
+      category: 'technical',
+      task: 'search',
+      state: 'observed',
+      observation: { ms: 300, requests: 1, credits: 5 },
+      search: {
+        ...zeroSearchScore(),
+        top3Useful: true,
+        results: 2,
+        relevant: 1,
+        dated: 2,
+        characters: 50,
+      },
+    },
+    {
+      route: 'fast',
+      id: 'credits-unreported',
+      category: 'technical',
+      task: 'search',
+      state: 'observed',
+      observation: { ms: 400, requests: 1 },
+      search: { ...zeroSearchScore(), top3Useful: true },
+    },
+    {
+      route: 'fast',
+      id: 'not-sent-counterexample',
+      category: 'technical',
+      task: 'search',
+      state: 'failed',
+      observation: { ms: 888, requests: 0, credits: 50, paid: true },
+      search: zeroSearchScore(),
+    },
+    {
+      route: 'fast',
+      id: 'unsupported-counterexample',
+      category: 'technical',
+      task: 'search',
+      state: 'unsupported',
+      observation: { ms: 9999, requests: 9, credits: 99, paid: true },
+    },
+  ]);
+  const outputDirectory = join(rootDirectory, 'counterexample-output');
+  await runPreview({
+    cwd: repoDirectory,
+    base: baseSha,
+    head: headSha,
+    repo: 'local/counterexample',
+    out: outputDirectory,
+    quality: qualityPath,
+    render: () => ({ demo: '<!doctype html><p>demo</p>', tour: '<!doctype html><p>tour</p>' }),
+  });
+
+  const html = readFileSync(join(outputDirectory, 'quality.html'), 'utf8');
+  assertQualityPageSafe(html, [
+    'zero-request-observed-counterexample',
+    'date-log4shell',
+    'multi-request-free',
+    'paid-signal-unknown',
+    'credits-unreported',
+    'not-sent-counterexample',
+    'unsupported-counterexample',
+  ]);
+  for (const header of ['零请求未验证', '已发起成功率', '付费回传', '免费回传', '信号未知', '未回传']) {
+    assert.ok(html.includes(header), `quality page missing header ${header}`);
+  }
+  assert.deepEqual(qualityRowCells(html, 'overview', 'fast', 'search'), [
+    'fast',
+    '搜索',
+    '7',
+    '4',
+    '6',
+    '4/6',
+    '4',
+    '4/4',
+    '4',
+    '1',
+    '0',
+    '1',
+    '1',
+    '0',
+    '0',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'latency', 'fast', 'search'), [
+    'fast',
+    '搜索',
+    '4',
+    '7',
+    '4',
+    '200',
+    '400',
+    '12 credits（覆盖 3/7 请求，其余未知）',
+    '1',
+    '1',
+    '1',
+    '4',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'search-hit', 'fast', 'search'), ['fast', '6', '4', '1/6', '1/4', '4/6', '4/4']);
+  assert.deepEqual(qualityRowCells(html, 'search-candidates', 'fast', 'search'), [
+    'fast',
+    '12',
+    '4/12',
+    '1/12',
+    '1/12',
+    '3/12',
+    '1/4',
+    '2/12',
+    '350',
+  ]);
+  assert.equal(qualityTableRows(html, 'article').length, 0);
+  assert.equal(html.includes('99 credits'), false);
+  assert.equal(html.includes('50 credits'), false);
+  assert.equal(html.includes('9 credits'), false);
+});
+
+test('aggregates per-request usage arrays, keeps legacy credits and labels direct cost unknown', async (testContext) => {
+  const { rootDirectory, repoDirectory, baseSha, headSha } = createPreviewRepository(testContext);
+  const qualityPath = join(rootDirectory, 'usage-observations.jsonl');
+  writeJsonLines(qualityPath, [
+    {
+      route: 'fast',
+      id: 'usage-complete',
+      category: 'technical',
+      task: 'search',
+      state: 'observed',
+      observation: {
+        ms: 100,
+        requests: 3,
+        raw: 'USAGE_RAW_SENTINEL',
+        usage: [{ credits: 1, paid: false, secret: 'USAGE_SECRET_SENTINEL' }, { credits: 2, paid: true }, { credits: 0 }],
+      },
+      search: {
+        ...zeroSearchScore(),
+        top1Official: true,
+        top3Useful: true,
+        results: 3,
+        relevant: 2,
+        dated: 1,
+        characters: 100,
+      },
+    },
+    {
+      route: 'fast',
+      id: 'legacy-multi',
+      category: 'technical',
+      task: 'search',
+      state: 'observed',
+      observation: { ms: 300, requests: 2, credits: 5, paid: true },
+      search: {
+        ...zeroSearchScore(),
+        top3Useful: true,
+        results: 1,
+        relevant: 1,
+        characters: 20,
+      },
+    },
+    {
+      route: 'fast',
+      id: 'no-candidate-clean',
+      category: 'technical',
+      task: 'search',
+      state: 'no-candidate',
+      search: zeroSearchScore(),
+    },
+    {
+      route: 'quality',
+      id: 'usage-full',
+      category: 'technical',
+      task: 'search',
+      state: 'observed',
+      observation: {
+        ms: 200,
+        requests: 3,
+        usage: [{ credits: 1, paid: false }, { credits: 2, paid: true }, { credits: 0 }],
+      },
+      search: {
+        ...zeroSearchScore(),
+        top3Useful: true,
+        results: 2,
+        relevant: 1,
+        characters: 30,
+      },
+    },
+    {
+      route: 'auto',
+      id: 'legacy-only',
+      category: 'technical',
+      task: 'search',
+      state: 'observed',
+      observation: { ms: 300, requests: 2, credits: 5, paid: true },
+      search: {
+        ...zeroSearchScore(),
+        top3Useful: true,
+        results: 1,
+        relevant: 1,
+        characters: 20,
+      },
+    },
+    {
+      route: 'http',
+      id: 'direct-unknown',
+      category: 'official-docs',
+      task: 'fetch',
+      state: 'observed',
+      observation: { ms: 50, requests: 1 },
+      fetch: {
+        usable: true,
+        matchedTerms: 1,
+        termCount: 1,
+        features: [],
+        truncated: false,
+        characters: 100,
+        shell: false,
+        blocked: false,
+      },
+      sameSource: true,
+    },
+  ]);
+  const outputDirectory = join(rootDirectory, 'usage-output');
+  await runPreview({
+    cwd: repoDirectory,
+    base: baseSha,
+    head: headSha,
+    repo: 'local/usage',
+    out: outputDirectory,
+    quality: qualityPath,
+    render: () => ({ demo: '<!doctype html><p>demo</p>', tour: '<!doctype html><p>tour</p>' }),
+  });
+
+  const html = readFileSync(join(outputDirectory, 'quality.html'), 'utf8');
+  assertQualityPageSafe(html, [
+    'usage-complete',
+    'legacy-multi',
+    'no-candidate-clean',
+    'usage-full',
+    'legacy-only',
+    'direct-unknown',
+    'USAGE_RAW_SENTINEL',
+    'USAGE_SECRET_SENTINEL',
+  ]);
+  assert.ok(html.includes('按请求'));
+  assert.deepEqual(qualityRowCells(html, 'overview', 'fast', 'search'), [
+    'fast',
+    '搜索',
+    '3',
+    '2',
+    '3',
+    '2/3',
+    '2',
+    '2/2',
+    '2',
+    '0',
+    '0',
+    '0',
+    '0',
+    '1',
+    '0',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'latency', 'fast', 'search'), [
+    'fast',
+    '搜索',
+    '2',
+    '5',
+    '2',
+    '100',
+    '300',
+    '8 credits（覆盖 4/5 请求，其余未知）',
+    '2',
+    '1',
+    '1',
+    '1',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'search-hit', 'fast', 'search'), ['fast', '3', '2', '1/3', '1/2', '2/3', '2/2']);
+  assert.deepEqual(qualityRowCells(html, 'search-candidates', 'fast', 'search'), [
+    'fast',
+    '4',
+    '3/4',
+    '0/4',
+    '0/4',
+    '0/4',
+    '—',
+    '0/4',
+    '120',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'latency', 'quality', 'search'), [
+    'quality',
+    '搜索',
+    '1',
+    '3',
+    '1',
+    '200',
+    '200',
+    '3 credits（覆盖 3/3 请求）',
+    '1',
+    '1',
+    '1',
+    '0',
+  ]);
+  assert.deepEqual(qualityRowCells(html, 'latency', 'auto', 'search'), [
+    'auto',
+    '搜索',
+    '1',
+    '2',
+    '1',
+    '300',
+    '300',
+    '5 credits（覆盖 1/2 请求，其余未知）',
+    '1',
+    '0',
+    '0',
+    '1',
+  ]);
+  const directCost = qualityRowCells(html, 'latency', 'http', 'fetch')[7];
+  assert.ok(directCost.includes('直连') && /未报告|未知/u.test(directCost), `expected direct cost to be marked unknown, got ${directCost}`);
+  assert.deepEqual(qualityRowCells(html, 'latency', 'http', 'fetch').slice(8), ['0', '0', '0', '1']);
+});
+
+test('rejects empty malformed and invalid quality observations without writing previews', async (testContext) => {
+  const { rootDirectory, repoDirectory, baseSha, headSha } = createPreviewRepository(testContext);
+  const cases = [
+    { name: 'empty', content: '', error: /empty/u },
+    { name: 'whitespace', content: '  \n\t\n', error: /empty/u },
+    {
+      name: 'malformed',
+      content: '{"route":"fast","task":"search","state":"observed","secret":"MALFORMED_SENTINEL"',
+      error: /Invalid observations JSON/u,
+      forbidden: 'MALFORMED_SENTINEL',
+    },
+    {
+      name: 'unknown-route',
+      content: `${JSON.stringify({ route: 'mystery-route', task: 'search', state: 'unsupported' })}\n`,
+      error: /Unknown route/u,
+      forbidden: 'mystery-route',
+    },
+    {
+      name: 'negative-ms',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: -1, requests: 1 },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'wrong-boolean',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'fetch',
+        state: 'observed',
+        observation: { ms: 1, requests: 1 },
+        fetch: {
+          usable: 'yes',
+          matchedTerms: 0,
+          termCount: 0,
+          features: [],
+          truncated: false,
+          characters: 0,
+          shell: false,
+          blocked: false,
+        },
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'missing-observation',
+      content: `${JSON.stringify({ route: 'fast', task: 'search', state: 'observed', search: zeroSearchScore() })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'no-candidate-observation',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'no-candidate',
+        observation: { ms: 100, requests: 1, credits: 5, paid: true, failure: 'NO_CANDIDATE_SENTINEL' },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+      forbidden: 'NO_CANDIDATE_SENTINEL',
+    },
+    {
+      name: 'no-candidate-zero-observation',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'no-candidate',
+        observation: { ms: 0, requests: 0 },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'no-candidate-empty-observation',
+      content: `${JSON.stringify({ route: 'fast', task: 'search', state: 'no-candidate', observation: {} })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'no-candidate-null-observation',
+      content: `${JSON.stringify({ route: 'fast', task: 'search', state: 'no-candidate', observation: null })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'usage-not-array',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, usage: { credits: 1, paid: true } },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'usage-empty',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, usage: [] },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'usage-too-many',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, usage: [{ credits: 1 }, { credits: 2 }] },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'usage-zero-requests',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 0, usage: [{ credits: 0 }] },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'usage-missing-credits',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, usage: [{ paid: true }] },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'usage-negative-credits',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, usage: [{ credits: -1 }] },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'usage-string-credits',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, usage: [{ credits: 'USAGE_CREDITS_SENTINEL' }] },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+      forbidden: 'USAGE_CREDITS_SENTINEL',
+    },
+    {
+      name: 'usage-overflow',
+      content: JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 2, usage: [{ credits: 1e308 }, { credits: 1e308 }] },
+        search: zeroSearchScore(),
+      }),
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'unsafe-legacy-credits',
+      content: JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, credits: Number.MAX_SAFE_INTEGER + 1 },
+        search: zeroSearchScore(),
+      }),
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'usage-infinite-credits',
+      content: `{"route":"fast","task":"search","state":"observed","observation":{"ms":1,"requests":1,"usage":[{"credits":1e999}]},"search":${JSON.stringify(zeroSearchScore())}}\n`,
+      error: /Invalid observations data/u,
+      forbidden: '1e999',
+    },
+    {
+      name: 'usage-wrong-paid',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, usage: [{ credits: 1, paid: 'USAGE_PAID_SENTINEL' }] },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+      forbidden: 'USAGE_PAID_SENTINEL',
+    },
+    {
+      name: 'usage-null-item',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, usage: [null] },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'usage-with-credits',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, usage: [{ credits: 1 }], credits: 2 },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'usage-with-zero-credits',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, usage: [{ credits: 1 }], credits: 0 },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'usage-with-paid',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, usage: [{ credits: 1 }], paid: true },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'usage-with-paid-false',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, usage: [{ credits: 1 }], paid: false },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    {
+      name: 'wrong-paid',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1, credits: 1, paid: 'PAID_SENTINEL' },
+        search: zeroSearchScore(),
+      })}\n`,
+      error: /Invalid observations data/u,
+      forbidden: 'PAID_SENTINEL',
+    },
+    {
+      name: 'invalid-evidence-index',
+      content: `${JSON.stringify({
+        route: 'fast',
+        task: 'search',
+        state: 'observed',
+        observation: { ms: 1, requests: 1 },
+        search: { ...zeroSearchScore(), evidenceIndex: -1 },
+      })}\n`,
+      error: /Invalid observations data/u,
+    },
+    { name: 'oversized-invalid-json', content: Buffer.alloc(1024 * 1024 + 1, 120), error: /Invalid observations JSON/u },
+  ];
+
+  for (const [index, testCase] of cases.entries()) {
+    const qualityPath = join(rootDirectory, `invalid-${index}.jsonl`);
+    writeFileSync(qualityPath, testCase.content);
+    const outputDirectory = join(rootDirectory, `invalid-output-${index}`);
+    let caught;
+    try {
+      await runPreview({
+        cwd: repoDirectory,
+        base: baseSha,
+        head: headSha,
+        repo: 'local/invalid',
+        out: outputDirectory,
+        quality: qualityPath,
+        render: () => {
+          throw new Error('render should not run');
+        },
+      });
+    } catch (error) {
+      caught = error;
+    }
+    assert.ok(caught instanceof Error, `${testCase.name} should reject`);
+    assert.match(caught.message, testCase.error);
+    if (testCase.forbidden !== undefined) {
+      assert.equal(caught.message.includes(testCase.forbidden), false, `${testCase.name} leaked raw input`);
+    }
+    assert.equal(existsSync(outputDirectory), false);
+  }
+
+  const missingOutput = join(rootDirectory, 'missing-output');
+  await assert.rejects(
+    runPreview({
+      cwd: repoDirectory,
+      base: baseSha,
+      head: headSha,
+      repo: 'local/invalid',
+      out: missingOutput,
+      quality: join(rootDirectory, 'missing.jsonl'),
+      render: () => ({ demo: '', tour: '' }),
+    }),
+    /Observations file/u,
+  );
+  assert.equal(existsSync(missingOutput), false);
+
+  const directoryInput = join(rootDirectory, 'directory-input');
+  mkdirSync(directoryInput);
+  await assert.rejects(
+    runPreview({
+      cwd: repoDirectory,
+      base: baseSha,
+      head: headSha,
+      repo: 'local/invalid',
+      out: join(rootDirectory, 'directory-output'),
+      quality: directoryInput,
+      render: () => ({ demo: '', tour: '' }),
+    }),
+    /regular file/u,
+  );
+});
+
+test('refuses to overwrite demo tour or quality preview targets', async (testContext) => {
+  const { rootDirectory, repoDirectory, baseSha, headSha } = createPreviewRepository(testContext);
+  const qualityPath = join(rootDirectory, 'valid.jsonl');
+  writeJsonLines(qualityPath, [{ route: 'fast', task: 'search', state: 'unsupported' }]);
+
+  for (const filename of ['demo.html', 'tour.html', 'quality.html']) {
+    const outputDirectory = join(rootDirectory, `existing-${filename}`);
+    mkdirSync(outputDirectory);
+    writeFileSync(join(outputDirectory, filename), `existing-${filename}`);
+    await assert.rejects(
+      runPreview({
+        cwd: repoDirectory,
+        base: baseSha,
+        head: headSha,
+        repo: 'local/existing',
+        out: outputDirectory,
+        quality: qualityPath,
+        render: () => ({ demo: 'new-demo', tour: 'new-tour' }),
+      }),
+      /overwrite/u,
+    );
+    assert.deepEqual(readdirSync(outputDirectory), [filename]);
+    assert.equal(readFileSync(join(outputDirectory, filename), 'utf8'), `existing-${filename}`);
+  }
+
+  const existingPreview = join(rootDirectory, 'existing-preview');
+  mkdirSync(existingPreview);
+  writeFileSync(join(existingPreview, 'demo.html'), 'existing-demo');
+  await assert.rejects(
+    runPreview({
+      cwd: repoDirectory,
+      base: baseSha,
+      head: headSha,
+      repo: 'local/existing',
+      out: existingPreview,
+      quality: join(rootDirectory, 'missing.jsonl'),
+      render: () => ({ demo: 'new-demo', tour: 'new-tour' }),
+    }),
+    /overwrite/u,
+  );
+  assert.deepEqual(readdirSync(existingPreview), ['demo.html']);
+  assert.equal(readFileSync(join(existingPreview, 'demo.html'), 'utf8'), 'existing-demo');
+});
+
+test('CLI adds quality.html only when --quality is supplied', (testContext) => {
+  const { rootDirectory, repoDirectory, baseSha, headSha } = createPreviewRepository(testContext);
+  const qualityPath = join(rootDirectory, 'cli-observations.jsonl');
+  writeJsonLines(qualityPath, sampleQualityRows());
+  const scriptPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'pr-artifacts', 'preview.ts');
+  const invoke = (args) => {
+    try {
+      return {
+        status: 0,
+        stdout: execFileSync(process.execPath, [scriptPath, ...args], {
+          cwd: repoDirectory,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }),
+        stderr: '',
+      };
+    } catch (error) {
+      return {
+        status: error.status,
+        stdout: error.stdout?.toString() ?? '',
+        stderr: error.stderr?.toString() ?? '',
+      };
+    }
+  };
+
+  const outputDirectory = join(rootDirectory, 'cli-quality-output');
+  const result = invoke([
+    '--out',
+    outputDirectory,
+    '--base',
+    baseSha,
+    '--head',
+    headSha,
+    '--repo',
+    'local/cli-quality',
+    '--quality',
+    qualityPath,
+  ]);
+  assert.equal(result.status, 0, result.stderr);
+  const outputLines = result.stdout.trimEnd().split(/\r?\n/u);
+  assert.equal(outputLines.length, 2);
+  assert.match(outputLines[0], /review-summary\.md$/u);
+  assert.match(outputLines[1], /quality\.html$/u);
+  assert.deepEqual(readdirSync(outputDirectory).sort(), ['quality.html', 'review-summary.md']);
+  const html = readFileSync(join(outputDirectory, 'quality.html'), 'utf8');
+  assert.ok(html.includes(baseSha));
+  assert.ok(html.includes(headSha));
+  assert.ok(html.includes('本地手动网络观察'));
+  const summary = readFileSync(join(outputDirectory, 'review-summary.md'), 'utf8');
+  assert.match(summary, /\[本地质量报告\]\(quality\.html\)/u);
+  assert.match(html, /color-scheme:\s*light dark/u);
+  assert.match(html, /--fg:\s*#1f2328/u);
+  assert.match(html, /--fg:\s*#f0f6fc/u);
+  assert.match(html, /@media \(forced-colors: active\)/u);
+  assert.match(html, /default-src 'none'/u);
+  assert.match(html, /href="\.\/review-summary\.md"/u);
+  for (const section of ['overview', 'latency', 'search-hit', 'search-candidates', 'article', 'method']) {
+    assert.ok(html.includes('href="#' + section + '-title"'));
+    assert.ok(html.includes('id="' + section + '-title"'));
+  }
+  for (const raw of ['tech-ts-satisfies', 'BODY_SENTINEL_9f3c', 'USAGE_SECRET_SENTINEL', 'cli-observations.jsonl']) {
+    assert.equal(html.includes(raw), false, `quality page leaked ${raw}`);
+    assert.equal(summary.includes(raw), false, `native summary leaked ${raw}`);
+  }
+  assertQualityPageSafe(html, ['tech-ts-satisfies', 'BODY_SENTINEL_9f3c', 'USAGE_SECRET_SENTINEL', 'cli-observations.jsonl']);
+
+  const missingValueOutput = join(rootDirectory, 'cli-missing-quality-value');
+  const missingValue = invoke([
+    '--out',
+    missingValueOutput,
+    '--base',
+    baseSha,
+    '--head',
+    headSha,
+    '--repo',
+    'local/cli-quality',
+    '--quality',
+  ]);
+  assert.notEqual(missingValue.status, 0);
+  assert.match(missingValue.stderr, /--quality/u);
+  assert.equal(existsSync(missingValueOutput), false);
+});
+
+test('本地报告单列非正文对照的请求、结果和费用，不暴露原始错误', async (testContext) => {
+  const { rootDirectory, repoDirectory, baseSha, headSha } = createPreviewRepository(testContext);
+  const quality = join(rootDirectory, 'controls.jsonl');
+  const out = join(rootDirectory, 'controls');
+  const cases = [
+    { requests: 1, failure: 'invalid-response', status: 415, usage: [{ credits: 1 }] },
+    { requests: 2, failure: 'transient', status: 504 },
+    { requests: 1, failure: 'SECRET_RAW_FAILURE', status: 429 },
+    { requests: 0, failure: 'auth' },
+  ];
+  writeJsonLines(
+    quality,
+    cases.map((item) => ({
+      route: 'fast',
+      task: 'fetch',
+      category: 'unsupported',
+      id: 'PRIVATE_FILE',
+      state: 'failed',
+      observation: { ms: 24, services: ['SECRET_SERVICE'], ...item },
+    })),
+  );
+  await runPreview({ cwd: repoDirectory, repo: 'local/preview', out, quality, base: baseSha, head: headSha });
+  const html = readFileSync(join(out, 'quality.html'), 'utf8');
+  assertQualityPageSafe(html, ['SECRET_RAW_FAILURE', 'SECRET_SERVICE', 'PRIVATE_FILE']);
+  assert.ok(html.includes('href="#control-title"'));
+  const rows = qualityTableRows(html, 'control').map((row) => row.cells);
+  assert.deepEqual(
+    rows.map((row) => row[3]),
+    ['1', '2', '1', '0'],
+  );
+  assert.deepEqual(
+    rows.map((row) => row[4]),
+    ['拒绝', '超时或上游失败（不算拒绝）', '失败（非拒绝）', '未出网/暂停'],
+  );
+  assert.match(rows[0][5], /HTTP 415/u);
+  assert.match(rows[0][6], /1 credits/u);
+  assert.equal(qualityTableRows(html, 'article').length, 0);
+});
+
+test('local quality reads every UTF-8 record past 1 MiB including the last line without a newline', async (testContext) => {
+  const { rootDirectory, repoDirectory, baseSha, headSha } = createPreviewRepository(testContext);
+  const quality = join(rootDirectory, 'large.jsonl');
+  const first = JSON.stringify({
+    route: 'auto',
+    task: 'search',
+    state: 'unavailable',
+    id: '起始',
+    private: 'OBS_LARGE_SENTINEL' + '页😀'.repeat(16384),
+  });
+  const last = JSON.stringify({
+    route: 'fast',
+    task: 'search',
+    state: 'observed',
+    observation: { ms: 7, requests: 1 },
+    search: zeroSearchScore(),
+  });
+  const content = (first + '\r\n').repeat(15) + last;
+  assert.ok(Buffer.byteLength(content) > 1024 * 1024);
+  writeFileSync(quality, content);
+  const options = { cwd: repoDirectory, repo: 'local/quality', base: baseSha, head: headSha, quality };
+  const out = join(rootDirectory, 'large-success');
+  await runPreview({ ...options, out });
+  const html = readFileSync(join(out, 'quality.html'), 'utf8');
+  assert.ok(html.includes('16 条记录 · 2 个路由 · 1 类任务'));
+  assert.ok(qualityRowCells(html, 'overview', 'fast', 'search').includes('1'));
+  assert.ok(!html.includes('OBS_LARGE_SENTINEL'));
+  const bad = join(rootDirectory, 'large-failure');
+  writeFileSync(quality, Buffer.concat([Buffer.from(content + '\n'), Buffer.from([0xf0, 0x9f])]));
+  await assert.rejects(runPreview({ ...options, out: bad }), /Invalid observations JSON/u);
+  assert.ok(!existsSync(bad) || readdirSync(bad).length === 0);
 });
