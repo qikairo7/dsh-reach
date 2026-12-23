@@ -128,10 +128,9 @@
 |scripts/helpers/client-fixture.ts|ClientDefinition、SettingsSection、ClientFixtureOptions、FixtureProps、FixtureNode、FixtureText、FixtureElement、FakeReactHarness、SettingsHarness、SettingsPage、loadClientDefinition、textOf、findNode、findAll、fieldAnchors、anchorOf、rowOf、saveOf、addKeyOf、selectBackend、revealBackend、settingsSection、refusalOf、revealSetting、stageEdit、openSettingsPage|src/client/catalog.ts、src/client/host.ts、src/settings.ts|
 |scripts/helpers/fake-provider.ts|FakeSearchProviderOptions、fakeSearchProvider|（无）|
 |scripts/helpers/fences.ts|FencedBlock、fencedBlocks、fencedLines|（无）|
-|scripts/helpers/merge-pr.ts|（无）|scripts/helpers/ocr-review.ts、scripts/helpers/pr-evidence.ts|
-|scripts/helpers/ocr-review.ts|reviewFiles、inspectReview、runReview、checkReviewFile|scripts/helpers/pr-evidence.ts|
+|scripts/helpers/merge-pr.ts|（无）|scripts/helpers/pr-evidence.ts|
 |scripts/helpers/performance-probes.ts|PerformanceProbe、PerformanceComparison、ProbeFunctions、summarize、measure、compare|（无）|
-|scripts/helpers/pr-evidence.ts|repository、revision、issueNumber、record、verifyIssue、mergeRisk、verifyChecks、verifyReview、validateEvidence、changedPaths、checkPull|scripts/pr-artifacts/native-plan.ts|
+|scripts/helpers/pr-evidence.ts|repository、revision、issueNumber、record、verifyIssue、mergeRisk、verifyChecks、verifyReview、verifyCodeReview、validateEvidence、changedPaths、checkPull|scripts/pr-artifacts/native-plan.ts|
 |scripts/helpers/run-gates.ts|GateTally、GateResult、GateRunSummary、discoverGates、readTally、runGate、runGates|（无）|
 |scripts/module-syntax.ts|SyntaxNode、ParsedModule、ExportEntry、SyntaxEdge、ModuleSyntax、FunctionDefinition、parseModule、exportEntries、memberTail、walk、moduleSyntax、functionDefinitions|scripts/gates-lib.ts|
 |scripts/pr-artifacts/native-behavior.ts|behaviorPages|scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-shell.ts、scripts/pr-artifacts/native-volumes.ts|
@@ -211,7 +210,6 @@
 |e2e/live.ts|（无）|e2e/lib/harness.ts、e2e/lib/run.ts、src/errors.ts|
 |e2e/oracles/anysearch-private-matrix.test.ts|（无）|e2e/contracts/helpers/apply-host.ts|
 |e2e/oracles/host-isolation.test.ts|（无）|scripts/verify-live/shared.ts|
-|e2e/oracles/ocr-review.test.ts|（无）|scripts/helpers/ocr-review.ts|
 |e2e/oracles/pr-evidence.test.ts|（无）|scripts/helpers/pr-evidence.ts|
 |e2e/oracles/provider-references.test.ts|（无）|src/catalog.ts、src/roles.ts|
 |e2e/pr-artifacts/checks-ui-smoke.test.mjs|（无）|config/build-pr-artifacts.ts|

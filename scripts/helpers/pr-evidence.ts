@@ -128,6 +128,60 @@ export function verifyReview(review: unknown, identity: Record<string, unknown>)
   }
 }
 
+export function verifyCodeReview(review: unknown, identity: Record<string, unknown>, paths: readonly string[]) {
+  assert(record(review) && review.schema === 'dsh-reach.code-review/v1', '需要独立子代理代码审查记录');
+  for (const key of ['repository', 'number', 'baseSha', 'headSha', 'runId', 'attempt']) {
+    assert(identity[key] !== undefined && review[key] === identity[key], '代码审查记录不匹配 ' + key);
+  }
+  assert(
+    record(review.reviewer) &&
+      review.reviewer.kind === 'subagent' &&
+      review.reviewer.independent === true &&
+      typeof review.reviewer.id === 'string' &&
+      review.reviewer.id.trim(),
+    '代码审查必须由独立子代理完成',
+  );
+  assert(review.decision === 'pass', '代码审查未通过');
+  assert(typeof review.reviewedAt === 'string' && Number.isFinite(Date.parse(review.reviewedAt)), '代码审查缺少有效时间');
+  assert(Array.isArray(review.files), '代码审查缺少文件清单');
+  const reviewed = new Set<string>();
+  for (const entry of review.files) {
+    const path = record(entry) ? entry.path : undefined;
+    assert(
+      record(entry) && typeof path === 'string' && path && entry.status === 'reviewed' && !reviewed.has(path),
+      '代码审查文件记录无效或重复 ' + String(path),
+    );
+    reviewed.add(path);
+  }
+  assert.deepEqual([...reviewed].sort(), [...paths].sort(), '代码审查未覆盖全部改动文件');
+  assert(Array.isArray(review.findings), '代码审查缺少意见清单');
+  for (const finding of review.findings) {
+    assert(
+      record(finding) &&
+        typeof finding.path === 'string' &&
+        finding.path &&
+        typeof finding.message === 'string' &&
+        finding.message.trim() &&
+        finding.status === 'resolved' &&
+        typeof finding.resolution === 'string' &&
+        finding.resolution.trim(),
+      '代码审查仍有未解决意见',
+    );
+  }
+  assert(Array.isArray(review.unreviewed) && review.unreviewed.length === 0, '代码审查仍有未审范围');
+  assert(Array.isArray(review.commands), '代码审查缺少命令记录');
+  for (const command of ['pnpm check', 'pnpm e2e']) {
+    assert(
+      review.commands.some((entry: unknown) => record(entry) && entry.command === command && entry.exitCode === 0),
+      '代码审查缺少通过记录 ' + command,
+    );
+  }
+  assert(
+    Array.isArray(review.limitations) && review.limitations.every((item: unknown) => typeof item === 'string'),
+    '代码审查限制记录无效',
+  );
+}
+
 function desktopShots(body: string, sha: string, paths: readonly string[], read: (path: string) => Buffer) {
   const images = ['变更前', '变更后'].map((label) => {
     const lines = body.split('\n').filter((line) => line.startsWith('![' + label + ']('));

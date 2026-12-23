@@ -25,7 +25,7 @@ const s = {
     '## 验收证据',
     '- [x] A1 已检查 3 个状态',
     '## 验证',
-    '- Open Code Review 已核对 2 个文件',
+    '- 独立子代理代码审查 已核对 2 个文件',
     '## 未测范围',
     '未执行发布',
     '## 风险与回退',
@@ -45,7 +45,7 @@ test('summary separates independent checks, claims and evidence at the exact run
   assert.ok(out.includes('&#60;script&#62;alert&#40;1&#41;&#60;/script&#62;'));
   assert.ok(out.includes('&#60;ScRiPt src=x&#62;演示&#60;/ScRiPt&#62;'));
   assert.match(out, /A1 已检查 3 个状态/u);
-  assert.match(out, /Open Code Review 已核对 2 个文件/u);
+  assert.match(out, /独立子代理代码审查 已核对 2 个文件/u);
   assert.match(out, /未执行发布/u);
   assert.match(out, /UI Smoke.*未触发/u);
 });

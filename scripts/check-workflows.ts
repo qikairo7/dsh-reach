@@ -1211,7 +1211,7 @@ function checkWorkflowAccess({ file, text }: { file: string; text: string }): Pr
   assert.deepEqual(archiveStep, {
     name: 'Upload complete review copy',
     if: "failure() && steps.report.outputs.archive == 'true'",
-    uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
+    uses: UPLOAD_ARTIFACT_PIN,
     with: {
       name: 'pr-artifacts-${{ github.run_attempt }}',
       path: '${{ runner.temp }}/pr-artifacts/',
@@ -2079,7 +2079,7 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
     [
       'verify extra uses',
       ({ verifySteps }) => {
-        verifySteps.push({ uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' });
+        verifySteps.push({ uses: UPLOAD_ARTIFACT_PIN });
       },
     ],
     [

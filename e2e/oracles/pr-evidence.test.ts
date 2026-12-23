@@ -7,6 +7,7 @@ import { expect, test } from 'vitest';
 import {
   changedPaths,
   issueNumber,
+  verifyCodeReview,
   verifyReview,
   verifyChecks,
   mergeRisk,
@@ -310,5 +311,52 @@ test('merge requires success and an independent decision for this exact run', ()
     ],
   ]) {
     expect(() => verifyChecks(checks)).toThrow();
+  }
+});
+
+test('merge requires an independent subagent code review for every changed path', () => {
+  const identity = { repository: 'qikairo7/dsh-reach', number: 17, headSha: sha, baseSha: 'b'.repeat(40), runId: 123, attempt: 2 };
+  const paths = ['src/routes.ts', 'e2e/oracles/guard.test.ts'];
+  const review = {
+    schema: 'dsh-reach.code-review/v1',
+    ...identity,
+    reviewer: { kind: 'subagent', independent: true, id: 'reviewer-1' },
+    decision: 'pass',
+    reviewedAt: '2026-12-23T04:00:00.000Z',
+    files: paths.map((path) => ({ path, status: 'reviewed' })),
+    findings: [],
+    unreviewed: [],
+    commands: [
+      { command: 'pnpm check', exitCode: 0 },
+      { command: 'pnpm e2e', exitCode: 0 },
+    ],
+    limitations: [],
+  };
+  expect(() => verifyCodeReview(review, identity, paths)).not.toThrow();
+  for (const wrong of [
+    { ...review, schema: 'other' },
+    { ...review, decision: 'fail' },
+    { ...review, reviewer: { kind: 'human', independent: true, id: 'reviewer-1' } },
+    { ...review, reviewer: { kind: 'subagent', independent: false, id: 'reviewer-1' } },
+    { ...review, reviewer: { kind: 'subagent', independent: true, id: '' } },
+    { ...review, reviewedAt: 'not-a-date' },
+    { ...review, files: review.files.slice(0, 1) },
+    { ...review, files: [...review.files, { ...review.files[0] }] },
+    { ...review, files: [{ ...review.files[0], status: 'skipped' }, review.files[1]] },
+    { ...review, findings: [{ path: paths[0], message: 'still broken', status: 'open', resolution: '' }] },
+    { ...review, unreviewed: ['src/routes.ts'] },
+    { ...review, commands: [{ command: 'pnpm check', exitCode: 0 }] },
+    {
+      ...review,
+      commands: [
+        { command: 'pnpm check', exitCode: 1 },
+        { command: 'pnpm e2e', exitCode: 0 },
+      ],
+    },
+    { ...review, limitations: [123] },
+    { ...review, headSha: 'c'.repeat(40) },
+    { ...review, attempt: 1 },
+  ]) {
+    expect(() => verifyCodeReview(wrong, identity, paths)).toThrow();
   }
 });

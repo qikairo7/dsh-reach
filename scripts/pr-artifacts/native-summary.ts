@@ -79,7 +79,7 @@ export function reviewSections(
       const match = /^- \[[xX]\] (A[1-9]\d* .+)$/u.exec(line);
       return match ? [markdownText(match[1])] : [];
     });
-  const ocr = /^- (Open Code Review [^\n]*)$/mu.exec(section(body, '验证'))?.[1];
+  const codeReview = /^- (独立子代理代码审查 [^\n]*)$/mu.exec(section(body, '验证'))?.[1];
   const count = s.files.reduce((sum, file) => ({ plus: sum.plus + file.additions, minus: sum.minus + file.deletions }), {
     plus: 0,
     minus: 0,
@@ -161,7 +161,7 @@ export function reviewSections(
     ...evidence.map((item) => '- ' + item),
     ...(evidence.length === 0 ? ['未提供逐项记录。'] : []),
     '',
-    ocr ? markdownText(ocr) : '未附 Open Code Review 记录。',
+    codeReview ? markdownText(codeReview) : '未附独立子代理代码审查记录。',
     '',
     '## 未测范围',
     '',

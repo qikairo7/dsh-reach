@@ -26,7 +26,8 @@ function compileReport(source: string): string {
     .trimEnd()
     .replace(/^\t+/gmu, (tabs) => ' '.repeat(tabs.length));
   const check = transform(compact);
-  if (check.errors.length || check.code !== transformed.code) throw new Error('Compaction changed the PR artifacts script');
+  if (check.errors.length) throw new Error(check.errors.map((error) => error.message).join('\n'));
+  if (check.code !== transformed.code) throw new Error('Compaction changed the PR artifacts script');
   return compact;
 }
 

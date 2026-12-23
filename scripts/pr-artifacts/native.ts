@@ -21,7 +21,7 @@ import { reviewSections } from './native-summary.ts';
 import { collisionPages, findOverlaps, tourVolumes } from './native-tour.ts';
 
 type Report = ReturnType<typeof volumes> & {
-  waitForWrite: (cause?: unknown) => boolean;
+  waitForWrite: (cause?: unknown) => boolean | null;
   smaller: (rejected: string, cause: unknown) => Report | null | undefined;
   archive: () => { name: string; body: string }[];
 };
@@ -86,7 +86,7 @@ export function render(
   smoke?: () => { label: string; link: string },
   delay: (ms: number) => void = sleep,
 ) {
-  const retryDeadline = (input.startedAt ?? Date.now()) + 14 * 60_000;
+  const retryDeadline = (input.startedAt ?? Date.now()) + 12 * 60_000;
   const s = completeSnapshot(input, read);
   const checks = s.local ? { rows: [], complete: false } : readChecks(s, read, wait);
   const ui = smoke?.() ?? { label: '未知', link: '' };
@@ -96,7 +96,8 @@ export function render(
   const sources = plan.tour ? completeSources(s, read) : undefined;
   function waitForWrite(cause?: unknown) {
     const ms = cause === undefined ? 1000 : writeDelay(cause);
-    if (ms === undefined || Date.now() + ms > retryDeadline) return false;
+    if (ms === undefined) return false;
+    if (Date.now() + ms > retryDeadline) return null;
     delay(ms);
     return true;
   }
@@ -104,25 +105,28 @@ export function render(
   const cache = new Map<PageKey, { limit: number | undefined; pages: Volume[] }>();
   function layout(pageBytes?: number, htmlLimits: Snapshot['htmlLimits'] = {}): Report {
     const current = { ...s, pageBytes, htmlLimits };
-    function section(key: PageKey, input: Snapshot, draw: (snapshot: Snapshot) => Volume[]) {
-      const limit = htmlLimits[key];
-      const cached = cache.get(key);
-      if (cached && cached.limit === limit) return cached.pages;
-      const navigationBytes = 1_024;
-      const pages = draw({ ...input, pageBytes: limit === undefined ? undefined : limit - navigationBytes });
-      cache.set(key, { limit, pages });
-      return pages;
+    function sections(offline: boolean) {
+      function section(key: PageKey, input: Snapshot, draw: (snapshot: Snapshot) => Volume[]) {
+        const limit = htmlLimits[key];
+        const cached = cache.get(key);
+        if (!offline && cached && cached.limit === limit) return cached.pages;
+        const navigationBytes = 1_024;
+        const snapshot = offline ? { ...input, local: true } : input;
+        const pages = draw({ ...snapshot, pageBytes: limit === undefined ? undefined : limit - navigationBytes });
+        if (!offline) cache.set(key, { limit, pages });
+        return pages;
+      }
+      return {
+        visual: images ? section('visual', s, (html) => visualVolumes(html, images)) : undefined,
+        behavior: plan.behavior ? section('behavior', s, behaviorPages) : undefined,
+        tour: sources ? section('tour', sources, tourVolumes) : undefined,
+        collision: plan.collision ? section('collision', s, (html) => collisionPages(html, peers)) : undefined,
+      };
     }
     const summary = (links: ReadonlyMap<string, string>) => reviewSections(current, plan, checks, ui, links);
-    const sets = {
-      visual: images ? section('visual', s, (html) => visualVolumes(html, images)) : undefined,
-      behavior: plan.behavior ? section('behavior', s, behaviorPages) : undefined,
-      tour: sources ? section('tour', sources, tourVolumes) : undefined,
-      collision: plan.collision ? section('collision', s, (html) => collisionPages(html, peers)) : undefined,
-    };
-    const result = volumes(current, summary, sets);
+    const result = volumes(current, summary, sections(false));
     function archive() {
-      const copy = volumes({ ...current, local: true }, summary, sets);
+      const copy = volumes({ ...current, local: true }, summary, sections(true));
       const documents = [{ name: 'review-summary.md', body: copy.summary }];
       for (const part of copy.supplements) documents.push({ name: 'review-summary-' + part.index + '.md', body: part.body });
       for (const key of keys) {

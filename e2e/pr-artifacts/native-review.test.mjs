@@ -758,6 +758,51 @@ test('a server that refuses every size cannot produce an incomplete success', ()
   assert.equal(backup.get('/tmp/pr-artifacts/review-summary.md').split('超长').length - 1, 90000);
 });
 
+test('a missing upload number keeps its specific cause without producing an offline copy', () => {
+  const backup = new Map();
+  assert.throws(
+    () =>
+      publish(
+        fixture(),
+        (item) => {
+          delete item.number;
+        },
+        undefined,
+        backup,
+      ),
+    /Missing artifact number/u,
+  );
+  assert.equal(backup.size, 0);
+});
+
+test('an offline copy renders local pages with reachable cross-volume anchors', () => {
+  const data = fixture(['src/settings.ts', 'e2e/both.test.ts']);
+  const rows = data[path + '/files?per_page=100&page=1'];
+  rows[0].patch = '@@ -1,2 +1 @@\n-a\n-b\n+' + '雪'.repeat(680_000);
+  rows[1].patch = "@@ -1,2 +1 @@\n-a\n-b\n+import '../../src/settings.ts'";
+  const backup = new Map();
+  assert.throws(() => publish(data, sizeLimit(1, []), undefined, backup), /upload rejected/u);
+  const tour = [...backup.entries()].filter(([name]) => name.startsWith('/tmp/pr-artifacts/code-tour'));
+  assert.ok(tour.length > 1);
+  let links = 0;
+  for (const [, body] of tour) {
+    assert.ok(body.includes('<meta name="dsh-local" content="true">'));
+    assert.ok(body.includes('href="./review-summary.md"'));
+    for (const [, file, id] of body.matchAll(/href="\.\/(code-tour(?:-\d+)?\.html)#([^"]+)"/gu)) {
+      assert.ok(backup.get('/tmp/pr-artifacts/' + file)?.includes('id="' + id + '"'));
+      links += 1;
+    }
+  }
+  assert.ok(links > 0);
+  assert.equal(
+    tour
+      .map(([, body]) => body)
+      .join('')
+      .split('雪').length - 1,
+    680_000,
+  );
+});
+
 test('a rejected image stores a complete linked offline review without leaking the failing request', () => {
   const data = fixture(['src/client/view.ts'], true, true);
   const backup = new Map();
@@ -769,6 +814,7 @@ test('a rejected image stores a complete linked offline review without leaking t
     const body = backup.get('/tmp/pr-artifacts/' + file);
     assert.ok(summary.includes('](' + file + ')'));
     assert.ok(body.includes('content="' + sha + '"') && body.includes('content="' + base + '"'));
+    assert.ok(body.includes('<meta name="dsh-local" content="true">'));
   }
   assert.equal(
     [...backup.values()].some((value) => value.includes('Request rejected (HTTP 413)')),
@@ -924,6 +970,39 @@ test('a changed pull while throttled prevents the next write', () => {
     /unexpected skip/u,
   );
   assert.deepEqual(attempts, ['Behavior Diff']);
+});
+
+test('a rate limit beyond the write budget saves every report and never retries early', (t) => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const backup = new Map();
+  const attempts = [];
+  const waits = [];
+  assert.throws(
+    () =>
+      publish(
+        fixture(),
+        (item) => {
+          attempts.push(item.name);
+          if (item.name === 'Behavior Diff') now += 710_000;
+          else throw throttled('Retry-After: 30');
+        },
+        (ms) => {
+          waits.push(ms);
+          now += ms;
+        },
+        backup,
+      ),
+    /write refused/u,
+  );
+  assert.deepEqual(attempts, ['Behavior Diff', 'Code Tour']);
+  assert.deepEqual(waits, [1000]);
+  assert.equal(backup.get('/tmp/output'), 'archive=true\n');
+  const summary = backup.get('/tmp/pr-artifacts/review-summary.md');
+  for (const file of ['behavior-diff.html', 'code-tour.html']) {
+    assert.ok(summary.includes('](' + file + ')'));
+    assert.ok(backup.get('/tmp/pr-artifacts/' + file).includes(sha));
+  }
 });
 
 test('a late or repeated 429 must leave time for the report job to finish', (t) => {

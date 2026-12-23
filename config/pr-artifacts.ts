@@ -69,7 +69,7 @@ type RenderInput = {
 type PageKey = 'visual' | 'behavior' | 'tour' | 'collision';
 type RenderResult = Partial<Record<PageKey, string>> & {
   summary: string;
-  waitForWrite: (error?: unknown) => boolean;
+  waitForWrite: (error?: unknown) => boolean | null;
   smaller: (body: string, cause: unknown) => RenderResult | null | undefined;
   archive: () => { name: string; body: string }[];
   supplements?: { index: number; body: string }[];
@@ -490,8 +490,9 @@ function publish(path: string, payload: { type: string; body: string; commit_oid
       sent.set(path, { body: payload.body, number: artifact.number });
       return artifact.number;
     } catch (error) {
-      if (retries < 2 && error !== undefined && rendered.waitForWrite(error)) continue;
-      throw { rejected: payload.body, cause: error };
+      const retry = retries < 2 && error !== undefined && rendered.waitForWrite(error);
+      if (retry) continue;
+      throw { rejected: payload.body, cause: error, deadline: retry === null };
     }
   }
 }
@@ -582,9 +583,13 @@ function deliver(result: RenderResult) {
         `原生分卷超出容量或上传时间。请下载本次运行的 pr-artifacts 副本，解压后打开 review-summary.md。提交 ${sha} 仍需核对原生产物。\n`,
       );
       fileSystem.appendFileSync(env.GITHUB_OUTPUT, 'archive=true\n');
+      if (error.deadline && error.cause) throw 'Rate limit: write refused beyond the time budget. See pr-artifacts.';
       throw 'Artifact upload rejected by size or time limit. See pr-artifacts.';
     }
-    if (!next) throw isRecord(error.cause) && isText(error.cause.message) ? error.cause.message : 'Artifact upload failed';
+    if (!next) {
+      if (isText(error.cause)) throw error.cause;
+      throw isRecord(error.cause) && isText(error.cause.message) ? error.cause.message : 'Artifact upload failed';
+    }
     deliver(next);
   }
 }
