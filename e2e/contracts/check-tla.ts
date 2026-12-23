@@ -48,7 +48,7 @@ invariant('attempt-limits', async () => {
   equal(result.distinctStates, 38, 'reachable dispatch, rejection and authentication fallback states');
 });
 
-const mutations = [
+const mutations: [rule: string, original: string, wrong: string, name?: string][] = [
   ['configuredLimit', 'fallbacks === 0 ? 1 : 2', 'fallbacks === 0 ? 2 : 2', 'fast-search'],
   ['configuredLimit', 'sources > 3 ? 3 : sources', 'sources > 3 ? 4 : sources', 'cloud-fetch'],
   ['configuredLimit', 'status === 401 ? 2 : limit', 'status === 403 ? 2 : limit', 'cloud-auth'],

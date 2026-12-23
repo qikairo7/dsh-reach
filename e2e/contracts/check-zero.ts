@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { readFile } from 'node:fs/promises';
-import { createInvariantRegistry, equal, OFFLINE_FETCH_STUB, ok, runChecks } from '../../scripts/gates-lib.ts';
+import { createInvariantRegistry, equal, OFFLINE_FETCH_STUB, ok, runChecks, same } from '../../scripts/gates-lib.ts';
 import { PROVIDER_IDS } from '../../src/catalog.ts';
 import { normalizeRouteMode } from '../../src/routingPolicy.ts';
 import { resolveSettings, SETTINGS_SPEC } from '../../src/settings.ts';
@@ -13,8 +13,13 @@ declare const WebAssembly: {
 
 globalThis.fetch = OFFLINE_FETCH_STUB;
 const { invariant, asEntries } = createInvariantRegistry();
+const signatures = new Map([
+  ['fast-search', { parameters: ['fallbacks'], cases: 6 }],
+  ['cloud-fetch', { parameters: ['available', 'mode', 'sources'], cases: 66 }],
+]);
 
 invariant('zero-runtime-settings', () => {
+  same(policies.map((policy) => policy.id).sort(), [...signatures.keys()].sort(), 'unexpected policy list');
   const fastSetting = SETTINGS_SPEC.find((field) => field.key === 'fastMaxFallbacks');
   ok(fastSetting?.kind === 'number', 'fast fallback range is missing');
   equal(fastSetting.min, 0, 'update the minimum fallback count');
@@ -37,9 +42,15 @@ for (const policy of policies) {
     const { instance } = await WebAssembly.instantiate(Buffer.from(hex.replace(/\s/gu, ''), 'hex'));
     const { limit } = instance.exports;
     ok(typeof limit === 'function', 'missing Wasm limit');
-    equal(policy.cases.length, policy.id === 'fast-search' ? 6 : 66, 'incomplete input table');
+    const signature = signatures.get(policy.id);
+    ok(signature !== undefined, 'unknown policy ' + policy.id);
+    equal(limit.length, signature.parameters.length, policy.id + ' Wasm parameter count');
+    equal(policy.cases.length, signature.cases, 'incomplete input table');
+    const names = [...signature.parameters].sort();
     for (const { name, inputs, expected } of policy.cases) {
-      const args = 'fallbacks' in inputs ? [inputs.fallbacks] : [inputs.available, inputs.mode, inputs.sources];
+      same(Object.keys(inputs).sort(), names, policy.id + ' parameter names for ' + name);
+      const values: Readonly<Record<string, number>> = inputs;
+      const args = signature.parameters.map((key) => values[key]);
       equal(policy.run(args), expected.attempts, policy.id + ' TypeScript ' + name);
       equal(limit(...args), expected.attempts, policy.id + ' Wasm ' + name);
     }

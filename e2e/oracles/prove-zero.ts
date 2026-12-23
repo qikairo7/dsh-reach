@@ -78,10 +78,10 @@ function prove(target: string, spec: string, hex: string, refute = false) {
 }
 
 const mutations = new Map([
-  ['fast-search:wasm32', ['41 02 20', '41 03 20']],
-  ['fast-search:linux-x86_64', ['0f 95 c0', '0f 94 c0']],
-  ['cloud-fetch:wasm32', ['41 03 20 02', '41 04 20 02']],
-  ['cloud-fetch:linux-x86_64', ['b8 03 00', 'b8 04 00']],
+  ['fast-search:wasm32', { before: '41 02 20', after: '41 03 20', fault: 'increase both fast search limits by one' }],
+  ['fast-search:linux-x86_64', { before: '0f 95 c0', after: '0f 94 c0', fault: 'reverse the zero fallback condition' }],
+  ['cloud-fetch:wasm32', { before: '41 03 20 02', after: '41 04 20 02', fault: 'raise the quality limit from three to four' }],
+  ['cloud-fetch:linux-x86_64', { before: 'b8 03 00', after: 'b8 04 00', fault: 'raise the quality limit from three to four' }],
 ]);
 
 const directory = mkdtempSync(join(tmpdir(), 'dsh-reach-zero-'));
@@ -118,12 +118,14 @@ try {
       prove(target, spec, path);
       const mutation = mutations.get(policy.id + ':' + target);
       assert(mutation, 'missing mutation for ' + policy.id + ' ' + target);
-      const [before, after] = mutation;
+      const { before, after, fault } = mutation;
       const original = readFileSync(path, 'utf8');
+      assert.equal(original.split(before).length, 2, 'expected one mutation site to ' + fault);
       const mutant = original.replace(before, after);
       assert.notEqual(mutant, original);
       const bad = join(directory, policy.id + '-' + target + '-wrong.hex');
       writeFileSync(bad, mutant);
+      console.log(policy.id, target, fault);
       prove(target, spec, bad, true);
     }
   }
