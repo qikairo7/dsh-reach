@@ -12,7 +12,6 @@
       config:
         searchMode: auto
         fetchMode: fast
-        cloudFetchEnabled: false
         intentRouting: true
         languageRouting: true
         officialDocsEnabled: true

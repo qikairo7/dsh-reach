@@ -20,7 +20,7 @@
 |src/cloudPolicy.ts|CLOUD_FETCH_PROVIDERS、assertCloudFetchUrl、cloudPageProblem、CloudFetchGuard|src/clean.ts、src/errors.ts、src/host.ts、src/providerRunner.ts、src/routingPolicy.ts|
 |src/credentials.ts|DetailedCredential、KeyResolver、resolveCredentialSlots、createKeyResolver|src/quota.ts、src/settings.ts|
 |src/domains.ts|normalizeHostname、isDomainOrSubdomain、hostMatchesDomain|（无）|
-|src/errors.ts|ProviderError、InternalErrorMark、setWebErrorClass、webError、isSeamError、isAbortLike、hasErrorCode、markInternalError、internalErrorMark、WebErrorCode、isRecoverable、FailureClass、FAILURE_CLASSES、failureStatus、webErrorCodeForHttpStatus、safeServiceFailureReason、httpFailureMessage、serviceLabel、serviceRequestFailureMessage、credentialFailureKind、credentialBusinessFailure、retryAfterMilliseconds、safeCredentialError、classifyFailure、canFallbackFailure、errorMessage、toWebError、PROBE_PAUSED_LOCALLY_MESSAGE、ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE、TINYFISH_BALANCE_UNCONFIRMED_MESSAGE|（无）|
+|src/errors.ts|ProviderError、InternalErrorMark、setWebErrorClass、webError、isSeamError、isAbortLike、hasErrorCode、markInternalError、internalErrorMark、WebErrorCode、isRecoverable、FailureClass、FAILURE_CLASSES、failureStatus、webErrorCodeForHttpStatus、safeServiceFailureReason、httpFailureMessage、serviceLabel、serviceRequestFailureMessage、credentialFailureKind、credentialBusinessFailure、retryAfterMilliseconds、safeCredentialError、classifyFailure、canFallbackFailure、errorMessage、toWebError、PROBE_PAUSED_LOCALLY_MESSAGE|（无）|
 |src/freeBudget.ts|FreeAccessMode、FreeBudgetGuard、ZhihuKeyPreflightOptions、createZhihuKeyPreflight、KeenableKeyPreflightOptions、createKeenableKeyPreflight、TavilyKeyPreflightOptions、createTavilyKeyPreflight、createAccountGuard|src/deadline.ts、src/errors.ts、src/keenableFree.ts、src/keyring.ts、src/probe.ts、src/providerRunner.ts、src/quota.ts、src/quotaIdentity.ts、src/quotaStore.ts、src/settings.ts、src/tavilyConfirmation.ts、src/text.ts|
 |src/health.ts|ManagementRoutesOptions、SearchHealthOptions、registerProviderManagementRoutes、registerSearchHealthRoute|src/probe.ts、src/routes.ts|
 |src/host.ts|hostMatchesDomain、registrableDomain、resolveAllAddresses、privateNetworkAllowed、LookupEntry、PublicUrlOptions、BLOCKED_IPV4_RANGES、isPrivateAddress、assertPublicLiteralHost、requiresDirectFetch、assertPublicHttpUrl|src/domains.ts、src/errors.ts|
@@ -123,6 +123,10 @@
 |scripts/check-settings-spec.ts|（无）|e2e/contracts/helpers/ui-cases.ts、scripts/gates-lib.ts、src/errors.ts、src/index.ts、src/quotaStore.ts、src/settings.ts|
 |scripts/check-ui-dictionary.ts|dictionaryAudit|scripts/gates-lib.ts、src/client/catalog.ts、src/client/locale.ts、src/errors.ts、src/settings.ts|
 |scripts/check-workflows.ts|indentOf|config/build-pr-artifacts.ts、scripts/gates-lib.ts、scripts/module-syntax.ts、scripts/publish-release.ts、scripts/release-notes.ts、scripts/verify-published.ts|
+|scripts/e2e-host.ts|IsolatedHost、startIsolatedHost|scripts/verify-live/shared.ts|
+|scripts/e2e-mcp.ts|（无）|scripts/e2e-host.ts、scripts/verify-live/shared.ts|
+|scripts/e2e-run.ts|（无）|scripts/e2e-host.ts、scripts/verify-live/shared.ts|
+|scripts/e2e-sanitize.ts|（无）|（无）|
 |scripts/gates-lib.ts|GateSource、CheckDetail、CheckBody、CheckEntry、CheckEntryInput、CheckNote、CheckFailure、CheckFailStream、RunChecksOptions、InvariantCheck、InvariantRegistry、RecordedFetchCall、FetchResponder、RecordingFetchOptions、RecordingFetchResult、PUBLIC_AGENT_SKILLS、isPublicAgentFile、lineStarts、yamlCommentLines、lineOf、gateFilesUnder、gateSourceFilesUnder、gateLoadSources、rootOf、JSON_BODY、Skipped、ok、same、equal、OFFLINE_FETCH_STUB、createInvariantRegistry、withRecordingFetch、runChecks、isRetiredAdapterPath、assertNoRetiredAdapterPaths|（无）|
 |scripts/gen-code-map.ts|CodeMapRow、layerOf、buildMap、renderMap|scripts/module-syntax.ts|
 |scripts/gen-doc-tables.ts|renderFacts|scripts/helpers/client-fixture.ts、src/catalog.ts、src/client/locale.ts、src/roles.ts、src/settings.ts|

@@ -15,5 +15,5 @@
     "rootDir": "..",
     "outDir": "../tmp/tools-build"
   },
-  "include": ["./*.ts", "../scripts/**/*.ts", "../e2e/**/*.ts"]
+  "include": ["./*.ts", "../scripts/**/*.ts", "../e2e/**/*.ts", "../tests/**/*.ts", "../e2e.config.ts"]
 }

@@ -3051,6 +3051,75 @@ const CASES: Case[] = [
     },
   ],
   [
+    'C235',
+    async () => {
+      const file = 'e2e-agent.yml';
+      const text = await readFile(join(ROOT, WORKFLOWS, file), 'utf8');
+      const problems = (candidate: string): string[] => {
+        const workflow = workflowDocument(file, candidate);
+        const events = Object.keys(mappingOf(workflow.on));
+        const permissions = mappingOf(workflow.permissions);
+        const job = mappingOf(workflow.jobs)['agent-e2e'];
+        const failures: string[] = [];
+        if (!isDeepStrictEqual(events, ['pull_request', 'workflow_dispatch'])) failures.push('agent E2E triggers changed');
+        if (!isDeepStrictEqual(permissions, { contents: 'read' })) failures.push('agent E2E permissions changed');
+        if (/secrets\.|E2E_MODEL_(?:BASE_URL|API_KEY)/u.test(candidate)) failures.push('agent E2E received model credentials');
+        if (!candidate.includes('persist-credentials: false')) failures.push('agent E2E checkout credentials changed');
+        if (!candidate.includes('pnpm exec e2e-web install chromium --with-deps')) failures.push('agent E2E browser install changed');
+        if (!candidate.includes('dsh --version')) failures.push('agent E2E host version check changed');
+        if (!candidate.includes('.e2e/run/**')) failures.push('agent E2E evidence upload changed');
+        if (!candidate.includes('.e2e/network.jsonl')) failures.push('agent E2E network evidence upload changed');
+        if (!isWorkflowMapping(job) || !Array.isArray(job.steps)) return [...failures, 'agent E2E job is missing'];
+        const steps = job.steps as WorkflowStep[];
+        const run = steps.find((step) => step.name === 'Run strict agent E2E without model credentials');
+        if (run?.run !== 'pnpm e2e' || run.env?.CI !== 'true') failures.push('agent E2E must run strict replay with CI=true');
+        const sanitize = steps.find((step) => step.name === 'Redact local run evidence');
+        if (sanitize?.if !== 'always()' || sanitize.run !== 'pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network.jsonl') {
+          failures.push('agent E2E must sanitize every uploaded text source after every outcome');
+        }
+        if (
+          !steps.some((step) => step.if === 'always()' && typeof step.uses === 'string' && step.uses.startsWith('actions/upload-artifact@'))
+        ) {
+          failures.push('agent E2E evidence must upload after every outcome');
+        }
+        return failures;
+      };
+      assert.deepEqual(problems(text), []);
+      for (const [label, changed] of [
+        ['write permission', text.replace('contents: read', 'contents: write')],
+        ['live command', text.replace('run: pnpm e2e', 'run: pnpm e2e:live --with-env')],
+        ['missing strict mode', text.replace("          CI: 'true'", "          CI: 'false'")],
+        ['persistent checkout credentials', text.replace('          persist-credentials: false', '          persist-credentials: true')],
+        ['missing browser', text.replace('pnpm exec e2e-web install chromium --with-deps', 'pnpm exec e2e-web install chromium')],
+        ['missing host check', text.replace('test "$(dsh --version)" = "$version"', 'true')],
+        ['missing evidence', text.replace('.e2e/run/**', '.e2e/cache/**')],
+        [
+          'success-only upload',
+          text.replace(
+            '      - name: Upload run evidence\n        if: always()',
+            '      - name: Upload run evidence\n        if: success()',
+          ),
+        ],
+        [
+          'success-only sanitizer',
+          text.replace(
+            '      - name: Redact local run evidence\n        if: always()',
+            '      - name: Redact local run evidence\n        if: success()',
+          ),
+        ],
+        ['missing host log sanitizer', text.replace('.e2e/run .e2e/logs .e2e/network.jsonl', '.e2e/run .e2e/network.jsonl')],
+        [
+          'model secret',
+          text.replace("          CI: 'true'", "          CI: 'true'\n          E2E_MODEL_API_KEY: ${{ secrets.MODEL_KEY }}"),
+        ],
+      ]) {
+        if (changed === text) throw new Error(`agent E2E mutation did not apply: ${label}`);
+        assert.ok(problems(changed).length > 0, `agent E2E must reject ${label}`);
+      }
+      return 'agent E2E runs read-only strict replay without model credentials and preserves host and evidence checks';
+    },
+  ],
+  [
     'C229',
     async () => {
       const text = await readFile(join(ROOT, PR_ARTIFACTS), 'utf8');
@@ -3064,14 +3133,17 @@ const CASES: Case[] = [
       if (!isWorkflowMapping(checkJob) || !Array.isArray(checkJob.steps)) throw new Error('check.yml must define check steps');
       const jobSteps = checkJob.steps as WorkflowStep[];
       const named = jobSteps.filter((step) => step.name);
-      for (const command of ['pnpm check', 'pnpm e2e']) {
-        const matches = named.filter((step) => step.name === `Run ${command}`);
-        assert.equal(matches.length, 1, `check.yml must name Run ${command} once`);
+      for (const [command, stepName] of [
+        ['pnpm check', 'Run pnpm check'],
+        ['pnpm e2e:replay', 'Run pnpm e2e'],
+      ]) {
+        const matches = named.filter((step) => step.name === stepName);
+        assert.equal(matches.length, 1, `check.yml must name ${stepName} once`);
         assert.equal(matches[0].run, command);
       }
       const replay = jobSteps.findIndex((step) => step.name === 'Run pnpm e2e');
-      assert.equal(jobSteps.filter((step) => typeof step.run === 'string' && /\bpnpm e2e\b/u.test(step.run)).length, 1);
-      assert.deepEqual(jobSteps[replay], { name: 'Run pnpm e2e', id: 'e2e', run: 'pnpm e2e', shell: 'bash' });
+      assert.equal(jobSteps.filter((step) => typeof step.run === 'string' && /\bpnpm e2e:replay\b/u.test(step.run)).length, 1);
+      assert.deepEqual(jobSteps[replay], { name: 'Run pnpm e2e', id: 'e2e', run: 'pnpm e2e:replay', shell: 'bash' });
       assert.deepEqual(jobSteps[replay + 1], {
         name: 'E2E summary ${{ steps.e2e.outputs.e2e_counts }}',
         if: 'always()',

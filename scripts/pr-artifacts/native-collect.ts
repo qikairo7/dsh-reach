@@ -53,6 +53,9 @@ const CONCLUSIONS = new Set([
 const UI_PATHS = [
   /^src\/client\/.+$/u,
   /^src\/settings\.ts$/u,
+  /^tests\/.+$/u,
+  /^e2e\.config\.ts$/u,
+  /^scripts\/e2e-.+\.ts$/u,
   /^e2e\/ui-[^/]*\.ts$/u,
   /^e2e\/contracts\/check-ui-contract\.ts$/u,
   /^e2e\/contracts\/helpers\/.+$/u,

@@ -5,7 +5,7 @@ description: "修改或验收 DSH-Reach 的桌面设置页、DSH 官方组件、
 
 # DSH-Reach 桌面设置页
 
-只面向桌面浏览器 DSH Web。界面约束见 [AGENTS.md 的桌面面板设计](../../../AGENTS.md#桌面面板设计)。真实验收命令见[操作指南](../../../docs/GUIDE.md#真实验收)，隔离宿主、留证和清理按[真实验收入口](../dsh-reach-acceptance/SKILL.md)执行。
+只面向桌面浏览器 DSH Web。界面约束见[设计规范](../../../docs/DESIGN.md)。真实验收命令见[操作指南](../../../docs/GUIDE.md#真实验收)，隔离宿主、留证和清理按[真实验收入口](../dsh-reach-acceptance/SKILL.md)执行。
 
 ## 实现入口
 

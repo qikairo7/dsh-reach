@@ -118,7 +118,7 @@ jobs:
           PLAN_ARCHIVE_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       - name: Run pnpm e2e
         id: e2e
-        run: pnpm e2e
+        run: pnpm e2e:replay
         shell: bash
       - name: E2E summary ${{ steps.e2e.outputs.e2e_counts }}
         if: always()
