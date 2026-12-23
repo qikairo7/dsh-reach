@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
 import { PNG } from 'pngjs';
+import { embeddedTagBlocks } from '../contracts/helpers/artifact-markup.mjs';
 import { escapeHtml, page, visualPage } from '../../scripts/pr-artifacts/native-shell.ts';
 
 const SHA = 'a'.repeat(40);
@@ -315,10 +316,25 @@ test('小容量图像与文本续卷保留系统色和减少动效规则', () =>
   }
 });
 
+function readVisualScript(html) {
+  const scripts = embeddedTagBlocks(html, 'script');
+  assert.equal(scripts.length, 1);
+  const [{ content: script, attributes }] = scripts;
+  assert.equal(attributes.trim(), '');
+  assert.ok(script);
+  return script;
+}
+
+test('视觉对照从混合大小写标签读取唯一的交互脚本', () => {
+  const html = visualPage(snapshot({ pageBytes: 15360 }), images());
+  const mixed = 'İ<scripture>无关</scripture>' + html.replace('<script>', '<ScRiPt >').replace('</script>', '</sCrIpT >');
+  assert.ok(mixed.includes('<ScRiPt >') && mixed.includes('</sCrIpT >'));
+  assert.equal(readVisualScript(mixed), readVisualScript(html));
+});
+
 test('视觉对照缺少任一联动控件时仍可使用静态页面', () => {
   const html = visualPage(snapshot({ pageBytes: 15360 }), images());
-  const script = /<script>([\s\S]*?)<\/script>/u.exec(html)?.[1];
-  assert.ok(script);
+  const script = readVisualScript(html);
   for (const missing of [undefined, 'form', 'stage', 'range', 'split-value', 'split-rest', 'onion-value']) {
     const range = { disabled: true, valueAsNumber: 32, addEventListener() {}, setAttribute() {} };
     const fields = {

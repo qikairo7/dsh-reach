@@ -190,6 +190,7 @@
 |e2e/contracts/fetch-safety/routing.ts|c341ProbeFetchCapability、c346ProbeTimeoutClassification、c342AutoSearchOrderAndRealtimeShortcuts|e2e/contracts/fetch-safety/harness.ts、src/errors.ts、src/probe.ts、src/providerRunner.ts、src/providers/router.ts|
 |e2e/contracts/fetch-safety/runner.ts|c343RunnerSkipsWeakResultsAndReasons、c619FetchTargetRejectionsDoNotTripBreaker|e2e/contracts/fetch-safety/harness.ts、e2e/contracts/helpers/apply-host.ts、scripts/gates-lib.ts、src/errors.ts、src/providerRunner.ts|
 |e2e/contracts/helpers/apply-host.ts|RegisteredProvider、HostRoute、PluginCredentialFixture、MountPluginOptions、mountPlugin|src/index.ts、src/trust.ts|
+|e2e/contracts/helpers/artifact-markup.mjs|embeddedTagBlocks|（无）|
 |e2e/contracts/helpers/legacy-pr-artifacts.mjs|render|（无）|
 |e2e/contracts/helpers/provider-fixtures.ts|StubProvider、StubExtra、stubProvider|（无）|
 |e2e/contracts/helpers/ui-cases.ts|checkSettingsProjection、partialKeySave、probeSignals、keySlotCap、englishVerifyReason、editDuringAcceptedSave、editDuringCleanSave、editDuringRefusedSave、editDuringLostSave、editDuringBlockedSave、editSameKeyDuringAcceptedSave、fenceAfterEmptySaveFollowsHostRevision、c632CredentialSaveInFlight、c633CredentialSaveRefusalRecovery|scripts/helpers/client-fixture.ts、src/client/catalog.ts、src/settings.ts|
@@ -218,10 +219,10 @@
 |e2e/pr-artifacts/native-behavior.test.mjs|（无）|scripts/pr-artifacts/native-behavior.ts|
 |e2e/pr-artifacts/native-collect.test.mjs|（无）|scripts/pr-artifacts/native-collect.ts|
 |e2e/pr-artifacts/native-files.test.mjs|（无）|scripts/pr-artifacts/native-files.ts、scripts/pr-artifacts/native-tour.ts|
-|e2e/pr-artifacts/native-interaction.test.mjs|（无）|e2e/contracts/helpers/legacy-pr-artifacts.mjs|
+|e2e/pr-artifacts/native-interaction.test.mjs|（无）|e2e/contracts/helpers/artifact-markup.mjs、e2e/contracts/helpers/legacy-pr-artifacts.mjs|
 |e2e/pr-artifacts/native-plan.test.mjs|（无）|scripts/pr-artifacts/native-plan.ts|
 |e2e/pr-artifacts/native-review.test.mjs|（无）|config/build-pr-artifacts.ts|
-|e2e/pr-artifacts/native-shell.test.mjs|（无）|scripts/pr-artifacts/native-shell.ts|
+|e2e/pr-artifacts/native-shell.test.mjs|（无）|e2e/contracts/helpers/artifact-markup.mjs、scripts/pr-artifacts/native-shell.ts|
 |e2e/pr-artifacts/native-summary.test.mjs|（无）|scripts/pr-artifacts/native-plan.ts、scripts/pr-artifacts/native-summary.ts|
 |e2e/pr-artifacts/native-tiles.test.mjs|（无）|scripts/pr-artifacts/native-tiles.ts|
 |e2e/pr-artifacts/native-tour.test.mjs|（无）|scripts/pr-artifacts/native-tour.ts|
