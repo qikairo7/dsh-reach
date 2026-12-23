@@ -481,10 +481,14 @@ function prepareFakeBin(root: string): string {
   const fakeBin = join(root, 'fake-bin');
   mkdirSync(fakeBin, { recursive: true });
   writeFileSync(join(fakeBin, 'gh-shim.cjs'), GH_SHIM_SOURCE, 'utf8');
-  const target = join(fakeBin, process.platform === 'win32' ? 'gh.exe' : 'gh');
-  copyFileSync(process.execPath, target);
-  chmodSync(target, 0o755);
   writeFileSync(join(fakeBin, 'gh-entry.cjs'), GH_ENTRY_SOURCE, 'utf8');
+  if (process.platform === 'win32') {
+    const target = join(fakeBin, 'gh.exe');
+    copyFileSync(process.execPath, target);
+    chmodSync(target, 0o755);
+  } else {
+    writeFileSync(join(fakeBin, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${join(fakeBin, 'gh-entry.cjs')}" "$@"\n`, { mode: 0o755 });
+  }
   return fakeBin;
 }
 
