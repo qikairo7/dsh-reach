@@ -70,7 +70,8 @@ type PageKey = 'visual' | 'behavior' | 'tour' | 'collision';
 type RenderResult = Partial<Record<PageKey, string>> & {
   summary: string;
   waitForWrite: (error?: unknown) => boolean;
-  smaller: (body: string, cause: unknown) => RenderResult | undefined;
+  smaller: (body: string, cause: unknown) => RenderResult | null | undefined;
+  archive: () => { name: string; body: string }[];
   supplements?: { index: number; body: string }[];
   bindSummary: (index: number, id: number) => void;
   bindVolume?: (key: PageKey, index: number, id: number) => void;
@@ -466,19 +467,23 @@ const rendered = render(
 );
 const sent = new Map<string, { body: string; number: number }>();
 
+function verifySnapshot() {
+  const current = verifyCurrent();
+  if (
+    current.title !== initial.title ||
+    current.body !== initial.body ||
+    current.target !== initial.target ||
+    current.changed !== initial.changed
+  )
+    skip();
+}
+
 function publish(path: string, payload: { type: string; body: string; commit_oid: string }) {
   const prior = sent.get(path);
   if (prior?.body === payload.body) return prior.number;
-  if (sent.size) rendered.waitForWrite();
+  if (sent.size && !rendered.waitForWrite()) throw { rejected: payload.body, deadline: true };
   for (let retries = 0; ; retries++) {
-    const current = verifyCurrent();
-    if (
-      current.title !== initial.title ||
-      current.body !== initial.body ||
-      current.target !== initial.target ||
-      current.changed !== initial.changed
-    )
-      skip();
+    verifySnapshot();
     try {
       const artifact = api(path, payload);
       if (!isRecord(artifact) || !positive(artifact.number)) throw 'Missing artifact number';
@@ -560,7 +565,25 @@ function deliver(result: RenderResult) {
     upload(result);
   } catch (error) {
     if (!isRecord(error) || !isText(error.rejected)) throw error;
-    const next = result.smaller(error.rejected, error.cause);
+    const next = error.deadline === true ? null : result.smaller(error.rejected, error.cause);
+    if (next === null) {
+      verifySnapshot();
+      if (!env.GITHUB_OUTPUT || !env.GITHUB_STEP_SUMMARY) throw 'Missing archive output';
+      fileSystem.mkdirSync(`${runnerTemp}/pr-artifacts`);
+      for (const file of rendered.archive()) {
+        if (
+          !/^(?:review-summary(?:-\d+)?\.md|(?:visual-diff|behavior-diff|code-tour|pr-collision-detector)(?:-\d+)?\.html)$/u.test(file.name)
+        )
+          throw 'Invalid archive path';
+        fileSystem.writeFileSync(`${runnerTemp}/pr-artifacts/${file.name}`, file.body, { flag: 'wx' });
+      }
+      fileSystem.appendFileSync(
+        env.GITHUB_STEP_SUMMARY,
+        `原生分卷超出容量或上传时间。请下载本次运行的 pr-artifacts 副本，解压后打开 review-summary.md。提交 ${sha} 仍需核对原生产物。\n`,
+      );
+      fileSystem.appendFileSync(env.GITHUB_OUTPUT, 'archive=true\n');
+      throw 'Artifact upload rejected by size or time limit. See pr-artifacts.';
+    }
     if (!next) throw isRecord(error.cause) && isText(error.cause.message) ? error.cause.message : 'Artifact upload failed';
     deliver(next);
   }

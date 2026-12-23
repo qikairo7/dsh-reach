@@ -1,6 +1,17 @@
 import { completeSnapshot, completeSources, treeFiles } from './native-files.ts';
 import { imageTiles } from './native-tiles.ts';
-import { budget, minimumPageBytes, names, pageSizes, uploadBytes, volumes, type PageKey, type Volume } from './native-volumes.ts';
+import {
+  budget,
+  localName,
+  minimumPageBytes,
+  names,
+  PageCapacityError,
+  pageSizes,
+  uploadBytes,
+  volumes,
+  type PageKey,
+  type Volume,
+} from './native-volumes.ts';
 import { behaviorPages } from './native-behavior.ts';
 import { readChecks, readImages } from './native-collect.ts';
 import type { Images, Overlap, ReadApi, Snapshot } from './native-model.ts';
@@ -11,7 +22,8 @@ import { collisionPages, findOverlaps, tourVolumes } from './native-tour.ts';
 
 type Report = ReturnType<typeof volumes> & {
   waitForWrite: (cause?: unknown) => boolean;
-  smaller: (rejected: string, cause: unknown) => Report | undefined;
+  smaller: (rejected: string, cause: unknown) => Report | null | undefined;
+  archive: () => { name: string; body: string }[];
 };
 
 function rejectedSize(cause: unknown) {
@@ -84,7 +96,7 @@ export function render(
   const sources = plan.tour ? completeSources(s, read) : undefined;
   function waitForWrite(cause?: unknown) {
     const ms = cause === undefined ? 1000 : writeDelay(cause);
-    if (ms === undefined || (cause !== undefined && Date.now() + ms > retryDeadline)) return false;
+    if (ms === undefined || Date.now() + ms > retryDeadline) return false;
     delay(ms);
     return true;
   }
@@ -102,12 +114,24 @@ export function render(
       return pages;
     }
     const summary = (links: ReadonlyMap<string, string>) => reviewSections(current, plan, checks, ui, links);
-    const result = volumes(current, summary, {
+    const sets = {
       visual: images ? section('visual', s, (html) => visualVolumes(html, images)) : undefined,
       behavior: plan.behavior ? section('behavior', s, behaviorPages) : undefined,
       tour: sources ? section('tour', sources, tourVolumes) : undefined,
       collision: plan.collision ? section('collision', s, (html) => collisionPages(html, peers)) : undefined,
-    });
+    };
+    const result = volumes(current, summary, sets);
+    function archive() {
+      const copy = volumes({ ...current, local: true }, summary, sets);
+      const documents = [{ name: 'review-summary.md', body: copy.summary }];
+      for (const part of copy.supplements) documents.push({ name: 'review-summary-' + part.index + '.md', body: part.body });
+      for (const key of keys) {
+        const body = copy[key];
+        if (body !== undefined) documents.push({ name: localName(key, 1), body });
+      }
+      for (const part of copy.parts) documents.push({ name: localName(part.key, part.index), body: part.body });
+      return documents;
+    }
     function smaller(rejected: string, cause: unknown) {
       if (!rejectedSize(cause)) return;
       const key = keys.find((kind) => rejected.includes('<meta name="dsh-kind" content="' + names[kind] + '">'));
@@ -115,10 +139,15 @@ export function render(
       const previous = key ? htmlLimits[key] : pageBytes;
       const ceiling = Math.min(previous ?? budget, uploadBytes(key ? 'embedded_html' : 'generic', rejected, s.sha));
       const next = pageSizes.find((size) => size < ceiling && (!key || size >= minimumPageBytes(key)));
-      if (!next) return;
-      return key ? layout(pageBytes, { ...htmlLimits, [key]: next }) : layout(next, htmlLimits);
+      if (!next) return null;
+      try {
+        return key ? layout(pageBytes, { ...htmlLimits, [key]: next }) : layout(next, htmlLimits);
+      } catch (error) {
+        if (error instanceof PageCapacityError) return null;
+        throw error;
+      }
     }
-    return Object.assign(result, { smaller, waitForWrite });
+    return Object.assign(result, { smaller, waitForWrite, archive });
   }
   return layout(s.pageBytes, s.htmlLimits);
 }

@@ -122,7 +122,7 @@ function fixture(files = ['src/routes.ts'], withImages = false, withPeer = false
   data['pulls?state=open&base=main&per_page=100&page=1'] = open;
   return data;
 }
-function publish(data, beforePut, delay = () => {}) {
+function publish(data, beforePut, delay = () => {}, backup = new Map()) {
   const writes = [];
   const seen = [];
   const realRequire = createRequire(import.meta.url);
@@ -135,6 +135,8 @@ function publish(data, beforePut, delay = () => {}) {
     GITHUB_REPOSITORY: repo.full_name,
     GITHUB_SERVER_URL: 'https://github.com',
     RUNNER_TEMP: '/tmp',
+    GITHUB_OUTPUT: '/tmp/output',
+    GITHUB_STEP_SUMMARY: '/tmp/summary',
     PR_ARTIFACTS_RENDERER: bundle,
     PR_ARTIFACTS_RENDERER_2: '',
   };
@@ -154,7 +156,22 @@ function publish(data, beforePut, delay = () => {}) {
               assert.equal(file, 'event');
               return JSON.stringify({ repository: repo, workflow_run: event });
             },
-            writeFileSync(file, code) {
+            mkdirSync(file) {
+              assert.equal(file, '/tmp/pr-artifacts');
+              assert.equal(backup.size, 0);
+            },
+            appendFileSync(file, value) {
+              assert.ok(file === '/tmp/output' || file === '/tmp/summary');
+              backup.set(file, value);
+            },
+            writeFileSync(file, code, options) {
+              if (file.startsWith('/tmp/pr-artifacts/')) {
+                assert.match(file, /^\/tmp\/pr-artifacts\/[a-z-]+(?:-\d+)?\.(?:html|md)$/u);
+                assert.equal(options.flag, 'wx');
+                assert.ok(!backup.has(file));
+                backup.set(file, code);
+                return;
+              }
               assert.equal(file, '/tmp/pr-artifacts-renderer-123.cjs');
               assert.equal(code, bundle);
             },
@@ -680,12 +697,148 @@ test('a smaller Code Tour does not split a summary that the server accepts', asy
   }
 });
 
+test('a 5000 byte JSON request keeps every field, source and patch in order', async () => {
+  const data = fixture();
+  data[path].body += '- [离线测试] 超长场景 | 开始' + '雪'.repeat(2350) + ' | 末项 | e2e/verify.ts\n';
+  data[path + '/files?per_page=100&page=1'][0].patch = '@@ -1,2 +1 @@\n-a\n-b\n+' + '甲'.repeat(5000);
+  const { writes } = publish(data, (_item, input) => {
+    if (Buffer.byteLength(input) > 5000) throw Object.assign(new Error('upload rejected'), { stderr: 'gh: HTTP 413\n' });
+  });
+  const sections = (name) =>
+    writes
+      .filter((r) => r.name.startsWith(name))
+      .map((r) => r.body)
+      .join('');
+  const text = sections('Behavior Diff');
+  assert.equal(text.split('雪').length - 1, 2350);
+  assert.ok(text.includes('开始') && text.indexOf('开始') < text.indexOf('末项') && text.includes('e2e/verify.ts'));
+  assert.ok(text.includes('/actions/runs/420/attempts/2'));
+  assert.equal(sections('Code Tour').split('甲').length - 1, 5000);
+  assert.equal((await review(data)).artifacts.length, writes.length);
+});
+
+test('a 12000 byte JSON request preserves both desktop layers and original links', async () => {
+  const data = fixture(['src/client/view.ts'], true);
+  const { writes } = publish(data, (_item, input) => {
+    if (Buffer.byteLength(input) > 12000)
+      throw Object.assign(new Error('upload rejected'), {
+        stderr: 'gh: Validation Failed (HTTP 422)',
+        stdout: JSON.stringify({ errors: [{ field: 'body', code: 'too_long' }] }),
+      });
+  });
+  const tiles = writes.filter((r) => r.name.startsWith('Visual Diff'));
+  assert.ok(tiles.length > 1);
+  let pixels = 0;
+  for (const { body } of tiles) {
+    const images = [...body.matchAll(/src="data:image\/png;base64,([^"]+)"/gu)].map(([, image]) =>
+      PNG.sync.read(Buffer.from(image, 'base64')),
+    );
+    assert.equal(images.length, 2);
+    assert.equal(images[0].width, images[1].width);
+    assert.equal(images[0].height, images[1].height);
+    pixels += images[0].width * images[0].height;
+    for (const control of ['vd-mode-curtain', 'vd-mode-split', 'vd-mode-onion', 'vd-size-original', 'vd-range']) {
+      assert.ok(body.includes('id="' + control + '"'));
+    }
+    for (const side of ['before', 'after']) assert.ok(body.includes('/blob/' + sha + '/assets/acceptance/' + side + '.png'));
+  }
+  assert.equal(pixels, 1024 * 600);
+  assert.equal((await review(data)).artifacts.length, writes.length);
+});
+
 test('a server that refuses every size cannot produce an incomplete success', () => {
   const data = fixture(['README.md']);
   data[path].body += '\n## 未测范围\n' + '超长'.repeat(90000);
   const attempts = [];
-  assert.throws(() => publish(data, sizeLimit(1, attempts)), /upload rejected/u);
+  const backup = new Map();
+  assert.throws(() => publish(data, sizeLimit(1, attempts), undefined, backup), /upload rejected/u);
   assert.ok(attempts.length > 1 && attempts.length < 10);
+  assert.equal(backup.get('/tmp/output'), 'archive=true\n');
+  assert.match(backup.get('/tmp/summary'), /pr-artifacts/u);
+  assert.equal(backup.get('/tmp/pr-artifacts/review-summary.md').split('超长').length - 1, 90000);
+});
+
+test('a rejected image stores a complete linked offline review without leaking the failing request', () => {
+  const data = fixture(['src/client/view.ts'], true, true);
+  const backup = new Map();
+  assert.throws(() => publish(data, sizeLimit(1, []), undefined, backup), /upload rejected/u);
+  const summary = backup.get('/tmp/pr-artifacts/review-summary.md');
+  assert.ok(summary.includes(sha) && summary.includes(base) && summary.includes('/actions/runs/420/attempts/2'));
+  for (const name of ['visual-diff', 'code-tour', 'behavior-diff', 'pr-collision-detector']) {
+    const file = name + '.html';
+    const body = backup.get('/tmp/pr-artifacts/' + file);
+    assert.ok(summary.includes('](' + file + ')'));
+    assert.ok(body.includes('content="' + sha + '"') && body.includes('content="' + base + '"'));
+  }
+  assert.equal(
+    [...backup.values()].some((value) => value.includes('Request rejected (HTTP 413)')),
+    false,
+  );
+  for (const status of [403, 422, 429, 500]) {
+    const forbidden = new Map();
+    assert.throws(() => publish(fixture(), sizeLimit(1, [], status), undefined, forbidden), /upload rejected/u);
+    assert.equal(forbidden.size, 0);
+  }
+});
+
+test('a slow upload leaves time to save the complete review before the job times out', (t) => {
+  const start = Date.now();
+  let now = start;
+  t.mock.method(Date, 'now', () => now);
+  const attempts = [];
+  const backup = new Map();
+  assert.throws(
+    () =>
+      publish(
+        fixture(),
+        (item) => {
+          attempts.push(item.name);
+          now += 14 * 60_000;
+        },
+        undefined,
+        backup,
+      ),
+    /upload rejected/u,
+  );
+  assert.deepEqual(attempts, ['Behavior Diff']);
+  assert.equal(backup.get('/tmp/output'), 'archive=true\n');
+  for (const file of ['review-summary.md', 'behavior-diff.html', 'code-tour.html']) {
+    assert.ok(backup.get('/tmp/pr-artifacts/' + file).includes(sha));
+  }
+});
+
+test('a changed PR cannot publish a stale offline copy after a capacity rejection', () => {
+  const data = fixture(['README.md']);
+  const backup = new Map();
+  assert.throws(
+    () =>
+      publish(
+        data,
+        () => {
+          data[path].body += 'new decision';
+          throw Object.assign(new Error('upload rejected'), { stderr: 'gh: HTTP 413\n' });
+        },
+        undefined,
+        backup,
+      ),
+    /unexpected skip/u,
+  );
+  assert.equal(backup.size, 0);
+});
+
+test('an offline copy of multiple volumes links every local file and preserves the last character', () => {
+  const data = fixture(['README.md']);
+  data[path].body += '\n## 未测范围\n' + '雪'.repeat(660000) + '结尾';
+  const backup = new Map();
+  assert.throws(() => publish(data, sizeLimit(1, []), undefined, backup), /upload rejected/u);
+  const root = '/tmp/pr-artifacts/';
+  const directory = backup.get(root + 'review-summary.md');
+  const links = [...directory.matchAll(/\]\((review-summary-\d+\.md)\)/gu)].map(([, file]) => file);
+  assert.ok(links.length > 1);
+  const pages = links.map((link) => backup.get(root + link));
+  assert.ok(pages.every((page) => page.includes('](review-summary.md)')));
+  assert.equal(pages.join('').split('雪').length - 1, 660000);
+  assert.ok(pages.at(-1).includes('结尾'));
 });
 
 test('rejects a forged volume size even if the list and detail agree', async () => {

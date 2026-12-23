@@ -47,7 +47,7 @@ pnpm check
 
 ### 本地代码审查
 
-由 [Open Code Review 1.14.17](https://github.com/alibaba/open-code-review/releases/tag/v1.14.17) 使用已配置的模型审查代码。选用 [OCR 直接评审模式](https://github.com/alibaba/open-code-review/blob/v1.14.17/pages/src/content/docs/zh/integrations/coding-agents.md)。确认有权发送差异和上下文、承担调用费用后再启动。CI 只验证提交和证据，不代为调用模型。
+由 [Open Code Review 最新正式版](https://github.com/alibaba/open-code-review/releases/latest) 使用已配置的模型审查代码。选用 [OCR 直接评审模式](https://github.com/alibaba/open-code-review/blob/main/pages/src/content/docs/zh/integrations/coding-agents.md)。确认有权发送差异和上下文、承担调用费用后再启动。CI 只验证提交和证据，不代为调用模型。
 
 先看[项目规则](.opencodereview/rule.json)和预览，再用相同的起点和终点提交 SHA 运行评审，可与隔离宿主验收并行。
 
@@ -57,7 +57,7 @@ pnpm review:preview --from <baseSHA> --to <headSHA>
 pnpm review:pr <baseSHA> <headSHA> <仓库外的新报告.json>
 ```
 
-`pnpm review` 直接调用 CLI。默认最多并行 2 组，每组基础时限 60 分钟。`review:pr` 默认使用 `medium`，也可在末尾指定 `low`、`medium` 或 `high`，分别对应 1、2、3 轮。每组总时限按轮数放大，包含工具和重试。单次请求另按服务配置的 `timeout_sec` 秒数计算，详见[官方超时说明](https://github.com/alibaba/open-code-review/blob/v1.14.17/pages/src/content/docs/zh/configuration.md)。
+`pnpm review` 直接调用 CLI。默认最多并行 2 组，每组基础时限 60 分钟。`review:pr` 默认使用 `medium`，也可在末尾指定 `low`、`medium` 或 `high`，分别对应 1、2、3 轮。每组总时限按轮数放大，包含工具和重试。单次请求另按服务配置的 `timeout_sec` 秒数计算，详见[官方超时说明](https://github.com/alibaba/open-code-review/blob/main/pages/src/content/docs/zh/configuration.md)。
 
 评审入口核对两个提交、预览清单和逐个补丁的结果。首轮返回可恢复的缺项时，`review:pr` 在本次调用中自动用相同参数执行一次 `--resume`，只处理缺项。保留同目录的 `.initial.json` 首轮记录。若外层进程被终止，先核对首轮记录和 CLI 会话，按原范围、设置和会话运行 `pnpm review --from <baseSHA> --to <headSHA> --effort <档位> --resume <首轮会话> --format json --audience agent --output <原定报告.json>`。验收时，续审报告必须指向该首轮记录。若仍有遗漏、意见提交失败、补丁不符或出现豁免，停止合入，记录文件和原因。退出码为零也要检查覆盖。评审意见逐条用实际行为和测试核实。不要上传原始报告、密钥或本机路径。
 
@@ -99,7 +99,7 @@ node scripts/pr-artifacts/preview.mjs --base <baseSHA> --head <headSHA> --out <�
 
 长清单、场景和补丁自动分卷。GitHub 省略文本补丁或返回的增删行数不符时，代码导览会读取共同基线与当前提交的文件，逐行对照。大文件也可以分卷查看两份全文。二进制文件提供原件链接。单张对照图过大时按原始像素范围分区，前后图始终使用相同区域。从摘要目录进入各卷，核对完整范围、最后一项和原图。缺少任一必需卷都不能通过复核。
 
-如果 GitHub 返回 HTTP 413，或在 HTTP 422 中明确指出 `body` 过长，工作流会用同一份证据重新分卷，保留已上传且内容一致的报告。每次写入前重新核对 PR 和检查批次，最后更新摘要。即使最小的完整分卷仍被拒收，也要保留失败记录，暂停合入。权限、限流等其他错误不触发重新分卷。
+如果 GitHub 返回 HTTP 413，或在 HTTP 422 中明确指出 `body` 过长，工作流会用同一份证据重新分卷，保留已上传且内容一致的报告。每次写入前重新核对 PR 和检查批次，最后更新摘要。如果最小分卷仍被拒收，或持续写入逼近运行时限，工作流会在确认 PR 和检查批次仍匹配后保存完整副本。打开本次 `04. PR Artifacts` 运行，在 Artifacts 中下载 `pr-artifacts-<尝试次数>`，解压后从 `review-summary.md` 阅读全部内容。此时原生报告尚未通过复核，暂停合入。权限、限流等其他错误不会触发重新分卷或上传副本。
 
 每次提交或更新 PR 后，等待当前 head 的 `01. Checks` 与 `04. PR Artifacts` 完成。用干净的可信检出运行只读复核，输入 PR 编号。
 

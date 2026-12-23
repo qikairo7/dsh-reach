@@ -287,7 +287,25 @@ test('workflow keeps environment renderer, one node heredoc, bounded script, and
   assert.doesNotMatch(rendererLines.join('\n'), /\$\{\{/u);
   const runLine = lines.findIndex((line) => line.trim() === 'run: |');
   assert.ok(runLine >= 0);
-  const scriptBody = lines.slice(runLine + 1).join('\n');
+  const end = lines.findIndex((line) => line.trim() === 'NODE');
+  assert.ok(end > runLine);
+  const scriptBody = lines.slice(runLine + 1, end + 1).join('\n');
+  assert.equal(
+    lines
+      .slice(end + 1)
+      .join('\n')
+      .trimEnd(),
+    [
+      '      - name: Upload complete review copy',
+      "        if: failure() && steps.report.outputs.archive == 'true'",
+      '        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
+      '        with:',
+      '          name: pr-artifacts-${{ github.run_attempt }}',
+      '          path: ${{ runner.temp }}/pr-artifacts/',
+      '          if-no-files-found: error',
+    ].join('\n'),
+  );
+  assert.match(generated, /- name: Publish review artifacts\n        id: report\n/u);
   assert.ok(scriptBody.length < 21000, `run script is ${scriptBody.length} characters`);
   assert.doesNotMatch(scriptBody, /\$\{\{/u);
 });

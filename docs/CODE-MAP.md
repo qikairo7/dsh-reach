@@ -144,7 +144,7 @@
 |scripts/pr-artifacts/native-summary.ts|reviewSections、reviewSummary|scripts/pr-artifacts/native-collect.ts、scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-plan.ts|
 |scripts/pr-artifacts/native-tiles.ts|Tile、imageTiles|scripts/pr-artifacts/native-model.ts|
 |scripts/pr-artifacts/native-tour.ts|findOverlaps、tourPage、tourVolumes、collisionPage、collisionPages|scripts/pr-artifacts/native-files.ts、scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-shell.ts、scripts/pr-artifacts/native-volumes.ts|
-|scripts/pr-artifacts/native-volumes.ts|names、PageKey、Part、Volume、budget、minimumPageBytes、pageSizes、uploadBytes、encodedBytes、textPages、splitPages、filePages、localName、volumes|scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-shell.ts|
+|scripts/pr-artifacts/native-volumes.ts|names、PageKey、Part、Volume、budget、minimumPageBytes、pageSizes、uploadBytes、encodedBytes、PageCapacityError、textPages、splitPages、filePages、localName、volumes|scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-shell.ts|
 |scripts/pr-artifacts/native.ts|render|scripts/pr-artifacts/native-behavior.ts、scripts/pr-artifacts/native-collect.ts、scripts/pr-artifacts/native-files.ts、scripts/pr-artifacts/native-model.ts、scripts/pr-artifacts/native-plan.ts、scripts/pr-artifacts/native-shell.ts、scripts/pr-artifacts/native-summary.ts、scripts/pr-artifacts/native-tiles.ts、scripts/pr-artifacts/native-tour.ts、scripts/pr-artifacts/native-volumes.ts|
 |scripts/pr-artifacts/preview.mjs|collectPreviewInput、writeNativePreviews、runPreview、main|scripts/pr-artifacts/native.ts|
 |scripts/pr-artifacts/review.mjs|（无）|scripts/pr-artifacts/native-review.ts|

@@ -7,12 +7,12 @@ export type PageKey = keyof typeof names;
 export type Part = { key: PageKey; index: number; body: string };
 export type Volume = { body: string; description?: string };
 export const budget = 1_900_000;
-const imageBytes = 16_384;
-const textBytes = 8_192;
+const imageBytes = 10_240;
+const textBytes = 4_096;
 export function minimumPageBytes(key: PageKey) {
   return key === 'visual' ? imageBytes : textBytes;
 }
-export const pageSizes = [budget, 950_000, 475_000, 237_500, 118_750, 59_375, 32_768, 20_480, imageBytes, 12_288, textBytes, 4_096];
+export const pageSizes = [budget, 950_000, 475_000, 237_500, 118_750, 59_375, 32_768, 20_480, 16_384, 12_288, imageBytes, 8_192, textBytes];
 
 export function uploadBytes(type: 'generic' | 'embedded_html', body: string, commit_oid: string) {
   return Buffer.byteLength(JSON.stringify({ type, body, commit_oid }));
@@ -21,6 +21,8 @@ export function uploadBytes(type: 'generic' | 'embedded_html', body: string, com
 export function encodedBytes(value: string): number {
   return Buffer.byteLength(JSON.stringify(value)) - 2;
 }
+
+export class PageCapacityError extends Error {}
 
 export function textPages(value: string, draw: (fragment: string) => string, capacity = budget): Volume[] {
   if (Buffer.byteLength(value) <= capacity) {
@@ -31,7 +33,7 @@ export function textPages(value: string, draw: (fragment: string) => string, cap
   let end = middle + Number(/[\udc00-\udfff]/u.test(value.charAt(middle)));
   const amp = value.lastIndexOf('&', end);
   if (amp > 0 && end - amp < 6 && /^&#\d{1,3};/u.test(value.slice(amp, amp + 6)) && !value.slice(amp, end).includes(';')) end = amp;
-  if (!end || end === value.length) throw new Error('分卷模板缺少正文空间');
+  if (!end || end === value.length) throw new PageCapacityError('分卷模板缺少正文空间');
   return [...textPages(value.slice(0, end), draw, capacity), ...textPages(value.slice(end), draw, capacity)];
 }
 

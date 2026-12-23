@@ -963,6 +963,35 @@ function pageHeader(s: Snapshot, kind: PageName, heading: string, intro: string)
 </header>`;
 }
 
+const SMALL_TEXT_BYTES = 7_168;
+const SMALL_VISUAL_BYTES = 15_360;
+const SMALL_STYLES = compactStyles(`
+:root{color-scheme:light dark;--fg:#1f2328;--accent:#0969da}
+@media(prefers-color-scheme:dark){:root{--fg:#f0f6fc;--accent:#58a6ff}}
+@media(forced-colors:active){:root{--fg:CanvasText;--accent:Highlight}}
+@media(prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}}
+body{max-width:960px;margin:auto;padding:12px;color:var(--fg);font:14px/1.5 system-ui;overflow-wrap:anywhere}
+h1{font-size:20px;font-weight:600}h2{font-size:16px}a{color:var(--accent)}pre,.behavior-field-value{white-space:pre-wrap}
+.skip-link:not(:focus){position:absolute;clip-path:inset(100%)}
+`);
+const SMALL_TILE_STYLES = compactStyles(
+  SMALL_STYLES +
+    `
+:root{--card:Canvas;--inset:Canvas;--line:GrayText}
+input,button,label,summary{accent-color:var(--accent);cursor:pointer}
+input[type=radio]{position:absolute;clip-path:inset(100%)}
+input+label,button{display:inline-block;line-height:40px;margin:0 4px 8px 0;padding:0 12px;border:1px solid color-mix(in srgb,currentColor 25%,Canvas);border-radius:6px;background:Canvas;color:inherit;font-family:inherit}
+input:checked+label{border-color:var(--accent);color:var(--accent);font-weight:600}
+input:focus-visible+label{outline:2px solid var(--accent)}
+.vd-canvas{max-width:max(360px,calc(2 * var(--image-width)));margin:8px auto}
+.vd-curtain-divider{position:absolute;left:var(--split,50%);inset-block:0;z-index:3;background:var(--accent);width:2px;color:transparent;overflow:hidden}
+.vd-slider-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vd-range{flex:1;min-height:44px}
+` +
+    VISUAL_PANES +
+    VISUAL_MODES,
+);
+
 const COMPACT_CONTINUATION_BYTES = 32_768;
 const COMPACT_VISUAL_BYTES = 24_576;
 const CONTINUATION_CSS = compactStyles(
@@ -992,7 +1021,10 @@ export function page(
   const shell = shells[kind] ?? 'report';
   const compact = s.continuation && s.pageBytes !== undefined && s.pageBytes < COMPACT_CONTINUATION_BYTES;
   let header = '';
-  if (compact) {
+  const smallText = compact && s.pageBytes !== undefined && s.pageBytes < SMALL_TEXT_BYTES;
+  if (smallText) {
+    header = `<header><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(intro)}</p>${evidenceMarkup(s, links)}</header>`;
+  } else if (compact) {
     const origin = s.local ? '本地预览' : activeLink(`PR #${s.number}`, links.pull);
     header = `<header><div class="row">${escapeHtml(kind)} · ${origin}</div><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(intro)}</p><details><summary>完整修订与来源</summary><span class="revision">${escapeHtml(links.base.value)} → ${escapeHtml(links.head.value)}</span><div class="row">${evidenceMarkup(s, links)}</div></details></header>`;
   } else if (kind !== 'Visual Diff') header = pageHeader(s, kind, heading, intro);
@@ -1000,6 +1032,7 @@ export function page(
   let styles = kind === 'Visual Diff' ? VISUAL_STYLES : BASE_CSS;
   if (compact) styles = CONTINUATION_CSS;
   const tile = kind === 'Visual Diff' && s.pageBytes !== undefined && s.pageBytes < COMPACT_VISUAL_BYTES;
+  if (tile) styles = s.pageBytes !== undefined && s.pageBytes < SMALL_VISUAL_BYTES ? SMALL_TILE_STYLES : TILE_STYLES;
   const pageTitle = s.local === true || tile || compact ? kind : `${kind} · PR #${s.number} · ${s.title}`;
   return `<!doctype html>
 <html lang="zh-CN">
@@ -1016,7 +1049,7 @@ export function page(
   <meta name="dsh-repo" content="${escapeHtml(s.repo)}">
   <meta name="dsh-local" content="${local}">
   <title>${escapeHtml(pageTitle)}</title>
-  <style>${tile ? TILE_STYLES : styles}${css}</style>
+  <style>${smallText ? SMALL_STYLES : styles + css}</style>
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳到主要内容</a>
@@ -1097,6 +1130,42 @@ function visualDocument(s: Snapshot, images: Images): string {
     repository === undefined || links.base.full === undefined || links.head.full === undefined
       ? undefined
       : `https://github.com/${repository}/compare/${links.base.full}...${links.head.full}`;
+  const canvas = `<div class="vd-canvas">
+          <div class="vd-pane vd-pane-head">
+            <img src="data:image/png;base64,${images.after}" width="${images.width}" height="${images.height}" alt="变更后界面" draggable="false">
+          </div>
+          <div class="vd-pane vd-pane-base">
+            <img src="data:image/png;base64,${images.before}" width="${images.width}" height="${images.height}" alt="变更前界面" draggable="false">
+          </div>
+          <div class="vd-curtain-divider" aria-hidden="true"><div class="vd-curtain-knob">&lsaquo;&rsaquo;</div></div>
+        </div>`;
+  if (s.pageBytes !== undefined && s.pageBytes < SMALL_VISUAL_BYTES) {
+    const choice = (name: string, value: string, label: string, checked = false) => {
+      const id = 'vd-' + name + '-' + value;
+      return `<input type="radio" id="${id}" name="${name}"${checked ? ' checked' : ''}><label for="${id}">${label}</label>`;
+    };
+    const compact = `<article style="--image-ratio:${ratio};--image-width:${images.width}px;--image-height:${images.height}px">
+      <h1>${escapeHtml(s.local ? '界面变更对照' : s.title)}</h1>
+      <form id="vd-form">
+        ${choice('mode', 'curtain', '分割', true)}${choice('mode', 'split', '并排')}${choice('mode', 'onion', '叠加')}
+        ${choice('size', 'fit', '自适应', true)}${choice('size', 'original', '原尺寸')} <button type="reset">复位</button>
+        <section class="vd-stage" id="vd-stage" aria-label="视觉对照主图">
+          <div>变更前 · 变更后 · ${images.width} × ${images.height}</div>
+          ${canvas}
+          <div class="vd-slider-bar">
+            <label for="vd-range">分割位置</label>
+            <input class="vd-range" id="vd-range" type="range" min="0" max="100" value="50" aria-valuetext="50%" disabled>
+            <span id="vd-split-value">50%</span> / <span id="vd-split-rest">50%</span> · 叠加 <span id="vd-onion-value">50%</span>
+          </div>
+        </section>
+        <noscript>可切换三种对照方式，启用 JavaScript 后可拖动滑杆。</noscript>
+      </form>
+      <details><summary>完整修订与来源</summary>
+        ${activeLink(links.base.value, baseHref)} → ${activeLink(links.head.value, headHref)}
+        ${activeLink('Git 对照', compareHref)} ${activeLink('变更前原图', beforeImageUrl)} ${activeLink('变更后原图', afterImageUrl)} ${evidence}
+      </details></article>`;
+    return page(s, 'Visual Diff', '界面变更对照', '', compact, '', VISUAL_SCRIPT);
+  }
   const content = `<article class="vd-root" style="--image-ratio: ${ratio}; --image-width: ${images.width}px; --image-height: ${images.height}px">
   <form id="vd-form">
     <input class="vd-state" type="radio" name="vd-mode" id="vd-mode-curtain" value="curtain" checked>
@@ -1144,15 +1213,7 @@ function visualDocument(s: Snapshot, images: Images): string {
           <span class="vd-cap-mid">${tile ? '分片对照' : '原图对照'}</span>
           <span class="vd-cap-side vd-cap-head">变更后<span class="vd-cap-dot"></span></span>
         </div>
-        <div class="vd-canvas">
-          <div class="vd-pane vd-pane-head">
-            <img src="data:image/png;base64,${images.after}" width="${images.width}" height="${images.height}" alt="变更后界面" draggable="false">
-          </div>
-          <div class="vd-pane vd-pane-base">
-            <img src="data:image/png;base64,${images.before}" width="${images.width}" height="${images.height}" alt="变更前界面" draggable="false">
-          </div>
-          <div class="vd-curtain-divider" aria-hidden="true"><div class="vd-curtain-knob">&lsaquo;&rsaquo;</div></div>
-        </div>
+        ${canvas}
         <div class="vd-slider-bar">
           <label class="vd-slider-label" for="vd-range">分割位置</label>
           <input class="vd-range" id="vd-range" type="range" min="0" max="100" step="1" value="50" aria-valuetext="50%" disabled>

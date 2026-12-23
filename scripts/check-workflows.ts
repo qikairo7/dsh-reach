@@ -545,6 +545,7 @@ function checkReportScript(script: string): Script {
   let rendererRequires = 0;
   let fileReads = 0;
   let fileWrites = 0;
+  const archiveCalls: string[] = [];
   let commands = 0;
   let argsPushes = 0;
   let exitCalls = 0;
@@ -645,6 +646,62 @@ function checkReportScript(script: string): Script {
       assert.equal(syntaxName(first), 'eventPath');
       assert.equal(syntaxLiteralString(second), 'utf8');
       fileReads += 1;
+      return;
+    }
+    const method = syntaxMemberPath(callee);
+    if (
+      method === 'rendered.archive' ||
+      method === 'fileSystem.mkdirSync' ||
+      method === 'fileSystem.appendFileSync' ||
+      (method === 'fileSystem.writeFileSync' && syntaxName(first) !== 'rendererFile')
+    ) {
+      const guard = ancestors.findLast((ancestor) => ancestor.type === 'IfStatement');
+      assert.ok(guard?.type === 'IfStatement' && guard.test.type === 'BinaryExpression' && guard.test.operator === '===');
+      assert.ok(guard.test.left.type === 'Identifier' && guard.test.left.name === 'next');
+      assert.ok(guard.test.right.type === 'Literal' && guard.test.right.value === null);
+      assert.ok(!guard.alternate && guard.consequent.type === 'BlockStatement');
+      const initial = guard.consequent.body[0];
+      assert.ok(initial?.type === 'ExpressionStatement' && initial.expression.type === 'CallExpression');
+      assert.ok(initial.expression.callee.type === 'Identifier' && initial.expression.callee.name === 'verifySnapshot');
+      assert.equal(initial.expression.arguments.length, 0);
+      if (method === 'fileSystem.mkdirSync') {
+        assert.equal(args.length, 1);
+        assert.equal(syntaxTemplate(first), '${runnerTemp}/pr-artifacts');
+      } else if (method === 'fileSystem.appendFileSync') {
+        assert.equal(args.length, 2);
+        if (syntaxMemberPath(first) === 'env.GITHUB_STEP_SUMMARY') {
+          assert.equal(
+            syntaxTemplate(second),
+            '原生分卷超出容量或上传时间。请下载本次运行的 pr-artifacts 副本，解压后打开 review-summary.md。提交 ${sha} 仍需核对原生产物。\n',
+          );
+        } else {
+          assert.equal(syntaxMemberPath(first), 'env.GITHUB_OUTPUT');
+          assert.equal(syntaxLiteralString(second), 'archive=true\n');
+        }
+        archiveCalls.push(String(syntaxMemberPath(first)));
+        return;
+      } else {
+        const loop = ancestors.findLast((ancestor) => ancestor.type === 'ForOfStatement');
+        assert.ok(loop?.type === 'ForOfStatement' && loop.left.type === 'VariableDeclaration' && loop.left.kind === 'const');
+        const binding = loop.left.declarations[0]?.id;
+        assert.ok(binding?.type === 'Identifier' && binding.name === 'file');
+        assert.ok(
+          loop.right.type === 'CallExpression' &&
+            isSyntaxNode(loop.right.callee) &&
+            syntaxMemberPath(loop.right.callee) === 'rendered.archive',
+        );
+        if (method === 'rendered.archive') {
+          assert.equal(args.length, 0);
+          assert.equal(loop.right.start, syntax.start);
+        } else {
+          assert.equal(args.length, 3);
+          assert.equal(syntaxTemplate(first), '${runnerTemp}/pr-artifacts/${file.name}');
+          assert.equal(syntaxMemberPath(second), 'file.body');
+          const options = syntaxObjectProperties(third);
+          assert.ok(options?.size === 1 && syntaxLiteralString(options.get('flag')) === 'wx');
+        }
+      }
+      archiveCalls.push(method);
       return;
     }
     if (property === 'writeFileSync' && syntaxName(callee.object) === 'fileSystem') {
@@ -770,6 +827,13 @@ function checkReportScript(script: string): Script {
   assert.equal(rendererRequires, 1, 'report must load the trusted renderer once');
   assert.equal(fileReads, 1, 'report must read only the event file');
   assert.equal(fileWrites, 1, 'report must write the trusted renderer once');
+  assert.deepEqual(archiveCalls, [
+    'fileSystem.mkdirSync',
+    'rendered.archive',
+    'fileSystem.writeFileSync',
+    'env.GITHUB_STEP_SUMMARY',
+    'env.GITHUB_OUTPUT',
+  ]);
   assert.equal(commands, 1, 'report must invoke gh through one entry point');
   assert.equal(argsPushes, 1, 'report must set fixed gh PUT flags once');
   assert.equal(exitCalls, 1, 'report must exit only through the skip helper');
@@ -1140,14 +1204,25 @@ function checkWorkflowAccess({ file, text }: { file: string; text: string }): Pr
     Object.keys(otherJobs).length ||
     !isDeepStrictEqual(settings, expected) ||
     !Array.isArray(steps) ||
-    steps.length !== 1
+    steps.length !== 2
   )
     throw new Error(`${file} must run only the same-repository PR report job`);
-  const [firstStep] = steps;
+  const [firstStep, archiveStep] = steps;
+  assert.deepEqual(archiveStep, {
+    name: 'Upload complete review copy',
+    if: "failure() && steps.report.outputs.archive == 'true'",
+    uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
+    with: {
+      name: 'pr-artifacts-${{ github.run_attempt }}',
+      path: '${{ runner.temp }}/pr-artifacts/',
+      'if-no-files-found': 'error',
+    },
+  });
   if (!isWorkflowMapping(firstStep)) throw new Error(`${file} must use only bash and the workflow token`);
-  const { run, name, shell, env, ...options } = firstStep;
+  const { run, name, id, shell, env, ...options } = firstStep;
   if (
     Object.keys(options).length !== 0 ||
+    id !== 'report' ||
     name !== 'Publish review artifacts' ||
     shell !== 'bash' ||
     !isWorkflowMapping(env) ||
@@ -2915,6 +2990,21 @@ const CASES: Case[] = [
         ['contents: read', 'contents: write'],
         ['    steps:', '    permissions: { contents: write }\n    steps:'],
         ['    steps:', '    steps:\n      - uses: actions/checkout@v4'],
+        ['id: report', 'id: other'],
+        ['if: failure() && steps.report.outputs.archive', 'if: always() || steps.report.outputs.archive'],
+        ['actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9', 'actions/upload-artifact@main'],
+        ['path: ${{ runner.temp }}/pr-artifacts/', 'path: ${{ runner.temp }}/'],
+        ['if-no-files-found: error', 'if-no-files-found: warn'],
+        ['if (next === null)', 'if (!next)'],
+        ['verifySnapshot();\n             if (!env.GITHUB_OUTPUT', 'skip();\n             if (!env.GITHUB_OUTPUT'],
+        ['fileSystem.mkdirSync(`${runnerTemp}/pr-artifacts`)', 'fileSystem.mkdirSync(`${runnerTemp}/outside`)'],
+        ['const file of rendered.archive()', 'const file of rendered.archive(env.GH_TOKEN)'],
+        ['${runnerTemp}/pr-artifacts/${file.name}', '${runnerTemp}/${file.name}'],
+        ['file.body, { flag: "wx" }', 'env.GH_TOKEN, { flag: "wx" }'],
+        ['{ flag: "wx" }', '{ flag: "w" }'],
+        ['appendFileSync(env.GITHUB_STEP_SUMMARY', 'appendFileSync(env.GITHUB_ENV'],
+        ['appendFileSync(env.GITHUB_OUTPUT', 'appendFileSync(env.GITHUB_ENV'],
+        ['"archive=true\\n"', 'env.GH_TOKEN'],
         ["node <<'NODE'", "node pr.js\n          node <<'NODE'"],
         ["node <<'NODE'", "node <<'NODE'\n          require('./pr.js');"],
         ["node <<'NODE'", "node <<'NODE'\n          api(`pulls/${number}/artifacts/merge`, {});"],

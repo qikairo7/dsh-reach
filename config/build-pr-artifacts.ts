@@ -12,13 +12,22 @@ const RUN_KEY = /^([ \t]*)run: \|$/u;
 const MAX_SCRIPT_CHARS = 21000;
 
 function compileReport(source: string): string {
-  const transformed = transformSync('pr-artifacts.ts', source, {
-    lang: 'ts',
-    sourceType: 'commonjs',
-    target: 'es2022',
-  });
+  const transform = (code: string) =>
+    transformSync('pr-artifacts.ts', code, {
+      lang: 'ts',
+      sourceType: 'commonjs',
+      target: 'es2022',
+    });
+  const transformed = transform(source);
   if (transformed.errors.length > 0) throw new Error(transformed.errors.map((error) => error.message).join('\n'));
-  return transformed.code.trimEnd().replace(/^\t+/gmu, (tabs) => ' '.repeat(tabs.length));
+  const compact = transformed.code
+    .replace(/,\n\t+/gu, ', ')
+    .replace(/;\n\t+(?=const )/gu, '; ')
+    .trimEnd()
+    .replace(/^\t+/gmu, (tabs) => ' '.repeat(tabs.length));
+  const check = transform(compact);
+  if (check.errors.length || check.code !== transformed.code) throw new Error('Compaction changed the PR artifacts script');
+  return compact;
 }
 
 export async function compilePrArtifacts(source: string): Promise<string> {
