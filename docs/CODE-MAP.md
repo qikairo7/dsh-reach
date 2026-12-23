@@ -185,9 +185,11 @@
 |e2e/contracts/check-scheduling.ts|（无）|e2e/contracts/helpers/provider-fixtures.ts、scripts/gates-lib.ts、src/cache.ts、src/cacheKey.ts、src/credentials.ts、src/errors.ts、src/keyring.ts、src/providerRunner.ts、src/providers/keenable.ts、src/providers/router.ts、src/quota.ts、src/quotaIdentity.ts、src/quotaStore.ts|
 |e2e/contracts/check-sparse-credentials.ts|（无）|e2e/contracts/helpers/apply-host.ts、scripts/gates-lib.ts、src/credentials.ts、src/keyring.ts、src/quota.ts|
 |e2e/contracts/check-tinyfish.ts|（无）|e2e/contracts/helpers/apply-host.ts、scripts/gates-lib.ts、src/cloudPolicy.ts、src/credentials.ts、src/errors.ts、src/freeBudget.ts、src/index.ts、src/providerRunner.ts、src/providers/router.ts、src/providers/tinyfish.ts、src/quota.ts、src/settings.ts|
+|e2e/contracts/check-tla.ts|（无）|scripts/gates-lib.ts|
 |e2e/contracts/check-ui-contract.ts|（无）|e2e/contracts/helpers/apply-host.ts、e2e/contracts/helpers/ui-cases.ts、e2e/contracts/provider-contract/lib.ts、e2e/ui-settings-behavior.ts、scripts/gates-lib.ts、scripts/helpers/client-fixture.ts、src/catalog.ts、src/client/style.ts、src/credentials.ts、src/providers/anysearch.ts、src/providers/crawl4ai.ts、src/providers/exa.ts、src/providers/firecrawl.ts、src/providers/http.ts、src/providers/keenable.ts、src/providers/tavily.ts、src/providers/tinyfish.ts、src/providers/zhihu.ts、src/quota.ts、src/settings.ts、src/trust.ts|
 |e2e/contracts/check-ui-evaluation-bridge.ts|（无）|e2e/ui-settings-behavior.ts、scripts/gates-lib.ts、scripts/helpers/client-fixture.ts、src/client/host.ts|
 |e2e/contracts/check-verify.ts|（无）|scripts/gates-lib.ts|
+|e2e/contracts/check-zero.ts|（无）|e2e/oracles/zero-cases.ts、scripts/gates-lib.ts、src/catalog.ts、src/routingPolicy.ts、src/settings.ts|
 |e2e/contracts/fetch-safety/cases.ts|c280ManagementTrustsSameOrigin、c281TrustAdmitsAndResetsOnUnload、c282LiteralPublicAddressPinsWithoutDns、c283PinnedResponseKeepsMultiValueHeaders、c284PinnedErrorRemovesAbortListener、c285JoinUrlRefusesNonHttpBase、c286DirectFetchRejectsNonHttpAndBinary、c290RequestJsonUsesPinnedTransportWhenGuarded、c287DirectFetchClassifiesCancellationAndTimeout、c288ResponseReadClassifiesThreeFailures、c289AnySearchClassifiesThreeFailures、c291ToolSeamsRethrowCancellation、c292ZhihuSupplementRethrowsCancellation、c293RouterDeadlineRewritesToFetchTimeout、c294OversizeResponseCancelsBeforeReading、c340ProbeRejectsBeforeAnyExchange|e2e/contracts/fetch-safety/harness.ts、src/host.ts、src/http.ts、src/pinnedFetch.ts、src/probe.ts、src/providers/anysearchClient.ts、src/providers/router.ts、src/providers/zhihu.ts、src/realtime.ts、src/tools/wire.ts、src/trust.ts|
 |e2e/contracts/fetch-safety/failure-attribution.ts|c620CloudFetchAttributionAndZeroCallErrors|e2e/contracts/fetch-safety/harness.ts、e2e/contracts/helpers/apply-host.ts、e2e/lib/network-guard.ts、scripts/gates-lib.ts、src/providerRunner.ts|
 |e2e/contracts/fetch-safety/harness.ts|HttpFetchMock、CaughtError、LoopbackServer、ManagementRouteState、ManagementRoutesResult、FakeProvider、FakeProviderOptions、ManagementHarnessOptions、CapturedRequest、caughtError、REAL_FETCH、loopbackFetch、startLoopback、managementRoutes、steppedClock、startManagementServer、withFetch、withLoopback、withManagementServer、withEnv、fakeProvider、htmlResponse、redirectResponse、byteStream、PUBLIC_LOOKUP、httpSettings、providerWith、textResponse、incoming、fakeRequest、routerSettings、trackedStream、erroringStream、abortLike、trustContextFor|src/credentials.ts、src/errors.ts、src/health.ts、src/probe.ts、src/providers/http.ts、src/providers/router.ts|
@@ -215,11 +217,14 @@
 |e2e/lib/run.ts|CaseEnvSpec、ReplayCaseResult、parseArgs、select、resolveCaseEnv、invokeCase、runReplayCase、formatLine|e2e/lib/cases.ts、e2e/lib/harness.ts、e2e/lib/recorder.ts|
 |e2e/live.ts|（无）|e2e/lib/harness.ts、e2e/lib/run.ts、src/errors.ts|
 |e2e/oracles/anysearch-private-matrix.test.ts|（无）|e2e/contracts/helpers/apply-host.ts|
+|e2e/oracles/attempts.tla.ts|choosePrimary、startSearch、startFetch、reject、skip、complete、configuredLimit、dispatchedOnly、neverOverspend、noDispatchAfterRejection、onlyFastPrefers|src/attemptPolicy.ts|
 |e2e/oracles/host-isolation.test.ts|（无）|scripts/verify-live/shared.ts|
 |e2e/oracles/ocr-review.test.ts|（无）|scripts/helpers/pr-evidence.ts|
 |e2e/oracles/pr-evidence.test.ts|（无）|scripts/helpers/pr-evidence.ts|
+|e2e/oracles/prove-zero.ts|（无）|e2e/oracles/zero-cases.ts|
 |e2e/oracles/provider-references.test.ts|（无）|src/catalog.ts、src/roles.ts|
 |e2e/oracles/ui-forced-colors.test.ts|（无）|e2e/ui-settings-behavior.ts|
+|e2e/oracles/zero-cases.ts|policies|src/attemptPolicy.ts|
 |e2e/pr-artifacts/checks-ui-smoke.test.mjs|（无）|config/build-pr-artifacts.ts|
 |e2e/pr-artifacts/long-patch.test.mjs|（无）|e2e/contracts/helpers/legacy-pr-artifacts.mjs|
 |e2e/pr-artifacts/native-behavior.test.mjs|（无）|scripts/pr-artifacts/native-behavior.ts|
