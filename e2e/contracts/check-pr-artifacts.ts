@@ -527,12 +527,14 @@ function startServer(
   });
   const portFile = join(dir, 'port.txt');
   const deadline = Date.now() + 10_000;
-  while (!existsSync(portFile)) {
+  let port = '';
+  while (!/^[1-9]\d*$/u.test(port)) {
+    if (existsSync(portFile)) port = readText(portFile).trim();
+    if (/^[1-9]\d*$/u.test(port)) break;
     if (child.exitCode !== null) throw new Error(`server exited ${child.exitCode}: ${stderr}`);
     if (Date.now() > deadline) throw new Error(`server start timeout: ${stderr}`);
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
   }
-  const port = readText(portFile).trim();
   return {
     url: `http://127.0.0.1:${port}`,
     log: join(dir, 'requests.jsonl'),
