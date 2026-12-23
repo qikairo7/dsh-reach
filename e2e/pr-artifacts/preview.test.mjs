@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { decodeHTMLStrict } from 'entities';
 import { PNG } from 'pngjs';
 import { collectPreviewInput, main, runPreview, writeNativePreviews } from '../../scripts/pr-artifacts/preview.ts';
 import { render } from '../contracts/helpers/legacy-pr-artifacts.mjs';
@@ -57,15 +58,7 @@ function qualityTableRows(html, tableName) {
   return [...tableMatch[0].matchAll(/<tr[^>]*data-route="([^"]+)"[^>]*data-task="([^"]+)"[^>]*>([\s\S]*?)<\/tr>/gu)].map((match) => ({
     route: match[1],
     task: match[2],
-    cells: [...match[3].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gu)].map((cell) =>
-      cell[1]
-        .replace(/<[^>]+>/gu, '')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&quot;', '"')
-        .trim(),
-    ),
+    cells: [...match[3].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gu)].map((cell) => decodeHTMLStrict(cell[1].replace(/<[^>]+>/gu, '')).trim()),
   }));
 }
 
