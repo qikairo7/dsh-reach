@@ -77,7 +77,10 @@ export function mapFirecrawlSearch(data: unknown, maxChars = 800): WebSearchResu
 export class FirecrawlProvider {
   declare settings: () => FirecrawlRouterSettings;
 
-  constructor({ settings }: { settings: () => FirecrawlRouterSettings; resolveKey: FirecrawlKeyResolver }) {
+  declare apiKey: string | undefined;
+
+  constructor({ settings, apiKey }: { settings: () => FirecrawlRouterSettings; resolveKey: FirecrawlKeyResolver; apiKey?: string }) {
+    this.apiKey = apiKey?.trim() || undefined;
     this.settings = settings;
   }
 
@@ -91,8 +94,8 @@ export class FirecrawlProvider {
 
   get description() {
     return {
-      en: 'Firecrawl Search and Scrape through its anonymous request path, subject to service limits.',
-      zh: '通过 Firecrawl 匿名请求路径搜索与抓取，受服务端限制。',
+      en: 'Firecrawl Search and Scrape use your account when configured, or anonymous access without a key.',
+      zh: '使用 Firecrawl 搜索和抓取。配置 Key 后使用对应账户，未配置时匿名访问。',
     };
   }
 
@@ -129,9 +132,9 @@ export class FirecrawlProvider {
       provider: 'Firecrawl',
       networkMode: config.networkMode,
       operation: 'search',
-      anonymous: true,
+      anonymous: this.apiKey === undefined,
       url: joinURL(config.baseURL, '/v2/search'),
-      request: { method: 'POST', headers: jsonHeaders(undefined), body, signal },
+      request: { method: 'POST', headers: jsonHeaders(this.apiKey), body, signal },
       map: (data) => {
         let result: WebSearchResult;
         try {
@@ -154,11 +157,11 @@ export class FirecrawlProvider {
       networkMode: config.networkMode,
       operation: 'fetch',
       isFetch: true,
-      anonymous: true,
+      anonymous: this.apiKey === undefined,
       url: joinURL(config.baseURL, '/v2/scrape'),
       request: {
         method: 'POST',
-        headers: jsonHeaders(undefined),
+        headers: jsonHeaders(this.apiKey),
         body: {
           url: request.url,
           formats: ['markdown'],

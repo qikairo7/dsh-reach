@@ -25,14 +25,14 @@ ael.Component("cloud_fetch_guard") {
     parent = ref.component("core_runtime")
     preserves = [ref.invariant("cloud_fetch_private_isolation")]
     title = "Cloud fetch guard"
-    statement = "Keeps cloud fetch disabled by default and admits it only when cloudFetchEnabled is explicitly true."
+    statement = "Uses enabled fetch services for public URLs and rejects requests when the service or its fetch capability is disabled."
 }
 
 impl.Bind(ref.component("cloud_fetch_guard")) {
     code = [
-        impl.symbol("DEFAULT_SETTINGS", file = "src/settings.ts", purpose = "Declares cloudFetchEnabled false by default.")
+        impl.symbol("DEFAULT_SETTINGS", file = "src/settings.ts", purpose = "Declares fetch defaults for each service.")
         impl.symbol("CloudFetchGuard", file = "src/cloudPolicy.ts", purpose = "Defines the cloud fetch policy guard.")
-        impl.symbol("CloudFetchGuard::begin", file = "src/cloudPolicy.ts", purpose = "Skips cloud providers unless cloudFetchEnabled is true.")
+        impl.symbol("CloudFetchGuard::begin", file = "src/cloudPolicy.ts", purpose = "Checks each service and its fetch capability before checking the target URL.")
     ]
 }
 
@@ -139,7 +139,6 @@ ael.Component("behavior_verification") {
 impl.Bind(ref.component("behavior_verification")) {
     owns = [
         impl.glob("e2e/*.ts")
-        impl.glob("e2e/ui-*.mjs")
         impl.glob("e2e/contracts/**")
         impl.glob("e2e/oracles/**")
         impl.glob("e2e/lib/{cases,harness,network-guard,offline-guard,recorder,run}.ts")

@@ -37,10 +37,11 @@ const FAILURES = {
   'invalid-response': () => Object.assign(new Error('bad body'), { code: 'WEB_INVALID_RESPONSE' }),
   unknown: () => new Error('network down'),
 };
-const KEYLESS_PROVIDERS = new Set(['http', 'exa']);
+const KEYLESS_PROVIDERS = new Set(['http']);
 const EMPTY_RESULT = { sources: [], truncated: false };
 const PRIMARY = fakeSearchProvider('fake', [], { result: EMPTY_RESULT });
 type CreateProvidersOptions = Parameters<typeof createProviders>[0];
+type KeyRingEntry = string | { readonly key: string; readonly slot: number };
 
 interface RunnerSearchProvider {
   available(): boolean;
@@ -61,7 +62,7 @@ function toRunnerSearchProvider(provider: WebSearchProvider): RunnerSearchProvid
 }
 
 interface KeyringScenarioOptions {
-  keys: string[];
+  keys: readonly KeyRingEntry[];
   clock: () => number;
   primary: WebSearchProvider;
   providerFor: (key: string) => WebSearchProvider;
@@ -92,12 +93,14 @@ function keyringScenario({ keys, clock, primary, providerFor }: KeyringScenarioO
   });
 }
 
-function rotating(error: unknown, calls: string[], keys: string[]) {
+function rotating(error: unknown, calls: string[], keys: readonly KeyRingEntry[]) {
+  const first = keys[0];
+  const firstKey = typeof first === 'string' ? first : first?.key;
   return keyringScenario({
     keys,
     clock: Date.now,
     primary: PRIMARY,
-    providerFor: (key) => fakeSearchProvider(key, calls, key === keys[0] ? { fail: error } : {}),
+    providerFor: (key) => fakeSearchProvider(key, calls, key === firstKey ? { fail: error } : {}),
   });
 }
 
@@ -139,43 +142,51 @@ async function c9RotationTruthTable() {
   }
 }
 
-async function c10RingStopsAtTheFirstGap() {
-  const names = ['GATE_FAKE_GAP', 'GATE_FAKE_GAP_2', 'GATE_FAKE_GAP_3'];
+async function c10RingSkipsEmptySlots() {
+  const names = ['GATE_FAKE_GAP', 'GATE_FAKE_RUN'].flatMap((base) =>
+    Array.from({ length: MAX_KEY_REFS }, (_, index) => (index === 0 ? base : `${base}_${index + 1}`)),
+  );
   const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
-  delete process.env.GATE_FAKE_GAP;
-  process.env.GATE_FAKE_GAP_2 = 'fake-second';
-  process.env.GATE_FAKE_GAP_3 = 'fake-third';
   try {
+    for (const name of names) delete process.env[name];
+    process.env.GATE_FAKE_GAP_2 = 'fake-second';
+    process.env.GATE_FAKE_GAP_4 = 'fake-fourth';
     const resolve = createKeyResolver({});
     const keys = await resolve.all('GATE_FAKE_GAP');
-    same(keys, [], 'a missing primary key did not stop the ring, so leftover numbered keys rejoined it');
+    same(keys, ['fake-second', 'fake-fourth'], 'a missing primary or middle slot did not skip to the later references');
+    same(
+      await resolveKeyCandidates(resolve, 'GATE_FAKE_GAP'),
+      ['fake-second', 'fake-fourth'],
+      'resolveKeyCandidates dropped later references after a sparse slot',
+    );
+    const calls: string[] = [];
     const wrapped = keyringScenario({
-      keys,
+      keys: [
+        { key: 'fake-second', slot: 2 },
+        { key: 'fake-fourth', slot: 4 },
+      ],
       clock: Date.now,
       primary: { ...PRIMARY, ready: async () => false },
-      providerFor: () => fakeSearchProvider('fake', [], { result: EMPTY_RESULT }),
+      providerFor: (key) =>
+        key === 'fake-second'
+          ? fakeSearchProvider(key, calls, { fail: FAILURES.auth() })
+          : fakeSearchProvider(key, calls, { result: { sources: [{ url: 'https://fake-fourth.example/' }], truncated: false } }),
     });
-    equal(await wrapped.ready(), false, 'numbered leftovers made a keyless provider report itself ready');
-  } finally {
-    for (const name of names) {
-      if (previous[name] === undefined) delete process.env[name];
-      else process.env[name] = previous[name];
-    }
-  }
-  const contiguous = ['GATE_FAKE_RUN', 'GATE_FAKE_RUN_2'];
-  const before = Object.fromEntries(contiguous.map((name) => [name, process.env[name]]));
-  process.env.GATE_FAKE_RUN = 'fake-first';
-  process.env.GATE_FAKE_RUN_2 = 'fake-second';
-  try {
-    const resolve = createKeyResolver({});
+    equal(await wrapped.ready(), true, 'later numbered slots must make the ring ready even when the primary slot is empty');
+    await wrapped.search({ query: 'q' });
+    same(calls, ['fake-second', 'fake-fourth'], 'a sparse ring must rotate from slot 2 to slot 4 on auth failure');
+    equal(wrapped.lastKeySlot(), 4, 'the answering sparse slot must report its original slot 4');
+
+    process.env.GATE_FAKE_RUN = 'fake-first';
+    process.env.GATE_FAKE_RUN_2 = 'fake-second';
     same(await resolve.all('GATE_FAKE_RUN'), ['fake-first', 'fake-second'], 'a contiguous ring did not read both references in order');
     same(await resolveKeyCandidates(resolve, 'GATE_FAKE_RUN'), ['fake-first', 'fake-second'], 'resolveKeyCandidates lost the ring');
     same(await resolveKeyCandidates(async () => 'fake-single', 'GATE_FAKE_RUN'), ['fake-single'], 'a single-key resolver lost its value');
     same(await resolveKeyCandidates(async () => undefined, 'GATE_FAKE_RUN'), [], 'an unresolved key was reported as a candidate');
   } finally {
-    for (const name of contiguous) {
-      if (before[name] === undefined) delete process.env[name];
-      else process.env[name] = before[name];
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
     }
   }
 }
@@ -325,11 +336,34 @@ async function d6WrapperSetMatchesTheCatalog() {
 }
 
 async function d7DuplicateKeysAreTriedOnce() {
+  const firstCalls: string[] = [];
+  const first = rotating(undefined, firstCalls, [
+    { key: 'alpha', slot: 2 },
+    { key: 'alpha', slot: 4 },
+  ]);
+  await first.search({ query: 'q' });
+  same(firstCalls, ['alpha'], 'a duplicate key must be tried once');
+  equal(first.lastKeySlot(), 2, 'the first duplicate must keep its real slot 2');
+
+  const spacedCalls: string[] = [];
+  const spaced = rotating(FAILURES.auth(), spacedCalls, [
+    { key: 'alpha', slot: 2 },
+    { key: ' alpha ', slot: 4 },
+    { key: ' beta ', slot: 6 },
+  ]);
+  await spaced.search({ query: 'q' });
+  same(spacedCalls, ['alpha', 'beta'], 'whitespace must not bypass duplicate detection or reach the provider');
+  equal(spaced.lastKeySlot(), 6, 'a trimmed backup must retain its real slot');
+
   const calls: string[] = [];
-  const wrapped = rotating(Object.assign(new Error('quota'), { status: 402 }), calls, ['alpha', 'alpha', 'beta']);
+  const wrapped = rotating(FAILURES.auth(), calls, [
+    { key: 'alpha', slot: 2 },
+    { key: 'alpha', slot: 4 },
+    { key: 'beta', slot: 6 },
+  ]);
   await wrapped.search({ query: 'q' });
   same(calls, ['alpha', 'beta'], 'a key listed twice in the ring was tried twice, so each failure booked a second rest for one credential');
-  equal(wrapped.lastKeySlot(), 2, 'the answering slot must be the index in the deduped keys array, not the attempt count');
+  equal(wrapped.lastKeySlot(), 6, 'the rotated answer must report its original slot 6, not the deduped array index');
 }
 
 async function d8AllRestingRetriesTheWholeRing() {
@@ -480,7 +514,7 @@ async function d11RingReadsAtMostEightKeys() {
 
 const CHECKS = [
   ['C9', c9RotationTruthTable],
-  ['C10', c10RingStopsAtTheFirstGap],
+  ['C10', c10RingSkipsEmptySlots],
   ['C11', c11KeyedCooldownReachesTheRouter],
   ['C92', c92BreakerStateTransitions],
   ['D6', d6WrapperSetMatchesTheCatalog],

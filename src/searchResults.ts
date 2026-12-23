@@ -1,5 +1,6 @@
 import type { WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
-import { normalizeHostname } from './domains.ts';
+import { isDeprecatedDocUrl, officialDomainsForQuery } from './officialDocs.ts';
+import { hostMatchesDomain, normalizeHostname } from './domains.ts';
 
 export function normalizeSourceUrl(url: string): string {
   try {
@@ -8,8 +9,9 @@ export function normalizeSourceUrl(url: string): string {
     parsed.hostname = normalizeHostname(parsed.hostname);
     parsed.pathname = parsed.pathname.replace(/\/+$/u, '');
     for (const key of [...parsed.searchParams.keys()]) {
-      if (/^(utm_|spm$|scm$|from$|source$|ref$)/iu.test(key)) parsed.searchParams.delete(key);
+      if (/^(utm_|spm$|scm$|from$|source$|ref$|gclid$|fbclid$|msclkid$)/iu.test(key)) parsed.searchParams.delete(key);
     }
+    parsed.searchParams.sort();
     return parsed.toString();
   } catch {
     return url;
@@ -44,4 +46,28 @@ export function mergeSearchResults(results: readonly WebSearchResult[]): WebSear
     sources: dedupeSources(merged),
     truncated: results.some((result) => result.truncated),
   };
+}
+
+export function matchesOfficialDomain(source: WebSearchSource, domains: readonly string[]): boolean {
+  return domains.some((domain) => hostMatchesDomain(source.url, domain)) && !isDeprecatedDocUrl(source.url);
+}
+
+export function rankSearchResult(
+  result: WebSearchResult,
+  query: string,
+  maxResults: number | undefined,
+  preferOfficial: boolean,
+): WebSearchResult {
+  const limit = maxResults !== undefined && Number.isSafeInteger(maxResults) && maxResults > 0 ? maxResults : 10;
+  const domains = preferOfficial ? officialDomainsForQuery(query) : [];
+  const prioritizeCurrent = !/\bv?\d+(?:\.\d+){1,3}\b|release|发布|历史|旧版/iu.test(query);
+  const score = (source: WebSearchSource) => {
+    if (domains.length && matchesOfficialDomain(source, domains)) return 2;
+    if (domains.includes('nodejs.org') && prioritizeCurrent && isDeprecatedDocUrl(source.url)) return -1;
+    if (/^(?:access denied|just a moment|sign in to continue|请先登录|安全验证)[.!…。\s]*$/iu.test(source.title?.trim() ?? '')) return -2;
+    return 0;
+  };
+  const unique = dedupeSources(result.sources);
+  const ranked = unique.map((source) => ({ source, score: score(source) })).sort((a, b) => b.score - a.score);
+  return { ...result, sources: ranked.slice(0, limit).map(({ source }) => source), truncated: result.truncated || ranked.length > limit };
 }

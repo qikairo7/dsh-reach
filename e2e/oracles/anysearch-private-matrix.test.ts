@@ -13,7 +13,7 @@ const PRIVATE_TARGET = 'http://127.0.0.1/anysearch-private-fixture';
 const EXTRACT_BODY = 'Synthetic AnySearch fixture body with enough visible text for the final URL check.';
 const LAW = {
   statement:
-    'With direct HTTP disabled, AnySearch cloud fetch follows only cloudFetchEnabled and never sends or accepts private targets, regardless of DSH_WEB_HTTP_ALLOW_PRIVATE.',
+    'With direct HTTP disabled, AnySearch cloud fetch follows only anysearchFetchEnabled and never sends or accepts private targets, regardless of DSH_WEB_HTTP_ALLOW_PRIVATE.',
   authority: 'docs/requirements/SAFETY.md#云端抓取',
   limits: 'Excludes real network behavior, hostname resolution, provider retries and challenge pages.',
 };
@@ -21,7 +21,7 @@ const LAW = {
 type MatrixKind = 'public' | 'private';
 type MatrixHistory = {
   allowPrivate: string;
-  cloudFetchEnabled: boolean;
+  anysearchFetchEnabled: boolean;
   kind: MatrixKind;
 };
 type MatrixExpected = {
@@ -31,8 +31,8 @@ type MatrixExpected = {
 type Observe = (checkpoint: string, value: unknown) => void;
 
 const targetKinds: readonly MatrixKind[] = ['public', 'private'];
-const configurations: MatrixHistory[] = [false, true].flatMap((cloudFetchEnabled) =>
-  ['0', '1'].flatMap((allowPrivate) => targetKinds.map((kind): MatrixHistory => ({ allowPrivate, cloudFetchEnabled, kind }))),
+const configurations: MatrixHistory[] = [false, true].flatMap((anysearchFetchEnabled) =>
+  ['0', '1'].flatMap((allowPrivate) => targetKinds.map((kind): MatrixHistory => ({ allowPrivate, anysearchFetchEnabled, kind }))),
 );
 
 afterEach(() => {
@@ -41,7 +41,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-function config({ cloudFetchEnabled }: Pick<MatrixHistory, 'cloudFetchEnabled'>): MountPluginOptions['config'] {
+function config({ anysearchFetchEnabled }: Pick<MatrixHistory, 'anysearchFetchEnabled'>): MountPluginOptions['config'] {
   return {
     searchMode: 'fast',
     fetchMode: 'fast',
@@ -58,7 +58,6 @@ function config({ cloudFetchEnabled }: Pick<MatrixHistory, 'cloudFetchEnabled'>)
     cleanExtractProviders: 'anysearch',
     cleanFetchOrder: 'anysearch',
     anysearchEnabled: true,
-    anysearchFetchEnabled: true,
     keenableEnabled: false,
     tavilyEnabled: false,
     exaEnabled: false,
@@ -67,14 +66,14 @@ function config({ cloudFetchEnabled }: Pick<MatrixHistory, 'cloudFetchEnabled'>)
     crawl4aiEnabled: false,
     zhihuEnabled: false,
     httpEnabled: false,
-    cloudFetchEnabled,
+    anysearchFetchEnabled,
     requestTimeoutMs: 1000,
     maxFetchChars: 20000,
     maxSnippetChars: 4000,
   };
 }
 
-async function driver({ allowPrivate, cloudFetchEnabled, kind }: MatrixHistory, observe: Observe): Promise<void> {
+async function driver({ allowPrivate, anysearchFetchEnabled, kind }: MatrixHistory, observe: Observe): Promise<void> {
   const target = kind === 'public' ? PUBLIC_TARGET : PRIVATE_TARGET;
   let anysearchRequests = 0;
   vi.stubEnv('DSH_WEB_HTTP_ALLOW_PRIVATE', allowPrivate);
@@ -88,7 +87,7 @@ async function driver({ allowPrivate, cloudFetchEnabled, kind }: MatrixHistory, 
   vi.stubGlobal('fetch', fetchStub);
   try {
     const providers = mountPlugin({
-      config: config({ cloudFetchEnabled }),
+      config: config({ anysearchFetchEnabled }),
       credentials: { resolve: async () => undefined },
     });
     try {
@@ -105,8 +104,8 @@ async function driver({ allowPrivate, cloudFetchEnabled, kind }: MatrixHistory, 
   }
 }
 
-function expectedFor({ cloudFetchEnabled, kind }: MatrixHistory): MatrixExpected {
-  const attempted = cloudFetchEnabled && kind === 'public';
+function expectedFor({ anysearchFetchEnabled, kind }: MatrixHistory): MatrixExpected {
+  const attempted = anysearchFetchEnabled && kind === 'public';
   return {
     anysearchRequest: attempted ? 1 : 0,
     result: attempted ? { attempted: true } : { attempted: false },
@@ -131,7 +130,7 @@ oracleProperty({
   owns: ['src/cloudPolicy.ts#CloudFetchGuard.begin'],
   law: LAW,
   histories: { enumerated: configurations },
-  label: ({ allowPrivate, cloudFetchEnabled, kind }) => `${kind}-cloud-${String(cloudFetchEnabled)}-allow-${allowPrivate}`,
+  label: ({ allowPrivate, anysearchFetchEnabled, kind }) => `${kind}-service-fetch-${String(anysearchFetchEnabled)}-allow-${allowPrivate}`,
   driver,
   model,
   check,
@@ -184,7 +183,7 @@ async function resultDriver({ allowPrivate, fields }: ResultCase, observe: Obser
       requests.push({ endpoint: String(url), target });
       return Response.json({ code: 0, data: { content: EXTRACT_BODY, title: 'Synthetic', ...fields } });
     });
-    const providers = mountPlugin({ config: config({ cloudFetchEnabled: true }), credentials: { resolve: async () => undefined } });
+    const providers = mountPlugin({ config: config({ anysearchFetchEnabled: true }), credentials: { resolve: async () => undefined } });
     const auto = providers.fetch.get('auto');
     assert.ok(auto !== undefined && auto.fetch !== undefined, 'auto fetch provider must be registered');
     const outcome = await auto.fetch({ url: PUBLIC_TARGET }).then(

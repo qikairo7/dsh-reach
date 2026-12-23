@@ -6,6 +6,7 @@ import { detectLanguage } from './text.ts';
 
 export interface RoutingFacts {
   readonly intent: SearchIntent;
+  readonly preferExa?: boolean;
   readonly language: string | undefined;
   readonly syntax: QuerySyntax;
 }

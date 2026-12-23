@@ -1,24 +1,32 @@
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import { canFallbackFailure, errorMessage, failureStatus, hasErrorCode, internalErrorMark, webError } from '../errors.ts';
-import { ProviderRunner, ProviderSkipError } from '../providerRunner.ts';
+import { providerCapabilityEnabled, ProviderRunner, ProviderSkipError } from '../providerRunner.ts';
+import {
+  attemptsAfterSkip,
+  canAttempt,
+  cloudFetchLimit,
+  cloudLimitAfterRejection,
+  fastSearchLimit,
+  stopAfterCloudSkip,
+} from '../attemptPolicy.ts';
 import type { ProviderSkipFailure, RunnerSettings } from '../providerRunner.ts';
 import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
 import type { CacheSettings } from '../cache.ts';
-import { providerEntry } from '../catalog.ts';
+import { PROVIDER_IDS } from '../catalog.ts';
 import { htmlToText } from '../clean.ts';
-import { classifyIntent, fastOrder } from '../intent.ts';
+import { classifyIntent, customSearchOrder, fastOrder } from '../intent.ts';
 import type { SearchIntent } from '../intent.ts';
 import { routingFacts } from '../routing.ts';
 import type { RoutingFacts } from '../routing.ts';
-import { QualityEngine } from '../quality.ts';
+import { QualityEngine, qualityEngineLimit } from '../quality.ts';
 import type { QualitySettings } from '../quality.ts';
 import type { SourceFetcher } from '../enrich.ts';
 import { fetchCacheKey, searchCacheKey } from '../cacheKey.ts';
 import { realtimeSearch } from '../realtime.ts';
 import type { RealtimeSettings } from '../realtime.ts';
 import type { KeyResolver } from '../credentials.ts';
-import { KEENABLE_OFFICIAL_BASE_URL, quotaFamily, quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from '../quotaIdentity.ts';
-import { providerSettings } from '../settings.ts';
+import { quotaFamily, quotaIdentityFor } from '../quotaIdentity.ts';
+import { isOfficialEndpoint, providerSettings } from '../settings.ts';
 import { fetchDeadlineMs, internalDeadlineMs, isInternalDeadline, remainingMs } from '../deadline.ts';
 import {
   activeCloudFetchOrder,
@@ -30,7 +38,8 @@ import {
   searchProviderOrder,
 } from '../routingPolicy.ts';
 import type { RouteMode } from '../routingPolicy.ts';
-import { mergeSearchResults } from '../searchResults.ts';
+import { officialDomainsForQuery } from '../officialDocs.ts';
+import { matchesOfficialDomain, mergeSearchResults, rankSearchResult } from '../searchResults.ts';
 
 interface RoutedSearchRequest extends WebSearchRequest {
   routing?: RoutingFacts;
@@ -70,7 +79,6 @@ interface RouterSettings extends QualitySettings, CacheSettings, RunnerSettings,
   fetchOrder: string[];
   cleanFetchOrder: string[];
   cleanExtractProviders: readonly string[];
-  cloudFetchEnabled?: boolean;
   http: { enabled?: boolean };
 }
 
@@ -92,10 +100,6 @@ interface AutoFetchProviderOptions {
 const MAX_WEAK_FALLBACKS = 1;
 const AUTO_MAX_ENGINES = 3;
 
-function isFreeTier(name: string): boolean {
-  return providerEntry(name)?.tier !== 'paid';
-}
-
 function isWeakSearch(result: WebSearchResult): boolean {
   return (result?.sources?.length ?? 0) === 0;
 }
@@ -106,7 +110,7 @@ function isWeakFetch(result: WebFetchResult): boolean {
   return typeof text !== 'string' || text.trim().length === 0;
 }
 
-const WEAK_SEARCH = { isWeak: isWeakSearch, isFree: isFreeTier, maxFallbacks: MAX_WEAK_FALLBACKS };
+const WEAK_SEARCH = { isWeak: isWeakSearch, maxFallbacks: MAX_WEAK_FALLBACKS };
 
 interface CloudFailure {
   readonly provider: string;
@@ -195,7 +199,7 @@ function searchRoute(
   baseOrder: readonly string[],
   settings: RouterSettings,
 ): string[] {
-  return searchProviderOrder({ query, intent, syntax, mode, baseOrder, settings });
+  return searchProviderOrder({ query, intent, syntax, mode: mode === 'quality' ? 'auto' : mode, baseOrder, settings });
 }
 
 function emptySyntax(): RoutingFacts['syntax'] {
@@ -210,33 +214,37 @@ function accessGateError(provider: string, cause: unknown) {
   });
 }
 
-async function credentialSegmentFor(
+async function credentialSegments(
   providers: Record<string, unknown>,
   resolveKey: KeyResolver | undefined,
   settings: RouterSettings,
-): Promise<string> {
-  if (resolveKey === undefined) return '';
-  const segments: string[] = [];
-  for (const providerId of ['zhihu', 'tavily', 'keenable'] as const) {
-    const registered = providerId in providers || (providerId === 'zhihu' && 'zhihu-site' in providers);
-    if (!registered) continue;
-    const config = providerSettings(settings, providerId) as { readonly apiKeyEnv?: unknown; readonly baseURL?: unknown } | undefined;
-    const reference = typeof config?.apiKeyEnv === 'string' ? config.apiKeyEnv.trim() : '';
-    if (!reference) continue;
-    const baseURL = typeof config?.baseURL === 'string' ? config.baseURL : '';
-    if (providerId === 'tavily' && baseURL !== TAVILY_OFFICIAL_BASE_URL) continue;
-    if (providerId === 'keenable' && baseURL !== KEENABLE_OFFICIAL_BASE_URL) continue;
-    let values: readonly (string | undefined)[];
-    try {
-      values = typeof resolveKey.all === 'function' ? await resolveKey.all(reference) : [await resolveKey(reference)];
-    } catch {
-      continue;
-    }
-    const unique = [...new Set(values.filter((value): value is string => typeof value === 'string' && value.length > 0))].sort();
-    if (unique.length === 0) continue;
-    segments.push(quotaIdentityFor(quotaFamily(providerId), baseURL, unique.join('\n')));
-  }
-  return segments.join('|');
+  capability: 'search' | 'fetch',
+): Promise<Map<string, string>> {
+  if (!resolveKey) return new Map();
+  const accounts = await Promise.all(
+    PROVIDER_IDS.map(async (providerId) => {
+      if (providerId === 'http' || providerId === 'zhihu-site') return;
+      const registered = providerId in providers || (providerId === 'zhihu' && 'zhihu-site' in providers);
+      if (!registered || !providerCapabilityEnabled(settings, providerId, capability)) return;
+      const config = providerSettings(settings, providerId);
+      if (!config || !isOfficialEndpoint(providerId, config)) return;
+      const reference = typeof config.apiKeyEnv === 'string' ? config.apiKeyEnv.trim() : '';
+      if (!reference) return;
+      const baseURL = typeof config.baseURL === 'string' ? config.baseURL : '';
+      let values: readonly (string | undefined)[];
+      try {
+        values = typeof resolveKey.all === 'function' ? await resolveKey.all(reference) : [await resolveKey(reference)];
+      } catch {
+        return;
+      }
+      const unique = [...new Set(values.filter((value): value is string => typeof value === 'string' && value.length > 0))];
+      if (!unique.length) return;
+      return { providerId, identity: quotaIdentityFor(quotaFamily(providerId), baseURL, unique.join('\n')) };
+    }),
+  );
+  const segments = new Map<string, string>();
+  for (const account of accounts) if (account) segments.set(account.providerId, account.identity);
+  return segments;
 }
 
 export class AutoSearchProvider {
@@ -279,10 +287,6 @@ export class AutoSearchProvider {
     return this.runner.ready('search');
   }
 
-  private async credentialSegment(settings: RouterSettings): Promise<string> {
-    return credentialSegmentFor(this.providers, this.resolveKey, settings);
-  }
-
   async search(request: RoutedSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     if (signal?.aborted === true) throw webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
     const settings = this.settings();
@@ -290,8 +294,15 @@ export class AutoSearchProvider {
     const requestSignal = signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
     const mode = normalizeRouteMode(settings.searchMode);
     const intent = classifyIntent(request.query, Date.now());
-    const routed: RoutedSearchRequest = { ...request, routing: routingFacts(request.query, settings, intent) };
-    const cacheKey = searchCacheKey(settings, request, await this.credentialSegment(settings));
+    const accounts = await credentialSegments(this.providers, this.resolveKey, settings, 'search');
+    const facts = routingFacts(request.query, settings, intent);
+    const preferExa =
+      accounts.has('exa') &&
+      settings.intentRouting === true &&
+      !customSearchOrder(request.query, settings) &&
+      (intent === 'technical' || (intent === 'general' && officialDomainsForQuery(request.query).length > 0));
+    const routed: RoutedSearchRequest = { ...request, routing: preferExa ? { ...facts, preferExa } : facts };
+    const cacheKey = searchCacheKey(settings, request, [...accounts.values()].join('|'));
     try {
       return await this.cache.run(cacheKey, settings, requestSignal, () =>
         this.loadSearch(request, routed, settings, cacheKey, requestSignal, deadline, mode, intent),
@@ -314,17 +325,27 @@ export class AutoSearchProvider {
     requestSignal: AbortSignal,
     settings: RouterSettings,
   ): Promise<WebSearchResult> {
-    const names = this.runner.candidates('search', order).slice(0, AUTO_MAX_ENGINES);
+    const names = this.runner.candidates('search', order);
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
     const results: WebSearchResult[] = [];
     const answered: string[] = [];
     const tried: string[] = [];
     const failures: string[] = [];
+    const syntax = request.routing?.syntax ?? emptySyntax();
+    const expectedDomains =
+      settings.officialDocsEnabled !== false &&
+      !syntax.site &&
+      !syntax.after &&
+      !syntax.before &&
+      /(?:\bofficial\b|\bdocs?\b|\bdocumentation\b|官方|文档)/iu.test(request.query)
+        ? officialDomainsForQuery(request.query)
+        : [];
     const target = Math.min(
       request.maxResults !== undefined && Number.isSafeInteger(request.maxResults) && request.maxResults > 0 ? request.maxResults : 10,
       AUTO_MAX_ENGINES,
     );
     for (const name of names) {
+      if (tried.length >= AUTO_MAX_ENGINES) break;
       try {
         const result = await this.runner.attempt(name, 'search', request, requestSignal);
         tried.push(name);
@@ -333,12 +354,17 @@ export class AutoSearchProvider {
           answered.push(name);
         }
         const merged = mergeSearchResults(results);
-        if (merged.sources.length >= target) {
+        const eligible = constrainSearchResult(merged, syntax).sources;
+        if (
+          eligible.length >= target &&
+          (expectedDomains.length === 0 || eligible.some((source) => matchesOfficialDomain(source, expectedDomains)))
+        ) {
           this.runner.recordTrail('search', tried, answered);
           return merged;
         }
       } catch (error) {
         if (error instanceof ProviderSkipError) {
+          if (error.failure?.attempted === true) tried.push(name);
           failures.push(error.reason);
           continue;
         }
@@ -378,11 +404,49 @@ export class AutoSearchProvider {
       return constrained;
     }
 
-    const baseOrder = fastOrder(request.query, settings, intent) ?? Object.keys(this.providers);
+    const configured = mode === 'auto' ? customSearchOrder(request.query, settings) : undefined;
+    const priority = configured ?? fastOrder(request.query, settings, intent) ?? Object.keys(this.providers);
+    const baseOrder = routed.routing?.preferExa ? ['exa', ...priority] : priority;
     const order = searchRoute(request.query, intent, routed.routing?.syntax ?? emptySyntax(), mode, baseOrder, settings);
     let result: WebSearchResult | undefined;
+    const syntax = routed.routing?.syntax ?? emptySyntax();
+    const weak = {
+      ...WEAK_SEARCH,
+      isWeak: (answer: WebSearchResult) => isWeakSearch(constrainSearchResult(answer, syntax)),
+    };
     if (mode === 'quality') {
-      result = await this.engine.search(routed, requestSignal);
+      const attempted = new Set<string>();
+      result = await this.engine.search(routed, requestSignal, attempted);
+      if (result !== undefined && !isWeakSearch(result)) {
+        this.cache.write(cacheKey, result, settings);
+        return result;
+      }
+      const remaining = qualityEngineLimit(settings) - attempted.size;
+      const fallbackOrder = order.filter((name) => !attempted.has(name));
+      if (remaining <= 0 || this.runner.candidates('search', fallbackOrder).length === 0) {
+        if (result !== undefined) return result;
+        if (attempted.size > 0) throw webError('All quality search providers failed', 'WEB_PROVIDER_ERROR');
+        throw webError('No search provider is available', 'WEB_PROVIDER_UNAVAILABLE');
+      }
+      try {
+        result = await this.runner.run({
+          capability: 'search',
+          order: fallbackOrder,
+          request: routed,
+          signal: requestSignal,
+          deadlineSignal: deadline,
+          maxAttempts: Math.min(2, remaining),
+          weak,
+        });
+      } catch (error) {
+        if (
+          result !== undefined &&
+          !requestSignal.aborted &&
+          (hasErrorCode(error, 'WEB_PROVIDER_UNAVAILABLE') || hasErrorCode(error, 'WEB_PROVIDER_ERROR'))
+        )
+          return result;
+        throw error;
+      }
     } else if (mode === 'fast') {
       for (const name of this.runner.candidates('search', order)) {
         if ((await this.runner.inspect(name, 'search')).provider !== undefined) {
@@ -396,28 +460,21 @@ export class AutoSearchProvider {
         request: routed,
         signal: requestSignal,
         deadlineSignal: deadline,
-        maxAttempts: 1 + Math.min(settings.fastMaxFallbacks ?? 1, 1),
-        countAttemptedSkips: true,
-        weak: WEAK_SEARCH,
+        maxAttempts: fastSearchLimit(settings.fastMaxFallbacks ?? 1),
+        weak,
       });
     } else {
       result = await this.progressiveSearch(order, routed, requestSignal, settings);
     }
-    if (result === undefined && mode === 'quality') {
-      result = await this.runner.run({
-        capability: 'search',
-        order,
-        request: routed,
-        signal: requestSignal,
-        deadlineSignal: deadline,
-        maxAttempts: 2,
-        weak: WEAK_SEARCH,
-      });
-    }
     if (result === undefined) {
       throw webError('All search providers failed', 'WEB_PROVIDER_UNAVAILABLE');
     }
-    const constrained = constrainSearchResult(result, routed.routing?.syntax ?? emptySyntax());
+    const constrained = rankSearchResult(
+      constrainSearchResult(result, syntax),
+      request.query,
+      request.maxResults,
+      settings.officialDocsEnabled !== false,
+    );
     if (constrained.sources.length > 0) this.cache.write(cacheKey, constrained, settings);
     return constrained;
   }
@@ -448,8 +505,8 @@ export class AutoFetchProvider {
 
   get description(): { en: string; zh: string } {
     return {
-      en: 'Direct HTTP is attempted first. Public cloud extraction requires cloudFetchEnabled.',
-      zh: '先尝试 HTTP 直连。公开云抓取需开启 cloudFetchEnabled。',
+      en: 'Try direct HTTP first. Enabled services can extract public pages when needed.',
+      zh: '先尝试 HTTP 直连。需要时，用已启用的抓取服务读取公开网页。',
     };
   }
 
@@ -460,15 +517,13 @@ export class AutoFetchProvider {
         ? [...(settings.cleanExtractProviders ?? []), ...(settings.cleanFetchOrder ?? [])]
         : [...(settings.fetchOrder ?? [])];
     const direct = activeFetchOrder(['http'], settings);
-    const cloud = settings.cloudFetchEnabled === true ? activeCloudFetchOrder(configured, settings) : [];
+    const cloud = activeCloudFetchOrder(configured, settings).filter((name) => providerCapabilityEnabled(settings, name, 'fetch'));
     return [...direct, ...cloud];
   }
 
   private effectiveOrder(order: readonly string[] | undefined, settings: RouterSettings): string[] {
-    const requested = order ?? this.defaultOrder(settings);
-    const direct = activeFetchOrder(requested, settings).filter((name) => name === 'http');
-    const cloud = settings.cloudFetchEnabled === true ? activeCloudFetchOrder(requested, settings) : [];
-    return [...direct, ...cloud];
+    if (order === undefined) return this.defaultOrder(settings);
+    return activeFetchOrder(order, settings).filter((name) => providerCapabilityEnabled(settings, name, 'fetch'));
   }
 
   available(): boolean {
@@ -490,7 +545,7 @@ export class AutoFetchProvider {
     directWeak: WebFetchResult | undefined,
   ): Promise<WebFetchResult> {
     const names = this.runner.candidates('fetch', order);
-    const maxAttempts = mode === 'fast' ? 1 : mode === 'auto' ? 2 : Math.min(Math.max(settings.cleanExtractProviders.length, 1), 3);
+    let maxAttempts = cloudFetchLimit(names.length > 0, mode, settings.cleanExtractProviders?.length ?? 0);
     const tried: string[] = [];
     const failures: CloudFailure[] = [];
     let safetySkip: ProviderSkipFailure | undefined;
@@ -498,24 +553,25 @@ export class AutoFetchProvider {
     let weakResult: WebFetchResult | undefined;
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
     for (const name of names) {
-      if (attempts >= maxAttempts) break;
+      if (!canAttempt(attempts, maxAttempts)) break;
       let result: WebFetchResult;
       try {
         result = await this.runner.attempt(name, 'fetch', request, signal);
       } catch (error) {
         if (error instanceof ProviderSkipError) {
+          attempts = attemptsAfterSkip(attempts, error.failure?.attempted === true);
+          if (stopAfterCloudSkip(error.failure !== undefined, error.failure?.attempted === true)) {
+            safetySkip = error.failure;
+            break;
+          }
           if (error.failure?.attempted === true) {
+            maxAttempts = cloudLimitAfterRejection(mode, maxAttempts, error.failure.status ?? 0);
             tried.push(name);
             failures.push({
               provider: name,
               ...(error.failure.status === undefined ? {} : { status: error.failure.status }),
               upstreamNetworkRestriction: false,
             });
-            continue;
-          }
-          if (error.failure !== undefined) {
-            safetySkip = error.failure;
-            break;
           }
           continue;
         }
@@ -568,17 +624,14 @@ export class AutoFetchProvider {
     throw webError('All cloud fetch providers failed (no providers configured)', 'WEB_PROVIDER_UNAVAILABLE');
   }
 
-  private async credentialSegment(settings: RouterSettings): Promise<string> {
-    return credentialSegmentFor(this.providers, this.resolveKey, settings);
-  }
-
   async fetch(request: RoutedFetchRequest, signal?: AbortSignal, { order }: { order?: string[] } = {}): Promise<WebFetchResult> {
     if (signal?.aborted === true) throw webError('Web fetch aborted', 'WEB_ABORTED', { cause: signal.reason });
     const settings = this.settings();
     const mode = normalizeRouteMode(settings.fetchMode);
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
     const effectiveOrder = this.effectiveOrder(order, settings);
-    const cacheKey = fetchCacheKey(settings, request, effectiveOrder, await this.credentialSegment(settings));
+    const accounts = await credentialSegments(this.providers, this.resolveKey, settings, 'fetch');
+    const cacheKey = fetchCacheKey(settings, request, effectiveOrder, [...accounts.values()].join('|'));
     const startedAt = Date.now();
     const deadlineMs = fetchDeadlineMs(settings);
     const deadlineAt = startedAt + deadlineMs;
@@ -629,7 +682,7 @@ export class AutoFetchProvider {
       if (cloudOrder.length === 0) {
         if (weakResult !== undefined) return weakResult;
         if (directError !== undefined && !(directError instanceof ProviderSkipError)) throw directError;
-        throw webError('No fetch provider is enabled; enable HTTP or set cloudFetchEnabled', 'WEB_PROVIDER_UNAVAILABLE');
+        throw webError('No fetch provider is enabled; enable HTTP or a fetch service', 'WEB_PROVIDER_UNAVAILABLE');
       }
       try {
         const result = await this.cloudFetch(

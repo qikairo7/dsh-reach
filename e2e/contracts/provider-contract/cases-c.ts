@@ -58,25 +58,11 @@ interface TavilyUsage {
   };
 }
 
-interface PrepareOptions {
-  saved?: Record<string, string>;
-  markers?: Record<string, string>;
-  sources?: Record<string, string>;
-}
-
-interface TavilyFault {
-  failSearchStatus?: number;
-  failUsageForA?: boolean;
-}
-
 interface TavilyState {
   sequence: number;
-  usageFor: (authorization: string | null) => TavilyUsage;
+  usageFor: () => TavilyUsage;
   failSearchStatus: number;
-  failUsageForA: boolean;
   holdFirstSearch: boolean;
-  holdNextUsage: boolean;
-  releaseHeldUsage?: () => void;
 }
 
 interface ConfirmationReply {
@@ -137,6 +123,7 @@ export async function c2KeenableFetchEnvelope() {
   const [call] = calls;
   assert.ok(call.url.endsWith('/v1/fetch/public'), `C2 Keenable fetch must POST /v1/fetch/public, saw ${call.url}`);
   assert.equal(call.method, 'POST', `C2 Keenable fetch must POST, saw ${call.method}`);
+  assert.equal(new Headers(call.headers).get('X-Keenable-Title'), 'dsh-reach', 'C2 Keenable identifies the app on public requests');
   const expected = {
     urls: [FETCH_URL],
     content: { max_chars: Math.min(settings().maxFetchChars, 199_999) + 1 },
@@ -604,20 +591,14 @@ export async function c570TavilyRegisteredFreeAssembly() {
     sequence: 0,
     usageFor: () => tavilyUsage(5),
     failSearchStatus: 0,
-    failUsageForA: false,
     holdFirstSearch: false,
-    holdNextUsage: false,
-    releaseHeldUsage: undefined,
   };
   const resetState = () => {
     Object.assign(state, {
       sequence: 0,
       usageFor: () => tavilyUsage(5),
       failSearchStatus: 0,
-      failUsageForA: false,
       holdFirstSearch: false,
-      holdNextUsage: false,
-      releaseHeldUsage: undefined,
     });
   };
   const response = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -637,17 +618,7 @@ export async function c570TavilyRegisteredFreeAssembly() {
     }
     call.body = body;
     state.sequence += 1;
-    const authorization = call.headers.authorization?.replace(/^Bearer\s+/u, '') ?? null;
-    if (parsed.pathname === '/usage') {
-      if (state.failUsageForA && authorization === keyA) return response({ detail: 'synthetic unauthorized' }, 401);
-      if (state.holdNextUsage) {
-        state.holdNextUsage = false;
-        return new Promise((accept) => {
-          state.releaseHeldUsage = () => accept(response(state.usageFor(authorization)));
-        });
-      }
-      return response(state.usageFor(authorization));
-    }
+    if (parsed.pathname === '/usage') return response(state.usageFor());
     if (parsed.pathname === '/search') {
       if (state.holdFirstSearch) {
         state.holdFirstSearch = false;
@@ -704,7 +675,6 @@ export async function c570TavilyRegisteredFreeAssembly() {
     fetchOrder: ['tavily'],
     cleanFetchOrder: ['tavily'],
     qualityExcludedProviders: ['anysearch', 'keenable', 'exa', 'firecrawl', 'crawl4ai', 'zhihu', 'zhihu-site', 'http'],
-    cloudFetchEnabled: true,
     httpEnabled: false,
     tavilyApiKeyEnv: keyRef,
     tavilyBaseURL: 'https://api.tavily.com',
@@ -715,30 +685,12 @@ export async function c570TavilyRegisteredFreeAssembly() {
     fetchCacheTtlMs: 60_000,
     fetchCacheMaxEntries: 10,
   };
-  const confirmationTokens = new Map<string, string>();
-  const seedConfirmation = (slot: number, keyValue: string) => {
-    const token = confirmationTokens.get(`${slot}:${keyValue}`);
-    assert.ok(
-      token !== undefined,
-      `C570 missing route-issued confirmation token for ${String(slot)}:${String(keyValue)}; available ${[
-        ...confirmationTokens.keys(),
-      ].join(',')}`,
-    );
-    const markerRef = tavilyConfirmationRef(slot);
-    credentialStore.set(markerRef, token);
-    credentialSources.set(markerRef, 'file');
-  };
-  const prepare = ({ saved = { [keyRef]: keyA }, markers = { 1: keyA }, sources = {} }: PrepareOptions = {}) => {
+  const resetWithUsage = (usage: TavilyUsage = tavilyUsage(5)) => {
     clearProviderUsage('tavily');
     credentialStore.clear();
     credentialSources.clear();
     resetTransport();
-    for (const [ref, value] of Object.entries(saved)) credentialStore.set(ref, value);
-    for (const [slot, keyValue] of Object.entries(markers)) seedConfirmation(Number(slot), keyValue);
-    for (const [ref, source] of Object.entries(sources)) credentialSources.set(ref, source);
-  };
-  const resetWithUsage = (setup?: PrepareOptions, usage: TavilyUsage = tavilyUsage(5)) => {
-    prepare(setup);
+    credentialStore.set(keyRef, keyA);
     state.usageFor = () => usage;
   };
   const assemble = (overrides: Record<string, unknown> = {}) => {
@@ -754,55 +706,39 @@ export async function c570TavilyRegisteredFreeAssembly() {
   try {
     delete process.env[keyRef];
     delete process.env[secondKeyRef];
-    process.env[keyRef] = keyA;
     globalThis.fetch = transport.impl;
-    const tokenHost = tavilyHost({ credentials, config });
-    const issueToken = async (slot: number, ref: string, key: string) => {
-      credentialStore.set(ref, key);
-      const reply = await tokenHost.invokeConfirmation({ slot });
-      assert.equal(reply.status, 200, `C570 slot ${slot} confirmation route must answer 200`);
-      const token = reply.body.token;
-      assert.ok(token !== undefined && token.length > 0, `C570 slot ${slot} route returned no token: ${JSON.stringify(reply.body)}`);
-      confirmationTokens.set(`${slot}:${key}`, token);
-    };
-    await issueToken(1, keyRef, keyA);
-    await issueToken(2, secondKeyRef, keyB);
-    await issueToken(1, keyRef, keyB);
-
-    const usage5 = tavilyUsage(5);
-    const usagePathA = `/usage:${keyA}`;
-    const searchPathA = `/search:${keyA}`;
-    const usagePathB = `/usage:${keyB}`;
-    const searchPathB = `/search:${keyB}`;
-    const anonymousSearch = ['/search:null'];
-    const confirmedSearchA = [usagePathA, searchPathA];
-    const rejectedSearchA = [usagePathA, '/search:null'];
+    const searchPathA = '/search:' + keyA;
+    const searchPathB = '/search:' + keyB;
     const missingPaygo = tavilyUsage(5);
     delete missingPaygo.account.paygo_limit;
-    const singleSearchRows: Array<[string, PrepareOptions | undefined, TavilyUsage, string[]]> = [
-      ['unconfirmed defaults to an anonymous request', { markers: {} }, usage5, anonymousSearch],
-      ['env key with file marker uses account path', { sources: { [keyRef]: 'env' } }, usage5, confirmedSearchA],
-      ['env marker is not host confirmation', { sources: { [tavilyConfirmationRef(1)]: 'env' } }, usage5, anonymousSearch],
-      ['replacing key invalidates marker', { saved: { [keyRef]: 'contract-key-replaced' } }, usage5, anonymousSearch],
-      ['confirmed null paygo may use key', undefined, tavilyUsage(5, { paygoLimit: null }), confirmedSearchA],
-      ['unconfirmed null paygo stays anonymous', { markers: {} }, tavilyUsage(5, { paygoLimit: null }), anonymousSearch],
-      ['explicit paygo enabled falls back', undefined, tavilyUsage(5, { paygoEnabled: true }), rejectedSearchA],
-      ['positive paygo limit falls back', undefined, tavilyUsage(5, { paygoLimit: 1 }), rejectedSearchA],
-      ['paid plan falls back', undefined, tavilyUsage(5, { plan: 'Research' }), rejectedSearchA],
-      ['used paygo falls back', undefined, tavilyUsage(5, { paygoUsage: 1 }), rejectedSearchA],
-      ['missing paygo limit falls back', undefined, missingPaygo, rejectedSearchA],
-      ['over quota falls back', undefined, tavilyUsage(0), rejectedSearchA],
-    ];
-    for (const [label, setup, usage, expected] of singleSearchRows) {
-      resetWithUsage(setup, usage);
-      await searchWith(label);
-      assertTavilyLedger(transport.calls, expected, `C570 ${label}`);
-      if (label === 'unconfirmed null paygo stays anonymous') {
-        assert.equal(transport.calls[0].headers['x-tavily-access-mode'], 'keyless', 'C570 unconfirmed fallback stays keyless');
-      }
+    for (const usage of [
+      tavilyUsage(5),
+      tavilyUsage(5, { paygoLimit: null }),
+      tavilyUsage(5, { paygoEnabled: true }),
+      tavilyUsage(5, { paygoLimit: 1 }),
+      tavilyUsage(5, { plan: 'Research' }),
+      tavilyUsage(5, { paygoUsage: 1 }),
+      missingPaygo,
+      tavilyUsage(0),
+    ]) {
+      resetWithUsage(usage);
+      await searchWith('Tavily billing must not be queried');
+      assertTavilyLedger(transport.calls, [searchPathA], 'C570 send one account request regardless of the usage endpoint');
     }
+    resetWithUsage();
+    credentialStore.clear();
+    await searchWith('no key');
+    assertTavilyLedger(transport.calls, ['/search:null'], 'C570 no key keeps public search');
+    assert.equal(transport.calls[0].headers['x-tavily-access-mode'], 'keyless');
+    resetWithUsage();
+    credentialStore.clear();
+    process.env[keyRef] = keyB;
+    await searchWith('use an environment credential without a marker');
+    assertTavilyLedger(transport.calls, [searchPathB], 'C570 environment credential');
+    delete process.env[keyRef];
 
-    resetWithUsage({ saved: { [keyRef]: keyA, [secondKeyRef]: keyB }, markers: { 1: keyA, 2: keyB } }, tavilyUsage(1));
+    resetWithUsage();
+    credentialStore.set(secondKeyRef, keyB);
     const first = assemble();
     const firstSearch = first.tavilySearch;
     assert.ok(firstSearch, 'C570 registered Tavily search provider must exist');
@@ -814,54 +750,36 @@ export async function c570TavilyRegisteredFreeAssembly() {
     const page = await firstFetch.fetch({ url: 'https://93.184.216.34/page' });
     assertTavilyLedger(
       transport.calls,
-      [usagePathA, searchPathA, usagePathA, usagePathB, '/extract:null'],
-      'C570 one credit covers domain search, re-probes both keys and falls the fetch back to keyless',
+      [searchPathA, '/extract:' + keyA],
+      'C570 domain search and extraction use the selected account directly',
     );
-    assert.equal(transport.calls[1].headers['x-tavily-access-mode'], undefined, 'C570 keyed domain search drops keyless header');
-    assert.equal(transport.calls[4].headers['x-tavily-access-mode'], 'keyless', 'C570 fallback fetch keeps keyless header');
-    assert.deepEqual(
-      (transport.calls[1].body as Record<string, unknown>).include_domains,
-      ['例子.中国'],
-      'C570 the Chinese domain was not sent',
-    );
+    const body = transport.calls[0].body;
+    assert.ok(body && typeof body === 'object' && 'include_domains' in body);
+    assert.deepEqual(body.include_domains, ['例子.中国'], 'C570 the Chinese domain was not sent');
     assert.ok(domain.sources.length > 0, 'C570 the domain search returned no sources');
-    assert.ok(page.body.content.length > 0, 'C570 the fallback fetch returned no content');
+    assert.ok(page.body.content.length > 0, 'C570 the account fetch returned no content');
 
     resetWithUsage();
-    state.holdNextUsage = true;
-    const revoked = assemble();
-    const revokedSearch = revoked.tavilySearch;
-    assert.ok(revokedSearch?.search, 'C570 revoked case must expose Tavily search');
-    const pendingRevoked = revokedSearch.search({ query: 'revoke during probe', maxResults: 1 });
-    for (let spins = 0; spins < 200 && !transport.calls.some((call) => call.path === '/usage'); spins += 1) {
-      await new Promise((resolveSpin) => setTimeout(resolveSpin, 1));
-    }
-    assert.ok(
-      transport.calls.some((call) => call.path === '/usage'),
-      'C570 the revocation case must start a usage probe',
-    );
-    credentialStore.delete(tavilyConfirmationRef(1));
-    const releaseHeldUsage = state.releaseHeldUsage;
-    assert.ok(releaseHeldUsage, 'C570 the held usage probe must expose its release');
-    releaseHeldUsage();
-    await pendingRevoked;
-    assertTavilyLedger(transport.calls, rejectedSearchA, 'C570 revocation during the usage probe prevents keyed business send');
+    const revoked = assemble().tavilySearch;
+    assert.ok(revoked?.search);
+    await revoked.search({ query: 'before clearing the key' });
+    credentialStore.clear();
+    await revoked.search({ query: 'after clearing the key' });
+    assertTavilyLedger(transport.calls, [searchPathA, '/search:null'], 'C570 clearing a key takes effect on the next request');
+    assert.equal(transport.calls[1].headers['x-tavily-access-mode'], 'keyless');
 
-    const rotation = { saved: { [keyRef]: keyA, [secondKeyRef]: keyB }, markers: { 1: keyA, 2: keyB } };
-    const rotationRows: Array<[string, TavilyFault, string[]]> = [
-      ['auth failure rotates with a new usage probe', { failSearchStatus: 401 }, [usagePathA, searchPathA, usagePathB, searchPathB]],
-      ['usage probe failure skips the failed key', { failUsageForA: true }, [usagePathA, usagePathB, searchPathB]],
-      ['quota failure blocks rotation and falls back once', { failSearchStatus: 429 }, [usagePathA, searchPathA, '/search:null']],
-    ];
-    process.env[keyRef] = keyA;
-    process.env[secondKeyRef] = keyB;
-    for (const [label, fault, expected] of rotationRows) {
-      resetWithUsage(rotation);
-      Object.assign(state, fault);
-      await searchWith(label);
-      assertTavilyLedger(transport.calls, expected, `C570 ${label}`);
+    for (const status of [401, 403, 402, 429]) {
+      resetWithUsage();
+      credentialStore.set(secondKeyRef, keyB);
+      state.failSearchStatus = status;
+      if (status === 401 || status === 403) {
+        await searchWith('account authentication failure');
+        assertTavilyLedger(transport.calls, [searchPathA, searchPathB], 'C570 authentication failure rotates keys');
+      } else {
+        await assert.rejects(searchWith('rate limit'), new RegExp('HTTP ' + status, 'u'));
+        assertTavilyLedger(transport.calls, [searchPathA], 'C570 do not bypass rate limits with another key or anonymous call');
+      }
     }
-    delete process.env[secondKeyRef];
 
     resetWithUsage();
     const third = assemble();
@@ -870,7 +788,6 @@ export async function c570TavilyRegisteredFreeAssembly() {
     assert.ok(autoSearch?.search, 'C570 auto search provider must expose search');
     const searchA = await autoSearch.search({ query, maxResults: 1 });
     credentialStore.set(keyRef, keyB);
-    seedConfirmation(1, keyB);
     const searchB = await autoSearch.search({ query, maxResults: 1 });
     const searchCalls = transport.calls.filter((call) => call.path === '/search');
     assert.deepEqual(searchCalls.map(tavilyAuth), [keyA, keyB], 'C570 the same query must not reuse the previous key result');
@@ -879,18 +796,15 @@ export async function c570TavilyRegisteredFreeAssembly() {
     resetWithUsage();
     const fourth = assemble();
     credentialStore.set(keyRef, keyA);
-    seedConfirmation(1, keyA);
     const autoFetch = fourth.autoFetch;
     assert.ok(autoFetch?.fetch, 'C570 auto fetch provider must expose fetch');
     const fetchA = await autoFetch.fetch({ url: 'https://93.184.216.34/page' });
     credentialStore.set(keyRef, keyB);
-    seedConfirmation(1, keyB);
     const fetchB = await autoFetch.fetch({ url: 'https://93.184.216.34/page' });
     const extractCalls = transport.calls.filter((call) => call.path === '/extract');
     assert.deepEqual(extractCalls.map(tavilyAuth), [keyA, keyB], 'C570 the same page must not reuse the previous key fetch');
     assert.notEqual(fetchA.body.content, fetchB.body.content, 'C570 fetch B reused the account A result');
 
-    process.env[keyRef] = keyA;
     resetWithUsage();
     state.holdFirstSearch = true;
     const timed = assemble({ requestTimeoutMs: 20 });
@@ -909,11 +823,11 @@ export async function c570TavilyRegisteredFreeAssembly() {
     assert.equal(tavilyAuth(keyedSearchCalls[0]), keyA, 'C570 the timed-out search must be the keyed attempt');
     const afterTimeout = await searchTimed.call(timedSearch, { query: 'after timeout quarantine', maxResults: 1 });
     const allSearchCalls = transport.calls.filter((call) => call.path === '/search');
-    assert.equal(allSearchCalls.length, 2, 'C570 the quarantined identity must send only the anonymous fallback');
-    assert.equal(tavilyAuth(allSearchCalls[1]), null, 'C570 the post-timeout search must not reuse the quarantined credit');
-    assert.equal(allSearchCalls[1].headers['x-tavily-access-mode'], 'keyless', 'C570 the post-timeout search must stay keyless');
-    assert.ok(afterTimeout.sources.length > 0, 'C570 the anonymous fallback must return sources');
-    return 'confirmed free credits, paygo gates, revocation, rotation, timeout quarantine and credential-isolated caches';
+    assert.equal(allSearchCalls.length, 2, 'C570 a later explicit request issues one new call');
+    assert.equal(tavilyAuth(allSearchCalls[1]), keyA, 'C570 no silent anonymous retries');
+    assert.equal(allSearchCalls[1].headers['x-tavily-access-mode'], undefined);
+    assert.ok(afterTimeout.sources.length > 0, 'C570 the subsequent search must return sources');
+    return 'direct account use, key clearing, authentication, rate limits, timeout and credential-isolated caches';
   } finally {
     globalThis.fetch = originalFetch;
     if (savedKeys[0] === undefined) delete process.env[keyRef];
@@ -996,14 +910,10 @@ export async function c571TavilyPaygoConfirmationGate() {
     assert.ok(result.sources.length > 0, `C571 ${label} returned no sources`);
     assert.deepEqual(ledger, expected, `C571 ${label} used the wrong Tavily path`);
   };
-  const assertAnonymous = (
-    outcome: { result?: WebSearchResult; error?: { code?: unknown; message?: unknown }; ledger: string[] },
-    label: string,
-  ) => assertOutcome(outcome, ['/search:null'], label);
   const assertConfirmed = (
     outcome: { result?: WebSearchResult; error?: { code?: unknown; message?: unknown }; ledger: string[] },
     label: string,
-  ) => assertOutcome(outcome, ['/usage:gate-key-two', '/search:gate-key-two'], label);
+  ) => assertOutcome(outcome, ['/search:gate-key-two'], label);
   const seed = (entries: Array<[string, string]>, key = 'file', marker = 'file') => {
     credentialStore.clear();
     keySource = key;
@@ -1022,7 +932,7 @@ export async function c571TavilyPaygoConfirmationGate() {
     const pendingToken = pending.body.token;
     assert.ok(pendingToken !== undefined, 'C571 the first confirmation response must return a token');
     const missing = await callProvider();
-    assertAnonymous(missing, 'a missing marker');
+    assertConfirmed(missing, 'a missing marker does not prevent account access');
 
     credentialStore.set(markerTwo, pendingToken);
     const issued = await routeHost.invokeConfirmation({ slot: 2 });
@@ -1043,7 +953,8 @@ export async function c571TavilyPaygoConfirmationGate() {
     const customHost = 'https://custom.invalid';
     await assertDenied(makeHost({ tavilyBaseURL: customHost }), { slot: 2 }, 'a custom base URL');
     const customProvider = await callProvider({ tavilyBaseURL: customHost });
-    assertAnonymous(customProvider, 'a custom base URL');
+    assert.ok(customProvider.error);
+    assert.deepEqual(customProvider.ledger, [], 'a custom base URL must not receive a credential');
 
     seed(
       [
@@ -1072,7 +983,9 @@ export async function c571TavilyPaygoConfirmationGate() {
     ];
     for (const [label, entries, key, marker] of negativeRows) {
       seed(entries, key, marker);
-      assertAnonymous(await callProvider(), label);
+      const invalid = await makeHost().invokeConfirmation({ slot: entries[0][0] === 'TAVILY_API_KEY' ? 1 : 2 });
+      assert.equal(invalid.body.confirmed, false, label);
+      assertOutcome(await callProvider(), ['/search:' + entries[0][1]], label);
     }
 
     seed([
@@ -1080,10 +993,10 @@ export async function c571TavilyPaygoConfirmationGate() {
       [markerTwo, issuedToken],
     ]);
     const wrongReference = await callProvider({ tavilyApiKeyEnv: 'ALT_API_KEY' });
-    assertAnonymous(wrongReference, 'a token bound to another credential reference');
+    assertConfirmed(wrongReference, 'a token bound to another credential reference does not gate search');
     assert.equal(credentialWrites, 0, 'C571 the confirmation route must never write credentials');
   } finally {
     clearProviderUsage('tavily');
   }
-  return 'route-issued marker, provider-visible binding, source rejection, tamper and read-only confirmation';
+  return 'legacy marker binding, source rejection, tamper and read-only confirmation independent of account requests';
 }

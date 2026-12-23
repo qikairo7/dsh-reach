@@ -5,26 +5,17 @@ import { readCredentialStatus, applyKeyPlan, createDraft, referenceOf, slotCount
 import { isOk, keyRefsFor, safeCall, VERIFY_REASON_KEYS } from './draft.ts';
 import type { CredentialStatus, DraftField } from './draft.ts';
 import { failureClassKey, fieldHintKey, fieldLabelKey, groupTitleKey, optionLabelKey } from './locale.ts';
-import {
-  quotaSlotText,
-  QuotaSlotStatusError,
-  hostPost,
-  humanizeVerifyError,
-  fetchTavilyConfirmation,
-  tavilyPaygoMarkerRef,
-} from './probe.ts';
+import { quotaSlotText, QuotaSlotStatusError, hostPost, humanizeVerifyError } from './probe.ts';
 import type { HostPrimitives, HostReact, LocaleText, PluginCtx, RenderNode } from './host.ts';
 
 const SETTINGS_NS = 'web-search-router';
-const QUICK_FIELDS = new Set(['searchMode', 'cloudFetchEnabled']);
+const QUICK_FIELDS = new Set(['searchMode', 'fetchMode']);
 
 type MenuState = { items: Array<{ id: string; label: string }>; label: string; open: boolean; disabled?: boolean };
 
 type ActionToken = { key: string; seq: number };
 
 type ActionReading = { text: string; error: boolean };
-
-type PaygoSnapshot = { token: string; confirmed: boolean; ref: string; slot: number };
 
 type RuntimeState = {
   actionSeq: number;
@@ -128,7 +119,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     const [messages, setMessages] = React.useState<Record<string, ActionReading>>({});
     const [verifyReadings, setVerifyReadings] = React.useState<Record<string, ActionReading>>({});
     const [slotQuotaReadings, setSlotQuotaReadings] = React.useState<Record<string, ActionReading>>({});
-    const [paygoSnapshots, setPaygoSnapshots] = React.useState<Record<string, PaygoSnapshot>>({});
     const [pendingActions, setPendingActions] = React.useState<Record<string, boolean>>({});
     const [runtime] = React.useState<RuntimeState>(() => ({
       actionSeq: 0,
@@ -162,10 +152,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
 
     const invalidateBackend = (backend: BackendRow) => {
       const targetKeys = verifyTargetsOf(backend).map((target) => target.key);
-      clearActions([
-        ...targetKeys,
-        ...[...runtime.active.keys()].filter((key) => key.startsWith(`${backend.id}:quota`) || key.startsWith(`${backend.id}:paygo:`)),
-      ]);
+      clearActions([...targetKeys, ...[...runtime.active.keys()].filter((key) => key.startsWith(`${backend.id}:quota`))]);
       setVerifyReadings((current) => {
         if (!targetKeys.some((key) => key in current)) return current;
         return Object.fromEntries(Object.entries(current).filter(([key]) => !targetKeys.includes(key)));
@@ -175,27 +162,9 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         if (!Object.keys(current).some((key) => key.startsWith(prefix))) return current;
         return Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(prefix)));
       });
-      setPaygoSnapshots((current) => {
-        const prefix = `${backend.id}:`;
-        if (!Object.keys(current).some((key) => key.startsWith(prefix))) return current;
-        return Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(prefix)));
-      });
     };
 
     const invalidateField = (field: string) => {
-      if (field === 'cloudFetchEnabled') {
-        const fetchKeys = BACKENDS.filter((backend) => backend.id !== 'http').flatMap((backend) =>
-          verifyTargetsOf(backend)
-            .filter((target) => target.capability === 'fetch')
-            .map((target) => target.key),
-        );
-        clearActions(fetchKeys);
-        setVerifyReadings((current) => {
-          if (!fetchKeys.some((key) => key in current)) return current;
-          return Object.fromEntries(Object.entries(current).filter(([key]) => !fetchKeys.includes(key)));
-        });
-        return;
-      }
       const row = SETTINGS_UI.find((candidate) => candidate.key === field);
       for (const backend of BACKENDS) {
         const reference = referenceOf(backend, draft);
@@ -304,7 +273,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         const text = await quotaSlotText(backend.id, slotIndex + 1, t);
         if (!actionCurrent(token)) return;
         setSlotQuotaReadings((current) => ({ ...current, [readingKey]: { text, error: false } }));
-        if (backend.id === 'tavily') observePaygo(slotIndex, loadPaygo(slotIndex));
       } catch (error) {
         if (!actionCurrent(token)) return;
         const reason = error instanceof Error ? error.message : '';
@@ -318,150 +286,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       } finally {
         endAction(token);
       }
-    };
-
-    const paygoKey = (index: number) => `tavily:${index}`;
-    const paygoActionKey = (index: number) => `tavily:paygo:${index}`;
-    const observePaygo = (index: number, task: Promise<void>) => {
-      task.catch(() => {
-        setPaygoSnapshots((current) => {
-          const key = paygoKey(index);
-          if (!(key in current)) return current;
-          const next = { ...current };
-          delete next[key];
-          return next;
-        });
-        note('tavily', t('tavilyPaygoFailed'), true);
-      });
-    };
-    const loadPaygo = async (index: number) => {
-      const token = beginAction(paygoActionKey(index));
-      try {
-        const snapshot = await fetchTavilyConfirmation(index + 1);
-        if (!actionCurrent(token)) return;
-        const backend = BACKENDS.find((candidate) => candidate.id === 'tavily');
-        const ref = backend === undefined ? '' : referenceOf(backend, draft);
-        if (!ref || !snapshot.token) throw new Error();
-        setPaygoSnapshots((current) => ({
-          ...current,
-          [paygoKey(index)]: { ...snapshot, ref, slot: index + 1 },
-        }));
-      } catch {
-        if (actionCurrent(token)) {
-          setPaygoSnapshots((current) => {
-            if (!(paygoKey(index) in current)) return current;
-            const next = { ...current };
-            delete next[paygoKey(index)];
-            return next;
-          });
-          note('tavily', t('tavilyPaygoFailed'), true);
-        }
-      } finally {
-        endAction(token);
-      }
-    };
-
-    React.useEffect(() => {
-      if (!credentialsRead || credentialsError) return;
-      const backend = BACKENDS.find((candidate) => candidate.id === 'tavily');
-      if (backend === undefined) return;
-      const ref = referenceOf(backend, draft);
-      if (!ref || draft.field('tavilyApiKeyEnv').draft || draft.field('tavilyBaseURL').draft) return;
-      keyRefsFor(ref).forEach((candidate, index) => {
-        if (
-          credentials[candidate]?.configured === true &&
-          !draft.keyState(candidate).draft &&
-          paygoSnapshots[paygoKey(index)] === undefined &&
-          pendingActions[paygoActionKey(index)] !== true
-        ) {
-          observePaygo(index, loadPaygo(index));
-        }
-      });
-    }, [credentials, credentialsError, credentialsRead, referenceSignature]);
-
-    const togglePaygo = async (index: number, next: boolean) => {
-      const backend = BACKENDS.find((candidate) => candidate.id === 'tavily');
-      if (backend === undefined) return;
-      const key = paygoKey(index);
-      const ref = referenceOf(backend, draft);
-      const candidate = keyRefsFor(ref)[index] ?? '';
-      const snapshot = paygoSnapshots[key];
-      const marker = tavilyPaygoMarkerRef(index + 1);
-      const token = beginAction(paygoActionKey(index));
-      const same = () =>
-        referenceOf(backend, draft) === ref && credentials[candidate]?.configured === true && !draft.keyState(candidate).draft;
-      try {
-        if (!next) {
-          const removed = await safeCall(() => ctx.remote.credentials.unset(marker));
-          if (!actionCurrent(token)) return;
-          if (!isOk(removed)) throw new Error();
-          setPaygoSnapshots((current) => {
-            if (!(key in current)) return current;
-            const nextState = { ...current };
-            delete nextState[key];
-            return nextState;
-          });
-          setSlotQuotaReadings((current) => {
-            const state = { ...current };
-            delete state[key];
-            return state;
-          });
-          return;
-        }
-        if (!snapshot?.token || snapshot.ref !== ref || snapshot.slot !== index + 1 || !same()) throw new Error();
-        const written = await safeCall(() => ctx.remote.credentials.set(marker, snapshot.token));
-        if (!actionCurrent(token)) {
-          await safeCall(() => ctx.remote.credentials.unset(marker));
-          return;
-        }
-        if (!isOk(written)) throw new Error();
-        const back = await fetchTavilyConfirmation(index + 1).catch(() => null);
-        if (!actionCurrent(token)) {
-          await safeCall(() => ctx.remote.credentials.unset(marker));
-          return;
-        }
-        if (back?.confirmed === true && same()) {
-          setPaygoSnapshots((current) => ({
-            ...current,
-            [key]: { ...snapshot, token: back.token || snapshot.token, confirmed: true },
-          }));
-          return;
-        }
-        await safeCall(() => ctx.remote.credentials.unset(marker));
-        throw new Error();
-      } catch {
-        if (actionCurrent(token)) {
-          setPaygoSnapshots((current) => {
-            if (!(key in current)) return current;
-            const nextState = { ...current };
-            delete nextState[key];
-            return nextState;
-          });
-          note('tavily', t('tavilyPaygoFailed'), true);
-        }
-      } finally {
-        endAction(token);
-      }
-    };
-
-    const clearPaygoMarkers = async (slots: readonly number[]) => {
-      for (const slot of [...new Set(slots)]) {
-        const marker = tavilyPaygoMarkerRef(slot);
-        const removed = await safeCall(() => ctx.remote.credentials.unset(marker));
-        if (!isOk(removed)) {
-          note('tavily', t('tavilyPaygoFailed'), true);
-          return false;
-        }
-        clearActions([paygoActionKey(slot - 1)]);
-        setPaygoSnapshots((current) => {
-          const key = paygoKey(slot - 1);
-          if (!(key in current)) return current;
-          const next = { ...current };
-          delete next[key];
-          return next;
-        });
-      }
-      return true;
     };
 
     const credentialOwners = () => {
@@ -496,14 +320,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       bump();
       try {
         setKeyConflict(null);
-        const tavily = BACKENDS.find((backend) => backend.id === 'tavily');
-        if (
-          tavily !== undefined &&
-          (draft.field('tavilyApiKeyEnv').draft || draft.field('tavilyBaseURL').draft) &&
-          !(await clearPaygoMarkers(Array.from({ length: MAX_KEY_REFS }, (_, index) => index + 1)))
-        ) {
-          return;
-        }
         const report = await draft.save();
         if (report !== 'saved' && report !== 'clean') return;
         if (liveReferenceSignature() !== referenceSignature) {
@@ -529,11 +345,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           const reference = referenceOf(backend, draft);
           if (reference === '' || !plannedRefs.some((ref) => keyRefsFor(reference).includes(ref))) continue;
           invalidateBackend(backend);
-        }
-        if (tavily !== undefined) {
-          const refs = keyRefsFor(referenceOf(tavily, draft));
-          const slots = refs.flatMap((ref, index) => (plannedRefs.includes(ref) ? [index + 1] : []));
-          if (!(await clearPaygoMarkers(slots))) return;
         }
         for (const ref of plan.clears) {
           const result = await safeCall(() => ctx.remote.credentials.unset(ref));
@@ -585,7 +396,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
 
     const backendConfigured = (backend: BackendRow) => {
       const reference = referenceOf(backend, draft);
-      return credentialReferenceKind(reference) === 'valid' && credentials[reference]?.configured === true;
+      return credentialReferenceKind(reference) === 'valid' && keyRefsFor(reference).some((ref) => credentials[ref]?.configured === true);
     };
 
     const visible = (row: SettingsRow) => {
@@ -595,7 +406,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       if (row.key === 'cleanExtractProviders' || row.key === 'cleanFetchOrder') return clean;
       if (row.key === 'fetchOrder') return !clean;
       if (row.key === 'officialDocsEnabled' || row.key === 'newsFreshnessEnabled' || row.key.startsWith('enrich')) return quality;
-      if (row.group === 'quality') return row.key.startsWith('fast') ? !quality : quality;
+      if (row.group === 'quality') return row.key.startsWith('fast') ? draft.field('searchMode').value === 'fast' : quality;
       return true;
     };
 
@@ -647,7 +458,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       if (credentialsRead !== true) return false;
       if (draft.field(key).value !== true) return false;
       const reference = String(draft.field(requirement.referenceField).value ?? '');
-      return reference === '' || credentials[reference]?.configured !== true;
+      return !keyRefsFor(reference).some((ref) => credentials[ref]?.configured === true);
     };
 
     const invalidTextOf = (row: SettingsRow, state: DraftField) => {
@@ -712,20 +523,17 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       );
     };
 
-    const menuField = (row: SettingsRow, stripPrefix = '') => {
+    const menuControl = (row: SettingsRow) => {
       const state = draft.field(row.key);
-      return fieldShell(
-        row,
-        selectMenu(row, state, {
-          items: (row.options ?? []).map((option) => ({ id: option, label: t(optionLabelKey(option)) })),
-          label: t(optionLabelKey(String(state.value ?? ''))),
-          open: openMenu === row.key,
-          disabled,
-        }),
-        undefined,
-        stripPrefix,
-      );
+      return selectMenu(row, state, {
+        items: (row.options ?? []).map((option) => ({ id: option, label: t(optionLabelKey(option)) })),
+        label: t(optionLabelKey(String(state.value ?? ''))),
+        open: openMenu === row.key,
+        disabled,
+      });
     };
+
+    const menuField = (row: SettingsRow, stripPrefix = '') => fieldShell(row, menuControl(row), undefined, stripPrefix);
 
     const switchField = (row: SettingsRow, stripPrefix = '') => {
       const state = draft.field(row.key);
@@ -788,7 +596,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     };
 
     const primarySettings = () => {
-      const cloud = draft.field('cloudFetchEnabled').value === true;
+      const fetchMode = rowOf('fetchMode');
       const mode = String(draft.field('searchMode').value ?? 'auto');
       const options = ['auto', 'fast', 'quality'].map((id) => ({ value: id, label: t(optionLabelKey(id)) }));
       const modeControl = h(UI.SegmentedControl, {
@@ -815,23 +623,14 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         ),
         h(
           'div',
-          { className: 'dshws-primary-field dshws-cloud-field', ...fieldProps(rowOf('cloudFetchEnabled')) },
+          { className: 'dshws-primary-field dshws-fetch-field', ...fieldProps(fetchMode) },
           h(
             'div',
             { className: 'dshws-primary-copy' },
-            titleRow(rowOf('cloudFetchEnabled')),
-            h('p', { className: 'dshws-primary-note' }, cloud ? t('cloudFetchOn') : t('cloudFetchOff')),
+            titleRow(fetchMode),
+            h('p', { className: 'dshws-primary-note', 'data-fetch-policy': 'true' }, t('fetchPolicy')),
           ),
-          h(
-            'div',
-            { className: 'dshws-cloud-control' },
-            h(UI.Switch, {
-              checked: cloud,
-              label: t(fieldLabelKey('cloudFetchEnabled')),
-              disabled,
-              onChange: (next) => draft.edit('cloudFetchEnabled', next),
-            }),
-          ),
+          h('div', { className: 'dshws-fetch-control' }, menuControl(fetchMode)),
         ),
       );
     };
@@ -842,9 +641,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     ): { dot: 'idle' | 'warning' | 'done' | null; tone: string; text: string; key: string; srOnly?: boolean } => {
       const enabled = draft.field(backend.toggleKey).value === true;
       if (!enabled) return { dot: 'idle', tone: 'neutral', key: 'backendOff', text: t('backendOff') };
-      if (backend.freeUnconfirmed === true) {
-        return { dot: 'warning', tone: 'warning', key: 'backendFreeUnconfirmed', text: t('backendFreeUnconfirmed') };
-      }
       const readings = targets.map((target) => verifyReadings[target.key]).filter((entry) => entry !== undefined);
       const failed = readings.filter((entry) => entry.error).length;
       if (failed > 0) {
@@ -872,10 +668,10 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       if (backend.keyKind === 'required' && (reference === '' || !backendConfigured(backend))) {
         return { dot: 'warning', tone: 'warning', key: 'backendPending', text: t('backendPending') };
       }
-      if (backend.keyKind === 'none' || backend.freeAccess === 'none') {
+      if (backend.keyKind === 'none') {
         return { dot: null, tone: 'neutral', key: 'backendKeylessExact', text: t('backendKeylessExact'), srOnly: true };
       }
-      if (backend.freeAccess === 'ip' || backend.keyKind === 'optional') {
+      if (backend.keyKind === 'optional' && !backendConfigured(backend)) {
         return { dot: null, tone: 'neutral', key: 'backendKeylessExact', text: t('backendKeylessExact'), srOnly: true };
       }
       return { dot: null, tone: 'neutral', key: 'backendEnabledUnverified', text: t('backendEnabledUnverified') };
@@ -909,20 +705,11 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           const slotLabel = t('keySlot', { n: index + 1 });
           const slotReading = slotQuotaReadings[`${backend.id}:${index}`];
           const slotPending = pendingActions[`${backend.id}:quota:${index}`] === true;
-          const paygo = backend.id === 'tavily' && stored ? paygoSnapshots[paygoKey(index)] : undefined;
-          const paygoReady = paygo !== undefined && paygo.ref === reference && paygo.slot === index + 1 && paygo.token !== '';
-          const paygoDisabled =
-            disabled ||
-            edit.draft ||
-            pendingActions[paygoActionKey(index)] === true ||
-            !paygoReady ||
-            draft.field('tavilyApiKeyEnv').draft ||
-            draft.field('tavilyBaseURL').draft;
           return h(
             'div',
             {
               key: candidate,
-              className: backend.id === 'tavily' ? 'dshws-key-slot dshws-key-slot-tavily' : 'dshws-key-slot',
+              className: 'dshws-key-slot',
               'data-secret': `${backend.id}:${index + 1}`,
             },
             stored
@@ -987,31 +774,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
                   ),
                 )
               : null,
-            backend.id === 'tavily' && stored
-              ? h(
-                  'div',
-                  { className: 'dshws-primary-field dshws-paygo-slot', 'data-paygo-slot': `${backend.id}:${index}` },
-                  h(
-                    'div',
-                    { className: 'dshws-primary-copy' },
-                    h('span', { className: 'dshws-field-label' }, t('tavilyPaygoOff')),
-                    h('p', { className: 'dshws-primary-note' }, t('tavilyPaygoOffHint')),
-                  ),
-                  h(
-                    'div',
-                    { className: 'dshws-primary-mode' },
-                    h(UI.Switch, {
-                      checked: paygo?.confirmed === true && !paygoDisabled,
-                      label: t('tavilyPaygoOff'),
-                      disabled: paygoDisabled,
-                      'aria-busy': pendingActions[paygoActionKey(index)] === true,
-                      onChange: (next: boolean) => {
-                        observePaygo(index, togglePaygo(index, next));
-                      },
-                    }),
-                  ),
-                )
-              : null,
           );
         });
       return h(
@@ -1019,7 +781,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         { className: 'dshws-credential-block', 'data-key-block': backend.id },
         h('div', { className: 'dshws-credential-state' }, h('span', {}, stateText)),
         ...slotNodes,
-        backend.needsKey ? h('p', { className: 'dshws-service-hint', 'data-slot-quota-note': 'true' }, t('quotaSharedNote')) : null,
+        backend.quota === true ? h('p', { className: 'dshws-service-hint', 'data-slot-quota-note': 'true' }, t('quotaSharedNote')) : null,
         h(
           'div',
           { className: 'dshws-key-actions' },
@@ -1065,12 +827,9 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         const pending = pendingActions[target.key] === true;
         const reading = verifyReadings[target.key];
         const available = enabled && (target.enabledKey === undefined || draft.field(target.enabledKey).value === true);
-        const cloudBlocked = target.capability === 'fetch' && backend.id !== 'http' && draft.field('cloudFetchEnabled').value !== true;
         let hint = reading?.text ?? '';
-        if (backend.freeUnconfirmed === true) hint = t('backendFreeUnconfirmed');
-        else if (pending) hint = '';
+        if (pending) hint = '';
         else if (!available) hint = t('capabilityOff');
-        else if (cloudBlocked) hint = t('cloudBlocked');
         else if (unsaved) hint = t('saveBeforeProbe');
         else if (!credentialReady) hint = t('backendPending');
         return h(
@@ -1086,8 +845,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
             {
               variant: 'outline',
               size: 'sm',
-              disabled:
-                disabled || backend.freeUnconfirmed === true || unsaved || !available || cloudBlocked || !credentialReady || pending,
+              disabled: disabled || unsaved || !available || !credentialReady || pending,
               'aria-busy': pending,
               onClick: () => void verify(target),
             },
@@ -1127,8 +885,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       const status = backendStatus(backend, targets);
       const unsaved =
         rowsOfBackend.some((row) => draft.field(row.key).draft) ||
-        (reference !== '' && keyRefsFor(reference).some((ref) => draft.keyState(ref).draft)) ||
-        (backend.id !== 'http' && draft.field('cloudFetchEnabled').draft);
+        (reference !== '' && keyRefsFor(reference).some((ref) => draft.keyState(ref).draft));
       const message = messages[backend.id];
       const advancedId = `dsh-reach-service-${backend.id}-advanced`;
       const detailId = `dsh-reach-service-${backend.id}-detail`;
@@ -1166,7 +923,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
 
     const serviceRow = (backend: BackendRow, selected: boolean) => {
       const view = backendView(backend);
-      const freeUnconfirmed = backend.freeUnconfirmed === true;
       const showShort = view.status.tone === 'warning' || view.status.key === 'backendCredentialUnknown';
       return h(
         'div',
@@ -1229,12 +985,12 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         ),
         h('span', { id: view.statusId, className: 'dshws-sr-only', role: 'status', 'aria-live': 'polite' }, view.status.text),
         h(UI.Switch, {
-          checked: freeUnconfirmed ? false : view.enabled,
+          checked: view.enabled,
           label: t('enableBackend', { name: t(backend.labelKey) }),
-          disabled: disabled || freeUnconfirmed,
+          disabled,
           describedBy: view.statusId,
           onChange: (next) => {
-            if (backend.freeUnconfirmed !== true) draft.edit(backend.toggleKey, next);
+            draft.edit(backend.toggleKey, next);
           },
         }),
       );
@@ -1249,7 +1005,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           : view.status.key === 'backendPending'
             ? t('capabilityMissingKey')
             : view.status.text;
-      const keylessLabel = backend.id === 'tavily' || backend.id === 'keenable' ? t('backendKeylessSupported') : view.status.text;
+      const keylessLabel = backend.keyKind === 'optional' ? t('backendKeylessSupported') : view.status.text;
       return h(
         'div',
         {
@@ -1307,8 +1063,13 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           ),
         ),
         h('p', { className: 'dshws-service-description' }, t(backend.descKey)),
-        backend.freeAccess === 'ip' ? h('p', { className: 'dshws-service-hint' }, t('backendIpLimitedHint')) : null,
-        backend.freeUnconfirmed === true ? h('p', { className: 'dshws-service-hint' }, t(fieldHintKey(backend.toggleKey))) : null,
+        backend.refKey !== null
+          ? h(
+              'p',
+              { className: 'dshws-service-hint' },
+              t(backend.keyKind === 'optional' && !backendConfigured(backend) ? 'backendIpLimitedHint' : 'accountBillingHint'),
+            )
+          : null,
         !view.enabled ? h('p', { className: 'dshws-service-hint' }, t('backendDisabledHint')) : null,
         view.mainCredentials ? credentialBlock(backend, view.referenceRow) : null,
         backendActions(backend, view.targets, view.unsaved),
@@ -1328,7 +1089,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
                   'aria-controls': view.advancedId,
                   onClick: () => setAdvancedOpen((current) => ({ ...current, [backend.id]: current[backend.id] !== true })),
                 },
-                h('span', {}, t('serviceAdvanced')),
+                h('span', {}, t(view.referenceRow && !view.mainCredentials ? 'serviceKeysAndParameters' : 'serviceAdvanced')),
                 h(UI.IconChevronDownOutlineRegular, { size: 14, className: 'dshws-chevron' }),
               ),
               h(
@@ -1370,12 +1131,10 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       const ordered = serviceOrder
         .map((id) => BACKENDS.find((backend) => backend.id === id))
         .filter((backend): backend is BackendRow => backend !== undefined);
-      const enabledCount = ordered.filter(
-        (backend) => backend.freeUnconfirmed !== true && draft.field(backend.toggleKey).value === true,
-      ).length;
+      const enabledCount = ordered.filter((backend) => draft.field(backend.toggleKey).value === true).length;
       const selected =
         ordered.find((backend) => backend.id === selectedId) ??
-        ordered.find((backend) => backend.freeUnconfirmed !== true && draft.field(backend.toggleKey).value === true) ??
+        ordered.find((backend) => draft.field(backend.toggleKey).value === true) ??
         ordered[0];
       return h(
         'section',

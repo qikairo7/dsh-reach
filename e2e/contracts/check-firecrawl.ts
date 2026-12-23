@@ -5,6 +5,7 @@ import { runChecks, withRecordingFetch } from '../../scripts/gates-lib.ts';
 import type { KeyResolver } from '../../src/credentials.ts';
 import { toWebError } from '../../src/errors.ts';
 import { createProviders } from '../../src/index.ts';
+import { FirecrawlProvider } from '../../src/providers/firecrawl.ts';
 import {
   findNode,
   loadClientDefinition,
@@ -16,6 +17,7 @@ import {
 import { en, zh } from '../../src/client/locale.ts';
 import { installDnsGuard } from '../lib/network-guard.ts';
 import { mountPlugin } from './helpers/apply-host.ts';
+import { errorTexts } from './helpers/provider-fixtures.ts';
 import { settingsHarness } from './provider-contract/lib.ts';
 
 const VPN_PROXY_RESTRICTION_ERROR =
@@ -39,7 +41,7 @@ function localized(messages: Record<string, string>, key: string, params: Record
 }
 
 async function verify(capability: 'search' | 'fetch') {
-  const { routes } = mountPlugin({ config: { cloudFetchEnabled: true }, credentials: { resolve: async () => undefined } });
+  const { routes } = mountPlugin({ config: {}, credentials: { resolve: async () => undefined } });
   const route = routes.get('/dsh-reach/health');
   assert.ok(route);
   const request = Object.assign(Readable.from([Buffer.from(JSON.stringify({ providerId: 'firecrawl', capability }))]), {
@@ -77,7 +79,7 @@ async function verify(capability: 'search' | 'fetch') {
   assert.ok(result && typeof result === 'object' && 'message' in result && typeof result.message === 'string');
   assert.deepEqual(result, { ok: false, providerId: 'firecrawl', code: 'WEB_PROVIDER_ERROR', message: result.message });
   const page = await openSettingsPage({
-    section: settingsSection({ cloudFetchEnabled: true }),
+    section: settingsSection({}),
     fetch: async (url, init) => {
       assert.equal(url, '/dsh-reach/health');
       assert.deepEqual(JSON.parse(String(init?.body)), { providerId: 'firecrawl', capability });
@@ -129,7 +131,7 @@ async function verifySpecificHttpFailure({
   forbidden,
   statusParam,
 }: SpecificHttpFailure) {
-  const { routes } = mountPlugin({ config: { cloudFetchEnabled: true }, credentials: { resolve: async () => undefined } });
+  const { routes } = mountPlugin({ config: {}, credentials: { resolve: async () => undefined } });
   const route = routes.get('/dsh-reach/health');
   assert.ok(route);
   const request = Object.assign(Readable.from([Buffer.from(JSON.stringify({ providerId: 'firecrawl', capability }))]), {
@@ -169,7 +171,7 @@ async function verifySpecificHttpFailure({
   assert.match(result.message, serverPattern);
   assert.doesNotMatch(result.message, forbidden);
   const page = await openSettingsPage({
-    section: settingsSection({ cloudFetchEnabled: true }),
+    section: settingsSection({}),
     fetch: async (url, init) => {
       assert.equal(url, '/dsh-reach/health');
       assert.deepEqual(JSON.parse(String(init?.body)), { providerId: 'firecrawl', capability });
@@ -225,7 +227,7 @@ const verifyRateLimited = (capability: 'search' | 'fetch') =>
 async function verifyTimeoutUi(capability: 'search' | 'fetch', code: 'WEB_PROVIDER_ERROR' | 'WEB_FETCH_TIMEOUT', message: string) {
   const result = { ok: false, providerId: 'firecrawl', code, message };
   const page = await openSettingsPage({
-    section: settingsSection({ cloudFetchEnabled: true }),
+    section: settingsSection({}),
     fetch: async (url, init) => {
       assert.equal(url, '/dsh-reach/health');
       assert.deepEqual(JSON.parse(String(init?.body)), { providerId: 'firecrawl', capability });
@@ -249,16 +251,16 @@ async function verifyTimeoutUi(capability: 'search' | 'fetch', code: 'WEB_PROVID
 }
 
 async function firecrawlKeyWording() {
-  assert.match(en.fFirecrawlApiKeyEnv, /quota/iu);
-  assert.match(en.hFirecrawlApiKeyEnv, /only.*(?:credit|quota)/iu);
-  assert.match(en.hFirecrawlApiKeyEnv, /search and fetch.*(?:anonymous|never use this key)/iu);
-  assert.doesNotMatch(en.hFirecrawlApiKeyEnv, /key boxes below|enter.*key/iu);
-  assert.match(zh.fFirecrawlApiKeyEnv, /额度/u);
-  assert.match(zh.hFirecrawlApiKeyEnv, /可选.*仅用于查询 Firecrawl 额度/u);
-  assert.match(zh.hFirecrawlApiKeyEnv, /搜索和抓取保持匿名.*不会使用.*Key/u);
-  assert.doesNotMatch(zh.hFirecrawlApiKeyEnv, /写在下面|密钥框/u);
+  assert.match(en.fFirecrawlApiKeyEnv, /optional/iu);
+  assert.match(en.hFirecrawlApiKeyEnv, /saved key.*search, fetch and quota/iu);
+  assert.match(en.hFirecrawlApiKeyEnv, /without a key.*anonymous/iu);
+  assert.doesNotMatch(en.hFirecrawlApiKeyEnv, /only.*quota|never use this key/iu);
+  assert.match(zh.fFirecrawlApiKeyEnv, /可选/u);
+  assert.match(zh.hFirecrawlApiKeyEnv, /保存 Key 后.*搜索、抓取和查额度/u);
+  assert.match(zh.hFirecrawlApiKeyEnv, /未配置时匿名/u);
+  assert.doesNotMatch(zh.hFirecrawlApiKeyEnv, /仅用于|不会使用这个 Key/u);
   const page = await openSettingsPage({
-    section: settingsSection({ cloudFetchEnabled: true }),
+    section: settingsSection({}),
     fetch: async () => Response.json({ ok: true }),
   });
   const tree = await selectBackend(page, 'firecrawl');
@@ -306,8 +308,32 @@ async function firecrawlKeyWording() {
   );
 }
 
+async function firecrawlCredentialWhitespace() {
+  const settings = settingsHarness({ firecrawl: { enabled: true, networkMode: 'host' } }).source;
+  assert.equal(settings().firecrawl.networkMode, 'host');
+  const restore = installDnsGuard([]);
+  try {
+    const { calls } = await withRecordingFetch(
+      async () => {
+        for (const apiKey of ['   ', '  fixture-key  ']) {
+          const provider = new FirecrawlProvider({ settings, resolveKey: async () => undefined, apiKey });
+          await provider.search({ query: 'credential whitespace' });
+          await provider.fetch({ url: 'https://example.com/' });
+        }
+      },
+      { responder: () => Response.json({ success: true, data: { web: [], markdown: 'test page' } }) },
+    );
+    assert.deepEqual(
+      calls.map((call) => new Headers(call.headers).get('authorization')),
+      [null, null, 'Bearer fixture-key', 'Bearer fixture-key'],
+    );
+  } finally {
+    restore();
+  }
+}
+
 async function keyedFirecrawl() {
-  const settings = settingsHarness({ firecrawlEnabled: true }).source;
+  const settings = settingsHarness({ firecrawl: { enabled: true } }).source;
   assert.equal(settings().firecrawl.apiKeyEnv, 'FIRECRAWL_API_KEY');
   let resolveCalls = 0;
   const resolveKey: KeyResolver = Object.assign(
@@ -333,14 +359,18 @@ async function keyedFirecrawl() {
     const { calls } = await withRecordingFetch(
       async () => {
         for (const call of [() => search({ query: 'keyed probe', maxResults: 1 }), () => fetch({ url: 'https://example.com/' })]) {
-          await assert.rejects(call, (error: unknown) => error instanceof Error && /anonymous request.*HTTP 403/iu.test(error.message));
+          await assert.rejects(
+            call,
+            (error: unknown) =>
+              error instanceof Error && /HTTP 403/iu.test(error.message) && !/anonymous|synthetic/iu.test(errorTexts(error).join('\n')),
+          );
         }
       },
       { responder: () => Response.json({ success: false, error: 'synthetic denied' }, { status: 403 }) },
     );
     assert.equal(calls.length, 2);
-    for (const call of calls) assert.equal(new Headers(call.headers).has('authorization'), false);
-    assert.equal(resolveCalls, 0);
+    for (const call of calls) assert.equal(new Headers(call.headers).get('authorization'), 'Bearer synthetic-key');
+    assert.ok(resolveCalls >= 2, 'both operations must resolve the current credentials');
     assert.equal(lastKeySlot(), undefined);
   } finally {
     restore();
@@ -364,7 +394,7 @@ async function dualSlotFirecrawl() {
       },
     },
   );
-  const provider = createProviders({ settings: settingsHarness({ firecrawlEnabled: true }).source, resolveKey }).firecrawl;
+  const provider = createProviders({ settings: settingsHarness({ firecrawl: { enabled: true } }).source, resolveKey }).firecrawl;
   const search = provider.search?.bind(provider);
   const fetch = provider.fetch?.bind(provider);
   assert.ok(search && fetch);
@@ -375,21 +405,34 @@ async function dualSlotFirecrawl() {
     const { calls } = await withRecordingFetch(
       async () => {
         for (const call of [() => search({ query: 'dual-slot probe', maxResults: 1 }), () => fetch({ url: 'https://example.com/' })]) {
-          await assert.rejects(call, (error: unknown) => error instanceof Error && /anonymous request.*HTTP 403/iu.test(error.message));
+          await assert.rejects(
+            call,
+            (error: unknown) =>
+              error instanceof Error && /HTTP 403/iu.test(error.message) && !/anonymous|synthetic/iu.test(errorTexts(error).join('\n')),
+          );
         }
       },
       { responder: () => Response.json({ success: false, error: 'synthetic denied' }, { status: 403 }) },
     );
-    assert.equal(calls.length, 2, `dual-slot Firecrawl sent ${calls.length} anonymous requests; expected 2`);
+    assert.equal(calls.length, 4, '403 retries once with the other slot for each operation');
+    assert.deepEqual(
+      calls.map((call) => new Headers(call.headers).get('authorization')),
+      [...keys, ...keys].map((key) => 'Bearer ' + key),
+    );
     assert.deepEqual(
       calls.map((call) => call.url),
-      ['https://api.firecrawl.dev/v2/search', 'https://api.firecrawl.dev/v2/scrape'],
+      [
+        'https://api.firecrawl.dev/v2/search',
+        'https://api.firecrawl.dev/v2/search',
+        'https://api.firecrawl.dev/v2/scrape',
+        'https://api.firecrawl.dev/v2/scrape',
+      ],
     );
     for (const call of calls) {
       assert.equal(call.method, 'POST');
-      assert.equal(new Headers(call.headers).has('authorization'), false);
+      assert.equal(call.redirect, 'error');
     }
-    assert.equal(resolveCalls, 0);
+    assert.ok(resolveCalls >= 2, 'both operations must resolve the current credentials');
     assert.equal(lastKeySlot(), undefined);
   } finally {
     restore();
@@ -417,8 +460,9 @@ await runChecks([
     () => verifyTimeoutUi('fetch', 'WEB_FETCH_TIMEOUT', 'Firecrawl fetch timed out: Firecrawl fetch timed out after 15000 ms'),
   ],
   ['firecrawl-key-wording', firecrawlKeyWording],
-  ['firecrawl-configured-key-stays-anonymous', keyedFirecrawl],
-  ['firecrawl-dual-slot-single-anonymous-request', dualSlotFirecrawl],
+  ['firecrawl-key-whitespace', firecrawlCredentialWhitespace],
+  ['firecrawl-configured-key-auth-failure', keyedFirecrawl],
+  ['firecrawl-dual-slot-auth-rotation', dualSlotFirecrawl],
   [
     'firecrawl-other-statuses',
     () => {

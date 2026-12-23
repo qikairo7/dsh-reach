@@ -1,6 +1,6 @@
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import { cleanMarkdown } from '../clean.ts';
-import { webError } from '../errors.ts';
+import { credentialBusinessFailure, safeCredentialError, webError } from '../errors.ts';
 import { isHTTPURL, joinURL } from '../http.ts';
 import { resolveRouting } from '../routing.ts';
 import {
@@ -78,10 +78,7 @@ export function mapTinyFishFetch(data: unknown, requestUrl: string, maxChars: nu
     const errors = Array.isArray(data.errors) ? data.errors : [];
     const first = errors.find((entry) => isRecord(entry) && entry.url === requestUrl) ?? errors.find(isRecord);
     if (isRecord(first)) {
-      const code = typeof first.error === 'string' && first.error.length > 0 ? first.error : 'fetch failed';
-      const status = typeof first.status === 'number' ? ` (HTTP ${first.status})` : '';
-      const requestId = typeof data.request_id === 'string' && data.request_id.length > 0 ? ` [request_id ${data.request_id}]` : '';
-      throw webError(`${code}${status}${requestId}`, 'WEB_PROVIDER_ERROR');
+      throw credentialBusinessFailure('TinyFish', 'fetch', first);
     }
     if (results === undefined) throw webError('response.results is not an array', 'WEB_INVALID_RESPONSE');
     throw webError('response.results has no page', 'WEB_INVALID_RESPONSE');
@@ -112,8 +109,8 @@ export class TinyFishProvider {
 
   get description() {
     return {
-      en: 'TinyFish search and cloud fetch gated by the provider wallet and allowance check.',
-      zh: 'TinyFish 搜索与云端抓取，调用前受服务商钱包和额度检查控制。',
+      en: 'TinyFish search and cloud fetch use the configured account. You can check your wallet separately.',
+      zh: '使用已配置的 TinyFish 账户搜索和抓取。钱包余额可单独查询。',
     };
   }
 
@@ -144,15 +141,19 @@ export class TinyFishProvider {
       if (before !== undefined) params.set('before_date', before);
     }
     if (intent === 'news') params.set('domain_type', 'news');
-    return providerOperation({
-      settings,
-      provider: 'TinyFish',
-      networkMode: config.networkMode,
-      operation: 'search',
-      url: searchEndpoint(config.baseURL, params),
-      request: { method: 'GET', headers: tinyfishHeaders(apiKey, false), signal },
-      map: (data) => mapTinyFishSearch(data, settings.maxSnippetChars),
-    });
+    try {
+      return await providerOperation({
+        settings,
+        provider: 'TinyFish',
+        networkMode: config.networkMode,
+        operation: 'search',
+        url: searchEndpoint(config.baseURL, params),
+        request: { method: 'GET', headers: tinyfishHeaders(apiKey, false), signal },
+        map: (data) => mapTinyFishSearch(data, settings.maxSnippetChars),
+      });
+    } catch (error) {
+      throw safeCredentialError('TinyFish', 'search', error);
+    }
   }
 
   async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
@@ -160,20 +161,24 @@ export class TinyFishProvider {
     const config = settings.tinyfish;
     if (!isHTTPURL(request.url)) throw webError('TinyFish fetch requires an absolute HTTP(S) URL', 'WEB_INVALID_URL');
     const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'TinyFish API key');
-    return providerOperation({
-      settings,
-      provider: 'TinyFish',
-      networkMode: config.networkMode,
-      operation: 'fetch',
-      isFetch: true,
-      url: joinURL(config.fetchBaseURL, '/'),
-      request: {
-        method: 'POST',
-        headers: tinyfishHeaders(apiKey, true),
-        body: { urls: [request.url], format: 'markdown' },
-        signal,
-      },
-      map: (data) => mapTinyFishFetch(data, request.url, settings.maxFetchChars),
-    });
+    try {
+      return await providerOperation({
+        settings,
+        provider: 'TinyFish',
+        networkMode: config.networkMode,
+        operation: 'fetch',
+        isFetch: true,
+        url: joinURL(config.fetchBaseURL, '/'),
+        request: {
+          method: 'POST',
+          headers: tinyfishHeaders(apiKey, true),
+          body: { urls: [request.url], format: 'markdown' },
+          signal,
+        },
+        map: (data) => mapTinyFishFetch(data, request.url, settings.maxFetchChars),
+      });
+    } catch (error) {
+      throw safeCredentialError('TinyFish', 'fetch', error);
+    }
   }
 }

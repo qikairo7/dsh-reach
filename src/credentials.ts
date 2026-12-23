@@ -1,5 +1,6 @@
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials';
+import { quotaSlotRef } from './quota.ts';
 import { credentialReferenceKind, MAX_KEY_REFS } from './settings.ts';
 
 export interface DetailedCredential {
@@ -23,6 +24,14 @@ interface CredentialContext {
 function singleLineValue(raw: string | undefined): string | undefined {
   const collapsed = (raw ?? '').replace(/[\r\n]+/gu, ' ').trim();
   return collapsed.length > 0 ? collapsed : undefined;
+}
+
+export async function resolveCredentialSlots(resolve: (reference: string) => Promise<string | undefined>, base: string) {
+  const values = await Promise.all(Array.from({ length: MAX_KEY_REFS }, (_, index) => resolve(quotaSlotRef(base, index + 1))));
+  return values.flatMap((value, index) => {
+    const key = typeof value === 'string' ? value.trim() : '';
+    return key ? [{ key, slot: index + 1 }] : [];
+  });
 }
 
 export function createKeyResolver(ctx: CredentialContext): KeyResolver {
@@ -50,13 +59,8 @@ export function createKeyResolver(ctx: CredentialContext): KeyResolver {
   resolve.all = async (reference: string | undefined): Promise<string[]> => {
     const base = typeof reference === 'string' ? reference.trim() : '';
     if (credentialReferenceKind(base) !== 'valid') return [];
-    const keys: string[] = [];
-    for (let index = 1; index <= MAX_KEY_REFS; index += 1) {
-      const resolved = await resolveOne(index === 1 ? base : `${base}_${index}`);
-      if (resolved === undefined) break;
-      keys.push(resolved.value);
-    }
-    return keys;
+    const keys = await resolveCredentialSlots(resolve, base);
+    return keys.map(({ key }) => key);
   };
   return resolve;
 }

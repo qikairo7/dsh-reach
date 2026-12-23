@@ -113,10 +113,10 @@ export function parseTavilyQuota(data: TavilyQuotaResponse | undefined, provider
     paygoLimit,
     paygoUsage,
     freeEligible,
-    access: freeEligible ? 'account-free' : 'keyless',
+    access: 'keyed',
     reason: freeEligible
       ? 'The account reports a free plan with pay-as-you-go disabled and remaining credits.'
-      : 'Account credits are not proven to be free; automatic routing uses Tavily keyless access instead.',
+      : 'Tavily charges the configured account according to its plan.',
   };
 }
 
@@ -178,13 +178,8 @@ export function parseTinyfishQuota(data: TinyfishQuotaResponse | undefined, prov
     remaining,
     ...(currency === undefined ? {} : { currency }),
     freeEligible: false,
-    access: remaining !== undefined && remaining > 0 ? 'prepaid' : 'blocked',
-    reason:
-      remaining === undefined
-        ? 'TinyFish prepaid balance is unavailable; automatic use is skipped.'
-        : remaining > 0
-          ? 'TinyFish uses a prepaid balance; automatic use is allowed while the balance is positive.'
-          : 'TinyFish prepaid balance is zero; automatic use is skipped.',
+    access: 'keyed',
+    reason: 'TinyFish wallet balance does not show the free allowance. Billing depends on the account plan.',
   };
 }
 
@@ -216,7 +211,7 @@ function anysearchQuota({ providerId }: QuotaContext) {
     freeEligible: true,
     period: 'utc-day',
     freePath: 'anonymous',
-    reason: 'Automatic calls must omit Authorization so they use AnySearch anonymous daily quota, not Pro credits.',
+    reason: 'The anonymous daily quota applies only to requests without a key.',
   });
 }
 
@@ -286,11 +281,26 @@ async function keenableBillingQuota(context: QuotaContext) {
   }
 }
 
-function keenableQuotaEntry(context: QuotaContext) {
+async function keenableQuotaEntry(context: QuotaContext) {
   if (context.slot !== undefined) return keenableBillingQuota(context);
   const { providerId, config } = context;
-  const cached = readProviderUsage(providerId, quotaIdentityFor('keenable', config?.baseURL ?? ''));
-  return Promise.resolve({
+  const reference = config?.apiKeyEnv;
+  const credential = reference?.trim() ? (await context.resolveKey.all(reference))[0] : undefined;
+  const cached = readProviderUsage(providerId, quotaIdentityFor('keenable', config?.baseURL ?? '', credential));
+  if (credential !== undefined) {
+    return {
+      ...cached,
+      ok: true,
+      providerId,
+      access: 'account',
+      freeEligible: false,
+      balanceMixed: true,
+      balanceLagging: true,
+      cached: true,
+      reason: 'Cached usage for the first configured credential. Query a specific slot for its balance.',
+    };
+  }
+  return {
     ...cached,
     ok: true,
     providerId,
@@ -301,18 +311,15 @@ function keenableQuotaEntry(context: QuotaContext) {
     balanceLagging: true,
     cached: true,
     reason: 'Keyless Keenable requests are free; account balance and credits mix allowance with prepaid funds.',
-  });
+  };
 }
 
 function exaQuota({ providerId }: QuotaContext) {
-  return Promise.reject(
-    requestError(
-      'Exa credit balance mixes monthly free credits with prepaid credits; automatic free use cannot be verified',
-      'WEB_PROVIDER_UNAVAILABLE',
-    ),
-  ).catch((error: unknown) => {
-    throw Object.assign(error as Error, { providerId });
-  });
+  return Promise.reject(requestError('Check the Exa dashboard for the balance of this account.', 'WEB_PROVIDER_UNAVAILABLE')).catch(
+    (error: unknown) => {
+      throw Object.assign(error as Error, { providerId });
+    },
+  );
 }
 
 async function tavilyQuota(context: QuotaContext) {
@@ -535,6 +542,7 @@ export async function fetchProviderQuota(
   const networkMode = typeof config?.networkMode === 'string' ? config.networkMode : undefined;
   const now = deps.now?.() ?? Date.now();
   const cacheTtlMs = deps.cacheTtlMs ?? 60_000;
+  const configuredBaseURL = typeof config?.baseURL === 'string' ? config.baseURL.replace(/\/+$/u, '') : '';
   if (deps.slot !== undefined) {
     const slot = deps.slot;
     const slotNumber = Number.isInteger(slot) ? (slot as number) : null;
@@ -545,7 +553,7 @@ export async function fetchProviderQuota(
       return { ok: false, providerId, slot, status: 'rejected', reason: 'slot quota is not supported for this provider' };
     }
     const expectedBaseURL = officialSlotBaseURL(providerId);
-    const configuredBaseURL = typeof config?.baseURL === 'string' ? config.baseURL : '';
+
     if (expectedBaseURL === undefined || configuredBaseURL !== expectedBaseURL) {
       return { ok: false, providerId, slot, status: 'rejected', reason: 'Official endpoint required.' };
     }
@@ -582,6 +590,9 @@ export async function fetchProviderQuota(
     return wrapped;
   }
   const credentialRequired = CREDENTIAL_QUOTA_PROVIDERS.has(providerId);
+  if (credentialRequired && configuredBaseURL !== officialSlotBaseURL(providerId)) {
+    return { ok: false, providerId, status: 'rejected', reason: 'Official endpoint required.' };
+  }
   const credential = credentialRequired ? await deps.resolveKey(config?.apiKeyEnv) : undefined;
   if (credentialRequired && credential === undefined) {
     throw requestError('Provider API key is not configured', 'WEB_PROVIDER_UNAVAILABLE');

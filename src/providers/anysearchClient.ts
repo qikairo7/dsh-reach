@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 
-import { errorMessage } from '../errors.ts';
-import { ProviderRequestError, requestJSON } from '../http.ts';
+import { credentialFailureKind, errorMessage, isSeamError, retryAfterMilliseconds, webError } from '../errors.ts';
+import { ProviderRequestError, requestJSON, safeRetryAfterMs } from '../http.ts';
 
 const { version } = createRequire(import.meta.url)('../../package.json');
 
@@ -11,6 +11,16 @@ const MAX_ANYSEARCH_BODY_BYTES = 2_000_000;
 const MAX_CANONICAL_CONTENT_CHARS = 200_000;
 const MAX_UPSTREAM_ERROR_CHARS = 2_000;
 const CREDENTIAL_BEARING_STATUSES = new Set([401, 402, 403]);
+const ALLOWED_ERROR_CODES = new Set([
+  'invalid_extract_url',
+  'extract_target_blocked',
+  'extract_content_too_large',
+  'extract_unsupported_content',
+  'extract_timeout',
+  'extract_canceled',
+  'WEB_FETCH_TOO_LARGE',
+  'WEB_INVALID_RESPONSE',
+]);
 
 type AnySearchErrorKind = 'provider' | 'aborted' | 'timeout' | 'invalid-echo';
 
@@ -21,6 +31,7 @@ interface AnySearchClientErrorOptions {
   readonly authentication?: string;
   readonly requestId?: string;
   readonly retryAfter?: string;
+  readonly retryAfterMs?: number;
   readonly errorCode?: string;
   readonly cause?: unknown;
 }
@@ -91,6 +102,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function allowedErrorCode(value: string | undefined): string | undefined {
+  return value !== undefined && ALLOWED_ERROR_CODES.has(value) ? value : undefined;
+}
+
+function safeAbortCause(reason: unknown): { readonly name: 'AbortError' | 'TimeoutError' } {
+  try {
+    if (typeof reason === 'object' && reason !== null && Reflect.get(reason, 'name') === 'TimeoutError') {
+      return { name: 'TimeoutError' };
+    }
+  } catch {
+    return { name: 'AbortError' };
+  }
+  return { name: 'AbortError' };
+}
+
 const API_KEY_PLACEHOLDERS = new Set(['ANYSEARCH_API_KEY', 'as_sk_your_key']);
 export class AnySearchClientError extends Error {
   kind: AnySearchErrorKind;
@@ -99,6 +125,7 @@ export class AnySearchClientError extends Error {
   authentication?: string;
   requestId?: string;
   retryAfter?: string;
+  retryAfterMs?: number;
   errorCode?: string;
   constructor(message: string, options: AnySearchClientErrorOptions) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
@@ -109,6 +136,7 @@ export class AnySearchClientError extends Error {
     if (options.authentication !== undefined) this.authentication = options.authentication;
     if (options.requestId !== undefined) this.requestId = options.requestId;
     if (options.retryAfter !== undefined) this.retryAfter = options.retryAfter;
+    if (options.retryAfterMs !== undefined) this.retryAfterMs = options.retryAfterMs;
     if (options.errorCode !== undefined) this.errorCode = options.errorCode;
   }
 }
@@ -160,6 +188,7 @@ export class AnySearchClient {
     }
     const apiKey = await this.resolveApiKey(operation, signal);
     const authentication = apiKey === undefined ? 'anonymous' : 'credential';
+    const credential = authentication === 'credential';
     const headers: Record<string, string> = {
       'user-agent': ANYSEARCH_DSH_CLIENT_ID,
       'x-anysearch-client': ANYSEARCH_DSH_CLIENT_ID,
@@ -187,7 +216,7 @@ export class AnySearchClient {
         throw new AnySearchClientError(`AnySearch ${operation} aborted`, {
           kind: 'aborted',
           operation,
-          cause: signal.reason ?? error,
+          ...(credential ? { cause: safeAbortCause(signal.reason) } : { cause: signal.reason ?? error }),
         });
       }
       if (error instanceof ProviderRequestError) {
@@ -195,7 +224,23 @@ export class AnySearchClient {
           throw new AnySearchClientError(`AnySearch ${operation} timed out after ${this.timeoutMs} ms`, {
             kind: 'timeout',
             operation,
-            cause: error,
+            ...(credential ? {} : { cause: error }),
+          });
+        }
+        if (credential) {
+          if (error.status !== undefined && error.status >= 400) {
+            throw credentialUpstreamError(operation, error.status, { retryAfterMs: retryAfterMilliseconds(error) });
+          }
+          const safeCode = allowedErrorCode(error.code);
+          let message = `AnySearch ${operation} request failed`;
+          if (error.code === 'WEB_FETCH_TOO_LARGE') message = `AnySearch ${operation} response exceeded the size limit`;
+          else if (error.status !== undefined && error.status >= 200 && error.status < 300) {
+            message = `AnySearch ${operation} returned an invalid response`;
+          }
+          throw new AnySearchClientError(message, {
+            operation,
+            ...(error.status === undefined ? {} : { httpStatus: error.status }),
+            ...(safeCode === undefined ? {} : { errorCode: safeCode }),
           });
         }
         const diagnostic = parseRecord(error.responseBody);
@@ -216,16 +261,50 @@ export class AnySearchClient {
           cause: error,
         });
       }
+      if (credential) {
+        throw new AnySearchClientError(`AnySearch ${operation} request failed`, { operation });
+      }
       throw new AnySearchClientError(`AnySearch ${operation} request failed: ${errorMessage(error)}`, { operation, cause: error });
     }
-    const retryAfter = response.headers.get('retry-after') ?? undefined;
-    const diagnosticRequestId = optionalStringField(payload, 'request_id');
+    const retryAfter = credential ? undefined : (response.headers.get('retry-after') ?? undefined);
+    const diagnosticRequestId = credential ? undefined : optionalStringField(payload, 'request_id');
     try {
       const envelope = record(payload, 'response');
-      const requestId = optionalStringRecordField(envelope, 'request_id', 'request_id');
+      const requestId = credential ? undefined : optionalStringRecordField(envelope, 'request_id', 'request_id');
       const code = numberField(envelope, 'code', 'code');
       const message = optionalStringRecordField(envelope, 'message', 'message') ?? '';
       if (code !== 0) {
+        if (credential) {
+          const errorCode = allowedErrorCode(optionalStringRecordField(envelope, 'error_code', 'error_code'));
+          if (errorCode === undefined) {
+            const kind = credentialFailureKind(message, code);
+            if (kind === 'rate') {
+              const retryAfterMs = safeRetryAfterMs(response);
+              throw webError(
+                `AnySearch ${operation} failed: rate limited; upstream body withheld (HTTP ${response.status}, auth credential)`,
+                'WEB_RATE_LIMITED',
+                retryAfterMs === undefined ? undefined : { cause: { retryAfterMs } },
+              );
+            }
+            if (kind === 'blocked') {
+              throw webError(
+                `AnySearch ${operation} failed: blocked by the target site; upstream body withheld (HTTP ${response.status}, auth credential)`,
+                'WEB_BLOCKED_URL',
+              );
+            }
+            if (kind === 'auth') {
+              throw new AnySearchClientError(
+                `AnySearch ${operation} failed: authentication rejected; upstream body withheld. Check the API key and permissions, then try again. (HTTP ${response.status}, auth credential, code ${code})`,
+                {
+                  operation,
+                  httpStatus: response.status,
+                  authentication,
+                },
+              );
+            }
+          }
+          throw credentialUpstreamError(operation, response.status, { errorCode, businessCode: code });
+        }
         throw upstreamError(
           operation,
           message.length > 0 ? message : `API error ${code}`,
@@ -241,7 +320,7 @@ export class AnySearchClient {
         ...(requestId === undefined ? {} : { requestId }),
       };
     } catch (error) {
-      if (error instanceof AnySearchClientError) throw error;
+      if (error instanceof AnySearchClientError || isSeamError(error)) throw error;
       throw new AnySearchClientError(`AnySearch ${operation} returned an invalid response: ${errorMessage(error)}`, {
         operation,
         httpStatus: response.status,
@@ -427,6 +506,21 @@ function messageField(value: unknown): string | undefined {
   const message = value.message;
   return typeof message === 'string' && message.trim().length > 0 ? message.trim() : undefined;
 }
+function credentialUpstreamError(
+  operation: string,
+  httpStatus: number,
+  { businessCode, errorCode, retryAfterMs }: { businessCode?: number; errorCode?: string | undefined; retryAfterMs?: number | undefined },
+): AnySearchClientError {
+  const summary = credentialSummary(httpStatus, businessCode, errorCode);
+  return new AnySearchClientError(`AnySearch ${operation} failed: ${summary} (HTTP ${httpStatus}, auth credential)`, {
+    operation,
+    httpStatus,
+    authentication: 'credential',
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    ...(errorCode === undefined ? {} : { errorCode }),
+  });
+}
+
 function upstreamError(
   operation: string,
   detail: string,
@@ -453,6 +547,18 @@ function upstreamError(
     ...(retryAfter === undefined ? {} : { retryAfter }),
     ...(errorCode === undefined ? {} : { errorCode }),
   });
+}
+function credentialSummary(httpStatus: number, businessCode: number | undefined, errorCode: string | undefined): string {
+  if (CREDENTIAL_BEARING_STATUSES.has(httpStatus)) {
+    return `${httpStatus === 402 ? 'quota exhausted' : 'authentication rejected'}; upstream body withheld`;
+  }
+  if (httpStatus === 429) return 'rate limited; upstream body withheld';
+  if (httpStatus >= 200 && httpStatus < 300) {
+    const code = businessCode === undefined ? '' : ` code ${businessCode}`;
+    const allowlisted = errorCode === undefined ? '' : ` ${errorCode}`;
+    return `business error${code}${allowlisted}; upstream body withheld`;
+  }
+  return 'upstream error; upstream body withheld';
 }
 function boundedUpstreamDetail(detail: string): string {
   const bounded = detail.length <= MAX_UPSTREAM_ERROR_CHARS ? detail : `${detail.slice(0, MAX_UPSTREAM_ERROR_CHARS - 1)}…`;

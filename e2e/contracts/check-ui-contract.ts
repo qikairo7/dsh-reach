@@ -177,7 +177,6 @@ const mountHealthHost = () =>
     config: {
       requestTimeoutMs: 2_000,
       searchMode: 'quality',
-      cloudFetchEnabled: true,
       firecrawlEnabled: true,
       firecrawlSearchEnabled: true,
       firecrawlBaseURL: 'https://api.firecrawl.dev',
@@ -479,7 +478,7 @@ invariant('C8', async () => {
     target: { value: 'fresh-key' },
   });
   tree = await page.settle();
-  switchOf(anchorIn(tree, 'cloudFetchEnabled')).props.onClick();
+  switchOf(anchorIn(tree, 'crawl4aiFetchEnabled')).props.onClick();
   tree = await page.settle();
   saveOf(tree).props.onClick();
   await page.settle();
@@ -496,7 +495,7 @@ invariant('C8', async () => {
     target: { value: 'fresh-key' },
   });
   refusedTree = await refused.settle();
-  switchOf(anchorIn(refusedTree, 'cloudFetchEnabled')).props.onClick();
+  switchOf(anchorIn(refusedTree, 'crawl4aiFetchEnabled')).props.onClick();
   refusedTree = await refused.settle();
   saveOf(refusedTree).props.onClick();
   await refused.settle();
@@ -594,15 +593,40 @@ invariant('C102', async () => {
 });
 invariant('C103', async () => {
   const problems = [];
-  const fresh = (await open()).getTree();
+  const fresh = await selectBackend(await open(), 'anysearch');
   const zhihuDefault = rowOf(fresh, 'zhihu');
   const zhihuStatus = findNode(zhihuDefault, (entry) => entry.props?.role === 'status');
-  if (!/Key to fill/u.test(zhihuStatus === undefined ? '' : textOf(zhihuStatus)))
-    problems.push('a required backend must say the key is to fill');
+  if (!/Key required/u.test(zhihuStatus === undefined ? '' : textOf(zhihuStatus)))
+    problems.push('a required backend without credentials must say Key required');
   const warningTone = (node: FixtureElement) =>
     findNode(node, (entry) => String(entry.props?.className ?? '').includes('dshws-service-row-status-warning'));
   if (warningTone(zhihuDefault) === undefined) problems.push('a required backend without a key must wear the warning state');
   const anysearch = rowOf(fresh, 'anysearch');
+  const anySearchHints = (tree: FixtureElement) => {
+    const detail = findNode(tree, (entry) => entry.props?.['data-service-detail'] === 'anysearch');
+    assert.ok(detail, 'selecting AnySearch must open its own service details');
+    const action = findNode(detail, (entry) => entry.props?.['data-service-advanced-toggle'] === 'anysearch');
+    if (!action || !textOf(action).includes('Keys and service parameters'))
+      problems.push('the optional key must have a visible entry point');
+    return findAll(detail, (entry) => entry.props?.className === 'dshws-service-hint').map((hint) => textOf(hint));
+  };
+  const publicHints = anySearchHints(fresh);
+  if (
+    !publicHints.some(
+      (hint) =>
+        hint.includes('Public access has rate limits') &&
+        hint.includes('Keys and service parameters') &&
+        hint.includes('Charges may apply'),
+    )
+  )
+    problems.push('public AnySearch must explain rate limits, the key control and possible charges');
+  const configured = await open({ credentialsDescribe: () => ({ ok: true, value: { ANYSEARCH_API_KEY: { configured: true } } }) });
+  const accountHints = anySearchHints(await selectBackend(configured, 'anysearch'));
+  if (
+    !accountHints.some((hint) => hint.includes('use your account') && hint.includes('Charges depend on your plan')) ||
+    accountHints.some((hint) => hint.includes('Public access has rate limits'))
+  )
+    problems.push('configured AnySearch must show account billing without the public access hint');
   if (warningTone(anysearch) !== undefined || findNode(anysearch, (entry) => entry.props?.['data-state'] === 'warning') !== undefined) {
     problems.push('an optional backend with its keyless route must not warn about a missing key');
   }
@@ -673,11 +697,12 @@ invariant('C105', async () => {
     }
     if (saveOf(tree).props.disabled !== false) problems.push('activating a mode tab staged no saveable draft');
   }
-  const cloud = anchorIn(tree, 'cloudFetchEnabled');
-  if (findAll(cloud, (entry) => entry.props?.role === 'switch').length !== 1) {
-    problems.push('cloudFetchEnabled must own one independent switch');
-  }
-  report(problems, 'search mode uses one three-tab segmented control and cloud fetch keeps its own switch');
+  if (findAll(tree, (entry) => entry.props?.['data-field'] === 'cloudFetchEnabled').length > 0)
+    problems.push('fetch access is already controlled by each service');
+  const fetchMode = anchorIn(tree, 'fetchMode');
+  const notice = findAll(fetchMode, (entry) => entry.props?.['data-fetch-policy'] === 'true');
+  if (notice.length !== 1 || !/public URLs/i.test(textOf(notice[0]))) problems.push('the fetch mode must explain which links can be sent');
+  report(problems, 'search and fetch modes are available without a separate cloud permission switch');
 });
 
 invariant('C548', async () => {
@@ -878,7 +903,7 @@ invariant('C111', async () => {
   let live: Record<string, { configured: boolean }> = { ...baseline };
   const blocked = await open({ credentialsDescribe: () => ({ ok: true, value: live }) });
   tree = await stageKey(blocked);
-  switchOf(anchorIn(tree, 'cloudFetchEnabled')).props.onClick();
+  switchOf(anchorIn(tree, 'crawl4aiFetchEnabled')).props.onClick();
   tree = await blocked.settle();
   live = { CRAWL4AI_API_KEY: { configured: false } };
   saveOf(tree).props.onClick();
@@ -898,7 +923,7 @@ invariant('C111', async () => {
 
   const settings = await open({ credentialsDescribe: () => ({ ok: true, value: baseline }) });
   tree = await stageKey(settings);
-  switchOf(anchorIn(tree, 'cloudFetchEnabled')).props.onClick();
+  switchOf(anchorIn(tree, 'crawl4aiFetchEnabled')).props.onClick();
   tree = await settings.settle();
   saveOf(tree).props.onClick();
   tree = await settings.settle();
@@ -2114,14 +2139,36 @@ invariant('C636', async () => {
       expected: 'httpRateLimited',
       status: '429',
     },
+    ...['anysearch', 'keenable', 'tavily', 'firecrawl', 'exa', 'crawl4ai'].map((id): HealthScenario => ({
+      name: id + ' local pause',
+      backendId: id,
+      probeKey: id + ':search',
+      requestProviderId: id,
+      capability: 'search',
+      responseProviderId: id,
+      code: id === 'crawl4ai' ? 'WEB_PROVIDER_UNAVAILABLE' : 'WEB_RATE_LIMITED',
+      message: () => pausedMessage,
+      expected: 'paused',
+    })),
     {
       name: 'Unrelated source paused message uses generic feedback',
+      backendId: 'http',
+      probeKey: 'http:fetch',
+      requestProviderId: 'http',
+      capability: 'fetch',
+      responseProviderId: 'http',
+      code: 'WEB_RATE_LIMITED',
+      message: () => pausedMessage,
+      expected: 'generic',
+    },
+    {
+      name: 'Keenable pause with the wrong code uses generic feedback',
       backendId: 'keenable',
       probeKey: 'keenable:search',
       requestProviderId: 'keenable',
       capability: 'search',
       responseProviderId: 'keenable',
-      code: 'WEB_RATE_LIMITED',
+      code: 'WEB_PROVIDER_UNAVAILABLE',
       message: () => pausedMessage,
       expected: 'generic',
     },
@@ -2183,12 +2230,23 @@ invariant('C636', async () => {
   ];
   const section = settingsSection({
     searchMode: 'quality',
-    cloudFetchEnabled: true,
+
     zhihuEnabled: true,
     zhihuSearchEnabled: true,
     tinyfishEnabled: true,
     tinyfishSearchEnabled: true,
     tinyfishFetchEnabled: true,
+    anysearchEnabled: true,
+    anysearchSearchEnabled: true,
+    tavilyEnabled: true,
+    tavilySearchEnabled: true,
+    firecrawlEnabled: true,
+    firecrawlSearchEnabled: true,
+    exaEnabled: true,
+    exaSearchEnabled: true,
+    crawl4aiEnabled: true,
+    crawl4aiSearchEnabled: true,
+    httpEnabled: true,
     keenableEnabled: true,
     keenableSearchEnabled: true,
   });
@@ -2369,7 +2427,7 @@ invariant('C637', async () => {
   ];
   const section = settingsSection({
     searchMode: 'quality',
-    cloudFetchEnabled: true,
+
     firecrawlEnabled: true,
     firecrawlSearchEnabled: true,
   });
@@ -2498,7 +2556,7 @@ invariant('C638', async () => {
   };
   const section = settingsSection({
     searchMode: 'quality',
-    cloudFetchEnabled: true,
+
     firecrawlEnabled: true,
     firecrawlSearchEnabled: true,
   });
@@ -2918,6 +2976,44 @@ invariant('C641', async () => {
     if (boxes.length === 0) problems.push('panel checkbox group must render native checkboxes');
   }
   report(problems, 'panel-local checkbox styling reuses the host sprite at 14px without global pollution');
+});
+
+invariant('account-settings', async () => {
+  const requests: string[] = [];
+  const page = await open({
+    credentialsDescribe: () => ({
+      ok: true,
+      value: {
+        TINYFISH_API_KEY_3: { configured: true },
+        TAVILY_API_KEY_2: { configured: true },
+        EXA_API_KEY_4: { configured: true },
+      },
+    }),
+    fetch: async (input) => {
+      requests.push(String(input));
+      return Response.json({ ok: true });
+    },
+  });
+  for (const id of ['tinyfish', 'tavily', 'exa']) {
+    const tree = await revealBackend(page, id);
+    const action = findNode(tree, (entry) => entry.props['data-probe'] === id + ':search');
+    const button = findNode(action, (entry) => entry.type === 'button');
+    assert.ok(button, id + ' must show its search probe');
+    assert.equal(button.props.disabled, false, id + ' must allow verification when a later slot is configured');
+    const detail = findNode(tree, (entry) => entry.props['data-service-detail'] === id);
+    assert.ok(detail);
+    assert.equal(
+      findNode(detail, (entry) => entry.props.className === 'dshws-detail-keyless'),
+      undefined,
+      'saved credentials must not be described as anonymous',
+    );
+    assert.equal(
+      findNode(detail, (entry) => entry.props['data-paygo-slot'] !== undefined),
+      undefined,
+      'billing confirmation cannot gate a saved key',
+    );
+  }
+  assert.deepEqual(requests, [], 'viewing account settings must never send quota or confirmation requests');
 });
 
 invariant('C584', async () => {

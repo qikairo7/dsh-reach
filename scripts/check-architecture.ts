@@ -23,6 +23,7 @@ export const SOCKET_ALLOWED_FILES = Object.freeze(['src/pinnedFetch.ts']);
 export const DNS_ALLOWED_FILES = Object.freeze(['src/host.ts']);
 
 export const CORE_FILES = Object.freeze([
+  'src/attemptPolicy.ts',
   'src/authority.ts',
   'src/cache.ts',
   'src/catalog.ts',

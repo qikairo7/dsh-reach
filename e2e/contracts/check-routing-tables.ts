@@ -5,7 +5,7 @@ import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult
 import '../lib/offline-guard.ts';
 import { webError, FAILURE_CLASSES } from '../../src/errors.ts';
 import type { FailureClass } from '../../src/errors.ts';
-import { ProviderRunner } from '../../src/providerRunner.ts';
+import { ProviderRunner, ProviderSkipError } from '../../src/providerRunner.ts';
 import { createProviders } from '../../src/index.ts';
 import type { KeyResolver } from '../../src/credentials.ts';
 import {
@@ -43,6 +43,7 @@ import { TinyFishProvider } from '../../src/providers/tinyfish.ts';
 import { ZhihuProvider, ZhihuSiteProvider, isZhihuHost } from '../../src/providers/zhihu.ts';
 import { AutoFetchProvider, AutoSearchProvider } from '../../src/providers/router.ts';
 import { QualityEngine } from '../../src/quality.ts';
+import { officialDomainsForQuery } from '../../src/officialDocs.ts';
 import { equal, ok, same, JSON_BODY, withRecordingFetch, runChecks } from '../../scripts/gates-lib.ts';
 import type { CheckEntry, RecordedFetchCall } from '../../scripts/gates-lib.ts';
 import { stubProvider } from './helpers/provider-fixtures.ts';
@@ -108,6 +109,7 @@ type EngineOptions = {
   fetcher?: SourceFetcherFixture;
   debug?: unknown;
   embeddings?: unknown;
+  candidateOrder?: string[];
 };
 type QuerySyntaxFixture = Partial<QuerySyntax>;
 type DateBoundaryArgs = [unknown, { endOfPeriod?: boolean }?];
@@ -233,11 +235,13 @@ function fakeSearch(
   };
 }
 
-function makeEngine({ settings, providers, fetcher, debug, embeddings }: EngineOptions) {
+function makeEngine({ settings, providers, fetcher, debug, embeddings, candidateOrder }: EngineOptions) {
+  const runner = new ProviderRunner({ settings, providers, debug, clock: Date.now });
+  if (candidateOrder !== undefined) runner.candidates = () => [...candidateOrder];
   const options = {
     settings,
     providers,
-    runner: new ProviderRunner({ settings, providers, debug, clock: Date.now }),
+    runner,
     embeddings,
     fetcher: fetcher === undefined ? undefined : asSourceFetcher(fetcher),
     clock: Date.now,
@@ -555,6 +559,7 @@ async function d26RetainedFetchTargets() {
 async function d26bCloudFetchOrderFiltersRetiredProviders() {
   same(activeCloudFetchOrder([], {}), [], 'cloud fetch order gained a provider from an empty request');
   same(activeCloudFetchOrder(['github', 'keenable', 'bing'], {}), ['keenable'], 'retired cloud providers survived');
+  same(activeCloudFetchOrder(['exa', 'exa', 'tavily'], {}), ['exa', 'tavily'], 'cloud candidates must be unique in first-seen order');
   same(activeFetchOrder(['anysearch', 'http', 'xhs'], {}), ['http', 'anysearch'], 'retired fetch providers survived');
 }
 
@@ -614,31 +619,23 @@ async function c23WeakSearchBudget() {
 }
 
 async function c24WeakFetchShapes() {
-  const { calls: empty, result: fetched } = await runFetchChain(
-    ['http', 'anysearch', 'tavily'],
-    {
-      http: { kind: 'text', content: '' },
-      anysearch: { kind: 'text', content: 'anysearch body' },
-      tavily: { kind: 'text', content: 'tavily body' },
-    },
-    { cloudFetchEnabled: true },
-  );
+  const { calls: empty, result: fetched } = await runFetchChain(['http', 'anysearch', 'tavily'], {
+    http: { kind: 'text', content: '' },
+    anysearch: { kind: 'text', content: 'anysearch body' },
+    tavily: { kind: 'text', content: 'tavily body' },
+  });
   same(empty, ['http', 'anysearch'], 'an empty body did not spend exactly one extra free attempt');
   equal(fetched.body.content, 'anysearch body', 'the empty-body chain returned the weak page instead of the strong one');
 
-  const { calls: shell, result: shellResult } = await runFetchChain(
-    ['http', 'anysearch'],
-    {
-      http: { kind: 'html', content: '<div id="root"></div>' },
-      anysearch: { kind: 'text', content: 'real body' },
-    },
-    { cloudFetchEnabled: true },
-  );
+  const { calls: shell, result: shellResult } = await runFetchChain(['http', 'anysearch'], {
+    http: { kind: 'html', content: '<div id="root"></div>' },
+    anysearch: { kind: 'text', content: 'real body' },
+  });
   same(shell, ['http', 'anysearch'], 'a blank HTML shell was not read as a weak result');
   equal(shellResult.body.content, 'real body', 'the blank-shell chain kept the shell instead of the real body');
 }
 
-async function c25WeakNeverEscalatesToPaid() {
+async function c25WeakUsesEnabledFallback() {
   const calls: string[] = [];
   const router = new AutoSearchProvider({
     settings: () => routerSettings({ defaultSearchOrder: ['keenable', 'tavily'], keenable: { enabled: true }, tavily: { enabled: true } }),
@@ -648,8 +645,8 @@ async function c25WeakNeverEscalatesToPaid() {
     },
   });
   const result = await router.search({ query: 'quiet harbor' });
-  same(calls, ['keenable'], 'a weak result escalated into the paid tail');
-  equal(result.sources.length, 0, 'the weak result was replaced instead of returned');
+  same(calls, ['keenable', 'tavily'], 'an enabled fallback was skipped after an empty response');
+  equal(result.sources[0]?.url, 'https://tavily.example/', 'the useful answer did not replace an empty one');
 
   const errorCalls: string[] = [];
   const overError = new AutoSearchProvider({
@@ -663,11 +660,15 @@ async function c25WeakNeverEscalatesToPaid() {
   same(errorCalls, ['keenable', 'tavily'], 'a paid provider was skipped after a free provider failed with an error');
   equal(paid.sources[0].url, 'https://tavily.example/', 'the paid tail no longer answers after free providers error');
 
-  const { calls: fetchCalls } = await runFetchChain(['http', 'tavily'], {
-    http: { kind: 'text', content: '' },
-    tavily: { kind: 'text', content: 'tavily body' },
-  });
-  same(fetchCalls, ['http'], 'a weak fetch escalated into the paid tail');
+  const { calls: fetchCalls } = await runFetchChain(
+    ['http', 'tavily'],
+    {
+      http: { kind: 'text', content: '' },
+      tavily: { kind: 'text', content: 'tavily body' },
+    },
+    { tavily: { enabled: true, fetchEnabled: false } },
+  );
+  same(fetchCalls, ['http'], 'a weak fetch disclosed a URL while Tavily fetch was disabled');
 }
 
 const TRAIL_KEYS = ['answered', 'capability', 'tried'];
@@ -1015,7 +1016,6 @@ async function c35FastHeadBudget() {
       routerSettings({
         requestTimeoutMs: 120,
         defaultSearchOrder: ['tavily', 'exa'],
-        cloudFetchEnabled: false,
         tavily: { enabled: true },
         exa: { enabled: true },
       }),
@@ -1178,30 +1178,39 @@ async function c186SearchHandsInternalDeadlineToRunner() {
   ok(called.length < SEARCH_PROVIDERS.length, `the chain tried all ${called.length} providers after its internal budget expired`);
 }
 
+async function fastAttempts(
+  primary: string,
+  maxFallbacks: number,
+  providersFor: (called: string[]) => Record<string, StubProvider> = failingSearchProviders,
+) {
+  const called: string[] = [];
+  const router = new AutoSearchProvider({
+    settings: () =>
+      searchSettings({
+        searchMode: 'fast',
+        requestTimeoutMs: 200,
+        fastPrimaryProvider: primary,
+        fastMaxFallbacks: maxFallbacks,
+      }),
+    providers: providersFor(called),
+  });
+  try {
+    const result = await router.search({ query: 'quiet harbor' });
+    return { called, sources: result.sources.map((source) => source.url), errorCode: undefined };
+  } catch (error) {
+    return { called, sources: [], errorCode: errorCode(error) };
+  }
+}
+
 async function c187FastFallbackCapStandsAlone() {
-  const attempts = async (primary: string, maxFallbacks: number) => {
-    const called: string[] = [];
-    const router = new AutoSearchProvider({
-      settings: () =>
-        searchSettings({
-          searchMode: 'fast',
-          requestTimeoutMs: 200,
-          fastPrimaryProvider: primary,
-          fastMaxFallbacks: maxFallbacks,
-        }),
-      providers: failingSearchProviders(called),
-    });
-    try {
-      await router.search({ query: 'quiet harbor' });
-    } catch {
-      return called;
-    }
-    return called;
-  };
-  same(await attempts('', 0), ['anysearch'], 'fastMaxFallbacks=0 without a primary did not stop after the first backend');
-  same(await attempts('', 2), ['anysearch', 'keenable'], 'the fast fallback cap did not remain capped at two attempts');
-  same(await attempts('tavily', 1), ['tavily', 'anysearch'], 'a non-empty primary was not promoted before the cap was applied');
-  same(await attempts('tavily', 0), ['tavily'], 'fastMaxFallbacks=0 with a primary tried more than the primary');
+  same((await fastAttempts('', 0)).called, ['anysearch'], 'fastMaxFallbacks=0 without a primary did not stop after the first backend');
+  same((await fastAttempts('', 2)).called, ['anysearch', 'keenable'], 'the fast fallback cap did not remain capped at two attempts');
+  same(
+    (await fastAttempts('tavily', 1)).called,
+    ['tavily', 'anysearch'],
+    'a non-empty primary was not promoted before the cap was applied',
+  );
+  same((await fastAttempts('tavily', 0)).called, ['tavily'], 'fastMaxFallbacks=0 with a primary tried more than the primary');
 }
 
 function hangingFetch(_url: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
@@ -1314,6 +1323,103 @@ async function c192DefaultConfigHonorsFastFallbackCap() {
   same(called, names.slice(0, 2), 'the default fast cap did not stop after the primary and one fallback');
 }
 
+async function c192bFastPrimaryOnlyAffectsFastMode() {
+  const constrained = 'quiet harbor site:example.com after:2026-01-01 before:2026-01-31';
+  const rows: ReadonlyArray<readonly ['auto' | 'quality' | 'fast', string, string, string]> = [
+    ['auto', 'tavily', 'quiet harbor', 'anysearch'],
+    ['quality', 'keenable', 'quiet harbor', 'anysearch'],
+    ['fast', 'tavily', 'quiet harbor', 'tavily'],
+    ['auto', 'anysearch', 'quiet harbor site:example.com', 'keenable'],
+    ['quality', 'anysearch', 'quiet harbor site:example.com', 'keenable'],
+    ['auto', 'exa', 'quiet harbor after:2026-01-01 before:2026-01-31', 'keenable'],
+    ['quality', 'exa', 'quiet harbor after:2026-01-01 before:2026-01-31', 'keenable'],
+    ['fast', 'anysearch', 'quiet harbor site:example.com', 'anysearch'],
+    ['fast', 'exa', 'quiet harbor after:2026-01-01 before:2026-01-31', 'exa'],
+    ['auto', 'anysearch', constrained, 'keenable'],
+    ['quality', 'anysearch', constrained, 'keenable'],
+    ['fast', 'anysearch', constrained, 'anysearch'],
+  ];
+  const providersFor = (calls: string[]): Record<string, StubProvider> =>
+    Object.fromEntries(
+      SEARCH_PROVIDERS.map((name): [string, StubProvider] => [
+        name,
+        fakeSearch(
+          { sources: [sourceAt(`https://example.com/${name}`, { publishedAt: '2026-01-15T00:00:00.000Z' })], truncated: false },
+          calls,
+          name,
+        ),
+      ]),
+    );
+  for (const [mode, primary, query, expected] of rows) {
+    const calls: string[] = [];
+    const router = new AutoSearchProvider({
+      settings: () =>
+        searchSettings({
+          searchMode: mode,
+          intentRouting: false,
+          fastPrimaryProvider: primary,
+          fastMaxFallbacks: 1,
+          qualityMaxEngines: 1,
+          searchCacheMaxEntries: 0,
+        }),
+      providers: providersFor(calls),
+    });
+    const result = await router.search({ query, maxResults: 1 });
+    same(calls, [expected], `${mode} ${query} called the wrong providers`);
+    same(
+      result.sources.map((source) => source.url),
+      [`https://example.com/${expected}`],
+      `${mode} ${query} returned the wrong sources`,
+    );
+  }
+}
+
+async function c192cFastFallbackCapConsequences() {
+  type Outcome = 'ok' | 'fail' | 'skip';
+  const providersFor = (outcomes: Readonly<Record<string, Outcome>>) => (called: string[]) => {
+    const providers: Record<string, StubProvider> = {};
+    for (const [name, outcome] of Object.entries(outcomes)) {
+      providers[name] = stubProvider(
+        name,
+        async () => {
+          called.push(name);
+          if (outcome === 'fail') throw webError(`${name} boom`, 'WEB_PROVIDER_ERROR');
+          return { sources: [sourceAt(`https://${name}.example/`)], truncated: false };
+        },
+        { ready: async () => outcome !== 'skip' },
+      );
+    }
+    return providers;
+  };
+  const allFail: Record<string, Outcome> = Object.fromEntries(SEARCH_PROVIDERS.map((name): [string, Outcome] => [name, 'fail']));
+  const fallbackOk: Readonly<Record<string, Outcome>> = { keenable: 'fail', anysearch: 'ok' };
+  const skippedFallback: Readonly<Record<string, Outcome>> = { keenable: 'skip', anysearch: 'fail', tavily: 'ok' };
+  const exhausted: Readonly<Record<string, Outcome>> = { keenable: 'skip', anysearch: 'fail', tavily: 'fail', exa: 'fail' };
+  const rows: ReadonlyArray<
+    readonly [string, number, Readonly<Record<string, Outcome>>, readonly string[], readonly string[], string | undefined]
+  > = [
+    ['cap0 all fail', 0, allFail, ['keenable'], [], 'WEB_PROVIDER_ERROR'],
+    ['cap1 all fail', 1, allFail, ['keenable', 'anysearch'], [], 'WEB_PROVIDER_ERROR'],
+    ['cap5 all fail', 5, allFail, ['keenable', 'anysearch'], [], 'WEB_PROVIDER_ERROR'],
+    ['cap1 fallback answers', 1, fallbackOk, ['keenable', 'anysearch'], ['anysearch'], undefined],
+    ['cap5 fallback answers', 5, fallbackOk, ['keenable', 'anysearch'], ['anysearch'], undefined],
+    ['cap0 skips unavailable primary', 0, { keenable: 'skip', anysearch: 'ok' }, ['anysearch'], ['anysearch'], undefined],
+    ['cap1 skips unavailable primary', 1, skippedFallback, ['anysearch', 'tavily'], ['tavily'], undefined],
+    ['cap5 skips unavailable primary', 5, skippedFallback, ['anysearch', 'tavily'], ['tavily'], undefined],
+    ['cap5 skips unavailable primary and exhausts', 5, exhausted, ['anysearch', 'tavily'], [], 'WEB_PROVIDER_ERROR'],
+  ];
+  for (const [label, cap, outcomes, expectedCalls, expectedSources, expectedError] of rows) {
+    const result = await fastAttempts('keenable', cap, providersFor(outcomes));
+    same(result.called, expectedCalls, `${label}: calls`);
+    same(
+      result.sources,
+      expectedSources.map((name) => `https://${name}.example/`),
+      `${label}: sources`,
+    );
+    equal(result.errorCode, expectedError, `${label}: error`);
+  }
+}
+
 async function c189DirectHttpPrecedesCloudFetch() {
   const routes: string[] = [];
   const providers: FetchProviders = {};
@@ -1324,7 +1430,7 @@ async function c189DirectHttpPrecedesCloudFetch() {
     });
   }
   const router = new AutoFetchProvider({
-    settings: () => routerSettings({ fetchMode: 'fast', fetchOrder: ['exa', 'http'], cloudFetchEnabled: false }),
+    settings: () => routerSettings({ fetchMode: 'fast', fetchOrder: ['exa', 'http'], exa: { fetchEnabled: false } }),
     providers,
   });
   const result = await router.fetch({ url: 'https://example.com/page' }, undefined, { order: ['exa', 'http'] });
@@ -1337,7 +1443,7 @@ async function c189DirectHttpPrecedesCloudFetch() {
     return { url: request.url, status: 200, body: { kind: 'text', content: '' }, truncated: false };
   });
   const cloud = new AutoFetchProvider({
-    settings: () => routerSettings({ fetchMode: 'fast', fetchOrder: ['exa', 'http'], cloudFetchEnabled: true }),
+    settings: () => routerSettings({ fetchMode: 'fast', fetchOrder: ['exa', 'http'] }),
     providers,
   });
   const fallback = await cloud.fetch({ url: 'https://example.com/page' }, undefined, { order: ['exa', 'http'] });
@@ -1363,7 +1469,6 @@ async function d34EnrichmentFetcherUsesDefaultOrder() {
     cleanExtractProviders: 'anysearch',
     cleanFetchOrder: 'anysearch',
     httpEnabled: false,
-    cloudFetchEnabled: true,
   };
   const expectedCalls = [
     ['POST', 'https://api.anysearch.com/v1/search', null],
@@ -1826,7 +1931,7 @@ async function c47RetiredSiteAdaptersFallThrough() {
           }),
         providers: {
           keenable: recordingProvider('keenable', {
-            sources: [sourceAt('https://keenable.example/')],
+            sources: [sourceAt('https://x.com/post'), sourceAt('https://xiaohongshu.com/post')],
             truncated: false,
           }),
           anysearch: recordingProvider('anysearch', {
@@ -1842,7 +1947,12 @@ async function c47RetiredSiteAdaptersFallThrough() {
     sink.trails.find((trail) => trail.fields?.capability === 'search')?.fields?.tried ?? [];
   for (const query of ['site:x.com AI', 'site:xiaohongshu.com AI']) {
     const { router, trails, requests } = makeRouter('fast');
-    await router.search({ query });
+    const result = await router.search({ query });
+    same(
+      result.sources.map((source) => source.url),
+      [query.startsWith('site:x.com ') ? 'https://x.com/post' : 'https://xiaohongshu.com/post'],
+      'only on-site results should survive',
+    );
     same(tried(trails), ['keenable'], `${query} skipped the ordinary fast head`);
     same(
       requests.map(({ name }) => name),
@@ -1944,7 +2054,7 @@ async function officialDocsRow({ queryHits, hasOfficialSource, withSite, withDat
       },
     }),
   };
-  const engine = makeEngine({ settings, providers });
+  const engine = makeEngine({ settings, providers, candidateOrder: ['anysearch'] });
   await engine.search({ query, maxResults: 10 });
   return supplement;
 }
@@ -2053,7 +2163,6 @@ async function c49NewsFreshnessFiveGates() {
   const fresh = (url: string, extra: Record<string, unknown> = {}) => sourceAt(url, { publishedAt, ...extra });
   const runCase = async ({ query, groups, languageRouting = false }: NewsCaseInput) => {
     const calls: string[] = [];
-    let tavilyCalls = 0;
     const settings = () =>
       qualitySettings({
         newsFreshnessEnabled: true,
@@ -2061,7 +2170,7 @@ async function c49NewsFreshnessFiveGates() {
         keenable: { enabled: true },
         anysearch: { enabled: true },
         tavily: { enabled: true },
-        qualityMaxEngines: 3,
+        qualityMaxEngines: query.includes('site:') ? 1 : 2,
         searchCacheMaxEntries: 0,
       });
     const providers = {
@@ -2072,8 +2181,6 @@ async function c49NewsFreshnessFiveGates() {
         available: () => true,
         ready: async () => true,
         async search() {
-          tavilyCalls += 1;
-          if (tavilyCalls === 1) return { sources: [], truncated: false };
           calls.push('news-freshness');
           return { sources: [sourceAt(supplementUrl, { publishedAt })], truncated: false };
         },
@@ -2242,11 +2349,11 @@ async function c55SiteRecheckAndSupplementTrail() {
     return trail.fields;
   };
   const emptyTrail = await runOfficialDocsTrail([]);
-  same(emptyTrail.tried, ['keenable', 'official-docs'], 'a supplement that ran and found nothing left the trail');
+  same(emptyTrail.tried, ['keenable', 'tavily', 'official-docs'], 'a supplement that ran and found nothing left the trail');
   same(emptyTrail.answered, ['keenable'], 'a zero-yield supplement was recorded as an answerer');
 
   const answeredTrail = await runOfficialDocsTrail([sourceAt('https://nodejs.org/api/fs.html')]);
-  same(answeredTrail.tried, ['keenable', 'official-docs'], 'the official-docs supplement left the trail');
+  same(answeredTrail.tried, ['keenable', 'tavily', 'official-docs'], 'the official-docs supplement left the trail');
   same(answeredTrail.answered, ['keenable', 'official-docs'], 'the official-docs supplement was not recorded as an answerer');
 
   const skippedTrail = await runOfficialDocsTrail([], { tavily: { enabled: false } }, 'https://stackoverflow.com/questions/1');
@@ -2717,6 +2824,559 @@ async function qualityTechnicalSearch(enabledIds: string[], overrides: RouterSet
   return { calls, outcome };
 }
 
+async function qualityRequestBound() {
+  for (const fail of [false, true]) {
+    for (const limit of [1, 2]) {
+      const calls: string[] = [];
+      const names = ['anysearch', 'keenable'];
+      const settings = onlyQualitySearchSettings(names, { qualityMaxEngines: limit });
+      const providers = Object.fromEntries(names.map((id) => [id, fakeSearch({ sources: [], truncated: false }, calls, id, { fail })]));
+      const router = new AutoSearchProvider({ settings: () => settings, providers });
+      const result = await router.search({ query: 'quiet harbor' }).catch(() => undefined);
+      same(calls, names.slice(0, limit), 'failed or empty quality responses must not repeat a provider or exceed the configured limit');
+      if (!fail) equal(result?.sources.length, 0, 'an empty answer must remain an empty answer');
+      else equal(result, undefined, 'failed sources did not produce a successful search');
+    }
+  }
+}
+
+async function cloudAttemptedSkipBound() {
+  const names = ['anysearch', 'keenable', 'exa', 'firecrawl', 'tinyfish'];
+  for (const [fetchMode, status, expected] of [
+    ['fast', 429, ['keenable']],
+    ['fast', 401, ['keenable', 'exa']],
+    ['fast', 403, ['keenable']],
+    ['auto', 429, ['keenable', 'exa']],
+    ['quality', 429, ['keenable', 'exa', 'firecrawl']],
+  ] satisfies [string, number, string[]][]) {
+    const calls: string[] = [];
+    const settings = routerSettings({ fetchMode, fetchOrder: names, cleanExtractProviders: names });
+    const providers = Object.fromEntries(
+      names.map((id) => [
+        id,
+        fetchProviderFixture(id, async () => {
+          if (id === 'anysearch') throw new ProviderSkipError('unconfigured');
+          calls.push(id);
+          throw new ProviderSkipError('already called', {
+            attempted: true,
+            status,
+            code: status === 429 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR',
+            message: 'rejected',
+          });
+        }),
+      ]),
+    );
+    const router = new AutoFetchProvider({ settings: () => settings, providers });
+    const result = await router.fetch({ url: 'https://example.com/page' }, undefined, { order: names }).catch(() => undefined);
+    equal(result, undefined, 'a rejected cloud call returned content');
+    same(calls, expected, `${fetchMode} must count attempted skips and ignore providers skipped before dispatch`);
+  }
+}
+
+async function qualitySupplementReadinessErrors() {
+  const failures = [Object.assign(new Error('cancelled'), { name: 'AbortError' }), webError('cancelled', 'WEB_ABORTED')];
+  for (const failure of failures) {
+    for (const point of ['available', 'ready'] as const) {
+      const calls: string[] = [];
+      const settings = qualitySettings({
+        qualityMaxEngines: 1,
+        officialDocsEnabled: true,
+        newsFreshnessEnabled: true,
+        intentRouting: false,
+        languageRouting: false,
+      });
+      const providers = {
+        anysearch: fakeSearch({ sources: [sourceAt('https://example.com/a')], truncated: false }, calls, 'anysearch'),
+        tavily: stubProvider(
+          'tavily',
+          async () => {
+            calls.push('news');
+            return { sources: [], truncated: false };
+          },
+          {
+            async searchWithDomains() {
+              calls.push('domains');
+              return { sources: [], truncated: false };
+            },
+            ...(point === 'available'
+              ? {
+                  available: () => {
+                    throw failure;
+                  },
+                }
+              : {
+                  ready: async () => {
+                    throw failure;
+                  },
+                }),
+          },
+        ),
+      };
+      const router = new AutoSearchProvider({ settings: () => settings, providers });
+      const result = await router.search({ query: 'python docs release news', maxResults: 5 });
+      ok(result !== undefined && result.sources.length > 0, `${point} ${failure.name} must preserve the main result`);
+      same(calls, ['anysearch'], `${point} ${failure.name} must not dispatch a supplement request`);
+    }
+  }
+}
+
+async function qualitySupplementCallerCancellation() {
+  const failure = new Error('provider failed after caller cancellation');
+  for (const supplement of ['official-docs', 'news-freshness'] as const) {
+    for (const point of ['available', 'ready', 'dispatch'] as const) {
+      const controller = new AbortController();
+      const calls: string[] = [];
+      const cancel = () => controller.abort(new DOMException('caller cancelled', 'AbortError'));
+      const settings = qualitySettings({
+        qualityMaxEngines: 1,
+        officialDocsEnabled: supplement === 'official-docs',
+        newsFreshnessEnabled: supplement === 'news-freshness',
+        intentRouting: true,
+        languageRouting: true,
+      });
+      const extra: ProviderStubExtra = {};
+      if (point === 'available') {
+        extra.available = () => {
+          cancel();
+          throw failure;
+        };
+      } else if (point === 'ready') {
+        extra.ready = async () => {
+          cancel();
+          throw failure;
+        };
+      }
+      if (supplement === 'official-docs') {
+        extra.searchWithDomains = async () => {
+          calls.push('domains');
+          if (point === 'dispatch') {
+            cancel();
+            throw failure;
+          }
+          return { sources: [], truncated: false };
+        };
+      }
+      const providers = {
+        anysearch: fakeSearch(
+          {
+            sources: [
+              supplement === 'official-docs'
+                ? sourceAt('https://stackoverflow.com/questions/1')
+                : sourceAt('https://www.sohu.com/a/free', { publishedAt: '2020-01-01T00:00:00Z' }),
+            ],
+            truncated: false,
+          },
+          calls,
+          'anysearch',
+        ),
+        tavily: stubProvider(
+          'tavily',
+          supplement === 'news-freshness'
+            ? async () => {
+                calls.push('news');
+                if (point === 'dispatch') {
+                  cancel();
+                  throw failure;
+                }
+                return { sources: [], truncated: false };
+              }
+            : null,
+          extra,
+        ),
+      };
+      const router = new AutoSearchProvider({ settings: () => settings, providers });
+      let thrown: unknown;
+      try {
+        await router.search(
+          {
+            query: supplement === 'official-docs' ? 'node.js fs promises' : '2026年11月 行业新闻',
+            maxResults: 5,
+          },
+          controller.signal,
+        );
+      } catch (error) {
+        thrown = error;
+      }
+      equal(errorCode(thrown), 'WEB_ABORTED', `${supplement} ${point} must preserve caller cancellation`);
+      equal(
+        calls.includes('domains') || calls.includes('news'),
+        point === 'dispatch',
+        `${supplement} ${point} must only dispatch the supplement when the provider call starts`,
+      );
+    }
+
+    for (const point of ['available', 'ready', 'dispatch'] as const) {
+      const controller = new AbortController();
+      const calls: string[] = [];
+      const cancel = () => controller.abort(new DOMException('caller cancelled', 'AbortError'));
+      const settings = qualitySettings({
+        qualityMaxEngines: 1,
+        officialDocsEnabled: supplement === 'official-docs',
+        newsFreshnessEnabled: supplement === 'news-freshness',
+        intentRouting: true,
+        languageRouting: true,
+      });
+      const extra: ProviderStubExtra = {};
+      if (point === 'available') {
+        extra.available = () => {
+          cancel();
+          return false;
+        };
+      } else if (point === 'ready') {
+        extra.ready = async () => {
+          cancel();
+          return false;
+        };
+      }
+      if (supplement === 'official-docs') {
+        extra.searchWithDomains = async () => {
+          calls.push('domains');
+          if (point === 'dispatch') cancel();
+          return { sources: [{ url: 'https://docs.python.org/', title: 'Python' }], truncated: false };
+        };
+      }
+      const providers = {
+        anysearch: fakeSearch(
+          {
+            sources: [
+              supplement === 'official-docs'
+                ? sourceAt('https://stackoverflow.com/questions/1')
+                : sourceAt('https://www.sohu.com/a/free', { publishedAt: '2020-01-01T00:00:00Z' }),
+            ],
+            truncated: false,
+          },
+          calls,
+          'anysearch',
+        ),
+        tavily: stubProvider(
+          'tavily',
+          supplement === 'news-freshness'
+            ? async () => {
+                calls.push('news');
+                if (point === 'dispatch') cancel();
+                return { sources: [{ url: 'https://news.example/item', title: 'News' }], truncated: false };
+              }
+            : null,
+          extra,
+        ),
+      };
+      const router = new AutoSearchProvider({ settings: () => settings, providers });
+      let thrown: unknown;
+      try {
+        await router.search(
+          {
+            query: supplement === 'official-docs' ? 'node.js fs promises' : '2026年11月 行业新闻',
+            maxResults: 5,
+          },
+          controller.signal,
+        );
+      } catch (error) {
+        thrown = error;
+      }
+      equal(
+        errorCode(thrown),
+        'WEB_ABORTED',
+        `${supplement} ${point} must preserve caller cancellation when the provider succeeds or reports not ready`,
+      );
+      equal(
+        calls.includes('domains') || calls.includes('news'),
+        point === 'dispatch',
+        `${supplement} ${point} must not dispatch a supplement before readiness`,
+      );
+    }
+  }
+}
+
+async function cleanFetchCandidatesAreUnique() {
+  const calls: string[] = [];
+  const names = ['keenable', 'anysearch', 'exa'];
+  const settings = routerSettings({
+    fetchMode: 'clean',
+    http: { enabled: false },
+    keenable: { enabled: false },
+    anysearch: { enabled: false },
+    exa: { enabled: true },
+    tavily: { enabled: true },
+    firecrawl: { enabled: true },
+    crawl4ai: { enabled: false },
+    tinyfish: { enabled: false },
+    zhihu: { enabled: false },
+    cleanExtractProviders: names,
+    fallbackFailureClasses: ['unknown'],
+    cleanFetchOrder: ['http', ...names, 'tavily', 'firecrawl', 'crawl4ai', 'tinyfish'],
+  });
+  const providers = Object.fromEntries(
+    ['exa', 'tavily', 'firecrawl'].map((id) => [
+      id,
+      fetchProviderFixture(id, async () => {
+        calls.push(id);
+        if (id === 'exa') throw webError('exa failed', 'WEB_PROVIDER_ERROR');
+        return { url: 'https://example.com/', statusCode: 200, body: { kind: 'text', content: 'clean content' }, truncated: false };
+      }),
+    ]),
+  );
+  const router = new AutoFetchProvider({ settings: () => settings, providers });
+  same(router.defaultOrder(settings), ['http', 'exa', 'tavily', 'firecrawl'], 'clean candidates must preserve order without duplicates');
+  const result = await router.fetch({ url: 'https://example.com/' });
+  same(calls, ['exa', 'tavily'], 'clean fallback must not spend a second attempt on the same provider');
+  ok(result.body.content === 'clean content', 'the next clean provider must still read the page');
+}
+
+async function credentialCacheInputs() {
+  const names = ['anysearch', 'keenable', 'tavily'];
+  const reads: string[] = [];
+  let concurrent = 0;
+  let high = 0;
+  const slots = ['first', 'second'];
+  const resolveKey = Object.assign(async () => undefined, {
+    all: async (reference: string | undefined) => {
+      reads.push(reference ?? '');
+      concurrent += 1;
+      high = Math.max(concurrent, high);
+      await Promise.resolve();
+      concurrent -= 1;
+      return reference === 'CACHE_KEENABLE' ? slots : ['value-' + reference];
+    },
+  });
+  const calls: string[] = [];
+  const settings = routerSettings({
+    ...Object.fromEntries(
+      names.map((id) => [
+        id,
+        {
+          ...providerSettings(DEFAULT_SETTINGS, id),
+          enabled: true,
+          apiKeyEnv: 'CACHE_' + id.toUpperCase(),
+          searchEnabled: id !== 'anysearch',
+        },
+      ]),
+    ),
+    defaultSearchOrder: names,
+  });
+  const providers = Object.fromEntries(
+    names.map((id) => [id, fakeSearch({ sources: [sourceAt('https://example.org/' + id)], truncated: false }, calls, id)]),
+  );
+  const router = new AutoSearchProvider({ settings: () => settings, providers, resolveKey });
+  await router.search({ query: 'quiet harbor' });
+  await router.search({ query: 'quiet harbor' });
+  same(
+    reads,
+    ['CACHE_KEENABLE', 'CACHE_TAVILY', 'CACHE_KEENABLE', 'CACHE_TAVILY'],
+    'do not read the disabled capability, recheck active accounts on a cache hit',
+  );
+  equal(high, 2, 'resolve different provider identities concurrently');
+  equal(calls.length, 1, 'consistent accounts should reuse the first search');
+  slots.reverse();
+  await router.search({ query: 'quiet harbor' });
+  equal(calls.length, 2, 'a new first account must not reuse the previous result');
+  slots.push('first');
+  await router.search({ query: 'quiet harbor' });
+  equal(calls.length, 2, 'a duplicate slot must not change the effective account order');
+}
+
+async function qualityTerminalFailure() {
+  for (const code of ['WEB_PRIVATE_URL', 'WEB_INVALID_URL', 'WEB_ABORTED']) {
+    for (const names of [['keenable'], ['anysearch', 'keenable'], ['anysearch', 'keenable', 'tinyfish']]) {
+      const calls: string[] = [];
+      const sink = recordingSink();
+      const settings = onlyQualitySearchSettings(names, { defaultSearchOrder: names, qualityMaxEngines: 4 });
+      const terminal = webError('stop', code);
+      const providers = {
+        anysearch: fakeSearch({ sources: [], truncated: false }, calls, 'anysearch'),
+        keenable: fakeSearch(
+          () => {
+            throw terminal;
+          },
+          calls,
+          'keenable',
+        ),
+        tinyfish: fakeSearch({ sources: [sourceAt('https://tinyfish.example/hit')], truncated: false }, calls, 'tinyfish'),
+      };
+      const router = new AutoSearchProvider({ settings: () => settings, providers, debug: sink.debug });
+      const outcome = await router.search({ query: 'quiet harbor' }).then(() => 'resolved', errorCode);
+      equal(outcome, code, 'the public quality search must surface a terminal failure from the initial batch');
+      const expected = names.length === 1 ? ['keenable'] : ['anysearch', 'keenable'];
+      same(calls, expected, 'a terminal provider must stop further requests');
+      equal(sink.trails.length, 1, 'a stopped quality search must record one trail');
+      same(sink.trails[0]?.fields, { capability: 'search', tried: expected, answered: [] }, 'report only the attempted batch');
+    }
+  }
+}
+
+async function qualityEmptyFailure() {
+  for (const code of ['recoverable', 'WEB_PRIVATE_URL', 'WEB_ABORTED']) {
+    const calls: string[] = [];
+    const names = ['anysearch', 'tinyfish'];
+    const settings = onlyQualitySearchSettings(names, {
+      defaultSearchOrder: names,
+      qualityMaxEngines: 4,
+    });
+    const providers = {
+      anysearch: fakeSearch({ sources: [], truncated: false }, calls, 'anysearch'),
+      tinyfish: fakeSearch(
+        () => {
+          if (code === 'recoverable') throw new Error('failed');
+          throw webError('stopped', code);
+        },
+        calls,
+        'tinyfish',
+      ),
+    };
+    const router = new AutoSearchProvider({ settings: () => settings, providers });
+    const result = await router.search({ query: 'quiet harbor' }).then(
+      (r) => r.sources.length,
+      (e: unknown) => (e && typeof e === 'object' && 'code' in e ? e.code : 'unknown'),
+    );
+    same(calls, names, 'do not retry a provider when an empty result is supplemented');
+    equal(
+      result,
+      code === 'recoverable' ? 0 : code,
+      'a failed supplement may preserve an empty answer but must not swallow a terminal error',
+    );
+  }
+}
+
+async function qualityEmptySupplement() {
+  for (const limit of [1, 4]) {
+    const calls: string[] = [];
+    const names = ['anysearch', 'tinyfish'];
+    const settings = onlyQualitySearchSettings(names, { defaultSearchOrder: names, qualityMaxEngines: limit });
+    const providers = {
+      anysearch: fakeSearch({ sources: [], truncated: false }, calls, 'anysearch'),
+      tinyfish: fakeSearch({ sources: [sourceAt('https://tinyfish.example/hit')], truncated: false }, calls, 'tinyfish'),
+    };
+    const router = new AutoSearchProvider({ settings: () => settings, providers });
+    const answer = await router.search({ query: 'quiet harbor' });
+    same(calls, limit === 1 ? ['anysearch'] : names, 'quality should spend the remaining budget on the untried source');
+    equal(answer.sources.length, limit === 1 ? 0 : 1, 'honor an empty result only after trying eligible sources');
+  }
+}
+
+async function qualityNoDuplicateNews() {
+  for (const empty of [true, false]) {
+    const calls: string[] = [];
+    const names = ['keenable', 'tavily'];
+    const settings = onlyQualitySearchSettings(names, { newsFreshnessEnabled: true, qualityMaxEngines: 4 });
+    const providers = Object.fromEntries(
+      names.map((id) => [
+        id,
+        fakeSearch(
+          {
+            sources: empty && id === 'tavily' ? [] : [sourceAt('https://www.sohu.com/a/old', { publishedAt: '2020-01-01T00:00:00Z' })],
+            truncated: false,
+          },
+          calls,
+          id,
+        ),
+      ]),
+    );
+    const router = new AutoSearchProvider({ settings: () => settings, providers });
+    await router.search({ query: '2026年11月 行业新闻' });
+    equal(calls.filter((name) => name === 'tavily').length, 1, 'do not repeat identical Tavily news query');
+  }
+}
+
+async function qualityAttemptedSkipBound() {
+  const calls: string[] = [];
+  const names = ['tinyfish', 'crawl4ai', 'firecrawl', 'tavily'];
+  const settings = onlyQualitySearchSettings(names, { defaultSearchOrder: names, qualityMaxEngines: 4 });
+  const providers = Object.fromEntries(
+    names.map((id) => [
+      id,
+      fakeSearch(
+        () => {
+          throw new ProviderSkipError('already called', { attempted: true, code: 'WEB_RATE_LIMITED', message: 'quota' });
+        },
+        calls,
+        id,
+      ),
+    ]),
+  );
+  const router = new AutoSearchProvider({ settings: () => settings, providers });
+  const result = await router.search({ query: 'quiet harbor' }).catch(() => undefined);
+  equal(result, undefined, 'attempted skips did not produce a successful search');
+  same(calls, names.slice(0, 2), 'quality fallback must count attempted skips against its two-call limit');
+}
+
+async function constrainedProgressiveResults() {
+  for (const mode of ['auto', 'fast']) {
+    const calls: string[] = [];
+    const names = ['keenable', 'exa'];
+    const settings = onlyQualitySearchSettings(names, { searchMode: mode, intentRouting: false, defaultSearchOrder: names });
+    const providers = {
+      keenable: fakeSearch({ sources: [1, 2, 3].map((i) => sourceAt('https://example.org/' + i)), truncated: false }, calls, 'keenable'),
+      exa: fakeSearch({ sources: [1, 2, 3].map((i) => sourceAt('https://docs.example.com/' + i)), truncated: false }, calls, 'exa'),
+    };
+    const router = new AutoSearchProvider({ settings: () => settings, providers });
+    const result = await router.search({ query: 'quiet harbor site:docs.example.com', maxResults: 1 });
+    same(calls, names, mode + ' stopped before applying the site constraint');
+    same(
+      result.sources.map((source) => source.url),
+      ['https://docs.example.com/1'],
+      mode + ' must honor constraints and maxResults together',
+    );
+    equal(result.truncated, true, mode + ' must tell the caller that more matches exist');
+  }
+}
+
+async function rankedSourceSelection() {
+  const calls: string[] = [];
+  const names = ['keenable', 'exa'];
+  const settings = onlyQualitySearchSettings(names, {
+    searchMode: 'auto',
+    officialDocsEnabled: true,
+    intentRouting: false,
+    defaultSearchOrder: names,
+  });
+  const hit = 'https://www.typescriptlang.org/docs/handbook/2/narrowing.html';
+  const providers = {
+    keenable: fakeSearch(
+      { sources: [1, 2, 3].map((i) => sourceAt('https://forum.example.org/' + i)), truncated: false },
+      calls,
+      'keenable',
+    ),
+    exa: fakeSearch({ sources: [sourceAt(hit), sourceAt(hit + '?utm_campaign=docs')], truncated: false }, calls, 'exa'),
+  };
+  const router = new AutoSearchProvider({ settings: () => settings, providers });
+  const result = await router.search({ query: 'TypeScript narrowing official documentation', maxResults: 3 });
+  same(calls, names, 'three unofficial hits should not end a request for official documentation');
+  equal(result.sources[0]?.url, hit, 'the matching official domain should precede community copies');
+  equal(result.sources.length, 3, 'ranked source selection must honor maxResults');
+  equal(
+    result.sources.filter((source) => new URL(source.url).hostname === 'www.typescriptlang.org').length,
+    1,
+    'tracking variants are duplicates',
+  );
+}
+
+async function usableSearchSlots() {
+  for (const mode of ['auto', 'quality']) {
+    const calls: string[] = [];
+    const settings = onlyQualitySearchSettings(['anysearch', 'keenable', 'exa', 'firecrawl'], {
+      searchMode: mode,
+      qualityMaxEngines: 1,
+      defaultSearchOrder: ['anysearch', 'keenable', 'exa', 'firecrawl'],
+    });
+    const providers = qualitySearchStubs(calls);
+    for (const id of ['anysearch', 'keenable', 'exa']) providers[id].ready = async () => false;
+    const router = new AutoSearchProvider({ settings: () => settings, providers });
+    const outcome = await router.search({ query: 'react useEffect cleanup', maxResults: 1 });
+    same(calls, ['firecrawl'], mode + ' spent the search budget on unready sources');
+    equal(outcome.sources.length, 1, mode + ' lost the only available result');
+  }
+}
+
+async function singleEnabledAccount() {
+  for (const mode of ['fast', 'auto', 'quality']) {
+    const calls: string[] = [];
+    const settings = onlyQualitySearchSettings(['tinyfish'], { searchMode: mode });
+    const router = new AutoSearchProvider({ settings: () => settings, providers: qualitySearchStubs(calls) });
+    const outcome = await router.search({ query: 'quiet harbor', maxResults: 1 });
+    same(calls, ['tinyfish'], mode + ' failed to use a single enabled account outside the role table');
+    equal(outcome.sources.length, 1, mode + ' discarded the only enabled source');
+  }
+}
+
 async function c581QualityIncludesFifthEnabledProvider() {
   const { calls, outcome } = await qualityTechnicalSearch(['crawl4ai'], { qualityMaxEngines: 4 });
   ok(outcome !== undefined, 'C581 the lone enabled fifth technical provider produced no result');
@@ -2744,7 +3404,7 @@ const ROUTING_SCENARIOS: CheckEntry[] = [
   ['A22', a22CatalogDeclaresFiveFields],
   ['C23', c23WeakSearchBudget],
   ['C24', c24WeakFetchShapes],
-  ['C25', c25WeakNeverEscalatesToPaid],
+  ['C25', c25WeakUsesEnabledFallback],
   ['C28', c28TrailShapeSnapshot],
   ['C30', c30EmptyWhitelistAbortsEverything],
   ['C33', c33DisallowedClassSkipsBreakerAndChain],
@@ -2759,7 +3419,33 @@ const ROUTING_SCENARIOS: CheckEntry[] = [
   ['C189', c189DirectHttpPrecedesCloudFetch],
   ['C191', c191FallbackCapCountsOnlyRealAttempts],
   ['C192', c192DefaultConfigHonorsFastFallbackCap],
+  ['C192B', c192bFastPrimaryOnlyAffectsFastMode],
+  ['C192C', c192cFastFallbackCapConsequences],
   ['C580', c580AutoAvailabilityUsesEnabledProviders],
+  ['quality-request-bound', qualityRequestBound],
+  ['quality-empty-supplement', qualityEmptySupplement],
+  ['quality-empty-failure', qualityEmptyFailure],
+  ['quality-terminal-failure', qualityTerminalFailure],
+  ['credential-cache-inputs', credentialCacheInputs],
+  ['quality-news-dedupe', qualityNoDuplicateNews],
+  [
+    'official-topics',
+    () =>
+      same(
+        officialDomainsForQuery('python react vue rust'),
+        ['react.dev', 'vuejs.org', 'docs.python.org', 'doc.rust-lang.org'],
+        'prioritize one domain per matching topic',
+      ),
+  ],
+  ['quality-skip-bound', qualityAttemptedSkipBound],
+  ['quality-supplement-abort', qualitySupplementReadinessErrors],
+  ['quality-supplement-cancel', qualitySupplementCallerCancellation],
+  ['cloud-skip-bound', cloudAttemptedSkipBound],
+  ['clean-fetch-unique', cleanFetchCandidatesAreUnique],
+  ['constrained-search', constrainedProgressiveResults],
+  ['official-ranking', rankedSourceSelection],
+  ['search-ready-slots', usableSearchSlots],
+  ['search-one-account', singleEnabledAccount],
   ['C581', c581QualityIncludesFifthEnabledProvider],
   ['C582', c582QualityIncludesSeventhEnabledProvider],
   ['C583', c583QualityTruncatesAfterEnabledFilter],

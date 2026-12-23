@@ -13,7 +13,12 @@ const RULES: readonly DomainRule[] = [
   { pattern: /\breact\b/iu, domains: ['react.dev'] },
   { pattern: /\bvue/iu, domains: ['vuejs.org'] },
   { pattern: /\bgit\b/iu, domains: ['git-scm.com'] },
-  { pattern: /\bpython\b/iu, domains: ['docs.python.org'] },
+  { pattern: /\bpython\b/iu, domains: ['docs.python.org', 'peps.python.org'] },
+  { pattern: /\bpostgres(?:ql)?\b/iu, domains: ['postgresql.org'] },
+  { pattern: /\bmysql\b/iu, domains: ['dev.mysql.com'] },
+  { pattern: /\b(?:jdk|openjdk|jep)\b/iu, domains: ['openjdk.org', 'docs.oracle.com'] },
+  { pattern: /\brfc\s?\d{3,5}\b/iu, domains: ['rfc-editor.org', 'datatracker.ietf.org'] },
+  { pattern: /\b(?:promise\.|array\.|abortcontroller|ecmascript|css|html)\b/iu, domains: ['developer.mozilla.org'] },
   { pattern: /\bgolang\b|\bgo\s+(?:programming|language|modules?|toolchain)\b/iu, domains: ['go.dev'] },
   { pattern: /\brust\b/iu, domains: ['doc.rust-lang.org', 'rust-lang.org'] },
   { pattern: /\bdocker\b/iu, domains: ['docs.docker.com'] },
@@ -30,12 +35,10 @@ const RULES: readonly DomainRule[] = [
 export const OFFICIAL_DOC_DOMAINS = Object.freeze([...new Set(RULES.flatMap((rule) => rule.domains))]);
 
 export function officialDomainsForQuery(query: string): string[] {
-  const domains = new Set<string>();
-  for (const rule of RULES) {
-    if (!rule.pattern.test(query)) continue;
-    for (const domain of rule.domains) domains.add(domain);
-  }
-  return [...domains].slice(0, 4);
+  const matches = RULES.filter((rule) => rule.pattern.test(query));
+  const primary = matches.map(({ domains }) => domains[0]);
+  const additional = matches.flatMap(({ domains }) => domains.slice(1));
+  return [...new Set([...primary, ...additional])].slice(0, 4);
 }
 
 export function isDeprecatedDocUrl(url: string): boolean {

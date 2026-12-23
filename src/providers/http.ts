@@ -2,10 +2,11 @@ import type { WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web/types
 import { isHTTPURL, ProviderRequestError, readResponseText } from '../http.ts';
 import { assertPublicHttpUrl } from '../host.ts';
 import { fetchPinned } from '../pinnedFetch.ts';
-import { cleanMarkdown, htmlToText, isGitHubHost } from '../clean.ts';
+import { htmlToMarkdown, htmlToText, isGitHubHost } from '../clean.ts';
 import { errorMessage, markInternalError } from '../errors.ts';
 import { webError, webErrorCodeForHttpStatus } from '../errors.ts';
 import { attemptTimeoutMs } from '../deadline.ts';
+import { accessGateKind, isScriptPrompt } from '../routingPolicy.ts';
 import { USER_AGENT } from './shared.ts';
 
 export const HTTP_PROVIDER_ID = 'http';
@@ -35,8 +36,26 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
 const MAX_RESPONSE_BYTES = 5_000_000;
 
-function contentKind(contentType: string): 'html' | 'text' | undefined {
-  const type = contentType.split(';', 1)[0].trim().toLowerCase();
+const RASTER_TYPES = new Set([
+  'image/png',
+  'image/apng',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+  'image/tiff',
+  'image/heic',
+  'image/heif',
+  'image/jxl',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+  'image/x-png',
+  'image/jpg',
+  'image/x-ms-bmp',
+]);
+
+function contentKind(type: string): 'html' | 'text' | undefined {
   if (type === 'text/html' || type === 'application/xhtml+xml') return 'html';
   if (
     type.startsWith('text/') ||
@@ -54,9 +73,9 @@ function contentKind(contentType: string): 'html' | 'text' | undefined {
 
 const SPA_VISIBLE_TEXT_MIN_CHARS = 200;
 
-function looksLikeSpaShell(html: string, minChars: number): boolean {
-  if (html.length >= minChars) return false;
-  if (htmlToText(html).length >= SPA_VISIBLE_TEXT_MIN_CHARS) return false;
+function looksLikeSpaShell(html: string, visible: string, minChars: number): boolean {
+  if (visible.length >= SPA_VISIBLE_TEXT_MIN_CHARS) return false;
+  if (html.length >= minChars && !/<script\b[^>]*>[^<]*[^\s<]/iu.test(html)) return false;
   return (
     /<script[\s>]/iu.test(html) &&
     /(id=["'](?:root|app|__next)["']|__NEXT_DATA__|__NUXT__|data-reactroot|window\.__INITIAL_STATE__)/iu.test(html)
@@ -84,8 +103,8 @@ export class HttpFetchProvider {
 
   get description() {
     return {
-      en: 'Anonymous direct HTTP(S) fetch; GitHub HTML is converted to Markdown, other HTML is converted by the built-in web_fetch tool.',
-      zh: '匿名直连 HTTP(S) 抓取；GitHub HTML 直接转换为 Markdown，其他 HTML 由内置 web_fetch 工具转换。',
+      en: 'Fetches pages anonymously over HTTP(S). Converts GitHub HTML to Markdown and tries Markdown before truncating other long HTML pages.',
+      zh: '通过 HTTP(S) 匿名直连。GitHub 的 HTML 页面转为 Markdown。其他 HTML 页面超长时，先尝试转为 Markdown 以保留完整正文。',
     };
   }
 
@@ -178,17 +197,20 @@ export class HttpFetchProvider {
     }
     const { response, url: current } = outcome;
     const contentType = response.headers.get('content-type') ?? '';
-    const kind = contentKind(contentType);
+    const type = contentType.split(';', 1)[0].trim().toLowerCase();
+    const kind = contentKind(type);
     if (response.status === 403 || response.status === 429 || response.status >= 500 || (response.status === 401 && kind === undefined)) {
       await response.body?.cancel().catch(() => {});
       throw statusFailure(response.status);
     }
     if (kind === undefined) {
       await response.body?.cancel().catch(() => {});
-      throw webError(
+      const failure = webError(
         `HTTP fetch does not support content type ${contentType.length > 0 ? contentType : '(missing)'}`,
         'WEB_UNSUPPORTED_CONTENT_TYPE',
       );
+      if (response.ok && RASTER_TYPES.has(type)) markInternalError(failure, { source: 'fetch-target-raster' });
+      throw failure;
     }
 
     let text;
@@ -220,21 +242,35 @@ export class HttpFetchProvider {
       }
       throw webError(errorMessage(error), failure?.code ?? 'WEB_PROVIDER_ERROR', { cause: error });
     }
-    if (kind === 'html' && isGitHubHost(current)) {
-      const content = cleanMarkdown(htmlToText(text), current);
-      const truncated = content.length > settings.maxFetchChars;
-      return {
-        url: current,
-        statusCode: response.status,
-        body: {
-          kind: 'text',
-          content: truncated ? content.slice(0, settings.maxFetchChars) : content,
-        },
-        truncated,
-      };
+    const visible = kind === 'html' ? htmlToText(text) : text;
+    if (response.status !== 401 && accessGateKind(visible, kind === 'html' ? text : undefined) !== undefined) {
+      throw markInternalError(webError('HTTP fetch stopped at a challenge or login page', 'WEB_BLOCKED_URL'), {
+        source: 'fetch-target-access',
+      });
     }
-    if (kind === 'html' && response.status !== 401 && looksLikeSpaShell(text, settings.minDirectHtmlChars)) {
-      throw webError('HTTP fetch returned a small client-rendered app shell; fallback to an API fetch provider', 'WEB_INVALID_RESPONSE');
+    if (
+      response.status !== 401 &&
+      (isScriptPrompt(visible) || (kind === 'html' && looksLikeSpaShell(text, visible, settings.minDirectHtmlChars)))
+    ) {
+      throw webError('HTTP fetch returned a client-rendered app shell without readable content', 'WEB_INVALID_RESPONSE');
+    }
+    const github = kind === 'html' && isGitHubHost(current);
+    const convertOverlongHtml =
+      kind === 'html' && !github && response.status >= 200 && response.status < 300 && text.length > settings.maxFetchChars;
+    if (github || convertOverlongHtml) {
+      const content = htmlToMarkdown(text, current, convertOverlongHtml ? settings.maxFetchChars : undefined);
+      const truncated = content.length > settings.maxFetchChars;
+      if (github || content.trim().length > 0) {
+        return {
+          url: current,
+          statusCode: response.status,
+          body: {
+            kind: 'text',
+            content: truncated ? content.slice(0, settings.maxFetchChars) : content,
+          },
+          truncated,
+        };
+      }
     }
     const truncated = text.length > settings.maxFetchChars;
     return {

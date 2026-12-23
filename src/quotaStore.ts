@@ -304,7 +304,7 @@ function reservedAmount(providerId: string, bucket: string, period: string, iden
   return total;
 }
 
-function invalidateQuotaCaches(reservation: QuotaReservation, now: number): void {
+export function invalidateQuotaCaches(reservation: Pick<QuotaReservation, 'providerId' | 'identity'>, now: number): void {
   const identityParts = reservation.identity.split('|');
   for (const cacheKey of [...cachedReadings.keys()]) {
     if (identityParts.length >= 3 && identityParts[2] !== '') {

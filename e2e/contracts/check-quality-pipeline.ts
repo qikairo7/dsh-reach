@@ -8,6 +8,7 @@ import type { WebFetchBody, WebSearchResult, WebSearchSource } from '@deepseek-a
 import { htmlToText, isGitHubHost } from '../../src/clean.ts';
 import { enrichSources } from '../../src/enrich.ts';
 import type { SourceFetcher } from '../../src/enrich.ts';
+import { hasErrorCode, webError } from '../../src/errors.ts';
 import { filterNewsLanguage, newsDomainLanguage } from '../../src/news.ts';
 import { filterOfficialDocs, isDeprecatedDocUrl, officialDomainsForQuery } from '../../src/officialDocs.ts';
 import { QualityEngine } from '../../src/quality.ts';
@@ -24,10 +25,12 @@ type TestQualitySettings = QualitySettings & { tavily?: { enabled?: boolean }; [
 type QualitySearchRequest = Parameters<QualityEngine['search']>[0];
 
 interface EngineProviderOptions {
-  available?: boolean;
-  ready?: boolean;
+  available?: boolean | (() => boolean);
+  ready?: boolean | (() => Promise<boolean>);
   domains?: WebSearchResult | Error;
   news?: WebSearchResult | Error;
+  abort?: AbortController;
+  abortAt?: 'available' | 'ready' | 'domains' | 'news';
 }
 
 interface EngineProvider {
@@ -47,6 +50,9 @@ interface EngineOptions {
   settings?: TestQualitySettings;
   tavily?: EngineProviderOptions;
   main?: Pick<WebSearchResult, 'sources'> & Partial<Pick<WebSearchResult, 'content' | 'truncated'>>;
+  mainOrder?: string[];
+  mainTavily?: boolean;
+  attempted?: Set<string>;
 }
 
 const qualitySettings = (overrides: Record<string, unknown> = {}): TestQualitySettings =>
@@ -64,32 +70,45 @@ function engineWith({
   settings = qualitySettings(),
   tavily = {},
   main = { sources: [{ url: 'https://news.example/a', title: 'A' }] },
+  mainOrder = ['keenable'],
+  mainTavily = false,
+  attempted,
 }: EngineOptions = {}) {
   const calls = { domains: 0, search: 0 };
   const provider: EngineProvider = {
-    available: () => tavily.available ?? true,
-    ready: async () => tavily.ready ?? true,
+    available: () => {
+      if (tavily.abortAt === 'available') tavily.abort?.abort(new DOMException('caller cancelled', 'AbortError'));
+      return typeof tavily.available === 'function' ? tavily.available() : (tavily.available ?? true);
+    },
+    ready: async () => {
+      if (tavily.abortAt === 'ready') tavily.abort?.abort(new DOMException('caller cancelled', 'AbortError'));
+      return typeof tavily.ready === 'function' ? tavily.ready() : (tavily.ready ?? true);
+    },
     searchWithDomains: async () => {
       calls.domains += 1;
+      if (tavily.abortAt === 'domains') tavily.abort?.abort(new DOMException('caller cancelled', 'AbortError'));
       if (tavily.domains instanceof Error) throw tavily.domains;
       return tavily.domains ?? { sources: [], truncated: false };
     },
     search: async () => {
       calls.search += 1;
+      if (tavily.abortAt === 'news') tavily.abort?.abort(new DOMException('caller cancelled', 'AbortError'));
       if (tavily.news instanceof Error) throw tavily.news;
       return tavily.news ?? { sources: [], truncated: false };
     },
   };
   const trail: Array<{ capability: string; tried: string[]; answered: Array<string | undefined> }> = [];
   const runner: EngineRunner = {
-    candidates: () => ['keenable'],
-    attempt: async () => ({ ...main, truncated: false }),
+    candidates: () => [...mainOrder],
+    attempt: async (name, _capability, request, signal) =>
+      mainTavily && name === 'tavily' ? provider.search(request, signal) : { truncated: false, ...main },
     recordTrail: (capability: string, tried: string[], answered: Array<string | undefined>) => trail.push({ capability, tried, answered }),
   };
   return {
     engine: new QualityEngine({ settings: () => settings, providers: { tavily: provider }, runner, clock: Date.now }),
     calls,
     trail,
+    attempted,
   };
 }
 
@@ -179,6 +198,12 @@ invariant('C322', async () => {
 invariant('C323', () => {
   same(officialDomainsForQuery('typescript generics'), ['typescriptlang.org'], 'a TypeScript query must point at its docs');
   same(officialDomainsForQuery('quiet harbor'), [], 'a query with no matching rule must point nowhere');
+  same(
+    officialDomainsForQuery('Promise.allSettled Array.map'),
+    ['developer.mozilla.org'],
+    'method names identify JavaScript reference pages',
+  );
+  same(officialDomainsForQuery('keep a promise.'), [], 'sentence punctuation alone is not a method name');
   equal(
     officialDomainsForQuery('react vue python rust docker kubernetes aws azure github typescript').length,
     4,
@@ -349,6 +374,35 @@ invariant('C324', async () => {
   equal(protectedSource, clueSource, 'a replacement that loses an original query clue must be rejected');
 });
 
+invariant('quality:empty-results-keep-context', async () => {
+  const message = 'No sources available for this request.';
+  const { engine } = engineWith({ main: { sources: [], content: message, truncated: true } });
+  const result = await engine.search({ query: 'quiet harbor' });
+  same(result?.sources, [], 'a provider message must not become a source');
+  equal(result?.truncated, true, 'a partial upstream response must stay marked even without sources');
+  equal(result?.content, message, 'an empty answer keeps the provider explanation');
+});
+
+invariant('quality:constrained-official-docs', async () => {
+  const ordinary = { url: 'https://example.com/article', title: 'Article', publishedAt: '2026-01-04' };
+  const current = { url: 'https://www.typescriptlang.org/docs/handbook/', title: 'Handbook', publishedAt: '2026-01-05' };
+  const old = { url: 'https://www.typescriptlang.org/old', title: 'Earlier', publishedAt: '2024-01-01' };
+  const { engine, calls } = engineWith({ main: { sources: [ordinary, old, current] } });
+  const dated = await engine.search({ query: 'TypeScript after:2026-01-01' });
+  same(
+    dated?.sources.map((source) => source.url),
+    [current.url, ordinary.url],
+    'only in-range sources can receive a ranking preference',
+  );
+  const scoped = await engine.search({ query: 'TypeScript site:example.com' });
+  same(
+    scoped?.sources.map((source) => source.url),
+    [ordinary.url],
+    'ranking cannot restore an out-of-scope domain',
+  );
+  equal(calls.domains, 0, 'explicit dates and sites suppress extra source requests');
+});
+
 invariant('C326', async () => {
   const request: QualitySearchRequest = { query: 'typescript generics' };
   for (const [tavily, expected, label] of [
@@ -393,6 +447,185 @@ invariant('C327', async () => {
   const off = engineWith({ settings: { ...settings, tavily: { enabled: false } }, tavily: { news: new Error('never ask') } });
   await off.engine.search(request);
   equal(off.calls.search, 0, 'a disabled provider must not be asked for fresh news');
+});
+
+invariant('quality:supplements-share-attempted-providers', async () => {
+  const request: QualitySearchRequest = { query: 'python docs release news' };
+  const mainTavily = await engineWith({
+    mainOrder: ['anysearch', 'tavily'],
+    mainTavily: true,
+    settings: qualitySettings({ newsFreshnessEnabled: true }),
+    tavily: { news: { sources: [{ url: 'https://news.example/main', title: 'Main' }], truncated: false } },
+  });
+  const mainResult = await mainTavily.engine.search(request);
+  equal(mainTavily.calls.search, 1, 'a provider already used by the main batch must not run a domain or news supplement');
+  equal(mainTavily.calls.domains, 0, 'official-docs supplement must share the main attempted set');
+  ok(mainResult !== undefined, 'the main result must survive');
+
+  const failedMain = await engineWith({
+    mainOrder: ['anysearch', 'tavily'],
+    mainTavily: true,
+    settings: qualitySettings({ newsFreshnessEnabled: true }),
+    tavily: { news: new Error('main tavily failed') },
+  });
+  const failedResult = await failedMain.engine.search(request);
+  equal(failedMain.calls.search, 1, 'a failed main provider must not be retried by supplements');
+  equal(failedMain.calls.domains, 0, 'a failed main provider must not run a domain supplement');
+  ok(failedResult !== undefined, 'other main results must survive a failed supplement candidate');
+
+  const attempted = new Set<string>();
+  const officialFirst = await engineWith({
+    mainOrder: ['anysearch'],
+    attempted,
+    settings: qualitySettings({ newsFreshnessEnabled: true }),
+  });
+  await officialFirst.engine.search(request, undefined, attempted);
+  equal(officialFirst.calls.domains, 1, 'an untried provider may run the official-docs supplement');
+  equal(officialFirst.calls.search, 0, 'news-freshness supplement must not repeat the official-docs provider');
+  equal(attempted.has('tavily'), true, 'the actual supplement provider must be recorded as attempted');
+});
+
+invariant('quality:supplement-readiness-and-failure-trail', async () => {
+  const request: QualitySearchRequest = { query: 'python docs release news' };
+  let readyCalls = 0;
+  const readiness = await engineWith({
+    mainOrder: ['anysearch'],
+    settings: qualitySettings({ newsFreshnessEnabled: true }),
+    tavily: {
+      ready: async () => {
+        readyCalls += 1;
+        throw new Error('provider not ready');
+      },
+    },
+  });
+  const readinessResult = await readiness.engine.search(request);
+  equal(readyCalls, 1, 'a readiness failure must not cause a second supplement readiness check');
+  equal(readiness.calls.domains, 0, 'a readiness failure must not dispatch an official-docs request');
+  equal(readiness.calls.search, 0, 'a readiness failure must not dispatch a news request');
+  equal(readiness.trail[0].tried.includes('official-docs'), false, 'readiness failure is not an official-docs attempt');
+  equal(readiness.trail[0].tried.includes('news-freshness'), false, 'readiness failure is not a news-freshness attempt');
+  ok(readinessResult !== undefined, 'main results must survive a supplement readiness failure');
+
+  const newsFailure = await engineWith({
+    mainOrder: ['anysearch'],
+    settings: qualitySettings({ officialDocsEnabled: false, newsFreshnessEnabled: true }),
+    tavily: { news: new Error('news down') },
+  });
+  const newsResult = await newsFailure.engine.search(request);
+  equal(newsFailure.calls.search, 1, 'a news request failure must be dispatched once');
+  same(
+    newsFailure.trail[0].tried,
+    ['anysearch', 'tavily', 'news-freshness'],
+    'a failed news request must not duplicate its provider in the trail',
+  );
+  ok(newsResult !== undefined, 'main results must survive a news supplement failure');
+
+  for (const error of [Object.assign(new Error('cancelled'), { name: 'AbortError' }), webError('cancelled', 'WEB_ABORTED')]) {
+    for (const point of ['available', 'ready'] as const) {
+      const aborted = await engineWith({
+        mainOrder: ['anysearch'],
+        settings: qualitySettings({ newsFreshnessEnabled: true }),
+        tavily:
+          point === 'available'
+            ? {
+                available: () => {
+                  throw error;
+                },
+              }
+            : {
+                ready: async () => {
+                  throw error;
+                },
+              },
+      });
+      const abortedResult = await aborted.engine.search(request);
+      equal(aborted.calls.domains, 0, `${point} ${error.name} must not dispatch an official-docs request`);
+      equal(aborted.calls.search, 0, `${point} ${error.name} must not dispatch a news request`);
+      ok(abortedResult !== undefined, `${point} ${error.name} must preserve main results`);
+    }
+  }
+
+  for (const supplement of ['official-docs', 'news-freshness'] as const) {
+    for (const point of ['available', 'ready', 'dispatch'] as const) {
+      const controller = new AbortController();
+      const failure = new Error('provider failed after caller cancellation');
+      const tavily: EngineProviderOptions = {
+        abort: controller,
+        abortAt: point === 'dispatch' ? (supplement === 'official-docs' ? 'domains' : 'news') : point,
+      };
+      if (point === 'available') {
+        tavily.available = () => {
+          throw failure;
+        };
+      } else if (point === 'ready') {
+        tavily.ready = async () => {
+          throw failure;
+        };
+      } else if (supplement === 'official-docs') {
+        tavily.domains = failure;
+      } else {
+        tavily.news = failure;
+      }
+      const cancelled = await engineWith({
+        mainOrder: ['anysearch'],
+        settings: qualitySettings({
+          officialDocsEnabled: supplement === 'official-docs',
+          newsFreshnessEnabled: supplement === 'news-freshness',
+        }),
+        tavily,
+      });
+      let thrown: unknown;
+      try {
+        await cancelled.engine.search(request, controller.signal);
+      } catch (error) {
+        thrown = error;
+      }
+      ok(
+        hasErrorCode(thrown, 'WEB_ABORTED'),
+        `${supplement} ${point} must propagate caller cancellation even when the provider throws an ordinary error`,
+      );
+    }
+
+    for (const point of ['available', 'ready', 'dispatch'] as const) {
+      const controller = new AbortController();
+      const tavily: EngineProviderOptions = {
+        abort: controller,
+        abortAt: point === 'dispatch' ? (supplement === 'official-docs' ? 'domains' : 'news') : point,
+      };
+      if (point === 'available') {
+        tavily.available = () => false;
+      } else if (point === 'ready') {
+        tavily.ready = async () => false;
+      } else if (supplement === 'official-docs') {
+        tavily.domains = { sources: [{ url: 'https://docs.python.org/', title: 'Python' }], truncated: false };
+      } else {
+        tavily.news = { sources: [{ url: 'https://news.example/item', title: 'News' }], truncated: false };
+      }
+      const cancelled = await engineWith({
+        mainOrder: ['anysearch'],
+        settings: qualitySettings({
+          officialDocsEnabled: supplement === 'official-docs',
+          newsFreshnessEnabled: supplement === 'news-freshness',
+        }),
+        tavily,
+      });
+      let thrown: unknown;
+      try {
+        await cancelled.engine.search(request, controller.signal);
+      } catch (error) {
+        thrown = error;
+      }
+      ok(
+        hasErrorCode(thrown, 'WEB_ABORTED'),
+        `${supplement} ${point} must propagate caller cancellation even when the provider succeeds or reports not ready`,
+      );
+      equal(
+        point === 'dispatch' ? (supplement === 'official-docs' ? cancelled.calls.domains : cancelled.calls.search) : 0,
+        point === 'dispatch' ? 1 : 0,
+        `${supplement} ${point} must not dispatch a supplement before readiness`,
+      );
+    }
+  }
 });
 
 invariant('C328', async () => {

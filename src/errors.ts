@@ -22,8 +22,8 @@ export class ProviderError extends Error {
 
 let WebErrorClass: WebErrorConstructor = ProviderError;
 export type InternalErrorMark =
-  | { readonly source: 'fetch-target-access' }
-  | { readonly source: 'upstream-network-restriction' }
+  | { readonly source: 'fetch-target-access' | 'fetch-target-raster' }
+  | { readonly source: 'upstream-network-restriction' | 'anonymous-rejection' }
   | { readonly source: 'cloud-safety'; readonly code: string; readonly message: string };
 const internalErrorMarks = new WeakMap<object, InternalErrorMark>();
 
@@ -96,7 +96,7 @@ type TerminalCode = Extract<WebErrorCode, 'WEB_ABORTED' | 'WEB_INVALID_URL' | 'W
 const TERMINAL_CODES: ReadonlySet<string> = new Set<TerminalCode>(['WEB_ABORTED', 'WEB_INVALID_URL', 'WEB_PRIVATE_URL']);
 
 export function isRecoverable(error: unknown): boolean {
-  if (isAbortLike(error)) return false;
+  if (isAbortLike(error) || internalErrorMark(error)?.source === 'fetch-target-raster') return false;
   return !(isErrorLike(error) && typeof error.code === 'string' && TERMINAL_CODES.has(error.code));
 }
 
@@ -184,6 +184,83 @@ export function serviceRequestFailureMessage(service: string): string {
   return `${service} request failed. Check the service URL and network, then try again.`;
 }
 
+const RATE_LIMIT_PATTERN =
+  /(?:rate[\s_-]?limit|too many requests|throttl|quota (?:exceeded|exhausted)|allowance (?:exceeded|exhausted|used))/iu;
+const SITE_DENIAL_PATTERN =
+  /(?:bot[_ -]?blocked|bot[_ -]?wall|robots|access denied|forbidden|challenge|captcha|verify (?:that )?you are (?:a )?human|just a moment|enable javascript and cookies|login (?:required|wall)|sign in to continue|log in to continue|please (?:sign|log) in|authentication required|请先登录|登录后(?:继续|查看)|请登录|账号登录|人机验证|验证码|安全验证|访问被拒绝|拒绝访问|访问受限|checking your browser|cf-chl|challenge-platform)/iu;
+const AUTH_PATTERN = /(?:invalid (?:api )?key|unauthorized|expired key|revoked key|authentication (?:failed|rejected)|permission denied)/iu;
+
+function errorTextOf(value: unknown, depth = 0): string {
+  if (typeof value === 'string') return value;
+  if (depth > 3 || !isErrorLike(value)) return '';
+  if (Array.isArray(value)) return value.map((entry) => errorTextOf(entry, depth + 1)).join(' ');
+  return ['message', 'error', 'code', 'detail', 'reason', 'cause']
+    .map((key) => (key in value ? errorTextOf(value[key], depth + 1) : ''))
+    .join(' ');
+}
+
+export function credentialFailureKind(error: unknown, code?: number): 'blocked' | 'auth' | 'rate' | 'unknown' {
+  const text = errorTextOf(error);
+  if (SITE_DENIAL_PATTERN.test(text)) return 'blocked';
+  if (code === 401 || code === 403) return 'auth';
+  if (code === 429) return 'rate';
+  if (AUTH_PATTERN.test(text)) return 'auth';
+  if (RATE_LIMIT_PATTERN.test(text)) return 'rate';
+  return 'unknown';
+}
+
+export function credentialBusinessFailure(
+  service: string,
+  operation: string,
+  error: unknown,
+  fallback: WebErrorCode = 'WEB_PROVIDER_ERROR',
+): Error {
+  const prefix = `${service} ${operation}`;
+  const kind = credentialFailureKind(error);
+  if (kind === 'blocked') return webError(`${prefix} failed: the target site blocked the request`, 'WEB_BLOCKED_URL');
+  if (kind === 'auth')
+    return webError(`${prefix} failed: authentication rejected. Check the API key and permissions, then try again.`, 'WEB_PROVIDER_ERROR');
+  if (kind === 'rate') return webError(`${prefix} rate limited. Try again later.`, 'WEB_RATE_LIMITED');
+  return webError(`${prefix} failed: the upstream service returned an error`, fallback);
+}
+
+export function retryAfterMilliseconds(error: unknown): number | undefined {
+  if (!isErrorLike(error)) return undefined;
+  const direct = error.retryAfterMs;
+  if (typeof direct === 'number' && Number.isFinite(direct) && direct > 0) return direct;
+  const nested = isErrorLike(error.cause) ? error.cause.retryAfterMs : undefined;
+  if (typeof nested === 'number' && Number.isFinite(nested) && nested > 0) return nested;
+  return undefined;
+}
+
+function credentialFailureMessage(service: string, operation: string, status: number | undefined, code: string): string {
+  if (status !== undefined && status >= 400) return httpFailureMessage(service, operation, status);
+  const prefix = `${service} ${operation}`;
+  if (code === 'WEB_ABORTED') return `${prefix} aborted`;
+  if (code === 'WEB_FETCH_TIMEOUT') return `${prefix} timed out`;
+  if (code === 'WEB_RATE_LIMITED') return `${prefix} rate limited. Try again later.`;
+  if (code === 'WEB_FETCH_TOO_LARGE') return `${prefix} response exceeded the size limit`;
+  if (code === 'WEB_INVALID_RESPONSE') return `${prefix} returned an invalid response`;
+  if (code === 'WEB_INVALID_URL' || code === 'WEB_PRIVATE_URL' || code === 'WEB_BLOCKED_URL') {
+    return `${prefix} request URL is not allowed`;
+  }
+  return serviceRequestFailureMessage(service);
+}
+
+export function safeCredentialError(service: string, operation: string, error: unknown): Error {
+  if (isSeamError(error) && error.cause === undefined) return error;
+  const status = failureStatus(error);
+  const retryAfterMs = retryAfterMilliseconds(error);
+  const code = isErrorLike(error) && typeof error.code === 'string' && error.code.startsWith('WEB_') ? error.code : 'WEB_PROVIDER_ERROR';
+  const message = credentialFailureMessage(service, operation, status, code);
+  if (status === undefined && retryAfterMs === undefined) return webError(message, code);
+  const cause = {
+    ...(status === undefined ? {} : { status }),
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+  };
+  return webError(message, code, { cause });
+}
+
 export function classifyFailure(error: unknown): FailureClass {
   const code = isErrorLike(error) ? error.code : undefined;
   if (typeof code === 'string') {
@@ -222,8 +299,7 @@ export function toWebError(
       ? 'the upstream service rejected the anonymous request from a suspected VPN or proxy exit (HTTP 403)'
       : 'the upstream service rejected the anonymous request (HTTP 403)';
     const failure = webError(`${provider} ${operation} failed: ${detail}`, code, { cause: error });
-    if (vpnProxyRestriction) markInternalError(failure, { source: 'upstream-network-restriction' });
-    return failure;
+    return markInternalError(failure, { source: vpnProxyRestriction ? 'upstream-network-restriction' : 'anonymous-rejection' });
   }
   if (code === 'WEB_RATE_LIMITED') {
     const status = failureStatus(error);

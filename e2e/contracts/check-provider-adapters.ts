@@ -11,7 +11,7 @@ import { TavilyProvider } from '../../src/providers/tavily.ts';
 import { mapZhihuSearch, ZhihuProvider } from '../../src/providers/zhihu.ts';
 import type { RouteRequest, RouteResponse } from '../../src/trust.ts';
 import { equal, ok, same, withRecordingFetch, runChecks, OFFLINE_FETCH_STUB, createInvariantRegistry } from '../../scripts/gates-lib.ts';
-import type { FetchResponder } from '../../scripts/gates-lib.ts';
+import type { FetchResponder, RecordedFetchCall } from '../../scripts/gates-lib.ts';
 import { loadClientDefinition } from '../../scripts/helpers/client-fixture.ts';
 import { mountPlugin } from './helpers/apply-host.ts';
 import { json } from './provider-contract/respond.ts';
@@ -310,20 +310,19 @@ invariant('C622', async () => {
     crawl4aiEnabled: false,
     httpEnabled: false,
   });
-  const baseURLFor = () => `https://zhihu-${randomUUID().replaceAll('-', '').slice(0, 16)}.invalid`;
-  const quotaReply = () =>
-    json({
-      Code: 0,
-      Data: [
-        { APIID: 'global_search', RemainingQuota: 10, TotalQuota: 100, TotalUsed: 90 },
-        { APIID: 'zhihu_search', RemainingQuota: 10, TotalQuota: 100, TotalUsed: 90 },
-      ],
-    });
+  const baseURL = 'https://developer.zhihu.com';
+  const checkSearchCalls = (calls: RecordedFetchCall[]) => {
+    const paths = calls.map((call) => new URL(call.url).pathname);
+    assert.equal(paths.includes('/api/v1/quota'), false, 'search must not probe the quota endpoint');
+    assert.ok(
+      paths.every((path) => path.endsWith('/global_search') || path.endsWith('/zhihu_search')),
+      'unexpected search path',
+    );
+  };
   const failureResponder =
     (status: number, marker: string, business = false): FetchResponder =>
     (url) => {
       const path = new URL(url).pathname;
-      if (path === '/api/v1/quota') return quotaReply();
       if (path.endsWith('/global_search') || path.endsWith('/zhihu_search')) {
         if (business) return json({ Code: 30001, Message: marker });
         return new Response(JSON.stringify({ error: `SYNTHETIC_MARKER upstream detail ${marker}`, Message: marker }), {
@@ -362,7 +361,6 @@ invariant('C622', async () => {
   };
   const runHealth = async (id: string, marker: string, status: number, business = false) => {
     const reference = caseReference(`HEALTH_${id}`);
-    const baseURL = baseURLFor();
     return withSyntheticKeys([{ reference, value: marker }], async () => {
       const host = mountPlugin({ config: configFor(id, reference, baseURL), credentials: { resolve: async () => undefined } });
       const route = host.routes.get('/dsh-reach/health');
@@ -390,12 +388,13 @@ invariant('C622', async () => {
         },
         { responder: failureResponder(status, marker, business) },
       );
+      checkSearchCalls(run.calls);
+      assert.equal(run.calls.length, 1, 'health checks make one search request');
       return run.value;
     });
   };
   const runBusiness = async (id: string, marker: string, status: number, business = false) => {
     const reference = caseReference(`BUSINESS_${id}`);
-    const baseURL = baseURLFor();
     return withSyntheticKeys([{ reference, value: marker }], async () => {
       const host = mountPlugin({ config: configFor(id, reference, baseURL), credentials: { resolve: async () => undefined } });
       const provider = host.search.get(id);
@@ -412,12 +411,12 @@ invariant('C622', async () => {
         },
         { responder: failureResponder(status, marker, business) },
       );
+      checkSearchCalls(run.calls);
       return { ...run.value, calls: run.calls.length };
     });
   };
   const runAutoBusiness = async (id: string, marker: string, status: number, business = false) => {
     const reference = caseReference(`AUTO_${id}`);
-    const baseURL = baseURLFor();
     return withSyntheticKeys([{ reference, value: marker }], async () => {
       const host = mountPlugin({
         config: autoConfigFor(id, reference, baseURL),
@@ -437,13 +436,13 @@ invariant('C622', async () => {
         },
         { responder: failureResponder(status, marker, business) },
       );
+      checkSearchCalls(run.calls);
       return { ...run.value, calls: run.calls.length };
     });
   };
   const runRotation = async (id: string) => {
     const reference = caseReference(`ROTATE_${id}`);
     const backupReference = `${reference}_2`;
-    const baseURL = baseURLFor();
     const primary = caseMarker('PRIMARY');
     const backup = caseMarker('BACKUP');
     return withSyntheticKeys(
@@ -454,16 +453,14 @@ invariant('C622', async () => {
       async () => {
         const responder: FetchResponder = (url, init) => {
           const path = new URL(url).pathname;
-          if (path === '/api/v1/quota') return quotaReply();
           if (path.endsWith('/global_search') || path.endsWith('/zhihu_search')) {
             const authorization = new Headers(init?.headers).get('authorization');
             if (authorization === `Bearer ${primary}`) {
-              const status = id === 'zhihu' ? 401 : 429;
+              const status = id === 'zhihu' ? 401 : 403;
               return new Response(JSON.stringify({ error: `SYNTHETIC_MARKER rejected ${primary}` }), {
                 status,
                 headers: {
                   'content-type': 'application/json',
-                  ...(status === 429 ? { 'retry-after': '1' } : {}),
                 },
               });
             }
@@ -494,13 +491,11 @@ invariant('C622', async () => {
         const run = await withRecordingFetch(() => search({ query: 'SYNTHETIC_MARKER query', maxResults: 1 }), {
           responder,
         });
+        checkSearchCalls(run.calls);
+        assert.equal(run.calls.length, 2, 'primary failure must rotate to the backup credential');
         assert.equal(run.value.sources.length, 1, 'the backup credential must answer search');
         assert.equal(containsText(run.value, primary), false, 'successful rotation must not echo the rejected credential');
-        const searchCalls = run.calls.filter((call) => {
-          const path = new URL(call.url).pathname;
-          return path.endsWith('/global_search') || path.endsWith('/zhihu_search');
-        });
-        assert.equal(searchCalls.length, 2, 'primary failure must rotate to the backup credential');
+        const searchCalls = run.calls;
         assert.equal(
           new Headers(searchCalls[0]?.headers).get('authorization') === `Bearer ${primary}`,
           true,
@@ -536,7 +531,7 @@ invariant('C622', async () => {
 
       const businessMarker = caseMarker('BUSINESS');
       const business = await runBusiness(id, businessMarker, status);
-      assert.equal(business.calls > 0, true, `${id} ${status}: business search must reach the synthesized upstream`);
+      assert.equal(business.calls, 1, `${id} ${status}: business search must reach the synthesized upstream`);
       assert.equal(business.code, expectedCode, `${id} ${status}: business search must keep the expected error class`);
       assert.equal(business.leak, false, `${id} ${status}: public search error including cause must not echo upstream detail`);
       assert.equal(business.status, status, `${id} ${status}: public search error must retain the numeric HTTP status`);
@@ -554,7 +549,7 @@ invariant('C622', async () => {
 
       const autoMarker = caseMarker('AUTO');
       const auto = await runAutoBusiness(id, autoMarker, status);
-      assert.equal(auto.calls > 0, true, `${id} ${status}: auto search must reach the synthesized upstream`);
+      assert.equal(auto.calls, 1, `${id} ${status}: auto search must reach the synthesized upstream`);
       assert.equal(auto.leak, false, `${id} ${status}: auto search error including cause must not echo upstream detail`);
       assert.equal(containsText(auto.message, `(HTTP ${status})`), true, `${id} ${status}: auto search must keep the HTTP status`);
       if (status === 401 || status === 403) {
@@ -576,11 +571,12 @@ invariant('C622', async () => {
 
     const rateBusinessMarker = caseMarker('BUSINESS_RATE_SEARCH');
     const rateBusiness = await runBusiness(id, rateBusinessMarker, 200, true);
+    assert.equal(rateBusiness.calls, 1, 'business code 30001 must not trigger another request');
     assert.equal(rateBusiness.code, 'WEB_RATE_LIMITED', 'business search code 30001 must remain rate limited');
     assert.equal(rateBusiness.leak, false, 'public business error including cause must not echo the upstream Message');
     const rateAutoMarker = caseMarker('AUTO_RATE');
     const rateAuto = await runAutoBusiness(id, rateAutoMarker, 200, true);
-    assert.equal(rateAuto.calls > 0, true, 'auto search must reach the synthesized upstream');
+    assert.equal(rateAuto.calls, 1, 'auto search must make exactly one request for business code 30001');
     assert.equal(rateAuto.leak, false, 'auto search error including cause must not echo the upstream Message');
     assert.equal(rateAuto.message.toLowerCase().includes('try again later'), true, 'auto rate limit must keep actionable guidance');
     await runRotation(id);

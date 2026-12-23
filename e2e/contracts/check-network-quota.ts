@@ -9,13 +9,7 @@ import { Readable } from 'node:stream';
 
 import { PROVIDER_IDS, settingsKeyForProvider } from '../../src/catalog.ts';
 import { ProviderRequestError } from '../../src/http.ts';
-import {
-  createKeenableKeyPreflight,
-  createPrepaidKeyPreflight,
-  createTavilyKeyPreflight,
-  createZhihuKeyPreflight,
-} from '../../src/freeBudget.ts';
-import type { PrepaidReading } from '../../src/freeBudget.ts';
+import { createKeenableKeyPreflight, createTavilyKeyPreflight, createAccountGuard, createZhihuKeyPreflight } from '../../src/freeBudget.ts';
 import { fetchKeenableBilling, fetchKeenableMonthlyUsage, keenableUtcMonthWindow } from '../../src/keenableFree.ts';
 import { fetchProviderQuota, quotaSlotRef } from '../../src/quota.ts';
 import {
@@ -184,8 +178,8 @@ const OUTBOUND_QUOTA_CASES: readonly QuotaCase[] = [
   {
     providerId: 'tavily',
     settingsKey: 'tavily',
-    baseURL: 'http://93.184.216.34',
-    scheme: 'http',
+    baseURL: 'https://api.tavily.com',
+    scheme: 'https',
     path: '/usage',
     authHeader: 'authorization',
     authValue: `Bearer ${KEY}`,
@@ -193,8 +187,8 @@ const OUTBOUND_QUOTA_CASES: readonly QuotaCase[] = [
   {
     providerId: 'firecrawl',
     settingsKey: 'firecrawl',
-    baseURL: 'http://93.184.216.34',
-    scheme: 'http',
+    baseURL: 'https://api.firecrawl.dev',
+    scheme: 'https',
     path: '/v2/team/credit-usage',
     authHeader: 'authorization',
     authValue: `Bearer ${KEY}`,
@@ -202,8 +196,8 @@ const OUTBOUND_QUOTA_CASES: readonly QuotaCase[] = [
   {
     providerId: 'zhihu',
     settingsKey: 'zhihu',
-    baseURL: 'http://93.184.216.34',
-    scheme: 'http',
+    baseURL: 'https://developer.zhihu.com',
+    scheme: 'https',
     path: '/api/v1/quota?APIIDs=global_search%2Czhihu_search',
     authHeader: 'authorization',
     authValue: `Bearer ${KEY}`,
@@ -211,8 +205,8 @@ const OUTBOUND_QUOTA_CASES: readonly QuotaCase[] = [
   {
     providerId: 'zhihu-site',
     settingsKey: 'zhihu',
-    baseURL: 'http://93.184.216.34',
-    scheme: 'http',
+    baseURL: 'https://developer.zhihu.com',
+    scheme: 'https',
     path: '/api/v1/quota?APIIDs=global_search%2Czhihu_search',
     authHeader: 'authorization',
     authValue: `Bearer ${KEY}`,
@@ -437,20 +431,6 @@ function modeSettings(mode: string): ModeSettings {
   };
 }
 
-async function readTinyfishBalance(key: string, signal: AbortSignal, settings: () => ModeSettings): Promise<PrepaidReading> {
-  const value = await fetchProviderQuota('tinyfish', {
-    settings,
-    resolveKey: Object.assign(async () => key, { all: async () => [key] }),
-    providers: undefined,
-    signal,
-    cacheTtlMs: 0,
-  });
-  if (value === null || typeof value !== 'object') return { reason: 'unavailable' };
-  const remaining = 'remaining' in value && typeof value.remaining === 'number' ? value.remaining : undefined;
-  const reason = 'reason' in value && typeof value.reason === 'string' ? value.reason : 'unavailable';
-  return { ...(remaining === undefined ? {} : { remaining }), reason };
-}
-
 type QuotaRoute = ReturnType<typeof managementRoutes>['routes'][number];
 
 async function postQuotaRoute(route: QuotaRoute, providerId: string, slot?: number): Promise<unknown> {
@@ -504,9 +484,7 @@ async function runDirectQuotaCases(harness: TransportHarness, networkMode: strin
     assert.equal(String(call.options.path ?? ''), item.path, `${item.providerId} quota must keep its endpoint`);
     assert.equal(headerValue(call.options.headers, item.authHeader), item.authValue, `${item.providerId} quota must keep credentials`);
     assert.equal(typeof call.options.lookup, 'function', `${item.providerId} direct quota must pin the validated address`);
-    if (item.providerId === 'tinyfish' || item.providerId === 'keenable') {
-      assert.equal(harness.dnsLookups.length, dnsBefore + 1, `${item.providerId} direct quota must resolve the target once`);
-    }
+    assert.equal(harness.dnsLookups.length, dnsBefore + 1, `${item.providerId} direct quota must resolve the target once`);
   }
 }
 
@@ -690,6 +668,7 @@ const CHECKS: CheckEntry[] = [
           return pinnedJson(call);
         },
         async (harness) => {
+          clearProviderUsage('tavily');
           const settings = modeSettings('host');
           const read = () =>
             fetchProviderQuota('tavily', {
@@ -832,7 +811,7 @@ const CHECKS: CheckEntry[] = [
     },
   ],
   [
-    'NQ12: a connection failure in one mode must not block a new mode on the same Tinyfish preflight instance',
+    'NQ12: a failed manual wallet read must not block a different network mode or a TinyFish request',
     async () => {
       clearProviderUsage('tinyfish');
       try {
@@ -841,23 +820,24 @@ const CHECKS: CheckEntry[] = [
           () => connectionFailure(),
           async (harness) => {
             const settings = modeSettings('direct');
-            const preflight = createPrepaidKeyPreflight({
-              providerId: 'tinyfish',
-              settings: () => settings,
-              clock: () => FIXED_NOW,
-              validateBaseURL: () =>
-                settings.tinyfish.baseURL === 'https://api.search.tinyfish.ai' &&
-                settings.tinyfish.fetchBaseURL === 'https://api.fetch.tinyfish.ai'
-                  ? settings.tinyfish.baseURL
-                  : null,
-              readBalance: (key, signal) => readTinyfishBalance(key, signal, () => settings),
-            });
-            const failed = await preflight.beforeKey(KEY, 'search', [{ query: 'hello' }]);
-            assert.equal(failed, null, 'direct-mode connection failure must skip Tinyfish prepaid preflight');
+            const readBalance = () =>
+              fetchProviderQuota('tinyfish', {
+                settings: () => settings,
+                resolveKey: Object.assign(async () => KEY, { all: async () => [KEY] }),
+                providers: undefined,
+                cacheTtlMs: 0,
+              });
+            await assert.rejects(readBalance);
+            const beforeKey = createAccountGuard(
+              'tinyfish',
+              () => settings,
+              () => FIXED_NOW,
+            );
+            assert.ok(await beforeKey(KEY, 'search', [{ query: 'hello' }]));
             settings.tinyfish.networkMode = 'host';
-            const recovered = await preflight.beforeKey(KEY, 'search', [{ query: 'hello' }]);
-            assert.notEqual(recovered, null, 'host mode must be attempted after a direct connection failure');
-            assert.equal(harness.hostCalls.length, 1, 'host mode must issue exactly one wallet probe');
+            assert.equal(remainingOf(await readBalance()), 12.5);
+            assert.ok(await beforeKey(KEY, 'fetch', [{ url: 'https://example.com' }]));
+            assert.equal(harness.hostCalls.length, 1, 'only the manual read must contact the wallet in host mode');
             assert.equal(harness.pinnedCalls.length, 1, 'only the failed direct attempt must use pinned transport');
           },
         );
@@ -1085,29 +1065,23 @@ const CHECKS: CheckEntry[] = [
                 const hostBefore = harness.hostCalls.length;
                 const pinnedBefore = harness.pinnedCalls.length;
                 const settings = modeSettings('host');
-                const preflight = createPrepaidKeyPreflight({
-                  providerId: 'tinyfish',
-                  settings: () => settings,
-                  clock: () => FIXED_NOW,
-                  validateBaseURL: () =>
-                    settings.tinyfish.baseURL === 'https://api.search.tinyfish.ai' &&
-                    settings.tinyfish.fetchBaseURL === 'https://api.fetch.tinyfish.ai'
-                      ? settings.tinyfish.baseURL
-                      : null,
-                  readBalance: (key, signal) => readTinyfishBalance(key, signal, () => settings),
-                });
-                const first = await preflight.beforeKey(KEY, 'search', [{ query: 'hello' }]);
-                assert.equal(first, null, `${failure.label}: host Tinyfish probe must fail closed`);
-                assert.equal(harness.hostCalls.length, hostBefore + 1, `${failure.label}: Tinyfish must probe host once`);
-                settings.tinyfish.networkMode = 'direct';
-                const second = await preflight.beforeKey(KEY, 'search', [{ query: 'hello' }]);
-                assert.equal(second, null, `${failure.label}: Tinyfish must remain blocked after switching mode`);
-                assert.equal(harness.hostCalls.length, hostBefore + 1, `${failure.label}: Tinyfish must not issue another host probe`);
-                assert.equal(
-                  harness.pinnedCalls.length,
-                  pinnedBefore,
-                  `${failure.label}: Tinyfish must not issue a direct probe during shared cooldown`,
+                const beforeKey = createAccountGuard(
+                  'tinyfish',
+                  () => settings,
+                  () => FIXED_NOW,
                 );
+                const first = await beforeKey(KEY, 'search', [{ query: 'hello' }]);
+                assert.ok(first, 'TinyFish key must be admitted without probing the wallet');
+                first.release(first.token, failure.error);
+                settings.tinyfish.networkMode = 'direct';
+                const second = await beforeKey(KEY, 'search', [{ query: 'hello' }]);
+                assert.equal(
+                  second === null,
+                  failure.label !== 'unknown error',
+                  `${failure.label}: only indeterminate outcomes pause TinyFish`,
+                );
+                assert.equal(harness.hostCalls.length, hostBefore, 'no wallet probe in host mode');
+                assert.equal(harness.pinnedCalls.length, pinnedBefore, 'no wallet probe in direct mode');
               }
 
               clearProviderUsage('tavily');
@@ -1280,8 +1254,8 @@ invariant('C625', async () => {
       const urlMarker = `https://${token('task40url').toLowerCase()}.invalid/${token('path').toLowerCase()}`;
       const reference = token('DSH_REACH_40_QUOTA_REF').toUpperCase();
       const settingsKey = providerId === 'zhihu-site' ? 'zhihu' : providerId;
-      const configuredBaseURL =
-        providerId === 'keenable' ? 'https://api.keenable.ai' : `https://${token('task40host').toLowerCase()}.invalid`;
+      const configuredBaseURL = OUTBOUND_QUOTA_CASES.find((entry) => entry.providerId === providerId)?.baseURL;
+      assert.ok(configuredBaseURL);
       const marker = `${bodyMarker} ${secret} ${urlMarker}`;
       const config: Record<string, unknown> = {
         requestTimeoutMs: 2_000,
@@ -1289,7 +1263,7 @@ invariant('C625', async () => {
         [`${settingsKey}ApiKeyEnv`]: reference,
         [`${settingsKey}BaseURL`]: configuredBaseURL,
       };
-      if (providerId === 'tinyfish') config.tinyfishFetchBaseURL = configuredBaseURL;
+      if (providerId === 'tinyfish') config.tinyfishFetchBaseURL = 'https://api.fetch.tinyfish.ai';
       const host = mountPlugin({
         config,
         credentials: { resolve: async (name) => (name === reference ? { value: secret } : undefined) },
@@ -1372,12 +1346,11 @@ invariant('C625', async () => {
     const host = mountPlugin({
       config: {
         requestTimeoutMs: 2_000,
-        cloudFetchEnabled: true,
         firecrawlEnabled: true,
         firecrawlApiKeyEnv: reference,
-        firecrawlBaseURL: `https://${token('task40healthhost').toLowerCase()}.invalid`,
+        firecrawlBaseURL: 'https://api.firecrawl.dev',
       },
-      credentials: { resolve: async (name) => (name === reference ? { value: secret } : undefined) },
+      credentials: { resolve: async () => undefined },
     });
     const run = await withRecordingFetch(() => postRoute(host, '/dsh-reach/health', { providerId: 'firecrawl', capability: 'search' }), {
       responder: () =>
@@ -1416,7 +1389,6 @@ invariant('C625', async () => {
     const host = mountPlugin({
       config: {
         requestTimeoutMs: 2_000,
-        cloudFetchEnabled: true,
         tinyfishEnabled: true,
         tinyfishApiKeyEnv: reference,
         tinyfishBaseURL: 'https://api.search.tinyfish.ai',
@@ -1432,7 +1404,7 @@ invariant('C625', async () => {
     });
     const label = `tinyfish HTTP ${status} health`;
     const businessCalls = run.calls.filter((call) => new URL(call.url).pathname !== '/v1/wallet');
-    assert.equal(run.calls.length, 2, `${label}: wallet preflight and one business request`);
+    assert.equal(run.calls.length, 1, `${label}: exactly one business request without a wallet probe`);
     assert.equal(businessCalls.length, 1, `${label}: business request count`);
     assert.equal(run.value.status, 200, `${label}: route HTTP status`);
     assert.ok(isRecord(run.value.parsed), `${label}: response object`);
@@ -1475,7 +1447,6 @@ invariant('C629', async () => {
     enrichEnabled: false,
     officialDocsEnabled: false,
     newsFreshnessEnabled: false,
-    cloudFetchEnabled: true,
     httpEnabled: false,
     fastPrimaryProvider: 'firecrawl',
     fastMaxFallbacks: 0,
@@ -1772,7 +1743,6 @@ invariant('C629', async () => {
       const config = {
         ...disabledConfig(),
         requestTimeoutMs: 2_000,
-        cloudFetchEnabled: true,
         keenableEnabled: true,
         keenableApiKeyEnv: reference,
         keenableBaseURL: 'https://api.keenable.ai',
@@ -2092,9 +2062,8 @@ invariant('C630', async () => {
   {
     clearProviderUsage('keenable');
     try {
-      const secret = token('TASK56_KEYLESS_KEY');
       const reference = token('DSH_REACH_56_KEYLESS_REF').toUpperCase();
-      const host = createHost(reference, () => secret);
+      const host = createHost(reference, () => undefined);
       const run = await withRecordingFetch(() => postRoute(host, '/dsh-reach/quotas', { providerIds: ['keenable'] }), {
         responder: () => {
           throw new Error('Keenable keyless quota must not send an upstream request');

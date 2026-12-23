@@ -93,7 +93,10 @@ function asWebError(error: unknown, operation: string) {
 export class AnySearchProvider {
   declare settings: () => AnySearchSettings;
 
-  constructor({ settings }: { settings: () => AnySearchSettings; resolveKey: AnySearchKeyResolver }) {
+  declare apiKey: string | undefined;
+
+  constructor({ settings, apiKey }: { settings: () => AnySearchSettings; resolveKey?: AnySearchKeyResolver; apiKey?: string }) {
+    this.apiKey = apiKey;
     this.settings = settings;
   }
 
@@ -107,8 +110,8 @@ export class AnySearchProvider {
 
   get description() {
     return {
-      en: 'AnySearch web search and cleaned Extract fetch through the provider public path.',
-      zh: '通过 AnySearch 服务商公开路径提供网页搜索与正文提取。',
+      en: 'AnySearch search and extraction use your account when configured, or public access without a key.',
+      zh: '使用 AnySearch 搜索和提取正文。配置 Key 后使用对应账户，未配置时使用公开通道。',
     };
   }
 
@@ -125,7 +128,8 @@ export class AnySearchProvider {
     return new AnySearchClient({
       baseURL: config.baseURL,
       timeoutMs: Math.max(settings.requestTimeoutMs ?? 0, ANYSEARCH_HTTP_TIMEOUT_MS),
-      resolveApiKey: async () => undefined,
+      apiKeyReference: config.apiKeyEnv,
+      resolveApiKey: async () => this.apiKey,
       networkMode: config.networkMode,
     });
   }

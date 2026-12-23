@@ -229,7 +229,6 @@ invariant('C573', async () => {
       officialDocsEnabled: false,
       newsFreshnessEnabled: false,
       enrichEnabled: false,
-      cloudFetchEnabled: true,
       httpEnabled: false,
       qualityExcludedProviders: ['anysearch', 'keenable', 'zhihu', 'zhihu-site', 'exa', 'tavily', 'firecrawl', 'crawl4ai'],
       defaultSearchOrder: 'tinyfish',
@@ -284,7 +283,7 @@ invariant('C574', async () => {
           }
           return undefined;
         },
-        { responder: () => jsonResponse(body, status) },
+        { responder: () => jsonResponse({ error: { ...body.error, message: body.error.message + ' ' + KEY } }, status) },
       );
       const error = run.value;
       ensure(error instanceof Error, `${operation} HTTP ${status} must reject`);
@@ -293,7 +292,15 @@ invariant('C574', async () => {
       if (status === 429) equal(errorCode(error), 'WEB_RATE_LIMITED', `${operation} HTTP 429 code`);
       else equal(errorCode(error), 'WEB_PROVIDER_ERROR', `${operation} HTTP 402 code`);
       equal(run.calls.length, 1, `${operation} HTTP ${status} must not retry`);
-      ok(error.message.includes(body.error.message), `${operation} HTTP ${status} message detail`);
+      ok(error.message.includes('HTTP ' + status), `${operation} retains the structured HTTP status`);
+      ok(
+        status === 402 ? /credits or quota/iu.test(error.message) : /rate limited/iu.test(error.message),
+        `${operation} HTTP ${status} recovery guidance`,
+      );
+      ok(
+        !error.message.includes(body.error.message) && !error.message.includes(KEY),
+        `${operation} HTTP ${status} must not repeat an upstream message or key`,
+      );
     }
   }
 
@@ -328,10 +335,11 @@ invariant('C574', async () => {
         }),
     },
   );
-  equal(errorCode(perUrlError.value), 'WEB_PROVIDER_ERROR', 'per-URL error code');
+  equal(errorCode(perUrlError.value), 'WEB_BLOCKED_URL', 'a target refusal stops fallback');
   ensure(perUrlError.value instanceof Error, 'per-URL error must reject');
-  ok(perUrlError.value.message.includes('bot_blocked'), 'per-URL error detail');
-  ok(perUrlError.value.message.includes('req-tinyfish-1'), 'per-URL request id');
+  ok(perUrlError.value.message.includes('target site blocked'), 'a safe description must identify the site refusal');
+  ok(!perUrlError.value.message.includes('bot_blocked'), 'upstream error fields must stay private');
+  ok(!perUrlError.value.message.includes('req-tinyfish-1'), 'untrusted per-URL request id must remain private');
 
   const emptyFetch = await withRecordingFetch(
     async () => {
@@ -351,7 +359,7 @@ invariant('C575', async () => {
   equal(CLOUD_FETCH_PROVIDERS.has('tinyfish'), true, 'TinyFish must be a cloud fetch provider');
   equal(CLOUD_FETCH_PROVIDERS.has('firecrawl'), true, 'Firecrawl cloud fetch reference');
   const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
-  const enabled = new CloudFetchGuard<CloudRequest, WebFetchResult>({ settings: () => ({ cloudFetchEnabled: true }), lookup });
+  const enabled = new CloudFetchGuard<CloudRequest, WebFetchResult>({ settings: () => ({ tinyfish: { fetchEnabled: true } }), lookup });
   const context = (url: string): AttemptContext<CloudRequest> => ({
     provider: 'tinyfish',
     capability: 'fetch',
@@ -366,9 +374,9 @@ invariant('C575', async () => {
   ok(/127\.0\.0\.1/u.test(privateDecision.skip), 'private refusal must name the address');
   const signedDecision = await enabled.begin(context('https://example.com/?token=fixture'));
   ensure('skip' in signedDecision, 'signed TinyFish fetch must be skipped');
-  const disabled = new CloudFetchGuard<CloudRequest, WebFetchResult>({ settings: () => ({ cloudFetchEnabled: false }), lookup });
+  const disabled = new CloudFetchGuard<CloudRequest, WebFetchResult>({ settings: () => ({ tinyfish: { fetchEnabled: false } }), lookup });
   const offDecision = await disabled.begin(context(FETCH_TARGET));
-  ensure('skip' in offDecision, 'cloud fetch disabled must skip TinyFish');
+  ensure('skip' in offDecision, 'disabling TinyFish fetch must skip it');
   const committed = await enabled.commit(
     publicDecision.permit,
     {
@@ -408,9 +416,9 @@ invariant('C576', async () => {
     request: { query: 'free probe' },
     settings: resolveSettings({}),
   });
-  ensure('permit' in decision, 'TinyFish must be admitted on the prepaid route');
-  equal(decision.request?.freeAccess, 'prepaid', 'TinyFish automatic use must follow the prepaid balance');
-  equal((decision.permit.state as { access?: string } | undefined)?.access, 'prepaid', 'TinyFish permit state must be prepaid');
+  ensure('permit' in decision, 'TinyFish must be admitted on the keyed route');
+  equal(decision.request?.freeAccess, 'keyed', 'TinyFish must use its key without a wallet preflight');
+  assert.deepEqual(decision.permit.state, { provider: 'tinyfish', access: 'keyed' });
 });
 
 invariant('C577', async () => {
@@ -442,8 +450,8 @@ invariant('C577', async () => {
   equal(reading.remaining, 21.44, 'wallet remaining');
   equal(reading.currency, 'usd', 'wallet currency');
   equal(reading.freeEligible, false, 'wallet balance is not free allowance proof');
-  equal(reading.access, 'prepaid', 'positive wallet balance must allow automatic use');
-  ok(/prepaid/u.test(reading.reason), 'wallet quota reason must explain the prepaid balance');
+  equal(reading.access, 'keyed', 'positive wallet balance must not determine eligibility');
+  ok(/allowance/u.test(reading.reason), 'wallet quota must distinguish balance from the free allowance');
   const zeroRun = await withRecordingFetch(
     () =>
       fetchProviderQuota('tinyfish', {
@@ -458,8 +466,8 @@ invariant('C577', async () => {
   );
   const zeroReading = zeroRun.value as QuotaReading;
   equal(zeroReading.remaining, 0, 'zero wallet remaining');
-  equal(zeroReading.access, 'blocked', 'zero wallet balance must block automatic use');
-  ok(/zero/u.test(zeroReading.reason), 'zero wallet reason must explain the skipped use');
+  equal(zeroReading.access, 'keyed', 'zero wallet balance must not block a configured key');
+  ok(/allowance/u.test(zeroReading.reason), 'zero wallet balance must not be presented as exhausted allowance');
 });
 
 invariant('C578', async () => {
@@ -470,7 +478,6 @@ invariant('C578', async () => {
       officialDocsEnabled: false,
       newsFreshnessEnabled: false,
       enrichEnabled: false,
-      cloudFetchEnabled: true,
       httpEnabled: false,
       qualityExcludedProviders: ['anysearch', 'keenable', 'zhihu', 'zhihu-site', 'exa', 'tavily', 'firecrawl', 'crawl4ai'],
       defaultSearchOrder: 'tinyfish',
@@ -497,14 +504,11 @@ invariant('C578', async () => {
       },
     },
   );
-  equal(run.calls.length, 4, 'auto assembly call count');
-  equal(run.calls[0].url, 'https://agent.tinyfish.ai/v1/wallet', 'auto search wallet endpoint');
-  equal(new URL(run.calls[1].url).origin, SEARCH_URL, 'auto search origin');
-  equal(run.calls[2].url, 'https://agent.tinyfish.ai/v1/wallet', 'auto fetch wallet endpoint');
-  equal(new URL(run.calls[3].url).origin, FETCH_URL, 'auto fetch origin');
-  equal(headerOf(run.calls[0].headers, 'x-api-key'), KEY, 'auto wallet X-API-Key');
-  equal(headerOf(run.calls[1].headers, 'x-api-key'), KEY, 'auto search X-API-Key');
-  equal(headerOf(run.calls[3].headers, 'x-api-key'), KEY, 'auto fetch X-API-Key');
+  equal(run.calls.length, 2, 'one search and one fetch without reading the wallet');
+  equal(new URL(run.calls[0].url).origin, SEARCH_URL, 'auto search origin');
+  equal(new URL(run.calls[1].url).origin, FETCH_URL, 'auto fetch origin');
+  equal(headerOf(run.calls[0].headers, 'x-api-key'), KEY, 'auto search X-API-Key');
+  equal(headerOf(run.calls[1].headers, 'x-api-key'), KEY, 'auto fetch X-API-Key');
   equal(run.value.searched.sources[0]?.url, 'https://example.com/result', 'auto search parsed source');
   equal(run.value.fetched.url, 'https://example.com/final', 'auto fetch parsed final URL');
 });
@@ -512,7 +516,7 @@ invariant('C578', async () => {
 invariant('C588', async () => {
   const target = 'https://93.184.216.34/start';
   const { fetch } = mountPlugin({
-    config: { tinyfishEnabled: true, cloudFetchEnabled: true, httpEnabled: false, fetchOrder: 'tinyfish', fetchMode: 'fast' },
+    config: { tinyfishEnabled: true, httpEnabled: false, fetchOrder: 'tinyfish', fetchMode: 'fast' },
     credentials: { resolve: async () => ({ value: KEY }) },
   });
   const auto = fetch.get('auto');
@@ -533,6 +537,7 @@ invariant('C588', async () => {
         },
       },
     );
+    equal(run.calls.length, 1, 'no wallet lookup before a public or rejected result');
     const requests = run.calls.filter((call) => new URL(call.url).origin === FETCH_URL);
     equal(requests.length, 1, 'one TinyFish fetch before checking the final URL');
     assert.ok(requests[0].body !== undefined, 'TinyFish fetch must send a JSON body');

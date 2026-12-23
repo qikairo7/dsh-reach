@@ -6,7 +6,7 @@ import type { WebSearchResult } from '@deepseek-ai/dsh-web/types';
 
 import type { KeyResolver } from '../../src/credentials.ts';
 import { createProviders } from '../../src/index.ts';
-import { resolveSettings } from '../../src/settings.ts';
+import { MAX_KEY_REFS, resolveSettings } from '../../src/settings.ts';
 import { AutoFetchProvider, AutoSearchProvider } from '../../src/providers/router.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -52,10 +52,9 @@ export function keyResolver(env: Readonly<Record<string, string>>): KeyResolver 
       const keys: string[] = [];
       const first = await lookup(reference);
       if (first !== undefined) keys.push(first);
-      for (let index = 2; index <= 8; index += 1) {
+      for (let index = 2; index <= MAX_KEY_REFS; index += 1) {
         const next = await lookup(`${reference}_${index}`);
-        if (next === undefined) break;
-        keys.push(next);
+        if (next !== undefined) keys.push(next);
       }
       return keys;
     },
@@ -72,8 +71,8 @@ export function createHarness({
   const settings = (): HarnessSettings => resolveSettings(overrides) as unknown as HarnessSettings;
   const resolveKey = keyResolver(env);
   const providers = createProviders({ settings, resolveKey });
-  const search = new AutoSearchProvider({ settings, providers });
-  const fetch = new AutoFetchProvider({ settings, providers: providers as unknown as FetchProviders });
+  const search = new AutoSearchProvider({ settings, providers, resolveKey });
+  const fetch = new AutoFetchProvider({ settings, resolveKey, providers: providers as unknown as FetchProviders });
   return { settings, resolveKey, providers, search, fetch, overrides };
 }
 

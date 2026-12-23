@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { chromium, type Page } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 import { evidenceLine, redact } from '../scripts/verify-live/shared.ts';
 import {
   checkConflictUndoClearsFailure,
   checkFetchModeMenuAccess,
+  checkForcedColorsHost,
   checkHiddenFieldConsistency,
   checkLongErrorContainment,
   checkNonValueHelpTypography,
@@ -13,10 +14,25 @@ import {
   checkSaveConflictInActionArea,
   checkVisibleControlsAndSaveBar,
   createSettingsContext,
+  fetchPolicyReadable,
+  fetchPolicyTextReadable,
+  inspectFetchPolicy,
   measureHoverTransition,
   type HoverVisualSample,
   type UiBehaviorCheckResult,
 } from './ui-settings-behavior.ts';
+
+interface BrowserAnimationEffect {
+  getComputedTiming(): { readonly duration: number | string };
+}
+
+interface BrowserAnimation {
+  currentTime: number | null;
+  readonly playState: string;
+  readonly effect: BrowserAnimationEffect | null;
+  pause(): void;
+  play(): void;
+}
 
 interface BrowserElement {
   readonly className: string;
@@ -24,6 +40,8 @@ interface BrowserElement {
   readonly value: string;
   readonly disabled: boolean;
   scrollTop: number;
+  readonly scrollWidth: number;
+  readonly clientWidth: number;
   readonly scrollHeight: number;
   getAttribute(name: string): string | null;
   hasAttribute(name: string): boolean;
@@ -33,7 +51,7 @@ interface BrowserElement {
   querySelector(selector: string): BrowserElement | null;
   querySelectorAll(selector: string): BrowserNodeList;
   getBoundingClientRect(): { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
-  getAnimations(options?: { readonly subtree?: boolean }): readonly { readonly playState: string }[];
+  getAnimations(options?: { readonly subtree?: boolean }): readonly BrowserAnimation[];
   contains(other: BrowserElement | null): boolean;
 }
 
@@ -57,7 +75,11 @@ interface BrowserComputedStyle {
   readonly boxSizing: string;
   readonly transitionDuration: string;
   readonly animationDuration: string;
+  readonly transform: string;
   readonly outlineStyle: string;
+  readonly display: string;
+  readonly visibility: string;
+  readonly opacity: string;
 }
 
 interface MotionReport {
@@ -69,7 +91,8 @@ interface MotionReport {
     readonly rows: number;
     readonly choices: number;
     readonly details: number;
-    readonly cloudSwitch: number;
+    readonly fetchMode: number;
+    readonly fetchPolicy: number;
     readonly searchTabs: number;
     readonly advancedToggle: number;
     readonly advancedBody: number;
@@ -77,7 +100,13 @@ interface MotionReport {
 }
 
 declare const document: BrowserDocument;
-declare const window: { scrollTo(x: number, y: number): void; requestAnimationFrame(callback: (time: number) => void): number };
+declare const window: {
+  scrollTo(x: number, y: number): void;
+  requestAnimationFrame(callback: (time: number) => void): number;
+  matchMedia(query: string): { readonly matches: boolean };
+  readonly innerWidth: number;
+  readonly innerHeight: number;
+};
 declare function getComputedStyle(element: BrowserElement): BrowserComputedStyle;
 
 function evidence(
@@ -110,6 +139,60 @@ if (
 const { artifactDir, loginUrl } = rawSession;
 await mkdir(artifactDir, { recursive: true });
 
+type HostLanguage = 'zh' | 'en';
+
+interface HostLanguageCopy {
+  readonly htmlLang: string;
+  readonly option: string;
+  readonly quickTitle: string;
+  readonly saveLabel: string;
+  readonly modeLabels: readonly string[];
+  readonly fetchModeLabels: readonly string[];
+}
+
+const HOST_LANGUAGE_COPY: Record<HostLanguage, HostLanguageCopy> = {
+  zh: {
+    htmlLang: 'zh-CN',
+    option: '中文',
+    quickTitle: '搜索与阅读',
+    saveLabel: '保存',
+    modeLabels: ['自动', '快速', '深度'],
+    fetchModeLabels: ['快速', '干净'],
+  },
+  en: {
+    htmlLang: 'en',
+    option: 'English',
+    quickTitle: 'Search and reading',
+    saveLabel: 'Save',
+    modeLabels: ['Auto', 'Fast', 'Deep'],
+    fetchModeLabels: ['Fast', 'Clean'],
+  },
+};
+
+interface HostLanguageState {
+  readonly lang: string | null;
+  readonly quickTitle: string | null;
+  readonly modeLabels: readonly string[];
+  readonly saveLabel: string | null;
+  readonly fetchModeLabel: string | null;
+  readonly fetchPolicyText: string | null;
+}
+
+interface UiSettingsSnapshot {
+  readonly searchMode: string;
+  readonly fastMaxFallbacks: string;
+  readonly requestTimeoutMs: string;
+  readonly intentRouting: string;
+  readonly anysearchEnabled: string;
+  readonly keenableApiKeyEnv: string;
+  readonly keenableKeyCount: number;
+}
+
+const FETCH_MODE_TRIGGER_LOCAL = '[data-field="fetchMode"] :is(.dshws-fetch-control, .dshws-field-control) button';
+const FETCH_MODE_TRIGGER = `[data-card="quick"] ${FETCH_MODE_TRIGGER_LOCAL}`;
+const INTENT_ROUTING_SWITCH = '#dsh-reach-advanced-panel-search [data-field="intentRouting"] [role="switch"]';
+const ANYSEARCH_SWITCH = '[data-service-row="anysearch"] [role="switch"]';
+
 function safeMessage(error: unknown): string {
   const message =
     error !== null && (typeof error === 'object' || typeof error === 'function') && 'message' in error ? error.message : undefined;
@@ -131,7 +214,10 @@ async function dismissGuide(page: Page, expectGuide: boolean): Promise<void> {
       .waitForFunction(
         () =>
           [...document.querySelectorAll('button')].some(
-            (button) => button.getAttribute('aria-label') === '关闭' || (button.textContent ?? '').trim() === '继续',
+            (button) =>
+              button.getAttribute('aria-label') === '关闭' ||
+              button.getAttribute('aria-label') === 'Close' ||
+              ['继续', 'Continue'].includes((button.textContent ?? '').trim()),
           ),
         null,
         { timeout: 15_000 },
@@ -145,14 +231,14 @@ async function dismissGuide(page: Page, expectGuide: boolean): Promise<void> {
       const target = buttons.find(
         (button) =>
           button.getAttribute('aria-label') === '关闭' ||
-          (button.textContent ?? '').trim() === '继续' ||
-          (button.textContent ?? '').trim() === '关闭',
+          button.getAttribute('aria-label') === 'Close' ||
+          ['继续', 'Continue', '关闭', 'Close'].includes((button.textContent ?? '').trim()),
       );
       if (target !== undefined) {
         target.click();
         return 'clicked';
       }
-      const sidebar = document.querySelector('button[aria-label="插件"]');
+      const sidebar = document.querySelector('button[aria-label="插件"], button[aria-label="Plugins"]');
       if (sidebar !== null && sidebar.closest('[inert]') === null) return 'ready';
       return 'wait';
     });
@@ -180,12 +266,12 @@ async function closeOnboardingDialogs(page: Page): Promise<void> {
     const acted = await page.evaluate(() => {
       const dialog = document.querySelector('[role="dialog"]');
       if (dialog === null) return false;
-      const cont = [...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === '继续');
+      const cont = [...dialog.querySelectorAll('button')].find((button) => ['继续', 'Continue'].includes(button.textContent?.trim() ?? ''));
       if (cont !== undefined) {
         cont.click();
         return true;
       }
-      const close = dialog.querySelector("button[aria-label='关闭']");
+      const close = dialog.querySelector("button[aria-label='关闭'], button[aria-label='Close']");
       if (close !== null) {
         close.click();
         return true;
@@ -200,29 +286,33 @@ async function closeOnboardingDialogs(page: Page): Promise<void> {
 async function enterSettings(page: Page): Promise<void> {
   await page.waitForFunction(
     () =>
-      document.querySelector('button[aria-label="插件"]') !== null ||
+      document.querySelector('button[aria-label="插件"], button[aria-label="Plugins"]') !== null ||
       [...document.querySelectorAll('button')].some(
-        (button) => button.getAttribute('aria-label') === '关闭' || (button.textContent ?? '').trim() === '继续',
+        (button) =>
+          button.getAttribute('aria-label') === '关闭' ||
+          button.getAttribute('aria-label') === 'Close' ||
+          ['继续', 'Continue'].includes((button.textContent ?? '').trim()),
       ),
   );
   await closeOnboardingDialogs(page);
   await dismissGuide(page, true);
-  await page.locator('button[aria-label="插件"]').click();
+  await page.locator('button[aria-label="插件"], button[aria-label="Plugins"]').first().click();
   await page.waitForTimeout(800);
   await dismissGuide(page, false);
   await scrollPluginList(page);
   await page.waitForFunction(
     () =>
       document.querySelector('button[aria-label="查看 DSH-Reach"]') !== null ||
+      document.querySelector('button[aria-label="View DSH-Reach"]') !== null ||
       [...document.querySelectorAll('button')].some((button) => (button.textContent ?? '').trim() === 'DSH-Reach'),
   );
   await closeOnboardingDialogs(page);
   try {
-    await page.locator('button[aria-label="查看 DSH-Reach"]').click();
+    await page.locator('button[aria-label="查看 DSH-Reach"], button[aria-label="View DSH-Reach"]').first().click();
   } catch {
     await page.evaluate(() => {
       const target =
-        document.querySelector('button[aria-label="查看 DSH-Reach"]') ??
+        document.querySelector('button[aria-label="查看 DSH-Reach"], button[aria-label="View DSH-Reach"]') ??
         [...document.querySelectorAll('button')].find((button) => (button.textContent ?? '').trim() === 'DSH-Reach');
       target?.click();
     });
@@ -242,30 +332,125 @@ async function enterSettings(page: Page): Promise<void> {
 
 async function waitSaveEnabled(page: Page): Promise<void> {
   await page.waitForFunction(() => {
-    const button = [...document.querySelectorAll('button')].find((item) => (item.textContent ?? '').trim() === '保存');
+    const button = [...document.querySelectorAll('button')].find((item) => ['保存', 'Save'].includes((item.textContent ?? '').trim()));
     return button !== undefined && !button.disabled;
   });
 }
 
 async function waitSaveDisabled(page: Page): Promise<void> {
   await page.waitForFunction(() => {
-    const button = [...document.querySelectorAll('button')].find((item) => (item.textContent ?? '').trim() === '保存');
+    const button = [...document.querySelectorAll('button')].find((item) => ['保存', 'Save'].includes((item.textContent ?? '').trim()));
     return button !== undefined && button.disabled;
   });
 }
 
 async function clickSave(page: Page): Promise<void> {
   await waitSaveEnabled(page);
-  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page.getByRole('button', { name: /^(保存|Save)$/u, exact: true }).click();
   await page.waitForFunction(() => {
     const button = [...document.querySelectorAll('button')].find((item) => {
       const label = (item.textContent ?? '').trim();
-      return label === '保存' || label === '保存中…';
+      return ['保存', 'Save', '保存中…', 'Saving…'].includes(label);
     });
     if (button === undefined) return false;
-    if ((button.textContent ?? '').trim() !== '保存') return false;
+    if (!['保存', 'Save'].includes((button.textContent ?? '').trim())) return false;
     return button.disabled || document.querySelector('[data-save-failure]') !== null;
   });
+  const failures = await page.locator('[data-save-failure]').count();
+  if (failures > 0) throw new Error(`保存失败：出现 ${failures} 个失败提示`);
+}
+
+async function hostLanguageState(page: Page): Promise<HostLanguageState> {
+  return page.evaluate((fetchModeSelector) => {
+    const quick = document.querySelector('[data-card="quick"]');
+    const save = [...document.querySelectorAll('button')].find((button) => ['保存', 'Save'].includes((button.textContent ?? '').trim()));
+    const fetchTrigger = quick?.querySelector(fetchModeSelector) ?? null;
+    const fetchPolicy = quick?.querySelector('[data-fetch-policy]') ?? null;
+    return {
+      lang: document.querySelector('html')?.getAttribute('lang') ?? null,
+      quickTitle: quick?.getAttribute('aria-label') ?? null,
+      modeLabels: [...document.querySelectorAll('[data-field="searchMode"] [role="tab"]')].map((tab) => (tab.textContent ?? '').trim()),
+      saveLabel: save === undefined ? null : (save.textContent ?? '').trim(),
+      fetchModeLabel: fetchTrigger === null ? null : (fetchTrigger.textContent ?? '').trim(),
+      fetchPolicyText: fetchPolicy === null ? null : (fetchPolicy.textContent ?? '').trim(),
+    };
+  }, FETCH_MODE_TRIGGER_LOCAL);
+}
+
+function matchesLanguageCopy(state: HostLanguageState, copy: HostLanguageCopy): boolean {
+  const policyLanguageOk =
+    state.fetchPolicyText !== null &&
+    fetchPolicyTextReadable(state.fetchPolicyText) &&
+    (copy.htmlLang === 'zh-CN' ? /[\u4e00-\u9fff]/u.test(state.fetchPolicyText) : /[A-Za-z]/u.test(state.fetchPolicyText));
+  return (
+    state.lang === copy.htmlLang &&
+    state.quickTitle === copy.quickTitle &&
+    state.saveLabel === copy.saveLabel &&
+    state.modeLabels.length === copy.modeLabels.length &&
+    state.modeLabels.every((label, index) => label === copy.modeLabels[index]) &&
+    state.fetchModeLabel !== null &&
+    copy.fetchModeLabels.includes(state.fetchModeLabel) &&
+    policyLanguageOk
+  );
+}
+
+async function switchHostLanguage(
+  page: Page,
+  target: HostLanguage,
+): Promise<{ readonly before: HostLanguageState; readonly after: HostLanguageState }> {
+  const copy = HOST_LANGUAGE_COPY[target];
+  const before = await hostLanguageState(page);
+  const directTrigger = page
+    .locator('button[aria-haspopup="dialog"][aria-label="设置"], button[aria-haspopup="dialog"][aria-label="Settings"]')
+    .first();
+  const accountTrigger = page.locator('button[aria-label="账号菜单"], button[aria-label="Account menu"]').first();
+  if (await directTrigger.isVisible().catch(() => false)) {
+    await directTrigger.click();
+  } else if (await accountTrigger.isVisible().catch(() => false)) {
+    await accountTrigger.click();
+    const settingsItem = page
+      .getByRole('menuitem')
+      .filter({ hasText: /^(设置|Settings)/u })
+      .first();
+    await settingsItem.waitFor({ state: 'visible', timeout: 5000 });
+    await settingsItem.click();
+  } else {
+    throw new Error('找不到设置入口：设置按钮与账号菜单均不可见');
+  }
+  const dialog = page.locator('[data-shortcut-modal="settings"]');
+  await dialog.waitFor({ state: 'visible', timeout: 5000 });
+  const general = dialog
+    .locator('nav button')
+    .filter({ hasText: /^(通用设置|General)$/u })
+    .first();
+  if ((await general.count()) > 0 && (await general.isVisible().catch(() => false))) await general.click();
+  const selector = dialog
+    .locator('button[aria-haspopup="menu"]')
+    .filter({ hasText: /^(中文|English)/u })
+    .first();
+  await selector.waitFor({ state: 'visible', timeout: 5000 });
+  await selector.click();
+  const option = page.getByRole('menuitem', { name: copy.option, exact: true }).last();
+  await option.waitFor({ state: 'visible', timeout: 5000 });
+  await option.click();
+  await page.waitForFunction((lang) => document.querySelector('html')?.getAttribute('lang') === lang, copy.htmlLang, {
+    timeout: 5000,
+  });
+  await page.waitForFunction(() => document.querySelectorAll('[role="menuitem"]').length === 0, undefined, {
+    timeout: 5000,
+  });
+  const close = dialog.getByRole('button', { name: /^(关闭|Close)$/u }).first();
+  if ((await close.count()) > 0 && (await close.isVisible().catch(() => false))) await close.click();
+  else await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden', timeout: 5000 });
+  await page.waitForFunction(
+    (quickTitle) => document.querySelector('[data-card="quick"]')?.getAttribute('aria-label') === quickTitle,
+    copy.quickTitle,
+    { timeout: 5000 },
+  );
+  await page.waitForTimeout(500);
+  const after = await hostLanguageState(page);
+  return { before, after };
 }
 
 async function reenter(page: Page): Promise<void> {
@@ -318,8 +503,240 @@ async function openGlobalAdvanced(page: Page): Promise<void> {
   await ensureVisible(page, '.dshws-global-advanced-body');
 }
 
+type AdvancedToggleMotion = 'animated' | 'reduced';
+
+interface AdvancedToggleProbe {
+  readonly reducedMotion: boolean;
+  readonly expandedBefore: string | null;
+  readonly expandedAfter: string | null;
+  readonly animations: number;
+  readonly runningAnimations: number;
+  readonly originalPlayState: string | null;
+  readonly restoredPlayState: string | null;
+  readonly duration: number | null;
+  readonly sampleTime: number | null;
+  readonly rotationDegrees: number | null;
+  readonly rootScrollWidth: number;
+  readonly rootClientWidth: number;
+  readonly rootLeft: number;
+  readonly rootRight: number;
+  readonly arrowLeft: number;
+  readonly arrowRight: number;
+  readonly arrowWidth: number;
+  readonly arrowHeight: number;
+}
+
+interface AdvancedToggleLayoutResult {
+  readonly passed: boolean;
+  readonly failures: readonly string[];
+  readonly observation: Record<string, unknown>;
+}
+
+async function checkAdvancedToggleLayout(page: Page, motion: AdvancedToggleMotion): Promise<AdvancedToggleLayoutResult> {
+  await page
+    .locator('.dshws-global-advanced-toggle')
+    .first()
+    .scrollIntoViewIfNeeded()
+    .catch(() => undefined);
+  const probe: AdvancedToggleProbe = await page.evaluate(async (mode) => {
+    const root = document.querySelector('[data-page="settings"]');
+    const toggle = document.querySelector('.dshws-global-advanced-toggle');
+    const arrow = toggle?.querySelector('.dshws-chevron') ?? null;
+    const body = document.querySelector('#dsh-reach-advanced');
+    if (root === null || toggle === null || arrow === null || body === null) {
+      throw new Error('settings root, advanced toggle, arrow, or advanced body is missing');
+    }
+    const expandedBefore = toggle.getAttribute('aria-expanded');
+    if (expandedBefore !== 'false' || body.getAttribute('data-open') !== 'false') {
+      throw new Error(
+        `advanced panel was not collapsed before first-expansion check: expanded=${String(expandedBefore)} open=${String(body.getAttribute('data-open'))}`,
+      );
+    }
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    toggle.click();
+    await Promise.resolve();
+    const expandedAfter = toggle.getAttribute('aria-expanded');
+    const openAfter = body.getAttribute('data-open');
+    if (expandedAfter !== 'true' || openAfter !== 'true') {
+      throw new Error(`advanced panel did not expand: expanded=${String(expandedAfter)} open=${String(openAfter)}`);
+    }
+    void getComputedStyle(arrow).transform;
+    void arrow.getBoundingClientRect();
+    const animations = arrow.getAnimations();
+    const states = animations.map((animation) => ({
+      animation,
+      currentTime: animation.currentTime,
+      playState: animation.playState,
+      paused: animation.playState === 'running' || animation.playState === 'pending',
+    }));
+    const runningAnimations = states.filter((state) => state.paused).length;
+    for (const state of states) if (state.paused) state.animation.pause();
+    const readAngle = (): number => {
+      const transform = getComputedStyle(arrow).transform;
+      if (transform === '' || transform === 'none') return 0;
+      const values = transform
+        .slice(transform.indexOf('(') + 1, transform.lastIndexOf(')'))
+        .split(',')
+        .map((part) => Number.parseFloat(part.trim()));
+      if ((transform.startsWith('matrix(') || transform.startsWith('matrix3d(')) && values.length >= 2) {
+        const angle = (Math.atan2(values[1] ?? 0, values[0] ?? 0) * 180) / Math.PI;
+        return angle < 0 ? angle + 360 : angle;
+      }
+      return Number.NaN;
+    };
+    const timed = states.find((state) => {
+      if (!state.paused) return false;
+      const timing = state.animation.effect?.getComputedTiming();
+      return timing !== undefined && typeof timing.duration === 'number' && timing.duration > 0;
+    });
+    const duration =
+      timed === undefined
+        ? null
+        : (() => {
+            const timing = timed.animation.effect?.getComputedTiming();
+            return timing !== undefined && typeof timing.duration === 'number' ? timing.duration : null;
+          })();
+    let sampleTime: number | null = null;
+    let rotationDegrees: number | null = null;
+    if (mode === 'animated' && timed !== undefined && duration !== null && duration > 0) {
+      let bestDistance = Number.POSITIVE_INFINITY;
+      const steps = Math.max(4, Math.ceil(duration * 2));
+      for (let index = 0; index <= steps; index += 1) {
+        const time = (duration * index) / steps;
+        timed.animation.currentTime = time;
+        const angle = readAngle();
+        if (!Number.isFinite(angle)) continue;
+        const distance = Math.abs(angle - 45);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          sampleTime = time;
+          rotationDegrees = angle;
+        }
+      }
+      if (sampleTime !== null) {
+        timed.animation.currentTime = sampleTime;
+        rotationDegrees = readAngle();
+      }
+    } else {
+      rotationDegrees = readAngle();
+    }
+    const arrowRect = arrow.getBoundingClientRect();
+    const rootRect = root.getBoundingClientRect();
+    const rootScrollWidth = root.scrollWidth;
+    const rootClientWidth = root.clientWidth;
+    const rootLeft = rootRect.left;
+    const rootRight = rootRect.left + rootRect.width;
+    const arrowLeft = arrowRect.left;
+    const arrowRight = arrowRect.left + arrowRect.width;
+    const arrowWidth = arrowRect.width;
+    const arrowHeight = arrowRect.height;
+    for (const state of states) {
+      if (!state.paused) continue;
+      state.animation.currentTime = state.currentTime ?? 0;
+      state.animation.play();
+    }
+    const restoredPlayState = timed === undefined ? null : timed.animation.playState;
+    const originalPlayState = timed === undefined ? null : timed.playState;
+    toggle.click();
+    return {
+      reducedMotion,
+      expandedBefore,
+      expandedAfter,
+      animations: animations.length,
+      runningAnimations,
+      originalPlayState,
+      restoredPlayState,
+      duration,
+      sampleTime,
+      rotationDegrees,
+      rootScrollWidth,
+      rootClientWidth,
+      rootLeft,
+      rootRight,
+      arrowLeft,
+      arrowRight,
+      arrowWidth,
+      arrowHeight,
+    };
+  }, motion);
+  const failures: string[] = [];
+  if (probe.rootScrollWidth > probe.rootClientWidth) {
+    failures.push(
+      `settings root overflows horizontally during advanced expansion: scrollWidth=${probe.rootScrollWidth} clientWidth=${probe.rootClientWidth}`,
+    );
+  }
+  const arrowOverflowRight = probe.arrowRight - probe.rootRight;
+  const arrowOverflowLeft = probe.rootLeft - probe.arrowLeft;
+  if (arrowOverflowRight > 0.5) {
+    failures.push(
+      `advanced arrow overflows settings root on the right by ${arrowOverflowRight.toFixed(2)}px: arrowRight=${probe.arrowRight} rootRight=${probe.rootRight}`,
+    );
+  }
+  if (arrowOverflowLeft > 0.5) {
+    failures.push(
+      `advanced arrow overflows settings root on the left by ${arrowOverflowLeft.toFixed(2)}px: arrowLeft=${probe.arrowLeft} rootLeft=${probe.rootLeft}`,
+    );
+  }
+  if (probe.arrowWidth <= 0 || probe.arrowHeight <= 0) {
+    failures.push(`advanced arrow has no measurable box: ${probe.arrowWidth}x${probe.arrowHeight}`);
+  }
+  if (motion === 'animated') {
+    if (probe.runningAnimations === 0) failures.push('advanced arrow transition was not running when sampled');
+    if (probe.duration === null || probe.duration <= 0) failures.push('advanced arrow transform animation was not created');
+    if (probe.sampleTime === null || probe.rotationDegrees === null) {
+      failures.push('advanced arrow animation did not expose a midpoint sample');
+    } else if (Math.abs(probe.rotationDegrees - 45) > 2) {
+      failures.push(`advanced arrow did not reach 45 degrees: ${probe.rotationDegrees.toFixed(2)} at ${probe.sampleTime}ms`);
+    }
+    if (probe.originalPlayState === 'running' || probe.originalPlayState === 'pending') {
+      if (probe.restoredPlayState === 'paused' || probe.restoredPlayState === 'idle' || probe.restoredPlayState === null) {
+        failures.push(
+          `advanced arrow playback was not restored: original=${String(probe.originalPlayState)} restored=${String(probe.restoredPlayState)}`,
+        );
+      }
+    }
+  } else {
+    if (!probe.reducedMotion) failures.push('prefers-reduced-motion reduce is not active for the reduced-motion arrow check');
+    if (probe.runningAnimations !== 0) {
+      failures.push(`reduced motion still started ${probe.runningAnimations} arrow animation(s)`);
+    }
+    if (probe.rotationDegrees === null || Math.abs(probe.rotationDegrees - 180) > 2) {
+      failures.push(`reduced motion arrow did not settle at 180 degrees: ${String(probe.rotationDegrees)}`);
+    }
+  }
+  let collapsed = false;
+  try {
+    await page.waitForFunction(
+      () => {
+        const toggle = document.querySelector('.dshws-global-advanced-toggle');
+        const body = document.querySelector('#dsh-reach-advanced');
+        return (
+          toggle?.getAttribute('aria-expanded') === 'false' && body?.getAttribute('data-open') === 'false' && body.hasAttribute('inert')
+        );
+      },
+      undefined,
+      { timeout: 5000 },
+    );
+    collapsed = true;
+  } catch (error) {
+    failures.push(`advanced panel did not return to collapsed state: ${safeMessage(error)}`);
+  }
+  return {
+    passed: failures.length === 0,
+    failures,
+    observation: {
+      mode: motion,
+      collapsed,
+      rootOverflowX: probe.rootScrollWidth - probe.rootClientWidth,
+      arrowOverflowRight,
+      arrowOverflowLeft,
+      ...probe,
+    },
+  };
+}
+
 async function motionReportOf(page: Page): Promise<MotionReport> {
-  return page.evaluate(() => {
+  return page.evaluate((fetchModeSelector) => {
     const root = document.querySelector('[data-page="settings"]');
     if (root === null) {
       return {
@@ -331,7 +748,8 @@ async function motionReportOf(page: Page): Promise<MotionReport> {
           rows: 0,
           choices: 0,
           details: 0,
-          cloudSwitch: 0,
+          fetchMode: 0,
+          fetchPolicy: 0,
           searchTabs: 0,
           advancedToggle: 0,
           advancedBody: 0,
@@ -363,13 +781,14 @@ async function motionReportOf(page: Page): Promise<MotionReport> {
         rows: rows.length,
         choices: root.querySelectorAll('[data-service-choice]').length,
         details: details.length,
-        cloudSwitch: root.querySelectorAll('[data-field="cloudFetchEnabled"] [role="switch"]').length,
+        fetchMode: root.querySelectorAll(fetchModeSelector).length,
+        fetchPolicy: root.querySelectorAll('[data-card="quick"] [data-fetch-policy]').length,
         searchTabs: root.querySelectorAll('[data-field="searchMode"] [role="tab"]').length,
         advancedToggle: root.querySelectorAll('.dshws-global-advanced-toggle').length,
         advancedBody: root.querySelectorAll('.dshws-global-advanced-body').length,
       },
     };
-  });
+  }, FETCH_MODE_TRIGGER);
 }
 
 function motionControlsPresent(report: MotionReport): boolean {
@@ -378,7 +797,8 @@ function motionControlsPresent(report: MotionReport): boolean {
     report.controls.rows > 0 &&
     report.controls.choices > 0 &&
     report.controls.details > 0 &&
-    report.controls.cloudSwitch > 0 &&
+    report.controls.fetchMode > 0 &&
+    report.controls.fetchPolicy > 0 &&
     report.controls.searchTabs > 0 &&
     report.controls.advancedToggle > 0 &&
     report.controls.advancedBody > 0
@@ -435,6 +855,8 @@ async function openCard(page: Page, card: keyof typeof ADVANCED_TAB_LABELS): Pro
       return (
         current?.getAttribute('aria-selected') === 'true' &&
         panel !== null &&
+        panel.getAttribute('data-card') === id &&
+        document.querySelectorAll('#dsh-reach-advanced [data-card]').length === 1 &&
         !panel.hasAttribute('inert') &&
         panel.getBoundingClientRect().height > 0
       );
@@ -502,7 +924,7 @@ async function setFetchMode(page: Page, label: string): Promise<void> {
 async function expandField(page: Page, field: string): Promise<void> {
   const input = page.locator(`[data-field="${field}"] input`).first();
   if (await input.isVisible().catch(() => false)) return;
-  if (field === 'fastMaxFallbacks') {
+  if (field === 'fastMaxFallbacks' || field === 'fastPrimaryProvider') {
     await setSearchMode(page, 'fast', '快速');
     await openGlobalAdvanced(page);
     await openCard(page, 'search');
@@ -553,6 +975,287 @@ async function toggleService(page: Page, id: string): Promise<void> {
   );
 }
 
+async function currentSearchModeId(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const tab = document.querySelector('[data-field="searchMode"] [role="tab"][aria-selected="true"]');
+    const controls = (tab?.getAttribute('aria-controls') ?? '').replace(/-panel$/u, '');
+    return controls.split('-').at(-1) ?? '';
+  });
+}
+
+async function intentRoutingValue(page: Page): Promise<string> {
+  await openGlobalAdvanced(page);
+  await openCard(page, 'search');
+  const control = page.locator(INTENT_ROUTING_SWITCH).first();
+  await control.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {
+    throw new Error(`意图路由开关不可见：${INTENT_ROUTING_SWITCH}`);
+  });
+  await control.scrollIntoViewIfNeeded().catch(() => undefined);
+  return (await control.getAttribute('aria-checked')) ?? '';
+}
+
+async function setIntentRouting(page: Page, expected: string): Promise<void> {
+  await openGlobalAdvanced(page);
+  await openCard(page, 'search');
+  const control = page.locator(INTENT_ROUTING_SWITCH).first();
+  await control.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {
+    throw new Error(`意图路由开关不可见：${INTENT_ROUTING_SWITCH}`);
+  });
+  await control.scrollIntoViewIfNeeded().catch(() => undefined);
+  if ((await control.getAttribute('aria-checked')) === expected) return;
+  await control.click();
+  await page.waitForFunction(({ selector, want }) => document.querySelector(selector)?.getAttribute('aria-checked') === want, {
+    selector: INTENT_ROUTING_SWITCH,
+    want: expected,
+  });
+}
+
+async function anysearchEnabledValue(page: Page): Promise<string> {
+  const control = page.locator(ANYSEARCH_SWITCH).first();
+  await control.waitFor({ state: 'attached', timeout: 5000 }).catch(() => {
+    throw new Error(`AnySearch 服务开关不存在：${ANYSEARCH_SWITCH}`);
+  });
+  return (await control.getAttribute('aria-checked')) ?? '';
+}
+
+async function setAnysearchEnabled(page: Page, expected: string): Promise<void> {
+  if (expected !== 'true' && expected !== 'false') {
+    throw new Error(`无法恢复 anysearchEnabled：记录值无效 ${JSON.stringify(expected)}`);
+  }
+  const control = page.locator(ANYSEARCH_SWITCH).first();
+  await control.waitFor({ state: 'attached', timeout: 5000 }).catch(() => {
+    throw new Error(`AnySearch 服务开关不存在：${ANYSEARCH_SWITCH}`);
+  });
+  if ((await control.getAttribute('aria-checked')) === expected) return;
+  await control.scrollIntoViewIfNeeded().catch(() => undefined);
+  await control.click();
+  await page.waitForFunction(
+    ({ selector, want }) => document.querySelector(selector)?.getAttribute('aria-checked') === want,
+    { selector: ANYSEARCH_SWITCH, want: expected },
+    { timeout: 5000 },
+  );
+}
+
+async function fieldValue(page: Page, field: string): Promise<string> {
+  const input = page.locator(`[data-field="${field}"] input`).first();
+  await input.waitFor({ state: 'attached', timeout: 5000 });
+  return input.evaluate((element: BrowserElement) => element.value);
+}
+
+async function ensureServiceAdvancedPanel(page: Page, id: string): Promise<void> {
+  await toggleService(page, id);
+  const toggle = page.locator(`[data-service-advanced-toggle="${id}"]`).first();
+  if ((await toggle.getAttribute('aria-expanded').catch(() => '')) !== 'true') {
+    await toggle.scrollIntoViewIfNeeded().catch(() => undefined);
+    await toggle.click();
+    await page.waitForFunction(
+      (serviceId) => document.querySelector(`[data-service-advanced-toggle="${serviceId}"]`)?.getAttribute('aria-expanded') === 'true',
+      id,
+    );
+  }
+  await page.waitForFunction((serviceId) => {
+    const panel = document.querySelector(`[data-service-advanced-panel="${serviceId}"]`);
+    return panel !== null && panel.getAttribute('data-open') === 'true' && !panel.hasAttribute('inert');
+  }, id);
+}
+
+async function captureUiSettings(page: Page): Promise<UiSettingsSnapshot> {
+  const searchMode = await currentSearchModeId(page);
+  const anysearchEnabled = await anysearchEnabledValue(page);
+  await openGlobalAdvanced(page);
+  await openCard(page, 'search');
+  await openGroup(page, 'search');
+  const fastMaxFallbacks = await fieldValue(page, 'fastMaxFallbacks');
+  const intentRouting = await intentRoutingValue(page);
+  await openCard(page, 'routing');
+  await openGroup(page, 'routing');
+  const requestTimeoutMs = await fieldValue(page, 'requestTimeoutMs');
+  await ensureServiceAdvancedPanel(page, 'keenable');
+  const keenableApiKeyEnv = await fieldValue(page, 'keenableApiKeyEnv');
+  const keenableKeyCount = await page.locator('[data-key-block="keenable"] .dshws-key-saved').count();
+  return {
+    searchMode,
+    fastMaxFallbacks,
+    requestTimeoutMs,
+    intentRouting,
+    anysearchEnabled,
+    keenableApiKeyEnv,
+    keenableKeyCount,
+  };
+}
+
+async function setKeenableCredentialRef(page: Page, ref: string): Promise<void> {
+  await ensureServiceAdvancedPanel(page, 'keenable');
+  const input = page.locator('[data-field="keenableApiKeyEnv"] input').first();
+  await input.waitFor({ state: 'visible', timeout: 5000 });
+  if ((await input.inputValue()) === ref) return;
+  await input.fill(ref);
+  await page.waitForFunction((value) => document.querySelector('[data-field="keenableApiKeyEnv"] input')?.value === value, ref, {
+    timeout: 5000,
+  });
+  await clickSave(page);
+}
+
+async function clearKeenableCredentials(page: Page): Promise<boolean> {
+  await ensureServiceAdvancedPanel(page, 'keenable');
+  const block = page.locator('[data-key-block="keenable"]').first();
+  const clearButton = block.getByRole('button', { name: /^(标记清除|Mark for clearing)$/u }).first();
+  let clicked = false;
+  if ((await clearButton.count()) > 0 && (await clearButton.isVisible().catch(() => false))) {
+    await clearButton.click();
+    await clickSave(page);
+    clicked = true;
+  }
+  await page.waitForFunction(
+    () => {
+      const keyBlock = document.querySelector('[data-key-block="keenable"]');
+      return keyBlock !== null && keyBlock.querySelectorAll('.dshws-key-saved').length === 0;
+    },
+    undefined,
+    { timeout: 5000 },
+  );
+  return clicked;
+}
+
+async function restorePluginSettings(page: Page, snapshot: UiSettingsSnapshot): Promise<void> {
+  if (!['auto', 'fast', 'quality'].includes(snapshot.searchMode)) {
+    throw new Error(`无法恢复 searchMode：记录值无效 ${JSON.stringify(snapshot.searchMode)}`);
+  }
+  if (snapshot.intentRouting !== 'true' && snapshot.intentRouting !== 'false') {
+    throw new Error(`无法恢复 intentRouting：记录值无效 ${JSON.stringify(snapshot.intentRouting)}`);
+  }
+  if (snapshot.anysearchEnabled !== 'true' && snapshot.anysearchEnabled !== 'false') {
+    throw new Error(`无法恢复 anysearchEnabled：记录值无效 ${JSON.stringify(snapshot.anysearchEnabled)}`);
+  }
+  const current = await captureUiSettings(page);
+  let changed = false;
+  if (current.fastMaxFallbacks !== snapshot.fastMaxFallbacks) {
+    if ((await currentSearchModeId(page)) !== 'fast') await setSearchMode(page, 'fast', 'fast');
+    await fillField(page, 'fastMaxFallbacks', snapshot.fastMaxFallbacks);
+    changed = true;
+  }
+  if (current.requestTimeoutMs !== snapshot.requestTimeoutMs) {
+    await fillField(page, 'requestTimeoutMs', snapshot.requestTimeoutMs);
+    changed = true;
+  }
+  if (current.intentRouting !== snapshot.intentRouting) {
+    await setIntentRouting(page, snapshot.intentRouting);
+    changed = true;
+  }
+  if (current.anysearchEnabled !== snapshot.anysearchEnabled) {
+    await setAnysearchEnabled(page, snapshot.anysearchEnabled);
+    changed = true;
+  }
+  if ((await currentSearchModeId(page)) !== snapshot.searchMode) {
+    await setSearchMode(page, snapshot.searchMode, snapshot.searchMode);
+    changed = true;
+  }
+  if (changed) await clickSave(page);
+  await page.waitForFunction(() => document.querySelectorAll('[data-save-failure]').length === 0, undefined, { timeout: 5000 });
+}
+
+async function verifyRestoredSettings(page: Page, snapshot: UiSettingsSnapshot): Promise<void> {
+  const failures: string[] = [];
+  const searchMode = await currentSearchModeId(page);
+  await openGlobalAdvanced(page);
+  await openCard(page, 'search');
+  await openGroup(page, 'search');
+  const fastMaxFallbacks = await fieldValue(page, 'fastMaxFallbacks');
+  const intentRouting = await intentRoutingValue(page);
+  const anysearchEnabled = await anysearchEnabledValue(page);
+  await openCard(page, 'routing');
+  await openGroup(page, 'routing');
+  const requestTimeoutMs = await fieldValue(page, 'requestTimeoutMs');
+  await ensureServiceAdvancedPanel(page, 'keenable');
+  const keenableApiKeyEnv = await fieldValue(page, 'keenableApiKeyEnv');
+  if (snapshot.keenableKeyCount > 0) {
+    await page
+      .waitForFunction(
+        (expected) => document.querySelectorAll('[data-key-block="keenable"] .dshws-key-saved').length === expected,
+        snapshot.keenableKeyCount,
+        { timeout: 5000 },
+      )
+      .catch(() => undefined);
+  }
+  const keenableKeyCount = await page.locator('[data-key-block="keenable"] .dshws-key-saved').count();
+  if (searchMode !== snapshot.searchMode) failures.push(`searchMode expected=${snapshot.searchMode} actual=${searchMode}`);
+  if (intentRouting !== snapshot.intentRouting) {
+    failures.push(`intentRouting expected=${snapshot.intentRouting} actual=${intentRouting}`);
+  }
+  if (anysearchEnabled !== snapshot.anysearchEnabled) {
+    failures.push(`anysearchEnabled expected=${snapshot.anysearchEnabled} actual=${anysearchEnabled}`);
+  }
+  if (fastMaxFallbacks !== snapshot.fastMaxFallbacks) {
+    failures.push(`fastMaxFallbacks expected=${snapshot.fastMaxFallbacks} actual=${fastMaxFallbacks}`);
+  }
+  if (requestTimeoutMs !== snapshot.requestTimeoutMs) {
+    failures.push(`requestTimeoutMs expected=${snapshot.requestTimeoutMs} actual=${requestTimeoutMs}`);
+  }
+  if (keenableApiKeyEnv !== snapshot.keenableApiKeyEnv) failures.push('keenableApiKeyEnv mismatch after cleanup');
+  if (keenableKeyCount !== snapshot.keenableKeyCount) {
+    failures.push(`keenable configured key count expected=${snapshot.keenableKeyCount} actual=${keenableKeyCount}`);
+  }
+  const saveFailures = await page.locator('[data-save-failure]').count();
+  if (saveFailures !== 0) failures.push(`save failures remaining=${saveFailures}`);
+  if (failures.length > 0) throw new Error(`清理后读回不一致：${failures.join('；')}`);
+}
+
+async function cleanupUiRun(browser: Browser, snapshot: UiSettingsSnapshot, tempCredentialRef: string | undefined): Promise<void> {
+  const context = await createSettingsContext(browser, { locale: 'zh-CN' });
+  try {
+    const page = await context.newPage();
+    await gotoLogin(page);
+    await enterSettings(page);
+    const errors: string[] = [];
+    const language = await page.evaluate(() => document.querySelector('html')?.getAttribute('lang') ?? '');
+    if (language === 'en') {
+      try {
+        await switchHostLanguage(page, 'zh');
+        await reenter(page);
+      } catch (error) {
+        errors.push(`语言恢复失败：${safeMessage(error)}`);
+      }
+    }
+    let tempKeysCleared = false;
+    if (tempCredentialRef !== undefined) {
+      try {
+        await ensureServiceAdvancedPanel(page, 'keenable');
+        const currentRef = await fieldValue(page, 'keenableApiKeyEnv');
+        if (currentRef === tempCredentialRef) tempKeysCleared = await clearKeenableCredentials(page);
+        if (currentRef === tempCredentialRef || currentRef !== snapshot.keenableApiKeyEnv) {
+          await setKeenableCredentialRef(page, snapshot.keenableApiKeyEnv);
+        }
+      } catch (error) {
+        errors.push(`凭据恢复失败：${safeMessage(error)}`);
+        try {
+          await setKeenableCredentialRef(page, snapshot.keenableApiKeyEnv);
+        } catch (restoreError) {
+          errors.push(`凭据引用恢复失败：${safeMessage(restoreError)}`);
+        }
+      }
+    }
+    try {
+      await restorePluginSettings(page, snapshot);
+    } catch (error) {
+      errors.push(`设置恢复失败：${safeMessage(error)}`);
+    }
+    if (errors.length === 0) {
+      try {
+        await reenter(page);
+        await verifyRestoredSettings(page, snapshot);
+      } catch (error) {
+        errors.push(`恢复读回失败：${safeMessage(error)}`);
+      }
+    }
+    if (errors.length > 0) throw new Error(errors.join('；'));
+    console.log(
+      `清理恢复：临时凭据${tempCredentialRef === undefined ? '未写入' : tempKeysCleared ? '已清空' : '无需清空'}，设置与 AnySearch 服务开关已读回`,
+    );
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+}
+
 async function screenshot(page: Page, name: string): Promise<void> {
   try {
     await page.screenshot({ path: join(artifactDir, name), fullPage: true });
@@ -562,6 +1265,9 @@ async function screenshot(page: Page, name: string): Promise<void> {
 }
 
 const results: boolean[] = [];
+let settingsSnapshot: UiSettingsSnapshot | undefined;
+let tempCredentialRef: string | undefined;
+let cleanupPassed = true;
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
 try {
   const context = await createSettingsContext(browser, { locale: 'zh-CN' });
@@ -569,10 +1275,20 @@ try {
   const page = await context.newPage();
   await gotoLogin(page);
   await enterSettings(page);
+  const originalSettings = await captureUiSettings(page);
+  settingsSnapshot = originalSettings;
+  console.log(
+    `初始设置已记录：searchMode=${originalSettings.searchMode}，fastMaxFallbacks=${originalSettings.fastMaxFallbacks}，requestTimeoutMs=${originalSettings.requestTimeoutMs}，intentRouting=${originalSettings.intentRouting}，anysearchEnabled=${originalSettings.anysearchEnabled}，keenableApiKeyEnv 已记录`,
+  );
+  if (originalSettings.fastMaxFallbacks !== '5') {
+    console.log(`检测到用户旧值 fastMaxFallbacks=${originalSettings.fastMaxFallbacks}，临时使用基线 5，结束后恢复原值`);
+  }
+  await reenter(page);
 
   const behaviorContext = await createSettingsContext(browser, {
     locale: 'zh-CN',
     viewport: { width: 1728, height: 980 },
+    reducedMotion: 'reduce',
   });
   const runBehaviorGroup = async (label: string, file: string, run: (page: Page) => Promise<UiBehaviorCheckResult>): Promise<void> => {
     let current: Page | undefined;
@@ -599,7 +1315,7 @@ try {
   }
 
   const smokeA = async () => {
-    const surface = await page.evaluate(() => {
+    const surface = await page.evaluate((fetchModeSelector) => {
       const pageElement = document.querySelector('.dshws-page');
       if (pageElement === null) throw new Error('settings page element is missing');
       return {
@@ -618,15 +1334,23 @@ try {
             .at(-1),
         ),
         selectedModes: document.querySelectorAll('[data-field="searchMode"] [role="tab"][aria-selected="true"]').length,
-        cloud: document.querySelectorAll('[data-field="cloudFetchEnabled"]').length,
-        cloudSwitches: document.querySelectorAll('[data-field="cloudFetchEnabled"] [role="switch"]').length,
+        quickFetchFields: document.querySelectorAll('[data-card="quick"] [data-field="fetchMode"]').length,
+        quickFetchTriggers: document.querySelectorAll(fetchModeSelector).length,
+        quickFetchPolicy: document.querySelectorAll('[data-card="quick"] [data-fetch-policy]').length,
+        quickIntentRouting: document.querySelectorAll('[data-card="quick"] [data-field="intentRouting"]').length,
+        advancedIntentRouting: document.querySelectorAll('#dsh-reach-advanced-panel-search [data-field="intentRouting"] [role="switch"]')
+          .length,
+        legacyCloudFields: document.querySelectorAll('[data-field="cloudFetchEnabled"]').length,
+        legacyCloudSwitches: document.querySelectorAll('[data-field="cloudFetchEnabled"] [role="switch"]').length,
         pageColor: getComputedStyle(pageElement).color,
       };
-    });
+    }, FETCH_MODE_TRIGGER);
     const required = ['zhihu', 'anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'http'];
     const retired = ['aihot', 'bing', 'github', 'bilibili', 'siliconflow'];
     const missing = required.filter((id) => !surface.backends.includes(id));
     const stale = retired.filter((id) => surface.backends.includes(id));
+    const fetchPolicy = await inspectFetchPolicy(page);
+    const fetchPolicyPassed = fetchPolicyReadable(fetchPolicy);
     const hostProbe = await context.newPage();
     let hostUnpolluted = false;
     let themeAdapted = false;
@@ -635,12 +1359,20 @@ try {
     let hoverChanges = false;
     let hoverLayoutStable = false;
     let focusRingVisible = false;
+    let languageSwitchPassed = false;
+    let languageDetail: Record<string, unknown> = {};
+    let advancedArrowPassed = false;
+    let advancedArrowFailures: readonly string[] = [];
+    let advancedArrowObservation: Record<string, unknown> = {};
+    let reducedArrowPassed = false;
+    let reducedArrowFailures: readonly string[] = [];
+    let reducedArrowObservation: Record<string, unknown> = {};
     try {
       await gotoLogin(hostProbe);
       await dismissGuide(hostProbe, false);
       const hostStyleOf = () =>
         hostProbe.evaluate(() => {
-          const host = document.querySelector('button[aria-label="插件"]');
+          const host = document.querySelector('button[aria-label="插件"], button[aria-label="Plugins"]');
           if (host === null) return null;
           const style = getComputedStyle(host);
           return [style.backgroundColor, style.color, style.fontWeight, style.boxSizing].join('|');
@@ -649,11 +1381,27 @@ try {
       await enterSettings(hostProbe);
       hostUnpolluted = hostBefore !== null && hostBefore === (await hostStyleOf());
       normalMotionPassed = normalMotionOk(await motionReportOf(page));
+      try {
+        const advancedArrow = await checkAdvancedToggleLayout(page, 'animated');
+        advancedArrowPassed = advancedArrow.passed;
+        advancedArrowFailures = advancedArrow.failures;
+        advancedArrowObservation = advancedArrow.observation;
+      } catch (error) {
+        advancedArrowFailures = [safeMessage(error)];
+      }
       const darkContext = await createSettingsContext(browser, { locale: 'zh-CN', colorScheme: 'dark', reducedMotion: 'reduce' });
       try {
         const darkPage = await darkContext.newPage();
         await gotoLogin(darkPage);
         await enterSettings(darkPage);
+        try {
+          const reducedArrow = await checkAdvancedToggleLayout(darkPage, 'reduced');
+          reducedArrowPassed = reducedArrow.passed;
+          reducedArrowFailures = reducedArrow.failures;
+          reducedArrowObservation = reducedArrow.observation;
+        } catch (error) {
+          reducedArrowFailures = [safeMessage(error)];
+        }
         themeAdapted = await darkPage.evaluate((lightColor: string) => {
           const pageElement = document.querySelector('.dshws-page');
           if (pageElement === null) throw new Error('settings page element is missing');
@@ -684,8 +1432,65 @@ try {
       focusRingVisible = await disclosure.evaluate(
         (element: BrowserElement) => document.activeElement === element && getComputedStyle(element).outlineStyle === 'solid',
       );
+      try {
+        const englishSwitch = await switchHostLanguage(hostProbe, 'en');
+        await gotoLogin(hostProbe);
+        await enterSettings(hostProbe);
+        const englishReadback = await hostLanguageState(hostProbe);
+        const chineseSwitch = await switchHostLanguage(hostProbe, 'zh');
+        await gotoLogin(hostProbe);
+        await enterSettings(hostProbe);
+        const chineseReadback = await hostLanguageState(hostProbe);
+        await page.waitForFunction(
+          (quickTitle) =>
+            document.querySelector('html')?.getAttribute('lang') === 'zh-CN' &&
+            document.querySelector('[data-card="quick"]')?.getAttribute('aria-label') === quickTitle,
+          HOST_LANGUAGE_COPY.zh.quickTitle,
+          { timeout: 5000 },
+        );
+        languageDetail = { englishSwitch, englishReadback, chineseSwitch, chineseReadback };
+        languageSwitchPassed =
+          englishSwitch.before.lang === HOST_LANGUAGE_COPY.zh.htmlLang &&
+          englishSwitch.after.lang === HOST_LANGUAGE_COPY.en.htmlLang &&
+          matchesLanguageCopy(englishReadback, HOST_LANGUAGE_COPY.en) &&
+          chineseSwitch.before.lang === HOST_LANGUAGE_COPY.en.htmlLang &&
+          chineseSwitch.after.lang === HOST_LANGUAGE_COPY.zh.htmlLang &&
+          matchesLanguageCopy(chineseReadback, HOST_LANGUAGE_COPY.zh);
+      } catch (error) {
+        languageDetail = { error: safeMessage(error) };
+        await screenshot(hostProbe, 'ui-smoke-fail-language.png');
+      }
     } finally {
-      await closeQuietly(hostProbe);
+      try {
+        const language = await hostProbe.evaluate(() => document.querySelector('html')?.getAttribute('lang') ?? '').catch(() => '');
+        if (language === 'en') {
+          await hostProbe.keyboard.press('Escape').catch(() => undefined);
+          await hostProbe.keyboard.press('Escape').catch(() => undefined);
+          await switchHostLanguage(hostProbe, 'zh').catch(() => undefined);
+        }
+      } finally {
+        await closeQuietly(hostProbe);
+      }
+    }
+    let forcedColorsPassed = false;
+    let forcedColorsFailures: readonly string[] = [];
+    const forcedContext = await createSettingsContext(browser, {
+      locale: 'zh-CN',
+      forcedColors: 'active',
+      reducedMotion: 'reduce',
+    });
+    try {
+      const forcedPage = await forcedContext.newPage();
+      await gotoLogin(forcedPage);
+      await enterSettings(forcedPage);
+      const forcedResult = await checkForcedColorsHost(forcedPage);
+      forcedColorsPassed = forcedResult.passed;
+      forcedColorsFailures = forcedResult.failures;
+      if (!forcedColorsPassed) await screenshot(forcedPage, 'ui-smoke-fail-forced-colors.png');
+    } catch (error) {
+      forcedColorsFailures = [safeMessage(error)];
+    } finally {
+      await forcedContext.close().catch(() => undefined);
     }
     console.log(
       evidence(
@@ -696,6 +1501,33 @@ try {
         `悬停背景变化=${hoverChanges}，悬停布局稳定=${hoverLayoutStable}，键盘焦点环=${focusRingVisible}，普通动效=${normalMotionPassed}，减少动效=${reducedMotionPassed}，均为真才通过`,
       ),
     );
+    console.log(
+      evidence(
+        '甲 强制色彩与双语',
+        forcedColorsPassed ? 1 : 0,
+        languageSwitchPassed ? 1 : 0,
+        0,
+        'forced-colors:active 标记/边框/焦点环=1，中英切换及重载读回=1，均为真才通过',
+      ),
+    );
+    console.log(
+      evidence(
+        '甲 高级箭头展开',
+        advancedArrowPassed ? 1 : 0,
+        reducedArrowPassed ? 1 : 0,
+        typeof advancedArrowObservation.rotationDegrees === 'number' ? advancedArrowObservation.rotationDegrees : 0,
+        '真实箭头动画停在约 45° 时 root.scrollWidth<=clientWidth 且箭头矩形在 root 内，减少动效无运行中箭头动画且不溢出',
+      ),
+    );
+    if (forcedColorsFailures.length > 0) console.log('强制色彩诊断', forcedColorsFailures.join(' | '));
+    if (!languageSwitchPassed) console.log('双语诊断', JSON.stringify(languageDetail));
+    if (advancedArrowFailures.length > 0) {
+      console.log('高级箭头诊断', advancedArrowFailures.join(' | '), JSON.stringify(advancedArrowObservation));
+    }
+    if (reducedArrowFailures.length > 0) {
+      console.log('减少动效箭头诊断', reducedArrowFailures.join(' | '), JSON.stringify(reducedArrowObservation));
+    }
+    if (!fetchPolicyPassed) console.log('抓取范围诊断', JSON.stringify(fetchPolicy));
     const passed =
       surface.settings === 1 &&
       surface.busy !== 'true' &&
@@ -703,8 +1535,14 @@ try {
       stale.length === 0 &&
       surface.modeTabs.slice().sort().join() === 'auto,fast,quality' &&
       surface.selectedModes === 1 &&
-      surface.cloud === 1 &&
-      surface.cloudSwitches === 1 &&
+      surface.quickFetchFields === 1 &&
+      surface.quickFetchTriggers === 1 &&
+      surface.quickFetchPolicy === 1 &&
+      surface.quickIntentRouting === 0 &&
+      surface.advancedIntentRouting === 1 &&
+      surface.legacyCloudFields === 0 &&
+      surface.legacyCloudSwitches === 0 &&
+      fetchPolicyPassed &&
       surface.enabledCount === surface.enabledRows &&
       surface.pressedChoices === 1 &&
       hostUnpolluted &&
@@ -713,62 +1551,100 @@ try {
       reducedMotionPassed &&
       hoverChanges &&
       hoverLayoutStable &&
-      focusRingVisible;
+      focusRingVisible &&
+      forcedColorsPassed &&
+      languageSwitchPassed &&
+      advancedArrowPassed &&
+      reducedArrowPassed;
     console.log(
       evidence(
         '甲 设置页契约',
         surface.settings,
         missing.length,
         stale.length,
-        '设置区=1，所需服务齐全，退役服务=0，三段模式与独立云开关存在',
+        '设置区=1，所需服务齐全，退役服务=0，三段模式与抓取模式菜单存在，旧云总开关=0，抓取范围说明可读且意图路由位于高级设置',
       ),
     );
+    if (!passed) console.log('设置面诊断', JSON.stringify({ surface, fetchPolicy }));
     return passed;
   };
   await runSmokeGroup(page, '甲 设置页挂载', 'ui-smoke-fail-a.png', smokeA);
 
   const smokeB = async () => {
-    const cloudChecked = () =>
-      page.evaluate(() => document.querySelector('[data-field="cloudFetchEnabled"] [role="switch"]')?.getAttribute('aria-checked') ?? '');
     const tabs = page.locator('[data-field="searchMode"] [role="tab"]');
     const tabCount = await tabs.count();
     const originalMode = await selectedTabIndex(page, 'searchMode');
+    if (tabCount !== 3 || originalMode < 0) {
+      throw new Error(`搜索模式标签不完整：count=${tabCount} selected=${originalMode}`);
+    }
     const nextMode = (originalMode + 1) % tabCount;
-    const originalCloud = await cloudChecked();
+    const serviceSwitch = page.locator(ANYSEARCH_SWITCH).first();
+    const originalService = await serviceSwitch.getAttribute('aria-checked');
+    if (originalService !== 'true' && originalService !== 'false') {
+      throw new Error(`AnySearch 服务开关初始状态无效：${JSON.stringify(originalService)}`);
+    }
+    const expectedService = originalService === 'true' ? 'false' : 'true';
+    const waitMode = (index: number) =>
+      page
+        .waitForFunction(
+          (want) =>
+            [...document.querySelectorAll('[data-field="searchMode"] [role="tab"]')].findIndex(
+              (tab) => tab.getAttribute('aria-selected') === 'true',
+            ) === want,
+          index,
+          { timeout: 5000 },
+        )
+        .then(() => true)
+        .catch(() => false);
+    const waitService = (expected: string) =>
+      page
+        .waitForFunction(
+          ({ selector, want }) => document.querySelector(selector)?.getAttribute('aria-checked') === want,
+          { selector: ANYSEARCH_SWITCH, want: expected },
+          { timeout: 5000 },
+        )
+        .then(() => true)
+        .catch(() => false);
     await tabs.nth(nextMode).click();
-    const modeChanged = (await selectedTabIndex(page, 'searchMode')) === nextMode;
-    await page.locator('[data-field="cloudFetchEnabled"] [role="switch"]').click();
-    const cloudChanged = (await cloudChecked()) !== originalCloud;
+    const modeChanged = await waitMode(nextMode);
+    await serviceSwitch.click();
+    const serviceChanged = await waitService(expectedService);
     await tabs.nth(originalMode).click();
-    await page.locator('[data-field="cloudFetchEnabled"] [role="switch"]').click();
-    const restored = (await selectedTabIndex(page, 'searchMode')) === originalMode && (await cloudChecked()) === originalCloud;
+    await page.locator(ANYSEARCH_SWITCH).first().click();
+    const modeRestored = await waitMode(originalMode);
+    const serviceRestored = await waitService(originalService);
+    const restored = modeRestored && serviceRestored;
     const nonValueHelp = await checkNonValueHelpTypography(page);
-    const passed = modeChanged && cloudChanged && restored && nonValueHelp.passed;
+    const passed = modeChanged && serviceChanged && restored && nonValueHelp.passed;
     console.log(
       evidence(
-        '乙 模式与云授权状态',
+        '乙 模式与服务开关状态',
         modeChanged ? 1 : 0,
-        cloudChanged ? 1 : 0,
+        serviceChanged ? 1 : 0,
         restored ? 0 : 1,
-        '模式与云授权均发生可观察变化并恢复，非数值帮助符合面板排版',
+        '模式与 AnySearch 服务开关均发生可观察变化并恢复，非数值帮助符合面板排版',
       ),
     );
     return passed;
   };
-  await runSmokeGroup(page, '乙 模式与云授权状态', 'ui-smoke-fail-b.png', smokeB);
+  await runSmokeGroup(page, '乙 模式与服务开关状态', 'ui-smoke-fail-b.png', smokeB);
   await reenter(page);
 
   let pageB: Page | undefined;
   const smokeC = async () => {
     try {
-      await setSearchMode(page, 'fast', '快速');
-      await clickSave(page);
-      await reenter(page);
+      if (originalSettings.searchMode !== 'fast' || originalSettings.fastMaxFallbacks !== '5') {
+        await setSearchMode(page, 'fast', '快速');
+        if (originalSettings.fastMaxFallbacks !== '5') await fillField(page, 'fastMaxFallbacks', '5');
+        await clickSave(page);
+        await reenter(page);
+      }
       await openGlobalAdvanced(page);
       await openCard(page, 'search');
       await openGroup(page, 'search');
       await fillField(page, 'fastMaxFallbacks', '2');
       await page.waitForFunction(() => document.querySelector('[data-field="fastMaxFallbacks"] input')?.value === '2');
+      const timeoutDraft = originalSettings.requestTimeoutMs === '46000' ? '47000' : '46000';
       pageB = await context.newPage();
       await gotoLogin(pageB);
       await enterSettings(pageB);
@@ -777,8 +1653,11 @@ try {
       await openCard(pageB, 'search');
       await openGroup(pageB, 'search');
       await pageB.waitForFunction(() => document.querySelector('[data-field="fastMaxFallbacks"] input')?.value === '5');
-      await fillField(pageB, 'requestTimeoutMs', '46000');
-      await pageB.waitForFunction(() => document.querySelector('[data-field="requestTimeoutMs"] input')?.value === '46000');
+      await fillField(pageB, 'requestTimeoutMs', timeoutDraft);
+      await pageB.waitForFunction(
+        (value) => document.querySelector('[data-field="requestTimeoutMs"] input')?.value === value,
+        timeoutDraft,
+      );
       await openGlobalAdvanced(pageB);
       await openCard(pageB, 'search');
       await openGroup(pageB, 'search');
@@ -786,7 +1665,7 @@ try {
       await clickSave(pageB);
       const secondFailure = await pageB.locator('[data-save-failure]').count();
       await waitSaveEnabled(page);
-      await page.getByRole('button', { name: '保存', exact: true }).click();
+      await page.getByRole('button', { name: /^(保存|Save)$/u, exact: true }).click();
       await page.waitForFunction(() => document.querySelectorAll('[data-save-failure]').length >= 1);
       const conflictCount = await page.locator('[data-save-failure]').count();
       const conflictArea = await checkSaveConflictInActionArea(page);
@@ -797,7 +1676,7 @@ try {
       await clickSave(page);
       const savedFailureCount = await page.locator('[data-save-failure]').count();
       const savedAlertFailureCount = await page.locator('[role="alert"][data-save-failure]').count();
-      const saveDisabled = await page.getByRole('button', { name: '保存', exact: true }).isDisabled();
+      const saveDisabled = await page.getByRole('button', { name: /^(保存|Save)$/u, exact: true }).isDisabled();
       await reenter(page);
       await expandField(page, 'fastMaxFallbacks');
       const persistedValue = await page.locator('[data-field="fastMaxFallbacks"] input').inputValue();
@@ -817,7 +1696,7 @@ try {
           conflictCount,
           clearedCount,
           secondFailure,
-          '第二页保存无横幅、第一页冲突=1、撤销和改后均清零、再次保存后值为 3 且按钮禁用',
+          `第二页基线回退=5且保存无横幅、第一页冲突=1、撤销和改后均清零、再次保存后值为 3 且按钮禁用，超时草稿=${timeoutDraft}`,
         ),
       );
       return passed;
@@ -931,24 +1810,39 @@ try {
   await reenter(page);
 
   const smokeF = async () => {
-    const cloudSwitch = page.locator('[data-field="cloudFetchEnabled"] [role="switch"]');
-    const original = await cloudSwitch.getAttribute('aria-checked');
-    await cloudSwitch.click();
-    const changed = await cloudSwitch.getAttribute('aria-checked');
+    const serviceSwitch = page.locator(ANYSEARCH_SWITCH).first();
+    const original = await serviceSwitch.getAttribute('aria-checked');
+    if (original !== 'true' && original !== 'false') {
+      throw new Error(`AnySearch 服务开关初始状态无效：${JSON.stringify(original)}`);
+    }
+    const expected = original === 'true' ? 'false' : 'true';
+    const waitService = (want: string) =>
+      page
+        .waitForFunction(
+          ({ selector, expectedState }) => document.querySelector(selector)?.getAttribute('aria-checked') === expectedState,
+          { selector: ANYSEARCH_SWITCH, expectedState: want },
+          { timeout: 5000 },
+        )
+        .then(() => true)
+        .catch(() => false);
+    await serviceSwitch.click();
+    const changedOk = await waitService(expected);
+    const changed = await serviceSwitch.getAttribute('aria-checked');
     await clickSave(page);
     await reenter(page);
-    const persisted = await cloudSwitch.getAttribute('aria-checked');
-    await cloudSwitch.click();
+    const persisted = await serviceSwitch.getAttribute('aria-checked');
+    await serviceSwitch.click();
+    const restoredOk = await waitService(original);
     await clickSave(page);
-    const restored = await cloudSwitch.getAttribute('aria-checked');
-    const passed = persisted === changed && persisted !== original && restored === original;
+    const restored = await serviceSwitch.getAttribute('aria-checked');
+    const passed = changedOk && restoredOk && persisted === changed && persisted !== original && restored === original;
     console.log(
       evidence(
         '己 保存后重载',
         persisted === changed ? 1 : 0,
         restored === original ? 1 : 0,
         passed ? 0 : 1,
-        '云授权保存后重载保持，再恢复原值',
+        'AnySearch 服务开关保存读回一致，重载后保持，再恢复原值',
       ),
     );
     return passed;
@@ -967,20 +1861,26 @@ try {
     const draftReachedSave = (await page.locator('[data-field="fastMaxFallbacks"] input').inputValue()) === validDraft;
     await reenter(page);
     const discarded = (await fieldValue()) === original;
+    await fillField(page, 'fastMaxFallbacks', '0');
+    await waitSaveEnabled(page);
+    const zeroAccepted = (await page.locator('[data-field="fastMaxFallbacks"] input[aria-invalid="true"]').count()) === 0;
+    await fillField(page, 'fastMaxFallbacks', '5');
+    await waitSaveEnabled(page);
+    const fiveAccepted = (await page.locator('[data-field="fastMaxFallbacks"] input[aria-invalid="true"]').count()) === 0;
     await fillField(page, 'fastMaxFallbacks', '6');
     await waitSaveDisabled(page);
     const invalidMarked = (await page.locator('[data-field="fastMaxFallbacks"] input[aria-invalid="true"]').count()) === 1;
     const numericHelp = await checkNumericFieldHelp(page);
     await reenter(page);
     const invalidDiscarded = (await fieldValue()) === original;
-    const passed = draftReachedSave && discarded && invalidMarked && invalidDiscarded && numericHelp.passed;
+    const passed = draftReachedSave && discarded && zeroAccepted && fiveAccepted && invalidMarked && invalidDiscarded && numericHelp.passed;
     console.log(
       evidence(
         '庚 草稿与无效值',
-        discarded ? 1 : 0,
+        zeroAccepted && fiveAccepted ? 1 : 0,
         invalidMarked ? 1 : 0,
         invalidDiscarded ? 0 : 1,
-        '未保存草稿重载后消失，无效值阻止保存且不落盘',
+        '0 与 5 可编辑，未保存草稿重载后消失，6 阻止保存且不落盘',
       ),
     );
     return passed;
@@ -1252,15 +2152,23 @@ try {
           }),
         });
       });
-      await toggleService(page, 'keenable');
-      const keenableAdvanced = page.locator('[data-service-advanced-toggle="keenable"]').first();
-      if ((await keenableAdvanced.getAttribute('aria-expanded').catch(() => '')) !== 'true') {
-        await keenableAdvanced.scrollIntoViewIfNeeded().catch(() => undefined);
-        await keenableAdvanced.click();
-        await page.waitForFunction(
-          () => document.querySelector('[data-service-advanced-toggle="keenable"]')?.getAttribute('aria-expanded') === 'true',
-        );
-      }
+      let tempRef = `DSH_REACH_UI_TEST_KEENABLE_${process.pid}_${Date.now()}`;
+      if (tempRef === originalSettings.keenableApiKeyEnv) tempRef = `${tempRef}_X`;
+      tempCredentialRef = tempRef;
+      await ensureServiceAdvancedPanel(page, 'keenable');
+      await page.locator('[data-field="keenableApiKeyEnv"] input').first().fill(tempRef);
+      await page.waitForFunction((value) => document.querySelector('[data-field="keenableApiKeyEnv"] input')?.value === value, tempRef);
+      await clickSave(page);
+      await ensureServiceAdvancedPanel(page, 'keenable');
+      if ((await fieldValue(page, 'keenableApiKeyEnv')) !== tempRef) throw new Error('临时 credential-ref 未生效');
+      await page.waitForFunction(
+        () => {
+          const block = document.querySelector('[data-key-block="keenable"]');
+          return block !== null && block.querySelectorAll('.dshws-key-saved').length === 0;
+        },
+        undefined,
+        { timeout: 5000 },
+      );
       await page.locator('[data-secret="keenable:1"] input').first().fill('fake-slot-one');
       const disabledBeforeSave = await page.locator('[data-quota-slot="keenable:0"] button').isDisabled();
       await clickSave(page);
@@ -1294,6 +2202,12 @@ try {
       await page.locator('[data-secret="keenable:1"] .dshws-key-actions button').first().click();
       const slotOneReset = await page.locator('[data-quota-slot="keenable:0"] [role="status"]').innerText();
       const sharedNote = await page.locator('[data-key-block="keenable"] [data-slot-quota-note]').count();
+      await ensureServiceAdvancedPanel(page, 'exa');
+      const exaBlock = page.locator('[data-key-block="exa"]');
+      const noExaQuotaNote =
+        (await exaBlock.count()) === 1 &&
+        (await exaBlock.locator('[data-secret]').count()) >= 1 &&
+        (await exaBlock.locator('[data-slot-quota-note]').count()) === 0;
       await toggleService(page, 'zhihu');
       const zhihuAdd = page.locator('[data-key-block="zhihu"]').getByRole('button', { name: '添加 Key', exact: true });
       await zhihuAdd.click();
@@ -1319,6 +2233,7 @@ try {
         slotOneReset === '未查询' &&
         slotCalls === 3 &&
         sharedNote >= 1 &&
+        noExaQuotaNote &&
         zhihuSlots >= 3;
       console.log(
         evidence(
@@ -1326,7 +2241,7 @@ try {
           disabledBeforeSave ? 1 : 0,
           slotOneField === 1 && sentSlots[0] === 1 ? 1 : 0,
           zhihuSlots,
-          '未保存禁查、仅查本槽、未配槽禁用、共享说明可见、知乎多槽展开',
+          '未保存禁查、仅查本槽、未配槽禁用、仅支持额度查询的服务显示共享说明、知乎多槽展开',
         ),
       );
       return passed;
@@ -1336,7 +2251,16 @@ try {
   };
   await runSmokeGroup(page, '子 逐槽额度', 'ui-smoke-fail-k.png', smokeK);
 } finally {
-  await browser.close();
+  try {
+    if (settingsSnapshot !== undefined) {
+      await cleanupUiRun(browser, settingsSnapshot, tempCredentialRef);
+    }
+  } catch (error) {
+    cleanupPassed = false;
+    console.log(`清理恢复失败：${safeMessage(error)}`);
+  } finally {
+    await browser.close();
+  }
 }
 
-process.exitCode = results.every(Boolean) && results.length === 14 ? 0 : 1;
+process.exitCode = results.every(Boolean) && results.length === 14 && cleanupPassed ? 0 : 1;

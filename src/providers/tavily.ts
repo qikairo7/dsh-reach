@@ -1,7 +1,7 @@
 import type { WebFetchRequest, WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import { joinURL } from '../http.ts';
 import { TAVILY_OFFICIAL_BASE_URL } from '../quotaIdentity.ts';
-import { webError } from '../errors.ts';
+import { credentialBusinessFailure, safeCredentialError, webError } from '../errors.ts';
 import { resolveRouting } from '../routing.ts';
 import { cleanMarkdown } from '../clean.ts';
 import {
@@ -94,26 +94,38 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
 
+function requestedFailureUrl(urls: readonly string[], value: string): string {
+  const echo = URL.parse(value);
+  if (!echo || (echo.protocol !== 'https:' && echo.protocol !== 'http:')) return '';
+  return urls.find((url) => URL.parse(url)?.href === echo.href) ?? '';
+}
+
 function tavilyHeaders(): Record<string, string> {
   return jsonHeaders(undefined, { 'X-Tavily-Access-Mode': 'keyless' });
 }
 
-function tavilySearch(
+async function tavilySearch(
   settings: TavilySettings,
   config: TavilyConfig,
   body: TavilySearchBody,
   headers: Record<string, string>,
   signal: AbortSignal | undefined,
+  credential: boolean,
 ) {
-  return providerOperation({
-    settings,
-    provider: 'Tavily',
-    operation: 'search',
-    networkMode: config.networkMode,
-    url: joinURL(config.baseURL, '/search'),
-    request: { method: 'POST', headers, body, signal },
-    map: (data) => mapTavilySearch(data, settings.maxSnippetChars, body.include_answer),
-  });
+  try {
+    return await providerOperation({
+      settings,
+      provider: 'Tavily',
+      operation: 'search',
+      networkMode: config.networkMode,
+      url: joinURL(config.baseURL, '/search'),
+      request: { method: 'POST', headers, body, signal },
+      map: (data) => mapTavilySearch(data, settings.maxSnippetChars, body.include_answer),
+    });
+  } catch (error) {
+    if (!credential) throw error;
+    throw safeCredentialError('Tavily', 'search', error);
+  }
 }
 
 export function mapTavilySearch(data: unknown, maxChars = 800, includeAnswer = true): WebSearchResult {
@@ -144,12 +156,16 @@ export class TavilyProvider {
 
   constructor({ settings, apiKey }: { settings: () => TavilySettings; resolveKey: TavilyKeyResolver; apiKey?: string }) {
     this.settings = settings;
-    this.apiKey = apiKey;
+    this.apiKey = apiKey?.trim() || undefined;
   }
 
   private headersFor(config: TavilyConfig): Record<string, string> {
-    if (this.apiKey !== undefined && config.baseURL === TAVILY_OFFICIAL_BASE_URL) return jsonHeaders(this.apiKey);
+    if (this.apiKey !== undefined && this.usesCredential(config)) return jsonHeaders(this.apiKey);
     return tavilyHeaders();
+  }
+
+  private usesCredential(config: TavilyConfig): boolean {
+    return this.apiKey !== undefined && config.baseURL.replace(/\/+$/u, '') === TAVILY_OFFICIAL_BASE_URL;
   }
 
   get id() {
@@ -162,8 +178,8 @@ export class TavilyProvider {
 
   get description() {
     return {
-      en: 'Tavily Search and Extract; free account allowance first, then the official public path.',
-      zh: 'Tavily 搜索与正文提取；先用免费账户额度，条件不足时使用官方公共路径。',
+      en: 'Tavily Search and Extract use your account when configured, or public access without a key.',
+      zh: '使用 Tavily 搜索和提取正文。配置 Key 后使用对应账户，未配置时使用公开通道。',
     };
   }
 
@@ -201,12 +217,13 @@ export class TavilyProvider {
     if (options.filterByPublishedDate !== undefined) {
       body.filter_by_published_date = options.filterByPublishedDate;
     }
-    return tavilySearch(settings, config, body, this.headersFor(config), signal);
+    return tavilySearch(settings, config, body, this.headersFor(config), signal, this.usesCredential(config));
   }
 
   async extractMany(urls: string[], options: TavilyExtractOptions, signal?: AbortSignal) {
     const settings = this.settings();
     const config = settings.tavily;
+    const credential = this.usesCredential(config);
     const body: Record<string, unknown> = {
       urls,
       extract_depth: options.extractDepth ?? 'basic',
@@ -216,40 +233,51 @@ export class TavilyProvider {
     };
     if (options.query !== undefined) body.query = options.query;
     if (options.chunksPerSource !== undefined) body.chunks_per_source = options.chunksPerSource;
-    return providerOperation({
-      settings,
-      provider: 'Tavily',
-      networkMode: config.networkMode,
-      operation: 'extract',
-      isFetch: true,
-      url: joinURL(config.baseURL, '/extract'),
-      request: { method: 'POST', headers: this.headersFor(config), body, signal },
-      map: (data) => {
-        if (!isRecord(data)) throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
-        let remaining = MAX_EXTRACT_CONTENT_CHARS;
-        const results = (Array.isArray(data.results) ? data.results : []).map((item) => {
-          const url = typeof item?.url === 'string' ? item.url : '';
-          const raw = typeof item?.raw_content === 'string' ? item.raw_content : '';
-          const content = cleanMarkdown(raw, url);
-          const limit = Math.max(0, Math.min(settings.maxFetchChars, remaining));
-          const shown = content.slice(0, limit);
-          const truncated = shown.length < content.length;
-          remaining -= shown.length;
-          return {
-            url,
-            ...(typeof item?.title === 'string' && item.title.length > 0 ? { title: item.title } : {}),
-            ...(typeof item?.published_date === 'string' && item.published_date.length > 0 ? { publishedDate: item.published_date } : {}),
-            content: shown,
-            truncated,
-          };
-        });
-        const failed = (Array.isArray(data.failed_results) ? data.failed_results : []).map((item) => ({
-          url: typeof item?.url === 'string' ? item.url : '',
-          error: typeof item?.error === 'string' ? item.error : 'extract failed',
-        }));
-        return { results, failed };
-      },
-    });
+    try {
+      return await providerOperation({
+        settings,
+        provider: 'Tavily',
+        networkMode: config.networkMode,
+        operation: 'extract',
+        isFetch: true,
+        url: joinURL(config.baseURL, '/extract'),
+        request: { method: 'POST', headers: this.headersFor(config), body, signal },
+        map: (data) => {
+          if (!isRecord(data)) throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
+          let remaining = MAX_EXTRACT_CONTENT_CHARS;
+          const results = (Array.isArray(data.results) ? data.results : []).map((item) => {
+            const url = typeof item?.url === 'string' ? item.url : '';
+            const raw = typeof item?.raw_content === 'string' ? item.raw_content : '';
+            const content = cleanMarkdown(raw, url);
+            const limit = Math.max(0, Math.min(settings.maxFetchChars, remaining));
+            const shown = content.slice(0, limit);
+            const truncated = shown.length < content.length;
+            remaining -= shown.length;
+            return {
+              url,
+              ...(typeof item?.title === 'string' && item.title.length > 0 ? { title: item.title } : {}),
+              ...(typeof item?.published_date === 'string' && item.published_date.length > 0 ? { publishedDate: item.published_date } : {}),
+              content: shown,
+              truncated,
+            };
+          });
+          const failed = (Array.isArray(data.failed_results) ? data.failed_results : []).map((item) => {
+            const rawUrl = isRecord(item) && typeof item.url === 'string' ? item.url : '';
+            if (credential) {
+              return { url: requestedFailureUrl(urls, rawUrl), error: 'extract failed' };
+            }
+            return {
+              url: rawUrl,
+              error: isRecord(item) && typeof item.error === 'string' ? item.error : 'extract failed',
+            };
+          });
+          return { results, failed };
+        },
+      });
+    } catch (error) {
+      if (!credential) throw error;
+      throw safeCredentialError('Tavily', 'extract', error);
+    }
   }
 
   async search(request: WebSearchRequest, signal?: AbortSignal) {
@@ -275,75 +303,91 @@ export class TavilyProvider {
       body.include_published_date = true;
     }
 
-    return tavilySearch(settings, config, body, this.headersFor(config), signal);
+    return tavilySearch(settings, config, body, this.headersFor(config), signal, this.usesCredential(config));
   }
 
   async searchWithDomains(request: WebSearchRequest, domains: string[], signal?: AbortSignal) {
     const settings = this.settings();
     const config = settings.tavily;
+    const credential = this.usesCredential(config);
     const { syntax } = resolveRouting(request, settings, Date.now());
-    return providerOperation({
-      settings,
-      provider: 'Tavily',
-      networkMode: config.networkMode,
-      operation: 'search',
-      url: joinURL(config.baseURL, '/search'),
-      request: {
-        method: 'POST',
-        headers: this.headersFor(config),
-        body: {
-          query: queryWithoutOperators(request.query, syntax, DOMAIN_OPERATORS),
-          search_depth: 'basic',
-          max_results: Math.min(clampCount(request.maxResults, 5, 20), 10),
-          include_answer: false,
-          include_raw_content: false,
-          include_domains: domains,
+    try {
+      return await providerOperation({
+        settings,
+        provider: 'Tavily',
+        networkMode: config.networkMode,
+        operation: 'search',
+        url: joinURL(config.baseURL, '/search'),
+        request: {
+          method: 'POST',
+          headers: this.headersFor(config),
+          body: {
+            query: queryWithoutOperators(request.query, syntax, DOMAIN_OPERATORS),
+            search_depth: 'basic',
+            max_results: Math.min(clampCount(request.maxResults, 5, 20), 10),
+            include_answer: false,
+            include_raw_content: false,
+            include_domains: domains,
+          },
+          signal,
         },
-        signal,
-      },
-      map: (data) => mapTavilySearch(data, settings.maxSnippetChars, false),
-    });
+        map: (data) => mapTavilySearch(data, settings.maxSnippetChars, false),
+      });
+    } catch (error) {
+      if (!credential) throw error;
+      throw safeCredentialError('Tavily', 'search', error);
+    }
   }
 
   async fetch(request: WebFetchRequest, signal?: AbortSignal) {
     const settings = this.settings();
     const config = settings.tavily;
-    return providerOperation({
-      settings,
-      provider: 'Tavily',
-      networkMode: config.networkMode,
-      operation: 'fetch',
-      isFetch: true,
-      url: joinURL(config.baseURL, '/extract'),
-      request: {
-        method: 'POST',
-        headers: this.headersFor(config),
-        body: {
-          urls: [request.url],
-          extract_depth: 'basic',
-          format: 'markdown',
-          include_images: false,
-          include_usage: false,
+    const credential = this.usesCredential(config);
+    try {
+      return await providerOperation({
+        settings,
+        provider: 'Tavily',
+        networkMode: config.networkMode,
+        operation: 'fetch',
+        isFetch: true,
+        url: joinURL(config.baseURL, '/extract'),
+        request: {
+          method: 'POST',
+          headers: this.headersFor(config),
+          body: {
+            urls: [request.url],
+            extract_depth: 'basic',
+            format: 'markdown',
+            include_images: false,
+            include_usage: false,
+          },
+          signal,
         },
-        signal,
-      },
-      map: (data) => {
-        if (!isRecord(data)) throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
-        const first = Array.isArray(data.results) ? data.results[0] : undefined;
-        const content = cleanMarkdown(
-          typeof first?.raw_content === 'string' ? first.raw_content : '',
-          typeof first?.url === 'string' && first.url.length > 0 ? first.url : request.url,
-        );
-        if (content.length === 0) {
-          const failure = Array.isArray(data.failed_results) ? data.failed_results[0] : undefined;
-          const error: Error & { code?: string } = new Error(
-            typeof failure?.error === 'string' && failure.error.length > 0 ? failure.error : 'extract response has no content',
+        map: (data) => {
+          if (!isRecord(data)) throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
+          const first = Array.isArray(data.results) ? data.results[0] : undefined;
+          const content = cleanMarkdown(
+            typeof first?.raw_content === 'string' ? first.raw_content : '',
+            typeof first?.url === 'string' && first.url.length > 0 ? first.url : request.url,
           );
-          error.code = 'WEB_INVALID_RESPONSE';
-          throw error;
-        }
-        return textResult(request.url, content, settings.maxFetchChars);
-      },
-    });
+          if (content.length === 0) {
+            const failure = Array.isArray(data.failed_results) ? data.failed_results[0] : undefined;
+            if (credential) {
+              if (!isRecord(failure)) throw webError('Tavily fetch failed: extract response has no content', 'WEB_INVALID_RESPONSE');
+              throw credentialBusinessFailure('Tavily', 'fetch', failure, 'WEB_INVALID_RESPONSE');
+            }
+            const error: Error & { code?: string } = new Error(
+              typeof failure?.error === 'string' && failure.error.length > 0 ? failure.error : 'extract response has no content',
+            );
+            error.code = 'WEB_INVALID_RESPONSE';
+            throw error;
+          }
+          return textResult(request.url, content, settings.maxFetchChars);
+        },
+      });
+    } catch (error) {
+      if (!credential) throw error;
+      throw safeCredentialError('Tavily', 'fetch', error);
+    }
   }
 }

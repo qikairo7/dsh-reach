@@ -175,6 +175,7 @@ const AUTH_FAILURE_PROVIDER = {
 const WRONG_SHAPE_PROVIDER = {
   ...AUTH_FAILURE_PROVIDER,
   tavilyBaseURL: 'https://httpbin.org/status/204',
+  tavilyApiKeyEnv: '',
 };
 
 const source = (url: string, title: string, publishedAt?: string): WebSearchSource => ({ url, title, publishedAt });
@@ -395,7 +396,6 @@ const cases: CaseEntry[] = [
             defaultSearchOrder: 'tavily',
             chineseSearchOrder: 'tavily',
             fetchOrder: 'tavily',
-            cloudFetchEnabled: true,
             ...overrides,
           });
         const anysearch: SearchMock = {
@@ -508,7 +508,7 @@ const cases: CaseEntry[] = [
   toolCase({
     name: 'fetch-public-page',
     url: 'https://example.com/',
-    settings: { ...HTTP_ONLY, cloudFetchEnabled: true, fetchOrder: 'keenable,http', requestTimeoutMs: 3000 },
+    settings: { ...HTTP_ONLY, fetchOrder: 'keenable,http', requestTimeoutMs: 3000 },
   }),
   {
     name: 'fetch-private-blocked',
@@ -538,13 +538,13 @@ const cases: CaseEntry[] = [
       const problems: string[] = [];
       const page = 'https://example.com/';
       const scenarios: ReadonlyArray<readonly [SettingsOverrides, boolean, readonly string[], string?]> = [
-        [{ cloudFetchEnabled: false }, false, ['http']],
-        [{ cloudFetchEnabled: true, fetchOrder: 'keenable' }, false, ['http']],
-        [{ cloudFetchEnabled: true, fetchOrder: 'keenable' }, true, ['http', 'keenable']],
-        [{ cloudFetchEnabled: false, fetchOrder: 'keenable' }, true, ['http'], 'WEB_FETCH_TIMEOUT'],
-        [{ httpEnabled: false, cloudFetchEnabled: true, fetchOrder: 'keenable' }, false, ['keenable']],
-        [{ httpEnabled: false, cloudFetchEnabled: false, fetchOrder: 'keenable' }, false, [], 'WEB_PROVIDER_UNAVAILABLE'],
-        [{ cloudFetchEnabled: true, fetchOrder: 'keenable', qualityExcludedProviders: ['keenable'] }, true, ['http', 'keenable']],
+        [{ fetchOrder: 'http' }, false, ['http']],
+        [{ fetchOrder: 'keenable' }, false, ['http']],
+        [{ fetchOrder: 'keenable' }, true, ['http', 'keenable']],
+        [{ keenableFetchEnabled: false, fetchOrder: 'keenable' }, true, ['http'], 'WEB_FETCH_TIMEOUT'],
+        [{ httpEnabled: false, fetchOrder: 'keenable' }, false, ['keenable']],
+        [{ httpEnabled: false, keenableFetchEnabled: false, fetchOrder: 'keenable' }, false, [], 'WEB_PROVIDER_UNAVAILABLE'],
+        [{ fetchOrder: 'keenable', qualityExcludedProviders: ['keenable'] }, true, ['http', 'keenable']],
       ];
       for (const [overrides, fail, expected, errorCode] of scenarios) {
         const calls: string[] = [];
@@ -585,7 +585,7 @@ const cases: CaseEntry[] = [
         hostname === 'private.example' || hostname === 'localhost'
           ? [{ address: '127.0.0.1', family: 4 }]
           : [{ address: '93.184.216.34', family: 4 }];
-      const overrides = { ...HTTP_ONLY, cloudFetchEnabled: false };
+      const overrides = { ...HTTP_ONLY, keenableFetchEnabled: false };
       const settings = (): RouterSettings => routerSettings(overrides);
       const directSettings = (): HttpRouterSettings => httpSettings(overrides);
       const http = new HttpFetchProvider({
@@ -816,7 +816,7 @@ const cases: CaseEntry[] = [
     name: 'search-wrong-shape-response',
     query: 'wrong shape probe',
     settings: WRONG_SHAPE_PROVIDER,
-    env: { TAVILY_API_KEY: 'invalid-key-for-e2e-probe' },
+    isolatedEnv: true,
     timeout: 60_000,
     maxResults: 5,
     expectedCode: 'WEB_PROVIDER_ERROR',
@@ -917,7 +917,11 @@ const cases: CaseEntry[] = [
         { credits_remaining: 93012, sku: 'search.pro', paid: false },
         nextUsageObservation(),
         at,
-        quotaIdentityFor('keenable', (typeof settings === 'function' ? settings() : settings)?.keenable?.baseURL ?? ''),
+        quotaIdentityFor(
+          'keenable',
+          (typeof settings === 'function' ? settings() : settings)?.keenable?.baseURL ?? '',
+          await resolveKey('KEENABLE_API_KEY'),
+        ),
       );
       let searches = 0;
       providers.keenable.search = async () => {
@@ -1070,7 +1074,7 @@ const cases: CaseEntry[] = [
       }
       for (const [provider, expectedAccess] of [
         ['crawl4ai', 'keyed'],
-        ['tinyfish', 'prepaid'],
+        ['tinyfish', 'keyed'],
       ]) {
         const decision = await guard.begin({
           provider,
@@ -1104,7 +1108,7 @@ const cases: CaseEntry[] = [
       const problems: string[] = [];
       const lookup = async (): Promise<Array<{ address: string; family: number }>> => [{ address: '93.184.216.34', family: 4 }];
       const disabled = new CloudFetchGuard<{ url: string }>({
-        settings: () => routerSettings({ cloudFetchEnabled: false }),
+        settings: () => routerSettings({ keenableFetchEnabled: false }),
         lookup,
       });
       const denied = await disabled.begin({
@@ -1115,7 +1119,7 @@ const cases: CaseEntry[] = [
       });
       if (!('skip' in denied)) problems.push(`${this.name}: disabled cloud fetch was admitted`);
       const enabled = new CloudFetchGuard<{ url: string }>({
-        settings: () => routerSettings({ cloudFetchEnabled: true }),
+        settings: () => routerSettings({ keenableFetchEnabled: true }),
         lookup,
       });
       for (const url of [
