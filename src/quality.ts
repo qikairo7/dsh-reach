@@ -59,6 +59,7 @@ interface SupplementOptions {
   settings: QualitySettings;
   providers: Record<string, QualityProvider>;
   attempted?: Set<string>;
+  onReadinessFailure?: () => void;
 }
 
 interface OfficialDocsOptions extends SupplementOptions {
@@ -111,6 +112,7 @@ async function searchOfficialDocs({
   domains,
   tried,
   attempted,
+  onReadinessFailure,
 }: OfficialDocsOptions): Promise<WebSearchResult | undefined> {
   const entry = PROVIDER_CATALOG.find((candidate) => candidate.capabilities.includes('domainSearch'));
   if (entry === undefined) return undefined;
@@ -142,6 +144,10 @@ async function searchOfficialDocs({
       attempted?.add(entry.id);
     }
     if (isAbortLike(error) && !isInternalDeadline(signal)) throw error;
+    if (!dispatched) {
+      onReadinessFailure?.();
+      return undefined;
+    }
     return { sources: [], truncated: false };
   }
 }
@@ -153,6 +159,7 @@ async function searchNewsSupplement({
   providers,
   tried,
   attempted,
+  onReadinessFailure,
 }: SupplementOptions & { tried: string[] }): Promise<WebSearchResult | undefined> {
   const entry = PROVIDER_CATALOG.find((candidate) => 'newsSupplement' in candidate && candidate.newsSupplement === true);
   if (entry === undefined || tried.includes(entry.id)) return undefined;
@@ -173,15 +180,20 @@ async function searchNewsSupplement({
     }
     if (supplementStopped(signal)) return undefined;
     dispatched = true;
+    const result = await provider.search(request, signal);
     tried.push(entry.id);
     attempted?.add(entry.id);
-    return await provider.search(request, signal);
+    return result;
   } catch (error) {
     if (dispatched) {
       tried.push(entry.id);
       attempted?.add(entry.id);
     }
     if (isAbortLike(error) && !isInternalDeadline(signal)) throw error;
+    if (!dispatched) {
+      onReadinessFailure?.();
+      return undefined;
+    }
     return { sources: [], truncated: false };
   }
 }
@@ -251,6 +263,10 @@ export class QualityEngine {
         ? []
         : officialDomainsForQuery(request.query).filter((domain): domain is string => typeof domain === 'string');
     const supplementTried: string[] = [];
+    let readinessFailed = false;
+    const onReadinessFailure = (): void => {
+      readinessFailed = true;
+    };
     if (officialDomains.length > 0 && !hasOfficialSource(successes, officialDomains)) {
       const official = await searchOfficialDocs({
         request,
@@ -260,6 +276,7 @@ export class QualityEngine {
         domains: officialDomains,
         tried,
         attempted,
+        onReadinessFailure,
       });
       if (official !== undefined) {
         supplementTried.push('official-docs');
@@ -279,7 +296,7 @@ export class QualityEngine {
       isNews,
       language,
     );
-    if (settings.newsFreshnessEnabled !== false && isNews && !isAiQuery(request.query) && !hasDateBounds) {
+    if (!readinessFailed && settings.newsFreshnessEnabled !== false && isNews && !isAiQuery(request.query) && !hasDateBounds) {
       if (countFreshSources(candidates ?? [], now) < NEWS_FRESHNESS_MIN_DATED) {
         const supplement = await searchNewsSupplement({
           tried,
@@ -288,6 +305,7 @@ export class QualityEngine {
           settings,
           providers: this.providers,
           attempted,
+          onReadinessFailure,
         });
         if (supplement !== undefined) {
           supplementTried.push('news-freshness');

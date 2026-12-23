@@ -25,7 +25,7 @@ type QualitySearchRequest = Parameters<QualityEngine['search']>[0];
 
 interface EngineProviderOptions {
   available?: boolean;
-  ready?: boolean;
+  ready?: boolean | (() => Promise<boolean>);
   domains?: WebSearchResult | Error;
   news?: WebSearchResult | Error;
 }
@@ -74,7 +74,7 @@ function engineWith({
   const calls = { domains: 0, search: 0 };
   const provider: EngineProvider = {
     available: () => tavily.available ?? true,
-    ready: async () => tavily.ready ?? true,
+    ready: async () => (typeof tavily.ready === 'function' ? tavily.ready() : (tavily.ready ?? true)),
     searchWithDomains: async () => {
       calls.domains += 1;
       if (tavily.domains instanceof Error) throw tavily.domains;
@@ -472,6 +472,42 @@ invariant('quality:supplements-share-attempted-providers', async () => {
   equal(officialFirst.calls.domains, 1, 'an untried provider may run the official-docs supplement');
   equal(officialFirst.calls.search, 0, 'news-freshness supplement must not repeat the official-docs provider');
   equal(attempted.has('tavily'), true, 'the actual supplement provider must be recorded as attempted');
+});
+
+invariant('quality:supplement-readiness-and-failure-trail', async () => {
+  const request: QualitySearchRequest = { query: 'python docs release news' };
+  let readyCalls = 0;
+  const readiness = await engineWith({
+    mainOrder: ['anysearch'],
+    settings: qualitySettings({ newsFreshnessEnabled: true }),
+    tavily: {
+      ready: async () => {
+        readyCalls += 1;
+        throw new Error('provider not ready');
+      },
+    },
+  });
+  const readinessResult = await readiness.engine.search(request);
+  equal(readyCalls, 1, 'a readiness failure must not cause a second supplement readiness check');
+  equal(readiness.calls.domains, 0, 'a readiness failure must not dispatch an official-docs request');
+  equal(readiness.calls.search, 0, 'a readiness failure must not dispatch a news request');
+  equal(readiness.trail[0].tried.includes('official-docs'), false, 'readiness failure is not an official-docs attempt');
+  equal(readiness.trail[0].tried.includes('news-freshness'), false, 'readiness failure is not a news-freshness attempt');
+  ok(readinessResult !== undefined, 'main results must survive a supplement readiness failure');
+
+  const newsFailure = await engineWith({
+    mainOrder: ['anysearch'],
+    settings: qualitySettings({ officialDocsEnabled: false, newsFreshnessEnabled: true }),
+    tavily: { news: new Error('news down') },
+  });
+  const newsResult = await newsFailure.engine.search(request);
+  equal(newsFailure.calls.search, 1, 'a news request failure must be dispatched once');
+  same(
+    newsFailure.trail[0].tried,
+    ['anysearch', 'tavily', 'news-freshness'],
+    'a failed news request must not duplicate its provider in the trail',
+  );
+  ok(newsResult !== undefined, 'main results must survive a news supplement failure');
 });
 
 invariant('C328', async () => {
