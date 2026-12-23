@@ -7,7 +7,7 @@
 ## P0 示例：云端抓取隔离
 
 1. 按[云端抓取要求](../../../../docs/requirements/SAFETY.md#云端抓取)写出允许和拒绝的条件。输入组合少时逐一枚举，组合多时先选只改变一个条件就能改变预期的相邻用例。
-2. 对照 [C585](../../../../e2e/oracles/anysearch-private-matrix.test.ts)。它关闭直连，组合云端开关、直连私网调试开关和目标地址类型。`driver` 从插件的 `auto` 抓取入口记录请求次数和调用结果，`model` 独立给出预期，`check` 比较两项观察。先查已有结果能否复用，仍需验证这些用例时再运行 `pnpm test:oracles`。
+2. 对照 [C585](../../../../e2e/oracles/anysearch-private-matrix.test.ts)。它关闭直连，组合 AnySearch 抓取开关、直连私网调试开关和目标地址类型。`driver` 从插件的 `auto` 抓取入口记录请求次数和调用结果，`model` 独立给出预期，`check` 比较两项观察。先查已有结果能否复用，仍需验证这些用例时再运行 `pnpm test:oracles`。
 3. 核对 C585 的回显用例。固定一次公网请求和有效正文，只改变 AnySearch 的 `data.url`。字段缺失、值为空字符串或与原地址等价时，返回原地址。拒收非法地址、非 HTTP(S) 地址和不同地址，即使新地址也在公网。
 4. `data.url` 只回显原地址，无法观察重定向终点。对照 [TinyFish C575 和 C588](../../../../e2e/contracts/check-tinyfish.ts)。C575 直接调用守卫。C588 从插件的 `auto` 入口发起公网抓取，只改变模拟响应的 `final_url`。每例应发出一次抓取请求，返回公网终点，私网终点报 `WEB_PRIVATE_URL`。
 

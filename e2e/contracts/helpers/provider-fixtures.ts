@@ -1,5 +1,17 @@
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 
+export function errorTexts(error: unknown, seen = new WeakSet<object>()): string[] {
+  if (typeof error === 'string') return [error];
+  if (error === null || typeof error !== 'object' || seen.has(error)) return [];
+  seen.add(error);
+  const keys = new Set([...Object.keys(error), 'message', 'stack', 'responseBody', 'cause']);
+  const strings: string[] = [];
+  for (const key of keys) {
+    if (key in error) strings.push(...errorTexts(Reflect.get(error, key), seen));
+  }
+  return strings;
+}
+
 export interface StubProvider<SearchRequest = WebSearchRequest, SearchResult = WebSearchResult> {
   id: string;
   available(): boolean;

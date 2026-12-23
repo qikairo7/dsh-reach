@@ -1,5 +1,5 @@
 import type { WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
-import { isAbortLike, webError } from './errors.ts';
+import { isAbortLike, isRecoverable, webError } from './errors.ts';
 import { isInternalDeadline } from './deadline.ts';
 import type { Clock } from './deadline.ts';
 import { hostMatchesDomain } from './domains.ts';
@@ -13,7 +13,7 @@ import { PROVIDER_CATALOG } from './catalog.ts';
 import { enrichSources } from './enrich.ts';
 import type { EnrichSettings, SourceFetcher } from './enrich.ts';
 import { providerCapabilityEnabled, ProviderSkipError } from './providerRunner.ts';
-import { mergeSearchResults, normalizeSourceUrl as normalizeUrl } from './searchResults.ts';
+import { mergeSearchResults, rankSearchResult, normalizeSourceUrl as normalizeUrl } from './searchResults.ts';
 
 export { normalizeUrl };
 
@@ -74,7 +74,7 @@ function mergeRoundRobin(results: WebSearchResult[]): WebSearchSource[] {
 
 function resolveCandidates(results: WebSearchResult[], isNews: boolean, language: string | undefined): WebSearchSource[] | undefined {
   const merged = mergeRoundRobin(results);
-  if (merged.length === 0) return undefined;
+  if (merged.length === 0) return [];
   if (!isNews || language === undefined) return merged;
   const filtered = filterNewsLanguage(merged, language);
   if (filtered.length > 0) return filtered;
@@ -133,9 +133,15 @@ async function searchOfficialDocs({
   }
 }
 
-async function searchNewsSupplement({ request, signal, settings, providers }: SupplementOptions): Promise<WebSearchResult | undefined> {
+async function searchNewsSupplement({
+  request,
+  signal,
+  settings,
+  providers,
+  tried,
+}: SupplementOptions & { tried: readonly string[] }): Promise<WebSearchResult | undefined> {
   const entry = PROVIDER_CATALOG.find((candidate) => 'newsSupplement' in candidate && candidate.newsSupplement === true);
-  if (entry === undefined) return undefined;
+  if (entry === undefined || tried.includes(entry.id)) return undefined;
   const provider = providers[entry.id];
   if (
     provider === undefined ||
@@ -158,6 +164,10 @@ async function searchNewsSupplement({ request, signal, settings, providers }: Su
   }
 }
 
+export function qualityEngineLimit(settings: QualitySettings): number {
+  return Number.isSafeInteger(settings.qualityMaxEngines) && settings.qualityMaxEngines > 0 ? settings.qualityMaxEngines : 4;
+}
+
 export class QualityEngine {
   declare settings: () => QualitySettings;
   declare providers: Record<string, QualityProvider>;
@@ -173,36 +183,47 @@ export class QualityEngine {
     this.clock = clock;
   }
 
-  async search(request: QualitySearchRequest, signal?: AbortSignal): Promise<WebSearchResult | undefined> {
+  async search(request: QualitySearchRequest, signal?: AbortSignal, attempted?: Set<string>): Promise<WebSearchResult | undefined> {
     const settings = this.settings();
     const now = this.clock();
     const { intent, syntax, language } = resolveRouting(request, settings, now);
     const hasDateBounds = syntax.after !== undefined || syntax.before !== undefined;
-    const maxEngines = Number.isSafeInteger(settings.qualityMaxEngines) && settings.qualityMaxEngines > 0 ? settings.qualityMaxEngines : 4;
+    const maxEngines = qualityEngineLimit(settings);
+    const preferred = qualityPair(request.query, intent);
     const order = searchProviderOrder({
       query: request.query,
       intent,
       syntax,
       mode: 'quality',
-      baseOrder: qualityPair(request.query, intent),
+      baseOrder: request.routing?.preferExa ? ['exa', ...preferred] : preferred,
       settings,
     });
-    const selected = this.runner.candidates('search', order).slice(0, maxEngines);
-    if (selected.length === 0) return undefined;
-
-    const tasks = selected.map((name) => ({
-      name,
-      promise: this.runner.attempt(name, 'search', request, signal),
-    }));
-
-    const settled = await Promise.allSettled(tasks.map((task) => task.promise));
-    if (signal?.aborted === true && !isInternalDeadline(signal)) {
-      throw webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
+    const pending = this.runner.candidates('search', order);
+    if (pending.length === 0) return undefined;
+    const tried: string[] = [];
+    const successes: SuccessEntry[] = [];
+    let terminal: unknown;
+    while (pending.length > 0 && tried.length < maxEngines && !signal?.aborted && terminal === undefined) {
+      const batch = pending.splice(0, maxEngines - tried.length);
+      const settled = await Promise.allSettled(batch.map((name) => this.runner.attempt(name, 'search', request, signal)));
+      for (const [index, entry] of settled.entries()) {
+        if (entry.status === 'rejected' && entry.reason instanceof ProviderSkipError && !entry.reason.failure?.attempted) continue;
+        const name = batch[index];
+        tried.push(name);
+        attempted?.add(name);
+        if (entry.status === 'fulfilled') successes.push({ name, result: entry.value });
+        else if (!isRecoverable(entry.reason) && !(isAbortLike(entry.reason) && isInternalDeadline(signal))) {
+          terminal ??= entry.reason;
+        }
+      }
     }
-    const successes = settled
-      .map((entry, index) => (entry.status === 'fulfilled' ? { name: tasks[index].name, result: entry.value } : undefined))
-      .filter((entry) => entry !== undefined);
-
+    if (signal?.aborted === true && !isInternalDeadline(signal)) {
+      terminal = webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
+    }
+    if (terminal !== undefined) {
+      this.runner.recordTrail('search', tried, []);
+      throw terminal;
+    }
     const officialDomains =
       settings.officialDocsEnabled === false || syntax.site !== undefined || hasDateBounds
         ? []
@@ -223,7 +244,10 @@ export class QualityEngine {
         }
       }
     }
-    if (successes.length === 0) return undefined;
+    if (successes.length === 0) {
+      this.runner.recordTrail('search', [...tried, ...supplementTried], []);
+      return undefined;
+    }
 
     const isNews = intent === 'news';
     let candidates = resolveCandidates(
@@ -234,6 +258,7 @@ export class QualityEngine {
     if (settings.newsFreshnessEnabled !== false && isNews && !isAiQuery(request.query) && !hasDateBounds) {
       if (countFreshSources(candidates ?? [], now) < NEWS_FRESHNESS_MIN_DATED) {
         const supplement = await searchNewsSupplement({
+          tried,
           request,
           signal,
           settings,
@@ -253,12 +278,7 @@ export class QualityEngine {
       }
     }
 
-    const tried = [
-      ...tasks
-        .filter((_task, index) => !(settled[index].status === 'rejected' && settled[index].reason instanceof ProviderSkipError))
-        .map((task) => task.name),
-      ...supplementTried,
-    ];
+    tried.push(...supplementTried);
     this.runner.recordTrail(
       'search',
       tried,
@@ -269,33 +289,26 @@ export class QualityEngine {
       request.maxResults !== undefined && Number.isSafeInteger(request.maxResults) && request.maxResults > 0 ? request.maxResults : 10;
 
     if (candidates === undefined) return undefined;
-    if (!candidates.length) return constrainSearchResult({ sources: [], truncated: false }, syntax);
 
     const content = firstContent(successes.map((entry) => entry.result));
     const constrained = constrainSearchResult(
       {
         ...(content === undefined ? {} : { content }),
         sources: candidates,
-        truncated: candidates.length > target,
+        truncated: successes.some(({ result }) => result.truncated),
       },
       syntax,
     );
     if (!constrained.sources.length) return constrained;
+    const ranked = rankSearchResult(constrained, request.query, target, settings.officialDocsEnabled !== false);
     const finalSources = await enrichSources({
-      sources: constrained.sources.slice(0, target),
+      sources: [...ranked.sources],
       query: request.query,
       settings,
       fetcher: this.fetcher,
       signal,
       now,
     });
-    return constrainSearchResult(
-      {
-        ...(constrained.content === undefined ? {} : { content: constrained.content }),
-        sources: finalSources,
-        truncated: constrained.truncated,
-      },
-      syntax,
-    );
+    return { ...ranked, sources: finalSources };
   }
 }

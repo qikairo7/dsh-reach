@@ -2,7 +2,7 @@ import type { WebFetchProvider, WebSearchSource } from '@deepseek-ai/dsh-web/typ
 import { isInternalDeadline } from './deadline.ts';
 import { isAbortLike } from './errors.ts';
 import { isOfficialDocHost } from './authority.ts';
-import { cleanMarkdown, htmlToText } from './clean.ts';
+import { cleanMarkdown, htmlToMarkdown } from './clean.ts';
 import { queryTerms, summarizeContent, summarizeTechnicalContent } from './summarize.ts';
 import { isTechnicalText } from './technical.ts';
 import { DEFAULT_SETTINGS, positiveInteger } from './settings.ts';
@@ -86,9 +86,10 @@ async function enrichSource(
     let content = result?.body?.content;
     if (typeof content !== 'string') return source;
     if (result.body.kind === 'html' || /<html|<!doctype|<body|<div|<script/iu.test(content)) {
-      content = htmlToText(content);
+      content = htmlToMarkdown(content, source.url);
+    } else {
+      content = cleanMarkdown(content, source.url);
     }
-    content = cleanMarkdown(content, source.url);
     if (content.length < required) return source;
     const summary = isTechnicalSource(source)
       ? summarizeTechnicalContent(content, query, minChars, maxChars)

@@ -83,7 +83,7 @@ function engineWith({
   const trail: Array<{ capability: string; tried: string[]; answered: Array<string | undefined> }> = [];
   const runner: EngineRunner = {
     candidates: () => ['keenable'],
-    attempt: async () => ({ ...main, truncated: false }),
+    attempt: async () => ({ truncated: false, ...main }),
     recordTrail: (capability: string, tried: string[], answered: Array<string | undefined>) => trail.push({ capability, tried, answered }),
   };
   return {
@@ -179,6 +179,12 @@ invariant('C322', async () => {
 invariant('C323', () => {
   same(officialDomainsForQuery('typescript generics'), ['typescriptlang.org'], 'a TypeScript query must point at its docs');
   same(officialDomainsForQuery('quiet harbor'), [], 'a query with no matching rule must point nowhere');
+  same(
+    officialDomainsForQuery('Promise.allSettled Array.map'),
+    ['developer.mozilla.org'],
+    'method names identify JavaScript reference pages',
+  );
+  same(officialDomainsForQuery('keep a promise.'), [], 'sentence punctuation alone is not a method name');
   equal(
     officialDomainsForQuery('react vue python rust docker kubernetes aws azure github typescript').length,
     4,
@@ -347,6 +353,35 @@ invariant('C324', async () => {
     now: Date.now(),
   });
   equal(protectedSource, clueSource, 'a replacement that loses an original query clue must be rejected');
+});
+
+invariant('quality:empty-results-keep-context', async () => {
+  const message = 'No sources available for this request.';
+  const { engine } = engineWith({ main: { sources: [], content: message, truncated: true } });
+  const result = await engine.search({ query: 'quiet harbor' });
+  same(result?.sources, [], 'a provider message must not become a source');
+  equal(result?.truncated, true, 'a partial upstream response must stay marked even without sources');
+  equal(result?.content, message, 'an empty answer keeps the provider explanation');
+});
+
+invariant('quality:constrained-official-docs', async () => {
+  const ordinary = { url: 'https://example.com/article', title: 'Article', publishedAt: '2026-01-04' };
+  const current = { url: 'https://www.typescriptlang.org/docs/handbook/', title: 'Handbook', publishedAt: '2026-01-05' };
+  const old = { url: 'https://www.typescriptlang.org/old', title: 'Earlier', publishedAt: '2024-01-01' };
+  const { engine, calls } = engineWith({ main: { sources: [ordinary, old, current] } });
+  const dated = await engine.search({ query: 'TypeScript after:2026-01-01' });
+  same(
+    dated?.sources.map((source) => source.url),
+    [current.url, ordinary.url],
+    'only in-range sources can receive a ranking preference',
+  );
+  const scoped = await engine.search({ query: 'TypeScript site:example.com' });
+  same(
+    scoped?.sources.map((source) => source.url),
+    [ordinary.url],
+    'ranking cannot restore an out-of-scope domain',
+  );
+  equal(calls.domains, 0, 'explicit dates and sites suppress extra source requests');
 });
 
 invariant('C326', async () => {

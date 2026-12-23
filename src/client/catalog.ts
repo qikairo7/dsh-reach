@@ -28,8 +28,7 @@ export interface BackendRow {
   canVerify: boolean;
   special: string | null;
   capability?: string;
-  freeAccess?: 'ip' | 'none';
-  freeUnconfirmed?: boolean;
+  freeAccess?: 'ip';
 }
 
 export type CardRow = { id: string; titleKey: string };
@@ -60,7 +59,6 @@ const NETWORK_MODE_PRESENTATION: readonly SettingsPresentationRow[] = SETTINGS_S
 const UI_PRESENTATION: readonly SettingsPresentationRow[] = [
   { key: 'searchMode', card: 'search', group: null, level: 'common', control: 'menu' },
   { key: 'fetchMode', card: 'fetch', group: null, level: 'common', control: 'menu' },
-  { key: 'cloudFetchEnabled', card: 'fetch', group: null, level: 'common', control: 'switch' },
   { key: 'qualityMaxEngines', card: 'search', group: 'quality', level: 'advanced', control: 'number' },
   { key: 'qualityExcludedProviders', card: 'search', group: 'quality', level: 'advanced', control: 'text' },
   { key: 'fastPrimaryProvider', card: 'search', group: 'quality', level: 'advanced', control: 'text' },
@@ -236,13 +234,13 @@ export const BACKENDS: BackendRow[] = [
     labelKey: 'backendExa',
     descKey: 'backendExaDesc',
     toggleKey: 'exaEnabled',
-    refKey: null,
-    needsKey: false,
-    keyKind: 'none',
+    refKey: 'exaApiKeyEnv',
+    needsKey: true,
+    keyKind: 'optional',
     quota: false,
     canVerify: true,
     special: null,
-    freeAccess: 'none',
+    freeAccess: 'ip',
   },
   {
     id: 'tavily',

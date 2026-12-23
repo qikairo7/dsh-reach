@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 export const TAVILY_OFFICIAL_BASE_URL = 'https://api.tavily.com';
 export const KEENABLE_OFFICIAL_BASE_URL = 'https://api.keenable.ai';
 export const TINYFISH_OFFICIAL_SEARCH_BASE_URL = 'https://api.search.tinyfish.ai';
-export const TINYFISH_OFFICIAL_FETCH_BASE_URL = 'https://api.fetch.tinyfish.ai';
 
 export function fingerprintCredential(value: string): string {
   return createHash('sha256').update(value).digest('hex');

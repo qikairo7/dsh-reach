@@ -9,7 +9,7 @@ description: "仅当主目标是润色、压缩、审校或编辑 DSH-Reach 的�
 
 ## 项目判断
 
-- 直连与云端适用条件核对 `src/providers/router.ts` 与 `src/host.ts`，保留 `cloudFetchEnabled`、`DSH_WEB_HTTP_ALLOW_PRIVATE` 等关键标识。
+- 从 `src/settings.ts` 核对 `anysearchFetchEnabled` 等抓取字段，从 `src/providers/router.ts` 核对路由。直连调试变量 `DSH_WEB_HTTP_ALLOW_PRIVATE` 和网址限制见 `src/host.ts`，云端请求和结果复核见 `src/cloudPolicy.ts`。
 - 工具双语范围、上限与参数名核对 `src/providers/router.ts` 与相关 provider 描述，保留 `web_search`、`web_fetch` 等标识并保持中英文一致。
 - 保存失败与冲突核对 `src/client/locale.ts`，保留 `saveFailed`、`saveConflict` 与普通拒绝、冲突的区分。
 - 不可恢复的安全拒绝核对 `src/errors.ts` 与 `src/host.ts`，保留 `WEB_PRIVATE_URL`、`isRecoverable` 等标识，不给重试建议。

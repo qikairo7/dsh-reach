@@ -4,7 +4,7 @@ export interface BehaviorPage {
   readonly evaluate: Page['evaluate'];
   readonly waitForFunction: Page['waitForFunction'];
   readonly mouse: Pick<Page['mouse'], 'click'>;
-  readonly keyboard: Pick<Page['keyboard'], 'press'>;
+  readonly keyboard: Pick<Page['keyboard'], 'press' | 'type'>;
   readonly setViewportSize: Page['setViewportSize'];
 }
 
@@ -56,6 +56,47 @@ export async function createSettingsContext<Options, Context extends EvaluationB
   const context = await browser.newContext(options);
   await installTsxEvaluationBridge(context);
   return context;
+}
+
+export function cssColorAlpha(color: string | null | undefined): number | null {
+  if (color === undefined || color === null) return null;
+  const value = color.trim().toLowerCase();
+  if (value === '') return null;
+  if (value === 'transparent') return 0;
+  if (value.startsWith('#')) {
+    const hex = value.slice(1);
+    if (!/^[0-9a-f]+$/u.test(hex)) return null;
+    if (hex.length === 3 || hex.length === 6) return 1;
+    if (hex.length === 4 || hex.length === 8) {
+      const alpha = Number.parseInt(hex.length === 4 ? (hex[3] ?? '') : hex.slice(6, 8), 16);
+      return Number.isNaN(alpha) ? null : alpha / (hex.length === 4 ? 15 : 255);
+    }
+    return null;
+  }
+  const body = /^rgba?\(([^()]*)\)$/u.exec(value)?.[1]?.trim();
+  if (!body) return null;
+  const comma = body.includes(',');
+  const parts = body.split(comma ? /\s*,\s*/u : /\s*\/\s*/u);
+  const channels = comma ? parts.slice(0, 3) : (parts[0] ?? '').trim().split(/\s+/u);
+  const valid = (token: string) => /^[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?%?$/u.test(token);
+  if (parts.length > (comma ? 4 : 2) || channels.length !== 3 || !channels.every(valid)) return null;
+  const alphaToken = parts[comma ? 3 : 1];
+  if (alphaToken === undefined) return 1;
+  if (!valid(alphaToken)) return null;
+  const percent = alphaToken.endsWith('%');
+  const numeric = Number(percent ? alphaToken.slice(0, -1) : alphaToken);
+  if (!Number.isFinite(numeric)) return null;
+  return Math.min(1, Math.max(0, percent ? numeric / 100 : numeric));
+}
+
+export function isTransparentCssColor(color: string | null | undefined): boolean {
+  const alpha = cssColorAlpha(color);
+  return alpha !== null && alpha <= 0;
+}
+
+export function hasVisibleCssColor(color: string | null | undefined): boolean {
+  const alpha = cssColorAlpha(color);
+  return alpha !== null && alpha > 0;
 }
 
 function sameHoverRect(left: HoverVisualSample['rect'], right: HoverVisualSample['rect']): boolean {
@@ -127,6 +168,8 @@ interface NodeList<T> extends Iterable<T> {
   readonly [index: number]: T;
 }
 interface Style {
+  readonly backgroundColor: string;
+  readonly color: string;
   readonly display: string;
   readonly visibility: string;
   readonly opacity: string;
@@ -136,6 +179,18 @@ interface Style {
   readonly lineHeight: string;
   readonly overflowX: string;
   readonly overflowY: string;
+  readonly transitionDuration: string;
+  readonly animationDuration: string;
+  readonly borderTopWidth: string;
+  readonly borderTopStyle: string;
+  readonly borderTopColor: string;
+  readonly borderLeftWidth: string;
+  readonly borderLeftStyle: string;
+  readonly borderLeftColor: string;
+  readonly outlineColor: string;
+  readonly outlineStyle: string;
+  readonly outlineWidth: string;
+  readonly textDecorationLine: string;
 }
 
 interface ElementLike {
@@ -181,11 +236,12 @@ interface WindowLike {
   readonly innerWidth: number;
   readonly innerHeight: number;
   requestAnimationFrame(callback: (time: number) => void): number;
+  matchMedia(query: string): { readonly matches: boolean };
 }
 
 declare const document: DocumentLike;
 declare const window: WindowLike;
-declare function getComputedStyle(element: ElementLike): Style;
+declare function getComputedStyle(element: ElementLike, pseudoElement?: string): Style;
 declare const Event: { new (type: string, init?: { readonly bubbles?: boolean }): DispatchEventLike };
 
 interface Hit {
@@ -227,11 +283,22 @@ interface NumericDescriptionState {
 }
 
 const ADVANCED_TOGGLE = '[aria-controls="dsh-reach-advanced"]';
-const CLOUD_SWITCH = '[data-field="cloudFetchEnabled"] [role="switch"]';
+const ANYSEARCH_SWITCH = '[data-service-row="anysearch"] [role="switch"]';
+const ANYSEARCH_FETCH_SWITCH = '[data-field="anysearchFetchEnabled"] [role="switch"]';
 const CLEAN_SWITCH = '[data-field="anysearchCleanContent"] [role="switch"]';
-const FETCH_TRIGGER = '[data-field="fetchMode"] .dshws-field-control button';
+const FETCH_POLICY = '[data-card="quick"] [data-fetch-policy]';
+const FETCH_TRIGGER = '[data-card="quick"] [data-field="fetchMode"] :is(.dshws-fetch-control, .dshws-field-control) button';
 const FOOTER = '.dshws-page > div > :last-child:has(> button)';
+const INTENT_ROUTING_SWITCH = '#dsh-reach-advanced-panel-search [data-field="intentRouting"] [role="switch"]';
+const LEGACY_CLOUD_FIELD = '[data-field="cloudFetchEnabled"]';
 const SAVE_BUTTON = `${FOOTER} > button`;
+const NETWORK_TRIGGER = '[data-field="firecrawlNetworkMode"] .dshws-field-control button';
+
+function overlapArea(left: Rect, right: Rect): number {
+  const width = Math.min(left.left + left.width, right.left + right.width) - Math.max(left.left, right.left);
+  const height = Math.min(left.top + left.height, right.top + right.height) - Math.max(left.top, right.top);
+  return width > 0 && height > 0 ? width * height : 0;
+}
 
 function brief(hit: Hit | null): Record<string, unknown> | null {
   if (hit === null) return null;
@@ -531,6 +598,340 @@ async function keyboardRestore(page: BehaviorPage, selector: string, expected: s
   return waitChecked(page, selector, expected);
 }
 
+async function waitServiceDetail(page: BehaviorPage, id: string, failures: string[]): Promise<boolean> {
+  const visible = await timed(() =>
+    page.waitForFunction(
+      (serviceId) => {
+        const detail = document.querySelector(`[data-service-detail="${serviceId}"]`);
+        if (detail === null) return false;
+        const rect = detail.getBoundingClientRect();
+        const style = getComputedStyle(detail);
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.display !== 'none' &&
+          style.visibility !== 'hidden' &&
+          detail.closest('[inert]') === null
+        );
+      },
+      id,
+      { timeout: 4000 },
+    ),
+  );
+  if (!visible) failures.push(`service detail ${id} did not become visible`);
+  return visible;
+}
+
+async function ensureServiceAdvanced(page: BehaviorPage, id: string, failures: string[]): Promise<boolean> {
+  const toggle = `[data-service-advanced-toggle="${id}"]`;
+  const panel = `[data-service-advanced-panel="${id}"]`;
+  const expanded = await page.evaluate((selector) => document.querySelector(selector)?.getAttribute('aria-expanded') === 'true', toggle);
+  if (!expanded && (await clickSelector(page, toggle, `service ${id} advanced toggle`, failures)) === null) return false;
+  const opened = await timed(() =>
+    page.waitForFunction(
+      (panelSelector) => {
+        const node = document.querySelector(panelSelector);
+        if (node === null) return false;
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return (
+          node.getAttribute('data-open') === 'true' &&
+          !node.hasAttribute('inert') &&
+          !node.hasAttribute('aria-hidden') &&
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.visibility === 'visible' &&
+          node.getAnimations({ subtree: true }).every((animation) => animation.playState !== 'running')
+        );
+      },
+      panel,
+      { timeout: 5000 },
+    ),
+  );
+  if (!opened) failures.push(`service ${id} advanced did not settle open`);
+  return opened;
+}
+
+async function collapseServiceAdvanced(
+  page: BehaviorPage,
+  id: string,
+  failures: string[],
+  observations: Record<string, unknown>[],
+): Promise<void> {
+  const toggle = `[data-service-advanced-toggle="${id}"]`;
+  const panel = `[data-service-advanced-panel="${id}"]`;
+  const expanded = await page.evaluate((selector) => document.querySelector(selector)?.getAttribute('aria-expanded') === 'true', toggle);
+  if (expanded) await clickSelector(page, toggle, `service ${id} advanced collapse`, failures);
+  const settled = await timed(() =>
+    page.waitForFunction(
+      (panelSelector) => {
+        const node = document.querySelector(panelSelector);
+        if (node === null) return false;
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return (
+          node.getAttribute('data-open') === 'false' &&
+          node.hasAttribute('inert') &&
+          node.getAttribute('aria-hidden') === 'true' &&
+          rect.height === 0 &&
+          style.visibility === 'hidden' &&
+          node.getAnimations({ subtree: true }).every((animation) => animation.playState !== 'running')
+        );
+      },
+      panel,
+      { timeout: 5000 },
+    ),
+  );
+  const collapsed = await page.evaluate((panelSelector) => {
+    const node = document.querySelector(panelSelector);
+    if (node === null) return null;
+    const inner = node.querySelector('.dshws-subgroup-inner');
+    const visibleMenus = [...document.querySelectorAll('[role="menuitem"]')].filter((menu) => {
+      const style = getComputedStyle(menu);
+      const rect = menu.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+    }).length;
+    return {
+      open: node.getAttribute('data-open'),
+      inert: node.hasAttribute('inert'),
+      ariaHidden: node.getAttribute('aria-hidden'),
+      height: node.getBoundingClientRect().height,
+      visibility: getComputedStyle(node).visibility,
+      overflow: inner === null ? null : getComputedStyle(inner).overflowX,
+      menus: visibleMenus,
+    };
+  }, panel);
+  observations.push({ name: 'service-advanced-collapsed', service: id, settled, collapsed });
+  if (
+    !settled ||
+    collapsed === null ||
+    collapsed.open !== 'false' ||
+    !collapsed.inert ||
+    collapsed.ariaHidden !== 'true' ||
+    collapsed.height !== 0 ||
+    collapsed.visibility !== 'hidden' ||
+    collapsed.overflow !== 'hidden' ||
+    collapsed.menus !== 0
+  ) {
+    failures.push(`collapsed service advanced container still exposes content: ${JSON.stringify({ id, settled, collapsed })}`);
+  }
+}
+
+async function exerciseServiceNetworkMenu(
+  page: BehaviorPage,
+  scope: string,
+  failures: string[],
+  observations: Record<string, unknown>[],
+): Promise<boolean> {
+  const trigger = await clickSelector(page, NETWORK_TRIGGER, `${scope} network mode trigger`, failures);
+  if (trigger === null) return false;
+  const original = trigger.label;
+  if (!(await waitMenus(page, 3))) {
+    const labels = (await menuItems(page)).map((item) => item.label);
+    failures.push(`${scope} network mode menu expected 3 visible options, got ${JSON.stringify(labels)}`);
+    await page.keyboard.press('Escape');
+    await waitMenus(page, 0);
+    return false;
+  }
+  await frames(page);
+  const items = await menuItems(page);
+  observations.push({ name: `${scope}-network-menu`, original, labels: items.map((item) => item.label) });
+  if (items.length !== 3)
+    failures.push(`${scope} network mode menu expected 3 options, got ${JSON.stringify(items.map((item) => item.label))}`);
+  const target = items.find((item) => item.label !== original) ?? null;
+  if (target === null) {
+    failures.push(`${scope} network mode menu has no non-current option after ${JSON.stringify(original)}`);
+    await page.keyboard.press('Escape');
+    await waitMenus(page, 0);
+    return false;
+  }
+  if (!clickable(target) || target.clippers.length > 0) {
+    failures.push(`${scope} network menu option ${JSON.stringify(target.label)} is not usable ${JSON.stringify(brief(target))}`);
+    await page.keyboard.press('Escape');
+    await waitMenus(page, 0);
+    return false;
+  }
+  await page.mouse.click(target.center.x, target.center.y);
+  const closed = await waitMenus(page, 0);
+  const selected = await inspectOne(page, NETWORK_TRIGGER);
+  observations.push({
+    name: `${scope}-network-selected`,
+    expected: target.label,
+    actual: selected?.label ?? null,
+    closed,
+  });
+  const selectedTarget = closed && selected?.label === target.label;
+  if (!selectedTarget) {
+    failures.push(
+      `${scope} network mode pointer selection failed: expected=${JSON.stringify(target.label)} actual=${JSON.stringify(selected?.label ?? null)} closed=${closed}`,
+    );
+    if (!closed) {
+      await page.keyboard.press('Escape');
+      if (!(await waitMenus(page, 0))) return false;
+    }
+    if (selected?.label === original) return false;
+  }
+  const reopened = await clickSelector(page, NETWORK_TRIGGER, `${scope} network mode restore trigger`, failures);
+  if (reopened === null || !(await waitMenus(page, 3))) {
+    failures.push(`${scope} network mode menu did not reopen to restore ${JSON.stringify(original)}`);
+    await page.keyboard.press('Escape');
+    await waitMenus(page, 0);
+    return false;
+  }
+  await frames(page);
+  const restoreItem = (await menuItems(page)).find((item) => item.label === original) ?? null;
+  if (restoreItem === null || !clickable(restoreItem) || restoreItem.clippers.length > 0) {
+    failures.push(`${scope} network restore option ${JSON.stringify(original)} is not usable ${JSON.stringify(brief(restoreItem))}`);
+    await page.keyboard.press('Escape');
+    await waitMenus(page, 0);
+    return false;
+  }
+  await page.mouse.click(restoreItem.center.x, restoreItem.center.y);
+  const restoreClosed = await waitMenus(page, 0);
+  const restored = await inspectOne(page, NETWORK_TRIGGER);
+  observations.push({
+    name: `${scope}-network-restored`,
+    expected: original,
+    actual: restored?.label ?? null,
+    closed: restoreClosed,
+  });
+  if (!restoreClosed || restored?.label !== original) {
+    failures.push(
+      `${scope} network mode restore failed: expected=${JSON.stringify(original)} actual=${JSON.stringify(restored?.label ?? null)} closed=${restoreClosed}`,
+    );
+    if (!restoreClosed) await page.keyboard.press('Escape');
+    return false;
+  }
+  return selectedTarget;
+}
+
+async function checkNarrowOverflow(
+  page: BehaviorPage,
+  scope: string,
+  failures: string[],
+  observations: Record<string, unknown>[],
+): Promise<void> {
+  const geometry = await page.evaluate(() => {
+    const root = document.querySelector('[data-page="settings"]');
+    if (root === null) return null;
+    const html = document.querySelector('html');
+    const body = document.querySelector('body');
+    let scroller = root.parentElement;
+    while (scroller !== null) {
+      const style = getComputedStyle(scroller);
+      if (['auto', 'scroll'].includes(style.overflowX) || ['auto', 'scroll'].includes(style.overflowY)) break;
+      scroller = scroller.parentElement;
+    }
+    const rect = root.getBoundingClientRect();
+    return {
+      viewport: window.innerWidth,
+      root: {
+        left: rect.left,
+        right: rect.left + rect.width,
+        width: rect.width,
+        scrollWidth: root.scrollWidth,
+        clientWidth: root.clientWidth,
+      },
+      bodyScrollWidth: body?.scrollWidth ?? null,
+      htmlScrollWidth: html?.scrollWidth ?? null,
+      scroller:
+        scroller === null
+          ? null
+          : {
+              scrollWidth: scroller.scrollWidth,
+              clientWidth: scroller.clientWidth,
+              className: String(scroller.className),
+            },
+    };
+  });
+  observations.push({ name: `${scope}-narrow-overflow`, ...geometry });
+  if (geometry === null) {
+    failures.push(`${scope} narrow overflow could not measure the settings root`);
+    return;
+  }
+  if (geometry.viewport !== 390) failures.push(`${scope} narrow viewport expected 390 actual ${geometry.viewport}`);
+  if (geometry.root.left < -0.5 || geometry.root.right > geometry.viewport + 0.5) {
+    failures.push(`${scope} settings root exceeds narrow viewport: ${JSON.stringify(geometry.root)} viewport=${geometry.viewport}`);
+  }
+  if (geometry.root.scrollWidth > geometry.root.clientWidth + 1) {
+    failures.push(
+      `${scope} settings root scrolls horizontally: scrollWidth=${geometry.root.scrollWidth} clientWidth=${geometry.root.clientWidth}`,
+    );
+  }
+  if (geometry.bodyScrollWidth === null || geometry.bodyScrollWidth > geometry.viewport + 0.5) {
+    failures.push(
+      `${scope} body overflows narrow viewport: bodyScrollWidth=${String(geometry.bodyScrollWidth)} viewport=${geometry.viewport}`,
+    );
+  }
+  if (geometry.htmlScrollWidth === null || geometry.htmlScrollWidth > geometry.viewport + 0.5) {
+    failures.push(
+      `${scope} document overflows narrow viewport: htmlScrollWidth=${String(geometry.htmlScrollWidth)} viewport=${geometry.viewport}`,
+    );
+  }
+  if (geometry.scroller === null || geometry.scroller.scrollWidth > geometry.scroller.clientWidth + 1) {
+    failures.push(`${scope} scroll container overflows narrow viewport: ${JSON.stringify(geometry.scroller)}`);
+  }
+}
+
+async function replaceInputValue(page: BehaviorPage, selector: string, value: string, failures: string[]): Promise<boolean> {
+  if (!(await scroll(page, selector))) {
+    failures.push(`input ${selector} could not be scrolled into view`);
+    return false;
+  }
+  if (!(await focusSelector(page, selector))) {
+    failures.push(`input ${selector} is not keyboard-focusable`);
+    return false;
+  }
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type(value);
+  const updated = await timed(() =>
+    page.waitForFunction(
+      ({ targetSelector, wanted }) => document.querySelector(targetSelector)?.value === wanted,
+      { targetSelector: selector, wanted: value },
+      { timeout: 2000 },
+    ),
+  );
+  if (!updated) {
+    failures.push(`input ${selector} did not accept ${JSON.stringify(value)}`);
+    return false;
+  }
+  return true;
+}
+
+async function resetFieldDraft(page: BehaviorPage, field: string, failures: string[]): Promise<boolean> {
+  if (!(await scroll(page, `[data-field="${field}"]`))) {
+    failures.push(`field ${field} could not be scrolled into view for reset`);
+    return false;
+  }
+  const buttons = await inspect(page, `[data-field="${field}"] button`);
+  const reset = buttons.find((hit) => hit.label === '撤销' || hit.label === 'Undo') ?? null;
+  if (reset === null) {
+    failures.push(`reset control for ${field} is missing`);
+    return false;
+  }
+  if (!(await safeClick(page, reset, `${field} reset`, failures))) return false;
+  const cleared = await timed(() =>
+    page.waitForFunction(
+      (selector) =>
+        [...document.querySelectorAll(selector)].every((button) => {
+          const label = (button.textContent ?? '').trim();
+          return label !== '撤销' && label !== 'Undo';
+        }),
+      `[data-field="${field}"] button`,
+      { timeout: 2000 },
+    ),
+  );
+  if (!cleared) failures.push(`reset control for ${field} did not clear its draft`);
+  return cleared;
+}
+
+async function fieldInvalid(page: BehaviorPage, field: string): Promise<boolean | null> {
+  return page.evaluate((key) => {
+    const input = document.querySelector(`[data-field="${key}"] input`);
+    return input === null ? null : input.getAttribute('aria-invalid') === 'true';
+  }, field);
+}
+
 async function ensureAdvanced(page: BehaviorPage, failures: string[]): Promise<boolean> {
   const state = await page.evaluate(() => {
     const toggle = document.querySelector('[data-page="settings"]')?.querySelector('[aria-controls="dsh-reach-advanced"]') ?? null;
@@ -613,8 +1014,10 @@ async function selectSearchMode(page: BehaviorPage, mode: string, failures: stri
 }
 
 async function openFetchMenu(page: BehaviorPage, failures: string[]): Promise<boolean> {
-  if (!(await ensureAdvanced(page, failures)) || !(await ensureCard(page, 'fetch', failures))) return false;
-  await scroll(page, FETCH_TRIGGER);
+  if (!(await scroll(page, FETCH_TRIGGER))) {
+    failures.push('fetch mode trigger could not be scrolled into view');
+    return false;
+  }
   if (!(await focusSelector(page, FETCH_TRIGGER))) {
     failures.push('fetch mode trigger is not keyboard-focusable');
     return false;
@@ -1615,9 +2018,6 @@ export async function checkFetchModeMenuAccess(page: BehaviorPage): Promise<UiBe
   const failures: string[] = [];
   const observations: Record<string, unknown>[] = [];
   await ready(page);
-  if (!(await ensureAdvanced(page, failures)) || !(await ensureCard(page, 'fetch', failures))) {
-    return done('fetch-mode-menu-access', failures, observations);
-  }
   const trigger = await clickSelector(page, FETCH_TRIGGER, 'fetch mode trigger', failures);
   if (trigger === null) return done('fetch-mode-menu-access', failures, observations);
   if (!(await waitMenus(page, 2))) {
@@ -1681,29 +2081,162 @@ export async function checkFetchModeMenuAccess(page: BehaviorPage): Promise<UiBe
       if (!restoreClosed) await page.keyboard.press('Escape');
     }
   }
+  await collapseAdvanced(page, failures, observations);
+  const serviceChoice = await clickSelector(page, '[data-service-choice="firecrawl"]', 'Firecrawl service choice', failures);
+  if (serviceChoice !== null && (await waitServiceDetail(page, 'firecrawl', failures))) {
+    if (await ensureServiceAdvanced(page, 'firecrawl', failures)) {
+      await exerciseServiceNetworkMenu(page, 'desktop', failures, observations);
+      await collapseServiceAdvanced(page, 'firecrawl', failures, observations);
+      if (await ensureServiceAdvanced(page, 'firecrawl', failures)) {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await frames(page, 2);
+        await exerciseServiceNetworkMenu(page, 'narrow-390', failures, observations);
+        await checkNarrowOverflow(page, 'narrow-390', failures, observations);
+        await collapseServiceAdvanced(page, 'firecrawl', failures, observations);
+      }
+    }
+  }
   return done('fetch-mode-menu-access', failures, observations);
+}
+
+export function fetchPolicyTextReadable(text: string): boolean {
+  return (
+    text.length >= 8 &&
+    /(?:已启用|enabled)/iu.test(text) &&
+    /(?:公开|public|URL|网址)/iu.test(text) &&
+    /(?:服务|service)/iu.test(text) &&
+    /(?:抓取|fetch|read)/iu.test(text) &&
+    !/cloudFetchEnabled|cloudFetchOn|cloudFetchOff/u.test(text)
+  );
+}
+
+export async function inspectFetchPolicy(page: BehaviorPage) {
+  await scroll(page, FETCH_POLICY);
+  return page.evaluate((selector) => {
+    const root = document.querySelector('[data-page="settings"]');
+    const matches = [...(root?.querySelectorAll(selector) ?? [])];
+    const node = matches[0] ?? null;
+    const interactiveSelector = 'button, input, select, textarea, a, [role="button"], [role="switch"], [role="tab"], [role="menuitem"]';
+    if (node === null) {
+      return {
+        count: matches.length,
+        insideQuick: false,
+        visible: false,
+        within: false,
+        interactive: false,
+        text: '',
+        display: null,
+        visibility: null,
+        opacity: null,
+      };
+    }
+    const style = getComputedStyle(node);
+    const rect = node.getBoundingClientRect();
+    const text = (node.textContent ?? '').trim();
+    const insideQuick = node.closest('[data-card="quick"]') !== null;
+    const interactive = node.closest(interactiveSelector) !== null || node.querySelectorAll(interactiveSelector).length > 0;
+    const hiddenAncestor = node.closest('[hidden], [inert], [aria-hidden="true"]') !== null;
+    const visible =
+      !hiddenAncestor &&
+      style.display !== 'none' &&
+      style.visibility === 'visible' &&
+      Number(style.opacity) > 0 &&
+      rect.width > 0 &&
+      rect.height > 0;
+    const within =
+      rect.left >= -0.5 &&
+      rect.top >= -0.5 &&
+      rect.left + rect.width <= window.innerWidth + 0.5 &&
+      rect.top + rect.height <= window.innerHeight + 0.5;
+    return {
+      count: matches.length,
+      insideQuick,
+      visible,
+      within,
+      interactive,
+      text,
+      display: style.display,
+      visibility: style.visibility,
+      opacity: style.opacity,
+    };
+  }, FETCH_POLICY);
+}
+
+export function fetchPolicyReadable(state: Awaited<ReturnType<typeof inspectFetchPolicy>>): boolean {
+  return (
+    state.count === 1 && state.insideQuick && state.visible && state.within && !state.interactive && fetchPolicyTextReadable(state.text)
+  );
 }
 
 export async function checkVisibleControlsAndSaveBar(page: BehaviorPage): Promise<UiBehaviorCheckResult> {
   const failures: string[] = [];
   const observations: Record<string, unknown>[] = [];
   await ready(page);
-  if (!(await scroll(page, CLOUD_SWITCH))) failures.push('cloud switch could not be scrolled into view');
-  const cloud = await inspectOne(page, CLOUD_SWITCH);
-  const cloudToggle = await toggleSwitch(page, CLOUD_SWITCH, 'cloud switch', cloud, failures, observations);
+  const legacy = await page.evaluate(
+    (selector) => ({
+      fields: document.querySelectorAll(selector).length,
+      switches: document.querySelectorAll(`${selector} [role="switch"]`).length,
+    }),
+    LEGACY_CLOUD_FIELD,
+  );
+  observations.push({ name: 'legacy-cloud-removed', ...legacy });
+  if (legacy.fields !== 0 || legacy.switches !== 0) {
+    failures.push(`legacy cloud switch must be absent: fields=${legacy.fields} switches=${legacy.switches}`);
+  }
+  const policy = await inspectFetchPolicy(page);
+  observations.push({ name: 'fetch-policy', ...policy });
+  if (!fetchPolicyReadable(policy)) {
+    failures.push(`fetch policy explanation is missing or not readable: ${JSON.stringify(policy)}`);
+  }
+  const anysearchChoice = await clickSelector(page, '[data-service-choice="anysearch"]', 'AnySearch service choice', failures);
+  if (anysearchChoice !== null) {
+    const present = await timed(() =>
+      page.waitForFunction(
+        ({ fetchSelector, cleanSelector }) => {
+          const root = document.querySelector('[data-page="settings"]');
+          return root?.querySelector(fetchSelector) !== null && root?.querySelector(cleanSelector) !== null;
+        },
+        { fetchSelector: ANYSEARCH_FETCH_SWITCH, cleanSelector: CLEAN_SWITCH },
+        { timeout: 4000 },
+      ),
+    );
+    if (!present) failures.push('AnySearch fetch and clean-content switches did not appear');
+  }
+  if ((await inspectOne(page, ANYSEARCH_FETCH_SWITCH)) === null) failures.push('AnySearch fetch switch is missing');
+  if ((await inspectOne(page, CLEAN_SWITCH)) === null) failures.push('AnySearch clean-content switch is missing');
+  let rowToggle: { readonly original: string | null; readonly changed: boolean } = { original: null, changed: false };
+  let fetchToggle: { readonly original: string | null; readonly changed: boolean } = { original: null, changed: false };
+  let bandToggle: { readonly selector: string; readonly original: string | null; readonly changed: boolean } | null = null;
+  let advancedWasExpanded = false;
+  let advancedAttempted = false;
   try {
-    if ((await inspectOne(page, CLEAN_SWITCH)) === null) {
-      const choice = await clickSelector(page, '[data-service-choice="anysearch"]', 'AnySearch service choice', failures);
-      if (choice !== null) {
-        const present = await timed(() =>
-          page.waitForFunction(
-            (selector) => document.querySelector('[data-page="settings"]')?.querySelector(selector) !== null,
-            CLEAN_SWITCH,
-            { timeout: 4000 },
-          ),
-        );
-        if (!present) failures.push('AnySearch clean-content switch did not appear');
-      }
+    await scroll(page, ANYSEARCH_SWITCH);
+    const rowHit = await inspectOne(page, ANYSEARCH_SWITCH);
+    rowToggle = await toggleSwitch(page, ANYSEARCH_SWITCH, 'AnySearch service switch', rowHit, failures, observations);
+    await scroll(page, ANYSEARCH_FETCH_SWITCH);
+    const fetchHit = await inspectOne(page, ANYSEARCH_FETCH_SWITCH);
+    fetchToggle = await toggleSwitch(page, ANYSEARCH_FETCH_SWITCH, 'AnySearch fetch switch', fetchHit, failures, observations);
+    advancedWasExpanded = await page.evaluate(
+      (selector) => document.querySelector('[data-page="settings"]')?.querySelector(selector)?.getAttribute('aria-expanded') === 'true',
+      ADVANCED_TOGGLE,
+    );
+    advancedAttempted = true;
+    let advancedReady = advancedWasExpanded;
+    if (!advancedReady) advancedReady = await ensureAdvanced(page, failures);
+    if (advancedReady) advancedReady = await ensureCard(page, 'search', failures);
+    const placement = await page.evaluate(
+      ({ quickSelector, advancedSelector }) => ({
+        quick: document.querySelectorAll(quickSelector).length,
+        advanced: document.querySelectorAll(advancedSelector).length,
+      }),
+      {
+        quickSelector: '[data-card="quick"] [data-field="intentRouting"]',
+        advancedSelector: INTENT_ROUTING_SWITCH,
+      },
+    );
+    observations.push({ name: 'intent-routing-placement', ...placement });
+    if (placement.quick !== 0 || placement.advanced !== 1) {
+      failures.push(`intentRouting must remain in advanced search settings: ${JSON.stringify(placement)}`);
     }
     const geometry = await page.evaluate((footerSelector) => {
       const root = document.querySelector('[data-page="settings"]');
@@ -1716,35 +2249,74 @@ export async function checkVisibleControlsAndSaveBar(page: BehaviorPage): Promis
         container = container.parentElement;
       }
       if (container === null) return null;
+      const selected = root.querySelector('[data-service-choice][aria-pressed="true"]');
       return {
         top: container.getBoundingClientRect().top,
         clientHeight: container.clientHeight,
         scrollTop: container.scrollTop,
         maxScrollTop: Math.max(0, container.scrollHeight - container.clientHeight),
         footerHeight: footer.getBoundingClientRect().height,
+        selectedService: selected?.getAttribute('data-service-choice') ?? null,
+        textLength: (root.textContent ?? '').length,
       };
     }, FOOTER);
     if (geometry === null) {
       failures.push('settings scroll container or savebar footer is missing');
     } else {
       const bandCenter = geometry.top + geometry.clientHeight - geometry.footerHeight / 2;
-      const candidates = [
-        { key: 'cloudFetchEnabled', selector: CLOUD_SWITCH, hit: await inspectOne(page, CLOUD_SWITCH) },
-        { key: 'anysearchCleanContent', selector: CLEAN_SWITCH, hit: await inspectOne(page, CLEAN_SWITCH) },
-      ].map(({ key, selector, hit }) => {
+      const serviceRowIds = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-service-row]')]
+          .map((row) => row.getAttribute('data-service-row') ?? '')
+          .filter((id) => id !== ''),
+      );
+      const candidateSpecs: readonly { readonly key: string; readonly selector: string }[] = [
+        { key: 'anysearchFetchEnabled', selector: ANYSEARCH_FETCH_SWITCH },
+        { key: 'anysearchCleanContent', selector: CLEAN_SWITCH },
+        { key: 'serviceRow:anysearch', selector: ANYSEARCH_SWITCH },
+        ...serviceRowIds
+          .filter((id) => id !== 'anysearch')
+          .map((id) => ({
+            key: `serviceRow:${id}`,
+            selector: `[data-service-row="${id.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"] [role="switch"]`,
+          })),
+        ...(advancedReady ? [{ key: 'intentRouting', selector: INTENT_ROUTING_SWITCH }] : []),
+      ];
+      const candidates = [];
+      for (const { key, selector } of candidateSpecs) {
+        const hit = await inspectOne(page, selector);
         const visible =
           hit !== null &&
           !hit.hidden &&
           !hit.inert &&
+          !hit.ariaHidden &&
           hit.display !== 'none' &&
           hit.visibility !== 'hidden' &&
+          Number(hit.opacity) > 0 &&
           hit.rect.width > 0 &&
           hit.rect.height > 0;
-        const scrollTop = visible ? geometry.scrollTop + hit.center.y - bandCenter : 0;
-        return { key, selector, visible, reachable: visible && scrollTop >= 0 && scrollTop <= geometry.maxScrollTop, scrollTop };
+        const scrollTop = visible && hit !== null ? geometry.scrollTop + hit.center.y - bandCenter : 0;
+        candidates.push({
+          key,
+          selector,
+          visible,
+          reachable: visible && scrollTop >= 0 && scrollTop <= geometry.maxScrollTop,
+          scrollTop,
+          centerY: hit?.center.y ?? null,
+          label: hit?.label ?? null,
+          checked: hit?.checked ?? null,
+        });
+      }
+      const chosen = candidates.find((candidate) => candidate.reachable) ?? null;
+      observations.push({
+        name: 'savebar-band',
+        bandCenter,
+        initialScrollTop: geometry.scrollTop,
+        maxScrollTop: geometry.maxScrollTop,
+        selectedService: geometry.selectedService,
+        textLength: geometry.textLength,
+        chosen,
+        candidates,
       });
-      const chosen = candidates[0]?.reachable === true ? candidates[0] : candidates[1]?.reachable === true ? candidates[1] : null;
-      observations.push({ name: 'savebar-band', bandCenter, chosen, candidates });
       if (chosen === null) {
         failures.push(`no anchored switch can naturally reach the historical savebar band ${JSON.stringify(candidates)}`);
       } else {
@@ -1752,7 +2324,23 @@ export async function checkVisibleControlsAndSaveBar(page: BehaviorPage): Promis
         const aligned = await inspectOne(page, chosen.selector);
         const footer = await inspectOne(page, FOOTER, 'document');
         const distance = aligned === null ? null : aligned.center.y - bandCenter;
-        observations.push({ name: 'savebar-band-target', key: chosen.key, distance, target: brief(aligned), footer: brief(footer) });
+        const overlap = aligned === null || footer === null ? null : overlapArea(aligned.rect, footer.rect);
+        observations.push({
+          name: 'savebar-band-target',
+          key: chosen.key,
+          distance,
+          overlap,
+          target: brief(aligned),
+          footer: brief(footer),
+        });
+        if (footer === null || footer.rect.width <= 0 || footer.rect.height <= 0) {
+          failures.push(`savebar footer is not measurable at the aligned band ${JSON.stringify(brief(footer))}`);
+        }
+        if (aligned !== null && footer !== null && overlap !== null && overlap > 0) {
+          failures.push(
+            `savebar footer overlaps ${chosen.key}: target=${JSON.stringify(aligned.rect)} footer=${JSON.stringify(footer.rect)} overlapArea=${overlap}`,
+          );
+        }
         if (aligned === null || distance === null || Math.abs(distance) > 1.5) {
           failures.push(`savebar band target ${chosen.key} is not aligned: distance=${distance}`);
         } else if (!clickable(aligned)) {
@@ -1760,9 +2348,9 @@ export async function checkVisibleControlsAndSaveBar(page: BehaviorPage): Promis
             `savebar band target ${chosen.key} is not pointer-operable ${JSON.stringify({ target: brief(aligned), footer: brief(footer), distance })}`,
           );
         } else {
-          const bandToggle = await toggleSwitch(page, chosen.selector, `savebar band ${chosen.key}`, aligned, failures, observations);
-          if (bandToggle.changed && bandToggle.original !== null) {
-            await restoreSwitch(page, chosen.selector, bandToggle.original, `savebar band ${chosen.key}`, failures, observations);
+          const bandResult = await toggleSwitch(page, chosen.selector, `savebar band ${chosen.key}`, aligned, failures, observations);
+          if (bandResult.changed && bandResult.original !== null) {
+            bandToggle = { selector: chosen.selector, original: bandResult.original, changed: true };
           }
         }
       }
@@ -1779,23 +2367,161 @@ export async function checkVisibleControlsAndSaveBar(page: BehaviorPage): Promis
           }, SAVE_BUTTON)
         : false;
     observations.push({ name: 'savebar-end', save: brief(save), focusable });
-    const needsCloudRestore = cloudToggle.changed && cloudToggle.original !== null;
-    if (save === null || !save.within || !save.hitOwn || (needsCloudRestore && (!focusable || save.disabled))) {
+    const needsRestore =
+      (rowToggle.changed && rowToggle.original !== null) ||
+      (fetchToggle.changed && fetchToggle.original !== null) ||
+      (bandToggle !== null && bandToggle.changed && bandToggle.original !== null);
+    if (save === null || !save.within || !save.hitOwn || (needsRestore && (!focusable || save.disabled))) {
       failures.push(`save button is not reachable at document end ${JSON.stringify({ save: brief(save), focusable })}`);
     }
   } finally {
-    if (cloudToggle.changed && cloudToggle.original !== null) {
-      if (!(await scroll(page, CLOUD_SWITCH))) failures.push('cloud switch could not be scrolled into view for restore');
-      await restoreSwitch(page, CLOUD_SWITCH, cloudToggle.original, 'cloud switch', failures, observations);
+    const restoreTracked = async (selector: string, original: string, label: string): Promise<void> => {
+      if (!(await scroll(page, selector))) failures.push(`${label} could not be scrolled into view for restore`);
+      await restoreSwitch(page, selector, original, label, failures, observations);
+    };
+    if (bandToggle !== null && bandToggle.original !== null) {
+      await restoreTracked(bandToggle.selector, bandToggle.original, 'savebar band switch');
     }
+    if (rowToggle.changed && rowToggle.original !== null) {
+      await restoreTracked(ANYSEARCH_SWITCH, rowToggle.original, 'AnySearch service switch');
+    }
+    if (fetchToggle.changed && fetchToggle.original !== null) {
+      await restoreTracked(ANYSEARCH_FETCH_SWITCH, fetchToggle.original, 'AnySearch fetch switch');
+    }
+    if (advancedAttempted && !advancedWasExpanded) await collapseAdvanced(page, failures, observations);
   }
   return done('visible-controls-savebar', failures, observations);
+}
+
+async function checkFastPrimaryDraft(
+  page: BehaviorPage,
+  qualityFields: readonly string[],
+  failures: string[],
+  observations: Record<string, unknown>[],
+): Promise<void> {
+  if (!(await selectSearchMode(page, 'fast', failures))) return;
+  if (!(await replaceInputValue(page, '[data-field="fastPrimaryProvider"] input', 'keenable', failures))) return;
+  if (await selectSearchMode(page, 'auto', failures)) {
+    await checkFields(
+      page,
+      'search-draft-primary-auto',
+      { visible: ['fastPrimaryProvider'], hidden: [...qualityFields, 'fastMaxFallbacks'] },
+      failures,
+      observations,
+    );
+  }
+  if (await selectSearchMode(page, 'quality', failures)) {
+    await checkFields(
+      page,
+      'search-draft-primary-quality',
+      { visible: [...qualityFields, 'fastPrimaryProvider'], hidden: ['fastMaxFallbacks'] },
+      failures,
+      observations,
+    );
+  }
+  if (await resetFieldDraft(page, 'fastPrimaryProvider', failures)) {
+    await checkFields(
+      page,
+      'search-quality-after-primary-reset',
+      { visible: qualityFields, hidden: ['fastPrimaryProvider', 'fastMaxFallbacks'] },
+      failures,
+      observations,
+    );
+  }
+}
+
+async function checkFastFallbackDraft(
+  page: BehaviorPage,
+  qualityFields: readonly string[],
+  fastFields: readonly string[],
+  failures: string[],
+  observations: Record<string, unknown>[],
+): Promise<void> {
+  if (!(await selectSearchMode(page, 'fast', failures))) return;
+  if (!(await replaceInputValue(page, '[data-field="fastMaxFallbacks"] input', '0', failures))) return;
+  await frames(page);
+  const zeroInvalid = await fieldInvalid(page, 'fastMaxFallbacks');
+  if (zeroInvalid !== false) failures.push(`fastMaxFallbacks 0 should be accepted, aria-invalid=${String(zeroInvalid)}`);
+  if (await selectSearchMode(page, 'auto', failures)) {
+    await checkFields(
+      page,
+      'search-draft-fallback-auto',
+      { visible: ['fastMaxFallbacks'], hidden: [...qualityFields, 'fastPrimaryProvider'] },
+      failures,
+      observations,
+    );
+  }
+  if (await selectSearchMode(page, 'quality', failures)) {
+    await checkFields(
+      page,
+      'search-draft-fallback-quality',
+      { visible: [...qualityFields, 'fastMaxFallbacks'], hidden: ['fastPrimaryProvider'] },
+      failures,
+      observations,
+    );
+  }
+  if (!(await selectSearchMode(page, 'fast', failures))) return;
+  if (await replaceInputValue(page, '[data-field="fastMaxFallbacks"] input', '5', failures)) {
+    await frames(page);
+    const fiveInvalid = await fieldInvalid(page, 'fastMaxFallbacks');
+    if (fiveInvalid !== false) failures.push(`fastMaxFallbacks 5 should be accepted, aria-invalid=${String(fiveInvalid)}`);
+  }
+  if (await replaceInputValue(page, '[data-field="fastMaxFallbacks"] input', '6', failures)) {
+    const sixInvalid = await timed(() =>
+      page.waitForFunction(
+        () => document.querySelector('[data-field="fastMaxFallbacks"] input')?.getAttribute('aria-invalid') === 'true',
+        undefined,
+        { timeout: 2000 },
+      ),
+    );
+    if (!sixInvalid) {
+      failures.push(`fastMaxFallbacks 6 should be invalid, aria-invalid=${String(await fieldInvalid(page, 'fastMaxFallbacks'))}`);
+    }
+  }
+  if (await selectSearchMode(page, 'auto', failures)) {
+    await checkFields(
+      page,
+      'search-draft-invalid-fallback-auto',
+      { visible: ['fastMaxFallbacks'], hidden: [...qualityFields, 'fastPrimaryProvider'] },
+      failures,
+      observations,
+    );
+  }
+  if (await resetFieldDraft(page, 'fastMaxFallbacks', failures)) {
+    await checkFields(
+      page,
+      'search-auto-after-fallback-reset',
+      { visible: [], hidden: [...qualityFields, ...fastFields] },
+      failures,
+      observations,
+    );
+  }
 }
 
 export async function checkHiddenFieldConsistency(page: BehaviorPage): Promise<UiBehaviorCheckResult> {
   const failures: string[] = [];
   const observations: Record<string, unknown>[] = [];
   await ready(page);
+  const motion = await page.evaluate(() => {
+    const root = document.querySelector('[data-page="settings"]');
+    const durations = (node: ElementLike): readonly number[] =>
+      [getComputedStyle(node).transitionDuration, getComputedStyle(node).animationDuration].flatMap((value) =>
+        value
+          .split(',')
+          .map((part) => Number.parseFloat(part.trim()))
+          .filter((duration) => Number.isFinite(duration)),
+      );
+    return {
+      reduced: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      moving:
+        root === null
+          ? -1
+          : [root, ...root.querySelectorAll('*')].filter((node) => durations(node).some((duration) => duration > 0)).length,
+    };
+  });
+  observations.push({ name: 'reduced-motion', ...motion });
+  if (!motion.reduced) failures.push('prefers-reduced-motion reduce is not active during hidden-field checks');
+  if (motion.moving !== 0) failures.push(`reduced motion left ${motion.moving} animated elements`);
   if (!(await ensureAdvanced(page, failures))) return done('hidden-field-consistency', failures, observations);
   const originalSearch = await searchMode(page);
   if (originalSearch === null) failures.push('selected search mode is missing');
@@ -1803,16 +2529,20 @@ export async function checkHiddenFieldConsistency(page: BehaviorPage): Promise<U
   const originalFetch = fetchCard ? ((await inspectOne(page, FETCH_TRIGGER))?.label ?? null) : null;
   if (originalFetch === null) failures.push('selected fetch mode is missing');
 
-  const searchHidden = ['officialDocsEnabled', 'newsFreshnessEnabled', 'qualityMaxEngines', 'qualityExcludedProviders'];
+  const qualityFields = ['officialDocsEnabled', 'newsFreshnessEnabled', 'qualityMaxEngines', 'qualityExcludedProviders'];
+  const fastFields = ['fastPrimaryProvider', 'fastMaxFallbacks'];
   const searchStages: readonly { readonly name: string; readonly mode: string; readonly expect: Expectation }[] = [
-    { name: 'search-auto-1', mode: 'auto', expect: { visible: ['fastMaxFallbacks'], hidden: searchHidden } },
-    { name: 'search-quality', mode: 'quality', expect: { visible: searchHidden, hidden: ['fastMaxFallbacks'] } },
-    { name: 'search-auto-2', mode: 'auto', expect: { visible: ['fastMaxFallbacks'], hidden: searchHidden } },
+    { name: 'search-auto-1', mode: 'auto', expect: { visible: [], hidden: [...qualityFields, ...fastFields] } },
+    { name: 'search-fast', mode: 'fast', expect: { visible: fastFields, hidden: qualityFields } },
+    { name: 'search-quality', mode: 'quality', expect: { visible: qualityFields, hidden: fastFields } },
+    { name: 'search-auto-2', mode: 'auto', expect: { visible: [], hidden: [...qualityFields, ...fastFields] } },
   ];
   if (await ensureCard(page, 'search', failures)) {
     for (const stage of searchStages) {
       if (await selectSearchMode(page, stage.mode, failures)) await checkFields(page, stage.name, stage.expect, failures, observations);
     }
+    await checkFastPrimaryDraft(page, qualityFields, failures, observations);
+    await checkFastFallbackDraft(page, qualityFields, fastFields, failures, observations);
   }
 
   const labels = await fetchLabels(page, failures);
@@ -1887,4 +2617,219 @@ export async function checkHiddenFieldConsistency(page: BehaviorPage): Promise<U
   if (originalFetch !== null) await selectFetchMode(page, originalFetch, failures, observations);
   await collapseAdvanced(page, failures, observations);
   return done('hidden-field-consistency', failures, observations);
+}
+
+export async function checkForcedColorsHost(page: BehaviorPage): Promise<UiBehaviorCheckResult> {
+  const failures: string[] = [];
+  const observations: Record<string, unknown>[] = [];
+  await ready(page);
+  const forcedActive = await page.evaluate(() => window.matchMedia('(forced-colors: active)').matches);
+  observations.push({ name: 'forced-colors-media', active: forcedActive });
+  if (!forcedActive) failures.push('forced-colors media query is not active');
+  const baseline = await page.evaluate((serviceSelector) => {
+    const root = document.querySelector('[data-page="settings"]');
+    if (root === null) return null;
+    const primary = root.querySelector('.dshws-primary');
+    const workspace = root.querySelector('.dshws-workspace');
+    const detail = root.querySelector('[data-service-detail]');
+    const selectedTab = root.querySelector('[data-field="searchMode"] [role="tab"][aria-selected="true"]');
+    const selectedService = root.querySelector('.dshws-service-row-selected .dshws-service-select');
+    const selectedServiceName = root.querySelector('.dshws-service-row-selected .dshws-service-name');
+    const anysearchSwitch = root.querySelector(serviceSelector);
+    const anysearchThumb = anysearchSwitch?.querySelector('span') ?? null;
+    const read = (node: ElementLike | null, pseudo?: string) => {
+      if (node === null) return null;
+      const style = getComputedStyle(node, pseudo);
+      return {
+        backgroundColor: style.backgroundColor,
+        color: style.color,
+        borderTopWidth: style.borderTopWidth,
+        borderTopStyle: style.borderTopStyle,
+        borderTopColor: style.borderTopColor,
+        borderLeftWidth: style.borderLeftWidth,
+        borderLeftStyle: style.borderLeftStyle,
+        borderLeftColor: style.borderLeftColor,
+        outlineColor: style.outlineColor,
+        outlineStyle: style.outlineStyle,
+        outlineWidth: style.outlineWidth,
+        textDecorationLine: style.textDecorationLine,
+      };
+    };
+    return {
+      primary: read(primary),
+      workspace: read(workspace),
+      detail: read(detail),
+      selectedTab: read(selectedTab),
+      selectedTabAfter: read(selectedTab, '::after'),
+      selectedService: read(selectedService),
+      selectedServiceBefore: read(selectedService, '::before'),
+      selectedServiceName: read(selectedServiceName),
+      anysearchSwitch: read(anysearchSwitch),
+      anysearchThumb: read(anysearchThumb),
+      anysearchChecked: anysearchSwitch?.getAttribute('aria-checked') ?? null,
+    };
+  }, ANYSEARCH_SWITCH);
+  observations.push({ name: 'forced-colors-baseline', ...baseline });
+  if (baseline === null) {
+    failures.push('settings root is missing under forced colors');
+    return done('forced-colors-accessibility', failures, observations);
+  }
+  const primaryBorder = baseline.primary;
+  if (primaryBorder === null || primaryBorder.borderTopStyle !== 'solid' || !(Number.parseFloat(primaryBorder.borderTopWidth) > 0)) {
+    failures.push(`primary surface border is missing under forced colors: ${JSON.stringify(primaryBorder)}`);
+  }
+  const canvasText = primaryBorder?.borderTopColor ?? null;
+  const workspaceBorder = baseline.workspace;
+  if (
+    workspaceBorder === null ||
+    workspaceBorder.borderTopStyle !== 'solid' ||
+    !(Number.parseFloat(workspaceBorder.borderTopWidth) > 0) ||
+    workspaceBorder.borderTopColor !== canvasText
+  ) {
+    failures.push(
+      `workspace border does not resolve to CanvasText under forced colors: ${JSON.stringify({ canvasText, workspaceBorder })}`,
+    );
+  }
+  const detailBorder = baseline.detail;
+  if (
+    detailBorder === null ||
+    detailBorder.borderLeftStyle !== 'solid' ||
+    !(Number.parseFloat(detailBorder.borderLeftWidth) > 0) ||
+    detailBorder.borderLeftColor !== canvasText
+  ) {
+    failures.push(`detail border does not resolve to CanvasText under forced colors: ${JSON.stringify({ canvasText, detailBorder })}`);
+  }
+  const highlight = baseline.selectedTabAfter?.backgroundColor ?? null;
+  if (!hasVisibleCssColor(highlight)) {
+    failures.push(`selected search tab marker is transparent under forced colors: ${JSON.stringify(baseline.selectedTabAfter)}`);
+  }
+  if (!(baseline.selectedTab?.textDecorationLine ?? '').includes('underline')) {
+    failures.push(`selected search tab is not underlined under forced colors: ${JSON.stringify(baseline.selectedTab)}`);
+  }
+  const selectedServiceBackground = baseline.selectedService?.backgroundColor ?? null;
+  if (!isTransparentCssColor(selectedServiceBackground)) {
+    failures.push(`selected service background is not transparent under forced colors: ${JSON.stringify(baseline.selectedService)}`);
+  }
+  const selectedServiceMarker = baseline.selectedServiceBefore?.backgroundColor ?? null;
+  if (!hasVisibleCssColor(selectedServiceMarker) || selectedServiceMarker !== highlight) {
+    failures.push(
+      `selected service marker does not resolve to Highlight under forced colors: ${JSON.stringify({ highlight, selectedServiceMarker })}`,
+    );
+  }
+  const selectedServiceName = baseline.selectedServiceName;
+  if (
+    selectedServiceName === null ||
+    selectedServiceName.color !== canvasText ||
+    !selectedServiceName.textDecorationLine.includes('underline')
+  ) {
+    failures.push(
+      `selected service name lacks CanvasText underline under forced colors: ${JSON.stringify({ canvasText, selectedServiceName })}`,
+    );
+  }
+  const anysearchSwitch = baseline.anysearchSwitch;
+  if (
+    anysearchSwitch === null ||
+    anysearchSwitch.borderTopStyle !== 'solid' ||
+    !(Number.parseFloat(anysearchSwitch.borderTopWidth) > 0) ||
+    anysearchSwitch.borderTopColor !== canvasText
+  ) {
+    failures.push(
+      `AnySearch switch border does not resolve to CanvasText under forced colors: ${JSON.stringify({ canvasText, anysearchSwitch })}`,
+    );
+  }
+  if (!hasVisibleCssColor(baseline.anysearchThumb?.backgroundColor)) {
+    failures.push(`AnySearch switch thumb is not visible under forced colors: ${JSON.stringify(baseline.anysearchThumb)}`);
+  }
+  if (baseline.anysearchChecked !== 'true' && baseline.anysearchChecked !== 'false') {
+    failures.push(`AnySearch switch state is invalid under forced colors: ${JSON.stringify(baseline.anysearchChecked)}`);
+  }
+  if (await ensureAdvanced(page, failures)) {
+    const advanced = await page.evaluate(() => {
+      const node = document.querySelector('[data-page="settings"]')?.querySelector('.dshws-global-advanced-inner') ?? null;
+      if (node === null) return null;
+      const style = getComputedStyle(node);
+      return {
+        borderTopWidth: style.borderTopWidth,
+        borderTopStyle: style.borderTopStyle,
+        borderTopColor: style.borderTopColor,
+      };
+    });
+    observations.push({ name: 'forced-colors-advanced-border', advanced });
+    if (
+      advanced === null ||
+      advanced.borderTopStyle !== 'solid' ||
+      !(Number.parseFloat(advanced.borderTopWidth) > 0) ||
+      advanced.borderTopColor !== canvasText
+    ) {
+      failures.push(
+        `global advanced border does not resolve to CanvasText under forced colors: ${JSON.stringify({ canvasText, advanced })}`,
+      );
+    }
+  }
+  const focusSelectorText = '.dshws-global-advanced-toggle';
+  if (!(await focusSelector(page, focusSelectorText))) {
+    failures.push('forced-colors focus target is not keyboard-focusable');
+  } else {
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    const focused = await page.evaluate((selector) => {
+      const target = document.querySelector('[data-page="settings"]')?.querySelector(selector) ?? null;
+      const active = document.activeElement;
+      if (target === null || active === null || active !== target) {
+        return { active: active === null ? null : active.tagName, outlineStyle: null, outlineWidth: null, outlineColor: null };
+      }
+      const style = getComputedStyle(active);
+      return {
+        active: active.tagName,
+        outlineStyle: style.outlineStyle,
+        outlineWidth: style.outlineWidth,
+        outlineColor: style.outlineColor,
+      };
+    }, focusSelectorText);
+    observations.push({ name: 'forced-colors-focus', ...focused });
+    if (focused.outlineStyle !== 'solid' || !(Number.parseFloat(focused.outlineWidth ?? '0') > 0) || focused.outlineColor !== highlight) {
+      failures.push(`focus ring does not resolve to Highlight under forced colors: ${JSON.stringify({ highlight, focused })}`);
+    }
+  }
+  const anysearch = await inspectOne(page, ANYSEARCH_SWITCH);
+  let anysearchToggled = false;
+  if (anysearch === null) {
+    failures.push('AnySearch service switch is missing under forced colors');
+  } else if (anysearch.checked !== 'true') {
+    if ((await clickSelector(page, ANYSEARCH_SWITCH, 'forced-colors AnySearch service switch', failures)) !== null) {
+      if (!(await waitChecked(page, ANYSEARCH_SWITCH, 'true'))) {
+        failures.push('AnySearch service switch did not become checked under forced colors');
+      } else {
+        anysearchToggled = true;
+      }
+    }
+  }
+  const checkedSwitch = await page.evaluate((selector) => {
+    const root = document.querySelector('[data-page="settings"]');
+    const node = root?.querySelector(selector) ?? null;
+    const thumb = node?.querySelector('span') ?? null;
+    const style = node === null ? null : getComputedStyle(node);
+    const thumbStyle = thumb === null ? null : getComputedStyle(thumb);
+    return {
+      checked: node?.getAttribute('aria-checked') ?? null,
+      background: style?.backgroundColor ?? null,
+      thumbBackground: thumbStyle?.backgroundColor ?? null,
+    };
+  }, ANYSEARCH_SWITCH);
+  observations.push({ name: 'forced-colors-checked-switch', ...checkedSwitch });
+  if (checkedSwitch.checked !== 'true' || checkedSwitch.background !== highlight || !hasVisibleCssColor(checkedSwitch.thumbBackground)) {
+    failures.push(
+      `checked switch does not use Highlight/HighlightText under forced colors: ${JSON.stringify({ highlight, checkedSwitch })}`,
+    );
+  }
+  if (anysearchToggled && baseline.anysearchChecked === 'false') {
+    if (!(await scroll(page, ANYSEARCH_SWITCH))) {
+      failures.push('AnySearch service switch could not be scrolled into view for forced-colors restore');
+    }
+    const restored = await clickSelector(page, ANYSEARCH_SWITCH, 'forced-colors AnySearch service restore', failures);
+    if (restored === null || !(await waitChecked(page, ANYSEARCH_SWITCH, 'false'))) {
+      failures.push('AnySearch service switch did not restore under forced colors');
+    }
+  }
+  return done('forced-colors-accessibility', failures, observations);
 }

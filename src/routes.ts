@@ -8,8 +8,6 @@ import {
   PROBE_PAUSED_LOCALLY_MESSAGE,
   serviceLabel,
   serviceRequestFailureMessage,
-  TINYFISH_BALANCE_UNCONFIRMED_MESSAGE,
-  ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE,
 } from './errors.ts';
 import { ProviderRequestError } from './http.ts';
 import { fetchProviderQuota, isValidQuotaSlot, quotaReadingCacheKey, quotaSlotRef, SLOT_QUOTA_PROVIDERS } from './quota.ts';
@@ -158,8 +156,10 @@ function firecrawlAnonymousFailure(
   if (status !== 403 || code !== 'WEB_PROVIDER_ERROR' || detail === undefined || !isSeamError(error)) return undefined;
   if (detail.provider?.trim().toLowerCase() !== 'firecrawl') return undefined;
   if (detail.operation !== 'search' && detail.operation !== 'fetch') return undefined;
+  const source = internalErrorMark(error)?.source;
+  if (source !== 'upstream-network-restriction' && source !== 'anonymous-rejection') return undefined;
   const reason =
-    internalErrorMark(error)?.source === 'upstream-network-restriction'
+    source === 'upstream-network-restriction'
       ? 'the upstream service rejected the anonymous request from a suspected VPN or proxy exit (HTTP 403)'
       : 'the upstream service rejected the anonymous request (HTTP 403)';
   return `Firecrawl ${detail.operation} failed: ${reason}`;
@@ -176,9 +176,7 @@ const SAFE_UNAVAILABLE_MESSAGES: ReadonlySet<string> = new Set([
   'Provider API key is not configured',
   'provider credential is not configured',
   'TinyFish: credential missing',
-  'TinyFish: prepaid balance unavailable',
   PROBE_PAUSED_LOCALLY_MESSAGE,
-  TINYFISH_BALANCE_UNCONFIRMED_MESSAGE,
 ]);
 
 function normalizedTimeoutMessage(error: unknown, providerId: unknown, code: string, service: string): string | undefined {
@@ -211,9 +209,7 @@ function failureMessage(error: unknown, problem: ErrorLike, extra: Record<string
   if (timeout !== undefined) return timeout;
   const message = typeof problem.message === 'string' ? problem.message : '';
   if (code === 'WEB_RATE_LIMITED') {
-    return SAFE_RATE_LIMIT_MESSAGE.test(message) ||
-      message === PROBE_PAUSED_LOCALLY_MESSAGE ||
-      message === ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE
+    return SAFE_RATE_LIMIT_MESSAGE.test(message) || message === PROBE_PAUSED_LOCALLY_MESSAGE
       ? message
       : `${service} rate limited. Try again later.`;
   }

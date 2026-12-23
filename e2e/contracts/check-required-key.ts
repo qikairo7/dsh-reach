@@ -4,6 +4,7 @@ import { Readable } from 'node:stream';
 
 import { PROVIDER_IDS, settingsKeyForProvider } from '../../src/catalog.ts';
 import { classifyFailure, failureStatus } from '../../src/errors.ts';
+import { quotaSlotRef } from '../../src/quota.ts';
 import { SETTINGS_SPEC } from '../../src/settings.ts';
 import { createInvariantRegistry, runChecks, withRecordingFetch } from '../../scripts/gates-lib.ts';
 import {
@@ -64,9 +65,17 @@ const errorStrings = (error: unknown, seen = new WeakSet<object>()): string[] =>
   return strings;
 };
 
-const bearerOf = (init: RequestInit | undefined): string | null => {
-  const value = new Headers(init?.headers).get('authorization');
+const keyHeaderFor = (providerId: string): string =>
+  providerId === 'tinyfish' || providerId === 'keenable' ? 'x-api-key' : 'authorization';
+
+const credentialOf = (providerId: string, init: RequestInit | undefined): string | null => {
+  const value = new Headers(init?.headers).get(keyHeaderFor(providerId));
   return value === null ? null : value.replace(/^Bearer\s+/iu, '');
+};
+
+const presentedCredentialOf = (providerId: string, call: TransportCall): string | null => {
+  const value = call.headers[keyHeaderFor(providerId)];
+  return value === undefined ? null : value.replace(/^Bearer\s+/iu, '');
 };
 
 const successPayload = (providerId: string, count: number): Record<string, unknown> => {
@@ -91,6 +100,16 @@ const successPayload = (providerId: string, count: number): Record<string, unkno
       })),
     };
   }
+  const items = Array.from({ length: count }, (_, index) => ({
+    url: `https://${providerId}.example/${index + 1}`,
+    title: `${providerId} result ${index + 1}`,
+    snippet: 'result snippet',
+    content: 'result snippet',
+    description: 'result snippet',
+  }));
+  if (providerId === 'firecrawl') return { success: true, data: { web: items } };
+  if (providerId === 'anysearch') return { code: 0, data: { results: items } };
+  if (providerId === 'tavily' || providerId === 'keenable') return { results: items };
   return {
     rows: Array.from({ length: count }, (_, index) => ({
       url: `https://cloud.example/${index + 1}`,
@@ -100,13 +119,21 @@ const successPayload = (providerId: string, count: number): Record<string, unkno
   };
 };
 
-const businessCallsOf = (providerId: string, calls: readonly TransportCall[]): TransportCall[] =>
-  calls.filter((call) => {
-    const path = new URL(call.url).pathname;
-    if (providerId === 'tinyfish' && path === '/v1/wallet') return false;
-    if ((providerId === 'zhihu' || providerId === 'zhihu-site') && path === '/api/v1/quota') return false;
-    return true;
-  });
+const fetchSuccessPayload = (providerId: string, url: string, text: string): Record<string, unknown> => {
+  if (providerId === 'tinyfish') {
+    return { results: [{ url, final_url: url, title: 'TinyFish page', text, format: 'markdown' }], errors: [] };
+  }
+  if (providerId === 'firecrawl') return { success: true, data: { markdown: text, metadata: { url, statusCode: 200 } } };
+  if (providerId === 'anysearch') return { code: 0, data: { url, title: 'AnySearch page', content: text } };
+  if (providerId === 'tavily') return { results: [{ url, title: 'Tavily page', raw_content: text }] };
+  if (providerId === 'keenable') return { results: [{ url, title: 'Keenable page', content: text }] };
+  throw new Error(`no fetch payload for ${providerId}`);
+};
+
+const PREFLIGHT_PATHS: ReadonlySet<string> = new Set(['/v1/wallet', '/api/v1/quota', '/v1/usage', '/v1/billing']);
+
+const preflightCallsOf = (calls: readonly TransportCall[]): TransportCall[] =>
+  calls.filter((call) => PREFLIGHT_PATHS.has(new URL(call.url).pathname));
 
 const providerConfig = (providerId: string, reference: string): Record<string, unknown> => {
   const settingsKey = settingsKeyForProvider(providerId);
@@ -118,7 +145,6 @@ const providerConfig = (providerId: string, reference: string): Record<string, u
     enrichEnabled: false,
     officialDocsEnabled: false,
     newsFreshnessEnabled: false,
-    cloudFetchEnabled: true,
     requestTimeoutMs: 1_000,
     searchCacheTtlMs: 0,
     fetchCacheTtlMs: 0,
@@ -147,19 +173,22 @@ const providerConfig = (providerId: string, reference: string): Record<string, u
   return config;
 };
 
-const mountForHealth = (providerId: string, reference: string, keys: ReadonlyMap<string, string>) => {
-  const resolved: string[] = [];
+const mountForHealth = (
+  providerId: string,
+  reference: string,
+  keys: ReadonlyMap<string, string>,
+  overrides: Record<string, unknown> = {},
+) => {
   const host = mountPlugin({
-    config: providerConfig(providerId, reference),
+    config: { ...providerConfig(providerId, reference), ...overrides },
     credentials: {
       resolve: async (name) => {
-        resolved.push(name);
         const value = keys.get(name);
         return value === undefined ? undefined : { value };
       },
     },
   });
-  return { host, resolved };
+  return { host };
 };
 
 const invokeHealth = async (host: ReturnType<typeof mountPlugin>, payload: Record<string, unknown>) => {
@@ -204,10 +233,15 @@ type HealthReply = Awaited<ReturnType<typeof invokeHealth>>;
 
 const expectedPausedMessage =
   'DSH-Reach paused verification after an earlier request failed. No new search or fetch request was sent. Try again later.';
-const expectedZhihuQuotaUnconfirmedMessage =
-  'DSH-Reach could not confirm available free quota for Zhihu. No search request was sent. Check your quota or try again later.';
-const expectedTinyfishBalanceUnconfirmedMessage =
-  'DSH-Reach could not confirm an available TinyFish balance. No search or fetch request was sent. Check your balance or try again later.';
+
+const assertHealthOk = (reply: HealthReply, providerId: string, keySlot: number, label: string): Record<string, unknown> => {
+  assert.equal(reply.status, 200, `${label} health status`);
+  assert.ok(reply.json !== undefined, `${label} health JSON`);
+  assert.equal(reply.json.ok, true, `${label} health succeeds`);
+  assert.equal(reply.json.providerId, providerId, `${label} providerId`);
+  assert.equal(reply.json.keySlot, keySlot, `${label} keySlot`);
+  return reply.json;
+};
 
 const assertHealthMessage = (reply: HealthReply, providerId: string, code: string, message: string, label: string) => {
   assert.equal(reply.status, 200, `${label} health HTTP status`);
@@ -231,6 +265,90 @@ const assertHttpFailure = (reply: HealthReply, providerId: string, code: string,
   assert.equal('keySlot' in reply.json, false, `${label} failure must not claim keySlot`);
 };
 
+const autoFetchOf = (host: ReturnType<typeof mountPlugin>) => {
+  const auto = host.fetch.get('auto');
+  assert.ok(auto?.fetch !== undefined, 'auto fetch must be registered');
+  return auto.fetch.bind(auto);
+};
+
+const autoSearchOf = (host: ReturnType<typeof mountPlugin>) => {
+  const auto = host.search.get('auto');
+  assert.ok(auto?.search !== undefined, 'auto search must be registered');
+  return auto.search.bind(auto);
+};
+
+interface KeyedProviderCase {
+  readonly id: string;
+  readonly searchPath: string;
+  readonly supportsFetch: boolean;
+}
+
+const keyedProviders: readonly KeyedProviderCase[] = [
+  { id: 'tinyfish', searchPath: '/', supportsFetch: true },
+  { id: requiredCloud, searchPath: '/tools/search', supportsFetch: true },
+  { id: 'zhihu', searchPath: '/api/v1/content/global_search', supportsFetch: false },
+  { id: 'zhihu-site', searchPath: '/api/v1/content/zhihu_search', supportsFetch: false },
+  { id: 'keenable', searchPath: '/v1/search', supportsFetch: true },
+  { id: 'tavily', searchPath: '/search', supportsFetch: true },
+  { id: 'firecrawl', searchPath: '/v2/search', supportsFetch: true },
+  { id: 'anysearch', searchPath: '/v1/search', supportsFetch: true },
+];
+
+const requiredKeyProviders: readonly KeyedProviderCase[] = keyedProviders.filter(
+  (provider) => provider.id === 'tinyfish' || provider.id === requiredCloud || provider.id === 'zhihu' || provider.id === 'zhihu-site',
+);
+
+interface PublicProviderCase {
+  readonly id: string;
+  readonly searchPath: string;
+  readonly fetchPath: string;
+  readonly publicSearchPath: string;
+  readonly publicFetchPath: string;
+  readonly keyHeader: string;
+  readonly keyPrefix: string;
+}
+
+const publicProviders: readonly PublicProviderCase[] = [
+  {
+    id: 'anysearch',
+    searchPath: '/v1/search',
+    fetchPath: '/v1/extract',
+    publicSearchPath: '/v1/search',
+    publicFetchPath: '/v1/extract',
+    keyHeader: 'authorization',
+    keyPrefix: 'Bearer ',
+  },
+  {
+    id: 'keenable',
+    searchPath: '/v1/search',
+    fetchPath: '/v1/fetch',
+    publicSearchPath: '/v1/search/public',
+    publicFetchPath: '/v1/fetch/public',
+    keyHeader: 'x-api-key',
+    keyPrefix: '',
+  },
+  {
+    id: 'tavily',
+    searchPath: '/search',
+    fetchPath: '/extract',
+    publicSearchPath: '/search',
+    publicFetchPath: '/extract',
+    keyHeader: 'authorization',
+    keyPrefix: 'Bearer ',
+  },
+  {
+    id: 'firecrawl',
+    searchPath: '/v2/search',
+    fetchPath: '/v2/scrape',
+    publicSearchPath: '/v2/search',
+    publicFetchPath: '/v2/scrape',
+    keyHeader: 'authorization',
+    keyPrefix: 'Bearer ',
+  },
+];
+
+const probePageUrl = 'https://example.com/';
+
 function click(button: FixtureNode | undefined) {
   assert.ok(button?.props.onClick);
   assert.notEqual(button.props.disabled, true);
@@ -240,7 +358,7 @@ function click(button: FixtureNode | undefined) {
 for (const id of services) {
   invariant(`required-key:save:${id}`, async () => {
     const field = `${id}Enabled`;
-    const section = settingsSection({ [field]: false, cloudFetchEnabled: true });
+    const section = settingsSection({ [field]: false });
     let requests = 0;
     const page = await openSettingsPage({
       section,
@@ -259,7 +377,7 @@ for (const id of services) {
     await page.remount();
     const tree = await revealBackend(page, id);
     assert.equal(toggle()?.props['aria-checked'], true);
-    assert.match(textOf(rowOf(tree, id)), /Key to fill/u);
+    assert.match(textOf(rowOf(tree, id)), /Key required/u);
     const detail = findNode(tree, (node) => node.props['data-service-detail'] === id);
     assert.ok(detail);
     const slot = findNode(detail, (node) => node.props['data-secret'] === `${id}:1`);
@@ -272,7 +390,7 @@ for (const id of services) {
     click(toggle());
     const off = await page.settle();
     assert.equal(toggle()?.props['aria-checked'], false);
-    assert.doesNotMatch(textOf(rowOf(off, id)), /Key to fill/u);
+    assert.doesNotMatch(textOf(rowOf(off, id)), /Key required/u);
   });
 }
 
@@ -302,7 +420,6 @@ invariant('required-key:auto', async () => {
           [`${service}Enabled`]: true,
           [`${service}ApiKeyEnv`]: reference,
           zhihuSearchMode: id === 'zhihu-site' ? 'site' : 'global',
-          cloudFetchEnabled: true,
           httpEnabled: false,
           anysearchEnabled: false,
           keenableEnabled: false,
@@ -335,92 +452,77 @@ invariant('required-key:auto', async () => {
 
 invariant('C623', async () => {
   const markers = new Set<string>();
-  const singleTargets: readonly string[] = ['tinyfish', requiredCloud];
-  const rotationTargets: readonly string[] = ['tinyfish', requiredCloud, 'zhihu', 'zhihu-site'];
 
-  for (const providerId of singleTargets) {
+  for (const provider of keyedProviders) {
     const reference = syntheticReference('SINGLE');
     const key = syntheticSecret('SINGLE_KEY', markers);
-    const { host } = mountForHealth(providerId, reference, new Map([[reference, key]]));
+    const { host } = mountForHealth(provider.id, reference, new Map([[reference, key]]));
+    let presented = false;
     const transport = createTransport((url, init) => {
-      const path = new URL(url).pathname;
-      if (providerId === 'tinyfish' && path === '/v1/wallet') {
-        return jsonResponse({ available_balance: 12, currency: 'USD' });
-      }
-      const presented = providerId === 'tinyfish' ? new Headers(init?.headers).get('x-api-key') : bearerOf(init);
-      if (presented !== key) throw new Error('single-key probe presented a different credential');
-      return jsonResponse(successPayload(providerId, 1));
+      assert.equal(new URL(url).pathname, provider.searchPath, `${provider.id} single-key search endpoint`);
+      presented ||= credentialOf(provider.id, init) === key;
+      return jsonResponse(successPayload(provider.id, 1));
     });
-    const reply = await withTransport(transport, () => invokeHealth(host, { providerId, capability: 'search' }));
-    assert.equal(reply.status, 200, `${providerId} single-key health status`);
-    assert.equal(reply.json?.ok, true, `${providerId} single-key health succeeds`);
-    assert.equal(reply.json?.keySlot, 1, `${providerId} single-key health reports slot 1`);
-    assert.equal(businessCallsOf(providerId, transport.calls).length, 1, `${providerId} single-key health sends one business request`);
+    const reply = await withTransport(transport, () => invokeHealth(host, { providerId: provider.id, capability: 'search' }));
+    assertHealthOk(reply, provider.id, 1, `${provider.id} single-key`);
+    assert.equal(reply.json?.count, 1, `${provider.id} single-key reports one result`);
+    assert.equal(presented, true, `${provider.id} single-key sends its configured key`);
+    assert.equal(preflightCallsOf(transport.calls).length, 0, `${provider.id} single-key sends no preflight request`);
+    assert.equal(transport.calls.length, 1, `${provider.id} single-key sends only the business request`);
   }
 
-  for (const providerId of rotationTargets) {
-    const reference = syntheticReference('ROTATE');
-    const primary = syntheticSecret('ROTATE_PRIMARY', markers);
-    const backup = syntheticSecret('ROTATE_BACKUP', markers);
-    const { host } = mountForHealth(
-      providerId,
-      reference,
-      new Map([
-        [reference, primary],
-        [`${reference}_2`, backup],
-      ]),
-    );
-    let primaryBusiness = 0;
-    let backupBusiness = 0;
-    let primaryPreflight = false;
-    let backupPreflight = false;
-    const transport = createTransport((url, init) => {
-      const path = new URL(url).pathname;
-      if (providerId === 'tinyfish' && path === '/v1/wallet') {
-        return jsonResponse({ available_balance: 12, currency: 'USD' });
-      }
-      if ((providerId === 'zhihu' || providerId === 'zhihu-site') && path === '/api/v1/quota') {
-        const key = bearerOf(init);
-        if (key === primary) primaryPreflight = true;
-        if (key === backup) backupPreflight = true;
-        return jsonResponse({
-          Data: [
-            { APIID: 'global_search', RemainingQuota: 10, TotalQuota: 100, TotalUsed: 90 },
-            { APIID: 'zhihu_search', RemainingQuota: 10, TotalQuota: 100, TotalUsed: 90 },
-          ],
-        });
-      }
-      const presented = providerId === 'tinyfish' ? new Headers(init?.headers).get('x-api-key') : bearerOf(init);
-      if (presented === primary) {
-        primaryBusiness += 1;
-        return jsonResponse({ error: 'upstream rejection' }, 401);
-      }
-      if (presented === backup) {
-        backupBusiness += 1;
-        return jsonResponse(successPayload(providerId, 1));
-      }
-      throw new Error('rotation probe presented an unexpected credential');
-    });
-    const first = await withTransport(transport, () => invokeHealth(host, { providerId, capability: 'search' }));
-    assert.equal(first.status, 200, `${providerId} rotation health status`);
-    assert.equal(first.json?.ok, true, `${providerId} primary 401 must rotate to backup`);
-    assert.equal(first.json?.keySlot, 2, `${providerId} rotation must report backup slot 2`);
-    assert.equal(primaryBusiness, 1, `${providerId} rotation must try primary once`);
-    assert.equal(backupBusiness, 1, `${providerId} rotation must answer from backup`);
-    if (providerId === 'zhihu' || providerId === 'zhihu-site') {
-      assert.equal(primaryPreflight && backupPreflight, true, `${providerId} rotation must preflight both slots`);
+  for (const provider of keyedProviders) {
+    for (const rejectStatus of [401, 403]) {
+      const reference = syntheticReference('ROTATE');
+      const primary = syntheticSecret('ROTATE_PRIMARY', markers);
+      const backup = syntheticSecret('ROTATE_BACKUP', markers);
+      const { host } = mountForHealth(
+        provider.id,
+        reference,
+        new Map([
+          [reference, primary],
+          [`${reference}_2`, backup],
+        ]),
+      );
+      let primaryBusiness = 0;
+      let backupBusiness = 0;
+      const transport = createTransport((url, init) => {
+        assert.equal(new URL(url).pathname, provider.searchPath, `${provider.id} rotation endpoint`);
+        const presented = credentialOf(provider.id, init);
+        if (presented === primary) {
+          primaryBusiness += 1;
+          return jsonResponse({ error: `upstream rejection ${rejectStatus}` }, rejectStatus);
+        }
+        if (presented === backup) {
+          backupBusiness += 1;
+          return jsonResponse(successPayload(provider.id, 1));
+        }
+        throw new Error('rotation probe presented an unexpected credential');
+      });
+      const first = await withTransport(transport, () => invokeHealth(host, { providerId: provider.id, capability: 'search' }));
+      assertHealthOk(first, provider.id, 2, `${provider.id} ${rejectStatus} rotation`);
+      assert.equal(first.json?.count, 1, `${provider.id} ${rejectStatus} rotation reports one result`);
+      assert.equal(primaryBusiness, 1, `${provider.id} ${rejectStatus} rotation tries primary once`);
+      assert.equal(backupBusiness, 1, `${provider.id} ${rejectStatus} rotation answers from backup`);
+      assert.equal(preflightCallsOf(transport.calls).length, 0, `${provider.id} ${rejectStatus} rotation sends no preflight request`);
+      const before = transport.calls.length;
+      const second = await withTransport(transport, () => invokeHealth(host, { providerId: provider.id, capability: 'search' }));
+      assertHealthOk(second, provider.id, 2, `${provider.id} ${rejectStatus} resting primary`);
+      assert.equal(second.json?.count, 1, `${provider.id} ${rejectStatus} resting primary reports one result`);
+      const secondBusiness = transport.calls.slice(before);
+      assert.equal(secondBusiness.length, 1, `${provider.id} ${rejectStatus} resting primary sends one request`);
+      const secondCall = secondBusiness[0];
+      assert.equal(
+        secondCall === undefined ? null : presentedCredentialOf(provider.id, secondCall),
+        backup,
+        `${provider.id} ${rejectStatus} resting primary reuses backup credential`,
+      );
+      assert.equal(
+        transport.calls.length,
+        primaryBusiness + backupBusiness,
+        `${provider.id} ${rejectStatus} rotation sends only business requests`,
+      );
     }
-    const before = transport.calls.length;
-    const second = await withTransport(transport, () => invokeHealth(host, { providerId, capability: 'search' }));
-    assert.equal(second.json?.ok, true, `${providerId} second health succeeds while primary rests`);
-    assert.equal(second.json?.keySlot, 2, `${providerId} resting primary keeps physical backup slot 2`);
-    const secondBusiness = businessCallsOf(providerId, transport.calls.slice(before));
-    assert.equal(secondBusiness.length, 1, `${providerId} resting primary sends only backup`);
-    const secondPresented =
-      providerId === 'tinyfish'
-        ? secondBusiness[0]?.headers['x-api-key'] === backup
-        : secondBusiness[0]?.headers.authorization === `Bearer ${backup}`;
-    assert.equal(secondPresented, true, `${providerId} resting primary must reuse backup credential`);
   }
 
   {
@@ -439,7 +541,7 @@ invariant('C623', async () => {
     let backupRequests = 0;
     let releasePrimary: ((response: Response) => void) | undefined;
     const transport = createTransport((_url, init) => {
-      const presented = bearerOf(init);
+      const presented = credentialOf(requiredCloud, init);
       if (presented === backup) {
         backupRequests += 1;
         return new Promise<Response>((resolveBackup) => {
@@ -501,133 +603,263 @@ invariant('C623', async () => {
     assert.equal(transport.calls.length, callsBefore, 'revoked key must not send another request');
   }
 
-  {
-    const reference = syntheticReference('GAP');
-    const backup = syntheticSecret('GAP_BACKUP', markers);
-    const { host, resolved } = mountForHealth(requiredCloud, reference, new Map([[`${reference}_2`, backup]]));
-    const transport = createTransport(() => {
-      throw new Error('primary gap must not call transport');
-    });
-    const reply = await withTransport(transport, () => invokeHealth(host, { providerId: requiredCloud, capability: 'search' }));
-    assert.equal(reply.json?.ok, false, 'primary gap leaves provider unavailable');
-    assert.equal(reply.json?.code, 'WEB_PROVIDER_UNAVAILABLE', 'primary gap health error code');
-    assert.equal(reply.json?.keySlot, undefined, 'primary gap must not claim backup slot');
-    assert.equal(transport.calls.length, 0, 'primary gap must not call transport');
-    assert.equal(resolved.includes(`${reference}_2`), false, 'primary gap stops before reading backup reference');
+  const gapCases: readonly {
+    readonly label: string;
+    readonly slots: readonly number[];
+    readonly failing: readonly number[];
+    readonly expectedSlot: number;
+    readonly expectedCalls: readonly number[];
+  }[] = [
+    { label: 'first slot empty', slots: [2], failing: [], expectedSlot: 2, expectedCalls: [2] },
+    { label: 'interval slot empty', slots: [2, 4], failing: [2], expectedSlot: 4, expectedCalls: [2, 4] },
+  ];
+  for (const provider of requiredKeyProviders.filter((entry) => entry.id === requiredCloud || entry.id === 'tinyfish')) {
+    for (const gap of gapCases) {
+      const reference = syntheticReference('GAP');
+      const keys = new Map<string, string>();
+      const slotOfKey = new Map<string, number>();
+      for (const slot of gap.slots) {
+        const secret = syntheticSecret(`GAP_${slot}`, markers);
+        keys.set(quotaSlotRef(reference, slot), secret);
+        slotOfKey.set(secret, slot);
+      }
+      const { host } = mountForHealth(provider.id, reference, keys);
+      const seenSlots: number[] = [];
+      const transport = createTransport((url, init) => {
+        assert.equal(new URL(url).pathname, provider.searchPath, `${provider.id} ${gap.label} search endpoint`);
+        const presented = credentialOf(provider.id, init);
+        const slot = presented === null ? undefined : slotOfKey.get(presented);
+        assert.ok(slot !== undefined, `${provider.id} ${gap.label} sends a configured credential`);
+        seenSlots.push(slot);
+        if (gap.failing.includes(slot)) return jsonResponse({ error: 'upstream rejection' }, 401);
+        return jsonResponse(successPayload(provider.id, 1));
+      });
+      const reply = await withTransport(transport, () => invokeHealth(host, { providerId: provider.id, capability: 'search' }));
+      assertHealthOk(reply, provider.id, gap.expectedSlot, `${provider.id} ${gap.label}`);
+      assert.equal(reply.json?.count, 1, `${provider.id} ${gap.label} reports one result`);
+      assert.deepEqual(seenSlots, gap.expectedCalls, `${provider.id} ${gap.label} skips empty slots and keeps real slot numbers`);
+      assert.equal(preflightCallsOf(transport.calls).length, 0, `${provider.id} ${gap.label} sends no preflight request`);
+      assert.equal(transport.calls.length, gap.expectedCalls.length, `${provider.id} ${gap.label} sends only business requests`);
+    }
   }
 
-  {
-    const reference = syntheticReference('ANON');
-    const key = syntheticSecret('ANON_KEY', markers);
-    const { host } = mountForHealth('keenable', reference, new Map([[reference, key]]));
-    const transport = createTransport((url) => {
-      const path = new URL(url).pathname;
-      if (path === '/v1/usage' || path === '/v1/billing') return jsonResponse({ error: 'preflight unavailable' }, 401);
-      if (path === '/v1/search/public') return jsonResponse({ results: [{ url: 'https://k.example/one', title: 'K', snippet: 's' }] });
-      throw new Error('unexpected Keenable fallback request');
-    });
-    const reply = await withTransport(transport, () => invokeHealth(host, { providerId: 'keenable', capability: 'search' }));
-    assert.equal(reply.json?.ok, true, 'optional anonymous fallback remains available');
-    assert.equal(reply.json?.keySlot, undefined, 'anonymous fallback must not report a key slot');
-    assert.equal(
-      transport.calls.some((call) => new URL(call.url).pathname === '/v1/usage' && call.headers['x-api-key'] === key),
-      true,
-      'Keenable preflight still sees the keyed account',
-    );
-    const publicCalls = transport.calls.filter((call) => new URL(call.url).pathname === '/v1/search/public');
-    assert.equal(publicCalls.length, 1, 'optional anonymous fallback sends one public request');
-    assert.equal(publicCalls[0]?.headers['x-api-key'], undefined, 'optional fallback request stays anonymous');
+  for (const provider of publicProviders) {
+    {
+      const reference = syntheticReference('ACCOUNT');
+      const key = syntheticSecret('ACCOUNT_KEY', markers);
+      const { host } = mountForHealth(provider.id, reference, new Map([[reference, key]]));
+      const transport = createTransport((url, init) => {
+        const path = new URL(url).pathname;
+        assert.ok(
+          path === provider.searchPath || path === provider.fetchPath,
+          `${provider.id} keyed request must use a business endpoint, saw ${path}`,
+        );
+        assert.equal(
+          new Headers(init?.headers).get(provider.keyHeader),
+          `${provider.keyPrefix}${key}`,
+          `${provider.id} keyed request sends the configured key`,
+        );
+        return path === provider.searchPath
+          ? jsonResponse(successPayload(provider.id, 1))
+          : jsonResponse(
+              fetchSuccessPayload(provider.id, probePageUrl, 'Synthetic account page body long enough for extraction. '.repeat(4)),
+            );
+      });
+      const search = await withTransport(transport, () => invokeHealth(host, { providerId: provider.id, capability: 'search' }));
+      assertHealthOk(search, provider.id, 1, `${provider.id} keyed search`);
+      assert.equal(search.json?.count, 1, `${provider.id} keyed search reports one result`);
+      const fetch = await withTransport(transport, () => invokeHealth(host, { providerId: provider.id, capability: 'fetch' }));
+      assertHealthOk(fetch, provider.id, 1, `${provider.id} keyed fetch`);
+      assert.equal(fetch.json?.statusCode, 200, `${provider.id} keyed fetch reports status 200`);
+      assert.deepEqual(
+        transport.calls.map((call) => new URL(call.url).pathname),
+        [provider.searchPath, provider.fetchPath],
+        `${provider.id} keyed search and fetch call business endpoints directly`,
+      );
+      assert.equal(preflightCallsOf(transport.calls).length, 0, `${provider.id} keyed search and fetch send no preflight request`);
+    }
+    {
+      const reference = syntheticReference('PUBLIC');
+      const { host } = mountForHealth(provider.id, reference, new Map());
+      const transport = createTransport((url, init) => {
+        const path = new URL(url).pathname;
+        const headers = new Headers(init?.headers);
+        assert.equal(headers.get('authorization'), null, `${provider.id} public request must not send authorization`);
+        assert.equal(headers.get('x-api-key'), null, `${provider.id} public request must not send an API key`);
+        if (provider.id === 'tavily')
+          assert.equal(headers.get('x-tavily-access-mode'), 'keyless', 'Tavily public request keeps keyless mode');
+        if (path === provider.publicSearchPath) return jsonResponse(successPayload(provider.id, 1));
+        if (path === provider.publicFetchPath) {
+          return jsonResponse(
+            fetchSuccessPayload(provider.id, probePageUrl, 'Synthetic public page body long enough for extraction. '.repeat(4)),
+          );
+        }
+        throw new Error(`${provider.id} public request used unexpected endpoint ${path}`);
+      });
+      const search = await withTransport(transport, () => invokeHealth(host, { providerId: provider.id, capability: 'search' }));
+      assert.equal(search.status, 200, `${provider.id} public search health status`);
+      assert.ok(search.json !== undefined, `${provider.id} public search health JSON`);
+      assert.equal(search.json.ok, true, `${provider.id} public search succeeds`);
+      assert.equal(search.json.providerId, provider.id, `${provider.id} public search providerId`);
+      assert.equal('keySlot' in search.json, false, `${provider.id} public search must not report a key slot`);
+      assert.equal(search.json.count, 1, `${provider.id} public search reports one result`);
+      const fetch = await withTransport(transport, () => invokeHealth(host, { providerId: provider.id, capability: 'fetch' }));
+      assert.equal(fetch.status, 200, `${provider.id} public fetch health status`);
+      assert.ok(fetch.json !== undefined, `${provider.id} public fetch health JSON`);
+      assert.equal(fetch.json.ok, true, `${provider.id} public fetch succeeds`);
+      assert.equal('keySlot' in fetch.json, false, `${provider.id} public fetch must not report a key slot`);
+      assert.equal(fetch.json.statusCode, 200, `${provider.id} public fetch reports status 200`);
+      assert.deepEqual(
+        transport.calls.map((call) => new URL(call.url).pathname),
+        [provider.publicSearchPath, provider.publicFetchPath],
+        `${provider.id} keyless search and fetch use the public endpoints`,
+      );
+    }
   }
 });
 
 invariant('C624', async () => {
   const markers = new Set<string>();
-  const targets: readonly string[] = ['tinyfish', requiredCloud];
   const client = loadClientDefinition();
   assert.ok(client !== undefined, 'built client definition must be available');
 
-  for (const providerId of targets) {
+  for (const provider of keyedProviders) {
     for (const status of [401, 403, 429]) {
       const reference = syntheticReference('ERR');
       const key = syntheticSecret(`ERR_KEY_${status}`, markers);
       const echoed = syntheticSecret(`ERR_ECHO_${status}`, markers);
-      const { host } = mountForHealth(providerId, reference, new Map([[reference, key]]));
+      const { host } = mountForHealth(provider.id, reference, new Map([[reference, key]]));
       let businessRequests = 0;
       let businessPresented = false;
       const transport = createTransport((url, init) => {
-        const path = new URL(url).pathname;
-        if (providerId === 'tinyfish' && path === '/v1/wallet') {
-          return jsonResponse({ available_balance: 12, currency: 'USD' });
-        }
+        assert.equal(new URL(url).pathname, provider.searchPath, `${provider.id} ${status} search endpoint`);
         businessRequests += 1;
-        const headers = new Headers(init?.headers);
-        const presented = providerId === 'tinyfish' ? headers.get('x-api-key') : headers.get('authorization')?.replace(/^Bearer\s+/iu, '');
-        businessPresented ||= presented === key;
-        const headersOut: Record<string, string> = status === 429 ? { 'retry-after': '1' } : {};
-        return jsonResponse({ error: `upstream rejected ${echoed}`, message: echoed }, status, headersOut);
+        businessPresented ||= credentialOf(provider.id, init) === key;
+        return jsonResponse(
+          { error: `upstream rejected ${echoed}`, message: echoed },
+          status,
+          status === 429 ? { 'retry-after': '1' } : {},
+        );
       });
-      const reply = await withTransport(transport, () => invokeHealth(host, { providerId, capability: 'search' }));
-      assert.equal(reply.status, 200, `${providerId} ${status} health status`);
-      assert.equal(reply.json?.ok, false, `${providerId} ${status} health fails`);
-      assert.equal(reply.json?.providerId, providerId, `${providerId} ${status} providerId`);
+      const reply = await withTransport(transport, () => invokeHealth(host, { providerId: provider.id, capability: 'search' }));
+      assert.equal(reply.status, 200, `${provider.id} ${status} health status`);
+      assert.equal(reply.json?.ok, false, `${provider.id} ${status} health fails`);
+      assert.equal(reply.json?.providerId, provider.id, `${provider.id} ${status} providerId`);
       assert.equal(
         reply.json?.code,
         status === 429 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR',
-        `${providerId} ${status} health error code`,
+        `${provider.id} ${status} health error code`,
       );
       const human = humanizedOf(client, reply.json);
-      assert.equal(human.key, status === 429 ? 'verifyReasonRateLimited' : 'verifyReasonAuth', `${providerId} ${status} humanized reason`);
-      assert.equal(human.status, String(status), `${providerId} ${status} humanized HTTP status`);
-      assert.equal(businessRequests, 1, `${providerId} ${status} must make one actual business request`);
-      assert.equal(businessPresented, true, `${providerId} ${status} must send configured credential`);
-      assert.equal(reply.json?.keySlot, undefined, `${providerId} ${status} failure must not claim keySlot`);
+      assert.equal(human.key, status === 429 ? 'verifyReasonRateLimited' : 'verifyReasonAuth', `${provider.id} ${status} humanized reason`);
+      assert.equal(human.status, String(status), `${provider.id} ${status} humanized HTTP status`);
+      assert.equal(businessRequests, 1, `${provider.id} ${status} makes one business request`);
+      assert.equal(businessPresented, true, `${provider.id} ${status} sends the configured credential`);
+      assert.equal(preflightCallsOf(transport.calls).length, 0, `${provider.id} ${status} sends no preflight request`);
+      assert.equal(transport.calls.length, 1, `${provider.id} ${status} sends only the business request`);
+      assert.equal(reply.json?.keySlot, undefined, `${provider.id} ${status} failure must not claim keySlot`);
       assert.equal(
         containsMarker([reply.text, human.serialized], markers),
         false,
-        `${providerId} ${status} health error must not echo upstream body or credential`,
+        `${provider.id} ${status} health error must not echo upstream body or credential`,
       );
     }
   }
 
-  for (const wallet of [{ available_balance: 0, currency: 'USD' }, { currency: 'USD' }]) {
+  const walletCases: readonly { readonly label: string; readonly status: number; readonly body: Record<string, unknown> }[] = [
+    { label: 'zero', status: 200, body: { available_balance: 0, currency: 'USD' } },
+    { label: 'unknown', status: 200, body: { currency: 'USD' } },
+    { label: 'failure', status: 429, body: { error: 'wallet unavailable' } },
+  ];
+  for (const entry of walletCases) {
     const reference = syntheticReference('WALLET');
     const key = syntheticSecret('WALLET_KEY', markers);
+    const echoed = syntheticSecret('WALLET_ECHO', markers);
     const { host } = mountForHealth('tinyfish', reference, new Map([[reference, key]]));
     let businessRequests = 0;
     const transport = createTransport((url) => {
-      if (new URL(url).pathname === '/v1/wallet') return jsonResponse(wallet);
+      if (new URL(url).pathname === '/v1/wallet') return jsonResponse({ ...entry.body, note: echoed }, entry.status);
       businessRequests += 1;
       return jsonResponse(successPayload('tinyfish', 1));
     });
     const reply = await withTransport(transport, () => invokeHealth(host, { providerId: 'tinyfish', capability: 'search' }));
-    const human = humanizedOf(client, reply.json);
-    assert.equal(reply.json?.ok, false, 'wallet preflight failure health fails');
-    assert.equal(reply.json?.code, 'WEB_PROVIDER_UNAVAILABLE', 'wallet preflight failure stays unavailable');
-    assert.equal(reply.json?.keySlot, undefined, 'wallet preflight failure must not claim a slot');
-    assert.equal(businessRequests, 0, 'wallet preflight failure must not send search');
-    assert.equal(transport.calls.length, 1, 'wallet preflight failure sends only the wallet request');
-    assert.equal(containsMarker([reply.text, human.serialized], markers), false, 'wallet preflight failure must not echo credential');
+    const json = assertHealthOk(reply, 'tinyfish', 1, `${entry.label} wallet`);
+    assert.equal(json.count, 1, `${entry.label} wallet returns one business result`);
+    assert.equal(businessRequests, 1, `${entry.label} wallet sends one business request`);
+    assert.equal(preflightCallsOf(transport.calls).length, 0, `${entry.label} wallet is never probed`);
+    assert.equal(transport.calls.length, 1, `${entry.label} wallet sends only the business request`);
+    assert.equal(containsMarker([reply.text], markers), false, `${entry.label} wallet must not echo credential or wallet body`);
   }
 
-  for (const providerId of targets) {
+  for (const provider of requiredKeyProviders) {
     const reference = syntheticReference('NOKEY');
-    const { host } = mountForHealth(providerId, reference, new Map());
+    const { host } = mountForHealth(provider.id, reference, new Map());
     const transport = createTransport(() => {
       throw new Error('missing key must not call transport');
     });
-    const reply = await withTransport(transport, () => invokeHealth(host, { providerId, capability: 'search' }));
-    assert.equal(reply.json?.ok, false, `${providerId} missing-key health fails`);
-    assert.equal(reply.json?.code, 'WEB_PROVIDER_UNAVAILABLE', `${providerId} missing-key health stays unavailable`);
-    assert.equal(reply.json?.keySlot, undefined, `${providerId} missing-key health must not claim a slot`);
-    assert.equal(transport.calls.length, 0, `${providerId} missing-key health sends no request`);
-    const direct = host.search.get(providerId);
-    assert.ok(direct !== undefined, `${providerId} must register a search provider`);
+    const reply = await withTransport(transport, () => invokeHealth(host, { providerId: provider.id, capability: 'search' }));
+    assert.equal(reply.json?.ok, false, `${provider.id} missing-key health fails`);
+    assert.equal(reply.json?.code, 'WEB_PROVIDER_UNAVAILABLE', `${provider.id} missing-key health stays unavailable`);
+    assert.equal(reply.json?.keySlot, undefined, `${provider.id} missing-key health must not claim a slot`);
+    assert.equal(transport.calls.length, 0, `${provider.id} missing-key health sends no request`);
+    const direct = host.search.get(provider.id);
+    assert.ok(direct !== undefined, `${provider.id} must register a search provider`);
     const search = direct.search?.bind(direct);
-    assert.ok(search !== undefined, `${providerId} search provider must expose search`);
+    assert.ok(search !== undefined, `${provider.id} search provider must expose search`);
     await withTransport(transport, () =>
       assert.rejects(() => search({ query: 'missing credential' }), { code: 'WEB_PROVIDER_CREDENTIAL_MISSING' }),
     );
-    assert.equal(transport.calls.length, 0, `${providerId} missing-key business call sends no request`);
+    assert.equal(transport.calls.length, 0, `${provider.id} missing-key business call sends no request`);
+  }
+
+  for (const provider of keyedProviders) {
+    const reference = syntheticReference('NONOFFICIAL');
+    const key = syntheticSecret('NONOFFICIAL_KEY', markers);
+    const settingsKey = settingsKeyForProvider(provider.id);
+    const baseKey = settingKeyByPath.get(`${settingsKey}.baseURL`);
+    assert.ok(baseKey !== undefined, `${provider.id} base URL setting must exist`);
+    const { host } = mountForHealth(provider.id, reference, new Map([[reference, key]]), { [baseKey]: 'https://non-official.example' });
+    const transport = createTransport(() => {
+      throw new Error('non-official endpoint must not call transport');
+    });
+    const reply = await withTransport(transport, () => invokeHealth(host, { providerId: provider.id, capability: 'search' }));
+    assert.equal(reply.status, 200, `${provider.id} non-official health status`);
+    assert.equal(reply.json?.ok, false, `${provider.id} non-official endpoint is refused`);
+    assert.equal(reply.json?.code, 'WEB_PROVIDER_UNAVAILABLE', `${provider.id} non-official endpoint stays unavailable`);
+    assert.equal(reply.json?.keySlot, undefined, `${provider.id} non-official endpoint must not claim a slot`);
+    assert.equal(transport.calls.length, 0, `${provider.id} non-official endpoint sends no request or credential`);
+    const direct = host.search.get(provider.id);
+    assert.ok(direct !== undefined, `${provider.id} non-official must still register search`);
+    const search = direct.search?.bind(direct);
+    assert.ok(search !== undefined, `${provider.id} non-official search must be callable`);
+    const thrown = await withTransport(transport, async () => {
+      try {
+        await search({ query: 'non-official endpoint' });
+        return undefined;
+      } catch (error) {
+        return error;
+      }
+    });
+    assert.ok(thrown instanceof Error, `${provider.id} non-official direct search must reject`);
+    assert.match(thrown.message, /official endpoint required/u, `${provider.id} non-official direct search explains the refusal`);
+    assert.equal(transport.calls.length, 0, `${provider.id} non-official direct search sends no request or credential`);
+  }
+
+  for (const provider of keyedProviders) {
+    const reference = syntheticReference('DISABLED');
+    const key = syntheticSecret('DISABLED_KEY', markers);
+    const settingsKey = settingsKeyForProvider(provider.id);
+    const enabledKey = settingKeyByPath.get(`${settingsKey}.enabled`);
+    assert.ok(enabledKey !== undefined, `${provider.id} enabled setting must exist`);
+    const { host } = mountForHealth(provider.id, reference, new Map([[reference, key]]), { [enabledKey]: false });
+    const transport = createTransport(() => {
+      throw new Error('disabled provider must not call transport');
+    });
+    const reply = await withTransport(transport, () => invokeHealth(host, { providerId: provider.id, capability: 'search' }));
+    assert.equal(reply.json?.ok, false, `${provider.id} disabled health fails`);
+    assert.equal(reply.json?.code, 'WEB_PROVIDER_UNAVAILABLE', `${provider.id} disabled stays unavailable`);
+    assert.equal(reply.json?.keySlot, undefined, `${provider.id} disabled must not claim a slot`);
+    assert.equal(transport.calls.length, 0, `${provider.id} disabled sends no request`);
   }
 
   {
@@ -643,7 +875,11 @@ invariant('C624', async () => {
     assert.equal(reply.json?.code, 'WEB_PROVIDER_ERROR', 'Firecrawl anonymous 403 stays provider error');
     assert.equal(human.key, 'verifyReasonAnonymousVpnProxyRejected', 'Firecrawl VPN or proxy classification is preserved');
     assert.equal(containsMarker([reply.text, human.serialized], markers), false, 'Firecrawl safe feedback must not echo upstream body');
-    assert.equal(transport.calls.length, 1, 'Firecrawl anonymous health sends one request');
+    const call = transport.calls[0];
+    assert.ok(call !== undefined, 'Firecrawl anonymous health sends one request');
+    assert.equal(new URL(call.url).pathname, '/v2/search', 'Firecrawl anonymous search uses the public search endpoint');
+    assert.equal(call.headers.authorization, undefined, 'Firecrawl anonymous request sends no credential');
+    assert.equal(transport.calls.length, 1, 'Firecrawl anonymous health sends only the request');
   }
 
   {
@@ -652,7 +888,7 @@ invariant('C624', async () => {
     const echoed = syntheticSecret('CAUSE_ECHO', markers);
     const { host } = mountForHealth('tinyfish', reference, new Map([[reference, key]]));
     const transport = createTransport((url) => {
-      if (new URL(url).pathname === '/v1/wallet') return jsonResponse({ available_balance: 12, currency: 'USD' });
+      if (new URL(url).pathname === '/v1/wallet') return jsonResponse({ error: `wallet rejected ${echoed}`, message: echoed }, 429);
       return jsonResponse({ error: `upstream rejected ${echoed}`, message: echoed }, 429, { 'retry-after': '1' });
     });
     const direct = host.search.get('tinyfish');
@@ -672,6 +908,8 @@ invariant('C624', async () => {
     assert.equal(failureStatus(thrown), 429, 'TinyFish 429 keeps controlled HTTP status');
     const retryAfterMs = 'retryAfterMs' in thrown && typeof thrown.retryAfterMs === 'number' ? thrown.retryAfterMs : undefined;
     assert.equal(retryAfterMs, 1_000, 'TinyFish direct 429 keeps retryAfterMs');
+    assert.equal(preflightCallsOf(transport.calls).length, 0, 'TinyFish direct search never probes the wallet');
+    assert.equal(transport.calls.length, 1, 'TinyFish direct search sends only the business request');
     assert.equal(
       containsMarker(errorStrings(thrown), markers),
       false,
@@ -683,16 +921,6 @@ invariant('C624', async () => {
 invariant('C626', async () => {
   const markers = new Set<string>();
   const target = 'https://93.184.216.34/task43/article';
-  const autoFetchOf = (host: ReturnType<typeof mountPlugin>) => {
-    const auto = host.fetch.get('auto');
-    assert.ok(auto?.fetch !== undefined, 'C626 auto fetch must be registered');
-    return auto.fetch.bind(auto);
-  };
-  const autoSearchOf = (host: ReturnType<typeof mountPlugin>) => {
-    const auto = host.search.get('auto');
-    assert.ok(auto?.search !== undefined, 'C626 auto search must be registered');
-    return auto.search.bind(auto);
-  };
 
   for (const providerId of ['tinyfish', requiredCloud]) {
     for (const status of [401, 403, 429]) {
@@ -701,15 +929,12 @@ invariant('C626', async () => {
       const echoed = syntheticSecret(`AUTO_ECHO_${status}`, markers);
       const { host } = mountForHealth(providerId, reference, new Map([[reference, key]]));
       const autoFetch = autoFetchOf(host);
-      let businessPresented = false;
+      let presented = false;
       const transport = createTransport((url, init) => {
-        const path = new URL(url).pathname;
-        if (providerId === 'tinyfish' && path === '/v1/wallet') {
-          return jsonResponse({ available_balance: 12, currency: 'USD' });
+        if (providerId === 'tinyfish' && new URL(url).pathname === '/v1/wallet') {
+          return jsonResponse({ available_balance: 0, currency: 'USD' }, 429);
         }
-        const headers = new Headers(init?.headers);
-        const presented = providerId === 'tinyfish' ? headers.get('x-api-key') : headers.get('authorization')?.replace(/^Bearer\s+/iu, '');
-        businessPresented ||= presented === key;
+        presented ||= credentialOf(providerId, init) === key;
         return jsonResponse(
           { error: `upstream rejected ${echoed}`, message: echoed },
           status,
@@ -725,8 +950,9 @@ invariant('C626', async () => {
         /no request was sent|WEB_PROVIDER_UNAVAILABLE/iu,
         `${providerId} ${status} must not claim no request`,
       );
-      assert.equal(businessPresented, true, `${providerId} ${status} auto fetch sends configured credential`);
-      assert.equal(businessCallsOf(providerId, transport.calls).length, 1, `${providerId} ${status} auto fetch sends one business request`);
+      assert.equal(presented, true, `${providerId} ${status} auto fetch sends configured credential`);
+      assert.equal(preflightCallsOf(transport.calls).length, 0, `${providerId} ${status} auto fetch sends no preflight request`);
+      assert.equal(transport.calls.length, 1, `${providerId} ${status} auto fetch sends only the business request`);
       assert.equal(containsMarker(errorStrings(error), markers), false, `${providerId} ${status} auto fetch must not echo sensitive data`);
     }
   }
@@ -734,44 +960,37 @@ invariant('C626', async () => {
   {
     const reference = syntheticReference('HTTPFIRST');
     const key = syntheticSecret('HTTPFIRST_KEY', markers);
-    const configured = providerConfig('tinyfish', reference);
     const httpEnabledKey = settingKeyByPath.get('http.enabled');
     assert.ok(httpEnabledKey !== undefined, 'HTTP enabled setting must exist');
-    configured[httpEnabledKey] = true;
-    configured.fetchOrder = ['http', 'tinyfish'];
-    configured.cleanFetchOrder = ['http', 'tinyfish'];
-    const host = mountPlugin({
-      config: configured,
-      credentials: { resolve: async (name) => (name === reference ? { value: key } : undefined) },
+    const { host } = mountForHealth('tinyfish', reference, new Map([[reference, key]]), {
+      [httpEnabledKey]: true,
+      fetchOrder: ['http', 'tinyfish'],
+      cleanFetchOrder: ['http', 'tinyfish'],
     });
     const autoFetch = autoFetchOf(host);
     const transport = createTransport((url) => {
       const parsed = new URL(url);
       if (parsed.hostname === '93.184.216.34')
         return new Response('ordinary direct failure', { status: 503, headers: { 'content-type': 'text/plain' } });
-      if (parsed.pathname === '/v1/wallet') return jsonResponse({ available_balance: 12, currency: 'USD' });
+      if (parsed.pathname === '/v1/wallet') return jsonResponse({ available_balance: 0, currency: 'USD' }, 429);
       return jsonResponse({ error: 'upstream rejected' }, 403);
     });
     const error = await withTransport(transport, () => rejected(() => autoFetch({ url: target })));
     assert.equal(error.code, 'WEB_PROVIDER_ERROR', 'HTTP-first cloud rejection keeps actual failure code');
     assert.match(error.message, /tinyfish.*HTTP 403/u, 'HTTP-first cloud rejection keeps provider id and status');
     assert.doesNotMatch(error.message, /no request was sent/iu, 'HTTP-first cloud rejection must not claim no request');
-    const httpCalls = transport.calls.filter((call) => {
-      const url = new URL(call.url);
-      return url.hostname === '93.184.216.34' && url.pathname === '/task43/article' && call.method === 'GET';
-    });
-    const walletCalls = transport.calls.filter((call) => {
-      const url = new URL(call.url);
-      return url.hostname === 'agent.tinyfish.ai' && url.pathname === '/v1/wallet' && call.method === 'GET';
-    });
-    const pageCalls = transport.calls.filter((call) => {
-      const url = new URL(call.url);
-      return url.hostname === 'api.fetch.tinyfish.ai' && url.pathname === '/' && call.method === 'POST';
-    });
-    assert.equal(httpCalls.length, 1, 'HTTP-first path sends one direct HTTP request');
-    assert.equal(walletCalls.length, 1, 'HTTP-first path sends one wallet preflight request');
-    assert.equal(pageCalls.length, 1, 'HTTP-first path sends one TinyFish page request');
-    assert.equal(transport.calls.length, 3, 'HTTP-first path sends no unexpected request');
+    assert.deepEqual(
+      transport.calls.map((call) => new URL(call.url).hostname),
+      ['93.184.216.34', 'api.fetch.tinyfish.ai'],
+      'HTTP-first path starts with direct HTTP and falls back to TinyFish without a wallet preflight',
+    );
+    assert.equal(preflightCallsOf(transport.calls).length, 0, 'HTTP-first path sends no preflight request');
+    const pageCall = transport.calls[1];
+    assert.equal(
+      pageCall === undefined ? null : presentedCredentialOf('tinyfish', pageCall),
+      key,
+      'TinyFish fallback sends the configured credential',
+    );
   }
 
   {
@@ -779,16 +998,19 @@ invariant('C626', async () => {
     const key = syntheticSecret('AUTOSEARCH_KEY', markers);
     const { host } = mountForHealth('tinyfish', reference, new Map([[reference, key]]));
     const autoSearch = autoSearchOf(host);
-    const transport = createTransport((url) =>
-      new URL(url).pathname === '/v1/wallet'
-        ? jsonResponse({ available_balance: 12, currency: 'USD' })
-        : jsonResponse({ error: 'upstream rejected' }, 401),
-    );
+    let presented = false;
+    const transport = createTransport((url, init) => {
+      if (new URL(url).pathname === '/v1/wallet') return jsonResponse({ available_balance: 0, currency: 'USD' }, 429);
+      presented ||= credentialOf('tinyfish', init) === key;
+      return jsonResponse({ error: 'upstream rejected' }, 401);
+    });
     const error = await withTransport(transport, () => rejected(() => autoSearch({ query: 'task43 cross boundary' })));
     assert.equal(error.code, 'WEB_PROVIDER_ERROR', 'auto search keeps called-rejection failure code');
     assert.match(error.message, /tinyfish.*HTTP 401/u, 'auto search keeps provider id and status');
     assert.doesNotMatch(error.message, /WEB_PROVIDER_UNAVAILABLE|no request was sent/iu, 'auto search must not claim unavailable');
-    assert.equal(businessCallsOf('tinyfish', transport.calls).length, 1, 'auto search sends one business request');
+    assert.equal(presented, true, 'auto search sends the configured TinyFish key');
+    assert.equal(preflightCallsOf(transport.calls).length, 0, 'auto search never probes the wallet');
+    assert.equal(transport.calls.length, 1, 'auto search sends only the business request');
   }
 
   {
@@ -808,21 +1030,33 @@ invariant('C626', async () => {
     assert.equal(transport.calls.length, 0, 'missing key sends no request');
   }
 
-  {
+  for (const wallet of [
+    { label: 'zero', body: { available_balance: 0, currency: 'USD' } },
+    { label: 'unknown', body: { currency: 'USD' } },
+  ]) {
     const reference = syntheticReference('WALLETZERO');
     const key = syntheticSecret('WALLETZERO_KEY', markers);
     const { host } = mountForHealth('tinyfish', reference, new Map([[reference, key]]));
     const autoFetch = autoFetchOf(host);
-    const transport = createTransport(() => jsonResponse({ available_balance: 0, currency: 'USD' }));
-    const error = await withTransport(transport, () => rejected(() => autoFetch({ url: target })));
-    assert.equal(error.code, 'WEB_PROVIDER_UNAVAILABLE', 'zero wallet stays unavailable');
-    assert.equal(
-      error.message,
-      'No ready cloud fetch providers; no page was sent for cloud extraction',
-      'zero wallet uses precise no-page wording',
-    );
-    assert.equal(transport.calls.length, 1, 'zero wallet sends only the wallet request');
-    assert.equal(businessCallsOf('tinyfish', transport.calls).length, 0, 'zero wallet sends no page request');
+    let pageRequests = 0;
+    const transport = createTransport((url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/v1/wallet') return jsonResponse(wallet.body);
+      if (parsed.hostname === 'api.fetch.tinyfish.ai' && parsed.pathname === '/') {
+        pageRequests += 1;
+        return jsonResponse(
+          fetchSuccessPayload('tinyfish', target, `# Task 43 wallet page\n\n${'Synthetic public page body. '.repeat(12)}`),
+        );
+      }
+      throw new Error(`unexpected ${wallet.label} wallet request`);
+    });
+    const result = await withTransport(transport, () => autoFetch({ url: target }));
+    assert.equal(result.statusCode, 200, `${wallet.label} wallet does not block cloud fetch`);
+    assert.equal(result.url, target, `${wallet.label} wallet keeps the fetched source URL`);
+    assert.match(result.body.content, /Task 43 wallet page/u, `${wallet.label} wallet returns the TinyFish page`);
+    assert.equal(preflightCallsOf(transport.calls).length, 0, `${wallet.label} wallet is never probed`);
+    assert.equal(pageRequests, 1, `${wallet.label} wallet sends one TinyFish page request`);
+    assert.equal(transport.calls.length, 1, `${wallet.label} wallet sends only the business request`);
   }
 
   {
@@ -842,20 +1076,17 @@ invariant('C626', async () => {
   {
     const reference = syntheticReference('FREEFAST');
     const key = syntheticSecret('FREEFAST_KEY', markers);
-    const configured = providerConfig('tinyfish', reference);
     const anysearchEnabledKey = settingKeyByPath.get('anysearch.enabled');
     assert.ok(anysearchEnabledKey !== undefined, 'AnySearch enabled setting must exist');
-    configured[anysearchEnabledKey] = true;
-    configured.fetchOrder = ['tinyfish', 'anysearch'];
-    configured.cleanFetchOrder = ['tinyfish', 'anysearch'];
-    const host = mountPlugin({
-      config: configured,
-      credentials: { resolve: async (name) => (name === reference ? { value: key } : undefined) },
+    const { host } = mountForHealth('tinyfish', reference, new Map([[reference, key]]), {
+      [anysearchEnabledKey]: true,
+      fetchOrder: ['tinyfish', 'anysearch'],
+      cleanFetchOrder: ['tinyfish', 'anysearch'],
     });
     const autoFetch = autoFetchOf(host);
     const transport = createTransport((url) => {
       const parsed = new URL(url);
-      if (parsed.pathname === '/v1/wallet') return jsonResponse({ available_balance: 12, currency: 'USD' });
+      if (parsed.pathname === '/v1/wallet') return jsonResponse({ available_balance: 0, currency: 'USD' }, 429);
       if (parsed.hostname === 'api.fetch.tinyfish.ai') return jsonResponse({ error: 'upstream rejected' }, 401);
       return jsonResponse({
         code: 0,
@@ -868,31 +1099,44 @@ invariant('C626', async () => {
     });
     const result = await withTransport(transport, () => autoFetch({ url: target }));
     assert.equal(result.statusCode, 200, 'called rejection does not consume the next free fast fallback');
-    const walletCalls = transport.calls.filter((call) => {
-      const url = new URL(call.url);
-      return url.hostname === 'agent.tinyfish.ai' && url.pathname === '/v1/wallet';
-    });
-    const tinyfishPageCalls = transport.calls.filter((call) => {
-      const url = new URL(call.url);
-      return url.hostname === 'api.fetch.tinyfish.ai' && url.pathname === '/';
-    });
-    const anysearchCalls = transport.calls.filter((call) => new URL(call.url).hostname === 'api.anysearch.com');
-    assert.equal(walletCalls.length, 1, 'TinyFish wallet preflight runs once before fallback');
-    assert.equal(tinyfishPageCalls.length, 1, 'TinyFish page request is attempted once before fallback');
-    assert.equal(anysearchCalls.length, 1, 'AnySearch free fallback is attempted once');
-    assert.equal(transport.calls.length, 3, 'called-rejection fallback sends no unexpected request');
+    assert.equal(result.url, target, 'called rejection keeps the fetched source URL');
+    assert.match(result.body.content, /SYNTHETIC_TASK43_FALLBACK/u, 'called rejection falls back to the AnySearch page');
+    assert.equal(preflightCallsOf(transport.calls).length, 0, 'TinyFish fallback never probes the wallet');
+    assert.deepEqual(
+      transport.calls.map((call) => new URL(call.url).hostname),
+      ['api.fetch.tinyfish.ai', 'api.anysearch.com'],
+      'called rejection falls back directly from TinyFish to the free provider',
+    );
+    const tinyfishCall = transport.calls[0];
+    assert.equal(
+      tinyfishCall === undefined ? null : presentedCredentialOf('tinyfish', tinyfishCall),
+      key,
+      'TinyFish page request sends the configured credential',
+    );
+    const anysearchCall = transport.calls[1];
+    assert.equal(anysearchCall?.headers.authorization, undefined, 'AnySearch public fallback stays anonymous');
   }
 
+  const tinyfishResult = 'https://tinyfish.example/fast-direct';
   const anysearchResult = 'https://anysearch.example/fast-fallback';
   const keenableResult = 'https://keenable.example/fast-fallback';
-  type FastSearchCase = 'missing-key' | 'zero-wallet' | 'cap-zero' | 'cap-one-allowed' | 'cap-one-limit';
+  type FastSearchCase = 'missing-key' | 'zero-wallet' | 'unknown-wallet' | 'cap-zero' | 'cap-one-allowed' | 'cap-one-limit';
   let fastSearchCase: FastSearchCase = 'missing-key';
   const transport = createTransport((url) => {
     const parsed = new URL(url);
     if (parsed.hostname === 'agent.tinyfish.ai' && parsed.pathname === '/v1/wallet') {
-      return jsonResponse({ available_balance: fastSearchCase === 'zero-wallet' ? 0 : 12, currency: 'USD' });
+      if (fastSearchCase === 'zero-wallet') return jsonResponse({ available_balance: 0, currency: 'USD' });
+      if (fastSearchCase === 'unknown-wallet') return jsonResponse({ currency: 'USD' });
+      return jsonResponse({ available_balance: 12, currency: 'USD' });
     }
-    if (parsed.hostname === 'api.search.tinyfish.ai') return jsonResponse({ error: 'synthetic upstream rejection' }, 401);
+    if (parsed.hostname === 'api.search.tinyfish.ai') {
+      if (fastSearchCase === 'zero-wallet' || fastSearchCase === 'unknown-wallet') {
+        return jsonResponse({
+          results: [{ title: 'TinyFish direct result', url: tinyfishResult, snippet: 'synthetic tinyfish result' }],
+        });
+      }
+      return jsonResponse({ error: 'synthetic upstream rejection' }, 401);
+    }
     if (parsed.hostname === 'api.anysearch.com') {
       if (fastSearchCase === 'cap-one-limit') return jsonResponse({ error: 'synthetic upstream server failure' }, 500);
       return jsonResponse({
@@ -943,117 +1187,94 @@ invariant('C626', async () => {
     }
   };
 
-  const actual = await withTransport(transport, async () => {
-    const missingKey = await runFastSearch(
-      'missing-key',
-      fastSearchHost(syntheticReference('FAST_SEARCH_MISSING'), 0, ['anysearch']),
-      'fast fallback missing key',
-    );
-    const zeroWallet = await runFastSearch(
-      'zero-wallet',
-      fastSearchHost(syntheticReference('FAST_SEARCH_WALLET'), 0, ['anysearch'], syntheticSecret('FAST_SEARCH_WALLET_KEY', markers)),
-      'fast fallback zero wallet',
-    );
-    const capZero = await runFastSearch(
-      'cap-zero',
-      fastSearchHost(syntheticReference('FAST_SEARCH_CAP_ZERO'), 0, ['anysearch'], syntheticSecret('FAST_SEARCH_CAP_ZERO_KEY', markers)),
-      'fast fallback cap zero',
-    );
-    const capOneAllowed = await runFastSearch(
-      'cap-one-allowed',
-      fastSearchHost(
-        syntheticReference('FAST_SEARCH_CAP_ONE_ALLOWED'),
-        1,
-        ['anysearch'],
-        syntheticSecret('FAST_SEARCH_CAP_ONE_ALLOWED_KEY', markers),
-      ),
-      'fast fallback cap one allowed',
-    );
-    const capOneLimit = await runFastSearch(
-      'cap-one-limit',
-      fastSearchHost(
-        syntheticReference('FAST_SEARCH_CAP_ONE_LIMIT'),
-        1,
-        ['anysearch', 'keenable'],
-        syntheticSecret('FAST_SEARCH_CAP_ONE_LIMIT_KEY', markers),
-      ),
-      'fast fallback cap one limit',
-    );
-    return { missingKey, zeroWallet, capZero, capOneAllowed, capOneLimit };
-  });
-
-  assert.deepEqual(
-    actual,
+  const fastCases: readonly {
+    readonly name: FastSearchCase;
+    readonly cap: number;
+    readonly fallbacks: readonly string[];
+    readonly key: boolean;
+    readonly query: string;
+    readonly expected: { readonly result: string; readonly sources: readonly string[]; readonly calls: readonly string[] };
+  }[] = [
     {
-      missingKey: { result: 'success', sources: [anysearchResult], calls: ['api.anysearch.com'] },
-      zeroWallet: { result: 'success', sources: [anysearchResult], calls: ['agent.tinyfish.ai', 'api.anysearch.com'] },
-      capZero: { result: 'WEB_PROVIDER_ERROR', sources: [], calls: ['agent.tinyfish.ai', 'api.search.tinyfish.ai'] },
-      capOneAllowed: {
-        result: 'success',
-        sources: [anysearchResult],
-        calls: ['agent.tinyfish.ai', 'api.search.tinyfish.ai', 'api.anysearch.com'],
-      },
-      capOneLimit: {
-        result: 'WEB_PROVIDER_ERROR',
-        sources: [],
-        calls: ['agent.tinyfish.ai', 'api.search.tinyfish.ai', 'api.anysearch.com'],
-      },
+      name: 'missing-key',
+      cap: 0,
+      fallbacks: ['anysearch'],
+      key: false,
+      query: 'fast fallback missing key',
+      expected: { result: 'success', sources: [anysearchResult], calls: ['api.anysearch.com'] },
     },
-    'fast search fallback outcomes must match the independent call counts, order and sources',
-  );
+    {
+      name: 'zero-wallet',
+      cap: 0,
+      fallbacks: ['anysearch'],
+      key: true,
+      query: 'fast fallback zero wallet',
+      expected: { result: 'success', sources: [tinyfishResult], calls: ['api.search.tinyfish.ai'] },
+    },
+    {
+      name: 'unknown-wallet',
+      cap: 0,
+      fallbacks: ['anysearch'],
+      key: true,
+      query: 'fast fallback unknown wallet',
+      expected: { result: 'success', sources: [tinyfishResult], calls: ['api.search.tinyfish.ai'] },
+    },
+    {
+      name: 'cap-zero',
+      cap: 0,
+      fallbacks: ['anysearch'],
+      key: true,
+      query: 'fast fallback cap zero',
+      expected: { result: 'WEB_PROVIDER_ERROR', sources: [], calls: ['api.search.tinyfish.ai'] },
+    },
+    {
+      name: 'cap-one-allowed',
+      cap: 1,
+      fallbacks: ['anysearch'],
+      key: true,
+      query: 'fast fallback cap one allowed',
+      expected: { result: 'success', sources: [anysearchResult], calls: ['api.search.tinyfish.ai', 'api.anysearch.com'] },
+    },
+    {
+      name: 'cap-one-limit',
+      cap: 1,
+      fallbacks: ['anysearch', 'keenable'],
+      key: true,
+      query: 'fast fallback cap one limit',
+      expected: { result: 'WEB_PROVIDER_ERROR', sources: [], calls: ['api.search.tinyfish.ai', 'api.anysearch.com'] },
+    },
+  ];
+  await withTransport(transport, async () => {
+    for (const entry of fastCases) {
+      const key = entry.key ? syntheticSecret(`FAST_SEARCH_${entry.name}`, markers) : undefined;
+      const label = `FAST_SEARCH_${entry.name.toUpperCase().replaceAll('-', '_')}`;
+      const autoSearch = fastSearchHost(syntheticReference(label), entry.cap, entry.fallbacks, key);
+      const observed = await runFastSearch(entry.name, autoSearch, entry.query);
+      assert.deepEqual(observed, entry.expected, `fast search ${entry.name} must match independent call counts, order and sources`);
+    }
+  });
 });
 
 invariant('C628', async () => {
   const target = 'https://93.184.216.34/task45/article';
-  const tinyfishSuccess = (url: string) =>
-    jsonResponse({
-      results: [
-        {
-          url,
-          final_url: url,
-          title: 'Task 45 recovery',
-          text: `# Task 45 recovery\n\n${'Synthetic public page body. '.repeat(12)}`,
-          format: 'markdown',
-          latency_ms: 1,
-        },
-      ],
-      errors: [],
-    });
-  const autoFetchOf = (host: ReturnType<typeof mountPlugin>) => {
-    const auto = host.fetch.get('auto');
-    assert.ok(auto?.fetch !== undefined, 'C628 auto fetch must be registered');
-    return auto.fetch.bind(auto);
-  };
-  const mountTinyfish = (reference: string, keys: ReadonlyMap<string, string>) => {
-    const configured = providerConfig('tinyfish', reference);
-    configured.breakerFailureThreshold = 3;
-    configured.breakerCooldownMs = 300_000;
-    return mountPlugin({
-      config: configured,
-      credentials: {
-        resolve: async (name) => {
-          const value = keys.get(name);
-          return value === undefined ? undefined : { value };
-        },
-      },
-    });
-  };
+  const pageText = `# Task 45 recovery\n\n${'Synthetic public page body. '.repeat(12)}`;
+  const tinyfishSuccess = () => jsonResponse(fetchSuccessPayload('tinyfish', target, pageText));
+  const mountTinyfish = (reference: string, keys: ReadonlyMap<string, string>, overrides: Record<string, unknown> = {}) =>
+    mountForHealth('tinyfish', reference, keys, { breakerFailureThreshold: 3, breakerCooldownMs: 300_000, ...overrides }).host;
 
   {
     const reference = syntheticReference('COOL');
     const key = syntheticSecret('COOL_KEY', new Set());
     let rejectPage = true;
-    let walletCalls = 0;
     let pageCalls = 0;
     const transport = createTransport((url) => {
       const parsed = new URL(url);
       if (parsed.hostname === 'agent.tinyfish.ai' && parsed.pathname === '/v1/wallet') {
-        walletCalls += 1;
-        return jsonResponse({ available_balance: 12, currency: 'USD' });
+        return jsonResponse({ available_balance: 0, currency: 'USD' }, 429);
       }
       if (parsed.hostname === 'api.fetch.tinyfish.ai' && parsed.pathname === '/') {
         pageCalls += 1;
-        return rejectPage ? jsonResponse({ error: 'upstream rejected' }, 401) : tinyfishSuccess(target);
+        return rejectPage ? jsonResponse({ error: 'upstream rejected' }, 401) : tinyfishSuccess();
       }
       throw new Error('unexpected C628 cooling request');
     });
@@ -1067,8 +1288,9 @@ invariant('C628', async () => {
         for (let round = 1; round <= 3; round += 1) {
           const error = await rejected(() => autoFetch({ url: target }));
           assert.equal(error.code, 'WEB_PROVIDER_ERROR', `C628 failure ${round} keeps actual error code`);
-          assert.equal(walletCalls, round, `C628 failure ${round} checks the wallet once`);
           assert.equal(pageCalls, round, `C628 failure ${round} sends one business request`);
+          assert.equal(transport.calls.length, round, `C628 failure ${round} sends only business requests`);
+          assert.equal(preflightCallsOf(transport.calls).length, 0, `C628 failure ${round} sends no preflight request`);
         }
         const stopped = await rejected(() => autoFetch({ url: target }));
         assert.equal(stopped.code, 'WEB_PROVIDER_UNAVAILABLE', 'C628 fourth round is cooled before transport');
@@ -1077,14 +1299,14 @@ invariant('C628', async () => {
           'No ready cloud fetch providers; no page was sent for cloud extraction',
           'C628 cooled provider uses precise no-page message',
         );
-        assert.equal(walletCalls, 3, 'C628 fourth round does not query the wallet');
         assert.equal(pageCalls, 3, 'C628 fourth round sends no business request');
         now += 300_001;
         rejectPage = false;
         const recovered = await autoFetch({ url: target });
         assert.equal(recovered.statusCode, 200, 'C628 provider recovers after cooldown');
-        assert.equal(walletCalls, 4, 'C628 recovery checks the wallet once');
         assert.equal(pageCalls, 4, 'C628 recovery sends one business request');
+        assert.equal(transport.calls.length, 4, 'C628 recovery sends only business requests');
+        assert.equal(preflightCallsOf(transport.calls).length, 0, 'C628 recovery sends no preflight request');
       });
     } finally {
       Date.now = originalNow;
@@ -1097,17 +1319,13 @@ invariant('C628', async () => {
     const key = syntheticSecret('MISSING_KEY', new Set());
     const host = mountTinyfish(reference, keys);
     const autoFetch = autoFetchOf(host);
-    let walletCalls = 0;
     let pageCalls = 0;
     const transport = createTransport((url) => {
       const parsed = new URL(url);
-      if (parsed.hostname === 'agent.tinyfish.ai') {
-        walletCalls += 1;
-        return jsonResponse({ available_balance: 12, currency: 'USD' });
-      }
+      if (parsed.hostname === 'agent.tinyfish.ai') return jsonResponse({ available_balance: 0, currency: 'USD' }, 429);
       if (parsed.hostname === 'api.fetch.tinyfish.ai') {
         pageCalls += 1;
-        return tinyfishSuccess(target);
+        return tinyfishSuccess();
       }
       throw new Error('unexpected C628 missing-key request');
     });
@@ -1116,13 +1334,14 @@ invariant('C628', async () => {
         const error = await rejected(() => autoFetch({ url: target }));
         assert.equal(error.code, 'WEB_PROVIDER_UNAVAILABLE', `C628 missing key ${round} stays unavailable`);
       }
-      assert.equal(walletCalls, 0, 'C628 missing key does not query the wallet');
       assert.equal(pageCalls, 0, 'C628 missing key sends no page request');
+      assert.equal(transport.calls.length, 0, 'C628 missing key sends no request');
       keys.set(reference, key);
       const recovered = await autoFetch({ url: target });
       assert.equal(recovered.statusCode, 200, 'C628 key addition is not blocked by prior missing-key skips');
-      assert.equal(walletCalls, 1, 'C628 added key checks the wallet once');
       assert.equal(pageCalls, 1, 'C628 added key sends one page request');
+      assert.equal(transport.calls.length, 1, 'C628 added key sends only the page request');
+      assert.equal(preflightCallsOf(transport.calls).length, 0, 'C628 added key sends no preflight request');
     });
   }
 
@@ -1131,33 +1350,25 @@ invariant('C628', async () => {
     const key = syntheticSecret('ZERO_KEY', new Set());
     const host = mountTinyfish(reference, new Map([[reference, key]]));
     const autoFetch = autoFetchOf(host);
-    let positive = false;
-    let walletCalls = 0;
     let pageCalls = 0;
     const transport = createTransport((url) => {
       const parsed = new URL(url);
-      if (parsed.hostname === 'agent.tinyfish.ai') {
-        walletCalls += 1;
-        return jsonResponse({ available_balance: positive ? 12 : 0, currency: 'USD' });
-      }
+      if (parsed.hostname === 'agent.tinyfish.ai') return jsonResponse({ available_balance: 0, currency: 'USD' });
       if (parsed.hostname === 'api.fetch.tinyfish.ai') {
         pageCalls += 1;
-        return tinyfishSuccess(target);
+        return tinyfishSuccess();
       }
       throw new Error('unexpected C628 zero-balance request');
     });
     await withTransport(transport, async () => {
       for (let round = 1; round <= 3; round += 1) {
-        const error = await rejected(() => autoFetch({ url: target }));
-        assert.equal(error.code, 'WEB_PROVIDER_UNAVAILABLE', `C628 zero balance ${round} stays unavailable`);
+        const result = await autoFetch({ url: target });
+        assert.equal(result.statusCode, 200, `C628 zero balance round ${round} still fetches`);
+        assert.equal(result.url, target, `C628 zero balance round ${round} keeps the fetched source URL`);
+        assert.equal(pageCalls, round, `C628 zero balance round ${round} sends one page request`);
+        assert.equal(transport.calls.length, round, `C628 zero balance round ${round} sends only the page request`);
+        assert.equal(preflightCallsOf(transport.calls).length, 0, `C628 zero balance round ${round} sends no preflight request`);
       }
-      assert.equal(walletCalls, 3, 'C628 zero balance checks the wallet three times');
-      assert.equal(pageCalls, 0, 'C628 zero balance sends no page request');
-      positive = true;
-      const recovered = await autoFetch({ url: target });
-      assert.equal(recovered.statusCode, 200, 'C628 positive balance is not blocked by prior zero-balance skips');
-      assert.equal(walletCalls, 4, 'C628 positive balance checks the wallet once');
-      assert.equal(pageCalls, 1, 'C628 positive balance sends one page request');
     });
   }
 
@@ -1166,38 +1377,34 @@ invariant('C628', async () => {
     const key = syntheticSecret('SIGNED_KEY', new Set());
     const host = mountTinyfish(reference, new Map([[reference, key]]));
     const autoFetch = autoFetchOf(host);
-    let calls = 0;
     const transport = createTransport((url) => {
-      calls += 1;
-      if (new URL(url).hostname === 'agent.tinyfish.ai') return jsonResponse({ available_balance: 12, currency: 'USD' });
-      return tinyfishSuccess(target);
+      const parsed = new URL(url);
+      if (parsed.hostname === 'agent.tinyfish.ai') return jsonResponse({ available_balance: 0, currency: 'USD' }, 429);
+      return tinyfishSuccess();
     });
     await withTransport(transport, async () => {
       for (let round = 1; round <= 3; round += 1) {
         const error = await rejected(() => autoFetch({ url: `${target}?signature=task45` }));
         assert.equal(error.code, 'WEB_BLOCKED_URL', `C628 signed skip ${round} stays blocked`);
       }
-      assert.equal(calls, 0, 'C628 signed skips leave the process');
+      assert.equal(transport.calls.length, 0, 'C628 signed skips leave the process');
       const recovered = await autoFetch({ url: target });
       assert.equal(recovered.statusCode, 200, 'C628 normal request succeeds after signed skips');
-      assert.equal(calls, 2, 'C628 normal request sends wallet and one page request');
+      assert.equal(recovered.url, target, 'C628 normal request keeps the fetched source URL');
+      assert.equal(transport.calls.length, 1, 'C628 normal request sends only the page request');
+      assert.equal(preflightCallsOf(transport.calls).length, 0, 'C628 normal request sends no preflight request');
     });
   }
 
   {
     const reference = syntheticReference('TARGET');
     const key = syntheticSecret('TARGET_KEY', new Set());
-    const configured = providerConfig('tinyfish', reference);
     const httpEnabledKey = settingKeyByPath.get('http.enabled');
     assert.ok(httpEnabledKey !== undefined, 'C628 HTTP enabled setting must exist');
-    configured[httpEnabledKey] = true;
-    configured.breakerFailureThreshold = 3;
-    configured.breakerCooldownMs = 300_000;
-    configured.fetchOrder = ['http', 'tinyfish'];
-    configured.cleanFetchOrder = ['http', 'tinyfish'];
-    const host = mountPlugin({
-      config: configured,
-      credentials: { resolve: async (name) => (name === reference ? { value: key } : undefined) },
+    const host = mountTinyfish(reference, new Map([[reference, key]]), {
+      [httpEnabledKey]: true,
+      fetchOrder: ['http', 'tinyfish'],
+      cleanFetchOrder: ['http', 'tinyfish'],
     });
     const autoFetch = autoFetchOf(host);
     let allowed = false;
@@ -1236,17 +1443,13 @@ invariant('C628', async () => {
     const reference = syntheticReference('EXHAUST');
     const key = syntheticSecret('EXHAUST_KEY', new Set());
     let exhausted = true;
-    let walletCalls = 0;
     let pageCalls = 0;
     const transport = createTransport((url) => {
       const parsed = new URL(url);
-      if (parsed.hostname === 'agent.tinyfish.ai') {
-        walletCalls += 1;
-        return jsonResponse({ available_balance: 12, currency: 'USD' });
-      }
+      if (parsed.hostname === 'agent.tinyfish.ai') return jsonResponse({ available_balance: 0, currency: 'USD' }, 429);
       if (parsed.hostname === 'api.fetch.tinyfish.ai') {
         pageCalls += 1;
-        return exhausted ? jsonResponse({ error: 'payment required' }, 402) : tinyfishSuccess(target);
+        return exhausted ? jsonResponse({ error: 'payment required' }, 402) : tinyfishSuccess();
       }
       throw new Error('unexpected C628 payment-required request');
     });
@@ -1259,18 +1462,23 @@ invariant('C628', async () => {
       await withTransport(transport, async () => {
         const first = await rejected(() => autoFetch({ url: target }));
         assert.equal(first.code, 'WEB_PROVIDER_ERROR', 'C628 402 stays a provider failure');
-        assert.equal(walletCalls, 1, 'C628 402 checks the wallet once');
         assert.equal(pageCalls, 1, 'C628 402 sends one page request');
+        assert.equal(transport.calls.length, 1, 'C628 402 sends only the page request');
+        assert.equal(preflightCallsOf(transport.calls).length, 0, 'C628 402 sends no preflight request');
         const stopped = await rejected(() => autoFetch({ url: target }));
         assert.equal(stopped.code, 'WEB_PROVIDER_UNAVAILABLE', 'C628 402 immediately exhausts the provider');
-        assert.equal(walletCalls, 1, 'C628 exhausted provider skips the wallet');
         assert.equal(pageCalls, 1, 'C628 exhausted provider sends no second page request');
-        now += 300_001;
+        now += 290_000;
+        const stillStopped = await rejected(() => autoFetch({ url: target }));
+        assert.equal(stillStopped.code, 'WEB_PROVIDER_UNAVAILABLE', 'C628 402 cooldown holds before five minutes');
+        assert.equal(pageCalls, 1, 'C628 402 cooldown hold sends no page request');
+        now += 10_001;
         exhausted = false;
         const recovered = await autoFetch({ url: target });
         assert.equal(recovered.statusCode, 200, 'C628 402 provider recovers after cooldown');
-        assert.equal(walletCalls, 2, 'C628 402 recovery checks the wallet once');
         assert.equal(pageCalls, 2, 'C628 402 recovery sends one page request');
+        assert.equal(transport.calls.length, 2, 'C628 402 recovery sends only business requests');
+        assert.equal(preflightCallsOf(transport.calls).length, 0, 'C628 402 recovery sends no preflight request');
       });
     } finally {
       Date.now = originalNow;
@@ -1294,9 +1502,9 @@ invariant('C628', async () => {
     let backupBusiness = 0;
     const transport = createTransport((url, init) => {
       const parsed = new URL(url);
-      if (parsed.hostname === 'agent.tinyfish.ai') return jsonResponse({ available_balance: 12, currency: 'USD' });
+      if (parsed.hostname === 'agent.tinyfish.ai') return jsonResponse({ available_balance: 0, currency: 'USD' }, 429);
       if (parsed.hostname !== 'api.fetch.tinyfish.ai') throw new Error('unexpected C628 rotation request');
-      const presented = new Headers(init?.headers).get('x-api-key');
+      const presented = credentialOf('tinyfish', init);
       if (phase === 1) {
         if (presented === primary) {
           primaryBusiness += 1;
@@ -1304,7 +1512,7 @@ invariant('C628', async () => {
         }
         if (presented === backup) {
           backupBusiness += 1;
-          return tinyfishSuccess(target);
+          return tinyfishSuccess();
         }
       }
       if (phase === 2) {
@@ -1314,7 +1522,7 @@ invariant('C628', async () => {
       }
       if (presented === primary) {
         primaryBusiness += 1;
-        return tinyfishSuccess(target);
+        return tinyfishSuccess();
       }
       throw new Error('C628 rotation presented an unexpected credential');
     });
@@ -1333,6 +1541,7 @@ invariant('C628', async () => {
       assert.equal(recovered.statusCode, 200, 'C628 rotation success is not counted as a provider failure');
       assert.equal(primaryBusiness, 3, 'C628 primary is attempted again after two real provider failures');
       assert.equal(backupBusiness, 3, 'C628 rotation adds no unexpected backup attempts');
+      assert.equal(preflightCallsOf(transport.calls).length, 0, 'C628 rotation sends no preflight request');
     });
   }
 });
@@ -1347,283 +1556,91 @@ invariant('C634', async () => {
     return invokeHealth(host, { providerId, capability: 'search' });
   };
   try {
-    for (const providerId of ['zhihu', 'zhihu-site']) {
-      const reference = syntheticReference('ZHIHU_ZERO');
-      const key = syntheticSecret(`ZHIHU_ZERO_${providerId}`, markers);
-      const { host } = mountForHealth(providerId, reference, new Map([[reference, key]]));
-      let businessCalls = 0;
-      const transport = createTransport((url) => {
-        if (new URL(url).pathname === '/api/v1/quota') {
-          return jsonResponse({
-            Data: [
-              { APIID: 'global_search', RemainingQuota: 0, TotalQuota: 20, TotalUsed: 20 },
-              { APIID: 'zhihu_search', RemainingQuota: 0, TotalQuota: 20, TotalUsed: 20 },
-            ],
-          });
-        }
-        businessCalls += 1;
-        return jsonResponse(successPayload(providerId, 1));
-      });
-      await withTransport(transport, async () => {
-        const first = await health(host, providerId);
-        assertHealthMessage(
-          first,
-          providerId,
-          'WEB_RATE_LIMITED',
-          expectedZhihuQuotaUnconfirmedMessage,
-          `${providerId} zero quota first click`,
+    for (const provider of keyedProviders.filter((entry) => entry.id !== requiredCloud)) {
+      for (const status of [402, 429]) {
+        now = 2_100_000_000;
+        const reference = syntheticReference('PAUSE');
+        const primary = syntheticSecret('PAUSE_PRIMARY', markers);
+        const backup = syntheticSecret('PAUSE_BACKUP', markers);
+        const echoed = syntheticSecret('PAUSE_ECHO', markers);
+        const { host } = mountForHealth(
+          provider.id,
+          reference,
+          new Map([
+            [reference, primary],
+            [`${reference}_2`, backup],
+          ]),
         );
-        assert.equal(businessCalls, 0, `${providerId} zero quota sends no business request`);
-        assert.equal(transport.calls.length, 1, `${providerId} zero quota checks quota once`);
-        const second = await health(host, providerId);
-        assertHealthMessage(
-          second,
-          providerId,
-          'WEB_RATE_LIMITED',
-          expectedZhihuQuotaUnconfirmedMessage,
-          `${providerId} zero quota cached click`,
-        );
-        assert.equal(businessCalls, 0, `${providerId} cached zero quota still sends no business request`);
-        assert.equal(transport.calls.length, 1, `${providerId} cached zero quota reuses the existing reading`);
-        assert.equal(containsMarker([first.text, second.text], markers), false, `${providerId} zero quota must not echo upstream`);
-      });
-    }
-
-    for (const providerId of ['zhihu', 'zhihu-site']) {
-      const reference = syntheticReference('ZHIHU_MISSING');
-      const key = syntheticSecret(`ZHIHU_MISSING_${providerId}`, markers);
-      const echoed = syntheticSecret(`ZHIHU_MISSING_ECHO_${providerId}`, markers);
-      const { host } = mountForHealth(providerId, reference, new Map([[reference, key]]));
-      let businessCalls = 0;
-      const transport = createTransport((url) => {
-        if (new URL(url).pathname === '/api/v1/quota') return jsonResponse({ Data: [], note: echoed });
-        businessCalls += 1;
-        return jsonResponse(successPayload(providerId, 1));
-      });
-      await withTransport(transport, async () => {
-        const reply = await health(host, providerId);
-        assertHealthMessage(reply, providerId, 'WEB_RATE_LIMITED', expectedZhihuQuotaUnconfirmedMessage, `${providerId} missing quota`);
-        assert.equal(businessCalls, 0, `${providerId} missing quota sends no business request`);
-        assert.equal(transport.calls.length, 1, `${providerId} missing quota checks quota once`);
-        assert.equal(containsMarker([reply.text], markers), false, `${providerId} missing quota must not echo upstream`);
-      });
-    }
-
-    const sequenceTargets: readonly { readonly providerId: string; readonly endpoint: string; readonly recoveredStatus: number }[] = [
-      { providerId: 'zhihu', endpoint: '/api/v1/content/global_search', recoveredStatus: 403 },
-      { providerId: 'zhihu-site', endpoint: '/api/v1/content/zhihu_search', recoveredStatus: 429 },
-    ];
-    for (const target of sequenceTargets) {
-      now = 2_200_000_000;
-      const reference = syntheticReference('ZHIHU_SEQ');
-      const key = syntheticSecret(`ZHIHU_SEQ_${target.providerId}`, markers);
-      const echoed = syntheticSecret(`ZHIHU_SEQ_ECHO_${target.providerId}`, markers);
-      const { host } = mountForHealth(target.providerId, reference, new Map([[reference, key]]));
-      const statuses: readonly number[] = [401, target.recoveredStatus, 200];
-      let businessSeen = 0;
-      const transport = createTransport((url) => {
-        const path = new URL(url).pathname;
-        if (path === '/api/v1/quota') {
-          return jsonResponse({
-            Data: [
-              { APIID: 'global_search', RemainingQuota: 12, TotalQuota: 20, TotalUsed: 8 },
-              { APIID: 'zhihu_search', RemainingQuota: 9, TotalQuota: 20, TotalUsed: 11 },
-            ],
-          });
-        }
-        if (path !== target.endpoint) throw new Error('C634 unexpected Zhihu endpoint');
-        const status = statuses[businessSeen];
-        assert.ok(status !== undefined, 'C634 scripted Zhihu status');
-        businessSeen += 1;
-        if (status === 200) return jsonResponse(successPayload(target.providerId, 1));
-        return jsonResponse(
-          { error: `upstream rejected ${echoed}`, message: echoed },
-          status,
-          status === 429 ? { 'retry-after': '1' } : {},
-        );
-      });
-      await withTransport(transport, async () => {
-        const first = await health(host, target.providerId);
-        assertHttpFailure(first, target.providerId, 'WEB_PROVIDER_ERROR', 401, `${target.providerId} first 401`);
-        assert.equal(businessSeen, 1, `${target.providerId} first failure sends one business request`);
-        assert.equal(transport.calls.length, 2, `${target.providerId} first failure checks quota once`);
-        const pauseStart = transport.calls.length;
-        const pausedFirst = await health(host, target.providerId);
-        assertHealthMessage(
-          pausedFirst,
-          target.providerId,
-          'WEB_RATE_LIMITED',
-          expectedPausedMessage,
-          `${target.providerId} quarantined first click`,
-        );
-        assert.equal(transport.calls.length, pauseStart, `${target.providerId} quarantined first click sends no request`);
-        const pausedSecond = await health(host, target.providerId);
-        assertHealthMessage(
-          pausedSecond,
-          target.providerId,
-          'WEB_RATE_LIMITED',
-          expectedPausedMessage,
-          `${target.providerId} quarantined second click`,
-        );
-        assert.equal(transport.calls.length, pauseStart, `${target.providerId} quarantined second click sends no request`);
-        now += 300_001;
-        const recoveredFailure = await health(host, target.providerId);
-        assertHttpFailure(
-          recoveredFailure,
-          target.providerId,
-          target.recoveredStatus === 429 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR',
-          target.recoveredStatus,
-          `${target.providerId} recovered HTTP failure`,
-        );
-        assert.equal(businessSeen, 2, `${target.providerId} recovery sends a second business request`);
-        assert.equal(transport.calls.length, pauseStart + 2, `${target.providerId} recovery checks quota once`);
-        const secondPauseStart = transport.calls.length;
-        const pausedThird = await health(host, target.providerId);
-        assertHealthMessage(
-          pausedThird,
-          target.providerId,
-          'WEB_RATE_LIMITED',
-          expectedPausedMessage,
-          `${target.providerId} second quarantine`,
-        );
-        assert.equal(transport.calls.length, secondPauseStart, `${target.providerId} second quarantine sends no request`);
-        now += 300_001;
-        const recovered = await health(host, target.providerId);
-        assert.equal(recovered.status, 200, `${target.providerId} recovery health status`);
-        assert.ok(recovered.json !== undefined, `${target.providerId} recovery health JSON`);
-        assert.equal(recovered.json.ok, true, `${target.providerId} recovery succeeds`);
-        assert.equal(recovered.json.providerId, target.providerId, `${target.providerId} recovery providerId`);
-        assert.equal(recovered.json.keySlot, 1, `${target.providerId} recovery reports slot 1`);
-        assert.equal(recovered.json.count, 1, `${target.providerId} recovery returns one result`);
-        assert.equal(businessSeen, 3, `${target.providerId} recovery sends the third business request`);
-        assert.equal(transport.calls.length, secondPauseStart + 2, `${target.providerId} recovery checks quota once`);
-        assert.equal(
-          containsMarker(
-            [first.text, pausedFirst.text, pausedSecond.text, recoveredFailure.text, pausedThird.text, recovered.text],
-            markers,
-          ),
-          false,
-          `${target.providerId} sequence must not echo upstream or credentials`,
-        );
-      });
-    }
-
-    {
-      now = 2_300_000_000;
-      const reference = syntheticReference('ZHIHU_ROT_ZERO');
-      const primary = syntheticSecret('ZHIHU_ROT_ZERO_PRIMARY', markers);
-      const backup = syntheticSecret('ZHIHU_ROT_ZERO_BACKUP', markers);
-      const { host } = mountForHealth(
-        'zhihu',
-        reference,
-        new Map([
-          [reference, primary],
-          [`${reference}_2`, backup],
-        ]),
-      );
-      let businessCalls = 0;
-      let businessAuth: string | null = null;
-      const transport = createTransport((url, init) => {
-        if (new URL(url).pathname === '/api/v1/quota') {
-          const auth = new Headers(init?.headers).get('authorization');
-          const remaining = auth === `Bearer ${primary}` ? 0 : 12;
-          return jsonResponse({
-            Data: [
-              { APIID: 'global_search', RemainingQuota: remaining, TotalQuota: 20, TotalUsed: 20 - remaining },
-              { APIID: 'zhihu_search', RemainingQuota: remaining, TotalQuota: 20, TotalUsed: 20 - remaining },
-            ],
-          });
-        }
-        businessCalls += 1;
-        businessAuth = new Headers(init?.headers).get('authorization');
-        return jsonResponse(successPayload('zhihu', 1));
-      });
-      const reply = await withTransport(transport, () => health(host, 'zhihu'));
-      assert.equal(reply.status, 200, 'C634 zero primary rotation health status');
-      assert.ok(reply.json !== undefined, 'C634 zero primary rotation health JSON');
-      assert.equal(reply.json.ok, true, 'C634 zero primary rotates to a positive backup');
-      assert.equal(reply.json.keySlot, 2, 'C634 zero primary reports backup slot 2');
-      assert.equal(businessCalls, 1, 'C634 zero primary sends one backup business request');
-      assert.equal(businessAuth, `Bearer ${backup}`, 'C634 backup business request uses backup credential');
-      assert.equal(transport.calls.length, 3, 'C634 zero primary checks both quota slots and one business request');
-      assert.equal(containsMarker([reply.text], markers), false, 'C634 rotation must not echo upstream or credentials');
-    }
-
-    {
-      now = 2_400_000_000;
-      const reference = syntheticReference('ZHIHU_MULTI');
-      const primary = syntheticSecret('ZHIHU_MULTI_PRIMARY', markers);
-      const backup = syntheticSecret('ZHIHU_MULTI_BACKUP', markers);
-      const echoed = syntheticSecret('ZHIHU_MULTI_ECHO', markers);
-      const { host } = mountForHealth(
-        'zhihu',
-        reference,
-        new Map([
-          [reference, primary],
-          [`${reference}_2`, backup],
-        ]),
-      );
-      const statuses: readonly number[] = [500, 200, 500, 200];
-      let businessSeen = 0;
-      let primaryBusiness = 0;
-      let backupBusiness = 0;
-      let backupQuota = 0;
-      const transport = createTransport((url, init) => {
-        const path = new URL(url).pathname;
-        const auth = new Headers(init?.headers).get('authorization');
-        if (path === '/api/v1/quota') {
-          if (auth === `Bearer ${backup}`) backupQuota += 1;
-          return jsonResponse({
-            Data: [
-              { APIID: 'global_search', RemainingQuota: 12, TotalQuota: 20, TotalUsed: 8 },
-              { APIID: 'zhihu_search', RemainingQuota: 9, TotalQuota: 20, TotalUsed: 11 },
-            ],
-          });
-        }
-        const status = statuses[businessSeen];
-        assert.ok(status !== undefined, 'C634 multi-slot scripted status');
-        businessSeen += 1;
-        if (auth === `Bearer ${primary}`) primaryBusiness += 1;
-        else if (auth === `Bearer ${backup}`) backupBusiness += 1;
-        else throw new Error('C634 unexpected multi-slot credential');
-        if (status === 200) return jsonResponse(successPayload('zhihu', 1));
-        return jsonResponse({ error: `multi ${echoed}`, message: echoed }, status);
-      });
-      await withTransport(transport, async () => {
-        const first = await health(host, 'zhihu');
-        assertHttpFailure(first, 'zhihu', 'WEB_PROVIDER_ERROR', 500, 'C634 primary 500');
-        assert.equal(primaryBusiness, 1, 'C634 primary 500 attempts primary once');
-        assert.equal(backupBusiness, 0, 'C634 primary 500 does not attempt backup');
-        const second = await health(host, 'zhihu');
-        assert.equal(second.status, 200, 'C634 paused primary rotation health status');
-        assert.ok(second.json !== undefined, 'C634 paused primary rotation health JSON');
-        assert.equal(second.json.ok, true, 'C634 paused primary leaves backup available');
-        assert.equal(second.json.keySlot, 2, 'C634 paused primary rotates to backup slot 2');
-        assert.equal(primaryBusiness, 1, 'C634 paused primary sends no new primary business request');
-        assert.equal(backupBusiness, 1, 'C634 paused primary sends one backup business request');
-        assert.equal(backupQuota, 1, 'C634 backup checks quota once');
-        const third = await health(host, 'zhihu');
-        assertHttpFailure(third, 'zhihu', 'WEB_PROVIDER_ERROR', 500, 'C634 backup 500');
-        assert.equal(primaryBusiness, 1, 'C634 backup 500 keeps paused primary untouched');
-        assert.equal(backupBusiness, 2, 'C634 backup 500 attempts backup once');
-        const beforePause = transport.calls.length;
-        const paused = await health(host, 'zhihu');
-        assertHealthMessage(paused, 'zhihu', 'WEB_RATE_LIMITED', expectedPausedMessage, 'C634 both slots quarantined');
-        assert.equal(transport.calls.length, beforePause, 'C634 both quarantined slots send no request');
-        now += 300_001;
-        const recovered = await health(host, 'zhihu');
-        assert.equal(recovered.status, 200, 'C634 multi-slot recovery health status');
-        assert.ok(recovered.json !== undefined, 'C634 multi-slot recovery health JSON');
-        assert.equal(recovered.json.ok, true, 'C634 multi-slot recovery succeeds');
-        assert.equal(recovered.json.keySlot, 1, 'C634 multi-slot recovery returns to primary');
-        assert.equal(primaryBusiness, 2, 'C634 multi-slot recovery attempts primary once');
-        assert.equal(backupBusiness, 2, 'C634 multi-slot recovery does not touch backup');
-        assert.equal(
-          containsMarker([first.text, second.text, third.text, paused.text, recovered.text], markers),
-          false,
-          'C634 multi-slot sequence must not echo upstream or credentials',
-        );
-      });
+        let primaryBusiness = 0;
+        let backupBusiness = 0;
+        let recovered = false;
+        const transport = createTransport((url, init) => {
+          assert.equal(new URL(url).pathname, provider.searchPath, `${provider.id} ${status} search endpoint`);
+          const presented = credentialOf(provider.id, init);
+          if (presented === primary) primaryBusiness += 1;
+          else if (presented === backup) backupBusiness += 1;
+          else throw new Error(`${provider.id} ${status} presented an unexpected credential`);
+          if (!recovered) {
+            return jsonResponse(
+              { error: `upstream rejected ${echoed}`, message: echoed },
+              status,
+              status === 429 ? { 'retry-after': '1' } : {},
+            );
+          }
+          return jsonResponse(successPayload(provider.id, 1));
+        });
+        await withTransport(transport, async () => {
+          const pausedCode = provider.id === 'tinyfish' ? 'WEB_PROVIDER_UNAVAILABLE' : 'WEB_RATE_LIMITED';
+          const failed = await health(host, provider.id);
+          const failedAt = now;
+          assertHttpFailure(
+            failed,
+            provider.id,
+            status === 429 ? 'WEB_RATE_LIMITED' : 'WEB_PROVIDER_ERROR',
+            status,
+            `${provider.id} ${status}`,
+          );
+          assert.equal(primaryBusiness, 1, `${provider.id} ${status} tries primary once`);
+          assert.equal(backupBusiness, 0, `${provider.id} ${status} does not rotate to backup`);
+          assert.equal(transport.calls.length, 1, `${provider.id} ${status} sends only the primary business request`);
+          assert.equal(preflightCallsOf(transport.calls).length, 0, `${provider.id} ${status} sends no preflight request`);
+          const paused = await health(host, provider.id);
+          assertHealthMessage(paused, provider.id, pausedCode, expectedPausedMessage, `${provider.id} ${status} paused`);
+          assert.equal(transport.calls.length, 1, `${provider.id} ${status} pause sends no request`);
+          if (provider.supportsFetch) {
+            const pausedFetch = await invokeHealth(host, { providerId: provider.id, capability: 'fetch' });
+            assertHealthMessage(pausedFetch, provider.id, pausedCode, expectedPausedMessage, `${provider.id} ${status} paused fetch`);
+            assert.equal(transport.calls.length, 1, `${provider.id} ${status} pause blocks fetch too`);
+          }
+          now = failedAt + 290_000;
+          const stillPaused = await health(host, provider.id);
+          assertHealthMessage(
+            stillPaused,
+            provider.id,
+            pausedCode,
+            expectedPausedMessage,
+            `${provider.id} ${status} holds before five minutes`,
+          );
+          assert.equal(transport.calls.length, 1, `${provider.id} ${status} holds without requests`);
+          assert.equal(backupBusiness, 0, `${provider.id} ${status} hold does not try backup`);
+          recovered = true;
+          now = failedAt + 299_000;
+          const reply = await health(host, provider.id);
+          const recoverySlot = status === 402 ? 2 : 1;
+          const recoveryPrimary = status === 402 ? 1 : 2;
+          const recoveryBackup = status === 402 ? 1 : 0;
+          assertHealthOk(reply, provider.id, recoverySlot, `${provider.id} ${status} recovery`);
+          assert.equal(reply.json?.count, 1, `${provider.id} ${status} recovery returns one result`);
+          assert.equal(primaryBusiness, recoveryPrimary, `${provider.id} ${status} recovery keeps the primary attempt count`);
+          assert.equal(backupBusiness, recoveryBackup, `${provider.id} ${status} recovery uses the expected physical slot`);
+          assert.equal(transport.calls.length, 2, `${provider.id} ${status} recovery sends only the business request`);
+          assert.equal(
+            containsMarker([failed.text, paused.text, stillPaused.text, reply.text], markers),
+            false,
+            `${provider.id} ${status} must not echo upstream body or credentials`,
+          );
+        });
+      }
     }
   } finally {
     Date.now = originalNow;
@@ -1640,9 +1657,10 @@ invariant('C635', async () => {
     return invokeHealth(host, { providerId, capability: 'search' });
   };
   try {
-    const walletCases: readonly { readonly label: string; readonly wallet: Record<string, unknown> }[] = [
-      { label: 'zero', wallet: { available_balance: 0, currency: 'USD' } },
-      { label: 'missing', wallet: { currency: 'USD' } },
+    const walletCases: readonly { readonly label: string; readonly status: number; readonly wallet: Record<string, unknown> }[] = [
+      { label: 'zero', status: 200, wallet: { available_balance: 0, currency: 'USD' } },
+      { label: 'missing', status: 200, wallet: { currency: 'USD' } },
+      { label: 'failure', status: 429, wallet: { error: 'wallet unavailable' } },
     ];
     for (const entry of walletCases) {
       const reference = syntheticReference('TINY_WALLET');
@@ -1651,33 +1669,28 @@ invariant('C635', async () => {
       const { host } = mountForHealth('tinyfish', reference, new Map([[reference, key]]));
       let businessCalls = 0;
       const transport = createTransport((url) => {
-        if (new URL(url).pathname === '/v1/wallet') return jsonResponse({ ...entry.wallet, note: echoed });
+        if (new URL(url).pathname === '/v1/wallet') return jsonResponse({ ...entry.wallet, note: echoed }, entry.status);
         businessCalls += 1;
         return jsonResponse(successPayload('tinyfish', 1));
       });
       await withTransport(transport, async () => {
         const first = await health(host, 'tinyfish');
-        assertHealthMessage(
-          first,
-          'tinyfish',
-          'WEB_PROVIDER_UNAVAILABLE',
-          expectedTinyfishBalanceUnconfirmedMessage,
-          `TinyFish ${entry.label} balance first click`,
-        );
         const second = await health(host, 'tinyfish');
-        assertHealthMessage(
-          second,
-          'tinyfish',
-          'WEB_PROVIDER_UNAVAILABLE',
-          expectedTinyfishBalanceUnconfirmedMessage,
-          `TinyFish ${entry.label} balance second click`,
-        );
-        assert.equal(businessCalls, 0, `TinyFish ${entry.label} balance sends no business request`);
-        assert.equal(transport.calls.length, 2, `TinyFish ${entry.label} balance checks the wallet twice`);
+        const replies: readonly { readonly label: string; readonly reply: HealthReply }[] = [
+          { label: 'first', reply: first },
+          { label: 'second', reply: second },
+        ];
+        for (const { label, reply } of replies) {
+          const json = assertHealthOk(reply, 'tinyfish', 1, `TinyFish ${entry.label} wallet ${label}`);
+          assert.equal(json.count, 1, `TinyFish ${entry.label} wallet ${label} returns one result`);
+        }
+        assert.equal(businessCalls, 2, `TinyFish ${entry.label} wallet sends one business request per click`);
+        assert.equal(preflightCallsOf(transport.calls).length, 0, `TinyFish ${entry.label} wallet is never probed`);
+        assert.equal(transport.calls.length, 2, `TinyFish ${entry.label} wallet sends only business requests`);
         assert.equal(
           containsMarker([first.text, second.text], markers),
           false,
-          `TinyFish ${entry.label} balance must not echo upstream or credentials`,
+          `TinyFish ${entry.label} wallet must not echo upstream or credentials`,
         );
       });
     }
@@ -1690,8 +1703,9 @@ invariant('C635', async () => {
       const { host } = mountForHealth('tinyfish', reference, new Map([[reference, key]]));
       const statuses: readonly number[] = [401, 403, 429, 200];
       let businessSeen = 0;
-      const transport = createTransport((url) => {
-        if (new URL(url).pathname === '/v1/wallet') return jsonResponse({ available_balance: 12, currency: 'USD' });
+      const transport = createTransport((url, init) => {
+        if (new URL(url).pathname === '/v1/wallet') return jsonResponse({ available_balance: 0, currency: 'USD' }, 429);
+        assert.equal(credentialOf('tinyfish', init), key, 'TinyFish sequence keeps the configured key');
         const status = statuses[businessSeen];
         assert.ok(status !== undefined, 'C635 scripted TinyFish status');
         businessSeen += 1;
@@ -1706,15 +1720,17 @@ invariant('C635', async () => {
         const first = await health(host, 'tinyfish');
         assertHttpFailure(first, 'tinyfish', 'WEB_PROVIDER_ERROR', 401, 'TinyFish sequence 401');
         assert.equal(businessSeen, 1, 'TinyFish 401 sends one business request');
-        assert.equal(transport.calls.length, 2, 'TinyFish 401 checks wallet once');
+        assert.equal(transport.calls.length, 1, 'TinyFish 401 sends only the business request');
         const second = await health(host, 'tinyfish');
         assertHttpFailure(second, 'tinyfish', 'WEB_PROVIDER_ERROR', 403, 'TinyFish sequence 403');
         assert.equal(businessSeen, 2, 'TinyFish 403 sends a second business request');
-        assert.equal(transport.calls.length, 4, 'TinyFish 403 checks wallet once');
+        assert.equal(transport.calls.length, 2, 'TinyFish 403 sends only business requests');
         const third = await health(host, 'tinyfish');
         assertHttpFailure(third, 'tinyfish', 'WEB_RATE_LIMITED', 429, 'TinyFish sequence 429');
         assert.equal(businessSeen, 3, 'TinyFish 429 sends a third business request');
-        assert.equal(transport.calls.length, 6, 'TinyFish 429 checks wallet once');
+        const failedAt = now;
+        assert.equal(transport.calls.length, 3, 'TinyFish 429 sends only business requests');
+        assert.equal(preflightCallsOf(transport.calls).length, 0, 'TinyFish sequence sends no preflight request');
         const pauseStart = transport.calls.length;
         const pausedFirst = await health(host, 'tinyfish');
         assertHealthMessage(
@@ -1734,29 +1750,43 @@ invariant('C635', async () => {
           'TinyFish shared block second click',
         );
         assert.equal(transport.calls.length, pauseStart, 'TinyFish shared block second click sends no request');
-        now += 300_001;
+        now = failedAt + 290_000;
+        const stillPaused = await health(host, 'tinyfish');
+        assertHealthMessage(
+          stillPaused,
+          'tinyfish',
+          'WEB_PROVIDER_UNAVAILABLE',
+          expectedPausedMessage,
+          'TinyFish shared block holds before five minutes',
+        );
+        assert.equal(transport.calls.length, pauseStart, 'TinyFish shared block before five minutes sends no request');
+        now = failedAt + 299_000;
         const recovered = await health(host, 'tinyfish');
-        assert.equal(recovered.status, 200, 'TinyFish recovery health status');
-        assert.ok(recovered.json !== undefined, 'TinyFish recovery health JSON');
-        assert.equal(recovered.json.ok, true, 'TinyFish recovery succeeds');
-        assert.equal(recovered.json.providerId, 'tinyfish', 'TinyFish recovery providerId');
-        assert.equal(recovered.json.keySlot, 1, 'TinyFish recovery reports slot 1');
-        assert.equal(recovered.json.count, 1, 'TinyFish recovery returns one result');
+        const recoveredJson = assertHealthOk(recovered, 'tinyfish', 1, 'TinyFish recovery');
+        assert.equal(recoveredJson.count, 1, 'TinyFish recovery returns one result');
         assert.equal(businessSeen, 4, 'TinyFish recovery sends the fourth business request');
-        assert.equal(transport.calls.length, pauseStart + 2, 'TinyFish recovery checks wallet once');
+        assert.equal(transport.calls.length, pauseStart + 1, 'TinyFish recovery sends only the business request');
         assert.equal(
-          containsMarker([first.text, second.text, third.text, pausedFirst.text, pausedSecond.text, recovered.text], markers),
+          containsMarker(
+            [first.text, second.text, third.text, pausedFirst.text, pausedSecond.text, stillPaused.text, recovered.text],
+            markers,
+          ),
           false,
           'TinyFish sequence must not echo upstream or credentials',
         );
       });
     }
 
-    {
+    const walletModes: readonly { readonly label: string; readonly status: number; readonly body: Record<string, unknown> }[] = [
+      { label: 'zero balance', status: 200, body: { available_balance: 0, currency: 'USD' } },
+      { label: 'wallet failure', status: 429, body: { error: 'wallet unavailable' } },
+    ];
+    for (const mode of walletModes) {
       now = 2_700_000_000;
-      const reference = syntheticReference('TINY_ROT_ZERO');
-      const primary = syntheticSecret('TINY_ROT_ZERO_PRIMARY', markers);
-      const backup = syntheticSecret('TINY_ROT_ZERO_BACKUP', markers);
+      const reference = syntheticReference('TINY_WALLET_MODE');
+      const primary = syntheticSecret('PRIMARY', markers);
+      const backup = syntheticSecret('BACKUP', markers);
+      const echoed = syntheticSecret('ECHO', markers);
       const { host } = mountForHealth(
         'tinyfish',
         reference,
@@ -1765,95 +1795,33 @@ invariant('C635', async () => {
           [`${reference}_2`, backup],
         ]),
       );
-      let businessCalls = 0;
-      let businessKey: string | null = null;
+      let primaryBusiness = 0;
+      let backupBusiness = 0;
       const transport = createTransport((url, init) => {
-        const headers = new Headers(init?.headers);
-        if (new URL(url).pathname === '/v1/wallet') {
-          const walletKey = headers.get('x-api-key');
-          return jsonResponse({ available_balance: walletKey === primary ? 0 : 12, currency: 'USD' });
+        if (new URL(url).pathname === '/v1/wallet') return jsonResponse({ ...mode.body, note: echoed }, mode.status);
+        const presented = credentialOf('tinyfish', init);
+        if (presented === primary) {
+          primaryBusiness += 1;
+          return jsonResponse(successPayload('tinyfish', 1));
         }
-        businessCalls += 1;
-        businessKey = headers.get('x-api-key');
-        return jsonResponse(successPayload('tinyfish', 1));
-      });
-      const reply = await withTransport(transport, () => health(host, 'tinyfish'));
-      assert.equal(reply.status, 200, 'C635 zero balance rotation health status');
-      assert.ok(reply.json !== undefined, 'C635 zero balance rotation health JSON');
-      assert.equal(reply.json.ok, true, 'C635 zero balance primary rotates to a funded backup');
-      assert.equal(reply.json.keySlot, 2, 'C635 zero balance primary reports backup slot 2');
-      assert.equal(businessCalls, 1, 'C635 zero balance primary sends one backup business request');
-      assert.equal(businessKey, backup, 'C635 backup business request uses backup credential');
-      assert.equal(transport.calls.length, 3, 'C635 zero balance checks both wallets and one business request');
-      assert.equal(containsMarker([reply.text], markers), false, 'C635 rotation must not echo upstream or credentials');
-    }
-
-    {
-      now = 2_800_000_000;
-      const reference = syntheticReference('TINY_MIXED');
-      const primary = syntheticSecret('TINY_MIXED_PRIMARY', markers);
-      const backup = syntheticSecret('TINY_MIXED_BACKUP', markers);
-      const echoed = syntheticSecret('TINY_MIXED_ECHO', markers);
-      const { host } = mountForHealth(
-        'tinyfish',
-        reference,
-        new Map([
-          [reference, primary],
-          [`${reference}_2`, backup],
-        ]),
-      );
-      let recovered = false;
-      let primaryWallet = 0;
-      let backupWallet = 0;
-      let businessCalls = 0;
-      const transport = createTransport((url, init) => {
-        const headers = new Headers(init?.headers);
-        if (new URL(url).pathname === '/v1/wallet') {
-          const walletKey = headers.get('x-api-key');
-          if (walletKey === primary) {
-            primaryWallet += 1;
-            if (!recovered) return jsonResponse({ error: `wallet rejected ${echoed}`, message: echoed }, 429);
-          } else if (walletKey === backup) {
-            backupWallet += 1;
-          } else {
-            throw new Error('C635 unexpected mixed wallet credential');
-          }
-          return jsonResponse({ available_balance: 12, currency: 'USD' });
+        if (presented === backup) {
+          backupBusiness += 1;
+          return jsonResponse(successPayload('tinyfish', 1));
         }
-        businessCalls += 1;
-        return jsonResponse(successPayload('tinyfish', 1));
+        throw new Error('C635 unexpected business credential');
       });
       await withTransport(transport, async () => {
-        const mixed = await health(host, 'tinyfish');
-        assertHealthMessage(
-          mixed,
-          'tinyfish',
-          'WEB_PROVIDER_UNAVAILABLE',
-          'TinyFish: prepaid balance unavailable',
-          'TinyFish mixed unconfirmed and paused slots',
-        );
-        assert.equal(primaryWallet, 1, 'TinyFish mixed primary wallet fails once');
-        assert.equal(backupWallet, 0, 'TinyFish shared block prevents backup wallet probe');
-        assert.equal(businessCalls, 0, 'TinyFish mixed preflight sends no business request');
-        const callsAfterMixed = transport.calls.length;
-        const paused = await health(host, 'tinyfish');
-        assertHealthMessage(paused, 'tinyfish', 'WEB_PROVIDER_UNAVAILABLE', expectedPausedMessage, 'TinyFish mixed then shared pause');
-        assert.equal(transport.calls.length, callsAfterMixed, 'TinyFish shared pause sends no request');
-        recovered = true;
-        now += 300_001;
-        const reply = await health(host, 'tinyfish');
-        assert.equal(reply.status, 200, 'TinyFish mixed recovery health status');
-        assert.ok(reply.json !== undefined, 'TinyFish mixed recovery health JSON');
-        assert.equal(reply.json.ok, true, 'TinyFish mixed recovery succeeds');
-        assert.equal(reply.json.keySlot, 1, 'TinyFish mixed recovery reports slot 1');
-        assert.equal(primaryWallet, 2, 'TinyFish mixed recovery probes primary wallet once');
-        assert.equal(backupWallet, 0, 'TinyFish mixed recovery succeeds on primary without backup wallet');
-        assert.equal(businessCalls, 1, 'TinyFish mixed recovery sends one business request');
-        assert.equal(
-          containsMarker([mixed.text, paused.text, reply.text], markers),
-          false,
-          'TinyFish mixed sequence must not echo upstream or credentials',
-        );
+        const first = await health(host, 'tinyfish');
+        const second = await health(host, 'tinyfish');
+        const firstJson = assertHealthOk(first, 'tinyfish', 1, `C635 ${mode.label} first`);
+        const secondJson = assertHealthOk(second, 'tinyfish', 1, `C635 ${mode.label} second`);
+        assert.equal(firstJson.count, 1, `C635 ${mode.label} first returns one result`);
+        assert.equal(secondJson.count, 1, `C635 ${mode.label} second returns one result`);
+        assert.equal(primaryBusiness, 2, `C635 ${mode.label} sends both business requests to primary`);
+        assert.equal(backupBusiness, 0, `C635 ${mode.label} does not rotate to backup`);
+        assert.equal(preflightCallsOf(transport.calls).length, 0, `C635 ${mode.label} never probes the wallet`);
+        assert.equal(transport.calls.length, 2, `C635 ${mode.label} sends only business requests`);
+        assert.equal(containsMarker([first.text, second.text], markers), false, `C635 ${mode.label} must not echo upstream or credentials`);
       });
     }
 
@@ -1871,20 +1839,12 @@ invariant('C635', async () => {
           [`${reference}_2`, backup],
         ]),
       );
-      let primaryWallet = 0;
-      let backupWallet = 0;
       let primaryBusiness = 0;
       let backupBusiness = 0;
       let recovered = false;
       const transport = createTransport((url, init) => {
-        const headers = new Headers(init?.headers);
-        const key = headers.get('x-api-key');
-        if (new URL(url).pathname === '/v1/wallet') {
-          if (key === primary) primaryWallet += 1;
-          else if (key === backup) backupWallet += 1;
-          else throw new Error('C635 unexpected shared wallet credential');
-          return jsonResponse({ available_balance: 12, currency: 'USD' });
-        }
+        const key = credentialOf('tinyfish', init);
+        if (new URL(url).pathname === '/v1/wallet') return jsonResponse({ available_balance: 0, currency: 'USD' }, 429);
         if (key === primary) primaryBusiness += 1;
         else if (key === backup) backupBusiness += 1;
         else throw new Error('C635 unexpected shared business credential');
@@ -1894,10 +1854,11 @@ invariant('C635', async () => {
       await withTransport(transport, async () => {
         const failed = await health(host, 'tinyfish');
         assertHttpFailure(failed, 'tinyfish', 'WEB_RATE_LIMITED', 429, 'TinyFish shared primary 429');
-        assert.equal(primaryWallet, 1, 'TinyFish shared primary checks wallet once');
-        assert.equal(backupWallet, 0, 'TinyFish shared 429 prevents backup wallet probe');
+        const failedAt = now;
         assert.equal(primaryBusiness, 1, 'TinyFish shared primary attempts business once');
         assert.equal(backupBusiness, 0, 'TinyFish shared 429 does not attempt backup business');
+        assert.equal(preflightCallsOf(transport.calls).length, 0, 'TinyFish shared 429 never probes the wallet');
+        assert.equal(transport.calls.length, 1, 'TinyFish shared 429 sends only the primary business request');
         const callsAfterFailure = transport.calls.length;
         const paused = await health(host, 'tinyfish');
         assertHealthMessage(
@@ -1908,19 +1869,28 @@ invariant('C635', async () => {
           'TinyFish shared block after primary 429',
         );
         assert.equal(transport.calls.length, callsAfterFailure, 'TinyFish shared block sends no request');
+        now = failedAt + 290_000;
+        const stillPaused = await health(host, 'tinyfish');
+        assertHealthMessage(
+          stillPaused,
+          'tinyfish',
+          'WEB_PROVIDER_UNAVAILABLE',
+          expectedPausedMessage,
+          'TinyFish shared block holds before five minutes',
+        );
+        assert.equal(transport.calls.length, callsAfterFailure, 'TinyFish shared block before five minutes sends no request');
+        assert.equal(backupBusiness, 0, 'TinyFish shared block before five minutes does not try backup');
         recovered = true;
-        now += 300_001;
+        now = failedAt + 299_000;
         const reply = await health(host, 'tinyfish');
-        assert.equal(reply.status, 200, 'TinyFish shared recovery health status');
-        assert.ok(reply.json !== undefined, 'TinyFish shared recovery health JSON');
-        assert.equal(reply.json.ok, true, 'TinyFish shared recovery succeeds');
-        assert.equal(reply.json.keySlot, 1, 'TinyFish shared recovery reports slot 1');
-        assert.equal(primaryWallet, 2, 'TinyFish shared recovery probes primary wallet once');
-        assert.equal(backupWallet, 0, 'TinyFish shared recovery does not probe backup wallet');
+        const replyJson = assertHealthOk(reply, 'tinyfish', 1, 'TinyFish shared recovery');
+        assert.equal(replyJson.count, 1, 'TinyFish shared recovery returns one result');
         assert.equal(primaryBusiness, 2, 'TinyFish shared recovery attempts primary business once');
         assert.equal(backupBusiness, 0, 'TinyFish shared recovery does not attempt backup business');
+        assert.equal(preflightCallsOf(transport.calls).length, 0, 'TinyFish shared recovery never probes the wallet');
+        assert.equal(transport.calls.length, callsAfterFailure + 1, 'TinyFish shared recovery sends only one business request');
         assert.equal(
-          containsMarker([failed.text, paused.text, reply.text], markers),
+          containsMarker([failed.text, paused.text, stillPaused.text, reply.text], markers),
           false,
           'TinyFish shared sequence must not echo upstream or credentials',
         );

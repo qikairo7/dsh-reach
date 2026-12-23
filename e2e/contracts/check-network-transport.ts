@@ -380,6 +380,7 @@ export async function c605InvalidNetworkModeFailsBeforeExchange() {
               (error) =>
                 error instanceof ProviderRequestError &&
                 error.code === 'WEB_PROVIDER_ERROR' &&
+                error.name === 'InvalidNetworkModeError' &&
                 error.message === 'invalid networkMode' &&
                 (mode.length === 0 || !error.message.includes(mode)),
               `networkMode=${JSON.stringify(mode)}`,

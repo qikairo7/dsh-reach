@@ -126,11 +126,7 @@ export const SETTINGS_STYLE = `
   min-width: 0;
 }
 
-.dshws-cloud-field {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.dshws-cloud-control {
+.dshws-fetch-control {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -694,15 +690,6 @@ export const SETTINGS_STYLE = `
   min-width: 0;
 }
 
-.dshws-key-slot-tavily {
-  flex-wrap: wrap;
-}
-
-.dshws-paygo-slot {
-  flex: 1 0 100%;
-  padding-top: var(--dshws-space-tight);
-}
-
 .dshws-key-actions {
   display: inline-flex;
   align-items: center;
@@ -724,6 +711,7 @@ export const SETTINGS_STYLE = `
   width: 100%;
   min-height: 40px;
   padding: var(--dshws-space-item) 0;
+  padding-inline-end: var(--dshws-space-tight);
   border: 0;
   border-radius: var(--dsw-radius-sm);
   background: transparent;
@@ -900,42 +888,16 @@ export const SETTINGS_STYLE = `
     width: 100%;
   }
 
-  .dshws-primary-field.dshws-paygo-slot {
+  .dshws-fetch-field {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      'title switch'
-      'note note';
-    gap: var(--dshws-space-item);
-  }
-
-  .dshws-paygo-slot .dshws-field-label {
-    grid-area: title;
-    align-self: center;
-  }
-
-  .dshws-paygo-slot .dshws-primary-mode {
-    grid-area: switch;
-    width: auto;
-    justify-content: flex-end;
-    justify-self: end;
-    align-self: center;
-  }
-
-  .dshws-paygo-slot .dshws-primary-note {
-    grid-area: note;
-    margin-top: 0;
-  }
-
-  .dshws-cloud-field {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      'title switch'
+      'title menu'
       'note note';
     column-gap: var(--dshws-space-group);
   }
 
-  .dshws-cloud-control {
-    grid-area: switch;
+  .dshws-fetch-control {
+    grid-area: menu;
     align-self: center;
   }
 
@@ -966,17 +928,6 @@ export const SETTINGS_STYLE = `
   .dshws-key-slot > .dshws-action {
     width: auto;
     min-width: min-content;
-  }
-
-  .dshws-key-slot-tavily {
-    align-items: center;
-    gap: var(--dshws-space-item);
-  }
-
-  .dshws-key-slot-tavily > .dshws-action {
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: wrap;
   }
 
   .dshws-action-status {

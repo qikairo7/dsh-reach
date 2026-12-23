@@ -1,4 +1,4 @@
-import { searchRole } from './roles.ts';
+import { DEFAULT_SEARCH_ORDERS, searchRole } from './roles.ts';
 import { hasHan } from './text.ts';
 import { isTechnicalQuery } from './technical.ts';
 
@@ -61,14 +61,21 @@ export interface FastOrderSettings {
   readonly defaultSearchOrder: readonly string[];
 }
 
+function searchOrderKey(chinese: boolean) {
+  return chinese ? 'chineseSearchOrder' : 'defaultSearchOrder';
+}
+
+export function customSearchOrder(query: string, settings: FastOrderSettings): readonly string[] | undefined {
+  const key = searchOrderKey(hasHan(query));
+  const configured = settings[key];
+  const defaults = DEFAULT_SEARCH_ORDERS[key];
+  if (!configured?.length || (configured.length === defaults.length && configured.every((name, i) => name === defaults[i])))
+    return undefined;
+  return configured;
+}
+
 export function fastOrder(query: string, settings: FastOrderSettings, intent: SearchIntent): readonly string[] {
   const chinese = hasHan(query);
-  if (settings.intentRouting !== true) {
-    return chinese ? settings.chineseSearchOrder : settings.defaultSearchOrder;
-  }
-  const { fast } = searchRole(chinese ? 'zh' : 'en', roleKey(query, intent));
-  if (fast === null) {
-    return chinese ? settings.chineseSearchOrder : settings.defaultSearchOrder;
-  }
-  return fast;
+  const fast = settings.intentRouting === true ? searchRole(chinese ? 'zh' : 'en', roleKey(query, intent)).fast : null;
+  return fast ?? settings[searchOrderKey(chinese)];
 }

@@ -26,9 +26,12 @@ Each file records these groups:
 - `safety`
 - `boundaries`
 - `validation`
+- `verification` with the test command and the files that check the integration
 
-`routing.access` distinguishes an unused, optional, or required credential from the provider's public or account route. `routing.automatic_paid_calls` states the project boundary and must remain `false` unless the product decision changes.
+`routing.access.credential` is `optional` or `required`. `routing.access.route` describes how the adapter chooses an endpoint.
 
-`quota.enforcement` records whether the adapter performs a local preflight, observes the provider response, or relies on an upstream response. It does not turn a provider page's allowance into a local guarantee.
+All eight providers set `routing.access.automatic_paid_calls` and `routing.access.automatic_paid_calls_require_key` to `true`. When you configure a key, automatic mode can use the account balance or plan. Without a key, automatic mode must not create a paid path. It can only use a public endpoint or skip the provider. These flags record permission, not a claim that every call is charged.
 
-`routing.fallback_class` describes the route catalog position. It does not mean that the adapter silently spends paid credits.
+`quota.enforcement` records how the adapter handles quota. With `upstream-response`, the provider enforces limits when it receives the request. With `response-observation`, the adapter also records usage or balance data from responses. Neither value guarantees a remaining allowance.
+
+`routing.fallback_class` describes the route catalog position. Paid-call permission is governed by `routing.access.automatic_paid_calls` and `routing.access.automatic_paid_calls_require_key`.

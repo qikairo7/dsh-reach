@@ -7,6 +7,7 @@ import {
   TINYFISH_BALANCE_UNCONFIRMED_MESSAGE,
   ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE,
 } from '../errors.ts';
+import { BACKENDS } from './catalog.ts';
 import type { LocaleText } from './host.ts';
 import { serverReason } from './draft.ts';
 
@@ -75,17 +76,20 @@ export const humanizeVerifyError = (
   ) {
     return { key: 'verifyReasonTimeout', params: { ms: timeout[1] } };
   }
-  if ((sourceId === 'zhihu' || sourceId === 'zhihu-site') && code === 'WEB_RATE_LIMITED') {
-    if (message === PROBE_PAUSED_LOCALLY_MESSAGE) return { key: 'verifyReasonProbePausedLocally', params: {} };
-    if (message === ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE) {
-      return { key: 'verifyReasonZhihuFreeQuotaUnconfirmed', params: {} };
-    }
+  if (message === PROBE_PAUSED_LOCALLY_MESSAGE) {
+    const account = BACKENDS.find((backend) => backend.refKey && backend.providers.includes(sourceId));
+    const pausedCode = sourceId === 'tinyfish' || sourceId === 'crawl4ai' ? 'WEB_PROVIDER_UNAVAILABLE' : 'WEB_RATE_LIMITED';
+    if (account && code === pausedCode) return { key: 'verifyReasonProbePausedLocally', params: {} };
   }
-  if (sourceId === 'tinyfish' && code === 'WEB_PROVIDER_UNAVAILABLE') {
-    if (message === PROBE_PAUSED_LOCALLY_MESSAGE) return { key: 'verifyReasonProbePausedLocally', params: {} };
-    if (message === TINYFISH_BALANCE_UNCONFIRMED_MESSAGE) {
-      return { key: 'verifyReasonTinyfishBalanceUnconfirmed', params: {} };
-    }
+  if (
+    (sourceId === 'zhihu' || sourceId === 'zhihu-site') &&
+    code === 'WEB_RATE_LIMITED' &&
+    message === ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE
+  ) {
+    return { key: 'verifyReasonZhihuFreeQuotaUnconfirmed', params: {} };
+  }
+  if (sourceId === 'tinyfish' && code === 'WEB_PROVIDER_UNAVAILABLE' && message === TINYFISH_BALANCE_UNCONFIRMED_MESSAGE) {
+    return { key: 'verifyReasonTinyfishBalanceUnconfirmed', params: {} };
   }
   const httpFailure = safeHttpFailure(message);
   if (httpFailure !== undefined) return httpFailure;
@@ -150,17 +154,3 @@ export async function quotaSlotText(id: string, slot: number, t: LocaleText): Pr
 }
 
 export class QuotaSlotStatusError extends Error {}
-
-export const tavilyPaygoMarkerRef = (slot: number) => `DSH_REACH_TAVILY_PAYGO_OFF_${slot}`;
-
-export type TavilyConfirmation = { confirmed: boolean; token: string };
-
-export async function fetchTavilyConfirmation(slot: number): Promise<TavilyConfirmation> {
-  const response = await hostPost('/dsh-reach/tavily-confirmation', { slot });
-  const data = await response.json().catch(() => null);
-  if (response.ok !== true || data === null || typeof data !== 'object') throw new Error('unavailable');
-  return {
-    confirmed: data.confirmed === true,
-    token: typeof data.token === 'string' ? data.token : '',
-  };
-}

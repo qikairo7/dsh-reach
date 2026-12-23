@@ -1,5 +1,6 @@
 import { canFallbackFailure, FAILURE_CLASSES, errorMessage, failureStatus, internalErrorMark, webError } from './errors.ts';
 import type { Clock } from './deadline.ts';
+import { attemptsAfterSkip, canAttempt } from './attemptPolicy.ts';
 import { providerSettings } from './settings.ts';
 
 type Capability = 'search' | 'fetch';
@@ -65,7 +66,6 @@ type Inspection<Request, Result> =
 
 interface WeakPolicy<Result> {
   isWeak(result: Result): boolean;
-  isFree(name: string): boolean;
   maxFallbacks: number;
 }
 
@@ -77,7 +77,6 @@ interface RunOptions<Request, Result> {
   weak?: WeakPolicy<Result>;
   deadlineSignal?: AbortSignal;
   maxAttempts?: number;
-  countAttemptedSkips?: boolean;
 }
 
 export function providerCapabilityEnabled(settings: object, name: string, capability: Capability): boolean {
@@ -289,16 +288,7 @@ export class ProviderRunner<Request, Result> {
     }
   }
 
-  async run({
-    capability,
-    order,
-    request,
-    signal,
-    weak,
-    deadlineSignal,
-    maxAttempts,
-    countAttemptedSkips,
-  }: RunOptions<Request, Result>): Promise<Result> {
+  async run({ capability, order, request, signal, weak, deadlineSignal, maxAttempts }: RunOptions<Request, Result>): Promise<Result> {
     const allowed = allowedFailureClasses(this.settings());
     const attempts: string[] = [];
     const tried: string[] = [];
@@ -310,11 +300,11 @@ export class ProviderRunner<Request, Result> {
     let calledFailure = false;
     for (const name of order) {
       const chasing = weakResult !== undefined;
-      if (weakResult !== undefined && (weak === undefined || !weak.isFree(name) || weakFallbacks >= weak.maxFallbacks)) {
+      if (weakResult !== undefined && (weak === undefined || weakFallbacks >= weak.maxFallbacks)) {
         this.recordTrail(capability, tried, [weakName]);
         return weakResult;
       }
-      if (maxAttempts !== undefined && realAttempts >= maxAttempts) break;
+      if (maxAttempts !== undefined && !canAttempt(realAttempts, maxAttempts)) break;
       try {
         const result = await this.attempt(name, capability, request, signal);
         realAttempts += 1;
@@ -329,10 +319,9 @@ export class ProviderRunner<Request, Result> {
       } catch (error) {
         if (error instanceof ProviderSkipError) {
           attempts.push(error.reason);
-          if (error.failure?.attempted === true) {
-            calledFailure = true;
-            if (countAttemptedSkips === true) realAttempts += 1;
-          }
+          const dispatched = error.failure?.attempted === true;
+          realAttempts = attemptsAfterSkip(realAttempts, dispatched);
+          if (dispatched) calledFailure = true;
           continue;
         }
         realAttempts += 1;

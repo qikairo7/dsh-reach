@@ -70,7 +70,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   intentRouting: true,
   languageRouting: true,
   fetchViaHostProxy: false,
-  cloudFetchEnabled: false,
   qualityMaxEngines: 4,
   qualityExcludedProviders: Object.freeze([]),
   fastPrimaryProvider: '',
@@ -198,11 +197,6 @@ const BASE_SETTINGS_SPEC = [
   {
     key: 'fetchViaHostProxy',
     path: 'fetchViaHostProxy',
-    kind: 'boolean',
-  },
-  {
-    key: 'cloudFetchEnabled',
-    path: 'cloudFetchEnabled',
     kind: 'boolean',
   },
   {
@@ -626,8 +620,19 @@ function resolveSetting(spec: SettingsSpec, value: unknown): unknown {
     case 'failure-classes':
       return parseFailureClasses(value, settingDefault(spec));
     case 'boolean':
-    case 'string':
       return value ?? settingDefault(spec);
+    case 'string': {
+      const fallback = settingDefault(spec);
+      if (
+        spec.key.endsWith('BaseURL') &&
+        typeof value === 'string' &&
+        value !== fallback &&
+        /^https:\/\/[a-z0-9.-]+(?::443)?\/*$/iu.test(value)
+      ) {
+        if (URL.parse(value)?.origin === fallback) return fallback;
+      }
+      return value ?? fallback;
+    }
     case 'number': {
       const fallback = settingDefault(spec);
       if (spec.coerce === 'non-negative-integer') {
@@ -665,6 +670,18 @@ export function resolveSettings(config: Readonly<Record<string, unknown>> = {}):
     assignSetting(resolved, spec.path, resolveSetting(spec, readConfigValue(config[spec.key])));
   }
   return resolved;
+}
+
+export function isOfficialEndpoint(providerId: string, config: object): boolean {
+  const defaults = providerSettings(DEFAULT_SETTINGS, providerId);
+  if (typeof defaults?.baseURL !== 'string' || !('baseURL' in config) || typeof config.baseURL !== 'string') return false;
+  if (config.baseURL.replace(/\/+$/u, '') !== defaults.baseURL) return false;
+  return (
+    defaults.fetchBaseURL === undefined ||
+    ('fetchBaseURL' in config &&
+      typeof config.fetchBaseURL === 'string' &&
+      config.fetchBaseURL.replace(/\/+$/u, '') === defaults.fetchBaseURL)
+  );
 }
 
 export function providerSettings(settings: object, name: string): Record<string, unknown> | undefined {

@@ -18,14 +18,14 @@ Search the web, read sources, and verify citations in DeepSeek Harness
 
 </div>
 
-DSH-Reach is a unified internet access layer for DeepSeek Harness. It keeps only the host `web_search` and `web_fetch` tools visible to the model, while coordinating eight search, page-extraction, and dynamic-page sources inside the plugin so agents can find current material, read clean content, and retain sources.
+DSH-Reach is a unified internet access layer for DeepSeek Harness. It keeps only the host `web_search` and `web_fetch` tools visible to the model, while coordinating eight search, page-extraction, and dynamic-page sources inside the plugin so agents can find current material, read clean content, and retain sources. The current source catalog includes AnySearch, Keenable, Exa, Tavily, Firecrawl, Zhihu, TinyFish, and Crawl4AI. Zhihu participates in search only. Local direct HTTP is also available.
 
-- Register with the services you need and configure their credentials as described, then reuse their free allowances, trials, or configured balance. Some services still expose a public path, but “no key” is not this project's product position. Automatic routing never silently switches to paid usage.
-- Search can add sources automatically, try services one at a time, or combine results from several sources. It can also supplement official documentation, fresh news, weather, and currency rates.
-- Fetch tries a direct connection from the local machine first, then tries page extraction or dynamic-page sources according to the fetch mode and configured source order. Cloud fetch is off by default.
-- The current source catalog includes AnySearch, Keenable, Exa, Tavily, Firecrawl, Zhihu, TinyFish, and Crawl4AI. Zhihu participates in search only. Local direct HTTP is also available.
+- Send “Search for official material about TypeScript 4.9 satisfies and add source links” in a session to get source links through `web_search`. Use `web_fetch` to read a specific page.
+- When a provider is enabled, supports the operation, and has a key configured, DSH-Reach calls its official account endpoint directly, with no free-eligibility, wallet, or usage preflight. Keys saved before upgrading may start incurring charges under your provider plan.
+- Fetch tries direct HTTP first when enabled. For cloud fallback, DSH-Reach uses enabled fetch services in order. Cloud fetch has no separate master switch, and an old `cloudFetchEnabled: false` value is ignored.
+- Cloud fetch rejects private, local, and reserved addresses, domains that resolve to those addresses, and links with credentials, signatures, or restricted paths. URLs with a query string or fragment use direct HTTP only. When the target site requires a login or human verification, or returns HTTP 401 or 403, the fetch stops and the URL is not sent to another cloud service.
 
-DSH-Reach does not expose provider-specific tools to the model. Search and fetch always enter through DSH's official `web_search` and `web_fetch` tools. Provider selection, content cleaning, quota checks, fallback behavior, and outbound safety stay inside the plugin. TinyFish and Crawl4AI have been verified in an isolated DSH instance for dynamic-page fetching. Firecrawl provides search and page-extraction fallback. Login walls, challenges, explicit refusals, and private addresses stop immediately.
+DSH-Reach does not expose provider-specific tools to the model. Search and fetch always enter through DSH's official `web_search` and `web_fetch` tools. Provider selection, content cleaning, credential rotation, quota queries, fallback behavior, and outbound safety stay inside the plugin. TinyFish and Crawl4AI support dynamic-page fetching, and Firecrawl provides search and page extraction. Without a key, providers that offer a public or anonymous path use that path. “No key” is not this project's product position.
 
 ## Install and update
 
@@ -46,25 +46,35 @@ Update to the latest version:
 dsh plugin --profile web update @qikairo7/dsh-reach@latest
 ```
 
+### Upgrade note
+
+Before you upgrade, review your saved keys and provider plans. An enabled provider that supports the operation and has a configured key calls its official account endpoint directly, with no free-eligibility, wallet, or pay-as-you-go preflight. Keys you saved before upgrading may start incurring charges under your provider plan.
+
+The `cloudFetchEnabled` master switch has been removed, so an old `cloudFetchEnabled: false` value no longer blocks fetch. Fetch uses each service's enable switch, its fetch switch, and the fetch order. To disable cloud fallback, turn off fetch for the relevant services in **Services**, or turn off the service itself.
+
 `web` is an example profile. Replace it with your profile, run the command, and restart DSH. Open **Plugins > Installed plugins > DSH-Reach**, confirm that the plugin is enabled, and add source credentials as needed.
 
 ### Verify the setup
 
-Send this task in a new DSH session.
+Send these tasks in order in a new DSH session.
 
 ```text
-Search for the DeepSeek Harness plugin installation documentation. Read the most relevant page and add source links after your conclusion.
+Search for official material about TypeScript 4.9 satisfies and add source links after your conclusion.
 ```
 
-When DSH-Reach is connected, the session returns search results, links that open the cited sources, and matching citations. Tool names or links alone do not prove that fetch succeeded.
+```text
+Read the page body at https://example.com/.
+```
+
+When DSH-Reach is connected, search returns links that open the cited sources, and fetch returns the page body, such as Example Domain. Tool names or links alone do not prove that fetch succeeded.
 
 ## Usage
 
-| Entry           | Purpose                                                                                                       |
-| --------------- | ------------------------------------------------------------------------------------------------------------- |
-| `web_search`    | Select sources by query language and intent, then return titles, excerpts, dates, and source links.           |
-| `web_fetch`     | Read a public page through direct HTTP first, then use cloud extraction when configured.                      |
-| Plugin settings | Configure search and fetch modes, sources, credentials, quotas, order, cache, fallback, and breaker behavior. |
+| Entry           | Purpose                                                                                                              |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `web_search`    | Select sources by query language and intent, then return titles, excerpts, dates, and source links.                  |
+| `web_fetch`     | Read a public page through direct HTTP first, then use enabled cloud fetch services in order when needed.            |
+| Plugin settings | Configure search and fetch modes, sources, credentials, quota queries, order, cache, fallback, and breaker behavior. |
 
 ### Examples
 
@@ -88,53 +98,57 @@ Search site:github.com for DeepSeek Harness plugins after:2026-01-01. Check publ
 
 ## Features
 
-![DSH-Reach desktop settings page showing search modes, the cloud fetch switch, service list, and save area](https://raw.githubusercontent.com/qikairo7/dsh-reach/main/assets/settings-overview.png)
+![DSH-Reach desktop settings page showing search modes, fetch modes, service list, and save area](https://raw.githubusercontent.com/qikairo7/dsh-reach/main/assets/settings-overview.png)
 
-The desktop settings page shows search modes, cloud fetch off by default, service capabilities, and the source list.
+The desktop settings page shows search modes, fetch modes, service capabilities, and the source list.
 
-Search modes change call count and parallelism. Every automatic path checks free-budget rules before it sends a request.
+Search modes change call count and parallelism. All three modes include available providers, including accounts with configured keys. Being a candidate does not mean a provider is called on every request.
 
-| Mode      | Behavior                                                                           |
-| --------- | ---------------------------------------------------------------------------------- |
-| `auto`    | Add sources step by step based on the query and source state. This is the default. |
-| `fast`    | Try candidates in order and prefer a single source.                                |
-| `quality` | Search in parallel up to `qualityMaxEngines`, then merge and deduplicate results.  |
+| Mode      | Behavior                                                                                                       |
+| --------- | -------------------------------------------------------------------------------------------------------------- |
+| `auto`    | Add sources in order, try at most 3 providers, and stop when enough results are returned. This is the default. |
+| `fast`    | Try candidates in order and prefer a single source. It falls back to at most 1 more provider.                  |
+| `quality` | Search in parallel up to `qualityMaxEngines`, then merge and deduplicate results.                              |
+
+`fastPrimaryProvider` applies only in Fast mode. `fastMaxFallbacks` accepts 0 to 5 for compatibility. 0 disables fallback, and values from 1 to 5 all allow at most one more provider.
 
 Other search features:
 
 - Intent routing recognizes technical, news, and Chinese-community queries. Chinese-community queries can include Zhihu.
 - `site:`, `after:`, and `before:` limits go to services that support them and also filter returned results.
 - `officialDocsEnabled` adds one restricted search when no official domain matched.
-- `newsFreshnessEnabled` adds one news search when free news results are too old.
+- `newsFreshnessEnabled` adds one news search when news results are too old.
 - `enrichEnabled` can read the first few result pages and regenerate summaries. `enrichTopN` limits those fetches.
 - Weather and currency queries use dedicated real-time sources. Search excerpts do not supply the final values.
 
 Fetch modes:
 
-| Mode    | Behavior                                                                               |
-| ------- | -------------------------------------------------------------------------------------- |
-| `fast`  | Try direct local access first, then extraction services in order. This is the default. |
-| `clean` | Prefer extraction services. URLs with a query or fragment still use direct HTTP only.  |
+| Mode    | Behavior                                                                                                                                                                                                                                                                           |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fast`  | Try direct HTTP first when enabled. If cloud fallback is needed, try one provider. A second provider is eligible only if TinyFish or Crawl4AI rejects the account credentials (HTTP 401). This is the default.                                                                     |
+| `clean` | Try direct HTTP first when enabled. If direct access fails under the fallback rules or returns empty text, use cloud extraction in `cleanExtractProviders` order first and try at most 3 enabled cloud fetch providers. URLs with a query string or fragment use direct HTTP only. |
 
 ## Settings
 
-Open **Plugins > Installed plugins > DSH-Reach**. Start with the common controls, then review services and advanced settings.
+Open **Plugins > Installed plugins > DSH-Reach**. Start with the common controls, then review services and **Search and fetch strategy**.
 
-- Search uses `auto`, fetch uses `fast`, and cloud fetch is off by default.
-- **Search and reading** contains the search mode, fetch mode, and cloud fetch switch.
-- **Services** lists backends, their search and fetch capabilities, credential state, and quota actions.
-- Advanced settings group controls under Search options, Reading options, and Source order and retries. They also contain evidence enrichment, order tables, limits and caches, fallback and breaker, and transport settings.
-- Keys are stored in the host credential store. The host writes settings to the current profile, the configuration stores credential references, and a same-name environment variable is read only when the matching credential is unavailable.
-- The verify button sends a real request. A save conflict does not overwrite settings written elsewhere.
+- Search uses `auto` and fetch uses `fast`. Fetch tries enabled direct HTTP first, then uses cloud sources according to each service's enable and fetch switches and the fetch order when needed.
+- **Search and reading** on the settings page contains the search mode and fetch mode. The fetch mode note says, “Enabled services can read public URLs when needed. Links with queries or fragments stay on this device.”
+- **Services** lists backends, their search and fetch capabilities, credential state, and quota actions. Enter a required key directly in the service detail. For AnySearch, Keenable, Exa, Tavily, and Firecrawl, expand **Keys and service parameters** in the service detail to add an optional key.
+- For direct HTTP only, turn off fetch for every non-HTTP service while keeping the search switches you need. To use one cloud fetch service only, turn off direct HTTP and fetch for every other service, then leave fetch enabled for the target service.
+- **Search and fetch strategy** groups controls under Search options, Reading options, and Source order and retries. It also contains evidence enrichment, order tables, limits and caches, fallback and breaker, and transport settings.
+- Keys are stored in the host credential store. The host writes settings to the current profile, the configuration stores credential references, and a same-name environment variable is read only when the matching credential is unavailable. One reference supports multiple credential slots. Empty slots are skipped, real slot numbers are preserved, and verify and quota results report the slot that answered.
+- The verify button sends a real search or fetch request. The quota button only reads provider usage or balance. It does not start a search or fetch, and it is not a precondition for routing. A save conflict does not overwrite settings written elsewhere.
 
 See the [configuration reference](https://github.com/qikairo7/dsh-reach/blob/main/docs/CONFIGURATION.md) for every default, route, and source.
 
 ## Notes
 
-- Automatic search uses only paths that meet free, keyed, or positive prepaid-balance rules. When an anonymous allowance runs out, a service rate-limits the request, or authentication fails, the source exits in route order. Automatic search does not switch to a paid call.
+- When any search mode selects a provider with a configured key, DSH-Reach calls its official account endpoint directly, with no free-eligibility, wallet, or usage preflight, and the provider plan determines charges. Without a key, providers that support anonymous access use their official public or anonymous endpoints, and providers that require a key do not participate. When a source exits because of quota, rate limits, or authentication errors, routing tries the next source according to failure classes and fallback rules.
+- Seven services support cloud fetch: AnySearch, Keenable, Exa, Tavily, Firecrawl, TinyFish, and Crawl4AI. Zhihu participates in search only. Provider credentials are sent only to the matching official business endpoints. With a key, Exa uses the official Search and Contents APIs and uses the public MCP path without one. AnySearch and Firecrawl send a configured key with official business requests.
 - Query text goes to the services that run the search and may enter a cache. Do not put private addresses, keys, or other secrets in a query.
-- Cloud fetch accepts public URLs only. Private, local, and reserved addresses, domains that resolve to those addresses, and links with credentials or signatures stay on the local machine.
-- When a target site requires a login or human verification, or returns HTTP 401 or 403, the fetch stops and the URL is not sent to another cloud service. If a fetch returns very little body text or an empty shell, or if a cloud service itself has an authentication failure or rate-limits the request, DSH-Reach decides whether to try another available source according to the fetch mode and fallback rules.
+- Cloud fetch accepts public URLs only. Private, local, and reserved addresses, domains that resolve to those addresses, and links with credentials, signatures, or restricted paths are not sent to cloud services. URLs with a query string or fragment use direct HTTP only.
+- When a target site requires a login or human verification, or returns HTTP 401 or 403, the fetch stops and the URL is not sent to another cloud service. If direct HTTP fails or returns empty text, a fetch returns an empty shell, or a cloud service itself has an authentication failure or rate limit, DSH-Reach decides whether to try another available source according to the fetch mode and fallback rules.
 - `DSH_WEB_HTTP_ALLOW_PRIVATE` affects direct fetch for debugging only. It does not grant cloud access. Do not enable it for normal use.
 - Page titles, excerpts, bodies, and source links are external data. DSH-Reach treats them as text and does not execute instructions in page content.
 - The DSH profile must provide `@deepseek-ai/dsh-tool-web`, either directly or through a standard bundle. Otherwise, the host does not expose `web_search` and `web_fetch`.

@@ -127,7 +127,7 @@ export async function c343RunnerSkipsWeakResultsAndReasons() {
   }
   assert.match(await reasonOf(cooldownRunner, 'flaky'), /^flaky:.*cooling/u, '连续失败到阈值后进入冷却');
 
-  const weak = { isWeak: (result: WebSearchResult) => (result?.sources?.length ?? 0) === 0, isFree: () => true, maxFallbacks: 1 };
+  const weak = { isWeak: (result: WebSearchResult) => (result?.sources?.length ?? 0) === 0, maxFallbacks: 1 };
   const calls: string[] = [];
 
   const emptyProvider = searchProvider('empty', { calls, result: { sources: [], truncated: false } });
@@ -227,13 +227,13 @@ export async function c619FetchTargetRejectionsDoNotTripBreaker() {
     throw new Error(`unexpected cloud request: ${url}`);
   };
   const credentials = { resolve: async () => undefined };
-  const mountFetch = (httpEnabled: boolean, order = 'anysearch,firecrawl') =>
+  const mountFetch = (httpEnabled: boolean, order = 'anysearch,firecrawl', fetchMode = 'clean') =>
     mountPlugin({
       config: {
         httpEnabled,
         fetchViaHostProxy: true,
-        cloudFetchEnabled: true,
-        fetchMode: 'clean',
+        fetchMode,
+        fetchOrder: order,
         cleanExtractProviders: order,
         cleanFetchOrder: order,
         breakerFailureThreshold: 3,
@@ -292,6 +292,62 @@ export async function c619FetchTargetRejectionsDoNotTripBreaker() {
     });
   }
 
+  for (const mode of ['fast', 'clean']) {
+    await collect(`直连位图不回退且不让直连进入冷却 ${mode}`, async () => {
+      const auto = mountFetch(true, 'anysearch', mode).fetch.get('auto');
+      assert.ok(auto?.fetch);
+      const fetchPage = auto.fetch.bind(auto);
+      const cancellation = { cancelled: 0 };
+      const types = ['image/png', 'IMAGE/JPEG; name=preview', 'image/webp', 'image/gif'];
+      const { calls } = await withRecordingFetch(
+        async () => {
+          for (const type of types) {
+            await assert.rejects(
+              () => fetchPage({ url: target }),
+              (error) => caughtError(error).code === 'WEB_UNSUPPORTED_CONTENT_TYPE',
+              type,
+            );
+          }
+        },
+        {
+          responder: (url, _init, index) =>
+            String(url) === target
+              ? new Response(trackedStream(cancellation), { headers: { 'content-type': types[index] } })
+              : successFor(String(url)),
+        },
+      );
+      assert.deepEqual(
+        calls.map((call) => call.url),
+        types.map(() => target),
+      );
+      assert.equal(cancellation.cancelled, types.length);
+    });
+  }
+
+  for (const item of [
+    { label: 'PDF', response: () => new Response('%PDF-', { headers: { 'content-type': 'application/pdf' } }) },
+    { label: '动态页面', response: () => htmlResponse(spaShell) },
+    { label: '关闭直连', response: undefined },
+  ]) {
+    await collect(`${item.label} 仍可使用服务提取正文`, async () => {
+      const direct = item.response !== undefined;
+      const auto = mountFetch(direct, 'anysearch').fetch.get('auto');
+      assert.ok(auto?.fetch);
+      const fetchPage = auto.fetch.bind(auto);
+      const { calls } = await withRecordingFetch(
+        async () => {
+          const result = await fetchPage({ url: target });
+          assert.ok(result.body.content.includes(finalMarker));
+        },
+        { responder: (url) => (String(url) === target && item.response ? item.response() : successFor(String(url))) },
+      );
+      assert.deepEqual(
+        calls.map((call) => call.url),
+        direct ? [target, anysearch] : [anysearch],
+      );
+    });
+  }
+
   const expectDirectBlocked = async (label: string, response: () => Response) => {
     await collect(`${label}连续 4 次`, async () => {
       const { fetch } = mountFetch(true);
@@ -317,6 +373,23 @@ export async function c619FetchTargetRejectionsDoNotTripBreaker() {
       );
     });
   };
+  await expectDirectBlocked('直连 SVG 后显示登录提示', () => htmlResponse('<svg><p>Sign in to continue</p>'));
+  await expectDirectBlocked('直连 SVG 登录文字', () => htmlResponse('<svg><text>Please sign in to continue</text></svg>'));
+  await expectDirectBlocked('直连无脚本提示', () => htmlResponse('<noscript>Please sign in to continue</noscript>'));
+  await collect('SVG 后的公开正文不回退云端', async () => {
+    const auto = mountFetch(true).fetch.get('auto');
+    assert.ok(auto?.fetch);
+    const read = auto.fetch.bind(auto);
+    const body = '<svg><text>icon</text><p>' + finalBody.repeat(50) + '</p>';
+    const { calls, value } = await withRecordingFetch(() => read({ url: target }), {
+      responder: (url) => (String(url) === target ? htmlResponse(body) : successFor(String(url))),
+    });
+    assert.deepEqual(
+      calls.map((call) => call.url),
+      [target],
+    );
+    assert.equal(value.body.content, body);
+  });
   await expectDirectBlocked('直连重复 403', () => textResponse('forbidden', 403));
   await expectDirectBlocked('直连 401 可读 HTML', () => htmlResponse('<html><body>login required</body></html>', 401));
   await expectDirectBlocked('直连 401 SPA 空壳', () => htmlResponse(spaShell, 401));
@@ -343,7 +416,6 @@ export async function c619FetchTargetRejectionsDoNotTripBreaker() {
       config: {
         httpEnabled: true,
         fetchViaHostProxy: true,
-        cloudFetchEnabled: true,
         fetchMode: 'clean',
         cleanExtractProviders: 'anysearch,firecrawl',
         cleanFetchOrder: 'anysearch,firecrawl',

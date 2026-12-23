@@ -64,6 +64,68 @@ const GITHUB_NAV_LINE =
   /^(?:[-*+]\s+)?\[(?:notifications|fork|star|code|discussions|issues|pull requests|actions|projects|wiki|security|insights|settings|login|log in|sign in|sign up)\b[^\]]*\]/iu;
 const GITHUB_NAV_LABEL = /^(?:code|discussions|login|log in|sign in|sign up)$/iu;
 const AVATAR_LINE = /^!\[[^\]]*\]\([^)]*(?:avatars\.githubusercontent\.com|static\.zhihu\.com|zhimg\.com|heifetz)[^)]*\)$/iu;
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
+const HTML_DROP_BLOCK =
+  /<!--[\s\S]*?(?:-->|$)|<!doctype\b[^>]*>|<\?[\s\S]*?(?:\?>|$)|<(script|style|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/giu;
+const HTML_ALTERNATE_BLOCK =
+  /<noscript\b[^>]*>([\s\S]*?)(?:<\/noscript\s*>|$)|<svg(?=[\s/>])[^>]*?(?:\/>|>[\s\S]*?(?:<\/svg\s*>|(?=<(?:b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|embed|h[1-6]|head|hr|i|img|li|listing|menu|meta|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var)(?=[\s/>]))|$))/giu;
+const HTML_TAG = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^"'<>])*(?:"[^"<>]*|'[^'<>]*)?)>/gu;
+const HTML_CLASS_ATTR = /(?:^|\s)class\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/iu;
+const HTML_CLASS_LANGUAGE = /\b(?:language|lang|highlight-source)-([a-z0-9_+#.-]+)/iu;
+const HTML_HIGHLIGHT_LANGUAGE = /\bhighlight-source-([a-z0-9_+#.-]+)/iu;
+const HTML_BLANK_TAGS: ReadonlySet<string> = new Set([
+  'address',
+  'article',
+  'aside',
+  'blockquote',
+  'dd',
+  'details',
+  'dialog',
+  'dl',
+  'dt',
+  'fieldset',
+  'figcaption',
+  'figure',
+  'footer',
+  'form',
+  'header',
+  'hgroup',
+  'main',
+  'nav',
+  'p',
+  'section',
+  'summary',
+]);
+const HTML_LINE_TAGS: ReadonlySet<string> = new Set(['div']);
+const HTML_LIST_TAGS: ReadonlySet<string> = new Set(['dir', 'menu', 'ol', 'ul']);
+const HTML_INLINE_TAGS: ReadonlySet<string> = new Set([
+  'abbr',
+  'b',
+  'bdi',
+  'bdo',
+  'cite',
+  'code',
+  'data',
+  'del',
+  'dfn',
+  'em',
+  'i',
+  'ins',
+  'kbd',
+  'mark',
+  'q',
+  's',
+  'samp',
+  'small',
+  'span',
+  'strong',
+  'sub',
+  'sup',
+  'time',
+  'u',
+  'var',
+  'wbr',
+]);
 
 export function isGitHubHost(value: unknown): boolean {
   if (typeof value !== 'string' || value.trim().length === 0) return false;
@@ -88,16 +150,28 @@ export function decodeHtmlEntities(value: string): string {
     .replace(/&amp;/giu, '&');
 }
 
+function visibleHtml(input: string) {
+  return input.replace(HTML_DROP_BLOCK, ' ').replace(HTML_ALTERNATE_BLOCK, ' ');
+}
+
+export function alternativeNoticeText(input: string): string {
+  const fragments: string[] = [];
+  for (const [block, noscript] of input.replace(HTML_DROP_BLOCK, ' ').matchAll(HTML_ALTERNATE_BLOCK)) {
+    if (noscript !== undefined) fragments.push(noscript);
+    else {
+      for (const [, text] of block.matchAll(/<text\b[^>]*>([\s\S]*?)(?:<\/text\s*>|$)/giu)) fragments.push(text);
+    }
+  }
+  return htmlToText(fragments.join('\n'));
+}
+
 export function htmlToText(input: unknown): string {
   if (typeof input !== 'string' || input.length === 0) return '';
-  const text = input
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/giu, ' ')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style\b[^>]*>/giu, ' ')
-    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript\b[^>]*>/giu, ' ')
-    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg\b[^>]*>/giu, ' ')
-    .replace(/<\/(?:p|div|li|h[1-6]|tr|pre|code)>/giu, '\n')
-    .replace(/<br\s*\/?>/giu, '\n')
-    .replace(/<[^>]+>/gu, ' ');
+  const text = visibleHtml(input).replace(HTML_TAG, (_, closing: string, tag: string) => {
+    const name = tag.toLowerCase();
+    if (name === 'br' || (!closing && name === 'table')) return '\n';
+    return closing && /^(?:p|div|li|h[1-6]|tr|pre|code)$/u.test(name) ? '\n' : ' ';
+  });
   return decodeHtmlEntities(text)
     .replace(/[ \t]+/gu, ' ')
     .replace(/[ \t]*\n[ \t]*/gu, '\n')
@@ -109,26 +183,424 @@ export function cleanMarkdown(text: unknown, url?: unknown): string {
   if (typeof text !== 'string' || text.length === 0) return '';
   const github = isGitHubHost(url);
   const lines = text.split(/\r?\n/u);
-  const kept: string[] = [];
+  let fenceMarker = '';
+  let fenceLength = 0;
+  let out = '';
+  let emptyRun = 0;
+  const append = (line: string) => {
+    out = out.length === 0 ? line : `${out}\n${line}`;
+  };
   for (const line of lines) {
-    const trimmed = line.trim();
-    if (
-      trimmed.length > 0 &&
-      (BOILERPLATE.test(trimmed) ||
-        BOILERPLATE_HEADING.test(trimmed) ||
-        (github && GITHUB_HEADING.test(trimmed)) ||
-        (github && GITHUB_HEADING_TEXT.test(trimmed)) ||
-        BOILERPLATE_LABEL.test(trimmed) ||
-        (github && GITHUB_NAV_LINE.test(trimmed)) ||
-        (github && GITHUB_NAV_LABEL.test(trimmed)) ||
-        AVATAR_LINE.test(trimmed))
-    ) {
+    if (fenceMarker.length > 0) {
+      append(line);
+      emptyRun = 0;
+      if (closesFence(line, fenceMarker, fenceLength)) {
+        fenceMarker = '';
+        fenceLength = 0;
+      }
       continue;
     }
-    kept.push(line);
+    const opening = FENCE_OPEN.exec(line);
+    if (opening !== null) {
+      const marker = opening[1];
+      if (marker.charAt(0) === '~' || !opening[2].includes('`')) {
+        fenceMarker = marker.charAt(0);
+        fenceLength = marker.length;
+        append(line);
+        emptyRun = 0;
+        continue;
+      }
+    }
+    const trimmed = line.trim();
+    if (trimmed.length > 0 && boilerplateLine(trimmed, github)) continue;
+    if (line.length === 0) {
+      emptyRun += 1;
+      if (emptyRun > 1) continue;
+    } else {
+      emptyRun = 0;
+    }
+    append(line);
   }
-  return kept
-    .join('\n')
-    .replace(/\n{3,}/gu, '\n\n')
-    .trim();
+  return out.trim();
+}
+
+function boilerplateLine(trimmed: string, github: boolean): boolean {
+  return (
+    BOILERPLATE.test(trimmed) ||
+    BOILERPLATE_HEADING.test(trimmed) ||
+    (github && GITHUB_HEADING.test(trimmed)) ||
+    (github && GITHUB_HEADING_TEXT.test(trimmed)) ||
+    BOILERPLATE_LABEL.test(trimmed) ||
+    (github && GITHUB_NAV_LINE.test(trimmed)) ||
+    (github && GITHUB_NAV_LABEL.test(trimmed)) ||
+    AVATAR_LINE.test(trimmed)
+  );
+}
+
+function closesFence(line: string, marker: string, length: number): boolean {
+  let index = 0;
+  while (index < 3 && index < line.length && line.charAt(index) === ' ') index += 1;
+  let count = 0;
+  while (index + count < line.length && line.charAt(index + count) === marker) count += 1;
+  if (count < length) return false;
+  for (let rest = index + count; rest < line.length; rest += 1) {
+    const ch = line.charAt(rest);
+    if (ch !== ' ' && ch !== '\t') return false;
+  }
+  return true;
+}
+
+function classAttribute(attrs: string): string {
+  const match = HTML_CLASS_ATTR.exec(attrs);
+  if (match === null) return '';
+  return match[1] ?? match[2] ?? match[3] ?? '';
+}
+
+function classLanguage(classes: string, pattern: RegExp): string {
+  const match = pattern.exec(classes);
+  return match === null ? '' : match[1].toLowerCase();
+}
+
+function headingLevel(name: string): number {
+  if (name.length !== 2 || name.charAt(0) !== 'h') return 0;
+  const digit = name.charAt(1);
+  return digit >= '1' && digit <= '6' ? Number(digit) : 0;
+}
+
+export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = Infinity): string {
+  if (typeof input !== 'string' || input.length === 0) return '';
+  const source = visibleHtml(input);
+  const tags = new RegExp(HTML_TAG);
+  const chunks: string[] = [];
+  let mainCount = 0;
+  let mainStart = 0;
+  let mainEnd = 0;
+  let preBuffer: string[] | undefined;
+  let preDepth = 0;
+  let preLanguage = '';
+  let inlineCode: string[] | undefined;
+  let inTable = false;
+  const nestedTables: { rows: number; cells: number }[] = [];
+  let tableRows: string[][] = [];
+  let tableRow: string[] | undefined;
+  let tableCell: string[] | undefined;
+  const highlights: { tag: string; language: string; depth: number }[] = [];
+  let listItemDepth = 0;
+  let adjacentLink = false;
+
+  const trimTrailingSpaces = () => {
+    while (chunks.length > 0) {
+      const last = chunks[chunks.length - 1];
+      const trimmed = last.replace(/[ \t]+$/u, '');
+      if (trimmed.length === last.length) break;
+      if (trimmed.length === 0) chunks.pop();
+      else {
+        chunks[chunks.length - 1] = trimmed;
+        break;
+      }
+    }
+  };
+
+  const ensureBreak = (count: number) => {
+    trimTrailingSpaces();
+    if (chunks.length === 0) return;
+    let newlines = 0;
+    for (let index = chunks.length - 1; index >= 0; index -= 1) {
+      const chunk = chunks[index];
+      let scan = chunk.length - 1;
+      while (scan >= 0 && chunk.charAt(scan) === '\n') {
+        newlines += 1;
+        scan -= 1;
+      }
+      if (scan >= 0) break;
+    }
+    if (newlines < count) chunks.push('\n'.repeat(count - newlines));
+  };
+
+  const hardBreak = () => {
+    if (chunks.length === 0) return;
+    trimTrailingSpaces();
+    chunks.push('\n');
+  };
+
+  const appendInline = (value: string) => {
+    if (value.length === 0) return;
+    const last = chunks.length > 0 ? chunks[chunks.length - 1] : '';
+    if (last.length === 0 || last.endsWith('\n')) {
+      const stripped = value.replace(/^ /u, '');
+      if (stripped.length === 0) return;
+      chunks.push(stripped);
+      return;
+    }
+    chunks.push(value);
+  };
+
+  const appendText = (raw: string) => {
+    const collapsed = decodeHtmlEntities(raw).replace(/[\t\n\r\f ]+/gu, ' ');
+    if (collapsed.length === 0) return;
+    appendInline(collapsed);
+  };
+
+  const closeCell = () => {
+    if (tableCell === undefined) return;
+    const text = decodeHtmlEntities(tableCell.join(''))
+      .replace(/[\t\n\r\f ]+/gu, ' ')
+      .trim();
+    tableCell = undefined;
+    if (tableRow !== undefined) tableRow.push(text);
+  };
+
+  const closeRow = () => {
+    closeCell();
+    if (tableRow === undefined) return;
+    if (tableRow.length > 0) tableRows.push(tableRow);
+    tableRow = undefined;
+  };
+
+  const flushTable = () => {
+    closeRow();
+    const rows = tableRows;
+    tableRows = [];
+    let columns = 0;
+    for (const row of rows) if (row.length > columns) columns = row.length;
+    if (rows.length === 0 || columns === 0) return;
+    const formatRow = (row: readonly string[]) => {
+      const cells: string[] = [];
+      for (let index = 0; index < columns; index += 1) cells.push((row[index] ?? '').replace(/\|/gu, '\\|'));
+      return `| ${cells.join(' | ')} |`;
+    };
+    ensureBreak(2);
+    chunks.push(formatRow(rows[0]));
+    chunks.push(`\n| ${Array.from({ length: columns }, () => '---').join(' | ')} |`);
+    for (let index = 1; index < rows.length; index += 1) chunks.push(`\n${formatRow(rows[index])}`);
+    ensureBreak(2);
+  };
+
+  const flushPre = () => {
+    if (preBuffer === undefined) return;
+    const raw = decodeHtmlEntities(preBuffer.join('')).replace(/\r\n?/gu, '\n');
+    const code = raw.replace(/^\n+|\n+$/gu, '');
+    const language = preLanguage || highlights.at(-1)?.language || '';
+    preBuffer = undefined;
+    preDepth = 0;
+    preLanguage = '';
+    if (code.trim().length === 0) return;
+    let longest = 0;
+    let run = 0;
+    for (let index = 0; index < code.length; index += 1) {
+      if (code.charAt(index) === '`') {
+        run += 1;
+        if (run > longest) longest = run;
+      } else run = 0;
+    }
+    const fence = '`'.repeat(Math.max(3, longest + 1));
+    ensureBreak(2);
+    chunks.push(`${fence}${language}\n${code}\n${fence}`);
+    ensureBreak(2);
+  };
+
+  const flushInlineCode = () => {
+    if (inlineCode === undefined) return;
+    const raw = decodeHtmlEntities(inlineCode.join(''))
+      .replace(/[\t\n\r\f ]+/gu, ' ')
+      .trim();
+    inlineCode = undefined;
+    if (raw.length === 0) return;
+    let longest = 0;
+    let run = 0;
+    for (let index = 0; index < raw.length; index += 1) {
+      if (raw.charAt(index) === '`') {
+        run += 1;
+        if (run > longest) longest = run;
+      } else run = 0;
+    }
+    const fence = '`'.repeat(longest + 1);
+    const padded = raw.startsWith('`') || raw.endsWith('`') ? ` ${raw} ` : raw;
+    appendInline(`${fence}${padded}${fence}`);
+  };
+
+  let lastIndex = 0;
+  for (;;) {
+    const match = tags.exec(source);
+    const text = source.slice(lastIndex, match === null ? source.length : match.index);
+    if (text.length > 0) {
+      if (preBuffer !== undefined) preBuffer.push(text);
+      else if (inlineCode !== undefined) inlineCode.push(text);
+      else if (inTable) {
+        if (tableCell !== undefined) tableCell.push(text);
+      } else {
+        adjacentLink = false;
+        appendText(text);
+      }
+    }
+    if (match === null) break;
+    lastIndex = tags.lastIndex;
+    const closing = match[1].length > 0;
+    const name = match[2].toLowerCase();
+    const attrs = match[3];
+    const selfClosing = attrs.trimEnd().endsWith('/');
+
+    if (preBuffer !== undefined) {
+      if (name === 'br') preBuffer.push('\n');
+      else if (name === 'pre') {
+        if (closing) {
+          if (preDepth <= 1) flushPre();
+          else preDepth -= 1;
+        } else if (!selfClosing) preDepth += 1;
+      } else if (name === 'code' && !closing && preLanguage.length === 0) {
+        preLanguage = classLanguage(classAttribute(attrs), HTML_CLASS_LANGUAGE);
+      }
+      continue;
+    }
+
+    if (inTable) {
+      const nested = nestedTables.at(-1);
+      if (name === 'table') {
+        if (closing && !nested) {
+          inTable = false;
+          flushTable();
+        } else if (!selfClosing) {
+          tableCell?.push(' ');
+          if (closing) nestedTables.pop();
+          else nestedTables.push({ rows: 0, cells: 0 });
+        }
+      } else if (nested && (name === 'tr' || name === 'td' || name === 'th')) {
+        if (closing) continue;
+        if (name === 'tr') {
+          if (nested.rows++ > 0) tableCell?.push(' / ');
+          nested.cells = 0;
+        } else if (nested.cells++ > 0) tableCell?.push(' · ');
+      } else if (name === 'tr') {
+        if (closing) closeRow();
+        else if (!selfClosing) {
+          closeRow();
+          tableRow = [];
+        }
+      } else if (name === 'td' || name === 'th') {
+        if (closing) closeCell();
+        else if (!selfClosing) {
+          closeCell();
+          tableCell = [];
+        }
+      } else if (name === 'br' && tableCell !== undefined) {
+        tableCell.push(' ');
+      } else if (
+        tableCell !== undefined &&
+        (HTML_BLANK_TAGS.has(name) ||
+          HTML_LINE_TAGS.has(name) ||
+          HTML_LIST_TAGS.has(name) ||
+          name === 'li' ||
+          name === 'pre' ||
+          name === 'hr' ||
+          headingLevel(name) > 0)
+      ) {
+        tableCell.push(' ');
+      }
+      continue;
+    }
+
+    const classes = closing ? '' : classAttribute(attrs);
+    if (!selfClosing && (HTML_LINE_TAGS.has(name) || HTML_BLANK_TAGS.has(name) || name === 'span')) {
+      const active = highlights.at(-1);
+      const language = closing ? '' : classLanguage(classes, HTML_HIGHLIGHT_LANGUAGE);
+      if (language) highlights.push({ tag: name, language, depth: 1 });
+      else if (active?.tag === name) {
+        active.depth += closing ? -1 : 1;
+        if (active.depth === 0) highlights.pop();
+      }
+    }
+
+    if (name === 'a') {
+      if (closing) adjacentLink = true;
+      else {
+        if (adjacentLink) appendInline(' ');
+        adjacentLink = false;
+      }
+      continue;
+    }
+    adjacentLink = false;
+    if (inlineCode !== undefined && name !== 'code' && name !== 'br' && !HTML_INLINE_TAGS.has(name)) flushInlineCode();
+    if (name === 'br') {
+      if (inlineCode !== undefined) inlineCode.push(' ');
+      else hardBreak();
+      continue;
+    }
+    if (name === 'hr') {
+      if (!closing) {
+        ensureBreak(2);
+        chunks.push('---');
+        ensureBreak(2);
+      }
+      continue;
+    }
+    const level = headingLevel(name);
+    if (level > 0) {
+      if (closing) ensureBreak(2);
+      else if (!selfClosing) {
+        ensureBreak(2);
+        chunks.push(`${'#'.repeat(level)} `);
+      }
+      continue;
+    }
+    if (name === 'pre') {
+      if (closing || selfClosing) continue;
+      ensureBreak(2);
+      preBuffer = [];
+      preDepth = 1;
+      preLanguage = classLanguage(classes, HTML_CLASS_LANGUAGE);
+      adjacentLink = false;
+      continue;
+    }
+    if (name === 'code') {
+      if (closing) flushInlineCode();
+      else if (!selfClosing) {
+        flushInlineCode();
+        inlineCode = [];
+      }
+      continue;
+    }
+    if (name === 'table') {
+      if (closing || selfClosing) continue;
+      ensureBreak(2);
+      inTable = true;
+      tableRows = [];
+      tableRow = undefined;
+      tableCell = undefined;
+      adjacentLink = false;
+      continue;
+    }
+    if (name === 'li') {
+      if (closing) {
+        if (listItemDepth > 0) listItemDepth -= 1;
+        ensureBreak(1);
+      } else if (!selfClosing) {
+        ensureBreak(1);
+        chunks.push('- ');
+        listItemDepth += 1;
+      }
+      continue;
+    }
+    if (HTML_LIST_TAGS.has(name) || HTML_BLANK_TAGS.has(name)) {
+      if (listItemDepth > 0) {
+        if (name !== 'p' || closing) ensureBreak(1);
+      } else ensureBreak(2);
+      if (name === 'main' && !selfClosing) {
+        if (closing) mainEnd = chunks.length;
+        else {
+          mainCount += 1;
+          mainStart = chunks.length;
+        }
+      }
+      continue;
+    }
+    if (HTML_LINE_TAGS.has(name)) ensureBreak(1);
+  }
+  flushInlineCode();
+  flushPre();
+  if (inTable) flushTable();
+  const document = cleanMarkdown(chunks.join(''), url);
+  if (document.length <= preferMainAbove || mainCount !== 1 || mainStart === 0 || mainEnd <= mainStart) return document;
+  const article = chunks.slice(mainStart, mainEnd).join('');
+  if (!article.trim()) return document;
+  return cleanMarkdown([article, chunks.slice(0, mainStart).join(''), chunks.slice(mainEnd).join('')].join('\n\n'), url);
 }

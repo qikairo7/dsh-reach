@@ -51,7 +51,6 @@ export async function c344DirectFetchFallbackAndCancellation() {
     settings: () =>
       routerSettings({
         fetchOrder: ['anysearch', 'http'],
-        cloudFetchEnabled: true,
         anysearch: { enabled: true },
       }),
     providers: {
@@ -67,7 +66,6 @@ export async function c344DirectFetchFallbackAndCancellation() {
     settings: () =>
       routerSettings({
         fetchOrder: ['anysearch', 'http'],
-        cloudFetchEnabled: true,
         anysearch: { enabled: true },
         fallbackFailureClasses: ['transient'],
         requestTimeoutMs: 40,
@@ -90,7 +88,6 @@ export async function c344DirectFetchFallbackAndCancellation() {
     settings: () =>
       routerSettings({
         fetchOrder: ['anysearch', 'http'],
-        cloudFetchEnabled: true,
         anysearch: { enabled: true },
       }),
     providers: {
@@ -185,7 +182,6 @@ export async function c510RouterTitleAndSiteFetchRethrowsPlainErrors() {
     settings: () =>
       routerSettings({
         fetchOrder: ['anysearch', 'http'],
-        cloudFetchEnabled: true,
         anysearch: { enabled: true },
       }),
     providers: {

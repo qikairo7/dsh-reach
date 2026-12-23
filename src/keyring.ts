@@ -29,7 +29,7 @@ export interface KeyFallbackContext {
 interface MultiKeyOptions<Provider extends KeyedProvider> {
   readonly provider: Provider;
   readonly factory: (key: string) => Provider;
-  readonly resolveKeys: () => Promise<string[]>;
+  readonly resolveKeys: () => Promise<readonly (string | ResolvedKey)[]>;
   readonly slots: AsyncLocalStorage<{ slot: number | undefined }>;
   readonly clock: Clock;
   readonly beforeKey?: (
@@ -39,6 +39,11 @@ interface MultiKeyOptions<Provider extends KeyedProvider> {
     onSkip?: KeyPreflightSkipObserver,
   ) => Promise<KeyPreflightHandle | null>;
   readonly fallback?: (method: string, args: readonly unknown[], context: KeyFallbackContext) => Promise<unknown>;
+}
+
+interface ResolvedKey {
+  readonly key: string;
+  readonly slot: number;
 }
 
 type KeyedCall = (...args: unknown[]) => unknown;
@@ -78,9 +83,25 @@ function restMilliseconds(error: unknown): number {
 }
 
 export async function resolveKeyCandidates(resolveKey: KeyedResolver | undefined, reference: string | undefined): Promise<string[]> {
-  if (typeof resolveKey?.all === 'function') return resolveKey.all(reference);
+  if (typeof resolveKey?.all === 'function') {
+    return (await resolveKey.all(reference)).filter((value) => value.trim().length > 0);
+  }
   const value = await resolveKey?.(reference);
-  return typeof value === 'string' && value.length > 0 ? [value] : [];
+  return typeof value === 'string' && value.trim().length > 0 ? [value] : [];
+}
+
+function keyCandidates(values: readonly (string | ResolvedKey)[]): ResolvedKey[] {
+  const seen = new Set<string>();
+  const candidates: ResolvedKey[] = [];
+  for (let index = 0; index < values.length; index += 1) {
+    const entry = values[index];
+    const key = (typeof entry === 'string' ? entry : entry.key).trim();
+    const slot = typeof entry === 'string' ? index + 1 : entry.slot;
+    if (!Number.isSafeInteger(slot) || slot < 1 || key.length === 0 || seen.has(key)) continue;
+    seen.add(key);
+    candidates.push({ key, slot });
+  }
+  return candidates;
 }
 
 export function createMultiKeyProvider<Provider extends KeyedProvider>({
@@ -117,16 +138,16 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
       slots.enterWith(answer);
     }
     const startedStamp = restStamp;
-    const keys = [...new Set(await resolveKeys())];
-    if (keys.length === 0) return provider[method](...args);
+    const candidates = keyCandidates(await resolveKeys());
+    if (candidates.length === 0) return provider[method](...args);
     const now = clock();
-    const readyKeys = keys.filter((key) => (restingUntil.get(key)?.until ?? 0) <= now);
-    const candidates = readyKeys.length === 0 ? keys : readyKeys;
+    const readyCandidates = candidates.filter(({ key }) => (restingUntil.get(key)?.until ?? 0) <= now);
+    const attemptCandidates = readyCandidates.length === 0 ? candidates : readyCandidates;
     let attempted = false;
     let lastError: unknown;
-    let allPaused = candidates.length > 0;
-    let allUnconfirmed = candidates.length > 0;
-    for (const key of candidates) {
+    let allPaused = attemptCandidates.length > 0;
+    let allUnconfirmed = attemptCandidates.length > 0;
+    for (const { key, slot } of attemptCandidates) {
       let skipReason: KeyPreflightSkipReason | undefined;
       const preflight =
         beforeKey === undefined
@@ -151,7 +172,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
         const result = await instanceFor(key)[method](...args);
         const resting = restingUntil.get(key);
         if (resting === undefined || resting.stamp <= startedStamp) restingUntil.delete(key);
-        answer.slot = keys.indexOf(key) + 1;
+        answer.slot = slot;
         preflight?.commit(preflight.token);
         return result;
       } catch (error) {
@@ -166,7 +187,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
     if (fallback !== undefined) {
       return fallback(method, args, { attempted, lastError, ...(skipReason === undefined ? {} : { skipReason }) });
     }
-    throw lastError ?? webError('free quota unavailable for every configured credential', 'WEB_RATE_LIMITED');
+    throw lastError ?? webError('no configured credential is currently available', 'WEB_RATE_LIMITED');
   };
 
   return new Proxy(provider, {
@@ -181,8 +202,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
       }
       if (property === 'ready') {
         return async () => {
-          const keys = await resolveKeys();
-          if (keys.length > 0) return true;
+          if (keyCandidates(await resolveKeys()).length > 0) return true;
           return target.ready();
         };
       }

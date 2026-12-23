@@ -7,7 +7,7 @@ import type {
   WebSearchSource,
 } from '@deepseek-ai/dsh-web/types';
 import { isHTTPURL, joinURL } from '../http.ts';
-import { webError } from '../errors.ts';
+import { credentialBusinessFailure, safeCredentialError, webError } from '../errors.ts';
 import { cleanMarkdown } from '../clean.ts';
 import { KEENABLE_OFFICIAL_BASE_URL } from '../quotaIdentity.ts';
 import { resolveRouting } from '../routing.ts';
@@ -71,9 +71,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
 
-function endpoint(baseURL: string, path: string, accountFree: boolean): string {
+function endpoint(baseURL: string, path: string, authenticated: boolean): string {
   const url = joinURL(baseURL, path);
-  return accountFree ? url : `${url}/public`;
+  return authenticated ? url : `${url}/public`;
 }
 
 async function callKeenable<T>({
@@ -96,17 +96,22 @@ async function callKeenable<T>({
   };
   if (apiKey !== undefined) headers['x-api-key'] = apiKey;
   if (body !== undefined) headers['content-type'] = 'application/json';
-  return providerOperation<T>({
-    settings,
-    provider: 'Keenable',
-    networkMode,
-    operation,
-    label,
-    isFetch,
-    url,
-    request: { method, headers, body, signal, redirect },
-    map,
-  });
+  try {
+    return await providerOperation<T>({
+      settings,
+      provider: 'Keenable',
+      networkMode,
+      operation,
+      label,
+      isFetch,
+      url,
+      request: { method, headers, body, signal, redirect },
+      map,
+    });
+  } catch (error) {
+    if (apiKey === undefined) throw error;
+    throw safeCredentialError('Keenable', operation, error);
+  }
 }
 
 export function mapKeenableSearch(data: unknown, maxSnippetChars = 500): WebSearchResult {
@@ -139,7 +144,7 @@ export class KeenableProvider {
   constructor({ settings, resolveKey, apiKey, onUsage }: KeenableProviderOptions) {
     this.settings = settings;
     this.resolveKey = resolveKey;
-    this.apiKey = apiKey;
+    this.apiKey = apiKey?.trim() || undefined;
     this.onUsage = onUsage;
   }
 
@@ -156,8 +161,8 @@ export class KeenableProvider {
   }
   get description() {
     return {
-      en: 'Keenable search and clean Markdown fetch; account allowance first, then the public path.',
-      zh: 'Keenable 搜索与干净 Markdown 抓取；先用账户额度，条件不足时使用公开路径。',
+      en: 'Keenable search and Markdown extraction use your account when configured, or public access without a key.',
+      zh: '使用 Keenable 搜索和提取 Markdown 正文。配置 Key 后使用对应账户，未配置时使用公开通道。',
     };
   }
 
@@ -225,8 +230,9 @@ export class KeenableProvider {
       networkMode: config.networkMode,
       map: (data) => {
         const page = isRecord(data) && Array.isArray(data.results) ? data.results[0] : undefined;
-        if (page === null || typeof page !== 'object') throw webError('response.results has no page', 'WEB_INVALID_RESPONSE');
-        if (page.error !== null && typeof page.error === 'object') {
+        if (!isRecord(page)) throw webError('response.results has no page', 'WEB_INVALID_RESPONSE');
+        if (isRecord(page.error)) {
+          if (apiKey !== undefined) throw credentialBusinessFailure('Keenable', 'fetch', page.error);
           throw webError(typeof page.error.message === 'string' ? page.error.message : 'fetch failed', 'WEB_PROVIDER_ERROR');
         }
         if (typeof page.content !== 'string') throw webError('response.results[0].content is not a string', 'WEB_INVALID_RESPONSE');
@@ -236,7 +242,10 @@ export class KeenableProvider {
           request.url,
         );
         const mapped: KeenableFetchResult = { ...textResult(request.url, content, settings.maxFetchChars) };
-        if (page.truncated === true || (Number.isSafeInteger(page.total_chars) && page.total_chars > page.content.length)) {
+        if (
+          page.truncated === true ||
+          (typeof page.total_chars === 'number' && Number.isSafeInteger(page.total_chars) && page.total_chars > page.content.length)
+        ) {
           mapped.truncated = true;
         }
         const usage = isRecord(data) && isRecord(data.usage) ? data.usage : isRecord(page.usage) ? page.usage : undefined;

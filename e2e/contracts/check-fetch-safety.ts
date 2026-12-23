@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import https from 'node:https';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { mock } from 'node:test';
 import { Readable } from 'node:stream';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -122,7 +123,6 @@ function trackedFetchRouter(tracker: FetchTracker, addresses: ProviderAddresses)
     settings: () =>
       routerSettings({
         fetchOrder: ['http', 'anysearch'],
-        cloudFetchEnabled: true,
         anysearch: { enabled: true },
       }),
     providers: {
@@ -746,7 +746,75 @@ export async function c19HostProxyKeepsTheGuardWithoutThePin() {
   assert.equal(await (response as typeof response & { text(): Promise<string> }).text(), 'via host');
 }
 
+async function checkAnySearchTransports() {
+  const requests: string[] = [];
+  const unexpected = () => {
+    requests.push('direct');
+    throw new Error('direct transport disabled');
+  };
+  const plain = mock.method(http, 'request', unexpected);
+  const secure = mock.method(https, 'request', unexpected);
+  try {
+    for (const allowPrivateHttp of ['0', '1']) {
+      await withEnv('DSH_WEB_HTTP_ALLOW_PRIVATE', allowPrivateHttp, async () => {
+        for (const anysearchFetchEnabled of [false, true]) {
+          const { fetch } = mountPlugin({
+            config: {
+              httpEnabled: false,
+              fetchMode: 'fast',
+              fetchOrder: 'http,anysearch',
+              anysearchEnabled: true,
+              anysearchFetchEnabled,
+              keenableEnabled: false,
+              tavilyEnabled: false,
+              exaEnabled: false,
+              firecrawlEnabled: false,
+              tinyfishEnabled: false,
+              crawl4aiEnabled: false,
+              zhihuEnabled: false,
+            },
+            credentials: { resolve: async () => undefined },
+          });
+          const auto = fetch.get('auto');
+          assert.ok(auto?.fetch);
+          const get = auto.fetch.bind(auto);
+          const publicUrl = 'https://93.184.216.34/transport-check';
+          for (const url of ['http://127.0.0.1/private', 'https://127.0.0.1/private', publicUrl]) {
+            const allowed = anysearchFetchEnabled && url === publicUrl;
+            const { calls } = await withRecordingFetch(
+              async () => {
+                const pending = get({ url });
+                if (allowed) assert.equal((await pending).url, publicUrl);
+                else {
+                  const code = anysearchFetchEnabled ? 'WEB_PRIVATE_URL' : 'WEB_PROVIDER_UNAVAILABLE';
+                  await assert.rejects(pending, (error) => caughtError(error).code === code);
+                }
+              },
+              {
+                responder: () =>
+                  Response.json({
+                    code: 0,
+                    data: { url, content: 'Synthetic article with enough visible text for the cloud page check.' },
+                  }),
+              },
+            );
+            assert.deepEqual(requests, [], 'disabled HTTP must not contact the target via either transport');
+            assert.deepEqual(
+              calls.map((call) => call.url),
+              allowed ? ['https://api.anysearch.com/v1/extract'] : [],
+            );
+          }
+        }
+      });
+    }
+  } finally {
+    secure.mock.restore();
+    plain.mock.restore();
+  }
+}
+
 export async function c21PrivateRefusalStopsTheFetchChain() {
+  await checkAnySearchTransports();
   const tracker = { lookups: 0, network: 0, cloud: 0 };
   const router = trackedFetchRouter(tracker, [{ address: '127.0.0.1', family: 4 }]);
   await assert.rejects(
@@ -1081,7 +1149,6 @@ export async function c589AnySearchInvalidEchoStopsFallback() {
     const { fetch } = mountPlugin({
       config: {
         httpEnabled: false,
-        cloudFetchEnabled: true,
         fetchMode: 'clean',
         cleanExtractProviders: 'anysearch,firecrawl',
         cleanFetchOrder: 'anysearch,firecrawl',
@@ -1182,7 +1249,6 @@ export async function c618CloudAccessGateStopsFallback() {
     const { fetch } = mountPlugin({
       config: {
         httpEnabled: false,
-        cloudFetchEnabled: true,
         fetchMode: 'clean',
         cleanExtractProviders: order,
         cleanFetchOrder: order,
@@ -1212,7 +1278,7 @@ export async function c618CloudAccessGateStopsFallback() {
   }
 
   const guard = new CloudFetchGuard<{ url: string }, WebFetchResult>({
-    settings: () => ({ cloudFetchEnabled: true }),
+    settings: () => ({}),
   });
   const permit = { source: 'cloud-policy', state: { cloud: true } };
   const weakResult: WebFetchResult = {
@@ -1231,22 +1297,28 @@ export async function c618CloudAccessGateStopsFallback() {
     },
     truncated: false,
   };
+  const context = { provider: 'anysearch', capability: 'fetch', request: { url: target }, settings: {} } satisfies Parameters<
+    typeof guard.commit
+  >[2];
   const assertGuardInvalid = async (label: string, result: WebFetchResult, expectedProblem: string) => {
     assert.equal(cloudPageProblem(result), expectedProblem, `${label} 的导出消息发生变化`);
     await assert.rejects(
-      () =>
-        guard.commit(permit, result, {
-          provider: 'anysearch',
-          capability: 'fetch',
-          request: { url: target },
-          settings: { cloudFetchEnabled: true },
-        }),
+      () => guard.commit(permit, result, context),
       (error) => caughtError(error).code === 'WEB_INVALID_RESPONSE',
       `${label} 仍必须返回 WEB_INVALID_RESPONSE`,
     );
   };
   await assertGuardInvalid('普通短弱正文', weakResult, 'page body has only 16 visible characters');
   await assertGuardInvalid('普通 HTML 空壳', shellResult, 'page is an empty client-rendered shell');
+  const clean: WebFetchResult = { ...weakResult, body: { kind: 'text', content: finalBody } };
+  assert.equal(await guard.commit(permit, clean, context), clean);
+  for (const suffix of ['?page=2', '#intro', '?', '#', '?token=synthetic']) {
+    await assert.rejects(
+      () => guard.commit(permit, { ...clean, url: target + suffix }, context),
+      (error) => caughtError(error).code === 'WEB_BLOCKED_URL',
+      '云端返回的网址须与请求遵守同一限制',
+    );
+  }
 }
 
 const CHECKS = {

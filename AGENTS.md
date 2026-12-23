@@ -10,7 +10,7 @@ DSH-Reach 是 DeepSeek Harness 的统一互联网访问层，宿主只保留 `we
 
 ## 理解需求和边界
 
-- 无 Key 可用，自动路由只走确认免费的路径，不增加付费兜底。云端抓取默认关闭，只有显式开启后才会把公开 URL 交给云端来源。关闭时公开页面仍可由直连通道读取。凭据由宿主管理。
+- 已启用的来源配置 Key 后直接使用对应账户，费用和限额由服务商决定。未配置 Key 时，仅使用服务商支持的公开路径。网页抓取按服务及其抓取开关选择来源，无额外总开关。启用直连时优先直连。只有符合安全条件的公开 URL 才能交给已启用的抓取服务。凭据由宿主管理。
 - 页面标题、摘要、正文和来源网址只按文本处理。私网、本机、凭据、签名和受限地址不能绕过云端安全边界，直连调试开关也不授予云端出网权限。
 - 意图、边界或验收条件未定时标 `UNRESOLVED` 并先确认，不把现有实现当成需求或固化假设。
 
@@ -30,6 +30,7 @@ DSH-Reach 是 DeepSeek Harness 的统一互联网访问层，宿主只保留 `we
 - 结构与影响。[架构](.agents/skills/dsh-reach-architect/SKILL.md)用于功能结构、判断规则、状态归属和依赖方向，[影响分析](.agents/skills/dsh-reach-impact/SKILL.md)用于拟议变更、diff 后果、隐藏影响和事实反例。
 - 实现与表达。[开发](.agents/skills/dsh-reach-development/SKILL.md)用于 provider、设置、凭据、云端策略和宿主接线，[Agent 体验](.agents/skills/dsh-reach-agent-experience/SKILL.md)用于模型可见工具契约，[文字编辑](.agents/skills/dsh-reach-prose/SKILL.md)用于不改语义的措辞，[文档](.agents/skills/dsh-reach-docs/SKILL.md)用于公开文档语义与结构，[精简](.agents/skills/dsh-reach-simplify/SKILL.md)只在明确要求精简时使用。
 - 验证与契约。[变更验证](.agents/skills/dsh-reach-verify/SKILL.md)用于测试、反例、Oracle、证明范围和证据复用，[真实验收](.agents/skills/dsh-reach-acceptance/SKILL.md)用于隔离宿主和发布包，[AEL](.agents/skills/dsh-reach-ael/SKILL.md)只用于建立、修改或审查 AEL 契约、绑定与 `pin`。
+- 桌面交互。[设置页](.agents/skills/dsh-reach-ui/SKILL.md)用于桌面交互、凭据保存与无障碍验收。
 - 发布。[发布核对](.agents/skills/dsh-reach-release/SKILL.md)用于版本计划、工作流、发布包与发布后核对。
 
 ## 设计与实现

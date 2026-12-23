@@ -18,7 +18,7 @@ structure ObservedResult where
   pageValid : Bool
 
 structure Config where
-  cloudFetchEnabled : Bool
+  serviceFetchEnabled : Bool
   directAllowPrivateDebug : Bool
 
 inductive RequestDecision where
@@ -56,7 +56,7 @@ def commitResultWith (allowPrivateDebug : Bool) (result : ObservedResult) : Retu
     .rejected
 
 def runWith (allowPrivateDebug : Bool) (config : Config) (request : Request) (result : ObservedResult) : Outcome :=
-  match beginRequestWith allowPrivateDebug config.cloudFetchEnabled request with
+  match beginRequestWith allowPrivateDebug config.serviceFetchEnabled request with
   | .skipped => .skippedAtRequest
   | .permitted =>
       match commitResultWith allowPrivateDebug result with
@@ -64,13 +64,13 @@ def runWith (allowPrivateDebug : Bool) (config : Config) (request : Request) (re
       | .returned => .returned
 
 def legacyBeginRequest (config : Config) (request : Request) : RequestDecision :=
-  beginRequestWith config.directAllowPrivateDebug config.cloudFetchEnabled request
+  beginRequestWith config.directAllowPrivateDebug config.serviceFetchEnabled request
 
 def legacyCommitResult (config : Config) (result : ObservedResult) : ReturnDecision :=
   commitResultWith config.directAllowPrivateDebug result
 
 def cloudBeginRequest (config : Config) (request : Request) : RequestDecision :=
-  beginRequestWith false config.cloudFetchEnabled request
+  beginRequestWith false config.serviceFetchEnabled request
 
 def cloudCommitResult (_config : Config) (result : ObservedResult) : ReturnDecision :=
   commitResultWith false result
@@ -88,13 +88,13 @@ def privateResult : ObservedResult :=
   { target := privateTarget, pageValid := true }
 
 theorem legacy_debug_expands_cloud_request_permission :
-    legacyBeginRequest { cloudFetchEnabled := true, directAllowPrivateDebug := true } privateRequest = .permitted ∧
-    legacyBeginRequest { cloudFetchEnabled := true, directAllowPrivateDebug := false } privateRequest = .skipped := by
+    legacyBeginRequest { serviceFetchEnabled := true, directAllowPrivateDebug := true } privateRequest = .permitted ∧
+    legacyBeginRequest { serviceFetchEnabled := true, directAllowPrivateDebug := false } privateRequest = .skipped := by
   decide
 
 theorem legacy_debug_expands_cloud_return_permission :
-    legacyCommitResult { cloudFetchEnabled := true, directAllowPrivateDebug := true } privateResult = .returned ∧
-    legacyCommitResult { cloudFetchEnabled := true, directAllowPrivateDebug := false } privateResult = .rejected := by
+    legacyCommitResult { serviceFetchEnabled := true, directAllowPrivateDebug := true } privateResult = .returned ∧
+    legacyCommitResult { serviceFetchEnabled := true, directAllowPrivateDebug := false } privateResult = .rejected := by
   decide
 
 theorem private_debug_does_not_expand_cloud_request_permission
@@ -120,7 +120,7 @@ theorem private_request_rejected
     (hprivate : request.target.address = .privateAddress) :
     cloudBeginRequest config request = .skipped := by
   rw [cloudBeginRequest, beginRequestWith, targetAllowedWith, directAddressAllowed, hprivate]
-  cases config.cloudFetchEnabled <;> cases request.present <;> cases request.target.shapeAllowed <;> rfl
+  cases config.serviceFetchEnabled <;> cases request.present <;> cases request.target.shapeAllowed <;> rfl
 
 theorem private_return_rejected
     (config : Config) (result : ObservedResult)
@@ -131,7 +131,7 @@ theorem private_return_rejected
 
 theorem eligible_public_request_allowed
     (config : Config) (request : Request)
-    (henabled : config.cloudFetchEnabled = true)
+    (henabled : config.serviceFetchEnabled = true)
     (hpresent : request.present = true)
     (hshape : request.target.shapeAllowed = true)
     (hpublic : request.target.address = .publicAddress) :
@@ -153,11 +153,11 @@ theorem private_request_never_reaches_cloud
     (hprivate : request.target.address = .privateAddress) :
     cloudRun config request result = .skippedAtRequest := by
   rw [cloudRun, runWith, beginRequestWith, targetAllowedWith, directAddressAllowed, hprivate]
-  cases config.cloudFetchEnabled <;> cases request.present <;> cases request.target.shapeAllowed <;> rfl
+  cases config.serviceFetchEnabled <;> cases request.present <;> cases request.target.shapeAllowed <;> rfl
 
 theorem private_return_rejected_end_to_end
     (config : Config) (request : Request) (result : ObservedResult)
-    (henabled : config.cloudFetchEnabled = true)
+    (henabled : config.serviceFetchEnabled = true)
     (hpresent : request.present = true)
     (hrequestShape : request.target.shapeAllowed = true)
     (hrequestPublic : request.target.address = .publicAddress)
@@ -171,7 +171,7 @@ theorem private_return_rejected_end_to_end
 
 theorem eligible_public_target_returned
     (config : Config) (request : Request) (result : ObservedResult)
-    (henabled : config.cloudFetchEnabled = true)
+    (henabled : config.serviceFetchEnabled = true)
     (hpresent : request.present = true)
     (hrequestShape : request.target.shapeAllowed = true)
     (hrequestPublic : request.target.address = .publicAddress)

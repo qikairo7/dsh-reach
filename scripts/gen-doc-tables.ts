@@ -30,7 +30,7 @@ type CapabilityTextKey = keyof typeof CAPABILITY_TEXT;
 
 const FIELD_HEADERS = ['字段', '默认值', '取值范围', '说明'];
 
-const BACKEND_HEADERS = ['后端 id', '显示名', '能力', '要 Key 吗', '免费边界', '官网', '注册'];
+const BACKEND_HEADERS = ['后端 id', '显示名', '能力', '要 Key 吗', '凭据与计费', '官网', '注册'];
 
 const ROLE_HEADERS = ['语言', '意图', '质量模式并行集合', '快速模式前缀'];
 
@@ -81,31 +81,35 @@ const HOST_MARKER = 'hosts';
 const SAFETY_HEADERS = ['第三方主机', '发什么', '什么时候发'];
 
 const SAFETY_HOST_TEXT: Readonly<Record<string, { sends: string; when: string }>> = {
-  'api.anysearch.com': { sends: '查询词（含垂直 tag、区域与语言参数）、抓取网址', when: '后端参与搜索或抓取路由时' },
-  'api.keenable.ai': {
-    sends: '查询词、抓取网址；存 Key 时先发官方 usage 与 billing 只读查询，逐槽点查额度时只发余额请求',
-    when: '搜索或抓取路由选中时，或用户点击对应槽查额度时；带 Key 时先核对官方月度免费额度，确认充足才发送业务凭据，否则走公开免密钥路径',
+  'api.anysearch.com': {
+    sends: '查询词（含垂直 tag、区域与语言参数）、抓取网址',
+    when: '选中 AnySearch 时。有 Key 时使用账户，未配置时匿名访问',
   },
-  'mcp.exa.ai': { sends: '查询词、抓取网址、MCP 会话头', when: 'Exa MCP 被搜索或云端抓取路由选中时' },
+  'api.keenable.ai': {
+    sends: '查询词、抓取网址，或手动查询余额的请求',
+    when: '选中 Keenable 或点击查额度时。有 Key 时使用账户，未配置时使用公开通道',
+  },
+  'api.exa.ai': { sends: '查询词或抓取网址', when: '选中 Exa、已配置 Key 且使用官方端点时' },
+  'mcp.exa.ai': { sends: '查询词、抓取网址、MCP 会话头', when: '选中 Exa 且未配置 Key 时' },
   'api.tavily.com': {
-    sends: '查询词（含域名限定与新闻参数）、抓取网址',
-    when: '搜索或抓取路由轮到 Tavily 时，以及官方文档补充、新闻时效补充；存有 Key 时先查官方 usage，确认免费额度才带 Authorization 发送，条件不足走官方 keyless 通路且不带 Authorization',
+    sends: '查询词（含域名和新闻参数）、抓取网址，或手动查询用量的请求',
+    when: '选中 Tavily、补搜官方文档或新闻、点击查额度时。有 Key 时使用账户，未配置时使用公开通道',
   },
   'api.firecrawl.dev': {
-    sends: '查询词、抓取网址',
-    when: '搜索或抓取路由轮到 Firecrawl 时；没存 Key 时走官方 keyless 通路，请求不带 Authorization，按 IP 限流',
+    sends: '查询词、抓取网址，或手动查询积分的请求',
+    when: '选中 Firecrawl 或点击查额度时。有 Key 时使用账户，未配置时匿名访问',
   },
   'api.search.tinyfish.ai': {
     sends: '查询词、语言、域名、日期与结果类型参数',
-    when: 'TinyFish 搜索被调用时；自动路由先查官方钱包余额，余额大于 0 才发送业务请求，余额归零或查询失败时跳过',
+    when: 'TinyFish 搜索被调用时，需要 Key',
   },
   'api.fetch.tinyfish.ai': {
     sends: '抓取网址',
-    when: 'TinyFish 抓取被调用且云端抓取开启、公开 URL 校验通过时；自动路由先查官方钱包余额，余额大于 0 才发送业务请求，余额归零或查询失败时跳过',
+    when: '启用 TinyFish 和该服务的抓取功能，且公开 URL 校验通过后，使用 Key 抓取',
   },
   'agent.tinyfish.ai': {
     sends: '只读钱包余额请求',
-    when: '用户点击 TinyFish 的查额度按钮时，以及自动路由使用 TinyFish 前查询官方钱包余额时',
+    when: '仅在点击 TinyFish 的查额度按钮时',
   },
   'api.crawl4ai.com': {
     sends: '查询词或抓取网址、一个秒级超时上限',
@@ -113,7 +117,7 @@ const SAFETY_HOST_TEXT: Readonly<Record<string, { sends: string; when: string }>
   },
   'developer.zhihu.com': {
     sends: '查询词（含站点限定）、额度查询',
-    when: '搜索路由轮到知乎时',
+    when: '选中知乎或点击查额度时，需要 Key',
   },
   'geocoding-api.open-meteo.com': {
     sends: '天气查询里抽出的城市名',

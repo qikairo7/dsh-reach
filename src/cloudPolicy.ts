@@ -1,8 +1,10 @@
 import type { WebFetchResult } from '@deepseek-ai/dsh-web/types';
 import { htmlToText } from './clean.ts';
+import { accessGateKind, isScriptPrompt } from './routingPolicy.ts';
 import { internalErrorMark, isSeamError, markInternalError, webError, type WebErrorCode } from './errors.ts';
 import { assertPublicHttpUrl, requiresDirectFetch, type LookupEntry } from './host.ts';
 import type { AttemptContext, AttemptGuard, AttemptGuardDecision, AttemptPermit, ProviderSkipFailure } from './providerRunner.ts';
+import { providerCapabilityEnabled } from './providerRunner.ts';
 
 export const CLOUD_FETCH_PROVIDERS: ReadonlySet<string> = new Set([
   'anysearch',
@@ -14,12 +16,8 @@ export const CLOUD_FETCH_PROVIDERS: ReadonlySet<string> = new Set([
   'crawl4ai',
 ]);
 
-interface CloudPolicySettings {
-  readonly cloudFetchEnabled?: boolean;
-}
-
 interface CloudPolicyOptions {
-  readonly settings: () => CloudPolicySettings;
+  readonly settings: () => object;
   readonly lookup?: (hostname: string) => Promise<readonly LookupEntry[]>;
   readonly env?: NodeJS.ProcessEnv;
   readonly minimumContentChars?: number;
@@ -33,10 +31,6 @@ const SENSITIVE_QUERY_KEY =
   /^(?:token|access[_-]?token|refresh[_-]?token|auth|authorization|api[_-]?key|apikey|key|secret|password|passwd|sig|signature|credential|session|ticket|x-amz-(?:credential|signature|security-token)|x-goog-(?:credential|signature))$/iu;
 const SENSITIVE_QUERY_VALUE =
   /^(?:eyJ[a-z0-9_-]*\.[a-z0-9_-]+\.[a-z0-9_-]+|sk_(?:live|test)_[a-z0-9_-]+|gh[pousr]_[a-z0-9_]{20,}|akia[a-z0-9]{16}|asia[a-z0-9]{16})$/iu;
-const CHALLENGE_PAGE =
-  /(?:verify (?:that )?you are (?:a )?human|enable javascript and cookies|checking your browser|just a moment|attention required|cloudflare ray id|cf-chl-|captcha|bot verification|access denied|人机验证|验证码|安全验证|访问被拒绝)/iu;
-const LOGIN_PAGE =
-  /(?:sign in to continue|log in to continue|please (?:sign|log) in|login required|authentication required|请先登录|登录后(?:继续|查看)|请登录|账号登录)/iu;
 const APP_SHELL = /(?:<script[\s>]|id=["'](?:root|app|__next)["']|__NEXT_DATA__|__NUXT__|data-reactroot|window\.__INITIAL_STATE__)/iu;
 
 function cloudBlocked(message: string, code: WebErrorCode, cause?: unknown) {
@@ -109,11 +103,8 @@ export async function assertCloudFetchUrl(
   if (sensitiveQuery(url)) {
     throw cloudBlocked('Cloud fetch blocked: URL contains credentials or a signature', 'WEB_BLOCKED_URL');
   }
-  const pathOnly = new URL(url.href);
-  pathOnly.search = '';
-  pathOnly.hash = '';
-  if (requiresDirectFetch(pathOnly.href)) {
-    throw cloudBlocked('Cloud fetch blocked: URL path is restricted to direct HTTP', 'WEB_BLOCKED_URL');
+  if (requiresDirectFetch(url.href)) {
+    throw cloudBlocked('Cloud fetch blocked: URL is restricted to direct HTTP', 'WEB_BLOCKED_URL');
   }
   await assertPublicHttpUrl(value, {
     ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
@@ -146,26 +137,19 @@ function cloudPageIssue(result: WebFetchResult, minimumContentChars = 40): Cloud
   }
   const { raw, text } = visibleContent(result);
   const compact = text.replace(/\s+/gu, ' ').trim();
+  const gate = accessGateKind(text, result.body.kind === 'html' ? raw : undefined);
+  if (gate === 'challenge') return { code: 'WEB_BLOCKED_URL', message: 'page is a bot challenge', accessRestriction: true };
+  if (gate === 'login') return { code: 'WEB_BLOCKED_URL', message: 'page is a login wall', accessRestriction: true };
+  if (gate === 'restricted') return { code: 'WEB_BLOCKED_URL', message: 'page is access restricted', accessRestriction: true };
   if (compact.length === 0) return { code: 'WEB_INVALID_RESPONSE', message: 'page body is empty', accessRestriction: false };
   if (compact.length < minimumContentChars) {
-    if (CHALLENGE_PAGE.test(compact.slice(0, 2_000))) {
-      return { code: 'WEB_BLOCKED_URL', message: 'page is a bot challenge', accessRestriction: true };
-    }
-    if (LOGIN_PAGE.test(compact.slice(0, 2_000))) {
-      return { code: 'WEB_BLOCKED_URL', message: 'page is a login wall', accessRestriction: true };
-    }
     return {
       code: 'WEB_INVALID_RESPONSE',
       message: `page body has only ${compact.length} visible characters`,
       accessRestriction: false,
     };
   }
-  const head = compact.slice(0, 2_000);
-  if (CHALLENGE_PAGE.test(head)) return { code: 'WEB_BLOCKED_URL', message: 'page is a bot challenge', accessRestriction: true };
-  if (compact.length < 5_000 && LOGIN_PAGE.test(compact.slice(0, 1_000))) {
-    return { code: 'WEB_BLOCKED_URL', message: 'page is a login wall', accessRestriction: true };
-  }
-  if (result.body.kind === 'html' && compact.length < 200 && APP_SHELL.test(raw)) {
+  if (isScriptPrompt(compact) || (result.body.kind === 'html' && compact.length < 200 && APP_SHELL.test(raw))) {
     return { code: 'WEB_INVALID_RESPONSE', message: 'page is an empty client-rendered shell', accessRestriction: false };
   }
   return undefined;
@@ -199,7 +183,7 @@ function isFetchResult(value: unknown): value is WebFetchResult {
 }
 
 export class CloudFetchGuard<Request, Result = unknown> implements AttemptGuard<Request, Result> {
-  declare settings: () => CloudPolicySettings;
+  declare settings: () => object;
   declare lookup: ((hostname: string) => Promise<readonly LookupEntry[]>) | undefined;
   declare env: NodeJS.ProcessEnv | undefined;
   declare minimumContentChars: number;
@@ -214,7 +198,7 @@ export class CloudFetchGuard<Request, Result = unknown> implements AttemptGuard<
   async begin(context: AttemptContext<Request>): Promise<AttemptGuardDecision<Request>> {
     const cloud = context.capability === 'fetch' && CLOUD_FETCH_PROVIDERS.has(context.provider);
     if (!cloud) return { permit: { source: 'cloud-policy', state: { cloud: false } } };
-    if (this.settings().cloudFetchEnabled !== true) return { skip: 'cloud fetching is disabled' };
+    if (!providerCapabilityEnabled(this.settings(), context.provider, 'fetch')) return { skip: 'fetch is disabled for this service' };
     const url = requestURL(context.request);
     if (url === undefined) {
       return {

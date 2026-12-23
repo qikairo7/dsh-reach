@@ -1,7 +1,7 @@
 import type { Clock } from './deadline.ts';
 import type { AttemptContext, AttemptGuard, AttemptGuardDecision } from './providerRunner.ts';
 import type { KeyPreflightHandle, KeyPreflightSkipObserver } from './keyring.ts';
-import { classifyFailure } from './errors.ts';
+import { classifyFailure, webError } from './errors.ts';
 import { fetchProviderQuota, tavilyConfirmedFreeRemaining, type parseTavilyQuota } from './quota.ts';
 import { findConfirmedTavilySlot, type DetailedKeyResolver } from './tavilyConfirmation.ts';
 import {
@@ -16,6 +16,7 @@ import {
   availableQuota,
   beijingDayKey,
   commitQuotaReservation,
+  invalidateQuotaCaches,
   nextUsageObservation,
   quarantineQuotaReservation,
   quotaCooldownUntil,
@@ -27,12 +28,14 @@ import {
   utcMonthKey,
   type QuotaReservation,
 } from './quotaStore.ts';
-import { KEENABLE_OFFICIAL_BASE_URL, quotaIdentityFor, TAVILY_OFFICIAL_BASE_URL } from './quotaIdentity.ts';
+import { KEENABLE_OFFICIAL_BASE_URL, quotaIdentityFor, quotaFamily, TAVILY_OFFICIAL_BASE_URL } from './quotaIdentity.ts';
 import type { HealthSettings } from './probe.ts';
-import { providerSettings } from './settings.ts';
+import { isOfficialEndpoint, providerSettings } from './settings.ts';
 import { hasHan } from './text.ts';
 
-export type FreeAccessMode = 'keyless' | 'daily-quota' | 'local' | 'keyed' | 'prepaid';
+const DEFAULT_FAILURE_COOLDOWN_MS = 300_000;
+
+export type FreeAccessMode = 'keyless' | 'daily-quota' | 'local' | 'keyed';
 
 interface FreeBudgetSettings {
   readonly requestTimeoutMs?: number;
@@ -48,7 +51,6 @@ type BudgetRoute =
   | { readonly kind: 'keyless'; readonly reason: string }
   | { readonly kind: 'local'; readonly reason: string }
   | { readonly kind: 'keyed'; readonly reason: string }
-  | { readonly kind: 'prepaid'; readonly reason: string }
   | { readonly kind: 'zhihu' }
   | { readonly kind: 'blocked'; readonly reason: string };
 
@@ -78,8 +80,8 @@ const ROUTES: Readonly<Record<string, BudgetRoute>> = Object.freeze({
     reason: 'Crawl4AI uses the configured key directly; view the remaining balance in the provider dashboard.',
   },
   tinyfish: {
-    kind: 'prepaid',
-    reason: 'TinyFish uses a prepaid wallet balance; the key preflight checks the official balance before each automatic use.',
+    kind: 'keyed',
+    reason: 'TinyFish applies the account plan to each request. Wallet balance does not identify the free allowance.',
   },
   zhihu: { kind: 'zhihu' },
   'zhihu-site': { kind: 'zhihu' },
@@ -146,15 +148,6 @@ export class FreeBudgetGuard<Request, Result = unknown> implements AttemptGuard<
           state: { provider: context.provider, access: 'keyed' },
         },
         request: withFreeAccess(context.request, 'keyed'),
-      };
-    }
-    if (route.kind === 'prepaid') {
-      return {
-        permit: {
-          source: 'free-budget',
-          state: { provider: context.provider, access: 'prepaid' },
-        },
-        request: withFreeAccess(context.request, 'prepaid'),
       };
     }
     return {
@@ -353,7 +346,7 @@ function createSharedProbe<T>(onSuccess: (identity: string, value: T) => void, o
 export function createZhihuKeyPreflight(options: ZhihuKeyPreflightOptions) {
   const refreshWindowMs = options.quotaRefreshWindowMs ?? 300_000;
   const reservationTtlMs = options.reservationTtlMs ?? 120_000;
-  const failureCooldownMs = options.failureCooldownMs ?? 300_000;
+  const failureCooldownMs = options.failureCooldownMs ?? DEFAULT_FAILURE_COOLDOWN_MS;
   const probeFailureUntil = new Map<string, number>();
   const probeWork = createSharedProbe<void>(
     (workKey) => {
@@ -488,7 +481,7 @@ interface KeenableProbe {
 export function createKeenableKeyPreflight(options: KeenableKeyPreflightOptions) {
   const refreshWindowMs = options.quotaRefreshWindowMs ?? 300_000;
   const reservationTtlMs = options.reservationTtlMs ?? 120_000;
-  const failureCooldownMs = options.failureCooldownMs ?? 300_000;
+  const failureCooldownMs = options.failureCooldownMs ?? DEFAULT_FAILURE_COOLDOWN_MS;
   const probes = new Map<string, KeenableProbe>();
   const probeFailureUntil = new Map<string, number>();
   let sharedQuotaBlockedUntil = 0;
@@ -669,7 +662,7 @@ function isIndeterminateOutcome(error: unknown): boolean {
 
 export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
   const reservationTtlMs = options.reservationTtlMs ?? 120_000;
-  const failureCooldownMs = options.failureCooldownMs ?? 300_000;
+  const failureCooldownMs = options.failureCooldownMs ?? DEFAULT_FAILURE_COOLDOWN_MS;
   const probeFailureUntil = new Map<string, number>();
   let sharedQuotaBlockedUntil = 0;
   const probeWork = createSharedProbe<TavilyReading>(
@@ -790,108 +783,50 @@ export function createTavilyKeyPreflight(options: TavilyKeyPreflightOptions) {
   return { beforeKey };
 }
 
-export interface PrepaidReading {
-  readonly remaining?: number;
-  readonly reason: string;
+function accountGuardAbortError(providerId: string, method: string, signal: AbortSignal): Error {
+  let reasonName: unknown;
+  try {
+    const reason: unknown = Reflect.get(signal, 'reason');
+    if (reason !== null && typeof reason === 'object') reasonName = Reflect.get(reason, 'name');
+  } catch {
+    reasonName = undefined;
+  }
+  if (reasonName === 'TimeoutError') {
+    const code = method === 'fetch' || method === 'extractMany' ? 'WEB_FETCH_TIMEOUT' : 'WEB_PROVIDER_ERROR';
+    return webError(`${providerId} ${method} timed out`, code, { cause: { name: 'TimeoutError' } });
+  }
+  return webError(`${providerId} ${method} aborted`, 'WEB_ABORTED', { cause: { name: 'AbortError' } });
 }
 
-export interface PrepaidKeyPreflightOptions {
-  readonly providerId: string;
-  readonly settings: () => HealthSettings;
-  readonly clock: Clock;
-  readonly failureCooldownMs?: number;
-  readonly validateBaseURL: (settings: HealthSettings) => string | null;
-  readonly readBalance: (key: string, signal: AbortSignal) => Promise<PrepaidReading>;
-}
-
-export function createPrepaidKeyPreflight(options: PrepaidKeyPreflightOptions) {
-  const failureCooldownMs = options.failureCooldownMs ?? 300_000;
-  const probeFailureUntil = new Map<string, number>();
-  let sharedQuotaBlockedUntil = 0;
-  const probeWork = createSharedProbe<PrepaidReading>(
-    (workKey) => {
-      probeFailureUntil.delete(workKey.split('\u0000')[0] ?? workKey);
-    },
-    (identity) => {
-      probeFailureUntil.set(identity, options.clock() + failureCooldownMs);
-    },
-  );
-
-  const probeOnce = async (
-    key: string,
-    identity: string,
-    signal: AbortSignal | undefined,
-    networkMode: string | undefined,
-  ): Promise<PrepaidReading> => {
-    const reading = await probeWork.run(
-      networkModeKey(identity, networkMode),
-      signal,
-      (workSignal) => options.readBalance(key, workSignal),
-      (error) => (isConnectionFailure(error) ? networkModeKey(identity, networkMode) : identity),
-    );
-    probeFailureUntil.delete(networkModeKey(identity, networkMode));
-    return reading;
-  };
-
-  const beforeKey = async (
+export function createAccountGuard(providerId: string, settings: () => HealthSettings, clock: Clock) {
+  let blockedUntil = 0;
+  return async (
     key: string,
     method: string,
     args: readonly unknown[],
     onSkip?: KeyPreflightSkipObserver,
   ): Promise<KeyPreflightHandle | null> => {
     const signal = signalOf(args);
-    if (signal?.aborted) throw signal.reason ?? new Error('aborted');
-    const settings = options.settings();
-    const config = providerSettings(settings, options.providerId);
-    if (config?.enabled === false) return null;
-    const networkMode = typeof config?.networkMode === 'string' ? config.networkMode : undefined;
-    const baseURL = options.validateBaseURL(settings);
-    if (baseURL === null || key.trim().length === 0) return null;
-    if (options.clock() < sharedQuotaBlockedUntil) {
+    if (signal?.aborted === true) throw accountGuardAbortError(providerId, method, signal);
+    const config = providerSettings(settings(), providerId);
+    if (!key.trim() || !config || config.enabled === false || !isOfficialEndpoint(providerId, config)) return null;
+    if (clock() < blockedUntil) {
       onSkip?.('paused');
       return null;
     }
-    const identity = quotaIdentityFor(options.providerId, baseURL, key);
-    const initiatedAt = options.clock();
-    if (failureCooldownUntil(probeFailureUntil, identity, networkMode) > initiatedAt) {
-      onSkip?.('paused');
-      return null;
-    }
-    let reading: PrepaidReading;
-    try {
-      reading = await probeOnce(key, identity, signal, networkMode);
-    } catch (error) {
-      if (signal?.aborted) throw signal.reason ?? error;
-      if (classifyFailure(error) === 'quota') sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
-      onSkip?.('unconfirmed');
-      return null;
-    }
-    if (signal?.aborted) throw signal.reason ?? new Error('aborted');
-    if (reading.remaining === undefined || reading.remaining <= 0) {
-      onSkip?.('unconfirmed');
-      return null;
-    }
-    recordQuotaObservation({
-      providerId: options.providerId,
-      identity,
-      bucket: 'prepaid',
-      period: 'prepaid',
-      remaining: reading.remaining,
-      at: options.clock(),
-      observed: nextUsageObservation(),
-      freeEligible: false,
-      reason: reading.reason,
-    });
+    const invalidate = () => {
+      if (typeof config.baseURL !== 'string') return;
+      const identity = quotaIdentityFor(quotaFamily(providerId), config.baseURL, key);
+      invalidateQuotaCaches({ providerId, identity }, clock());
+    };
     return {
-      token: identity,
-      commit: () => undefined,
+      token: undefined,
+      commit: invalidate,
       release: (_token, error) => {
-        if (classifyFailure(error) === 'quota' || isIndeterminateOutcome(error)) {
-          sharedQuotaBlockedUntil = options.clock() + failureCooldownMs;
-        }
+        invalidate();
+        if (classifyFailure(error) === 'quota' || (providerId === 'tinyfish' && isIndeterminateOutcome(error)))
+          blockedUntil = clock() + DEFAULT_FAILURE_COOLDOWN_MS;
       },
     };
   };
-
-  return { beforeKey };
 }

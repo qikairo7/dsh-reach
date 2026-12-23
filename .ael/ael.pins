@@ -3,7 +3,7 @@
     "invariant.cloud_fetch_private_isolation": {
       "verifier_files": {
         "e2e/oracles/anysearch-private-matrix.test.ts": {
-          "content_hash": "1e7f95466bead2d8013b1ca47d42246500fd122336c46766962e0d6bc2794623"
+          "content_hash": "59d72a6bc0082ecf9efea4a53e8a90d0c306295f0a1a87a0e0c84c11eebdad17"
         }
       }
     },
@@ -27,7 +27,7 @@
         },
         "src::settings::DEFAULT_SETTINGS": {
           "file": "src/settings.ts",
-          "signature_hash": "96242508905f4142c8f95a411b26310e091360f40a412e721db0ea4cdcdb9f9e"
+          "signature_hash": "58bd749ab41c4e27ba2379ae149403cb5698a46b94ccac83146dc7a28bb59388"
         }
       }
     }

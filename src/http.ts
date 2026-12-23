@@ -1,4 +1,4 @@
-import { errorMessage, webErrorCodeForHttpStatus } from './errors.ts';
+import { errorMessage, httpFailureMessage, isSeamError, webError, webErrorCodeForHttpStatus } from './errors.ts';
 import { assertPublicHttpUrl } from './host.ts';
 import type { LookupEntry } from './host.ts';
 import { fetchPinned } from './pinnedFetch.ts';
@@ -48,6 +48,206 @@ export class ProviderRequestError extends Error {
   }
 }
 
+export class InvalidNetworkModeError extends ProviderRequestError {
+  constructor(provider: string, operation: string) {
+    super('invalid networkMode', { provider, operation });
+    this.name = 'InvalidNetworkModeError';
+  }
+}
+
+const SAFE_NETWORK_CODES: ReadonlySet<string> = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'EHOSTUNREACH',
+  'EHOSTDOWN',
+  'ENETUNREACH',
+  'ENETDOWN',
+  'ENETRESET',
+  'EPIPE',
+  'ETIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'ERR_SOCKET_CONNECTION_TIMEOUT',
+  'ABORT_ERR',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+]);
+const SAFE_NETWORK_NAMES: ReadonlySet<string> = new Set(['AbortError', 'TimeoutError']);
+const SAFE_NETWORK_MESSAGES: ReadonlySet<string> = new Set(['socket hang up']);
+const SAFE_NETWORK_CODE_PATTERN = new RegExp(`\\b(${[...SAFE_NETWORK_CODES].join('|')})\\b`, 'u');
+
+interface SafeNetworkFacts {
+  status?: number;
+  retryAfterMs?: number;
+  code?: string;
+  name?: string;
+  message?: string;
+}
+
+interface SanitizedRequestFailureOptions {
+  readonly provider: string;
+  readonly operation: string;
+  readonly error: unknown;
+  readonly timeoutMs?: number;
+  readonly timeoutCode?: string;
+  readonly timedOut?: boolean;
+  readonly aborted?: boolean;
+  readonly readFailure?: boolean;
+}
+
+function isObjectLike(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object';
+}
+
+function safeGet(value: object, key: string): unknown {
+  try {
+    return Reflect.get(value, key);
+  } catch {
+    return undefined;
+  }
+}
+
+function stringFieldOf(value: object, key: string): string | undefined {
+  const field = safeGet(value, key);
+  return typeof field === 'string' ? field : undefined;
+}
+
+function collectSafeNetworkFacts(error: unknown): SafeNetworkFacts {
+  const facts: SafeNetworkFacts = {};
+  const seen = new Set<object>();
+  const collectCode = (text: string): void => {
+    if (facts.code !== undefined) return;
+    const match = SAFE_NETWORK_CODE_PATTERN.exec(text.slice(0, 4_096));
+    if (match?.[1] !== undefined) facts.code = match[1];
+  };
+  const visit = (node: unknown, depth: number): void => {
+    if (depth > 6) return;
+    if (typeof node === 'string') {
+      collectCode(node);
+      return;
+    }
+    if (!isObjectLike(node) || seen.has(node)) return;
+    seen.add(node);
+    if (seen.size > 64) return;
+    try {
+      if (facts.status === undefined) {
+        for (const key of ['status', 'httpStatus']) {
+          const candidate = safeGet(node, key);
+          if (typeof candidate === 'number' && Number.isInteger(candidate) && candidate >= 100 && candidate <= 599) {
+            facts.status = candidate;
+            break;
+          }
+        }
+      }
+      if (facts.retryAfterMs === undefined) {
+        const candidate = safeGet(node, 'retryAfterMs');
+        if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) facts.retryAfterMs = candidate;
+      }
+      if (facts.code === undefined) {
+        const code = stringFieldOf(node, 'code');
+        if (code !== undefined && SAFE_NETWORK_CODES.has(code)) facts.code = code;
+      }
+      if (facts.name === undefined) {
+        const name = stringFieldOf(node, 'name');
+        if (name !== undefined && SAFE_NETWORK_NAMES.has(name)) facts.name = name;
+      }
+      const message = stringFieldOf(node, 'message');
+      if (message !== undefined) {
+        if (facts.message === undefined && SAFE_NETWORK_MESSAGES.has(message)) facts.message = message;
+        if (facts.name === undefined) {
+          if (/\btimed out\b/iu.test(message)) facts.name = 'TimeoutError';
+          else if (/\baborted\b/iu.test(message)) facts.name = 'AbortError';
+        }
+        collectCode(message);
+      }
+      if ('cause' in node) visit(safeGet(node, 'cause'), depth + 1);
+      const nestedErrors = safeGet(node, 'errors');
+      if (Array.isArray(nestedErrors)) {
+        for (const nested of nestedErrors) visit(nested, depth + 1);
+      }
+    } catch {
+      return;
+    }
+  };
+  visit(error, 0);
+  return facts;
+}
+
+function safeCauseOf(facts: SafeNetworkFacts): Record<string, string> | undefined {
+  const cause: Record<string, string> = {};
+  if (facts.code !== undefined) cause.code = facts.code;
+  if (facts.name !== undefined) cause.name = facts.name;
+  if (facts.message !== undefined) cause.message = facts.message;
+  return Object.keys(cause).length === 0 ? undefined : cause;
+}
+
+function sanitizedRequestError({
+  provider,
+  operation,
+  error,
+  timeoutMs,
+  timeoutCode,
+  timedOut = false,
+  aborted = false,
+  readFailure = false,
+}: SanitizedRequestFailureOptions): ProviderRequestError {
+  const facts = collectSafeNetworkFacts(error);
+  const cause = safeCauseOf(facts);
+  const causeOption = cause === undefined ? {} : { cause };
+  if (aborted) {
+    return new ProviderRequestError(`${provider} ${operation} aborted`, {
+      provider,
+      operation,
+      code: 'WEB_ABORTED',
+      ...causeOption,
+    });
+  }
+  if (timedOut) {
+    const suffix = timeoutMs === undefined ? '' : ` after ${timeoutMs} ms`;
+    return new ProviderRequestError(`${provider} ${operation} timed out${suffix}`, {
+      provider,
+      operation,
+      code: timeoutCode ?? 'WEB_PROVIDER_ERROR',
+      ...causeOption,
+    });
+  }
+  if (facts.status !== undefined && facts.status >= 300) {
+    return new ProviderRequestError(httpFailureMessage(provider, operation, facts.status), {
+      provider,
+      operation,
+      status: facts.status,
+      code: webErrorCodeForHttpStatus(facts.status),
+      ...(facts.retryAfterMs === undefined ? {} : { retryAfterMs: facts.retryAfterMs }),
+      ...causeOption,
+    });
+  }
+  const message = readFailure
+    ? `${provider} ${operation} response read failed. Check the service URL and network, then try again.`
+    : `${provider} ${operation} request failed. Check the service URL and network, then try again.`;
+  return new ProviderRequestError(message, {
+    provider,
+    operation,
+    ...(facts.retryAfterMs === undefined ? {} : { retryAfterMs: facts.retryAfterMs }),
+    ...causeOption,
+  });
+}
+
+const SAFE_VALIDATION_CODES: ReadonlySet<string> = new Set(['WEB_INVALID_URL', 'WEB_PRIVATE_URL', 'WEB_BLOCKED_URL']);
+
+function sanitizedValidationError(provider: string, operation: string, error: unknown): Error {
+  let code = 'WEB_PRIVATE_URL';
+  if (isSeamError(error) && SAFE_VALIDATION_CODES.has(error.code)) code = error.code;
+  else if (error instanceof TypeError) code = 'WEB_INVALID_URL';
+  const cause = safeCauseOf(collectSafeNetworkFacts(error));
+  let reason = 'URL is not public';
+  if (code === 'WEB_INVALID_URL') reason = 'URL is invalid';
+  if (code === 'WEB_BLOCKED_URL') reason = 'URL is blocked by safety policy';
+  const message = `${provider} ${operation} blocked: ${reason}`;
+  return cause === undefined ? webError(message, code) : webError(message, code, { cause });
+}
+
 export function isHTTPURL(value: unknown): boolean {
   if (typeof value !== 'string' || value.trim().length === 0) return false;
   try {
@@ -90,6 +290,7 @@ interface ReadResponseTextOptions {
   timeoutMs?: number;
   timeoutCode?: string;
   tooLargeCode?: string;
+  redact?: boolean;
 }
 
 export async function readResponseText(response: ReadableResponse, options: ReadResponseTextOptions = {}): Promise<string> {
@@ -102,9 +303,19 @@ export async function readResponseText(response: ReadableResponse, options: Read
     timeoutMs,
     timeoutCode = 'WEB_PROVIDER_ERROR',
     tooLargeCode = 'WEB_PROVIDER_ERROR',
+    redact = false,
   } = options;
 
-  const contentLength = Number(response.headers?.get?.('content-length') ?? NaN);
+  let contentLength = NaN;
+  if (redact) {
+    try {
+      contentLength = Number(response.headers?.get?.('content-length') ?? NaN);
+    } catch (error) {
+      throw sanitizedRequestError({ provider, operation, error, timeoutMs, timeoutCode, readFailure: true });
+    }
+  } else {
+    contentLength = Number(response.headers?.get?.('content-length') ?? NaN);
+  }
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     await response.body?.cancel().catch(() => {});
     throw new ProviderRequestError(`${provider} ${operation} response exceeded ${maxBytes} bytes`, {
@@ -115,7 +326,19 @@ export async function readResponseText(response: ReadableResponse, options: Read
     });
   }
   if (response.body === null || response.body === undefined) {
-    return typeof response.text === 'function' ? response.text() : '';
+    if (typeof response.text !== 'function') return '';
+    if (!redact) return response.text();
+    try {
+      return await response.text();
+    } catch (error) {
+      if (signal?.aborted === true) {
+        throw sanitizedRequestError({ provider, operation, error: signal.reason ?? error, aborted: true });
+      }
+      if (timeoutSignal?.aborted === true) {
+        throw sanitizedRequestError({ provider, operation, error, timedOut: true, timeoutMs, timeoutCode });
+      }
+      throw sanitizedRequestError({ provider, operation, error, readFailure: true });
+    }
   }
 
   const reader = response.body.getReader();
@@ -140,14 +363,17 @@ export async function readResponseText(response: ReadableResponse, options: Read
     }
   } catch (error) {
     if (signal?.aborted === true) {
+      const reason = signal.reason ?? error;
+      if (redact) throw sanitizedRequestError({ provider, operation, error: reason, aborted: true });
       throw new ProviderRequestError(`${provider} ${operation} aborted`, {
         provider,
         operation,
         code: 'WEB_ABORTED',
-        cause: signal.reason ?? error,
+        cause: reason,
       });
     }
     if (timeoutSignal?.aborted === true) {
+      if (redact) throw sanitizedRequestError({ provider, operation, error, timedOut: true, timeoutMs, timeoutCode });
       const suffix = timeoutMs === undefined ? '' : ` after ${timeoutMs} ms`;
       throw new ProviderRequestError(`${provider} ${operation} timed out${suffix}`, {
         provider,
@@ -157,6 +383,7 @@ export async function readResponseText(response: ReadableResponse, options: Read
       });
     }
     if (error instanceof ProviderRequestError) throw error;
+    if (redact) throw sanitizedRequestError({ provider, operation, error, readFailure: true });
     throw new ProviderRequestError(`${provider} ${operation} response read failed: ${errorMessage(error)}`, {
       provider,
       operation,
@@ -170,7 +397,17 @@ export async function readResponseText(response: ReadableResponse, options: Read
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return decodeBody(bytes, response.headers.get('content-type') ?? '');
+  let contentType = '';
+  if (redact) {
+    try {
+      contentType = response.headers.get('content-type') ?? '';
+    } catch (error) {
+      throw sanitizedRequestError({ provider, operation, error, readFailure: true });
+    }
+  } else {
+    contentType = response.headers.get('content-type') ?? '';
+  }
+  return decodeBody(bytes, contentType);
 }
 
 function parseRetryAfterMs(value: string | null | undefined): number | undefined {
@@ -179,6 +416,15 @@ function parseRetryAfterMs(value: string | null | undefined): number | undefined
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
   const at = Date.parse(String(value));
   return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
+}
+
+export function safeRetryAfterMs(response: Response): number | undefined {
+  try {
+    const ms = parseRetryAfterMs(response.headers.get('retry-after'));
+    return ms !== undefined && Number.isFinite(ms) && ms > 0 ? ms : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function responseHeadersOf(response: Response): Record<string, string> {
@@ -268,25 +514,25 @@ export async function requestJSON<T = unknown>(
   } = options;
 
   if (networkMode !== undefined && networkMode !== 'auto' && networkMode !== 'direct' && networkMode !== 'host') {
-    throw new ProviderRequestError('invalid networkMode', {
-      provider,
-      operation,
-      code: 'WEB_PROVIDER_ERROR',
-    });
+    throw new InvalidNetworkModeError(provider, operation);
   }
   const transport = networkMode ?? 'auto';
+  const authenticated = Object.keys(headers).some((name) => /^(?:authorization|x-api-key)$/iu.test(name));
 
   const timeoutController = new AbortController();
   const deadlineError = (error: unknown): ProviderRequestError | undefined => {
     if (signal?.aborted === true) {
+      const reason = signal.reason ?? error;
+      if (authenticated) return sanitizedRequestError({ provider, operation, error: reason, aborted: true });
       return new ProviderRequestError(`${provider} ${operation} aborted`, {
         provider,
         operation,
         code: 'WEB_ABORTED',
-        cause: signal.reason ?? error,
+        cause: reason,
       });
     }
     if (timeoutController.signal.aborted) {
+      if (authenticated) return sanitizedRequestError({ provider, operation, error, timedOut: true, timeoutMs, timeoutCode });
       return new ProviderRequestError(`${provider} ${operation} timed out after ${timeoutMs} ms`, {
         provider,
         operation,
@@ -306,7 +552,12 @@ export async function requestJSON<T = unknown>(
     });
   }
   if (assertPublic && transport !== 'direct') {
-    addresses = await assertPublicHttpUrl(url, lookup === undefined ? {} : { lookup });
+    try {
+      addresses = await assertPublicHttpUrl(url, lookup === undefined ? {} : { lookup });
+    } catch (error) {
+      if (authenticated) throw sanitizedValidationError(provider, operation, error);
+      throw error;
+    }
   }
 
   const timer = setTimeout(() => {
@@ -328,6 +579,7 @@ export async function requestJSON<T = unknown>(
       clearTimeout(timer);
       const failure = deadlineError(error);
       if (failure !== undefined) throw failure;
+      if (authenticated) throw sanitizedValidationError(provider, operation, error);
       throw error;
     }
   }
@@ -366,6 +618,7 @@ export async function requestJSON<T = unknown>(
     clearTimeout(timer);
     const failure = deadlineError(error);
     if (failure !== undefined) throw failure;
+    if (authenticated) throw sanitizedRequestError({ provider, operation, error });
     throw new ProviderRequestError(`${provider} ${operation} request failed: ${errorMessage(error)}`, {
       provider,
       operation,
@@ -383,13 +636,29 @@ export async function requestJSON<T = unknown>(
       timeoutMs,
       timeoutCode,
       tooLargeCode: tooLargeCode ?? 'WEB_PROVIDER_ERROR',
+      redact: authenticated,
       ...(maxBytes === undefined ? {} : { maxBytes }),
     });
+  } catch (error) {
+    if (!authenticated) throw error;
+    if (error instanceof ProviderRequestError) throw error;
+    const failure = deadlineError(error);
+    if (failure !== undefined) throw failure;
+    throw sanitizedRequestError({ provider, operation, error, readFailure: true });
   } finally {
     clearTimeout(timer);
   }
 
   if (!response.ok) {
+    if (authenticated) {
+      throw new ProviderRequestError(httpFailureMessage(provider, operation, response.status), {
+        provider,
+        operation,
+        status: response.status,
+        code: webErrorCodeForHttpStatus(response.status),
+        retryAfterMs: safeRetryAfterMs(response),
+      });
+    }
     let detail = '';
     if (text.length > 0) {
       try {
@@ -417,6 +686,9 @@ export async function requestJSON<T = unknown>(
     try {
       data = JSON.parse(text);
     } catch (error) {
+      if (authenticated) {
+        throw new ProviderRequestError(`${provider} ${operation} returned invalid JSON`, { provider, operation, status: response.status });
+      }
       throw new ProviderRequestError(`${provider} ${operation} returned invalid JSON: ${errorMessage(error)}`, {
         provider,
         operation,
