@@ -1159,7 +1159,7 @@ invariant('counterexample-legacy-run-binding', async () => {
         }
         pathPrefix = ';';
       } else {
-        writeFileSync(join(bin, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${join(directory, 'api')}" "$@"\n`, { mode: 0o755 });
+        writeFileSync(join(bin, 'gh'), `#!/bin/sh\nshift\nexec "${process.execPath}" "${join(directory, 'api')}" "$@"\n`, { mode: 0o755 });
         pathPrefix = ':';
       }
       const env = { ...process.env, PATH: `${bin}${pathPrefix}${process.env.PATH ?? ''}` };

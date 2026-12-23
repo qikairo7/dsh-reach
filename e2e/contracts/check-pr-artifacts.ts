@@ -426,7 +426,8 @@ if (isGh) {
   const result = spawnSync(nodePath, [scriptPath, ...forwarded], {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, NODE_OPTIONS: '', FAKE_GH_STDIN: stdin },
+    input: stdin,
+    env: { ...process.env, NODE_OPTIONS: '' },
   });
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
@@ -435,11 +436,12 @@ if (isGh) {
 `;
 
 const GH_ENTRY_SOURCE = `
+const fs = require('node:fs');
 const http = require('node:http');
 const command = process.argv[2];
 const args = process.argv.slice(3);
 const serverUrl = process.env.FAKE_GH_SERVER;
-const input = process.env.FAKE_GH_STDIN ?? '';
+const input = fs.readFileSync(0, 'utf8');
 let method = 'GET';
 let target = '';
 if (command === 'api') {
