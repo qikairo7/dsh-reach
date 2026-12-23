@@ -290,7 +290,7 @@ const expectedSteps = [
   'Vet AEL specification',
   'Check Lean proof',
   'Run pnpm check',
-  'Run pnpm e2e:replay',
+  'Run pnpm e2e',
   'Audit contracts',
   'Preview the release plan',
   'Generate the release preview',
@@ -303,7 +303,7 @@ const labels = new Map<string | null | undefined, string>([
   ['timed_out', '超时'],
 ]);
 function replayCounts(): string {
-  const replays = steps.filter((step) => step.name === 'Run pnpm e2e:replay');
+  const replays = steps.filter((step) => step.name === 'Run pnpm e2e');
   const summaries = steps.filter((step) => /^E2E summary/u.test(step.name));
   if (replays.length !== 1 || summaries.length !== 1) return '未知';
   const replay = replays[0];

@@ -84,7 +84,7 @@ function fixture(files = ['src/routes.ts'], withImages = false, withPeer = false
     'Vet AEL specification',
     'Check Lean proof',
     'Run pnpm check',
-    'Run pnpm e2e:replay',
+    'Run pnpm e2e',
     'E2E summary 30/30/30',
     'Audit contracts',
     'Preview the release plan',

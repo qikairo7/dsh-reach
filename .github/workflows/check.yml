@@ -116,7 +116,7 @@ jobs:
         env:
           PLAN_ARCHIVE_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PLAN_ARCHIVE_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      - name: Run pnpm e2e:replay
+      - name: Run pnpm e2e
         id: e2e
         run: pnpm e2e:replay
         shell: bash

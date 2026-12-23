@@ -1808,13 +1808,13 @@ jobs:
           const runConclusion = eventRun.conclusion;
           const jobConclusion = job.conclusion;
           const expectedSteps = [
-           "Check commit messages and PR title", "Check AEL contracts", "Vet AEL specification", "Check Lean proof", "Run pnpm check", "Run pnpm e2e:replay", "Audit contracts", "Preview the release plan", "Generate the release preview"
+           "Check commit messages and PR title", "Check AEL contracts", "Vet AEL specification", "Check Lean proof", "Run pnpm check", "Run pnpm e2e", "Audit contracts", "Preview the release plan", "Generate the release preview"
           ];
           const labels = new Map([
            ["success", "通过"], ["failure", "失败"], ["skipped", "跳过"], ["cancelled", "取消"], ["timed_out", "超时"]
           ]);
           function replayCounts() {
-           const replays = steps.filter((step) => step.name === "Run pnpm e2e:replay"); const summaries = steps.filter((step) => /^E2E summary/u.test(step.name));
+           const replays = steps.filter((step) => step.name === "Run pnpm e2e"); const summaries = steps.filter((step) => /^E2E summary/u.test(step.name));
            if (replays.length !== 1 || summaries.length !== 1) return "未知"; const replay = replays[0]; const summary = summaries[0];
            if (replay.status !== "completed" || summary.status !== "completed" || summary.conclusion !== "success" || !steps.some((step, index) => step === replay && steps[index + 1] === summary)) return "未知"; const counts = /^E2E summary (0|[1-9]\d{0,4})\/([1-9]\d{0,4})\/([1-9]\d{0,4})$/u.exec(summary.name);
            if (!counts) return "未知"; const passed = +counts[1]; const executed = +counts[2]; const selected = +counts[3];

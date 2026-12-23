@@ -3133,14 +3133,17 @@ const CASES: Case[] = [
       if (!isWorkflowMapping(checkJob) || !Array.isArray(checkJob.steps)) throw new Error('check.yml must define check steps');
       const jobSteps = checkJob.steps as WorkflowStep[];
       const named = jobSteps.filter((step) => step.name);
-      for (const command of ['pnpm check', 'pnpm e2e:replay']) {
-        const matches = named.filter((step) => step.name === `Run ${command}`);
-        assert.equal(matches.length, 1, `check.yml must name Run ${command} once`);
+      for (const [command, stepName] of [
+        ['pnpm check', 'Run pnpm check'],
+        ['pnpm e2e:replay', 'Run pnpm e2e'],
+      ]) {
+        const matches = named.filter((step) => step.name === stepName);
+        assert.equal(matches.length, 1, `check.yml must name ${stepName} once`);
         assert.equal(matches[0].run, command);
       }
-      const replay = jobSteps.findIndex((step) => step.name === 'Run pnpm e2e:replay');
+      const replay = jobSteps.findIndex((step) => step.name === 'Run pnpm e2e');
       assert.equal(jobSteps.filter((step) => typeof step.run === 'string' && /\bpnpm e2e:replay\b/u.test(step.run)).length, 1);
-      assert.deepEqual(jobSteps[replay], { name: 'Run pnpm e2e:replay', id: 'e2e', run: 'pnpm e2e:replay', shell: 'bash' });
+      assert.deepEqual(jobSteps[replay], { name: 'Run pnpm e2e', id: 'e2e', run: 'pnpm e2e:replay', shell: 'bash' });
       assert.deepEqual(jobSteps[replay + 1], {
         name: 'E2E summary ${{ steps.e2e.outputs.e2e_counts }}',
         if: 'always()',
@@ -3156,7 +3159,7 @@ const CASES: Case[] = [
         /独立 \[03\. UI Smoke\]\(https:\/\/example\.invalid\/example\/project\/actions\/runs\/77\/attempts\/1\) · 通过/u,
       );
       assert.match(success.body, /Run pnpm check \| 通过/u);
-      assert.match(success.body, /Run pnpm e2e:replay \| 通过/u);
+      assert.match(success.body, /Run pnpm e2e \| 通过/u);
       assert.equal(success.writes.length, 3);
       assert.deepEqual(
         success.writes.map(({ path, payload }) => [path, payload.type, payload.commit_oid]),
@@ -3182,12 +3185,12 @@ const CASES: Case[] = [
         runId: 42,
         attempt: 2,
       });
-      const failed = steps.map((step) => (step.name === 'Run pnpm e2e:replay' ? { ...step, conclusion: 'failure' } : step));
+      const failed = steps.map((step) => (step.name === 'Run pnpm e2e' ? { ...step, conclusion: 'failure' } : step));
       const failure = replayReport(script, failed, { conclusion: 'failure' });
       assert.equal(failure.writes.length, 3);
       assert.match(failure.body, /attempts\/2\) · 失败/u);
       assert.match(failure.body, /Run pnpm check \| 通过/u);
-      assert.match(failure.body, /Run pnpm e2e:replay \| 失败/u);
+      assert.match(failure.body, /Run pnpm e2e \| 失败/u);
       const repo = { id: 7, full_name: 'example/project' };
       const fork = { id: 8, full_name: 'fork/project' };
       const baseSha = 'b'.repeat(40);
@@ -3250,18 +3253,18 @@ const CASES: Case[] = [
       const access = checkWorkflowAccess({ file: PR_ARTIFACTS, text: await readFile(join(ROOT, PR_ARTIFACTS), 'utf8') });
       if (access === undefined) throw new Error(`${PR_ARTIFACTS} must run the inline Node report`);
       const { script } = access;
-      const replay: ReplayStep = { name: 'Run pnpm e2e:replay', status: 'completed', conclusion: 'success' };
+      const replay: ReplayStep = { name: 'Run pnpm e2e', status: 'completed', conclusion: 'success' };
       const summary = (counts: string): ReplayStep => ({ ...replay, name: `E2E summary ${counts}` });
       const report = (steps: ReplayStep[], conclusion = 'success'): string => replayReport(script, steps, { conclusion }).body;
       const timing = { started_at: '2026-12-17T01:59:58Z', completed_at: '2026-12-17T02:00:03Z' };
       const success = report([{ ...replay, ...timing }, summary('30/30/30')]);
       assert.match(success, /离线测试（PR 自报） · 通过 30 项，执行 30 项，选中 30 项/u);
       assert.match(success, /检查步骤 \| 结果 \| 耗时/u);
-      assert.match(success, /Run pnpm e2e:replay \| 通过 \| 5 秒/u);
+      assert.match(success, /Run pnpm e2e \| 通过 \| 5 秒/u);
       const failed = { ...replay, conclusion: 'failure' };
       const failure = report([failed, summary('2/3/30')], 'failure');
       assert.match(failure, /离线测试（PR 自报） · 通过 2 项，执行 3 项，选中 30 项/u);
-      assert.match(failure, /Run pnpm e2e:replay \| 失败 \| —/u);
+      assert.match(failure, /Run pnpm e2e \| 失败 \| —/u);
       assert.match(report([failed, summary('0/1/1')], 'failure'), /通过 0 项，执行 1 项，选中 1 项/u);
       assert.match(report([replay, summary('10000/10000/10000')], 'failure'), /通过 10000 项/u);
       const valid = summary('1/1/1');
@@ -3297,9 +3300,9 @@ const CASES: Case[] = [
       for (const counts of ['1/1/1', '2/1/3', '0/2/1', '0/0/1', '0/1/10001']) unknown(report([failed, summary(counts)], 'failure'));
       const skipped = report([{ ...replay, ...timing, conclusion: 'skipped' }, valid], 'failure');
       unknown(skipped);
-      assert.match(skipped, /Run pnpm e2e:replay \| 跳过 \| —/u);
+      assert.match(skipped, /Run pnpm e2e \| 跳过 \| —/u);
       for (const completed_at of ['invalid', '2026-12-17T01:59:57Z']) {
-        assert.match(report([{ ...replay, ...timing, completed_at }, valid]), /Run pnpm e2e:replay \| 通过 \| —/u);
+        assert.match(report([{ ...replay, ...timing, completed_at }, valid]), /Run pnpm e2e \| 通过 \| —/u);
       }
       const check: ReplayStep = { ...replay, ...timing, name: 'Run pnpm check', completed_at: '2026-12-17T02:00:03.500Z' };
       assert.match(report([check, replay, valid]), /Run pnpm check \| 通过 \| 5.5 秒/u);
@@ -3312,7 +3315,7 @@ const CASES: Case[] = [
       const access = checkWorkflowAccess({ file: PR_ARTIFACTS, text: await readFile(join(ROOT, PR_ARTIFACTS), 'utf8') });
       if (access === undefined) throw new Error(`${PR_ARTIFACTS} must run the inline Node report`);
       const { script } = access;
-      const replay: ReplayStep = { name: 'Run pnpm e2e:replay', status: 'completed', conclusion: 'success' };
+      const replay: ReplayStep = { name: 'Run pnpm e2e', status: 'completed', conclusion: 'success' };
       const steps = [replay, { ...replay, name: 'E2E summary 1/1/1' }];
       const stages: Array<{ stage: 'files' | 'checks' | 'demo'; writes: number }> = [
         { stage: 'files', writes: 0 },
