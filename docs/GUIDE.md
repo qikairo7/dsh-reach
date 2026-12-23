@@ -6,7 +6,9 @@
 
 升级前请检查已保存的 Key 和服务商套餐。启用服务和对应功能后，插件会直接用 Key 请求官方接口，不再预先检查免费资格、钱包余额或按量计费状态。升级后，已有的 Key 也可能产生费用。
 
-[旧版设置页](../assets/acceptance/12-before.png)的「允许云端抓取」已移除。即使原来设置了 `cloudFetchEnabled: false`，[新版设置页](../assets/acceptance/28-after.png)里已启用的抓取服务也可能收到公开网址。插件按抓取顺序选择服务。要让网页只在本机读取，请保留「直连 HTTP」，关闭其他服务的「抓取」。仍可单独使用它们的搜索功能。
+[旧版设置页](../assets/acceptance/28-before.png)的「允许云端抓取」已移除。即使原来设置了 `cloudFetchEnabled: false`，[新版设置页](../assets/acceptance/28-after.png)里已启用的抓取服务也可能收到公开网址。插件按抓取顺序选择服务。要让网页只在本机读取，请保留「直连 HTTP」，关闭其他服务的「抓取」。仍可单独使用它们的搜索功能。
+
+更早的[云端开关截图](../assets/acceptance/12-before.png)保留作历史对照。
 
 ## 按任务配置
 
