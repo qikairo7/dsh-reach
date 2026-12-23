@@ -123,6 +123,9 @@
 |scripts/check-settings-spec.ts|（无）|e2e/contracts/helpers/ui-cases.ts、scripts/gates-lib.ts、src/errors.ts、src/index.ts、src/quotaStore.ts、src/settings.ts|
 |scripts/check-ui-dictionary.ts|dictionaryAudit|scripts/gates-lib.ts、src/client/catalog.ts、src/client/locale.ts、src/errors.ts、src/settings.ts|
 |scripts/check-workflows.ts|indentOf|config/build-pr-artifacts.ts、scripts/gates-lib.ts、scripts/module-syntax.ts、scripts/publish-release.ts、scripts/release-notes.ts、scripts/verify-published.ts|
+|scripts/e2e-host.ts|IsolatedHost、startIsolatedHost|scripts/verify-live/shared.ts|
+|scripts/e2e-mcp.ts|（无）|scripts/e2e-host.ts、scripts/verify-live/shared.ts|
+|scripts/e2e-run.ts|（无）|scripts/e2e-host.ts、scripts/verify-live/shared.ts|
 |scripts/gates-lib.ts|GateSource、CheckDetail、CheckBody、CheckEntry、CheckEntryInput、CheckNote、CheckFailure、CheckFailStream、RunChecksOptions、InvariantCheck、InvariantRegistry、RecordedFetchCall、FetchResponder、RecordingFetchOptions、RecordingFetchResult、PUBLIC_AGENT_SKILLS、isPublicAgentFile、lineStarts、yamlCommentLines、lineOf、gateFilesUnder、gateSourceFilesUnder、gateLoadSources、rootOf、JSON_BODY、Skipped、ok、same、equal、OFFLINE_FETCH_STUB、createInvariantRegistry、withRecordingFetch、runChecks、isRetiredAdapterPath、assertNoRetiredAdapterPaths|（无）|
 |scripts/gen-code-map.ts|CodeMapRow、layerOf、buildMap、renderMap|scripts/module-syntax.ts|
 |scripts/gen-doc-tables.ts|renderFacts|scripts/helpers/client-fixture.ts、src/catalog.ts、src/client/locale.ts、src/roles.ts、src/settings.ts|

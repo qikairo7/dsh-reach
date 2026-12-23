@@ -114,6 +114,8 @@ const SYSTEM_ENV_KEYS = Object.freeze([
   'PROCESSOR_REVISION',
   'NUMBER_OF_PROCESSORS',
   'PSModulePath',
+  'DSH_E2E_HOST_NODE_OPTIONS',
+  'DSH_E2E_NETWORK_FIXTURE',
 ]);
 
 export function elapsed(started: bigint): number {
@@ -642,6 +644,7 @@ export function envFor(home: string, profile: string): NodeJS.ProcessEnv {
     DSH_HOME: home,
     DSH_PROFILE: profile,
     DSH_PROFILE_DIR: join(home, 'profiles', profile),
+    ...(process.env.DSH_E2E_HOST_NODE_OPTIONS === undefined ? {} : { NODE_OPTIONS: process.env.DSH_E2E_HOST_NODE_OPTIONS }),
   };
 }
 

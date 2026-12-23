@@ -84,7 +84,7 @@ function fixture(files = ['src/routes.ts'], withImages = false, withPeer = false
     'Vet AEL specification',
     'Check Lean proof',
     'Run pnpm check',
-    'Run pnpm e2e',
+    'Run pnpm e2e:replay',
     'E2E summary 30/30/30',
     'Audit contracts',
     'Preview the release plan',
@@ -102,6 +102,7 @@ function fixture(files = ['src/routes.ts'], withImages = false, withPeer = false
     check('Analyze (actions)', 702, 421),
     check('Analyze (javascript-typescript)', 703, 421),
     check('CodeQL', 704),
+    check('agent-e2e', 706, 423),
   ];
   if (withImages) verification.push(check('ui-smoke', 705, 422));
   data[checks] = { total_count: verification.length, check_runs: verification };

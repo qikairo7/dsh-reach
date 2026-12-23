@@ -98,7 +98,7 @@ const steps = [
   'Vet AEL specification',
   'Check Lean proof',
   'Run pnpm check',
-  'Run pnpm e2e',
+  'Run pnpm e2e:replay',
   'Audit contracts',
   'Preview the release plan',
   'Generate the release preview',
@@ -139,7 +139,7 @@ function verifyReceipt(info: Current, read: ReadApi, summary: string) {
     '[查看第 ' + info.attempt + ' 次运行](https://github.com/' + info.repo + '/' + run + ') · 通过',
     '检查链接与批次不符',
   );
-  const replay = actual.findIndex((item) => item.name === 'Run pnpm e2e');
+  const replay = actual.findIndex((item) => item.name === 'Run pnpm e2e:replay');
   const total = actual[replay + 1];
   assert(
     replay >= 0 &&

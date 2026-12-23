@@ -37,7 +37,17 @@ secrets.local.*
 .local/
 /.autocorrectrc
 /.autocorrectignore
-/docs/
+/docs/*
+!/docs/CODE-MAP.md
+!/docs/CONFIGURATION.md
+!/docs/GUIDE.md
+!/docs/GLOSSARY.md
+!/docs/CORE-FLOWS.md
+!/docs/ENGINEERING.md
+!/docs/DESIGN.md
+!/docs/requirements/
+/docs/requirements/*
+!/docs/requirements/SAFETY.md
 
 node_modules/
 .pnpm-store/
@@ -57,6 +67,11 @@ coverage/
 playwright-report/
 test-results/
 test-results*.xml
+.e2e/*
+!.e2e/cache/
+.e2e/cache/*
+!.e2e/cache/**/*.json
+!.e2e/cache/**/*.jsonl
 
 .idea/
 .vscode/

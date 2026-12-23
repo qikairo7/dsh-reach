@@ -1,9 +1,30 @@
 {
   "entities": {
+    "invariant.agent_e2e_replay_is_deterministic": {
+      "verifier_files": {
+        "tests/settings.e2e.ts": {
+          "content_hash": "8d5b901fb84a7a0f19b1e4649644c35420dc50f34305a02c6cd56331542be6ce"
+        }
+      }
+    },
     "invariant.cloud_fetch_private_isolation": {
       "verifier_files": {
         "e2e/oracles/anysearch-private-matrix.test.ts": {
           "content_hash": "59d72a6bc0082ecf9efea4a53e8a90d0c306295f0a1a87a0e0c84c11eebdad17"
+        }
+      }
+    },
+    "invariant.model_tools_public_flows": {
+      "verifier_files": {
+        "tests/web-tools.e2e.ts": {
+          "content_hash": "2b888465e5fcfc0390a548b78e51b4941b3942ac7e2545c893bb027aadd46610"
+        }
+      }
+    },
+    "invariant.settings_persist_after_reload": {
+      "verifier_files": {
+        "tests/settings.e2e.ts": {
+          "content_hash": "8d5b901fb84a7a0f19b1e4649644c35420dc50f34305a02c6cd56331542be6ce"
         }
       }
     },

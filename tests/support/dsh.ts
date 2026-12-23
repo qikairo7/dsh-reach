@@ -1,0 +1,157 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { expect } from 'e2e';
+import type { Screen } from 'e2e';
+import { test } from '@e2e-dev/web';
+
+export type DshSession = {
+  loginUrl: string;
+  origin: string;
+  profileDir: string;
+};
+
+function sessionOf(value: unknown): DshSession {
+  if (value === null || typeof value !== 'object' || !('loginUrl' in value) || !('origin' in value) || !('profileDir' in value)) {
+    throw new Error('isolated DSH session is incomplete');
+  }
+  const { loginUrl, origin, profileDir } = value;
+  if (typeof loginUrl !== 'string' || typeof origin !== 'string' || typeof profileDir !== 'string') {
+    throw new Error('isolated DSH session is incomplete');
+  }
+  const login = new URL(loginUrl);
+  if (login.origin !== origin || !['127.0.0.1', 'localhost', '[::1]'].includes(login.hostname)) {
+    throw new Error('isolated DSH session must use a loopback origin');
+  }
+  const profileRelative = relative(tmpdir(), profileDir);
+  if (profileRelative === '' || profileRelative.startsWith('..') || isAbsolute(profileRelative)) {
+    throw new Error('isolated DSH profile must be below the system temporary directory');
+  }
+  return { loginUrl, origin, profileDir };
+}
+
+export const dshTest = test.extend<{ dsh: DshSession }>({
+  dsh: async ({ app: _app }, use) => {
+    const sessionPath = process.env.DSH_E2E_SESSION_FILE ?? resolve('.e2e/dsh-session.json');
+    let session: DshSession | undefined;
+    await expect
+      .poll(
+        async () => {
+          try {
+            session = sessionOf(JSON.parse(await readFile(sessionPath, 'utf8')));
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+    if (session === undefined) throw new Error('isolated DSH session was not read');
+    await use(session);
+  },
+});
+
+async function settle(milliseconds: number) {
+  await new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+export async function dismissDialogs(screen: Screen) {
+  let quiet = 0;
+  for (let attempt = 0; attempt < 150; attempt += 1) {
+    const preview = screen.getByRole('dialog', { name: /^(预览版说明|Preview notes)$/u });
+    if (await preview.isVisible()) {
+      const next = preview.getByRole('button', { name: /^(继续|Continue)$/u });
+      await expect(next).toBeEnabled();
+      await next.click();
+      await expect(preview).toBeHidden();
+      quiet = 0;
+      await settle(200);
+      continue;
+    }
+    const start = screen.getByRole('dialog', { name: /^(开始使用|Getting started)$/u });
+    if (await start.isVisible()) {
+      await start.getByRole('button', { name: /^(关闭|Close)$/u }).click();
+      await expect(start).toBeHidden();
+      quiet = 0;
+      await settle(200);
+      continue;
+    }
+    const ready = await screen.getByRole('button', { name: /^(标准模式|Standard mode)$/u }).isVisible();
+    quiet = ready ? quiet + 1 : 0;
+    if (quiet >= 15) return;
+    await settle(200);
+  }
+}
+
+export async function openDsh(app: { open(path?: string): Promise<void> }, screen: Screen, session: DshSession) {
+  await app.open(session.loginUrl);
+  await screen.getByRole('button', { name: /^(插件|Plugins)$/u }).waitFor();
+  await dismissDialogs(screen);
+  await screen.getByRole('button', { name: /^(插件|Plugins)$/u }).waitFor();
+}
+
+export async function openDshSettings(app: { open(path?: string): Promise<void> }, screen: Screen, session: DshSession) {
+  await openDsh(app, screen, session);
+  await screen.getByRole('button', { name: /^(插件|Plugins)$/u }).click();
+  const open = screen.getByRole('button', { name: /^(查看 DSH-Reach|View DSH-Reach)$/u });
+  await open.waitFor();
+  await open.click();
+  await screen.getByRole('button', { name: /^(保存|Save)$/u }).waitFor();
+}
+
+export async function selectService(screen: Screen, name: 'AnySearch' | 'Keenable') {
+  await screen.getByRole('button', { name: new RegExp(`^${name}$`, 'u') }).click();
+  await screen.getByRole('heading', { name: new RegExp(`^${name}$`, 'u') }).waitFor();
+}
+
+export async function setSwitch(screen: Screen, name: RegExp, checked: boolean) {
+  const toggle = screen.getByRole('switch', { name });
+  await toggle.waitFor();
+  if ((await toggle.isChecked()) !== checked) {
+    await toggle.click();
+  }
+}
+
+export async function saveSettings(screen: Screen) {
+  const save = screen.getByRole('button', { name: /^(保存|Save)$/u });
+  if (await save.isEnabled()) {
+    await save.click();
+    await expect(save).toBeDisabled();
+  }
+}
+
+export async function saveToolEvidence(
+  name: string,
+  mock: { requests: unknown[] },
+  screen: { tree(): Promise<string> },
+  browser: { title(): Promise<string>; locator(selector: string): { screenshot(label?: string): Promise<string> } },
+) {
+  const directory = resolve('.e2e/run/evidence');
+  await mkdir(directory, { recursive: true });
+  const screenshotPath = await browser.locator('body').screenshot(name);
+  const screenshot = relative(resolve('.e2e/run'), screenshotPath).replaceAll('\\', '/');
+  const accessibility = (await screen.tree()).replace(/[A-Za-z]:\\[^\s"<>]+/gu, '<local-path>');
+  await writeFile(
+    join(directory, `${name}.json`),
+    JSON.stringify({ requests: mock.requests, title: await browser.title(), screenshot, accessibility }, null, 2),
+    'utf8',
+  );
+}
+
+export async function saveSettingsEvidence(
+  name: string,
+  screen: { tree(): Promise<string> },
+  browser: { title(): Promise<string>; locator(selector: string): { screenshot(label?: string): Promise<string> } },
+) {
+  const directory = resolve('.e2e/run/evidence');
+  await mkdir(directory, { recursive: true });
+  const screenshotPath = await browser.locator('body').screenshot(name);
+  const screenshot = relative(resolve('.e2e/run'), screenshotPath).replaceAll('\\', '/');
+  const accessibility = (await screen.tree()).replace(/[A-Za-z]:\\[^\s"<>]+/gu, '<local-path>');
+  await writeFile(
+    join(directory, `${name}.json`),
+    JSON.stringify({ title: await browser.title(), screenshot, accessibility }, null, 2),
+    'utf8',
+  );
+}

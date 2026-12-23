@@ -1,11 +1,17 @@
 ---
 name: dsh-reach-verify
-description: "核对 DSH-Reach 文档承诺与实现、验证修复、选择代码反例、设计行为测试或 Oracle、界定 Lean 证明范围、判断证据能否复用或是否需要 Jev 分诊时使用。"
+description: "核对 DSH-Reach 文档承诺与实现、验证修复、设计 agent E2E 或行为测试、Oracle、旧回放、Lean 证明、判断证据复用或是否需要 Jev 分诊时使用。"
 ---
 
 # DSH-Reach 变更验证
 
 从已确认的需求写出触发条件、公开入口、预期结果和不能发生的后果。对照当前 diff、调用路径与已有断言，按后果选最高适用风险级别。实施授权范围内可补永久回归测试。意图未决时标记 `UNRESOLVED`，不把假设固化为断言。
+
+## 验证分支
+
+- agent E2E：用户目标写入 `tests/*.e2e.ts`，`agent.act` 只执行目标，`screen` 与浏览器断言核对结果。`pnpm e2e` 在隔离宿主运行；`pnpm e2e:ci` 是无模型严格回放，缺录制、过期、跳过或真实模型调用都必须失败。chrome-devtools MCP 用于 a11y、网络、脚本和截图取证。复杂设计先审，完成后由未参与实现的 agent 独立运行验收。
+- 旧回放与规格：`pnpm e2e:replay` 是旧严格离线回放，只作兼容证据。`pnpm test:oracles` 暂保留，迁移另单处理；Oracle 与 Lean 分支继续保留。
+- 专项风险：安全、费用、隐私、权限、CI 和发布另做专项核对，不用 agent E2E、旧回放或静态检查替代。
 
 ## 按风险补证据
 
@@ -23,7 +29,7 @@ description: "核对 DSH-Reach 文档承诺与实现、验证修复、选择代�
 
 关键主张和反例已有充分证据就停止追加检查。发现反例时保留最小复现，停止放行。必需证据缺失或相互矛盾时，写明阻塞点和最小补证步骤，不靠重复运行消除失败。
 
-风险分级只决定补哪些检查。交付仍按 [CONTRIBUTING.md 的完成门](../../../CONTRIBUTING.md#完成门)核对 `pnpm check` 和 `pnpm e2e`，分清本次执行、复用、失败和未运行项。只读审查停在授权范围内。
+风险分级只决定补哪些检查。交付仍按 [CONTRIBUTING.md 的完成门](../../../CONTRIBUTING.md#完成门)核对 `pnpm check` 和 `pnpm e2e`；受影响时补 `pnpm e2e:replay`，CI 使用 `pnpm e2e:ci`。分清本次执行、复用、失败和未运行项。只读审查停在授权范围内。
 
 ## 按需查阅
 

@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-12-23T08:56:02.045Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "type",
+        "summary": "type \"请调用 web_fetch 获取 https://www.typescript…\" into textbox \"描述你想要构建的内容, / 调用指令, @ 文件或对话\"",
+        "target": {
+          "role": "textbox",
+          "name": "描述你想要构建的内容, / 调用指令, @ 文件或对话"
+        },
+        "value": "请调用 web_fetch 获取 https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html，并引用 satisfies 与 4.9。"
+      },
+      {
+        "name": "tap",
+        "summary": "tap button \"发送消息\"",
+        "target": {
+          "role": "button",
+          "name": "发送消息"
+        }
+      }
+    ],
+    "executor": {
+      "name": "e2e-default-agent",
+      "version": "2"
+    },
+    "recordedFor": {
+      "testId": "tests/web-tools.e2e.ts::DSH-Reach%20%E7%BD%91%E9%A1%B5%E5%B7%A5%E5%85%B7::web_fetch%20%E8%BF%94%E5%9B%9E%E5%85%AC%E5%BC%80%E9%A1%B5%E9%9D%A2%E6%AD%A3%E6%96%87%E4%B8%8E%E6%9D%A5%E6%BA%90",
+      "targetId": "desktop",
+      "instructionDigest": "0261e76e08b022f1d63171eed9d2d3cced53a21db7b60cfd86b63cd736e6cee2",
+      "paramsDigest": "10797267f9c037688723a783159926eee496ffdda24cb72b55bf4da9cb8115f8",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "recordedBy": {
+      "provider": "configured-endpoint",
+      "model": "configured-model"
+    },
+    "summary": "在当前会话输入框输入任务“请调用 web_fetch 获取 https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html，并引用 satisfies 与 4.9。”并点击“发送消息”。会话标题变为“E2E”，助手已回复“已通过 web_fetch 获取 TypeScript 4.9 发行说明（HTTP 200）…satisfies…来源：TypeScript 4.9 发行说明”，状态“已完成”。",
+    "startPath": "/",
+    "endPath": "/",
+    "endAnchors": [
+      {
+        "role": "status",
+        "name": "已完成"
+      },
+      {
+        "text": "E2E"
+      },
+      {
+        "text": "刚刚"
+      },
+      {
+        "name": "处理代码、文件和资料，适合大多数任务。Agent 会按需使用检索、编辑和终端等工具。",
+        "text": "标准模式"
+      },
+      {
+        "text": "会话面板"
+      },
+      {
+        "role": "button",
+        "name": "更多操作"
+      },
+      {
+        "text": "对话"
+      },
+      {
+        "text": "轨迹"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "text": "探索未至之境"
+      },
+      {
+        "text": "预览版"
+      },
+      {
+        "role": "textbox",
+        "name": "描述你想要构建的内容, / 调用指令, @ 文件或对话"
+      },
+      {
+        "role": "document",
+        "name": "DeepSeek Harness"
+      },
+      {
+        "role": "treeitem",
+        "name": "新会话",
+        "states": [
+          "selected"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "选择工作区"
+      },
+      {
+        "role": "button",
+        "name": "标准模式"
+      }
+    ],
+    "endWaitMs": 12735,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "73d06a52cf31b5ebfa5c4f2a95acaf087fd8f76f7d8de7d27549077630674165",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "963e91e518c0a601eb34084ea9cb15e6976a9101cd64fda43e00a4d589e715b0",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

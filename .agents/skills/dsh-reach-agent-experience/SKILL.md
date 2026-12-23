@@ -16,5 +16,5 @@ description: "调整模型可见的 web_search 或 web_fetch 工具契约、参�
 
 ## 验证
 
-- 从真实宿主的公开入口验证，复用现有真实验收流程，记录命令、退出码、观察结果与未运行项。
-- `pnpm e2e` 回放只作补充证据。区分回放、离线测试与真实供应商实测，未取得真实结果时标为未验证。
+- 从真实宿主公开入口验收。在 `tests/*.e2e.ts` 增加模型可见工具验收（如 `tests/model-contract.e2e.ts`），用 `agent.act` 驱动会话，`screen` 断言只暴露 `web_search` 和 `web_fetch`，并核对结果结构、可恢复错误、停止条件及私网拒绝不诱导重试；`pnpm e2e` 在隔离宿主运行。
+- 用 chrome-devtools MCP 采集 a11y、网络、脚本和截图。区分 `pnpm e2e`（agent 验收）、`pnpm e2e:replay`（旧严格离线回放）和 `pnpm e2e:live --with-env`（真实供应商实测）；缺少真实结果时标为未验证。

@@ -49,6 +49,7 @@ impl.Bind(ref.component("providers")) {
 ael.Component("settings_page") {
     title = "Settings page"
     statement = "Renders the plugin settings page and manages its client-side drafts and probes."
+    preserves = [ref.invariant("settings_persist_after_reload")]
     uses = [ref.component("core_runtime")]
 }
 
