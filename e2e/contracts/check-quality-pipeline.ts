@@ -8,7 +8,7 @@ import type { WebFetchBody, WebSearchResult, WebSearchSource } from '@deepseek-a
 import { htmlToText, isGitHubHost } from '../../src/clean.ts';
 import { enrichSources } from '../../src/enrich.ts';
 import type { SourceFetcher } from '../../src/enrich.ts';
-import { webError } from '../../src/errors.ts';
+import { hasErrorCode, webError } from '../../src/errors.ts';
 import { filterNewsLanguage, newsDomainLanguage } from '../../src/news.ts';
 import { filterOfficialDocs, isDeprecatedDocUrl, officialDomainsForQuery } from '../../src/officialDocs.ts';
 import { QualityEngine } from '../../src/quality.ts';
@@ -29,6 +29,8 @@ interface EngineProviderOptions {
   ready?: boolean | (() => Promise<boolean>);
   domains?: WebSearchResult | Error;
   news?: WebSearchResult | Error;
+  abort?: AbortController;
+  abortAt?: 'available' | 'ready' | 'domains' | 'news';
 }
 
 interface EngineProvider {
@@ -74,15 +76,23 @@ function engineWith({
 }: EngineOptions = {}) {
   const calls = { domains: 0, search: 0 };
   const provider: EngineProvider = {
-    available: () => (typeof tavily.available === 'function' ? tavily.available() : (tavily.available ?? true)),
-    ready: async () => (typeof tavily.ready === 'function' ? tavily.ready() : (tavily.ready ?? true)),
+    available: () => {
+      if (tavily.abortAt === 'available') tavily.abort?.abort(new DOMException('caller cancelled', 'AbortError'));
+      return typeof tavily.available === 'function' ? tavily.available() : (tavily.available ?? true);
+    },
+    ready: async () => {
+      if (tavily.abortAt === 'ready') tavily.abort?.abort(new DOMException('caller cancelled', 'AbortError'));
+      return typeof tavily.ready === 'function' ? tavily.ready() : (tavily.ready ?? true);
+    },
     searchWithDomains: async () => {
       calls.domains += 1;
+      if (tavily.abortAt === 'domains') tavily.abort?.abort(new DOMException('caller cancelled', 'AbortError'));
       if (tavily.domains instanceof Error) throw tavily.domains;
       return tavily.domains ?? { sources: [], truncated: false };
     },
     search: async () => {
       calls.search += 1;
+      if (tavily.abortAt === 'news') tavily.abort?.abort(new DOMException('caller cancelled', 'AbortError'));
       if (tavily.news instanceof Error) throw tavily.news;
       return tavily.news ?? { sources: [], truncated: false };
     },
@@ -532,6 +542,48 @@ invariant('quality:supplement-readiness-and-failure-trail', async () => {
       equal(aborted.calls.domains, 0, `${point} ${error.name} must not dispatch an official-docs request`);
       equal(aborted.calls.search, 0, `${point} ${error.name} must not dispatch a news request`);
       ok(abortedResult !== undefined, `${point} ${error.name} must preserve main results`);
+    }
+  }
+
+  for (const supplement of ['official-docs', 'news-freshness'] as const) {
+    for (const point of ['available', 'ready', 'dispatch'] as const) {
+      const controller = new AbortController();
+      const failure = new Error('provider failed after caller cancellation');
+      const tavily: EngineProviderOptions = {
+        abort: controller,
+        abortAt: point === 'dispatch' ? (supplement === 'official-docs' ? 'domains' : 'news') : point,
+      };
+      if (point === 'available') {
+        tavily.available = () => {
+          throw failure;
+        };
+      } else if (point === 'ready') {
+        tavily.ready = async () => {
+          throw failure;
+        };
+      } else if (supplement === 'official-docs') {
+        tavily.domains = failure;
+      } else {
+        tavily.news = failure;
+      }
+      const cancelled = await engineWith({
+        mainOrder: ['anysearch'],
+        settings: qualitySettings({
+          officialDocsEnabled: supplement === 'official-docs',
+          newsFreshnessEnabled: supplement === 'news-freshness',
+        }),
+        tavily,
+      });
+      let thrown: unknown;
+      try {
+        await cancelled.engine.search(request, controller.signal);
+      } catch (error) {
+        thrown = error;
+      }
+      ok(
+        hasErrorCode(thrown, 'WEB_ABORTED'),
+        `${supplement} ${point} must propagate caller cancellation even when the provider throws an ordinary error`,
+      );
     }
   }
 });

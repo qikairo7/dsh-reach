@@ -2920,6 +2920,93 @@ async function qualitySupplementReadinessErrors() {
   }
 }
 
+async function qualitySupplementCallerCancellation() {
+  const failure = new Error('provider failed after caller cancellation');
+  for (const supplement of ['official-docs', 'news-freshness'] as const) {
+    for (const point of ['available', 'ready', 'dispatch'] as const) {
+      const controller = new AbortController();
+      const calls: string[] = [];
+      const cancel = () => controller.abort(new DOMException('caller cancelled', 'AbortError'));
+      const settings = qualitySettings({
+        qualityMaxEngines: 1,
+        officialDocsEnabled: supplement === 'official-docs',
+        newsFreshnessEnabled: supplement === 'news-freshness',
+        intentRouting: true,
+        languageRouting: true,
+      });
+      const extra: ProviderStubExtra = {};
+      if (point === 'available') {
+        extra.available = () => {
+          cancel();
+          throw failure;
+        };
+      } else if (point === 'ready') {
+        extra.ready = async () => {
+          cancel();
+          throw failure;
+        };
+      }
+      if (supplement === 'official-docs') {
+        extra.searchWithDomains = async () => {
+          calls.push('domains');
+          if (point === 'dispatch') {
+            cancel();
+            throw failure;
+          }
+          return { sources: [], truncated: false };
+        };
+      }
+      const providers = {
+        anysearch: fakeSearch(
+          {
+            sources: [
+              supplement === 'official-docs'
+                ? sourceAt('https://stackoverflow.com/questions/1')
+                : sourceAt('https://www.sohu.com/a/free', { publishedAt: '2020-01-01T00:00:00Z' }),
+            ],
+            truncated: false,
+          },
+          calls,
+          'anysearch',
+        ),
+        tavily: stubProvider(
+          'tavily',
+          supplement === 'news-freshness'
+            ? async () => {
+                calls.push('news');
+                if (point === 'dispatch') {
+                  cancel();
+                  throw failure;
+                }
+                return { sources: [], truncated: false };
+              }
+            : null,
+          extra,
+        ),
+      };
+      const router = new AutoSearchProvider({ settings: () => settings, providers });
+      let thrown: unknown;
+      try {
+        await router.search(
+          {
+            query: supplement === 'official-docs' ? 'node.js fs promises' : '2026年11月 行业新闻',
+            maxResults: 5,
+          },
+          controller.signal,
+        );
+      } catch (error) {
+        thrown = error;
+      }
+      equal(errorCode(thrown), 'WEB_ABORTED', `${supplement} ${point} must preserve caller cancellation`);
+      equal(
+        calls.includes('domains') || calls.includes('news'),
+        point === 'dispatch',
+        `${supplement} ${point} must only dispatch the supplement when the provider call starts`,
+      );
+    }
+  }
+}
+
 async function cleanFetchCandidatesAreUnique() {
   const calls: string[] = [];
   const names = ['keenable', 'anysearch', 'exa'];
@@ -3272,6 +3359,7 @@ const ROUTING_SCENARIOS: CheckEntry[] = [
   ],
   ['quality-skip-bound', qualityAttemptedSkipBound],
   ['quality-supplement-abort', qualitySupplementReadinessErrors],
+  ['quality-supplement-cancel', qualitySupplementCallerCancellation],
   ['cloud-skip-bound', cloudAttemptedSkipBound],
   ['clean-fetch-unique', cleanFetchCandidatesAreUnique],
   ['constrained-search', constrainedProgressiveResults],

@@ -143,8 +143,8 @@ async function searchOfficialDocs({
       tried.push(entry.id);
       attempted?.add(entry.id);
     }
+    if (supplementStopped(signal)) return undefined;
     if (!dispatched) {
-      if (isAbortLike(error) && signal?.aborted === true && !isInternalDeadline(signal)) throw error;
       onReadinessFailure?.();
       return undefined;
     }
@@ -190,8 +190,8 @@ async function searchNewsSupplement({
       tried.push(entry.id);
       attempted?.add(entry.id);
     }
+    if (supplementStopped(signal)) return undefined;
     if (!dispatched) {
-      if (isAbortLike(error) && signal?.aborted === true && !isInternalDeadline(signal)) throw error;
       onReadinessFailure?.();
       return undefined;
     }
