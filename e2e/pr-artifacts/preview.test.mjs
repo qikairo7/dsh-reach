@@ -58,11 +58,7 @@ function qualityTableRows(html, tableName) {
   return [...tableMatch[0].matchAll(/<tr[^>]*data-route="([^"]+)"[^>]*data-task="([^"]+)"[^>]*>([\s\S]*?)<\/tr>/gu)].map((match) => ({
     route: match[1],
     task: match[2],
-    cells: [...match[3].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gu)].map((cell) =>
-      decodeHTMLStrict(cell[1])
-        .replace(/<[^>]+>/gu, '')
-        .trim(),
-    ),
+    cells: [...match[3].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gu)].map((cell) => decodeHTMLStrict(cell[1]).trim()),
   }));
 }
 
