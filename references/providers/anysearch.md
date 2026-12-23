@@ -71,13 +71,13 @@ validation:
   status: UNRESOLVED
   last_checked: '2026-12-22'
 verification:
-  oracle: 'pnpm exec vitest run e2e/oracles/provider-references.test.ts'
+  oracle: 'pnpm exec tsx scripts/check-provider-references.ts'
   entries:
     [
       e2e/contracts/check-account-routing.ts,
       e2e/contracts/check-network-services.ts,
       e2e/contracts/check-provider-adapters.ts,
       e2e/contracts/check-fetch-safety.ts,
-      e2e/oracles/anysearch-private-matrix.test.ts,
+      e2e/contracts/check-cloud-fetch-private-isolation.ts,
     ]
 ---

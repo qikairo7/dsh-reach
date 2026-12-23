@@ -9,20 +9,38 @@ const cases = `
 import { existsSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mock } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const trace = (name) => join(import.meta.dirname, '..', name);
 const names = ['fetch-private-blocked', 'fetch-url-policy', 'auto-quality-parallel'];
 const timeout = existsSync(trace('timeout'));
 const interrupt = existsSync(trace('interrupt'));
+const timers = new Map();
+let nextTimer = 0;
+function advanceTimers(ms) {
+  const deadline = Date.now() + ms;
+  for (const [id, timer] of [...timers]) {
+    if (timer.at > deadline) continue;
+    timers.delete(id);
+    timer.callback(...timer.args);
+  }
+}
+if (process.env.REPLAY_PARENT && timeout) {
+  globalThis.setTimeout = (callback, ms = 0, ...args) => {
+    const id = ++nextTimer;
+    timers.set(id, { callback, at: Date.now() + Number(ms), args });
+    return id;
+  };
+  globalThis.clearTimeout = (id) => {
+    timers.delete(id);
+  };
+}
 if (process.env.REPLAY_PARENT && (timeout || interrupt)) {
-  if (timeout) mock.timers.enable({ apis: ['setTimeout'] });
   const watch = setInterval(() => {
     if (!existsSync(trace(names[0]))) return;
     clearInterval(watch);
     if (interrupt) process.emit('SIGTERM');
-    else mock.timers.tick(60000);
+    else advanceTimers(60000);
   }, 10);
   watch.unref();
 }

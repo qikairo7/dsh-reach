@@ -7,7 +7,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import https from 'node:https';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { mock } from 'node:test';
 import { Readable } from 'node:stream';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -752,8 +751,10 @@ async function checkAnySearchTransports() {
     requests.push('direct');
     throw new Error('direct transport disabled');
   };
-  const plain = mock.method(http, 'request', unexpected);
-  const secure = mock.method(https, 'request', unexpected);
+  const plain = http.request;
+  const secure = https.request;
+  Object.defineProperty(http, 'request', { configurable: true, writable: true, value: unexpected });
+  Object.defineProperty(https, 'request', { configurable: true, writable: true, value: unexpected });
   try {
     for (const allowPrivateHttp of ['0', '1']) {
       await withEnv('DSH_WEB_HTTP_ALLOW_PRIVATE', allowPrivateHttp, async () => {
@@ -808,8 +809,8 @@ async function checkAnySearchTransports() {
       });
     }
   } finally {
-    secure.mock.restore();
-    plain.mock.restore();
+    Object.defineProperty(https, 'request', { configurable: true, writable: true, value: secure });
+    Object.defineProperty(http, 'request', { configurable: true, writable: true, value: plain });
   }
 }
 

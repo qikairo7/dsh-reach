@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { evidenceLine, redact } from '../scripts/verify-live/shared.ts';
 import {
+  cssColorAlpha,
   checkConflictUndoClearsFailure,
   checkFetchModeMenuAccess,
   checkForcedColorsHost,
@@ -16,7 +17,9 @@ import {
   createSettingsContext,
   fetchPolicyReadable,
   fetchPolicyTextReadable,
+  hasVisibleCssColor,
   inspectFetchPolicy,
+  isTransparentCssColor,
   measureHoverTransition,
   type HoverVisualSample,
   type UiBehaviorCheckResult,
@@ -107,7 +110,7 @@ declare const window: {
   readonly innerWidth: number;
   readonly innerHeight: number;
 };
-declare function getComputedStyle(element: BrowserElement): BrowserComputedStyle;
+declare function getComputedStyle(element: BrowserElement, pseudo?: string): BrowserComputedStyle;
 
 function evidence(
   metric: string,
@@ -1486,7 +1489,49 @@ try {
       const forcedResult = await checkForcedColorsHost(forcedPage);
       forcedColorsPassed = forcedResult.passed;
       forcedColorsFailures = forcedResult.failures;
+      const resolved = await forcedPage.evaluate(() => {
+        const root = document.querySelector('[data-page="settings"]');
+        const selectedService = root?.querySelector('.dshws-service-row-selected .dshws-service-select') ?? null;
+        const selectedTab = root?.querySelector('[data-field="searchMode"] [role="tab"][aria-selected="true"]') ?? null;
+        if (root === null || selectedService === null || selectedTab === null) return null;
+        return {
+          media: window.matchMedia('(forced-colors: active)').matches,
+          rootBackground: getComputedStyle(root).backgroundColor,
+          serviceBackground: getComputedStyle(selectedService).backgroundColor,
+          serviceMarker: getComputedStyle(selectedService, '::before').backgroundColor,
+          tabMarker: getComputedStyle(selectedTab, '::after').backgroundColor,
+        };
+      });
+      await forcedPage.emulateMedia({ forcedColors: 'none' });
+      const withoutForced = await forcedPage.evaluate(() => window.matchMedia('(forced-colors: active)').matches);
+      await forcedPage.emulateMedia({ forcedColors: 'active' });
+      const restored = await forcedPage.evaluate(() => window.matchMedia('(forced-colors: active)').matches);
+      const browserColorFailures: string[] = [];
+      if (resolved === null) {
+        browserColorFailures.push('forced-colors resolved probe elements are missing');
+      } else {
+        if (!resolved.media) browserColorFailures.push('forced-colors media is inactive during resolved color probe');
+        if (cssColorAlpha(resolved.rootBackground) === null) {
+          browserColorFailures.push(`settings root background is unresolved under forced colors: ${resolved.rootBackground}`);
+        }
+        if (!isTransparentCssColor(resolved.serviceBackground) || hasVisibleCssColor(resolved.serviceBackground)) {
+          browserColorFailures.push(`selected service background must resolve transparent: ${resolved.serviceBackground}`);
+        }
+        if (!hasVisibleCssColor(resolved.serviceMarker) || cssColorAlpha(resolved.serviceMarker) !== 1) {
+          browserColorFailures.push(`selected service marker must be opaque and visible: ${resolved.serviceMarker}`);
+        }
+        if (!hasVisibleCssColor(resolved.tabMarker) || cssColorAlpha(resolved.tabMarker) !== 1) {
+          browserColorFailures.push(`selected tab marker must be opaque and visible: ${resolved.tabMarker}`);
+        }
+      }
+      if (withoutForced) browserColorFailures.push('forced-colors media stayed active after emulating none');
+      if (!restored) browserColorFailures.push('forced-colors media did not restore after re-enabling');
+      const browserColorCheckPassed = browserColorFailures.length === 0;
       if (!forcedColorsPassed) await screenshot(forcedPage, 'ui-smoke-fail-forced-colors.png');
+      if (!browserColorCheckPassed) {
+        forcedColorsFailures = [...forcedColorsFailures, ...browserColorFailures];
+      }
+      forcedColorsPassed = forcedColorsPassed && browserColorCheckPassed;
     } catch (error) {
       forcedColorsFailures = [safeMessage(error)];
     } finally {

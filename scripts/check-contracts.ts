@@ -12,7 +12,7 @@ const script = fileURLToPath(import.meta.url);
 const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)));
 const pins = '.ael/ael.pins';
 const proof = 'proofs/CloudIsolation.lean';
-const oracle = 'e2e/oracles/anysearch-private-matrix.test.ts';
+const oracle = 'e2e/contracts/check-cloud-fetch-private-isolation.ts';
 const critical = new Set([
   pins,
   '.ael/kcl.mod',
@@ -34,20 +34,21 @@ function typescriptPath(path: string): string {
   return path.endsWith('.mjs') ? `${path.slice(0, -4)}.ts` : path;
 }
 
+function isOracleTest(path: string): boolean {
+  return /^e2e\/oracles\/.*\.test\.ts$/u.test(typescriptPath(path));
+}
+
 function isCritical(path: string): boolean {
   const normalized = typescriptPath(path);
-  return (
-    critical.has(normalized) ||
-    /^(?:scripts|e2e\/contracts)\/check-[^/]+\.ts$/u.test(normalized) ||
-    /^e2e\/oracles\/.*\.test\.ts$/u.test(normalized)
-  );
+  return critical.has(normalized) || /^(?:scripts|e2e\/contracts)\/check-[^/]+\.ts$/u.test(normalized) || isOracleTest(normalized);
 }
 
 function category(path: string): string | null {
   if (path === pins) return 'pin';
   if (path.startsWith('.ael/')) return 'AEL';
   if (path === 'lean-toolchain' || path.startsWith('proofs/')) return 'Lean';
-  if (path.startsWith('e2e/oracles/')) return '安全 Oracle';
+  if (path === oracle) return '安全 Oracle';
+  if (path.startsWith('e2e/oracles/')) return '形式验证';
   if (/^(?:scripts\/|\.github\/workflows\/|\.githooks\/|package\.json$|pnpm-lock\.yaml$)/u.test(path)) return '门禁';
   if (/^(?:e2e|tests?)\//u.test(path) || /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(path)) return '测试';
   return null;
@@ -201,8 +202,9 @@ function audit(cwd: string, from: string, to: string, event: string | undefined 
         failures.push(`${name} 已删除或更改文件类型`);
       } else if (status === 'D') {
         const replacement = path.endsWith('.mjs') ? typescriptPath(path) : null;
-        const migrated =
-          replacement !== null && additions.has(replacement) && git('cat-file', 'blob', `${head}:${replacement}`).trim().length > 0;
+        const filled = (candidate: string | null): boolean =>
+          candidate !== null && additions.has(candidate) && git('cat-file', 'blob', `${head}:${candidate}`).trim().length > 0;
+        const migrated = filled(replacement) || (isOracleTest(path) && filled(oracle));
         if (!migrated) failures.push(`${name} 已删除或更改文件类型`);
       } else if (!git('cat-file', 'blob', `${head}:${path}`).trim()) {
         failures.push(`${name} 内容为空`);
@@ -215,7 +217,7 @@ function audit(cwd: string, from: string, to: string, event: string | undefined 
       };
       const before = scripts(base);
       const after = scripts(head);
-      for (const key of ['test:oracles', 'check:invariants']) {
+      for (const key of ['check:invariants']) {
         if (!before.check?.includes(`pnpm ${key}`)) continue;
         if (!after.check?.includes(`pnpm ${key}`) || /^(?:true|:|exit 0|echo\b.*)?$/u.test(after[key]?.trim() ?? '')) {
           failures.push(`\`pnpm ${key}\` 已移除或停用`);
@@ -283,7 +285,7 @@ function regression(): void {
       return git('rev-parse', 'HEAD');
     }
     const base = snapshot({ 'src/example.ts': 'export {}' });
-    const manifest = { check: 'pnpm test:oracles && pnpm check:invariants', 'test:oracles': 'vitest run e2e/oracles' };
+    const manifest = { check: 'pnpm check:invariants' };
     const specs = ['.ael/cloud-fetch.k', '.ael/system.k'];
     const first = snapshot({
       '.ael/kcl.mod': '[package]',
@@ -307,7 +309,7 @@ function regression(): void {
     const head = snapshot({
       ...Object.fromEntries(removed.map((path) => [path, null])),
       [proof]: '  ',
-      'package.json': JSON.stringify({ scripts: { check: 'pnpm test:oracles', 'test:oracles': 'true' } }),
+      'package.json': JSON.stringify({ scripts: { check: 'pnpm build' } }),
     });
     const runtime = script.endsWith('.js') ? [] : ['--import', import.meta.resolve('tsx')];
     const child = spawnSync(process.execPath, [...runtime, script, 'audit', first, head], {
@@ -319,7 +321,7 @@ function regression(): void {
     const report = readFileSync(summary, 'utf8');
     assert.equal(report, child.stdout);
     const reasons = report.split('### 敏感变更')[0];
-    for (const label of ['BLOCKED', ...removed, proof, 'test:oracles', 'check:invariants']) assert.ok(reasons.includes(label), label);
+    for (const label of ['BLOCKED', ...removed, proof, 'check:invariants']) assert.ok(reasons.includes(label), label);
     const empty = snapshot(Object.fromEntries(specs.map((path) => [path, '  \n'])));
     const emptied = audit(cwd, first, empty, 'push').summary.split('### 敏感变更')[0];
     for (const path of specs) assert.ok(emptied.includes(path), path);

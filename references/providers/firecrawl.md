@@ -69,7 +69,7 @@ validation:
   status: UNRESOLVED
   last_checked: '2026-12-22'
 verification:
-  oracle: 'pnpm exec vitest run e2e/oracles/provider-references.test.ts'
+  oracle: 'pnpm exec tsx scripts/check-provider-references.ts'
   entries:
     [
       e2e/contracts/check-account-routing.ts,
