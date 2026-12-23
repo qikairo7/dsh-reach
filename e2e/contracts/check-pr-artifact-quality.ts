@@ -73,7 +73,13 @@ interface HtmlTableRow {
 }
 
 function decodeEntities(text: string): string {
-  return text.replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#39;', "'");
+  return text.replace(/&(?:amp|lt|gt|quot|#39);/gu, (entity) => {
+    if (entity === '&amp;') return '&';
+    if (entity === '&lt;') return '<';
+    if (entity === '&gt;') return '>';
+    if (entity === '&quot;') return '"';
+    return "'";
+  });
 }
 
 function qualityTableRows(html: string, tableName: string): HtmlTableRow[] {

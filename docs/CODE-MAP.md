@@ -244,6 +244,7 @@
 |e2e/quality/text-match.ts|CJK、matchesTerm|（无）|
 |e2e/record.ts|recordEnv、recordArgs、recordStartup、main|e2e/lib/harness.ts、e2e/lib/recorder.ts、e2e/lib/run.ts、src/errors.ts|
 |e2e/replay.ts|（无）|e2e/lib/cases.ts、e2e/lib/offline-guard.ts、e2e/lib/recorder.ts、e2e/lib/run.ts|
+|e2e/ui-forced-colors.ts|（无）|e2e/ui-settings-behavior.ts、scripts/gates-lib.ts|
 |e2e/ui-pr-artifacts.ts|（无）|scripts/gates-lib.ts|
 |e2e/ui-settings-behavior.ts|BehaviorPage、UiBehaviorCheckResult、HoverVisualSample、HoverTransitionResult、EvaluationBridgeTarget、EvaluationContextFactory、TSX_EVALUATION_BRIDGE_SOURCE、installTsxEvaluationBridge、createSettingsContext、cssColorAlpha、isTransparentCssColor、hasVisibleCssColor、measureHoverTransition、LongErrorGeometry、auditLongErrorGeometry、checkSaveConflictInActionArea、checkConflictUndoClearsFailure、checkLongErrorContainment、checkNumericFieldHelp、checkNonValueHelpTypography、checkFetchModeMenuAccess、fetchPolicyTextReadable、inspectFetchPolicy、fetchPolicyReadable、checkVisibleControlsAndSaveBar、checkHiddenFieldConsistency、checkForcedColorsHost|（无）|
 |e2e/ui-settings.ts|（无）|e2e/ui-settings-behavior.ts、scripts/verify-live/shared.ts|

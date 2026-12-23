@@ -1517,11 +1517,11 @@ try {
         if (!isTransparentCssColor(resolved.serviceBackground) || hasVisibleCssColor(resolved.serviceBackground)) {
           browserColorFailures.push(`selected service background must resolve transparent: ${resolved.serviceBackground}`);
         }
-        if (!hasVisibleCssColor(resolved.serviceMarker) || cssColorAlpha(resolved.serviceMarker) !== 1) {
-          browserColorFailures.push(`selected service marker must be opaque and visible: ${resolved.serviceMarker}`);
+        if (!hasVisibleCssColor(resolved.serviceMarker)) {
+          browserColorFailures.push(`selected service marker must be visible under forced colors: ${resolved.serviceMarker}`);
         }
-        if (!hasVisibleCssColor(resolved.tabMarker) || cssColorAlpha(resolved.tabMarker) !== 1) {
-          browserColorFailures.push(`selected tab marker must be opaque and visible: ${resolved.tabMarker}`);
+        if (!hasVisibleCssColor(resolved.tabMarker)) {
+          browserColorFailures.push(`selected tab marker must be visible under forced colors: ${resolved.tabMarker}`);
         }
       }
       if (withoutForced) browserColorFailures.push('forced-colors media stayed active after emulating none');

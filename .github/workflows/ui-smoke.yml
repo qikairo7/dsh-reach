@@ -38,6 +38,8 @@ jobs:
       - name: Build TypeScript tools
         run: pnpm build:tools
       - run: pnpm exec playwright install --with-deps chromium
+      - run: node config/tools.ts run e2e/ui-forced-colors
+      - run: node config/tools.ts run e2e/ui-pr-artifacts
       - run: |
           version=$(node -p "require('./package.json').devDependencies['@deepseek-ai/dsh-web']")
           npm install -g "@deepseek-ai/dsh@$version"
