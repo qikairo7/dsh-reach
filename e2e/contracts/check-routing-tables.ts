@@ -109,6 +109,7 @@ type EngineOptions = {
   fetcher?: SourceFetcherFixture;
   debug?: unknown;
   embeddings?: unknown;
+  candidateOrder?: string[];
 };
 type QuerySyntaxFixture = Partial<QuerySyntax>;
 type DateBoundaryArgs = [unknown, { endOfPeriod?: boolean }?];
@@ -234,11 +235,13 @@ function fakeSearch(
   };
 }
 
-function makeEngine({ settings, providers, fetcher, debug, embeddings }: EngineOptions) {
+function makeEngine({ settings, providers, fetcher, debug, embeddings, candidateOrder }: EngineOptions) {
+  const runner = new ProviderRunner({ settings, providers, debug, clock: Date.now });
+  if (candidateOrder !== undefined) runner.candidates = () => [...candidateOrder];
   const options = {
     settings,
     providers,
-    runner: new ProviderRunner({ settings, providers, debug, clock: Date.now }),
+    runner,
     embeddings,
     fetcher: fetcher === undefined ? undefined : asSourceFetcher(fetcher),
     clock: Date.now,
@@ -556,6 +559,7 @@ async function d26RetainedFetchTargets() {
 async function d26bCloudFetchOrderFiltersRetiredProviders() {
   same(activeCloudFetchOrder([], {}), [], 'cloud fetch order gained a provider from an empty request');
   same(activeCloudFetchOrder(['github', 'keenable', 'bing'], {}), ['keenable'], 'retired cloud providers survived');
+  same(activeCloudFetchOrder(['exa', 'exa', 'tavily'], {}), ['exa', 'tavily'], 'cloud candidates must be unique in first-seen order');
   same(activeFetchOrder(['anysearch', 'http', 'xhs'], {}), ['http', 'anysearch'], 'retired fetch providers survived');
 }
 
@@ -2050,7 +2054,7 @@ async function officialDocsRow({ queryHits, hasOfficialSource, withSite, withDat
       },
     }),
   };
-  const engine = makeEngine({ settings, providers });
+  const engine = makeEngine({ settings, providers, candidateOrder: ['anysearch'] });
   await engine.search({ query, maxResults: 10 });
   return supplement;
 }
@@ -2345,11 +2349,11 @@ async function c55SiteRecheckAndSupplementTrail() {
     return trail.fields;
   };
   const emptyTrail = await runOfficialDocsTrail([]);
-  same(emptyTrail.tried, ['keenable', 'official-docs'], 'a supplement that ran and found nothing left the trail');
+  same(emptyTrail.tried, ['keenable', 'tavily', 'official-docs'], 'a supplement that ran and found nothing left the trail');
   same(emptyTrail.answered, ['keenable'], 'a zero-yield supplement was recorded as an answerer');
 
   const answeredTrail = await runOfficialDocsTrail([sourceAt('https://nodejs.org/api/fs.html')]);
-  same(answeredTrail.tried, ['keenable', 'official-docs'], 'the official-docs supplement left the trail');
+  same(answeredTrail.tried, ['keenable', 'tavily', 'official-docs'], 'the official-docs supplement left the trail');
   same(answeredTrail.answered, ['keenable', 'official-docs'], 'the official-docs supplement was not recorded as an answerer');
 
   const skippedTrail = await runOfficialDocsTrail([], { tavily: { enabled: false } }, 'https://stackoverflow.com/questions/1');
@@ -2869,6 +2873,41 @@ async function cloudAttemptedSkipBound() {
   }
 }
 
+async function cleanFetchCandidatesAreUnique() {
+  const calls: string[] = [];
+  const names = ['keenable', 'anysearch', 'exa'];
+  const settings = routerSettings({
+    fetchMode: 'clean',
+    http: { enabled: false },
+    keenable: { enabled: false },
+    anysearch: { enabled: false },
+    exa: { enabled: true },
+    tavily: { enabled: true },
+    firecrawl: { enabled: true },
+    crawl4ai: { enabled: false },
+    tinyfish: { enabled: false },
+    zhihu: { enabled: false },
+    cleanExtractProviders: names,
+    fallbackFailureClasses: ['unknown'],
+    cleanFetchOrder: ['http', ...names, 'tavily', 'firecrawl', 'crawl4ai', 'tinyfish'],
+  });
+  const providers = Object.fromEntries(
+    ['exa', 'tavily', 'firecrawl'].map((id) => [
+      id,
+      fetchProviderFixture(id, async () => {
+        calls.push(id);
+        if (id === 'exa') throw webError('exa failed', 'WEB_PROVIDER_ERROR');
+        return { url: 'https://example.com/', statusCode: 200, body: { kind: 'text', content: 'clean content' }, truncated: false };
+      }),
+    ]),
+  );
+  const router = new AutoFetchProvider({ settings: () => settings, providers });
+  same(router.defaultOrder(settings), ['http', 'exa', 'tavily', 'firecrawl'], 'clean candidates must preserve order without duplicates');
+  const result = await router.fetch({ url: 'https://example.com/' });
+  same(calls, ['exa', 'tavily'], 'clean fallback must not spend a second attempt on the same provider');
+  ok(result.body.content === 'clean content', 'the next clean provider must still read the page');
+}
+
 async function credentialCacheInputs() {
   const names = ['anysearch', 'keenable', 'tavily'];
   const reads: string[] = [];
@@ -2957,7 +2996,6 @@ async function qualityEmptyFailure() {
     const settings = onlyQualitySearchSettings(names, {
       defaultSearchOrder: names,
       qualityMaxEngines: 4,
-      fallbackFailureClasses: ['unknown'],
     });
     const providers = {
       anysearch: fakeSearch({ sources: [], truncated: false }, calls, 'anysearch'),
@@ -3187,6 +3225,7 @@ const ROUTING_SCENARIOS: CheckEntry[] = [
   ],
   ['quality-skip-bound', qualityAttemptedSkipBound],
   ['cloud-skip-bound', cloudAttemptedSkipBound],
+  ['clean-fetch-unique', cleanFetchCandidatesAreUnique],
   ['constrained-search', constrainedProgressiveResults],
   ['official-ranking', rankedSourceSelection],
   ['search-ready-slots', usableSearchSlots],

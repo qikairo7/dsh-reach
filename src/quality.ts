@@ -58,10 +58,12 @@ interface SupplementOptions {
   signal?: AbortSignal;
   settings: QualitySettings;
   providers: Record<string, QualityProvider>;
+  attempted?: Set<string>;
 }
 
 interface OfficialDocsOptions extends SupplementOptions {
   domains: string[];
+  tried: string[];
 }
 
 export function isQualityExcludedProvider(name: string, settings: QualitySettings): boolean {
@@ -107,6 +109,8 @@ async function searchOfficialDocs({
   settings,
   providers,
   domains,
+  tried,
+  attempted,
 }: OfficialDocsOptions): Promise<WebSearchResult | undefined> {
   const entry = PROVIDER_CATALOG.find((candidate) => candidate.capabilities.includes('domainSearch'));
   if (entry === undefined) return undefined;
@@ -115,19 +119,28 @@ async function searchOfficialDocs({
     provider === undefined ||
     typeof provider.searchWithDomains !== 'function' ||
     isQualityExcludedProvider(entry.id, settings) ||
+    tried.includes(entry.id) ||
     !providerCapabilityEnabled(settings, entry.id, 'search')
   ) {
     return undefined;
   }
   if (supplementStopped(signal)) return undefined;
+  let dispatched = false;
   try {
     if (!provider.available() || !(await provider.ready())) {
       return undefined;
     }
     if (supplementStopped(signal)) return undefined;
+    dispatched = true;
     const result = await provider.searchWithDomains(request, domains, signal);
+    tried.push(entry.id);
+    attempted?.add(entry.id);
     return { ...result, sources: filterOfficialDocs(result.sources) };
   } catch (error) {
+    if (dispatched) {
+      tried.push(entry.id);
+      attempted?.add(entry.id);
+    }
     if (isAbortLike(error) && !isInternalDeadline(signal)) throw error;
     return { sources: [], truncated: false };
   }
@@ -139,7 +152,8 @@ async function searchNewsSupplement({
   settings,
   providers,
   tried,
-}: SupplementOptions & { tried: readonly string[] }): Promise<WebSearchResult | undefined> {
+  attempted,
+}: SupplementOptions & { tried: string[] }): Promise<WebSearchResult | undefined> {
   const entry = PROVIDER_CATALOG.find((candidate) => 'newsSupplement' in candidate && candidate.newsSupplement === true);
   if (entry === undefined || tried.includes(entry.id)) return undefined;
   const provider = providers[entry.id];
@@ -152,13 +166,21 @@ async function searchNewsSupplement({
     return undefined;
   }
   if (supplementStopped(signal)) return undefined;
+  let dispatched = false;
   try {
     if (!provider.available() || !(await provider.ready())) {
       return undefined;
     }
     if (supplementStopped(signal)) return undefined;
+    dispatched = true;
+    tried.push(entry.id);
+    attempted?.add(entry.id);
     return await provider.search(request, signal);
   } catch (error) {
+    if (dispatched) {
+      tried.push(entry.id);
+      attempted?.add(entry.id);
+    }
     if (isAbortLike(error) && !isInternalDeadline(signal)) throw error;
     return { sources: [], truncated: false };
   }
@@ -236,6 +258,8 @@ export class QualityEngine {
         settings,
         providers: this.providers,
         domains: officialDomains,
+        tried,
+        attempted,
       });
       if (official !== undefined) {
         supplementTried.push('official-docs');
@@ -263,6 +287,7 @@ export class QualityEngine {
           signal,
           settings,
           providers: this.providers,
+          attempted,
         });
         if (supplement !== undefined) {
           supplementTried.push('news-freshness');

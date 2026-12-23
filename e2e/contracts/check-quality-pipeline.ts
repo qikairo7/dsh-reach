@@ -47,6 +47,9 @@ interface EngineOptions {
   settings?: TestQualitySettings;
   tavily?: EngineProviderOptions;
   main?: Pick<WebSearchResult, 'sources'> & Partial<Pick<WebSearchResult, 'content' | 'truncated'>>;
+  mainOrder?: string[];
+  mainTavily?: boolean;
+  attempted?: Set<string>;
 }
 
 const qualitySettings = (overrides: Record<string, unknown> = {}): TestQualitySettings =>
@@ -64,6 +67,9 @@ function engineWith({
   settings = qualitySettings(),
   tavily = {},
   main = { sources: [{ url: 'https://news.example/a', title: 'A' }] },
+  mainOrder = ['keenable'],
+  mainTavily = false,
+  attempted,
 }: EngineOptions = {}) {
   const calls = { domains: 0, search: 0 };
   const provider: EngineProvider = {
@@ -82,14 +88,16 @@ function engineWith({
   };
   const trail: Array<{ capability: string; tried: string[]; answered: Array<string | undefined> }> = [];
   const runner: EngineRunner = {
-    candidates: () => ['keenable'],
-    attempt: async () => ({ truncated: false, ...main }),
+    candidates: () => [...mainOrder],
+    attempt: async (name, _capability, request, signal) =>
+      mainTavily && name === 'tavily' ? provider.search(request, signal) : { truncated: false, ...main },
     recordTrail: (capability: string, tried: string[], answered: Array<string | undefined>) => trail.push({ capability, tried, answered }),
   };
   return {
     engine: new QualityEngine({ settings: () => settings, providers: { tavily: provider }, runner, clock: Date.now }),
     calls,
     trail,
+    attempted,
   };
 }
 
@@ -428,6 +436,42 @@ invariant('C327', async () => {
   const off = engineWith({ settings: { ...settings, tavily: { enabled: false } }, tavily: { news: new Error('never ask') } });
   await off.engine.search(request);
   equal(off.calls.search, 0, 'a disabled provider must not be asked for fresh news');
+});
+
+invariant('quality:supplements-share-attempted-providers', async () => {
+  const request: QualitySearchRequest = { query: 'python docs release news' };
+  const mainTavily = await engineWith({
+    mainOrder: ['anysearch', 'tavily'],
+    mainTavily: true,
+    settings: qualitySettings({ newsFreshnessEnabled: true }),
+    tavily: { news: { sources: [{ url: 'https://news.example/main', title: 'Main' }], truncated: false } },
+  });
+  const mainResult = await mainTavily.engine.search(request);
+  equal(mainTavily.calls.search, 1, 'a provider already used by the main batch must not run a domain or news supplement');
+  equal(mainTavily.calls.domains, 0, 'official-docs supplement must share the main attempted set');
+  ok(mainResult !== undefined, 'the main result must survive');
+
+  const failedMain = await engineWith({
+    mainOrder: ['anysearch', 'tavily'],
+    mainTavily: true,
+    settings: qualitySettings({ newsFreshnessEnabled: true }),
+    tavily: { news: new Error('main tavily failed') },
+  });
+  const failedResult = await failedMain.engine.search(request);
+  equal(failedMain.calls.search, 1, 'a failed main provider must not be retried by supplements');
+  equal(failedMain.calls.domains, 0, 'a failed main provider must not run a domain supplement');
+  ok(failedResult !== undefined, 'other main results must survive a failed supplement candidate');
+
+  const attempted = new Set<string>();
+  const officialFirst = await engineWith({
+    mainOrder: ['anysearch'],
+    attempted,
+    settings: qualitySettings({ newsFreshnessEnabled: true }),
+  });
+  await officialFirst.engine.search(request, undefined, attempted);
+  equal(officialFirst.calls.domains, 1, 'an untried provider may run the official-docs supplement');
+  equal(officialFirst.calls.search, 0, 'news-freshness supplement must not repeat the official-docs provider');
+  equal(attempted.has('tavily'), true, 'the actual supplement provider must be recorded as attempted');
 });
 
 invariant('C328', async () => {

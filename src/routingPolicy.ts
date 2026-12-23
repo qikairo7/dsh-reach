@@ -453,7 +453,7 @@ export function activeCloudFetchOrder(
   order: readonly string[],
   _settings: { readonly qualityExcludedProviders?: readonly string[] },
 ): string[] {
-  return order.filter((name) => CLOUD_FETCH_PROVIDER_SET.has(name));
+  return [...new Set(order.filter((name) => CLOUD_FETCH_PROVIDER_SET.has(name)))];
 }
 
 export function activeFetchOrder(order: readonly string[], _settings: { readonly qualityExcludedProviders?: readonly string[] }): string[] {
