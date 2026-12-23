@@ -1127,7 +1127,7 @@ test('reader refuses excluded, stale, mixed, incomplete and untrusted evidence',
     ],
     [
       (d) => {
-        d[checks].check_runs[4].details_url = root + '/actions/runs/499/job/705';
+        d[checks].check_runs.find((item) => item.name === 'check').details_url = root + '/actions/runs/499/job/705';
       },
       /最新记录不符/u,
     ],
@@ -1212,7 +1212,7 @@ test('reader refuses excluded, stale, mixed, incomplete and untrusted evidence',
     ],
     [
       (d) => {
-        d[checks].check_runs[3].conclusion = 'failure';
+        d[checks].check_runs.find((item) => item.name === 'CodeQL').conclusion = 'failure';
       },
       /最新记录不符/u,
     ],
@@ -1230,7 +1230,7 @@ test('reader refuses excluded, stale, mixed, incomplete and untrusted evidence',
     ],
     [
       (d) => {
-        d[checks].check_runs[4].app.id = 7;
+        d[checks].check_runs.find((item) => item.name === 'Analyze (actions)').app.id = 7;
       },
       /最新记录不符/u,
     ],
