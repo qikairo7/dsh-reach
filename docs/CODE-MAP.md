@@ -210,6 +210,7 @@
 |e2e/live.ts|（无）|e2e/lib/harness.ts、e2e/lib/run.ts、src/errors.ts|
 |e2e/oracles/anysearch-private-matrix.test.ts|（无）|e2e/contracts/helpers/apply-host.ts|
 |e2e/oracles/host-isolation.test.ts|（无）|scripts/verify-live/shared.ts|
+|e2e/oracles/ocr-review.test.ts|（无）|scripts/helpers/pr-evidence.ts|
 |e2e/oracles/pr-evidence.test.ts|（无）|scripts/helpers/pr-evidence.ts|
 |e2e/oracles/provider-references.test.ts|（无）|src/catalog.ts、src/roles.ts|
 |e2e/pr-artifacts/checks-ui-smoke.test.mjs|（无）|config/build-pr-artifacts.ts|
