@@ -143,11 +143,12 @@ async function searchOfficialDocs({
       tried.push(entry.id);
       attempted?.add(entry.id);
     }
-    if (isAbortLike(error) && !isInternalDeadline(signal)) throw error;
     if (!dispatched) {
+      if (isAbortLike(error) && signal?.aborted === true && !isInternalDeadline(signal)) throw error;
       onReadinessFailure?.();
       return undefined;
     }
+    if (isAbortLike(error) && !isInternalDeadline(signal)) throw error;
     return { sources: [], truncated: false };
   }
 }
@@ -189,11 +190,12 @@ async function searchNewsSupplement({
       tried.push(entry.id);
       attempted?.add(entry.id);
     }
-    if (isAbortLike(error) && !isInternalDeadline(signal)) throw error;
     if (!dispatched) {
+      if (isAbortLike(error) && signal?.aborted === true && !isInternalDeadline(signal)) throw error;
       onReadinessFailure?.();
       return undefined;
     }
+    if (isAbortLike(error) && !isInternalDeadline(signal)) throw error;
     return { sources: [], truncated: false };
   }
 }

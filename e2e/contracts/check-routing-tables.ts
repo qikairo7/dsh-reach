@@ -2873,6 +2873,53 @@ async function cloudAttemptedSkipBound() {
   }
 }
 
+async function qualitySupplementReadinessErrors() {
+  const failures = [Object.assign(new Error('cancelled'), { name: 'AbortError' }), webError('cancelled', 'WEB_ABORTED')];
+  for (const failure of failures) {
+    for (const point of ['available', 'ready'] as const) {
+      const calls: string[] = [];
+      const settings = qualitySettings({
+        qualityMaxEngines: 1,
+        officialDocsEnabled: true,
+        newsFreshnessEnabled: true,
+        intentRouting: false,
+        languageRouting: false,
+      });
+      const providers = {
+        anysearch: fakeSearch({ sources: [sourceAt('https://example.com/a')], truncated: false }, calls, 'anysearch'),
+        tavily: stubProvider(
+          'tavily',
+          async () => {
+            calls.push('news');
+            return { sources: [], truncated: false };
+          },
+          {
+            async searchWithDomains() {
+              calls.push('domains');
+              return { sources: [], truncated: false };
+            },
+            ...(point === 'available'
+              ? {
+                  available: () => {
+                    throw failure;
+                  },
+                }
+              : {
+                  ready: async () => {
+                    throw failure;
+                  },
+                }),
+          },
+        ),
+      };
+      const router = new AutoSearchProvider({ settings: () => settings, providers });
+      const result = await router.search({ query: 'python docs release news', maxResults: 5 });
+      ok(result !== undefined && result.sources.length > 0, `${point} ${failure.name} must preserve the main result`);
+      same(calls, ['anysearch'], `${point} ${failure.name} must not dispatch a supplement request`);
+    }
+  }
+}
+
 async function cleanFetchCandidatesAreUnique() {
   const calls: string[] = [];
   const names = ['keenable', 'anysearch', 'exa'];
@@ -3224,6 +3271,7 @@ const ROUTING_SCENARIOS: CheckEntry[] = [
       ),
   ],
   ['quality-skip-bound', qualityAttemptedSkipBound],
+  ['quality-supplement-abort', qualitySupplementReadinessErrors],
   ['cloud-skip-bound', cloudAttemptedSkipBound],
   ['clean-fetch-unique', cleanFetchCandidatesAreUnique],
   ['constrained-search', constrainedProgressiveResults],

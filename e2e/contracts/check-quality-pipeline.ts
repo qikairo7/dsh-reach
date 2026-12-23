@@ -8,6 +8,7 @@ import type { WebFetchBody, WebSearchResult, WebSearchSource } from '@deepseek-a
 import { htmlToText, isGitHubHost } from '../../src/clean.ts';
 import { enrichSources } from '../../src/enrich.ts';
 import type { SourceFetcher } from '../../src/enrich.ts';
+import { webError } from '../../src/errors.ts';
 import { filterNewsLanguage, newsDomainLanguage } from '../../src/news.ts';
 import { filterOfficialDocs, isDeprecatedDocUrl, officialDomainsForQuery } from '../../src/officialDocs.ts';
 import { QualityEngine } from '../../src/quality.ts';
@@ -24,7 +25,7 @@ type TestQualitySettings = QualitySettings & { tavily?: { enabled?: boolean }; [
 type QualitySearchRequest = Parameters<QualityEngine['search']>[0];
 
 interface EngineProviderOptions {
-  available?: boolean;
+  available?: boolean | (() => boolean);
   ready?: boolean | (() => Promise<boolean>);
   domains?: WebSearchResult | Error;
   news?: WebSearchResult | Error;
@@ -73,7 +74,7 @@ function engineWith({
 }: EngineOptions = {}) {
   const calls = { domains: 0, search: 0 };
   const provider: EngineProvider = {
-    available: () => tavily.available ?? true,
+    available: () => (typeof tavily.available === 'function' ? tavily.available() : (tavily.available ?? true)),
     ready: async () => (typeof tavily.ready === 'function' ? tavily.ready() : (tavily.ready ?? true)),
     searchWithDomains: async () => {
       calls.domains += 1;
@@ -508,6 +509,31 @@ invariant('quality:supplement-readiness-and-failure-trail', async () => {
     'a failed news request must not duplicate its provider in the trail',
   );
   ok(newsResult !== undefined, 'main results must survive a news supplement failure');
+
+  for (const error of [Object.assign(new Error('cancelled'), { name: 'AbortError' }), webError('cancelled', 'WEB_ABORTED')]) {
+    for (const point of ['available', 'ready'] as const) {
+      const aborted = await engineWith({
+        mainOrder: ['anysearch'],
+        settings: qualitySettings({ newsFreshnessEnabled: true }),
+        tavily:
+          point === 'available'
+            ? {
+                available: () => {
+                  throw error;
+                },
+              }
+            : {
+                ready: async () => {
+                  throw error;
+                },
+              },
+      });
+      const abortedResult = await aborted.engine.search(request);
+      equal(aborted.calls.domains, 0, `${point} ${error.name} must not dispatch an official-docs request`);
+      equal(aborted.calls.search, 0, `${point} ${error.name} must not dispatch a news request`);
+      ok(abortedResult !== undefined, `${point} ${error.name} must preserve main results`);
+    }
+  }
 });
 
 invariant('C328', async () => {
