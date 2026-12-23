@@ -14,6 +14,7 @@ dshTest.describe('DSH-Reach 设置', () => {
 
   dshTest('保存快速回退次数并在刷新后读回', async ({ app, browser, dsh, screen }) => {
     await openDshSettings(app, screen, dsh);
+    await screen.getByRole('tab', { name: /^(快速|Fast)$/u }).click();
     await screen.getByRole('button', { name: /搜索与抓取策略|Search and fetch strategy/u }).click();
     const input = screen.getByRole('textbox', { name: /快速模式回退家数|Fast fallbacks/u });
     await input.waitFor();
@@ -22,6 +23,7 @@ dshTest.describe('DSH-Reach 设置', () => {
     await saveSettings(screen);
     await browser.reload();
     await openDshSettings(app, screen, dsh);
+    await screen.getByRole('tab', { name: /^(快速|Fast)$/u }).click();
     await screen.getByRole('button', { name: /搜索与抓取策略|Search and fetch strategy/u }).click();
 
     const fallbacks = screen.getByRole('textbox', { name: /快速模式回退家数|Fast fallbacks/u });

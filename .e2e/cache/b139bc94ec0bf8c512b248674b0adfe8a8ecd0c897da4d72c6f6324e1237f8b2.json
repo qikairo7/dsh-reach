@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-12-23T08:55:03.310Z",
+  "createdAt": "2026-12-23T09:14:19.234Z",
   "payload": {
     "actions": [
       {
@@ -38,7 +38,7 @@
       "provider": "configured-endpoint",
       "model": "configured-model"
     },
-    "summary": "Opened the left sidebar \"插件\" panel, waited for plugins to load, and clicked \"查看 DSH-Reach\". The DSH-Reach settings page (v0.6.0) opened with \"搜索与阅读\", \"服务\" (9 enabled services), and \"来源信息\" sections plus a \"返回插件\" button.",
+    "summary": "在左侧点击\"插件\"打开插件页，再点击\"查看 DSH-Reach\"，进入了 DSH-Reach 设置页：显示 v0.6.0 标题、详细介绍、以及\"搜索与阅读\"（搜索模式 自动/快速/深度、抓取模式 快速）、\"服务\"（已启用 9 个来源）、AnySearch 详情和\"搜索与抓取策略\"等设置项。",
     "startPath": "/",
     "endPath": "/",
     "endAnchors": [
@@ -49,10 +49,6 @@
       {
         "role": "status",
         "name": "待填密钥"
-      },
-      {
-        "role": "status",
-        "name": "云端抓取已关闭"
       },
       {
         "role": "button",
@@ -71,6 +67,9 @@
       },
       {
         "text": "住在 DeepSeek Harness 里的搜索与抓取，背后是一整个互联网：知乎站内搜索与多家全网来源接在一处，装上就能搜、能读。"
+      },
+      {
+        "text": "在 DeepSeek Harness 中搜索网页、读取原文、核对出处"
       }
     ],
     "goneAnchors": [
@@ -102,7 +101,7 @@
         "text": "请选择模型"
       }
     ],
-    "endWaitMs": 13134,
+    "endWaitMs": 13506,
     "keyedBy": {
       "cacheSchema": "trace-1",
       "policyVersion": "conservative/6",

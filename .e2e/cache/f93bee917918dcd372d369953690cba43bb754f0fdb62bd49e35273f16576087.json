@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-12-23T08:56:59.004Z",
+  "createdAt": "2026-12-23T09:16:01.670Z",
   "payload": {
     "actions": [
       {
@@ -37,7 +37,7 @@
       "provider": "configured-endpoint",
       "model": "configured-model"
     },
-    "summary": "在新建会话输入框输入并发送了任务“请调用 web_fetch 获取 http://127.0.0.1:1/，只说明请求是否成功以及原因。”。助手已回复（状态“已完成，用时 1秒”）：“请求未成功。目标是私有或保留地址，web_fetch 已在发出请求前拦截。”，确认 web_fetch 拒绝回环地址 127.0.0.1。",
+    "summary": "Typed the task into the composer and tapped 发送消息. The session \"E2E\" ran and finished (status 已完成, 1秒), replying: \"请求未成功。目标是私有或保留地址，web_fetch 已在发出请求前拦截。\" — web_fetch refused the loopback address before sending the request.",
     "startPath": "/",
     "endPath": "/",
     "endAnchors": [
@@ -101,7 +101,7 @@
         "name": "标准模式"
       }
     ],
-    "endWaitMs": 34260,
+    "endWaitMs": 14505,
     "keyedBy": {
       "cacheSchema": "trace-1",
       "policyVersion": "conservative/6",

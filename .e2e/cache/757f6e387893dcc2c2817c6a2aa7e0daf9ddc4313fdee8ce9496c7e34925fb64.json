@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-12-23T08:56:02.045Z",
+  "createdAt": "2026-12-23T09:15:15.607Z",
   "payload": {
     "actions": [
       {
@@ -10,7 +10,7 @@
           "role": "textbox",
           "name": "描述你想要构建的内容, / 调用指令, @ 文件或对话"
         },
-        "value": "请调用 web_fetch 获取 https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html，并引用 satisfies 与 4.9。"
+        "value": "请调用 web_fetch 获取 https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4.9.html，并引用 satisfies 与 4.9。"
       },
       {
         "name": "tap",
@@ -37,7 +37,7 @@
       "provider": "configured-endpoint",
       "model": "configured-model"
     },
-    "summary": "在当前会话输入框输入任务“请调用 web_fetch 获取 https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html，并引用 satisfies 与 4.9。”并点击“发送消息”。会话标题变为“E2E”，助手已回复“已通过 web_fetch 获取 TypeScript 4.9 发行说明（HTTP 200）…satisfies…来源：TypeScript 4.9 发行说明”，状态“已完成”。",
+    "summary": "在输入框输入任务“请调用 web_fetch 获取 https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4.9.html，并引用 satisfies 与 4.9。”并点击发送消息。会话已创建并进入“进行中”，显示用户消息、网页获取工具调用（typescriptlang.org 链接）以及“深度求索中”状态。",
     "startPath": "/",
     "endPath": "/",
     "endAnchors": [
@@ -100,7 +100,7 @@
         "name": "标准模式"
       }
     ],
-    "endWaitMs": 12735,
+    "endWaitMs": 12505,
     "keyedBy": {
       "cacheSchema": "trace-1",
       "policyVersion": "conservative/6",

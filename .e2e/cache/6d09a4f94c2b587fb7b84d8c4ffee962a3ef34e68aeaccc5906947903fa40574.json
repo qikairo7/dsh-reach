@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-12-23T08:56:19.109Z",
+  "createdAt": "2026-12-23T09:15:39.078Z",
   "payload": {
     "actions": [
       {
@@ -37,7 +37,7 @@
       "provider": "configured-endpoint",
       "model": "configured-model"
     },
-    "summary": "Typed the web_search task text into the chat input (#n3062) and pressed the enabled 发送消息 button (#n3064) to send it.",
+    "summary": "在输入框 (#n3062) 输入并发送了任务“请调用 web_search 查询 site:typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html satisfies operator，列出前三个 HTTPS 来源并附链接。”。会话已创建并显示“已完成，用时 1秒”，助手回复称使用 web_search 查到 TypeScript 4.9 文档、发布公告与 JSDoc Reference 三个 HTTPS 来源。输入框已清空，发送按钮回到 disabled。",
     "startPath": "/",
     "endPath": "/",
     "endAnchors": [
@@ -101,7 +101,7 @@
         "name": "标准模式"
       }
     ],
-    "endWaitMs": 10289,
+    "endWaitMs": 12729,
     "keyedBy": {
       "cacheSchema": "trace-1",
       "policyVersion": "conservative/6",
