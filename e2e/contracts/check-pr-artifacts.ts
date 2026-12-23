@@ -429,8 +429,13 @@ if (isGh) {
     input: stdin,
     env: { ...process.env, NODE_OPTIONS: '' },
   });
-  if (result.stdout) process.stdout.write(result.stdout);
-  if (result.stderr) process.stderr.write(result.stderr);
+  const write = (fd, data) => {
+    const buffer = Buffer.from(data);
+    let offset = 0;
+    while (offset < buffer.length) offset += fs.writeSync(fd, buffer, offset, buffer.length - offset);
+  };
+  if (result.stdout) write(1, result.stdout);
+  if (result.stderr) write(2, result.stderr);
   process.exit(result.status ?? 1);
 }
 `;
@@ -465,10 +470,15 @@ const request = http.request({ hostname: url.hostname, port: url.port, path: url
     const headers = [];
     for (let index = 0; index < response.rawHeaders.length; index += 2) headers.push(response.rawHeaders[index] + ': ' + response.rawHeaders[index + 1]);
     const raw = 'HTTP/1.1 ' + status + ' Fake\\r\\n' + headers.join('\\r\\n') + '\\r\\n\\r\\n' + body;
-    process.stdout.write(status >= 200 && status < 300 ? body : raw);
-    if (status >= 200 && status < 300) process.exit(0);
-    process.stderr.write('gh: HTTP ' + String(status) + '\\n');
-    process.exit(1);
+    process.stdout.write(status >= 200 && status < 300 ? body : raw, () => {
+      if (status >= 200 && status < 300) {
+        process.exitCode = 0;
+        return;
+      }
+      process.stderr.write('gh: HTTP ' + String(status) + '\\n', () => {
+        process.exitCode = 1;
+      });
+    });
   });
 });
 request.setTimeout(30_000, () => { request.destroy(new Error('fake gh timeout')); });
