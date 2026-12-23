@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runChecks } from './gates-lib.ts';
 
@@ -109,6 +109,54 @@ function ownershipMigrationOnly(output: string): boolean {
   });
 }
 
+function retiredOwnershipFiles(before: unknown, after: unknown, files: string[]): string[] | null {
+  if (!isStringArray(before) || !isStringArray(after)) return null;
+  const remaining = new Set(after);
+  const removed = before.filter((pattern) => !remaining.has(pattern));
+  if (removed.length === 0 || after.some((pattern) => !before.includes(pattern))) return null;
+  const retired = files.filter((file) => removed.some((pattern) => matchesGlob(file, pattern)));
+  return retired.length > 0 ? retired : null;
+}
+
+function ownershipRetirementOnly(output: string, files: string[], deleted: Set<string>): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return false;
+  }
+  if (!isRecord(parsed)) return false;
+  const rawBreaking = parsed.breaking_changes;
+  const rawChanges = parsed.changes;
+  if (!Array.isArray(rawBreaking) || rawBreaking.length === 0 || !Array.isArray(rawChanges)) return false;
+  const changes: unknown[] = rawChanges;
+  const owners = changes.filter((candidate) => {
+    if (!isRecord(candidate) || candidate.change !== 'amended' || !Array.isArray(candidate.fields)) return false;
+    const key = candidate.key;
+    return isRecord(key) && key.kind === 'component' && candidate.fields.some(isRecordFieldOwnership);
+  });
+  if (owners.length !== 1 || !isRecord(owners[0])) return false;
+  const owner = owners[0];
+  const key = owner.key;
+  if (!isRecord(key) || typeof key.id !== 'string' || !Array.isArray(owner.fields)) return false;
+  const fields = owner.fields.filter((field) => isRecord(field) && field.field === 'impl.owns');
+  if (fields.length !== 1 || !isRecord(fields[0])) return false;
+  const retired = retiredOwnershipFiles(fields[0].before, fields[0].after, files);
+  if (retired === null || retired.some((file) => !deleted.has(file))) return false;
+  return rawBreaking.every((entry) => {
+    if (!isRecord(entry)) return false;
+    if (entry.kind === 'field_changed' && entry.field === 'impl.owns') {
+      return isRecord(entry.key) && entry.key.kind === key.kind && entry.key.id === key.id;
+    }
+    if (entry.kind !== 'drift' || entry.rule !== 'bind/unowned-file' || !isRecord(entry.loc)) return false;
+    return typeof entry.loc.file === 'string' && retired.includes(entry.loc.file);
+  });
+}
+
+function isRecordFieldOwnership(field: unknown): boolean {
+  return isRecord(field) && field.field === 'impl.owns';
+}
+
 function audit(cwd: string, from: string, to: string, event: string | undefined = env.GITHUB_EVENT_NAME): Audit {
   const git = (...args: string[]): string =>
     execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: 'pipe', maxBuffer: 16 * 1024 * 1024 });
@@ -171,7 +219,13 @@ function audit(cwd: string, from: string, to: string, event: string | undefined 
         maxBuffer: 16 * 1024 * 1024,
       });
       if (diff.status === 1) {
-        if (!ownershipMigrationOnly(diff.stdout)) failures.push('AEL 检出破坏性变更或未处理的漂移。');
+        if (!ownershipMigrationOnly(diff.stdout)) {
+          const files = git('ls-tree', '-r', '--name-only', base).split('\n').filter(Boolean);
+          const deleted = new Set(git('diff', '--name-only', '--no-renames', base, head, '--diff-filter=D').split('\n').filter(Boolean));
+          if (!ownershipRetirementOnly(diff.stdout, files, deleted)) {
+            failures.push('AEL 检出破坏性变更或未处理的漂移。');
+          }
+        }
       } else if (diff.status !== 0) failures.push('无法完成 AEL 差异检查。');
     }
   }

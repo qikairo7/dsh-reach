@@ -244,7 +244,10 @@ export async function c620CloudFetchAttributionAndZeroCallErrors() {
           return successFor(raw);
         },
       });
-      assert.ok(dnsLookups.includes('github.com'), 'GitHub login wall must use the public DNS fixture');
+      assert.ok(
+        dnsLookups.some((hostname) => hostname === 'github.com'),
+        'GitHub login wall must use the public DNS fixture',
+      );
       const failure = requireFailure(value, 'GitHub login wall must not be returned or sent to cloud');
       assert.equal(failure.code, 'WEB_BLOCKED_URL');
       assert.equal(failure.message, 'HTTP fetch stopped at a challenge or login page; cloud fallback was not attempted');

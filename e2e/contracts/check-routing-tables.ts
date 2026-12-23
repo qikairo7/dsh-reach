@@ -3090,7 +3090,11 @@ async function rankedSourceSelection() {
   same(calls, names, 'three unofficial hits should not end a request for official documentation');
   equal(result.sources[0]?.url, hit, 'the matching official domain should precede community copies');
   equal(result.sources.length, 3, 'ranked source selection must honor maxResults');
-  equal(result.sources.filter((source) => source.url.includes('typescriptlang.org')).length, 1, 'tracking variants are duplicates');
+  equal(
+    result.sources.filter((source) => new URL(source.url).hostname === 'www.typescriptlang.org').length,
+    1,
+    'tracking variants are duplicates',
+  );
 }
 
 async function usableSearchSlots() {

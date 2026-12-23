@@ -366,7 +366,7 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
     if (rows.length === 0 || columns === 0) return;
     const formatRow = (row: readonly string[]) => {
       const cells: string[] = [];
-      for (let index = 0; index < columns; index += 1) cells.push((row[index] ?? '').replace(/\|/gu, '\\|'));
+      for (let index = 0; index < columns; index += 1) cells.push((row[index] ?? '').replace(/[\\|]/gu, '\\$&'));
       return `| ${cells.join(' | ')} |`;
     };
     ensureBreak(2);

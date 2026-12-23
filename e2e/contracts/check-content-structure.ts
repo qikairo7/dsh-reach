@@ -152,6 +152,11 @@ invariant('content-structure:html-document', () => {
     'ragged table rows must pad to the widest row',
   );
   equal(
+    htmlToMarkdown('<table><tr><td>C:\\temp|name</td><td>value</td></tr></table>'),
+    '| C:\\\\temp\\|name | value |\n| --- | --- |',
+    'table cells must preserve literal backslashes and pipes without changing column boundaries',
+  );
+  equal(
     htmlToMarkdown('<p>use <code>a`b</code> and <code>`x`</code></p>'),
     'use ``a`b`` and `` `x` ``',
     'inline code must pick a safe backtick fence',
