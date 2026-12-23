@@ -43,6 +43,12 @@ pnpm quality:live --live --all --routes fast,auto,quality --follow --out tmp/qua
 
 每轮在本地保存配置、脱敏观察和报告。搜索时延和请求数包含正文增强。用量按服务商实际回传的每笔记录汇总。请求都没有回传用量时，才从单个结果补记一笔。没有回传的费用保留为未知。核对报告时要区分未就绪、限流、失败和没有候选。关键词匹配无法单独确认语义和时效。
 
+### 搜索和抓取的请求次数
+
+`pnpm check:tla` 使用 [TLA-ts](https://tla-ts.com/llms.txt) 编译有限状态模型和实际策略函数。它检查上限配置、派发计数、请求是否超限、安全拒绝后是否停止和首选来源的作用范围。七个错误实现覆盖这五条规则。
+
+`pnpm check` 自动运行上述检查和[输入对照](e2e/contracts/check-zero.ts)，逐项比较独立预期、TypeScript 和 Wasm 的结果。安装 Zero 与 Z3 后，运行 `pnpm prove:zero` 可先做同一组对照，再验证机器码。证明范围和工具版本见[机器码验证](proofs/zero/README.md)。
+
 ### 按工单交付
 
 先核对现状，再把需要维护者决定的行为、文案、交互和技术取舍集中确认一次。把确认结果写进[开发工单](.github/ISSUE_TEMPLATE/delivery.md)。有多项独立结果时按用户能验收的行为拆分，只标实际阻塞关系。复用已有规格，避免重复写同一份需求。
