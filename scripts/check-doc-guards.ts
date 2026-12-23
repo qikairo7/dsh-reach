@@ -183,6 +183,7 @@ function existingFiles() {
   return [
     ...rootFiles,
     ...['src', 'scripts', 'e2e', 'config', 'docs', '.github', 'assets', 'locale'].flatMap(filesUnder),
+    ...filesUnder('proofs/zero'),
     ...['proofs/CloudIsolation.lean', '.ael/cloud-fetch.k', '.opencodereview/rule.json'].filter((file) =>
       statSync(join(ROOT, file), { throwIfNoEntry: false })?.isFile(),
     ),
@@ -491,10 +492,14 @@ invariant('LAYOUT', () => {
     'root Markdown is limited to README.md, README.en.md, AGENTS.md, and CONTRIBUTING.md',
   );
   const allowed = (file: string): boolean =>
-    ROOT_MARKDOWN.has(file) || /^docs\/.+\.md$/u.test(file) || isPublicAgentFile(file) || /^\.github\/.+\.md$/u.test(file);
+    ROOT_MARKDOWN.has(file) ||
+    file === 'proofs/zero/README.md' ||
+    /^docs\/.+\.md$/u.test(file) ||
+    isPublicAgentFile(file) ||
+    /^\.github\/.+\.md$/u.test(file);
   report(
     markdown.filter((file) => !allowed(file)),
-    'Markdown lives at the root, under docs/, .agents/skills/, or .github/',
+    'Markdown lives at the root, in proofs/zero/README.md, or under docs/, .agents/skills/ or .github/',
   );
   report(disallowedLocaleSuffixes(markdown), 'README.en.md is the only locale-suffixed Markdown document; .zh.md files are not used');
 });

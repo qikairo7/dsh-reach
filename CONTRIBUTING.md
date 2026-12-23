@@ -25,6 +25,12 @@ pnpm check
 6. 交付前运行 `pnpm check`、`pnpm e2e` 和受影响的 `pnpm e2e:replay`，报告实际结果、未运行项和原因。
 7. 提交与 PR 标题使用英文小写类型和中文摘要。类型词与历史兼容规则由 `scripts/check-commits.ts` 统一校验，不在文档重复维护词表。
 
+### 搜索和抓取的请求次数
+
+`pnpm check:tla` 使用 [TLA-ts](https://tla-ts.com/llms.txt) 编译有限状态模型和实际策略函数。它检查上限配置、派发计数、请求是否超限、安全拒绝后是否停止和首选来源的作用范围。七个错误实现覆盖这五条规则。
+
+`pnpm check` 自动运行上述检查和[输入对照](e2e/contracts/check-zero.ts)，逐项比较独立预期、TypeScript 和 Wasm 的结果。安装 Zero 与 Z3 后，运行 `pnpm prove:zero` 可先做同一组对照，再验证机器码。证明范围和工具版本见[机器码验证](proofs/zero/README.md)。
+
 ### 按工单交付
 
 先把需要维护者决定的行为、文案、交互和技术取舍集中确认一次，再把结果写进[开发工单](.github/ISSUE_TEMPLATE/delivery.md)。有多项独立结果时按用户能验收的行为拆分，只标实际阻塞关系。
