@@ -56,6 +56,12 @@ async function settle(milliseconds: number) {
   await new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
+function redactLocalPaths(text: string) {
+  return text
+    .replace(/[A-Za-z]:\\[^\s"<>]+/gu, '<local-path>')
+    .replace(/(?:\/tmp\/|\/home\/|\/Users\/|\/var\/folders\/)[^\s"<>]+/gu, '<local-path>');
+}
+
 export async function dismissDialogs(screen: Screen) {
   let quiet = 0;
   for (let attempt = 0; attempt < 150; attempt += 1) {
@@ -131,7 +137,7 @@ export async function saveToolEvidence(
   await mkdir(directory, { recursive: true });
   const screenshotPath = await browser.locator('body').screenshot(name);
   const screenshot = relative(resolve('.e2e/run'), screenshotPath).replaceAll('\\', '/');
-  const accessibility = (await screen.tree()).replace(/[A-Za-z]:\\[^\s"<>]+/gu, '<local-path>');
+  const accessibility = redactLocalPaths(await screen.tree());
   await writeFile(
     join(directory, `${name}.json`),
     JSON.stringify({ requests: mock.requests, title: await browser.title(), screenshot, accessibility }, null, 2),
@@ -148,7 +154,7 @@ export async function saveSettingsEvidence(
   await mkdir(directory, { recursive: true });
   const screenshotPath = await browser.locator('body').screenshot(name);
   const screenshot = relative(resolve('.e2e/run'), screenshotPath).replaceAll('\\', '/');
-  const accessibility = (await screen.tree()).replace(/[A-Za-z]:\\[^\s"<>]+/gu, '<local-path>');
+  const accessibility = redactLocalPaths(await screen.tree());
   await writeFile(
     join(directory, `${name}.json`),
     JSON.stringify({ title: await browser.title(), screenshot, accessibility }, null, 2),

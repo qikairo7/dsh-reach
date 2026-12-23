@@ -1,5 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
+import { appendFileSync } from 'node:fs';
 
 const pageUrl = 'https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html';
 const pageHtml = `<!doctype html>
@@ -128,12 +129,36 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const address = server.address();
 if (address === null || typeof address === 'string') throw new Error('network fixture has no port');
 const fixturePort = address.port;
+const logPath = process.env.DSH_E2E_NETWORK_LOG;
+if (logPath !== undefined) appendFileSync(logPath, '');
+
+function blockedLocal(url) {
+  return url.hostname === '127.0.0.1' && url.port === '1';
+}
+
+function loopback(url) {
+  return url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]';
+}
+
+function record(url, kind) {
+  if (logPath !== undefined) appendFileSync(logPath, `${JSON.stringify({ url, kind })}\n`);
+}
 
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   const fixture = fixtureFor(target);
-  if (fixture === undefined) return originalFetch(input, init);
+  if (fixture === undefined) {
+    const url = new URL(target);
+    if (blockedLocal(url)) {
+      record(target, 'private-url');
+      throw new Error(`E2E network fixture blocked private URL: ${target}`);
+    }
+    if (loopback(url)) return originalFetch(input, init);
+    record(target, 'external');
+    throw new Error(`E2E network fixture blocked external request: ${target}`);
+  }
+  record(target, 'fixture');
   return new Response(fixture.body, { status: fixture.status, headers: fixture.headers });
 };
 
@@ -154,8 +179,57 @@ https.request = function requestWithFixture(...args) {
     const port = options.port === undefined || options.port === '' ? '' : `:${options.port}`;
     target = new URL(`${protocol}//${hostname}${port}${options.path ?? '/'}`);
   }
-  if (fixtureFor(target.href) === undefined) return originalHttpsRequest.apply(this, args);
-  return http.request(
+  if (fixtureFor(target.href) === undefined) {
+    if (blockedLocal(target)) {
+      record(target.href, 'private-url');
+      throw new Error(`E2E network fixture blocked private URL: ${target.href}`);
+    }
+    if (loopback(target)) return originalHttpsRequest.apply(this, args);
+    record(target.href, 'external');
+    throw new Error(`E2E network fixture blocked external request: ${target.href}`);
+  }
+  record(target.href, 'fixture');
+  return originalHttpRequest(
+    {
+      hostname: '127.0.0.1',
+      port: fixturePort,
+      path: `/${encodeURIComponent(target.href)}`,
+      method: options.method ?? 'GET',
+      headers: options.headers,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    },
+    callback,
+  );
+};
+
+const originalHttpRequest = http.request;
+http.request = function requestWithFixture(...args) {
+  let target;
+  let options;
+  let callback;
+  if (typeof args[0] === 'string' || args[0] instanceof URL) {
+    target = new URL(String(args[0]));
+    options = typeof args[1] === 'object' && args[1] !== null ? args[1] : {};
+    callback = typeof args[1] === 'function' ? args[1] : args[2];
+  } else {
+    options = args[0] ?? {};
+    callback = typeof args[1] === 'function' ? args[1] : undefined;
+    const protocol = options.protocol ?? 'http:';
+    const hostname = options.hostname ?? String(options.host ?? 'localhost').split(':')[0];
+    const port = options.port === undefined || options.port === '' ? '' : `:${options.port}`;
+    target = new URL(`${protocol}//${hostname}${port}${options.path ?? '/'}`);
+  }
+  if (fixtureFor(target.href) === undefined) {
+    if (blockedLocal(target)) {
+      record(target.href, 'private-url');
+      throw new Error(`E2E network fixture blocked private URL: ${target.href}`);
+    }
+    if (loopback(target)) return originalHttpRequest.apply(this, args);
+    record(target.href, 'external');
+    throw new Error(`E2E network fixture blocked external request: ${target.href}`);
+  }
+  record(target.href, 'fixture');
+  return originalHttpRequest(
     {
       hostname: '127.0.0.1',
       port: fixturePort,

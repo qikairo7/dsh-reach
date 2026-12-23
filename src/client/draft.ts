@@ -84,8 +84,6 @@ export const VERIFY_REASON_KEYS: readonly string[] = [
   'verifyReasonHttpConfiguration',
   'verifyReasonServiceAddressNetwork',
   'verifyReasonProbePausedLocally',
-  'verifyReasonZhihuFreeQuotaUnconfirmed',
-  'verifyReasonTinyfishBalanceUnconfirmed',
 ];
 
 export const keyRefsFor = (reference: string): string[] => {

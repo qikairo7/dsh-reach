@@ -41,6 +41,9 @@ jobs:
         run: pnpm e2e
         env:
           CI: 'true'
+      - name: Redact local run evidence
+        if: always()
+        run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network.jsonl
       - name: Upload run evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -48,6 +51,7 @@ jobs:
           name: agent-e2e-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             .e2e/run/**
+            .e2e/network.jsonl
             .e2e/logs/host-*.log
           if-no-files-found: error
           retention-days: 7

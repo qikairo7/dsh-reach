@@ -3068,10 +3068,15 @@ const CASES: Case[] = [
         if (!candidate.includes('pnpm exec e2e-web install chromium --with-deps')) failures.push('agent E2E browser install changed');
         if (!candidate.includes('dsh --version')) failures.push('agent E2E host version check changed');
         if (!candidate.includes('.e2e/run/**')) failures.push('agent E2E evidence upload changed');
+        if (!candidate.includes('.e2e/network.jsonl')) failures.push('agent E2E network evidence upload changed');
         if (!isWorkflowMapping(job) || !Array.isArray(job.steps)) return [...failures, 'agent E2E job is missing'];
         const steps = job.steps as WorkflowStep[];
         const run = steps.find((step) => step.name === 'Run strict agent E2E without model credentials');
         if (run?.run !== 'pnpm e2e' || run.env?.CI !== 'true') failures.push('agent E2E must run strict replay with CI=true');
+        const sanitize = steps.find((step) => step.name === 'Redact local run evidence');
+        if (sanitize?.if !== 'always()' || sanitize.run !== 'pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network.jsonl') {
+          failures.push('agent E2E must sanitize every uploaded text source after every outcome');
+        }
         if (
           !steps.some((step) => step.if === 'always()' && typeof step.uses === 'string' && step.uses.startsWith('actions/upload-artifact@'))
         ) {
@@ -3088,7 +3093,21 @@ const CASES: Case[] = [
         ['missing browser', text.replace('pnpm exec e2e-web install chromium --with-deps', 'pnpm exec e2e-web install chromium')],
         ['missing host check', text.replace('test "$(dsh --version)" = "$version"', 'true')],
         ['missing evidence', text.replace('.e2e/run/**', '.e2e/cache/**')],
-        ['success-only upload', text.replace('if: always()', 'if: success()')],
+        [
+          'success-only upload',
+          text.replace(
+            '      - name: Upload run evidence\n        if: always()',
+            '      - name: Upload run evidence\n        if: success()',
+          ),
+        ],
+        [
+          'success-only sanitizer',
+          text.replace(
+            '      - name: Redact local run evidence\n        if: always()',
+            '      - name: Redact local run evidence\n        if: success()',
+          ),
+        ],
+        ['missing host log sanitizer', text.replace('.e2e/run .e2e/logs .e2e/network.jsonl', '.e2e/run .e2e/network.jsonl')],
         [
           'model secret',
           text.replace("          CI: 'true'", "          CI: 'true'\n          E2E_MODEL_API_KEY: ${{ secrets.MODEL_KEY }}"),

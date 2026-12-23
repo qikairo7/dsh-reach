@@ -1960,7 +1960,7 @@ invariant('C631', async () => {
 invariant('C636', async () => {
   type Locale = 'en' | 'zh';
   type Capability = 'search' | 'fetch';
-  type ExpectedKind = 'paused' | 'zhihuQuota' | 'tinyfishBalance' | 'httpAuth' | 'httpRateLimited' | 'generic';
+  type ExpectedKind = 'paused' | 'httpAuth' | 'httpRateLimited' | 'generic';
   interface HealthScenario {
     readonly name: string;
     readonly backendId: string;
@@ -1984,10 +1984,6 @@ invariant('C636', async () => {
     en: {
       paused: () =>
         'Verify failed: DSH-Reach paused verification after an earlier request failed. No new search or fetch request was sent. Try again later.',
-      zhihuQuota: () =>
-        'Verify failed: DSH-Reach could not confirm available free quota for Zhihu. No search request was sent. Check your quota or try again later.',
-      tinyfishBalance: () =>
-        'Verify failed: DSH-Reach could not confirm an available TinyFish balance. No search or fetch request was sent. Check your balance or try again later.',
       httpAuth: (status) =>
         `Verify failed: The service rejected the request (HTTP ${status}). Check your access permissions. If you use an API key, make sure it is still valid.`,
       httpRateLimited: (status) => `Verify failed: Rate limited (HTTP ${status}). Try again later.`,
@@ -1995,8 +1991,6 @@ invariant('C636', async () => {
     },
     zh: {
       paused: () => '验证失败：DSH-Reach 此前请求失败后已在本机暂停验证。本次未发送新的搜索或抓取请求。请稍后再试。',
-      zhihuQuota: () => '验证失败：DSH-Reach 无法确认知乎当前有可用的免费额度。本次未发送搜索请求。请查看额度或稍后再试。',
-      tinyfishBalance: () => '验证失败：DSH-Reach 无法确认 TinyFish 当前有可用余额。本次未发送搜索或抓取请求。请查看余额或稍后再试。',
       httpAuth: (status) => `验证失败：服务拒绝了请求（HTTP ${status}）。请检查访问权限。如果使用了 Key，也请确认它仍然有效。`,
       httpRateLimited: (status) => `验证失败：触发限流（HTTP ${status}），请稍后重试`,
       generic: () => '验证失败，请检查网络后重试。',
@@ -2048,7 +2042,7 @@ invariant('C636', async () => {
       expected: 'paused',
     },
     {
-      name: 'Zhihu global free quota unconfirmed',
+      name: 'Zhihu global legacy quota message uses generic feedback',
       backendId: 'zhihu',
       probeKey: 'zhihu:zhihu:search',
       requestProviderId: 'zhihu',
@@ -2056,10 +2050,10 @@ invariant('C636', async () => {
       responseProviderId: 'zhihu',
       code: 'WEB_RATE_LIMITED',
       message: () => zhihuQuotaMessage,
-      expected: 'zhihuQuota',
+      expected: 'generic',
     },
     {
-      name: 'Zhihu site free quota unconfirmed',
+      name: 'Zhihu site legacy quota message uses generic feedback',
       backendId: 'zhihu',
       probeKey: 'zhihu:zhihu-site:search',
       requestProviderId: 'zhihu-site',
@@ -2067,10 +2061,10 @@ invariant('C636', async () => {
       responseProviderId: 'zhihu-site',
       code: 'WEB_RATE_LIMITED',
       message: () => zhihuQuotaMessage,
-      expected: 'zhihuQuota',
+      expected: 'generic',
     },
     {
-      name: 'TinyFish search balance unconfirmed',
+      name: 'TinyFish search legacy balance message uses generic feedback',
       backendId: 'tinyfish',
       probeKey: 'tinyfish:search',
       requestProviderId: 'tinyfish',
@@ -2078,10 +2072,10 @@ invariant('C636', async () => {
       responseProviderId: 'tinyfish',
       code: 'WEB_PROVIDER_UNAVAILABLE',
       message: () => tinyfishBalanceMessage,
-      expected: 'tinyfishBalance',
+      expected: 'generic',
     },
     {
-      name: 'TinyFish fetch balance unconfirmed',
+      name: 'TinyFish fetch legacy balance message uses generic feedback',
       backendId: 'tinyfish',
       probeKey: 'tinyfish:fetch',
       requestProviderId: 'tinyfish',
@@ -2089,7 +2083,7 @@ invariant('C636', async () => {
       responseProviderId: 'tinyfish',
       code: 'WEB_PROVIDER_UNAVAILABLE',
       message: () => tinyfishBalanceMessage,
-      expected: 'tinyfishBalance',
+      expected: 'generic',
     },
     {
       name: 'Zhihu HTTP 401 stays auth feedback',

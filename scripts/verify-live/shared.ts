@@ -116,6 +116,7 @@ const SYSTEM_ENV_KEYS = Object.freeze([
   'PSModulePath',
   'DSH_E2E_HOST_NODE_OPTIONS',
   'DSH_E2E_NETWORK_FIXTURE',
+  'DSH_E2E_NETWORK_LOG',
 ]);
 
 export function elapsed(started: bigint): number {
@@ -644,7 +645,10 @@ export function envFor(home: string, profile: string): NodeJS.ProcessEnv {
     DSH_HOME: home,
     DSH_PROFILE: profile,
     DSH_PROFILE_DIR: join(home, 'profiles', profile),
-    ...(process.env.DSH_E2E_HOST_NODE_OPTIONS === undefined ? {} : { NODE_OPTIONS: process.env.DSH_E2E_HOST_NODE_OPTIONS }),
+    XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_CACHE_HOME: join(home, '.cache'),
+    XDG_DATA_HOME: join(home, '.local', 'share'),
+    XDG_STATE_HOME: join(home, '.local', 'state'),
   };
 }
 

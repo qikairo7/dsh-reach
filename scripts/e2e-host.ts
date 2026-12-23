@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { artifactDirOf } from './verify-live/shared.ts';
@@ -37,6 +37,10 @@ function runVerify(args: string[], logName: string): number | null {
 export async function startIsolatedHost(): Promise<IsolatedHost> {
   mkdirSync(logDir, { recursive: true });
   const claim = `agent-e2e-${process.pid}`;
+  const home = join(artifactDirOf(claim), 'run', 'home');
+  mkdirSync(join(home, '.config'), { recursive: true });
+  mkdirSync(join(home, 'Documents'), { recursive: true });
+  writeFileSync(join(home, '.config', 'user-dirs.dirs'), 'XDG_DOCUMENTS_DIR="$HOME/Documents"\n', 'utf8');
   const sessionPath = join(artifactDirOf(claim), 'session.json');
   const publicSessionPath = join(outputDir, 'dsh-session.json');
   rmSync(publicSessionPath, { force: true });

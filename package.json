@@ -87,6 +87,7 @@
     "test:oracles": "vitest run e2e/oracles --exclude=**/*.js",
     "bench:relative": "node config/tools.ts run scripts/benchmark-relative",
     "e2e": "node config/tools.ts run scripts/e2e-run",
+    "e2e:sanitize": "node config/tools.ts run scripts/e2e-sanitize",
     "e2e:ci": "node config/tools.ts run scripts/e2e-run --strict-cache --reporter list,junit",
     "e2e:mcp": "node config/tools.ts run scripts/e2e-mcp",
     "e2e:replay": "node config/tools.ts run e2e/replay",
