@@ -286,6 +286,11 @@ test('validates the complete preview before writing any numbered report', (testC
   const next = { key: 'tour', index: 2, body: tour + 'next' };
   const result = { summary, supplements: [second], tour, parts: [next] };
   for (const invalid of [
+    { summary: undefined },
+    { supplements: [{ ...second, body: 42 }] },
+    { supplements: [], parts: [{ ...second, key: 'summary' }] },
+    { supplements: [null] },
+    { parts: [null] },
     { supplements: [second, { ...second, body: summary + '重复卷号' }] },
     { supplements: [{ ...second, index: 3 }] },
     { supplements: [{ ...second, index: '2' }] },
@@ -299,6 +304,10 @@ test('validates the complete preview before writing any numbered report', (testC
     { parts: [{ ...next, body: tour.replace(input.sha, input.base) }] },
   ]) {
     assert.throws(() => writeNativePreviews(out, { ...result, ...invalid }, input), /invalid/iu);
+    assert.deepEqual(readdirSync(out), []);
+  }
+  for (const invalidInput of [null, { ...input, sha: undefined }, { ...input, base: undefined }]) {
+    assert.throws(() => writeNativePreviews(out, result, invalidInput), /invalid/iu);
     assert.deepEqual(readdirSync(out), []);
   }
   writeNativePreviews(out, result, input);

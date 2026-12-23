@@ -348,6 +348,7 @@ function writeLegacyPreviews(outputDirectory, output) {
 }
 
 export function writeNativePreviews(outputDirectory, output, input) {
+  if (typeof input?.base !== 'string' || typeof input.sha !== 'string') throw new Error('Invalid preview revisions');
   if (!output || !Array.isArray(output.parts ?? []) || !Array.isArray(output.supplements ?? [])) {
     throw new Error('Invalid preview volume list');
   }
@@ -375,9 +376,12 @@ export function writeNativePreviews(outputDirectory, output, input) {
     const content = output[key];
     if (key === 'summary' || content !== undefined) add(key, 1, content);
   }
-  for (const part of output.supplements ?? []) add('summary', part.index, part.body);
+  for (const part of output.supplements ?? []) {
+    if (!part) throw new Error('Invalid preview summary volume');
+    add('summary', part.index, part.body);
+  }
   for (const part of output.parts ?? []) {
-    if (!nextIndex.has(part.key) || part.key === 'summary') throw new Error('Invalid preview part without an HTML report');
+    if (!part || !nextIndex.has(part.key) || part.key === 'summary') throw new Error('Invalid preview part without an HTML report');
     add(part.key, part.index, part.body);
   }
   return writeFiles(

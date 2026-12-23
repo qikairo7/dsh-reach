@@ -217,7 +217,10 @@ test('behaviorPage 对照铺满内容宽度并让标题状态同排', () => {
 
 test('behaviorPage 跳过 PR 模板的空场景，保留验收证据和真实填写的未验证项', () => {
   const template = readFileSync(new URL('../../.github/PULL_REQUEST_TEMPLATE.md', import.meta.url), 'utf8').replaceAll('\r', '');
-  const example = '- [未验证] 场景 | 修改前 | 修改后 | 依据';
+  const example = template.match(/^- \[未验证\] .+$/mu)?.[0];
+  assert.ok(example);
+  const spaced = template.replace(example, example.replaceAll(' | ', '  |  '));
+  assert.doesNotMatch(behaviorPage(snapshot({ body: spaced })), /data-behavior-case=/u);
   const empty = behaviorPage(snapshot({ body: template }));
   assert.match(empty, /证据不足/u);
   assert.doesNotMatch(empty, /data-behavior-case=/u);
@@ -393,6 +396,26 @@ test('behaviorPages 在小容量下保留深层文件路径和可以打开的完
   assert.ok(links.length > 0);
   const expected = 'https://github.com/octo/dsh-reach/blob/' + SHA + '/' + path.split('/').map(encodeURIComponent).join('/');
   for (const link of links) assert.equal(new URL(link).href, expected);
+});
+
+test('behaviorPages 超长证据路径只保留一个完整可点击的源码入口', () => {
+  const path = 'src/' + ('#'.repeat(190) + '/').repeat(18) + 'test.ts';
+  const pages = behaviorPages(
+    snapshot({
+      pageBytes: 15_360,
+      local: false,
+      files: [{ filename: path, status: 'modified', additions: 1, deletions: 0 }],
+      total: 1,
+      body: '## 行为对照\n- [真实观察] 验收 | 前 | 后 | A1 `' + path + '`',
+    }),
+  );
+  const html = pages.map(({ body }) => body).join('');
+  assert.deepEqual(
+    hrefs(html).filter((link) => link.includes('/blob/')),
+    ['https://github.com/octo/dsh-reach/blob/' + SHA + '/' + path.replaceAll('#', '%23')],
+  );
+  assert.ok(html.includes('<code>' + path + '</code>'));
+  assert.ok(pages.every(({ body }) => Buffer.byteLength(JSON.stringify(body)) - 2 <= 15_360));
 });
 
 test('behaviorPages 在单条链接也放不下时按序保留整个文件名和源码网址', () => {

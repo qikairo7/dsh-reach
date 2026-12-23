@@ -181,7 +181,7 @@ function createSandbox({
             const payload = JSON.parse(options.input);
             writes.push({ path, payload });
             if (onPut) onPut(writes.length, mutable);
-            return JSON.stringify({ number: writes.length });
+            return 'HTTP/2 201 Created\r\nContent-Type: application/json\r\n\r\n' + JSON.stringify({ number: writes.length });
           }
           assert.equal(args.length, 4);
           assert.equal(options.input, undefined);
@@ -318,6 +318,7 @@ test('workflow fetches complete files, rechecks run and PR before every PUT, and
   assert.equal(sandbox.tempFiles.length, 1);
   assert.equal(sandbox.tempFiles[0].content, STUB_RENDERER);
   assert.equal(sandbox.renderedInputs.length, 1);
+  assert.ok(Number.isSafeInteger(sandbox.renderedInputs[0].startedAt));
   assert.equal(sandbox.renderedInputs[0].base, BASE);
   assert.equal(sandbox.renderedInputs[0].sha, SHA);
   assert.equal(sandbox.renderedInputs[0].runId, RUN_ID);

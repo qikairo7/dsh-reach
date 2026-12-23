@@ -184,8 +184,9 @@ function structuredScenarios(body: string): Scenario[] {
     const match = /^\s*-\s+\[([^\]]+)\]\s*(.*)$/u.exec(line);
     if (!match) continue;
     const status = statusOf(match[1].trim());
-    if (!status || (status === '未验证' && match[2].trim() === '场景 | 修改前 | 修改后 | 依据')) continue;
+    if (!status) continue;
     const parts = match[2].split('|').map((part) => part.trim());
+    if (status === '未验证' && parts.join('|') === '场景|修改前|修改后|依据') continue;
     if (parts.length < 4 || !parts[0] || !parts[2] || !parts[3]) continue;
     scenarios.push({
       scene: parts[0],
@@ -413,10 +414,12 @@ function divideScenario(snapshot: Snapshot, item: ScenarioItem, source: Behavior
       parts,
       (chunk) => draw(chunk.map(renderPart).join(''), heading),
       (part) => {
-        const linked = (text: string) => draw(renderPart({ ...part, text }), heading);
-        if (!part.href || encodedBytes(linked('')) + 6 <= capacity) return textPages(part.text, linked, capacity);
+        const pages = textPages(part.text, (text) => draw(renderPart({ code: part.code, text }), heading), capacity);
+        if (!part.href) return pages;
+        const link = draw(renderPart({ href: part.href, code: false, text: '查看源码' }));
+        if (encodedBytes(link) <= capacity) return [...pages, { body: link }];
         return [
-          ...textPages(part.text, (text) => draw(renderPart({ code: part.code, text }), heading), capacity),
+          ...pages,
           ...textPages(part.href, (text) => draw('<p>源码网址</p><code data-source-url>' + safeUrl(text) + '</code>'), capacity),
         ];
       },

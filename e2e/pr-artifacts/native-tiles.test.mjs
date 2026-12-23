@@ -335,7 +335,8 @@ test('imageTiles decodes both originals before returning a single page', () => {
       () => imageTiles({ before, after, width: 2, height: 2 }, 100_000),
       (error) => {
         assert.equal(error.message, label + '无法解码为完整的 PNG');
-        assert.match(error.cause.message, /unrecognised content at end of stream/u);
+        assert.ok(error.cause instanceof Error && error.cause.message);
+        assert.throws(() => PNG.sync.read(broken), { name: error.cause.name, message: error.cause.message });
         return true;
       },
     );

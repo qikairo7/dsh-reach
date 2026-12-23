@@ -54,7 +54,7 @@ function writeDelay(cause: unknown) {
     if (!Number.isSafeInteger(reset)) return;
     ms = Math.max(ms, reset * 1000 - Date.now());
   }
-  return ms < 15 * 60_000 ? ms : undefined;
+  return ms;
 }
 
 function waitForIndependentChecks() {
@@ -74,6 +74,7 @@ export function render(
   smoke?: () => { label: string; link: string },
   delay: (ms: number) => void = sleep,
 ) {
+  const retryDeadline = (input.startedAt ?? Date.now()) + 14 * 60_000;
   const s = completeSnapshot(input, read);
   const checks = s.local ? { rows: [], complete: false } : readChecks(s, read, wait);
   const ui = smoke?.() ?? { label: '未知', link: '' };
@@ -83,7 +84,7 @@ export function render(
   const sources = plan.tour ? completeSources(s, read) : undefined;
   function waitForWrite(cause?: unknown) {
     const ms = cause === undefined ? 1000 : writeDelay(cause);
-    if (ms === undefined) return false;
+    if (ms === undefined || (cause !== undefined && Date.now() + ms > retryDeadline)) return false;
     delay(ms);
     return true;
   }
@@ -115,7 +116,7 @@ export function render(
       const ceiling = Math.min(previous ?? budget, uploadBytes(key ? 'embedded_html' : 'generic', rejected, s.sha));
       const next = pageSizes.find((size) => size < ceiling && (!key || size >= minimumPageBytes(key)));
       if (!next) return;
-      return key ? layout(Math.min(pageBytes ?? budget, next), { ...htmlLimits, [key]: next }) : layout(next, htmlLimits);
+      return key ? layout(pageBytes, { ...htmlLimits, [key]: next }) : layout(next, htmlLimits);
     }
     return Object.assign(result, { smaller, waitForWrite });
   }

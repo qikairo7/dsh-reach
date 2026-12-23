@@ -176,7 +176,6 @@ function publish(data, beforePut, delay = () => {}) {
               assert.ok(Object.hasOwn(data, endpoint), 'unexpected read ' + endpoint);
               return JSON.stringify(data[endpoint]);
             }
-            assert.equal(args[5], 'PUT');
             assert.deepEqual(Array.from(args).slice(4), ['--method', 'PUT', '--input', '-', '--include']);
             assert.ok(endpoint.startsWith(path + '/artifacts/'));
             const name = decodeURIComponent(endpoint.split('/').at(-1));
@@ -348,6 +347,16 @@ test('reading across 100 checks and jobs keeps the same attempt and rejects dupl
     assert.throws(() => publish(data), /repeated/u);
     first.id = original;
   }
+  for (const duplicate of [false, true]) {
+    const changed = structuredClone(data);
+    const second = changed[checks + '&page=2'];
+    if (duplicate) changed[checks].check_runs[0].id = second.check_runs[0].id;
+    else second.total_count++;
+    await review(changed, /与最新记录不符/u);
+    const { writes } = publish(changed);
+    assert.match(writes.at(-1).body, /^# Review Summary\n\n## 检查不完整\n/u);
+    await review(changed, /检查未完整通过/u);
+  }
 });
 
 test('long review summaries publish every Markdown volume and reject a missing or modified volume', async () => {
@@ -391,7 +400,6 @@ function sizeLimit(limit, attempts, status = 413) {
     attempts.push(item.name);
     if (Buffer.byteLength(item.body) <= limit) return;
     throw Object.assign(new Error('upload rejected'), {
-      cmd: 'gh api -H X-GitHub-Api-Version: 2026-03-10 repos/qikairo7/dsh-reach/pulls/42/artifacts/Code%20Tour --method PUT --input - --include',
       stderr: 'gh: Request rejected (HTTP ' + status + ')\n',
     });
   };
@@ -468,7 +476,12 @@ test('a text report can use a smaller frame than the side-by-side image controls
 });
 
 test('HTTP 413 accounts for JSON escaping and metadata on the wire', async () => {
-  for (const kind of ['patch', 'behavior', 'boundary', 'image']) {
+  for (const [kind, name] of [
+    ['patch', 'Code Tour'],
+    ['behavior', 'Behavior Diff'],
+    ['boundary', 'Behavior Diff'],
+    ['image', 'Visual Diff'],
+  ]) {
     const image = kind === 'image';
     const data = image ? fixture(['src/client/view.ts'], true) : fixture();
     const text = '\\'.repeat(kind === 'boundary' ? 2_100 : 53_000);
@@ -483,7 +496,6 @@ test('HTTP 413 accounts for JSON escaping and metadata on the wire', async () =>
       throw Object.assign(new Error('request too large'), { stderr: 'gh: HTTP 413\n' });
     });
     assert.ok(rejected > 0);
-    const name = image ? 'Visual Diff' : kind === 'patch' ? 'Code Tour' : 'Behavior Diff';
     const pages = writes.filter((item) => item.name.startsWith(name));
     assert.ok(pages.length > 1);
     if (image) {
@@ -502,7 +514,7 @@ test('a tighter image budget accounts for the actual comparison controls and pag
   const attempts = [];
   const limit = 25_000;
   const { writes } = publish(data, sizeLimit(limit, attempts));
-  assert.match(writes.at(-1).body, /^\[dsh-page-bytes\]: #20480$/mu);
+  assert.match(writes.at(-1).body, /^\[dsh-visual-bytes\]: #20480$/mu);
   const pages = writes.filter(({ name }) => name.startsWith('Visual Diff'));
   assert.ok(attempts.length > writes.length);
   assert.ok(pages.length > 1);
@@ -622,6 +634,52 @@ test('a Markdown rejection preserves accepted HTML and its links without new wri
   assert.equal((await review(data)).artifacts.length, writes.length);
 });
 
+test('a smaller Code Tour does not split a summary that the server accepts', async () => {
+  for (const limit of [undefined, 40_000]) {
+    const data = fixture();
+    data[path].body += '\n## 未测范围\n' + '🌔'.repeat(18_000) + '最后一项';
+    data[path + '/files?per_page=100&page=1'][0].patch = '@@ -1,2 +1 @@\n-a\n-b\n+' + '雪'.repeat(12_000);
+    const { writes } = publish(data, (item, input) => {
+      const max = item.name.startsWith('Code Tour') ? 9_216 : item.type === 'generic' ? limit : undefined;
+      if (max !== undefined && Buffer.byteLength(input) > max) throw Object.assign(new Error('too large'), { stderr: 'gh: HTTP 413\n' });
+    });
+    const summary = writes.filter((item) => item.type === 'generic');
+    const tour = writes.filter((item) => item.name.startsWith('Code Tour'));
+    assert.ok(tour.length > 1);
+    assert.equal(
+      tour
+        .map((item) => item.body)
+        .join('')
+        .split('雪').length - 1,
+      12_000,
+    );
+    assert.equal(
+      summary
+        .map((item) => item.body)
+        .join('')
+        .split('🌔').length - 1,
+      18_000,
+    );
+    const main = writes.at(-1);
+    assert.match(main.body, /^\[dsh-tour-bytes\]: #\d+$/mu);
+    if (limit === undefined) {
+      assert.equal(summary.length, 1);
+      assert.doesNotMatch(main.body, /^\[dsh-page-bytes\]/mu);
+    } else {
+      assert.ok(summary.length > 1 && summary.length < 6);
+      assert.match(main.body, /^\[dsh-page-bytes\]: #59375$/mu);
+      assert.ok(summary.every(({ body, type }) => Buffer.byteLength(JSON.stringify({ type, body, commit_oid: sha })) <= limit));
+    }
+    assert.equal((await review(data)).artifacts.length, writes.length);
+    const changed = main.body.replace(/\[dsh-tour-bytes\]: #\d+/u, '[dsh-tour-bytes]: #1');
+    assert.notEqual(changed, main.body);
+    main.body = changed;
+    data[detail(main.number)].artifact.body = changed;
+    data[detail(main.number)].versions[0].body = changed;
+    await review(data, /无法核对分卷容量/u);
+  }
+});
+
 test('a server that refuses every size cannot produce an incomplete success', () => {
   const data = fixture(['README.md']);
   data[path].body += '\n## 未测范围\n' + '超长'.repeat(90000);
@@ -635,12 +693,16 @@ test('rejects a forged volume size even if the list and detail agree', async () 
   data[path].body += '\n## 未测范围\n' + '证据'.repeat(45000);
   const { writes } = publish(data, sizeLimit(155000, []));
   const item = writes.at(-1);
-  const changed = item.body.replace(/\[dsh-page-bytes\]: #\d+/u, '[dsh-page-bytes]: #1');
-  assert.notEqual(item.body, changed);
-  item.body = changed;
-  data[detail(item.number)].artifact.body = changed;
-  data[detail(item.number)].versions[0].body = changed;
-  await review(data, /无法核对分卷容量/u);
+  const original = item.body;
+  const marker = /\[dsh-page-bytes\]: #\d+/u;
+  for (const replacement of ['[dsh-page-bytes]: #1', '$&\n$&', '$&\n[dsh-unknown-bytes]: #950000']) {
+    const changed = original.replace(marker, replacement);
+    assert.notEqual(original, changed);
+    item.body = changed;
+    data[detail(item.number)].artifact.body = changed;
+    data[detail(item.number)].versions[0].body = changed;
+    await review(data, /无法核对分卷容量/u);
+  }
 });
 
 test('validation of a different field or multiple errors never triggers a retry', () => {
@@ -709,6 +771,38 @@ test('a changed pull while throttled prevents the next write', () => {
     /unexpected skip/u,
   );
   assert.deepEqual(attempts, ['Behavior Diff']);
+});
+
+test('a late or repeated 429 must leave time for the report job to finish', (t) => {
+  const start = Date.now();
+  let now = start;
+  t.mock.method(Date, 'now', () => now);
+  for (const [elapsed, headers, expected] of [
+    [0, 'Retry-After: 500', [500_000]],
+    [820_000, 'Retry-After: 45', []],
+    [0, 'Retry-After: 1\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: ' + Math.ceil(start / 1000 + 880), []],
+  ]) {
+    now = start;
+    const waits = [];
+    let attempts = 0;
+    assert.throws(
+      () =>
+        publish(
+          fixture(),
+          () => {
+            if (attempts++ === 0) now += elapsed;
+            throw throttled(headers);
+          },
+          (ms) => {
+            waits.push(ms);
+            now += ms;
+          },
+        ),
+      /write refused/u,
+    );
+    assert.deepEqual(waits, expected);
+    assert.equal(attempts, expected.length + 1);
+  }
 });
 
 test('only a bounded delay from a 429 response header authorizes another upload attempt', () => {

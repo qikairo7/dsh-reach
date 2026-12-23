@@ -50,6 +50,7 @@ type PullFile = {
 };
 
 type RenderInput = {
+  startedAt: number;
   title: string;
   body: string;
   target: string;
@@ -85,6 +86,7 @@ type Renderer = (
 
 const childProcess: typeof import('node:child_process') = require('node:child_process');
 const fileSystem: typeof import('node:fs') = require('node:fs');
+const startedAt = Date.now();
 const env = process.env;
 const eventPath = env.GITHUB_EVENT_PATH;
 const repo = env.GITHUB_REPOSITORY;
@@ -442,6 +444,7 @@ function readEvidence(path: string) {
 
 const rendered = render(
   {
+    startedAt,
     repo,
     number,
     sha,

@@ -89,6 +89,12 @@ export function reviewSections(
     const href = links.get(name);
     return href ? '[' + name + '](' + href + ')' : name;
   });
+  const limits = [
+    ...(s.pageBytes ? ['[dsh-page-bytes]: #' + s.pageBytes] : []),
+    ...Object.entries(s.htmlLimits ?? {})
+      .sort()
+      .map(([kind, limit]) => '[dsh-' + kind + '-bytes]: #' + limit),
+  ];
   const header = [
     '# Review Summary',
     '',
@@ -117,15 +123,7 @@ export function reviewSections(
     '',
     '- 基线 ' + s.base + ' → 提交 ' + s.sha,
     '',
-    ...(s.pageBytes
-      ? [
-          '[dsh-page-bytes]: #' + s.pageBytes,
-          ...Object.entries(s.htmlLimits ?? {})
-            .sort()
-            .map(([kind, limit]) => '[dsh-' + kind + '-bytes]: #' + limit),
-          '',
-        ]
-      : []),
+    ...(limits.length ? [...limits, ''] : []),
     '本次产物 · ' + names.join(' · '),
     '',
   ];

@@ -203,7 +203,9 @@ export function checkPull(pull: unknown, readIssue: (number: number) => unknown)
     const info = spawnSync('git', ['cat-file', '-s', object], { encoding: 'utf8' });
     assert(info.status === 0, message);
     const size = Number(info.stdout.trim());
-    assert(Number.isSafeInteger(size) && size > 0 && size <= 100 * 1024 * 1024, message);
+    assert(Number.isSafeInteger(size) && size >= 0, message);
+    assert(size > 0, '截图文件为空，请重新保存 PNG 截图 ' + path);
+    assert(size <= 100 * 1024 * 1024, '截图超过 100 MiB，请用无损压缩保存 PNG 截图 ' + path);
     const blob = spawnSync('git', ['cat-file', 'blob', object], { maxBuffer: size + 1 });
     assert(blob.status === 0 && blob.stdout.length === size, message);
     return blob.stdout;

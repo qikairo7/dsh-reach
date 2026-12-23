@@ -41,11 +41,16 @@ test('a PR includes both rename paths and deletions but excludes changes confine
   const root = mkdtempSync(join(tmpdir(), 'pr-paths-'));
   const cwd = join(root, 'repo');
   const hooks = join(root, 'empty');
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: join(root, 'gitconfig'),
+    GIT_TEMPLATE_DIR: hooks,
+  };
   const git = (...args: string[]) =>
     execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'core.hooksPath=' + hooks, ...args], {
       cwd,
-      env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'gitconfig'), GIT_TEMPLATE_DIR: hooks },
+      env,
       encoding: 'utf8',
     }).trim();
   try {
@@ -75,6 +80,7 @@ test('a PR includes both rename paths and deletions but excludes changes confine
     git('commit', '-qm', 'previous screenshot');
     const previous = git('rev-parse', 'HEAD');
     rmSync(deletedPath);
+    writeFileSync(join(cwd, 'assets', 'acceptance', '17-empty.png'), '');
     mkdirSync(join(cwd, 'src', 'client'), { recursive: true });
     writeFileSync(join(cwd, 'src', 'client', 'style.ts'), 'export {};');
     const labels = ['变更前', '变更后'];
@@ -113,15 +119,20 @@ test('a PR includes both rename paths and deletions but excludes changes confine
     const duplicate = inspect(body.replace('17-1.png', '17-same.png'));
     expect(duplicate.status).toBe(1);
     expect(duplicate.stderr).toContain('变更前后截图内容相同');
+    expect(changedPaths(previous, head, cwd)).toContain('assets/acceptance/17-deleted.png');
     const missing = inspect(body.replace('17-1.png', '17-deleted.png'));
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain('截图须为可从仓库读取的 Git 文件');
     expect(missing.stderr).toContain('assets/acceptance/17-deleted.png');
     expect(missing.stderr).not.toContain('fatal:');
+    const empty = inspect(body.replace('17-0.png', '17-empty.png'));
+    expect(empty.status).toBe(1);
+    expect(empty.stderr).toContain('截图文件为空');
+    expect(empty.stderr).toContain('assets/acceptance/17-empty.png');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 15000);
+}, 30_000);
 
 test('one open same-repository issue and all of its criteria are required', () => {
   expect(issueNumber(pull)).toBe(17);

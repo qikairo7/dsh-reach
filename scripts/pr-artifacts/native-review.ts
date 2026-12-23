@@ -179,19 +179,19 @@ export function expectedArtifacts(info: Current, read: ReadApi, summary: string,
     files.push(...response.map(file));
   }
   const checks = verifyReceipt(info, read, summary);
-  const capacity = /^\[dsh-page-bytes\]: #(\d+)$/mu.exec(summary);
-  const pageBytes = capacity ? Number(capacity[1]) : undefined;
-  assert(pageBytes === undefined || (pageBytes < budget && pageSizes.includes(pageBytes)), '无法核对分卷容量');
   const keys: PageKey[] = ['visual', 'behavior', 'tour', 'collision'];
   const htmlLimits: Snapshot['htmlLimits'] = {};
-  for (const key of keys) {
-    const match = new RegExp('^\\[dsh-' + key + '-bytes\\]: #(\\d+)$', 'mu').exec(summary);
-    if (!match) continue;
-    const size = Number(match[1]);
-    assert(
-      pageBytes !== undefined && size >= pageBytes && size >= minimumPageBytes(key) && size < budget && pageSizes.includes(size),
-      '无法核对分卷容量',
-    );
+  let pageBytes: number | undefined;
+  for (const [, name, value] of summary.matchAll(/^\[dsh-([\w-]+)-bytes\]: #(.*)$/gmu)) {
+    const size = Number(value);
+    assert(String(size) === value && size < budget && pageSizes.includes(size), '无法核对分卷容量');
+    if (name === 'page') {
+      assert(pageBytes === undefined, '无法核对分卷容量');
+      pageBytes = size;
+      continue;
+    }
+    const key = keys.find((kind) => kind === name);
+    assert(key && htmlLimits[key] === undefined && size >= minimumPageBytes(key), '无法核对分卷容量');
     htmlLimits[key] = size;
   }
   const s = completeSnapshot({ ...info, files, checks, conclusion: 'success', pageBytes, htmlLimits }, read);

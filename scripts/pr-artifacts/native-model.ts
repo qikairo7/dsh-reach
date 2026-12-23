@@ -24,6 +24,7 @@ export interface Snapshot {
   checks: string;
   conclusion: string;
   local?: boolean;
+  startedAt?: number;
   pageBytes?: number;
   htmlLimits?: Partial<Record<keyof typeof pageNames, number>>;
 }

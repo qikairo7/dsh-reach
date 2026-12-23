@@ -56,6 +56,32 @@ body {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+@media (forced-colors: active) {
+  :root {
+    --fg: CanvasText;
+    --muted: CanvasText;
+    --bg: Canvas;
+    --page: Canvas;
+    --card: Canvas;
+    --subtle: Canvas;
+    --inset: Canvas;
+    --line: CanvasText;
+    --line-subtle: CanvasText;
+    --divider: CanvasText;
+    --accent: Highlight;
+    --success: CanvasText;
+    --danger: CanvasText;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation: none !important;
+    transition: none !important;
+  }
+}
 `;
 
 const COMMON_CSS =
@@ -251,32 +277,6 @@ tr:last-child td {
   }
   .report {
     padding: 12px;
-  }
-}
-@media (forced-colors: active) {
-  :root {
-    --fg: CanvasText;
-    --muted: CanvasText;
-    --bg: Canvas;
-    --page: Canvas;
-    --card: Canvas;
-    --subtle: Canvas;
-    --inset: Canvas;
-    --line: CanvasText;
-    --line-subtle: CanvasText;
-    --divider: CanvasText;
-    --accent: Highlight;
-    --success: CanvasText;
-    --danger: CanvasText;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    animation: none !important;
-    transition: none !important;
   }
 }
 `;
@@ -783,9 +783,25 @@ ${VISUAL_MODES}
 
 const VISUAL_STYLES = (COMMON_CSS + VISUAL_CSS).replace(/\n[ \t]*/gu, ' ');
 
-const TILE_STYLES = (
+function compactStyles(css: string): string {
+  return css
+    .replace(/\s*([{};,])\s*/gu, '$1')
+    .replace(/: +/gu, ':')
+    .replace(/;\}/gu, '}')
+    .replace(/\n[ \t]*/gu, ' ')
+    .trim();
+}
+
+function tileStyles(css: string): string {
+  const used = css.replace(/(--[a-z-]+):[^;{}]+;/gu, (declaration: string, name: string) =>
+    css.includes('var(' + name) ? declaration : '',
+  );
+  return compactStyles(used);
+}
+
+const TILE_STYLES = tileStyles(
   THEME_CSS +
-  `
+    `
 .vd-shell{max-width:960px;margin:auto}
 .vd-root{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:12px}
 .vd-state{position:absolute;width:1px;height:1px;opacity:0}
@@ -805,33 +821,35 @@ table{width:100%;table-layout:fixed;text-align:left}
 th{width:110px}
 @media(forced-colors:active){.vd-seg-btn,.vd-pane img{forced-color-adjust:none}.vd-range{accent-color:Highlight}}
 ` +
-  VISUAL_STATES +
-  VISUAL_PANES +
-  VISUAL_MODES
-)
-  .replace(/\s*([{};,])\s*/gu, '$1')
-  .replace(/\n[ \t]*/gu, ' ');
+    VISUAL_STATES +
+    VISUAL_PANES +
+    VISUAL_MODES,
+);
 
 const VISUAL_SCRIPT = `
 (() => {
-  const field = id => document.getElementById('vd-' + id);
-  const range = field('range'), style = field('stage').style;
+  const [form, stage, range, split, rest, onion] =
+    ['form', 'stage', 'range', 'split-value', 'split-rest', 'onion-value'].map(id => document.getElementById('vd-' + id));
+  if (!form || !stage || !range || !split || !rest || !onion) return;
+  const style = stage.style;
   const paint = () => {
     const value = range.valueAsNumber, percent = value + '%';
     style.setProperty('--split', percent);
     style.setProperty('--split-ratio', value / 100);
     style.setProperty('--onion', value / 100);
     range.setAttribute('aria-valuetext', percent);
-    field('split-value').textContent = percent;
-    field('split-rest').textContent = (100 - value) + '%';
-    field('onion-value').textContent = percent;
+    split.textContent = percent;
+    rest.textContent = (100 - value) + '%';
+    onion.textContent = percent;
   };
   range.disabled = false;
   range.addEventListener('input', paint);
-  field('form').addEventListener('reset', () => requestAnimationFrame(paint));
+  form.addEventListener('reset', () => requestAnimationFrame(paint));
   paint();
 })();
-`;
+`
+  .trim()
+  .replace(/\n[ \t]*/gu, ' ');
 
 export function escapeHtml(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -945,9 +963,11 @@ function pageHeader(s: Snapshot, kind: PageName, heading: string, intro: string)
 </header>`;
 }
 
-const CONTINUATION_CSS =
+const COMPACT_CONTINUATION_BYTES = 32_768;
+const COMPACT_VISUAL_BYTES = 24_576;
+const CONTINUATION_CSS = compactStyles(
   THEME_CSS +
-  `
+    `
 .page-main{max-width:1200px;margin:auto}
 header,.panel{padding:12px;margin:0 0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
 h1,h2,p{margin:4px 0}h1{font-size:20px;font-weight:600}
@@ -955,7 +975,8 @@ h2{font-size:16px}a{color:var(--link)}.muted,.source,details{color:var(--muted)}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 summary{cursor:pointer}pre,code,.revision{font-family:var(--font-mono)}
 .skip-link:not(:focus){position:absolute;clip-path:inset(100%)}
-`;
+`,
+);
 
 export function page(
   s: Snapshot & { continuation?: boolean },
@@ -969,7 +990,7 @@ export function page(
   const links = linksFor(s);
   const shells: Partial<Record<PageName, string>> = { 'Code Tour': 'tour', 'Visual Diff': 'vd-shell' };
   const shell = shells[kind] ?? 'report';
-  const compact = s.continuation && s.pageBytes !== undefined && s.pageBytes < 32_768;
+  const compact = s.continuation && s.pageBytes !== undefined && s.pageBytes < COMPACT_CONTINUATION_BYTES;
   let header = '';
   if (compact) {
     const origin = s.local ? '本地预览' : activeLink(`PR #${s.number}`, links.pull);
@@ -978,7 +999,7 @@ export function page(
   const local = s.local === true ? 'true' : 'false';
   let styles = kind === 'Visual Diff' ? VISUAL_STYLES : BASE_CSS;
   if (compact) styles = CONTINUATION_CSS;
-  const tile = kind === 'Visual Diff' && s.pageBytes !== undefined && s.pageBytes < 24_576;
+  const tile = kind === 'Visual Diff' && s.pageBytes !== undefined && s.pageBytes < COMPACT_VISUAL_BYTES;
   const pageTitle = s.local === true || tile || compact ? kind : `${kind} · PR #${s.number} · ${s.title}`;
   return `<!doctype html>
 <html lang="zh-CN">

@@ -153,13 +153,16 @@ export function imageTiles(images: Images, maxBytes: number): Tile[] {
     return [{ ...full, width: beforeDimensions.width, height: beforeDimensions.height, x: 0, y: 0 }];
   }
   const tiles: Tile[] = [];
+  const maxWidthToHeight = 1.5;
+  const minimumBandHeight = 32;
+  const bandPageLimit = 2;
   function divide(x: number, y: number, width: number, height: number, pair = encodeRegion(before, after, x, y, width, height)) {
     if (fits(pair, maxBytes)) {
       tiles.push({ ...pair, x, y, width, height });
       return;
     }
     if (width === 1 && height === 1) throw new Error('图片预算不足以容纳任何分片');
-    if (width > height * 1.5 || height === 1) {
+    if (width > height * maxWidthToHeight || height === 1) {
       const left = Math.floor(width / 2);
       divide(x, y, left, height);
       divide(x + left, y, width - left, height);
@@ -169,8 +172,7 @@ export function imageTiles(images: Images, maxBytes: number): Tile[] {
       divide(x, y + top, width, height - top);
     }
   }
-  const minimumBand = 32;
-  if (images.height >= minimumBand && !fits(full, maxBytes * 2)) {
+  if (images.height >= minimumBandHeight && !fits(full, maxBytes * bandPageLimit)) {
     divide(0, 0, images.width, images.height, full);
     return tiles.sort((a, b) => a.y - b.y || a.x - b.x);
   }

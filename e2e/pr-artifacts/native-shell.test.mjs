@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 import { PNG } from 'pngjs';
 import { escapeHtml, page, visualPage } from '../../scripts/pr-artifacts/native-shell.ts';
 
@@ -300,6 +301,40 @@ test('visualPage 提供浅深色、强制色彩、减少动效、可见焦点、
   assert.match(html, /\.vd-revs\s*\{[^}]*overflow-wrap:\s*anywhere/u);
   assert.match(html, /\.meta-details > summary\s*\{[^}]*padding:\s*10px 14px/u);
   assert.doesNotMatch(html, /text-overflow|line-clamp|\stitle="/iu);
+});
+
+test('小容量图像与文本续卷保留系统色和减少动效规则', () => {
+  const compact = snapshot({ pageBytes: 7168, continuation: true });
+  const pages = [
+    visualPage(snapshot({ pageBytes: 15360 }), images()),
+    ...['Behavior Diff', 'Code Tour', 'PR Collision Detector'].map((kind) => page(compact, kind, '标题', '依据', '<p>末行</p>')),
+  ];
+  for (const html of pages) {
+    assert.match(html, /@media\s*\(forced-colors:\s*active\)\s*\{\s*:root\s*\{[^}]*--fg:\s*CanvasText[^}]*--accent:\s*Highlight/u);
+    assert.match(html, /@media\s*\(prefers-reduced-motion:\s*reduce\)[^}]+animation:\s*none !important[^}]+transition:\s*none !important/u);
+  }
+});
+
+test('视觉对照缺少任一联动控件时仍可使用静态页面', () => {
+  const html = visualPage(snapshot({ pageBytes: 15360 }), images());
+  const script = /<script>([\s\S]*?)<\/script>/u.exec(html)?.[1];
+  assert.ok(script);
+  for (const missing of [undefined, 'form', 'stage', 'range', 'split-value', 'split-rest', 'onion-value']) {
+    const range = { disabled: true, valueAsNumber: 32, addEventListener() {}, setAttribute() {} };
+    const fields = {
+      form: { addEventListener() {} },
+      stage: { style: { setProperty() {} } },
+      range,
+      'split-value': {},
+      'split-rest': {},
+      'onion-value': {},
+    };
+    const document = { getElementById: (id) => (id === 'vd-' + missing ? null : fields[id.slice(3)]) };
+    runInNewContext(script, { document });
+    assert.equal(range.disabled, missing !== undefined);
+    if (missing === undefined) assert.equal(fields['split-rest'].textContent, '68%');
+    else assert.ok(html.includes('id="vd-' + missing + '"'));
+  }
 });
 
 test('visualPage 仅在分割时裁剪旧图，并排时旧图在左，叠加时新图在上', () => {

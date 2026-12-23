@@ -525,6 +525,7 @@ function checkReportScript(script: string): Script {
   const trustedBindings = new Set([
     'childProcess',
     'fileSystem',
+    'startedAt',
     'env',
     'eventPath',
     'repo',
@@ -548,6 +549,7 @@ function checkReportScript(script: string): Script {
   let argsPushes = 0;
   let exitCalls = 0;
   let renderCalls = 0;
+  let clockReads = 0;
   let apiWrappers = 0;
   walk(parsed.program, (node, ancestors) => {
     const syntax = node as unknown as SyntaxNode;
@@ -610,6 +612,15 @@ function checkReportScript(script: string): Script {
     const [first, second, third] = args;
     const name = syntaxName(callee);
     const property = callee.type === 'MemberExpression' && callee.computed !== true ? syntaxName(callee.property) : undefined;
+    if (syntaxMemberPath(callee) === 'Date.now') {
+      const parent = ancestors.at(-1);
+      assert.equal(parent?.type, 'VariableDeclarator');
+      assert.equal(parent.id.type, 'Identifier');
+      assert.equal(parent.id.name, 'startedAt');
+      assert.equal(args.length, 0);
+      clockReads += 1;
+      return;
+    }
     if (name === 'require') {
       const parent = ancestors.at(-1) as unknown as SyntaxNode | undefined;
       const declarator = parent?.type === 'VariableDeclarator' ? parent : undefined;
@@ -720,6 +731,7 @@ function checkReportScript(script: string): Script {
       assert.equal(syntaxName(args[4]), 'uiSmokeStatus');
       const input = syntaxObjectProperties(first);
       if (input === undefined) throw new Error('pr-artifacts.yml render input must be an object');
+      assert.equal(syntaxName(input.get('startedAt')), 'startedAt');
       assert.deepEqual([...input.keys()].sort(), [
         'attempt',
         'base',
@@ -731,6 +743,7 @@ function checkReportScript(script: string): Script {
         'repo',
         'runId',
         'sha',
+        'startedAt',
         'target',
         'title',
         'total',
@@ -761,6 +774,7 @@ function checkReportScript(script: string): Script {
   assert.equal(argsPushes, 1, 'report must set fixed gh PUT flags once');
   assert.equal(exitCalls, 1, 'report must exit only through the skip helper');
   assert.equal(renderCalls, 1, 'report must render the pages once');
+  assert.equal(clockReads, 1, 'report must read its start time once');
   assert.equal(apiWrappers, 1, 'report must publish through one checked wrapper');
   assert.deepEqual(endpoints, [
     ['actions/runs/${id}/attempts/${attempt}/jobs?per_page=100${suffix}', 1],
@@ -798,6 +812,7 @@ const reportMocks = new Script(`
   const requests = [];
   const tempFiles = [];
   const renderedInputs = [];
+  Date.now = () => 1_800_000_000_000;
   const rendererPath = '/tmp/pr-artifacts-test/pr-artifacts-renderer-4242.cjs';
   const filesPath = 'repos/example/project/pulls/23/files?per_page=100&page=1';
   let puts = 0;
@@ -1032,6 +1047,7 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
     );
     assert.equal(state.renderedInputs.length, 1);
     assert.deepEqual(state.renderedInputs[0], {
+      startedAt: 1_800_000_000_000,
       repo: 'example/project',
       number: 23,
       sha,
@@ -2925,6 +2941,10 @@ const CASES: Case[] = [
           'fileSystem.writeFileSync("/tmp/arbitrary.mjs", rendererSource, "utf8");',
         ],
         ['const rendered = render({', 'const rendered = require("./pr.js").render({'],
+        ['const startedAt = Date.now();', 'const startedAt = 0;'],
+        ['const startedAt = Date.now();', 'const startedAt = Date.now(env.GH_TOKEN);'],
+        ['const startedAt = Date.now();', 'const startedAt = Date.now(); Date.now();'],
+        ['const rendered = render({\n           startedAt,', 'const rendered = render({\n           startedAt: env.GH_TOKEN,'],
         ['result.smaller(error.rejected, error.cause)', 'result.smaller(env.GH_TOKEN, error.cause)'],
         ['result.smaller(error.rejected, error.cause)', 'result.smaller(error.rejected, env)'],
         ['type: "generic"', 'type: "embedded_html"'],
@@ -2989,6 +3009,7 @@ const CASES: Case[] = [
       );
       assert.equal(success.rendered.length, 1);
       assert.deepEqual(success.rendered[0], {
+        startedAt: 1_800_000_000_000,
         repo: 'example/project',
         number: 23,
         sha: 'a'.repeat(40),

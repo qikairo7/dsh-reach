@@ -711,6 +711,17 @@ test('readImages rejects arbitrary URLs, other revisions, unsupported paths and 
   }
 });
 
+test('readImages rejects changed branding assets declared as desktop evidence before reading them', () => {
+  for (const filename of ['assets/icon.png', 'assets/wordmark.png', 'assets/wordmark-light.png']) {
+    const input = imageSnapshot();
+    input.files[0].filename = filename;
+    input.body = input.body.replace(BEFORE_PATH, filename);
+    const reads = [];
+    assert.throws(() => readImages(input, (path) => reads.push(path)), /无法读取截图/u);
+    assert.deepEqual(reads, []);
+  }
+});
+
 test('readImages rejects identical content and mismatched desktop dimensions', () => {
   const beforeData = png(1024, 600, 20, 40, 60);
   assert.throws(() => readImages(imageSnapshot(), imageRead(beforeData, beforeData).read), /无法读取截图/u);
