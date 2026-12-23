@@ -1,16 +1,72 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { createInvariantRegistry, equal, ok, runChecks } from '../../scripts/gates-lib.ts';
-import type { FetchScore } from '../quality/fetch-cases.ts';
-import type { Observation } from '../quality/measure.ts';
-import { percentile, qualityReport, type QualityRow } from '../quality/report.ts';
 import { searchCases } from '../quality/search-cases.ts';
-import type { SearchScore } from '../quality/search-score.ts';
 
 interface Table {
   readonly headers: readonly string[];
   readonly rows: readonly (readonly string[])[];
 }
 
-const searchScore = (overrides: Partial<SearchScore> = {}): SearchScore => ({
+interface SearchScoreJson {
+  readonly top1Official: boolean;
+  readonly top3Useful: boolean;
+  readonly results: number;
+  readonly relevant: number;
+  readonly duplicates: number;
+  readonly noise: number;
+  readonly offSite: number;
+  readonly dated: number;
+  readonly outOfDate: number;
+  readonly unknownDate: number;
+  readonly characters: number;
+  readonly evidenceIndex: number | null;
+}
+
+interface FetchScoreJson {
+  readonly usable: boolean;
+  readonly matchedTerms: number;
+  readonly termCount: number;
+  readonly features: readonly string[];
+  readonly truncated: boolean;
+  readonly characters: number;
+  readonly shell: boolean;
+  readonly blocked: boolean;
+}
+
+interface ObservationJson {
+  readonly ms: number;
+  readonly requests: number;
+  readonly services: readonly string[];
+  readonly failure?: string;
+  readonly status?: number;
+  readonly usage?: readonly { readonly credits: number; readonly paid?: boolean }[];
+  readonly credits?: number;
+  readonly paid?: boolean;
+}
+
+interface RowJson {
+  readonly route: string;
+  readonly id: string;
+  readonly category?: string;
+  readonly task: 'search' | 'fetch' | 'citation';
+  readonly state: 'observed' | 'failed' | 'unsupported' | 'unavailable' | 'no-candidate';
+  readonly observation?: ObservationJson;
+  readonly search?: SearchScoreJson;
+  readonly fetch?: FetchScoreJson;
+  readonly sameSource?: boolean;
+  readonly expectedFeatures?: readonly string[];
+}
+
+interface FixtureRun {
+  readonly report: string;
+}
+
+const repositoryRoot = resolve(import.meta.dirname, '..', '..');
+
+const searchScore = (overrides: Partial<SearchScoreJson> = {}): SearchScoreJson => ({
   top1Official: false,
   top3Useful: false,
   results: 0,
@@ -26,7 +82,7 @@ const searchScore = (overrides: Partial<SearchScore> = {}): SearchScore => ({
   ...overrides,
 });
 
-const fetchScore = (overrides: Partial<FetchScore> = {}): FetchScore => ({
+const fetchScore = (overrides: Partial<FetchScoreJson> = {}): FetchScoreJson => ({
   usable: false,
   matchedTerms: 0,
   termCount: 0,
@@ -38,17 +94,71 @@ const fetchScore = (overrides: Partial<FetchScore> = {}): FetchScore => ({
   ...overrides,
 });
 
-const observation = (overrides: Partial<Observation> = {}): Observation => ({
+const observation = (overrides: Partial<ObservationJson> = {}): ObservationJson => ({
   ms: 100,
   requests: 1,
   services: ['alpha'],
   ...overrides,
 });
 
-const row = (overrides: Partial<QualityRow> & Pick<QualityRow, 'route' | 'id' | 'task' | 'state'>): QualityRow => ({
+const row = (overrides: Partial<RowJson> & Pick<RowJson, 'route' | 'id' | 'task' | 'state'>): RowJson => ({
   category: 'fixture',
   ...overrides,
 });
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, item) =>
+    isRecord(item) ? Object.fromEntries(Object.entries(item).sort(([left], [right]) => left.localeCompare(right))) : item,
+  );
+}
+
+function runLive(arguments_: readonly string[]) {
+  const env: NodeJS.ProcessEnv = { NODE_ENV: 'test' };
+  if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
+  const result = spawnSync(
+    process.execPath,
+    ['--import', 'tsx', '--import', './e2e/lib/offline-guard.ts', 'e2e/quality/live.ts', ...arguments_],
+    { cwd: repositoryRoot, encoding: 'utf8', env },
+  );
+  if (result.error !== undefined) throw result.error;
+  return result;
+}
+
+function output(result: ReturnType<typeof runLive>): string {
+  return `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+}
+
+function runReport(name: string, rows: readonly RowJson[]): FixtureRun {
+  const root = mkdtempSync(join(tmpdir(), 'quality-report-fixture-'));
+  try {
+    const fixturePath = join(root, 'fixture.json');
+    const out = join(root, 'output');
+    writeFileSync(fixturePath, JSON.stringify({ rows }));
+    const result = runLive(['--fixture', fixturePath, '--out', out]);
+    const text = output(result);
+    equal(result.status, 0, `${name} exits 0: ${text}`);
+    ok(!text.includes('WEB_OFFLINE_BLOCKED'), `${name} attempts no network request`);
+    const observations = readFileSync(join(out, 'observations.jsonl'), 'utf8')
+      .split('\n')
+      .filter((line) => line.length > 0)
+      .map((line) => {
+        const parsed: unknown = JSON.parse(line);
+        if (!isRecord(parsed)) throw new Error(`${name} observation line must be a JSON object`);
+        return parsed;
+      });
+    equal(observations.length, rows.length, `${name} records one observation per fixture row`);
+    for (const [index, recorded] of rows.entries()) {
+      equal(canonical(observations[index]), canonical(recorded), `${name} observation ${index + 1} reaches the report input unchanged`);
+    }
+    return { report: readFileSync(join(out, 'report.md'), 'utf8') };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
 
 function parseTable(report: string, heading: string): Table {
   const lines = report.split('\n');
@@ -94,11 +204,7 @@ function findColumn(table: Table, column: string): number {
 const { invariant, asEntries } = createInvariantRegistry();
 
 invariant('quality:report-percentiles-and-overview-denominators', () => {
-  equal(percentile([], 0.5), undefined, 'no samples yields undefined percentile');
-  equal(percentile([40, 10, 30, 20], 0.5), 20, 'nearest-rank p50');
-  equal(percentile([40, 10, 30, 20], 0.95), 40, 'nearest-rank p95');
-
-  const rows: QualityRow[] = [
+  const rows: RowJson[] = [
     row({
       route: 'alpha',
       task: 'search',
@@ -153,8 +259,18 @@ invariant('quality:report-percentiles-and-overview-denominators', () => {
     }),
     row({ route: 'beta', task: 'fetch', id: 'f2', state: 'no-candidate' }),
     row({ route: 'gamma', task: 'fetch', id: 'f3', state: 'unsupported' }),
+    ...[40, 10, 30, 20].map((ms, index) =>
+      row({
+        route: 'rank',
+        task: 'search',
+        id: `r${index + 1}`,
+        state: 'observed',
+        observation: observation({ ms }),
+        search: searchScore({ top3Useful: true }),
+      }),
+    ),
   ];
-  const report = qualityReport(rows);
+  const report = runReport('overview denominators and nearest-rank latency', rows).report;
   const overview = parseTable(report, '## 总览');
   equal(cell(overview, 'alpha', '搜索', '样本'), '8', 'eight samples');
   equal(cell(overview, 'alpha', '搜索', '有效'), '2', 'two useful');
@@ -178,10 +294,17 @@ invariant('quality:report-percentiles-and-overview-denominators', () => {
   equal(cell(overview, 'gamma', '正文', '适用'), '0', 'unsupported only route has zero applicable');
   equal(cell(overview, 'gamma', '正文', '适用成功率'), '—', 'no applicable yields dash');
   equal(cell(overview, 'gamma', '正文', '已发起成功率'), '—', 'no initiated yields dash');
+  const latency = parseTable(report, '## 延迟、请求与成本');
+  equal(cell(latency, 'gamma', '正文', '延迟样本'), '0', 'no samples yields no latency sample');
+  equal(cell(latency, 'gamma', '正文', 'P50 ms'), '—', 'no samples yields undefined p50 rendered as dash');
+  equal(cell(latency, 'gamma', '正文', 'P95 ms'), '—', 'no samples yields undefined p95 rendered as dash');
+  equal(cell(latency, 'rank', '搜索', '延迟样本'), '4', 'four latency samples');
+  equal(cell(latency, 'rank', '搜索', 'P50 ms'), '20', 'nearest-rank p50');
+  equal(cell(latency, 'rank', '搜索', 'P95 ms'), '40', 'nearest-rank p95');
 });
 
 invariant('quality:report-latency-and-date-scope', () => {
-  const latencyRows: QualityRow[] = [
+  const latencyRows: RowJson[] = [
     row({
       route: 'alpha',
       task: 'search',
@@ -216,7 +339,7 @@ invariant('quality:report-latency-and-date-scope', () => {
     }),
     row({ route: 'alpha', task: 'search', id: 's5', state: 'unsupported', observation: observation({ ms: 5000, requests: 1 }) }),
   ];
-  const latency = parseTable(qualityReport(latencyRows), '## 延迟、请求与成本');
+  const latency = parseTable(runReport('latency scope', latencyRows).report, '## 延迟、请求与成本');
   equal(cell(latency, 'alpha', '搜索', '有业务请求'), '2', 'zero-request and unsupported excluded from business requests');
   equal(cell(latency, 'alpha', '搜索', '总请求'), '2', 'only initiated requests summed');
   equal(cell(latency, 'alpha', '搜索', '延迟样本'), '2', 'only initiated rows sampled');
@@ -226,7 +349,7 @@ invariant('quality:report-latency-and-date-scope', () => {
   const dated = searchCases.find((item) => item.from !== undefined || item.to !== undefined);
   const undated = searchCases.find((item) => item.from === undefined && item.to === undefined);
   ok(dated !== undefined && undated !== undefined, 'fixture bank needs dated and undated cases');
-  const dateRows: QualityRow[] = [
+  const dateRows: RowJson[] = [
     row({
       route: 'alpha',
       task: 'search',
@@ -244,14 +367,14 @@ invariant('quality:report-latency-and-date-scope', () => {
       search: searchScore({ results: 106, dated: 100, outOfDate: 5, unknownDate: 3, characters: 200 }),
     }),
   ];
-  const candidates = parseTable(qualityReport(dateRows), '## 搜索候选');
+  const candidates = parseTable(runReport('date scope', dateRows).report, '## 搜索候选');
   const datedRow = findRow(candidates, 'alpha');
   equal(value(candidates, datedRow, '日期越界'), '1/4', 'out-of-date numerator/denominator limited to date-constrained tasks');
   equal(value(candidates, datedRow, '日期缺失'), '5/112', 'unknown dates across all candidates');
 });
 
 invariant('quality:report-search-hit-and-candidate-denominators', () => {
-  const rows: QualityRow[] = [
+  const rows: RowJson[] = [
     row({
       route: 'alpha',
       task: 'search',
@@ -296,7 +419,7 @@ invariant('quality:report-search-hit-and-candidate-denominators', () => {
       search: searchScore(),
     }),
   ];
-  const report = qualityReport(rows);
+  const report = runReport('search hit and candidate denominators', rows).report;
   const hit = parseTable(report, '## 搜索命中');
   const alpha = findRow(hit, 'alpha');
   equal(value(hit, alpha, '适用样本'), '4', 'four applicable search samples');
@@ -320,7 +443,7 @@ invariant('quality:report-search-hit-and-candidate-denominators', () => {
 });
 
 invariant('quality:report-non-article-outcomes', () => {
-  const article = (route: string, id: string): QualityRow =>
+  const article = (route: string, id: string): RowJson =>
     row({
       route,
       task: 'fetch',
@@ -330,7 +453,7 @@ invariant('quality:report-non-article-outcomes', () => {
       fetch: fetchScore({ usable: true, matchedTerms: 1, termCount: 1 }),
       sameSource: true,
     });
-  const rows: QualityRow[] = [
+  const rows: RowJson[] = [
     row({
       route: 'alpha',
       task: 'fetch',
@@ -435,8 +558,18 @@ invariant('quality:report-non-article-outcomes', () => {
       observation: observation({ ms: 100, failure: 'transient', status: 504 }),
       fetch: fetchScore(),
     }),
+    row({
+      route: 'theta',
+      task: 'fetch',
+      id: 'docs-unsupported-sample',
+      category: 'unsupported',
+      state: 'observed',
+      observation: observation({ ms: 100 }),
+      fetch: fetchScore({ characters: 98 }),
+      sameSource: true,
+    }),
   ];
-  const report = qualityReport(rows);
+  const report = runReport('non-article outcomes', rows).report;
   const overview = parseTable(report, '## 总览');
   equal(cell(overview, 'alpha', '正文', '样本'), '4', 'non-article excluded from samples');
   equal(cell(overview, 'alpha', '正文', '有效'), '2', 'two article pages useful');
@@ -445,6 +578,7 @@ invariant('quality:report-non-article-outcomes', () => {
   equal(cell(overview, 'alpha', '正文', '有业务请求'), '3', 'three initiated');
   equal(cell(overview, 'alpha', '正文', '已发起成功率'), '2/3', 'initiated rate');
   equal(cell(overview, 'alpha', '正文', '未出网/暂停'), '1', 'one not-sent');
+  ok(!overview.rows.some((item) => item[0] === 'theta'), 'category-unsupported sample with another id stays out of article metrics');
 
   const structure = parseTable(report, '## 正文结构');
   equal(cell(structure, 'alpha', '正文', '已发起'), '3', 'three initiated article rows');
@@ -463,7 +597,8 @@ invariant('quality:report-non-article-outcomes', () => {
   equal(verdict('epsilon'), '不支持', 'unsupported verdict');
   ok(verdict('zeta').includes('非拒绝'), 'quota failure is non-rejection');
   ok(verdict('eta').includes('不算拒绝'), '504 transient is timeout');
-  for (const summary of ['拒绝 1', '误报 1', '超时或上游失败 2', '未出网/暂停 1', '不支持 1', '其他失败 1']) {
+  equal(verdict('theta'), '误报（返回内容）', 'category-unsupported sample with another id is non-article');
+  for (const summary of ['拒绝 1', '误报 2', '超时或上游失败 2', '未出网/暂停 1', '不支持 1', '其他失败 1']) {
     ok(report.includes(summary), `summary includes ${summary}`);
   }
   const review = parseTable(report, '## 需要复核的样本');
@@ -471,13 +606,13 @@ invariant('quality:report-non-article-outcomes', () => {
     !review.rows
       .flatMap((item) => item)
       .join('\n')
-      .includes('unsupported-httpbin-png'),
+      .match(/unsupported-httpbin-png|docs-unsupported-sample/u),
     'non-article ids excluded from review table',
   );
 });
 
 invariant('quality:report-structure-metrics', () => {
-  const rows: QualityRow[] = [
+  const rows: RowJson[] = [
     row({
       route: 'alpha',
       task: 'fetch',
@@ -533,7 +668,7 @@ invariant('quality:report-structure-metrics', () => {
     }),
     row({ route: 'alpha', task: 'citation', id: 'c2', category: 'technical', state: 'no-candidate' }),
   ];
-  const structure = parseTable(qualityReport(rows), '## 正文结构');
+  const structure = parseTable(runReport('structure metrics', rows).report, '## 正文结构');
   equal(cell(structure, 'alpha', '正文', '已发起'), '3', 'three initiated fetch rows');
   equal(cell(structure, 'alpha', '正文', '有效'), '2', 'two valid fetch pages');
   equal(cell(structure, 'alpha', '正文', '动态成功'), '1/2', 'dynamic success rate');
@@ -557,7 +692,7 @@ invariant('quality:report-structure-metrics', () => {
 });
 
 invariant('quality:report-cost-coverage-unknowns-and-direct', () => {
-  const rows: QualityRow[] = [
+  const rows: RowJson[] = [
     row({
       route: 'alpha',
       task: 'search',
@@ -625,7 +760,7 @@ invariant('quality:report-cost-coverage-unknowns-and-direct', () => {
     }),
     row({ route: 'epsilon', task: 'fetch', id: 'f3', state: 'unsupported' }),
   ];
-  const report = qualityReport(rows);
+  const report = runReport('cost coverage, unknowns and direct', rows).report;
   const table = parseTable(report, '## 延迟、请求与成本');
   equal(cell(table, 'alpha', '搜索', '成本回传'), '2 credits（覆盖 2/2 请求）', 'full coverage label');
   equal(cell(table, 'alpha', '搜索', '付费回传'), '0', 'zero paid');
@@ -647,7 +782,7 @@ invariant('quality:report-cost-coverage-unknowns-and-direct', () => {
 });
 
 invariant('quality:report-zero-request-credits-excluded-and-signals', () => {
-  const rows: QualityRow[] = [
+  const rows: RowJson[] = [
     row({
       route: 'alpha',
       task: 'search',
@@ -762,7 +897,7 @@ invariant('quality:report-zero-request-credits-excluded-and-signals', () => {
       sameSource: true,
     }),
   ];
-  const report = qualityReport(rows);
+  const report = runReport('zero-request credits and signals', rows).report;
   const table = parseTable(report, '## 延迟、请求与成本');
   equal(cell(table, 'alpha', '搜索', '有业务请求'), '4', 'zero-request observed row excluded from business requests');
   equal(cell(table, 'alpha', '搜索', '总请求'), '5', 'requests summed only for initiated rows');
@@ -804,7 +939,7 @@ invariant('quality:report-zero-request-credits-excluded-and-signals', () => {
 });
 
 invariant('quality:report-usage-arrays-preferred-over-legacy', () => {
-  const rows: QualityRow[] = [
+  const rows: RowJson[] = [
     row({
       route: 'alpha',
       task: 'search',
@@ -863,7 +998,7 @@ invariant('quality:report-usage-arrays-preferred-over-legacy', () => {
       search: searchScore({ top3Useful: true }),
     }),
   ];
-  const report = qualityReport(rows);
+  const report = runReport('usage arrays over legacy credits', rows).report;
   const table = parseTable(report, '## 延迟、请求与成本');
   equal(cell(table, 'alpha', '搜索', '有业务请求'), '5', 'zero-request usage row excluded from business requests');
   equal(cell(table, 'alpha', '搜索', '总请求'), '9', 'nine requests across initiated rows');
@@ -881,7 +1016,7 @@ invariant('quality:report-usage-arrays-preferred-over-legacy', () => {
 });
 
 invariant('quality:report-no-candidate-and-zero-request-date-exclusion', () => {
-  const rows: QualityRow[] = [
+  const rows: RowJson[] = [
     row({
       route: 'http',
       task: 'fetch',
@@ -909,7 +1044,7 @@ invariant('quality:report-no-candidate-and-zero-request-date-exclusion', () => {
       fetch: fetchScore({ characters: 98 }),
     }),
   ];
-  const report = qualityReport(rows);
+  const report = runReport('no-candidate and zero-request exclusions', rows).report;
   const table = parseTable(report, '## 延迟、请求与成本');
   equal(cell(table, 'http', '正文', '有业务请求'), '1', 'direct row counts as business request');
   equal(cell(table, 'http', '正文', '总请求'), '2', 'direct requests summed');
@@ -951,7 +1086,7 @@ invariant('quality:report-no-candidate-and-zero-request-date-exclusion', () => {
 
   const dated = searchCases.find((item) => item.from !== undefined || item.to !== undefined);
   ok(dated !== undefined, 'fixture bank needs dated case');
-  const zeroRows: QualityRow[] = [
+  const zeroRows: RowJson[] = [
     row({
       route: 'alpha',
       task: 'search',
@@ -969,7 +1104,7 @@ invariant('quality:report-no-candidate-and-zero-request-date-exclusion', () => {
       search: searchScore({ results: 50, dated: 50, outOfDate: 50, unknownDate: 50, characters: 500 }),
     }),
   ];
-  const zeroCandidates = parseTable(qualityReport(zeroRows), '## 搜索候选');
+  const zeroCandidates = parseTable(runReport('zero-request date exclusion', zeroRows).report, '## 搜索候选');
   const zeroRow = findRow(zeroCandidates, 'alpha');
   equal(value(zeroCandidates, zeroRow, '返回候选'), '6', 'zero-request candidate scores excluded');
   equal(value(zeroCandidates, zeroRow, '日期越界'), '1/4', 'zero-request out-of-date excluded from numerator and denominator');
@@ -977,7 +1112,7 @@ invariant('quality:report-no-candidate-and-zero-request-date-exclusion', () => {
 });
 
 invariant('quality:report-review-grouping-and-redaction', () => {
-  const rows: QualityRow[] = [
+  const rows: RowJson[] = [
     row({
       route: 'alpha',
       task: 'search',
@@ -1025,7 +1160,7 @@ invariant('quality:report-review-grouping-and-redaction', () => {
     row({ route: 'alpha', task: 'citation', id: 'c1', state: 'no-candidate' }),
     row({ route: 'alpha', task: 'search', id: 'u1', state: 'unsupported' }),
   ];
-  const report = qualityReport(rows);
+  const report = runReport('review grouping and redaction', rows).report;
   const table = parseTable(report, '## 需要复核的样本');
   const reasonIndex = findColumn(table, '原因');
   const countIndex = findColumn(table, '数量');
@@ -1057,7 +1192,7 @@ invariant('quality:report-review-grouping-and-redaction', () => {
     ok(!report.includes(forbidden), `report must not include raw field ${forbidden}`);
   }
 
-  const multiRows: QualityRow[] = [
+  const multiRows: RowJson[] = [
     row({
       route: 'theta',
       task: 'fetch',
@@ -1078,7 +1213,7 @@ invariant('quality:report-review-grouping-and-redaction', () => {
       fetch: fetchScore(),
     }),
   ];
-  const multi = parseTable(qualityReport(multiRows), '## 非正文样本');
+  const multi = parseTable(runReport('non-article usage breakdown', multiRows).report, '## 非正文样本');
   equal(
     value(multi, findRow(multi, 'theta', '正文'), '成本'),
     '1 credits（覆盖 3/3 请求，付费 1，免费 1，信号未知 1）',

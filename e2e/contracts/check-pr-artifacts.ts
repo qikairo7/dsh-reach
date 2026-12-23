@@ -1814,6 +1814,659 @@ invariant('merge-pr-refuses-dirty-pull-changed-head-and-failed-required-checks',
   }
 });
 
+function hexId(seed: number): string {
+  return (seed + 1).toString(16).padStart(8, '0') + 'f'.repeat(32);
+}
+
+function blobEntry(seed: number, text: string): [string, JsonObject] {
+  const sha = hexId(seed);
+  const data = Buffer.from(text, 'utf8');
+  return [sha, { sha, encoding: 'base64', size: data.length, content: data.toString('base64') }];
+}
+
+function treeEntry(path: string, sha: string, type: 'blob' | 'tree'): JsonObject {
+  return { path, mode: type === 'tree' ? '040000' : '100644', type, sha };
+}
+
+function treeObject(sha: string, entries: readonly JsonObject[]): JsonObject {
+  return { sha, truncated: false, tree: entries };
+}
+
+function openPull(
+  number: number,
+  head: string,
+  base: string,
+  target: string,
+  changed: number,
+  headRepo: JsonObject = repoObject(),
+): JsonObject {
+  return {
+    number,
+    state: 'open',
+    title: `PR ${number}`,
+    head: { sha: head, repo: headRepo },
+    base: { sha: base, ref: target, repo: repoObject() },
+    changed_files: changed,
+  };
+}
+
+function peerFile(filename: string, patch?: string): JsonObject {
+  return patch === undefined
+    ? { filename, status: 'modified', additions: 1, deletions: 1 }
+    : { filename, status: 'modified', additions: 1, deletions: 1, patch };
+}
+
+function escapeRegExp(value: string): string {
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+function volumeIndex(name: string): number {
+  const match = / (\d+)$/u.exec(name);
+  return match ? Number(match[1]) : 1;
+}
+
+function sortedVolumes(items: readonly JsonObject[], pattern: RegExp): { index: number; body: string; number: number }[] {
+  return items
+    .filter((item) => pattern.test(String(item.name)))
+    .map((item) => ({ index: volumeIndex(String(item.name)), body: String(item.body), number: Number(item.number) }))
+    .sort((left, right) => left.index - right.index);
+}
+
+function failureSummary(result: RunResult): string {
+  const message = /Error: ([^\n]{1,200})/u.exec(result.stderr)?.[1] ?? result.stderr.slice(0, 200);
+  return `status ${result.status}: ${message}`;
+}
+
+function restFiles(count: number): JsonObject[] {
+  return Array.from({ length: count }, (_, index) => ({
+    filename: `docs/page-${index}.md`,
+    status: 'added',
+    additions: 1,
+    deletions: 0,
+    patch: '@@ -0,0 +1 @@\n+doc',
+  }));
+}
+
+invariant('workflow-completes-beyond-3000-files-from-git-trees', () => {
+  const [readme, readmeBlob] = blobEntry(10, '# readme\n');
+  const [configBlob, configBody] = blobEntry(11, 'port: 1\n');
+  const [appBase, appBaseBody] = blobEntry(1, 'export const app = 1;\n');
+  const [appHead, appHeadBody] = blobEntry(2, 'export const app = 2;\n');
+  const [oldBlob, oldBody] = blobEntry(3, 'export const legacy = 1;\n');
+  const [newBlob, newBody] = blobEntry(4, 'export const legacy = 2;\n');
+  const [notesBlob, notesBody] = blobEntry(5, '# notes\n');
+  const docsBlob = hexId(12);
+  const emptyDocs = hexId(6);
+  const fullDocs = hexId(13);
+  const srcBase = hexId(7);
+  const srcHead = hexId(8);
+  const configTree = hexId(9);
+  const rest = restFiles(3000);
+  const state = baseState(rest);
+  assert.ok(isRecord(state.pull));
+  state.pull.changed_files = 3003;
+  state.trees = Object.fromEntries([
+    [
+      BASE,
+      treeObject(BASE, [
+        treeEntry('README.md', readme, 'blob'),
+        treeEntry('config', configTree, 'tree'),
+        treeEntry('docs', emptyDocs, 'tree'),
+        treeEntry('src', srcBase, 'tree'),
+      ]),
+    ],
+    [
+      SHA,
+      treeObject(SHA, [
+        treeEntry('README.md', readme, 'blob'),
+        treeEntry('config', configTree, 'tree'),
+        treeEntry('docs', fullDocs, 'tree'),
+        treeEntry('src', srcHead, 'tree'),
+      ]),
+    ],
+    [emptyDocs, treeObject(emptyDocs, [])],
+    [
+      fullDocs,
+      treeObject(
+        fullDocs,
+        rest.map((file) => treeEntry(String(file.filename).slice('docs/'.length), docsBlob, 'blob')),
+      ),
+    ],
+    [configTree, treeObject(configTree, [treeEntry('app.yml', configBlob, 'blob')])],
+    [srcBase, treeObject(srcBase, [treeEntry('app.ts', appBase, 'blob'), treeEntry('legacy-old.ts', oldBlob, 'blob')])],
+    [
+      srcHead,
+      treeObject(srcHead, [
+        treeEntry('app.ts', appHead, 'blob'),
+        treeEntry('legacy-new.ts', newBlob, 'blob'),
+        treeEntry('notes.md', notesBlob, 'blob'),
+      ]),
+    ],
+  ]);
+  state.blobs = Object.fromEntries([
+    [readme, readmeBlob],
+    [configBlob, configBody],
+    [appBase, appBaseBody],
+    [appHead, appHeadBody],
+    [oldBlob, oldBody],
+    [newBlob, newBody],
+    [notesBlob, notesBody],
+  ]);
+  const ok = runWorkflowOn(state);
+  try {
+    assert.equal(ok.result.status, 0, ok.result.stderr);
+    const urls = requestsOf(ok.handle).map((item) => String(item.url));
+    for (const sha of [BASE, SHA, emptyDocs, fullDocs, srcBase, srcHead]) {
+      assert.ok(urls.includes(`/repos/${REPO}/git/trees/${sha}`), `tree ${sha} must be read`);
+    }
+    assert.equal(urls.includes(`/repos/${REPO}/git/trees/${configTree}`), false, 'unchanged directory must not be read');
+    for (const sha of [appBase, appHead, oldBlob, newBlob, notesBlob]) {
+      assert.ok(urls.includes(`/repos/${REPO}/git/blobs/${sha}`), `blob ${sha} must be read`);
+    }
+    assert.ok(urls.includes(`/repos/${REPO}/compare/${BASE}...${SHA}?per_page=1`));
+    assert.equal(
+      urls.some((url) => url.includes(`/pulls/${NUMBER}/files?`) && url.endsWith('page=30')),
+      true,
+    );
+    assert.equal(
+      urls.some((url) => url.includes(`/pulls/${NUMBER}/files?`) && url.endsWith('page=31')),
+      false,
+    );
+    const published = publishedOf(ok.handle);
+    const summary = published.find((item) => item.name === 'Review Summary');
+    assert.ok(summary && String(summary.body).includes('- 3004 条变更路径，Git 目录中的重命名可能分别列出旧路径和新路径。'));
+    const tour = published.filter((item) => /^Code Tour(?: \d+)?$/u.test(String(item.name)));
+    const text = tour.map((item) => String(item.body)).join('');
+    assert.equal(text.split('data-path="').length - 1, 3004);
+    const expected: readonly (readonly [string, string, string])[] = [
+      ['src/app.ts', 'modified', '>修改<'],
+      ['src/legacy-old.ts', 'removed', '>删除<'],
+      ['src/legacy-new.ts', 'added', '>新增<'],
+      ['src/notes.md', 'added', '>新增<'],
+    ];
+    for (const [path, status, label] of expected) {
+      const at = text.indexOf(`data-path="${path}"`);
+      assert.ok(at > 0, `${path} must be listed`);
+      const stop = text.slice(text.lastIndexOf('<details', at), text.indexOf('</details>', at));
+      assert.ok(
+        stop.includes(`data-status="${status}"`) && stop.includes(label) && stop.includes('文件对照'),
+        `${path}: ${stop.slice(0, 400)}`,
+      );
+    }
+    const review = reviewWith(ok.handle, ok.fakeBin);
+    assert.equal(review.status, 0, review.stderr);
+    const output = parseObject(review.stdout);
+    const files = output.files;
+    assert.ok(Array.isArray(files) && files.length === 3004);
+    for (const [path] of expected) assert.ok(files.includes(path), `${path} must be reviewed`);
+    const refusedState = structuredClone(state);
+    if (isRecord(refusedState.trees)) delete refusedState.trees[SHA];
+    const refused = startServer(dirname(ok.handle.log), ok.fakeBin, refusedState, [], { initialArtifacts: published });
+    try {
+      const refusal = reviewWith(refused, ok.fakeBin);
+      assert.notEqual(refusal.status, 0);
+      assert.match(refusal.stderr, /拒审/u);
+    } finally {
+      refused.close();
+    }
+  } finally {
+    ok.close();
+  }
+
+  const cases: readonly { name: string; mutate: (current: JsonObject) => void; error: RegExp }[] = [
+    {
+      name: 'missing head tree',
+      mutate: (current) => {
+        if (isRecord(current.trees)) delete current.trees[SHA];
+      },
+      error: /HTTP 404|无法核对完整 Git 目录/u,
+    },
+    {
+      name: 'truncated head tree',
+      mutate: (current) => {
+        const head = isRecord(current.trees) ? current.trees[SHA] : undefined;
+        if (isRecord(head)) head.truncated = true;
+      },
+      error: /无法核对完整 Git 目录/u,
+    },
+    {
+      name: 'changed_files above restored paths',
+      mutate: (current) => {
+        if (isRecord(current.pull)) current.pull.changed_files = 3010;
+      },
+      error: /Git 目录未覆盖全部变更或路径数与变更不符/u,
+    },
+    {
+      name: 'blob size mismatch',
+      mutate: (current) => {
+        const blob = isRecord(current.blobs) ? current.blobs[appHead] : undefined;
+        if (isRecord(blob)) blob.size = 1;
+      },
+      error: /文件内容不完整/u,
+    },
+  ];
+  for (const item of cases) {
+    const current = structuredClone(state);
+    item.mutate(current);
+    const bad = runWorkflowOn(current);
+    try {
+      assert.notEqual(bad.result.status, 0, `${item.name}: ${failureSummary(bad.result)}`);
+      assert.match(bad.result.stderr, item.error, `${item.name}: ${failureSummary(bad.result)}`);
+      assert.equal(publishedOf(bad.handle).length, 0, item.name);
+    } finally {
+      bad.close();
+    }
+  }
+});
+
+invariant('workflow-collision-paginates-encodes-target-excludes-fork-and-stops-on-drift', () => {
+  const target = 'release/v1(ops)';
+  const [readme] = blobEntry(24, '# r\n');
+  const [appBase] = blobEntry(20, 'a\n');
+  const [appHead] = blobEntry(21, 'b\n');
+  const [renOld] = blobEntry(22, 'c\n');
+  const [renNew] = blobEntry(23, 'd\n');
+  const emptyDocs = hexId(30);
+  const peerDocs = hexId(31);
+  const srcBase = hexId(32);
+  const peerSrc = hexId(33);
+  const docsBlob = hexId(34);
+  const peer75Head = hexId(75);
+  const state = baseState([
+    {
+      filename: 'src/app.ts',
+      additions: 2,
+      deletions: 2,
+      patch: '@@ -10,5 +10,5 @@\n ctx\n-old\n+new\n ctx\n ctx\n@@ -40,3 +40,3 @@\n-a\n+b\n c',
+    },
+    { filename: 'src/other.ts', additions: 1, deletions: 1, patch: '@@ -5 +5 @@\n-x\n+y' },
+    { filename: 'src/credentials.ts', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' },
+    { filename: 'docs/guide.md', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' },
+  ]);
+  assert.ok(isRecord(state.pull) && isRecord(state.pull.base));
+  state.pull.base.ref = target;
+  state.trees = Object.fromEntries([
+    [
+      BASE,
+      treeObject(BASE, [treeEntry('README.md', readme, 'blob'), treeEntry('docs', emptyDocs, 'tree'), treeEntry('src', srcBase, 'tree')]),
+    ],
+    [
+      peer75Head,
+      treeObject(peer75Head, [
+        treeEntry('README.md', readme, 'blob'),
+        treeEntry('docs', peerDocs, 'tree'),
+        treeEntry('src', peerSrc, 'tree'),
+      ]),
+    ],
+    [emptyDocs, treeObject(emptyDocs, [])],
+    [
+      peerDocs,
+      treeObject(
+        peerDocs,
+        Array.from({ length: 3000 }, (_, index) => treeEntry(`p-${index}.md`, docsBlob, 'blob')),
+      ),
+    ],
+    [srcBase, treeObject(srcBase, [treeEntry('app.ts', appBase, 'blob'), treeEntry('ren-old.ts', renOld, 'blob')])],
+    [peerSrc, treeObject(peerSrc, [treeEntry('app.ts', appHead, 'blob'), treeEntry('ren-new.ts', renNew, 'blob')])],
+  ]);
+  const p71 = openPull(71, hexId(71), BASE, target, 3);
+  const p72 = openPull(72, hexId(72), hexId(50), target, 1);
+  const p74 = openPull(74, hexId(74), BASE, target, 1);
+  const p75 = openPull(75, peer75Head, BASE, target, 3002);
+  const fork = openPull(73, hexId(73), BASE, target, 1, { id: 99, full_name: 'fork/dsh-reach' });
+  const fillers = Array.from({ length: 95 }, (_, index) => openPull(100 + index, hexId(100 + index), BASE, target, 1));
+  const peers = [p71, p72, p74, p75, fork, ...fillers];
+  state.openPulls = [state.pull, ...peers];
+  state.peers = Object.fromEntries(peers.map((pull) => [String(pull.number), structuredClone(pull)]));
+  state.peerFiles = {
+    '71': [
+      peerFile('src/app.ts', '@@ -12,3 +12,3 @@\n-a\n+b\n c\n@@ -100 +100 @@\n-x\n+y'),
+      peerFile('src/other.ts'),
+      peerFile('docs/peer71.md', '@@ -0,0 +1 @@\n+p'),
+    ],
+    '72': [peerFile('src/app.ts', '@@ -11 +11 @@\n-a\n+b')],
+    '74': [peerFile('src/settings.ts', '@@ -1 +1 @@\n-a\n+b')],
+    '73': [peerFile('src/app.ts', '@@ -10 +10 @@\n-a\n+b')],
+    ...Object.fromEntries(
+      fillers.map((pull, index) => [String(pull.number), [peerFile(`docs/filler-${100 + index}.md`, '@@ -0,0 +1 @@\n+f')]]),
+    ),
+  };
+  const listPage = (page: number) => `/repos/${REPO}/pulls?state=open&base=release%2Fv1%28ops%29&per_page=100&page=${page}`;
+  const ok = runWorkflowOn(state);
+  try {
+    assert.equal(ok.result.status, 0, ok.result.stderr);
+    const urls = requestsOf(ok.handle).map((item) => String(item.url));
+    assert.ok(urls.includes(listPage(1)) && urls.includes(listPage(2)), 'open pulls must be read with the encoded target');
+    assert.equal(urls.includes(`/repos/${REPO}/pulls/73`), false, 'fork pull detail must not be read');
+    for (const sha of [peer75Head, peerDocs, peerSrc]) {
+      assert.ok(urls.includes(`/repos/${REPO}/git/trees/${sha}`), `peer tree ${sha} must be read`);
+    }
+    assert.equal(
+      urls.some((url) => url.startsWith(`/repos/${REPO}/pulls/75/files`)),
+      false,
+      'peer above 3000 files must not page files',
+    );
+    const collision = publishedOf(ok.handle).filter((item) => /^PR Collision Detector(?: \d+)?$/u.test(String(item.name)));
+    assert.ok(collision.length > 0);
+    const text = collision.map((item) => String(item.body)).join('');
+    assert.ok(text.includes('<tr id="pair-71" data-kinds="textual shared">'));
+    assert.ok(text.includes('本 PR L10-14，对方 L12-14'));
+    assert.ok(
+      text.includes(
+        `href="https://github.com/${REPO}/blob/${BASE}/src/app.ts#L10-L14" target="_blank" rel="noreferrer"><code>src/app.ts</code></a>`,
+      ),
+    );
+    assert.ok(text.includes('src/other.ts:未比较（缺少 patch）'));
+    assert.ok(text.includes('<tr id="pair-72" data-kinds="shared">') && text.includes('src/app.ts:未比较（基线不同）'));
+    assert.ok(text.includes('<tr id="pair-74" data-kinds="semantic">') && text.includes('配置与凭据 推断'));
+    assert.ok(text.includes('<tr id="pair-75" data-kinds="shared">') && text.includes('src/app.ts:未比较（缺少 patch）'));
+    assert.equal(text.includes('pair-73') || text.includes('>#73<'), false, 'fork pull must be excluded');
+    assert.ok(text.includes('4 个在办 PR 与本 PR 有重合：共有路径 2 个（其中文档 0 个），基线行范围相交 1 处，功能域重合 1 类（推断）。'));
+    assert.ok(text.includes(`列表来源 <a href="https://github.com/${REPO}/pulls?q=is%3Apr+is%3Aopen+base%3Arelease%2Fv1%28ops%29"`));
+    const review = reviewWith(ok.handle, ok.fakeBin);
+    assert.equal(review.status, 0, review.stderr);
+  } finally {
+    ok.close();
+  }
+
+  const rows = state.openPulls;
+  assert.ok(Array.isArray(rows));
+  const firstPage = rows.slice(0, 100).filter(isRecord);
+  const compact = structuredClone(state);
+  compact.openPulls = rows.slice(0, 6);
+  const drift: readonly {
+    name: string;
+    paginated?: boolean;
+    rules?: JsonObject[];
+    mutate?: (current: JsonObject) => void;
+    error: RegExp;
+  }[] = [
+    {
+      name: 'repeated second page',
+      paginated: true,
+      rules: [{ type: 'pageOverride', url: listPage(2), value: firstPage }],
+      error: /在办 PR 列表第 2 页重复，无法继续分页/u,
+    },
+    {
+      name: 'list drifts between reads',
+      rules: [{ type: 'route', method: 'GET', path: listPage(1), sequence: true, responses: [rows.slice(0, 6), rows.slice(0, 5)] }],
+      error: /在办 PR 列表在读取期间发生变化，请重新生成/u,
+    },
+    {
+      name: 'peer closes before detail',
+      mutate: (current) => {
+        const detail = isRecord(current.peers) ? current.peers['71'] : undefined;
+        if (isRecord(detail)) detail.state = 'closed';
+      },
+      error: /PR #71 在读取期间发生变化，请重新生成/u,
+    },
+    {
+      name: 'closed pull inside open list',
+      mutate: (current) => {
+        if (Array.isArray(current.openPulls) && isRecord(current.openPulls[1])) current.openPulls[1].state = 'closed';
+      },
+      error: /在办 PR 列表第 1 页含有无效记录/u,
+    },
+    {
+      name: 'restored peer paths below changed_files',
+      mutate: (current) => {
+        const detail = isRecord(current.peers) ? current.peers['75'] : undefined;
+        if (isRecord(detail)) detail.changed_files = 3005;
+      },
+      error: /还原的文件数量 3003 与 changed_files 3005 不一致/u,
+    },
+    {
+      name: 'target with whitespace',
+      mutate: (current) => {
+        if (isRecord(current.pull) && isRecord(current.pull.base)) current.pull.base.ref = 'release v1';
+      },
+      error: /无效的目标分支/u,
+    },
+  ];
+  for (const item of drift) {
+    const current = structuredClone(item.paginated ? state : compact);
+    item.mutate?.(current);
+    const bad = runWorkflowOn(current, item.rules ?? []);
+    try {
+      assert.notEqual(bad.result.status, 0, `${item.name}: ${failureSummary(bad.result)}`);
+      assert.match(bad.result.stderr, item.error, `${item.name}: ${failureSummary(bad.result)}`);
+      assert.equal(publishedOf(bad.handle).length, 0, item.name);
+    } finally {
+      bad.close();
+    }
+  }
+});
+
+function busyState(lines: number, scenarios: number): JsonObject {
+  const body = [
+    'Closes #29',
+    '## 变更',
+    '完整显示 & 核对。',
+    '## 行为对照',
+    ...Array.from(
+      { length: scenarios },
+      (_, index) =>
+        `- [真实观察] 场景${index + 1} | 修改前第${index + 1}项 | 修改后第${index + 1}项 | e2e/contracts/check-pr-artifacts.ts:${index + 1}`,
+    ),
+    '## 验收证据',
+    '- [x] A1 已读取设置并显示结果（见 README.md:1）',
+    '## 验证',
+    '- 独立子代理代码审查 已核对全部改动',
+    '- `pnpm check` 退出 0',
+    '- `pnpm e2e` 退出 0',
+    '## 未测范围',
+    '未执行发布。',
+    '## 风险与回退',
+    '回退本单脚本。',
+  ].join('\n');
+  const big = Array.from({ length: lines }, (_, index) => `-旧${index + 1}\n+新${index + 1}`).join('\n');
+  return baseState(
+    [
+      { filename: 'src/app.ts', additions: lines, deletions: lines, patch: `@@ -1,${lines} +1,${lines} @@\n${big}` },
+      { filename: 'src/settings.ts', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' },
+      {
+        filename: 'tests/policy.test.ts',
+        additions: 1,
+        deletions: 1,
+        patch: '@@ -1 +1 @@\n-const source = read("src/settings.ts")\n+const source = read("src/settings.ts");\n',
+      },
+    ],
+    { body },
+  );
+}
+
+invariant('workflow-collision-splits-30000-line-intersection-across-volumes', () => {
+  const hunks = Array.from({ length: 30_000 }, (_, index) => `@@ -${index + 1} +${index + 1} @@\n-old\n+new`).join('\n');
+  const state = baseState([
+    { filename: 'src/app.ts', additions: 30_000, deletions: 30_000, patch: hunks },
+    { filename: 'docs/guide.md', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' },
+  ]);
+  const peer = openPull(71, hexId(71), BASE, 'main', 1);
+  state.openPulls = [state.pull, peer];
+  state.peers = { '71': structuredClone(peer) };
+  state.peerFiles = { '71': [peerFile('src/app.ts', '@@ -1,30000 +1,30000 @@\n ctx')] };
+  const ok = runWorkflowOn(state);
+  try {
+    assert.equal(ok.result.status, 0, ok.result.stderr);
+    const collision = sortedVolumes(publishedOf(ok.handle), /^PR Collision Detector(?: \d+)?$/u);
+    assert.ok(collision.length >= 2, JSON.stringify(collision.map((volume) => volume.index)));
+    const text = collision.map((volume) => volume.body).join('');
+    assert.ok(text.includes('<tr id="pair-71" data-kinds="textual shared">'));
+    const hits = new Set(
+      Array.from(text.matchAll(/<code>src\/app\.ts<\/code><\/a> 本 PR L(\d+)，对方 L1-30000/gu), (match) => Number(match[1])),
+    );
+    assert.equal(hits.size, 30_000);
+    assert.equal(
+      Array.from(hits).reduce((left, right) => Math.min(left, right), 30_000),
+      1,
+    );
+    assert.equal(
+      Array.from(hits).reduce((left, right) => Math.max(left, right), 0),
+      30_000,
+    );
+    const counts = Array.from(text.matchAll(/基线行范围相交 (\d+) 处/gu), (match) => Number(match[1]));
+    assert.ok(counts.length === collision.length && counts.reduce((sum, count) => sum + count, 0) === 30_000, JSON.stringify(counts));
+    const scopes = Array.from(text.matchAll(/本卷只列 PR #71 在 src\/app\.ts 的 (\d+) \/ 30000 条行交集/gu), (match) => Number(match[1]));
+    assert.ok(scopes.length === collision.length && scopes.reduce((sum, count) => sum + count, 0) === 30_000, JSON.stringify(scopes));
+    assert.deepEqual(scopes, counts);
+    collision.forEach((volume) => {
+      assert.ok(volume.body.includes(`<meta name="dsh-volume" content="${volume.index}/${collision.length}">`));
+    });
+    const review = reviewWith(ok.handle, ok.fakeBin);
+    assert.equal(review.status, 0, review.stderr);
+  } finally {
+    ok.close();
+  }
+});
+
+invariant('workflow-html-413-shrinks-relayouts-and-passes-review', () => {
+  const limit = 40_000;
+  const state = busyState(1_200, 80);
+  const ok = runWorkflowOn(state, [
+    { type: 'putSize', measure: 'request', max: limit, status: 413, body: { message: 'Request Entity Too Large' } },
+  ]);
+  try {
+    assert.equal(ok.result.status, 0, ok.result.stderr);
+    const published = publishedOf(ok.handle);
+    const names = published.map((item) => String(item.name));
+    for (const item of published) {
+      assert.ok(
+        Buffer.byteLength(JSON.stringify({ type: item.type, body: item.body, commit_oid: item.commit_oid })) <= limit,
+        String(item.name),
+      );
+    }
+    const tour = sortedVolumes(published, /^Code Tour(?: \d+)?$/u);
+    const behavior = sortedVolumes(published, /^Behavior Diff(?: \d+)?$/u);
+    assert.ok(tour.length >= 2 && behavior.length >= 2, JSON.stringify(names));
+    const puts = requestsOf(ok.handle)
+      .filter((item) => item.method === 'PUT')
+      .map((item) => decodeURIComponent(String(item.url)));
+    const attempts = (name: string) => puts.filter((url) => url.endsWith(`/artifacts/${name}`)).length;
+    assert.ok(attempts('Behavior Diff') >= 2, JSON.stringify(puts));
+    assert.ok(attempts('Code Tour') >= 2, JSON.stringify(puts));
+    assert.ok(puts.length > published.length, JSON.stringify(puts));
+    const summary = published.find((item) => item.name === 'Review Summary');
+    assert.ok(summary);
+    const limits = Array.from(
+      String(summary.body).matchAll(/^\[dsh-(page|behavior|tour)-bytes\]: #(\d+)$/gmu),
+      (match): readonly [string, number] => [match[1], Number(match[2])],
+    );
+    assert.deepEqual(limits, [
+      ['behavior', 32_768],
+      ['tour', 32_768],
+    ]);
+    const groups: readonly (readonly [ReturnType<typeof sortedVolumes>, string])[] = [
+      [tour, 'Code Tour'],
+      [behavior, 'Behavior Diff'],
+    ];
+    for (const [volumes, kind] of groups) {
+      volumes.forEach((volume, position) => {
+        assert.ok(volume.body.includes(`<meta name="dsh-volume" content="${volume.index}/${volumes.length}">`), `${kind} ${volume.index}`);
+        assert.ok(volume.body.includes(`<meta name="dsh-kind" content="${kind}">`), `${kind} ${volume.index}`);
+        if (position === 0) return;
+        assert.ok(
+          volume.body.includes(`href="https://github.com/${REPO}/pull/${NUMBER}/artifacts/${volumes[position - 1].number}">上一卷</a>`),
+          `${kind} ${volume.index}`,
+        );
+      });
+    }
+    const tourText = tour.map((volume) => volume.body).join('');
+    const added = new Set(Array.from(tourText.matchAll(/\+新(\d+)(?:\n|<\/span>)/gu), (match) => Number(match[1])));
+    const removed = new Set(Array.from(tourText.matchAll(/-旧(\d+)(?:\n|<\/span>)/gu), (match) => Number(match[1])));
+    assert.equal(added.size, 1_200);
+    assert.equal(removed.size, 1_200);
+    const behaviorText = behavior.map((volume) => volume.body).join('');
+    for (let index = 1; index <= 80; index += 1) {
+      assert.ok(behaviorText.includes(`场景${index}<`), `scenario ${index}`);
+    }
+    let crossCount = 0;
+    for (const volume of tour) {
+      for (const match of volume.body.matchAll(/<span>([^<]+)<span class="muted">（见第 (\d+) 卷）<\/span><\/span>/gu)) {
+        crossCount += 1;
+        assert.notEqual(Number(match[2]), volume.index, match[0]);
+        const target = tour.find((item) => item.index === Number(match[2]));
+        assert.ok(target, match[0]);
+        const station = /^第 (\d+) 站$/u.exec(match[1]);
+        if (station) {
+          assert.ok(target.body.includes(`<span class="chapter-kicker">第 ${station[1]} 站</span>`), match[0]);
+          continue;
+        }
+        assert.ok(new RegExp(`id="tour-stop-\\d+" data-path="${escapeRegExp(match[1])}"`, 'u').test(target.body), match[0]);
+      }
+    }
+    assert.ok(crossCount >= 2, String(crossCount));
+    const forward = /<span>tests\/policy\.test\.ts<span class="muted">（见第 (\d+) 卷）<\/span><\/span>/u.exec(tour[0].body);
+    assert.ok(forward, tour[0].body.slice(0, 800));
+    const testVolume = tour.find((volume) => volume.index === Number(forward[1]));
+    assert.ok(testVolume && new RegExp('id="tour-stop-\\d+" data-path="tests/policy\\.test\\.ts"', 'u').test(testVolume.body));
+    const backward = /<span>第 (\d+) 站<span class="muted">（见第 (\d+) 卷）<\/span><\/span>/u.exec(testVolume.body);
+    assert.ok(backward, testVolume.body.slice(0, 800));
+    assert.equal(backward[2], '1');
+    assert.ok(
+      tour[0].body.includes(
+        `<section class="chapter stack" id="tour-station-settings" data-station="settings"><h2 class="chapter-title"><span class="chapter-kicker">第 ${backward[1]} 站</span>`,
+      ),
+    );
+    const review = reviewWith(ok.handle, ok.fakeBin);
+    assert.equal(review.status, 0, review.stderr);
+    const output = parseObject(review.stdout);
+    const artifacts = output.artifacts;
+    assert.ok(Array.isArray(artifacts));
+    assert.deepEqual(artifacts.map((item) => (isRecord(item) ? String(item.name) : '')).sort(), names.slice().sort());
+    assert.deepEqual(output.files, ['src/app.ts', 'src/settings.ts', 'tests/policy.test.ts']);
+  } finally {
+    ok.close();
+  }
+});
+
+invariant('workflow-offline-copy-cross-volume-anchors-resolve', () => {
+  const state = busyState(30_000, 4);
+  const offline = runWorkflowOn(state, [{ type: 'putSize', name: 'Behavior Diff', measure: 'request', max: 1, status: 413 }]);
+  try {
+    assert.notEqual(offline.result.status, 0, offline.result.stderr);
+    assert.equal(readText(offline.result.outputPath).trim(), 'archive=true');
+    const archiveDir = join(offline.result.runnerTemp, 'pr-artifacts');
+    const files = readdirSync(archiveDir);
+    const tourFiles = files
+      .filter((name) => /^code-tour(?:-\d+)?\.html$/u.test(name))
+      .sort((left, right) => volumeIndex(left) - volumeIndex(right));
+    assert.ok(tourFiles.length >= 2, JSON.stringify(files));
+    assert.ok(files.includes('behavior-diff.html') && files.includes('review-summary.md'), JSON.stringify(files));
+    const bodies = new Map(tourFiles.map((name) => [name, readText(join(archiveDir, name))]));
+    let crossVolume = 0;
+    for (const [name, body] of bodies) {
+      assert.ok(body.includes('<meta name="dsh-local" content="true">'), name);
+      assert.ok(body.includes('href="./review-summary.md"'), name);
+      for (const match of body.matchAll(/href="\.\/(code-tour(?:-\d+)?\.html)(?:#([^"]+))?"/gu)) {
+        const target = bodies.get(match[1]);
+        assert.ok(target, `${name} -> ${match[1]}`);
+        if (match[2] === undefined) continue;
+        assert.ok(target.includes(`id="${match[2]}"`), `${name} -> ${match[1]}#${match[2]}`);
+        if (match[1] !== name) crossVolume += 1;
+      }
+    }
+    assert.ok(crossVolume >= 2, `cross-volume anchors: ${crossVolume}`);
+    const first = bodies.get('code-tour.html') ?? '';
+    const toTest = Array.from(first.matchAll(/href="\.\/(code-tour-\d+\.html)#(tour-stop-\d+)"/gu));
+    assert.ok(toTest.length >= 1, first.slice(0, 600));
+    for (const match of toTest) {
+      assert.ok((bodies.get(match[1]) ?? '').includes(`id="${match[2]}" data-path="tests/policy.test.ts"`), match[0]);
+    }
+    const testVolume = tourFiles.find((name) => (bodies.get(name) ?? '').includes('data-path="tests/policy.test.ts"'));
+    assert.ok(testVolume !== undefined && testVolume !== 'code-tour.html', JSON.stringify(tourFiles));
+    assert.ok((bodies.get(testVolume ?? '') ?? '').includes('href="./code-tour.html#tour-station-settings"'));
+    const summary = readText(join(archiveDir, 'review-summary.md'));
+    const linked = Array.from(
+      summary.matchAll(/\]\(((?:code-tour|behavior-diff)(?:-\d+)?\.html|review-summary-\d+\.md)\)/gu),
+      (match) => match[1],
+    );
+    assert.ok(linked.length >= tourFiles.length, summary);
+    for (const name of linked) assert.ok(files.includes(name), name);
+  } finally {
+    offline.close();
+  }
+});
+
 const only = process.env.DSH_CONTRACT_ONLY;
 const selected = only ? asEntries().filter(([id]) => id.includes(only)) : asEntries();
 await runChecks(selected, { failure: 'full' });

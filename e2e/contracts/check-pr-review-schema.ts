@@ -8,144 +8,14 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createInvariantRegistry, runChecks } from '../../scripts/gates-lib.ts';
-import { verifyCodeReview, verifyReview } from '../../scripts/helpers/pr-evidence.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const MERGE_ENTRY = join(ROOT, 'scripts', 'helpers', 'merge-pr.ts');
 const TSX = import.meta.resolve('tsx');
-const IDENTITY = {
-  repository: 'qikairo7/dsh-reach',
-  number: 26,
-  baseSha: 'a'.repeat(40),
-  headSha: 'b'.repeat(40),
-  runId: 123,
-  attempt: 1,
-};
-const REVIEW_PATHS = ['src/routes.ts'];
+const REQUIRED_CHECK = /必过检查缺失、未通过或被跳过/u;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function validSubagentReview(): Record<string, unknown> {
-  return {
-    schema: 'dsh-reach.code-review/v1',
-    ...IDENTITY,
-    reviewer: { kind: 'subagent', independent: true, id: 'reviewer-1' },
-    decision: 'pass',
-    reviewedAt: '2026-12-23T04:00:00.000Z',
-    files: [{ path: 'src/routes.ts', status: 'reviewed' }],
-    findings: [],
-    unreviewed: [],
-    commands: [
-      { command: 'pnpm check', exitCode: 0 },
-      { command: 'pnpm e2e', exitCode: 0 },
-    ],
-    limitations: [],
-  };
-}
-
-function legacyOcrManifest(): Record<string, unknown> {
-  return {
-    ...IDENTITY,
-    schema: 'ocr.run-manifest/v1',
-    reviewer: { kind: 'subagent', independent: true, id: 'legacy' },
-    decision: 'pass',
-    reviewedAt: '2026-12-23T04:00:00.000Z',
-    files: [{ path: 'src/routes.ts', status: 'reviewed' }],
-    findings: [],
-    unreviewed: [],
-    commands: [
-      { command: 'pnpm check', exitCode: 0 },
-      { command: 'pnpm e2e', exitCode: 0 },
-    ],
-    limitations: [],
-  };
-}
-
-function rejectsReview(review: unknown, paths: readonly string[] = REVIEW_PATHS): string {
-  try {
-    verifyCodeReview(review, IDENTITY, paths);
-  } catch (error) {
-    assert.ok(error instanceof Error, 'rejection must surface an Error');
-    return error.message;
-  }
-  assert.fail('review record should have been rejected');
-}
-
-function reviewSchemaAcceptsIndependentSubagent(): string {
-  const review = validSubagentReview();
-  verifyCodeReview(review, IDENTITY, REVIEW_PATHS);
-  const reviewed = verifyReview({ ...IDENTITY, reviewer: 'independent-review', decision: 'pass' }, IDENTITY);
-  assert.equal(reviewed, undefined);
-  return 'subagent schema accepted for the exact head/base/run/attempt';
-}
-
-function reviewSchemaRejectsLegacyOcrManifest(): string {
-  const message = rejectsReview(legacyOcrManifest());
-  assert.match(message, /独立子代理代码审查记录/u);
-  return message;
-}
-
-function reviewSchemaRejectsInvalidVariants(): string {
-  const base = validSubagentReview();
-  const files = base.files;
-  assert.ok(Array.isArray(files) && isRecord(files[0]), 'fixture files must be present');
-  const firstFile = files[0];
-  const variants: readonly [string, Record<string, unknown>][] = [
-    ['other schema', { ...base, schema: 'other' }],
-    ['failed decision', { ...base, decision: 'fail' }],
-    ['human reviewer', { ...base, reviewer: { kind: 'human', independent: true, id: 'reviewer-1' } }],
-    ['dependent reviewer', { ...base, reviewer: { kind: 'subagent', independent: false, id: 'reviewer-1' } }],
-    ['empty reviewer id', { ...base, reviewer: { kind: 'subagent', independent: true, id: '' } }],
-    ['invalid reviewedAt', { ...base, reviewedAt: 'not-a-date' }],
-    ['missing changed file', { ...base, files: files.slice(0, 0) }],
-    ['duplicate file entry', { ...base, files: [...files, firstFile] }],
-    ['skipped file status', { ...base, files: [{ ...firstFile, status: 'skipped' }] }],
-    ['open finding', { ...base, findings: [{ path: 'src/routes.ts', message: 'still broken', status: 'open', resolution: '' }] }],
-    ['non-empty unreviewed', { ...base, unreviewed: ['src/routes.ts'] }],
-    ['missing e2e command', { ...base, commands: [{ command: 'pnpm check', exitCode: 0 }] }],
-    [
-      'failed check command',
-      {
-        ...base,
-        commands: [
-          { command: 'pnpm check', exitCode: 1 },
-          { command: 'pnpm e2e', exitCode: 0 },
-        ],
-      },
-    ],
-    ['non-string limitation', { ...base, limitations: [123] }],
-    ['head mismatch', { ...base, headSha: 'c'.repeat(40) }],
-    ['base mismatch', { ...base, baseSha: 'd'.repeat(40) }],
-    ['run mismatch', { ...base, runId: 124 }],
-    ['attempt mismatch', { ...base, attempt: 2 }],
-    ['repository mismatch', { ...base, repository: 'another/repo' }],
-    ['number mismatch', { ...base, number: 27 }],
-    ['missing schema', { ...base, schema: undefined }],
-    ['missing reviewer', { ...base, reviewer: undefined }],
-    ['missing commands', { ...base, commands: undefined }],
-  ];
-  const messages: string[] = [];
-  for (const [label, variant] of variants) {
-    messages.push(`${label}: ${rejectsReview(variant)}`);
-  }
-  const extraPath = rejectsReview(base, ['src/routes.ts', 'src/extra.ts']);
-  assert.match(extraPath, /未覆盖全部改动文件/u);
-  return messages.join(' | ');
-}
-
-interface MergeFixture {
-  readonly work: string;
-  readonly repo: string;
-  readonly env: NodeJS.ProcessEnv;
-  readonly baseSha: string;
-  readonly headSha: string;
-  readonly scenarioPath: string;
-  readonly logPath: string;
-  readonly issuePath: string;
-  readonly reviewPath: string;
-  readonly reportPath: string;
 }
 
 function cleanGitEnv(root: string): NodeJS.ProcessEnv {
@@ -193,6 +63,18 @@ const PRELOAD_SOURCE = [
   '};',
   'syncBuiltinESMExports();',
 ].join('\n');
+
+interface MergeFixture {
+  readonly work: string;
+  readonly repo: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly baseSha: string;
+  readonly headSha: string;
+  readonly scenarioPath: string;
+  readonly logPath: string;
+  readonly reviewPath: string;
+  readonly reportPath: string;
+}
 
 function makeMergeFixture(): MergeFixture {
   const work = mkdtempSync(join(tmpdir(), 'dsh-pr-review-merge-'));
@@ -288,9 +170,7 @@ function makeMergeFixture(): MergeFixture {
     limitations: [],
   };
   writeFileSync(reportPath, JSON.stringify(report));
-  const issuePath = join(work, 'issue.json');
-  writeFileSync(issuePath, JSON.stringify(scenario.issue));
-  return { work, repo, env, baseSha, headSha, scenarioPath, logPath, issuePath, reviewPath, reportPath };
+  return { work, repo, env, baseSha, headSha, scenarioPath, logPath, reviewPath, reportPath };
 }
 
 interface MergeRun {
@@ -329,9 +209,52 @@ function writeJson(path: string, value: unknown): void {
   writeFileSync(path, JSON.stringify(value));
 }
 
-function mergePrAcceptsSubagentReview(): string {
+function mergeAttempt(run: MergeRun): boolean {
+  return run.ghCalls.some((args) => args[0] === 'pr' && args[1] === 'merge');
+}
+
+function withFixture(body: (fixture: MergeFixture) => string): string {
   const fixture = makeMergeFixture();
   try {
+    return body(fixture);
+  } finally {
+    rmSync(fixture.work, { recursive: true, force: true });
+  }
+}
+
+interface Case {
+  readonly label: string;
+  readonly pattern: RegExp;
+  readonly report?: Readonly<Record<string, unknown>>;
+  readonly review?: Readonly<Record<string, unknown>>;
+  readonly checks?: readonly unknown[];
+  readonly artifact?: Readonly<Record<string, unknown>>;
+}
+
+function exercise(fixture: MergeFixture, cases: readonly Case[]): string {
+  const report: unknown = JSON.parse(readFileSync(fixture.reportPath, 'utf8'));
+  const review: unknown = JSON.parse(readFileSync(fixture.reviewPath, 'utf8'));
+  const scenario: unknown = JSON.parse(readFileSync(fixture.scenarioPath, 'utf8'));
+  assert.ok(isRecord(report) && isRecord(review) && isRecord(scenario), 'fixture records must be objects');
+  const artifact = isRecord(scenario.artifact) && isRecord(scenario.artifact.identity) ? scenario.artifact.identity : {};
+  for (const item of cases) {
+    writeJson(fixture.reportPath, { ...report, ...item.report });
+    writeJson(fixture.reviewPath, { ...review, ...item.review });
+    writeJson(fixture.scenarioPath, {
+      ...scenario,
+      checks: item.checks ?? scenario.checks,
+      artifact: { identity: { ...artifact, ...item.artifact } },
+    });
+    const run = runMergePr(fixture, ['17', fixture.headSha, '--apply', fixture.reviewPath, fixture.reportPath]);
+    assert.notEqual(run.status, 0, `${item.label} must not merge: ${run.stdout}`);
+    assert.match(run.stderr, item.pattern, `${item.label} must explain the rejection: ${run.stderr}`);
+    assert.equal(mergeAttempt(run), false, `${item.label} must not attempt a merge`);
+  }
+  return cases.map((item) => item.label).join(', ');
+}
+
+function mergePrAcceptsSubagentReview(): string {
+  return withFixture((fixture) => {
     const run = runMergePr(fixture, ['17', fixture.headSha, '--apply', fixture.reviewPath, fixture.reportPath]);
     assert.equal(run.status, 0, `valid subagent review must merge: ${run.stderr}`);
     assert.match(run.stdout, /merged/u);
@@ -340,91 +263,183 @@ function mergePrAcceptsSubagentReview(): string {
     assert.ok(mergeCall.includes('--match-head-commit'), 'merge must pin the reviewed head');
     assert.equal(mergeCall[mergeCall.indexOf('--match-head-commit') + 1], fixture.headSha);
     return mergeCall.join(' ');
-  } finally {
-    rmSync(fixture.work, { recursive: true, force: true });
-  }
+  });
 }
 
 function mergePrRejectsLegacyOcrManifest(): string {
-  const fixture = makeMergeFixture();
-  try {
-    const report: unknown = JSON.parse(readFileSync(fixture.reportPath, 'utf8'));
-    assert.ok(isRecord(report), 'fixture report must be an object');
-    writeJson(fixture.reportPath, { ...report, schema: 'ocr.run-manifest/v1' });
-    const run = runMergePr(fixture, ['17', fixture.headSha, '--apply', fixture.reviewPath, fixture.reportPath]);
-    assert.notEqual(run.status, 0, 'legacy OCR manifest must not merge');
-    assert.match(run.stderr, /独立子代理代码审查记录/u);
-    assert.equal(
-      run.ghCalls.some((args) => args[0] === 'pr' && args[1] === 'merge'),
-      false,
-      'merge must not be attempted',
-    );
-    return run.stderr.split('\n')[0];
-  } finally {
-    rmSync(fixture.work, { recursive: true, force: true });
-  }
+  return withFixture((fixture) =>
+    exercise(fixture, [
+      { label: 'legacy OCR manifest', report: { schema: 'ocr.run-manifest/v1' }, pattern: /需要独立子代理代码审查记录/u },
+    ]),
+  );
 }
 
-function mergePrRejectsWrongBindingOrMissingEvidence(): string {
-  const fixture = makeMergeFixture();
-  try {
-    const review = JSON.parse(readFileSync(fixture.reviewPath, 'utf8'));
-    const report = JSON.parse(readFileSync(fixture.reportPath, 'utf8'));
-    assert.ok(isRecord(review) && isRecord(report), 'fixture records must be objects');
-    const mismatches: readonly [string, Record<string, unknown>, string][] = [
-      ['headSha', { ...report, headSha: 'c'.repeat(40) }, ''],
-      ['baseSha', { ...report, baseSha: 'd'.repeat(40) }, ''],
-      ['runId', { ...report, runId: 124 }, ''],
-      ['attempt', { ...report, attempt: 1 }, ''],
-      ['repository', { ...report, repository: 'another/repo' }, ''],
-      ['missing schema', { ...report, schema: undefined }, ''],
-      ['missing files', { ...report, files: undefined }, ''],
-      ['missing commands', { ...report, commands: undefined }, ''],
-      ['independent headSha', report, 'headSha'],
-      ['independent attempt', report, 'attempt'],
-      ['independent decision', report, 'decision'],
-    ];
-    const observed: string[] = [];
-    for (const [label, record, target] of mismatches) {
-      writeFileSync(fixture.reportPath, JSON.stringify(report));
-      writeFileSync(fixture.reviewPath, JSON.stringify(review));
-      if (target === '') {
-        writeJson(fixture.reportPath, record);
-      } else {
-        writeJson(fixture.reviewPath, { ...review, [target]: target === 'decision' ? 'skip' : target === 'attempt' ? 9 : 'c'.repeat(40) });
-      }
-      const run = runMergePr(fixture, ['17', fixture.headSha, '--apply', fixture.reviewPath, fixture.reportPath]);
-      assert.notEqual(run.status, 0, `${label} mismatch must not merge`);
-      assert.equal(
-        run.ghCalls.some((args) => args[0] === 'pr' && args[1] === 'merge'),
-        false,
-        `${label} mismatch must not attempt a merge`,
-      );
-      observed.push(`${label}=${run.stderr.split('\n')[0]}`);
-    }
-    writeFileSync(fixture.reportPath, JSON.stringify(report));
-    writeFileSync(fixture.reviewPath, JSON.stringify(review));
-    const missingReport = runMergePr(fixture, ['17', fixture.headSha, '--apply', fixture.reviewPath, join(fixture.work, 'absent.json')]);
+function mergePrRejectsWrongBinding(): string {
+  return withFixture((fixture) =>
+    exercise(fixture, [
+      { label: 'report headSha', report: { headSha: 'c'.repeat(40) }, pattern: /代码审查记录不匹配 headSha/u },
+      { label: 'report baseSha', report: { baseSha: 'd'.repeat(40) }, pattern: /代码审查记录不匹配 baseSha/u },
+      { label: 'report runId', report: { runId: 124 }, pattern: /代码审查记录不匹配 runId/u },
+      { label: 'report attempt', report: { attempt: 1 }, pattern: /代码审查记录不匹配 attempt/u },
+      { label: 'report repository', report: { repository: 'another/repo' }, pattern: /代码审查记录不匹配 repository/u },
+      { label: 'report number', report: { number: 18 }, pattern: /代码审查记录不匹配 number/u },
+      { label: 'review headSha', review: { headSha: 'c'.repeat(40) }, pattern: /独立复核记录不匹配 headSha/u },
+      { label: 'review baseSha', review: { baseSha: 'd'.repeat(40) }, pattern: /独立复核记录不匹配 baseSha/u },
+      { label: 'review runId', review: { runId: 124 }, pattern: /独立复核记录不匹配 runId/u },
+      { label: 'review attempt', review: { attempt: 9 }, pattern: /独立复核记录不匹配 attempt/u },
+      { label: 'review repository', review: { repository: 'another/repo' }, pattern: /独立复核记录不匹配 repository/u },
+      { label: 'review number', review: { number: 18 }, pattern: /独立复核记录不匹配 number/u },
+      { label: 'review decision', review: { decision: 'skip' }, pattern: /需要独立复核通过的记录/u },
+      { label: 'review reviewer', review: { reviewer: ' ' }, pattern: /需要独立复核通过的记录/u },
+      { label: 'artifact headSha', artifact: { headSha: 'c'.repeat(40) }, pattern: /工件与独立复核的修订不一致/u },
+      { label: 'artifact baseSha', artifact: { baseSha: 'd'.repeat(40) }, pattern: /工件与独立复核的修订不一致/u },
+    ]),
+  );
+}
+
+function mergePrRejectsMissingOrFailedCommands(): string {
+  return withFixture((fixture) =>
+    exercise(fixture, [
+      {
+        label: 'missing pnpm check',
+        report: { commands: [{ command: 'pnpm e2e', exitCode: 0 }] },
+        pattern: /代码审查缺少通过记录 pnpm check/u,
+      },
+      {
+        label: 'missing pnpm e2e',
+        report: { commands: [{ command: 'pnpm check', exitCode: 0 }] },
+        pattern: /代码审查缺少通过记录 pnpm e2e/u,
+      },
+      {
+        label: 'failed pnpm check',
+        report: {
+          commands: [
+            { command: 'pnpm check', exitCode: 1 },
+            { command: 'pnpm e2e', exitCode: 0 },
+          ],
+        },
+        pattern: /代码审查缺少通过记录 pnpm check/u,
+      },
+      {
+        label: 'failed pnpm e2e',
+        report: {
+          commands: [
+            { command: 'pnpm check', exitCode: 0 },
+            { command: 'pnpm e2e', exitCode: 1 },
+          ],
+        },
+        pattern: /代码审查缺少通过记录 pnpm e2e/u,
+      },
+      { label: 'no commands', report: { commands: [] }, pattern: /代码审查缺少通过记录 pnpm check/u },
+      { label: 'commands not a list', report: { commands: 'pnpm check' }, pattern: /代码审查缺少命令记录/u },
+      { label: 'missing commands', report: { commands: undefined }, pattern: /代码审查缺少命令记录/u },
+    ]),
+  );
+}
+
+function mergePrRejectsUnreviewedScope(): string {
+  const reviewed = { path: 'docs/GUIDE.md', status: 'reviewed' };
+  return withFixture((fixture) =>
+    exercise(fixture, [
+      { label: 'no files', report: { files: [] }, pattern: /代码审查未覆盖全部改动文件/u },
+      {
+        label: 'extra file',
+        report: { files: [reviewed, { path: 'src/other.ts', status: 'reviewed' }] },
+        pattern: /代码审查未覆盖全部改动文件/u,
+      },
+      { label: 'missing files', report: { files: undefined }, pattern: /代码审查缺少文件清单/u },
+      { label: 'skipped file', report: { files: [{ path: 'docs/GUIDE.md', status: 'skipped' }] }, pattern: /代码审查文件记录无效或重复/u },
+      { label: 'duplicate file', report: { files: [reviewed, reviewed] }, pattern: /代码审查文件记录无效或重复/u },
+      { label: 'unreviewed listed', report: { unreviewed: ['src/other.ts'] }, pattern: /代码审查仍有未审范围/u },
+      { label: 'unreviewed missing', report: { unreviewed: undefined }, pattern: /代码审查仍有未审范围/u },
+    ]),
+  );
+}
+
+function mergePrRejectsInvalidVariants(): string {
+  return withFixture((fixture) =>
+    exercise(fixture, [
+      { label: 'other schema', report: { schema: 'other' }, pattern: /需要独立子代理代码审查记录/u },
+      { label: 'missing schema', report: { schema: undefined }, pattern: /需要独立子代理代码审查记录/u },
+      { label: 'failed decision', report: { decision: 'fail' }, pattern: /代码审查未通过/u },
+      {
+        label: 'human reviewer',
+        report: { reviewer: { kind: 'human', independent: true, id: 'reviewer-1' } },
+        pattern: /代码审查必须由独立子代理完成/u,
+      },
+      {
+        label: 'dependent reviewer',
+        report: { reviewer: { kind: 'subagent', independent: false, id: 'reviewer-1' } },
+        pattern: /代码审查必须由独立子代理完成/u,
+      },
+      {
+        label: 'empty reviewer id',
+        report: { reviewer: { kind: 'subagent', independent: true, id: ' ' } },
+        pattern: /代码审查必须由独立子代理完成/u,
+      },
+      { label: 'missing reviewer', report: { reviewer: undefined }, pattern: /代码审查必须由独立子代理完成/u },
+      { label: 'invalid reviewedAt', report: { reviewedAt: 'not-a-date' }, pattern: /代码审查缺少有效时间/u },
+      {
+        label: 'open finding',
+        report: { findings: [{ path: 'docs/GUIDE.md', message: 'still broken', status: 'open', resolution: '' }] },
+        pattern: /代码审查仍有未解决意见/u,
+      },
+      { label: 'findings not a list', report: { findings: {} }, pattern: /代码审查缺少意见清单/u },
+      { label: 'non-string limitation', report: { limitations: [123] }, pattern: /代码审查限制记录无效/u },
+      { label: 'limitations not a list', report: { limitations: 'none' }, pattern: /代码审查限制记录无效/u },
+    ]),
+  );
+}
+
+function mergePrRejectsMissingEvidence(): string {
+  return withFixture((fixture) => {
+    const absent = join(fixture.work, 'absent.json');
+    const missingReport = runMergePr(fixture, ['17', fixture.headSha, '--apply', fixture.reviewPath, absent]);
     assert.notEqual(missingReport.status, 0, 'missing code review record must not merge');
-    const missingReview = runMergePr(fixture, ['17', fixture.headSha, '--apply', join(fixture.work, 'absent.json'), fixture.reportPath]);
+    assert.equal(mergeAttempt(missingReport), false, 'missing code review record must not attempt a merge');
+    const missingReview = runMergePr(fixture, ['17', fixture.headSha, '--apply', absent, fixture.reportPath]);
     assert.notEqual(missingReview.status, 0, 'missing independent review record must not merge');
-    assert.equal(
-      missingReview.ghCalls.some((args) => args[0] === 'pr' && args[1] === 'merge'),
-      false,
-    );
-    return observed.join(' | ');
-  } finally {
-    rmSync(fixture.work, { recursive: true, force: true });
-  }
+    assert.equal(mergeAttempt(missingReview), false, 'missing independent review record must not attempt a merge');
+    const malformed = join(fixture.work, 'malformed.json');
+    writeFileSync(malformed, '{not json');
+    const broken = runMergePr(fixture, ['17', fixture.headSha, '--apply', fixture.reviewPath, malformed]);
+    assert.notEqual(broken.status, 0, 'malformed code review record must not merge');
+    assert.equal(mergeAttempt(broken), false, 'malformed code review record must not attempt a merge');
+    return 'absent and malformed records never reach gh pr merge';
+  });
+}
+
+function mergePrRejectsMissingOrFailedChecks(): string {
+  return withFixture((fixture) =>
+    exercise(fixture, [
+      { label: 'no checks', checks: [], pattern: REQUIRED_CHECK },
+      { label: 'other check only', checks: [{ name: 'other', state: 'SUCCESS' }], pattern: REQUIRED_CHECK },
+      ...['SKIPPED', 'FAILURE', 'PENDING', 'NEUTRAL', 'CANCELLED'].map((state): Case => ({
+        label: state + ' check',
+        checks: [{ name: 'check', state }],
+        pattern: REQUIRED_CHECK,
+      })),
+      {
+        label: 'extra skipped check',
+        checks: [
+          { name: 'check', state: 'SUCCESS' },
+          { name: 'extra', state: 'SKIPPED' },
+        ],
+        pattern: REQUIRED_CHECK,
+      },
+    ]),
+  );
 }
 
 const registry = createInvariantRegistry();
 
-registry.invariant('review-schema-accepts-independent-subagent', reviewSchemaAcceptsIndependentSubagent);
-registry.invariant('review-schema-rejects-legacy-ocr-manifest', reviewSchemaRejectsLegacyOcrManifest);
-registry.invariant('review-schema-rejects-invalid-variants', reviewSchemaRejectsInvalidVariants);
 registry.invariant('pr-merge-accepts-subagent-review', mergePrAcceptsSubagentReview);
 registry.invariant('pr-merge-rejects-legacy-ocr-manifest', mergePrRejectsLegacyOcrManifest);
-registry.invariant('pr-merge-rejects-wrong-binding-or-missing-evidence', mergePrRejectsWrongBindingOrMissingEvidence);
+registry.invariant('pr-merge-rejects-wrong-binding', mergePrRejectsWrongBinding);
+registry.invariant('pr-merge-rejects-missing-or-failed-commands', mergePrRejectsMissingOrFailedCommands);
+registry.invariant('pr-merge-rejects-unreviewed-scope', mergePrRejectsUnreviewedScope);
+registry.invariant('pr-merge-rejects-invalid-variants', mergePrRejectsInvalidVariants);
+registry.invariant('pr-merge-rejects-missing-evidence', mergePrRejectsMissingEvidence);
+registry.invariant('pr-merge-rejects-missing-or-failed-checks', mergePrRejectsMissingOrFailedChecks);
 
 await runChecks(registry.asEntries(), { failure: 'full', failStream: 'error' });

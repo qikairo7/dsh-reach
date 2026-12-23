@@ -13,6 +13,7 @@ const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).fi
 const pins = '.ael/ael.pins';
 const proof = 'proofs/CloudIsolation.lean';
 const oracle = 'e2e/contracts/check-cloud-fetch-private-isolation.ts';
+const legacyOracle = 'e2e/oracles/anysearch-private-matrix.test.ts';
 const critical = new Set([
   pins,
   '.ael/kcl.mod',
@@ -35,7 +36,7 @@ function typescriptPath(path: string): string {
 }
 
 function isOracleTest(path: string): boolean {
-  return /^e2e\/oracles\/.*\.test\.ts$/u.test(typescriptPath(path));
+  return typescriptPath(path) === legacyOracle;
 }
 
 function isCritical(path: string): boolean {
