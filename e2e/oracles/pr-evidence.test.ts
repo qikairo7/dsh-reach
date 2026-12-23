@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,7 @@ import { expect, test } from 'vitest';
 import {
   changedPaths,
   issueNumber,
+  verifyCodeReview,
   verifyReview,
   verifyChecks,
   mergeRisk,
@@ -41,11 +42,16 @@ test('a PR includes both rename paths and deletions but excludes changes confine
   const root = mkdtempSync(join(tmpdir(), 'pr-paths-'));
   const cwd = join(root, 'repo');
   const hooks = join(root, 'empty');
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: join(root, 'gitconfig'),
+    GIT_TEMPLATE_DIR: hooks,
+  };
   const git = (...args: string[]) =>
     execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'core.hooksPath=' + hooks, ...args], {
       cwd,
-      env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'gitconfig'), GIT_TEMPLATE_DIR: hooks },
+      env,
       encoding: 'utf8',
     }).trim();
   try {
@@ -66,10 +72,68 @@ test('a PR includes both rename paths and deletions but excludes changes confine
     git('rm', '-q', 'delete.ts');
     git('commit', '-qm', 'candidate');
     expect(changedPaths(base, git('rev-parse', 'HEAD'), cwd)).toEqual(['delete.ts', 'new name.ts', 'old.ts']);
+    const image = new PNG({ width: 1920, height: 1200 });
+    image.data.fill(255);
+    mkdirSync(join(cwd, 'assets', 'acceptance'), { recursive: true });
+    const deletedPath = join(cwd, 'assets', 'acceptance', '17-deleted.png');
+    writeFileSync(deletedPath, PNG.sync.write(image));
+    git('add', '.');
+    git('commit', '-qm', 'previous screenshot');
+    const previous = git('rev-parse', 'HEAD');
+    rmSync(deletedPath);
+    writeFileSync(join(cwd, 'assets', 'acceptance', '17-empty.png'), '');
+    mkdirSync(join(cwd, 'src', 'client'), { recursive: true });
+    writeFileSync(join(cwd, 'src', 'client', 'style.ts'), 'export {};');
+    const labels = ['变更前', '变更后'];
+    for (const [index] of labels.entries()) {
+      image.data[0] = index;
+      const bytes = PNG.sync.write(image, { deflateLevel: 0 });
+      expect(bytes.length).toBeGreaterThan(8 * 1024 * 1024);
+      if (index === 0) writeFileSync(join(cwd, 'assets', 'acceptance', '17-same.png'), PNG.sync.write(image));
+      writeFileSync(join(cwd, 'assets', 'acceptance', '17-' + index + '.png'), bytes);
+    }
+    git('add', '.');
+    git('commit', '-qm', 'large desktop evidence');
+    const head = git('rev-parse', 'HEAD');
+    const body = [
+      pull.replace(sha, head),
+      ...labels.map(
+        (label, index) =>
+          '![' + label + '](https://raw.githubusercontent.com/qikairo7/dsh-reach/' + head + '/assets/acceptance/17-' + index + '.png)',
+      ),
+    ].join('\n\n');
+    const helper = new URL('../../scripts/helpers/pr-evidence.ts', import.meta.url).href;
+    const inspect = (evidence: string) => {
+      const script =
+        'import {checkPull} from ' +
+        JSON.stringify(helper) +
+        '; console.log(checkPull(' +
+        JSON.stringify({ body: evidence, base: { ref: 'main', sha: previous }, head: { sha: head } }) +
+        ',()=>(' +
+        JSON.stringify({ number: 17, state: 'open', body: issue }) +
+        ')));';
+      return spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd, env, encoding: 'utf8', stdio: 'pipe' });
+    };
+    const valid = inspect(body);
+    expect(valid.status).toBe(0);
+    expect(valid.stdout).toContain('medium');
+    const duplicate = inspect(body.replace('17-1.png', '17-same.png'));
+    expect(duplicate.status).toBe(1);
+    expect(duplicate.stderr).toContain('变更前后截图内容相同');
+    expect(changedPaths(previous, head, cwd)).toContain('assets/acceptance/17-deleted.png');
+    const missing = inspect(body.replace('17-1.png', '17-deleted.png'));
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('截图须为可从仓库读取的 Git 文件');
+    expect(missing.stderr).toContain('assets/acceptance/17-deleted.png');
+    expect(missing.stderr).not.toContain('fatal:');
+    const empty = inspect(body.replace('17-0.png', '17-empty.png'));
+    expect(empty.status).toBe(1);
+    expect(empty.stderr).toContain('截图文件为空');
+    expect(empty.stderr).toContain('assets/acceptance/17-empty.png');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 15000);
+}, 30_000);
 
 test('one open same-repository issue and all of its criteria are required', () => {
   expect(issueNumber(pull)).toBe(17);
@@ -247,5 +311,52 @@ test('merge requires success and an independent decision for this exact run', ()
     ],
   ]) {
     expect(() => verifyChecks(checks)).toThrow();
+  }
+});
+
+test('merge requires an independent subagent code review for every changed path', () => {
+  const identity = { repository: 'qikairo7/dsh-reach', number: 17, headSha: sha, baseSha: 'b'.repeat(40), runId: 123, attempt: 2 };
+  const paths = ['src/routes.ts', 'e2e/oracles/guard.test.ts'];
+  const review = {
+    schema: 'dsh-reach.code-review/v1',
+    ...identity,
+    reviewer: { kind: 'subagent', independent: true, id: 'reviewer-1' },
+    decision: 'pass',
+    reviewedAt: '2026-12-23T04:00:00.000Z',
+    files: paths.map((path) => ({ path, status: 'reviewed' })),
+    findings: [],
+    unreviewed: [],
+    commands: [
+      { command: 'pnpm check', exitCode: 0 },
+      { command: 'pnpm e2e', exitCode: 0 },
+    ],
+    limitations: [],
+  };
+  expect(() => verifyCodeReview(review, identity, paths)).not.toThrow();
+  for (const wrong of [
+    { ...review, schema: 'other' },
+    { ...review, decision: 'fail' },
+    { ...review, reviewer: { kind: 'human', independent: true, id: 'reviewer-1' } },
+    { ...review, reviewer: { kind: 'subagent', independent: false, id: 'reviewer-1' } },
+    { ...review, reviewer: { kind: 'subagent', independent: true, id: '' } },
+    { ...review, reviewedAt: 'not-a-date' },
+    { ...review, files: review.files.slice(0, 1) },
+    { ...review, files: [...review.files, { ...review.files[0] }] },
+    { ...review, files: [{ ...review.files[0], status: 'skipped' }, review.files[1]] },
+    { ...review, findings: [{ path: paths[0], message: 'still broken', status: 'open', resolution: '' }] },
+    { ...review, unreviewed: ['src/routes.ts'] },
+    { ...review, commands: [{ command: 'pnpm check', exitCode: 0 }] },
+    {
+      ...review,
+      commands: [
+        { command: 'pnpm check', exitCode: 1 },
+        { command: 'pnpm e2e', exitCode: 0 },
+      ],
+    },
+    { ...review, limitations: [123] },
+    { ...review, headSha: 'c'.repeat(40) },
+    { ...review, attempt: 1 },
+  ]) {
+    expect(() => verifyCodeReview(wrong, identity, paths)).toThrow();
   }
 });

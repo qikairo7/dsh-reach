@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lexer, walkTokens } from 'marked';
 import { PNG } from 'pngjs';
+import { needsVisualDiff } from '../pr-artifacts/native-plan.ts';
 
 export const repository = 'qikairo7/dsh-reach';
 export const revision = /^[0-9a-f]{40}$/u;
@@ -126,6 +128,60 @@ export function verifyReview(review: unknown, identity: Record<string, unknown>)
   }
 }
 
+export function verifyCodeReview(review: unknown, identity: Record<string, unknown>, paths: readonly string[]) {
+  assert(record(review) && review.schema === 'dsh-reach.code-review/v1', '需要独立子代理代码审查记录');
+  for (const key of ['repository', 'number', 'baseSha', 'headSha', 'runId', 'attempt']) {
+    assert(identity[key] !== undefined && review[key] === identity[key], '代码审查记录不匹配 ' + key);
+  }
+  assert(
+    record(review.reviewer) &&
+      review.reviewer.kind === 'subagent' &&
+      review.reviewer.independent === true &&
+      typeof review.reviewer.id === 'string' &&
+      review.reviewer.id.trim(),
+    '代码审查必须由独立子代理完成',
+  );
+  assert(review.decision === 'pass', '代码审查未通过');
+  assert(typeof review.reviewedAt === 'string' && Number.isFinite(Date.parse(review.reviewedAt)), '代码审查缺少有效时间');
+  assert(Array.isArray(review.files), '代码审查缺少文件清单');
+  const reviewed = new Set<string>();
+  for (const entry of review.files) {
+    const path = record(entry) ? entry.path : undefined;
+    assert(
+      record(entry) && typeof path === 'string' && path && entry.status === 'reviewed' && !reviewed.has(path),
+      '代码审查文件记录无效或重复 ' + String(path),
+    );
+    reviewed.add(path);
+  }
+  assert.deepEqual([...reviewed].sort(), [...paths].sort(), '代码审查未覆盖全部改动文件');
+  assert(Array.isArray(review.findings), '代码审查缺少意见清单');
+  for (const finding of review.findings) {
+    assert(
+      record(finding) &&
+        typeof finding.path === 'string' &&
+        finding.path &&
+        typeof finding.message === 'string' &&
+        finding.message.trim() &&
+        finding.status === 'resolved' &&
+        typeof finding.resolution === 'string' &&
+        finding.resolution.trim(),
+      '代码审查仍有未解决意见',
+    );
+  }
+  assert(Array.isArray(review.unreviewed) && review.unreviewed.length === 0, '代码审查仍有未审范围');
+  assert(Array.isArray(review.commands), '代码审查缺少命令记录');
+  for (const command of ['pnpm check', 'pnpm e2e']) {
+    assert(
+      review.commands.some((entry: unknown) => record(entry) && entry.command === command && entry.exitCode === 0),
+      '代码审查缺少通过记录 ' + command,
+    );
+  }
+  assert(
+    Array.isArray(review.limitations) && review.limitations.every((item: unknown) => typeof item === 'string'),
+    '代码审查限制记录无效',
+  );
+}
+
 function desktopShots(body: string, sha: string, paths: readonly string[], read: (path: string) => Buffer) {
   const images = ['变更前', '变更后'].map((label) => {
     const lines = body.split('\n').filter((line) => line.startsWith('![' + label + ']('));
@@ -165,13 +221,23 @@ export function validateEvidence(body: string, spec: string, sha: string, paths:
   }
   section(text, '未测范围');
   section(text, '风险与回退');
-  if (paths.some((path) => /^(?:src\/client\/|locale\/|assets\/(?:settings-overview|icon|wordmark[^/]*)\.png)/u.test(path)))
-    desktopShots(text, sha, paths, read);
+  if (needsVisualDiff(paths)) desktopShots(text, sha, paths, read);
+}
+
+function gitText(command: 'diff' | 'log', args: string[], cwd = process.cwd()) {
+  const directory = mkdtempSync(join(tmpdir(), 'dsh-reach-evidence-'));
+  const output = join(directory, 'evidence');
+  try {
+    execFileSync('git', [command, '--output=' + output, ...args, '--'], { cwd, stdio: ['ignore', 'ignore', 'pipe'] });
+    return readFileSync(output, 'utf8');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 export function changedPaths(base: string, head: string, cwd = process.cwd()) {
   assert(revision.test(base) && revision.test(head), '无效的 PR 提交范围');
-  return execFileSync('git', ['diff', '--name-only', '-z', '--no-renames', base + '...' + head, '--'], { cwd, encoding: 'utf8' })
+  return gitText('diff', ['--name-only', '-z', '--no-renames', base + '...' + head], cwd)
     .split('\0')
     .filter(Boolean);
 }
@@ -182,15 +248,22 @@ export function checkPull(pull: unknown, readIssue: (number: number) => unknown)
   const sha = head.sha;
   assert(typeof sha === 'string' && typeof base.sha === 'string' && base.ref === 'main', '需要 main 和有效的提交范围');
   const paths = changedPaths(base.sha, sha);
-  const messages = execFileSync('git', ['log', '--format=%B', base.sha + '..' + sha, '--'], {
-    encoding: 'utf8',
-    maxBuffer: 4 * 1024 * 1024,
-  });
+  const messages = gitText('log', ['--format=%B', base.sha + '..' + sha]);
   const number = issueNumber(body, (typeof pull.title === 'string' ? pull.title : '') + '\n' + messages);
   const issue = readIssue(number);
-  validateEvidence(body, verifyIssue(issue, number), sha, paths, (path) =>
-    execFileSync('git', ['cat-file', 'blob', sha + ':' + path], { maxBuffer: 8 * 1024 * 1024 }),
-  );
+  validateEvidence(body, verifyIssue(issue, number), sha, paths, (path) => {
+    const object = sha + ':' + path;
+    const message = '截图须为可从仓库读取的 Git 文件，当前提交无法读取 ' + path;
+    const info = spawnSync('git', ['cat-file', '-s', object], { encoding: 'utf8' });
+    assert(info.status === 0, message);
+    const size = Number(info.stdout.trim());
+    assert(Number.isSafeInteger(size) && size >= 0, message);
+    assert(size > 0, '截图文件为空，请重新保存 PNG 截图 ' + path);
+    assert(size <= 100 * 1024 * 1024, '截图超过 100 MiB，请用无损压缩保存 PNG 截图 ' + path);
+    const blob = spawnSync('git', ['cat-file', 'blob', object], { maxBuffer: size + 1 });
+    assert(blob.status === 0 && blob.stdout.length === size, message);
+    return blob.stdout;
+  });
   const risk = mergeRisk(paths);
   console.log('工单 #' + number + ' 的验收证据已核对，变更风险 ' + risk);
   return risk;

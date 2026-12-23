@@ -1,15 +1,36 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const MAX_FILES = 100;
-const MAX_PATCH_CHARS = 3000;
-const MAX_TOTAL_PATCH_CHARS = 60000;
-const GIT_OUTPUT_LIMIT = 16 * 1024 * 1024;
-const PATCH_OUTPUT_LIMIT = 1024 * 1024;
+const COMMAND_OUTPUT_LIMIT = 1024 * 1024;
+const PNG_OUTPUT_LIMIT = 100 * 1024 * 1024;
+const ARTIFACTS = new Map([
+  ['summary', 'review-summary.md'],
+  ['visual', 'visual-diff.html'],
+  ['behavior', 'behavior-diff.html'],
+  ['tour', 'code-tour.html'],
+  ['collision', 'pr-collision-detector.html'],
+]);
+const PART_PATTERN =
+  /^(?:(?:visual-diff|behavior-diff|code-tour|pr-collision-detector)-(?:[2-9]\d*|1\d+)\.html|review-summary-(?:[2-9]\d*|1\d+)\.md)$/u;
+const CHUNK_SIZE = 64 * 1024;
 
-function git(cwd, args, maxBuffer = GIT_OUTPUT_LIMIT, allowBufferOverflow = false) {
+function git(cwd, args, maxBuffer = COMMAND_OUTPUT_LIMIT, overflowMessage = 'Git output exceeds 1 MiB') {
   try {
     return execFileSync('git', ['-C', cwd, ...args], {
       encoding: 'utf8',
@@ -17,9 +38,83 @@ function git(cwd, args, maxBuffer = GIT_OUTPUT_LIMIT, allowBufferOverflow = fals
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (error) {
-    if (allowBufferOverflow && error?.code === 'ENOBUFS') return '';
+    if (error?.code === 'ENOBUFS') throw new Error(overflowMessage);
     throw error;
   }
+}
+
+function withGitOutput(cwd, args, consume) {
+  const directory = mkdtempSync(join(tmpdir(), 'dsh-reach-preview-'));
+  const stdoutPath = join(directory, 'stdout');
+  const stderrPath = join(directory, 'stderr');
+  const stdoutDescriptor = openSync(stdoutPath, 'wx');
+  const stderrDescriptor = openSync(stderrPath, 'wx');
+  let result;
+  try {
+    result = spawnSync('git', ['-C', cwd, ...args], {
+      stdio: ['ignore', stdoutDescriptor, stderrDescriptor],
+    });
+  } finally {
+    closeSync(stdoutDescriptor);
+    closeSync(stderrDescriptor);
+  }
+  try {
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      const stderr = readFileSync(stderrPath, 'utf8');
+      throw new Error(`Git ${args[0]} failed (${result.status ?? result.signal}): ${stderr.trim()}`);
+    }
+    const descriptor = openSync(stdoutPath, 'r');
+    try {
+      const chunk = Buffer.allocUnsafe(CHUNK_SIZE);
+      for (;;) {
+        const bytesRead = readSync(descriptor, chunk, 0, chunk.length, null);
+        if (bytesRead === 0) break;
+        consume(chunk.subarray(0, bytesRead));
+      }
+    } finally {
+      closeSync(descriptor);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function readGitText(cwd, args) {
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+  let text = '';
+  withGitOutput(cwd, args, (chunk) => {
+    text += decoder.decode(chunk, { stream: true });
+  });
+  return text + decoder.decode();
+}
+
+function readNulRecords(cwd, args) {
+  const records = [];
+  let pending = Buffer.alloc(0);
+  withGitOutput(cwd, args, (chunk) => {
+    const data = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+    let start = 0;
+    for (;;) {
+      const end = data.indexOf(0, start);
+      if (end < 0) break;
+      records.push(data.subarray(start, end).toString('utf8'));
+      start = end + 1;
+    }
+    pending = Buffer.from(data.subarray(start));
+  });
+  if (pending.length > 0) throw new Error('Git returned an incomplete NUL-delimited diff');
+  return records;
+}
+
+function gitBlob(cwd, object) {
+  const size = Number(git(cwd, ['cat-file', '-s', object], 1024 * 1024, 'Git object size exceeds 1 MiB').trim());
+  if (!Number.isSafeInteger(size) || size < 0 || size > PNG_OUTPUT_LIMIT)
+    throw new Error('Local image exceeds the 100 MiB repository PNG limit');
+  return execFileSync('git', ['-C', cwd, 'cat-file', 'blob', object], {
+    maxBuffer: size + 1,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 }
 
 function resolveCommit(cwd, revision) {
@@ -49,16 +144,10 @@ function repositoryFromOrigin(cwd, explicitRepo) {
   return parseRepository(`${match[1]}/${match[2]}`);
 }
 
-function parseNullRecords(value) {
-  if (value === '') return [];
-  if (!value.endsWith('\0')) throw new Error('Git returned an incomplete NUL-delimited diff');
-  return value.slice(0, -1).split('\0');
-}
-
-function parseNameStatus(value) {
-  const records = parseNullRecords(value);
+function parseNameStatus(records) {
   const changes = [];
-  for (let index = 0; index < records.length;) {
+  let index = 0;
+  while (index < records.length) {
     const rawStatus = records[index++];
     const code = rawStatus[0];
     if (!code) throw new Error('Git returned an empty name-status record');
@@ -76,28 +165,24 @@ function parseNameStatus(value) {
   return changes;
 }
 
-function parseNumstat(value) {
+function parseNumstat(records) {
   const counts = new Map();
-  let offset = 0;
-  while (offset < value.length) {
-    const additionsEnd = value.indexOf('\t', offset);
-    const deletionsEnd = additionsEnd < 0 ? -1 : value.indexOf('\t', additionsEnd + 1);
+  let index = 0;
+  while (index < records.length) {
+    const header = records[index++];
+    const additionsEnd = header.indexOf('\t');
+    const deletionsEnd = additionsEnd < 0 ? -1 : header.indexOf('\t', additionsEnd + 1);
     if (additionsEnd < 0 || deletionsEnd < 0) throw new Error('Git returned an incomplete numstat record');
-    const additions = value.slice(offset, additionsEnd);
-    const deletions = value.slice(additionsEnd + 1, deletionsEnd);
-    const filenameStart = deletionsEnd + 1;
+    const additions = header.slice(0, additionsEnd);
+    const deletions = header.slice(additionsEnd + 1, deletionsEnd);
+    const filenamePart = header.slice(deletionsEnd + 1);
     let filename;
-    if (value[filenameStart] === '\0') {
-      const previousEnd = value.indexOf('\0', filenameStart + 1);
-      const filenameEnd = previousEnd < 0 ? -1 : value.indexOf('\0', previousEnd + 1);
-      if (filenameEnd < 0) throw new Error('Git returned an incomplete renamed numstat record');
-      filename = value.slice(previousEnd + 1, filenameEnd);
-      offset = filenameEnd + 1;
+    if (filenamePart === '') {
+      const previous = records[index++];
+      filename = records[index++];
+      if (previous === undefined || filename === undefined) throw new Error('Git returned an incomplete renamed numstat record');
     } else {
-      const filenameEnd = value.indexOf('\0', filenameStart);
-      if (filenameEnd < 0) throw new Error('Git returned an incomplete numstat record');
-      filename = value.slice(filenameStart, filenameEnd);
-      offset = filenameEnd + 1;
+      filename = filenamePart;
     }
     if (!filename || counts.has(filename)) throw new Error('Git returned an invalid or duplicate numstat filename');
     counts.set(filename, {
@@ -124,51 +209,36 @@ function statusFor(code) {
 
 function patchFor(cwd, base, sha, change) {
   const paths = change.previous === undefined ? [change.filename] : [change.previous, change.filename];
-  const diff = git(
-    cwd,
-    ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-color', '--no-textconv', '--unified=3', '-M', base, sha, '--', ...paths],
-    PATCH_OUTPUT_LIMIT,
-    true,
-  );
+  const diff = readGitText(cwd, [
+    '--literal-pathspecs',
+    'diff',
+    '--no-ext-diff',
+    '--no-color',
+    '--no-textconv',
+    '--unified=3',
+    '-M',
+    base,
+    sha,
+    '--',
+    ...paths,
+  ]);
   const hunk = diff.search(/^@@ /mu);
   if (hunk < 0) return undefined;
   return diff.slice(hunk);
 }
 
-function patchPriority(filename) {
-  if (/^src\/settings\./u.test(filename)) return 0;
-  if (/^src\/(?:http|host)\./u.test(filename) || filename.startsWith('src/providers/')) return 1;
-  if (/(?:network|proxy|dns|quota|budget|cache)/iu.test(filename)) return 2;
-  return 3;
-}
-
-export function collectPreviewInput({ cwd = process.cwd(), base = 'origin/main', head = 'HEAD', repo } = {}) {
+export function collectPreviewInput({ cwd = process.cwd(), base = 'origin/main', head = 'HEAD', repo, deferPatches = false } = {}) {
   const workingDirectory = resolve(cwd);
   const baseSha = resolveCommit(workingDirectory, base);
   const headSha = resolveCommit(workingDirectory, head);
   const repository = repositoryFromOrigin(workingDirectory, repo);
-  const changes = parseNameStatus(git(workingDirectory, ['diff', '--name-status', '-z', '-M', baseSha, headSha, '--']));
-  const counts = parseNumstat(git(workingDirectory, ['diff', '--numstat', '-z', '-M', baseSha, headSha, '--']));
+  const changes = parseNameStatus(readNulRecords(workingDirectory, ['diff', '--name-status', '-z', '-M', baseSha, headSha, '--']));
+  const counts = parseNumstat(readNulRecords(workingDirectory, ['diff', '--numstat', '-z', '-M', baseSha, headSha, '--']));
   if (changes.length !== counts.size || changes.some((change) => !counts.has(change.filename))) {
     throw new Error('Git name-status and numstat results do not describe the same files');
   }
 
-  const selectedChanges = changes.slice(0, MAX_FILES);
-  const patches = new Map();
-  let remainingPatchChars = MAX_TOTAL_PATCH_CHARS;
-  const orderedChanges = selectedChanges
-    .map((change, index) => ({ change, index }))
-    .sort((left, right) => patchPriority(left.change.filename) - patchPriority(right.change.filename) || left.index - right.index);
-  for (const { change } of orderedChanges) {
-    if (remainingPatchChars <= 0) break;
-    const patch = patchFor(workingDirectory, baseSha, headSha, change);
-    if (patch !== undefined) {
-      const kept = patch.slice(0, Math.min(MAX_PATCH_CHARS, remainingPatchChars));
-      patches.set(change.filename, kept);
-      remainingPatchChars -= kept.length;
-    }
-  }
-  const files = selectedChanges.map((change) => {
+  const files = changes.map((change) => {
     const count = counts.get(change.filename);
     const file = {
       filename: change.filename,
@@ -177,8 +247,24 @@ export function collectPreviewInput({ cwd = process.cwd(), base = 'origin/main',
       deletions: count.deletions,
     };
     if (change.previous !== undefined) file.previous_filename = change.previous;
-    const patch = patches.get(change.filename);
-    if (patch !== undefined) file.patch = patch;
+    if (deferPatches) {
+      let patch;
+      let loaded = false;
+      Object.defineProperty(file, 'patch', {
+        enumerable: true,
+        configurable: true,
+        get() {
+          if (!loaded) {
+            patch = patchFor(workingDirectory, baseSha, headSha, change);
+            loaded = true;
+          }
+          return patch;
+        },
+      });
+    } else {
+      const patch = patchFor(workingDirectory, baseSha, headSha, change);
+      if (patch !== undefined) file.patch = patch;
+    }
     return file;
   });
 
@@ -198,48 +284,152 @@ function checkOutputDirectory(outputDirectory, filenames = []) {
   if (!existsSync(outputDirectory)) return;
   if (!statSync(outputDirectory).isDirectory()) throw new Error('Output path must be a directory');
   if (filenames.some((filename) => existsSync(join(outputDirectory, filename)))) {
-    throw new Error('Refusing to overwrite demo.html or tour.html');
+    throw new Error('Refusing to overwrite existing preview files');
   }
 }
 
-function writePreviews(outputDirectory, demo, tour) {
-  if (typeof demo !== 'string' || typeof tour !== 'string') throw new Error('Renderer must return demo and tour HTML strings');
-  const filenames = ['demo.html', 'tour.html'];
-  checkOutputDirectory(outputDirectory, filenames);
-  mkdirSync(outputDirectory, { recursive: true });
-  const demoPath = join(outputDirectory, 'demo.html');
-  const tourPath = join(outputDirectory, 'tour.html');
-  const suffix = `.tmp-${process.pid}-${Date.now()}`;
-  const temporaryDemo = join(dirname(demoPath), `.demo.html${suffix}`);
-  const temporaryTour = join(dirname(tourPath), `.tour.html${suffix}`);
-  try {
-    writeFileSync(temporaryDemo, demo, { flag: 'wx' });
-    writeFileSync(temporaryTour, tour, { flag: 'wx' });
-    checkOutputDirectory(outputDirectory, filenames);
-    renameSync(temporaryDemo, demoPath);
-    renameSync(temporaryTour, tourPath);
-  } catch (error) {
-    rmSync(temporaryDemo, { force: true });
-    rmSync(temporaryTour, { force: true });
-    throw error;
+function checkPartPaths(outputDirectory) {
+  if (!existsSync(outputDirectory)) return;
+  if (!statSync(outputDirectory).isDirectory()) throw new Error('Output path must be a directory');
+  if (readdirSync(outputDirectory).some((filename) => PART_PATTERN.test(filename))) {
+    throw new Error('Refusing to overwrite existing preview parts');
   }
-  return { demoPath, tourPath };
 }
 
-async function defaultRenderer(input) {
-  const { render } = await import('./render.mjs');
-  if (typeof render !== 'function') throw new Error('scripts/pr-artifacts/render.mjs does not export render');
-  return render(input);
-}
-
-export async function runPreview({ cwd = process.cwd(), base = 'origin/main', head = 'HEAD', repo, out, render = defaultRenderer } = {}) {
+function outputPath(cwd, out) {
   if (!out) throw new Error('--out <directory> is required');
   const outputDirectory = isAbsolute(out) ? resolve(out) : resolve(cwd, out);
-  checkOutputDirectory(outputDirectory, ['demo.html', 'tour.html']);
-  const input = collectPreviewInput({ cwd, base, head, repo });
-  const output = await render(input);
-  const paths = writePreviews(outputDirectory, output?.demo, output?.tour);
-  return { ...paths, input };
+  const root = resolve(cwd);
+  if (outputDirectory === root || root.startsWith(`${outputDirectory}${process.platform === 'win32' ? '\\' : '/'}`)) {
+    throw new Error('Refusing unsafe output directory');
+  }
+  return outputDirectory;
+}
+
+function writeFiles(outputDirectory, outputs, filenames) {
+  checkOutputDirectory(outputDirectory, filenames);
+  mkdirSync(outputDirectory, { recursive: true });
+  const suffix = `.tmp-${process.pid}-${Date.now()}`;
+  const temporary = outputs.map(({ filename }) => join(outputDirectory, `.${filename}${suffix}`));
+  const created = [];
+  try {
+    for (let index = 0; index < outputs.length; index += 1) {
+      writeFileSync(temporary[index], outputs[index].content, { flag: 'wx' });
+    }
+    checkOutputDirectory(outputDirectory, filenames);
+    const paths = {};
+    for (let index = 0; index < outputs.length; index += 1) {
+      const { key, filename } = outputs[index];
+      const path = join(outputDirectory, filename);
+      renameSync(temporary[index], path);
+      created.push(path);
+      paths[`${key}Path`] = path;
+    }
+    return paths;
+  } catch (error) {
+    for (const path of temporary) rmSync(path, { force: true });
+    for (const path of created) rmSync(path, { force: true });
+    throw error;
+  }
+}
+
+function writeLegacyPreviews(outputDirectory, output) {
+  if (typeof output?.demo !== 'string' || typeof output?.tour !== 'string') {
+    throw new Error('Renderer must return demo and tour HTML strings');
+  }
+  return writeFiles(
+    outputDirectory,
+    [
+      { key: 'demo', filename: 'demo.html', content: output.demo },
+      { key: 'tour', filename: 'tour.html', content: output.tour },
+    ],
+    ['demo.html', 'tour.html'],
+  );
+}
+
+export function writeNativePreviews(outputDirectory, output, input) {
+  if (typeof input?.base !== 'string' || typeof input.sha !== 'string') throw new Error('Invalid preview revisions');
+  if (!output || !Array.isArray(output.parts ?? []) || !Array.isArray(output.supplements ?? [])) {
+    throw new Error('Invalid preview volume list');
+  }
+  const outputs = [];
+  const nextIndex = new Map();
+  const add = (key, index, content) => {
+    const filename = ARTIFACTS.get(key);
+    const expected = nextIndex.get(key) ?? 1;
+    if (!filename || typeof content !== 'string' || index !== expected) {
+      throw new Error(`Invalid preview volume for ${key}, expected ${expected}`);
+    }
+    const summary = key === 'summary';
+    const valid = summary
+      ? content.startsWith('# Review Summary\n') && content.includes(`- 基线 ${input.base} → 提交 ${input.sha}`)
+      : content.startsWith('<!doctype html>') &&
+        content.includes(`<meta name="dsh-run" content="${input.runId}:${input.attempt}">`) &&
+        content.includes(`<meta name="dsh-head" content="${input.sha}">`) &&
+        content.includes(`<meta name="dsh-base" content="${input.base}">`);
+    if (!valid) throw new Error(`Invalid preview metadata for ${key} ${index}`);
+    const name = index === 1 ? filename : filename.replace('.', '-' + index + '.');
+    outputs.push({ key: index === 1 ? key : key + index, filename: name, content });
+    nextIndex.set(key, index + 1);
+  };
+  for (const key of ARTIFACTS.keys()) {
+    const content = output[key];
+    if (key === 'summary' || content !== undefined) add(key, 1, content);
+  }
+  for (const part of output.supplements ?? []) {
+    if (!part) throw new Error('Invalid preview summary volume');
+    add('summary', part.index, part.body);
+  }
+  for (const part of output.parts ?? []) {
+    if (!part || !nextIndex.has(part.key) || part.key === 'summary') throw new Error('Invalid preview part without an HTML report');
+    add(part.key, part.index, part.body);
+  }
+  return writeFiles(
+    outputDirectory,
+    outputs,
+    outputs.map(({ filename }) => filename),
+  );
+}
+
+async function defaultRenderer(input, read, wait, peers) {
+  const { render } = await import('./native.ts');
+  if (typeof render !== 'function') throw new Error('scripts/pr-artifacts/native.ts does not export render');
+  return render(input, read, wait, peers);
+}
+
+function localRead(cwd, input) {
+  const paths = new Set(input.files.map((file) => file.filename));
+  return (request) => {
+    const match = /^contents\/(assets\/(?:acceptance\/[\w-]+|settings-overview)\.png)\?ref=([0-9a-f]{40})$/u.exec(request);
+    if (!match || match[2] !== input.sha || !paths.has(match[1])) throw new Error('Local preview only reads candidate PNG blobs');
+    const data = gitBlob(cwd, `${match[2]}:${match[1]}`);
+    return {
+      type: 'file',
+      encoding: 'base64',
+      content: data.toString('base64'),
+      size: data.length,
+      path: match[1],
+    };
+  };
+}
+
+export async function runPreview({ cwd = process.cwd(), base = 'origin/main', head = 'HEAD', repo, out, body, peers, render } = {}) {
+  const outputDirectory = outputPath(cwd, out);
+  const legacy = render !== undefined;
+  checkOutputDirectory(outputDirectory, legacy ? ['demo.html', 'tour.html'] : [...ARTIFACTS.values()]);
+  if (!legacy) checkPartPaths(outputDirectory);
+  const input = collectPreviewInput({ cwd, base, head, repo, deferPatches: !legacy });
+  if (legacy) return { ...writeLegacyPreviews(outputDirectory, await render(input)), input };
+  Object.assign(input, {
+    title: '本地变更预览',
+    body: body === undefined ? '' : readFileSync(isAbsolute(body) ? body : resolve(cwd, body), 'utf8'),
+    target: 'main',
+    checks: '',
+    conclusion: '',
+    local: true,
+  });
+  const output = await defaultRenderer(input, localRead(cwd, input), () => false, peers);
+  return { ...writeNativePreviews(outputDirectory, output, input), input };
 }
 
 function parseArguments(args) {
@@ -249,6 +439,7 @@ function parseArguments(args) {
     ['--base', 'base'],
     ['--head', 'head'],
     ['--repo', 'repo'],
+    ['--body', 'body'],
   ]);
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
@@ -270,8 +461,12 @@ export async function main(args, options = {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   main(process.argv.slice(2))
-    .then(({ demoPath, tourPath }) => {
-      process.stdout.write(`demo: ${demoPath}\ntour: ${tourPath}\n`);
+    .then((paths) => {
+      process.stdout.write(
+        `${Object.values(paths)
+          .filter((value) => typeof value === 'string')
+          .join('\n')}\n`,
+      );
     })
     .catch((error) => {
       process.stderr.write(`preview: ${error instanceof Error ? error.message : String(error)}\n`);

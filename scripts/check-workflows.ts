@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { Script, createContext } from 'node:vm';
 import { parsers } from 'prettier/plugins/yaml';
+import { compileRenderer } from '../config/build-pr-artifacts.ts';
 import { runChecks, type CheckEntry, yamlCommentLines } from './gates-lib.ts';
 import { parseModule, walk } from './module-syntax.ts';
 import { analyzeRange, hasFeature, hasUserVisible, nextVersion } from './release-notes.ts';
@@ -379,7 +380,8 @@ function permissionsProblems(parsed: ParsedWorkflow & { text: string }): string[
   const declarations = [...parsed.workflowPermissions, ...parsed.jobs.flatMap((job) => job.permissions)];
   for (const [scope, access] of declarations) {
     if (access !== 'write') continue;
-    if (parsed.file === PR_ARTIFACTS && scope === 'pull-requests' && /\bPUT\b/u.test(text) && text.includes('/artifacts/checks')) continue;
+    if (parsed.file === PR_ARTIFACTS && scope === 'pull-requests' && /\bPUT\b/u.test(text) && text.includes('/artifacts/Review%20Summary'))
+      continue;
     const signal = WRITE_SIGNALS.get(scope);
     if (signal === undefined || !signal.test(text))
       problems.push(`${parsed.file} grants "${scope}: write" but nothing in the workflow uses it`);
@@ -513,12 +515,17 @@ function checkReportScript(script: string): Script {
   const source = /^node <<'NODE'\n([\s\S]+)\nNODE\s*$/u.exec(script)?.[1];
   if (!source || /^NODE$/mu.test(source)) throw new Error('pr-artifacts.yml must run only the inline Node report');
   const { parsed } = parseModule(source, 'pr-artifacts.cjs', undefined);
-  const methods = new Set('parse stringify isSafeInteger isArray test filter map get join some sort startsWith includes'.split(' '));
+  const methods = new Set(
+    'parse stringify isSafeInteger isArray test filter map get join some sort startsWith includes min has set bindVolume bindSummary'.split(
+      ' ',
+    ),
+  );
   const constructors = new Set(['Map', 'Error']);
   const helpers = new Set<string>();
   const trustedBindings = new Set([
     'childProcess',
     'fileSystem',
+    'startedAt',
     'env',
     'eventPath',
     'repo',
@@ -530,7 +537,7 @@ function checkReportScript(script: string): Script {
     'render',
   ]);
   const seenBindings = new Set<string>();
-  const allowedPushes = new Set(['args', 'links', 'jobs', 'steps', 'workflowRuns', 'files', 'candidates']);
+  const allowedPushes = new Set(['args', 'links', 'jobs', 'files', 'items', 'totals']);
   const endpoints: Array<[string, number]> = [];
   const publishes: Array<{ path: string; type: string; body: string }> = [];
   let childProcessRequires = 0;
@@ -538,10 +545,12 @@ function checkReportScript(script: string): Script {
   let rendererRequires = 0;
   let fileReads = 0;
   let fileWrites = 0;
+  const archiveCalls: string[] = [];
   let commands = 0;
   let argsPushes = 0;
   let exitCalls = 0;
   let renderCalls = 0;
+  let clockReads = 0;
   let apiWrappers = 0;
   walk(parsed.program, (node, ancestors) => {
     const syntax = node as unknown as SyntaxNode;
@@ -573,11 +582,18 @@ function checkReportScript(script: string): Script {
         repo: 'env.GITHUB_REPOSITORY',
         server: 'env.GITHUB_SERVER_URL',
         runnerTemp: 'env.RUNNER_TEMP',
-        rendererSource: 'env.PR_ARTIFACTS_RENDERER',
       };
+      if (
+        name === 'rendererSource' &&
+        (init?.type !== 'BinaryExpression' ||
+          init.operator !== '+' ||
+          syntaxMemberPath(init.left) !== 'env.PR_ARTIFACTS_RENDERER' ||
+          syntaxMemberPath(init.right) !== 'env.PR_ARTIFACTS_RENDERER_2')
+      )
+        throw new Error('pr-artifacts.yml renderer must use both trusted blocks in order');
       if (expectedEnv[name] !== undefined && syntaxMemberPath(init) !== expectedEnv[name])
         throw new Error(`pr-artifacts.yml must read ${name} from ${expectedEnv[name]}`);
-      if (name === 'rendererFile' && syntaxTemplate(init) !== '${runnerTemp}/pr-artifacts-renderer-${process.pid}.mjs')
+      if (name === 'rendererFile' && syntaxTemplate(init) !== '${runnerTemp}/pr-artifacts-renderer-${process.pid}.cjs')
         throw new Error('pr-artifacts.yml must write the renderer to the fixed runner temp path');
       if (name === 'render') {
         if (syntaxMemberPath(init) !== 'rendererModule.render') throw new Error('pr-artifacts.yml must use only the trusted render export');
@@ -597,6 +613,15 @@ function checkReportScript(script: string): Script {
     const [first, second, third] = args;
     const name = syntaxName(callee);
     const property = callee.type === 'MemberExpression' && callee.computed !== true ? syntaxName(callee.property) : undefined;
+    if (syntaxMemberPath(callee) === 'Date.now') {
+      const parent = ancestors.at(-1);
+      assert.equal(parent?.type, 'VariableDeclarator');
+      assert.equal(parent.id.type, 'Identifier');
+      assert.equal(parent.id.name, 'startedAt');
+      assert.equal(args.length, 0);
+      clockReads += 1;
+      return;
+    }
     if (name === 'require') {
       const parent = ancestors.at(-1) as unknown as SyntaxNode | undefined;
       const declarator = parent?.type === 'VariableDeclarator' ? parent : undefined;
@@ -623,6 +648,62 @@ function checkReportScript(script: string): Script {
       fileReads += 1;
       return;
     }
+    const method = syntaxMemberPath(callee);
+    if (
+      method === 'rendered.archive' ||
+      method === 'fileSystem.mkdirSync' ||
+      method === 'fileSystem.appendFileSync' ||
+      (method === 'fileSystem.writeFileSync' && syntaxName(first) !== 'rendererFile')
+    ) {
+      const guard = ancestors.findLast((ancestor) => ancestor.type === 'IfStatement');
+      assert.ok(guard?.type === 'IfStatement' && guard.test.type === 'BinaryExpression' && guard.test.operator === '===');
+      assert.ok(guard.test.left.type === 'Identifier' && guard.test.left.name === 'next');
+      assert.ok(guard.test.right.type === 'Literal' && guard.test.right.value === null);
+      assert.ok(!guard.alternate && guard.consequent.type === 'BlockStatement');
+      const initial = guard.consequent.body[0];
+      assert.ok(initial?.type === 'ExpressionStatement' && initial.expression.type === 'CallExpression');
+      assert.ok(initial.expression.callee.type === 'Identifier' && initial.expression.callee.name === 'verifySnapshot');
+      assert.equal(initial.expression.arguments.length, 0);
+      if (method === 'fileSystem.mkdirSync') {
+        assert.equal(args.length, 1);
+        assert.equal(syntaxTemplate(first), '${runnerTemp}/pr-artifacts');
+      } else if (method === 'fileSystem.appendFileSync') {
+        assert.equal(args.length, 2);
+        if (syntaxMemberPath(first) === 'env.GITHUB_STEP_SUMMARY') {
+          assert.equal(
+            syntaxTemplate(second),
+            '原生分卷超出容量或上传时间。请下载本次运行的 pr-artifacts 副本，解压后打开 review-summary.md。提交 ${sha} 仍需核对原生产物。\n',
+          );
+        } else {
+          assert.equal(syntaxMemberPath(first), 'env.GITHUB_OUTPUT');
+          assert.equal(syntaxLiteralString(second), 'archive=true\n');
+        }
+        archiveCalls.push(String(syntaxMemberPath(first)));
+        return;
+      } else {
+        const loop = ancestors.findLast((ancestor) => ancestor.type === 'ForOfStatement');
+        assert.ok(loop?.type === 'ForOfStatement' && loop.left.type === 'VariableDeclaration' && loop.left.kind === 'const');
+        const binding = loop.left.declarations[0]?.id;
+        assert.ok(binding?.type === 'Identifier' && binding.name === 'file');
+        assert.ok(
+          loop.right.type === 'CallExpression' &&
+            isSyntaxNode(loop.right.callee) &&
+            syntaxMemberPath(loop.right.callee) === 'rendered.archive',
+        );
+        if (method === 'rendered.archive') {
+          assert.equal(args.length, 0);
+          assert.equal(loop.right.start, syntax.start);
+        } else {
+          assert.equal(args.length, 3);
+          assert.equal(syntaxTemplate(first), '${runnerTemp}/pr-artifacts/${file.name}');
+          assert.equal(syntaxMemberPath(second), 'file.body');
+          const options = syntaxObjectProperties(third);
+          assert.ok(options?.size === 1 && syntaxLiteralString(options.get('flag')) === 'wx');
+        }
+      }
+      archiveCalls.push(method);
+      return;
+    }
     if (property === 'writeFileSync' && syntaxName(callee.object) === 'fileSystem') {
       assert.equal(args.length, 3);
       assert.equal(syntaxName(first), 'rendererFile');
@@ -640,7 +721,7 @@ function checkReportScript(script: string): Script {
       assert.equal(syntaxName(options.get('input')), 'input');
       assert.equal(syntaxLiteralString(options.get('encoding')), 'utf8');
       assert.equal(syntaxLiteralString(options.get('stdio')), 'pipe');
-      assert.equal(syntaxConstantNumber(options.get('maxBuffer')), 16 * 1024 * 1024);
+      assert.equal(syntaxConstantNumber(options.get('maxBuffer')), 144 * 1024 * 1024);
       commands += 1;
       return;
     }
@@ -655,7 +736,7 @@ function checkReportScript(script: string): Script {
       if (target === 'args') {
         assert.deepEqual(
           args.map((arg) => syntaxLiteralString(arg)),
-          ['--method', 'PUT', '--input', '-', '--silent'],
+          ['--method', 'PUT', '--input', '-', '--include'],
         );
         argsPushes += 1;
         return;
@@ -667,6 +748,11 @@ function checkReportScript(script: string): Script {
       if (args.length === 1) {
         const endpoint = syntaxTemplate(first);
         if (endpoint === undefined) throw new Error('pr-artifacts.yml api path must be a fixed template');
+        if (
+          endpoint === '${path}' &&
+          !ancestors.some((ancestor) => ancestor.type === 'FunctionDeclaration' && syntaxName(ancestor.id) === 'readEvidence')
+        )
+          throw new Error('unscoped evidence GET');
         endpoints.push([endpoint, 1]);
         return;
       }
@@ -686,8 +772,9 @@ function checkReportScript(script: string): Script {
       const payload = syntaxObjectProperties(second);
       if (payload === undefined) throw new Error('pr-artifacts.yml publish payload must be an object');
       assert.deepEqual([...payload.keys()].sort(), ['body', 'commit_oid', 'type']);
-      const expectedType = path.endsWith('/checks') ? 'generic' : 'embedded_html';
-      const expectedBody = path.endsWith('/checks') ? 'body' : path.endsWith('/demo') ? 'rendered.demo' : 'rendered.tour';
+      const supplement = path.endsWith('/Review%20Summary%20${part.index}');
+      const expectedType = supplement || path.endsWith('/Review%20Summary') ? 'generic' : 'embedded_html';
+      const expectedBody = supplement ? 'part.body' : expectedType === 'generic' ? 'rendered.summary' : 'html';
       assert.equal(syntaxLiteralString(payload.get('type')), expectedType);
       assert.equal(syntaxMemberPath(payload.get('body')), expectedBody);
       assert.equal(syntaxName(payload.get('commit_oid')), 'sha');
@@ -696,14 +783,41 @@ function checkReportScript(script: string): Script {
     }
     if (name === 'render') {
       if (!helpers.has('render')) throw new Error('pr-artifacts.yml must load the trusted render export');
-      assert.equal(args.length, 1);
+      assert.equal(args.length, 5);
+      assert.equal(syntaxName(second), 'readEvidence');
+      assert.equal(syntaxName(args[4]), 'uiSmokeStatus');
       const input = syntaxObjectProperties(first);
       if (input === undefined) throw new Error('pr-artifacts.yml render input must be an object');
-      assert.deepEqual([...input.keys()].sort(), ['attempt', 'base', 'files', 'number', 'repo', 'runId', 'sha', 'total']);
+      assert.equal(syntaxName(input.get('startedAt')), 'startedAt');
+      assert.deepEqual([...input.keys()].sort(), [
+        'attempt',
+        'base',
+        'body',
+        'checks',
+        'conclusion',
+        'files',
+        'number',
+        'repo',
+        'runId',
+        'sha',
+        'startedAt',
+        'target',
+        'title',
+        'total',
+      ]);
       renderCalls += 1;
       return;
     }
     if (name !== undefined && helpers.has(name)) return;
+    if (syntaxMemberPath(callee) === 'rendered.waitForWrite' && (args.length === 0 || (args.length === 1 && syntaxName(first) === 'error')))
+      return;
+    if (
+      syntaxMemberPath(callee) === 'result.smaller' &&
+      args.length === 2 &&
+      syntaxMemberPath(first) === 'error.rejected' &&
+      syntaxMemberPath(second) === 'error.cause'
+    )
+      return;
     if (property !== undefined && methods.has(property)) return;
     if (callee.type === 'MemberExpression' && callee.object?.regex && property === 'exec') return;
     throw new Error(`pr-artifacts.yml unexpected call at offset ${syntax.start}`);
@@ -713,22 +827,34 @@ function checkReportScript(script: string): Script {
   assert.equal(rendererRequires, 1, 'report must load the trusted renderer once');
   assert.equal(fileReads, 1, 'report must read only the event file');
   assert.equal(fileWrites, 1, 'report must write the trusted renderer once');
+  assert.deepEqual(archiveCalls, [
+    'fileSystem.mkdirSync',
+    'rendered.archive',
+    'fileSystem.writeFileSync',
+    'env.GITHUB_STEP_SUMMARY',
+    'env.GITHUB_OUTPUT',
+  ]);
   assert.equal(commands, 1, 'report must invoke gh through one entry point');
   assert.equal(argsPushes, 1, 'report must set fixed gh PUT flags once');
   assert.equal(exitCalls, 1, 'report must exit only through the skip helper');
   assert.equal(renderCalls, 1, 'report must render the pages once');
+  assert.equal(clockReads, 1, 'report must read its start time once');
   assert.equal(apiWrappers, 1, 'report must publish through one checked wrapper');
   assert.deepEqual(endpoints, [
-    ['actions/runs/${id}/attempts/${attempt}/jobs?per_page=100', 1],
-    ['actions/workflows/ui-smoke.yml/runs?event=pull_request&head_sha=${sha}&per_page=100', 1],
-    ['actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100', 1],
+    ['actions/runs/${id}/attempts/${attempt}/jobs?per_page=100${suffix}', 1],
+    ['actions/workflows/ui-smoke.yml/runs?event=pull_request&head_sha=${sha}&per_page=100${suffix}', 1],
+    ['actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100${suffix}', 1],
     ['pulls/${number}', 1],
-    ['pulls/${number}/files?per_page=100&page=1', 1],
+    ['pulls/${number}/files?per_page=100&page=${page}', 1],
+    ['${path}', 1],
   ]);
   assert.deepEqual(publishes, [
-    { path: 'pulls/${number}/artifacts/checks', type: 'generic', body: 'body' },
-    { path: 'pulls/${number}/artifacts/demo', type: 'embedded_html', body: 'rendered.demo' },
-    { path: 'pulls/${number}/artifacts/tour', type: 'embedded_html', body: 'rendered.tour' },
+    { path: 'pulls/${number}/artifacts/Visual%20Diff${suffix}', type: 'embedded_html', body: 'html' },
+    { path: 'pulls/${number}/artifacts/Behavior%20Diff${suffix}', type: 'embedded_html', body: 'html' },
+    { path: 'pulls/${number}/artifacts/Code%20Tour${suffix}', type: 'embedded_html', body: 'html' },
+    { path: 'pulls/${number}/artifacts/PR%20Collision%20Detector${suffix}', type: 'embedded_html', body: 'html' },
+    { path: 'pulls/${number}/artifacts/Review%20Summary%20${part.index}', type: 'generic', body: 'part.body' },
+    { path: 'pulls/${number}/artifacts/Review%20Summary', type: 'generic', body: 'rendered.summary' },
   ]);
   return new Script(source, { filename: PR_ARTIFACTS });
 }
@@ -742,6 +868,7 @@ const reportMocks = new Script(`
       GITHUB_SERVER_URL: 'https://example.invalid',
       RUNNER_TEMP: '/tmp/pr-artifacts-test',
       PR_ARTIFACTS_RENDERER: 'trusted-renderer',
+      PR_ARTIFACTS_RENDERER_2: '',
     },
     pid: 4242,
     exit(code) { throw code === 0 ? 'report skipped' : 'unexpected exit'; },
@@ -749,7 +876,8 @@ const reportMocks = new Script(`
   const requests = [];
   const tempFiles = [];
   const renderedInputs = [];
-  const rendererPath = '/tmp/pr-artifacts-test/pr-artifacts-renderer-4242.mjs';
+  Date.now = () => 1_800_000_000_000;
+  const rendererPath = '/tmp/pr-artifacts-test/pr-artifacts-renderer-4242.cjs';
   const filesPath = 'repos/example/project/pulls/23/files?per_page=100&page=1';
   let puts = 0;
   function apply(stage) {
@@ -783,7 +911,7 @@ const reportMocks = new Script(`
           puts += 1;
           if (puts === 1) apply('checks');
           if (puts === 2) apply('demo');
-          return '';
+          return JSON.stringify({ number: puts });
         }
         const output = JSON.stringify(responses[path]);
         if (path === filesPath) apply('files');
@@ -794,13 +922,12 @@ const reportMocks = new Script(`
       if (tempFiles.length !== 1 || tempFiles[0].path !== rendererPath || tempFiles[0].content !== process.env.PR_ARTIFACTS_RENDERER)
         throw 'untrusted renderer file';
       return {
-        render(input) {
-          renderedInputs.push(input);
-          const run = input.runId + ':' + input.attempt;
-          return {
-            demo: '<!doctype html><html lang="zh-CN"><head><meta name="dsh-run" content="' + run + '"></head><body>runId ' + input.runId + ' attempt ' + input.attempt + '</body></html>',
-            tour: '<!doctype html><html lang="zh-CN"><head><meta name="dsh-run" content="' + run + '"></head><body>runId ' + input.runId + ' attempt ' + input.attempt + '</body></html>',
-          };
+        render(input, read, wait, peers, smoke) {
+          const { checks, ...fields } = input;
+          renderedInputs.push(fields);
+          const ui = smoke();
+          const html = '<!doctype html><html lang="zh-CN"><head><meta name="dsh-run" content="' + input.runId + ':' + input.attempt + '"><meta name="dsh-head" content="' + input.sha + '"><meta name="dsh-base" content="' + input.base + '"></head><body>变更</body></html>';
+          return {summary: input.checks + '\\n独立 [03. UI Smoke](' + ui.link + ') · ' + ui.label,behavior:html,tour:html,parts:[],waitForWrite:()=>true};
         },
       };
     }
@@ -814,7 +941,15 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
   const sha = 'a'.repeat(40);
   const baseSha = 'b'.repeat(40);
   const other = 'c'.repeat(40);
-  const prBase = { number: 23, state: 'open', changed_files: 1, head: { repo, sha }, base: { repo, sha: baseSha } };
+  const prBase = {
+    number: 23,
+    state: 'open',
+    title: 'Test PR',
+    body: 'Text',
+    changed_files: 1,
+    head: { repo, sha },
+    base: { repo, sha: baseSha, ref: 'main' },
+  };
   const pr = { ...prBase, ...changes.pr };
   const link = { ...prBase, ...changes.link };
   const run = {
@@ -914,7 +1049,7 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
   const state = { requests, tempFiles, renderedInputs };
   assert.equal(state.tempFiles.length, 1);
   assert.deepEqual(state.tempFiles[0], {
-    path: '/tmp/pr-artifacts-test/pr-artifacts-renderer-4242.mjs',
+    path: '/tmp/pr-artifacts-test/pr-artifacts-renderer-4242.cjs',
     content: 'trusted-renderer',
     encoding: 'utf8',
   });
@@ -923,9 +1058,9 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
     assert.deepEqual(request.args.slice(0, 3), ['api', '-H', 'X-GitHub-Api-Version: 2026-03-10']);
     assert.equal(typeof request.args[3], 'string');
     assert.deepEqual(request.optionKeys, ['encoding', 'input', 'maxBuffer', 'stdio']);
-    assert.equal(request.maxBuffer, 16 * 1024 * 1024);
+    assert.equal(request.maxBuffer, 144 * 1024 * 1024);
     if (request.method === 'PUT') {
-      assert.deepEqual(request.args.slice(4), ['--method', 'PUT', '--input', '-', '--silent']);
+      assert.deepEqual(request.args.slice(4), ['--method', 'PUT', '--input', '-', '--include']);
       assert.equal(typeof request.input, 'string');
     } else {
       assert.equal(request.args.length, 4);
@@ -943,7 +1078,11 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
   }
   for (const write of writes) {
     assert.ok(
-      [`${root}/pulls/23/artifacts/checks`, `${root}/pulls/23/artifacts/demo`, `${root}/pulls/23/artifacts/tour`].includes(write.path),
+      [
+        `${root}/pulls/23/artifacts/Behavior%20Diff`,
+        `${root}/pulls/23/artifacts/Code%20Tour`,
+        `${root}/pulls/23/artifacts/Review%20Summary`,
+      ].includes(write.path),
       `unexpected PUT ${write.path}`,
     );
     assert.equal(write.payload.commit_oid, sha);
@@ -955,27 +1094,32 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
       state.requests.map((request) => `${request.method} ${request.args[3]}`),
       [
         `GET ${root}/actions/runs/42/attempts/2/jobs?per_page=100`,
-        `GET ${root}/actions/workflows/ui-smoke.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`,
         `GET ${root}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`,
         `GET ${root}/pulls/23`,
         `GET ${root}/pulls/23/files?per_page=100&page=1`,
+        `GET ${root}/actions/workflows/ui-smoke.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`,
         `GET ${root}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`,
         `GET ${root}/pulls/23`,
-        `PUT ${root}/pulls/23/artifacts/checks`,
+        `PUT ${root}/pulls/23/artifacts/Behavior%20Diff`,
         `GET ${root}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`,
         `GET ${root}/pulls/23`,
-        `PUT ${root}/pulls/23/artifacts/demo`,
+        `PUT ${root}/pulls/23/artifacts/Code%20Tour`,
         `GET ${root}/actions/workflows/check.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`,
         `GET ${root}/pulls/23`,
-        `PUT ${root}/pulls/23/artifacts/tour`,
+        `PUT ${root}/pulls/23/artifacts/Review%20Summary`,
       ],
     );
     assert.equal(state.renderedInputs.length, 1);
     assert.deepEqual(state.renderedInputs[0], {
+      startedAt: 1_800_000_000_000,
       repo: 'example/project',
       number: 23,
       sha,
       base: baseSha,
+      title: 'Test PR',
+      body: 'Text',
+      target: 'main',
+      conclusion: changes.conclusion ?? 'success',
       files: defaultFiles,
       total: 1,
       runId: 42,
@@ -984,18 +1128,18 @@ function replayReport(script: Script, steps: ReplayStep[], changes: ReplayChange
     assert.deepEqual(
       writes.map((write) => [write.path, write.payload.type]),
       [
-        [`${root}/pulls/23/artifacts/checks`, 'generic'],
-        [`${root}/pulls/23/artifacts/demo`, 'embedded_html'],
-        [`${root}/pulls/23/artifacts/tour`, 'embedded_html'],
+        [`${root}/pulls/23/artifacts/Behavior%20Diff`, 'embedded_html'],
+        [`${root}/pulls/23/artifacts/Code%20Tour`, 'embedded_html'],
+        [`${root}/pulls/23/artifacts/Review%20Summary`, 'generic'],
       ],
     );
     assert.match(writes[1].payload.body, /content="42:2"/u);
-    assert.match(writes[2].payload.body, /content="42:2"/u);
+    assert.match(writes[0].payload.body, /content="42:2"/u);
   }
   if (outcome !== 'completed' && outcome !== 'report skipped') assert.equal(writes.length, 0, outcome);
   return {
     outcome,
-    body: writes[0]?.payload.body ?? '',
+    body: writes.find((write) => write.payload.type === 'generic')?.payload.body ?? '',
     writes,
     requests: state.requests,
     rendered: state.renderedInputs,
@@ -1042,14 +1186,14 @@ function checkWorkflowAccess({ file, text }: { file: string; text: string }): Pr
   const { report, ...otherJobs } = jobsValue;
   if (!isDeepStrictEqual(on, { workflow_run: { workflows: ['01. Checks'], types: ['completed'] } }))
     throw new Error(`${file} must only listen for 01. Checks completed`);
-  if (!isDeepStrictEqual(permissions, { actions: 'read', 'pull-requests': 'write' }))
-    throw new Error(`${file} requires only actions: read and pull-requests: write`);
+  if (!isDeepStrictEqual(permissions, { actions: 'read', checks: 'read', contents: 'read', 'pull-requests': 'write' }))
+    throw new Error(`${file} requires read access to actions, checks and contents, and write access to pull requests`);
   if (!isWorkflowMapping(report)) throw new Error(`${file} must run only the same-repository PR report job`);
   const { steps, ...settings } = report;
   const expected = {
     'if': "github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository",
     'runs-on': 'ubuntu-latest',
-    'timeout-minutes': '5',
+    'timeout-minutes': '15',
     'concurrency': {
       group: 'pr-artifacts-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.id }}',
       'cancel-in-progress': 'false',
@@ -1060,24 +1204,40 @@ function checkWorkflowAccess({ file, text }: { file: string; text: string }): Pr
     Object.keys(otherJobs).length ||
     !isDeepStrictEqual(settings, expected) ||
     !Array.isArray(steps) ||
-    steps.length !== 1
+    steps.length !== 2
   )
     throw new Error(`${file} must run only the same-repository PR report job`);
-  const [firstStep] = steps;
+  const [firstStep, archiveStep] = steps;
+  assert.deepEqual(archiveStep, {
+    name: 'Upload complete review copy',
+    if: "failure() && steps.report.outputs.archive == 'true'",
+    uses: UPLOAD_ARTIFACT_PIN,
+    with: {
+      name: 'pr-artifacts-${{ github.run_attempt }}',
+      path: '${{ runner.temp }}/pr-artifacts/',
+      'if-no-files-found': 'error',
+    },
+  });
   if (!isWorkflowMapping(firstStep)) throw new Error(`${file} must use only bash and the workflow token`);
-  const { run, name, shell, env, ...options } = firstStep;
+  const { run, name, id, shell, env, ...options } = firstStep;
   if (
     Object.keys(options).length !== 0 ||
-    name !== 'Update the PR checks report' ||
+    id !== 'report' ||
+    name !== 'Publish review artifacts' ||
     shell !== 'bash' ||
     !isWorkflowMapping(env) ||
-    Object.keys(env).length !== 2 ||
+    Object.keys(env).length !== 3 ||
     env.GH_TOKEN !== '${{ github.token }}'
   )
     throw new Error(`${file} must use only bash and the workflow token`);
-  const renderer = env.PR_ARTIFACTS_RENDERER;
-  if (typeof renderer !== 'string' || renderer.trim() === '' || renderer.includes('${{'))
-    throw new Error(`${file} must carry only the trusted renderer environment`);
+  if (
+    typeof env.PR_ARTIFACTS_RENDERER !== 'string' ||
+    typeof env.PR_ARTIFACTS_RENDERER_2 !== 'string' ||
+    !env.PR_ARTIFACTS_RENDERER_2.trim()
+  )
+    throw new Error('missing trusted renderer block');
+  const renderer = env.PR_ARTIFACTS_RENDERER + env.PR_ARTIFACTS_RENDERER_2;
+  if (renderer.trim() === '' || renderer.includes('${{')) throw new Error(`${file} must carry only the trusted renderer environment`);
   if (typeof run !== 'string') throw new Error(`${file} must run only the inline Node report`);
   return { script: checkReportScript(run), renderer };
 }
@@ -1919,7 +2079,7 @@ function checkReleaseRegressions(checkText: string, publishText: string): void {
     [
       'verify extra uses',
       ({ verifySteps }) => {
-        verifySteps.push({ uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' });
+        verifySteps.push({ uses: UPLOAD_ARTIFACT_PIN });
       },
     ],
     [
@@ -2794,7 +2954,7 @@ const CASES: Case[] = [
     'C211',
     async () => {
       const results = await workflowAudit;
-      const rendererSource = (await readFile(join(ROOT, 'scripts/pr-artifacts/render.mjs'), 'utf8')).replaceAll('\r\n', '\n').trimEnd();
+      const rendererSource = (await compileRenderer(ROOT)).trimEnd();
       const files = results.map((result) => result.file.split('/').at(-1));
       for (const retired of ['dependabot-auto-merge.yml', 'live-signal.yml', 'stale.yml']) {
         if (files.includes(retired)) throw new Error(`${retired} must stay removed`);
@@ -2805,7 +2965,7 @@ const CASES: Case[] = [
         if (result.file !== PR_ARTIFACTS) continue;
         if (access === undefined) throw new Error(`${PR_ARTIFACTS} must run the inline Node report`);
         if (access.renderer.replaceAll('\r\n', '\n').trimEnd() !== rendererSource)
-          throw new Error(`${PR_ARTIFACTS} PR_ARTIFACTS_RENDERER must match scripts/pr-artifacts/render.mjs`);
+          throw new Error(`${PR_ARTIFACTS} PR_ARTIFACTS_RENDERER must match the trusted native renderer bundle`);
       }
       return 'only publish.yml may write contents and the PR workflow carries the synchronized trusted renderer';
     },
@@ -2825,9 +2985,26 @@ const CASES: Case[] = [
         ['[completed]', '[completed, requested]'],
         ['  workflow_run:', '  workflow_dispatch:\n  workflow_run:'],
         ['actions: read', 'actions: write'],
-        ['actions: read', 'actions: read\n  contents: read'],
+        ['actions: read', 'actions: read\n  issues: read'],
+        ['checks: read', 'checks: write'],
+        ['contents: read', 'contents: write'],
         ['    steps:', '    permissions: { contents: write }\n    steps:'],
         ['    steps:', '    steps:\n      - uses: actions/checkout@v4'],
+        ['id: report', 'id: other'],
+        ['if: failure() && steps.report.outputs.archive', 'if: always() || steps.report.outputs.archive'],
+        ['actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9', 'actions/upload-artifact@main'],
+        ['path: ${{ runner.temp }}/pr-artifacts/', 'path: ${{ runner.temp }}/'],
+        ['if-no-files-found: error', 'if-no-files-found: warn'],
+        ['if (next === null)', 'if (!next)'],
+        ['verifySnapshot();\n             if (!env.GITHUB_OUTPUT', 'skip();\n             if (!env.GITHUB_OUTPUT'],
+        ['fileSystem.mkdirSync(`${runnerTemp}/pr-artifacts`)', 'fileSystem.mkdirSync(`${runnerTemp}/outside`)'],
+        ['const file of rendered.archive()', 'const file of rendered.archive(env.GH_TOKEN)'],
+        ['${runnerTemp}/pr-artifacts/${file.name}', '${runnerTemp}/${file.name}'],
+        ['file.body, { flag: "wx" }', 'env.GH_TOKEN, { flag: "wx" }'],
+        ['{ flag: "wx" }', '{ flag: "w" }'],
+        ['appendFileSync(env.GITHUB_STEP_SUMMARY', 'appendFileSync(env.GITHUB_ENV'],
+        ['appendFileSync(env.GITHUB_OUTPUT', 'appendFileSync(env.GITHUB_ENV'],
+        ['"archive=true\\n"', 'env.GH_TOKEN'],
         ["node <<'NODE'", "node pr.js\n          node <<'NODE'"],
         ["node <<'NODE'", "node <<'NODE'\n          require('./pr.js');"],
         ["node <<'NODE'", "node <<'NODE'\n          api(`pulls/${number}/artifacts/merge`, {});"],
@@ -2835,22 +3012,36 @@ const CASES: Case[] = [
         ['/jobs?per_page=100', '/artifacts'],
         ['actions/workflows/ui-smoke.yml/runs?event=pull_request', 'actions/workflows/ui-smoke.yml/runs?event=push'],
         ['actions/workflows/ui-smoke.yml/runs?event=pull_request', 'actions/workflows/other.yml/runs?event=pull_request'],
-        ['files?per_page=100&page=1', 'files?per_page=100&page=2'],
+        ['/files?per_page=100&page=${page}', '/files?per_page=100&page=2'],
         ['head_repository.full_name == github.repository', 'head_repository.full_name != github.repository'],
-        ['/artifacts/checks', '/merge'],
-        ['/artifacts/demo', '/merge'],
+        ['/artifacts/Visual%20Diff', '/merge'],
+        ['/artifacts/Behavior%20Diff', '/merge'],
+        ['/artifacts/Code%20Tour', '/merge'],
+        ['/artifacts/PR%20Collision%20Detector', '/merge'],
+        ['/artifacts/Review%20Summary%20${part.index}', '/merge'],
+        ['/artifacts/Review%20Summary`', '/merge`'],
         ['PR_ARTIFACTS_RENDERER: |', 'PR_ARTIFACTS_RENDERER_ALT: |'],
+        ['PR_ARTIFACTS_RENDERER_2: |', 'PR_ARTIFACTS_RENDERER_3: |'],
+        ['env.PR_ARTIFACTS_RENDERER + env.PR_ARTIFACTS_RENDERER_2', 'env.PR_ARTIFACTS_RENDERER + env.GH_TOKEN'],
         ['GH_TOKEN: ${{ github.token }}', 'GH_TOKEN: ${{ github.token }}\n          EXTRA_ENV: value'],
-        ['const MAX_FILES = 100;', 'const MAX_FILES = ${{ github.event.pull_request.title }};'],
-        ['const rendererFile = `${runnerTemp}/pr-artifacts-renderer-${process.pid}.mjs`;', 'const rendererFile = "/tmp/arbitrary.mjs";'],
+        ['PR_ARTIFACTS_RENDERER: |', 'PR_ARTIFACTS_RENDERER: |\n            ${{ github.event.pull_request.title }}'],
+        ['const rendererFile = `${runnerTemp}/pr-artifacts-renderer-${process.pid}.cjs`;', 'const rendererFile = "/tmp/arbitrary.mjs";'],
         [
           'fileSystem.writeFileSync(rendererFile, rendererSource, "utf8");',
           'fileSystem.writeFileSync("/tmp/arbitrary.mjs", rendererSource, "utf8");',
         ],
         ['const rendered = render({', 'const rendered = require("./pr.js").render({'],
+        ['const startedAt = Date.now();', 'const startedAt = 0;'],
+        ['const startedAt = Date.now();', 'const startedAt = Date.now(env.GH_TOKEN);'],
+        ['const startedAt = Date.now();', 'const startedAt = Date.now(); Date.now();'],
+        ['const rendered = render({\n           startedAt,', 'const rendered = render({\n           startedAt: env.GH_TOKEN,'],
+        ['result.smaller(error.rejected, error.cause)', 'result.smaller(env.GH_TOKEN, error.cause)'],
+        ['result.smaller(error.rejected, error.cause)', 'result.smaller(error.rejected, env)'],
         ['type: "generic"', 'type: "embedded_html"'],
         ['commit_oid: sha', 'commit_oid: number'],
-        ['args.push("--method", "PUT", "--input", "-", "--silent");', 'args.push("--method", "PUT", "--input", "-");'],
+        ['args.push("--method", "PUT", "--input", "-", "--include");', 'args.push("--method", "PUT", "--input", "-");'],
+        ['rendered.waitForWrite(error)', 'rendered.waitForWrite(env.GH_TOKEN)'],
+        ['rendered.waitForWrite()', 'rendered.waitForWrite(env)'],
       ]) {
         const changed = text.replace(before, after);
         if (changed === text || !doesThrow(() => checkWorkflowAccess({ file: PR_ARTIFACTS, text: changed })))
@@ -2901,17 +3092,22 @@ const CASES: Case[] = [
       assert.deepEqual(
         success.writes.map(({ path, payload }) => [path, payload.type, payload.commit_oid]),
         [
-          ['repos/example/project/pulls/23/artifacts/checks', 'generic', 'a'.repeat(40)],
-          ['repos/example/project/pulls/23/artifacts/demo', 'embedded_html', 'a'.repeat(40)],
-          ['repos/example/project/pulls/23/artifacts/tour', 'embedded_html', 'a'.repeat(40)],
+          ['repos/example/project/pulls/23/artifacts/Behavior%20Diff', 'embedded_html', 'a'.repeat(40)],
+          ['repos/example/project/pulls/23/artifacts/Code%20Tour', 'embedded_html', 'a'.repeat(40)],
+          ['repos/example/project/pulls/23/artifacts/Review%20Summary', 'generic', 'a'.repeat(40)],
         ],
       );
       assert.equal(success.rendered.length, 1);
       assert.deepEqual(success.rendered[0], {
+        startedAt: 1_800_000_000_000,
         repo: 'example/project',
         number: 23,
         sha: 'a'.repeat(40),
         base: 'b'.repeat(40),
+        title: 'Test PR',
+        body: 'Text',
+        target: 'main',
+        conclusion: 'success',
         files: [{ filename: 'src/app.ts', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' }],
         total: 1,
         runId: 42,
@@ -2928,6 +3124,7 @@ const CASES: Case[] = [
       const baseSha = 'b'.repeat(40);
       const other = 'c'.repeat(40);
       const skippedChanges: ReplayChanges[] = [
+        { conclusion: 'cancelled', job: { steps: [] } },
         { run: { event: 'push' } },
         { run: { path: '.github/workflows/publish.yml' } },
         { run: { head_repository: fork } },

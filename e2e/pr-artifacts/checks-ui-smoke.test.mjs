@@ -123,7 +123,18 @@ async function reportSandbox({ uiRuns = { total_count: 1, workflow_runs: [uiRun(
         workflow_runs: [workflowRun({ repo })],
       },
     ],
-    [PR, { number: NUMBER, state: 'open', changed_files: 1, head: { sha: SHA, repo }, base: { sha: BASE, repo } }],
+    [
+      PR,
+      {
+        number: NUMBER,
+        state: 'open',
+        title: 'Smoke PR',
+        body: 'Text',
+        changed_files: 1,
+        head: { sha: SHA, repo },
+        base: { sha: BASE, repo, ref: 'main' },
+      },
+    ],
     [FILES, [{ filename: 'src/app.ts', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' }]],
   ]);
   const process = {
@@ -133,6 +144,7 @@ async function reportSandbox({ uiRuns = { total_count: 1, workflow_runs: [uiRun(
       GITHUB_SERVER_URL: 'https://example.invalid',
       RUNNER_TEMP: '/tmp/pr-artifacts-ui-smoke',
       PR_ARTIFACTS_RENDERER: STUB_RENDERER,
+      PR_ARTIFACTS_RENDERER_2: '',
     },
     pid: 321,
     exit(code) {
@@ -150,7 +162,7 @@ async function reportSandbox({ uiRuns = { total_count: 1, workflow_runs: [uiRun(
           if (isPut) {
             assert.equal(typeof options.input, 'string');
             writes.push({ path, payload: JSON.parse(options.input) });
-            return '';
+            return JSON.stringify({ number: writes.length });
           }
           assert.ok(responses.has(path), `unexpected gh api request: ${path}`);
           return JSON.stringify(responses.get(path));
@@ -171,10 +183,24 @@ async function reportSandbox({ uiRuns = { total_count: 1, workflow_runs: [uiRun(
     if (name.startsWith('/tmp/pr-artifacts-ui-smoke/')) {
       assert.equal(tempFiles.length, 1);
       return {
-        render(input) {
+        render(input, read, wait, peers, smoke) {
+          const ui = smoke();
+          const html =
+            '<!doctype html><html lang="zh-CN"><head><meta name="dsh-run" content="' +
+            input.runId +
+            ':' +
+            input.attempt +
+            '"><meta name="dsh-head" content="' +
+            input.sha +
+            '"><meta name="dsh-base" content="' +
+            input.base +
+            '"></head><body>变更</body></html>';
           return {
-            demo: `<!doctype html><html><head><meta name="dsh-run" content="${input.runId}:${input.attempt}"></head><body>demo</body></html>`,
-            tour: `<!doctype html><html><head><meta name="dsh-run" content="${input.runId}:${input.attempt}"></head><body>tour</body></html>`,
+            summary: input.checks + '\n独立 [03. UI Smoke](' + ui.link + ') · ' + ui.label,
+            behavior: html,
+            tour: html,
+            parts: [],
+            waitForWrite: () => true,
           };
         },
       };
@@ -189,7 +215,7 @@ async function reportSandbox({ uiRuns = { total_count: 1, workflow_runs: [uiRun(
 async function runReport(options) {
   const sandbox = await reportSandbox(options);
   sandbox.script.runInContext(sandbox.context, { timeout: 1000 });
-  const checks = sandbox.writes.find((item) => item.path.endsWith('/artifacts/checks'));
+  const checks = sandbox.writes.find((item) => item.path.endsWith('/artifacts/Review%20Summary'));
   assert.ok(checks);
   return { body: checks.payload.body, sandbox };
 }

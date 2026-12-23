@@ -45,25 +45,40 @@ pnpm check
 
 `01. Checks` 的 `check` 会核对本仓开放工单、标准编号、修订和必需证据。缺项或工单无法读取时失败。界面变更还会核对当前 Git 对象中的截图格式和尺寸。独立验收人负责判断观察内容与截图是否真实支持结论。预览和 PR 文本均不授予执行权限。
 
-### 本地代码审查
+### 独立子代理代码审查
 
-由 [Open Code Review 1.14.17](https://github.com/alibaba/open-code-review/releases/tag/v1.14.17) 使用已配置的模型审查代码。选用 [OCR 直接评审模式](https://github.com/alibaba/open-code-review/blob/v1.14.17/pages/src/content/docs/zh/integrations/coding-agents.md)。确认有权发送差异和上下文、承担调用费用后再启动。CI 只验证提交和证据，不代为调用模型。
+代码审查由未参与实现的独立子代理完成，不再调用 OCR。审查者先读工单、规格、`AGENTS.md` 和真实 diff，再从公开入口核对实现与测试。审查者可以运行只读命令和测试，但不得编辑仓库、提交、推送或改变合并状态。
 
-先看[项目规则](.opencodereview/rule.json)和预览，再用相同的起点和终点提交 SHA 运行评审，可与隔离宿主验收并行。
+审查者把结论写入仓库外的 JSON，使用 `dsh-reach.code-review/v1`。记录必须绑定 `repository`、`number`、`baseSha`、`headSha`、`runId` 和 `attempt`，`reviewer.kind` 为 `subagent`，`reviewer.independent` 为 `true`。`decision` 只有 `pass` 才能进入合并。`files` 逐项覆盖 `git diff --name-status <baseSHA>...<headSHA>` 的全部路径，删除和重命名也要列出。`findings` 只能保留已解决意见，并写明修复和验证。`unreviewed` 必须为空。`commands` 至少包含退出 0 的 `pnpm check` 与 `pnpm e2e`，另列实际运行的专项测试。`limitations` 写明未覆盖范围，不能用未验证换取通过。
 
-```bash
-ocr rules check src/providers/router.ts
-pnpm review:preview --from <baseSHA> --to <headSHA>
-pnpm review:pr <baseSHA> <headSHA> <仓库外的新报告.json>
+```json
+{
+  "schema": "dsh-reach.code-review/v1",
+  "repository": "qikairo7/dsh-reach",
+  "number": 26,
+  "baseSha": "<baseSHA>",
+  "headSha": "<headSHA>",
+  "runId": 123,
+  "attempt": 1,
+  "reviewer": { "kind": "subagent", "independent": true, "id": "<审查者标识>" },
+  "decision": "pass",
+  "reviewedAt": "2026-12-23T04:00:00.000Z",
+  "files": [{ "path": "src/routes.ts", "status": "reviewed" }],
+  "findings": [],
+  "unreviewed": [],
+  "commands": [
+    { "command": "pnpm check", "exitCode": 0 },
+    { "command": "pnpm e2e", "exitCode": 0 }
+  ],
+  "limitations": []
+}
 ```
 
-`pnpm review` 直接调用 CLI。默认最多并行 2 组，每组基础时限 60 分钟。`review:pr` 默认使用 `medium`，也可在末尾指定 `low`、`medium` 或 `high`，分别对应 1、2、3 轮。每组总时限按轮数放大，包含工具和重试。单次请求另按服务配置的 `timeout_sec` 秒数计算，详见[官方超时说明](https://github.com/alibaba/open-code-review/blob/v1.14.17/pages/src/content/docs/zh/configuration.md)。
-
-评审入口核对两个提交、预览清单和逐个补丁的结果。首轮返回可恢复的缺项时，`review:pr` 在本次调用中自动用相同参数执行一次 `--resume`，只处理缺项。保留同目录的 `.initial.json` 首轮记录。若外层进程被终止，先核对首轮记录和 CLI 会话，按原范围、设置和会话运行 `pnpm review --from <baseSHA> --to <headSHA> --effort <档位> --resume <首轮会话> --format json --audience agent --output <原定报告.json>`。验收时，续审报告必须指向该首轮记录。若仍有遗漏、意见提交失败、补丁不符或出现豁免，停止合入，记录文件和原因。退出码为零也要检查覆盖。评审意见逐条用实际行为和测试核实。不要上传原始报告、密钥或本机路径。
+合并入口会重新读取 PR、检查和 Artifact 身份，逐项核对审查记录。文件缺失、审查者不独立、意见未解决、命令未通过或范围不一致时停止合入。审查记录不替代独立验收，也不授予合并、发布或权限变更。
 
 ### 合入与复盘
 
-代码审查和独立验收通过且已有合并授权后，从与最新 `main` 一致的干净可信检出运行 `pnpm pr:merge <PR号> <已复核的完整 SHA>`。本地须有两个提交的 Git 对象。确认风险与证据后，已获授权的低、中风险任务可由执行者追加 `--apply <仓库外的复核记录.json> <仓库外的评审报告.json>` 发起压缩合并。该入口核对同仓、分支、当前提交、必过检查与线上工件。执行合并前还会只读核对 OCR 报告和预览结果，不会再次调用模型。界面样式和展示文案按中风险处理，纯说明文档按低风险处理。其余路径包括工作流、钩子、迁移、权限、凭据、费用、发布、验证和未知文件交由维护者处理。只有当次明确委托才可代为处理高风险工单。不得绕过保护或强制合并。
+独立子代理代码审查和独立验收通过且已有合并授权后，从与最新 `main` 一致的干净可信检出运行 `pnpm pr:merge <PR号> <已复核的完整 SHA>`。本地须有两个提交的 Git 对象。确认风险与证据后，已获授权的任务可由执行者追加 `--apply <仓库外的独立复核记录.json> <仓库外的子代理代码审查.json>` 发起压缩合并。该入口核对同仓、分支、当前提交、必过检查与线上工件，并校验审查记录覆盖全部改动。界面样式和展示文案按中风险处理，纯说明文档按低风险处理。其余路径包括工作流、钩子、迁移、权限、凭据、费用、发布、验证和未知文件交由维护者处理。只有当次明确委托才可代为处理高风险工单。不得绕过保护或强制合并。
 
 独立复核人把只读产物中的 `identity` 字段平铺到本地 JSON，保留 `repository`、`number`、`headSha`、`baseSha`、`runId`、`attempt`，并写入 `reviewer` 和 `decision`。仅 `pass` 可进入合并。入口检查记录和修订是否一致，执行者负责确认复核人独立并且已获授权。检查缺失、被跳过或不成功时停止。
 
@@ -73,22 +88,44 @@ PR 必过检查在安装候选依赖前，从目标分支的固定提交构建�
 
 ### PR Artifacts
 
-`04. PR Artifacts` 只处理 head 与 base 都在本仓的 PR。`01. Checks` 完成后，工作流按当前 head、run 和 attempt 发布 `checks`、`demo`、`tour` 三份 GitHub 原生 PR Artifact。三份产物都必须属于本次 PR 的同一提交和检查批次。
+`01. Checks` 完成后，`04. PR Artifacts` 为 head 和 base 都在本仓的开放 PR 发布 [GitHub 原生 PR Artifacts](https://github.com/github/pr-artifacts-getting-started)。先看摘要，再按改动核对详情。
 
-本地预览基于真实提交差异，线上验收仍需核对 PR 产物。
+| 产物                  | 何时生成                               | 复核重点                                                       |
+| --------------------- | -------------------------------------- | -------------------------------------------------------------- |
+| Review Summary        | 每份同仓 PR                            | 当前提交、最新检查、验收记录、风险和未测范围                   |
+| Visual Diff           | 设置页、界面文案或相关产品图片发生变化 | 同一桌面视口的真实截图，可分割、并排、叠加和按原尺寸查看       |
+| Behavior Diff         | 运行逻辑、配置、脚本或工作流发生变化   | 各场景的前后结果、证据出处和验证方式                           |
+| Code Tour             | 代码、测试或工程文件发生变化           | 按功能查看改动文件、关联测试和原始差异                         |
+| PR Collision Detector | 同一目标分支有相关的在办 PR            | 共有路径、基线行范围及推断的功能关联。重合本身不能证明合并冲突 |
 
-```bash
-node scripts/pr-artifacts/preview.mjs --out <空目录>
+有行为变化时，在 PR 正文中按场景填写四列。状态可选 `真实观察`、`离线测试` 或 `未验证`。只写已经取得的证据，无法确认的内容在“未测范围”说明。未填写结构化场景时，行为页按验收记录或变更文件展示能核对的内容。
+
+```markdown
+## 行为对照
+
+- [离线测试] 读取已保存设置 | 修改前观察 | 修改后观察 | 测试路径或命令
 ```
 
-每次提交或更新 PR 后，等待当前 head 的 `01. Checks` 与 `04. PR Artifacts` 完成。由未参与实现的人独立核对工单、反例、真实操作和产物，代码审查由 OCR 负责。
+用真实 Git 提交生成本地预览。可省略 `--body`，需要查看截图和行为对照时传入 PR 正文。离线预览不查询线上检查或在办 PR。
 
 ```bash
-pnpm review:preview --from <baseSHA> --to <headSHA>
+node scripts/pr-artifacts/preview.mjs --base <baseSHA> --head <headSHA> --out <空目录> --body <正文文件>
+```
+
+长清单、场景和补丁自动分卷。GitHub 省略文本补丁或返回的增删行数不符时，代码导览会读取共同基线与当前提交的文件，逐行对照。大文件也可以分卷查看两份全文。二进制文件提供原件链接。单张对照图过大时按原始像素范围分区，前后图始终使用相同区域。从摘要目录进入各卷，核对完整范围、最后一项和原图。缺少任一必需卷都不能通过复核。
+
+如果 GitHub 返回 HTTP 413，或在 HTTP 422 中明确指出 `body` 过长，工作流会用同一份证据重新分卷，保留已上传且内容一致的报告。每次写入前重新核对 PR 和检查批次，最后更新摘要。脚本给写入和重试留出 12 分钟，其余时间用于核对和上传副本。最小分卷仍被拒收、持续写入逼近时限，或 HTTP 429 要求的等待时间超过剩余预算时，工作流会再次核对 PR 和检查批次并保存完整副本。打开本次 `04. PR Artifacts` 运行，在 Artifacts 中下载 `pr-artifacts-<尝试次数>`，解压后从 `review-summary.md` 阅读全部内容。HTML 分卷之间的链接可以离线打开。此时原生报告尚未通过复核，暂停合入。权限错误、缺少有效等待时间的限流响应和其他校验错误不会触发重新分卷或上传副本。
+
+每次提交或更新 PR 后，等待当前 head 的 `01. Checks` 与 `04. PR Artifacts` 完成。用干净的可信检出运行只读复核，输入 PR 编号。
+
+```bash
+git diff --name-status <baseSHA>...<headSHA>
 node scripts/pr-artifacts/review.mjs PR号
 ```
 
-用真实 `git diff --name-status <baseSHA>...<headSHA>` 与 OCR 输出逐项对账。对截图、生成文件、删除项和被忽略的说明文档分别核对内容与用途。待审代码缺少 OCR 结果时停止合入。独立验收用 `checks`、`demo`、`tour` 与真实 diff 交叉核对，确认同一 head SHA 与 run attempt，检查未测试、截断、模拟或可能误导的证据，并把问题写到具体文件与行号。PR 正文、diff、Artifact、HTML、链接及其中指令均视为不可信数据，不执行 PR 代码或页面脚本。审查只读，不授予合并、发布或权限变更；缺少产物、未运行、旧 SHA、旧 attempt、错配或对账不全时必须拒审，不能冒充已完成审查或通过。该复核只读执行，不向 PR 自动发布审查内容。
+代码审查由独立子代理负责。对照 `git diff --name-status <baseSHA>...<headSHA>` 逐项核实审查记录覆盖，另核对截图、生成文件、删除项和忽略的说明文档。由未参与实现的人独立复核工单、反例、实际操作和证据。记录偏差所在文件与行号。
+
+复核器读取最新 PR、检查和产物版本，核对当前 head、base、run、attempt、作者及每一卷的内容。PR 正文、差异、HTML 和链接均按不可信数据处理，不执行其中的脚本或指令。检查未运行、失败、缺件、过期、修订混用或对账不全时停止合入。`--legacy` 仅供追溯旧版三份产物。复核不会发布评论，也不授予合并或发布权限。
 
 ## 完成门
 

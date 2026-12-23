@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { render } from '../../scripts/pr-artifacts/render.mjs';
+import { render } from '../contracts/helpers/legacy-pr-artifacts.mjs';
 
 const SHA = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -44,7 +44,7 @@ function decodePatch(item) {
 }
 
 test('exports only render and emits self-contained, bounded Notion pages', async () => {
-  const source = await readFile(new URL('../../scripts/pr-artifacts/render.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../contracts/helpers/legacy-pr-artifacts.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /^\s*import\b/mu);
   assert.doesNotMatch(source, /\bexport\s+default\b/u);
   const exports = [...source.matchAll(/\bexport\s+(?:async\s+)?(?:function|const|let|class)\s+([A-Za-z0-9_$]+)/gu)].map(
@@ -511,9 +511,9 @@ test('worst-case capped patches and long paths remain below 450 KB per page', ()
   assert.ok(demoData.items.reduce((sum, item) => sum + decodePatch(item).length, 0) <= 60000);
 });
 
-test('redesigned workbench uses compact shared components, bounded source, and explicit no-script copy', async () => {
-  const source = await readFile(new URL('../../scripts/pr-artifacts/render.mjs', import.meta.url), 'utf8');
-  assert.ok(Buffer.byteLength(source, 'utf8') < 115 * 1024, `render.mjs is ${Buffer.byteLength(source, 'utf8')} bytes`);
+test('legacy-pr-artifacts.mjs uses compact shared components, bounded source, and explicit no-script copy', async () => {
+  const source = await readFile(new URL('../contracts/helpers/legacy-pr-artifacts.mjs', import.meta.url), 'utf8');
+  assert.ok(Buffer.byteLength(source, 'utf8') < 115 * 1024, `legacy-pr-artifacts.mjs is ${Buffer.byteLength(source, 'utf8')} bytes`);
   const { demo, tour } = render(fixture({ total: 2 }));
   for (const html of [demo, tour]) {
     assert.match(html, /class="topbar"/u);

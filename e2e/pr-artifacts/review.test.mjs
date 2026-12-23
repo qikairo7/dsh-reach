@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
-import { render } from '../../scripts/pr-artifacts/render.mjs';
+import { render } from '../contracts/helpers/legacy-pr-artifacts.mjs';
 
 const SHA = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -122,7 +122,7 @@ function fixture(overrides = {}) {
   };
 }
 
-async function invoke({ responses = fixture(), args = ['42'], hook, env = {} } = {}) {
+async function invoke({ responses = fixture(), args = ['42', '--legacy'], hook, env = {} } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-review-'));
   const hookPath = join(directory, 'hook.mjs');
   const source = await readFile(CLI, 'utf8');
@@ -215,7 +215,7 @@ export function execFileSync(command, args, options = {}) {
       `import { execFileSync } from ${JSON.stringify(pathToFileURL(hookPath).href)};`,
     )
     .replace(
-      'main(process.argv.slice(2));',
+      'await main(process.argv.slice(2));',
       `const apiPath = process.argv[2];
 const parsed = parseJson(ghGet(apiPath, process.argv[3] === 'paginate'), '测试响应', apiPath);
 process.stdout.write(JSON.stringify({ length: parsed.value.length }));`,
@@ -240,7 +240,7 @@ process.stdout.write(JSON.stringify({ length: parsed.value.length }));`,
   return { exitCode, stdout, stderr, calls };
 }
 
-test('successful review returns compact JSON with verified identity and real page extracts', async () => {
+test('historical review returns compact JSON with verified identity and real page extracts', async () => {
   const result = await invoke();
   assert.equal(result.exitCode, 0, result.stderr);
   const output = JSON.parse(result.stdout);
@@ -356,7 +356,7 @@ test('real renderer output passes the artifact parser without executing page cod
     attempt: 1,
   });
   const result = await invoke({
-    args: ['4'],
+    args: ['4', '--legacy'],
     responses: {
       ...fixture(),
       pull: {
@@ -679,7 +679,7 @@ test('ghGet distinguishes buffer, exit and JSON failures without leaking respons
   assert.doesNotMatch(invalid.stderr, /SECRET_RESPONSE_BODY|ENOBUFS|非零/u);
 });
 
-test('CLI requires exactly one positive PR number', async () => {
+test('CLI requires one positive PR number, optionally in historical mode', async () => {
   for (const args of [[], ['0'], ['-1'], ['abc'], ['42', '43']]) {
     const result = await invoke({ args });
     assert.notEqual(result.exitCode, 0, JSON.stringify(args));
