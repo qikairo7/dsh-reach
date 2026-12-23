@@ -129,14 +129,17 @@ async function searchOfficialDocs({
   if (supplementStopped(signal)) return undefined;
   let dispatched = false;
   try {
-    if (!provider.available() || !(await provider.ready())) {
-      return undefined;
-    }
+    const available = provider.available();
     if (supplementStopped(signal)) return undefined;
+    if (!available) return undefined;
+    const ready = await provider.ready();
+    if (supplementStopped(signal)) return undefined;
+    if (!ready) return undefined;
     dispatched = true;
     const result = await provider.searchWithDomains(request, domains, signal);
     tried.push(entry.id);
     attempted?.add(entry.id);
+    if (supplementStopped(signal)) return undefined;
     return { ...result, sources: filterOfficialDocs(result.sources) };
   } catch (error) {
     if (dispatched) {
@@ -176,14 +179,17 @@ async function searchNewsSupplement({
   if (supplementStopped(signal)) return undefined;
   let dispatched = false;
   try {
-    if (!provider.available() || !(await provider.ready())) {
-      return undefined;
-    }
+    const available = provider.available();
     if (supplementStopped(signal)) return undefined;
+    if (!available) return undefined;
+    const ready = await provider.ready();
+    if (supplementStopped(signal)) return undefined;
+    if (!ready) return undefined;
     dispatched = true;
     const result = await provider.search(request, signal);
     tried.push(entry.id);
     attempted?.add(entry.id);
+    if (supplementStopped(signal)) return undefined;
     return result;
   } catch (error) {
     if (dispatched) {

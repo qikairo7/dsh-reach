@@ -3004,6 +3004,86 @@ async function qualitySupplementCallerCancellation() {
         `${supplement} ${point} must only dispatch the supplement when the provider call starts`,
       );
     }
+
+    for (const point of ['available', 'ready', 'dispatch'] as const) {
+      const controller = new AbortController();
+      const calls: string[] = [];
+      const cancel = () => controller.abort(new DOMException('caller cancelled', 'AbortError'));
+      const settings = qualitySettings({
+        qualityMaxEngines: 1,
+        officialDocsEnabled: supplement === 'official-docs',
+        newsFreshnessEnabled: supplement === 'news-freshness',
+        intentRouting: true,
+        languageRouting: true,
+      });
+      const extra: ProviderStubExtra = {};
+      if (point === 'available') {
+        extra.available = () => {
+          cancel();
+          return false;
+        };
+      } else if (point === 'ready') {
+        extra.ready = async () => {
+          cancel();
+          return false;
+        };
+      }
+      if (supplement === 'official-docs') {
+        extra.searchWithDomains = async () => {
+          calls.push('domains');
+          if (point === 'dispatch') cancel();
+          return { sources: [{ url: 'https://docs.python.org/', title: 'Python' }], truncated: false };
+        };
+      }
+      const providers = {
+        anysearch: fakeSearch(
+          {
+            sources: [
+              supplement === 'official-docs'
+                ? sourceAt('https://stackoverflow.com/questions/1')
+                : sourceAt('https://www.sohu.com/a/free', { publishedAt: '2020-01-01T00:00:00Z' }),
+            ],
+            truncated: false,
+          },
+          calls,
+          'anysearch',
+        ),
+        tavily: stubProvider(
+          'tavily',
+          supplement === 'news-freshness'
+            ? async () => {
+                calls.push('news');
+                if (point === 'dispatch') cancel();
+                return { sources: [{ url: 'https://news.example/item', title: 'News' }], truncated: false };
+              }
+            : null,
+          extra,
+        ),
+      };
+      const router = new AutoSearchProvider({ settings: () => settings, providers });
+      let thrown: unknown;
+      try {
+        await router.search(
+          {
+            query: supplement === 'official-docs' ? 'node.js fs promises' : '2026年11月 行业新闻',
+            maxResults: 5,
+          },
+          controller.signal,
+        );
+      } catch (error) {
+        thrown = error;
+      }
+      equal(
+        errorCode(thrown),
+        'WEB_ABORTED',
+        `${supplement} ${point} must preserve caller cancellation when the provider succeeds or reports not ready`,
+      );
+      equal(
+        calls.includes('domains') || calls.includes('news'),
+        point === 'dispatch',
+        `${supplement} ${point} must not dispatch a supplement before readiness`,
+      );
+    }
   }
 }
 

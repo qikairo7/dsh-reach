@@ -585,6 +585,46 @@ invariant('quality:supplement-readiness-and-failure-trail', async () => {
         `${supplement} ${point} must propagate caller cancellation even when the provider throws an ordinary error`,
       );
     }
+
+    for (const point of ['available', 'ready', 'dispatch'] as const) {
+      const controller = new AbortController();
+      const tavily: EngineProviderOptions = {
+        abort: controller,
+        abortAt: point === 'dispatch' ? (supplement === 'official-docs' ? 'domains' : 'news') : point,
+      };
+      if (point === 'available') {
+        tavily.available = () => false;
+      } else if (point === 'ready') {
+        tavily.ready = async () => false;
+      } else if (supplement === 'official-docs') {
+        tavily.domains = { sources: [{ url: 'https://docs.python.org/', title: 'Python' }], truncated: false };
+      } else {
+        tavily.news = { sources: [{ url: 'https://news.example/item', title: 'News' }], truncated: false };
+      }
+      const cancelled = await engineWith({
+        mainOrder: ['anysearch'],
+        settings: qualitySettings({
+          officialDocsEnabled: supplement === 'official-docs',
+          newsFreshnessEnabled: supplement === 'news-freshness',
+        }),
+        tavily,
+      });
+      let thrown: unknown;
+      try {
+        await cancelled.engine.search(request, controller.signal);
+      } catch (error) {
+        thrown = error;
+      }
+      ok(
+        hasErrorCode(thrown, 'WEB_ABORTED'),
+        `${supplement} ${point} must propagate caller cancellation even when the provider succeeds or reports not ready`,
+      );
+      equal(
+        point === 'dispatch' ? (supplement === 'official-docs' ? cancelled.calls.domains : cancelled.calls.search) : 0,
+        point === 'dispatch' ? 1 : 0,
+        `${supplement} ${point} must not dispatch a supplement before readiness`,
+      );
+    }
   }
 });
 
