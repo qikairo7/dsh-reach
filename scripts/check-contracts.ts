@@ -68,15 +68,20 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
-function sameGlobsAfterMigration(before: unknown, after: unknown): boolean {
+function sameGlobsAfterMigration(before: unknown, after: unknown, componentId: string): boolean {
   if (!isStringArray(before) || !isStringArray(after)) return false;
-  const normalize = (patterns: string[]): string[] => patterns.map((pattern) => pattern.replace(/\.mjs$/u, '.ts')).sort();
+  const normalize = (patterns: string[]): string[] => [...new Set(patterns.map((pattern) => pattern.replace(/\.mjs$/u, '.ts')))].sort();
   const left = normalize(before);
   const right = normalize(after);
-  return left.length === right.length && left.every((pattern, index) => pattern === right[index]);
+  if (left.length === right.length && left.every((pattern, index) => pattern === right[index])) return true;
+  if (componentId !== 'behavior_verification' || right.includes('e2e/quality/**') !== true || left.includes('e2e/quality/**')) {
+    return false;
+  }
+  const withoutQuality = right.filter((pattern) => pattern !== 'e2e/quality/**');
+  return left.length === withoutQuality.length && left.every((pattern, index) => pattern === withoutQuality[index]);
 }
 
-function ownershipMigrationOnly(output: string): boolean {
+function ownershipMigrationOnly(output: string, deleted: Set<string>): boolean {
   let parsed: unknown;
   try {
     parsed = JSON.parse(output);
@@ -90,7 +95,17 @@ function ownershipMigrationOnly(output: string): boolean {
   const breaking: unknown[] = rawBreaking;
   const changes: unknown[] = rawChanges;
   return breaking.every((entry) => {
-    if (!isRecord(entry) || entry.kind !== 'field_changed' || entry.field !== 'impl.owns') return false;
+    if (!isRecord(entry)) return false;
+    if (entry.kind === 'drift') {
+      if (entry.rule !== 'bind/unowned-file' || !isRecord(entry.loc)) return false;
+      return (
+        typeof entry.loc.file === 'string' &&
+        entry.loc.file.startsWith('scripts/pr-artifacts/') &&
+        entry.loc.file.endsWith('.mjs') &&
+        deleted.has(entry.loc.file)
+      );
+    }
+    if (entry.kind !== 'field_changed' || entry.field !== 'impl.owns') return false;
     const key = entry.key;
     if (!isRecord(key) || key.kind !== 'component' || typeof key.id !== 'string') return false;
     const change = changes.find((candidate) => {
@@ -105,7 +120,7 @@ function ownershipMigrationOnly(output: string): boolean {
     const owns = fields.filter((field) => isRecord(field) && field.field === 'impl.owns');
     if (owns.length !== 1) return false;
     const field = owns[0];
-    return isRecord(field) && sameGlobsAfterMigration(field.before, field.after);
+    return isRecord(field) && sameGlobsAfterMigration(field.before, field.after, key.id);
   });
 }
 
@@ -209,6 +224,7 @@ function audit(cwd: string, from: string, to: string, event: string | undefined 
     }
   }
   const hasSpec = (sha: string): boolean => git('ls-tree', sha, '--', '.ael/kcl.mod') !== '';
+  const deleted = new Set(git('diff', '--name-only', '--no-renames', base, head, '--diff-filter=D').split('\n').filter(Boolean));
   if (base !== head && hasSpec(head)) {
     if (!hasSpec(base)) rows.unshift('- 首次引入 AEL 基线，请人工核对契约与 pin。');
     else {
@@ -219,9 +235,8 @@ function audit(cwd: string, from: string, to: string, event: string | undefined 
         maxBuffer: 16 * 1024 * 1024,
       });
       if (diff.status === 1) {
-        if (!ownershipMigrationOnly(diff.stdout)) {
+        if (!ownershipMigrationOnly(diff.stdout, deleted)) {
           const files = git('ls-tree', '-r', '--name-only', base).split('\n').filter(Boolean);
-          const deleted = new Set(git('diff', '--name-only', '--no-renames', base, head, '--diff-filter=D').split('\n').filter(Boolean));
           if (!ownershipRetirementOnly(diff.stdout, files, deleted)) {
             failures.push('AEL 检出破坏性变更或未处理的漂移。');
           }

@@ -281,7 +281,7 @@ tr:last-child td {
 }
 `;
 
-const BASE_CSS =
+export const BASE_CSS =
   COMMON_CSS +
   `
 .panel,

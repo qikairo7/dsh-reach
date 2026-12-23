@@ -23,7 +23,7 @@ const checks = 'commits/' + sha + '/check-runs?per_page=100';
 const detail = (number) => path + '/artifacts/' + number + '?per_page=1';
 const versions = path + '/artifacts?per_page=4&page=';
 const testUrl = new URL('../../scripts/pr-artifacts/native-review.ts', import.meta.url);
-const reviewSource = await readFile(new URL('../../scripts/pr-artifacts/review.mjs', import.meta.url), 'utf8');
+const reviewSource = await readFile(new URL('../../scripts/pr-artifacts/review.ts', import.meta.url), 'utf8');
 const workflowSource = await readFile(new URL('../../config/pr-artifacts.ts', import.meta.url), 'utf8');
 const script = new Script(await compilePrArtifacts(workflowSource));
 const bundle = await compileRenderer();
@@ -234,7 +234,7 @@ function publish(data, beforePut, delay = () => {}, backup = new Map()) {
 async function review(data, error, extra = []) {
   const folder = await mkdtemp(join(tmpdir(), 'dsh-reach-artifacts-'));
   try {
-    const program = join(folder, 'review.mjs');
+    const program = join(folder, 'review.ts');
     const source = reviewSource
       .replace(
         'const RUN_GH = ghGet;',

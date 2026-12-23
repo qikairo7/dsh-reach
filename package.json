@@ -94,6 +94,7 @@
     "e2e:mcp": "node config/tools.ts run scripts/e2e-mcp",
     "e2e:replay": "node config/tools.ts run e2e/replay",
     "e2e:record": "node config/tools.ts run e2e/record",
+    "quality:live": "node config/tools.ts run e2e/quality/live",
     "e2e:live": "node config/tools.ts run e2e/live",
     "e2e:ui": "node config/tools.ts run e2e/ui-settings"
   },
