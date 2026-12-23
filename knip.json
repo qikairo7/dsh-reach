@@ -15,11 +15,14 @@
     "scripts/verify-dshq.ts",
     "scripts/verify-live/**/*.ts",
     "config/tsdown.config.ts",
+    "e2e.config.ts",
+    "scripts/e2e-*.ts",
+    "tests/**/*.e2e.ts",
     "e2e/*.ts",
     "e2e/contracts/check-*.ts",
     "e2e/oracles/**/*.test.ts"
   ],
-  "project": ["src/**/*.ts", "scripts/**/*.ts", "e2e/**/*.ts", "config/**/*.ts"],
+  "project": ["src/**/*.ts", "scripts/**/*.ts", "e2e/**/*.ts", "tests/**/*.ts", "config/**/*.ts"],
   "includeEntryExports": true,
   "ignoreExportsUsedInFile": true
 }

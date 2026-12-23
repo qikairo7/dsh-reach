@@ -6,7 +6,7 @@
   "providers": {
     "tinyfish": {
       "name": "TinyFish",
-      "description": "网页搜索与云端正文提取，每日有免费额度，超出后由钱包余额计费。"
+      "description": "网页搜索与云端正文提取，使用已配置的账户。"
     }
   }
 }

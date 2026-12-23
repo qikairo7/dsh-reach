@@ -329,7 +329,3 @@ export function toWebError(
 
 export const PROBE_PAUSED_LOCALLY_MESSAGE =
   'DSH-Reach paused verification after an earlier request failed. No new search or fetch request was sent. Try again later.';
-export const ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE =
-  'DSH-Reach could not confirm available free quota for Zhihu. No search request was sent. Check your quota or try again later.';
-export const TINYFISH_BALANCE_UNCONFIRMED_MESSAGE =
-  'DSH-Reach could not confirm an available TinyFish balance. No search or fetch request was sent. Check your balance or try again later.';

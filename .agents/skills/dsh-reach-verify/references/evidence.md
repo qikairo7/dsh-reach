@@ -2,7 +2,7 @@
 
 先查同一主张的已有记录。核对提交 SHA、未提交差异、输入、依赖、配置和环境，再看命令、退出码及关键断言。只有记录能覆盖当前主张时才复用。条件变化时只补受影响的观察，注明原记录位置和未验证项。
 
-查 [package.json](../../../../package.json) 和 [verify-live.ts](../../../../scripts/verify-live.ts) 确认命令包含哪些子项，再从日志确认执行到了哪一步。`pnpm check` 包含 `pnpm test:oracles`。`pnpm exec tsx scripts/verify-live.ts` 默认运行不变量检查和离线回放。真实宿主行为按[验收技能](../../dsh-reach-acceptance/SKILL.md)取证。
+查 [package.json](../../../../package.json) 和 [verify-live.ts](../../../../scripts/verify-live.ts) 确认命令实际包含哪些子项，再从日志确认执行到了哪一步。`pnpm e2e` 是 agent 驱动的用户验收，`pnpm e2e:replay` 是旧严格离线回放，`pnpm e2e:ci` 是无模型严格回放；`pnpm test:oracles` 暂保留。真实宿主行为按[验收技能](../../dsh-reach-acceptance/SKILL.md)取证。
 
 ## 先核对阶段证据
 

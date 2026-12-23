@@ -5,7 +5,7 @@ description: "核对 DSH-Reach 的 PR 产物、精确提交、发布授权、实
 
 # DSH-Reach 发布与核验
 
-发布、合并、建 tag、触发 `workflow_dispatch`、写 GitHub Release 或发布 npm 都需要维护者当次明确授权。检查通过、PR Artifact、合并和本地测试都不产生发布权限。通用规则见 [CONTRIBUTING.md](../../../CONTRIBUTING.md) 和 [AGENTS.md 的发布收尾](../../../AGENTS.md#提交pr-及发布收尾)。
+发布、合并、建 tag、触发 `workflow_dispatch`、写 GitHub Release 或发布 npm 都需要维护者当次明确授权。检查通过、PR Artifact、合并和本地测试都不产生发布权限。通用规则见 [CONTRIBUTING.md](../../../CONTRIBUTING.md) 和 [AGENTS.md 的发布收尾](../../../AGENTS.md#提交pr-与发布)。
 
 ## PR 产物对账
 
@@ -17,7 +17,8 @@ description: "核对 DSH-Reach 的 PR 产物、精确提交、发布授权、实
 
 ## 发布前
 
-- 版本源是根 `package.json` 的 `version`。先按 release preview 更新并运行 `pnpm check:version`，再按 [CONTRIBUTING.md 的完成门](../../../CONTRIBUTING.md#完成门)运行 `pnpm check` 与严格 `pnpm e2e`。
+- 版本源是根 `package.json` 的 `version`。先按 release preview 更新并运行 `pnpm check:version`，再按 [CONTRIBUTING.md 的完成门](../../../CONTRIBUTING.md#完成门)运行 `pnpm check`、`pnpm e2e` 和旧严格离线回放 `pnpm e2e:replay`；CI 使用无模型严格回放 `pnpm e2e:ci`。真实模型和供应商验收单独记录。
+- 发布前确认候选已完成独立运行验收；安全、费用、隐私、权限、CI 和发布另做专项核对。
 - 发布只走手动 `workflow_dispatch`，从当前 `main` 的精确提交发起，并确认该提交最新 `.github/workflows/check.yml` push run 为 `completed:success`。只有 `publish=true` 才创建 tag、GitHub Release 并发布 npm。`publish=false` 只做 dry-run 打包检查。
 - 实际包检查运行 `pnpm check:dshq`，或对指定 tarball 运行 `pnpm check:dshq --tarball <package.tgz>`。门禁使用 `@dshq/cli` 的 `mock` 与 `best-effort` 隔离，`compatibility` 仍为 `untested`，不能替代真实 DSH 宿主验收。
 - `.github/workflows/publish.yml` 负责构建和打包。`scripts/publish-release.ts` 生成发布计划、执行预检和创建发布，`scripts/release-notes.ts` 计算版本并生成发布说明与工程日志，`scripts/verify-dshq.ts` 检查实际包。

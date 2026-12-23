@@ -1,0 +1,57 @@
+name: 05. Agent E2E
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build TypeScript tools
+        run: pnpm build:tools
+      - name: Install browser
+        run: pnpm exec e2e-web install chromium --with-deps
+      - name: Install the project DSH version
+        run: |
+          version=$(node -p "require('./package.json').devDependencies['@deepseek-ai/dsh-web']")
+          npm install -g "@deepseek-ai/dsh@$version"
+          test "$(dsh --version)" = "$version"
+      - name: Run strict agent E2E without model credentials
+        run: pnpm e2e
+        env:
+          CI: 'true'
+      - name: Redact local run evidence
+        if: always()
+        run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network.jsonl
+      - name: Upload run evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: agent-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .e2e/run/**
+            .e2e/network.jsonl
+            .e2e/logs/host-*.log
+          if-no-files-found: error
+          retention-days: 7

@@ -420,7 +420,10 @@ async function liveMode(options: VerifyOptions): Promise<void> {
   const args = [...prepared.host.prefix, 'web', '--no-open', '--port', String(options.port ?? 0)];
   const child = spawn(prepared.host.command, args, {
     cwd: run,
-    env,
+    env: {
+      ...env,
+      ...(process.env.DSH_E2E_HOST_NODE_OPTIONS === undefined ? {} : { NODE_OPTIONS: process.env.DSH_E2E_HOST_NODE_OPTIONS }),
+    },
     stdio: ['ignore', handle.fd, handle.fd],
     windowsHide: true,
     detached: true,

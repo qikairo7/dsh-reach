@@ -4,8 +4,6 @@ import {
   safeServiceFailureReason,
   serviceLabel,
   serviceRequestFailureMessage,
-  TINYFISH_BALANCE_UNCONFIRMED_MESSAGE,
-  ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE,
 } from '../errors.ts';
 import { BACKENDS } from './catalog.ts';
 import type { LocaleText } from './host.ts';
@@ -80,16 +78,6 @@ export const humanizeVerifyError = (
     const account = BACKENDS.find((backend) => backend.refKey && backend.providers.includes(sourceId));
     const pausedCode = sourceId === 'tinyfish' || sourceId === 'crawl4ai' ? 'WEB_PROVIDER_UNAVAILABLE' : 'WEB_RATE_LIMITED';
     if (account && code === pausedCode) return { key: 'verifyReasonProbePausedLocally', params: {} };
-  }
-  if (
-    (sourceId === 'zhihu' || sourceId === 'zhihu-site') &&
-    code === 'WEB_RATE_LIMITED' &&
-    message === ZHIHU_FREE_QUOTA_UNCONFIRMED_MESSAGE
-  ) {
-    return { key: 'verifyReasonZhihuFreeQuotaUnconfirmed', params: {} };
-  }
-  if (sourceId === 'tinyfish' && code === 'WEB_PROVIDER_UNAVAILABLE' && message === TINYFISH_BALANCE_UNCONFIRMED_MESSAGE) {
-    return { key: 'verifyReasonTinyfishBalanceUnconfirmed', params: {} };
   }
   const httpFailure = safeHttpFailure(message);
   if (httpFailure !== undefined) return httpFailure;

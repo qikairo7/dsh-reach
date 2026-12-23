@@ -102,6 +102,7 @@ function fixture(files = ['src/routes.ts'], withImages = false, withPeer = false
     check('Analyze (actions)', 702, 421),
     check('Analyze (javascript-typescript)', 703, 421),
     check('CodeQL', 704),
+    check('agent-e2e', 706, 423),
   ];
   if (withImages) verification.push(check('ui-smoke', 705, 422));
   data[checks] = { total_count: verification.length, check_runs: verification };
@@ -1126,7 +1127,7 @@ test('reader refuses excluded, stale, mixed, incomplete and untrusted evidence',
     ],
     [
       (d) => {
-        d[checks].check_runs[4].details_url = root + '/actions/runs/499/job/705';
+        d[checks].check_runs.find((item) => item.name === 'check').details_url = root + '/actions/runs/499/job/705';
       },
       /最新记录不符/u,
     ],
@@ -1211,7 +1212,7 @@ test('reader refuses excluded, stale, mixed, incomplete and untrusted evidence',
     ],
     [
       (d) => {
-        d[checks].check_runs[3].conclusion = 'failure';
+        d[checks].check_runs.find((item) => item.name === 'CodeQL').conclusion = 'failure';
       },
       /最新记录不符/u,
     ],
@@ -1229,7 +1230,7 @@ test('reader refuses excluded, stale, mixed, incomplete and untrusted evidence',
     ],
     [
       (d) => {
-        d[checks].check_runs[4].app.id = 7;
+        d[checks].check_runs.find((item) => item.name === 'Analyze (actions)').app.id = 7;
       },
       /最新记录不符/u,
     ],

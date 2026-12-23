@@ -289,10 +289,6 @@ export const en = {
   verifyReasonServiceAddressNetwork: 'The service request failed. Check the service address and network, then try again.',
   verifyReasonProbePausedLocally:
     'DSH-Reach paused verification after an earlier request failed. No new search or fetch request was sent. Try again later.',
-  verifyReasonZhihuFreeQuotaUnconfirmed:
-    'DSH-Reach could not confirm available free quota for Zhihu. No search request was sent. Check your quota or try again later.',
-  verifyReasonTinyfishBalanceUnconfirmed:
-    'DSH-Reach could not confirm an available TinyFish balance. No search or fetch request was sent. Check your balance or try again later.',
   quotaUnknown: 'Unknown',
   quotaObserved: '{value} (last observed {time})',
   quotaZhihu: 'Web {global} · Zhihu {site}',
@@ -631,8 +627,6 @@ export const zh = {
   verifyReasonHttpConfiguration: '服务请求失败（HTTP {status}）。请检查服务配置后重试。',
   verifyReasonServiceAddressNetwork: '服务请求失败，请检查服务地址和网络后重试。',
   verifyReasonProbePausedLocally: 'DSH-Reach 此前请求失败后已在本机暂停验证。本次未发送新的搜索或抓取请求。请稍后再试。',
-  verifyReasonZhihuFreeQuotaUnconfirmed: 'DSH-Reach 无法确认知乎当前有可用的免费额度。本次未发送搜索请求。请查看额度或稍后再试。',
-  verifyReasonTinyfishBalanceUnconfirmed: 'DSH-Reach 无法确认 TinyFish 当前有可用余额。本次未发送搜索或抓取请求。请查看余额或稍后再试。',
   quotaUnknown: '未知',
   quotaObserved: '{value}（上次记录于 {time}）',
   quotaZhihu: '全网 {global} · 站内 {site}',
