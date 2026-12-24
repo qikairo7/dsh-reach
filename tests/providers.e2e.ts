@@ -163,7 +163,7 @@ test.describe('Provider 公开接口与 Key 出网边界', { platforms: ['node']
         const p = new KeenableProvider({ settings: settings as never, resolveKey: async () => undefined });
         const res = await p.search({ query: 'javascript', maxResults: 3 });
         expect(res.sources.length).toBeGreaterThanOrEqual(1);
-        expect(calls[0]?.url.startsWith('https://api.keenable.ai')).toBe(true);
+        expect(new URL(calls[0]?.url ?? '').origin).toBe('https://api.keenable.ai');
         const authKeys = Object.keys(calls[0]?.headers ?? {}).filter((k) => k === 'authorization' || k === 'x-api-key');
         expect(authKeys).toEqual([]);
       },

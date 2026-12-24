@@ -22,7 +22,12 @@ dshTest.describe('DSH-Reach 网页工具', () => {
         'satisfies',
         { timeout: 30_000 },
       );
-      expect(mock.requests.length).toBeGreaterThanOrEqual(2);
+      await expect(screen.getByRole('row', { name: /^(?:请求 \d+，助手|Request #\d+, ASSISTANT).*satisfies/u })).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect
+        .poll(async () => screen.getByRole('row', { name: /^(?:请求 \d+，助手|Request #\d+, ASSISTANT)/u }).count())
+        .toBeGreaterThanOrEqual(2);
     } finally {
       await mock.close();
     }
