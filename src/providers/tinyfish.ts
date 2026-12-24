@@ -3,6 +3,7 @@ import { cleanMarkdown } from '../clean.ts';
 import { credentialBusinessFailure, safeCredentialError, webError } from '../errors.ts';
 import { isHTTPURL, joinURL } from '../http.ts';
 import { resolveRouting } from '../routing.ts';
+import { TINYFISH_OFFICIAL_SEARCH_BASE_URL } from '../quotaIdentity.ts';
 import {
   dateBoundary,
   hasCredential,
@@ -19,6 +20,15 @@ import type { OperatorKind } from './shared.ts';
 export const TINYFISH_PROVIDER_ID = 'tinyfish';
 
 const STRIPPED_OPERATORS: readonly OperatorKind[] = ['site', 'lang', 'date'];
+const TINYFISH_OFFICIAL_FETCH_BASE_URL = 'https://api.fetch.tinyfish.ai';
+
+function officialTinyFishSearch(config: TinyFishRouterSettings['tinyfish']): boolean {
+  return config.baseURL.replace(/\/+$/u, '') === TINYFISH_OFFICIAL_SEARCH_BASE_URL;
+}
+
+function officialTinyFishFetch(config: TinyFishRouterSettings['tinyfish']): boolean {
+  return config.fetchBaseURL.replace(/\/+$/u, '') === TINYFISH_OFFICIAL_FETCH_BASE_URL;
+}
 
 export interface TinyFishRouterSettings {
   tinyfish: {
@@ -120,12 +130,16 @@ export class TinyFishProvider {
   }
 
   async ready() {
-    return hasCredential(this.resolveKey, this.settings().tinyfish);
+    const config = this.settings().tinyfish;
+    return officialTinyFishSearch(config) && (await hasCredential(this.resolveKey, config));
   }
 
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const settings = this.settings();
     const config = settings.tinyfish;
+    if (!officialTinyFishSearch(config)) {
+      throw webError('TinyFish search requires the official TinyFish endpoint', 'WEB_PROVIDER_CREDENTIAL_MISSING');
+    }
     const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'TinyFish API key');
     const { intent, syntax, language } = resolveRouting(request, settings, Date.now());
     const params = new URLSearchParams();
@@ -160,6 +174,9 @@ export class TinyFishProvider {
     const settings = this.settings();
     const config = settings.tinyfish;
     if (!isHTTPURL(request.url)) throw webError('TinyFish fetch requires an absolute HTTP(S) URL', 'WEB_INVALID_URL');
+    if (!officialTinyFishFetch(config)) {
+      throw webError('TinyFish fetch requires the official TinyFish endpoints', 'WEB_PROVIDER_CREDENTIAL_MISSING');
+    }
     const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'TinyFish API key');
     try {
       return await providerOperation({
