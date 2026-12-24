@@ -1,0 +1,117 @@
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname, relative, resolve } from 'node:path';
+import { expect, test } from 'e2e';
+
+const root = resolve(import.meta.dirname, '..');
+const DOC_FILES = ['README.md', 'README.en.md', 'CONTRIBUTING.md', '.github/SECURITY.md', 'AGENTS.md'] as const;
+
+function extractLinkTargets(markdown: string): string[] {
+  const targets: string[] = [];
+  const withoutFences = markdown.replace(/```[\s\S]*?```/gu, '');
+  for (const match of withoutFences.matchAll(/\]\(\s*([^)\s]+)[^)]*\)/gu)) {
+    const inner = (match[1] ?? '').trim();
+    const target = inner.startsWith('<') ? inner.slice(1, inner.indexOf('>') > 0 ? inner.indexOf('>') : undefined) : inner.split(/\s+/u)[0];
+    if (target) targets.push(target);
+  }
+  for (const match of withoutFences.matchAll(/\b(?:src|srcset)\s*=\s*["']([^"']+)["']/giu)) {
+    for (const candidate of (match[1] ?? '').split(',')) {
+      const target = candidate.trim().split(/\s+/u)[0];
+      if (target) targets.push(target);
+    }
+  }
+  return targets;
+}
+
+function isExternalTarget(target: string): boolean {
+  return target.startsWith('#') || target.startsWith('//') || /^[a-z][a-z0-9+.-]*:/iu.test(target);
+}
+
+function resolveLocalTarget(docFile: string, rawTarget: string): { repoPath: string; absPath: string; inRepo: boolean } {
+  const clean = rawTarget.split('#')[0]?.split('?')[0] ?? '';
+  let decoded = clean;
+  try {
+    decoded = decodeURIComponent(clean);
+  } catch {
+    decoded = clean;
+  }
+  const absPath = decoded.startsWith('/') ? resolve(root, `.${decoded}`) : resolve(dirname(resolve(root, docFile)), decoded);
+  const repoPath = relative(root, absPath).replaceAll('\\', '/');
+  const inRepo = repoPath !== '' && repoPath !== '..' && !repoPath.startsWith('../') && !/^[A-Za-z]:/u.test(repoPath);
+  return { repoPath, absPath, inRepo };
+}
+
+function localTargets(docFile: string, markdown: string): Array<{ raw: string; repoPath: string; absPath: string; inRepo: boolean }> {
+  return extractLinkTargets(markdown)
+    .filter((target) => !isExternalTarget(target) && (target.split('#')[0]?.split('?')[0] ?? '') !== '')
+    .map((raw) => ({ raw, ...resolveLocalTarget(docFile, raw) }));
+}
+
+test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs'] }, () => {
+  test('文档引用的本地相对链接与图片在仓库内真实存在', { tags: ['smoke'] }, () => {
+    const problems: string[] = [];
+    let checked = 0;
+    for (const docFile of DOC_FILES) {
+      const markdown = readFileSync(resolve(root, docFile), 'utf8');
+      const targets = localTargets(docFile, markdown);
+      for (const item of targets) {
+        checked += 1;
+        if (!item.inRepo) {
+          problems.push(`${docFile} -> ${item.raw}（解析为 ${item.repoPath || '仓库根外'}）：目标越出仓库根目录`);
+        } else if (!existsSync(item.absPath)) {
+          problems.push(`${docFile} -> ${item.raw}（缺失路径：${item.repoPath}）：目标文件不存在`);
+        }
+      }
+    }
+    expect(checked, '五份文档合计应至少检查到一个本地相对链接').toBeGreaterThan(0);
+    expect(problems, problems.length > 0 ? problems.join('\n') : `已检查 ${checked} 个本地链接目标`).toEqual([]);
+  });
+
+  test('中英文 README 互相链接且引用的图片文件存在且非 0 字节', { tags: ['smoke'] }, () => {
+    const zh = readFileSync(resolve(root, 'README.md'), 'utf8');
+    const en = readFileSync(resolve(root, 'README.en.md'), 'utf8');
+    const zhLinks = localTargets('README.md', zh);
+    const enLinks = localTargets('README.en.md', en);
+    expect(
+      zhLinks.some((item) => item.repoPath === 'README.en.md'),
+      'README.md 缺少指向 README.en.md 的链接',
+    ).toBe(true);
+    expect(
+      enLinks.some((item) => item.repoPath === 'README.md'),
+      'README.en.md 缺少指向 README.md 的链接',
+    ).toBe(true);
+
+    for (const [docFile, markdown] of [
+      ['README.md', zh],
+      ['README.en.md', en],
+    ] as const) {
+      const imageTargets = extractLinkTargets(markdown).filter(
+        (target) => !isExternalTarget(target) && (target.startsWith('./assets/') || target.startsWith('assets/')),
+      );
+      expect(imageTargets.length, `${docFile} 应引用 assets 下的图片`).toBeGreaterThan(0);
+      for (const target of imageTargets) {
+        const resolved = resolveLocalTarget(docFile, target);
+        expect(resolved.inRepo && existsSync(resolved.absPath), `${docFile} 引用的图片不存在：${target}（${resolved.repoPath}）`).toBe(
+          true,
+        );
+        const size = existsSync(resolved.absPath) ? statSync(resolved.absPath).size : 0;
+        expect(size, `${docFile} 引用的图片为 0 字节：${resolved.repoPath}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  test('文档不含 docs/requirements 与 ./docs/ 旧死链', { tags: ['smoke'] }, () => {
+    for (const docFile of DOC_FILES) {
+      const markdown = readFileSync(resolve(root, docFile), 'utf8');
+      expect(markdown.includes('docs/requirements'), `${docFile} 仍包含旧死链 docs/requirements`).toBe(false);
+      const deadDocsLinks = localTargets(docFile, markdown).filter(
+        (item) => item.inRepo && (item.repoPath === 'docs' || item.repoPath.startsWith('docs/')),
+      );
+      expect(
+        deadDocsLinks.map((item) => item.raw),
+        `${docFile} 包含指向已移除 docs/ 目录的死链`,
+      ).toEqual([]);
+    }
+    const contributing = readFileSync(resolve(root, 'CONTRIBUTING.md'), 'utf8');
+    expect(contributing.includes('./docs/'), 'CONTRIBUTING.md 包含 ./docs/ 死链').toBe(false);
+  });
+});
