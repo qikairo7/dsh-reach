@@ -22,7 +22,7 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { isSecretParam, SECRET_PARAM_SOURCE } from '../../e2e/lib/redaction-rules.ts';
+import { isSecretParam, SECRET_PARAM_SOURCE } from '../redaction-rules.ts';
 
 export const ARTIFACT_ROOT = join(tmpdir(), 'dsh-reach-verify');
 export const BUILD_TIMEOUT_MS = 600_000;
@@ -117,6 +117,9 @@ const SYSTEM_ENV_KEYS = Object.freeze([
   'DSH_E2E_HOST_NODE_OPTIONS',
   'DSH_E2E_NETWORK_FIXTURE',
   'DSH_E2E_NETWORK_LOG',
+  'DSH_E2E_COV_DIR',
+  'DSH_E2E_REPO_ROOT',
+  'NODE_V8_COVERAGE',
 ]);
 
 export function elapsed(started: bigint): number {

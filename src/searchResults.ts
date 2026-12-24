@@ -63,7 +63,7 @@ export function rankSearchResult(
   const prioritizeCurrent = !/\bv?\d+(?:\.\d+){1,3}\b|release|发布|历史|旧版/iu.test(query);
   const score = (source: WebSearchSource) => {
     if (domains.length && matchesOfficialDomain(source, domains)) return 2;
-    if (domains.includes('nodejs.org') && prioritizeCurrent && isDeprecatedDocUrl(source.url)) return -1;
+    if (new Set(domains).has('nodejs.org') && prioritizeCurrent && isDeprecatedDocUrl(source.url)) return -1;
     if (/^(?:access denied|just a moment|sign in to continue|请先登录|安全验证)[.!…。\s]*$/iu.test(source.title?.trim() ?? '')) return -2;
     return 0;
   };

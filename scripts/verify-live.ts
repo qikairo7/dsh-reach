@@ -8,9 +8,6 @@ import { fileURLToPath } from 'node:url';
 import {
   BUILD_TIMEOUT_MS,
   EVIDENCE_BYTES,
-  INVARIANT_TALLY,
-  REPLAY_TALLY,
-  RUN_TIMEOUT_MS,
   TAIL_LINES,
   VERDICT_CODES,
   type Verdict,
@@ -19,12 +16,10 @@ import {
   assertOwnedArtifactPath,
   claimOf,
   delay,
-  elapsed,
   envFor,
   evidenceLine,
   exists,
   finish,
-  lastMatch,
   packageNameOf,
   portOpen,
   prepareDshHost,
@@ -44,24 +39,14 @@ import {
 } from './verify-live/shared.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const COMPILED = import.meta.url.endsWith('.js');
-const SCRIPT_EXT = COMPILED ? '.js' : '.ts';
-const TSX_LOADER = COMPILED ? '' : import.meta.resolve('tsx');
-const NODE_COMMAND = COMPILED ? 'node' : 'node --import tsx';
+const SCRIPT_EXT = '.ts';
+const NODE_COMMAND = 'node';
 const INSTALL_TIMEOUT_MS = 600_000;
 const DEFAULT_READY_TIMEOUT_MS = 180_000;
 const URL_LINE = /dsh web:\s*(https?:\/\/\S+)/u;
 const LOOPBACK_URL = /(https?:\/\/127\.0\.0\.1:\d+\S*)/u;
 const ADDRESS_IN_USE = /EADDRINUSE|address already in use/iu;
 const NETWORK_HINTS = /ERR_PNPM_FETCH|ERR_PNPM_META_FETCH|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT/iu;
-interface VerifyLayer {
-  name: string;
-  script: string;
-  tally: RegExp;
-  timeoutMs: number;
-  counted: (match: RegExpExecArray) => string;
-  threshold: (match: RegExpExecArray | null) => string;
-}
 interface ClaimPaths {
   artifact: string;
   run: string;
@@ -85,25 +70,6 @@ type AddressResult =
   | { url?: undefined; exitCode: number; text: string }
   | { url?: undefined; exitCode?: undefined; text: string };
 
-const LAYERS = Object.freeze([
-  {
-    name: '离线门禁',
-    script: `scripts/check-invariants${SCRIPT_EXT}`,
-    tally: INVARIANT_TALLY,
-    timeoutMs: BUILD_TIMEOUT_MS,
-    counted: (match) => `${match[1]} scripts, ${match[2]} passed / ${match[3]} failing`,
-    threshold: (match) => (match === null ? '要打印一行汇总' : '0 failing'),
-  },
-  {
-    name: '离线回放',
-    script: `e2e/replay${SCRIPT_EXT}`,
-    tally: REPLAY_TALLY,
-    timeoutMs: RUN_TIMEOUT_MS,
-    counted: (match) => `${match[1]}/${match[2]} passed`,
-    threshold: (match) => (match === null ? '要打印一行汇总' : `${match[2]}/${match[2]} passed`),
-  },
-] satisfies VerifyLayer[]);
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -112,7 +78,6 @@ function usage() {
   return [
     `用法：${NODE_COMMAND} scripts/verify-live${SCRIPT_EXT} [选项]`,
     '',
-    `默认跑离线两层：${NODE_COMMAND} scripts/check-invariants${SCRIPT_EXT} 与 ${NODE_COMMAND} e2e/replay${SCRIPT_EXT}，各记耗时。`,
     '',
     '选项：',
     '  --live                 在 %TEMP% 下建隔离 home，构建、打包、装进隔离实例并起 dsh web',
@@ -129,7 +94,7 @@ function usage() {
   ].join('\n');
 }
 
-type VerifyMode = 'offline' | 'live' | 'teardown' | 'verdict' | 'help';
+type VerifyMode = 'live' | 'teardown' | 'verdict' | 'help';
 interface VerifyOptions {
   mode: VerifyMode;
   port?: number;
@@ -152,7 +117,7 @@ function isVerdict(value: string): value is Verdict {
 
 function parseArgs(argv: string[]): VerifyOptions {
   const options: VerifyOptions = {
-    mode: 'offline',
+    mode: 'live',
     port: undefined,
     packagePath: undefined,
     claim: undefined,
@@ -196,40 +161,6 @@ function parseArgs(argv: string[]): VerifyOptions {
     options.verdict = verdict;
   }
   return options;
-}
-
-async function offlineMode(options: VerifyOptions): Promise<void> {
-  const claim = claimOf(options.claim, 'offline');
-  const started = process.hrtime.bigint();
-  const lines: string[] = [];
-  let failure: { verdict: Verdict; why: string } | undefined;
-  console.log(`主张：${claim}`);
-  for (const layer of LAYERS) {
-    const script = join(ROOT, layer.script);
-    const result = await runCapture(process.execPath, COMPILED ? [script] : ['--import', TSX_LOADER, script], {
-      cwd: ROOT,
-      env: process.env,
-      timeoutMs: layer.timeoutMs,
-    });
-    const match = lastMatch(result.out, layer.tally);
-    lines.push(evidenceLine(`${layer.name}（${NODE_COMMAND} ${layer.script}）退出码`, '无', String(result.code), '无', '0'));
-    lines.push(
-      evidenceLine(`${layer.name}通过数`, '无', match === null ? '没有汇总行' : layer.counted(match), '无', layer.threshold(match)),
-    );
-    lines.push(evidenceLine(`${layer.name}耗时`, '无', `${result.ms} ms`, '无', '不设'));
-    if (result.timedOut) failure = { verdict: 'INCONCLUSIVE', why: `${layer.name}超过 ${layer.timeoutMs} ms 没跑完` };
-    else if (result.code !== 0) failure = { verdict: 'NOT VERIFIED', why: `${layer.name}退出码 ${result.code}` };
-    else if (match === null) failure = { verdict: 'NOT VERIFIED', why: `${layer.name}没有打印汇总行，结果不可信` };
-    if (failure !== undefined) {
-      const detail = tailLines(`${result.out}\n${result.err}`);
-      if (detail !== '') lines.push(`失败详情（${layer.name}，最后 ${TAIL_LINES} 行）：\n${detail}`);
-      break;
-    }
-  }
-  lines.push(evidenceLine('离线总耗时', '无', `${elapsed(started)} ms`, '无', '不设'));
-  for (const line of lines) console.log(line);
-  if (failure === undefined) finish('VERIFIED');
-  else finish(failure.verdict, [`原因：${failure.why}`]);
 }
 
 async function liveFailure(
@@ -669,8 +600,7 @@ async function main(): Promise<void> {
     finish('INCONCLUSIVE', ['原因：只打印了用法，没有跑验证']);
     return;
   }
-  if (options.mode === 'offline') await offlineMode(options);
-  else if (options.mode === 'live') await liveMode(options);
+  if (options.mode === 'live') await liveMode(options);
   else if (options.mode === 'teardown') await teardownMode(options);
   else await verdictMode(options);
 }

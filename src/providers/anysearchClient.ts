@@ -118,6 +118,7 @@ function safeAbortCause(reason: unknown): { readonly name: 'AbortError' | 'Timeo
 }
 
 const API_KEY_PLACEHOLDERS = new Set(['ANYSEARCH_API_KEY', 'as_sk_your_key']);
+const ANYSEARCH_OFFICIAL_ORIGIN = 'https://api.anysearch.com';
 export class AnySearchClientError extends Error {
   kind: AnySearchErrorKind;
   operation: string;
@@ -334,6 +335,15 @@ export class AnySearchClient {
     if (signal?.aborted === true) {
       throw new AnySearchClientError(`AnySearch ${operation} aborted`, { kind: 'aborted', operation, cause: signal.reason });
     }
+    const origin = (() => {
+      try {
+        const url = new URL(this.options.baseURL);
+        return url.protocol === 'https:' ? url.origin : '';
+      } catch {
+        return '';
+      }
+    })();
+    if (origin !== ANYSEARCH_OFFICIAL_ORIGIN) return undefined;
     const value = await this.options.resolveApiKey();
     const trimmed = value?.trim();
     if (trimmed === undefined || trimmed.length === 0) return undefined;

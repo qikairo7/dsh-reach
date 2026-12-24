@@ -4,9 +4,7 @@ import { preferFastSource } from './attemptPolicy.ts';
 import { hostMatchesDomain } from './domains.ts';
 import type { SearchIntent } from './intent.ts';
 import type { QuerySyntax } from './query.ts';
-
 export type RouteMode = 'auto' | 'fast' | 'quality';
-
 export const ACTIVE_SEARCH_PROVIDER_IDS = Object.freeze([
   'anysearch',
   'keenable',
@@ -18,7 +16,6 @@ export const ACTIVE_SEARCH_PROVIDER_IDS = Object.freeze([
   'tinyfish',
   'crawl4ai',
 ]);
-
 export const ACTIVE_CLOUD_FETCH_PROVIDER_IDS = Object.freeze([
   'anysearch',
   'keenable',
@@ -28,17 +25,13 @@ export const ACTIVE_CLOUD_FETCH_PROVIDER_IDS = Object.freeze([
   'tinyfish',
   'crawl4ai',
 ]);
-
 export const ACTIVE_FETCH_PROVIDER_IDS = Object.freeze(['http', ...ACTIVE_CLOUD_FETCH_PROVIDER_IDS]);
-
 const SEARCH_PROVIDER_SET = new Set<string>(ACTIVE_SEARCH_PROVIDER_IDS);
 const CLOUD_FETCH_PROVIDER_SET = new Set<string>(ACTIVE_CLOUD_FETCH_PROVIDER_IDS);
 const FETCH_PROVIDER_SET = new Set<string>(ACTIVE_FETCH_PROVIDER_IDS);
 const CONSTRAINT_CAPABLE = new Set(['keenable', 'zhihu', 'zhihu-site', 'tavily', 'exa', 'firecrawl']);
 const ZHIHU_SITE = 'zhihu.com';
-
 export type AccessGateKind = 'challenge' | 'login' | 'restricted';
-
 const ACCESS_GATE_SCAN_CHARS = 30_000;
 const ACCESS_GATE_HTML_SCAN_CHARS = 100_000;
 const ACCESS_GATE_SHORT_CHARS = 400;
@@ -86,13 +79,11 @@ const RAW_GATES: readonly { readonly kind: AccessGateKind; readonly pattern: Reg
   { kind: 'login', pattern: RAW_LOGIN_GATE, signal: LOGIN_SIGNAL },
   { kind: 'restricted', pattern: RAW_RESTRICTED_GATE, signal: RESTRICTED_SIGNAL },
 ];
-
 interface SearchRouteSettings {
   readonly qualityExcludedProviders?: readonly string[];
   readonly fastPrimaryProvider?: string;
   readonly zhihu?: { readonly searchMode?: string };
 }
-
 interface SearchRouteInput {
   readonly query: string;
   readonly intent: SearchIntent;
@@ -101,42 +92,35 @@ interface SearchRouteInput {
   readonly baseOrder: readonly string[];
   readonly settings: SearchRouteSettings;
 }
-
 export interface ConstraintCounts {
   offsite: number;
   missingDate: number;
   outOfRange: number;
 }
-
 export function normalizeRouteMode(value: unknown): RouteMode {
   if (value === 'fast') return 'fast';
   if (value === 'quality' || value === 'clean') return 'quality';
   return 'auto';
 }
-
 function excluded(name: string, settings: SearchRouteSettings): boolean {
   const list = settings.qualityExcludedProviders;
   if (!Array.isArray(list)) return false;
   if (list.includes(name)) return true;
   return name.startsWith('zhihu') && list.includes('zhihu');
 }
-
 function appendUnique(target: string[], values: readonly string[], allowed: ReadonlySet<string>, settings: SearchRouteSettings): void {
   for (const value of values) {
     if (!allowed.has(value) || excluded(value, settings) || target.includes(value)) continue;
     target.push(value);
   }
 }
-
 function hasConstraints(syntax: QuerySyntax): boolean {
   return syntax.site !== undefined || syntax.after !== undefined || syntax.before !== undefined;
 }
-
 function isZhihuSite(value: string | undefined): boolean {
   if (value === undefined) return false;
   return hostMatchesDomain(`https://${value}`, ZHIHU_SITE);
 }
-
 function zhihuProviders(query: string, intent: SearchIntent, syntax: QuerySyntax, settings: SearchRouteSettings): string[] {
   if (syntax.site !== undefined && !isZhihuSite(syntax.site)) return [];
   if (!isZhihuSite(syntax.site) && intent !== 'chinese-community' && !/(?:知乎|zhihu)/iu.test(query)) return [];
@@ -144,7 +128,6 @@ function zhihuProviders(query: string, intent: SearchIntent, syntax: QuerySyntax
   if (configured === 'site' || isZhihuSite(syntax.site)) return ['zhihu-site', 'zhihu'];
   return ['zhihu', 'zhihu-site'];
 }
-
 function specializedProviders(query: string, intent: SearchIntent, syntax: QuerySyntax): string[] {
   const values: string[] = [];
   if (intent === 'news') values.push('tavily', 'firecrawl', 'exa');
@@ -156,11 +139,9 @@ function specializedProviders(query: string, intent: SearchIntent, syntax: Query
   if (/(?:javascript|spa|动态页面|网页应用|pdf|文档解析|cloudflare)/iu.test(query)) values.push('crawl4ai');
   return values;
 }
-
 function constraintCapableFirst(order: string[]): void {
   order.sort((left, right) => Number(!CONSTRAINT_CAPABLE.has(left)) - Number(!CONSTRAINT_CAPABLE.has(right)));
 }
-
 export function searchProviderOrder({ query, intent, syntax, mode, baseOrder, settings }: SearchRouteInput): string[] {
   const order: string[] = [];
   appendUnique(order, zhihuProviders(query, intent, syntax, settings), SEARCH_PROVIDER_SET, settings);
@@ -184,26 +165,22 @@ export function searchProviderOrder({ query, intent, syntax, mode, baseOrder, se
   }
   return order;
 }
-
 function lowerBound(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   if (/^\d{4}$/u.test(value)) return Date.parse(`${value}-01-01T00:00:00.000Z`);
   return Date.parse(`${value}T00:00:00.000Z`);
 }
-
 function upperBound(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   if (/^\d{4}$/u.test(value)) return Date.parse(`${value}-12-31T23:59:59.999Z`);
   return Date.parse(`${value}T23:59:59.999Z`);
 }
-
 function sourceTimestamp(source: WebSearchSource): number | undefined {
   const value = source.publishedAt;
   if (typeof value !== 'string' || value.trim().length === 0) return undefined;
   const timestamp = Date.parse(value);
   return Number.isFinite(timestamp) ? timestamp : undefined;
 }
-
 function constraintLabel(syntax: QuerySyntax): string {
   return [
     syntax.site === undefined ? undefined : `site:${syntax.site}`,
@@ -213,7 +190,6 @@ function constraintLabel(syntax: QuerySyntax): string {
     .filter((value): value is string => value !== undefined)
     .join('、');
 }
-
 function constraintNote(counts: ConstraintCounts, syntax: QuerySyntax): string | undefined {
   if (!hasConstraints(syntax)) return undefined;
   const removed = counts.offsite + counts.missingDate + counts.outOfRange;
@@ -225,7 +201,6 @@ function constraintNote(counts: ConstraintCounts, syntax: QuerySyntax): string |
   ].filter((value): value is string => value !== undefined);
   return `已按 ${constraintLabel(syntax)} 复核，排除${reasons.join('、')}。`;
 }
-
 export function constrainSearchResult(result: WebSearchResult, syntax: QuerySyntax): WebSearchResult {
   if (!hasConstraints(syntax)) return result;
   const lower = lowerBound(syntax.after);
@@ -255,16 +230,13 @@ export function constrainSearchResult(result: WebSearchResult, syntax: QuerySynt
   const content = typeof result.content === 'string' && result.content.trim().length > 0 ? `${result.content.trim()}\n\n${note}` : note;
   return { ...result, content, sources };
 }
-
 function fetchedText(result: WebFetchResult): string {
   const content = result.body.content;
   return result.body.kind === 'html' ? htmlToText(content) : content;
 }
-
 function normalizedGateLine(value: string): string {
   return value.replace(ACCESS_GATE_LINE_PREFIX, '').replace(/\s+/gu, ' ').trim();
 }
-
 interface GateSummary {
   readonly challenge: number;
   readonly login: number;
@@ -272,7 +244,6 @@ interface GateSummary {
   readonly nonGate: number;
   readonly hasProse: boolean;
 }
-
 function summarizeGate(value: string): GateSummary {
   const normalized = normalizedGateLine(value).replace(CLOUDFLARE_RAY_ID, 'cloudflare ray id');
   if (normalized.length === 0) return { challenge: 0, login: 0, restricted: 0, nonGate: 0, hasProse: false };
@@ -302,14 +273,12 @@ function summarizeGate(value: string): GateSummary {
   if (!hasProse && nonGate >= 2 && nonGateChars >= 120 && /[.!?。！？]$/u.test(normalized)) hasProse = true;
   return { challenge, login, restricted, nonGate, hasProse };
 }
-
 function gateKind(summary: GateSummary): AccessGateKind | undefined {
   if (summary.challenge > 0) return 'challenge';
   if (summary.login > 0) return 'login';
   if (summary.restricted > 0) return 'restricted';
   return undefined;
 }
-
 function rawGateKind(raw: string, visible: string, allowWeak: boolean): AccessGateKind | undefined {
   for (const { kind, pattern, signal } of RAW_GATES) {
     if (!signal.test(visible)) continue;
@@ -318,7 +287,6 @@ function rawGateKind(raw: string, visible: string, allowWeak: boolean): AccessGa
   }
   return undefined;
 }
-
 export function accessGateKind(text: string, html?: string): AccessGateKind | undefined {
   const visible = text.slice(0, ACCESS_GATE_SCAN_CHARS);
   const visibleSource = visible.trim();
@@ -404,7 +372,6 @@ export function accessGateKind(text: string, html?: string): AccessGateKind | un
   }
   return undefined;
 }
-
 export function isScriptPrompt(text: string): boolean {
   if (text.length === 0 || text.length > SCRIPT_PROMPT_MAX_CHARS) return false;
   const line = text.replace(/[\s#*_>]+/gu, ' ').trim();
@@ -429,16 +396,10 @@ export function isScriptPrompt(text: string): boolean {
   }
   return true;
 }
-
-export function isAccessGateText(text: string): boolean {
-  return accessGateKind(text) !== undefined;
-}
-
 export function isChallengeOrLoginResult(result: WebFetchResult): boolean {
   if (result.statusCode === 401 || result.statusCode === 403) return true;
   return accessGateKind(fetchedText(result), result.body.kind === 'html' ? result.body.content : undefined) !== undefined;
 }
-
 export function isChallengeOrLoginError(error: unknown): boolean {
   if (error === null || typeof error !== 'object') return false;
   const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined;
@@ -448,14 +409,12 @@ export function isChallengeOrLoginError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : '';
   return ACCESS_GATE_ERROR_PATTERN.test(message);
 }
-
 export function activeCloudFetchOrder(
   order: readonly string[],
   _settings: { readonly qualityExcludedProviders?: readonly string[] },
 ): string[] {
   return [...new Set(order.filter((name) => CLOUD_FETCH_PROVIDER_SET.has(name)))];
 }
-
 export function activeFetchOrder(order: readonly string[], _settings: { readonly qualityExcludedProviders?: readonly string[] }): string[] {
   const direct = order.includes('http') ? ['http'] : [];
   const cloud = activeCloudFetchOrder(order, _settings);

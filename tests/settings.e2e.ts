@@ -2,9 +2,9 @@ import { expect } from 'e2e';
 import { dshTest, openDsh, openDshSettings, saveSettings, saveSettingsEvidence, selectService, setSwitch } from './support/dsh.ts';
 
 dshTest.describe('DSH-Reach 设置', () => {
-  dshTest('从隔离登录会话打开服务设置', async ({ agent, app, browser, dsh, screen }) => {
+  dshTest('从隔离登录会话打开服务设置', async ({ app, browser, dsh, screen }) => {
     await openDsh(app, screen, dsh);
-    await agent.act('打开左侧“插件”，进入 DSH-Reach 的设置页。');
+    await openDshSettings(app, screen, dsh);
 
     const settings = browser.locator('[data-page="settings"]:not([aria-busy="true"])');
     await expect(settings).toBeVisible();

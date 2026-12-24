@@ -4,63 +4,125 @@ import ael.ref
 
 ael.Component("agent_verification") {
     title = "Agent verification"
-    statement = "Runs agent-driven desktop user flows against an isolated DSH host and replays confirmed actions without model access."
+    statement = "Runs deterministic logic and desktop browser E2E suites against isolated DSH hosts without external model calls."
     preserves = [
-        ref.invariant("agent_e2e_replay_is_deterministic")
+        ref.invariant("agent_e2e_runs_without_external_models")
         ref.invariant("model_tools_public_flows")
-    ]
-    uses = [
-        ref.component("verification_support")
+        ref.invariant("settings_persist_after_reload")
     ]
 }
 
 impl.Bind(ref.component("agent_verification")) {
     owns = [
-        impl.glob("tests/**/*.e2e.ts")
-        impl.glob("tests/support/**")
+        impl.glob("tests/**")
         impl.glob("e2e.config.ts")
-        impl.glob("scripts/e2e-*.ts")
     ]
 }
 
-ael.Invariant("agent_e2e_replay_is_deterministic") {
-    title = "Agent E2E replay is deterministic"
-    statement = "Confirmed agent actions replay in CI without external model access and stale or missing recordings fail closed."
+ael.Invariant("agent_e2e_runs_without_external_models") {
+    title = "Agent E2E runs without external models"
+    statement = "Logic and desktop E2E tests execute deterministically against isolated hosts without requiring an external LLM API key."
+    category = "consistency"
     scope = [ref.component("agent_verification")]
 }
 
-impl.Bind(ref.invariant("agent_e2e_replay_is_deterministic")) {
+impl.Bind(ref.invariant("agent_e2e_runs_without_external_models")) {
     verified_by = [
-        impl.file("tests/settings.e2e.ts", purpose = "Opens an isolated desktop settings page and verifies persisted user changes after browser reloads.")
+        impl.file("tests/settings.e2e.ts", purpose = "Drives settings UI with deterministic screen input instead of agent.act.")
+        impl.file("tests/web-tools.e2e.ts", purpose = "Drives chat input deterministically against a scenario-based mock model.")
     ]
     unverified = [
-        impl.Gap { reason = "CI replay does not measure live model quality, external provider availability, external DNS or manual visual judgement. Live runs and real-provider acceptance are recorded separately." }
+        impl.Gap { reason = "Mock model scripts do not evaluate live LLM tool-choice quality; live model behavior is intentionally outside CI gates." }
     ]
 }
 
 ael.Invariant("settings_persist_after_reload") {
     title = "Settings persist after reload"
     statement = "Saved settings remain readable after a browser reload without changing unrelated service capabilities."
+    category = "consistency"
     scope = [ref.component("settings_page")]
 }
 
 impl.Bind(ref.invariant("settings_persist_after_reload")) {
     verified_by = [
-        impl.file("tests/settings.e2e.ts", purpose = "Saves fast fallbacks and the second service capability, reloads the browser, and checks the values and the first service remain correct.")
+        impl.file("tests/settings.e2e.ts", purpose = "Saves settings, reloads the browser, and verifies persisted values and unchanged sibling capabilities.")
     ]
 }
 
 ael.Invariant("model_tools_public_flows") {
     title = "Model tools support public user flows"
-    statement = "Real DSH sessions expose web_search and web_fetch, return usable public results and reject loopback targets before dispatch."
+    statement = "Real DSH sessions expose web_search and web_fetch, return public results, and refuse loopback targets."
+    category = "safety"
     scope = [ref.component("agent_verification")]
 }
 
 impl.Bind(ref.invariant("model_tools_public_flows")) {
     verified_by = [
-        impl.file("tests/web-tools.e2e.ts", purpose = "Drives real DSH conversations through web_fetch and web_search and checks public results, official sources and loopback refusal.")
+        impl.file("tests/web-tools.e2e.ts", purpose = "Runs real DSH conversations for web_search and web_fetch and checks loopback refusal.")
     ]
     unverified = [
-        impl.Gap { reason = "The deterministic mock replaces model decisions only. Live model quality, provider availability and real account billing require separate live acceptance." }
+        impl.Gap { reason = "Live search providers and real account billing are not exercised in CI E2E." }
+    ]
+}
+
+ael.Invariant("unofficial_endpoints_never_receive_keys") {
+    title = "Unofficial endpoints never receive keys"
+    statement = "Provider API keys and account guards are never sent to non-official base URLs or lookalike domains."
+    category = "security"
+    scope = [
+        ref.component("providers")
+        ref.component("core_runtime")
+    ]
+}
+
+impl.Bind(ref.invariant("unofficial_endpoints_never_receive_keys")) {
+    verified_by = [
+        impl.file("tests/providers.e2e.ts", purpose = "Asserts outbound Authorization and key headers for official and non-official base URLs across providers.")
+        impl.file("tests/safety.e2e.ts", purpose = "Property-tests official base URL matching and account guard domain allowlists.")
+    ]
+}
+
+ael.Invariant("gate_survives_provider_outage") {
+    title = "Gate survives provider outage"
+    statement = "Plugin apply and tool registration complete even when credential lookup or provider quota preflight fails."
+    category = "liveness"
+    scope = [ref.component("host_entry")]
+}
+
+impl.Bind(ref.invariant("gate_survives_provider_outage")) {
+    verified_by = [
+        impl.file("tests/safety.e2e.ts", purpose = "Simulates credential service failures during apply and asserts all providers still register.")
+    ]
+}
+
+ael.Invariant("release_never_leaves_half_published_lock") {
+    title = "Release recovers from partial publish"
+    statement = "Release retries resume half-published states, reject conflicting artifacts, and verify npm parity with GitHub release sha256."
+    category = "consistency"
+    scope = [ref.component("repository_scripts")]
+}
+
+impl.Bind(ref.invariant("release_never_leaves_half_published_lock")) {
+    verified_by = [
+        impl.file("tests/release.e2e.ts", purpose = "Covers fresh publish, resume after tag or release creation, npm auth preflight, conflict rejection, and sha256 verification.")
+    ]
+    unverified = [
+        impl.Gap { reason = "publish=true execution against the real npm registry is only run with explicit human release approval." }
+    ]
+}
+
+ael.Invariant("repository_stays_lean_and_comment_free") {
+    title = "Repository stays lean and comment-free"
+    statement = "Tracked files stay within the repository whitelist, source and scripts stay comment-free, and bundle budgets hold."
+    category = "budget"
+    scope = [
+        ref.component("repository_scripts")
+        ref.component("build_config")
+    ]
+}
+
+impl.Bind(ref.invariant("repository_stays_lean_and_comment_free")) {
+    verified_by = [
+        impl.file("tests/standards.e2e.ts", purpose = "Runs the real standards, comment, AST boundary, size budget, and green-zone classifier checks.")
     ]
 }

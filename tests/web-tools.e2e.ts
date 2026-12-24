@@ -4,12 +4,11 @@ import { configureMockDshModel, runDshToolTask } from './support/dsh-model.ts';
 import { startMockModel } from './support/mock-model.ts';
 
 dshTest.describe('DSH-Reach 网页工具', () => {
-  dshTest('web_fetch 返回公开页面正文与来源', async ({ agent, app, browser, dsh, screen }) => {
+  dshTest('web_fetch 返回公开页面正文与来源', async ({ app, browser, dsh, screen }) => {
     const mock = await startMockModel();
     try {
       await configureMockDshModel({ app, browser, dsh, screen, mock });
       await runDshToolTask({
-        agent,
         app,
         dsh,
         screen,
@@ -29,12 +28,11 @@ dshTest.describe('DSH-Reach 网页工具', () => {
     }
   });
 
-  dshTest('web_search 返回官方 HTTPS 来源', async ({ agent, app, browser, dsh, screen }) => {
+  dshTest('web_search 返回官方 HTTPS 来源', async ({ app, browser, dsh, screen }) => {
     const mock = await startMockModel();
     try {
       await configureMockDshModel({ app, browser, dsh, screen, mock });
       await runDshToolTask({
-        agent,
         app,
         dsh,
         screen,
@@ -52,12 +50,11 @@ dshTest.describe('DSH-Reach 网页工具', () => {
     }
   });
 
-  dshTest('web_fetch 拒绝回环地址', async ({ agent, app, browser, dsh, screen }) => {
+  dshTest('web_fetch 拒绝回环地址', async ({ app, browser, dsh, screen }) => {
     const mock = await startMockModel();
     try {
       await configureMockDshModel({ app, browser, dsh, screen, mock });
       await runDshToolTask({
-        agent,
         app,
         dsh,
         screen,

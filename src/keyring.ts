@@ -1,17 +1,11 @@
 import type { AsyncLocalStorage } from 'node:async_hooks';
 import type { Clock } from './deadline.ts';
 import { classifyFailure, webError } from './errors.ts';
-
 const KEYED_METHODS = new Set(['search', 'fetch', 'searchAdvanced', 'extractMany', 'searchWithDomains']);
-
 const MAX_REST_MS = 30 * 60_000;
-
 export const ENTER_KEY_SLOT: unique symbol = Symbol('dsh-reach.enter-key-slot');
-
 export type KeyPreflightSkipReason = 'paused' | 'unconfirmed';
-
 export type KeyPreflightSkipObserver = (reason: KeyPreflightSkipReason) => void;
-
 export interface KeyPreflightHandle {
   readonly token: unknown;
   commit(token: unknown): void;
@@ -19,13 +13,11 @@ export interface KeyPreflightHandle {
   usable?(): boolean;
   discard?(token: unknown): void;
 }
-
 export interface KeyFallbackContext {
   readonly attempted: boolean;
   readonly lastError: unknown;
   readonly skipReason?: KeyPreflightSkipReason;
 }
-
 interface MultiKeyOptions<Provider extends KeyedProvider> {
   readonly provider: Provider;
   readonly factory: (key: string) => Provider;
@@ -40,30 +32,20 @@ interface MultiKeyOptions<Provider extends KeyedProvider> {
   ) => Promise<KeyPreflightHandle | null>;
   readonly fallback?: (method: string, args: readonly unknown[], context: KeyFallbackContext) => Promise<unknown>;
 }
-
 interface ResolvedKey {
   readonly key: string;
   readonly slot: number;
 }
-
 type KeyedCall = (...args: unknown[]) => unknown;
-
 interface KeyedProvider {
   ready(): Promise<boolean>;
   available(): boolean;
   [member: string]: KeyedCall;
 }
-
-interface KeyedResolver {
-  (reference: string | undefined): Promise<string | undefined>;
-  all?: (reference: string | undefined) => Promise<string[]>;
-}
-
 export function shouldRotateKey(error: unknown): boolean {
   const failureClass = classifyFailure(error);
   return failureClass === 'quota' || failureClass === 'auth';
 }
-
 function restMilliseconds(error: unknown): number {
   const failure = error !== null && typeof error === 'object' ? error : {};
   const cause = 'cause' in failure && failure.cause !== null && typeof failure.cause === 'object' ? failure.cause : {};
@@ -81,15 +63,6 @@ function restMilliseconds(error: unknown): number {
   }
   return MAX_REST_MS;
 }
-
-export async function resolveKeyCandidates(resolveKey: KeyedResolver | undefined, reference: string | undefined): Promise<string[]> {
-  if (typeof resolveKey?.all === 'function') {
-    return (await resolveKey.all(reference)).filter((value) => value.trim().length > 0);
-  }
-  const value = await resolveKey?.(reference);
-  return typeof value === 'string' && value.trim().length > 0 ? [value] : [];
-}
-
 function keyCandidates(values: readonly (string | ResolvedKey)[]): ResolvedKey[] {
   const seen = new Set<string>();
   const candidates: ResolvedKey[] = [];
@@ -103,7 +76,6 @@ function keyCandidates(values: readonly (string | ResolvedKey)[]): ResolvedKey[]
   }
   return candidates;
 }
-
 export function createMultiKeyProvider<Provider extends KeyedProvider>({
   provider,
   factory,
@@ -125,7 +97,6 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
     }
     return instance;
   };
-
   const invoke = async (method: string, args: unknown[]): Promise<unknown> => {
     const inherited = slots.getStore();
     let answer: { slot: number | undefined };
@@ -189,7 +160,6 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
     }
     throw lastError ?? webError('no configured credential is currently available', 'WEB_RATE_LIMITED');
   };
-
   return new Proxy(provider, {
     get(target, property, receiver) {
       if (property === 'lastKeySlot') return () => slots.getStore()?.slot;

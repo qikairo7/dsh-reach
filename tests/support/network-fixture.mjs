@@ -96,11 +96,135 @@ const fixtures = new Map([
       }),
     },
   ],
+  [
+    'https://api.anysearch.com/v1/extract',
+    {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        code: 0,
+        data: {
+          url: pageUrl,
+          title: 'TypeScript 4.9 Release Notes',
+          content:
+            'TypeScript 4.9 introduces the satisfies operator and preserves the more specific inferred type while checking expressions.',
+        },
+      }),
+    },
+  ],
+  [
+    'https://api.tavily.com/extract',
+    {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        results: [
+          {
+            url: pageUrl,
+            title: 'TypeScript 4.9 Release Notes',
+            raw_content:
+              'TypeScript 4.9 introduces the satisfies operator and preserves the more specific inferred type while checking expressions.',
+          },
+        ],
+        failed_results: [],
+      }),
+    },
+  ],
+  [
+    'https://api.firecrawl.dev/v2/scrape',
+    {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        success: true,
+        data: {
+          markdown:
+            'TypeScript 4.9 introduces the satisfies operator and preserves the more specific inferred type while checking expressions.',
+          metadata: { title: 'TypeScript 4.9 Release Notes', statusCode: 200 },
+        },
+      }),
+    },
+  ],
+  [
+    'https://api.keenable.ai/v1/fetch/public',
+    {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        results: [
+          {
+            url: pageUrl,
+            title: 'TypeScript 4.9 Release Notes',
+            content:
+              'TypeScript 4.9 introduces the satisfies operator and preserves the more specific inferred type while checking expressions.',
+          },
+        ],
+      }),
+    },
+  ],
+  [
+    'https://api.keenable.ai/v1/fetch',
+    {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        results: [
+          {
+            url: pageUrl,
+            title: 'TypeScript 4.9 Release Notes',
+            content:
+              'TypeScript 4.9 introduces the satisfies operator and preserves the more specific inferred type while checking expressions.',
+          },
+        ],
+      }),
+    },
+  ],
+  [
+    'https://example.com/e2e-login-required',
+    {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+      body: '<!doctype html><html><head><title>Sign in to continue</title></head><body><h1>Please sign in to continue</h1><form action="/login"><input type="password" name="password"></form></body></html>',
+    },
+  ],
+  [
+    'https://example.com/e2e-pixel.png',
+    {
+      status: 200,
+      headers: { 'content-type': 'image/png' },
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'),
+    },
+  ],
 ]);
 
-function fixtureFor(value) {
+function specialRule(target, bodyText) {
   try {
-    return fixtures.get(new URL(value).href);
+    const url = new URL(target);
+    if (url.origin === 'https://api.anysearch.com' && url.pathname === '/v1/search') {
+      const query = typeof bodyText === 'string' && bodyText.length > 0 ? String(JSON.parse(bodyText)?.query ?? '') : '';
+      if (query.includes('e2e-anysearch-unauthorized')) {
+        return {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ message: 'Unauthorized' }),
+        };
+      }
+      if (query.includes('e2e-anysearch-rate-limited')) {
+        return {
+          status: 429,
+          headers: { 'content-type': 'application/json', 'retry-after': '1' },
+          body: JSON.stringify({ message: 'Too Many Requests' }),
+        };
+      }
+    }
+  } catch {}
+  return undefined;
+}
+
+function fixtureFor(value, bodyText) {
+  try {
+    const href = new URL(value).href;
+    return specialRule(href, bodyText) ?? fixtures.get(href);
   } catch {
     return undefined;
   }
@@ -140,25 +264,29 @@ function loopback(url) {
   return url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]';
 }
 
-function record(url, kind) {
+function record(url, kind, method = 'GET', status) {
+  void method;
+  void status;
   if (logPath !== undefined) appendFileSync(logPath, `${JSON.stringify({ url, kind })}\n`);
 }
 
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-  const fixture = fixtureFor(target);
+  const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+  const bodyText = typeof init?.body === 'string' ? init.body : '';
+  const fixture = fixtureFor(target, bodyText);
   if (fixture === undefined) {
     const url = new URL(target);
     if (blockedLocal(url)) {
-      record(target, 'private-url');
+      record(target, 'private-url', method, 0);
       throw new Error(`E2E network fixture blocked private URL: ${target}`);
     }
     if (loopback(url)) return originalFetch(input, init);
-    record(target, 'external');
+    record(target, 'external', method, 0);
     throw new Error(`E2E network fixture blocked external request: ${target}`);
   }
-  record(target, 'fixture');
+  record(target, 'fixture', method, fixture.status);
   return new Response(fixture.body, { status: fixture.status, headers: fixture.headers });
 };
 
@@ -179,16 +307,17 @@ https.request = function requestWithFixture(...args) {
     const port = options.port === undefined || options.port === '' ? '' : `:${options.port}`;
     target = new URL(`${protocol}//${hostname}${port}${options.path ?? '/'}`);
   }
-  if (fixtureFor(target.href) === undefined) {
+  const fixture = fixtureFor(target.href);
+  if (fixture === undefined) {
     if (blockedLocal(target)) {
-      record(target.href, 'private-url');
+      record(target.href, 'private-url', options.method ?? 'GET', 0);
       throw new Error(`E2E network fixture blocked private URL: ${target.href}`);
     }
     if (loopback(target)) return originalHttpsRequest.apply(this, args);
-    record(target.href, 'external');
+    record(target.href, 'external', options.method ?? 'GET', 0);
     throw new Error(`E2E network fixture blocked external request: ${target.href}`);
   }
-  record(target.href, 'fixture');
+  record(target.href, 'fixture', options.method ?? 'GET', fixture.status);
   return originalHttpRequest(
     {
       hostname: '127.0.0.1',
@@ -221,14 +350,15 @@ http.request = function requestWithFixture(...args) {
   }
   if (fixtureFor(target.href) === undefined) {
     if (blockedLocal(target)) {
-      record(target.href, 'private-url');
+      record(target.href, 'private-url', options.method ?? 'GET', 0);
       throw new Error(`E2E network fixture blocked private URL: ${target.href}`);
     }
     if (loopback(target)) return originalHttpRequest.apply(this, args);
-    record(target.href, 'external');
+    record(target.href, 'external', options.method ?? 'GET', 0);
     throw new Error(`E2E network fixture blocked external request: ${target.href}`);
   }
-  record(target.href, 'fixture');
+  const fixture = fixtureFor(target.href);
+  record(target.href, 'fixture', options.method ?? 'GET', fixture.status);
   return originalHttpRequest(
     {
       hostname: '127.0.0.1',

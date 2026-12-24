@@ -3,52 +3,68 @@ import ael.impl
 import ael.ref
 
 ael.Component("host_entry") {
-    title = "Host entry point"
+    title = "Host entry"
     statement = "Builds the provider registry and registers search and fetch with the host."
+    preserves = [ref.invariant("gate_survives_provider_outage")]
     uses = [ref.component("core_runtime"), ref.component("providers")]
 }
 
 impl.Bind(ref.component("host_entry")) {
     owns = [impl.glob("src/index.ts")]
+    code = [
+        impl.symbol("Config", file = "src/index.ts", purpose = "Validates user configuration at the public plugin entry boundary.")
+    ]
 }
 
 ael.Component("core_runtime") {
     title = "Core runtime"
-    statement = "Provides settings, quota, caching, and the shared search and fetch pipeline."
+    statement = "Provides settings, quota, key rotation, caching, and the shared search and fetch pipeline."
+    preserves = [
+        ref.invariant("unofficial_endpoints_never_receive_keys")
+        ref.invariant("cloud_fetch_private_isolation")
+    ]
 }
 
 impl.Bind(ref.component("core_runtime")) {
     owns = [impl.glob("src/[!i]*.ts"), impl.glob("src/intent.ts")]
+    code = [
+        impl.symbol("DEFAULT_SETTINGS", file = "src/settings.ts", purpose = "Declares fetch and search defaults for each service.")
+        impl.symbol("createAccountGuard", file = "src/freeBudget.ts", purpose = "Skips account guard calls for non-official endpoints.")
+    ]
 }
 
 ael.Component("cloud_fetch_guard") {
     parent = ref.component("core_runtime")
-    preserves = [ref.invariant("cloud_fetch_private_isolation")]
     title = "Cloud fetch guard"
-    statement = "Uses enabled fetch services for public URLs and rejects requests when the service or its fetch capability is disabled."
+    statement = "Rejects private cloud fetch targets and results before dispatch to enabled cloud providers."
+    preserves = [ref.invariant("cloud_fetch_private_isolation")]
 }
 
 impl.Bind(ref.component("cloud_fetch_guard")) {
     code = [
-        impl.symbol("DEFAULT_SETTINGS", file = "src/settings.ts", purpose = "Declares fetch defaults for each service.")
         impl.symbol("CloudFetchGuard", file = "src/cloudPolicy.ts", purpose = "Defines the cloud fetch policy guard.")
-        impl.symbol("CloudFetchGuard::begin", file = "src/cloudPolicy.ts", purpose = "Checks each service and its fetch capability before checking the target URL.")
+        impl.symbol("CloudFetchGuard::begin", file = "src/cloudPolicy.ts", purpose = "Checks service and fetch capability before target URL policy.")
+        impl.symbol("assertCloudFetchUrl", file = "src/cloudPolicy.ts", purpose = "Rejects private and unsafe cloud fetch URLs.")
     ]
 }
 
 ael.Component("providers") {
     title = "Provider adapters"
-    statement = "Implements individual web search and fetch providers plus their shared routing layer."
+    statement = "Implements search and fetch provider adapters that never send credentials to non-official endpoints."
+    preserves = [ref.invariant("unofficial_endpoints_never_receive_keys")]
     uses = [ref.component("core_runtime")]
 }
 
 impl.Bind(ref.component("providers")) {
     owns = [impl.glob("src/providers/**")]
+    code = [
+        impl.symbol("FirecrawlProvider", file = "src/providers/firecrawl.ts", purpose = "Attaches Firecrawl API key only on the official base URL.")
+    ]
 }
 
 ael.Component("settings_page") {
     title = "Settings page"
-    statement = "Renders the plugin settings page and manages its client-side drafts and probes."
+    statement = "Renders the plugin settings page and persists user drafts across browser reloads."
     preserves = [ref.invariant("settings_persist_after_reload")]
     uses = [ref.component("core_runtime")]
 }
@@ -57,91 +73,80 @@ impl.Bind(ref.component("settings_page")) {
     owns = [impl.glob("src/client/**")]
 }
 
-ael.Component("site_tools") {
-    title = "Site tools"
-    statement = "Provides a request sender and a Sec-CH-UA header generator exercised by contract tests."
-    uses = [ref.component("core_runtime")]
-}
-
-impl.Bind(ref.component("site_tools")) {
-    owns = [impl.glob("src/tools/**")]
-}
-
 ael.Component("build_config") {
     title = "Build config"
-    statement = "Configures the project TypeScript bundle build and client artifact output."
+    statement = "Builds server and browser bundles within deterministic artifact budgets."
+    preserves = [ref.invariant("repository_stays_lean_and_comment_free")]
 }
 
 impl.Bind(ref.component("build_config")) {
     owns = [impl.glob("config/**")]
 }
 
-ael.Component("verification_support") {
-    title = "Shared verification utilities"
-    statement = "Provides check runners, fixtures, Markdown helpers, and evidence redaction for repository scripts and behavior tests."
-    uses = [ref.component("core_runtime")]
-}
-
-impl.Bind(ref.component("verification_support")) {
-    owns = [
-        impl.glob("scripts/gates-lib.ts")
-        impl.glob("scripts/helpers/**")
-        impl.glob("scripts/verify-live/shared.ts")
-        impl.glob("e2e/lib/redaction-rules.ts")
-    ]
-}
-
 ael.Component("repository_scripts") {
     title = "Repository scripts"
-    statement = "Runs project invariants, safety checks, documentation checks, and release helpers."
-    uses = [
-        ref.component("core_runtime")
-        ref.component("providers")
-        ref.component("settings_page")
-        ref.component("host_entry")
-        ref.component("verification_support")
-        ael.Use(ref.component("behavior_verification")) {
-            purpose = "Checks fixture recording through the E2E recorder and recording entry point."
-        }
+    statement = "Checks repository standards, artifact budgets, coverage ratchets, green-zone eligibility, and resumable release state."
+    preserves = [
+        ref.invariant("release_never_leaves_half_published_lock")
+        ref.invariant("repository_stays_lean_and_comment_free")
     ]
+    uses = [ref.component("build_config")]
 }
 
 impl.Bind(ref.component("repository_scripts")) {
-    owns = [
-        impl.glob("scripts/acceptance-run.ts")
-        impl.glob("scripts/benchmark-relative.ts")
-        impl.glob("scripts/check-*.ts")
-        impl.glob("scripts/gen-*.ts")
-        impl.glob("scripts/module-syntax.ts")
-        impl.glob("scripts/pr-artifacts/*.ts")
-        impl.glob("scripts/publish-release.ts")
-        impl.glob("scripts/release-notes.ts")
-        impl.glob("scripts/verify.ts")
-        impl.glob("scripts/verify-dshq.ts")
-        impl.glob("scripts/verify-published.ts")
-        impl.glob("scripts/verify-live.ts")
-        impl.glob("scripts/verify-live/features.ts")
-    ]
+    owns = [impl.glob("scripts/**")]
 }
 
-ael.Component("behavior_verification") {
-    title = "Behavior verification"
-    statement = "Contains offline replay cases and contract checks for provider and host behavior."
-    uses = [
+ael.Decision("code_is_ssot_ael_guards_invariants") {
+    title = "Code SSOT guarded by AEL"
+    statement = "Source code is the behavioral truth while AEL guards invariants, bindings, and decisions that code."
+    rationale = "Human prose specs and comment walls drift away from code. Code plus executable checks are authoritative; AEL binds the small set of invariants and active decisions to AST symbols and end-to-end verifiers with content pins."
+    rejected_alternatives = {
+        markdown_spec_directories: "Prose specifications and ADR folders drift into a second competing truth source."
+        status_field_adrs: "ADR status fields go stale; superseded decisions are replaced and rejected options recorded on the active Decision."
+        comment_heavy_contracts: "Inline comments rot without breaking builds and mislead coding agents."
+    }
+    governs = [
         ref.component("core_runtime")
         ref.component("providers")
-        ref.component("site_tools")
-        ref.component("host_entry")
-        ref.component("verification_support")
+        ref.component("repository_scripts")
     ]
 }
 
-impl.Bind(ref.component("behavior_verification")) {
-    owns = [
-        impl.glob("e2e/*.ts")
-        impl.glob("e2e/contracts/**")
-        impl.glob("e2e/oracles/**")
-        impl.glob("e2e/quality/**")
-        impl.glob("e2e/lib/{cases,harness,network-guard,offline-guard,recorder,run}.ts")
+ael.Decision("e2e_over_unit_mocks") {
+    title = "Behavior E2E over unit mirrors"
+    statement = "Verification asserts externally observable behavior through e2e tests and coverage ratchets."
+    rationale = "Model-written unit tests mirror the same wrong assumptions as model-written implementation. Testing public boundaries, HTTP requests, host plugin registration, and real browser flows catches behavior regressions without coupling to private structure."
+    rejected_alternatives = {
+        yaml_mirror_contracts: "Contract scripts that grep source strings or mirror YAML configs pass while runtime behavior breaks."
+        internal_unit_tests: "White-box tests of private helpers force rewrites to churn tests that do not protect user outcomes."
+    }
+    governs = [
+        ref.invariant("unofficial_endpoints_never_receive_keys")
+        ref.invariant("release_never_leaves_half_published_lock")
+        ref.component("repository_scripts")
     ]
+}
+
+ael.Decision("green_zone_auto_merge_red_line_human") {
+    title = "Deterministic green-zone auto-merge"
+    statement = "Non-red-line PRs auto-merge after deterministic checks while red-line changes require human approval."
+    rationale = "Review attention belongs on billing, credentials, network exfiltration, workflows, dependencies, and gate rules. Deterministic paths classify risk instead of diff size, and green-zone merges rely on required checks and GitHub auto-merge rather than self-approval."
+    rejected_alternatives = {
+        self_approval_bots: "GitHub rejects approving a pull request with the same token owner that opened it."
+        line_count_risk_gates: "Line-count or file-count gates block safe refactors and wave through tiny credential changes."
+        adversarial_multi_agent_review: "Unverified review debates generate speculative noise without reproductions."
+    }
+    governs = [ref.component("repository_scripts")]
+}
+
+ael.Decision("resumable_release_state_machine") {
+    title = "Resumable release state machine"
+    statement = "Release publication recovers idempotently from tag, GitHub release, npm, and asset verification state."
+    rationale = "The v0.6.0 publish failed after creating the tag and GitHub release while npm failed with E404, leaving a half-published deployment. Release steps query real remote state before each mutation and verify npm and GitHub asset sha256 parity."
+    rejected_alternatives = {
+        fail_on_existing_tag: "Retrying a partially completed release aborts immediately when the tag already exists."
+        publish_npm_before_tag_checks: "Publishing to npm before verifying tag and version conflicts makes rollback impossible."
+    }
+    governs = [ref.invariant("release_never_leaves_half_published_lock")]
 }

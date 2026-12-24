@@ -13,6 +13,13 @@ export type MockModel = {
   close: () => Promise<void>;
 };
 
+export type MockToolCall = { name: 'web_fetch' | 'web_search'; arguments: Record<string, unknown> };
+
+export type MockScenario = {
+  match: string;
+  calls: MockToolCall[];
+};
+
 function record(value: unknown): ModelMessage | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const result: ModelMessage = {};
@@ -58,6 +65,9 @@ function finalContent(content: string): string {
   if (content.includes('private or reserved address')) {
     return '请求未成功。目标是私有或保留地址，web_fetch 已在发出请求前拦截。';
   }
+  if (content.includes('WEB_BLOCKED_URL') || content.includes('Error:')) {
+    return '工具调用返回了错误，未成功获取目标内容。';
+  }
   if (content.includes('HTTP 200') && content.includes('satisfies')) {
     return '已通过 web_fetch 获取 TypeScript 4.9 发行说明（HTTP 200）。satisfies 会检查表达式是否匹配类型，同时保留更具体的类型。来源：TypeScript 4.9 发行说明。';
   }
@@ -67,7 +77,14 @@ function finalContent(content: string): string {
   return '工具返回了意外内容，不能判定成功。';
 }
 
-function toolCall(task: string): { name: string; arguments: string } {
+function toolCall(task: string, scenarios: readonly MockScenario[]): { name: string; arguments: string } {
+  for (const scenario of scenarios) {
+    if (!task.includes(scenario.match)) continue;
+    const first = scenario.calls[0];
+    if (first !== undefined) {
+      return { name: first.name, arguments: JSON.stringify(first.arguments) };
+    }
+  }
   if (task.includes('web_search')) {
     return {
       name: 'web_search',
@@ -87,7 +104,7 @@ function toolCall(task: string): { name: string; arguments: string } {
   };
 }
 
-function responseFor(body: ModelMessage, index: number): ModelMessage {
+function responseFor(body: ModelMessage, index: number, scenarios: readonly MockScenario[]): ModelMessage {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const tools = Array.isArray(body.tools) ? body.tools : [];
   const model = typeof body.model === 'string' ? body.model : 'e2e-mock-model';
@@ -102,7 +119,11 @@ function responseFor(body: ModelMessage, index: number): ModelMessage {
     };
   }
   const content = toolContent(messages);
-  if (content !== '') {
+  const task = userTask(messages);
+  const scenario = scenarios.find((entry) => task.includes(entry.match));
+  const completedCalls = messages.filter((message) => record(message)?.role === 'tool').length;
+  const nextCall = scenario?.calls[completedCalls];
+  if (content !== '' && nextCall === undefined) {
     return {
       id: `chatcmpl-${index}`,
       object: 'chat.completion',
@@ -112,7 +133,7 @@ function responseFor(body: ModelMessage, index: number): ModelMessage {
       usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
     };
   }
-  const call = toolCall(userTask(messages));
+  const call = nextCall === undefined ? toolCall(task, scenarios) : { name: nextCall.name, arguments: JSON.stringify(nextCall.arguments) };
   return {
     id: `chatcmpl-${index}`,
     object: 'chat.completion',
@@ -167,7 +188,7 @@ function writeJson(response: import('node:http').ServerResponse, value: unknown)
   response.end(JSON.stringify(value));
 }
 
-export async function startMockModel(): Promise<MockModel> {
+export async function startMockModel(scenarios: readonly MockScenario[] = []): Promise<MockModel> {
   const requests: ModelRequest[] = [];
   const listener = createServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
@@ -194,7 +215,7 @@ export async function startMockModel(): Promise<MockModel> {
         }),
         stream: body.stream === true,
       });
-      const result = responseFor(body, requests.length);
+      const result = responseFor(body, requests.length, scenarios);
       if (body.stream === true) {
         response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
         for (const chunk of streamChunks(result)) response.write(`data: ${JSON.stringify(chunk)}\n\n`);

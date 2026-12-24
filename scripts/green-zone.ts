@@ -1,0 +1,102 @@
+#!/usr/bin/env node
+
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export interface GreenZoneDecision {
+  readonly eligible: boolean;
+  readonly redLinePaths: readonly string[];
+  readonly reason: string;
+}
+
+const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
+  'AGENTS.md',
+  'package.json',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+  'e2e.config.ts',
+  'config/cordis.patch.yml',
+  'config/coverage.ts',
+  'tsconfig.json',
+  'tsconfig.client.json',
+  'tsconfig.tests.json',
+  'src/index.ts',
+  'src/settings.ts',
+  'src/credentials.ts',
+  'src/keyring.ts',
+  'src/http.ts',
+  'src/host.ts',
+  'src/cloudPolicy.ts',
+  'src/freeBudget.ts',
+  'src/trust.ts',
+  'src/errors.ts',
+  'src/roles.ts',
+  'src/providerRunner.ts',
+  'scripts/publish-release.ts',
+  'scripts/verify-published.ts',
+  'scripts/release-notes.ts',
+  'scripts/green-zone.ts',
+  'scripts/check-standards.ts',
+  'scripts/check-no-comments.ts',
+  'scripts/check-coverage.ts',
+  'scripts/check-build.ts',
+  'scripts/e2e-run.ts',
+  'scripts/e2e-host.ts',
+  'scripts/coverage-probe.mjs',
+  'scripts/verify-live.ts',
+  'scripts/verify-live/shared.ts',
+]);
+
+const RED_LINE_PREFIXES = ['.ael/', '.github/', 'config/', 'src/providers/'];
+
+const RED_LINE_GLOBS: ReadonlyArray<RegExp> = [/(?:billing|quota|budget|price|pricing|payment|refund|invoice|billing)/iu];
+
+export function isRedLinePath(rawPath: string): boolean {
+  const path = rawPath.replaceAll('\\', '/').replace(/^\.\//u, '');
+  if (EXACT_RED_LINE_FILES.has(path)) return true;
+  if (RED_LINE_PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
+  return RED_LINE_GLOBS.some((re) => re.test(path));
+}
+
+export function classifyPullPaths(paths: readonly string[]): GreenZoneDecision {
+  const normalized = [...new Set(paths.map((item) => item.replaceAll('\\', '/').replace(/^\.\//u, '')).filter(Boolean))];
+  if (normalized.length === 0) {
+    return { eligible: false, redLinePaths: [], reason: 'PR 没有变更文件，不启用自动合并' };
+  }
+  const redLinePaths = normalized.filter(isRedLinePath).sort();
+  if (redLinePaths.length > 0) {
+    return {
+      eligible: false,
+      redLinePaths,
+      reason: `触及 ${redLinePaths.length} 个红线文件（计费、凭据、出网安全、工作流、门禁规则、依赖锁文件或发布链路），保留人工审查与合并`,
+    };
+  }
+  return {
+    eligible: true,
+    redLinePaths: [],
+    reason: `全部 ${normalized.length} 个变更文件均位于绿区，启用确定性检查全绿后的原生自动合并`,
+  };
+}
+
+export function classifyPullFilesJson(json: string): GreenZoneDecision {
+  const parsed: unknown = JSON.parse(json);
+  if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== 'string')) {
+    throw new Error('输入必须是字符串数组 JSON');
+  }
+  return classifyPullPaths(parsed as string[]);
+}
+
+const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  try {
+    const fromFile = process.argv[2];
+    const json = fromFile !== undefined ? readFileSync(resolve(fromFile), 'utf8') : (process.env.PR_FILES_JSON ?? '[]');
+    const decision = classifyPullFilesJson(json);
+    if (process.argv.includes('--explain')) console.log(decision.reason);
+    else console.log(JSON.stringify(decision));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+}

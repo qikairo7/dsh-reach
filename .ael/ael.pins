@@ -1,30 +1,67 @@
 {
   "entities": {
-    "invariant.agent_e2e_replay_is_deterministic": {
+    "invariant.agent_e2e_runs_without_external_models": {
       "verifier_files": {
         "tests/settings.e2e.ts": {
-          "content_hash": "464e0d4e2f2ed6a78cc1a2b90b18cf5009bf58f72825c66827166901eac5000a"
+          "content_hash": "602821a299d47ae5274dc2ed5eda2e5b92a8e48c5f4249f47a5247c935c0f574"
+        },
+        "tests/web-tools.e2e.ts": {
+          "content_hash": "08836979e8dc6494eef529c0a43ccac48c85ee9cdf94184581a026d0912362be"
         }
       }
     },
     "invariant.cloud_fetch_private_isolation": {
       "verifier_files": {
-        "e2e/contracts/check-cloud-fetch-private-isolation.ts": {
-          "content_hash": "01d66a4fa2195b993f5a0ceb181f941a9ec34ddd740bd18c67a23870d5af7057"
+        "tests/safety.e2e.ts": {
+          "content_hash": "61bfc8a52a5bd00a2e096bb12bd7cceab8e83a2a745b0d3d1ed1423d0f4a200a"
+        },
+        "tests/web-tools-network.e2e.ts": {
+          "content_hash": "f483a9b7af985b527b003c793e3f0b972fbc300ed76464b43f235e6cf5c5b1b6"
+        }
+      }
+    },
+    "invariant.gate_survives_provider_outage": {
+      "verifier_files": {
+        "tests/safety.e2e.ts": {
+          "content_hash": "61bfc8a52a5bd00a2e096bb12bd7cceab8e83a2a745b0d3d1ed1423d0f4a200a"
         }
       }
     },
     "invariant.model_tools_public_flows": {
       "verifier_files": {
         "tests/web-tools.e2e.ts": {
-          "content_hash": "2b888465e5fcfc0390a548b78e51b4941b3942ac7e2545c893bb027aadd46610"
+          "content_hash": "08836979e8dc6494eef529c0a43ccac48c85ee9cdf94184581a026d0912362be"
+        }
+      }
+    },
+    "invariant.release_never_leaves_half_published_lock": {
+      "verifier_files": {
+        "tests/release.e2e.ts": {
+          "content_hash": "bb2e159c4fd2ec8dfcaece79e49f0ba33dd7fe34e54743010b47e269380a7dc1"
+        }
+      }
+    },
+    "invariant.repository_stays_lean_and_comment_free": {
+      "verifier_files": {
+        "tests/standards.e2e.ts": {
+          "content_hash": "73040c8acc42bf83c79589a3858dbfda08365ec616e1b3593cf3ed1fe53bd1f3"
         }
       }
     },
     "invariant.settings_persist_after_reload": {
       "verifier_files": {
         "tests/settings.e2e.ts": {
-          "content_hash": "464e0d4e2f2ed6a78cc1a2b90b18cf5009bf58f72825c66827166901eac5000a"
+          "content_hash": "602821a299d47ae5274dc2ed5eda2e5b92a8e48c5f4249f47a5247c935c0f574"
+        }
+      }
+    },
+    "invariant.unofficial_endpoints_never_receive_keys": {
+      "verifier_files": {
+        "tests/providers.e2e.ts": {
+          "content_hash": "fa1f7d74a4c9dd8e16ca1789d2d46d231b88f7cd357b2489c6d73efe86025e1b"
+        },
+        "tests/safety.e2e.ts": {
+          "content_hash": "61bfc8a52a5bd00a2e096bb12bd7cceab8e83a2a745b0d3d1ed1423d0f4a200a"
         }
       }
     },
@@ -38,17 +75,37 @@
           "file": "src/cloudPolicy.ts",
           "signature_hash": "1efd806490943b064005235e5f5a42f6be65fa05ef8e209efada28af0e626d7f"
         },
-        "src::cloudPolicy::CloudFetchGuard::commit": {
-          "file": "src/cloudPolicy.ts",
-          "signature_hash": "439ea4b0b79a3750ae42ff791829589e6afce78268a1d54e22c6c807e6680b58"
-        },
         "src::cloudPolicy::assertCloudFetchUrl": {
           "file": "src/cloudPolicy.ts",
           "signature_hash": "18b5d0b7a2e3cc0794d9e54b147038c2275298829c51d4932904f7fff4145ecd"
+        }
+      }
+    },
+    "component.core_runtime": {
+      "signatures": {
+        "src::freeBudget::createAccountGuard": {
+          "file": "src/freeBudget.ts",
+          "signature_hash": "73cdb39227f3f1f7f563f4b82d7351435a2f2761f856da199d8fb1a4cd63635f"
         },
         "src::settings::DEFAULT_SETTINGS": {
           "file": "src/settings.ts",
           "signature_hash": "58bd749ab41c4e27ba2379ae149403cb5698a46b94ccac83146dc7a28bb59388"
+        }
+      }
+    },
+    "component.host_entry": {
+      "signatures": {
+        "src::Config": {
+          "file": "src/index.ts",
+          "signature_hash": "8fdc75a0682965513480769ccd2655425aa9b3bbf075d900b8c2655fec0b858f"
+        }
+      }
+    },
+    "component.providers": {
+      "signatures": {
+        "src::providers::firecrawl::FirecrawlProvider": {
+          "file": "src/providers/firecrawl.ts",
+          "signature_hash": "baa33d45bcd8b673fc03d09eada8f0043c02703f6c795648f60957ab30b81b5c"
         }
       }
     }
