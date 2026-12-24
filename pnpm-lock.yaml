@@ -39,6 +39,9 @@ importers:
       '@dshq/cli':
         specifier: 2.1.3
         version: 2.1.3
+      '@e2e-dev/html-reporter':
+        specifier: 0.0.4
+        version: 0.0.4(e2e@0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.18(zod@4.6.7)))
       '@e2e-dev/web':
         specifier: 0.17.2
         version: 0.17.2(@e2e-dev/core@0.26.1(ai@7.1.18(zod@4.6.7)))(e2e@0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.18(zod@4.6.7)))
@@ -334,6 +337,12 @@ packages:
     peerDependenciesMeta:
       ai:
         optional: true
+
+  '@e2e-dev/html-reporter@0.0.4':
+    resolution: {integrity: sha512-MzPCQDZw+wkMQ1fGcZTjaLtLVyJaGKwuj8AeRGoXWpnMYcMDtVcBx9hm5NwchTmFTaDimplABdEMaUULqrfjPg==}
+    engines: {node: ^22.22.3 || >=24.8.0}
+    peerDependencies:
+      e2e: '>=0.24.1 <1'
 
   '@e2e-dev/web@0.17.2':
     resolution: {integrity: sha512-GmEQ1sSdRbSgmEDvtEVvbVTK3fNouQmPgmRUnBUOLSF0I2uRtzweBPEauzKUiLBGzeg0vQrU2ZBRML659/odNA==}
@@ -2519,6 +2528,10 @@ snapshots:
       zod: 4.6.7
     optionalDependencies:
       ai: 7.1.18(zod@4.6.7)
+
+  '@e2e-dev/html-reporter@0.0.4(e2e@0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.18(zod@4.6.7)))':
+    dependencies:
+      e2e: 0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.18(zod@4.6.7))
 
   '@e2e-dev/web@0.17.2(@e2e-dev/core@0.26.1(ai@7.1.18(zod@4.6.7)))(e2e@0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.18(zod@4.6.7)))':
     dependencies:

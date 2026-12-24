@@ -1,4 +1,5 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { htmlReporter } from '@e2e-dev/html-reporter';
 import { web } from '@e2e-dev/web';
 import type { E2EConfig } from 'e2e';
 
@@ -45,6 +46,7 @@ export default {
     mode: process.env.CI === 'true' ? 'read-only' : 'read-write',
     strict: process.env.CI === 'true',
   },
+  reporters: ['list', htmlReporter()],
   workers: 1,
   retries: 0,
   timeout: 180_000,
