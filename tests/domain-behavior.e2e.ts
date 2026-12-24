@@ -38,6 +38,7 @@ test.describe('域名与来源归一化外部行为', { platforms: ['node'], tag
       'https://example.com/b',
     ]);
     expect(merged.truncated).toBe(true);
+    expect(merged.content).toBeUndefined();
     expect(dedupeSources(merged.sources)).toHaveLength(3);
   });
 
