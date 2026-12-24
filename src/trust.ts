@@ -61,7 +61,7 @@ function refused(status: number | undefined): TrustRefusal {
 export function trustCheck(webCtx: Context): TrustCheck {
   let admit: AdmitRequest | undefined;
   webCtx.plugin({
-    inject: ['connection', 'connection.authentication'],
+    inject: ['connection'],
     apply(authCtx: Context) {
       const host = authCtx.get('connection');
       if (typeof host?.admit !== 'function') return;

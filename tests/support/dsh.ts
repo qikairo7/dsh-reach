@@ -87,7 +87,18 @@ export async function dismissDialogs(screen: Screen) {
       await settle(200);
       continue;
     }
-    const ready = await screen.getByRole('button', { name: /^(标准模式|Standard mode)$/u }).isVisible();
+    const keyOnboarding = screen.getByRole('dialog', { name: /^(添加一个 API Key 开始使用|Add an API key to get started)$/u });
+    if (await keyOnboarding.isVisible()) {
+      await keyOnboarding.getByRole('button', { name: /^(稍后配置|Configure later)$/u }).click();
+      await expect(keyOnboarding).toBeHidden();
+      quiet = 0;
+      await settle(200);
+      continue;
+    }
+    const ready = await screen
+      .getByRole('button', { name: /^(标准模式|Standard mode|Agent 预设：标准模式|Agent preset: Standard mode)$/u })
+      .first()
+      .isVisible();
     quiet = ready ? quiet + 1 : 0;
     if (quiet >= 15) return;
     await settle(200);
@@ -96,18 +107,49 @@ export async function dismissDialogs(screen: Screen) {
 
 export async function openDsh(app: { open(path?: string): Promise<void> }, screen: Screen, session: DshSession) {
   await app.open(session.loginUrl);
-  await screen.getByRole('button', { name: /^(插件|Plugins)$/u }).waitFor();
+  await screen
+    .getByRole('button', { name: /^(插件|Plugins)$/u })
+    .first()
+    .waitFor();
   await dismissDialogs(screen);
-  await screen.getByRole('button', { name: /^(插件|Plugins)$/u }).waitFor();
+  await screen
+    .getByRole('button', { name: /^(插件|Plugins)$/u })
+    .first()
+    .waitFor();
 }
 
 export async function openDshSettings(app: { open(path?: string): Promise<void> }, screen: Screen, session: DshSession) {
   await openDsh(app, screen, session);
-  await screen.getByRole('button', { name: /^(插件|Plugins)$/u }).click();
-  const open = screen.getByRole('button', { name: /^(查看 DSH-Reach|View DSH-Reach)$/u });
-  await open.waitFor();
-  await open.click();
-  await screen.getByRole('button', { name: /^(保存|Save)$/u }).waitFor();
+  await screen
+    .getByRole('button', { name: /^(插件|Plugins)$/u })
+    .first()
+    .click();
+  const legacyOpen = screen.getByRole('button', { name: /^(查看 DSH-Reach|View DSH-Reach)$/u });
+  const workspace = screen.getByRole('navigation', { name: /^(插件导航|Plugin navigation)$/u });
+  const workspaceEntry = workspace.getByRole('button', { name: /^DSH-Reach$/u }).first();
+  const deadline = Date.now() + 30_000;
+  let opened = false;
+  while (Date.now() < deadline) {
+    if (await workspaceEntry.isVisible()) {
+      await workspaceEntry.click();
+      opened = true;
+      break;
+    }
+    if (await legacyOpen.isVisible()) {
+      await legacyOpen.click();
+      opened = true;
+      break;
+    }
+    await settle(250);
+  }
+  if (!opened) {
+    await legacyOpen.waitFor({ timeout: 5_000 });
+    await legacyOpen.click();
+  }
+  await screen
+    .getByRole('button', { name: /^(保存|Save)$/u })
+    .first()
+    .waitFor();
 }
 
 export async function selectService(screen: Screen, name: 'AnySearch' | 'Keenable') {

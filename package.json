@@ -50,12 +50,14 @@
     "config/cordis.patch.yml",
     "locale/*.json",
     "assets/icon.png",
+    "assets/wordmark*.png",
     "README.md",
+    "README.en.md",
     "LICENSE",
     ".github/THIRD_PARTY_NOTICES.md"
   ],
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || >=0.4.0-alpha.1 <0.5.0",
     "node": "^22.19.0 || >=24.0.0"
   },
   "scripts": {
@@ -95,7 +97,7 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.5-alpha.1 <5",
     "@deepseek-ai/dsh-credentials": "*",
-    "@deepseek-ai/dsh-tool-web": ">=0.2.2-rc.3 <0.4.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
+    "@deepseek-ai/dsh-tool-web": ">=0.2.2-rc.3 <0.4.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || >=0.4.0-alpha.1 <0.5.0",
     "@deepseek-ai/dsh-tools": "*",
     "@deepseek-ai/dsh-web": "*"
   },
@@ -106,11 +108,11 @@
   "devDependencies": {
     "@ai-sdk/openai-compatible": "3.0.111",
     "@ai-sdk/typesafe-ai": "3.0.58",
-    "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/dsh-credentials": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-tool-web": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-web": "0.3.0-rc.4",
+    "@deepseek-ai/cordis": "~4.2.2-alpha.3",
+    "@deepseek-ai/dsh-credentials": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-tool-web": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-web": "0.4.0-alpha.1",
     "@e2e-dev/core": "0.26.1",
     "@e2e-dev/decision": "0.3.4",
     "@e2e-dev/html-reporter": "0.0.4",
@@ -119,7 +121,7 @@
     "@types/node": "26.6.12",
     "@types/semver": "7.8.0",
     "ai": "7.1.18",
-    "conventional-commits-parser": "7.1.5",
+    "conventional-commits-parser": "7.1.6",
     "e2e": "0.26.1",
     "fast-check": "5.0.1",
     "oxc-transform": "0.161.0",
