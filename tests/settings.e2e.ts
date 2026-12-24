@@ -42,8 +42,11 @@ dshTest.describe('DSH-Reach 设置', () => {
     await selectService(screen, 'Keenable');
 
     await expect(screen.getByRole('switch', { name: /Keenable 搜索|Keenable search/u })).not.toBeChecked();
+    const keenableBack = screen.getByRole('button', { name: /^(返回服务列表|Back to services)$/u });
+    if (await keenableBack.isVisible()) await keenableBack.click();
     await expect(screen.getByRole('switch', { name: /启用 Keenable|Enable Keenable/u })).toBeChecked();
     await saveSettingsEvidence('settings-second-service', screen, browser);
+    await selectService(screen, 'Keenable');
     await setSwitch(screen, /Keenable 搜索|Keenable search/u, true);
     await saveSettings(screen);
   });
@@ -58,6 +61,8 @@ dshTest.describe('DSH-Reach 设置', () => {
     await selectService(screen, 'AnySearch');
 
     await expect(screen.getByRole('switch', { name: /AnySearch 搜索|AnySearch search/u })).toBeChecked();
+    const anysearchBack = screen.getByRole('button', { name: /^(返回服务列表|Back to services)$/u });
+    if (await anysearchBack.isVisible()) await anysearchBack.click();
     await expect(screen.getByRole('switch', { name: /启用 AnySearch|Enable AnySearch/u })).toBeChecked();
     await saveSettingsEvidence('settings-first-service', screen, browser);
     await openDshSettings(app, screen, dsh);

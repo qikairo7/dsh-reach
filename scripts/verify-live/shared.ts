@@ -648,6 +648,7 @@ export function envFor(home: string, profile: string): NodeJS.ProcessEnv {
     DSH_HOME: home,
     DSH_PROFILE: profile,
     DSH_PROFILE_DIR: join(home, 'profiles', profile),
+    DSH_TELEMETRY_DISABLED: '1',
     XDG_CONFIG_HOME: join(home, '.config'),
     XDG_CACHE_HOME: join(home, '.cache'),
     XDG_DATA_HOME: join(home, '.local', 'share'),
