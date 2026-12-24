@@ -501,7 +501,7 @@ async function startModelServer(): Promise<{
       const model = typeof parsed.model === 'string' ? parsed.model : 'compat-mock-model';
       if (parsed.stream === true) writeStream(response, model, reply);
       else writeJson(response, completion(model, reply));
-    } catch (error) {
+    } catch {
       writeJson(response, { error: { message: 'invalid mock model request' } }, 400);
     }
   });
@@ -548,7 +548,7 @@ async function startSearchServer(): Promise<{
           metadata: { total_results: 2, search_time_ms: 1 },
         },
       });
-    } catch (error) {
+    } catch {
       writeJson(response, { code: 400, message: 'invalid mock search request' }, 400);
     }
   });
