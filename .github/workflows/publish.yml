@@ -254,6 +254,38 @@ jobs:
           (cd "$PACK_DIR" && sha256sum -- *.tgz > SHA256SUMS)
           cat "$PACK_DIR/SHA256SUMS"
 
+      - name: Write dry-run plan summary
+        if: steps.version.outputs.action == 'dry-run'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PLAN_ACTION: ${{ steps.version.outputs.action }}
+          TARGET_SHA: ${{ steps.version.outputs.sha }}
+          PREV_TAG: ${{ steps.version.outputs.prev }}
+        run: |
+          set -euo pipefail
+          {
+            printf '%s\n' '## 发布 dry-run 计划摘要'
+            printf '%s\n' ''
+            printf '%s\n' "- 计划动作：\`${PLAN_ACTION}\`"
+            printf '%s\n' "- 计划版本：\`${VERSION}\`（上一 tag：\`${PREV_TAG:-none}\`）"
+            printf '%s\n' "- 目标提交：\`${TARGET_SHA}\`"
+            printf '%s\n' '- Tarball 与 SHA256SUMS、release notes 已上传到下方 Artifacts（保留 14 天）。'
+            printf '%s\n' '- 本次为 `publish=false`，未向 npm 或 GitHub Release 写入任何内容。'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload package artifacts
+        if: steps.version.outputs.action == 'release' || steps.version.outputs.action == 'dry-run'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: package-${{ steps.version.outputs.version }}-${{ steps.version.outputs.action }}
+          path: |
+            ${{ runner.temp }}/pack/*.tgz
+            ${{ runner.temp }}/pack/SHA256SUMS
+            ${{ runner.temp }}/release/*.md
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Preflight the release (recovery-aware)
         id: preflight
         if: steps.version.outputs.action == 'release'
