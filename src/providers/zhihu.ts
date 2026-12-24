@@ -3,6 +3,7 @@ import { joinURL, requestJSON, isHTTPURL } from '../http.ts';
 import { decodeHtmlEntities } from '../clean.ts';
 import { failureStatus, isAbortLike, isSeamError, webError } from '../errors.ts';
 import { hasHan } from '../text.ts';
+import { isOfficialEndpoint } from '../settings.ts';
 import { resolveRouting } from '../routing.ts';
 import type { RoutingFacts } from '../routing.ts';
 import type { QuerySyntax } from '../query.ts';
@@ -149,7 +150,7 @@ function resolveZhihuTarget({ mode, syntax }: { readonly mode: ZhihuTargetMode; 
 
 function zhihuAvailable(settings: () => ZhihuRouterSettings, blockedMode: ZhihuTargetMode): boolean {
   const config = settings().zhihu;
-  return config.enabled === true && config.searchMode !== blockedMode && isHTTPURL(config.baseURL);
+  return config.enabled === true && config.searchMode !== blockedMode && isHTTPURL(config.baseURL) && isOfficialEndpoint('zhihu', config);
 }
 
 function zhihuSearchContext(provider: { readonly settings: () => ZhihuRouterSettings }, request: WebSearchRequest): ZhihuSearchContext {
@@ -218,6 +219,9 @@ export function mapZhihuSearch(data: unknown, maxChars = 800, includeMetadata = 
 
 async function requestZhihu({ mode, query, count, settings, resolveKey, routing, signal }: ZhihuSearchOptions): Promise<WebSearchResult> {
   const config = settings.zhihu;
+  if (!isOfficialEndpoint('zhihu', config)) {
+    throw webError('Zhihu search requires the official Zhihu endpoint', 'WEB_PROVIDER_CREDENTIAL_MISSING');
+  }
   const apiKey = requireKey(await resolveKey(config.apiKeyEnv), 'Zhihu Access Secret');
   const { intent, syntax } = resolveRouting({ query, routing }, settings, Date.now());
   const isSite = mode === 'site';

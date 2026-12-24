@@ -465,6 +465,41 @@ interface RequestOptions {
   networkMode?: string | undefined;
 }
 
+const MAX_REQUEST_REDIRECTS = 5;
+const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+const SENSITIVE_REDIRECT_QUERY_KEY =
+  /^(?:token|access[_-]?token|refresh[_-]?token|auth|authorization|api[_-]?key|apikey|key|secret|password|passwd|sig|signature|credential|session)$/iu;
+
+function redirectFailure(message: string, code: 'WEB_PRIVATE_URL' | 'WEB_BLOCKED_URL' | 'WEB_INVALID_URL', cause?: unknown): Error {
+  return webError(message, code, cause === undefined ? undefined : { cause });
+}
+
+function stripCredentialHeaders(headers: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (/^(?:authorization|proxy-authorization|x-api-key|cookie)$/iu.test(name)) continue;
+    out[name] = value;
+  }
+  return out;
+}
+
+function stripEntityHeaders(headers: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (/^(?:content-type|content-length)$/iu.test(name)) continue;
+    out[name] = value;
+  }
+  return out;
+}
+
+function isCrossOrigin(fromUrl: string, toUrl: string): boolean {
+  try {
+    return new URL(fromUrl).origin !== new URL(toUrl).origin;
+  } catch {
+    return true;
+  }
+}
+
 function withAbortSignal<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise<T>((resolve, reject) => {
@@ -586,38 +621,92 @@ export async function requestJSON<T = unknown>(
 
   let response: Response;
   try {
-    const requestHeaders = { accept: 'application/json', ...headers };
-    const requestBody = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
-    if (transport === 'direct' || (transport === 'auto' && addresses !== undefined && addresses.length > 0)) {
-      if (addresses === undefined || addresses.length === 0) {
-        throw new ProviderRequestError(`${provider} ${operation} direct transport requires validated public addresses`, {
-          provider,
-          operation,
-          code: 'WEB_PRIVATE_URL',
+    let currentUrl = url;
+    let currentMethod = method;
+    const initialBody = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
+    let currentBody = initialBody;
+    let currentHeaders: Record<string, string> = { accept: 'application/json', ...headers };
+    let currentAddresses = addresses;
+    let usePinned = transport === 'direct' || (transport === 'auto' && currentAddresses !== undefined && currentAddresses.length > 0);
+    for (let hop = 0; ; hop += 1) {
+      if (usePinned && (currentAddresses === undefined || currentAddresses.length === 0)) {
+        throw redirectFailure(`${provider} ${operation} direct transport requires validated public addresses`, 'WEB_PRIVATE_URL');
+      }
+      if (usePinned) {
+        const pinned = await fetchPinned(currentUrl, {
+          addresses: currentAddresses,
+          headers: currentHeaders,
+          ...(currentBody === undefined ? {} : { body: currentBody }),
+          method: currentMethod,
+          redirect: redirect === 'follow' ? 'manual' : redirect,
+          signal: requestSignal,
+        });
+        response = new Response(pinned.body, { status: pinned.status, headers: pinned.headers });
+      } else {
+        response = await fetch(currentUrl, {
+          method: currentMethod,
+          redirect: redirect === 'follow' ? 'manual' : redirect,
+          headers: currentHeaders,
+          ...(currentBody === undefined ? {} : { body: currentBody }),
+          signal: requestSignal,
         });
       }
-      const pinned = await fetchPinned(url, {
-        addresses,
-        headers: requestHeaders,
-        ...(requestBody === undefined ? {} : { body: requestBody }),
-        method,
-        redirect,
-        signal: requestSignal,
+      if (redirect !== 'follow' || !REDIRECT_STATUSES.has(response.status)) break;
+      const location = response.headers.get('location');
+      if (location === null) break;
+      await response.body?.cancel().catch(() => {});
+      if (hop === MAX_REQUEST_REDIRECTS) {
+        throw redirectFailure(`${provider} ${operation} exceeded ${MAX_REQUEST_REDIRECTS} redirects`, 'WEB_BLOCKED_URL');
+      }
+      let nextUrl: URL;
+      try {
+        nextUrl = new URL(location, currentUrl);
+      } catch (cause) {
+        throw redirectFailure(`${provider} ${operation} redirect target is not a valid URL`, 'WEB_INVALID_URL', cause);
+      }
+      if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
+        throw redirectFailure(`${provider} ${operation} redirect target is not HTTP(S)`, 'WEB_BLOCKED_URL');
+      }
+      if (nextUrl.username.length > 0 || nextUrl.password.length > 0 || nextUrl.hash.length > 0) {
+        throw redirectFailure(`${provider} ${operation} redirect target contains credentials or fragment`, 'WEB_BLOCKED_URL');
+      }
+      let sensitiveQuery = false;
+      for (const [key] of nextUrl.searchParams) {
+        if (SENSITIVE_REDIRECT_QUERY_KEY.test(key)) {
+          sensitiveQuery = true;
+          break;
+        }
+      }
+      if (sensitiveQuery) {
+        throw redirectFailure(`${provider} ${operation} redirect target contains sensitive query parameters`, 'WEB_BLOCKED_URL');
+      }
+      const resolvedNext = await assertPublicHttpUrl(nextUrl.href, {
+        ...(lookup === undefined ? {} : { lookup }),
+        env: {},
       });
-      response = new Response(pinned.body, { status: pinned.status, headers: pinned.headers });
-    } else {
-      response = await fetch(url, {
-        method,
-        redirect,
-        headers: requestHeaders,
-        ...(requestBody === undefined ? {} : { body: requestBody }),
-        signal: requestSignal,
-      });
+      const rewriteToGet =
+        response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod.toUpperCase() === 'POST');
+      if (isCrossOrigin(currentUrl, nextUrl.href)) {
+        currentHeaders = stripCredentialHeaders(currentHeaders);
+      }
+      if (rewriteToGet) {
+        currentMethod = 'GET';
+        currentBody = undefined;
+        currentHeaders = stripEntityHeaders(currentHeaders);
+      }
+      currentUrl = nextUrl.href;
+      currentAddresses = resolvedNext;
+      usePinned = transport === 'direct' || (transport === 'auto' && currentAddresses !== undefined && currentAddresses.length > 0);
     }
   } catch (error) {
     clearTimeout(timer);
     const failure = deadlineError(error);
     if (failure !== undefined) throw failure;
+    if (error instanceof ProviderRequestError) throw error;
+    if (isSeamError(error) || (error instanceof Error && error.name === 'WebError')) {
+      if (!authenticated) throw error;
+      throw sanitizedValidationError(provider, operation, error);
+    }
     if (authenticated) throw sanitizedRequestError({ provider, operation, error });
     throw new ProviderRequestError(`${provider} ${operation} request failed: ${errorMessage(error)}`, {
       provider,

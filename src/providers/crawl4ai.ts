@@ -4,6 +4,7 @@ import { webError } from '../errors.ts';
 import { cleanMarkdown } from '../clean.ts';
 import { nextUsageObservation, recordProviderUsage } from '../quotaStore.ts';
 import { quotaIdentityFor } from '../quotaIdentity.ts';
+import { isOfficialEndpoint } from '../settings.ts';
 import {
   clampCount,
   hasCredential,
@@ -23,6 +24,10 @@ const REPLY_MARGIN_SECONDS = 5;
 const MIN_TIMEOUT_SECONDS = 5;
 
 const MAX_TIMEOUT_SECONDS = 120;
+
+function officialCrawl4aiEndpoint(config: crawl4aiSettings): boolean {
+  return isOfficialEndpoint('crawl4ai', config);
+}
 
 export interface crawl4aiSettings {
   enabled?: boolean;
@@ -98,12 +103,16 @@ export class crawl4aiProvider {
   }
 
   async ready(): Promise<boolean> {
-    return hasCredential(this.resolveKey, this.settings().crawl4ai);
+    const config = this.settings().crawl4ai;
+    return officialCrawl4aiEndpoint(config) && (await hasCredential(this.resolveKey, config));
   }
 
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const settings = this.settings();
     const config = settings.crawl4ai;
+    if (!officialCrawl4aiEndpoint(config)) {
+      throw webError('Crawl4AI search requires the official Crawl4AI endpoint', 'WEB_PROVIDER_CREDENTIAL_MISSING');
+    }
     const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'Crawl4AI API key');
     const observed = nextUsageObservation();
     return providerOperation({
@@ -127,6 +136,9 @@ export class crawl4aiProvider {
     const settings = this.settings();
     const config = settings.crawl4ai;
     if (!isHTTPURL(request.url)) throw webError('Crawl4AI fetch requires an absolute HTTP(S) URL', 'WEB_INVALID_URL');
+    if (!officialCrawl4aiEndpoint(config)) {
+      throw webError('Crawl4AI fetch requires the official Crawl4AI endpoint', 'WEB_PROVIDER_CREDENTIAL_MISSING');
+    }
     const apiKey = requireKey(await this.resolveKey(config.apiKeyEnv), 'Crawl4AI API key');
     const observed = nextUsageObservation();
     const body = {
