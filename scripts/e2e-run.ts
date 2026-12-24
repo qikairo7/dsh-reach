@@ -32,6 +32,7 @@ const logicOnly = targets.length > 0 && targets.every((target) => target === 'lo
 const covDir = resolve('.e2e/coverage');
 const wantCoverage = shouldCollectCoverage(userArgs);
 const enforceCoverageGate = shouldEnforceCoverageGate(userArgs);
+const workerArgs = !userArgs.includes('--workers') ? ['--workers', '1'] : [];
 
 if (wantCoverage && existsSync(covDir)) rmSync(covDir, { recursive: true, force: true });
 mkdirSync(covDir, { recursive: true });
@@ -54,7 +55,6 @@ if (logicOnly) {
   const pnpm = await resolvePnpm();
   if (pnpm === undefined) throw new Error('pnpm is required to run e2e');
   exitCode = await new Promise<number>((resolveExit, reject) => {
-    const workerArgs = !process.env.E2E_WORKERS && !userArgs.includes('--workers') ? ['--workers', '1'] : [];
     const child = spawn(pnpm.command, [...pnpm.prefix, 'exec', 'e2e', 'run', ...workerArgs, ...userArgs], {
       env: process.env,
       stdio: 'inherit',
@@ -68,7 +68,7 @@ if (logicOnly) {
   try {
     const pnpm = await resolvePnpm();
     if (pnpm === undefined) throw new Error('pnpm is required to run e2e');
-    const child = spawn(pnpm.command, [...pnpm.prefix, 'exec', 'e2e', 'run', ...userArgs], {
+    const child = spawn(pnpm.command, [...pnpm.prefix, 'exec', 'e2e', 'run', ...workerArgs, ...userArgs], {
       env: { ...process.env, DSH_E2E_ORIGIN: host.origin },
       stdio: 'inherit',
       windowsHide: true,

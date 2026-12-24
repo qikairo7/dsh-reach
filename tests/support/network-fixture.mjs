@@ -97,6 +97,22 @@ const fixtures = new Map([
     },
   ],
   [
+    'https://api.keenable.ai/v1/search/public',
+    {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        results: [
+          {
+            url: pageUrl,
+            title: 'TypeScript 4.9 Release Notes',
+            snippet: 'TypeScript 4.9 introduces the satisfies operator and preserves the more specific inferred type.',
+          },
+        ],
+      }),
+    },
+  ],
+  [
     'https://api.anysearch.com/v1/extract',
     {
       status: 200,

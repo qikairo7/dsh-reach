@@ -3,7 +3,7 @@
     "invariant.agent_e2e_runs_without_external_models": {
       "verifier_files": {
         "tests/settings.e2e.ts": {
-          "content_hash": "602821a299d47ae5274dc2ed5eda2e5b92a8e48c5f4249f47a5247c935c0f574"
+          "content_hash": "0b39a6063be748e5683c7f2b3314604e579d68cc4bd11f5440f2dc43606e0228"
         },
         "tests/web-tools.e2e.ts": {
           "content_hash": "515fa97cb2a6ecc2fff93adbf6cf667db3c78e19c95f361cae40a1f788d225ab"
@@ -51,7 +51,7 @@
     "invariant.settings_persist_after_reload": {
       "verifier_files": {
         "tests/settings.e2e.ts": {
-          "content_hash": "602821a299d47ae5274dc2ed5eda2e5b92a8e48c5f4249f47a5247c935c0f574"
+          "content_hash": "0b39a6063be748e5683c7f2b3314604e579d68cc4bd11f5440f2dc43606e0228"
         }
       }
     },

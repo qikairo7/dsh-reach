@@ -68,6 +68,9 @@ export async function configureMockDshModel({
       throw new Error('mock model provider was saved without apiKeyEnv');
     }
     const updated = patch.replace(/baseURL:\s*["']?http:\/\/127\.0\.0\.1:\d+\/v1["']?/u, `baseURL: ${mock.origin}/v1`);
+    if (updated === patch && !patch.includes(`${mock.origin}/v1`)) {
+      throw new Error('mock model base URL was not saved in the DSH profile');
+    }
     if (updated !== patch) writeFileSync(patchPath, updated, 'utf8');
     if (patch !== updated || !(await isModelSelected(screen))) {
       await browser.reload();
