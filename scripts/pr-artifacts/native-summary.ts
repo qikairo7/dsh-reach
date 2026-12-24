@@ -1,4 +1,5 @@
 import type { CheckSnapshot } from './native-collect.ts';
+import { UI_SMOKE_CHECK } from './native-gates.ts';
 import type { Snapshot } from './native-model.ts';
 import { type artifactPlan, plannedNames } from './native-plan.ts';
 
@@ -53,7 +54,7 @@ function status(s: Snapshot, result: CheckSnapshot, smoke: Smoke, showUi: boolea
     !result.rows.length ||
     (showUi &&
       (smoke.label !== '通过' ||
-        !result.rows.some((row) => row.name === 'ui-smoke' && row.url.startsWith(smoke.link.split('/attempts/')[0] + '/job/')))) ||
+        !result.rows.some((row) => row.name === UI_SMOKE_CHECK && row.url.startsWith(smoke.link.split('/attempts/')[0] + '/job/')))) ||
     result.rows.some((row) => row.status !== 'completed' || row.conclusion !== 'success')
   )
     return '检查不完整';
@@ -69,7 +70,7 @@ export function reviewSections(
 ) {
   if (!s.local && (typeof s.checks !== 'string' || !s.checks.trim())) throw new Error('缺少检查记录');
   const root = 'https://github.com/' + s.repo;
-  const showUi = result.rows.some((row) => row.name === 'ui-smoke');
+  const showUi = result.rows.some((row) => row.name === UI_SMOKE_CHECK);
   const title = status(s, result, smoke, showUi);
   const body = s.body.replaceAll('\r', '');
   const issue = /^Closes #([1-9]\d{0,9})[ \t]*$/mu.exec(body)?.[1];
@@ -144,14 +145,14 @@ export function reviewSections(
       '| 检查 | 当前结果 |',
       '| --- | --- |',
       ...result.rows
-        .filter((row) => row.name !== 'ui-smoke')
+        .filter((row) => row.name !== UI_SMOKE_CHECK)
         .map(
           (row) => '| [' + markdownText(row.name) + '](' + row.url + ') | ' + (labels.get(row.conclusion || row.status) ?? '未知') + ' |',
         ),
       '| UI Smoke | ' + (showUi ? uiLink : '未触发') + ' |',
       '',
     );
-    const ui = result.rows.find((row) => row.name === 'ui-smoke');
+    const ui = result.rows.find((row) => row.name === UI_SMOKE_CHECK);
     if (ui && (ui.status !== 'completed' || ui.conclusion !== 'success'))
       checks.push('UI 作业记录 · ' + (labels.get(ui.conclusion || ui.status) ?? '未知'), '');
   }

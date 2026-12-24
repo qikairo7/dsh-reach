@@ -243,7 +243,6 @@ const STATIONS: readonly StationSpec[] = [
       /^knip\.json$/u,
       /^lean-toolchain$/u,
       /^patches\//u,
-      /^\.opencodereview\//u,
       /^\.worktreeinclude$/u,
       /^\.(?:editorconfig|gitattributes|gitignore|oxlintrc\.json|prettierignore)$/u,
     ],

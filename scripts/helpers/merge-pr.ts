@@ -12,6 +12,7 @@ import {
   repository,
   revision,
 } from './pr-evidence.ts';
+import { requiresUiSmoke } from '../pr-artifacts/native-gates.ts';
 
 const [number, sha, flag, file, report, ...extra] = process.argv.slice(2);
 assert(
@@ -40,7 +41,11 @@ assert.equal(base, pull.base.sha, '请从与当前 main 一致的可信检出运
 assert(!execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim(), '需要干净的可信检出');
 const risk = checkPull(pull, (id) => JSON.parse(gh('api', 'repos/' + repository + '/issues/' + id)));
 assert(risk !== 'high' || flag === '--apply', '高风险或未知文件须交给维护者决定，自动合并已停止');
-verifyChecks(JSON.parse(gh('pr', 'checks', number, '--repo', repository, '--required', '--json', 'name,state')));
+const paths = changedPaths(base, sha);
+verifyChecks(JSON.parse(gh('pr', 'checks', number, '--repo', repository, '--json', 'name,state,link')), {
+  requireUiSmoke: requiresUiSmoke(paths),
+  headSha: sha,
+});
 const artifact: unknown = JSON.parse(
   execFileSync(process.execPath, ['scripts/pr-artifacts/review.ts', number, '--identity'], { encoding: 'utf8' }),
 );
@@ -50,7 +55,7 @@ assert(
 );
 if (flag === '--apply') {
   assert(file && report, '请提供独立验收记录和子代理代码审查记录');
-  verifyCodeReview(JSON.parse(readFileSync(report, 'utf8')), artifact.identity, changedPaths(base, sha));
+  verifyCodeReview(JSON.parse(readFileSync(report, 'utf8')), artifact.identity, paths);
   verifyReview(JSON.parse(readFileSync(file, 'utf8')), artifact.identity);
   assert(typeof pull.title === 'string' && typeof pull.body === 'string');
   process.stdout.write(

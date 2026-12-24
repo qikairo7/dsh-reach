@@ -78,18 +78,33 @@ function latestSmoke(info: Current, read: ReadApi) {
       );
     })
     .sort((a, b) => Number(b.id) - Number(a.id) || Number(b.run_attempt) - Number(a.run_attempt));
+  const labels: Record<string, string> = {
+    failure: '失败',
+    skipped: '跳过',
+    timed_out: '超时',
+    cancelled: '取消',
+  };
   const run = runs[0];
-  if (!run) return { label: '待定（尚未创建）', link: '' };
-  assert(
-    Number.isSafeInteger(run.id) &&
-      Number(run.id) > 0 &&
-      Number.isSafeInteger(run.run_attempt) &&
-      Number(run.run_attempt) > 0 &&
-      run.status === 'completed' &&
-      run.conclusion === 'success',
-    '独立界面检查没有完成或未通过',
-  );
-  return { label: '通过', link: 'https://github.com/' + info.repo + '/actions/runs/' + run.id + '/attempts/' + run.run_attempt };
+  const fallbackLink = 'https://github.com/' + info.repo + '/commit/' + info.sha + '/checks';
+  if (!run) return { label: '待定（尚未创建）', link: fallbackLink };
+  const validIds =
+    Number.isSafeInteger(run.id) && Number(run.id) > 0 && Number.isSafeInteger(run.run_attempt) && Number(run.run_attempt) > 0;
+  const link = validIds
+    ? 'https://github.com/' + info.repo + '/actions/runs/' + String(run.id) + '/attempts/' + String(run.run_attempt)
+    : fallbackLink;
+  if (!validIds) return { label: '未知', link };
+  if (run.status !== 'completed') {
+    const status = typeof run.status === 'string' ? run.status : '';
+    const label =
+      status === 'in_progress'
+        ? '待定（进行中）'
+        : ['queued', 'requested', 'waiting', 'pending'].includes(status)
+          ? '待定（排队中）'
+          : '待定';
+    return { label, link };
+  }
+  const conclusion = typeof run.conclusion === 'string' ? run.conclusion : '';
+  return { label: conclusion === 'success' ? '通过' : (labels[conclusion] ?? '未知'), link };
 }
 
 const steps = [

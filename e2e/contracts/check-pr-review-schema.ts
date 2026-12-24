@@ -144,7 +144,10 @@ function makeMergeFixture(): MergeFixture {
       base: { ref: 'main', sha: baseSha, repo: { full_name: 'qikairo7/dsh-reach' } },
     },
     issue: { number: 17, state: 'open', body: issueBody },
-    checks: [{ name: 'check', state: 'SUCCESS' }],
+    checks: [
+      { name: 'check', state: 'SUCCESS' },
+      { name: 'agent-e2e', state: 'SUCCESS' },
+    ],
     artifact: { identity },
   };
   const scenarioPath = join(work, 'scenario.json');
@@ -410,21 +413,34 @@ function mergePrRejectsMissingEvidence(): string {
 }
 
 function mergePrRejectsMissingOrFailedChecks(): string {
+  const check = { name: 'check', state: 'SUCCESS' };
+  const agent = { name: 'agent-e2e', state: 'SUCCESS' };
+  const states = ['SKIPPED', 'FAILURE', 'PENDING', 'NEUTRAL', 'CANCELLED'];
   return withFixture((fixture) =>
     exercise(fixture, [
       { label: 'no checks', checks: [], pattern: REQUIRED_CHECK },
       { label: 'other check only', checks: [{ name: 'other', state: 'SUCCESS' }], pattern: REQUIRED_CHECK },
-      ...['SKIPPED', 'FAILURE', 'PENDING', 'NEUTRAL', 'CANCELLED'].map((state): Case => ({
-        label: state + ' check',
-        checks: [{ name: 'check', state }],
+      { label: 'missing check', checks: [agent], pattern: REQUIRED_CHECK },
+      { label: 'missing agent-e2e', checks: [check], pattern: REQUIRED_CHECK },
+      ...states.map((state): Case => ({ label: state + ' check', checks: [{ ...check, state }, agent], pattern: REQUIRED_CHECK })),
+      ...states.map((state): Case => ({
+        label: state + ' agent-e2e',
+        checks: [check, { ...agent, state }],
         pattern: REQUIRED_CHECK,
       })),
       {
+        label: 'check head mismatch',
+        checks: [{ ...check, head_sha: 'c'.repeat(40) }, agent],
+        pattern: REQUIRED_CHECK,
+      },
+      {
+        label: 'agent-e2e head mismatch',
+        checks: [check, { ...agent, headSha: 'c'.repeat(40) }],
+        pattern: REQUIRED_CHECK,
+      },
+      {
         label: 'extra skipped check',
-        checks: [
-          { name: 'check', state: 'SUCCESS' },
-          { name: 'extra', state: 'SKIPPED' },
-        ],
+        checks: [check, agent, { name: 'extra', state: 'SKIPPED' }],
         pattern: REQUIRED_CHECK,
       },
     ]),

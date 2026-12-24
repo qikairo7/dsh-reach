@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { lexer, walkTokens } from 'marked';
 import { PNG } from 'pngjs';
 import { needsVisualDiff } from '../pr-artifacts/native-plan.ts';
+import { checksSatisfied, requiresUiSmoke, type CheckRequirementOptions } from '../pr-artifacts/native-gates.ts';
 
 export const repository = 'qikairo7/dsh-reach';
 export const revision = /^[0-9a-f]{40}$/u;
@@ -109,13 +110,12 @@ export function mergeRisk(paths: readonly string[]) {
   return risk;
 }
 
-export function verifyChecks(checks: unknown) {
-  assert(
-    Array.isArray(checks) &&
-      checks.some((check: unknown) => record(check) && check.name === 'check') &&
-      checks.every((check: unknown) => record(check) && check.state === 'SUCCESS'),
-    '必过检查缺失、未通过或被跳过',
-  );
+export function verifyChecks(checks: unknown, options: CheckRequirementOptions | readonly string[] = {}, expectedHeadSha?: string) {
+  const settings: CheckRequirementOptions = Array.isArray(options)
+    ? { requireUiSmoke: requiresUiSmoke(options), headSha: expectedHeadSha }
+    : (options as CheckRequirementOptions);
+  if (settings.headSha !== undefined) assert(revision.test(settings.headSha), '提交编号无效');
+  assert(checksSatisfied(checks, settings), '必过检查缺失、未通过或被跳过');
 }
 
 export function verifyReview(review: unknown, identity: Record<string, unknown>) {

@@ -30,6 +30,7 @@ const RUN_ID = 420;
 const ATTEMPT = 2;
 const NUMBER = 42;
 const UI_RUN_ID = 422;
+const AGENT_RUN_ID = 425;
 const TSX = import.meta.resolve('tsx');
 const { invariant, asEntries } = createInvariantRegistry();
 const liveServers = new Set<ChildProcess>();
@@ -260,7 +261,17 @@ const server = http.createServer((req, res) => {
       for (const rule of rules) {
         if (rule.type === 'ghPrChecks' && command.startsWith('checks')) return json(res, 200, rule.body);
       }
-      if (command.startsWith('checks')) return json(res, 200, [{ name: 'check', state: 'SUCCESS' }]);
+      if (command.startsWith('checks')) {
+        const rows = state.checkRuns && Array.isArray(state.checkRuns.check_runs) ? state.checkRuns.check_runs : [];
+        const list = ['check', 'agent-e2e', 'ui-smoke']
+          .map((name) => rows.filter((row) => row && row.name === name).sort((a, b) => Number(b.id) - Number(a.id))[0])
+          .filter(Boolean)
+          .map((row) => ({
+            name: row.name,
+            state: row.status !== 'completed' ? 'PENDING' : String(row.conclusion || 'PENDING').toUpperCase(),
+          }));
+        return json(res, 200, list);
+      }
       if (command.startsWith('merge')) return json(res, 200, { merged: true });
       return json(res, 404, { message: 'unknown gh command' });
     }
@@ -767,6 +778,7 @@ function baseState(
   };
   const checkRuns = [
     checkRun('check', 701, RUN_ID),
+    checkRun('agent-e2e', 706, AGENT_RUN_ID),
     ...(options.withUiSmoke === false ? [] : [checkRun('ui-smoke', 705, UI_RUN_ID)]),
     checkRun('Analyze (actions)', 702, 421),
     checkRun('Analyze (javascript-typescript)', 703, 421),
@@ -784,7 +796,7 @@ function baseState(
   return {
     pull,
     runs: { workflow_runs: [run] },
-    uiRuns: { workflow_runs: [uiRun] },
+    uiRuns: { workflow_runs: options.withUiSmoke === false ? [] : [uiRun] },
     jobs: { jobs: [job] },
     checkRuns: { check_runs: checkRuns },
     files: changed,
@@ -1050,6 +1062,14 @@ invariant('workflow-inline-five-artifacts-review-merge-pr', () => {
         );
         assert.equal(merge.status, 0, `${merge.stdout}\n${merge.stderr}`);
         assert.match(merge.stdout, /已核对当前提交的检查和工件，未发起合并/u);
+        const checkCalls = requestsOf(fullHandle)
+          .map((item) => decodeURIComponent(String(item.url)))
+          .filter((url) => url.startsWith('/__gh/pr/checks'));
+        assert.ok(checkCalls.length > 0, 'merge-pr must read pull request checks');
+        assert.ok(
+          checkCalls.every((url) => !url.includes('--required')),
+          JSON.stringify(checkCalls),
+        );
         assert.equal(
           requestsOf(fullHandle).some(
             (item) => item.method === 'POST' && String(item.url).includes('__gh/pr/') && String(item.url).includes('merge'),
@@ -1177,7 +1197,7 @@ invariant('workflow-pagination-full-files-and-incomplete-stops', () => {
   const uiFillers = Array.from({ length: 100 }, (_, index) => ({ ...structuredClone(realUi), id: index + 1 }));
   pagedState.uiRuns = { workflow_runs: [...uiFillers, realUi] };
   const realChecks = pagedState.checkRuns.check_runs;
-  const checkFillers = Array.from({ length: 95 }, (_, index) => ({
+  const checkFillers = Array.from({ length: 100 - realChecks.length }, (_, index) => ({
     name: 'other',
     id: 2000 + index,
     app: { slug: 'github-actions', id: 15368 },
@@ -1187,13 +1207,13 @@ invariant('workflow-pagination-full-files-and-incomplete-stops', () => {
     conclusion: 'success',
   }));
   const older = { ...realChecks[0], id: 90, conclusion: 'cancelled', details_url: `https://github.com/${REPO}/actions/runs/40/job/90` };
-  const firstCheckPage = [...checkFillers, older, ...realChecks.slice(0, 4)];
+  const firstCheckPage = [...checkFillers, older, ...realChecks.slice(0, -1)];
   const secondFillers = Array.from({ length: 49 }, (_, index) => ({
     ...checkFillers[0],
     id: 3000 + index,
     details_url: `https://github.com/${REPO}/actions/runs/${RUN_ID}/job/${3000 + index}`,
   }));
-  const secondCheckPage = [...secondFillers, realChecks[4]];
+  const secondCheckPage = [...secondFillers, ...realChecks.slice(-1)];
   pagedState.checkRuns = { check_runs: [...firstCheckPage, ...secondCheckPage] };
   const pagedRun = runWorkflowOn(pagedState);
   try {
@@ -1502,12 +1522,10 @@ invariant('ui-smoke-status-binding-pagination-and-screenshot-requirements', () =
   }
 
   const skippedUiState = baseState([{ filename: 'README.md' }], { withUiSmoke: true });
-  assert.ok(
-    isRecord(skippedUiState.checkRuns) &&
-      Array.isArray(skippedUiState.checkRuns.check_runs) &&
-      isRecord(skippedUiState.checkRuns.check_runs[1]),
-  );
-  skippedUiState.checkRuns.check_runs[1].conclusion = 'skipped';
+  assert.ok(isRecord(skippedUiState.checkRuns) && Array.isArray(skippedUiState.checkRuns.check_runs));
+  const skippedUiRow = skippedUiState.checkRuns.check_runs.find((row) => isRecord(row) && row.name === 'ui-smoke');
+  assert.ok(isRecord(skippedUiRow));
+  skippedUiRow.conclusion = 'skipped';
   const skippedUi = runWorkflowOn(skippedUiState);
   try {
     assert.equal(skippedUi.result.status, 0, skippedUi.result.stderr);
@@ -1638,6 +1656,71 @@ invariant('review-refuses-untrusted-drifted-missing-and-mixed-evidence', () => {
         mutate: (current) => {
           if (isRecord(current.uiRuns) && Array.isArray(current.uiRuns.workflow_runs) && isRecord(current.uiRuns.workflow_runs[0])) {
             current.uiRuns.workflow_runs[0].conclusion = 'failure';
+          }
+        },
+      },
+      {
+        name: 'agent-e2e missing',
+        mutate: (current) => {
+          if (isRecord(current.checkRuns) && Array.isArray(current.checkRuns.check_runs)) {
+            current.checkRuns.check_runs = current.checkRuns.check_runs.filter((row) => isRecord(row) && row.name !== 'agent-e2e');
+          }
+        },
+      },
+      {
+        name: 'agent-e2e conclusion failed',
+        mutate: (current) => {
+          if (isRecord(current.checkRuns) && Array.isArray(current.checkRuns.check_runs)) {
+            const row = current.checkRuns.check_runs.find((item) => isRecord(item) && item.name === 'agent-e2e');
+            if (isRecord(row)) row.conclusion = 'failure';
+          }
+        },
+      },
+      {
+        name: 'agent-e2e conclusion skipped',
+        mutate: (current) => {
+          if (isRecord(current.checkRuns) && Array.isArray(current.checkRuns.check_runs)) {
+            const row = current.checkRuns.check_runs.find((item) => isRecord(item) && item.name === 'agent-e2e');
+            if (isRecord(row)) row.conclusion = 'skipped';
+          }
+        },
+      },
+      {
+        name: 'agent-e2e in progress',
+        mutate: (current) => {
+          if (isRecord(current.checkRuns) && Array.isArray(current.checkRuns.check_runs)) {
+            const row = current.checkRuns.check_runs.find((item) => isRecord(item) && item.name === 'agent-e2e');
+            if (isRecord(row)) {
+              row.status = 'in_progress';
+              row.conclusion = '';
+            }
+          }
+        },
+      },
+      {
+        name: 'agent-e2e head mismatch',
+        mutate: (current) => {
+          if (isRecord(current.checkRuns) && Array.isArray(current.checkRuns.check_runs)) {
+            const row = current.checkRuns.check_runs.find((item) => isRecord(item) && item.name === 'agent-e2e');
+            if (isRecord(row)) row.head_sha = NEXT;
+          }
+        },
+      },
+      {
+        name: 'agent-e2e wrong app',
+        mutate: (current) => {
+          if (isRecord(current.checkRuns) && Array.isArray(current.checkRuns.check_runs)) {
+            const row = current.checkRuns.check_runs.find((item) => isRecord(item) && item.name === 'agent-e2e');
+            if (isRecord(row)) row.app = { id: 1, slug: 'other-app' };
+          }
+        },
+      },
+      {
+        name: 'agent-e2e wrong job url',
+        mutate: (current) => {
+          if (isRecord(current.checkRuns) && Array.isArray(current.checkRuns.check_runs)) {
+            const row = current.checkRuns.check_runs.find((item) => isRecord(item) && item.name === 'agent-e2e');
+            if (isRecord(row)) row.details_url = `https://github.com/${REPO}/actions/runs/${AGENT_RUN_ID}/job/999999`;
           }
         },
       },
@@ -1793,7 +1876,30 @@ invariant('merge-pr-refuses-dirty-pull-changed-head-and-failed-required-checks',
     mkdirSync(join(checkout, 'scripts/pr-artifacts'), { recursive: true });
     symlinkSync(join(ROOT, 'scripts/pr-artifacts/review.ts'), join(checkout, 'scripts/pr-artifacts/review.ts'), 'file');
     writeFileSync(join(checkout, '.git/info/exclude'), '\n/scripts/\n', 'utf8');
-    const modes: readonly string[] = ['dirty', 'blocked', 'draft', 'head-drift', 'failed-check'];
+    const checkRules: Readonly<Record<string, readonly JsonObject[]>> = {
+      'failed-check': [
+        { name: 'check', state: 'FAILURE' },
+        { name: 'agent-e2e', state: 'SUCCESS' },
+      ],
+      'failed-agent-e2e': [
+        { name: 'check', state: 'SUCCESS' },
+        { name: 'agent-e2e', state: 'FAILURE' },
+      ],
+      'missing-agent-e2e': [{ name: 'check', state: 'SUCCESS' }],
+      'skipped-agent-e2e': [
+        { name: 'check', state: 'SUCCESS' },
+        { name: 'agent-e2e', state: 'SKIPPED' },
+      ],
+      'head-mismatch-agent-e2e': [
+        { name: 'check', state: 'SUCCESS' },
+        { name: 'agent-e2e', state: 'SUCCESS', head_sha: NEXT },
+      ],
+      'pending-check': [
+        { name: 'check', state: 'PENDING' },
+        { name: 'agent-e2e', state: 'SUCCESS' },
+      ],
+    };
+    const modes: readonly string[] = ['dirty', 'blocked', 'draft', 'head-drift', ...Object.keys(checkRules)];
     for (const mode of modes) {
       const state = rebaseState(simpleState('README.md'), head, base);
       const pull = state.pull;
@@ -1805,12 +1911,7 @@ invariant('merge-pr-refuses-dirty-pull-changed-head-and-failed-required-checks',
       if (mode === 'head-drift') {
         if (isRecord(pull.head)) pull.head.sha = NEXT;
       }
-      const handle = startServer(
-        root,
-        fakeBin,
-        state,
-        mode === 'failed-check' ? [{ type: 'ghPrChecks', body: [{ name: 'check', state: 'FAILURE' }] }] : [],
-      );
+      const handle = startServer(root, fakeBin, state, checkRules[mode] ? [{ type: 'ghPrChecks', body: checkRules[mode] }] : []);
       try {
         const result = runTs(
           join(ROOT, 'scripts/helpers/merge-pr.ts'),
@@ -1829,6 +1930,39 @@ invariant('merge-pr-refuses-dirty-pull-changed-head-and-failed-required-checks',
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+invariant('non-ui-changes-never-require-ui-smoke-and-ui-changes-do', () => {
+  for (const path of ['tests/web-tools.e2e.ts', 'e2e.config.ts', 'README.md', 'src/routes.ts']) {
+    const run = runWorkflowOn(baseState([{ filename: path }], { withUiSmoke: false }));
+    try {
+      assert.equal(run.result.status, 0, `${path}: ${run.result.stderr}`);
+      const summary = publishedOf(run.handle).find((item) => item.name === 'Review Summary');
+      assert.ok(summary, path);
+      const body = String(summary.body);
+      assert.ok(body.includes('## 检查通过'), `${path}: ${body.slice(0, 200)}`);
+      assert.ok(body.includes('| UI Smoke | 未触发 |'), `${path}: ${body.slice(0, 200)}`);
+      assert.ok(body.includes('| [agent-e2e]('), `${path}: ${body.slice(0, 400)}`);
+      const review = reviewWith(run.handle, run.fakeBin);
+      assert.equal(review.status, 0, `${path}: ${review.stderr}`);
+    } finally {
+      run.close();
+    }
+  }
+  const ui = runWorkflowOn(baseState([{ filename: 'package.json' }], { withUiSmoke: false }));
+  try {
+    assert.equal(ui.result.status, 0, ui.result.stderr);
+    const summary = publishedOf(ui.handle).find((item) => item.name === 'Review Summary');
+    assert.ok(summary);
+    const body = String(summary.body);
+    assert.ok(!body.includes('## 检查通过'), body.slice(0, 200));
+    assert.ok(body.includes('| UI Smoke | '), body.slice(0, 300));
+    const review = reviewWith(ui.handle, ui.fakeBin);
+    assert.notEqual(review.status, 0);
+    assert.match(review.stderr, /拒审/u);
+  } finally {
+    ui.close();
   }
 });
 

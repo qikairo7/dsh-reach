@@ -1,4 +1,5 @@
 import { MAX_DESKTOP_PIXELS, type Images, type ReadApi, type Snapshot } from './native-model.ts';
+import { matchesUiPath, REQUIRED_CHECKS, UI_SMOKE_CHECK } from './native-gates.ts';
 
 export interface CheckSnapshot {
   rows: { name: string; status: string; conclusion: string; url: string }[];
@@ -32,12 +33,13 @@ const ACTION_APP = 'github-actions';
 const ACTION_APP_ID = 15368;
 const CODEQL_APP = 'github-advanced-security';
 const CODEQL_APP_ID = 57789;
-const CHECK = 'check';
-const UI_SMOKE = 'ui-smoke';
+const CHECK = REQUIRED_CHECKS[0];
+const AGENT_E2E = REQUIRED_CHECKS[1];
+const UI_SMOKE = UI_SMOKE_CHECK;
 const ANALYZE_ACTIONS = 'Analyze (actions)';
 const ANALYZE_TYPESCRIPT = 'Analyze (javascript-typescript)';
 const CODEQL = 'CodeQL';
-const KNOWN_CHECKS = new Set([CHECK, UI_SMOKE, ANALYZE_ACTIONS, ANALYZE_TYPESCRIPT, CODEQL]);
+const KNOWN_CHECKS = new Set([...REQUIRED_CHECKS, UI_SMOKE, ANALYZE_ACTIONS, ANALYZE_TYPESCRIPT, CODEQL]);
 const STATUSES = new Set(['queued', 'in_progress', 'completed', 'waiting', 'requested', 'pending']);
 const CONCLUSIONS = new Set([
   'success',
@@ -50,24 +52,6 @@ const CONCLUSIONS = new Set([
   'stale',
   'startup_failure',
 ]);
-const UI_PATHS = [
-  /^src\/client\/.+$/u,
-  /^src\/settings\.ts$/u,
-  /^tests\/.+$/u,
-  /^e2e\.config\.ts$/u,
-  /^scripts\/e2e-.+\.ts$/u,
-  /^e2e\/ui-[^/]*\.ts$/u,
-  /^e2e\/contracts\/check-ui-contract\.ts$/u,
-  /^e2e\/contracts\/helpers\/.+$/u,
-  /^scripts\/helpers\/.+$/u,
-  /^scripts\/verify-live\/.+$/u,
-  /^scripts\/verify-live\.ts$/u,
-  /^config\/tsconfig\.tools\.json$/u,
-  /^config\/cordis\.patch\.yml$/u,
-  /^package\.json$/u,
-  /^pnpm-lock\.yaml$/u,
-  /^\.github\/workflows\/ui-smoke\.yml$/u,
-];
 const SHA_PATTERN = /^[0-9a-f]{40}$/u;
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const IMAGE_PATH_PATTERN = /^assets\/(?:acceptance\/[\w-]+|settings-overview)\.png$/u;
@@ -224,15 +208,13 @@ export function needsUiSmoke(snapshot: Snapshot): boolean {
     if (file.previous_filename !== undefined && file.previous_filename !== null && typeof file.previous_filename !== 'string') {
       return true;
     }
-    return UI_PATHS.some(
-      (pattern) => pattern.test(file.filename) || (typeof file.previous_filename === 'string' && pattern.test(file.previous_filename)),
-    );
+    return matchesUiPath(file.filename) || (typeof file.previous_filename === 'string' && matchesUiPath(file.previous_filename));
   });
 }
 
 function checkRows(snapshot: Snapshot, selected: Map<string, CheckCandidate>): CheckRow[] {
   const includeUiSmoke = needsUiSmoke(snapshot) || selected.has(`${UI_SMOKE}\u0000${ACTION_APP}`);
-  const names = [CHECK];
+  const names = [CHECK, AGENT_E2E];
   if (includeUiSmoke) names.push(UI_SMOKE);
   names.push(ANALYZE_ACTIONS, ANALYZE_TYPESCRIPT, CODEQL);
   return names.map((name) => {
