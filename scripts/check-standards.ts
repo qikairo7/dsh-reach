@@ -7,19 +7,15 @@ import { parseSync } from 'rolldown/utils';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 
-export const ALLOWED_WORKFLOWS: ReadonlySet<string> = new Set(['check.yml', 'e2e-agent.yml', 'publish.yml', 'green-zone.yml']);
-
-const FORBIDDEN_TOP_LEVEL = new Set([
-  'docs',
-  'references',
-  'proofs',
-  'patches',
-  'lean-toolchain',
-  'CONTRIBUTING.md',
-  'README.en.md',
-  'e2e',
-  'pr-artifacts',
+export const ALLOWED_WORKFLOWS: ReadonlySet<string> = new Set([
+  'check.yml',
+  'e2e-agent.yml',
+  'publish.yml',
+  'green-zone.yml',
+  'eval-llm.yml',
 ]);
+
+const FORBIDDEN_TOP_LEVEL = new Set(['docs', 'references', 'proofs', 'patches', 'lean-toolchain', 'e2e', 'pr-artifacts']);
 
 const FORBIDDEN_PATH_PREFIXES = ['scripts/pr-artifacts/', 'scripts/helpers/', 'e2e/', 'docs/', 'references/', 'proofs/', 'patches/'];
 
