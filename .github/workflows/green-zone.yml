@@ -27,7 +27,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.event.pull_request.base.ref || github.ref }}
           persist-credentials: false
 
       - name: Classify pull request risk zone
@@ -50,6 +50,15 @@ jobs:
           echo "head_repo=$HEAD_REPO" >> "$GITHUB_OUTPUT"
           echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
           gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --jq '.[].filename' | node -e 'let s=""; process.stdin.on("data", c => s += c); process.stdin.on("end", () => { require("fs").writeFileSync("/tmp/pr-files.json", JSON.stringify(s.split(/\r?\n/).filter(Boolean))); });'
+          git fetch --no-tags --quiet origin "$BASE_REF"
+          if git show "origin/$BASE_REF:scripts/green-zone.ts" > /tmp/base-green-zone.ts 2>/dev/null; then
+            cp /tmp/base-green-zone.ts scripts/green-zone.ts
+            echo "Using classifier from origin/$BASE_REF"
+          else
+            echo "Base branch does not yet have scripts/green-zone.ts; refusing auto-merge until cutover is on main."
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           node scripts/green-zone.ts /tmp/pr-files.json > /tmp/decision.json
           node -e 'const d = require("/tmp/decision.json"); console.log(d.reason); for (const p of d.redLinePaths) console.log("  red-line:", p); require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `eligible=${d.eligible}\n`);'
 
