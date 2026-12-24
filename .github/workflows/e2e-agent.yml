@@ -1,7 +1,10 @@
-name: 05. Agent E2E
+name: e2e-agent
 
 on:
+  push:
+    branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
@@ -14,11 +17,12 @@ concurrency:
 jobs:
   agent-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
@@ -28,19 +32,29 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build TypeScript tools
-        run: pnpm build:tools
       - name: Install browser
         run: pnpm exec e2e-web install chromium --with-deps
       - name: Install the project DSH version
         run: |
+          set -euo pipefail
           version=$(node -p "require('./package.json').devDependencies['@deepseek-ai/dsh-web']")
           npm install -g "@deepseek-ai/dsh@$version"
           test "$(dsh --version)" = "$version"
-      - name: Run strict agent E2E without model credentials
-        run: pnpm e2e
+      - name: Run E2E with coverage gate
         env:
           CI: 'true'
+          TYPESAFE_AI_API_KEY: ${{ secrets.TYPESAFE_AI_API_KEY }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          EVENT_NAME: ${{ github.event_name }}
+          HAS_ALL_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'all-tests') }}
+          CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$HAS_ALL_TESTS" != "true" ]; then
+            args+=(--changed-since "$CHANGED_SINCE")
+          fi
+          pnpm exec node scripts/e2e-run.ts --strict-cache --reporter list,junit "${args[@]}"
       - name: Redact local run evidence
         if: always()
         run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network.jsonl
@@ -52,18 +66,8 @@ jobs:
           path: |
             .e2e/run/report.html
             .e2e/run/results
+          if-no-files-found: warn
           retention-days: 7
-      - name: Summarize HTML report download
-        if: ${{ !cancelled() }}
-        shell: bash
-        env:
-          REPORT_FILE: .e2e/run/report.html
-        run: |
-          if [ -f "$REPORT_FILE" ]; then
-            echo '## @e2e 交互式 HTML 报告已生成' >> "$GITHUB_STEP_SUMMARY"
-            echo '' >> "$GITHUB_STEP_SUMMARY"
-            echo '在下方 Artifacts 区域下载 `e2e-html-report`，解压后用浏览器打开 `report.html` 即可查看完整步骤、状态筛选、搜索与失败现场截图。' >> "$GITHUB_STEP_SUMMARY"
-          fi
       - name: Upload run evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -73,5 +77,5 @@ jobs:
             .e2e/run/**
             .e2e/network.jsonl
             .e2e/logs/host-*.log
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7

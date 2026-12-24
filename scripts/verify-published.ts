@@ -25,10 +25,8 @@ const MAX_DELAY_MS = 60_000;
 const MAX_REDIRECTS = 3;
 const MAX_TARBALL_BYTES = 100 * 1024 * 1024;
 const MAX_CHECKSUM_BYTES = 1024 * 1024;
-const COMPILED = import.meta.url.endsWith('.js');
-const SCRIPT_EXT = COMPILED ? '.js' : '.ts';
-const NODE_COMMAND = COMPILED ? 'node' : 'node --import tsx';
-const USAGE = `usage: ${NODE_COMMAND} scripts/verify-published${SCRIPT_EXT} <repository> <tag> <sha> <version>`;
+const NODE_COMMAND = 'node';
+const USAGE = `usage: ${NODE_COMMAND} scripts/verify-published.ts <repository> <tag> <sha> <version>`;
 
 export interface PublishedVerification {
   repository: string;
@@ -628,7 +626,16 @@ export async function verifyPublished(options: VerifyPublishedOptions): Promise<
   throw new PublishedVerificationError('published verification failed');
 }
 
-async function readRootManifest(): Promise<{ name: string; version: string }> {
+export function assertPackageVersionCompatible(manifestVersion: unknown, releaseVersion: string): void {
+  if (!STABLE_VERSION.test(releaseVersion)) {
+    throw new PublishedVerificationError('release version must be a stable X.Y.Z version');
+  }
+  if (manifestVersion !== undefined && manifestVersion !== null && typeof manifestVersion !== 'string') {
+    throw new PublishedVerificationError('package.json version must be a string when present');
+  }
+}
+
+async function readRootManifest(): Promise<{ name: string; version?: unknown }> {
   let raw: string;
   try {
     raw = await readFile(resolve(process.cwd(), 'package.json'), 'utf8');
@@ -643,8 +650,7 @@ async function readRootManifest(): Promise<{ name: string; version: string }> {
   }
   const manifest = asRecord(parsed, 'package.json');
   const name = requireString(manifest, 'name', 'package.json');
-  const version = requireString(manifest, 'version', 'package.json');
-  return { name, version };
+  return { name, version: manifest.version };
 }
 
 async function main(argv: readonly string[]): Promise<void> {
@@ -663,8 +669,7 @@ async function main(argv: readonly string[]): Promise<void> {
     return;
   }
   const manifest = await readRootManifest();
-  if (manifest.version !== version)
-    throw new PublishedVerificationError(`package.json version ${manifest.version} does not match ${version}`);
+  assertPackageVersionCompatible(manifest.version, version);
   const token = process.env.GH_TOKEN;
   const result = await verifyPublished({
     repository,

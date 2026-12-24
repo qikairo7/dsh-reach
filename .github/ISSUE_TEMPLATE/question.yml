@@ -5,7 +5,7 @@ labels: [提问]
 body:
   - type: markdown
     attributes:
-      value: 贡献说明见 [CONTRIBUTING.md](https://github.com/qikairo7/dsh-reach/blob/main/CONTRIBUTING.md)。
+      value: 使用说明与背景决策见 [GitHub Wiki](https://github.com/qikairo7/dsh-reach/wiki)。
 
   - type: dropdown
     id: question-type

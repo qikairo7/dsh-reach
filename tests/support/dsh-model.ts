@@ -1,13 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, secrets } from 'e2e';
-import type { Screen, TestFixtures } from 'e2e';
+import type { Screen } from 'e2e';
 import type { Browser, WebApp } from '@e2e-dev/web';
 import { dismissDialogs, openDsh } from './dsh.ts';
 import type { DshSession } from './dsh.ts';
 import type { MockModel } from './mock-model.ts';
-
-type Agent = TestFixtures['agent'];
 
 export async function configureMockDshModel({
   app,
@@ -71,19 +69,7 @@ export async function configureMockDshModel({
   }
 }
 
-export async function runDshToolTask({
-  agent,
-  app,
-  dsh,
-  screen,
-  task,
-}: {
-  agent: Agent;
-  app: WebApp;
-  dsh: DshSession;
-  screen: Screen;
-  task: string;
-}) {
+export async function runDshToolTask({ app, dsh, screen, task }: { app: WebApp; dsh: DshSession; screen: Screen; task: string }) {
   await openDsh(app, screen, dsh);
   await screen
     .getByRole('button', { name: /^(新建会话|New session)$/u })
@@ -97,7 +83,11 @@ export async function runDshToolTask({
     await modelButton.click();
     await screen.getByRole('menuitemradio', { name: /^E2E Flash$/u }).click();
   }
-  await agent.act('在当前输入框输入并发送任务“{task}”。', { params: { task } });
+  const input = screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u });
+  await input.fill(task);
+  const send = screen.getByRole('button', { name: /^(发送消息|Send message)$/u });
+  await expect(send).toBeEnabled();
+  await send.click();
   const trajectory = screen.getByRole('tab', { name: /^(轨迹|Trajectory)$/u });
   await trajectory.waitFor();
   await trajectory.click();

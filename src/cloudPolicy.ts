@@ -5,7 +5,6 @@ import { internalErrorMark, isSeamError, markInternalError, webError, type WebEr
 import { assertPublicHttpUrl, requiresDirectFetch, type LookupEntry } from './host.ts';
 import type { AttemptContext, AttemptGuard, AttemptGuardDecision, AttemptPermit, ProviderSkipFailure } from './providerRunner.ts';
 import { providerCapabilityEnabled } from './providerRunner.ts';
-
 export const CLOUD_FETCH_PROVIDERS: ReadonlySet<string> = new Set([
   'anysearch',
   'keenable',
@@ -15,33 +14,27 @@ export const CLOUD_FETCH_PROVIDERS: ReadonlySet<string> = new Set([
   'tinyfish',
   'crawl4ai',
 ]);
-
 interface CloudPolicyOptions {
   readonly settings: () => object;
   readonly lookup?: (hostname: string) => Promise<readonly LookupEntry[]>;
   readonly env?: NodeJS.ProcessEnv;
   readonly minimumContentChars?: number;
 }
-
 interface CloudPermitState {
   readonly cloud: boolean;
 }
-
 const SENSITIVE_QUERY_KEY =
   /^(?:token|access[_-]?token|refresh[_-]?token|auth|authorization|api[_-]?key|apikey|key|secret|password|passwd|sig|signature|credential|session|ticket|x-amz-(?:credential|signature|security-token)|x-goog-(?:credential|signature))$/iu;
 const SENSITIVE_QUERY_VALUE =
   /^(?:eyJ[a-z0-9_-]*\.[a-z0-9_-]+\.[a-z0-9_-]+|sk_(?:live|test)_[a-z0-9_-]+|gh[pousr]_[a-z0-9_]{20,}|akia[a-z0-9]{16}|asia[a-z0-9]{16})$/iu;
 const APP_SHELL = /(?:<script[\s>]|id=["'](?:root|app|__next)["']|__NEXT_DATA__|__NUXT__|data-reactroot|window\.__INITIAL_STATE__)/iu;
-
 function cloudBlocked(message: string, code: WebErrorCode, cause?: unknown) {
   const error = webError(message, code, cause === undefined ? undefined : { cause });
   return markInternalError(error, { source: 'cloud-safety', code, message });
 }
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
-
 function hasControlText(value: string): boolean {
   for (const character of value) {
     const code = character.codePointAt(0) ?? 0;
@@ -49,12 +42,10 @@ function hasControlText(value: string): boolean {
   }
   return false;
 }
-
 function requestURL(request: unknown): string | undefined {
   if (!isRecord(request) || typeof request.url !== 'string') return undefined;
   return request.url;
 }
-
 function decoded(value: string): string {
   let current = value;
   for (let index = 0; index < 2; index += 1) {
@@ -68,7 +59,6 @@ function decoded(value: string): string {
   }
   return current;
 }
-
 function sensitiveQuery(url: URL): boolean {
   for (const [key, value] of url.searchParams) {
     if (SENSITIVE_QUERY_KEY.test(key)) return true;
@@ -77,7 +67,6 @@ function sensitiveQuery(url: URL): boolean {
   }
   return false;
 }
-
 export async function assertCloudFetchUrl(
   value: string,
   options: {
@@ -111,21 +100,17 @@ export async function assertCloudFetchUrl(
     env: {},
   });
 }
-
 function visibleContent(result: WebFetchResult): { raw: string; text: string } {
   const raw = result.body.content;
   const text = result.body.kind === 'html' ? htmlToText(raw) : raw;
   return { raw, text };
 }
-
 type CloudPageIssueCode = Extract<WebErrorCode, 'WEB_BLOCKED_URL' | 'WEB_INVALID_RESPONSE'>;
-
 interface CloudPageIssue {
   readonly code: CloudPageIssueCode;
   readonly message: string;
   readonly accessRestriction: boolean;
 }
-
 function cloudPageIssue(result: WebFetchResult, minimumContentChars = 40): CloudPageIssue | undefined {
   if (!Number.isInteger(result.statusCode) || result.statusCode < 200 || result.statusCode >= 300) {
     const accessRestriction = result.statusCode === 401 || result.statusCode === 403;
@@ -154,11 +139,6 @@ function cloudPageIssue(result: WebFetchResult, minimumContentChars = 40): Cloud
   }
   return undefined;
 }
-
-export function cloudPageProblem(result: WebFetchResult, minimumContentChars = 40): string | undefined {
-  return cloudPageIssue(result, minimumContentChars)?.message;
-}
-
 function cloudSafetyFailure(error: unknown): ProviderSkipFailure {
   const known = internalErrorMark(error);
   if (known?.source === 'cloud-safety') return { code: known.code, message: known.message };
@@ -167,11 +147,9 @@ function cloudSafetyFailure(error: unknown): ProviderSkipFailure {
   }
   return { code: 'WEB_BLOCKED_URL', message: 'cloud URL failed safety validation' };
 }
-
 function isCloudPermit(value: object | undefined): value is CloudPermitState {
   return value !== undefined && 'cloud' in value && typeof value.cloud === 'boolean';
 }
-
 function isFetchResult(value: unknown): value is WebFetchResult {
   return (
     isRecord(value) &&
@@ -181,20 +159,17 @@ function isFetchResult(value: unknown): value is WebFetchResult {
     typeof value.body.content === 'string'
   );
 }
-
 export class CloudFetchGuard<Request, Result = unknown> implements AttemptGuard<Request, Result> {
   declare settings: () => object;
   declare lookup: ((hostname: string) => Promise<readonly LookupEntry[]>) | undefined;
   declare env: NodeJS.ProcessEnv | undefined;
   declare minimumContentChars: number;
-
   constructor({ settings, lookup, env, minimumContentChars = 40 }: CloudPolicyOptions) {
     this.settings = settings;
     this.lookup = lookup;
     this.env = env;
     this.minimumContentChars = minimumContentChars;
   }
-
   async begin(context: AttemptContext<Request>): Promise<AttemptGuardDecision<Request>> {
     const cloud = context.capability === 'fetch' && CLOUD_FETCH_PROVIDERS.has(context.provider);
     if (!cloud) return { permit: { source: 'cloud-policy', state: { cloud: false } } };
@@ -219,7 +194,6 @@ export class CloudFetchGuard<Request, Result = unknown> implements AttemptGuard<
     }
     return { permit: { source: 'cloud-policy', state: { cloud: true } } };
   }
-
   async commit(permit: AttemptPermit, result: Result, context: AttemptContext<Request>): Promise<Result> {
     if (!isCloudPermit(permit.state) || !permit.state.cloud || context.capability !== 'fetch' || !isFetchResult(result)) return result;
     await assertCloudFetchUrl(result.url, {

@@ -1,7 +1,8 @@
-minimumReleaseAge: 0
+minimumReleaseAge: 1440
+
+overrides:
+  '@ai-sdk/provider-utils': '5.0.98'
 
 allowBuilds:
+  '@napi-rs/image': true
   esbuild: false
-
-patchedDependencies:
-  '@dshq/core@2.1.3': patches/@dshq__core@2.1.3.patch

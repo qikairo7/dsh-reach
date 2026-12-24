@@ -141,51 +141,15 @@ export const PROVIDER_CATALOG = Object.freeze([
     signupLabel: Object.freeze({ zh: '不需要', en: 'Not needed' }),
   }),
 ]);
-
 export const PROVIDER_IDS = Object.freeze(PROVIDER_CATALOG.map((provider) => provider.id));
-
 export type ProviderCatalogEntry = (typeof PROVIDER_CATALOG)[number];
-
 export type ProviderCapability = 'search' | 'fetch' | 'domainSearch';
-
-const PAID_SEARCH_FALLBACK = Object.freeze(['tavily', 'crawl4ai', 'firecrawl', 'tinyfish']);
-
-const PAID_FETCH_FALLBACK = Object.freeze(['tavily', 'crawl4ai', 'firecrawl', 'tinyfish']);
-
-const KEYLESS_SEARCH_FALLBACK = Object.freeze([]);
-
 export function providerEntry(id: string): ProviderCatalogEntry | undefined {
   return PROVIDER_CATALOG.find((provider) => provider.id === id);
 }
-
 export function providersWithCapability(capability: ProviderCapability): string[] {
   return PROVIDER_CATALOG.filter((provider) => provider.capabilities.includes(capability)).map((provider) => provider.id);
 }
-
 export function settingsKeyForProvider(id: string): string {
   return providerEntry(id)?.settingsKey ?? id;
-}
-
-export function paidSearchFallback(): string[] {
-  return PAID_SEARCH_FALLBACK.map((id) => {
-    const entry = providerEntry(id);
-    if (entry === undefined) throw new TypeError(`${id} is in PAID_SEARCH_FALLBACK but the catalog does not register it`);
-    return entry.id;
-  });
-}
-
-export function keylessSearchFallback(): string[] {
-  return KEYLESS_SEARCH_FALLBACK.map((id) => {
-    const entry = providerEntry(id);
-    if (entry === undefined) throw new TypeError(`${id} is in KEYLESS_SEARCH_FALLBACK but the catalog does not register it`);
-    return entry.id;
-  });
-}
-
-export function paidFetchFallback(): string[] {
-  return PAID_FETCH_FALLBACK.map((id) => {
-    const entry = providerEntry(id);
-    if (entry === undefined) throw new TypeError(`${id} is in PAID_FETCH_FALLBACK but the catalog does not register it`);
-    return entry.id;
-  });
 }

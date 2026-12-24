@@ -3,8 +3,8 @@ import ael.impl
 import ael.ref
 
 ael.Invariant("cloud_fetch_private_isolation") {
-    title = "Cloud fetch private address isolation"
-    statement = "Cloud fetch rejects private request and result URLs even when DSH_WEB_HTTP_ALLOW_PRIVATE enables private access for direct HTTP."
+    title = "Cloud fetch private isolation"
+    statement = "Cloud fetch rejects private and credential-bearing URLs even when private direct HTTP debugging is enabled."
     category = "security"
     scope = [ref.component("cloud_fetch_guard")]
 }
@@ -15,20 +15,17 @@ ael.Decision("restrict_private_debugging_to_direct_http") {
     motivated_by = [ref.invariant("cloud_fetch_private_isolation")]
     governs = [ref.component("cloud_fetch_guard")]
     rationale = "Local debugging does not authorize sharing private URLs with cloud providers."
-}
-
-impl.Bind(ref.component("cloud_fetch_guard")) {
-    code = [
-        impl.symbol("assertCloudFetchUrl", file = "src/cloudPolicy.ts", purpose = "Rejects private cloud fetch targets during direct HTTP debugging.")
-        impl.symbol("CloudFetchGuard::commit", file = "src/cloudPolicy.ts", purpose = "Rejects cloud results with private URLs.")
-    ]
+    rejected_alternatives = {
+        share_private_flag_with_cloud: "A single private-access switch would let local debugging send internal URLs to external SaaS providers."
+    }
 }
 
 impl.Bind(ref.invariant("cloud_fetch_private_isolation")) {
     verified_by = [
-        impl.file("e2e/contracts/check-cloud-fetch-private-isolation.ts", purpose = "Runs the public cloud-fetch isolation behavior across enabled services and direct HTTP debugging, rejecting private targets and private or mismatched result URLs before dispatch.")
+        impl.file("tests/safety.e2e.ts", purpose = "Verifies cloud fetch rejects loopback, RFC1918, link-local, credentials, and sensitive query parameters.")
+        impl.file("tests/web-tools-network.e2e.ts", purpose = "Exercises web_fetch and web_search network policy in a real DSH browser session.")
     ]
     unverified = [
-        impl.Gap { reason = "AnySearch data.url echoes the request URL and cannot reveal the final redirect target. TinyFish C588 separately checks a simulated final_url through auto. Real redirects to private addresses, private DNS answers and host integration for other providers remain unverified." }
+        impl.Gap { reason = "Cloud provider redirect chains to private addresses and live DNS rebinding against external providers are not executed against production endpoints in local E2E." }
     ]
 }

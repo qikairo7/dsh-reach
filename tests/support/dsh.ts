@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { expect } from 'e2e';
@@ -30,7 +30,7 @@ function sessionOf(value: unknown): DshSession {
   return { loginUrl, origin, profileDir };
 }
 
-export const dshTest = test.extend<{ dsh: DshSession }>({
+const baseDshTest = test.extend<{ dsh: DshSession }>({
   dsh: async ({ app: _app }, use) => {
     const sessionPath = process.env.DSH_E2E_SESSION_FILE ?? resolve('.e2e/dsh-session.json');
     let session: DshSession | undefined;
@@ -51,6 +51,10 @@ export const dshTest = test.extend<{ dsh: DshSession }>({
     await use(session);
   },
 });
+
+const baseDescribe = baseDshTest.describe;
+const dshDescribe = (title: string, body: () => void) => baseDescribe(title, { platforms: ['web'] }, body);
+export const dshTest = Object.assign(baseDshTest, { describe: dshDescribe });
 
 async function settle(milliseconds: number) {
   await new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -143,6 +147,19 @@ export async function saveToolEvidence(
     JSON.stringify({ requests: mock.requests, title: await browser.title(), screenshot, accessibility }, null, 2),
     'utf8',
   );
+}
+
+export async function networkLogSize(): Promise<number> {
+  try {
+    return (await stat(resolve('.e2e/network.jsonl'))).size;
+  } catch {
+    return 0;
+  }
+}
+
+export async function networkLogSince(offset: number): Promise<string> {
+  const content = await readFile(resolve('.e2e/network.jsonl'), 'utf8');
+  return Buffer.from(content, 'utf8').subarray(offset).toString('utf8');
 }
 
 export async function saveSettingsEvidence(

@@ -5,12 +5,10 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CommitParser, type CommitNote } from 'conventional-commits-parser';
 import semver, { type SemVer } from 'semver';
-import { SECRET_PARAM_SOURCE } from '../e2e/lib/redaction-rules.ts';
+import { SECRET_PARAM_SOURCE } from './redaction-rules.ts';
 
 const COMPARE_BASE = 'https://github.com/qikairo7/dsh-reach/compare';
-const COMPILED = import.meta.url.endsWith('.js');
-const SCRIPT_EXT = COMPILED ? '.js' : '.ts';
-const NODE_COMMAND = COMPILED ? 'node' : 'node --import tsx';
+const NODE_COMMAND = 'node';
 export const BUCKET_ORDER = ['新增功能', '体验优化', '问题修复', '其他变更'];
 export const TYPE_TO_BUCKET = new Map([
   ['功能', '新增功能'],
@@ -167,7 +165,7 @@ export function validateCommit(message: unknown, { titleOnly = false }: { titleO
 
 function fail(message: string): never {
   process.stderr.write(
-    `${message}\n用法：${NODE_COMMAND} scripts/release-notes${SCRIPT_EXT} <上一个tag|-> <提交sha> [当前版本]\n      ${NODE_COMMAND} scripts/release-notes${SCRIPT_EXT} generate <上一个tag|-> <提交sha> <当前版本> <输出目录>\n`,
+    `${message}\n用法：${NODE_COMMAND} scripts/release-notes.ts <上一个tag|-> <提交sha> [当前版本]\n      ${NODE_COMMAND} scripts/release-notes.ts generate <上一个tag|-> <提交sha> <当前版本> <输出目录>\n`,
   );
   process.exit(2);
 }

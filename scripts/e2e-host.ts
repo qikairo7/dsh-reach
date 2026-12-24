@@ -11,9 +11,8 @@ export type IsolatedHost = {
 };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const compiled = import.meta.url.endsWith('.js');
-const scriptExtension = compiled ? '.js' : '.ts';
-const runtimeArgs = compiled ? [] : ['--import', import.meta.resolve('tsx')];
+const runtimeArgs: string[] = [];
+const scriptExtension = '.ts';
 const outputDir = join(root, '.e2e');
 const logDir = join(outputDir, 'logs');
 
@@ -45,6 +44,29 @@ export async function startIsolatedHost(): Promise<IsolatedHost> {
   const publicSessionPath = join(outputDir, 'dsh-session.json');
   rmSync(publicSessionPath, { force: true });
   const stop = async (): Promise<void> => {
+    const covDir = process.env.DSH_E2E_COV_DIR;
+    if (covDir !== undefined) {
+      const urlsFile = join(covDir, 'probe-urls.txt');
+      if (existsSync(urlsFile)) {
+        const urls = readFileSync(urlsFile, 'utf8')
+          .split(/\r?\n/u)
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith('http://127.0.0.1:'));
+        await Promise.allSettled(
+          urls.map(async (url) => {
+            const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+            if (response.ok) {
+              const payload = (await response.json()) as { file?: unknown };
+              if (typeof payload.file === 'string') {
+                const deadline = Date.now() + 5_000;
+                while (!existsSync(payload.file) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+              }
+            }
+          }),
+        );
+        rmSync(urlsFile, { force: true });
+      }
+    }
     const teardownExit = runVerify(['--teardown', sessionPath], 'host-teardown.log');
     if (teardownExit !== 0) {
       throw new Error(`isolated host cleanup failed; see ${join(logDir, 'host-teardown.log')}`);

@@ -15,7 +15,6 @@ import { fingerprintCredential } from './quotaIdentity.ts';
 import { quotaCacheVersion, slotQuotaCacheKey } from './quotaStore.ts';
 import { isRecord, type HealthProviders, type HealthSettings, type ProviderProbe } from './probe.ts';
 import { providerSettings } from './settings.ts';
-import { issueTavilyConfirmation, parseTavilyConfirmationSlot, TAVILY_CONFIRMATION_PATH } from './tavilyConfirmation.ts';
 import { sendJSON, trustCheck, untrusted, type RouteRequest, type RouteResponse, type TrustCheck } from './trust.ts';
 
 const MAX_REQUEST_BODY_BYTES = 8_192;
@@ -250,7 +249,6 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
     const trust = trustCheck(webCtx);
     const quotaReadings = new Map<string, QuotaReading>();
     const quotasLimit = tokenBucket(now);
-    const confirmationLimit = tokenBucket(now);
     const disposers = [
       webCtx.webServer.register({
         kind: 'exact',
@@ -356,34 +354,6 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
             sendJSON(res, 200, { ok: true, providers: values });
           } catch (error) {
             sendJSON(res, 200, failurePayload(error));
-          }
-        },
-      }),
-      webCtx.webServer.register({
-        kind: 'exact',
-        path: TAVILY_CONFIRMATION_PATH,
-        async handler(req, res) {
-          if (rateLimited(confirmationLimit, res)) return;
-          if (!allowPost(req, res, trust)) return;
-          let payload: unknown;
-          try {
-            payload = await readJSON(req);
-          } catch (error) {
-            sendJSON(res, 400, { ok: false, code: 'bad-request', message: String(error instanceof Error ? error.message : error) });
-            return;
-          }
-          const record = isRecord(payload) ? payload : undefined;
-          const validPayload = record !== undefined && Object.keys(record).length === 1 && Object.hasOwn(record, 'slot');
-          const slot = parseTavilyConfirmationSlot(validPayload ? record.slot : undefined);
-          if (!validPayload || slot === null) {
-            sendJSON(res, 200, { ok: true, confirmed: false, token: '' });
-            return;
-          }
-          try {
-            const result = await issueTavilyConfirmation({ resolveDetailed: resolveKey.resolveDetailed, settings, slot });
-            sendJSON(res, 200, { ok: true, confirmed: result.confirmed, token: result.token });
-          } catch {
-            sendJSON(res, 200, { ok: true, confirmed: false, token: '' });
           }
         },
       }),

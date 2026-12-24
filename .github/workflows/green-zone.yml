@@ -1,0 +1,112 @@
+name: green-zone
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: PR number to evaluate
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: read
+
+concurrency:
+  group: green-zone-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: true
+
+jobs:
+  green-zone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Classify pull request risk zone
+        id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/pulls/$PR_NUMBER" > /tmp/pr.json
+          PR_STATE=$(node -e 'const p=require("/tmp/pr.json"); console.log(p.state)');
+          PR_DRAFT=$(node -e 'const p=require("/tmp/pr.json"); console.log(String(p.draft))');
+          BASE_REF=$(node -e 'const p=require("/tmp/pr.json"); console.log(p.base.ref)');
+          HEAD_REPO=$(node -e 'const p=require("/tmp/pr.json"); console.log(p.head.repo.full_name)');
+          HEAD_SHA=$(node -e 'const p=require("/tmp/pr.json"); console.log(p.head.sha)');
+          echo "pr_state=$PR_STATE" >> "$GITHUB_OUTPUT"
+          echo "pr_draft=$PR_DRAFT" >> "$GITHUB_OUTPUT"
+          echo "base_ref=$BASE_REF" >> "$GITHUB_OUTPUT"
+          echo "head_repo=$HEAD_REPO" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --jq '.[].filename' | node -e 'let s=""; process.stdin.on("data", c => s += c); process.stdin.on("end", () => { require("fs").writeFileSync("/tmp/pr-files.json", JSON.stringify(s.split(/\r?\n/).filter(Boolean))); });'
+          node scripts/green-zone.ts /tmp/pr-files.json > /tmp/decision.json
+          node -e 'const d = require("/tmp/decision.json"); console.log(d.reason); for (const p of d.redLinePaths) console.log("  red-line:", p); require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `eligible=${d.eligible}\n`);'
+
+      - name: Gate and enable auto-merge for green-zone PR
+        if: steps.classify.outputs.eligible == 'true' && steps.classify.outputs.pr_state == 'open' && steps.classify.outputs.pr_draft == 'false' && steps.classify.outputs.base_ref == 'main' && steps.classify.outputs.head_repo == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          HEAD_SHA: ${{ steps.classify.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date +%s) + 840 ))
+          while true; do
+            now=$(date +%s)
+            if [ "$now" -gt "$deadline" ]; then
+              echo "Timed out waiting for required checks on $HEAD_SHA"
+              exit 1
+            fi
+            runs=$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100")
+            status=$(RUNS_JSON="$runs" node -e '
+              const data = JSON.parse(process.env.RUNS_JSON);
+              const runs = data.check_runs || [];
+              const latestBy = (pred) => {
+                const list = runs.filter(pred).sort((a, b) => b.id - a.id);
+                return list[0];
+              };
+              const check = latestBy(r => r.name === "check");
+              const agent = latestBy(r => r.name === "agent-e2e");
+              const codeql = runs.find(r => r.name === "CodeQL" && r.app && r.app.id === 57789);
+              if (!check || !agent || !codeql) { console.log("pending"); process.exit(0); }
+              if ([check, agent, codeql].some(r => r.status !== "completed")) { console.log("pending"); process.exit(0); }
+              if ([check, agent, codeql].some(r => r.conclusion !== "success")) { console.log("failed"); process.exit(0); }
+              console.log("green");
+            ')
+            if [ "$status" = "failed" ]; then
+              echo "Required checks failed on $HEAD_SHA"
+              exit 1
+            fi
+            if [ "$status" = "green" ]; then
+              annotations=$(gh api "repos/$REPO/check-runs/$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --jq '[.check_runs[] | select(.name == "CodeQL" and .app.id == 57789)] | sort_by(.id) | last | .id')/annotations?per_page=100" --jq 'length')
+              if [ "$annotations" != "0" ]; then
+                echo "CodeQL annotations present on $HEAD_SHA ($annotations)"
+                exit 1
+              fi
+              merge_state=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.mergeable_state')
+              if [ "$merge_state" = "behind" ]; then
+                echo "Branch is behind main; updating branch before enabling auto-merge"
+                if gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/update-branch" -f expected_head_sha="$HEAD_SHA" >/dev/null 2>&1; then
+                  sleep 10
+                  HEAD_SHA=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.head.sha')
+                fi
+                continue
+              fi
+              break
+            fi
+            sleep 15
+          done
+          gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --auto
+          echo "Auto-merge enabled for green-zone PR #$PR_NUMBER after deterministic checks passed."

@@ -17,6 +17,8 @@ import {
   type OperatorKind,
 } from './shared.ts';
 
+export const FIRECRAWL_OFFICIAL_BASE_URL = 'https://api.firecrawl.dev';
+
 export const FIRECRAWL_PROVIDER_ID = 'firecrawl';
 
 export interface FirecrawlRouterSettings {
@@ -84,6 +86,11 @@ export class FirecrawlProvider {
     this.settings = settings;
   }
 
+  private accountApiKey(): string | undefined {
+    const baseURL = this.settings().firecrawl.baseURL.replace(/\/+$/u, '');
+    return baseURL === FIRECRAWL_OFFICIAL_BASE_URL ? this.apiKey : undefined;
+  }
+
   get id() {
     return FIRECRAWL_PROVIDER_ID;
   }
@@ -132,9 +139,9 @@ export class FirecrawlProvider {
       provider: 'Firecrawl',
       networkMode: config.networkMode,
       operation: 'search',
-      anonymous: this.apiKey === undefined,
+      anonymous: this.accountApiKey() === undefined,
       url: joinURL(config.baseURL, '/v2/search'),
-      request: { method: 'POST', headers: jsonHeaders(this.apiKey), body, signal },
+      request: { method: 'POST', headers: jsonHeaders(this.accountApiKey()), body, signal },
       map: (data) => {
         let result: WebSearchResult;
         try {
@@ -157,11 +164,11 @@ export class FirecrawlProvider {
       networkMode: config.networkMode,
       operation: 'fetch',
       isFetch: true,
-      anonymous: this.apiKey === undefined,
+      anonymous: this.accountApiKey() === undefined,
       url: joinURL(config.baseURL, '/v2/scrape'),
       request: {
         method: 'POST',
-        headers: jsonHeaders(this.apiKey),
+        headers: jsonHeaders(this.accountApiKey()),
         body: {
           url: request.url,
           formats: ['markdown'],

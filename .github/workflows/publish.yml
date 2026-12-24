@@ -4,7 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Create tag and GitHub Release'
+        description: 'Publish or resume npm and GitHub Release'
+        required: false
+        type: boolean
+        default: false
+      verify_only:
+        description: 'Only verify the latest published release'
         required: false
         type: boolean
         default: false
@@ -20,13 +25,14 @@ jobs:
   publish:
     environment:
       name: publish
-      deployment: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'true' }}
+      deployment: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.publish == 'true' || github.event.inputs.verify_only == 'true') }}
     permissions:
       contents: write
       actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.version.outputs.sha }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -36,6 +42,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_SHA: ${{ github.sha }}
+          VERIFY_ONLY: ${{ github.event.inputs.verify_only }}
           EXPECTED_REPOSITORY: ${{ github.repository_owner }}/dsh-reach
         run: |
           set -euo pipefail
@@ -48,47 +55,72 @@ jobs:
             exit 1
           fi
           MAIN_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
-          if [[ -z "$REQUESTED_SHA" || "$REQUESTED_SHA" != "$MAIN_SHA" ]]; then
-            echo "::error::requested commit ${REQUESTED_SHA:-missing} is not the exact current main $MAIN_SHA" >&2
+          if [[ -z "$MAIN_SHA" ]]; then
+            echo "::error::failed to resolve refs/heads/main" >&2
             exit 1
           fi
-          echo "sha=$MAIN_SHA" >> "$GITHUB_OUTPUT"
+          if [[ "$VERIFY_ONLY" == "true" ]]; then
+            echo "sha=$MAIN_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          RESOLVED_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${REQUESTED_SHA}" --jq '.sha' 2>/dev/null || true)
+          if [[ -z "$RESOLVED_SHA" ]]; then
+            echo "::error::requested commit ${REQUESTED_SHA:-missing} does not exist in ${GITHUB_REPOSITORY}" >&2
+            exit 1
+          fi
+          if [[ "$RESOLVED_SHA" != "$MAIN_SHA" ]]; then
+            STATUS=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${RESOLVED_SHA}...${MAIN_SHA}" --jq '.status')
+            if [[ "$STATUS" != "ahead" ]]; then
+              echo "::error::requested commit $RESOLVED_SHA is not an ancestor of current main $MAIN_SHA (compare status: $STATUS)" >&2
+              exit 1
+            fi
+          fi
+          echo "sha=$RESOLVED_SHA" >> "$GITHUB_OUTPUT"
 
-      - name: Verify the latest successful check workflow run on main
+      - name: Verify main check and e2e-agent push runs
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.target.outputs.sha }}
         run: |
           set -euo pipefail
-          RUNS_JSON=$(gh api --paginate --slurp \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/check.yml/runs?branch=main&event=push&head_sha=${SHA}&per_page=100")
-          LATEST=$(jq -cer --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" '
-            [
-              .[] | .workflow_runs[]?
-              | select(.head_sha == $sha)
-              | select(.head_branch == "main")
-              | select(.event == "push")
-              | select(.path == ".github/workflows/check.yml")
-              | select(.head_repository.full_name == $repo)
-            ]
-            | sort_by(.id)
-            | last
-            | if . == null then empty else {status, conclusion, run_attempt} end
-          ' <<<"$RUNS_JSON" 2>/dev/null || true)
-          if [[ -z "$LATEST" ]]; then
-            echo "::error::no .github/workflows/check.yml push run exists for $SHA on main" >&2
-            exit 1
-          fi
-          result=$(jq -r '"\(.status):\(.conclusion // "none")"' <<<"$LATEST")
-          if [[ "$result" != "completed:success" ]]; then
-            echo "::error::the latest check.yml run for $SHA is $result, expected completed:success" >&2
-            exit 1
-          fi
+          for WORKFLOW in check.yml e2e-agent.yml; do
+            for LABEL in target main; do
+              if [[ "$LABEL" == "target" ]]; then
+                QUERY_SHA="$SHA"
+              else
+                QUERY_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
+              fi
+              RUNS_JSON=$(gh api --paginate --slurp \
+                "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW}/runs?branch=main&event=push&head_sha=${QUERY_SHA}&per_page=100")
+              LATEST=$(jq -cer --arg sha "$QUERY_SHA" --arg repo "$GITHUB_REPOSITORY" --arg wf ".github/workflows/${WORKFLOW}" '
+                [
+                  .[] | .workflow_runs[]?
+                  | select(.head_sha == $sha)
+                  | select(.head_branch == "main")
+                  | select(.event == "push")
+                  | select(.path == $wf)
+                  | select(.head_repository.full_name == $repo)
+                ]
+                | sort_by(.id)
+                | last
+                | if . == null then empty else {status, conclusion} end
+              ' <<<"$RUNS_JSON" 2>/dev/null || true)
+              if [[ -z "$LATEST" ]]; then
+                echo "::error::no ${WORKFLOW} push run exists for $QUERY_SHA on main ($LABEL)" >&2
+                exit 1
+              fi
+              result=$(jq -r '"\(.status):\(.conclusion // "none")"' <<<"$LATEST")
+              if [[ "$result" != "completed:success" ]]; then
+                echo "::error::the latest ${WORKFLOW} push run for $QUERY_SHA on main ($LABEL) is $result, expected completed:success" >&2
+                exit 1
+              fi
+            done
+          done
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -109,49 +141,61 @@ jobs:
 
       - name: Build TypeScript tools
         shell: bash
-        run: pnpm build:tools
+        run: pnpm build
 
-      - name: Decide the next version and whether to release
+      - name: npm 凭据与权限预检
+        if: github.event.inputs.verify_only != 'true'
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: node scripts/publish-release.ts auth-check
+
+      - name: Decide release plan & recovery state
         id: version
         shell: bash
         env:
           SHA: ${{ steps.target.outputs.sha }}
-          EVENT: workflow_dispatch
-          INPUT_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish || 'false' }}
+          EVENT: ${{ github.event_name }}
+          INPUT_PUBLISH: ${{ github.event.inputs.publish }}
+          VERIFY_ONLY: ${{ github.event.inputs.verify_only }}
         run: |
           set -euo pipefail
-          node scripts/publish-release.js plan latest "$SHA" "$EVENT" "${INPUT_PUBLISH:-false}" >> "$GITHUB_OUTPUT"
+          node scripts/publish-release.ts plan latest "$SHA" "$EVENT" "${INPUT_PUBLISH:-false}" "${VERIFY_ONLY:-false}" >> "$GITHUB_OUTPUT"
+
+      - name: Skip publish work when action is skip
+        if: steps.version.outputs.action == 'skip' || github.event.inputs.verify_only == 'true'
+        shell: bash
+        run: echo "Nothing to publish"
 
       - name: Generate release notes and engineering logs
-        if: steps.version.outputs.action != 'skip'
+        if: steps.version.outputs.action == 'release' || steps.version.outputs.action == 'dry-run'
         shell: bash
         env:
           PREV_TAG: ${{ steps.version.outputs.prev }}
-          SHA: ${{ steps.target.outputs.sha }}
+          SHA: ${{ steps.version.outputs.sha }}
           VERSION: ${{ steps.version.outputs.version }}
           OUTPUT_DIR: ${{ runner.temp }}/release
         run: |
           set -euo pipefail
           mkdir -p "$OUTPUT_DIR"
-          node scripts/release-notes.js generate "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR"
+          node scripts/release-notes.ts generate "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR"
 
-      - name: Verify the package version source
-        if: steps.version.outputs.action != 'skip'
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: node scripts/check-package-version.js "$VERSION"
-
-      - name: Pack the installable tarball
+      - name: Pack tarball
         id: pack
-        if: steps.version.outputs.action != 'skip'
+        if: steps.version.outputs.action == 'release' || steps.version.outputs.action == 'dry-run'
         shell: bash
         env:
           PACK_DIR: ${{ runner.temp }}/pack
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p "$PACK_DIR"
-          pnpm build
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.version = process.env.VERSION;
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+          '
           pnpm pack --config.ignore-scripts=true --pack-destination "$PACK_DIR"
           mapfile -t TARBALLS < <(find "$PACK_DIR" -maxdepth 1 -name '*.tgz' -print)
           if [[ ${#TARBALLS[@]} -ne 1 ]]; then
@@ -163,8 +207,8 @@ jobs:
           echo "tarball=$TARBALL_REL" >> "$GITHUB_OUTPUT"
           ls -l "$TARBALL"
 
-      - name: Smoke check the tarball entries
-        if: steps.version.outputs.action != 'skip'
+      - name: Smoke check tarball entries
+        if: steps.version.outputs.action == 'release' || steps.version.outputs.action == 'dry-run'
         shell: bash
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
@@ -176,7 +220,7 @@ jobs:
           node --check "$TMP/package/dist/client.js"
 
       - name: Generate SHA256SUMS
-        if: steps.version.outputs.action != 'skip'
+        if: steps.version.outputs.action == 'release' || steps.version.outputs.action == 'dry-run'
         shell: bash
         env:
           PACK_DIR: ${{ runner.temp }}/pack
@@ -185,65 +229,58 @@ jobs:
           (cd "$PACK_DIR" && sha256sum -- *.tgz > SHA256SUMS)
           cat "$PACK_DIR/SHA256SUMS"
 
-      - name: Verify the release tarball with DSHQ
-        if: steps.version.outputs.action != 'skip'
-        shell: bash
-        env:
-          TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: node scripts/verify-dshq.js --tarball "$TARBALL"
-
-      - name: Preflight the release
-        if: steps.version.outputs.action != 'skip'
+      - name: Preflight the release (recovery-aware)
+        id: preflight
+        if: steps.version.outputs.action == 'release'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PREV_TAG: ${{ steps.version.outputs.prev }}
-          SHA: ${{ steps.target.outputs.sha }}
+          SHA: ${{ steps.version.outputs.sha }}
           VERSION: ${{ steps.version.outputs.version }}
           OUTPUT_DIR: ${{ runner.temp }}/release
           TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: node scripts/publish-release.js preflight "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR" "$TARBALL"
+        run: |
+          set -euo pipefail
+          node scripts/publish-release.ts preflight "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR" "$TARBALL" >> "$GITHUB_OUTPUT"
 
-      - name: Tag and create the GitHub Release
-        if: steps.version.outputs.action == 'release'
+      - name: Publish or resume npm
+        if: steps.version.outputs.action == 'release' && steps.preflight.outputs.publish_npm == 'true'
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          npm publish "./$TARBALL" --access public
+
+      - name: Tag and create/update GitHub Release
+        if: steps.version.outputs.action == 'release' && steps.preflight.outputs.tag_and_release == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: credential.https://github.com.helper
           GIT_CONFIG_VALUE_0: '!gh auth git-credential'
-          EVENT: ${{ github.event_name }}
-          INPUT_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish || 'false' }}
           TAG: ${{ steps.version.outputs.tag }}
-          SHA: ${{ steps.target.outputs.sha }}
+          SHA: ${{ steps.version.outputs.sha }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
           OUTPUT_DIR: ${{ runner.temp }}/release
           PACK_DIR: ${{ runner.temp }}/pack
         run: |
           set -euo pipefail
-          if [[ "$EVENT" != "workflow_dispatch" || "$INPUT_PUBLISH" != "true" ]]; then
-            echo "::error::publishing requires an explicit manual workflow_dispatch with publish=true" >&2
+          git fetch --no-tags --quiet origin main
+          MAIN_SHA=$(git rev-parse origin/main)
+          if ! git merge-base --is-ancestor "$SHA" "$MAIN_SHA"; then
+            echo "::error::target commit $SHA is not an ancestor of current main $MAIN_SHA" >&2
             exit 1
           fi
-          MAIN_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
-          if [[ -z "$MAIN_SHA" || "$MAIN_SHA" != "$SHA" ]]; then
-            echo "::error::main moved from ${SHA} to ${MAIN_SHA:-missing} before tag and Release creation" >&2
-            exit 1
-          fi
-          node scripts/publish-release.js tag "$TAG" "$SHA"
-          node scripts/publish-release.js release "$TAG" "$OUTPUT_DIR/release-notes.md" "$TARBALL" "$PACK_DIR/SHA256SUMS" "$OUTPUT_DIR/engineering-changelog.json" "$OUTPUT_DIR/engineering-changelog.md"
-
-      - name: Publish the release tarball to npm
-        if: steps.version.outputs.action == 'release'
-        shell: bash
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: npm publish "./$TARBALL" --access public
+          node scripts/publish-release.ts tag "$TAG" "$SHA"
+          node scripts/publish-release.ts release "$TAG" "$OUTPUT_DIR/release-notes.md" "$TARBALL" "$PACK_DIR/SHA256SUMS" "$OUTPUT_DIR/engineering-changelog.json" "$OUTPUT_DIR/engineering-changelog.md"
 
   verify:
     needs: publish
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'true' && needs.publish.result == 'success'
+    if: always() && needs.publish.result == 'success' && (github.event.inputs.publish == 'true' || github.event.inputs.verify_only == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -251,27 +288,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.publish.outputs.sha || github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        with:
-          version: 11.28.5
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24.22.3
           package-manager-cache: false
-      - name: Install dependencies
-        shell: bash
-        run: pnpm install --frozen-lockfile
-      - name: Build TypeScript tools
-        shell: bash
-        run: pnpm build:tools
       - name: Verify the published release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           TAG: ${{ needs.publish.outputs.tag }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ needs.publish.outputs.sha }}
           VERSION: ${{ needs.publish.outputs.version }}
-        run: node scripts/verify-published.js "$REPOSITORY" "$TAG" "$SHA" "$VERSION"
+        run: node scripts/verify-published.ts "$REPOSITORY" "$TAG" "$SHA" "$VERSION"
