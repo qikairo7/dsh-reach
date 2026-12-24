@@ -43,6 +43,7 @@ jobs:
       - name: Run E2E with coverage gate
         env:
           CI: 'true'
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
           TYPESAFE_AI_API_KEY: ${{ secrets.TYPESAFE_AI_API_KEY }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           EVENT_NAME: ${{ github.event_name }}

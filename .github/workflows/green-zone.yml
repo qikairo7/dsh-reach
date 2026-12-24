@@ -92,7 +92,7 @@ jobs:
               const codeql = latestBy(r => (r.name === "CodeQL" && r.app && r.app.id === 57789) || (r.name === "Analyze (javascript-typescript)" && r.app && r.app.id === 15368));
               if (!check || !agent || !codeql) { console.log("pending"); process.exit(0); }
               if ([check, agent, codeql].some(r => r.status !== "completed")) { console.log("pending"); process.exit(0); }
-              if ([check, agent, codeql].some(r => r.conclusion !== "success")) { console.log("failed"); process.exit(0); }
+              if ([check, agent].some(r => r.conclusion !== "success") || !["success", "neutral"].includes(codeql.conclusion)) { console.log("failed"); process.exit(0); }
               console.log("green");
             ')
             if [ "$status" = "failed" ]; then

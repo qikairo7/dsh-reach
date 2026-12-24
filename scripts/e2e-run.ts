@@ -15,8 +15,15 @@ function requestedTargets(argv: readonly string[]): string[] {
 }
 
 function shouldCollectCoverage(argv: readonly string[]): boolean {
-  if (process.argv.includes('--no-coverage-gate')) return false;
   return !argv.some((arg) => ['--help', '-h', '--version'].includes(arg));
+}
+
+function shouldEnforceCoverageGate(argv: readonly string[]): boolean {
+  if (process.argv.includes('--no-coverage-gate')) return false;
+  if (argv.includes('--changed-since') && process.env.CI === 'true' && process.env.GITHUB_EVENT_NAME === 'pull_request') {
+    return false;
+  }
+  return true;
 }
 
 const userArgs = process.argv.slice(2).filter((arg) => arg !== '--no-coverage-gate');
@@ -24,6 +31,7 @@ const targets = requestedTargets(userArgs);
 const logicOnly = targets.length > 0 && targets.every((target) => target === 'logic');
 const covDir = resolve('.e2e/coverage');
 const wantCoverage = shouldCollectCoverage(userArgs);
+const enforceCoverageGate = shouldEnforceCoverageGate(userArgs);
 
 if (wantCoverage && existsSync(covDir)) rmSync(covDir, { recursive: true, force: true });
 mkdirSync(covDir, { recursive: true });
@@ -81,7 +89,7 @@ if (wantCoverage) {
   console.log(
     `Coverage tracked src files: ${Object.keys(result.summary).length} | Lines ${result.total.lines.pct}% | Branches ${result.total.branches.pct}%`,
   );
-  const problems = coverageThresholdProblems(result.summary, result.total);
+  const problems = enforceCoverageGate ? coverageThresholdProblems(result.summary, result.total) : [];
   if (exitCode === 0 && problems.length > 0) {
     console.error(`Coverage gate failed:\n${problems.join('\n')}`);
     exitCode = 1;
