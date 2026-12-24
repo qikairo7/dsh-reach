@@ -2,7 +2,7 @@ name: green-zone
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, closed]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -63,7 +63,7 @@ jobs:
           node -e 'const d = require("/tmp/decision.json"); console.log(d.reason); for (const p of d.redLinePaths) console.log("  red-line:", p); require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `eligible=${d.eligible}\n`);'
 
       - name: Gate and enable auto-merge for green-zone PR
-        if: steps.classify.outputs.eligible == 'true' && steps.classify.outputs.pr_state == 'open' && steps.classify.outputs.pr_draft == 'false' && steps.classify.outputs.base_ref == 'main' && steps.classify.outputs.head_repo == github.repository
+        if: steps.classify.outputs.pr_state == 'open' && steps.classify.outputs.eligible == 'true' && steps.classify.outputs.pr_draft == 'false' && steps.classify.outputs.base_ref == 'main' && steps.classify.outputs.head_repo == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -117,4 +117,26 @@ jobs:
               exit 0
             fi
             sleep 15
+          done
+
+      - name: Trigger main checks after bot auto-merge
+        if: github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sleep 15
+          main_sha=$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')
+          if [ "$main_sha" != "$MERGE_SHA" ]; then
+            echo "main has moved past $MERGE_SHA; skipping redundant dispatch"
+            exit 0
+          fi
+          for workflow in check.yml e2e-agent.yml; do
+            push_count=$(gh api "repos/$REPO/actions/workflows/$workflow/runs?branch=main&event=push&head_sha=$MERGE_SHA&per_page=10" --jq '.workflow_runs | length')
+            if [ "$push_count" = "0" ]; then
+              echo "$workflow did not receive a push event for $MERGE_SHA; dispatching full workflow on main"
+              gh workflow run "$workflow" --repo "$REPO" --ref main
+            fi
           done

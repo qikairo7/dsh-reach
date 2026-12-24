@@ -77,7 +77,7 @@ jobs:
           fi
           echo "sha=$RESOLVED_SHA" >> "$GITHUB_OUTPUT"
 
-      - name: Verify main check and e2e-agent push runs
+      - name: Verify main check and e2e-agent runs
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -92,13 +92,13 @@ jobs:
                 QUERY_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
               fi
               RUNS_JSON=$(gh api --paginate --slurp \
-                "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW}/runs?branch=main&event=push&head_sha=${QUERY_SHA}&per_page=100")
+                "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW}/runs?branch=main&head_sha=${QUERY_SHA}&per_page=100")
               LATEST=$(jq -cer --arg sha "$QUERY_SHA" --arg repo "$GITHUB_REPOSITORY" --arg wf ".github/workflows/${WORKFLOW}" '
                 [
                   .[] | .workflow_runs[]?
                   | select(.head_sha == $sha)
                   | select(.head_branch == "main")
-                  | select(.event == "push")
+                  | select(.event == "push" or .event == "workflow_dispatch")
                   | select(.path == $wf)
                   | select(.head_repository.full_name == $repo)
                 ]
@@ -107,12 +107,12 @@ jobs:
                 | if . == null then empty else {status, conclusion} end
               ' <<<"$RUNS_JSON" 2>/dev/null || true)
               if [[ -z "$LATEST" ]]; then
-                echo "::error::no ${WORKFLOW} push run exists for $QUERY_SHA on main ($LABEL)" >&2
+                echo "::error::no ${WORKFLOW} run exists for $QUERY_SHA on main ($LABEL)" >&2
                 exit 1
               fi
               result=$(jq -r '"\(.status):\(.conclusion // "none")"' <<<"$LATEST")
               if [[ "$result" != "completed:success" ]]; then
-                echo "::error::the latest ${WORKFLOW} push run for $QUERY_SHA on main ($LABEL) is $result, expected completed:success" >&2
+                echo "::error::the latest ${WORKFLOW} run for $QUERY_SHA on main ($LABEL) is $result, expected completed:success" >&2
                 exit 1
               fi
             done
