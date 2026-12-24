@@ -342,13 +342,18 @@ console.log(JSON.stringify({ sentinel }));
         await writeFile(join(fixture, 'scripts/check-pass.ts'), "console.log('passed 1 / failed 0 / skipped 0');\n");
         await writeFile(join(fixture, 'scripts/check-zero.ts'), "console.log('passed 0 / failed 0 / skipped 0');\n");
         await writeFile(join(fixture, CONTRACT_ROOT, 'check-skip.ts'), "console.log('passed 0 / failed 0 / skipped 1');\n");
+        await writeFile(join(fixture, 'scripts/check-crash.ts'), "console.error('synthetic crash without tally');\nprocess.exit(2);\n");
         const { runGates } = await import(pathToFileURL(join(fixture, 'scripts/helpers/run-gates.ts')).href);
         const outcome = await runGates(process.env);
-        assert.equal(outcome.count, 4);
+        assert.equal(outcome.count, 5);
         assert.equal(outcome.passed, 1);
         assert.equal(outcome.skipped, 1);
-        assert.deepEqual(outcome.failures, ['check-fail.ts: exit 1, 3 failed', 'check-zero.ts: exit 0, zero executed']);
-        return 'real runner preserves exit with failure count, rejects zero execution and preserves all-skip';
+        assert.deepEqual(outcome.failures, [
+          'check-crash.ts: exit 2, missing tally',
+          'check-fail.ts: exit 1, 3 failed',
+          'check-zero.ts: exit 0, zero executed',
+        ]);
+        return 'real runner rejects crash without tally, exit with failure count and zero execution while preserving all-skip';
       } finally {
         await rm(fixture, { recursive: true, force: true });
       }

@@ -2,9 +2,6 @@ import { computeLineStarts } from 'typescript/ast/scanner';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, posix, relative, resolve } from 'node:path';
 
-const VERIFY_SKILL = '.agents/skills/dsh-reach-verify/SKILL.md';
-const VERIFY_REFERENCES = new Set(['oracles.md', 'formal-verification.md', 'evidence.md']);
-
 export interface GateSource {
   file: string;
   text: string;
@@ -55,22 +52,7 @@ export interface RecordingFetchResult<T> {
   value: T;
 }
 
-export const PUBLIC_AGENT_SKILLS = Object.freeze([
-  '.agents/skills/dsh-reach-development/SKILL.md',
-  '.agents/skills/dsh-reach-ui/SKILL.md',
-  '.agents/skills/dsh-reach-acceptance/SKILL.md',
-  '.agents/skills/dsh-reach-release/SKILL.md',
-  '.agents/skills/dsh-reach-docs/SKILL.md',
-  '.agents/skills/dsh-reach-prose/SKILL.md',
-  '.agents/skills/dsh-reach-simplify/SKILL.md',
-  '.agents/skills/dsh-reach-agent-experience/SKILL.md',
-  '.agents/skills/dsh-reach-explore/SKILL.md',
-  '.agents/skills/dsh-reach-dependencies/SKILL.md',
-  '.agents/skills/dsh-reach-architect/SKILL.md',
-  '.agents/skills/dsh-reach-impact/SKILL.md',
-  '.agents/skills/dsh-reach-ael/SKILL.md',
-  VERIFY_SKILL,
-]);
+export const PUBLIC_AGENT_SKILLS: readonly string[] = Object.freeze([]);
 
 function normalizeAgentPath(raw: string): string {
   let path = String(raw)
@@ -87,7 +69,7 @@ export function isPublicAgentFile(raw: string): boolean {
     const prefix = `${posix.dirname(skill)}/references/`;
     if (!path.startsWith(prefix)) continue;
     const name = path.slice(prefix.length);
-    return skill === VERIFY_SKILL ? VERIFY_REFERENCES.has(name) : /^[a-z0-9-]+\.md$/u.test(name);
+    return /^[a-z0-9-]+\.md$/u.test(name);
   }
   return false;
 }

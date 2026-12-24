@@ -5,7 +5,7 @@
 ## 从需求到 PR
 
 1. 先查工作树、[业务术语](GLOSSARY.md)、[关键流程](CORE-FLOWS.md)和代码地图，再读受影响源码。复杂功能写一页短设计，包含意图、公开入口、行为、边界、AEL 实体、费用与隐私影响、验证和回滚。
-2. 用 `grill-with-docs` 核对权威资料，用 `to-spec` 写成可判对错的结果，用 `to-tickets` 拆成独立 PR。实现前集中确认文案、组件、产品行为和技术取舍。
+2. 按 [.github/ISSUE_TEMPLATE/delivery.md](../.github/ISSUE_TEMPLATE/delivery.md) 写明目标、行为规格和可判对错的验收标准。实现前集中确认文案、组件、产品行为和技术取舍。
 3. 每张工单使用独立 worktree。先从公开入口复现，再做最小改动。第三方库或大版本迁移按库名和版本查 Context7 与 DeepWiki，回到同版源码核实。简单改动不注入全量文档。
 4. 新行为写入 `tests/*.e2e.ts`。`agent.act` 执行用户目标，`screen` 与浏览器断言核对结果。实现者不把自编单元测试当作功能正确的证明。
 5. 交付前跑完整检查和适用的运行验收。独立子代理审查 PR 设计、完整 diff 和运行证据，安全、费用、隐私、权限、CI 与发布另做专项核对。
@@ -13,7 +13,7 @@
 
 ## 本机准备
 
-开发验证需要 Node 24.8+ 或 22.22.3+、pnpm 和 DSH。插件本身的运行版本以 `package.json` 为准。
+开发验证需要 Node、pnpm 和 DSH。Node 与 pnpm 版本以 `package.json` 的 `engines` 与 `packageManager` 字段为准，宿主版本见 `engines.dsh`。
 
 ```bash
 pnpm install --frozen-lockfile

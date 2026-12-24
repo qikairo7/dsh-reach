@@ -21,16 +21,7 @@ credentials.local.*
 secrets.local.*
 *.jsonl
 
-!.agents/
-.agents/*
-!.agents/skills/
-.agents/skills/*
-!.agents/skills/dsh-reach-*/
-.agents/skills/dsh-reach-*/*
-!.agents/skills/dsh-reach-*/SKILL.md
-!.agents/skills/dsh-reach-*/references/
-.agents/skills/dsh-reach-*/references/*
-!.agents/skills/dsh-reach-*/references/*.md
+.agents/
 .codex/
 .codegraph/
 .codebase-memory/

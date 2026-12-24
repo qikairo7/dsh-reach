@@ -390,6 +390,36 @@ function visibleMarkdown(source: string): string {
   return source.replace(/<!--[\s\S]*?-->/gu, (comment) => comment.replace(/[^\n]/gu, ''));
 }
 
+function backtickTokens(source: string): Array<{ token: string; line: number }> {
+  const fenced = fencedLines(source);
+  const out: Array<{ token: string; line: number }> = [];
+  source.split(/\r?\n/u).forEach((line, index) => {
+    if (fenced.has(index + 1)) return;
+    for (const match of line.matchAll(/`([^`\s]+)`/gu)) out.push({ token: match[1], line: index + 1 });
+  });
+  return out;
+}
+
+function scriptRefProblems(source: string, exists: (file: string) => boolean): string[] {
+  const problems: string[] = [];
+  for (const { token, line } of backtickTokens(source)) {
+    if (!/^scripts\/[A-Za-z0-9_./-]+\.(?:mjs|ts|js)$/u.test(token)) continue;
+    if (exists(token)) continue;
+    if (token.endsWith('.js') && exists(token.slice(0, -3) + '.ts')) continue;
+    problems.push(`line ${line} references missing script ${token}`);
+  }
+  return problems;
+}
+
+function skillNameProblems(source: string, allowedNames: ReadonlySet<string>): string[] {
+  const problems: string[] = [];
+  for (const { token, line } of backtickTokens(source)) {
+    if (!/^dsh-reach-[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(token)) continue;
+    if (!allowedNames.has(token)) problems.push(`line ${line} mentions unknown skill name ${token}`);
+  }
+  return problems;
+}
+
 function relativeLinkFiles(source: string, file: string): Set<string> {
   const files = new Set<string>();
   for (const link of collectLinks(visibleMarkdown(source))) {
@@ -477,6 +507,30 @@ invariant('PACKAGE', () => {
 invariant('LINKS', () => {
   assert.ok(markdown.length > 0, 'no Markdown files to scan');
   report(checkLinks(markdown, existingPaths), 'every relative link must point at an existing file with a real anchor');
+});
+
+invariant('DOC_SCRIPT_REFS', () => {
+  assert.ok(markdown.length > 0, 'no Markdown files to scan');
+  const problems: string[] = [];
+  for (const file of markdown) {
+    const text = readText(file);
+    if (text === null) continue;
+    for (const problem of scriptRefProblems(text, (candidate) => existsSync(join(ROOT, candidate)))) {
+      problems.push(`${file}: ${problem}`);
+    }
+  }
+  report(problems, 'backtick scripts/ references in Markdown must point to existing scripts');
+});
+
+invariant('SKILL_NAME_REFS', () => {
+  const allowed = new Set(PUBLIC_AGENT_SKILLS.map((file) => posix.basename(posix.dirname(file))));
+  const problems: string[] = [];
+  for (const file of markdown) {
+    const text = readText(file);
+    if (text === null) continue;
+    for (const problem of skillNameProblems(text, allowed)) problems.push(`${file}: ${problem}`);
+  }
+  report(problems, 'backtick dsh-reach-* skill mentions in Markdown must match an approved skill');
 });
 
 invariant('README_PAIR', () => {
@@ -718,8 +772,7 @@ const CASES = [
   [
     'DOC_GUARD_BEHAVIOR',
     () => {
-      const skill = PUBLIC_AGENT_SKILLS.find((file) => file.endsWith('/SKILL.md'));
-      assert.ok(skill, 'public skill list has no SKILL.md entry');
+      const skill = '.agents/skills/dsh-reach-fixture/SKILL.md';
       const directory = posix.basename(posix.dirname(skill));
       const reference = `${posix.dirname(skill)}/references/guide.md`;
       const nested = `${posix.dirname(skill)}/references/deep/guide.md`;
@@ -758,8 +811,13 @@ const CASES = [
         /duplicate skill name/u,
       );
       assert.match(skillProblems([{ file: skill, text: null }]).join('\n'), /required skill entry is missing/u);
-      assert.equal(isPublicAgentFile(skill), true);
-      assert.equal(isPublicAgentFile(reference), true);
+      if (PUBLIC_AGENT_SKILLS.includes(skill)) {
+        assert.equal(isPublicAgentFile(skill), true);
+        assert.equal(isPublicAgentFile(reference), true);
+      } else {
+        assert.equal(isPublicAgentFile(skill), false);
+        assert.equal(isPublicAgentFile(reference), false);
+      }
       assert.equal(isPublicAgentFile(nested), false);
       assert.equal(isPublicAgentFile('.agents/workbench/private.md'), false);
       assert.deepEqual(
@@ -770,7 +828,7 @@ const CASES = [
         [skill, '[guide](references/guide.md)\n'],
         [reference, '[missing](missing.md)\n'],
       ]);
-      const existing = [...sources.keys()].filter((file) => isPublicAgentFile(file));
+      const existing = [...sources.keys()];
       const linkProblems = checkLinks([skill, reference], existing, (file) => sources.get(file) ?? null);
       assert.equal(linkProblems.length, 1);
       assert.ok(linkProblems[0].startsWith(`${reference}:1 `));
@@ -870,6 +928,22 @@ const CASES = [
         'docs/GUIDE.en.md',
       ]);
       return 'Chinese and English facts use separate templates; README language links are required in both directions and comments do not count; only explicit README.md, README.en.md and third-party notices survive package and locale-suffix checks';
+    },
+  ],
+  [
+    'DOC_REF_BEHAVIOR',
+    () => {
+      const fakeExists = (file: string) => file === 'scripts/verify.ts' || file === 'scripts/verify-live.ts';
+      assert.deepEqual(scriptRefProblems('Run `scripts/verify.ts` or `scripts/verify-live.ts`.', fakeExists), []);
+      assert.deepEqual(scriptRefProblems('Run `scripts/verify.js` built output.', fakeExists), []);
+      assert.equal(scriptRefProblems('See `scripts/legacy-check.mjs`.', fakeExists).length, 1);
+      assert.equal(scriptRefProblems('See `scripts/missing.ts`.', fakeExists).length, 1);
+      assert.deepEqual(scriptRefProblems('```\n`scripts/inside-fence.mjs`\n```\n', fakeExists), []);
+      const allowed = new Set(['dsh-reach-verify', 'dsh-reach-ui']);
+      assert.deepEqual(skillNameProblems('Use `dsh-reach-verify` and `dsh-reach-ui`.', allowed), []);
+      assert.equal(skillNameProblems('Use `dsh-reach-missing`.', allowed).length, 1);
+      assert.deepEqual(skillNameProblems('Package `dsh-reach` is fine.', allowed), []);
+      return 'missing scripts/*.mjs or scripts/*.ts references and unknown dsh-reach-* skill names are rejected; fences, wildcards and real paths pass';
     },
   ],
 ];

@@ -12,6 +12,8 @@ globalThis.fetch = OFFLINE_FETCH_STUB;
 
 export const ENV_ALLOWED_FILES = Object.freeze(['src/credentials.ts', 'src/host.ts']);
 
+export const CLOUD_ENV_DIRECT_FILES = Object.freeze(['src/host.ts', 'src/http.ts', 'src/providers/http.ts']);
+
 export const FETCH_ALLOWED_FILES = Object.freeze(['src/http.ts', 'src/providers/http.ts', 'src/providers/anysearchClient.ts']);
 
 export const WREQ_ALLOWED_FILES = Object.freeze(['src/tools/wire.ts']);
@@ -185,6 +187,48 @@ export function findDirectFetchCalls(file: string, parsed: Pick<ModuleSyntax, 'p
   return [...lines].map((line) => `${file}:${line}`);
 }
 
+export function findCloudEnvIsolationIssues(file: string, parsed: Pick<ModuleSyntax, 'program' | 'starts'>): string[] {
+  const issues: string[] = [];
+  walk(parsed.program, (node) => {
+    if (node.type !== 'CallExpression') return;
+    const callee = unwrapExpression(node.callee);
+    if (callee?.type !== 'Identifier' || callee.name !== 'assertPublicHttpUrl') return;
+    const arg = node.arguments[1];
+    const line = lineOf(parsed.starts, node.callee.start);
+    const report = (reason: string) => issues.push(`${file}:${line} ${reason}`);
+    const target = unwrapExpression(arg?.type === 'SpreadElement' ? null : arg);
+    if (!target || target.type !== 'ObjectExpression') {
+      report('assertPublicHttpUrl 第二参数必须是显式字面量对象并含 env: {}');
+      return;
+    }
+    const envProps = target.properties.filter((prop) => prop.type === 'Property' && !prop.computed && staticPropertyKey(prop) === 'env');
+    if (envProps.length !== 1) {
+      report('assertPublicHttpUrl 参数必须恰好包含一个 env: {}');
+      return;
+    }
+    const envProp = envProps[0];
+    if (envProp.type !== 'Property') return;
+    const value = unwrapExpression(envProp.value);
+    if (!value || value.type !== 'ObjectExpression' || value.properties.length > 0) {
+      report('云端 assertPublicHttpUrl 的 env 必须为空对象 {}，不能透传调试环境');
+      return;
+    }
+    const envIndex = target.properties.indexOf(envProp);
+    if (target.properties.slice(envIndex + 1).some((prop) => prop.type === 'SpreadElement')) {
+      report('云端 assertPublicHttpUrl 的 env 之后不允许展开对象（可能覆盖空环境）');
+    }
+  });
+  return issues;
+}
+
+function staticPropertyKey(prop: SyntaxNode): string | undefined {
+  if (prop.type !== 'Property') return undefined;
+  const key = prop.key;
+  if (key.type === 'Identifier') return key.name;
+  if (key.type === 'Literal' && typeof key.value === 'string') return key.value;
+  return undefined;
+}
+
 export function findOutboundImports(file: string, edges: readonly SyntaxEdge[]): { socket: string[]; dns: string[] } {
   const socket: string[] = [];
   const dns: string[] = [];
@@ -297,6 +341,36 @@ export async function a10DirectFetchStaysAllowlisted() {
   const allowlisted = FETCH_ALLOWED_FILES.filter((file) => parsed.has(file));
   const imported = allowlisted.filter((file) => findDirectFetchCalls(file, syntaxOf(parsed, file)).length > 0);
   return `${allowlisted.length} 个白名单模块已存在，${imported.length} 个模块直接调用 fetch；其余模块允许零使用`;
+}
+
+export async function cloudEnvIsolationStaysLiteral() {
+  const sample = 'src/cloud-sample.ts';
+  const good = [
+    'await assertPublicHttpUrl(url, { env: {} });',
+    'await assertPublicHttpUrl(url, { lookup, env: {} });',
+    'await assertPublicHttpUrl(url, { env: ({}) });',
+    'await assertPublicHttpUrl(url, { ...(lookup ? { lookup } : {}), env: {} });',
+    'await assertPublicHttpUrl(url, { ...rest, env: {} });',
+  ].join('\n');
+  const bad = [
+    'await assertPublicHttpUrl(url, { ...(options.env === undefined ? {} : { env: options.env }) });',
+    'await assertPublicHttpUrl(url, { env: options.env });',
+    'await assertPublicHttpUrl(url);',
+    'await assertPublicHttpUrl(url, { lookup });',
+    'await assertPublicHttpUrl(url, { env: process.env });',
+    'await assertPublicHttpUrl(url, { env: {}, ...rest });',
+  ].join('\n');
+  same(findCloudEnvIsolationIssues(sample, moduleSyntax(good, sample)), [], '云端 env 正例语料必须全过');
+  same(findCloudEnvIsolationIssues(sample, moduleSyntax(bad, sample)).length, 6, '云端 env 反例语料每条都必须被抓到');
+  const { files, parsed } = await scanSources();
+  if (files.length === 0) throw new Error('src/ 里扫不到任何 .ts 文件');
+  const issues: string[] = [];
+  for (const file of files) {
+    if (CLOUD_ENV_DIRECT_FILES.includes(file)) continue;
+    issues.push(...findCloudEnvIsolationIssues(file, syntaxOf(parsed, file)));
+  }
+  if (issues.length > 0) throw new Error(`非直连模块向 assertPublicHttpUrl 传入环境：${issues.join('; ')}`);
+  return `语料正反例全过；非直连模块云端 URL 校验均固定空环境`;
 }
 
 export async function c65NoPaidMarkersInSource() {
@@ -606,6 +680,7 @@ function c314RuntimeCycleCases() {
 
 const CHECKS: Record<string, () => string | void | Promise<string | void>> = {
   A7: a7EnvironmentReadsStayAllowlisted,
+  CLOUD_ENV_ISOLATION: cloudEnvIsolationStaysLiteral,
   'A10/C68': a10DirectFetchStaysAllowlisted,
   B10: b10DependencyDirection,
   B10_OUTBOUND: b10OutboundLayersAreSingle,

@@ -319,15 +319,42 @@ function c566GitBackedScanCoversBothModes() {
     assert.equal(cleanPr.changed, 1, '无越界改动的 PR diff 应读到一条改动');
     assert.deepEqual(cleanPr.hits, [], '无越界改动的 PR diff 不应命中');
 
-    writeFileAt(clean, '.agents/skills/dsh-reach-development/SKILL.md', '# 项目技能\n');
-    commitAll(clean, 'add public skill');
-    assert.deepEqual(scan({ cwd: clean, mode: 'index' }).hits, [], 'the public project skill path stays allowed in the full index');
+    const unlistedSkill = '.agents/skills/dsh-reach-unlisted/SKILL.md';
+    writeFileAt(clean, unlistedSkill, '# 未列入清单的技能\n');
+    git(['add', '-f', unlistedSkill], clean);
+    assert.ok(
+      scan({ cwd: clean, mode: 'staged' }).hits.some((hit) => hit.path === unlistedSkill),
+      'a skill path outside PUBLIC_AGENT_SKILLS must be rejected',
+    );
+    git(['reset', '--hard', '--quiet'], clean);
+    rmSync(join(clean, '.agents', 'skills', 'dsh-reach-unlisted'), { recursive: true, force: true });
 
-    const skillDir = posix.dirname(PUBLIC_AGENT_SKILLS[0]);
+    const listedSkill = PUBLIC_AGENT_SKILLS[0];
+    if (listedSkill !== undefined) {
+      writeFileAt(clean, listedSkill, '# 项目技能\n');
+      git(['add', '-f', listedSkill], clean);
+      assert.deepEqual(scan({ cwd: clean, mode: 'index' }).hits, [], 'an explicitly listed public skill stays allowed in the full index');
+      git(['reset', '--hard', '--quiet'], clean);
+      rmSync(join(clean, listedSkill), { force: true });
+    }
+
+    const skillDir = posix.dirname(listedSkill ?? '.agents/skills/dsh-reach-legacy/SKILL.md');
     const reference = `${skillDir}/references/guide-1.md`;
-    writeFileAt(clean, reference, '# 公开参考\n');
-    commitAll(clean, 'add public reference');
-    assert.deepEqual(scan({ cwd: clean, mode: 'index' }).hits, [], 'an approved reference stays allowed in the full index');
+    writeFileAt(clean, reference, '# 历史参考\n');
+    git(['add', '-f', reference], clean);
+    if (listedSkill === undefined) {
+      assert.ok(
+        scan({ cwd: clean, mode: 'staged' }).hits.some((hit) => hit.path === reference),
+        'references under unlisted skills must be rejected',
+      );
+    } else {
+      assert.deepEqual(scan({ cwd: clean, mode: 'index' }).hits, [], 'an approved reference stays allowed in the full index');
+    }
+    git(['reset', '--hard', '--quiet'], clean);
+    rmSync(join(clean, reference), { force: true });
+
+    writeFileAt(clean, '.agents/skills/dsh-reach-legacy/SKILL.md', '# 历史技能\n');
+    commitAll(clean, 'seed legacy skill');
 
     const badReference = `${skillDir}/references/Guide.md`;
     writeFileAt(clean, badReference, '# 未批准参考\n');
@@ -342,14 +369,14 @@ function c566GitBackedScanCoversBothModes() {
 
     const beforeRemoval = git(['rev-parse', 'HEAD'], clean).trim();
     mkdirSync(join(clean, 'docs'), { recursive: true });
-    git(['mv', PUBLIC_AGENT_SKILLS[0], 'docs/retired-skill.md'], clean);
+    git(['mv', '.agents/skills/dsh-reach-legacy/SKILL.md', 'docs/retired-skill.md'], clean);
     assert.deepEqual(scan({ cwd: clean, mode: 'staged' }).hits, [], 'renaming an old public skill out of .agents is allowed');
     git(['reset', '--hard', '--quiet'], clean);
     rmSync(join(clean, 'docs'), { recursive: true, force: true });
 
     const newSkill = '.agents/skills/dsh-reach-next/SKILL.md';
     mkdirSync(join(clean, '.agents/skills/dsh-reach-next'), { recursive: true });
-    git(['mv', PUBLIC_AGENT_SKILLS[0], newSkill], clean);
+    git(['mv', '.agents/skills/dsh-reach-legacy/SKILL.md', newSkill], clean);
     const renamed = scan({ cwd: clean, mode: 'staged' });
     assert.deepEqual(
       renamed.hits.map((hit) => hit.path),
@@ -359,7 +386,7 @@ function c566GitBackedScanCoversBothModes() {
     git(['reset', '--hard', '--quiet'], clean);
     rmSync(join(clean, '.agents/skills/dsh-reach-next'), { recursive: true, force: true });
 
-    git(['rm', '--quiet', PUBLIC_AGENT_SKILLS[0]], clean);
+    git(['rm', '--quiet', '.agents/skills/dsh-reach-legacy/SKILL.md'], clean);
     assert.deepEqual(scan({ cwd: clean, mode: 'staged' }).hits, [], 'removing an old public skill is allowed');
     commitStaged(clean, 'remove old skill');
     assert.deepEqual(scan({ cwd: clean, mode: 'pr', base: beforeRemoval }).hits, [], 'an old skill removal stays allowed in PR diff');
@@ -450,11 +477,24 @@ function c563NameStatusIsParsed() {
   );
   const deleted = pathHits(parseNameStatus('D\0scripts/review-eval/cases.json\0'));
   assert.deepEqual(deleted, [{ path: 'scripts/review-eval/cases.json', status: 'D' }], '删除的评估集文件要命中');
-  const [skill, secondSkill] = PUBLIC_AGENT_SKILLS;
+  const skill = PUBLIC_AGENT_SKILLS[0] ?? '.agents/skills/dsh-reach-legacy/SKILL.md';
+  const secondSkill = PUBLIC_AGENT_SKILLS[1] ?? '.agents/skills/dsh-reach-second/SKILL.md';
   const skillDir = posix.dirname(skill);
   assert.deepEqual(pathHits(parseNameStatus(`D\0${skill}\0`)), [], '旧公开 skill 允许删除');
   assert.deepEqual(pathHits(parseNameStatus(`R100\0${skill}\0docs/retired-skill.md\0`)), [], '旧公开 skill 允许重命名到受保护目录之外');
-  assert.deepEqual(pathHits(parseNameStatus(`A\0${skillDir}/references/guide-2.md\0`)), [], '公开 skill 下新增单层正常参考应放行');
+  if (PUBLIC_AGENT_SKILLS[0] !== undefined) {
+    assert.deepEqual(
+      pathHits(parseNameStatus(`A\0${skillDir}/references/guide-2.md\0`)),
+      [],
+      '已列名的公开 skill 下新增单层正常参考应放行',
+    );
+  } else {
+    assert.deepEqual(
+      pathHits(parseNameStatus(`A\0${skillDir}/references/guide-2.md\0`)),
+      [{ path: `${skillDir}/references/guide-2.md`, status: 'A' }],
+      '白名单为空时 .agents 下新增参考文件必须被拒绝',
+    );
+  }
   assert.deepEqual(
     pathHits(parseNameStatus(`R100\0${skill}\0.agents/skills/dsh-reach-next/SKILL.md\0`)).map((hit) => hit.path),
     ['.agents/skills/dsh-reach-next/SKILL.md'],
@@ -507,20 +547,17 @@ function c564PathsAreNormalized() {
   ]) {
     assert.equal(isForbiddenPath(path), false, `${path} 不应命中`);
   }
-  const verify = '.agents/skills/dsh-reach-verify/SKILL.md';
-  assert.ok(PUBLIC_AGENT_SKILLS.includes(verify), `${verify} must be a public skill entry`);
   for (const skill of PUBLIC_AGENT_SKILLS) {
     const dir = posix.dirname(skill);
     assert.equal(isPublicAgentFile(skill), true, `${skill} is a public skill entry`);
     assert.equal(isForbiddenPath(skill), false, `${skill} stays allowed`);
-    const names = skill === verify ? ['oracles', 'formal-verification', 'evidence'] : ['guide', 'guide-2', '123'];
+    const names = ['guide', 'guide-2', '123'];
     for (const name of names) {
       const reference = `${dir}/references/${name}.md`;
       assert.equal(isPublicAgentFile(reference), true, `${reference} is a valid single-level reference`);
       assert.equal(isForbiddenPath(reference), false, `${reference} stays allowed`);
     }
     for (const bad of [
-      ...(skill === verify ? [`${dir}/references/guide.md`, `${dir}/references/oracles-extra.md`] : []),
       `${dir}/references/Guide.md`,
       `${dir}/references/guide_2.md`,
       `${dir}/references/guide.v2.md`,
@@ -534,6 +571,10 @@ function c564PathsAreNormalized() {
       assert.equal(isPublicAgentFile(bad), false, `${bad} must not be a public agent file`);
       assert.equal(isForbiddenPath(bad), true, `${bad} must be rejected by the boundary`);
     }
+  }
+  if (PUBLIC_AGENT_SKILLS.length === 0) {
+    assert.equal(isPublicAgentFile('.agents/skills/dsh-reach-verify/SKILL.md'), false, 'empty allowlist rejects all .agents skill files');
+    assert.equal(isForbiddenPath('.agents/skills/dsh-reach-verify/SKILL.md'), true, 'empty allowlist forbids .agents paths');
   }
   assert.equal(isPublicAgentFile('.agents/skills/private-third/references/guide.md'), false, 'private references stay rejected');
   assert.equal(
