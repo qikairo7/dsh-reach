@@ -44,7 +44,7 @@
     "invariant.repository_stays_lean_and_comment_free": {
       "verifier_files": {
         "tests/standards.e2e.ts": {
-          "content_hash": "73040c8acc42bf83c79589a3858dbfda08365ec616e1b3593cf3ed1fe53bd1f3"
+          "content_hash": "e0417da9cc9ab509b747e1035de9075497801ad8305f97615f68c0692d21c727"
         }
       }
     },

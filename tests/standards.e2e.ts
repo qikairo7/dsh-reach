@@ -23,13 +23,12 @@ test.describe('工程标准与仓库白名单', { platforms: ['node'], tags: ['s
       'references/a.md',
       'proofs/A.lean',
       'patches/x.patch',
-      'CONTRIBUTING.md',
-      'README.en.md',
       'e2e/contracts/x.ts',
       'scripts/gates-lib.ts',
       'config/tools.ts',
       '.github/workflows/ui-smoke.yml',
       '.github/workflows/e2e-live.yml',
+      '.github/workflows/deploy-pages.yml',
     ]) {
       expect(isAllowedRepoFile(bad)).toBe(false);
     }
@@ -40,8 +39,11 @@ test.describe('工程标准与仓库白名单', { platforms: ['node'], tags: ['s
       'tsconfig.client.json',
       'AGENTS.md',
       'README.md',
+      'README.en.md',
+      'CONTRIBUTING.md',
       '.ael/spec.k',
       '.github/workflows/check.yml',
+      '.github/workflows/eval-llm.yml',
     ]) {
       expect(isAllowedRepoFile(good)).toBe(true);
     }
