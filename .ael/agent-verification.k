@@ -79,6 +79,7 @@ impl.Bind(ref.invariant("unofficial_endpoints_never_receive_keys")) {
     verified_by = [
         impl.file("tests/providers.e2e.ts", purpose = "Asserts outbound Authorization and key headers for official and non-official base URLs across providers.")
         impl.file("tests/safety.e2e.ts", purpose = "Property-tests official base URL matching and account guard domain allowlists.")
+        impl.file("tests/network-security.e2e.ts", purpose = "Asserts non-official custom base URLs and lookalike domains never receive TinyFish, Crawl4AI, Zhihu, Tavily, Firecrawl, or AnySearch API keys, and never contact custom endpoints with TinyFish or Crawl4AI keys.")
     ]
 }
 

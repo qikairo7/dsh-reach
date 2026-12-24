@@ -24,8 +24,9 @@ impl.Bind(ref.invariant("cloud_fetch_private_isolation")) {
     verified_by = [
         impl.file("tests/safety.e2e.ts", purpose = "Verifies cloud fetch rejects loopback, RFC1918, link-local, credentials, and sensitive query parameters.")
         impl.file("tests/web-tools-network.e2e.ts", purpose = "Exercises web_fetch and web_search network policy in a real DSH browser session.")
+        impl.file("tests/network-security.e2e.ts", purpose = "Verifies offline cloud redirect chains to loopback, RFC1918, link-local, and metadata addresses are rejected without following, controllable lookup rebinding handling on direct fetch, and key isolation against local fake endpoints.")
     ]
     unverified = [
-        impl.Gap { reason = "Cloud provider redirect chains to private addresses and live DNS rebinding against external providers are not executed against production endpoints in local E2E." }
+        impl.Gap { reason = "Live DNS rebinding and redirect chains against external production cloud provider endpoints are not executed in offline local E2E." }
     ]
 }

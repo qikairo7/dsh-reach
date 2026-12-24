@@ -12,6 +12,9 @@
     },
     "invariant.cloud_fetch_private_isolation": {
       "verifier_files": {
+        "tests/network-security.e2e.ts": {
+          "content_hash": "18808c06cc2b49365e7135f02c710b45b9152d1937b97fc1c54050cfd47f5972"
+        },
         "tests/safety.e2e.ts": {
           "content_hash": "61bfc8a52a5bd00a2e096bb12bd7cceab8e83a2a745b0d3d1ed1423d0f4a200a"
         },
@@ -57,6 +60,9 @@
     },
     "invariant.unofficial_endpoints_never_receive_keys": {
       "verifier_files": {
+        "tests/network-security.e2e.ts": {
+          "content_hash": "18808c06cc2b49365e7135f02c710b45b9152d1937b97fc1c54050cfd47f5972"
+        },
         "tests/providers.e2e.ts": {
           "content_hash": "67b31ba46dabb2cd5b9a6d0ec1a82a808815e820cf41e634e0fe1c7161fd47fd"
         },
