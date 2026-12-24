@@ -1,0 +1,55 @@
+name: eval-llm
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-llm
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        shell: bash
+      - name: Run live model tool-use evaluation
+        shell: bash
+        env:
+          EVAL_LLM_API_KEY: ${{ secrets.ANTDIGITAL_API_KEY }}
+          EVAL_LLM_BASE_URL: ${{ secrets.ANTDIGITAL_BASE_URL }}
+          EVAL_LLM_MODEL: ${{ secrets.ANTDIGITAL_MODEL }}
+        run: node scripts/eval-llm.ts
+      - name: Write job summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f .e2e/eval/report.md ]; then
+            cat .e2e/eval/report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## 云端模型联网工具评测未完成（未生成报告）" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload evaluation report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: eval-llm-report-${{ github.run_id }}
+          path: |
+            .e2e/eval/report.json
+            .e2e/eval/report.md
+          if-no-files-found: warn
+          retention-days: 14
