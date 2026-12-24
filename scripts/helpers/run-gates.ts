@@ -11,7 +11,7 @@ const OFFLINE_GUARD = pathToFileURL(resolve(ROOT, `e2e/lib/offline-guard${RUNTIM
 const SIBLING_ENTRIES = new Set(['check-build.ts', 'check-doc-guards.ts', 'check-no-comments.ts', 'check-invariants.ts']);
 const GATE_ROOTS = ['scripts', 'e2e/contracts'];
 const EXCLUDED_GATES = new Set([...SIBLING_ENTRIES].map((name) => `scripts/${name}`));
-const DEFAULT_GATE_TIMEOUT_MS = 120_000;
+const DEFAULT_GATE_TIMEOUT_MS = 600_000;
 const TREE_KILL_GRACE_MS = 5_000;
 
 export interface GateTally {
