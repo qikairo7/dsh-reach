@@ -44,6 +44,26 @@ jobs:
       - name: Redact local run evidence
         if: always()
         run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network.jsonl
+      - name: Upload HTML report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: e2e-html-report
+          path: |
+            .e2e/run/report.html
+            .e2e/run/results
+          retention-days: 7
+      - name: Summarize HTML report download
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          REPORT_FILE: .e2e/run/report.html
+        run: |
+          if [ -f "$REPORT_FILE" ]; then
+            echo '## @e2e 交互式 HTML 报告已生成' >> "$GITHUB_STEP_SUMMARY"
+            echo '' >> "$GITHUB_STEP_SUMMARY"
+            echo '在下方 Artifacts 区域下载 `e2e-html-report`，解压后用浏览器打开 `report.html` 即可查看完整步骤、状态筛选、搜索与失败现场截图。' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload run evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
