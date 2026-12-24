@@ -28,13 +28,13 @@ jobs:
       deployment: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.publish == 'true' || github.event.inputs.verify_only == 'true') }}
     permissions:
       contents: write
-      actions: read
+      actions: write
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       sha: ${{ steps.version.outputs.sha }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Resolve target commit
         id: target
@@ -84,16 +84,11 @@ jobs:
           SHA: ${{ steps.target.outputs.sha }}
         run: |
           set -euo pipefail
-          for WORKFLOW in check.yml e2e-agent.yml; do
-            for LABEL in target main; do
-              if [[ "$LABEL" == "target" ]]; then
-                QUERY_SHA="$SHA"
-              else
-                QUERY_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
-              fi
-              RUNS_JSON=$(gh api --paginate --slurp \
-                "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW}/runs?branch=main&head_sha=${QUERY_SHA}&per_page=100")
-              LATEST=$(jq -cer --arg sha "$QUERY_SHA" --arg repo "$GITHUB_REPOSITORY" --arg wf ".github/workflows/${WORKFLOW}" '
+          fetch_latest() {
+            local wf="$1" sha="$2"
+            gh api --paginate --slurp \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/${wf}/runs?branch=main&head_sha=${sha}&per_page=100" \
+              | jq -cer --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" --arg wf ".github/workflows/${wf}" '
                 [
                   .[] | .workflow_runs[]?
                   | select(.head_sha == $sha)
@@ -104,17 +99,47 @@ jobs:
                 ]
                 | sort_by(.id)
                 | last
-                | if . == null then empty else {status, conclusion} end
-              ' <<<"$RUNS_JSON" 2>/dev/null || true)
+                | if . == null then empty else {id, status, conclusion} end
+              '
+          }
+          for WORKFLOW in check.yml e2e-agent.yml; do
+            for LABEL in target main; do
+              if [[ "$LABEL" == "target" ]]; then
+                QUERY_SHA="$SHA"
+              else
+                QUERY_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
+              fi
+              LATEST=$(fetch_latest "$WORKFLOW" "$QUERY_SHA" || true)
               if [[ -z "$LATEST" ]]; then
-                echo "::error::no ${WORKFLOW} run exists for $QUERY_SHA on main ($LABEL)" >&2
-                exit 1
+                echo "No ${WORKFLOW} run exists for $QUERY_SHA on main ($LABEL); dispatching full workflow"
+                gh workflow run "$WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref main
+                for _ in $(seq 1 12); do
+                  sleep 10
+                  LATEST=$(fetch_latest "$WORKFLOW" "$QUERY_SHA" || true)
+                  if [[ -n "$LATEST" ]]; then break; fi
+                done
+                if [[ -z "$LATEST" ]]; then
+                  echo "::error::dispatched ${WORKFLOW} run did not appear for $QUERY_SHA" >&2
+                  exit 1
+                fi
               fi
-              result=$(jq -r '"\(.status):\(.conclusion // "none")"' <<<"$LATEST")
-              if [[ "$result" != "completed:success" ]]; then
-                echo "::error::the latest ${WORKFLOW} run for $QUERY_SHA on main ($LABEL) is $result, expected completed:success" >&2
-                exit 1
-              fi
+              RUN_ID=$(jq -r '.id' <<<"$LATEST")
+              deadline=$(( $(date +%s) + 1500 ))
+              while true; do
+                RUN_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}")
+                result=$(jq -r '"\(.status):\(.conclusion // "none")"' <<<"$RUN_JSON")
+                if [[ "$result" == "completed:success" ]]; then break; fi
+                if [[ "$result" == completed:* ]]; then
+                  echo "::error::the ${WORKFLOW} run $RUN_ID for $QUERY_SHA on main ($LABEL) is $result, expected completed:success" >&2
+                  exit 1
+                fi
+                if [[ $(date +%s) -gt "$deadline" ]]; then
+                  echo "::error::timed out waiting for ${WORKFLOW} run $RUN_ID on $QUERY_SHA ($LABEL)" >&2
+                  exit 1
+                fi
+                echo "Waiting for ${WORKFLOW} run $RUN_ID on $QUERY_SHA ($LABEL): $result"
+                sleep 20
+              done
             done
           done
 
