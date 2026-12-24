@@ -31,7 +31,7 @@ DSH-Reach 不把 provider-specific 工具暴露给模型。搜索和抓取始终
 
 <!-- gen:facts start -->
 
-需要 DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
+需要 DSH `0.2.2-rc.5 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5`、Node `^22.19.0 || >=24.0.0` 和 pnpm 11.28.5。
 <!-- gen:facts end -->
 
 在 DSH profile 中安装 npm 包。`dsh plugin` 会把参数转发给当前 profile 目录里的 pnpm，不需要预先全局安装插件。
@@ -157,7 +157,7 @@ dsh plugin --profile web update @qikairo7/dsh-reach@latest
 
 ### DSHQ 质量门禁
 
-本仓库的 DSHQ 2.1.3 本地门禁得分为 99/100，运行条件为 `mock` 和 `best-effort` 隔离。这个分数不代表真实 DSH 兼容性，`compatibility` 仍为 `untested`，也没有运行兼容矩阵。
+本仓库的 DSHQ 2.1.3 本地门禁得分为 99/100，运行条件为 `mock` 和 `best-effort` 隔离。DSHQ 工具自身的 `compatibility` 字段在 `mock` 模式下仍为 `untested`；真实 DSH 兼容性由 `06. Compat Matrix` 工作流在 `engines.dsh` 枚举的每个版本（`0.2.2-rc.5`、`0.3.0-rc.2`、`0.3.0-rc.3`、`0.3.0-rc.4`、`0.3.0-rc.5`）上隔离安装、加载插件并真实调用 `web_search` 与 `web_fetch` 验证，不在 `engines.dsh` 列出的版本不代表已验证兼容。
 
 门禁使用 `@dshq/core` 2.1.3 的项目补丁，补丁只把 `connection.authentication` 加入 `DSH_SERVICES`。原版 DSHQ 2.1.3 会把该服务报为 `graph/missing-service`，对当前包得 69/100。复测运行 `pnpm check:dshq`。查看[项目补丁](https://github.com/qikairo7/dsh-reach/blob/main/patches/@dshq__core@2.1.3.patch)和 [DSHQ 官方仓库](https://github.com/Seramys/dshq)。
 

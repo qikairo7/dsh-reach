@@ -2461,6 +2461,34 @@ const WORKFLOW_CONTRACTS: Array<[string, WorkflowContract]> = [
       forbiddenText: ['secrets.', 'pull_request_target', 'workflow_run:', '--no-verify', 'continue-on-error: true'],
     },
   ],
+  [
+    'C238',
+    {
+      file: 'compat-matrix.yml',
+      result: 'compat matrix runs read-only DSH version matrix with isolated web_search and web_fetch smoke and always teardown',
+      requiredTriggers: ['pull_request:', 'workflow_dispatch:'],
+      forbiddenTriggers: ['push:', 'schedule:', 'workflow_run:', 'pull_request_target:'],
+      permissions: { contents: 'read' },
+      exactPermissions: true,
+      requiredText: [
+        'name: 06. Compat Matrix',
+        'fail-fast: false',
+        "dsh: ['0.2.2-rc.5', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']",
+        'persist-credentials: false',
+        'pnpm install --frozen-lockfile',
+        'pnpm build:tools',
+        '@deepseek-ai/dsh@$COMPAT_VERSION',
+        'node scripts/verify-compat.js --dsh-bin',
+        "CI: 'true'",
+        'node scripts/verify-compat.js --teardown',
+        UPLOAD_ARTIFACT_PIN,
+        'if: always()',
+        'if: failure()',
+        'retention-days: 7',
+      ],
+      forbiddenText: ['secrets.', 'npm install -g', '--allow-untested', 'DSH_E2E_API_KEY'],
+    },
+  ],
 ];
 
 const contractCases: Case[] = WORKFLOW_CONTRACTS.map(([id, contract]) => [id, () => workflowContract(contract)]);

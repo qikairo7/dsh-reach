@@ -89,22 +89,39 @@ invariant('C133', () => {
 
 invariant('C134', () => {
   const manifest = readHostManifest();
-  assert.equal(manifest.dsh, '>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4', 'engines.dsh 必须只追加 0.3.0-rc.4');
+  assert.equal(
+    manifest.dsh,
+    '0.2.2-rc.5 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5',
+    'engines.dsh 只枚举兼容矩阵实测通过的版本',
+  );
   assert.equal(
     manifest.toolWeb,
-    '>=0.2.2-rc.3 <0.4.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4',
-    'dsh-tool-web 的 peer 范围必须只追加 0.3.0-rc.4',
+    '0.2.2-rc.5 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5',
+    'dsh-tool-web 的 peer 范围与 engines.dsh 实测版本一致',
   );
-  for (const version of ['0.2.2-rc.5', '0.2.2', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0']) {
+  for (const version of ['0.2.2-rc.5', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']) {
     assert.equal(semver.satisfies(version, manifest.dsh), true, `engines.dsh 应接受 ${version}`);
   }
-  for (const version of ['0.2.2-rc.4', '0.3.0-rc.0', '0.3.0-rc.1', '0.4.0-0', '0.4.0-rc.1', '0.4.0']) {
+  for (const version of [
+    '0.2.2-rc.3',
+    '0.2.2-rc.4',
+    '0.2.2-rc.6',
+    '0.2.2',
+    '0.2.3',
+    '0.3.0-rc.0',
+    '0.3.0-rc.1',
+    '0.3.0',
+    '0.4.0-alpha.1',
+    '0.4.0-0',
+    '0.4.0-rc.1',
+    '0.4.0',
+  ]) {
     assert.equal(semver.satisfies(version, manifest.dsh), false, `engines.dsh 应拒绝 ${version}`);
   }
-  for (const version of ['0.2.2-rc.3', '0.2.2', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0']) {
+  for (const version of ['0.2.2-rc.5', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']) {
     assert.equal(semver.satisfies(version, manifest.toolWeb), true, `dsh-tool-web peer 应接受 ${version}`);
   }
-  for (const version of ['0.2.2-rc.2', '0.3.0-rc.0', '0.4.0-0', '0.4.0-rc.1', '0.4.0']) {
+  for (const version of ['0.2.2-rc.3', '0.2.2', '0.3.0-rc.1', '0.4.0-0', '0.4.0-rc.1', '0.4.0']) {
     assert.equal(semver.satisfies(version, manifest.toolWeb), false, `dsh-tool-web peer 应拒绝 ${version}`);
   }
 });

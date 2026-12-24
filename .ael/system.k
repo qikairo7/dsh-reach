@@ -118,6 +118,7 @@ impl.Bind(ref.component("repository_scripts")) {
         impl.glob("scripts/release-notes.ts")
         impl.glob("scripts/verify.ts")
         impl.glob("scripts/verify-dshq.ts")
+        impl.glob("scripts/verify-compat.ts")
         impl.glob("scripts/verify-published.ts")
         impl.glob("scripts/verify-live.ts")
         impl.glob("scripts/verify-live/features.ts")

@@ -157,6 +157,7 @@
 |scripts/pr-artifacts/review.ts|（无）|scripts/pr-artifacts/native-review.ts|
 |scripts/publish-release.ts|tagTarget、ensureTag、releaseExists、upsertRelease、latestTag、planRelease|scripts/release-notes.ts|
 |scripts/release-notes.ts|BUCKET_ORDER、TYPE_TO_BUCKET、VersionRange、parseStableTag、bucketOf、validateCommit、entryLines、analyzeRange、hasFeature、hasUserVisible、nextVersion、plannedPackageVersion|e2e/lib/redaction-rules.ts|
+|scripts/verify-compat.ts|CompatMode、CompatOptions、parseCompatArgs、resolveCompatDsh|scripts/verify-live/shared.ts|
 |scripts/verify-dshq.ts|（无）|（无）|
 |scripts/verify-live.ts|（无）|scripts/verify-live/shared.ts|
 |scripts/verify-live/features.ts|FEATURES、default|（无）|
@@ -173,6 +174,7 @@
 |e2e/contracts/check-cache-keys.ts|（无）|scripts/gates-lib.ts、src/cache.ts、src/cacheKey.ts、src/providerRunner.ts、src/providers/router.ts、src/quality.ts、src/searchResults.ts、src/settings.ts|
 |e2e/contracts/check-cloud-debug-boundary.ts|（无）|e2e/contracts/helpers/apply-host.ts、scripts/gates-lib.ts、src/cloudPolicy.ts|
 |e2e/contracts/check-cloud-fetch-private-isolation.ts|（无）|e2e/contracts/helpers/apply-host.ts、scripts/gates-lib.ts|
+|e2e/contracts/check-compat-matrix.ts|matrixVersionsOf|scripts/gates-lib.ts、scripts/verify-compat.ts|
 |e2e/contracts/check-content-structure.ts|（无）|scripts/gates-lib.ts、src/clean.ts、src/cloudPolicy.ts、src/providers/http.ts、src/routingPolicy.ts|
 |e2e/contracts/check-credential-responses.ts|（无）|e2e/contracts/helpers/apply-host.ts、scripts/gates-lib.ts、src/catalog.ts、src/errors.ts、src/http.ts、src/providers/tavily.ts、src/quota.ts、src/quotaIdentity.ts、src/settings.ts|
 |e2e/contracts/check-e2e-cache.ts|（无）|scripts/gates-lib.ts|

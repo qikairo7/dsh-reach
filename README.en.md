@@ -31,7 +31,7 @@ DSH-Reach does not expose provider-specific tools to the model. Search and fetch
 
 <!-- gen:facts start -->
 
-Requires DSH `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4`, Node `^22.19.0 || >=24.0.0`, and pnpm 11.28.5.
+Requires DSH `0.2.2-rc.5 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5`, Node `^22.19.0 || >=24.0.0`, and pnpm 11.28.5.
 <!-- gen:facts end -->
 
 Install the npm package in a DSH profile. `dsh plugin` forwards its arguments to pnpm in the profile directory, so you do not need to install the plugin globally first.
@@ -157,7 +157,7 @@ See the [safety boundaries](https://github.com/qikairo7/dsh-reach/blob/main/docs
 
 ### DSHQ quality gate
 
-The local DSHQ 2.1.3 gate scores this repository at 99/100 with `mock` runtime and `best-effort` isolation. This score does not prove real DSH compatibility. `compatibility` remains `untested`, and no compatibility matrix has run.
+The local DSHQ 2.1.3 gate scores this repository at 99/100 with `mock` runtime and `best-effort` isolation. DSHQ's own `compatibility` field remains `untested` in `mock` mode. Real DSH compatibility is verified by the `06. Compat Matrix` workflow, which installs each version enumerated in `engines.dsh` (`0.2.2-rc.5`, `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5`) in isolation, loads the plugin, and calls `web_search` and `web_fetch`. Versions outside `engines.dsh` are not claimed to be compatible.
 
 The gate uses a project patch for `@dshq/core` 2.1.3. The patch only adds `connection.authentication` to `DSH_SERVICES`. Unpatched DSHQ 2.1.3 reports that service as `graph/missing-service` and scores this package at 69/100. Run `pnpm check:dshq` to repeat the check. See the [project patch](https://github.com/qikairo7/dsh-reach/blob/main/patches/@dshq__core@2.1.3.patch) and the [official DSHQ repository](https://github.com/Seramys/dshq).
 
