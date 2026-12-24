@@ -96,7 +96,18 @@ await runChecks([
       assert.ok(workflow.includes('retention-days: 7'));
       assert.ok(!workflow.includes('secrets.'));
       assert.ok(!workflow.includes('npm install -g'));
-      return 'read-only PR workflow pins actions, installs target DSH locally, runs smoke with CI=true and always tears down';
+      const jobEnvBlocks = [...workflow.matchAll(/^ {4}env:\n(?: {6}[^\n]*\n)+/gmu)].map((match) => match[0]);
+      assert.ok(jobEnvBlocks.length >= 1, 'workflow must declare job-level env to guard its context usage');
+      for (const block of jobEnvBlocks) assert.ok(!block.includes('runner.'), `job-level env must not reference runner context: ${block}`);
+      assert.match(workflow, /- name: Install target DSH\n\s+shell: bash\n\s+env:\n\s+COMPAT_DSH_HOME: \$\{\{ runner\.temp \}\}/u);
+      assert.throws(() => {
+        const broken = workflow.replace(
+          '    env:\n      COMPAT_VERSION:',
+          '    env:\n      BAD: ${{ runner.temp }}\n      COMPAT_VERSION:',
+        );
+        for (const match of broken.matchAll(/^ {4}env:\n(?: {6}[^\n]*\n)+/gmu)) assert.ok(!match[0].includes('runner.'));
+      });
+      return 'read-only PR workflow pins actions, keeps runner context out of job env, runs smoke with CI=true and always tears down';
     },
   ],
   [

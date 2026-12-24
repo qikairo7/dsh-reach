@@ -21,7 +21,6 @@ jobs:
         dsh: ['0.2.2-rc.5', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']
     env:
       COMPAT_VERSION: ${{ matrix.dsh }}
-      COMPAT_DSH_HOME: ${{ runner.temp }}/dsh-${{ matrix.dsh }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -39,6 +38,8 @@ jobs:
         run: pnpm build:tools
       - name: Install target DSH
         shell: bash
+        env:
+          COMPAT_DSH_HOME: ${{ runner.temp }}/dsh-${{ matrix.dsh }}
         run: |
           set -euo pipefail
           npm install --prefix "$COMPAT_DSH_HOME" "@deepseek-ai/dsh@$COMPAT_VERSION" --no-audit --no-fund

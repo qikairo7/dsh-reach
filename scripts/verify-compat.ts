@@ -502,7 +502,7 @@ async function startModelServer(): Promise<{
       if (parsed.stream === true) writeStream(response, model, reply);
       else writeJson(response, completion(model, reply));
     } catch (error) {
-      writeJson(response, { error: { message: errorMessage(error) } }, 400);
+      writeJson(response, { error: { message: 'invalid mock model request' } }, 400);
     }
   });
   const origin = await listen(server);
@@ -549,7 +549,7 @@ async function startSearchServer(): Promise<{
         },
       });
     } catch (error) {
-      writeJson(response, { code: 400, message: errorMessage(error) }, 400);
+      writeJson(response, { code: 400, message: 'invalid mock search request' }, 400);
     }
   });
   const origin = await listen(server);
@@ -801,7 +801,11 @@ async function runSmoke(options: CompatOptions): Promise<CompatLog> {
       toolsExposed: toolRequest !== undefined && toolRequest.tools.includes('web_search') && toolRequest.tools.includes('web_fetch'),
       toolCalls: callNames.includes('web_search') && callNames.includes('web_fetch'),
       toolResultsCompleted: completedResults.length >= 2 && results.every((event) => event.status === 'completed'),
-      searchReturnedSources: searchResult !== undefined && searchResult.includes('https://example.com/'),
+      searchReturnedSources:
+        search.requests.length >= 1 &&
+        searchResult !== undefined &&
+        searchResult.includes('](https://example.com/)') &&
+        searchResult.includes('Example Domain public page for compatibility smoke.'),
       fetchReturnedPublicPage: fetchResult !== undefined && fetchResult.includes('HTTP 200') && fetchResult.includes('Example Domain'),
       finalCompleted: final !== undefined && isRecord(final.reason) && final.reason.kind === 'completed',
     };
