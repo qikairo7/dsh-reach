@@ -9,32 +9,35 @@ interface CachePayload {
   recordedFor?: { testId?: unknown };
   summary?: unknown;
   endAnchors?: unknown;
+  goneAnchors?: unknown;
 }
 
-const manifest = JSON.parse(readFileSync('package.json', 'utf8')) as { version?: unknown };
-assert(typeof manifest.version === 'string' && manifest.version.trim() !== '', 'package.json version must be a non-empty string');
-const version = manifest.version;
 const settingsTest = 'tests/settings.e2e.ts::';
-const versionPattern = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
+const versionPattern = /v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u;
+
+function containsVersion(value: unknown): boolean {
+  if (typeof value === 'string') return versionPattern.test(value);
+  if (Array.isArray(value)) return value.some(containsVersion);
+  if (value === null || typeof value !== 'object') return false;
+  return Object.values(value).some(containsVersion);
+}
 
 function versionProblems(payload: CachePayload): string[] {
   if (typeof payload.recordedFor?.testId !== 'string' || !payload.recordedFor.testId.startsWith(settingsTest)) return [];
   const problems: string[] = [];
   const anchors = Array.isArray(payload.endAnchors) ? payload.endAnchors : [];
-  const versions = anchors.flatMap((anchor) => {
-    if (typeof anchor !== 'object' || anchor === null || !('text' in anchor)) return [];
-    const text = anchor.text;
-    return typeof text === 'string' && versionPattern.test(text) ? [text] : [];
-  });
-  if (versions.length !== 1 || versions[0] !== `v${version}`) {
-    problems.push(`settings replay must anchor exactly v${version}; found ${versions.join(', ') || 'no version anchor'}`);
-  }
-  if (typeof payload.summary === 'string') {
-    const summaryVersions = payload.summary.match(/v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/gu) ?? [];
-    if (summaryVersions.some((recorded) => recorded !== `v${version}`)) {
-      problems.push(`settings replay summary contains ${summaryVersions.join(', ')}; expected v${version}`);
+  if (anchors.length === 0) problems.push('settings replay must declare non-empty endAnchors');
+  for (const [index, anchor] of anchors.entries()) {
+    if (containsVersion(anchor)) {
+      problems.push(`settings replay endAnchors[${index}] contains a version literal`);
     }
   }
+  if (typeof payload.summary !== 'string' || payload.summary.trim() === '')
+    problems.push('settings replay must declare a non-empty summary');
+  else if (versionPattern.test(payload.summary)) problems.push('settings replay summary contains a version literal');
+  if (!Array.isArray(payload.goneAnchors) || payload.goneAnchors.length === 0)
+    problems.push('settings replay must declare non-empty goneAnchors');
+  else if (containsVersion(payload.goneAnchors)) problems.push('settings replay goneAnchors contains a version literal');
   return problems;
 }
 
@@ -54,7 +57,7 @@ await runChecks([
       assert(payloads.length > 0, 'settings replay cache is missing');
       const problems = payloads.flatMap(versionProblems);
       assert.deepEqual(problems, []);
-      return `${String(payloads.length)} settings replay cache entries anchor v${version}`;
+      return `${String(payloads.length)} settings replay cache entries contain no version literals`;
     },
   ],
   [
@@ -64,13 +67,16 @@ await runChecks([
       assert(payload !== undefined, 'settings replay cache is missing');
       const mutated = structuredClone(payload);
       assert(Array.isArray(mutated.endAnchors), 'settings replay must declare endAnchors');
-      const anchor = mutated.endAnchors.find(
-        (entry) => typeof entry === 'object' && entry !== null && 'text' in entry && versionPattern.test(String(entry.text)),
-      );
-      assert(anchor !== undefined, 'settings replay must contain a version anchor');
-      anchor.text = 'v0.0.0-stale';
-      assert(versionProblems(mutated).length > 0, 'a stale version anchor must fail the cache check');
-      return 'stale settings replay versions are rejected';
+      mutated.endAnchors.push({ text: 'v0.0.0-stale' });
+      assert(versionProblems(mutated).length > 0, 'a version anchor must fail the cache check');
+      mutated.endAnchors.pop();
+      if (typeof mutated.summary !== 'string') throw new Error('settings replay must contain a summary');
+      mutated.summary = `${mutated.summary} v9.9.9`;
+      assert(versionProblems(mutated).length > 0, 'a version literal in summary must fail the cache check');
+      mutated.summary = payload.summary;
+      mutated.goneAnchors = [{ text: '版本 9.9.9' }];
+      assert(versionProblems(mutated).length > 0, 'a version literal in goneAnchors must fail the cache check');
+      return 'version literals in settings replay anchors, summary and goneAnchors are rejected';
     },
   ],
 ]);

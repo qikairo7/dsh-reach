@@ -38,7 +38,7 @@
       "provider": "configured-endpoint",
       "model": "configured-model"
     },
-  "summary": "在左侧点击\"插件\"打开插件页，再点击\"查看 DSH-Reach\"，进入了 DSH-Reach 设置页：显示 v0.6.1 标题、详细介绍、以及\"搜索与阅读\"（搜索模式 自动/快速/深度、抓取模式 快速）、\"服务\"（已启用 9 个来源）、AnySearch 详情和\"搜索与抓取策略\"等设置项。",
+  "summary": "在左侧点击\"插件\"打开插件页，再点击\"查看 DSH-Reach\"，进入了 DSH-Reach 设置页：显示版本号标题、详细介绍、以及\"搜索与阅读\"（搜索模式 自动/快速/深度、抓取模式 快速）、\"服务\"（已启用 9 个来源）、AnySearch 详情和\"搜索与抓取策略\"等设置项。",
     "startPath": "/",
     "endPath": "/",
     "endAnchors": [
@@ -58,9 +58,6 @@
       {
         "role": "heading",
         "name": "DSH-Reach"
-      },
-      {
-      "text": "v0.6.1"
       },
       {
         "text": "@qikairo7/dsh-reach"

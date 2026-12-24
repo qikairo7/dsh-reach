@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import semver, { type SemVer } from 'semver';
@@ -40,18 +41,27 @@ export function packageVersionFromManifest(manifest: unknown): string {
   return version;
 }
 
-export function assertPackageVersionSource(packageVersion: string, plannedVersion: string, workflowVersion?: string): void {
+export function assertPackageVersionSource(
+  packageVersion: string,
+  plannedVersion: string,
+  workflowVersion?: string,
+  latestStableVersion?: string,
+): void {
   const planned = parseVersion(plannedVersion, '计划版本');
   if (workflowVersion !== undefined) {
     const workflow = parseVersion(workflowVersion, '发布工作流版本');
     if (workflow.version !== planned.version || workflowVersion !== plannedVersion) {
       throw new Error(`发布工作流版本 ${workflowVersion} 与计划版本 ${plannedVersion} 不一致`);
     }
+    return;
   }
   const actual = parseVersion(packageVersion, 'package.json version');
   if (packageVersion === plannedVersion) return;
-  const relation = semver.lt(actual, planned) ? '低于' : semver.gt(actual, planned) ? '高于' : '不同于';
-  throw new Error(`package.json version ${packageVersion} ${relation}版本源要求 ${plannedVersion}`);
+  if (latestStableVersion === undefined) throw new Error(`package.json version ${packageVersion} 与计划版本 ${plannedVersion} 不一致`);
+  const stable = parseVersion(latestStableVersion, '最新稳定版本');
+  if (packageVersion === stable.version) return;
+  const relation = semver.lt(actual, stable) ? '低于' : semver.gt(actual, stable) ? '高于' : '不同于';
+  throw new Error(`package.json version ${packageVersion} ${relation}开发态版本源要求 ${stable.version}（计划版本 ${plannedVersion}）`);
 }
 
 function currentHead(root: string): string {
@@ -73,7 +83,8 @@ export function verifyRepositoryPackageVersion(root: string, workflowVersion?: s
   const latestStableTag = latestTag(root, head);
   const analysis = analyzeRange(latestStableTag, head, root);
   const plannedVersion = plannedPackageVersion(latestStableTag, analysis);
-  assertPackageVersionSource(packageVersion, plannedVersion, workflowVersion);
+  const stableVersion = latestStableTag === '-' ? undefined : parseVersion(latestStableTag.slice(1), '最新稳定标签版本').version;
+  assertPackageVersionSource(packageVersion, plannedVersion, workflowVersion, stableVersion);
   return { packageVersion, plannedVersion, latestStableTag, commitCount: analysis.commitCount };
 }
 
@@ -88,6 +99,67 @@ function rejects(run: () => void): boolean {
 
 const emptyBuckets = new Map<string, string[]>();
 const featureBuckets = new Map<string, string[]>([['新增功能', ['feat']]]);
+
+function writeFixtureManifest(root: string, version: string): void {
+  writeFileSync(join(root, 'package.json'), `${JSON.stringify({ name: '@fixture/dsh-reach', version }, null, 2)}\n`, 'utf8');
+}
+
+function repositoryVersionCases(): void {
+  const root = mkdtempSync(join(tmpdir(), 'package-version-gate-'));
+  try {
+    const git = (args: string[]): string =>
+      execFileSync('git', args, {
+        cwd: root,
+        encoding: 'utf8',
+        windowsHide: true,
+        env: {
+          ...process.env,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: join(root, 'gitconfig'),
+          GIT_ATTR_NOSYSTEM: '1',
+          GIT_TERMINAL_PROMPT: '0',
+        },
+      }).trim();
+    writeFileSync(
+      join(root, 'gitconfig'),
+      '[user]\n\tname = version-gate\n\temail = version-gate@example.invalid\n[commit]\n\tgpgsign = false\n',
+    );
+    git(['init', '--quiet', '-b', 'main']);
+    writeFixtureManifest(root, '0.6.0');
+    git(['add', 'package.json']);
+    git(['commit', '--quiet', '-m', 'chore: 初始化版本']);
+    git(['tag', 'v0.6.0']);
+    writeFileSync(join(root, 'notes.txt'), '普通文档变更\n', 'utf8');
+    git(['add', 'notes.txt']);
+    git(['commit', '--quiet', '-m', 'docs: 更新说明']);
+    const docs = verifyRepositoryPackageVersion(root);
+    if (docs.packageVersion !== '0.6.0' || docs.latestStableTag !== 'v0.6.0' || docs.plannedVersion !== '0.6.1') {
+      throw new Error(`tag 后普通提交的开发态版本检查异常：${JSON.stringify(docs)}`);
+    }
+    if (!rejects(() => verifyRepositoryPackageVersion(root, '0.6.0'))) {
+      throw new Error('传入 expectedVersion=0.6.0 不等于计划版本 0.6.1 应被拒绝');
+    }
+    const workflowOk = verifyRepositoryPackageVersion(root, '0.6.1');
+    if (workflowOk.plannedVersion !== '0.6.1') throw new Error('传入正确 expectedVersion 应通过');
+    writeFixtureManifest(root, '0.6.1');
+    verifyRepositoryPackageVersion(root);
+    writeFixtureManifest(root, '0.6.2');
+    if (!rejects(() => verifyRepositoryPackageVersion(root))) throw new Error('高于计划版本的 package.json 应被拒绝');
+    writeFixtureManifest(root, 'not-semver');
+    if (!rejects(() => verifyRepositoryPackageVersion(root))) throw new Error('非法 package.json 版本应被拒绝');
+    writeFixtureManifest(root, '0.6.0');
+    writeFileSync(join(root, 'feature.txt'), '新功能\n', 'utf8');
+    git(['add', 'feature.txt']);
+    git(['commit', '--quiet', '-m', 'feat: 新功能']);
+    const feat = verifyRepositoryPackageVersion(root);
+    if (feat.plannedVersion !== '0.7.0' || feat.packageVersion !== '0.6.0') {
+      throw new Error(`feat 提交后计划版本或开发态版本异常：${JSON.stringify(feat)}`);
+    }
+    verifyRepositoryPackageVersion(root, '0.7.0');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
 
 const CASES: CheckEntry[] = [
   [
@@ -125,17 +197,27 @@ const CASES: CheckEntry[] = [
     () => {
       const stable = plannedPackageVersion('v0.5.2', { commitCount: 0, buckets: emptyBuckets, breaking: false });
       assertPackageVersionSource('0.5.2', stable);
-      if (!rejects(() => assertPackageVersionSource('0.5.3', stable))) {
+      if (!rejects(() => assertPackageVersionSource('0.5.3', stable, undefined, '0.5.2'))) {
         throw new Error('无新提交时 package version 偏离最新稳定标签应被拒绝');
       }
-      if (!rejects(() => assertPackageVersionSource('0.5.2', '0.5.3'))) throw new Error('package version 低于计划版本应被拒绝');
-      if (!rejects(() => assertPackageVersionSource('0.5.4', '0.5.3'))) throw new Error('package version 高于计划版本应被拒绝');
+      assertPackageVersionSource('0.5.2', '0.5.3', undefined, '0.5.2');
+      assertPackageVersionSource('0.5.3', '0.5.3', undefined, '0.5.2');
+      if (!rejects(() => assertPackageVersionSource('0.5.4', '0.5.3', undefined, '0.5.2'))) {
+        throw new Error('package version 高于计划版本应被拒绝');
+      }
+      if (!rejects(() => assertPackageVersionSource('0.5.1', '0.5.4', undefined, '0.5.2'))) {
+        throw new Error('package version 偏离最新稳定版本与计划版本应被拒绝');
+      }
       if (!rejects(() => assertPackageVersionSource('0.5.3', '0.5.3', '0.6.0'))) {
         throw new Error('发布工作流 VERSION 与计划版本不一致应被拒绝');
       }
+      if (!rejects(() => assertPackageVersionSource('0.5.3', '0.5.3', 'not-semver'))) {
+        throw new Error('发布工作流 VERSION 非法版本应被拒绝');
+      }
       assertPackageVersionSource('0.5.3', '0.5.3');
       assertPackageVersionSource('0.5.3', '0.5.3', '0.5.3');
-      return '拒绝低于、高于或偏离最新稳定标签的版本，允许 package version 等于计划版本并校验 workflow VERSION';
+      repositoryVersionCases();
+      return '开发态允许最新稳定版本或计划版本，发布态严格校验 workflow VERSION 与计划版本一致';
     },
   ],
 ];

@@ -3,7 +3,7 @@
     "invariant.agent_e2e_replay_is_deterministic": {
       "verifier_files": {
         "tests/settings.e2e.ts": {
-          "content_hash": "464e0d4e2f2ed6a78cc1a2b90b18cf5009bf58f72825c66827166901eac5000a"
+          "content_hash": "32c7e6d1afde8eedb7e05db9216b35b2cbc0c2252c198715069e5b7046b6d25f"
         }
       }
     },
@@ -24,7 +24,7 @@
     "invariant.settings_persist_after_reload": {
       "verifier_files": {
         "tests/settings.e2e.ts": {
-          "content_hash": "464e0d4e2f2ed6a78cc1a2b90b18cf5009bf58f72825c66827166901eac5000a"
+          "content_hash": "32c7e6d1afde8eedb7e05db9216b35b2cbc0c2252c198715069e5b7046b6d25f"
         }
       }
     },

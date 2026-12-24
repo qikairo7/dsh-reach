@@ -9,6 +9,7 @@ dshTest.describe('DSH-Reach 设置', () => {
     const settings = browser.locator('[data-page="settings"]:not([aria-busy="true"])');
     await expect(settings).toBeVisible();
     await expect(browser.locator('[data-page="settings"] [data-service-row]')).toHaveCount(9);
+    await expect(screen.getByText(/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u)).toBeVisible();
     await expect(screen.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
   });
 
