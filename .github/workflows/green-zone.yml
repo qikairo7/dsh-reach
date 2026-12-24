@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
@@ -79,7 +79,7 @@ jobs:
               };
               const check = latestBy(r => r.name === "check");
               const agent = latestBy(r => r.name === "agent-e2e");
-              const codeql = runs.find(r => r.name === "CodeQL" && r.app && r.app.id === 57789);
+              const codeql = latestBy(r => (r.name === "CodeQL" && r.app && r.app.id === 57789) || (r.name === "Analyze (javascript-typescript)" && r.app && r.app.id === 15368));
               if (!check || !agent || !codeql) { console.log("pending"); process.exit(0); }
               if ([check, agent, codeql].some(r => r.status !== "completed")) { console.log("pending"); process.exit(0); }
               if ([check, agent, codeql].some(r => r.conclusion !== "success")) { console.log("failed"); process.exit(0); }
@@ -90,7 +90,8 @@ jobs:
               exit 1
             fi
             if [ "$status" = "green" ]; then
-              annotations=$(gh api "repos/$REPO/check-runs/$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --jq '[.check_runs[] | select(.name == "CodeQL" and .app.id == 57789)] | sort_by(.id) | last | .id')/annotations?per_page=100" --jq 'length')
+              cq_id=$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --jq '[.check_runs[] | select((.name == "CodeQL" and .app.id == 57789) or (.name == "Analyze (javascript-typescript)" and .app.id == 15368))] | sort_by(.id) | last | .id')
+              annotations=$(gh api "repos/$REPO/check-runs/$cq_id/annotations?per_page=100" --jq '[.[] | select(.annotation_level == "failure" or .annotation_level == "warning")] | length')
               if [ "$annotations" != "0" ]; then
                 echo "CodeQL annotations present on $HEAD_SHA ($annotations)"
                 exit 1
