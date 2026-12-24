@@ -11,6 +11,8 @@ const OFFLINE_GUARD = pathToFileURL(resolve(ROOT, `e2e/lib/offline-guard${RUNTIM
 const SIBLING_ENTRIES = new Set(['check-build.ts', 'check-doc-guards.ts', 'check-no-comments.ts', 'check-invariants.ts']);
 const GATE_ROOTS = ['scripts', 'e2e/contracts'];
 const EXCLUDED_GATES = new Set([...SIBLING_ENTRIES].map((name) => `scripts/${name}`));
+const DEFAULT_GATE_TIMEOUT_MS = 120_000;
+const TREE_KILL_GRACE_MS = 5_000;
 
 export interface GateTally {
   passed: number;
@@ -89,26 +91,131 @@ function gateNameOf(entry: string): string {
   return String(entry).replace(/^(?:scripts|e2e\/contracts)\//u, '');
 }
 
-export function runGate(script: string, env: NodeJS.ProcessEnv = process.env): Promise<GateResult> {
+function gateTimeoutMs(env: NodeJS.ProcessEnv, override?: number): number {
+  if (typeof override === 'number' && Number.isFinite(override) && override > 0) return Math.floor(override);
+  const raw = env.GATE_TIMEOUT_MS;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[0-9]+$/u.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+    }
+  }
+  return DEFAULT_GATE_TIMEOUT_MS;
+}
+
+function killProcessTree(child: ReturnType<typeof spawn>): Promise<void> {
+  return new Promise((settle) => {
+    let finished = false;
+    const done = (): void => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(guard);
+      settle();
+    };
+    const guard = setTimeout(done, TREE_KILL_GRACE_MS);
+    if (process.platform === 'win32') {
+      if (child.pid === undefined || child.pid <= 0) {
+        try {
+          child.kill('SIGKILL');
+        } catch {}
+        done();
+        return;
+      }
+      const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      const fallback = (): void => {
+        try {
+          child.kill('SIGKILL');
+        } catch {}
+        done();
+      };
+      killer.once('error', fallback);
+      killer.once('close', (code) => {
+        if (code === 0) done();
+        else fallback();
+      });
+      return;
+    }
+    if (child.pid !== undefined) {
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {}
+    }
+    try {
+      child.kill('SIGKILL');
+    } catch {}
+    done();
+  });
+}
+
+export function runGate(script: string, env: NodeJS.ProcessEnv = process.env, timeoutOverride?: number): Promise<GateResult> {
   const started = process.hrtime.bigint();
   const entry = resolve(ROOT, runtimeEntry(script));
+  const timeoutMs = gateTimeoutMs(env, timeoutOverride);
   return new Promise((settle) => {
+    let settled = false;
+    let timedOut = false;
+    let treeKill: Promise<void> | undefined;
+    let stdout = '';
+    let stderr = '';
+    const stopTree = (): Promise<void> => {
+      treeKill ??= killProcessTree(child);
+      return treeKill;
+    };
+    const finish = (code: number, extra?: string): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const base = extra === undefined ? stderr : `${stderr}${extra}`;
+      const timeoutNote = timedOut ? `gate timed out after ${timeoutMs}ms\n` : '';
+      const withTimeout =
+        timeoutNote === '' ? base : base === '' || base.endsWith('\n') ? `${base}${timeoutNote}` : `${base}\n${timeoutNote}`;
+      settle({ code, stdout, stderr: withTimeout, ms: elapsed(started) });
+    };
     const child = spawn(process.execPath, [...runtimeArgs(entry), '--import', OFFLINE_GUARD, entry], {
       cwd: ROOT,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
     });
-    let stdout = '';
-    let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));
     child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
-    child.on('error', (error) => settle({ code: -1, stdout, stderr: `${stderr}${error.message}\n`, ms: elapsed(started) }));
-    child.on('close', (code) => settle({ code: code ?? -1, stdout, stderr, ms: elapsed(started) }));
+    const timer = setTimeout(() => {
+      timedOut = true;
+      void stopTree().then(() => {
+        if (settled) return;
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish(1);
+      });
+    }, timeoutMs);
+    child.on('error', (error) => finish(-1, `${error.message}\n`));
+    child.on('close', (code) => {
+      if (!timedOut) {
+        finish(code ?? -1);
+        return;
+      }
+      void stopTree().then(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish(code === null || code === 0 ? 1 : code);
+      });
+    });
   });
 }
 
 function elapsed(started: bigint): number {
   return Number((process.hrtime.bigint() - started) / 1_000_000n);
+}
+
+function gateJobs(env: NodeJS.ProcessEnv, total: number): number {
+  const raw = env.GATE_JOBS;
+  if (typeof raw === 'string' && /^[0-9]+$/u.test(raw.trim())) {
+    const parsed = Number(raw.trim());
+    if (Number.isSafeInteger(parsed) && parsed > 0) return Math.min(Math.max(1, parsed), total);
+  }
+  return Math.min(4, total);
 }
 
 function report(name: string, tally: GateTally | null, ms: number): string {
@@ -139,7 +246,7 @@ export async function runGates(env: NodeJS.ProcessEnv = process.env): Promise<Ga
       results[index] = await runGate(gates[index], env);
     }
   }
-  await Promise.all(Array.from({ length: Math.min(4, gates.length) }, () => worker()));
+  await Promise.all(Array.from({ length: gateJobs(env, gates.length) }, () => worker()));
   for (const [index, result] of results.entries()) {
     const name = gateNameOf(gates[index]);
     const { tally, failure } = tallyOutcome(result);
