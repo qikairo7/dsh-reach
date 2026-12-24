@@ -102,3 +102,42 @@ export async function runDshToolTask({
   await trajectory.waitFor();
   await trajectory.click();
 }
+
+export async function runDeterministicToolTask({
+  app,
+  screen,
+  dsh,
+  mock,
+  task,
+  toolCalls = 1,
+}: {
+  app: WebApp;
+  screen: Screen;
+  dsh: DshSession;
+  mock: MockModel;
+  task: string;
+  toolCalls?: number;
+}) {
+  await openDsh(app, screen, dsh);
+  await screen
+    .getByRole('button', { name: /^(新建会话|New session)$/u })
+    .first()
+    .click();
+  const input = screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u });
+  await input.waitFor();
+  const modelButton = screen.getByRole('button', { name: /选择模型|Select model/u });
+  await modelButton.waitFor();
+  const selected = screen.getByRole('button', { name: /选择模型，当前 E2E Flash|Select model, current E2E Flash/u });
+  if (!(await selected.isVisible())) {
+    await modelButton.click();
+    await screen.getByRole('menuitemradio', { name: /^E2E Flash$/u }).click();
+  }
+  await input.fill(task);
+  const send = screen.getByRole('button', { name: /^(发送消息|Send message)$/u });
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect.poll(() => mock.requests.length, { timeout: 60_000 }).toBeGreaterThanOrEqual(toolCalls + 1);
+  const trajectory = screen.getByRole('tab', { name: /^(轨迹|Trajectory)$/u });
+  await trajectory.waitFor();
+  await trajectory.click();
+}
