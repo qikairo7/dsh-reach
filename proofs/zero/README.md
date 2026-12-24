@@ -19,6 +19,8 @@
 pnpm prove:zero
 ```
 
+GitHub Actions 的 `07. Zero Proof` 在 `pull_request` 和手动 `workflow_dispatch` 时自动运行同一命令。工作流固定下载 Zero 0.14.4 的 `zero-linux-x64` 和 Z3 5.5.0 的 manylinux wheel，用硬编码的官方 SHA256 经 `sha256sum -c -` 校验，确认 `z3 --version` 为 5.5.0 后执行 `pnpm prove:zero`。
+
 1. [离线检查](../../e2e/contracts/check-zero.ts) 执行 [TypeScript 策略](../../src/attemptPolicy.ts) 和 Wasm 的 `limit` 导出。逐项对照[独立预期表](../../e2e/oracles/zero-cases.ts)，覆盖回退值 0 到 5、两种可用状态、三个内部模式和来源数 0 到 10。该步骤也随 `pnpm check` 运行。
 2. [证明脚本](../../e2e/oracles/prove-zero.ts) 用 `spec-fmt` 对照审阅过的完整参数、前置条件和返回规则，再用 `spec-check` 核对规格格式，使用 `spec-eval` 接受 72 组正确输出，并要求 360 组错误输出都违反后置条件。这样能发现只写了恒真条件的规格。
 3. 对每个策略的 `linux-x86_64.hex` 和 `wasm32.hex` 运行 `zero --experimental=prove prove`。要求 Z3 确认前置条件可满足，所有功能性反例查询均不可满足，回执为 `PROVED`。对每个目标另外改变一条指令，要求得到 `REFUTED`。工具缺失、求解未完成或回执异常都会使命令失败。

@@ -2431,6 +2431,36 @@ const WORKFLOW_CONTRACTS: Array<[string, WorkflowContract]> = [
       forbiddenText: [],
     },
   ],
+  [
+    'C236',
+    {
+      file: 'prove-zero.yml',
+      result:
+        'machine-code proofs run on pull requests and manual dispatch with contents read, pinned tools, verified official SHA256 downloads and a Z3 5.5.0 check',
+      requiredTriggers: ['pull_request:', 'workflow_dispatch:'],
+      forbiddenTriggers: ['push:', 'schedule:', 'workflow_run:'],
+      permissions: { contents: 'read' },
+      exactPermissions: true,
+      requiredText: [
+        'name: 07. Zero Proof',
+        'fetch-depth: 0',
+        'persist-credentials: false',
+        'pnpm install --frozen-lockfile',
+        'pnpm build:tools',
+        'https://github.com/vercel-labs/zerolang/releases/download/v0.14.4/zero-linux-x64',
+        '7a3c41afecbef6048c09adaabe613e5e276ec537b115a02e0ff1f2e10052d2ae',
+        'https://github.com/Z3Prover/z3/releases/download/z3-5.5.0/z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl',
+        'fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060',
+        'sha256sum -c -',
+        'GITHUB_PATH',
+        'GITHUB_ENV',
+        'z3 --version',
+        'pnpm prove:zero',
+        "CI: 'true'",
+      ],
+      forbiddenText: ['secrets.', 'pull_request_target', 'workflow_run:', '--no-verify', 'continue-on-error: true'],
+    },
+  ],
 ];
 
 const contractCases: Case[] = WORKFLOW_CONTRACTS.map(([id, contract]) => [id, () => workflowContract(contract)]);
@@ -3117,6 +3147,106 @@ const CASES: Case[] = [
         assert.ok(problems(changed).length > 0, `agent E2E must reject ${label}`);
       }
       return 'agent E2E runs read-only strict replay without model credentials and preserves host and evidence checks';
+    },
+  ],
+  [
+    'C237',
+    async () => {
+      const file = 'prove-zero.yml';
+      const text = await readFile(join(ROOT, WORKFLOWS, file), 'utf8');
+      const zeroSha = '7a3c41afecbef6048c09adaabe613e5e276ec537b115a02e0ff1f2e10052d2ae';
+      const z3Sha = 'fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060';
+      const problems = (candidate: string): string[] => {
+        const workflow = workflowDocument(file, candidate);
+        const failures: string[] = [];
+        if (workflow.name !== '07. Zero Proof') failures.push('Zero proof workflow name changed');
+        if (!isDeepStrictEqual(workflow.on, { pull_request: null, workflow_dispatch: null }))
+          failures.push('Zero proof must run on every pull request and manual dispatch');
+        if (!isDeepStrictEqual(mappingOf(workflow.permissions), { contents: 'read' })) failures.push('Zero proof permissions changed');
+        if (/secrets\./u.test(candidate)) failures.push('Zero proof must not read secrets');
+        const job = mappingOf(workflow.jobs)['zero-proof'];
+        if (!isWorkflowMapping(job) || !Array.isArray(job.steps)) return [...failures, 'zero-proof job is missing'];
+        if (job['runs-on'] !== 'ubuntu-latest') failures.push('zero-proof runner changed');
+        if (String(job['timeout-minutes']) !== '15') failures.push('zero-proof timeout changed');
+        if (mappingOf(job.env).CI !== 'true') failures.push('zero-proof must set CI=true');
+        const steps = job.steps as WorkflowStep[];
+        const checkout = steps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'));
+        if (
+          checkout?.uses !== 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' ||
+          checkout.with?.ref !== '${{ github.event.pull_request.head.sha || github.sha }}' ||
+          String(checkout.with?.['fetch-depth']) !== '0' ||
+          checkout.with?.['persist-credentials'] !== 'false'
+        ) {
+          failures.push('Zero proof checkout must use the real head with full history and no persisted credentials');
+        }
+        const pnpm = steps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('pnpm/action-setup@'));
+        if (pnpm?.uses !== 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115' || pnpm.with?.version !== '11.28.5')
+          failures.push('Zero proof pnpm setup changed');
+        const node = steps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/setup-node@'));
+        if (
+          node?.uses !== 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce' ||
+          node.with?.['node-version'] !== '24.22.3' ||
+          node.with?.cache !== 'pnpm'
+        ) {
+          failures.push('Zero proof Node setup changed');
+        }
+        const install = steps.findIndex((step) => step.run === 'pnpm install --frozen-lockfile');
+        const build = steps.findIndex((step) => step.run === 'pnpm build:tools');
+        const tools = steps.findIndex(
+          (step) => typeof step.run === 'string' && step.run.includes('zero-linux-x64') && step.run.includes('manylinux_2_27_x86_64.whl'),
+        );
+        const verify = steps.findIndex((step) => typeof step.run === 'string' && step.run.includes('z3 --version'));
+        const prove = steps.findIndex((step) => step.run === 'pnpm prove:zero');
+        if (!(install >= 0 && build > install && tools > build && verify > tools && prove > verify)) {
+          failures.push('Zero proof must install, build tools, install pinned tools, verify Z3 and prove in order');
+        }
+        const toolsRun = tools >= 0 ? String(steps[tools].run) : '';
+        const requiredTools: Array<[string, string]> = [
+          ['Zero release URL', 'https://github.com/vercel-labs/zerolang/releases/download/v0.14.4/zero-linux-x64'],
+          [
+            'Z3 release URL',
+            'https://github.com/Z3Prover/z3/releases/download/z3-5.5.0/z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl',
+          ],
+          ['Zero SHA256', zeroSha],
+          ['Z3 SHA256', z3Sha],
+          ['Zero checksum verification', 'echo "$zero_sha256  $tools/zero" | sha256sum -c -'],
+          ['Z3 checksum verification', 'echo "$z3_sha256  $tools/z3.whl" | sha256sum -c -'],
+          ['Zero executable bit', 'chmod +x "$tools/zero"'],
+          ['Z3 executable bit', 'chmod +x "$tools/z3"'],
+          ['PATH export', '>> "$GITHUB_PATH"'],
+          ['environment export', '>> "$GITHUB_ENV"'],
+          ['ZERO_BIN export', 'ZERO_BIN=$tools/zero'],
+          ['LD_LIBRARY_PATH export', 'LD_LIBRARY_PATH='],
+        ];
+        for (const [label, expected] of requiredTools) {
+          if (!toolsRun.includes(expected)) failures.push(`Zero proof tools step is missing ${label}`);
+        }
+        const verifyRun = verify >= 0 ? String(steps[verify].run) : '';
+        if (!verifyRun.includes('!= *"5.5.0"*') || !verifyRun.includes('exit 1'))
+          failures.push('Zero proof must assert z3 --version is 5.5.0');
+        return failures;
+      };
+      assert.deepEqual(problems(text), []);
+      for (const [label, changed] of [
+        ['write permission', text.replace('contents: read', 'contents: write')],
+        ['unpinned action', text.replace('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'actions/checkout@v4')],
+        ['pull request path filter', text.replace('  pull_request:\n', "  pull_request:\n    paths:\n      - 'src/**'\n")],
+        ['wrong Zero version', text.replace('v0.14.4/zero-linux-x64', 'v0.14.3/zero-linux-x64')],
+        ['wrong Zero digest', text.replace(zeroSha, '0'.repeat(64))],
+        ['wrong Z3 digest', text.replace(z3Sha, '0'.repeat(64))],
+        ['missing checksum check', text.replaceAll('sha256sum -c -', 'sha256sum')],
+        ['missing build tools', text.replace('run: pnpm build:tools', 'run: echo skipped')],
+        ['missing Z3 assertion', text.replace('if [[ "$version" != *"5.5.0"* ]]; then', 'if false; then')],
+        ['CI disabled', text.replace("CI: 'true'", "CI: 'false'")],
+        ['persistent credentials', text.replace('persist-credentials: false', 'persist-credentials: true')],
+        ['missing full history', text.replace('fetch-depth: 0', 'fetch-depth: 1')],
+        ['missing proof run', text.replace('run: pnpm prove:zero', 'run: echo skipped')],
+        ['secret reference', text.replace("    env:\n      CI: 'true'", "    env:\n      CI: 'true'\n      TOKEN: ${{ secrets.TOKEN }}")],
+      ]) {
+        if (changed === text) throw new Error(`Zero proof mutation did not apply: ${label}`);
+        assert.ok(problems(changed).length > 0, `Zero proof must reject ${label}`);
+      }
+      return 'Zero proof runs on every PR and manual dispatch with read-only access, pinned tools, verified SHA256 downloads, CI=true and a Z3 5.5.0 check before prove:zero';
     },
   ],
   [
