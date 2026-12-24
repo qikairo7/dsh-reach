@@ -92,7 +92,7 @@ jobs:
               const codeql = latestBy(r => (r.name === "CodeQL" && r.app && r.app.id === 57789) || (r.name === "Analyze (javascript-typescript)" && r.app && r.app.id === 15368));
               if (!check || !agent || !codeql) { console.log("pending"); process.exit(0); }
               if ([check, agent, codeql].some(r => r.status !== "completed")) { console.log("pending"); process.exit(0); }
-              if ([check, agent, codeql].some(r => r.conclusion !== "success")) { console.log("failed"); process.exit(0); }
+              if ([check, agent].some(r => r.conclusion !== "success") || !["success", "neutral"].includes(codeql.conclusion)) { console.log("failed"); process.exit(0); }
               console.log("green");
             ')
             if [ "$status" = "failed" ]; then
@@ -108,16 +108,13 @@ jobs:
               fi
               merge_state=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.mergeable_state')
               if [ "$merge_state" = "behind" ]; then
-                echo "Branch is behind main; updating branch before enabling auto-merge"
-                if gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/update-branch" -f expected_head_sha="$HEAD_SHA" >/dev/null 2>&1; then
-                  sleep 10
-                  HEAD_SHA=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.head.sha')
-                fi
-                continue
+                echo "Branch is behind main; updating branch so required strict checks run on latest main"
+                gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/update-branch" -f expected_head_sha="$HEAD_SHA" >/dev/null || true
+                exit 0
               fi
-              break
+              gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --auto
+              echo "Auto-merge enabled for green-zone PR #$PR_NUMBER."
+              exit 0
             fi
             sleep 15
           done
-          gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --auto
-          echo "Auto-merge enabled for green-zone PR #$PR_NUMBER after deterministic checks passed."

@@ -144,7 +144,7 @@ jobs:
         run: pnpm build
 
       - name: npm 凭据与权限预检
-        if: github.event.inputs.verify_only != 'true'
+        if: github.event.inputs.publish == 'true'
         shell: bash
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

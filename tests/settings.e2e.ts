@@ -44,6 +44,8 @@ dshTest.describe('DSH-Reach 设置', () => {
     await expect(screen.getByRole('switch', { name: /Keenable 搜索|Keenable search/u })).not.toBeChecked();
     await expect(screen.getByRole('switch', { name: /启用 Keenable|Enable Keenable/u })).toBeChecked();
     await saveSettingsEvidence('settings-second-service', screen, browser);
+    await setSwitch(screen, /Keenable 搜索|Keenable search/u, true);
+    await saveSettings(screen);
   });
 
   dshTest('关闭第二项服务能力后第一项搜索能力不变', async ({ app, browser, dsh, screen }) => {
@@ -58,5 +60,9 @@ dshTest.describe('DSH-Reach 设置', () => {
     await expect(screen.getByRole('switch', { name: /AnySearch 搜索|AnySearch search/u })).toBeChecked();
     await expect(screen.getByRole('switch', { name: /启用 AnySearch|Enable AnySearch/u })).toBeChecked();
     await saveSettingsEvidence('settings-first-service', screen, browser);
+    await openDshSettings(app, screen, dsh);
+    await selectService(screen, 'Keenable');
+    await setSwitch(screen, /Keenable 搜索|Keenable search/u, true);
+    await saveSettings(screen);
   });
 });
