@@ -74,7 +74,9 @@ export function describeSocketTarget(args: readonly unknown[]): SocketTarget {
     if (typeof first.path === 'string' && first.path !== '') return { kind: 'pipe' };
     return { kind: 'tcp', host: hostFromOptions(first) };
   }
-  if (typeof first === 'number' || (typeof first === 'string' && /^[0-9]+$/u.test(first))) {
+  if (Array.isArray(first)) return describeSocketTarget(first);
+  const numericString = typeof first === 'string' && first !== '' && Number.isFinite(Number(first)) && Number(first) >= 0;
+  if (typeof first === 'number' || numericString) {
     const second = args[1];
     if (isRecord(second)) return { kind: 'tcp', host: hostFromOptions(second) };
     if (typeof second === 'string' && second !== '') return { kind: 'tcp', host: second };

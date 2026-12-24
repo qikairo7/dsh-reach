@@ -50,7 +50,7 @@ function validFamilyOption(options: unknown): boolean {
   if (typeof options === 'number') return options === 0 || options === 4 || options === 6;
   if (options === null || typeof options !== 'object') return false;
   const family = (options as { family?: unknown }).family;
-  return family === undefined || family === 0 || family === 4 || family === 6;
+  return family === undefined || family === 0 || family === 4 || family === 6 || family === 'IPv4' || family === 'IPv6';
 }
 
 globalThis.fetch = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> => {

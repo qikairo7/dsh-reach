@@ -132,6 +132,20 @@ try {
 } catch (error) {
   console.log('tlsConnect=' + error.code);
 }
+for (const [label, port] of [['plusPort', '+80'], ['spacePort', '80 '], ['newlinePort', '80\\n'], ['hexPort', '0x50']]) {
+  try {
+    net.connect(port, '192.0.2.1').on('error', () => {});
+    console.log('UNEXPECTED ' + label);
+  } catch (error) {
+    console.log(label + '=' + error.code);
+  }
+}
+try {
+  new net.Socket().connect('0x50', '192.0.2.1').on('error', () => {});
+  console.log('UNEXPECTED hexSocket');
+} catch (error) {
+  console.log('hexSocket=' + error.code);
+}
 `;
 
 const NAMED_ESM_FIXTURE = `
@@ -326,9 +340,14 @@ await runChecks(
             'netCreate=WEB_OFFLINE_BLOCKED',
             'socketConnect=WEB_OFFLINE_BLOCKED',
             'tlsConnect=WEB_OFFLINE_BLOCKED',
+            'plusPort=WEB_OFFLINE_BLOCKED',
+            'spacePort=WEB_OFFLINE_BLOCKED',
+            'newlinePort=WEB_OFFLINE_BLOCKED',
+            'hexPort=WEB_OFFLINE_BLOCKED',
+            'hexSocket=WEB_OFFLINE_BLOCKED',
           ],
         );
-        return 'net.connect, net.createConnection, Socket.prototype.connect and tls.connect block external hosts';
+        return 'net.connect, net.createConnection, Socket.prototype.connect and tls.connect block external hosts and non-decimal string ports';
       },
     ],
     [

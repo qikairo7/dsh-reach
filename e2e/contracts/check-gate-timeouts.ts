@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -74,10 +74,11 @@ async function readPid(pidFile: string): Promise<number> {
 async function measureMaxConcurrency(env: NodeJS.ProcessEnv): Promise<number> {
   const repositoryRoot = dirname(dirname(dirname(new URL(import.meta.url).pathname)));
   const repositoryPath = decodeURIComponent(repositoryRoot).replace(/^\/([A-Za-z]:)/u, '$1');
-  const dir = await mkdtemp(join(repositoryPath, '.gate-jobs-probe-'));
+  const dir = await mkdtemp(join(tmpdir(), 'gate-jobs-probe-'));
   const recordsDir = await mkdtemp(join(tmpdir(), 'gate-jobs-records-'));
   try {
     await writeFile(join(dir, 'package.json'), JSON.stringify({ type: 'module' }), 'utf8');
+    await symlink(join(repositoryPath, 'node_modules'), join(dir, 'node_modules'), 'junction');
     for (const sub of ['scripts/helpers', 'e2e/lib', 'e2e/contracts']) {
       await mkdir(join(dir, sub), { recursive: true });
     }
