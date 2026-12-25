@@ -59,7 +59,7 @@ jobs:
           printf 'Desktop setup needed: %s (%s)\n' "$needs_desktop" "$reason"
       - name: Cache Playwright headless shell
         if: steps.plan.outputs.needs_desktop == 'true'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('node_modules/.pnpm/playwright-core@*/node_modules/playwright-core/browsers.json') }}
@@ -90,7 +90,7 @@ jobs:
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Cache DSH CLI
         if: steps.plan.outputs.needs_desktop == 'true'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: ~/.cache/dsh-cli
           key: dsh-cli-${{ runner.os }}-${{ steps.dshver.outputs.version }}-v2
