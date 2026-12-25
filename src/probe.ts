@@ -155,7 +155,7 @@ async function runTest(providerId: string, provider: ProviderHandle | undefined,
 
 export type ProviderProbe = (providerId: string, capability: unknown) => Promise<Record<string, unknown>>;
 
-export function createProbe({ providers, settings }: ProbeSearchHealthOptions): ProviderProbe {
+export function createProbe({ providers, settings }: SearchHealthOptions): ProviderProbe {
   const inFlight = new Map<string, Promise<Record<string, unknown>>>();
   return async (providerId, capability) => {
     const key = `${providerId.length}:${providerId}:${typeof capability}:${typeof capability === 'string' ? capability : ''}`;

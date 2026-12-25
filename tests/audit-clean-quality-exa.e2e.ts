@@ -102,6 +102,7 @@ test.describe('官方文档补搜域名约束', { platforms: ['node'], tags: ['s
           sources: [{ url: 'https://example.com/react-guide', title: 'Community guide' }],
           truncated: false,
         }),
+        inspect: async () => ({ provider: {} }),
         recordTrail: () => {},
       },
       clock: () => Date.now(),
@@ -148,6 +149,7 @@ test.describe('官方文档补搜域名约束', { platforms: ['node'], tags: ['s
       runner: {
         candidates: () => ['primary'],
         attempt: async () => initial,
+        inspect: async () => ({ provider: {} }),
         recordTrail: () => {},
       },
       clock: () => Date.now(),
