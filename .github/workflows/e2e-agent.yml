@@ -144,6 +144,8 @@ jobs:
       - name: Write E2E summary and coverage digest
         if: ${{ !cancelled() }}
         shell: bash
+        env:
+          TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           {
