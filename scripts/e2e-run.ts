@@ -11,9 +11,87 @@ type ResolvedPnpm = NonNullable<Awaited<ReturnType<typeof resolvePnpm>>>;
 
 type ListedPair = {
   kind?: string;
+  file?: string;
+  titlePath?: string[];
   target?: string;
   disposition?: string;
 };
+
+const LIST_VALUE_FLAGS = new Set([
+  '--config',
+  '--target',
+  '--tag',
+  '--tag-mode',
+  '--exclude-tag',
+  '--grep',
+  '--grep-invert',
+  '--changed-since',
+  '--shard',
+]);
+const RUN_VALUE_FLAGS = new Set([
+  '--config',
+  '--workers',
+  '--retries',
+  '--device',
+  '--agent',
+  '--action-timeout',
+  '--assertion-timeout',
+  '--max-failures',
+  '--max-duration',
+  '--repeat-each',
+  '--cache-dir',
+  '--timings',
+  '--trace',
+  '--video',
+]);
+const VALUE_FLAGS = new Set([...LIST_VALUE_FLAGS, ...RUN_VALUE_FLAGS, '--reporter', '--output']);
+const LIST_BOOLEAN_FLAGS = new Set(['--last-failed', '--pass-with-no-tests']);
+const RUN_BOOLEAN_FLAGS = new Set(['--headed', '--fully-parallel', '--no-cache', '--strict-cache', '-u', '--update-snapshots']);
+
+function splitSelectionArgs(argv: readonly string[]): { listArgs: string[]; runExtraArgs: string[] } {
+  const listArgs: string[] = [];
+  const runExtraArgs: string[] = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i] ?? '';
+    if (!token.startsWith('-')) {
+      listArgs.push(token);
+      continue;
+    }
+    const eq = token.indexOf('=');
+    const name = eq > 0 ? token.slice(0, eq) : token;
+    if (VALUE_FLAGS.has(name)) {
+      const inlineValue = eq > 0 ? token.slice(eq + 1) : undefined;
+      const value = inlineValue ?? argv[i + 1];
+      if (value === undefined) throw new Error(`选项 ${name} 缺少参数`);
+      if (inlineValue === undefined) i += 1;
+      if (LIST_VALUE_FLAGS.has(name)) listArgs.push(name, value);
+      else if (RUN_VALUE_FLAGS.has(name)) runExtraArgs.push(name, value);
+      continue;
+    }
+    if (LIST_BOOLEAN_FLAGS.has(name)) {
+      listArgs.push(name);
+      continue;
+    }
+    if (RUN_BOOLEAN_FLAGS.has(name)) {
+      runExtraArgs.push(name);
+      continue;
+    }
+    throw new Error(`未知命令行选项：${name}`);
+  }
+  return { listArgs, runExtraArgs };
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function exactTitlesGrep(pairs: readonly ListedPair[]): string[] {
+  const titles = pairs
+    .map((pair) => (pair.titlePath ?? []).join(' '))
+    .filter((title) => title.length > 0)
+    .map(escapeRegExp);
+  return titles.length > 0 ? ['--grep', `^(?:${titles.join('|')})$`] : [];
+}
 
 type MergedReport = {
   run?: {
@@ -203,12 +281,13 @@ function printMergedSummary(runDir: string): void {
 
 async function preflightSelection(pnpm: ResolvedPnpm, userArgs: string[]): Promise<ListedPair[]> {
   const allowEmpty = userArgs.includes('--changed-since');
+  const { listArgs: selectionListArgs } = splitSelectionArgs(userArgs);
   const listArgs = [
     ...pnpm.prefix,
     'exec',
     'e2e',
     'list',
-    ...stripOptions(userArgs, new Set(['--workers', '--shard', '--output', '--reporter', '--pass-with-no-tests'])),
+    ...selectionListArgs,
     ...(allowEmpty ? ['--pass-with-no-tests'] : []),
     '--reporter',
     'json',
@@ -320,17 +399,7 @@ async function combineLogicAndRender(runDir: string, logicDir: string, includeLo
 
 async function runLogicOnlySet(pnpm: ResolvedPnpm, args: string[], shardWorkers: number, outputDir: string): Promise<number> {
   rmSync(outputDir, { recursive: true, force: true });
-  const logicArgs = [
-    ...stripOptions(args, new Set(['--workers', '--shard', '--output', '--pass-with-no-tests'])),
-    '--target',
-    'logic',
-    '--workers',
-    String(shardWorkers),
-    '--output',
-    outputDir,
-    '--reporter',
-    'junit',
-  ];
+  const logicArgs = [...args, '--target', 'logic', '--workers', String(shardWorkers), '--output', outputDir, '--reporter', 'junit'];
   return runChild(pnpm.command, [...pnpm.prefix, 'exec', 'e2e', 'run', ...logicArgs], process.env, 'logic');
 }
 
@@ -344,8 +413,10 @@ async function runSharded(
 ): Promise<number> {
   const pairs = await preflightSelection(pnpm, userArgs);
   const runnable = pairs.filter((pair) => pair.kind === 'test' && pair.disposition === 'run');
-  const logicTests = includeLogic ? runnable.filter((pair) => pair.target === 'logic').length : 0;
-  const desktopTests = includeDesktop ? runnable.filter((pair) => pair.target === 'desktop').length : 0;
+  const logicPairs = includeLogic ? runnable.filter((pair) => pair.target === 'logic') : [];
+  const desktopPairs = includeDesktop ? runnable.filter((pair) => pair.target === 'desktop') : [];
+  const logicTests = logicPairs.length;
+  const desktopTests = desktopPairs.length;
   const shardCount = desktopTests > 0 ? Math.min(shardWorkers, desktopTests) : 0;
 
   const shardBaseDir = resolve('.e2e/shards');
@@ -392,14 +463,17 @@ async function runSharded(
     mkdirSync(shardBaseDir, { recursive: true });
     const tasks: Array<Promise<number>> = [];
     if (logicTests > 0) {
-      tasks.push(runLogicOnlySet(pnpm, userArgs, shardWorkers, logicDir));
+      tasks.push(
+        runLogicOnlySet(pnpm, [...splitSelectionArgs(userArgs).runExtraArgs, ...exactTitlesGrep(logicPairs)], shardWorkers, logicDir),
+      );
     }
     shardDirs.forEach((outputDir, index) => {
       const host = hosts[index];
       const networkLogPath = host?.networkLogPath ?? resolve(`.e2e/network-w${index + 1}.jsonl`);
       writeFileSync(networkLogPath, '', 'utf8');
       const shardArgs = [
-        ...stripOptions(userArgs, new Set(['--workers', '--shard', '--output', '--reporter', '--pass-with-no-tests', '--target'])),
+        ...splitSelectionArgs(userArgs).runExtraArgs,
+        ...exactTitlesGrep(desktopPairs),
         '--target',
         'desktop',
         '--shard',
@@ -451,7 +525,8 @@ async function runSharded(
       return exitCode;
     }
     if (runnable.length === 0) {
-      return runChild(pnpm.command, [...pnpm.prefix, 'exec', 'e2e', 'run', ...userArgs], process.env);
+      console.log('Preflight filters selected 0 runnable tests; nothing to execute.');
+      return 0;
     }
     return exitCode === 0 ? 1 : exitCode;
   }
