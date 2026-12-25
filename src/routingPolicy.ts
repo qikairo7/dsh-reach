@@ -396,9 +396,11 @@ export function isScriptPrompt(text: string): boolean {
   }
   return true;
 }
-export function isChallengeOrLoginResult(result: WebFetchResult): boolean {
+export function isChallengeOrLoginResult(result: WebFetchResult, precomputedText?: string): boolean {
   if (result.statusCode === 401 || result.statusCode === 403) return true;
-  return accessGateKind(fetchedText(result), result.body.kind === 'html' ? result.body.content : undefined) !== undefined;
+  return (
+    accessGateKind(precomputedText ?? fetchedText(result), result.body.kind === 'html' ? result.body.content : undefined) !== undefined
+  );
 }
 export function isChallengeOrLoginError(error: unknown): boolean {
   if (error === null || typeof error !== 'object') return false;

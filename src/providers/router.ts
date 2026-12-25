@@ -104,9 +104,13 @@ function isWeakSearch(result: WebSearchResult): boolean {
   return (result?.sources?.length ?? 0) === 0;
 }
 
-function isWeakFetch(result: WebFetchResult): boolean {
+function fetchResultText(result: WebFetchResult): string | undefined {
   const content = result?.body?.content;
-  const text = result?.body?.kind === 'html' ? htmlToText(content) : content;
+  return result?.body?.kind === 'html' ? htmlToText(content) : content;
+}
+
+function isWeakFetch(result: WebFetchResult, precomputedText?: string): boolean {
+  const text = precomputedText ?? fetchResultText(result);
   return typeof text !== 'string' || text.trim().length === 0;
 }
 
@@ -608,11 +612,13 @@ export class AutoFetchProvider {
       }
       attempts += 1;
       tried.push(name);
-      if (isChallengeOrLoginResult(result)) {
+      const text = result.statusCode === 401 || result.statusCode === 403 ? undefined : fetchResultText(result);
+      if (isChallengeOrLoginResult(result, text)) {
         this.runner.recordTrail('fetch', tried, [name]);
         throw accessGateError(name, result);
       }
-      if (!isWeakFetch(result)) {
+      const weak = isWeakFetch(result, text);
+      if (!weak) {
         this.runner.recordTrail('fetch', tried, [name]);
         return result;
       }
@@ -669,8 +675,10 @@ export class AutoFetchProvider {
         this.runner.recordTrail('fetch', ['http'], outcome.ok ? ['http'] : []);
         if (outcome.ok) {
           const result = outcome.result;
-          if (isChallengeOrLoginResult(result)) throw accessGateError('HTTP', result);
-          if (!isWeakFetch(result)) {
+          const text = result.statusCode === 401 || result.statusCode === 403 ? undefined : fetchResultText(result);
+          if (isChallengeOrLoginResult(result, text)) throw accessGateError('HTTP', result);
+          const weak = isWeakFetch(result, text);
+          if (!weak) {
             this.cache.write(cacheKey, result, settings);
             return result;
           }
@@ -703,8 +711,9 @@ export class AutoFetchProvider {
           mode,
           weakResult,
         );
-        if (isWeakFetch(result) && weakResult !== undefined) return weakResult;
-        if (!isWeakFetch(result)) this.cache.write(cacheKey, result, settings);
+        const weak = isWeakFetch(result, fetchResultText(result));
+        if (weak && weakResult !== undefined) return weakResult;
+        if (!weak) this.cache.write(cacheKey, result, settings);
         return result;
       } catch (error) {
         if (stopsCloudFetchFallback(error)) throw error;
