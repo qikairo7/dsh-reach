@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as fc from 'fast-check';
@@ -545,6 +545,61 @@ test.describe('release recovery and verification', { platforms: ['node'], tags: 
       expect(tagConflictError).not.toBeNull();
     } finally {
       removeTempDir(repo.dir);
+    }
+  });
+
+  test('prepare-version CLI synchronizes package.json and bilingual README versions before packing', () => {
+    const root = makeTempDir('release-prepare-version-');
+    try {
+      writeFileSync(
+        join(root, 'package.json'),
+        `${JSON.stringify({ name: DEFAULT_PACKAGE_NAME, version: '0.6.1', files: ['dist'], main: 'dist/index.js' }, null, 2)}\n`,
+      );
+      writeFileSync(join(root, 'README.md'), '# 标题\n\n当前版本：v0.6.1\n\n正文 v0.6.1 保留。\n');
+      writeFileSync(join(root, 'README.en.md'), '# Title\n\nCurrent version: v0.6.1\n\nBody v0.6.1 stays.\n');
+      writeFileSync(join(root, '.npmignore'), '');
+      const scriptPath = resolve(fileURLToPath(new URL('../scripts/publish-release.ts', import.meta.url)));
+      const targetVersion = '0.7.2';
+      const run = spawnSync(process.execPath, [scriptPath, 'prepare-version', targetVersion], { cwd: root, encoding: 'utf8' });
+      expect(run.status).toBe(0);
+
+      const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
+      expect(manifest.version).toBe(targetVersion);
+      expect(readFileSync(join(root, 'README.md'), 'utf8')).toBe(`# 标题\n\n当前版本：v${targetVersion}\n\n正文 v0.6.1 保留。\n`);
+      expect(readFileSync(join(root, 'README.en.md'), 'utf8')).toBe(
+        `# Title\n\nCurrent version: v${targetVersion}\n\nBody v0.6.1 stays.\n`,
+      );
+
+      const packDir = join(root, 'packed');
+      mkdirSync(packDir, { recursive: true });
+      const packArgs = ['pack', '--ignore-scripts', '--pack-destination', packDir];
+      const pack =
+        process.platform === 'win32'
+          ? spawnSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', 'npm', ...packArgs], {
+              cwd: root,
+              encoding: 'utf8',
+              windowsHide: true,
+            })
+          : spawnSync('npm', packArgs, { cwd: root, encoding: 'utf8', windowsHide: true });
+      expect(pack.status).toBe(0);
+      const tgz = join(packDir, `${DEFAULT_PACKAGE_NAME.replace('@', '').replace('/', '-')}-${targetVersion}.tgz`);
+      const extractDir = join(root, 'extracted');
+      mkdirSync(extractDir, { recursive: true });
+      runOrThrow('tar', ['-xzf', tgz, '-C', extractDir], root);
+      const pkgRoot = join(extractDir, 'package');
+      const packedManifest = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')) as { version: string };
+      expect(packedManifest.version).toBe(targetVersion);
+      expect(readFileSync(join(pkgRoot, 'README.md'), 'utf8')).toContain(`当前版本：v${targetVersion}`);
+      expect(readFileSync(join(pkgRoot, 'README.en.md'), 'utf8')).toContain(`Current version: v${targetVersion}`);
+
+      const invalid = spawnSync(process.execPath, [scriptPath, 'prepare-version', 'bad-version'], {
+        cwd: root,
+        encoding: 'utf8',
+      });
+      expect(invalid.status).toBe(1);
+      expect(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version).toBe(targetVersion);
+    } finally {
+      removeTempDir(root);
     }
   });
 });

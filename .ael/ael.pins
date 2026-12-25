@@ -40,7 +40,7 @@
     "invariant.release_never_leaves_half_published_lock": {
       "verifier_files": {
         "tests/release.e2e.ts": {
-          "content_hash": "bb2e159c4fd2ec8dfcaece79e49f0ba33dd7fe34e54743010b47e269380a7dc1"
+          "content_hash": "cdc06316c53b1e788ead98c3292ba647c2b6ad58cca398439c237df3a56ba3f4"
         }
       }
     },

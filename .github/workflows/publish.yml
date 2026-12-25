@@ -215,12 +215,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$PACK_DIR"
-          node -e '
-            const fs = require("node:fs");
-            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            pkg.version = process.env.VERSION;
-            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-          '
+          node scripts/publish-release.ts prepare-version "$VERSION"
           pnpm pack --config.ignore-scripts=true --pack-destination "$PACK_DIR"
           mapfile -t TARBALLS < <(find "$PACK_DIR" -maxdepth 1 -name '*.tgz' -print)
           if [[ ${#TARBALLS[@]} -ne 1 ]]; then
