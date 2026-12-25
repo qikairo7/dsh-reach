@@ -14,6 +14,7 @@ permissions:
   contents: write
   pull-requests: write
   checks: read
+  actions: write
 
 concurrency:
   group: green-zone-${{ github.event.pull_request.number || inputs.pr_number }}
@@ -62,7 +63,7 @@ jobs:
           node scripts/green-zone.ts /tmp/pr-files.json > /tmp/decision.json
           node -e 'const d = require("/tmp/decision.json"); console.log(d.reason); for (const p of d.redLinePaths) console.log("  red-line:", p); require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `eligible=${d.eligible}\n`);'
 
-      - name: Gate and enable auto-merge for green-zone PR
+      - name: Gate, merge and verify main checks for green-zone PR
         if: steps.classify.outputs.pr_state == 'open' && steps.classify.outputs.eligible == 'true' && steps.classify.outputs.pr_draft == 'false' && steps.classify.outputs.base_ref == 'main' && steps.classify.outputs.head_repo == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,15 +107,48 @@ jobs:
                 echo "CodeQL annotations present on $HEAD_SHA ($annotations)"
                 exit 1
               fi
-              merge_state=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.mergeable_state')
-              if [ "$merge_state" = "behind" ]; then
-                echo "Branch is behind main; updating branch so required strict checks run on latest main"
-                gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/update-branch" -f expected_head_sha="$HEAD_SHA" >/dev/null || true
-                exit 0
-              fi
-              gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --auto
-              echo "Auto-merge enabled for green-zone PR #$PR_NUMBER."
-              exit 0
+              while true; do
+                now=$(date +%s)
+                if [ "$now" -gt "$deadline" ]; then
+                  echo "Timed out waiting for auto-merge completion on PR #$PR_NUMBER" >&2
+                  exit 1
+                fi
+                pr_json=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
+                pr_state=$(jq -r '.state' <<<"$pr_json")
+                merge_state=$(jq -r '.mergeable_state' <<<"$pr_json")
+                current_head=$(jq -r '.head.sha' <<<"$pr_json")
+                if [ "$pr_state" = "MERGED" ] || [ "$pr_state" = "merged" ]; then
+                  merge_sha=$(jq -r '.merge_commit_sha' <<<"$pr_json")
+                  echo "Green-zone PR #$PR_NUMBER merged as $merge_sha"
+                  for wf in check.yml e2e-agent.yml; do
+                    existing=$(gh api "repos/$REPO/actions/workflows/$wf/runs?branch=main&head_sha=$merge_sha&per_page=20" \
+                      | jq -r '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | first | .status // "none"')
+                    if [ "$existing" = "none" ]; then
+                      echo "Dispatching $wf on main for $merge_sha (GITHUB_TOKEN merge does not emit push events)"
+                      gh workflow run "$wf" --repo "$REPO" --ref main
+                    else
+                      echo "$wf already has a run ($existing) for $merge_sha on main"
+                    fi
+                  done
+                  exit 0
+                fi
+                if [ "$pr_state" != "open" ] || [ "$current_head" != "$HEAD_SHA" ]; then
+                  echo "PR state changed ($pr_state, head $current_head); newer workflow run will handle it."
+                  exit 0
+                fi
+                if [ "$merge_state" = "behind" ]; then
+                  echo "Branch is behind main; updating branch and waiting for fresh required checks"
+                  gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/update-branch" -f expected_head_sha="$HEAD_SHA" >/dev/null || true
+                  sleep 10
+                  continue
+                fi
+                auto_merge=$(jq -r '.auto_merge != null' <<<"$pr_json")
+                if [ "$auto_merge" != "true" ]; then
+                  gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --auto || true
+                  echo "Auto-merge enabled for green-zone PR #$PR_NUMBER; waiting for merge completion."
+                fi
+                sleep 10
+              done
             fi
             sleep 15
           done
