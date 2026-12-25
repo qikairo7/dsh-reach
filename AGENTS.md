@@ -26,8 +26,8 @@ DSH-Reach 向模型只暴露宿主的 `web_search` 和 `web_fetch`，内部协�
   - 工程标准与 AEL：`check` 工作流运行 `pnpm check`、`ael check --allow-spec-edit` 与 `ael vet`，三者全部通过才算绿。
   - 覆盖率棘轮：[`config/coverage.ts`](./config/coverage.ts) 的 `COVERAGE_THRESHOLDS` 阈值只升不降。代码通过真实行为测试达标，正式验收保持覆盖率门槛开启。
   - E2E 行为验收：带 `smoke` 标签的测试每轮必跑。`e2e.config.ts` 的 `decisionFilter` 只在 PR `--changed-since` 时筛选非 `smoke` 用例，筛选失败或未配置凭据时跑全部候选；`main` 与发布始终全量。
-- 白名单与文档分工：`scripts/check-standards.ts` 拒绝 `docs/`、`references/`、`proofs/`、`patches/` 等目录和未放行工作流。长篇使用说明、配置参考、安全清单与决策背景放 GitHub Wiki，历史演进放 git history。仓库内维护 `README.md`、`README.en.md`、`CONTRIBUTING.md`、`AGENTS.md` 和法律或包必需文件。
-- 文档链接与版本守卫：文档内相对链接指向仓库内真实文件（`tests/docs-links.e2e.ts` 校验）。`README.md` 包含与 `package.json` 的 `version` 一致的 `当前版本：vX.Y.Z` 行。
+- 白名单与文档分工：`scripts/check-standards.ts` 拒绝 `docs/`、`references/`、`proofs/`、`patches/` 等目录和未放行工作流。长篇使用说明、配置参考、安全清单与决策背景放 GitHub Wiki，发布版本历史放 `CHANGELOG.md`，详细提交记录放 git history。仓库内维护 `README.md`、`README.en.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`AGENTS.md` 和法律或包必需文件。
+- 文档链接守卫：文档内相对链接指向仓库内真实文件（`tests/docs-links.e2e.ts` 校验）。README 用 npm 徽章显示已发布版本，不声明仓库开发版本。
 - 产品边界：模型入口只有 `web_search` 和 `web_fetch`，provider 专用能力留在内部。
 - 安全边界：Key 只发往官方 HTTPS endpoint（非官方 `baseURL` 停用 Key 请求）。抓取遇到私网目标、登录墙、人机验证或 HTTP 401/403 时按安全规则停止。插件加载与工具注册保持独立，不因单个来源故障阻塞大门。
 

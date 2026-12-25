@@ -207,6 +207,69 @@ export function renderBehavior(ctx: RenderContext): string {
     )
     .join('');
   const headPassDelta = hs && ms ? hs.passed - ms.passed : 0;
+  const runtimeFiles = ctx.files.filter((file) => file.filename.startsWith('src/') && !file.filename.startsWith('src/client/'));
+  const publicChanges = runtimeFiles.filter((file) => {
+    const name = file.filename.split('/').pop() ?? '';
+    return /^(?:index|host|catalog|settings|errors|roles|routing|routingPolicy|providerRunner|quota|credentials|keyring|http|cloudPolicy)\.ts$/u.test(
+      name,
+    );
+  });
+  const apiRows = publicChanges.length
+    ? publicChanges
+        .map((file) => {
+          const exportedSymbols = (added: boolean) =>
+            [
+              ...file.patch.matchAll(
+                added
+                  ? /^[+]\s*export\s+(?:async\s+)?(?:const|function|class|interface|type)\s+([A-Za-z_$][\w$]*)/gmu
+                  : /^[-]\s*export\s+(?:async\s+)?(?:const|function|class|interface|type)\s+([A-Za-z_$][\w$]*)/gmu,
+              ),
+            ]
+              .map((match) => match[1])
+              .filter((value): value is string => value !== undefined);
+          const added = exportedSymbols(true);
+          const removed = exportedSymbols(false);
+          const url = `https://github.com/${ctx.repo}/blob/${pr.headSha}/${file.filename}`;
+          const changes = [...added.map((symbol) => `+ ${symbol}`), ...removed.map((symbol) => `− ${symbol}`)];
+          return `<tr><td>${externalLink(url, file.filename)}</td><td>${changes.length ? changes.slice(0, 8).map(escapeHtml).join('<br>') : '实现或内部依赖变更'}</td><td><span class="pill amber">需核对调用方</span></td></tr>`;
+        })
+        .join('')
+    : `<tr><td colspan="3"><span class="ok">本 PR 未直接修改公开入口、设置、凭据、出网或路由模块。</span></td></tr>`;
+  const changedTests = ctx.files.filter((file) => file.filename.startsWith('tests/'));
+  const gapFiles = runtimeFiles.filter((file) => {
+    const stem = (file.filename.split('/').pop() ?? '').replace(/\.ts$/u, '');
+    return !changedTests.some((test) => test.filename.toLowerCase().includes(stem.toLowerCase()));
+  });
+  const gapHtml = gapFiles.length
+    ? `<section class="card stack"><h2>测试覆盖提示</h2><p class="muted">以下运行时文件没有同名的测试文件改动。这只是审查提示，不代表缺少覆盖；请结合公开行为用例确认。</p><ul class="clean">${gapFiles
+        .slice(0, 20)
+        .map((file) => `<li><code>${escapeHtml(file.filename)}</code></li>`)
+        .join('')}</ul></section>`
+    : runtimeFiles.length > 0
+      ? `<section class="card"><h2>测试覆盖提示</h2><p class="ok">运行时改动均有同名测试文件变更；覆盖是否充分仍需查看行为断言。</p></section>`
+      : `<section class="card"><h2>测试覆盖提示</h2><p class="muted">本 PR 没有运行时源码改动。</p></section>`;
+  const mainDurations = new Map(main.results.map((result) => [result.key, result.durationMs]));
+  const perfRows = head.results
+    .filter((result) => result.status === 'passed' && mainDurations.has(result.key))
+    .map((result) => {
+      const baseline = mainDurations.get(result.key) ?? 0;
+      const delta = result.durationMs - baseline;
+      const ratio = baseline > 0 ? delta / baseline : 0;
+      return { result, baseline, delta, ratio };
+    })
+    .filter((row) => row.baseline >= 50 && row.delta >= 50 && row.ratio >= 0.2)
+    .sort((left, right) => right.delta - left.delta)
+    .slice(0, 12);
+  const perfHtml = perfRows.length
+    ? `<div class="table-wrap"><table><thead><tr><th>用例</th><th>main 基线</th><th>当前 PR</th><th>增加</th></tr></thead><tbody>${perfRows
+        .map(
+          (row) =>
+            `<tr><td>${escapeHtml(row.result.key)}</td><td>${escapeHtml(formatMs(row.baseline))}</td><td>${escapeHtml(formatMs(row.result.durationMs))}</td><td><span class="pill amber">+${escapeHtml(formatMs(row.delta))} · +${Math.round(row.ratio * 100)}%</span></td></tr>`,
+        )
+        .join(
+          '',
+        )}</tbody></table></div><p class="muted">仅提示达到“基线至少 50ms、增加至少 50ms 且至少 20%”的共同通过用例。E2E 耗时受机器与并发影响，不替代性能基准测试。</p>`
+    : `<section class="card"><h2>性能耗时对比</h2><p class="ok">共同执行的通过用例中，没有达到“基线至少 50ms、增加至少 50ms 且至少 20%”提示阈值的项目。该筛选不替代性能基准测试。</p></section>`;
   const body = [
     cardHeader(
       'Behavior Diff',
@@ -224,6 +287,9 @@ export function renderBehavior(ctx: RenderContext): string {
     coverageRow('函数覆盖率', hc?.functions, mc?.functions),
     `</tbody></table></div>`,
     `<p class="muted">口径说明：PR 增量运行经 Jev 筛选非 smoke 用例，执行数与 main 全量不同属正常现象；覆盖率棘轮门禁在全量 main 运行把关。</p></section>`,
+    `<section class="card stack"><h2>API 与公共契约影响</h2><p class="muted">根据改动路径和新增、删除导出定位需要审查的契约面，不自动判定兼容性。</p><div class="table-wrap"><table><thead><tr><th>文件</th><th>导出变化</th><th>审查动作</th></tr></thead><tbody>${apiRows}</tbody></table></div></section>`,
+    gapHtml,
+    `<section class="card stack"><h2>性能耗时对比</h2>${perfHtml}</section>`,
     `<h2>行为迁移</h2>${transitionRows(head, main)}`,
     `<section class="card stack"><h2>本次运行用例明细（logic ${head.results.filter((r) => r.target === 'logic' || r.target === 'node').length} · desktop ${head.results.filter((r) => r.target !== 'logic' && r.target !== 'node').length}）</h2>`,
     head.results.length

@@ -140,18 +140,9 @@ export function standardsProblems(root: string = ROOT): string[] {
   return [...new Set(problems)].sort();
 }
 
-export function repositoryReadmeVersionProblems(root: string = ROOT): string[] {
-  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version?: unknown };
-  const readme = readFileSync(join(root, 'README.md'), 'utf8');
-  const match = readme.match(/当前版本[:：]\s*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/u) ?? readme.match(/v(\d+\.\d+\.\d+)/u);
-  if (typeof manifest.version !== 'string') return ['package.json 缺少 version'];
-  if (match === null) return ['README.md 未声明当前版本'];
-  return match[1] === manifest.version ? [] : [`README.md 声明版本 ${match[1]} 与 package.json ${manifest.version} 不一致`];
-}
-
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const problems = [...standardsProblems(ROOT), ...repositoryReadmeVersionProblems(ROOT)];
+  const problems = standardsProblems(ROOT);
   if (problems.length > 0) {
     console.error(`check-standards failed:\n${problems.join('\n')}`);
     process.exitCode = 1;

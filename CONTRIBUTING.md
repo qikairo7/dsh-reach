@@ -56,8 +56,8 @@ pnpm install --frozen-lockfile
 
 - 代码、脚本、配置、YAML 严格 0 注释。运行 `pnpm check:comments`（即 `node scripts/check-no-comments.ts`）必须 exit 0。源码、脚本与配置不写行注释、块注释、`eslint-disable` 或 YAML 注释，测试文件同样不写注释。
 - 仓库文件受 `scripts/check-standards.ts` 白名单约束。仓库内不建 `docs/` 目录，不放长篇散文规格、ADR 目录或配置镜像表。
-- 文档分工：长篇使用说明、配置参考、安全清单与架构取舍放 [GitHub Wiki](https://github.com/qikairo7/dsh-reach/wiki)，历史演进放 git history。仓库内维护短入口与贡献文档（`README.md`、`README.en.md`、`CONTRIBUTING.md`、`AGENTS.md`）以及法律、第三方声明等必需文件。
-- 文档版本与链接守卫：`README.md` 中的 `当前版本：vX.Y.Z` 必须与 `package.json` 的 `version` 一致（`scripts/check-standards.ts` 会检查）。文档内相对链接与图片必须真实存在（`tests/docs-links.e2e.ts` 会检查）。
+- 文档分工：长篇使用说明、配置参考、安全清单与架构取舍放 [GitHub Wiki](https://github.com/qikairo7/dsh-reach/wiki)，发布版本历史放 `CHANGELOG.md`，详细提交记录放 git history。仓库内维护短入口与贡献文档（`README.md`、`README.en.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`AGENTS.md`）以及法律、第三方声明等必需文件。
+- 文档链接与一致性守卫：文档内相对链接与图片必须真实存在（`tests/docs-links.e2e.ts` 会检查）。`pnpm check:readme` 对照 `package.json`、`src/catalog.ts` 和 `src/settings.ts` 检查双语 README 的 npm 徽章、安装命令、Node.js 要求、来源清单、Key 槽位与横幅；`check` 工作流运行该门禁。README 通过 npm 徽章显示已发布版本，不重复声明仓库开发版本。
 
 ### 验证方式：E2E 一选到底
 
@@ -147,4 +147,4 @@ pnpm install --frozen-lockfile
 3. 可恢复发布顺序：流程先验证 npm 凭据，先发布 npm（若同版本已存在则逐文件比对 tarball 内容一致），再幂等创建或补齐指向精确提交的 tag 和 GitHub Release，最后由独立 `verify` 作业核对 tag 提交、Release 资产 sha256 与 npm 包字节一致。
 4. 只核对已发布版本：如需只验证最近一次发布，可使用 `verify_only=true`（同样需要在 `main` 分支手动触发）。
 
-开发态 `package.json` 的 `version` 不要求每次 PR 手工递增；发布版本号由发布计划按目标提交范围计算并在发布时与 tag 绑定（详见 Wiki `Decisions` D7）。日常文档中 `README.md` 声明的 `当前版本` 以仓库当前 `package.json` 的 `version` 为准。
+开发态 `package.json` 的 `version` 不要求每次 PR 手工递增；发布版本号由发布计划按目标提交范围计算并在发布时与 tag 绑定（详见 Wiki `Decisions` D7）。README 不声明开发版本，已发布版本以 npm 徽章和 GitHub Release 为准。
