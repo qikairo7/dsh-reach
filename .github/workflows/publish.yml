@@ -84,6 +84,7 @@ jobs:
           SHA: ${{ steps.target.outputs.sha }}
         run: |
           set -euo pipefail
+          MAIN_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
           fetch_latest() {
             local wf="$1" sha="$2"
             gh api --paginate --slurp \
@@ -102,46 +103,69 @@ jobs:
                 | if . == null then empty else {id, status, conclusion} end
               '
           }
-          for WORKFLOW in check.yml e2e-agent.yml; do
-            for LABEL in target main; do
-              if [[ "$LABEL" == "target" ]]; then
-                QUERY_SHA="$SHA"
-              else
-                QUERY_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
-              fi
-              LATEST=$(fetch_latest "$WORKFLOW" "$QUERY_SHA" || true)
-              if [[ -z "$LATEST" ]]; then
-                echo "No ${WORKFLOW} run exists for $QUERY_SHA on main ($LABEL); dispatching full workflow"
-                gh workflow run "$WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref main
-                for _ in $(seq 1 12); do
-                  sleep 10
-                  LATEST=$(fetch_latest "$WORKFLOW" "$QUERY_SHA" || true)
-                  if [[ -n "$LATEST" ]]; then break; fi
-                done
-                if [[ -z "$LATEST" ]]; then
-                  echo "::error::dispatched ${WORKFLOW} run did not appear for $QUERY_SHA" >&2
-                  exit 1
-                fi
-              fi
-              RUN_ID=$(jq -r '.id' <<<"$LATEST")
-              deadline=$(( $(date +%s) + 1500 ))
-              while true; do
-                RUN_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}")
-                result=$(jq -r '"\(.status):\(.conclusion // "none")"' <<<"$RUN_JSON")
-                if [[ "$result" == "completed:success" ]]; then break; fi
-                if [[ "$result" == completed:* ]]; then
-                  echo "::error::the ${WORKFLOW} run $RUN_ID for $QUERY_SHA on main ($LABEL) is $result, expected completed:success" >&2
-                  exit 1
-                fi
-                if [[ $(date +%s) -gt "$deadline" ]]; then
-                  echo "::error::timed out waiting for ${WORKFLOW} run $RUN_ID on $QUERY_SHA ($LABEL)" >&2
-                  exit 1
-                fi
-                echo "Waiting for ${WORKFLOW} run $RUN_ID on $QUERY_SHA ($LABEL): $result"
-                sleep 20
+          check_one() {
+            local wf="$1" query_sha="$2" label="$3"
+            local latest run_id deadline result
+            latest=$(fetch_latest "$wf" "$query_sha" || true)
+            if [[ -z "$latest" ]]; then
+              echo "No ${wf} run exists for ${query_sha} on main (${label}); dispatching full workflow"
+              gh workflow run "$wf" --repo "$GITHUB_REPOSITORY" --ref main
+              for _ in $(seq 1 12); do
+                sleep 5
+                latest=$(fetch_latest "$wf" "$query_sha" || true)
+                if [[ -n "$latest" ]]; then break; fi
               done
+              if [[ -z "$latest" ]]; then
+                echo "dispatched ${wf} run did not appear for ${query_sha}" >&2
+                exit 1
+              fi
+            fi
+            run_id=$(jq -r '.id' <<<"$latest")
+            deadline=$(( $(date +%s) + 1500 ))
+            while true; do
+              result=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" --jq '"\(.status):\(.conclusion // "none")"')
+              if [[ "$result" == "completed:success" ]]; then
+                echo "Verified ${wf} run ${run_id} on ${query_sha} (${label})"
+                return 0
+              fi
+              if [[ "$result" == completed:* ]]; then
+                echo "the ${wf} run ${run_id} for ${query_sha} on main (${label}) is ${result}, expected completed:success" >&2
+                return 1
+              fi
+              if [[ $(date +%s) -gt $deadline ]]; then
+                echo "timed out waiting for ${wf} run ${run_id} on ${query_sha} (${label})" >&2
+                return 1
+              fi
+              echo "Waiting for ${wf} run ${run_id} on ${query_sha} (${label}): ${result}"
+              sleep 10
             done
+          }
+          pids=()
+          logs=()
+          log_dir="${RUNNER_TEMP}/verify-main-runs"
+          mkdir -p "$log_dir"
+          pairs=("check.yml|$SHA|target" "e2e-agent.yml|$SHA|target")
+          if [[ "$SHA" != "$MAIN_SHA" ]]; then
+            pairs+=("check.yml|$MAIN_SHA|main" "e2e-agent.yml|$MAIN_SHA|main")
+          else
+            echo "target sha equals current main head ${MAIN_SHA}; deduplicated verification queries"
+          fi
+          idx=0
+          for item in "${pairs[@]}"; do
+            IFS='|' read -r wf qsha label <<<"$item"
+            check_one "$wf" "$qsha" "$label" > "$log_dir/${idx}.log" 2>&1 &
+            pids+=("$!")
+            logs+=("$log_dir/${idx}.log")
+            idx=$((idx + 1))
           done
+          status=0
+          for i in "${!pids[@]}"; do
+            if ! wait "${pids[$i]}"; then status=1; fi
+            cat "${logs[$i]}"
+          done
+          if [[ "$status" -ne 0 ]]; then
+            exit 1
+          fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -157,7 +181,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24.22.3
-          package-manager-cache: false
+          cache: pnpm
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install dependencies
