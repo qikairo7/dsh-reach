@@ -1,0 +1,6 @@
+- id: ui-settings-general
+  config:
+    welcomeNoticeVersion: 2026-09-28.1
+- id: ui-settings-models
+  config:
+    credentialOnboarding: false

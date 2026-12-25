@@ -100,7 +100,7 @@ export async function dismissDialogs(screen: Screen) {
       .first()
       .isVisible();
     quiet = ready ? quiet + 1 : 0;
-    if (quiet >= 15) return;
+    if (quiet >= 3) return;
     await settle(200);
   }
 }

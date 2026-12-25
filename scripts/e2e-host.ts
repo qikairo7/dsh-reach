@@ -121,7 +121,7 @@ export async function startIsolatedHost(options: IsolatedHostOptions = {}): Prom
     }
   };
   const startExit = await runVerify(
-    ['--live', '--claim', claim, ...(options.packagePath === undefined ? [] : ['--package', options.packagePath])],
+    ['--live', '--e2e-ui', '--claim', claim, ...(options.packagePath === undefined ? [] : ['--package', options.packagePath])],
     basename(startLogPath),
     childEnv,
   );
