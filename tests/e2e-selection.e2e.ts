@@ -46,7 +46,7 @@ test.describe('E2E logic 选择参数', { platforms: ['node'], tags: ['standards
       file: `tests/example-${String(index).padStart(4, '0')}.e2e.ts`,
       titlePath: ['选择预算', String(index)],
     }));
-    expectThrows(() => logicSelectionArgs(pairs, []), 'too long for a Windows child process');
+    expectThrows(() => logicSelectionArgs(pairs, [], false, 'win32'), 'too long for a Windows child process');
   });
 
   test('决策筛选后保留精确标题匹配', () => {
@@ -57,7 +57,7 @@ test.describe('E2E logic 选择参数', { platforms: ['node'], tags: ['standards
     for (const pair of pairs) {
       expect(pattern.test((pair.titlePath ?? []).join(' '))).toBe(true);
     }
-    expectThrows(() => logicSelectionArgs(selectedPairs(200, 100), [], true), 'too long for a Windows child process');
+    expectThrows(() => logicSelectionArgs(selectedPairs(200, 100), [], true, 'win32'), 'too long for a Windows child process');
   });
 
   test('非 Windows 平台不应用 Windows 命令长度预算', () => {
