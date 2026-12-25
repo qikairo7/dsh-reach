@@ -93,7 +93,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ~/.cache/dsh-cli
-          key: dsh-cli-${{ runner.os }}-${{ steps.dshver.outputs.version }}-v1
+          key: dsh-cli-${{ runner.os }}-${{ steps.dshver.outputs.version }}-v2
       - name: Install the project DSH version
         if: steps.plan.outputs.needs_desktop == 'true'
         shell: bash
@@ -101,10 +101,10 @@ jobs:
           set -euo pipefail
           version="${{ steps.dshver.outputs.version }}"
           mkdir -p "$HOME/.cache/dsh-cli"
-          if [ -x "$HOME/.cache/dsh-cli/bin/dsh" ] && [ "$("$HOME/.cache/dsh-cli/bin/dsh" --version)" = "$version" ]; then
+          if [ -x "$HOME/.cache/dsh-cli/bin/dsh" ] && [ "$(PATH="$HOME/.cache/dsh-cli/bin:$PATH" "$HOME/.cache/dsh-cli/bin/dsh" --version)" = "$version" ]; then
             echo "DSH $version restored from cache"
           else
-            npm install --prefix "$HOME/.cache/dsh-cli" --no-audit --no-fund --prefer-offline "@deepseek-ai/dsh@$version"
+            npm install -g --prefix "$HOME/.cache/dsh-cli" --no-audit --no-fund "@deepseek-ai/dsh@$version"
           fi
           echo "$HOME/.cache/dsh-cli/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cache/dsh-cli/bin:$PATH"
