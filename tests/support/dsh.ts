@@ -1,6 +1,6 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { expect } from 'e2e';
 import type { Screen } from 'e2e';
 import { test } from '@e2e-dev/web';
@@ -173,35 +173,65 @@ export async function saveSettings(screen: Screen) {
   }
 }
 
+async function writeEvidence(
+  name: string,
+  mock: { requests: unknown[] } | undefined,
+  screen: { tree(): Promise<string> },
+  browser: { title(): Promise<string>; locator(selector: string): { screenshot(label?: string): Promise<string> } },
+) {
+  const screenshotPath = await browser.locator('body').screenshot(name);
+  let cursor = resolve(dirname(screenshotPath));
+  let runRoot = resolve('.e2e/run');
+  for (;;) {
+    if (basename(cursor).toLowerCase() === 'results') {
+      runRoot = dirname(cursor);
+      break;
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  const directory = join(runRoot, 'evidence');
+  await mkdir(directory, { recursive: true });
+  const screenshot = relative(runRoot, screenshotPath).replaceAll('\\', '/');
+  const accessibility = redactLocalPaths(await screen.tree());
+  const payload =
+    mock === undefined
+      ? { title: await browser.title(), screenshot, accessibility }
+      : { requests: mock.requests, title: await browser.title(), screenshot, accessibility };
+  await writeFile(join(directory, `${name}.json`), JSON.stringify(payload, null, 2), 'utf8');
+}
+
 export async function saveToolEvidence(
   name: string,
   mock: { requests: unknown[] },
   screen: { tree(): Promise<string> },
   browser: { title(): Promise<string>; locator(selector: string): { screenshot(label?: string): Promise<string> } },
 ) {
-  const directory = resolve('.e2e/run/evidence');
-  await mkdir(directory, { recursive: true });
-  const screenshotPath = await browser.locator('body').screenshot(name);
-  const screenshot = relative(resolve('.e2e/run'), screenshotPath).replaceAll('\\', '/');
-  const accessibility = redactLocalPaths(await screen.tree());
-  await writeFile(
-    join(directory, `${name}.json`),
-    JSON.stringify({ requests: mock.requests, title: await browser.title(), screenshot, accessibility }, null, 2),
-    'utf8',
-  );
+  await writeEvidence(name, mock, screen, browser);
+}
+
+function networkLogPath(): string {
+  const configured = process.env.DSH_E2E_NETWORK_LOG;
+  return configured !== undefined && configured !== '' ? configured : resolve('.e2e/network.jsonl');
 }
 
 export async function networkLogSize(): Promise<number> {
   try {
-    return (await stat(resolve('.e2e/network.jsonl'))).size;
+    return (await stat(networkLogPath())).size;
   } catch {
     return 0;
   }
 }
 
 export async function networkLogSince(offset: number): Promise<string> {
-  const content = await readFile(resolve('.e2e/network.jsonl'), 'utf8');
-  return Buffer.from(content, 'utf8').subarray(offset).toString('utf8');
+  try {
+    const content = await readFile(networkLogPath(), 'utf8');
+    return Buffer.from(content, 'utf8').subarray(offset).toString('utf8');
+  } catch (error) {
+    if (error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return '';
+    throw error;
+  }
 }
 
 export async function saveSettingsEvidence(
@@ -209,14 +239,5 @@ export async function saveSettingsEvidence(
   screen: { tree(): Promise<string> },
   browser: { title(): Promise<string>; locator(selector: string): { screenshot(label?: string): Promise<string> } },
 ) {
-  const directory = resolve('.e2e/run/evidence');
-  await mkdir(directory, { recursive: true });
-  const screenshotPath = await browser.locator('body').screenshot(name);
-  const screenshot = relative(resolve('.e2e/run'), screenshotPath).replaceAll('\\', '/');
-  const accessibility = redactLocalPaths(await screen.tree());
-  await writeFile(
-    join(directory, `${name}.json`),
-    JSON.stringify({ title: await browser.title(), screenshot, accessibility }, null, 2),
-    'utf8',
-  );
+  await writeEvidence(name, undefined, screen, browser);
 }

@@ -32,7 +32,7 @@ const desktopTarget = {
   platform: 'web',
   engine: web({ viewport: { width: 1710, height: 969 }, locale: 'zh-CN' }),
   app: {
-    url: process.env.DSH_E2E_ORIGIN ?? 'http://127.0.0.1:19317',
+    url: 'http://127.0.0.1:19317',
     identity: 'dsh-reach-isolated-desktop',
   },
 };

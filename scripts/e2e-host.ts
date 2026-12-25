@@ -1,13 +1,24 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { artifactDirOf } from './verify-live/shared.ts';
 
 export type IsolatedHost = {
+  slot: number;
   origin: string;
   sessionPath: string;
+  publicSessionPath: string;
+  networkLogPath: string | undefined;
+  dumpCoverage: () => Promise<void>;
   stop: () => Promise<void>;
+};
+
+export type IsolatedHostOptions = {
+  slot?: number;
+  packagePath?: string;
+  networkLogPath?: string;
+  publicSessionPath?: string;
 };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -16,71 +27,111 @@ const scriptExtension = '.ts';
 const outputDir = join(root, '.e2e');
 const logDir = join(outputDir, 'logs');
 
-function runVerify(args: string[], logName: string): number | null {
+function runVerify(args: string[], logName: string, env: NodeJS.ProcessEnv): Promise<number | null> {
+  mkdirSync(logDir, { recursive: true });
   const logPath = join(logDir, logName);
   const descriptor = openSync(logPath, 'w');
-  try {
-    const result = spawnSync(process.execPath, [...runtimeArgs, join(root, `scripts/verify-live${scriptExtension}`), ...args], {
+  return new Promise<number | null>((resolveExit, reject) => {
+    let settled = false;
+    const child = spawn(process.execPath, [...runtimeArgs, join(root, `scripts/verify-live${scriptExtension}`), ...args], {
       cwd: root,
-      env: process.env,
+      env,
       stdio: ['ignore', descriptor, descriptor],
       windowsHide: true,
     });
-    if (result.error !== undefined) throw result.error;
-    return result.status;
-  } finally {
-    closeSync(descriptor);
-  }
+    const finish = (code: number | null, error?: unknown) => {
+      if (settled) return;
+      settled = true;
+      closeSync(descriptor);
+      if (error !== undefined) reject(error);
+      else resolveExit(code);
+    };
+    child.once('error', (error) => finish(null, error));
+    child.once('close', (code) => finish(code));
+  });
 }
 
-export async function startIsolatedHost(): Promise<IsolatedHost> {
+async function triggerProbeUrls(covDir: string | undefined): Promise<void> {
+  if (covDir === undefined) return;
+  const urlsFile = join(covDir, 'probe-urls.txt');
+  if (!existsSync(urlsFile)) return;
+  const urls = readFileSync(urlsFile, 'utf8')
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('http://127.0.0.1:'));
+  await Promise.allSettled(
+    urls.map(async (url) => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      if (response.ok) {
+        const payload = (await response.json()) as { file?: unknown };
+        if (typeof payload.file === 'string') {
+          const deadline = Date.now() + 5_000;
+          while (!existsSync(payload.file) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+    }),
+  );
+}
+
+export async function flushRemainingCoverage(covDir: string | undefined): Promise<void> {
+  await triggerProbeUrls(covDir);
+  if (covDir !== undefined) rmSync(join(covDir, 'probe-urls.txt'), { force: true });
+}
+
+export async function startIsolatedHost(options: IsolatedHostOptions = {}): Promise<IsolatedHost> {
   mkdirSync(logDir, { recursive: true });
-  const claim = `agent-e2e-${process.pid}`;
+  const slot = options.slot ?? 1;
+  const legacy = options.packagePath === undefined && options.publicSessionPath === undefined;
+  const claim = legacy ? `agent-e2e-${process.pid}` : `agent-e2e-s${slot}-${process.pid}`;
   const home = join(artifactDirOf(claim), 'run', 'home');
   mkdirSync(join(home, '.config'), { recursive: true });
   mkdirSync(join(home, 'Documents'), { recursive: true });
   writeFileSync(join(home, '.config', 'user-dirs.dirs'), 'XDG_DOCUMENTS_DIR="$HOME/Documents"\n', 'utf8');
   const sessionPath = join(artifactDirOf(claim), 'session.json');
-  const publicSessionPath = join(outputDir, 'dsh-session.json');
-  rmSync(publicSessionPath, { force: true });
-  const stop = async (): Promise<void> => {
-    const covDir = process.env.DSH_E2E_COV_DIR;
-    if (covDir !== undefined) {
-      const urlsFile = join(covDir, 'probe-urls.txt');
-      if (existsSync(urlsFile)) {
-        const urls = readFileSync(urlsFile, 'utf8')
-          .split(/\r?\n/u)
-          .map((line) => line.trim())
-          .filter((line) => line.startsWith('http://127.0.0.1:'));
-        await Promise.allSettled(
-          urls.map(async (url) => {
-            const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-            if (response.ok) {
-              const payload = (await response.json()) as { file?: unknown };
-              if (typeof payload.file === 'string') {
-                const deadline = Date.now() + 5_000;
-                while (!existsSync(payload.file) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
-              }
-            }
-          }),
-        );
-        rmSync(urlsFile, { force: true });
-      }
-    }
-    const teardownExit = runVerify(['--teardown', sessionPath], 'host-teardown.log');
-    if (teardownExit !== 0) {
-      throw new Error(`isolated host cleanup failed; see ${join(logDir, 'host-teardown.log')}`);
-    }
-    rmSync(publicSessionPath, { force: true });
+  const publicSessionPath = options.publicSessionPath ?? join(outputDir, 'dsh-session.json');
+  const networkLogPath = options.networkLogPath;
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...(networkLogPath === undefined ? {} : { DSH_E2E_NETWORK_LOG: networkLogPath }),
   };
-  const startExit = runVerify(['--live', '--claim', claim], 'host-start.log');
-  if (startExit !== 2) {
+  if (networkLogPath !== undefined) {
+    mkdirSync(dirname(networkLogPath), { recursive: true });
+    writeFileSync(networkLogPath, '', 'utf8');
+  }
+  const suffix = legacy && slot === 1 ? '' : `-w${slot}`;
+  const startLogPath = join(logDir, `host-start${suffix}-${process.pid}.log`);
+  const stopLogPath = join(logDir, `host-teardown${suffix}-${process.pid}.log`);
+  const tailOf = (logPath: string): string => {
+    try {
+      const text = readFileSync(logPath, 'utf8').trim().split(/\r?\n/u);
+      return text.slice(-25).join('\n');
+    } catch (error) {
+      return `(无法读取启动日志：${error instanceof Error ? error.message : String(error)})`;
+    }
+  };
+  let stopped = false;
+  const stop = async (): Promise<void> => {
+    if (stopped) return;
+    stopped = true;
+    await triggerProbeUrls(childEnv.DSH_E2E_COV_DIR);
+    const teardownExit = await runVerify(['--teardown', sessionPath], basename(stopLogPath), childEnv);
+    rmSync(publicSessionPath, { force: true });
+    if (teardownExit !== 0) {
+      throw new Error(`isolated host cleanup failed:\n${tailOf(stopLogPath)}`);
+    }
+  };
+  const startExit = await runVerify(
+    ['--live', '--claim', claim, ...(options.packagePath === undefined ? [] : ['--package', options.packagePath])],
+    basename(startLogPath),
+    childEnv,
+  );
+  if (startExit !== 2 || !existsSync(sessionPath)) {
     if (existsSync(sessionPath)) {
       try {
         await stop();
       } catch {}
     }
-    throw new Error(`isolated host did not become ready; see ${join(logDir, 'host-start.log')}`);
+    throw new Error(`isolated host slot ${slot} (claim ${claim}) did not become ready (exit ${startExit}):\n${tailOf(startLogPath)}`);
   }
   const rawSession: unknown = JSON.parse(readFileSync(sessionPath, 'utf8'));
   if (rawSession === null || typeof rawSession !== 'object' || !('origin' in rawSession) || typeof rawSession.origin !== 'string') {
@@ -89,5 +140,13 @@ export async function startIsolatedHost(): Promise<IsolatedHost> {
   }
   copyFileSync(sessionPath, publicSessionPath);
   chmodSync(publicSessionPath, 0o600);
-  return { origin: rawSession.origin, sessionPath, stop };
+  return {
+    slot,
+    origin: rawSession.origin,
+    sessionPath,
+    publicSessionPath,
+    networkLogPath,
+    dumpCoverage: () => triggerProbeUrls(childEnv.DSH_E2E_COV_DIR),
+    stop,
+  };
 }

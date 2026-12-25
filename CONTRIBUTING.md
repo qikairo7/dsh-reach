@@ -65,17 +65,19 @@ pnpm install --frozen-lockfile
 
 - 只断言公开入口的外部可观察行为与安全不变量（例如 `web_search`、`web_fetch` 的工具契约、HTTP 出网行为、宿主插件注册、设置页交互结果）。
 - 预期要独立推导，可以配合已知正确样本与属性约束。不写绑定内部私有函数拆法的白盒单测，也不写把 YAML 或配置表抄一遍再比对的镜像断言。
-- `logic` target：在 Node 无头环境运行逻辑与安全契约测试：
+- `logic` target：在 Node 无头环境运行逻辑与安全契约测试（局部子集不触发全量覆盖率门槛，需加 `--no-coverage-gate`）：
 
   ```bash
-  node scripts/e2e-run.ts --target logic
+  node scripts/e2e-run.ts --target logic --no-coverage-gate
   ```
 
 - `desktop` target：在隔离 DSH 宿主与真实浏览器中运行设置页旅程与工具链路：
 
   ```bash
-  node scripts/e2e-run.ts --target desktop
+  node scripts/e2e-run.ts --target desktop --no-coverage-gate
   ```
+
+  桌面测试默认把选中的用例分到最多 3 个互相隔离的 DSH 宿主并行执行，logic 用例单独并行执行后合并报告与覆盖率；可用 `--workers N` 指定并行宿主数（`--workers 1` 退回单宿主串行）。运行 `pnpm e2e` 时保持默认全量与覆盖率门槛开启。
 
 - 完整验证（含覆盖率门槛）：
 

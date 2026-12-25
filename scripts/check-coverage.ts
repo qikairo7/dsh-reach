@@ -27,6 +27,7 @@ interface SourceSpan {
   readonly gs: number;
   readonly ge: number;
   readonly origLine: number;
+  readonly origOffset: number;
 }
 
 export interface MetricSummary {
@@ -104,9 +105,28 @@ function buildSourceSpans(compiledCode: string, mapJson: object, srcText: string
     if (!cur) continue;
     const gEnd = next ? next.genStart : compiledCode.length;
     if (gEnd <= cur.genStart) continue;
-    spans.push({ gs: cur.genStart, ge: gEnd, origLine: cur.origLine });
+    spans.push({ gs: cur.genStart, ge: gEnd, origLine: cur.origLine, origOffset: cur.origStart });
   }
   return spans;
+}
+
+function sourceOffsetAt(spans: readonly SourceSpan[], genOffset: number): number {
+  let lo = 0;
+  let hi = spans.length - 1;
+  let best = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const sp = spans[mid];
+    if (sp === undefined) break;
+    if (sp.gs <= genOffset) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  const sp = best >= 0 ? spans[best] : undefined;
+  return sp === undefined || genOffset >= sp.ge ? -1 : sp.origOffset;
 }
 
 const tsCache = new Map<string, { spans: SourceSpan[]; rawLines: string[]; compiledLength: number }>();
@@ -191,8 +211,10 @@ export async function collectCoverageSummary(
     lineHits: Map<number, number>;
     fnHits: Map<string, number>;
     brHits: Map<string, number>;
+    tsBranchKeys: Set<string>;
   }
   const acc = new Map<string, Acc>();
+  const pendingDistBranches: Array<{ rel: string; bkey: string; hit: number }> = [];
 
   for (const name of covFiles) {
     let parsed: { result?: ScriptCoverage[] };
@@ -208,10 +230,12 @@ export async function collectCoverageSummary(
       let spans: SourceSpan[] = [];
       let rawLines: string[] = [];
       let compiledLength = 0;
+      let isTsScript = false;
       try {
         const norm = resolve(fileURLToPath(script.url)).replaceAll('\\', '/');
         const rootNorm = root.replaceAll('\\', '/');
-        if (norm.startsWith(`${rootNorm}/src/`) && norm.endsWith('.ts')) {
+        isTsScript = norm.startsWith(`${rootNorm}/src/`) && norm.endsWith('.ts');
+        if (isTsScript) {
           rel = relative(root, resolve(fileURLToPath(script.url))).replaceAll('\\', '/');
           if (!isCoverageTrackedSource(rel)) continue;
           const info = getTsSpans(resolve(fileURLToPath(script.url)));
@@ -231,7 +255,8 @@ export async function collectCoverageSummary(
       } catch {
         continue;
       }
-      if (!acc.has(rel)) acc.set(rel, { execLines: new Set(), lineHits: new Map(), fnHits: new Map(), brHits: new Map() });
+      if (!acc.has(rel))
+        acc.set(rel, { execLines: new Set(), lineHits: new Map(), fnHits: new Map(), brHits: new Map(), tsBranchKeys: new Set() });
       const rec = acc.get(rel);
       if (!rec) continue;
 
@@ -264,13 +289,27 @@ export async function collectCoverageSummary(
         const fk = `${ln}:${fn.functionName || 'anonymous'}`;
         rec.fnHits.set(fk, Math.max(rec.fnHits.get(fk) ?? 0, r0.count > 0 ? 1 : 0));
         if (fn.ranges.length <= 1) continue;
-        for (const [idx, r] of fn.ranges.slice(1).entries()) {
+        for (const r of fn.ranges.slice(1)) {
           if (r.endOffset - r.startOffset < 4) continue;
-          const spB = spans.find((x) => x.gs <= r.startOffset && r.startOffset < x.ge);
-          const bkey = spB ? `${spB.origLine + 1}:${spB.gs}:${idx}` : `${ln}:0:${idx}`;
+          const origStart = sourceOffsetAt(spans, r.startOffset);
+          const bkey = origStart >= 0 ? `${origStart}` : `${ln}:0`;
+          if (isTsScript) rec.tsBranchKeys.add(bkey);
+          else pendingDistBranches.push({ rel, bkey, hit: r.count > 0 ? 1 : 0 });
           rec.brHits.set(bkey, Math.max(rec.brHits.get(bkey) ?? 0, r.count > 0 ? 1 : 0));
         }
       }
+    }
+  }
+
+  for (const entry of pendingDistBranches) {
+    const rec = acc.get(entry.rel);
+    if (rec === undefined) continue;
+    rec.brHits.set(entry.bkey, Math.max(rec.brHits.get(entry.bkey) ?? 0, entry.hit));
+  }
+  for (const rec of acc.values()) {
+    if (rec.tsBranchKeys.size === 0) continue;
+    for (const bkey of [...rec.brHits.keys()]) {
+      if (!rec.tsBranchKeys.has(bkey)) rec.brHits.delete(bkey);
     }
   }
 
