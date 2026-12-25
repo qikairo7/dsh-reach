@@ -123,6 +123,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$NEEDS_DESKTOP" != "true" ]; then
+            pnpm build
             pnpm exec node scripts/e2e-run.ts --target logic --no-coverage-gate --strict-cache --reporter list,junit
           else
             args=()
