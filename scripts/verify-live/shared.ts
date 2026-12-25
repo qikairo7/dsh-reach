@@ -119,6 +119,8 @@ const SYSTEM_ENV_KEYS = Object.freeze([
   'DSH_E2E_NETWORK_LOG',
   'DSH_E2E_COV_DIR',
   'DSH_E2E_REPO_ROOT',
+  'MOCK_MODEL_PORT',
+  'E2E_DSH_API_KEY',
   'NODE_V8_COVERAGE',
 ]);
 

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { flushRemainingCoverage, startIsolatedHost } from './e2e-host.ts';
@@ -235,6 +236,21 @@ async function packPluginOnce(pnpm: ResolvedPnpm): Promise<string> {
   return join(packDir, tarball);
 }
 
+function reserveModelPort(): Promise<number> {
+  return new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (address === null || typeof address === 'string') {
+        reject(new Error('failed to reserve mock model port'));
+        return;
+      }
+      server.close((error) => (error === undefined ? resolvePort(address.port) : reject(error)));
+    });
+  });
+}
+
 function mergeEvidence(runDir: string, shardDirs: readonly string[]): void {
   const evidenceTarget = join(runDir, 'evidence');
   for (const [index, shardDir] of shardDirs.entries()) {
@@ -434,6 +450,7 @@ async function runSharded(
   const tarball = shardCount > 0 ? await packPluginOnce(pnpm) : undefined;
   console.log(`Running ${logicTests} logic tests (parallel) and ${desktopTests} desktop tests across ${shardCount} isolated hosts…`);
   const hosts: IsolatedHost[] = [];
+  const modelPorts = await Promise.all(Array.from({ length: shardCount }, () => reserveModelPort()));
   if (tarball !== undefined) {
     const started = await Promise.allSettled(
       Array.from({ length: shardCount }, (_unused, index) =>
@@ -442,6 +459,7 @@ async function runSharded(
           packagePath: tarball,
           networkLogPath: resolve(shardCount === 1 ? '.e2e/network.jsonl' : `.e2e/network-w${index + 1}.jsonl`),
           publicSessionPath: resolve(`.e2e/dsh-session-w${index + 1}.json`),
+          modelPort: modelPorts[index],
         }),
       ),
     );
@@ -494,6 +512,7 @@ async function runSharded(
             ...process.env,
             ...(host === undefined ? {} : { DSH_E2E_ORIGIN: host.origin, DSH_E2E_SESSION_FILE: host.publicSessionPath }),
             DSH_E2E_NETWORK_LOG: networkLogPath,
+            MOCK_MODEL_PORT: String(modelPorts[index]),
           },
           `w${index + 1}`,
         ),
@@ -614,11 +633,13 @@ try {
     exitCode = await runChild(pnpm.command, [...pnpm.prefix, 'exec', 'e2e', 'run', ...logicWorkerArgs, ...userArgs], env);
   } else if (shardWorkers === 1) {
     const tarball = await packPluginOnce(pnpm);
+    const modelPort = await reserveModelPort();
     const host = await startIsolatedHost({
       slot: 1,
       packagePath: tarball,
       networkLogPath: defaultDesktopNetworkLogPath,
       publicSessionPath: resolve('.e2e/dsh-session.json'),
+      modelPort,
     });
     let logicPromise: Promise<number> | undefined;
     try {
@@ -645,6 +666,7 @@ try {
           DSH_E2E_ORIGIN: host.origin,
           DSH_E2E_SESSION_FILE: host.publicSessionPath,
           DSH_E2E_NETWORK_LOG: defaultDesktopNetworkLogPath,
+          MOCK_MODEL_PORT: String(modelPort),
         },
       );
     } finally {

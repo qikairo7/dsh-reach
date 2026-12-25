@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,7 @@ export type IsolatedHostOptions = {
   packagePath?: string;
   networkLogPath?: string;
   publicSessionPath?: string;
+  modelPort?: number;
 };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -93,6 +95,9 @@ export async function startIsolatedHost(options: IsolatedHostOptions = {}): Prom
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
     ...(networkLogPath === undefined ? {} : { DSH_E2E_NETWORK_LOG: networkLogPath }),
+    ...(options.modelPort === undefined
+      ? {}
+      : { MOCK_MODEL_PORT: String(options.modelPort), E2E_DSH_API_KEY: process.env.E2E_DSH_API_KEY ?? randomUUID() }),
   };
   if (networkLogPath !== undefined) {
     mkdirSync(dirname(networkLogPath), { recursive: true });
