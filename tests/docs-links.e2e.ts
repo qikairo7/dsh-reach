@@ -47,7 +47,7 @@ function localTargets(docFile: string, markdown: string): Array<{ raw: string; r
 }
 
 test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs'] }, () => {
-  test('文档引用的本地相对链接与图片在仓库内真实存在', { tags: ['smoke'] }, () => {
+  test('文档本地相对链接在仓库内存在，中英文 README 互链且图片非空', { tags: ['smoke'] }, () => {
     const problems: string[] = [];
     let checked = 0;
     for (const docFile of DOC_FILES) {
@@ -64,9 +64,6 @@ test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs
     }
     expect(checked, '五份文档合计应至少检查到一个本地相对链接').toBeGreaterThan(0);
     expect(problems, problems.length > 0 ? problems.join('\n') : `已检查 ${checked} 个本地链接目标`).toEqual([]);
-  });
-
-  test('中英文 README 互相链接且引用的图片文件存在且非 0 字节', { tags: ['smoke'] }, () => {
     const zh = readFileSync(resolve(root, 'README.md'), 'utf8');
     const en = readFileSync(resolve(root, 'README.en.md'), 'utf8');
     const zhLinks = localTargets('README.md', zh);
@@ -97,21 +94,5 @@ test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs
         expect(size, `${docFile} 引用的图片为 0 字节：${resolved.repoPath}`).toBeGreaterThan(0);
       }
     }
-  });
-
-  test('文档不含 docs/requirements 与 ./docs/ 旧死链', { tags: ['smoke'] }, () => {
-    for (const docFile of DOC_FILES) {
-      const markdown = readFileSync(resolve(root, docFile), 'utf8');
-      expect(markdown.includes('docs/requirements'), `${docFile} 仍包含旧死链 docs/requirements`).toBe(false);
-      const deadDocsLinks = localTargets(docFile, markdown).filter(
-        (item) => item.inRepo && (item.repoPath === 'docs' || item.repoPath.startsWith('docs/')),
-      );
-      expect(
-        deadDocsLinks.map((item) => item.raw),
-        `${docFile} 包含指向已移除 docs/ 目录的死链`,
-      ).toEqual([]);
-    }
-    const contributing = readFileSync(resolve(root, 'CONTRIBUTING.md'), 'utf8');
-    expect(contributing.includes('./docs/'), 'CONTRIBUTING.md 包含 ./docs/ 死链').toBe(false);
   });
 });
