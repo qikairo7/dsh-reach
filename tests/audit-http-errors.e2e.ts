@@ -1,10 +1,9 @@
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { networkInterfaces } from 'node:os';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { expect, test } from 'e2e';
 import { credentialFailureKind } from '../src/errors.ts';
 import { readResponseText, requestJSON } from '../src/http.ts';
-import { isPrivateAddress } from '../src/host.ts';
 import { fetchPinned } from '../src/pinnedFetch.ts';
 import { createProbe } from '../src/probe.ts';
 
@@ -76,74 +75,39 @@ test.describe('垃圾清理审计缺陷回归：HTTP 响应处理', { platforms:
   });
 
   test('direct 直连模式收到 204/205 状态码时不抛 TypeError 并返回对应状态', async () => {
-    const bindAddress = Object.values(networkInterfaces())
-      .flat()
-      .find((entry) => entry?.family === 'IPv4' && !isPrivateAddress(entry.address))?.address;
-    expect(typeof bindAddress).toBe('string');
-    if (bindAddress === undefined) return;
-
-    const server = http.createServer((req, res) => {
-      if (req.url === '/no-content') {
-        res.statusCode = 204;
-        res.end();
-        return;
-      }
-      if (req.url === '/reset-content') {
-        res.statusCode = 205;
-        res.end();
-        return;
-      }
-      if (req.url === '/not-modified') {
-        res.statusCode = 304;
-        res.end();
-        return;
-      }
-      res.statusCode = 200;
-      res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ ok: true }));
-    });
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, bindAddress, resolve);
-    });
-    const { port } = server.address() as AddressInfo;
+    const original = http.request;
+    http.request = ((options: http.RequestOptions, onResponse: (message: http.IncomingMessage) => void) => {
+      const handle = Object.assign(new EventEmitter(), { end: () => {}, destroy: (error?: Error) => handle.emit('error', error) });
+      const status = options.path === '/reset-content' ? 205 : options.path === '/not-modified' ? 304 : 204;
+      const message = Object.assign(Readable.from([]), { statusCode: status, headers: {} }) as unknown as http.IncomingMessage;
+      queueMicrotask(() => onResponse(message));
+      return handle;
+    }) as unknown as typeof http.request;
     try {
-      const noContent = await requestJSON(`http://${bindAddress}:${port}/no-content`, {
-        networkMode: 'direct',
-        parse: 'text',
-        timeoutMs: 5_000,
-      });
-      expect(noContent.response.status).toBe(204);
-      expect(noContent.data).toBe('');
-
-      const resetContent = await requestJSON(`http://${bindAddress}:${port}/reset-content`, {
-        networkMode: 'direct',
-        parse: 'text',
-        timeoutMs: 5_000,
-      });
-      expect(resetContent.response.status).toBe(205);
-
-      const notModified = await rejectionOf(() =>
-        requestJSON(`http://${bindAddress}:${port}/not-modified`, {
+      const request = (path: string, options: { method?: string } = {}) =>
+        requestJSON(`http://192.0.2.1${path}`, {
           networkMode: 'direct',
           parse: 'text',
           timeoutMs: 5_000,
-        }),
-      );
+          ...options,
+        });
+      const noContent = await request('/no-content');
+      expect(noContent.response.status).toBe(204);
+      expect(noContent.data).toBe('');
+
+      const resetContent = await request('/reset-content');
+      expect(resetContent.response.status).toBe(205);
+
+      const notModified = await rejectionOf(() => request('/not-modified'));
       expect(notModified.status).toBe(304);
       expect(notModified.code).toBe('WEB_PROVIDER_ERROR');
       expect(String(notModified.message)).toBe('provider request failed (HTTP 304)');
 
-      const head = await requestJSON(`http://${bindAddress}:${port}/no-content`, {
-        networkMode: 'direct',
-        method: 'HEAD',
-        parse: 'text',
-        timeoutMs: 5_000,
-      });
+      const head = await request('/no-content', { method: 'HEAD' });
       expect(head.response.status).toBe(204);
       expect(head.data).toBe('');
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      http.request = original;
     }
   });
 });

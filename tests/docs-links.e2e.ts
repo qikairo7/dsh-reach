@@ -48,9 +48,17 @@ function localTargets(docFile: string, markdown: string): Array<{ raw: string; r
 }
 
 function githubHeadingSlug(heading: string): string {
-  return heading
-    .replace(/<[^>]+>/gu, '')
-    .replace(/[`~!@#$%^&*()_+=[\]{}\\|;:'",.<>?/]/gu, '')
+  let plain = '';
+  let insideTag = false;
+  for (const char of heading) {
+    if (char === '<') insideTag = true;
+    else if (char === '>') insideTag = false;
+    else if (!insideTag) plain += char;
+  }
+  return plain
+    .split('')
+    .filter((char) => !'`~!@#$%^&*()_+=[]{}<>\\|;:\'",.?/'.includes(char))
+    .join('')
     .trim()
     .toLowerCase()
     .replace(/\s+/gu, '-');
