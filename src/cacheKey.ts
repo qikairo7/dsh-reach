@@ -18,8 +18,23 @@ const SENSITIVE_SEARCH_PATTERNS = Object.freeze([
   /\b(?:localhost|(?:[A-Z0-9-]+\.)+(?:internal|local))\b/iu,
 ]);
 
+const SENSITIVE_QUERY_KEY =
+  /^(?:api[-_]?key|access[-_]?token|auth|authorization|token|secret|client[-_]?secret|password|passwd|session|sessionid|sig|signature|credential|key|x-amz-signature|x-goog-signature)$/iu;
+const SENSITIVE_QUERY_VALUE =
+  /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|sk_[A-Za-z0-9_-]+|ghp_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|AKIA[A-Z0-9]{16}|\b(?:Bearer|Basic)\s+/iu;
+const SENSITIVE_FETCH_PATH =
+  /(?:^|\/)token(?:=|\/|$)|\/api[_-]?key(?:[=/]|$)|secret|reset-password|\/invite\/|\/webhooks\/|\/eyJ[A-Za-z0-9_-]{8,}/iu;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
+}
+
+function hasControlText(value: string): boolean {
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code <= 31 || code === 127) return true;
+  }
+  return false;
 }
 
 function stableValue(value: unknown): unknown {
@@ -62,6 +77,39 @@ export function isPublicSearchRequest(request: unknown): boolean {
     if (sensitiveUrl(match[0])) return false;
   }
   return true;
+}
+
+export function isPublicFetchRequest(request: unknown): boolean {
+  try {
+    if (!isRecord(request) || typeof request.url !== 'string') return false;
+    const { url } = request;
+    if (url.length > 8192 || url.includes('\\') || hasControlText(url)) return false;
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') return false;
+    const host = parsed.hostname.replace(/^\[|\]$/gu, '');
+    if (isPrivateAddress(host) || host === 'localhost' || host.endsWith('.localhost')) return false;
+    let pathname: string;
+    try {
+      pathname = decodeURIComponent(parsed.pathname);
+    } catch {
+      return false;
+    }
+    if (pathname.includes('%') || pathname.includes('\\') || hasControlText(pathname)) return false;
+    if (SENSITIVE_FETCH_PATH.test(pathname)) return false;
+    for (const [key, value] of parsed.searchParams) {
+      if (SENSITIVE_QUERY_KEY.test(key)) return false;
+      if (SENSITIVE_QUERY_VALUE.test(value)) return false;
+      try {
+        if (SENSITIVE_QUERY_VALUE.test(decodeURIComponent(value))) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function searchCacheKey(settings: unknown, request: unknown, credentialSegment = ''): string {
