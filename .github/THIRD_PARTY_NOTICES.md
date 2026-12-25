@@ -1,6 +1,6 @@
 # Third-party notices
 
-DSH-Reach is licensed under [MIT](../LICENSE). This file lists third-party code and dependencies retained by the repository. Each item remains under its own license.
+DSH-Reach is licensed under [MITNC-1.0](../LICENSE) (MIT + NO CLAUDE). This file lists third-party code and dependencies retained by the repository. Each item remains under its own license.
 
 ## Ported source
 

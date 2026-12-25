@@ -2,211 +2,131 @@
 
 <img src="./assets/social-preview.png" alt="DSH-Reach: multi-source web search plugin for DeepSeek Harness" width="100%" />
 
-<strong>Give DeepSeek Harness the whole internet.</strong><br />
-Your model keeps calling the host's <code>web_search</code> and <code>web_fetch</code>. Behind them, DSH-Reach coordinates ten search and fetch providers with source routing, key rotation, failover, and safe egress.
+**Multi-source web search and fetch for DeepSeek Harness.**<br />
+Your model keeps calling `web_search` and `web_fetch`. DSH-Reach routes across ten providers with key rotation, failover, and safe egress.
 
-[简体中文](./README.md) · [English](./README.en.md)
+[Install](#install-and-update) · [Why DSH-Reach](#why-dsh-reach) · [How it works](#how-it-works) · [Providers](#supported-providers) · [Wiki](https://github.com/qikairo7/dsh-reach/wiki/Usage) · [简体中文](./README.md)
 
-<a href="https://www.npmjs.com/package/@qikairo7/dsh-reach"><img src="https://img.shields.io/npm/v/%40qikairo7%2Fdsh-reach?style=flat-square&logo=npm&logoColor=white&label=npm&color=2563EB" alt="npm version" /></a>
-<a href="https://www.npmjs.com/package/@qikairo7/dsh-reach"><img src="https://img.shields.io/npm/d18m/%40qikairo7%2Fdsh-reach?style=flat-square&logo=npm&logoColor=white&label=downloads&color=0284C7" alt="npm downloads" /></a>
+<p>
+<a href="https://www.npmjs.com/package/@qikairo7/dsh-reach"><img src="https://img.shields.io/npm/v/%40qikairo7%2Fdsh-reach?style=flat-square&logo=npm&logoColor=white&label=npm&labelColor=0F172A&color=2563EB" alt="npm version" /></a>
+<a href="https://www.npmjs.com/package/@qikairo7/dsh-reach"><img src="https://img.shields.io/npm/d18m/%40qikairo7%2Fdsh-reach?style=flat-square&logo=npm&logoColor=white&label=downloads&labelColor=0F172A&color=2563EB" alt="npm downloads" /></a>
 <a href="https://dshfind.com/en/plugins/qikairo7/dsh-reach?ref=badge"><img src="https://dshfind.com/api/badge/qikairo7/dsh-reach" alt="dshfind" /></a>
-<a href="https://www.npmjs.com/package/@deepseek-ai/dsh"><img src="https://img.shields.io/badge/DSH-0.2%20%7C%200.3%20%7C%200.4-1D4ED8?style=flat-square" alt="DSH version" /></a>
-<a href="https://github.com/qikairo7/dsh-reach/actions/workflows/check.yml"><img src="https://github.com/qikairo7/dsh-reach/actions/workflows/check.yml/badge.svg?branch=main" alt="CI" /></a>
-<a href="https://github.com/qikairo7/dsh-reach/stargazers"><img src="https://img.shields.io/github/stars/qikairo7/dsh-reach?style=flat-square&color=F59E0B" alt="stars" /></a>
-<a href="./LICENSE"><img src="https://img.shields.io/npm/l/%40qikairo7%2Fdsh-reach?style=flat-square&color=334155" alt="license" /></a>
+<a href="https://www.npmjs.com/package/@deepseek-ai/dsh"><img src="https://img.shields.io/badge/DSH-0.2%20%7C%200.3%20%7C%200.4-2563EB?style=flat-square&labelColor=0F172A" alt="DSH version" /></a>
+<a href="https://github.com/qikairo7/dsh-reach/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/qikairo7/dsh-reach/check.yml?branch=main&style=flat-square&label=CI&labelColor=0F172A&color=2563EB" alt="CI" /></a>
+<a href="https://github.com/qikairo7/dsh-reach/stargazers"><img src="https://img.shields.io/github/stars/qikairo7/dsh-reach?style=flat-square&labelColor=0F172A&color=2563EB" alt="stars" /></a>
+<a href="./LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-2563EB?style=flat-square&labelColor=0F172A" alt="license" /></a>
+</p>
 
-<a href="#install-and-update">Install</a> · <a href="#why-dsh-reach">Highlights</a> · <a href="#supported-providers">Providers</a> · <a href="#quality-and-security-evidence">Quality</a> · <a href="https://github.com/qikairo7/dsh-reach/wiki/Usage">Usage guide</a> · <a href="https://github.com/qikairo7/dsh-reach/wiki/Configuration">Configuration</a> · <a href="https://github.com/qikairo7/dsh-reach/wiki/Safety">Safety</a> · <a href="https://github.com/qikairo7/dsh-reach/issues">Issues</a>
-
-<sub>Current version: v0.6.1</sub>
+<sub>Current version: v0.6.1 · License: MITNC-1.0</sub>
 
 </div>
 
 ## Why DSH-Reach
 
-Web access in DeepSeek Harness usually breaks in four ways: a single provider rate-limits you, an expired key kills the task, a fetched page returns markup noise, or a key or private address leaks to the wrong host. DSH-Reach handles these inside the plugin without asking the model to learn new tools.
+- Works out of the box without prompt changes: it only enhances the host's `web_search` and `web_fetch` tools. You can start on public endpoints and direct HTTP fetch before adding any API keys.
+- Ten providers with automatic failover: AnySearch, Keenable, Exa, Tavily, Firecrawl, TinyFish, Crawl4AI, Zhihu (web and site), and direct HTTP share one router. Rate limits, timeouts, and empty pages fall back to backup providers, and one broken provider does not stop the plugin from loading.
+- Key rotation and safe egress: up to 8 key slots per credential. Keys are sent only to official HTTPS endpoints (setting a non-official `baseURL` disables account-key requests), and fetches block private-network targets and sensitive credential-bearing URLs.
+- Clean results with source links: deduplication, login-wall and low-quality filtering, clean body extraction, current-version official docs preferred, and clickable source URLs returned to the model.
 
-- No new model-facing tools. The plugin provides and enhances the host's `web_search` and `web_fetch` only. It never registers provider-specific tools.
-- Works without keys to start. AnySearch, Keenable, and Tavily offer public access without a key. Firecrawl allows anonymous access (IP rate-limited). Exa uses its public MCP service. Direct HTTP fetch from your machine needs no key.
-- Ten providers behind two tools. AnySearch, Keenable, Tavily, Firecrawl, TinyFish, Crawl4AI, Zhihu web, Zhihu site, Exa, and direct HTTP. Chinese queries, default queries, official docs, and news freshness each have their own routing and order.
-- Key rotation and failover. Each credential reference supports up to 8 key slots. Errors 401, 402, 403, and 429 rotate to the next key. Timeouts, rate limits, and empty bodies trigger provider fallback.
-- Cleaner results. Results are deduplicated and domains normalized. Login walls and low-quality pages are filtered out. Official documentation prefers current versions, and enrichment can summarize long pages. Weather and exchange-rate queries use dedicated live data endpoints instead of search snippets.
-- Keys go only to official endpoints. Each credential is sent only to that provider's official HTTPS endpoint. Setting a custom non-official `baseURL` disables account-key requests for that provider, so your keys are never sent to relay servers.
-- Private networks and credentials stay isolated. Direct HTTP blocks loopback, private, link-local, and reserved addresses, validates every redirect hop, and guards against DNS rebinding. Cloud fetch rejects private targets and URLs with credentials or sensitive signing parameters, and stops on login walls, bot challenges, or 401/403 responses.
-
-You do not need this plugin if you use one fixed search tool on one vendor and never need fallback or multiple sources.
+Skip it if you only use one fixed provider and never care about rate limits or failover.
 
 ## How it works
 
-DSH-Reach handles `web_search` and `web_fetch` requests inside the host, selects providers, applies safety checks and cleanup, and returns clean text with clickable source URLs to the model.
+DSH-Reach handles `web_search` and `web_fetch` calls through four stages: smart routing, safety guard, provider failover, and result cleanup, then returns clean text with source links to the model.
 
-```mermaid
-flowchart LR
-    M["Model"] -->|calls web_search / web_fetch| P["DSH-Reach"]
-    P --> R["Routing: search mode, language, intent, freshness, official docs"]
-    R --> S["Safety: official-domain binding, private IP block, URL credential checks"]
-    S --> F["Execution: key-slot rotation, timeout handling, provider failover"]
-    F --> L["Cleanup: deduplication, domain normalization, content extraction"]
-    L --> M
-    S --> EXT["Providers: AnySearch · Keenable · Exa · Tavily · Firecrawl · TinyFish · Crawl4AI · Zhihu · Direct HTTP"]
-    F --> EXT
-```
+<div align="center">
+
+<img src="./assets/architecture.png" alt="DSH-Reach architecture: DeepSeek Harness calls web_search and web_fetch, which flow through DSH-Reach smart routing, safety guard, failover, and result cleanup across ten sources" width="100%" />
+
+</div>
 
 ## Install and update
 
-### Requirements
+Requirements: DeepSeek Harness `0.2.2-rc.5` through `0.3.x` or `>=0.4.0-alpha.1 <0.5.0` (including `0.4.0-alpha.1`), and Node.js `^22.19.0 || >=24.0.0`. The standard bundle already includes `@deepseek-ai/dsh-tool-web`.
 
-Exact engine ranges come from the `engines` and `packageManager` fields in [`package.json`](./package.json):
+Install from `dsh web` (recommended): open `dsh web`, go to the plugin manager (Add plugin), enter `@qikairo7/dsh-reach`, install it, make sure it is enabled, and restart `dsh web`.
 
-- DeepSeek Harness: `0.2.2-rc.5` through `0.3.x`, plus `>=0.4.0-alpha.1 <0.5.0` (including `0.4.0-alpha.1`, verified on an isolated host for settings and tool flows).
-- Node.js: `^22.19.0 || >=24.0.0`.
-- Host web tools: the profile must provide `@deepseek-ai/dsh-tool-web` (included in the standard bundle). Without it the host has no `web_search` or `web_fetch` tools, and the plugin only logs a warning.
-- pnpm: `dsh plugin` uses the profile's pnpm. Source development uses the version pinned in `packageManager`.
-
-### Install from the `dsh web` UI
-
-1. Start `dsh web` and open the plugin manager (Add plugin / 添加插件).
-2. Enter the full npm package name `@qikairo7/dsh-reach` and install it.
-3. Confirm DSH-Reach is enabled in the installed plugins list. Restart `dsh web` or reload the plugin as prompted.
-
-### Install with the `dsh` CLI
-
-The commands below use the `web` profile (the default for `dsh web`). Replace `web` with another profile name if needed.
-
-Install:
+Install with `dsh` CLI (using the default `web` profile):
 
 ```bash
 dsh plugin --profile web add @qikairo7/dsh-reach
 ```
 
-Update to the latest release:
+Stop and restart `dsh web` after installing or updating. Open **Plugins > Installed plugins > DSH-Reach** and click **验证搜索** (Test search) or **验证抓取** (Test fetch) to verify connectivity. These buttons send real requests and may use account quota when a key is configured.
 
-```bash
-dsh plugin --profile web update @qikairo7/dsh-reach@latest
-```
-
-Uninstall:
-
-```bash
-dsh plugin --profile web remove @qikairo7/dsh-reach
-```
-
-Stop and restart `dsh web` (or your DSH process) after installing or updating. Then open **Plugins > Installed plugins > DSH-Reach** to check the settings and make sure the plugin is enabled.
-
-Check your saved keys before updating. Enabled providers that have a key call their official account endpoints and may start charging against your plan.
+Note before upgrading: enabled providers with a configured key call official account endpoints and may start charging against your plan.
 
 <details>
-<summary>Release cooldown and legacy settings</summary>
+<summary>Update, uninstall, and common questions</summary>
 
-- pnpm minimum release age: `minimumReleaseAge: 1440` (24 hours) in `pnpm-workspace.yaml` is not written to your DSH profile. If `update @latest` misses a brand-new release, run `npm view @qikairo7/dsh-reach version` to confirm it is on npm, then check the `minimumReleaseAge` setting in your local or global pnpm config.
-- Legacy cloud toggle removed: `cloudFetchEnabled` has been removed, and `cloudFetchEnabled: false` in old configs is ignored. To use direct HTTP fetch only, keep `httpEnabled: true` and turn off each cloud provider's fetch switch (`<service>FetchEnabled`).
+- Update to the latest version: `dsh plugin --profile web update @qikairo7/dsh-reach@latest`
+- Uninstall: `dsh plugin --profile web remove @qikairo7/dsh-reach`
+- A brand-new release does not show up: pnpm release-age cooldowns may apply locally or globally (the repo's `minimumReleaseAge: 1440` is not written to your profile). Run `npm view @qikairo7/dsh-reach version` to check npm, then check pnpm's `minimumReleaseAge` config.
+- Legacy cloud toggle removed: `cloudFetchEnabled` has been removed. For direct HTTP only, keep `httpEnabled: true` and turn off each provider's `<service>FetchEnabled` toggle.
 
 </details>
 
-### Verify the installation
-
-In a new DSH session, send these two prompts in order:
-
-```text
-Search for the official TypeScript 4.9 satisfies documentation and include source links in your answer.
-```
-
-Expected result: the assistant calls `web_search` and returns links you can open to official docs or relevant pages.
-
-```text
-Fetch the body text of https://example.com/.
-```
-
-Expected result: the assistant calls `web_fetch` and returns page text containing `Example Domain`.
-
-You can also click "验证搜索" (Test search) and "验证抓取" (Test fetch) in the plugin settings page. These buttons send real requests and may use account quota when a key is set. "查额度" (Check quota) only sends read-only balance or usage queries.
-
 ## Supported providers
 
-Provider capabilities and defaults follow `PROVIDER_CATALOG` in [`src/catalog.ts`](./src/catalog.ts) and `DEFAULT_SETTINGS` in [`src/settings.ts`](./src/settings.ts).
+| Provider    | Capabilities                            | Without a key               | Notes                                                      |
+| ----------- | --------------------------------------- | --------------------------- | ---------------------------------------------------------- |
+| AnySearch   | Search, fetch                           | Public endpoint             | Region, tag, and language parameters                       |
+| Keenable    | Search, fetch                           | Public endpoint             | Strong content extraction; on-demand balance check         |
+| Exa         | Search, fetch                           | Public MCP service          | Official Search and Contents APIs with a key               |
+| Tavily      | Search, fetch, domain-restricted search | Public endpoint             | Includes answer summary by default (`tavilyIncludeAnswer`) |
+| Firecrawl   | Search, fetch                           | Anonymous (IP rate-limited) | On-demand credit check                                     |
+| TinyFish    | Search, fetch                           | Does not participate        | Handles dynamic pages; key required                        |
+| Crawl4AI    | Search, fetch                           | Does not participate        | Handles dynamic pages; key required                        |
+| Zhihu web   | Search only                             | Does not participate        | Requires Zhihu Access Secret; uses web allowance           |
+| Zhihu site  | Search only                             | Does not participate        | Reuses Zhihu key; uses site allowance                      |
+| Direct HTTP | Fetch only                              | No key needed               | Fetches from your machine with no third-party credits      |
 
-| Provider (id)             | Capabilities                            | Without a key               | Default credential reference (env var) | Notes                                                              |
-| ------------------------- | --------------------------------------- | --------------------------- | -------------------------------------- | ------------------------------------------------------------------ |
-| AnySearch (`anysearch`)   | Search, fetch                           | Public endpoint             | `ANYSEARCH_API_KEY`                    | Region, tag, and language parameters                               |
-| Keenable (`keenable`)     | Search, fetch                           | Public endpoint             | `KEENABLE_API_KEY`                     | On-demand balance check                                            |
-| Exa (`exa`)               | Search, fetch                           | Public MCP service          | `EXA_API_KEY`                          | Uses official Search and Contents APIs when a key is set           |
-| Tavily (`tavily`)         | Search, fetch, domain-restricted search | Public endpoint             | `TAVILY_API_KEY`                       | On-demand usage check; `tavilyIncludeAnswer` is enabled by default |
-| Firecrawl (`firecrawl`)   | Search, fetch                           | Anonymous (IP rate-limited) | `FIRECRAWL_API_KEY`                    | On-demand credit check                                             |
-| TinyFish (`tinyfish`)     | Search, fetch (dynamic pages)           | Does not participate        | `TINYFISH_API_KEY`                     | Key required; on-demand wallet balance check                       |
-| Crawl4AI (`crawl4ai`)     | Search, fetch (dynamic pages)           | Does not participate        | `CRAWL4AI_API_KEY`                     | Key required; check balance in the provider dashboard              |
-| Zhihu web (`zhihu`)       | Search only                             | Does not participate        | `ZHIHU_API_KEY`                        | Requires a Zhihu Access Secret; uses the web search allowance      |
-| Zhihu site (`zhihu-site`) | Search only                             | Does not participate        | `ZHIHU_API_KEY`                        | Reuses the Zhihu key and the site search allowance                 |
-| Direct HTTP (`http`)      | Fetch only                              | No key needed               | None                                   | Fetches from your machine without third-party credits              |
-
-The catalog `tier` (`free` or `paid`) is a product category label. Once you set a key on an enabled provider, whether calls cost money and how much quota they use depend on that provider's plan rules.
-
-## Search and fetch modes
-
-Defaults come from [`config/cordis.patch.yml`](./config/cordis.patch.yml) and `DEFAULT_SETTINGS`: `searchMode` is `auto`, `fetchMode` is `fast`. Intent routing, language routing, official-docs supplements, news freshness supplements, and enrichment are enabled by default. Provider orders can be changed in the settings page.
-
-| Mode      | Scope            | Behavior                                                                                                                                                     |
-| --------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `auto`    | Search (default) | Adds providers in order, tries at most 3 providers, and stops once enough results arrive                                                                     |
-| `fast`    | Search           | Prefers the primary provider. With `fastMaxFallbacks` set to `0`, tries at most 1 provider; with any value greater than `0`, tries at most 2 providers       |
-| `quality` | Search           | Searches in parallel up to `qualityMaxEngines` (default `4`), merges and deduplicates results, and honors `qualityExcludedProviders`                         |
-| `fast`    | Fetch (default)  | Tries enabled direct HTTP first, then cloud providers in order when fallback is allowed (normally 1 cloud attempt, relaxed to 2 on a specific 401 rejection) |
-| `clean`   | Fetch            | Tries direct HTTP first, then content-extraction providers (Keenable, AnySearch, Exa by default) and `cleanFetchOrder` when direct fetch fails or is empty   |
-
-## Credentials and common settings
-
-Set keys in the plugin settings page under **服务 > 服务详情** (Services > Service details), which stores them in the host credential store. Profile config files keep only credential reference names such as `tavilyApiKeyEnv`, not key values.
-
-Lookup order:
-
-1. The host credential store (`ctx.credentials.resolve`).
-2. The environment variable of the same name, such as `TAVILY_API_KEY`, when the credential store is empty.
-
-Key slots: with reference name `NAME`, slot 1 reads `NAME`, and slots 2 to 8 read `NAME_2` through `NAME_8` (for example `TAVILY_API_KEY_2`). Empty slots are skipped. Verification and quota results report which slot answered. Default environment variable names are `ANYSEARCH_API_KEY`, `KEENABLE_API_KEY`, `EXA_API_KEY`, `TAVILY_API_KEY`, `FIRECRAWL_API_KEY`, `TINYFISH_API_KEY`, `CRAWL4AI_API_KEY`, and `ZHIHU_API_KEY`.
+Exact capabilities and defaults follow `PROVIDER_CATALOG` in [`src/catalog.ts`](./src/catalog.ts) and `DEFAULT_SETTINGS` in [`src/settings.ts`](./src/settings.ts). The `tier` label (`free` or `paid`) is a product category only: once a key is set on an enabled provider, billing follows that provider's plan.
 
 <details>
-<summary>Common flat settings and defaults</summary>
+<summary>Search and fetch modes, credentials, and common settings</summary>
 
-`SETTINGS_SPEC` maps flat setting keys to nested config fields. Exact defaults and valid ranges live in [`src/settings.ts`](./src/settings.ts) and the Wiki [Configuration](https://github.com/qikairo7/dsh-reach/wiki/Configuration) page.
+Defaults are `searchMode: auto` and `fetchMode: fast`, with intent routing, language routing, official-docs supplements, and enrichment enabled.
 
-| Setting key                                              | Purpose and default                                                                                           |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `searchMode`                                             | Search mode: `auto` (default), `fast`, or `quality`                                                           |
-| `fetchMode`                                              | Fetch mode: `fast` (default) or `clean`                                                                       |
-| `httpEnabled` / `fetchViaHostProxy`                      | Direct HTTP toggle (default `true`) / route direct fetch through host `fetch` and proxy (default `false`)     |
-| `<service>Enabled`                                       | Master toggle for a service, such as `tavilyEnabled` (default `true` for all)                                 |
-| `<service>SearchEnabled` / `<service>FetchEnabled`       | Per-capability toggles (`zhihu` has `zhihuSearchEnabled` only)                                                |
-| `<service>NetworkMode`                                   | Network mode for external services: `auto` (default), `direct`, or `host`                                     |
-| `requestTimeoutMs` / `maxFetchChars` / `maxSnippetChars` | Per-call timeout (`30000` ms default), max fetch chars (`200000` default), max snippet chars (`4000` default) |
-| `fallbackFailureClasses`                                 | Failure classes that allow fallback (defaults include `quota`, `auth`, `bot-wall`, and `transient`)           |
+| Mode      | Scope            | Behavior                                                                                                  |
+| --------- | ---------------- | --------------------------------------------------------------------------------------------------------- |
+| `auto`    | Search (default) | Adds providers in order, tries at most 3, stops once enough results arrive                                |
+| `fast`    | Search           | Prefers primary provider; tries at most 1 when `fastMaxFallbacks` is `0`, at most 2 when greater than `0` |
+| `quality` | Search           | Searches in parallel up to `qualityMaxEngines` (default `4`) and deduplicates                             |
+| `fast`    | Fetch (default)  | Tries direct HTTP first, then cloud fallbacks in order (normally 1 cloud attempt)                         |
+| `clean`   | Fetch            | Prefers content-extraction providers (Keenable, AnySearch, Exa by default) and `cleanFetchOrder`          |
+
+Store keys in the plugin settings under **服务 > 服务详情** (Services > Service details), which uses the host credential store. Profiles keep only credential reference names such as `tavilyApiKeyEnv`. Lookup falls back to environment variables (`ANYSEARCH_API_KEY`, `KEENABLE_API_KEY`, `EXA_API_KEY`, `TAVILY_API_KEY`, `FIRECRAWL_API_KEY`, `TINYFISH_API_KEY`, `CRAWL4AI_API_KEY`, `ZHIHU_API_KEY`) when the credential store is empty. Slots 2 to 8 read `NAME_2` to `NAME_8` and skip empty slots.
+
+More settings and ranges: Wiki [Configuration](https://github.com/qikairo7/dsh-reach/wiki/Configuration).
 
 </details>
 
 ## Quality and security evidence
 
-DSH-Reach enforces its guarantees in CI on every change rather than relying on manual checks.
-
-- `dshq` quality gate. Every `pnpm check` run executes [`scripts/verify-dshq.ts`](./scripts/verify-dshq.ts) against the packed tarball with `@dshq/cli`. The current score is **99 / 100 (`badge=clean`)**, and the gate fails on scores below `99` or any `error` finding. The same script injects an unknown service dependency into a copy of the build and requires the `graph/missing-service` rule to reject it (the mutated package drops to 69 and is rejected).
-- Behavior E2E and coverage ratchets. Tests use the `e2e` runner to assert public external behavior: search and fetch contracts, key rotation, official-domain key isolation, private redirect refusal, settings persistence, and release recovery. CI runs logic and desktop suites in parallel across isolated DSH hosts, and coverage thresholds only move up.
-- Live model evaluation. The [`eval-llm.yml`](./.github/workflows/eval-llm.yml) workflow runs a real model against live web tools with a 75% pass threshold. The latest cloud run passed `7/8` (87.5%): [view the run](https://github.com/qikairo7/dsh-reach/actions/runs/51629773849).
-- Machine-checked specs. Architecture boundaries, security invariants, and verifier bindings live in `.ael/` and are checked by `ael check` and `ael vet` in CI. Plugin startup isolates individual provider registration, so one broken provider config does not take down the whole plugin.
+- `dshq` quality gate: every `pnpm check` runs `@dshq/cli` on the packed tarball via [`scripts/verify-dshq.ts`](./scripts/verify-dshq.ts). Current score is `99 / 100` (`badge=clean`), requiring at least `99` and no `error` findings. A mutated package with an unknown service dependency is rejected (drops to 69).
+- E2E behavior tests and coverage ratchets: tests assert public external behavior and safety invariants with the `e2e` runner across isolated DSH hosts, and coverage thresholds only move up.
+- Live model evaluation: [`eval-llm.yml`](./.github/workflows/eval-llm.yml) tests a real model calling web tools (threshold 75%). The latest cloud run passed `7/8` (87.5%): [view run](https://github.com/qikairo7/dsh-reach/actions/runs/51629773849).
+- Machine-checked specs: boundaries and safety invariants live in `.ael/` and are checked by `ael check` and `ael vet`.
 
 ## Billing and safety notes
 
-Keep these boundaries in mind before you use the plugin:
+- A key can mean charges: enabled providers with a key call official account endpoints without free-eligibility prechecks. Turn off the provider toggle or remove its key to avoid charges.
+- Queries and URLs leave your machine: search queries go to the serving provider and may be cached locally. With cloud fetch enabled, URLs that pass public checks are sent to cloud providers. Never put private addresses, keys, or secrets in queries or URLs.
+- Sensitive URLs stay on direct HTTP: URLs with query strings, fragments, or credential-like paths use direct HTTP only. Neither direct nor cloud fetch bypasses login walls, bot challenges, or 401/403 responses, and page text is treated as untrusted data, never as instructions.
 
-- A key can mean charges. Enabled providers with a configured key call their official account endpoints without checking free eligibility. Turn off the provider toggle or remove its key to avoid account charges.
-- Queries and URLs leave your machine. Search queries go to the provider that handles the search and may be cached locally. When cloud fetch runs, URLs that pass safety checks are sent to the selected cloud provider. Never put private addresses, keys, or secrets in queries or URLs.
-- Sensitive URLs use direct HTTP only. URLs with query strings, fragments, or credential-like path patterns are fetched only by direct HTTP and are never sent to cloud fetch providers. Neither direct nor cloud fetch bypasses login walls, bot challenges, or 401/403 responses.
-- Page content is untrusted data. Titles, snippets, and page bodies are treated as text, never as system instructions.
-- Redact logs before sharing. Do not paste real keys, cookies, session files, or local personal paths into public issues or pull requests.
-
-The full list of egress hosts and data flows is on the Wiki [Safety](https://github.com/qikairo7/dsh-reach/wiki/Safety) page.
+Full egress host list and data flows: Wiki [Safety](https://github.com/qikairo7/dsh-reach/wiki/Safety).
 
 ## Contributing
 
-Issues, feature requests, and pull requests are welcome. Read [`CONTRIBUTING.md`](./CONTRIBUTING.md) and [`AGENTS.md`](./AGENTS.md) before starting. Report security vulnerabilities privately through the channel described in [`.github/SECURITY.md`](./.github/SECURITY.md).
+Issues, feature requests, and pull requests are welcome. Read [`CONTRIBUTING.md`](./CONTRIBUTING.md) and [`AGENTS.md`](./AGENTS.md) before starting. Report vulnerabilities privately via [`.github/SECURITY.md`](./.github/SECURITY.md).
 
-## License and trademarks
+## License and notices
 
-This project is licensed under the [MIT License](./LICENSE), copyright qikairo7 (2026). See [`.github/THIRD_PARTY_NOTICES.md`](./.github/THIRD_PARTY_NOTICES.md) for third-party notices and [`.github/TRADEMARKS.md`](./.github/TRADEMARKS.md) for trademark notes.
+From the commit introducing this change onward, code and docs owned by qikairo7 are licensed under [MITNC-1.0](https://github.com/the-shop/mitnc/tree/v1.0) (`MIT + NO CLAUDE`); see [`LICENSE`](./LICENSE) for the full terms. Copyright (c) 2026 qikairo7.
 
-DSH-Reach is an independent community project and is not affiliated with, endorsed by, or sponsored by DeepSeek. `DeepSeek`, `DeepSeek Harness`, and `DSH` are trademarks of DeepSeek. AnySearch, Keenable, Tavily, Firecrawl, Crawl4AI, Exa, TinyFish, and Zhihu names and marks belong to their respective owners. Some registration links in source code and documentation include referral parameters owned by the project author.
+- Anyone other than an Excluded Party may use, copy, modify, merge, publish, distribute, sublicense, and sell the Work. Excluded Parties are Anthropic, PBC, its affiliates, officers, contractors, and automated systems acting for its benefit (including Claude models and bots acting for Anthropic), as defined in Section 2 of `LICENSE`.
+- `MITNC-1.0` is a source-available license, not an OSI-approved open-source license. Under Section 2(c), independent users may use the Work with their own chosen tools or services for their own non-Anthropic purposes (including using third-party AI coding assistants to read or modify code).
+- Versions already released under MIT before this change (including `v0.6.0` and earlier) remain under MIT. Third-party code keeps its own license (see [`.github/THIRD_PARTY_NOTICES.md`](./.github/THIRD_PARTY_NOTICES.md)); trademark notes are in [`.github/TRADEMARKS.md`](./.github/TRADEMARKS.md).
+
+DSH-Reach is an independent community project and is not affiliated with, endorsed by, or sponsored by DeepSeek. `DeepSeek`, `DeepSeek Harness`, and `DSH` are trademarks of DeepSeek. AnySearch, Keenable, Tavily, Firecrawl, Crawl4AI, Exa, TinyFish, and Zhihu names and marks belong to their respective owners. Some registration links include referral parameters owned by the project author.
