@@ -107,7 +107,7 @@ test.describe('quality 补充搜索尊重来源熔断状态', { platforms: ['nod
 
     expect(counts.searchWithDomains).toBe(1);
     expect(runner.health.blocked('tavily', undefined)).toBe(false);
-    expect(result?.sources.some((source) => source.url.includes('typescriptlang.org'))).toBe(true);
+    expect(result?.sources.some((source) => source.url === 'https://www.typescriptlang.org/docs/handbook/intro.html')).toBe(true);
   });
 
   test('tavily 处于熔断冷却时跳过新闻新鲜度补充且不发起额外 search', async () => {
