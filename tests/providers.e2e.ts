@@ -5,6 +5,8 @@ import { ExaProvider } from '../src/providers/exa.ts';
 import { FirecrawlProvider } from '../src/providers/firecrawl.ts';
 import { AnySearchProvider } from '../src/providers/anysearch.ts';
 import { DEFAULT_SETTINGS } from '../src/settings.ts';
+import { expectRejects } from './support/assert-throws.ts';
+import { classifyFailure } from '../src/errors.ts';
 
 interface CapturedCall {
   readonly url: string;
@@ -32,7 +34,7 @@ async function withMockedFetch<T>(
     const spec = responseFor(call);
     return new Response(typeof spec.body === 'string' ? spec.body : JSON.stringify(spec.body), {
       status: spec.status ?? 200,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'mcp-session-id': 'mock-exa-session' },
     });
   }) as typeof fetch;
   try {
@@ -129,20 +131,27 @@ test.describe('Provider 公开接口与 Key 出网边界', { platforms: ['node']
         expect(calls[0]?.url).toContain('/extract');
       },
     );
-    await withMockedFetch(
-      () => ({ status: 401, body: { error: `invalid key ${secretKey}` } }),
-      async () => {
-        const p = new TavilyProvider({ settings: settings as never, resolveKey: async () => secretKey, apiKey: secretKey });
-        let captured: unknown;
-        try {
-          await p.search({ query: 'test' });
-        } catch (e) {
-          captured = e;
-        }
-        expect(captured).toBeDefined();
-        expect(String((captured as Error)?.message ?? '')).not.toContain(secretKey);
-      },
-    );
+    for (const [status, expectedClass] of [
+      [401, 'auth'],
+      [402, 'quota'],
+    ] as const) {
+      await withMockedFetch(
+        () => ({ status, body: { error: `upstream failure echoed ${secretKey}` } }),
+        async () => {
+          const p = new TavilyProvider({ settings: settings as never, resolveKey: async () => secretKey, apiKey: secretKey });
+          let captured: unknown;
+          try {
+            await p.search({ query: 'test' });
+          } catch (e) {
+            captured = e;
+          }
+          expect(captured).toBeDefined();
+          expect((captured as { code?: string }).code).toBe('WEB_PROVIDER_ERROR');
+          expect(classifyFailure(captured)).toBe(expectedClass);
+          expect(String((captured as Error)?.message ?? '')).not.toContain(secretKey);
+        },
+      );
+    }
   });
 
   test('Keenable 未配置 Key 走公开端点且返回结构化结果', async () => {
@@ -173,11 +182,23 @@ test.describe('Provider 公开接口与 Key 出网边界', { platforms: ['node']
   test('Exa 配置 Key 时只向官方 api.exa.ai 发送 Key；非官方 baseURL 不携带 Key', async () => {
     const fakeExa = 'exa-fake-key-abcdef123456';
     const restResponse = { results: [{ url: 'https://example.com', title: 'Example', text: 'Hello example content' }] };
+    const mcpSse = 'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}\n\n';
+    const mcpSearchText = 'Title: Example\nURL: https://example.com\nPublished: N/A\nAuthor: N/A\nHighlights:\nHello example content';
+    const mcpResult = (id: number, text: string) =>
+      `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }] } })}\n\n`;
     await withMockedFetch(
-      () => ({ body: restResponse }),
+      (call) => {
+        if (call.url === 'https://mcp.exa.ai/mcp') {
+          const body = JSON.parse(call.body) as { id?: number; method?: string };
+          if (body.method === 'initialize') return { body: mcpSse };
+          if (body.method === 'notifications/initialized') return { body: '' };
+          return { body: mcpResult(body.id ?? 2, mcpSearchText) };
+        }
+        return { body: restResponse };
+      },
       async (calls) => {
         const official = new ExaProvider({
-          settings: () => baseSettings({ exa: { enabled: true, baseURL: 'https://api.exa.ai', networkMode: 'auto' } }) as never,
+          settings: () => baseSettings({ exa: { enabled: true, baseURL: 'https://api.exa.ai', networkMode: 'host' } }) as never,
           resolveKey: async () => fakeExa,
           apiKey: fakeExa,
         });
@@ -186,24 +207,51 @@ test.describe('Provider 公开接口与 Key 出网边界', { platforms: ['node']
         expect(calls.length).toBeGreaterThanOrEqual(1);
         expect(calls.every((c) => c.url.startsWith('https://api.exa.ai/'))).toBe(true);
         expect(JSON.stringify(calls[0]?.headers)).toContain(fakeExa);
+
+        calls.length = 0;
+        const unofficial = new ExaProvider({
+          settings: () =>
+            baseSettings({ exa: { enabled: true, baseURL: 'https://api.exa.ai.evil.example', networkMode: 'host' } }) as never,
+          resolveKey: async () => fakeExa,
+          apiKey: fakeExa,
+        });
+        const fallback = await unofficial.search({ query: 'example', maxResults: 3 });
+        expect(fallback.sources.length).toBeGreaterThanOrEqual(1);
+        expect(calls.length).toBeGreaterThanOrEqual(2);
+        expect(calls.every((c) => c.url === 'https://mcp.exa.ai/mcp')).toBe(true);
+        for (const c of calls) {
+          expect(JSON.stringify(c.headers)).not.toContain(fakeExa);
+          expect(c.body).not.toContain(fakeExa);
+        }
       },
     );
   });
 
   test('Firecrawl 非官方域名拒绝携带 API Key 且空正文触发错误契约', async () => {
     const key = 'fc-fake-secret-key-77889900';
+    const evilSettings = () =>
+      baseSettings({ firecrawl: { enabled: true, baseURL: 'https://api.firecrawl.dev.evil.example', networkMode: 'auto' } });
     await withMockedFetch(
-      () => ({ body: { success: true, data: { web: [{ url: 'https://example.com/doc', title: 'Doc', description: 'desc' }] } } }),
+      (call) =>
+        call.url.endsWith('/scrape')
+          ? { body: { success: true, data: { markdown: '   ', metadata: { url: 'https://example.com/doc' } } } }
+          : { body: { success: true, data: { web: [{ url: 'https://example.com/doc', title: 'Doc', description: 'desc' }] } } },
       async (calls) => {
-        const settings = () =>
-          baseSettings({ firecrawl: { enabled: true, baseURL: 'https://api.firecrawl.dev.evil.example', networkMode: 'auto' } });
-        const p = new FirecrawlProvider({ settings: settings as never, resolveKey: async () => key, apiKey: key });
+        const p = new FirecrawlProvider({ settings: evilSettings as never, resolveKey: async () => key, apiKey: key });
         const result = await p.search({ query: 'doc', maxResults: 2 });
         expect(result.sources.length).toBeGreaterThanOrEqual(1);
         for (const c of calls) {
           expect(JSON.stringify(c.headers)).not.toContain(key);
           expect(c.body).not.toContain(key);
         }
+        await expectRejects(async () => {
+          try {
+            await p.fetch({ url: 'https://example.com/doc' });
+          } catch (error) {
+            expect((error as { code?: string }).code).toBe('WEB_INVALID_RESPONSE');
+            throw error;
+          }
+        });
       },
     );
   });

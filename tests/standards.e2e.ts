@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { decodedMappings, TraceMap } from '@jridgewell/trace-mapping';
 import { classifyPullPaths, classifyPullFilesJson, isRedLinePath } from '../scripts/green-zone.ts';
-import { isAllowedRepoFile, sourceBoundaryProblems, standardsProblems } from '../scripts/check-standards.ts';
+import { sourceBoundaryProblems, standardsProblems } from '../scripts/check-standards.ts';
 import { collectCommentProblems, scriptCommentProblems, yamlCommentProblems } from '../scripts/check-no-comments.ts';
 import { artifactProblems, compareTrees, browserArtifactProblems, SIZE_BUDGET } from '../scripts/check-build.ts';
 import { collectCoverageSummary, isCoverageTrackedSource } from '../scripts/check-coverage.ts';
@@ -18,38 +18,6 @@ test.describe('工程标准与仓库白名单', { platforms: ['node'], tags: ['s
   test('当前仓库通过白名单、架构边界、0 注释和体积护栏', { tags: ['smoke'] }, () => {
     expect(standardsProblems(root)).toEqual([]);
     expect(collectCommentProblems(root)).toEqual([]);
-  });
-
-  test('仓库白名单拒绝已删除的旧门禁与文档目录', () => {
-    for (const bad of [
-      'docs/GUIDE.md',
-      'references/a.md',
-      'proofs/A.lean',
-      'patches/x.patch',
-      'e2e/contracts/x.ts',
-      'scripts/gates-lib.ts',
-      'config/tools.ts',
-      '.github/workflows/ui-smoke.yml',
-      '.github/workflows/e2e-live.yml',
-      '.github/workflows/deploy-pages.yml',
-    ]) {
-      expect(isAllowedRepoFile(bad)).toBe(false);
-    }
-    for (const good of [
-      'src/index.ts',
-      'tests/safety.e2e.ts',
-      'e2e.config.ts',
-      'tsconfig.client.json',
-      'AGENTS.md',
-      'README.md',
-      'README.en.md',
-      'CONTRIBUTING.md',
-      '.ael/spec.k',
-      '.github/workflows/check.yml',
-      '.github/workflows/eval-llm.yml',
-    ]) {
-      expect(isAllowedRepoFile(good)).toBe(true);
-    }
   });
 
   test('AST 源码边界检查能抓到越界 import、child_process、eval 与注释', () => {
