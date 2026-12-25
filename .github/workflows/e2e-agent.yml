@@ -125,7 +125,7 @@ jobs:
           HAS_ALL_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'all-tests') }}
           CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
           NEEDS_DESKTOP: ${{ steps.plan.outputs.needs_desktop }}
-          TARGET_SHA: ${{ inputs.target_sha || github.sha }}
+          TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           if [ "$NEEDS_DESKTOP" != "true" ]; then
