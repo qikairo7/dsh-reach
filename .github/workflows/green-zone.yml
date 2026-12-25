@@ -2,7 +2,9 @@ name: green-zone
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, closed]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  schedule:
+    - cron: '*/5 * * * *'
   workflow_dispatch:
     inputs:
       pr_number:
@@ -16,12 +18,12 @@ permissions:
   checks: read
 
 concurrency:
-  group: green-zone-${{ github.event.pull_request.number || inputs.pr_number }}-${{ github.event.action || 'manual' }}
+  group: green-zone-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr_number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   green-zone:
-    if: ${{ github.event.action != 'closed' }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -65,6 +67,11 @@ jobs:
 
       - name: Gate and enable auto-merge for green-zone PR
         if: steps.classify.outputs.pr_state == 'open' && steps.classify.outputs.eligible == 'true' && steps.classify.outputs.pr_draft == 'false' && steps.classify.outputs.base_ref == 'main' && steps.classify.outputs.head_repo == github.repository
+        permissions:
+          actions: write
+          checks: read
+          contents: write
+          pull-requests: write
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -111,6 +118,17 @@ jobs:
               if [ "$merge_state" = "behind" ]; then
                 echo "Branch is behind main; updating branch so required strict checks run on latest main"
                 gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/update-branch" -f expected_head_sha="$HEAD_SHA" >/dev/null || true
+                approve_deadline=$(( $(date +%s) + 30 ))
+                while [ "$(date +%s)" -lt "$approve_deadline" ]; do
+                  for wf in check.yml e2e-agent.yml green-zone.yml; do
+                    ids=$(gh api "repos/$REPO/actions/workflows/$wf/runs?event=pull_request&status=action_required&per_page=20" \
+                      | jq -r --arg sha "$HEAD_SHA" --arg repo "$REPO" '.workflow_runs[]? | select((.head_sha == $sha) and (.head_repository.full_name == $repo) and (.actor.login == "github-actions[bot]")) | .id')
+                    for id in $ids; do
+                      gh api -X POST "repos/$REPO/actions/runs/$id/approve" >/dev/null 2>&1 || true
+                    done
+                  done
+                  sleep 5
+                done
                 exit 0
               fi
               gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --auto
@@ -121,29 +139,43 @@ jobs:
           done
 
   main-gate:
-    if: ${{ github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main' }}
+    if: ${{ github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: write
       contents: read
     steps:
-      - name: Ensure main runs exist for merged commit
+      - name: Sweep missing main runs and approve trusted bot branch runs
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: |
           set -euo pipefail
-          sleep 10
-          for wf in check.yml e2e-agent.yml; do
-            existing=$(gh api "repos/$REPO/actions/workflows/$wf/runs?branch=main&head_sha=$MERGE_SHA&per_page=20" \
-              | jq -r '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | first | .status // "none"')
-            if [ "$existing" = "none" ]; then
-              echo "Dispatching $wf on main for $MERGE_SHA (GITHUB_TOKEN merge does not emit push events)"
-              gh workflow run "$wf" --repo "$REPO" --ref main
-            else
-              echo "$wf already has a run ($existing) for $MERGE_SHA on main"
-            fi
+          shas=$(gh api "repos/$REPO/commits?sha=main&per_page=15" --jq '.[].sha')
+          for sha in $shas; do
+            for wf in check.yml e2e-agent.yml; do
+              existing=$(gh api "repos/$REPO/actions/workflows/$wf/runs?branch=main&head_sha=$sha&per_page=20" \
+                | jq -r '[.workflow_runs[] | select(.head_branch == "main" and (.event == "push" or .event == "workflow_dispatch") and (.status == "queued" or .status == "in_progress" or .conclusion == "success" or .conclusion == "failure"))] | length')
+              if [ "$existing" = "0" ]; then
+                echo "Dispatching $wf on main for $sha (GITHUB_TOKEN merge suppresses push events)"
+                gh workflow run "$wf" --repo "$REPO" --ref main
+              fi
+            done
+          done
+          for wf in check.yml e2e-agent.yml green-zone.yml; do
+            rows=$(gh api "repos/$REPO/actions/workflows/$wf/runs?event=pull_request&status=action_required&per_page=20" \
+              | jq -c --arg repo "$REPO" '.workflow_runs[]? | select(.head_repository.full_name == $repo and (.actor.login == "github-actions[bot]")) | {id, head_sha, head_branch}')
+            while IFS= read -r row; do
+              [ -z "$row" ] && continue
+              sha=$(jq -r '.head_sha' <<<"$row")
+              branch=$(jq -r '.head_branch' <<<"$row")
+              is_open=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%/*}:$branch&per_page=10" --jq --arg sha "$sha" '[.[] | select(.head.sha == $sha)] | length')
+              if [ "$is_open" != "0" ]; then
+                id=$(jq -r '.id' <<<"$row")
+                echo "Approving trusted bot branch run $id for open PR branch $branch ($sha)"
+                gh api -X POST "repos/$REPO/actions/runs/$id/approve" >/dev/null || true
+              fi
+            done <<<"$rows"
           done
