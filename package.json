@@ -21,7 +21,7 @@
     "type": "git",
     "url": "git+https://github.com/qikairo7/dsh-reach.git"
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "qikairo7",
   "type": "module",
   "prettier": {
@@ -51,6 +51,7 @@
     "locale/*.json",
     "assets/icon.png",
     "assets/wordmark*.png",
+    "assets/architecture.png",
     "assets/social-preview.png",
     "README.md",
     "README.en.md",
