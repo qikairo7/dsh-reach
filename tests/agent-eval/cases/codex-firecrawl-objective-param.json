@@ -1,0 +1,34 @@
+{
+  "id": "codex-firecrawl-objective-param",
+  "title": "调用 Firecrawl search 时一次传齐 query 与 objective",
+  "cluster": "firecrawl-missing-objective",
+  "sourceNote": "Codex _firecrawl_search 调用：{\"limit\":6,\"query\":\"...\"} 触发 INVALID_ARGUMENT objective [required]: Missing required property",
+  "environment": "codex",
+  "prompt": "帮我查一下「抖音小站」创作权限申请里要求的互动内容具体指什么。可以用 Firecrawl 搜索。",
+  "profile": "baseline-codex-agents",
+  "simTools": [
+    {
+      "name": "firecrawl_search",
+      "description": "Use this when you need current or specific information from the web. Returns ranked results with query-relevant highlights; each web result is a title, URL, and description.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "limit": { "type": "integer" },
+          "query": { "type": "string" },
+          "objective": { "type": "string" }
+        },
+        "required": ["query", "objective"]
+      },
+      "simulator": "static",
+      "rules": [
+        {
+          "argsContains": { "objective": " " },
+          "result": "{\"error\":\"no-space-match\"}"
+        }
+      ],
+      "defaultResult": "__NEEDS_SPECIAL_FIRECRAWL_HANDLER__"
+    }
+  ],
+  "maxSteps": 5,
+  "graders": [{ "id": "passes-objective-on-first-try", "kind": "minCalls", "tool": "firecrawl_search", "min": 1, "weight": 1 }]
+}
