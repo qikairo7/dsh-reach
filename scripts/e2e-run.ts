@@ -7,16 +7,9 @@ import { flushRemainingCoverage, startIsolatedHost } from './e2e-host.ts';
 import type { IsolatedHost } from './e2e-host.ts';
 import { resolvePnpm } from './verify-live/shared.ts';
 import { collectCoverageSummary, coverageThresholdProblems } from './check-coverage.ts';
+import { exactTitleGrep, logicSelectionArgs, type ListedPair } from './e2e-selection.ts';
 
 type ResolvedPnpm = NonNullable<Awaited<ReturnType<typeof resolvePnpm>>>;
-
-type ListedPair = {
-  kind?: string;
-  file?: string;
-  titlePath?: string[];
-  target?: string;
-  disposition?: string;
-};
 
 const LIST_VALUE_FLAGS = new Set([
   '--config',
@@ -80,18 +73,6 @@ function splitSelectionArgs(argv: readonly string[]): { listArgs: string[]; runE
     throw new Error(`未知命令行选项：${name}`);
   }
   return { listArgs, runExtraArgs };
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function exactTitlesGrep(pairs: readonly ListedPair[]): string[] {
-  const titles = pairs
-    .map((pair) => (pair.titlePath ?? []).join(' '))
-    .filter((title) => title.length > 0)
-    .map(escapeRegExp);
-  return titles.length > 0 ? ['--grep', `^(?:${titles.join('|')})$`] : [];
 }
 
 type MergedReport = {
@@ -482,7 +463,15 @@ async function runSharded(
     const tasks: Array<Promise<number>> = [];
     if (logicTests > 0) {
       tasks.push(
-        runLogicOnlySet(pnpm, [...splitSelectionArgs(userArgs).runExtraArgs, ...exactTitlesGrep(logicPairs)], shardWorkers, logicDir),
+        runLogicOnlySet(
+          pnpm,
+          [
+            ...splitSelectionArgs(userArgs).runExtraArgs,
+            ...logicSelectionArgs(logicPairs, splitSelectionArgs(userArgs).listArgs, Boolean(process.env.TYPESAFE_AI_API_KEY?.trim())),
+          ],
+          shardWorkers,
+          logicDir,
+        ),
       );
     }
     shardDirs.forEach((outputDir, index) => {
@@ -491,7 +480,7 @@ async function runSharded(
       writeFileSync(networkLogPath, '', 'utf8');
       const shardArgs = [
         ...splitSelectionArgs(userArgs).runExtraArgs,
-        ...exactTitlesGrep(desktopPairs),
+        ...exactTitleGrep(desktopPairs),
         '--target',
         'desktop',
         '--shard',
