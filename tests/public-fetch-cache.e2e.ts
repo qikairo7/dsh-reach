@@ -300,9 +300,24 @@ test.describe('抓取路由缓存写入与公开入口接线', { platforms: ['no
       ];
       for (const [url, expectedRequests] of cases) {
         const before = sockets;
-        const first = await auto!.fetch({ url });
-        const second = await auto!.fetch({ url });
-        expect(sockets - before, `${url} ${first.statusCode} ${second.statusCode} ${JSON.stringify(first.body)}`).toBe(expectedRequests);
+        if (url.endsWith('/missing') || url.endsWith('/token/abc')) {
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            let caught: unknown;
+            try {
+              await auto!.fetch({ url });
+            } catch (error) {
+              caught = error;
+            }
+            expect(caught).toBeDefined();
+            expect(String(caught)).toContain('404');
+          }
+        } else {
+          const first = await auto!.fetch({ url });
+          const second = await auto!.fetch({ url });
+          expect(first.statusCode).toBe(200);
+          expect(second).toEqual(first);
+        }
+        expect(sockets - before, `${url} ${expectedRequests}`).toBe(expectedRequests);
       }
     } finally {
       https.request = originalRequest;
