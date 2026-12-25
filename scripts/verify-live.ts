@@ -83,6 +83,7 @@ function usage() {
     '  --live                 在 %TEMP% 下建隔离 home，构建、打包、装进隔离实例并起 dsh web',
     '  --port <端口>          实例监听端口，默认 0 由系统挑；压力测试时指向已占用的端口',
     '  --package <安装包>     跳过构建打包，直接装这个 tarball；文件不存在直接报错',
+    '  --e2e-ui               使用 E2E 专用界面覆盖层',
     '  --claim <主张名>       产物目录名，默认 offline（离线）或 live（真机）',
     '  --timeout <毫秒>       实例就绪等待上限，默认 180000',
     '  --teardown <会话文件>  按进程号停实例、删临时目录与产物目录，核对没有残留',
@@ -104,6 +105,7 @@ interface VerifyOptions {
   sessionPath?: string;
   verdict?: Verdict;
   evidencePath?: string;
+  e2eUi?: boolean;
 }
 interface LiveFailureContext {
   run?: string;
@@ -133,6 +135,7 @@ function parseArgs(argv: string[]): VerifyOptions {
       return next;
     };
     if (flag === '--live') options.mode = 'live';
+    else if (flag === '--e2e-ui') options.e2eUi = true;
     else if (flag === '--teardown') {
       options.mode = 'teardown';
       options.sessionPath = value();
@@ -348,7 +351,14 @@ async function liveMode(options: VerifyOptions): Promise<void> {
 
   const logPath = join(logDir, 'web.log');
   const handle = await open(logPath, 'w');
-  const args = [...prepared.host.prefix, 'web', '--no-open', '--port', String(options.port ?? 0)];
+  const args = [
+    ...prepared.host.prefix,
+    'web',
+    ...(options.e2eUi ? ['--patch', join(ROOT, 'tests/support/e2e-host.patch.yml')] : []),
+    '--no-open',
+    '--port',
+    String(options.port ?? 0),
+  ];
   const child = spawn(prepared.host.command, args, {
     cwd: run,
     env: {

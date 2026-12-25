@@ -1,0 +1,24 @@
+- id: ui-settings-general
+  config:
+    welcomeNoticeVersion: 2026-09-28.1
+- id: ui-settings-models
+  config:
+    credentialOnboarding: false
+- id: llm-pi-ai
+  config:
+    providers:
+      e2e-dsh:
+        displayName: E2E Model
+        apiKeyEnv: E2E_DSH_API_KEY
+        api: openai-completions
+        baseURL: !!js "'http://127.0.0.1:' + process.env.MOCK_MODEL_PORT + '/v1'"
+        models:
+          - id: e2e-mock-model
+            name: E2E Flash
+            contextWindow: 131072
+            maxTokens: 8192
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: e2e-dsh
+    model: e2e-mock-model
