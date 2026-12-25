@@ -35,7 +35,7 @@ import { providerCapabilityEnabled, ProviderSkipError } from './providerRunner.t
 import type { AttemptContext, AttemptGuard, AttemptPermit, ProviderSkipFailure } from './providerRunner.ts';
 import { quotaIdentityFor } from './quotaIdentity.ts';
 import { recordProviderUsage } from './quotaStore.ts';
-import { isPublicSearchRequest } from './cacheKey.ts';
+import { isPublicFetchRequest, isPublicSearchRequest } from './cacheKey.ts';
 
 export const name = 'web-search-router';
 
@@ -475,7 +475,7 @@ export function apply(ctx: Context, config: PluginConfig): void {
       return runtimeContext.run(
         {
           searchCacheEligible: false,
-          fetchCacheEligible: false,
+          fetchCacheEligible: isPublicFetchRequest(request),
         },
         () => autoFetch.fetch(request, signal),
       );
