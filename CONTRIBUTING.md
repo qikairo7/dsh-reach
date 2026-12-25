@@ -42,7 +42,7 @@ cd dsh-reach
 pnpm install --frozen-lockfile
 ```
 
-本地运行 `desktop` target 或完整 `pnpm e2e` 还需要可用的 Chromium（CI 使用 `pnpm exec e2e-web install chromium --with-deps` 安装）以及 `package.json` `devDependencies` 中对应版本的 `@deepseek-ai/dsh-web`。CI 会全局安装该精确版本并核对 `dsh --version`。
+本地运行 `desktop` target 或完整 `pnpm e2e` 还需要可用的 Chromium（CI 使用 `pnpm exec e2e-web install chromium --with-deps` 安装）以及 `package.json` `devDependencies` 中对应版本的 `@deepseek-ai/dsh-web`。CI 通过缓存恢复该精确版本的 `dsh` 并核对 `dsh --version`，缓存未命中时自动安装。
 
 ## 仓库工程规则
 
@@ -112,7 +112,12 @@ pnpm install --frozen-lockfile
 
 - 非 draft，目标分支为 `main`，head 分支来自本仓库（非 fork 仓库）。
 
-满足条件时，[`green-zone.yml`](./.github/workflows/green-zone.yml) 会等待 `check`（`check.yml`）、`agent-e2e`（`e2e-agent.yml`）与 CodeQL 检查全部通过、且 CodeQL 没有 warning 或 failure 注解，然后启用 GitHub 原生 squash 自动合并（`gh pr merge --squash --auto`）。分支落后 `main` 时，工作流会自动更新分支再重跑必过检查。
+满足条件时，[`green-zone.yml`](./.github/workflows/green-zone.yml) 会等待 `check`（`check.yml`）、`agent-e2e`（`e2e-agent.yml`）与 CodeQL 检查全部通过、且 CodeQL 没有 warning 或 failure 注解，然后启用 GitHub 原生 squash 自动合并（`gh pr merge --squash --auto`）。分支落后 `main` 时，工作流会自动更新分支再重跑必过检查。因为 `GITHUB_TOKEN` 合并不会触发 `push` 事件，绿区合并完成后该工作流会检查并在缺失时自动 dispatch `check.yml` 与 `e2e-agent.yml` 在 `main` 上运行，确保每个提交都有全量覆盖率门禁记录。
+
+### PR 审查产物卡片与纯文档快路径
+
+- 每次 PR 的 `e2e-agent` 完成后，`pr-review.yml` 会在 PR 顶部的 `Artifacts` 标签页发布原生审查卡片（`Visual Diff`、`Behavior Diff`、`Code Tour`、`PR Collision Detector` 和 `Review Summary`），并维护一条自动更新的汇总评论。卡片脚本只读取产物与差异数据，用只读 checkout 的 `main` 代码运行，不执行 PR 分支代码。
+- 只修改 `README*.md`、`CONTRIBUTING*.md`、`CHANGELOG*.md`、`SECURITY*.md`、`LICENSE` 等纯文档或元数据文件（且未加 `all-tests` 标签）的 PR，`agent-e2e` 会跳过浏览器与 DSH 安装，仅运行 `logic` 测试并正常产出成功结论；`check` 与 CodeQL 照常运行。
 
 ### 红线 PR（人工审查合并）
 
