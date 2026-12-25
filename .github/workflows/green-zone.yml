@@ -155,17 +155,14 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          shas=$(gh api "repos/$REPO/commits?sha=main&per_page=15" --jq '.[].sha')
-          for sha in $shas; do
-            for wf in check.yml e2e-agent.yml; do
-              if [ "$wf" = "check.yml" ]; then check_name="check"; else check_name="agent-e2e"; fi
-              existing=$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" \
-                | jq -r --arg name "$check_name" '[.check_runs[] | select(.name == $name and (.status == "queued" or .status == "in_progress" or .conclusion == "success" or .conclusion == "failure"))] | length')
-              if [ "$existing" = "0" ]; then
-                echo "Dispatching $wf on main for $sha (GITHUB_TOKEN merge suppresses push events)"
-                gh workflow run "$wf" --repo "$REPO" --ref main -f target_sha="$sha"
-              fi
-            done
+          sha=$(gh api "repos/$REPO/commits/main" --jq '.sha')
+          for wf in check.yml e2e-agent.yml; do
+            existing=$(gh api "repos/$REPO/actions/workflows/$wf/runs?branch=main&head_sha=$sha&per_page=20" \
+              | jq -r '[.workflow_runs[] | select(.head_branch == "main" and (.event == "push" or .event == "workflow_dispatch") and (.status == "queued" or .status == "in_progress" or .conclusion == "success" or .conclusion == "failure"))] | length')
+            if [ "$existing" = "0" ]; then
+              echo "Dispatching $wf on main for $sha (GITHUB_TOKEN merge suppresses push events)"
+              gh workflow run "$wf" --repo "$REPO" --ref main -f target_sha="$sha"
+            fi
           done
           for wf in check.yml e2e-agent.yml green-zone.yml; do
             rows=$(gh api "repos/$REPO/actions/workflows/$wf/runs?event=pull_request&status=action_required&per_page=20" \

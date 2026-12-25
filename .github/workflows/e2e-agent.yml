@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-e2e-${{ github.ref }}
+  group: agent-e2e-${{ github.ref }}-${{ inputs.target_sha }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
