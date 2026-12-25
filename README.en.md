@@ -68,18 +68,18 @@ Note before upgrading: enabled providers with a configured key call official acc
 
 ## Supported providers
 
-| Provider    | Capabilities                            | Without a key               | Notes                                                      |
-| ----------- | --------------------------------------- | --------------------------- | ---------------------------------------------------------- |
-| AnySearch   | Search, fetch                           | Public endpoint             | Region, tag, and language parameters                       |
-| Keenable    | Search, fetch                           | Public endpoint             | Strong content extraction; on-demand balance check         |
-| Exa         | Search, fetch                           | Public MCP service          | Official Search and Contents APIs with a key               |
-| Tavily      | Search, fetch, domain-restricted search | Public endpoint             | Includes answer summary by default (`tavilyIncludeAnswer`) |
-| Firecrawl   | Search, fetch                           | Anonymous (IP rate-limited) | On-demand credit check                                     |
-| TinyFish    | Search, fetch                           | Does not participate        | Handles dynamic pages; key required                        |
-| Crawl4AI    | Search, fetch                           | Does not participate        | Handles dynamic pages; key required                        |
-| Zhihu web   | Search only                             | Does not participate        | Requires Zhihu Access Secret; uses web allowance           |
-| Zhihu site  | Search only                             | Does not participate        | Reuses Zhihu key; uses site allowance                      |
-| Direct HTTP | Fetch only                              | No key needed               | Fetches from your machine with no third-party credits      |
+| Provider    | Capabilities  | Without a key               | Notes                                                                          |
+| ----------- | ------------- | --------------------------- | ------------------------------------------------------------------------------ |
+| AnySearch   | Search, fetch | Public endpoint             | Region, tag, and language parameters                                           |
+| Keenable    | Search, fetch | Public endpoint             | Strong content extraction; on-demand balance check                             |
+| Exa         | Search, fetch | Public MCP service          | Official Search and Contents APIs with a key                                   |
+| Tavily      | Search, fetch | Public endpoint             | Domain-restricted search; answer summary on by default (`tavilyIncludeAnswer`) |
+| Firecrawl   | Search, fetch | Anonymous (IP rate-limited) | On-demand credit check                                                         |
+| TinyFish    | Search, fetch | Does not participate        | Handles dynamic pages; key required                                            |
+| Crawl4AI    | Search, fetch | Does not participate        | Handles dynamic pages; key required                                            |
+| Zhihu web   | Search only   | Does not participate        | Requires Zhihu Access Secret; uses web allowance                               |
+| Zhihu site  | Search only   | Does not participate        | Reuses Zhihu key; uses site allowance                                          |
+| Direct HTTP | Fetch only    | No key needed               | Fetches from your machine with no third-party credits                          |
 
 Exact capabilities and defaults follow `PROVIDER_CATALOG` in [`src/catalog.ts`](./src/catalog.ts) and `DEFAULT_SETTINGS` in [`src/settings.ts`](./src/settings.ts). The `tier` label (`free` or `paid`) is a product category only: once a key is set on an enabled provider, billing follows that provider's plan.
 
