@@ -1,0 +1,276 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { isRedLinePath } from '../green-zone.ts';
+import {
+  assertRepo,
+  collectCheckRuns,
+  collectCollision,
+  collectCommitsAndPatches,
+  collectE2eSnapshots,
+  fetchPullFiles,
+  fetchPullRequest,
+  ghJson,
+  resolvePullRequestNumber,
+} from './collect.ts';
+import { escapeHtml, shortSha } from './html.ts';
+import { renderAll, renderSummary } from './render.ts';
+import type { RenderContext } from './model.ts';
+
+interface PrArtifactResponse {
+  readonly number?: number;
+}
+
+const VOID_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+  'path',
+  'rect',
+  'circle',
+  'line',
+  'polyline',
+  'polygon',
+]);
+
+function closeOpenTags(html: string): string {
+  const stack: string[] = [];
+  const re = /<\/?([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*>/gu;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(html)) !== null) {
+    const raw = match[0];
+    const tag = (match[1] ?? '').toLowerCase();
+    if (raw.startsWith('<!') || tag === 'meta' || tag === 'link') continue;
+    if (VOID_TAGS.has(tag)) continue;
+    if (raw.endsWith('/>')) continue;
+    if (raw.startsWith('</')) {
+      const idx = stack.lastIndexOf(tag);
+      if (idx >= 0) stack.length = idx;
+    } else {
+      stack.push(tag);
+    }
+  }
+  return `${html}${stack
+    .reverse()
+    .map((tag) => `</${tag}>`)
+    .join('')}`;
+}
+
+function payloadBytes(type: string, body: string, sha: string): number {
+  return Buffer.byteLength(JSON.stringify({ type, body, commit_oid: sha }), 'utf8');
+}
+
+function compactHtml(html: string, maxPayloadBytes: number, sha: string): string {
+  let current = html;
+  const tail = '</body></html>';
+  for (let round = 0; round < 60 && payloadBytes('embedded_html', current, sha) > maxPayloadBytes; round += 1) {
+    const nextPre = current.replace(/<pre class="patch"><code>([\s\S]*?)<\/code><\/pre>/gu, (full, inner: string) => {
+      const divs = inner.match(/<div\b[\s\S]*?<\/div>/gu) ?? [];
+      if (divs.length <= 10) return full;
+      return `<pre class="patch"><code>${divs.slice(0, Math.max(5, Math.floor(divs.length / 2))).join('')}</code></pre>`;
+    });
+    if (payloadBytes('embedded_html', nextPre, sha) <= maxPayloadBytes) return nextPre;
+    const bodyIdx = nextPre.indexOf(tail);
+    const inner = bodyIdx > 0 ? nextPre.slice(0, bodyIdx) : nextPre;
+    const sectionCut = inner.lastIndexOf('</section>');
+    const detailsCut = inner.lastIndexOf('</details>');
+    const cut = Math.max(sectionCut, detailsCut);
+    const target = cut > Math.floor(inner.length * 0.25) ? cut + 10 : Math.max(1000, Math.floor(inner.length * 0.75));
+    current = `${closeOpenTags(inner.slice(0, target))}\n${tail}\n`;
+  }
+  return current;
+}
+
+async function publishCard(
+  repo: string,
+  prNumber: number,
+  sha: string,
+  name: string,
+  type: 'embedded_html' | 'generic',
+  body: string,
+  outDir: string,
+  fileName: string,
+  dryRun: boolean,
+): Promise<string> {
+  let text = type === 'embedded_html' ? compactHtml(body, 1_850_000, sha) : body;
+  while (type === 'generic' && payloadBytes(type, text, sha) > 1_850_000 && text.length > 1000) {
+    text = `${text.slice(0, Math.floor(text.length * 0.8))}\n\n（内容已按体积预算精简）\n`;
+  }
+  writeFileSync(join(outDir, fileName), text, 'utf8');
+  const payload = { type, body: text, commit_oid: sha };
+  if (dryRun) {
+    console.log(`[dry-run] ${name} (${type}): ${payloadBytes(type, text, sha)} payload bytes`);
+    return `https://github.com/${repo}/pull/${prNumber}/artifacts/preview`;
+  }
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      const res = ghJson<PrArtifactResponse>(`repos/${repo}/pulls/${prNumber}/artifacts/${encodeURIComponent(name)}`, {
+        method: 'PUT',
+        version: true,
+        input: payload,
+      });
+      console.log(`Published PR artifact ${name} (#${res.number ?? '?'}, ${payloadBytes(type, text, sha)} payload bytes)`);
+      return res.number ? `https://github.com/${repo}/pull/${prNumber}/artifacts/${res.number}` : '';
+    } catch (error) {
+      const status = (error as { status?: number }).status ?? 0;
+      console.warn(
+        `PR artifact ${name} upload attempt ${attempt + 1} failed (status=${status}): ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`,
+      );
+      if (attempt === 3) break;
+      const smallerBudget = Math.max(20_480, Math.floor(text.length * 0.5));
+      if (type === 'embedded_html') {
+        text = compactHtml(text, smallerBudget, sha);
+      } else {
+        text = `${text.slice(0, Math.max(500, smallerBudget - 500))}\n\n（内容已精简）\n`;
+      }
+      payload.body = text;
+      writeFileSync(join(outDir, fileName), text, 'utf8');
+    }
+  }
+  return '';
+}
+
+async function upsertStickyComment(repo: string, prNumber: number, sha: string, body: string, runUrl: string): Promise<void> {
+  const existing = ghJson<Array<{ id: number; body?: string }>>(`repos/${repo}/issues/${prNumber}/comments?per_page=100`);
+  const found = existing.find((c) => typeof c.body === 'string' && c.body.includes('<!-- dsh-reach-pr-review -->'));
+  const commentBody = `${body}\n\n<!-- dsh-reach-pr-review -->\n提交 \`${sha}\`${runUrl ? ` · [运行记录](${runUrl})` : ''}\n`;
+  if (found) {
+    ghJson(`repos/${repo}/issues/comments/${found.id}`, { method: 'PATCH', input: { body: commentBody } });
+    console.log(`Updated sticky PR comment #${found.id}`);
+  } else {
+    ghJson(`repos/${repo}/issues/${prNumber}/comments`, { method: 'POST', input: { body: commentBody } });
+    console.log('Created sticky PR comment');
+  }
+}
+
+async function main(): Promise<void> {
+  const repo = assertRepo(process.env.REPO || 'qikairo7/dsh-reach');
+  const dryRun = process.env.DRY_RUN === '1';
+  const outDir = resolve(
+    process.env.OUT_DIR || (process.env.RUNNER_TEMP ? join(process.env.RUNNER_TEMP, 'pr-review-cards') : join(tmpdir(), 'pr-review-cards')),
+  );
+  mkdirSync(outDir, { recursive: true });
+
+  const explicitPr = process.env.PR_NUMBER || process.env.WORKFLOW_RUN_PR_NUMBER;
+  const prNumber = resolvePullRequestNumber(repo, explicitPr, process.env.HEAD_SHA);
+  let pr = fetchPullRequest(repo, prNumber);
+  const headSha = pr.headSha;
+  const filesInitial = fetchPullFiles(repo, prNumber);
+  const { commits, files } = collectCommitsAndPatches(pr, filesInitial, repo);
+  const { head, main } = collectE2eSnapshots(repo, pr);
+  const collision = collectCollision(repo, pr, files);
+  const checks = collectCheckRuns(repo, headSha);
+
+  const serverUrl = process.env.GITHUB_SERVER_URL || 'https://github.com';
+  const runId = process.env.GITHUB_RUN_ID || '';
+  const runUrl = runId ? `${serverUrl}/${repo}/actions/runs/${runId}` : '';
+
+  const initialLinks: Record<string, string> = {
+    visual: `https://github.com/${repo}/pull/${prNumber}`,
+    behavior: `https://github.com/${repo}/pull/${prNumber}`,
+    tour: `https://github.com/${repo}/pull/${prNumber}`,
+    collision: `https://github.com/${repo}/pull/${prNumber}`,
+  };
+  const baseCtx: RenderContext = {
+    repo,
+    pr,
+    files,
+    commits,
+    isRedLinePath,
+    head,
+    main,
+    collision,
+    checks,
+    runUrl,
+    links: initialLinks,
+  };
+  const cards = renderAll(baseCtx, outDir);
+  const links: Record<string, string> = {};
+  links.visual = await publishCard(
+    repo,
+    prNumber,
+    headSha,
+    'Visual Diff',
+    'embedded_html',
+    cards.visual,
+    outDir,
+    'visual-diff.html',
+    dryRun,
+  );
+  links.behavior = await publishCard(
+    repo,
+    prNumber,
+    headSha,
+    'Behavior Diff',
+    'embedded_html',
+    cards.behavior,
+    outDir,
+    'behavior-diff.html',
+    dryRun,
+  );
+  links.tour = await publishCard(repo, prNumber, headSha, 'Code Tour', 'embedded_html', cards.tour, outDir, 'code-tour.html', dryRun);
+  links.collision = await publishCard(
+    repo,
+    prNumber,
+    headSha,
+    'PR Collision Detector',
+    'embedded_html',
+    cards.collision,
+    outDir,
+    'pr-collision-detector.html',
+    dryRun,
+  );
+
+  const summary = renderSummary({ ...baseCtx, links }, collision, links);
+  await publishCard(repo, prNumber, headSha, 'Review Summary', 'generic', summary, outDir, 'review-summary.md', dryRun);
+
+  const latest = fetchPullRequest(repo, prNumber);
+  if (latest.headSha !== headSha) {
+    console.log(
+      `PR head advanced from ${shortSha(headSha)} to ${shortSha(latest.headSha)} during rendering; skipping stale comment update.`,
+    );
+    return;
+  }
+  pr = latest;
+  if (dryRun) {
+    console.log(`[dry-run] summary preview (${summary.length} chars) saved to ${join(outDir, 'review-summary.md')}`);
+    return;
+  }
+  const cardList = [
+    ['Visual Diff', links.visual],
+    ['Behavior Diff', links.behavior],
+    ['Code Tour', links.tour],
+    ['Collision', links.collision],
+  ]
+    .filter((pair) => Boolean(pair[1]))
+    .map(([label, url]) => `[${label}](${url})`)
+    .join(' · ');
+  const e2eLine = head.summary ? `E2E 快照 ${head.summary.passed}/${head.summary.executed} 通过` : 'E2E 快照待生成';
+  const collisionLine = collision.items.length > 0 ? `与 ${collision.items.length} 个开放 PR 有文件重叠` : '无开放 PR 文件级重叠';
+  const commentBody = [
+    '## PR 审查产物卡片已更新',
+    '',
+    cardList || '卡片已写入本次工作流 Artifacts，可下载查看。',
+    '',
+    `- ${escapeHtml(e2eLine)}${head.coverage ? `，行覆盖率 ${head.coverage.lines.pct}%` : ''}`,
+    `- 冲突检测：${collisionLine}`,
+    `- 变更规模：${files.length} 个文件，红线文件 ${files.filter((f) => isRedLinePath(f.filename)).length} 个`,
+  ].join('\n');
+  await upsertStickyComment(repo, prNumber, headSha, commentBody, runUrl);
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.stack || error.message : String(error));
+  process.exitCode = 1;
+});
