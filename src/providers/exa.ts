@@ -1,7 +1,7 @@
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import { InvalidNetworkModeError, ProviderRequestError, isHTTPURL, requestJSON, requestText } from '../http.ts';
 import { resolveAllAddresses } from '../host.ts';
-import { toWebError, webError } from '../errors.ts';
+import { failureStatus, toWebError, webError } from '../errors.ts';
 import { cleanMarkdown } from '../clean.ts';
 import { resolveRouting } from '../routing.ts';
 import {
@@ -35,6 +35,7 @@ const EXA_SEARCH_URL = `${EXA_OFFICIAL_BASE_URL}/search`;
 const EXA_CONTENTS_URL = `${EXA_OFFICIAL_BASE_URL}/contents`;
 const EXA_MCP_PROTOCOL = '2025-06-18';
 const EXA_MCP_MAX_BYTES = 2_000_000;
+const EXA_MCP_SESSION_TTL_MS = 300_000;
 const EXA_HIGHLIGHTS_MAX_CHARS = 1_000_000;
 const EXA_TEXT_MAX_CHARS = 5_000_000;
 const EXA_MCP_STRIPPED_OPERATORS: readonly OperatorKind[] = ['site', 'lang', 'date'];
@@ -59,6 +60,11 @@ interface McpToolContent {
 interface McpToolResult {
   readonly content?: readonly McpToolContent[];
   readonly isError?: unknown;
+}
+
+interface McpSessionCache {
+  session?: { readonly id: string; readonly createdAt: number };
+  opening?: Promise<string>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -299,39 +305,71 @@ async function openMcpSession(settings: ExaRouterSettings, operation: string, si
   return sessionId;
 }
 
+function acquireMcpSession(settings: ExaRouterSettings, cache: McpSessionCache, operation: string, signal?: AbortSignal): Promise<string> {
+  const cached = cache.session;
+  if (cached !== undefined && Date.now() - cached.createdAt < EXA_MCP_SESSION_TTL_MS) return Promise.resolve(cached.id);
+  if (cache.opening !== undefined) return cache.opening;
+  const opening = openMcpSession(settings, operation, signal)
+    .then((sessionId) => {
+      cache.session = { id: sessionId, createdAt: Date.now() };
+      return sessionId;
+    })
+    .finally(() => {
+      if (cache.opening === opening) cache.opening = undefined;
+    });
+  cache.opening = opening;
+  return opening;
+}
+
+function isMcpSessionInvalid(error: unknown): boolean {
+  const status = failureStatus(error);
+  if (status === 400 || status === 401 || status === 404) return true;
+  return error instanceof Error && /\bsession\b.*\b(?:not found|expired|invalid)\b|\b(?:expired|invalid) session\b/iu.test(error.message);
+}
+
 async function callMcpTool(
   settings: ExaRouterSettings,
   name: string,
   args: Record<string, unknown>,
   operation: string,
+  cache: McpSessionCache,
   signal?: AbortSignal,
 ): Promise<string> {
   try {
-    const sessionId = await openMcpSession(settings, operation, signal);
-    const called = await mcpPost(
-      settings,
-      operation,
-      {
-        jsonrpc: '2.0',
-        id: 2,
-        method: 'tools/call',
-        params: { name, arguments: args },
-      },
-      signal,
-      sessionId,
-    );
-    const message = mcpMessage(called.data ?? '', 2);
-    const result = message.result as McpToolResult | undefined;
-    const text = Array.isArray(result?.content)
-      ? result.content
-          .map((item) => (item.type === 'text' && typeof item.text === 'string' ? item.text : ''))
-          .filter((item) => item.length > 0)
-          .join('\n')
-      : '';
-    if (result?.isError === true || text.length === 0) {
-      throw webError(text.length > 0 ? text : 'Exa MCP tool returned no text', 'WEB_PROVIDER_ERROR');
+    let sessionId = await acquireMcpSession(settings, cache, operation, signal);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const called = await mcpPost(
+          settings,
+          operation,
+          {
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          },
+          signal,
+          sessionId,
+        );
+        const message = mcpMessage(called.data ?? '', 2);
+        const result = message.result as McpToolResult | undefined;
+        const text = Array.isArray(result?.content)
+          ? result.content
+              .map((item) => (item.type === 'text' && typeof item.text === 'string' ? item.text : ''))
+              .filter((item) => item.length > 0)
+              .join('\n')
+          : '';
+        if (result?.isError === true || text.length === 0) {
+          throw webError(text.length > 0 ? text : 'Exa MCP tool returned no text', 'WEB_PROVIDER_ERROR');
+        }
+        return text;
+      } catch (error) {
+        if (attempt === 1 || !isMcpSessionInvalid(error)) throw error;
+        if (cache.session?.id === sessionId) cache.session = undefined;
+        sessionId = await acquireMcpSession(settings, cache, operation, signal);
+      }
     }
-    return text;
+    throw webError('Exa MCP session retry exhausted', 'WEB_PROVIDER_ERROR');
   } catch (error) {
     if (error instanceof Error && error.name === 'WebError') throw error;
     throw toWebError(error, 'Exa MCP', operation);
@@ -363,6 +401,7 @@ export function mapExaMcpSearch(text: string, maxChars = 4000): WebSearchResult 
 export class ExaProvider {
   declare settings: () => ExaRouterSettings;
   declare apiKey: string | undefined;
+  private readonly mcpSessionCache: McpSessionCache = {};
 
   constructor({ settings, apiKey }: { settings: () => ExaRouterSettings; resolveKey: ExaKeyResolver; apiKey?: string }) {
     this.settings = settings;
@@ -437,6 +476,7 @@ export class ExaProvider {
         numResults,
       },
       'search',
+      this.mcpSessionCache,
       signal,
     );
     const result = mapExaMcpSearch(text, settings.maxSnippetChars);
@@ -472,6 +512,7 @@ export class ExaProvider {
       'web_fetch_exa',
       { urls: [request.url], maxCharacters: Math.min(settings.maxFetchChars, 40_000), offset: 0 },
       'fetch',
+      this.mcpSessionCache,
       signal,
     );
     const content = cleanMarkdown(text, request.url);
