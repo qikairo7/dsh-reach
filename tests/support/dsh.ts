@@ -100,7 +100,7 @@ export async function dismissDialogs(screen: Screen) {
       .first()
       .isVisible();
     quiet = ready ? quiet + 1 : 0;
-    if (quiet >= 3) return;
+    if (quiet >= 2) return;
     await settle(200);
   }
 }
@@ -166,10 +166,28 @@ export async function setSwitch(screen: Screen, name: RegExp, checked: boolean) 
 }
 
 export async function saveSettings(screen: Screen) {
-  const save = screen.getByRole('button', { name: /^(保存|Save)$/u });
-  if (await save.isEnabled()) {
+  const save = screen.getByRole('button', { name: /^(保存|Save)$/u }).first();
+  const canSave = await save
+    .isVisible()
+    .then((visible) => (visible ? save.isEnabled() : false))
+    .catch(() => false);
+  if (canSave) {
     await save.click();
-    await expect(save).toBeDisabled();
+    await expect
+      .poll(
+        async () => {
+          try {
+            const saving = await screen.getByRole('button', { name: /^(保存中…|Saving…)$/u }).count();
+            const idle = screen.getByRole('button', { name: /^(保存|Save)$/u });
+            if (saving > 0 || (await idle.count()) === 0) return false;
+            return !(await idle.first().isEnabled());
+          } catch {
+            return false;
+          }
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
   }
 }
 

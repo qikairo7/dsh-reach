@@ -1,0 +1,7 @@
+{
+  "id": "baseline-codex-ego-skill",
+  "description": "Codex 基线 AGENTS + 当前线上 ego-browser skill 指引（含 createTaskSpace 后直接 goto p1、非并行不开新页的规则）",
+  "agentsFile": "codex-baseline.md",
+  "includeHostToolGuidance": true,
+  "skillNames": ["ego-browser"]
+}

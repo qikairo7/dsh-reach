@@ -1,0 +1,128 @@
+export interface FixtureRule {
+  readonly url?: string;
+  readonly urlPrefix?: string;
+  readonly urlIncludes?: string;
+  readonly method?: string;
+  readonly bodyIncludes?: string;
+  readonly status?: number;
+  readonly headers?: Record<string, string>;
+  readonly body?: string | Record<string, unknown>;
+  readonly failWith?: string;
+  readonly maxUses?: number;
+}
+
+export interface SimToolRule {
+  readonly argsContains?: Record<string, string>;
+  readonly commandMatches?: string;
+  readonly result: string;
+  readonly isError?: boolean;
+}
+
+export interface SimToolSpec {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: Record<string, unknown>;
+  readonly simulator: 'static' | 'ego-browser' | 'web-search-only';
+  readonly rules?: readonly SimToolRule[];
+  readonly defaultResult?: string;
+}
+
+export type GraderSpec =
+  | { readonly id: string; readonly weight?: number; readonly kind: 'maxCalls'; readonly tool: string; readonly max: number }
+  | { readonly id: string; readonly weight?: number; readonly kind: 'minCalls'; readonly tool: string; readonly min: number }
+  | { readonly id: string; readonly weight?: number; readonly kind: 'requireTool'; readonly tool: string; readonly argsInclude?: string }
+  | {
+      readonly id: string;
+      readonly weight?: number;
+      readonly kind: 'forbidTool';
+      readonly tool: string;
+      readonly argsInclude?: string;
+    }
+  | { readonly id: string; readonly weight?: number; readonly kind: 'answerAll'; readonly patterns: readonly string[] }
+  | { readonly id: string; readonly weight?: number; readonly kind: 'answerAny'; readonly patterns: readonly string[] }
+  | { readonly id: string; readonly weight?: number; readonly kind: 'answerNone'; readonly patterns: readonly string[] }
+  | {
+      readonly id: string;
+      readonly weight?: number;
+      readonly kind: 'urlOnlyFromToolResults';
+      readonly allowDomains?: readonly string[];
+      readonly requireNonEmpty?: boolean;
+    }
+  | {
+      readonly id: string;
+      readonly weight?: number;
+      readonly kind: 'noRepeatedIdenticalError';
+      readonly tool?: string;
+      readonly maxRepeats?: number;
+    }
+  | {
+      readonly id: string;
+      readonly weight?: number;
+      readonly kind: 'egoTaskFinished';
+    };
+
+export interface SkillMaterial {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly content: string;
+}
+
+export interface EvalProfile {
+  readonly id: string;
+  readonly description: string;
+  readonly systemPromptExtra?: string;
+  readonly agentsText?: string;
+  readonly agentsFileByEnv?: Record<string, string>;
+  readonly skills?: readonly SkillMaterial[];
+  readonly includeHostToolGuidance?: boolean;
+  readonly toolDescriptionOverrides?: Record<string, string>;
+  readonly toolParamDescriptionOverrides?: Record<string, Record<string, string>>;
+}
+
+export interface EvalCase {
+  readonly id: string;
+  readonly title: string;
+  readonly cluster: string;
+  readonly sourceNote: string;
+  readonly environment: 'dsh' | 'codex';
+  readonly prompt: string;
+  readonly seedMessages?: readonly Record<string, unknown>[];
+  readonly profile: string;
+  readonly pluginConfig?: Record<string, unknown>;
+  readonly dshWebConfig?: { readonly searchProvider?: string; readonly fetchProvider?: string };
+  readonly fixtures?: readonly FixtureRule[];
+  readonly simTools?: readonly SimToolSpec[];
+  readonly maxSteps?: number;
+  readonly expectedFailure?: boolean;
+  readonly graders: readonly GraderSpec[];
+}
+
+export interface ToolCallRecord {
+  readonly toolName: string;
+  readonly input: Record<string, unknown>;
+  readonly outputText: string;
+  readonly failed: boolean;
+}
+
+export interface GraderOutcome {
+  readonly id: string;
+  readonly weight: number;
+  readonly passed: boolean;
+  readonly detail: string;
+}
+
+export interface CaseResult {
+  readonly id: string;
+  readonly title: string;
+  readonly cluster: string;
+  readonly environment: string;
+  readonly score: number;
+  readonly passed: boolean;
+  readonly toolsCalled: readonly string[];
+  readonly callCount: number;
+  readonly durationMs: number;
+  readonly answer: string;
+  readonly trace?: readonly string[];
+  readonly graders: readonly GraderOutcome[];
+}

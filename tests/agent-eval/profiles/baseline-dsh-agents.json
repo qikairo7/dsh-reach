@@ -1,0 +1,7 @@
+{
+  "id": "baseline-dsh-agents",
+  "description": "DSH 宿主默认工具描述与提示 + 历史会话中的工作区 AGENTS 文本",
+  "agentsFile": "dsh-workspace.md",
+  "includeHostToolGuidance": true,
+  "skillNames": []
+}

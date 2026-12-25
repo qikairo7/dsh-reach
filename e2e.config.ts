@@ -56,6 +56,7 @@ export default {
   workers: process.env.E2E_WORKERS ? Number(process.env.E2E_WORKERS) : 2,
   retries: 0,
   timeout: 180_000,
+  cleanupTimeout: 90_000,
   actionTimeout: 30_000,
   assertionTimeout: 10_000,
   output: '.e2e/run',

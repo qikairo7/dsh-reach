@@ -1,0 +1,7 @@
+{
+  "id": "baseline-codex-agents",
+  "description": "Codex 精简基线提示 + 历史 AGENTS 路由摘要",
+  "agentsFile": "codex-baseline.md",
+  "includeHostToolGuidance": true,
+  "skillNames": []
+}
