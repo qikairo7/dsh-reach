@@ -227,6 +227,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     const readOnly = draft.snapshot().writable !== true;
 
     const verify = async (target: VerifyTarget) => {
+      if (runtime.active.has(target.key)) return;
       const token = beginAction(target.key);
       try {
         const response = await hostPost('/dsh-reach/health', {
