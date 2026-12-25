@@ -163,5 +163,17 @@ async function runTest(providerId: string, provider: ProbeProviderHandle | undef
 export type ProviderProbe = (providerId: string, capability: unknown) => Promise<Record<string, unknown>>;
 
 export function createProbe({ providers, settings }: ProbeSearchHealthOptions): ProviderProbe {
-  return async (providerId, capability) => runTest(providerId, providers[providerId], capability, settings);
+  const inFlight = new Map<string, Promise<Record<string, unknown>>>();
+  return async (providerId, capability) => {
+    const key = `${providerId.length}:${providerId}:${typeof capability}:${typeof capability === 'string' ? capability : ''}`;
+    const existing = inFlight.get(key);
+    if (existing !== undefined) return existing;
+    const pending = Promise.resolve().then(() => runTest(providerId, providers[providerId], capability, settings));
+    inFlight.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      if (inFlight.get(key) === pending) inFlight.delete(key);
+    }
+  };
 }
