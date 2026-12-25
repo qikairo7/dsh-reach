@@ -1,5 +1,5 @@
 import { expect } from 'e2e';
-import { dshTest, openDsh, openDshSettings, saveSettings, saveSettingsEvidence, selectService, setSwitch } from './support/dsh.ts';
+import { dshTest, openDshSettings, saveSettings, saveSettingsEvidence, selectService, setSwitch } from './support/dsh.ts';
 
 dshTest.describe('DSH-Reach 设置', () => {
   dshTest('从隔离登录会话打开服务设置', async ({ app, browser, dsh, screen }) => {
