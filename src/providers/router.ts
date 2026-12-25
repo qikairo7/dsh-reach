@@ -497,6 +497,7 @@ export class AutoFetchProvider {
   declare resolveKey: KeyResolver | undefined;
   declare cache: ResultCache<WebFetchResult>;
   declare runner: ProviderRunner<RoutedFetchRequest, WebFetchResult>;
+  private fetchCacheEnabled: boolean | undefined;
 
   constructor({ settings, providers, resolveKey, debug }: AutoFetchProviderOptions) {
     this.settings = settings;
@@ -643,8 +644,15 @@ export class AutoFetchProvider {
     const mode = normalizeRouteMode(settings.fetchMode);
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
     const effectiveOrder = this.effectiveOrder(order, settings);
+    const cacheAllowed = fetchCacheAllowed(settings);
+    if (cacheAllowed && this.fetchCacheEnabled === false) {
+      this.cache = new ResultCache('fetch', Date.now);
+    }
+    this.fetchCacheEnabled = cacheAllowed;
+    const cache = this.cache;
+    const cacheSettings = cacheAllowed ? settings : { ...settings, cacheEligibility: false };
     let cacheKey = '';
-    if (fetchCacheAllowed(settings)) {
+    if (cacheAllowed) {
       const accounts = await credentialSegments(this.providers, this.resolveKey, settings, 'fetch');
       cacheKey = fetchCacheKey(settings, request, effectiveOrder, [...accounts.values()].join('|'));
     }
@@ -679,7 +687,7 @@ export class AutoFetchProvider {
           if (isChallengeOrLoginResult(result, text)) throw accessGateError('HTTP', result);
           const weak = isWeakFetch(result, text);
           if (!weak) {
-            if (result.statusCode >= 200 && result.statusCode < 300) this.cache.write(cacheKey, result, settings);
+            if (result.statusCode >= 200 && result.statusCode < 300) cache.write(cacheKey, result, cacheSettings);
             return result;
           }
           weakResult = result;
@@ -715,7 +723,7 @@ export class AutoFetchProvider {
         );
         const weak = isWeakFetch(result, fetchResultText(result));
         if (weak && weakResult !== undefined) return weakResult;
-        if (!weak && result.statusCode >= 200 && result.statusCode < 300) this.cache.write(cacheKey, result, settings);
+        if (!weak && result.statusCode >= 200 && result.statusCode < 300) cache.write(cacheKey, result, cacheSettings);
         return result;
       } catch (error) {
         if (stopsCloudFetchFallback(error)) throw error;
@@ -724,7 +732,7 @@ export class AutoFetchProvider {
       }
     };
     try {
-      return await this.cache.run(cacheKey, settings, requestSignal, loadFetch);
+      return await cache.run(cacheKey, cacheSettings, requestSignal, loadFetch);
     } catch (caught) {
       const error = caught instanceof CacheWaitInterrupted ? caught.cause : caught;
       if (caught instanceof CacheWaitInterrupted && !isInternalDeadline(requestSignal)) {
