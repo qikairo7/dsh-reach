@@ -451,11 +451,6 @@ async function runSharded(
   console.log(`Running ${logicTests} logic tests (parallel) and ${desktopTests} desktop tests across ${shardCount} isolated hosts…`);
   const hosts: IsolatedHost[] = [];
   const modelPorts = await Promise.all(Array.from({ length: shardCount }, () => reserveModelPort()));
-  const logicTask =
-    logicTests > 0
-      ? runLogicOnlySet(pnpm, [...splitSelectionArgs(userArgs).runExtraArgs, ...exactTitlesGrep(logicPairs)], shardWorkers, logicDir)
-      : undefined;
-  logicTask?.catch(() => {});
   if (tarball !== undefined) {
     const started = await Promise.allSettled(
       Array.from({ length: shardCount }, (_unused, index) =>
@@ -474,7 +469,6 @@ async function runSharded(
       else startErrors.push(entry.reason instanceof Error ? entry.reason.message : String(entry.reason));
     }
     if (startErrors.length > 0) {
-      if (logicTask !== undefined) await Promise.allSettled([logicTask]);
       await Promise.allSettled(hosts.map((host) => host.stop()));
       await flushRemainingCoverage(covDir);
       throw new Error(`部分隔离宿主启动失败：\n${startErrors.join('\n')}`);
@@ -486,7 +480,11 @@ async function runSharded(
   try {
     mkdirSync(shardBaseDir, { recursive: true });
     const tasks: Array<Promise<number>> = [];
-    if (logicTask !== undefined) tasks.push(logicTask);
+    if (logicTests > 0) {
+      tasks.push(
+        runLogicOnlySet(pnpm, [...splitSelectionArgs(userArgs).runExtraArgs, ...exactTitlesGrep(logicPairs)], shardWorkers, logicDir),
+      );
+    }
     shardDirs.forEach((outputDir, index) => {
       const host = hosts[index];
       const networkLogPath = host?.networkLogPath ?? resolve(`.e2e/network-w${index + 1}.jsonl`);
