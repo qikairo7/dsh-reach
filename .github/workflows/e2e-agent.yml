@@ -58,7 +58,7 @@ jobs:
           pnpm exec node scripts/e2e-run.ts --strict-cache --reporter list,junit "${args[@]}"
       - name: Redact local run evidence
         if: always()
-        run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network.jsonl
+        run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network*.jsonl
       - name: Write E2E summary and coverage digest
         if: ${{ !cancelled() }}
         shell: bash
@@ -94,6 +94,7 @@ jobs:
           path: |
             .e2e/run/report.html
             .e2e/run/results
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
       - name: Upload run evidence
@@ -103,8 +104,9 @@ jobs:
           name: agent-e2e-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             .e2e/run/**
-            .e2e/network.jsonl
+            .e2e/network*.jsonl
             .e2e/logs/host-*.log
             .e2e/summary/coverage-summary.json
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14

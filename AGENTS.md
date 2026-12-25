@@ -16,7 +16,7 @@ DSH-Reach 向模型只暴露宿主的 `web_search` 和 `web_fetch`，内部协�
 2. 读取契约：对每个待改文件运行 `ael contract <文件>`。完成标准：命令 exit 0，已知悉所属组件、invariant 与绑定验证器。
 3. 实现最小改动：按 `src/` 现有风格修改，代码、脚本、配置、YAML 保持 0 注释。完成标准：`pnpm check:comments` exit 0。
 4. 红绿证伪：缺陷修复或新行为先在 `tests/**/*.e2e.ts` 写公开入口的外部行为断言，在修复前跑出失败（红），实现后跑出通过（绿）。完成标准：同一用例先失败后通过，并保留在仓库中。
-5. 运行门禁：依次执行 `pnpm check`、`ael check --allow-spec-edit` 和 `node scripts/e2e-run.ts --target logic`。完成标准：`pnpm check` exit 0、`ael check` 0 errors、logic E2E exit 0。涉及设置页或真实宿主工具链时，再跑 `pnpm e2e` 并 exit 0。
+5. 运行门禁：依次执行 `pnpm check`、`ael check --allow-spec-edit` 和 `node scripts/e2e-run.ts --target logic --no-coverage-gate`。完成标准：`pnpm check` exit 0、`ael check` 0 errors、logic E2E exit 0。局部子集必须带 `--no-coverage-gate`（全局覆盖率门槛按全量口径计算）；正式验收或涉及设置页、真实宿主工具链时跑 `pnpm e2e`（不带 `--no-coverage-gate`）并 exit 0。默认并行调度 logic 与最多 3 个隔离桌面宿主，可用 `--workers N` 调整。
 6. 收尾审阅：运行 `node scripts/check-standards.ts` 并审阅完整 `git diff`。完成标准：标准检查 exit 0，diff 只含授权范围文件，报告写明实际运行的命令、退出码与未验证项（标 `not verified`）。
 
 ## 工程硬护栏
