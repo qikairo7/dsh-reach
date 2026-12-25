@@ -609,7 +609,7 @@ test.describe('本地直连 HTTP 重定向与 DNS rebinding 防护', { platforms
     );
   });
 
-  test('requestJSON 在 direct 模式对非法协议与私网 URL 拒绝，redirect=error 拒绝 302/307 且不触达跳转目标', async () => {
+  test('requestJSON 在 direct 模式对非法协议与私网 URL 拒绝，redirect=error 拒绝 302 且不触达跳转目标', async () => {
     await withOfflineNetworkGuard(async (attempts) => {
       const target = await startServer(() => ({ body: JSON.stringify({ ok: true }) }));
       const origin = await startServer(() => ({
@@ -630,7 +630,7 @@ test.describe('本地直连 HTTP 重定向与 DNS rebinding 防护', { platforms
 
         for (const url of ['not-a-url', 'ftp://example.com/file', `http://127.0.0.1:${target.port}/private`]) {
           const error = await rejectionOf(() => requestJSON(url, { networkMode: 'direct', timeoutMs: 5_000 }));
-          expect(error).toBeDefined();
+          expect(hasAnyCode(error, ['WEB_INVALID_URL', 'WEB_PRIVATE_URL'])).toBe(true);
         }
         const invalidMode = await rejectionOf(() => requestJSON('https://example.com/', { networkMode: 'invalid-mode', timeoutMs: 5_000 }));
         expect(hasCode(invalidMode, 'WEB_PROVIDER_ERROR')).toBe(true);
@@ -647,7 +647,7 @@ test.describe('本地直连 HTTP 重定向与 DNS rebinding 防护', { platforms
     const controller = new AbortController();
     controller.abort(new Error('cancelled before send'));
     const aborted = await rejectionOf(() => fetchPinned('http://127.0.0.1:1/', { signal: controller.signal }));
-    expect(aborted).toBeDefined();
+    expect((aborted as Error).message).toBe('cancelled before send');
 
     const seen: Array<{ url: string; init: RequestInit | undefined }> = [];
     const hostFetch = (async (url: string, init?: RequestInit) => {
@@ -661,7 +661,10 @@ test.describe('本地直连 HTTP 重定向与 DNS rebinding 防护', { platforms
       fetch: hostFetch,
     });
     expect(response.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toBe('http://127.0.0.1:12345/proxy');
     expect(seen[0]?.init?.redirect).toBe('manual');
+    expect(new Headers(seen[0]?.init?.headers).get('x-test')).toBe('1');
   });
 });
 
