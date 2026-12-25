@@ -175,8 +175,15 @@ export function resolvePullRequestNumber(repo: string, explicit: string | undefi
     const list = ghJson<unknown[]>(`repos/${repo}/commits/${headSha}/pulls?per_page=100`);
     const candidates = asArray(list)
       .map(asRecord)
-      .filter((item) => asString(item.state) === 'open' && asString(asRecord(asRecord(item.head).repo).full_name) === repo);
-    const first = candidates[0];
+      .filter(
+        (item) =>
+          (asString(item.state) === 'open' || asString(item.state) === 'closed') &&
+          asString(asRecord(item.head).sha) === headSha &&
+          asString(asRecord(item.base).ref) === 'main' &&
+          asString(asRecord(asRecord(item.head).repo).full_name) === repo,
+      )
+      .sort((a, b) => asNumber(b.number) - asNumber(a.number));
+    const first = candidates.find((item) => asString(item.state) === 'open') ?? candidates[0];
     if (first && asNumber(first.number) > 0) return asNumber(first.number);
   }
   throw new Error('Unable to resolve target PR number');
