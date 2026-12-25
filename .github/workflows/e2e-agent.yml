@@ -6,6 +6,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   workflow_dispatch:
+    inputs:
+      target_sha:
+        description: Optional main commit SHA to verify
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -21,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
@@ -120,6 +125,7 @@ jobs:
           HAS_ALL_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'all-tests') }}
           CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
           NEEDS_DESKTOP: ${{ steps.plan.outputs.needs_desktop }}
+          TARGET_SHA: ${{ inputs.target_sha || github.sha }}
         run: |
           set -euo pipefail
           if [ "$NEEDS_DESKTOP" != "true" ]; then
@@ -145,7 +151,7 @@ jobs:
             printf '%s\n' ''
             printf '%s\n' "- 运行结论：${{ job.status }}"
             printf '%s\n' "- 桌面环境准备：${{ steps.plan.outputs.reason }}"
-            printf '%s\n' "- 提交 SHA：${GITHUB_SHA}"
+            printf '%s\n' "- 提交 SHA：${TARGET_SHA}"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -f .e2e/coverage/summary.json ]; then
             mkdir -p .e2e/summary

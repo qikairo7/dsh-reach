@@ -9,7 +9,7 @@ on:
     inputs:
       pr_number:
         description: PR number to evaluate
-        required: true
+        required: false
         type: string
 
 permissions:
@@ -119,10 +119,11 @@ jobs:
                 echo "Branch is behind main; updating branch so required strict checks run on latest main"
                 gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/update-branch" -f expected_head_sha="$HEAD_SHA" >/dev/null || true
                 approve_deadline=$(( $(date +%s) + 30 ))
+                current_sha=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.head.sha')
                 while [ "$(date +%s)" -lt "$approve_deadline" ]; do
                   for wf in check.yml e2e-agent.yml green-zone.yml; do
                     ids=$(gh api "repos/$REPO/actions/workflows/$wf/runs?event=pull_request&status=action_required&per_page=20" \
-                      | jq -r --arg sha "$HEAD_SHA" --arg repo "$REPO" '.workflow_runs[]? | select((.head_sha == $sha) and (.head_repository.full_name == $repo) and (.actor.login == "github-actions[bot]")) | .id')
+                      | jq -r --arg sha "$current_sha" --arg repo "$REPO" '.workflow_runs[]? | select((.head_sha == $sha) and (.head_repository.full_name == $repo) and (.actor.login == "github-actions[bot]")) | .id')
                     for id in $ids; do
                       gh api -X POST "repos/$REPO/actions/runs/$id/approve" >/dev/null 2>&1 || true
                     done
@@ -160,7 +161,7 @@ jobs:
                 | jq -r '[.workflow_runs[] | select(.head_branch == "main" and (.event == "push" or .event == "workflow_dispatch") and (.status == "queued" or .status == "in_progress" or .conclusion == "success" or .conclusion == "failure"))] | length')
               if [ "$existing" = "0" ]; then
                 echo "Dispatching $wf on main for $sha (GITHUB_TOKEN merge suppresses push events)"
-                gh workflow run "$wf" --repo "$REPO" --ref main
+                gh workflow run "$wf" --repo "$REPO" --ref main -f target_sha="$sha"
               fi
             done
           done
