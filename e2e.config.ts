@@ -46,7 +46,6 @@ export default {
     },
     desktopTarget,
   ],
-  secrets: { E2E_DSH_API_KEY: 'e2e-placeholder' },
   filters: decisionFilters(),
   cache: {
     dir: '.e2e/cache',

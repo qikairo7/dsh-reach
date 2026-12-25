@@ -189,6 +189,7 @@ function writeJson(response: import('node:http').ServerResponse, value: unknown)
 }
 
 export async function startMockModel(scenarios: readonly MockScenario[] = []): Promise<MockModel> {
+  const listenPort = process.env.MOCK_MODEL_PORT === undefined ? 0 : Number(process.env.MOCK_MODEL_PORT);
   const requests: ModelRequest[] = [];
   const listener = createServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
@@ -230,7 +231,7 @@ export async function startMockModel(scenarios: readonly MockScenario[] = []): P
   });
   await new Promise<void>((resolve, reject) => {
     listener.once('error', reject);
-    listener.listen(0, '127.0.0.1', () => {
+    listener.listen(listenPort, '127.0.0.1', () => {
       listener.off('error', reject);
       resolve();
     });
