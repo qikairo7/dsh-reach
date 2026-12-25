@@ -199,6 +199,15 @@ export class HttpFetchProvider {
     const contentType = response.headers.get('content-type') ?? '';
     const type = contentType.split(';', 1)[0].trim().toLowerCase();
     const kind = contentKind(type);
+    if (response.status === 404 || response.status === 410) {
+      await response.body?.cancel().catch(() => {});
+      throw statusFailure(
+        response.status,
+        undefined,
+        undefined,
+        `HTTP fetch failed (HTTP ${response.status}). The target page was not found; search for the current URL with web_search instead of quoting this page.`,
+      );
+    }
     if (response.status === 403 || response.status === 429 || response.status >= 500 || (response.status === 401 && kind === undefined)) {
       await response.body?.cancel().catch(() => {});
       throw statusFailure(response.status);

@@ -687,6 +687,8 @@ export class AutoFetchProvider {
           const { error } = outcome;
           if (error instanceof ProviderSkipError) {
             directError = error;
+          } else if (failureStatus(error) === 404 || failureStatus(error) === 410) {
+            throw error;
           } else if (internalErrorMark(error)?.source === 'fetch-target-access' || isChallengeOrLoginError(error)) {
             throw accessGateError('HTTP', error);
           } else if (!canFallbackFailure(error, allowed)) {
