@@ -13,9 +13,7 @@ import { PROVIDER_CATALOG } from './catalog.ts';
 import { enrichSources } from './enrich.ts';
 import type { EnrichSettings, SourceFetcher } from './enrich.ts';
 import { providerCapabilityEnabled, ProviderSkipError } from './providerRunner.ts';
-import { mergeSearchResults, rankSearchResult, normalizeSourceUrl as normalizeUrl } from './searchResults.ts';
-
-export { normalizeUrl };
+import { mergeSearchResults, rankSearchResult } from './searchResults.ts';
 
 interface QualitySearchRequest extends RoutingRequest, WebSearchRequest {}
 
@@ -73,12 +71,8 @@ export function isQualityExcludedProvider(name: string, settings: QualitySetting
   return Array.isArray(settings.qualityExcludedProviders) && settings.qualityExcludedProviders.includes(name);
 }
 
-function mergeRoundRobin(results: WebSearchResult[]): WebSearchSource[] {
-  return [...mergeSearchResults(results).sources];
-}
-
 function resolveCandidates(results: WebSearchResult[], isNews: boolean, language: string | undefined): WebSearchSource[] | undefined {
-  const merged = mergeRoundRobin(results);
+  const merged = [...mergeSearchResults(results).sources];
   if (merged.length === 0) return [];
   if (!isNews || language === undefined) return merged;
   const filtered = filterNewsLanguage(merged, language);
@@ -145,7 +139,10 @@ async function searchOfficialDocs({
     tried.push(entry.id);
     attempted?.add(entry.id);
     if (supplementStopped(signal)) return undefined;
-    return { ...result, sources: filterOfficialDocs(result.sources) };
+    return {
+      ...result,
+      sources: filterOfficialDocs(result.sources).filter((source) => domains.some((domain) => hostMatchesDomain(source.url, domain))),
+    };
   } catch (error) {
     if (dispatched) {
       tried.push(entry.id);
@@ -275,9 +272,7 @@ export class QualityEngine {
       throw terminal;
     }
     const officialDomains =
-      settings.officialDocsEnabled === false || syntax.site !== undefined || hasDateBounds
-        ? []
-        : officialDomainsForQuery(request.query).filter((domain): domain is string => typeof domain === 'string');
+      settings.officialDocsEnabled === false || syntax.site !== undefined || hasDateBounds ? [] : officialDomainsForQuery(request.query);
     const supplementTried: string[] = [];
     let readinessFailed = false;
     const onReadinessFailure = (): void => {

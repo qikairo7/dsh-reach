@@ -137,13 +137,11 @@ export function mapKeenableSearch(data: unknown, maxSnippetChars = 500): WebSear
 
 export class KeenableProvider {
   declare settings: () => KeenableRouterSettings;
-  declare resolveKey: KeenableKeyResolver;
   declare apiKey: string | undefined;
   declare onUsage: ((usage: unknown, observed: number) => void) | undefined;
 
-  constructor({ settings, resolveKey, apiKey, onUsage }: KeenableProviderOptions) {
+  constructor({ settings, apiKey, onUsage }: KeenableProviderOptions) {
     this.settings = settings;
-    this.resolveKey = resolveKey;
     this.apiKey = apiKey?.trim() || undefined;
     this.onUsage = onUsage;
   }

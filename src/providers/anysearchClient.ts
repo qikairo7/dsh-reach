@@ -62,14 +62,7 @@ interface AnySearchSearchItem {
 }
 
 interface AnySearchSearchResult {
-  readonly requestId?: string;
   readonly results: AnySearchSearchItem[];
-  readonly metadata: {
-    readonly totalResults: number;
-    readonly searchTimeMs: number;
-    readonly urlLessResults?: number;
-    readonly droppedInvalidUrlResults?: number;
-  };
 }
 
 interface AnySearchExtractRequest {
@@ -77,7 +70,6 @@ interface AnySearchExtractRequest {
 }
 
 interface AnySearchExtractResult {
-  readonly requestId?: string;
   readonly url: string;
   readonly title: string;
   readonly content: string;
@@ -147,9 +139,6 @@ export class AnySearchClient {
   constructor(options: AnySearchClientOptions) {
     this.options = options;
     this.timeoutMs = options.timeoutMs ?? ANYSEARCH_HTTP_TIMEOUT_MS;
-  }
-  available(): boolean {
-    return endpoint(this.options.baseURL, '/v1/search') !== undefined;
   }
   async search(request: AnySearchSearchRequest, signal?: AbortSignal): Promise<AnySearchSearchResult> {
     const envelope = await this.request(
@@ -387,8 +376,6 @@ function parseSearchData(envelope: AnySearchEnvelope): AnySearchSearchResult {
     .map((value, index) => parseSearchResult(value, index))
     .filter((item) => item !== undefined);
   const parsedResults = parsedItems.flatMap((item) => (item.kind === 'invalid-url' ? [] : [item.result]));
-  const urlLessResults = parsedItems.filter((item) => item.kind === 'url-less').length;
-  const droppedInvalidUrlResults = parsedItems.filter((item) => item.kind === 'invalid-url').length;
   let remainingContentCharacters = MAX_CANONICAL_CONTENT_CHARS;
   const results = parsedResults.map((result) => {
     if (result.content === undefined) return result;
@@ -396,19 +383,7 @@ function parseSearchData(envelope: AnySearchEnvelope): AnySearchSearchResult {
     remainingContentCharacters -= content.length;
     return { ...result, content };
   });
-  const metadata: Record<string, unknown> = envelope.data.metadata === undefined ? {} : record(envelope.data.metadata, 'data.metadata');
-  return {
-    ...(envelope.requestId === undefined ? {} : { requestId: envelope.requestId }),
-    results,
-    metadata: {
-      totalResults:
-        metadata.total_results === undefined ? 0 : nonNegativeIntegerField(metadata, 'total_results', 'data.metadata.total_results'),
-      searchTimeMs:
-        metadata.search_time_ms === undefined ? 0 : nonNegativeIntegerField(metadata, 'search_time_ms', 'data.metadata.search_time_ms'),
-      ...(urlLessResults === 0 ? {} : { urlLessResults }),
-      ...(droppedInvalidUrlResults === 0 ? {} : { droppedInvalidUrlResults }),
-    },
-  };
+  return { results };
 }
 function parseExtractData(envelope: AnySearchEnvelope, requestURL: string): AnySearchExtractResult {
   const data = envelope.data;
@@ -426,7 +401,6 @@ function parseExtractData(envelope: AnySearchEnvelope, requestURL: string): AnyS
   const title = optionalStringRecordField(data, 'title', 'data.title') ?? '';
   const content = stringField(data, 'content', 'data.content');
   return {
-    ...(envelope.requestId === undefined ? {} : { requestId: envelope.requestId }),
     url: requestURL,
     title,
     content,
@@ -503,12 +477,6 @@ function optionalStringField(value: unknown, key: string): string | undefined {
 function numberField(value: Record<string, unknown>, key: string, path: string): number {
   const field = value[key];
   if (typeof field !== 'number' || !Number.isFinite(field)) throw new TypeError(`${path} must be a number`);
-  return field;
-}
-function nonNegativeIntegerField(value: Record<string, unknown>, key: string, path: string): number {
-  const field = value[key];
-  if (typeof field !== 'number') throw new TypeError(`${path} must be a number`);
-  if (!Number.isSafeInteger(field) || field < 0) throw new TypeError(`${path} must be a non-negative integer`);
   return field;
 }
 function messageField(value: unknown): string | undefined {

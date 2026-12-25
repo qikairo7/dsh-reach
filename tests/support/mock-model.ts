@@ -27,10 +27,6 @@ function record(value: unknown): ModelMessage | undefined {
   return result;
 }
 
-function arrayOf(value: unknown): value is unknown[] {
-  return Array.isArray(value);
-}
-
 function textOf(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -155,11 +151,11 @@ function responseFor(body: ModelMessage, index: number, scenarios: readonly Mock
 }
 
 function streamChunks(response: ModelMessage): ModelMessage[] {
-  const first = record(arrayOf(response.choices) ? response.choices[0] : undefined);
+  const first = record(Array.isArray(response.choices) ? response.choices[0] : undefined);
   const message = record(first?.message);
   const finish = typeof first?.finish_reason === 'string' ? first.finish_reason : 'stop';
   const deltas: ModelMessage[] = [{ role: 'assistant', content: message?.content }];
-  const calls = arrayOf(message?.tool_calls) ? message.tool_calls : [];
+  const calls = Array.isArray(message?.tool_calls) ? message.tool_calls : [];
   for (const [index, call] of calls.entries()) {
     const entry = record(call);
     const fn = record(entry?.function);

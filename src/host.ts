@@ -1,22 +1,11 @@
 import { isIP } from 'node:net';
 import { lookup as dnsLookup } from 'node:dns/promises';
 
-import { normalizeHostname } from './domains.ts';
 import { webError } from './errors.ts';
 
 export { hostMatchesDomain } from './domains.ts';
 
 const ALLOW_PRIVATE_ENV = 'DSH_WEB_HTTP_ALLOW_PRIVATE';
-
-export function registrableDomain(url: string): string | undefined {
-  try {
-    const host = normalizeHostname(new URL(url).hostname.replace(/^\[|\]$/gu, ''));
-    if (isIP(host) !== 0 || !host.includes('.')) return host;
-    return host.split('.').slice(-2).join('.');
-  } catch {
-    return undefined;
-  }
-}
 
 export function resolveAllAddresses(hostname: string): Promise<LookupAddress[]> {
   return dnsLookup(hostname, { all: true });

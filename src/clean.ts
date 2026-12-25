@@ -52,8 +52,12 @@ export function untrustedFetchProvider(provider: WebFetchProvider): WebFetchProv
   };
 }
 
-const BOILERPLATE =
-  /^(?:\[(?:skip to content|sign in|sign up|navigation menu|reload|dismiss alert)[^\]]*\]|skip to content|sign in|sign up|navigation menu|you signed in with another tab|reload|dismiss alert)(?!\w)/iu;
+const NAV_BOILERPLATE_LABEL = 'skip to content|sign in|sign up|navigation menu|reload|dismiss alert';
+const NAV_BOILERPLATE_LINK = String.raw`\[(?:${NAV_BOILERPLATE_LABEL})[^\]]*\](?:\([^)]*\))?`;
+const BOILERPLATE = new RegExp(
+  String.raw`^(?:${NAV_BOILERPLATE_LINK}(?:\s*(?:[|·•]|-)\s*${NAV_BOILERPLATE_LINK})*|(?:${NAV_BOILERPLATE_LABEL}|you signed in with another tab(?: or window)?)\s*[.!]?)$`,
+  'iu',
+);
 const BOILERPLATE_HEADING =
   /^#{1,6}\s+(?:navigation menu|footer|site navigation|breadcrumbs?|repository navigation|repository files navigation)\s*$/iu;
 const GITHUB_HEADING = /^#{1,6}\s+(?:releases|packages|contributors|languages|activity|metadata)\s*$/iu;
@@ -65,8 +69,7 @@ const GITHUB_NAV_LINE =
 const GITHUB_NAV_LABEL = /^(?:code|discussions|login|log in|sign in|sign up)$/iu;
 const AVATAR_LINE = /^!\[[^\]]*\]\([^)]*(?:avatars\.githubusercontent\.com|static\.zhihu\.com|zhimg\.com|heifetz)[^)]*\)$/iu;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
-const HTML_DROP_BLOCK =
-  /<!--[\s\S]*?(?:-->|$)|<!doctype\b[^>]*>|<\?[\s\S]*?(?:\?>|$)|<(script|style|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/giu;
+const HTML_DROP_TAGS: ReadonlySet<string> = new Set(['script', 'style', 'template']);
 const HTML_ALTERNATE_BLOCK =
   /<noscript\b[^>]*>([\s\S]*?)(?:<\/noscript\s*>|$)|<svg(?=[\s/>])[^>]*?(?:\/>|>[\s\S]*?(?:<\/svg\s*>|(?=<(?:b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|embed|h[1-6]|head|hr|i|img|li|listing|menu|meta|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var)(?=[\s/>]))|$))/giu;
 const HTML_TAG = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^"'<>])*(?:"[^"<>]*|'[^'<>]*)?)>/gu;
@@ -150,13 +153,80 @@ export function decodeHtmlEntities(value: string): string {
     .replace(/&amp;/giu, '&');
 }
 
+function htmlTagEnd(input: string, start: number): number {
+  let quote = '';
+  for (let index = start + 1; index < input.length; index += 1) {
+    const ch = input.charAt(index);
+    if (quote.length > 0) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return index;
+    }
+  }
+  return input.length;
+}
+
+function stripDroppedBlocks(input: string): string {
+  let cursor = 0;
+  let copyFrom = 0;
+  let out = '';
+  while (cursor < input.length) {
+    if (input.charAt(cursor) !== '<') {
+      cursor += 1;
+      continue;
+    }
+    if (input.startsWith('<!--', cursor)) {
+      out += `${input.slice(copyFrom, cursor)} `;
+      const end = input.indexOf('-->', cursor + 4);
+      cursor = end === -1 ? input.length : end + 3;
+      copyFrom = cursor;
+      continue;
+    }
+    if (input.startsWith('<!', cursor) || input.startsWith('<?', cursor)) {
+      out += `${input.slice(copyFrom, cursor)} `;
+      cursor = htmlTagEnd(input, cursor) + 1;
+      copyFrom = cursor;
+      continue;
+    }
+    const open = /^<([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>])/u.exec(input.slice(cursor, cursor + 64));
+    if (open === null) {
+      cursor += 1;
+      continue;
+    }
+    const tagEnd = htmlTagEnd(input, cursor);
+    const name = open[1]!.toLowerCase();
+    if (!HTML_DROP_TAGS.has(name)) {
+      cursor = tagEnd + 1;
+      continue;
+    }
+    out += `${input.slice(copyFrom, cursor)} `;
+    if (
+      input
+        .slice(cursor, tagEnd + 1)
+        .trimEnd()
+        .endsWith('/>')
+    ) {
+      cursor = tagEnd + 1;
+    } else {
+      const closePattern = new RegExp(`</${name}\\s*>`, 'giu');
+      closePattern.lastIndex = tagEnd + 1;
+      const close = closePattern.exec(input);
+      cursor = close === null ? input.length : close.index + close[0].length;
+    }
+    copyFrom = cursor;
+  }
+  return `${out}${input.slice(copyFrom)}`;
+}
+
 function visibleHtml(input: string) {
-  return input.replace(HTML_DROP_BLOCK, ' ').replace(HTML_ALTERNATE_BLOCK, ' ');
+  return stripDroppedBlocks(input).replace(HTML_ALTERNATE_BLOCK, ' ');
 }
 
 export function alternativeNoticeText(input: string): string {
   const fragments: string[] = [];
-  for (const [block, noscript] of input.replace(HTML_DROP_BLOCK, ' ').matchAll(HTML_ALTERNATE_BLOCK)) {
+  for (const [block, noscript] of stripDroppedBlocks(input).matchAll(HTML_ALTERNATE_BLOCK)) {
     if (noscript !== undefined) fragments.push(noscript);
     else {
       for (const [, text] of block.matchAll(/<text\b[^>]*>([\s\S]*?)(?:<\/text\s*>|$)/giu)) fragments.push(text);

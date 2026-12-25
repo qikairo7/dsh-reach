@@ -1,7 +1,7 @@
 import type { AsyncLocalStorage } from 'node:async_hooks';
 import type { Clock } from './deadline.ts';
 import { classifyFailure, webError } from './errors.ts';
-const KEYED_METHODS = new Set(['search', 'fetch', 'searchAdvanced', 'extractMany', 'searchWithDomains']);
+const KEYED_METHODS = new Set(['search', 'fetch', 'searchWithDomains']);
 const MAX_REST_MS = 30 * 60_000;
 export const ENTER_KEY_SLOT: unique symbol = Symbol('dsh-reach.enter-key-slot');
 export type KeyPreflightSkipReason = 'paused' | 'unconfirmed';
@@ -10,8 +10,6 @@ export interface KeyPreflightHandle {
   readonly token: unknown;
   commit(token: unknown): void;
   release(token: unknown, error?: unknown): void;
-  usable?(): boolean;
-  discard?(token: unknown): void;
 }
 export interface KeyFallbackContext {
   readonly attempted: boolean;
@@ -143,11 +141,6 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
       }
       allPaused = false;
       allUnconfirmed = false;
-      if (preflight !== undefined && preflight.usable !== undefined && !preflight.usable()) {
-        if (preflight.discard === undefined) preflight.release(preflight.token);
-        else preflight.discard(preflight.token);
-        continue;
-      }
       try {
         attempted = true;
         const result = await instanceFor(key)[method](...args);

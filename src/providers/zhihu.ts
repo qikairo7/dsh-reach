@@ -7,7 +7,7 @@ import { isOfficialEndpoint } from '../settings.ts';
 import { resolveRouting } from '../routing.ts';
 import type { RoutingFacts } from '../routing.ts';
 import type { QuerySyntax } from '../query.ts';
-import { dateBoundary, hasCredential, jsonHeaders, operatorNote, queryWithoutOperators, requireKey } from './shared.ts';
+import { dateBoundary, jsonHeaders, operatorNote, queryWithoutOperators, requireKey } from './shared.ts';
 import type { OperatorKind } from './shared.ts';
 
 export const ZHIHU_PROVIDER_ID = 'zhihu';
@@ -272,7 +272,7 @@ abstract class ZhihuSearchProviderBase {
   }
 
   async ready(): Promise<boolean> {
-    return hasCredential(this.resolveKey, this.settings().zhihu);
+    return (await this.resolveKey(this.settings().zhihu.apiKeyEnv)) !== undefined;
   }
 
   async search(request: ZhihuSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {

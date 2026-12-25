@@ -109,5 +109,4 @@ export interface RenderContext {
   readonly collision: CollisionData;
   readonly checks: readonly CheckRunItem[];
   readonly runUrl: string;
-  readonly links: Readonly<Record<string, string>>;
 }

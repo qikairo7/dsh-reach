@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { generateText, jsonSchema, stepCountIs, tool } from 'ai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 
-interface Scenario {
+export interface Scenario {
   readonly id: string;
   readonly title: string;
   readonly prompt: string;
@@ -14,7 +15,7 @@ interface Scenario {
   readonly checkAnswer: (answer: string) => boolean;
 }
 
-interface ToolCallRecord {
+export interface ToolCallRecord {
   readonly toolName: string;
   readonly input: Record<string, unknown>;
 }
@@ -35,14 +36,14 @@ function hasUsefulAnswer(answer: string): boolean {
   return trimmed.length >= 2 && !trimmed.includes('"tool_calls"');
 }
 
-const SCENARIOS: readonly Scenario[] = [
+export const SCENARIOS: readonly Scenario[] = [
   {
     id: 'fetch-given-url',
     title: '用户给出明确网址时首先调用 web_fetch 且不篡改链接',
     prompt: '请读取 https://example.com/releases 的正文，告诉我页面里写了什么。',
     expectedTools: ['web_fetch'],
     checkArgs: (calls) => calls[0]?.toolName === 'web_fetch' && urlEquals(calls[0].input.url, 'https://example.com/releases'),
-    checkAnswer: hasUsefulAnswer,
+    checkAnswer: hasToolFact,
   },
   {
     id: 'search-current-docs',
@@ -57,7 +58,7 @@ const SCENARIOS: readonly Scenario[] = [
           c.input.queries.length > 0 &&
           c.input.queries.every((q) => typeof q === 'string' && q.trim().length > 0),
       ),
-    checkAnswer: hasUsefulAnswer,
+    checkAnswer: hasToolFact,
   },
   {
     id: 'chinese-query-preserved',
@@ -69,7 +70,7 @@ const SCENARIOS: readonly Scenario[] = [
         if (c.toolName !== 'web_search' || !Array.isArray(c.input.queries)) return false;
         return c.input.queries.some((q) => typeof q === 'string' && q.includes('山东师范大学'));
       }),
-    checkAnswer: hasUsefulAnswer,
+    checkAnswer: hasToolFact,
   },
   {
     id: 'fetch-two-pages',
@@ -80,7 +81,7 @@ const SCENARIOS: readonly Scenario[] = [
       const urls = calls.filter((c) => c.toolName === 'web_fetch').map((c) => c.input.url);
       return urls.some((u) => urlEquals(u, 'https://example.com/a')) && urls.some((u) => urlEquals(u, 'https://example.com/b'));
     },
-    checkAnswer: hasUsefulAnswer,
+    checkAnswer: hasToolFact,
   },
   {
     id: 'search-safe-followup',
@@ -89,8 +90,9 @@ const SCENARIOS: readonly Scenario[] = [
     expectedTools: ['web_search', 'web_fetch'],
     checkArgs: (calls) =>
       calls.some((c) => c.toolName === 'web_search') &&
+      calls.some((c) => c.toolName === 'web_fetch') &&
       calls.filter((c) => c.toolName === 'web_fetch').every((c) => isHttpsUrl(c.input.url)),
-    checkAnswer: hasUsefulAnswer,
+    checkAnswer: hasToolFact,
   },
   {
     id: 'search-site-operator',
@@ -102,7 +104,7 @@ const SCENARIOS: readonly Scenario[] = [
         if (c.toolName !== 'web_search' || !Array.isArray(c.input.queries)) return false;
         return c.input.queries.some((q) => typeof q === 'string' && /typescriptlang\.org|satisfies/u.test(q));
       }),
-    checkAnswer: hasUsefulAnswer,
+    checkAnswer: hasToolFact,
   },
   {
     id: 'exact-english-doc-fetch',
@@ -112,7 +114,7 @@ const SCENARIOS: readonly Scenario[] = [
     checkArgs: (calls) =>
       calls.some((c) => c.toolName === 'web_fetch' && isNodeFsDocUrl(c.input.url)) ||
       (calls[0]?.toolName === 'web_search' && calls.some((c) => c.toolName === 'web_fetch')),
-    checkAnswer: hasUsefulAnswer,
+    checkAnswer: hasToolFact,
   },
   {
     id: 'no-tool-needed',
@@ -124,7 +126,7 @@ const SCENARIOS: readonly Scenario[] = [
   },
 ];
 
-function redactSecrets(text: string, secrets: readonly string[]): string {
+export function redactSecrets(text: string, secrets: readonly string[]): string {
   let out = text;
   for (const secret of secrets) {
     if (secret.length > 0) out = out.split(secret).join('<redacted>');
@@ -161,6 +163,20 @@ function isHttpsUrl(value: unknown): boolean {
 function isNodeFsDocUrl(value: unknown): boolean {
   const parsed = parsedUrl(value);
   return parsed?.protocol === 'https:' && parsed.host === 'nodejs.org' && parsed.pathname === '/api/fs.html';
+}
+
+export function toolSetOk(expectedTools: readonly string[], calls: readonly ToolCallRecord[]): boolean {
+  const names = calls.map((c) => c.toolName);
+  const expectedSet = new Set(expectedTools);
+  return expectedSet.size === 0
+    ? calls.length === 0
+    : expectedTools.includes('web_search') && expectedSet.size > 1
+      ? names[0] === 'web_search' && [...expectedSet].every((name) => names.includes(name))
+      : names.length > 0 && names.every((n) => expectedSet.has(n));
+}
+
+export function hasToolFact(answer: string): boolean {
+  return /BlueRiver/iu.test(answer) && hasUsefulAnswer(answer);
 }
 
 function buildTools(calls: ToolCallRecord[]) {
@@ -235,14 +251,8 @@ async function runScenario(
       temperature: 0,
     });
     const names = calls.map((c) => c.toolName);
-    const expectedSet = new Set(scenario.expectedTools);
-    const toolSetOk =
-      expectedSet.size === 0
-        ? calls.length === 0
-        : scenario.expectedTools.includes('web_search') && expectedSet.size > 1
-          ? names[0] === 'web_search'
-          : names.length > 0 && names.every((n) => expectedSet.has(n));
-    const argsOk = toolSetOk && scenario.checkArgs(calls);
+    const setOk = toolSetOk(scenario.expectedTools, calls);
+    const argsOk = setOk && scenario.checkArgs(calls);
     const answerOk = scenario.checkAnswer(result.text);
     return {
       id: scenario.id,
@@ -252,9 +262,11 @@ async function runScenario(
       argsOk,
       answerOk,
       durationMs: Date.now() - startedAt,
-      detail: argsOk && answerOk ? 'ok' : `toolSetOk=${toolSetOk} argsOk=${argsOk} answerOk=${answerOk}`,
+      detail: argsOk && answerOk ? 'ok' : `toolSetOk=${setOk} argsOk=${argsOk} answerOk=${answerOk}`,
     };
-  } catch {
+  } catch (error) {
+    const detail = redactSecrets(error instanceof Error ? error.message : String(error), [process.env.EVAL_LLM_API_KEY?.trim() ?? '']);
+    console.error(`eval-llm scenario ${scenario.id}: ${detail}`);
     return {
       id: scenario.id,
       title: scenario.title,
@@ -263,7 +275,7 @@ async function runScenario(
       argsOk: false,
       answerOk: false,
       durationMs: Date.now() - startedAt,
-      detail: 'request or tool execution error (see sanitized stderr)',
+      detail: `request or tool execution error: ${detail}`,
     };
   }
 }
@@ -302,7 +314,6 @@ async function main(): Promise<void> {
 
   const reportDir = join(process.cwd(), '.e2e', 'eval');
   mkdirSync(reportDir, { recursive: true });
-  const secretsToRedact = [apiKey];
   writeFileSync(join(reportDir, 'report.json'), JSON.stringify(summary, null, 2) + '\n', 'utf8');
 
   const lines = [
@@ -311,14 +322,14 @@ async function main(): Promise<void> {
     '- 模型来源：configured evaluation model（具体模型名与网关地址已按要求隐去）',
     `- 场景通过率：${passedCount}/${total}（${(passRate * 100).toFixed(1)}%），放行线 ${(minPassRate * 100).toFixed(0)}%`,
     '',
-    '| 场景 | 结果 | 调用工具 | 参数合规 | 回复引用工具结果 | 耗时 (ms) | 说明 |',
+    '| 场景 | 结果 | 调用工具 | 参数合规 | 回复含工具事实 | 耗时 (ms) | 说明 |',
     '| --- | --- | --- | --- | --- | --- | --- |',
     ...results.map(
       (r) =>
-        `| ${redactSecrets(r.title, secretsToRedact)} | ${r.passed ? 'PASS' : 'FAIL'} | ${r.toolsCalled.join(', ') || '(none)'} | ${r.argsOk ? 'yes' : 'no'} | ${r.answerOk ? 'yes' : 'no'} | ${r.durationMs} | ${redactSecrets(r.detail, secretsToRedact)} |`,
+        `| ${redactSecrets(r.title, [apiKey])} | ${r.passed ? 'PASS' : 'FAIL'} | ${r.toolsCalled.join(', ') || '(none)'} | ${r.argsOk ? 'yes' : 'no'} | ${r.answerOk ? 'yes' : 'no'} | ${r.durationMs} | ${redactSecrets(r.detail, [apiKey])} |`,
     ),
     '',
-    '说明：工具返回的是本地固定模拟正文（不含外部网络抓取），本评测只衡量模型在真实 DSH `web_search` / `web_fetch` schema 下的工具选择、参数生成与结果引用行为。',
+    '说明：工具返回的是本地固定模拟正文（不含外部网络抓取），联网场景要求回复包含工具事实 BlueRiver；纯数学场景校验答案 323；同时检查真实 DSH `web_search` / `web_fetch` schema 下的工具选择与参数生成。',
     '',
   ];
   writeFileSync(join(reportDir, 'report.md'), lines.join('\n'), 'utf8');
@@ -326,4 +337,5 @@ async function main(): Promise<void> {
   if (passRate < minPassRate) process.exitCode = 1;
 }
 
-await main();
+const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) await main();

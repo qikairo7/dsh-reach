@@ -182,7 +182,9 @@ async function liveFailure(
   finish(verdict, details);
 }
 
-async function buildAndPack(pnpm: ResolvedPnpm, logDir: string, packDir: string): Promise<PackResult> {
+export async function buildAndPack(pnpm: ResolvedPnpm, logDir: string, packDir: string): Promise<PackResult> {
+  await removeQuietly(packDir);
+  await mkdir(packDir, { recursive: true });
   const pack = await runLogged(pnpm.command, [...pnpm.prefix, 'pack', '--pack-destination', packDir], {
     cwd: ROOT,
     env: process.env,
@@ -401,45 +403,66 @@ async function liveMode(options: VerifyOptions): Promise<void> {
     await liveFailure(artifact, why, 'INCONCLUSIVE', { run, port: options.port, logPath });
     return;
   }
-  let origin = ready.url;
-  let port = 0;
-  try {
-    const parsed = new URL(ready.url);
-    origin = parsed.origin;
-    port = Number(parsed.port);
-  } catch {
-    origin = ready.url;
-  }
   if (startedAt === undefined) {
     await liveFailure(artifact, '实例在登记进程身份前已退出', 'INCONCLUSIVE', { run, port: options.port, logPath });
     return;
   }
-  const version = await runCapture(prepared.host.command, [...prepared.host.prefix, '--version'], {
-    cwd: run,
-    env,
-    timeoutMs: 30_000,
-  });
-  const session = {
-    claim,
-    startedAt: new Date().toISOString(),
-    origin,
-    loginUrl: ready.url,
-    pid: child.pid,
-    pidStartedAt: startedAt,
-    port,
-    artifactDir: artifact,
-    tempDir: run,
-    homeDir: home,
-    profileDir,
-    tarball,
-    logPath,
-    dshSource: dsh.source,
-    dshAnchor: prepared.host.anchor,
-    dshVersion: version.out.trim(),
-    nodeVersion: process.version,
-    repoRoot: ROOT,
-  };
-  await writeFile(sessionPath, `${JSON.stringify(session, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  let origin: string;
+  let port: number;
+  try {
+    const parsed = new URL(ready.url);
+    port = Number(parsed.port);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('就绪地址协议无效');
+    if (!Number.isInteger(port) || port <= 0 || port > 65_535) throw new Error('就绪地址端口无效');
+    origin = parsed.origin;
+  } catch (error) {
+    const stop = await stopProcess(child.pid, startedAt);
+    await removeQuietly(sessionPath).catch(() => {});
+    if (!stop.stopped) {
+      finish('INCONCLUSIVE', [`原因：就绪地址无效且实例进程未确认退出（${stop.note}），保留现场：${run}`]);
+      return;
+    }
+    throw error;
+  }
+  try {
+    const version = await runCapture(prepared.host.command, [...prepared.host.prefix, '--version'], {
+      cwd: run,
+      env,
+      timeoutMs: 30_000,
+    });
+    if (version.code !== 0 || version.timedOut || version.out.trim() === '') {
+      throw new Error(`dsh --version 失败（退出码 ${version.code}${version.timedOut ? '，超时' : ''}）`);
+    }
+    const session = {
+      claim,
+      startedAt: new Date().toISOString(),
+      origin,
+      loginUrl: ready.url,
+      pid: child.pid,
+      pidStartedAt: startedAt,
+      port,
+      artifactDir: artifact,
+      tempDir: run,
+      homeDir: home,
+      profileDir,
+      tarball,
+      logPath,
+      dshSource: dsh.source,
+      dshAnchor: prepared.host.anchor,
+      dshVersion: version.out.trim(),
+      nodeVersion: process.version,
+      repoRoot: ROOT,
+    };
+    await writeFile(sessionPath, `${JSON.stringify(session, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  } catch (error) {
+    const stop = await stopProcess(child.pid, startedAt);
+    await removeQuietly(sessionPath).catch(() => {});
+    if (!stop.stopped) {
+      finish('INCONCLUSIVE', [`原因：实例会话写入失败且进程未确认退出（${stop.note}），保留现场：${run}`]);
+      return;
+    }
+    throw error;
+  }
   for (const line of evidence) console.log(line);
   console.log(`产物目录：${artifact}`);
   console.log(`会话文件：${sessionPath}`);
@@ -575,7 +598,14 @@ async function verdictMode(options: VerifyOptions): Promise<void> {
     finish('INCONCLUSIVE', [`原因：证据文件读不到：${evidencePath}（${errorMessage(error)}）`]);
     return;
   }
-  const evidence = redact(raw).slice(0, EVIDENCE_BYTES);
+  let evidence = '';
+  let evidenceBytes = 0;
+  for (const char of redact(raw)) {
+    const charBytes = Buffer.byteLength(char, 'utf8');
+    if (evidenceBytes + charBytes > EVIDENCE_BYTES) break;
+    evidence += char;
+    evidenceBytes += charBytes;
+  }
   await mkdir(artifact, { recursive: true });
   const verdictFile = join(artifact, 'verdict.md');
   const body = [
@@ -615,4 +645,5 @@ async function main(): Promise<void> {
   else await verdictMode(options);
 }
 
-await main();
+const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) await main();

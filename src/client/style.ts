@@ -553,10 +553,6 @@ export const SETTINGS_STYLE = `
   padding: var(--dshws-space-row) 0;
 }
 
-.dshws-value-field > div:last-child {
-  min-width: 0;
-}
-
 .dshws-value-field > * {
   width: 100%;
   min-width: 0;
@@ -903,10 +899,6 @@ export const SETTINGS_STYLE = `
 
   .dshws-field-row {
     grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .dshws-field-control {
-    justify-content: flex-end;
   }
 
   .dshws-field-control [role='menu'] {

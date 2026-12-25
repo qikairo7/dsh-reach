@@ -18,7 +18,7 @@ interface CacheInflight<T> {
   reject: (error: unknown) => void;
 }
 
-export class TtlLruCache<T = unknown> {
+class TtlLruCache<T = unknown> {
   declare entries: Map<string, CacheEntry<T>>;
   declare clock: Clock;
 
@@ -50,10 +50,6 @@ export class TtlLruCache<T = unknown> {
       const oldest = this.entries.keys().next().value!;
       this.entries.delete(oldest);
     }
-  }
-
-  clear(): void {
-    this.entries.clear();
   }
 }
 

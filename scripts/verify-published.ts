@@ -151,7 +151,6 @@ function expectedReleaseTarballName(packageName: string, version: string): strin
   if (match === null) throw new PublishedVerificationError(`package name is invalid: ${packageName}`);
   const scope = match[1];
   const name = match[2];
-  if (name === undefined) throw new PublishedVerificationError(`package name is invalid: ${packageName}`);
   return scope === undefined ? `${name}-${version}.tgz` : `${scope}-${name}-${version}.tgz`;
 }
 
@@ -417,7 +416,6 @@ function parseChecksums(text: string, expectedTarballName: string): string {
   if (match === null) throw new PublishedVerificationError('SHA256SUMS entry is invalid');
   const digest = match[1];
   const filename = match[2];
-  if (digest === undefined || filename === undefined) throw new PublishedVerificationError('SHA256SUMS entry is incomplete');
   if (filename !== expectedTarballName) throw new PublishedVerificationError('SHA256SUMS entry does not match the release tarball');
   return digest;
 }
@@ -663,11 +661,6 @@ async function main(argv: readonly string[]): Promise<void> {
   const tag = argv[1];
   const sha = argv[2];
   const version = argv[3];
-  if (repository === undefined || tag === undefined || sha === undefined || version === undefined) {
-    console.error(USAGE);
-    process.exitCode = 2;
-    return;
-  }
   const manifest = await readRootManifest();
   assertPackageVersionCompatible(manifest.version, version);
   const token = process.env.GH_TOKEN;

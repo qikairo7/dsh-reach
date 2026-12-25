@@ -1,15 +1,34 @@
 import { credentialReferenceKind, MAX_KEY_REFS } from '../settings.ts';
-import { BACKENDS, CAPABILITY_CREDENTIALS, CARDS, SETTINGS_UI, rowOf } from './catalog.ts';
+import { BACKENDS, CARDS, SETTINGS_UI, rowOf } from './catalog.ts';
 import type { BackendRow, SettingsRow } from './catalog.ts';
 import { readCredentialStatus, applyKeyPlan, createDraft, referenceOf, slotCount } from './draft.ts';
 import { isOk, keyRefsFor, safeCall, VERIFY_REASON_KEYS } from './draft.ts';
-import type { CredentialStatus, DraftField } from './draft.ts';
+import type { CredentialStatus, Draft, DraftField } from './draft.ts';
 import { failureClassKey, fieldHintKey, fieldLabelKey, groupTitleKey, optionLabelKey } from './locale.ts';
 import { quotaSlotText, QuotaSlotStatusError, hostPost, humanizeVerifyError } from './probe.ts';
 import type { HostPrimitives, HostReact, LocaleText, PluginCtx, RenderNode } from './host.ts';
 
 const SETTINGS_NS = 'web-search-router';
 const QUICK_FIELDS = new Set(['searchMode', 'fetchMode']);
+
+export async function clearCredentialKeys(
+  ctx: PluginCtx,
+  draft: Draft,
+  refs: readonly string[],
+  refreshCredentials: () => Promise<void>,
+): Promise<boolean> {
+  for (const ref of refs) {
+    const result = await safeCall(() => ctx.remote.credentials.unset(ref));
+    if (!isOk(result)) {
+      draft.recordKeyFailure();
+      await refreshCredentials();
+      return false;
+    }
+    draft.setCredentialBaseline(ref, false);
+    draft.keyDrop(ref);
+  }
+  return true;
+}
 
 type MenuState = { items: Array<{ id: string; label: string }>; label: string; open: boolean; disabled?: boolean };
 
@@ -348,17 +367,13 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           if (reference === '' || !plannedRefs.some((ref) => keyRefsFor(reference).includes(ref))) continue;
           invalidateBackend(backend);
         }
-        for (const ref of plan.clears) {
-          const result = await safeCall(() => ctx.remote.credentials.unset(ref));
-          if (!isOk(result)) {
-            draft.recordKeyFailure();
-            noteKey(owners, ref, 'keySaveFailed', true);
-            return;
-          }
-          draft.setCredentialBaseline(ref, false);
-          draft.keyDrop(ref);
-          noteKey(owners, ref, 'clearedKey', false);
+        const cleared = await clearCredentialKeys(ctx, draft, plan.clears, readCredentials);
+        if (!cleared) {
+          const failedRef = plan.clears.find((ref) => draft.keyState(ref).draft) ?? plan.clears[plan.clears.length - 1];
+          if (failedRef !== undefined) noteKey(owners, failedRef, 'keySaveFailed', true);
+          return;
         }
+        for (const ref of plan.clears) noteKey(owners, ref, 'clearedKey', false);
         if (plan.writes.length === 0) {
           clearKeyWarnings();
           draft.clearKeyFailure();
@@ -454,15 +469,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         helpButton(row),
       );
 
-    const capabilityMissingKey = (key: string) => {
-      const requirement = CAPABILITY_CREDENTIALS.find((entry) => entry.key === key);
-      if (requirement === undefined || requirement.keyless === true) return false;
-      if (credentialsRead !== true) return false;
-      if (draft.field(key).value !== true) return false;
-      const reference = String(draft.field(requirement.referenceField).value ?? '');
-      return !keyRefsFor(reference).some((ref) => credentials[ref]?.configured === true);
-    };
-
     const invalidTextOf = (row: SettingsRow, state: DraftField) => {
       if (row.kind === 'order') return t('orderInvalid', { ids: state.unknown.join(', ') });
       if (state.invalidReason === 'credential-ref') return t('credentialReferenceInvalid');
@@ -535,8 +541,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       });
     };
 
-    const menuField = (row: SettingsRow, stripPrefix = '') => fieldShell(row, menuControl(row), undefined, stripPrefix);
-
     const switchField = (row: SettingsRow, stripPrefix = '') => {
       const state = draft.field(row.key);
       return fieldShell(
@@ -547,13 +551,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           disabled,
           onChange: (next) => draft.edit(row.key, next),
         }),
-        capabilityMissingKey(row.key)
-          ? h(
-              'span',
-              { className: 'dshws-field-note dshws-field-warning', 'data-capability-missing-key': row.key },
-              t('capabilityMissingKey'),
-            )
-          : null,
         stripPrefix,
       );
     };
@@ -592,7 +589,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
 
     const fieldNode = (row: SettingsRow, stripPrefix = '') => {
       if (row.control === 'switch') return switchField(row, stripPrefix);
-      if (row.control === 'menu') return menuField(row, stripPrefix);
+      if (row.control === 'menu') return fieldShell(row, menuControl(row), undefined, stripPrefix);
       if (row.control === 'checkgroup') return checkGroupField(row, stripPrefix);
       return valueField(row, stripPrefix);
     };
@@ -640,7 +637,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     const backendStatus = (
       backend: BackendRow,
       targets: VerifyTarget[],
-    ): { dot: 'idle' | 'warning' | 'done' | null; tone: string; text: string; key: string; srOnly?: boolean } => {
+    ): { dot: 'idle' | 'warning' | 'done' | null; tone: string; text: string; key: string } => {
       const enabled = draft.field(backend.toggleKey).value === true;
       if (!enabled) return { dot: 'idle', tone: 'neutral', key: 'backendOff', text: t('backendOff') };
       const readings = targets.map((target) => verifyReadings[target.key]).filter((entry) => entry !== undefined);
@@ -671,10 +668,10 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         return { dot: 'warning', tone: 'warning', key: 'backendPending', text: t('backendPending') };
       }
       if (backend.keyKind === 'none') {
-        return { dot: null, tone: 'neutral', key: 'backendKeylessExact', text: t('backendKeylessExact'), srOnly: true };
+        return { dot: null, tone: 'neutral', key: 'backendKeylessExact', text: t('backendKeylessExact') };
       }
       if (backend.keyKind === 'optional' && !backendConfigured(backend)) {
-        return { dot: null, tone: 'neutral', key: 'backendKeylessExact', text: t('backendKeylessExact'), srOnly: true };
+        return { dot: null, tone: 'neutral', key: 'backendKeylessExact', text: t('backendKeylessExact') };
       }
       return { dot: null, tone: 'neutral', key: 'backendEnabledUnverified', text: t('backendEnabledUnverified') };
     };
@@ -683,7 +680,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       if (referenceRow === undefined) return null;
       const reference = referenceOf(backend, draft);
       const slots = slotCount(backend, reference, credentials, requestedSlots);
-      const visibleSlots = slots;
       const configured = backendConfigured(backend);
       const unknown = backend.keyKind === 'required' && (credentialsRead !== true || credentialsError);
       const invalidReference = draft.field(referenceRow.key).invalid;
@@ -699,7 +695,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
                 ? t('backendPending')
                 : t('keyOptional');
       const slotNodes = keyRefsFor(reference)
-        .slice(0, visibleSlots)
+        .slice(0, slots)
         .map((candidate, index) => {
           const slotConfigured = credentials[candidate]?.configured === true;
           const edit = draft.keyState(candidate);
@@ -740,7 +736,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
                     if (edit.clear) return draft.keyDrop(candidate);
                     if (slotConfigured) return draft.keyClear(candidate);
                     draft.keyEdit(candidate, '');
-                    setRequestedSlots((current) => ({ ...current, [backend.id]: Math.max(1, visibleSlots - 1) }));
+                    setRequestedSlots((current) => ({ ...current, [backend.id]: Math.max(1, slots - 1) }));
                   },
                 },
                 edit.clear ? t('undo') : t('removeKey'),
@@ -894,7 +890,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       const statusId = `dsh-reach-${backend.id}-status`;
       return {
         referenceRow,
-        reference,
         enabled,
         targets,
         advanced,
@@ -1005,7 +1000,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
         view.status.key === 'backendEnabledUnverified'
           ? t('backendEnabled')
           : view.status.key === 'backendPending'
-            ? t('capabilityMissingKey')
+            ? t('backendPending')
             : view.status.text;
       const keylessLabel = backend.keyKind === 'optional' ? t('backendKeylessSupported') : view.status.text;
       return h(
@@ -1147,43 +1142,35 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           h('h2', { className: 'dshws-section-title' }, t('servicesTitle')),
           h('span', { className: 'dshws-services-count', 'data-enabled-count': 'true' }, t('enabledCount', { count: enabledCount })),
         ),
-        ordered.length === 0
-          ? h('p', { className: 'dshws-empty-state' }, t('servicesEmpty'))
-          : h(
-              'div',
-              { className: 'dshws-workspace', 'data-service-workspace': 'true', 'data-drill': drill ? 'true' : 'false' },
-              h(
-                'div',
-                { className: 'dshws-service-list', 'data-service-list': 'true', role: 'group', 'aria-label': t('servicesTitle') },
-                ...ordered.map((backend) => serviceRow(backend, selected !== undefined && backend.id === selected.id)),
-              ),
-              selected === undefined ? null : serviceDetail(selected),
-            ),
+        h(
+          'div',
+          { className: 'dshws-workspace', 'data-service-workspace': 'true', 'data-drill': drill ? 'true' : 'false' },
+          h(
+            'div',
+            { className: 'dshws-service-list', 'data-service-list': 'true', role: 'group', 'aria-label': t('servicesTitle') },
+            ...ordered.map((backend) => serviceRow(backend, backend.id === selected?.id)),
+          ),
+          selected === undefined ? null : serviceDetail(selected),
+        ),
       );
     };
 
     const advancedSettings = () => {
       const open = advancedOpen.global === true;
       const tabs = CARDS.filter((card) => card.id !== 'backends');
-      const active = tabs.find((card) => card.id === advancedTab) ?? tabs[0];
-      const parameters =
-        active === undefined
-          ? []
-          : SETTINGS_UI.filter(
-              (row) => row.card === active.id && row.group === null && row.level === 'common' && !QUICK_FIELDS.has(row.key),
-            );
-      const groups =
-        active === undefined
-          ? []
-          : [
-              ...new Set(
-                SETTINGS_UI.filter((row) => row.card === active.id && row.group !== null && !row.group.startsWith('backend:')).map(
-                  (row) => row.group!,
-                ),
-              ),
-            ];
+      const active = tabs.find((card) => card.id === advancedTab) ?? tabs[0]!;
+      const parameters = SETTINGS_UI.filter(
+        (row) => row.card === active.id && row.group === null && row.level === 'common' && !QUICK_FIELDS.has(row.key),
+      );
+      const groups = [
+        ...new Set(
+          SETTINGS_UI.filter((row) => row.card === active.id && row.group !== null && !row.group.startsWith('backend:')).map(
+            (row) => row.group!,
+          ),
+        ),
+      ];
       const errorTabs = tabs.filter(
-        (card) => card.id !== active?.id && SETTINGS_UI.some((row) => row.card === card.id && draft.field(row.key).invalid),
+        (card) => card.id !== active.id && SETTINGS_UI.some((row) => row.card === card.id && draft.field(row.key).invalid),
       );
       return h(
         'section',
@@ -1217,7 +1204,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
               { className: 'dshws-advanced-tabs', 'data-advanced-tabs': 'true' },
               h(UI.SegmentedControl, {
                 id: 'dsh-reach-advanced-tab',
-                value: active?.id ?? '',
+                value: active.id,
                 options: tabs.map((card) => ({ value: card.id, label: t(card.titleKey) })),
                 onChange: (value) => setAdvancedTab(String(value)),
                 label: t('globalAdvanced'),
@@ -1237,25 +1224,23 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
                 t('errorInTab', { name: t(card.titleKey) }),
               ),
             ),
-            active === undefined
-              ? null
-              : h(
-                  'div',
-                  {
-                    id: `dsh-reach-advanced-panel-${active.id}`,
-                    className: 'dshws-advanced-panel',
-                    'data-card': active.id,
-                  },
-                  ...parameters.map((row) => fieldNode(row)),
-                  ...groups.map((group) =>
-                    h(
-                      'section',
-                      { key: group, className: 'dshws-advanced-group', 'data-group': group },
-                      h('h3', { className: 'dshws-advanced-group-title' }, t(groupTitleKey(group))),
-                      ...SETTINGS_UI.filter((row) => row.card === active.id && row.group === group).map((row) => fieldNode(row)),
-                    ),
-                  ),
+            h(
+              'div',
+              {
+                id: `dsh-reach-advanced-panel-${active.id}`,
+                className: 'dshws-advanced-panel',
+                'data-card': active.id,
+              },
+              ...parameters.map((row) => fieldNode(row)),
+              ...groups.map((group) =>
+                h(
+                  'section',
+                  { key: group, className: 'dshws-advanced-group', 'data-group': group },
+                  h('h3', { className: 'dshws-advanced-group-title' }, t(groupTitleKey(group))),
+                  ...SETTINGS_UI.filter((row) => row.card === active.id && row.group === group).map((row) => fieldNode(row)),
                 ),
+              ),
+            ),
           ),
         ),
       );

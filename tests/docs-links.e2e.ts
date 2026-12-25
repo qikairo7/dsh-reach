@@ -23,10 +23,11 @@ function extractLinkTargets(markdown: string): string[] {
 }
 
 function isExternalTarget(target: string): boolean {
-  return target.startsWith('#') || target.startsWith('//') || /^[a-z][a-z0-9+.-]*:/iu.test(target);
+  return target.startsWith('//') || /^[a-z][a-z0-9+.-]*:/iu.test(target);
 }
 
 function resolveLocalTarget(docFile: string, rawTarget: string): { repoPath: string; absPath: string; inRepo: boolean } {
+  if (rawTarget.startsWith('#')) return { repoPath: docFile, absPath: resolve(root, docFile), inRepo: true };
   const clean = rawTarget.split('#')[0]?.split('?')[0] ?? '';
   let decoded = clean;
   try {
@@ -42,23 +43,70 @@ function resolveLocalTarget(docFile: string, rawTarget: string): { repoPath: str
 
 function localTargets(docFile: string, markdown: string): Array<{ raw: string; repoPath: string; absPath: string; inRepo: boolean }> {
   return extractLinkTargets(markdown)
-    .filter((target) => !isExternalTarget(target) && (target.split('#')[0]?.split('?')[0] ?? '') !== '')
+    .filter((target) => !isExternalTarget(target) && (target.startsWith('#') || (target.split('#')[0]?.split('?')[0] ?? '') !== ''))
     .map((raw) => ({ raw, ...resolveLocalTarget(docFile, raw) }));
 }
 
+function githubHeadingSlug(heading: string): string {
+  let plain = '';
+  let insideTag = false;
+  for (const char of heading) {
+    if (char === '<') insideTag = true;
+    else if (char === '>') insideTag = false;
+    else if (!insideTag) plain += char;
+  }
+  return plain
+    .split('')
+    .filter((char) => !'`~!@#$%^&*()_+=[]{}<>\\|;:\'",.?/'.includes(char))
+    .join('')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/gu, '-');
+}
+
+function headingSlugs(markdown: string): Set<string> {
+  const slugs = new Set<string>();
+  const withoutFences = markdown.replace(/```[\s\S]*?```/gu, '');
+  for (const line of withoutFences.split(/\r?\n/u)) {
+    const match = line.match(/^#{1,6}\s+(.+?)\s*#*\s*$/u);
+    if (match?.[1]) slugs.add(githubHeadingSlug(match[1]));
+  }
+  return slugs;
+}
+
+function anchorProblem(
+  docFile: string,
+  item: { raw: string; repoPath: string; absPath: string },
+  cache: Map<string, Set<string>>,
+): string | undefined {
+  const fragment = item.raw.split('#')[1];
+  if (!item.repoPath.endsWith('.md') || fragment === undefined || fragment === '') return undefined;
+  let slugs = cache.get(item.absPath);
+  if (slugs === undefined) {
+    slugs = headingSlugs(readFileSync(item.absPath, 'utf8'));
+    cache.set(item.absPath, slugs);
+  }
+  const decoded = decodeURIComponent(fragment);
+  return slugs.has(decoded) ? undefined : `${docFile} -> ${item.raw}：目标文档不存在锚点 #${decoded}`;
+}
+
 test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs'] }, () => {
-  test('文档本地相对链接在仓库内存在，中英文 README 互链且图片非空', { tags: ['smoke'] }, () => {
+  test('文档引用的本地相对链接、锚点与图片在仓库内真实有效', { tags: ['smoke'] }, () => {
     const problems: string[] = [];
     let checked = 0;
     for (const docFile of DOC_FILES) {
       const markdown = readFileSync(resolve(root, docFile), 'utf8');
       const targets = localTargets(docFile, markdown);
+      const slugsCache = new Map<string, Set<string>>();
       for (const item of targets) {
         checked += 1;
         if (!item.inRepo) {
           problems.push(`${docFile} -> ${item.raw}（解析为 ${item.repoPath || '仓库根外'}）：目标越出仓库根目录`);
         } else if (!existsSync(item.absPath)) {
           problems.push(`${docFile} -> ${item.raw}（缺失路径：${item.repoPath}）：目标文件不存在`);
+        } else {
+          const problem = anchorProblem(docFile, item, slugsCache);
+          if (problem !== undefined) problems.push(problem);
         }
       }
     }
@@ -94,5 +142,14 @@ test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs
         expect(size, `${docFile} 引用的图片为 0 字节：${resolved.repoPath}`).toBeGreaterThan(0);
       }
     }
+  });
+
+  test('文档不含 docs/requirements 与 ./docs/ 旧死链', { tags: ['smoke'] }, () => {
+    for (const docFile of DOC_FILES) {
+      const markdown = readFileSync(resolve(root, docFile), 'utf8');
+      expect(markdown.includes('docs/requirements'), `${docFile} 仍包含旧死链 docs/requirements`).toBe(false);
+    }
+    const contributing = readFileSync(resolve(root, 'CONTRIBUTING.md'), 'utf8');
+    expect(contributing.includes('./docs/'), 'CONTRIBUTING.md 包含 ./docs/ 死链').toBe(false);
   });
 });

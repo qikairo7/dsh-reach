@@ -178,32 +178,19 @@ function hasSearch(provider: SearchRegistryEntry): provider is SearchBackend {
   return typeof provider.search === 'function';
 }
 
-function headBudgetedProvider(provider: SearchBackend, name: string): SearchRegistryEntry {
-  return {
-    id: provider.id,
-    available: () => provider.available(),
-    ready: () => provider.ready(),
-    search: (request, signal) => searchWithHeadBudget(provider, name, request, signal),
-  };
-}
-
 function headBudgetedProviders(providers: Record<string, SearchRegistryEntry>): Record<string, SearchRegistryEntry> {
   const wrapped: Record<string, SearchRegistryEntry> = {};
   for (const [name, provider] of Object.entries(providers)) {
-    wrapped[name] = hasSearch(provider) ? headBudgetedProvider(provider, name) : provider;
+    wrapped[name] = hasSearch(provider)
+      ? {
+          id: provider.id,
+          available: () => provider.available(),
+          ready: () => provider.ready(),
+          search: (request, signal) => searchWithHeadBudget(provider, name, request, signal),
+        }
+      : provider;
   }
   return wrapped;
-}
-
-function searchRoute(
-  query: string,
-  intent: SearchIntent,
-  syntax: RoutingFacts['syntax'],
-  mode: RouteMode,
-  baseOrder: readonly string[],
-  settings: RouterSettings,
-): string[] {
-  return searchProviderOrder({ query, intent, syntax, mode: mode === 'quality' ? 'auto' : mode, baseOrder, settings });
 }
 
 function emptySyntax(): RoutingFacts['syntax'] {
@@ -418,7 +405,14 @@ export class AutoSearchProvider {
     const configured = mode === 'auto' ? customSearchOrder(request.query, settings) : undefined;
     const priority = configured ?? fastOrder(request.query, settings, intent) ?? Object.keys(this.providers);
     const baseOrder = routed.routing?.preferExa ? ['exa', ...priority] : priority;
-    const order = searchRoute(request.query, intent, routed.routing?.syntax ?? emptySyntax(), mode, baseOrder, settings);
+    const order = searchProviderOrder({
+      query: request.query,
+      intent,
+      syntax: routed.routing?.syntax ?? emptySyntax(),
+      mode: mode === 'quality' ? 'auto' : mode,
+      baseOrder,
+      settings,
+    });
     let result: WebSearchResult | undefined;
     const syntax = routed.routing?.syntax ?? emptySyntax();
     const weak = {

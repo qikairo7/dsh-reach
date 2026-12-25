@@ -26,27 +26,24 @@ import { isSecretParam, SECRET_PARAM_SOURCE } from '../redaction-rules.ts';
 
 export const ARTIFACT_ROOT = join(tmpdir(), 'dsh-reach-verify');
 export const BUILD_TIMEOUT_MS = 600_000;
-export const RUN_TIMEOUT_MS = 300_000;
-export const INVARIANT_TALLY = /^invariant gates: (\d+) scripts, (\d+) passed \/ (\d+) failing \/ (\d+) skipped in (\d+) ms$/u;
-export const REPLAY_TALLY = /^e2e replay: (\d+)\/(\d+) passed in (\d+)ms$/u;
 export const VERDICT_CODES = Object.freeze({ VERIFIED: 0, 'NOT VERIFIED': 1, INCONCLUSIVE: 2 });
 export type Verdict = keyof typeof VERDICT_CODES;
-export interface RunResult {
+interface RunResult {
   code: number;
   out: string;
   err: string;
   ms: number;
   timedOut: boolean;
 }
-export interface RunOptions {
+interface RunOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   timeoutMs: number;
 }
-export interface RunLoggedResult extends RunResult {
+interface RunLoggedResult extends RunResult {
   logPath: string;
 }
-export interface ResolvedDsh {
+interface ResolvedDsh {
   command: string | undefined;
   prefix: string[];
   source: string;
@@ -57,24 +54,24 @@ export interface ResolvedPnpm {
   prefix: string[];
   source: string;
 }
-export interface NpmHostLayout {
+interface NpmHostLayout {
   entry: string;
   packageRoot: string;
   packageJson: string;
   libDir: string;
 }
-export interface ShadowCandidate {
+interface ShadowCandidate {
   packageDir: string;
   manifestPath: string;
   name: string;
   version: string;
 }
-export interface HostShadowReport {
+interface HostShadowReport {
   status: 'clean' | 'conflict' | 'unverified';
   candidates: ShadowCandidate[];
   reason?: string;
 }
-export interface PreparedDshHost {
+interface PreparedDshHost {
   command: string;
   prefix: string[];
   source: string;
@@ -82,9 +79,9 @@ export interface PreparedDshHost {
   anchor: 'verified-clean' | 'isolated' | 'unverified';
   tempRoot?: string;
 }
-export type PrepareDshHostResult =
+type PrepareDshHostResult =
   { ok: true; host: PreparedDshHost; evidence: string[] } | { ok: false; message: string; shadow?: HostShadowReport };
-export type PluginCandidateResult =
+type PluginCandidateResult =
   { ok: true; name: string; version: string; manifestPath: string } | { ok: false; message: string; manifestPath: string };
 const DSH_HOST_PACKAGE = '@deepseek-ai/dsh';
 const DSH_HOST_ENTRY_PARTS = [...DSH_HOST_PACKAGE.split('/'), 'lib', 'bin.js'];
@@ -175,19 +172,7 @@ const redactText = (text: string): string =>
     return prefix === undefined ? match : `${prefix}[redacted]`;
   });
 
-export function redact(text: string, loginUrl?: string): string {
-  const source = loginUrl === undefined || loginUrl === '' ? text : text.split(loginUrl).join('[登录链接]');
-  return redactText(source);
-}
-
-export function lastMatch(text: string, pattern: RegExp): RegExpExecArray | null {
-  const lines = text.split(/\r?\n/u);
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const match = pattern.exec(lines[index]);
-    if (match !== null) return match;
-  }
-  return null;
-}
+export const redact = redactText;
 
 export function evidenceLine(metric: string, baseline: string, treatment: string, delta: string, threshold: string): string {
   return `${metric}：基线 ${baseline}；处理 ${treatment}；差值 ${delta}；阈值 ${threshold}`;
@@ -727,9 +712,13 @@ export async function stopProcess(pid: unknown, expectedStartedAt: string): Prom
     }
     for (let wait = 0; wait < 40; wait += 1) {
       try {
-        process.kill(pid, 0);
-      } catch (error) {
-        if (errorCode(error) === 'ESRCH') return { stopped: true, note: '已停止' };
+        try {
+          process.kill(pid, 0);
+        } catch (error) {
+          if (errorCode(error) === 'ESRCH') return { stopped: true, note: '已停止' };
+          return { stopped: false, note: '无法核实进程状态' };
+        }
+      } catch {
         return { stopped: false, note: '无法核实进程状态' };
       }
       await delay(200);

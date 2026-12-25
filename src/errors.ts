@@ -186,8 +186,10 @@ export function serviceRequestFailureMessage(service: string): string {
 
 const RATE_LIMIT_PATTERN =
   /(?:rate[\s_-]?limit|too many requests|throttl|quota (?:exceeded|exhausted)|allowance (?:exceeded|exhausted|used))/iu;
+const TARGET_CHALLENGE_PATTERN =
+  /(?:bot[_ -]?blocked|bot[_ -]?wall|challenge|captcha|verify (?:that )?you are (?:a )?human|just a moment|enable javascript and cookies|checking your browser|cf-chl|challenge-platform|请先登录|登录后(?:继续|查看)|请登录|账号登录|人机验证|验证码|安全验证|访问被拒绝|拒绝访问|访问受限)/iu;
 const SITE_DENIAL_PATTERN =
-  /(?:bot[_ -]?blocked|bot[_ -]?wall|robots|access denied|forbidden|challenge|captcha|verify (?:that )?you are (?:a )?human|just a moment|enable javascript and cookies|login (?:required|wall)|sign in to continue|log in to continue|please (?:sign|log) in|authentication required|请先登录|登录后(?:继续|查看)|请登录|账号登录|人机验证|验证码|安全验证|访问被拒绝|拒绝访问|访问受限|checking your browser|cf-chl|challenge-platform)/iu;
+  /(?:robots|access denied|forbidden|login (?:required|wall)|sign in to continue|log in to continue|please (?:sign|log) in|authentication required)/iu;
 const AUTH_PATTERN = /(?:invalid (?:api )?key|unauthorized|expired key|revoked key|authentication (?:failed|rejected)|permission denied)/iu;
 
 function errorTextOf(value: unknown, depth = 0): string {
@@ -201,10 +203,11 @@ function errorTextOf(value: unknown, depth = 0): string {
 
 export function credentialFailureKind(error: unknown, code?: number): 'blocked' | 'auth' | 'rate' | 'unknown' {
   const text = errorTextOf(error);
-  if (SITE_DENIAL_PATTERN.test(text)) return 'blocked';
+  if (TARGET_CHALLENGE_PATTERN.test(text)) return 'blocked';
   if (code === 401 || code === 403) return 'auth';
   if (code === 429) return 'rate';
   if (AUTH_PATTERN.test(text)) return 'auth';
+  if (SITE_DENIAL_PATTERN.test(text)) return 'blocked';
   if (RATE_LIMIT_PATTERN.test(text)) return 'rate';
   return 'unknown';
 }

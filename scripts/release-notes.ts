@@ -23,11 +23,7 @@ export const TYPE_TO_BUCKET = new Map([
   ['维护', '其他变更'],
   ['验证', '其他变更'],
 ]);
-const ENTRY = /^- (.+)$/u;
-const ALLOWED_TYPES = new Set(['feat', 'fix', 'perf', 'refactor', 'test', 'docs', 'build', 'ci', 'chore', 'style', 'revert']);
 const HEADER_PATTERN = /^([A-Za-z][A-Za-z0-9-]*|[\p{Script=Han}]+)(?:\(([^()\r\n]+)\))?(!)?[:：]\s+(.+)$/u;
-const STRICT_HEADER_PATTERN = /^([a-z]+)(?:\(([^()\r\n]+)\))?(!)?: (\S(?:.*\S)?)$/u;
-const MERGE_HEADER = /^Merge(?:d)?\b/iu;
 const commitParser = new CommitParser({
   headerPattern: HEADER_PATTERN,
   headerCorrespondence: ['type', 'scope', 'bang', 'subject'],
@@ -53,21 +49,16 @@ interface ParsedMessage {
   type: string | null;
   scope: string | null;
   subject: string;
-  body: string;
-  footer: string;
   notes: CommitNote[];
   breaking: boolean;
-  merge: boolean;
   raw: string;
 }
 interface CommitRecord {
   hash: string;
-  parents: string[];
   raw: string;
 }
 interface AnalyzedCommit extends ParsedMessage {
   hash: string;
-  parents: string[];
   canonicalType: string | null;
   bucket: string;
 }
@@ -119,11 +110,8 @@ function parseMessage(message: unknown): ParsedMessage {
     type,
     scope,
     subject,
-    body: parsed.body ?? '',
-    footer: parsed.footer ?? '',
     notes,
     breaking,
-    merge: parsed.merge !== null || MERGE_HEADER.test(header),
     raw: normalized,
   };
 }
@@ -138,29 +126,6 @@ export function parseStableTag(tag: unknown): SemVer | null {
 export function bucketOf(type: unknown): string | undefined {
   const canonical = canonicalOf(String(type ?? ''));
   return canonical === null ? undefined : TYPE_TO_BUCKET.get(canonical);
-}
-
-export function validateCommit(message: unknown, { titleOnly = false }: { titleOnly?: boolean } = {}): ParsedMessage {
-  if (typeof message !== 'string') throw new TypeError('提交信息必须是字符串');
-  const normalized = message.replace(/\r\n?/gu, '\n');
-  const lines = normalized.split('\n');
-  const header = lines[0] ?? '';
-  if (MERGE_HEADER.test(header)) throw new Error(`不接受 Merge 提交：${header}`);
-  const match = STRICT_HEADER_PATTERN.exec(header);
-  if (match === null) throw new Error(`提交标题格式不合法：${header}`);
-  const [, type, scope, , summary] = match;
-  if (!ALLOWED_TYPES.has(type)) throw new Error(`不支持的提交类型：${type}`);
-  if (scope !== undefined && (scope.length === 0 || scope.trim() !== scope)) throw new Error(`scope 不合法：${scope}`);
-  if (!/\p{Script=Han}/u.test(summary)) throw new Error('提交摘要必须包含中文');
-  if (titleOnly && lines.length > 1) throw new Error('PR 标题只能包含一行');
-  if (!titleOnly && (lines.length < 3 || lines[1] !== '' || lines.slice(2).join('\n').trim() === '')) {
-    throw new Error('提交必须在标题后空一行并提供非空正文');
-  }
-  const parsed = parseMessage(normalized);
-  if (parsed.type !== type || (parsed.scope ?? null) !== (scope ?? null) || parsed.subject !== summary) {
-    throw new Error(`提交标题解析结果不一致：${header}`);
-  }
-  return parsed;
 }
 
 function fail(message: string): never {
@@ -234,20 +199,8 @@ function redactSecrets(value: string): string {
   return text;
 }
 
-export function entryLines(body: unknown): Array<{ text: string; type: string | null }> {
-  const entries: Array<{ text: string; type: string | null }> = [];
-  for (const line of String(body).split(/\r?\n/u)) {
-    const match = ENTRY.exec(line.trim());
-    if (match === null) continue;
-    const parsed = parseMessage(match[1].trim());
-    if (parsed.subject === '') continue;
-    entries.push({ text: parsed.subject, type: canonicalOf(parsed.type) });
-  }
-  return entries;
-}
-
 function commitsOf(range: string[], cwd?: string): CommitRecord[] {
-  const log = execFileSync('git', ['log', '--first-parent', '--format=%H%x00%P%x00%B%x1e', ...range], {
+  const log = execFileSync('git', ['log', '--first-parent', '--format=%H%x00%B%x1e', ...range], {
     cwd,
     encoding: 'utf8',
   });
@@ -257,15 +210,10 @@ function commitsOf(range: string[], cwd?: string): CommitRecord[] {
     .filter((record) => record.trim() !== '')
     .map((record) => {
       const first = record.indexOf('\0');
-      const second = record.indexOf('\0', first + 1);
-      if (first < 0 || second < 0) throw new Error('git log 输出格式异常');
+      if (first < 0) throw new Error('git log 输出格式异常');
       const hash = record.slice(0, first).trim();
-      const parents = record
-        .slice(first + 1, second)
-        .split(/\s+/u)
-        .filter(Boolean);
-      const raw = record.slice(second + 1).trimEnd();
-      return { hash, parents, raw };
+      const raw = record.slice(first + 1).trimEnd();
+      return { hash, raw };
     })
     .filter((commit) => commit.raw !== '');
 }
@@ -280,7 +228,7 @@ export function analyzeRange(prevTag: string, endCommit: string, cwd?: string): 
   }
   const buckets = new Map<string, string[]>(BUCKET_ORDER.map((name): [string, string[]] => [name, []]));
   let breaking = false;
-  const structured = commits.map(({ hash, parents, raw }) => {
+  const structured = commits.map(({ hash, raw }) => {
     const parsed = parseMessage(raw);
     const canonicalType = canonicalOf(parsed.type);
     const bucketName = bucketOf(canonicalType) ?? '其他变更';
@@ -290,9 +238,7 @@ export function analyzeRange(prevTag: string, endCommit: string, cwd?: string): 
     if (parsed.breaking) breaking = true;
     return {
       hash,
-      parents,
       ...parsed,
-      merge: parsed.merge || parents.length > 1,
       canonicalType,
       bucket: bucketName,
     };

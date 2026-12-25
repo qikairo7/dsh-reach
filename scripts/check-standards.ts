@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, extname, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSync } from 'rolldown/utils';
 
@@ -34,7 +34,6 @@ const FORBIDDEN_PATHS = new Set([
 ]);
 
 const DANGEROUS_IMPORTS = new Set(['node:child_process', 'child_process']);
-const SRC_IMPORT_EXCEPTIONS: Readonly<Record<string, readonly string[]>> = Object.freeze({});
 
 export function isAllowedRepoFile(path: string): boolean {
   const p = path.replaceAll('\\', '/').replace(/^\.\//u, '');
@@ -78,7 +77,7 @@ export function sourceBoundaryProblems(file: string, source: string): string[] {
   for (const error of parsed.errors) problems.push(`${file} 语法错误：${error.message}`);
   for (const st of parsed.module.staticImports) {
     const spec = st.moduleRequest.value;
-    if (DANGEROUS_IMPORTS.has(spec) && !(SRC_IMPORT_EXCEPTIONS[file] ?? []).includes(spec)) {
+    if (DANGEROUS_IMPORTS.has(spec)) {
       problems.push(`${file} 运行时源码禁止直接引入 ${spec}`);
     }
     if (spec.startsWith('.')) {
@@ -138,8 +137,6 @@ export function standardsProblems(root: string = ROOT): string[] {
     problems.push(...sourceBoundaryProblems(file, readFileSync(join(root, file), 'utf8')));
   }
   if (!existsSync(join(root, '.github/workflows'))) problems.push('缺少 .github/workflows');
-  void basename;
-  void extname;
   return [...new Set(problems)].sort();
 }
 

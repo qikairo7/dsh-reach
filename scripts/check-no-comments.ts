@@ -12,13 +12,11 @@ const YAML_FILES = ['config/cordis.patch.yml'];
 export function scriptCommentProblems(file: string, source: string): string[] {
   const result = parseSync(file, source);
   if (result.errors.length > 0) return result.errors.map((item) => item.message);
-  return result.comments
-    .filter((_) => !false)
-    .map((comment) => {
-      const before = source.slice(0, comment.start);
-      const line = before.split(/\r?\n/u).length;
-      return `${file}:${line} 含注释，违反 0 注释约定（注释豁免只走集中配置）`;
-    });
+  return result.comments.map((comment) => {
+    const before = source.slice(0, comment.start);
+    const line = before.split(/\r?\n/u).length;
+    return `${file}:${line} 含注释，违反 0 注释约定（注释豁免只走集中配置）`;
+  });
 }
 
 export function yamlCommentProblems(file: string, source: string): string[] {

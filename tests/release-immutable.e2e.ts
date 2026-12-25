@@ -3,16 +3,8 @@ import { join } from 'node:path';
 import { expect, test } from 'e2e';
 
 import { upsertRelease } from '../scripts/publish-release.ts';
+import { expectThrows } from './support/assert-throws.ts';
 import { DEFAULT_TAG, DEFAULT_VERSION, completeReleaseAssetNames, makeTempDir, removeTempDir } from './support/release-helpers.ts';
-
-function captureError(run: () => unknown): Error | null {
-  try {
-    run();
-    return null;
-  } catch (error) {
-    return error instanceof Error ? error : new Error(String(error));
-  }
-}
 
 test.describe('immutable GitHub release upsert', { platforms: ['node'], tags: ['smoke', 'release'] }, () => {
   test('upsertRelease keeps drafts editable until assets land and never overwrites published assets', () => {
@@ -128,8 +120,7 @@ test.describe('immutable GitHub release upsert', { platforms: ['node'], tags: ['
         if (args[1] === 'view') return { status: 1, stdout: '', stderr: 'HTTP 500 server error' };
         return { status: 0, stdout: '', stderr: '' };
       };
-      const unknownErr = captureError(() => upsertRelease(DEFAULT_TAG, notesFile, assets, { cwd: root, runner: unknownState }));
-      expect(unknownErr !== null).toBe(true);
+      expectThrows(() => upsertRelease(DEFAULT_TAG, notesFile, assets, { cwd: root, runner: unknownState }), '拒绝在状态未知时继续发布');
     } finally {
       removeTempDir(root);
     }

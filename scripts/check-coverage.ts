@@ -38,7 +38,6 @@ export interface MetricSummary {
 
 export interface FileSummary {
   readonly lines: MetricSummary;
-  readonly statements: MetricSummary;
   readonly functions: MetricSummary;
   readonly branches: MetricSummary;
 }
@@ -214,7 +213,6 @@ export async function collectCoverageSummary(
     tsBranchKeys: Set<string>;
   }
   const acc = new Map<string, Acc>();
-  const pendingDistBranches: Array<{ rel: string; bkey: string; hit: number }> = [];
 
   for (const name of covFiles) {
     let parsed: { result?: ScriptCoverage[] };
@@ -294,18 +292,12 @@ export async function collectCoverageSummary(
           const origStart = sourceOffsetAt(spans, r.startOffset);
           const bkey = origStart >= 0 ? `${origStart}` : `${ln}:0`;
           if (isTsScript) rec.tsBranchKeys.add(bkey);
-          else pendingDistBranches.push({ rel, bkey, hit: r.count > 0 ? 1 : 0 });
           rec.brHits.set(bkey, Math.max(rec.brHits.get(bkey) ?? 0, r.count > 0 ? 1 : 0));
         }
       }
     }
   }
 
-  for (const entry of pendingDistBranches) {
-    const rec = acc.get(entry.rel);
-    if (rec === undefined) continue;
-    rec.brHits.set(entry.bkey, Math.max(rec.brHits.get(entry.bkey) ?? 0, entry.hit));
-  }
   for (const rec of acc.values()) {
     if (rec.tsBranchKeys.size === 0) continue;
     for (const bkey of [...rec.brHits.keys()]) {
@@ -319,7 +311,6 @@ export async function collectCoverageSummary(
     const lines = metricFromCounts(lineCounts);
     summary[rel] = {
       lines,
-      statements: lines,
       functions: metricFromCounts([...rec.fnHits.values()]),
       branches: metricFromCounts([...rec.brHits.values()]),
     };
@@ -331,7 +322,6 @@ export async function collectCoverageSummary(
   };
   const total: FileSummary = {
     lines: combine((f) => f.lines),
-    statements: combine((f) => f.statements),
     functions: combine((f) => f.functions),
     branches: combine((f) => f.branches),
   };
