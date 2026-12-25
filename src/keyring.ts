@@ -86,7 +86,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
   fallback,
 }: MultiKeyOptions<Provider>): Provider {
   const instances = new Map<string, Provider>();
-  const restingUntil = new Map<string, { until: number; stamp: number }>();
+  const restingUntil = new Map<string, { until: number; stamp: number; error: unknown }>();
   const preparedSlots = new WeakSet<{ slot: number | undefined }>();
   let restStamp = 0;
   const instanceFor = (key: string): Provider => {
@@ -113,7 +113,17 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
     if (candidates.length === 0) return provider[method](...args);
     const now = clock();
     const readyCandidates = candidates.filter(({ key }) => (restingUntil.get(key)?.until ?? 0) <= now);
-    const attemptCandidates = readyCandidates.length === 0 ? candidates : readyCandidates;
+    if (readyCandidates.length === 0) {
+      let lastRestingError: unknown;
+      for (const { key } of candidates) {
+        const resting = restingUntil.get(key);
+        if (resting !== undefined) lastRestingError = resting.error;
+      }
+      throw webError('All configured keys are temporarily resting after credential or quota failures', 'WEB_RATE_LIMITED', {
+        cause: lastRestingError,
+      });
+    }
+    const attemptCandidates = readyCandidates;
     let attempted = false;
     let lastError: unknown;
     let allPaused = attemptCandidates.length > 0;
@@ -150,7 +160,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
         preflight?.release(preflight.token, error);
         if (!shouldRotateKey(error)) throw error;
         restStamp += 1;
-        restingUntil.set(key, { until: clock() + restMilliseconds(error), stamp: restStamp });
+        restingUntil.set(key, { until: clock() + restMilliseconds(error), stamp: restStamp, error });
         lastError = error;
       }
     }
