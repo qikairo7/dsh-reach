@@ -13,6 +13,7 @@ export const ALLOWED_WORKFLOWS: ReadonlySet<string> = new Set([
   'publish.yml',
   'green-zone.yml',
   'eval-llm.yml',
+  'pr-review.yml',
 ]);
 
 const FORBIDDEN_TOP_LEVEL = new Set(['docs', 'references', 'proofs', 'patches', 'lean-toolchain', 'e2e', 'pr-artifacts']);
