@@ -1,5 +1,7 @@
 # DSH-Reach
 
+[![DSH-Reach：为 DeepSeek Harness 打造的多来源联网搜索插件](./assets/social-preview.png)](./assets/social-preview.png)
+
 DSH-Reach 是一个为 DeepSeek Harness（DSH）打造的多来源网页搜索与正文抓取插件，适合已经使用 DSH、或准备搭建可靠联网工作流的开发者。它让模型继续使用熟悉的 `web_search` 和 `web_fetch`，在后台完成来源选择、失败重试和结果清洗。
 
 [![npm](https://img.shields.io/npm/v/%40qikairo7%2Fdsh-reach?style=flat-square&logo=npm&logoColor=white&label=npm&labelColor=0F172A&color=2563EB)](https://www.npmjs.com/package/@qikairo7/dsh-reach)

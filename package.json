@@ -78,7 +78,7 @@
   "scripts": {
     "build": "tsdown --config config/tsdown.config.ts && node scripts/check-build.ts",
     "prepack": "pnpm build",
-    "check": "pnpm check:types && pnpm check:standards && pnpm check:types:tests && pnpm build && pnpm check:dshq && oxlint --deny-warnings && prettier --check . && pnpm check:comments",
+    "check": "pnpm check:types && pnpm check:standards && pnpm check:readme && pnpm check:types:tests && pnpm build && pnpm check:dshq && oxlint --deny-warnings && prettier --check . && pnpm check:comments",
     "check:dshq": "node scripts/verify-dshq.ts",
     "quick": "pnpm check:types && pnpm check:standards && pnpm lint",
     "check:types": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
@@ -86,6 +86,7 @@
     "check:standards": "node scripts/check-standards.ts",
     "check:coverage": "node scripts/check-coverage.ts",
     "check:comments": "node scripts/check-no-comments.ts",
+    "check:readme": "node scripts/check-readme.ts",
     "lint": "oxlint --deny-warnings",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

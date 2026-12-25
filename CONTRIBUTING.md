@@ -57,7 +57,7 @@ pnpm install --frozen-lockfile
 - 代码、脚本、配置、YAML 严格 0 注释。运行 `pnpm check:comments`（即 `node scripts/check-no-comments.ts`）必须 exit 0。源码、脚本与配置不写行注释、块注释、`eslint-disable` 或 YAML 注释，测试文件同样不写注释。
 - 仓库文件受 `scripts/check-standards.ts` 白名单约束。仓库内不建 `docs/` 目录，不放长篇散文规格、ADR 目录或配置镜像表。
 - 文档分工：长篇使用说明、配置参考、安全清单与架构取舍放 [GitHub Wiki](https://github.com/qikairo7/dsh-reach/wiki)，发布版本历史放 `CHANGELOG.md`，详细提交记录放 git history。仓库内维护短入口与贡献文档（`README.md`、`README.en.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`AGENTS.md`）以及法律、第三方声明等必需文件。
-- 文档链接守卫：文档内相对链接与图片必须真实存在（`tests/docs-links.e2e.ts` 会检查）。README 通过 npm 徽章显示已发布版本，不重复声明仓库开发版本。
+- 文档链接与一致性守卫：文档内相对链接与图片必须真实存在（`tests/docs-links.e2e.ts` 会检查）。`pnpm check:readme` 对照 `package.json`、`src/catalog.ts` 和 `src/settings.ts` 检查双语 README 的 npm 徽章、安装命令、Node.js 要求、来源清单、Key 槽位与横幅；`check` 工作流运行该门禁。README 通过 npm 徽章显示已发布版本，不重复声明仓库开发版本。
 
 ### 验证方式：E2E 一选到底
 

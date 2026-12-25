@@ -60,7 +60,7 @@ jobs:
           p1=$!
           run_lane build-dshq bash -c 'pnpm build && pnpm check:dshq' &
           p2=$!
-          run_lane standards-lint bash -c 'pnpm check:standards && pnpm exec oxlint --deny-warnings' &
+          run_lane standards-lint bash -c 'pnpm check:standards && pnpm check:readme && pnpm exec oxlint --deny-warnings' &
           p3=$!
           run_lane format-comments bash -c 'pnpm exec prettier --check . && pnpm check:comments' &
           p4=$!

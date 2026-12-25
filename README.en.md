@@ -1,5 +1,7 @@
 # DSH-Reach
 
+[![DSH-Reach: multi-source web search plugin for DeepSeek Harness](./assets/social-preview.png)](./assets/social-preview.png)
+
 DSH-Reach is a multi-provider web search and content extraction plugin for DeepSeek Harness (DSH), built for developers who already use DSH or want to build a reliable web research workflow. It keeps the model's familiar `web_search` and `web_fetch` tools while handling provider routing, retries, and cleanup behind the scenes.
 
 [![npm](https://img.shields.io/npm/v/%40qikairo7%2Fdsh-reach?style=flat-square&logo=npm&logoColor=white&label=npm&labelColor=0F172A&color=2563EB)](https://www.npmjs.com/package/@qikairo7/dsh-reach)
