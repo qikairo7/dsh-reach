@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: agent-e2e-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   agent-e2e:
@@ -32,30 +32,106 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Install browser
-        run: pnpm exec e2e-web install chromium --with-deps
-      - name: Install the project DSH version
+      - name: Decide whether desktop E2E setup is needed
+        id: plan
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HAS_ALL_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'all-tests') }}
+        run: |
+          set -euo pipefail
+          needs_desktop="true"
+          reason="full or code-affecting run"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$HAS_ALL_TESTS" != "true" ]; then
+            changed=$(git diff --name-only "$BASE_SHA...$HEAD_SHA" 2>/dev/null || git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+            if [ -n "$changed" ]; then
+              non_docs=$(printf '%s\n' "$changed" | grep -Ev '^(README[^/]*\.md|CONTRIBUTING[^/]*\.md|CHANGELOG[^/]*\.md|TRADEMARKS[^/]*\.md|THIRD_PARTY_NOTICES[^/]*\.md|SECURITY[^/]*\.md|LICENSE)$' || true)
+              if [ -z "$non_docs" ]; then
+                needs_desktop="false"
+                reason="documentation and metadata only"
+              fi
+            fi
+          fi
+          printf 'needs_desktop=%s\n' "$needs_desktop" >> "$GITHUB_OUTPUT"
+          printf 'reason=%s\n' "$reason" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Desktop setup needed: %s (%s)\n' "$needs_desktop" "$reason"
+      - name: Cache Playwright headless shell
+        if: steps.plan.outputs.needs_desktop == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('node_modules/.pnpm/playwright-core@*/node_modules/playwright-core/browsers.json') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+      - name: Install headless browser and verify libraries
+        if: steps.plan.outputs.needs_desktop == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm exec e2e-web install chromium
+          missing=$(node --input-type=module -e '
+            const mod = await import(new URL("./install.js", import.meta.resolve("@e2e-dev/web")).href);
+            const libs = await mod.missingBrowserLibraries("chromium", process.env, false);
+            console.log(JSON.stringify(libs));
+          ')
+          if [ "$missing" != "[]" ]; then
+            echo "Missing browser libraries detected: $missing"
+            pnpm exec e2e-web install chromium --with-deps
+          fi
+      - name: Get DSH version for caching
+        id: dshver
+        if: steps.plan.outputs.needs_desktop == 'true'
+        shell: bash
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').devDependencies['@deepseek-ai/dsh-web']")
-          npm install -g "@deepseek-ai/dsh@$version"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Cache DSH CLI
+        if: steps.plan.outputs.needs_desktop == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.cache/dsh-cli
+          key: dsh-cli-${{ runner.os }}-${{ steps.dshver.outputs.version }}-v1
+      - name: Install the project DSH version
+        if: steps.plan.outputs.needs_desktop == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ steps.dshver.outputs.version }}"
+          mkdir -p "$HOME/.cache/dsh-cli"
+          if [ -x "$HOME/.cache/dsh-cli/bin/dsh" ] && [ "$("$HOME/.cache/dsh-cli/bin/dsh" --version)" = "$version" ]; then
+            echo "DSH $version restored from cache"
+          else
+            npm install --prefix "$HOME/.cache/dsh-cli" --no-audit --no-fund --prefer-offline "@deepseek-ai/dsh@$version"
+          fi
+          echo "$HOME/.cache/dsh-cli/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cache/dsh-cli/bin:$PATH"
+          hash -r
           test "$(dsh --version)" = "$version"
       - name: Run E2E with coverage gate
         env:
           CI: 'true'
           GITHUB_EVENT_NAME: ${{ github.event_name }}
+          DSH_E2E_WORKERS: '4'
           TYPESAFE_AI_API_KEY: ${{ secrets.TYPESAFE_AI_API_KEY }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           EVENT_NAME: ${{ github.event_name }}
           HAS_ALL_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'all-tests') }}
           CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
+          NEEDS_DESKTOP: ${{ steps.plan.outputs.needs_desktop }}
         run: |
           set -euo pipefail
-          args=()
-          if [ "$EVENT_NAME" = "pull_request" ] && [ "$HAS_ALL_TESTS" != "true" ]; then
-            args+=(--changed-since "$CHANGED_SINCE")
+          if [ "$NEEDS_DESKTOP" != "true" ]; then
+            pnpm exec node scripts/e2e-run.ts --target logic --no-coverage-gate --strict-cache --reporter list,junit
+          else
+            args=()
+            if [ "$EVENT_NAME" = "pull_request" ] && [ "$HAS_ALL_TESTS" != "true" ]; then
+              args+=(--changed-since "$CHANGED_SINCE")
+            fi
+            pnpm exec node scripts/e2e-run.ts --strict-cache --reporter list,junit "${args[@]}"
           fi
-          pnpm exec node scripts/e2e-run.ts --strict-cache --reporter list,junit "${args[@]}"
       - name: Redact local run evidence
         if: always()
         run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network*.jsonl
@@ -65,10 +141,11 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "## Agent E2E 结果摘要"
-            echo ""
-            echo "- 运行结论：${{ job.status }}"
-            echo "- 提交 SHA：\`${GITHUB_SHA}\`"
+            printf '%s\n' '## Agent E2E 结果摘要'
+            printf '%s\n' ''
+            printf '%s\n' "- 运行结论：${{ job.status }}"
+            printf '%s\n' "- 桌面环境准备：${{ steps.plan.outputs.reason }}"
+            printf '%s\n' "- 提交 SHA：`${GITHUB_SHA}`"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -f .e2e/coverage/summary.json ]; then
             mkdir -p .e2e/summary
@@ -86,17 +163,6 @@ jobs:
               fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
             '
           fi
-      - name: Upload HTML report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: e2e-html-report
-          path: |
-            .e2e/run/report.html
-            .e2e/run/results
-          include-hidden-files: true
-          if-no-files-found: warn
-          retention-days: 14
       - name: Upload run evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

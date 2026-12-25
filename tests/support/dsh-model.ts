@@ -60,7 +60,7 @@ export async function configureMockDshModel({
       await panel.getByRole('textbox', { name: /^(上下文窗口 1|Context window 1)$/u }).fill('131072');
       await panel.getByRole('textbox', { name: /^(最大输出 token 数 1|Max output tokens 1)$/u }).fill('8192');
       await panel.getByRole('button', { name: /创建提供商|Create provider/u }).click();
-      await expect(panel).toBeHidden({ timeout: 30_000 });
+      await panel.waitFor({ state: 'hidden', timeout: 30_000 });
       await expect.poll(async () => /["']?e2e-dsh["']?:/u.test(readFileSync(patchPath, 'utf8'))).toBe(true);
       patch = readFileSync(patchPath, 'utf8');
     }
@@ -89,7 +89,8 @@ async function isModelSelected(screen: Screen): Promise<boolean> {
   if (await selected.isVisible()) return true;
   await modelButton.click();
   await screen.getByRole('menuitemradio', { name: /^E2E Flash$/u }).click();
-  return false;
+  await expect(selected).toBeVisible();
+  return true;
 }
 
 export async function runDshToolTask({ app, dsh, screen, task }: { app: WebApp; dsh: DshSession; screen: Screen; task: string }) {
