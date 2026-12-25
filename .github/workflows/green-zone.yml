@@ -26,6 +26,11 @@ jobs:
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.pr_number != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      actions: write
+      checks: read
+      contents: write
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -67,11 +72,6 @@ jobs:
 
       - name: Gate and enable auto-merge for green-zone PR
         if: steps.classify.outputs.pr_state == 'open' && steps.classify.outputs.eligible == 'true' && steps.classify.outputs.pr_draft == 'false' && steps.classify.outputs.base_ref == 'main' && steps.classify.outputs.head_repo == github.repository
-        permissions:
-          actions: write
-          checks: read
-          contents: write
-          pull-requests: write
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
