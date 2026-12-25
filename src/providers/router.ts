@@ -214,6 +214,13 @@ function accessGateError(provider: string, cause: unknown) {
   });
 }
 
+function fetchCacheAllowed(settings: RouterSettings): boolean {
+  const eligibility = settings.cacheEligibility;
+  if (eligibility === undefined) return true;
+  if (typeof eligibility === 'boolean') return eligibility;
+  return eligibility.fetch === true;
+}
+
 async function credentialSegments(
   providers: Record<string, unknown>,
   resolveKey: KeyResolver | undefined,
@@ -630,8 +637,11 @@ export class AutoFetchProvider {
     const mode = normalizeRouteMode(settings.fetchMode);
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
     const effectiveOrder = this.effectiveOrder(order, settings);
-    const accounts = await credentialSegments(this.providers, this.resolveKey, settings, 'fetch');
-    const cacheKey = fetchCacheKey(settings, request, effectiveOrder, [...accounts.values()].join('|'));
+    let cacheKey = '';
+    if (fetchCacheAllowed(settings)) {
+      const accounts = await credentialSegments(this.providers, this.resolveKey, settings, 'fetch');
+      cacheKey = fetchCacheKey(settings, request, effectiveOrder, [...accounts.values()].join('|'));
+    }
     const startedAt = Date.now();
     const deadlineMs = fetchDeadlineMs(settings);
     const deadlineAt = startedAt + deadlineMs;

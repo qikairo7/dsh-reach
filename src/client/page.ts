@@ -88,6 +88,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     const ctx = props.ctx;
     const [scope] = React.useState(() => ctx.configForms.get(SETTINGS_NS));
     const [draft] = React.useState(() => createDraft(scope));
+    draft?.beginRender();
     const [, setVersion] = React.useState(0);
     const [credentials, setCredentials] = React.useState<CredentialStatus>({});
     const [credentialsError, setCredentialsError] = React.useState(false);
