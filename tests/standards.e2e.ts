@@ -104,6 +104,7 @@ test.describe('绿区 PR 自动合并分类器', { platforms: ['node'], tags: ['
       'config/coverage.ts',
       'scripts/publish-release.ts',
       'scripts/green-zone.ts',
+      'scripts/verify-dshq.ts',
       'AGENTS.md',
     ];
     for (const file of redSamples) {
