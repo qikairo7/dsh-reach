@@ -59,4 +59,15 @@ test.describe('E2E logic 选择参数', { platforms: ['node'], tags: ['standards
     }
     expectThrows(() => logicSelectionArgs(selectedPairs(200, 100), [], true), 'too long for a Windows child process');
   });
+
+  test('非 Windows 平台不应用 Windows 命令长度预算', () => {
+    const pairs = selectedPairs(40);
+    const args = logicSelectionArgs(pairs, [], true, 'linux');
+    expect(args[0]).toBe('--grep');
+    const pattern = new RegExp(args[1] ?? '');
+    for (const pair of pairs) {
+      expect(pattern.test((pair.titlePath ?? []).join(' '))).toBe(true);
+    }
+    expectThrows(() => logicSelectionArgs(pairs, [], true, 'win32'), 'too long for a Windows child process');
+  });
 });

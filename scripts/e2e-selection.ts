@@ -20,7 +20,12 @@ export function exactTitleGrep(pairs: readonly ListedPair[]): string[] {
   return titles.length > 0 ? ['--grep', `^(?:${titles.join('|')})$`] : [];
 }
 
-export function logicSelectionArgs(pairs: readonly ListedPair[], selectionArgs: readonly string[], decisionFiltered = false): string[] {
+export function logicSelectionArgs(
+  pairs: readonly ListedPair[],
+  selectionArgs: readonly string[],
+  decisionFiltered = false,
+  platform = process.platform,
+): string[] {
   const selectionFlags = ['--grep', '--grep-invert', '--tag', '--exclude-tag', '--changed-since'];
   const narrowed =
     decisionFiltered ||
@@ -29,7 +34,7 @@ export function logicSelectionArgs(pairs: readonly ListedPair[], selectionArgs: 
     ? exactTitleGrep(pairs)
     : [...new Set(pairs.map((pair) => pair.file).filter((file): file is string => file !== undefined))];
   const commandLength = args.reduce((total, arg) => total + Buffer.byteLength(arg, 'utf8') + 16, 0);
-  if (commandLength > SELECTION_COMMAND_BUDGET) {
+  if (platform === 'win32' && commandLength > SELECTION_COMMAND_BUDGET) {
     throw new Error(`E2E logic selection is too long for a Windows child process (${commandLength} bytes)`);
   }
   return args;
