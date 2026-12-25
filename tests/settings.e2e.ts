@@ -3,7 +3,6 @@ import { dshTest, openDsh, openDshSettings, saveSettings, saveSettingsEvidence, 
 
 dshTest.describe('DSH-Reach 设置', () => {
   dshTest('从隔离登录会话打开服务设置', async ({ app, browser, dsh, screen }) => {
-    await openDsh(app, screen, dsh);
     await openDshSettings(app, screen, dsh);
 
     const settings = browser.locator('[data-page="settings"]:not([aria-busy="true"])');
