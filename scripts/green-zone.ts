@@ -41,6 +41,7 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
   'scripts/check-no-comments.ts',
   'scripts/check-coverage.ts',
   'scripts/check-build.ts',
+  'scripts/verify-dshq.ts',
   'scripts/e2e-run.ts',
   'scripts/e2e-host.ts',
   'scripts/coverage-probe.mjs',
