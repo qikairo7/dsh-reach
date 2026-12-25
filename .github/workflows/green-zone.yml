@@ -99,7 +99,7 @@ jobs:
           node scripts/green-zone.ts /tmp/pr-files.json > /tmp/decision.json
           node -e 'const d = require("/tmp/decision.json"); console.log(d.reason); for (const p of d.redLinePaths) console.log("  red-line:", p); require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `eligible=${d.eligible}\n`);'
 
-      - name: Gate and enable auto-merge for green-zone PR
+      - name: Gate and squash merge green-zone PR
         if: steps.classify.outputs.pr_state == 'open' && steps.classify.outputs.eligible == 'true' && steps.classify.outputs.pr_draft == 'false' && steps.classify.outputs.base_ref == 'main' && steps.classify.outputs.head_repo == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
