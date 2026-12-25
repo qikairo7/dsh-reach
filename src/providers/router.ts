@@ -687,7 +687,7 @@ export class AutoFetchProvider {
           if (isChallengeOrLoginResult(result, text)) throw accessGateError('HTTP', result);
           const weak = isWeakFetch(result, text);
           if (!weak) {
-            cache.write(cacheKey, result, cacheSettings);
+            if (result.statusCode >= 200 && result.statusCode < 300) cache.write(cacheKey, result, cacheSettings);
             return result;
           }
           weakResult = result;
@@ -723,7 +723,7 @@ export class AutoFetchProvider {
         );
         const weak = isWeakFetch(result, fetchResultText(result));
         if (weak && weakResult !== undefined) return weakResult;
-        if (!weak) cache.write(cacheKey, result, cacheSettings);
+        if (!weak && result.statusCode >= 200 && result.statusCode < 300) cache.write(cacheKey, result, cacheSettings);
         return result;
       } catch (error) {
         if (stopsCloudFetchFallback(error)) throw error;
