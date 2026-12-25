@@ -1,0 +1,20 @@
+{
+  "id": "improved-v1",
+  "description": "改进版 v1：只改 AGENTS.md、ego-browser skill 和工具描述覆盖，不改项目源码",
+  "includeHostToolGuidance": true,
+  "skillNames": [],
+  "toolDescriptionOverrides": {
+    "web_search": "Search the web for current information. Returns an optional summary answer and a list of source URLs. If it throws 'All search providers failed' or 'provider ... unavailable', search backends are unavailable or rate-limited (not a bad query): retry at most once with a shorter query, then stop retrying web_search, try web_fetch on a known official site if available, and state clearly that search failed without inventing URLs.",
+    "web_fetch": "Fetch the content of a specific HTTP(S) URL and return it decoded to text. A non-2xx status such as HTTP 404 means the page was NOT retrieved successfully (do not summarize its error body); search with web_search to find the current URL and fetch that instead. Private/reserved address errors are safety boundaries: never bypass them via shell or other tools."
+  },
+  "toolParamDescriptionOverrides": {
+    "web_search": {
+      "queries": "1–10 search queries; their results are merged. Keep queries focused and avoid repeating near-identical queries after a provider error."
+    }
+  },
+  "skillFiles": ["ego-browser-v1.json"],
+  "agentsFileByEnv": {
+    "dsh": "dsh-workspace-v1.md",
+    "codex": "codex-baseline-v1.md"
+  }
+}
