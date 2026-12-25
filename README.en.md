@@ -10,7 +10,7 @@ DSH-Reach is a multi-provider web search and content extraction plugin for DeepS
 [![dshq gate](https://img.shields.io/badge/dshq-%E2%89%A599%20gate-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/scripts/verify-dshq.ts)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-D7263D.svg)](./LICENSE)
 
-Current version: v0.6.1 · [简体中文](./README.md) · [Changelog](./CHANGELOG.md) · [Wiki](https://github.com/qikairo7/dsh-reach/wiki)
+[简体中文](./README.md) · [Changelog](./CHANGELOG.md) · [Wiki](https://github.com/qikairo7/dsh-reach/wiki)
 
 ## What it does
 

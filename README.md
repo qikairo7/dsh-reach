@@ -10,7 +10,7 @@ DSH-Reach 是一个为 DeepSeek Harness（DSH）打造的多来源网页搜索�
 [![dshq gate](https://img.shields.io/badge/dshq-%E2%89%A599%20gate-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/scripts/verify-dshq.ts)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-D7263D.svg)](./LICENSE)
 
-当前版本：v0.6.1 · 简体中文 · [English](./README.en.md) · [更新日志](./CHANGELOG.md) · [Wiki 文档](https://github.com/qikairo7/dsh-reach/wiki)
+简体中文 · [English](./README.en.md) · [更新日志](./CHANGELOG.md) · [Wiki 文档](https://github.com/qikairo7/dsh-reach/wiki)
 
 ## 它能做什么
 

@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url';
 import semver from 'semver';
 
 import { analyzeRange, hasFeature, hasUserVisible, parseStableTag, plannedPackageVersion } from './release-notes.ts';
-import { repositoryReadmeVersionProblems } from './check-standards.ts';
 
 const NPM_REGISTRY = 'https://registry.npmjs.org';
 const NPM_METADATA_IGNORED_FIELDS = new Set([
@@ -614,22 +613,25 @@ export function prepareReleaseVersion(version: string, cwd = process.cwd()): voi
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version) || !semver.valid(version)) {
     throw new Error(`非法的发布版本号：${version}`);
   }
+  const readmes = (['README.md', 'README.en.md'] as const).map((fileName) => ({
+    fileName,
+    content: readFileSync(join(cwd, fileName), 'utf8'),
+  }));
+  const versionLine = /(?:当前版本[:：]|Current version:)\s*v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u;
+  const declared = readmes.map(({ content }) => versionLine.test(content));
+  if (declared.some(Boolean) && !declared.every(Boolean)) throw new Error('中英文 README 的开发版本声明必须一致');
   const manifestPath = join(cwd, 'package.json');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
   manifest.version = version;
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-
-  const updateReadme = (fileName: string, pattern: RegExp, label: string): void => {
-    const filePath = join(cwd, fileName);
-    const content = readFileSync(filePath, 'utf8');
-    if (!pattern.test(content)) throw new Error(`${fileName} 未声明当前版本行`);
-    writeFileSync(filePath, content.replace(pattern, `${label}v${version}`), 'utf8');
-  };
-  updateReadme('README.md', /当前版本[:：]\s*v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u, '当前版本：');
-  updateReadme('README.en.md', /Current version:\s*v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u, 'Current version: ');
-
-  const problems = repositoryReadmeVersionProblems(cwd);
-  if (problems.length > 0) throw new Error(`发布版本同步后校验失败：${problems.join('；')}`);
+  for (const { fileName, content } of readmes) {
+    if (!versionLine.test(content)) continue;
+    writeFileSync(
+      join(cwd, fileName),
+      content.replace(versionLine, (line) => (line.startsWith('当前版本') ? `当前版本：v${version}` : `Current version: v${version}`)),
+      'utf8',
+    );
+  }
 }
 
 export function expectedReleaseAssets(packageName: string, version: string): string[] {
