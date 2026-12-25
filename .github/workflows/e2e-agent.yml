@@ -94,6 +94,7 @@ jobs:
           path: |
             .e2e/run/report.html
             .e2e/run/results
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
       - name: Upload run evidence
@@ -106,5 +107,6 @@ jobs:
             .e2e/network*.jsonl
             .e2e/logs/host-*.log
             .e2e/summary/coverage-summary.json
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
