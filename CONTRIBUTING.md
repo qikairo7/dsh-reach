@@ -112,9 +112,9 @@ pnpm install --frozen-lockfile
 
 - 非 draft，目标分支为 `main`，head 分支来自本仓库（非 fork 仓库）。
 
-满足条件时，[`green-zone.yml`](./.github/workflows/green-zone.yml) 会等待 `check`（`check.yml`）、`agent-e2e`（`e2e-agent.yml`）与 CodeQL 检查全部通过、且 CodeQL 没有 warning 或 failure 注解，然后启用 GitHub 原生 squash 自动合并（`gh pr merge --squash --auto`）。分支落后 `main` 时，工作流会自动更新分支并放行受信机器人产生的 `action_required` 运行，再重跑必过检查。
+满足条件时，[`green-zone.yml`](./.github/workflows/green-zone.yml) 中的必过检查 `green-zone` 只做风险分类并在数秒内给出结论；非必过作业 `auto-merge` 等待 `check`（`check.yml`）、`agent-e2e`（`e2e-agent.yml`）与 CodeQL 检查全部通过、且 CodeQL 没有 warning 或 failure 注解后，直接执行带精确提交 SHA 校验的 squash 合并。分支落后 `main` 时，它会自动更新分支并放行受信机器人产生的 `action_required` 运行，再重跑必过检查。
 
-因为 `GITHUB_TOKEN` 自动合并不会发出 `push` 事件，同文件中的 `main-gate` 作业负责兜底补齐 `main` 门禁：它监听 CodeQL 在 `main` 上的 `Push on main` 运行完成事件实时触发（该扫描由 GitHub CodeQL 服务执行，不受 `GITHUB_TOKEN` 事件抑制影响），并以错开整点的 `3-59/5` 定时任务作为保底，在 `main` 最新提交缺失 `check` 或 `e2e-agent` 运行记录时自动 dispatch，确保每个合并提交都有全量覆盖率门禁记录。
+因为 `GITHUB_TOKEN` 自动合并不会发出 `push` 事件，`auto-merge` 在合并成功后会立即拿到 `merge_commit_sha` 并主动 dispatch `check.yml` 与 `e2e-agent.yml` 在 `main` 上运行该提交，不依赖任何外部事件触发。同文件中的 `main-gate` 作业作为额外兜底（监听 `CodeQL` 工作流完成事件及错开整点的 `3-59/5` 定时任务），在发现 `main` 最新提交缺失运行记录时幂等补跑。
 
 ### PR 审查产物卡片与纯文档快路径
 

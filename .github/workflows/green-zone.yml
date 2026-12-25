@@ -6,7 +6,7 @@ on:
   schedule:
     - cron: '3-59/5 * * * *'
   workflow_run:
-    workflows: ['Push on main']
+    workflows: ['CodeQL']
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -27,6 +27,31 @@ concurrency:
 
 jobs:
   green-zone:
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.pr_number != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Classify pull request risk zone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/pulls/$PR_NUMBER" > /tmp/pr.json
+          BASE_REF=$(node -e 'const p=require("/tmp/pr.json"); console.log(p.base.ref)');
+          gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --jq '.[].filename' | node -e 'let s=""; process.stdin.on("data", c => s += c); process.stdin.on("end", () => { require("fs").writeFileSync("/tmp/pr-files.json", JSON.stringify(s.split(/\r?\n/).filter(Boolean))); });'
+          git fetch --no-tags --quiet origin "$BASE_REF"
+          git show "origin/$BASE_REF:scripts/green-zone.ts" > scripts/green-zone.ts
+          node scripts/green-zone.ts /tmp/pr-files.json --explain
+
+  auto-merge:
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.pr_number != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -74,7 +99,7 @@ jobs:
           node scripts/green-zone.ts /tmp/pr-files.json > /tmp/decision.json
           node -e 'const d = require("/tmp/decision.json"); console.log(d.reason); for (const p of d.redLinePaths) console.log("  red-line:", p); require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `eligible=${d.eligible}\n`);'
 
-      - name: Gate and enable auto-merge for green-zone PR
+      - name: Gate and squash merge green-zone PR
         if: steps.classify.outputs.pr_state == 'open' && steps.classify.outputs.eligible == 'true' && steps.classify.outputs.pr_draft == 'false' && steps.classify.outputs.base_ref == 'main' && steps.classify.outputs.head_repo == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,28 +145,39 @@ jobs:
               fi
               merge_state=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.mergeable_state')
               if [ "$merge_state" = "behind" ]; then
-                echo "Branch is behind main; updating branch so required strict checks run on latest main"
-                gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/update-branch" -f expected_head_sha="$HEAD_SHA" >/dev/null || true
-                approve_deadline=$(( $(date +%s) + 30 ))
-                current_sha=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.head.sha')
-                while [ "$(date +%s)" -lt "$approve_deadline" ]; do
-                  for wf in check.yml e2e-agent.yml green-zone.yml; do
-                    ids=$(gh api "repos/$REPO/actions/workflows/$wf/runs?event=pull_request&status=action_required&per_page=20" \
-                      | jq -r --arg sha "$current_sha" --arg repo "$REPO" '.workflow_runs[]? | select((.head_sha == $sha) and (.head_repository.full_name == $repo) and (.actor.login == "github-actions[bot]")) | .id')
-                    for id in $ids; do
-                      gh api -X POST "repos/$REPO/actions/runs/$id/approve" >/dev/null 2>&1 || true
-                    done
-                  done
-                  sleep 5
-                done
-                exit 0
+                break
               fi
-              gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --auto
-              echo "Auto-merge enabled for green-zone PR #$PR_NUMBER."
+              if ! merge_resp=$(gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/merge" -f merge_method=squash -f sha="$HEAD_SHA" 2>/tmp/merge-err.txt); then
+                cat /tmp/merge-err.txt
+                merge_state=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.mergeable_state')
+                if [ "$merge_state" = "behind" ]; then
+                  break
+                fi
+                exit 1
+              fi
+              merge_sha=$(printf '%s' "$merge_resp" | jq -r '.sha')
+              echo "Merged green-zone PR #$PR_NUMBER into main as $merge_sha; dispatching main gates"
+              gh workflow run check.yml --repo "$REPO" --ref main -f target_sha="$merge_sha"
+              gh workflow run e2e-agent.yml --repo "$REPO" --ref main -f target_sha="$merge_sha"
               exit 0
             fi
             sleep 15
           done
+          echo "Branch is behind main; updating branch so required strict checks run on latest main"
+          gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/update-branch" -f expected_head_sha="$HEAD_SHA" >/dev/null || true
+          approve_deadline=$(( $(date +%s) + 30 ))
+          while [ "$(date +%s)" -lt "$approve_deadline" ]; do
+            current_sha=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.head.sha')
+            for wf in check.yml e2e-agent.yml green-zone.yml; do
+              ids=$(gh api "repos/$REPO/actions/workflows/$wf/runs?event=pull_request&status=action_required&per_page=20" \
+                | jq -r --arg sha "$current_sha" --arg repo "$REPO" '.workflow_runs[]? | select((.head_sha == $sha) and (.head_repository.full_name == $repo) and (.actor.login == "github-actions[bot]")) | .id')
+              for id in $ids; do
+                gh api -X POST "repos/$REPO/actions/runs/$id/approve" >/dev/null 2>&1 || true
+              done
+            done
+            sleep 5
+          done
+          exit 0
 
   main-gate:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.pr_number == '') }}
