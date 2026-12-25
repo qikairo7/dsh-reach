@@ -555,11 +555,15 @@ async function runSharded(
     if (shardDirs.length === 1) {
       targetMerged = shardDirs[0] ?? mergedDir;
     } else {
-      const mergeCode = await runChild(
-        pnpm.command,
-        [...pnpm.prefix, 'exec', 'e2e', 'merge-reports', ...shardDirs, '--output', mergedDir, '--reporter', 'junit'],
-        process.env,
-      );
+      let mergeCode = 1;
+      for (let attempt = 0; attempt < (process.platform === 'win32' ? 3 : 1); attempt += 1) {
+        mergeCode = await runChild(
+          pnpm.command,
+          [...pnpm.prefix, 'exec', 'e2e', 'merge-reports', ...shardDirs, '--output', mergedDir, '--reporter', 'junit'],
+          process.env,
+        );
+        if (mergeCode === 0 || existsSync(join(mergedDir, 'report.json'))) break;
+      }
       if (mergeCode === 2 || !existsSync(join(mergedDir, 'report.json'))) {
         console.error(`e2e merge-reports failed with exit code ${mergeCode}`);
         if (exitCode === 0) return mergeCode === 0 ? 1 : mergeCode;
