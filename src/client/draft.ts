@@ -28,8 +28,11 @@ export type KeyPlan = { writes: KeyPlanWrite[]; clears: string[] };
 
 export type CredentialStatus = Record<string, { configured?: unknown }>;
 
+const keyRefsCache = new Map<string, readonly string[]>();
+
 export interface Draft {
   subscribe(listener: (field?: string) => void): () => void;
+  beginRender(): void;
   snapshot(): SettingsSnapshot;
   field(key: string): DraftField;
   shell(): DraftShell;
@@ -86,10 +89,15 @@ export const VERIFY_REASON_KEYS: readonly string[] = [
   'verifyReasonProbePausedLocally',
 ];
 
-export const keyRefsFor = (reference: string): string[] => {
+export const keyRefsFor = (reference: string): readonly string[] => {
   const base = reference.trim();
   if (credentialReferenceKind(base) !== 'valid') return [];
-  return [base, ...Array.from({ length: MAX_KEY_REFS - 1 }, (_, index) => `${base}_${index + 2}`)];
+  const cached = keyRefsCache.get(base);
+  if (cached !== undefined) return cached;
+  const refs = Object.freeze([base, ...Array.from({ length: MAX_KEY_REFS - 1 }, (_, index) => `${base}_${index + 2}`)]);
+  if (keyRefsCache.size >= 128) keyRefsCache.delete(keyRefsCache.keys().next().value!);
+  keyRefsCache.set(base, refs);
+  return refs;
 };
 
 export function serverReason(data: { code?: unknown; message?: unknown } | null) {
@@ -162,6 +170,11 @@ export function createDraft(scope: ConfigForm) {
   const staged = new Map<string, unknown>();
   const keyEdits = new Map<string, KeyEdit>();
   const listeners = new Set<(field?: string) => void>();
+  let snapshot = scope.getSnapshot();
+  let snapshotRevision = snapshot.revision;
+  let snapshotValue = snapshot.value;
+  const fieldCache = new Map<string, DraftField>();
+  const keyStateCache = new Map<string, KeyState>();
   let baselineRevision: number | undefined;
   let credentialBaseline: Map<string, boolean> | undefined;
   let saving = false;
@@ -176,15 +189,27 @@ export function createDraft(scope: ConfigForm) {
         listeners.delete(listener);
       };
     },
+    beginRender() {
+      const next = scope.getSnapshot();
+      snapshot = next;
+      if (next.revision !== snapshotRevision || next.value !== snapshotValue) {
+        snapshotRevision = next.revision;
+        snapshotValue = next.value;
+        fieldCache.clear();
+        keyStateCache.clear();
+      }
+    },
     snapshot() {
-      return scope.getSnapshot();
+      return snapshot;
     },
     field(key: string) {
+      const cached = fieldCache.get(key);
+      if (cached !== undefined) return cached;
       const row = rowOf(key);
-      const stored = formatField(row, scope.getSnapshot().value?.[key]);
+      const stored = formatField(row, snapshot.value?.[key]);
       if (!staged.has(key)) {
         const storedPlan = CREDENTIAL_REF_FIELDS.has(key) ? planField(row, stored) : undefined;
-        return {
+        const field = {
           value: stored,
           draft: false,
           invalid: storedPlan?.kind === 'invalid',
@@ -192,10 +217,12 @@ export function createDraft(scope: ConfigForm) {
           unknown: [],
           stored,
         };
+        fieldCache.set(key, field);
+        return field;
       }
       const value = staged.get(key);
       const planned = planField(row, value);
-      return {
+      const field = {
         value,
         draft: true,
         invalid: planned.kind === 'invalid',
@@ -203,9 +230,10 @@ export function createDraft(scope: ConfigForm) {
         unknown: planned.unknown ?? [],
         stored,
       };
+      fieldCache.set(key, field);
+      return field;
     },
     shell() {
-      const snapshot = scope.getSnapshot();
       let invalid = false;
       for (const [key, value] of staged) {
         if (planField(rowOf(key), value).kind === 'invalid') invalid = true;
@@ -225,29 +253,38 @@ export function createDraft(scope: ConfigForm) {
       return saveFailureKind;
     },
     edit(key: string, value: unknown) {
-      baselineRevision ??= scope.getSnapshot().revision;
+      this.beginRender();
+      baselineRevision ??= snapshot.revision;
       staged.set(key, value);
+      fieldCache.delete(key);
       saveFailureKind = null;
       announce(key);
     },
     keyState(ref: string): KeyState {
+      const cached = keyStateCache.get(ref);
+      if (cached !== undefined) return cached;
       const edit = keyEdits.get(ref);
       const text = edit?.clear === true ? '' : String(edit?.text ?? '');
-      return { text, draft: edit !== undefined, clear: edit?.clear === true, invalid: splitKeyInput(text).length > 1 };
+      const state = { text, draft: edit !== undefined, clear: edit?.clear === true, invalid: splitKeyInput(text).length > 1 };
+      keyStateCache.set(ref, state);
+      return state;
     },
     keyEdit(ref: string, text: string) {
       if (text === '') keyEdits.delete(ref);
       else keyEdits.set(ref, { text });
+      keyStateCache.delete(ref);
       saveFailureKind = null;
       announce(ref);
     },
     keyClear(ref: string) {
       keyEdits.set(ref, { clear: true });
+      keyStateCache.delete(ref);
       saveFailureKind = null;
       announce(ref);
     },
     keyDrop(ref: string) {
       if (!keyEdits.delete(ref)) return;
+      keyStateCache.delete(ref);
       announce(ref);
     },
     keyPlan(): KeyPlan {
@@ -291,6 +328,7 @@ export function createDraft(scope: ConfigForm) {
     },
     undo(key: string) {
       if (!staged.delete(key)) return;
+      fieldCache.delete(key);
       if (staged.size === 0) baselineRevision = undefined;
       if (saveFailureKind !== 'credentials') saveFailureKind = null;
       announce(key);
@@ -299,11 +337,14 @@ export function createDraft(scope: ConfigForm) {
       if (staged.size === 0 && keyEdits.size === 0 && saveFailureKind === null) return;
       staged.clear();
       keyEdits.clear();
+      fieldCache.clear();
+      keyStateCache.clear();
       baselineRevision = undefined;
       saveFailureKind = null;
       announce();
     },
     async save() {
+      this.beginRender();
       const shell = this.shell();
       if (saving || !shell.available || !shell.writable || shell.invalid) return 'blocked';
       const committed = new Map(staged);
@@ -323,15 +364,20 @@ export function createDraft(scope: ConfigForm) {
       announce();
       try {
         const accepted = await scope.mutate(operations, baselineRevision);
+        this.beginRender();
         if (accepted === true) {
-          const revision = scope.getSnapshot().revision;
+          const revision = snapshot.revision;
           for (const [key, value] of committed) {
-            if (staged.get(key) === value) staged.delete(key);
+            if (staged.get(key) === value) {
+              staged.delete(key);
+              fieldCache.delete(key);
+            }
           }
           baselineRevision = staged.size === 0 ? undefined : revision;
           return 'saved';
         } else {
-          const revision = scope.getSnapshot().revision;
+          this.beginRender();
+          const revision = snapshot.revision;
           saveFailureKind = baselineRevision !== undefined && revision !== baselineRevision ? 'conflict' : 'refused';
           baselineRevision = revision;
           return 'refused';
@@ -361,9 +407,9 @@ export async function readCredentialStatus(ctx: PluginCtx, draft: Draft) {
   const refs = BACKENDS.flatMap((backend) => keyRefsFor(referenceOf(backend, draft)));
   const status: CredentialStatus = {};
   let failed = false;
-  for (let i = 0; i < refs.length; i += 60) {
-    const batch = refs.slice(i, i + 60);
-    const batchResult = await safeCall(() => ctx.remote.credentials.describe(batch));
+  const batches = Array.from({ length: Math.ceil(refs.length / 60) }, (_, index) => refs.slice(index * 60, index * 60 + 60));
+  const results = await Promise.all(batches.map((batch) => safeCall(() => ctx.remote.credentials.describe(batch))));
+  for (const batchResult of results) {
     if (isOk(batchResult)) Object.assign(status, batchResult.value ?? {});
     else failed = true;
   }

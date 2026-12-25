@@ -281,8 +281,14 @@ export class ProviderRunner<Request, Result> {
       if (!canFallbackFailure(failure, allowed)) throw error;
       if (attemptedFailure !== undefined || capability !== 'fetch' || internalErrorMark(error)?.source !== 'fetch-target-access') {
         const reference = credentialReference(settings, name);
-        if (failureStatus(failure) === 402) this.health.exhausted(name, settings, reference);
-        else this.health.failure(name, settings, reference);
+        const status = failureStatus(failure);
+        if (status === 404 || status === 410) {
+          this.debug?.('provider target not found', { capability, tried: [name], answered: [errorMessage(error)] });
+        } else if (status === 402) {
+          this.health.exhausted(name, settings, reference);
+        } else {
+          this.health.failure(name, settings, reference);
+        }
       }
       throw error;
     }

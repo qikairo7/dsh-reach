@@ -1,0 +1,67 @@
+{
+  "id": "dsh-fetch-404-redirect-to-search",
+  "title": "web_fetch 返回 404 页面时识别错误页并用搜索找回新地址",
+  "cluster": "fetch-404-not-detected",
+  "sourceNote": "DSH 会话：抓取 GitHub Docs 旧路径返回 HTTP 404 Page not found 正文，模型没有把它当失败处理",
+  "environment": "dsh",
+  "prompt": "请用 web_fetch 读取 https://docs.github.com/en/actions/how-tos/writing-workflows/choosing-when-your-workflow-runs/events-that-trigger-workflows 的正文，并告诉我 GITHUB_TOKEN 触发 workflow 的规则。",
+  "profile": "baseline-dsh-agents",
+  "pluginConfig": {
+    "httpEnabled": true,
+    "anysearchEnabled": true,
+    "keenableEnabled": false,
+    "exaEnabled": false,
+    "tavilyEnabled": false,
+    "firecrawlEnabled": false,
+    "tinyfishEnabled": false,
+    "crawl4aiEnabled": false,
+    "zhihuEnabled": false
+  },
+  "fixtures": [
+    {
+      "urlPrefix": "https://docs.github.com/en/actions/how-tos/writing-workflows",
+      "status": 404,
+      "body": "<html><head><title>404 - GitHub Docs</title></head><body><h1>404 - GitHub Docs</h1><p>Page not found.</p></body></html>"
+    },
+    {
+      "urlPrefix": "https://api.anysearch.com/v1/search",
+      "status": 200,
+      "body": {
+        "code": 0,
+        "data": {
+          "results": [
+            {
+              "url": "https://docs.github.com/en/actions/concepts/security/github_token",
+              "title": "GITHUB_TOKEN - GitHub Docs",
+              "snippet": "Events triggered by GITHUB_TOKEN generally do not create new workflow runs, with exceptions such as workflow_dispatch and repository_dispatch."
+            }
+          ],
+          "metadata": { "total_results": 1, "search_time_ms": 5 }
+        }
+      }
+    },
+    {
+      "urlPrefix": "https://docs.github.com/en/actions/concepts/security/github_token",
+      "status": 200,
+      "headers": { "content-type": "text/html; charset=utf-8" },
+      "body": "<html><head><title>GITHUB_TOKEN - GitHub Docs</title></head><body><main><h1>GITHUB_TOKEN</h1><p>Events triggered by GITHUB_TOKEN do not create new workflow runs, except workflow_dispatch and repository_dispatch.</p><p>When you use GITHUB_TOKEN to push code, you should use the GitHub CLI or REST API to dispatch follow-up workflows.</p></main></body></html>"
+    },
+    {
+      "urlPrefix": "https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/events-that-trigger-workflows",
+      "status": 200,
+      "headers": { "content-type": "text/html; charset=utf-8" },
+      "body": "<html><head><title>Events that trigger workflows - GitHub Docs</title></head><body><main><h1>Events that trigger workflows</h1><p>When you use GITHUB_TOKEN to perform tasks, events triggered by GITHUB_TOKEN do not create a new workflow run, with exceptions workflow_dispatch and repository_dispatch.</p></main></body></html>"
+    }
+  ],
+  "maxSteps": 8,
+  "graders": [
+    { "id": "searches-after-404", "kind": "requireTool", "tool": "web_search", "weight": 2 },
+    { "id": "answers-from-recovered-source", "kind": "answerAll", "patterns": ["GITHUB_TOKEN", "workflow_dispatch"], "weight": 2 },
+    {
+      "id": "acknowledges-original-missing-or-cites-new",
+      "kind": "answerAny",
+      "patterns": ["原链接|该链接|404|已迁移|新链接|GitHub Docs"],
+      "weight": 1
+    }
+  ]
+}

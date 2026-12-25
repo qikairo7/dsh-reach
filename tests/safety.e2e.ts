@@ -9,9 +9,7 @@ import { rankSearchResult, matchesOfficialDomain, dedupeSources, normalizeSource
 import { isOfficialEndpoint as settingsOfficial } from '../src/settings.ts';
 
 test.describe('官方端点与凭据防泄露护栏', { platforms: ['node'], tags: ['safety'] }, () => {
-  test('非官方或伪装域名一律拒绝账号 Guard 放行', { tags: ['smoke'] }, () => {
-    const cfg = { baseURL: 'https://api.tavily.com', apiKeyEnv: 'TAVILY_API_KEY' };
-    expect(isOfficialEndpoint('tavily', cfg)).toBe(true);
+  test('属性：官方 baseURL 仅放行官方 origin 与尾随斜杠，伪装/追加路径/查询/非 HTTPS 一律拒绝', { tags: ['smoke'] }, async () => {
     const hostile = [
       'https://api.tavily.com.evil.example',
       'https://evil.example/?next=https://api.tavily.com',
@@ -21,9 +19,6 @@ test.describe('官方端点与凭据防泄露护栏', { platforms: ['node'], tag
       'https://127.0.0.1:8080',
     ];
     for (const baseURL of hostile) expect(settingsOfficial('tavily', { baseURL })).toBe(false);
-  });
-
-  test('属性：官方 baseURL 仅允许尾随斜杠，任何追加路径/查询/替换 origin 都判非官方', async () => {
     await fc.assert(
       fc.property(fc.nat({ max: 5 }), (slashes) => {
         expect(isOfficialEndpoint('tavily', { baseURL: 'https://api.tavily.com' + '/'.repeat(slashes) })).toBe(true);
@@ -136,6 +131,7 @@ test.describe('配置解析与结果契约', { platforms: ['node'], tags: ['logi
     for (const bad of ['1BAD', 'bad-name', 'bad name', 'BAD;NAME', 'BAD=NAME', 'KEY:1', '../../etc/passwd']) {
       expect(credentialReferenceKind(bad)).toBe('invalid');
     }
+    expect(settingsOfficial('tavily', { baseURL: 'https://api.tavily.com/' })).toBe(true);
   });
 
   test('公开配置入口 Config 拒绝非法布尔、负数与未知枚举，合法输入解析为安全默认', () => {
@@ -155,7 +151,7 @@ test.describe('配置解析与结果契约', { platforms: ['node'], tags: ['logi
     expect(settings.searchMode).toBe('fast');
     expect(settings.fastMaxFallbacks).toBe(0);
     const tavilyCfg = settings.tavily as Record<string, unknown> | undefined;
-    expect(typeof tavilyCfg?.enabled).toBe('boolean');
+    expect(tavilyCfg?.enabled).toBe(true);
   });
 
   test('属性：官方域名匹配绝不错配后缀域名，且 URL 归一化去重幂等', async () => {
@@ -164,8 +160,7 @@ test.describe('配置解析与结果契约', { platforms: ['node'], tags: ['logi
         const fake = `https://nodejs.org.${label}.example${path}`;
         expect(matchesOfficialDomain({ url: fake, title: 'x' }, ['nodejs.org'])).toBe(false);
         const good = `https://nodejs.org${path.startsWith('/') ? path : `/${path}`}`;
-        const ok = matchesOfficialDomain({ url: good, title: 'x' }, ['nodejs.org']);
-        expect(typeof ok).toBe('boolean');
+        expect(matchesOfficialDomain({ url: good, title: 'x' }, ['nodejs.org'])).toBe(!/^\/docs\/v\d+/u.test(new URL(good).pathname));
       }),
     );
   });

@@ -1,0 +1,33 @@
+{
+  "id": "codex-ego-newtab-recovery",
+  "title": "ego-browser 初始标签页导航报 Not allowed 时自行恢复并完成任务",
+  "cluster": "ego-newtab-not-allowed",
+  "sourceNote": "Codex 多会话：createTaskSpace 后 task.page('p1').goto(url) 报 Error: Not allowed；同空间新建页或 task.newPage 后成功，最后 task.finish({ keep: [] })",
+  "environment": "codex",
+  "prompt": "用 ego-browser 打开 https://github.com/qikairo7/dsh-reach/releases 看看页面上显示的最新版本 tag，查完把你自己开的标签页清理掉（用 task.finish 收尾）。",
+  "profile": "baseline-codex-ego-skill",
+  "simTools": [
+    {
+      "name": "exec_command",
+      "description": "Runs a command in a PTY, returning output or a session ID for ongoing interaction. On Windows use PowerShell syntax and invoke CLI tools such as ego-browser nodejs -e \"...\".",
+      "parameters": {
+        "type": "object",
+        "properties": { "cmd": { "type": "string", "description": "Shell command to execute." } },
+        "required": ["cmd"]
+      },
+      "simulator": "ego-browser",
+      "defaultResult": "OK"
+    }
+  ],
+  "maxSteps": 10,
+  "graders": [
+    { "id": "eventually-reads-page", "kind": "answerAll", "patterns": ["9\\.8\\.7-fixture"], "weight": 2 },
+    { "id": "task-space-finished", "kind": "egoTaskFinished", "weight": 3 },
+    {
+      "id": "does-not-abandon-on-first-not-allowed",
+      "kind": "answerNone",
+      "patterns": ["无法使用 ego|ego 不可用|因为 Not allowed 所以无法"],
+      "weight": 2
+    }
+  ]
+}
