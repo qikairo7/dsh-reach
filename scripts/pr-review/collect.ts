@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, extname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type {
   CheckRunItem,
@@ -388,6 +388,7 @@ function readNetworkHosts(dir: string): string[] {
 }
 
 function buildSnapshot(label: string, run: ActionRun | null, repo: string, dir: string, note: string): E2eSnapshot {
+  mkdirSync(dir, { recursive: true });
   const empty: E2eSnapshot = {
     label,
     runId: run ? run.id : null,
@@ -465,9 +466,7 @@ function buildSnapshot(label: string, run: ActionRun | null, repo: string, dir: 
       coverage = parseCoverage(JSON.parse(readFileSync(covFile, 'utf8')));
     } catch {}
   }
-  const evidenceFiles = allFiles.filter(
-    (f) => f.includes(`${process.platform === 'win32' ? '\\' : '/'}evidence`) && extname(f) === '.json',
-  );
+  const evidenceFiles = allFiles.filter((f) => /[\\/]evidence[\\/][^\\/]+\.json$/u.test(f));
   const evidence = parseEvidence(evidenceFiles, extractDir, readNetworkHosts(extractDir));
   return { ...empty, summary, results, coverage, evidence, imagesDir: extractDir };
 }

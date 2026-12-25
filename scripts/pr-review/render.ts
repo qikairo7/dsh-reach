@@ -172,7 +172,7 @@ function transitionRows(head: E2eSnapshot, main: E2eSnapshot): string {
     group('修复（未通过 → 通过）', fixed, 'green'),
     group('回归（通过 → 未通过）', regressed, 'red'),
     group('本次新增执行的用例', added, ''),
-    group('本次未执行但基线执行过的用例', removed, ''),
+    group('本次未选中执行（基线执行过）', removed, ''),
   ];
   const combined = parts.filter(Boolean).join('');
   if (combined) return combined;
