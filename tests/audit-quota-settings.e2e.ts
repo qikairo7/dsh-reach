@@ -54,7 +54,7 @@ test.describe('配额共享账本审计', { platforms: ['node'], tags: ['audit-q
   });
 
   test('共享池被另一凭据消耗压低后，本凭据滞后高值与跨凭据缓存都不抬高共享可用额度', async () => {
-    const now = Date.UTC(2026, 11, 26, 4, 0, 0);
+    const now = Date.UTC(2020, 0, 26, 4, 0, 0);
     const keyA = 'audit-quota-shared-key-a';
     const keyB = 'audit-quota-shared-key-b';
     const identityA = quotaIdentityFor('zhihu', 'https://developer.zhihu.com', keyA);
@@ -75,7 +75,7 @@ test.describe('配额共享账本审计', { platforms: ['node'], tags: ['audit-q
   });
 
   test('共享池低水位不吞掉更低的单凭据余额，也不跨 period、bucket 或不同 baseURL 串账', async () => {
-    const now = Date.UTC(2026, 11, 27, 4, 0, 0);
+    const now = Date.UTC(2020, 0, 27, 4, 0, 0);
     const keyA = 'audit-quota-isolation-key-a';
     const keyB = 'audit-quota-isolation-key-b';
     const identityA = quotaIdentityFor('zhihu', 'https://developer.zhihu.com', keyA);
