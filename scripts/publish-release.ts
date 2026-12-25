@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import semver from 'semver';
 
 import { analyzeRange, hasFeature, hasUserVisible, parseStableTag, plannedPackageVersion } from './release-notes.ts';
+import { repositoryReadmeVersionProblems } from './check-standards.ts';
 
 const NPM_REGISTRY = 'https://registry.npmjs.org';
 const NPM_METADATA_IGNORED_FIELDS = new Set([
@@ -33,6 +34,7 @@ const SCRIPT_PATH = 'scripts/publish-release.ts';
 const USAGE = [
   `usage: ${NODE_COMMAND} ${SCRIPT_PATH} tag <tag> <sha>`,
   `       ${NODE_COMMAND} ${SCRIPT_PATH} release <tag> <notes-file> <asset>...`,
+  `       ${NODE_COMMAND} ${SCRIPT_PATH} prepare-version <version>`,
   `       ${NODE_COMMAND} ${SCRIPT_PATH} plan <latest|tag|-> <sha> <schedule|workflow_dispatch|push> <publish:true|false> [verify_only:true|false]`,
   `       ${NODE_COMMAND} ${SCRIPT_PATH} preflight <prevTag|-> <sha> <version> <outputDir> <tarball>`,
   `       ${NODE_COMMAND} ${SCRIPT_PATH} auth-check`,
@@ -578,6 +580,28 @@ function tagTargetOrNull(cwd: string, sha: string): string | null {
 
 export function planRelease(prevArg: string, sha: string, eventName: string, publishInput: unknown, cwd = process.cwd()): ReleasePlan {
   return planReleaseInternal(prevArg, sha, eventName, publishInput, cwd);
+}
+
+export function prepareReleaseVersion(version: string, cwd = process.cwd()): void {
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version) || !semver.valid(version)) {
+    throw new Error(`非法的发布版本号：${version}`);
+  }
+  const manifestPath = join(cwd, 'package.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+  manifest.version = version;
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+
+  const updateReadme = (fileName: string, pattern: RegExp, label: string): void => {
+    const filePath = join(cwd, fileName);
+    const content = readFileSync(filePath, 'utf8');
+    if (!pattern.test(content)) throw new Error(`${fileName} 未声明当前版本行`);
+    writeFileSync(filePath, content.replace(pattern, `${label}v${version}`), 'utf8');
+  };
+  updateReadme('README.md', /当前版本[:：]\s*v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u, '当前版本：');
+  updateReadme('README.en.md', /Current version:\s*v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u, 'Current version: ');
+
+  const problems = repositoryReadmeVersionProblems(cwd);
+  if (problems.length > 0) throw new Error(`发布版本同步后校验失败：${problems.join('；')}`);
 }
 
 export function expectedReleaseAssets(packageName: string, version: string): string[] {
@@ -1317,6 +1341,10 @@ async function main(argv: readonly string[]): Promise<void> {
     const [tag, notesFile, ...assets] = rest;
     if (tag === undefined || notesFile === undefined) throw new Error(USAGE);
     upsertRelease(tag, notesFile, assets);
+    return;
+  }
+  if (mode === 'prepare-version' && rest.length === 1 && rest[0] !== undefined) {
+    prepareReleaseVersion(rest[0]);
     return;
   }
   if (mode === 'plan' && (rest.length === 4 || rest.length === 5)) {
