@@ -33,21 +33,58 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         shell: bash
-      - name: Run pnpm check
-        run: pnpm check
+      - name: Fast typecheck gate
+        run: pnpm check:types
         shell: bash
+      - name: Run parallel quality checks
+        shell: bash
+        run: |
+          set -u
+          run_lane() {
+            local label="$1"
+            shift
+            local log="${RUNNER_TEMP}/${label}.log"
+            if "$@" >"$log" 2>&1; then
+              printf 'PASS %s\n' "$label"
+              return 0
+            fi
+            printf 'FAIL %s\n' "$label"
+            cat "$log"
+            return 1
+          }
+          run_lane types-tests pnpm check:types:tests &
+          p1=$!
+          run_lane build-dshq bash -c 'pnpm build && pnpm check:dshq' &
+          p2=$!
+          run_lane standards-lint bash -c 'pnpm check:standards && pnpm exec oxlint --deny-warnings' &
+          p3=$!
+          run_lane format-comments bash -c 'pnpm exec prettier --check . && pnpm check:comments' &
+          p4=$!
+          status=0
+          for pid in "$p1" "$p2" "$p3" "$p4"; do
+            if ! wait "$pid"; then status=1; fi
+          done
+          exit "$status"
+      - name: Cache AEL binary
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.cache/ael
+          key: ael-0.3.0-x86_64-linux-gnu-v1
       - name: Install AEL 0.3.0
         shell: bash
         run: |
           set -euo pipefail
-          AEL_HOME="${RUNNER_TEMP}/ael"
-          mkdir -p "$AEL_HOME"
-          curl -fsSL -o "$AEL_HOME/ael-x86_64-unknown-linux-gnu.tar.gz" \
-            https://github.com/0xff-ai/ael/releases/download/v0.3.0/ael-x86_64-unknown-linux-gnu.tar.gz
-          echo "77fb50379f891f3ae3923cd16dbd9d64b5da8dfcbc3b19fc58583ac9240c4b4c  $AEL_HOME/ael-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c -
-          tar -xzf "$AEL_HOME/ael-x86_64-unknown-linux-gnu.tar.gz" -C "$AEL_HOME"
-          echo "$AEL_HOME" >> "$GITHUB_PATH"
-          "$AEL_HOME/ael" --version
+          AEL_CACHE="${HOME}/.cache/ael"
+          mkdir -p "$AEL_CACHE"
+          if [ ! -x "$AEL_CACHE/ael" ]; then
+            curl -fsSL -o "$AEL_CACHE/ael-x86_64-unknown-linux-gnu.tar.gz" \
+              https://github.com/0xff-ai/ael/releases/download/v0.3.0/ael-x86_64-unknown-linux-gnu.tar.gz
+            echo "77fb50379f891f3ae3923cd16dbd9d64b5da8dfcbc3b19fc58583ac9240c4b4c  $AEL_CACHE/ael-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c -
+            tar -xzf "$AEL_CACHE/ael-x86_64-unknown-linux-gnu.tar.gz" -C "$AEL_CACHE"
+            rm -f "$AEL_CACHE/ael-x86_64-unknown-linux-gnu.tar.gz"
+          fi
+          echo "$AEL_CACHE" >> "$GITHUB_PATH"
+          "$AEL_CACHE/ael" --version
       - name: Check AEL contracts
         shell: bash
         run: ael check --allow-spec-edit
