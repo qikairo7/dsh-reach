@@ -29,13 +29,12 @@ jobs:
           ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
         with:
           version: 11.28.5
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24.22.3
-          cache: pnpm
+          runtime: node@24.22.3
+          cache: true
+          install: false
       - run: pnpm install --frozen-lockfile
       - name: Decide whether desktop E2E setup is needed
         id: plan
