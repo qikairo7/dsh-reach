@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
   copyFile,
   cp,
@@ -580,7 +580,19 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
     }
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGKILL');
+      if (process.platform === 'win32' && child.pid !== undefined) {
+        const cleanup = spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 15_000,
+        });
+        if (cleanup.error !== undefined || cleanup.status !== 0) {
+          err.push(`PROCESS_CLEANUP_TIMEOUT ${cleanup.error?.message ?? `taskkill exit ${cleanup.status ?? -1}`}`);
+          child.kill('SIGKILL');
+        }
+      } else {
+        child.kill('SIGKILL');
+      }
     }, timeoutMs);
     const done = (code: number) => {
       clearTimeout(timer);
@@ -660,24 +672,39 @@ export function portOpen(port: number): Promise<boolean> {
 
 export async function processStartedAt(pid: unknown): Promise<string | undefined> {
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) throw new Error('没有有效进程号');
-  try {
-    process.kill(pid, 0);
-  } catch (error) {
-    if (errorCode(error) === 'ESRCH') return undefined;
-    throw new Error('无法核实进程状态');
-  }
   const windows = process.platform === 'win32';
   const command = windows ? 'powershell.exe' : 'ps';
   const args = windows
-    ? ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`]
+    ? [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `$process = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop; if ($null -eq $process) { exit 0 }; $process.CreationDate.ToUniversalTime().Ticks`,
+      ]
     : ['-p', String(pid), '-o', 'lstart='];
   const env = windows ? systemEnv() : { ...systemEnv(), LC_ALL: 'C', LANG: 'C', TZ: 'UTC' };
   const result = await runCapture(command, args, { cwd: process.cwd(), env, timeoutMs: windows ? 15_000 : 5_000 });
+  if (windows && !result.timedOut && result.code === 0 && result.out.trim() === '') return undefined;
+  if (!windows) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (errorCode(error) === 'ESRCH') return undefined;
+      throw new Error('无法核实进程状态');
+    }
+  }
   const startedAt = result.out.trim().replace(/\s+/gu, ' ');
   if (result.timedOut || result.code !== 0 || startedAt === '') {
     throw new Error(`无法核实进程身份（${command} 退出码 ${result.code}）`);
   }
   return startedAt;
+}
+
+function killWindowsTree(pid: number): { killed: boolean; note: string } {
+  const args = ['/PID', String(pid), '/T', '/F'];
+  const result = spawnSync('taskkill.exe', args, { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+  if (result.error !== undefined) return { killed: false, note: `taskkill 失败：${errorMessage(result.error)}` };
+  return { killed: result.status === 0, note: `taskkill 退出码 ${result.status ?? -1}` };
 }
 
 export async function stopProcess(pid: unknown, expectedStartedAt: string): Promise<{ stopped: boolean; note: string }> {
@@ -691,6 +718,7 @@ export async function stopProcess(pid: unknown, expectedStartedAt: string): Prom
   ) {
     return { stopped: false, note: '缺少可核实的进程启动时间，拒绝发送信号' };
   }
+  const windows = process.platform === 'win32';
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let current;
     try {
@@ -704,23 +732,44 @@ export async function stopProcess(pid: unknown, expectedStartedAt: string): Prom
         ? { stopped: false, note: '进程启动时间不符，拒绝发送信号' }
         : { stopped: true, note: '原进程已退出，进程号已被复用' };
     }
-    const signal = attempt === 0 ? 'SIGTERM' : 'SIGKILL';
-    try {
-      process.kill(pid, signal);
-    } catch {
-      return { stopped: false, note: `发不出 ${signal}` };
+    if (windows) {
+      const killed = killWindowsTree(pid);
+      if (!killed.killed) {
+        let after: string | undefined;
+        try {
+          after = await processStartedAt(pid);
+        } catch (error) {
+          return { stopped: false, note: errorMessage(error) };
+        }
+        if (after === undefined) return { stopped: true, note: '进程号已不存在' };
+        return { stopped: false, note: killed.note };
+      }
+    } else {
+      const signal = attempt === 0 ? 'SIGTERM' : 'SIGKILL';
+      try {
+        process.kill(pid, signal);
+      } catch {
+        return { stopped: false, note: `发不出 ${signal}` };
+      }
     }
     for (let wait = 0; wait < 40; wait += 1) {
-      try {
+      let current: boolean;
+      if (windows) {
+        try {
+          current = (await processStartedAt(pid)) !== undefined;
+        } catch (error) {
+          return { stopped: false, note: errorMessage(error) };
+        }
+      } else {
         try {
           process.kill(pid, 0);
+          current = true;
         } catch (error) {
-          if (errorCode(error) === 'ESRCH') return { stopped: true, note: '已停止' };
-          return { stopped: false, note: '无法核实进程状态' };
+          if (errorCode(error) === 'ESRCH') current = false;
+          else return { stopped: false, note: '无法核实进程状态' };
         }
-      } catch {
-        return { stopped: false, note: '无法核实进程状态' };
       }
+      if (!current) return { stopped: true, note: attempt === 0 ? '已停止' : '已强制停止' };
       await delay(200);
     }
   }
