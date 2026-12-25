@@ -51,6 +51,7 @@
     "locale/*.json",
     "assets/icon.png",
     "assets/wordmark*.png",
+    "assets/social-preview.png",
     "README.md",
     "README.en.md",
     "LICENSE",
