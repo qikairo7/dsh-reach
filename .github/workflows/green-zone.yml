@@ -4,7 +4,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '3-59/5 * * * *'
+  workflow_run:
+    workflows: ['Push on main']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -140,7 +144,7 @@ jobs:
           done
 
   main-gate:
-    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr_number == '') }}
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.pr_number == '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
