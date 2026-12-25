@@ -18,14 +18,55 @@ export function normalizeSourceUrl(url: string): string {
   }
 }
 
+function nonBlank(value: string | undefined): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+}
+
+function mergeSourceDetails(current: WebSearchSource, next: WebSearchSource): WebSearchSource {
+  const currentTitle = nonBlank(current.title);
+  const nextTitle = nonBlank(next.title);
+  const title = currentTitle === undefined && nextTitle !== undefined ? nextTitle : undefined;
+
+  const currentSummary = nonBlank(current.summary);
+  const nextSummary = nonBlank(next.summary);
+  const summary =
+    nextSummary !== undefined && (currentSummary === undefined || nextSummary.trim().length > currentSummary.trim().length)
+      ? nextSummary
+      : undefined;
+
+  const currentSnippet = nonBlank(current.snippet);
+  const nextSnippet = nonBlank(next.snippet);
+  const snippet =
+    nextSnippet !== undefined && (currentSnippet === undefined || nextSnippet.trim().length > currentSnippet.trim().length)
+      ? nextSnippet
+      : undefined;
+
+  const currentPublishedAt = nonBlank(current.publishedAt);
+  const nextPublishedAt = nonBlank(next.publishedAt);
+  const publishedAt = currentPublishedAt === undefined && nextPublishedAt !== undefined ? nextPublishedAt : undefined;
+
+  if (title === undefined && summary === undefined && snippet === undefined && publishedAt === undefined) return current;
+  return {
+    ...current,
+    ...(title === undefined ? {} : { title }),
+    ...(summary === undefined ? {} : { summary }),
+    ...(snippet === undefined ? {} : { snippet }),
+    ...(publishedAt === undefined ? {} : { publishedAt }),
+  };
+}
+
 export function dedupeSources(sources: readonly WebSearchSource[]): WebSearchSource[] {
-  const seen = new Set<string>();
+  const indexByUrl = new Map<string, number>();
   const kept: WebSearchSource[] = [];
   for (const source of sources) {
     const key = normalizeSourceUrl(source.url);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    kept.push(source);
+    const existingIndex = indexByUrl.get(key);
+    if (existingIndex === undefined) {
+      indexByUrl.set(key, kept.length);
+      kept.push(source);
+    } else {
+      kept[existingIndex] = mergeSourceDetails(kept[existingIndex], source);
+    }
   }
   return kept;
 }

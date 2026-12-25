@@ -37,6 +37,7 @@ interface QualityProvider {
 interface QualityRunner {
   candidates(capability: 'search', order?: string[]): string[];
   attempt(name: string, capability: 'search', request: QualitySearchRequest, signal?: AbortSignal): Promise<WebSearchResult>;
+  inspect(name: string, capability: 'search'): Promise<{ provider?: unknown; reason?: string }>;
   recordTrail(capability: 'search', tried: string[], answered: Array<string | undefined>): void;
 }
 
@@ -58,6 +59,7 @@ interface SupplementOptions {
   signal?: AbortSignal;
   settings: QualitySettings;
   providers: Record<string, QualityProvider>;
+  runner: QualityRunner;
   attempted?: Set<string>;
   onReadinessFailure?: () => void;
 }
@@ -109,6 +111,7 @@ async function searchOfficialDocs({
   signal,
   settings,
   providers,
+  runner,
   domains,
   tried,
   attempted,
@@ -127,6 +130,8 @@ async function searchOfficialDocs({
     return undefined;
   }
   if (supplementStopped(signal)) return undefined;
+  const inspection = await runner.inspect(entry.id, 'search');
+  if (inspection.provider === undefined) return undefined;
   let dispatched = false;
   try {
     const available = provider.available();
@@ -161,6 +166,7 @@ async function searchNewsSupplement({
   signal,
   settings,
   providers,
+  runner,
   tried,
   attempted,
   onReadinessFailure,
@@ -177,6 +183,8 @@ async function searchNewsSupplement({
     return undefined;
   }
   if (supplementStopped(signal)) return undefined;
+  const inspection = await runner.inspect(entry.id, 'search');
+  if (inspection.provider === undefined) return undefined;
   let dispatched = false;
   try {
     const available = provider.available();
@@ -281,6 +289,7 @@ export class QualityEngine {
         signal,
         settings,
         providers: this.providers,
+        runner: this.runner,
         domains: officialDomains,
         tried,
         attempted,
@@ -312,6 +321,7 @@ export class QualityEngine {
           signal,
           settings,
           providers: this.providers,
+          runner: this.runner,
           attempted,
           onReadinessFailure,
         });

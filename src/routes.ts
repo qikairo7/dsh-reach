@@ -21,11 +21,30 @@ const MAX_REQUEST_BODY_BYTES = 8_192;
 const RATE_LIMIT_PER_SECOND = 1;
 const RATE_LIMIT_BURST = 3;
 const QUOTA_CACHE_WINDOW_MS = 3_000;
+const QUOTA_BATCH_CONCURRENCY = 3;
 const CREDENTIAL_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(['tavily', 'firecrawl', 'tinyfish']);
 const HEALTH_PATH = '/dsh-reach/health';
 const QUOTAS_PATH = '/dsh-reach/quotas';
 
 type TokenBucket = () => boolean;
+
+interface ClosableRouteResponse extends RouteResponse {
+  readonly writableEnded?: boolean;
+  readonly destroyed?: boolean;
+  on?(event: string, listener: () => void): unknown;
+  off?(event: string, listener: () => void): unknown;
+  removeListener?(event: string, listener: () => void): unknown;
+}
+
+function sendJSONIfOpen(res: RouteResponse, status: number, value: unknown): void {
+  const candidate = res as ClosableRouteResponse;
+  if (candidate.writableEnded === true || candidate.destroyed === true) return;
+  try {
+    sendJSON(res, status, value);
+  } catch {
+    void 0;
+  }
+}
 
 function tokenBucket(now: () => number, perSecond = RATE_LIMIT_PER_SECOND, burst = RATE_LIMIT_BURST): TokenBucket {
   let tokens = burst;
@@ -315,45 +334,75 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
               }
               return;
             }
-            const values: Record<string, unknown> = {};
-            for (const providerId of providerIds) {
-              if (typeof providerId !== 'string') continue;
-              try {
-                const zhihuQuota = providerId === 'zhihu' || providerId === 'zhihu-site';
-                const config = providerSettings(settings(), providerId);
-                const credential = CREDENTIAL_QUOTA_PROVIDERS.has(providerId)
-                  ? await resolveKey(config?.apiKeyEnv as string | undefined)
-                  : undefined;
-                const networkMode = typeof config?.networkMode === 'string' ? config.networkMode : undefined;
-                const cacheId = quotaReadingCacheKey(
-                  providerId,
-                  typeof config?.baseURL === 'string' ? config.baseURL : '',
-                  credential,
-                  networkMode,
-                );
-                const cacheVersion = quotaCacheVersion(cacheId, now());
-                const cached = zhihuQuota ? undefined : shortLivedQuota(quotaReadings, cacheId, now());
-                if (cached !== undefined) {
-                  values[providerId] = cached;
-                  continue;
-                }
-                const reading = await fetchProviderQuota(providerId, { settings, resolveKey, providers, now });
-                const writeAt = now();
-                if (
-                  !zhihuQuota &&
-                  !(isRecord(reading) && reading.cached === true) &&
-                  cacheVersion === quotaCacheVersion(cacheId, writeAt)
-                ) {
-                  quotaReadings.set(cacheId, { reading, at: writeAt, version: cacheVersion });
-                }
-                values[providerId] = reading;
-              } catch (error) {
-                values[providerId] = failurePayload(error, { providerId });
-              }
+            const uniqueIds = [...new Set(providerIds.filter((id): id is string => typeof id === 'string'))];
+            const values: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+            const controller = new AbortController();
+            const closable = res as ClosableRouteResponse;
+            const onClose = () => {
+              if (closable.writableEnded !== true) controller.abort();
+            };
+            if (closable.writableEnded !== true) {
+              if (closable.destroyed === true) controller.abort();
+              else closable.on?.('close', onClose);
             }
-            sendJSON(res, 200, { ok: true, providers: values });
+            let cursor = 0;
+            const worker = async (): Promise<void> => {
+              while (!controller.signal.aborted) {
+                const providerId = uniqueIds[cursor];
+                cursor += 1;
+                if (providerId === undefined) return;
+                try {
+                  const zhihuQuota = providerId === 'zhihu' || providerId === 'zhihu-site';
+                  const config = providerSettings(settings(), providerId);
+                  const credential = CREDENTIAL_QUOTA_PROVIDERS.has(providerId)
+                    ? await resolveKey(config?.apiKeyEnv as string | undefined)
+                    : undefined;
+                  if (controller.signal.aborted) return;
+                  const networkMode = typeof config?.networkMode === 'string' ? config.networkMode : undefined;
+                  const cacheId = quotaReadingCacheKey(
+                    providerId,
+                    typeof config?.baseURL === 'string' ? config.baseURL : '',
+                    credential,
+                    networkMode,
+                  );
+                  const cacheVersion = quotaCacheVersion(cacheId, now());
+                  const cached = zhihuQuota ? undefined : shortLivedQuota(quotaReadings, cacheId, now());
+                  if (cached !== undefined) {
+                    values[providerId] = cached;
+                    continue;
+                  }
+                  const reading = await fetchProviderQuota(providerId, {
+                    settings,
+                    resolveKey,
+                    providers,
+                    now,
+                    signal: controller.signal,
+                  });
+                  const writeAt = now();
+                  if (
+                    !zhihuQuota &&
+                    !(isRecord(reading) && reading.cached === true) &&
+                    cacheVersion === quotaCacheVersion(cacheId, writeAt)
+                  ) {
+                    quotaReadings.set(cacheId, { reading, at: writeAt, version: cacheVersion });
+                  }
+                  values[providerId] = reading;
+                } catch (error) {
+                  if (controller.signal.aborted) return;
+                  values[providerId] = failurePayload(error, { providerId });
+                }
+              }
+            };
+            try {
+              await Promise.all(Array.from({ length: Math.min(QUOTA_BATCH_CONCURRENCY, uniqueIds.length) }, () => worker()));
+            } finally {
+              if (closable.off) closable.off('close', onClose);
+              else closable.removeListener?.('close', onClose);
+            }
+            if (controller.signal.aborted) return;
+            sendJSONIfOpen(res, 200, { ok: true, providers: values });
           } catch (error) {
-            sendJSON(res, 200, failurePayload(error));
+            sendJSONIfOpen(res, 200, failurePayload(error));
           }
         },
       }),
