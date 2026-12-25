@@ -1,4 +1,5 @@
-import { isAbortLike } from './errors.ts';
+import { httpFailureMessage, isAbortLike, webErrorCodeForHttpStatus } from './errors.ts';
+import { ProviderRequestError } from './http.ts';
 import { ProviderSkipError } from './providerRunner.ts';
 
 export interface ProviderConfig {
@@ -51,22 +52,6 @@ export interface SearchHealthOptions {
   readonly settings: () => HealthSettings;
 }
 
-type ProbeProviderHandle = Omit<ProviderHandle, 'fetch'> & {
-  fetch?(request: ProviderFetchRequest, signal?: AbortSignal): Promise<ProviderFetchOutcome | undefined>;
-};
-
-interface ProbeHealthProviders {
-  readonly keenable?: ProbeProviderHandle & {
-    search(request: ProviderSearchRequest, signal?: AbortSignal): Promise<ProviderSearchOutcome>;
-  };
-  readonly [providerId: string]: ProbeProviderHandle | undefined;
-}
-
-interface ProbeSearchHealthOptions {
-  readonly providers: ProbeHealthProviders;
-  readonly settings: () => HealthSettings;
-}
-
 export const MAX_TEST_TIMEOUT_MS = 15_000;
 
 export function requestError(message: string, code = 'WEB_PROVIDER_ERROR') {
@@ -81,7 +66,7 @@ export function probeTimeoutMs(settings: () => HealthSettings): number {
   return Math.min(Math.max(Number(settings().requestTimeoutMs) || MAX_TEST_TIMEOUT_MS, 1_000), MAX_TEST_TIMEOUT_MS);
 }
 
-function keySlotOf(provider: ProbeProviderHandle) {
+function keySlotOf(provider: ProviderHandle) {
   const slot = typeof provider?.lastKeySlot === 'function' ? provider.lastKeySlot() : undefined;
   return typeof slot === 'number' && Number.isSafeInteger(slot) && slot > 0 ? { keySlot: slot } : {};
 }
@@ -105,7 +90,7 @@ function normalizeProbeFailure(providerId: string, capability: 'search' | 'fetch
   return error;
 }
 
-async function runTest(providerId: string, provider: ProbeProviderHandle | undefined, capability: unknown, settings: () => HealthSettings) {
+async function runTest(providerId: string, provider: ProviderHandle | undefined, capability: unknown, settings: () => HealthSettings) {
   if (provider === undefined) {
     throw requestError('unknown provider', 'WEB_PROVIDER_UNAVAILABLE');
   }
@@ -142,18 +127,26 @@ async function runTest(providerId: string, provider: ProbeProviderHandle | undef
       throw requestError('provider does not support fetch', 'WEB_PROVIDER_UNAVAILABLE');
     }
     const probeUrl = typeof provider.probeUrl === 'string' ? provider.probeUrl : 'https://example.com/';
-    let result: ProviderFetchOutcome | undefined;
+    let result: ProviderFetchOutcome;
     try {
       result = await provider.fetch({ url: probeUrl, maxFetchChars: 2_000 }, signal);
     } catch (error) {
       if (error instanceof ProviderSkipError) throw providerSkipFailure(error);
       throw normalizeProbeFailure(providerId, 'fetch', timeoutMs, signal, error);
     }
+    if (result.statusCode !== undefined && result.statusCode >= 400) {
+      throw new ProviderRequestError(httpFailureMessage(providerId, 'fetch', result.statusCode), {
+        provider: providerId,
+        operation: 'fetch',
+        status: result.statusCode,
+        code: webErrorCodeForHttpStatus(result.statusCode),
+      });
+    }
     return {
       ok: true,
       capability,
       latencyMs: Date.now() - startedAt,
-      statusCode: result?.statusCode ?? 0,
+      statusCode: result.statusCode ?? 0,
       ...keySlotOf(provider),
     };
   }
@@ -162,6 +155,6 @@ async function runTest(providerId: string, provider: ProbeProviderHandle | undef
 
 export type ProviderProbe = (providerId: string, capability: unknown) => Promise<Record<string, unknown>>;
 
-export function createProbe({ providers, settings }: ProbeSearchHealthOptions): ProviderProbe {
+export function createProbe({ providers, settings }: SearchHealthOptions): ProviderProbe {
   return async (providerId, capability) => runTest(providerId, providers[providerId], capability, settings);
 }

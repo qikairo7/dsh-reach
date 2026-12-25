@@ -6,7 +6,6 @@ import { resolveRouting } from '../routing.ts';
 import { TINYFISH_OFFICIAL_SEARCH_BASE_URL } from '../quotaIdentity.ts';
 import {
   dateBoundary,
-  hasCredential,
   providerOperation,
   queryWithoutOperators,
   requireKey,
@@ -131,7 +130,7 @@ export class TinyFishProvider {
 
   async ready() {
     const config = this.settings().tinyfish;
-    return officialTinyFishSearch(config) && (await hasCredential(this.resolveKey, config));
+    return officialTinyFishSearch(config) && (await this.resolveKey(config.apiKeyEnv)) !== undefined;
   }
 
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {

@@ -16,6 +16,8 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
   'e2e.config.ts',
+  '.oxlintrc.json',
+  'knip.json',
   'config/cordis.patch.yml',
   'config/coverage.ts',
   'tsconfig.json',
@@ -36,6 +38,7 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
   'scripts/publish-release.ts',
   'scripts/verify-published.ts',
   'scripts/release-notes.ts',
+  'scripts/redaction-rules.ts',
   'scripts/green-zone.ts',
   'scripts/check-standards.ts',
   'scripts/check-no-comments.ts',
@@ -49,7 +52,7 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
   'scripts/verify-live/shared.ts',
 ]);
 
-const RED_LINE_PREFIXES = ['.ael/', '.github/', 'config/', 'src/providers/'];
+const RED_LINE_PREFIXES = ['.ael/', '.github/', 'config/', 'src/providers/', 'src/client/'];
 
 const RED_LINE_GLOBS: ReadonlyArray<RegExp> = [/(?:billing|quota|budget|price|pricing|payment|refund|invoice|billing)/iu];
 

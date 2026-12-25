@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -46,10 +45,6 @@ export function makeTempDir(prefix = 'release-test-'): string {
 
 export function removeTempDir(dir: string): void {
   rmSync(dir, { recursive: true, force: true });
-}
-
-export function readFileIfExists(path: string): Buffer {
-  return readFileSync(path);
 }
 
 export function runOrThrow(command: string, args: readonly string[], cwd: string): string {

@@ -59,6 +59,8 @@ export function fetchPinned(url: string, options: PinnedFetchOptions = {}): Prom
   if (viaHostProxy) {
     const sendHost = hostFetch ?? globalThis.fetch;
     return sendHost(url, {
+      method,
+      ...(body === undefined ? {} : { body }),
       ...(redirect === undefined ? {} : { redirect }),
       headers,
       signal,

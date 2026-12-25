@@ -24,8 +24,6 @@ export type IsolatedHostOptions = {
 };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const runtimeArgs: string[] = [];
-const scriptExtension = '.ts';
 const outputDir = join(root, '.e2e');
 const logDir = join(outputDir, 'logs');
 
@@ -35,7 +33,7 @@ function runVerify(args: string[], logName: string, env: NodeJS.ProcessEnv): Pro
   const descriptor = openSync(logPath, 'w');
   return new Promise<number | null>((resolveExit, reject) => {
     let settled = false;
-    const child = spawn(process.execPath, [...runtimeArgs, join(root, `scripts/verify-live${scriptExtension}`), ...args], {
+    const child = spawn(process.execPath, [join(root, 'scripts/verify-live.ts'), ...args], {
       cwd: root,
       env,
       stdio: ['ignore', descriptor, descriptor],

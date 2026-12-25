@@ -17,19 +17,15 @@ import type { SettingsSpec } from './settings.ts';
 import { AnySearchProvider } from './providers/anysearch.ts';
 import { KeenableProvider } from './providers/keenable.ts';
 import { ExaProvider } from './providers/exa.ts';
-import {
-  TavilyProvider,
-  type TavilyExtractOptions,
-  type TavilyExtractOutcome,
-  type TavilySearchAdvancedOptions,
-} from './providers/tavily.ts';
+import { TavilyProvider } from './providers/tavily.ts';
 import { FirecrawlProvider } from './providers/firecrawl.ts';
 import { TinyFishProvider } from './providers/tinyfish.ts';
 import { crawl4aiProvider } from './providers/crawl4ai.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from './providers/zhihu.ts';
 import { HttpFetchProvider } from './providers/http.ts';
 import { AutoFetchProvider, AutoSearchProvider } from './providers/router.ts';
-import { registerProviderManagementRoutes, registerSearchHealthRoute } from './health.ts';
+import { registerSearchHealthRoute } from './health.ts';
+import { registerManagementRoutes } from './routes.ts';
 import { createMultiKeyProvider, ENTER_KEY_SLOT } from './keyring.ts';
 import { providerCapabilityEnabled, ProviderSkipError } from './providerRunner.ts';
 import type { AttemptContext, AttemptGuard, AttemptPermit, ProviderSkipFailure } from './providerRunner.ts';
@@ -95,8 +91,6 @@ interface ProviderEntry {
   ready(): Promise<boolean>;
   search?(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>;
   searchWithDomains?(request: WebSearchRequest, domains: string[], signal?: AbortSignal): Promise<WebSearchResult>;
-  searchAdvanced?(options: TavilySearchAdvancedOptions, signal?: AbortSignal): Promise<WebSearchResult>;
-  extractMany?(urls: string[], options: TavilyExtractOptions, signal?: AbortSignal): Promise<TavilyExtractOutcome>;
   fetch?(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult>;
 }
 
@@ -424,7 +418,7 @@ export function apply(ctx: Context, config: PluginConfig): void {
   if (!isSearchProvider(keenable)) throw new TypeError('keenable: provider does not support search');
   const healthProviders = { ...policyProviders, keenable };
   registerSearchHealthRoute(ctx, { providers: healthProviders, settings });
-  registerProviderManagementRoutes(ctx, { settings, resolveKey, providers: healthProviders });
+  registerManagementRoutes(ctx, { settings, resolveKey, providers: healthProviders });
   for (const name of providersWithCapability('search')) {
     const provider = policyProviders[name];
     if (!isSearchProvider(provider)) throw new TypeError(`${name}: provider does not support search`);

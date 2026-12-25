@@ -134,6 +134,18 @@ function mapExaSearch(data: unknown, maxChars: number): WebSearchResult {
   return { sources, truncated: false };
 }
 
+function canonicalFetchUrl(value: string): { origin: string; path: string } | undefined {
+  const parsed = URL.parse(value);
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return undefined;
+  return { origin: parsed.origin, path: parsed.pathname.replace(/\/+$/u, '') };
+}
+
+function matchesRequestedFetchUrl(returnedUrl: string, requestUrl: string): boolean {
+  const returned = canonicalFetchUrl(returnedUrl);
+  const requested = canonicalFetchUrl(requestUrl);
+  return returned !== undefined && requested !== undefined && returned.origin === requested.origin && returned.path === requested.path;
+}
+
 function mapExaFetch(data: unknown, requestUrl: string, maxChars: number): WebFetchResult {
   if (!isRecord(data)) throw webError('response is not an object', 'WEB_INVALID_RESPONSE');
   if (!Array.isArray(data.results)) throw webError('response.results is not an array', 'WEB_INVALID_RESPONSE');
@@ -146,7 +158,10 @@ function mapExaFetch(data: unknown, requestUrl: string, maxChars: number): WebFe
   if (returnedUrl.length > 0 && !isHTTPURL(returnedUrl)) {
     throw webError('Exa fetch returned an invalid URL', 'WEB_INVALID_RESPONSE');
   }
-  const resultUrl = returnedUrl.length > 0 ? returnedUrl : requestUrl;
+  if (returnedUrl.length > 0 && !matchesRequestedFetchUrl(returnedUrl, requestUrl)) {
+    throw webError('Exa fetch returned a URL that does not match the requested URL', 'WEB_BLOCKED_URL');
+  }
+  const resultUrl = requestUrl;
   const content = cleanMarkdown(raw, resultUrl);
   if (content.length === 0) throw webError('Exa fetch returned no content', 'WEB_INVALID_RESPONSE');
   return textResult(resultUrl, content, maxChars);

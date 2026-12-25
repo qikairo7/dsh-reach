@@ -59,6 +59,7 @@ jobs:
             fi
           fi
           printf 'needs_desktop=%s\n' "$needs_desktop" >> "$GITHUB_OUTPUT"
+          printf 'reason=%s\n' "$reason" >> "$GITHUB_OUTPUT"
           printf 'reason=%s\n' "$reason" >> "$GITHUB_STEP_SUMMARY"
           printf 'Desktop setup needed: %s (%s)\n' "$needs_desktop" "$reason"
       - name: Cache Playwright headless shell

@@ -211,11 +211,6 @@ jobs:
           set -euo pipefail
           node scripts/publish-release.ts plan latest "$SHA" "$EVENT" "${INPUT_PUBLISH:-false}" "${VERIFY_ONLY:-false}" >> "$GITHUB_OUTPUT"
 
-      - name: Skip publish work when action is skip
-        if: steps.version.outputs.action == 'skip' || github.event.inputs.verify_only == 'true'
-        shell: bash
-        run: echo "Nothing to publish"
-
       - name: Generate release notes and engineering logs
         if: steps.version.outputs.action == 'release' || steps.version.outputs.action == 'dry-run'
         shell: bash

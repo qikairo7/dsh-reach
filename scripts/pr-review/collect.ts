@@ -244,8 +244,6 @@ interface ActionRun {
 
 interface ArtifactInfo {
   readonly id: number;
-  readonly name: string;
-  readonly expired: boolean;
   readonly sizeInBytes: number;
 }
 
@@ -274,7 +272,7 @@ function findAgentArtifact(repo: string, runId: number): ArtifactInfo | null {
     const found = asArray(res.artifacts)
       .map(asRecord)
       .filter((a) => asString(a.name).startsWith('agent-e2e-') && a.expired !== true)
-      .map((a) => ({ id: asNumber(a.id), name: asString(a.name), expired: Boolean(a.expired), sizeInBytes: asNumber(a.size_in_bytes) }))
+      .map((a) => ({ id: asNumber(a.id), sizeInBytes: asNumber(a.size_in_bytes) }))
       .sort((a, b) => b.id - a.id)[0];
     return found ?? null;
   } catch {
@@ -338,7 +336,7 @@ function parseCoverage(raw: unknown): CoverageData | null {
   return lines && branches && functions ? { lines, branches, functions } : null;
 }
 
-function parseEvidence(items: string[], dir: string, networkHosts: readonly string[]): EvidenceItem[] {
+function parseEvidence(items: string[], networkHosts: readonly string[]): EvidenceItem[] {
   const out: EvidenceItem[] = [];
   for (const file of items) {
     try {
@@ -474,7 +472,7 @@ function buildSnapshot(label: string, run: ActionRun | null, repo: string, dir: 
     } catch {}
   }
   const evidenceFiles = allFiles.filter((f) => /[\\/]evidence[\\/][^\\/]+\.json$/u.test(f));
-  const evidence = parseEvidence(evidenceFiles, extractDir, readNetworkHosts(extractDir));
+  const evidence = parseEvidence(evidenceFiles, readNetworkHosts(extractDir));
   return { ...empty, summary, results, coverage, evidence, imagesDir: extractDir };
 }
 

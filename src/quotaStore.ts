@@ -4,8 +4,6 @@ export interface ProviderUsageReading {
   readonly at: number;
   readonly sku?: string;
   readonly paid?: boolean;
-  readonly freeEligible?: boolean;
-  readonly reason?: string;
 }
 export interface QuotaBucketReading {
   readonly providerId: string;
@@ -21,14 +19,8 @@ export interface QuotaBucketReading {
   readonly reason?: string;
 }
 export interface QuotaReservation {
-  readonly id: string;
   readonly providerId: string;
   readonly identity: string;
-  readonly bucket: string;
-  readonly period: string;
-  readonly amount: number;
-  readonly createdAt: number;
-  readonly expiresAt: number;
 }
 interface QuotaObservation {
   readonly providerId: string;
@@ -74,10 +66,6 @@ function dayKey(now: number, offsetMinutes: number): string {
 export function beijingDayKey(now: number): string {
   return dayKey(now, 8 * 60);
 }
-export function utcMonthKey(now: number): string {
-  const date = new Date(now);
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
-}
 export function slotQuotaCacheKey(providerId: string, slot: number, fingerprint: string, networkMode?: string): string {
   return `${providerId}|slot${slot}|${fingerprint.slice(0, 16)}|${networkMode ?? 'auto'}`;
 }
@@ -87,29 +75,13 @@ const quotaBuckets: Map<string, QuotaBucketReading> = new Map();
 const cachedReadings: Map<string, CachedQuotaReading> = new Map();
 const quotaCacheVersions: Map<string, CachedQuotaVersion> = new Map();
 const cacheWatermarks: Map<string, number> = new Map();
-const cacheProviderFloors: Map<string, number> = new Map();
 interface SharedQuotaLedger {
-  readonly contributions: Map<string, number>;
-  spent: number;
-  freeBlocked?: boolean;
+  remaining: number;
 }
 const sharedLedgers: Map<string, SharedQuotaLedger> = new Map();
 function sharedLedgerKey(providerId: string, bucket: string, period: string, identity: string): string {
   const parts = identity.split('|');
   return `${providerId}\u0000${parts[0] ?? ''}\u0000${parts[1] ?? ''}\u0000${bucket}\u0000${period}`;
-}
-function sharedCeiling(ledger: SharedQuotaLedger): number | undefined {
-  return ledger.contributions.size === 0 ? undefined : Math.max(...ledger.contributions.values());
-}
-export function blockSharedFreeQuota(providerId: string, bucket: string, period: string, identity = ''): void {
-  const [family = providerId, base = ''] = identity.split('|');
-  const key = sharedLedgerKey(providerId, bucket, period, `${family}|${base.replace(/\/+$/u, '')}`);
-  let ledger = sharedLedgers.get(key);
-  if (ledger === undefined) {
-    ledger = { contributions: new Map(), spent: 0 };
-    sharedLedgers.set(key, ledger);
-  }
-  ledger.freeBlocked = true;
 }
 let lastObservation = 0;
 export function nextUsageObservation(): number {
@@ -118,9 +90,6 @@ export function nextUsageObservation(): number {
 }
 export function recordProviderUsage(providerId: string, usage: unknown, observed: number, now: number, identity = ''): void {
   if (!isRecord(usage)) return;
-  if (providerId === 'keenable' && usage.paid === true) {
-    blockSharedFreeQuota(providerId, 'monthly', utcMonthKey(now), identity);
-  }
   const raw = usage.credits_remaining ?? usage.creditsRemaining ?? usage.remaining;
   if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) return;
   const remaining = Number(raw);
@@ -158,24 +127,11 @@ export function recordQuotaObservation(observation: QuotaObservation): boolean {
     freeEligible: observation.freeEligible === true,
     ...(observation.reason === undefined ? {} : { reason: observation.reason }),
   });
+  const remaining = Math.max(0, observation.remaining);
   const ledgerKey = sharedLedgerKey(observation.providerId, observation.bucket, observation.period, identity);
-  let ledger = sharedLedgers.get(ledgerKey);
-  if (ledger === undefined) {
-    ledger = { contributions: new Map(), spent: 0 };
-    sharedLedgers.set(ledgerKey, ledger);
-  }
-  const inflight = 0;
-  const implied = Math.max(0, observation.remaining) + ledger.spent + inflight;
-  const knownContribution = ledger.contributions.get(identity);
-  const contribution =
-    knownContribution === undefined
-      ? ledger.contributions.size === 0
-        ? implied
-        : Math.max(0, observation.remaining)
-      : ledger.spent + inflight > 0
-        ? Math.min(knownContribution, implied)
-        : implied;
-  ledger.contributions.set(identity, contribution);
+  const ledger = sharedLedgers.get(ledgerKey);
+  if (ledger === undefined) sharedLedgers.set(ledgerKey, { remaining });
+  else ledger.remaining = Math.min(ledger.remaining, remaining);
   return true;
 }
 export interface ZhihuQuotaWrite {
@@ -275,20 +231,11 @@ export function effectiveQuotaRemaining(providerId: string, bucket: string, peri
   const reading = readQuotaBucket(providerId, bucket, period, identity);
   if (reading === undefined) return undefined;
   const ledger = sharedLedgers.get(sharedLedgerKey(providerId, bucket, period, identity));
-  if (ledger?.freeBlocked === true) return 0;
-  const ceiling = ledger === undefined ? undefined : sharedCeiling(ledger);
-  if (ledger === undefined || ceiling === undefined) return reading.remaining;
-  const othersInflight = 0;
-  const cap = Math.max(0, ceiling - ledger.spent - othersInflight);
-  return Math.min(reading.remaining, cap);
+  if (ledger === undefined) return reading.remaining;
+  return Math.min(reading.remaining, ledger.remaining);
 }
 export function recordQuotaReading(providerId: string, value: unknown, at: number, observed?: number): boolean {
-  const segment = providerId.split('|')[0];
-  const floor = Math.max(
-    cachedReadings.get(providerId)?.observed ?? -1,
-    cacheWatermarks.get(providerId) ?? -1,
-    cacheProviderFloors.get(segment) ?? -1,
-  );
+  const floor = Math.max(cachedReadings.get(providerId)?.observed ?? -1, cacheWatermarks.get(providerId) ?? -1);
   if (observed !== undefined && observed < floor) return false;
   cachedReadings.set(providerId, { value, at, ...(observed === undefined ? {} : { observed }) });
   if (observed !== undefined) cacheWatermarks.set(providerId, observed);

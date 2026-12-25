@@ -70,7 +70,6 @@ export interface ReleaseRecoveryState {
   githubRelease: GitHubReleaseState;
   npmVersionExists: boolean;
   npmTarballMatchesLocal: boolean | null;
-  npmLatest?: string | null;
 }
 
 export interface ReleaseRecoveryExpected {
@@ -88,7 +87,6 @@ export interface ReleaseRecoveryDecision {
   publishNpm: boolean;
   tagAndRelease: boolean;
   missingReleaseAssets: string[];
-  githubReleaseNeedsUpdate: boolean;
 }
 
 export interface CommandResult {
@@ -119,8 +117,6 @@ export interface NpmIdentityOptions {
 
 export interface TarballMatchOptions {
   cwd?: string;
-  packageName?: string;
-  version?: string;
   env?: NodeJS.ProcessEnv;
   downloadPublished?: (targetPath: string) => void;
 }
@@ -164,7 +160,7 @@ interface GitHubReleaseApi {
   assetNames: string[];
 }
 
-const defaultRunner: CommandRunner = (command, args, options = {}) => {
+const defaultRunner = (command: string, args: readonly string[], options: CommandRunnerOptions = {}): CommandResult => {
   const result = spawnSync(command, [...args], {
     cwd: options.cwd ?? process.cwd(),
     env: options.env,
@@ -181,19 +177,6 @@ const defaultRunner: CommandRunner = (command, args, options = {}) => {
     ...(result.error === undefined ? {} : { error: result.error }),
   };
 };
-
-function runSync(command: string, args: readonly string[], options: CommandRunnerOptions = {}): CommandResult {
-  return defaultRunner(command, args, options) as CommandResult;
-}
-
-async function runMaybeAsync(
-  runner: CommandRunner,
-  command: string,
-  args: readonly string[],
-  options: CommandRunnerOptions = {},
-): Promise<CommandResult> {
-  return runner(command, args, options);
-}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -234,7 +217,7 @@ function redactForCli(text: string): string {
 }
 
 function requireGitText(cwd: string, args: readonly string[]): string {
-  const result = runSync('git', args, { cwd });
+  const result = defaultRunner('git', args, { cwd });
   if (result.error || result.status !== 0) {
     throw new Error(`git ${args[0] ?? ''} 执行失败（退出码 ${exitStatus(result)}）`);
   }
@@ -250,19 +233,19 @@ function requireStableReleaseTag(tag: string): void {
 }
 
 function assertCompleteHistory(cwd: string): void {
-  const result = runSync('git', ['rev-parse', '--is-shallow-repository'], { cwd });
+  const result = defaultRunner('git', ['rev-parse', '--is-shallow-repository'], { cwd });
   if (result.status !== 0) throw new Error(`git rev-parse --is-shallow-repository 失败（退出码 ${exitStatus(result)}）`);
   if (result.stdout.trim() === 'true') throw new Error('当前仓库是浅克隆，缺少完整历史，拒绝正式发布');
   if (result.stdout.trim() !== 'false') throw new Error('无法确认仓库历史是否完整');
 }
 
 function originExists(cwd: string): boolean {
-  const result = runSync('git', ['remote', 'get-url', 'origin'], { cwd });
+  const result = defaultRunner('git', ['remote', 'get-url', 'origin'], { cwd });
   return result.status === 0 && result.stdout.trim() !== '';
 }
 
 function peelCommitish(cwd: string, objectish: string): string | null {
-  const result = runSync('git', ['rev-parse', '--verify', '--quiet', `${objectish}^{commit}`], { cwd });
+  const result = defaultRunner('git', ['rev-parse', '--verify', '--quiet', `${objectish}^{commit}`], { cwd });
   return result.status === 0 && result.stdout.trim() !== '' ? result.stdout.trim() : null;
 }
 
@@ -283,7 +266,7 @@ function localStableTags(cwd: string): Map<string, string> {
 }
 
 function remoteTagMap(cwd: string): { commits: Map<string, string>; objectShas: Map<string, string> } {
-  const result = runSync('git', ['ls-remote', '--tags', 'origin'], { cwd, timeoutMs: 30_000 });
+  const result = defaultRunner('git', ['ls-remote', '--tags', 'origin'], { cwd, timeoutMs: 30_000 });
   if (result.error || result.status !== 0) {
     throw new Error(`无法读取 origin 标签（退出码 ${exitStatus(result)}）`);
   }
@@ -339,14 +322,14 @@ function assertRemoteTagsInSync(cwd: string, targetTag?: string): void {
 }
 
 function isAncestor(cwd: string, ancestor: string, descendant: string): boolean {
-  const result = runSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], { cwd });
+  const result = defaultRunner('git', ['merge-base', '--is-ancestor', ancestor, descendant], { cwd });
   if (result.status === 0) return true;
   if (result.status === 1) return false;
   throw new Error(`git merge-base --is-ancestor ${ancestor} ${descendant} 失败（退出码 ${exitStatus(result)}）`);
 }
 
 export function tagTarget(tag: string, cwd = process.cwd()): string | null {
-  const result = runSync('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`], { cwd });
+  const result = defaultRunner('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`], { cwd });
   return result.status === 0 && result.stdout.trim() !== '' ? result.stdout.trim() : null;
 }
 
@@ -357,7 +340,7 @@ export function remoteTagTarget(tag: string, cwd = process.cwd()): string | null
   if (remoteCommit !== undefined) return remoteCommit;
   if (objectShas.has(tag)) throw new Error(`远端 tag ${tag} 存在但无法解析目标 commit`);
   const localTarget = tagTarget(tag, cwd);
-  return localTarget !== null && !originExists(cwd) ? localTarget : null;
+  return localTarget;
 }
 
 export function ensureTag(tag: string, sha: string): boolean {
@@ -390,7 +373,7 @@ export function ensureTag(tag: string, sha: string): boolean {
 }
 
 function runSyncOrThrow(command: string, args: readonly string[], cwd: string, env?: NodeJS.ProcessEnv): string {
-  const result = runSync(command, args, { cwd, ...(env === undefined ? {} : { env }) });
+  const result = defaultRunner(command, args, { cwd, ...(env === undefined ? {} : { env }) });
   if (result.error || result.status !== 0) {
     throw new Error(`${command} ${args[0] ?? ''} 执行失败（退出码 ${exitStatus(result)}）`);
   }
@@ -480,14 +463,13 @@ export function upsertRelease(
   return false;
 }
 
-export function latestTag(cwd: string, sha: string): string {
-  assertCompleteHistory(cwd);
+function latestStableTag(cwd: string, sha: string, accept: (version: semver.SemVer) => boolean): string {
   const output = requireGitText(cwd, ['for-each-ref', '--format=%(refname:short)', 'refs/tags/v*']).trim();
   let best: string | null = null;
   let bestVersion: string | null = null;
   for (const tag of output === '' ? [] : output.split(/\r?\n/u)) {
     const parsed = parseStableTag(tag);
-    if (parsed === null) continue;
+    if (parsed === null || !accept(parsed)) continue;
     if (!isAncestor(cwd, tag, sha)) continue;
     if (bestVersion === null || semver.gt(parsed.version, bestVersion)) {
       best = tag;
@@ -495,6 +477,11 @@ export function latestTag(cwd: string, sha: string): string {
     }
   }
   return best ?? '-';
+}
+
+export function latestTag(cwd: string, sha: string): string {
+  assertCompleteHistory(cwd);
+  return latestStableTag(cwd, sha, () => true);
 }
 
 export function assertPackageVersionWithinBounds(packageVersion: string, latestStableTag: string, plannedVersion: string): void {
@@ -537,22 +524,10 @@ function commitsInRange(prevTag: string, sha: string, cwd: string): string[] {
 function previousStableTagBefore(cwd: string, tag: string, sha: string): string {
   const targetVersion = parseStableTag(tag);
   if (targetVersion === null) throw new Error(`非法目标 tag：${tag}`);
-  const output = requireGitText(cwd, ['for-each-ref', '--format=%(refname:short)', 'refs/tags/v*']).trim();
-  let best: string | null = null;
-  let bestVersion: string | null = null;
-  for (const candidate of output === '' ? [] : output.split(/\r?\n/u)) {
-    const parsed = parseStableTag(candidate);
-    if (parsed === null || semver.gte(parsed.version, targetVersion.version)) continue;
-    if (!isAncestor(cwd, candidate, sha)) continue;
-    if (bestVersion === null || semver.gt(parsed.version, bestVersion)) {
-      best = candidate;
-      bestVersion = parsed.version;
-    }
-  }
-  return best ?? '-';
+  return latestStableTag(cwd, sha, (version) => semver.lt(version, targetVersion.version));
 }
 
-function planReleaseInternal(prevArg: string, sha: string, eventName: string, publishInput: unknown, cwd: string): ReleasePlan {
+export function planRelease(prevArg: string, sha: string, eventName: string, publishInput: unknown, cwd = process.cwd()): ReleasePlan {
   if (eventName === 'schedule' || String(publishInput) === 'true') assertCompleteHistory(cwd);
   const targetCommit = peelCommitish(cwd, `${sha}^{commit}`);
   if (targetCommit === null) throw new Error(`提交 ${sha} 在本地不存在`);
@@ -635,10 +610,6 @@ function tagTargetOrNull(cwd: string, sha: string): string | null {
   return stable[0]?.tag ?? null;
 }
 
-export function planRelease(prevArg: string, sha: string, eventName: string, publishInput: unknown, cwd = process.cwd()): ReleasePlan {
-  return planReleaseInternal(prevArg, sha, eventName, publishInput, cwd);
-}
-
 export function prepareReleaseVersion(version: string, cwd = process.cwd()): void {
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version) || !semver.valid(version)) {
     throw new Error(`非法的发布版本号：${version}`);
@@ -703,7 +674,6 @@ export function evaluateReleaseRecovery(state: ReleaseRecoveryState, expected: R
       publishNpm: true,
       tagAndRelease: state.tagSha === null || !githubComplete,
       missingReleaseAssets,
-      githubReleaseNeedsUpdate: true,
     };
   }
 
@@ -717,7 +687,6 @@ export function evaluateReleaseRecovery(state: ReleaseRecoveryState, expected: R
       publishNpm: false,
       tagAndRelease: false,
       missingReleaseAssets: [],
-      githubReleaseNeedsUpdate: false,
     };
   }
 
@@ -726,7 +695,6 @@ export function evaluateReleaseRecovery(state: ReleaseRecoveryState, expected: R
     publishNpm: false,
     tagAndRelease: true,
     missingReleaseAssets,
-    githubReleaseNeedsUpdate: true,
   };
 }
 
@@ -776,7 +744,7 @@ export async function verifyNpmIdentity(optionsOrRunner: NpmIdentityOptions | Co
   const runner = options.runner ?? defaultRunner;
   const secrets = tokenValues(env);
   const invocation = buildNpmRunnerArgs(['whoami', `--registry=${NPM_REGISTRY}`]);
-  const result = await runMaybeAsync(runner, invocation.command, invocation.args, {
+  const result = await runner(invocation.command, invocation.args, {
     cwd: options.cwd ?? process.cwd(),
     env: npmEnvForAuth(env),
     timeoutMs: 30_000,
@@ -897,19 +865,6 @@ function extractTarball(tarballPath: string, label: string): Map<string, Buffer>
   }
 }
 
-export function compareTarballBuffers(localBuffer: Buffer, publishedBuffer: Buffer): void {
-  const tempDir = mkdtempSync(join(tmpdir(), 'dsh-tar-buf-'));
-  try {
-    const localPath = join(tempDir, 'local.tgz');
-    const publishedPath = join(tempDir, 'published.tgz');
-    writeFileSync(localPath, localBuffer);
-    writeFileSync(publishedPath, publishedBuffer);
-    verifyTarballContentsMatch(localPath, publishedPath);
-  } finally {
-    rmSync(tempDir, { recursive: true, force: true });
-  }
-}
-
 export function verifyTarballContentsMatch(
   localTarballPath: string,
   publishedTarballPath: string,
@@ -929,9 +884,8 @@ export function verifyTarballContentsMatch(
     throw new Error(`本地 tarball 与 npm 已发布 tarball 文件列表不一致：${details.slice(0, 10).join('；')}`);
   }
   for (const key of localKeys) {
-    const localContent = localFiles.get(key);
-    const publishedContent = publishedFiles.get(key);
-    if (localContent === undefined || publishedContent === undefined) continue;
+    const localContent = localFiles.get(key)!;
+    const publishedContent = publishedFiles.get(key)!;
     if (localContent.equals(publishedContent)) continue;
     if (key === 'package/package.json' && packageJsonEquivalent(localContent, publishedContent)) continue;
     throw new Error(`本地 tarball 与 npm 已发布 tarball 文件内容不一致：${key}`);
@@ -954,7 +908,7 @@ function publishedTarballUrl(packageName: string, version: string): string {
 function downloadPublishedTarball(packageName: string, version: string, targetDir: string, cwd: string, env: NodeJS.ProcessEnv): string {
   const url = publishedTarballUrl(packageName, version);
   const invocation = buildNpmRunnerArgs(['pack', url, '--pack-destination', targetDir, '--registry', NPM_REGISTRY, '--ignore-scripts']);
-  const result = runSync(invocation.command, invocation.args, { cwd, env, timeoutMs: 60_000 });
+  const result = defaultRunner(invocation.command, invocation.args, { cwd, env, timeoutMs: 60_000 });
   if (result.error || result.status !== 0) {
     throw new Error(`无法从 npm 拉取 ${packageName}@${version} tarball（退出码 ${exitStatus(result)}）`);
   }
@@ -1204,7 +1158,7 @@ export async function preflightRelease(
     throw new Error(`本地 tag ${tag} 指向 ${localTag}，与目标提交 ${target} 不一致，拒绝继续`);
   }
 
-  const plan = planReleaseInternal('latest', target, 'workflow_dispatch', 'true', cwd);
+  const plan = planRelease('latest', target, 'workflow_dispatch', 'true', cwd);
   if (plan.prev !== prevArg) {
     throw new Error(`上一版本 tag ${prevArg} 与计划 ${plan.prev} 不一致`);
   }
@@ -1234,15 +1188,11 @@ export async function preflightRelease(
   let tagSha: string | null;
   let releaseInfo: GitHubReleaseApi;
   let npmVersionExists: boolean;
-  let githubTagLabel: 'present' | 'absent';
-  let npmTargetLabel: 'present' | 'absent';
 
   if (options.fetchImpl !== undefined) {
     tagSha = await fetchGitHubTagCommitSha(repository, tag, token, fetchImpl);
     releaseInfo = await fetchGitHubReleaseState(repository, tag, token, fetchImpl);
     npmVersionExists = await fetchNpmTargetVersion(packageName, version, fetchImpl);
-    githubTagLabel = tagSha === null ? 'absent' : 'present';
-    npmTargetLabel = npmVersionExists ? 'present' : 'absent';
   } else {
     const runner = options.runner ?? defaultRunner;
     if (originExists(cwd)) {
@@ -1250,10 +1200,8 @@ export async function preflightRelease(
     } else {
       tagSha = localTag;
     }
-    githubTagLabel = tagSha === null ? 'absent' : 'present';
     releaseInfo = await queryGithubReleaseCli(runner, tag, cwd, env);
     npmVersionExists = await queryNpmVersionCli(runner, packageName, version, cwd, env);
-    npmTargetLabel = npmVersionExists ? 'present' : 'absent';
   }
 
   if (tagSha !== null && tagSha !== target) {
@@ -1265,8 +1213,6 @@ export async function preflightRelease(
     try {
       await verifyPublishedTarballMatches(packageName, version, localTarballPath, {
         cwd,
-        packageName,
-        version,
         ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
       });
       npmTarballMatchesLocal = true;
@@ -1307,14 +1253,14 @@ export async function preflightRelease(
     recoveryAction: recovery.action,
     publishNpm: recovery.publishNpm,
     tagAndRelease: recovery.tagAndRelease,
-    githubTag: githubTagLabel,
+    githubTag: tagSha === null ? 'absent' : 'present',
     githubRelease: releaseInfo.exists ? 'present' : 'absent',
-    npmTarget: npmTargetLabel,
+    npmTarget: npmVersionExists ? 'present' : 'absent',
   };
 }
 
 async function remoteTagCommitSha(runner: CommandRunner, tag: string, cwd: string, env: NodeJS.ProcessEnv): Promise<string | null> {
-  const result = await runMaybeAsync(runner, 'git', ['ls-remote', '--tags', 'origin', `refs/tags/${tag}`, `refs/tags/${tag}^{}`], {
+  const result = await runner('git', ['ls-remote', '--tags', 'origin', `refs/tags/${tag}`, `refs/tags/${tag}^{}`], {
     cwd,
     env,
     timeoutMs: 30_000,
@@ -1335,7 +1281,7 @@ async function remoteTagCommitSha(runner: CommandRunner, tag: string, cwd: strin
 }
 
 async function queryGithubReleaseCli(runner: CommandRunner, tag: string, cwd: string, env: NodeJS.ProcessEnv): Promise<GitHubReleaseApi> {
-  const result = await runMaybeAsync(runner, 'gh', ['release', 'view', tag, '--json', 'tagName,isDraft,isPrerelease,assets'], {
+  const result = await runner('gh', ['release', 'view', tag, '--json', 'tagName,isDraft,isPrerelease,assets'], {
     cwd,
     env,
     timeoutMs: 30_000,
@@ -1370,7 +1316,7 @@ async function queryNpmVersionCli(
   env: NodeJS.ProcessEnv,
 ): Promise<boolean> {
   const invocation = buildNpmRunnerArgs(['view', `${packageName}@${version}`, 'version', '--json', `--registry=${NPM_REGISTRY}`]);
-  const result = await runMaybeAsync(runner, invocation.command, invocation.args, {
+  const result = await runner(invocation.command, invocation.args, {
     cwd,
     env: npmEnvForAuth(env),
     timeoutMs: 30_000,

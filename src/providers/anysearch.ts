@@ -30,8 +30,6 @@ interface AnySearchSettings {
   maxFetchChars: number;
 }
 
-type AnySearchKeyResolver = (reference: string | undefined) => Promise<string | undefined>;
-
 interface AnySearchSourceItem {
   readonly url?: string;
   readonly title?: string;
@@ -95,7 +93,7 @@ export class AnySearchProvider {
 
   declare apiKey: string | undefined;
 
-  constructor({ settings, apiKey }: { settings: () => AnySearchSettings; resolveKey?: AnySearchKeyResolver; apiKey?: string }) {
+  constructor({ settings, apiKey }: { settings: () => AnySearchSettings; apiKey?: string }) {
     this.apiKey = apiKey;
     this.settings = settings;
   }

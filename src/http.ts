@@ -307,14 +307,11 @@ export async function readResponseText(response: ReadableResponse, options: Read
   } = options;
 
   let contentLength = NaN;
-  if (redact) {
-    try {
-      contentLength = Number(response.headers?.get?.('content-length') ?? NaN);
-    } catch (error) {
-      throw sanitizedRequestError({ provider, operation, error, timeoutMs, timeoutCode, readFailure: true });
-    }
-  } else {
+  try {
     contentLength = Number(response.headers?.get?.('content-length') ?? NaN);
+  } catch (error) {
+    if (!redact) throw error;
+    throw sanitizedRequestError({ provider, operation, error, timeoutMs, timeoutCode, readFailure: true });
   }
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     await response.body?.cancel().catch(() => {});
@@ -327,10 +324,11 @@ export async function readResponseText(response: ReadableResponse, options: Read
   }
   if (response.body === null || response.body === undefined) {
     if (typeof response.text !== 'function') return '';
-    if (!redact) return response.text();
+    let text: string;
     try {
-      return await response.text();
+      text = await response.text();
     } catch (error) {
+      if (!redact) throw error;
       if (signal?.aborted === true) {
         throw sanitizedRequestError({ provider, operation, error: signal.reason ?? error, aborted: true });
       }
@@ -339,6 +337,15 @@ export async function readResponseText(response: ReadableResponse, options: Read
       }
       throw sanitizedRequestError({ provider, operation, error, readFailure: true });
     }
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new ProviderRequestError(`${provider} ${operation} response exceeded ${maxBytes} bytes`, {
+        provider,
+        operation,
+        status: response.status,
+        code: tooLargeCode,
+      });
+    }
+    return text;
   }
 
   const reader = response.body.getReader();
@@ -398,14 +405,11 @@ export async function readResponseText(response: ReadableResponse, options: Read
     offset += chunk.byteLength;
   }
   let contentType = '';
-  if (redact) {
-    try {
-      contentType = response.headers.get('content-type') ?? '';
-    } catch (error) {
-      throw sanitizedRequestError({ provider, operation, error, readFailure: true });
-    }
-  } else {
+  try {
     contentType = response.headers.get('content-type') ?? '';
+  } catch (error) {
+    if (!redact) throw error;
+    throw sanitizedRequestError({ provider, operation, error, readFailure: true });
   }
   return decodeBody(bytes, contentType);
 }
@@ -629,9 +633,6 @@ export async function requestJSON<T = unknown>(
     let currentAddresses = addresses;
     let usePinned = transport === 'direct' || (transport === 'auto' && currentAddresses !== undefined && currentAddresses.length > 0);
     for (let hop = 0; ; hop += 1) {
-      if (usePinned && (currentAddresses === undefined || currentAddresses.length === 0)) {
-        throw redirectFailure(`${provider} ${operation} direct transport requires validated public addresses`, 'WEB_PRIVATE_URL');
-      }
       if (usePinned) {
         const pinned = await fetchPinned(currentUrl, {
           addresses: currentAddresses,
@@ -641,7 +642,9 @@ export async function requestJSON<T = unknown>(
           redirect: redirect === 'follow' ? 'manual' : redirect,
           signal: requestSignal,
         });
-        response = new Response(pinned.body, { status: pinned.status, headers: pinned.headers });
+        const nullBodyStatus =
+          pinned.status === 204 || pinned.status === 205 || pinned.status === 304 || currentMethod.toUpperCase() === 'HEAD';
+        response = new Response(nullBodyStatus ? null : pinned.body, { status: pinned.status, headers: pinned.headers });
       } else {
         response = await fetch(currentUrl, {
           method: currentMethod,

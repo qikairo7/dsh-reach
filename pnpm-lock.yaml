@@ -14,9 +14,6 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: '>=3.18.1-rc.1 <4'
         version: 3.19.0
-      wreq-js:
-        specifier: ^3.3.0
-        version: 3.3.0
     devDependencies:
       '@ai-sdk/openai-compatible':
         specifier: 3.0.111
@@ -1295,64 +1292,6 @@ packages:
   '@workflow/serde@4.1.0':
     resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
 
-  '@wreq-js/binding-android-arm64@3.3.0':
-    resolution: {integrity: sha512-R5iZe7JVKm2Sx65b5k/+xLYmY6Y57vHPiqEK4r34MVhH/76nHzv8Qi6MgGnFiwXN7PkigYYdGmO/6FwcrxE9fg==}
-    engines: {node: '>=20.0.0'}
-    cpu: [arm64]
-    os: [android]
-
-  '@wreq-js/binding-darwin-arm64@3.3.0':
-    resolution: {integrity: sha512-c9JL7JCa/W1wBRN6PveysGM2wM4yagjspvyee2Pdb4x/XmZRKprZ4krlw0YWcje4Co4gFULavv8wV2HmIP/4dw==}
-    engines: {node: '>=20.0.0'}
-    cpu: [arm64]
-    os: [darwin]
-
-  '@wreq-js/binding-darwin-x64@3.3.0':
-    resolution: {integrity: sha512-7OUF/U8GdK2ZbGtwc7CF3cjQGSu/uKZ9K6RwrjQxA8JxEM1r6NQSd4AgFQ7YxoD6JH6ggAvfoUvhtu/+VKspLQ==}
-    engines: {node: '>=20.0.0'}
-    cpu: [x64]
-    os: [darwin]
-
-  '@wreq-js/binding-linux-arm64-gnu@3.3.0':
-    resolution: {integrity: sha512-Sw0scJ+BknffMB5qUmOu+XNYLkUTcYsdgo/o+Yf9nF+TEMCuTye0A+6CVR9UQ7IXCyy7sM33AZ74ksEOwgf7vw==}
-    engines: {node: '>=20.0.0'}
-    cpu: [arm64]
-    os: [linux]
-    libc: [glibc]
-
-  '@wreq-js/binding-linux-arm64-musl@3.3.0':
-    resolution: {integrity: sha512-1YcQzW2EP9/RyBSVSfh+YQQxuwAUC9mLXOz1qaAA5KSleUJAgF8BRwom3hCfCvJ8KYu9cMTjoX7U+4aVFIj8Lg==}
-    engines: {node: '>=20.0.0'}
-    cpu: [arm64]
-    os: [linux]
-    libc: [musl]
-
-  '@wreq-js/binding-linux-x64-gnu@3.3.0':
-    resolution: {integrity: sha512-mr594ylTJvpOOsB5rw+uBwrXbeTyRU6x+zbDXYJXcGRE61WP06biotamtmJ4sXltQtPifyaYWNNduf2/U6oqtA==}
-    engines: {node: '>=20.0.0'}
-    cpu: [x64]
-    os: [linux]
-    libc: [glibc]
-
-  '@wreq-js/binding-linux-x64-musl@3.3.0':
-    resolution: {integrity: sha512-R0ESeqcwgX4/YSn/BHToDAGYtUintEPW20rfLWGmrUAyDcjznYeKtQ9Bz4rs/MU3FnuCHBFeqe3EOqGtIsSncg==}
-    engines: {node: '>=20.0.0'}
-    cpu: [x64]
-    os: [linux]
-    libc: [musl]
-
-  '@wreq-js/binding-win32-arm64-msvc@3.3.0':
-    resolution: {integrity: sha512-MYIvx+gY0Mdog+Uba7TxdrCF2sSl6aJO7kqppY61aitJ+EKDivLLogXQqwt8xAulQTyhYkJImDIktr3LuCo28Q==}
-    engines: {node: '>=20.0.0'}
-    cpu: [arm64]
-    os: [win32]
-
-  '@wreq-js/binding-win32-x64-msvc@3.3.0':
-    resolution: {integrity: sha512-J4PKjhDDQ4KKSJclAAC1jNjjdEcauHEBpoghxPVrNEJu7VPGNQOfoDLhPOT/PYWL+mgQWYIPgMUkBPJ3oAx88w==}
-    engines: {node: '>=20.0.0'}
-    cpu: [x64]
-    os: [win32]
-
   '@yuku-toolchain/darwin-arm64@0.30.2':
     resolution: {integrity: sha512-OiAT1wBr+OE73Z4Q95CysZUwMhKPxhdJ5HpdmsUSjtbttTxgjebQb7KJFp6o4Zw0tkSDXkKLjnu8PajmG5aUdg==}
     cpu: [arm64]
@@ -1891,10 +1830,6 @@ packages:
     resolution: {integrity: sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA==}
     engines: {node: '>= 8'}
     hasBin: true
-
-  wreq-js@3.3.0:
-    resolution: {integrity: sha512-mC8QPmEXPrW0ARQvT2WJgwrv9ISdOiAT/9KfoWcbFvvKaLWlI7NgrAmkAt3swPwCgVlCjD/O8XmQE+M56nM9jg==}
-    engines: {node: '>=20.0.0'}
 
   xdg-app-paths@5.1.0:
     resolution: {integrity: sha512-RAQ3WkPf4KTU1A8RtFx3gWywzVKe00tfOPFfl2NDGqbIFENQO4kqAJp7mhQjNj/33W5x5hiWWUdyfPq/5SU3QA==}
@@ -2729,33 +2664,6 @@ snapshots:
 
   '@workflow/serde@4.1.0': {}
 
-  '@wreq-js/binding-android-arm64@3.3.0':
-    optional: true
-
-  '@wreq-js/binding-darwin-arm64@3.3.0':
-    optional: true
-
-  '@wreq-js/binding-darwin-x64@3.3.0':
-    optional: true
-
-  '@wreq-js/binding-linux-arm64-gnu@3.3.0':
-    optional: true
-
-  '@wreq-js/binding-linux-arm64-musl@3.3.0':
-    optional: true
-
-  '@wreq-js/binding-linux-x64-gnu@3.3.0':
-    optional: true
-
-  '@wreq-js/binding-linux-x64-musl@3.3.0':
-    optional: true
-
-  '@wreq-js/binding-win32-arm64-msvc@3.3.0':
-    optional: true
-
-  '@wreq-js/binding-win32-x64-msvc@3.3.0':
-    optional: true
-
   '@yuku-toolchain/darwin-arm64@0.30.2':
     optional: true
 
@@ -3293,18 +3201,6 @@ snapshots:
   which@2.0.2:
     dependencies:
       isexe: 2.0.0
-
-  wreq-js@3.3.0:
-    optionalDependencies:
-      '@wreq-js/binding-android-arm64': 3.3.0
-      '@wreq-js/binding-darwin-arm64': 3.3.0
-      '@wreq-js/binding-darwin-x64': 3.3.0
-      '@wreq-js/binding-linux-arm64-gnu': 3.3.0
-      '@wreq-js/binding-linux-arm64-musl': 3.3.0
-      '@wreq-js/binding-linux-x64-gnu': 3.3.0
-      '@wreq-js/binding-linux-x64-musl': 3.3.0
-      '@wreq-js/binding-win32-arm64-msvc': 3.3.0
-      '@wreq-js/binding-win32-x64-msvc': 3.3.0
 
   xdg-app-paths@5.1.0:
     dependencies:

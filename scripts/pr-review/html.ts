@@ -1,4 +1,4 @@
-export const CSP_CONTENT =
+const CSP_CONTENT =
   "default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; font-src 'none'; frame-ancestors 'none'; img-src data:; object-src 'none'; script-src 'none'; style-src 'unsafe-inline'";
 
 const BASE_CSS = `
@@ -79,9 +79,6 @@ code {
   border-radius: 10px;
   padding: 14px 16px;
 }
-.card-ok { border-color: var(--success); background: var(--success-soft); }
-.card-warn { border-color: var(--warning); background: var(--warning-soft); }
-.card-danger { border-color: var(--danger); background: var(--danger-soft); }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
 .metric { display: flex; flex-direction: column; gap: 4px; }
 .metric-value { font-size: 20px; font-weight: 650; }
@@ -99,10 +96,6 @@ code {
   line-height: 1.6;
   white-space: nowrap;
 }
-.pill-ok { background: var(--success-soft); color: var(--success); border-color: transparent; }
-.pill-danger { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
-.pill-warn { background: var(--warning-soft); color: var(--warning); border-color: transparent; }
-.pill-accent { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
 .pill.green { background: var(--success-soft); color: var(--success); border-color: transparent; }
 .pill.red { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
 .pill.amber { background: var(--warning-soft); color: var(--warning); border-color: transparent; }
@@ -131,7 +124,6 @@ details.card > summary::before { content: "›"; color: var(--muted); font-weigh
 details.card[open] > summary::before { transform: rotate(90deg); }
 details.card[open] > summary { border-bottom: 1px solid var(--line); }
 details > summary { cursor: pointer; font-weight: 600; }
-.details-body { padding: 10px 14px 14px; }
 .patch {
   margin: 10px 0 0;
   padding: 0;
@@ -172,8 +164,7 @@ export function escapeHtml(value: unknown): string {
     .replaceAll("'", '&#39;');
 }
 
-export function safeHref(raw: string): string {
-  if (/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:[/?#][^\s"'<>]*)?$/u.test(raw)) return raw;
+function safeHref(raw: string): string {
   if (/^https:\/\/[A-Za-z0-9.-]+(?:\/[^\s"'<>]*)?$/u.test(raw)) return raw;
   return 'https://github.com';
 }

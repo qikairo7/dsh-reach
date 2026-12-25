@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { CollisionData, CoverageData, E2eSnapshot, FileChange, RenderContext } from './model.ts';
+import type { CoverageData, E2eSnapshot, FileChange, RenderContext } from './model.ts';
 import { cardHeader, deltaText, escapeHtml, externalLink, formatMs, pageDocument, shortSha } from './html.ts';
 
 export interface RenderedCards {
@@ -88,7 +88,7 @@ function renderPatch(patch: string, maxLines: number): string {
   return `<pre class="patch"><code>${html}${extra}</code></pre>`;
 }
 
-export function renderTour(ctx: RenderContext, _outDir: string): string {
+export function renderTour(ctx: RenderContext): string {
   const { pr, files, isRedLinePath } = ctx;
   const redCount = files.filter((f) => isRedLinePath(f.filename)).length;
   const groups = new Map<string, { chapter: Chapter | { title: string; note: string }; items: FileChange[] }>();
@@ -189,10 +189,6 @@ export function renderBehavior(ctx: RenderContext): string {
   const mc = main.coverage as CoverageData | null;
   const runLink = (snap: E2eSnapshot, label: string) =>
     snap.runUrl ? externalLink(snap.runUrl, `${label} run #${snap.runId}`) : escapeHtml(`${label} 运行不可用`);
-  const headByTarget = {
-    logic: head.results.filter((r) => r.target === 'logic' || r.target === 'node'),
-    desktop: head.results.filter((r) => r.target !== 'logic' && r.target !== 'node'),
-  };
   const tableRows = (items: typeof head.results) =>
     items
       .slice(0, 90)
@@ -229,7 +225,7 @@ export function renderBehavior(ctx: RenderContext): string {
     `</tbody></table></div>`,
     `<p class="muted">口径说明：PR 增量运行经 Jev 筛选非 smoke 用例，执行数与 main 全量不同属正常现象；覆盖率棘轮门禁在全量 main 运行把关。</p></section>`,
     `<h2>行为迁移</h2>${transitionRows(head, main)}`,
-    `<section class="card stack"><h2>本次运行用例明细（logic ${headByTarget.logic.length} · desktop ${headByTarget.desktop.length}）</h2>`,
+    `<section class="card stack"><h2>本次运行用例明细（logic ${head.results.filter((r) => r.target === 'logic' || r.target === 'node').length} · desktop ${head.results.filter((r) => r.target !== 'logic' && r.target !== 'node').length}）</h2>`,
     head.results.length
       ? `<div class="table-wrap"><table><thead><tr><th>用例</th><th>结果</th><th>耗时</th></tr></thead><tbody>${tableRows(head.results)}</tbody></table></div>`
       : '<p class="muted">暂无可读取的用例结果。</p>',
@@ -360,7 +356,11 @@ export function renderCollision(ctx: RenderContext): string {
   return pageDocument('PR Collision Detector', pr.title, pr.headSha, pr.baseSha, ctx.repo, pr.number, body);
 }
 
-export function renderSummary(ctx: RenderContext, collisionData: CollisionData, cardLinks: Readonly<Record<string, string>>): string {
+export function renderSummary(
+  ctx: RenderContext,
+  _collisionData: RenderContext['collision'],
+  cardLinks: Readonly<Record<string, string>>,
+): string {
   const { pr, head, collision, checks } = ctx;
   const redFiles = ctx.files.filter((f) => ctx.isRedLinePath(f.filename));
   const checkRows = checks.length
@@ -386,7 +386,7 @@ export function renderSummary(ctx: RenderContext, collisionData: CollisionData, 
     `- 文件变更：${ctx.files.length} 个文件，+${pr.additions} / −${pr.deletions}，红线文件 ${redFiles.length} 个`,
     `- 风险分区：${redFiles.length > 0 ? '红线 PR（需维护者审查合入）' : '绿区候选（仍须确定性门禁全绿）'}`,
     `- E2E 当前快照：${head.summary ? `${head.summary.passed}/${head.summary.executed} 通过` : '暂未完成/未找到产物'}${head.coverage ? `，行覆盖率 ${head.coverage.lines.pct}%` : ''}`,
-    `- 冲突检测：${collision.items.length > 0 ? `${collision.items.length} 个开放 PR 与本 PR 有文件重叠` : `未发现文件级重叠（已检查 ${collisionData.checkedCount} 个其他开放 PR）`}`,
+    `- 冲突检测：${collision.items.length > 0 ? `${collision.items.length} 个开放 PR 与本 PR 有文件重叠` : `未发现文件级重叠（已检查 ${_collisionData.checkedCount} 个其他开放 PR）`}`,
     '',
     '## 本次审查卡片',
     '',
@@ -402,11 +402,11 @@ export function renderSummary(ctx: RenderContext, collisionData: CollisionData, 
   ].join('\n');
 }
 
-export function renderAll(ctx: RenderContext, outDir: string): Omit<RenderedCards, 'summary'> {
+export function renderAll(ctx: RenderContext): Omit<RenderedCards, 'summary'> {
   return {
     visual: renderVisual(ctx),
     behavior: renderBehavior(ctx),
-    tour: renderTour(ctx, outDir),
+    tour: renderTour(ctx),
     collision: renderCollision(ctx),
   };
 }

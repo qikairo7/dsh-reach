@@ -1,15 +1,7 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import inspector from 'node:inspector';
-import { dirname, join, relative, resolve } from 'node:path';
-
-function loadSourceMapSync(mapPath) {
-  try {
-    return JSON.parse(readFileSync(mapPath, 'utf8'));
-  } catch {
-    return undefined;
-  }
-}
+import { join } from 'node:path';
 
 const covDir = process.env.DSH_E2E_COV_DIR;
 
@@ -51,8 +43,3 @@ if (covDir) {
     });
   } catch {}
 }
-void loadSourceMapSync;
-void existsSync;
-void dirname;
-void relative;
-void resolve;

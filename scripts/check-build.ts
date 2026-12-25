@@ -19,7 +19,7 @@ interface ArtifactSize {
   readonly gzip: number;
 }
 
-export async function collectFiles(dir: string, extensions?: readonly string[]): Promise<string[]> {
+export async function collectFiles(dir: string): Promise<string[]> {
   const found: string[] = [];
   const walk = async (current: string): Promise<void> => {
     let entries: Dirent[];
@@ -32,7 +32,7 @@ export async function collectFiles(dir: string, extensions?: readonly string[]):
       if (entry.name === 'node_modules') continue;
       const full = join(current, entry.name);
       if (entry.isDirectory()) await walk(full);
-      else if (extensions === undefined || extensions.some((extension) => entry.name.endsWith(extension))) {
+      else {
         found.push(full.slice(dir.length + 1).replaceAll('\\', '/'));
       }
     }
@@ -46,7 +46,6 @@ export async function checkEntry(root = process.cwd()): Promise<string[]> {
   try {
     entry = await import(pathToFileURL(join(root, 'dist/index.js')).href);
   } catch (error) {
-    void root;
     return [`dist/index.js 导入失败：${error instanceof Error ? error.message : String(error)}`];
   }
   const problems: string[] = [];

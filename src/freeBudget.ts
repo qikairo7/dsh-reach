@@ -74,7 +74,7 @@ function accountGuardAbortError(providerId: string, method: string, signal: Abor
     reasonName = undefined;
   }
   if (reasonName === 'TimeoutError') {
-    const code = method === 'fetch' || method === 'extractMany' ? 'WEB_FETCH_TIMEOUT' : 'WEB_PROVIDER_ERROR';
+    const code = method === 'fetch' ? 'WEB_FETCH_TIMEOUT' : 'WEB_PROVIDER_ERROR';
     return webError(`${providerId} ${method} timed out`, code, { cause: { name: 'TimeoutError' } });
   }
   return webError(`${providerId} ${method} aborted`, 'WEB_ABORTED', { cause: { name: 'AbortError' } });

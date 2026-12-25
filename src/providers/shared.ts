@@ -25,12 +25,6 @@ interface SourceFields {
   readonly publishedAt?: string;
 }
 
-interface CredentialCheck {
-  readonly apiKeyEnv?: string;
-}
-
-type KeyLookup = (reference: string | undefined) => Promise<string | undefined>;
-
 interface ProviderRequestOptions {
   readonly method?: string;
   readonly headers?: Record<string, string>;
@@ -150,10 +144,6 @@ export function resultList(data: unknown): unknown[] {
     throw webError('response.results is not an array', 'WEB_INVALID_RESPONSE');
   }
   return (data as { results: unknown[] }).results;
-}
-
-export async function hasCredential(resolveKey: KeyLookup, config: CredentialCheck): Promise<boolean> {
-  return (await resolveKey(config.apiKeyEnv)) !== undefined;
 }
 
 export async function providerOperation<T>({

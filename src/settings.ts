@@ -614,7 +614,7 @@ function resolveSetting(spec: SettingsSpec, value: unknown): unknown {
   const kind = spec.kind;
   switch (spec.kind) {
     case 'enum':
-      return parseEnum(value, spec.values, settingDefault(spec));
+      return typeof value === 'string' && spec.values.includes(value) ? value : settingDefault(spec);
     case 'order':
       return parseOrder(value, settingDefault(spec));
     case 'failure-classes':
@@ -636,7 +636,8 @@ function resolveSetting(spec: SettingsSpec, value: unknown): unknown {
     case 'number': {
       const fallback = settingDefault(spec);
       if (spec.coerce === 'non-negative-integer') {
-        return nonNegativeInteger(value, fallback, spec.max);
+        const number = typeof value === 'number' ? value : Number(value);
+        return Number.isSafeInteger(number) && number >= 0 && (spec.max === undefined || number <= spec.max) ? number : fallback;
       }
       if (spec.coerce === 'positive-integer') {
         const number = positiveInteger(value, fallback);

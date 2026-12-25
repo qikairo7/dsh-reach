@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { isRedLinePath } from '../green-zone.ts';
 import {
   assertRepo,
@@ -51,7 +52,7 @@ function closeOpenTags(html: string): string {
   while ((match = re.exec(html)) !== null) {
     const raw = match[0];
     const tag = (match[1] ?? '').toLowerCase();
-    if (raw.startsWith('<!') || tag === 'meta' || tag === 'link') continue;
+    if (tag === 'meta' || tag === 'link') continue;
     if (VOID_TAGS.has(tag)) continue;
     if (raw.endsWith('/>')) continue;
     if (raw.startsWith('</')) {
@@ -92,7 +93,9 @@ function compactHtml(html: string, maxPayloadBytes: number, sha: string): string
   return current;
 }
 
-async function publishCard(
+type ArtifactUploader = (endpoint: string, options: { method?: string; input?: unknown; version?: boolean }) => PrArtifactResponse;
+
+export async function publishCard(
   repo: string,
   prNumber: number,
   sha: string,
@@ -102,6 +105,7 @@ async function publishCard(
   outDir: string,
   fileName: string,
   dryRun: boolean,
+  uploader: ArtifactUploader = (endpoint, options) => ghJson<PrArtifactResponse>(endpoint, options),
 ): Promise<string> {
   let text = type === 'embedded_html' ? compactHtml(body, 1_850_000, sha) : body;
   while (type === 'generic' && payloadBytes(type, text, sha) > 1_850_000 && text.length > 1000) {
@@ -115,7 +119,7 @@ async function publishCard(
   }
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
-      const res = ghJson<PrArtifactResponse>(`repos/${repo}/pulls/${prNumber}/artifacts/${encodeURIComponent(name)}`, {
+      const res = uploader(`repos/${repo}/pulls/${prNumber}/artifacts/${encodeURIComponent(name)}`, {
         method: 'PUT',
         version: true,
         input: payload,
@@ -127,7 +131,7 @@ async function publishCard(
       console.warn(
         `PR artifact ${name} upload attempt ${attempt + 1} failed (status=${status}): ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`,
       );
-      if (attempt === 3) break;
+      if (attempt === 3) throw new Error(`PR artifact ${name} upload failed after 4 attempts`, { cause: error });
       const smallerBudget = Math.max(20_480, Math.floor(text.length * 0.5));
       if (type === 'embedded_html') {
         text = compactHtml(text, smallerBudget, sha);
@@ -138,7 +142,7 @@ async function publishCard(
       writeFileSync(join(outDir, fileName), text, 'utf8');
     }
   }
-  return '';
+  throw new Error(`PR artifact ${name} upload failed after 4 attempts`);
 }
 
 async function upsertStickyComment(repo: string, prNumber: number, sha: string, body: string, runUrl: string): Promise<void> {
@@ -176,12 +180,6 @@ async function main(): Promise<void> {
   const runId = process.env.GITHUB_RUN_ID || '';
   const runUrl = runId ? `${serverUrl}/${repo}/actions/runs/${runId}` : '';
 
-  const initialLinks: Record<string, string> = {
-    visual: `https://github.com/${repo}/pull/${prNumber}`,
-    behavior: `https://github.com/${repo}/pull/${prNumber}`,
-    tour: `https://github.com/${repo}/pull/${prNumber}`,
-    collision: `https://github.com/${repo}/pull/${prNumber}`,
-  };
   const baseCtx: RenderContext = {
     repo,
     pr,
@@ -193,9 +191,8 @@ async function main(): Promise<void> {
     collision,
     checks,
     runUrl,
-    links: initialLinks,
   };
-  const cards = renderAll(baseCtx, outDir);
+  const cards = renderAll(baseCtx);
   const links: Record<string, string> = {};
   links.visual = await publishCard(
     repo,
@@ -232,7 +229,7 @@ async function main(): Promise<void> {
     dryRun,
   );
 
-  const summary = renderSummary({ ...baseCtx, links }, collision, links);
+  const summary = renderSummary(baseCtx, collision, links);
   await publishCard(repo, prNumber, headSha, 'Review Summary', 'generic', summary, outDir, 'review-summary.md', dryRun);
 
   const latest = fetchPullRequest(repo, prNumber);
@@ -270,7 +267,10 @@ async function main(): Promise<void> {
   await upsertStickyComment(repo, prNumber, headSha, commentBody, runUrl);
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.stack || error.message : String(error));
-  process.exitCode = 1;
-});
+const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.stack || error.message : String(error));
+    process.exitCode = 1;
+  });
+}

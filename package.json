@@ -73,12 +73,10 @@
     "check:standards": "node scripts/check-standards.ts",
     "check:coverage": "node scripts/check-coverage.ts",
     "check:comments": "node scripts/check-no-comments.ts",
-    "check:syntax": "pnpm check:comments",
     "lint": "oxlint --deny-warnings",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "e2e": "node scripts/e2e-run.ts",
-    "e2e:ci": "node scripts/e2e-run.ts --strict-cache --reporter list,junit",
     "e2e:sanitize": "node scripts/e2e-sanitize.ts",
     "release:plan": "node scripts/publish-release.ts",
     "release:verify": "node scripts/verify-published.ts"
@@ -105,8 +103,7 @@
     "@deepseek-ai/dsh-web": "*"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": ">=3.18.1-rc.1 <4",
-    "wreq-js": "^3.3.0"
+    "@deepseek-ai/schemastery": ">=3.18.1-rc.1 <4"
   },
   "devDependencies": {
     "@ai-sdk/openai-compatible": "3.0.111",

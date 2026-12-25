@@ -30,15 +30,6 @@ export async function runDshToolTask(options: { app: WebApp; dsh: DshSession; sc
     .first()
     .click();
   await screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u }).waitFor();
-  const modelButton = screen.getByRole('button', { name: /选择模型|Select model/u });
-  await modelButton.waitFor();
-  const selected = screen.getByRole('button', { name: /选择模型，当前 E2E Flash|Select model, current E2E Flash/u });
-  if (!(await selected.isVisible())) {
-    await modelButton.click();
-    const mockModel = screen.getByRole('menuitemradio', { name: /^E2E Flash$/u });
-    await mockModel.waitFor();
-    await mockModel.click();
-  }
   const input = screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u });
   await input.fill(task);
   const send = screen.getByRole('button', { name: /^(发送消息|Send message)$/u });
