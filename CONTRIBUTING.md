@@ -6,7 +6,7 @@
 
 ### 普通问题与建议
 
-普通缺陷、功能请求或使用咨询通过 [GitHub Issues](https://github.com/qikairo7/dsh-reach/issues) 提交。仓库在 [`.github/ISSUE_TEMPLATE`](./.github/ISSUE_TEMPLATE) 提供了 3 个模板，请按类型选择：
+普通缺陷、功能请求或使用咨询通过 [GitHub Issues](https://github.com/qikairo7/dsh-reach/issues) 提交。仓库在 [`.github/ISSUE_TEMPLATE`](./.github/ISSUE_TEMPLATE) 提供了 3 个问题报告与咨询模板，请按类型选择：
 
 - `bug_report.yml`（问题报告）：需填写 DSH 版本、插件版本、操作系统、复现步骤与预期行为。
 - `feature_request.yml`（功能请求）：说明想解决的问题、期望方案与替代方案。
