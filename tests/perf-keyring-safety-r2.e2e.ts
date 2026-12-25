@@ -72,12 +72,14 @@ test.describe('Key 冷却公开行为安全契约', { platforms: ['node'], tags:
     harness.now += 60_000;
     const second = await rejectionOf(() => harness.search({ query: 'cooldown' }));
     expect(second !== undefined).toBe(true);
+    expect(second).toMatchObject({ code: 'WEB_RATE_LIMITED' });
+    expect(harness.calls).toBe(1);
 
     harness.now += 30 * 60_000;
     harness.healthyKey = 'safety-key-1';
     const recovered = await harness.search({ query: 'recovered' });
     expect(recovered.sources[0]?.url).toBe('https://example.com/recovered');
-    expect(harness.calls).toBe(3);
+    expect(harness.calls).toBe(2);
   });
 });
 
