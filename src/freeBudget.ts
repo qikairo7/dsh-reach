@@ -81,6 +81,7 @@ function accountGuardAbortError(providerId: string, method: string, signal: Abor
 }
 export function createAccountGuard(providerId: string, settings: () => HealthSettings, clock: Clock) {
   let blockedUntil = 0;
+  const cooldownUntil = new Map<string, number>();
   return async (
     key: string,
     method: string,
@@ -95,6 +96,10 @@ export function createAccountGuard(providerId: string, settings: () => HealthSet
       onSkip?.('paused');
       return null;
     }
+    if (clock() < (cooldownUntil.get(key) ?? 0)) {
+      onSkip?.('paused');
+      return null;
+    }
     const invalidate = () => {
       if (typeof config.baseURL !== 'string') return;
       const identity = quotaIdentityFor(quotaFamily(providerId), config.baseURL, key);
@@ -105,8 +110,10 @@ export function createAccountGuard(providerId: string, settings: () => HealthSet
       commit: invalidate,
       release: (_token, error) => {
         invalidate();
-        if (classifyFailure(error) === 'quota' || (providerId === 'tinyfish' && isIndeterminateOutcome(error)))
+        if (classifyFailure(error) === 'quota') cooldownUntil.set(key, clock() + DEFAULT_FAILURE_COOLDOWN_MS);
+        if (providerId === 'tinyfish' && isIndeterminateOutcome(error)) {
           blockedUntil = clock() + DEFAULT_FAILURE_COOLDOWN_MS;
+        }
       },
     };
   };

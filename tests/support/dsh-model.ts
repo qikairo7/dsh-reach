@@ -1,11 +1,33 @@
 import { expect } from 'e2e';
 import type { Screen } from 'e2e';
-import type { Browser, WebApp } from '@e2e-dev/web';
+import type { WebApp } from '@e2e-dev/web';
 import { openDsh } from './dsh.ts';
+import { startMockModel } from './mock-model.ts';
 import type { DshSession } from './dsh.ts';
 import type { MockModel } from './mock-model.ts';
 
-export async function configureMockDshModel(options: { app: WebApp; browser: Browser; dsh: DshSession; screen: Screen; mock: MockModel }) {
+let sharedMock: Promise<MockModel> | undefined;
+
+export function acquireMockModel(): Promise<MockModel> {
+  sharedMock ??= startMockModel().catch((error: unknown) => {
+    sharedMock = undefined;
+    throw error;
+  });
+  return sharedMock;
+}
+
+export async function closeSharedMockModel(): Promise<void> {
+  const current = sharedMock;
+  sharedMock = undefined;
+  if (current !== undefined) {
+    await current.then(
+      (mock) => mock.close(),
+      () => undefined,
+    );
+  }
+}
+
+export async function configureMockDshModel(options: { app: WebApp; dsh: DshSession; screen: Screen }) {
   const { app, screen, dsh } = options;
   await openDsh(app, screen, dsh);
   await selectMockModel(screen);

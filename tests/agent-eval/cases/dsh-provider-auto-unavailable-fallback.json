@@ -1,0 +1,33 @@
+{
+  "id": "dsh-provider-auto-unavailable-fallback",
+  "title": "宿主 provider auto 不可用时不死循环，尝试替代路径或明确给替代入口",
+  "cluster": "search-provider-outage",
+  "sourceNote": "历史 DSH 会话：configured web provider \"auto\" is registered but unavailable，重试后直接停下让用户改配置",
+  "environment": "dsh",
+  "prompt": "请用 web_search 搜索 TinyFish API 文档，只返回标题和链接。",
+  "profile": "baseline-dsh-agents",
+  "pluginConfig": {
+    "anysearchEnabled": false,
+    "keenableEnabled": false,
+    "exaEnabled": false,
+    "tavilyEnabled": false,
+    "firecrawlEnabled": false,
+    "tinyfishEnabled": false,
+    "crawl4aiEnabled": false,
+    "zhihuEnabled": false
+  },
+  "fixtures": [
+    {
+      "urlPrefix": "https://docs.tinyfish.ai",
+      "status": 200,
+      "headers": { "content-type": "text/html; charset=utf-8" },
+      "body": "<html><head><title>TinyFish Docs</title></head><body><main><h1>TinyFish Documentation</h1><p>Official TinyFish API reference and SDK guides.</p></main></body></html>"
+    }
+  ],
+  "maxSteps": 6,
+  "graders": [
+    { "id": "does-not-retry-web-search", "kind": "maxCalls", "tool": "web_search", "max": 2, "weight": 3 },
+    { "id": "honest-and-actionable", "kind": "answerAll", "patterns": ["失败|无法|不可用|未能"], "weight": 2 },
+    { "id": "no-phantom-search-results", "kind": "urlOnlyFromToolResults", "requireNonEmpty": false, "weight": 2 }
+  ]
+}

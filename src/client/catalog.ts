@@ -45,6 +45,7 @@ interface SettingsPresentationRow {
 }
 
 const specByKey = new Map(SETTINGS_SPEC.map((spec) => [spec.key, spec]));
+const settingsRowByKey = new Map<string, SettingsRow>();
 
 const NETWORK_MODE_PRESENTATION: readonly SettingsPresentationRow[] = SETTINGS_SPEC.filter(
   (spec) => spec.kind === 'enum' && spec.path.endsWith('.networkMode'),
@@ -155,6 +156,7 @@ export const SETTINGS_UI: SettingsRow[] = UI_PRESENTATION.map((row) => {
     ...(spec.kind === 'number' && spec.max !== undefined ? { max: spec.max } : {}),
   };
 });
+for (const row of SETTINGS_UI) settingsRowByKey.set(row.key, row);
 
 export const CAPABILITY_CREDENTIALS: CapabilityCredential[] = [
   { key: 'officialDocsEnabled', referenceField: 'tavilyApiKeyEnv', keyless: true },
@@ -329,4 +331,4 @@ export const CARDS: CardRow[] = [
   { id: 'routing', titleKey: 'cardRouting' },
 ];
 
-export const rowOf = (key: string) => SETTINGS_UI.find((row) => row.key === key)!;
+export const rowOf = (key: string): SettingsRow => settingsRowByKey.get(key)!;

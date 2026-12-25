@@ -1,0 +1,6 @@
+{
+  "id": "baseline",
+  "description": "复刻历史失败现场的基线环境：宿主默认提示 + 当时的精简 AGENTS 文本，无额外失败恢复规则",
+  "includeHostToolGuidance": true,
+  "skillNames": []
+}

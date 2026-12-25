@@ -104,9 +104,6 @@ test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs
     }
     expect(checked, '五份文档合计应至少检查到一个本地相对链接').toBeGreaterThan(0);
     expect(problems, problems.length > 0 ? problems.join('\n') : `已检查 ${checked} 个本地链接目标`).toEqual([]);
-  });
-
-  test('中英文 README 互相链接且引用的图片文件存在且非 0 字节', { tags: ['smoke'] }, () => {
     const zh = readFileSync(resolve(root, 'README.md'), 'utf8');
     const en = readFileSync(resolve(root, 'README.en.md'), 'utf8');
     const zhLinks = localTargets('README.md', zh);

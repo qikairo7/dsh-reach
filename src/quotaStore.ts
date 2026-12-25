@@ -174,6 +174,14 @@ export function readQuotaBucket(providerId: string, bucket: string, period: stri
   return quotaBuckets.get(bucketKey(providerId, bucket, period, identity));
 }
 export function invalidateQuotaCaches(reservation: Pick<QuotaReservation, 'providerId' | 'identity'>, now: number): void {
+  let pruned = false;
+  const invalidate = (cacheId: string): void => {
+    if (!pruned) {
+      pruneQuotaCacheVersions(now);
+      pruned = true;
+    }
+    invalidateQuotaCache(cacheId, now);
+  };
   const identityParts = reservation.identity.split('|');
   for (const cacheKey of [...cachedReadings.keys()]) {
     if (identityParts.length >= 3 && identityParts[2] !== '') {
@@ -182,13 +190,13 @@ export function invalidateQuotaCaches(reservation: Pick<QuotaReservation, 'provi
         cacheProvider === identityParts[0] ||
         (identityParts[0] === 'zhihu' && (cacheProvider === 'zhihu' || cacheProvider === 'zhihu-site'));
       if (familyMatches && cacheBaseURL === identityParts[1] && cacheFingerprint === identityParts[2]) {
-        invalidateQuotaCache(cacheKey, now);
+        invalidate(cacheKey);
       }
       continue;
     }
     const segment = cacheKey.split('|')[0];
     if (segment === reservation.providerId || (reservation.providerId === 'zhihu' && segment === 'zhihu-site')) {
-      invalidateQuotaCache(cacheKey, now);
+      invalidate(cacheKey);
     }
   }
   if (identityParts.length >= 3 && identityParts[2] !== '') {
@@ -197,7 +205,7 @@ export function invalidateQuotaCaches(reservation: Pick<QuotaReservation, 'provi
       const providers = new Set([family, ...(family === 'zhihu' ? ['zhihu-site'] : [])]);
       for (const providerId of providers) {
         for (const networkMode of QUOTA_CACHE_NETWORK_MODES) {
-          invalidateQuotaCache(`${providerId}|${baseURL}|${fingerprint}|${networkMode}`, now);
+          invalidate(`${providerId}|${baseURL}|${fingerprint}|${networkMode}`);
         }
       }
     }
@@ -207,7 +215,7 @@ export function invalidateQuotaCaches(reservation: Pick<QuotaReservation, 'provi
     for (const providerId of providers) {
       for (let slot = 1; slot <= 8; slot += 1) {
         for (const networkMode of QUOTA_CACHE_NETWORK_MODES) {
-          invalidateQuotaCache(slotQuotaCacheKey(providerId, slot, identityParts[2], networkMode), now);
+          invalidate(slotQuotaCacheKey(providerId, slot, identityParts[2], networkMode));
         }
       }
     }
@@ -219,7 +227,6 @@ function pruneQuotaCacheVersions(now: number): void {
   }
 }
 function invalidateQuotaCache(cacheId: string, now: number): void {
-  pruneQuotaCacheVersions(now);
   cachedReadings.delete(cacheId);
   quotaCacheVersions.set(cacheId, { version: (quotaCacheVersions.get(cacheId)?.version ?? 0) + 1, at: now });
 }

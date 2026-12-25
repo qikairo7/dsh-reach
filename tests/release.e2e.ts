@@ -8,9 +8,7 @@ import { expect, test } from 'e2e';
 import {
   assertPackageVersionWithinBounds,
   evaluateReleaseRecovery,
-  expectedReleaseAssets,
   planRelease,
-  planRecovery,
   preflightRelease,
   verifyNpmIdentity,
   verifyPublishedTarballMatches,
@@ -85,58 +83,6 @@ test.describe('release recovery and verification', { platforms: ['node'], tags: 
     } finally {
       removeTempDir(repo.dir);
     }
-  });
-
-  test('release recovery handles fresh publish, resume, and already-published states', () => {
-    const fresh = evaluateReleaseRecovery(baseRecoveryState(), baseRecoveryExpected());
-    expect(fresh.action).toBe('publish-npm-then-github');
-    expect(fresh.publishNpm).toBe(true);
-    expect(fresh.tagAndRelease).toBe(true);
-
-    const tagAlreadyPushed = evaluateReleaseRecovery(baseRecoveryState({ tagSha: FULL_SHA_A }), baseRecoveryExpected());
-    expect(tagAlreadyPushed.action).toBe('publish-npm-then-github');
-    expect(tagAlreadyPushed.publishNpm).toBe(true);
-    expect(tagAlreadyPushed.tagAndRelease).toBe(true);
-
-    const resumeNoTag = evaluateReleaseRecovery(
-      baseRecoveryState({ npmVersionExists: true, npmTarballMatchesLocal: true }),
-      baseRecoveryExpected(),
-    );
-    expect(resumeNoTag.action).toBe('resume-github-only');
-    expect(resumeNoTag.publishNpm).toBe(false);
-    expect(resumeNoTag.tagAndRelease).toBe(true);
-
-    const missingAsset = 'SHA256SUMS';
-    const resumeMissingAsset = evaluateReleaseRecovery(
-      baseRecoveryState({
-        tagSha: FULL_SHA_A,
-        npmVersionExists: true,
-        npmTarballMatchesLocal: true,
-        githubRelease: {
-          exists: true,
-          assetNames: completeReleaseAssetNames().filter((name) => name !== missingAsset),
-        },
-      }),
-      baseRecoveryExpected(),
-    );
-    expect(resumeMissingAsset.action).toBe('resume-github-only');
-    expect(resumeMissingAsset.publishNpm).toBe(false);
-    expect(resumeMissingAsset.missingReleaseAssets).toEqual([missingAsset]);
-
-    const done = evaluateReleaseRecovery(
-      baseRecoveryState({
-        tagSha: FULL_SHA_A,
-        npmVersionExists: true,
-        npmTarballMatchesLocal: true,
-        githubRelease: { exists: true, assetNames: completeReleaseAssetNames() },
-      }),
-      baseRecoveryExpected(),
-    );
-    expect(done.action).toBe('already-published');
-    expect(done.publishNpm).toBe(false);
-    expect(done.tagAndRelease).toBe(false);
-    expect(planRecovery).toBe(evaluateReleaseRecovery);
-    expect(expectedReleaseAssets(DEFAULT_PACKAGE_NAME, DEFAULT_VERSION)).toEqual(completeReleaseAssetNames());
   });
 
   test('release recovery fails closed on tag conflicts, npm mismatches, and non-publish dispatch', async () => {

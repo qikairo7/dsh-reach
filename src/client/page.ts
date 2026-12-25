@@ -107,6 +107,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     const ctx = props.ctx;
     const [scope] = React.useState(() => ctx.configForms.get(SETTINGS_NS));
     const [draft] = React.useState(() => createDraft(scope));
+    draft?.beginRender();
     const [, setVersion] = React.useState(0);
     const [credentials, setCredentials] = React.useState<CredentialStatus>({});
     const [credentialsError, setCredentialsError] = React.useState(false);
@@ -245,6 +246,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     const readOnly = draft.snapshot().writable !== true;
 
     const verify = async (target: VerifyTarget) => {
+      if (runtime.active.has(target.key)) return;
       const token = beginAction(target.key);
       try {
         const response = await hostPost('/dsh-reach/health', {

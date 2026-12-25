@@ -128,8 +128,8 @@ jobs:
           TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          pnpm build
           if [ "$NEEDS_DESKTOP" != "true" ]; then
-            pnpm build
             pnpm exec node scripts/e2e-run.ts --target logic --no-coverage-gate --strict-cache --reporter list,junit
           else
             args=()
