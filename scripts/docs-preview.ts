@@ -25,8 +25,9 @@ for (const file of files) {
   const headingOffset = file === 'CONTRIBUTING.md' ? 2 : 0;
   const markdown = new Marked(gfmHeadingId(), {
     renderer: {
-      html() {
-        return '';
+      html({ raw }) {
+        const alias = /^<a name="([\p{L}\p{N}：_-]+)">$/u.exec(raw);
+        return alias ? `<span id="${alias[1]}"></span>` : '';
       },
       image(token) {
         if (/^(?:https?:)?\/\//iu.test(token.href)) return this.parser.parseInline(token.tokens);

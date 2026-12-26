@@ -13,7 +13,10 @@ test.describe('文档阅读版', { platforms: ['node'], tags: ['docs', 'smoke'] 
       for (const dir of ['scripts', 'docs', '.github']) mkdirSync(join(cwd, dir));
       copyFileSync(join(import.meta.dirname, '../scripts/docs-preview.ts'), join(cwd, 'scripts/docs-preview.ts'));
       for (const file of ['README.en.md', 'CHANGELOG.md', '.github/SECURITY.md', 'docs/typography.css']) writeFileSync(join(cwd, file), '');
-      writeFileSync(join(cwd, 'CONTRIBUTING.md'), '### 贡献指南\n\n#### 开发环境\n\n##### 依赖\n');
+      writeFileSync(
+        join(cwd, 'CONTRIBUTING.md'),
+        '### 贡献指南\n\n#### 开发环境\n\n##### <a name="旧版：依赖-v2"></a>依赖\n\n<a name="bad" onclick="run()"></a>正文\n',
+      );
       writeFileSync(join(cwd, 'README.md'), '# **参数** <name> & 范围\n\n# 其他\n');
       const run = spawnSync(process.execPath, ['scripts/docs-preview.ts'], { cwd, encoding: 'utf8', timeout: 15000 });
       expect(run.status, run.stderr).toBe(0);
@@ -22,6 +25,8 @@ test.describe('文档阅读版', { platforms: ['node'], tags: ['docs', 'smoke'] 
       expect(guide).toContain('<h1 id="贡献指南">');
       expect(guide).toContain('<h2 id="开发环境">');
       expect(guide).toContain('<h3 id="依赖">');
+      expect(guide).toContain('id="旧版：依赖-v2"');
+      expect(guide).not.toMatch(/onclick|\bbad\b/u);
       expect(readFileSync(join(cwd, 'tmp/docs-preview/README.html'), 'utf8')).toContain('<title>参数 &lt;name&gt; &amp; 范围</title>');
       expect(readFileSync(join(cwd, 'tmp/docs-preview/README.en.html'), 'utf8')).toContain('<title>DSH-Reach</title>');
     } finally {
@@ -39,6 +44,10 @@ test.describe('文档阅读版', { platforms: ['node'], tags: ['docs', 'smoke'] 
       });
       expect(run.status, run.stderr).toBe(0);
       const read = (file: string) => readFileSync(join(cwd, 'tmp/docs-preview', file), 'utf8');
+      const guide = read('CONTRIBUTING.html');
+      expect(guide).toContain('<title>参与贡献</title>');
+      expect(guide).toContain('id="验证方式e2e-一选到底"');
+      expect(guide).toContain('id="验证方式：e2e-一选到底"');
       const zh = read('docs/configuration.html');
       const en = read('docs/configuration.en.html');
       expect(zh).toContain('lang="zh-CN"');
@@ -47,7 +56,7 @@ test.describe('文档阅读版', { platforms: ['node'], tags: ['docs', 'smoke'] 
       expect(en).toContain('href="./configuration.html"');
       expect(zh).toContain('id="搜索选项"');
       expect(en).toContain('id="search-options"');
-      for (const page of [zh, en, read('README.html'), read('README.en.html'), read('CONTRIBUTING.html')]) {
+      for (const page of [zh, en, read('README.html'), read('README.en.html'), guide]) {
         expect(page).not.toMatch(/<script\b|<(?:img|link)\b[^>]*\b(?:src|href)="(?:https?:)?\/\/|@import\b/iu);
         expect(page).toContain('<h1');
       }
