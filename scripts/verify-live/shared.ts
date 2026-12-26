@@ -679,10 +679,16 @@ export async function processStartedAt(pid: unknown): Promise<string | undefined
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        `$process = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop; if ($null -eq $process) { exit 0 }; $process.CreationDate.ToUniversalTime().Ticks`,
+        `$ErrorActionPreference = 'Stop'; try { Import-Module "$PSHOME/Modules/CimCmdlets/CimCmdlets.psd1"; $process = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($null -eq $process) { exit 0 }; $process.CreationDate.ToUniversalTime().Ticks } catch { [Console]::Error.WriteLine($_.Exception.GetType().Name); exit 1 }`,
       ]
     : ['-p', String(pid), '-o', 'lstart='];
   const env = windows ? systemEnv() : { ...systemEnv(), LC_ALL: 'C', LANG: 'C', TZ: 'UTC' };
+  if (windows) {
+    for (const key of ['ProgramFiles', 'ProgramData', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA']) {
+      const value = process.env[key];
+      if (value !== undefined) env[key] = value;
+    }
+  }
   const result = await runCapture(command, args, { cwd: process.cwd(), env, timeoutMs: windows ? 15_000 : 5_000 });
   if (windows && !result.timedOut && result.code === 0 && result.out.trim() === '') return undefined;
   if (!windows) {
@@ -695,7 +701,8 @@ export async function processStartedAt(pid: unknown): Promise<string | undefined
   }
   const startedAt = result.out.trim().replace(/\s+/gu, ' ');
   if (result.timedOut || result.code !== 0 || startedAt === '') {
-    throw new Error(`无法核实进程身份（${command} 退出码 ${result.code}）`);
+    const category = windows && /^[A-Za-z]{1,64}Exception$/u.test(result.err.trim()) ? `，${result.err.trim()}` : '';
+    throw new Error(`无法核实进程身份（${command} 退出码 ${result.code}${category}）`);
   }
   return startedAt;
 }
