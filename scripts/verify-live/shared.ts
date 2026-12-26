@@ -553,10 +553,12 @@ export async function readPluginCandidate(profileDir: string, packageName: strin
 export async function resolvePnpm(): Promise<ResolvedPnpm | undefined> {
   const configured = process.env.PNPM_BIN;
   if (configured !== undefined && configured !== '') return { command: configured, prefix: [], source: 'PNPM_BIN' };
-  const shim = await findOnPath(process.platform === 'win32' ? ['pnpm.cmd', 'pnpm.ps1', 'pnpm'] : ['pnpm']);
+  const shim = await findOnPath(process.platform === 'win32' ? ['pnpm.exe', 'pnpm.cmd', 'pnpm.ps1', 'pnpm'] : ['pnpm']);
   if (shim === undefined) return undefined;
+  if (shim.endsWith('.exe')) return { command: shim, prefix: [], source: shim };
   const entries = [
     join(dirname(shim), 'node_modules', 'corepack', 'dist', 'pnpm.js'),
+    join(dirname(shim), 'node_modules', 'pnpm', 'bin', 'pnpm.mjs'),
     join(dirname(shim), 'node_modules', 'pnpm', 'bin', 'pnpm.cjs'),
   ];
   for (const entry of entries) {

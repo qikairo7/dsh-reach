@@ -103,7 +103,7 @@ jobs:
       - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
         if: steps.classify.outputs.eligible == 'true'
         with:
-          version: 11.29.1
+          version: 12.31.0
           runtime: node@24.24.0
           install: false
       - name: Install trusted review dependencies

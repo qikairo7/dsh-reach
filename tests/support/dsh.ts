@@ -5,6 +5,8 @@ import { expect } from 'e2e';
 import type { Screen } from 'e2e';
 import { test } from '@e2e-dev/web';
 
+const outputDir = resolve(import.meta.dirname, '../../.e2e');
+
 export type DshSession = {
   loginUrl: string;
   origin: string;
@@ -32,7 +34,7 @@ function sessionOf(value: unknown): DshSession {
 
 const baseDshTest = test.extend<{ dsh: DshSession }>({
   dsh: async ({ app: _app }, use) => {
-    const sessionPath = process.env.DSH_E2E_SESSION_FILE ?? resolve('.e2e/dsh-session.json');
+    const sessionPath = process.env.DSH_E2E_SESSION_FILE ?? join(outputDir, 'dsh-session.json');
     let session: DshSession | undefined;
     await expect
       .poll(
@@ -199,7 +201,7 @@ async function writeEvidence(
 ) {
   const screenshotPath = await browser.locator('body').screenshot(name);
   let cursor = resolve(dirname(screenshotPath));
-  let runRoot = resolve('.e2e/run');
+  let runRoot = join(outputDir, 'run');
   for (;;) {
     if (basename(cursor).toLowerCase() === 'results') {
       runRoot = dirname(cursor);
@@ -231,7 +233,7 @@ export async function saveToolEvidence(
 
 function networkLogPath(): string {
   const configured = process.env.DSH_E2E_NETWORK_LOG;
-  return configured !== undefined && configured !== '' ? configured : resolve('.e2e/network.jsonl');
+  return configured !== undefined && configured !== '' ? configured : join(outputDir, 'network.jsonl');
 }
 
 export async function networkLogSize(): Promise<number> {
