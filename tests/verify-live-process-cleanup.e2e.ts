@@ -140,6 +140,35 @@ test.describe(
       }
     });
 
+    test('processStartedAt excludes unrelated parent variables from the Windows identity query', async () => {
+      const probe = new URL('../scripts/verify-live/shared.ts', import.meta.url).href;
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '--eval',
+          `import { processStartedAt } from ${JSON.stringify(probe)}; console.log(await processStartedAt(process.pid));`,
+        ],
+        {
+          env: {
+            SystemRoot: process.env['SystemRoot'],
+            TEMP: tmpdir(),
+            TMP: tmpdir(),
+            NODE_DEBUG: 'child_process',
+            DSH_REACH_SENTINEL: 'unrelated-environment-marker',
+          },
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 25_000,
+        },
+      );
+      expect(result.status).toBe(0);
+      expect(result.stdout.trim()).toMatch(/^\d+$/u);
+      expect(result.stderr.includes('envPairs')).toBe(true);
+      expect(result.stderr.includes('SystemRoot=')).toBe(true);
+      expect(result.stderr.includes('unrelated-environment-marker')).toBe(false);
+    });
+
     test('runCapture timeout terminates the command and its descendants', async () => {
       const root = mkdtempSync(join(tmpdir(), 'verify-live-process-tree-'));
       const marker = join(root, 'captured.json');
