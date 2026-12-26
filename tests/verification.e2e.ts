@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'e2e';
@@ -26,6 +26,24 @@ function run(cwd: string, mode: string, env: Record<string, string>) {
 }
 
 test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] }, () => {
+  test('脱敏带引号的路径后，JSON 和逐行事件仍能复核原有用例', () => {
+    const root = mkdtempSync(join(tmpdir(), 'redaction-'));
+    try {
+      const report = JSON.stringify({ text: 'run "/home/runner/work" "C:\\fixture\\work" ?token=private', source: 'tests/flow.e2e.ts' });
+      const files = [join(root, 'report.json'), join(root, 'events.jsonl')];
+      writeFileSync(files[0], report);
+      writeFileSync(files[1], report + '\n' + report + '\n');
+      execFileSync(process.execPath, [resolve(import.meta.dirname, '../scripts/e2e-sanitize.ts'), root], { timeout: 15000 });
+      const rows = files.flatMap((file) => readFileSync(file, 'utf8').trim().split('\n'));
+      expect(rows).toHaveLength(3);
+      for (const row of rows) {
+        expect(JSON.parse(row)).toEqual({ text: 'run "<local-path>" "<local-path>" ?token=<redacted>', source: 'tests/flow.e2e.ts' });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('归属验证器与发行提交，缺少摘要不能声明产物通过', () => {
     const target = 'a'.repeat(40);
     const release = {

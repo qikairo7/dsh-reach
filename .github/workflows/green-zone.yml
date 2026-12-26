@@ -49,14 +49,15 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
         run: |
           set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
           gh api "repos/$REPO/pulls/$PR_NUMBER" > /tmp/pr.json
           base=$(jq -er '.base.sha' /tmp/pr.json)
           head=$(jq -er '.head.sha' /tmp/pr.json)
           [[ "$base" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]]
           echo "base_sha=$base" >> "$GITHUB_OUTPUT"
           echo "head_sha=$head" >> "$GITHUB_OUTPUT"
-          git fetch --no-tags --quiet origin "$base" "refs/pull/$PR_NUMBER/head"
-          git show "$base:scripts/green-zone.ts" > scripts/green-zone.ts
+          test "$base" = "$(git rev-parse HEAD)"
+          git fetch --no-tags --quiet origin "$head"
           git diff --no-renames --name-only -z "$base...$head" | jq -Rs 'split("\u0000") | map(select(length > 0))' > /tmp/pr-files.json
           node scripts/green-zone.ts /tmp/pr-files.json --explain "$base" "$head"
       - name: Record verification scope
