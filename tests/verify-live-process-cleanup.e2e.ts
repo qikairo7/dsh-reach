@@ -62,24 +62,9 @@ function readTreeIdentity(marker: string): TreeIdentity | undefined {
 }
 
 async function cleanupTree(tree: Partial<TreeIdentity> | undefined, root: string): Promise<void> {
-  const candidates = [...new Set([tree?.descendant, tree?.parent].filter(isPid))];
-  const startedAt = new Map<number, string>();
-  for (const pid of candidates) {
-    const identity = await processStartedAt(pid).catch(() => undefined);
-    if (identity !== undefined) startedAt.set(pid, identity);
-  }
-  try {
-    await rm(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
-    for (const pid of candidates) await waitGone(pid);
-  } catch (error) {
-    const failures: string[] = [];
-    for (const [pid, identity] of startedAt) {
-      const result = await stopProcess(pid, identity);
-      if (!result.stopped) failures.push(`${pid}: ${result.note}`);
-    }
-    if (failures.length > 0) throw new Error(`测试夹具清理失败：${failures.join('；')}`, { cause: error });
-    throw error;
-  }
+  const candidates = [tree?.descendant, tree?.parent].filter(isPid);
+  await rm(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+  for (const pid of candidates) await waitGone(pid);
 }
 
 function writeWrapper(root: string): string {

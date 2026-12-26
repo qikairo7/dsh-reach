@@ -46,7 +46,7 @@ jobs:
           $baseline = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | ForEach-Object {
             "$($_.ProcessId):$($_.CreationDate.ToUniversalTime().Ticks)"
           })
-          $baseline | ConvertTo-Json | Set-Content -Path (Join-Path $env:RUNNER_TEMP 'node-baseline.json') -Encoding utf8
+          ConvertTo-Json -InputObject $baseline -Compress | Set-Content -Path (Join-Path $env:RUNNER_TEMP 'node-baseline.json') -Encoding utf8
       - name: Run targeted Windows process E2E
         timeout-minutes: 10
         shell: bash
@@ -60,10 +60,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $baselinePath = Join-Path $env:RUNNER_TEMP 'node-baseline.json'
-          $baseline = @()
-          if (Test-Path $baselinePath) {
-            $baseline = @(Get-Content $baselinePath -Raw | ConvertFrom-Json)
-          }
+          $baseline = @(Get-Content $baselinePath -Raw | ConvertFrom-Json)
           $known = [System.Collections.Generic.HashSet[string]]::new()
           foreach ($entry in $baseline) { [void]$known.Add([string]$entry) }
           $deadline = (Get-Date).AddSeconds(20)
