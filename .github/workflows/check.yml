@@ -29,10 +29,20 @@ jobs:
           ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify the exact revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$EXPECTED_SHA" = "$EVENT_SHA"
       - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
         with:
-          version: 11.28.5
-          runtime: node@24.22.3
+          version: 11.29.1
+          runtime: node@24.24.0
           cache: true
           install: false
       - run: pnpm install --frozen-lockfile

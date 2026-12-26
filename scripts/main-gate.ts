@@ -1,0 +1,163 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { allowDelivery } from './delivery-policy.ts';
+import { classifyPullPaths } from './green-zone.ts';
+
+const workflows = ['check.yml', 'e2e-agent.yml', 'wiki.yml'];
+
+interface Run {
+  path: string;
+  id: number;
+  run_attempt: number;
+  head_branch: string;
+  head_sha: string;
+  event: string;
+  status: string;
+  conclusion: string | null;
+}
+
+function assess(sha: string, runs: Run[]) {
+  const missing: string[] = [];
+  const evidence = workflows.map((workflow) => {
+    const run = runs
+      .filter(
+        (row) =>
+          row.path === '.github/workflows/' + workflow &&
+          row.head_sha === sha &&
+          row.head_branch === 'main' &&
+          (row.event === 'push' ||
+            row.event === 'workflow_dispatch' ||
+            (workflow === 'wiki.yml' && ['schedule', 'gollum'].includes(row.event))),
+      )
+      .sort((a, b) => b.id - a.id || b.run_attempt - a.run_attempt)[0];
+    if (!run || run.conclusion === 'cancelled') missing.push(workflow);
+    if (!run) return { workflow };
+    if (!Number.isSafeInteger(run.id) || run.id <= 0 || !Number.isSafeInteger(run.run_attempt) || run.run_attempt <= 0)
+      throw new Error('Invalid execution identity');
+    return { workflow, id: run.id, attempt: run.run_attempt, conclusion: run.status === 'completed' ? run.conclusion : null };
+  });
+  const state = evidence.some((r) => r.conclusion === 'failure' || r.conclusion === 'timed_out')
+    ? 'failed'
+    : evidence.every((r) => r.conclusion === 'success')
+      ? 'ready'
+      : 'waiting';
+  return { sha, state, missing, evidence };
+}
+
+function gh(...args: string[]) {
+  return execFileSync('gh', args, { encoding: 'utf8', timeout: 30000, maxBuffer: 8 * 1024 * 1024 });
+}
+
+function git(...args: string[]) {
+  return execFileSync('git', args, { encoding: 'utf8', timeout: 15000 });
+}
+
+function inspect(repo: string, sha: string) {
+  return assess(
+    sha,
+    workflows.flatMap(
+      (name) => JSON.parse(gh('api', `repos/${repo}/actions/workflows/${name}/runs?branch=main&head_sha=${sha}&per_page=50`)).workflow_runs,
+    ),
+  );
+}
+
+function recovery(repo: string, report: ReturnType<typeof assess>, directory: string) {
+  const { sha, evidence } = report;
+  const history = git('rev-list', '--parents', '-n', '1', sha).trim().split(' ');
+  const parent = history[1];
+  const failed = evidence.filter((r) => r.conclusion === 'failure' || r.conclusion === 'timed_out');
+  const links = failed
+    .map((r) => `- [${r.workflow} · ${r.conclusion}](https://github.com/${repo}/actions/runs/${r.id}/attempts/${r.attempt})`)
+    .join('\n');
+  const files = history.length === 2 ? git('diff', '--no-renames', '--name-only', '-z', parent, sha).split('\0').filter(Boolean) : [];
+  const reversible =
+    classifyPullPaths(files).eligible &&
+    files.every((path) => /^(?:src\/|tests\/|docs\/|README|CONTRIBUTING|\.github\/repo-metadata\.md$)/u.test(path));
+  const patch = reversible && failed.every((r) => r.workflow !== 'wiki.yml') && inspect(repo, parent).state === 'ready';
+  const current = inspect(repo, sha);
+  if (JSON.stringify(current) !== JSON.stringify(report) || gh('api', `repos/${repo}/commits/main`, '--jq', '.sha').trim() !== sha)
+    throw new Error('Stale main evidence');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'evidence.json'), JSON.stringify(report, null, 2) + '\n');
+  if (patch) writeFileSync(join(directory, 'revert.patch'), execFileSync('git', ['diff', '--binary', '--no-ext-diff', sha, parent]));
+  writeFileSync(
+    join(directory, 'PR.md'),
+    `### Why
+
+主线 ${sha} 复验失败，自动合并已暂停。运行失败尚未证明代码回归。
+
+${links}
+
+### What changes
+
+${patch ? '提供逆向补丁供审阅。先在父提交与本次提交复现同一场景，确认归因后再采用。' : '请先复现故障，修复最小可验证原因。没有生成逆向补丁。'}
+
+### Scope
+
+仅处理本次失败，确认运行尝试与主线仍然匹配。
+
+### Tradeoffs
+
+环境故障优先修复环境并重跑。回退可能同时移除有效改动。
+
+### Blast Radius
+
+核对使用者影响和恢复路径。不得直接回退凭据、持久数据或发布。
+
+### 风险分区
+
+人工审查，禁止直接写入主线。
+
+### 验证
+
+提交前补充复现证据、回滚办法与完整门禁结果。
+`,
+  );
+}
+
+const [mode, sha, input, verification] = process.argv.slice(2);
+if (!/^[a-f0-9]{40}$/u.test(sha)) throw new Error('Expected exact commit');
+if (mode === 'assess') {
+  console.log(JSON.stringify(assess(sha, JSON.parse(readFileSync(0, 'utf8')))));
+} else {
+  const repo = process.env.GITHUB_REPOSITORY;
+  if (!repo || !/^[-\w.]+\/[-\w.]+$/u.test(repo) || !['guard', 'sweep', 'dispatch'].includes(mode)) throw new Error('Invalid gate request');
+  const report = inspect(repo, sha);
+  console.log(JSON.stringify(report));
+  if (mode === 'guard') {
+    const plan = JSON.parse(readFileSync(input, 'utf8'));
+    const { PR_NUMBER, HEAD_SHA } = process.env;
+    if (!PR_NUMBER || !/^[1-9][0-9]*$/u.test(PR_NUMBER) || !HEAD_SHA || !/^[a-f0-9]{40}$/u.test(HEAD_SHA))
+      throw new Error('Invalid PR identity');
+    const pr = JSON.parse(gh('api', 'repos/' + repo + '/pulls/' + PR_NUMBER));
+    const current =
+      pr.state === 'open' &&
+      pr.draft === false &&
+      pr.head.repo.full_name === repo &&
+      pr.head.sha === HEAD_SHA &&
+      pr.base.ref === 'main' &&
+      pr.base.sha === sha &&
+      pr.mergeable === true;
+    if (
+      !allowDelivery(
+        plan.eligible === true,
+        current,
+        !['logic', 'incremental'].includes(plan.e2e),
+        verification === 'full',
+        report.state === 'ready',
+      )
+    )
+      throw new Error('Stale PR or incomplete verification. Automatic merge frozen.');
+  } else {
+    if (mode === 'sweep' && report.state === 'failed') recovery(repo, report, input);
+    for (const name of report.missing) {
+      try {
+        gh('workflow', 'run', name, '--repo', repo, '--ref', 'main', '-f', 'target_sha=' + sha);
+      } catch {
+        console.error('Dispatch failed for ' + name);
+        process.exitCode = 1;
+      }
+    }
+  }
+}

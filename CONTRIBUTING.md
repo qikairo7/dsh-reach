@@ -64,7 +64,7 @@ pnpm install --frozen-lockfile
 
 修改兼容范围或凭据槽位上限后，同样运行 `pnpm docs:generate`。生成器会同步双语 README 中的安装要求。
 
-修改 Wiki 后，在主仓库运行 `pnpm check:wiki <Wiki 克隆目录>`。如果预设主机变更，用 `node scripts/check-wiki.ts --hosts` 生成清单，更新 [Safety](https://github.com/qikairo7/dsh-reach/wiki/Safety) 后复查。[Wiki 工作流](./.github/workflows/wiki.yml) 独立检查已发布页面。页面内容与实际操作是否一致仍需人工核实。
+修改 Wiki 后，在主仓库运行 `pnpm check:wiki <Wiki 克隆目录>`。如果预设主机变更，用 `node scripts/check-wiki.ts --hosts` 生成清单，更新 [Safety](https://github.com/qikairo7/dsh-reach/wiki/Safety) 后复查。[Wiki 工作流](./.github/workflows/wiki.yml) 独立检查已发布页面。安装示例会核对命令、包名和配置作用域。使用场景、安全说明与排障建议仍需对照实际操作复核。
 
 用 `node scripts/check-wiki.ts --pr <PR 正文文件>` 检查标题和分组。在 GitHub 预览中确认标题没有底线、段落便于阅读、链接能到达预期位置。
 
@@ -131,7 +131,7 @@ pnpm e2e
 
 ##### 绿区 PR（自动合并）
 
-绿区与红线的划分以 [`scripts/green-zone.ts`](./scripts/green-zone.ts) 的 `isRedLinePath` 为唯一事实源。自动合并的触发条件、必过检查、质量评分门槛、清理补丁生成、分支更新与合并后补跑逻辑均以 [`.github/workflows/green-zone.yml`](./.github/workflows/green-zone.yml)、[`scripts/pr-review/quality.ts`](./scripts/pr-review/quality.ts) 和 [`scripts/pr-review/merge-policy.ts`](./scripts/pr-review/merge-policy.ts) 为准。只有全部改动位于绿区且检查与审查全部通过的非草稿 PR 才可能自动合并；任何条件不满足时转人工处理。
+整份 PR 的风险分类以 [`scripts/green-zone.ts`](./scripts/green-zone.ts) 的 `classifyPullPaths` 为唯一事实源。自动合并的触发条件、必过检查、质量评分门槛、清理补丁生成、分支更新与合并后补跑逻辑均以 [`.github/workflows/green-zone.yml`](./.github/workflows/green-zone.yml)、[`scripts/pr-review/quality.ts`](./scripts/pr-review/quality.ts) 和 [`scripts/pr-review/merge-policy.ts`](./scripts/pr-review/merge-policy.ts) 为准。只有风险分类允许自动合并、当前提交的检查与审查均通过、主线复验成功的非草稿 PR 才可能自动合并。常规变更还须通过全量 E2E。
 
 常用的本地与只读诊断命令：
 
@@ -164,12 +164,14 @@ pnpm --silent review:calibrate report tmp/scores.json tmp/feedback.json
 
 回放会调用付费服务。报告可离线生成。反馈文件是 JSON 数组，每项记录合入提交 `sha`、是否回归 `regression`、复现或反证 `evidence`，可选填实测复核耗时 `minutes`。证据不足时省略该项，不能把已合并当作没有回归。先独立核对证据，再与模型评分比较。回放报告不会改写策略。
 
+独立维护者可以在对应提交的 GitHub Review 首行写 `DSH-Reach: regression` 或 `DSH-Reach: no-regression`，下一行提供复现或反证。通过 `pnpm review:observe <owner/repo> <绿区运行编号>` 核对决策与反馈。工作流只归档候选证据，结论冲突、作者自评或缺少独立证据时保留未知。
+
 实际决定与独立证据通过 `pnpm review:feedback record <decision.json> <outcome.json>` 关联。先核实证据指向的 Issue、Review、Discussion 或提交，再审阅[反馈记录](./config/review-history.json)的差异。运行 `pnpm review:feedback summary` 查看当前阈值和清理权限。已确认的清理拒绝、回退或恢复会暂停自动清理，恢复条件见[反馈策略](./scripts/pr-review/feedback.ts)。
 
 ##### PR 审查产物卡片与纯文档快路径
 
 - PR 审查卡片与汇总评论由 [`.github/workflows/pr-review.yml`](./.github/workflows/pr-review.yml) 和 [`scripts/pr-review/run.ts`](./scripts/pr-review/run.ts) 生成与维护，卡片种类与展示内容以渲染脚本为准。
-- 仅修改指定文档或元数据文件且未加 `all-tests` 标签的 PR，`agent-e2e` 会跳过桌面环境安装并只运行 `logic` 测试。纯文档判定正则、`all-tests` 标签处理与回退行为以 [`.github/workflows/e2e-agent.yml`](./.github/workflows/e2e-agent.yml) 为准。
+- 仅修改指定文档且未加 `all-tests` 标签的 PR，`agent-e2e` 会跳过桌面环境安装并只运行 `logic` 测试。纯文档范围见[风险分类器](./scripts/green-zone.ts)，`all-tests` 标签处理与回退行为以 [`.github/workflows/e2e-agent.yml`](./.github/workflows/e2e-agent.yml) 为准。
 
 ##### 红线 PR（人工审查合并）
 
@@ -179,7 +181,7 @@ pnpm --silent review:calibrate report tmp/scores.json tmp/feedback.json
 node scripts/green-zone.ts <paths.json> --explain
 ```
 
-只要 PR 混入任意一个红线文件，整个 PR 就按红线处理，不会自动合并。红线 PR 必须满足以下要求：
+分类器按整份变更判定。常规变更的例外仅对符合条件的独立 PR 生效。红线 PR 必须满足以下要求：
 
 1. 在 PR 描述中写清影响面、回滚办法和专项验证证据（含影响到的安全不变量与测试）。
 2. 通过必过检查与人工审查批准。

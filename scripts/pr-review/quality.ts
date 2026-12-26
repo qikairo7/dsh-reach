@@ -35,7 +35,11 @@ function changes(base: string, head: string) {
 
 export function inspect(base: string, head: string) {
   const files = changes(base, head);
-  const zone = classifyPullPaths(files.flatMap((f) => [f.path, f.previous]));
+  const zone = classifyPullPaths(
+    files.flatMap((f) => [f.path, f.previous]),
+    base,
+    head,
+  );
   const signals = {
     files: files.length,
     sourceAdded: 0,
@@ -195,7 +199,7 @@ async function main() {
   const { threshold, autoCleanup } = reviewPolicy(history);
   console.log(JSON.stringify({ threshold, autoCleanup }));
   const { judge } = await import('./jev.ts');
-  const decision = await judge(signals);
+  const decision = await judge(signals, threshold);
   console.log(JSON.stringify(decision));
   if (mode === 'review') return;
   if (mode === 'gate') {

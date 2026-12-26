@@ -4,7 +4,7 @@ import ael.ref
 
 ael.Invariant("review_matches_revision") {
     title = "Review decisions belong to the reviewed revision"
-    statement = "Only a current green change with a valid passing review and no pending cleanup may auto-merge. Superseded CI evidence cannot justify a decision."
+    statement = "Auto-merge requires an eligible current revision, a passing review without pending cleanup, and successful main verification. Routine exceptions require full E2E. Superseded evidence cannot justify a decision."
     category = "safety"
     scope = [ref.component("repository_scripts")]
 }

@@ -8,11 +8,13 @@ const repo = 'https://github.com/qikairo7/dsh-reach/';
 const wiki = repo + 'wiki/';
 const source = repo + 'blob/main/';
 const errors = new Set<string>();
+const tutorial: string[] = [];
 
 function parse(file: string, path: string, checkLayout: boolean) {
   const links = new Set<string>();
   new Marked(gfmHeadingId(), {
     walkTokens(token) {
+      if (file === 'Usage.md' && token.type === 'code') tutorial.push(token.text);
       if (token.type === 'link') links.add(token.href);
       if (!checkLayout) return;
       if (
@@ -50,6 +52,18 @@ else if (dir) {
   const pages = new Map<string, ReturnType<typeof parse>>();
   for (const f of readdirSync(dir, { withFileTypes: true })) {
     if (f.isFile() && f.name.endsWith('.md')) pages.set(f.name.slice(0, -3), parse(f.name, join(dir, f.name), true));
+  }
+  const packageName = JSON.parse(readFileSync('package.json', 'utf8')).name;
+  const operations = ['add', 'why', 'update', 'remove'];
+  const profile = tutorial[0]?.split(' ')[3] ?? '';
+  if (
+    !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(profile) ||
+    tutorial.length !== operations.length ||
+    operations.some(
+      (op, i) => tutorial[i] !== ['dsh', 'plugin', '--profile', profile, op, packageName + (op === 'update' ? '@latest' : '')].join(' '),
+    )
+  ) {
+    errors.add('Usage.md must show scoped installation, inspection, upgrade and removal of the project package');
   }
   if (!pages.has('Home')) errors.add('Missing Home.md');
   const inventory = pages.has('Safety')

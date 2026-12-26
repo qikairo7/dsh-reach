@@ -20,8 +20,8 @@ jobs:
           persist-credentials: false
       - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
         with:
-          version: 11.28.5
-          runtime: node@24.22.3
+          version: 11.29.1
+          runtime: node@24.24.0
           cache: true
           install: false
       - run: pnpm install --frozen-lockfile
