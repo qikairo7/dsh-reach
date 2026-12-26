@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import semver from 'semver';
 import { resolvePnpm } from './verify-live/shared.ts';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -157,6 +158,14 @@ async function main(): Promise<void> {
     const packageDir = join(unpackDir, 'package');
     if (!existsSync(join(packageDir, 'dist', 'index.js'))) throw new Error('tarball 缺少 dist/index.js');
     symlinkSync(join(ROOT, 'node_modules'), join(packageDir, 'node_modules'), 'junction');
+    const published = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
+    const mismatches: string[] = [];
+    for (const [name, range] of Object.entries(published.peerDependencies)) {
+      const { version } = JSON.parse(readFileSync(join(ROOT, 'node_modules', name, 'package.json'), 'utf8'));
+      if (typeof range !== 'string' || !semver.satisfies(version, range)) mismatches.push(`${name}@${version} (${range})`);
+      if (name === '@deepseek-ai/dsh-web' && !semver.satisfies(version, published.engines.dsh)) mismatches.push(`dsh@${version}`);
+    }
+    if (mismatches.length > 0) throw new Error(`发布包的版本范围未包含实测宿主依赖：${mismatches.join(', ')}`);
 
     const normal = runDoctor(packageDir, join(scratch, 'normal'));
     const nProblems = normalProblems(normal, expectedName, expectedVersion);
