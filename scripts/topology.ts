@@ -7,7 +7,8 @@ import { CLOUD_FETCH_PROVIDERS } from '../src/cloudPolicy.ts';
 import { name, inject } from '../src/index.ts';
 import { KEENABLE_OFFICIAL_BASE_URL, TAVILY_OFFICIAL_BASE_URL, TINYFISH_OFFICIAL_SEARCH_BASE_URL } from '../src/quotaIdentity.ts';
 
-type Job = { uses?: string; needs?: string | string[]; permissions?: unknown; steps?: { uses?: string }[]; 'runs-on'?: string };
+type Step = { uses?: string; with?: { cache?: boolean | string } };
+type Job = { uses?: string; needs?: string | string[]; permissions?: unknown; steps?: Step[]; 'runs-on'?: string };
 type Workflow = {
   on: string | string[] | Record<string, { inputs?: Record<string, { default?: unknown }> } | null>;
   permissions?: unknown;
@@ -16,6 +17,7 @@ type Workflow = {
 const read = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 
 function workflows(violations: string[]) {
+  const pnpmWriters = new Map<string, string>();
   return readdirSync(new URL('../.github/workflows/', import.meta.url))
     .filter((file) => /\.ya?ml$/u.test(file))
     .sort()
@@ -33,6 +35,18 @@ function workflows(violations: string[]) {
         if (inputs?.publish?.default !== false || triggers.length !== 1) violations.push('publish-default-enabled ' + path);
       }
       const jobs = Object.entries(workflow.jobs).map(([id, job]) => {
+        for (const step of job.steps ?? []) {
+          if (!step.uses?.toLowerCase().startsWith('pnpm/setup@') || String(step.with?.cache ?? false).toLowerCase() === 'false') continue;
+          const platform = /^(ubuntu|windows|macos)-/u.exec(job['runs-on'] ?? '')?.[1];
+          const writer = path + ' ' + id;
+          if (!platform) {
+            violations.push('pnpm-cache-unknown-platform ' + writer);
+            continue;
+          }
+          const owner = pnpmWriters.get(platform);
+          if (owner) violations.push(`pnpm-cache-conflict ${platform}: ${owner}, ${writer}`);
+          else pnpmWriters.set(platform, writer);
+        }
         const uses = [job.uses, ...(job.steps ?? []).map((step) => step.uses)].filter((ref): ref is string => ref !== undefined);
         for (const ref of uses)
           if (!ref.startsWith('./') && !/@[\da-f]{40}$/iu.test(ref)) violations.push('workflow-unpinned-action ' + path + ' ' + id);
