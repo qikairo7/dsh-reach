@@ -40,6 +40,16 @@ jobs:
       - name: Fast typecheck gate
         run: pnpm check:types
         shell: bash
+      - name: Check coverage threshold ratchet against PR base
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          base_dir=$(mktemp -d "$RUNNER_TEMP/coverage-base.XXXXXX")
+          git archive "$BASE_SHA" | tar -x -C "$base_dir"
+          node scripts/check-coverage.ts --compare-thresholds "$base_dir/config/coverage.ts" config/coverage.ts
       - name: Run parallel quality checks
         shell: bash
         run: |

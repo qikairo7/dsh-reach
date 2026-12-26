@@ -53,7 +53,9 @@ const e2eTypeScriptModule = (await import(pathToFileURL(e2eTsFile).href)) as {
   ) => string;
 };
 
-const tsconfig = JSON.parse(readFileSync(resolve('tsconfig.json'), 'utf8')) as { compilerOptions?: Record<string, unknown> };
+const tsconfig = JSON.parse(readFileSync(new URL('../tsconfig.json', import.meta.url), 'utf8')) as {
+  compilerOptions?: Record<string, unknown>;
+};
 const compilerOptions = tsconfig.compilerOptions ?? {};
 
 function lineOffsets(text: string): number[] {
@@ -346,8 +348,50 @@ export function coverageThresholdProblems(summary: Record<string, FileSummary>, 
   return problems;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function loadThresholds(file: string): Promise<Map<string, number>> {
+  const { COVERAGE_THRESHOLDS: config } = (await import(pathToFileURL(resolve(file)).href)) as { COVERAGE_THRESHOLDS?: unknown };
+  if (!isRecord(config) || !isRecord(config.critical)) throw new Error(`${file} 缺少覆盖率配置`);
+  const values = new Map<string, number>();
+  function collect(label: string, entry: unknown, metrics: string[]) {
+    if (!isRecord(entry)) throw new Error(`${label} 门槛缺失或无效`);
+    for (const key of new Set([...metrics, ...Object.keys(entry)])) {
+      const value = entry[key];
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) {
+        throw new Error(`${label}.${key} 必须是 0 到 100 的百分比`);
+      }
+      values.set(`${label}.${key}`, value);
+    }
+  }
+  collect('global', config.global, ['lines', 'branches', 'functions']);
+  for (const [name, entry] of Object.entries(config.critical)) collect(`critical.${name}`, entry, ['lines', 'branches']);
+  return values;
+}
+
+async function compareThresholds(baseFile: string, currentFile = 'config/coverage.ts'): Promise<void> {
+  if (!baseFile) throw new Error('缺少基线配置文件');
+  const base = await loadThresholds(baseFile);
+  const current = await loadThresholds(currentFile);
+  for (const [key, minimum] of base) {
+    const value = current.get(key);
+    if (value === undefined) throw new Error(`缺少原有门槛 ${key}`);
+    if (value < minimum) throw new Error(`${key} 从 ${minimum} 下调到 ${value}`);
+  }
+}
+
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
-if (isMain) {
+if (isMain && process.argv[2] === '--compare-thresholds') {
+  try {
+    await compareThresholds(process.argv[3], process.argv[4]);
+    console.log('Coverage ratchet passed');
+  } catch (error) {
+    console.error(`Coverage ratchet failed: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  }
+} else if (isMain) {
   const covDir = resolve('.e2e/coverage');
   const result = await collectCoverageSummary(process.cwd(), covDir);
   mkdirSync(covDir, { recursive: true });

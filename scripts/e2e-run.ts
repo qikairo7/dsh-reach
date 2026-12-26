@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { findPackageJSON } from 'node:module';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,7 +10,10 @@ import { resolvePnpm } from './verify-live/shared.ts';
 import { collectCoverageSummary, coverageThresholdProblems } from './check-coverage.ts';
 import { exactTitleGrep, logicSelectionArgs, type ListedPair } from './e2e-selection.ts';
 
-type ResolvedPnpm = NonNullable<Awaited<ReturnType<typeof resolvePnpm>>>;
+const manifest = findPackageJSON('e2e', import.meta.url);
+if (!manifest) throw new Error('Install the project dependencies before running e2e');
+const { bin } = JSON.parse(readFileSync(manifest, 'utf8')) as { bin: { e2e: string } };
+const e2eCli = resolve(dirname(manifest), bin.e2e);
 
 const LIST_VALUE_FLAGS = new Set([
   '--config',
@@ -207,7 +211,9 @@ function captureChild(command: string, args: string[], env: NodeJS.ProcessEnv): 
   });
 }
 
-async function packPluginOnce(pnpm: ResolvedPnpm): Promise<string> {
+async function packPluginOnce(): Promise<string> {
+  const pnpm = await resolvePnpm();
+  if (!pnpm) throw new Error('pnpm is required to pack the desktop plugin');
   const packDir = resolve('.e2e/pack');
   rmSync(packDir, { recursive: true, force: true });
   mkdirSync(packDir, { recursive: true });
@@ -276,20 +282,11 @@ function printMergedSummary(runDir: string): void {
   );
 }
 
-async function preflightSelection(pnpm: ResolvedPnpm, userArgs: string[]): Promise<ListedPair[]> {
+async function preflightSelection(userArgs: string[]): Promise<ListedPair[]> {
   const allowEmpty = userArgs.includes('--changed-since');
   const { listArgs: selectionListArgs } = splitSelectionArgs(userArgs);
-  const listArgs = [
-    ...pnpm.prefix,
-    'exec',
-    'e2e',
-    'list',
-    ...selectionListArgs,
-    ...(allowEmpty ? ['--pass-with-no-tests'] : []),
-    '--reporter',
-    'json',
-  ];
-  const listed = await captureChild(pnpm.command, listArgs, process.env);
+  const listArgs = [e2eCli, 'list', ...selectionListArgs, ...(allowEmpty ? ['--pass-with-no-tests'] : []), '--reporter', 'json'];
+  const listed = await captureChild(process.execPath, listArgs, process.env);
   if (listed.code !== 0) throw Object.assign(new Error('selection preflight failed'), { exitCode: listed.code, reported: true });
   try {
     const parsed = JSON.parse(listed.stdout) as { pairs?: ListedPair[] };
@@ -394,21 +391,20 @@ async function combineLogicAndRender(runDir: string, logicDir: string, includeLo
   await writeRendered(htmlReporter());
 }
 
-async function runLogicOnlySet(pnpm: ResolvedPnpm, args: string[], shardWorkers: number, outputDir: string): Promise<number> {
+async function runLogicOnlySet(args: string[], shardWorkers: number, outputDir: string): Promise<number> {
   rmSync(outputDir, { recursive: true, force: true });
   const logicArgs = [...args, '--target', 'logic', '--workers', String(shardWorkers), '--output', outputDir, '--reporter', 'junit'];
-  return runChild(pnpm.command, [...pnpm.prefix, 'exec', 'e2e', 'run', ...logicArgs], process.env, 'logic');
+  return runChild(process.execPath, [e2eCli, 'run', ...logicArgs], process.env, 'logic');
 }
 
 async function runSharded(
-  pnpm: ResolvedPnpm,
   userArgs: string[],
   shardWorkers: number,
   covDir: string,
   includeLogic: boolean,
   includeDesktop: boolean,
 ): Promise<number> {
-  const pairs = await preflightSelection(pnpm, userArgs);
+  const pairs = await preflightSelection(userArgs);
   const runnable = pairs.filter((pair) => pair.kind === 'test' && pair.disposition === 'run');
   const logicPairs = includeLogic ? runnable.filter((pair) => pair.target === 'logic') : [];
   const desktopPairs = includeDesktop ? runnable.filter((pair) => pair.target === 'desktop') : [];
@@ -428,7 +424,7 @@ async function runSharded(
   }
 
   const junitEnabled = (optionValue(userArgs, '--reporter') ?? '').split(',').includes('junit');
-  const tarball = shardCount > 0 ? await packPluginOnce(pnpm) : undefined;
+  const tarball = shardCount > 0 ? await packPluginOnce() : undefined;
   console.log(`Running ${logicTests} logic tests (parallel) and ${desktopTests} desktop tests across ${shardCount} isolated hosts…`);
   const hosts: IsolatedHost[] = [];
   const modelPorts = await Promise.all(Array.from({ length: shardCount }, () => reserveModelPort()));
@@ -464,7 +460,6 @@ async function runSharded(
     if (logicTests > 0) {
       tasks.push(
         runLogicOnlySet(
-          pnpm,
           [
             ...splitSelectionArgs(userArgs).runExtraArgs,
             ...logicSelectionArgs(logicPairs, splitSelectionArgs(userArgs).listArgs, Boolean(process.env.TYPESAFE_AI_API_KEY?.trim())),
@@ -495,8 +490,8 @@ async function runSharded(
       ];
       tasks.push(
         runChild(
-          pnpm.command,
-          [...pnpm.prefix, 'exec', 'e2e', 'run', ...shardArgs],
+          process.execPath,
+          [e2eCli, 'run', ...shardArgs],
           {
             ...process.env,
             ...(host === undefined ? {} : { DSH_E2E_ORIGIN: host.origin, DSH_E2E_SESSION_FILE: host.publicSessionPath }),
@@ -547,8 +542,8 @@ async function runSharded(
       let mergeCode = 1;
       for (let attempt = 0; attempt < (process.platform === 'win32' ? 3 : 1); attempt += 1) {
         mergeCode = await runChild(
-          pnpm.command,
-          [...pnpm.prefix, 'exec', 'e2e', 'merge-reports', ...shardDirs, '--output', mergedDir, '--reporter', 'junit'],
+          process.execPath,
+          [e2eCli, 'merge-reports', ...shardDirs, '--output', mergedDir, '--reporter', 'junit'],
           process.env,
         );
         if (mergeCode === 0 || existsSync(join(mergedDir, 'report.json'))) break;
@@ -596,12 +591,10 @@ if (wantCoverage && existsSync(covDir)) rmSync(covDir, { recursive: true, force:
 mkdirSync(covDir, { recursive: true });
 mkdirSync('.e2e', { recursive: true });
 
-if (process.env.CI === 'true' || process.env.DSH_E2E_NETWORK_FIXTURE === '1' || logicOnly) {
-  process.env.DSH_E2E_NETWORK_FIXTURE = '1';
-  const fixtureUrl = pathToFileURL(resolve('tests/support/network-fixture.mjs')).href;
-  const probeUrl = pathToFileURL(resolve('scripts/coverage-probe.mjs')).href;
-  process.env.DSH_E2E_HOST_NODE_OPTIONS = `--import ${fixtureUrl} --import ${probeUrl}`;
-}
+process.env.DSH_E2E_NETWORK_FIXTURE = '1';
+const fixtureUrl = pathToFileURL(resolve('tests/support/network-fixture.mjs')).href;
+const probeUrl = pathToFileURL(resolve('scripts/coverage-probe.mjs')).href;
+process.env.DSH_E2E_HOST_NODE_OPTIONS = `--import ${fixtureUrl} --import ${probeUrl}`;
 for (const name of readdirSync('.e2e')) {
   if (/^network\.jsonl$|^network-w\d+\.jsonl$|^network-logic\.jsonl$/u.test(name)) {
     rmSync(resolve('.e2e', name), { force: true });
@@ -617,15 +610,13 @@ process.env.NODE_V8_COVERAGE = covDir;
 process.env.DSH_E2E_NETWORK_LOG = defaultDesktopNetworkLogPath;
 
 let exitCode = 0;
-const pnpm = await resolvePnpm();
-if (pnpm === undefined) throw new Error('pnpm is required to run e2e');
 
 try {
   if (logicOnly || isPassthrough) {
     const env = logicOnly ? { ...process.env, DSH_E2E_NETWORK_LOG: logicNetworkLogPath } : process.env;
-    exitCode = await runChild(pnpm.command, [...pnpm.prefix, 'exec', 'e2e', 'run', ...logicWorkerArgs, ...userArgs], env);
+    exitCode = await runChild(process.execPath, [e2eCli, 'run', ...logicWorkerArgs, ...userArgs], env);
   } else if (shardWorkers === 1) {
-    const tarball = await packPluginOnce(pnpm);
+    const tarball = await packPluginOnce();
     const modelPort = await reserveModelPort();
     const host = await startIsolatedHost({
       slot: 1,
@@ -637,14 +628,12 @@ try {
     let logicPromise: Promise<number> | undefined;
     try {
       if (targets.length === 0 || targets.includes('logic')) {
-        logicPromise = runLogicOnlySet(pnpm, userArgs, shardWorkers, resolve('.e2e/logic-output'));
+        logicPromise = runLogicOnlySet(userArgs, shardWorkers, resolve('.e2e/logic-output'));
       }
       exitCode = await runChild(
-        pnpm.command,
+        process.execPath,
         [
-          ...pnpm.prefix,
-          'exec',
-          'e2e',
+          e2eCli,
           'run',
           ...stripOptions(userArgs, new Set(['--workers', '--target', '--reporter', '--output'])),
           '--target',
@@ -681,7 +670,7 @@ try {
       printMergedSummary(runDir);
     }
   } else {
-    exitCode = await runSharded(pnpm, userArgs, shardWorkers, covDir, targets.length === 0 || targets.includes('logic'), includeDesktop);
+    exitCode = await runSharded(userArgs, shardWorkers, covDir, targets.length === 0 || targets.includes('logic'), includeDesktop);
   }
 } catch (error) {
   if (error !== null && typeof error === 'object' && 'reported' in error && error.reported === true && 'exitCode' in error) {
@@ -692,7 +681,7 @@ try {
   }
 }
 
-if (!isPassthrough && process.env.DSH_E2E_NETWORK_FIXTURE === '1') {
+if (!isPassthrough) {
   const networkLogs = existsSync(resolve('.e2e'))
     ? readdirSync(resolve('.e2e'))
         .filter((name) => /^network\.jsonl$|^network-w\d+\.jsonl$|^network-logic\.jsonl$/u.test(name))

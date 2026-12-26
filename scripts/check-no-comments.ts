@@ -1,13 +1,12 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSync } from 'rolldown/utils';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 const TS_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs']);
-const SCAN_DIRS = ['src', 'scripts', 'config', 'tests'];
-const ROOT_FILES = ['e2e.config.ts', 'tsconfig.json', 'tsconfig.client.json', 'tsconfig.tests.json'];
-const YAML_FILES = ['config/cordis.patch.yml'];
+const YAML_EXTENSIONS = new Set(['.yaml', '.yml']);
+const SCAN_DIRS = ['src', 'scripts', 'config', 'tests', '.github/workflows', '.github/ISSUE_TEMPLATE'];
 
 export function scriptCommentProblems(file: string, source: string): string[] {
   const result = parseSync(file, source);
@@ -51,31 +50,16 @@ function walk(dir: string, out: string[] = []): string[] {
 
 export function collectCommentProblems(root: string): string[] {
   const problems: string[] = [];
-  const files: string[] = [];
+  const files = [join(root, 'e2e.config.ts'), join(root, 'pnpm-workspace.yaml')];
   for (const dir of SCAN_DIRS) {
-    try {
-      files.push(...walk(join(root, dir)).filter((file) => TS_EXTENSIONS.has(extname(file))));
-    } catch {}
-  }
-  for (const name of ROOT_FILES) {
-    if (extname(name) && TS_EXTENSIONS.has(extname(name))) files.push(join(root, name));
+    const path = join(root, dir);
+    if (existsSync(path)) walk(path, files);
   }
   for (const file of files.sort()) {
     const rel = relative(root, file).replaceAll('\\', '/');
-    problems.push(...scriptCommentProblems(rel, readFileSync(file, 'utf8')));
-  }
-  for (const dir of ['.github/workflows', '.github/ISSUE_TEMPLATE']) {
-    try {
-      for (const name of readdirSync(join(root, dir))) {
-        if (name.endsWith('.yml') || name.endsWith('.yaml')) {
-          const file = join(root, dir, name);
-          problems.push(...yamlCommentProblems(relative(root, file).replaceAll('\\', '/'), readFileSync(file, 'utf8')));
-        }
-      }
-    } catch {}
-  }
-  for (const name of YAML_FILES) {
-    problems.push(...yamlCommentProblems(name, readFileSync(join(root, name), 'utf8')));
+    const extension = extname(file);
+    if (YAML_EXTENSIONS.has(extension)) problems.push(...yamlCommentProblems(rel, readFileSync(file, 'utf8')));
+    if (TS_EXTENSIONS.has(extension)) problems.push(...scriptCommentProblems(rel, readFileSync(file, 'utf8')));
   }
   return problems;
 }
