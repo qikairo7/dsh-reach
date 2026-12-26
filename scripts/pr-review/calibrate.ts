@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { classifyPullPaths } from '../green-zone.ts';
 import { assertSha } from './collect.ts';
 import { CLEANUP_PROBABILITY, judge } from './jev.ts';
-import { calibrationMetrics } from './feedback.ts';
+import { calibrationMetrics, reviewScore } from './feedback.ts';
+import { confident } from './merge-policy.ts';
 import { inspect } from './quality.ts';
 import { jevModel } from '../../config/jev.ts';
 
@@ -142,8 +143,10 @@ function report(data: Awaited<ReturnType<typeof replay>>, feedback: Feedback[]) 
     timedReviews: minutes.length,
     usage: { calls: trials.length, ms: total('ms'), inputTokens: total('inputTokens'), outputTokens: total('outputTokens') },
     cleanupCandidates: candidates.length,
-    cleanupApproved: candidates.filter((r) => r.trials.filter((t) => t.remove).length >= 2).length,
-    ...calibrationMetrics(complete.map((r) => ({ scores: r.trials.map((t) => t.score), regression: labels.get(r.sha)?.regression }))),
+    cleanupApproved: candidates.filter(
+      (r) => r.trials.filter((t) => t.remove && (t.confidence === undefined || confident(t.confidence * 100))).length >= 2,
+    ).length,
+    ...calibrationMetrics(complete.map((r) => ({ scores: r.trials.map(reviewScore), regression: labels.get(r.sha)?.regression }))),
   };
 }
 if (import.meta.main) {

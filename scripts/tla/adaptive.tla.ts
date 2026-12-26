@@ -14,16 +14,16 @@ export function revoke() {
   if (!merged && !cleaned) permitted = false;
 }
 
-export function review(score: 74 | 75 | 89 | 90 | 100 | 101, threshold: 50 | 75 | 90 | 101, pending: boolean) {
+export function review(score: 74 | 75 | 89 | 90 | 100 | 101, threshold: 50 | 75 | 90 | 101, pending: boolean, confidence: 49 | 50 | 100) {
   if (merged || cleaned) return;
-  rejected = threshold < 75 || score < threshold || score > 100 || pending;
-  merged = allowReviewedMerge(current, score, pending, threshold);
+  rejected = threshold < 75 || score < threshold || score > 100 || pending || confidence < 50;
+  merged = allowReviewedMerge(current, score, pending, threshold, confidence);
 }
 
-export function cleanup(candidate: boolean, recommended: boolean) {
+export function cleanup(candidate: boolean, recommended: boolean, confidence: 49 | 50 | 100) {
   if (merged || cleaned) return;
-  cleaned = allowCleanup(current, permitted, candidate, recommended);
-  rejected = !candidate || !recommended;
+  cleaned = allowCleanup(current, permitted, candidate, recommended, confidence);
+  rejected = !candidate || !recommended || confidence < 50;
 }
 
 export const currentReview = () => !merged || (current && !rejected);

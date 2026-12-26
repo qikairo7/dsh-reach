@@ -42,9 +42,6 @@ importers:
       '@e2e-dev/core':
         specifier: 0.26.1
         version: 0.26.1(ai@7.1.18(zod@4.6.7))
-      '@e2e-dev/decision':
-        specifier: 0.3.4
-        version: 0.3.4(ai@7.1.18(zod@4.6.7))(e2e@0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.18(zod@4.6.7)))
       '@e2e-dev/html-reporter':
         specifier: 0.0.4
         version: 0.0.4(e2e@0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.18(zod@4.6.7)))
@@ -340,13 +337,6 @@ packages:
     peerDependenciesMeta:
       ai:
         optional: true
-
-  '@e2e-dev/decision@0.3.4':
-    resolution: {integrity: sha512-7jJgXk6rUaf0CsHrqi8HDp7HHopbsrwWxfK/4wlbGPyD3RPjRum1caxh32W5LrLQW597oBOiL9yvLXzcXvBpEg==}
-    engines: {node: ^22.22.3 || >=24.8.0}
-    peerDependencies:
-      ai: ^7.0.134
-      e2e: '>=0.23.1 <1'
 
   '@e2e-dev/html-reporter@0.0.4':
     resolution: {integrity: sha512-MzPCQDZw+wkMQ1fGcZTjaLtLVyJaGKwuj8AeRGoXWpnMYcMDtVcBx9hm5NwchTmFTaDimplABdEMaUULqrfjPg==}
@@ -2156,13 +2146,6 @@ snapshots:
       zod: 4.6.7
     optionalDependencies:
       ai: 7.1.18(zod@4.6.7)
-
-  '@e2e-dev/decision@0.3.4(ai@7.1.18(zod@4.6.7))(e2e@0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.18(zod@4.6.7)))':
-    dependencies:
-      '@napi-rs/image': 1.16.0
-      ai: 7.1.18(zod@4.6.7)
-      e2e: 0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.18(zod@4.6.7))
-      zod: 4.6.7
 
   '@e2e-dev/html-reporter@0.0.4(e2e@0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.18(zod@4.6.7)))':
     dependencies:

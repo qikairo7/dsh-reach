@@ -8,6 +8,8 @@ const source = readFileSync(fileName, 'utf8');
 const code = readFileSync(policy, 'utf8');
 for (const [expected, implementation] of [
   ['valid', code],
+  ['currentReview', code.replace('confident(confidencePercent) &&', '')],
+  ['boundedCleanup', code.replace('&& confident(confidencePercent)', '')],
   ['currentReview', code.replace('scorePercent >= threshold', 'true')],
   ['boundedCleanup', code.replace('permitted &&', '')],
   ['boundedCleanup', code.replace('currentBase && permitted', 'permitted')],

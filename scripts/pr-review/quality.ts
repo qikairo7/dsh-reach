@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { allowCleanup, allowReviewedMerge } from './merge-policy.ts';
+import { allowCleanup, allowReviewedMerge, confident } from './merge-policy.ts';
 import { historyPath, reviewPolicy, validateDecision } from './feedback.ts';
 import { parseSync, Visitor, type ESTree } from 'rolldown/utils';
 import { classifyPullPaths } from '../green-zone.ts';
@@ -199,7 +199,7 @@ async function main() {
   console.log(JSON.stringify(decision));
   if (mode === 'review') return;
   if (mode === 'gate') {
-    const pending = Boolean(patch) && decision.remove;
+    const pending = Boolean(patch) && decision.remove && confident(decision.confidence * 100);
     if (record) {
       const observation = validateDecision({
         pr: Number(pr),
@@ -209,18 +209,19 @@ async function main() {
         head,
         model: decision.model,
         score: decision.score,
+        confidence: decision.confidence,
         threshold,
         patch: pending ? createHash('sha256').update(patch).digest('hex') : null,
       });
       writeFileSync(record, JSON.stringify(observation) + '\n', { flag: 'wx' });
     }
     if (pending && output && base === baseTip) writeFileSync(output, patch, { flag: 'wx' });
-    if (!allowReviewedMerge(base === baseTip, decision.score * 50, pending, threshold))
+    if (!allowReviewedMerge(base === baseTip, decision.score * 50, pending, threshold, decision.confidence * 100))
       throw new Error('Jev veto or outdated base. Review the PR before merging.');
     return;
   }
   if (!decision.remove) return;
-  if (!allowCleanup(base === baseTip, autoCleanup, Boolean(patch), decision.remove))
+  if (!allowCleanup(base === baseTip, autoCleanup, Boolean(patch), decision.remove, decision.confidence * 100))
     throw new Error('Automatic cleanup suspended or base is stale. Review the patch manually.');
   requireClean(head);
   for (const flag of ['--check', '--apply']) {
