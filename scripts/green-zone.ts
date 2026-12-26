@@ -109,14 +109,42 @@ export function classifyPullFilesJson(json: string): GreenZoneDecision {
   return classifyPullPaths(parsed as string[]);
 }
 
+interface CheckRun {
+  id: number;
+  head_sha: string;
+  name: string;
+  app: { id: number } | null;
+  status: string;
+  conclusion: string | null;
+}
+
+function mergeChecks(head: string, runs: CheckRun[]) {
+  if (!/^[a-f0-9]{40}$/u.test(head) || !Array.isArray(runs)) throw new Error('Invalid check run input');
+  const current = runs.filter((run) => run.head_sha === head).sort((a, b) => b.id - a.id);
+  const actions = current.filter((run) => run.app?.id === 15368);
+  const summary = current.find((run) => run.app?.id === 57789 && run.name === 'CodeQL');
+  const names = new Set(['check', 'agent-e2e', 'green-zone']);
+  for (const run of actions) if (run.name.startsWith('Analyze (')) names.add(run.name);
+  const required = [...names].map((name) => actions.find((run) => run.name === name));
+  if (!summary || summary.status !== 'completed' || summary.conclusion === 'neutral') return 'pending';
+  if (required.some((run) => run?.status !== 'completed')) return 'pending';
+  if (summary.conclusion !== 'success' || required.some((run) => run?.conclusion !== 'success')) return 'failed';
+  if (!Number.isSafeInteger(summary.id) || summary.id <= 0) throw new Error('Invalid CodeQL check id');
+  return summary.id;
+}
+
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   try {
     const fromFile = process.argv[2];
-    const json = fromFile !== undefined ? readFileSync(resolve(fromFile), 'utf8') : (process.env.PR_FILES_JSON ?? '[]');
-    const decision = classifyPullFilesJson(json);
-    if (process.argv.includes('--explain')) console.log(decision.reason);
-    else console.log(JSON.stringify(decision));
+    if (fromFile === '--checks') {
+      console.log(mergeChecks(process.argv[3], JSON.parse(readFileSync(0, 'utf8'))));
+    } else {
+      const json = fromFile !== undefined ? readFileSync(resolve(fromFile), 'utf8') : (process.env.PR_FILES_JSON ?? '[]');
+      const decision = classifyPullFilesJson(json);
+      if (process.argv.includes('--explain')) console.log(decision.reason);
+      else console.log(JSON.stringify(decision));
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
