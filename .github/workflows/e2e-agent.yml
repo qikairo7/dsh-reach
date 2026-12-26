@@ -30,6 +30,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the exact revision
+        id: revision
         shell: bash
         env:
           EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
@@ -45,6 +46,7 @@ jobs:
           runtime: node@24.24.0
           install: false
       - run: pnpm install --frozen-lockfile
+        id: install
       - name: Decide whether desktop E2E setup is needed
         id: plan
         shell: bash
@@ -77,6 +79,7 @@ jobs:
           restore-keys: |
             playwright-${{ runner.os }}-
       - name: Install headless browser and verify libraries
+        id: browser
         if: steps.plan.outputs.needs_desktop == 'true'
         shell: bash
         run: |
@@ -106,6 +109,7 @@ jobs:
           path: ~/.cache/dsh-cli
           key: dsh-cli-${{ runner.os }}-${{ steps.dshver.outputs.version }}-v2
       - name: Install the project DSH version
+        id: host
         if: steps.plan.outputs.needs_desktop == 'true'
         shell: bash
         run: |
@@ -124,6 +128,7 @@ jobs:
           dsh plugin --help | grep -F -- '--profile'
           for command in add why update remove; do pnpm help "$command" >/dev/null; done
       - name: Run E2E with coverage gate
+        id: e2e
         env:
           CI: 'true'
           GITHUB_EVENT_NAME: ${{ github.event_name }}
@@ -145,12 +150,15 @@ jobs:
             pnpm exec node scripts/e2e-run.ts --strict-cache --reporter list,junit "${args[@]}"
           fi
       - name: Full E2E verified
+        id: full
         if: steps.plan.outputs.reason == 'full'
         run: git rev-parse HEAD
       - name: Redact local run evidence
+        id: sanitize
         if: always()
         run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network*.jsonl
       - name: Write E2E summary and coverage digest
+        id: summary
         if: ${{ !cancelled() }}
         shell: bash
         env:
@@ -181,7 +189,7 @@ jobs:
             '
           fi
       - name: Upload run evidence
-        if: always()
+        if: always() && steps.sanitize.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: agent-e2e-${{ github.run_id }}-${{ github.run_attempt }}
@@ -193,3 +201,20 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
+      - name: Record verification scope
+        if: always()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PLAN: ${{ steps.plan.outputs.reason }}
+          CHECK_RESULTS: >-
+            revision=${{steps.revision.outcome}}
+            install=${{steps.install.outcome}}
+            plan=${{steps.plan.outcome}}
+            browser=${{steps.browser.outcome}}
+            dshver=${{steps.dshver.outcome}}
+            host=${{steps.host.outcome}}
+            e2e=${{steps.e2e.outcome}}
+            full=${{steps.full.outcome}}
+            sanitize=${{steps.sanitize.outcome}}
+            summary=${{steps.summary.outcome}}
+        run: node scripts/verification.ts report

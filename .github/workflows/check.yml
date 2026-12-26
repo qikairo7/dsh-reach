@@ -30,6 +30,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the exact revision
+        id: revision
         shell: bash
         env:
           EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
@@ -46,11 +47,14 @@ jobs:
           cache: true
           install: false
       - run: pnpm install --frozen-lockfile
+        id: install
         shell: bash
       - name: Fast typecheck gate
+        id: types
         run: pnpm check:types
         shell: bash
       - name: Check coverage threshold ratchet against PR base
+        id: ratchet
         if: github.event_name == 'pull_request'
         shell: bash
         env:
@@ -61,6 +65,7 @@ jobs:
           git archive "$BASE_SHA" | tar -x -C "$base_dir"
           node scripts/check-coverage.ts --compare-thresholds "$base_dir/config/coverage.ts" config/coverage.ts
       - name: Check only new quality violations against the merge base
+        id: incremental
         if: github.event_name == 'pull_request'
         shell: bash
         env:
@@ -68,6 +73,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: pnpm check:incremental "$BASE_SHA" "$HEAD_SHA"
       - name: Run parallel quality checks
+        id: quality
         shell: bash
         run: |
           set -u
@@ -76,22 +82,24 @@ jobs:
             shift
             local log="${RUNNER_TEMP}/${label}.log"
             if "$@" >"$log" 2>&1; then
+              echo "$label=success" >> "$GITHUB_OUTPUT"
               printf 'PASS %s\n' "$label"
               return 0
             fi
+            echo "$label=failure" >> "$GITHUB_OUTPUT"
             printf 'FAIL %s\n' "$label"
             cat "$log"
             return 1
           }
-          run_lane types-tests pnpm check:types:tests &
+          run_lane tests pnpm check:types:tests &
           p1=$!
-          run_lane build-dshq bash -c 'pnpm build && pnpm check:dshq' &
+          run_lane build bash -c 'pnpm build && pnpm check:dshq' &
           p2=$!
-          run_lane standards-lint bash -c 'pnpm check:standards && pnpm check:readme && pnpm exec oxlint --deny-warnings' &
+          run_lane standards bash -c 'pnpm check:standards && pnpm check:readme && pnpm exec oxlint --deny-warnings' &
           p3=$!
-          run_lane format-comments bash -c 'pnpm exec prettier --check . && pnpm check:comments' &
+          run_lane format bash -c 'pnpm exec prettier --check . && pnpm check:comments' &
           p4=$!
-          run_lane tla pnpm check:tla &
+          run_lane models pnpm check:tla &
           p5=$!
           status=0
           for pid in "$p1" "$p2" "$p3" "$p4" "$p5"; do
@@ -104,6 +112,7 @@ jobs:
           path: ~/.cache/ael
           key: ael-0.3.0-x86_64-linux-gnu-v1
       - name: Install AEL 0.3.0
+        id: ael
         shell: bash
         run: |
           set -euo pipefail
@@ -119,8 +128,30 @@ jobs:
           echo "$AEL_CACHE" >> "$GITHUB_PATH"
           "$AEL_CACHE/ael" --version
       - name: Check AEL contracts
+        id: contracts
         shell: bash
         run: ael check --allow-spec-edit
       - name: Vet AEL specification
+        id: vet
         shell: bash
         run: ael vet
+      - name: Record verification scope
+        if: always()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CHECK_RESULTS: >-
+            revision=${{steps.revision.outcome}}
+            install=${{steps.install.outcome}}
+            types=${{steps.types.outcome}}
+            ratchet=${{steps.ratchet.outcome}}
+            incremental=${{steps.incremental.outcome}}
+            quality=${{steps.quality.outcome}}
+            ael=${{steps.ael.outcome}}
+            contracts=${{steps.contracts.outcome}}
+            vet=${{steps.vet.outcome}}
+            tests=${{steps.quality.outputs.tests || 'skipped'}}
+            build=${{steps.quality.outputs.build || 'skipped'}}
+            standards=${{steps.quality.outputs.standards || 'skipped'}}
+            format=${{steps.quality.outputs.format || 'skipped'}}
+            models=${{steps.quality.outputs.models || 'skipped'}}
+        run: node scripts/verification.ts report

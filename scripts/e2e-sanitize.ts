@@ -29,8 +29,20 @@ async function files(directory: string): Promise<string[]> {
   return nested.flat();
 }
 
+function redact(text: string) {
+  return text.replace(token, '$1<redacted>').replace(windowsPath, '<local-path>').replace(posixPath, '<local-path>');
+}
+
+function redactJson(text: string) {
+  if (!text.trim()) return text;
+  const clean = text.replace(/"(?:[^"\\]|\\.)*"/gu, (literal) => JSON.stringify(redact(JSON.parse(literal))));
+  JSON.parse(clean);
+  return clean;
+}
+
 for (const path of (await Promise.all(roots.map(files))).flat()) {
   const before = await readFile(path, 'utf8');
-  const after = before.replace(token, '$1<redacted>').replace(windowsPath, '<local-path>').replace(posixPath, '<local-path>');
+  const ext = extname(path);
+  const after = ext === '.json' ? redactJson(before) : ext === '.jsonl' ? before.split('\n').map(redactJson).join('\n') : redact(before);
   if (after !== before) await writeFile(path, after, 'utf8');
 }
