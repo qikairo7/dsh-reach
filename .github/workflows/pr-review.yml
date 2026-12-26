@@ -1,6 +1,8 @@
 name: pr-review
 
 on:
+  pull_request_review:
+    types: [submitted]
   workflow_run:
     workflows: ['e2e-agent']
     types: [completed]
@@ -23,7 +25,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: pr-review-${{ github.event.pull_request.number || inputs.pr_number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+  group: pr-review-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr_number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 
 jobs:
@@ -39,8 +41,8 @@ jobs:
           persist-credentials: false
       - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
         with:
-          version: 11.28.5
-          runtime: node@24.22.3
+          version: 11.29.1
+          runtime: node@24.24.0
           install: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Render and publish native PR review cards
@@ -63,3 +65,41 @@ jobs:
           path: ${{ runner.temp }}/pr-review-cards/
           if-no-files-found: warn
           retention-days: 14
+
+  observe:
+    if: >-
+      ${{ github.event_name == 'pull_request_review' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.review.body, 'DSH-Reach: ') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
+        with:
+          version: 11.29.1
+          runtime: node@24.24.0
+          install: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Match independent outcome to review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.review.commit_id }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/green-zone.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=1" --jq '.workflow_runs[0].id // empty')
+          [[ "$run" =~ ^[1-9][0-9]*$ ]]
+          node scripts/pr-review/observations.ts "$GITHUB_REPOSITORY" "$run" > "$RUNNER_TEMP/outcome.json"
+          jq -e --arg sha "$HEAD_SHA" --argjson pr "$PR_NUMBER" '.decision.head == $sha and .decision.pr == $pr' "$RUNNER_TEMP/outcome.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: outcome-${{ github.event.review.id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/outcome.json
+          if-no-files-found: error

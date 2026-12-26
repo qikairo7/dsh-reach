@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: '17 1 * * *'
   workflow_dispatch:
+    inputs:
+      target_sha:
+        description: Main commit to verify
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -18,11 +23,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.target_sha || github.sha }}
           persist-credentials: false
+      - name: Verify the exact revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$EXPECTED_SHA" = "$EVENT_SHA"
       - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
         with:
-          version: 11.28.5
-          runtime: node@24.22.3
+          version: 11.29.1
+          runtime: node@24.24.0
           cache: true
           install: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
@@ -30,5 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth=1 "https://github.com/$GITHUB_REPOSITORY.wiki.git" "$RUNNER_TEMP/wiki"
-          git -C "$RUNNER_TEMP/wiki" rev-parse HEAD
+          wiki_sha=$(git -C "$RUNNER_TEMP/wiki" rev-parse HEAD)
+          printf 'Wiki %s · source %s\n' "$wiki_sha" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          printf '人工复核范围包括使用场景、安全说明和排障建议。\n' >> "$GITHUB_STEP_SUMMARY"
           pnpm check:wiki "$RUNNER_TEMP/wiki"

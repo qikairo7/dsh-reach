@@ -1,0 +1,108 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { expect, test } from 'e2e';
+
+test.describe('受保护主线交付', { platforms: ['node'], tags: ['smoke', 'green-zone'] }, () => {
+  test('常规元信息须全量验收，混入敏感文件或其他改动立即交回人工', () => {
+    function plan(...paths: string[]) {
+      return JSON.parse(
+        execFileSync(process.execPath, [resolve(import.meta.dirname, '../scripts/green-zone.ts')], {
+          encoding: 'utf8',
+          env: { ...process.env, PR_FILES_JSON: JSON.stringify(paths) },
+        }),
+      );
+    }
+    const metadata = '.github/repo-metadata.md';
+    expect(plan(metadata)).toMatchObject({ eligible: true, e2e: 'full' });
+    expect(plan('README.md')).toMatchObject({ eligible: true, e2e: 'logic' });
+    expect(plan('src/searchResults.ts')).toMatchObject({ eligible: true, e2e: 'incremental' });
+    for (const other of [
+      'src/credentials.ts',
+      'src/searchResults.ts',
+      'scripts/main-gate.ts',
+      '.github/workflows/wiki.yml',
+      'config/review-history.json',
+    ]) {
+      expect(plan(metadata, other)).toMatchObject({ eligible: false, e2e: 'full' });
+    }
+  });
+
+  test('只有当前主线的三项最新复验都成功才解除冻结，缺失与失败分别处理', () => {
+    const sha = 'e'.repeat(40);
+    const rows = ['check', 'e2e-agent', 'wiki'].map((name, id) => ({
+      path: '.github/workflows/' + name + '.yml',
+      id: id + 10,
+      run_attempt: 1,
+      head_branch: 'main',
+      head_sha: sha,
+      event: 'push',
+      status: 'completed',
+      conclusion: 'success',
+    }));
+    function assess(runs: object[]) {
+      return JSON.parse(
+        execFileSync(process.execPath, [resolve(import.meta.dirname, '../scripts/main-gate.ts'), 'assess', sha], {
+          input: JSON.stringify(runs),
+          encoding: 'utf8',
+        }),
+      );
+    }
+    const other = rows.slice(0, 2);
+    const wiki = rows[2];
+    expect(assess(rows)).toMatchObject({ state: 'ready', missing: [] });
+    expect(assess([...other, { ...wiki, head_sha: 'f'.repeat(40) }, { ...wiki, event: 'pull_request' }])).toMatchObject({
+      state: 'waiting',
+      missing: ['wiki.yml'],
+    });
+    expect(assess([...rows, { ...wiki, id: 20, status: 'in_progress', conclusion: null }])).toMatchObject({
+      state: 'waiting',
+      missing: [],
+    });
+    expect(assess([...rows, { ...wiki, run_attempt: 2, conclusion: 'failure' }])).toMatchObject({ state: 'failed', missing: [] });
+    expect(assess([...rows, { ...wiki, id: 22, conclusion: 'cancelled' }])).toMatchObject({ state: 'waiting', missing: ['wiki.yml'] });
+    expect(assess([...rows, { ...wiki, id: 24, event: 'workflow_dispatch', conclusion: 'failure' }])).toMatchObject({
+      state: 'failed',
+      missing: [],
+    });
+  });
+});
+
+test.describe('界面排版交付', { platforms: ['node'], tags: ['smoke', 'green-zone'] }, () => {
+  test('常规排版限于同一个样式表内的安全字号和行高调整，代码改动必须人工审核', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'delivery-'));
+    try {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+      git('init', '-q');
+      mkdirSync(join(cwd, 'src/client'), { recursive: true });
+      const file = 'src/client/style.ts';
+      function snapshot(line: string) {
+        writeFileSync(
+          join(cwd, file),
+          'export const style = ' + String.fromCharCode(96) + '\n.page {\n  ' + line + '\n}\n' + String.fromCharCode(96) + ';\n',
+        );
+        git('add', file);
+        git('-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'test');
+        return git('rev-parse', 'HEAD');
+      }
+      const base = snapshot('font-size: 14px;');
+      writeFileSync(join(cwd, 'files.json'), JSON.stringify([file]));
+      function classify(line: string) {
+        const head = snapshot(line);
+        return JSON.parse(
+          execFileSync(process.execPath, [resolve(import.meta.dirname, '../scripts/green-zone.ts'), 'files.json', base, head], {
+            encoding: 'utf8',
+            cwd,
+          }),
+        );
+      }
+      expect(classify('font-size: 15px;')).toMatchObject({ eligible: true, e2e: 'full' });
+      expect(classify('font-size: 0px;').eligible).toBe(false);
+      expect(classify('font-size: 16px; display: none;').eligible).toBe(false);
+      expect(classify('font-size: 16px;\n  line-height: 1.6;').eligible).toBe(false);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});

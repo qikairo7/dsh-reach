@@ -41,7 +41,7 @@ async function replay(revision: string) {
       continue;
     }
     const paths = git('diff', '--no-renames', '--name-only', '-z', base, sha, '--').split('\0');
-    if (!classifyPullPaths(paths).eligible) {
+    if (!classifyPullPaths(paths, base, sha).eligible) {
       excluded.red++;
       continue;
     }
@@ -66,7 +66,7 @@ async function replay(revision: string) {
       const row = rows[(i + round) % rows.length];
       const start = Date.now();
       try {
-        const decision = await judge(row.signals);
+        const decision = await judge(row.signals, null);
         row.trials.push({ ...decision, ms: Date.now() - start });
       } catch {
         errors++;

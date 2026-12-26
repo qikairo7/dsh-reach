@@ -26,6 +26,25 @@ test.describe('GitHub 文档交付', { platforms: ['node'], tags: ['smoke'] }, (
       write('Home', '[设置](Configuration) [安全](Safety#说明)\n\n~~~md\n## Sample\n---\n~~~');
       expect(run(dir).stderr).toContain('Safety.md');
       write('Safety', safety);
+      const usage = ['add', 'why', 'update', 'remove']
+        .map(
+          (action) =>
+            '~~~bash' +
+            String.fromCharCode(10) +
+            'dsh plugin --profile web ' +
+            action +
+            ' @qikairo7/dsh-reach' +
+            (action === 'update' ? '@latest' : '') +
+            String.fromCharCode(10) +
+            '~~~',
+        )
+        .join(String.fromCharCode(10));
+      expect(run(dir).stderr).toContain('Usage.md');
+      write('Usage', usage.replace('why', 'delete'));
+      expect(run(dir).stderr).toContain('Usage.md');
+      write('Usage', usage.replace('web add', 'web add --global'));
+      expect(run(dir).stderr).toContain('Usage.md');
+      write('Usage', usage);
       const ok = run(dir);
       expect(ok.status, ok.stderr).toBe(0);
       for (const bad of [
