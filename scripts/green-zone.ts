@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export interface GreenZoneDecision {
   readonly eligible: boolean;
+  readonly e2e: 'full' | 'incremental' | 'logic';
   readonly redLinePaths: readonly string[];
   readonly reason: string;
 }
@@ -42,6 +44,10 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
   'scripts/release-notes.ts',
   'scripts/redaction-rules.ts',
   'scripts/green-zone.ts',
+  'scripts/main-gate.ts',
+  'scripts/check-delivery.ts',
+  'scripts/delivery-policy.ts',
+  'scripts/pr-review/observations.ts',
   'scripts/pr-review/quality.ts',
   'scripts/pr-review/calibrate.ts',
   'scripts/pr-review/feedback.ts',
@@ -85,32 +91,59 @@ export function isRedLinePath(rawPath: string): boolean {
   return RED_LINE_GLOBS.some((re) => re.test(path));
 }
 
-export function classifyPullPaths(paths: readonly string[]): GreenZoneDecision {
+function typographyOnly(base: string, head: string) {
+  if (![base, head].every((sha) => /^[a-f0-9]{40}$/u.test(sha))) return false;
+  const path = 'src/client/style.ts';
+  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', timeout: 10000 });
+  if (![base, head].every((sha) => git('ls-tree', sha, '--', path).startsWith('100644 blob '))) return false;
+  const before = git('show', base + ':' + path).split('\n');
+  const after = git('show', head + ':' + path).split('\n');
+  const size = /^ +font-size: (?:1[2-9]|2[0-4])px;$/u;
+  const leading = /^ +line-height: 1[.][3-8][0-9]?;$/u;
+  return (
+    before.length === after.length &&
+    before.every((line, i) => line === after[i] || [size, leading].some((pattern) => pattern.test(line) && pattern.test(after[i])))
+  );
+}
+
+export function classifyPullPaths(paths: readonly string[], base = '', head = ''): GreenZoneDecision {
   const normalized = [...new Set(paths.map((item) => item.replaceAll('\\', '/').replace(/^\.\//u, '')).filter(Boolean))];
   if (normalized.length === 0) {
-    return { eligible: false, redLinePaths: [], reason: 'PR 没有变更文件，不启用自动合并' };
+    return { eligible: false, e2e: 'full', redLinePaths: [], reason: 'PR 没有变更文件，不启用自动合并' };
   }
   const redLinePaths = normalized.filter(isRedLinePath).sort();
+  if (normalized.length === 1 && normalized[0] === 'src/client/style.ts' && typographyOnly(base, head)) {
+    return { eligible: true, e2e: 'full', redLinePaths, reason: '仅调整设置页字号或行高，须全量验收与审查通过后自动合并' };
+  }
+  if (normalized.length === 1 && normalized[0] === '.github/repo-metadata.md') {
+    return { eligible: true, e2e: 'full', redLinePaths, reason: '仅调整仓库展示信息，须全量验收与审查通过后自动合并' };
+  }
   if (redLinePaths.length > 0) {
     return {
       eligible: false,
+      e2e: 'full',
       redLinePaths,
       reason: `触及 ${redLinePaths.length} 个红线文件（计费、凭据、出网安全、工作流、门禁规则、依赖锁文件或发布链路），保留人工审查与合并`,
     };
   }
   return {
     eligible: true,
+    e2e: normalized.every((path) =>
+      /^(?:(?:README|CONTRIBUTING|CHANGELOG|TRADEMARKS|THIRD_PARTY_NOTICES|SECURITY)[^/]*\.md|LICENSE)$/u.test(path),
+    )
+      ? 'logic'
+      : 'incremental',
     redLinePaths: [],
     reason: `全部 ${normalized.length} 个变更文件均位于绿区，必过检查和 Jev 审查通过后可自动合并`,
   };
 }
 
-export function classifyPullFilesJson(json: string): GreenZoneDecision {
+export function classifyPullFilesJson(json: string, base = '', head = ''): GreenZoneDecision {
   const parsed: unknown = JSON.parse(json);
   if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== 'string')) {
     throw new Error('输入必须是字符串数组 JSON');
   }
-  return classifyPullPaths(parsed as string[]);
+  return classifyPullPaths(parsed as string[], base, head);
 }
 
 interface CheckRun {
@@ -145,7 +178,8 @@ if (isMain) {
       console.log(mergeChecks(process.argv[3], JSON.parse(readFileSync(0, 'utf8'))));
     } else {
       const json = fromFile !== undefined ? readFileSync(resolve(fromFile), 'utf8') : (process.env.PR_FILES_JSON ?? '[]');
-      const decision = classifyPullFilesJson(json);
+      const [base, head] = process.argv.slice(3).filter((arg) => arg !== '--explain');
+      const decision = classifyPullFilesJson(json, base, head);
       if (process.argv.includes('--explain')) console.log(decision.reason);
       else console.log(JSON.stringify(decision));
     }

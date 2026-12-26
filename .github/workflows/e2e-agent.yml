@@ -29,10 +29,20 @@ jobs:
           ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify the exact revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$EXPECTED_SHA" = "$EVENT_SHA"
       - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
         with:
-          version: 11.28.5
-          runtime: node@24.22.3
+          version: 11.29.1
+          runtime: node@24.24.0
           cache: true
           install: false
       - run: pnpm install --frozen-lockfile
@@ -46,22 +56,19 @@ jobs:
           HAS_ALL_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'all-tests') }}
         run: |
           set -euo pipefail
-          needs_desktop="true"
-          reason="full or code-affecting run"
-          if [ "$EVENT_NAME" = "pull_request" ] && [ "$HAS_ALL_TESTS" != "true" ]; then
-            changed=$(git diff --name-only "$BASE_SHA...$HEAD_SHA" 2>/dev/null || git diff --name-only "$BASE_SHA" "$HEAD_SHA")
-            if [ -n "$changed" ]; then
-              non_docs=$(printf '%s\n' "$changed" | grep -Ev '^(README[^/]*\.md|CONTRIBUTING[^/]*\.md|CHANGELOG[^/]*\.md|TRADEMARKS[^/]*\.md|THIRD_PARTY_NOTICES[^/]*\.md|SECURITY[^/]*\.md|LICENSE)$' || true)
-              if [ -z "$non_docs" ]; then
-                needs_desktop="false"
-                reason="documentation and metadata only"
-              fi
-            fi
+          plan=full
+          if [ "$EVENT_NAME" = pull_request ] && [ "$HAS_ALL_TESTS" != true ]; then
+            git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" | jq -Rs 'split("\u0000") | map(select(length > 0))' > "$RUNNER_TEMP/files.json"
+            git show "$BASE_SHA:scripts/green-zone.ts" > "$RUNNER_TEMP/green-zone.ts"
+            plan=$(node "$RUNNER_TEMP/green-zone.ts" "$RUNNER_TEMP/files.json" "$BASE_SHA" "$HEAD_SHA" | jq -r '.e2e // "full"')
           fi
-          printf 'needs_desktop=%s\n' "$needs_desktop" >> "$GITHUB_OUTPUT"
-          printf 'reason=%s\n' "$reason" >> "$GITHUB_OUTPUT"
-          printf 'reason=%s\n' "$reason" >> "$GITHUB_STEP_SUMMARY"
-          printf 'Desktop setup needed: %s (%s)\n' "$needs_desktop" "$reason"
+          case "$plan" in
+            logic) desktop=false ;;
+            incremental|full) desktop=true ;;
+            *) exit 1 ;;
+          esac
+          printf 'needs_desktop=%s\nreason=%s\n' "$desktop" "$plan" >> "$GITHUB_OUTPUT"
+          printf 'E2E scope: %s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
       - name: Cache Playwright headless shell
         if: steps.plan.outputs.needs_desktop == 'true'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
@@ -115,14 +122,14 @@ jobs:
           export PATH="$HOME/.cache/dsh-cli/bin:$PATH"
           hash -r
           test "$(dsh --version)" = "$version"
+          dsh plugin --help | grep -F -- '--profile'
+          for command in add why update remove; do pnpm help "$command" >/dev/null; done
       - name: Run E2E with coverage gate
         env:
           CI: 'true'
           GITHUB_EVENT_NAME: ${{ github.event_name }}
-          TYPESAFE_AI_API_KEY: ${{ secrets.TYPESAFE_AI_API_KEY }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          EVENT_NAME: ${{ github.event_name }}
-          HAS_ALL_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'all-tests') }}
+          TYPESAFE_AI_API_KEY: ${{ steps.plan.outputs.reason == 'incremental' && secrets.TYPESAFE_AI_API_KEY || '' }}
+          PLAN: ${{ steps.plan.outputs.reason }}
           CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
           NEEDS_DESKTOP: ${{ steps.plan.outputs.needs_desktop }}
           TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
@@ -133,11 +140,14 @@ jobs:
             pnpm exec node scripts/e2e-run.ts --target logic --no-coverage-gate --strict-cache --reporter list,junit
           else
             args=()
-            if [ "$EVENT_NAME" = "pull_request" ] && [ "$HAS_ALL_TESTS" != "true" ]; then
+            if [ "$PLAN" = incremental ]; then
               args+=(--changed-since "$CHANGED_SINCE")
             fi
             pnpm exec node scripts/e2e-run.ts --strict-cache --reporter list,junit "${args[@]}"
           fi
+      - name: Full E2E verified
+        if: steps.plan.outputs.reason == 'full'
+        run: git rev-parse HEAD
       - name: Redact local run evidence
         if: always()
         run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network*.jsonl

@@ -176,11 +176,11 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
-          version: 11.28.5
+          version: 11.29.1
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: 24.22.3
+          node-version: 24.24.0
           cache: pnpm
           registry-url: 'https://registry.npmjs.org'
 
@@ -365,7 +365,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: 24.22.3
+          node-version: 24.24.0
           package-manager-cache: false
       - name: Verify the published release
         shell: bash
