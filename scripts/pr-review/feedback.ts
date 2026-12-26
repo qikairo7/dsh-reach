@@ -1,7 +1,7 @@
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { assertSha } from './collect.ts';
-import { MIN_REVIEW_PERCENT } from './merge-policy.ts';
+import { confident, MIN_REVIEW_PERCENT } from './merge-policy.ts';
 import { jevModel } from '../../config/jev.ts';
 
 export const historyPath = 'config/review-history.json';
@@ -14,6 +14,7 @@ interface Decision {
   head: string;
   model: string;
   score: number;
+  confidence?: number;
   threshold: number;
   patch: string | null;
 }
@@ -37,8 +38,15 @@ function fields(row: object, allowed: string[]) {
     throw new Error('Unexpected review fields');
 }
 
+export function reviewScore({ score, confidence }: Pick<Decision, 'score' | 'confidence'>) {
+  if (confidence === undefined) return score;
+  if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) throw new Error('Invalid review confidence');
+  return confident(confidence * 100) ? score : 0;
+}
+
 export function validateDecision(d: Decision) {
-  fields(d, ['pr', 'run', 'attempt', 'base', 'head', 'model', 'score', 'threshold', 'patch']);
+  fields(d, ['pr', 'run', 'attempt', 'base', 'head', 'model', 'score', 'confidence', 'threshold', 'patch']);
+  reviewScore(d);
   if (
     ![d.pr, d.run, d.attempt].every((n) => Number.isSafeInteger(n) && n > 0) ||
     typeof d.head !== 'string' ||
@@ -170,7 +178,7 @@ export function calibrationMetrics(complete: Observation[]) {
 export function reviewPolicy(history: Entry[]) {
   const rows = observations(history);
   const labeled = rows.filter((r) => r.outcome.regression !== undefined);
-  const stats = calibrationMetrics(labeled.map((r) => ({ scores: [r.decision.score], regression: r.outcome.regression })));
+  const stats = calibrationMetrics(labeled.map((r) => ({ scores: [reviewScore(r.decision)], regression: r.outcome.regression })));
   const timed = rows.flatMap((r) => (r.outcome.minutes === undefined ? [] : [r.outcome.minutes]));
   const lastAdverse = history.findLastIndex((r) => r.outcome.cleanup !== undefined && r.outcome.cleanup !== 'accepted');
   const cutoff = history.slice(0, lastAdverse + 1).reduce((latest, r) => Math.max(latest, r.decision.run), 0);
@@ -181,8 +189,8 @@ export function reviewPolicy(history: Entry[]) {
     labeled: labeled.length,
     timedReviews: timed.length,
     reviewMinutes: timed.length ? timed.reduce((total, n) => total + n, 0) : null,
-    falsePositives: labeled.filter((r) => !r.outcome.regression && r.decision.score * 50 < r.decision.threshold).length,
-    missedRegressions: labeled.filter((r) => r.outcome.regression && r.decision.score * 50 >= r.decision.threshold).length,
+    falsePositives: labeled.filter((r) => !r.outcome.regression && reviewScore(r.decision) * 50 < r.decision.threshold).length,
+    missedRegressions: labeled.filter((r) => r.outcome.regression && reviewScore(r.decision) * 50 >= r.decision.threshold).length,
     threshold: stats.decision.recommendedThreshold,
     autoCleanup,
     acceptedSinceLastAdverse: recovered,

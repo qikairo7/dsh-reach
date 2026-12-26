@@ -81,7 +81,7 @@ function inspectRegistration(violations: string[]) {
   return { tools: [...tools].sort().map((name) => ({ name, evidence: 'src/index.ts' })), routes };
 }
 
-function topology() {
+export function topology() {
   const violations: string[] = [];
   const manifest = JSON.parse(read('package.json'));
   const patch: { insert?: { name: string; id: string }[] }[] = parse(read(manifest.dsh.bundle.patch));

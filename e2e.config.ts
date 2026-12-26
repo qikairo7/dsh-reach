@@ -1,4 +1,4 @@
-import { decisionFilter } from '@e2e-dev/decision';
+import { experimental_decide } from 'ai';
 import { jevModel } from './config/jev.ts';
 import { htmlReporter } from '@e2e-dev/html-reporter';
 import { web } from '@e2e-dev/web';
@@ -7,21 +7,65 @@ import type { E2EConfig, TestFilter } from 'e2e';
 function decisionFilters(): TestFilter[] {
   const apiKey = process.env.TYPESAFE_AI_API_KEY?.trim();
   if (!apiKey) return [];
-  const inner = decisionFilter({ model: jevModel });
   return [
     {
-      name: inner.name,
+      name: 'decision',
       async filter(tests, context) {
-        const candidates = tests.filter((item) => !item.tags.includes('smoke'));
-        if (candidates.length === 0) return { exclude: {}, note: 'all selected tests carry smoke tag' };
-        const result = await inner.filter(candidates, context);
-        return {
-          exclude: Object.fromEntries(Object.entries(result.exclude).filter(([id]) => candidates.some((item) => item.id === id))),
-          ...(result.relevance
-            ? { relevance: Object.fromEntries(Object.entries(result.relevance).filter(([id]) => tests.some((item) => item.id === id))) }
-            : {}),
-          note: result.note,
+        const { files } = context.changes;
+        if (
+          !files.length ||
+          files.some((file) =>
+            /^(?:config\/|scripts\/|\.github\/)|(?:^|\/)(?:e2e\.config\.[^/]+|package\.json|pnpm-lock\.yaml|tsconfig[^/]*\.json)$/u.test(
+              file,
+            ),
+          )
+        )
+          return { exclude: {}, note: 'Shared configuration or unknown change, running all tests' };
+        const touched = (name: string) => files.some((path) => path === name || path.startsWith(name + '-snapshots/'));
+        const candidates = tests.filter((t) => !t.tags.includes('smoke') && !touched(t.file) && !t.setupFile);
+        if (!candidates.length) return { exclude: {} };
+        const groups = Object.groupBy(candidates, (t) => (/desktop|settings|client|ui[.-]/iu.test(t.file) ? 'interface' : 'logic'));
+        const state = {
+          changed: files.length,
+          runtime: files.filter((file) => file.startsWith('src/')).length,
+          interface: files.filter((file) => file.startsWith('src/client/')).length,
+          tests: files.filter((file) => file.startsWith('tests/')).length,
+          documentation: files.filter((file) => file.endsWith('.md')).length,
         };
+        try {
+          const questions = Object.fromEntries(
+            Object.keys(groups).map((key) => [
+              key,
+              {
+                type: 'boolean' as const,
+                instructions:
+                  'Could this change affect any ' +
+                  key +
+                  ' behavior outside directly edited tests? Only aggregate counts are available. Treat unknown dependencies and missing evidence as likely affected.',
+              },
+            ]),
+          );
+          const { answers, response } = await experimental_decide({
+            model: jevModel,
+            state,
+            questions,
+            maxRetries: 0,
+            abortSignal: AbortSignal.any([context.signal, AbortSignal.timeout(20000)]),
+          });
+          if (response.modelId !== jevModel.modelId) return { exclude: {}, note: 'Unexpected model, running all tests' };
+          const exclude: Record<string, string> = {};
+          for (const [group, members] of Object.entries(groups)) {
+            const p = answers[group]?.probability;
+            if (p >= 0 && p < 0.2) for (const test of members) exclude[test.id] = 'Estimated group impact ' + Math.round(p * 100) + '%';
+          }
+          return {
+            exclude,
+            note: 'Aggregate change impact, ' + (candidates.length - Object.keys(exclude).length) + ' candidates retained',
+          };
+        } catch {
+          context.signal.throwIfAborted();
+          return { exclude: {}, note: 'Impact estimate unavailable, running all tests' };
+        }
       },
     },
   ];
