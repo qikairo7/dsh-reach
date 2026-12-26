@@ -26,6 +26,7 @@ jobs:
           ref: ${{ inputs.target_sha || github.sha }}
           persist-credentials: false
       - name: Verify the exact revision
+        id: revision
         shell: bash
         env:
           EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
@@ -41,11 +42,23 @@ jobs:
           runtime: node@24.24.0
           install: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+        id: install
       - shell: bash
+        id: wiki
         run: |
           set -euo pipefail
           git clone --depth=1 "https://github.com/$GITHUB_REPOSITORY.wiki.git" "$RUNNER_TEMP/wiki"
           wiki_sha=$(git -C "$RUNNER_TEMP/wiki" rev-parse HEAD)
           printf 'Wiki %s · source %s\n' "$wiki_sha" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           printf '人工复核范围包括使用场景、安全说明和排障建议。\n' >> "$GITHUB_STEP_SUMMARY"
+          echo "wiki_sha=$wiki_sha" >> "$GITHUB_OUTPUT"
           pnpm check:wiki "$RUNNER_TEMP/wiki"
+      - name: Record verification scope
+        if: always()
+        env:
+          WIKI_SHA: ${{ steps.wiki.outputs.wiki_sha }}
+          CHECK_RESULTS: >-
+            revision=${{steps.revision.outcome}}
+            install=${{steps.install.outcome}}
+            wiki=${{steps.wiki.outcome}}
+        run: node scripts/verification.ts report

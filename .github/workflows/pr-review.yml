@@ -45,7 +45,9 @@ jobs:
           runtime: node@24.24.0
           install: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+        id: install
       - name: Render and publish native PR review cards
+        id: review
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,6 +67,14 @@ jobs:
           path: ${{ runner.temp }}/pr-review-cards/
           if-no-files-found: warn
           retention-days: 14
+      - name: Record verification scope
+        if: always() && hashFiles('scripts/verification.ts') != ''
+        env:
+          SUBJECT_SHA: ${{ github.event.workflow_run.head_sha }}
+          CHECK_RESULTS: >-
+            install=${{steps.install.outcome}}
+            review=${{steps.review.outcome}}
+        run: node scripts/verification.ts report
 
   observe:
     if: >-
@@ -86,7 +96,9 @@ jobs:
           runtime: node@24.24.0
           install: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+        id: install
       - name: Match independent outcome to review
+        id: observe
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.review.commit_id }}
@@ -103,3 +115,11 @@ jobs:
           name: outcome-${{ github.event.review.id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/outcome.json
           if-no-files-found: error
+      - name: Record verification scope
+        if: always() && hashFiles('scripts/verification.ts') != ''
+        env:
+          SUBJECT_SHA: ${{ github.event.review.commit_id }}
+          CHECK_RESULTS: >-
+            install=${{steps.install.outcome}}
+            observe=${{steps.observe.outcome}}
+        run: node scripts/verification.ts report

@@ -1,0 +1,90 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { expect, test } from 'e2e';
+
+const script = resolve(import.meta.dirname, '../scripts/verification.ts');
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+function run(cwd: string, mode: string, env: Record<string, string>) {
+  return spawnSync(process.execPath, [script, mode], {
+    cwd,
+    encoding: 'utf8',
+    timeout: 15000,
+    windowsHide: true,
+    env: {
+      PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
+      GIT_DIR: git('rev-parse', '--absolute-git-dir'),
+      GITHUB_REPOSITORY: 'example/repository',
+      GITHUB_RUN_ID: '123',
+      GITHUB_RUN_ATTEMPT: '2',
+      GITHUB_WORKFLOW_SHA: 'b'.repeat(40),
+      ...env,
+    },
+  });
+}
+
+test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] }, () => {
+  test('归属验证器与发行提交，缺少摘要不能声明产物通过', () => {
+    const target = 'a'.repeat(40);
+    const release = {
+      GITHUB_JOB: 'verify',
+      SUBJECT_SHA: target,
+      RELEASE_SHA: target,
+      RELEASE_VERSION: '1.0.0',
+      CHECK_RESULTS: 'verify=success',
+    };
+    const result = run('.', 'report', { ...release, ARTIFACT_DIGEST: 'sha256:' + 'f'.repeat(64) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout.slice('verification-v1 '.length))).toMatchObject({
+      attempt: 2,
+      verifierSha: git('rev-parse', 'HEAD'),
+      subjectSha: target,
+      facts: { artifactDigest: 'f'.repeat(64) },
+    });
+    const missing = run('.', 'report', release);
+    expect(missing.status).toBe(1);
+    expect(missing.stdout).toBe('');
+  });
+
+  test('保留失败与跳过状态，拒绝另一提交的测试报告及未登记的检查', () => {
+    const root = mkdtempSync(join(tmpdir(), 'evidence-'));
+    try {
+      const env = { GITHUB_JOB: 'agent-e2e', PLAN: 'logic' };
+      const failed = run(root, 'report', { ...env, CHECK_RESULTS: 'e2e=failure full=skipped' });
+      expect(failed.status, failed.stderr).toBe(0);
+      const evidence = JSON.parse(failed.stdout.slice('verification-v1 '.length));
+      expect(evidence.checks).toMatchObject([{ outcome: 'failure' }, { outcome: 'skipped' }]);
+      expect(evidence.facts).toEqual({});
+      const dir = join(root, '.e2e/run');
+      mkdirSync(dir, { recursive: true });
+      const report = {
+        vcs: { commit: 'a'.repeat(40) },
+        summary: { selected: 1, passed: 1, failed: 0, skipped: 0 },
+        results: [{ selected: true, status: 'passed', source: { file: 'tests/flow.e2e.ts', line: 9 }, log: 'untrusted-output' }],
+        status: 'passed',
+      };
+      const probe = () => {
+        writeFileSync(join(dir, 'report.json'), JSON.stringify({ run: report }));
+        return run(root, 'report', { ...env, CHECK_RESULTS: 'e2e=success' });
+      };
+      const stale = probe();
+      expect(stale.status).toBe(1);
+      expect(stale.stdout).toBe('');
+      report.vcs.commit = git('rev-parse', 'HEAD');
+      const current = probe();
+      expect(current.status, current.stderr).toBe(0);
+      expect(current.stdout).toContain('tests/flow.e2e.ts:9');
+      expect(current.stdout).not.toContain('untrusted-output');
+      const workflows = join(root, '.github/workflows');
+      mkdirSync(workflows, { recursive: true });
+      writeFileSync(join(workflows, 'new.yml'), 'jobs: { gate: { steps: [ { run: "pnpm check" } ] } }');
+      const omitted = run(root, 'audit', {});
+      expect(omitted.status).toBe(1);
+      expect(omitted.stderr).toContain('new.yml gate');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

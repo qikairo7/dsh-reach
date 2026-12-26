@@ -61,6 +61,7 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
   'scripts/worktree.ts',
   'scripts/pr-review/collect.ts',
   'scripts/check-standards.ts',
+  'scripts/verification.ts',
   'scripts/check-readme.ts',
   'scripts/check-wiki.ts',
   'scripts/config-reference.ts',
