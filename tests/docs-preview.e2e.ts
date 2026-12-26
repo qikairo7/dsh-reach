@@ -1,10 +1,29 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'e2e';
 
 test.describe('文档阅读版', { platforms: ['node'], tags: ['docs', 'smoke'] }, () => {
+  test('浏览器标题只使用首个一级标题的文本，保留特殊字符并转义标签', () => {
+    const scratch = join(import.meta.dirname, '../tmp');
+    mkdirSync(scratch, { recursive: true });
+    const cwd = mkdtempSync(join(scratch, 'reach-title-'));
+    try {
+      for (const dir of ['scripts', 'docs', '.github']) mkdirSync(join(cwd, dir));
+      copyFileSync(join(import.meta.dirname, '../scripts/docs-preview.ts'), join(cwd, 'scripts/docs-preview.ts'));
+      for (const file of ['README.en.md', 'CONTRIBUTING.md', 'CHANGELOG.md', '.github/SECURITY.md', 'docs/typography.css'])
+        writeFileSync(join(cwd, file), '');
+      writeFileSync(join(cwd, 'README.md'), '# **参数** <name> & 范围\n\n# 其他\n');
+      const run = spawnSync(process.execPath, ['scripts/docs-preview.ts'], { cwd, encoding: 'utf8', timeout: 15000 });
+      expect(run.status, run.stderr).toBe(0);
+      expect(readFileSync(join(cwd, 'tmp/docs-preview/README.html'), 'utf8')).toContain('<title>参数 &lt;name&gt; &amp; 范围</title>');
+      expect(readFileSync(join(cwd, 'tmp/docs-preview/README.en.html'), 'utf8')).toContain('<title>DSH-Reach</title>');
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test('离线打开中英文文档，能切换语言、定位设置分类且不加载外部资源', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'reach-preview-'));
     try {

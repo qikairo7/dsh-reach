@@ -1,6 +1,6 @@
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { Marked } from 'marked';
+import { Marked, Parser, TextRenderer } from 'marked';
 import { gfmHeadingId } from 'marked-gfm-heading-id';
 
 const root = resolve(import.meta.dirname, '..');
@@ -21,6 +21,7 @@ for (const file of files) {
   const source = resolve(root, file);
   const target = join(output, html(file));
   const lang = file.endsWith('.en.md') ? 'en' : 'zh-CN';
+  let heading: string | undefined;
   const markdown = new Marked(gfmHeadingId(), {
     renderer: {
       html() {
@@ -32,6 +33,8 @@ for (const file of files) {
       },
     },
     walkTokens(token) {
+      if (token.type === 'heading' && token.depth === 1 && token.tokens && heading === undefined)
+        heading = new Parser().parseInline(token.tokens, new TextRenderer());
       if (token.type !== 'link' && token.type !== 'image') return;
       if (/^(?:#|https?:\/\/|mailto:)/iu.test(token.href)) return;
       if (/^(?:[\\/]|[a-z][\w+.-]*:)/iu.test(token.href)) throw new Error(`Unsupported link in ${file}`);
@@ -43,7 +46,7 @@ for (const file of files) {
     },
   });
   const body = markdown.parse(readFileSync(source, 'utf8'), { async: false });
-  const title = body.match(/<h1[^>]*>(.*?)<\/h1>/u)?.[1]?.replace(/<[^>]*>/gu, '') ?? 'DSH-Reach';
+  const title = (heading ?? 'DSH-Reach').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(
     target,
