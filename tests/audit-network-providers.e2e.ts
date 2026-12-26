@@ -170,7 +170,7 @@ test.describe('网络与凭据审计补充回归', { platforms: ['node'], tags: 
     }
   });
 
-  test('Exa 非官方 baseURL 的 MCP 请求不携带已配置 Key', async () => {
+  test('Exa 非官方 baseURL 不发请求且不泄露已配置 Key', async () => {
     const key = 'audit-exa-secret';
     await withMockedFetch(
       () => ({ body: { results: [] } }),
@@ -188,17 +188,14 @@ test.describe('网络与凭据审计补充回归', { platforms: ['node'], tags: 
               networkMode: 'host',
             } satisfies ExaRouterSettings['exa'],
           }),
-          resolveKey: async () => key,
           apiKey: key,
         });
-        await provider.search({ query: 'test' }).then(
-          () => false,
-          () => true,
-        );
-        expect(calls.length).toBeGreaterThan(0);
-        expect(calls.every((call) => call.url.startsWith('https://mcp.exa.ai/'))).toBe(true);
-        expect(JSON.stringify(calls.map((call) => call.headers))).not.toContain(key);
-        expect(calls.map((call) => call.body).join('\n')).not.toContain(key);
+        expect(await provider.ready()).toBe(false);
+        expect(hasCode(await rejectionOf(() => provider.search({ query: 'test' })), 'WEB_PROVIDER_CREDENTIAL_MISSING')).toBe(true);
+        expect(
+          hasCode(await rejectionOf(() => provider.fetch({ url: 'https://example.com/doc' })), 'WEB_PROVIDER_CREDENTIAL_MISSING'),
+        ).toBe(true);
+        expect(calls).toHaveLength(0);
       },
     );
   });

@@ -35,20 +35,12 @@ export interface KeenableRouterSettings {
   maxFetchChars: number;
 }
 
-export type KeenableKeyResolver = (reference: string | undefined) => Promise<string | undefined>;
-
 interface KeenableCallOptions<T> {
-  url: string;
-  method: string;
-  body?: unknown;
+  body: unknown;
   signal?: AbortSignal;
-  settings: { readonly requestTimeoutMs: number };
-  operation: string;
-  label: string;
-  isFetch?: boolean;
+  settings: KeenableRouterSettings;
+  operation: 'search' | 'fetch';
   apiKey?: string;
-  redirect: 'error' | 'follow';
-  networkMode?: string;
   map: (data: unknown) => T;
 }
 
@@ -62,7 +54,6 @@ interface KeenableFetchResult {
 
 interface KeenableProviderOptions {
   settings: () => KeenableRouterSettings;
-  resolveKey: KeenableKeyResolver;
   apiKey?: string;
   onUsage?: (usage: unknown, observed: number) => void;
 }
@@ -71,41 +62,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
 
-function endpoint(baseURL: string, path: string, authenticated: boolean): string {
-  const url = joinURL(baseURL, path);
-  return authenticated ? url : `${url}/public`;
-}
-
-async function callKeenable<T>({
-  url,
-  method,
-  body,
-  signal,
-  settings,
-  operation,
-  label,
-  isFetch,
-  apiKey,
-  redirect,
-  networkMode,
-  map,
-}: KeenableCallOptions<T>): Promise<T> {
+async function callKeenable<T>({ body, signal, settings, operation, apiKey, map }: KeenableCallOptions<T>): Promise<T> {
+  const url = joinURL(settings.keenable.baseURL, `/v1/${operation}${apiKey === undefined ? '/public' : ''}`);
   const headers: Record<string, string> = {
     'user-agent': USER_AGENT,
     'X-Keenable-Title': 'dsh-reach',
+    'content-type': 'application/json',
   };
   if (apiKey !== undefined) headers['x-api-key'] = apiKey;
-  if (body !== undefined) headers['content-type'] = 'application/json';
   try {
     return await providerOperation<T>({
       settings,
       provider: 'Keenable',
-      networkMode,
+      networkMode: settings.keenable.networkMode,
       operation,
-      label,
-      isFetch,
+      label: `Keenable ${operation}`,
+      isFetch: operation === 'fetch',
       url,
-      request: { method, headers, body, signal, redirect },
+      request: { method: 'POST', headers, body, signal, redirect: apiKey === undefined ? 'follow' : 'error' },
       map,
     });
   } catch (error) {
@@ -190,16 +164,11 @@ export class KeenableProvider {
     }
     const observed = nextUsageObservation();
     const result = await callKeenable({
-      url: endpoint(config.baseURL, '/v1/search', apiKey !== undefined),
-      method: 'POST',
       body,
       signal,
       settings,
       operation: 'search',
-      label: 'Keenable search',
       apiKey,
-      redirect: apiKey === undefined ? 'follow' : 'error',
-      networkMode: config.networkMode,
       map: (data) => onlyDomainSources(mapKeenableSearch(data, settings.maxSnippetChars), syntax.site),
     });
     if (isRecord(result)) this.onUsage?.(result.usage, observed);
@@ -215,17 +184,11 @@ export class KeenableProvider {
     const body = { urls: [request.url], content: { max_chars: maxChars + 1 }, retrieval: { max_age_hours: 0 } };
     const observed = nextUsageObservation();
     const result = await callKeenable({
-      url: endpoint(config.baseURL, '/v1/fetch', apiKey !== undefined),
-      method: 'POST',
       body,
       signal,
       settings,
       operation: 'fetch',
-      label: 'Keenable fetch',
-      isFetch: true,
       apiKey,
-      redirect: apiKey === undefined ? 'follow' : 'error',
-      networkMode: config.networkMode,
       map: (data) => {
         const page = isRecord(data) && Array.isArray(data.results) ? data.results[0] : undefined;
         if (!isRecord(page)) throw webError('response.results has no page', 'WEB_INVALID_RESPONSE');

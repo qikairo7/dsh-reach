@@ -99,6 +99,15 @@ export function sourceBoundaryProblems(file: string, source: string): string[] {
     }
   }
   walkAst(parsed.program, (node) => {
+    if (node.type === 'Literal' && typeof node.value === 'string') {
+      const value = node.value;
+      if (/^@(?:modelcontextprotocol\/|anysearch\/anysearch-dsh(?:\/|$)|keenable\/dsh-keenable(?:\/|$))/u.test(value)) {
+        problems.push(`${file} 运行时应直接调用服务 API，不得依赖 MCP 或上游插件：${value}`);
+      }
+      if (/^(?:mcp-(?:session-id|protocol-version)$|https?:\/\/mcp\.exa\.ai(?:[/?#]|$))/iu.test(value)) {
+        problems.push(`${file} 运行时禁止使用 MCP 端点或协议头`);
+      }
+    }
     if (node.type === 'CallExpression') {
       const callee = node.callee as AstNode | undefined;
       if (callee?.type === 'Identifier' && callee.name === 'eval') problems.push(`${file} 禁止调用 eval`);

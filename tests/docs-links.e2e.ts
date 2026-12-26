@@ -87,6 +87,19 @@ function anchorProblem(
 }
 
 test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs'] }, () => {
+  test('发布包的运行时与宿主依赖声明和清单一致', { tags: ['smoke'] }, () => {
+    const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+    const notices = readFileSync(resolve(root, '.github/THIRD_PARTY_NOTICES.md'), 'utf8');
+    for (const [heading, dependencies] of [
+      ['Runtime npm dependencies', manifest.dependencies],
+      ['Peer dependencies', manifest.peerDependencies],
+    ] as const) {
+      const section = notices.split(/^## /mu).find((part) => part.startsWith(heading + '\n') || part.startsWith(heading + '\r\n'));
+      const packages = Array.from((section ?? '').matchAll(/^\|\s*\[?`([^`]+)`/gmu), (match) => match[1]);
+      expect(packages.sort(), heading).toEqual(Object.keys(dependencies).sort());
+    }
+  });
+
   test('文档引用的本地相对链接、锚点与图片在仓库内真实有效', { tags: ['smoke'] }, () => {
     const problems: string[] = [];
     let checked = 0;

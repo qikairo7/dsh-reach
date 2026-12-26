@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 
 import { credentialFailureKind, errorMessage, isSeamError, retryAfterMilliseconds, webError } from '../errors.ts';
-import { ProviderRequestError, requestJSON, safeRetryAfterMs } from '../http.ts';
+import { isHTTPURL, ProviderRequestError, requestJSON, safeRetryAfterMs } from '../http.ts';
 
 const { version } = createRequire(import.meta.url)('../../package.json');
 
@@ -40,7 +40,7 @@ interface AnySearchClientOptions {
   readonly baseURL: string;
   readonly apiKeyReference?: string;
   readonly timeoutMs?: number;
-  readonly resolveApiKey: () => Promise<string | undefined>;
+  readonly apiKey?: string;
   readonly networkMode?: string;
 }
 
@@ -48,14 +48,13 @@ interface AnySearchSearchRequest {
   readonly query: string;
   readonly maxResults?: number;
   readonly tag?: string;
-  readonly params?: unknown;
   readonly zone?: 'cn' | 'intl';
   readonly language?: string;
 }
 
 interface AnySearchSearchItem {
   readonly title: string;
-  readonly url?: string;
+  readonly url: string;
   readonly snippet?: string;
   readonly content?: string;
   readonly date?: string;
@@ -84,11 +83,6 @@ interface AnySearchRequestInit {
   readonly method: string;
   readonly body?: string;
 }
-
-type ParsedSearchItem =
-  | { readonly kind: 'invalid-url' }
-  | { readonly kind: 'url-less'; readonly result: AnySearchSearchItem }
-  | { readonly kind: 'citeable'; readonly result: AnySearchSearchItem };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -150,7 +144,6 @@ export class AnySearchClient {
           query: request.query,
           ...(request.maxResults !== undefined ? { max_results: request.maxResults } : {}),
           ...(request.tag !== undefined ? { tag: request.tag } : {}),
-          ...(request.params !== undefined ? { params: request.params } : {}),
           ...(request.zone !== undefined ? { zone: request.zone } : {}),
           ...(request.language !== undefined ? { language: request.language } : {}),
         }),
@@ -176,7 +169,7 @@ export class AnySearchClient {
     if (url === undefined) {
       throw new AnySearchClientError('AnySearch base URL is invalid', { operation });
     }
-    const apiKey = await this.resolveApiKey(operation, signal);
+    const apiKey = this.resolveApiKey(operation, signal);
     const authentication = apiKey === undefined ? 'anonymous' : 'credential';
     const credential = authentication === 'credential';
     const headers: Record<string, string> = {
@@ -320,7 +313,7 @@ export class AnySearchClient {
       });
     }
   }
-  async resolveApiKey(operation: string, signal?: AbortSignal): Promise<string | undefined> {
+  resolveApiKey(operation: string, signal?: AbortSignal): string | undefined {
     if (signal?.aborted === true) {
       throw new AnySearchClientError(`AnySearch ${operation} aborted`, { kind: 'aborted', operation, cause: signal.reason });
     }
@@ -333,8 +326,7 @@ export class AnySearchClient {
       }
     })();
     if (origin !== ANYSEARCH_OFFICIAL_ORIGIN) return undefined;
-    const value = await this.options.resolveApiKey();
-    const trimmed = value?.trim();
+    const trimmed = this.options.apiKey?.trim();
     if (trimmed === undefined || trimmed.length === 0) return undefined;
     if (trimmed === this.options.apiKeyReference || API_KEY_PLACEHOLDERS.has(trimmed)) {
       throw new AnySearchClientError(
@@ -372,16 +364,14 @@ function endpoint(baseURL: string, path: string): string | undefined {
   }
 }
 function parseSearchData(envelope: AnySearchEnvelope): AnySearchSearchResult {
-  const parsedItems = arrayField(envelope.data, 'results', 'data.results')
-    .map((value, index) => parseSearchResult(value, index))
-    .filter((item) => item !== undefined);
-  const parsedResults = parsedItems.flatMap((item) => (item.kind === 'invalid-url' ? [] : [item.result]));
   let remainingContentCharacters = MAX_CANONICAL_CONTENT_CHARS;
-  const results = parsedResults.map((result) => {
-    if (result.content === undefined) return result;
-    const content = result.content.slice(0, remainingContentCharacters);
+  const results = arrayField(envelope.data, 'results', 'data.results').flatMap((value, index) => {
+    const item = parseSearchResult(value, index);
+    if (item === undefined) return [];
+    if (item.content === undefined) return [item];
+    const content = item.content.slice(0, remainingContentCharacters);
     remainingContentCharacters -= content.length;
-    return { ...result, content };
+    return [{ ...item, content }];
   });
   return { results };
 }
@@ -406,12 +396,12 @@ function parseExtractData(envelope: AnySearchEnvelope, requestURL: string): AnyS
     content,
   };
 }
-function parseSearchResult(value: unknown, index: number): ParsedSearchItem | undefined {
+function parseSearchResult(value: unknown, index: number): AnySearchSearchItem | undefined {
   const path = `data.results[${index}]`;
   try {
     const result = record(value, path);
     const url = stringField(result, 'url', `${path}.url`);
-    if (url.length > 0 && !isAbsoluteHTTPURL(url)) return { kind: 'invalid-url' };
+    if (!isHTTPURL(url)) return undefined;
     const title = optionalStringRecordField(result, 'title', `${path}.title`) ?? '';
     const snippet = optionalStringRecordField(result, 'snippet', `${path}.snippet`);
     const content = optionalStringRecordField(result, 'content', `${path}.content`);
@@ -423,8 +413,7 @@ function parseSearchResult(value: unknown, index: number): ParsedSearchItem | un
       ...(content === undefined ? {} : { content }),
       ...(date === undefined ? {} : { date }),
     };
-    if (url.length === 0) return { kind: 'url-less', result: { title, ...optionalFields } };
-    return { kind: 'citeable', result: { title, url, ...optionalFields } };
+    return { title, url, ...optionalFields };
   } catch {
     return undefined;
   }
@@ -444,15 +433,6 @@ function stringField(value: Record<string, unknown>, key: string, path: string):
   const field = value[key];
   if (typeof field !== 'string') throw new TypeError(`${path} must be a string`);
   return field;
-}
-function isAbsoluteHTTPURL(value: string): boolean {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    return false;
-  }
-  return url.protocol === 'http:' || url.protocol === 'https:';
 }
 function optionalStringRecordField(value: Record<string, unknown>, key: string, path: string): string | undefined {
   const field = value[key];

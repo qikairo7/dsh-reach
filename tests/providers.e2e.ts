@@ -34,7 +34,7 @@ async function withMockedFetch<T>(
     const spec = responseFor(call);
     return new Response(typeof spec.body === 'string' ? spec.body : JSON.stringify(spec.body), {
       status: spec.status ?? 200,
-      headers: { 'content-type': 'application/json', 'mcp-session-id': 'mock-exa-session' },
+      headers: { 'content-type': 'application/json' },
     });
   }) as typeof fetch;
   try {
@@ -154,8 +154,8 @@ test.describe('Provider 公开接口与 Key 出网边界', { platforms: ['node']
     }
   });
 
-  test('Keenable 未配置 Key 走公开端点且返回结构化结果', async () => {
-    const settings = () => baseSettings({ keenable: { enabled: true, baseURL: 'https://api.keenable.ai', networkMode: 'auto' } });
+  test('Keenable 搜索和抓取按凭据选择公开或鉴权端点', async () => {
+    const settings = () => ({ ...DEFAULT_SETTINGS, keenable: { enabled: true, baseURL: 'https://api.keenable.ai', networkMode: 'host' } });
     await withMockedFetch(
       () => ({
         body: {
@@ -169,60 +169,64 @@ test.describe('Provider 公开接口与 Key 出网边界', { platforms: ['node']
         },
       }),
       async (calls) => {
-        const p = new KeenableProvider({ settings: settings as never, resolveKey: async () => undefined });
-        const res = await p.search({ query: 'javascript', maxResults: 3 });
-        expect(res.sources.length).toBeGreaterThanOrEqual(1);
-        expect(new URL(calls[0]?.url ?? '').origin).toBe('https://api.keenable.ai');
-        const authKeys = Object.keys(calls[0]?.headers ?? {}).filter((k) => k === 'authorization' || k === 'x-api-key');
-        expect(authKeys).toEqual([]);
+        for (const apiKey of [undefined, 'keenable-test-key']) {
+          calls.length = 0;
+          const provider = new KeenableProvider({ settings, apiKey });
+          const res = await provider.search({ query: 'javascript', maxResults: 3 });
+          expect(res.sources.length).toBeGreaterThanOrEqual(1);
+          const page = await provider.fetch({ url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript' });
+          expect(page.body.content).toContain('JavaScript reference');
+          const suffix = apiKey === undefined ? '/public' : '';
+          expect(calls.map((call) => call.url)).toEqual([
+            `https://api.keenable.ai/v1/search${suffix}`,
+            `https://api.keenable.ai/v1/fetch${suffix}`,
+          ]);
+          for (const call of calls) {
+            expect(call.headers['x-keenable-title']).toBe('dsh-reach');
+            if (apiKey === undefined) expect(call.headers['x-api-key']).toBeUndefined();
+            else expect(call.headers['x-api-key']).toBe(apiKey);
+            expect(call.headers.authorization).toBeUndefined();
+            expect(call.body).not.toContain('keenable-test-key');
+          }
+        }
       },
     );
   });
 
-  test('Exa 配置 Key 时只向官方 api.exa.ai 发送 Key；非官方 baseURL 不携带 Key', async () => {
+  test('Exa 配置 Key 时只向官方 api.exa.ai 发送 Key；非官方 baseURL 无请求', async () => {
     const fakeExa = 'exa-fake-key-abcdef123456';
     const restResponse = { results: [{ url: 'https://example.com', title: 'Example', text: 'Hello example content' }] };
-    const mcpSse = 'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}\n\n';
-    const mcpSearchText = 'Title: Example\nURL: https://example.com\nPublished: N/A\nAuthor: N/A\nHighlights:\nHello example content';
-    const mcpResult = (id: number, text: string) =>
-      `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }] } })}\n\n`;
     await withMockedFetch(
-      (call) => {
-        if (call.url === 'https://mcp.exa.ai/mcp') {
-          const body = JSON.parse(call.body) as { id?: number; method?: string };
-          if (body.method === 'initialize') return { body: mcpSse };
-          if (body.method === 'notifications/initialized') return { body: '' };
-          return { body: mcpResult(body.id ?? 2, mcpSearchText) };
-        }
-        return { body: restResponse };
-      },
+      () => ({ body: restResponse }),
       async (calls) => {
         const official = new ExaProvider({
-          settings: () => baseSettings({ exa: { enabled: true, baseURL: 'https://api.exa.ai', networkMode: 'host' } }) as never,
-          resolveKey: async () => fakeExa,
+          settings: () => ({
+            ...DEFAULT_SETTINGS,
+            requestTimeoutMs: 5000,
+            exa: { enabled: true, baseURL: 'https://api.exa.ai', networkMode: 'host' },
+          }),
           apiKey: fakeExa,
         });
         const r = await official.search({ query: 'example', maxResults: 3 });
         expect(r.sources.length).toBeGreaterThanOrEqual(1);
-        expect(calls.length).toBeGreaterThanOrEqual(1);
+        expect(calls).toHaveLength(1);
         expect(calls.every((c) => c.url.startsWith('https://api.exa.ai/'))).toBe(true);
         expect(JSON.stringify(calls[0]?.headers)).toContain(fakeExa);
+        expect(calls[0]?.body).not.toContain(fakeExa);
 
         calls.length = 0;
         const unofficial = new ExaProvider({
-          settings: () =>
-            baseSettings({ exa: { enabled: true, baseURL: 'https://api.exa.ai.evil.example', networkMode: 'host' } }) as never,
-          resolveKey: async () => fakeExa,
+          settings: () => ({
+            ...DEFAULT_SETTINGS,
+            requestTimeoutMs: 5000,
+            exa: { enabled: true, baseURL: 'https://api.exa.ai.evil.example', networkMode: 'host' },
+          }),
           apiKey: fakeExa,
         });
-        const fallback = await unofficial.search({ query: 'example', maxResults: 3 });
-        expect(fallback.sources.length).toBeGreaterThanOrEqual(1);
-        expect(calls.length).toBeGreaterThanOrEqual(2);
-        expect(calls.every((c) => c.url === 'https://mcp.exa.ai/mcp')).toBe(true);
-        for (const c of calls) {
-          expect(JSON.stringify(c.headers)).not.toContain(fakeExa);
-          expect(c.body).not.toContain(fakeExa);
-        }
+        expect(await unofficial.ready()).toBe(false);
+        await expectRejects(async () => unofficial.search({ query: 'example', maxResults: 3 }), 'Exa API key is not configured');
+        await expectRejects(async () => unofficial.fetch({ url: 'https://example.com' }), 'Exa API key is not configured');
+        expect(calls).toHaveLength(0);
       },
     );
   });

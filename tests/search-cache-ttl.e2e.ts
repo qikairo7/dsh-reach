@@ -15,7 +15,7 @@ function webResult(urls: readonly string[]): WebSearchResult {
   };
 }
 
-test.describe('搜索缓存 TTL 与实时数据新鲜度', { platforms: ['node'], tags: ['cache'] }, () => {
+test.describe('搜索路由与缓存 TTL', { platforms: ['node'], tags: ['cache'] }, () => {
   test('普通搜索在配置的 5 分钟内命中缓存且过期后重新请求上游', async () => {
     const originalNow = Date.now;
     let now = 1_700_000_000_000;
@@ -64,35 +64,63 @@ test.describe('搜索缓存 TTL 与实时数据新鲜度', { platforms: ['node']
     }
   });
 
-  test('实时天气与汇率结果保持 30 秒上限且其他结果按配置过期', () => {
-    let now = 10_000;
-    const cache = new ResultCache<WebSearchResult>('search', () => now);
-    const settings = { ...DEFAULT_SETTINGS, searchCacheTtlMs: 300_000 };
-
-    cache.write('weather', webResult(['https://open-meteo.com/']), settings);
-    cache.write('fx-api', webResult(['https://www.exchangerate-api.com/']), settings);
-    cache.write('fx-fallback', webResult(['https://www.frankfurter.app/']), settings);
-    cache.write('subdomain', webResult(['https://api.open-meteo.com/v1/forecast']), settings);
-    cache.write('normal-single', webResult(['https://blog.example.com/open-meteo-guide']), settings);
-    cache.write('normal-multi', webResult(['https://open-meteo.com/', 'https://example.com/other']), settings);
-    cache.write('lookalike', webResult(['https://open-meteo.com.evil.example/']), settings);
-    cache.write('invalid-url', webResult(['not a valid url']), settings);
-
-    now += 31_000;
-    expect(cache.read('weather', settings)).toBeUndefined();
-    expect(cache.read('fx-api', settings)).toBeUndefined();
-    expect(cache.read('fx-fallback', settings)).toBeUndefined();
-    expect(cache.read('subdomain', settings)).toBeUndefined();
-    expect(cache.read('normal-single', settings)?.sources[0]?.url).toBe('https://blog.example.com/open-meteo-guide');
-    expect(cache.read('normal-multi', settings)).toBeDefined();
-    expect(cache.read('lookalike', settings)).toBeDefined();
-    expect(cache.read('invalid-url', settings)).toBeDefined();
-
-    now += 270_000;
-    expect(cache.read('normal-single', settings)).toBeUndefined();
+  test('天气与汇率按普通搜索路由处理，原样传递查询且不向专用接口发请求', { tags: ['smoke'] }, async () => {
+    const queries: string[] = [];
+    const destinations: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input) => {
+      destinations.push(input instanceof Request ? input.url : String(input));
+      throw new Error('unexpected request');
+    };
+    try {
+      const provider = new AutoSearchProvider({
+        settings: () => ({
+          ...DEFAULT_SETTINGS,
+          fetchOrder: [...DEFAULT_SETTINGS.fetchOrder],
+          cleanFetchOrder: [...DEFAULT_SETTINGS.cleanFetchOrder],
+        }),
+        providers: {
+          keenable: {
+            id: 'keenable',
+            available: () => true,
+            ready: async () => true,
+            search: async (request) => {
+              queries.push(request.query);
+              return webResult(['https://example.org/reference']);
+            },
+          },
+        },
+      });
+      const inputs = ['济南明天天气', '济南周末天气', '美元兑人民币汇率', '2024年1月美元兑人民币历史汇率'];
+      for (const query of inputs) {
+        const result = await provider.search({ query });
+        expect(result.sources[0]?.url).toBe('https://example.org/reference');
+      }
+      expect(queries).toEqual(inputs);
+      expect(destinations).toEqual([]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
-  test('非标准缓存值与关闭缓存设置不会触发实时分支误判', () => {
+  test('搜索来源域名不改变缓存有效期', () => {
+    let now = 0;
+    const cache = new ResultCache<WebSearchResult>('search', () => now);
+    const settings = { ...DEFAULT_SETTINGS, searchCacheTtlMs: 300_000 };
+    const sources = [
+      'https://open-meteo.com/',
+      'https://www.exchangerate-api.com/',
+      'https://www.frankfurter.app/',
+      'https://api.open-meteo.com/v1/forecast',
+    ];
+    for (const url of sources) cache.write(url, webResult([url]), settings);
+    now = 31_000;
+    for (const url of sources) expect(cache.read(url, settings)?.sources[0]?.url).toBe(url);
+    now = 300_001;
+    for (const url of sources) expect(cache.read(url, settings)).toBeUndefined();
+  });
+
+  test('非标准缓存值遵守缓存开关与过期设置', () => {
     let now = 0;
     const cache = new ResultCache<unknown>('search', () => now);
     const settings = { ...DEFAULT_SETTINGS, searchCacheTtlMs: 300_000 };

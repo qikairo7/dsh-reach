@@ -339,7 +339,6 @@ test.describe('云端抓取私网隔离与重定向边界', { platforms: ['node'
             try {
               const provider = new KeenableProvider({
                 settings: () => baseProviderSettings({ keenable: { enabled: true, baseURL: cloud.origin, networkMode: 'host' } }) as never,
-                resolveKey: async () => undefined,
               });
               const error = await rejectionOf(() => provider.fetch({ url: 'https://example.com/a' }));
               expect(hasAnyCode(error, ['WEB_PRIVATE_URL', 'WEB_BLOCKED_URL'])).toBe(true);
@@ -425,7 +424,6 @@ test.describe('云端抓取私网隔离与重定向边界', { platforms: ['node'
       try {
         const provider = new KeenableProvider({
           settings: () => baseProviderSettings({ keenable: { enabled: true, baseURL: cloud.origin, networkMode: 'host' } }) as never,
-          resolveKey: async () => undefined,
         });
         const error = await rejectionOf(() => provider.fetch({ url: 'https://example.com/a' }));
         expect(hasCode(error, 'WEB_BLOCKED_URL')).toBe(true);
@@ -714,7 +712,7 @@ test.describe('非官方 baseURL 的 API Key 隔离', { platforms: ['node'], tag
 
         const anysearch = new AnySearchClient({
           baseURL: server.origin,
-          resolveApiKey: async () => key,
+          apiKey: key,
           networkMode: 'host',
           timeoutMs: 5_000,
         });
@@ -791,7 +789,7 @@ test.describe('非官方 baseURL 的 API Key 隔离', { platforms: ['node'], tag
         await firecrawl.search({ query: 'test' });
         const anysearch = new AnySearchClient({
           baseURL,
-          resolveApiKey: async () => key,
+          apiKey: key,
           networkMode: 'host',
           timeoutMs: 5_000,
         });

@@ -22,8 +22,6 @@ import { QualityEngine, qualityEngineLimit } from '../quality.ts';
 import type { QualitySettings } from '../quality.ts';
 import type { SourceFetcher } from '../enrich.ts';
 import { fetchCacheKey, searchCacheKey } from '../cacheKey.ts';
-import { realtimeSearch } from '../realtime.ts';
-import type { RealtimeSettings } from '../realtime.ts';
 import type { KeyResolver } from '../credentials.ts';
 import { quotaFamily, quotaIdentityFor } from '../quotaIdentity.ts';
 import { isOfficialEndpoint, providerSettings } from '../settings.ts';
@@ -68,7 +66,8 @@ interface FetchRegistryEntry {
   fetch: (request: RoutedFetchRequest, signal?: AbortSignal) => Promise<WebFetchResult>;
 }
 
-interface RouterSettings extends QualitySettings, CacheSettings, RunnerSettings, RealtimeSettings {
+interface RouterSettings extends QualitySettings, CacheSettings, RunnerSettings {
+  requestTimeoutMs: number;
   intentRouting?: boolean;
   chineseSearchOrder: readonly string[];
   defaultSearchOrder: readonly string[];
@@ -395,13 +394,6 @@ export class AutoSearchProvider {
     mode: RouteMode,
     intent: SearchIntent,
   ): Promise<WebSearchResult> {
-    const realtime = await realtimeSearch(request.query, settings, requestSignal);
-    if (realtime !== undefined) {
-      const constrained = constrainSearchResult(realtime, routed.routing?.syntax ?? emptySyntax());
-      this.cache.write(cacheKey, constrained, settings);
-      return constrained;
-    }
-
     const configured = mode === 'auto' ? customSearchOrder(request.query, settings) : undefined;
     const priority = configured ?? fastOrder(request.query, settings, intent) ?? Object.keys(this.providers);
     const baseOrder = routed.routing?.preferExa ? ['exa', ...priority] : priority;
