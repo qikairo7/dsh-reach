@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { createServer } from 'node:net';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { flushRemainingCoverage, startIsolatedHost } from './e2e-host.ts';
 import type { IsolatedHost } from './e2e-host.ts';
@@ -591,6 +591,10 @@ if (wantCoverage && existsSync(covDir)) rmSync(covDir, { recursive: true, force:
 mkdirSync(covDir, { recursive: true });
 mkdirSync('.e2e', { recursive: true });
 
+if (process.platform === 'win32' && process.env.SystemRoot) {
+  const system = join(process.env.SystemRoot, 'System32');
+  if (existsSync(join(system, 'tar.exe'))) process.env.PATH = system + delimiter + process.env.PATH;
+}
 process.env.DSH_E2E_NETWORK_FIXTURE = '1';
 const fixtureUrl = pathToFileURL(resolve('tests/support/network-fixture.mjs')).href;
 const probeUrl = pathToFileURL(resolve('scripts/coverage-probe.mjs')).href;

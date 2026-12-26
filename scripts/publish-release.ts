@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import semver from 'semver';
 
 import { analyzeRange, hasFeature, hasUserVisible, parseStableTag, plannedPackageVersion } from './release-notes.ts';
+import { githubReady, recoveryAction, type RecoveryAction } from './release-recovery.ts';
 
 const NPM_REGISTRY = 'https://registry.npmjs.org';
 const NPM_METADATA_IGNORED_FIELDS = new Set([
@@ -42,7 +43,6 @@ const RELEASE_NOTES_CLI = join(dirname(fileURLToPath(import.meta.url)), 'release
 const PREFLIGHT_ARTIFACTS = ['engineering-changelog.json', 'engineering-changelog.md', 'release-notes.md'];
 
 type ReleasePlanAction = 'skip' | 'release' | 'dry-run';
-type RecoveryAction = 'publish-npm-then-github' | 'resume-github-only' | 'already-published';
 
 export interface ReleasePlan {
   prev: string;
@@ -667,35 +667,21 @@ export function evaluateReleaseRecovery(state: ReleaseRecoveryState, expected: R
 
   const release = state.githubRelease;
   const missingReleaseAssets = release.exists ? missingAssets(release, expected) : [];
-  const githubComplete =
-    state.tagSha !== null && release.exists && release.draft !== true && release.prerelease !== true && missingReleaseAssets.length === 0;
-
-  if (!state.npmVersionExists) {
-    return {
-      action: 'publish-npm-then-github',
-      publishNpm: true,
-      tagAndRelease: state.tagSha === null || !githubComplete,
-      missingReleaseAssets,
-    };
-  }
-
-  if (state.npmTarballMatchesLocal !== true) {
+  const githubComplete = githubReady(
+    state.tagSha !== null,
+    release.exists,
+    release.draft === true,
+    release.prerelease === true,
+    missingReleaseAssets.length,
+  );
+  const action = recoveryAction(state.npmVersionExists, state.npmTarballMatchesLocal === true, githubComplete);
+  if (action === 'conflict') {
     throw new Error('npm 目标版本已存在，但其 tarball 与本地构建产物不一致或无法确认一致，拒绝跳过或覆盖 npm');
   }
-
-  if (githubComplete) {
-    return {
-      action: 'already-published',
-      publishNpm: false,
-      tagAndRelease: false,
-      missingReleaseAssets: [],
-    };
-  }
-
   return {
-    action: 'resume-github-only',
-    publishNpm: false,
-    tagAndRelease: true,
+    action,
+    publishNpm: action === 'publish-npm-then-github',
+    tagAndRelease: !githubComplete,
     missingReleaseAssets,
   };
 }

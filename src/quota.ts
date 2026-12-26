@@ -517,6 +517,7 @@ export async function fetchProviderQuota(
     if (slotCached !== undefined) {
       return slotCached !== null && typeof slotCached === 'object' ? { ...slotCached, cached: true } : slotCached;
     }
+    const observed = cacheableSlot ? nextUsageObservation() : undefined;
     const reading = await QUOTA_PROBES[providerId]({
       providerId,
       config,
@@ -530,7 +531,7 @@ export async function fetchProviderQuota(
     });
     const wrapped = publicSlotReading(providerId, reading, slot);
     if (cacheableSlot && wrapped.ok === true && cacheVersion === quotaCacheVersion(slotCacheKey, now)) {
-      recordQuotaReading(slotCacheKey, wrapped, now);
+      recordQuotaReading(slotCacheKey, wrapped, now, observed);
     }
     return wrapped;
   }
@@ -553,7 +554,7 @@ export async function fetchProviderQuota(
       providerId === 'zhihu' || providerId === 'zhihu-site' ? correctedZhihuReading(cached, [], now, identity) : { ...cached };
     return { ...(corrected as object), cached: true };
   }
-  const observed = providerId === 'zhihu' || providerId === 'zhihu-site' ? nextUsageObservation() : undefined;
+  const observed = cacheable ? nextUsageObservation() : undefined;
   const reading = await QUOTA_PROBES[providerId]({
     providerId,
     config,
@@ -566,18 +567,14 @@ export async function fetchProviderQuota(
   });
   let stale = false;
   let effectiveReading: unknown = reading;
-  if (observed !== undefined) {
+  if ((providerId === 'zhihu' || providerId === 'zhihu-site') && observed !== undefined) {
     const accepted = observeZhihuBuckets(providerId, reading, now, observed, identity);
     const rejected = Object.keys(accepted).filter((bucket) => accepted[bucket] !== true);
     if (rejected.length > 0) stale = true;
     effectiveReading = correctedZhihuReading(reading, rejected, now, identity);
   }
-  if (cacheable && cacheVersion === quotaCacheVersion(cacheKey, now)) {
-    if (observed !== undefined) {
-      if (!stale && !recordQuotaReading(cacheKey, reading, now, observed)) stale = true;
-    } else {
-      recordQuotaReading(cacheKey, reading, now);
-    }
+  if (cacheable && observed !== undefined && !stale && cacheVersion === quotaCacheVersion(cacheKey, now)) {
+    recordQuotaReading(cacheKey, reading, now, observed);
   }
   return effectiveReading;
 }

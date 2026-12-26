@@ -4,6 +4,7 @@ import ael.ref
 
 ael.Component("agent_verification") {
     title = "Agent verification"
+    uses = [ref.component("build_config")]
     statement = "Runs deterministic logic and desktop browser E2E suites against isolated DSH hosts without external model calls."
     preserves = [
         ref.invariant("agent_e2e_runs_without_external_models")
@@ -106,6 +107,8 @@ ael.Invariant("release_never_leaves_half_published_lock") {
 impl.Bind(ref.invariant("release_never_leaves_half_published_lock")) {
     verified_by = [
         impl.file("tests/release.e2e.ts", purpose = "Covers fresh publish, resume after tag or release creation, npm auth preflight, conflict rejection, and sha256 verification.")
+        impl.file("scripts/tla/release.tla.ts", purpose = "Checks retry decisions from partial release states, with at most two missing assets.")
+        impl.file("scripts/check-tla.ts", purpose = "Requires counterexamples for unsafe or incomplete recovery.")
     ]
     unverified = [
         impl.Gap { reason = "publish=true execution against the real npm registry is only run with explicit human release approval." }
@@ -125,5 +128,6 @@ ael.Invariant("repository_stays_lean_and_comment_free") {
 impl.Bind(ref.invariant("repository_stays_lean_and_comment_free")) {
     verified_by = [
         impl.file("tests/standards.e2e.ts", purpose = "Runs the real standards, comment, AST boundary, size budget, and green-zone classifier checks.")
+        impl.file("tests/readme-generation.e2e.ts", purpose = "Regenerates installation constraints from the package manifest and runtime settings.")
     ]
 }

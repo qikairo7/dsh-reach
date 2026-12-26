@@ -2,12 +2,12 @@
 
 [![DSH-Reach: multi-source web search plugin for DeepSeek Harness](./assets/social-preview.png)](./assets/social-preview.png)
 
-DSH-Reach is a multi-provider web search and content extraction plugin for DeepSeek Harness (DSH), built for developers who already use DSH or want to build a reliable web research workflow. It keeps the model's familiar `web_search` and `web_fetch` tools while handling provider routing, retries, and cleanup behind the scenes.
+DSH-Reach is a multi-provider web search and content extraction plugin for DeepSeek Harness (DSH). It is built for developers who already use DSH or want to build a reliable web research workflow. It keeps the model's familiar `web_search` and `web_fetch` tools while handling provider routing, retries, and cleanup behind the scenes.
 
 [![npm](https://img.shields.io/npm/v/%40qikairo7%2Fdsh-reach?style=flat-square&logo=npm&logoColor=white&label=npm&labelColor=0F172A&color=2563EB)](https://www.npmjs.com/package/@qikairo7/dsh-reach)
 [![downloads](https://img.shields.io/npm/dm/%40qikairo7%2Fdsh-reach?style=flat-square&logo=npm&logoColor=white&label=downloads&labelColor=0F172A&color=2563EB)](https://www.npmjs.com/package/@qikairo7/dsh-reach)
-[![Node](https://img.shields.io/badge/Node-%5E22.19.0%20%7C%20%3E%3D24-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/package.json)
-[![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%7C%200.3.x%20%7C%200.4.x-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/package.json)
+[![Node](https://img.shields.io/badge/Node-%5E22.19.0%20%7C%7C%20%3E%3D24.0.0-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/package.json)
+[![DSH](https://img.shields.io/badge/DSH-compatibility-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/package.json)
 [![CI](https://img.shields.io/github/actions/workflow/status/qikairo7/dsh-reach/check.yml?branch=main&style=flat-square&label=CI&labelColor=0F172A&color=2563EB)](https://github.com/qikairo7/dsh-reach/actions/workflows/check.yml)
 [![dshq gate](https://img.shields.io/badge/dshq-%E2%89%A599%20gate-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/scripts/verify-dshq.ts)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-D7263D.svg)](./LICENSE)
@@ -20,65 +20,57 @@ DSH-Reach is a multi-provider web search and content extraction plugin for DeepS
 - Coordinates AnySearch, Keenable, Exa, Tavily, Firecrawl, TinyFish, Crawl4AI, Zhihu, and direct HTTP requests from one plugin.
 - Tries backup search providers after rate limits, timeouts, or empty results, and switches extraction providers according to your fetch policy.
 - Supports up to 8 credential slots per provider, with key rotation and cooldowns.
-- Deduplicates search results, extracts readable content, includes source links, and prefers current official documentation.
-- Blocks private-network fetch targets and keeps credential-bearing URLs out of cloud fetching. It does not bypass login walls, bot challenges, or 401/403 responses.
-- Works without API keys: AnySearch, Keenable, Tavily, and Firecrawl offer public or anonymous access, Exa offers a public MCP service, and direct HTTP needs no key.
+- Deduplicates search results, extracts readable content, and includes source links.
+- Prefers current official documentation.
+- Blocks private-network fetch targets and keeps credential-bearing URLs out of cloud fetching.
+- Does not bypass login walls, bot challenges, or 401/403 responses.
+- Works without API keys. AnySearch, Keenable, Tavily, and Firecrawl offer public or anonymous access, Exa offers a public MCP service, and direct HTTP needs no key.
 
 ## When to use it
 
-You use DSH to research technical topics, read documentation, investigate a subject, or collect page content, and a single search provider is not enough. Rate limits, dynamic pages, cluttered content, and missing sources interrupt your work. You want the model to search, read, and cite pages without manually switching tools.
+You use DSH to research technical topics, read documentation, investigate a subject, or collect page content, and a single search provider is not enough. Rate limits, dynamic pages, cluttered content, and missing sources interrupt your work. DSH-Reach lets the model search, read, and cite pages without manual tool switching.
 
-DSH-Reach is a DSH plugin. You cannot install it directly in another chat product or coding assistant. If you are new to DSH, install [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) first. DSH-Reach is not a standalone browser: pages behind logins, CAPTCHAs, or paywalls may remain inaccessible.
+DSH-Reach is a DSH plugin, so you cannot install it directly in another chat product or coding assistant. If you are new to DSH, install [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) first.
+
+DSH-Reach is not a standalone browser. Pages behind logins, CAPTCHAs, or paywalls may remain inaccessible.
 
 ## How it works
 
-When the model calls `web_search` or `web_fetch`, DSH-Reach checks query intent and URL safety, then selects providers according to your settings. Recoverable failures trigger retries or provider failover. The model receives cleaned results with source links. An unavailable provider does not prevent plugin loading or tool registration.
+When the model calls `web_search` or `web_fetch`, DSH-Reach checks query intent and URL safety, then selects providers according to your settings. Recoverable failures trigger retries or provider failover, and the model receives cleaned results with source links.
+
+An unavailable provider does not prevent plugin loading or tool registration.
 
 ![DeepSeek Harness calls DSH-Reach through web_search and web_fetch; routing, safety checks, provider failover, and content cleaning return the final result](./assets/architecture.png)
 
 ## Usage examples
 
-Start a new DSH session and describe your task in natural language:
+Start a new DSH session and describe your task in natural language. For example, search official documentation and include source links:
 
 ```text
 Search the official TypeScript satisfies documentation and include source links.
 ```
 
+Or read a page and summarize its content:
+
 ```text
 Read https://example.com/ and summarize the page content.
 ```
 
-Search should return source links, and fetch should return page content. Seeing only a tool name or a link does not prove that fetching worked. To change provider order, search mode, caching, or network behavior, open the DSH-Reach settings page. See the [configuration guide](https://github.com/qikairo7/dsh-reach/wiki/Configuration) for all fields.
+Search should return source links, and fetch should return page content. Seeing only a tool name or a link does not prove that fetching worked.
 
-## Documentation
-
-- [Install, upgrade, and troubleshooting](https://github.com/qikairo7/dsh-reach/wiki/Usage): updates, removal, release cooldowns, and common configuration combinations.
-- [Configuration](https://github.com/qikairo7/dsh-reach/wiki/Configuration): provider capabilities, credential references, search and fetch policies, and network modes.
-- [Safety](https://github.com/qikairo7/dsh-reach/wiki/Safety): data flows, private-network blocking, credential storage, and vulnerability reports.
-- [Architecture decisions](https://github.com/qikairo7/dsh-reach/wiki/Decisions): engineering constraints and trade-offs.
-- [Contributing](./CONTRIBUTING.md): issue reporting, development setup, and verification commands.
-
-## License and notices
-
-From the commit introducing MITNC-1.0 onward, code and documentation owned by qikairo7 are licensed under [MITNC-1.0](./LICENSE) (`MIT + NO CLAUDE`). Copyright (c) 2026 qikairo7. This is a source-available license, not an OSI-approved open-source license. Anyone other than an Excluded Party may copy, modify, distribute, and sell the work. Independent users may still use their chosen tools for their own non-Anthropic purposes.
-
-Versions released under MIT before this change, including `v0.6.0` and earlier, remain under MIT. Third-party and ported code keeps its own license; see [third-party notices](./.github/THIRD_PARTY_NOTICES.md).
-
-The repository's [robots.txt](./robots.txt) can be deployed on self-hosted sites or documentation to express an Anthropic crawler opt-out. `robots.txt` does not govern GitHub-hosted repository pages and does not replace the license. See [LICENSE](./LICENSE) for the full terms and version history.
-
-DSH-Reach is an independent community project and is not affiliated with, endorsed by, or sponsored by DeepSeek. `DeepSeek`, `DeepSeek Harness`, and `DSH` are trademarks of DeepSeek. Provider names and marks belong to their respective owners.
+To change provider order, search mode, caching, or network behavior, open the DSH-Reach settings page. Look up keys, defaults, and allowed values in [Configuration fields](./docs/configuration.en.md).
 
 ## Install
 
-Check your DSH and Node.js versions before installing. Your current profile must include the host web tools. The standard bundle includes `@deepseek-ai/dsh-tool-web`; custom profiles must provide it.
+Check your DSH and Node.js versions before installing. Your current profile must include the host web tools. The standard bundle includes `@deepseek-ai/dsh-tool-web`, and custom profiles must provide it.
 
-| Requirement                  | Version or condition                                                                                  |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------- |
-| DeepSeek Harness             | `0.2.2-rc.5` through `0.3.x` stable releases, or `>=0.4.0-alpha.1 <0.5.0` (including `0.4.0-alpha.1`) |
-| Node.js                      | `^22.19.0 \|\| >=24.0.0`                                                                              |
-| Host web tools               | `@deepseek-ai/dsh-tool-web`, included in the standard bundle                                          |
-| Operating system and network | Can run DSH and reach your selected search or fetch providers                                         |
-| API keys                     | Optional; add them when you need account quota or a specific provider                                 |
+| Requirement                  | Version or condition                                                                                |
+| ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| DeepSeek Harness             | `>=0.2.2-rc.5 <0.4.0-0 \|\| 0.3.0-rc.2 \|\| 0.3.0-rc.3 \|\| 0.3.0-rc.4 \|\| >=0.4.0-alpha.1 <0.5.0` |
+| Node.js                      | `^22.19.0 \|\| >=24.0.0`                                                                            |
+| Host web tools               | `@deepseek-ai/dsh-tool-web`, included in the standard bundle                                        |
+| Operating system and network | Can run DSH and reach your selected search or fetch providers                                       |
+| API keys                     | Optional; add them when you need account quota or a specific provider                               |
 
 Recommended: install from `dsh web`.
 
@@ -88,16 +80,35 @@ Recommended: install from `dsh web`.
 4. Open the DSH-Reach settings page and add keys, or start with public access.
 5. Select **验证搜索** (Test search) and **验证抓取** (Test fetch) in the settings page.
 
-You can also install with the CLI. Replace `web` with your profile name:
+Install with the CLI. Replace `web` in the command with your profile name:
 
 ```bash
 dsh plugin --profile web add @qikairo7/dsh-reach
 ```
 
-Restart `dsh web` after installing or updating. Update to the latest version:
+Restart `dsh web` after installing or updating. To update to the latest version, run:
 
 ```bash
 dsh plugin --profile web update @qikairo7/dsh-reach@latest
 ```
 
-The settings-page test buttons send real requests and may consume account quota when a key is configured. Enabled providers with keys call official account endpoints; charges depend on the provider's plan. Turn off the provider or remove its key if you do not want usage-based charges.
+The settings-page test buttons send real requests and may consume account quota when a key is configured. Enabled providers with keys call official account endpoints, and charges depend on the provider's plan. Turn off the provider or remove its key if you do not want usage-based charges.
+
+## Documentation
+
+- [Install, upgrade, and troubleshooting](https://github.com/qikairo7/dsh-reach/wiki/Usage): updates, removal, release cooldowns, and common configuration combinations.
+- [Configuration fields](./docs/configuration.en.md): profile keys, defaults, and allowed values.
+- [Configuration guide (Chinese)](https://github.com/qikairo7/dsh-reach/wiki/Configuration): provider capabilities, credential references, search and fetch policies, and network modes.
+- [Safety](https://github.com/qikairo7/dsh-reach/wiki/Safety): data flows, private-network blocking, credential storage, and vulnerability reports.
+- [Architecture decisions](https://github.com/qikairo7/dsh-reach/wiki/Decisions): engineering constraints and trade-offs.
+- [Contributing](./CONTRIBUTING.md): issue reporting, development setup, and verification commands.
+
+## License and notices
+
+From the commit introducing MITNC-1.0 onward, code and documentation owned by qikairo7 are licensed under [MITNC-1.0](./LICENSE) (`MIT + NO CLAUDE`). Copyright (c) 2026 qikairo7. This is a source-available license, not an OSI-approved open-source license. Anyone other than an Excluded Party may copy, modify, distribute, and sell the work. Independent users may still use their chosen tools for their own non-Anthropic purposes.
+
+Versions released under MIT before this change, including `v0.6.0` and earlier, remain under MIT. Third-party and ported code keeps its own license. See [third-party notices](./.github/THIRD_PARTY_NOTICES.md).
+
+The repository's [robots.txt](./robots.txt) can be deployed on self-hosted sites or documentation to express an Anthropic crawler opt-out. `robots.txt` does not govern GitHub-hosted repository pages and does not replace the license. See [LICENSE](./LICENSE) for the full terms and version history.
+
+DSH-Reach is an independent community project and is not affiliated with, endorsed by, or sponsored by DeepSeek. `DeepSeek`, `DeepSeek Harness`, and `DSH` are trademarks of DeepSeek. Provider names and marks belong to their respective owners.

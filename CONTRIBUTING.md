@@ -1,38 +1,36 @@
 # 参与贡献
 
-感谢为 DSH-Reach 贡献问题反馈、功能建议和代码。本文说明反馈渠道、开发环境、工程规则与合并发布边界。使用者安装与配置说明见 [`README.md`](./README.md)（英文见 [`README.en.md`](./README.en.md)），编码代理工作约定见 [`AGENTS.md`](./AGENTS.md)。
+感谢为 DSH-Reach 贡献问题反馈、功能建议和代码。本文说明反馈渠道、开发环境、工程规则与合并发布边界。
+
+- 使用者安装与配置说明：[`README.md`](./README.md)（英文见 [`README.en.md`](./README.en.md)）。
+- 编码代理工作约定：[`AGENTS.md`](./AGENTS.md)。
+- 配置键名、默认值与取值范围：[`docs/configuration.md`](./docs/configuration.md)（英文见 [`docs/configuration.en.md`](./docs/configuration.en.md)）。
 
 ## 反馈问题与安全漏洞报告
 
 ### 普通问题与建议
 
-普通缺陷、功能请求或使用咨询通过 [GitHub Issues](https://github.com/qikairo7/dsh-reach/issues) 提交。仓库在 [`.github/ISSUE_TEMPLATE`](./.github/ISSUE_TEMPLATE) 提供了 3 个问题报告与咨询模板，请按类型选择：
-
-- `bug_report.yml`（问题报告）：需填写 DSH 版本、插件版本、操作系统、复现步骤与预期行为。
-- `feature_request.yml`（功能请求）：说明想解决的问题、期望方案与替代方案。
-- `question.yml`（问题咨询）：选择咨询类别并写明背景信息。
+普通缺陷、功能请求或使用咨询通过 [GitHub Issues](https://github.com/qikairo7/dsh-reach/issues) 提交。请按类型选用 [`.github/ISSUE_TEMPLATE`](./.github/ISSUE_TEMPLATE) 中的模板，并按模板字段填写环境版本、复现步骤或背景信息。是否开放空白 Issue 以及模板配置以 [`config.yml`](./.github/ISSUE_TEMPLATE/config.yml) 为准。
 
 提交前注意：
 
-- 空白 Issue 已关闭（`config.yml` 中 `blank_issues_enabled: false`），请使用现有模板。
 - 日志、截图或配置中不要包含真实 Key、Cookie、会话文件或个人隐私路径，粘贴前先脱敏。
-- 行为细节请先在 [GitHub Wiki](https://github.com/qikairo7/dsh-reach/wiki) 对照 `Usage` 与 `Configuration`；若 Wiki 与源码不一致，以 [`src/`](./src) 实现为准并在 Issue 中说明差异。
+- 配置键名、默认值和取值范围见[配置字段](./docs/configuration.md)，使用场景和策略见 [Wiki 配置指南](https://github.com/qikairo7/dsh-reach/wiki/Configuration)。
+- 若文档与运行结果不符，请在 Issue 中附上版本和复现步骤。
 
 ### 安全漏洞私密报告
 
 安全漏洞细节、绕过复现或凭据泄漏线索一律走私密渠道，不要发公开 Issue，也不要在公开评论或提交里贴复现样本。
 
-1. 阅读 [`.github/SECURITY.md`](./.github/SECURITY.md) 确认报告范围与要求。
-2. 通过 GitHub Security Advisories 私密入口 [Report a vulnerability](https://github.com/qikairo7/dsh-reach/security/advisories/new) 提交报告。
-3. 报告内容写清受影响版本（`package.json` 的 `version`）、DSH 版本、复现步骤、实际输出与影响面。只附最小复现片段，不放真实 Key、会话记录或账号信息。
-4. 如果私密入口不可用，不要改发公开 Issue，等私密渠道恢复后再报。项目不对外承诺响应时间。
+1. 阅读 [`.github/SECURITY.md`](./.github/SECURITY.md) 确认报告范围、报告内容与后续处理约定。
+2. 通过 GitHub Security Advisories 的 [Report a vulnerability](https://github.com/qikairo7/dsh-reach/security/advisories/new) 私密入口提交报告。
+3. 只附最小复现片段，不放真实 Key、会话记录或账号信息。
+
+如果私密入口不可用，不要改发公开 Issue，等私密渠道恢复后再报。项目不对外承诺响应时间。
 
 ## 开发环境
 
-版本要求以 [`package.json`](./package.json) 为准：
-
-- Node.js：`engines.node`（当前 `^22.19.0 || >=24.0.0`）。
-- pnpm：`packageManager` 字段指定版本（当前 `11.28.5`），建议通过 Corepack 或 `pnpm/action-setup` 使用对应版本。
+Node.js 与 pnpm 的版本要求分别以 [`package.json`](./package.json) 的 `engines.node` 和 `packageManager` 字段为准，建议通过 Corepack 使用对应 pnpm 版本。
 
 克隆并安装依赖：
 
@@ -42,109 +40,150 @@ cd dsh-reach
 pnpm install --frozen-lockfile
 ```
 
-本地运行 `desktop` target 或完整 `pnpm e2e` 还需要可用的 Chromium（CI 使用 `pnpm exec e2e-web install chromium --with-deps` 安装）以及 `package.json` `devDependencies` 中对应版本的 `@deepseek-ai/dsh-web`。CI 通过缓存恢复该精确版本的 `dsh` 并核对 `dsh --version`，缓存未命中时自动安装。
+本地运行 `desktop` target 或完整 `pnpm e2e` 还需要可用的 Chromium 以及 [`package.json`](./package.json) `devDependencies` 中对应版本的 `@deepseek-ai/dsh-web`。缺少浏览器依赖时可运行 `pnpm exec e2e-web install chromium --with-deps` 安装。CI 的安装与缓存方式见 [`.github/workflows/e2e-agent.yml`](./.github/workflows/e2e-agent.yml)。
 
 ## 仓库工程规则
 
 ### 代码与约束事实源
 
-- 代码即事实源：实现行为以 [`src/`](./src) 为唯一事实源。设置字段、默认值与来源能力分别看 `src/settings.ts`、`src/catalog.ts` 与 `src/providers/`。
-- AEL 约束：「必须遵守什么」由 [`.ael/`](./.ael)（AEL KCL）与可执行检查声明。改动任何文件前先跑 `ael contract <文件>`，了解所属组件、invariant 与绑定验证器；改完后跑 `ael check --allow-spec-edit`，要求 0 errors。CI 的 `check` 工作流还会运行 `ael vet`。
-- Pin 变更规则：规格、锚点签名或验证器绑定确实需要变化时，先审阅 `ael pin` 的 diff 再更新 [`.ael/ael.pins`](./.ael/ael.pins)。pin 更新是为了记录已审阅的契约演进，不用来放宽现有 invariant 或绕过失败检查。
+- 代码事实源：实现行为以 [`src/`](./src) 为唯一事实源，生成文档与源码不一致时以源码为准并修正文档。
+- AEL 约束：「必须遵守什么」由 [`.ael/`](./.ael) 与可执行检查声明。改动文件前先运行 `ael contract <文件>` 查看组件边界、invariant 与绑定验证器；改完后运行 `ael check --allow-spec-edit`，要求 0 errors。CI 中的 AEL 检查见 [`.github/workflows/check.yml`](./.github/workflows/check.yml)。
+- Pin 变更规则：规格、锚点签名或验证器绑定确实需要变化时，先审阅 `ael pin` 的 diff 再更新 [`.ael/ael.pins`](./.ael/ael.pins)。pin 更新只用于记录已审阅的契约演进，不得用来放宽 invariant 或绕过失败检查。
 
 ### 零注释与白名单
 
-- 代码、脚本、配置、YAML 严格 0 注释。运行 `pnpm check:comments`（即 `node scripts/check-no-comments.ts`）必须 exit 0。源码、脚本与配置不写行注释、块注释、`eslint-disable` 或 YAML 注释，测试文件同样不写注释。
-- 仓库文件受 `scripts/check-standards.ts` 白名单约束。仓库内不建 `docs/` 目录，不放长篇散文规格、ADR 目录或配置镜像表。
-- 文档分工：长篇使用说明、配置参考、安全清单与架构取舍放 [GitHub Wiki](https://github.com/qikairo7/dsh-reach/wiki)，发布版本历史放 `CHANGELOG.md`，详细提交记录放 git history。仓库内维护短入口与贡献文档（`README.md`、`README.en.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`AGENTS.md`）以及法律、第三方声明等必需文件。
-- 文档链接与一致性守卫：文档内相对链接与图片必须真实存在（`tests/docs-links.e2e.ts` 会检查）。`pnpm check:readme` 对照 `package.json`、`src/catalog.ts` 和 `src/settings.ts` 检查双语 README 的 npm 徽章、安装命令、Node.js 要求、来源清单、Key 槽位与横幅；`check` 工作流运行该门禁。README 通过 npm 徽章显示已发布版本，不重复声明仓库开发版本。
+- 源码、脚本、测试、配置与工作流保持 0 注释，不写行注释、块注释、`eslint-disable` 或 YAML 注释。扫描范围与豁免以 [`scripts/check-no-comments.ts`](./scripts/check-no-comments.ts) 为准。
+- 运行 `pnpm check:comments`，必须 exit 0。
+- 仓库文件白名单与源码依赖边界由 [`scripts/check-standards.ts`](./scripts/check-standards.ts) 检查，新增文件或目录前先核对其允许范围。
+
+### 维护文档
+
+配置字段参考页由 [`scripts/config-reference.ts`](./scripts/config-reference.ts) 根据设置定义、设置分组与界面文案生成，产物位于 [`docs/`](./docs/)。修改设置定义或界面文案后，运行 `pnpm docs:generate` 重新生成中英文配置页，并将生成结果与源码放在同一个 PR 中提交。生成文件会被覆盖，请勿手工编辑。
+
+使用教程和排障说明见 [Wiki](https://github.com/qikairo7/dsh-reach/wiki)。设计取舍记录在对应 PR，重要决策可从 Wiki Decisions 链回原始讨论。需求可以简述触发条件和预期结果。实现细节从代码提取，新增约定应附可执行检查或能独立复核的证据。
+
+修改兼容范围或凭据槽位上限后，同样运行 `pnpm docs:generate`。生成器会同步双语 README 中的安装要求。
+
+运行 `pnpm docs:preview` 可校验配置页并生成本地 HTML 阅读版，输出位置与页面范围见 [`scripts/docs-preview.ts`](./scripts/docs-preview.ts)。
+
+`pnpm check:readme` 检查双语 README 和生成配置页与源码是否一致（规则见 [`scripts/check-readme.ts`](./scripts/check-readme.ts) 与 [`scripts/config-reference.ts`](./scripts/config-reference.ts)）。[`tests/docs-links.e2e.ts`](./tests/docs-links.e2e.ts) 检查文档的本地链接、锚点与图片。
+
+### 归档与恢复
+
+在完整克隆中运行以下命令。先确认当前分支是要保留的主线，另行准备 Wiki 的完整克隆。Git 归档只包含当前分支和标签所指向的已提交历史。省略 Wiki 目录时只归档主仓库。GitHub 记录需要已登录的 `gh` 和读取权限。
+
+```bash
+mkdir -p tmp/backup
+pnpm --silent topology > tmp/backup/topology.json
+pnpm archive:history capture tmp/backup/history "${WIKI_DIR:?请先设置 Wiki 完整克隆目录}"
+pnpm archive:forge capture --out tmp/backup/forge.json
+pnpm archive:forge verify --in tmp/backup/forge.json
+pnpm archive:history restore tmp/backup/history tmp/recovered-git
+pnpm archive:forge restore --in tmp/backup/forge.json --out tmp/recovered-forge
+```
+
+恢复时使用新目录，核对裸仓库的提交和标签。Git 备份与决策摘要分开保管。打开 `INDEX.md` 或检索 `search-index.json`，按仓库、PR 和提交回查原始决策。主题来自关键词匹配，审批以结构化 Review 状态为准。合并前的提交可能不在主线历史中。
+
+只归档脱敏决策摘要。原始讨论、工具轨迹和凭据不进入决策档案。恢复过程不向 GitHub 写入。核对 `gaps` 中的缺项，在受控位置另存校验值和恢复工具。校验值只能发现内容变化，不能证明来源。
 
 ### 验证方式：E2E 一选到底
 
-所有行为验证都通过 `e2e` 包写在 `tests/**/*.e2e.ts` 中：
+所有行为验证都通过 `e2e` 包写在 `tests/**/*.e2e.ts` 中（文件范围与目标平台见 [`e2e.config.ts`](./e2e.config.ts)），并遵守以下原则：
 
-- 只断言公开入口的外部可观察行为与安全不变量（例如 `web_search`、`web_fetch` 的工具契约、HTTP 出网行为、宿主插件注册、设置页交互结果）。
-- 预期要独立推导，可以配合已知正确样本与属性约束。不写绑定内部私有函数拆法的白盒单测，也不写把 YAML 或配置表抄一遍再比对的镜像断言。
-- `logic` target：在 Node 无头环境运行逻辑与安全契约测试（局部子集不触发全量覆盖率门槛，需加 `--no-coverage-gate`）：
+- 只断言公开入口的外部可观察行为与安全不变量（例如工具契约、HTTP 出网行为、宿主插件注册与设置页交互结果）。
+- 预期从需求独立推导，可配合已知正确样本与属性约束。不写绑定内部私有函数拆法的白盒单测，也不写把 YAML 或配置表抄一遍再比对的镜像断言。
 
-  ```bash
-  node scripts/e2e-run.ts --target logic --no-coverage-gate
-  ```
+按验证范围选择 target 或命令：
 
-- `desktop` target：在隔离 DSH 宿主与真实浏览器中运行设置页旅程与工具链路：
+```bash
+node scripts/e2e-run.ts --target logic --no-coverage-gate <测试文件>
+node scripts/e2e-run.ts --target desktop --no-coverage-gate
+pnpm e2e
+```
 
-  ```bash
-  node scripts/e2e-run.ts --target desktop --no-coverage-gate
-  ```
+前两条命令只用于局部快速反馈，`--no-coverage-gate` 不代表通过正式验收。完整验收运行 `pnpm e2e`，保持全量与覆盖率门槛开启。target、并行、参数转发与增量筛选逻辑见 [`scripts/e2e-run.ts`](./scripts/e2e-run.ts) 和 [`e2e.config.ts`](./e2e.config.ts)。
 
-  桌面测试默认把选中的用例分到最多 3 个互相隔离的 DSH 宿主并行执行，logic 用例单独并行执行后合并报告与覆盖率；可用 `--workers N` 指定并行宿主数（`--workers 1` 退回单宿主串行）。运行 `pnpm e2e` 时保持默认全量与覆盖率门槛开启。
+本地提交前先运行 `pnpm check`；逻辑改动同时运行对应 logic E2E，界面或宿主链路改动运行 `pnpm e2e` 中的对应场景。`pnpm check` 包含的子检查以 [`package.json`](./package.json) 的 `scripts` 为准。
 
-- 完整验证（含覆盖率门槛）：
-
-  ```bash
-  pnpm e2e
-  ```
-
-- 本地提交前的最低要求：先跑 `pnpm check`（类型、白名单与架构边界、测试类型、构建与体积预算、oxlint、prettier、0 注释）。逻辑或行为有改动时同时跑对应的 logic E2E；界面或宿主链路改动跑 `pnpm e2e`。只想单独跑某个文件时可追加文件路径和 `--reporter list`，但正式放行以带覆盖率门槛的完整检查为准。
-- 格式化与中文文案：修改 Markdown 后跑 `pnpm format:check`（或 `npx prettier --write` 处理你改的文件），保持段落一行不硬换行，中文与英文、数字之间留半角空格，引号使用 `「」`。
+修改 Markdown 后运行 `pnpm format:check`，需要格式化单个文件时运行 `pnpm exec prettier --write <文件>`（格式配置见 [`package.json`](./package.json)）。中文正文保持一段一行不硬换行，中文与英文、数字之间留半角空格，引号使用「」。
 
 ### 三道护栏与红绿证伪
 
-项目依靠三道确定性护栏保证质量，详见 Wiki [Decisions](https://github.com/qikairo7/dsh-reach/wiki/Decisions)（D3）：
+项目依靠三道确定性护栏保证质量，背景见 Wiki [Decisions](https://github.com/qikairo7/dsh-reach/wiki/Decisions)：
 
-1. 工程标准与 AEL：静态检查架构边界、文件白名单、零注释、构建体积与 `.ael/` 锚点漂移。
-2. 覆盖率棘轮：[`config/coverage.ts`](./config/coverage.ts) 的 `COVERAGE_THRESHOLDS` 阈值只升不降，关键安全模块也有单独阈值。代码通过真实测试覆盖达标，不改低阈值，也不用 `--no-coverage-gate` 充当正式验收结果。
-3. E2E 行为验收：带 `smoke` 标签的测试永不裁剪，任何运行都会执行。`e2e.config.ts` 中的 `decisionFilter` 只在 PR `--changed-since` 时筛选非 `smoke` 用例；未配置凭据或筛选失败时自动跑全部候选，`main` 分支与发布流程永远全量运行。
+1. 工程标准、AEL 与 TLA-ts：静态检查、组件契约与形式化模型共同约束架构边界和关键状态不变量。`pnpm check:tla` 单独运行模型检查，模型范围、状态上界与故障注入反例以 [`scripts/check-tla.ts`](./scripts/check-tla.ts)、[`scripts/check-review-model.ts`](./scripts/check-review-model.ts) 和 [`scripts/tla/`](./scripts/tla/) 为准。形式化模型不替代真实网络、计费或发布验收。
+2. 覆盖率棘轮：覆盖率阈值以 [`config/coverage.ts`](./config/coverage.ts) 为唯一事实源，只升不降，也不得通过下调阈值或滥用 `--no-coverage-gate` 放行改动。
+3. E2E 行为验收：冒烟用例始终执行，增量筛选与凭据缺失时的回退规则以 [`e2e.config.ts`](./e2e.config.ts) 为准。局部筛选结果不能替代 `main` 与发布流程的全量验收。
 
 审查与缺陷修复采用红绿证伪：
 
-1. 任何缺陷怀疑先写成最小测试或最小复现，在未修改代码（或被审 head）上跑出稳定失败（红）。复现不出来的怀疑只作建议，不阻塞合入。
-2. 实施修复后运行同一用例确认转绿（绿），并把这个用例保留在 `tests/` 作为回归测试。
-3. 审查以可复现证据为准，不做多 agent 互评互辩的形式化对抗流程。为通过检查而删断言、跳测试、抑制错误或滥用 ignore 都不允许。
+1. 缺陷怀疑先写成最小测试或最小复现，在未修改代码（或被审 head）上稳定失败（红）。复现不出来的怀疑只作建议，不阻塞合入。
+2. 修复后运行同一用例确认转绿（绿），并保留在 `tests/` 作为回归测试。
+3. 审查以可复现证据为准。不得为通过检查删除断言、跳过测试、压制错误或滥用 ignore。
 
 ## 提 PR、风险分级与合并
 
-提交前先看工作树（`git status`），只暂存本次改动文件。PR 模板在 [`.github/PULL_REQUEST_TEMPLATE.md`](./.github/PULL_REQUEST_TEMPLATE.md)，请如实填写用户可观察变化、已运行的验证命令与退出码、未测范围、风险与回退方式。commit、PR、issue 与 release notes 不加 AI 署名。
+提交前先运行 `git status` 核对工作树，只暂存本次改动文件。按 [PR 模板](./.github/PULL_REQUEST_TEMPLATE.md) 说明问题、行为变化、范围、方案取舍、影响与回滚办法，附上实际验证结果和未测范围。commit、PR、Issue 与 release notes 不加 AI 署名，不包含密钥、个人隐私路径或内部标识。
 
 ### 绿区 PR（自动合并）
 
-绿区 PR 指所有改动文件都通过 `scripts/green-zone.ts` 的 `isRedLinePath` 检查（不触及红线），且满足以下条件：
+绿区与红线的划分以 [`scripts/green-zone.ts`](./scripts/green-zone.ts) 的 `isRedLinePath` 为唯一事实源。自动合并的触发条件、必过检查、质量评分门槛、清理补丁生成、分支更新与合并后补跑逻辑均以 [`.github/workflows/green-zone.yml`](./.github/workflows/green-zone.yml)、[`scripts/pr-review/quality.ts`](./scripts/pr-review/quality.ts) 和 [`scripts/pr-review/merge-policy.ts`](./scripts/pr-review/merge-policy.ts) 为准。只有全部改动位于绿区且检查与审查全部通过的非草稿 PR 才可能自动合并；任何条件不满足时转人工处理。
 
-- 非 draft，目标分支为 `main`，head 分支来自本仓库（非 fork 仓库）。
+常用的本地与只读诊断命令：
 
-满足条件时，[`green-zone.yml`](./.github/workflows/green-zone.yml) 中的必过检查 `green-zone` 只做风险分类并在数秒内给出结论；非必过作业 `auto-merge` 等待 `check`（`check.yml`）、`agent-e2e`（`e2e-agent.yml`）与 CodeQL 检查全部通过、且 CodeQL 没有 warning 或 failure 注解后，直接执行带精确提交 SHA 校验的 squash 合并。分支落后 `main` 时，它会自动更新分支并放行受信机器人产生的 `action_required` 运行，再重跑必过检查。
+```bash
+pnpm check:incremental
+pnpm check:incremental <base-sha> <head-sha>
+pnpm review:quality <base-sha>
+pnpm review:clean <base-sha>
+pnpm review:ci <owner/repo> <run-id>
+```
 
-因为 `GITHUB_TOKEN` 自动合并不会发出 `push` 事件，`auto-merge` 在合并成功后会立即拿到 `merge_commit_sha` 并主动 dispatch `check.yml` 与 `e2e-agent.yml` 在 `main` 上运行该提交，不依赖任何外部事件触发。同文件中的 `main-gate` 作业作为额外兜底（监听 `CodeQL` 工作流完成事件及错开整点的 `3-59/5` 定时任务），在发现 `main` 最新提交缺失运行记录时幂等补跑。
+使用说明与边界：
+
+- `check:incremental` 不带参数时检查工作区相对 HEAD 的新增问题；比较两个提交时传入完整 SHA，从共同祖先计算差异。实现见 [`scripts/pr-review/quality.ts`](./scripts/pr-review/quality.ts)。
+- `review:quality` 需要环境中已配置 `TYPESAFE_AI_API_KEY`，只向审查模型发送汇总计数，不发送文件名、源码或日志（见 [`scripts/pr-review/quality.ts`](./scripts/pr-review/quality.ts) 与 [`scripts/pr-review/jev.ts`](./scripts/pr-review/jev.ts)）。
+- `review:clean` 只在干净的绿区检出上运行，仅处理语法树确认的局部冗余清理，且需通过审查模型判定。执行后必须检查 `git diff` 并重新运行门禁。CI 只产出清理补丁，不回写分支。
+- `review:ci` 只读诊断已结束的 CI 运行（见 [`scripts/pr-review/diagnose.ts`](./scripts/pr-review/diagnose.ts)）。日志中首个可识别错误是排查起点，跳过测试或重试成功不能证明回归已修复。
+
+### 复核审查规则
+
+本地和 GitHub Actions 都从 [Jev 配置](./config/jev.ts) 选择模型。历史回放和绿区审查只发送汇总计数。增量 E2E 筛选会向模型发送脱敏后的差异和测试内容，敏感变更可用 `all-tests` 请求全量执行。
+
+```bash
+mkdir -p tmp
+pnpm --silent review:calibrate replay "$(git rev-parse HEAD)" > tmp/scores.json
+pnpm --silent review:calibrate report tmp/scores.json tmp/feedback.json
+```
+
+回放会调用付费服务。报告可离线生成。反馈文件是 JSON 数组，每项记录合入提交 `sha`、是否回归 `regression`、复现或反证 `evidence`，可选填实测复核耗时 `minutes`。证据不足时省略该项，不能把已合并当作没有回归。先独立核对证据，再与模型评分比较。阈值建议不自动改变合并和删除策略。
 
 ### PR 审查产物卡片与纯文档快路径
 
-- 每次 PR 的 `e2e-agent` 完成后，`pr-review.yml` 会在 PR 顶部的 `Artifacts` 标签页发布原生审查卡片（`Visual Diff`、`Behavior Diff`、`Code Tour`、`PR Collision Detector` 和 `Review Summary`），并维护一条自动更新的汇总评论。卡片脚本只读取产物与差异数据，用只读 checkout 的 `main` 代码运行，不执行 PR 分支代码。
-- 只修改 `README*.md`、`CONTRIBUTING*.md`、`CHANGELOG*.md`、`SECURITY*.md`、`LICENSE` 等纯文档或元数据文件（且未加 `all-tests` 标签）的 PR，`agent-e2e` 会跳过浏览器与 DSH 安装，仅运行 `logic` 测试并正常产出成功结论；`check` 与 CodeQL 照常运行。
+- PR 审查卡片与汇总评论由 [`.github/workflows/pr-review.yml`](./.github/workflows/pr-review.yml) 和 [`scripts/pr-review/run.ts`](./scripts/pr-review/run.ts) 生成与维护，卡片种类与展示内容以渲染脚本为准。
+- 仅修改指定文档或元数据文件且未加 `all-tests` 标签的 PR，`agent-e2e` 会跳过桌面环境安装并只运行 `logic` 测试。纯文档判定正则、`all-tests` 标签处理与回退行为以 [`.github/workflows/e2e-agent.yml`](./.github/workflows/e2e-agent.yml) 为准。
 
 ### 红线 PR（人工审查合并）
 
-红线路径以 [`scripts/green-zone.ts`](./scripts/green-zone.ts) 中的 `EXACT_RED_LINE_FILES`、`RED_LINE_PREFIXES` 与 `RED_LINE_GLOBS` 为唯一事实源。把改动的文件路径数组写入一个 JSON 文件后，运行 `node scripts/green-zone.ts <paths.json> --explain` 可以查看判定理由。红线覆盖以下类别：
+红线路径清单与匹配规则以 [`scripts/green-zone.ts`](./scripts/green-zone.ts) 为唯一事实源，涵盖计费与配额、凭据与出网安全、公共契约、规格与门禁、发布链路、工作流、依赖与代理规则等敏感改动。将待判定的文件路径数组写入 JSON 文件后，可本地查看分类与理由：
 
-- 计费、额度、预算、价格相关路径（含文件名匹配 `billing`、`quota`、`budget`、`pricing` 等正则）。
-- 凭据、Key 轮换与出网安全文件，例如 `src/credentials.ts`、`src/keyring.ts`、`src/http.ts`、`src/host.ts`、`src/cloudPolicy.ts`、`src/freeBudget.ts`、`src/trust.ts`、`src/providerRunner.ts` 等。
-- 公共入口、设置与错误契约，例如 `src/index.ts`、`src/settings.ts`、`src/errors.ts`、`src/roles.ts`，以及整个 `src/providers/`。
-- 规格与门禁自身，包括 `.ael/`、`config/`（含 `config/cordis.patch.yml` 与 `config/coverage.ts`）、门禁与覆盖率脚本、`e2e.config.ts` 和 `tsconfig` 配置文件。
-- 发布链路与工作流：`.github/`、`scripts/publish-release.ts`、`scripts/verify-published.ts` 等。
-- 依赖、锁文件与代理规则：`package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`AGENTS.md`。
+```bash
+node scripts/green-zone.ts <paths.json> --explain
+```
 
-只要 PR 混入任意一个红线文件，整个 PR 就按红线处理，不会自动合并。红线 PR 必须：
+只要 PR 混入任意一个红线文件，整个 PR 就按红线处理，不会自动合并。红线 PR 必须满足以下要求：
 
 1. 在 PR 描述中写清影响面、回滚办法和专项验证证据（含影响到的安全不变量与测试）。
-2. 通过 `check`、`agent-e2e` 等必过检查与人工审查批准。
+2. 通过必过检查与人工审查批准。
 3. 由维护者手动合并。不强推、不改写历史、不绕过仓库分支保护或必过检查。
 
 ## 正式发布（npm 与 GitHub Release）
 
-正式 npm 发布使用 GitHub Actions 的手动工作流 [`.github/workflows/publish.yml`](./.github/workflows/publish.yml)（名称 `10. Publish`）：
+正式 npm 发布与 GitHub Release 使用手动触发的 [`.github/workflows/publish.yml`](./.github/workflows/publish.yml) 工作流，发布计划与恢复判定见 [`scripts/publish-release.ts`](./scripts/publish-release.ts) 和 [`scripts/release-recovery.ts`](./scripts/release-recovery.ts)。
 
-1. 先跑 dry-run：在 `main` 上手动触发工作流，保持 `publish=false`（默认值）且 `verify_only=false`。dry-run 会核对目标提交在 `main` 上、`check.yml` 与 `e2e-agent.yml` 对应提交已有通过记录（缺记录时会补跑并等待通过），执行构建、发布计划计算、打包、tarball 语法冒烟检查与 SHA256 生成，但不向 npm 或 GitHub Release 写入正式发布。
-2. 维护者明确批准后正式发布：维护者审核 dry-run 结果后，重新触发工作流并显式传入 `publish=true`。`publish` 输入永不由代码改动自动开启，始终需要维护者当次明确批准；必要时还需通过 GitHub `publish` environment 保护规则审批。
-3. 可恢复发布顺序：流程先验证 npm 凭据，先发布 npm（若同版本已存在则逐文件比对 tarball 内容一致），再幂等创建或补齐指向精确提交的 tag 和 GitHub Release，最后由独立 `verify` 作业核对 tag 提交、Release 资产 sha256 与 npm 包字节一致。
-4. 只核对已发布版本：如需只验证最近一次发布，可使用 `verify_only=true`（同样需要在 `main` 分支手动触发）。
+- 先跑 dry-run：在 `main` 上手动触发工作流，保持 `publish=false`（默认值）与 `verify_only=false`。dry-run 核对目标提交与既有 CI 运行记录，执行构建、发布计划计算、打包与冒烟检查，但不写入正式发布。
+- 正式发布须维护者当次明确批准：审核 dry-run 结果后，重新在 `main` 触发并显式传入 `publish=true`，必要时还需通过 GitHub `publish` environment 审批。`publish` 输入不会由代码改动自动开启。
+- 可恢复与一致性校验：npm 与 GitHub Release 的发布顺序、同版本 tarball 比对、断点恢复及最终产物一致性核对逻辑以 [`publish.yml`](./.github/workflows/publish.yml)、[`scripts/publish-release.ts`](./scripts/publish-release.ts) 与 [`scripts/verify-published.ts`](./scripts/verify-published.ts) 为准。
+- 只核对已发布版本而不重新发布时，在 `main` 手动触发并传入 `verify_only=true`。
 
-开发态 `package.json` 的 `version` 不要求每次 PR 手工递增；发布版本号由发布计划按目标提交范围计算并在发布时与 tag 绑定（详见 Wiki `Decisions` D7）。README 不声明开发版本，已发布版本以 npm 徽章和 GitHub Release 为准。
+开发态 `package.json` 的 `version` 不要求每次 PR 手工递增。发布版本号由发布脚本按提交范围计算并与 tag 绑定（见 [`scripts/release-notes.ts`](./scripts/release-notes.ts) 与 Wiki Decisions）。README 不声明开发版本，已发布版本以 npm 徽章和 GitHub Release 为准。

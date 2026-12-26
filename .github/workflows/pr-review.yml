@@ -10,6 +10,10 @@ on:
         description: PR number to render review artifacts for
         required: true
         type: string
+      allowed_paths:
+        description: Additional caller or test paths to inspect, one literal path per line
+        required: false
+        type: string
 
 permissions:
   actions: read
@@ -33,10 +37,12 @@ jobs:
           ref: ${{ github.event.repository.default_branch || 'main' }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
         with:
-          node-version: 24.22.3
-          package-manager-cache: false
+          version: 11.28.5
+          runtime: node@24.22.3
+          install: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Render and publish native PR review cards
         shell: bash
         env:
@@ -45,6 +51,9 @@ jobs:
           PR_NUMBER: ${{ github.event_name == 'workflow_dispatch' && inputs.pr_number || '' }}
           WORKFLOW_RUN_PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number || '' }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id || '' }}
+          TRIGGER_ATTEMPT: ${{ github.event.workflow_run.run_attempt || '' }}
+          REVIEW_PATHS: ${{ inputs.allowed_paths || '' }}
         run: node scripts/pr-review/run.ts
       - name: Upload PR review cards archive
         if: ${{ always() }}

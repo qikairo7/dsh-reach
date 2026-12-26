@@ -10,6 +10,7 @@ const networkModeHintZh =
   '自动沿用服务默认设置。应用直连跳过 HTTP 代理，仍可能经过系统 VPN 或 TUN。跟随宿主使用 DSH 的代理和 NO_PROXY 规则。';
 
 export const en = {
+  languageTag: 'en',
   saveBeforeProbe: 'Save changes before verifying.',
   loading: 'Loading settings…',
   unavailable: 'The host does not serve this plugin\u2019s settings right now.',
@@ -268,10 +269,10 @@ export const en = {
   keyChangedElsewhere: 'A key changed elsewhere. Refresh the page before saving.',
   keyConflictUnreadable: 'Could not confirm whether a key changed elsewhere. Refresh the page before saving.',
   verifying: 'Verifying…',
-  verifyOk: 'Ready in {ms} ms, {count} results.',
-  verifyFetchOk: 'Fetch reached HTTP {status} in {ms} ms.',
-  verifyOkSlot: 'Ready in {ms} ms, {count} results. Using key #{slot}.',
-  verifyFetchOkSlot: 'Fetch reached HTTP {status} in {ms} ms. Using key #{slot}.',
+  verifyOk: 'Ready in {ms}\u00a0ms, {count}\u00a0results.',
+  verifyFetchOk: 'Fetch reached HTTP\u00a0{status} in {ms}\u00a0ms.',
+  verifyOkSlot: 'Ready in {ms}\u00a0ms, {count}\u00a0results. Using key\u00a0#{slot}.',
+  verifyFetchOkSlot: 'Fetch reached HTTP\u00a0{status} in {ms}\u00a0ms. Using key\u00a0#{slot}.',
   verifyFailed: 'Verify failed: {reason}',
   verifyFailedNoDetail: 'Verify failed. Check the network and try again.',
   verifyReasonAuth:
@@ -282,7 +283,7 @@ export const en = {
     'Firecrawl rejected the anonymous request from a suspected VPN or proxy exit (HTTP {status}). Check Firecrawl routing rules or use another provider.',
   verifyReasonRateLimited: 'Rate limited (HTTP {status}). Try again later.',
   verifyReasonServer: 'Provider temporarily unavailable (HTTP {status}). Try again later.',
-  verifyReasonTimeout: 'The request timed out after {ms} ms. Check the network and try again.',
+  verifyReasonTimeout: 'The request timed out after {ms}\u00a0ms. Check the network and try again.',
   verifyReasonAccountQuota: 'The service request failed (HTTP {status}). Check the account credits or quota, then try again.',
   verifyReasonHttpTimeout: 'The service request timed out (HTTP {status}). Try again later.',
   verifyReasonHttpConfiguration: 'The service request failed (HTTP {status}). Check the service configuration and try again.',
@@ -351,6 +352,7 @@ export const en = {
 };
 
 export const zh = {
+  languageTag: 'zh-CN',
   saveBeforeProbe: '请先保存更改，再验证。',
   loading: '正在读取设置…',
   unavailable: '宿主当前没有提供这个插件的设置域。',
@@ -608,10 +610,10 @@ export const zh = {
   keyChangedElsewhere: 'Key 在别处被改过，刷新页面后再保存。',
   keyConflictUnreadable: '没法确认 Key 有没有被别处改过，刷新页面后再保存。',
   verifying: '验证中…',
-  verifyOk: '{ms} 毫秒就绪，{count} 条结果。',
-  verifyFetchOk: '抓取 {ms} 毫秒到达 HTTP {status}。',
-  verifyOkSlot: '{ms} 毫秒就绪，{count} 条结果。用的是第 {slot} 把 Key。',
-  verifyFetchOkSlot: '{ms} 毫秒到达 HTTP {status}。用的是第 {slot} 把 Key。',
+  verifyOk: '{ms}\u00a0毫秒就绪，{count}\u00a0条结果。',
+  verifyFetchOk: '抓取 {ms}\u00a0毫秒到达 HTTP\u00a0{status}。',
+  verifyOkSlot: '{ms}\u00a0毫秒就绪，{count}\u00a0条结果。使用第\u00a0{slot}\u00a0把 Key。',
+  verifyFetchOkSlot: '{ms}\u00a0毫秒到达 HTTP\u00a0{status}。使用第\u00a0{slot}\u00a0把 Key。',
   verifyFailed: '验证失败：{reason}',
   verifyFailedNoDetail: '验证失败，请检查网络后重试。',
   verifyReasonAuth: '服务拒绝了请求（HTTP {status}）。请检查访问权限。如果使用了 Key，也请确认它仍然有效。',
@@ -621,7 +623,7 @@ export const zh = {
     'Firecrawl 疑似判定当前为 VPN 或代理出口，拒绝了匿名请求（HTTP {status}）。请检查 Firecrawl 的分流规则，或改用其他来源。',
   verifyReasonRateLimited: '触发限流（HTTP {status}），请稍后重试',
   verifyReasonServer: 'Provider 暂时不可用（HTTP {status}），请稍后重试',
-  verifyReasonTimeout: '请求在 {ms} 毫秒后超时，请检查网络后重试。',
+  verifyReasonTimeout: '请求在 {ms}\u00a0毫秒后超时，请检查网络后重试。',
   verifyReasonAccountQuota: '服务请求失败（HTTP {status}）。请检查账户余额或额度后重试。',
   verifyReasonHttpTimeout: '服务请求超时（HTTP {status}），请稍后重试。',
   verifyReasonHttpConfiguration: '服务请求失败（HTTP {status}）。请检查服务配置后重试。',

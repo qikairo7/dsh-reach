@@ -10,9 +10,10 @@ import {
   serviceRequestFailureMessage,
 } from './errors.ts';
 import { ProviderRequestError } from './http.ts';
+import { acceptQuotaObservation } from './quotaPolicy.ts';
 import { fetchProviderQuota, isValidQuotaSlot, quotaReadingCacheKey, quotaSlotRef, SLOT_QUOTA_PROVIDERS } from './quota.ts';
 import { fingerprintCredential } from './quotaIdentity.ts';
-import { quotaCacheVersion, slotQuotaCacheKey } from './quotaStore.ts';
+import { nextUsageObservation, quotaCacheVersion, slotQuotaCacheKey } from './quotaStore.ts';
 import { isRecord, type HealthProviders, type HealthSettings, type ProviderProbe } from './probe.ts';
 import { providerSettings } from './settings.ts';
 import { sendJSON, trustCheck, untrusted, type RouteRequest, type RouteResponse, type TrustCheck } from './trust.ts';
@@ -267,6 +268,14 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
   ctx.inject(['webServer'], (webCtx) => {
     const trust = trustCheck(webCtx);
     const quotaReadings = new Map<string, QuotaReading>();
+    const quotaObservations = new Map<string, number>();
+    function cacheReading(cacheId: string, version: number, observed: number, reading: unknown) {
+      if (isRecord(reading) && reading.cached === true) return;
+      const at = now();
+      if (version !== quotaCacheVersion(cacheId, at) || !acceptQuotaObservation(observed, quotaObservations.get(cacheId) ?? -1)) return;
+      quotaObservations.set(cacheId, observed);
+      quotaReadings.set(cacheId, { reading, at, version });
+    }
     const quotasLimit = tokenBucket(now);
     const disposers = [
       webCtx.webServer.register({
@@ -321,12 +330,10 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
                 if (cached !== undefined) {
                   slotValues[providerId] = cached;
                 } else {
+                  const observed = nextUsageObservation();
                   const reading = await fetchProviderQuota(providerId, { settings, resolveKey, providers, slot: slotValue, now });
                   slotValues[providerId] = reading;
-                  const writeAt = now();
-                  if (!(isRecord(reading) && reading.cached === true) && cacheVersion === quotaCacheVersion(cacheId, writeAt)) {
-                    quotaReadings.set(cacheId, { reading, at: writeAt, version: cacheVersion });
-                  }
+                  cacheReading(cacheId, cacheVersion, observed, reading);
                 }
                 sendJSON(res, 200, { ok: true, providers: slotValues });
               } catch (error) {
@@ -371,6 +378,7 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
                     values[providerId] = cached;
                     continue;
                   }
+                  const observed = zhihuQuota ? undefined : nextUsageObservation();
                   const reading = await fetchProviderQuota(providerId, {
                     settings,
                     resolveKey,
@@ -378,14 +386,7 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
                     now,
                     signal: controller.signal,
                   });
-                  const writeAt = now();
-                  if (
-                    !zhihuQuota &&
-                    !(isRecord(reading) && reading.cached === true) &&
-                    cacheVersion === quotaCacheVersion(cacheId, writeAt)
-                  ) {
-                    quotaReadings.set(cacheId, { reading, at: writeAt, version: cacheVersion });
-                  }
+                  if (observed !== undefined) cacheReading(cacheId, cacheVersion, observed, reading);
                   values[providerId] = reading;
                 } catch (error) {
                   if (controller.signal.aborted) return;

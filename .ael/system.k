@@ -20,6 +20,9 @@ ael.Component("core_runtime") {
     title = "Core runtime"
     statement = "Provides settings, quota, key rotation, caching, and the shared search and fetch pipeline."
     preserves = [
+        ref.invariant("attempt_budget")
+        ref.invariant("credential_cooldown")
+        ref.invariant("quota_observation_order")
         ref.invariant("unofficial_endpoints_never_receive_keys")
         ref.invariant("cloud_fetch_private_isolation")
     ]
@@ -30,6 +33,20 @@ impl.Bind(ref.component("core_runtime")) {
     code = [
         impl.symbol("DEFAULT_SETTINGS", file = "src/settings.ts", purpose = "Declares fetch and search defaults for each service.")
         impl.symbol("createAccountGuard", file = "src/freeBudget.ts", purpose = "Skips account guard calls for non-official endpoints.")
+        impl.symbol("canAttempt", file = "src/attemptPolicy.ts", purpose = "Checks the remaining request budget before dispatch.")
+        impl.symbol("attemptsAfterSkip", file = "src/attemptPolicy.ts", purpose = "Counts dispatched attempts on a skip.")
+        impl.symbol("fastSearchLimit", file = "src/attemptPolicy.ts", purpose = "Bounds fast search retries.")
+        impl.symbol("cloudFetchLimit", file = "src/attemptPolicy.ts", purpose = "Bounds cloud requests for each routing mode.")
+        impl.symbol("cloudLimitAfterRejection", file = "src/attemptPolicy.ts", purpose = "Adjusts the budget after an authentication failure.")
+        impl.symbol("stopAfterCloudSkip", file = "src/attemptPolicy.ts", purpose = "Stops dispatch after a preflight rejection.")
+        impl.symbol("preferFastSource", file = "src/attemptPolicy.ts", purpose = "Restricts fast preference to eligible sources.")
+        impl.symbol("shouldRotateFailure", file = "src/keyRotation.ts", purpose = "Selects credential failures that trigger rotation.")
+        impl.symbol("restDurationMs", file = "src/keyRotation.ts", purpose = "Caps the retry delay for a resting key.")
+        impl.symbol("isKeyAvailable", file = "src/keyRotation.ts", purpose = "Reopens the key at its expiry time.")
+        impl.symbol("canClearRestOnSuccess", file = "src/keyRotation.ts", purpose = "Preserves a newer cooldown when an older request succeeds.")
+        impl.symbol("acceptQuotaObservation", file = "src/quotaPolicy.ts", purpose = "Rejects stale readings for each credential.")
+        impl.symbol("quotaRemaining", file = "src/quotaPolicy.ts", purpose = "Clamps negative quota readings to zero.")
+        impl.symbol("sharedRemaining", file = "src/quotaPolicy.ts", purpose = "Tracks the lowest accepted balance in the pool.")
     ]
 }
 
@@ -85,16 +102,23 @@ impl.Bind(ref.component("build_config")) {
 
 ael.Component("repository_scripts") {
     title = "Repository scripts"
-    statement = "Checks repository standards, artifact budgets, coverage ratchets, green-zone eligibility, and resumable release state."
+    statement = "Generates and checks documentation from runtime settings and UI labels. Checks repository standards, artifact budgets, coverage ratchets, green-zone eligibility, and resumable release state."
     preserves = [
         ref.invariant("release_never_leaves_half_published_lock")
+        ref.invariant("review_matches_revision")
+        ref.invariant("portable_maintenance_evidence")
         ref.invariant("repository_stays_lean_and_comment_free")
     ]
-    uses = [ref.component("build_config")]
+    uses = [ref.component("build_config"), ref.component("core_runtime"), ref.component("host_entry"), ref.component("settings_page")]
 }
 
 impl.Bind(ref.component("repository_scripts")) {
     owns = [impl.glob("scripts/**")]
+    code = [
+        impl.symbol("recoveryAction", file = "scripts/release-recovery.ts", purpose = "Resumes publication or rejects an unverified existing package.")
+        impl.symbol("githubReady", file = "scripts/release-recovery.ts", purpose = "Checks for the tag, public release, and required assets.")
+        impl.symbol("allowGreenMerge", file = "scripts/pr-review/merge-policy.ts", purpose = "Rejects an outdated base, a low review score or pending cleanup.")
+    ]
 }
 
 ael.Decision("code_is_ssot_ael_guards_invariants") {
@@ -129,8 +153,8 @@ ael.Decision("e2e_over_unit_mocks") {
 }
 
 ael.Decision("green_zone_auto_merge_red_line_human") {
-    title = "Deterministic green-zone auto-merge"
-    statement = "Non-red-line PRs auto-merge after deterministic checks while red-line changes require human approval."
+    title = "Reviewed green-zone auto-merge"
+    statement = "Automatic merging requires an eligible current revision, successful required checks and an accepted review. Red-line changes require human approval."
     rationale = "Review attention belongs on billing, credentials, network exfiltration, workflows, dependencies, and gate rules. Deterministic paths classify risk instead of diff size, and green-zone merges rely on required checks and GitHub auto-merge rather than self-approval."
     rejected_alternatives = {
         self_approval_bots: "GitHub rejects approving a pull request with the same token owner that opened it."

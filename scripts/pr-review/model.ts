@@ -4,6 +4,7 @@ export interface PullRequestInfo {
   readonly body: string;
   readonly headSha: string;
   readonly baseSha: string;
+  readonly changedFiles?: number;
   readonly baseRef: string;
   readonly headRef: string;
   readonly headRepo: string;
