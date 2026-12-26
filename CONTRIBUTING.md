@@ -1,4 +1,4 @@
-# 参与贡献
+### 参与贡献
 
 感谢为 DSH-Reach 贡献问题反馈、功能建议和代码。本文说明反馈渠道、开发环境、工程规则与合并发布边界。
 
@@ -6,9 +6,9 @@
 - 编码代理工作约定：[`AGENTS.md`](./AGENTS.md)。
 - 配置键名、默认值与取值范围：[`docs/configuration.md`](./docs/configuration.md)（英文见 [`docs/configuration.en.md`](./docs/configuration.en.md)）。
 
-## 反馈问题与安全漏洞报告
+#### 反馈问题与安全漏洞报告
 
-### 普通问题与建议
+##### 普通问题与建议
 
 普通缺陷、功能请求或使用咨询通过 [GitHub Issues](https://github.com/qikairo7/dsh-reach/issues) 提交。请按类型选用 [`.github/ISSUE_TEMPLATE`](./.github/ISSUE_TEMPLATE) 中的模板，并按模板字段填写环境版本、复现步骤或背景信息。是否开放空白 Issue 以及模板配置以 [`config.yml`](./.github/ISSUE_TEMPLATE/config.yml) 为准。
 
@@ -18,7 +18,7 @@
 - 配置键名、默认值和取值范围见[配置字段](./docs/configuration.md)，使用场景和策略见 [Wiki 配置指南](https://github.com/qikairo7/dsh-reach/wiki/Configuration)。
 - 若文档与运行结果不符，请在 Issue 中附上版本和复现步骤。
 
-### 安全漏洞私密报告
+##### 安全漏洞私密报告
 
 安全漏洞细节、绕过复现或凭据泄漏线索一律走私密渠道，不要发公开 Issue，也不要在公开评论或提交里贴复现样本。
 
@@ -28,7 +28,7 @@
 
 如果私密入口不可用，不要改发公开 Issue，等私密渠道恢复后再报。项目不对外承诺响应时间。
 
-## 开发环境
+#### 开发环境
 
 Node.js 与 pnpm 的版本要求分别以 [`package.json`](./package.json) 的 `engines.node` 和 `packageManager` 字段为准，建议通过 Corepack 使用对应 pnpm 版本。
 
@@ -42,21 +42,21 @@ pnpm install --frozen-lockfile
 
 本地运行 `desktop` target 或完整 `pnpm e2e` 还需要可用的 Chromium 以及 [`package.json`](./package.json) `devDependencies` 中对应版本的 `@deepseek-ai/dsh-web`。缺少浏览器依赖时可运行 `pnpm exec e2e-web install chromium --with-deps` 安装。CI 的安装与缓存方式见 [`.github/workflows/e2e-agent.yml`](./.github/workflows/e2e-agent.yml)。
 
-## 仓库工程规则
+#### 仓库工程规则
 
-### 代码与约束事实源
+##### 代码与约束事实源
 
 - 代码事实源：实现行为以 [`src/`](./src) 为唯一事实源，生成文档与源码不一致时以源码为准并修正文档。
 - AEL 约束：「必须遵守什么」由 [`.ael/`](./.ael) 与可执行检查声明。改动文件前先运行 `ael contract <文件>` 查看组件边界、invariant 与绑定验证器；改完后运行 `ael check --allow-spec-edit`，要求 0 errors。CI 中的 AEL 检查见 [`.github/workflows/check.yml`](./.github/workflows/check.yml)。
 - Pin 变更规则：规格、锚点签名或验证器绑定确实需要变化时，先审阅 `ael pin` 的 diff 再更新 [`.ael/ael.pins`](./.ael/ael.pins)。pin 更新只用于记录已审阅的契约演进，不得用来放宽 invariant 或绕过失败检查。
 
-### 零注释与白名单
+##### 零注释与白名单
 
 - 源码、脚本、测试、配置与工作流保持 0 注释，不写行注释、块注释、`eslint-disable` 或 YAML 注释。扫描范围与豁免以 [`scripts/check-no-comments.ts`](./scripts/check-no-comments.ts) 为准。
 - 运行 `pnpm check:comments`，必须 exit 0。
 - 仓库文件白名单与源码依赖边界由 [`scripts/check-standards.ts`](./scripts/check-standards.ts) 检查，新增文件或目录前先核对其允许范围。
 
-### 维护文档
+##### 维护文档
 
 配置字段参考页由 [`scripts/config-reference.ts`](./scripts/config-reference.ts) 根据设置定义、设置分组与界面文案生成，产物位于 [`docs/`](./docs/)。修改设置定义或界面文案后，运行 `pnpm docs:generate` 重新生成中英文配置页，并将生成结果与源码放在同一个 PR 中提交。生成文件会被覆盖，请勿手工编辑。
 
@@ -64,11 +64,15 @@ pnpm install --frozen-lockfile
 
 修改兼容范围或凭据槽位上限后，同样运行 `pnpm docs:generate`。生成器会同步双语 README 中的安装要求。
 
+修改 Wiki 后，在主仓库运行 `pnpm check:wiki <Wiki 克隆目录>`。如果预设主机变更，用 `node scripts/check-wiki.ts --hosts` 生成清单，更新 [Safety](https://github.com/qikairo7/dsh-reach/wiki/Safety) 后复查。[Wiki 工作流](./.github/workflows/wiki.yml) 独立检查已发布页面。页面内容与实际操作是否一致仍需人工核实。
+
+用 `node scripts/check-wiki.ts --pr <PR 正文文件>` 检查标题和分组。在 GitHub 预览中确认标题没有底线、段落便于阅读、链接能到达预期位置。
+
 运行 `pnpm docs:preview` 可校验配置页并生成本地 HTML 阅读版，输出位置与页面范围见 [`scripts/docs-preview.ts`](./scripts/docs-preview.ts)。
 
 `pnpm check:readme` 检查双语 README 和生成配置页与源码是否一致（规则见 [`scripts/check-readme.ts`](./scripts/check-readme.ts) 与 [`scripts/config-reference.ts`](./scripts/config-reference.ts)）。[`tests/docs-links.e2e.ts`](./tests/docs-links.e2e.ts) 检查文档的本地链接、锚点与图片。
 
-### 归档与恢复
+##### 归档与恢复
 
 在完整克隆中运行以下命令。先确认当前分支是要保留的主线，另行准备 Wiki 的完整克隆。Git 归档只包含当前分支和标签所指向的已提交历史。省略 Wiki 目录时只归档主仓库。GitHub 记录需要已登录的 `gh` 和读取权限。
 
@@ -86,9 +90,9 @@ pnpm archive:forge restore --in tmp/backup/forge.json --out tmp/recovered-forge
 
 只归档脱敏决策摘要。原始讨论、工具轨迹和凭据不进入决策档案。恢复过程不向 GitHub 写入。核对 `gaps` 中的缺项，在受控位置另存校验值和恢复工具。校验值只能发现内容变化，不能证明来源。
 
-### 验证方式：E2E 一选到底
+##### <a name="验证方式：e2e-一选到底"></a>验证方式：E2E 一选到底
 
-所有行为验证都通过 `e2e` 包写在 `tests/**/*.e2e.ts` 中（文件范围与目标平台见 [`e2e.config.ts`](./e2e.config.ts)），并遵守以下原则：
+所有行为验证都通过 `e2e` 包写在 `tests/**/*.e2e.ts` 中（文件范围与目标平台见 [`e2e.config.ts`](./e2e.config.ts)）。
 
 - 只断言公开入口的外部可观察行为与安全不变量（例如工具契约、HTTP 出网行为、宿主插件注册与设置页交互结果）。
 - 预期从需求独立推导，可配合已知正确样本与属性约束。不写绑定内部私有函数拆法的白盒单测，也不写把 YAML 或配置表抄一遍再比对的镜像断言。
@@ -107,7 +111,7 @@ pnpm e2e
 
 修改 Markdown 后运行 `pnpm format:check`，需要格式化单个文件时运行 `pnpm exec prettier --write <文件>`（格式配置见 [`package.json`](./package.json)）。中文正文保持一段一行不硬换行，中文与英文、数字之间留半角空格，引号使用「」。
 
-### 三道护栏与红绿证伪
+##### 三道护栏与红绿证伪
 
 项目依靠三道确定性护栏保证质量，背景见 Wiki [Decisions](https://github.com/qikairo7/dsh-reach/wiki/Decisions)：
 
@@ -121,11 +125,11 @@ pnpm e2e
 2. 修复后运行同一用例确认转绿（绿），并保留在 `tests/` 作为回归测试。
 3. 审查以可复现证据为准。不得为通过检查删除断言、跳过测试、压制错误或滥用 ignore。
 
-## 提 PR、风险分级与合并
+#### 提 PR、风险分级与合并
 
 提交前先运行 `git status` 核对工作树，只暂存本次改动文件。按 [PR 模板](./.github/PULL_REQUEST_TEMPLATE.md) 说明问题、行为变化、范围、方案取舍、影响与回滚办法，附上实际验证结果和未测范围。commit、PR、Issue 与 release notes 不加 AI 署名，不包含密钥、个人隐私路径或内部标识。
 
-### 绿区 PR（自动合并）
+##### 绿区 PR（自动合并）
 
 绿区与红线的划分以 [`scripts/green-zone.ts`](./scripts/green-zone.ts) 的 `isRedLinePath` 为唯一事实源。自动合并的触发条件、必过检查、质量评分门槛、清理补丁生成、分支更新与合并后补跑逻辑均以 [`.github/workflows/green-zone.yml`](./.github/workflows/green-zone.yml)、[`scripts/pr-review/quality.ts`](./scripts/pr-review/quality.ts) 和 [`scripts/pr-review/merge-policy.ts`](./scripts/pr-review/merge-policy.ts) 为准。只有全部改动位于绿区且检查与审查全部通过的非草稿 PR 才可能自动合并；任何条件不满足时转人工处理。
 
@@ -146,9 +150,11 @@ pnpm review:ci <owner/repo> <run-id>
 - `review:clean` 只在干净的绿区检出上运行，仅处理语法树确认的局部冗余清理，且需通过审查模型判定。执行后必须检查 `git diff` 并重新运行门禁。CI 只产出清理补丁，不回写分支。
 - `review:ci` 只读诊断已结束的 CI 运行（见 [`scripts/pr-review/diagnose.ts`](./scripts/pr-review/diagnose.ts)）。日志中首个可识别错误是排查起点，跳过测试或重试成功不能证明回归已修复。
 
-### 复核审查规则
+##### 复核审查规则
 
-本地和 GitHub Actions 都从 [Jev 配置](./config/jev.ts) 选择模型。历史回放和绿区审查只发送汇总计数。增量 E2E 筛选会向模型发送脱敏后的差异和测试内容，敏感变更可用 `all-tests` 请求全量执行。
+本地和 GitHub Actions 都从 [Jev 配置](./config/jev.ts) 选择模型。历史回放、绿区审查和增量 E2E 筛选只向模型提供汇总计数和固定问题。筛选按界面和逻辑分组，可能遗漏间接依赖。需要全量验证时给 PR 添加 `all-tests` 标签。
+
+质量分达标但置信度不足时，自动合并与自动清理都会暂停。复核时先从绿区工作流下载 `decision.json`，核对 PR、基准提交、分支提交、运行编号和尝试次数。合并成功只表明通过当时的检查。
 
 ```bash
 mkdir -p tmp
@@ -156,14 +162,16 @@ pnpm --silent review:calibrate replay "$(git rev-parse HEAD)" > tmp/scores.json
 pnpm --silent review:calibrate report tmp/scores.json tmp/feedback.json
 ```
 
-回放会调用付费服务。报告可离线生成。反馈文件是 JSON 数组，每项记录合入提交 `sha`、是否回归 `regression`、复现或反证 `evidence`，可选填实测复核耗时 `minutes`。证据不足时省略该项，不能把已合并当作没有回归。先独立核对证据，再与模型评分比较。阈值建议不自动改变合并和删除策略。
+回放会调用付费服务。报告可离线生成。反馈文件是 JSON 数组，每项记录合入提交 `sha`、是否回归 `regression`、复现或反证 `evidence`，可选填实测复核耗时 `minutes`。证据不足时省略该项，不能把已合并当作没有回归。先独立核对证据，再与模型评分比较。回放报告不会改写策略。
 
-### PR 审查产物卡片与纯文档快路径
+实际决定与独立证据通过 `pnpm review:feedback record <decision.json> <outcome.json>` 关联。先核实证据指向的 Issue、Review、Discussion 或提交，再审阅[反馈记录](./config/review-history.json)的差异。运行 `pnpm review:feedback summary` 查看当前阈值和清理权限。已确认的清理拒绝、回退或恢复会暂停自动清理，恢复条件见[反馈策略](./scripts/pr-review/feedback.ts)。
+
+##### PR 审查产物卡片与纯文档快路径
 
 - PR 审查卡片与汇总评论由 [`.github/workflows/pr-review.yml`](./.github/workflows/pr-review.yml) 和 [`scripts/pr-review/run.ts`](./scripts/pr-review/run.ts) 生成与维护，卡片种类与展示内容以渲染脚本为准。
 - 仅修改指定文档或元数据文件且未加 `all-tests` 标签的 PR，`agent-e2e` 会跳过桌面环境安装并只运行 `logic` 测试。纯文档判定正则、`all-tests` 标签处理与回退行为以 [`.github/workflows/e2e-agent.yml`](./.github/workflows/e2e-agent.yml) 为准。
 
-### 红线 PR（人工审查合并）
+##### 红线 PR（人工审查合并）
 
 红线路径清单与匹配规则以 [`scripts/green-zone.ts`](./scripts/green-zone.ts) 为唯一事实源，涵盖计费与配额、凭据与出网安全、公共契约、规格与门禁、发布链路、工作流、依赖与代理规则等敏感改动。将待判定的文件路径数组写入 JSON 文件后，可本地查看分类与理由：
 
@@ -177,7 +185,7 @@ node scripts/green-zone.ts <paths.json> --explain
 2. 通过必过检查与人工审查批准。
 3. 由维护者手动合并。不强推、不改写历史、不绕过仓库分支保护或必过检查。
 
-## 正式发布（npm 与 GitHub Release）
+#### 正式发布（npm 与 GitHub Release）
 
 正式 npm 发布与 GitHub Release 使用手动触发的 [`.github/workflows/publish.yml`](./.github/workflows/publish.yml) 工作流，发布计划与恢复判定见 [`scripts/publish-release.ts`](./scripts/publish-release.ts) 和 [`scripts/release-recovery.ts`](./scripts/release-recovery.ts)。
 
