@@ -673,7 +673,9 @@ export function portOpen(port: number): Promise<boolean> {
 export async function processStartedAt(pid: unknown): Promise<string | undefined> {
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) throw new Error('没有有效进程号');
   const windows = process.platform === 'win32';
-  const command = windows ? 'powershell.exe' : 'ps';
+  const root = process.env['SystemRoot'];
+  if (windows && (!root || !isAbsolute(root))) throw new Error('缺少 Windows 系统目录');
+  const command = windows ? join(root ?? '', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') : 'ps';
   const args = windows
     ? [
         '-NoProfile',
@@ -682,7 +684,7 @@ export async function processStartedAt(pid: unknown): Promise<string | undefined
         `$process = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop; if ($null -eq $process) { exit 0 }; $process.CreationDate.ToUniversalTime().Ticks`,
       ]
     : ['-p', String(pid), '-o', 'lstart='];
-  const env = windows ? systemEnv() : { ...systemEnv(), LC_ALL: 'C', LANG: 'C', TZ: 'UTC' };
+  const env = windows ? process.env : { ...systemEnv(), LC_ALL: 'C', LANG: 'C', TZ: 'UTC' };
   const result = await runCapture(command, args, { cwd: process.cwd(), env, timeoutMs: windows ? 15_000 : 5_000 });
   if (windows && !result.timedOut && result.code === 0 && result.out.trim() === '') return undefined;
   if (!windows) {
@@ -695,7 +697,8 @@ export async function processStartedAt(pid: unknown): Promise<string | undefined
   }
   const startedAt = result.out.trim().replace(/\s+/gu, ' ');
   if (result.timedOut || result.code !== 0 || startedAt === '') {
-    throw new Error(`无法核实进程身份（${command} 退出码 ${result.code}）`);
+    const detail = windows ? result.err.match(/FullyQualifiedErrorId\s*:\s*([A-Za-z0-9_.-]{1,80})/u)?.[1] : undefined;
+    throw new Error(`无法核实进程身份（${basename(command)} 退出码 ${result.code}${detail ? `，${detail}` : ''}）`);
   }
   return startedAt;
 }
