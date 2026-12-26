@@ -11,7 +11,6 @@ export interface GreenZoneDecision {
 }
 
 const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
-  'AGENTS.md',
   'package.json',
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
@@ -54,7 +53,11 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
 
 const RED_LINE_PREFIXES = ['.ael/', '.github/', 'config/', 'src/providers/', 'src/client/'];
 
-const RED_LINE_GLOBS: ReadonlyArray<RegExp> = [/(?:billing|quota|budget|price|pricing|payment|refund|invoice|billing)/iu];
+const RED_LINE_GLOBS: ReadonlyArray<RegExp> = [
+  /(?:billing|quota|budget|price|pricing|payment|refund|invoice|billing)/iu,
+  /(?:^|\/)(?:AGENTS(?:\.override)?|SKILL)\.md$/iu,
+  /(?:^|\/)\.(?:agents|codex)\/skills\//iu,
+];
 
 export function isRedLinePath(rawPath: string): boolean {
   const path = rawPath.replaceAll('\\', '/').replace(/^\.\//u, '');

@@ -42,6 +42,9 @@ export function isAllowedRepoFile(path: string): boolean {
   if (FORBIDDEN_TOP_LEVEL.has(top)) return false;
   if (FORBIDDEN_PATHS.has(p)) return false;
   if (FORBIDDEN_PATH_PREFIXES.some((prefix) => p.startsWith(prefix))) return false;
+  if (/^(?:src|scripts|tests|config)\/.*\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/iu.test(p)) {
+    return p.startsWith('tests/') && p.endsWith('.e2e.ts');
+  }
   if (top === '.github' && p.startsWith('.github/workflows/')) {
     const name = p.slice('.github/workflows/'.length);
     return !name.includes('/') && ALLOWED_WORKFLOWS.has(name);
