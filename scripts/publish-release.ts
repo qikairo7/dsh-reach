@@ -483,7 +483,12 @@ export function latestTag(cwd: string, sha: string): string {
   return latestStableTag(cwd, sha, () => true);
 }
 
-export function assertPackageVersionWithinBounds(packageVersion: string, latestStableTag: string, plannedVersion: string): void {
+export function assertPackageVersionWithinBounds(
+  packageVersion: string,
+  latestStableTag: string,
+  plannedVersion: string,
+  taggedSourceVersion?: string,
+): void {
   const actual = semver.parse(packageVersion);
   const planned = semver.parse(plannedVersion);
   if (actual === null) throw new Error(`package.json version 不是合法版本：${packageVersion}`);
@@ -494,16 +499,18 @@ export function assertPackageVersionWithinBounds(packageVersion: string, latestS
   if (latestStableTag !== '-') {
     const latest = parseStableTag(latestStableTag);
     if (latest === null) throw new Error(`最近稳定 tag 不合法：${latestStableTag}`);
-    if (semver.lt(actual, latest)) {
+    if (semver.lt(actual, latest) && packageVersion !== taggedSourceVersion) {
       throw new Error(`package.json version ${packageVersion} 低于最近稳定 tag ${latestStableTag}`);
     }
   }
 }
 
-function readPackageManifest(cwd: string): { name: string; version: string } {
+function readPackageManifest(cwd: string, tag?: string): { name: string; version: string } {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'));
+    const source =
+      tag === undefined ? readFileSync(join(cwd, 'package.json'), 'utf8') : requireGitText(cwd, ['show', `refs/tags/${tag}:package.json`]);
+    parsed = JSON.parse(source);
   } catch (error) {
     throw new Error(`无法读取 package.json：${errorMessage(error)}`);
   }
@@ -1366,7 +1373,9 @@ async function main(argv: readonly string[]): Promise<void> {
     }
     const plan = planRelease(prevArg, sha, eventName, publishInput);
     const manifest = readPackageManifest(process.cwd());
-    assertPackageVersionWithinBounds(manifest.version, plan.prev, plan.version);
+    const tagged = plan.prev === '-' ? undefined : readPackageManifest(process.cwd(), plan.prev);
+    if (tagged && tagged.name !== manifest.name) throw new Error(`package.json 包名与 ${plan.prev} 不一致`);
+    assertPackageVersionWithinBounds(manifest.version, plan.prev, plan.version, tagged?.version);
     const planTarget =
       plan.action === 'skip'
         ? (peelCommitish(process.cwd(), `refs/tags/${plan.tag}^{commit}`) ?? peelCommitish(process.cwd(), `${sha}^{commit}`) ?? sha)
