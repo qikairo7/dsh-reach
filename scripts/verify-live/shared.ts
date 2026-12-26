@@ -120,18 +120,7 @@ const SYSTEM_ENV_KEYS = Object.freeze([
   'E2E_DSH_API_KEY',
   'NODE_V8_COVERAGE',
 ]);
-const POWERSHELL_ENV_KEYS = Object.freeze([
-  'SystemDrive',
-  'SystemRoot',
-  'windir',
-  'TEMP',
-  'TMP',
-  'USERPROFILE',
-  'APPDATA',
-  'LOCALAPPDATA',
-  'ProgramData',
-  'ProgramFiles',
-]);
+const POWERSHELL_ENV_KEYS = Object.freeze(['SystemDrive', 'SystemRoot', 'windir', 'TEMP', 'TMP']);
 
 export function elapsed(started: bigint): number {
   return Number((process.hrtime.bigint() - started) / 1_000_000n);
@@ -693,7 +682,7 @@ export async function processStartedAt(pid: unknown): Promise<string | undefined
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        `$ErrorActionPreference = 'Stop'; try { Import-Module "$PSHOME/Modules/CimCmdlets/CimCmdlets.psd1" -ErrorAction Stop; $process = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop; if ($null -eq $process) { exit 0 }; $process.CreationDate.ToUniversalTime().Ticks } catch { [Console]::Error.WriteLine("FullyQualifiedErrorId: " + $_.Exception.GetType().Name); exit 1 }`,
+        `$ErrorActionPreference = 'Stop'; try { $process = [System.Diagnostics.Process]::GetProcessById(${pid}) } catch [System.ArgumentException] { exit 0 }; try { $ticks = $process.StartTime.ToUniversalTime().Ticks; $ticks - ($ticks % 10) } finally { $process.Dispose() }`,
       ]
     : ['-p', String(pid), '-o', 'lstart='];
   const env = windows ? systemEnv(POWERSHELL_ENV_KEYS) : { ...systemEnv(), LC_ALL: 'C', LANG: 'C', TZ: 'UTC' };

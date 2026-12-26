@@ -152,11 +152,6 @@ test.describe(
         {
           env: {
             SystemRoot: process.env['SystemRoot'],
-            USERPROFILE: process.env['USERPROFILE'],
-            APPDATA: process.env['APPDATA'],
-            LOCALAPPDATA: process.env['LOCALAPPDATA'],
-            ProgramData: process.env['ProgramData'],
-            ProgramFiles: process.env['ProgramFiles'],
             TEMP: tmpdir(),
             TMP: tmpdir(),
             NODE_DEBUG: 'child_process',
@@ -207,6 +202,18 @@ test.describe(
         const startedAt = await processStartedAt(spawned.parent);
         expect(startedAt).toBeDefined();
         if (startedAt === undefined) throw new Error('process start time was not found');
+        const reference = spawnSync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `(Get-CimInstance Win32_Process -Filter 'ProcessId=${spawned.parent}' -ErrorAction Stop).CreationDate.ToUniversalTime().Ticks`,
+          ],
+          { encoding: 'utf8', windowsHide: true, timeout: 15_000 },
+        );
+        expect(reference.status).toBe(0);
+        expect(startedAt).toBe(reference.stdout.trim());
         const result = await stopProcess(spawned.parent, startedAt);
         expect(result.stopped).toBe(true);
         await waitGone(spawned.parent);
