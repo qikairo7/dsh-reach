@@ -1,6 +1,8 @@
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { expect, test } from 'e2e';
+import { Marked } from 'marked';
+import { getHeadingList, gfmHeadingId } from 'marked-gfm-heading-id';
 
 const root = resolve(import.meta.dirname, '..');
 const DOC_FILES = [
@@ -55,30 +57,16 @@ function localTargets(docFile: string, markdown: string): Array<{ raw: string; r
     .map((raw) => ({ raw, ...resolveLocalTarget(docFile, raw) }));
 }
 
-function githubHeadingSlug(heading: string): string {
-  let plain = '';
-  let insideTag = false;
-  for (const char of heading) {
-    if (char === '<') insideTag = true;
-    else if (char === '>') insideTag = false;
-    else if (!insideTag) plain += char;
-  }
-  return plain
-    .split('')
-    .filter((char) => !'`~!@#$%^&*()_+=[]{}<>\\|;:\'",.?/'.includes(char))
-    .join('')
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/gu, '-');
-}
-
 function headingSlugs(markdown: string): Set<string> {
   const slugs = new Set<string>();
-  const withoutFences = markdown.replace(/```[\s\S]*?```/gu, '');
-  for (const line of withoutFences.split(/\r?\n/u)) {
-    const match = line.match(/^#{1,6}\s+(.+?)\s*#*\s*$/u);
-    if (match?.[1]) slugs.add(githubHeadingSlug(match[1]));
-  }
+  new Marked(gfmHeadingId(), {
+    walkTokens(token) {
+      if (token.type !== 'html') return;
+      const anchor = /^<a name="([^"]+)">$/iu.exec(token.raw);
+      if (anchor) slugs.add(anchor[1]);
+    },
+  }).parse(markdown);
+  for (const heading of getHeadingList()) slugs.add(heading.id);
   return slugs;
 }
 
