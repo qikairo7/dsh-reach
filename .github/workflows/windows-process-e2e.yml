@@ -1,0 +1,84 @@
+name: windows-process-e2e
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/windows-process-e2e.yml'
+      - 'scripts/verify-live.ts'
+      - 'scripts/verify-live/**'
+      - 'tests/verify-live-process-cleanup.e2e.ts'
+      - 'scripts/check-standards.ts'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-process-e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-process-e2e:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
+        with:
+          version: 11.28.5
+          runtime: node@24.22.3
+          cache: true
+          install: false
+      - name: Install dependencies
+        timeout-minutes: 5
+        shell: bash
+        run: pnpm install --frozen-lockfile
+      - name: Record node process baseline
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $baseline = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | ForEach-Object {
+            "$($_.ProcessId):$($_.CreationDate.ToUniversalTime().Ticks)"
+          })
+          $baseline | ConvertTo-Json | Set-Content -Path (Join-Path $env:RUNNER_TEMP 'node-baseline.json') -Encoding utf8
+      - name: Run targeted Windows process E2E
+        timeout-minutes: 10
+        shell: bash
+        run: >-
+          node scripts/e2e-run.ts --target logic --no-coverage-gate --workers 1
+          tests/verify-live-process-cleanup.e2e.ts
+      - name: Report leaked node processes against baseline
+        if: always()
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $baselinePath = Join-Path $env:RUNNER_TEMP 'node-baseline.json'
+          $baseline = @()
+          if (Test-Path $baselinePath) {
+            $baseline = @(Get-Content $baselinePath -Raw | ConvertFrom-Json)
+          }
+          $known = [System.Collections.Generic.HashSet[string]]::new()
+          foreach ($entry in $baseline) { [void]$known.Add([string]$entry) }
+          $deadline = (Get-Date).AddSeconds(20)
+          do {
+            $current = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | ForEach-Object {
+              [pscustomobject]@{ Id = "$($_.ProcessId):$($_.CreationDate.ToUniversalTime().Ticks)"; Pid = $_.ProcessId }
+            })
+            $added = @($current | Where-Object { -not $known.Contains($_.Id) })
+            if ($added.Count -eq 0) {
+              Write-Host 'No new node.exe processes remain relative to baseline.'
+              exit 0
+            }
+            Start-Sleep -Milliseconds 500
+          } while ((Get-Date) -lt $deadline)
+          foreach ($entry in $added) {
+            Write-Host "Residual node.exe PID=$($entry.Pid)"
+          }
+          Write-Error "Detected $($added.Count) residual node.exe process(es) started during the targeted E2E run."

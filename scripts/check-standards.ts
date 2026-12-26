@@ -15,6 +15,7 @@ export const ALLOWED_WORKFLOWS: ReadonlySet<string> = new Set([
   'eval-llm.yml',
   'pr-review.yml',
   'wiki.yml',
+  'windows-process-e2e.yml',
 ]);
 
 const FORBIDDEN_TOP_LEVEL = new Set(['references', 'proofs', 'patches', 'lean-toolchain', 'e2e', 'pr-artifacts']);

@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,6 +12,15 @@ import { processStartedAt, runCapture, stopProcess } from '../scripts/verify-liv
 
 const windowsOnly = process.platform === 'win32';
 const VERIFY_SCRIPT = fileURLToPath(new URL('../scripts/verify-live.ts', import.meta.url));
+
+interface TreeIdentity {
+  parent: number;
+  descendant: number;
+}
+
+function isPid(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
 
 async function alive(pid: number): Promise<boolean> {
   const result = spawnSync(
@@ -31,44 +41,95 @@ async function waitGone(pid: number): Promise<void> {
   await expect.poll(() => alive(pid), { timeout: 15_000 }).toBe(false);
 }
 
-async function spawnTree(
-  root: string,
-  marker = join(root, `${process.pid}-${Date.now()}.pid`),
-  port?: number,
-): Promise<{ parent: number; descendant: number }> {
+function isTreeIdentity(value: unknown): value is TreeIdentity {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    'parent' in value &&
+    'descendant' in value &&
+    isPid(value.parent) &&
+    isPid(value.descendant)
+  );
+}
+
+function readTreeIdentity(marker: string): TreeIdentity | undefined {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(marker, 'utf8'));
+    return isTreeIdentity(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function cleanupTree(tree: Partial<TreeIdentity> | undefined, root: string): Promise<void> {
+  const candidates = [...new Set([tree?.descendant, tree?.parent].filter(isPid))];
+  const startedAt = new Map<number, string>();
+  for (const pid of candidates) {
+    const identity = await processStartedAt(pid).catch(() => undefined);
+    if (identity !== undefined) startedAt.set(pid, identity);
+  }
+  try {
+    await rm(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+    for (const pid of candidates) await waitGone(pid);
+  } catch (error) {
+    const failures: string[] = [];
+    for (const [pid, identity] of startedAt) {
+      const result = await stopProcess(pid, identity);
+      if (!result.stopped) failures.push(`${pid}: ${result.note}`);
+    }
+    if (failures.length > 0) throw new Error(`测试夹具清理失败：${failures.join('；')}`, { cause: error });
+    throw error;
+  }
+}
+
+function writeWrapper(root: string): string {
   const wrapper = join(root, 'wrapper.cjs');
   writeFileSync(
     wrapper,
     `const { spawn } = require('node:child_process');
-const { writeFileSync } = require('node:fs');
-const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
+const { existsSync, writeFileSync } = require('node:fs');
+const { dirname } = require('node:path');
+const dir = dirname(process.argv[2]);
+const childScript = "const fs = require('node:fs'); const dir = process.argv[1]; setInterval(() => { if (!fs.existsSync(dir)) process.exit(0); }, 100);";
+const child = spawn(process.execPath, ['-e', childScript, dir], { detached: true, stdio: 'ignore' });
 child.unref();
-writeFileSync(process.argv[2], String(child.pid));
+writeFileSync(process.argv[2], JSON.stringify({ parent: process.pid, descendant: child.pid }));
 if (process.argv[3]) require('node:http').createServer((_request, response) => response.end('ok')).listen(Number(process.argv[3]), '127.0.0.1');
-setInterval(() => {}, 1000);
+setInterval(() => { if (!existsSync(dir)) process.exit(0); }, 100);
 `,
   );
+  return wrapper;
+}
+
+async function spawnTree(root: string, marker = join(root, 'tree.json'), port?: number): Promise<TreeIdentity> {
+  const wrapper = writeWrapper(root);
   const child = spawn(process.execPath, [wrapper, marker, ...(port === undefined ? [] : [String(port)])], {
     stdio: 'ignore',
     windowsHide: true,
   });
+  const spawnedPid = child.pid;
+  let tracked: Partial<TreeIdentity> = spawnedPid === undefined ? {} : { parent: spawnedPid };
   child.unref();
-  if (child.pid === undefined) throw new Error('wrapper did not start');
-  let descendant: number | undefined;
-  await expect
-    .poll(
-      () => {
-        try {
-          descendant = Number(readFileSync(marker, 'utf8'));
-          return Number.isSafeInteger(descendant) && descendant > 0;
-        } catch {
-          return false;
-        }
-      },
-      { timeout: 15_000 },
-    )
-    .toBe(true);
-  return { parent: child.pid, descendant: descendant! };
+  try {
+    if (spawnedPid === undefined) throw new Error('wrapper did not start');
+    await expect
+      .poll(
+        () => {
+          const identity = readTreeIdentity(marker);
+          if (identity?.parent !== spawnedPid) return false;
+          tracked = identity;
+          return true;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+    const identity = readTreeIdentity(marker);
+    if (identity?.parent !== spawnedPid) throw new Error('wrapper marker did not match the spawned process');
+    return identity;
+  } catch (error) {
+    await cleanupTree(tracked, root);
+    throw error;
+  }
 }
 
 test.describe(
@@ -81,54 +142,58 @@ test.describe(
   () => {
     test('stopProcess refuses to kill a PID with a mismatched identity', async () => {
       const root = mkdtempSync(join(tmpdir(), 'verify-live-stop-identity-'));
-      const tree = await spawnTree(root);
+      let tree: TreeIdentity | undefined;
       try {
-        const result = await stopProcess(tree.parent, '0');
+        const spawned = await spawnTree(root);
+        tree = spawned;
+        const result = await stopProcess(spawned.parent, '0');
         expect(result.stopped).toBe(false);
-        expect(await alive(tree.parent)).toBe(true);
-        expect(await alive(tree.descendant)).toBe(true);
+        expect(await alive(spawned.parent)).toBe(true);
+        expect(await alive(spawned.descendant)).toBe(true);
       } finally {
-        spawnSync('taskkill.exe', ['/PID', String(tree.parent), '/T', '/F'], { windowsHide: true });
-        spawnSync('taskkill.exe', ['/PID', String(tree.descendant), '/T', '/F'], { windowsHide: true });
-        rmSync(root, { recursive: true, force: true });
+        await cleanupTree(tree, root);
       }
     });
 
     test('runCapture timeout terminates the command and its descendants', async () => {
       const root = mkdtempSync(join(tmpdir(), 'verify-live-process-tree-'));
-      const marker = join(root, 'captured.pid');
-      await spawnTree(root, marker);
+      const marker = join(root, 'captured.json');
+      let tree: TreeIdentity | undefined;
       try {
-        const result = await runCapture(process.execPath, [join(root, 'wrapper.cjs'), marker], {
-          cwd: root,
+        const wrapper = writeWrapper(root);
+        const result = await runCapture(process.execPath, [wrapper, marker], {
+          cwd: tmpdir(),
           env: process.env,
-          timeoutMs: 500,
+          timeoutMs: 2_000,
         });
-        const descendant = Number(readFileSync(marker, 'utf8'));
+        const captured = readTreeIdentity(marker);
+        tree = captured;
         expect(result.timedOut).toBe(true);
         expect(result.err).not.toContain('PROCESS_CLEANUP_TIMEOUT');
-        await waitGone(descendant);
+        expect(captured).toBeDefined();
+        if (captured === undefined) throw new Error('timeout wrapper did not write its process identity');
+        await waitGone(captured.parent);
+        await waitGone(captured.descendant);
       } finally {
-        const descendant = Number(readFileSync(marker, 'utf8'));
-        spawnSync('taskkill.exe', ['/PID', String(descendant), '/T', '/F'], { windowsHide: true });
-        rmSync(root, { recursive: true, force: true });
+        await cleanupTree(tree, root);
       }
     });
 
     test('stopProcess verifies disappearance through CIM and kills the whole process tree', async () => {
       const root = mkdtempSync(join(tmpdir(), 'verify-live-stop-tree-'));
-      const tree = await spawnTree(root);
+      let tree: TreeIdentity | undefined;
       try {
-        const startedAt = await processStartedAt(tree.parent);
+        const spawned = await spawnTree(root);
+        tree = spawned;
+        const startedAt = await processStartedAt(spawned.parent);
         expect(startedAt).toBeDefined();
-        const result = await stopProcess(tree.parent, startedAt!);
+        if (startedAt === undefined) throw new Error('process start time was not found');
+        const result = await stopProcess(spawned.parent, startedAt);
         expect(result.stopped).toBe(true);
-        await waitGone(tree.parent);
-        await waitGone(tree.descendant);
+        await waitGone(spawned.parent);
+        await waitGone(spawned.descendant);
       } finally {
-        spawnSync('taskkill.exe', ['/PID', String(tree.parent), '/T', '/F'], { windowsHide: true });
-        spawnSync('taskkill.exe', ['/PID', String(tree.descendant), '/T', '/F'], { windowsHide: true });
-        rmSync(root, { recursive: true, force: true });
+        await cleanupTree(tree, root);
       }
     });
 
@@ -141,12 +206,15 @@ test.describe(
       const profile = join(home, 'profiles', 'web');
       const port = 20_000 + (process.pid % 20_000);
       const sessionPath = join(artifact, 'session.json');
-      const tree = await spawnTree(root, join(root, 'teardown.pid'), port);
-      mkdirSync(run, { recursive: true });
+      let tree: TreeIdentity | undefined;
       try {
+        const spawned = await spawnTree(root, join(root, 'teardown.json'), port);
+        tree = spawned;
+        mkdirSync(run, { recursive: true });
         await expect.poll(() => portOpen(port), { timeout: 15_000 }).toBe(true);
-        const startedAt = await processStartedAt(tree.parent);
+        const startedAt = await processStartedAt(spawned.parent);
         expect(startedAt).toBeDefined();
+        if (startedAt === undefined) throw new Error('process start time was not found');
         writeFileSync(
           sessionPath,
           JSON.stringify({
@@ -155,7 +223,7 @@ test.describe(
             tempDir: run,
             homeDir: home,
             profileDir: profile,
-            pid: tree.parent,
+            pid: spawned.parent,
             pidStartedAt: startedAt,
             port,
           }),
@@ -167,15 +235,13 @@ test.describe(
         });
         expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
         expect(result.stdout).toContain('VERIFIED');
-        await waitGone(tree.parent);
-        await waitGone(tree.descendant);
+        await waitGone(spawned.parent);
+        await waitGone(spawned.descendant);
         expect(existsSync(run)).toBe(false);
         expect(existsSync(artifact)).toBe(false);
         await expect.poll(() => portOpen(port), { timeout: 15_000 }).toBe(false);
       } finally {
-        spawnSync('taskkill.exe', ['/PID', String(tree.parent), '/T', '/F'], { windowsHide: true });
-        spawnSync('taskkill.exe', ['/PID', String(tree.descendant), '/T', '/F'], { windowsHide: true });
-        rmSync(root, { recursive: true, force: true });
+        await cleanupTree(tree, root);
         rmSync(artifact, { recursive: true, force: true });
       }
     });
