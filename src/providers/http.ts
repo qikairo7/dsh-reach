@@ -73,6 +73,14 @@ function contentKind(type: string): 'html' | 'text' | undefined {
 
 const SPA_VISIBLE_TEXT_MIN_CHARS = 200;
 
+function truncateMarkdown(content: string, limit: number): string {
+  const prefix = content.slice(0, limit);
+  const boundary = prefix.lastIndexOf('](');
+  if (boundary < 0 || prefix.includes(')', boundary)) return prefix;
+  if (!content.startsWith('](https://', boundary) && !content.startsWith('](http://', boundary)) return prefix;
+  return prefix.slice(0, boundary).replace(/\[((?:\\.|[^[\]\\\n])*)$/u, '$1');
+}
+
 function looksLikeSpaShell(html: string, visible: string, minChars: number): boolean {
   if (visible.length >= SPA_VISIBLE_TEXT_MIN_CHARS) return false;
   if (html.length >= minChars && !/<script\b[^>]*>[^<]*[^\s<]/iu.test(html)) return false;
@@ -267,7 +275,7 @@ export class HttpFetchProvider {
     const convertOverlongHtml =
       kind === 'html' && !github && response.status >= 200 && response.status < 300 && text.length > settings.maxFetchChars;
     if (github || convertOverlongHtml) {
-      const content = htmlToMarkdown(text, current, convertOverlongHtml ? settings.maxFetchChars : undefined);
+      const content = htmlToMarkdown(text, current, settings.maxFetchChars);
       const truncated = content.length > settings.maxFetchChars;
       if (github || content.trim().length > 0) {
         return {
@@ -275,7 +283,7 @@ export class HttpFetchProvider {
           statusCode: response.status,
           body: {
             kind: 'text',
-            content: truncated ? content.slice(0, settings.maxFetchChars) : content,
+            content: truncated ? truncateMarkdown(content, settings.maxFetchChars) : content,
           },
           truncated,
         };
