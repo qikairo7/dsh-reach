@@ -16,9 +16,9 @@ export const ALLOWED_WORKFLOWS: ReadonlySet<string> = new Set([
   'pr-review.yml',
 ]);
 
-const FORBIDDEN_TOP_LEVEL = new Set(['docs', 'references', 'proofs', 'patches', 'lean-toolchain', 'e2e', 'pr-artifacts']);
+const FORBIDDEN_TOP_LEVEL = new Set(['references', 'proofs', 'patches', 'lean-toolchain', 'e2e', 'pr-artifacts']);
 
-const FORBIDDEN_PATH_PREFIXES = ['scripts/pr-artifacts/', 'scripts/helpers/', 'e2e/', 'docs/', 'references/', 'proofs/', 'patches/'];
+const FORBIDDEN_PATH_PREFIXES = ['scripts/pr-artifacts/', 'scripts/helpers/', 'e2e/', 'references/', 'proofs/', 'patches/'];
 
 const FORBIDDEN_PATHS = new Set([
   'config/tools.ts',

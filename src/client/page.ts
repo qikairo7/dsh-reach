@@ -1247,19 +1247,12 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     };
 
     const snapshot = draft.snapshot();
+    const pageProps = { 'data-page': 'settings', className: 'dshws-page', lang: t('languageTag') };
     if (snapshot.status === 'loading') {
-      return h(
-        'section',
-        { 'data-page': 'settings', className: 'dshws-page', 'aria-busy': true },
-        h('p', { className: 'dshws-page-note', role: 'status' }, t('loading')),
-      );
+      return h('section', { ...pageProps, 'aria-busy': true }, h('p', { className: 'dshws-page-note', role: 'status' }, t('loading')));
     }
     if (snapshot.status === 'unavailable') {
-      return h(
-        'section',
-        { 'data-page': 'settings', className: 'dshws-page' },
-        h('p', { className: 'dshws-page-note', role: 'status' }, t('unavailable')),
-      );
+      return h('section', pageProps, h('p', { className: 'dshws-page-note', role: 'status' }, t('unavailable')));
     }
     const shell = draft.shell();
     const SAVE_FAILURE_LABEL = {
@@ -1271,7 +1264,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
     const saveFailureText = () => t(SAVE_FAILURE_LABEL[draft.failureKind ?? 'refused']);
     return h(
       'section',
-      { 'data-page': 'settings', className: 'dshws-page' },
+      pageProps,
       h(UI.SettingsForm, {
         labels: {
           unavailable: t('unavailable'),

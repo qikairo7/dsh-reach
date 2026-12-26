@@ -26,20 +26,35 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
   'src/settings.ts',
   'src/credentials.ts',
   'src/keyring.ts',
+  'src/keyRotation.ts',
   'src/http.ts',
   'src/host.ts',
   'src/cloudPolicy.ts',
+  'src/attemptPolicy.ts',
   'src/freeBudget.ts',
   'src/trust.ts',
   'src/errors.ts',
   'src/roles.ts',
   'src/providerRunner.ts',
   'scripts/publish-release.ts',
+  'scripts/release-recovery.ts',
   'scripts/verify-published.ts',
   'scripts/release-notes.ts',
   'scripts/redaction-rules.ts',
   'scripts/green-zone.ts',
+  'scripts/pr-review/quality.ts',
+  'scripts/pr-review/calibrate.ts',
+  'scripts/topology.ts',
+  'scripts/forge-archive.ts',
+  'scripts/continuity.ts',
+  'scripts/pr-review/jev.ts',
+  'scripts/pr-review/merge-policy.ts',
+  'scripts/check-review-model.ts',
+  'scripts/pr-review/collect.ts',
   'scripts/check-standards.ts',
+  'scripts/check-readme.ts',
+  'scripts/config-reference.ts',
+  'scripts/check-tla.ts',
   'scripts/check-no-comments.ts',
   'scripts/check-coverage.ts',
   'scripts/check-build.ts',
@@ -51,7 +66,7 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
   'scripts/verify-live/shared.ts',
 ]);
 
-const RED_LINE_PREFIXES = ['.ael/', '.github/', 'config/', 'src/providers/', 'src/client/'];
+const RED_LINE_PREFIXES = ['.ael/', '.github/', 'config/', 'scripts/tla/', 'src/providers/', 'src/client/'];
 
 const RED_LINE_GLOBS: ReadonlyArray<RegExp> = [
   /(?:billing|quota|budget|price|pricing|payment|refund|invoice|billing)/iu,
@@ -82,7 +97,7 @@ export function classifyPullPaths(paths: readonly string[]): GreenZoneDecision {
   return {
     eligible: true,
     redLinePaths: [],
-    reason: `全部 ${normalized.length} 个变更文件均位于绿区，启用确定性检查全绿后的原生自动合并`,
+    reason: `全部 ${normalized.length} 个变更文件均位于绿区，必过检查和 Jev 审查通过后可自动合并`,
   };
 }
 

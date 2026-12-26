@@ -49,13 +49,13 @@ jobs:
           set -euo pipefail
           gh api "repos/$REPO/pulls/$PR_NUMBER" > /tmp/pr.json
           BASE_REF=$(node -e 'const p=require("/tmp/pr.json"); console.log(p.base.ref)');
-          gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --jq '.[].filename' | node -e 'let s=""; process.stdin.on("data", c => s += c); process.stdin.on("end", () => { require("fs").writeFileSync("/tmp/pr-files.json", JSON.stringify(s.split(/\r?\n/).filter(Boolean))); });'
+          gh api --paginate --slurp "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" | jq '[.[][] | .filename, .previous_filename // empty]' > /tmp/pr-files.json
           git fetch --no-tags --quiet origin "$BASE_REF"
           git show "origin/$BASE_REF:scripts/green-zone.ts" > scripts/green-zone.ts
           node scripts/green-zone.ts /tmp/pr-files.json --explain
 
   auto-merge:
-    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.pr_number != '') }}
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr_number != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -67,7 +67,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.base.ref || github.ref }}
+          ref: main
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Classify pull request risk zone
@@ -78,6 +79,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
         run: |
           set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
           gh api "repos/$REPO/pulls/$PR_NUMBER" > /tmp/pr.json
           PR_STATE=$(node -e 'const p=require("/tmp/pr.json"); console.log(p.state)');
           PR_DRAFT=$(node -e 'const p=require("/tmp/pr.json"); console.log(String(p.draft))');
@@ -89,20 +91,23 @@ jobs:
           echo "base_ref=$BASE_REF" >> "$GITHUB_OUTPUT"
           echo "head_repo=$HEAD_REPO" >> "$GITHUB_OUTPUT"
           echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-          gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --jq '.[].filename' | node -e 'let s=""; process.stdin.on("data", c => s += c); process.stdin.on("end", () => { require("fs").writeFileSync("/tmp/pr-files.json", JSON.stringify(s.split(/\r?\n/).filter(Boolean))); });'
-          git fetch --no-tags --quiet origin "$BASE_REF"
-          if git show "origin/$BASE_REF:scripts/green-zone.ts" > /tmp/base-green-zone.ts 2>/dev/null; then
-            cp /tmp/base-green-zone.ts scripts/green-zone.ts
-            echo "Using classifier from origin/$BASE_REF"
-          else
-            echo "Base branch does not yet have scripts/green-zone.ts; refusing auto-merge until cutover is on main."
-            echo "eligible=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          jq -e --arg repo "$REPO" --arg base "$(git rev-parse HEAD)" '.base.ref == "main" and .base.sha == $base and .head.repo.full_name == $repo and .state == "open" and .draft == false' /tmp/pr.json >/dev/null
+          git fetch --no-tags --quiet origin "$HEAD_SHA"
+          git diff --no-renames --name-only -z "HEAD...$HEAD_SHA" | jq -Rs 'split("\u0000") | map(select(length > 0))' > /tmp/pr-files.json
           node scripts/green-zone.ts /tmp/pr-files.json > /tmp/decision.json
           node -e 'const d = require("/tmp/decision.json"); console.log(d.reason); for (const p of d.redLinePaths) console.log("  red-line:", p); require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `eligible=${d.eligible}\n`);'
 
-      - name: Gate and squash merge green-zone PR
+      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
+        if: steps.classify.outputs.eligible == 'true'
+        with:
+          version: 11.28.5
+          runtime: node@24.22.3
+          install: false
+      - name: Install trusted review dependencies
+        if: steps.classify.outputs.eligible == 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Wait for checks on the reviewed commit
+        id: checks
         if: steps.classify.outputs.pr_state == 'open' && steps.classify.outputs.eligible == 'true' && steps.classify.outputs.pr_draft == 'false' && steps.classify.outputs.base_ref == 'main' && steps.classify.outputs.head_repo == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
@@ -127,8 +132,8 @@ jobs:
                 const list = runs.filter(pred).sort((a, b) => b.id - a.id);
                 return list[0];
               };
-              const check = latestBy(r => r.name === "check");
-              const agent = latestBy(r => r.name === "agent-e2e");
+              const check = latestBy(r => r.name === "check" && r.app?.id === 15368);
+              const agent = latestBy(r => r.name === "agent-e2e" && r.app?.id === 15368);
               const codeql = latestBy(r => (r.name === "CodeQL" && r.app && r.app.id === 57789) || (r.name === "Analyze (javascript-typescript)" && r.app && r.app.id === 15368));
               if (!check || !agent || !codeql) { console.log("pending"); process.exit(0); }
               if ([check, agent, codeql].some(r => r.status !== "completed")) { console.log("pending"); process.exit(0); }
@@ -141,7 +146,7 @@ jobs:
             fi
             if [ "$status" = "green" ]; then
               cq_id=$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --jq '[.check_runs[] | select((.name == "CodeQL" and .app.id == 57789) or (.name == "Analyze (javascript-typescript)" and .app.id == 15368))] | sort_by(.id) | last | .id')
-              annotations=$(gh api "repos/$REPO/check-runs/$cq_id/annotations?per_page=100" --jq '[.[] | select(.annotation_level == "failure" or .annotation_level == "warning")] | length')
+              annotations=$(gh api --paginate --slurp "repos/$REPO/check-runs/$cq_id/annotations?per_page=100" | jq '[.[][] | select(.annotation_level == "failure" or .annotation_level == "warning")] | length')
               if [ "$annotations" != "0" ]; then
                 echo "CodeQL annotations present on $HEAD_SHA ($annotations)"
                 exit 1
@@ -150,18 +155,7 @@ jobs:
               if [ "$merge_state" = "behind" ]; then
                 break
               fi
-              if ! merge_resp=$(gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/merge" -f merge_method=squash -f sha="$HEAD_SHA" 2>/tmp/merge-err.txt); then
-                cat /tmp/merge-err.txt
-                merge_state=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.mergeable_state')
-                if [ "$merge_state" = "behind" ]; then
-                  break
-                fi
-                exit 1
-              fi
-              merge_sha=$(printf '%s' "$merge_resp" | jq -r '.sha')
-              echo "Merged green-zone PR #$PR_NUMBER into main as $merge_sha; dispatching main gates"
-              gh workflow run check.yml --repo "$REPO" --ref main -f target_sha="$merge_sha"
-              gh workflow run e2e-agent.yml --repo "$REPO" --ref main -f target_sha="$merge_sha"
+              echo "ready=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             sleep 15
@@ -181,6 +175,35 @@ jobs:
             sleep 5
           done
           exit 0
+
+      - name: Jev quality review on trusted main
+        if: steps.checks.outputs.ready == 'true'
+        id: jev
+        env:
+          HEAD_SHA: ${{ steps.classify.outputs.head_sha }}
+          TYPESAFE_AI_API_KEY: ${{ secrets.TYPESAFE_AI_API_KEY }}
+        run: node scripts/pr-review/quality.ts gate "$(git rev-parse HEAD)" "$HEAD_SHA" "$RUNNER_TEMP/cleanup.patch"
+      - name: Upload reviewed cleanup
+        if: failure() && steps.jev.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cleanup-${{ steps.classify.outputs.head_sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cleanup.patch
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Recheck identities and squash merge
+        if: success() && steps.jev.outcome == 'success' && steps.checks.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          HEAD_SHA: ${{ steps.classify.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/pulls/$PR_NUMBER" | jq -e --arg repo "$REPO" --arg head "$HEAD_SHA" --arg base "$(git rev-parse HEAD)" '.state == "open" and .draft == false and .head.repo.full_name == $repo and .head.sha == $head and .base.ref == "main" and .base.sha == $base and .mergeable == true' >/dev/null
+          merge_sha=$(gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/merge" -f merge_method=squash -f sha="$HEAD_SHA" | jq -er 'select(.merged == true) | .sha')
+          gh workflow run check.yml --repo "$REPO" --ref main -f target_sha="$merge_sha"
+          gh workflow run e2e-agent.yml --repo "$REPO" --ref main -f target_sha="$merge_sha"
 
   main-gate:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.pr_number == '') }}
@@ -214,7 +237,7 @@ jobs:
               [ -z "$row" ] && continue
               sha=$(jq -r '.head_sha' <<<"$row")
               branch=$(jq -r '.head_branch' <<<"$row")
-              is_open=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%/*}:$branch&per_page=10" --jq --arg sha "$sha" '[.[] | select(.head.sha == $sha)] | length')
+              is_open=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%/*}:$branch&per_page=10" | jq --arg sha "$sha" '[.[] | select(.head.sha == $sha)] | length')
               if [ "$is_open" != "0" ]; then
                 id=$(jq -r '.id' <<<"$row")
                 echo "Approving trusted bot branch run $id for open PR branch $branch ($sha)"

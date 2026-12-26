@@ -1,3 +1,4 @@
+import { acceptQuotaObservation, quotaRemaining, sharedRemaining } from './quotaPolicy.ts';
 import { SETTINGS_SPEC } from './settings.ts';
 export interface ProviderUsageReading {
   readonly remaining: number;
@@ -113,13 +114,14 @@ export function recordQuotaObservation(observation: QuotaObservation): boolean {
   const key = bucketKey(observation.providerId, observation.bucket, observation.period, identity);
   const known = quotaBuckets.get(key);
   const floor = known?.observed ?? -1;
-  if (observation.observed < floor) return false;
+  if (!acceptQuotaObservation(observation.observed, floor)) return false;
+  const remaining = quotaRemaining(observation.remaining);
   quotaBuckets.set(key, {
     providerId: observation.providerId,
     identity,
     bucket: observation.bucket,
     period: observation.period,
-    remaining: Math.max(0, observation.remaining),
+    remaining,
     ...(observation.limit === undefined ? {} : { limit: observation.limit }),
     ...(observation.used === undefined ? {} : { used: observation.used }),
     at: observation.at,
@@ -127,11 +129,10 @@ export function recordQuotaObservation(observation: QuotaObservation): boolean {
     freeEligible: observation.freeEligible === true,
     ...(observation.reason === undefined ? {} : { reason: observation.reason }),
   });
-  const remaining = Math.max(0, observation.remaining);
   const ledgerKey = sharedLedgerKey(observation.providerId, observation.bucket, observation.period, identity);
   const ledger = sharedLedgers.get(ledgerKey);
   if (ledger === undefined) sharedLedgers.set(ledgerKey, { remaining });
-  else ledger.remaining = Math.min(ledger.remaining, remaining);
+  else ledger.remaining = sharedRemaining(ledger.remaining, remaining);
   return true;
 }
 export interface ZhihuQuotaWrite {
@@ -239,11 +240,11 @@ export function effectiveQuotaRemaining(providerId: string, bucket: string, peri
   if (reading === undefined) return undefined;
   const ledger = sharedLedgers.get(sharedLedgerKey(providerId, bucket, period, identity));
   if (ledger === undefined) return reading.remaining;
-  return Math.min(reading.remaining, ledger.remaining);
+  return sharedRemaining(reading.remaining, ledger.remaining);
 }
 export function recordQuotaReading(providerId: string, value: unknown, at: number, observed?: number): boolean {
   const floor = Math.max(cachedReadings.get(providerId)?.observed ?? -1, cacheWatermarks.get(providerId) ?? -1);
-  if (observed !== undefined && observed < floor) return false;
+  if (observed !== undefined && !acceptQuotaObservation(observed, floor)) return false;
   cachedReadings.set(providerId, { value, at, ...(observed === undefined ? {} : { observed }) });
   if (observed !== undefined) cacheWatermarks.set(providerId, observed);
   return true;

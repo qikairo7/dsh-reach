@@ -153,6 +153,7 @@ export function parsePullRequest(raw: unknown): PullRequestInfo {
     body: asString(r.body),
     headSha: assertSha(asString(head.sha), 'PR head sha'),
     baseSha: assertSha(asString(base.sha), 'PR base sha'),
+    changedFiles: asNumber(r.changed_files),
     baseRef: asString(base.ref),
     headRef: asString(head.ref),
     headRepo: asString(headRepo.full_name),
@@ -226,7 +227,15 @@ export function collectCommitsAndPatches(
     .filter(Boolean);
   const enriched = files.map((file) => {
     if (file.patch || (file.additions === 0 && file.deletions === 0)) return file;
-    const patch = git(['diff', `${pr.baseSha}...${pr.headSha}`, '--', file.filename]);
+    const patch = git([
+      '--literal-pathspecs',
+      'diff',
+      '--no-textconv',
+      '--no-ext-diff',
+      `${pr.baseSha}...${pr.headSha}`,
+      '--',
+      file.filename,
+    ]);
     return patch ? { ...file, patch } : file;
   });
   return { commits, files: enriched };
@@ -259,19 +268,19 @@ function listRuns(repo: string, query: string): ActionRun[] {
         status: asString(r.status),
         conclusion: asString(r.conclusion),
         htmlUrl: asString(r.html_url),
-        runAttempt: asNumber(r.run_attempt) || 1,
+        runAttempt: asNumber(r.run_attempt),
       }));
   } catch {
     return [];
   }
 }
 
-function findAgentArtifact(repo: string, runId: number): ArtifactInfo | null {
+function findAgentArtifact(repo: string, runId: number, attempt: number): ArtifactInfo | null {
   try {
     const res = asRecord(ghJson<unknown>(`repos/${repo}/actions/runs/${runId}/artifacts?per_page=100`));
     const found = asArray(res.artifacts)
       .map(asRecord)
-      .filter((a) => asString(a.name).startsWith('agent-e2e-') && a.expired !== true)
+      .filter((a) => asString(a.name) === `agent-e2e-${runId}-${attempt}` && a.expired !== true)
       .map((a) => ({ id: asNumber(a.id), sizeInBytes: asNumber(a.size_in_bytes) }))
       .sort((a, b) => b.id - a.id)[0];
     return found ?? null;
@@ -409,7 +418,7 @@ function buildSnapshot(label: string, run: ActionRun | null, repo: string, dir: 
     imagesDir: dir,
   };
   if (!run) return empty;
-  const artifact = findAgentArtifact(repo, run.id);
+  const artifact = findAgentArtifact(repo, run.id, run.runAttempt);
   if (!artifact) return { ...empty, note: note || '该运行未找到可用的 agent-e2e 产物（可能已过期）' };
   if (artifact.sizeInBytes !== undefined && artifact.sizeInBytes > 25 * 1024 * 1024) {
     return { ...empty, note: `产物包体积较大（${Math.round(artifact.sizeInBytes / 1048576)} MB），已跳过下载并展示当前可用快照` };
@@ -476,58 +485,29 @@ function buildSnapshot(label: string, run: ActionRun | null, repo: string, dir: 
   return { ...empty, summary, results, coverage, evidence, imagesDir: extractDir };
 }
 
-export function collectE2eSnapshots(repo: string, pr: PullRequestInfo): { head: E2eSnapshot; main: E2eSnapshot } {
-  const workRoot = join(process.env.RUNNER_TEMP || tmpdir(), `dsh-pr-review-e2e-${pr.number}-${Date.now()}`);
-  mkdirSync(workRoot, { recursive: true });
-  const headRuns = listRuns(repo, `head_sha=${pr.headSha}&per_page=10`);
-  const exactCompleted = headRuns.find((r) => r.status === 'completed');
-  let headNote = '';
-  if (!exactCompleted) {
-    headNote = `当前提交 ${pr.headSha.slice(0, 7)} 的 E2E 尚未完成或尚未触发，展示该 PR 分支最近一次可用的完成运行`;
+export function collectE2eSnapshots(repo: string, pr: PullRequestInfo, mergeBase: string): { head: E2eSnapshot; main: E2eSnapshot } {
+  const root = join(process.env.RUNNER_TEMP || tmpdir(), `dsh-pr-review-e2e-${pr.number}-${Date.now()}`);
+  function exact(label: string, sha: string) {
+    const run = listRuns(repo, `head_sha=${assertSha(sha, 'snapshot sha')}&per_page=10`).find((r) => r.headSha === sha);
+    if (!run || run.status !== 'completed' || run.runAttempt < 1)
+      return buildSnapshot(label, null, repo, join(root, label), `缺少提交 ${sha.slice(0, 7)} 的已完成 E2E 运行`);
+    return buildSnapshot(label, run, repo, join(root, label), '');
   }
-  let fallback: ActionRun | null = exactCompleted ?? null;
-  if (!fallback && pr.headRef) {
-    const branchRuns = listRuns(repo, `branch=${encodeURIComponent(pr.headRef)}&per_page=15`);
-    const branchCompleted = branchRuns.find((r) => r.status === 'completed' && r.headSha === pr.headSha);
-    fallback = branchCompleted ?? null;
-    if (!fallback) {
-      fallback = branchRuns.find((r) => r.status === 'completed') ?? null;
-    }
-    if (fallback) {
-      headNote = `当前提交 ${pr.headSha.slice(0, 7)} 的 E2E 尚未完成，以下展示本分支最近一次已完成提交 ${fallback ? fallback.headSha.slice(0, 7) : ''} 的快照`;
-    }
-  }
-  if (!fallback && pr.baseSha) {
-    const baseRuns = listRuns(repo, `head_sha=${pr.baseSha}&per_page=10`);
-    fallback = baseRuns.find((r) => r.status === 'completed') ?? null;
-    if (fallback) {
-      headNote = `当前提交 ${pr.headSha.slice(0, 7)} 的 E2E 尚未完成，以下暂展示基线提交 ${pr.baseSha.slice(0, 7)} 的快照`;
-    }
-  }
-  const head = buildSnapshot('head', fallback, repo, join(workRoot, 'head'), fallback ? headNote : '未找到当前 PR 可用的已完成 E2E 运行');
-  const mainRuns = listRuns(repo, 'branch=main&status=success&per_page=5');
-  let main: E2eSnapshot = {
-    label: 'main',
-    runId: null,
-    runAttempt: 1,
-    runUrl: '',
-    headSha: '',
-    createdAt: '',
-    note: 'main 基线产物不可用，展示当前行为快照',
-    summary: null,
-    results: [],
-    coverage: null,
-    evidence: [],
-    imagesDir: join(workRoot, 'main'),
-  };
-  for (const run of mainRuns.filter((r) => r.status === 'completed').slice(0, 3)) {
-    const candidate = buildSnapshot('main', run, repo, join(workRoot, 'main'), '');
-    if (candidate.summary || candidate.results.length > 0 || candidate.coverage) {
-      main = candidate;
-      break;
-    }
-  }
-  return { head, main };
+  return { head: exact('head', pr.headSha), main: exact('main', mergeBase) };
+}
+
+export function verifySnapshot(repo: string, snapshot: E2eSnapshot) {
+  if (!snapshot.runId) return;
+  const current = ghJson<{ id: number; head_sha: string; status: string; run_attempt: number }>(
+    `repos/${repo}/actions/runs/${snapshot.runId}`,
+  );
+  if (
+    current.id !== snapshot.runId ||
+    current.status !== 'completed' ||
+    current.head_sha !== snapshot.headSha ||
+    current.run_attempt !== snapshot.runAttempt
+  )
+    throw new Error('E2E evidence changed during review. Rerun the review.');
 }
 
 const HOT_EXACT = new Set(['package.json', 'pnpm-lock.yaml', 'scripts/check-standards.ts', 'config/coverage.ts', 'scripts/green-zone.ts']);

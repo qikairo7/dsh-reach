@@ -13,8 +13,11 @@ import {
   fetchPullRequest,
   ghJson,
   resolvePullRequestNumber,
+  verifySnapshot,
 } from './collect.ts';
-import { escapeHtml, shortSha } from './html.ts';
+import { escapeHtml } from './html.ts';
+import { reviewEvidence } from './evidence.ts';
+import { diagnoseRun } from './diagnose.ts';
 import { renderAll, renderSummary } from './render.ts';
 import type { RenderContext } from './model.ts';
 
@@ -168,13 +171,44 @@ async function main(): Promise<void> {
 
   const explicitPr = process.env.PR_NUMBER || process.env.WORKFLOW_RUN_PR_NUMBER;
   const prNumber = resolvePullRequestNumber(repo, explicitPr, process.env.HEAD_SHA);
-  let pr = fetchPullRequest(repo, prNumber);
+  const pr = fetchPullRequest(repo, prNumber);
   const headSha = pr.headSha;
+  if (process.env.TRIGGER_RUN_ID && process.env.HEAD_SHA !== headSha) throw new Error('Trigger head is stale.');
   const filesInitial = fetchPullFiles(repo, prNumber);
+  if (pr.changedFiles !== filesInitial.length || !filesInitial.length) throw new Error('Incomplete PR file list.');
   const { commits, files } = collectCommitsAndPatches(pr, filesInitial, repo);
-  const { head, main } = collectE2eSnapshots(repo, pr);
+  const paths = files.flatMap((f) => (f.previousFilename ? [f.previousFilename, f.filename] : [f.filename]));
+  paths.push(...(process.env.REVIEW_PATHS ?? '').split(/\r?\n/u).filter(Boolean));
+  const evidence = reviewEvidence(pr.baseSha, headSha, paths);
+  const { head, main } = collectE2eSnapshots(repo, pr, evidence.mergeBase);
+  if (
+    process.env.TRIGGER_RUN_ID &&
+    (head.runId !== Number(process.env.TRIGGER_RUN_ID) || head.runAttempt !== Number(process.env.TRIGGER_ATTEMPT))
+  )
+    throw new Error('E2E trigger no longer current.');
   const collision = collectCollision(repo, pr, files);
   const checks = collectCheckRuns(repo, headSha);
+  const failures = new Set<number>();
+  for (const check of checks) {
+    if (check.status !== 'completed' || !['failure', 'timed_out'].includes(check.conclusion)) continue;
+    const id = check.url.match(/\/actions\/runs\/(\d+)(?:\/|$)/u)?.[1];
+    if (id && check.url.startsWith(`https://github.com/${repo}/actions/runs/`)) failures.add(Number(id));
+  }
+  function verifyReview() {
+    const current = fetchPullRequest(repo, prNumber);
+    if (
+      current.state !== pr.state ||
+      current.headRepo !== pr.headRepo ||
+      current.headRef !== pr.headRef ||
+      current.headSha !== headSha ||
+      current.baseSha !== pr.baseSha ||
+      current.changedFiles !== pr.changedFiles ||
+      current.baseRef !== pr.baseRef
+    )
+      throw new Error('PR changed during review.');
+    verifySnapshot(repo, head);
+    verifySnapshot(repo, main);
+  }
 
   const serverUrl = process.env.GITHUB_SERVER_URL || 'https://github.com';
   const runId = process.env.GITHUB_RUN_ID || '';
@@ -193,6 +227,7 @@ async function main(): Promise<void> {
     runUrl,
   };
   const cards = renderAll(baseCtx);
+  verifyReview();
   const links: Record<string, string> = {};
   links.visual = await publishCard(
     repo,
@@ -229,22 +264,41 @@ async function main(): Promise<void> {
     dryRun,
   );
 
-  const summary = renderSummary(baseCtx, collision, links);
-  await publishCard(repo, prNumber, headSha, 'Review Summary', 'generic', summary, outDir, 'review-summary.md', dryRun);
-
-  const latest = fetchPullRequest(repo, prNumber);
-  if (latest.headSha !== headSha) {
-    console.log(
-      `PR head advanced from ${shortSha(headSha)} to ${shortSha(latest.headSha)} during rendering; skipping stale comment update.`,
-    );
-    return;
+  const diagnosis: string[] = [];
+  for (const id of Array.from(failures).slice(0, 3)) {
+    try {
+      diagnosis.push(...diagnoseRun(repo, id, headSha));
+    } catch {
+      diagnosis.push(`运行 #${id} 的诊断证据不可用，需核对运行状态与读取权限。`);
+    }
   }
-  pr = latest;
+  if (failures.size > 3) diagnosis.push('其余失败运行未展开。');
+  const notes = [
+    `merge-base ${evidence.mergeBase} → head ${headSha}`,
+    ...[main, head].map(
+      (s) =>
+        `${s === main ? '合并基点' : '当前提交'} · ${s.runId ? `run ${s.runId} / attempt ${s.runAttempt}` : '无运行'}${s.summary ? '' : ' · 缺少匹配的 E2E 产物'}`,
+    ),
+    ...evidence.lines,
+    ...diagnosis,
+  ];
+  const summary = [
+    renderSummary(baseCtx, collision, links),
+    '',
+    '## 审查证据',
+    '',
+    ...notes.map((line) => '    ' + line.replace(/[\r\n]/gu, ' ')),
+  ].join('\n');
+  verifyReview();
+  writeFileSync(join(outDir, 'review-evidence.json'), JSON.stringify({ schemaVersion: 1, scope: evidence.scope }, null, 2) + '\n');
+  links.summary = await publishCard(repo, prNumber, headSha, 'Review Summary', 'generic', summary, outDir, 'review-summary.md', dryRun);
+
   if (dryRun) {
     console.log(`[dry-run] summary preview (${summary.length} chars) saved to ${join(outDir, 'review-summary.md')}`);
     return;
   }
   const cardList = [
+    ['Review Summary', links.summary],
     ['Visual Diff', links.visual],
     ['Behavior Diff', links.behavior],
     ['Code Tour', links.tour],
@@ -262,8 +316,9 @@ async function main(): Promise<void> {
     '',
     `- ${escapeHtml(e2eLine)}${head.coverage ? `，行覆盖率 ${head.coverage.lines.pct}%` : ''}`,
     `- 冲突检测：${collisionLine}`,
-    `- 变更规模：${files.length} 个文件，红线文件 ${files.filter((f) => isRedLinePath(f.filename)).length} 个`,
+    `- 变更规模：${files.length} 个文件，红线文件 ${files.filter((f) => isRedLinePath(f.filename) || (f.previousFilename && isRedLinePath(f.previousFilename))).length} 个`,
   ].join('\n');
+  verifyReview();
   await upsertStickyComment(repo, prNumber, headSha, commentBody, runUrl);
 }
 

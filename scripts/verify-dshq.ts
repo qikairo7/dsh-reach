@@ -152,7 +152,7 @@ async function main(): Promise<void> {
 
     const unpackDir = join(scratch, 'unpacked');
     mkdirSync(unpackDir, { recursive: true });
-    const untar = runCaptured('tar', ['-xzf', tarball, '-C', unpackDir], ROOT, isolatedEnv(scratch));
+    const untar = runCaptured('tar', ['-xzf', 'pack/' + tarballs[0], '-C', 'unpacked'], scratch, isolatedEnv(scratch));
     if (untar.status !== 0) throw new Error(`tar 解包失败：${untar.stderr.slice(-400)}`);
     const packageDir = join(unpackDir, 'package');
     if (!existsSync(join(packageDir, 'dist', 'index.js'))) throw new Error('tarball 缺少 dist/index.js');

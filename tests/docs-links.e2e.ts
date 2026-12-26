@@ -1,9 +1,17 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { expect, test } from 'e2e';
 
 const root = resolve(import.meta.dirname, '..');
-const DOC_FILES = ['README.md', 'README.en.md', 'CONTRIBUTING.md', '.github/SECURITY.md', 'AGENTS.md'] as const;
+const DOC_FILES = [
+  'README.md',
+  'README.en.md',
+  'CONTRIBUTING.md',
+  '.github/SECURITY.md',
+  '.github/PULL_REQUEST_TEMPLATE.md',
+  'AGENTS.md',
+  ...globSync('docs/**/*.md', { cwd: root }),
+];
 
 function extractLinkTargets(markdown: string): string[] {
   const targets: string[] = [];
@@ -110,7 +118,7 @@ test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs
         }
       }
     }
-    expect(checked, '五份文档合计应至少检查到一个本地相对链接').toBeGreaterThan(0);
+    expect(checked, '文档中应至少有一个本地相对链接').toBeGreaterThan(0);
     expect(problems, problems.length > 0 ? problems.join('\n') : `已检查 ${checked} 个本地链接目标`).toEqual([]);
     const zh = readFileSync(resolve(root, 'README.md'), 'utf8');
     const en = readFileSync(resolve(root, 'README.en.md'), 'utf8');
@@ -144,12 +152,19 @@ test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs
     }
   });
 
-  test('文档不含 docs/requirements 与 ./docs/ 旧死链', { tags: ['smoke'] }, () => {
-    for (const docFile of DOC_FILES) {
-      const markdown = readFileSync(resolve(root, docFile), 'utf8');
-      expect(markdown.includes('docs/requirements'), `${docFile} 仍包含旧死链 docs/requirements`).toBe(false);
+  test('双语 README 和贡献指南能直接打开对应的配置参考', { tags: ['smoke'] }, () => {
+    for (const [file, reference] of [
+      ['README.md', 'docs/configuration.md'],
+      ['README.en.md', 'docs/configuration.en.md'],
+      ['CONTRIBUTING.md', 'docs/configuration.md'],
+      ['docs/configuration.md', 'docs/configuration.en.md'],
+      ['docs/configuration.en.md', 'docs/configuration.md'],
+    ]) {
+      const targets = localTargets(file, readFileSync(resolve(root, file), 'utf8'));
+      expect(
+        targets.map((item) => item.repoPath),
+        file,
+      ).toContain(reference);
     }
-    const contributing = readFileSync(resolve(root, 'CONTRIBUTING.md'), 'utf8');
-    expect(contributing.includes('./docs/'), 'CONTRIBUTING.md 包含 ./docs/ 死链').toBe(false);
   });
 });

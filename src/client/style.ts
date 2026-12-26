@@ -7,6 +7,7 @@ export const SETTINGS_STYLE = `
   --dshws-space-group: 16px;
   --dshws-space-section: 24px;
   --dshws-space-wide: 32px;
+  --dshws-measure: 65ch;
   box-sizing: border-box;
   width: 100%;
   max-width: 880px;
@@ -14,10 +15,16 @@ export const SETTINGS_STYLE = `
   margin-inline: auto;
   container-type: inline-size;
   color: var(--dsw-alias-label-primary);
-  font-family: inherit;
+  font-family: Inter, "Geist", system-ui, "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
   font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
+  font-weight: 400;
+  line-height: 1.55;
+  text-autospace: normal;
+  line-break: strict;
+}
+
+.dshws-page:lang(zh) {
+  --dshws-measure: 40ic;
 }
 
 .dshws-page *,
@@ -27,25 +34,20 @@ export const SETTINGS_STYLE = `
   font-family: inherit;
 }
 
-.dshws-page :is(
-    button:not(.dshws-global-advanced-toggle),
-    input,
-    textarea,
-    select,
-    label,
-    p,
-    span,
-    small,
-    strong,
-    [role='tab'],
-    [role='menuitem'],
-    [role='region'],
-    [role='tooltip'],
-    [data-tone]
-  ) {
+.dshws-page :where(button, input, textarea, select, [role='tab'], [role='menuitem']) {
   font-size: 14px;
+  line-height: 1.45;
+}
+
+.dshws-page :where(button, [role='tab'], [role='menuitem']) {
   font-weight: 500;
-  line-height: 20px;
+}
+
+.dshws-page :where(code, input[type='url'], input[type='number'], [data-field$='ApiKeyEnv'] input) {
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 13px;
+  text-autospace: no-autospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .dshws-primary {
@@ -64,10 +66,6 @@ export const SETTINGS_STYLE = `
   gap: var(--dshws-space-item) var(--dshws-space-section);
   min-width: 0;
   padding: var(--dshws-space-row) 0;
-}
-
-.dshws-primary-field + .dshws-primary-field {
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .dshws-primary-copy,
@@ -93,7 +91,23 @@ export const SETTINGS_STYLE = `
 .dshws-field-label {
   min-width: 0;
   color: var(--dsw-alias-label-primary);
-  text-wrap: pretty;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.dshws-primary .dshws-field-label {
+  font-size: 15px;
+}
+
+.dshws-page :is(.dshws-primary-note, .dshws-field-note, .dshws-service-hint, .dshws-service-description, .dshws-page-note) {
+  max-inline-size: var(--dshws-measure);
+  font-size: 14px;
+  line-height: 1.6;
+  font-weight: 400;
+  overflow-wrap: anywhere;
 }
 
 .dshws-primary-note,
@@ -170,11 +184,12 @@ export const SETTINGS_STYLE = `
   outline-offset: 1px;
 }
 
-.dshws-section-title {
+.dshws-section-title,
+.dshws-detail-title {
   margin: 0;
-  font: inherit;
   font-size: 16px;
-  line-height: 24px;
+  font-weight: 600;
+  line-height: 1.4;
   color: var(--dsw-alias-label-primary);
   text-wrap: balance;
 }
@@ -191,6 +206,16 @@ export const SETTINGS_STYLE = `
   display: flex;
   align-items: baseline;
   gap: var(--dshws-space-item);
+}
+
+.dshws-services-count,
+.dshws-service-row-status,
+.dshws-detail-keyless,
+.dshws-action-status,
+.dshws-credential-state {
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 400;
 }
 
 .dshws-services-count {
@@ -282,6 +307,7 @@ export const SETTINGS_STYLE = `
 
 .dshws-service-name {
   min-width: 0;
+  font-weight: 500;
   color: var(--dsw-alias-label-secondary);
   overflow-wrap: anywhere;
   transition: color 120ms var(--ds-ease-in-out, ease);
@@ -289,6 +315,7 @@ export const SETTINGS_STYLE = `
 
 .dshws-service-row-selected .dshws-service-name {
   color: var(--dsw-alias-label-primary);
+  font-weight: 600;
 }
 
 .dshws-service-nameblock {
@@ -482,22 +509,12 @@ export const SETTINGS_STYLE = `
   gap: var(--dshws-space-item);
 }
 
-.dshws-detail-title {
-  margin: 0;
-  font: inherit;
-  font-size: 16px;
-  line-height: 24px;
-  color: var(--dsw-alias-label-primary);
-  text-wrap: balance;
-}
-
 .dshws-detail-keyless {
   font-variant-numeric: tabular-nums;
 }
 
 .dshws-service-description {
-  max-width: 68ch;
-  margin: var(--dshws-space-item) 0;
+  margin: var(--dshws-space-tight) 0 var(--dshws-space-row);
 }
 
 .dshws-service-hint {
@@ -515,15 +532,6 @@ export const SETTINGS_STYLE = `
   gap: var(--dshws-space-item) var(--dshws-space-section);
   min-width: 0;
   padding: var(--dshws-space-row) 0;
-}
-
-.dshws-field-row + .dshws-field-row,
-.dshws-value-field + .dshws-value-field,
-.dshws-field-stack + .dshws-field-stack,
-.dshws-advanced-panel > [data-field] + [data-field],
-.dshws-advanced-group > [data-field] + [data-field],
-.dshws-subgroup-inner > [data-field] + [data-field] {
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .dshws-field-control {
@@ -647,7 +655,6 @@ export const SETTINGS_STYLE = `
   flex-wrap: wrap;
   gap: var(--dshws-space-item) var(--dshws-space-group);
   padding: var(--dshws-space-row) 0;
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .dshws-action {
@@ -671,7 +678,6 @@ export const SETTINGS_STYLE = `
   flex-direction: column;
   gap: var(--dshws-space-tight);
   padding: var(--dshws-space-row) 0;
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .dshws-key-slot {
@@ -695,7 +701,6 @@ export const SETTINGS_STYLE = `
 
 .dshws-service-advanced {
   margin-top: var(--dshws-space-row);
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .dshws-subtle-toggle,
@@ -723,7 +728,9 @@ export const SETTINGS_STYLE = `
 .dshws-global-advanced-toggle {
   color: var(--dsw-alias-label-primary);
   font-size: 16px;
-  line-height: 24px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-wrap: balance;
 }
 
 .dshws-advanced {
@@ -750,12 +757,14 @@ export const SETTINGS_STYLE = `
 
 .dshws-advanced-group {
   min-width: 0;
-  margin-top: var(--dshws-space-row);
+  margin-top: var(--dshws-space-section);
 }
 
 .dshws-advanced-group-title {
-  margin: 0 0 var(--dshws-space-item);
-  font: inherit;
+  margin: 0 0 var(--dshws-space-tight);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
   color: var(--dsw-alias-label-primary);
   text-wrap: balance;
 }
@@ -979,10 +988,7 @@ export const SETTINGS_STYLE = `
     border: 0.5px solid CanvasText;
   }
 
-  .dshws-detail,
-  .dshws-service-advanced,
-  .dshws-actions,
-  .dshws-credential-block {
+  .dshws-detail {
     border-color: CanvasText;
   }
 

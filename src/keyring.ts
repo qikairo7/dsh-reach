@@ -1,8 +1,8 @@
 import type { AsyncLocalStorage } from 'node:async_hooks';
 import type { Clock } from './deadline.ts';
 import { classifyFailure, webError } from './errors.ts';
+import { canClearRestOnSuccess, isKeyAvailable, restDurationMs, shouldRotateFailure } from './keyRotation.ts';
 const KEYED_METHODS = new Set(['search', 'fetch', 'searchWithDomains']);
-const MAX_REST_MS = 30 * 60_000;
 export const ENTER_KEY_SLOT: unique symbol = Symbol('dsh-reach.enter-key-slot');
 export type KeyPreflightSkipReason = 'paused' | 'unconfirmed';
 export type KeyPreflightSkipObserver = (reason: KeyPreflightSkipReason) => void;
@@ -41,25 +41,21 @@ interface KeyedProvider {
   [member: string]: KeyedCall;
 }
 export function shouldRotateKey(error: unknown): boolean {
-  const failureClass = classifyFailure(error);
-  return failureClass === 'quota' || failureClass === 'auth';
+  return shouldRotateFailure(classifyFailure(error));
 }
 function restMilliseconds(error: unknown): number {
   const failure = error !== null && typeof error === 'object' ? error : {};
   const cause = 'cause' in failure && failure.cause !== null && typeof failure.cause === 'object' ? failure.cause : {};
   const retryAfterMs =
     ('retryAfterMs' in failure ? failure.retryAfterMs : undefined) ?? ('retryAfterMs' in cause ? cause.retryAfterMs : undefined);
-  if (typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
-    return Math.min(retryAfterMs, MAX_REST_MS);
-  }
   const status = ('status' in failure ? failure.status : undefined) ?? ('status' in cause ? cause.status : undefined);
-  if (status === 429) return 30_000;
-  if (status === 402) return 20 * 60_000;
-  if (status === undefined) {
-    const code = ('code' in failure ? failure.code : undefined) ?? ('code' in cause ? cause.code : undefined);
-    if (code === 'WEB_RATE_LIMITED') return 30_000;
-  }
-  return MAX_REST_MS;
+  const code =
+    status === undefined ? (('code' in failure ? failure.code : undefined) ?? ('code' in cause ? cause.code : undefined)) : undefined;
+  return restDurationMs(
+    typeof retryAfterMs === 'number' ? retryAfterMs : 0,
+    typeof status === 'number' ? status : 0,
+    typeof code === 'string' ? code : '',
+  );
 }
 function keyCandidates(values: readonly (string | ResolvedKey)[]): ResolvedKey[] {
   const seen = new Set<string>();
@@ -110,7 +106,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
     const candidates = keyCandidates(await resolveKeys());
     if (candidates.length === 0) return provider[method](...args);
     const now = clock();
-    const readyCandidates = candidates.filter(({ key }) => (restingUntil.get(key)?.until ?? 0) <= now);
+    const readyCandidates = candidates.filter(({ key }) => isKeyAvailable(restingUntil.get(key)?.until ?? 0, now));
     if (readyCandidates.length === 0) {
       let lastRestingError: unknown;
       for (const { key } of candidates) {
@@ -145,7 +141,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
         attempted = true;
         const result = await instanceFor(key)[method](...args);
         const resting = restingUntil.get(key);
-        if (resting === undefined || resting.stamp <= startedStamp) restingUntil.delete(key);
+        if (resting === undefined || canClearRestOnSuccess(resting.stamp, startedStamp)) restingUntil.delete(key);
         answer.slot = slot;
         preflight?.commit(preflight.token);
         return result;

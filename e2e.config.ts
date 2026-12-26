@@ -1,5 +1,5 @@
 import { decisionFilter } from '@e2e-dev/decision';
-import { typeSafeAi } from '@ai-sdk/typesafe-ai';
+import { jevModel } from './config/jev.ts';
 import { htmlReporter } from '@e2e-dev/html-reporter';
 import { web } from '@e2e-dev/web';
 import type { E2EConfig, TestFilter } from 'e2e';
@@ -7,7 +7,7 @@ import type { E2EConfig, TestFilter } from 'e2e';
 function decisionFilters(): TestFilter[] {
   const apiKey = process.env.TYPESAFE_AI_API_KEY?.trim();
   if (!apiKey) return [];
-  const inner = decisionFilter({ model: typeSafeAi.decisionModel('jev-latest') });
+  const inner = decisionFilter({ model: jevModel });
   return [
     {
       name: inner.name,

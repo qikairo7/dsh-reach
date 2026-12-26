@@ -90,7 +90,7 @@ function renderPatch(patch: string, maxLines: number): string {
 
 export function renderTour(ctx: RenderContext): string {
   const { pr, files, isRedLinePath } = ctx;
-  const redCount = files.filter((f) => isRedLinePath(f.filename)).length;
+  const redCount = files.filter((f) => isRedLinePath(f.filename) || (f.previousFilename && isRedLinePath(f.previousFilename))).length;
   const groups = new Map<string, { chapter: Chapter | { title: string; note: string }; items: FileChange[] }>();
   for (const chapter of CHAPTERS) groups.set(chapter.title, { chapter, items: [] });
   groups.set('其他文件', { chapter: { title: '其他文件', note: '未归入上述模块的文件变更' }, items: [] });
@@ -106,7 +106,7 @@ export function renderTour(ctx: RenderContext): string {
     const plus = items.reduce((a, f) => a + f.additions, 0);
     const minus = items.reduce((a, f) => a + f.deletions, 0);
     const blocks = items.map((f) => {
-      const red = isRedLinePath(f.filename);
+      const red = isRedLinePath(f.filename) || (f.previousFilename && isRedLinePath(f.previousFilename));
       const badge = red ? '<span class="pill red">红线</span>' : '<span class="pill green">绿区</span>';
       const statusLabel = { added: '新增', modified: '修改', removed: '删除', renamed: '重命名' }[f.status] ?? f.status;
       const perFileLines = budget < 240_000 ? 25 : budget < 450_000 ? 45 : 90;
@@ -143,21 +143,26 @@ function coverageRow(label: string, head?: { pct: number }, main?: { pct: number
 }
 
 function transitionRows(head: E2eSnapshot, main: E2eSnapshot): string {
-  const mainMap = new Map(main.results.filter((r) => r.selected).map((r) => [r.key, r]));
-  const headMap = new Map(head.results.filter((r) => r.selected).map((r) => [r.key, r]));
+  const executed = (snapshot: E2eSnapshot) =>
+    new Map(
+      snapshot.results
+        .filter((r) => r.selected && (r.status === 'passed' || r.status === 'failed'))
+        .map((r) => [`${r.target} · ${r.key}`, r]),
+    );
+  const mainMap = executed(main);
+  const headMap = executed(head);
+  if (!mainMap.size || !headMap.size)
+    return '<section class="card"><p class="muted">缺少实际执行的用例结果，无法比较两个提交。</p></section>';
   const added: string[] = [];
   const fixed: string[] = [];
   const regressed: string[] = [];
   const removed: string[] = [];
-  const durations: Array<{ key: string; from: number; to: number; diff: number }> = [];
   for (const [key, h] of headMap) {
     const m = mainMap.get(key);
     if (!m) added.push(key);
     else {
-      if (m.status !== 'passed' && h.status === 'passed') fixed.push(key);
-      if (m.status === 'passed' && h.status !== 'passed' && h.status !== 'skipped') regressed.push(key);
-      if (h.durationMs > 0 && m.durationMs > 0)
-        durations.push({ key, from: m.durationMs, to: h.durationMs, diff: Math.abs(h.durationMs - m.durationMs) });
+      if (m.status === 'failed' && h.status === 'passed') fixed.push(key);
+      if (m.status === 'passed' && h.status === 'failed') regressed.push(key);
     }
   }
   for (const key of mainMap.keys()) if (!headMap.has(key)) removed.push(key);
@@ -176,9 +181,7 @@ function transitionRows(head: E2eSnapshot, main: E2eSnapshot): string {
   ];
   const combined = parts.filter(Boolean).join('');
   if (combined) return combined;
-  if (main.results.length === 0)
-    return `<section class="card"><p class="muted">基线 E2E 详情不可用，无法逐项对比状态迁移；当前提交已执行的用例清单见下方。</p></section>`;
-  return `<section class="card"><p class="ok">共同执行的用例结论一致，未检测到外部行为回归或状态迁移。</p></section>`;
+  return `<section class="card"><p>两个提交中同名、同目标的已执行用例状态一致。用例名称相同无法证明输入相同。</p></section>`;
 }
 
 export function renderBehavior(ctx: RenderContext): string {
@@ -248,11 +251,13 @@ export function renderBehavior(ctx: RenderContext): string {
     : runtimeFiles.length > 0
       ? `<section class="card"><h2>测试覆盖提示</h2><p class="ok">运行时改动均有同名测试文件变更；覆盖是否充分仍需查看行为断言。</p></section>`
       : `<section class="card"><h2>测试覆盖提示</h2><p class="muted">本 PR 没有运行时源码改动。</p></section>`;
-  const mainDurations = new Map(main.results.map((result) => [result.key, result.durationMs]));
+  const mainDurations = new Map(
+    main.results.filter((r) => r.selected && r.status === 'passed').map((r) => [`${r.target} · ${r.key}`, r.durationMs]),
+  );
   const perfRows = head.results
-    .filter((result) => result.status === 'passed' && mainDurations.has(result.key))
+    .filter((result) => result.selected && result.status === 'passed')
     .map((result) => {
-      const baseline = mainDurations.get(result.key) ?? 0;
+      const baseline = mainDurations.get(`${result.target} · ${result.key}`) ?? 0;
       const delta = result.durationMs - baseline;
       const ratio = baseline > 0 ? delta / baseline : 0;
       return { result, baseline, delta, ratio };
@@ -261,7 +266,7 @@ export function renderBehavior(ctx: RenderContext): string {
     .sort((left, right) => right.delta - left.delta)
     .slice(0, 12);
   const perfHtml = perfRows.length
-    ? `<div class="table-wrap"><table><thead><tr><th>用例</th><th>main 基线</th><th>当前 PR</th><th>增加</th></tr></thead><tbody>${perfRows
+    ? `<div class="table-wrap"><table><thead><tr><th>用例</th><th>合并基点</th><th>当前 PR</th><th>增加</th></tr></thead><tbody>${perfRows
         .map(
           (row) =>
             `<tr><td>${escapeHtml(row.result.key)}</td><td>${escapeHtml(formatMs(row.baseline))}</td><td>${escapeHtml(formatMs(row.result.durationMs))}</td><td><span class="pill amber">+${escapeHtml(formatMs(row.delta))} · +${Math.round(row.ratio * 100)}%</span></td></tr>`,
@@ -274,12 +279,12 @@ export function renderBehavior(ctx: RenderContext): string {
     cardHeader(
       'Behavior Diff',
       '外部行为与覆盖率对比',
-      '对比本 PR 与 main 基线的公开行为 E2E 结果、覆盖率与工具运行证据，只读外部可观察产物。',
+      '对比本 PR 与 合并基点的公开行为 E2E 结果、覆盖率与工具运行证据，只读外部可观察产物。',
       `<span class="pill ${hs && hs.failed === 0 ? 'green' : hs ? 'red' : 'amber'}">${hs ? `${hs.passed}/${hs.executed} 通过` : 'E2E 结果待生成'}</span>`,
     ),
     `<section class="card stack"><div class="row between"><h2>E2E 运行对比</h2><div class="row">${runLink(head, '当前')} ${runLink(main, '基线')}</div></div>`,
     `<p class="muted">${escapeHtml(head.note)}</p>`,
-    `<div class="table-wrap"><table><thead><tr><th>指标</th><th>当前 PR</th><th>main 基线</th><th>变化</th></tr></thead><tbody>`,
+    `<div class="table-wrap"><table><thead><tr><th>指标</th><th>当前 PR</th><th>合并基点</th><th>变化</th></tr></thead><tbody>`,
     `<tr><td>通过 / 执行</td><td><strong>${hs ? `${hs.passed} / ${hs.executed}` : '—'}</strong></td><td>${ms ? `${ms.passed} / ${ms.executed}` : '—'}</td><td>${ms && hs ? deltaText(headPassDelta, 0, ' 项') : '<span class="muted">—</span>'}</td></tr>`,
     `<tr><td>失败用例</td><td>${hs ? statusPill(hs.failed === 0 ? 'passed' : 'failed') + ` ${hs.failed}` : '—'}</td><td>${ms ? `${ms.failed}` : '—'}</td><td>${hs && ms ? deltaText(hs.failed - ms.failed, 0, ' 项') : '—'}</td></tr>`,
     coverageRow('行覆盖率', hc?.lines, mc?.lines),
@@ -373,10 +378,10 @@ export function renderVisual(ctx: RenderContext): string {
     pairs.push({ name: ev.name, before, after });
   }
   const shotsHtml = pairs.length
-    ? `<section class="card stack"><h2>界面与工具证据截图对比</h2><p class="muted">左列为 main 基线，右列为本 PR 最近可用运行。内嵌为低尺寸预览，完整原图可下载工作流产物查看。</p><div class="stack">${pairs
+    ? `<section class="card stack"><h2>界面与工具证据截图对比</h2><p class="muted">左列为 合并基点，右列为本 PR 当前提交的运行。内嵌为低尺寸预览，完整原图可下载工作流产物查看。</p><div class="stack">${pairs
         .map(
           (p) =>
-            `<div class="shot-box"><strong>${escapeHtml(p.name)}</strong><div class="shot-compare"><div><div class="muted">main 基线</div>${p.before ? `<img src="${p.before}" alt="${escapeHtml(p.name)} baseline">` : '<p class="muted">基线无对应截图</p>'}</div><div><div class="muted">本 PR</div>${p.after ? `<img src="${p.after}" alt="${escapeHtml(p.name)} current">` : '<p class="muted">当前运行未产出截图</p>'}</div></div></div>`,
+            `<div class="shot-box"><strong>${escapeHtml(p.name)}</strong><div class="shot-compare"><div><div class="muted">合并基点</div>${p.before ? `<img src="${p.before}" alt="${escapeHtml(p.name)} baseline">` : '<p class="muted">基线无对应截图</p>'}</div><div><div class="muted">本 PR</div>${p.after ? `<img src="${p.after}" alt="${escapeHtml(p.name)} current">` : '<p class="muted">当前运行未产出截图</p>'}</div></div></div>`,
         )
         .join('')}</div></section>`
     : `<section class="card"><h2>界面与工具证据截图</h2><p class="muted">当前未采集到可内嵌的桌面截图（增量筛选未运行桌面用例或截图超出内嵌体积预算）。下方提供变更结构与界面相关文件概览。</p></section>`;
@@ -428,7 +433,7 @@ export function renderSummary(
   cardLinks: Readonly<Record<string, string>>,
 ): string {
   const { pr, head, collision, checks } = ctx;
-  const redFiles = ctx.files.filter((f) => ctx.isRedLinePath(f.filename));
+  const redFiles = ctx.files.filter((f) => ctx.isRedLinePath(f.filename) || (f.previousFilename && ctx.isRedLinePath(f.previousFilename)));
   const checkRows = checks.length
     ? checks
         .slice(0, 20)
@@ -450,7 +455,7 @@ export function renderSummary(
     '',
     `- 提交：\`${pr.headSha}\` → 基线 \`${pr.baseSha}\`（${pr.baseRef}）`,
     `- 文件变更：${ctx.files.length} 个文件，+${pr.additions} / −${pr.deletions}，红线文件 ${redFiles.length} 个`,
-    `- 风险分区：${redFiles.length > 0 ? '红线 PR（需维护者审查合入）' : '绿区候选（仍须确定性门禁全绿）'}`,
+    `- 风险分区：${redFiles.length > 0 ? '红线 PR（需维护者审查合入）' : '绿区候选（须通过确定性检查和 Jev 审查）'}`,
     `- E2E 当前快照：${head.summary ? `${head.summary.passed}/${head.summary.executed} 通过` : '暂未完成/未找到产物'}${head.coverage ? `，行覆盖率 ${head.coverage.lines.pct}%` : ''}`,
     `- 冲突检测：${collision.items.length > 0 ? `${collision.items.length} 个开放 PR 与本 PR 有文件重叠` : `未发现文件级重叠（已检查 ${_collisionData.checkedCount} 个其他开放 PR）`}`,
     '',
