@@ -171,7 +171,7 @@ test.describe('Exa REST 抓取返回 URL 校验', { platforms: ['node'], tags: [
         requestTimeoutMs: 5_000,
         exa: { ...DEFAULT_SETTINGS.exa, enabled: true, baseURL: 'https://api.exa.ai', networkMode: 'auto' },
       }) as ExaRouterSettings;
-    return new ExaProvider({ settings, resolveKey: async () => fakeKey, apiKey: fakeKey });
+    return new ExaProvider({ settings, apiKey: fakeKey });
   }
 
   async function withExaResponse(pageUrl: string, run: () => Promise<void>): Promise<void> {

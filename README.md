@@ -22,7 +22,7 @@ DSH-Reach 是一个为 DeepSeek Harness（DSH）打造的多来源网页搜索�
 - 同一服务最多配置 8 个 Key 槽位，支持凭据轮换与冷却。
 - 去重搜索结果、提取正文并附上来源链接，优先补搜当前版本的官方文档。
 - 拦截私网抓取目标，阻止带凭据的网址进入云端抓取，不绕过登录墙、人机验证或 401/403。
-- 不配 Key 也能开始：AnySearch、Keenable、Tavily、Firecrawl 提供公开或匿名通道，Exa 提供公共 MCP 通道，本机直连不需要 Key。
+- AnySearch、Keenable、Tavily 和 Firecrawl 支持公开或匿名访问，本机直连无需 Key。Exa 仅通过官方 REST API 提供搜索和抓取，未配置 Key 时跳过该来源。
 
 ## 什么时候需要它
 

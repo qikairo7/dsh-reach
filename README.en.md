@@ -24,7 +24,7 @@ DSH-Reach is a multi-provider web search and content extraction plugin for DeepS
 - Prefers current official documentation.
 - Blocks private-network fetch targets and keeps credential-bearing URLs out of cloud fetching.
 - Does not bypass login walls, bot challenges, or 401/403 responses.
-- Works without API keys. AnySearch, Keenable, Tavily, and Firecrawl offer public or anonymous access, Exa offers a public MCP service, and direct HTTP needs no key.
+- AnySearch, Keenable, Tavily, and Firecrawl offer public or anonymous access. Direct HTTP needs no key. Exa uses its official REST API for search and fetch. DSH-Reach skips Exa when no key is configured.
 
 ## When to use it
 

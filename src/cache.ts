@@ -27,13 +27,11 @@ class TtlLruCache<T = unknown> {
     this.clock = clock;
   }
 
-  get(key: string, ttlMs: number, ttlCap?: (value: T) => number): T | undefined {
+  get(key: string, ttlMs: number): T | undefined {
     if (!Number.isFinite(ttlMs) || ttlMs <= 0) return undefined;
     const entry = this.entries.get(key);
     if (entry === undefined) return undefined;
-    const cap = ttlCap?.(entry.value);
-    const effectiveTtl = cap !== undefined && Number.isFinite(cap) ? Math.min(ttlMs, cap) : ttlMs;
-    if (this.clock() - entry.at > effectiveTtl) {
+    if (this.clock() - entry.at > ttlMs) {
       this.entries.delete(key);
       return undefined;
     }
@@ -57,24 +55,6 @@ const CAPABILITY_CACHE_FIELDS = {
   search: { ttlMs: 'searchCacheTtlMs', maxEntries: 'searchCacheMaxEntries' },
   fetch: { ttlMs: 'fetchCacheTtlMs', maxEntries: 'fetchCacheMaxEntries' },
 } as const;
-
-const MAX_SEARCH_CACHE_TTL_MS = 30_000;
-
-const REALTIME_SOURCE_HOSTS: ReadonlySet<string> = new Set(['www.exchangerate-api.com', 'www.frankfurter.app']);
-
-function isRealtimeSearchResult(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || !('sources' in value)) return false;
-  const sources = (value as { sources?: unknown }).sources;
-  if (!Array.isArray(sources) || sources.length !== 1) return false;
-  const first = sources[0] as { url?: unknown } | undefined;
-  if (typeof first !== 'object' || first === null || typeof first.url !== 'string') return false;
-  try {
-    const host = new URL(first.url).hostname;
-    return host === 'open-meteo.com' || host.endsWith('.open-meteo.com') || REALTIME_SOURCE_HOSTS.has(host);
-  } catch {
-    return false;
-  }
-}
 
 type CacheCapability = keyof typeof CAPABILITY_CACHE_FIELDS;
 
@@ -113,10 +93,7 @@ export class ResultCache<T = unknown> {
   read(key: string, settings: CacheSettings): T | undefined {
     const capability = this.fields === CAPABILITY_CACHE_FIELDS.search ? 'search' : 'fetch';
     if (!cacheAllowed(capability, settings)) return undefined;
-    const configuredTtl = settings[this.fields.ttlMs];
-    if (!Number.isFinite(configuredTtl) || configuredTtl <= 0) return undefined;
-    const realtimeCap = (value: T) => (isRealtimeSearchResult(value) ? MAX_SEARCH_CACHE_TTL_MS : configuredTtl);
-    return this.store.get(key, configuredTtl, capability === 'search' ? realtimeCap : undefined);
+    return this.store.get(key, settings[this.fields.ttlMs]);
   }
 
   write(key: string, value: T, settings: CacheSettings): void {

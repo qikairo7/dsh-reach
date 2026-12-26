@@ -288,10 +288,9 @@ export function createProviders({
 }): Record<string, ProviderEntry> {
   const factories: Record<ProviderId, (settings: () => Settings, resolver: ResolveKey, apiKey?: string) => ProviderEntry> = {
     anysearch: (settings, _resolver, apiKey) => new AnySearchProvider({ settings, apiKey }),
-    keenable: (settings, resolver, apiKey) =>
+    keenable: (settings, _resolver, apiKey) =>
       new KeenableProvider({
         settings,
-        resolveKey: resolver,
         apiKey,
         onUsage: (usage, observed) =>
           recordProviderUsage('keenable', usage, observed, Date.now(), quotaIdentityFor('keenable', settings().keenable.baseURL, apiKey)),
@@ -302,7 +301,7 @@ export function createProviders({
     crawl4ai: (settings, resolver) => new crawl4aiProvider({ settings, resolveKey: resolver }),
     zhihu: (settings, resolver) => new ZhihuProvider({ settings, resolveKey: resolver }),
     'zhihu-site': (settings, resolver) => new ZhihuSiteProvider({ settings, resolveKey: resolver }),
-    exa: (settings, resolver, apiKey) => new ExaProvider({ settings, resolveKey: resolver, apiKey }),
+    exa: (settings, _resolver, apiKey) => new ExaProvider({ settings, apiKey }),
     http: (settings) => new HttpFetchProvider({ settings }),
   };
   return Object.fromEntries(

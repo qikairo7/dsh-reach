@@ -238,11 +238,10 @@ export const BACKENDS: BackendRow[] = [
     toggleKey: 'exaEnabled',
     refKey: 'exaApiKeyEnv',
     needsKey: true,
-    keyKind: 'optional',
+    keyKind: 'required',
     quota: false,
     canVerify: true,
     special: null,
-    freeAccess: 'ip',
   },
   {
     id: 'tavily',

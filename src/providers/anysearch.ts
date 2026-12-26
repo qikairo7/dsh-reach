@@ -127,7 +127,7 @@ export class AnySearchProvider {
       baseURL: config.baseURL,
       timeoutMs: Math.max(settings.requestTimeoutMs ?? 0, ANYSEARCH_HTTP_TIMEOUT_MS),
       apiKeyReference: config.apiKeyEnv,
-      resolveApiKey: async () => this.apiKey,
+      apiKey: this.apiKey,
       networkMode: config.networkMode,
     });
   }

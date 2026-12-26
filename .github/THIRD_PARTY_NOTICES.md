@@ -61,7 +61,6 @@ SOFTWARE.
 | Package | License | Role |
 | --- | --- | --- |
 | [`@deepseek-ai/schemastery`](https://github.com/deepseek-ai/deepseek-harness/tree/master/vendor/schemastery) | MIT | Configuration schema validation |
-| [`wreq-js`](https://github.com/sqdshguy/wreq-js) | MIT | Browser TLS fingerprint transport |
 
 ## Peer dependencies
 
