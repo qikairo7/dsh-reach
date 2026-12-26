@@ -1,0 +1,71 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { resolvePnpm } from './verify-live/shared.ts';
+
+const mode = process.argv.at(-1);
+const root = realpathSync(process.cwd());
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim();
+if (!['setup', 'cleanup', 'doctor'].includes(mode ?? '') || realpathSync(git('rev-parse', '--show-toplevel')) !== root)
+  throw new Error('Run setup, cleanup or doctor from the project root.');
+
+const metadata = realpathSync(git('rev-parse', '--absolute-git-dir'));
+const receipt = join(metadata, 'dsh-reach-environment.json');
+const owner = JSON.stringify({ root, metadata });
+if (mode !== 'doctor') {
+  if (
+    !lstatSync('.git').isFile() ||
+    realpathSync(git('rev-parse', '--git-common-dir')) === metadata ||
+    realpathSync(readFileSync(join(metadata, 'gitdir'), 'utf8').trim()) !== realpathSync('.git')
+  )
+    throw new Error('Expected a registered linked worktree.');
+  if (existsSync(receipt) && (!lstatSync(receipt).isFile() || readFileSync(receipt, 'utf8') !== owner))
+    throw new Error('Unexpected worktree ownership.');
+}
+
+if (mode === 'cleanup') {
+  if (!existsSync(receipt)) throw new Error('No setup receipt. Keep this worktree for manual inspection.');
+  if (git('status', '--porcelain', '--untracked-files=normal')) throw new Error('Uncommitted changes. Keep this worktree.');
+  const generated = new Set(['node_modules/', '.e2e/', 'dist/']);
+  const ignored = git(
+    'ls-files',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '-z',
+    '--',
+    '.',
+    ...[...generated].map((path) => ':(exclude)' + path),
+  );
+  if (ignored.split('\0').some((path) => path && path !== '.codex/environments/environment.toml'))
+    throw new Error('Unrecognized ignored files. Keep this worktree for manual inspection.');
+  for (const dir of generated) {
+    const path = join(root, dir.slice(0, -1));
+    if (existsSync(path) && (!lstatSync(path).isDirectory() || realpathSync(path) !== path))
+      throw new Error('Unexpected linked output path.');
+  }
+  unlinkSync(receipt);
+  console.log('Worktree checks passed. Codex owns directory removal.');
+} else {
+  const pnpm = await resolvePnpm();
+  if (!pnpm) throw new Error('pnpm is unavailable.');
+  const { packageManager, engines } = JSON.parse(readFileSync('package.json', 'utf8'));
+  const version = execFileSync(pnpm.command, [...pnpm.prefix, '--version'], { encoding: 'utf8', timeout: 60000, windowsHide: true }).trim();
+  if (packageManager !== 'pnpm@' + version) throw new Error('Expected ' + packageManager + ', found pnpm@' + version);
+  if (mode === 'setup')
+    execFileSync(pnpm.command, [...pnpm.prefix, 'install', '--frozen-lockfile'], { stdio: 'inherit', timeout: 300000, windowsHide: true });
+  for (const tool of ['tsc', 'tla', 'e2e', 'oxlint']) {
+    if (!existsSync(join('node_modules', '.bin', tool))) throw new Error('Missing ' + tool + ' in this worktree.');
+  }
+  const ael = execFileSync('ael', ['--version'], { encoding: 'utf8', timeout: 10000, windowsHide: true }).trim();
+  if (mode === 'setup' && !existsSync(receipt)) writeFileSync(receipt, owner, { flag: 'wx' });
+  console.log(
+    JSON.stringify({
+      node: process.version,
+      engines: engines.node,
+      packageManager,
+      ael,
+      jevInProcess: Boolean(process.env.TYPESAFE_AI_API_KEY?.trim()),
+    }),
+  );
+}

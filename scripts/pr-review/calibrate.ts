@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { classifyPullPaths } from '../green-zone.ts';
 import { assertSha } from './collect.ts';
 import { CLEANUP_PROBABILITY, judge } from './jev.ts';
-import { MIN_REVIEW_PERCENT } from './merge-policy.ts';
+import { calibrationMetrics } from './feedback.ts';
 import { inspect } from './quality.ts';
 import { jevModel } from '../../config/jev.ts';
 
@@ -75,9 +75,6 @@ async function replay(revision: string) {
   }
   return { revision, model, excluded, errors, rows };
 }
-function ratio(n: number, d: number) {
-  return d ? n / d : null;
-}
 function report(data: Awaited<ReturnType<typeof replay>>, feedback: Feedback[]) {
   assertSha(data.revision, 'revision');
   if (data.model !== jevModel.modelId || !Number.isSafeInteger(data.errors) || data.errors < 0) throw new Error('Invalid replay');
@@ -128,52 +125,6 @@ function report(data: Awaited<ReturnType<typeof replay>>, feedback: Feedback[]) 
     const time = labels.get(row.sha)?.minutes;
     return time === undefined ? [] : [time];
   });
-  const thresholds = [...new Set([50, 60, 70, MIN_REVIEW_PERCENT, 80, 90, 95])].sort((a, b) => a - b);
-  function evaluate(rows: Sample[], threshold: number) {
-    let tp = 0,
-      fp = 0,
-      fn = 0,
-      tn = 0,
-      vetoes = 0,
-      disagreements = 0;
-    for (const r of rows) {
-      const count = r.trials.filter((t) => t.score * 50 < threshold).length;
-      if (count > 0 && count < 3) disagreements++;
-      const veto = count >= 2;
-      if (veto) vetoes++;
-      const label = labels.get(r.sha);
-      if (!label) continue;
-      if (label.regression) {
-        if (veto) tp++;
-        else fn++;
-      } else if (veto) fp++;
-      else tn++;
-    }
-    return {
-      threshold,
-      vetoes,
-      disagreements,
-      tp,
-      fp,
-      fn,
-      tn,
-      precision: ratio(tp, tp + fp),
-      recall: ratio(tp, tp + fn),
-      falsePositiveRate: ratio(fp, tn + fp),
-      missRate: ratio(fn, fn + tp),
-      f1: ratio(2 * tp, 2 * tp + fp + fn),
-    };
-  }
-  const metrics = thresholds.map((t) => evaluate(complete, t));
-  const split = Math.floor((complete.length * 2) / 3);
-  const calibration = thresholds.map((t) => evaluate(complete.slice(0, split), t));
-  const holdout = thresholds.map((t) => evaluate(complete.slice(split), t));
-  const current = thresholds.indexOf(MIN_REVIEW_PERCENT);
-  const sufficientEvidence = [calibration[current], holdout[current]].every((m) => m.tp + m.fn >= 10 && m.tn + m.fp >= 10);
-  const best = calibration.reduce((prior, m, i) => ((m.f1 ?? -1) > (calibration[prior].f1 ?? -1) ? i : prior), current);
-  const recommend =
-    sufficientEvidence &&
-    [calibration, holdout].every((part) => part[best].fn <= part[current].fn && (part[best].f1 ?? 0) >= (part[current].f1 ?? 0) + 0.05);
   const trials = data.rows.flatMap((r) => r.trials);
   function total(key: 'ms' | 'inputTokens' | 'outputTokens') {
     return trials.some((t) => t[key] === undefined) ? null : trials.reduce((sum, t) => sum + (t[key] ?? 0), 0);
@@ -190,21 +141,20 @@ function report(data: Awaited<ReturnType<typeof replay>>, feedback: Feedback[]) 
     reviewMinutes: minutes.length ? minutes.reduce((a, b) => a + b, 0) : null,
     timedReviews: minutes.length,
     usage: { calls: trials.length, ms: total('ms'), inputTokens: total('inputTokens'), outputTokens: total('outputTokens') },
-    decision: { sufficientEvidence, recommendedThreshold: recommend ? thresholds[best] : thresholds[current] },
-    calibration: { size: split, metrics: calibration },
-    holdout: { size: complete.length - split, metrics: holdout },
     cleanupCandidates: candidates.length,
     cleanupApproved: candidates.filter((r) => r.trials.filter((t) => t.remove).length >= 2).length,
-    metrics,
+    ...calibrationMetrics(complete.map((r) => ({ scores: r.trials.map((t) => t.score), regression: labels.get(r.sha)?.regression }))),
   };
 }
-const [mode, source, option] = process.argv.slice(2);
-if (mode === 'replay' && source && !option) {
-  const result = await replay(source);
-  console.log(JSON.stringify(result, null, 2));
-  if (result.errors) process.exitCode = 1;
-} else if (mode === 'report' && source) {
-  console.log(
-    JSON.stringify(report(JSON.parse(readFileSync(source, 'utf8')), option ? JSON.parse(readFileSync(option, 'utf8')) : []), null, 2),
-  );
-} else throw new Error('Use replay <revision> or report <sample.json> [feedback.json].');
+if (import.meta.main) {
+  const [mode, source, option] = process.argv.slice(2);
+  if (mode === 'replay' && source && !option) {
+    const result = await replay(source);
+    console.log(JSON.stringify(result, null, 2));
+    if (result.errors) process.exitCode = 1;
+  } else if (mode === 'report' && source) {
+    console.log(
+      JSON.stringify(report(JSON.parse(readFileSync(source, 'utf8')), option ? JSON.parse(readFileSync(option, 'utf8')) : []), null, 2),
+    );
+  } else throw new Error('Use replay <revision> or report <sample.json> [feedback.json].');
+}

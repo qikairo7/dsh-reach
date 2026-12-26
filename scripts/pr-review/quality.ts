@@ -1,6 +1,9 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { allowGreenMerge } from './merge-policy.ts';
+import { allowCleanup, allowReviewedMerge } from './merge-policy.ts';
+import { historyPath, reviewPolicy, validateDecision } from './feedback.ts';
 import { parseSync, Visitor, type ESTree } from 'rolldown/utils';
 import { classifyPullPaths } from '../green-zone.ts';
 import { assertSha } from './collect.ts';
@@ -167,7 +170,7 @@ function requireClean(head: string) {
 }
 
 async function main() {
-  const [mode, baseTip, revision, output] = process.argv.slice(2);
+  const [mode, baseTip, revision, output, record, pr, run, attempt] = process.argv.slice(2);
   if (!['check', 'gate', 'clean', 'review'].includes(mode)) throw new Error('Use check, gate, clean or review.');
   const head = revision ? assertSha(revision, 'head') : mode === 'check' ? '' : git('rev-parse', 'HEAD').trim();
   const base = baseTip ? git('merge-base', assertSha(baseTip, 'base'), head || 'HEAD').trim() : git('rev-parse', 'HEAD').trim();
@@ -177,21 +180,48 @@ async function main() {
   console.log(JSON.stringify({ base, head, signals }));
   for (const problem of problems) console.log(problem);
   if (problems.length) throw new Error('Incremental quality checks failed.');
-  if (mode === 'check') return;
+  const hasHistory = Boolean(git('ls-tree', base, '--', historyPath));
+  const history = hasHistory ? JSON.parse(git('show', base + ':' + historyPath)) : [];
+  if (mode === 'check') {
+    if (hasHistory || git('ls-files', '--', historyPath) || git('ls-files', '--others', '--exclude-standard', '--', historyPath)) {
+      const current = JSON.parse(head ? git('show', head + ':' + historyPath) : readFileSync(historyPath, 'utf8'));
+      reviewPolicy(current);
+      if (!isDeepStrictEqual(history, current.slice(0, history.length))) throw new Error('Review history must be append-only.');
+    }
+    return;
+  }
   if (!zone.eligible) throw new Error(zone.reason);
   if (mode === 'clean' && !patch) return;
+  const { threshold, autoCleanup } = reviewPolicy(history);
+  console.log(JSON.stringify({ threshold, autoCleanup }));
   const { judge } = await import('./jev.ts');
   const decision = await judge(signals);
   console.log(JSON.stringify(decision));
   if (mode === 'review') return;
   if (mode === 'gate') {
     const pending = Boolean(patch) && decision.remove;
+    if (record) {
+      const observation = validateDecision({
+        pr: Number(pr),
+        run: Number(run),
+        attempt: Number(attempt),
+        base,
+        head,
+        model: decision.model,
+        score: decision.score,
+        threshold,
+        patch: pending ? createHash('sha256').update(patch).digest('hex') : null,
+      });
+      writeFileSync(record, JSON.stringify(observation) + '\n', { flag: 'wx' });
+    }
     if (pending && output && base === baseTip) writeFileSync(output, patch, { flag: 'wx' });
-    if (!allowGreenMerge(base === baseTip, decision.score * 50, pending))
+    if (!allowReviewedMerge(base === baseTip, decision.score * 50, pending, threshold))
       throw new Error('Jev veto or outdated base. Review the PR before merging.');
     return;
   }
   if (!decision.remove) return;
+  if (!allowCleanup(base === baseTip, autoCleanup, Boolean(patch), decision.remove))
+    throw new Error('Automatic cleanup suspended or base is stale. Review the patch manually.');
   requireClean(head);
   for (const flag of ['--check', '--apply']) {
     execFileSync('git', ['apply', '--unidiff-zero', flag, '-'], { input: patch, timeout: 10000, stdio: 'pipe' });
