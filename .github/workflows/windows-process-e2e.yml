@@ -35,10 +35,12 @@ jobs:
           cache: true
           install: false
       - name: Install dependencies
+        id: install
         timeout-minutes: 5
         shell: bash
         run: pnpm install --frozen-lockfile
       - name: Record node process baseline
+        id: baseline
         timeout-minutes: 2
         shell: pwsh
         run: |
@@ -48,12 +50,14 @@ jobs:
           })
           ConvertTo-Json -InputObject $baseline -Compress | Set-Content -Path (Join-Path $env:RUNNER_TEMP 'node-baseline.json') -Encoding utf8
       - name: Run targeted Windows process E2E
+        id: windows
         timeout-minutes: 10
         shell: bash
         run: >-
           node scripts/e2e-run.ts --target logic --no-coverage-gate --workers 1
           tests/verify-live-process-cleanup.e2e.ts
       - name: Report leaked node processes against baseline
+        id: cleanup
         if: always()
         timeout-minutes: 3
         shell: pwsh
@@ -79,3 +83,13 @@ jobs:
             Write-Host "Residual node.exe PID=$($entry.Pid)"
           }
           Write-Error "Detected $($added.Count) residual node.exe process(es) started during the targeted E2E run."
+      - name: Record verification scope
+        if: always()
+        env:
+          PLAN: ${{ 'windows' }}
+          CHECK_RESULTS: >-
+            install=${{steps.install.outcome}}
+            baseline=${{steps.baseline.outcome}}
+            windows=${{steps.windows.outcome}}
+            cleanup=${{steps.cleanup.outcome}}
+        run: node scripts/verification.ts report

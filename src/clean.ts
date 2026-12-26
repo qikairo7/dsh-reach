@@ -1,4 +1,7 @@
 import type { WebFetchProvider, WebFetchResult, WebSearchProvider, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import { isPublicFetchRequest } from './cacheKey.ts';
+import { requiresDirectFetch } from './host.ts';
+import { MAX_RESPONSE_BODY_BYTES } from './http.ts';
 
 interface ForwardedProvider {
   readonly id: string;
@@ -331,6 +334,37 @@ function classLanguage(classes: string, pattern: RegExp): string {
   return match === null ? '' : match[1].toLowerCase();
 }
 
+function linkTarget(attrs: string, base: string | undefined): string | undefined {
+  const attributes = /\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>\x60]+)))?/guy;
+  for (const [, name, double, single, bare] of attrs.matchAll(attributes)) {
+    if (name.toLowerCase() !== 'href') continue;
+    const href = decodeHtmlEntities(double ?? single ?? bare ?? '').trim();
+    if (!href || href.length > 8192 || /[\\\r\n\t]|&(?:#\w+|\w+);/u.test(href)) return undefined;
+    const target = URL.parse(href, base);
+    if (!target || target.href.length > 8192) return undefined;
+    const destination = target.href;
+    if (target.hash) {
+      let fragment: string;
+      try {
+        fragment = decodeURIComponent(target.hash.slice(1));
+      } catch {
+        return undefined;
+      }
+      if (!/^[\p{L}\p{N}_.:~ -]+$/u.test(fragment)) return undefined;
+      target.hash = '';
+      target.searchParams.append('fragment', fragment);
+    }
+    if (!isPublicFetchRequest({ url: target.href })) return undefined;
+    if (/(?:^|\.)(?:localhost|internal|local)\.?$/iu.test(target.hostname) || requiresDirectFetch(target.origin + target.pathname))
+      return undefined;
+    for (const key of target.searchParams.keys()) {
+      if (/(?:^|[-_])(?:token|ticket|credential|signature|password|secret)$|%/iu.test(key)) return undefined;
+    }
+    return destination.replaceAll('(', '%28').replaceAll(')', '%29').replaceAll('|', '%7C');
+  }
+  return undefined;
+}
+
 function headingLevel(name: string): number {
   if (name.length !== 2 || name.charAt(0) !== 'h') return 0;
   const digit = name.charAt(1);
@@ -342,9 +376,10 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
   const source = visibleHtml(input);
   const tags = new RegExp(HTML_TAG);
   const chunks: string[] = [];
-  let mainCount = 0;
-  let mainStart = 0;
-  let mainEnd = 0;
+  const main = { count: 0, start: 0, end: 0 };
+  const article = { count: 0, start: 0, end: 0 };
+  let link: { start: number; buffer: string[]; target: string | undefined } | undefined;
+  let remainingLinkChars = MAX_RESPONSE_BODY_BYTES;
   let preBuffer: string[] | undefined;
   let preDepth = 0;
   let preLanguage = '';
@@ -413,7 +448,8 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
 
   const closeCell = () => {
     if (tableCell === undefined) return;
-    const text = decodeHtmlEntities(tableCell.join(''))
+    const text = tableCell
+      .join('')
       .replace(/[\t\n\r\f ]+/gu, ' ')
       .trim();
     tableCell = undefined;
@@ -494,14 +530,12 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
     const match = tags.exec(source);
     const text = source.slice(lastIndex, match === null ? source.length : match.index);
     if (text.length > 0) {
+      adjacentLink = false;
       if (preBuffer !== undefined) preBuffer.push(text);
       else if (inlineCode !== undefined) inlineCode.push(text);
       else if (inTable) {
-        if (tableCell !== undefined) tableCell.push(text);
-      } else {
-        adjacentLink = false;
-        appendText(text);
-      }
+        if (tableCell !== undefined) tableCell.push(decodeHtmlEntities(text));
+      } else appendText(text);
     }
     if (match === null) break;
     lastIndex = tags.lastIndex;
@@ -523,6 +557,34 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
       continue;
     }
 
+    if (name === 'a') {
+      if (inlineCode !== undefined) continue;
+      const buffer = inTable ? tableCell : chunks;
+      if (!closing) {
+        if (adjacentLink && buffer) buffer.push(' ');
+        const target = remainingLinkChars > 0 ? linkTarget(attrs, typeof url === 'string' ? url : undefined) : undefined;
+        link = buffer ? { start: buffer.length, buffer, target } : undefined;
+      } else if (link && link.buffer === buffer) {
+        const label = buffer.slice(link.start).join('');
+        if (label.trim()) {
+          buffer.length = link.start;
+          const escaped = label
+            .replace(/[\\[\]]/gu, '\\$&')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;');
+          if (link.target && link.target.length <= remainingLinkChars) {
+            remainingLinkChars -= link.target.length;
+            const gap = buffer.at(-1)?.endsWith('!') ? ' ' : '';
+            buffer.push(`${gap}[${escaped}](${link.target})`);
+          } else buffer.push(escaped);
+        }
+      }
+      if (closing) link = undefined;
+      adjacentLink = closing;
+      continue;
+    }
+    adjacentLink = false;
+    if (!HTML_INLINE_TAGS.has(name)) link = undefined;
     if (inTable) {
       const nested = nestedTables.at(-1);
       if (name === 'table') {
@@ -580,15 +642,6 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
       }
     }
 
-    if (name === 'a') {
-      if (closing) adjacentLink = true;
-      else {
-        if (adjacentLink) appendInline(' ');
-        adjacentLink = false;
-      }
-      continue;
-    }
-    adjacentLink = false;
     if (inlineCode !== undefined && name !== 'code' && name !== 'br' && !HTML_INLINE_TAGS.has(name)) flushInlineCode();
     if (name === 'br') {
       if (inlineCode !== undefined) inlineCode.push(' ');
@@ -654,11 +707,12 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
       if (listItemDepth > 0) {
         if (name !== 'p' || closing) ensureBreak(1);
       } else ensureBreak(2);
-      if (name === 'main' && !selfClosing) {
-        if (closing) mainEnd = chunks.length;
+      if ((name === 'main' || name === 'article') && !selfClosing) {
+        const region = name === 'main' ? main : article;
+        if (closing) region.end = chunks.length;
         else {
-          mainCount += 1;
-          mainStart = chunks.length;
+          region.count += 1;
+          region.start = chunks.length;
         }
       }
       continue;
@@ -669,8 +723,9 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
   flushPre();
   if (inTable) flushTable();
   const document = cleanMarkdown(chunks.join(''), url);
-  if (document.length <= preferMainAbove || mainCount !== 1 || mainStart === 0 || mainEnd <= mainStart) return document;
-  const article = chunks.slice(mainStart, mainEnd).join('');
-  if (!article.trim()) return document;
-  return cleanMarkdown([article, chunks.slice(0, mainStart).join(''), chunks.slice(mainEnd).join('')].join('\n\n'), url);
+  const { count, start, end } = main.count > 0 ? main : article;
+  if (document.length <= preferMainAbove || count !== 1 || start === 0 || end <= start) return document;
+  const body = chunks.slice(start, end).join('');
+  if (!body.trim()) return document;
+  return cleanMarkdown([body, chunks.slice(0, start).join(''), chunks.slice(end).join('')].join('\n\n'), url);
 }

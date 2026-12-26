@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -632,6 +634,21 @@ export function assertPackageVersionCompatible(manifestVersion: unknown, release
   }
 }
 
+function assertTrustedVerifierCheckout(): void {
+  const expected = process.env.VERIFIER_SHA;
+  if (expected === undefined || expected === '') {
+    if (process.env.GITHUB_ACTIONS === 'true') throw new PublishedVerificationError('VERIFIER_SHA is required in GitHub Actions');
+    return;
+  }
+  if (!FULL_SHA.test(expected)) throw new PublishedVerificationError('VERIFIER_SHA must be a full lowercase commit hash');
+  const actual = execFileSync('git', ['rev-parse', 'HEAD'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 10_000,
+  }).trim();
+  if (actual !== expected) throw new PublishedVerificationError(`VERIFIER_SHA ${expected} does not match trusted checkout HEAD ${actual}`);
+}
+
 async function readRootManifest(): Promise<{ name: string; version?: unknown }> {
   let raw: string;
   try {
@@ -656,6 +673,7 @@ async function main(argv: readonly string[]): Promise<void> {
     process.exitCode = 2;
     return;
   }
+  assertTrustedVerifierCheckout();
   const repository = argv[0];
   const tag = argv[1];
   const sha = argv[2];
@@ -674,6 +692,8 @@ async function main(argv: readonly string[]): Promise<void> {
   console.log(
     `published verification ok: ${result.packageName}@${result.version} ${result.tag} -> ${result.sha} tarball=${result.releaseTarballName} sha256=${result.tarballSha256} npm=${result.npmLatest}`,
   );
+  const outputPath = process.env.GITHUB_OUTPUT;
+  if (outputPath !== undefined && outputPath !== '') appendFileSync(outputPath, `artifact_digest=${result.tarballSha256}\n`, 'utf8');
 }
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

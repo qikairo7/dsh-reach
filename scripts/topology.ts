@@ -7,8 +7,19 @@ import { CLOUD_FETCH_PROVIDERS } from '../src/cloudPolicy.ts';
 import { name, inject } from '../src/index.ts';
 import { KEENABLE_OFFICIAL_BASE_URL, TAVILY_OFFICIAL_BASE_URL, TINYFISH_OFFICIAL_SEARCH_BASE_URL } from '../src/quotaIdentity.ts';
 
-type Step = { uses?: string; with?: { cache?: boolean | string } };
-type Job = { uses?: string; needs?: string | string[]; permissions?: unknown; steps?: Step[]; 'runs-on'?: string };
+type Step = { uses?: string; if?: boolean | string; with?: { cache?: boolean | string } };
+type Job = {
+  uses?: string;
+  if?: boolean | string;
+  needs?: string | string[];
+  permissions?: unknown;
+  steps?: Step[];
+  'runs-on'?: unknown;
+  strategy?: {
+    'max-parallel'?: number | string;
+    matrix?: Record<string, unknown>;
+  } | null;
+};
 type Workflow = {
   on: string | string[] | Record<string, { inputs?: Record<string, { default?: unknown }> } | null>;
   permissions?: unknown;
@@ -16,9 +27,74 @@ type Workflow = {
 };
 const read = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 
+function expressionBody(value: unknown) {
+  if (typeof value !== 'string') return value;
+  return /^\s*\$\{\{\s*([\s\S]*?)\s*\}\}\s*$/u.exec(value)?.[1]?.trim() ?? value.trim();
+}
+
+function staticallyDisabled(value: unknown) {
+  return /^false$/iu.test(String(expressionBody(value)));
+}
+
+function cacheWriters(job: Job) {
+  if (
+    staticallyDisabled(job.if) ||
+    !job.steps?.some(
+      (step) =>
+        step.uses?.toLowerCase().startsWith('pnpm/setup@') &&
+        !staticallyDisabled(step.if) &&
+        step.with?.cache !== undefined &&
+        !staticallyDisabled(step.with.cache),
+    )
+  )
+    return;
+  const matrix = job.strategy?.matrix;
+  if (job.strategy !== undefined && (!matrix || typeof matrix !== 'object' || Array.isArray(matrix))) return 'matrix';
+  let instances = 1;
+  for (const [key, values] of Object.entries(matrix ?? {})) {
+    if (key === 'include' || key === 'exclude' || !Array.isArray(values) || !values.length) return 'matrix';
+    instances *= values.length;
+    if (!Number.isSafeInteger(instances)) return 'matrix';
+  }
+  const parallel = expressionBody(job.strategy?.['max-parallel']);
+  if (parallel !== undefined && !/^[1-9]\d*$/u.test(String(parallel))) return 'concurrency';
+  const limit = parallel === undefined ? instances : Number(parallel);
+  const runner = job['runs-on'];
+  const axis = typeof runner === 'string' ? /^\s*\$\{\{\s*matrix\.([\w-]+)\s*\}\}\s*$/iu.exec(runner)?.[1] : undefined;
+  const runners = axis ? matrix?.[axis] : [runner];
+  if (!Array.isArray(runners)) return 'matrix';
+  const platforms = new Map<string, number>();
+  for (const value of runners) {
+    const platform = typeof value === 'string' ? /^(ubuntu|windows|macos)-[\w.-]+$/iu.exec(value)?.[1].toLowerCase() : undefined;
+    if (!platform) return 'platform';
+    const count = (platforms.get(platform) ?? 0) + instances / runners.length;
+    platforms.set(platform, Math.min(count, limit));
+  }
+  return platforms;
+}
+
+function jobNeeds(job: Job) {
+  return typeof job.needs === 'string'
+    ? [job.needs]
+    : Array.isArray(job.needs)
+      ? job.needs.filter((need): need is string => typeof need === 'string')
+      : [];
+}
+
+function dependsOn(jobs: Map<string, Job>, job: Job, target: string, seen = new Set<string>()): boolean {
+  for (const need of jobNeeds(job)) {
+    if (need === target) return true;
+    if (seen.has(need)) continue;
+    seen.add(need);
+    const dependency = jobs.get(need);
+    if (dependency !== undefined && dependsOn(jobs, dependency, target, seen)) return true;
+  }
+  return false;
+}
+
 function workflows(violations: string[]) {
-  const pnpmWriters = new Map<string, string>();
-  return readdirSync(new URL('../.github/workflows/', import.meta.url))
+  const pnpmWriters: { path: string; id: string; job: Job; jobs: Map<string, Job>; platforms: Map<string, number> }[] = [];
+  const result = readdirSync(new URL('../.github/workflows/', import.meta.url))
     .filter((file) => /\.ya?ml$/u.test(file))
     .sort()
     .map((file) => {
@@ -34,18 +110,15 @@ function workflows(violations: string[]) {
         const inputs = typeof events === 'object' && !Array.isArray(events) ? events.workflow_dispatch?.inputs : undefined;
         if (inputs?.publish?.default !== false || triggers.length !== 1) violations.push('publish-default-enabled ' + path);
       }
+      const jobsById = new Map(Object.entries(workflow.jobs));
       const jobs = Object.entries(workflow.jobs).map(([id, job]) => {
-        for (const step of job.steps ?? []) {
-          if (!step.uses?.toLowerCase().startsWith('pnpm/setup@') || String(step.with?.cache ?? false).toLowerCase() === 'false') continue;
-          const platform = /^(ubuntu|windows|macos)-/u.exec(job['runs-on'] ?? '')?.[1];
-          const writer = path + ' ' + id;
-          if (!platform) {
-            violations.push('pnpm-cache-unknown-platform ' + writer);
-            continue;
+        const platforms = cacheWriters(job);
+        if (typeof platforms === 'string') violations.push('pnpm-cache-unknown-' + platforms + ' ' + path + ' ' + id);
+        else if (platforms) {
+          for (const [platform, count] of platforms) {
+            if (count > 1) violations.push(`pnpm-cache-conflict ${platform}: ${path} ${id}[${count}]`);
           }
-          const owner = pnpmWriters.get(platform);
-          if (owner) violations.push(`pnpm-cache-conflict ${platform}: ${owner}, ${writer}`);
-          else pnpmWriters.set(platform, writer);
+          pnpmWriters.push({ path, id, job, jobs: jobsById, platforms });
         }
         const uses = [job.uses, ...(job.steps ?? []).map((step) => step.uses)].filter((ref): ref is string => ref !== undefined);
         for (const ref of uses)
@@ -54,6 +127,21 @@ function workflows(violations: string[]) {
       });
       return { path, triggers, secrets, jobs, evidence: path };
     });
+  for (const [index, writer] of pnpmWriters.entries()) {
+    for (const other of pnpmWriters.slice(index + 1)) {
+      if (writer.path === other.path && (dependsOn(writer.jobs, writer.job, other.id) || dependsOn(other.jobs, other.job, writer.id)))
+        continue;
+      for (const platform of writer.platforms.keys()) {
+        const count = other.platforms.get(platform);
+        if (count === undefined) continue;
+        const writerCount = writer.platforms.get(platform);
+        const owner = writer.path + ' ' + writer.id + (writerCount === 1 ? '' : `[${writerCount}]`);
+        const candidate = other.path + ' ' + other.id + (count === 1 ? '' : `[${count}]`);
+        violations.push(`pnpm-cache-conflict ${platform}: ${owner}, ${candidate}`);
+      }
+    }
+  }
+  return result;
 }
 
 function inspectRegistration(violations: string[]) {

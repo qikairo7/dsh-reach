@@ -24,8 +24,10 @@ jobs:
           runtime: node@24.24.0
           install: false
       - run: pnpm install --frozen-lockfile
+        id: install
         shell: bash
       - name: Run live model tool-use evaluation
+        id: eval
         shell: bash
         env:
           EVAL_LLM_API_KEY: ${{ secrets.ANTDIGITAL_API_KEY }}
@@ -33,6 +35,7 @@ jobs:
           EVAL_LLM_MODEL: ${{ secrets.ANTDIGITAL_MODEL }}
         run: node scripts/eval-llm.ts
       - name: Write job summary
+        id: summary
         if: always()
         shell: bash
         run: |
@@ -51,3 +54,11 @@ jobs:
             .e2e/eval/report.md
           if-no-files-found: warn
           retention-days: 14
+      - name: Record verification scope
+        if: always()
+        env:
+          CHECK_RESULTS: >-
+            install=${{steps.install.outcome}}
+            eval=${{steps.eval.outcome}}
+            summary=${{steps.summary.outcome}}
+        run: node scripts/verification.ts report

@@ -78,6 +78,7 @@ jobs:
           echo "sha=$RESOLVED_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Verify main check and e2e-agent runs
+        id: prerequisites
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,14 +186,17 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install dependencies
+        id: install
         shell: bash
         run: pnpm install --frozen-lockfile
 
       - name: Build TypeScript tools
+        id: compile
         shell: bash
         run: pnpm build
 
       - name: npm 凭据与权限预检
+        id: auth
         if: github.event.inputs.publish == 'true'
         shell: bash
         env:
@@ -212,6 +216,7 @@ jobs:
           node scripts/publish-release.ts plan latest "$SHA" "$EVENT" "${INPUT_PUBLISH:-false}" "${VERIFY_ONLY:-false}" >> "$GITHUB_OUTPUT"
 
       - name: Generate release notes and engineering logs
+        id: notes
         if: steps.version.outputs.action == 'release' || steps.version.outputs.action == 'dry-run'
         shell: bash
         env:
@@ -247,6 +252,7 @@ jobs:
           ls -l "$TARBALL"
 
       - name: Smoke check tarball entries
+        id: smoke
         if: steps.version.outputs.action == 'release' || steps.version.outputs.action == 'dry-run'
         shell: bash
         env:
@@ -259,6 +265,7 @@ jobs:
           node --check "$TMP/package/dist/client.js"
 
       - name: Generate SHA256SUMS
+        id: digest
         if: steps.version.outputs.action == 'release' || steps.version.outputs.action == 'dry-run'
         shell: bash
         env:
@@ -269,6 +276,7 @@ jobs:
           cat "$PACK_DIR/SHA256SUMS"
 
       - name: Write dry-run plan summary
+        id: summary
         if: steps.version.outputs.action == 'dry-run'
         shell: bash
         env:
@@ -316,6 +324,7 @@ jobs:
           node scripts/publish-release.ts preflight "$PREV_TAG" "$SHA" "$VERSION" "$OUTPUT_DIR" "$TARBALL" >> "$GITHUB_OUTPUT"
 
       - name: Publish or resume npm
+        id: npm
         if: steps.version.outputs.action == 'release' && steps.preflight.outputs.publish_npm == 'true'
         shell: bash
         env:
@@ -326,6 +335,7 @@ jobs:
           npm publish "./$TARBALL" --access public
 
       - name: Tag and create/update GitHub Release
+        id: release
         if: steps.version.outputs.action == 'release' && steps.preflight.outputs.tag_and_release == 'true'
         shell: bash
         env:
@@ -348,6 +358,28 @@ jobs:
           fi
           node scripts/publish-release.ts tag "$TAG" "$SHA"
           node scripts/publish-release.ts release "$TAG" "$OUTPUT_DIR/release-notes.md" "$TARBALL" "$PACK_DIR/SHA256SUMS" "$OUTPUT_DIR/engineering-changelog.json" "$OUTPUT_DIR/engineering-changelog.md"
+      - name: Record verification scope
+        if: always()
+        env:
+          SUBJECT_SHA: ${{ steps.target.outputs.sha }}
+          RELEASE_SHA: ${{ steps.version.outputs.sha }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          CHECK_RESULTS: >-
+            target=${{steps.target.outcome}}
+            prerequisites=${{steps.prerequisites.outcome}}
+            install=${{steps.install.outcome}}
+            compile=${{steps.compile.outcome}}
+            auth=${{steps.auth.outcome}}
+            version=${{steps.version.outcome}}
+            notes=${{steps.notes.outcome}}
+            pack=${{steps.pack.outcome}}
+            smoke=${{steps.smoke.outcome}}
+            digest=${{steps.digest.outcome}}
+            summary=${{steps.summary.outcome}}
+            preflight=${{steps.preflight.outcome}}
+            npm=${{steps.npm.outcome}}
+            release=${{steps.release.outcome}}
+        run: node scripts/verification.ts report
 
   verify:
     needs: publish
@@ -359,7 +391,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ needs.publish.outputs.sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -368,6 +400,7 @@ jobs:
           node-version: 24.24.0
           package-manager-cache: false
       - name: Verify the published release
+        id: verify
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -375,4 +408,15 @@ jobs:
           TAG: ${{ needs.publish.outputs.tag }}
           SHA: ${{ needs.publish.outputs.sha }}
           VERSION: ${{ needs.publish.outputs.version }}
+          VERIFIER_SHA: ${{ github.sha }}
         run: node scripts/verify-published.ts "$REPOSITORY" "$TAG" "$SHA" "$VERSION"
+      - name: Record verification scope
+        if: always()
+        env:
+          SUBJECT_SHA: ${{ needs.publish.outputs.sha }}
+          RELEASE_SHA: ${{ needs.publish.outputs.sha }}
+          RELEASE_VERSION: ${{ needs.publish.outputs.version }}
+          ARTIFACT_DIGEST: ${{ steps.verify.outputs.artifact_digest }}
+          CHECK_RESULTS: >-
+            verify=${{steps.verify.outcome}}
+        run: node scripts/verification.ts report
