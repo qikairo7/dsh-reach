@@ -22,6 +22,7 @@ for (const file of files) {
   const target = join(output, html(file));
   const lang = file.endsWith('.en.md') ? 'en' : 'zh-CN';
   let heading: string | undefined;
+  const headingOffset = file === 'CONTRIBUTING.md' ? 2 : 0;
   const markdown = new Marked(gfmHeadingId(), {
     renderer: {
       html() {
@@ -33,6 +34,7 @@ for (const file of files) {
       },
     },
     walkTokens(token) {
+      if (token.type === 'heading') token.depth = Math.max(1, token.depth - headingOffset);
       if (token.type === 'heading' && token.depth === 1 && token.tokens && heading === undefined)
         heading = new Parser().parseInline(token.tokens, new TextRenderer());
       if (token.type !== 'link' && token.type !== 'image') return;

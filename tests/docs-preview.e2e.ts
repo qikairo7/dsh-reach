@@ -12,11 +12,16 @@ test.describe('文档阅读版', { platforms: ['node'], tags: ['docs', 'smoke'] 
     try {
       for (const dir of ['scripts', 'docs', '.github']) mkdirSync(join(cwd, dir));
       copyFileSync(join(import.meta.dirname, '../scripts/docs-preview.ts'), join(cwd, 'scripts/docs-preview.ts'));
-      for (const file of ['README.en.md', 'CONTRIBUTING.md', 'CHANGELOG.md', '.github/SECURITY.md', 'docs/typography.css'])
-        writeFileSync(join(cwd, file), '');
+      for (const file of ['README.en.md', 'CHANGELOG.md', '.github/SECURITY.md', 'docs/typography.css']) writeFileSync(join(cwd, file), '');
+      writeFileSync(join(cwd, 'CONTRIBUTING.md'), '### 贡献指南\n\n#### 开发环境\n\n##### 依赖\n');
       writeFileSync(join(cwd, 'README.md'), '# **参数** <name> & 范围\n\n# 其他\n');
       const run = spawnSync(process.execPath, ['scripts/docs-preview.ts'], { cwd, encoding: 'utf8', timeout: 15000 });
       expect(run.status, run.stderr).toBe(0);
+      const guide = readFileSync(join(cwd, 'tmp/docs-preview/CONTRIBUTING.html'), 'utf8');
+      expect(guide).toContain('<title>贡献指南</title>');
+      expect(guide).toContain('<h1 id="贡献指南">');
+      expect(guide).toContain('<h2 id="开发环境">');
+      expect(guide).toContain('<h3 id="依赖">');
       expect(readFileSync(join(cwd, 'tmp/docs-preview/README.html'), 'utf8')).toContain('<title>参数 &lt;name&gt; &amp; 范围</title>');
       expect(readFileSync(join(cwd, 'tmp/docs-preview/README.en.html'), 'utf8')).toContain('<title>DSH-Reach</title>');
     } finally {
