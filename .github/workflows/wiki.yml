@@ -39,7 +39,6 @@ jobs:
         with:
           version: 12.31.0
           runtime: node@24.24.0
-          cache: true
           install: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - shell: bash

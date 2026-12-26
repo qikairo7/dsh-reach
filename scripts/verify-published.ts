@@ -18,8 +18,7 @@ const SHA1SUM = /^[0-9a-f]{40}$/u;
 const GITHUB_ASSET_DIGEST = /^sha256:[0-9a-f]{64}$/u;
 const REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_BUDGET_MS = 10 * 60_000;
-const DEFAULT_ATTEMPTS = 8;
-const DEFAULT_DELAY_MS = 15_000;
+const DEFAULT_DELAY_MS = 30_000;
 const MAX_ATTEMPTS = 12;
 const MAX_DELAY_MS = 60_000;
 const MAX_REDIRECTS = 3;
@@ -581,7 +580,7 @@ function validateOptions(options: VerifyPublishedOptions): void {
 
 export async function verifyPublished(options: VerifyPublishedOptions): Promise<PublishedVerification> {
   validateOptions(options);
-  const attempts = options.attempts ?? DEFAULT_ATTEMPTS;
+  const attempts = options.attempts ?? MAX_ATTEMPTS;
   const delayMs = options.delayMs ?? DEFAULT_DELAY_MS;
   if (!Number.isSafeInteger(attempts) || attempts < 1 || attempts > MAX_ATTEMPTS)
     throw new PublishedVerificationError(`attempts must be between 1 and ${MAX_ATTEMPTS}`);
