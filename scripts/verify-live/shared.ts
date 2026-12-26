@@ -120,7 +120,18 @@ const SYSTEM_ENV_KEYS = Object.freeze([
   'E2E_DSH_API_KEY',
   'NODE_V8_COVERAGE',
 ]);
-const POWERSHELL_ENV_KEYS = Object.freeze(['SystemDrive', 'SystemRoot', 'windir', 'TEMP', 'TMP']);
+const POWERSHELL_ENV_KEYS = Object.freeze([
+  'SystemDrive',
+  'SystemRoot',
+  'windir',
+  'TEMP',
+  'TMP',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'ProgramData',
+  'ProgramFiles',
+]);
 
 export function elapsed(started: bigint): number {
   return Number((process.hrtime.bigint() - started) / 1_000_000n);
@@ -682,12 +693,13 @@ export async function processStartedAt(pid: unknown): Promise<string | undefined
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        `$ErrorActionPreference = 'Stop'; try { Import-Module "$PSHOME/Modules/CimCmdlets/CimCmdlets.psd1" -ErrorAction Stop; $process = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop; if ($null -eq $process) { exit 0 }; $process.CreationDate.ToUniversalTime().Ticks } catch { [Console]::Error.WriteLine($_.Exception.GetType().Name); exit 1 }`,
+        `$ErrorActionPreference = 'Stop'; try { Import-Module "$PSHOME/Modules/CimCmdlets/CimCmdlets.psd1" -ErrorAction Stop; $process = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop; if ($null -eq $process) { exit 0 }; $process.CreationDate.ToUniversalTime().Ticks } catch { [Console]::Error.WriteLine("FullyQualifiedErrorId: " + $_.Exception.GetType().Name); exit 1 }`,
       ]
     : ['-p', String(pid), '-o', 'lstart='];
   const env = windows ? systemEnv(POWERSHELL_ENV_KEYS) : { ...systemEnv(), LC_ALL: 'C', LANG: 'C', TZ: 'UTC' };
   const result = await runCapture(command, args, { cwd: process.cwd(), env, timeoutMs: windows ? 15_000 : 5_000 });
-  if (windows && !result.timedOut && result.code === 0 && result.out.trim() === '') return undefined;
+  if (windows && result.timedOut) throw new Error('Windows 进程身份查询超时');
+  if (windows && result.code === 0 && result.out.trim() === '') return undefined;
   if (!windows) {
     try {
       process.kill(pid, 0);

@@ -152,6 +152,11 @@ test.describe(
         {
           env: {
             SystemRoot: process.env['SystemRoot'],
+            USERPROFILE: process.env['USERPROFILE'],
+            APPDATA: process.env['APPDATA'],
+            LOCALAPPDATA: process.env['LOCALAPPDATA'],
+            ProgramData: process.env['ProgramData'],
+            ProgramFiles: process.env['ProgramFiles'],
             TEMP: tmpdir(),
             TMP: tmpdir(),
             NODE_DEBUG: 'child_process',
