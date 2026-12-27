@@ -573,14 +573,34 @@ export function htmlSection(html: string, id: string): string | undefined {
   let level = 0;
   let depth = 0;
   let wrapperEnd = -1;
+  let sibling = -1;
+  let openHeading = -1;
+  let rank = 0;
   for (const match of source.matchAll(HTML_TAG)) {
     const closing = match[1] === '/';
     const name = match[2].toLowerCase();
     const heading = headingLevel(name);
+    if (heading) {
+      openHeading = closing ? -1 : match.index;
+      rank = heading;
+    }
     if (!closing && (attribute(match[3], 'id') === id || aliases.get(match.index) === id)) {
       if (start >= 0 || wrapperEnd >= 0) return undefined;
+      if (name === 'a' && openHeading >= 0 && attribute(match[3], 'href') === '#' + id) {
+        const tail = source.slice(match.index + match[0].length, match.index + match[0].length + 256);
+        const close = /^\s*[#¶]?\s*<\/a\s*>\s*(?:<\/span\s*>\s*)*<\/h([1-6])\s*>/iu.exec(tail);
+        if (Number(close?.[1]) !== rank) return undefined;
+        start = openHeading;
+        level = rank;
+        continue;
+      }
       if (name === 'div') {
-        if (/(?:^|\s)ltx_abstract(?:\s|$)/u.test(classAttribute(match[3]))) {
+        const classes = classAttribute(match[3]);
+        const offset = match.index + match[0].length;
+        const titled =
+          /(?:^|\s)sect[1-5](?:\s|$)/u.test(classes) &&
+          /^\s*<div\s+class=["']titlepage["']>\s*(?:<div>\s*){0,3}<h[1-6]\b/iu.test(source.slice(offset, offset + 256));
+        if (titled || /(?:^|\s)ltx_abstract(?:\s|$)/u.test(classes)) {
           container = name;
           start = match.index;
           continue;
@@ -604,9 +624,18 @@ export function htmlSection(html: string, id: string): string | undefined {
     }
     if (start < 0 || end >= 0) continue;
     if (name === container) {
+      if (match.index === sibling) continue;
       if (!closing) depth++;
       else if (depth > 0) depth--;
       else {
+        if (level) {
+          const offset = match.index + match[0].length;
+          const next = /^(\s*)<section>\s*<h([1-6])\b/iu.exec(source.slice(offset, offset + 128));
+          if (next && Number(next[2]) > level) {
+            sibling = offset + next[1].length;
+            continue;
+          }
+        }
         if (wrapperEnd >= 0 && !/^\s*<\/div\s*>/iu.test(source.slice(match.index + match[0].length))) return undefined;
         end = match.index + match[0].length;
       }

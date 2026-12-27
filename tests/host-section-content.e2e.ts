@@ -109,6 +109,44 @@ test.describe('章节锚点公开入口回归', { platforms: ['node'], tags: ['l
     }
   });
 
+  test('标题内的自身链接和带标题页的嵌套章节只返回所属正文', async () => {
+    const url = 'https://example.org/api#part';
+    const mark = '<a class=mark id=part href=#part>#</a>';
+    const header = '<h3>Promises API<span><a id=old></a></span><span>' + mark + '</span></h3>';
+    const section =
+      '<div class="sect2" id="part"><div class="titlepage"><div><div><h3 class="title">Recursive Queries</h3></div></div></div>';
+    for (const [html, title] of [
+      ['<section>' + header + '<p>Target body.</p></section>', 'Promises API'],
+      [section + '<p>Target body.</p></div>', 'Recursive Queries'],
+    ]) {
+      const page = await fetchScenario('<main><p>Before.</p>' + html + '<p>After.</p></main>').fetcher.fetch({ url });
+      expect(page.body.content.includes(title)).toEqual(true);
+      expect(page.body.content.includes('Target body.')).toEqual(true);
+      expect(/Before|After/u.test(page.body.content)).toEqual(false);
+    }
+    const siblings =
+      '<section>' +
+      header +
+      '</section><section><h4>Class</h4><p>Nested methods.</p></section>' +
+      '<section><h5>Example</h5><p>Sample code.</p></section><section><h3>Next API</h3><p>Unrelated.</p></section>';
+    const api = await fetchScenario(siblings).fetcher.fetch({ url });
+    expect(api.body.content.includes('Nested methods.')).toEqual(true);
+    expect(api.body.content.includes('Sample code.')).toEqual(true);
+    expect(api.body.content.includes('Next API')).toEqual(false);
+    for (const html of [
+      header + header,
+      '<h3 hidden>' + mark + '</h3>',
+      '<p>' + mark + '</p>',
+      '<h3>' + mark,
+      '<h3><a id=part href=#other>Other</a></h3>',
+      section + '<p>Missing closing tag.</p>',
+      '<div class="sect2" id="part"><div>Unrelated</div></div>',
+    ]) {
+      const page = await fetchScenario('<main>' + html + '<p>Page body.</p></main>').fetcher.fetch({ url });
+      expect('unresolvedSection' in page && page.unresolvedSection).toEqual(true);
+    }
+  });
+
   test('手册目录中的具名锚点可续读，标题内别名和标题前的空锚点复用同一次下载', async () => {
     const base = 'https://example.org/manual';
     const html =
