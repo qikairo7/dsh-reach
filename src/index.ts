@@ -513,7 +513,7 @@ export function apply(ctx: Context, config: PluginConfig): void {
       order: host.systemPrompt.getSectionOrder('TOOL_WEB_FETCH'),
       text: ({ scope }) =>
         host.tools.get('web_fetch', scope) && selectedProvider(ctx.web, 'fetchProvider') === 'auto'
-          ? 'Copy the final URL from the Fetched header, preserving the edition and #fragment. A page preview without the requested #fragment is not a match for that section. Use exact links from the page to read other sections.'
+          ? 'Copy the final URL from the Fetched header, preserving the edition and #fragment. Search snippets and failed fetches do not establish that a page was read. A preview missing the requested #fragment is not a section match. Follow exact links in an outline for the underlying text.'
           : '',
       retirement: 'The DSH-Reach citation guidance no longer applies.',
     });

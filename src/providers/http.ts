@@ -99,17 +99,25 @@ function truncateMarkdown(content: string, limit: number): string {
   return prefix.slice(0, boundary).replace(/\[((?:\\.|[^[\]\\\n])*)$/u, '$1');
 }
 
-function readSection(html: string, id: string, url: string, limit: number, retain: () => boolean): WebFetchResult | undefined {
+type SectionResult = WebFetchResult & { readonly sectionKind: 'section' | 'overview' };
+
+function readSection(html: string, id: string, url: string, limit: number, retain: () => boolean): SectionResult | undefined {
   const section = htmlSection(html, id);
   if (!section) return undefined;
   const content = htmlToMarkdown(section, url, limit);
   if (!content.trim()) return undefined;
   if (retain() && content.length > 32768) {
     const overview = sectionOverview(html, section, url, limit);
-    if (overview) return { url, statusCode: 200, body: { kind: 'text', content: overview }, truncated: true };
+    if (overview) return { sectionKind: 'overview', url, statusCode: 200, body: { kind: 'text', content: overview }, truncated: true };
   }
   const truncated = content.length > limit;
-  return { url, statusCode: 200, body: { kind: 'text', content: truncated ? truncateMarkdown(content, limit) : content }, truncated };
+  return {
+    sectionKind: 'section',
+    url,
+    statusCode: 200,
+    body: { kind: 'text', content: truncated ? truncateMarkdown(content, limit) : content },
+    truncated,
+  };
 }
 
 function documentTtl(headers: Headers, ttl: number): number {
@@ -143,9 +151,15 @@ function indexedSection(
   range: { start: number; end: number } | undefined,
   url: string,
   limit: number,
-): WebFetchResult | undefined {
+): SectionResult | undefined {
   if (!range || range.end > content.length || range.end - range.start > limit) return undefined;
-  return { url, statusCode: 200, body: { kind: 'text', content: content.slice(range.start, range.end) }, truncated: false };
+  return {
+    sectionKind: 'section',
+    url,
+    statusCode: 200,
+    body: { kind: 'text', content: content.slice(range.start, range.end) },
+    truncated: false,
+  };
 }
 
 const SPA_VISIBLE_TEXT_MIN_CHARS = 200;
@@ -454,7 +468,7 @@ export class HttpFetchProvider {
     retention: { at: number; ttl: number },
     sectionId?: string,
   ): WebFetchResult {
-    const unresolved = Boolean(sectionId && kind === 'html' && original);
+    const unresolved = Boolean(sectionId && original);
     const fallback = unresolved ? { unresolvedSection: true } : {};
     const limit = unresolved && status === 200 ? Math.min(4096, settings.maxFetchChars) : settings.maxFetchChars;
     const github = kind === 'html' && isGitHubHost(current);

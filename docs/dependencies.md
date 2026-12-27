@@ -46,7 +46,7 @@ DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围�
 - [`prettier`](https://www.npmjs.com/package/prettier) `3.10.3`（MIT）。统一代码和文档格式，并格式化生成内容。
 - [`rolldown`](https://www.npmjs.com/package/rolldown) `1.6.0`（MIT）。解析源码语法树，检查仓库工程约束。
 - [`semver`](https://www.npmjs.com/package/semver) `7.8.6`（ISC）。比较版本、判断兼容范围并计算发布版本。
-- [`tla`](https://www.npmjs.com/package/tla) `0.0.30`（MIT）。为状态与安全约束运行形式化模型检查。
+- [`tla`](https://www.npmjs.com/package/tla) `0.0.32`（MIT）。为状态与安全约束运行形式化模型检查。
 - [`tsdown`](https://www.npmjs.com/package/tsdown) `0.23.13`（MIT）。分别构建 Node.js 插件和浏览器设置页。
 - [`typescript`](https://www.npmjs.com/package/typescript) `7.1.2`（Apache-2.0）。检查插件、脚本和测试的类型。
 - [`yaml`](https://www.npmjs.com/package/yaml) `2.9.1`（ISC）。读取工作流、锁文件和测试宿主配置。
