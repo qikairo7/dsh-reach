@@ -226,6 +226,17 @@ test.describe('章节锚点公开入口回归', { platforms: ['node'], tags: ['l
     expect(result.truncated).toBe(false);
   });
 
+  test('段落外层锚点只接受唯一直接子段落', async () => {
+    const url = 'https://example.org/guide#notes.p2';
+    const text = '<p id="notes.p2.1">The second paragraph.</p>';
+    for (const extra of ['', '<p>Additional paragraph.</p>', 'More']) {
+      const { fetcher } = sectionScenario('<p>Outside.</p><div id="notes.p2">' + text + extra + '</div>');
+      const result = await fetcher.fetch({ url });
+      if (extra) expect(result.body.content).toContain('Outside.');
+      else expect(result.body.content).toBe('The second paragraph.');
+    }
+  });
+
   test('包装锚点重复、缺失闭合或包含其他内容时保留整页，避免错误定位', async () => {
     const wrapper = '<div id="alias">';
     for (const markup of [

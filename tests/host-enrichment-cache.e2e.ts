@@ -132,7 +132,9 @@ test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: 
       '<article><p>' +
         PAGE_TEXT +
         '</p><section id="scores"><h2>Results</h2><figure id="trial"><figcaption>Trial</figcaption>' +
-        '<table><tr><td>41.8</td></tr></table></figure><p>Text gives 41.0.</p></section></article>',
+        '<table><tr><td>41.8</td></tr></table></figure>' +
+        Array.from({ length: 52 }, (_, i) => `<div id="note${i}"><p id="line${i}">Sample ${i}.</p></div>`).join('') +
+        '<div id="notes.p2"><p id="notes.p2.1">Text gives 41.0.</p></div></section></article>',
     );
     try {
       await withHost(async ({ fetch, bus }) => {
@@ -156,6 +158,9 @@ test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: 
         const section = await read('#scores');
         expect(section.body.content).toContain('41.0');
         expect(section.body.content).not.toContain(ENRICHMENT_MARKER);
+        expect((await read('#notes.p2')).body.content).toBe('Text gives 41.0.');
+        expect((await read('#notes.p2.1')).body.content).toBe('Text gives 41.0.');
+        expect((await read('')).body.content).toContain('41.8');
         event('turn/end', 1);
         expect(network.requestedUrls).toHaveLength(1);
         event('turn/start', 2);

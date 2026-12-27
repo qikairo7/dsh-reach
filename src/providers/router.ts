@@ -1,7 +1,7 @@
 import type { WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import type { RoutedFetchRequest } from './shared.ts';
 import { httpExpiry, missingPageError, reusePublicDocument } from './http.ts';
-import { currentTurn, fingerprint } from '../turn.ts';
+import { currentFetchTurn, currentTurn, documentTarget, fingerprint } from '../turn.ts';
 import { reuseMissing } from '../turnPolicy.ts';
 import { canFallbackFailure, errorMessage, failureStatus, hasErrorCode, internalErrorMark, webError } from '../errors.ts';
 import { providerCapabilityEnabled, ProviderRunner, ProviderSkipError } from '../providerRunner.ts';
@@ -640,7 +640,8 @@ export class AutoFetchProvider {
     if (cacheAllowed && this.fetchCacheEnabled === false) {
       this.cache = new ResultCache('fetch', Date.now);
     }
-    this.fetchCacheEnabled = cacheAllowed;
+    const target = !cacheAllowed && request.url.includes('#') ? documentTarget(request.url) : undefined;
+    if (!target?.id || currentFetchTurn()?.document?.key !== target.key) this.fetchCacheEnabled = cacheAllowed;
     const cache = this.cache;
     const cacheSettings = cacheAllowed ? settings : { ...settings, cacheEligibility: false };
     let cacheKey = '';
