@@ -1,0 +1,556 @@
+[
+  {
+    "group": "zh",
+    "url": "https://www.gov.cn/zhengce/content/202411/content_6986382.htm",
+    "expect": "1月28日（农历除夕、周二）至2月4日（农历正月初七、周二）放假调休，共8天",
+    "date": "2024年11月12日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.gov.cn/zhengce/content/202611/content_7085101.htm",
+    "expect": "2月5日（农历除夕、周五）至13日（农历正月初八、周六）放假调休，共9天",
+    "date": "2026年11月05日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.ruanyifeng.com/blog/2016/04/cors.html",
+    "expect": "如果要发送Cookie，Access-Control-Allow-Origin就不能设为星号，必须指定明确的、与请求网页一致的域名",
+    "date": "2016年4月12日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.ruanyifeng.com/blog/2024/05/weekly-issue-300.html",
+    "expect": "科技爱好者周刊（第 300 期）：三十年，解决人生三大问题",
+    "date": "2024年5月17日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.ruanyifeng.com/blog/2019/03/weekly-issue-48.html",
+    "expect": "每周分享第 48 期",
+    "date": "2019年3月22日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.cas.cn/syky/202612/t20261214_5126409.shtml",
+    "expect": "揭示了呼肠孤病毒劫持宿主选择性自噬降解应激颗粒、抑制抗病毒免疫的新机制",
+    "date": "2026年12月25日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.cas.cn/syky/202612/t20261223_5127102.shtml",
+    "expect": "系统量化猕猴在26项物体分类任务上的学习与泛化能力",
+    "date": "2026年12月24日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.cas.cn/syky/202612/t20261214_5126410.shtml",
+    "expect": "春季藻华暴发起始时间平均每十年提前4天，其中气候变暖贡献约1.2天",
+    "date": "2026年12月24日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.cas.cn/syky/202612/t20261225_5127412.shtml",
+    "expect": "发展出基于三维电子衍射的气体吸附晶体学方法",
+    "date": "2026年12月21日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.cas.cn/syky/202612/t20261210_5126084.shtml",
+    "expect": "提出了从退役锂电池这一“城市矿山”中选择性回收稳定锂同位素的新构想",
+    "date": "2026年12月25日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.cas.cn/yw/202612/t20261218_5126763.shtml",
+    "expect": "研制出稳定度优于上述欧洲团队近一个数量级、国际领先的钍-229核光钟，并实现闭环运行",
+    "date": "2026年12月18日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.cas.cn/yw/202612/t20261218_5126761.shtml",
+    "expect": "确认X（2370）的主要成分为胶球",
+    "date": "2026年12月18日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.cas.cn/yw/202612/t20261208_5125840.shtml",
+    "expect": "研究员黄燕萍因在寻找和确认“胶球”这种特殊粒子上的突破性贡献入选",
+    "date": "2026年12月08日"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.news.cn/20261227/55e5ad87c2cb40ae98f484d677c91197/c.html",
+    "expect": "12月27日8时51分，我国太原卫星发射中心在山东海阳附近海域使用捷龙三号运载火箭，成功将吉利星座07组卫星发射升空",
+    "date": "2026 12/27"
+  },
+  {
+    "group": "zh",
+    "url": "https://www.news.cn/local/20261227/a81a8b0978fd4bb5bfc7d4062d7bbe5d/c.html",
+    "expect": "12月27日，黄河宁蒙段封河上首进入宁夏境内，封河长度3公里，黄河宁夏段出现2026至2027年度首次封河",
+    "date": "2026 12/27"
+  },
+  {
+    "group": "en",
+    "url": "https://science.nasa.gov/missions/voyager-program/voyager-1/voyager-1-returning-science-data-from-all-four-instruments/",
+    "expect": "Two of the four science instruments returned to their normal operating modes immediately",
+    "date": "Jun 13, 2024"
+  },
+  {
+    "group": "en",
+    "url": "https://science.nasa.gov/missions/webb/nasas-webb-delivers-deepest-infrared-image-of-universe-yet/",
+    "expect": "Webb's First Deep Field is galaxy cluster SMACS 0723, and it is teeming with thousands of galaxies",
+    "date": "JUL 12, 2022"
+  },
+  {
+    "group": "en",
+    "url": "https://react.dev/blog/2024/12/05/react-19",
+    "expect": "React v19 is now available on npm!",
+    "date": "December 05, 2024"
+  },
+  {
+    "group": "en",
+    "url": "https://blog.rust-lang.org/2025/02/20/Rust-1.85.0/",
+    "expect": "The Rust team is happy to announce a new version of Rust, 1.85.0.",
+    "date": "Feb. 20, 2025"
+  },
+  {
+    "group": "en",
+    "url": "https://blog.rust-lang.org/2024/06/13/Rust-1.79.0/",
+    "expect": "const { ... } blocks are now stable in expression position",
+    "date": "June 13, 2024"
+  },
+  {
+    "group": "en",
+    "url": "https://blog.rust-lang.org/2024/02/08/Rust-1.76.0/",
+    "expect": "The one new addition is that it is now guaranteed that char and u32 are ABI compatible.",
+    "date": "Feb. 8, 2024"
+  },
+  {
+    "group": "en",
+    "url": "https://go.dev/blog/go1.23",
+    "expect": "Today the Go team is happy to release Go 1.23, which you can get by visiting the download page.",
+    "date": "13 August 2024"
+  },
+  {
+    "group": "en",
+    "url": "https://go.dev/blog/go1.22",
+    "expect": "Today the Go team is thrilled to release Go 1.22, which you can get by visiting the download page.",
+    "date": "6 February 2024"
+  },
+  {
+    "group": "en",
+    "url": "https://nodejs.org/en/blog/release/v22.0.0",
+    "expect": "We're excited to announce the release of Node.js 22!",
+    "date": "2024-04-24"
+  },
+  {
+    "group": "en",
+    "url": "https://www.space.com/voyager-1-fully-operational",
+    "expect": "NASA's Voyager 1 spacecraft is fully operational once more, with all four science instruments returning usable data to Earth.",
+    "date": "June 15, 2024"
+  },
+  {
+    "group": "en",
+    "url": "https://www.scientificamerican.com/article/voyager-1-is-back-nasa-spacecraft-safely-resumes-all-science-observations/",
+    "expect": "NASA’s venerable Voyager 1 spacecraft has resumed normal science operations with all four functioning instruments for the first time in more than six months",
+    "date": "June 14, 2024"
+  },
+  {
+    "group": "en",
+    "url": "https://blog.rust-lang.org/2024/05/02/Rust-1.78.0/",
+    "expect": "a new version of Rust, 1.78.0",
+    "date": "May 2, 2024"
+  },
+  {
+    "group": "en",
+    "url": "https://blog.rust-lang.org/2024/07/25/Rust-1.80.0/",
+    "expect": "a new version of Rust, 1.80.0",
+    "date": "July 25, 2024"
+  },
+  {
+    "group": "en",
+    "url": "https://go.dev/blog/go1.21",
+    "expect": "Go 1.21",
+    "date": "8 August 2023"
+  },
+  {
+    "group": "en",
+    "url": "https://react.dev/blog/2022/03/29/react-v18",
+    "expect": "React 18",
+    "date": "March 29, 2022"
+  },
+  {
+    "group": "manual",
+    "url": "https://www.lua.org/manual/5.4/manual.html",
+    "expect": "Values and Types",
+    "anchor": "2.1"
+  },
+  {
+    "group": "manual",
+    "url": "https://www.lua.org/manual/5.3/manual.html",
+    "expect": "Lexical Conventions",
+    "anchor": "3.1"
+  },
+  {
+    "group": "manual",
+    "url": "https://www.sqlite.org/lang_select.html",
+    "expect": "WHERE clause filtering",
+    "anchor": "whereclause"
+  },
+  {
+    "group": "manual",
+    "url": "https://www.w3.org/TR/html401/struct/links.html",
+    "expect": "Introduction to links and anchors",
+    "anchor": "h-12.1"
+  },
+  {
+    "group": "manual",
+    "url": "https://httpwg.org/specs/rfc9111.html",
+    "expect": "Expires",
+    "anchor": "rfc.section.5.3"
+  },
+  {
+    "group": "manual",
+    "url": "https://httpwg.org/specs/rfc9110.html",
+    "expect": "Not Found",
+    "anchor": "rfc.section.15.5.5"
+  },
+  {
+    "group": "manual",
+    "url": "https://docs.python.org/3/library/json.html",
+    "expect": "JSON encoder and decoder",
+    "anchor": "basic-usage"
+  },
+  {
+    "group": "manual",
+    "url": "https://docs.python.org/3/library/pathlib.html",
+    "expect": "Object-oriented filesystem paths",
+    "anchor": "pure-paths"
+  },
+  {
+    "group": "manual",
+    "url": "https://docs.python.org/3/library/asyncio-task.html",
+    "expect": "Coroutines and Tasks",
+    "anchor": "creating-tasks"
+  },
+  {
+    "group": "manual",
+    "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/410",
+    "expect": "Gone",
+    "anchor": "status"
+  },
+  {
+    "group": "manual",
+    "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/map",
+    "expect": "callbackFn",
+    "anchor": "syntax"
+  },
+  {
+    "group": "manual",
+    "url": "https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Guides/CORS",
+    "expect": "跨源资源共享"
+  },
+  {
+    "group": "manual",
+    "url": "https://nodejs.org/api/url.html",
+    "expect": "The WHATWG URL API",
+    "anchor": "the-whatwg-url-api"
+  },
+  {
+    "group": "manual",
+    "url": "https://nodejs.org/api/fs.html",
+    "expect": "Promises API",
+    "anchor": "promises-api"
+  },
+  {
+    "group": "manual",
+    "url": "https://git-scm.com/docs/git-rebase",
+    "expect": "Reapply commits"
+  },
+  {
+    "group": "manual",
+    "url": "https://git-scm.com/docs/git-merge",
+    "expect": "Join two or more development histories"
+  },
+  {
+    "group": "manual",
+    "url": "https://go.dev/ref/spec",
+    "expect": "The Go Programming Language Specification",
+    "anchor": "Introduction"
+  },
+  {
+    "group": "manual",
+    "url": "https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html",
+    "expect": "What Is Ownership",
+    "anchor": "what-is-ownership"
+  },
+  {
+    "group": "manual",
+    "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html",
+    "expect": "Narrowing"
+  },
+  {
+    "group": "manual",
+    "url": "https://www.postgresql.org/docs/current/queries-with.html",
+    "expect": "Recursive Queries",
+    "anchor": "QUERIES-WITH-RECURSIVE"
+  },
+  {
+    "group": "dynamic",
+    "url": "https://quotes.toscrape.com/js/",
+    "expect": "The world as we have created it"
+  },
+  {
+    "group": "dynamic",
+    "url": "https://quotes.toscrape.com/js-delayed/",
+    "expect": "The world as we have created it"
+  },
+  {
+    "group": "dynamic",
+    "url": "https://www.scrapethissite.com/pages/ajax-javascript/",
+    "expect": "Oscar Winning Films"
+  },
+  {
+    "group": "dynamic",
+    "url": "https://the-internet.herokuapp.com/dynamic_loading/1",
+    "expect": "Hello World"
+  },
+  {
+    "group": "dynamic",
+    "url": "https://the-internet.herokuapp.com/dynamic_loading/2",
+    "expect": "Hello World"
+  },
+  {
+    "group": "dynamic",
+    "url": "https://angular.dev/overview",
+    "expect": "Angular"
+  },
+  {
+    "group": "dynamic",
+    "url": "https://vuejs.org/guide/introduction.html",
+    "expect": "What is Vue"
+  },
+  {
+    "group": "dynamic",
+    "url": "https://react.dev/learn",
+    "expect": "Quick Start"
+  },
+  {
+    "group": "dynamic",
+    "url": "https://svelte.dev/docs/svelte/overview",
+    "expect": "Svelte"
+  },
+  {
+    "group": "dynamic",
+    "url": "https://docs.flutter.dev/get-started",
+    "expect": "Flutter"
+  },
+  {
+    "group": "error",
+    "url": "https://httpbin.org/status/404",
+    "status": 404
+  },
+  {
+    "group": "error",
+    "url": "https://httpbin.org/status/410",
+    "status": 410
+  },
+  {
+    "group": "error",
+    "url": "https://httpbin.org/status/403",
+    "status": 403
+  },
+  {
+    "group": "error",
+    "url": "https://httpbin.org/status/429",
+    "status": 429
+  },
+  {
+    "group": "error",
+    "url": "https://httpbin.org/status/503",
+    "status": 503
+  },
+  {
+    "group": "paper",
+    "url": "https://arxiv.org/html/1706.03762v5",
+    "expect": "a new single-model state-of-the-art BLEU score of 41.8"
+  },
+  {
+    "group": "paper",
+    "url": "https://arxiv.org/html/2106.09685v2",
+    "expect": "We propose Low-Rank Adaptation, or LoRA, which freezes the pre-trained model weights"
+  },
+  {
+    "group": "paper",
+    "url": "https://arxiv.org/html/2405.04434v2",
+    "expect": "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model"
+  },
+  {
+    "group": "paper",
+    "url": "https://arxiv.org/html/2201.11903v6",
+    "expect": "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models"
+  },
+  {
+    "group": "paper",
+    "url": "https://arxiv.org/html/1810.04805v2",
+    "expect": "We introduce a new language representation model called BERT"
+  },
+  {
+    "group": "paper",
+    "url": "https://arxiv.org/html/2307.09288v2",
+    "expect": "Llama 2: Open Foundation and Fine-Tuned Chat Models"
+  },
+  {
+    "group": "paper",
+    "url": "https://arxiv.org/html/2302.13971v1",
+    "expect": "LLaMA: Open and Efficient Foundation Language Models"
+  },
+  {
+    "group": "paper",
+    "url": "https://arxiv.org/html/2303.08774v5",
+    "expect": "GPT-4 Technical Report"
+  },
+  {
+    "group": "paper",
+    "url": "https://arxiv.org/html/2005.14165v4",
+    "expect": "Language Models are Few-Shot Learners"
+  },
+  {
+    "group": "paper",
+    "url": "https://aclanthology.org/2020.acl-main.457/",
+    "expect": "Knowledge Graph-Augmented Abstractive Summarization with Semantic-Driven Cloze Reward",
+    "anchor": "title"
+  },
+  {
+    "group": "paper",
+    "url": "https://aclanthology.org/2023.acl-long.1/",
+    "expect": "One Cannot Stand for Everyone! Leveraging Multiple User Simulators to train Task-oriented Dialogue Systems",
+    "anchor": "title"
+  },
+  {
+    "group": "paper",
+    "url": "https://aclanthology.org/2022.emnlp-main.1/",
+    "expect": "Generative Knowledge Graph Construction: A Review",
+    "anchor": "title"
+  },
+  {
+    "group": "paper",
+    "url": "https://aclanthology.org/2024.acl-long.1/",
+    "expect": "Quantized Side Tuning: Fast and Memory-Efficient Tuning of Quantized Large Language Models",
+    "anchor": "title"
+  },
+  {
+    "group": "paper",
+    "url": "https://aclanthology.org/2020.acl-main.666/",
+    "expect": "We propose a sentence-level language model which selects the next sentence in a story from a finite set of fluent alternatives.",
+    "anchor": "title"
+  },
+  {
+    "group": "paper",
+    "url": "https://proceedings.neurips.cc/paper_files/paper/2017/hash/3f5ee243547dee91fbd053c1c4a845aa-Abstract.html",
+    "expect": "Attention is All you Need"
+  },
+  {
+    "group": "public",
+    "url": "https://www.rfc-editor.org/rfc/rfc9110.html",
+    "expect": "RFC 9110: HTTP Semantics",
+    "anchor": "section-15.5.11"
+  },
+  {
+    "group": "public",
+    "url": "https://www.rfc-editor.org/rfc/rfc9111.html",
+    "expect": "RFC 9111: HTTP Caching",
+    "anchor": "section-4.2.2"
+  },
+  {
+    "group": "public",
+    "url": "https://www.rfc-editor.org/rfc/rfc8259.html",
+    "expect": "JavaScript Object Notation"
+  },
+  {
+    "group": "public",
+    "url": "https://www.cac.gov.cn/2016-11/07/c_1119867116.htm",
+    "expect": "为了保障网络安全，维护网络空间主权和国家安全"
+  },
+  {
+    "group": "public",
+    "url": "https://www.cac.gov.cn/2022-01/04/c_1642894606364259.htm",
+    "expect": "自2022年3月1日起施行"
+  },
+  {
+    "group": "public",
+    "url": "https://www.cac.gov.cn/2023-07/13/c_1690898327029107.htm",
+    "expect": "自2023年8月15日起施行"
+  },
+  {
+    "group": "public",
+    "url": "https://www.legislation.gov.uk/ukpga/2018/12/section/3/enacted",
+    "expect": "“Personal data” means any information relating to an identified or identifiable living individual"
+  },
+  {
+    "group": "public",
+    "url": "https://www.ecfr.gov/on/2024-01-01/title-14/chapter-III/subchapter-C/part-440",
+    "expect": "14 CFR Part 440 (Jan. 1, 2024) -- Financial Responsibility (FAR Part 440)"
+  },
+  {
+    "group": "public",
+    "url": "https://www.ecfr.gov/on/2024-01-01/title-14/chapter-III/subchapter-C/part-440/subpart-A/section-440.1",
+    "expect": "This part establishes financial responsibility and allocation of risk requirements for any launch or reentry"
+  },
+  {
+    "group": "public",
+    "url": "https://www.ecfr.gov/current/title-14/chapter-III/subchapter-C/part-440",
+    "expect": "14 CFR Part 440 -- Financial Responsibility (FAR Part 440)"
+  },
+  {
+    "group": "structure",
+    "url": "https://www.w3.org/TR/2014/REC-MathML3-20140410/",
+    "expect": "Mathematical Markup Language (MathML) Version 3.0 2nd Edition"
+  },
+  {
+    "group": "structure",
+    "url": "https://docs.python.org/3.11/library/json.html",
+    "expect": "JSON encoder and decoder",
+    "anchor": "repeated-names-within-an-object"
+  },
+  {
+    "group": "structure",
+    "url": "https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/table",
+    "expect": "table"
+  },
+  {
+    "group": "structure",
+    "url": "https://www.postgresql.org/docs/current/datatype-numeric.html",
+    "expect": "Numeric Types"
+  },
+  {
+    "group": "structure",
+    "url": "https://en.cppreference.com/w/cpp/container/vector.html",
+    "expect": "std::vector"
+  },
+  {
+    "group": "structure",
+    "url": "https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+    "expect": "Rate limits for the REST API"
+  },
+  {
+    "group": "structure",
+    "url": "https://www.w3.org/TR/2011/REC-SVG11-20110816/",
+    "expect": "Scalable Vector Graphics (SVG) 1.1 (Second Edition)"
+  },
+  {
+    "group": "structure",
+    "url": "https://docs.python.org/3.11/library/csv.html",
+    "expect": "CSV File Reading and Writing"
+  },
+  {
+    "group": "structure",
+    "url": "https://docs.python.org/3.11/library/sqlite3.html",
+    "expect": "DB-API 2.0 interface for SQLite databases"
+  },
+  {
+    "group": "structure",
+    "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/reduce",
+    "expect": "Array.prototype.reduce()"
+  }
+]
