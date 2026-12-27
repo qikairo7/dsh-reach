@@ -13,7 +13,7 @@ import {
   fastSearchLimit,
   stopAfterCloudSkip,
 } from '../attemptPolicy.ts';
-import type { ProviderSkipFailure, RunnerSettings } from '../providerRunner.ts';
+import type { RunnerSettings } from '../providerRunner.ts';
 import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
 import type { CacheSettings } from '../cache.ts';
 import { PROVIDER_IDS } from '../catalog.ts';
@@ -127,6 +127,19 @@ function cloudFailureSummary(failure: CloudFailure): string {
   const outcome = failure.status === undefined ? 'request failed' : `HTTP ${failure.status}`;
   const hint = failure.upstreamNetworkRestriction ? ' (upstream rejected anonymous request from a suspected VPN or proxy exit)' : '';
   return `${failure.provider}: ${outcome}${hint}`;
+}
+
+function directFailureSummary(error: unknown): string {
+  const status = failureStatus(error);
+  if (status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599)
+    return `Direct HTTP fetch failed (HTTP ${status})`;
+  if (hasErrorCode(error, 'WEB_FETCH_TIMEOUT')) return 'Direct HTTP fetch timed out';
+  if (hasErrorCode(error, 'WEB_FETCH_TOO_LARGE')) return 'Direct HTTP response exceeded the size limit';
+  if (hasErrorCode(error, 'WEB_UNSUPPORTED_CONTENT_TYPE')) return 'Direct HTTP fetch returned an unsupported content type';
+  if (hasErrorCode(error, 'WEB_REDIRECT_BLOCKED')) return 'Direct HTTP fetch could not follow a redirect';
+  if (internalErrorMark(error)?.source === 'fetch-target-dynamic') return 'Direct HTTP fetch returned a page that requires JavaScript';
+  if (hasErrorCode(error, 'WEB_INVALID_RESPONSE')) return 'Direct HTTP fetch returned no readable content';
+  return 'Direct HTTP fetch failed';
 }
 
 function stopsCloudFetchFallback(error: unknown): boolean {
@@ -556,7 +569,7 @@ export class AutoFetchProvider {
     let maxAttempts = cloudFetchLimit(names.length > 0, mode, settings.cleanExtractProviders?.length ?? 0);
     const tried: string[] = [];
     const failures: CloudFailure[] = [];
-    let safetySkip: ProviderSkipFailure | undefined;
+    let safetySkip: ProviderSkipError | undefined;
     let attempts = 0;
     let weakResult: WebFetchResult | undefined;
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
@@ -569,7 +582,7 @@ export class AutoFetchProvider {
         if (error instanceof ProviderSkipError) {
           attempts = attemptsAfterSkip(attempts, error.failure?.attempted === true);
           if (stopAfterCloudSkip(error.failure !== undefined, error.failure?.attempted === true)) {
-            safetySkip = error.failure;
+            safetySkip = error;
             break;
           }
           if (error.failure?.attempted === true) {
@@ -627,7 +640,7 @@ export class AutoFetchProvider {
     if (failures.length > 0) {
       throw webError(`All cloud fetch providers failed (${failures.map(cloudFailureSummary).join('; ')})`, 'WEB_PROVIDER_ERROR');
     }
-    if (safetySkip !== undefined) throw webError(safetySkip.message, safetySkip.code);
+    if (safetySkip !== undefined) throw safetySkip;
     if (names.length > 0) {
       throw webError('No ready cloud fetch providers; no page was sent for cloud extraction', 'WEB_PROVIDER_UNAVAILABLE');
     }
@@ -741,6 +754,11 @@ export class AutoFetchProvider {
         if (!weak && result.statusCode >= 200 && result.statusCode < 300) cache.write(cacheKey, result, cacheSettings);
         return result;
       } catch (error) {
+        if (error instanceof ProviderSkipError && error.failure !== undefined) {
+          const { code, message } = error.failure;
+          if (directError === undefined || directError instanceof ProviderSkipError) throw webError(message, code);
+          throw webError(`${directFailureSummary(directError)}. Cloud fallback was blocked by the URL safety policy.`, code);
+        }
         if (stopsCloudFetchFallback(error)) throw error;
         if (weakResult !== undefined) return weakResult;
         if (hasErrorCode(error, 'WEB_PROVIDER_UNAVAILABLE') && directError !== undefined && !(directError instanceof ProviderSkipError)) {
