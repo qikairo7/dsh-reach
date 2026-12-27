@@ -159,7 +159,7 @@
     "prettier": "3.10.3",
     "rolldown": "1.6.0",
     "semver": "7.8.6",
-    "tla": "0.0.30",
+    "tla": "3.0.0",
     "tsdown": "0.23.13",
     "typescript": "7.1.2",
     "yaml": "2.9.1"
