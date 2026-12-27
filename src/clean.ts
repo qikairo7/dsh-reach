@@ -456,7 +456,11 @@ function headingLevel(name: string): number {
   return digit >= '1' && digit <= '6' ? Number(digit) : 0;
 }
 
-export function sectionLinks(html: string, url: string, content: string, limit: number): string {
+export function sectionParent(id: string | undefined): string | undefined {
+  return id?.match(/^(.+)\.\d+$/u)?.[1];
+}
+
+export function sectionLinks(html: string, url: string, content: string, limit: number, unresolvedId?: string): string {
   const budget = Math.min(1200, Math.floor(limit / 12));
   if (budget < 64 || url.includes('#') || !documentTarget(url)) return '';
   const prefix = content.slice(0, limit - budget);
@@ -464,6 +468,7 @@ export function sectionLinks(html: string, url: string, content: string, limit: 
   const region = /<main\b/iu.test(source) ? 'main' : /<article\b/iu.test(source) ? 'article' : undefined;
   let inside = region === undefined;
   const headings = new Map<string, string>();
+  const parent = sectionParent(unresolvedId);
   const seen = new Set<string>();
   const open: (string | undefined)[] = [];
   for (const match of source.matchAll(HTML_TAG)) {
@@ -480,7 +485,7 @@ export function sectionLinks(html: string, url: string, content: string, limit: 
     }
     if (seen.size >= 4096) continue;
     seen.add(id);
-    if (!inside || headings.size >= 64 || (!headingLevel(tag) && tag !== 'section')) continue;
+    if (!inside || (headings.size >= 64 && id !== parent) || (!headingLevel(tag) && tag !== 'section')) continue;
     const offset = match.index + match[0].length;
     const next = source.slice(offset, offset + 768);
     const heading = tag === 'section' ? /^\s*<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1\s*>/iu.exec(next)?.[2] : next.split('</' + tag + '>')[0];
@@ -493,8 +498,10 @@ export function sectionLinks(html: string, url: string, content: string, limit: 
   }
   const links = new Map<string, string>();
   let remaining = budget - 2;
-  for (const [id, title] of headings) {
-    if (open.includes(id) || links.has(title) || prefix.includes(title)) continue;
+  const candidates = [...headings];
+  if (parent) candidates.sort(([a], [b]) => Number(b === parent) - Number(a === parent));
+  for (const [id, title] of candidates) {
+    if (open.includes(id) || links.has(title) || (id !== parent && prefix.includes(title))) continue;
     const target = linkTarget(` href="#${id}"`, url);
     if (!target || prefix.includes(target)) continue;
     const line = `- [${title}](${target})\n`;
@@ -521,6 +528,11 @@ export function htmlSection(html: string, id: string): string | undefined {
     if (!closing && attribute(match[3], 'id') === id) {
       if (start >= 0 || wrapperEnd >= 0) return undefined;
       if (name === 'div') {
+        if (/(?:^|\s)ltx_abstract(?:\s|$)/u.test(classAttribute(match[3]))) {
+          container = name;
+          start = match.index;
+          continue;
+        }
         wrapperEnd = match.index + match[0].length;
         continue;
       }
@@ -684,6 +696,7 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
   const locations = ranges && typeof url === 'string' ? articleLocations(url, chunks, ranges, source) : undefined;
   const main = { count: 0, start: 0, end: 0 };
   const article = { count: 0, start: 0, end: 0 };
+  let hasEntryClass = false;
   let link: { start: number; buffer: string[]; target: string | undefined } | undefined;
   let remainingLinkChars = MAX_RESPONSE_BODY_BYTES;
   let preBuffer: string[] | undefined;
@@ -1041,6 +1054,7 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
         else {
           region.count += 1;
           region.start = chunks.length;
+          if (name === 'article') hasEntryClass = /(?:^|\s)hentry(?:\s|$)/iu.test(classes);
         }
       }
       continue;
@@ -1050,6 +1064,23 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
   flushInlineCode();
   flushPre();
   if (inTable) flushTable();
+  if (
+    locations &&
+    hasEntryClass &&
+    article.count === 1 &&
+    article.end > article.start &&
+    !/<(?:table|math)\b|<(?:section|figure|p)\b[^>]*\sid\s*=/iu.test(source)
+  ) {
+    const body = cleanMarkdown(chunks.slice(article.start, article.end).join(''), url);
+    const heading = /^# .+$/mu.exec(body);
+    if (heading && body.length <= preferMainAbove) {
+      const afterTitle = body.slice(heading.index + heading[0].length);
+      const date =
+        /^(?:日期[：:]\s*\[?)?(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4})(?=\]|\s|$)/mu;
+      const published = date.exec(afterTitle);
+      if (published && published.index < 320 && afterTitle.includes('\n\n', published.index)) return body;
+    }
+  }
   const document = cleanMarkdown(chunks.join(''), url);
   if (locations && document.length <= preferMainAbove) return locations.locate(document, preferMainAbove);
   const { count, start, end } = main.count > 0 ? main : article;

@@ -4,7 +4,16 @@ import { canRetainDocument, reusableInTurn } from '../turnPolicy.ts';
 import { isHTTPURL, ProviderRequestError, readResponseText } from '../http.ts';
 import { assertPublicHttpUrl } from '../host.ts';
 import { fetchPinned } from '../pinnedFetch.ts';
-import { hasArticleBody, htmlSection, htmlToMarkdown, htmlToText, isGitHubHost, sectionLinks, type SectionRanges } from '../clean.ts';
+import {
+  hasArticleBody,
+  htmlSection,
+  htmlToMarkdown,
+  htmlToText,
+  isGitHubHost,
+  sectionLinks,
+  sectionParent,
+  type SectionRanges,
+} from '../clean.ts';
 import { errorMessage, markInternalError } from '../errors.ts';
 import { webError, webErrorCodeForHttpStatus } from '../errors.ts';
 import { attemptTimeoutMs } from '../deadline.ts';
@@ -252,7 +261,7 @@ export class HttpFetchProvider {
         : undefined;
     if (!target || !turn) return this.readPage(request, settings, addresses, signal, target?.id);
     const { key, id } = target;
-    if (id && turn.reading?.key === key) {
+    if (turn.reading?.key === key) {
       const wait = turn.reading.done;
       if (!signal) await wait;
       else {
@@ -268,15 +277,22 @@ export class HttpFetchProvider {
     }
     const cancelled = signal?.aborted === true;
     const doc = turn.document;
-    if (id && turn.active && doc?.key === key && reusableInTurn(Date.now() - doc.at, doc.ttl, cancelled)) {
-      const result =
-        'html' in doc
-          ? readSection(doc.html, id, request.url, settings.maxFetchChars)
-          : indexedSection(doc.content, doc.ranges.get(id), request.url, settings.maxFetchChars);
-      if (result) {
-        turn.stats.sectionReads++;
-        turn.stats.sectionReuses++;
-        return result;
+    if (turn.active && doc?.key === key && reusableInTurn(Date.now() - doc.at, doc.ttl, cancelled)) {
+      if (id) {
+        const result =
+          'html' in doc
+            ? readSection(doc.html, id, request.url, settings.maxFetchChars)
+            : indexedSection(doc.content, doc.ranges.get(id), request.url, settings.maxFetchChars);
+        if (result) {
+          turn.stats.sectionReads++;
+          turn.stats.sectionReuses++;
+          return result;
+        }
+      }
+      const parent = sectionParent(id);
+      if ('html' in doc && (!id || (parent && htmlSection(doc.html, parent)))) {
+        turn.stats.cacheHits++;
+        return this.formatPage(doc.html, 'html', 200, request.url, true, settings, { at: doc.at, ttl: doc.ttl }, id);
       }
     }
     if (cancelled || !turn.active) throw webError('HTTP fetch aborted', 'WEB_ABORTED', { cause: signal?.reason });
@@ -410,34 +426,47 @@ export class HttpFetchProvider {
         remember?.(text, response.headers);
         return result;
       }
-      if (!sectionId && /<(?:section|figure|table|h[1-6])\b[^>]*\sid\s*=/iu.test(text)) remember?.(text, response.headers);
+      if (/<(?:section|figure|table|p|h[1-6])\b[^>]*\sid\s*=/iu.test(text)) remember?.(text, response.headers);
     }
     const retention = { at: Date.now(), ttl: documentTtl(response.headers, settings.fetchCacheTtlMs ?? 0) };
-    const fallback = sectionId && kind === 'html' && current === request.url ? { unresolvedSection: true } : {};
+    return this.formatPage(text, kind, response.status, current, current === request.url, settings, retention, sectionId);
+  }
+
+  private formatPage(
+    text: string,
+    kind: 'text' | 'html',
+    status: number,
+    current: string,
+    original: boolean,
+    settings: HttpRouterSettings,
+    retention: { at: number; ttl: number },
+    sectionId?: string,
+  ): WebFetchResult {
+    const unresolved = Boolean(sectionId && kind === 'html' && original);
+    const fallback = unresolved ? { unresolvedSection: true } : {};
+    const limit = unresolved && status === 200 ? Math.min(4096, settings.maxFetchChars) : settings.maxFetchChars;
     const github = kind === 'html' && isGitHubHost(current);
     const convertToMarkdown =
       kind === 'html' &&
       !github &&
-      response.status >= 200 &&
-      response.status < 300 &&
-      (text.length > settings.maxFetchChars || hasArticleBody(text) || /<math[\s>]|<t[dh]\s[^>]*\b(?:colspan|rowspan)\s*=/iu.test(text));
+      status >= 200 &&
+      status < 300 &&
+      (text.length > limit || hasArticleBody(text) || /<math[\s>]|<t[dh]\s[^>]*\b(?:colspan|rowspan)\s*=/iu.test(text));
     if (github || convertToMarkdown) {
       const ranges: SectionRanges | undefined =
-        !github && response.status === 200 && current === request.url && !sectionId && documentTarget(current) ? new Map() : undefined;
-      const content = htmlToMarkdown(text, current, settings.maxFetchChars, ranges);
-      const truncated = content.length > settings.maxFetchChars;
+        !github && status === 200 && original && !sectionId && documentTarget(current) ? new Map() : undefined;
+      const pageUrl = unresolved ? current.split('#', 1)[0] : current;
+      const content = htmlToMarkdown(text, pageUrl, limit, ranges);
+      const truncated = content.length > limit;
       if (github || content.trim().length > 0) {
-        const links =
-          truncated && response.status === 200 && current === request.url
-            ? sectionLinks(text, current, content, settings.maxFetchChars)
-            : '';
+        const links = truncated && status === 200 && original ? sectionLinks(text, pageUrl, content, limit, sectionId) : '';
         const result: WebFetchResult = {
           ...fallback,
           url: current,
-          statusCode: response.status,
+          statusCode: status,
           body: {
             kind: 'text',
-            content: truncated ? truncateMarkdown(content, settings.maxFetchChars - links.length) + links : content,
+            content: truncated ? truncateMarkdown(content, limit - links.length) + links : content,
           },
           truncated,
         };
@@ -445,12 +474,12 @@ export class HttpFetchProvider {
         return result;
       }
     }
-    const truncated = text.length > settings.maxFetchChars;
+    const truncated = text.length > limit;
     const result: WebFetchResult = {
       ...fallback,
       url: current,
-      statusCode: response.status,
-      body: { kind, content: truncated ? text.slice(0, settings.maxFetchChars) : text },
+      statusCode: status,
+      body: { kind, content: truncated ? text.slice(0, limit) : text },
       truncated,
     };
     documents.set(result, retention);

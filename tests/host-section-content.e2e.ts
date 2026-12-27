@@ -149,6 +149,53 @@ test.describe('章节锚点公开入口回归', { platforms: ['node'], tags: ['l
     }
   });
 
+  test('无效小节仅提供真实目录，改读上级与整页复用原始响应并遵守缓存限制', async () => {
+    const base = 'https://example.org/spec';
+    const html =
+      '<main><p>' +
+      'Intro. '.repeat(850) +
+      '</p>' +
+      Array.from({ length: 9 }, (_, i) => `<section id="item-${i}"><h2>Item ${i}</h2></section>`).join('') +
+      '<section id="section-5.3"><h2>Expires</h2><p>Actual expiration rules.</p></section></main>';
+    const policies: Record<string, string>[] = [
+      {},
+      { 'cache-control': 'private' },
+      { 'cache-control': 'no-store' },
+      { 'set-cookie': 'a=b' },
+      { vary: '*' },
+    ];
+    for (const headers of policies) {
+      const { fetcher, calls } = fetchScenario(html, 9000, headers);
+      const bus = new Context();
+      registerTurns(bus);
+      const session = {};
+      bus.emit('session/event' as never, session as never, { type: 'turn/start', data: { turn: 1 } } as never);
+      const read = (id: string) =>
+        bus.waterfall(
+          'tools/execute' as never,
+          { name: 'web_fetch', agent: { session } } as never,
+          (() => fetcher.fetch({ url: base + id })) as never,
+        ) as ReturnType<typeof fetcher.fetch>;
+      const preview = await read('#section-5.3.2');
+      expect(preview).toMatchObject({ unresolvedSection: true, truncated: true });
+      expect(preview.body.content).toContain('[Expires](https://example.org/spec#section-5.3)');
+      expect(preview.body.content).not.toContain('Actual expiration rules.');
+      const repeated = await read('#section-5.3.2');
+      expect(repeated).toEqual(preview);
+      expect(calls.length).toBe(Object.keys(headers).length ? 2 : 1);
+      const section = await read('#section-5.3');
+      expect(section.body.content).toContain('Actual expiration rules.');
+      expect(section.body.content).not.toContain('Intro.');
+      expect(calls.length).toBe(Object.keys(headers).length ? 3 : 1);
+      const whole = await read('');
+      expect(whole.truncated).toBe(false);
+      expect(whole.body.content).toContain('Intro.');
+      expect(whole.body.content).toContain('Actual expiration rules.');
+      expect(calls.length).toBe(Object.keys(headers).length ? 4 : 1);
+      bus.emit('session/disposed' as never, session as never);
+    }
+  });
+
   test('整页被截断后可以定位后文并复用同轮原文，换轮、禁存或版本变化时重新抓取', async () => {
     const html = '<main><p>' + 'Introduction. '.repeat(100) + '</p>' + sectionMarkup + '</main>';
     const base = 'https://example.org/v5/guide';
