@@ -22,6 +22,8 @@ class Turn {
     sourceRequests: 0,
     directRequests: 0,
     repeatedUrls: 0,
+    sameUrlBodyRepeats: 0,
+    otherUrlBodyRepeats: 0,
     sectionReads: 0,
     sectionReuses: 0,
     cacheHits: 0,
@@ -34,6 +36,8 @@ class Turn {
   readonly urls = new Set<string>();
   readonly links = new Set<string>();
   readonly retrieved = new Set<string>();
+  readonly bodySources = new Map<string, Set<string>>();
+  readonly excludedBodies = new WeakSet<WebFetchResult>();
   readonly deliveries = { page: 0, section: 0, overview: 0, preview: 0, failed: 0 };
   readonly missing = new Map<string, { status: number; at: number }>();
   readonly usage = new Map<string, number>();
@@ -147,7 +151,7 @@ export function trackLinks(sources: readonly { url: string }[]) {
   if (turn.links.size === previous) turn.stats.searchesWithoutNewLinks++;
 }
 
-export function trackDelivery(result: WebFetchResult | undefined) {
+export function trackDelivery(result: WebFetchResult | undefined, requestedUrl: string) {
   const turn = currentFetchTurn();
   if (!turn) return;
   if (!result || result.statusCode < 200 || result.statusCode >= 300 || !result.body.content.trim()) {
@@ -165,7 +169,18 @@ export function trackDelivery(result: WebFetchResult | undefined) {
   }
   if (kind === 'section') turn.deliveries.section++;
   else turn.deliveries.page++;
-  if (publicPage(result.url)) turn.retrieved.add(fingerprint(new URL(result.url).href));
+  if (!publicPage(result.url)) return;
+  const source = fingerprint(new URL(result.url).href);
+  turn.retrieved.add(source);
+  if (result.truncated || result.url !== requestedUrl || !documentTarget(result.url) || turn.excludedBodies.has(result)) return;
+  const body = fingerprint(result.body.content);
+  const previous = turn.bodySources.get(body);
+  if (!previous) turn.bodySources.set(body, new Set([source]));
+  else if (previous.has(source)) turn.stats.sameUrlBodyRepeats++;
+  else {
+    previous.add(source);
+    turn.stats.otherUrlBodyRepeats++;
+  }
 }
 
 export function trackSource(provider: string) {
@@ -203,6 +218,7 @@ export function registerTurns(ctx: Context, debug?: (message: string, fields: un
     turn.active = false;
     turn.documents.clear();
     turn.reading.clear();
+    turn.bodySources.clear();
     if (turn.stats.fetches + turn.stats.searches === 0) return;
     debug?.('web turn', {
       ...turn.stats,

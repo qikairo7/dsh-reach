@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib';
 import { errorMessage, httpFailureMessage, isSeamError, webError, webErrorCodeForHttpStatus } from './errors.ts';
 import { assertPublicHttpUrl } from './host.ts';
 import type { LookupEntry } from './host.ts';
@@ -266,13 +267,18 @@ function charsetFromContentType(contentType: string): string | undefined {
   return match?.[1]?.trim().toLowerCase();
 }
 
-function decodeBody(bytes: Uint8Array, contentType: string): string {
-  const charset = charsetFromContentType(contentType) ?? 'utf-8';
+function decodeBody(bytes: Uint8Array, contentType: string, htmlCharset?: (prefix: string) => string | undefined): string {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return new TextDecoder().decode(bytes);
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
+  const charset = charsetFromContentType(contentType);
   try {
-    return new TextDecoder(charset, { fatal: false }).decode(bytes);
-  } catch {
-    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    if (charset) return new TextDecoder(charset).decode(bytes);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
   }
+  const declared = htmlCharset?.(Buffer.from(bytes.subarray(0, 1024)).toString('latin1'));
+  return new TextDecoder(declared).decode(bytes);
 }
 
 interface ReadableResponse {
@@ -283,6 +289,7 @@ interface ReadableResponse {
 }
 
 interface ReadResponseTextOptions {
+  htmlCharset?: (prefix: string) => string | undefined;
   maxBytes?: number;
   signal?: AbortSignal;
   timeoutSignal?: AbortSignal;
@@ -412,7 +419,22 @@ export async function readResponseText(response: ReadableResponse, options: Read
     if (!redact) throw error;
     throw sanitizedRequestError({ provider, operation, error, readFailure: true });
   }
-  return decodeBody(bytes, contentType);
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b && /^(?:x-)?gzip$/iu.test(response.headers.get('content-encoding')?.trim() ?? '')) {
+    let decoded;
+    try {
+      decoded = gunzipSync(bytes, { maxOutputLength: maxBytes });
+    } catch (error) {
+      const tooLarge = error instanceof Error && 'code' in error && error.code === 'ERR_BUFFER_TOO_LARGE';
+      throw new ProviderRequestError(tooLarge ? `${provider} ${operation} response exceeded ${maxBytes} bytes` : 'Invalid gzip response', {
+        provider,
+        operation,
+        status: response.status,
+        code: tooLarge ? tooLargeCode : 'WEB_INVALID_RESPONSE',
+      });
+    }
+    return decodeBody(decoded, contentType, options.htmlCharset);
+  }
+  return decodeBody(bytes, contentType, options.htmlCharset);
 }
 
 function parseRetryAfterMs(value: string | null | undefined): number | undefined {

@@ -70,7 +70,7 @@ export function untrustedFetchProvider(provider: WebFetchProvider): WebFetchProv
         result = await provider.fetch(request, signal);
         return markUntrustedFetch(result);
       } finally {
-        trackDelivery(result);
+        trackDelivery(result, request.url);
       }
     },
   };
@@ -276,9 +276,9 @@ function visibleHtml(input: string) {
   return depth > 0 ? visible : visible + html.slice(cursor);
 }
 
-function withoutArticleNavigation(input: string): string {
+function withoutArticleNavigation(input: string, wholePage = false): string {
   const html = visibleHtml(input);
-  if (!/<nav[\s>]/iu.test(html) || !/<article[\s>]/iu.test(html)) return html;
+  if (!/<nav[\s>]/iu.test(html) || (!wholePage && !/<article[\s>]/iu.test(html))) return html;
   let articles = 0;
   let navigation = 0;
   let start = 0;
@@ -289,8 +289,8 @@ function withoutArticleNavigation(input: string): string {
     if (match[0].endsWith('/>')) continue;
     if (name === 'article') {
       articles = match[1] ? Math.max(0, articles - 1) : articles + 1;
-      if (!articles) navigation = 0;
-    } else if (articles && name === 'nav') {
+      if (!wholePage && !articles) navigation = 0;
+    } else if ((wholePage || articles) && name === 'nav') {
       if (!match[1]) {
         if (navigation++ === 0) start = match.index;
       } else if (navigation && --navigation === 0) {
@@ -299,7 +299,25 @@ function withoutArticleNavigation(input: string): string {
       }
     }
   }
+  if (wholePage && navigation && !/<(?:main|article)[\s>]/iu.test(html.slice(start))) return text + html.slice(cursor, start);
   return text + html.slice(cursor);
+}
+
+export function emptyHtmlBody(input: string, visible: string, sectionId?: string): boolean {
+  if (!visible && sectionId) {
+    for (const [, closing, , attrs] of visibleHtml(input).matchAll(HTML_TAG)) {
+      if (!closing && attribute(attrs, 'id') === sectionId) return false;
+    }
+  }
+  if (!visible) return true;
+  const hasNavigation = /<nav[\s>]/iu.test(input);
+  const html = hasNavigation ? withoutArticleNavigation(input, true) : input;
+  const start = html.search(/<head[\s>]/iu);
+  const end = /<\/head\s*>/iu.exec(html);
+  if (start < 0 || !end || end.index < start) return hasNavigation && !htmlToText(html);
+  const after = end.index + end[0].length;
+  if (!hasNavigation) return htmlToText(html.slice(start, after)) === visible;
+  return !htmlToText(html.slice(0, start) + html.slice(after));
 }
 
 export function hasArticleBody(input: string): boolean {
@@ -428,6 +446,33 @@ function attribute(attrs: string, key: string): string | undefined {
     if (name.toLowerCase() === key) return decodeHtmlEntities(double ?? single ?? bare ?? '');
   }
   return undefined;
+}
+
+export function htmlCharset(prefix: string): string | undefined {
+  for (const [, closing, tag, attrs] of stripDroppedBlocks(prefix).matchAll(HTML_TAG)) {
+    if (closing || tag.toLowerCase() !== 'meta') continue;
+    let label = attribute(attrs, 'charset');
+    if (!label && attribute(attrs, 'http-equiv')?.trim().toLowerCase() === 'content-type') {
+      label = /(?:^|;)\s*charset\s*=\s*["']?([^"';\s]+)/iu.exec(attribute(attrs, 'content') ?? '')?.[1];
+    }
+    if (!label) continue;
+    try {
+      const encoding = new TextDecoder(label.trim()).encoding;
+      return encoding.startsWith('utf-16') ? 'utf-8' : encoding;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+  return undefined;
+}
+
+export function unreadableText(text: string): boolean {
+  if (!text.includes('\uFFFD') && !text.includes('\0')) return false;
+  let damaged = 0;
+  for (const char of text) {
+    if (char === '\uFFFD' || char === '\0') damaged++;
+  }
+  return damaged >= 8 && damaged * 10 >= text.length;
 }
 
 function linkTarget(attrs: string, base: string | undefined): string | undefined {

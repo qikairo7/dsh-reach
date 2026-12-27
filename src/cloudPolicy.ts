@@ -1,5 +1,5 @@
 import type { WebFetchResult } from '@deepseek-ai/dsh-web/types';
-import { htmlToText } from './clean.ts';
+import { emptyHtmlBody, htmlToText, unreadableText } from './clean.ts';
 import { accessGateKind, isScriptPrompt } from './routingPolicy.ts';
 import { internalErrorMark, isSeamError, markInternalError, webError, type WebErrorCode } from './errors.ts';
 import { assertPublicHttpUrl, requiresDirectFetch, type LookupEntry } from './host.ts';
@@ -127,6 +127,9 @@ function cloudPageIssue(result: WebFetchResult, minimumContentChars = 40): Cloud
   if (gate === 'login') return { code: 'WEB_BLOCKED_URL', message: 'page is a login wall', accessRestriction: true };
   if (gate === 'restricted') return { code: 'WEB_BLOCKED_URL', message: 'page is access restricted', accessRestriction: true };
   if (compact.length === 0) return { code: 'WEB_INVALID_RESPONSE', message: 'page body is empty', accessRestriction: false };
+  if (unreadableText(compact) || (result.body.kind === 'html' && emptyHtmlBody(raw, text))) {
+    return { code: 'WEB_INVALID_RESPONSE', message: 'page has no readable body', accessRestriction: false };
+  }
   if (compact.length < minimumContentChars) {
     return {
       code: 'WEB_INVALID_RESPONSE',

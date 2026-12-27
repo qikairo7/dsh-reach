@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import https from 'node:https';
 import { Readable } from 'node:stream';
 import { Context } from '@deepseek-ai/cordis';
@@ -129,6 +130,83 @@ function installNetworkFixture(pageUrl = PAGE_URL, pageText = PAGE_TEXT, statusC
 }
 
 test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: ['cache', 'search'] }, () => {
+  test('同轮区分同址重读与不同地址的相同正文，保留独立出处且不跨轮累计', async () => {
+    for (const policy of ['public', 'no-store']) {
+      const network = installNetworkFixture(PAGE_URL, PAGE_TEXT, 200, { 'cache-control': policy });
+      try {
+        await withHost(async ({ fetch, bus, logs }) => {
+          const session = {};
+          const event = (type: string, turn: number) =>
+            bus.emit('session/event' as never, session as never, { type, data: { turn } } as never);
+          const read = (url: string) =>
+            bus.waterfall(
+              'tools/execute' as never,
+              { name: 'web_fetch', agent: { session } } as never,
+              (() => fetch.fetch({ url })) as never,
+            ) as ReturnType<typeof fetch.fetch>;
+          event('turn/start', 1);
+          const copy = PAGE_URL + '-copy';
+          for (const url of [PAGE_URL, PAGE_URL, copy, copy, PAGE_URL + '?token=fixture']) {
+            const result = await read(url);
+            assert.equal(result.url, url);
+            assert.ok(result.body.content.includes(ENRICHMENT_MARKER));
+          }
+          event('turn/end', 1);
+          assert.equal(network.requestedUrls.length, policy === 'public' ? 3 : 5);
+          event('turn/start', 2);
+          await read(copy);
+          event('turn/end', 2);
+          const turns = logs.filter((line) => line.startsWith('web turn ')).map((line) => JSON.parse(line.slice(9)));
+          assert.equal(turns[0].sameUrlBodyRepeats, policy === 'public' ? 2 : 0);
+          assert.equal(turns[0].otherUrlBodyRepeats, policy === 'public' ? 1 : 0);
+          assert.equal(turns[1].sameUrlBodyRepeats, 0);
+          assert.equal(turns[1].otherUrlBodyRepeats, 0);
+          assert.doesNotMatch(JSON.stringify(turns), /enrichment-marker|enrichment-cache|token=fixture|[a-f0-9]{64}/u);
+        });
+      } finally {
+        network.restore();
+      }
+    }
+  });
+
+  test('未命中的锚点不驱逐同轮有效的手册，禁存响应仍按次下载', async () => {
+    for (const policy of ['public', 'no-store']) {
+      const network = installNetworkFixture(
+        PAGE_URL,
+        '<h2>Guide</h2><h3>Read<a id=read href=#read>#</a></h3><p>Read safely.</p>' +
+          '<h3>Write<a id=write href=#write>#</a></h3><p>Write once.</p>',
+        200,
+        { 'cache-control': policy },
+      );
+      try {
+        await withHost(async ({ fetch, bus }) => {
+          const session = {};
+          bus.emit('session/event' as never, session as never, { type: 'turn/start', data: { turn: 1 } } as never);
+          const read = (id: string) =>
+            bus.waterfall(
+              'tools/execute' as never,
+              { name: 'web_fetch', agent: { session } } as never,
+              (() => fetch.fetch({ url: PAGE_URL + id })) as never,
+            ) as ReturnType<typeof fetch.fetch>;
+          assert.match((await read('#read')).body.content, /Read safely/u);
+          assert.equal((await read('#read.2')).url, PAGE_URL);
+          const write = await read('#write');
+          assert.match(write.body.content, /Write once/u);
+          assert.doesNotMatch(write.body.content, /Read safely/u);
+          assert.equal(network.requestedUrls.length, policy === 'public' ? 1 : 3);
+          const before = network.requestedUrls.length;
+          assert.equal((await read('#unknown')).url, PAGE_URL);
+          assert.equal(network.requestedUrls.length, before + 1);
+          assert.match((await read('#read')).body.content, /Read safely/u);
+          assert.equal(network.requestedUrls.length - before, policy === 'public' ? 1 : 2);
+          bus.emit('session/disposed' as never, session as never);
+        });
+      } finally {
+        network.restore();
+      }
+    }
+  });
+
   test('区分搜索线索与本轮实际交付，未定位的纯文本预览不保留请求锚点', async () => {
     const manual =
       '<h2 id="guide">Guide</h2><h3 id="first">First</h3><p>' + PAGE_TEXT.repeat(36) + '</p><h3 id="second">Second</h3><p>Read this.</p>';

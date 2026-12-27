@@ -5,7 +5,9 @@ import { isHTTPURL, ProviderRequestError, readResponseText } from '../http.ts';
 import { assertPublicHttpUrl } from '../host.ts';
 import { fetchPinned } from '../pinnedFetch.ts';
 import {
+  emptyHtmlBody,
   hasArticleBody,
+  htmlCharset,
   htmlSection,
   htmlToMarkdown,
   htmlToText,
@@ -14,6 +16,7 @@ import {
   sectionOverview,
   sectionParent,
   type SectionRanges,
+  unreadableText,
 } from '../clean.ts';
 import { errorMessage, markInternalError } from '../errors.ts';
 import { webError, webErrorCodeForHttpStatus } from '../errors.ts';
@@ -106,11 +109,11 @@ function readSection(html: string, id: string, url: string, limit: number, retai
   if (!section) return undefined;
   const content = htmlToMarkdown(section, url, limit);
   if (!content.trim()) return undefined;
-  if (retain() && content.length > 32768) {
+  const truncated = content.length > limit;
+  if ((retain() && content.length > 32768) || truncated) {
     const overview = sectionOverview(html, section, url, limit);
     if (overview) return { sectionKind: 'overview', url, statusCode: 200, body: { kind: 'text', content: overview }, truncated: true };
   }
-  const truncated = content.length > limit;
   return {
     sectionKind: 'section',
     url,
@@ -406,6 +409,7 @@ export class HttpFetchProvider {
     let text;
     try {
       text = await readResponseText(response, {
+        htmlCharset: type === 'text/html' ? htmlCharset : undefined,
         maxBytes: MAX_RESPONSE_BYTES,
         signal,
         timeoutSignal: timeout,
@@ -430,7 +434,9 @@ export class HttpFetchProvider {
       if (response.status === 401) {
         throw statusFailure(response.status, error, failure?.code ?? 'WEB_PROVIDER_ERROR', errorMessage(error));
       }
-      throw webError(errorMessage(error), failure?.code ?? 'WEB_PROVIDER_ERROR', { cause: error });
+      const rejected = webError(errorMessage(error), failure?.code ?? 'WEB_PROVIDER_ERROR', { cause: error });
+      if (failure?.code === 'WEB_INVALID_RESPONSE') markInternalError(rejected, { source: 'fetch-target-content' });
+      throw rejected;
     }
     const visible = kind === 'html' ? htmlToText(text) : text;
     if (response.status !== 401 && accessGateKind(visible, kind === 'html' ? text : undefined) !== undefined) {
@@ -444,18 +450,26 @@ export class HttpFetchProvider {
       if (response.ok && kind === 'html') throw markInternalError(failure, { source: 'fetch-target-dynamic', ...shell });
       throw failure;
     }
+    if (response.ok && (unreadableText(visible) || (kind === 'html' ? emptyHtmlBody(text, visible, sectionId) : !visible.trim()))) {
+      throw markInternalError(webError('HTTP fetch returned no readable body', 'WEB_INVALID_RESPONSE'), {
+        source: 'fetch-target-content',
+      });
+    }
+    const retention = { at: Date.now(), ttl: documentTtl(response.headers, settings.fetchCacheTtlMs ?? 0) };
     if (kind === 'html' && response.status === 200 && current === request.url) {
       const result =
         sectionId && readSection(text, sectionId, current, settings.maxFetchChars, () => remember?.(text, response.headers) === true);
       if (result) {
         const turn = currentTurn();
         if (turn) turn.stats.sectionReads++;
+        if (!(retention.ttl > 0)) turn?.excludedBodies.add(result);
         return result;
       }
-      if (/<(?:section|figure|table|p|h[1-6])\b[^<>]*\sid\s*=|<a\b[^<>]*\sname\s*=/iu.test(text)) remember?.(text, response.headers);
+      if (/<(?:section|figure|table|p|h[1-6])\b[^<>]*\sid\s*=|<a\b[^<>]*\s(?:name|id)\s*=/iu.test(text)) remember?.(text, response.headers);
     }
-    const retention = { at: Date.now(), ttl: documentTtl(response.headers, settings.fetchCacheTtlMs ?? 0) };
-    return this.formatPage(text, kind, response.status, current, current === request.url, settings, retention, sectionId);
+    const page = this.formatPage(text, kind, response.status, current, current === request.url, settings, retention, sectionId);
+    if (!(retention.ttl > 0)) currentFetchTurn()?.excludedBodies.add(page);
+    return page;
   }
 
   private formatPage(
