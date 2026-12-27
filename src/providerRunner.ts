@@ -279,7 +279,9 @@ export class ProviderRunner<Request, Result> {
       if (error instanceof ProviderSkipError && attemptedFailure === undefined) throw error;
       const failure = attemptedFailure ?? error;
       if (!canFallbackFailure(failure, allowed)) throw error;
-      if (attemptedFailure !== undefined || capability !== 'fetch' || internalErrorMark(error)?.source !== 'fetch-target-access') {
+      const source = internalErrorMark(error)?.source;
+      const targetSpecific = source === 'fetch-target-access' || source === 'fetch-target-dynamic';
+      if (attemptedFailure !== undefined || capability !== 'fetch' || !targetSpecific) {
         const reference = credentialReference(settings, name);
         const status = failureStatus(failure);
         if (status === 404 || status === 410) {

@@ -1,7 +1,8 @@
 import type { Clock } from './deadline.ts';
 import type { KeyPreflightHandle, KeyPreflightSkipObserver } from './keyring.ts';
 import { classifyFailure, webError } from './errors.ts';
-import { invalidateQuotaCaches } from './quotaStore.ts';
+import { invalidateQuotaCaches, readQuotaReading, readZhihuBucketByIdentity } from './quotaStore.ts';
+import { isZhihuHost, parseQuerySyntax } from './query.ts';
 import { quotaFamily, quotaIdentityFor } from './quotaIdentity.ts';
 import type { HealthSettings } from './probe.ts';
 import { isOfficialEndpoint, providerSettings } from './settings.ts';
@@ -79,6 +80,14 @@ function accountGuardAbortError(providerId: string, method: string, signal: Abor
   }
   return webError(`${providerId} ${method} aborted`, 'WEB_ABORTED', { cause: { name: 'AbortError' } });
 }
+function exhausted(providerId: string, identity: string, request: unknown, now: number): boolean {
+  if (providerId === 'zhihu' || providerId === 'zhihu-site') {
+    const query = request !== null && typeof request === 'object' && 'query' in request ? request.query : undefined;
+    const bucket = providerId === 'zhihu-site' || isZhihuHost(parseQuerySyntax(query).site) ? 'site' : 'global';
+    return readZhihuBucketByIdentity(bucket, now, identity)?.remaining === 0;
+  }
+  return readQuotaReading(identity, now, 60_000) === true;
+}
 export function createAccountGuard(providerId: string, settings: () => HealthSettings, clock: Clock) {
   let blockedUntil = 0;
   const cooldownUntil = new Map<string, number>();
@@ -92,17 +101,14 @@ export function createAccountGuard(providerId: string, settings: () => HealthSet
     if (signal?.aborted === true) throw accountGuardAbortError(providerId, method, signal);
     const config = providerSettings(settings(), providerId);
     if (!key.trim() || !config || config.enabled === false || !isOfficialEndpoint(providerId, config)) return null;
-    if (clock() < blockedUntil) {
-      onSkip?.('paused');
-      return null;
-    }
-    if (clock() < (cooldownUntil.get(key) ?? 0)) {
+    if (typeof config.baseURL !== 'string') return null;
+    const identity = quotaIdentityFor(quotaFamily(providerId), config.baseURL, key);
+    const now = clock();
+    if (now < blockedUntil || now < (cooldownUntil.get(key) ?? 0) || exhausted(providerId, identity, args[0], now)) {
       onSkip?.('paused');
       return null;
     }
     const invalidate = () => {
-      if (typeof config.baseURL !== 'string') return;
-      const identity = quotaIdentityFor(quotaFamily(providerId), config.baseURL, key);
       invalidateQuotaCaches({ providerId, identity }, clock());
     };
     return {

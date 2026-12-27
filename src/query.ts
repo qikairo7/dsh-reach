@@ -11,6 +11,12 @@ export interface QuerySyntax {
   readonly before: string | undefined;
 }
 
+export function isZhihuHost(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const host = value.trim().toLowerCase().split(/[/?#]/u)[0].split(':')[0].replace(/\.+$/u, '');
+  return host === 'zhihu.com' || host.endsWith('.zhihu.com');
+}
+
 function isCalendarDate(value: string): boolean {
   if (/^\d{4}$/u.test(value)) return true;
   const [year, month, day] = value.split('-').map(Number);

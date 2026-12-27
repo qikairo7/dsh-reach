@@ -439,6 +439,17 @@ function observeZhihuBuckets(
   }
   return recordZhihuQuotaObservations(writes, observed, now, identity);
 }
+function recordDispatchQuota(providerId: string, reading: unknown, identity: string, now: number, observed: number): void {
+  if (reading === null || typeof reading !== 'object') return;
+  if (providerId === 'tavily') {
+    const exhausted =
+      ('keyRemaining' in reading && reading.keyRemaining === 0) ||
+      ('planRemaining' in reading && reading.planRemaining === 0 && 'paygoEnabled' in reading && reading.paygoEnabled === false);
+    recordQuotaReading(identity, exhausted, now, observed);
+  } else if (providerId === 'firecrawl') {
+    recordQuotaReading(identity, 'remaining' in reading && reading.remaining === 0, now, observed);
+  }
+}
 function correctedZhihuReading(reading: unknown, rejected: readonly string[], now: number, identity: string): unknown {
   if (reading === null || typeof reading !== 'object') return reading;
   const grouped = reading as Record<string, unknown>;
@@ -506,8 +517,8 @@ export async function fetchProviderQuota(
     if (baseReference === '') {
       return { ok: false, providerId, slot, status: 'unconfigured', reason: 'slot is not configured' };
     }
-    const credential = await deps.resolveKey(quotaSlotRef(baseReference, slot));
-    if (credential === undefined) {
+    const credential = (await deps.resolveKey(quotaSlotRef(baseReference, slot)))?.trim();
+    if (!credential) {
       return { ok: false, providerId, slot, status: 'unconfigured', reason: 'slot is not configured' };
     }
     const slotCacheKey = slotQuotaCacheKey(providerId, slot, fingerprintCredential(credential), networkMode);
@@ -530,8 +541,12 @@ export async function fetchProviderQuota(
       slot,
     });
     const wrapped = publicSlotReading(providerId, reading, slot);
-    if (cacheableSlot && wrapped.ok === true && cacheVersion === quotaCacheVersion(slotCacheKey, now)) {
-      recordQuotaReading(slotCacheKey, wrapped, now, observed);
+    if (observed !== undefined && wrapped.ok === true && cacheVersion === quotaCacheVersion(slotCacheKey, now)) {
+      const identity = quotaIdentityFor(quotaFamily(providerId), config?.baseURL ?? '', credential);
+      if (recordQuotaReading(slotCacheKey, wrapped, now, observed)) {
+        observeZhihuBuckets(providerId, reading, now, observed, identity);
+        recordDispatchQuota(providerId, reading, identity, now, observed);
+      }
     }
     return wrapped;
   }
@@ -539,8 +554,8 @@ export async function fetchProviderQuota(
   if (credentialRequired && configuredBaseURL !== officialSlotBaseURL(providerId)) {
     return { ok: false, providerId, status: 'rejected', reason: 'Official endpoint required.' };
   }
-  const credential = credentialRequired ? await deps.resolveKey(config?.apiKeyEnv) : undefined;
-  if (credentialRequired && credential === undefined) {
+  const credential = credentialRequired ? (await deps.resolveKey(config?.apiKeyEnv))?.trim() : undefined;
+  if (credentialRequired && !credential) {
     throw requestError('Provider API key is not configured', 'WEB_PROVIDER_UNAVAILABLE');
   }
   const identity = quotaIdentityFor(quotaFamily(providerId), config?.baseURL ?? '', credential);
@@ -567,14 +582,15 @@ export async function fetchProviderQuota(
   });
   let stale = false;
   let effectiveReading: unknown = reading;
-  if ((providerId === 'zhihu' || providerId === 'zhihu-site') && observed !== undefined) {
+  const current = cacheable && cacheVersion === quotaCacheVersion(cacheKey, now);
+  if ((providerId === 'zhihu' || providerId === 'zhihu-site') && observed !== undefined && current) {
     const accepted = observeZhihuBuckets(providerId, reading, now, observed, identity);
     const rejected = Object.keys(accepted).filter((bucket) => accepted[bucket] !== true);
     if (rejected.length > 0) stale = true;
     effectiveReading = correctedZhihuReading(reading, rejected, now, identity);
   }
-  if (cacheable && observed !== undefined && !stale && cacheVersion === quotaCacheVersion(cacheKey, now)) {
-    recordQuotaReading(cacheKey, reading, now, observed);
+  if (current && observed !== undefined && !stale && recordQuotaReading(cacheKey, reading, now, observed)) {
+    recordDispatchQuota(providerId, reading, identity, now, observed);
   }
   return effectiveReading;
 }

@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 
-import type { WebFetchResult, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
+import type { WebFetchRequest, WebFetchResult, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import { toWebError, webError } from '../errors.ts';
 import { hostMatchesDomain } from '../host.ts';
 import { isHTTPURL, requestJSON, requestText } from '../http.ts';
@@ -11,6 +11,11 @@ const { version } = createRequire(import.meta.url)('../../package.json');
 export const USER_AGENT = `dsh-reach/${version}`;
 
 export type OperatorKind = 'site' | 'lang' | 'date';
+
+export interface RoutedFetchRequest extends WebFetchRequest {
+  readonly fetchDeadlineAt?: number;
+  readonly dynamicPage?: { readonly renderDelayMs?: number };
+}
 
 interface ProviderAvailability {
   readonly enabled?: boolean;

@@ -1,13 +1,13 @@
-import type { WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web/types';
+import type { WebFetchResult } from '@deepseek-ai/dsh-web/types';
 import { isHTTPURL, ProviderRequestError, readResponseText } from '../http.ts';
 import { assertPublicHttpUrl } from '../host.ts';
 import { fetchPinned } from '../pinnedFetch.ts';
-import { htmlToMarkdown, htmlToText, isGitHubHost } from '../clean.ts';
+import { hasArticleBody, htmlToMarkdown, htmlToText, isGitHubHost } from '../clean.ts';
 import { errorMessage, markInternalError } from '../errors.ts';
 import { webError, webErrorCodeForHttpStatus } from '../errors.ts';
 import { attemptTimeoutMs } from '../deadline.ts';
 import { accessGateKind, isScriptPrompt } from '../routingPolicy.ts';
-import { USER_AGENT } from './shared.ts';
+import { type RoutedFetchRequest, USER_AGENT } from './shared.ts';
 
 export const HTTP_PROVIDER_ID = 'http';
 
@@ -17,10 +17,6 @@ export interface HttpRouterSettings {
   fetchViaHostProxy?: boolean;
   maxFetchChars: number;
   minDirectHtmlChars: number;
-}
-
-interface RoutedFetchRequest extends WebFetchRequest {
-  readonly fetchDeadlineAt?: number;
 }
 
 type HostLookup = (hostname: string) => Promise<readonly (string | { readonly address?: unknown; readonly family?: number })[]>;
@@ -71,8 +67,6 @@ function contentKind(type: string): 'html' | 'text' | undefined {
   return undefined;
 }
 
-const SPA_VISIBLE_TEXT_MIN_CHARS = 200;
-
 function truncateMarkdown(content: string, limit: number): string {
   const prefix = content.slice(0, limit);
   const boundary = prefix.lastIndexOf('](');
@@ -81,13 +75,38 @@ function truncateMarkdown(content: string, limit: number): string {
   return prefix.slice(0, boundary).replace(/\[((?:\\.|[^[\]\\\n])*)$/u, '$1');
 }
 
-function looksLikeSpaShell(html: string, visible: string, minChars: number): boolean {
-  if (visible.length >= SPA_VISIBLE_TEXT_MIN_CHARS) return false;
-  if (html.length >= minChars && !/<script\b[^>]*>[^<]*[^\s<]/iu.test(html)) return false;
-  return (
+const SPA_VISIBLE_TEXT_MIN_CHARS = 200;
+
+function renderDelayMs(script: string, writeAt: number): number | undefined {
+  const timer = script.search(/\bsetTimeout\s*\(/u);
+  if (timer < 0 || timer >= writeAt) return undefined;
+  const delay = /\}\s*,\s*([\w$]{1,64})\s*\)/u.exec(script.slice(writeAt))?.[1];
+  if (!delay) return undefined;
+  if (/^\d{4,5}$/u.test(delay)) return Number(delay);
+  for (const match of script.slice(0, timer).matchAll(/\b(?:const|let|var)\s+([\w$]{1,64})\s*=\s*(\d{4,5})(?=\s*(?:[;\r\n]|$))/gu)) {
+    if (match[1] === delay) return Number(match[2]);
+  }
+  return undefined;
+}
+
+function dynamicShell(html: string, visible: string, minChars: number): { renderDelayMs?: number } | undefined {
+  if (visible.length >= SPA_VISIBLE_TEXT_MIN_CHARS || hasArticleBody(html)) return undefined;
+  for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)(?:<\/script\s*>|$)/giu)) {
+    const script = match[1];
+    const writeAt = script.search(/\.(?:innerHTML|outerHTML)\s*\+?=|\.(?:insertAdjacentHTML|replaceChildren|appendChild)\s*\(/u);
+    if (writeAt >= 0 && /\b(?:getElementById|querySelector|fetch)\s*\(/u.test(script)) {
+      return { renderDelayMs: renderDelayMs(script, writeAt) };
+    }
+    if (/\bdocument\.write(?:ln)?\s*\(/u.test(script) && /\b(?:for|map|join)\s*\(/u.test(script)) return {};
+    if (/\b(?:createApp|createRoot|hydrateRoot)\s*\(/u.test(script) && /\.(?:mount|render)\s*\(/u.test(script)) return {};
+  }
+  if (html.length >= minChars && !/<script\b[^>]*>[^<]*[^\s<]/iu.test(html)) return undefined;
+  if (
     /<script[\s>]/iu.test(html) &&
-    /(id=["'](?:root|app|__next)["']|__NEXT_DATA__|__NUXT__|data-reactroot|window\.__INITIAL_STATE__)/iu.test(html)
-  );
+    /(id=["'](?:root|app|__next|__nuxt)["']|__NEXT_DATA__|__NUXT__|data-reactroot|window\.__INITIAL_STATE__)/iu.test(html)
+  )
+    return {};
+  return undefined;
 }
 
 export class HttpFetchProvider {
@@ -265,11 +284,11 @@ export class HttpFetchProvider {
         source: 'fetch-target-access',
       });
     }
-    if (
-      response.status !== 401 &&
-      (isScriptPrompt(visible) || (kind === 'html' && looksLikeSpaShell(text, visible, settings.minDirectHtmlChars)))
-    ) {
-      throw webError('HTTP fetch returned a client-rendered app shell without readable content', 'WEB_INVALID_RESPONSE');
+    const shell = kind === 'html' && response.status !== 401 ? dynamicShell(text, visible, settings.minDirectHtmlChars) : undefined;
+    if (response.status !== 401 && (isScriptPrompt(visible) || shell !== undefined)) {
+      const failure = webError('HTTP fetch returned a client-rendered app shell without readable content', 'WEB_INVALID_RESPONSE');
+      if (response.ok && kind === 'html') throw markInternalError(failure, { source: 'fetch-target-dynamic', ...shell });
+      throw failure;
     }
     const github = kind === 'html' && isGitHubHost(current);
     const convertOverlongHtml =

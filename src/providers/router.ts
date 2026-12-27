@@ -1,4 +1,5 @@
-import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import type { WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import type { RoutedFetchRequest } from './shared.ts';
 import { canFallbackFailure, errorMessage, failureStatus, hasErrorCode, internalErrorMark, webError } from '../errors.ts';
 import { providerCapabilityEnabled, ProviderRunner, ProviderSkipError } from '../providerRunner.ts';
 import {
@@ -25,6 +26,8 @@ import { fetchCacheKey, searchCacheKey } from '../cacheKey.ts';
 import type { KeyResolver } from '../credentials.ts';
 import { quotaFamily, quotaIdentityFor } from '../quotaIdentity.ts';
 import { isOfficialEndpoint, providerSettings } from '../settings.ts';
+import { usesPresetOrder } from '../roles.ts';
+import { hasHan } from '../text.ts';
 import { fetchDeadlineMs, internalDeadlineMs, isInternalDeadline, remainingMs } from '../deadline.ts';
 import {
   activeCloudFetchOrder,
@@ -42,10 +45,6 @@ import { matchesOfficialDomain, mergeSearchResults, rankSearchResult } from '../
 interface RoutedSearchRequest extends WebSearchRequest {
   routing?: RoutingFacts;
   fastHead?: { name: string; timeoutMs: number };
-}
-
-interface RoutedFetchRequest extends WebFetchRequest {
-  readonly fetchDeadlineAt?: number;
 }
 
 interface SearchRegistryEntry {
@@ -75,8 +74,8 @@ interface RouterSettings extends QualitySettings, CacheSettings, RunnerSettings 
   fetchMode: string;
   fastPrimaryProvider: string;
   fastMaxFallbacks: number;
-  fetchOrder: string[];
-  cleanFetchOrder: string[];
+  fetchOrder: readonly string[];
+  cleanFetchOrder: readonly string[];
   cleanExtractProviders: readonly string[];
   http: { enabled?: boolean };
 }
@@ -404,6 +403,10 @@ export class AutoSearchProvider {
       mode: mode === 'quality' ? 'auto' : mode,
       baseOrder,
       settings,
+      applyIntentPriority:
+        mode === 'auto' &&
+        settings.intentRouting === true &&
+        (configured === undefined || usesPresetOrder(hasHan(request.query) ? 'chineseSearchOrder' : 'defaultSearchOrder', configured)),
     });
     let result: WebSearchResult | undefined;
     const syntax = routed.routing?.syntax ?? emptySyntax();
@@ -693,6 +696,12 @@ export class AutoFetchProvider {
         }
       }
       const cloudOrder = effectiveOrder.filter((name) => name !== 'http');
+      const directMark = internalErrorMark(directError);
+      const dynamicPage = directMark?.source === 'fetch-target-dynamic' ? directMark : undefined;
+      if (order === undefined && mode !== 'quality' && dynamicPage && usesPresetOrder('fetchOrder', settings.fetchOrder)) {
+        const index = cloudOrder.indexOf('firecrawl');
+        if (index > 0) cloudOrder.unshift(...cloudOrder.splice(index, 1));
+      }
       if (cloudOrder.length === 0) {
         if (weakResult !== undefined) return weakResult;
         if (directError !== undefined && !(directError instanceof ProviderSkipError)) throw directError;
@@ -701,7 +710,7 @@ export class AutoFetchProvider {
       try {
         const result = await this.cloudFetch(
           cloudOrder,
-          { ...request, fetchDeadlineAt: deadlineAt },
+          { ...request, fetchDeadlineAt: deadlineAt, dynamicPage },
           requestSignal,
           settings,
           mode,
