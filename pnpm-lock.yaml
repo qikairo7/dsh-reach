@@ -269,8 +269,8 @@ importers:
         specifier: 7.8.6
         version: 7.8.6
       tla:
-        specifier: 0.0.30
-        version: 0.0.30
+        specifier: 0.0.32
+        version: 0.0.32
       tsdown:
         specifier: 0.23.13
         version: 0.23.13(typescript@7.1.2)
@@ -1785,8 +1785,8 @@ packages:
     resolution: {integrity: sha512-r3yUlyWK2Y942xGPwo7OOb0Qsb6/XtFfcyZxbCbvHjhg5BsyjbWwaWIrubnOprzT22aJQo5JgC4ChRlg6AscgA==}
     engines: {node: '>=14.0.0'}
 
-  tla@0.0.30:
-    resolution: {integrity: sha512-8kSzeYTFjSHswRdkptOBHf2JlrdFVDgdxtu+pd3WHyXlRXGe1L7wAyxbW6DaphrLd6nDwencCjNfQeQGGpp+vQ==}
+  tla@0.0.32:
+    resolution: {integrity: sha512-j8kspbQiWQRa9ugvAHhWTAohJRtqM4frZ4KVwWzPJhuNh6o5JvYAmAF8MZ/QN3K1VWZ6Waw1elODGY/JxETDDQ==}
     hasBin: true
 
   to-regex-range@5.0.1:
@@ -3041,7 +3041,7 @@ snapshots:
 
   tinyrainbow@3.2.1: {}
 
-  tla@0.0.30:
+  tla@0.0.32:
     dependencies:
       '@typescript/typescript6': 6.0.2
 
