@@ -564,6 +564,54 @@ export function sectionLinks(html: string, url: string, content: string, limit: 
   return links.size ? '\n\n' + [...links.values()].join('') : '';
 }
 
+export function sectionOverview(html: string, section: string, url: string, limit: number) {
+  const level = Number(/^<h([1-5])\b/iu.exec(section)?.[1]);
+  if (!level || !documentTarget(url)?.id) return undefined;
+  const links = new Map<string, string>();
+  let intro = -1;
+  for (const match of section.matchAll(HTML_TAG)) {
+    if (match[1] || headingLevel(match[2].toLowerCase()) !== level + 1) continue;
+    if (links.size >= 64) return undefined;
+    const offset = match.index + match[0].length;
+    const heading = /^([\s\S]*?)<\/h([1-6])\s*>/iu.exec(section.slice(offset, offset + 768));
+    if (!heading || Number(heading[2]) !== level + 1) return undefined;
+    let id = attribute(match[3], 'id');
+    if (!id) {
+      for (const a of heading[1].matchAll(HTML_TAG)) {
+        if (a[1] || a[2].toLowerCase() !== 'a') continue;
+        const target = attribute(a[3], 'id');
+        if (
+          target &&
+          attribute(a[3], 'href') === '#' + target &&
+          /^\s*[#¶]?\s*<\/a\s*>\s*(?:<\/span\s*>\s*)*$/iu.test(heading[1].slice(a.index + a[0].length))
+        )
+          id = target;
+      }
+    }
+    if (!id || !/^[\p{L}\p{N}_.:~-]{1,128}$/u.test(id) || links.has(id)) return undefined;
+    const target = linkTarget(` href="#${id}"`, url);
+    const title = htmlToText(heading[1])
+      .replace(/\s+/gu, ' ')
+      .replace(/[¶#]\s*$/u, '')
+      .trim();
+    if (!target || !documentTarget(target)?.id || !title || title.length > 180 || /[<>]/u.test(title)) return undefined;
+    const label = title.replaceAll('\\', '\\\\').replaceAll('[', '\\[').replaceAll(']', '\\]');
+    links.set(id, `- [${label}](${target})`);
+    if (intro < 0) intro = match.index;
+  }
+  if (links.size < 2) return undefined;
+  const seen = new Set<string>();
+  for (const match of html.matchAll(HTML_TAG)) {
+    const id = !match[1] && attribute(match[3], 'id');
+    if (!id || !links.has(id)) continue;
+    if (seen.has(id)) return undefined;
+    seen.add(id);
+  }
+  if (seen.size !== links.size) return undefined;
+  const overview = htmlToMarkdown(section.slice(0, intro), url, limit) + '\n\n' + [...links.values()].join('\n');
+  return overview.length <= Math.min(8192, limit) ? overview : undefined;
+}
+
 export function htmlSection(html: string, id: string): string | undefined {
   const source = withoutArticleNavigation(html);
   const aliases = namedHeadings(source, id);

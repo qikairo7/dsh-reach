@@ -11,6 +11,7 @@ import {
   htmlToText,
   isGitHubHost,
   sectionLinks,
+  sectionOverview,
   sectionParent,
   type SectionRanges,
 } from '../clean.ts';
@@ -98,11 +99,15 @@ function truncateMarkdown(content: string, limit: number): string {
   return prefix.slice(0, boundary).replace(/\[((?:\\.|[^[\]\\\n])*)$/u, '$1');
 }
 
-function readSection(html: string, id: string, url: string, limit: number): WebFetchResult | undefined {
+function readSection(html: string, id: string, url: string, limit: number, retain: () => boolean): WebFetchResult | undefined {
   const section = htmlSection(html, id);
   if (!section) return undefined;
   const content = htmlToMarkdown(section, url, limit);
   if (!content.trim()) return undefined;
+  if (retain() && content.length > 32768) {
+    const overview = sectionOverview(html, section, url, limit);
+    if (overview) return { url, statusCode: 200, body: { kind: 'text', content: overview }, truncated: true };
+  }
   const truncated = content.length > limit;
   return { url, statusCode: 200, body: { kind: 'text', content: truncated ? truncateMarkdown(content, limit) : content }, truncated };
 }
@@ -287,7 +292,7 @@ export class HttpFetchProvider {
       if (id) {
         const result =
           'html' in doc
-            ? readSection(doc.html, id, request.url, settings.maxFetchChars)
+            ? readSection(doc.html, id, request.url, settings.maxFetchChars, () => true)
             : indexedSection(doc.content, doc.ranges.get(id), request.url, settings.maxFetchChars);
         if (result) {
           turn.stats.sectionReads++;
@@ -307,9 +312,11 @@ export class HttpFetchProvider {
     turn.reading.set(key, pending.promise);
     try {
       return await this.readPage(request, settings, addresses, signal, id, (html, headers) => {
-        if (!canRetainDocument(turn.active, turn.reading.get(key) === pending.promise, signal?.aborted === true)) return;
+        if (!canRetainDocument(turn.active, turn.reading.get(key) === pending.promise, signal?.aborted === true)) return false;
         const ttl = documentTtl(headers, settings.fetchCacheTtlMs ?? 0);
-        if (ttl > 0) turn.remember(key, { html, at: Date.now(), ttl }, settings.fetchCacheMaxEntries ?? 0, MAX_RESPONSE_BYTES);
+        if (!(ttl > 0)) return false;
+        turn.remember(key, { html, at: Date.now(), ttl }, settings.fetchCacheMaxEntries ?? 0, MAX_RESPONSE_BYTES);
+        return turn.documents.has(key);
       });
     } finally {
       if (turn.reading.get(key) === pending.promise) turn.reading.delete(key);
@@ -323,7 +330,7 @@ export class HttpFetchProvider {
     addresses: ResolvedAddresses,
     signal: AbortSignal | undefined,
     sectionId?: string,
-    remember?: (html: string, headers: Headers) => void,
+    remember?: (html: string, headers: Headers) => boolean,
   ): Promise<WebFetchResult> {
     const startedAt = Date.now();
     const timeoutMs = attemptTimeoutMs(settings.requestTimeoutMs, request.fetchDeadlineAt, Date.now());
@@ -424,11 +431,11 @@ export class HttpFetchProvider {
       throw failure;
     }
     if (kind === 'html' && response.status === 200 && current === request.url) {
-      const result = sectionId && readSection(text, sectionId, current, settings.maxFetchChars);
+      const result =
+        sectionId && readSection(text, sectionId, current, settings.maxFetchChars, () => remember?.(text, response.headers) === true);
       if (result) {
         const turn = currentTurn();
         if (turn) turn.stats.sectionReads++;
-        remember?.(text, response.headers);
         return result;
       }
       if (/<(?:section|figure|table|p|h[1-6])\b[^<>]*\sid\s*=|<a\b[^<>]*\sname\s*=/iu.test(text)) remember?.(text, response.headers);

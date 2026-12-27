@@ -109,6 +109,48 @@ test.describe('章节锚点公开入口回归', { platforms: ['node'], tags: ['l
     }
   });
 
+  test('长章节保留导言和可直接续读的子节，定位不唯一时不隐藏正文', async () => {
+    const base = 'https://example.org/api';
+    const first = '<section><h4>Read<span><a id=read href=#read>#</a></span></h4><p>Read exactly.</p></section>';
+    const tail = '<section><h4 id="write">Write</h4><p>' + 'Long content. '.repeat(2800) + 'Write exactly.</p></section>';
+    const parent = '<section><h3 id="files">Files</h3><p>Important preface.</p></section>' + first + tail;
+    const scenario = (html: string, headers: Record<string, string> = {}) => {
+      const { fetcher, calls } = fetchScenario(html, DEFAULT_SETTINGS.maxFetchChars, headers);
+      const bus = new Context();
+      registerTurns(bus);
+      const session = {};
+      bus.emit('session/event' as never, session as never, { type: 'turn/start', data: { turn: 1 } } as never);
+      const read = (id: string) =>
+        bus.waterfall(
+          'tools/execute' as never,
+          { name: 'web_fetch', agent: { session } } as never,
+          (() => fetcher.fetch({ url: base + id })) as never,
+        ) as ReturnType<typeof fetcher.fetch>;
+      return { read, calls };
+    };
+    const { read, calls } = scenario(parent);
+    const page = await read('#files');
+    expect(page.truncated).toEqual(true);
+    expect(page.body.content.includes('Important preface.')).toEqual(true);
+    expect(page.body.content.includes('Long content.')).toEqual(false);
+    expect(page.body.content.match(/https:\/\/example\.org\/api#\w+/gu)).toEqual([base + '#read', base + '#write']);
+    const child = await read('#write');
+    expect(child.body.content.includes('Write exactly.')).toEqual(true);
+    expect(child.truncated).toEqual(false);
+    expect(calls.length).toEqual(1);
+    for (const fallbackCase of [
+      scenario(parent + '<div id="read"></div>'),
+      scenario(parent.replace('id="write"', '')),
+      scenario(parent.replace('id="write"', 'id="private/path"')),
+      scenario(parent, { 'cache-control': 'no-store' }),
+      scenario(parent, { 'cache-control': 'public, max-age=3600, s-maxage=14400', age: '4211' }),
+    ]) {
+      const fallback = await fallbackCase.read('#files');
+      expect(fallback.body.content.includes('Write exactly.')).toEqual(true);
+      expect(fallback.truncated).toEqual(false);
+    }
+  });
+
   test('标题内的自身链接和带标题页的嵌套章节只返回所属正文', async () => {
     const url = 'https://example.org/api#part';
     const mark = '<a class=mark id=part href=#part>#</a>';
