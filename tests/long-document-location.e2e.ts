@@ -42,6 +42,48 @@ function manual(next: (headers: Headers, index: number) => Response | Promise<Re
 }
 
 test.describe('长手册的定位与续读', { platforms: ['node'], tags: ['smoke', 'fetch'] }, () => {
+  test('正文交叉引用直接指向原站唯一的编号小节，歧义、跨页和普通链接保留原址', async () => {
+    const source =
+      '<section id="current"><p>See <a href="#gone" class="xref">410 Gone</a> and <a href="#gone">alias</a> or <a class="xref" href="/other#gone">external</a>.</p></section>';
+    const wrapper = '<div id="gone"><section id="section-15.5.11"><h4>410 Gone</h4><p>Likely permanent.</p></section></div>';
+    for (const [target, resolved] of [
+      [wrapper, true],
+      [wrapper + '<div id="gone"></div>', false],
+      [wrapper + '<p id="section-15.5.11">Duplicate.</p>', false],
+      [wrapper.replace('</div>', '<p>Additional content</p></div>'), false],
+    ] as const) {
+      const h = manual(() => new Response(source + target, { headers: { 'content-type': 'text/html' } }));
+      const body = (await h.read('#current')).body.content;
+      assert.ok(body.includes('[410 Gone](' + url + (resolved ? '#section-15.5.11)' : '#gone)')));
+      assert.ok(body.includes('[alias](' + url + '#gone)'));
+      assert.ok(body.includes('[external](https://example.org/other#gone)'));
+      assert.doesNotMatch(body, /Likely permanent/u);
+      if (resolved) assert.match((await h.read('#section-15.5.11')).body.content, /Likely permanent/u);
+      assert.equal(h.calls.length, 1);
+    }
+  });
+
+  test('先读整页再读小节时用公开文档的标签向原站复验，未确认时不复用旧正文', async () => {
+    for (const changed of [false, true]) {
+      const h = manual((headers, index) => {
+        if (index === 1) return new Response(chapter, { headers: stale });
+        if (changed) return new Response('<h3 id="readfile">Read</h3><p>Updated.</p>', { headers: { ...stale, etag: '"b"' } });
+        if (headers.get('if-none-match') === stale.etag) return new Response(null, { status: 304, headers: { etag: stale.etag } });
+        return new Response(chapter, { headers: stale });
+      });
+      await h.read('');
+      const result = await h.read('#readfile');
+      h.event('turn/end', 1);
+      assert.equal(result.url, url + '#readfile');
+      assert.match(result.body.content, changed ? /Updated/u : /Abort a read/u);
+      assert.deepEqual(
+        h.calls.map((headers) => headers.get('if-none-match')),
+        [null, stale.etag],
+      );
+      assert.partialDeepStrictEqual(h.turns[0], { notModified: changed ? 0 : 1, conditionalRequests: 1 });
+    }
+  });
+
   test('公开文档过期后逐次向原站验证，304 不重复传输正文，不跨轮携带标签', async () => {
     const h = manual((headers) =>
       headers.has('if-none-match')
@@ -136,13 +178,15 @@ test.describe('长手册的定位与续读', { platforms: ['node'], tags: ['smok
       { vary: 'Cookie' },
       { 'set-cookie': 'preview=1' },
     ]) {
-      const h = manual(() => new Response(chapter, { headers: { ...stale, ...headers } }));
-      await h.read('#promises');
-      await h.read('#readfile');
-      assert.deepEqual(
-        h.calls.map((x) => x.get('if-none-match')),
-        [null, null],
-      );
+      for (const first of ['', '#promises']) {
+        const h = manual(() => new Response(chapter, { headers: { ...stale, ...headers } }));
+        await h.read(first);
+        await h.read('#readfile');
+        assert.deepEqual(
+          h.calls.map((x) => x.get('if-none-match')),
+          [null, null],
+        );
+      }
     }
   });
   test('无法留存原文时，过长章节仍给出可验证的子节入口', async () => {

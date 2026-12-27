@@ -899,6 +899,7 @@ function withoutSiteMenus(html: string): string {
   if (!/<(?:header|footer|nav)\b/iu.test(html) || !/<article[\s>]/iu.test(html)) return html;
   let protectedDepth = 0;
   let region: { name: string; start: number; links: number; linkChars: number; chars: number; anchor: boolean; keep: boolean } | undefined;
+  let paragraph = false;
   let previous = 0;
   let cursor = 0;
   let result = '';
@@ -916,6 +917,7 @@ function withoutSiteMenus(html: string): string {
     if (!region) {
       if (!closing && !selfClosing && (name === 'header' || name === 'footer' || name === 'nav')) {
         region = { name, start: match.index, links: 0, linkChars: 0, chars: 0, anchor: false, keep: false };
+        paragraph = false;
         previous = end;
       } else continue;
     } else {
@@ -923,7 +925,13 @@ function withoutSiteMenus(html: string): string {
       const length = text.length;
       region.chars += length;
       if (region.anchor) region.linkChars += length;
-      else if (/[。！？]|\b\d{4}[-年/]\d|^(?:by\s|来源|作者|记者|编辑|参考文献|数据|sources?\b|references?\b)/iu.test(text))
+      if (
+        /\b\d{4}[-年/]\d|^by\s/iu.test(text) ||
+        (region.anchor
+          ? /^(?:来源|作者|记者|编辑|参考文献|数据|sources?|references?)\s*(?:[:：]|$)/iu.test(text)
+          : /[。！？]|^(?:来源|作者|记者|编辑|参考文献|数据|sources?\b|references?\b)/iu.test(text) ||
+            (paragraph && /[\p{L}\p{N}]/u.test(text) && !/^©\s*\d{4}$/u.test(text)))
+      )
         region.keep = true;
       previous = end;
       if (name === region.name && closing) {
@@ -935,7 +943,10 @@ function withoutSiteMenus(html: string): string {
         region = undefined;
         continue;
       }
-      if (name === region.name || /^(?:h1|time|table|figure|pre|code|math|address|blockquote)$/u.test(name)) region.keep = true;
+      if (name === 'p') paragraph = !closing && !selfClosing;
+      if (closing && headingLevel(name) && (region.name !== 'footer' || !/^\s*<ul[\s>]/iu.test(html.slice(end, end + 64))))
+        region.keep = true;
+      if (name === region.name || /^(?:h1|cite|time|table|figure|pre|code|math|address|blockquote)$/u.test(name)) region.keep = true;
     }
     if (closing && name === 'a') region.anchor = false;
     if (closing) continue;
@@ -956,7 +967,22 @@ function withoutSiteMenus(html: string): string {
   return result + html.slice(cursor);
 }
 
-export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = Infinity, ranges?: SectionRanges): string {
+function numberedReference(document: string, alias: string, url: string) {
+  const section = htmlSection(document, alias);
+  if (!section) return;
+  const opening = /^<section\b([^<>]{1,512})>/iu.exec(section);
+  const id = opening && attribute(opening[1], 'id');
+  if (!id || !/^section-\d+(?:\.\d+){0,12}$/u.test(id) || id.length > 128 || id === alias) return;
+  if (htmlSection(document, id) === section) return linkTarget(` href="#${id}"`, url);
+}
+
+export function htmlToMarkdown(
+  input: unknown,
+  url?: unknown,
+  preferMainAbove = Infinity,
+  ranges?: SectionRanges,
+  referenceDocument?: string,
+): string {
   if (typeof input !== 'string' || input.length === 0) return '';
   const visible = withoutArticleNavigation(input);
   const source = singleMathRepresentation(ranges ? withoutSiteMenus(visible) : visible);
@@ -968,6 +994,7 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
   let hasEntryClass = false;
   let link: { start: number; buffer: string[]; target: string | undefined } | undefined;
   let remainingLinkChars = MAX_RESPONSE_BODY_BYTES;
+  const references = new Map<string, string | undefined>();
   let preBuffer: string[] | undefined;
   let preDepth = 0;
   let preLanguage = '';
@@ -1169,7 +1196,13 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
       const buffer = inTable ? tableCell : chunks;
       if (!closing) {
         if (adjacentLink && buffer) buffer.push(' ');
-        const target = remainingLinkChars > 0 ? linkTarget(attrs, typeof url === 'string' ? url : undefined) : undefined;
+        let target = remainingLinkChars > 0 ? linkTarget(attrs, typeof url === 'string' ? url : undefined) : undefined;
+        if (target && referenceDocument && typeof url === 'string' && /(?:^|\s)xref(?:\s|$)/u.test(classAttribute(attrs))) {
+          const alias = /^#([a-z][\w.:-]{0,127})$/iu.exec(attribute(attrs, 'href') ?? '')?.[1];
+          if (alias && !alias.startsWith('section-') && references.size < 3 && !references.has(alias))
+            references.set(alias, numberedReference(referenceDocument, alias, url));
+          if (alias) target = references.get(alias) ?? target;
+        }
         link = buffer ? { start: buffer.length, buffer, target } : undefined;
       } else if (link && link.buffer === buffer) {
         const label = buffer.slice(link.start).join('');

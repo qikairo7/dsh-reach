@@ -108,7 +108,7 @@ type SectionResult = WebFetchResult & { readonly sectionKind: 'section' | 'overv
 function readSection(html: string, id: string, url: string, limit: number, retain: () => boolean): SectionResult | undefined {
   const section = htmlSection(html, id);
   if (!section) return undefined;
-  const content = htmlToMarkdown(section, url, limit);
+  const content = htmlToMarkdown(section, url, limit, undefined, html);
   if (!content.trim()) return undefined;
   const truncated = content.length > limit;
   if ((retain() && content.length > 32768) || truncated) {
@@ -379,7 +379,7 @@ export class HttpFetchProvider {
           const entries = settings.fetchCacheMaxEntries ?? 0;
           if (ttl > 0) turn.remember(key, { html, at, ttl }, entries, MAX_RESPONSE_BYTES);
           else {
-            if (!etag || !request.url.startsWith('https:') || !id || !settings.fetchCacheTtlMs) return false;
+            if (!etag || !request.url.startsWith('https:') || !settings.fetchCacheTtlMs) return false;
             turn.remember(key, { html, etag, at, ttl: settings.fetchCacheTtlMs }, entries, MAX_RESPONSE_BYTES);
           }
           return turn.documents.has(key);

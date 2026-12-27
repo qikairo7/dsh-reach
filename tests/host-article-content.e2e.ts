@@ -30,6 +30,8 @@ test.describe('文章内容公开入口回归', { platforms: ['node'], tags: ['s
   test('移除文章外的密集站点链接，保留作者、日期、正文链接与附录入口', async () => {
     const menu = '<a href="/home">站点首页</a><a href="/download">下载应用</a><a href="/plans">会员订阅</a>';
     const story = '<article><h1>项目公告</h1><p>核验结果来自<a href="/record">原始记录</a>。</p></article>';
+    const groups =
+      '<footer><h2>站点资源</h2><ul><li>' + menu + '</li></ul><h2>服务</h2><ul><li>' + menu + '</li></ul><p>© 2026</p></footer>';
     const { fetcher, calls } = fetchScenario(
       '<header>' +
         menu +
@@ -42,7 +44,8 @@ test.describe('文章内容公开入口回归', { platforms: ['node'], tags: ['s
         '</nav>' +
         '<section id="appendix">附录保留</section><footer><a href="/jobs">招聘</a>' +
         menu +
-        '</footer>',
+        '</footer>' +
+        groups,
     );
     const { body } = await fetcher.fetch({ url: 'https://example.org/notice' });
     expect(body.content.match(/站点首页/gu)?.length).toBe(2);
@@ -70,6 +73,33 @@ test.describe('文章内容公开入口回归', { platforms: ['node'], tags: ['s
       expect(body.content).toContain('研究主要结论');
       expect(body.content).toContain('[论文乙](https://example.org/b)');
     }
+  });
+
+  test('密集链接中保留无锚点的标题、日期、来源和更正段落，仍移除纯菜单', async () => {
+    const records = '<a href="/raw">原始观测记录</a><a href="/method">测量方法</a>';
+    const menu = '<nav><p><a href="/home">首页</a> · <a href="/login">登录</a> · <a href="/help">帮助</a></p></nav>';
+    const { fetcher, calls } = fetchScenario(
+      menu +
+        `<header><h2><a href="/report">观测报告</a></h2>${records}</header>` +
+        `<header><a href="/issue">2024-06-13</a>${records}</header>` +
+        '<article><p>测量结果已复核。</p></article>' +
+        `<footer><a href="/source"><span>来源：</span>天文台</a>${records}</footer>` +
+        `<footer><cite><a href="/paper">观测年鉴</a></cite>${records}</footer>` +
+        `<footer><p>更正为 5 米</p><a href="/errata">勘误表</a>${records}</footer>`,
+    );
+    const { body } = await fetcher.fetch({ url: 'https://example.org/observations' });
+    for (const item of [
+      '## [观测报告](https://example.org/report)',
+      '[2024-06-13](https://example.org/issue)',
+      '测量结果已复核。',
+      '[来源：天文台](https://example.org/source)',
+      '[观测年鉴](https://example.org/paper)',
+      '更正为 5 米',
+      '[勘误表](https://example.org/errata)',
+    ])
+      expect(body.content).toContain(item);
+    expect(body.content).not.toContain('登录');
+    expect(calls).toEqual(['http']);
   });
 
   test('缺失的章节只返回有限预览和真实目录，显式整页请求仍可读取完整内容', async () => {
