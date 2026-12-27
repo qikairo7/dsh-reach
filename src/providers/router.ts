@@ -327,6 +327,7 @@ export class AutoSearchProvider {
     const names = this.runner.candidates('search', order);
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
     const results: WebSearchResult[] = [];
+    let empty: WebSearchResult | undefined;
     const answered: string[] = [];
     const tried: string[] = [];
     const failures: string[] = [];
@@ -348,7 +349,9 @@ export class AutoSearchProvider {
       try {
         const result = await this.runner.attempt(name, 'search', request, requestSignal);
         tried.push(name);
-        if (!isWeakSearch(result)) {
+        if (isWeakSearch(result)) {
+          empty ??= result;
+        } else {
           results.push(result);
           answered.push(name);
         }
@@ -380,9 +383,10 @@ export class AutoSearchProvider {
       return mergeSearchResults(results);
     }
     this.runner.recordTrail('search', tried, []);
+    if (empty !== undefined && failures.length === 0) return empty;
     throw webError(
       `All search providers failed (${failures.length > 0 ? failures.join('; ') : 'no providers configured'})`,
-      'WEB_PROVIDER_ERROR',
+      tried.length > 0 ? 'WEB_PROVIDER_ERROR' : 'WEB_PROVIDER_UNAVAILABLE',
     );
   }
 
@@ -739,6 +743,9 @@ export class AutoFetchProvider {
       } catch (error) {
         if (stopsCloudFetchFallback(error)) throw error;
         if (weakResult !== undefined) return weakResult;
+        if (hasErrorCode(error, 'WEB_PROVIDER_UNAVAILABLE') && directError !== undefined && !(directError instanceof ProviderSkipError)) {
+          throw directError;
+        }
         throw error;
       }
     };

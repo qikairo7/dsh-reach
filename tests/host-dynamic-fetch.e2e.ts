@@ -269,6 +269,7 @@ test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['s
       }
       expect(calls, scenario.name).toHaveLength(scenario.expectedCalls);
       if (scenario.name === 'disabled-firecrawl') expect(calls).not.toContain('firecrawl');
+      if (scenario.name === 'disabled-cloud') expect(code).toBe('WEB_INVALID_RESPONSE');
       if (scenario.name === 'challenge' || scenario.name === 'login') expect(code).toBe('WEB_BLOCKED_URL');
       if (scenario.name === 'not-found') expect(code).toBe('WEB_PROVIDER_ERROR');
     }

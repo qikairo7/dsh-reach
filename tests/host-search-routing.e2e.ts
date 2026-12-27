@@ -65,6 +65,15 @@ async function route(query: string, options: FixtureOptions = {}) {
 }
 
 test.describe('安装预设的搜索意图路由', { platforms: ['node'], tags: ['routing', 'search'] }, () => {
+  test('自动搜索各来源正常返回空列表时保留无结果状态，不误报未配置来源', async () => {
+    const { calls, result } = await route('unmatched-public-query', {
+      settings: { searchMode: 'auto', defaultSearchOrder: 'exa,tavily,keenable' },
+      sources: () => [],
+    });
+    expect(calls).toEqual(['exa', 'tavily', 'keenable']);
+    expect(result.sources).toEqual([]);
+  });
+
   test('安装配置的显式日期范围优先 TinyFish，并保留站点与日期后置过滤', { tags: ['smoke'] }, async () => {
     const datedSources = (name: string) => [
       {
