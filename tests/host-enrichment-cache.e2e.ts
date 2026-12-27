@@ -48,8 +48,11 @@ const CONFIG = {
   fetchCacheMaxEntries: 100,
 } as const;
 
-async function withHost(run: (host: { search: WebSearchProvider; fetch: WebFetchProvider; bus: Context }) => Promise<void>) {
+async function withHost(
+  run: (host: { search: WebSearchProvider; fetch: WebFetchProvider; bus: Context; logs: string[] }) => Promise<void>,
+) {
   const bus = new Context();
+  const logs: string[] = [];
   const searchProviders: WebSearchProvider[] = [];
   const fetchProviders: WebFetchProvider[] = [];
   apply(
@@ -58,7 +61,7 @@ async function withHost(run: (host: { search: WebSearchProvider; fetch: WebFetch
       credentials: { resolve: async () => undefined },
       get: () => undefined,
       inject: () => undefined,
-      logger: () => ({ warn: () => undefined, debug: () => undefined }),
+      logger: () => ({ warn: () => undefined, debug: (line: string) => logs.push(line) }),
       web: {
         registerSearchProvider: (provider: WebSearchProvider) => searchProviders.push(provider),
         registerFetchProvider: (provider: WebFetchProvider) => fetchProviders.push(provider),
@@ -69,7 +72,7 @@ async function withHost(run: (host: { search: WebSearchProvider; fetch: WebFetch
   const search = searchProviders.findLast((provider) => provider.id === 'auto');
   const fetch = fetchProviders.findLast((provider) => provider.id === 'auto');
   if (search === undefined || fetch === undefined) throw new Error('apply did not register auto search and fetch providers');
-  await run({ search, fetch, bus });
+  await run({ search, fetch, bus, logs });
 }
 
 function installNetworkFixture(pageUrl = PAGE_URL, pageText = PAGE_TEXT, statusCode = 200, headers: Record<string, string> = {}) {
@@ -126,6 +129,71 @@ function installNetworkFixture(pageUrl = PAGE_URL, pageText = PAGE_TEXT, statusC
 }
 
 test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: ['cache', 'search'] }, () => {
+  test('区分搜索线索与本轮实际交付，未定位的纯文本预览不保留请求锚点', async () => {
+    const manual =
+      '<h2 id="guide">Guide</h2><h3 id="first">First</h3><p>' + PAGE_TEXT.repeat(36) + '</p><h3 id="second">Second</h3><p>Read this.</p>';
+    for (const [body, type, status] of [
+      [PAGE_TEXT, 'text/plain', 200],
+      [manual, 'text/html', 200],
+      [PAGE_TEXT, 'text/plain', 404],
+    ] as const) {
+      const network = installNetworkFixture(PAGE_URL, body, status, { 'content-type': type });
+      try {
+        await withHost(async ({ search, fetch, bus, logs }) => {
+          const session = {};
+          const event = (name: string, turn: number) =>
+            bus.emit('session/event' as never, session as never, { type: name, data: { turn } } as never);
+          function execute<T>(name: string, next: () => Promise<T>) {
+            return bus.waterfall('tools/execute' as never, { name, agent: { session } } as never, next as never) as Promise<T>;
+          }
+          const read = (fragment: string) => execute('web_fetch', () => fetch.fetch({ url: PAGE_URL + fragment }));
+          const stats = () =>
+            logs.filter((line) => line.startsWith('web turn ')).map((line) => JSON.parse(line.slice(9)) as Record<string, unknown>);
+          event('turn/start', 1);
+          if (status === 404) {
+            const error: unknown = await read('').catch((cause: unknown) => cause);
+            expect(String(error)).toContain('HTTP 404');
+            event('turn/end', 1);
+            expect(stats()[0]).toMatchObject({ deliveries: { page: 0, section: 0, overview: 0, preview: 0, failed: 1 } });
+            return;
+          }
+          const preview = await read('#absent');
+          expect(preview.url).toBe(PAGE_URL);
+          if (type === 'text/html') {
+            expect((await read('#guide')).body.content).toContain(PAGE_URL + '#second');
+            expect((await read('#second')).body.content).toContain('Read this.');
+            event('turn/end', 1);
+            expect(stats()[0]).toMatchObject({ deliveries: { page: 0, section: 1, overview: 1, preview: 1, failed: 0 } });
+            return;
+          }
+          expect(preview.body.content).toContain(ENRICHMENT_MARKER);
+          const discover = () =>
+            execute('web_search', () => search.search({ query: 'TypeScript compiler options module resolution reference', maxResults: 1 }));
+          await discover();
+          event('turn/end', 1);
+          expect(stats()[0]).toMatchObject({
+            publicLinks: 1,
+            fetchedLinks: 0,
+            deliveries: { page: 0, section: 0, overview: 0, preview: 1, failed: 0 },
+          });
+          event('turn/start', 2);
+          await read('');
+          await discover();
+          await read('');
+          event('turn/end', 2);
+          expect(stats()[1]).toMatchObject({
+            publicLinks: 1,
+            fetchedLinks: 1,
+            deliveries: { page: 2, section: 0, overview: 0, preview: 0, failed: 0 },
+          });
+          expect(logs.join('')).not.toContain('absent');
+        });
+      } finally {
+        network.restore();
+      }
+    }
+  });
+
   test('整页命中后同轮读取表格和章节无需再下载，未读整页的另一轮仍需请求', async () => {
     const network = installNetworkFixture(
       PAGE_URL,
