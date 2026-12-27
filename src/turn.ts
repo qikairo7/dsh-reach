@@ -15,6 +15,7 @@ class Turn {
   readonly stats = {
     searches: 0,
     fetches: 0,
+    fetchRequests: { zero: 0, one: 0, multiple: 0, extra: 0 },
     queries: 0,
     repeatedQueries: 0,
     searchesWithoutNewLinks: 0,
@@ -61,6 +62,18 @@ class Turn {
   readonly reading = new Map<string, Promise<void>>();
   active = true;
 
+  trackRequest(counter: 'directRequests' | 'sourceRequests') {
+    this.stats[counter]++;
+    const call = scope.getStore();
+    if (!call?.fetch || call.turn !== this) return;
+    const counts = this.stats.fetchRequests;
+    if (call.fetch !== 'zero') counts.extra++;
+    if (call.fetch === 'multiple') return;
+    counts[call.fetch]--;
+    call.fetch = call.fetch === 'zero' ? 'one' : 'multiple';
+    counts[call.fetch]++;
+  }
+
   remember(key: string, doc: PublicDocument, maxEntries: number, maxBytes: number) {
     const bytes = Buffer.byteLength('html' in doc ? doc.html : doc.content);
     if (!this.active || bytes > maxBytes || maxEntries < 1) return;
@@ -83,7 +96,7 @@ class Turn {
   }
 }
 
-const scope = new AsyncLocalStorage<{ turn: Turn; fetch: boolean } | undefined>();
+const scope = new AsyncLocalStorage<{ turn: Turn; fetch?: 'zero' | 'one' | 'multiple' } | undefined>();
 
 export function currentTurn() {
   const turn = scope.getStore()?.turn;
@@ -290,7 +303,7 @@ export function trackDelivery(result: WebFetchResult | undefined, requestedUrl: 
 export function trackSource(provider: string) {
   const turn = currentTurn();
   if (!turn) return;
-  turn.stats.sourceRequests++;
+  turn.trackRequest('sourceRequests');
   turn.sources.set(provider, (turn.sources.get(provider) ?? 0) + 1);
 }
 
@@ -353,8 +366,12 @@ export function registerTurns(ctx: Context, debug?: (message: string, fields: un
     const session = exec.agent?.session;
     const turn = session && turns.get(session);
     if (!turn || (exec.name !== 'web_search' && exec.name !== 'web_fetch')) return scope.run(undefined, next);
-    if (exec.name === 'web_search') turn.stats.searches++;
-    else turn.stats.fetches++;
-    return scope.run({ turn, fetch: exec.name === 'web_fetch' }, next);
+    if (exec.name === 'web_search') {
+      turn.stats.searches++;
+      return scope.run({ turn }, next);
+    }
+    turn.stats.fetches++;
+    turn.stats.fetchRequests.zero++;
+    return scope.run({ turn, fetch: 'zero' }, next);
   });
 }

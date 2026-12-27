@@ -129,7 +129,60 @@ function installNetworkFixture(pageUrl = PAGE_URL, pageText = PAGE_TEXT, statusC
   };
 }
 
+function turnTools(bus: Context, logs: string[]) {
+  const session = {};
+  const event = (type: string, turn: number) => bus.emit('session/event' as never, session as never, { type, data: { turn } } as never);
+  function execute<T>(name: string, next: () => Promise<T>) {
+    return bus.waterfall('tools/execute' as never, { name, agent: { session } } as never, next as never) as Promise<T>;
+  }
+  const stats = () =>
+    logs.filter((line) => line.startsWith('web turn ')).map((line) => JSON.parse(line.slice(9)) as Record<string, unknown>);
+  return { event, execute, stats };
+}
+
 test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: ['cache', 'search'] }, () => {
+  test('并发抓取按调用分别统计重定向和缓存命中，嵌套搜索的增强请求不计入抓取', async () => {
+    const network = installNetworkFixture();
+    network.redirects.set('/start', '/middle');
+    network.redirects.set('/middle', '/final');
+    try {
+      await withHost(async ({ search, fetch, bus, logs }) => {
+        const { event, execute, stats } = turnTools(bus, logs);
+        const read = (url: string) => execute('web_fetch', () => fetch.fetch({ url }));
+        event('turn/start', 1);
+        await execute('web_fetch', async () => {
+          await Promise.all([read(new URL('/start', PAGE_URL).href), read(PAGE_URL + '?token=fixture')]);
+          await execute('web_search', () => search.search({ query: 'TypeScript compiler options guide', maxResults: 1 }));
+          return fetch.fetch({ url: PAGE_URL });
+        });
+        event('turn/end', 1);
+        assert.deepEqual(network.requestedUrls.sort(), [
+          '/enrichment-cache',
+          '/enrichment-cache?token=fixture',
+          '/final',
+          '/middle',
+          '/start',
+        ]);
+        const [turn] = stats();
+        assert.deepEqual([turn.searches, turn.fetches, turn.sourceRequests, turn.directRequests, turn.cacheHits], [1, 3, 1, 5, 1]);
+        assert.deepEqual(turn.fetchRequests, { zero: 1, one: 1, multiple: 1, extra: 2 });
+        assert.doesNotMatch(
+          JSON.stringify(turn),
+          /https?:|token=fixture|enrichment-marker|enrichment-cache|compiler options|[a-f0-9]{64}/u,
+        );
+        event('turn/start', 2);
+        await read(PAGE_URL);
+        event('turn/end', 2);
+        const cached = stats()[1];
+        assert.deepEqual(network.requestedUrls.length, 5);
+        assert.deepEqual([cached.fetches, cached.sourceRequests, cached.directRequests, cached.cacheHits], [1, 0, 0, 1]);
+        assert.deepEqual(cached.fetchRequests, { zero: 1, one: 0, multiple: 0, extra: 0 });
+      });
+    } finally {
+      network.restore();
+    }
+  });
+
   test('同轮区分同址重读与不同地址的相同正文，保留独立出处且不跨轮累计', async () => {
     for (const policy of ['public', 'no-store']) {
       const network = installNetworkFixture(PAGE_URL, PAGE_TEXT, 200, { 'cache-control': policy });
@@ -283,21 +336,15 @@ test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: 
       const network = installNetworkFixture(PAGE_URL, body, status, { 'content-type': type });
       try {
         await withHost(async ({ search, fetch, bus, logs }) => {
-          const session = {};
-          const event = (name: string, turn: number) =>
-            bus.emit('session/event' as never, session as never, { type: name, data: { turn } } as never);
-          function execute<T>(name: string, next: () => Promise<T>) {
-            return bus.waterfall('tools/execute' as never, { name, agent: { session } } as never, next as never) as Promise<T>;
-          }
+          const { event, execute, stats } = turnTools(bus, logs);
           const read = (fragment: string) => execute('web_fetch', () => fetch.fetch({ url: PAGE_URL + fragment }));
-          const stats = () =>
-            logs.filter((line) => line.startsWith('web turn ')).map((line) => JSON.parse(line.slice(9)) as Record<string, unknown>);
           event('turn/start', 1);
           if (status === 404) {
             const error: unknown = await read('').catch((cause: unknown) => cause);
             expect(String(error)).toContain('HTTP 404');
             event('turn/end', 1);
             expect(stats()[0]).toMatchObject({ deliveries: { page: 0, section: 0, overview: 0, preview: 0, failed: 1 } });
+            assert.deepEqual(stats()[0].fetchRequests, { zero: 0, one: 1, multiple: 0, extra: 0 });
             expect(stats()[0]).toMatchObject({
               deliveredCharsByKind: { page: 0, section: 0, overview: 0, preview: 0 },
               truncatedByKind: { page: 0, section: 0, overview: 0, preview: 0 },
