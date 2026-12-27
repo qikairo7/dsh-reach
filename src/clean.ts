@@ -56,6 +56,8 @@ export function untrustedFetchProvider(provider: WebFetchProvider): WebFetchProv
 }
 
 const NAV_BOILERPLATE_LABEL = 'skip to content|sign in|sign up|navigation menu|reload|dismiss alert';
+const ARTICLE_LOADING_TEXT =
+  /^(?:loading(?: (?:the )?(?:article|page|content))?(?: please wait)?|please wait|(?:正在)?加载(?:中|文章)?(?: ?请稍候)?|请稍候)$/iu;
 const NAV_BOILERPLATE_LINK = String.raw`\[(?:${NAV_BOILERPLATE_LABEL})[^\]]*\](?:\([^)]*\))?`;
 const BOILERPLATE = new RegExp(
   String.raw`^(?:${NAV_BOILERPLATE_LINK}(?:\s*(?:[|·•]|-)\s*${NAV_BOILERPLATE_LINK})*|(?:${NAV_BOILERPLATE_LABEL}|you signed in with another tab(?: or window)?)\s*[.!]?)$`,
@@ -230,7 +232,12 @@ function visibleHtml(input: string) {
 export function hasArticleBody(input: string): boolean {
   if (!/<article\b/iu.test(input)) return false;
   for (const article of visibleHtml(input).matchAll(/<article\b[^>]*>([\s\S]*?)(?:<\/article\s*>|$)/giu)) {
-    if (/<p\b/iu.test(article[1]) && htmlToText(article[1]).length > 0) return true;
+    for (const paragraph of article[1].matchAll(/<p\b[^>]*>([\s\S]*?)(?:<\/p\s*>|$)/giu)) {
+      const text = htmlToText(paragraph[1])
+        .replace(/[.,!！?？。…，\s]+/gu, ' ')
+        .trim();
+      if (text.length > 0 && !ARTICLE_LOADING_TEXT.test(text)) return true;
+    }
   }
   return false;
 }

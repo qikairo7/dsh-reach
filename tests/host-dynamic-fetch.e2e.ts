@@ -161,11 +161,38 @@ test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['s
   });
 
   test('短文章已有可读正文时，延迟加载的侧栏不触发云端抓取', async () => {
-    const article = '<article><p>The event starts at noon.</p></article>';
-    const { fetcher, calls } = fetchScenario(article + lateArticle.replaceAll('article', 'sidebar'));
-    const result = await fetcher.fetch({ url: 'https://example.org/news' });
-    expect(calls).toEqual(['http']);
-    expect(result.body.content).toContain('The event starts at noon.');
+    const sidebar = lateArticle.replaceAll('article', 'sidebar');
+    for (const text of ['The event starts at noon.', 'Loading is not required.', '加载完成后即可阅读。']) {
+      const { fetcher, calls } = fetchScenario(`<article><p>${text}</p></article>${sidebar}`);
+      const result = await fetcher.fetch({ url: 'https://example.org/news' });
+      expect(calls).toEqual(['http']);
+      expect(result.body.content).toContain(text);
+    }
+  });
+
+  test('有标题但正文为加载占位的动态页回退云端', async () => {
+    for (const placeholder of ['Loading...', 'Loading the article...', 'Loading… Please wait.', '加载中...', '正在加载，请稍候。']) {
+      const html =
+        `<article><h1>Concert</h1><p id="content">${placeholder}</p></article>` +
+        '<script>document.getElementById("content").innerHTML = "Tickets are on sale.";</script>';
+      const { fetcher, calls } = fetchScenario(html);
+      const result = await fetcher.fetch({ url: 'https://example.org/loading' });
+      expect(calls).toEqual(['http', 'firecrawl']);
+      expect(result.body.content).toBe('Rendered article from firecrawl');
+    }
+  });
+
+  test('加载提示与真实段落并存时保留短正文，仅有静态文字时不触发云端', async () => {
+    const article = '<article><h1>Concert</h1><p>加载中…</p><p>开场时间为中午。</p></article>';
+    for (const [html, text] of [
+      [article + lateArticle.replaceAll('article', 'sidebar'), '开场时间为中午。'],
+      ['<article><p>Loading...</p></article>', 'Loading...'],
+    ]) {
+      const { fetcher, calls } = fetchScenario(html);
+      const result = await fetcher.fetch({ url: 'https://example.org/static' });
+      expect(calls).toEqual(['http']);
+      expect(result.body.content).toContain(text);
+    }
   });
 
   test('连续动态页不会导致下一篇静态文章跳过本地 HTTP', async () => {
