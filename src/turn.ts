@@ -32,7 +32,9 @@ class Turn {
   readonly missing = new Map<string, { status: number; at: number }>();
   readonly usage = new Map<string, number>();
   readonly number: number;
-  document?: { key: string; html: string; at: number; ttl: number };
+  document?: { key: string; at: number; ttl: number } & (
+    { html: string } | { content: string; ranges: ReadonlyMap<string, { start: number; end: number }> }
+  );
   reading?: { key: string; done: Promise<void> };
   active = true;
 

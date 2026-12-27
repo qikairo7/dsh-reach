@@ -4,7 +4,7 @@ import { canRetainDocument, reusableInTurn } from '../turnPolicy.ts';
 import { isHTTPURL, ProviderRequestError, readResponseText } from '../http.ts';
 import { assertPublicHttpUrl } from '../host.ts';
 import { fetchPinned } from '../pinnedFetch.ts';
-import { hasArticleBody, htmlSection, htmlToMarkdown, htmlToText, isGitHubHost, sectionLinks } from '../clean.ts';
+import { hasArticleBody, htmlSection, htmlToMarkdown, htmlToText, isGitHubHost, sectionLinks, type SectionRanges } from '../clean.ts';
 import { errorMessage, markInternalError } from '../errors.ts';
 import { webError, webErrorCodeForHttpStatus } from '../errors.ts';
 import { attemptTimeoutMs } from '../deadline.ts';
@@ -103,6 +103,32 @@ function documentTtl(headers: Headers, ttl: number): number {
   if (/no-store|no-cache|private/iu.test(control) || headers.has('set-cookie') || headers.get('vary')?.includes('*')) return 0;
   const seconds = /(?:^|,)\s*max-age\s*=\s*"?(\d+)/iu.exec(control)?.[1];
   return seconds === undefined ? ttl : Math.min(ttl, (Number(seconds) - Number(headers.get('age'))) * 1000);
+}
+
+const documents = new WeakMap<WebFetchResult, { at: number; ttl: number; ranges?: SectionRanges }>();
+
+export function httpExpiry(result: WebFetchResult) {
+  const doc = documents.get(result);
+  return doc ? doc.at + doc.ttl : Infinity;
+}
+
+export function reusePublicDocument(result: WebFetchResult, url: string) {
+  const turn = currentFetchTurn();
+  const doc = documents.get(result);
+  if (!turn || turn.reading || !doc?.ranges?.size || url !== result.url || result.truncated) return;
+  const target = documentTarget(url);
+  if (!target || target.id || !reusableInTurn(Date.now() - doc.at, doc.ttl, false)) return;
+  turn.document = { key: target.key, at: doc.at, ttl: doc.ttl, content: result.body.content, ranges: doc.ranges };
+}
+
+function indexedSection(
+  content: string,
+  range: { start: number; end: number } | undefined,
+  url: string,
+  limit: number,
+): WebFetchResult | undefined {
+  if (!range || range.end > content.length || range.end - range.start > limit) return undefined;
+  return { url, statusCode: 200, body: { kind: 'text', content: content.slice(range.start, range.end) }, truncated: false };
 }
 
 const SPA_VISIBLE_TEXT_MIN_CHARS = 200;
@@ -243,7 +269,10 @@ export class HttpFetchProvider {
     const cancelled = signal?.aborted === true;
     const doc = turn.document;
     if (id && turn.active && doc?.key === key && reusableInTurn(Date.now() - doc.at, doc.ttl, cancelled)) {
-      const result = readSection(doc.html, id, request.url, settings.maxFetchChars);
+      const result =
+        'html' in doc
+          ? readSection(doc.html, id, request.url, settings.maxFetchChars)
+          : indexedSection(doc.content, doc.ranges.get(id), request.url, settings.maxFetchChars);
       if (result) {
         turn.stats.sectionReads++;
         turn.stats.sectionReuses++;
@@ -383,6 +412,7 @@ export class HttpFetchProvider {
       }
       if (!sectionId && /<(?:section|figure|table|h[1-6])\b[^>]*\sid\s*=/iu.test(text)) remember?.(text, response.headers);
     }
+    const retention = { at: Date.now(), ttl: documentTtl(response.headers, settings.fetchCacheTtlMs ?? 0) };
     const fallback = sectionId && kind === 'html' && current === request.url ? { unresolvedSection: true } : {};
     const github = kind === 'html' && isGitHubHost(current);
     const convertToMarkdown =
@@ -392,14 +422,16 @@ export class HttpFetchProvider {
       response.status < 300 &&
       (text.length > settings.maxFetchChars || hasArticleBody(text) || /<math[\s>]|<t[dh]\s[^>]*\b(?:colspan|rowspan)\s*=/iu.test(text));
     if (github || convertToMarkdown) {
-      const content = htmlToMarkdown(text, current, settings.maxFetchChars);
+      const ranges: SectionRanges | undefined =
+        !github && response.status === 200 && current === request.url && !sectionId && documentTarget(current) ? new Map() : undefined;
+      const content = htmlToMarkdown(text, current, settings.maxFetchChars, ranges);
       const truncated = content.length > settings.maxFetchChars;
       if (github || content.trim().length > 0) {
         const links =
           truncated && response.status === 200 && current === request.url
             ? sectionLinks(text, current, content, settings.maxFetchChars)
             : '';
-        return {
+        const result: WebFetchResult = {
           ...fallback,
           url: current,
           statusCode: response.status,
@@ -409,15 +441,19 @@ export class HttpFetchProvider {
           },
           truncated,
         };
+        documents.set(result, { ...retention, ranges: settings.fetchViaHostProxy ? undefined : ranges });
+        return result;
       }
     }
     const truncated = text.length > settings.maxFetchChars;
-    return {
+    const result: WebFetchResult = {
       ...fallback,
       url: current,
       statusCode: response.status,
       body: { kind, content: truncated ? text.slice(0, settings.maxFetchChars) : text },
       truncated,
     };
+    documents.set(result, retention);
+    return result;
   }
 }

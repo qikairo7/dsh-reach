@@ -1,6 +1,6 @@
 import type { WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import type { RoutedFetchRequest } from './shared.ts';
-import { missingPageError } from './http.ts';
+import { httpExpiry, missingPageError, reusePublicDocument } from './http.ts';
 import { currentTurn, fingerprint } from '../turn.ts';
 import { reuseMissing } from '../turnPolicy.ts';
 import { canFallbackFailure, errorMessage, failureStatus, hasErrorCode, internalErrorMark, webError } from '../errors.ts';
@@ -686,7 +686,8 @@ export class AutoFetchProvider {
           if (isChallengeOrLoginResult(result, text)) throw accessGateError('HTTP', result);
           const weak = isWeakFetch(result, text);
           if (!weak) {
-            if (result.statusCode >= 200 && result.statusCode < 300) cache.write(cacheKey, result, cacheSettings);
+            if (result.statusCode >= 200 && result.statusCode < 300 && !requestSignal.aborted)
+              cache.write(cacheKey, result, cacheSettings, httpExpiry(result));
             return result;
           }
           weakResult = result;
@@ -741,7 +742,19 @@ export class AutoFetchProvider {
       }
     };
     try {
-      return await cache.run(cacheKey, cacheSettings, requestSignal, loadFetch);
+      let loaded = false;
+      const result = await cache.run(
+        cacheKey,
+        cacheSettings,
+        requestSignal,
+        () => {
+          loaded = true;
+          return loadFetch();
+        },
+        httpExpiry,
+      );
+      if (!loaded && cacheAllowed && !requestSignal.aborted) reusePublicDocument(result, request.url);
+      return result;
     } catch (caught) {
       const error = caught instanceof CacheWaitInterrupted ? caught.cause : caught;
       if (caught instanceof CacheWaitInterrupted && !isInternalDeadline(requestSignal)) {

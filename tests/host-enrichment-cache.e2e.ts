@@ -1,5 +1,6 @@
 import https from 'node:https';
 import { Readable } from 'node:stream';
+import { Context } from '@deepseek-ai/cordis';
 import type { WebFetchProvider, WebSearchProvider } from '@deepseek-ai/dsh-web/types';
 import { expect, test } from 'e2e';
 import { apply, Config } from '../src/index.ts';
@@ -47,11 +48,13 @@ const CONFIG = {
   fetchCacheMaxEntries: 100,
 } as const;
 
-async function withHost(run: (host: { search: WebSearchProvider; fetch: WebFetchProvider }) => Promise<void>) {
+async function withHost(run: (host: { search: WebSearchProvider; fetch: WebFetchProvider; bus: Context }) => Promise<void>) {
+  const bus = new Context();
   const searchProviders: WebSearchProvider[] = [];
   const fetchProviders: WebFetchProvider[] = [];
   apply(
     {
+      on: bus.on.bind(bus),
       credentials: { resolve: async () => undefined },
       get: () => undefined,
       inject: () => undefined,
@@ -66,10 +69,10 @@ async function withHost(run: (host: { search: WebSearchProvider; fetch: WebFetch
   const search = searchProviders.findLast((provider) => provider.id === 'auto');
   const fetch = fetchProviders.findLast((provider) => provider.id === 'auto');
   if (search === undefined || fetch === undefined) throw new Error('apply did not register auto search and fetch providers');
-  await run({ search, fetch });
+  await run({ search, fetch, bus });
 }
 
-function installNetworkFixture(pageUrl = PAGE_URL, pageText = PAGE_TEXT, statusCode = 200) {
+function installNetworkFixture(pageUrl = PAGE_URL, pageText = PAGE_TEXT, statusCode = 200, headers: Record<string, string> = {}) {
   const originalFetch = globalThis.fetch;
   const originalRequest = https.request;
   const requestedUrls: string[] = [];
@@ -95,6 +98,7 @@ function installNetworkFixture(pageUrl = PAGE_URL, pageText = PAGE_TEXT, statusC
         statusCode: redirect === undefined ? statusCode : 302,
         headers: {
           'content-type': 'text/html; charset=utf-8',
+          ...headers,
           ...(redirect === undefined ? {} : { location: redirect }),
         },
       },
@@ -122,6 +126,73 @@ function installNetworkFixture(pageUrl = PAGE_URL, pageText = PAGE_TEXT, statusC
 }
 
 test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: ['cache', 'search'] }, () => {
+  test('整页命中后同轮读取表格和章节无需再下载，未读整页的另一轮仍需请求', async () => {
+    const network = installNetworkFixture(
+      PAGE_URL,
+      '<article><p>' +
+        PAGE_TEXT +
+        '</p><section id="scores"><h2>Results</h2><figure id="trial"><figcaption>Trial</figcaption>' +
+        '<table><tr><td>41.8</td></tr></table></figure><p>Text gives 41.0.</p></section></article>',
+    );
+    try {
+      await withHost(async ({ fetch, bus }) => {
+        const session = {};
+        const event = (type: string, turn: number) =>
+          bus.emit('session/event' as never, session as never, { type, data: { turn } } as never);
+        const read = (fragment: string) =>
+          bus.waterfall(
+            'tools/execute' as never,
+            { name: 'web_fetch', agent: { session } } as never,
+            (() => fetch.fetch({ url: PAGE_URL + fragment })) as never,
+          ) as ReturnType<typeof fetch.fetch>;
+        await fetch.fetch({ url: PAGE_URL });
+        event('turn/start', 1);
+        expect((await read('')).body.content).toContain('41.8');
+        expect(network.requestedUrls).toHaveLength(1);
+        const table = await read('#trial');
+        expect(table.url).toBe(PAGE_URL + '#trial');
+        expect(table.body.content).toContain('41.8');
+        expect(table.body.content).not.toMatch(/41\.0|Results/u);
+        const section = await read('#scores');
+        expect(section.body.content).toContain('41.0');
+        expect(section.body.content).not.toContain(ENRICHMENT_MARKER);
+        event('turn/end', 1);
+        expect(network.requestedUrls).toHaveLength(1);
+        event('turn/start', 2);
+        await read('#trial');
+        event('turn/end', 2);
+        expect(network.requestedUrls).toHaveLength(2);
+      });
+    } finally {
+      network.restore();
+    }
+  });
+
+  test('禁止缓存或已过期的 HTTP 整页不进入公共缓存', async () => {
+    const cases: Record<string, string>[] = [
+      { 'cache-control': 'private' },
+      { 'cache-control': 'no-store' },
+      { 'cache-control': 'no-cache' },
+      { 'set-cookie': 'theme=light' },
+      { vary: '*' },
+      { 'cache-control': 'max-age=30', age: '30' },
+    ];
+    for (const headers of cases) {
+      const network = installNetworkFixture(PAGE_URL, PAGE_TEXT, 200, headers);
+      try {
+        await withHost(async ({ fetch }) => {
+          await fetch.fetch({ url: PAGE_URL });
+          await fetch.fetch({ url: PAGE_URL });
+          expect(network.requestedUrls, JSON.stringify(headers)).toHaveLength(2);
+          await Promise.all([fetch.fetch({ url: PAGE_URL }), fetch.fetch({ url: PAGE_URL })]);
+          expect(network.requestedUrls, JSON.stringify(headers)).toHaveLength(4);
+        });
+      } finally {
+        network.restore();
+      }
+    }
+  });
+
   test('两个公开查询并行增强同一页面后，显式读取该页只抓取一次', async () => {
     const network = installNetworkFixture();
     try {

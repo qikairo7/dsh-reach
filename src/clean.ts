@@ -525,7 +525,7 @@ export function htmlSection(html: string, id: string): string | undefined {
         continue;
       }
       if (!heading) {
-        if (name !== 'section' && name !== 'figure' && name !== 'table') return undefined;
+        if (name !== 'section' && name !== 'figure' && name !== 'table' && name !== 'p') return undefined;
         container = name;
       }
       start = match.index;
@@ -606,11 +606,71 @@ function tableSpans(attrs: string): string {
   return spans;
 }
 
-export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = Infinity): string {
+export type SectionRanges = Map<string, { start: number; end: number }>;
+
+function articleLocations(url: string, chunks: string[], ranges: SectionRanges) {
+  const candidates = new Map<string, { start: number; end: number }>();
+  const stack: { tag: string; id?: string }[] = [];
+  const seen = new Set<string>();
+  let paragraphs = 0;
+  function visit(tag: string, attrs: string, closing: boolean, eligible: boolean) {
+    const id = closing ? undefined : attribute(attrs, 'id');
+    const duplicate = id && seen.has(id);
+    if (duplicate) candidates.delete(id);
+    if (id && id.length <= 128 && seen.size < 4096) seen.add(id);
+    if (!eligible || !['section', 'figure', 'table', 'p'].includes(tag)) return;
+    if (closing) {
+      if (stack.at(-1)?.tag !== tag) {
+        stack.length = 0;
+        return;
+      }
+      const key = stack.pop()?.id;
+      const range = key && candidates.get(key);
+      if (range) range.end = chunks.length;
+      return;
+    }
+    const item = { tag, id };
+    stack.push(item);
+    if (!id || duplicate || !seen.has(id) || candidates.size >= 64 || !/^[\p{L}\p{N}_.:~-]{1,128}$/u.test(id)) return;
+    if (tag === 'p' && ++paragraphs > 8) return;
+    candidates.set(id, { start: chunks.length, end: -1 });
+  }
+  function locate(content: string, limit: number) {
+    let budget = Math.min(2400, limit - content.length);
+    let work = chunks.length * 4;
+    const links: { at: number; text: string }[] = [];
+    for (const [id, { start, end }] of candidates) {
+      if (end <= start || end - start > work) continue;
+      work -= end - start;
+      const target = linkTarget(` href="#${id}"`, url);
+      if (!target) continue;
+      const body = cleanMarkdown(chunks.slice(start, end).join(''), url);
+      const at = content.indexOf(body);
+      if (!body || at < 0 || (at && content[at - 1] !== '\n') || content.lastIndexOf(body) !== at) continue;
+      ranges.set(id, { start: at, end: at + body.length });
+      const text = `[${id}](${target})\n\n`;
+      if (text.length > budget || links.some((entry) => entry.at === at)) continue;
+      links.push({ at, text });
+      budget -= text.length;
+    }
+    for (const { at, text } of links.sort((a, b) => b.at - a.at)) {
+      content = content.slice(0, at) + text + content.slice(at);
+      for (const range of ranges.values()) {
+        if (range.start >= at) range.start += text.length;
+        if (range.end > at) range.end += text.length;
+      }
+    }
+    return content;
+  }
+  return { visit, locate };
+}
+
+export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = Infinity, ranges?: SectionRanges): string {
   if (typeof input !== 'string' || input.length === 0) return '';
   const source = singleMathRepresentation(withoutArticleNavigation(input));
   const tags = new RegExp(HTML_TAG);
   const chunks: string[] = [];
+  const locations = ranges && typeof url === 'string' ? articleLocations(url, chunks, ranges) : undefined;
   const main = { count: 0, start: 0, end: 0 };
   const article = { count: 0, start: 0, end: 0 };
   let link: { start: number; buffer: string[]; target: string | undefined } | undefined;
@@ -796,6 +856,7 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
     const name = match[2].toLowerCase();
     const attrs = match[3];
     const selfClosing = attrs.trimEnd().endsWith('/');
+    locations?.visit(name, attrs, closing, !selfClosing && !preBuffer && !inlineCode && !link && !inTable);
 
     if (preBuffer !== undefined) {
       if (name === 'br') preBuffer.push('\n');
@@ -844,6 +905,7 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
         if (closing && !nested) {
           inTable = false;
           flushTable();
+          locations?.visit(name, attrs, true, true);
         } else if (!selfClosing) {
           tableCell?.push(' ');
           if (closing) nestedTables.pop();
@@ -978,6 +1040,7 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
   flushPre();
   if (inTable) flushTable();
   const document = cleanMarkdown(chunks.join(''), url);
+  if (locations && document.length <= preferMainAbove) return locations.locate(document, preferMainAbove);
   const { count, start, end } = main.count > 0 ? main : article;
   if (document.length <= preferMainAbove || count !== 1 || start === 0 || end <= start) return document;
   const body = chunks.slice(start, end).join('');

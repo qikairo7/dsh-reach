@@ -3,6 +3,7 @@ import { currentTurn } from './turn.ts';
 
 interface CacheEntry<T> {
   at: number;
+  expiresAt: number;
   value: T;
 }
 
@@ -32,7 +33,8 @@ class TtlLruCache<T = unknown> {
     if (!Number.isFinite(ttlMs) || ttlMs <= 0) return undefined;
     const entry = this.entries.get(key);
     if (entry === undefined) return undefined;
-    if (this.clock() - entry.at > ttlMs) {
+    const now = this.clock();
+    if (now < entry.at || now - entry.at > ttlMs || now >= entry.expiresAt) {
       this.entries.delete(key);
       return undefined;
     }
@@ -41,10 +43,12 @@ class TtlLruCache<T = unknown> {
     return entry.value;
   }
 
-  set(key: string, value: T, maxEntries: number): void {
+  set(key: string, value: T, maxEntries: number, expiresAt: number): void {
     if (!Number.isInteger(maxEntries) || maxEntries < 1) return;
     if (this.entries.has(key)) this.entries.delete(key);
-    this.entries.set(key, { at: this.clock(), value });
+    const at = this.clock();
+    if (!(expiresAt > at)) return;
+    this.entries.set(key, { at, value, expiresAt });
     while (this.entries.size > maxEntries) {
       const oldest = this.entries.keys().next().value!;
       this.entries.delete(oldest);
@@ -97,12 +101,18 @@ export class ResultCache<T = unknown> {
     return this.store.get(key, settings[this.fields.ttlMs]);
   }
 
-  write(key: string, value: T, settings: CacheSettings): void {
+  write(key: string, value: T, settings: CacheSettings, expiresAt = Infinity): void {
     if (!cacheAllowed(this.fields === CAPABILITY_CACHE_FIELDS.search ? 'search' : 'fetch', settings)) return;
-    this.store.set(key, value, settings[this.fields.maxEntries]);
+    this.store.set(key, value, settings[this.fields.maxEntries], expiresAt);
   }
 
-  async run(key: string, settings: CacheSettings, signal: AbortSignal | undefined, load: () => Promise<T>): Promise<T> {
+  async run(
+    key: string,
+    settings: CacheSettings,
+    signal: AbortSignal | undefined,
+    load: () => Promise<T>,
+    expiry?: (value: T) => number,
+  ): Promise<T> {
     if (!cacheAllowed(this.fields === CAPABILITY_CACHE_FIELDS.search ? 'search' : 'fetch', settings)) return load();
     const cached = this.read(key, settings);
     if (cached !== undefined) {
@@ -111,7 +121,7 @@ export class ResultCache<T = unknown> {
       return cached;
     }
     const inflight = this.inflight.get(key);
-    if (inflight !== undefined) return this.follow(inflight, load, signal);
+    if (inflight !== undefined) return this.follow(inflight, load, signal, expiry);
     return this.lead(key, load);
   }
 
@@ -139,7 +149,12 @@ export class ResultCache<T = unknown> {
     })();
   }
 
-  private async follow(inflight: CacheInflight<T>, load: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  private async follow(
+    inflight: CacheInflight<T>,
+    load: () => Promise<T>,
+    signal?: AbortSignal,
+    expiry?: (value: T) => number,
+  ): Promise<T> {
     let onAbort = () => {};
     const race =
       signal === undefined
@@ -154,6 +169,7 @@ export class ResultCache<T = unknown> {
           ]);
     try {
       const value = await race;
+      if (expiry && !(expiry(value) > this.store.clock())) return load();
       const turn = currentTurn();
       if (turn) turn.stats.joinedRequests++;
       return value;
