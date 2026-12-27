@@ -27,6 +27,51 @@ function fetchScenario(body: string) {
 }
 
 test.describe('文章内容公开入口回归', { platforms: ['node'], tags: ['smoke', 'host-article-content'] }, () => {
+  test('移除文章外的密集站点链接，保留作者、日期、正文链接与附录入口', async () => {
+    const menu = '<a href="/home">站点首页</a><a href="/download">下载应用</a><a href="/plans">会员订阅</a>';
+    const story = '<article><h1>项目公告</h1><p>核验结果来自<a href="/record">原始记录</a>。</p></article>';
+    const { fetcher, calls } = fetchScenario(
+      '<header>' +
+        menu +
+        '</header><header><time>2026-12-27</time><a rel="author" href="/by">署名</a>' +
+        menu +
+        '</header>' +
+        story +
+        '<nav><a href="#appendix">附录</a>' +
+        menu +
+        '</nav>' +
+        '<section id="appendix">附录保留</section><footer><a href="/jobs">招聘</a>' +
+        menu +
+        '</footer>',
+    );
+    const { body } = await fetcher.fetch({ url: 'https://example.org/notice' });
+    expect(body.content.match(/站点首页/gu)?.length).toBe(2);
+    expect(body.content).not.toContain('招聘');
+    for (const item of ['2026-12-27', '署名', '附录保留', '#appendix', '[原始记录](https://example.org/record)'])
+      expect(body.content).toContain(item);
+    expect(calls).toEqual(['http']);
+  });
+
+  test('不按链接密度裁掉参考文献、页面标题、未闭合区域或文章内部的证据', async () => {
+    const links = '<a href="/a">论文甲</a><a href="/b">论文乙</a><a href="/c">论文丙</a>';
+    const article = '<article><p>研究主要结论。</p></article>';
+    for (const html of [
+      '<header><h1>论文汇编</h1>' + links + '</header>' + article,
+      '<article><p>研究主要结论。</p><footer>' + links + '</footer></article>',
+      article + '<footer role="doc-bibliography">' + links + '</footer>',
+      article + '<footer>来源：' + links + '</footer>',
+      '<header>By A. Lee' + links + '</header>' + article,
+      article + '<footer><a id="ref-1" href="/report">报告</a>' + links + '</footer>',
+      '<header>' + links + article,
+      article + '<footer><table><tr><td>数据</td></tr></table>' + links + '</footer>',
+    ]) {
+      const { fetcher } = fetchScenario(html);
+      const { body } = await fetcher.fetch({ url: 'https://example.org/paper' });
+      expect(body.content).toContain('研究主要结论');
+      expect(body.content).toContain('[论文乙](https://example.org/b)');
+    }
+  });
+
   test('缺失的章节只返回有限预览和真实目录，显式整页请求仍可读取完整内容', async () => {
     const { fetcher, calls } = fetchScenario(
       '<main><p>Guide ' + 'Background. '.repeat(900) + '</p><section id="rules"><h2>Cache rules</h2><p>Actual rule.</p></section></main>',

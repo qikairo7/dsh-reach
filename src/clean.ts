@@ -895,9 +895,71 @@ function articleLocations(url: string, chunks: string[], ranges: SectionRanges, 
   return { visit, locate };
 }
 
+function withoutSiteMenus(html: string): string {
+  if (!/<(?:header|footer|nav)\b/iu.test(html) || !/<article[\s>]/iu.test(html)) return html;
+  let protectedDepth = 0;
+  let region: { name: string; start: number; links: number; linkChars: number; chars: number; anchor: boolean; keep: boolean } | undefined;
+  let previous = 0;
+  let cursor = 0;
+  let result = '';
+  for (const match of html.matchAll(HTML_TAG)) {
+    const [, closing, tag, attrs] = match;
+    const name = tag.toLowerCase();
+    const selfClosing = match[0].endsWith('/>');
+    if (name === 'article' || name === 'main') {
+      if (!selfClosing) protectedDepth = Math.max(0, protectedDepth + (closing ? -1 : 1));
+      region = undefined;
+      continue;
+    }
+    if (protectedDepth) continue;
+    const end = match.index + match[0].length;
+    if (!region) {
+      if (!closing && !selfClosing && (name === 'header' || name === 'footer' || name === 'nav')) {
+        region = { name, start: match.index, links: 0, linkChars: 0, chars: 0, anchor: false, keep: false };
+        previous = end;
+      } else continue;
+    } else {
+      const text = decodeHtmlEntities(html.slice(previous, match.index)).trim();
+      const length = text.length;
+      region.chars += length;
+      if (region.anchor) region.linkChars += length;
+      else if (/[。！？]|\b\d{4}[-年/]\d|^(?:by\s|来源|作者|记者|编辑|参考文献|数据|sources?\b|references?\b)/iu.test(text))
+        region.keep = true;
+      previous = end;
+      if (name === region.name && closing) {
+        const linkRatio = region.chars > 0 ? region.linkChars / region.chars : 0;
+        if (!region.keep && !region.anchor && region.links >= 3 && linkRatio > 0.6) {
+          result += html.slice(cursor, region.start) + ' ';
+          cursor = end;
+        }
+        region = undefined;
+        continue;
+      }
+      if (name === region.name || /^(?:h1|time|table|figure|pre|code|math|address|blockquote)$/u.test(name)) region.keep = true;
+    }
+    if (closing && name === 'a') region.anchor = false;
+    if (closing) continue;
+    if (
+      (/^(?:h[2-6]|section|p)$/u.test(name) && attribute(attrs, 'id')) ||
+      /\b(?:rel|class|id|role|itemprop)\s*=\s*["']?[^"'<>]*(?:author|byline|published|citation|bibliograph|reference|footnote|doc-endnote)/iu.test(
+        attrs,
+      )
+    )
+      region.keep = true;
+    if (name === 'a' && !selfClosing) {
+      const href = attribute(attrs, 'href');
+      if (!href || href.includes('#') || region.anchor || attribute(attrs, 'id') || attribute(attrs, 'name')) region.keep = true;
+      region.anchor = true;
+      region.links++;
+    }
+  }
+  return result + html.slice(cursor);
+}
+
 export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = Infinity, ranges?: SectionRanges): string {
   if (typeof input !== 'string' || input.length === 0) return '';
-  const source = singleMathRepresentation(withoutArticleNavigation(input));
+  const visible = withoutArticleNavigation(input);
+  const source = singleMathRepresentation(ranges ? withoutSiteMenus(visible) : visible);
   const tags = new RegExp(HTML_TAG);
   const chunks: string[] = [];
   const locations = ranges && typeof url === 'string' ? articleLocations(url, chunks, ranges, source) : undefined;

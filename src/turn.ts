@@ -38,6 +38,7 @@ class Turn {
   };
   readonly sources = new Map<string, number>();
   readonly outcomes = new Map<string, { nonempty: number; empty: number; failed: number }>();
+  readonly searchSourceLinks = new Map<string, { returned: number; links: Set<string> }>();
   readonly queries = new Set<string>();
   readonly urls = new Set<string>();
   readonly links = new Set<string>();
@@ -108,6 +109,16 @@ export function trackOutcome(provider: string, capability: 'search' | 'fetch', r
   else if ('sources' in result ? result.sources.length > 0 : result.body?.content?.trim()) counts.nonempty++;
   else counts.empty++;
   turn.outcomes.set(key, counts);
+  if (capability !== 'search') return;
+  const links = turn.searchSourceLinks.get(provider) ?? { returned: 0, links: new Set<string>() };
+  turn.searchSourceLinks.set(provider, links);
+  if (!result || !('sources' in result)) return;
+  for (const { url } of result.sources) {
+    const link = sourceLinkKey(url);
+    if (link === undefined) continue;
+    links.returned++;
+    links.links.add(link);
+  }
 }
 
 export function documentTarget(url: string) {
@@ -135,6 +146,52 @@ export function documentTarget(url: string) {
 
 function publicPage(url: string) {
   return isPublicFetchRequest({ url }) || documentTarget(url) !== undefined;
+}
+
+function sourceLinkKey(url: string) {
+  if (!publicPage(url)) return undefined;
+  const parsed = new URL(url);
+  const host = parsed.hostname.replace(/\.$/u, '');
+  if (/(?:^|\.)(?:localhost|local|internal)$/u.test(host) || (!host.includes('.') && !host.includes(':'))) return undefined;
+  if (requiresDirectFetch(parsed.href.split(/[?#]/u, 1)[0] ?? parsed.href)) return undefined;
+  return fingerprint(parsed.href);
+}
+
+function summarizeSourceLinks(turn: Turn) {
+  const sourceCounts = new Map<string, number>();
+  for (const { links } of turn.searchSourceLinks.values()) {
+    for (const link of links) sourceCounts.set(link, (sourceCounts.get(link) ?? 0) + 1);
+  }
+  const rows = [...turn.searchSourceLinks].sort(([first], [second]) => (first < second ? -1 : first > second ? 1 : 0));
+  return Object.fromEntries(
+    rows.map(([provider, { returned, links }]) => {
+      let exclusivePublicLinks = 0;
+      let deliveredPublicLinks = 0;
+      let exclusiveDeliveredPublicLinks = 0;
+      let fetchedPublicLinks = 0;
+      for (const link of links) {
+        const exclusive = sourceCounts.get(link) === 1;
+        if (exclusive) exclusivePublicLinks++;
+        if (!turn.links.has(link)) continue;
+        deliveredPublicLinks++;
+        if (exclusive) exclusiveDeliveredPublicLinks++;
+        if (turn.retrieved.has(link)) fetchedPublicLinks++;
+      }
+      return [
+        provider,
+        {
+          returnedPublicLinks: returned,
+          distinctPublicLinks: links.size,
+          repeatedPublicLinks: returned - links.size,
+          exclusivePublicLinks,
+          sharedPublicLinks: links.size - exclusivePublicLinks,
+          deliveredPublicLinks,
+          exclusiveDeliveredPublicLinks,
+          fetchedPublicLinks,
+        },
+      ];
+    }),
+  );
 }
 
 export function trackPage(url: string) {
@@ -231,6 +288,8 @@ export function registerTurns(ctx: Context, debug?: (message: string, fields: un
     turn.documents.clear();
     turn.reading.clear();
     turn.bodySources.clear();
+    const sourceLinks = debug === undefined ? undefined : summarizeSourceLinks(turn);
+    turn.searchSourceLinks.clear();
     if (turn.stats.fetches + turn.stats.searches === 0) return;
     debug?.('web turn', {
       ...turn.stats,
@@ -239,6 +298,7 @@ export function registerTurns(ctx: Context, debug?: (message: string, fields: un
       deliveries: turn.deliveries,
       sources: Object.fromEntries(turn.sources),
       outcomes: Object.fromEntries(turn.outcomes),
+      sourceLinks,
       reportedUsage: Object.fromEntries(turn.usage),
     });
   };
