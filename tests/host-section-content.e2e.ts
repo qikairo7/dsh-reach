@@ -56,6 +56,25 @@ async function expectRejectedCode(run: () => Promise<unknown>, code: string) {
 }
 
 test.describe('章节锚点公开入口回归', { platforms: ['node'], tags: ['logic', 'host-section-content', 'smoke'] }, () => {
+  test('完整文章在章节、段落和图表旁提供原文定位，不把重复、隐藏和残缺的标识变成引用', async () => {
+    const url = 'https://example.org/report/v3';
+    const { fetcher } = fetchScenario(
+      '<article><section id="results"><h2>Results</h2><p id="observation">Only in spring.</p>' +
+        '<figure id="measurements"><figcaption>Table 4</figcaption><table><tr><td>23</td></tr></table></figure></section>' +
+        '<section id="copy"><p>Repeat</p></section><div id="copy"></div><p hidden id="hidden">Hidden</p>' +
+        '<p id="private/path">Private</p><figure id="unfinished"><p>Unfinished.</p></article>',
+    );
+    const page = await fetcher.fetch({ url });
+    expect(page.body.content).toMatch(/report\/v3#results\)\s*## Results/u);
+    expect(page.body.content).toMatch(/report\/v3#observation\)\s*Only in spring\./u);
+    expect(page.body.content).toMatch(/report\/v3#measurements\)\s*Table 4/u);
+    expect(page.body.content).not.toMatch(/#(?:copy|hidden|private|unfinished)/u);
+    const paragraph = await fetcher.fetch({ url: url + '#observation' });
+    expect(paragraph.body.content).toBe('Only in spring.');
+    const privatePage = await fetcher.fetch({ url: url + '?token=fixture' });
+    expect(privatePage.body.content).not.toContain('#measurements');
+  });
+
   test('长文保留可继续阅读的真实版本与锚点，排除重复、隐藏和不安全的定位', async () => {
     const html =
       '<main><h2 id="start">Overview</h2><p>' +
@@ -205,6 +224,17 @@ test.describe('章节锚点公开入口回归', { platforms: ['node'], tags: ['l
     expect(result.body.kind).toBe('text');
     expect(normalizedMarkdown(result.body.content)).toBe(normalizedMarkdown(sectionMarkdown));
     expect(result.truncated).toBe(false);
+  });
+
+  test('段落外层锚点只接受唯一直接子段落', async () => {
+    const url = 'https://example.org/guide#notes.p2';
+    const text = '<p id="notes.p2.1">The second paragraph.</p>';
+    for (const extra of ['', '<p>Additional paragraph.</p>', 'More']) {
+      const { fetcher } = sectionScenario('<p>Outside.</p><div id="notes.p2">' + text + extra + '</div>');
+      const result = await fetcher.fetch({ url });
+      if (extra) expect(result.body.content).toContain('Outside.');
+      else expect(result.body.content).toBe('The second paragraph.');
+    }
   });
 
   test('包装锚点重复、缺失闭合或包含其他内容时保留整页，避免错误定位', async () => {

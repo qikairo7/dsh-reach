@@ -525,7 +525,7 @@ export function htmlSection(html: string, id: string): string | undefined {
         continue;
       }
       if (!heading) {
-        if (name !== 'section' && name !== 'figure' && name !== 'table') return undefined;
+        if (name !== 'section' && name !== 'figure' && name !== 'table' && name !== 'p') return undefined;
         container = name;
       }
       start = match.index;
@@ -533,7 +533,8 @@ export function htmlSection(html: string, id: string): string | undefined {
       continue;
     }
     if (wrapperEnd >= 0 && start < 0) {
-      if (closing || name !== 'section' || source.slice(wrapperEnd, match.index).trim()) return undefined;
+      if (closing || (name !== 'section' && name !== 'p') || source.slice(wrapperEnd, match.index).trim()) return undefined;
+      container = name;
       start = match.index;
       continue;
     }
@@ -606,11 +607,81 @@ function tableSpans(attrs: string): string {
   return spans;
 }
 
-export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = Infinity): string {
+export type SectionRanges = Map<string, { start: number; end: number }>;
+
+function articleLocations(url: string, chunks: string[], ranges: SectionRanges, source: string) {
+  const candidates = new Map<string, { start: number; end: number; link: boolean; wrapper?: string }>();
+  const stack: { tag: string; id?: string }[] = [];
+  const seen = new Map<string, number>();
+  let wrapper: { id: string; end: number } | undefined;
+  let paragraphs = 0;
+  function visit(tag: string, attrs: string, closing: boolean, eligible: boolean, match: RegExpExecArray) {
+    const parent = wrapper;
+    wrapper = undefined;
+    const id = closing ? undefined : attribute(attrs, 'id');
+    if (id && id.length <= 128 && (seen.size < 4096 || seen.has(id))) seen.set(id, (seen.get(id) ?? 0) + 1);
+    if (eligible && tag === 'div' && id && seen.get(id) === 1) wrapper = { id, end: match.index + match[0].length };
+    if (!eligible || !['section', 'figure', 'table', 'p'].includes(tag)) return;
+    if (closing) {
+      if (stack.at(-1)?.tag !== tag) {
+        stack.length = 0;
+        return;
+      }
+      const key = stack.pop()?.id;
+      const range = key && candidates.get(key);
+      if (range) {
+        range.end = chunks.length;
+        if (range.wrapper && !/^\s*<\/div\s*>/iu.test(source.slice(match.index + match[0].length))) delete range.wrapper;
+      }
+      return;
+    }
+    const item = { tag, id };
+    stack.push(item);
+    if (!id || seen.get(id) !== 1 || candidates.size >= 160 || !/^[\p{L}\p{N}_.:~-]{1,128}$/u.test(id)) return;
+    if (tag === 'p' && ++paragraphs > 96) return;
+    const alias = tag === 'p' && parent && !source.slice(parent.end, match.index).trim() ? parent.id : undefined;
+    candidates.set(id, { start: chunks.length, end: -1, link: tag !== 'p' || paragraphs <= 8, wrapper: alias });
+  }
+  function locate(content: string, limit: number) {
+    let budget = Math.min(2400, limit - content.length);
+    let work = chunks.length * 4;
+    const links: { at: number; text: string }[] = [];
+    for (const [id, { start, end, link, wrapper }] of candidates) {
+      if (seen.get(id) !== 1 || end <= start || end - start > work) continue;
+      work -= end - start;
+      const target = linkTarget(` href="#${id}"`, url);
+      if (!target) continue;
+      const body = cleanMarkdown(chunks.slice(start, end).join(''), url);
+      const at = content.indexOf(body);
+      if (!body || at < 0 || (at && content[at - 1] !== '\n') || content.lastIndexOf(body) !== at) continue;
+      ranges.set(id, { start: at, end: at + body.length });
+      if (wrapper && seen.get(wrapper) === 1 && /^[\p{L}\p{N}_.:~-]{1,128}$/u.test(wrapper) && linkTarget(` href="#${wrapper}"`, url)) {
+        ranges.set(wrapper, { start: at, end: at + body.length });
+      }
+      if (!link) continue;
+      const text = `[${id}](${target})\n\n`;
+      if (text.length > budget || links.some((entry) => entry.at === at)) continue;
+      links.push({ at, text });
+      budget -= text.length;
+    }
+    for (const { at, text } of links.sort((a, b) => b.at - a.at)) {
+      content = content.slice(0, at) + text + content.slice(at);
+      for (const range of ranges.values()) {
+        if (range.start >= at) range.start += text.length;
+        if (range.end > at) range.end += text.length;
+      }
+    }
+    return content;
+  }
+  return { visit, locate };
+}
+
+export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = Infinity, ranges?: SectionRanges): string {
   if (typeof input !== 'string' || input.length === 0) return '';
   const source = singleMathRepresentation(withoutArticleNavigation(input));
   const tags = new RegExp(HTML_TAG);
   const chunks: string[] = [];
+  const locations = ranges && typeof url === 'string' ? articleLocations(url, chunks, ranges, source) : undefined;
   const main = { count: 0, start: 0, end: 0 };
   const article = { count: 0, start: 0, end: 0 };
   let link: { start: number; buffer: string[]; target: string | undefined } | undefined;
@@ -796,6 +867,7 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
     const name = match[2].toLowerCase();
     const attrs = match[3];
     const selfClosing = attrs.trimEnd().endsWith('/');
+    locations?.visit(name, attrs, closing, !selfClosing && !preBuffer && !inlineCode && !link && !inTable, match);
 
     if (preBuffer !== undefined) {
       if (name === 'br') preBuffer.push('\n');
@@ -844,6 +916,7 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
         if (closing && !nested) {
           inTable = false;
           flushTable();
+          locations?.visit(name, attrs, true, true, match);
         } else if (!selfClosing) {
           tableCell?.push(' ');
           if (closing) nestedTables.pop();
@@ -978,6 +1051,7 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
   flushPre();
   if (inTable) flushTable();
   const document = cleanMarkdown(chunks.join(''), url);
+  if (locations && document.length <= preferMainAbove) return locations.locate(document, preferMainAbove);
   const { count, start, end } = main.count > 0 ? main : article;
   if (document.length <= preferMainAbove || count !== 1 || start === 0 || end <= start) return document;
   const body = chunks.slice(start, end).join('');
