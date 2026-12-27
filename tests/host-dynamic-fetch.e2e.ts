@@ -192,6 +192,29 @@ test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['s
     }
   });
 
+  test('只在异步写入正文占位段落时将纯文本更新识别为动态页', async () => {
+    const shell = '<article><h1>校准记录</h1><p id="result">加载中…</p></article>';
+    const script =
+      '<script>setTimeout(async () => {const r = await fetch("/data"); document.querySelector("#result").textContent = await r.text();}, 150);</script>';
+    for (const html of [shell + script, shell + script.replace('querySelector("#result")', 'getElementById("result")')]) {
+      const { fetcher, calls } = fetchScenario(html);
+      const result = await fetcher.fetch({ url: 'https://example.org/record' });
+      expect(calls).toEqual(['http', 'firecrawl']);
+      expect(result.body.content).toContain('Rendered article');
+    }
+    for (const html of [
+      shell + script.replace('#result', '#sidebar'),
+      shell + script.replace('textContent =', 'textContent ==='),
+      shell.replace('加载中…', '校准时间为 14:20。') + script,
+      shell.replace('加载中…', '加载完成后即可阅读。') + script,
+    ]) {
+      const { fetcher, calls } = fetchScenario(html);
+      const result = await fetcher.fetch({ url: 'https://example.org/record' });
+      expect(calls).toEqual(['http']);
+      expect(result.body.content).toContain('校准记录');
+    }
+  });
+
   test('有标题但正文为加载占位的动态页回退云端', async () => {
     for (const placeholder of ['Loading...', 'Loading the article...', 'Loading… Please wait.', '加载中...', '正在加载，请稍候。']) {
       const html =

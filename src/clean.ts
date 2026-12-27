@@ -320,14 +320,19 @@ export function emptyHtmlBody(input: string, visible: string, sectionId?: string
   return !htmlToText(html.slice(0, start) + html.slice(after));
 }
 
-export function hasArticleBody(input: string): boolean {
+export function hasArticleBody(input: string, loadingIds?: Set<string>): boolean {
   if (!/<article\b/iu.test(input)) return false;
   for (const article of withoutArticleNavigation(input).matchAll(/<article\b[^>]*>([\s\S]*?)(?:<\/article\s*>|$)/giu)) {
-    for (const paragraph of article[1].matchAll(/<p\b[^>]*>([\s\S]*?)(?:<\/p\s*>|$)/giu)) {
-      const text = htmlToText(paragraph[1])
+    for (const paragraph of article[1].matchAll(/<p\b([^>]*)>([\s\S]*?)(?:<\/p\s*>|$)/giu)) {
+      const text = htmlToText(paragraph[2])
         .replace(/[.,!！?？。…，\s]+/gu, ' ')
         .trim();
-      if (text.length > 0 && !ARTICLE_LOADING_TEXT.test(text) && !ARTICLE_TITLE_PLACEHOLDER.test(text)) return true;
+      if (!text || ARTICLE_TITLE_PLACEHOLDER.test(text)) continue;
+      if (!ARTICLE_LOADING_TEXT.test(text)) return true;
+      if (loadingIds) {
+        const id = attribute(paragraph[1], 'id');
+        if (id && id.length <= 128) loadingIds.add(id);
+      }
     }
   }
   return false;

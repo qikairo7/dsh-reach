@@ -205,9 +205,18 @@ function renderDelayMs(script: string, writeAt: number): number | undefined {
 }
 
 function dynamicShell(html: string, visible: string, minChars: number): { renderDelayMs?: number } | undefined {
-  if (visible.length >= SPA_VISIBLE_TEXT_MIN_CHARS || hasArticleBody(html)) return undefined;
+  if (visible.length >= SPA_VISIBLE_TEXT_MIN_CHARS) return undefined;
+  const loadingIds = new Set<string>();
+  if (hasArticleBody(html, loadingIds)) return undefined;
   for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)(?:<\/script\s*>|$)/giu)) {
     const script = match[1];
+    if (loadingIds.size && /\bfetch\s*\(/u.test(script)) {
+      const writes =
+        /\bdocument\.(?:querySelector\(\s*["']#([\w-]{1,128})["']|getElementById\(\s*["']([\w-]{1,128})["'])\s*\)\.textContent\s*=(?!=)/gu;
+      for (const write of script.matchAll(writes)) {
+        if (loadingIds.has(write[1] ?? write[2])) return { renderDelayMs: renderDelayMs(script, write.index) };
+      }
+    }
     const writeAt = script.search(/\.(?:innerHTML|outerHTML)\s*\+?=|\.(?:insertAdjacentHTML|replaceChildren|appendChild)\s*\(/u);
     if (writeAt >= 0 && /\b(?:getElementById|querySelector|fetch)\s*\(/u.test(script)) {
       return { renderDelayMs: renderDelayMs(script, writeAt) };
