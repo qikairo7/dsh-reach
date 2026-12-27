@@ -426,7 +426,7 @@ export class HttpFetchProvider {
         remember?.(text, response.headers);
         return result;
       }
-      if (/<(?:section|figure|table|p|h[1-6])\b[^>]*\sid\s*=/iu.test(text)) remember?.(text, response.headers);
+      if (/<(?:section|figure|table|p|h[1-6])\b[^<>]*\sid\s*=|<a\b[^<>]*\sname\s*=/iu.test(text)) remember?.(text, response.headers);
     }
     const retention = { at: Date.now(), ttl: documentTtl(response.headers, settings.fetchCacheTtlMs ?? 0) };
     return this.formatPage(text, kind, response.status, current, current === request.url, settings, retention, sectionId);

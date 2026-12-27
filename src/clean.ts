@@ -460,6 +460,56 @@ export function sectionParent(id: string | undefined): string | undefined {
   return id?.match(/^(.+)\.\d+$/u)?.[1];
 }
 
+function namedHeadings(source: string, requested?: string) {
+  const headings = new Map<number, string>();
+  if (!/<a\b[^<>]*\sname\s*=/iu.test(source)) return headings;
+  const names = new Map<string, number>();
+  const ids = new Set<string>();
+  let heading = -1;
+  let level = 0;
+  let pending = '';
+  let after = 0;
+  for (const match of source.matchAll(HTML_TAG)) {
+    if (headings.size + names.size + ids.size >= 4096) return new Map<number, string>();
+    const tag = match[2].toLowerCase();
+    const rank = headingLevel(tag);
+    if (rank) {
+      if (match[1]) {
+        if (level === rank && heading >= 0) headings.set(heading, '');
+        heading = -1;
+        level = 0;
+      } else {
+        heading = match.index;
+        level = rank;
+        if (pending && /^\s*(?:<\/p\s*>\s*)?$/iu.test(source.slice(after, heading))) names.set(pending, heading);
+      }
+      pending = '';
+    }
+    if (match[1]) continue;
+    const id = attribute(match[3], 'id');
+    if (id && (!requested || id === requested)) ids.add(id);
+    if (tag !== 'a') continue;
+    pending = '';
+    const name = attribute(match[3], 'name');
+    if (!name || (requested && name !== requested) || !/^[\p{L}\p{N}_.:~-]{1,128}$/u.test(name)) continue;
+    if (names.has(name)) {
+      names.set(name, -1);
+      continue;
+    }
+    const end = match.index + match[0].length;
+    const close = /^([^<]*)<\/a\s*>/iu.exec(source.slice(end, end + 768));
+    names.set(name, close ? heading : -1);
+    if (heading < 0 && close && !close[1].trim()) {
+      pending = name;
+      after = end + close[0].length;
+    }
+  }
+  for (const [name, offset] of names) {
+    if (!ids.has(name) && headings.get(offset) === '') headings.set(offset, name);
+  }
+  return headings;
+}
+
 export function sectionLinks(html: string, url: string, content: string, limit: number, unresolvedId?: string): string {
   const budget = Math.min(1200, Math.floor(limit / 12));
   if (budget < 64 || url.includes('#') || !documentTarget(url)) return '';
@@ -468,6 +518,7 @@ export function sectionLinks(html: string, url: string, content: string, limit: 
   const region = /<main\b/iu.test(source) ? 'main' : /<article\b/iu.test(source) ? 'article' : undefined;
   let inside = region === undefined;
   const headings = new Map<string, string>();
+  const aliases = namedHeadings(source);
   const parent = sectionParent(unresolvedId);
   const seen = new Set<string>();
   const open: (string | undefined)[] = [];
@@ -476,7 +527,7 @@ export function sectionLinks(html: string, url: string, content: string, limit: 
     if (tag === region) inside = !match[1];
     if (tag === 'section' && match[1]) open.pop();
     if (match[1]) continue;
-    const id = attribute(match[3], 'id');
+    const id = attribute(match[3], 'id') ?? aliases.get(match.index);
     if (tag === 'section') open.push(id);
     if (!id || !/^[\p{L}\p{N}_.:~-]{1,128}$/u.test(id)) continue;
     if (seen.has(id)) {
@@ -515,6 +566,7 @@ export function sectionLinks(html: string, url: string, content: string, limit: 
 
 export function htmlSection(html: string, id: string): string | undefined {
   const source = withoutArticleNavigation(html);
+  const aliases = namedHeadings(source, id);
   let container = 'section';
   let start = -1;
   let end = -1;
@@ -525,7 +577,7 @@ export function htmlSection(html: string, id: string): string | undefined {
     const closing = match[1] === '/';
     const name = match[2].toLowerCase();
     const heading = headingLevel(name);
-    if (!closing && attribute(match[3], 'id') === id) {
+    if (!closing && (attribute(match[3], 'id') === id || aliases.get(match.index) === id)) {
       if (start >= 0 || wrapperEnd >= 0) return undefined;
       if (name === 'div') {
         if (/(?:^|\s)ltx_abstract(?:\s|$)/u.test(classAttribute(match[3]))) {

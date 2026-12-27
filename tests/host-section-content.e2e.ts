@@ -56,6 +56,60 @@ async function expectRejectedCode(run: () => Promise<unknown>, code: string) {
 }
 
 test.describe('章节锚点公开入口回归', { platforms: ['node'], tags: ['logic', 'host-section-content', 'smoke'] }, () => {
+  test('手册目录中的具名锚点可续读，标题内别名和标题前的空锚点复用同一次下载', async () => {
+    const base = 'https://example.org/manual';
+    const html =
+      '<main><p>' +
+      'Introduction. '.repeat(800) +
+      '</p><h2><a name="2.1">2.1</a> <a name="types">Types</a></h2><p>Strings are immutable.</p>' +
+      '<p><a name="scope"></a></p><h2>Scope</h2><p>Local declarations.</p><h2>Next</h2></main>';
+    const { fetcher, calls } = fetchScenario(html, 4096);
+    const bus = new Context();
+    registerTurns(bus);
+    const session = {};
+    bus.emit('session/event' as never, session as never, { type: 'turn/start', data: { turn: 1 } } as never);
+    const read = (suffix: string) =>
+      bus.waterfall(
+        'tools/execute' as never,
+        { name: 'web_fetch', agent: { session } } as never,
+        (() => fetcher.fetch({ url: base + suffix })) as never,
+      ) as ReturnType<typeof fetcher.fetch>;
+    try {
+      const page = await read('');
+      expect(page.body.content.match(/https:\/\/example\.org\/manual#[\w.]+/gu)).toEqual([base + '#2.1', base + '#scope']);
+      for (const suffix of ['#2.1', '#types', '#2%2E1']) {
+        const types = await read(suffix);
+        expect([types.url, normalizedMarkdown(types.body.content)]).toEqual([base + suffix, '## 2.1 Types Strings are immutable.']);
+      }
+      const scope = await read('#scope');
+      expect(normalizedMarkdown(scope.body.content)).toEqual('## Scope Local declarations.');
+      expect(calls).toEqual([base]);
+    } finally {
+      bus.emit('session/disposed' as never, session as never);
+    }
+  });
+
+  test('同名 id 优先，重复、隐藏、残缺和远离标题的旧锚点不能充当章节', async () => {
+    const url = 'https://example.org/guide#part';
+    const legacy = '<h2><a name="part">Legacy</a></h2><p>Legacy body.</p>';
+    const current = '<h2 id="part">Current</h2><p>Current body.</p>';
+    for (const html of [legacy + current, current + legacy]) {
+      const page = await fetchScenario(html).fetcher.fetch({ url });
+      expect(normalizedMarkdown(page.body.content)).toEqual('## Current Current body.');
+    }
+    for (const html of [
+      legacy + legacy,
+      '<div hidden>' + legacy + '</div><h2>Other</h2>',
+      '<a name="part"></a>Unrelated<h2>Other</h2>',
+      '<h2><a name="part">Broken</a><p>Other</p>',
+      '<h2><a href="#part">Link</a></h2>',
+      '<p><a name="part">Inline</a></p><h2>Other</h2>',
+    ]) {
+      const page = await fetchScenario(html).fetcher.fetch({ url });
+      expect('unresolvedSection' in page && page.unresolvedSection).toEqual(true);
+    }
+  });
+
   test('完整文章在章节、段落和图表旁提供原文定位，不把重复、隐藏和残缺的标识变成引用', async () => {
     const url = 'https://example.org/report/v3';
     const { fetcher } = fetchScenario(
