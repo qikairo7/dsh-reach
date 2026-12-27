@@ -5,7 +5,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { WebError } from '@deepseek-ai/dsh-web';
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 
-import { failureStatus, PROBE_PAUSED_LOCALLY_MESSAGE, retryAfterMilliseconds, setWebErrorClass, webError } from './errors.ts';
+import { failureStatus, PROBE_PAUSED_LOCALLY_MESSAGE, retryAfterMilliseconds, setWebErrorClass } from './errors.ts';
 import { untrustedFetchProvider, untrustedSearchProvider } from './clean.ts';
 import { CloudFetchGuard } from './cloudPolicy.ts';
 import { createKeyResolver, resolveCredentialSlots } from './credentials.ts';
@@ -337,8 +337,7 @@ export function createProviders({
         beforeKey: createAccountGuard(id, settings, Date.now),
         fallback: async (method, _args, context) => {
           if (context.skipReason === 'paused') {
-            if (id === 'tinyfish' || id === 'crawl4ai') throw new ProviderSkipError(PROBE_PAUSED_LOCALLY_MESSAGE);
-            throw webError(PROBE_PAUSED_LOCALLY_MESSAGE, 'WEB_RATE_LIMITED');
+            throw Object.assign(new ProviderSkipError(PROBE_PAUSED_LOCALLY_MESSAGE), { code: 'WEB_RATE_LIMITED' });
           }
           if (!context.attempted) throw new ProviderSkipError(`${id}: official endpoint required`);
           if (id === 'tinyfish' || id === 'crawl4ai') throw keyedSkip(safeKeyedFailure(id, method, context.lastError));
@@ -351,29 +350,49 @@ export function createProviders({
   );
 }
 
-function warnIfToolWebMissing(ctx: Context): void {
-  if (typeof ctx.get !== 'function') return;
+function hostDiagnostics(ctx: Context): () => void {
+  const silent = () => undefined;
+  if (typeof ctx.get !== 'function') return silent;
   let profile: unknown;
   try {
     profile = ctx.get('profileContext');
   } catch {
-    return;
+    return silent;
   }
-  if (profile === undefined || profile === null) return;
+  if (profile === undefined || profile === null) return silent;
+  const warn = (message: string) => {
+    const logger = typeof ctx.logger === 'function' ? ctx.logger('web-search-router') : undefined;
+    if (typeof logger?.warn === 'function') logger.warn(message);
+    else console.warn(`[web-search-router] ${message}`);
+  };
   const providesToolWeb = startedBundles(profile).some(
     (bundle) => bundle === '@deepseek-ai/dsh-tool-web' || bundle === '@deepseek-ai/dsh-base' || bundle === '@deepseek-ai/dsh-web-app',
   );
-  if (providesToolWeb) return;
-  const message =
-    'The loaded profile does not declare @deepseek-ai/dsh-tool-web (or a standard bundle that provides it); add it to dsh.profile.bundles, otherwise web_search/web_fetch and AnySearch Extract are unavailable';
-  if (typeof ctx.logger === 'function') {
-    const logger = ctx.logger('web-search-router');
-    if (typeof logger?.warn === 'function') {
-      logger.warn(message);
-      return;
-    }
+  if (!providesToolWeb) {
+    warn(
+      'The loaded profile does not declare @deepseek-ai/dsh-tool-web (or a standard bundle that provides it); add it to dsh.profile.bundles, otherwise web_search/web_fetch and AnySearch Extract are unavailable',
+    );
+    return silent;
   }
-  console.warn(`[web-search-router] ${message}`);
+  const warned = new Set<string>();
+  return () => {
+    const web: unknown = ctx.web;
+    if (typeof web !== 'object' || web === null || !('config' in web)) return;
+    const config = web.config;
+    if (typeof config !== 'object' || config === null) return;
+    for (const key of ['searchProvider', 'fetchProvider'] as const) {
+      const field: unknown = Reflect.get(config, key);
+      if (typeof field !== 'object' || field === null || !('get' in field) || typeof field.get !== 'function') continue;
+      try {
+        const id: unknown = field.get();
+        if (id !== (key === 'searchProvider' ? 'deepseek-official' : 'http') || warned.has(key)) continue;
+        warned.add(key);
+        warn(
+          `DSH web.${key} is set to "${id}", so DSH-Reach auto routing is bypassed. Set web.${key} to "auto" to enable it. DSH-Reach has not changed this selection.`,
+        );
+      } catch {}
+    }
+  };
 }
 
 function createTrailSink(ctx: Context): ((message: string, fields: unknown) => void) | undefined {
@@ -405,6 +424,7 @@ export function apply(ctx: Context, config: PluginConfig): void {
     };
   };
   const resolveKey = createKeyResolver(ctx);
+  const checkHostSelection = hostDiagnostics(ctx);
   const createdProviders = createProviders({ settings, resolveKey });
   const cloudFetch = new CloudFetchGuard<WebFetchRequest, WebFetchResult>({ settings });
   const policyProviders = Object.fromEntries(
@@ -432,14 +452,17 @@ export function apply(ctx: Context, config: PluginConfig): void {
   const trailSink = createTrailSink(ctx);
   const fetchRegistry = policyProviders as FetchRegistry;
   const autoFetch = new AutoFetchProvider({ settings, providers: fetchRegistry, resolveKey, debug: trailSink });
-  const enrichmentFetcher = {
-    fetch: (request: WebFetchRequest, signal?: AbortSignal) => autoFetch.fetch(request, signal),
+  const fetchPage = (request: WebFetchRequest, signal: AbortSignal | undefined, origin: 'search' | 'fetch') => {
+    const publicContext = origin === 'fetch' || runtimeContext.getStore()?.searchCacheEligible === true;
+    return runtimeContext.run({ searchCacheEligible: false, fetchCacheEligible: publicContext && isPublicFetchRequest(request) }, () =>
+      autoFetch.fetch(request, signal),
+    );
   };
   const routedAutoSearch = new AutoSearchProvider({
     settings,
     providers: policyProviders,
     resolveKey,
-    fetcher: enrichmentFetcher,
+    fetcher: { fetch: (request, signal) => fetchPage(request, signal, 'search') },
     debug: trailSink,
   });
   const routedSearch: SearchProvider = {
@@ -449,6 +472,7 @@ export function apply(ctx: Context, config: PluginConfig): void {
     available: () => routedAutoSearch.available(),
     ready: () => routedAutoSearch.ready(),
     search: (request, signal) => {
+      checkHostSelection();
       return runtimeContext.run(
         {
           searchCacheEligible: isPublicSearchRequest(request),
@@ -465,16 +489,11 @@ export function apply(ctx: Context, config: PluginConfig): void {
     available: () => autoFetch.available(),
     ready: () => autoFetch.ready(),
     fetch: (request, signal) => {
-      return runtimeContext.run(
-        {
-          searchCacheEligible: false,
-          fetchCacheEligible: isPublicFetchRequest(request),
-        },
-        () => autoFetch.fetch(request, signal),
-      );
+      checkHostSelection();
+      return fetchPage(request, signal, 'fetch');
     },
   };
   ctx.web.registerSearchProvider(untrustedSearchProvider(routedSearch));
   ctx.web.registerFetchProvider(untrustedFetchProvider(routedFetch));
-  warnIfToolWebMissing(ctx);
+  checkHostSelection();
 }

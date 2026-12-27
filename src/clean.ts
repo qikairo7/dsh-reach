@@ -227,6 +227,14 @@ function visibleHtml(input: string) {
   return stripDroppedBlocks(input).replace(HTML_ALTERNATE_BLOCK, ' ');
 }
 
+export function hasArticleBody(input: string): boolean {
+  if (!/<article\b/iu.test(input)) return false;
+  for (const article of visibleHtml(input).matchAll(/<article\b[^>]*>([\s\S]*?)(?:<\/article\s*>|$)/giu)) {
+    if (/<p\b/iu.test(article[1]) && htmlToText(article[1]).length > 0) return true;
+  }
+  return false;
+}
+
 export function alternativeNoticeText(input: string): string {
   const fragments: string[] = [];
   for (const [block, noscript] of stripDroppedBlocks(input).matchAll(HTML_ALTERNATE_BLOCK)) {

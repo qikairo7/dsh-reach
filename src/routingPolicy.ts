@@ -3,7 +3,7 @@ import { alternativeNoticeText, htmlToText } from './clean.ts';
 import { preferFastSource } from './attemptPolicy.ts';
 import { hostMatchesDomain } from './domains.ts';
 import type { SearchIntent } from './intent.ts';
-import type { QuerySyntax } from './query.ts';
+import { isZhihuHost, type QuerySyntax } from './query.ts';
 export type RouteMode = 'auto' | 'fast' | 'quality';
 export const ACTIVE_SEARCH_PROVIDER_IDS = Object.freeze([
   'anysearch',
@@ -29,8 +29,7 @@ export const ACTIVE_FETCH_PROVIDER_IDS = Object.freeze(['http', ...ACTIVE_CLOUD_
 const SEARCH_PROVIDER_SET = new Set<string>(ACTIVE_SEARCH_PROVIDER_IDS);
 const CLOUD_FETCH_PROVIDER_SET = new Set<string>(ACTIVE_CLOUD_FETCH_PROVIDER_IDS);
 const FETCH_PROVIDER_SET = new Set<string>(ACTIVE_FETCH_PROVIDER_IDS);
-const CONSTRAINT_CAPABLE = new Set(['keenable', 'zhihu', 'zhihu-site', 'tavily', 'exa', 'firecrawl']);
-const ZHIHU_SITE = 'zhihu.com';
+const CONSTRAINT_CAPABLE = new Set(['keenable', 'zhihu', 'zhihu-site', 'tavily', 'exa', 'firecrawl', 'tinyfish']);
 export type AccessGateKind = 'challenge' | 'login' | 'restricted';
 const ACCESS_GATE_SCAN_CHARS = 30_000;
 const ACCESS_GATE_HTML_SCAN_CHARS = 100_000;
@@ -91,6 +90,7 @@ interface SearchRouteInput {
   readonly mode: RouteMode;
   readonly baseOrder: readonly string[];
   readonly settings: SearchRouteSettings;
+  readonly applyIntentPriority?: boolean;
 }
 export interface ConstraintCounts {
   offsite: number;
@@ -117,15 +117,12 @@ function appendUnique(target: string[], values: readonly string[], allowed: Read
 function hasConstraints(syntax: QuerySyntax): boolean {
   return syntax.site !== undefined || syntax.after !== undefined || syntax.before !== undefined;
 }
-function isZhihuSite(value: string | undefined): boolean {
-  if (value === undefined) return false;
-  return hostMatchesDomain(`https://${value}`, ZHIHU_SITE);
-}
 function zhihuProviders(query: string, intent: SearchIntent, syntax: QuerySyntax, settings: SearchRouteSettings): string[] {
-  if (syntax.site !== undefined && !isZhihuSite(syntax.site)) return [];
-  if (!isZhihuSite(syntax.site) && intent !== 'chinese-community' && !/(?:知乎|zhihu)/iu.test(query)) return [];
+  const site = isZhihuHost(syntax.site);
+  if (syntax.site !== undefined && !site) return [];
+  if (!site && intent !== 'chinese-community' && !/(?:知乎|zhihu)/iu.test(query)) return [];
   const configured = settings.zhihu?.searchMode;
-  if (configured === 'site' || isZhihuSite(syntax.site)) return ['zhihu-site', 'zhihu'];
+  if (configured === 'site' || site) return ['zhihu-site', 'zhihu'];
   return ['zhihu', 'zhihu-site'];
 }
 function specializedProviders(query: string, intent: SearchIntent, syntax: QuerySyntax): string[] {
@@ -142,7 +139,7 @@ function specializedProviders(query: string, intent: SearchIntent, syntax: Query
 function constraintCapableFirst(order: string[]): void {
   order.sort((left, right) => Number(!CONSTRAINT_CAPABLE.has(left)) - Number(!CONSTRAINT_CAPABLE.has(right)));
 }
-export function searchProviderOrder({ query, intent, syntax, mode, baseOrder, settings }: SearchRouteInput): string[] {
+export function searchProviderOrder({ query, intent, syntax, mode, baseOrder, settings, applyIntentPriority }: SearchRouteInput): string[] {
   const order: string[] = [];
   appendUnique(order, zhihuProviders(query, intent, syntax, settings), SEARCH_PROVIDER_SET, settings);
   appendUnique(order, baseOrder, SEARCH_PROVIDER_SET, settings);
@@ -159,9 +156,16 @@ export function searchProviderOrder({ query, intent, syntax, mode, baseOrder, se
     );
   if (hasConstraints(syntax)) constraintCapableFirst(order);
   const primary = typeof settings.fastPrimaryProvider === 'string' ? settings.fastPrimaryProvider.trim() : '';
+  let preferred: string | undefined;
   if (preferFastSource(mode, primary.length > 0 && order.includes(primary))) {
-    order.splice(order.indexOf(primary), 1);
-    order.unshift(primary);
+    preferred = primary;
+  } else if (mode === 'auto' && applyIntentPriority === true) {
+    if (syntax.after !== undefined || syntax.before !== undefined) preferred = 'tinyfish';
+    else if (intent === 'news') preferred = 'tavily';
+  }
+  if (preferred !== undefined) {
+    const index = order.indexOf(preferred);
+    if (index > 0) order.unshift(...order.splice(index, 1));
   }
   return order;
 }

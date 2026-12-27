@@ -4,14 +4,10 @@ import { isTechnicalQuery } from './technical.ts';
 
 export type SearchIntent = 'news' | 'technical' | 'chinese-community' | 'general';
 
-interface NewsPatternCache {
-  year: number;
-  pattern: RegExp | null;
-}
-
-let newsCache: NewsPatternCache = { year: -1, pattern: null };
 const COMMUNITY_PATTERN = /(怎么|如何|评价|推荐|经验|为什么|哪个|值得|知乎|教程|踩坑)/iu;
 const AI_PATTERN = /(\bai\b|人工智能|大模型|模型|\bllm\b|deepseek|openai|anthropic|nvidia|gemini|claude|智能体|agent)/iu;
+const NEWS_PATTERN =
+  /(新闻|最新|今天|今日|本周|本月|刚刚|发布|上线|最近更新|近期更新|\b(?:release|news|announcement|changelog)\b|\b(?:latest|recent) updates?\b)/iu;
 
 export function isAiQuery(query: string): boolean {
   return AI_PATTERN.test(query);
@@ -19,16 +15,7 @@ export function isAiQuery(query: string): boolean {
 
 export function classifyIntent(query: string, now: number): SearchIntent {
   const year = new Date(now).getFullYear();
-  if (year !== newsCache.year) {
-    newsCache = {
-      year,
-      pattern: new RegExp(
-        `(新闻|最新|今天|今日|本周|本月|刚刚|发布|上线|release|news|announcement|changelog|update|${year}|${year - 1})`,
-        'iu',
-      ),
-    };
-  }
-  if (newsCache.pattern !== null && newsCache.pattern.test(query)) return 'news';
+  if (NEWS_PATTERN.test(query) || query.includes(String(year)) || query.includes(String(year - 1))) return 'news';
   if (isTechnicalQuery(query)) return 'technical';
   if (hasHan(query) && COMMUNITY_PATTERN.test(query)) return 'chinese-community';
   return 'general';

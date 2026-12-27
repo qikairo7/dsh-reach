@@ -6,14 +6,16 @@ import { hasHan } from '../text.ts';
 import { isOfficialEndpoint } from '../settings.ts';
 import { resolveRouting } from '../routing.ts';
 import type { RoutingFacts } from '../routing.ts';
-import type { QuerySyntax } from '../query.ts';
+import { isZhihuHost } from '../query.ts';
+import { quotaIdentityFor } from '../quotaIdentity.ts';
+import { readZhihuBucketByIdentity } from '../quotaStore.ts';
 import { dateBoundary, jsonHeaders, operatorNote, queryWithoutOperators, requireKey } from './shared.ts';
 import type { OperatorKind } from './shared.ts';
 
 export const ZHIHU_PROVIDER_ID = 'zhihu';
 export const ZHIHU_SITE_PROVIDER_ID = 'zhihu-site';
 
-const ZHIHU_DOMAIN = 'zhihu.com';
+export { isZhihuHost };
 
 const STRIPPED_OPERATORS: readonly OperatorKind[] = ['site', 'lang', 'date'];
 
@@ -135,17 +137,6 @@ function normalizeZhihuSearchError(error: unknown, label: string, timeoutMs: num
     return webError(`${label} search credential is not configured`, code, options);
   }
   return webError(`${label} search failed. Check the network and try again.`, 'WEB_PROVIDER_ERROR', options);
-}
-
-export function isZhihuHost(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
-  const host = value.trim().toLowerCase().split(/[/?#]/u)[0].split(':')[0].replace(/\.+$/u, '');
-  return host === ZHIHU_DOMAIN || host.endsWith(`.${ZHIHU_DOMAIN}`);
-}
-
-function resolveZhihuTarget({ mode, syntax }: { readonly mode: ZhihuTargetMode; readonly syntax: QuerySyntax }): ZhihuTargetMode {
-  if (mode === 'site') return 'site';
-  return isZhihuHost(syntax.site) ? 'site' : mode;
 }
 
 function zhihuAvailable(settings: () => ZhihuRouterSettings, blockedMode: ZhihuTargetMode): boolean {
@@ -325,7 +316,7 @@ export class ZhihuProvider extends ZhihuSearchProviderBase {
     signal: AbortSignal | undefined,
   ): Promise<WebSearchResult> {
     const { syntax } = resolveRouting({ query: request.query, routing: request.routing }, settings, Date.now());
-    const mode = resolveZhihuTarget({ mode: 'global', syntax });
+    const mode = isZhihuHost(syntax.site) ? 'site' : 'global';
     const primary = await requestZhihu({
       mode,
       query: request.query,
@@ -338,6 +329,9 @@ export class ZhihuProvider extends ZhihuSearchProviderBase {
     const sources = [...primary.sources];
     if (mode === 'global' && hasHan(request.query) && sources.length < target) {
       try {
+        const key = await this.resolveKey(settings.zhihu.apiKeyEnv);
+        const identity = quotaIdentityFor('zhihu', settings.zhihu.baseURL, key);
+        if (readZhihuBucketByIdentity('site', Date.now(), identity)?.remaining === 0) return primary;
         const supplement = await requestZhihu({
           mode: 'site',
           query: request.query,

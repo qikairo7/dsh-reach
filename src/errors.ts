@@ -23,6 +23,7 @@ export class ProviderError extends Error {
 let WebErrorClass: WebErrorConstructor = ProviderError;
 export type InternalErrorMark =
   | { readonly source: 'fetch-target-access' | 'fetch-target-raster' }
+  | { readonly source: 'fetch-target-dynamic'; readonly renderDelayMs?: number }
   | { readonly source: 'upstream-network-restriction' | 'anonymous-rejection' }
   | { readonly source: 'cloud-safety'; readonly code: string; readonly message: string };
 const internalErrorMarks = new WeakMap<object, InternalErrorMark>();

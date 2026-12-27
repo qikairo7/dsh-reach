@@ -62,3 +62,15 @@ export const DEFAULT_SEARCH_ORDERS = Object.freeze({
   fetchOrder: Object.freeze(['http', 'anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'crawl4ai', 'tinyfish']),
   cleanFetchOrder: Object.freeze(['http', 'keenable', 'anysearch', 'exa', 'tavily', 'firecrawl', 'crawl4ai', 'tinyfish']),
 });
+
+const INSTALLED_ORDERS = Object.freeze({
+  fetchOrder: Object.freeze(['http', 'keenable', 'anysearch', 'exa', 'tavily', 'crawl4ai', 'firecrawl', 'tinyfish']),
+  chineseSearchOrder: Object.freeze(['keenable', 'anysearch', 'zhihu', 'exa', 'tavily', 'crawl4ai', 'firecrawl', 'tinyfish']),
+  defaultSearchOrder: Object.freeze(['keenable', 'anysearch', 'exa', 'tavily', 'crawl4ai', 'firecrawl', 'tinyfish']),
+});
+
+export function usesPresetOrder(key: keyof typeof INSTALLED_ORDERS, order: readonly string[]): boolean {
+  return [DEFAULT_SEARCH_ORDERS[key], INSTALLED_ORDERS[key]].some(
+    (preset) => order.length === preset.length && preset.every((name, index) => order[index] === name),
+  );
+}

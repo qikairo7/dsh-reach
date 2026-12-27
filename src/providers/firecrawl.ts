@@ -1,4 +1,5 @@
-import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import type { WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import { attemptTimeoutMs } from '../deadline.ts';
 import { joinURL } from '../http.ts';
 import { isSeamError, webError } from '../errors.ts';
 import { resolveRouting } from '../routing.ts';
@@ -15,6 +16,7 @@ import {
   sourceHead,
   textResult,
   type OperatorKind,
+  type RoutedFetchRequest,
 } from './shared.ts';
 
 export const FIRECRAWL_OFFICIAL_BASE_URL = 'https://api.firecrawl.dev';
@@ -155,9 +157,13 @@ export class FirecrawlProvider {
     });
   }
 
-  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
+  async fetch(request: RoutedFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
     const settings = this.settings();
     const config = settings.firecrawl;
+    const timeout = attemptTimeoutMs(settings.requestTimeoutMs, request.fetchDeadlineAt, Date.now());
+    const delay = request.dynamicPage?.renderDelayMs;
+    const waitFor = delay !== undefined && delay >= 1_000 && delay <= 10_000 ? delay + 1_000 : undefined;
+    const render = waitFor !== undefined && timeout >= waitFor + 3_000 ? { waitFor, timeout } : {};
     return providerOperation({
       settings,
       provider: 'Firecrawl',
@@ -173,6 +179,8 @@ export class FirecrawlProvider {
           url: request.url,
           formats: ['markdown'],
           onlyMainContent: true,
+          ...(request.dynamicPage === undefined ? {} : { maxAge: 0 }),
+          ...render,
         },
         signal,
       },
