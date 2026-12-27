@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { Context } from '@deepseek-ai/cordis';
 import { test } from 'e2e';
 import { HttpFetchProvider } from '../src/providers/http.ts';
 import { DEFAULT_SETTINGS } from '../src/settings.ts';
+import { registerTurns } from '../src/turn.ts';
 
 const url = 'https://example.org/api/fs.html';
 const chapter =
@@ -12,7 +14,137 @@ const chapter =
   '<h4>Read<span><a class=mark id=readfile href=#readfile>#</a></span></h4><p>Abort a read.</p>' +
   '<h4 id="writefile">Write</h4><p>Abort a write.</p><h3 id="other">Other API</h3>';
 
+const stale = { 'content-type': 'text/html', 'cache-control': 'public, max-age=60', age: '80', etag: 'W/"version-a"' };
+
+function manual(next: (headers: Headers, index: number) => Response | Promise<Response>) {
+  const calls: Headers[] = [];
+  const turns: unknown[] = [];
+  const provider = new HttpFetchProvider({
+    settings: () => DEFAULT_SETTINGS,
+    lookup: async () => ['203.0.113.42'],
+    fetch: async (_, options) => {
+      const headers = new Headers(options?.headers);
+      return next(headers, calls.push(headers));
+    },
+  });
+  const bus = new Context();
+  registerTurns(bus, (_, fields) => turns.push(fields));
+  const session = {};
+  const event = (type: string, turn: number) => bus.emit('session/event' as never, session as never, { type, data: { turn } } as never);
+  const read = (suffix: string, signal?: AbortSignal) =>
+    bus.waterfall(
+      'tools/execute' as never,
+      { name: 'web_fetch', agent: { session } } as never,
+      (() => provider.fetch({ url: url + suffix }, signal)) as never,
+    ) as ReturnType<typeof provider.fetch>;
+  event('turn/start', 1);
+  return { read, calls, event, turns };
+}
+
 test.describe('长手册的定位与续读', { platforms: ['node'], tags: ['smoke', 'fetch'] }, () => {
+  test('公开文档过期后逐次向原站验证，304 不重复传输正文，不跨轮携带标签', async () => {
+    const h = manual((headers) =>
+      headers.has('if-none-match')
+        ? new Response(null, { status: 304, headers: { etag: '"version-a"' } })
+        : new Response(chapter, { headers: stale }),
+    );
+    const overview = await h.read('#promises');
+    assert.equal(overview.truncated, true);
+    assert.ok(overview.body.content.includes(url + '#writefile'));
+    assert.match((await h.read('#readfile')).body.content, /Abort a read/u);
+    assert.match((await h.read('#writefile')).body.content, /Abort a write/u);
+    h.event('turn/end', 1);
+    h.event('turn/start', 2);
+    await h.read('#readfile');
+    assert.deepEqual(
+      h.calls.map((x) => x.get('if-none-match')),
+      [null, stale.etag, stale.etag, null],
+    );
+    assert.equal(h.calls[0].get('accept-encoding'), 'gzip');
+    assert.doesNotMatch(JSON.stringify(h.turns), /version-a|Abort a read/u);
+    assert.partialDeepStrictEqual(h.turns[0], { notModified: 2, conditionalRequests: 2, directBodyBytes: Buffer.byteLength(chapter) });
+  });
+
+  test('仍然新鲜的公开文档不发送多余的验证请求', async () => {
+    const h = manual(() => new Response(chapter, { headers: { ...stale, age: '1' } }));
+    await h.read('#promises');
+    assert.match((await h.read('#writefile')).body.content, /Abort a write/u);
+    assert.equal(h.calls.length, 1);
+  });
+
+  test('复验失败、标签不符或重定向时不交付旧章节，也不向新站点转发标签', async () => {
+    const replacement = '<h3 id="readfile">Read</h3><p>Updated.</p>';
+    for (const status of [200, 302, 304, 503]) {
+      const h = manual((_, index) => {
+        if (index === 1) return new Response(chapter, { headers: stale });
+        if (index === 3 || status === 200) return new Response(replacement, { headers: { ...stale, etag: '"b"' } });
+        return new Response(null, { status, headers: { etag: '"b"', location: 'https://other.example.org/manual' } });
+      });
+      await h.read('#promises');
+      if (status === 304 || status === 503) await assert.rejects(h.read('#readfile'));
+      else assert.match((await h.read('#readfile')).body.content, /Updated/u);
+      assert.equal(h.calls[1].get('if-none-match'), stale.etag);
+      if (status === 302) assert.equal(h.calls[2].get('if-none-match'), null);
+    }
+  });
+
+  test('迟到的 304 不能向新轮次交付正文或写回原文', async () => {
+    const pending = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const h = manual((_, index) => {
+      if (index !== 2) return new Response(chapter, { headers: stale });
+      started.resolve();
+      return pending.promise;
+    });
+    await h.read('#promises');
+    const reading = h.read('#readfile');
+    await started.promise;
+    h.event('turn/start', 2);
+    pending.resolve(new Response(null, { status: 304, headers: { etag: stale.etag } }));
+    await assert.rejects(reading);
+    await h.read('#writefile');
+    assert.equal(h.calls[2].get('if-none-match'), null);
+  });
+
+  test('304 收紧有效期后停止留存，取消和超时不会退化成正文异常', async () => {
+    for (const reason of ['AbortError', 'TimeoutError', 'max-age=0']) {
+      const controller = new AbortController();
+      const h = manual((_, index) => {
+        if (index !== 2) return new Response(chapter, { headers: stale });
+        if (reason !== 'max-age=0') controller.abort(new DOMException('stop', reason));
+        return new Response(null, { status: 304, headers: { etag: stale.etag, 'cache-control': 'public, max-age=0' } });
+      });
+      await h.read('#promises');
+      const result = h.read('#readfile', controller.signal);
+      if (reason === 'max-age=0') assert.match((await result).body.content, /Abort a read/u);
+      else await assert.rejects(result, { code: reason === 'AbortError' ? 'WEB_ABORTED' : 'WEB_FETCH_TIMEOUT' });
+      await h.read('#writefile');
+      assert.equal(h.calls[2].get('if-none-match'), null);
+    }
+  });
+
+  test('禁存、强制过期、敏感变体与返回 Cookie 的文档不保留验证标签', async () => {
+    for (const headers of [
+      { 'cache-control': 'public, no-store, max-age=60' },
+      { 'cache-control': 'private, max-age=60' },
+      { 'cache-control': 'public, max-age=0' },
+      { 'cache-control': 'public, max-age=0', age: '-60' },
+      { 'cache-control': 'public, max-age=0, max-age=60' },
+      { 'cache-control': 'x="a, public, max-age=60, b"' },
+      { 'cache-control': 'public, no-cache, max-age=60' },
+      { vary: '*' },
+      { vary: 'Cookie' },
+      { 'set-cookie': 'preview=1' },
+    ]) {
+      const h = manual(() => new Response(chapter, { headers: { ...stale, ...headers } }));
+      await h.read('#promises');
+      await h.read('#readfile');
+      assert.deepEqual(
+        h.calls.map((x) => x.get('if-none-match')),
+        [null, null],
+      );
+    }
+  });
   test('无法留存原文时，过长章节仍给出可验证的子节入口', async () => {
     for (const fetchViaHostProxy of [false, true]) {
       let requests = 0;

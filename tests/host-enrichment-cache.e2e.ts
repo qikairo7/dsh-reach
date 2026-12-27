@@ -146,8 +146,12 @@ test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: 
             ) as ReturnType<typeof fetch.fetch>;
           event('turn/start', 1);
           const copy = PAGE_URL + '-copy';
+          let delivered = 0;
+          let repeated = 0;
           for (const url of [PAGE_URL, PAGE_URL, copy, copy, PAGE_URL + '?token=fixture']) {
             const result = await read(url);
+            if (delivered && !url.includes('?')) repeated += result.body.content.length;
+            delivered += result.body.content.length;
             assert.equal(result.url, url);
             assert.ok(result.body.content.includes(ENRICHMENT_MARKER));
           }
@@ -159,6 +163,10 @@ test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: 
           const turns = logs.filter((line) => line.startsWith('web turn ')).map((line) => JSON.parse(line.slice(9)));
           assert.equal(turns[0].sameUrlBodyRepeats, policy === 'public' ? 2 : 0);
           assert.equal(turns[0].otherUrlBodyRepeats, policy === 'public' ? 1 : 0);
+          assert.equal(turns[0].deliveredChars, delivered);
+          assert.equal(turns[0].repeatedBodyChars, policy === 'public' ? repeated : 0);
+          assert.equal(turns[0].distinctBodies, policy === 'public' ? 1 : 0);
+          assert.equal(turns[1].repeatedBodyChars, 0);
           assert.equal(turns[1].sameUrlBodyRepeats, 0);
           assert.equal(turns[1].otherUrlBodyRepeats, 0);
           assert.doesNotMatch(JSON.stringify(turns), /enrichment-marker|enrichment-cache|token=fixture|[a-f0-9]{64}/u);

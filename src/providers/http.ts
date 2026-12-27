@@ -12,6 +12,7 @@ import {
   htmlToMarkdown,
   htmlToText,
   isGitHubHost,
+  publicationTime,
   sectionLinks,
   sectionOverview,
   sectionParent,
@@ -123,11 +124,35 @@ function readSection(html: string, id: string, url: string, limit: number, retai
   };
 }
 
-function documentTtl(headers: Headers, ttl: number): number {
-  const control = headers.get('cache-control') ?? '';
-  if (/no-store|no-cache|private/iu.test(control) || headers.has('set-cookie') || headers.get('vary')?.includes('*')) return 0;
-  const seconds = /(?:^|,)\s*max-age\s*=\s*"?(\d+)/iu.exec(control)?.[1];
-  return seconds === undefined ? ttl : Math.min(ttl, (Number(seconds) - Number(headers.get('age'))) * 1000);
+function documentPolicy(headers: Headers, ttl: number) {
+  if (
+    headers.has('set-cookie') ||
+    headers
+      .get('vary')
+      ?.split(',')
+      .some((field) => !/^(accept|user-agent|accept-encoding)$/iu.test(field.trim()))
+  )
+    return;
+  const age = headers.get('age') ?? '0';
+  if (!/^\d{1,15}$/u.test(age)) return;
+  let seconds: number | undefined;
+  let shared = false;
+  for (const part of (headers.get('cache-control') ?? '').toLowerCase().split(',')) {
+    const directive = part.trim();
+    if (/^(?:no-cache|no-store|private)\b/u.test(directive)) return;
+    if (directive === 'public') shared = true;
+    if (/^max-age\b/u.test(directive)) {
+      const match = /^max-age\s*=\s*(?:"(\d{1,12})"|(\d{1,12}))$/u.exec(directive);
+      if (!match || seconds !== undefined) return;
+      seconds = Number(match[1] ?? match[2]);
+    } else if (directive.includes('"')) return;
+  }
+  const tag = headers.get('etag');
+  return {
+    ttl: seconds === undefined ? ttl : Math.min(ttl, (seconds - Number(age)) * 1000),
+    immediate: seconds === 0,
+    etag: shared && seconds && tag && /^(?:W\/)?"[!#-~]{1,128}"$/u.test(tag) ? tag : undefined,
+  };
 }
 
 const documents = new WeakMap<WebFetchResult, { at: number; ttl: number; ranges?: SectionRanges }>();
@@ -238,17 +263,22 @@ export class HttpFetchProvider {
     addresses: ResolvedAddresses,
     settings: HttpRouterSettings,
     requestSignal: AbortSignal,
+    validator?: string,
   ): Promise<{ response: PinnedResponse; url: string }> {
     let current = firstUrl;
     let resolved = addresses;
     for (let hop = 0; ; hop += 1) {
       const turn = currentTurn();
       if (turn) turn.stats.directRequests++;
+      const conditional = hop === 0 && validator;
+      if (turn && conditional) turn.stats.conditionalRequests++;
       const response = await this.fetchImpl(current, {
         addresses: resolved,
         viaHostProxy: settings.fetchViaHostProxy === true,
         redirect: 'manual',
         headers: {
+          ...(conditional ? { 'if-none-match': conditional } : {}),
+          'accept-encoding': 'gzip',
           'user-agent': USER_AGENT,
           accept: 'text/html,application/xhtml+xml,text/plain,*/*',
         },
@@ -256,6 +286,10 @@ export class HttpFetchProvider {
       });
       if (response === undefined) {
         throw webError('HTTP fetch produced no response', 'WEB_PROVIDER_ERROR');
+      }
+      if (hop > 0 && response.status === 304) {
+        await response.body?.cancel().catch(() => {});
+        throw webError('Unexpected HTTP 304 after redirect', 'WEB_INVALID_RESPONSE');
       }
       if (!REDIRECT_STATUSES.has(response.status)) return { response, url: current };
       const location = response.headers.get('location');
@@ -303,7 +337,9 @@ export class HttpFetchProvider {
     }
     const cancelled = signal?.aborted === true;
     const doc = turn.documents.get(key);
-    if (turn.active && doc && reusableInTurn(Date.now() - doc.at, doc.ttl, cancelled)) {
+    const valid = doc && reusableInTurn(Date.now() - doc.at, doc.ttl, cancelled);
+    const candidate = valid && id && 'etag' in doc ? doc : undefined;
+    if (turn.active && valid && !('etag' in doc)) {
       turn.documents.delete(key);
       turn.documents.set(key, doc);
       if (id) {
@@ -328,13 +364,40 @@ export class HttpFetchProvider {
     const pending = Promise.withResolvers<void>();
     turn.reading.set(key, pending.promise);
     try {
-      return await this.readPage(request, settings, addresses, signal, id, (html, headers) => {
-        if (!canRetainDocument(turn.active, turn.reading.get(key) === pending.promise, signal?.aborted === true)) return false;
-        const ttl = documentTtl(headers, settings.fetchCacheTtlMs ?? 0);
-        if (!(ttl > 0)) return false;
-        turn.remember(key, { html, at: Date.now(), ttl }, settings.fetchCacheMaxEntries ?? 0, MAX_RESPONSE_BYTES);
-        return turn.documents.has(key);
-      });
+      return await this.readPage(
+        request,
+        settings,
+        addresses,
+        signal,
+        id,
+        (html, headers) => {
+          if (!canRetainDocument(turn.active, turn.reading.get(key) === pending.promise, signal?.aborted === true)) return false;
+          const policy = documentPolicy(headers, settings.fetchCacheTtlMs ?? 0);
+          if (!policy) return false;
+          const { ttl, etag } = policy;
+          const at = Date.now();
+          const entries = settings.fetchCacheMaxEntries ?? 0;
+          if (ttl > 0) turn.remember(key, { html, at, ttl }, entries, MAX_RESPONSE_BYTES);
+          else {
+            if (!etag || !request.url.startsWith('https:') || !id || !settings.fetchCacheTtlMs) return false;
+            turn.remember(key, { html, etag, at, ttl: settings.fetchCacheTtlMs }, entries, MAX_RESPONSE_BYTES);
+          }
+          return turn.documents.has(key);
+        },
+        candidate && {
+          etag: candidate.etag,
+          confirm: (keep) => {
+            if (
+              !canRetainDocument(turn.active, turn.reading.get(key) === pending.promise, signal?.aborted === true) ||
+              !reusableInTurn(Date.now() - candidate.at, candidate.ttl, false)
+            )
+              return;
+            if (keep) turn.remember(key, candidate, settings.fetchCacheMaxEntries ?? 0, MAX_RESPONSE_BYTES);
+            turn.stats.notModified++;
+            return candidate.html;
+          },
+        },
+      );
     } finally {
       if (turn.reading.get(key) === pending.promise) turn.reading.delete(key);
       pending.resolve();
@@ -348,6 +411,7 @@ export class HttpFetchProvider {
     signal: AbortSignal | undefined,
     sectionId?: string,
     remember?: (html: string, headers: Headers) => boolean,
+    validation?: { etag: string; confirm: (keep: boolean) => string | undefined },
   ): Promise<WebFetchResult> {
     const startedAt = Date.now();
     const timeoutMs = attemptTimeoutMs(settings.requestTimeoutMs, request.fetchDeadlineAt, Date.now());
@@ -373,7 +437,7 @@ export class HttpFetchProvider {
 
     let outcome: { response: PinnedResponse; url: string };
     try {
-      outcome = await this.fetchWithRedirects(request.url, addresses, settings, requestSignal);
+      outcome = await this.fetchWithRedirects(request.url, addresses, settings, requestSignal, validation?.etag);
     } catch (error) {
       if (errorName(error) === 'WebError') throw error;
       if (callerCancelled()) {
@@ -385,6 +449,24 @@ export class HttpFetchProvider {
       throw webError(`HTTP fetch failed: ${errorMessage(error)}`, 'WEB_PROVIDER_ERROR', { cause: error });
     }
     const { response, url: current } = outcome;
+    if (response.status === 304) {
+      await response.body?.cancel().catch(() => {});
+      if (callerCancelled()) throw webError('HTTP fetch aborted', 'WEB_ABORTED', { cause: signal?.reason });
+      if (requestSignal.aborted) throw timedOut(requestSignal.reason);
+      const policy = documentPolicy(response.headers, settings.fetchCacheTtlMs ?? 0);
+      const etag = response.headers.get('etag');
+      const matches =
+        validation && current === request.url && policy && etag?.replace(/^W\//u, '') === validation.etag.replace(/^W\//u, '');
+      const html = matches ? validation.confirm(!policy.immediate) : undefined;
+      if (!html || !sectionId)
+        throw markInternalError(webError('Unconfirmed HTTP document', 'WEB_INVALID_RESPONSE'), { source: 'fetch-target-content' });
+      const section = readSection(html, sectionId, current, settings.maxFetchChars, () => !policy?.immediate);
+      const turn = currentFetchTurn();
+      if (turn && section) turn.stats.sectionReads++;
+      const result = section ?? this.formatPage(html, 'html', 200, current, true, settings, { at: Date.now(), ttl: 0 }, sectionId);
+      turn?.excludedBodies.add(result);
+      return result;
+    }
     const contentType = response.headers.get('content-type') ?? '';
     const type = contentType.split(';', 1)[0].trim().toLowerCase();
     const kind = contentKind(type);
@@ -409,6 +491,10 @@ export class HttpFetchProvider {
     let text;
     try {
       text = await readResponseText(response, {
+        onBodyRead: (bytes) => {
+          const turn = currentTurn();
+          if (turn && !settings.fetchViaHostProxy) turn.stats.directBodyBytes += bytes;
+        },
         htmlCharset: type === 'text/html' ? htmlCharset : undefined,
         maxBytes: MAX_RESPONSE_BYTES,
         signal,
@@ -455,7 +541,7 @@ export class HttpFetchProvider {
         source: 'fetch-target-content',
       });
     }
-    const retention = { at: Date.now(), ttl: documentTtl(response.headers, settings.fetchCacheTtlMs ?? 0) };
+    const retention = { at: Date.now(), ttl: documentPolicy(response.headers, settings.fetchCacheTtlMs ?? 0)?.ttl ?? 0 };
     if (kind === 'html' && response.status === 200 && current === request.url) {
       const result =
         sectionId && readSection(text, sectionId, current, settings.maxFetchChars, () => remember?.(text, response.headers) === true);
@@ -486,17 +572,25 @@ export class HttpFetchProvider {
     const fallback = unresolved ? { unresolvedSection: true } : {};
     const limit = unresolved && status === 200 ? Math.min(4096, settings.maxFetchChars) : settings.maxFetchChars;
     const github = kind === 'html' && isGitHubHost(current);
+    const published = kind === 'html' && status === 200 && !sectionId ? publicationTime(text) : undefined;
     const convertToMarkdown =
       kind === 'html' &&
       !github &&
       status >= 200 &&
       status < 300 &&
-      (text.length > limit || hasArticleBody(text) || /<math[\s>]|<t[dh]\s[^>]*\b(?:colspan|rowspan)\s*=/iu.test(text));
+      (published !== undefined ||
+        text.length > limit ||
+        hasArticleBody(text) ||
+        /<math[\s>]|<t[dh]\s[^>]*\b(?:colspan|rowspan)\s*=/iu.test(text));
     if (github || convertToMarkdown) {
       const ranges: SectionRanges | undefined =
         !github && status === 200 && original && !sectionId && documentTarget(current) ? new Map() : undefined;
       const pageUrl = unresolved ? current.split('#', 1)[0] : current;
-      const content = htmlToMarkdown(text, pageUrl, limit, ranges);
+      let content = htmlToMarkdown(text, pageUrl, limit, ranges);
+      if (published && content.trim() && !content.includes(published)) {
+        const metadata = '\n\ndatePublished: ' + published;
+        if (content.length + metadata.length <= limit) content += metadata;
+      }
       const truncated = content.length > limit;
       if (github || content.trim().length > 0) {
         const links = truncated && status === 200 && original ? sectionLinks(text, pageUrl, content, limit, sectionId) : '';

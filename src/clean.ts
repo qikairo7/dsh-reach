@@ -448,6 +448,33 @@ function attribute(attrs: string, key: string): string | undefined {
   return undefined;
 }
 
+export function publicationTime(html: string): string | undefined {
+  const prefix = html.slice(0, 65536);
+  if (!/publishdate|datepublished|article:published_time/iu.test(prefix)) return;
+  let head = false;
+  let published: string | undefined;
+  for (const [, closing, tag, attrs] of stripDroppedBlocks(prefix).matchAll(HTML_TAG)) {
+    const name = tag.toLowerCase();
+    if (name === 'body' || (closing && name === 'head')) break;
+    if (name === 'head') head = true;
+    if (!head || closing || name !== 'meta') continue;
+    if (
+      attribute(attrs, 'property')?.toLowerCase() !== 'article:published_time' &&
+      attribute(attrs, 'name')?.toLowerCase() !== 'publishdate' &&
+      attribute(attrs, 'itemprop')?.toLowerCase() !== 'datepublished'
+    )
+      continue;
+    const value = attribute(attrs, 'content')?.trim();
+    if (!value || (published && value !== published)) return;
+    if (!/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)?)?$/u.test(value))
+      return;
+    const day = value.slice(0, 10);
+    if (!Number.isFinite(Date.parse(value)) || !new Date(day).toISOString().startsWith(day)) return;
+    published = value;
+  }
+  return published;
+}
+
 export function htmlCharset(prefix: string): string | undefined {
   for (const [, closing, tag, attrs] of stripDroppedBlocks(prefix).matchAll(HTML_TAG)) {
     if (closing || tag.toLowerCase() !== 'meta') continue;

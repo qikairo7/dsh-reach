@@ -8,7 +8,7 @@ import { endsTurn } from './turnPolicy.ts';
 import { requiresDirectFetch } from './host.ts';
 
 type PublicDocument = { at: number; ttl: number } & (
-  { html: string } | { content: string; ranges: ReadonlyMap<string, { start: number; end: number }> }
+  { html: string } | { html: string; etag: string } | { content: string; ranges: ReadonlyMap<string, { start: number; end: number }> }
 );
 
 class Turn {
@@ -21,6 +21,12 @@ class Turn {
     pages: 0,
     sourceRequests: 0,
     directRequests: 0,
+    conditionalRequests: 0,
+    notModified: 0,
+    directBodyBytes: 0,
+    deliveredChars: 0,
+    repeatedBodyChars: 0,
+    distinctBodies: 0,
     repeatedUrls: 0,
     sameUrlBodyRepeats: 0,
     otherUrlBodyRepeats: 0,
@@ -158,6 +164,7 @@ export function trackDelivery(result: WebFetchResult | undefined, requestedUrl: 
     turn.deliveries.failed++;
     return;
   }
+  turn.stats.deliveredChars += result.body.content.length;
   if ('unresolvedSection' in result && result.unresolvedSection === true) {
     turn.deliveries.preview++;
     return;
@@ -175,8 +182,13 @@ export function trackDelivery(result: WebFetchResult | undefined, requestedUrl: 
   if (result.truncated || result.url !== requestedUrl || !documentTarget(result.url) || turn.excludedBodies.has(result)) return;
   const body = fingerprint(result.body.content);
   const previous = turn.bodySources.get(body);
-  if (!previous) turn.bodySources.set(body, new Set([source]));
-  else if (previous.has(source)) turn.stats.sameUrlBodyRepeats++;
+  if (!previous) {
+    turn.bodySources.set(body, new Set([source]));
+    turn.stats.distinctBodies++;
+    return;
+  }
+  turn.stats.repeatedBodyChars += result.body.content.length;
+  if (previous.has(source)) turn.stats.sameUrlBodyRepeats++;
   else {
     previous.add(source);
     turn.stats.otherUrlBodyRepeats++;

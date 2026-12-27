@@ -289,6 +289,7 @@ interface ReadableResponse {
 }
 
 interface ReadResponseTextOptions {
+  onBodyRead?: (bytes: number) => void;
   htmlCharset?: (prefix: string) => string | undefined;
   maxBytes?: number;
   signal?: AbortSignal;
@@ -406,6 +407,7 @@ export async function readResponseText(response: ReadableResponse, options: Read
     });
   }
 
+  options.onBodyRead?.(total);
   const bytes = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) {

@@ -6,7 +6,12 @@ import { requestJSON } from '../src/http.ts';
 import { HttpFetchProvider } from '../src/providers/http.ts';
 import { DEFAULT_SETTINGS } from '../src/settings.ts';
 
-function read(body: string | Uint8Array<ArrayBufferLike>, contentType = 'text/html', encoding = 'identity') {
+function read(
+  body: string | Uint8Array<ArrayBufferLike>,
+  contentType = 'text/html',
+  encoding = 'identity',
+  url = 'https://example.org/article',
+) {
   const provider = new HttpFetchProvider({
     settings: () => DEFAULT_SETTINGS,
     lookup: async () => ['203.0.113.42'],
@@ -15,10 +20,44 @@ function read(body: string | Uint8Array<ArrayBufferLike>, contentType = 'text/ht
         headers: { 'content-type': contentType, 'content-encoding': encoding },
       }),
   });
-  return provider.fetch({ url: 'https://example.org/article' });
+  return provider.fetch({ url });
 }
 
 test.describe('直连正文可读性', { platforms: ['node'], tags: ['smoke', 'fetch'] }, () => {
+  test('仅保留网页明确声明的发布时间，区分修改日期，忽略冲突、正文伪标签和非法时间', async () => {
+    const body = '<main><h1>新闻标题</h1><p>封河长度为 3 公里。</p></main>';
+    for (const [key, value] of [
+      ['name="publishdate"', '2026-12-27'],
+      ['property="article:published_time"', '2025-05-19T15:58:38.000Z'],
+      ['itemprop="datePublished"', '2026-12-27T20:45:03+08:00'],
+    ]) {
+      const meta = '<meta ' + key + ' content="' + value + '">';
+      const result = await read('<head><meta property="article:modified_time" content="2026-12-28">' + meta + '</head>' + body);
+      assert.equal(result.body.kind, 'text');
+      assert.ok(result.body.content.includes('封河长度为 3 公里。'));
+      assert.ok(result.body.content.includes('datePublished: ' + value));
+      assert.doesNotMatch(result.body.content, /2026-12-28/u);
+    }
+    const blog = await read(
+      '<head><meta property="article:published_time" content="2026-12-21T17:30:16.000Z"></head>' + body,
+      'text/html',
+      'identity',
+      'https://blog.github.com/open-source/git/highlights-from-git-2-98/',
+    );
+    assert.ok(blog.body.content.includes('datePublished: 2026-12-21T17:30:16.000Z'));
+    const valid = '<meta name="publishdate" content="2026-12-27">';
+    for (const head of [
+      valid + '<meta property="article:published_time" content="2026-12-28">',
+      '<meta name="publishdate" content="2026-02-30">',
+      '<meta name="publishdate" content="2026-12-27&amp;fake">',
+      '<!--' + valid + '--><script>' + valid + '</script>',
+      '<meta property="article:modified_time" content="2026-12-28">',
+    ]) {
+      const result = await read('<head>' + head + '</head>' + body + valid);
+      assert.doesNotMatch(result.body.content, /datePublished:/u);
+    }
+  });
+
   test('中文旧编码按字节序标记、响应头和真实网页声明的顺序解码', async () => {
     const chinese = Buffer.from('d6d0cec4'.repeat(300), 'hex');
     for (const meta of [
