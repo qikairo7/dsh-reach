@@ -513,7 +513,7 @@ export function apply(ctx: Context, config: PluginConfig): void {
       order: host.systemPrompt.getSectionOrder('TOOL_WEB_FETCH'),
       text: ({ scope }) =>
         host.tools.get('web_fetch', scope) && selectedProvider(ctx.web, 'fetchProvider') === 'auto'
-          ? 'Cite only web_fetch passages that support the claim. Copy the final URL from the Fetched header, preserving the version and #fragment. For a full page, you may append an exact section anchor shown on that page. Never guess anchors or mix editions.'
+          ? 'Copy the final URL from the Fetched header, preserving the edition and #fragment. A page preview without the requested #fragment is not a match for that section. Use exact links from the page to read other sections.'
           : '',
       retirement: 'The DSH-Reach citation guidance no longer applies.',
     });

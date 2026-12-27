@@ -27,6 +27,54 @@ function fetchScenario(body: string) {
 }
 
 test.describe('文章内容公开入口回归', { platforms: ['node'], tags: ['smoke', 'host-article-content'] }, () => {
+  test('缺失的章节只返回有限预览和真实目录，显式整页请求仍可读取完整内容', async () => {
+    const { fetcher, calls } = fetchScenario(
+      '<main><p>Guide ' + 'Background. '.repeat(900) + '</p><section id="rules"><h2>Cache rules</h2><p>Actual rule.</p></section></main>',
+    );
+    const url = 'https://example.org/guide';
+    const preview = await fetcher.fetch({ url: url + '#missing' });
+    expect(preview).toMatchObject({ unresolvedSection: true, truncated: true });
+    expect(preview.body.content.length).toBeLessThanOrEqual(4096);
+    expect(preview.body.content).toContain('Guide');
+    expect(preview.body.content).toContain('[Cache rules](https://example.org/guide#rules)');
+    expect(preview.body.content).not.toMatch(/missing|Actual rule/u);
+    expect(calls).toEqual(['http']);
+    const whole = await fetcher.fetch({ url });
+    expect(whole.body.content).toContain('Actual rule.');
+  });
+
+  test('独立文章保留署名、发布日期和正文链接，不携带评论与站点导航', async () => {
+    const { fetcher, calls } = fetchScenario(
+      '<nav>Site directory</nav><article class="post hentry"><h1>深空探测</h1><p>记者 王林</p>' +
+        '<time datetime="2024-06-13">2024年6月13日</time><p>两台仪器在收到指令后恢复。</p>' +
+        '<p>另外两台随后恢复，详见<a href="/data">观测数据</a>。</p></article>' +
+        '<footer>Reader comments <time>2026年7月4日</time></footer>',
+    );
+    const { body } = await fetcher.fetch({ url: 'https://example.org/news' });
+    expect(body.content).toContain('深空探测');
+    expect(body.content).toContain('记者 王林');
+    expect(body.content).toContain('2024年6月13日');
+    expect(body.content).toContain('两台仪器在收到指令后恢复');
+    expect(body.content).toContain('[观测数据](https://example.org/data)');
+    expect(body.content).not.toMatch(/Site directory|Reader comments|2026年/u);
+    expect(calls).toEqual(['http']);
+  });
+
+  test('多篇文章、外置日期、附录与表格不能按单篇文章裁剪', async () => {
+    const article = '<article class="hentry"><h1>报告</h1><time>2024年6月13日</time><p>摘要</p><p>数据</p><p>结论</p></article>';
+    for (const page of [
+      article + '<article><p>另一项发现</p></article>',
+      '<header>另一项发现</header>' + article.replace('<time>2024年6月13日</time>', ''),
+      article + '<section id="appendix"><h2>另一项发现</h2></section>',
+      article + '<table><tr><td>另一项发现</td></tr></table>',
+    ]) {
+      const { fetcher } = fetchScenario(page);
+      const { body } = await fetcher.fetch({ url: 'https://example.org/report' });
+      expect(body.content).toContain('另一项发现');
+      expect(body.content).toContain('结论');
+    }
+  });
+
   test('嵌套导航与文章不混入正文，公式保留指数和比较关系', async () => {
     const { fetcher } = fetchScenario(
       '<article><p>Body</p><nav><article><p>Fake</p></article><nav>More</nav></nav>' +

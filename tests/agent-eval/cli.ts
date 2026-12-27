@@ -15,5 +15,6 @@ const profilePath = argValue('--profile');
 const caseFilter = argValue('--case');
 const label = argValue('--label') ?? 'run';
 const concurrency = Number(argValue('--concurrency') ?? '2');
+const outDir = argValue('--out');
 
-await runEvaluation({ baseURL, apiKey, model, profilePath, caseFilter, label, concurrency });
+await runEvaluation({ baseURL, apiKey, model, profilePath, caseFilter, label, concurrency, outDir });

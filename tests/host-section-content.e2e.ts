@@ -56,6 +56,193 @@ async function expectRejectedCode(run: () => Promise<unknown>, code: string) {
 }
 
 test.describe('章节锚点公开入口回归', { platforms: ['node'], tags: ['logic', 'host-section-content', 'smoke'] }, () => {
+  test('交替阅读按文档复用，保留最近使用的三篇并服从更低的数量和总字节限制', async () => {
+    for (const [order, limit, padding, expected] of [
+      ['abcabc', 100, '', 'abc'],
+      ['abcadab', 100, '', 'abcdb'],
+      ['abab', 1, '', 'abab'],
+      ['aba', 3, '文'.repeat(840000), 'aba'],
+    ] as const) {
+      const bus = new Context();
+      registerTurns(bus);
+      const session = {};
+      const calls: string[] = [];
+      const fetcher = new HttpFetchProvider({
+        settings: () => ({ ...DEFAULT_SETTINGS, fetchCacheMaxEntries: limit }),
+        lookup: publicLookup,
+        fetch: async (url) => {
+          const page = new URL(url).pathname.slice(1);
+          calls.push(page);
+          return new Response(`<main><p>${padding}</p><p id="one">${page} first</p><p id="two">${page} next</p></main>`, {
+            headers: { 'content-type': 'text/html' },
+          });
+        },
+      });
+      const start = (turn: number) => bus.emit('session/event' as never, session as never, { type: 'turn/start', data: { turn } } as never);
+      const read = (page: string, id: string) =>
+        bus.waterfall(
+          'tools/execute' as never,
+          { name: 'web_fetch', agent: { session } } as never,
+          (() => fetcher.fetch({ url: `https://example.org/${page}#${id}` })) as never,
+        ) as ReturnType<typeof fetcher.fetch>;
+      try {
+        start(1);
+        for (const [index, page] of [...order].entries()) {
+          const first = order.indexOf(page) === index;
+          const result = await read(page, first ? 'one' : 'two');
+          expect(result.body.content).toEqual(page + (first ? ' first' : ' next'));
+        }
+        expect(calls.join('')).toEqual(expected);
+        start(2);
+        await read('a', 'one');
+        expect(calls.join('')).toEqual(expected + 'a');
+        if (order === 'abcabc') {
+          start(3);
+          calls.length = 0;
+          const results = await Promise.all([read('a', 'one'), read('b', 'one'), read('a', 'two'), read('b', 'two')]);
+          expect(results.map((result) => result.body.content)).toEqual(['a first', 'b first', 'a next', 'b next']);
+          expect(calls.sort()).toEqual(['a', 'b']);
+        }
+      } finally {
+        bus.emit('session/disposed' as never, session as never);
+      }
+    }
+  });
+
+  test('长章节保留导言和可直接续读的子节，定位不唯一时不隐藏正文', async () => {
+    const base = 'https://example.org/api';
+    const first = '<section><h4>Read<span><a id=read href=#read>#</a></span></h4><p>Read exactly.</p></section>';
+    const tail = '<section><h4 id="write">Write</h4><p>' + 'Long content. '.repeat(2800) + 'Write exactly.</p></section>';
+    const parent = '<section><h3 id="files">Files</h3><p>Important preface.</p></section>' + first + tail;
+    const scenario = (html: string, headers: Record<string, string> = {}) => {
+      const { fetcher, calls } = fetchScenario(html, DEFAULT_SETTINGS.maxFetchChars, headers);
+      const bus = new Context();
+      registerTurns(bus);
+      const session = {};
+      bus.emit('session/event' as never, session as never, { type: 'turn/start', data: { turn: 1 } } as never);
+      const read = (id: string) =>
+        bus.waterfall(
+          'tools/execute' as never,
+          { name: 'web_fetch', agent: { session } } as never,
+          (() => fetcher.fetch({ url: base + id })) as never,
+        ) as ReturnType<typeof fetcher.fetch>;
+      return { read, calls };
+    };
+    const { read, calls } = scenario(parent);
+    const page = await read('#files');
+    expect(page.truncated).toEqual(true);
+    expect(page.body.content.includes('Important preface.')).toEqual(true);
+    expect(page.body.content.includes('Long content.')).toEqual(false);
+    expect(page.body.content.match(/https:\/\/example\.org\/api#\w+/gu)).toEqual([base + '#read', base + '#write']);
+    const child = await read('#write');
+    expect(child.body.content.includes('Write exactly.')).toEqual(true);
+    expect(child.truncated).toEqual(false);
+    expect(calls.length).toEqual(1);
+    for (const fallbackCase of [
+      scenario(parent + '<div id="read"></div>'),
+      scenario(parent.replace('id="write"', '')),
+      scenario(parent.replace('id="write"', 'id="private/path"')),
+      scenario(parent, { 'cache-control': 'no-store' }),
+      scenario(parent, { 'cache-control': 'public, max-age=3600, s-maxage=14400', age: '4211' }),
+    ]) {
+      const fallback = await fallbackCase.read('#files');
+      expect(fallback.body.content.includes('Write exactly.')).toEqual(true);
+      expect(fallback.truncated).toEqual(false);
+    }
+  });
+
+  test('标题内的自身链接和带标题页的嵌套章节只返回所属正文', async () => {
+    const url = 'https://example.org/api#part';
+    const mark = '<a class=mark id=part href=#part>#</a>';
+    const header = '<h3>Promises API<span><a id=old></a></span><span>' + mark + '</span></h3>';
+    const section =
+      '<div class="sect2" id="part"><div class="titlepage"><div><div><h3 class="title">Recursive Queries</h3></div></div></div>';
+    for (const [html, title] of [
+      ['<section>' + header + '<p>Target body.</p></section>', 'Promises API'],
+      [section + '<p>Target body.</p></div>', 'Recursive Queries'],
+    ]) {
+      const page = await fetchScenario('<main><p>Before.</p>' + html + '<p>After.</p></main>').fetcher.fetch({ url });
+      expect(page.body.content.includes(title)).toEqual(true);
+      expect(page.body.content.includes('Target body.')).toEqual(true);
+      expect(/Before|After/u.test(page.body.content)).toEqual(false);
+    }
+    const siblings =
+      '<section>' +
+      header +
+      '</section><section><h4>Class</h4><p>Nested methods.</p></section>' +
+      '<section><h5>Example</h5><p>Sample code.</p></section><section><h3>Next API</h3><p>Unrelated.</p></section>';
+    const api = await fetchScenario(siblings).fetcher.fetch({ url });
+    expect(api.body.content.includes('Nested methods.')).toEqual(true);
+    expect(api.body.content.includes('Sample code.')).toEqual(true);
+    expect(api.body.content.includes('Next API')).toEqual(false);
+    for (const html of [
+      header + header,
+      '<h3 hidden>' + mark + '</h3>',
+      '<p>' + mark + '</p>',
+      '<h3>' + mark,
+      '<h3><a id=part href=#other>Other</a></h3>',
+      section + '<p>Missing closing tag.</p>',
+      '<div class="sect2" id="part"><div>Unrelated</div></div>',
+    ]) {
+      const page = await fetchScenario('<main>' + html + '<p>Page body.</p></main>').fetcher.fetch({ url });
+      expect('unresolvedSection' in page && page.unresolvedSection).toEqual(true);
+    }
+  });
+
+  test('手册目录中的具名锚点可续读，标题内别名和标题前的空锚点复用同一次下载', async () => {
+    const base = 'https://example.org/manual';
+    const html =
+      '<main><p>' +
+      'Introduction. '.repeat(800) +
+      '</p><h2><a name="2.1">2.1</a> <a name="types">Types</a></h2><p>Strings are immutable.</p>' +
+      '<p><a name="scope"></a></p><h2>Scope</h2><p>Local declarations.</p><h2>Next</h2></main>';
+    const { fetcher, calls } = fetchScenario(html, 4096);
+    const bus = new Context();
+    registerTurns(bus);
+    const session = {};
+    bus.emit('session/event' as never, session as never, { type: 'turn/start', data: { turn: 1 } } as never);
+    const read = (suffix: string) =>
+      bus.waterfall(
+        'tools/execute' as never,
+        { name: 'web_fetch', agent: { session } } as never,
+        (() => fetcher.fetch({ url: base + suffix })) as never,
+      ) as ReturnType<typeof fetcher.fetch>;
+    try {
+      const page = await read('');
+      expect(page.body.content.match(/https:\/\/example\.org\/manual#[\w.]+/gu)).toEqual([base + '#2.1', base + '#scope']);
+      for (const suffix of ['#2.1', '#types', '#2%2E1']) {
+        const types = await read(suffix);
+        expect([types.url, normalizedMarkdown(types.body.content)]).toEqual([base + suffix, '## 2.1 Types Strings are immutable.']);
+      }
+      const scope = await read('#scope');
+      expect(normalizedMarkdown(scope.body.content)).toEqual('## Scope Local declarations.');
+      expect(calls).toEqual([base]);
+    } finally {
+      bus.emit('session/disposed' as never, session as never);
+    }
+  });
+
+  test('同名 id 优先，重复、隐藏、残缺和远离标题的旧锚点不能充当章节', async () => {
+    const url = 'https://example.org/guide#part';
+    const legacy = '<h2><a name="part">Legacy</a></h2><p>Legacy body.</p>';
+    const current = '<h2 id="part">Current</h2><p>Current body.</p>';
+    for (const html of [legacy + current, current + legacy]) {
+      const page = await fetchScenario(html).fetcher.fetch({ url });
+      expect(normalizedMarkdown(page.body.content)).toEqual('## Current Current body.');
+    }
+    for (const html of [
+      legacy + legacy,
+      '<div hidden>' + legacy + '</div><h2>Other</h2>',
+      '<a name="part"></a>Unrelated<h2>Other</h2>',
+      '<h2><a name="part">Broken</a><p>Other</p>',
+      '<h2><a href="#part">Link</a></h2>',
+      '<p><a name="part">Inline</a></p><h2>Other</h2>',
+    ]) {
+      const page = await fetchScenario(html).fetcher.fetch({ url });
+      expect('unresolvedSection' in page && page.unresolvedSection).toEqual(true);
+    }
+  });
+
   test('完整文章在章节、段落和图表旁提供原文定位，不把重复、隐藏和残缺的标识变成引用', async () => {
     const url = 'https://example.org/report/v3';
     const { fetcher } = fetchScenario(
@@ -146,6 +333,53 @@ test.describe('章节锚点公开入口回归', { platforms: ['node'], tags: ['l
       const result = await fetchScenario(broken).fetcher.fetch({ url: base + '#figure' });
       expect(result.body.content).toContain('Outside');
       expect(result).toMatchObject({ unresolvedSection: true });
+    }
+  });
+
+  test('无效小节仅提供真实目录，改读上级与整页复用原始响应并遵守缓存限制', async () => {
+    const base = 'https://example.org/spec';
+    const html =
+      '<main><p>' +
+      'Intro. '.repeat(850) +
+      '</p>' +
+      Array.from({ length: 9 }, (_, i) => `<section id="item-${i}"><h2>Item ${i}</h2></section>`).join('') +
+      '<section id="section-5.3"><h2>Expires</h2><p>Actual expiration rules.</p></section></main>';
+    const policies: Record<string, string>[] = [
+      {},
+      { 'cache-control': 'private' },
+      { 'cache-control': 'no-store' },
+      { 'set-cookie': 'a=b' },
+      { vary: '*' },
+    ];
+    for (const headers of policies) {
+      const { fetcher, calls } = fetchScenario(html, 9000, headers);
+      const bus = new Context();
+      registerTurns(bus);
+      const session = {};
+      bus.emit('session/event' as never, session as never, { type: 'turn/start', data: { turn: 1 } } as never);
+      const read = (id: string) =>
+        bus.waterfall(
+          'tools/execute' as never,
+          { name: 'web_fetch', agent: { session } } as never,
+          (() => fetcher.fetch({ url: base + id })) as never,
+        ) as ReturnType<typeof fetcher.fetch>;
+      const preview = await read('#section-5.3.2');
+      expect(preview).toMatchObject({ unresolvedSection: true, truncated: true });
+      expect(preview.body.content).toContain('[Expires](https://example.org/spec#section-5.3)');
+      expect(preview.body.content).not.toContain('Actual expiration rules.');
+      const repeated = await read('#section-5.3.2');
+      expect(repeated).toEqual(preview);
+      expect(calls.length).toBe(Object.keys(headers).length ? 2 : 1);
+      const section = await read('#section-5.3');
+      expect(section.body.content).toContain('Actual expiration rules.');
+      expect(section.body.content).not.toContain('Intro.');
+      expect(calls.length).toBe(Object.keys(headers).length ? 3 : 1);
+      const whole = await read('');
+      expect(whole.truncated).toBe(false);
+      expect(whole.body.content).toContain('Intro.');
+      expect(whole.body.content).toContain('Actual expiration rules.');
+      expect(calls.length).toBe(Object.keys(headers).length ? 4 : 1);
+      bus.emit('session/disposed' as never, session as never);
     }
   });
 

@@ -7,6 +7,10 @@ import { isPublicFetchRequest, isPublicSearchRequest } from './cacheKey.ts';
 import { endsTurn } from './turnPolicy.ts';
 import { requiresDirectFetch } from './host.ts';
 
+type PublicDocument = { at: number; ttl: number } & (
+  { html: string } | { content: string; ranges: ReadonlyMap<string, { start: number; end: number }> }
+);
+
 class Turn {
   readonly stats = {
     searches: 0,
@@ -32,11 +36,26 @@ class Turn {
   readonly missing = new Map<string, { status: number; at: number }>();
   readonly usage = new Map<string, number>();
   readonly number: number;
-  document?: { key: string; at: number; ttl: number } & (
-    { html: string } | { content: string; ranges: ReadonlyMap<string, { start: number; end: number }> }
-  );
-  reading?: { key: string; done: Promise<void> };
+  readonly documents = new Map<string, PublicDocument & { bytes: number }>();
+  readonly reading = new Map<string, Promise<void>>();
   active = true;
+
+  remember(key: string, doc: PublicDocument, maxEntries: number, maxBytes: number) {
+    const bytes = Buffer.byteLength('html' in doc ? doc.html : doc.content);
+    if (!this.active || bytes > maxBytes || maxEntries < 1) return;
+    this.documents.delete(key);
+    let total = bytes;
+    for (const [other, entry] of this.documents) {
+      if (Date.now() - entry.at >= entry.ttl) this.documents.delete(other);
+      else total += entry.bytes;
+    }
+    for (const [oldest, entry] of this.documents) {
+      if (this.documents.size < Math.min(3, maxEntries) && total <= maxBytes) break;
+      this.documents.delete(oldest);
+      total -= entry.bytes;
+    }
+    this.documents.set(key, { ...doc, bytes });
+  }
 
   constructor(number: number) {
     this.number = number;
@@ -159,8 +178,8 @@ export function registerTurns(ctx: Context, debug?: (message: string, fields: un
     if (!turn) return;
     turns.delete(session);
     turn.active = false;
-    delete turn.document;
-    delete turn.reading;
+    turn.documents.clear();
+    turn.reading.clear();
     if (turn.stats.fetches + turn.stats.searches === 0) return;
     debug?.('web turn', {
       ...turn.stats,
