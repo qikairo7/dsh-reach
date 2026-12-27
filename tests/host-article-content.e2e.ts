@@ -135,6 +135,63 @@ test.describe('文章内容公开入口回归', { platforms: ['node'], tags: ['s
     expect(calls).toEqual(['http']);
   });
 
+  test('带日期的文章摘要不能遮蔽同一主区域内的复核正文', async () => {
+    const { fetcher, calls } = fetchScenario(
+      '<nav>站点目录</nav><main><article class="post hentry"><h1>观测报告</h1>' +
+        '<time>2024-06-13</time><p>初报称仪器失联。</p></article>' +
+        '<nav><a href="/next">下一篇</a></nav><section><h2>复核记录</h2>' +
+        '<p>2024-06-14 复核后排除了设备故障。</p><p>中断原因是地面站停电，详见<a href="/log">观测日志</a>。</p>' +
+        '<p hidden>已撤回的推断</p><script>旧脚本</script><p><a href="javascript:void(0)">存档</a>仅供查阅。</p>' +
+        '</section></main><footer>读者评论</footer>',
+    );
+    const { body } = await fetcher.fetch({ url: 'https://example.org/report' });
+    expect(body.content).toContain('# 观测报告\n\n2024-06-13\n\n初报称仪器失联。');
+    expect(body.content).toContain(
+      '## 复核记录\n\n2024-06-14 复核后排除了设备故障。\n\n中断原因是地面站停电，详见[观测日志](https://example.org/log)。',
+    );
+    expect(body.content).toContain('存档仅供查阅。');
+    expect(body.content).not.toMatch(/站点目录|下一篇|已撤回的推断|旧脚本|javascript:|读者评论/u);
+    expect(calls).toEqual(['http']);
+  });
+
+  test('正文允许排版属性，主区域内的评论和推荐不作为续文', async () => {
+    const intro = '<main><article class="hentry"><h1>航线通告</h1><time>2024-06-13</time><p>航班将延误。</p></article>';
+    const paragraphs = '<p class="lead">机场正在除冰。</p><p lang="zh">预计中午恢复起降。</p>';
+    const { fetcher } = fetchScenario(
+      intro +
+        '<section class="entry-content"><h2 class="subtitle">现场情况</h2>' +
+        paragraphs +
+        '</section><section class="comments"><h2>读者评论</h2><p>收到。</p><p>谢谢。</p></section></main>',
+    );
+    const { body } = await fetcher.fetch({ url: 'https://example.org/flight' });
+    expect(body.content).toContain('## 现场情况\n\n机场正在除冰。\n\n预计中午恢复起降。');
+    expect(body.content).not.toMatch(/读者评论|收到|谢谢/u);
+    for (const section of [
+      '<section><h2>读者评论</h2><p>收到。</p><p>谢谢。</p>',
+      '<section><h2>相关推荐</h2><p>其他航线。</p><p>机场指南。</p>',
+      '<section class="post-comments"><h2>最新动态</h2>' + paragraphs,
+      '<section class="recommended-posts"><h2>更多航线</h2>' + paragraphs,
+      '<section><h2>更多</h2><p><a href="/a">其他航线</a></p><p><a href="/b">机场指南</a></p>',
+    ]) {
+      const scenario = fetchScenario(intro + section + '</section></main>');
+      const result = await scenario.fetcher.fetch({ url: 'https://example.org/flight' });
+      expect(result.body.content).toEqual('# 航线通告\n\n2024-06-13\n\n航班将延误。');
+    }
+  });
+
+  test('续文超限时保留初报和复核节选并明确标记截断', async () => {
+    const { fetcher } = fetchScenario(
+      '<main><article class="hentry"><h1>观测报告</h1><time>2024-06-13</time><p>初报已发布。</p></article>' +
+        '<section><h2>观测记录</h2><p>逐日记录如下。</p><p>' +
+        '晴'.repeat(DEFAULT_SETTINGS.maxFetchChars - 20) +
+        '</p></section></main>',
+    );
+    const { body, truncated } = await fetcher.fetch({ url: 'https://example.org/weather' });
+    expect(body.content).toContain('# 观测报告\n\n2024-06-13\n\n初报已发布。\n\n## 观测记录\n\n逐日记录如下。');
+    expect(truncated).toBe(true);
+    expect(body.content.length <= DEFAULT_SETTINGS.maxFetchChars).toBe(true);
+  });
+
   test('多篇文章、外置日期、附录与表格不能按单篇文章裁剪', async () => {
     const article = '<article class="hentry"><h1>报告</h1><time>2024年6月13日</time><p>摘要</p><p>数据</p><p>结论</p></article>';
     for (const page of [

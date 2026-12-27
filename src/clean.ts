@@ -1047,6 +1047,28 @@ function numberedReference(document: string, alias: string, url: string) {
   if (htmlSection(document, id) === section) return linkTarget(` href="#${id}"`, url);
 }
 
+function articleContinuation(tail: string, url: string): string {
+  const html = withoutArticleNavigation(tail, true).trimStart();
+  if (!/^<section[\s>]/iu.test(html)) return '';
+  const unrelated = /评论|留言|回复|推荐|相关阅读|comments?|replies|discussion|related|recommend|navigation|menu/iu;
+  let paragraphs = 0;
+  for (const match of html.matchAll(HTML_TAG)) {
+    const [, closing, tag, attrs] = match;
+    const name = tag.toLowerCase();
+    if (name === 'section' && closing) {
+      if (paragraphs < 2) return '';
+      const extra = htmlToMarkdown(html.slice(0, match.index), url);
+      const heading = /^#{2,6} (.+)\n\n/u.exec(extra);
+      return heading && !unrelated.test(heading[1]) ? '\n\n' + extra : '';
+    }
+    if (attrs && ['class', 'id', 'role', 'aria-label'].some((key) => unrelated.test(attribute(attrs, key) ?? ''))) return '';
+    if (!match.index || name === 'a' || HTML_INLINE_TAGS.has(name) || headingLevel(name)) continue;
+    if (name !== 'p') return '';
+    if (!closing && /^\s*[\p{L}\p{N}]/u.test(html.slice(match.index + match[0].length))) paragraphs++;
+  }
+  return '';
+}
+
 export function htmlToMarkdown(
   input: unknown,
   url?: unknown,
@@ -1060,8 +1082,8 @@ export function htmlToMarkdown(
   const tags = new RegExp(HTML_TAG);
   const chunks: string[] = [];
   const locations = ranges && typeof url === 'string' ? articleLocations(url, chunks, ranges, source) : undefined;
-  const main = { count: 0, start: 0, end: 0 };
-  const article = { count: 0, start: 0, end: 0 };
+  const main = { count: 0, start: 0, end: 0, htmlEnd: 0 };
+  const article = { count: 0, start: 0, end: 0, htmlEnd: 0 };
   let hasEntryClass = false;
   let link: { start: number; buffer: string[]; target: string | undefined } | undefined;
   let remainingLinkChars = MAX_RESPONSE_BODY_BYTES;
@@ -1423,8 +1445,10 @@ export function htmlToMarkdown(
       } else ensureBreak(2);
       if ((name === 'main' || name === 'article') && !selfClosing) {
         const region = name === 'main' ? main : article;
-        if (closing) region.end = chunks.length;
-        else {
+        if (closing) {
+          region.end = chunks.length;
+          region.htmlEnd = lastIndex;
+        } else {
           region.count += 1;
           region.start = chunks.length;
           if (name === 'article') hasEntryClass = /(?:^|\s)hentry(?:\s|$)/iu.test(classes);
@@ -1451,7 +1475,10 @@ export function htmlToMarkdown(
       const date =
         /^(?:日期[：:]\s*\[?)?(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4})(?=\]|\s|$)/mu;
       const published = date.exec(afterTitle);
-      if (published && published.index < 320 && afterTitle.includes('\n\n', published.index)) return body;
+      if (published && published.index < 320 && afterTitle.includes('\n\n', published.index)) {
+        if (main.count !== 1 || main.start > article.start || main.end <= article.end || typeof url !== 'string') return body;
+        return body + articleContinuation(source.slice(article.htmlEnd, main.htmlEnd), url);
+      }
     }
   }
   const document = cleanMarkdown(chunks.join(''), url);
