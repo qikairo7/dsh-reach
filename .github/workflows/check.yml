@@ -49,6 +49,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
         id: install
         shell: bash
+      - name: Check the working tree against the latest reachable stable tag
+        id: versionBaseline
+        run: node scripts/publish-release.ts check-baseline
       - name: Fast typecheck gate
         id: types
         run: pnpm check:types
@@ -142,6 +145,7 @@ jobs:
           CHECK_RESULTS: >-
             revision=${{steps.revision.outcome}}
             install=${{steps.install.outcome}}
+            versionBaseline=${{steps.versionBaseline.outcome}}
             types=${{steps.types.outcome}}
             ratchet=${{steps.ratchet.outcome}}
             incremental=${{steps.incremental.outcome}}

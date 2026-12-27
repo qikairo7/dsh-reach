@@ -1,4 +1,5 @@
 import type { Clock } from './deadline.ts';
+import { currentTurn } from './turn.ts';
 
 interface CacheEntry<T> {
   at: number;
@@ -104,7 +105,11 @@ export class ResultCache<T = unknown> {
   async run(key: string, settings: CacheSettings, signal: AbortSignal | undefined, load: () => Promise<T>): Promise<T> {
     if (!cacheAllowed(this.fields === CAPABILITY_CACHE_FIELDS.search ? 'search' : 'fetch', settings)) return load();
     const cached = this.read(key, settings);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      const turn = currentTurn();
+      if (turn) turn.stats.cacheHits++;
+      return cached;
+    }
     const inflight = this.inflight.get(key);
     if (inflight !== undefined) return this.follow(inflight, load, signal);
     return this.lead(key, load);
@@ -148,7 +153,10 @@ export class ResultCache<T = unknown> {
             }),
           ]);
     try {
-      return await race;
+      const value = await race;
+      const turn = currentTurn();
+      if (turn) turn.stats.joinedRequests++;
+      return value;
     } catch {
       if (signal?.aborted === true) {
         throw new CacheWaitInterrupted(signal.reason);

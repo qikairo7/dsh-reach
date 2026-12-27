@@ -1,10 +1,16 @@
 import { expect, test } from 'e2e';
-import { DEFAULT_SETTINGS } from '../src/settings.ts';
+import { DEFAULT_SETTINGS, resolveSettings } from '../src/settings.ts';
 import { HttpFetchProvider } from '../src/providers/http.ts';
 import { FirecrawlProvider } from '../src/providers/firecrawl.ts';
 import { AutoFetchProvider } from '../src/providers/router.ts';
 import { CloudFetchGuard } from '../src/cloudPolicy.ts';
 import { ProviderRunner } from '../src/providerRunner.ts';
+import { readInstalledConfig } from './support/installed-config.ts';
+
+const installed = resolveSettings(readInstalledConfig());
+if (!Array.isArray(installed.fetchOrder) || !installed.fetchOrder.every((item) => typeof item === 'string'))
+  throw new Error('安装配置缺少抓取顺序');
+const installedOrder = installed.fetchOrder;
 
 const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }] as const;
 const dynamicBodies = [
@@ -26,8 +32,8 @@ function fetchScenario(
   const calls: string[] = [];
   const settings = {
     ...DEFAULT_SETTINGS,
-    fetchOrder: options.order ?? [...DEFAULT_SETTINGS.fetchOrder],
-    cleanFetchOrder: [...DEFAULT_SETTINGS.cleanFetchOrder],
+    ...installed,
+    fetchOrder: options.order ?? [...installedOrder],
     firecrawl: { ...DEFAULT_SETTINGS.firecrawl, enabled: options.cloud !== false && options.firecrawl !== false },
     anysearch: { ...DEFAULT_SETTINGS.anysearch, enabled: options.cloud !== false },
     keenable: { ...DEFAULT_SETTINGS.keenable, enabled: options.cloud !== false },
@@ -62,7 +68,7 @@ function fetchScenario(
 const lateArticle =
   '<div id="article"></div><script>const delay = 10000; setTimeout(function () { document.getElementById("article").innerHTML = "<p>Loaded article</p>"; }, delay);</script>';
 
-async function scrapeScenario(html: string, requestTimeoutMs: number, cancel = false) {
+async function scrapeScenario(html: string, requestTimeoutMs: number, cancel = false, rendered?: string) {
   const settings = () => ({ ...DEFAULT_SETTINGS, requestTimeoutMs });
   const controller = new AbortController();
   const http = new HttpFetchProvider({
@@ -72,7 +78,7 @@ async function scrapeScenario(html: string, requestTimeoutMs: number, cancel = f
   });
   const firecrawl = new FirecrawlProvider({ settings, resolveKey: async () => undefined });
   const fetcher = new AutoFetchProvider({ settings, providers: { http, firecrawl } });
-  const requests: Array<{ waitFor?: number; maxAge?: number; timeout?: number }> = [];
+  const requests: Array<{ waitFor?: number; maxAge?: number; timeout?: number; formats: string[] }> = [];
   let interrupted = false;
   const original = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
@@ -87,7 +93,9 @@ async function scrapeScenario(html: string, requestTimeoutMs: number, cancel = f
     }
     const markdown = payload.waitFor >= 10_000 && payload.maxAge === 0 ? 'Loaded article' : 'Page header only';
     const url = payload.maxAge === 0 ? payload.url : 'http://example.org/article';
-    return Response.json({ success: true, data: { markdown, metadata: { url } } });
+    const body = rendered === undefined ? markdown : 'Topics: cloudcomputingsecurity';
+    const output = rendered !== undefined && payload.formats.includes('html') ? { html: rendered } : { markdown: body };
+    return Response.json({ success: true, data: { ...output, metadata: { url } } });
   };
   try {
     const result = await fetcher.fetch({ url: 'https://example.org/article' }, controller.signal);
@@ -101,6 +109,19 @@ async function scrapeScenario(html: string, requestTimeoutMs: number, cancel = f
 }
 
 test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['smoke', 'host-dynamic-fetch'] }, () => {
+  test('动态页在一次抓取中保留标签边界、表格和可核验链接，不输出脚本', async () => {
+    const rendered =
+      '<article><p>Topics: <a>cloud</a> <a>computing</a> <a>security</a></p>' +
+      '<table><tr><th>Region</th><th>Price</th></tr><tr><td>East</td><td>30</td></tr></table>' +
+      '<p><a href="/details">Details</a></p><script>privateScript()</script></article>';
+    const { requests, content } = await scrapeScenario(lateArticle, 30_000, false, rendered);
+    expect(requests).toHaveLength(1);
+    expect(content).toContain('cloud computing security');
+    expect(content).toContain('| East | 30 |');
+    expect(content).toContain('[Details](https://example.org/details)');
+    expect(content).not.toContain('privateScript');
+  });
+
   test('已确认的延迟正文在同一次云请求中等待渲染，时限受宿主约束', async () => {
     for (const html of [lateArticle, lateArticle.replace('}, delay)', '}, 10000)')]) {
       const { requests, content } = await scrapeScenario(html, 30_000);
@@ -130,6 +151,7 @@ test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['s
   test('普通空响应回退不强制刷新，也不改写服务报告的最终地址', async () => {
     const { requests, url } = await scrapeScenario('', 30_000);
     expect(requests).toHaveLength(1);
+    expect(requests[0].formats).toEqual(['markdown']);
     expect(requests[0].maxAge).toBeUndefined();
     expect(requests[0].waitFor).toBeUndefined();
     expect(url).toBe('http://example.org/article');
@@ -196,9 +218,8 @@ test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['s
   });
 
   test('连续动态页不会导致下一篇静态文章跳过本地 HTTP', async () => {
-    const { fetcher, calls } = fetchScenario(
-      (url) => (url.endsWith('/article') ? '<p>This short article is complete.</p>' : dynamicBodies[0]),
-      { order: ['http', 'keenable', 'anysearch', 'exa', 'tavily', 'crawl4ai', 'firecrawl', 'tinyfish'] },
+    const { fetcher, calls } = fetchScenario((url) =>
+      url.endsWith('/article') ? '<p>This short article is complete.</p>' : dynamicBodies[0],
     );
     for (const path of ['a', 'b', 'c', 'article']) await fetcher.fetch({ url: 'https://example.org/' + path });
     expect(calls).toEqual(['http', 'firecrawl', 'http', 'firecrawl', 'http', 'firecrawl', 'http']);

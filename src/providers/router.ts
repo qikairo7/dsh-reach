@@ -1,5 +1,8 @@
 import type { WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import type { RoutedFetchRequest } from './shared.ts';
+import { missingPageError } from './http.ts';
+import { currentTurn, fingerprint } from '../turn.ts';
+import { reuseMissing } from '../turnPolicy.ts';
 import { canFallbackFailure, errorMessage, failureStatus, hasErrorCode, internalErrorMark, webError } from '../errors.ts';
 import { providerCapabilityEnabled, ProviderRunner, ProviderSkipError } from '../providerRunner.ts';
 import {
@@ -660,6 +663,13 @@ export class AutoFetchProvider {
       let weakResult: WebFetchResult | undefined;
       let directError: unknown;
       if (effectiveOrder.includes('http')) {
+        const turn = cacheAllowed && settings.fetchCacheMaxEntries > 0 ? currentTurn() : undefined;
+        const key = turn ? fingerprint(cacheKey) : '';
+        const prior = turn?.missing.get(key);
+        if (turn && prior && reuseMissing(prior.status, Date.now() - prior.at, settings.fetchCacheTtlMs, requestSignal.aborted)) {
+          turn.stats.missingHits++;
+          throw missingPageError(prior.status);
+        }
         let outcome: { readonly ok: true; readonly result: WebFetchResult } | { readonly ok: false; readonly error: unknown };
         try {
           outcome = {
@@ -682,9 +692,13 @@ export class AutoFetchProvider {
           weakResult = result;
         } else {
           const { error } = outcome;
+          const status = failureStatus(error);
           if (error instanceof ProviderSkipError) {
             directError = error;
-          } else if (failureStatus(error) === 404 || failureStatus(error) === 410) {
+          } else if (status === 404 || status === 410) {
+            if (turn?.active && !requestSignal.aborted && turn.missing.size < settings.fetchCacheMaxEntries) {
+              turn.missing.set(key, { status, at: Date.now() });
+            }
             throw error;
           } else if (internalErrorMark(error)?.source === 'fetch-target-access' || isChallengeOrLoginError(error)) {
             throw accessGateError('HTTP', error);

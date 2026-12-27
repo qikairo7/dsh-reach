@@ -2,6 +2,7 @@ import { errorMessage, httpFailureMessage, isSeamError, webError, webErrorCodeFo
 import { assertPublicHttpUrl } from './host.ts';
 import type { LookupEntry } from './host.ts';
 import { fetchPinned } from './pinnedFetch.ts';
+import { trackSource, trackUsage } from './turn.ts';
 
 interface ProviderRequestErrorOptions {
   provider?: string;
@@ -633,6 +634,7 @@ export async function requestJSON<T = unknown>(
     let currentAddresses = addresses;
     let usePinned = transport === 'direct' || (transport === 'auto' && currentAddresses !== undefined && currentAddresses.length > 0);
     for (let hop = 0; ; hop += 1) {
+      trackSource(provider);
       if (usePinned) {
         const pinned = await fetchPinned(currentUrl, {
           addresses: currentAddresses,
@@ -792,6 +794,7 @@ export async function requestJSON<T = unknown>(
     }
   }
 
+  trackUsage(provider, data);
   return { data: data as T | undefined, response };
 }
 

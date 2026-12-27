@@ -28,6 +28,14 @@ export interface SimToolSpec {
 }
 
 export type GraderSpec =
+  | {
+      readonly id: string;
+      readonly weight?: number;
+      readonly kind: 'claimCitation';
+      readonly claim: string;
+      readonly evidence: string;
+      readonly sources: readonly string[];
+    }
   | { readonly id: string; readonly weight?: number; readonly kind: 'maxCalls'; readonly tool: string; readonly max: number }
   | { readonly id: string; readonly weight?: number; readonly kind: 'minCalls'; readonly tool: string; readonly min: number }
   | { readonly id: string; readonly weight?: number; readonly kind: 'requireTool'; readonly tool: string; readonly argsInclude?: string }
@@ -45,6 +53,7 @@ export type GraderSpec =
       readonly id: string;
       readonly weight?: number;
       readonly kind: 'urlOnlyFromToolResults';
+      readonly tool?: 'web_fetch' | 'web_search';
       readonly allowDomains?: readonly string[];
       readonly requireNonEmpty?: boolean;
     }
@@ -102,10 +111,12 @@ export interface ToolCallRecord {
   readonly toolName: string;
   readonly input: Record<string, unknown>;
   readonly outputText: string;
+  readonly sourceUrls?: readonly string[];
   readonly failed: boolean;
 }
 
 export interface GraderOutcome {
+  readonly supportingCalls?: readonly number[];
   readonly id: string;
   readonly weight: number;
   readonly passed: boolean;
@@ -113,6 +124,7 @@ export interface GraderOutcome {
 }
 
 export interface CaseResult {
+  readonly readingEvidence?: readonly { call: number; added: string[]; repeated: string[] }[];
   readonly id: string;
   readonly title: string;
   readonly cluster: string;

@@ -17,6 +17,7 @@ const pageHtml = `<!doctype html>
 </html>`;
 
 const fixtures = new Map([
+  ['https://www.typescriptlang.org/docs/e2e-missing-turn', { status: 404, headers: { 'content-type': 'text/plain' }, body: 'Not found' }],
   [
     pageUrl,
     {

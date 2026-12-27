@@ -103,7 +103,7 @@ test.describe('多来源去重摘要合并', { platforms: ['node'] }, () => {
       {
         sources: [
           { url: 'https://example.com/a', title: 'First', summary: shortSummary },
-          { url: 'https://example.com/a#part', title: 'Second', summary: longSummary },
+          { url: 'https://example.com/a?utm_campaign=second', title: 'Second', summary: longSummary },
         ],
         truncated: false,
       },
@@ -126,7 +126,7 @@ test.describe('多来源去重摘要合并', { platforms: ['node'] }, () => {
         publishedAt: '2025-01-01T00:00:00.000Z',
       },
       {
-        url: 'https://example.com/keep#again',
+        url: 'https://example.com/keep?utm_source=again',
         title: 'Later title',
         summary: 'short',
         snippet: 'a longer snippet from the later source',
@@ -177,9 +177,10 @@ test.describe('多来源去重摘要合并', { platforms: ['node'] }, () => {
 
     const equalLength = dedupeSources([
       { url: 'https://example.com/equal', summary: 'abc', snippet: 'xy' },
-      { url: 'https://example.com/equal#2', summary: 'xyz', snippet: '   ' },
-      { url: 'https://example.com/equal#3', summary: '   ', snippet: 'pq' },
+      { url: 'https://example.com/equal?utm_source=2', summary: 'xyz', snippet: '   ' },
+      { url: 'https://example.com/equal?utm_source=3', summary: '   ', snippet: 'pq' },
     ]);
+    expect(equalLength).toHaveLength(1);
     expect(equalLength[0]).toEqual({ url: 'https://example.com/equal', summary: 'abc', snippet: 'xy' });
   });
 });

@@ -1,0 +1,189 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
+import type { Context } from '@deepseek-ai/cordis';
+import type {} from '@deepseek-ai/dsh-tools';
+import type { WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import { isPublicFetchRequest, isPublicSearchRequest } from './cacheKey.ts';
+import { endsTurn } from './turnPolicy.ts';
+import { requiresDirectFetch } from './host.ts';
+
+class Turn {
+  readonly stats = {
+    searches: 0,
+    fetches: 0,
+    queries: 0,
+    repeatedQueries: 0,
+    searchesWithoutNewLinks: 0,
+    pages: 0,
+    sourceRequests: 0,
+    directRequests: 0,
+    repeatedUrls: 0,
+    sectionReads: 0,
+    sectionReuses: 0,
+    cacheHits: 0,
+    joinedRequests: 0,
+    missingHits: 0,
+  };
+  readonly sources = new Map<string, number>();
+  readonly outcomes = new Map<string, { nonempty: number; empty: number; failed: number }>();
+  readonly queries = new Set<string>();
+  readonly urls = new Set<string>();
+  readonly links = new Set<string>();
+  readonly missing = new Map<string, { status: number; at: number }>();
+  readonly usage = new Map<string, number>();
+  readonly number: number;
+  document?: { key: string; html: string; at: number; ttl: number };
+  reading?: { key: string; done: Promise<void> };
+  active = true;
+
+  constructor(number: number) {
+    this.number = number;
+  }
+}
+
+const scope = new AsyncLocalStorage<{ turn: Turn; fetch: boolean } | undefined>();
+
+export function currentTurn() {
+  const turn = scope.getStore()?.turn;
+  return turn?.active ? turn : undefined;
+}
+
+export function currentFetchTurn() {
+  return scope.getStore()?.fetch ? currentTurn() : undefined;
+}
+
+export function fingerprint(value: string) {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+export function trackQuery(request: WebSearchRequest, domains: readonly string[] = []) {
+  const turn = currentTurn();
+  if (!turn) return;
+  turn.stats.queries++;
+  if (!isPublicSearchRequest(request)) return;
+  const key = fingerprint(JSON.stringify([request.query.trim(), domains]));
+  if (turn.queries.has(key)) turn.stats.repeatedQueries++;
+  turn.queries.add(key);
+}
+
+export function trackOutcome(provider: string, capability: 'search' | 'fetch', result?: WebSearchResult | WebFetchResult) {
+  const turn = currentTurn();
+  if (!turn) return;
+  const key = `${capability}:${provider}`;
+  const counts = turn.outcomes.get(key) ?? { nonempty: 0, empty: 0, failed: 0 };
+  if (!result) counts.failed++;
+  else if ('sources' in result ? result.sources.length > 0 : result.body?.content?.trim()) counts.nonempty++;
+  else counts.empty++;
+  turn.outcomes.set(key, counts);
+}
+
+export function documentTarget(url: string) {
+  if (url.includes('?') || url.includes('\\') || url.length > 8192 || /[\r\n\t]/u.test(url)) return undefined;
+  const parsed = URL.parse(url);
+  if (!parsed) return undefined;
+  if (!url.includes('#')) {
+    if (!isPublicFetchRequest({ url }) || requiresDirectFetch(parsed.href)) return undefined;
+    return { id: undefined, key: fingerprint(parsed.href) };
+  }
+  let id: string;
+  try {
+    id = decodeURIComponent(parsed.hash.slice(1));
+  } catch {
+    return undefined;
+  }
+  if (!/^[\p{L}\p{N}_.:~-]{1,128}$/u.test(id)) return undefined;
+  parsed.hash = '';
+  if (requiresDirectFetch(parsed.href) || !isPublicFetchRequest({ url: parsed.href })) return undefined;
+  parsed.searchParams.set('fragment', id);
+  if (!isPublicFetchRequest({ url: parsed.href })) return undefined;
+  parsed.search = '';
+  return { id, key: fingerprint(parsed.href) };
+}
+
+function publicPage(url: string) {
+  return isPublicFetchRequest({ url }) || documentTarget(url) !== undefined;
+}
+
+export function trackPage(url: string) {
+  const turn = currentTurn();
+  if (!turn) return;
+  turn.stats.pages++;
+  if (!publicPage(url)) return;
+  const key = fingerprint(new URL(url).href);
+  if (turn.urls.has(key)) turn.stats.repeatedUrls++;
+  turn.urls.add(key);
+}
+
+export function trackLinks(sources: readonly { url: string }[]) {
+  const turn = currentTurn();
+  if (!turn) return;
+  const previous = turn.links.size;
+  for (const { url } of sources) {
+    if (publicPage(url)) turn.links.add(fingerprint(new URL(url).href));
+  }
+  if (turn.links.size === previous) turn.stats.searchesWithoutNewLinks++;
+}
+
+export function trackSource(provider: string) {
+  const turn = currentTurn();
+  if (!turn) return;
+  turn.stats.sourceRequests++;
+  turn.sources.set(provider, (turn.sources.get(provider) ?? 0) + 1);
+}
+
+export function trackUsage(provider: string, data: unknown) {
+  const turn = currentTurn();
+  if (!turn || !data || typeof data !== 'object') return;
+  function record(unit: string, amount: unknown) {
+    if (turn && typeof amount === 'number' && Number.isFinite(amount) && amount >= 0) {
+      turn.usage.set(unit, (turn.usage.get(unit) ?? 0) + amount);
+    }
+  }
+  if (provider === 'Exa' && 'costDollars' in data) {
+    const cost = data.costDollars;
+    if (cost && typeof cost === 'object' && 'total' in cost) record('exaUsd', cost.total);
+  }
+  if (provider === 'Firecrawl' && 'data' in data && data.data && typeof data.data === 'object' && 'metadata' in data.data) {
+    const meta = data.data.metadata;
+    if (meta && typeof meta === 'object' && 'creditsUsed' in meta) record('firecrawlCredits', meta.creditsUsed);
+  }
+}
+
+export function registerTurns(ctx: Context, debug?: (message: string, fields: unknown) => void) {
+  if (typeof ctx.on !== 'function') return;
+  const turns = new WeakMap<object, Turn>();
+  const finish = (session: object) => {
+    const turn = turns.get(session);
+    if (!turn) return;
+    turns.delete(session);
+    turn.active = false;
+    delete turn.document;
+    delete turn.reading;
+    if (turn.stats.fetches + turn.stats.searches === 0) return;
+    debug?.('web turn', {
+      ...turn.stats,
+      publicLinks: turn.links.size,
+      sources: Object.fromEntries(turn.sources),
+      outcomes: Object.fromEntries(turn.outcomes),
+      reportedUsage: Object.fromEntries(turn.usage),
+    });
+  };
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'turn/start') {
+      finish(session);
+      turns.set(session, new Turn(event.data.turn));
+    } else if (event.type === 'turn/end') {
+      const turn = turns.get(session);
+      if (turn && endsTurn(turn.number, event.data.turn)) finish(session);
+    }
+  });
+  ctx.on('session/disposed', finish);
+  ctx.on('tools/execute', (exec, next) => {
+    const session = exec.agent?.session;
+    const turn = session && turns.get(session);
+    if (!turn || (exec.name !== 'web_search' && exec.name !== 'web_fetch')) return scope.run(undefined, next);
+    if (exec.name === 'web_search') turn.stats.searches++;
+    else turn.stats.fetches++;
+    return scope.run({ turn, fetch: exec.name === 'web_fetch' }, next);
+  });
+}

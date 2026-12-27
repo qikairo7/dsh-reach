@@ -61,6 +61,7 @@ SOFTWARE.
 | Package | License | Role |
 | --- | --- | --- |
 | [`@deepseek-ai/schemastery`](https://github.com/deepseek-ai/deepseek-harness/tree/master/vendor/schemastery) | MIT | Configuration schema validation |
+| [`entities`](https://github.com/fb55/entities) | [BSD-2-Clause](https://github.com/fb55/entities/blob/v9.0.0/LICENSE) | Decode HTML character references in page text and links |
 
 ## Peer dependencies
 

@@ -2,7 +2,7 @@ import type { WebFetchProvider, WebSearchSource } from '@deepseek-ai/dsh-web/typ
 import { isInternalDeadline } from './deadline.ts';
 import { isAbortLike } from './errors.ts';
 import { isOfficialDocHost } from './authority.ts';
-import { cleanMarkdown, htmlToMarkdown } from './clean.ts';
+import { cleanMarkdown, evidenceUrl, htmlToMarkdown } from './clean.ts';
 import { queryTerms, summarizeContent, summarizeTechnicalContent } from './summarize.ts';
 import { isTechnicalText } from './technical.ts';
 import { DEFAULT_SETTINGS, positiveInteger } from './settings.ts';
@@ -56,6 +56,11 @@ function flattenText(text: unknown): string {
     .trim();
 }
 
+function sameResourceUrl(candidate: string, fetched: string): boolean {
+  const candidateHref = URL.parse(candidate)?.href;
+  return candidateHref !== undefined && candidateHref === URL.parse(fetched)?.href;
+}
+
 function termsFoundIn(text: string, terms: readonly string[], endChars: number): string[] {
   const found = new Set(queryTerms(text, endChars));
   return terms.filter((term) => found.has(term));
@@ -83,6 +88,7 @@ async function enrichSource(
   if (isInternalDeadline(signal)) return source;
   try {
     const result = await fetcher.fetch({ url: source.url }, signal);
+    if (!(result.statusCode >= 200 && result.statusCode < 300) || !sameResourceUrl(source.url, evidenceUrl(result))) return source;
     let content = result?.body?.content;
     if (typeof content !== 'string') return source;
     if (result.body.kind === 'html' || /<html|<!doctype|<body|<div|<script/iu.test(content)) {

@@ -70,6 +70,8 @@ DSH-Reach 是 DSH 插件，不能直接装进其他聊天产品或编程助手�
 | 操作系统与网络   | 能运行 DSH，并能访问所选搜索或抓取服务                                                              |
 | API Key          | 可选；需要账户额度或指定服务时再配置                                                                |
 
+先运行 `dsh --version` 核对宿主版本。npm 的 `latest` 标签会移动，预发布版也不一定满足上表的范围。例如，DSH `0.3.0-rc.5` 不在支持范围内。若需要复现已验证的环境，可选择 [DSH `0.4.0-alpha.2`](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.4.0-alpha.2)。已有兼容版本的用户无需切换。
+
 推荐在 `dsh web` 中安装：
 
 1. 运行 `dsh web`，打开插件管理页面（Add plugin / 添加插件）。

@@ -2,15 +2,13 @@ import { expect, test } from 'e2e';
 import { classifyIntent } from '../src/intent.ts';
 import { AutoSearchProvider } from '../src/providers/router.ts';
 import { DEFAULT_SETTINGS, resolveSettings } from '../src/settings.ts';
+import { readInstalledConfig } from './support/installed-config.ts';
 
 type SearchProvider = ConstructorParameters<typeof AutoSearchProvider>[0]['providers'][string];
 type RouterSettings = ConstructorParameters<typeof AutoSearchProvider>[0]['settings'] extends () => infer Value ? Value : never;
 type SettingsInput = Partial<Record<keyof RouterSettings, unknown>>;
 
-const INSTALLED_PRESET = {
-  chineseSearchOrder: 'keenable,anysearch,zhihu,exa,tavily,crawl4ai,firecrawl,tinyfish',
-  defaultSearchOrder: 'keenable,anysearch,exa,tavily,crawl4ai,firecrawl,tinyfish',
-} satisfies SettingsInput;
+const installedConfig = readInstalledConfig();
 
 interface FixtureOptions {
   readonly settings?: SettingsInput;
@@ -47,10 +45,7 @@ async function route(query: string, options: FixtureOptions = {}) {
     fetchOrder: [...DEFAULT_SETTINGS.fetchOrder],
     cleanFetchOrder: [...DEFAULT_SETTINGS.cleanFetchOrder],
     ...resolveSettings({
-      searchMode: 'auto',
-      fetchMode: 'fast',
-      intentRouting: true,
-      newsFreshnessEnabled: false,
+      ...installedConfig,
       enrichEnabled: false,
       httpEnabled: false,
       anysearchEnabled: true,
@@ -61,7 +56,6 @@ async function route(query: string, options: FixtureOptions = {}) {
       firecrawlEnabled: true,
       tinyfishEnabled: true,
       crawl4aiEnabled: true,
-      ...INSTALLED_PRESET,
       ...options.settings,
     }),
   };
@@ -71,7 +65,7 @@ async function route(query: string, options: FixtureOptions = {}) {
 }
 
 test.describe('安装预设的搜索意图路由', { platforms: ['node'], tags: ['routing', 'search'] }, () => {
-  test('安装预设的显式日期范围优先 TinyFish，并保留站点与日期后置过滤', { tags: ['smoke'] }, async () => {
+  test('安装配置的显式日期范围优先 TinyFish，并保留站点与日期后置过滤', { tags: ['smoke'] }, async () => {
     const datedSources = (name: string) => [
       {
         url: `https://${name === 'tinyfish' ? 'example.com' : 'outside.example'}/in-range`,
@@ -87,7 +81,6 @@ test.describe('安装预设的搜索意图路由', { platforms: ['node'], tags: 
       },
     ];
     const { calls, result } = await route('Typescript 发布公告 site:example.com after:2026-01-01 before:2026-12-31', {
-      settings: INSTALLED_PRESET,
       sources: datedSources,
     });
     expect(calls).toEqual(['tinyfish']);
@@ -97,10 +90,10 @@ test.describe('安装预设的搜索意图路由', { platforms: ['node'], tags: 
 
   test('before 日期范围优先 TinyFish，禁用 TinyFish 后继续使用原预设顺序', async () => {
     const query = '项目历史 before:2026-01-01';
-    const { calls } = await route(query, { settings: INSTALLED_PRESET });
+    const { calls } = await route(query);
     expect(calls[0]).toBe('tinyfish');
     const disabled = await route(query, {
-      settings: { ...INSTALLED_PRESET, qualityExcludedProviders: ['tinyfish'] },
+      settings: { qualityExcludedProviders: ['tinyfish'] },
     });
     expect(disabled.calls).not.toContain('tinyfish');
     expect(disabled.calls[0]).toBe('keenable');
@@ -109,13 +102,12 @@ test.describe('安装预设的搜索意图路由', { platforms: ['node'], tags: 
   test('显式日期范围优先于新闻意图，Tavily 禁用后仍保持日期路由', async () => {
     const query = '今天 Typescript 最新新闻 site:example.com before:2026-12-31';
     const { calls, result } = await route(query, {
-      settings: INSTALLED_PRESET,
       sources: () => [{ url: 'https://example.com/news', title: 'news', snippet: 'news', publishedAt: '2026-06-10' }],
     });
     expect(calls).toEqual(['tinyfish']);
     expect(result.sources.map((source) => source.url)).toEqual(['https://example.com/news']);
     const disabled = await route(query, {
-      settings: { ...INSTALLED_PRESET, qualityExcludedProviders: ['tavily'] },
+      settings: { qualityExcludedProviders: ['tavily'] },
       sources: () => [{ url: 'https://example.com/news', title: 'news', snippet: 'news', publishedAt: '2026-06-10' }],
     });
     expect(disabled.calls).toEqual(['tinyfish']);
@@ -123,7 +115,6 @@ test.describe('安装预设的搜索意图路由', { platforms: ['node'], tags: 
 
   test('明确近期新闻优先 Tavily，站点过滤仍然生效', async () => {
     const { calls, result } = await route('今天 Typescript 最新新闻 site:example.com', {
-      settings: INSTALLED_PRESET,
       sources: () => [
         {
           url: 'https://outside.example/news',
@@ -141,7 +132,7 @@ test.describe('安装预设的搜索意图路由', { platforms: ['node'], tags: 
     });
     expect(calls).toEqual(['tavily']);
     const disabled = await route('今天 Typescript 最新新闻 site:example.com', {
-      settings: { ...INSTALLED_PRESET, qualityExcludedProviders: ['tavily'] },
+      settings: { qualityExcludedProviders: ['tavily'] },
       sources: () => [{ url: 'https://example.com/news', title: 'news', snippet: 'news', publishedAt: '2026-06-10' }],
     });
     expect(disabled.calls).toEqual(['keenable']);
@@ -177,6 +168,35 @@ test.describe('安装预设的搜索意图路由', { platforms: ['node'], tags: 
         ],
       });
       expect(calls).toEqual(['keenable']);
+    }
+  });
+
+  test('未指定安装预设时，中英文日期、新闻与技术查询保留历史默认路由', async () => {
+    const queries = [
+      { query: 'TypeScript before:2026-01-01', first: 'tinyfish', order: ['tinyfish'] },
+      { query: '项目历史 before:2026-01-01', first: 'tinyfish', order: ['tinyfish'] },
+      { query: 'Today OpenAI news', first: 'tavily', order: ['tavily'] },
+      { query: '今天 OpenAI 最新新闻', first: 'tavily', order: ['tavily'] },
+      { query: 'TypeScript generic constraints', first: 'anysearch', order: ['anysearch'] },
+      { query: 'TypeScript 泛型约束', first: 'anysearch', order: ['anysearch'] },
+    ];
+    for (const { query, first, order } of queries) {
+      const { calls, result } = await route(query, {
+        settings: {
+          chineseSearchOrder: undefined,
+          defaultSearchOrder: undefined,
+        },
+        sources: (provider) => [
+          {
+            url: `https://${provider}.example.com/result`,
+            title: `${provider} detailed independent result`,
+            snippet: 'Public search result with enough detail for routing verification.',
+            publishedAt: query.includes('before:') ? '2025-06-01' : '2026-12-20',
+          },
+        ],
+      });
+      expect(calls, query).toEqual(order);
+      expect(result.sources.map((source) => source.url)).toContain(`https://${first}.example.com/result`);
     }
   });
 

@@ -257,12 +257,15 @@ jobs:
         shell: bash
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          TMP=$(mktemp -d "${RUNNER_TEMP}/smoke.XXXXXX")
+          TMP=$(mktemp -d "$PWD/.smoke.XXXXXX")
+          trap 'rm -rf "$TMP"' EXIT
           tar -xzf "$TARBALL" -C "$TMP"
           node --check "$TMP/package/dist/index.js"
           node --check "$TMP/package/dist/client.js"
+          node scripts/verify-tarball.ts "$TMP/package" "$VERSION"
 
       - name: Generate SHA256SUMS
         id: digest
