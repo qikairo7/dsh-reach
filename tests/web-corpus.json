@@ -552,5 +552,161 @@
     "group": "structure",
     "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/reduce",
     "expect": "Array.prototype.reduce()"
+  },
+  {
+    "group": "article-zh",
+    "url": "https://www.news.cn/politics/20261221/645efe0d3d034a4696a6b03d392fde8e/c.html",
+    "expect": "“列车行进间，如果声音清脆，表示道岔接缝板结合紧密；如果回声低沉，说明部件螺丝可能有",
+    "date": "2026年12月21日",
+    "title": "轨道交通工匠张杰：以匠心追求国产技术突破",
+    "expect2": "为此，张杰带领团队，用了整整3年多时间，从最先使用铝合金材料，再逐步探索使用粉末冶金压制",
+    "published": "2026-12-21",
+    "author": "新华网"
+  },
+  {
+    "group": "article-zh",
+    "url": "https://www.news.cn/politics/20261223/e4cc51042d2743e58c2677eaac614fa7/c.html",
+    "expect": "航运是我国经济发展的“大动脉”。2027年，我国海事系统将采取哪些部署，护航这条“大",
+    "date": "2026年12月23日",
+    "title": "未来一年，海事系统这样畅通航运“大动脉”",
+    "expect2": "航运发展要服务国家重大战略实施。海事系统将组织实施全球海上多源感知和宽带通信示范应用、打",
+    "published": "2026-12-23",
+    "author": "新华网"
+  },
+  {
+    "group": "article-zh",
+    "url": "https://www.news.cn/tech/20261224/fe2c0aa5ba7e488daa7989017e25e1aa/c.html",
+    "expect": "12月23日，中国互联网络信息中心在京发布第58次《中国互联网络发展状况统计报告》。",
+    "date": "2026年12月24日",
+    "title": "11.34亿人“在线” 互联网发展呈现新图景",
+    "expect2": "报告指出，截至9月，我国生成式人工智能用户规模达7.11亿人，较2025年12月增长1.",
+    "published": "2026-12-24",
+    "author": "新华网"
+  },
+  {
+    "group": "article-zh",
+    "url": "https://www.news.cn/tech/20261225/1c99d93135994a9cb93d3c9f79575d52/c.html",
+    "expect": "近日，随着500千伏昕吴变电站正式带电运行，天津吴庄500千伏变电站重建工程历时20",
+    "date": "2026年12月25日",
+    "title": "华北首座500千伏重建变电站投运",
+    "expect2": "“在把组合电器搬进室内时，我们严格按照‘无尘化施工八步法’布置无尘车间，并增设了2个充气",
+    "published": "2026-12-25",
+    "author": "科技日报"
+  },
+  {
+    "group": "article-zh",
+    "url": "https://sspai.com/post/121353",
+    "expect": "我在关西前期的据点是神户，一方面是因为我有朋友在这里念书，另一方面是因为美利坚公园的",
+    "date": "2026年12月25日",
+    "title": "城市漫步指南：如果在神户悠闲地「生活」一天",
+    "expect2": "既然我就住在美利坚公园，那就没有不坐上船出海的理由了。下午四点之后是坐船出海的好时候，承",
+    "published": "2026-12-25",
+    "author": "程天冲"
+  },
+  {
+    "group": "article-zh",
+    "url": "https://sspai.com/post/121442",
+    "expect": "OpenAI 发布 GPT-6.3 Astra 之后，游戏科学创始人冯骥在微博上发了",
+    "date": "2026年12月24日",
+    "title": "都在劝你「睡大觉」等更强的 AI，年轻人真能躺平吗？",
+    "expect2": "第三层则是学生对自己学习效果的主观感受，这也是最值得你警惕的地方。研究团队把问卷调查和考",
+    "published": "2026-12-24",
+    "author": "王树义"
+  },
+  {
+    "group": "article-zh",
+    "url": "https://www.ruanyifeng.com/blog/2026/12/weekly-issue-424.html",
+    "expect": "大家知道，GitHub 上面有一类特殊仓库，叫做\"Awesome xxx\"，比如 A",
+    "date": "2026年12月18日",
+    "title": "科技爱好者周刊（第 424 期）：Awesome 仓库不再 awesome",
+    "expect2": "现在的定价是每个199美元，感兴趣可以去官网看。我觉得这个价格不乐观。（@qianyiz",
+    "published": "2026-12-18",
+    "author": "阮一峰"
+  },
+  {
+    "group": "article-zh",
+    "url": "https://www.ruanyifeng.com/blog/2026/12/weekly-issue-423.html",
+    "expect": "加密是互联网通信和数字经济的基础，一旦被破解，后果不堪设想。可想而知，这件事引发了多",
+    "date": "2026年12月11日",
+    "title": "科技爱好者周刊（第 423 期）：密码学发生了什么事",
+    "expect2": "（3）开源模型占了 Token 消耗量的73%，但只拿到总收入的四分之一。（@aeryz",
+    "published": "2026-12-11",
+    "author": "阮一峰"
+  },
+  {
+    "group": "article-en",
+    "url": "https://www.anthropic.com/news/updating-claudes-constitution",
+    "expect": "Today we’re publishing an updated version",
+    "date": "Dec 21, 2026",
+    "title": "Updating Claude’s constitution",
+    "expect2": "For example, we want Claude to treat other A",
+    "published": "2026-12-21"
+  },
+  {
+    "group": "article-en",
+    "url": "https://www.anthropic.com/news/joint-statement-cryptography",
+    "expect": "In recent months, while testing unreleased",
+    "date": "Dec 5, 2026",
+    "title": "Joint statement from Anthropic and OpenAI on recent advances in cryptography",
+    "expect2": "We strongly support the government’s call to",
+    "published": "2026-12-05"
+  },
+  {
+    "group": "article-en",
+    "url": "https://blog.cloudflare.com/terms-and-privacy-policy-update/",
+    "expect": "Both the Internet and the practice of cybe",
+    "date": "December 14, 2026",
+    "title": "Building for the next era: Updates to Cloudflare’s Privacy Policy and Subscription Agreements",
+    "expect2": "Meanwhile, our definition of “Customer Conte",
+    "published": "2026-12-14"
+  },
+  {
+    "group": "article-en",
+    "url": "https://blog.cloudflare.com/crawler-waste-freshness/",
+    "expect": "Somewhere right now, a crawler is asking a",
+    "date": "December 16, 2026",
+    "title": "So much crawling goes to waste. We looked at how to make it smarter.",
+    "expect2": "The next largest source of redundancy is fet",
+    "published": "2026-12-16"
+  },
+  {
+    "group": "article-en",
+    "url": "https://blog.github.com/open-source/git/highlights-from-git-2-98/",
+    "expect": "Git 2.98 speeds up pushes into large repos",
+    "date": "2026-12-21",
+    "title": "Highlights from Git 2.98",
+    "expect2": "git log --follow is fast again. Our Git 2.56",
+    "published": "2026-12-21",
+    "author": "Elijah Newren"
+  },
+  {
+    "group": "article-en",
+    "url": "https://blog.github.com/ai-and-ml/how-github-copilot-fusion-picks-a-model-and-other-questions-from-github-copilot-day/",
+    "expect": "GitHub Copilot Day streamed live on Decemb",
+    "date": "2026-12-17",
+    "title": "How GitHub Copilot Fusion picks a model, and other questions from GitHub Copilot Day",
+    "expect2": "If you missed the event, here’s what we cove",
+    "published": "2026-12-17",
+    "author": "Cami Williams"
+  },
+  {
+    "group": "article-en",
+    "url": "https://simonwillison.net/2026/Dec/21/claude-5-6/",
+    "expect": "The release is overshadowed by Anthropic’s",
+    "date": "2026-12-21",
+    "title": "Claude 5.6 Sonnet and Opus, provided Anthropic will let them work for you",
+    "expect2": "Claude cranked for 50 minutes and made this",
+    "published": "2026-12-21",
+    "author": "Simon Willison"
+  },
+  {
+    "group": "article-en",
+    "url": "https://blog.github.com/news-insights/company-news/github-copilot-is-moving-to-usage-based-billing/",
+    "expect": "Starting June 1, your Copilot usage will c",
+    "date": "2026-04-27",
+    "title": "GitHub Copilot is moving to usage-based billing",
+    "expect2": "Credits will be consumed based on token usag",
+    "published": "2026-04-27",
+    "author": "Mario Rodriguez"
   }
 ]

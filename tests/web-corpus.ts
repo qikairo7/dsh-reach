@@ -9,6 +9,10 @@ type Page = {
   group: string;
   url: string;
   expect?: string;
+  expect2?: string;
+  title?: string;
+  author?: string;
+  published?: string;
   status?: number;
   date?: string;
   anchor?: string;
@@ -18,6 +22,7 @@ type Candidate = (html: string, url: string) => Promise<{ content: string; title
 
 function normalize(text: string) {
   return text
+    .replace(/\]\(https?:\/\/[^\s)]*\)/gu, ']')
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '');
@@ -28,6 +33,10 @@ function score(page: Page, body: string) {
   return {
     chars: body.length,
     marker: page.expect ? text.includes(normalize(page.expect)) : null,
+    second: page.expect2 ? text.includes(normalize(page.expect2)) : null,
+    hasTitle: page.title ? text.includes(normalize(page.title)) : null,
+    author: page.author ? text.includes(normalize(page.author)) : null,
+    publishedDate: page.published ? body.includes(page.published) : null,
     date: page.date ? text.includes(normalize(page.date)) : null,
     links: body.match(/\]\(https?:\/\//gu)?.length ?? 0,
     code: body.includes('~~~') || body.includes(String.fromCharCode(96).repeat(3)),
