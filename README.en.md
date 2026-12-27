@@ -64,15 +64,12 @@ To change provider order, search mode, caching, or network behavior, open the DS
 
 Check your DSH and Node.js versions before installing. Your current profile must include the host web tools. The standard bundle includes `@deepseek-ai/dsh-tool-web`, and custom profiles must provide it.
 
-| Requirement                  | Version or condition                                                                                |
-| ---------------------------- | --------------------------------------------------------------------------------------------------- |
-| DeepSeek Harness             | `>=0.2.2-rc.5 <0.4.0-0 \|\| 0.3.0-rc.2 \|\| 0.3.0-rc.3 \|\| 0.3.0-rc.4 \|\| >=0.4.0-alpha.1 <0.5.0` |
-| Node.js                      | `^22.19.0 \|\| >=24.0.0`                                                                            |
-| Host web tools               | `@deepseek-ai/dsh-tool-web`, included in the standard bundle                                        |
-| Operating system and network | Can run DSH and reach your selected search or fetch providers                                       |
-| API keys                     | Optional; add them when you need account quota or a specific provider                               |
+- DeepSeek Harness `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || >=0.4.0-alpha.1 <0.5.0`
+- Node.js `^22.19.0 || >=24.0.0`
+- The system must run DSH and reach the selected search or fetch providers.
+- API keys are optional. Add them for account quotas or access to a specific provider.
 
-Run `dsh --version` before installing. The npm `latest` tag can change, and the range above excludes some prereleases, including DSH `0.3.0-rc.5`. To reproduce the tested setup, use [DSH `0.4.0-alpha.2`](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.4.0-alpha.2). You can keep an existing compatible version.
+Run `dsh --version` before installing. The npm `latest` tag can change, and the range above excludes some prereleases, including DSH `0.3.0-rc.5`. To reproduce the tested setup, use [DSH `0.4.0-rc.1`](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.4.0-rc.1). You can keep an existing compatible version.
 
 Recommended: install from `dsh web`.
 

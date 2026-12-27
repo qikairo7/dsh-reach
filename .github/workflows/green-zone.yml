@@ -112,7 +112,7 @@ jobs:
           node scripts/green-zone.ts /tmp/pr-files.json "$(git rev-parse HEAD)" "$HEAD_SHA" > /tmp/decision.json
           node -e 'const d = require("/tmp/decision.json"); console.log(d.reason); for (const p of d.redLinePaths) console.log("  red-line:", p); require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `eligible=${d.eligible}\n`);'
 
-      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         if: steps.classify.outputs.eligible == 'true'
         with:
           version: 12.31.0

@@ -10,6 +10,7 @@ const DOC_FILES = [
   'README.en.md',
   'CONTRIBUTING.md',
   '.github/SECURITY.md',
+  '.github/THIRD_PARTY_NOTICES.md',
   '.github/PULL_REQUEST_TEMPLATE.md',
   'AGENTS.md',
   ...globSync('docs/**/*.md', { cwd: root }),
@@ -95,7 +96,7 @@ test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs
       ['Peer dependencies', manifest.peerDependencies],
     ] as const) {
       const section = notices.split(/^## /mu).find((part) => part.startsWith(heading + '\n') || part.startsWith(heading + '\r\n'));
-      const packages = Array.from((section ?? '').matchAll(/^\|\s*\[?`([^`]+)`/gmu), (match) => match[1]);
+      const packages = Array.from((section ?? '').matchAll(/^(?:\||-)\s*\[?`([^`]+)`/gmu), (match) => match[1]);
       expect(packages.sort(), heading).toEqual(Object.keys(dependencies).sort());
     }
   });

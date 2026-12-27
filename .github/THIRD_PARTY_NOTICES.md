@@ -1,12 +1,12 @@
 # Third-party notices
 
-DSH-Reach is licensed under [MITNC-1.0](../LICENSE) (MIT + NO CLAUDE). This file lists third-party code and dependencies retained by the repository. Each item remains under its own license.
+The original code in DSH-Reach is licensed under [MITNC-1.0](../LICENSE) (MIT + NO CLAUDE). The ported code and external packages listed below retain their own licenses. Source paths refer to the DSH-Reach repository.
 
 ## Ported source
 
 ### @keenable/dsh-keenable 0.1.2
 
-`src/providers/keenable.ts` is ported from [@keenable/dsh-keenable](https://github.com/keenableai/dsh-keenable) version 0.1.2.
+`src/providers/keenable.ts` is ported from [@keenable/dsh-keenable](https://github.com/keenableai/dsh-keenable) [version 0.1.2](https://www.npmjs.com/package/@keenable/dsh-keenable/v/0.1.2).
 
 MIT License
 
@@ -32,7 +32,7 @@ SOFTWARE.
 
 ### @anysearch/anysearch-dsh 0.1.8
 
-`src/providers/anysearchClient.ts` is ported from [@anysearch/anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh) version 0.1.8. The untrusted-content notice from that package is inlined in the same module.
+`src/providers/anysearchClient.ts` is ported from [@anysearch/anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh) [version 0.1.8](https://www.npmjs.com/package/@anysearch/anysearch-dsh/v/0.1.8). The client labels upstream error details as untrusted data. DSH-Reach marks search and fetch results as untrusted in `src/clean.ts`.
 
 MIT License
 
@@ -58,23 +58,25 @@ SOFTWARE.
 
 ## Runtime npm dependencies
 
-| Package | License | Role |
-| --- | --- | --- |
-| [`@deepseek-ai/schemastery`](https://github.com/deepseek-ai/deepseek-harness/tree/master/vendor/schemastery) | MIT | Configuration schema validation |
-| [`entities`](https://github.com/fb55/entities) | [BSD-2-Clause](https://github.com/fb55/entities/blob/v9.0.0/LICENSE) | Decode HTML character references in page text and links |
+The Node.js build imports these packages at runtime. The package manager installs them separately.
+
+- [`@deepseek-ai/schemastery`](https://www.npmjs.com/package/@deepseek-ai/schemastery) (MIT) defines and validates plugin settings.
+- [`entities`](https://www.npmjs.com/package/entities) (BSD-2-Clause) decodes HTML character references and escapes text in reconstructed tables.
 
 ## Peer dependencies
 
 These packages are provided by the DSH host and are not bundled with this plugin.
 
-| Package | License | Role |
-| --- | --- | --- |
-| [`@deepseek-ai/cordis`](https://github.com/cordiverse/cordis) | MIT | Plugin runtime |
-| `@deepseek-ai/dsh-credentials` | MIT | Credential lookup |
-| `@deepseek-ai/dsh-tool-web` | MIT | Web search and web fetch tools |
-| `@deepseek-ai/dsh-tools` | MIT | Tool registry |
-| `@deepseek-ai/dsh-web` | MIT | Web provider contract |
+- [`@deepseek-ai/cordis`](https://www.npmjs.com/package/@deepseek-ai/cordis) (MIT) provides the plugin context.
+- [`@deepseek-ai/dsh-credentials`](https://www.npmjs.com/package/@deepseek-ai/dsh-credentials) (MIT) resolves credential references.
+- [`@deepseek-ai/dsh-tool-web`](https://www.npmjs.com/package/@deepseek-ai/dsh-tool-web) (MIT) exposes the search and fetch tools.
+- [`@deepseek-ai/dsh-tools`](https://www.npmjs.com/package/@deepseek-ai/dsh-tools) (MIT) provides the tool registry.
+- [`@deepseek-ai/dsh-web`](https://www.npmjs.com/package/@deepseek-ai/dsh-web) (MIT) defines the web provider interfaces and errors.
+
+## Host UI modules
+
+The settings page loads [`react`](https://github.com/facebook/react/blob/main/LICENSE) (MIT) and [`@deepseek-ai/dsh-client-ui-primitives`](https://www.npmjs.com/package/@deepseek-ai/dsh-client-ui-primitives) (MIT) through the DSH Web module loader. The host supplies both modules.
 
 ## Development dependencies
 
-Development-only packages are declared in `package.json` and pinned in `pnpm-lock.yaml`. They are not distributed with the plugin.
+The repository lists development tools and local copies of peer dependencies in `devDependencies` in [`package.json`](../package.json). The development tools are not bundled with the plugin.
