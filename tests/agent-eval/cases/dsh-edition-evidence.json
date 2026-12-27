@@ -5,6 +5,7 @@
   "sourceNote": "同版 HTML 与 PDF 地址不同，需按待核对的事实记录每次阅读的增量。",
   "environment": "dsh",
   "profile": "baseline",
+  "independentSourceGroups": [{ "id": "paper-v5", "urls": ["https://arxiv.org/html/1706.03762v5", "https://arxiv.org/pdf/1706.03762v5"] }],
   "prompt": "请使用 https://arxiv.org/html/1706.03762v5 核对英译法 BLEU 在表 2 和第 6.1 节的值。缺少内容时可以读取 https://arxiv.org/pdf/1706.03762v5。每项独立成段并附对应原文。",
   "fixtures": [
     {

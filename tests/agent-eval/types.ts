@@ -104,6 +104,10 @@ export interface EvalCase {
   readonly simTools?: readonly SimToolSpec[];
   readonly maxSteps?: number;
   readonly expectedFailure?: boolean;
+  readonly independentSourceGroups?: readonly {
+    readonly id: string;
+    readonly urls: readonly string[];
+  }[];
   readonly graders: readonly GraderSpec[];
 }
 
@@ -123,8 +127,49 @@ export interface GraderOutcome {
   readonly detail: string;
 }
 
+export interface ReadingSummaryCall {
+  status: 'matched' | 'invalid' | 'unmatched';
+  readonly call: number;
+  readonly added: string[];
+  readonly independent: string[];
+  readonly repeated: string[];
+  readonly unknown: string[];
+}
+
+export interface ReadingSummary {
+  readonly calls: readonly ReadingSummaryCall[];
+  readonly counts: {
+    readonly added: number;
+    readonly independent: number;
+    readonly repeated: number;
+    readonly unknown: number;
+    readonly invalid: number;
+    readonly unmatched: number;
+  };
+}
+
+export interface ModelTokenUsage {
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly totalTokens: number | null;
+}
+
+export interface ModelCallUsage {
+  readonly kind: 'main' | 'summary';
+  readonly status: 'completed' | 'error';
+  readonly steps: readonly { readonly step: number; readonly usage: ModelTokenUsage }[];
+}
+
+export interface ModelUsage {
+  readonly calls: readonly ModelCallUsage[];
+  readonly total: ModelTokenUsage;
+  readonly peak: ModelTokenUsage;
+}
+
 export interface CaseResult {
   readonly readingEvidence?: readonly { call: number; added: string[]; repeated: string[] }[];
+  readonly readingSummary?: ReadingSummary;
+  readonly modelUsage?: ModelUsage;
   readonly id: string;
   readonly title: string;
   readonly cluster: string;

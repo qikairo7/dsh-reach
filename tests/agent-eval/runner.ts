@@ -6,7 +6,7 @@ import { generateText, stepCountIs } from 'ai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { evaluateGraders, summarizeCase } from './graders.ts';
 import { createEvalRuntime } from './runtime.ts';
-import type { CaseResult, EvalCase, EvalProfile, SkillMaterial } from './types.ts';
+import type { CaseResult, EvalCase, EvalProfile, ModelCallUsage, ModelTokenUsage, ModelUsage, SkillMaterial } from './types.ts';
 
 export interface RunOptions {
   readonly baseURL: string;
@@ -121,6 +121,8 @@ export async function runSingleCase(
   profile: EvalProfile,
 ): Promise<CaseResult> {
   const startedAt = Date.now();
+  const usageCalls: ModelCallUsage[] = [];
+  let pending: ModelCallUsage['kind'] | undefined;
   const runtime = await createEvalRuntime(scenario, profile);
   try {
     const tools = runtime.tools;
@@ -129,6 +131,7 @@ export async function runSingleCase(
       { role: 'user', content: scenario.prompt },
     ];
     const maxSteps = scenario.maxSteps ?? 8;
+    pending = 'main';
     const result = await generateText({
       model,
       system: runtime.systemPrompt,
@@ -139,8 +142,11 @@ export async function runSingleCase(
       maxOutputTokens: 3500,
       abortSignal: AbortSignal.timeout(90_000),
     });
+    usageCalls.push(modelCallUsage('main', result));
+    pending = undefined;
     let finalText = result.text.trim();
     if (!finalText && result.steps.length > 0) {
+      pending = 'summary';
       const summaryRun = await generateText({
         model,
         system: runtime.systemPrompt,
@@ -152,20 +158,57 @@ export async function runSingleCase(
         temperature: 0,
         abortSignal: AbortSignal.timeout(90_000),
       });
+      usageCalls.push(modelCallUsage('summary', summaryRun));
+      pending = undefined;
       finalText = summaryRun.text.trim();
     }
     const graders = evaluateGraders(scenario, runtime.calls, finalText, { egoTaskFinished: runtime.egoTaskFinished() });
-    const summary = summarizeCase(scenario, graders, runtime.calls, finalText, Date.now() - startedAt);
+    const summary = summarizeCase(scenario, graders, runtime.calls, finalText, Date.now() - startedAt, aggregateModelUsage(usageCalls));
     return { ...summary, trace: runtime.trace() };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (pending) usageCalls.push(modelCallUsage(pending));
     const graders = evaluateGraders(scenario, runtime.calls, `__ERROR__: ${message}`, { egoTaskFinished: runtime.egoTaskFinished() });
     const trace = runtime.trace().slice(0, 12).join('\n');
-    const summary = summarizeCase(scenario, graders, runtime.calls, message.slice(0, 400), Date.now() - startedAt);
+    const summary = summarizeCase(
+      scenario,
+      graders,
+      runtime.calls,
+      message.slice(0, 400),
+      Date.now() - startedAt,
+      aggregateModelUsage(usageCalls),
+    );
     return { ...summary, answer: `RUN_ERROR: ${message.slice(0, 400)}\nTRACE:\n${trace}` };
   } finally {
     await runtime.dispose();
   }
+}
+
+function modelCallUsage(kind: ModelCallUsage['kind'], result?: { steps: readonly { usage: Partial<ModelTokenUsage> }[] }): ModelCallUsage {
+  const steps = (result?.steps ?? []).map(({ usage }, index) => ({
+    step: index + 1,
+    usage: { inputTokens: usage.inputTokens ?? null, outputTokens: usage.outputTokens ?? null, totalTokens: usage.totalTokens ?? null },
+  }));
+  return { kind, status: result ? 'completed' : 'error', steps };
+}
+
+function aggregateModelUsage(calls: ModelCallUsage[]): ModelUsage {
+  const steps = calls.flatMap((call) => call.steps);
+  const complete = calls.every((call) => call.status === 'completed' && call.steps.length);
+  function aggregate(peak: boolean): ModelTokenUsage {
+    function measure(key: keyof ModelTokenUsage) {
+      if (!complete || !steps.length) return null;
+      let value = 0;
+      for (const step of steps) {
+        const tokens = step.usage[key];
+        if (tokens === null) return null;
+        value = peak ? Math.max(value, tokens) : value + tokens;
+      }
+      return value;
+    }
+    return { inputTokens: measure('inputTokens'), outputTokens: measure('outputTokens'), totalTokens: measure('totalTokens') };
+  }
+  return { calls, total: aggregate(false), peak: aggregate(true) };
 }
 
 export async function runEvaluation(options: RunOptions): Promise<{ results: CaseResult[]; avgScore: number; passRate: number }> {
@@ -216,18 +259,28 @@ export async function runEvaluation(options: RunOptions): Promise<{ results: Cas
     'utf8',
   );
   const md = [
-    `# Agent 历史失败评测报告：${profile.id}`,
+    `# Agent 评测报告 · ${profile.id}`,
     '',
-    `- 总分（平均用例得分）：${(avgScore * 100).toFixed(1)} / 100`,
-    `- 全过通过率：${results.filter((r) => r.passed).length}/${results.length}（${(passRate * 100).toFixed(1)}%）`,
+    `平均得分为 ${(avgScore * 100).toFixed(1)} 分。共 ${results.length} 项，全部检查通过的有 ${results.filter((r) => r.passed).length} 项。`,
     '',
-    '| 用例 | 失败簇 | 得分 | 全过 | 调用工具 | 调用次数 |',
-    '| --- | --- | --- | --- | --- | --- |',
-    ...results.map(
-      (r) =>
-        `| ${r.id} | ${r.cluster} | ${r.score.toFixed(2)} | ${r.passed ? 'yes' : 'no'} | ${r.toolsCalled.join(', ') || '(none)'} | ${r.callCount} |`,
-    ),
+    '事实按预设论断统计。只有明确标注的独立来源才计入核验。未匹配的调用可能提供了检索线索。',
     '',
+    ...results.flatMap((r) => {
+      const n = r.readingSummary?.counts;
+      return [
+        `## ${r.id} · ${r.passed ? '通过' : '未通过'}`,
+        '',
+        `- ${r.cluster} 组得分 ${r.score.toFixed(2)}，调用工具 ${r.callCount} 次（${r.toolsCalled.join('、') || '无'}）。`,
+        ...(n
+          ? [
+              `- 新增事实 ${n.added} 项，独立核验 ${n.independent} 项，重复 ${n.repeated} 项，来源关系不明 ${n.unknown} 项。`,
+              `- 无效请求 ${n.invalid} 次，未匹配论断的检索或阅读 ${n.unmatched} 次。`,
+            ]
+          : []),
+        `- 输入合计 ${r.modelUsage?.total.inputTokens ?? '未知'}，单步输入峰值 ${r.modelUsage?.peak.inputTokens ?? '未知'}，输出合计 ${r.modelUsage?.total.outputTokens ?? '未知'}，单位为 token。`,
+        '',
+      ];
+    }),
   ].join('\n');
   writeFileSync(join(outDir, `${label}.md`), md, 'utf8');
   console.log(`SUMMARY label=${label} avgScore=${(avgScore * 100).toFixed(2)} passRate=${(passRate * 100).toFixed(2)}%`);
