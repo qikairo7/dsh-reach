@@ -68,6 +68,11 @@ test.describe('长手册的定位与续读', { platforms: ['node'], tags: ['smok
     const short = manual(() => new Response(entries.slice(0, 35).join(''), { headers: { 'content-type': 'text/html' } }));
     const complete = await short.read('');
     assert.ok(!complete.truncated && complete.body.content.includes('Fact 34.'));
+    const unlinked = '<h3>Unlinked</h3><p>Unlinked evidence. ' + 'Details. '.repeat(340) + '</p>';
+    const sparse = entries.slice(0, 30).join('') + unlinked.repeat(60);
+    const partial = manual(() => new Response(sparse, { headers: { 'content-type': 'text/html' } }));
+    const excerpt = await partial.read('');
+    assert.ok(excerpt.truncated && excerpt.body.content.includes('Unlinked evidence.'));
   });
 
   test('正文交叉引用直接指向原站唯一的编号小节，歧义、跨页和普通链接保留原址', async () => {

@@ -629,6 +629,7 @@ export function manualContents(html: string, url: string, budget: number): strin
   const sections: { id?: string; offset: number }[] = [];
   const counts = new Map<string, number>();
   const entries = new Map<string, string>();
+  let headings = 0;
   for (const match of source.matchAll(HTML_TAG)) {
     const tag = match[2].toLowerCase();
     if (match[1]) {
@@ -643,6 +644,7 @@ export function manualContents(html: string, url: string, budget: number): strin
     const offset = match.index + match[0].length;
     if (tag === 'section') sections.push({ id, offset });
     if (!headingLevel(tag)) continue;
+    headings++;
     const heading = /^([\s\S]*?)<\/h([1-6])\s*>/iu.exec(source.slice(offset, offset + 768));
     if (!heading || Number(heading[2]) !== headingLevel(tag)) continue;
     const section = sections.at(-1);
@@ -663,7 +665,7 @@ export function manualContents(html: string, url: string, budget: number): strin
     if (budget < 0) return;
     links.push(line);
   }
-  return links.length >= 24 ? links.join('\n') : undefined;
+  return links.length >= 24 && links.length >= headings * 0.75 ? links.join('\n') : undefined;
 }
 
 export function sectionLinks(html: string, url: string, content: string, limit: number, unresolvedId?: string): string {
