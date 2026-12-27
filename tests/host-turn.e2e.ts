@@ -125,6 +125,42 @@ function host(withUsage = false, hold?: { started: () => void; release: Promise<
 }
 
 test.describe('宿主轮次与网络请求', { platforms: ['node'], tags: ['smoke', 'cache'] }, () => {
+  test('搜索发现、正文交付与未定位预览分别计数，文本页不回显未经确认的章节', async () => {
+    const h = host(true);
+    try {
+      const session = {};
+      const exa = h.searches.find((provider) => provider.id === 'exa');
+      assert.ok(exa);
+      h.start(session);
+      await h.execute(session, 'web_search', () => exa.search({ query: 'reference' }));
+      const preview = await h.read(session, 'page#absent');
+      expect(preview.url).toBe(base + 'page');
+      expect(preview.body.content).toContain('Readable article.');
+      await h.read(session, 'manual#section-15.5.5');
+      await h.read(session, 'manual#absent');
+      await assert.rejects(h.read(session, '404'), /HTTP 404/u);
+      h.end(session);
+      expect(h.stats()[0]).toMatchObject({
+        publicLinks: 1,
+        fetchedLinks: 0,
+        deliveries: { page: 0, section: 1, overview: 0, preview: 2, failed: 1 },
+      });
+      h.start(session, 2);
+      await h.read(session, 'page');
+      await h.execute(session, 'web_search', () => exa.search({ query: 'reference' }));
+      await h.read(session, 'page');
+      h.end(session, 2);
+      expect(h.stats()[1]).toMatchObject({
+        publicLinks: 1,
+        fetchedLinks: 1,
+        deliveries: { page: 2, section: 0, overview: 0, preview: 0, failed: 0 },
+      });
+      expect(h.logs.join('')).not.toContain('absent');
+    } finally {
+      h.restore();
+    }
+  });
+
   test('同轮并发读取不同章节只直连一次，每个结果保留自己的定位、正文和出处', async () => {
     const h = host();
     try {

@@ -33,6 +33,8 @@ class Turn {
   readonly queries = new Set<string>();
   readonly urls = new Set<string>();
   readonly links = new Set<string>();
+  readonly retrieved = new Set<string>();
+  readonly deliveries = { page: 0, section: 0, overview: 0, preview: 0, failed: 0 };
   readonly missing = new Map<string, { status: number; at: number }>();
   readonly usage = new Map<string, number>();
   readonly number: number;
@@ -145,6 +147,27 @@ export function trackLinks(sources: readonly { url: string }[]) {
   if (turn.links.size === previous) turn.stats.searchesWithoutNewLinks++;
 }
 
+export function trackDelivery(result: WebFetchResult | undefined) {
+  const turn = currentFetchTurn();
+  if (!turn) return;
+  if (!result || result.statusCode < 200 || result.statusCode >= 300 || !result.body.content.trim()) {
+    turn.deliveries.failed++;
+    return;
+  }
+  if ('unresolvedSection' in result && result.unresolvedSection === true) {
+    turn.deliveries.preview++;
+    return;
+  }
+  const kind = 'sectionKind' in result ? result.sectionKind : undefined;
+  if (kind === 'overview') {
+    turn.deliveries.overview++;
+    return;
+  }
+  if (kind === 'section') turn.deliveries.section++;
+  else turn.deliveries.page++;
+  if (publicPage(result.url)) turn.retrieved.add(fingerprint(new URL(result.url).href));
+}
+
 export function trackSource(provider: string) {
   const turn = currentTurn();
   if (!turn) return;
@@ -184,6 +207,8 @@ export function registerTurns(ctx: Context, debug?: (message: string, fields: un
     debug?.('web turn', {
       ...turn.stats,
       publicLinks: turn.links.size,
+      fetchedLinks: [...turn.links].filter((key) => turn.retrieved.has(key)).length,
+      deliveries: turn.deliveries,
       sources: Object.fromEntries(turn.sources),
       outcomes: Object.fromEntries(turn.outcomes),
       reportedUsage: Object.fromEntries(turn.usage),

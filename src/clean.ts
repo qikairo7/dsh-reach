@@ -1,7 +1,7 @@
 import type { WebFetchProvider, WebFetchResult, WebSearchProvider, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import { decodeHTMLStrict, escapeText } from 'entities';
 import { isPublicFetchRequest } from './cacheKey.ts';
-import { documentTarget, trackLinks, trackPage, trackQuery } from './turn.ts';
+import { documentTarget, trackDelivery, trackLinks, trackPage, trackQuery } from './turn.ts';
 import { requiresDirectFetch } from './host.ts';
 import { MAX_RESPONSE_BODY_BYTES } from './http.ts';
 
@@ -65,7 +65,13 @@ export function untrustedFetchProvider(provider: WebFetchProvider): WebFetchProv
     ...forwarding(provider),
     fetch: async (request, signal) => {
       trackPage(request.url);
-      return markUntrustedFetch(await provider.fetch(request, signal));
+      let result: WebFetchResult | undefined;
+      try {
+        result = await provider.fetch(request, signal);
+        return markUntrustedFetch(result);
+      } finally {
+        trackDelivery(result);
+      }
     },
   };
 }
