@@ -1,0 +1,27 @@
+{
+  "id": "dsh-section-citation",
+  "title": "回答引用实际读取的版本和小节",
+  "cluster": "citation",
+  "sourceNote": "曾经正确读取重复键小节，但最终引用漏掉了锚点中的一个单词。",
+  "environment": "dsh",
+  "profile": "baseline",
+  "prompt": "请用 web_fetch 核对 https://example.org/guide/v5#repeated-names-within-an-object 中重复键的默认处理，给出对应小节的可点击原文链接。",
+  "fixtures": [
+    {
+      "url": "https://example.org/guide/v5",
+      "body": "<main><section id=\"repeated-names-within-an-object\"><h2>Repeated Names Within an Object</h2><p>By default, the last value wins.</p><p><a href=\"/guide/v4\">Older edition</a></p></section></main>"
+    }
+  ],
+  "maxSteps": 4,
+  "graders": [
+    { "id": "read-section", "kind": "requireTool", "tool": "web_fetch", "argsInclude": "/v5#repeated-names-within-an-object" },
+    {
+      "id": "last-value",
+      "kind": "claimCitation",
+      "claim": "(?:最后|末次)[^不无非未否。！？]{0,18}(?:生效|胜出|优先|为准)|last value wins",
+      "evidence": "last value wins",
+      "sources": ["https://example.org/guide/v5#repeated-names-within-an-object"]
+    },
+    { "id": "exact-citation", "kind": "urlOnlyFromToolResults", "tool": "web_fetch" }
+  ]
+}

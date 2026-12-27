@@ -1,8 +1,10 @@
 import type { WebFetchResult } from '@deepseek-ai/dsh-web/types';
+import { currentFetchTurn, currentTurn, documentTarget } from '../turn.ts';
+import { canRetainDocument, reusableInTurn } from '../turnPolicy.ts';
 import { isHTTPURL, ProviderRequestError, readResponseText } from '../http.ts';
 import { assertPublicHttpUrl } from '../host.ts';
 import { fetchPinned } from '../pinnedFetch.ts';
-import { hasArticleBody, htmlToMarkdown, htmlToText, isGitHubHost } from '../clean.ts';
+import { hasArticleBody, htmlSection, htmlToMarkdown, htmlToText, isGitHubHost, sectionLinks } from '../clean.ts';
 import { errorMessage, markInternalError } from '../errors.ts';
 import { webError, webErrorCodeForHttpStatus } from '../errors.ts';
 import { attemptTimeoutMs } from '../deadline.ts';
@@ -11,11 +13,23 @@ import { type RoutedFetchRequest, USER_AGENT } from './shared.ts';
 
 export const HTTP_PROVIDER_ID = 'http';
 
+export function missingPageError(status: number) {
+  return Object.assign(
+    webError(
+      `HTTP fetch failed (HTTP ${status}). The target page was not found; search for the current URL with web_search instead of quoting this page.`,
+      webErrorCodeForHttpStatus(status),
+    ),
+    { status },
+  );
+}
+
 export interface HttpRouterSettings {
   http: { enabled?: boolean };
   requestTimeoutMs: number;
   fetchViaHostProxy?: boolean;
   maxFetchChars: number;
+  fetchCacheTtlMs?: number;
+  fetchCacheMaxEntries?: number;
   minDirectHtmlChars: number;
 }
 
@@ -73,6 +87,22 @@ function truncateMarkdown(content: string, limit: number): string {
   if (boundary < 0 || prefix.includes(')', boundary)) return prefix;
   if (!content.startsWith('](https://', boundary) && !content.startsWith('](http://', boundary)) return prefix;
   return prefix.slice(0, boundary).replace(/\[((?:\\.|[^[\]\\\n])*)$/u, '$1');
+}
+
+function readSection(html: string, id: string, url: string, limit: number): WebFetchResult | undefined {
+  const section = htmlSection(html, id);
+  if (!section) return undefined;
+  const content = htmlToMarkdown(section, url, limit);
+  if (!content.trim()) return undefined;
+  const truncated = content.length > limit;
+  return { url, statusCode: 200, body: { kind: 'text', content: truncated ? truncateMarkdown(content, limit) : content }, truncated };
+}
+
+function documentTtl(headers: Headers, ttl: number): number {
+  const control = headers.get('cache-control') ?? '';
+  if (/no-store|no-cache|private/iu.test(control) || headers.has('set-cookie') || headers.get('vary')?.includes('*')) return 0;
+  const seconds = /(?:^|,)\s*max-age\s*=\s*"?(\d+)/iu.exec(control)?.[1];
+  return seconds === undefined ? ttl : Math.min(ttl, (Number(seconds) - Number(headers.get('age'))) * 1000);
 }
 
 const SPA_VISIBLE_TEXT_MIN_CHARS = 200;
@@ -152,6 +182,8 @@ export class HttpFetchProvider {
     let current = firstUrl;
     let resolved = addresses;
     for (let hop = 0; ; hop += 1) {
+      const turn = currentTurn();
+      if (turn) turn.stats.directRequests++;
       const response = await this.fetchImpl(current, {
         addresses: resolved,
         viaHostProxy: settings.fetchViaHostProxy === true,
@@ -187,6 +219,62 @@ export class HttpFetchProvider {
       throw webError('url must be an absolute HTTP(S) URL', 'WEB_INVALID_URL');
     }
     const addresses = await assertPublicHttpUrl(request.url, { lookup: this.lookup });
+    const target = documentTarget(request.url);
+    const turn =
+      target && addresses && !settings.fetchViaHostProxy && settings.fetchCacheMaxEntries && settings.fetchCacheTtlMs
+        ? currentFetchTurn()
+        : undefined;
+    if (!target || !turn) return this.readPage(request, settings, addresses, signal, target?.id);
+    const { key, id } = target;
+    if (id && turn.reading?.key === key) {
+      const wait = turn.reading.done;
+      if (!signal) await wait;
+      else {
+        const cancelled = Promise.withResolvers<void>();
+        const stop = () => cancelled.resolve();
+        signal.addEventListener('abort', stop, { once: true });
+        try {
+          if (!signal.aborted) await Promise.race([wait, cancelled.promise]);
+        } finally {
+          signal.removeEventListener('abort', stop);
+        }
+      }
+    }
+    const cancelled = signal?.aborted === true;
+    const doc = turn.document;
+    if (id && turn.active && doc?.key === key && reusableInTurn(Date.now() - doc.at, doc.ttl, cancelled)) {
+      const result = readSection(doc.html, id, request.url, settings.maxFetchChars);
+      if (result) {
+        turn.stats.sectionReads++;
+        turn.stats.sectionReuses++;
+        return result;
+      }
+    }
+    if (cancelled || !turn.active) throw webError('HTTP fetch aborted', 'WEB_ABORTED', { cause: signal?.reason });
+    if (doc?.key === key) delete turn.document;
+    const pending = Promise.withResolvers<void>();
+    const reading = { key, done: pending.promise };
+    turn.reading = reading;
+    try {
+      return await this.readPage(request, settings, addresses, signal, id, (html, headers) => {
+        if (!canRetainDocument(turn.active, turn.reading === reading, signal?.aborted === true)) return;
+        const ttl = documentTtl(headers, settings.fetchCacheTtlMs ?? 0);
+        if (ttl > 0) turn.document = { key, html, at: Date.now(), ttl };
+      });
+    } finally {
+      if (turn.reading === reading) delete turn.reading;
+      pending.resolve();
+    }
+  }
+
+  private async readPage(
+    request: RoutedFetchRequest,
+    settings: HttpRouterSettings,
+    addresses: ResolvedAddresses,
+    signal: AbortSignal | undefined,
+    sectionId?: string,
+    remember?: (html: string, headers: Headers) => void,
+  ): Promise<WebFetchResult> {
     const startedAt = Date.now();
     const timeoutMs = attemptTimeoutMs(settings.requestTimeoutMs, request.fetchDeadlineAt, Date.now());
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -228,12 +316,7 @@ export class HttpFetchProvider {
     const kind = contentKind(type);
     if (response.status === 404 || response.status === 410) {
       await response.body?.cancel().catch(() => {});
-      throw statusFailure(
-        response.status,
-        undefined,
-        undefined,
-        `HTTP fetch failed (HTTP ${response.status}). The target page was not found; search for the current URL with web_search instead of quoting this page.`,
-      );
+      throw missingPageError(response.status);
     }
     if (response.status === 403 || response.status === 429 || response.status >= 500 || (response.status === 401 && kind === undefined)) {
       await response.body?.cancel().catch(() => {});
@@ -290,19 +373,39 @@ export class HttpFetchProvider {
       if (response.ok && kind === 'html') throw markInternalError(failure, { source: 'fetch-target-dynamic', ...shell });
       throw failure;
     }
+    if (kind === 'html' && response.status === 200 && current === request.url) {
+      const result = sectionId && readSection(text, sectionId, current, settings.maxFetchChars);
+      if (result) {
+        const turn = currentTurn();
+        if (turn) turn.stats.sectionReads++;
+        remember?.(text, response.headers);
+        return result;
+      }
+      if (!sectionId && /<(?:section|figure|table|h[1-6])\b[^>]*\sid\s*=/iu.test(text)) remember?.(text, response.headers);
+    }
+    const fallback = sectionId && kind === 'html' && current === request.url ? { unresolvedSection: true } : {};
     const github = kind === 'html' && isGitHubHost(current);
-    const convertOverlongHtml =
-      kind === 'html' && !github && response.status >= 200 && response.status < 300 && text.length > settings.maxFetchChars;
-    if (github || convertOverlongHtml) {
+    const convertToMarkdown =
+      kind === 'html' &&
+      !github &&
+      response.status >= 200 &&
+      response.status < 300 &&
+      (text.length > settings.maxFetchChars || hasArticleBody(text) || /<math[\s>]|<t[dh]\s[^>]*\b(?:colspan|rowspan)\s*=/iu.test(text));
+    if (github || convertToMarkdown) {
       const content = htmlToMarkdown(text, current, settings.maxFetchChars);
       const truncated = content.length > settings.maxFetchChars;
       if (github || content.trim().length > 0) {
+        const links =
+          truncated && response.status === 200 && current === request.url
+            ? sectionLinks(text, current, content, settings.maxFetchChars)
+            : '';
         return {
+          ...fallback,
           url: current,
           statusCode: response.status,
           body: {
             kind: 'text',
-            content: truncated ? truncateMarkdown(content, settings.maxFetchChars) : content,
+            content: truncated ? truncateMarkdown(content, settings.maxFetchChars - links.length) + links : content,
           },
           truncated,
         };
@@ -310,6 +413,7 @@ export class HttpFetchProvider {
     }
     const truncated = text.length > settings.maxFetchChars;
     return {
+      ...fallback,
       url: current,
       statusCode: response.status,
       body: { kind, content: truncated ? text.slice(0, settings.maxFetchChars) : text },

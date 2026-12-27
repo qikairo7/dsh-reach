@@ -72,6 +72,8 @@ Check your DSH and Node.js versions before installing. Your current profile must
 | Operating system and network | Can run DSH and reach your selected search or fetch providers                                       |
 | API keys                     | Optional; add them when you need account quota or a specific provider                               |
 
+Run `dsh --version` before installing. The npm `latest` tag can change, and the range above excludes some prereleases, including DSH `0.3.0-rc.5`. To reproduce the tested setup, use [DSH `0.4.0-alpha.2`](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.4.0-alpha.2). You can keep an existing compatible version.
+
 Recommended: install from `dsh web`.
 
 1. Run `dsh web` and open the plugin manager (Add plugin / 添加插件).

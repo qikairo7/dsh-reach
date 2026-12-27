@@ -1,6 +1,6 @@
 {
   "name": "@qikairo7/dsh-reach",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "Multi-provider web search and fetch for DeepSeek Harness: keep web_search and web_fetch, with key rotation, failover, and safe egress.",
   "keywords": [
     "deepseek-harness",
@@ -94,7 +94,7 @@
     "check:types": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "check:types:tests": "tsc -p tsconfig.tests.json --noEmit",
     "check:standards": "node scripts/check-standards.ts && node scripts/topology.ts --check && node scripts/verification.ts audit",
-    "check:tla": "node scripts/check-tla.ts && node scripts/check-review-model.ts && node scripts/check-adaptive.ts && node scripts/check-delivery.ts",
+    "check:tla": "node scripts/check-tla.ts && node scripts/check-review-model.ts && node scripts/check-adaptive.ts && node scripts/check-delivery.ts && node scripts/check-turn.ts",
     "check:coverage": "node scripts/check-coverage.ts",
     "check:comments": "node scripts/check-no-comments.ts",
     "check:readme": "node scripts/check-readme.ts && node scripts/config-reference.ts --check && node scripts/check-wiki.ts",
@@ -131,7 +131,8 @@
     "@deepseek-ai/dsh-web": "<0.4.0 || >=0.4.0-alpha.1"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": ">=3.18.1-rc.1 <4 || ~3.20.2-alpha.4"
+    "@deepseek-ai/schemastery": ">=3.18.1-rc.1 <4 || ~3.20.2-alpha.4",
+    "entities": "9.0.0"
   },
   "devDependencies": {
     "@ai-sdk/openai-compatible": "3.0.112",

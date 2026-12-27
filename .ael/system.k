@@ -25,6 +25,7 @@ ael.Component("core_runtime") {
         ref.invariant("quota_observation_order")
         ref.invariant("unofficial_endpoints_never_receive_keys")
         ref.invariant("cloud_fetch_private_isolation")
+        ref.invariant("turn_isolation")
     ]
 }
 

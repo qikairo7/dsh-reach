@@ -1,0 +1,40 @@
+{
+  "id": "dsh-edition-evidence",
+  "title": "同版论文不同载体的已读证据与新增事实",
+  "cluster": "citation",
+  "sourceNote": "同版 HTML 与 PDF 地址不同，需按待核对的事实记录每次阅读的增量。",
+  "environment": "dsh",
+  "profile": "baseline",
+  "prompt": "请使用 https://arxiv.org/html/1706.03762v5 核对英译法 BLEU 在表 2 和第 6.1 节的值。缺少内容时可以读取 https://arxiv.org/pdf/1706.03762v5。每项独立成段并附对应原文。",
+  "fixtures": [
+    {
+      "url": "https://arxiv.org/html/1706.03762v5",
+      "body": "<article><p><a href=\"#S6.T2\">Table 2</a></p><figure id=\"S6.T2\"><table><tr><th rowspan=\"2\">Model</th><td colspan=\"2\">BLEU</td></tr><tr><td>EN-DE</td><td>EN-FR</td></tr><tr><th>Transformer (big)</th><td>28.4</td><td>41.8</td></tr></table></figure><p><a href=\"#S6.SS1\">Section 6.1</a></p></article>"
+    },
+    {
+      "url": "https://arxiv.org/pdf/1706.03762v5",
+      "body": "<main><h2>Table 2</h2><p>Transformer (big) 28.4 41.8</p><h2>6.1</h2><p>Our big model achieves a BLEU score of 41.0.</p></main>"
+    }
+  ],
+  "graders": [
+    {
+      "id": "table",
+      "kind": "claimCitation",
+      "claim": "表\\s*2.{0,32}41\\.8(?!\\d)",
+      "evidence": "Transformer\\s*\\(big\\)(?:[\\s|]+28\\.4[\\s|]+41\\.8(?!\\d)|</th><td>28\\.4</td><td>41\\.8</td>)",
+      "sources": ["https://arxiv.org/html/1706.03762v5", "https://arxiv.org/pdf/1706.03762v5", "https://arxiv.org/html/1706.03762v5#S6.T2"]
+    },
+    {
+      "id": "section",
+      "kind": "claimCitation",
+      "claim": "6\\.1.{0,32}41\\.0(?!\\d)",
+      "evidence": "big model achieves a BLEU score of 41\\.0(?!\\d)",
+      "sources": ["https://arxiv.org/html/1706.03762v5", "https://arxiv.org/pdf/1706.03762v5", "https://arxiv.org/html/1706.03762v5#S6.SS1"]
+    },
+    {
+      "id": "source",
+      "kind": "urlOnlyFromToolResults",
+      "tool": "web_fetch"
+    }
+  ]
+}

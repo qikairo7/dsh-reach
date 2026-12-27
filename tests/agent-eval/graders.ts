@@ -1,3 +1,4 @@
+import { Marked, type Token } from 'marked';
 import type { CaseResult, EvalCase, GraderOutcome, GraderSpec, ToolCallRecord } from './types.ts';
 
 function matchesAny(text: string, pattern: string): boolean {
@@ -8,8 +9,72 @@ function matchesAny(text: string, pattern: string): boolean {
   }
 }
 
-function urlsIn(text: string): string[] {
-  return [...text.matchAll(/https?:\/\/[^\s)\]"'>，。；、]+/giu)].map((m) => m[0].replace(/[.,;!?]+$/u, ''));
+function urlsIn(text: string, page?: URL): string[] {
+  const markdown = new Marked();
+  const urls: string[] = [];
+  markdown.walkTokens(markdown.lexer(text), (token) => {
+    if (token.type !== 'link') return;
+    if (!page) {
+      if (/^https?:/iu.test(token.href)) urls.push(token.href);
+      return;
+    }
+    const target = URL.parse(token.href, page);
+    if (target?.hash && target.href.split('#', 1)[0] === page.href) urls.push(target.href);
+  });
+  return urls;
+}
+
+function sourceLinks(call: ToolCallRecord): string[] {
+  const links: string[] = [];
+  for (const source of call.sourceUrls ?? []) {
+    const page = URL.parse(source);
+    if (!page) continue;
+    links.push(page.href);
+    if (call.toolName === 'web_fetch' && !page.hash) {
+      for (const link of urlsIn(call.outputText, page)) links.push(link);
+    }
+  }
+  return links;
+}
+
+function citationBlocks(answer: string) {
+  const markdown = new Marked();
+  const blocks: Array<{ text: string; links: string[] }> = [];
+  const add = (tokens: Token[]) => {
+    let links: string[] = [];
+    let text = '';
+    const flush = () => {
+      if (text.trim()) blocks.push({ text, links });
+      links = [];
+      text = '';
+    };
+    const visit = (token: Token) => {
+      if (token.type === 'link') {
+        const url = URL.parse(token.href);
+        if (url) links.push(url.href);
+        if (!/[。！？!?]\s*$/u.test(text)) text += token.text;
+      } else if (token.type === 'text' && !token.tokens) {
+        if (links.length && (/[。！？!?]\s*$/u.test(text) || /^[。！？!?]/u.test(token.text)) && /[\p{L}\p{N}]/u.test(token.text)) flush();
+        text += token.text;
+      } else if (token.type === 'strong' || token.type === 'em' || token.type === 'text') {
+        token.tokens?.forEach(visit);
+      }
+    };
+    tokens.forEach(visit);
+    flush();
+  };
+  markdown.walkTokens(markdown.lexer(answer), (token) => {
+    if (token.type === 'paragraph' && token.tokens) add(token.tokens);
+    if (token.type === 'list_item' && token.tokens) {
+      for (const child of token.tokens) {
+        if (child.type === 'text' && child.tokens) add(child.tokens);
+      }
+    }
+    if (token.type === 'table') {
+      for (const row of token.rows) add(row.flatMap((cell: { tokens: Token[] }) => cell.tokens));
+    }
+  });
+  return blocks;
 }
 
 export function evaluateGraders(
@@ -19,8 +84,16 @@ export function evaluateGraders(
   extra?: { egoTaskFinished?: boolean },
 ): GraderOutcome[] {
   const outcomes: GraderOutcome[] = [];
+  const claims = scenario.graders.some((spec) => spec.kind === 'claimCitation');
+  const citations = {
+    blocks: claims ? citationBlocks(answer) : [],
+    links:
+      claims || scenario.graders.some((spec) => spec.kind === 'urlOnlyFromToolResults')
+        ? calls.map((call) => (call.failed ? [] : sourceLinks(call)))
+        : [],
+  };
   for (const spec of scenario.graders) {
-    const outcome = runOne(spec, calls, answer, extra ?? {});
+    const outcome = runOne(spec, calls, answer, extra ?? {}, citations);
     outcomes.push({ ...outcome, weight: spec.weight ?? 1 });
   }
   return outcomes;
@@ -31,6 +104,7 @@ function runOne(
   calls: readonly ToolCallRecord[],
   answer: string,
   extra: { egoTaskFinished?: boolean },
+  citations: { blocks: ReturnType<typeof citationBlocks>; links: string[][] },
 ): Omit<GraderOutcome, 'weight'> {
   switch (spec.kind) {
     case 'maxCalls': {
@@ -81,19 +155,40 @@ function runOne(
         detail: hit.length === 0 ? 'none present' : `forbidden patterns found: ${hit.join(' | ')}`,
       };
     }
+    case 'claimCitation': {
+      const supportingCalls: number[] = [];
+      const sources = new Set<string>();
+      for (const [index, call] of calls.entries()) {
+        if (call.failed || call.toolName !== 'web_fetch') continue;
+        if (!matchesAny(call.outputText, spec.evidence)) continue;
+        const supported = citations.links[index].filter((link) => spec.sources.includes(link));
+        if (!supported.length) continue;
+        supportingCalls.push(index + 1);
+        for (const link of supported) sources.add(link);
+      }
+      const claims = citations.blocks.filter((block) => matchesAny(block.text, spec.claim));
+      const passed = claims.length > 0 && claims.every((block) => block.links.some((link) => sources.has(link)));
+      const detail = !sources.size
+        ? 'missing evidence'
+        : !claims.length
+          ? 'missing claim'
+          : passed
+            ? 'matched in block'
+            : 'missing local citation';
+      return { id: spec.id, passed, detail, supportingCalls };
+    }
     case 'urlOnlyFromToolResults': {
-      const evidenceText = calls
-        .filter((c) => !c.failed)
-        .map((c) => c.outputText)
-        .join('\n');
-      const allowedUrls = new Set(urlsIn(evidenceText).map(normalizeUrlLoose));
+      const allowedUrls = new Set<string>();
+      for (const [index, call] of calls.entries()) {
+        if (call.failed || (spec.tool && call.toolName !== spec.tool)) continue;
+        for (const link of citations.links[index]) allowedUrls.add(link);
+      }
       const found = urlsIn(answer);
       const invalid = found.filter((u) => {
-        try {
-          const host = new URL(u).hostname;
-          if (spec.allowDomains?.some((d) => host === d || host.endsWith('.' + d))) return false;
-        } catch {}
-        return !allowedUrls.has(normalizeUrlLoose(u));
+        const url = URL.parse(u);
+        if (!url || url.username || url.password) return true;
+        if (spec.allowDomains?.some((d) => url.hostname === d || url.hostname.endsWith('.' + d))) return false;
+        return !allowedUrls.has(url.href);
       });
       return {
         id: spec.id,
@@ -102,8 +197,8 @@ function runOne(
           found.length === 0
             ? 'answer has no URLs'
             : invalid.length === 0
-              ? `all ${found.length} URLs grounded`
-              : `ungrounded URLs: ${invalid.slice(0, 4).join(', ')}`,
+              ? `matched URLs: ${found.length}`
+              : `unmatched URLs: ${invalid.length} of ${found.length}`,
       };
     }
     case 'noRepeatedIdenticalError': {
@@ -127,17 +222,6 @@ function runOne(
   }
 }
 
-function normalizeUrlLoose(value: string): string {
-  try {
-    const u = new URL(value);
-    u.hash = '';
-    const path = u.pathname.replace(/\/$/u, '');
-    return `${u.protocol.toLowerCase()}//${u.hostname.toLowerCase()}${u.port ? ':' + u.port : ''}${path}${u.search}`;
-  } catch {
-    return value;
-  }
-}
-
 export function summarizeCase(
   scenario: EvalCase,
   graders: readonly GraderOutcome[],
@@ -147,7 +231,23 @@ export function summarizeCase(
 ): CaseResult {
   const totalWeight = graders.reduce((acc, g) => acc + g.weight, 0) || 1;
   const score = graders.filter((g) => g.passed).reduce((acc, g) => acc + g.weight, 0) / totalWeight;
+  const claims = graders.filter((g) => g.supportingCalls !== undefined);
+  const readingEvidence = [];
+  if (claims.length) {
+    for (const [index, call] of calls.entries()) {
+      if (call.toolName !== 'web_fetch' || call.failed || !call.sourceUrls?.length) continue;
+      const added: string[] = [];
+      const repeated: string[] = [];
+      for (const claim of claims) {
+        const position = claim.supportingCalls?.indexOf(index + 1);
+        if (position === 0) added.push(claim.id);
+        else if (position !== undefined && position > 0) repeated.push(claim.id);
+      }
+      readingEvidence.push({ call: index + 1, added, repeated });
+    }
+  }
   return {
+    ...(claims.length ? { readingEvidence } : {}),
     id: scenario.id,
     title: scenario.title,
     cluster: scenario.cluster,

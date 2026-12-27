@@ -1,10 +1,11 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import { expect, test } from 'e2e';
 
@@ -22,19 +23,22 @@ function isPid(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
+const execFileAsync = promisify(execFile);
+
 async function alive(pid: number): Promise<boolean> {
-  const result = spawnSync(
+  const { stdout } = await execFileAsync(
     'powershell.exe',
     [
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      `[bool](Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue)`,
+      `$ErrorActionPreference='Stop'; [bool](Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop)`,
     ],
     { encoding: 'utf8', windowsHide: true, timeout: 15_000 },
   );
-  expect(result.status).toBe(0);
-  return result.stdout.trim() === 'True';
+  const output = stdout.trim();
+  if (output !== 'True' && output !== 'False') throw new Error('Windows CIM 进程查询返回无效结果');
+  return output === 'True';
 }
 
 async function waitGone(pid: number): Promise<void> {

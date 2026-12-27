@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync,
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { marked } from 'marked';
 import semver from 'semver';
 
 import { analyzeRange, hasFeature, hasUserVisible, parseStableTag, plannedPackageVersion } from './release-notes.ts';
@@ -34,6 +35,7 @@ const SCRIPT_PATH = 'scripts/publish-release.ts';
 const USAGE = [
   `usage: ${NODE_COMMAND} ${SCRIPT_PATH} tag <tag> <sha>`,
   `       ${NODE_COMMAND} ${SCRIPT_PATH} release <tag> <notes-file> <asset>...`,
+  `       ${NODE_COMMAND} ${SCRIPT_PATH} check-baseline`,
   `       ${NODE_COMMAND} ${SCRIPT_PATH} prepare-version <version>`,
   `       ${NODE_COMMAND} ${SCRIPT_PATH} plan <latest|tag|-> <sha> <schedule|workflow_dispatch|push> <publish:true|false> [verify_only:true|false]`,
   `       ${NODE_COMMAND} ${SCRIPT_PATH} preflight <prevTag|-> <sha> <version> <outputDir> <tarball>`,
@@ -481,6 +483,33 @@ function latestStableTag(cwd: string, sha: string, accept: (version: semver.SemV
 export function latestTag(cwd: string, sha: string): string {
   assertCompleteHistory(cwd);
   return latestStableTag(cwd, sha, () => true);
+}
+
+export function assertPublishedVersionSync(cwd: string, tag: string): void {
+  const parsed = parseStableTag(tag);
+  if (parsed === null) throw new Error(`已发布标签不是合法稳定版本：${tag}`);
+  const version = parsed.version;
+  const manifest = readPackageManifest(cwd);
+  if (manifest.version !== version) throw new Error(`${tag} 的 package.json version ${manifest.version} 与正式标签 ${tag} 不一致`);
+  let changelog: string;
+  try {
+    changelog = readFileSync(join(cwd, 'CHANGELOG.md'), 'utf8');
+  } catch (error) {
+    throw new Error(`无法读取 CHANGELOG.md：${errorMessage(error)}`);
+  }
+  const stableHeading = marked
+    .lexer(changelog)
+    .find((token) => token.type === 'heading' && token.depth === 2 && parseStableTag(token.text.split(/\s+/u)[0]) !== null);
+  if (stableHeading?.type !== 'heading') throw new Error(`${tag} 的 CHANGELOG.md 缺少首个稳定版本标题`);
+  const headingVersion = stableHeading.text.split(/\s+/u)[0]?.slice(1) ?? '';
+  if (headingVersion !== version) throw new Error(`${tag} 的 CHANGELOG.md 首个稳定标题为 ${stableHeading.text}，与正式标签 ${tag} 不一致`);
+}
+
+export function checkPublishedVersionBaseline(cwd: string): string {
+  const tag = latestTag(cwd, 'HEAD');
+  if (tag === '-') throw new Error('没有从 HEAD 可达的稳定版本标签，无法核对正式清单、标签与 CHANGELOG.md');
+  assertPublishedVersionSync(cwd, tag);
+  return tag;
 }
 
 export function assertPackageVersionWithinBounds(
@@ -1339,6 +1368,11 @@ async function main(argv: readonly string[]): Promise<void> {
     const [tag, notesFile, ...assets] = rest;
     if (tag === undefined || notesFile === undefined) throw new Error(USAGE);
     upsertRelease(tag, notesFile, assets);
+    return;
+  }
+  if (mode === 'check-baseline' && rest.length === 0) {
+    const tag = checkPublishedVersionBaseline(process.cwd());
+    console.log(`正式版本基线一致：${tag}`);
     return;
   }
   if (mode === 'prepare-version' && rest.length === 1 && rest[0] !== undefined) {

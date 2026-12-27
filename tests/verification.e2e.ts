@@ -26,6 +26,18 @@ function run(cwd: string, mode: string, env: Record<string, string>) {
 }
 
 test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] }, () => {
+  test('区分版本核对与进程基线，并记录轮次隔离模型', () => {
+    const result = run(process.cwd(), 'report', {
+      GITHUB_JOB: 'check',
+      CHECK_RESULTS: 'versionBaseline=success baseline=success models=success',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const { checks } = JSON.parse(result.stdout.slice('verification-v1 '.length));
+    expect(checks[0].scope).toContain('工作树清单与 CHANGELOG');
+    expect(checks[1].scope).toContain('进程身份');
+    expect(checks[2].scope).toContain('轮次隔离');
+  });
+
   test('脱敏带引号的路径后，JSON 和逐行事件仍能复核原有用例', () => {
     const root = mkdtempSync(join(tmpdir(), 'redaction-'));
     try {

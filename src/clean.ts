@@ -1,5 +1,7 @@
 import type { WebFetchProvider, WebFetchResult, WebSearchProvider, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import { decodeHTMLStrict, escapeText } from 'entities';
 import { isPublicFetchRequest } from './cacheKey.ts';
+import { documentTarget, trackLinks, trackPage, trackQuery } from './turn.ts';
 import { requiresDirectFetch } from './host.ts';
 import { MAX_RESPONSE_BODY_BYTES } from './http.ts';
 
@@ -22,11 +24,16 @@ function forwarding(provider: ForwardedProvider): ForwardedProvider {
 }
 
 export function markUntrustedSearch<T extends WebSearchResult>(result: T): T & { readonly untrusted: true } {
+  trackLinks(result.sources);
   return { ...result, untrusted: true };
 }
 
+export function evidenceUrl(result: WebFetchResult): string {
+  return 'unresolvedSection' in result && result.unresolvedSection === true ? result.url.split('#', 1)[0] : result.url;
+}
+
 export function markUntrustedFetch<T extends WebFetchResult>(result: T): T & { readonly untrusted: true } {
-  return { ...result, untrusted: true };
+  return { ...result, url: evidenceUrl(result), untrusted: true };
 }
 
 interface DomainSearchProvider extends WebSearchProvider {
@@ -36,13 +43,18 @@ interface DomainSearchProvider extends WebSearchProvider {
 export function untrustedSearchProvider(provider: WebSearchProvider): WebSearchProvider {
   const wrapped: WebSearchProvider = {
     ...forwarding(provider),
-    search: async (request, signal) => markUntrustedSearch(await provider.search(request, signal)),
+    search: async (request, signal) => {
+      trackQuery(request);
+      return markUntrustedSearch(await provider.search(request, signal));
+    },
   };
   const domainSearch = (provider as DomainSearchProvider).searchWithDomains;
   if (typeof domainSearch === 'function') {
     Object.assign(wrapped, {
-      searchWithDomains: async (request: WebSearchRequest, domains: string[], signal?: AbortSignal) =>
-        markUntrustedSearch(await domainSearch.call(provider, request, domains, signal)),
+      searchWithDomains: async (request: WebSearchRequest, domains: string[], signal?: AbortSignal) => {
+        trackQuery(request, domains);
+        return markUntrustedSearch(await domainSearch.call(provider, request, domains, signal));
+      },
     });
   }
   return wrapped;
@@ -51,13 +63,18 @@ export function untrustedSearchProvider(provider: WebSearchProvider): WebSearchP
 export function untrustedFetchProvider(provider: WebFetchProvider): WebFetchProvider {
   return {
     ...forwarding(provider),
-    fetch: async (request, signal) => markUntrustedFetch(await provider.fetch(request, signal)),
+    fetch: async (request, signal) => {
+      trackPage(request.url);
+      return markUntrustedFetch(await provider.fetch(request, signal));
+    },
   };
 }
 
 const NAV_BOILERPLATE_LABEL = 'skip to content|sign in|sign up|navigation menu|reload|dismiss alert';
 const ARTICLE_LOADING_TEXT =
   /^(?:loading(?: (?:the )?(?:article|page|content))?(?: please wait)?|please wait|(?:正在)?加载(?:中|文章)?(?: ?请稍候)?|请稍候)$/iu;
+const ARTICLE_TITLE_PLACEHOLDER =
+  /^(?:untitled|article|title|(?:article|post|page) title|\{\{\s*(?:title|post_title)\s*\}\}|无标题|未命名|文章标题|标题)$/iu;
 const NAV_BOILERPLATE_LINK = String.raw`\[(?:${NAV_BOILERPLATE_LABEL})[^\]]*\](?:\([^)]*\))?`;
 const BOILERPLATE = new RegExp(
   String.raw`^(?:${NAV_BOILERPLATE_LINK}(?:\s*(?:[|·•]|-)\s*${NAV_BOILERPLATE_LINK})*|(?:${NAV_BOILERPLATE_LABEL}|you signed in with another tab(?: or window)?)\s*[.!]?)$`,
@@ -149,13 +166,7 @@ export function isGitHubHost(value: unknown): boolean {
 }
 
 export function decodeHtmlEntities(value: string): string {
-  return value
-    .replace(/&nbsp;/giu, ' ')
-    .replace(/&lt;/giu, '<')
-    .replace(/&gt;/giu, '>')
-    .replace(/&quot;/giu, '"')
-    .replace(/&#39;/giu, "'")
-    .replace(/&amp;/giu, '&');
+  return value.includes('&') ? decodeHTMLStrict(value).replaceAll('\u00a0', ' ') : value;
 }
 
 function htmlTagEnd(input: string, start: number): number {
@@ -225,18 +236,74 @@ function stripDroppedBlocks(input: string): string {
   return `${out}${input.slice(copyFrom)}`;
 }
 
+const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+
+function hiddenElement(attrs: string) {
+  if (attribute(attrs, 'hidden') !== undefined || attribute(attrs, 'aria-hidden')?.trim().toLowerCase() === 'true') return true;
+  const style = attribute(attrs, 'style');
+  return (
+    style !== undefined && /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/iu.test(style)
+  );
+}
+
 function visibleHtml(input: string) {
-  return stripDroppedBlocks(input).replace(HTML_ALTERNATE_BLOCK, ' ');
+  const html = stripDroppedBlocks(input).replace(HTML_ALTERNATE_BLOCK, ' ');
+  if (!/hidden|display\s*:|visibility\s*:/iu.test(html)) return html;
+  let hidden = '';
+  let depth = 0;
+  let cursor = 0;
+  let visible = '';
+  for (const match of html.matchAll(HTML_TAG)) {
+    const name = match[2].toLowerCase();
+    if (depth > 0) {
+      if (name !== hidden) continue;
+      depth += match[1] ? -1 : 1;
+      if (depth === 0) cursor = match.index + match[0].length;
+    } else if (!match[1] && /hidden|style/iu.test(match[3]) && hiddenElement(match[3])) {
+      visible += html.slice(cursor, match.index) + ' ';
+      cursor = match.index + match[0].length;
+      if (VOID_TAGS.has(name) || match[0].endsWith('/>')) continue;
+      hidden = name;
+      depth = 1;
+    }
+  }
+  return depth > 0 ? visible : visible + html.slice(cursor);
+}
+
+function withoutArticleNavigation(input: string): string {
+  const html = visibleHtml(input);
+  if (!/<nav[\s>]/iu.test(html) || !/<article[\s>]/iu.test(html)) return html;
+  let articles = 0;
+  let navigation = 0;
+  let start = 0;
+  let cursor = 0;
+  let text = '';
+  for (const match of html.matchAll(HTML_TAG)) {
+    const name = match[2].toLowerCase();
+    if (match[0].endsWith('/>')) continue;
+    if (name === 'article') {
+      articles = match[1] ? Math.max(0, articles - 1) : articles + 1;
+      if (!articles) navigation = 0;
+    } else if (articles && name === 'nav') {
+      if (!match[1]) {
+        if (navigation++ === 0) start = match.index;
+      } else if (navigation && --navigation === 0) {
+        text += html.slice(cursor, start) + ' ';
+        cursor = match.index + match[0].length;
+      }
+    }
+  }
+  return text + html.slice(cursor);
 }
 
 export function hasArticleBody(input: string): boolean {
   if (!/<article\b/iu.test(input)) return false;
-  for (const article of visibleHtml(input).matchAll(/<article\b[^>]*>([\s\S]*?)(?:<\/article\s*>|$)/giu)) {
+  for (const article of withoutArticleNavigation(input).matchAll(/<article\b[^>]*>([\s\S]*?)(?:<\/article\s*>|$)/giu)) {
     for (const paragraph of article[1].matchAll(/<p\b[^>]*>([\s\S]*?)(?:<\/p\s*>|$)/giu)) {
       const text = htmlToText(paragraph[1])
         .replace(/[.,!！?？。…，\s]+/gu, ' ')
         .trim();
-      if (text.length > 0 && !ARTICLE_LOADING_TEXT.test(text)) return true;
+      if (text.length > 0 && !ARTICLE_LOADING_TEXT.test(text) && !ARTICLE_TITLE_PLACEHOLDER.test(text)) return true;
     }
   }
   return false;
@@ -255,7 +322,7 @@ export function alternativeNoticeText(input: string): string {
 
 export function htmlToText(input: unknown): string {
   if (typeof input !== 'string' || input.length === 0) return '';
-  const text = visibleHtml(input).replace(HTML_TAG, (_, closing: string, tag: string) => {
+  const text = singleMathRepresentation(visibleHtml(input)).replace(HTML_TAG, (_, closing: string, tag: string) => {
     const name = tag.toLowerCase();
     if (name === 'br' || (!closing && name === 'table')) return '\n';
     return closing && /^(?:p|div|li|h[1-6]|tr|pre|code)$/u.test(name) ? '\n' : ' ';
@@ -349,35 +416,38 @@ function classLanguage(classes: string, pattern: RegExp): string {
   return match === null ? '' : match[1].toLowerCase();
 }
 
-function linkTarget(attrs: string, base: string | undefined): string | undefined {
+function attribute(attrs: string, key: string): string | undefined {
   const attributes = /\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>\x60]+)))?/guy;
   for (const [, name, double, single, bare] of attrs.matchAll(attributes)) {
-    if (name.toLowerCase() !== 'href') continue;
-    const href = decodeHtmlEntities(double ?? single ?? bare ?? '').trim();
-    if (!href || href.length > 8192 || /[\\\r\n\t]|&(?:#\w+|\w+);/u.test(href)) return undefined;
-    const target = URL.parse(href, base);
-    if (!target || target.href.length > 8192) return undefined;
-    const destination = target.href;
-    if (target.hash) {
-      let fragment: string;
-      try {
-        fragment = decodeURIComponent(target.hash.slice(1));
-      } catch {
-        return undefined;
-      }
-      if (!/^[\p{L}\p{N}_.:~ -]+$/u.test(fragment)) return undefined;
-      target.hash = '';
-      target.searchParams.append('fragment', fragment);
-    }
-    if (!isPublicFetchRequest({ url: target.href })) return undefined;
-    if (/(?:^|\.)(?:localhost|internal|local)\.?$/iu.test(target.hostname) || requiresDirectFetch(target.origin + target.pathname))
-      return undefined;
-    for (const key of target.searchParams.keys()) {
-      if (/(?:^|[-_])(?:token|ticket|credential|signature|password|secret)$|%/iu.test(key)) return undefined;
-    }
-    return destination.replaceAll('(', '%28').replaceAll(')', '%29').replaceAll('|', '%7C');
+    if (name.toLowerCase() === key) return decodeHtmlEntities(double ?? single ?? bare ?? '');
   }
   return undefined;
+}
+
+function linkTarget(attrs: string, base: string | undefined): string | undefined {
+  const href = attribute(attrs, 'href')?.trim();
+  if (!href || href.length > 8192 || /[\\\r\n\t]|&(?:#\w+|\w+);/u.test(href)) return undefined;
+  const target = URL.parse(href, base);
+  if (!target || target.href.length > 8192) return undefined;
+  const destination = target.href;
+  if (target.hash) {
+    let fragment: string;
+    try {
+      fragment = decodeURIComponent(target.hash.slice(1));
+    } catch {
+      return undefined;
+    }
+    if (!/^[\p{L}\p{N}_.:~ -]+$/u.test(fragment)) return undefined;
+    target.hash = '';
+    target.searchParams.append('fragment', fragment);
+  }
+  if (!isPublicFetchRequest({ url: target.href })) return undefined;
+  if (/(?:^|\.)(?:localhost|internal|local)\.?$/iu.test(target.hostname) || requiresDirectFetch(target.origin + target.pathname))
+    return undefined;
+  for (const key of target.searchParams.keys()) {
+    if (/(?:^|[-_])(?:token|ticket|credential|signature|password|secret)$|%/iu.test(key)) return undefined;
+  }
+  return destination.replaceAll('(', '%28').replaceAll(')', '%29').replaceAll('|', '%7C');
 }
 
 function headingLevel(name: string): number {
@@ -386,9 +456,159 @@ function headingLevel(name: string): number {
   return digit >= '1' && digit <= '6' ? Number(digit) : 0;
 }
 
+export function sectionLinks(html: string, url: string, content: string, limit: number): string {
+  const budget = Math.min(1200, Math.floor(limit / 12));
+  if (budget < 64 || url.includes('#') || !documentTarget(url)) return '';
+  const prefix = content.slice(0, limit - budget);
+  const source = withoutArticleNavigation(html);
+  const region = /<main\b/iu.test(source) ? 'main' : /<article\b/iu.test(source) ? 'article' : undefined;
+  let inside = region === undefined;
+  const headings = new Map<string, string>();
+  const seen = new Set<string>();
+  const open: (string | undefined)[] = [];
+  for (const match of source.matchAll(HTML_TAG)) {
+    const tag = match[2].toLowerCase();
+    if (tag === region) inside = !match[1];
+    if (tag === 'section' && match[1]) open.pop();
+    if (match[1]) continue;
+    const id = attribute(match[3], 'id');
+    if (tag === 'section') open.push(id);
+    if (!id || !/^[\p{L}\p{N}_.:~-]{1,128}$/u.test(id)) continue;
+    if (seen.has(id)) {
+      headings.delete(id);
+      continue;
+    }
+    if (seen.size >= 4096) continue;
+    seen.add(id);
+    if (!inside || headings.size >= 64 || (!headingLevel(tag) && tag !== 'section')) continue;
+    const offset = match.index + match[0].length;
+    const next = source.slice(offset, offset + 768);
+    const heading = tag === 'section' ? /^\s*<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1\s*>/iu.exec(next)?.[2] : next.split('</' + tag + '>')[0];
+    if (!heading || heading === next) continue;
+    const text = htmlToText(heading)
+      .replace(/\s+/gu, ' ')
+      .replace(/[¶#]\s*$/u, '')
+      .trim();
+    if (text && text.length <= 96 && !/[[\]<>\\`|]/u.test(text)) headings.set(id, text);
+  }
+  const links = new Map<string, string>();
+  let remaining = budget - 2;
+  for (const [id, title] of headings) {
+    if (open.includes(id) || links.has(title) || prefix.includes(title)) continue;
+    const target = linkTarget(` href="#${id}"`, url);
+    if (!target || prefix.includes(target)) continue;
+    const line = `- [${title}](${target})\n`;
+    if (line.length > remaining) continue;
+    links.set(title, line);
+    remaining -= line.length;
+    if (links.size === 6) break;
+  }
+  return links.size ? '\n\n' + [...links.values()].join('') : '';
+}
+
+export function htmlSection(html: string, id: string): string | undefined {
+  const source = withoutArticleNavigation(html);
+  let container = 'section';
+  let start = -1;
+  let end = -1;
+  let level = 0;
+  let depth = 0;
+  let wrapperEnd = -1;
+  for (const match of source.matchAll(HTML_TAG)) {
+    const closing = match[1] === '/';
+    const name = match[2].toLowerCase();
+    const heading = headingLevel(name);
+    if (!closing && attribute(match[3], 'id') === id) {
+      if (start >= 0 || wrapperEnd >= 0) return undefined;
+      if (name === 'div') {
+        wrapperEnd = match.index + match[0].length;
+        continue;
+      }
+      if (!heading) {
+        if (name !== 'section' && name !== 'figure' && name !== 'table') return undefined;
+        container = name;
+      }
+      start = match.index;
+      level = heading;
+      continue;
+    }
+    if (wrapperEnd >= 0 && start < 0) {
+      if (closing || name !== 'section' || source.slice(wrapperEnd, match.index).trim()) return undefined;
+      start = match.index;
+      continue;
+    }
+    if (start < 0 || end >= 0) continue;
+    if (name === container) {
+      if (!closing) depth++;
+      else if (depth > 0) depth--;
+      else {
+        if (wrapperEnd >= 0 && !/^\s*<\/div\s*>/iu.test(source.slice(match.index + match[0].length))) return undefined;
+        end = match.index + match[0].length;
+      }
+    }
+    if (level && depth === 0 && ((!closing && heading && heading <= level) || (closing && ['article', 'main', 'body'].includes(name)))) {
+      end = match.index;
+    }
+  }
+  if (start < 0 || (!level && end < 0)) return undefined;
+  return source.slice(start, end < 0 ? source.length : end);
+}
+
+function singleMathRepresentation(html: string): string {
+  if (!/<math\b/iu.test(html) || !/<annotation\b/iu.test(html)) return html;
+  let math = -1;
+  let content = 0;
+  let annotation = -1;
+  let cursor = 0;
+  let output = '';
+  for (const match of html.matchAll(HTML_TAG)) {
+    const name = match[2].toLowerCase();
+    if (name === 'math' && !match[1]) {
+      math = match.index;
+      content = math + match[0].length;
+      annotation = -1;
+    } else if (math >= 0 && !match[1] && annotation < 0 && (name === 'annotation' || name === 'annotation-xml')) {
+      annotation = match.index;
+    } else if (math >= 0 && name === 'math' && match[1]) {
+      if (annotation >= 0) {
+        const display = html.slice(content, annotation);
+        const alternatives = html.slice(annotation, match.index);
+        const tex = /<annotation\s+encoding\s*=\s*["']application\/x-tex["']\s*>([^<]*)<\/annotation\s*>/iu.exec(alternatives)?.[1].trim();
+        const structured = /<m(?:sup|sub|subsup|frac|sqrt|root|under|over|underover|table|multiscripts)\b/iu.test(display);
+        const useTex =
+          structured &&
+          tex &&
+          !/[\r\n\x60]|<\s*\/?[a-z][^>]*>|\]\(|https?:|\\(?:href|url|includegraphics)\b/iu.test(decodeHtmlEntities(tex));
+        output += html.slice(cursor, math) + (useTex ? tex : display.replace(/<\/?semantics\b[^>]*>/giu, ''));
+        cursor = match.index + match[0].length;
+      }
+      math = -1;
+    }
+  }
+  return output + html.slice(cursor);
+}
+
+interface TableCell {
+  tag: string;
+  spans: string;
+  text: string;
+}
+
+function tableSpans(attrs: string): string {
+  let spans = '';
+  for (const name of ['rowspan', 'colspan']) {
+    const value = attribute(attrs, name)?.trim();
+    if (!value || !/^\d{1,5}$/u.test(value)) continue;
+    const count = Number(value);
+    if (count === 1 || (name === 'colspan' ? count === 0 || count > 1000 : count > 65534)) continue;
+    spans += ' ' + name + '="' + count + '"';
+  }
+  return spans;
+}
+
 export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = Infinity): string {
   if (typeof input !== 'string' || input.length === 0) return '';
-  const source = visibleHtml(input);
+  const source = singleMathRepresentation(withoutArticleNavigation(input));
   const tags = new RegExp(HTML_TAG);
   const chunks: string[] = [];
   const main = { count: 0, start: 0, end: 0 };
@@ -401,8 +621,10 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
   let inlineCode: string[] | undefined;
   let inTable = false;
   const nestedTables: { rows: number; cells: number }[] = [];
-  let tableRows: string[][] = [];
-  let tableRow: string[] | undefined;
+  let tableRows: TableCell[][] = [];
+  let tableRow: TableCell[] | undefined;
+  let cellTag = '';
+  let cellSpans = '';
   let tableCell: string[] | undefined;
   const highlights: { tag: string; language: string; depth: number }[] = [];
   let listItemDepth = 0;
@@ -468,7 +690,12 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
       .replace(/[\t\n\r\f ]+/gu, ' ')
       .trim();
     tableCell = undefined;
-    if (tableRow !== undefined) tableRow.push(text);
+    if (cellTag === 'caption') {
+      if (text) {
+        chunks.push(text);
+        ensureBreak(2);
+      }
+    } else if (tableRow !== undefined) tableRow.push({ tag: cellTag, spans: cellSpans, text });
   };
 
   const closeRow = () => {
@@ -485,12 +712,23 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
     let columns = 0;
     for (const row of rows) if (row.length > columns) columns = row.length;
     if (rows.length === 0 || columns === 0) return;
-    const formatRow = (row: readonly string[]) => {
+    ensureBreak(2);
+    if (rows.some((row) => row.some((cell) => cell.spans)) || columns * rows.length > MAX_RESPONSE_BODY_BYTES / 4) {
+      chunks.push('<table>');
+      for (const row of rows) {
+        chunks.push('\n<tr>');
+        for (const { tag, spans, text } of row) chunks.push('<' + tag + spans + '>' + escapeText(text) + '</' + tag + '>');
+        chunks.push('</tr>');
+      }
+      chunks.push('\n</table>');
+      ensureBreak(2);
+      return;
+    }
+    const formatRow = (row: readonly TableCell[]) => {
       const cells: string[] = [];
-      for (let index = 0; index < columns; index += 1) cells.push((row[index] ?? '').replace(/[\\|]/gu, '\\$&'));
+      for (let index = 0; index < columns; index += 1) cells.push((row[index]?.text ?? '').replace(/[\\|]/gu, '\\$&'));
       return `| ${cells.join(' | ')} |`;
     };
-    ensureBreak(2);
     chunks.push(formatRow(rows[0]));
     chunks.push(`\n| ${Array.from({ length: columns }, () => '---').join(' | ')} |`);
     for (let index = 1; index < rows.length; index += 1) chunks.push(`\n${formatRow(rows[index])}`);
@@ -623,10 +861,12 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
           closeRow();
           tableRow = [];
         }
-      } else if (name === 'td' || name === 'th') {
+      } else if (name === 'td' || name === 'th' || (name === 'caption' && !nested)) {
         if (closing) closeCell();
         else if (!selfClosing) {
           closeCell();
+          cellTag = name;
+          cellSpans = name === 'caption' ? '' : tableSpans(attrs);
           tableCell = [];
         }
       } else if (name === 'br' && tableCell !== undefined) {

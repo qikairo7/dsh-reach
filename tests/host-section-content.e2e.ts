@@ -1,0 +1,320 @@
+import { Context } from '@deepseek-ai/cordis';
+import { expect, test } from 'e2e';
+import { registerTurns } from '../src/turn.ts';
+import { DEFAULT_SETTINGS } from '../src/settings.ts';
+import { HttpFetchProvider } from '../src/providers/http.ts';
+
+const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }] as const;
+
+const sectionBody =
+  '<h2>Booking</h2><p>Choose a seat. <a href="/booking/seating">Seating guide</a></p>' +
+  '<section id="booking-details"><h3>Details</h3><p>Doors open at noon.</p></section>' +
+  '<p>Bring your ticket. <a href="#booking-details">Details</a></p></section>';
+const sectionMarkup = '<section id="booking">' + sectionBody;
+const sectionMarkdown =
+  '## Booking\n\nChoose a seat. [Seating guide](https://example.org/booking/seating)\n\n' +
+  '### Details\n\nDoors open at noon.\n\nBring your ticket. [Details](https://example.org/guide#booking-details)';
+const detailsMarkdown = '### Details\n\nDoors open at noon.';
+
+function normalizedMarkdown(content: string) {
+  return content.replace(/\s+/gu, ' ').trim();
+}
+
+function fetchScenario(body: string, maxFetchChars: number = DEFAULT_SETTINGS.maxFetchChars, headers: Record<string, string> = {}) {
+  const calls: string[] = [];
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    fetchOrder: [...DEFAULT_SETTINGS.fetchOrder],
+    cleanFetchOrder: [...DEFAULT_SETTINGS.cleanFetchOrder],
+    maxFetchChars,
+  };
+  const fetcher = new HttpFetchProvider({
+    settings: () => settings,
+    lookup: publicLookup,
+    fetch: async (url) => {
+      calls.push(String(url));
+      return new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8', ...headers } });
+    },
+  });
+  return { fetcher, calls };
+}
+
+function sectionScenario(markup = sectionMarkup, prefix = '', suffix = '') {
+  const html =
+    `${prefix}<main><h1>Archive</h1>${markup}` + '<section id="tickets"><h2>Tickets</h2><p>Ticket sales.</p></section></main>' + suffix;
+  return fetchScenario(html);
+}
+
+async function expectRejectedCode(run: () => Promise<unknown>, code: string) {
+  let caught: unknown;
+  try {
+    await run();
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toMatchObject({ name: 'WebError', code });
+}
+
+test.describe('章节锚点公开入口回归', { platforms: ['node'], tags: ['logic', 'host-section-content', 'smoke'] }, () => {
+  test('长文保留可继续阅读的真实版本与锚点，排除重复、隐藏和不安全的定位', async () => {
+    const html =
+      '<main><h2 id="start">Overview</h2><p>' +
+      'Introduction. '.repeat(600) +
+      '</p>' +
+      '<section id="S6.SS1"><h3>Results</h3><p>Version five.</p></section>' +
+      '<h2 id="appendix">Appendix</h2><p>Details.</p>' +
+      '<h2 hidden id="old">Withdrawn</h2><h2 id="copy">Duplicate</h2><div id="copy"></div>' +
+      '<h2 id="route/path">Route</h2><h2 id="sk_abcdefghijklmnopqrstuvwxyz">Secret</h2><section id="bad"><h3>Incomplete</h3></main>';
+    const { fetcher, calls } = fetchScenario(html, 4000);
+    const url = 'https://example.org/paper/v5';
+    const result = await fetcher.fetch({ url });
+    expect(result.truncated).toBe(true);
+    expect(result.body.content.length).toBeLessThanOrEqual(4000);
+    expect(result.body.content).toContain('[Results](https://example.org/paper/v5#S6.SS1)');
+    expect(result.body.content).toContain('[Appendix](https://example.org/paper/v5#appendix)');
+    expect(result.body.content).not.toMatch(/#start|Withdrawn|Duplicate|Secret|Route|Version five|Incomplete/u);
+    const part = await fetcher.fetch({ url: url + '#S6.SS1' });
+    expect(part.body.content).toContain('Version five.');
+    expect(part.body.content).not.toContain('Appendix');
+    const privatePage = await fetcher.fetch({ url: url + '?token=fixture' });
+    expect(privatePage.body.content).not.toContain('fixture');
+    expect(calls.length).toBe(3);
+  });
+
+  test('大型规范中的数千个段落标识不抹去章节入口，末尾重复的标识仍然排除', async () => {
+    const html =
+      '<h2 id="modal-title">Dialog</h2><main><p>' +
+      'Introduction. '.repeat(600) +
+      '</p>' +
+      '<section id="section-4"><h2>Identifiers</h2><p>Identifiers in HTTP.</p></section>' +
+      '<section id="section-5"><h2>Fields</h2><p>HTTP fields.</p></section>' +
+      Array.from({ length: 5346 }, (_, i) => `<p id="paragraph-${i}">Body.</p>`).join('') +
+      '<div id="section-5"></div></main>';
+    const { fetcher } = fetchScenario(html, 8000);
+    const page = await fetcher.fetch({ url: 'https://example.org/rfc' });
+    expect(page.body.content).toContain('[Identifiers](https://example.org/rfc#section-4)');
+    expect(page.body.content).not.toContain('#modal-title');
+    expect(page.body.content).not.toContain('#section-5');
+  });
+
+  test('同轮读图和原表复用一次下载，重复和残缺的图表锚点不冒充局部证据', async () => {
+    const base = 'https://example.org/paper';
+    const body =
+      '<article><p>Outside</p><figure id="figure"><figcaption>Figure title</figcaption>' +
+      '<table id="data"><caption>Scores</caption><tr><th>BLEU</th></tr><tr><td>41.8</td></tr></table></figure></article>';
+    const { fetcher, calls } = fetchScenario(body);
+    const bus = new Context();
+    registerTurns(bus);
+    const session = {};
+    bus.emit('session/event' as never, session as never, { type: 'turn/start', data: { turn: 1 } } as never);
+    const read = (url: string) =>
+      bus.waterfall(
+        'tools/execute' as never,
+        { name: 'web_fetch', agent: { session } } as never,
+        (() => fetcher.fetch({ url })) as never,
+      ) as ReturnType<typeof fetcher.fetch>;
+    await read(base);
+    const figure = await read(base + '#figure');
+    const table = await read(base + '#data');
+    expect(figure.body.content).toContain('Figure title');
+    expect(figure.body.content).not.toContain('Outside');
+    expect(table.body.content).not.toMatch(/Figure title|Outside/u);
+    expect(table.body.content).toContain('Scores');
+    expect(table.body.content).toContain('41.8');
+    expect(calls).toHaveLength(1);
+    bus.emit('session/disposed' as never, session as never);
+    for (const broken of [body + '<div id="figure"></div>', body.replace('</figure>', '')]) {
+      const result = await fetchScenario(broken).fetcher.fetch({ url: base + '#figure' });
+      expect(result.body.content).toContain('Outside');
+      expect(result).toMatchObject({ unresolvedSection: true });
+    }
+  });
+
+  test('整页被截断后可以定位后文并复用同轮原文，换轮、禁存或版本变化时重新抓取', async () => {
+    const html = '<main><p>' + 'Introduction. '.repeat(100) + '</p>' + sectionMarkup + '</main>';
+    const base = 'https://example.org/v5/guide';
+    const policies: Record<string, string>[] = [
+      {},
+      { 'cache-control': 'no-store' },
+      { 'set-cookie': 'test=1' },
+      { 'cache-control': 'max-age=0' },
+    ];
+    for (const headers of policies) {
+      const { fetcher, calls } = fetchScenario(html, 512, headers);
+      const bus = new Context();
+      registerTurns(bus);
+      const session = {};
+      const start = (turn: number) => bus.emit('session/event' as never, session as never, { type: 'turn/start', data: { turn } } as never);
+      const read = (url: string) =>
+        bus.waterfall(
+          'tools/execute' as never,
+          { name: 'web_fetch', agent: { session } } as never,
+          (() => fetcher.fetch({ url })) as never,
+        ) as ReturnType<typeof fetcher.fetch>;
+      start(1);
+      const page = await read(base);
+      expect(page.truncated).toBe(true);
+      expect(page.body.content).not.toContain('Doors open at noon.');
+      const details = await read(base + '#booking-details');
+      expect(details.url).toBe(base + '#booking-details');
+      expect(normalizedMarkdown(details.body.content)).toBe(normalizedMarkdown(detailsMarkdown));
+      expect(calls.length).toBe(Object.keys(headers).length ? 2 : 1);
+      const count = calls.length;
+      await read('https://example.org/v1/guide#booking-details');
+      expect(calls.length).toBe(count + 1);
+      start(2);
+      await read('https://example.org/v1/guide#booking');
+      expect(calls.length).toBe(count + 2);
+      bus.emit('session/disposed' as never, session as never);
+    }
+  });
+
+  test('请求 section 或 h2 的精确锚点时返回该部分和子节的 Markdown，保留安全链接及页内锚点', async () => {
+    const sectionUrl = 'https://example.org/guide#booking';
+    const section = sectionScenario();
+    const sectionResult = await section.fetcher.fetch({ url: sectionUrl });
+    expect(section.calls).toHaveLength(1);
+    expect(sectionResult.url).toBe(sectionUrl);
+    expect(sectionResult.body.kind).toBe('text');
+    expect(normalizedMarkdown(sectionResult.body.content)).toBe(normalizedMarkdown(sectionMarkdown));
+    expect(sectionResult.body.content).toContain('[Seating guide](https://example.org/booking/seating)');
+    expect(sectionResult.body.content).toContain('[Details](https://example.org/guide#booking-details)');
+    expect(sectionResult.truncated).toBe(false);
+
+    const detailsUrl = 'https://example.org/guide#booking%2Ddetails';
+    const details = sectionScenario();
+    const detailsResult = await details.fetcher.fetch({ url: detailsUrl });
+    expect(details.calls).toHaveLength(1);
+    expect(detailsResult.url).toBe(detailsUrl);
+    expect(detailsResult.body.kind).toBe('text');
+    expect(normalizedMarkdown(detailsResult.body.content)).toBe(normalizedMarkdown(detailsMarkdown));
+    expect(detailsResult.truncated).toBe(false);
+
+    const h2Markup = sectionMarkup.replace('<section id="booking"><h2>', '<section><h2 id="booking">');
+    const h2 = await sectionScenario(h2Markup).fetcher.fetch({ url: 'https://example.org/guide#booking' });
+    expect(h2.url).toBe('https://example.org/guide#booking');
+    expect(normalizedMarkdown(h2.body.content)).toBe(normalizedMarkdown(sectionMarkdown));
+  });
+
+  test('按原文交叉引用中的 div 锚点读取唯一直接子章节，保留链接和子节', async () => {
+    const { fetcher, calls } = sectionScenario('<div id="status.410">\n' + sectionMarkup + '\n</div>');
+    const url = 'https://example.org/guide#status.410';
+    const result = await fetcher.fetch({ url });
+    expect(calls).toHaveLength(1);
+    expect(result.url).toBe(url);
+    expect(result.body.kind).toBe('text');
+    expect(normalizedMarkdown(result.body.content)).toBe(normalizedMarkdown(sectionMarkdown));
+    expect(result.truncated).toBe(false);
+  });
+
+  test('包装锚点重复、缺失闭合或包含其他内容时保留整页，避免错误定位', async () => {
+    const wrapper = '<div id="alias">';
+    for (const markup of [
+      wrapper + sectionMarkup + sectionMarkup + '</div>',
+      wrapper + sectionMarkup + '</div><section id="alias">Other</section>',
+      wrapper + '<section id="alias">Duplicate</section></div>',
+      wrapper + '<div>' + sectionMarkup + '</div></div>',
+      wrapper + 'Other' + sectionMarkup + '</div>',
+      wrapper + sectionMarkup + 'Other</div>',
+      wrapper + sectionMarkup,
+      wrapper + '</div>',
+    ]) {
+      const html = '<main>' + markup + '</main>';
+      const { fetcher, calls } = fetchScenario(html);
+      const result = await fetcher.fetch({ url: 'https://example.org/guide#alias' });
+      expect(calls).toHaveLength(1);
+      expect(result.body).toMatchObject({ kind: 'html', content: html });
+      expect(result.truncated).toBe(false);
+    }
+  });
+
+  test('未知、重复以及脚本或注释中的虚假锚点不截取整页，也不产生额外请求', async () => {
+    const introduction = '<section id="lookalike"><h2>Introduction</h2><p>Introduction prose.</p></section>';
+    const suffix =
+      '<section id="booking-extra"><h2>Later</h2><p>Later prose.</p></section>' +
+      '<script>const markup = \'<section id="lookalike"><h2>Scripted heading</h2><p>Scripted prose.</p></section>\';</script>' +
+      '<!-- <section id="lookalike"><h2>Comment heading</h2><p>Comment prose.</p></section> -->';
+    const scenarios = [
+      {
+        name: '未知且前缀相近',
+        fragment: 'look',
+        html:
+          `${introduction}<main><h1>Archive</h1><section id="lookalike"><h2>Booking</h2><p>Choose a seat.</p></section>` +
+          '<section id="tickets"><h2>Tickets</h2><p>Ticket sales.</p></section></main>' +
+          suffix,
+      },
+      {
+        name: '重复锚点',
+        fragment: 'booking',
+        html:
+          '<main><h1>Archive</h1><section id="booking"><h2>Booking</h2><p>Choose a seat.</p></section>' +
+          '<section id="tickets"><h2>Tickets</h2><p>Ticket sales.</p></section></main>' +
+          '<section id="booking"><h2>Duplicate</h2><p>Duplicate prose.</p></section>',
+      },
+      {
+        name: '脚本与注释虚假锚点',
+        fragment: 'lookalike',
+        html: `<main><h1>Archive</h1><p>Visible body prose.</p></main>${suffix}`,
+      },
+    ];
+    for (const scenario of scenarios) {
+      const { fetcher, calls } = fetchScenario(scenario.html);
+      const requested = `https://example.org/guide#${scenario.fragment}`;
+      const result = await fetcher.fetch({ url: requested });
+      expect(calls, scenario.name).toHaveLength(1);
+      expect(result.url, scenario.name).toBe(requested);
+      expect(result.truncated, scenario.name).toBe(false);
+      expect(result.body.kind, scenario.name).toBe('html');
+      expect(result.body.content, scenario.name).toBe(scenario.html);
+    }
+  });
+
+  test('截断上限只计入选中的章节，完整章节与后续章节仍不越界', async () => {
+    const prefix = '<section id="introduction"><h2>Introduction</h2><p>Intro</p></section>';
+    const html =
+      `${prefix}<main><h1>Archive</h1>${sectionMarkup}` +
+      '<section id="tickets"><h2>Tickets</h2><p>Ticket sales.</p></section></main><p>Trailing</p>';
+    const sectionUrl = 'https://example.org/guide#booking';
+    const withinLimit = await fetchScenario(html, sectionMarkdown.length).fetcher.fetch({ url: sectionUrl });
+    expect(withinLimit.url).toBe(sectionUrl);
+    expect(normalizedMarkdown(withinLimit.body.content)).toBe(normalizedMarkdown(sectionMarkdown));
+    expect(withinLimit.truncated).toBe(false);
+
+    const overLimit = await fetchScenario(html, 48).fetcher.fetch({ url: sectionUrl });
+    expect(overLimit.url).toBe(sectionUrl);
+    expect(overLimit.truncated).toBe(true);
+    expect(overLimit.body.content.length).toBeLessThanOrEqual(48);
+    expect(overLimit.body.content).toContain('Seating guide');
+    expect(overLimit.body.content).not.toMatch(/\]\([^)]*$/u);
+    expect(overLimit.body.content).not.toContain('Doors open at noon.');
+    expect(overLimit.body.content).not.toContain('Ticket sales.');
+  });
+
+  test('访问挑战和动态空壳在章节截取前暴露错误，短页面无匹配锚点时保留原有行为', async () => {
+    const challenge = '<section id="booking"><h2>Booking</h2><p>Please enable JavaScript and cookies.</p></section>';
+    const gate = fetchScenario(challenge);
+    await expectRejectedCode(() => gate.fetcher.fetch({ url: 'https://example.org/guide#booking' }), 'WEB_BLOCKED_URL');
+    expect(gate.calls).toHaveLength(1);
+
+    const shell =
+      '<section id="booking"><h2>Booking</h2><p>Loading article...</p></section>' +
+      '<div id="root"></div><script>document.getElementById("root").innerHTML = "<p>Rendered body.</p>";</script>';
+    const dynamic = fetchScenario(shell);
+    await expectRejectedCode(() => dynamic.fetcher.fetch({ url: 'https://example.org/guide#booking' }), 'WEB_INVALID_RESPONSE');
+    expect(dynamic.calls).toHaveLength(1);
+
+    const shortHtml = '<main><h1>Archive</h1><section><h2>Booking</h2><p>Short <em>page</em>.</p></section></main>';
+    const noAnchor = fetchScenario(shortHtml);
+    const unchanged = await noAnchor.fetcher.fetch({ url: 'https://example.org/guide#booking' });
+    expect(unchanged).toMatchObject({
+      url: 'https://example.org/guide#booking',
+      body: { kind: 'html', content: shortHtml },
+      truncated: false,
+    });
+    expect(noAnchor.calls).toHaveLength(1);
+
+    const unknownUrl = 'https://example.org/guide#unknown';
+    const unknownAnchor = await noAnchor.fetcher.fetch({ url: unknownUrl });
+    expect(unknownAnchor).toMatchObject({ url: unknownUrl, body: { kind: 'html', content: shortHtml }, truncated: false });
+  });
+});

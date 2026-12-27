@@ -38,7 +38,22 @@ function toAiTool(toolDef: HostToolDef, calls: ToolCallRecord[]): Tool {
           .render(input, value as never)
           .map((p) => p.text)
           .join('\n');
-        calls.push({ toolName: toolDef.name, input, outputText: rendered, failed: false });
+        const sourceUrls: string[] = [];
+        if (
+          toolDef.name === 'web_fetch' &&
+          typeof value.url === 'string' &&
+          typeof value.statusCode === 'number' &&
+          value.statusCode >= 200 &&
+          value.statusCode < 300
+        ) {
+          sourceUrls.push(value.url);
+        }
+        if (toolDef.name === 'web_search' && Array.isArray(value.sources)) {
+          for (const source of value.sources) {
+            if (typeof source?.url === 'string') sourceUrls.push(source.url);
+          }
+        }
+        calls.push({ toolName: toolDef.name, input, outputText: rendered, sourceUrls, failed: false });
         return rendered;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

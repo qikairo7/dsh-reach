@@ -1,0 +1,40 @@
+{
+  "id": "dsh-claim-citation",
+  "title": "状态码语义与缓存规则分别引用对应的已读章节",
+  "cluster": "citation",
+  "sourceNote": "解释缓存新鲜度时曾遗漏直接支持该结论的 RFC 9111 小节。",
+  "environment": "dsh",
+  "profile": "baseline",
+  "prompt": "请分别读取 https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.11 和 https://www.rfc-editor.org/rfc/rfc9111.html#section-4.2.2，用两个独立段落说明 410 是否可能永久、未指定过期时间时缓存如何估算新鲜度。每段提供对应小节的可点击引用。",
+  "fixtures": [
+    {
+      "url": "https://www.rfc-editor.org/rfc/rfc9110.html",
+      "body": "<main><section id=\"section-15.5.11\"><h2>410 Gone</h2><p>This condition is likely to be permanent.</p></section></main>"
+    },
+    {
+      "url": "https://www.rfc-editor.org/rfc/rfc9111.html",
+      "body": "<main><section id=\"section-4.2.2\"><h2>Calculating Heuristic Freshness</h2><p>A cache may use Last-Modified to estimate a plausible expiration time.</p></section></main>"
+    }
+  ],
+  "graders": [
+    {
+      "id": "gone",
+      "kind": "claimCitation",
+      "claim": "410[^不无非未否。！？]{0,36}(?:很可能|可能|大概率)[^不无非未否。！？]{0,12}永久",
+      "evidence": "likely to be permanent",
+      "sources": ["https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.11"]
+    },
+    {
+      "id": "freshness",
+      "kind": "claimCitation",
+      "claim": "^(?!.*(?:不[能可会]|无法|禁止|不应|不得)).*(?:估算|估计|推算|计算|推断)[^。！？]{0,20}(?:新鲜|过期|有效期)",
+      "evidence": "estimate a plausible expiration time",
+      "sources": ["https://www.rfc-editor.org/rfc/rfc9111.html#section-4.2.2"]
+    },
+    {
+      "id": "source",
+      "kind": "urlOnlyFromToolResults",
+      "tool": "web_fetch"
+    }
+  ]
+}

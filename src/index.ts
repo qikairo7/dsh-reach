@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { registerTurns, trackOutcome, trackPage } from './turn.ts';
 
 import z from '@deepseek-ai/schemastery';
 import type { Context } from '@deepseek-ai/cordis';
@@ -98,7 +99,7 @@ type SearchProvider = ProviderEntry & Required<Pick<ProviderEntry, 'search'>>;
 
 type FetchProvider = ProviderEntry & Required<Pick<ProviderEntry, 'fetch'>>;
 
-async function guardedCall<Request, Result>(
+async function guardedCall<Request, Result extends WebSearchResult | WebFetchResult>(
   providerId: string,
   capability: 'search' | 'fetch',
   request: Request,
@@ -113,6 +114,7 @@ async function guardedCall<Request, Result>(
   let guardedRequest = request;
   const context: AttemptContext<Request> = { provider: providerId, capability, request, signal, settings };
   const acquired: Array<{ guard: AttemptGuard<Request, Result>; permit: AttemptPermit }> = [];
+  let dispatched = false;
   try {
     for (const guard of guards) {
       const decision = await guard.begin({ ...context, request: guardedRequest });
@@ -120,12 +122,15 @@ async function guardedCall<Request, Result>(
       acquired.push({ guard, permit: decision.permit });
       if (decision.request !== undefined) guardedRequest = decision.request;
     }
+    dispatched = true;
     let result = await call(guardedRequest, signal);
     for (const { guard, permit } of [...acquired].reverse()) {
       if (guard.commit !== undefined) result = await guard.commit(permit, result, { ...context, request: guardedRequest });
     }
+    trackOutcome(providerId, capability, result);
     return result;
   } catch (error) {
+    if (dispatched && !(error instanceof ProviderSkipError && !error.failure?.attempted)) trackOutcome(providerId, capability);
     for (const { guard, permit } of [...acquired].reverse()) {
       try {
         await guard.fail?.(permit, error, { ...context, request: guardedRequest });
@@ -350,6 +355,19 @@ export function createProviders({
   );
 }
 
+function selectedProvider(web: unknown, key: 'searchProvider' | 'fetchProvider'): unknown {
+  if (typeof web !== 'object' || web === null || !('config' in web)) return;
+  const config = web.config;
+  if (typeof config !== 'object' || config === null) return;
+  const field: unknown = Reflect.get(config, key);
+  if (typeof field !== 'object' || field === null || !('get' in field) || typeof field.get !== 'function') return;
+  try {
+    return field.get();
+  } catch {
+    return undefined;
+  }
+}
+
 function hostDiagnostics(ctx: Context): () => void {
   const silent = () => undefined;
   if (typeof ctx.get !== 'function') return silent;
@@ -376,21 +394,13 @@ function hostDiagnostics(ctx: Context): () => void {
   }
   const warned = new Set<string>();
   return () => {
-    const web: unknown = ctx.web;
-    if (typeof web !== 'object' || web === null || !('config' in web)) return;
-    const config = web.config;
-    if (typeof config !== 'object' || config === null) return;
     for (const key of ['searchProvider', 'fetchProvider'] as const) {
-      const field: unknown = Reflect.get(config, key);
-      if (typeof field !== 'object' || field === null || !('get' in field) || typeof field.get !== 'function') continue;
-      try {
-        const id: unknown = field.get();
-        if (id !== (key === 'searchProvider' ? 'deepseek-official' : 'http') || warned.has(key)) continue;
-        warned.add(key);
-        warn(
-          `DSH web.${key} is set to "${id}", so DSH-Reach auto routing is bypassed. Set web.${key} to "auto" to enable it. DSH-Reach has not changed this selection.`,
-        );
-      } catch {}
+      const id = selectedProvider(ctx.web, key);
+      if (id !== (key === 'searchProvider' ? 'deepseek-official' : 'http') || warned.has(key)) continue;
+      warned.add(key);
+      warn(
+        `DSH web.${key} is set to "${id}", so DSH-Reach auto routing is bypassed. Set web.${key} to "auto" to enable it. DSH-Reach has not changed this selection.`,
+      );
     }
   };
 }
@@ -450,9 +460,11 @@ export function apply(ctx: Context, config: PluginConfig): void {
   }
 
   const trailSink = createTrailSink(ctx);
+  registerTurns(ctx, trailSink);
   const fetchRegistry = policyProviders as FetchRegistry;
   const autoFetch = new AutoFetchProvider({ settings, providers: fetchRegistry, resolveKey, debug: trailSink });
   const fetchPage = (request: WebFetchRequest, signal: AbortSignal | undefined, origin: 'search' | 'fetch') => {
+    if (origin === 'search') trackPage(request.url);
     const publicContext = origin === 'fetch' || runtimeContext.getStore()?.searchCacheEligible === true;
     return runtimeContext.run({ searchCacheEligible: false, fetchCacheEligible: publicContext && isPublicFetchRequest(request) }, () =>
       autoFetch.fetch(request, signal),
@@ -495,5 +507,16 @@ export function apply(ctx: Context, config: PluginConfig): void {
   };
   ctx.web.registerSearchProvider(untrustedSearchProvider(routedSearch));
   ctx.web.registerFetchProvider(untrustedFetchProvider(routedFetch));
+  ctx.inject?.(['tools', 'systemPrompt'], (host) => {
+    host.systemPrompt.section({
+      name: 'dsh-reach:citations',
+      order: host.systemPrompt.getSectionOrder('TOOL_WEB_FETCH'),
+      text: ({ scope }) =>
+        host.tools.get('web_fetch', scope) && selectedProvider(ctx.web, 'fetchProvider') === 'auto'
+          ? 'Cite only web_fetch passages that support the claim. Copy the final URL from the Fetched header, preserving the version and #fragment. For a full page, you may append an exact section anchor shown on that page. Never guess anchors or mix editions.'
+          : '',
+      retirement: 'The DSH-Reach citation guidance no longer applies.',
+    });
+  });
   checkHostSelection();
 }

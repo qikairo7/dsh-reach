@@ -3,7 +3,7 @@ import { attemptTimeoutMs } from '../deadline.ts';
 import { joinURL } from '../http.ts';
 import { isSeamError, webError } from '../errors.ts';
 import { resolveRouting } from '../routing.ts';
-import { cleanMarkdown } from '../clean.ts';
+import { cleanMarkdown, htmlToMarkdown } from '../clean.ts';
 import {
   clampCount,
   dateBoundary,
@@ -32,6 +32,10 @@ export interface FirecrawlRouterSettings {
 }
 
 export type FirecrawlKeyResolver = (reference: string | undefined) => Promise<string | undefined>;
+
+function isOfficial(baseURL: string): boolean {
+  return baseURL.replace(/\/+$/u, '') === FIRECRAWL_OFFICIAL_BASE_URL;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
@@ -88,11 +92,6 @@ export class FirecrawlProvider {
     this.settings = settings;
   }
 
-  private accountApiKey(): string | undefined {
-    const baseURL = this.settings().firecrawl.baseURL.replace(/\/+$/u, '');
-    return baseURL === FIRECRAWL_OFFICIAL_BASE_URL ? this.apiKey : undefined;
-  }
-
   get id() {
     return FIRECRAWL_PROVIDER_ID;
   }
@@ -119,6 +118,7 @@ export class FirecrawlProvider {
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const settings = this.settings();
     const config = settings.firecrawl;
+    const apiKey = isOfficial(config.baseURL) ? this.apiKey : undefined;
     const { intent, syntax } = resolveRouting(request, settings, Date.now());
     const note = operatorNote('Firecrawl', syntax, APPLIED_OPERATORS);
     const news = intent === 'news';
@@ -141,9 +141,9 @@ export class FirecrawlProvider {
       provider: 'Firecrawl',
       networkMode: config.networkMode,
       operation: 'search',
-      anonymous: this.accountApiKey() === undefined,
+      anonymous: apiKey === undefined,
       url: joinURL(config.baseURL, '/v2/search'),
-      request: { method: 'POST', headers: jsonHeaders(this.accountApiKey()), body, signal },
+      request: { method: 'POST', headers: jsonHeaders(apiKey), body, signal },
       map: (data) => {
         let result: WebSearchResult;
         try {
@@ -162,6 +162,9 @@ export class FirecrawlProvider {
     const config = settings.firecrawl;
     const timeout = attemptTimeoutMs(settings.requestTimeoutMs, request.fetchDeadlineAt, Date.now());
     const delay = request.dynamicPage?.renderDelayMs;
+    const official = isOfficial(config.baseURL);
+    const apiKey = official ? this.apiKey : undefined;
+    const useHtml = request.dynamicPage !== undefined && official;
     const waitFor = delay !== undefined && delay >= 1_000 && delay <= 10_000 ? delay + 1_000 : undefined;
     const render = waitFor !== undefined && timeout >= waitFor + 3_000 ? { waitFor, timeout } : {};
     return providerOperation({
@@ -170,14 +173,14 @@ export class FirecrawlProvider {
       networkMode: config.networkMode,
       operation: 'fetch',
       isFetch: true,
-      anonymous: this.accountApiKey() === undefined,
+      anonymous: apiKey === undefined,
       url: joinURL(config.baseURL, '/v2/scrape'),
       request: {
         method: 'POST',
-        headers: jsonHeaders(this.accountApiKey()),
+        headers: jsonHeaders(apiKey),
         body: {
           url: request.url,
-          formats: ['markdown'],
+          formats: [useHtml ? 'html' : 'markdown'],
           onlyMainContent: true,
           ...(request.dynamicPage === undefined ? {} : { maxAge: 0 }),
           ...render,
@@ -192,8 +195,9 @@ export class FirecrawlProvider {
         const payload = isRecord(data.data) ? data.data : {};
         const metadata = isRecord(payload.metadata) ? payload.metadata : {};
         const url = typeof metadata.url === 'string' && metadata.url.length > 0 ? metadata.url : request.url;
-        const content = cleanMarkdown(typeof payload.markdown === 'string' ? payload.markdown : '', url);
-        if (content.length === 0) throw webError('scrape response has no markdown', 'WEB_INVALID_RESPONSE');
+        const rendered = useHtml ? htmlToMarkdown(payload.html, url, settings.maxFetchChars) : '';
+        const content = rendered || cleanMarkdown(payload.markdown, url);
+        if (content.length === 0) throw webError('scrape response has no readable content', 'WEB_INVALID_RESPONSE');
         const statusCode = typeof metadata.statusCode === 'number' ? metadata.statusCode : 200;
         return textResult(url, content, settings.maxFetchChars, statusCode);
       },

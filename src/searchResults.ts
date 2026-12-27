@@ -2,14 +2,14 @@ import type { WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/type
 import { isDeprecatedDocUrl, officialDomainsForQuery } from './officialDocs.ts';
 import { hostMatchesDomain, normalizeHostname } from './domains.ts';
 
-export function normalizeSourceUrl(url: string): string {
+export function normalizeSourceUrl(url: string, preserveSection = false): string {
   try {
     const parsed = new URL(url);
-    parsed.hash = '';
+    if (!preserveSection || !parsed.hash || parsed.hash === '#top') parsed.hash = '';
     parsed.hostname = normalizeHostname(parsed.hostname);
     parsed.pathname = parsed.pathname.replace(/\/+$/u, '');
     for (const key of [...parsed.searchParams.keys()]) {
-      if (/^(utm_|spm$|scm$|from$|source$|ref$|gclid$|fbclid$|msclkid$)/iu.test(key)) parsed.searchParams.delete(key);
+      if (/^(?:utm_[a-z0-9_-]+|spm|scm|gclid|fbclid|msclkid)$/iu.test(key)) parsed.searchParams.delete(key);
     }
     parsed.searchParams.sort();
     return parsed.toString();
@@ -59,7 +59,7 @@ export function dedupeSources(sources: readonly WebSearchSource[]): WebSearchSou
   const indexByUrl = new Map<string, number>();
   const kept: WebSearchSource[] = [];
   for (const source of sources) {
-    const key = normalizeSourceUrl(source.url);
+    const key = normalizeSourceUrl(source.url, true);
     const existingIndex = indexByUrl.get(key);
     if (existingIndex === undefined) {
       indexByUrl.set(key, kept.length);
