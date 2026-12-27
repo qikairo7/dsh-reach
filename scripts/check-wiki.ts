@@ -47,6 +47,11 @@ function hostList() {
     .map((host) => '- `' + host + '`')
     .join('\n');
 }
+if (!dir && process.argv[2] !== '--pr') {
+  const guide = readFileSync('docs/clash.md', 'utf8');
+  const rules = [...guide.matchAll(/^DOMAIN,([^,\s]+),[^,\r\n]+$/gmu)].map((match) => '- `' + match[1] + '`');
+  if (rules.sort().join('\n') !== hostList()) errors.add('docs/clash.md host list changed. Run node scripts/check-wiki.ts --hosts');
+}
 if (dir === '--hosts') console.log(hostList());
 else if (dir) {
   const pages = new Map<string, ReturnType<typeof parse>>();

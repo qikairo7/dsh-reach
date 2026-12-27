@@ -36,7 +36,11 @@ DSH-Reach is not a standalone browser. Pages behind logins, CAPTCHAs, or paywall
 
 ## How it works
 
-When the model calls `web_search` or `web_fetch`, DSH-Reach checks query intent and URL safety, then selects providers according to your settings. Recoverable failures trigger retries or provider failover, and the model receives cleaned results with source links.
+DSH-Reach turns public pages into evidence you can check. It selects providers using query features and your settings, checks outbound requests, retries recoverable failures, and records request counts and usage reported by providers. It preserves headings, paragraphs, tables, and verified links where available. When caching is allowed, it can reuse a document within the same turn.
+
+The host model interprets your question, decides what to read next, cross-checks facts, and cites sources. The plugin cannot guarantee provider coverage or decide when the evidence is sufficient. If a section cannot be located, follow a link from the original page.
+
+If you use Clash, see the [routing guide in Chinese](./docs/clash.md) to check each API connection.
 
 An unavailable provider does not prevent plugin loading or tool registration.
 
