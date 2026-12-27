@@ -28,8 +28,8 @@ function readManifest(root: string): Manifest {
   return JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as Manifest;
 }
 
-function code(value: string): string {
-  return String.fromCharCode(96) + value.replaceAll('|', '\\|') + String.fromCharCode(96);
+function requirement(name: 'Node.js' | 'DeepSeek Harness', range: string): string {
+  return '- ' + name + ' `' + range + '`';
 }
 
 function badge(label: 'Node' | 'DSH', value: string, href: string): string {
@@ -51,10 +51,6 @@ function badgeLine(markdown: string, label: 'Node' | 'DSH', value: string): stri
   const current = markdown.split('\n').find((line) => line.startsWith('[![' + label + ']('));
   const href = current?.match(/\]\(([^)]+)\)$/)?.[1] ?? PACKAGE_LINK;
   return badge(label, value, href);
-}
-
-function rowValue(line: string | undefined): string | undefined {
-  return line?.split(/(?<!\\)\|/u)[2]?.trim();
 }
 
 export function readmeConsistencyProblems(root = ROOT): string[] {
@@ -79,15 +75,13 @@ export function readmeConsistencyProblems(root = ROOT): string[] {
     if (!markdown.includes(String(manifest.name))) problems.push(file + ' 缺少完整包名');
     if (!markdown.includes('dsh plugin --profile web add ' + manifest.name)) problems.push(file + ' 缺少有效安装命令');
     if (!markdown.includes('@deepseek-ai/dsh-tool-web')) problems.push(file + ' 缺少宿主网页工具包要求');
-    if (!markdown.includes('| ---')) problems.push(file + ' 缺少安装要求表格');
+    if (lines.some((line) => /^\|\s*(?:Node\.js|DeepSeek Harness)\s*\|/u.test(line))) problems.push(file + ' 请用列表展示安装要求');
     if (nodeRange !== undefined) {
-      if (rowValue(lines.find((line) => line.startsWith('| Node.js'))) !== code(nodeRange))
-        problems.push(file + ' Node.js 要求与 engines.node 不一致');
+      if (!lines.includes(requirement('Node.js', nodeRange))) problems.push(file + ' Node.js 要求与 engines.node 不一致');
       if (!lines.includes(badgeLine(markdown, 'Node', nodeRange))) problems.push(file + ' Node 徽章与 engines.node 不一致');
     }
     if (dshRange !== undefined) {
-      if (rowValue(lines.find((line) => line.startsWith('| DeepSeek Harness'))) !== code(dshRange))
-        problems.push(file + ' DSH 要求与 engines.dsh 不一致');
+      if (!lines.includes(requirement('DeepSeek Harness', dshRange))) problems.push(file + ' DSH 要求与 engines.dsh 不一致');
       if (!lines.includes(badgeLine(markdown, 'DSH', dshRange))) problems.push(file + ' DSH 徽章与 engines.dsh 不一致');
       for (const [version] of dshRange.matchAll(/\d+\.\d+\.\d+(?:-[\w.-]+)?/gu)) {
         if (!markdown.includes(version)) problems.push(file + ' 缺少 DSH 要求 ' + version);
@@ -120,8 +114,8 @@ export async function writeReadmes(root = process.cwd()): Promise<void> {
       .map((line) => {
         if (line.startsWith('[![Node](')) return badgeLine(line, 'Node', node);
         if (line.startsWith('[![DSH](')) return badgeLine(line, 'DSH', dsh);
-        if (line.startsWith('| DeepSeek Harness')) return '| DeepSeek Harness | ' + code(dsh) + ' |';
-        if (line.startsWith('| Node.js')) return '| Node.js | ' + code(node) + ' |';
+        if (line.startsWith('- DeepSeek Harness `')) return requirement('DeepSeek Harness', dsh);
+        if (line.startsWith('- Node.js `')) return requirement('Node.js', node);
         return line;
       })
       .join('\n')

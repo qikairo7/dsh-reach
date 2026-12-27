@@ -30,7 +30,9 @@
 
 #### 开发环境
 
-Node.js 与 pnpm 的版本要求分别以 [`package.json`](./package.json) 的 `engines.node` 和 `packageManager` 字段为准，建议通过 Corepack 使用对应 pnpm 版本。
+开发和完整验收使用 [`.node-version`](./.node-version) 指定的 Node.js 版本，与 CI 保持一致。通过 Corepack 使用 [`package.json`](./package.json) 中 `packageManager` 指定的 pnpm 版本。
+
+`engines.node` 描述用户运行插件的兼容范围。构建和 E2E 工具对 Node.js 的要求更高。升级工具时，先核对工具的版本要求，再同步检查本地开发版本和 CI。
 
 克隆并安装依赖：
 
@@ -56,6 +58,20 @@ pnpm install --frozen-lockfile
 - 运行 `pnpm check:comments`，必须 exit 0。
 - 仓库文件白名单与源码依赖边界由 [`scripts/check-standards.ts`](./scripts/check-standards.ts) 检查，新增文件或目录前先核对其允许范围。
 
+##### 搜索与抓取的职责边界
+
+插件按确定的规则选择来源和回退，检查地址、隐私与出网权限，提取正文和结构。章节、段落和图表的定位必须能在原文中核实。复用已有证据时遵守请求隔离和缓存限制，分别记录实际请求次数与各来源用量。
+
+宿主模型理解用户意图，判断还缺哪些事实、是否需要交叉核实以及何时结束研究。回答时区分原文事实与推断，将每项结论对应到能支撑它的具体出处。
+
+评估改动时，优先在隔离的 DSH Web 环境中复现自然提问，按以下顺序检查。
+
+1. 逐项核对结论和引用。打开引用位置，检查原文能否支持对应结论，分别记录定位错误和证据不足。
+2. 用同一批新闻、博客和中文长文对比 Readability 与现有提取结果。核对正文完整性、发布时间、链接和图表，再决定哪些自维护逻辑可以移除。
+3. 按整轮研究统计新增事实、独立核验、重复材料和无效调用，单独记录实际请求与模型上下文消耗。缺少用量数据时标记为未知。
+
+保留现有日、月额度机制。优先将渲染额度用于直连未取得正文的动态页面，将高质量搜索额度用于寻找权威出处和跨来源核实。调整额度比例或引入动态调度前，先比较相同任务的证据增量、引用质量和调用成本。
+
 ##### 维护文档
 
 配置字段参考页由 [`scripts/config-reference.ts`](./scripts/config-reference.ts) 根据设置定义、设置分组与界面文案生成，产物位于 [`docs/`](./docs/)。修改设置定义或界面文案后，运行 `pnpm docs:generate` 重新生成中英文配置页，并将生成结果与源码放在同一个 PR 中提交。生成文件会被覆盖，请勿手工编辑。
@@ -64,13 +80,19 @@ pnpm install --frozen-lockfile
 
 修改兼容范围或凭据槽位上限后，同样运行 `pnpm docs:generate`。生成器会同步双语 README 中的安装要求。
 
+[依赖说明](./docs/dependencies.md)列出直接依赖的用途、许可和版本。新增或移除包时，同步更新[用途说明](./scripts/dependency-reference.ts)。更新锁文件并安装依赖后，运行 `pnpm docs:generate`，检查版本和许可证变化。
+
+直接依赖的声明范围以 [package.json](./package.json) 为准，实际解析版本以 [pnpm-lock.yaml](./pnpm-lock.yaml) 为准。移植源码升级前，逐项比较上游改动，核对安全边界、额外请求和凭据使用行为。只在实际采用新代码后更新移植来源版本。
+
+移植代码、变更运行依赖或宿主接口时，人工复核[第三方声明](./.github/THIRD_PARTY_NOTICES.md)中的上游版本、版权、许可原文和实际用途。生成器不会改写这份随包分发的声明。
+
 修改 Wiki 后，在主仓库运行 `pnpm check:wiki <Wiki 克隆目录>`。如果预设主机变更，用 `node scripts/check-wiki.ts --hosts` 生成清单，更新 [Safety](https://github.com/qikairo7/dsh-reach/wiki/Safety) 后复查。[Wiki 工作流](./.github/workflows/wiki.yml) 独立检查已发布页面。安装示例会核对命令、包名和配置作用域。使用场景、安全说明与排障建议仍需对照实际操作复核。
 
 用 `node scripts/check-wiki.ts --pr <PR 正文文件>` 检查标题和分组。在 GitHub 预览中确认标题没有底线、段落便于阅读、链接能到达预期位置。
 
 运行 `pnpm docs:preview` 可校验配置页并生成本地 HTML 阅读版，输出位置与页面范围见 [`scripts/docs-preview.ts`](./scripts/docs-preview.ts)。
 
-`pnpm check:readme` 检查双语 README 和生成配置页与源码是否一致（规则见 [`scripts/check-readme.ts`](./scripts/check-readme.ts) 与 [`scripts/config-reference.ts`](./scripts/config-reference.ts)）。[`tests/docs-links.e2e.ts`](./tests/docs-links.e2e.ts) 检查文档的本地链接、锚点与图片。
+`pnpm check:readme` 检查双语 README、配置页和依赖说明，并核对第三方声明中的运行依赖与宿主依赖。[`tests/docs-links.e2e.ts`](./tests/docs-links.e2e.ts) 检查文档的本地链接、锚点与图片。
 
 ##### 归档与恢复
 

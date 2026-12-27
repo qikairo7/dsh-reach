@@ -40,7 +40,7 @@ jobs:
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$EXPECTED_SHA" = "$EVENT_SHA"
-      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
           version: 12.31.0
           runtime: node@24.24.0
@@ -72,7 +72,7 @@ jobs:
           printf 'E2E scope: %s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
       - name: Cache Playwright headless shell
         if: steps.plan.outputs.needs_desktop == 'true'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('node_modules/.pnpm/playwright-core@*/node_modules/playwright-core/browsers.json') }}
@@ -104,7 +104,7 @@ jobs:
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Cache DSH CLI
         if: steps.plan.outputs.needs_desktop == 'true'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/dsh-cli
           key: dsh-cli-${{ runner.os }}-${{ steps.dshver.outputs.version }}-v2
