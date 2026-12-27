@@ -25,6 +25,12 @@ class Turn {
     notModified: 0,
     directBodyBytes: 0,
     deliveredChars: 0,
+    deliveredCharsByKind: { page: 0, section: 0, overview: 0, preview: 0 },
+    truncatedByKind: { page: 0, section: 0, overview: 0, preview: 0 },
+    repeatedDeliveryUrls: 0,
+    distinctSections: 0,
+    additionalSections: 0,
+    repeatedSections: 0,
     repeatedBodyChars: 0,
     distinctBodies: 0,
     repeatedUrls: 0,
@@ -43,6 +49,8 @@ class Turn {
   readonly urls = new Set<string>();
   readonly links = new Set<string>();
   readonly retrieved = new Set<string>();
+  readonly deliveredUrls = new Set<string>();
+  readonly sections = new Map<string, Set<string>>();
   readonly bodySources = new Map<string, Set<string>>();
   readonly excludedBodies = new WeakSet<WebFetchResult>();
   readonly deliveries = { page: 0, section: 0, overview: 0, preview: 0, failed: 0 };
@@ -148,11 +156,15 @@ function publicPage(url: string) {
   return isPublicFetchRequest({ url }) || documentTarget(url) !== undefined;
 }
 
+function publicHost(hostname: string) {
+  const host = hostname.replace(/\.$/u, '');
+  return !/(?:^|\.)(?:localhost|local|internal)$/u.test(host) && (host.includes('.') || host.includes(':'));
+}
+
 function sourceLinkKey(url: string) {
   if (!publicPage(url)) return undefined;
   const parsed = new URL(url);
-  const host = parsed.hostname.replace(/\.$/u, '');
-  if (/(?:^|\.)(?:localhost|local|internal)$/u.test(host) || (!host.includes('.') && !host.includes(':'))) return undefined;
+  if (!publicHost(parsed.hostname)) return undefined;
   if (requiresDirectFetch(parsed.href.split(/[?#]/u, 1)[0] ?? parsed.href)) return undefined;
   return fingerprint(parsed.href);
 }
@@ -214,6 +226,26 @@ export function trackLinks(sources: readonly { url: string }[]) {
   if (turn.links.size === previous) turn.stats.searchesWithoutNewLinks++;
 }
 
+function deliveryKind(result: WebFetchResult) {
+  if ('unresolvedSection' in result && result.unresolvedSection === true) return 'preview';
+  if ('sectionKind' in result && result.sectionKind === 'overview') return 'overview';
+  if ('sectionKind' in result && result.sectionKind === 'section') return 'section';
+  return 'page';
+}
+
+function trackSection(turn: Turn, document: string, id: string) {
+  const sections = turn.sections.get(document) ?? new Set<string>();
+  const key = fingerprint(id);
+  if (sections.has(key)) {
+    turn.stats.repeatedSections++;
+    return;
+  }
+  if (sections.size) turn.stats.additionalSections++;
+  else turn.sections.set(document, sections);
+  sections.add(key);
+  turn.stats.distinctSections++;
+}
+
 export function trackDelivery(result: WebFetchResult | undefined, requestedUrl: string) {
   const turn = currentFetchTurn();
   if (!turn) return;
@@ -222,21 +254,24 @@ export function trackDelivery(result: WebFetchResult | undefined, requestedUrl: 
     return;
   }
   turn.stats.deliveredChars += result.body.content.length;
-  if ('unresolvedSection' in result && result.unresolvedSection === true) {
-    turn.deliveries.preview++;
-    return;
-  }
-  const kind = 'sectionKind' in result ? result.sectionKind : undefined;
-  if (kind === 'overview') {
-    turn.deliveries.overview++;
-    return;
-  }
-  if (kind === 'section') turn.deliveries.section++;
-  else turn.deliveries.page++;
+  const kind = deliveryKind(result);
+  turn.deliveries[kind]++;
+  turn.stats.deliveredCharsByKind[kind] += result.body.content.length;
+  if (result.truncated) turn.stats.truncatedByKind[kind]++;
   if (!publicPage(result.url)) return;
-  const source = fingerprint(new URL(result.url).href);
-  turn.retrieved.add(source);
-  if (result.truncated || result.url !== requestedUrl || !documentTarget(result.url) || turn.excludedBodies.has(result)) return;
+  const parsed = new URL(result.url);
+  const source = fingerprint(parsed.href);
+  const bodyDelivered = kind === 'page' || kind === 'section';
+  if (bodyDelivered) turn.retrieved.add(source);
+  if (result.url !== requestedUrl || turn.excludedBodies.has(result)) return;
+  const target = documentTarget(result.url);
+  if (!target) return;
+  if (publicHost(parsed.hostname)) {
+    if (turn.deliveredUrls.has(source)) turn.stats.repeatedDeliveryUrls++;
+    turn.deliveredUrls.add(source);
+    if (kind === 'section' && target.id) trackSection(turn, target.key, target.id);
+  }
+  if (!bodyDelivered || result.truncated) return;
   const body = fingerprint(result.body.content);
   const previous = turn.bodySources.get(body);
   if (!previous) {
@@ -288,6 +323,8 @@ export function registerTurns(ctx: Context, debug?: (message: string, fields: un
     turn.documents.clear();
     turn.reading.clear();
     turn.bodySources.clear();
+    turn.deliveredUrls.clear();
+    turn.sections.clear();
     const sourceLinks = debug === undefined ? undefined : summarizeSourceLinks(turn);
     turn.searchSourceLinks.clear();
     if (turn.stats.fetches + turn.stats.searches === 0) return;

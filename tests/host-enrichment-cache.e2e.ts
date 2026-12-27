@@ -164,12 +164,69 @@ test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: 
           assert.equal(turns[0].sameUrlBodyRepeats, policy === 'public' ? 2 : 0);
           assert.equal(turns[0].otherUrlBodyRepeats, policy === 'public' ? 1 : 0);
           assert.equal(turns[0].deliveredChars, delivered);
+          expect(turns[0]).toMatchObject({
+            deliveredCharsByKind: { page: delivered, section: 0, overview: 0, preview: 0 },
+            truncatedByKind: { page: 0, section: 0, overview: 0, preview: 0 },
+            repeatedDeliveryUrls: policy === 'public' ? 2 : 0,
+          });
           assert.equal(turns[0].repeatedBodyChars, policy === 'public' ? repeated : 0);
           assert.equal(turns[0].distinctBodies, policy === 'public' ? 1 : 0);
           assert.equal(turns[1].repeatedBodyChars, 0);
           assert.equal(turns[1].sameUrlBodyRepeats, 0);
           assert.equal(turns[1].otherUrlBodyRepeats, 0);
           assert.doesNotMatch(JSON.stringify(turns), /enrichment-marker|enrichment-cache|token=fixture|[a-f0-9]{64}/u);
+        });
+      } finally {
+        network.restore();
+      }
+    }
+  });
+
+  test('整页目录与章节分开计量，禁存和过期响应只累计交付量', async () => {
+    const manual = Array.from(
+      { length: 40 },
+      (_, i) => '<h2 id="part' + i + '"><a href="#part' + i + '">Part ' + i + '</a></h2><p>' + PAGE_TEXT.repeat(4) + '</p>',
+    ).join('');
+    const policies: Record<string, string>[] = [{ 'set-cookie': 'theme=light' }, { 'cache-control': 'max-age=30', age: '60' }];
+    for (const headers of policies) {
+      const network = installNetworkFixture(PAGE_URL, manual, 200, headers);
+      try {
+        await withHost(async ({ fetch, bus, logs }) => {
+          const session = {};
+          const event = (type: string) => bus.emit('session/event' as never, session as never, { type, data: { turn: 1 } } as never);
+          const read = (suffix: string) =>
+            bus.waterfall(
+              'tools/execute' as never,
+              { name: 'web_fetch', agent: { session } } as never,
+              (() => fetch.fetch({ url: PAGE_URL + suffix })) as never,
+            ) as ReturnType<typeof fetch.fetch>;
+          event('turn/start');
+          const overview = await read('');
+          expect(overview.body.content).toContain(PAGE_URL + '#part39');
+          const first = await read('#part1');
+          const again = await read('#part1');
+          const preview = await read('#absent');
+          const page = await read('?token=fixture');
+          event('turn/end');
+          const line = logs.find((entry) => entry.startsWith('web turn '));
+          assert.ok(line);
+          const chars = {
+            page: page.body.content.length,
+            section: first.body.content.length + again.body.content.length,
+            overview: overview.body.content.length,
+            preview: preview.body.content.length,
+          };
+          expect(JSON.parse(line.slice(9))).toMatchObject({
+            deliveries: { page: 1, section: 2, overview: 1, preview: 1, failed: 0 },
+            deliveredChars: chars.page + chars.section + chars.overview + chars.preview,
+            deliveredCharsByKind: chars,
+            truncatedByKind: { page: 1, section: 0, overview: 1, preview: 1 },
+            repeatedDeliveryUrls: 0,
+            distinctSections: 0,
+            additionalSections: 0,
+            repeatedSections: 0,
+          });
+          assert.doesNotMatch(line, /https?:|enrichment-marker|part39|token=fixture|theme=light|[a-f0-9]{64}/u);
         });
       } finally {
         network.restore();
@@ -241,15 +298,45 @@ test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: 
             expect(String(error)).toContain('HTTP 404');
             event('turn/end', 1);
             expect(stats()[0]).toMatchObject({ deliveries: { page: 0, section: 0, overview: 0, preview: 0, failed: 1 } });
+            expect(stats()[0]).toMatchObject({
+              deliveredCharsByKind: { page: 0, section: 0, overview: 0, preview: 0 },
+              truncatedByKind: { page: 0, section: 0, overview: 0, preview: 0 },
+            });
             return;
           }
           const preview = await read('#absent');
           expect(preview.url).toBe(PAGE_URL);
           if (type === 'text/html') {
-            expect((await read('#guide')).body.content).toContain(PAGE_URL + '#second');
-            expect((await read('#second')).body.content).toContain('Read this.');
+            const overview = await read('#guide');
+            const section = await read('#second');
+            expect(overview.body.content).toContain(PAGE_URL + '#second');
+            expect(section.body.content).toContain('Read this.');
             event('turn/end', 1);
             expect(stats()[0]).toMatchObject({ deliveries: { page: 0, section: 1, overview: 1, preview: 1, failed: 0 } });
+            expect(stats()[0]).toMatchObject({
+              deliveredCharsByKind: {
+                page: 0,
+                section: section.body.content.length,
+                overview: overview.body.content.length,
+                preview: preview.body.content.length,
+              },
+              truncatedByKind: { page: 0, section: 0, overview: 1, preview: 1 },
+              distinctSections: 1,
+              additionalSections: 0,
+              repeatedSections: 0,
+            });
+            event('turn/start', 2);
+            for (const suffix of ['#second', '#first', '#second', '#%73econd', '-copy#second']) await read(suffix);
+            event('turn/end', 2);
+            expect(stats()[1]).toMatchObject({
+              deliveries: { section: 5 },
+              repeatedUrls: 1,
+              repeatedDeliveryUrls: 1,
+              distinctSections: 3,
+              additionalSections: 1,
+              repeatedSections: 2,
+            });
+            assert.doesNotMatch(JSON.stringify(stats()), /https?:|enrichment-marker|#second|Read this|[a-f0-9]{64}/u);
             return;
           }
           expect(preview.body.content).toContain(ENRICHMENT_MARKER);
