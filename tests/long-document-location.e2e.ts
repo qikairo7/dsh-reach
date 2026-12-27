@@ -42,6 +42,40 @@ function manual(next: (headers: Headers, index: number) => Response | Promise<Re
 }
 
 test.describe('长手册的定位与续读', { platforms: ['node'], tags: ['smoke', 'fetch'] }, () => {
+  test('密集多层目录省略重复地址，深层锚点可以直接续读', async () => {
+    const sections = Array.from(
+      { length: 360 },
+      (_, i) =>
+        '<h4 id="item-' +
+        i +
+        '"><a href="#item-' +
+        i +
+        '">Reference ' +
+        i +
+        '</a></h4><p>Evidence ' +
+        i +
+        '. ' +
+        'Details. '.repeat(80) +
+        '</p>',
+    );
+    const html =
+      '<h2 id="api"><a href="#api">API</a></h2><h3 id="files"><a href="#files">Files</a></h3>' +
+      sections.join('') +
+      '<p id="item-41">Duplicate</p>';
+    const h = manual(() => new Response(html, { headers: { 'content-type': 'text/html' } }));
+    const page = await h.read('');
+    assert.ok('sectionKind' in page && page.sectionKind === 'overview');
+    const directory = page.body.content;
+    assert.ok(directory.length < 15000);
+    assert.ok(directory.includes(url + '#api') && directory.includes(url + '#files'));
+    assert.ok(!directory.includes('#item-41'));
+    const anchor = /Reference 359[^\n#]*(#item-359)/u.exec(directory)?.[1];
+    assert.ok(anchor);
+    const last = await h.read(anchor);
+    assert.ok(last.body.content.includes('Evidence 359.') && !last.body.content.includes('Evidence 358.'));
+    assert.equal(h.calls.length, 1);
+  });
+
   test('长手册首次交付带真实链接的目录，末尾小节可直接续读且不重复下载', async () => {
     const entries = Array.from({ length: 90 }, (_, index) => {
       const id = 'section-' + index;

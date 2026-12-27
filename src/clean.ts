@@ -620,7 +620,7 @@ function headingLink(url: string, id: string, heading: string) {
     .trim();
   if (!title || title.length > 180 || /[<>]/u.test(title)) return;
   const label = title.replaceAll('\\', '\\\\').replaceAll('[', '\\[').replaceAll(']', '\\]');
-  return `- [${label}](${href})`;
+  return { label, href };
 }
 
 export function manualContents(html: string, url: string, budget: number): string | undefined {
@@ -628,7 +628,7 @@ export function manualContents(html: string, url: string, budget: number): strin
   const source = withoutArticleNavigation(html);
   const sections: { id?: string; offset: number }[] = [];
   const counts = new Map<string, number>();
-  const entries = new Map<string, string>();
+  const entries = new Map<string, { heading: string; level: number }>();
   let headings = 0;
   for (const match of source.matchAll(HTML_TAG)) {
     const tag = match[2].toLowerCase();
@@ -651,21 +651,29 @@ export function manualContents(html: string, url: string, budget: number): strin
     const container =
       section && match.index - section.offset < 128 && !source.slice(section.offset, match.index).trim() ? section.id : undefined;
     const target = headingAnchor(heading[1], id, container);
-    if (target) entries.set(target, heading[1]);
+    if (target) entries.set(target, { heading: heading[1], level: Number(heading[2]) });
     if (entries.size > 512) return;
   }
   for (const section of sections) if (section.id) entries.delete(section.id);
   if (entries.size < 24) return;
-  const links: string[] = [];
-  for (const [id, heading] of entries) {
+  const links = [];
+  for (const [id, { heading, level }] of entries) {
     if (counts.get(id) !== 1) continue;
     const line = headingLink(url, id, heading);
     if (!line) continue;
-    budget -= line.length + 1;
-    if (budget < 0) return;
-    links.push(line);
+    links.push({ ...line, level });
   }
-  return links.length >= 24 && links.length >= headings * 0.75 ? links.join('\n') : undefined;
+  if (links.length < 24 || links.length < headings * 0.75) return;
+  const full = links.map(({ label, href }) => `- [${label}](${href})`).join('\n');
+  if (full.length <= 16384) return full;
+  const top = Math.min(...links.map(({ level }) => level));
+  const lines = links.map(({ label, href, level }) => {
+    if (level <= top + 1 || !href.startsWith(url + '#')) return `- [${label}](${href})`;
+    return `  - ${label} \`${href.slice(url.length)}\``;
+  });
+  const compact = `子节完整地址为 ${url} 加上对应的 # 片段。\n\n` + lines.join('\n');
+  const index = compact.length < full.length ? compact : full;
+  return index.length <= budget ? index : undefined;
 }
 
 export function sectionLinks(html: string, url: string, content: string, limit: number, unresolvedId?: string): string {
@@ -737,7 +745,7 @@ export function sectionOverview(html: string, section: string, url: string, limi
     if (!id || links.has(id)) return undefined;
     const line = headingLink(url, id, heading[1]);
     if (!line) return undefined;
-    links.set(id, line);
+    links.set(id, `- [${line.label}](${line.href})`);
     if (intro < 0) intro = match.index;
   }
   if (links.size < 2) return undefined;
