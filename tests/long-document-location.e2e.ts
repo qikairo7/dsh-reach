@@ -42,6 +42,34 @@ function manual(next: (headers: Headers, index: number) => Response | Promise<Re
 }
 
 test.describe('长手册的定位与续读', { platforms: ['node'], tags: ['smoke', 'fetch'] }, () => {
+  test('长手册首次交付带真实链接的目录，末尾小节可直接续读且不重复下载', async () => {
+    const entries = Array.from({ length: 90 }, (_, index) => {
+      const id = 'section-' + index;
+      const heading =
+        index % 2
+          ? '<h3>Method ' + index + '<span><a id="' + id + '" href="#' + id + '">#</a></span></h3>'
+          : '<section id="' + id + '"><h3><a href="#' + id + '">Method ' + index + '</a></h3>';
+      return heading + '<p>Fact ' + index + '. ' + 'Reference material. '.repeat(165) + '</p>' + (index % 2 ? '' : '</section>');
+    });
+    const html =
+      '<h1>Reference manual</h1><p>Version 3</p>' +
+      entries.join('') +
+      '<p id="section-80">Duplicate</p><h3 id="section-90"><a href="/other#section-90">Other</a></h3>' +
+      '<section id="unfinished"><h3><a href="#unfinished">Incomplete</a></h3>';
+    const h = manual(() => new Response(html, { headers: { 'content-type': 'text/html' } }));
+    const first = await h.read('');
+    assert.ok('sectionKind' in first && first.sectionKind === 'overview' && first.truncated);
+    assert.ok(first.body.content.length < 16000 && first.body.content.includes('Version 3'));
+    for (const id of [1, 48, 89]) assert.ok(first.body.content.includes('(' + url + '#section-' + id + ')'));
+    for (const id of ['section-80', 'section-90', 'unfinished']) assert.ok(!first.body.content.includes('(' + url + '#' + id + ')'));
+    const last = await h.read('#section-89');
+    assert.ok(last.body.content.includes('Fact 89.') && !last.body.content.includes('Fact 88.'));
+    assert.equal(h.calls.length, 1);
+    const short = manual(() => new Response(entries.slice(0, 35).join(''), { headers: { 'content-type': 'text/html' } }));
+    const complete = await short.read('');
+    assert.ok(!complete.truncated && complete.body.content.includes('Fact 34.'));
+  });
+
   test('正文交叉引用直接指向原站唯一的编号小节，歧义、跨页和普通链接保留原址', async () => {
     const source =
       '<section id="current"><p>See <a href="#gone" class="xref">410 Gone</a> and <a href="#gone">alias</a> or <a class="xref" href="/other#gone">external</a>.</p></section>';

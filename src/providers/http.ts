@@ -12,6 +12,7 @@ import {
   htmlToMarkdown,
   htmlToText,
   isGitHubHost,
+  manualContents,
   publicationTime,
   sectionLinks,
   sectionOverview,
@@ -602,6 +603,24 @@ export class HttpFetchProvider {
       }
       const truncated = content.length > limit;
       if (github || content.trim().length > 0) {
+        if (truncated && status === 200 && original && !sectionId && !github) {
+          const index = manualContents(text, pageUrl, Math.min(49152, Math.floor(limit / 3)));
+          if (index) {
+            const intro = truncateMarkdown(content, 1024)
+              .split(/\n\s*- \[/u, 1)[0]
+              .replace(/\n-+\s*$/u, '')
+              .trim();
+            const overview: SectionResult = {
+              url: current,
+              statusCode: status,
+              sectionKind: 'overview',
+              body: { kind: 'text', content: intro + '\n\n## 章节目录（正文已截断，可按链接继续读取）\n\n' + index },
+              truncated: true,
+            };
+            documents.set(overview, retention);
+            return overview;
+          }
+        }
         const links = truncated && status === 200 && original ? sectionLinks(text, pageUrl, content, limit, sectionId) : '';
         const result: WebFetchResult = {
           ...fallback,

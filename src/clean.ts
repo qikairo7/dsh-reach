@@ -593,6 +593,79 @@ function namedHeadings(source: string, requested?: string) {
   return headings;
 }
 
+function headingAnchor(heading: string, id?: string, container?: string) {
+  for (const match of heading.matchAll(HTML_TAG)) {
+    if (match[1] || match[2].toLowerCase() !== 'a') continue;
+    const href = attribute(match[3], 'href');
+    if (!href?.startsWith('#')) continue;
+    const target = href.slice(1);
+    if (target && (target === container || target === id)) return target;
+    if (
+      target &&
+      target === attribute(match[3], 'id') &&
+      /^\s*[#¶]?\s*<\/a\s*>\s*(?:<\/span\s*>\s*)*$/iu.test(heading.slice(match.index + match[0].length))
+    )
+      return target;
+  }
+  return undefined;
+}
+
+function headingLink(url: string, id: string, heading: string) {
+  if (!/^[\p{L}\p{N}_.:~-]{1,128}$/u.test(id)) return;
+  const href = linkTarget(` href="#${id}"`, url);
+  if (!href || !documentTarget(href)?.id) return;
+  const title = htmlToText(heading)
+    .replace(/\s+/gu, ' ')
+    .replace(/[¶#]\s*$/u, '')
+    .trim();
+  if (!title || title.length > 180 || /[<>]/u.test(title)) return;
+  const label = title.replaceAll('\\', '\\\\').replaceAll('[', '\\[').replaceAll(']', '\\]');
+  return `- [${label}](${href})`;
+}
+
+export function manualContents(html: string, url: string, budget: number): string | undefined {
+  if (budget < 16384 || url.includes('#') || !documentTarget(url)) return;
+  const source = withoutArticleNavigation(html);
+  const sections: { id?: string; offset: number }[] = [];
+  const counts = new Map<string, number>();
+  const entries = new Map<string, string>();
+  for (const match of source.matchAll(HTML_TAG)) {
+    const tag = match[2].toLowerCase();
+    if (match[1]) {
+      if (tag === 'section') sections.pop();
+      continue;
+    }
+    const id = attribute(match[3], 'id');
+    if (id) {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+      if (counts.size > 16384) return;
+    }
+    const offset = match.index + match[0].length;
+    if (tag === 'section') sections.push({ id, offset });
+    if (!headingLevel(tag)) continue;
+    const heading = /^([\s\S]*?)<\/h([1-6])\s*>/iu.exec(source.slice(offset, offset + 768));
+    if (!heading || Number(heading[2]) !== headingLevel(tag)) continue;
+    const section = sections.at(-1);
+    const container =
+      section && match.index - section.offset < 128 && !source.slice(section.offset, match.index).trim() ? section.id : undefined;
+    const target = headingAnchor(heading[1], id, container);
+    if (target) entries.set(target, heading[1]);
+    if (entries.size > 512) return;
+  }
+  for (const section of sections) if (section.id) entries.delete(section.id);
+  if (entries.size < 24) return;
+  const links: string[] = [];
+  for (const [id, heading] of entries) {
+    if (counts.get(id) !== 1) continue;
+    const line = headingLink(url, id, heading);
+    if (!line) continue;
+    budget -= line.length + 1;
+    if (budget < 0) return;
+    links.push(line);
+  }
+  return links.length >= 24 ? links.join('\n') : undefined;
+}
+
 export function sectionLinks(html: string, url: string, content: string, limit: number, unresolvedId?: string): string {
   const budget = Math.min(1200, Math.floor(limit / 12));
   if (budget < 64 || url.includes('#') || !documentTarget(url)) return '';
@@ -658,28 +731,11 @@ export function sectionOverview(html: string, section: string, url: string, limi
     const offset = match.index + match[0].length;
     const heading = /^([\s\S]*?)<\/h([1-6])\s*>/iu.exec(section.slice(offset, offset + 768));
     if (!heading || Number(heading[2]) !== level + 1) return undefined;
-    let id = attribute(match[3], 'id');
-    if (!id) {
-      for (const a of heading[1].matchAll(HTML_TAG)) {
-        if (a[1] || a[2].toLowerCase() !== 'a') continue;
-        const target = attribute(a[3], 'id');
-        if (
-          target &&
-          attribute(a[3], 'href') === '#' + target &&
-          /^\s*[#¶]?\s*<\/a\s*>\s*(?:<\/span\s*>\s*)*$/iu.test(heading[1].slice(a.index + a[0].length))
-        )
-          id = target;
-      }
-    }
-    if (!id || !/^[\p{L}\p{N}_.:~-]{1,128}$/u.test(id) || links.has(id)) return undefined;
-    const target = linkTarget(` href="#${id}"`, url);
-    const title = htmlToText(heading[1])
-      .replace(/\s+/gu, ' ')
-      .replace(/[¶#]\s*$/u, '')
-      .trim();
-    if (!target || !documentTarget(target)?.id || !title || title.length > 180 || /[<>]/u.test(title)) return undefined;
-    const label = title.replaceAll('\\', '\\\\').replaceAll('[', '\\[').replaceAll(']', '\\]');
-    links.set(id, `- [${label}](${target})`);
+    const id = attribute(match[3], 'id') ?? headingAnchor(heading[1]);
+    if (!id || links.has(id)) return undefined;
+    const line = headingLink(url, id, heading[1]);
+    if (!line) return undefined;
+    links.set(id, line);
     if (intro < 0) intro = match.index;
   }
   if (links.size < 2) return undefined;
