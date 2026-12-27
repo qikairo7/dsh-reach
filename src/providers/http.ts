@@ -121,13 +121,16 @@ export function httpExpiry(result: WebFetchResult) {
   return doc ? doc.at + doc.ttl : Infinity;
 }
 
-export function reusePublicDocument(result: WebFetchResult, url: string) {
+export function reusePublicDocument(result: WebFetchResult, url: string, maxEntries: number) {
   const turn = currentFetchTurn();
   const doc = documents.get(result);
-  if (!turn || turn.reading || !doc?.ranges?.size || url !== result.url || result.truncated) return;
+  if (!turn || !doc?.ranges?.size || url !== result.url || result.truncated) return;
   const target = documentTarget(url);
   if (!target || target.id || !reusableInTurn(Date.now() - doc.at, doc.ttl, false)) return;
-  turn.document = { key: target.key, at: doc.at, ttl: doc.ttl, content: result.body.content, ranges: doc.ranges };
+  if (turn.reading.has(target.key)) return;
+  const existing = turn.documents.get(target.key);
+  if (existing && existing.at >= doc.at && reusableInTurn(Date.now() - existing.at, existing.ttl, false)) return;
+  turn.remember(target.key, { at: doc.at, ttl: doc.ttl, content: result.body.content, ranges: doc.ranges }, maxEntries, MAX_RESPONSE_BYTES);
 }
 
 function indexedSection(
@@ -261,8 +264,9 @@ export class HttpFetchProvider {
         : undefined;
     if (!target || !turn) return this.readPage(request, settings, addresses, signal, target?.id);
     const { key, id } = target;
-    if (turn.reading?.key === key) {
-      const wait = turn.reading.done;
+    while (turn.active && !signal?.aborted) {
+      const wait = turn.reading.get(key);
+      if (!wait) break;
       if (!signal) await wait;
       else {
         const cancelled = Promise.withResolvers<void>();
@@ -276,8 +280,10 @@ export class HttpFetchProvider {
       }
     }
     const cancelled = signal?.aborted === true;
-    const doc = turn.document;
-    if (turn.active && doc?.key === key && reusableInTurn(Date.now() - doc.at, doc.ttl, cancelled)) {
+    const doc = turn.documents.get(key);
+    if (turn.active && doc && reusableInTurn(Date.now() - doc.at, doc.ttl, cancelled)) {
+      turn.documents.delete(key);
+      turn.documents.set(key, doc);
       if (id) {
         const result =
           'html' in doc
@@ -296,18 +302,17 @@ export class HttpFetchProvider {
       }
     }
     if (cancelled || !turn.active) throw webError('HTTP fetch aborted', 'WEB_ABORTED', { cause: signal?.reason });
-    if (doc?.key === key) delete turn.document;
+    turn.documents.delete(key);
     const pending = Promise.withResolvers<void>();
-    const reading = { key, done: pending.promise };
-    turn.reading = reading;
+    turn.reading.set(key, pending.promise);
     try {
       return await this.readPage(request, settings, addresses, signal, id, (html, headers) => {
-        if (!canRetainDocument(turn.active, turn.reading === reading, signal?.aborted === true)) return;
+        if (!canRetainDocument(turn.active, turn.reading.get(key) === pending.promise, signal?.aborted === true)) return;
         const ttl = documentTtl(headers, settings.fetchCacheTtlMs ?? 0);
-        if (ttl > 0) turn.document = { key, html, at: Date.now(), ttl };
+        if (ttl > 0) turn.remember(key, { html, at: Date.now(), ttl }, settings.fetchCacheMaxEntries ?? 0, MAX_RESPONSE_BYTES);
       });
     } finally {
-      if (turn.reading === reading) delete turn.reading;
+      if (turn.reading.get(key) === pending.promise) turn.reading.delete(key);
       pending.resolve();
     }
   }

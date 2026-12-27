@@ -645,7 +645,7 @@ export class AutoFetchProvider {
       this.cache = new ResultCache('fetch', Date.now);
     }
     const target = !cacheAllowed && request.url.includes('#') ? documentTarget(request.url) : undefined;
-    if (!target?.id || currentFetchTurn()?.document?.key !== target.key) this.fetchCacheEnabled = cacheAllowed;
+    if (!target?.id || !currentFetchTurn()?.documents.has(target.key)) this.fetchCacheEnabled = cacheAllowed;
     const cache = this.cache;
     const cacheSettings = cacheAllowed ? settings : { ...settings, cacheEligibility: false };
     let cacheKey = '';
@@ -761,7 +761,7 @@ export class AutoFetchProvider {
         },
         httpExpiry,
       );
-      if (!loaded && cacheAllowed && !requestSignal.aborted) reusePublicDocument(result, request.url);
+      if (!loaded && cacheAllowed && !requestSignal.aborted) reusePublicDocument(result, request.url, settings.fetchCacheMaxEntries);
       return result;
     } catch (caught) {
       const error = caught instanceof CacheWaitInterrupted ? caught.cause : caught;

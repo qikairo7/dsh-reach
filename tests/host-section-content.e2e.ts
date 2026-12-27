@@ -56,6 +56,59 @@ async function expectRejectedCode(run: () => Promise<unknown>, code: string) {
 }
 
 test.describe('章节锚点公开入口回归', { platforms: ['node'], tags: ['logic', 'host-section-content', 'smoke'] }, () => {
+  test('交替阅读按文档复用，保留最近使用的三篇并服从更低的数量和总字节限制', async () => {
+    for (const [order, limit, padding, expected] of [
+      ['abcabc', 100, '', 'abc'],
+      ['abcadab', 100, '', 'abcdb'],
+      ['abab', 1, '', 'abab'],
+      ['aba', 3, '文'.repeat(840000), 'aba'],
+    ] as const) {
+      const bus = new Context();
+      registerTurns(bus);
+      const session = {};
+      const calls: string[] = [];
+      const fetcher = new HttpFetchProvider({
+        settings: () => ({ ...DEFAULT_SETTINGS, fetchCacheMaxEntries: limit }),
+        lookup: publicLookup,
+        fetch: async (url) => {
+          const page = new URL(url).pathname.slice(1);
+          calls.push(page);
+          return new Response(`<main><p>${padding}</p><p id="one">${page} first</p><p id="two">${page} next</p></main>`, {
+            headers: { 'content-type': 'text/html' },
+          });
+        },
+      });
+      const start = (turn: number) => bus.emit('session/event' as never, session as never, { type: 'turn/start', data: { turn } } as never);
+      const read = (page: string, id: string) =>
+        bus.waterfall(
+          'tools/execute' as never,
+          { name: 'web_fetch', agent: { session } } as never,
+          (() => fetcher.fetch({ url: `https://example.org/${page}#${id}` })) as never,
+        ) as ReturnType<typeof fetcher.fetch>;
+      try {
+        start(1);
+        for (const [index, page] of [...order].entries()) {
+          const first = order.indexOf(page) === index;
+          const result = await read(page, first ? 'one' : 'two');
+          expect(result.body.content).toEqual(page + (first ? ' first' : ' next'));
+        }
+        expect(calls.join('')).toEqual(expected);
+        start(2);
+        await read('a', 'one');
+        expect(calls.join('')).toEqual(expected + 'a');
+        if (order === 'abcabc') {
+          start(3);
+          calls.length = 0;
+          const results = await Promise.all([read('a', 'one'), read('b', 'one'), read('a', 'two'), read('b', 'two')]);
+          expect(results.map((result) => result.body.content)).toEqual(['a first', 'b first', 'a next', 'b next']);
+          expect(calls.sort()).toEqual(['a', 'b']);
+        }
+      } finally {
+        bus.emit('session/disposed' as never, session as never);
+      }
+    }
+  });
+
   test('手册目录中的具名锚点可续读，标题内别名和标题前的空锚点复用同一次下载', async () => {
     const base = 'https://example.org/manual';
     const html =
