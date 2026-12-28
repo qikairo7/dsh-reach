@@ -1,8 +1,8 @@
 import type { WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import type { RoutedFetchRequest } from './shared.ts';
 import { httpExpiry, missingPageError, reusePublicDocument } from './http.ts';
-import { currentFetchTurn, currentTurn, documentTarget, fingerprint } from '../turn.ts';
-import { reuseMissing } from '../turnPolicy.ts';
+import { currentTurn, fingerprint } from '../turn.ts';
+import { fetchCacheAccess, reuseMissing } from '../turnPolicy.ts';
 import { canFallbackFailure, errorMessage, failureStatus, hasErrorCode, internalErrorMark, webError } from '../errors.ts';
 import { providerCapabilityEnabled, ProviderRunner, ProviderSkipError } from '../providerRunner.ts';
 import {
@@ -15,7 +15,7 @@ import {
 } from '../attemptPolicy.ts';
 import type { RunnerSettings } from '../providerRunner.ts';
 import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
-import type { CacheSettings } from '../cache.ts';
+import type { CacheEligibility, CacheSettings } from '../cache.ts';
 import { PROVIDER_IDS } from '../catalog.ts';
 import { htmlToText } from '../clean.ts';
 import { classifyIntent, customSearchOrder, fastOrder } from '../intent.ts';
@@ -69,6 +69,7 @@ interface FetchRegistryEntry {
 }
 
 interface RouterSettings extends QualitySettings, CacheSettings, RunnerSettings {
+  readonly cacheEligibility?: boolean | CacheEligibility;
   requestTimeoutMs: number;
   intentRouting?: boolean;
   chineseSearchOrder: readonly string[];
@@ -219,11 +220,10 @@ function accessGateError(provider: string, cause: unknown) {
   });
 }
 
-function fetchCacheAllowed(settings: RouterSettings): boolean {
+function fetchCachePolicy(settings: RouterSettings): 'enabled' | 'disabled' | 'bypass' {
   const eligibility = settings.cacheEligibility;
-  if (eligibility === undefined) return true;
-  if (typeof eligibility === 'boolean') return eligibility;
-  return eligibility.fetch === true;
+  if (typeof eligibility === 'object') return fetchCacheAccess(eligibility.fetch, eligibility.scope === 'request');
+  return fetchCacheAccess(eligibility !== false, false);
 }
 
 async function credentialSegments(
@@ -653,16 +653,15 @@ export class AutoFetchProvider {
     const mode = normalizeRouteMode(settings.fetchMode);
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
     const effectiveOrder = this.effectiveOrder(order, settings);
-    const cacheAllowed = fetchCacheAllowed(settings);
+    const policy = fetchCachePolicy(settings);
+    const cacheAllowed = policy === 'enabled';
     if (cacheAllowed && this.fetchCacheEnabled === false) {
       this.cache = new ResultCache('fetch', Date.now);
     }
-    const target = !cacheAllowed && request.url.includes('#') ? documentTarget(request.url) : undefined;
-    if (!target?.id || !currentFetchTurn()?.documents.has(target.key)) this.fetchCacheEnabled = cacheAllowed;
-    const cache = this.cache;
-    const cacheSettings = cacheAllowed ? settings : { ...settings, cacheEligibility: false };
+    if (policy !== 'bypass') this.fetchCacheEnabled = cacheAllowed;
+    const cache = cacheAllowed ? this.cache : undefined;
     let cacheKey = '';
-    if (cacheAllowed) {
+    if (cache) {
       const accounts = await credentialSegments(this.providers, this.resolveKey, settings, 'fetch');
       cacheKey = fetchCacheKey(settings, request, effectiveOrder, [...accounts.values()].join('|'));
     }
@@ -681,7 +680,7 @@ export class AutoFetchProvider {
       let weakResult: WebFetchResult | undefined;
       let directError: unknown;
       if (effectiveOrder.includes('http')) {
-        const turn = cacheAllowed && settings.fetchCacheMaxEntries > 0 ? currentTurn() : undefined;
+        const turn = cache && settings.fetchCacheMaxEntries > 0 ? currentTurn() : undefined;
         const key = turn ? fingerprint(cacheKey) : '';
         const prior = turn?.missing.get(key);
         if (turn && prior && reuseMissing(prior.status, Date.now() - prior.at, settings.fetchCacheTtlMs, requestSignal.aborted)) {
@@ -705,7 +704,7 @@ export class AutoFetchProvider {
           const weak = isWeakFetch(result, text);
           if (!weak) {
             if (result.statusCode >= 200 && result.statusCode < 300 && !requestSignal.aborted)
-              cache.write(cacheKey, result, cacheSettings, httpExpiry(result));
+              cache?.write(cacheKey, result, settings, httpExpiry(result));
             return result;
           }
           weakResult = result;
@@ -751,7 +750,7 @@ export class AutoFetchProvider {
         );
         const weak = isWeakFetch(result, fetchResultText(result));
         if (weak && weakResult !== undefined) return weakResult;
-        if (!weak && result.statusCode >= 200 && result.statusCode < 300) cache.write(cacheKey, result, cacheSettings);
+        if (!weak && result.statusCode >= 200 && result.statusCode < 300) cache?.write(cacheKey, result, settings);
         return result;
       } catch (error) {
         if (error instanceof ProviderSkipError && error.failure !== undefined) {
@@ -768,10 +767,11 @@ export class AutoFetchProvider {
       }
     };
     try {
+      if (!cache) return await loadFetch();
       let loaded = false;
       const result = await cache.run(
         cacheKey,
-        cacheSettings,
+        settings,
         requestSignal,
         () => {
           loaded = true;
@@ -779,7 +779,7 @@ export class AutoFetchProvider {
         },
         httpExpiry,
       );
-      if (!loaded && cacheAllowed && !requestSignal.aborted) reusePublicDocument(result, request.url, settings.fetchCacheMaxEntries);
+      if (!loaded && !requestSignal.aborted) reusePublicDocument(result, request.url, settings.fetchCacheMaxEntries);
       return result;
     } catch (caught) {
       const error = caught instanceof CacheWaitInterrupted ? caught.cause : caught;

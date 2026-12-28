@@ -68,6 +68,7 @@ type CapabilityCacheFields = (typeof CAPABILITY_CACHE_FIELDS)[CacheCapability];
 type CacheField = CapabilityCacheFields['ttlMs'] | CapabilityCacheFields['maxEntries'];
 
 export interface CacheEligibility {
+  readonly scope?: 'request';
   readonly search: boolean;
   readonly fetch: boolean;
 }

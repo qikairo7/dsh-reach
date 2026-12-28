@@ -1,73 +1,106 @@
 import { expect, test } from 'e2e';
-import { logicSelectionArgs, type ListedPair } from '../scripts/e2e-selection.ts';
-import { expectThrows } from './support/assert-throws.ts';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-function selectedPairs(count: number, titleLength = 360): ListedPair[] {
-  return Array.from({ length: count }, (_, index) => ({
-    kind: 'test',
-    file: `tests/example-${index % 20}.e2e.ts`,
-    titlePath: ['历史失败回归', `${String(index).padStart(3, '0')} ${'长'.repeat(titleLength)}`],
-    target: 'logic',
-    disposition: 'run',
-  }));
+const intercept = `
+  import cp from 'node:child_process';
+  import { syncBuiltinESMExports } from 'node:module';
+  const spawn = cp.spawn;
+  cp.spawn = (command, args, options) => {
+    if (command !== process.execPath || !['list','run'].includes(args[1])) throw Error('Unexpected child command');
+    return spawn(command,['runner.mjs', ...args.slice(1)],options);
+  };
+  syncBuiltinESMExports();
+`;
+
+const runner = `
+  import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+  const [action,...args]=process.argv.slice(2);
+  const pairs=JSON.parse(readFileSync('cases.json','utf8'));
+  if(action==='list') {
+    process.stdout.write(JSON.stringify({pairs}));
+  } else {
+    const path=args[args.indexOf('--output')+1];
+    mkdirSync(path,{recursive:true});
+    writeFileSync('selection.json',JSON.stringify(args));
+    writeFileSync(path+'/report.json',JSON.stringify({ run: { summary: {selected:pairs.length, passed:pairs.length} } }));
+  }
+`;
+
+function selection(count: number, filters: string[], options: { decision?: boolean; manyFiles?: boolean; long?: boolean } = {}) {
+  const cwd = mkdtempSync(join(tmpdir(), 'reach-selection-'));
+  try {
+    const pairs = Array.from({ length: count }, (_, index) => ({
+      kind: 'test',
+      file: 'tests/example-' + (options.manyFiles ? index : index % 20) + '.e2e.ts',
+      titlePath: ['历史失败回归', String(index) + ' [a+b] ' + '长'.repeat(options.long ? 360 : 8)],
+      target: 'logic',
+      disposition: 'run',
+    }));
+    writeFileSync(join(cwd, 'cases.json'), JSON.stringify(pairs));
+    writeFileSync(join(cwd, 'intercept.mjs'), intercept);
+    writeFileSync(join(cwd, 'runner.mjs'), runner);
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        './intercept.mjs',
+        join(import.meta.dirname, '../scripts/e2e-run.ts'),
+        '--workers',
+        '2',
+        '--no-coverage-gate',
+        ...filters,
+      ],
+      {
+        cwd,
+        windowsHide: true,
+        timeout: 15000,
+        encoding: 'utf8',
+        env: { ...process.env, TYPESAFE_AI_API_KEY: options.decision ? 'fixture' : '' },
+      },
+    );
+    if (result.error) throw result.error;
+    const path = join(cwd, 'selection.json');
+    const args: string[] = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : [];
+    return { pairs, args, status: result.status, error: result.stderr };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 }
 
-test.describe('E2E logic 选择参数', { platforms: ['node'], tags: ['standards', 'smoke'] }, () => {
-  test('全套选择按文件传参，避免超长标题正则', () => {
-    const pairs = selectedPairs(99);
-    const args = logicSelectionArgs(pairs, []);
-    expect(args).toHaveLength(20);
-    expect(args.every((arg) => arg.startsWith('tests/') && arg.endsWith('.e2e.ts'))).toBe(true);
-    expect(args.join(' ').length).toBeLessThan(1_000);
+test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 'smoke'] }, () => {
+  test('全量运行按文件去重，不把长标题交给子进程', () => {
+    const { args, status, error } = selection(99, [], { long: true });
+    expect(status, error).toBe(0);
+    expect(args.filter((value) => value.startsWith('tests/')).length).toBe(20);
+    expect(args.join(' ').length).toBeLessThan(1000);
+    expect(args.includes('--grep')).toBe(false);
   });
-
-  test('标题或标签筛选保留精确标题匹配', () => {
-    const pairs = selectedPairs(2);
-    for (const filter of [
-      ['--grep', 'keep'],
-      ['--tag', 'smoke'],
-      ['--changed-since', 'origin/main'],
-    ]) {
-      const args = logicSelectionArgs(pairs, filter);
-      expect(args[0]).toBe('--grep');
+  test('按标题、标签、路径、变更或决策缩小范围时只执行精确的标题', () => {
+    for (const filter of [['--grep', 'keep'], ['--tag', 'smoke'], ['--changed-since', 'origin/main'], ['tests/example-0.e2e.ts'], []]) {
+      const { args, pairs, status, error } = selection(2, filter, { decision: filter.length === 0 });
+      expect(status, error).toBe(0);
+      expect(args).toContain('--grep');
+      const pattern = new RegExp(args[args.indexOf('--grep') + 1] ?? '');
       for (const pair of pairs) {
-        const pattern = new RegExp(args[1] ?? '');
-        expect(pattern.test((pair.titlePath ?? []).join(' '))).toBe(true);
-        expect(pattern.test(`${(pair.titlePath ?? []).join(' ')} extra`)).toBe(false);
+        expect(pattern.test(pair.titlePath.join(' '))).toBe(true);
+        expect(pattern.test(pair.titlePath.join(' ') + ' extra')).toBe(false);
       }
     }
-    const positionalArgs = logicSelectionArgs(pairs, ['tests/example-0.e2e.ts']);
-    expect(positionalArgs[0]).toBe('--grep');
-    expect(new RegExp(positionalArgs[1] ?? '').test((pairs[0]?.titlePath ?? []).join(' '))).toBe(true);
   });
-
-  test('超长文件列表明确失败而不静默漏跑', () => {
-    const pairs = Array.from({ length: 4_000 }, (_, index) => ({
-      file: `tests/example-${String(index).padStart(4, '0')}.e2e.ts`,
-      titlePath: ['选择预算', String(index)],
-    }));
-    expectThrows(() => logicSelectionArgs(pairs, [], false, 'win32'), 'too long for a Windows child process');
-  });
-
-  test('决策筛选后保留精确标题匹配', () => {
-    const pairs = selectedPairs(4);
-    const args = logicSelectionArgs(pairs, [], true);
-    expect(args[0]).toBe('--grep');
-    const pattern = new RegExp(args[1] ?? '');
-    for (const pair of pairs) {
-      expect(pattern.test((pair.titlePath ?? []).join(' '))).toBe(true);
+  test('平台命令长度超限时明确报错且不启动执行阶段，其他平台继续运行', () => {
+    for (const manyFiles of [true, false]) {
+      const { args, status, error } = selection(manyFiles ? 4000 : 40, [], { decision: !manyFiles, manyFiles, long: true });
+      if (process.platform === 'win32') {
+        expect(status).toBe(1);
+        expect(error).toContain('too long for a Windows child process');
+        expect(args).toEqual([]);
+      } else {
+        expect(status, error).toBe(0);
+        expect(args).toContain(manyFiles ? 'tests/example-3999.e2e.ts' : '--grep');
+      }
     }
-    expectThrows(() => logicSelectionArgs(selectedPairs(200, 100), [], true, 'win32'), 'too long for a Windows child process');
-  });
-
-  test('非 Windows 平台不应用 Windows 命令长度预算', () => {
-    const pairs = selectedPairs(40);
-    const args = logicSelectionArgs(pairs, [], true, 'linux');
-    expect(args[0]).toBe('--grep');
-    const pattern = new RegExp(args[1] ?? '');
-    for (const pair of pairs) {
-      expect(pattern.test((pair.titlePath ?? []).join(' '))).toBe(true);
-    }
-    expectThrows(() => logicSelectionArgs(pairs, [], true, 'win32'), 'too long for a Windows child process');
   });
 });

@@ -650,7 +650,7 @@ export function manualContents(html: string, url: string, budget: number): strin
     const section = sections.at(-1);
     const container =
       section && match.index - section.offset < 128 && !source.slice(section.offset, match.index).trim() ? section.id : undefined;
-    const target = headingAnchor(heading[1], id, container);
+    const target = headingAnchor(heading[1], id, container) ?? (/<a[\s>]/iu.test(heading[1]) ? undefined : id);
     if (target) entries.set(target, { heading: heading[1], level: Number(heading[2]) });
     if (entries.size > 512) return;
   }

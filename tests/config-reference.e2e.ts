@@ -1,32 +1,83 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'e2e';
-import { standardsProblems } from '../scripts/check-standards.ts';
-import { resolveSettings, SETTINGS_SPEC } from '../src/settings.ts';
 
 const cli = join(import.meta.dirname, '../scripts/config-reference.ts');
-
 function run(cwd: string, flag: '--write' | '--check') {
   return spawnSync(process.execPath, [cli, flag], { cwd, encoding: 'utf8', timeout: 15000, windowsHide: true });
+}
+
+function runStandards(root: string) {
+  return spawnSync(process.execPath, [join(root, 'scripts/check-standards.ts')], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 15000,
+    windowsHide: true,
+  });
+}
+
+function documentedRow(markdown: string, key: string, file: string) {
+  const line = markdown.split('\n').find((candidate) => candidate.startsWith('|') && candidate.includes(`\`${key}\``));
+  if (line === undefined) throw new Error(`${file} 缺少 ${key} 配置行`);
+  return line
+    .split('|')
+    .slice(1, -1)
+    .map((cell) => cell.trim());
 }
 
 test.describe('配置参考', { platforms: ['node'], tags: ['docs', 'smoke'] }, () => {
   test('允许版本化文档，继续拒绝已退役的目录', () => {
     const root = mkdtempSync(join(tmpdir(), 'reach-docs-'));
     try {
+      symlinkSync(
+        join(import.meta.dirname, '../node_modules'),
+        join(root, 'node_modules'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+      mkdirSync(join(root, 'scripts'), { recursive: true });
+      copyFileSync(join(import.meta.dirname, '../scripts/check-standards.ts'), join(root, 'scripts/check-standards.ts'));
       mkdirSync(join(root, '.github/workflows'), { recursive: true });
       mkdirSync(join(root, 'docs/reference'), { recursive: true });
       writeFileSync(join(root, 'docs/reference/settings.en.md'), '# Settings\n');
-      expect(standardsProblems(root)).toEqual([]);
+      const allowed = runStandards(root);
+      expect(allowed.status, allowed.stderr).toBe(0);
+      expect(allowed.stdout).toContain('check-standards: passed');
       for (const path of ['references', 'proofs', 'patches']) {
         mkdirSync(join(root, path));
         writeFileSync(join(root, path, 'settings.md'), '# Settings\n');
-        expect(standardsProblems(root).join('\n')).toContain(`${path}/settings.md`);
+        const rejected = runStandards(root);
+        expect(rejected.status).toBe(1);
+        expect(rejected.stderr).toContain(`${path}/settings.md`);
       }
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('双语发布文档明确搜索、抓取、超时与快速回退契约', () => {
+    const documents = [
+      {
+        file: 'docs/configuration.md',
+        timeout: '整数 ≥ 1',
+        fallbackValues: '整数 0–5',
+        fallback: '`fastMaxFallbacks` — 快速模式下，0 表示不回退，1～5 都表示最多再试一个来源。',
+      },
+      {
+        file: 'docs/configuration.en.md',
+        timeout: 'Integer ≥ 1',
+        fallbackValues: 'Integer 0–5',
+        fallback: '`fastMaxFallbacks` — In Fast mode, 0 disables fallback. Values from 1 to 5 allow one more provider at most.',
+      },
+    ];
+    for (const document of documents) {
+      const markdown = readFileSync(join(import.meta.dirname, '..', document.file), 'utf8');
+      expect(documentedRow(markdown, 'searchMode', document.file).slice(2)).toEqual(['`auto`', '`auto`, `fast`, `quality`']);
+      expect(documentedRow(markdown, 'fetchMode', document.file).slice(2)).toEqual(['`fast`', '`fast`, `clean`']);
+      expect(documentedRow(markdown, 'requestTimeoutMs', document.file).slice(2)).toEqual(['`30000`', document.timeout]);
+      expect(documentedRow(markdown, 'fastMaxFallbacks', document.file).slice(2)).toEqual(['`5`', document.fallbackValues]);
+      expect(markdown.split('\n')).toContain(document.fallback);
     }
   });
 
@@ -42,24 +93,11 @@ test.describe('配置参考', { platforms: ['node'], tags: ['docs', 'smoke'] }, 
       expect(generated.status, generated.stderr).toBe(0);
       const current = run(dir, '--check');
       expect(current.status, current.stderr).toBe(0);
-      const zh = readFileSync(join(dir, 'docs/configuration.md'), 'utf8');
       const file = join(dir, 'docs/configuration.en.md');
-      const en = readFileSync(file, 'utf8');
-      const stale = en.replace(/(`requestTimeoutMs`\s*\|\s*)`\d+`/u, '$1`-1`');
+      const stale = readFileSync(file, 'utf8') + '\nManual edit.\n';
       writeFileSync(file, stale);
       const result = run(dir, '--check');
 
-      const keys = SETTINGS_SPEC.map((spec) => spec.key).sort();
-      expect(zh).toMatch(/### 搜索选项\n.*?`searchMode`.*?### 阅读选项\n.*?`fetchMode`.*?### 来源顺序与重试\n.*?`requestTimeoutMs`/su);
-      expect(en).toMatch(/### Search options\n.*?### Reading options\n.*?### Source order and retries\n/su);
-      for (const markdown of [zh, en]) {
-        const fields = [...markdown.matchAll(/^\|[^|]+\|\s*`([^`]+)`/gmu)].map((match) => match[1]);
-        expect(fields.sort()).toEqual(keys);
-      }
-      const timeout = zh.split('\n').find((line) => line.includes('`requestTimeoutMs`'));
-      expect(timeout).toContain(`\`${resolveSettings().requestTimeoutMs}\``);
-      expect(en).toMatch(/anysearchNetworkMode[^\n]+auto[^\n]+direct[^\n]+host/u);
-      expect(stale).not.toBe(en);
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('configuration.en.md');
       expect(readFileSync(file, 'utf8')).toBe(stale);

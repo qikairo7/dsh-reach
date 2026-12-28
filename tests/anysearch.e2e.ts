@@ -1,6 +1,7 @@
 import { expect, test } from 'e2e';
-import { AnySearchProvider } from '../src/providers/anysearch.ts';
-import { DEFAULT_SETTINGS } from '../src/settings.ts';
+import { createEvalRuntime } from './agent-eval/runtime.ts';
+import type { EvalRuntime } from './agent-eval/runtime.ts';
+import type { EvalCase } from './agent-eval/types.ts';
 
 interface CapturedRequest {
   readonly url: string;
@@ -8,32 +9,92 @@ interface CapturedRequest {
   readonly body: string;
 }
 
-type AnySearchSettings = ReturnType<ConstructorParameters<typeof AnySearchProvider>[0]['settings']>;
+type SearchTool = {
+  readonly execute?: (input: Record<string, unknown>, context: Record<string, unknown>) => Promise<unknown>;
+};
 
-function settings(): AnySearchSettings {
+function searchScenario(body: unknown): EvalCase {
   return {
-    ...DEFAULT_SETTINGS,
-    requestTimeoutMs: 5_000,
-    maxSnippetChars: 800,
-    anysearch: { enabled: true, baseURL: 'https://api.anysearch.com', networkMode: 'host' },
+    id: 'dsh-anysearch-public-results',
+    title: 'AnySearch public result rendering',
+    cluster: 'provider',
+    sourceNote: 'Offline AnySearch HTTP fixture',
+    environment: 'dsh',
+    prompt: 'Search for the requested item.',
+    profile: 'baseline',
+    dshWebConfig: { searchProvider: 'auto', fetchProvider: 'http' },
+    pluginConfig: {
+      httpEnabled: false,
+      anysearchEnabled: true,
+      anysearchApiKeyEnv: 'DSH_E2E_ANYSEARCH_KEY',
+      anysearchBaseURL: 'https://api.anysearch.com',
+      anysearchNetworkMode: 'host',
+      keenableEnabled: false,
+      exaEnabled: false,
+      tavilyEnabled: false,
+      firecrawlEnabled: false,
+      tinyfishEnabled: false,
+      crawl4aiEnabled: false,
+      zhihuEnabled: false,
+      intentRouting: false,
+      languageRouting: false,
+      officialDocsEnabled: false,
+      newsFreshnessEnabled: false,
+      enrichEnabled: false,
+      searchMode: 'fast',
+      fastMaxFallbacks: 0,
+      maxSnippetChars: 800,
+    },
+    fixtures: [
+      {
+        url: 'https://api.anysearch.com/v1/search',
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: body as Record<string, unknown>,
+      },
+    ],
+    graders: [],
   };
 }
 
-async function withResponse(body: unknown, run: (calls: CapturedRequest[]) => Promise<void>): Promise<void> {
+async function withResponse(
+  body: unknown,
+  run: (calls: CapturedRequest[], search: (query: string, maxResults?: number) => Promise<string>) => Promise<void>,
+): Promise<void> {
+  const originalFetch = globalThis.fetch;
+  let runtime: EvalRuntime | undefined;
+  let fixtureFetch: typeof fetch | undefined;
   const calls: CapturedRequest[] = [];
-  const original = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    calls.push({
-      url: input instanceof Request ? input.url : String(input),
-      headers: new Headers(init?.headers),
-      body: typeof init?.body === 'string' ? init.body : '',
-    });
-    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
-  }) as typeof fetch;
   try {
-    await run(calls);
+    runtime = await createEvalRuntime(searchScenario(body), { id: 'baseline', description: '' });
+    const restoreFetch = globalThis.fetch;
+    fixtureFetch = restoreFetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: input instanceof Request ? input.url : String(input),
+        headers: new Headers(init?.headers),
+        body: typeof init?.body === 'string' ? init.body : '',
+      });
+      return restoreFetch(input, init);
+    }) as typeof fetch;
+    const searchTool = runtime.tools.web_search as SearchTool | undefined;
+    if (typeof searchTool?.execute !== 'function') throw new Error('web_search tool was not registered');
+    const search = async (query: string, maxResults?: number) => {
+      const result = await searchTool.execute!(
+        {
+          queries: [query],
+          ...(maxResults === undefined ? {} : { maxResults }),
+        },
+        { toolCallId: 'anysearch-public', messages: [] },
+      );
+      if (typeof result !== 'string') throw new Error('web_search returned a non-text tool result');
+      return result;
+    };
+    await run(calls, search);
   } finally {
-    globalThis.fetch = original;
+    if (fixtureFetch !== undefined) globalThis.fetch = fixtureFetch;
+    if (runtime !== undefined) await runtime.dispose();
+    globalThis.fetch = originalFetch;
   }
 }
 
@@ -58,24 +119,23 @@ test.describe('AnySearch 公开搜索结果', { platforms: ['node'], tags: ['pro
           ],
         },
       },
-      async (calls) => {
-        const provider = new AnySearchProvider({ settings: () => settings() });
-        const result = await provider.search({ query: `${marker} site:example.com lang:zh after:2026-01-01`, maxResults: 50 });
+      async (calls, search) => {
+        const result = await search(`${marker} site:example.com lang:zh after:2026-01-01`, 50);
         expect(calls).toHaveLength(1);
         const [call] = calls;
         if (!call) throw new Error('未收到搜索请求');
         expect(JSON.parse(call.body)).toEqual({ query: marker, max_results: 10, language: 'zh' });
-        expect(call.headers.get('authorization')).toBeNull();
-        expect(result.sources).toHaveLength(1);
-        expect(result.sources[0]).toMatchObject({
-          url: 'https://example.com/valid',
-          title: '有效结果',
-          snippet: '公开摘要',
-          publishedAt: '2026-12-26',
-        });
-        expect(result.sources[0]?.summary).toContain(marker);
-        expect(result.content).toContain('site:');
-        expect(result.content).toContain('after:');
+        expect(call.headers.get('authorization')).toEqual(null);
+        expect(result).toContain('https://example.com/valid');
+        expect(result).toContain('有效结果');
+        expect(result).toContain('2026-12-26');
+        expect(result).toContain(marker);
+        expect(result).toContain('site:');
+        expect(result).toContain('after:');
+        expect(result.includes('javascript:alert(1)')).toBe(false);
+        expect(result.includes('无链接')).toBe(false);
+        expect(result.includes('不应公开')).toBe(false);
+        expect(result.includes('无链接正文')).toBe(false);
       },
     );
   });
@@ -92,12 +152,11 @@ test.describe('AnySearch 公开搜索结果', { platforms: ['node'], tags: ['pro
           ],
         },
       },
-      async () => {
-        const provider = new AnySearchProvider({ settings: () => settings() });
-        const result = await provider.search({ query: marker });
-        expect(result.sources).toHaveLength(2);
-        expect(result.sources[0]?.summary).toHaveLength(800);
-        expect(result.sources[1]?.summary).toBe('乙乙乙');
+      async (_calls, search) => {
+        const result = await search('budget truncation');
+        expect(result).toContain('甲'.repeat(800));
+        expect(result).toContain('乙乙乙');
+        expect(result.includes(marker)).toBe(false);
       },
     );
   });

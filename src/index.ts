@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { registerTurns, trackOutcome, trackPage } from './turn.ts';
+import type { CacheEligibility } from './cache.ts';
 
 import z from '@deepseek-ai/schemastery';
 import type { Context } from '@deepseek-ai/cordis';
@@ -75,10 +76,7 @@ interface RuntimeContext {
 }
 
 type RuntimeSettings = Settings & {
-  readonly cacheEligibility?: {
-    readonly search: boolean;
-    readonly fetch: boolean;
-  };
+  readonly cacheEligibility?: CacheEligibility;
 };
 
 interface ProviderEntry {
@@ -428,6 +426,7 @@ export function apply(ctx: Context, config: PluginConfig): void {
     return {
       ...base,
       cacheEligibility: {
+        scope: 'request',
         search: context?.searchCacheEligible === true,
         fetch: context?.fetchCacheEligible === true,
       },

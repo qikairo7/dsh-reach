@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import type { CommandResult, CommandRunner, ReleaseRecoveryExpected, ReleaseRecoveryState } from '../../scripts/publish-release.ts';
 import type { VerifyFetch } from '../../scripts/verify-published.ts';
 
 export const FULL_SHA_A = '1111111111111111111111111111111111111111';
@@ -13,27 +12,6 @@ export const DEFAULT_PACKAGE_NAME = '@qikairo7/dsh-reach';
 export const DEFAULT_VERSION = '0.6.1';
 export const DEFAULT_TAG = 'v0.6.1';
 export const DEFAULT_TARBALL_NAME = 'qikairo7-dsh-reach-0.6.1.tgz';
-
-export function baseRecoveryState(overrides: Partial<ReleaseRecoveryState> = {}): ReleaseRecoveryState {
-  return {
-    sha: FULL_SHA_A,
-    tagSha: null,
-    githubRelease: { exists: false, assetNames: [] },
-    npmVersionExists: false,
-    npmTarballMatchesLocal: null,
-    ...overrides,
-  };
-}
-
-export function baseRecoveryExpected(overrides: Partial<ReleaseRecoveryExpected> = {}): ReleaseRecoveryExpected {
-  return {
-    sha: FULL_SHA_A,
-    tag: DEFAULT_TAG,
-    version: DEFAULT_VERSION,
-    packageName: DEFAULT_PACKAGE_NAME,
-    ...overrides,
-  };
-}
 
 export function completeReleaseAssetNames(version = DEFAULT_VERSION): string[] {
   return [`qikairo7-dsh-reach-${version}.tgz`, 'SHA256SUMS', 'engineering-changelog.json', 'engineering-changelog.md'];
@@ -223,26 +201,4 @@ export function createMockPublishedWorld(tarballBuffer: Buffer, overrides: Parti
   };
 
   return world;
-}
-
-export interface NpmWhoamiCall {
-  command: string;
-  args: string[];
-  env: NodeJS.ProcessEnv | undefined;
-}
-
-export function fakeRunnerForWhoami(
-  result: Partial<CommandResult>,
-  calls: NpmWhoamiCall[] = [],
-): { runner: CommandRunner; calls: NpmWhoamiCall[] } {
-  const runner: CommandRunner = (command, args, options) => {
-    calls.push({ command, args: [...args], env: options?.env });
-    return {
-      status: result.status ?? 0,
-      stdout: result.stdout ?? '',
-      stderr: result.stderr ?? '',
-      ...(result.error === undefined ? {} : { error: result.error }),
-    };
-  };
-  return { runner, calls };
 }

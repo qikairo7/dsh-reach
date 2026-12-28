@@ -1,18 +1,112 @@
+import assert from 'node:assert/strict';
 import type { WebSearchResult } from '@deepseek-ai/dsh-web/types';
-import { expect, test } from 'e2e';
-import { ResultCache } from '../src/cache.ts';
-import { AutoSearchProvider } from '../src/providers/router.ts';
-import { DEFAULT_SETTINGS } from '../src/settings.ts';
+import { test } from 'e2e';
+import { apply, Config } from '../src/index.ts';
 
-function webResult(urls: readonly string[]): WebSearchResult {
+const referenceSnippet = 'TypeScript compiler option reference details with examples and explanations.';
+
+interface RegisteredSearch {
+  readonly id: string;
+  search?(request: { query: string; maxResults?: number }): Promise<WebSearchResult>;
+}
+
+interface HostOptions {
+  readonly urlsFor?: (query: string) => readonly string[];
+}
+
+interface Host {
+  readonly config: ReturnType<typeof Config>;
+  readonly requests: string[];
+  readonly destinations: string[];
+  search(request: { query: string; maxResults?: number }): Promise<WebSearchResult>;
+}
+
+function tavilyBody(urls: readonly string[]) {
   return {
-    sources: urls.map((url) => ({
+    results: urls.map((url) => ({
       url,
       title: url,
-      snippet: 'TypeScript compiler option reference details with examples and explanations.',
+      raw_content: referenceSnippet,
     })),
-    truncated: false,
   };
+}
+
+function writeVolatileNumber(field: unknown, value: number) {
+  if (field === null || typeof field !== 'object') throw new Error('config field is not volatile');
+  const write = Object.getOwnPropertySymbols(field).find((symbol) => String(symbol).includes('volatile.write'));
+  if (write === undefined) throw new Error('config field has no volatile writer');
+  const writer = Reflect.get(field, write);
+  if (typeof writer !== 'function') throw new Error('config field volatile writer is not callable');
+  Reflect.apply(writer, field, [value]);
+}
+
+async function withHost(run: (host: Host) => Promise<void>, options: HostOptions = {}) {
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  const destinations: string[] = [];
+  const searchers: RegisteredSearch[] = [];
+  const urlsFor = options.urlsFor ?? (() => ['https://example.org/reference']);
+  globalThis.fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    destinations.push(url);
+    assert.equal(url, 'https://api.tavily.com/search');
+    const payload = JSON.parse(String(init?.body)) as { query?: unknown };
+    if (typeof payload.query !== 'string') throw new Error('Tavily request is missing query');
+    requests.push(payload.query);
+    return Response.json(tavilyBody(urlsFor(payload.query)));
+  };
+  const config = Config({
+    searchMode: 'auto',
+    fetchMode: 'fast',
+    intentRouting: false,
+    languageRouting: false,
+    enrichEnabled: false,
+    officialDocsEnabled: false,
+    newsFreshnessEnabled: false,
+    httpEnabled: false,
+    anysearchEnabled: false,
+    keenableEnabled: false,
+    exaEnabled: false,
+    tavilyEnabled: true,
+    tavilyNetworkMode: 'host',
+    firecrawlEnabled: false,
+    tinyfishEnabled: false,
+    crawl4aiEnabled: false,
+    zhihuEnabled: false,
+    defaultSearchOrder: 'tavily',
+    chineseSearchOrder: 'tavily',
+    fallbackFailureClasses: [],
+    breakerFailureThreshold: 100,
+    searchCacheTtlMs: 300_000,
+  });
+  try {
+    apply(
+      {
+        credentials: { resolve: async () => ({ value: 'fixture-key' }) },
+        get: () => undefined,
+        inject: () => undefined,
+        logger: () => ({ warn: () => undefined, debug: () => undefined }),
+        web: {
+          registerSearchProvider: (provider: RegisteredSearch) => {
+            searchers.push(provider);
+          },
+          registerFetchProvider: () => undefined,
+        },
+      } as never,
+      config,
+    );
+    const auto = searchers.find((provider) => provider.id === 'auto');
+    const registeredSearch = auto?.search;
+    if (auto === undefined || registeredSearch === undefined) throw new Error('apply did not register auto search');
+    await run({
+      config,
+      requests,
+      destinations,
+      search: (request) => registeredSearch.call(auto, request),
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 }
 
 test.describe('搜索路由与缓存 TTL', { platforms: ['node'], tags: ['cache'] }, () => {
@@ -20,126 +114,100 @@ test.describe('搜索路由与缓存 TTL', { platforms: ['node'], tags: ['cache'
     const originalNow = Date.now;
     let now = 1_700_000_000_000;
     Date.now = () => now;
-    let calls = 0;
+    const urls = [
+      'https://example.com/typescript-config-1',
+      'https://example.com/typescript-config-2',
+      'https://example.com/typescript-config-3',
+    ];
     try {
-      const settings = {
-        ...DEFAULT_SETTINGS,
-        fetchOrder: [...DEFAULT_SETTINGS.fetchOrder],
-        cleanFetchOrder: [...DEFAULT_SETTINGS.cleanFetchOrder],
-        searchCacheTtlMs: 300_000,
-      };
-      const provider = new AutoSearchProvider({
-        settings: () => settings,
-        providers: {
-          tavily: {
-            id: 'tavily',
-            available: () => true,
-            ready: async () => true,
-            search: async () => {
-              calls += 1;
-              return webResult([
-                'https://example.com/typescript-config-1',
-                'https://example.com/typescript-config-2',
-                'https://example.com/typescript-config-3',
-              ]);
-            },
-          },
+      await withHost(
+        async ({ search, requests }) => {
+          const first = await search({ query: 'typescript 5.8 compiler options guide', maxResults: 10 });
+          now += 31_000;
+          const second = await search({ query: 'typescript 5.8 compiler options guide', maxResults: 10 });
+          now += 31_000;
+          const third = await search({ query: 'typescript 5.8 compiler options guide', maxResults: 10 });
+          assert.equal(requests.length, 1);
+          assert.deepEqual(second, first);
+          assert.deepEqual(third, first);
+
+          now += 240_000;
+          await search({ query: 'typescript 5.8 compiler options guide', maxResults: 10 });
+          assert.equal(requests.length, 2);
         },
-      });
-
-      const first = await provider.search({ query: 'typescript 5.8 compiler options guide', maxResults: 10 });
-      now += 31_000;
-      const second = await provider.search({ query: 'typescript 5.8 compiler options guide', maxResults: 10 });
-      now += 31_000;
-      const third = await provider.search({ query: 'typescript 5.8 compiler options guide', maxResults: 10 });
-      expect(calls).toBe(1);
-      expect(second).toEqual(first);
-      expect(third).toEqual(first);
-
-      now += 240_000;
-      await provider.search({ query: 'typescript 5.8 compiler options guide', maxResults: 10 });
-      expect(calls).toBe(2);
+        { urlsFor: () => urls },
+      );
     } finally {
       Date.now = originalNow;
     }
   });
 
   test('天气与汇率按普通搜索路由处理，原样传递查询且不向专用接口发请求', { tags: ['smoke'] }, async () => {
-    const queries: string[] = [];
-    const destinations: string[] = [];
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = async (input) => {
-      destinations.push(input instanceof Request ? input.url : String(input));
-      throw new Error('unexpected request');
-    };
-    try {
-      const provider = new AutoSearchProvider({
-        settings: () => ({
-          ...DEFAULT_SETTINGS,
-          fetchOrder: [...DEFAULT_SETTINGS.fetchOrder],
-          cleanFetchOrder: [...DEFAULT_SETTINGS.cleanFetchOrder],
-        }),
-        providers: {
-          keenable: {
-            id: 'keenable',
-            available: () => true,
-            ready: async () => true,
-            search: async (request) => {
-              queries.push(request.query);
-              return webResult(['https://example.org/reference']);
-            },
-          },
-        },
-      });
-      const inputs = ['济南明天天气', '济南周末天气', '美元兑人民币汇率', '2024年1月美元兑人民币历史汇率'];
-      for (const query of inputs) {
-        const result = await provider.search({ query });
-        expect(result.sources[0]?.url).toBe('https://example.org/reference');
-      }
-      expect(queries).toEqual(inputs);
-      expect(destinations).toEqual([]);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+    const inputs = ['济南明天天气', '济南周末天气', '美元兑人民币汇率', '2024年1月美元兑人民币历史汇率'];
+    await withHost(
+      async ({ search, requests, destinations }) => {
+        for (const query of inputs) {
+          const result = await search({ query });
+          assert.equal(result.sources[0]?.url, 'https://example.org/reference');
+        }
+        assert.deepEqual(requests, inputs);
+        assert.deepEqual(
+          destinations,
+          inputs.map(() => 'https://api.tavily.com/search'),
+        );
+      },
+      { urlsFor: () => ['https://example.org/reference'] },
+    );
   });
 
-  test('搜索来源域名不改变缓存有效期', () => {
-    let now = 0;
-    const cache = new ResultCache<WebSearchResult>('search', () => now);
-    const settings = { ...DEFAULT_SETTINGS, searchCacheTtlMs: 300_000 };
-    const sources = [
+  test('天气和汇率结果按统一时限复用，禁用缓存与空结果不会阻断下一次查询', async () => {
+    const originalNow = Date.now;
+    let now = 1_700_000_000_000;
+    Date.now = () => now;
+    const urls = [
       'https://open-meteo.com/',
       'https://www.exchangerate-api.com/',
       'https://www.frankfurter.app/',
       'https://api.open-meteo.com/v1/forecast',
     ];
-    for (const url of sources) cache.write(url, webResult([url]), settings);
-    now = 31_000;
-    for (const url of sources) expect(cache.read(url, settings)?.sources[0]?.url).toBe(url);
-    now = 300_001;
-    for (const url of sources) expect(cache.read(url, settings)).toBeUndefined();
-  });
+    try {
+      await withHost(
+        async ({ search, requests, config }) => {
+          const read = () => search({ query: '公开数据参考', maxResults: 10 });
+          const first = await read();
+          assert.deepEqual(first.sources.map((source) => source.url).sort(), [...urls].sort());
+          now += 31_000;
+          assert.deepEqual(await read(), first);
+          assert.equal(requests.length, 1);
+          now += 269_001;
+          await read();
+          assert.equal(requests.length, 2);
 
-  test('非标准缓存值遵守缓存开关与过期设置', () => {
-    let now = 0;
-    const cache = new ResultCache<unknown>('search', () => now);
-    const settings = { ...DEFAULT_SETTINGS, searchCacheTtlMs: 300_000 };
+          const sensitive = '公开数据参考 api_key=fixture-secret';
+          await search({ query: sensitive, maxResults: 10 });
+          await search({ query: sensitive, maxResults: 10 });
+          assert.equal(requests.length, 4);
+          await read();
+          assert.equal(requests.length, 4);
 
-    cache.write('primitive', 'plain value', settings);
-    cache.write('no-sources', { title: 'plain' }, settings);
-    cache.write('empty-sources', webResult([]), settings);
-    cache.write('bad-source-url', { sources: [{ url: 123 }] }, settings);
+          writeVolatileNumber(config.searchCacheTtlMs, 1);
+          now += 2;
+          await read();
+          assert.equal(requests.length, 5);
+          now += 2;
+          await read();
+          assert.equal(requests.length, 6);
+          writeVolatileNumber(config.searchCacheTtlMs, 300_000);
 
-    now = 31_000;
-    expect(cache.read('primitive', settings)).toBe('plain value');
-    expect(cache.read('no-sources', settings)).toEqual({ title: 'plain' });
-    expect(cache.read('empty-sources', settings)).toBeDefined();
-    expect(cache.read('bad-source-url', settings)).toBeDefined();
-    expect(cache.read('primitive', { ...settings, cacheEligibility: false })).toBeUndefined();
-    expect(cache.read('primitive', { ...settings, searchCacheTtlMs: 0 })).toBeUndefined();
-
-    const fetchCache = new ResultCache<WebSearchResult>('fetch', () => now);
-    fetchCache.write('fetch', webResult(['https://open-meteo.com/']), settings);
-    expect(fetchCache.read('fetch', settings)).toBeDefined();
+          for (let index = 0; index < 2; index += 1) {
+            assert.deepEqual((await search({ query: 'empty', maxResults: 10 })).sources, []);
+          }
+          assert.equal(requests.length, 8);
+        },
+        { urlsFor: (query) => (query === 'empty' ? [] : urls) },
+      );
+    } finally {
+      Date.now = originalNow;
+    }
   });
 });

@@ -7,6 +7,7 @@ export interface FixtureRule {
   readonly status?: number;
   readonly headers?: Record<string, string>;
   readonly body?: string | Record<string, unknown>;
+  readonly bodyBytes?: Uint8Array;
   readonly failWith?: string;
   readonly maxUses?: number;
 }

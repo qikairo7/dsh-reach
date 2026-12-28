@@ -1,0 +1,28 @@
+{
+  "id": "dsh-evidence-independence",
+  "title": "同一事实按来源组区分独立核验、同源重读、未知关系与请求失败",
+  "cluster": "citation",
+  "sourceNote": "离线行为夹具，验证整轮阅读证据增量、来源关系与无效调用统计，不记录原始 URL。",
+  "environment": "dsh",
+  "profile": "baseline",
+  "prompt": "请读取来源并回答观测到的仪器数量，给出可点击来源。",
+  "independentSourceGroups": [
+    { "id": "a", "urls": ["https://example.org/report"] },
+    { "id": "b", "urls": ["https://example.net/observations"] }
+  ],
+  "fixtures": [
+    { "url": "https://example.org/report", "body": "<article><p>Four instruments returned data.</p></article>" },
+    { "url": "https://example.net/observations", "body": "<article><p>Four instruments returned data.</p></article>" },
+    { "url": "https://example.com/reprint", "body": "<article><p>Four instruments returned data.</p></article>" }
+  ],
+  "maxSteps": 8,
+  "graders": [
+    {
+      "id": "count",
+      "kind": "claimCitation",
+      "claim": "四台",
+      "evidence": "Four instruments",
+      "sources": ["https://example.org/report", "https://example.net/observations", "https://example.com/reprint"]
+    }
+  ]
+}

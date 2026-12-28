@@ -16,6 +16,7 @@ class Turn {
     searches: 0,
     fetches: 0,
     fetchRequests: { zero: 0, one: 0, multiple: 0, extra: 0 },
+    extraRequests: { redirects: 0, toCloud: 0, toDirect: 0, switchedSource: 0, sameSource: 0 },
     queries: 0,
     repeatedQueries: 0,
     searchesWithoutNewLinks: 0,
@@ -62,12 +63,21 @@ class Turn {
   readonly reading = new Map<string, Promise<void>>();
   active = true;
 
-  trackRequest(counter: 'directRequests' | 'sourceRequests') {
-    this.stats[counter]++;
+  trackRequest(provider: string | undefined, redirected: boolean) {
+    this.stats[provider === undefined ? 'directRequests' : 'sourceRequests']++;
     const call = scope.getStore();
     if (!call?.fetch || call.turn !== this) return;
     const counts = this.stats.fetchRequests;
-    if (call.fetch !== 'zero') counts.extra++;
+    if (call.fetch !== 'zero') {
+      counts.extra++;
+      const extra = this.stats.extraRequests;
+      if (redirected) extra.redirects++;
+      else if (call.previous === provider) extra.sameSource++;
+      else if (call.previous === undefined) extra.toCloud++;
+      else if (provider === undefined) extra.toDirect++;
+      else extra.switchedSource++;
+    }
+    call.previous = provider;
     if (call.fetch === 'multiple') return;
     counts[call.fetch]--;
     call.fetch = call.fetch === 'zero' ? 'one' : 'multiple';
@@ -96,7 +106,7 @@ class Turn {
   }
 }
 
-const scope = new AsyncLocalStorage<{ turn: Turn; fetch?: 'zero' | 'one' | 'multiple' } | undefined>();
+const scope = new AsyncLocalStorage<{ turn: Turn; fetch?: 'zero' | 'one' | 'multiple'; previous?: string | undefined } | undefined>();
 
 export function currentTurn() {
   const turn = scope.getStore()?.turn;
@@ -300,10 +310,10 @@ export function trackDelivery(result: WebFetchResult | undefined, requestedUrl: 
   }
 }
 
-export function trackSource(provider: string) {
+export function trackSource(provider: string, redirected: boolean) {
   const turn = currentTurn();
   if (!turn) return;
-  turn.trackRequest('sourceRequests');
+  turn.trackRequest(provider, redirected);
   turn.sources.set(provider, (turn.sources.get(provider) ?? 0) + 1);
 }
 

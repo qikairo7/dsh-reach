@@ -1,0 +1,27 @@
+{
+  "id": "dsh-whole-page-anchor-citation",
+  "title": "整页读取只允许引用原文实际提供的同页锚点",
+  "cluster": "citation",
+  "sourceNote": "整页读取允许引用原文提供的同页锚点，拒绝补写或其他版本锚点。",
+  "environment": "dsh",
+  "profile": "baseline",
+  "prompt": "请用 web_fetch 核对 https://example.org/guide/v5#repeated-names-within-an-object 中重复键的默认处理，给出对应小节的可点击原文链接。",
+  "fixtures": [
+    {
+      "url": "https://example.org/guide/v5",
+      "body": "<main><h2 id=\"keys\">Keys</h2><p><a href=\"#keys\">Keys</a> use the last value. <a href=\"/guide/v4#keys\">Old edition</a></p></main>"
+    }
+  ],
+  "maxSteps": 4,
+  "graders": [
+    { "id": "read-section", "kind": "requireTool", "tool": "web_fetch", "argsInclude": "/v5#repeated-names-within-an-object" },
+    {
+      "id": "last-value",
+      "kind": "claimCitation",
+      "claim": "(?:最后|末次)[^不无非未否。！？]{0,18}(?:生效|胜出|优先|为准)|last value wins",
+      "evidence": "last value wins",
+      "sources": ["https://example.org/guide/v5#repeated-names-within-an-object"]
+    },
+    { "id": "exact-citation", "kind": "urlOnlyFromToolResults", "tool": "web_fetch" }
+  ]
+}

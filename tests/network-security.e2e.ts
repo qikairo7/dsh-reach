@@ -1,20 +1,16 @@
+import assert from 'node:assert/strict';
+import dnsPromises from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { expect, test } from 'e2e';
+import { syncBuiltinESMExports } from 'node:module';
+import { Context } from '@deepseek-ai/cordis';
+import WebRuntime from '@deepseek-ai/dsh-web';
+import { applyWebFetchTool, applyWebSearchTool } from '@deepseek-ai/dsh-tool-web';
+import { describe, test } from 'e2e';
 import { apply } from '../src/index.ts';
-import { assertCloudFetchUrl, CloudFetchGuard, CLOUD_FETCH_PROVIDERS } from '../src/cloudPolicy.ts';
-import { fetchPinned } from '../src/pinnedFetch.ts';
-import { requestJSON, requestText } from '../src/http.ts';
-import { HttpFetchProvider } from '../src/providers/http.ts';
-import { KeenableProvider } from '../src/providers/keenable.ts';
-import { TavilyProvider } from '../src/providers/tavily.ts';
-import { FirecrawlProvider } from '../src/providers/firecrawl.ts';
-import { AnySearchClient } from '../src/providers/anysearchClient.ts';
-import { TinyFishProvider } from '../src/providers/tinyfish.ts';
-import { crawl4aiProvider } from '../src/providers/crawl4ai.ts';
-import { ZhihuProvider, ZhihuSiteProvider } from '../src/providers/zhihu.ts';
-import { DEFAULT_SETTINGS } from '../src/settings.ts';
+import { startNetworkFixtureServer, type NetworkFixtureServer } from './agent-eval/network.ts';
+import type { FixtureRule } from './agent-eval/types.ts';
 
 interface CapturedRequest {
   readonly method: string;
@@ -28,6 +24,32 @@ interface LocalServer {
   readonly port: number;
   readonly hits: CapturedRequest[];
   close(): Promise<void>;
+}
+
+interface CapturedFetchRequest {
+  readonly url: string;
+  readonly headers: Headers;
+  readonly body: string;
+  readonly method: string;
+}
+
+interface HostToolDefinition {
+  readonly name: string;
+  execute(input: Record<string, unknown>, context: { readonly agent: unknown; readonly signal: AbortSignal }): Promise<unknown>;
+}
+
+interface HostToolRegistry {
+  getAll(): readonly HostToolDefinition[];
+}
+
+interface PublicToolRuntime {
+  readonly requests: CapturedFetchRequest[];
+  readonly outbound: readonly OutboundRecord[];
+  readonly tools: {
+    readonly web_search: HostToolDefinition;
+    readonly web_fetch: HostToolDefinition;
+  };
+  execute(name: 'web_search' | 'web_fetch', input: Record<string, unknown>): Promise<unknown>;
 }
 
 type Responder = (request: CapturedRequest, index: number) => { status?: number; headers?: Record<string, string>; body?: string };
@@ -56,7 +78,7 @@ async function startServer(responder: Responder): Promise<LocalServer> {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as AddressInfo).port;
   return {
-    origin: `http://127.0.0.1:${port}`,
+    origin: 'http://127.0.0.1:' + port,
     port,
     hits,
     close: () =>
@@ -77,36 +99,31 @@ function requestTargetOf(input: unknown): string {
       const options = input as { protocol?: string; hostname?: unknown; host?: unknown; port?: unknown; path?: string };
       const protocol = options.protocol ?? 'http:';
       const host = options.hostname ?? options.host ?? 'localhost';
-      const port = options.port === undefined || options.port === '' ? '' : `:${String(options.port)}`;
-      return `${protocol}//${String(host)}${port}${options.path ?? '/'}`;
+      const port = options.port === undefined || options.port === '' ? '' : ':' + String(options.port);
+      return protocol + '//' + String(host) + port + (options.path ?? '/');
     }
   }
   return String(input);
 }
 
-function isLoopbackUrl(value: string, extraLoopbackHosts: readonly string[] = []): boolean {
+function isLoopbackUrl(value: string): boolean {
   try {
     const url = new URL(value);
-    return (
-      url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]' || extraLoopbackHosts.includes(url.hostname)
-    );
+    return url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]';
   } catch {
     return false;
   }
 }
 
-async function withOfflineNetworkGuard<T>(
-  run: (nonLoopbackAttempts: string[]) => Promise<T>,
-  extraLoopbackHosts: readonly string[] = [],
-): Promise<T> {
+async function withOfflineNetworkGuard<T>(run: (nonLoopbackAttempts: string[]) => Promise<T>): Promise<T> {
   const nonLoopbackAttempts: string[] = [];
   const originalFetch = globalThis.fetch;
   const originalHttpRequest = http.request;
   const originalHttpsRequest = https.request;
   const guardUrl = (url: string): void => {
-    if (isLoopbackUrl(url, extraLoopbackHosts)) return;
+    if (isLoopbackUrl(url)) return;
     nonLoopbackAttempts.push(url);
-    throw new Error(`Offline E2E blocked non-loopback network request: ${url}`);
+    throw new Error('Offline E2E blocked non-loopback network request: ' + url);
   };
   globalThis.fetch = ((input: unknown, init?: RequestInit) => {
     guardUrl(requestTargetOf(input));
@@ -129,777 +146,1237 @@ async function withOfflineNetworkGuard<T>(
   }
 }
 
-function hasCode(error: unknown, code: string): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
-}
-
-function hasAnyCode(error: unknown, codes: readonly string[]): boolean {
-  return codes.some((code) => hasCode(error, code));
-}
-
-async function rejectionOf(run: () => Promise<unknown>): Promise<unknown> {
-  try {
-    await run();
-  } catch (error) {
-    return error;
+async function withEnvValues<T>(values: Record<string, string | undefined>, run: () => Promise<T>): Promise<T> {
+  const previous = new Map<string, string | undefined>();
+  for (const [name, value] of Object.entries(values)) {
+    previous.set(name, process.env[name]);
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
   }
-  throw new Error('Expected promise to reject');
+  try {
+    return await run();
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 }
 
-function baseProviderSettings(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    ...DEFAULT_SETTINGS,
-    requestTimeoutMs: 5_000,
-    maxFetchChars: 20_000,
-    maxSnippetChars: 2_000,
-    minDirectHtmlChars: 100,
-    languageRouting: false,
-    ...overrides,
-  };
+async function withDnsPromisesLookup<T>(
+  override: (hostname: string) => readonly { readonly address: string; readonly family: number }[] | undefined,
+  run: () => Promise<T>,
+): Promise<T> {
+  const original = dnsPromises.lookup;
+  const patched = (async (hostname: string, options?: unknown) => {
+    const addresses = override(hostname);
+    if (addresses !== undefined) {
+      const all = typeof options === 'object' && options !== null && (options as { readonly all?: boolean }).all === true;
+      return all ? addresses : addresses[0];
+    }
+    return original(hostname, options as never);
+  }) as typeof dnsPromises.lookup;
+  dnsPromises.lookup = patched;
+  syncBuiltinESMExports();
+  try {
+    return await run();
+  } finally {
+    dnsPromises.lookup = original;
+    syncBuiltinESMExports();
+  }
 }
 
-function httpSettings(overrides: Record<string, unknown> = {}) {
-  return {
-    http: { enabled: true },
-    requestTimeoutMs: 5_000,
-    fetchViaHostProxy: false,
-    maxFetchChars: 10_000,
-    minDirectHtmlChars: 100,
-    ...overrides,
-  };
+async function withHostFetchTool(
+  pluginConfig: Record<string, unknown>,
+  run: (fetch: (url: string, signal: AbortSignal) => Promise<unknown>) => Promise<void>,
+): Promise<void> {
+  const root = new Context();
+  const registries: HostToolRegistry[] = [];
+  try {
+    await root.plugin(
+      {
+        name: 'host-tool-fixture',
+        apply(ctx: unknown) {
+          const provide = (ctx as { provide(name: string, value: unknown): void }).provide.bind(ctx);
+          provide('tools', {
+            include: (registry: HostToolRegistry) => registries.push(registry),
+            get: () => undefined,
+          });
+          provide('systemPrompt', { getSectionOrder: () => 100, section: () => undefined });
+          provide('credentials', { resolve: async () => undefined });
+          provide('agents', { list: () => [], on: () => () => undefined });
+        },
+      } as never,
+      {} as never,
+    );
+    await root.plugin(WebRuntime as never, { searchProvider: 'auto', fetchProvider: 'auto' } as never);
+    await root.plugin({ name: 'web-search-router', inject: ['web', 'credentials'], apply } as never, options.pluginConfig as never);
+    applyWebFetchTool(root, 30_000, 40_000);
+    const tool = registries.flatMap((registry) => registry.getAll()).find((entry) => entry.name === 'web_fetch');
+    if (tool === undefined) throw new Error('web_fetch host tool was not registered');
+    await run((url, signal) => tool.execute({ url }, { agent: { session: { requestContext: () => ({ provider: 'eval' }) } }, signal }));
+  } finally {
+    await root.fiber.dispose();
+  }
 }
 
-function publicLookup(): Promise<Array<{ address: string; family: number }>> {
-  return Promise.resolve([{ address: '93.184.216.34', family: 4 }]);
+async function withHostToolRuntime(
+  options: {
+    readonly pluginConfig: Record<string, unknown>;
+    readonly dshWebConfig?: { readonly searchProvider?: string; readonly fetchProvider?: string };
+    readonly fixtures?: readonly FixtureRule[];
+  },
+  run: (fixture: {
+    readonly tools: PublicToolRuntime['tools'];
+    readonly execute: (name: 'web_search' | 'web_fetch', input: Record<string, unknown>) => Promise<unknown>;
+    readonly requests: CapturedFetchRequest[];
+    readonly outbound: readonly OutboundRecord[];
+    readonly runtime: { readonly outbound: readonly OutboundRecord[] };
+  }) => Promise<void>,
+): Promise<void> {
+  const root = new Context();
+  const registries: HostToolRegistry[] = [];
+  let networkFixture: NetworkFixtureServer | undefined;
+  let restoreFetch: typeof fetch | undefined;
+  const requests: CapturedFetchRequest[] = [];
+  try {
+    networkFixture = await startNetworkFixtureServer(options.fixtures ?? []);
+    restoreFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      requests.push({
+        url: input instanceof Request ? input.url : String(input),
+        method: init?.method ?? (input instanceof Request ? input.method : 'GET'),
+        headers: new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)),
+        body: typeof init?.body === 'string' ? init.body : '',
+      });
+      return restoreFetch!(input, init);
+    }) as typeof fetch;
+    await root.plugin(
+      {
+        name: 'host-tool-fixture',
+        apply(ctx: unknown) {
+          const provide = (ctx as { provide(name: string, value: unknown): void }).provide.bind(ctx);
+          provide('tools', {
+            include: (registry: HostToolRegistry) => registries.push(registry),
+            get: () => undefined,
+          });
+          provide('systemPrompt', { getSectionOrder: () => 100, section: () => undefined });
+          provide('credentials', { resolve: async () => undefined });
+          provide('agents', { list: () => [], on: () => () => undefined });
+        },
+      } as never,
+      {} as never,
+    );
+    await root.plugin(WebRuntime as never, {
+      searchProvider: options.dshWebConfig?.searchProvider ?? 'auto',
+      fetchProvider: options.dshWebConfig?.fetchProvider ?? 'auto',
+    } as never);
+    await root.plugin({ name: 'web-search-router', inject: ['web', 'credentials'], apply } as never, pluginConfig as never);
+    applyWebSearchTool(root, 10, 10, 4_000, 30_000, () => true);
+    applyWebFetchTool(root, 30_000, 40_000);
+    const entries = registries.flatMap((registry) => registry.getAll());
+    const requireTool = (toolName: 'web_search' | 'web_fetch'): HostToolDefinition => {
+      const tool = entries.find((entry) => entry.name === toolName);
+      if (tool === undefined) throw new Error(toolName + ' host tool was not registered');
+      return tool;
+    };
+    const tools = { web_search: requireTool('web_search'), web_fetch: requireTool('web_fetch') };
+    const execute = async (toolName: 'web_search' | 'web_fetch', input: Record<string, unknown>) =>
+      await tools[toolName].execute(input, {
+        agent: { session: { requestContext: () => ({ provider: 'eval' }) } },
+        signal: new AbortController().signal,
+      });
+    const outbound = networkFixture.records;
+    await run({
+      tools,
+      requests,
+      outbound,
+      runtime: { outbound },
+      execute: async (name, input) => {
+        return await execute(name, input);
+      },
+    });
+  } finally {
+    if (restoreFetch !== undefined) globalThis.fetch = restoreFetch;
+    await root.fiber.dispose();
+    if (networkFixture !== undefined) await networkFixture.close();
+  }
 }
 
 const PUBLIC_PAGE_TEXT =
   'Cloud extraction returned a sufficiently long public article body with concrete details, dates, and explanatory context.';
+const PUBLIC_TARGET = 'https://example.org/article';
 
-test.describe('云端抓取私网隔离与重定向边界', { platforms: ['node'], tags: ['safety', 'network-security'] }, () => {
-  test('CloudFetchGuard 在 DSH_WEB_HTTP_ALLOW_PRIVATE 打开时仍拒绝私网字面量、凭据参数与内网 DNS', async () => {
-    await withOfflineNetworkGuard(async (attempts) => {
-      const previous = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
-      process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = '1';
-      try {
-        const privateTargets = [
-          'http://127.0.0.1/admin',
-          'http://10.2.3.4/internal',
-          'http://172.16.5.6/',
-          'http://192.168.1.20/',
-          'http://169.254.169.254/latest/meta-data/',
-          'http://[::1]/',
-          'http://localhost/',
-        ];
-        for (const target of privateTargets) {
-          const direct = await rejectionOf(() => assertCloudFetchUrl(target));
-          expect(hasCode(direct, 'WEB_PRIVATE_URL')).toBe(true);
-        }
-        const lookupToPrivate = await rejectionOf(() =>
-          assertCloudFetchUrl('https://rebind.example/public', {
-            lookup: async () => [{ address: '169.254.169.254', family: 4 }],
-          }),
-        );
-        expect(hasCode(lookupToPrivate, 'WEB_PRIVATE_URL')).toBe(true);
+const DISABLED_PROVIDERS: Record<string, unknown> = {
+  httpEnabled: false,
+  anysearchEnabled: false,
+  keenableEnabled: false,
+  exaEnabled: false,
+  tavilyEnabled: false,
+  firecrawlEnabled: false,
+  tinyfishEnabled: false,
+  crawl4aiEnabled: false,
+  zhihuEnabled: false,
+  searchMode: 'fast',
+  fetchMode: 'fast',
+  fastMaxFallbacks: 0,
+  intentRouting: false,
+  languageRouting: false,
+  officialDocsEnabled: false,
+  newsFreshnessEnabled: false,
+  enrichEnabled: false,
+  fetchViaHostProxy: false,
+  minDirectHtmlChars: 100,
+  requestTimeoutMs: 5_000,
+  maxFetchChars: 20_000,
+  maxSnippetChars: 2_000,
+  fetchCacheTtlMs: 1,
+  fetchCacheMaxEntries: 100,
+  searchCacheTtlMs: 1,
+  searchCacheMaxEntries: 100,
+  breakerFailureThreshold: 100,
+};
 
-        const withCredentials = await rejectionOf(() =>
-          assertCloudFetchUrl('https://user:pass@example.com/doc?api_key=secret', { lookup: publicLookup }),
-        );
-        expect(hasCode(withCredentials, 'WEB_BLOCKED_URL')).toBe(true);
+const KEY_ENVS = {
+  anysearch: 'E2E_NET_ANYSEARCH_KEY',
+  keenable: 'E2E_NET_KEENABLE_KEY',
+  exa: 'E2E_NET_EXA_KEY',
+  tavily: 'E2E_NET_TAVILY_KEY',
+  firecrawl: 'E2E_NET_FIRECRAWL_KEY',
+  tinyfish: 'E2E_NET_TINYFISH_KEY',
+  crawl4ai: 'E2E_NET_CRAWL4AI_KEY',
+  zhihu: 'E2E_NET_ZHIHU_KEY',
+} as const;
 
-        const guard = new CloudFetchGuard<
-          { url: string },
-          { url: string; statusCode: number; body: { kind: 'text'; content: string }; truncated: boolean }
-        >({
-          settings: () => ({ tavily: { enabled: true, fetchEnabled: true } }),
-          lookup: publicLookup,
-          env: { DSH_WEB_HTTP_ALLOW_PRIVATE: 'true' },
-        });
-        const context = {
-          provider: 'tavily',
-          capability: 'fetch' as const,
-          request: { url: 'https://example.com/public-doc' },
-          settings: {},
-        };
-        const decision = await guard.begin(context);
-        expect('permit' in decision).toBe(true);
-        if (!('permit' in decision)) return;
-        const privateResult = await rejectionOf(() =>
-          guard.commit(
-            decision.permit,
-            {
-              url: 'http://169.254.169.254/latest/meta-data/',
-              statusCode: 200,
-              body: { kind: 'text', content: PUBLIC_PAGE_TEXT },
-              truncated: false,
-            },
-            context,
-          ),
-        );
-        expect(hasCode(privateResult, 'WEB_PRIVATE_URL')).toBe(true);
-      } finally {
-        if (previous === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
-        else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previous;
-      }
-      expect(attempts).toEqual([]);
-    });
-  });
+type CloudProvider = 'anysearch' | 'keenable' | 'exa' | 'tavily' | 'firecrawl' | 'tinyfish' | 'crawl4ai';
+type KeyedProvider = CloudProvider | 'zhihu';
 
-  test('CloudFetchGuard 对 bot challenge、login wall、访问受限、空正文与脚本壳分类拒绝并透传正常正文', async () => {
-    const guard = new CloudFetchGuard<
-      { url: string },
-      { url: string; statusCode: number; body: { kind: 'html' | 'text'; content: string }; truncated: boolean }
-    >({
-      settings: () => ({ keenable: { enabled: true, fetchEnabled: true } }),
-      lookup: publicLookup,
-    });
-    const context = {
-      provider: 'keenable',
-      capability: 'fetch' as const,
-      request: { url: 'https://example.com/article' },
-      settings: {},
+function providerKeySettings(provider: KeyedProvider, keyEnv: string): Record<string, unknown> {
+  if (provider === 'anysearch') return { anysearchApiKeyEnv: keyEnv };
+  if (provider === 'keenable') return { keenableApiKeyEnv: keyEnv };
+  if (provider === 'exa') return { exaApiKeyEnv: keyEnv };
+  if (provider === 'tavily') return { tavilyApiKeyEnv: keyEnv };
+  if (provider === 'firecrawl') return { firecrawlApiKeyEnv: keyEnv };
+  if (provider === 'tinyfish') return { tinyfishApiKeyEnv: keyEnv };
+  if (provider === 'crawl4ai') return { crawl4aiApiKeyEnv: keyEnv };
+  return { zhihuApiKeyEnv: keyEnv };
+}
+
+function cloudConfig(
+  provider: CloudProvider,
+  baseURL: string,
+  keyEnv: string,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    ...DISABLED_PROVIDERS,
+    [provider + 'Enabled']: true,
+    [provider + 'BaseURL']: baseURL,
+    [provider + 'NetworkMode']: 'host',
+    ...providerKeySettings(provider, keyEnv),
+    fetchOrder: provider,
+    cleanFetchOrder: provider,
+    ...overrides,
+  };
+}
+
+function httpConfig(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    ...DISABLED_PROVIDERS,
+    httpEnabled: true,
+    fetchOrder: 'http',
+    cleanFetchOrder: 'http',
+    ...overrides,
+  };
+}
+
+function providerFixture(provider: 'tavily' | 'firecrawl' | 'anysearch'): Record<string, unknown> {
+  if (provider === 'tavily') {
+    return { results: [{ url: PUBLIC_TARGET, title: 'Doc', content: PUBLIC_PAGE_TEXT, raw_content: PUBLIC_PAGE_TEXT }] };
+  }
+  if (provider === 'firecrawl') {
+    return {
+      success: true,
+      data: {
+        web: [{ url: PUBLIC_TARGET, title: 'Doc', description: PUBLIC_PAGE_TEXT }],
+        markdown: PUBLIC_PAGE_TEXT,
+        metadata: { url: PUBLIC_TARGET, statusCode: 200 },
+      },
     };
-    const decision = await guard.begin(context);
-    expect('permit' in decision).toBe(true);
-    if (!('permit' in decision)) return;
-    const ok = await guard.commit(
-      decision.permit,
-      {
-        url: 'https://example.com/article',
-        statusCode: 200,
-        body: { kind: 'text', content: PUBLIC_PAGE_TEXT },
-        truncated: false,
-      },
-      context,
+  }
+  return {
+    code: 0,
+    data: {
+      url: PUBLIC_TARGET,
+      title: 'Doc',
+      content: PUBLIC_PAGE_TEXT,
+      results: [{ url: PUBLIC_TARGET, title: 'Doc', snippet: PUBLIC_PAGE_TEXT }],
+      metadata: { total_results: 1 },
+    },
+  };
+}
+
+async function expectFailure(run: () => Promise<unknown>, code?: string): Promise<string> {
+  let failure: unknown;
+  try {
+    await run();
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof Error);
+  if (code !== undefined) {
+    assert.ok('code' in failure);
+    assert.equal(failure.code, code);
+  }
+  return failure.message;
+}
+
+function expectAbsent(value: string, needle: string): void {
+  assert.equal(value.includes(needle), false);
+}
+
+function expectContains(value: string, needle: string): void {
+  assert.ok(value.includes(needle));
+}
+
+function expectNoCredentialLeak(
+  key: string,
+  requests: readonly CapturedFetchRequest[],
+  outbound: readonly OutboundRecord[],
+  allowedPrefixes: readonly string[],
+): void {
+  for (const request of requests) {
+    expectAbsent(request.url, key);
+    expectAbsent(request.body, key);
+    assert.equal(request.headers.get('authorization'), null);
+    assert.equal(request.headers.get('x-api-key'), null);
+    expectAbsent(JSON.stringify(Array.from(request.headers.entries())), key);
+    assert.equal(
+      allowedPrefixes.some((prefix) => request.url.startsWith(prefix)),
+      true,
     );
-    expect(ok.statusCode).toBe(200);
+  }
+  for (const record of outbound) {
+    expectAbsent(record.target, key);
+    assert.equal(
+      allowedPrefixes.some((prefix) => record.target.startsWith(prefix)),
+      true,
+    );
+  }
+}
 
-    const cases: Array<{ status: number; content: string; kind: 'html' | 'text'; code: string }> = [
-      { status: 403, content: 'forbidden', kind: 'text', code: 'WEB_BLOCKED_URL' },
-      { status: 503, content: 'unavailable', kind: 'text', code: 'WEB_INVALID_RESPONSE' },
-      { status: 200, content: '<title>Just a moment...</title><p>Checking your browser</p>', kind: 'html', code: 'WEB_BLOCKED_URL' },
-      {
-        status: 200,
-        content: '<html><body><form action="/login"><input type="password" name="p"></form><h1>Sign in to continue</h1></body></html>',
-        kind: 'html',
-        code: 'WEB_BLOCKED_URL',
-      },
-      { status: 200, content: '访问受限', kind: 'text', code: 'WEB_BLOCKED_URL' },
-      { status: 200, content: '   ', kind: 'text', code: 'WEB_INVALID_RESPONSE' },
-      { status: 200, content: 'too short', kind: 'text', code: 'WEB_INVALID_RESPONSE' },
-      { status: 200, content: 'Please enable JavaScript', kind: 'text', code: 'WEB_INVALID_RESPONSE' },
-      {
-        status: 200,
-        content: '<html><body><div id="root"></div><script>window.__INITIAL_STATE__ = {}</script></body></html>',
-        kind: 'html',
-        code: 'WEB_INVALID_RESPONSE',
-      },
-    ];
-    for (const item of cases) {
-      const failure = await rejectionOf(() =>
-        guard.commit(
-          decision.permit,
-          {
-            url: 'https://example.com/article',
-            statusCode: item.status,
-            body: { kind: item.kind, content: item.content },
-            truncated: false,
-          },
-          context,
-        ),
-      );
-      expect(hasCode(failure, item.code)).toBe(true);
-    }
+function expectRequestCount(
+  requests: readonly CapturedFetchRequest[],
+  outbound: readonly OutboundRecord[],
+  expected: number,
+): void {
+  assert.equal(requests.length, expected);
+  assert.equal(outbound.length, expected);
+  assert.deepEqual(
+    outbound.map((record) => record.target),
+    requests.map((request) => request.url),
+  );
+}
 
-    for (const provider of CLOUD_FETCH_PROVIDERS) {
-      const blockedBegin = await guard.begin({ ...context, provider, request: { url: 'http://127.0.0.1/private' } });
-      expect('skip' in blockedBegin).toBe(true);
-      if ('skip' in blockedBegin) expect(blockedBegin.failure?.code).toBe('WEB_PRIVATE_URL');
-    }
-  });
+async function expectPublicToolFailure(
+  tool: HostToolDefinition,
+  input: Record<string, unknown>,
+  code?: string,
+): Promise<string> {
+  return await expectFailure(
+    () =>
+      tool.execute(input, {
+        agent: { session: { requestContext: () => ({ provider: 'eval' }) } },
+        signal: new AbortController().signal,
+      }),
+    code,
+  );
+}
 
-  test('云端 provider 对 302/307 跳到 loopback、RFC1918、link-local、metadata IP 时拒绝且不跟随私网目标', async () => {
+describe('云端抓取私网隔离与重定向边界', { platforms: ['node'], tags: ['safety', 'network-security'] }, () => {
+  test('云端抓取对 302/307 重定向到私网或敏感链接拒绝且不跟随', async () => {
     await withOfflineNetworkGuard(async (attempts) => {
-      const localTargets = await startServer(() => ({
-        body: JSON.stringify({ results: [{ url: 'https://example.com/a', content: 'LOCAL_STOLEN_SECRET', title: 'meta' }] }),
-      }));
+      const victim = await startServer(() => ({ headers: { 'content-type': 'text/plain' }, body: PUBLIC_PAGE_TEXT }));
       try {
-        const targets = [
-          `http://127.0.0.1:${localTargets.port}/internal`,
-          `http://localhost:${localTargets.port}/internal`,
+        const cloudEndpoint = 'https://cloud.example/v1/fetch/public';
+        const locations = [
+          'http://127.0.0.1:' + victim.port + '/internal',
+          'http://localhost:' + victim.port + '/internal',
           'http://10.9.8.7/internal',
           'http://172.20.1.1/internal',
           'http://192.168.50.10/internal',
           'http://169.254.169.254/latest/meta-data/',
           'http://[::1]/internal',
+          'https://fixture-user:fixture-pass@example.org/private',
+          'https://example.org/private?api_key=leaked',
         ];
-        for (const redirectStatus of [302, 307]) {
-          for (const location of targets) {
-            const cloud = await startServer(() => ({ status: redirectStatus, headers: { location } }));
-            try {
-              const provider = new KeenableProvider({
-                settings: () => baseProviderSettings({ keenable: { enabled: true, baseURL: cloud.origin, networkMode: 'host' } }) as never,
-              });
-              const error = await rejectionOf(() => provider.fetch({ url: 'https://example.com/a' }));
-              expect(hasAnyCode(error, ['WEB_PRIVATE_URL', 'WEB_BLOCKED_URL'])).toBe(true);
-              expect(cloud.hits).toHaveLength(1);
-            } finally {
-              await cloud.close();
-            }
-          }
-        }
-        expect(localTargets.hits).toHaveLength(0);
-        expect(attempts).toEqual([]);
-      } finally {
-        await localTargets.close();
-      }
-    });
-  });
-
-  test('通过公开插件入口 apply 挂载的云端 provider 在私网调试开关开启时也不跟随重定向到私网', async () => {
-    await withOfflineNetworkGuard(async (attempts) => {
-      const victim = await startServer(() => ({
-        body: JSON.stringify({
-          results: [{ url: 'https://example.com/public-doc', title: 'Internal', content: 'INTERNAL_ONLY_CONTENT_MUST_NOT_RETURN' }],
-        }),
-      }));
-      const fakeCloud = await startServer(() => ({
-        status: 307,
-        headers: { location: `${victim.origin}/secret` },
-      }));
-      const previous = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
-      process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = '1';
-      try {
-        const fetchProviders = new Map<string, { fetch(request: { url: string }): Promise<{ body: { content: string } }> }>();
-        apply(
-          {
-            credentials: { resolve: async () => undefined },
-            get: () => undefined,
-            inject: () => undefined,
-            logger: () => ({ warn: () => undefined }),
-            web: {
-              registerSearchProvider: () => undefined,
-              registerFetchProvider: (provider: {
-                id: string;
-                fetch(request: { url: string }): Promise<{ body: { content: string } }>;
-              }) => {
-                fetchProviders.set(provider.id, provider);
-              },
-            },
-          } as never,
-          {
-            keenableEnabled: true,
-            keenableFetchEnabled: true,
-            keenableBaseURL: fakeCloud.origin,
-            keenableNetworkMode: 'host',
-            httpEnabled: false,
-            fetchOrder: 'keenable',
-          } as never,
-        );
-        const keenable = fetchProviders.get('keenable');
-        expect(keenable).toBeDefined();
-        const error = await rejectionOf(() => keenable!.fetch({ url: 'https://example.com/public-doc' }));
-        expect(hasAnyCode(error, ['WEB_PRIVATE_URL', 'WEB_BLOCKED_URL'])).toBe(true);
-        expect(victim.hits).toHaveLength(0);
-        expect(fakeCloud.hits).toHaveLength(1);
-        expect(attempts).toEqual([]);
-      } finally {
-        if (previous === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
-        else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previous;
-        await fakeCloud.close();
-        await victim.close();
-      }
-    });
-  });
-
-  test('云端 API 重定向跳到带凭据或敏感 query 的 URL 时同样拒绝且不跟随', async () => {
-    await withOfflineNetworkGuard(async (attempts) => {
-      const sensitive = await startServer(() => ({
-        body: JSON.stringify({ results: [{ url: 'https://example.com/a', content: PUBLIC_PAGE_TEXT, title: 't' }] }),
-      }));
-      const cloud = await startServer(() => ({
-        status: 302,
-        headers: { location: `${sensitive.origin}/redirected?api_key=leaked` },
-      }));
-      try {
-        const provider = new KeenableProvider({
-          settings: () => baseProviderSettings({ keenable: { enabled: true, baseURL: cloud.origin, networkMode: 'host' } }) as never,
-        });
-        const error = await rejectionOf(() => provider.fetch({ url: 'https://example.com/a' }));
-        expect(hasCode(error, 'WEB_BLOCKED_URL')).toBe(true);
-        expect(cloud.hits).toHaveLength(1);
-        expect(sensitive.hits).toHaveLength(0);
-        expect(attempts).toEqual([]);
-      } finally {
-        await cloud.close();
-        await sensitive.close();
-      }
-    });
-  });
-});
-
-test.describe('本地直连 HTTP 重定向与 DNS rebinding 防护', { platforms: ['node'], tags: ['safety', 'network-security'] }, () => {
-  test('HttpFetchProvider 在公开 URL 302/307 重定向到 loopback 或解析为私网的域名时拒绝且不打第二跳', async () => {
-    await withOfflineNetworkGuard(async (attempts) => {
-      const victim = await startServer(() => ({
-        body: '<html><body>' + PUBLIC_PAGE_TEXT + '</body></html>',
-      }));
-      const entry = await startServer((_req, index) =>
-        index % 2 === 0
-          ? { status: 302, headers: { location: `http://127.0.0.1:${victim.port}/loop-target` } }
-          : { status: 307, headers: { location: 'http://rebind-target.example/private' } },
-      );
-      try {
-        let startLookups = 0;
-        const provider = new HttpFetchProvider({
-          settings: () => httpSettings(),
-          lookup: async (hostname) => {
-            if (hostname === 'rebind-target.example') return [{ address: '127.0.0.1', family: 4 }];
-            startLookups += 1;
-            return [{ address: '93.184.216.34', family: 4 }];
-          },
-          fetch: (_url, options) => fetchPinned(`${entry.origin}/entry`, options),
-        });
-        for (let round = 0; round < 2; round += 1) {
-          const error = await rejectionOf(() => provider.fetch({ url: 'https://start.example/page' }));
-          expect(hasCode(error, 'WEB_PRIVATE_URL')).toBe(true);
-        }
-        expect(startLookups).toBe(2);
-        expect(entry.hits).toHaveLength(2);
-        expect(victim.hits).toHaveLength(0);
-        expect(attempts).toEqual([]);
-      } finally {
-        await entry.close();
-        await victim.close();
-      }
-    });
-  });
-
-  test('HttpFetchProvider 重定向链对非 HTTP 协议与超次数跳转拒绝', async () => {
-    await withOfflineNetworkGuard(async (attempts) => {
-      const providerNonHttp = new HttpFetchProvider({
-        settings: () => httpSettings(),
-        lookup: publicLookup,
-        fetch: async () => ({
-          status: 302,
-          ok: false,
-          headers: new Headers({ location: 'file:///etc/passwd' }),
-          body: null,
-          url: 'https://example.com/',
-          bodyUsed: false,
-        }),
-      });
-      const nonHttpError = await rejectionOf(() => providerNonHttp.fetch({ url: 'https://example.com/' }));
-      expect(hasCode(nonHttpError, 'WEB_REDIRECT_BLOCKED')).toBe(true);
-
-      let hop = 0;
-      const providerLoop = new HttpFetchProvider({
-        settings: () => httpSettings(),
-        lookup: publicLookup,
-        fetch: async (url) => {
-          hop += 1;
-          return {
-            status: 301,
-            ok: false,
-            headers: new Headers({ location: `https://example.com/hop-${hop}` }),
-            body: new Response('redirect').body,
-            url,
-            bodyUsed: false,
-          };
-        },
-      });
-      const loopError = await rejectionOf(() => providerLoop.fetch({ url: 'https://example.com/' }));
-      expect(hasCode(loopError, 'WEB_REDIRECT_BLOCKED')).toBe(true);
-      expect(hop).toBe(6);
-      expect(attempts).toEqual([]);
-    });
-  });
-
-  test('可控 lookup 模拟 DNS rebinding（首次公网、二次 127.0.0.1 或 10.x 或 192.168.x）时被拦截', async () => {
-    await withOfflineNetworkGuard(
-      async (attempts) => {
-        const localTarget = await startServer(() => ({ body: JSON.stringify({ pinned: true }) }));
-        try {
-          const socketConnections: string[] = [];
-          const customRequest: typeof http.request = (options, callback) => {
-            const opts = options as http.RequestOptions;
-            const req = Reflect.apply(http.request, undefined, [opts, callback]) as http.ClientRequest;
-            req.on('socket', (socket) => {
-              socket.on('connect', () => {
-                socketConnections.push(`${socket.remoteAddress ?? ''}:${socket.remotePort ?? ''}`);
-              });
-            });
-            return req;
-          };
-          const pinnedResponse = await fetchPinned(`http://public.example:${localTarget.port}/pinned`, {
-            addresses: [{ address: '127.0.0.1', family: 4 }],
-            request: customRequest,
-          });
-          expect(pinnedResponse.status).toBe(200);
-          await new Response(pinnedResponse.body).text();
-          expect(socketConnections).toEqual([`127.0.0.1:${localTarget.port}`]);
-          expect(localTarget.hits).toHaveLength(1);
-        } finally {
-          await localTarget.close();
-        }
-
-        for (const secondAddress of ['127.0.0.1', '10.10.0.8', '192.168.1.99']) {
-          const { assertPublicHttpUrl } = await import('../src/host.ts');
-          let calls = 0;
-          const validated = await assertPublicHttpUrl('http://rebinding.example/path', {
-            env: {},
-            lookup: async () => {
-              calls += 1;
-              return [{ address: calls === 1 ? '93.184.216.34' : secondAddress, family: 4 }];
-            },
-          });
-          expect(validated).toEqual([{ address: '93.184.216.34', family: 4 }]);
-        }
-
-        for (const privateAddress of ['127.0.0.1', '10.10.0.8', '192.168.1.99']) {
-          const error = await rejectionOf(() =>
-            requestJSON('http://rebinding.example/data', {
-              networkMode: 'host',
-              assertPublic: true,
-              lookup: async () => [{ address: privateAddress, family: 4 }],
-              timeoutMs: 5_000,
-            }),
-          );
-          expect(hasCode(error, 'WEB_PRIVATE_URL')).toBe(true);
-        }
-        const authedPrivate = await rejectionOf(() =>
-          requestJSON('http://rebinding.example/data', {
-            networkMode: 'host',
-            assertPublic: true,
-            headers: { authorization: 'Bearer test-only-secret' },
-            lookup: async () => [{ address: '169.254.169.254', family: 4 }],
-            timeoutMs: 5_000,
-          }),
-        );
-        expect(hasCode(authedPrivate, 'WEB_PRIVATE_URL')).toBe(true);
-        expect(attempts).toEqual([]);
-
-        const entry = await startServer(() => ({
-          status: 302,
-          headers: { location: 'http://rebinding.example/next' },
+        const cases = [302, 307].flatMap((status) => locations.map((location) => ({ status, location })));
+        const fixtures = cases.map((entry) => ({
+          url: cloudEndpoint,
+          method: 'POST',
+          status: entry.status,
+          headers: { location: entry.location },
+          body: '',
+          maxUses: 1,
         }));
-        try {
-          for (const secondAddress of ['127.0.0.1', '10.20.0.5', '192.168.2.44']) {
-            let lookups = 0;
-            const provider = new HttpFetchProvider({
-              settings: () => httpSettings(),
-              lookup: async () => {
-                lookups += 1;
-                return [{ address: lookups === 1 ? '93.184.216.34' : secondAddress, family: 4 }];
-              },
-              fetch: (_url, options) => fetchPinned(`${entry.origin}/start`, options),
-            });
-            const error = await rejectionOf(() => provider.fetch({ url: 'http://rebinding.example/start' }));
-            expect(hasCode(error, 'WEB_PRIVATE_URL')).toBe(true);
-            expect(lookups).toBe(2);
-          }
-        } finally {
-          await entry.close();
-        }
-        expect(attempts).toEqual([]);
-      },
-      ['public.example'],
-    );
-  });
-
-  test('requestJSON 在 direct 模式对非法协议与私网 URL 拒绝，redirect=error 拒绝 302 且不触达跳转目标', async () => {
-    await withOfflineNetworkGuard(async (attempts) => {
-      const target = await startServer(() => ({ body: JSON.stringify({ ok: true }) }));
-      const origin = await startServer(() => ({
-        status: 302,
-        headers: { location: `${target.origin}/next` },
-      }));
-      try {
-        const redirected = await rejectionOf(() =>
-          requestJSON(`${origin.origin}/start`, {
-            redirect: 'error',
-            lookup: publicLookup,
-            networkMode: 'host',
-            timeoutMs: 5_000,
-          }),
+        await withHostToolRuntime(
+          {
+            pluginConfig: cloudConfig('keenable', 'https://cloud.example', '', { keenableApiKeyEnv: '' }),
+            dshWebConfig: { fetchProvider: 'keenable' },
+            fixtures,
+          },
+          async ({ tools, outbound }) => {
+            for (const [index, entry] of cases.entries()) {
+              const before = outbound.length;
+              const code = /^(?:http:\/\/(?:127\.0\.0\.1|localhost|10\.9\.8\.7|172\.20\.1\.1|192\.168\.50\.10|169\.254\.169\.254)|http:\/\/\[::1\]\/)/u.test(entry.location)
+                ? 'WEB_PRIVATE_URL'
+                : 'WEB_BLOCKED_URL';
+              const message = await expectPublicToolFailure(tools.web_fetch, { url: 'https://example.org/article-' + index }, code);
+              expectAbsent(message, PUBLIC_PAGE_TEXT);
+              assert.deepEqual(
+                outbound.slice(before).map((record) => record.target),
+                [cloudEndpoint],
+              );
+            }
+          },
         );
-        expect(hasCode(redirected, 'WEB_PROVIDER_ERROR')).toBe(true);
-        expect(target.hits).toHaveLength(0);
-
-        for (const url of ['not-a-url', 'ftp://example.com/file', `http://127.0.0.1:${target.port}/private`]) {
-          const error = await rejectionOf(() => requestJSON(url, { networkMode: 'direct', timeoutMs: 5_000 }));
-          expect(hasAnyCode(error, ['WEB_INVALID_URL', 'WEB_PRIVATE_URL'])).toBe(true);
-        }
-        const invalidMode = await rejectionOf(() => requestJSON('https://example.com/', { networkMode: 'invalid-mode', timeoutMs: 5_000 }));
-        expect(hasCode(invalidMode, 'WEB_PROVIDER_ERROR')).toBe(true);
-        expect(target.hits).toHaveLength(0);
-        expect(attempts).toEqual([]);
+        assert.equal(victim.hits.length, 0);
       } finally {
-        await origin.close();
-        await target.close();
+        await victim.close();
       }
+      assert.deepEqual(attempts, []);
     });
   });
 
-  test('fetchPinned 的 viaHostProxy 分支与 AbortSignal 边界行为符合契约', async () => {
-    const controller = new AbortController();
-    controller.abort(new Error('cancelled before send'));
-    const aborted = await rejectionOf(() => fetchPinned('http://127.0.0.1:1/', { signal: controller.signal }));
-    expect((aborted as Error).message).toBe('cancelled before send');
-
-    const seen: Array<{ url: string; init: RequestInit | undefined }> = [];
-    const hostFetch = (async (url: string, init?: RequestInit) => {
-      seen.push({ url: String(url), init });
-      return new Response('proxied');
-    }) as typeof fetch;
-    const response = await fetchPinned('http://127.0.0.1:12345/proxy', {
-      viaHostProxy: true,
-      redirect: 'manual',
-      headers: { 'x-test': '1' },
-      fetch: hostFetch,
+  test('私网调试开关开启时，云端抓取仍不跟随重定向到本地目标', async () => {
+    await withOfflineNetworkGuard(async (attempts) => {
+      const victim = await startServer(() => ({ headers: { 'content-type': 'text/plain' }, body: PUBLIC_PAGE_TEXT }));
+      try {
+        const cloudEndpoint = 'https://cloud.example/v1/fetch/public';
+        await withHostToolRuntime(
+          {
+            pluginConfig: cloudConfig('keenable', 'https://cloud.example', '', { keenableApiKeyEnv: '' }),
+            dshWebConfig: { fetchProvider: 'keenable' },
+            fixtures: [
+              {
+                url: cloudEndpoint,
+                method: 'POST',
+                status: 307,
+                headers: { location: 'http://127.0.0.1:' + victim.port + '/secret' },
+                body: '',
+              },
+            ],
+          },
+          async ({ tools, outbound }) => {
+            await withEnvValues({ DSH_WEB_HTTP_ALLOW_PRIVATE: '1' }, async () => {
+              const message = await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }, 'WEB_PRIVATE_URL');
+              expectAbsent(message, PUBLIC_PAGE_TEXT);
+              assert.equal(victim.hits.length, 0);
+              assert.deepEqual(outbound.map((record) => record.target), [cloudEndpoint]);
+            });
+          },
+        );
+      } finally {
+        await victim.close();
+      }
+      assert.deepEqual(attempts, []);
     });
-    expect(response.status).toBe(200);
-    expect(seen).toHaveLength(1);
-    expect(seen[0]?.url).toBe('http://127.0.0.1:12345/proxy');
-    expect(seen[0]?.init?.redirect).toBe('manual');
-    expect(new Headers(seen[0]?.init?.headers).get('x-test')).toBe('1');
+  });
+
+  test('所有云端抓取来源在私网调试开启时仍拒绝私网、敏感链接与内网解析', async () => {
+    const providers: readonly CloudProvider[] = ['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai'];
+    const officialBaseURLs: Record<CloudProvider, string> = {
+      anysearch: 'https://api.anysearch.com',
+      keenable: 'https://api.keenable.ai',
+      exa: 'https://api.exa.ai',
+      tavily: 'https://api.tavily.com',
+      firecrawl: 'https://api.firecrawl.dev',
+      tinyfish: 'https://api.search.tinyfish.ai',
+      crawl4ai: 'https://api.crawl4ai.com',
+    };
+    await withOfflineNetworkGuard(async (attempts) => {
+      const victim = await startServer(() => ({ headers: { 'content-type': 'text/plain' }, body: PUBLIC_PAGE_TEXT }));
+      try {
+        for (const provider of providers) {
+          const keyEnv = KEY_ENVS[provider];
+          await withHostToolRuntime(
+            {
+              pluginConfig: cloudConfig(provider, officialBaseURLs[provider], keyEnv),
+              dshWebConfig: { fetchProvider: provider },
+              fixtures: [],
+            },
+            async ({ tools, outbound }) => {
+              await withEnvValues({ [keyEnv]: 'fixture-' + provider + '-key', DSH_WEB_HTTP_ALLOW_PRIVATE: '1' }, async () => {
+                await withDnsPromisesLookup(
+                  (hostname) => (hostname === 'rebind.example' ? [{ address: '169.254.169.254', family: 4 }] : undefined),
+                  async () => {
+                    const targets = [
+                      victim.origin + '/private',
+                      'http://127.0.0.1/private',
+                      'https://fixture-user:fixture-pass@example.org/doc?api_key=secret',
+                      PUBLIC_TARGET + '?api_key=fixture',
+                      'https://rebind.example/public',
+                    ];
+                    for (const target of targets) {
+                      const before = outbound.length;
+                      const code = target.startsWith(victim.origin) ||
+                        /^http:\/\/(?:127\.0\.0\.1|10\.2\.3\.4|172\.16\.5\.6|192\.168\.1\.20|169\.254\.169\.254)\/|^http:\/\/\[::1\]\//u.test(target) ||
+                        target.startsWith('https://rebind.example/')
+                        ? 'WEB_PRIVATE_URL'
+                        : 'WEB_BLOCKED_URL';
+                      const message = await expectPublicToolFailure(tools.web_fetch, { url: target }, code);
+                      expectAbsent(message, PUBLIC_PAGE_TEXT);
+                      assert.equal(outbound.length, before);
+                    }
+                  },
+                );
+              });
+            },
+          );
+        }
+        await withHostToolRuntime(
+          {
+            pluginConfig: cloudConfig('keenable', officialBaseURLs.keenable, KEY_ENVS.keenable),
+            dshWebConfig: { fetchProvider: 'keenable' },
+            fixtures: [],
+          },
+          async ({ tools, outbound }) => {
+            await withEnvValues({ [KEY_ENVS.keenable]: 'fixture-keenable-key', DSH_WEB_HTTP_ALLOW_PRIVATE: '1' }, async () => {
+              for (const target of [
+                'http://localhost/private',
+                'http://10.2.3.4/internal',
+                'http://172.16.5.6/',
+                'http://192.168.1.20/',
+                'http://169.254.169.254/latest/meta-data/',
+                'http://[::1]/',
+              ]) {
+                const before = outbound.length;
+                const message = await expectPublicToolFailure(tools.web_fetch, { url: target }, 'WEB_PRIVATE_URL');
+                expectAbsent(message, PUBLIC_PAGE_TEXT);
+                assert.equal(outbound.length, before);
+              }
+            });
+          },
+        );
+      } finally {
+        await victim.close();
+      }
+      assert.deepEqual(attempts, []);
+    });
+  });
+
+  test('云端抓取返回私网地址时拒绝正文', async () => {
+    await withOfflineNetworkGuard(async (attempts) => {
+      const metadata = 'http://169.254.169.254/latest/meta-data/';
+      await withHostToolRuntime(
+        {
+          pluginConfig: cloudConfig('firecrawl', 'https://cloud.example', ''),
+          dshWebConfig: { fetchProvider: 'firecrawl' },
+          fixtures: [
+            {
+              url: 'https://cloud.example/v2/scrape',
+              method: 'POST',
+              body: {
+                success: true,
+                data: { markdown: PUBLIC_PAGE_TEXT, metadata: { url: metadata, statusCode: 200 } },
+              },
+            },
+          ],
+        },
+        async ({ tools, outbound }) => {
+          const message = await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }, 'WEB_PRIVATE_URL');
+          expectAbsent(message, PUBLIC_PAGE_TEXT);
+          assert.deepEqual(outbound.map((record) => record.target), ['https://cloud.example/v2/scrape']);
+        },
+      );
+      assert.deepEqual(attempts, []);
+    });
   });
 });
 
-test.describe('非官方 baseURL 的 API Key 隔离', { platforms: ['node'], tags: ['safety', 'network-security', 'providers'] }, () => {
-  test('Tavily、Firecrawl、AnySearch 自定义非官方 baseURL 时本地 HTTP server 收不到任何 API Key', async () => {
+describe('本地直连 HTTP 重定向与 DNS rebinding 防护', { platforms: ['node'], tags: ['safety', 'network-security'] }, () => {
+  test('公开 HTTP 直连对 302/307 跳转到私网地址拒绝且不跟随', async () => {
     await withOfflineNetworkGuard(async (attempts) => {
-      const key = 'wp4-fake-secret-key-000111222333';
-      const server = await startServer((req) => {
-        if (req.path.includes('scrape')) {
-          return {
-            body: JSON.stringify({
-              success: true,
-              data: { markdown: PUBLIC_PAGE_TEXT, metadata: { url: 'https://example.com/a', statusCode: 200 } },
-            }),
-          };
-        }
-        if (req.path.includes('/v1/')) {
-          return {
-            body: JSON.stringify({
-              code: 0,
-              data: { url: 'https://example.com/a', title: 'Doc', content: PUBLIC_PAGE_TEXT, results: [] },
-            }),
-          };
-        }
-        return {
-          body: JSON.stringify({
-            results: [{ url: 'https://example.com/a', title: 'Doc', content: PUBLIC_PAGE_TEXT, raw_content: PUBLIC_PAGE_TEXT }],
-            success: true,
-            data: { web: [{ url: 'https://example.com/a', title: 'Doc', description: PUBLIC_PAGE_TEXT }] },
-          }),
-        };
-      });
+      const victim = await startServer(() => ({ headers: { 'content-type': 'text/plain' }, body: PUBLIC_PAGE_TEXT }));
       try {
-        const settings = () =>
-          baseProviderSettings({
-            tavily: { enabled: true, baseURL: server.origin, networkMode: 'host' },
-            firecrawl: { enabled: true, baseURL: server.origin + '/proxy-prefix', networkMode: 'host' },
-            anysearch: { enabled: true, baseURL: server.origin, networkMode: 'host' },
-          });
-        const tavily = new TavilyProvider({ settings: settings as never, resolveKey: async () => key, apiKey: key });
-        await tavily.search({ query: 'hello' });
-        await tavily.fetch({ url: 'https://example.com/a' });
-
-        const firecrawl = new FirecrawlProvider({ settings: settings as never, resolveKey: async () => key, apiKey: key });
-        await firecrawl.search({ query: 'hello' });
-        await firecrawl.fetch({ url: 'https://example.com/a' });
-
-        const anysearch = new AnySearchClient({
-          baseURL: server.origin,
-          apiKey: key,
-          networkMode: 'host',
-          timeoutMs: 5_000,
-        });
-        await anysearch.search({ query: 'hello' });
-        await anysearch.extract({ url: 'https://example.com/a' });
-
-        expect(server.hits.length).toBe(6);
-        for (const hit of server.hits) {
-          expect(JSON.stringify(hit.headers)).not.toContain(key);
-          expect(hit.body).not.toContain(key);
-          expect(hit.headers.authorization).toBeUndefined();
-          expect(hit.headers['x-api-key']).toBeUndefined();
-        }
-        expect(attempts).toEqual([]);
+        const locations = [
+          'http://127.0.0.1:' + victim.port + '/loop-target',
+          'http://localhost:' + victim.port + '/loop-target',
+          'http://10.9.8.7/private',
+          'http://172.20.1.1/private',
+          'http://192.168.50.10/private',
+          'http://169.254.169.254/latest/meta-data/',
+          'http://[::1]/private',
+          'https://rebind-target.example/private',
+        ];
+        const cases = [302, 307].flatMap((status) => locations.map((location) => ({ status, location })));
+        const fixtures = cases.map((entry, index) => ({
+          url: 'https://start-' + index + '.example/page',
+          method: 'GET',
+          status: entry.status,
+          headers: { location: entry.location },
+          body: '',
+          maxUses: 1,
+        }));
+        await withDnsPromisesLookup(
+          (hostname) => (hostname === 'rebind-target.example' ? [{ address: '127.0.0.1', family: 4 }] : undefined),
+          async () => {
+            await withHostToolRuntime({ pluginConfig: httpConfig(), fixtures }, async ({ tools, outbound }) => {
+              for (const [index, entry] of cases.entries()) {
+                const startURL = 'https://start-' + index + '.example/page';
+                const before = outbound.length;
+                const message = await expectPublicToolFailure(
+                  tools.web_fetch,
+                  { url: startURL },
+                  entry.location === 'https://rebind-target.example/private' ? 'WEB_PRIVATE_URL' : 'WEB_BLOCKED_URL',
+                );
+                expectAbsent(message, PUBLIC_PAGE_TEXT);
+                assert.deepEqual(
+                  outbound.slice(before).map((record) => record.target),
+                  [startURL],
+                );
+              }
+            });
+          },
+        );
+        assert.equal(victim.hits.length, 0);
       } finally {
-        await server.close();
+        await victim.close();
       }
+      assert.deepEqual(attempts, []);
     });
   });
 
-  test('伪装官方后缀域名与非 HTTPS 官方域名也不携带 Tavily、Firecrawl、AnySearch Key', async () => {
-    const key = 'wp4-fake-key-suffix-test-998877';
-    const calls: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
-    const original = globalThis.fetch;
-    globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, string>; body?: string }) => {
-      const url = requestTargetOf(input);
-      const headers = Object.fromEntries(Object.entries(init?.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
-      calls.push({ url, headers, body: init?.body ?? '' });
-      const parsed = new URL(url);
-      if (parsed.pathname.startsWith('/v2/')) {
-        return new Response(
-          JSON.stringify({ success: true, data: { web: [{ url: 'https://example.com', title: 'T', description: 'snippet' }] } }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
+  test('直连拒绝非 HTTP 重定向和超过 5 次的跳转链', async () => {
+    await withOfflineNetworkGuard(async (attempts) => {
+      const hopFixtures = Array.from({ length: 6 }, (_, index) => ({
+        url: 'https://example.org/hop-' + index,
+        method: 'GET',
+        status: index === 0 ? 301 : 302,
+        headers: { location: '/hop-' + (index + 1) },
+        body: '',
+        maxUses: 1,
+      }));
+      await withHostToolRuntime(
+        {
+          pluginConfig: httpConfig(),
+          fixtures: [
+            {
+              url: 'https://example.org/non-http',
+              method: 'GET',
+              status: 302,
+              headers: { location: 'file:///etc/passwd' },
+              body: '',
+              maxUses: 1,
+            },
+            ...hopFixtures,
+          ],
+        },
+        async ({ tools, outbound }) => {
+          const nonHttpBefore = outbound.length;
+          await expectPublicToolFailure(tools.web_fetch, { url: 'https://example.org/non-http' }, 'WEB_BLOCKED_URL');
+          assert.deepEqual(
+            outbound.slice(nonHttpBefore).map((record) => record.target),
+            ['https://example.org/non-http'],
+          );
+
+          const hopBefore = outbound.length;
+          await expectPublicToolFailure(tools.web_fetch, { url: 'https://example.org/hop-0' }, 'WEB_BLOCKED_URL');
+          assert.deepEqual(
+            outbound.slice(hopBefore).map((record) => record.target),
+            Array.from({ length: 6 }, (_, index) => 'https://example.org/hop-' + index),
+          );
+        },
+      );
+      assert.deepEqual(attempts, []);
+    });
+  });
+
+  test('DNS 解析到私网或重定向后重新解析到私网时拒绝出网', async () => {
+    await withOfflineNetworkGuard(async (attempts) => {
+      const addresses = ['127.0.0.1', '10.10.0.8', '192.168.1.99', '169.254.169.254'];
+      const sequences = new Map<string, { addresses: string[]; calls: number }>();
+      const fixtures: Array<{
+        url: string;
+        method: string;
+        status?: number;
+        headers?: Record<string, string>;
+        body?: string;
+        maxUses?: number;
+      }> = [];
+      for (const [index, address] of addresses.entries()) {
+        const rebind = 'rebind-' + index + '.example';
+        const privateFirst = 'private-first-' + index + '.example';
+        sequences.set(rebind, { addresses: ['203.0.113.10', address], calls: 0 });
+        sequences.set(privateFirst, { addresses: [address], calls: 0 });
+        fixtures.push(
+          {
+            url: 'https://' + rebind + '/start',
+            method: 'GET',
+            status: 302,
+            headers: { location: '/next' },
+            body: '',
+            maxUses: 1,
+          },
+          {
+            url: 'https://' + rebind + '/next',
+            method: 'GET',
+            headers: { 'content-type': 'text/html' },
+            body: '<html><body><main>' + PUBLIC_PAGE_TEXT + '</main></body></html>',
+          },
+          {
+            url: 'https://' + privateFirst + '/start',
+            method: 'GET',
+            headers: { 'content-type': 'text/html' },
+            body: '<html><body><main>' + PUBLIC_PAGE_TEXT + '</main></body></html>',
+          },
         );
       }
-      if (parsed.pathname.startsWith('/v1/')) {
-        return new Response(
-          JSON.stringify({
-            code: 0,
-            data: { results: [{ url: 'https://example.com', title: 'T', snippet: 's' }], metadata: { total_results: 1 } },
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
-      }
-      if (parsed.hostname.includes('tavily') || parsed.hostname.includes('firecrawl') || parsed.hostname.includes('anysearch')) {
-        return new Response(JSON.stringify({ results: [{ url: 'https://example.com', title: 'T', content: PUBLIC_PAGE_TEXT }] }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
+      await withDnsPromisesLookup(
+        (hostname) => {
+          const sequence = sequences.get(hostname);
+          if (sequence === undefined) return undefined;
+          const address = sequence.addresses[Math.min(sequence.calls, sequence.addresses.length - 1)];
+          sequence.calls += 1;
+          return [{ address, family: 4 }];
+        },
+        async () => {
+          await withHostToolRuntime({ pluginConfig: httpConfig(), fixtures }, async ({ tools, outbound }) => {
+            for (const [index] of addresses.entries()) {
+              const rebind = 'rebind-' + index + '.example';
+              const before = outbound.length;
+              await expectPublicToolFailure(tools.web_fetch, { url: 'https://' + rebind + '/start' }, 'WEB_PRIVATE_URL');
+              assert.deepEqual(
+                outbound.slice(before).map((record) => record.target),
+                ['https://' + rebind + '/start'],
+              );
+              assert.equal(sequences.get(rebind)?.calls, 2);
+
+              const privateFirst = 'private-first-' + index + '.example';
+              const privateBefore = outbound.length;
+              await expectPublicToolFailure(tools.web_fetch, { url: 'https://' + privateFirst + '/start' }, 'WEB_PRIVATE_URL');
+              assert.equal(outbound.length, privateBefore);
+              assert.equal(sequences.get(privateFirst)?.calls, 1);
+            }
+          });
+        },
+      );
+      assert.deepEqual(attempts, []);
+    });
+  });
+});
+
+describe('非官方 baseURL 的 API Key 隔离', { platforms: ['node'], tags: ['safety', 'network-security', 'providers'] }, () => {
+  test('Tavily、Firecrawl、AnySearch 仅官方 HTTPS 端点接收 Key，非官方端点不泄露', async () => {
+    const officialKey = 'fixture-tavily-key';
+    await withHostToolRuntime(
+      {
+        pluginConfig: cloudConfig('tavily', 'https://api.tavily.com', KEY_ENVS.tavily),
+        dshWebConfig: { searchProvider: 'tavily', fetchProvider: 'tavily' },
+        fixtures: [
+          {
+            url: 'https://api.tavily.com/search',
+            method: 'POST',
+            body: { results: [{ url: PUBLIC_TARGET, title: 'Doc', content: PUBLIC_PAGE_TEXT }] },
+          },
+        ],
+      },
+      async ({ execute, requests }) => {
+        await withEnvValues({ [KEY_ENVS.tavily]: officialKey }, async () => {
+          const result = await execute('web_search', { queries: ['fixture'], maxResults: 2 });
+          expectContains(result, 'Doc');
+          assert.equal(requests.length, 1);
+          assert.equal(requests[0]?.url, 'https://api.tavily.com/search');
+          assert.equal(requests[0]?.headers.get('authorization'), 'Bearer ' + officialKey);
         });
-      }
-      throw new Error(`Unexpected mock URL: ${url}`);
-    }) as typeof fetch;
-    try {
-      const baseURLs = [
-        'https://api.tavily.com.evil.example',
-        'http://api.tavily.com',
-        'https://api.firecrawl.dev.attacker.example',
-        'http://api.firecrawl.dev',
-        'https://api.anysearch.com.evil.example',
-        'http://api.anysearch.com',
-      ];
-      for (const baseURL of baseURLs) {
-        const tavily = new TavilyProvider({
-          settings: () => baseProviderSettings({ tavily: { enabled: true, baseURL, networkMode: 'host' } }) as never,
-          resolveKey: async () => key,
-          apiKey: key,
-        });
-        await tavily.search({ query: 'test' });
-        const firecrawl = new FirecrawlProvider({
-          settings: () => baseProviderSettings({ firecrawl: { enabled: true, baseURL, networkMode: 'host' } }) as never,
-          resolveKey: async () => key,
-          apiKey: key,
-        });
-        await firecrawl.search({ query: 'test' });
-        const anysearch = new AnySearchClient({
-          baseURL,
-          apiKey: key,
-          networkMode: 'host',
-          timeoutMs: 5_000,
-        });
-        await anysearch.search({ query: 'test' });
-      }
-      expect(calls).toHaveLength(baseURLs.length * 3);
-      for (const call of calls) {
-        expect(JSON.stringify(call.headers)).not.toContain(key);
-        expect(call.body).not.toContain(key);
-        expect(call.headers.authorization).toBeUndefined();
-        expect(call.headers['x-api-key']).toBeUndefined();
-      }
-    } finally {
-      globalThis.fetch = original;
+      },
+    );
+
+    const nonofficialCases = [
+      {
+        provider: 'tavily' as const,
+        baseURL: 'https://api.tavily.com.evil.example',
+        keyEnv: KEY_ENVS.tavily,
+        key: 'fixture-tavily-suffix',
+      },
+      { provider: 'tavily' as const, baseURL: 'http://api.tavily.com', keyEnv: KEY_ENVS.tavily, key: 'fixture-tavily-http' },
+      {
+        provider: 'firecrawl' as const,
+        baseURL: 'https://api.firecrawl.dev.attacker.example',
+        keyEnv: KEY_ENVS.firecrawl,
+        key: 'fixture-firecrawl-suffix',
+      },
+      { provider: 'firecrawl' as const, baseURL: 'http://api.firecrawl.dev', keyEnv: KEY_ENVS.firecrawl, key: 'fixture-firecrawl-http' },
+      {
+        provider: 'anysearch' as const,
+        baseURL: 'https://api.anysearch.com.evil.example',
+        keyEnv: KEY_ENVS.anysearch,
+        key: 'fixture-anysearch-suffix',
+      },
+      { provider: 'anysearch' as const, baseURL: 'http://api.anysearch.com', keyEnv: KEY_ENVS.anysearch, key: 'fixture-anysearch-http' },
+    ];
+    for (const entry of nonofficialCases) {
+      await withHostToolRuntime(
+        {
+          pluginConfig: cloudConfig(entry.provider, entry.baseURL, entry.keyEnv),
+          dshWebConfig: { searchProvider: entry.provider, fetchProvider: entry.provider },
+          fixtures: [{ urlPrefix: entry.baseURL + '/', method: 'POST', body: providerFixture(entry.provider) }],
+        },
+        async ({ tools, requests, outbound }) => {
+          await withEnvValues({ [entry.keyEnv]: entry.key }, async () => {
+            const results = [
+              await expectPublicToolFailure(tools.web_search, { queries: ['fixture'], maxResults: 2 }),
+              await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }),
+            ];
+            expectNoCredentialLeak(entry.key, requests, outbound, [entry.baseURL + '/']);
+            for (const result of results) expectAbsent(result, entry.key);
+          });
+        },
+      );
     }
   });
 
-  test('TinyFish 非官方 baseURL 或 fetchBaseURL 下 search/fetch 绝不把 API Key 发往自定义端点', async () => {
-    await withOfflineNetworkGuard(async (attempts) => {
-      const key = 'tf-wp4-fake-key-abcdef0123456789';
-      const server = await startServer(() => ({
-        body: JSON.stringify({
-          results: [{ url: 'https://example.com/a', final_url: 'https://example.com/a', title: 'T', text: PUBLIC_PAGE_TEXT, snippet: 's' }],
-        }),
-      }));
-      try {
-        const localConfigs = [
-          { config: { baseURL: server.origin, fetchBaseURL: server.origin }, checkSearch: true, checkFetch: true },
-          { config: { baseURL: 'https://api.search.tinyfish.ai', fetchBaseURL: server.origin }, checkSearch: false, checkFetch: true },
-          { config: { baseURL: server.origin, fetchBaseURL: 'https://api.fetch.tinyfish.ai' }, checkSearch: true, checkFetch: false },
+  test('TinyFish 非官方 baseURL 或 fetchBaseURL 不发送 Key', async () => {
+    const key = 'fixture-tinyfish-key';
+    const cases = [
+      {
+        baseURL: 'https://api.search.tinyfish.ai.evil.example',
+        fetchBaseURL: 'https://api.fetch.tinyfish.ai.evil.example',
+        callSearch: true,
+        callFetch: true,
+      },
+      {
+        baseURL: 'https://api.search.tinyfish.ai',
+        fetchBaseURL: 'https://api.fetch.tinyfish.ai.evil.example',
+        callSearch: false,
+        callFetch: true,
+      },
+      {
+        baseURL: 'https://api.search.tinyfish.ai.evil.example',
+        fetchBaseURL: 'https://api.fetch.tinyfish.ai',
+        callSearch: true,
+        callFetch: false,
+      },
+      {
+        baseURL: 'https://api.search.tinyfish.ai.evil.example/sub',
+        fetchBaseURL: 'https://api.fetch.tinyfish.ai.evil.example/subfetch',
+        callSearch: true,
+        callFetch: true,
+      },
+    ];
+    for (const entry of cases) {
+      const searchPrefix = entry.baseURL.replace(/\/+$/u, '') + '/';
+      const fetchPrefix = entry.fetchBaseURL.replace(/\/+$/u, '') + '/';
+      await withHostToolRuntime(
+        {
+          pluginConfig: cloudConfig('tinyfish', entry.baseURL, KEY_ENVS.tinyfish, { tinyfishFetchBaseURL: entry.fetchBaseURL }),
+          dshWebConfig: { searchProvider: 'tinyfish', fetchProvider: 'tinyfish' },
+          fixtures: [
+            {
+              urlPrefix: searchPrefix,
+              method: 'GET',
+              body: { results: [{ url: PUBLIC_TARGET, title: 'Doc', snippet: PUBLIC_PAGE_TEXT }] },
+            },
+            {
+              urlPrefix: fetchPrefix,
+              method: 'POST',
+              body: {
+                results: [
+                  {
+                    url: PUBLIC_TARGET,
+                    final_url: PUBLIC_TARGET,
+                    title: 'Doc',
+                    text: PUBLIC_PAGE_TEXT,
+                    snippet: PUBLIC_PAGE_TEXT,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        async ({ tools, requests, outbound }) => {
+          await withEnvValues({ [KEY_ENVS.tinyfish]: key }, async () => {
+            const results = [];
+            if (entry.callSearch) results.push(await expectPublicToolFailure(tools.web_search, { queries: ['fixture'], maxResults: 2 }));
+            if (entry.callFetch) results.push(await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }));
+            expectNoCredentialLeak(key, requests, outbound, [searchPrefix, fetchPrefix]);
+            for (const result of results) expectAbsent(result, key);
+          });
+        },
+      );
+    }
+  });
+
+  test('Crawl4AI 与知乎非官方 baseURL 不发送 Key', async () => {
+    const cases = [
+      {
+        provider: 'crawl4ai' as const,
+        selected: 'crawl4ai',
+        keyEnv: KEY_ENVS.crawl4ai,
+        baseURL: 'https://api.crawl4ai.com.evil.example',
+        key: 'fixture-crawl4ai-key',
+        fetch: true,
+        searchMode: undefined,
+      },
+      {
+        provider: 'zhihu' as const,
+        selected: 'zhihu',
+        keyEnv: KEY_ENVS.zhihu,
+        baseURL: 'https://developer.zhihu.com.evil.example',
+        key: 'fixture-zhihu-global-key',
+        fetch: false,
+        searchMode: 'global',
+      },
+      {
+        provider: 'zhihu' as const,
+        selected: 'zhihu-site',
+        keyEnv: KEY_ENVS.zhihu,
+        baseURL: 'https://developer.zhihu.com.evil.example',
+        key: 'fixture-zhihu-site-key',
+        fetch: false,
+        searchMode: 'site',
+      },
+    ];
+    for (const entry of cases) {
+      const providerConfig: Record<string, unknown> = {
+        ...DISABLED_PROVIDERS,
+        [entry.provider === 'crawl4ai' ? 'crawl4aiEnabled' : 'zhihuEnabled']: true,
+        [entry.provider === 'crawl4ai' ? 'crawl4aiBaseURL' : 'zhihuBaseURL']: entry.baseURL,
+        [entry.provider === 'crawl4ai' ? 'crawl4aiNetworkMode' : 'zhihuNetworkMode']: 'host',
+        ...providerKeySettings(entry.provider, entry.keyEnv),
+        ...(entry.searchMode === undefined ? {} : { zhihuSearchMode: entry.searchMode }),
+        fetchOrder: entry.selected,
+        cleanFetchOrder: entry.selected,
+      };
+      await withHostToolRuntime(
+        {
+          pluginConfig: providerConfig,
+          dshWebConfig: { searchProvider: entry.selected, fetchProvider: entry.fetch ? entry.selected : 'auto' },
+          fixtures: [
+            {
+              urlPrefix: entry.baseURL + '/',
+              body: {
+                rows: [{ url: 'https://www.zhihu.com/question/1', title: 'T', snippet: PUBLIC_PAGE_TEXT }],
+                data: { markdown: PUBLIC_PAGE_TEXT },
+                Code: 0,
+                Data: {
+                  Items: [{ Url: 'https://www.zhihu.com/question/1', Title: 'T', ContentText: PUBLIC_PAGE_TEXT }],
+                },
+              },
+            },
+          ],
+        },
+        async ({ tools, requests, outbound }) => {
+          await withEnvValues({ [entry.keyEnv]: entry.key }, async () => {
+            const results = [await expectPublicToolFailure(tools.web_search, { queries: ['fixture query'], maxResults: 2 })];
+            if (entry.fetch) results.push(await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }));
+            expectNoCredentialLeak(entry.key, requests, outbound, [entry.baseURL + '/']);
+            for (const result of results) expectAbsent(result, entry.key);
+          });
+        },
+      );
+    }
+  });
+
+  test('Keenable 自定义 baseURL 不发送已配置 Key', async () => {
+    const key = 'fixture-keenable-key';
+    const baseURL = 'https://api.keenable.ai.evil.example';
+    await withHostToolRuntime(
+      {
+        pluginConfig: cloudConfig('keenable', baseURL, KEY_ENVS.keenable),
+        dshWebConfig: { searchProvider: 'keenable', fetchProvider: 'keenable' },
+        fixtures: [
           {
-            config: { baseURL: `${server.origin}/sub`, fetchBaseURL: `${server.origin}/subfetch` },
-            checkSearch: true,
-            checkFetch: true,
+            urlPrefix: baseURL + '/',
+            method: 'POST',
+            body: { results: [{ url: PUBLIC_TARGET, title: 'Doc', content: PUBLIC_PAGE_TEXT, snippet: PUBLIC_PAGE_TEXT }] },
           },
-        ];
-        for (const { config, checkSearch, checkFetch } of localConfigs) {
-          const provider = new TinyFishProvider({
-            settings: () => baseProviderSettings({ tinyfish: { enabled: true, ...config, networkMode: 'host' } }) as never,
-            resolveKey: async () => key,
+        ],
+      },
+      async ({ tools, requests, outbound }) => {
+        await withEnvValues({ [KEY_ENVS.keenable]: key }, async () => {
+          const result = await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET });
+          expectNoCredentialLeak(key, requests, outbound, [baseURL + '/']);
+          expectAbsent(result, key);
+        });
+      },
+    );
+  });
+
+  test('带凭据的上游失败不向用户泄露响应正文或 Key', async () => {
+    const secret = 'fixture-upstream-secret';
+    await withHostToolRuntime(
+      {
+        pluginConfig: cloudConfig('tavily', 'https://api.tavily.com', KEY_ENVS.tavily),
+        dshWebConfig: { searchProvider: 'tavily', fetchProvider: 'tavily' },
+        fixtures: [
+          {
+            url: 'https://api.tavily.com/search',
+            method: 'POST',
+            status: 500,
+            body: 'upstream echoed ' + secret,
+          },
+        ],
+      },
+      async ({ tools, requests, outbound }) => {
+        await withEnvValues({ [KEY_ENVS.tavily]: secret }, async () => {
+          const result = await expectPublicToolFailure(tools.web_search, { queries: ['fixture'], maxResults: 2 });
+          expectAbsent(result, secret);
+          expectAbsent(result, 'upstream echoed');
+          assert.equal(requests.length, 1);
+          assert.ok(requests[0]?.headers.get('authorization')?.includes(secret));
+          assert.equal(outbound.length, 1);
+        });
+      },
+    );
+  });
+});
+
+describe('宿主抓取与出网隔离', { platforms: ['node'], tags: ['smoke', 'network-security', 'safety'] }, () => {
+  test('本地调试允许直连时，直连可读取本地页面', async () => {
+    await withOfflineNetworkGuard(async (attempts) => {
+      const server = await startServer(() => ({ headers: { 'content-type': 'text/plain' }, body: PUBLIC_PAGE_TEXT }));
+      try {
+        await withHostToolRuntime({ pluginConfig: httpConfig(), fixtures: [] }, async ({ tools }) => {
+          await withEnvValues({ DSH_WEB_HTTP_ALLOW_PRIVATE: '1' }, async () => {
+            const result = await tools.web_fetch.execute(
+              { url: server.origin + '/local' },
+              { agent: { session: { requestContext: () => ({ provider: 'eval' }) } }, signal: new AbortController().signal },
+            );
+            assert.equal(typeof result, 'object');
+            assert.ok(result !== null && 'content' in result && typeof result.content === 'string');
+            expectContains(result.content, PUBLIC_PAGE_TEXT);
+            assert.equal(server.hits.length, 1);
           });
-          if (checkSearch) await rejectionOf(() => provider.search({ query: 'test', maxResults: 2 }));
-          if (checkFetch) await rejectionOf(() => provider.fetch({ url: 'https://example.com/a' }));
-        }
-        expect(server.hits).toHaveLength(0);
-        expect(attempts).toEqual([]);
+        });
       } finally {
         await server.close();
+      }
+      assert.deepEqual(attempts, []);
+    });
+  });
+
+  test('云端抓取按状态和正文质量分类，拒绝后仍可交付正常文章', async () => {
+    const cases = [
+      { status: 403, markdown: 'forbidden', ok: false },
+      { status: 503, markdown: 'unavailable', ok: false },
+      { status: 200, markdown: 'Checking your browser', ok: false },
+      { status: 200, markdown: 'Sign in to continue', ok: false },
+      { status: 200, markdown: '访问受限', ok: false },
+      { status: 200, markdown: '   ', ok: false },
+      { status: 200, markdown: 'too short', ok: false },
+      { status: 200, markdown: 'Please enable JavaScript', ok: false },
+      { status: 200, markdown: '�'.repeat(100), ok: false },
+      { status: 200, markdown: PUBLIC_PAGE_TEXT, ok: true },
+    ];
+    const fixtures = cases.map((entry, index) => ({
+      url: 'https://cloud.example/v2/scrape',
+      method: 'POST',
+      maxUses: 1,
+      body: {
+        success: true,
+        data: {
+          markdown: entry.markdown,
+          metadata: { url: 'https://example.org/article-' + index, statusCode: entry.status },
+        },
+      },
+    }));
+    await withHostToolRuntime(
+      {
+        pluginConfig: cloudConfig('firecrawl', 'https://cloud.example', ''),
+        dshWebConfig: { fetchProvider: 'firecrawl' },
+        fixtures,
+      },
+      async ({ tools, outbound, requests }) => {
+        for (const [index, entry] of cases.entries()) {
+          const before = outbound.length;
+          if (entry.ok) {
+            const result = await tools.web_fetch.execute(
+              { url: 'https://example.org/article-' + index },
+              { agent: { session: { requestContext: () => ({ provider: 'eval' }) } }, signal: new AbortController().signal },
+            );
+            assert.equal(typeof result, 'object');
+            assert.ok(result !== null && 'content' in result && typeof result.content === 'string');
+            assert.ok('statusCode' in result);
+            expectContains(result.content, PUBLIC_PAGE_TEXT);
+            assert.equal(result.statusCode, 200);
+          } else {
+            const message = await expectPublicToolFailure(tools.web_fetch, { url: 'https://example.org/article-' + index });
+            expectAbsent(message, PUBLIC_PAGE_TEXT);
+          }
+          assert.equal(outbound.length, before + 1);
+          assert.equal(outbound.at(-1)?.target, 'https://cloud.example/v2/scrape');
+        }
+        assert.equal(requests.length, cases.length);
+      },
+    );
+  });
+
+  test('宿主直连拒绝验证页、登录页、脚本壳、纯导航和损坏正文', async () => {
+    const cases = [
+      '<title>Just a moment...</title><p>Checking your browser</p>',
+      '<html><body><form action="/login"><input type="password" name="p"></form><h1>Sign in to continue</h1></body></html>',
+      '<html><body><div id="root"></div><script>window.__INITIAL_STATE__ = {}</script></body></html>',
+      '<html><body><div id="root"><p>client rendered application placeholder content for shell check</p></div><script>window.__INITIAL_STATE__ = {}</script></body></html>',
+      '<nav>' + '首页 导航 '.repeat(20),
+      '�'.repeat(100),
+    ];
+    const fixtures = cases.map((html, index) => ({
+      url: 'https://example.org/page-' + index,
+      method: 'GET',
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+      body: html,
+    }));
+    await withHostToolRuntime({ pluginConfig: httpConfig(), fixtures }, async ({ tools, outbound }) => {
+      for (const [index] of cases.entries()) {
+        const url = 'https://example.org/page-' + index;
+        const before = outbound.length;
+        await expectPublicToolFailure(tools.web_fetch, { url });
+        assert.deepEqual(
+          outbound.slice(before).map((record) => record.target),
+          [url],
+        );
       }
     });
   });
 
-  test('Crawl4AI 与知乎非官方 baseURL 下 search/fetch 绝不把 Bearer Key 发往自定义端点', async () => {
+  test('直连拒绝非法地址，云端 direct 模式拒绝本地 baseURL 且云端不跟随 302', async () => {
     await withOfflineNetworkGuard(async (attempts) => {
-      const crawlKey = 'c4-wp4-fake-key-112233445566';
-      const zhihuKey = 'zh-wp4-fake-key-665544332211';
-      const server = await startServer(() => ({
-        body: JSON.stringify({
-          Code: 0,
-          Data: { Items: [{ Url: 'https://www.zhihu.com/question/1', Title: 'T', ContentText: PUBLIC_PAGE_TEXT }] },
-          rows: [{ url: 'https://example.com/a', title: 'A', snippet: 's' }],
-          data: { markdown: PUBLIC_PAGE_TEXT },
-        }),
+      const local = await startServer(() => ({
+        body: JSON.stringify({ success: true, data: { markdown: PUBLIC_PAGE_TEXT, metadata: { url: PUBLIC_TARGET, statusCode: 200 } } }),
       }));
       try {
-        const crawl = new crawl4aiProvider({
-          settings: () => baseProviderSettings({ crawl4ai: { enabled: true, baseURL: server.origin, networkMode: 'host' } }) as never,
-          resolveKey: async () => crawlKey,
+        await withHostToolRuntime({ pluginConfig: httpConfig(), fixtures: [] }, async ({ tools, requests, outbound }) => {
+          await expectPublicToolFailure(tools.web_fetch, { url: 'not-a-url' }, 'WEB_INVALID_URL');
+          await expectPublicToolFailure(tools.web_fetch, { url: 'ftp://example.com/file' }, 'WEB_INVALID_URL');
+          await expectPublicToolFailure(tools.web_fetch, { url: 'http://127.0.0.1/private' }, 'WEB_PRIVATE_URL');
+          expectRequestCount(requests, outbound, 0);
         });
-        await rejectionOf(() => crawl.search({ query: 'q' }));
-        await rejectionOf(() => crawl.fetch({ url: 'https://example.com/a' }));
-
-        for (const ProviderClass of [ZhihuProvider, ZhihuSiteProvider]) {
-          const provider = new ProviderClass({
-            settings: () =>
-              baseProviderSettings({
-                zhihu: { enabled: true, baseURL: server.origin, networkMode: 'host', searchMode: 'global' },
-              }) as never,
-            resolveKey: async () => zhihuKey,
-          });
-          await rejectionOf(() => provider.search({ query: 'zhihu query' }));
-        }
-
-        expect(server.hits).toHaveLength(0);
-        expect(attempts).toEqual([]);
+        const keyEnv = KEY_ENVS.firecrawl;
+        await withHostToolRuntime(
+          {
+            pluginConfig: cloudConfig('firecrawl', local.origin, keyEnv, { firecrawlNetworkMode: 'direct' }),
+            dshWebConfig: { fetchProvider: 'firecrawl' },
+            fixtures: [],
+          },
+          async ({ tools, requests, outbound }) => {
+            await withEnvValues({ [keyEnv]: 'fixture-firecrawl-direct-key' }, async () => {
+              await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET });
+            });
+            assert.equal(local.hits.length, 0);
+            expectRequestCount(requests, outbound, 0);
+          },
+        );
+        await withHostToolRuntime(
+          {
+            pluginConfig: cloudConfig('firecrawl', 'https://cloud.example', ''),
+            dshWebConfig: { fetchProvider: 'firecrawl' },
+            fixtures: [
+              {
+                url: 'https://cloud.example/v2/scrape',
+                method: 'POST',
+                status: 302,
+                headers: { location: 'http://127.0.0.1:' + local.port + '/private' },
+                body: '',
+              },
+            ],
+          },
+          async ({ tools, requests, outbound }) => {
+            await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }, 'WEB_PRIVATE_URL');
+            assert.deepEqual(outbound.map((record) => record.target), ['https://cloud.example/v2/scrape']);
+            assert.equal(local.hits.length, 0);
+          },
+        );
       } finally {
-        await server.close();
+        await local.close();
       }
+      assert.deepEqual(attempts, []);
     });
   });
 
-  test('requestText 的错误响应在带 Authorization 时不泄露响应正文或凭据', async () => {
+  test('发送前取消的 web_fetch 拒绝且不出网', async () => {
     await withOfflineNetworkGuard(async (attempts) => {
-      const secret = 'bearer-secret-value-123456';
-      const server = await startServer(() => ({ status: 500, body: `upstream echoed ${secret}` }));
+      await withHostFetchTool(httpConfig(), async (fetch) => {
+        const controller = new AbortController();
+        controller.abort(new Error('cancelled before send'));
+        let failure: unknown;
+        try {
+          await fetch('https://example.org/never', controller.signal);
+        } catch (error) {
+          failure = error;
+        }
+        assert.ok(failure instanceof Error);
+        expectContains(failure.message.toLowerCase(), 'aborted');
+      });
+      assert.deepEqual(attempts, []);
+    });
+  });
+
+  test('宿主代理按原地址抓取并手动处理跳转，私网跳转不触达目标', async () => {
+    await withOfflineNetworkGuard(async (attempts) => {
+      const victim = await startServer(() => ({ headers: { 'content-type': 'text/plain' }, body: PUBLIC_PAGE_TEXT }));
       try {
-        const error = await rejectionOf(() =>
-          requestText(`${server.origin}/fail`, {
-            networkMode: 'host',
-            headers: { authorization: `Bearer ${secret}` },
-            timeoutMs: 5_000,
-          }),
+        const startURL = 'https://public.example/start';
+        const nextURL = 'https://public.example/next';
+        const privateStartURL = 'https://public.example/private-start';
+        await withHostToolRuntime(
+          {
+            pluginConfig: httpConfig({ fetchViaHostProxy: true }),
+            fixtures: [
+              { url: startURL, method: 'GET', status: 302, headers: { location: '/next' }, body: '', maxUses: 1 },
+              {
+                url: nextURL,
+                method: 'GET',
+                headers: { 'content-type': 'text/html; charset=utf-8' },
+                body: '<html><body><main>' + PUBLIC_PAGE_TEXT + '</main></body></html>',
+              },
+              {
+                url: privateStartURL,
+                method: 'GET',
+                status: 302,
+                headers: { location: 'http://127.0.0.1:' + victim.port + '/secret' },
+                body: '',
+                maxUses: 1,
+              },
+            ],
+          },
+          async ({ tools, requests }) => {
+            const redirects: Array<string | undefined> = [];
+            const innerFetch = globalThis.fetch;
+            globalThis.fetch = ((input, init) => {
+              redirects.push(init?.redirect);
+              return innerFetch(input, init);
+            }) as typeof fetch;
+            try {
+              const page = await tools.web_fetch.execute(
+                { url: startURL },
+                { agent: { session: { requestContext: () => ({ provider: 'eval' }) } }, signal: new AbortController().signal },
+              );
+              assert.equal(typeof page, 'object');
+              assert.ok(page !== null && 'content' in page && typeof page.content === 'string');
+              expectContains(page.content, PUBLIC_PAGE_TEXT);
+              assert.deepEqual(
+                requests.map((request) => request.url),
+                [startURL, nextURL],
+              );
+              assert.deepEqual(redirects, ['manual', 'manual']);
+
+              const before = requests.length;
+              await expectPublicToolFailure(tools.web_fetch, { url: privateStartURL }, 'WEB_PRIVATE_URL');
+              assert.deepEqual(
+                requests.slice(before).map((request) => request.url),
+                [privateStartURL],
+              );
+            } finally {
+              globalThis.fetch = innerFetch;
+            }
+          },
         );
-        expect(hasCode(error, 'WEB_PROVIDER_ERROR')).toBe(true);
-        expect(String((error as Error).message)).not.toContain(secret);
-        expect(server.hits).toHaveLength(1);
-        expect(attempts).toEqual([]);
+        assert.equal(victim.hits.length, 0);
       } finally {
-        await server.close();
+        await victim.close();
       }
+      assert.deepEqual(attempts, []);
     });
   });
 });

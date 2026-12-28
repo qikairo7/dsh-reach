@@ -51,6 +51,7 @@ const CONFIG = {
 
 async function withHost(
   run: (host: { search: WebSearchProvider; fetch: WebFetchProvider; bus: Context; logs: string[] }) => Promise<void>,
+  options: Record<string, unknown> = {},
 ) {
   const bus = new Context();
   const logs: string[] = [];
@@ -68,7 +69,7 @@ async function withHost(
         registerFetchProvider: (provider: WebFetchProvider) => fetchProviders.push(provider),
       },
     } as never,
-    Config(CONFIG) as never,
+    Config({ ...CONFIG, ...options }) as never,
   );
   const search = searchProviders.findLast((provider) => provider.id === 'auto');
   const fetch = fetchProviders.findLast((provider) => provider.id === 'auto');
@@ -76,7 +77,12 @@ async function withHost(
   await run({ search, fetch, bus, logs });
 }
 
-function installNetworkFixture(pageUrl = PAGE_URL, pageText = PAGE_TEXT, statusCode = 200, headers: Record<string, string> = {}) {
+function installNetworkFixture(
+  pageUrl = PAGE_URL,
+  pageText: string | (() => string) = PAGE_TEXT,
+  statusCode = 200,
+  headers: Record<string, string> = {},
+) {
   const originalFetch = globalThis.fetch;
   const originalRequest = https.request;
   const requestedUrls: string[] = [];
@@ -96,8 +102,9 @@ function installNetworkFixture(pageUrl = PAGE_URL, pageText = PAGE_TEXT, statusC
     requestedUrls.push(String(options.path));
     const path = String(options.path);
     const redirect = redirects.get(path);
+    const content = typeof pageText === 'function' ? pageText() : pageText;
     const stream = Object.assign(
-      Readable.from([Buffer.from(`<html><body><main>${redirect === undefined ? pageText : ''}</main></body></html>`)]),
+      Readable.from([Buffer.from(`<html><body><main>${redirect === undefined ? content : ''}</main></body></html>`)]),
       {
         statusCode: redirect === undefined ? statusCode : 302,
         headers: {
@@ -141,6 +148,39 @@ function turnTools(bus: Context, logs: string[]) {
 }
 
 test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: ['cache', 'search'] }, () => {
+  test('动态页直连后向云端提取一次，重复读取仅命中缓存，额外请求与真实调用一致', async () => {
+    const network = installNetworkFixture(PAGE_URL, '<div id="root"></div><script src="/app.js"></script>');
+    const calls: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      calls.push(url);
+      assert.equal(url, 'https://api.anysearch.com/v1/extract');
+      assert.ok(!new Headers(init?.headers).has('authorization'));
+      return Response.json({ code: 0, data: { url: PAGE_URL, title: 'Rendered page', content: PAGE_TEXT } });
+    };
+    try {
+      await withHost(
+        async ({ fetch, bus, logs }) => {
+          const { event, execute, stats } = turnTools(bus, logs);
+          event('turn/start', 1);
+          for (let i = 0; i < 2; i++) {
+            const page = await execute('web_fetch', () => fetch.fetch({ url: PAGE_URL }));
+            assert.ok(page.body.content.includes(ENRICHMENT_MARKER));
+          }
+          event('turn/end', 1);
+          assert.deepEqual(network.requestedUrls, ['/enrichment-cache']);
+          assert.deepEqual(calls, ['https://api.anysearch.com/v1/extract']);
+          const [turn] = stats();
+          assert.deepEqual(turn.fetchRequests, { zero: 1, one: 0, multiple: 1, extra: 1 });
+          assert.deepEqual(turn.extraRequests, { redirects: 0, toCloud: 1, toDirect: 0, switchedSource: 0, sameSource: 0 });
+        },
+        { fetchOrder: 'http,anysearch', anysearchFetchEnabled: true, anysearchNetworkMode: 'host' },
+      );
+    } finally {
+      network.restore();
+    }
+  });
+
   test('并发抓取按调用分别统计重定向和缓存命中，嵌套搜索的增强请求不计入抓取', async () => {
     const network = installNetworkFixture();
     network.redirects.set('/start', '/middle');
@@ -166,6 +206,7 @@ test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: 
         const [turn] = stats();
         assert.deepEqual([turn.searches, turn.fetches, turn.sourceRequests, turn.directRequests, turn.cacheHits], [1, 3, 1, 5, 1]);
         assert.deepEqual(turn.fetchRequests, { zero: 1, one: 1, multiple: 1, extra: 2 });
+        assert.deepEqual(turn.extraRequests, { redirects: 2, toCloud: 0, toDirect: 0, switchedSource: 0, sameSource: 0 });
         assert.doesNotMatch(
           JSON.stringify(turn),
           /https?:|token=fixture|enrichment-marker|enrichment-cache|compiler options|[a-f0-9]{64}/u,
@@ -502,6 +543,53 @@ test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: 
         expect(result.body.content).toContain(ENRICHMENT_MARKER);
         expect(network.searchRequests).toBe(2);
         expect(network.requestedUrls).toEqual(['/enrichment-cache']);
+      });
+    } finally {
+      network.restore();
+    }
+  });
+
+  test('公开搜索预热后，带 token 的抓取每次独立下载，随后读取公开页面仍命中缓存', async () => {
+    const network = installNetworkFixture();
+    try {
+      await withHost(async ({ search, fetch }) => {
+        const result = await search.search({ query: 'TypeScript compiler options guide', maxResults: 1 });
+        assert.ok(result.sources[0]?.summary?.includes(ENRICHMENT_MARKER));
+        assert.deepEqual(network.requestedUrls, ['/enrichment-cache']);
+        const url = PAGE_URL + '?token=fixture';
+        for (let i = 0; i < 2; i += 1) {
+          const page = await fetch.fetch({ url });
+          assert.ok(page.body.content.includes(ENRICHMENT_MARKER));
+        }
+        const page = await fetch.fetch({ url: PAGE_URL });
+        assert.equal(page.url, PAGE_URL);
+        assert.ok(page.body.content.includes(ENRICHMENT_MARKER));
+        assert.deepEqual(network.requestedUrls, [
+          '/enrichment-cache',
+          '/enrichment-cache?token=fixture',
+          '/enrichment-cache?token=fixture',
+        ]);
+      });
+    } finally {
+      network.restore();
+    }
+  });
+
+  test('敏感查询增强同一网址时独立下载，不读取或覆盖已缓存的公开正文', async () => {
+    let text = PAGE_TEXT;
+    const network = installNetworkFixture(PAGE_URL, () => text);
+    try {
+      await withHost(async ({ search, fetch }) => {
+        const first = await fetch.fetch({ url: PAGE_URL });
+        assert.ok(first.body.content.includes(ENRICHMENT_MARKER));
+        text = PAGE_TEXT.replace(ENRICHMENT_MARKER, 'private-marker');
+        const result = await search.search({ query: 'TypeScript compiler options api_key=private-value', maxResults: 1 });
+        assert.ok(result.sources[0]?.summary?.includes('private-marker'));
+        assert.deepEqual(network.requestedUrls, ['/enrichment-cache', '/enrichment-cache']);
+        const page = await fetch.fetch({ url: PAGE_URL });
+        assert.equal(page.body.content, first.body.content);
+        assert.ok(!page.body.content.includes('private-marker'));
+        assert.deepEqual(network.requestedUrls, ['/enrichment-cache', '/enrichment-cache']);
       });
     } finally {
       network.restore();

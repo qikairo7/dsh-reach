@@ -298,8 +298,7 @@ interface ChildRequest {
 function runChildCase(req: ChildRequest): Promise<CaseResult> {
   return new Promise((resolvePromise) => {
     const entry = resolve(fileURLToPath(new URL('.', import.meta.url)), 'runner.ts').replaceAll('\\', '/');
-    const code = `import(${JSON.stringify('file:///' + entry)}).then((m) => m.childMain())`;
-    const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
+    const child = spawn(process.execPath, [entry], {
       cwd: process.cwd(),
       env: { ...process.env, EVAL_CHILD_REQUEST: JSON.stringify(req) },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -384,3 +383,5 @@ export async function childMain(): Promise<void> {
   process.stdout.write(`EVAL_RESULT:${JSON.stringify(result)}\n`);
   process.exit(0);
 }
+
+if (process.env.EVAL_CHILD_REQUEST) void childMain();

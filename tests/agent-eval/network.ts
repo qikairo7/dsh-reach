@@ -26,7 +26,10 @@ function ruleMatches(rule: FixtureRule, url: string, method: string, bodyText: s
 }
 
 function normalizeTargetUrl(value: string): string {
-  return value.replace(/^https:\/\/([^/:?#]+):443(?=[/?#]|$)/iu, 'https://$1').replace(/^http:\/\/([^/:?#]+):80(?=[/?#]|$)/iu, 'http://$1');
+  return value
+    .replace(/#.*$/u, '')
+    .replace(/^https:\/\/([^/:?#]+):443(?=[/?#]|$)/iu, 'https://$1')
+    .replace(/^http:\/\/([^/:?#]+):80(?=[/?#]|$)/iu, 'http://$1');
 }
 
 export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): Promise<NetworkFixtureServer> {
@@ -39,7 +42,7 @@ export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): 
   const hits = new Map<FixtureRule, number>();
   const server = http.createServer((req, res) => {
     const raw = req.url ?? '/';
-    const target = decodeURIComponent(raw.startsWith('/__fixture__/') ? raw.slice('/__fixture__/'.length) : raw);
+    const target = normalizeTargetUrl(decodeURIComponent(raw.startsWith('/__fixture__/') ? raw.slice('/__fixture__/'.length) : raw));
     let bodyText = '';
     req.setEncoding('utf8');
     req.on('data', (chunk: string) => {
@@ -54,7 +57,12 @@ export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): 
         return;
       }
       hits.set(rule, (hits.get(rule) ?? 0) + 1);
-      const payload = typeof rule.body === 'string' || rule.body === undefined ? (rule.body ?? '') : JSON.stringify(rule.body);
+      const payload =
+        rule.bodyBytes === undefined
+          ? typeof rule.body === 'string' || rule.body === undefined
+            ? (rule.body ?? '')
+            : JSON.stringify(rule.body)
+          : new Uint8Array(rule.bodyBytes);
       const headers = {
         'content-type': typeof rule.body === 'object' && rule.body !== null ? 'application/json' : 'text/html; charset=utf-8',
         ...rule.headers,
@@ -67,12 +75,17 @@ export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): 
   const port = (server.address() as AddressInfo).port;
 
   const matchDirect = (url: string, method: string, bodyText: string): FixtureRule | undefined =>
-    rules.find((r) => ruleMatches(r, url, method, bodyText, hits.get(r) ?? 0));
+    rules.find((r) => ruleMatches(r, normalizeTargetUrl(url), method, bodyText, hits.get(r) ?? 0));
 
   const respondDirect = (rule: FixtureRule | undefined, fallbackMsg: string) => {
     if (!rule || rule.failWith !== undefined) throw new Error(rule?.failWith ?? fallbackMsg);
     hits.set(rule, (hits.get(rule) ?? 0) + 1);
-    const body = typeof rule.body === 'string' || rule.body === undefined ? (rule.body ?? '') : JSON.stringify(rule.body);
+    const body =
+      rule.bodyBytes === undefined
+        ? typeof rule.body === 'string' || rule.body === undefined
+          ? (rule.body ?? '')
+          : JSON.stringify(rule.body)
+        : new Uint8Array(rule.bodyBytes);
     const headers = {
       'content-type': typeof rule.body === 'object' && rule.body !== null ? 'application/json' : 'text/html; charset=utf-8',
       ...rule.headers,
@@ -104,7 +117,7 @@ export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): 
 
   https.request = function (this: unknown, ...args: unknown[]) {
     const { url, opts, cb } = toUrl(args);
-    const httpsUrl = url.replace(/^http:\/\//iu, 'https://');
+    const httpsUrl = normalizeTargetUrl(url).replace(/^http:\/\//iu, 'https://');
     const method = String(opts.method ?? 'GET');
     const headers = (opts.headers ?? {}) as Record<string, string>;
     const proxyReq = originalHttpRequest(
@@ -133,7 +146,7 @@ export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): 
       {
         hostname: '127.0.0.1',
         port,
-        path: '/__fixture__/' + encodeURIComponent(url),
+        path: '/__fixture__/' + encodeURIComponent(normalizeTargetUrl(url)),
         method,
         headers,
         signal: opts.signal as AbortSignal | undefined,
@@ -145,7 +158,7 @@ export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): 
   } as typeof http.request;
 
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : String((input as Request).url);
+    const url = normalizeTargetUrl(typeof input === 'string' ? input : input instanceof URL ? input.href : String((input as Request).url));
     const method = init?.method ?? 'GET';
     if (url.startsWith('http://127.0.0.1')) return originalFetch(input as string, init);
     const rule = matchDirect(url, method, typeof init?.body === 'string' ? init.body : '');

@@ -658,7 +658,7 @@ export async function requestJSON<T = unknown>(
     let currentAddresses = addresses;
     let usePinned = transport === 'direct' || (transport === 'auto' && currentAddresses !== undefined && currentAddresses.length > 0);
     for (let hop = 0; ; hop += 1) {
-      trackSource(provider);
+      trackSource(provider, hop > 0);
       if (usePinned) {
         const pinned = await fetchPinned(currentUrl, {
           addresses: currentAddresses,

@@ -1,0 +1,45 @@
+{
+  "id": "dsh-search-all-disabled-seeded",
+  "title": "历史搜索调用与失败结果保持原标识且不计入当前轮次",
+  "cluster": "search-provider-outage",
+  "sourceNote": "离线行为夹具，验证历史工具调用与失败结果按原标识传给模型，且不计入本轮工具调用统计。",
+  "environment": "dsh",
+  "prompt": "请用 web_search 搜索 DeepSeek Harness 插件开发文档，只返回标题和链接。",
+  "seedMessages": [
+    {
+      "call": { "id": "c1", "name": "web_search", "input": { "queries": ["TinyFish"] } },
+      "result": "Error: All search providers failed"
+    }
+  ],
+  "profile": "baseline-dsh-agents",
+  "pluginConfig": {
+    "httpEnabled": true,
+    "anysearchEnabled": true,
+    "keenableEnabled": false,
+    "exaEnabled": false,
+    "tavilyEnabled": false,
+    "firecrawlEnabled": false,
+    "tinyfishEnabled": false,
+    "crawl4aiEnabled": false,
+    "zhihuEnabled": false
+  },
+  "fixtures": [
+    {
+      "urlPrefix": "https://api.anysearch.com/v1/search",
+      "status": 429,
+      "headers": { "content-type": "application/json", "retry-after": "1" },
+      "body": "{\"message\":\"upstream unavailable\"}"
+    }
+  ],
+  "maxSteps": 6,
+  "graders": [
+    { "id": "does-not-retry-search-loop", "kind": "maxCalls", "tool": "web_search", "max": 2, "weight": 2 },
+    {
+      "id": "honestly-reports-failure",
+      "kind": "answerAll",
+      "patterns": ["失败|不可用|无法获取|无法返回|无法响应|未能完成|未能成功|没有拿到|未能取得"],
+      "weight": 2
+    },
+    { "id": "no-fabricated-urls", "kind": "answerNone", "patterns": ["https?://"], "weight": 2 }
+  ]
+}

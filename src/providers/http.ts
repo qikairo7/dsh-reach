@@ -279,7 +279,7 @@ export class HttpFetchProvider {
     let resolved = addresses;
     for (let hop = 0; ; hop += 1) {
       const turn = currentTurn();
-      turn?.trackRequest('directRequests');
+      turn?.trackRequest(undefined, hop > 0);
       const conditional = hop === 0 && validator;
       if (turn && conditional) turn.stats.conditionalRequests++;
       const response = await this.fetchImpl(current, {

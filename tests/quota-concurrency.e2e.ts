@@ -1,48 +1,30 @@
-import { expect, test } from 'e2e';
-import { fetchProviderQuota } from '../src/quota.ts';
+import assert from 'node:assert/strict';
+import { test } from 'e2e';
+import { register, withNetwork } from './support/quota-host.ts';
 
-test.describe('并发查询配额', { platforms: ['node'], tags: ['smoke'] }, () => {
-  test('后发请求先返回，迟到的旧低值不能覆盖当前余额或缓存', async () => {
-    const original = globalThis.fetch;
+test('知乎额度后发请求先返回时，迟到的旧低值不能覆盖管理路由余额或缓存', { platforms: ['node'], tags: ['smoke'] }, async () => {
+  await withNetwork(async (state) => {
     const started = Promise.withResolvers<void>();
-    const first = Promise.withResolvers<Response>();
-    const reply = (remaining: number) =>
-      Response.json({
-        Data: [{ APIID: 'global_search', RemainingQuota: remaining, TotalQuota: 100, TotalUsed: 100 - remaining }],
-      });
-    let requests = 0;
-    globalThis.fetch = async () => {
-      requests += 1;
-      if (requests === 1) {
-        started.resolve();
-        return first.promise;
-      }
-      return reply(10);
-    };
-    const key = 'quota-out-of-order';
-    const query = () =>
-      fetchProviderQuota('zhihu', {
-        settings: () => ({
-          requestTimeoutMs: 30_000,
-          zhihu: { enabled: true, apiKeyEnv: 'ZHIHU_API_KEY', baseURL: 'https://developer.zhihu.com' },
-        }),
-        resolveKey: Object.assign(async () => key, { all: async () => [key] }),
-        providers: undefined,
-        now: () => Date.UTC(2025, 6, 14),
-      });
+    const oldResponse = Promise.withResolvers<Response>();
+    state.hold = { started: () => started.resolve(), reply: oldResponse.promise };
+    const host = await register(state, () => 'fixture-quota-out-of-order', { searchProvider: 'zhihu' });
+    const early = host.quota('zhihu');
     try {
-      const early = query();
-      await Promise.race([started.promise, early]);
-      const latest = await query();
-      first.resolve(reply(0));
-      const expected = { global: { remaining: 10 } };
-      expect(latest).toMatchObject(expected);
-      expect(await early).toMatchObject(expected);
-      expect(await query()).toMatchObject({ ...expected, cached: true });
-      expect(requests).toBe(2);
+      await Promise.race([started.promise, early.then(() => assert.fail('首个配额请求未发出'))]);
+      state.remaining = 10;
+      const latest = await host.quota('zhihu');
+      oldResponse.resolve(Response.json({ Data: [{ APIID: 'global_search', RemainingQuota: 0, TotalQuota: 100, TotalUsed: 100 }] }));
+      const late = await early;
+      assert.partialDeepStrictEqual(latest, { ok: true, global: { remaining: 10 } });
+      assert.partialDeepStrictEqual(late, { ok: true, global: { remaining: 10 } });
+      const cached = await host.quota('zhihu');
+      assert.partialDeepStrictEqual(cached, { ok: true, global: { remaining: 10 } });
+      assert.equal(Reflect.get(cached, 'cached'), true);
+      assert.equal(state.probes.length, 2);
+      assert.deepEqual(state.searches, []);
     } finally {
-      first.resolve(reply(0));
-      globalThis.fetch = original;
+      oldResponse.resolve(Response.json({ Data: [{ APIID: 'global_search', RemainingQuota: 0 }] }));
+      await early.catch(() => undefined);
     }
   });
 });
