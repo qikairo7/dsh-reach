@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Verify the exact revision
         id: revision
@@ -77,16 +77,22 @@ jobs:
             if (
               !Array.isArray(versions) ||
               versions.length === 0 ||
+              new Set(versions).size !== versions.length ||
               versions.some((version) => typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))
             ) {
               process.exit(1);
             }
             process.stdout.write(versions.join("\n") + "\n");
           ' "$temp/dsh-hosts.json" > "$temp/dsh-hosts.txt"
-          while IFS= read -r version <&3; do
-            [ -n "$version" ] || continue
-            prefix="$temp/dsh-$version"
-            mkdir -p "$prefix"
+          verify_host() {
+            local version="$1" slot="$2" prefix="$temp/dsh-$2"
+            mkdir -p "$prefix" "$temp/tmp-$slot"
+            TEMP=$(cygpath -w "$temp/tmp-$slot")
+            export TEMP TMP="$TEMP"
+            if [ "$slot" != 0 ]; then
+              cd "$temp/src-$slot"
+              pnpm install --offline --frozen-lockfile
+            fi
             npm install --prefer-online --global --prefix "$prefix" --no-audit --no-fund "@deepseek-ai/dsh@$version"
             export PATH="$prefix:$PATH"
             hash -r
@@ -96,8 +102,32 @@ jobs:
             node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts tests/web-tools.e2e.ts tests/web-preset.e2e.ts
             DSH_E2E_PRESET=ptc node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts tests/web-preset.e2e.ts
             printf '### %s · DSH `%s`\n\n- `dsh --version`: `%s`\n- `standard`: settings, web tools and multi-call session passed\n- `ptc`: settings and run_code multi-call session passed\n\n' \
-              "$RUNNER_OS" "$version" "$actual" >> "$GITHUB_STEP_SUMMARY"
-          done 3< "$temp/dsh-hosts.txt"
+              "$RUNNER_OS" "$version" "$actual" > "$temp/summary-$slot.md"
+          }
+          mapfile -t hosts < "$temp/dsh-hosts.txt"
+          status=0
+          for ((start=0; start<${#hosts[@]}; start+=2)); do
+            pids=()
+            for ((i=start; i<start+2 && i<${#hosts[@]}; i++)); do
+              if [ "$i" != 0 ]; then git worktree add --detach "$temp/src-$i" HEAD; fi
+            done
+            for ((i=start; i<start+2 && i<${#hosts[@]}; i++)); do
+              printf 'Starting DSH %s\n' "${hosts[i]}"
+              verify_host "${hosts[i]}" "$i" > "$temp/host-$i.log" 2>&1 &
+              pids+=("$!")
+            done
+            for index in "${!pids[@]}"; do
+              i=$((start+index))
+              if wait "${pids[index]}" && [ -f "$temp/summary-$i.md" ]; then
+                cat "$temp/summary-$i.md" >> "$GITHUB_STEP_SUMMARY"
+              else
+                printf '### DSH %s · verification failed\n\n' "${hosts[i]}" >> "$GITHUB_STEP_SUMMARY"
+                status=1
+              fi
+              cat "$temp/host-$i.log"
+            done
+          done
+          exit "$status"
       - name: Record verification scope
         if: always()
         env:
