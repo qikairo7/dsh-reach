@@ -17,6 +17,7 @@ export const ALLOWED_WORKFLOWS: ReadonlySet<string> = new Set([
   'green-zone.yml',
   'eval-llm.yml',
   'pr-review.yml',
+  'qa-security.yml',
   'wiki.yml',
   'windows-process-e2e.yml',
 ]);
