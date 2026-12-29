@@ -182,7 +182,7 @@ pnpm review:ci <owner/repo> <run-id>
 
 ##### 复核审查规则
 
-本地和 GitHub Actions 都从 [Jev 配置](./config/jev.ts) 选择模型。历史回放、绿区审查和增量 E2E 筛选只向模型提供汇总计数和固定问题。筛选按界面和逻辑分组，可能遗漏间接依赖。需要全量验证时给 PR 添加 `all-tests` 标签。
+本地和 GitHub Actions 都从 [Jev 配置](./config/jev.ts) 选择模型。历史回放、绿区审查和本地增量 E2E 筛选只向模型提供汇总计数和固定问题。PR 构建和测试进程不接收 Jev 密钥。本地设置 `TYPESAFE_AI_API_KEY` 并传入 `--changed-since` 后，筛选按界面和逻辑分组，可能遗漏间接依赖。需要全量验证时给 PR 添加 `all-tests` 标签。
 
 质量分达标但置信度不足时，自动合并与自动清理都会暂停。复核时先从绿区工作流下载 `decision.json`，核对 PR、基准提交、分支提交、运行编号和尝试次数。合并成功只表明通过当时的检查。
 
