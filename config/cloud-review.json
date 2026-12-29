@@ -1,38 +1,5 @@
 {
   "model": "deepseek-v4.1-flash-1214",
   "endpoint": "https://maas-api.antdigital.com/v1/chat/completions",
-  "version": "1.15.5",
-  "rules": {
-    "include": [
-      "**/*.md",
-      "*.md",
-      "**/*.json",
-      "*.json",
-      "tests/**/*.ts",
-      ".ael/*.k",
-      "**/*.yaml",
-      "**/*.yml",
-      "*.yaml",
-      "*.yml",
-      "*.toml",
-      "LICENSE"
-    ],
-    "exclude": ["**/.env*", "**/*.pem", "**/*.key", "**/credentials.json", "**/session.json"],
-    "rules": [
-      {
-        "path": "src/providers/**",
-        "rule": "验证凭据只发到允许的目标、能力开关、重复计费、并发限流、故障隔离与取消后的网络行为。",
-        "merge_system_rule": true
-      },
-      { "path": "src/client/**", "rule": "核对保存失败、乱序响应、重载后设置一致性和敏感字段隐藏。", "merge_system_rule": true },
-      { "path": "tests/**", "rule": "使用独立反例核对用户行为断言、测试隔离、真实流量边界与资源回收。", "merge_system_rule": true },
-      { "path": "scripts/**", "rule": "核对来源可信、权限最小化、版本身份、失败后恢复和过期证据失效。", "merge_system_rule": true },
-      { "path": "**/*.md", "rule": "核对命令、版本要求、出网说明和用户可观察结果。仅报告可证明的事实错误。", "merge_system_rule": true },
-      {
-        "path": "**",
-        "rule": "只报告由变更引入、有明确触发条件和影响的缺陷，核对现有防护及反例。忽略格式偏好。",
-        "merge_system_rule": true
-      }
-    ]
-  }
+  "version": "1.15.5"
 }
