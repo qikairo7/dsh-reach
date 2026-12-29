@@ -1,0 +1,87 @@
+name: qa-security
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-security-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  qa-security:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      QA_SUITES: >-
+        tests/search-public-behavior.e2e.ts tests/cloud-behavior.e2e.ts tests/network-security.e2e.ts tests/merge-checks.e2e.ts
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: revision
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ && "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          git merge-base "$BASE_SHA" "$HEAD_SHA"
+          test ! -e .gitleaks.toml
+          test ! -e .gitleaksignore
+      - name: Scan PR commits with Gitleaks
+        id: leaks
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'gitleaks.zip'
+          $tools = Join-Path $env:RUNNER_TEMP 'gitleaks'
+          gh release download v8.30.1 --repo gitleaks/gitleaks --pattern gitleaks_8.30.1_windows_x64.zip --output $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Gitleaks download failed' }
+          Remove-Item Env:GH_TOKEN
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'd29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e') {
+            throw 'Unexpected Gitleaks archive'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $tools
+          $range = "$env:BASE_SHA..$env:HEAD_SHA"
+          & (Join-Path $tools 'gitleaks.exe') git --redact=100 --no-banner --ignore-gitleaks-allow "--log-opts=--text --no-textconv --diff-merges=first-parent $range" .
+          if ($LASTEXITCODE -ne 0) { throw 'Credential check failed' }
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - id: install
+        shell: bash
+        run: pnpm install --frozen-lockfile
+      - name: Verify search, fetch, network isolation and merge decisions
+        id: e2e
+        shell: bash
+        env:
+          CI: 'true'
+        run: |
+          set -euo pipefail
+          read -ra suites <<< "$QA_SUITES"
+          node scripts/e2e-run.ts --target logic --no-coverage-gate --workers 1 "${suites[@]}"
+      - name: Record verification scope
+        if: always()
+        env:
+          PLAN: logic
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CHECK_RESULTS: >-
+            revision=${{steps.revision.outcome}}
+            leaks=${{steps.leaks.outcome}}
+            install=${{steps.install.outcome}}
+            e2e=${{steps.e2e.outcome}}
+        run: node scripts/verification.ts report

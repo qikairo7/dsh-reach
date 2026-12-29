@@ -26,6 +26,7 @@ const jobs = [
   ['agent-e2e', 'e2e-agent.yml'],
   ['green-zone', 'green-zone.yml'],
   ['host-compatibility', 'compatibility.yml'],
+  ['qa-security', 'qa-security.yml'],
 ] as const;
 
 export function verifyRunSources(repo: string, head: string, full: boolean) {

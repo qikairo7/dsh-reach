@@ -12,6 +12,7 @@ const claims = new Map<string, [string, string]>([
   ['cloud', ['Open Code Review 和独立会话审查', '只对本次提交和可见证据有效']],
   ['sign', ['复核审查凭据并签发合并请求', '不代表合并已成功']],
   ['ledger', ['存储和汇总脱敏审查计量', '未知用量和事故不按零计入']],
+  ['leaks', ['Gitleaks 检查本次提交范围内的凭据', '仅检测已知模式，不证明没有凭据泄露']],
   ['policy', ['仓库约束、拓扑与证据登记', '不验证动态调度']],
   ['docs', ['文档、配置引用及链接一致性', '语义正确性需独立审阅']],
   ['package', ['包质量评分与反例', '不保证全部宿主兼容性']],
@@ -151,6 +152,17 @@ function emit() {
   )
     throw new Error('Missing release identity');
   const execution = passed('e2e') || passed('windows') ? e2eFacts(verifierSha, e.PLAN ?? '') : undefined;
+  if (e.GITHUB_JOB === 'qa-security' && checks.every((item) => item.outcome !== 'failure' && item.outcome !== 'cancelled')) {
+    const suites = e.QA_SUITES?.trim().split(/\s+/u);
+    if (
+      !['revision', 'leaks', 'install', 'e2e'].every(passed) ||
+      !execution ||
+      execution.skipped ||
+      !suites?.length ||
+      suites.some((file) => !execution.tests.some((item) => item.startsWith(file + ':')))
+    )
+      throw new Error('Incomplete QA or credential scan');
+  }
   const facts = {
     ...(e.BASE_SHA ? { baseSha: sha(e.BASE_SHA) } : {}),
     ...(passed('wiki') ? { wikiSha: sha(e.WIKI_SHA) } : {}),
