@@ -251,7 +251,13 @@ export function renderCallUsage(calls: readonly MetricsCall[]): string[] {
   const output = sumTokens(calls, 'output');
   const total = input === null || output === null ? null : input + output;
   return [
-    `- 调用数：${calls.length}`,
+    ...(calls.some((call) => call.role === 'ocr-total')
+      ? [
+          '- 调用数：未知',
+          `- OCR 汇总批次：${calls.filter((call) => call.role === 'ocr-total').length}`,
+          `- 已逐次记录：${calls.filter((call) => call.role !== 'ocr-total').length}`,
+        ]
+      : [`- 调用数：${calls.length}`]),
     `- 输入 Token：${formatTokens(input)}`,
     `- 输出 Token：${formatTokens(output)}`,
     `- 合计 Token：${formatTokens(total)}`,
