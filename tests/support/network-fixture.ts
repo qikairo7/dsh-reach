@@ -16,7 +16,13 @@ const pageHtml = `<!doctype html>
   </body>
 </html>`;
 
-const fixtures = new Map([
+interface Fixture {
+  status: number;
+  headers: Record<string, string>;
+  body: string | Buffer<ArrayBuffer>;
+}
+
+const fixtures = new Map<string, Fixture>([
   ['https://www.typescriptlang.org/docs/e2e-missing-turn', { status: 404, headers: { 'content-type': 'text/plain' }, body: 'Not found' }],
   [
     pageUrl,
@@ -214,11 +220,13 @@ const fixtures = new Map([
   ],
 ]);
 
-function specialRule(target, bodyText) {
+function specialRule(target: string, bodyText: string): Fixture | undefined {
   try {
     const url = new URL(target);
     if (url.origin === 'https://api.anysearch.com' && url.pathname === '/v1/search') {
-      const query = typeof bodyText === 'string' && bodyText.length > 0 ? String(JSON.parse(bodyText)?.query ?? '') : '';
+      if (!bodyText) return undefined;
+      const data: unknown = JSON.parse(bodyText);
+      const query = data && typeof data === 'object' && 'query' in data ? String(data.query ?? '') : '';
       if (query.includes('e2e-anysearch-unauthorized')) {
         return {
           status: 401,
@@ -238,7 +246,7 @@ function specialRule(target, bodyText) {
   return undefined;
 }
 
-function fixtureFor(value, bodyText) {
+function fixtureFor(value: string, bodyText = ''): Fixture | undefined {
   try {
     const href = new URL(value).href;
     return specialRule(href, bodyText) ?? fixtures.get(href);
@@ -266,125 +274,90 @@ const server = http.createServer((request, response) => {
   response.end(fixture.body);
 });
 server.unref();
-await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 const address = server.address();
 if (address === null || typeof address === 'string') throw new Error('network fixture has no port');
 const fixturePort = address.port;
 const logPath = process.env.DSH_E2E_NETWORK_LOG;
 if (logPath !== undefined) appendFileSync(logPath, '');
 
-function blockedLocal(url) {
+function blockedLocal(url: URL) {
   return url.hostname === '127.0.0.1' && url.port === '1';
 }
 
-function loopback(url) {
+function loopback(url: URL) {
   return url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]';
 }
 
-function record(url, kind, method = 'GET', status) {
-  void method;
-  void status;
+function record(url: string, kind: 'private-url' | 'external' | 'fixture') {
   if (logPath !== undefined) appendFileSync(logPath, `${JSON.stringify({ url, kind })}\n`);
 }
 
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-  const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
   const bodyText = typeof init?.body === 'string' ? init.body : '';
   const fixture = fixtureFor(target, bodyText);
   if (fixture === undefined) {
     const url = new URL(target);
     if (blockedLocal(url)) {
-      record(target, 'private-url', method, 0);
+      record(target, 'private-url');
       throw new Error(`E2E network fixture blocked private URL: ${target}`);
     }
     if (loopback(url)) return originalFetch(input, init);
-    record(target, 'external', method, 0);
+    record(target, 'external');
     throw new Error(`E2E network fixture blocked external request: ${target}`);
   }
-  record(target, 'fixture', method, fixture.status);
+  record(target, 'fixture');
   return new Response(fixture.body, { status: fixture.status, headers: fixture.headers });
 };
 
-const originalHttpsRequest = https.request;
-https.request = function requestWithFixture(...args) {
-  let target;
-  let options;
-  let callback;
-  if (typeof args[0] === 'string' || args[0] instanceof URL) {
-    target = new URL(String(args[0]));
-    options = typeof args[1] === 'object' && args[1] !== null ? args[1] : {};
-    callback = typeof args[1] === 'function' ? args[1] : args[2];
-  } else {
-    options = args[0] ?? {};
-    callback = typeof args[1] === 'function' ? args[1] : undefined;
-    const protocol = options.protocol ?? 'https:';
-    const hostname = options.hostname ?? String(options.host ?? 'localhost').split(':')[0];
-    const port = options.port === undefined || options.port === '' ? '' : `:${options.port}`;
-    target = new URL(`${protocol}//${hostname}${port}${options.path ?? '/'}`);
-  }
-  const fixture = fixtureFor(target.href);
-  if (fixture === undefined) {
-    if (blockedLocal(target)) {
-      record(target.href, 'private-url', options.method ?? 'GET', 0);
-      throw new Error(`E2E network fixture blocked private URL: ${target.href}`);
-    }
-    if (loopback(target)) return originalHttpsRequest.apply(this, args);
-    record(target.href, 'external', options.method ?? 'GET', 0);
-    throw new Error(`E2E network fixture blocked external request: ${target.href}`);
-  }
-  record(target.href, 'fixture', options.method ?? 'GET', fixture.status);
-  return originalHttpRequest(
-    {
-      hostname: '127.0.0.1',
-      port: fixturePort,
-      path: `/${encodeURIComponent(target.href)}`,
-      method: options.method ?? 'GET',
-      headers: options.headers,
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-    },
-    callback,
-  );
-};
-
 const originalHttpRequest = http.request;
-http.request = function requestWithFixture(...args) {
-  let target;
-  let options;
-  let callback;
-  if (typeof args[0] === 'string' || args[0] instanceof URL) {
-    target = new URL(String(args[0]));
-    options = typeof args[1] === 'object' && args[1] !== null ? args[1] : {};
-    callback = typeof args[1] === 'function' ? args[1] : args[2];
-  } else {
-    options = args[0] ?? {};
-    callback = typeof args[1] === 'function' ? args[1] : undefined;
-    const protocol = options.protocol ?? 'http:';
-    const hostname = options.hostname ?? String(options.host ?? 'localhost').split(':')[0];
-    const port = options.port === undefined || options.port === '' ? '' : `:${options.port}`;
-    target = new URL(`${protocol}//${hostname}${port}${options.path ?? '/'}`);
-  }
-  if (fixtureFor(target.href) === undefined) {
-    if (blockedLocal(target)) {
-      record(target.href, 'private-url', options.method ?? 'GET', 0);
-      throw new Error(`E2E network fixture blocked private URL: ${target.href}`);
+type ResponseCallback = (response: http.IncomingMessage) => void;
+
+function requestWithFixture(protocol: 'http:' | 'https:', original: typeof http.request) {
+  return function request(
+    input: string | URL | http.RequestOptions,
+    optionsOrCallback?: http.RequestOptions | ResponseCallback,
+    onResponse?: ResponseCallback,
+  ) {
+    const callback = typeof optionsOrCallback === 'function' ? optionsOrCallback : onResponse;
+    const isUrl = typeof input === 'string' || input instanceof URL;
+    const options = isUrl ? (typeof optionsOrCallback === 'object' ? optionsOrCallback : {}) : input;
+    const target = isUrl ? new URL(input) : requestUrl(protocol, options);
+    const fixture = fixtureFor(target.href);
+    if (!fixture) {
+      if (blockedLocal(target)) {
+        record(target.href, 'private-url');
+        throw new Error(`E2E network fixture blocked private URL: ${target.href}`);
+      }
+      if (loopback(target)) {
+        if (isUrl && typeof optionsOrCallback === 'object') return original(input, optionsOrCallback, callback);
+        return original(input, callback);
+      }
+      record(target.href, 'external');
+      throw new Error(`E2E network fixture blocked external request: ${target.href}`);
     }
-    if (loopback(target)) return originalHttpRequest.apply(this, args);
-    record(target.href, 'external', options.method ?? 'GET', 0);
-    throw new Error(`E2E network fixture blocked external request: ${target.href}`);
-  }
-  const fixture = fixtureFor(target.href);
-  record(target.href, 'fixture', options.method ?? 'GET', fixture.status);
-  return originalHttpRequest(
-    {
-      hostname: '127.0.0.1',
-      port: fixturePort,
-      path: `/${encodeURIComponent(target.href)}`,
-      method: options.method ?? 'GET',
-      headers: options.headers,
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-    },
-    callback,
-  );
-};
+    record(target.href, 'fixture');
+    return originalHttpRequest(
+      {
+        hostname: '127.0.0.1',
+        port: fixturePort,
+        path: `/${encodeURIComponent(target.href)}`,
+        method: options.method ?? 'GET',
+        headers: options.headers,
+        signal: options.signal,
+      },
+      callback,
+    );
+  };
+}
+
+function requestUrl(protocol: 'http:' | 'https:', options: http.RequestOptions) {
+  const hostname = options.hostname ?? String(options.host ?? 'localhost').split(':')[0];
+  const port = options.port === undefined || options.port === '' ? '' : `:${options.port}`;
+  return new URL(`${options.protocol ?? protocol}//${hostname}${port}${options.path ?? '/'}`);
+}
+
+https.request = requestWithFixture('https:', https.request);
+http.request = requestWithFixture('http:', originalHttpRequest);
