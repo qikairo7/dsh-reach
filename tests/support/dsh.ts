@@ -83,7 +83,7 @@ function redactLocalPaths(text: string) {
 export async function dismissDialogs(screen: Screen) {
   let quiet = 0;
   for (let attempt = 0; attempt < 150; attempt += 1) {
-    const preview = screen.getByRole('dialog', { name: /^(预览版说明|Preview notes)$/u });
+    const preview = screen.getByRole('dialog', { name: /^(预览版说明|Preview notes|Preview Notice)$/u });
     if (await preview.isVisible()) {
       const next = preview.getByRole('button', { name: /^(继续|Continue)$/u });
       await expect(next).toBeEnabled();
@@ -93,7 +93,7 @@ export async function dismissDialogs(screen: Screen) {
       await settle(200);
       continue;
     }
-    const start = screen.getByRole('dialog', { name: /^(开始使用|Getting started)$/u });
+    const start = screen.getByRole('dialog', { name: /^(开始使用|Getting started|Get started)$/u });
     if (await start.isVisible()) {
       await start.getByRole('button', { name: /^(关闭|Close)$/u }).click();
       await expect(start).toBeHidden();
@@ -110,7 +110,9 @@ export async function dismissDialogs(screen: Screen) {
       continue;
     }
     const ready = await screen
-      .getByRole('button', { name: /^(标准模式|Standard mode|Agent 预设：标准模式|Agent preset: Standard mode)$/u })
+      .getByRole('button', {
+        name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
+      })
       .first()
       .isVisible();
     quiet = ready ? quiet + 1 : 0;

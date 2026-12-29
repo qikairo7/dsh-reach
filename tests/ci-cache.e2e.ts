@@ -35,7 +35,7 @@ test.describe('CI 依赖缓存', { platforms: ['node'], tags: ['smoke'] }, () =>
       writeFileSync(join(directory, file), `name: fixture\non: push\njobs:\n${jobs}`, 'utf8');
   }
 
-  test('拓扑检查拒绝两个 Linux 工作流同时写入同一份 pnpm 缓存', () => {
+  test('拓扑检查拒绝两个 Windows 工作流同时写入同一份 pnpm 缓存', () => {
     const copy = makeCopy();
     try {
       expect(check(copy).status).toBe(0);
@@ -44,7 +44,7 @@ test.describe('CI 依赖缓存', { platforms: ['node'], tags: ['smoke'] }, () =>
       const conflict = check(copy);
       expect(conflict.status).toBe(1);
       expect(conflict.stderr).toContain(
-        'pnpm-cache-conflict ubuntu: .github/workflows/check.yml check, .github/workflows/second-check.yml check',
+        'pnpm-cache-conflict windows: .github/workflows/check.yml check, .github/workflows/second-check.yml check',
       );
     } finally {
       rmSync(copy, { recursive: true, force: true });

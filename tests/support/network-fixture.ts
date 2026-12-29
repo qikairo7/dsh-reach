@@ -23,6 +23,7 @@ interface Fixture {
 }
 
 const fixtures = new Map<string, Fixture>([
+  [pageUrl + '?preset=conversation', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: pageHtml }],
   ['https://www.typescriptlang.org/docs/e2e-missing-turn', { status: 404, headers: { 'content-type': 'text/plain' }, body: 'Not found' }],
   [
     pageUrl,

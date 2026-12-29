@@ -129,7 +129,7 @@ jobs:
       - name: Verify independent review on trusted main
         id: independent
         env:
-          REVIEW_PUBLIC_KEY: ${{ vars.REVIEW_PUBLIC_KEY }}
+          REVIEW_PUBLIC_KEY: ${{ vars[github.actor == 'github-actions[bot]' && 'CLOUD_REVIEW_PUBLIC_KEY' || 'REVIEW_PUBLIC_KEY'] }}
           RECEIPT: ${{ inputs.review_receipt }}
           HEAD_SHA: ${{ steps.classify.outputs.head_sha }}
           PR_NUMBER: ${{ inputs.pr_number }}
@@ -196,7 +196,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
           HEAD_SHA: ${{ steps.classify.outputs.head_sha }}
-          REVIEW_PUBLIC_KEY: ${{ vars.REVIEW_PUBLIC_KEY }}
+          REVIEW_PUBLIC_KEY: ${{ vars[github.actor == 'github-actions[bot]' && 'CLOUD_REVIEW_PUBLIC_KEY' || 'REVIEW_PUBLIC_KEY'] }}
           RECEIPT: ${{ inputs.review_receipt }}
           CODEQL_ID: ${{ steps.checks.outputs.codeql_id }}
         run: |

@@ -73,7 +73,25 @@ export interface Verdict {
   timestamp: number;
 }
 
-function locations(expected: Revision) {
+export function callerEvidence(current: Revision, from: string) {
+  const imports = current.paths
+    .filter((path) => path.startsWith('src/') && path.endsWith('.ts'))
+    .map((path) => '/' + path.split('/').at(-1));
+  if (!imports.length) return [];
+  return [from, current.head].map((sha) => {
+    const args = imports.flatMap((target) => ['-e', target]);
+    let lines: string;
+    try {
+      lines = gitText('grep', '--no-textconv', '-I', '-n', '-F', '-C', '4', ...args, sha, '--', 'src', 'tests');
+    } catch (error) {
+      if (typeof error !== 'object' || !error || !('status' in error) || error.status !== 1) throw error;
+      lines = '';
+    }
+    return { sha, readOnlyScope: ['src', 'tests'], references: lines };
+  });
+}
+
+export function locations(expected: Revision) {
   return expected.paths.map((path) => {
     const patch = gitText('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', expected.mergeBase, expected.head, '--', path);
     const spans = Array.from(patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gmu), ([, a, b, c, d]) => {

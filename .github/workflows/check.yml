@@ -21,8 +21,8 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -64,7 +64,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          base_dir=$(mktemp -d "$RUNNER_TEMP/coverage-base.XXXXXX")
+          base_dir=$(mktemp -d "$(cygpath -u "$RUNNER_TEMP")/coverage-base.XXXXXX")
           git archive "$BASE_SHA" | tar -x -C "$base_dir"
           node scripts/check-coverage.ts --compare-thresholds "$base_dir/config/coverage.ts" config/coverage.ts
       - name: Check only new quality violations against the merge base
@@ -83,7 +83,7 @@ jobs:
           run_lane() {
             local label="$1"
             shift
-            local log="${RUNNER_TEMP}/${label}.log"
+            local log="$(cygpath -u "$RUNNER_TEMP")/${label}.log"
             if "$@" >"$log" 2>&1; then
               echo "$label=success" >> "$GITHUB_OUTPUT"
               printf 'PASS %s\n' "$label"
@@ -109,27 +109,20 @@ jobs:
             if ! wait "$pid"; then status=1; fi
           done
           exit "$status"
-      - name: Cache AEL binary
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/ael
-          key: ael-0.3.0-x86_64-linux-gnu-v1
       - name: Install AEL 0.3.0
         id: ael
-        shell: bash
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          AEL_CACHE="${HOME}/.cache/ael"
-          mkdir -p "$AEL_CACHE"
-          if [ ! -x "$AEL_CACHE/ael" ]; then
-            curl -fsSL -o "$AEL_CACHE/ael-x86_64-unknown-linux-gnu.tar.gz" \
-              https://github.com/0xff-ai/ael/releases/download/v0.3.0/ael-x86_64-unknown-linux-gnu.tar.gz
-            echo "77fb50379f891f3ae3923cd16dbd9d64b5da8dfcbc3b19fc58583ac9240c4b4c  $AEL_CACHE/ael-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c -
-            tar -xzf "$AEL_CACHE/ael-x86_64-unknown-linux-gnu.tar.gz" -C "$AEL_CACHE"
-            rm -f "$AEL_CACHE/ael-x86_64-unknown-linux-gnu.tar.gz"
-          fi
-          echo "$AEL_CACHE" >> "$GITHUB_PATH"
-          "$AEL_CACHE/ael" --version
+          $root = Join-Path $env:RUNNER_TEMP 'ael'
+          $zip = "$root.zip"
+          gh release download v0.3.0 --repo 0xff-ai/ael --pattern ael-x86_64-pc-windows-msvc.zip --output $zip
+          Remove-Item Env:GH_TOKEN
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $zip).Hash -ne '0d3d608628754e8bd9ba0c7a80f57a0bd5e9fac2576b74dce46bbf38f860ff89') { throw 'Invalid AEL archive' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $root
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $root
+          & "$root\ael.exe" --version
       - name: Check AEL contracts
         id: contracts
         shell: bash

@@ -4,19 +4,20 @@ import { join } from 'node:path';
 import { buildEnvironment, resolvePnpm } from './verify-live/shared.ts';
 
 const mode = process.argv.at(-1);
-const root = realpathSync(process.cwd());
+const canonical = process.platform === 'win32' ? realpathSync.native : realpathSync;
+const root = canonical(process.cwd());
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim();
-if (!['setup', 'cleanup', 'doctor'].includes(mode ?? '') || realpathSync(git('rev-parse', '--show-toplevel')) !== root)
+if (!['setup', 'cleanup', 'doctor'].includes(mode ?? '') || canonical(git('rev-parse', '--show-toplevel')) !== root)
   throw new Error('Run setup, cleanup or doctor from the project root.');
 
-const metadata = realpathSync(git('rev-parse', '--absolute-git-dir'));
+const metadata = canonical(git('rev-parse', '--absolute-git-dir'));
 const receipt = join(metadata, 'dsh-reach-environment.json');
 const owner = JSON.stringify({ root, metadata });
 if (mode !== 'doctor') {
   if (
     !lstatSync('.git').isFile() ||
-    realpathSync(git('rev-parse', '--git-common-dir')) === metadata ||
-    realpathSync(readFileSync(join(metadata, 'gitdir'), 'utf8').trim()) !== realpathSync('.git')
+    canonical(git('rev-parse', '--git-common-dir')) === metadata ||
+    canonical(readFileSync(join(metadata, 'gitdir'), 'utf8').trim()) !== canonical('.git')
   )
     throw new Error('Expected a registered linked worktree.');
   if (existsSync(receipt) && (!lstatSync(receipt).isFile() || readFileSync(receipt, 'utf8') !== owner))
@@ -41,8 +42,7 @@ if (mode === 'cleanup') {
     throw new Error('Unrecognized ignored files. Keep this worktree for manual inspection.');
   for (const dir of generated) {
     const path = join(root, dir.slice(0, -1));
-    if (existsSync(path) && (!lstatSync(path).isDirectory() || realpathSync(path) !== path))
-      throw new Error('Unexpected linked output path.');
+    if (existsSync(path) && (!lstatSync(path).isDirectory() || canonical(path) !== path)) throw new Error('Unexpected linked output path.');
   }
   unlinkSync(receipt);
   console.log('Worktree checks passed. Codex owns directory removal.');

@@ -68,12 +68,12 @@ To change provider order, search mode, caching, or network behavior, open the DS
 
 Check your DSH and Node.js versions before installing. Your current profile must include the host web tools. The standard bundle includes `@deepseek-ai/dsh-tool-web`, and custom profiles must provide it.
 
-- DeepSeek Harness `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || >=0.4.0-alpha.1 <0.5.0`
+- DeepSeek Harness `>=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || >=0.4.0-alpha.1 <0.5.0 || 0.4.1-alpha.1`
 - Node.js `^22.19.0 || >=24.0.0`
-- The system must run DSH and reach the selected search or fetch providers.
+- The system must run DSH and reach the selected search or fetch providers. Automated acceptance tests run on Windows only.
 - API keys are optional. Add them for account quotas or access to a specific provider.
 
-Run `dsh --version` before installing. The npm `latest` tag can change, and the range above excludes some prereleases, including DSH `0.3.0-rc.5`. To reproduce the tested setup, use [DSH `0.4.0-rc.1`](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.4.0-rc.1). You can keep an existing compatible version.
+Run `dsh --version` before installing. The npm `latest` tag can change, and the range above excludes some prereleases, including DSH `0.3.0-rc.5`. The baseline is [DSH `0.4.0-rc.1`](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.4.0-rc.1). DSH `0.4.0-rc.2` and `0.4.1-alpha.1` are included in the compatibility range. See [host compatibility (Chinese)](./docs/compatibility.md) for verification status. You can keep an existing compatible version.
 
 Recommended: install from `dsh web`.
 

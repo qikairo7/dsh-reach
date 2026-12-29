@@ -1,0 +1,110 @@
+name: compatibility
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: Optional main commit SHA to verify
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compatibility-${{ github.ref }}-${{ inputs.target_sha }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  host-compatibility:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact revision
+        id: revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$EXPECTED_SHA" = "$EVENT_SHA"
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - name: Install dependencies
+        id: install
+        shell: bash
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        id: browser
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $font = Join-Path $env:RUNNER_TEMP 'NotoSansCJKsc-Regular.otf'
+          gh api repos/notofonts/noto-cjk/git/blobs/dc15562470b4f842321894787a0d066879ccff8b -H 'Accept: application/vnd.github.raw+json' > $font
+          Remove-Item Env:GH_TOKEN
+          if ($LASTEXITCODE -ne 0) { throw 'Font download failed' }
+          ./scripts/windows-font.ps1
+          pnpm exec e2e-web install chromium
+      - name: Verify tools and settings across the host compatibility matrix
+        id: compatibility
+        shell: bash
+        env:
+          CI: 'true'
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          node scripts/check-compatibility.ts --matrix > "$temp/dsh-hosts.json"
+          node -e '
+            const fs = require("node:fs");
+            const versions = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (
+              !Array.isArray(versions) ||
+              versions.length === 0 ||
+              versions.some((version) => typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))
+            ) {
+              process.exit(1);
+            }
+            process.stdout.write(versions.join("\n") + "\n");
+          ' "$temp/dsh-hosts.json" > "$temp/dsh-hosts.txt"
+          while IFS= read -r version <&3; do
+            [ -n "$version" ] || continue
+            prefix="$temp/dsh-$version"
+            mkdir -p "$prefix"
+            npm install --prefer-online --global --prefix "$prefix" --no-audit --no-fund "@deepseek-ai/dsh@$version"
+            export PATH="$prefix:$PATH"
+            hash -r
+            actual=$(dsh --version | tr -d '\r')
+            printf 'Expected DSH %s, got %s\n' "$version" "$actual"
+            test "$actual" = "$version"
+            node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts tests/web-tools.e2e.ts tests/web-preset.e2e.ts
+            DSH_E2E_PRESET=ptc node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts tests/web-preset.e2e.ts
+            printf '### %s · DSH `%s`\n\n- `dsh --version`: `%s`\n- `standard`: settings, web tools and multi-call session passed\n- `ptc`: settings and run_code multi-call session passed\n\n' \
+              "$RUNNER_OS" "$version" "$actual" >> "$GITHUB_STEP_SUMMARY"
+          done 3< "$temp/dsh-hosts.txt"
+      - name: Record verification scope
+        if: always()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CHECK_RESULTS: >-
+            revision=${{steps.revision.outcome}}
+            install=${{steps.install.outcome}}
+            browser=${{steps.browser.outcome}}
+            compatibility=${{steps.compatibility.outcome}}
+        run: node scripts/verification.ts report

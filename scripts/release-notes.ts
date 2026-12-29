@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { CommitParser, type CommitNote } from 'conventional-commits-parser';
 import semver, { type SemVer } from 'semver';
 import { SECRET_PARAM_SOURCE } from './redaction-rules.ts';
+import { renderUserReleaseNotes } from './user-release-notes.ts';
 
-const COMPARE_BASE = 'https://github.com/qikairo7/dsh-reach/compare';
 const NODE_COMMAND = 'node';
 export const BUCKET_ORDER = ['新增功能', '体验优化', '问题修复', '其他变更'];
 export const TYPE_TO_BUCKET = new Map([
@@ -135,10 +135,6 @@ function fail(message: string): never {
   process.exit(2);
 }
 
-function stripVersion(tag: string): string {
-  return tag.replace(/^v/, '');
-}
-
 const MARKDOWN_ENTITIES = new Map([
   ['&', '&amp;'],
   ['<', '&lt;'],
@@ -165,10 +161,6 @@ function markdownText(value: unknown): string {
     escaped += code < 0x20 || code === 0x7f ? ' ' : (MARKDOWN_ENTITIES.get(char) ?? char);
   }
   return escaped;
-}
-
-function compareUrl(prevTag: string, currentVersion: string): string {
-  return `${COMPARE_BASE}/${encodeURIComponent(`v${stripVersion(prevTag)}`)}...${encodeURIComponent(`v${stripVersion(currentVersion)}`)}`;
 }
 
 const REDACTED = '[redacted]';
@@ -274,33 +266,43 @@ export function plannedPackageVersion(latestStableTag: string, range: VersionRan
   return nextVersion(latestStableTag, range.buckets, range.breaking);
 }
 
-function renderAnalysis(analysis: Analysis, prevTag: string, currentVersion: string | undefined): string {
+function renderCommitFallback(analysis: Analysis): string {
   const blocks: string[] = [];
   for (const name of BUCKET_ORDER) {
     const items = analysis.commits.filter((commit) => commit.bucket === name);
     if (items.length === 0) continue;
     blocks.push(
       [
-        `## ${name}`,
+        `### ${name}`,
         ...items.map((item) => `- ${item.breaking ? '⚠ BREAKING CHANGE: ' : ''}${markdownText(redactSecrets(item.subject))}`),
       ].join('\n'),
     );
   }
-  const parts: string[] = [];
-  if (prevTag === '-') {
-    parts.push(
-      '这是 `@qikairo7/dsh-reach` 的首个发布版本，可通过 npm 安装。运行 `npm install -g @qikairo7/dsh-reach` 全局安装，再运行 `dsh plugin --profile web add @qikairo7/dsh-reach` 将插件添加到 `web` profile。',
-    );
-  } else {
-    parts.push(`本次更新包含 ${analysis.commitCount} 项变更。`);
+  if (analysis.breaking) blocks.unshift('> 提交范围包含破坏性变更，请在升级前核对以下记录。');
+  return blocks.join('\n\n');
+}
+
+function readChangelog(sha: string): string | null {
+  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+  if (!git('ls-tree', '--name-only', sha, '--', 'CHANGELOG.md').trim()) return null;
+  return git('show', sha + ':CHANGELOG.md');
+}
+
+function renderUserNotes(analysis: Analysis, prevTag: string, currentVersion: string | undefined, sha: string): string {
+  let changelog: string | null = null;
+  try {
+    changelog = readChangelog(sha);
+  } catch (error) {
+    return fail(errorMessage(error));
   }
-  if (analysis.breaking) parts.push('> 本次更新包含破坏性变更，相关条目已标记为 ⚠ BREAKING CHANGE。');
-  parts.push(...blocks);
-  if (prevTag !== '-') {
-    if (currentVersion === undefined) throw new Error('非首版需要给出当前版本');
-    parts.push(`完整变更：${compareUrl(prevTag, currentVersion)}`);
-  }
-  return `${parts.join('\n\n')}\n`;
+  return renderUserReleaseNotes({
+    changelog,
+    breaking: analysis.breaking,
+    version: currentVersion,
+    prevTag,
+    fallbackImpact: renderCommitFallback(analysis),
+    sanitize: redactSecrets,
+  });
 }
 
 function render(prevTag: string, endCommit: string, currentVersion: string | undefined): string {
@@ -311,7 +313,7 @@ function render(prevTag: string, endCommit: string, currentVersion: string | und
     fail(errorMessage(error));
   }
   if (analysis.commitCount === 0) fail('范围内没有任何提交');
-  return renderAnalysis(analysis, prevTag, currentVersion);
+  return renderUserNotes(analysis, prevTag, currentVersion, resolveCommit(endCommit, process.cwd()));
 }
 
 function resolveCommit(sha: string, cwd: string): string {
@@ -383,7 +385,7 @@ function generateArtifacts(prevTag: string, endCommit: string, currentVersion: s
   const files: Array<readonly [string, string]> = [
     ['engineering-changelog.json', `${JSON.stringify(payload, null, 2)}\n`],
     ['engineering-changelog.md', engineeringMarkdown(payload)],
-    ['release-notes.md', renderAnalysis(analysis, prevTag, currentVersion)],
+    ['release-notes.md', renderUserNotes(analysis, prevTag, currentVersion, sha)],
   ];
   try {
     mkdirSync(outputDir, { recursive: true });

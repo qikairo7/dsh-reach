@@ -3,7 +3,17 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { delta, diffText, gitText, revision, verifyReceipt, type Assessment, type Revision, type Verdict } from './independent.ts';
+import {
+  callerEvidence,
+  delta,
+  diffText,
+  gitText,
+  revision,
+  verifyReceipt,
+  type Assessment,
+  type Revision,
+  type Verdict,
+} from './independent.ts';
 import { ghJson, assertSha } from './transport.ts';
 import { fetchPullRequest } from './collect.ts';
 
@@ -110,24 +120,6 @@ function previous(file: string, current: Revision) {
   } catch {
     console.log('Prior assessment unusable. Full review required.');
   }
-}
-
-function callerEvidence(current: Revision, from: string) {
-  const imports = current.paths
-    .filter((path) => path.startsWith('src/') && path.endsWith('.ts'))
-    .map((path) => '/' + path.split('/').at(-1));
-  if (!imports.length) return [];
-  return [from, current.head].map((sha) => {
-    const args = imports.flatMap((target) => ['-e', target]);
-    let lines: string;
-    try {
-      lines = gitText('grep', '--no-textconv', '-I', '-n', '-F', '-C', '4', ...args, sha, '--', 'src', 'tests');
-    } catch (error) {
-      if (typeof error !== 'object' || !error || !('status' in error) || error.status !== 1) throw error;
-      lines = '';
-    }
-    return { sha, readOnlyScope: ['src', 'tests'], references: lines };
-  });
 }
 
 function assessRevision(current: Revision, prior?: Verdict): Verdict {

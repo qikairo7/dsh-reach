@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import { ghJson, runGh, assertRepo } from './collect.ts';
 
 interface RunInfo {
@@ -44,6 +45,10 @@ const BAD_CONCLUSIONS = new Set(['failure', 'timed_out']);
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
 const MAX_PRIOR_RUNS = 5;
 const MAX_ITEMS = 8;
+const ESCAPE_SEQUENCE_FLAG = '--allow-escape-sequences';
+const ESCAPE_SEQUENCE_REJECTION = /escape sequences|--allow-escape-sequences/iu;
+const QUALITY_VIOLATION =
+  /([A-Za-z0-9_.@/-\\]+\.[A-Za-z0-9]{1,8}):(\d+)\s+(non-null assertion|redundant catch and rethrow|tautological assertion)\b/u;
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -120,6 +125,15 @@ function classifyLine(line: string): Pick<Evidence, 'category' | 'code' | 'file'
     const loc = /([A-Za-z0-9_.@/-\\]+\.[A-Za-z0-9]{1,8}):(\d+):(\d+)/u.exec(line);
     return { category: '静态检查', code: 'lint', file: loc ? safePath(loc[1]) : '', line: loc ? Number(loc[2]) : 0 };
   }
+  const quality = QUALITY_VIOLATION.exec(line);
+  if (quality) {
+    return {
+      category: '静态检查（增量质量）',
+      code: quality[3],
+      file: safePath(quality[1]),
+      line: Number(quality[2]),
+    };
+  }
   if (/ASSERTION_FAILED|\bAssertionError\b/iu.test(line)) {
     const loc = /([A-Za-z0-9_.@/-\\]+\.e2e\.ts):(\d+)/u.exec(line);
     return { category: 'E2E 断言', code: 'assertion', file: loc ? safePath(loc[1]) : '', line: loc ? Number(loc[2]) : 0 };
@@ -140,10 +154,20 @@ function failedStepIndex(job: JobInfo): number {
   return job.steps.findIndex((s) => BAD_CONCLUSIONS.has(s.conclusion));
 }
 
-function jobEvidence(repo: string, job: JobInfo): Evidence | null {
-  const res = runGh(['api', `/repos/${repo}/actions/jobs/${job.id}/logs`]);
+function fetchJobLog(repo: string, jobId: number): string | null {
+  const endpoint = `/repos/${repo}/actions/jobs/${jobId}/logs`;
+  let res = runGh(['api', endpoint]);
+  if (!res.ok && ESCAPE_SEQUENCE_REJECTION.test(res.stderr + '\n' + res.body.subarray(0, 1024).toString('utf8'))) {
+    res = runGh(['api', endpoint, ESCAPE_SEQUENCE_FLAG]);
+  }
   if (!res.ok || res.body.length === 0) return null;
-  const lines = res.body.subarray(0, MAX_LOG_BYTES).toString('utf8').split(/\r?\n/u);
+  return stripVTControlCharacters(res.body.subarray(0, MAX_LOG_BYTES).toString('utf8'));
+}
+
+function jobEvidence(repo: string, job: JobInfo): Evidence | null {
+  const log = fetchJobLog(repo, job.id);
+  if (log === null) return null;
+  const lines = log.split(/\r?\n/u);
   const stepIdx = failedStepIndex(job);
   const step = job.steps[stepIdx];
   for (const [i, line] of lines.entries()) {
@@ -181,17 +205,23 @@ function describeEvidence(e: Evidence | null, job: JobInfo): string {
   return `类别=${e.category}${code}，出处=${loc}（失败步骤序号 ${e.stepIndex + 1}，日志行号 ${e.logLine}）。`;
 }
 
-export function diagnoseRun(repo: string, runId: number, expectedHead?: string): string[] {
+export function diagnoseRun(repo: string, runId: number, expectedHead?: string, expectedAttempt?: number): string[] {
   assertRepo(repo);
   if (!posInt(runId)) return ['运行 ID 无效，未执行诊断。'];
   if (expectedHead !== undefined && !/^[0-9a-f]{40}$/u.test(expectedHead)) {
     return ['预期 head_sha 格式无效，未采集日志证据。'];
+  }
+  if (expectedAttempt !== undefined && !posInt(expectedAttempt)) {
+    return ['预期 run_attempt 格式无效，未采集日志证据。'];
   }
   const initial = fetchRun(repo, runId);
   if (!initial) return [`运行 #${runId} 缺少有效 run_attempt、head_sha 或运行标识，证据不足。`];
   if (initial.status !== 'completed') return [`运行 #${runId} 未完成，暂不发表诊断证据。`];
   if (expectedHead && initial.headSha !== expectedHead) {
     return [`运行 #${runId} 的 head_sha 与预期不一致，未采集日志证据。`];
+  }
+  if (expectedAttempt !== undefined && initial.attempt !== expectedAttempt) {
+    return [`运行 #${runId} 的 run_attempt 与预期不一致，未采集日志证据。`];
   }
 
   const currentJobs = fetchJobs(repo, initial.id, initial.attempt).filter((j) => BAD_CONCLUSIONS.has(j.conclusion));
@@ -285,10 +315,12 @@ export function diagnoseRun(repo: string, runId: number, expectedHead?: string):
 }
 
 if (import.meta.main) {
-  const [repo, rawId, expectedHead] = process.argv.slice(2);
+  const [repo, rawId, rawHead, rawAttempt] = process.argv.slice(2);
   try {
     if (!repo || !rawId || !/^\d+$/u.test(rawId)) throw new Error('Invalid arguments');
-    for (const line of diagnoseRun(repo, Number(rawId), expectedHead)) process.stdout.write(line + '\n');
+    const expectedHead = rawHead === '' && rawAttempt !== undefined ? undefined : rawHead;
+    const expectedAttempt = rawAttempt === undefined ? undefined : /^\d+$/u.test(rawAttempt) ? Number(rawAttempt) : Number.NaN;
+    for (const line of diagnoseRun(repo, Number(rawId), expectedHead, expectedAttempt)) process.stdout.write(line + '\n');
   } catch {
     process.stdout.write('诊断失败：只读查询或参数校验未通过，未输出诊断证据。\n');
     process.exitCode = 1;

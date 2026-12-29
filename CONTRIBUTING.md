@@ -86,7 +86,9 @@ pnpm install --frozen-lockfile
 
 使用教程和排障说明见 [Wiki](https://github.com/qikairo7/dsh-reach/wiki)。设计取舍记录在对应 PR，重要决策可从 Wiki Decisions 链回原始讨论。需求可以简述触发条件和预期结果。实现细节从代码提取，新增约定应附可执行检查或能独立复核的证据。
 
-修改兼容范围或凭据槽位上限后，同样运行 `pnpm docs:generate`。生成器会同步双语 README 中的安装要求。
+宿主兼容基线、新目标和 DSH 包清单统一记录在 [`config/compatibility.ts`](./config/compatibility.ts)，版本矩阵与验收状态见 [`docs/compatibility.md`](./docs/compatibility.md)。修改兼容范围、基线或目标版本后，同步更新 [`package.json`](./package.json)、双语 README 安装要求与兼容性文档，并运行 `node scripts/check-compatibility.ts` 检查漂移。CI 可通过 `node scripts/check-compatibility.ts --matrix` 获取目标版本字符串数组 JSON。
+
+修改兼容范围或凭据槽位上限后，同样运行 `pnpm docs:generate`。生成器会同步双语 README 中的安装要求和依赖说明。
 
 [依赖说明](./docs/dependencies.md)列出直接依赖的用途、许可和版本。新增或移除包时，同步更新[用途说明](./scripts/dependency-reference.ts)。更新锁文件并安装依赖后，运行 `pnpm docs:generate`，检查版本和许可证变化。
 

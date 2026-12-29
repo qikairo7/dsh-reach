@@ -129,7 +129,19 @@ function responseFor(body: ModelMessage, index: number, scenarios: readonly Mock
       usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
     };
   }
-  const call = nextCall === undefined ? toolCall(task, scenarios) : { name: nextCall.name, arguments: JSON.stringify(nextCall.arguments) };
+  const direct =
+    nextCall === undefined ? toolCall(task, scenarios) : { name: nextCall.name, arguments: JSON.stringify(nextCall.arguments) };
+  const names = tools.map((entry) => record(record(entry)?.function)?.name);
+  const call =
+    !names.includes(direct.name) && names.includes('run_code')
+      ? {
+          name: 'run_code',
+          arguments: JSON.stringify({
+            description: direct.name,
+            code: `inspect(await tools[${JSON.stringify(direct.name)}](${direct.arguments}))`,
+          }),
+        }
+      : direct;
   return {
     id: `chatcmpl-${index}`,
     object: 'chat.completion',
