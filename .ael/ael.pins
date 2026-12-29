@@ -249,7 +249,10 @@
           "content_hash": "c212cc482b358b11003dedf540748cb3fbe814a7616fa1c4a5fd4b4af0b9ab64"
         },
         "tests/merge-checks.e2e.ts": {
-          "content_hash": "422adab6dfff8d210578ecbaa5f7882299aa18662e408f7e615dc784de123a34"
+          "content_hash": "c3e3a6212e15285d135480ab18edae286d038a5722b214e99b7770105418ea64"
+        },
+        "tests/ocr-action.e2e.ts": {
+          "content_hash": "1a54c1894f55aaffc8c59390747233b17156a33269d3bb08c46c3fe70f6991ae"
         },
         "tests/review-calibration.e2e.ts": {
           "content_hash": "1de8e71d9b590cf58e3508b0ca513f606eede39bb0b258d936732118d9869539"
@@ -271,6 +274,9 @@
         },
         "tests/reviewer-queue.e2e.ts": {
           "content_hash": "1cdbdee28c2afa954e3e583560eb43b0b15928e72c47ed3950bd76292aa0cc3d"
+        },
+        "tests/verification.e2e.ts": {
+          "content_hash": "3b97c63a9e7b5a69fd3cadce952a28562d3e09000b4d85e32a978536b8f47a96"
         }
       }
     },
