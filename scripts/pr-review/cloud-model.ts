@@ -38,7 +38,7 @@ export function session(rev: Revision) {
       role,
       input: quantity(null),
       output: quantity(null),
-      usd: null,
+      usd: quantity(null),
     };
     calls.push(turn);
     const response = await fetch(config.endpoint, {
@@ -52,6 +52,8 @@ export function session(rev: Revision) {
     const result = JSON.parse(await response.text());
     turn.input = quantity(result.usage?.prompt_tokens);
     turn.output = quantity(result.usage?.completion_tokens);
+    const amount = result.usage?.cost_usd;
+    if (typeof amount === 'number' && Number.isFinite(amount) && amount >= 0) turn.usd = amount;
     if (!['stop', 'tool_calls'].includes(result.choices?.[0]?.finish_reason)) throw new Error('Incomplete model response');
     return result;
   }

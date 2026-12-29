@@ -54,7 +54,7 @@ try {
   if (candidates.length) {
     const challenge = await model.assess(
       'challenge',
-      '逐项尝试用现有防护推翻候选问题。以输入顺序返回 {"answers":[{"index":0,"evidence":"路径:行号 反证或无法排除的具体原因"}]}。索引从 0 开始。',
+      '逐项尝试用现有防护推翻候选问题。证据位置必须来自 lines 中列出的实际变更行。以输入顺序返回 {"answers":[{"index":0,"evidence":"路径:行号 反证或无法排除的具体原因"}]}。索引从 0 开始。',
       { ...packet, candidates },
     );
     decisions.push(challenge);
@@ -65,12 +65,17 @@ try {
         (item, i) =>
           item.index === i &&
           typeof item.evidence === 'string' &&
-          rev.paths.some((p) => item.evidence.startsWith(p + ':') && /^[1-9]\d*\s+\S/u.test(item.evidence.slice(p.length + 1))),
+          packet.lines.some(({ path, spans }) => {
+            if (!item.evidence.startsWith(path + ':')) return false;
+            const match = /^([1-9]\d*)\s+\S/u.exec(item.evidence.slice(path.length + 1));
+            const line = Number(match?.[1]);
+            return spans.some(([start, size]) => line >= start && line < start + size);
+          }),
       );
     if (!valid(challenge.answers)) throw new Error('Missing counterevidence');
     const judge = await model.assess(
       'judge',
-      '独立裁决每个候选，逐项核实反证，只有可定位且可证明不成立时才驳回。按输入顺序返回 {"answers":[{"index":0,"decision":"uphold|dismiss|uncertain","evidence":"路径:行号 具体依据"}]}。',
+      '独立裁决每个候选，逐项核实反证，只有可定位且可证明不成立时才驳回。证据位置须取自实际变更行。按输入顺序返回 {"answers":[{"index":0,"decision":"uphold|dismiss|uncertain","evidence":"路径:行号 具体依据"}]}。',
       { ...packet, candidates, challenge },
     );
     decisions.push(judge);
@@ -80,8 +85,11 @@ try {
   const verdict = { revision: rev, reports, prior: null, timestamp: Date.now() };
   output('decision', Buffer.from(JSON.stringify({ attempt: attempt(), verdict })).toString('base64url'));
 } finally {
-  model.record();
   const audit = JSON.stringify({ rev, reports, candidates, decisions }, null, 2);
-  inspect(audit);
-  writeFileSync(join(required('RUNNER_TEMP'), 'audit.json'), audit);
+  try {
+    inspect(audit);
+    writeFileSync(join(required('RUNNER_TEMP'), 'audit.json'), audit);
+  } finally {
+    model.record();
+  }
 }
