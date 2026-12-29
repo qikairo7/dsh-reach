@@ -1,0 +1,232 @@
+name: cloud-review
+on:
+  workflow_run:
+    workflows: ['check']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 待审查的 PR 编号，留空仅汇总统计
+        type: string
+        required: false
+  schedule:
+    - cron: '21 2 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-review-${{ inputs.pr_number || github.event.workflow_run.head_branch || 'metrics' }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      github.repository == 'qikairo7/dsh-reach' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.pr_number != '') ||
+      (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/check.yml'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.plan.outputs.pr }}
+      head: ${{ steps.plan.outputs.head }}
+      decision: ${{ steps.cloud.outputs.decision }}
+      meter: ${{ steps.cloud.outputs.meter }}
+    steps:
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: node scripts/pr-review/cloud-identity.ts resolve
+      - id: engine
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./config/cloud-review.json").version')
+          npm install --prefix "$RUNNER_TEMP/engine" --ignore-scripts --no-audit --no-fund "@alibaba-group/open-code-review@$version"
+          "$RUNNER_TEMP/engine/node_modules/.bin/ocr" --version
+      - id: cloud
+        env:
+          MODEL_KEY: ${{ secrets.ANTDIGITAL_API_KEY }}
+          HEAD_SHA: ${{ steps.plan.outputs.head }}
+          PR_NUMBER: ${{ steps.plan.outputs.pr }}
+          OCR_BIN: ${{ runner.temp }}/engine/node_modules/.bin/ocr
+        run: node scripts/pr-review/cloud-review.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.cloud.outcome != 'skipped'
+        with:
+          name: review-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/audit.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Record verification scope
+        if: always() && hashFiles('scripts/verification.ts') != ''
+        env:
+          SUBJECT_SHA: ${{ steps.plan.outputs.head }}
+          CHECK_RESULTS: >-
+            plan=${{steps.plan.outcome}}
+            engine=${{steps.engine.outcome}}
+            cloud=${{steps.cloud.outcome}}
+        run: node scripts/verification.ts report
+
+  record:
+    needs: review
+    if: always() && needs.review.outputs.meter != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.review.outputs.pr }}
+          HEAD_SHA: ${{ needs.review.outputs.head }}
+          METER: ${{ needs.review.outputs.meter }}
+        run: |
+          set -euo pipefail
+          node -e "require('fs').writeFileSync(process.argv[1], Buffer.from(process.env.METER,'base64url'))" "$RUNNER_TEMP/meter.json"
+          node scripts/pr-review/ledger.ts record "$RUNNER_TEMP/meter.json"
+      - name: Record verification scope
+        if: always() && hashFiles('scripts/verification.ts') != ''
+        env:
+          SUBJECT_SHA: ${{ needs.review.outputs.head }}
+          CHECK_RESULTS: >-
+            ledger=${{steps.ledger.outcome}}
+        run: node scripts/verification.ts report
+
+  sign:
+    needs: [review, record]
+    if: needs.review.result == 'success' && needs.record.result == 'success' && github.ref == 'refs/heads/main'
+    environment: review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.review.outputs.pr }}
+          HEAD_SHA: ${{ needs.review.outputs.head }}
+          DECISION: ${{ needs.review.outputs.decision }}
+          REVIEW_SIGNER: ${{ secrets.REVIEW_SIGNER }}
+          CLOUD_REVIEW_PUBLIC_KEY: ${{ vars.CLOUD_REVIEW_PUBLIC_KEY }}
+        run: node scripts/pr-review/cloud-identity.ts sign
+      - name: Record verification scope
+        if: always() && hashFiles('scripts/verification.ts') != ''
+        env:
+          SUBJECT_SHA: ${{ needs.review.outputs.head }}
+          CHECK_RESULTS: >-
+            sign=${{steps.sign.outcome}}
+        run: node scripts/verification.ts report
+
+  diagnosis:
+    if: >-
+      github.ref == 'refs/heads/main' && github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diagnose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: node scripts/pr-review/diagnose.ts "$GITHUB_REPOSITORY" "$SOURCE_RUN" "$HEAD_SHA" "$SOURCE_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+      - name: Record verification scope
+        if: always() && hashFiles('scripts/verification.ts') != ''
+        env:
+          SUBJECT_SHA: ${{ github.event.workflow_run.head_sha }}
+          CHECK_RESULTS: >-
+            diagnose=${{steps.diagnose.outcome}}
+        run: node scripts/verification.ts report
+
+  metrics:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr_number == ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/pr-review/ledger.ts summary >> "$GITHUB_STEP_SUMMARY"
+      - name: Record verification scope
+        if: always() && hashFiles('scripts/verification.ts') != ''
+        env:
+          CHECK_RESULTS: >-
+            ledger=${{steps.ledger.outcome}}
+        run: node scripts/verification.ts report

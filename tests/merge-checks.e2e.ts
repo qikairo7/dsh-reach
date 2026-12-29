@@ -6,7 +6,7 @@ test.describe('绿区合并证据', { platforms: ['node'], tags: ['smoke', 'gree
     const head = 'a'.repeat(40);
     const success = { status: 'completed', conclusion: 'success', head_sha: head };
     const actions = { ...success, app: { id: 15368 } };
-    const checks = ['check', 'agent-e2e', 'green-zone'].map((name, id) => ({ ...actions, name, id }));
+    const checks = ['check', 'agent-e2e', 'green-zone', 'host-compatibility'].map((name, id) => ({ ...actions, name, id }));
     const analysis = { ...actions, name: 'Analyze (javascript-typescript)', id: 10 };
     const summary = { ...success, name: 'CodeQL', app: { id: 57789 }, id: 11 };
     function status(...extra: object[]) {
@@ -18,6 +18,7 @@ test.describe('绿区合并证据', { platforms: ['node'], tags: ['smoke', 'gree
     }
     expect(status(analysis, { ...summary, conclusion: 'neutral' })).toBe('pending');
     expect(status(analysis)).toBe('pending');
+    expect(status(summary, { ...actions, name: 'host-compatibility', id: 19, conclusion: 'failure' })).toBe('failed');
     expect(status(analysis, { ...summary, head_sha: 'b'.repeat(40) })).toBe('pending');
     expect(status(analysis, { ...summary, app: actions.app })).toBe('pending');
     expect(status(summary, { ...analysis, id: 12, status: 'in_progress', conclusion: null })).toBe('pending');

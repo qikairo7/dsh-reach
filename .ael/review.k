@@ -11,6 +11,8 @@ ael.Invariant("review_matches_revision") {
 
 impl.Bind(ref.invariant("review_matches_revision")) {
     verified_by = [
+        impl.file("tests/cloud-signing.e2e.ts", purpose = "Binds the isolated cloud signer to the workflow attempt, eligible pull request and current base and head.")
+        impl.file("tests/merge-checks.e2e.ts", purpose = "Requires successful host compatibility and CodeQL evidence for the reviewed head.")
         impl.file("tests/independent-review.e2e.ts", purpose = "Rejects untrusted signatures, incomplete reports, scope substitution, missing roles and outdated revisions.")
         impl.file("tests/reviewer-queue.e2e.ts", purpose = "Checks the delivery gate or the isolated signer against simulated PR events without sending code to a provider.")
         impl.file("tests/delivery.e2e.ts", purpose = "Checks the delivery gate or the isolated signer against simulated PR events without sending code to a provider.")

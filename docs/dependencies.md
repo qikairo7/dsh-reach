@@ -16,11 +16,11 @@
 
 DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围是插件声明的兼容条件。升级后在真实宿主中复查工具注册、凭据读取和请求隔离。
 
-- [`@deepseek-ai/cordis`](https://www.npmjs.com/package/@deepseek-ai/cordis) `4.3.0`（MIT）。提供插件上下文和服务注入接口。宿主范围为 `>=4.0.5-alpha.1 <5 || ~4.2.2-alpha.3`。
-- [`@deepseek-ai/dsh-credentials`](https://www.npmjs.com/package/@deepseek-ai/dsh-credentials) `0.4.0-rc.1`（MIT）。创建凭据引用，供插件向宿主查询密钥。宿主范围为 `<0.4.0 || >=0.4.0-alpha.1`。
-- [`@deepseek-ai/dsh-tool-web`](https://www.npmjs.com/package/@deepseek-ai/dsh-tool-web) `0.4.0-rc.1`（MIT）。提供用户调用的 `web_search` 和 `web_fetch` 工具。宿主范围为 `>=0.2.2-rc.3 <0.4.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || >=0.4.0-alpha.1 <0.5.0`。
-- [`@deepseek-ai/dsh-tools`](https://www.npmjs.com/package/@deepseek-ai/dsh-tools) `0.4.0-rc.1`（MIT）。提供工具注册与调用上下文，支持按研究轮次复用证据。宿主范围为 `<0.4.0 || >=0.4.0-alpha.1`。
-- [`@deepseek-ai/dsh-web`](https://www.npmjs.com/package/@deepseek-ai/dsh-web) `0.4.0-rc.1`（MIT）。定义搜索和抓取接口、结果结构与错误类型。宿主范围为 `<0.4.0 || >=0.4.0-alpha.1`。
+- [`@deepseek-ai/cordis`](https://www.npmjs.com/package/@deepseek-ai/cordis) `4.3.0`（MIT）。提供插件上下文和服务注入接口。宿主范围为 `>=4.0.5-alpha.1 <5 || ~4.2.2-alpha.3 || 4.3.1-alpha.1`。
+- [`@deepseek-ai/dsh-credentials`](https://www.npmjs.com/package/@deepseek-ai/dsh-credentials) `0.4.0-rc.1`（MIT）。创建凭据引用，供插件向宿主查询密钥。宿主范围为 `<0.4.0 || >=0.4.0-alpha.1 || 0.4.1-alpha.1`。
+- [`@deepseek-ai/dsh-tool-web`](https://www.npmjs.com/package/@deepseek-ai/dsh-tool-web) `0.4.0-rc.1`（MIT）。提供用户调用的 `web_search` 和 `web_fetch` 工具。宿主范围为 `>=0.2.2-rc.3 <0.4.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || >=0.4.0-alpha.1 <0.5.0 || 0.4.1-alpha.1`。
+- [`@deepseek-ai/dsh-tools`](https://www.npmjs.com/package/@deepseek-ai/dsh-tools) `0.4.0-rc.1`（MIT）。提供工具注册与调用上下文，支持按研究轮次复用证据。宿主范围为 `<0.4.0 || >=0.4.0-alpha.1 || 0.4.1-alpha.1`。
+- [`@deepseek-ai/dsh-web`](https://www.npmjs.com/package/@deepseek-ai/dsh-web) `0.4.0-rc.1`（MIT）。定义搜索和抓取接口、结果结构与错误类型。宿主范围为 `<0.4.0 || >=0.4.0-alpha.1 || 0.4.1-alpha.1`。
 
 [设置页](../src/client/index.ts)还通过 DSH Web 的模块加载器使用 `react` 和 `@deepseek-ai/dsh-client-ui-primitives`。这两个模块由页面提供，升级宿主后应检查设置页能否打开和保存。
 

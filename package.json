@@ -72,7 +72,7 @@
     ".github/THIRD_PARTY_NOTICES.md"
   ],
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || >=0.4.0-alpha.1 <0.5.0",
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || >=0.4.0-alpha.1 <0.5.0 || 0.4.1-alpha.1",
     "node": "^22.19.0 || >=24.0.0"
   },
   "scripts": {
@@ -96,7 +96,7 @@
     "quick": "node scripts/verification.ts local types=check:types policy=check:standards lint=lint",
     "check:types": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "check:types:tests": "tsc -p tsconfig.tests.json --noEmit",
-    "check:standards": "node scripts/check-standards.ts && node scripts/topology.ts --check && node scripts/verification.ts audit && knip --no-progress --include files,dependencies,unlisted,unresolved,binaries",
+    "check:standards": "node scripts/check-standards.ts && node scripts/check-compatibility.ts && node scripts/topology.ts --check && node scripts/verification.ts audit && knip --no-progress --include files,dependencies,unlisted,unresolved,binaries",
     "check:tla": "node scripts/check-tla.ts && node scripts/check-review-model.ts && node scripts/check-adaptive.ts && node scripts/check-delivery.ts && node scripts/check-turn.ts && node scripts/check-cooldown.ts",
     "check:coverage": "node scripts/check-coverage.ts",
     "check:comments": "node scripts/check-no-comments.ts",
@@ -127,11 +127,11 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.0.5-alpha.1 <5 || ~4.2.2-alpha.3",
-    "@deepseek-ai/dsh-credentials": "<0.4.0 || >=0.4.0-alpha.1",
-    "@deepseek-ai/dsh-tool-web": ">=0.2.2-rc.3 <0.4.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || >=0.4.0-alpha.1 <0.5.0",
-    "@deepseek-ai/dsh-tools": "<0.4.0 || >=0.4.0-alpha.1",
-    "@deepseek-ai/dsh-web": "<0.4.0 || >=0.4.0-alpha.1"
+    "@deepseek-ai/cordis": ">=4.0.5-alpha.1 <5 || ~4.2.2-alpha.3 || 4.3.1-alpha.1",
+    "@deepseek-ai/dsh-credentials": "<0.4.0 || >=0.4.0-alpha.1 || 0.4.1-alpha.1",
+    "@deepseek-ai/dsh-tool-web": ">=0.2.2-rc.3 <0.4.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || >=0.4.0-alpha.1 <0.5.0 || 0.4.1-alpha.1",
+    "@deepseek-ai/dsh-tools": "<0.4.0 || >=0.4.0-alpha.1 || 0.4.1-alpha.1",
+    "@deepseek-ai/dsh-web": "<0.4.0 || >=0.4.0-alpha.1 || 0.4.1-alpha.1"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": ">=3.18.1-rc.1 <4 || ~3.20.2-alpha.4",

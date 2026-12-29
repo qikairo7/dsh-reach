@@ -1,0 +1,158 @@
+name: compatibility
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: Optional main commit SHA to verify
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compatibility-${{ github.ref }}-${{ inputs.target_sha }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  compatibility:
+    name: compatibility (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact revision
+        id: revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$EXPECTED_SHA" = "$EVENT_SHA"
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - name: Install dependencies
+        id: install
+        shell: bash
+        run: pnpm install --frozen-lockfile
+      - name: Prepare browser and fonts
+        id: browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            if ! fc-list :lang=zh-cn family | grep -F 'Noto Sans CJK SC' >/dev/null; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends fontconfig fonts-noto-cjk
+            fi
+            fc-list :lang=zh-cn family | grep -F 'Noto Sans CJK SC'
+            fc-match -f '%{family}' 'Noto Sans CJK SC:lang=zh-cn' | grep -F 'Noto Sans CJK SC'
+          fi
+          pnpm exec e2e-web install chromium
+          missing=$(node --input-type=module -e '
+            const mod = await import(new URL("./install.js", import.meta.resolve("@e2e-dev/web")).href);
+            const libs = await mod.missingBrowserLibraries("chromium", process.env, false);
+            console.log(JSON.stringify(libs));
+          ')
+          if [ "$missing" != "[]" ]; then
+            echo "Missing browser libraries detected: $missing"
+            pnpm exec e2e-web install chromium --with-deps
+          fi
+      - name: Verify tools and settings across the host compatibility matrix
+        id: compatibility
+        shell: bash
+        env:
+          CI: 'true'
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          node scripts/check-compatibility.ts --matrix > "$RUNNER_TEMP/dsh-hosts.json"
+          node -e '
+            const fs = require("node:fs");
+            const versions = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (
+              !Array.isArray(versions) ||
+              versions.length === 0 ||
+              versions.some((version) => typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))
+            ) {
+              process.exit(1);
+            }
+            process.stdout.write(versions.join("\n") + "\n");
+          ' "$RUNNER_TEMP/dsh-hosts.json" > "$RUNNER_TEMP/dsh-hosts.txt"
+          while IFS= read -r version; do
+            [ -n "$version" ] || continue
+            prefix="$RUNNER_TEMP/dsh-$version"
+            mkdir -p "$prefix"
+            npm install --prefer-online --global --prefix "$prefix" --no-audit --no-fund "@deepseek-ai/dsh@$version"
+            export PATH="$prefix/bin:$PATH"
+            hash -r
+            actual=$(dsh --version)
+            printf 'Expected DSH %s, got %s\n' "$version" "$actual"
+            test "$actual" = "$version"
+            node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts tests/web-tools.e2e.ts
+            printf '### %s · DSH `%s`\n\n- `dsh --version`: `%s`\n- `tests/settings.e2e.ts tests/web-tools.e2e.ts`: passed\n\n' \
+              "$RUNNER_OS" "$version" "$actual" >> "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/dsh-hosts.txt"
+      - name: Record verification scope
+        if: always()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CHECK_RESULTS: >-
+            revision=${{steps.revision.outcome}}
+            install=${{steps.install.outcome}}
+            browser=${{steps.browser.outcome}}
+            compatibility=${{steps.compatibility.outcome}}
+        run: node scripts/verification.ts report
+
+  host-compatibility:
+    name: host-compatibility
+    needs: compatibility
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - name: Verify both host platforms passed
+        id: checks
+        shell: bash
+        env:
+          MATRIX_RESULT: ${{ needs.compatibility.result }}
+        run: |
+          set -euo pipefail
+          printf 'compatibility matrix result: %s\n' "$MATRIX_RESULT"
+          test "$MATRIX_RESULT" = success
+      - name: Record verification scope
+        if: always()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CHECK_RESULTS: >-
+            checks=${{steps.checks.outcome}}
+        run: node scripts/verification.ts report

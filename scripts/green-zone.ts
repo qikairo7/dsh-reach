@@ -212,7 +212,7 @@ function mergeChecks(head: string, runs: CheckRun[]) {
   const current = runs.filter((run) => run.head_sha === head).sort((a, b) => b.id - a.id);
   const actions = current.filter((run) => run.app?.id === 15368);
   const summary = current.find((run) => run.app?.id === 57789 && run.name === 'CodeQL');
-  const names = new Set(['check', 'agent-e2e', 'green-zone']);
+  const names = new Set(['check', 'agent-e2e', 'green-zone', 'host-compatibility']);
   for (const run of actions) if (run.name.startsWith('Analyze (')) names.add(run.name);
   const required = [...names].map((name) => actions.find((run) => run.name === name));
   if (!summary || summary.status !== 'completed' || summary.conclusion === 'neutral') return 'pending';
