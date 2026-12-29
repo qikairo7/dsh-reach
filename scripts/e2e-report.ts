@@ -91,7 +91,7 @@ export async function combineLogicAndRender(
   const directories = typeof logic === 'string' ? [logic] : logic;
   for (const [index, logicDir] of directories.entries()) {
     if (!includeLogic || !existsSync(join(logicDir, 'report.json'))) continue;
-    const folder = typeof logic === 'string' ? 'logic' : 'logic-' + (index + 1);
+    const folder = typeof logic === 'string' ? 'logic' : 'part-' + (index + 2);
     const logicDocument = JSON.parse(readFileSync(join(logicDir, 'report.json'), 'utf8')) as {
       run: NonNullable<MergedReport['run']>;
     };

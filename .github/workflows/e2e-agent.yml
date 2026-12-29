@@ -15,6 +15,9 @@ on:
 permissions:
   contents: read
 
+env:
+  DESKTOP_PARTS: '2'
+
 concurrency:
   group: agent-e2e-${{ github.ref }}-${{ inputs.target_sha }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -78,7 +81,7 @@ jobs:
             incremental|full) desktop=true ;;
             *) exit 1 ;;
           esac
-          if [ "$PART" != 1 ]; then desktop=false; fi
+          if [ "$PART" -gt "$DESKTOP_PARTS" ]; then desktop=false; fi
           printf 'parts=%s\n' "$PART_COUNT" >> "$GITHUB_OUTPUT"
           printf 'needs_desktop=%s\nreason=%s\n' "$desktop" "$plan" >> "$GITHUB_OUTPUT"
           printf 'E2E scope: %s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
@@ -149,7 +152,7 @@ jobs:
           TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          if [ "$PART" != 1 ] || [ "$PLAN" != full ]; then pnpm build; fi
+          if [ "$PART" -gt "$DESKTOP_PARTS" ] || [ "$PLAN" != full ]; then pnpm build; fi
           pnpm exec node scripts/e2e-ci.ts run
       - name: Redact local run evidence
         id: sanitize
@@ -197,7 +200,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
+          fetch-depth: ${{ needs.partitions.outputs.scope == 'incremental' && '0' || '1' }}
           persist-credentials: false
       - name: Verify the exact revision
         id: revision

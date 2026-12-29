@@ -33,20 +33,20 @@ function selection(pair: ListedPair): Selection {
 
 function distribute(tests: Selection[], count: number) {
   const parts: Part[] = Array.from({ length: count }, () => ({ load: 0, tests: [] }));
-  const desktop = tests.filter((test) => test.target === 'desktop');
-  parts[0].tests.push(...desktop);
-  const available = desktop.length ? parts.slice(1) : parts;
+  const desktop = tests.some((test) => test.target === 'desktop') ? positive(process.env.DESKTOP_PARTS) : 0;
+  if (desktop >= count) throw new Error('No partition available for logic tests');
   const history: Record<string, number> = JSON.parse(readFileSync(timingFile, 'utf8')).files;
-  const groups = Map.groupBy(
-    tests.filter((test) => test.target === 'logic'),
-    (test) => test.file,
-  );
-  const weight = (file: string) => history['logic::' + file] ?? 1000;
-  const files = [...groups.keys()].sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0));
-  for (const file of files) {
+  const groups = Map.groupBy(tests, (test) => test.target + '::' + test.file);
+  const weight = (file: string) => {
+    const value = history[file] ?? 1000;
+    if (!Number.isSafeInteger(value) || value < 1) throw new Error('Invalid E2E timing');
+    return value;
+  };
+  for (const [file, group] of [...groups].sort(([a], [b]) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0))) {
+    const available = group[0].target === 'desktop' ? parts.slice(0, desktop) : parts.slice(desktop);
     const part = available.reduce((a, b) => (a.load <= b.load ? a : b));
     part.load += weight(file);
-    part.tests.push(...(groups.get(file) ?? []));
+    part.tests.push(...group);
   }
   return parts;
 }
@@ -77,11 +77,11 @@ async function plan() {
     throw new Error('Full E2E needs both targets');
   const run = positive(process.env.GITHUB_RUN_ID);
   const attempt = positive(process.env.GITHUB_RUN_ATTEMPT);
+  const parts = distribute(tests, count);
   const digest = createHash('sha256')
-    .update(JSON.stringify({ head, run, attempt, scope, args, keys, count }))
+    .update(JSON.stringify({ head, run, attempt, scope, args, assigned: parts.map((part) => part.tests.map(identity).sort()) }))
     .update(readFileSync(timingFile))
     .digest('hex');
-  const parts = distribute(tests, count);
   return { parts, args, digest, head, scope, discovered: pairs.length };
 }
 
@@ -132,9 +132,9 @@ async function execute(layout: Plan) {
   if (tests.length) {
     const desktop = tests[0].target === 'desktop';
     const args = [fileURLToPath(new URL('./e2e-run.ts', import.meta.url)), '--strict-cache', '--no-coverage-gate', '--reporter', 'junit'];
-    if (desktop) args.push('--target', 'desktop', ...layout.args);
+    const files = logicSelectionArgs(tests, []);
+    if (desktop) args.push('--target', 'desktop', ...files, ...layout.args);
     else {
-      const files = logicSelectionArgs(tests, []);
       mkdirSync('.e2e', { recursive: true });
       copyFileSync(timingFile, '.e2e/logic-timings.json');
       args.push('--target', 'logic', '--workers', '3', '--timings', '.e2e/logic-timings.json', ...files);
@@ -160,7 +160,13 @@ function mergeLogs(directory: string, index: number) {
     const output = index === 0 ? name : name.replace('network', 'network-part' + (index + 1));
     copyFileSync(path, join('.e2e', output));
   }
-  if (existsSync(join(directory, 'logs'))) cpSync(join(directory, 'logs'), '.e2e/logs', { recursive: true });
+  const host = join(directory, 'logs');
+  if (existsSync(host)) {
+    mkdirSync('.e2e/logs', { recursive: true });
+    for (const name of readdirSync(host).filter((item) => /^host-[\w.-]+\.log$/u.test(item))) {
+      copyFileSync(join(host, name), join('.e2e/logs', name.replace('host-', 'host-part' + (index + 1) + '-')));
+    }
+  }
 }
 
 async function merge(layout: Plan) {
@@ -169,7 +175,6 @@ async function merge(layout: Plan) {
   if (dirs.length !== layout.parts.length) throw new Error('Missing or extra E2E partition');
   const reports: string[] = [];
   const snapshots: string[] = [];
-  const planned = new Set(layout.parts.flatMap((part) => part.tests.map(identity)));
   const metadata = [];
   const runDir = resolve('.e2e/run');
   if (existsSync(runDir)) throw new Error('E2E merge needs a clean output directory');
@@ -186,13 +191,7 @@ async function merge(layout: Plan) {
     const { document, rows } = validateReport(path, part.tests, layout.head);
     const { changes, filters, usage, summary } = document.run;
     metadata.push({ part: index + 1, changes, filters, usage, summary });
-    document.run.results =
-      index === 0
-        ? document.run.results.filter(
-            (row: ListedPair & { targetId: string; selected: boolean }) =>
-              row.selected || !planned.has(identity(selection({ ...row, target: row.targetId }))),
-          )
-        : rows;
+    document.run.results = rows;
     document.run.summary.discovered = layout.discovered;
     document.run.usage.discoveredResults = layout.discovered;
     writeFileSync(path, JSON.stringify(document));

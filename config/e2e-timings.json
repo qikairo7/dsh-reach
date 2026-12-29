@@ -1,6 +1,17 @@
 {
   "schemaVersion": "timings-1",
   "files": {
+    "desktop::tests/perf-render-r5.e2e.ts": 20426,
+    "desktop::tests/settings-interactions.e2e.ts": 199564,
+    "desktop::tests/settings-typography.e2e.ts": 17866,
+    "desktop::tests/settings.e2e.ts": 80319,
+    "desktop::tests/web-preset.e2e.ts": 9538,
+    "desktop::tests/web-tools-network.e2e.ts": 39829,
+    "desktop::tests/web-tools.e2e.ts": 40667,
+    "desktop::tests/web-turn.e2e.ts": 14559,
+    "desktop::tests/x-session.e2e.ts": 346,
+    "desktop::tests/x-settings.e2e.ts": 44648,
+    "desktop::tests/x-stream.e2e.ts": 161,
     "logic::tests/agent-context.e2e.ts": 3232,
     "logic::tests/build-sourcemap.e2e.ts": 3364,
     "logic::tests/ci-cache.e2e.ts": 49343,
