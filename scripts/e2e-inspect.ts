@@ -17,7 +17,7 @@ process.once('SIGTERM', close);
 process.once('SIGINT', close);
 const timer = setTimeout(close, 600_000);
 try {
-  process.env.DSH_E2E_HOST_NODE_OPTIONS = '--import ' + pathToFileURL(resolve('tests/support/network-fixture.mjs')).href;
+  process.env.DSH_E2E_HOST_NODE_OPTIONS = '--import ' + pathToFileURL(resolve('tests/support/network-fixture.ts')).href;
   process.env.DSH_E2E_NETWORK_FIXTURE = '1';
   const host = await startIsolatedHost({ port, modelPort: await reserveModelPort(), networkLogPath: resolve('.e2e/network.jsonl') });
   try {

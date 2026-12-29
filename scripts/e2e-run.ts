@@ -580,8 +580,8 @@ if (process.platform === 'win32' && process.env.SystemRoot) {
   if (existsSync(join(system, 'tar.exe'))) process.env.PATH = system + delimiter + process.env.PATH;
 }
 process.env.DSH_E2E_NETWORK_FIXTURE = '1';
-const fixtureUrl = pathToFileURL(resolve('tests/support/network-fixture.mjs')).href;
-const probeUrl = pathToFileURL(resolve('scripts/coverage-probe.mjs')).href;
+const fixtureUrl = pathToFileURL(resolve('tests/support/network-fixture.ts')).href;
+const probeUrl = pathToFileURL(resolve('scripts/coverage-probe.ts')).href;
 process.env.DSH_E2E_HOST_NODE_OPTIONS = `--import ${fixtureUrl} --import ${probeUrl}`;
 for (const name of readdirSync('.e2e')) {
   if (/^network\.jsonl$|^network-w\d+\.jsonl$|^network-logic\.jsonl$/u.test(name)) {

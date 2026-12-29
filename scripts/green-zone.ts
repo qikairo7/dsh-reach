@@ -72,7 +72,7 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
   'scripts/verify-dshq.ts',
   'scripts/e2e-run.ts',
   'scripts/e2e-host.ts',
-  'scripts/coverage-probe.mjs',
+  'scripts/coverage-probe.ts',
   'scripts/verify-live.ts',
   'scripts/verify-live/shared.ts',
 ]);

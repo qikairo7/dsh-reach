@@ -13,7 +13,7 @@ if (covDir) {
     session.post('Profiler.enable', () => {
       session.post('Profiler.startPreciseCoverage', { callCount: true, detailed: true }, () => {
         const dump = () =>
-          new Promise((resolveDump) => {
+          new Promise<string>((resolveDump) => {
             session.post('Profiler.takePreciseCoverage', (error, result) => {
               if (error || !result) {
                 resolveDump('');
