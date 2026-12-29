@@ -10,7 +10,7 @@ for (const fault of ['', 'eligible && ', 'current && ', '(!fullRequired || fullV
   const spec = await compile({ fileName, source, files: new Map([[policy, code.replace(fault, '')]]) });
   assert.ok('notes' in spec && 'exportCounts' in spec);
   assert.deepEqual(spec.notes, []);
-  assert.deepEqual(spec.exportCounts, { called: 4, functions: 4, calledOnLiterals: 0, partlyChecked: 0 });
+  assert.deepEqual(spec.exportCounts, { called: 4, functions: 4, partlyCalled: 0, calledOnLiterals: 0, partlyChecked: 0 });
   const result = await check(spec);
   if (result.failure) throw new Error(result.failure.message);
   if (fault) {

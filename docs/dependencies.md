@@ -36,17 +36,17 @@ DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围�
 - [`@jridgewell/trace-mapping`](https://www.npmjs.com/package/@jridgewell/trace-mapping) `0.3.31`（MIT）。通过源码映射把覆盖率记录定位到 TypeScript 源文件。
 - [`@types/node`](https://www.npmjs.com/package/@types/node) `26.6.12`（MIT）。为 Node.js 内置接口提供类型声明。
 - [`@types/semver`](https://www.npmjs.com/package/@types/semver) `7.8.0`（MIT）。为版本比较和范围判断提供类型声明。
-- [`ai`](https://www.npmjs.com/package/ai) `7.1.21`（Apache-2.0）。在模型评测与审查脚本中调用模型。插件运行时不依赖它选源。
+- [`ai`](https://www.npmjs.com/package/ai) `7.1.22`（Apache-2.0）。在模型评测与审查脚本中调用模型。插件运行时不依赖它选源。
 - [`conventional-commits-parser`](https://www.npmjs.com/package/conventional-commits-parser) `7.1.6`（MIT）。解析提交记录，为发布计划提取变更类型。
 - [`e2e`](https://www.npmjs.com/package/e2e) `0.26.1`（Apache-2.0）。运行行为测试并汇总结果。
 - [`fast-check`](https://www.npmjs.com/package/fast-check) `5.0.1`（MIT）。生成多组输入，检查安全边界等行为在不同输入下是否成立。
-- [`marked`](https://www.npmjs.com/package/marked) `18.4.4`（MIT）。解析 Markdown，供文档预览和链接检查使用。
+- [`marked`](https://www.npmjs.com/package/marked) `18.4.5`（MIT）。解析 Markdown，供文档预览和链接检查使用。
 - [`marked-gfm-heading-id`](https://www.npmjs.com/package/marked-gfm-heading-id) `4.1.5`（MIT）。生成与 GitHub 风格一致的标题锚点，检查页内链接。
-- [`oxlint`](https://www.npmjs.com/package/oxlint) `1.99.0`（MIT）。检查代码规范与潜在错误。
+- [`oxlint`](https://www.npmjs.com/package/oxlint) `1.100.0`（MIT）。检查代码规范与潜在错误。
 - [`prettier`](https://www.npmjs.com/package/prettier) `3.10.3`（MIT）。统一代码和文档格式，并格式化生成内容。
 - [`rolldown`](https://www.npmjs.com/package/rolldown) `1.6.0`（MIT）。解析源码语法树，检查仓库工程约束。
 - [`semver`](https://www.npmjs.com/package/semver) `7.8.6`（ISC）。比较版本、判断兼容范围并计算发布版本。
-- [`tla`](https://www.npmjs.com/package/tla) `0.0.32`（MIT）。为状态与安全约束运行形式化模型检查。
+- [`tla`](https://www.npmjs.com/package/tla) `0.0.35`（MIT）。为状态与安全约束运行形式化模型检查。
 - [`tsdown`](https://www.npmjs.com/package/tsdown) `0.23.13`（MIT）。分别构建 Node.js 插件和浏览器设置页。
 - [`typescript`](https://www.npmjs.com/package/typescript) `7.1.2`（Apache-2.0）。检查插件、脚本和测试的类型。
 - [`yaml`](https://www.npmjs.com/package/yaml) `2.9.1`（ISC）。读取工作流、锁文件和测试宿主配置。

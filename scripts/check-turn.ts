@@ -11,7 +11,7 @@ async function explore(code: string, label: string, model = source) {
   const spec = await compile({ fileName, source: model, files: new Map([[policy, code]]) });
   assert.ok('notes' in spec && 'exportCounts' in spec);
   assert.deepEqual(spec.notes, []);
-  assert.deepEqual(spec.exportCounts, { called: 13, functions: 13, calledOnLiterals: 0, partlyChecked: 0 });
+  assert.deepEqual(spec.exportCounts, { called: 13, functions: 13, partlyCalled: 0, calledOnLiterals: 0, partlyChecked: 0 });
   const invariants = [...spec.config.matchAll(/^INVARIANT (\w+)$/gmu)].map((match) => match[1]);
   assert.deepEqual(invariants.sort(), [
     'boundedTurnReuse',
