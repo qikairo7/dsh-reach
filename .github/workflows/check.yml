@@ -118,6 +118,7 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'ael'
           $zip = "$root.zip"
           gh release download v0.3.0 --repo 0xff-ai/ael --pattern ael-x86_64-pc-windows-msvc.zip --output $zip
+          Remove-Item Env:GH_TOKEN
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $zip).Hash -ne '0d3d608628754e8bd9ba0c7a80f57a0bd5e9fac2576b74dce46bbf38f860ff89') { throw 'Invalid AEL archive' }
           Expand-Archive -LiteralPath $zip -DestinationPath $root
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $root

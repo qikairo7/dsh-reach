@@ -86,8 +86,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ./scripts/windows-font.ps1
+          $font = Join-Path $env:RUNNER_TEMP 'NotoSansCJKsc-Regular.otf'
+          gh api repos/notofonts/noto-cjk/git/blobs/dc15562470b4f842321894787a0d066879ccff8b -H 'Accept: application/vnd.github.raw+json' > $font
           Remove-Item Env:GH_TOKEN
+          if ($LASTEXITCODE -ne 0) { throw 'Font download failed' }
+          ./scripts/windows-font.ps1
           pnpm exec e2e-web install chromium
       - name: Get DSH version for caching
         id: dshver
