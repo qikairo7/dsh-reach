@@ -32,11 +32,13 @@ interface Job {
   steps: { name: string; conclusion: string }[];
 }
 
-function verifiedRun(id: number, path: string, event: string[], conclusion: string) {
+function verifiedRun(id: number, path: string, event: string[], conclusion: string, attempt?: number) {
   if (!Number.isSafeInteger(id) || id < 1) throw new Error('Invalid evidence run');
-  const run = ghJson<Run>(api + 'actions/runs/' + id);
+  if (attempt !== undefined && (!Number.isSafeInteger(attempt) || attempt < 1)) throw new Error('Invalid evidence attempt');
+  const run = ghJson<Run>(api + 'actions/runs/' + id + (attempt === undefined ? '' : '/attempts/' + attempt));
   if (
     run.id !== id ||
+    (attempt !== undefined && run.run_attempt !== attempt) ||
     run.path !== path ||
     !event.includes(run.event) ||
     run.head_repository.full_name !== repo ||
@@ -50,7 +52,7 @@ function verifiedRun(id: number, path: string, event: string[], conclusion: stri
   return run;
 }
 
-function jobLog(run: Run, name: string) {
+function jobLog(run: Run, name: string, attempt?: number) {
   const endpoint = api + 'actions/runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs?per_page=100';
   const jobs = ghJson<{ jobs: Job[] }>(endpoint).jobs.filter((j) => j.name === name);
   const job = jobs[0];
@@ -69,7 +71,7 @@ function jobLog(run: Run, name: string) {
   let result = runGh([...args, '--allow-escape-sequences']);
   if (!result.ok && /unknown flag: --allow-escape-sequences/iu.test(result.stderr)) result = runGh(args);
   if (!result.ok || !result.body.length || result.body.length > 16 * 1024 * 1024) throw new Error('Unavailable job evidence');
-  const latest = verifiedRun(run.id, run.path, [run.event], run.conclusion);
+  const latest = verifiedRun(run.id, run.path, [run.event], run.conclusion, attempt);
   if (latest.run_attempt !== run.run_attempt || latest.head_sha !== run.head_sha) throw new Error('Stale run evidence');
   const log = stripVTControlCharacters(result.body.toString('utf8')).replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /gmu, '');
   return { log, job };
@@ -95,7 +97,13 @@ function compatibility(id: number, source: string, base: string) {
   if (!pr) throw new Error('Missing merged source PR');
   gitText('merge-base', '--is-ancestor', assertSha(pr.merge_commit_sha, 'merged commit'), base);
   const workflow = gitText('show', pr.merge_commit_sha + ':' + file);
-  if (gitText('show', base + ':' + file) !== workflow) throw new Error('Different compatibility workflow');
+  const original = ghJson<{ sha: string; type: string }>(api + 'contents/' + file + '?ref=' + head);
+  if (
+    original.type !== 'file' ||
+    original.sha !== gitText('rev-parse', base + ':' + file).trim() ||
+    gitText('show', base + ':' + file) !== workflow
+  )
+    throw new Error('Different compatibility workflow');
   const { log, job } = jobLog(run, 'host-compatibility');
   if (
     !job.labels.includes('windows-latest') ||
@@ -144,11 +152,11 @@ export function linkedEvidence(base: string, head: string) {
   return ids.map((id) => compatibility(id, gitText('show', head + ':' + document), base));
 }
 
-function recover(id: number, base: string) {
-  const run = verifiedRun(id, '.github/workflows/cloud-review.yml', ['workflow_dispatch', 'workflow_run'], 'failure');
+function recover(id: number, base: string, attempt?: number) {
+  const run = verifiedRun(id, '.github/workflows/cloud-review.yml', ['workflow_dispatch', 'workflow_run'], 'failure', attempt);
   if (run.head_branch !== 'main') throw new Error('Untrusted ledger source');
   gitText('merge-base', '--is-ancestor', run.head_sha, base);
-  const { log } = jobLog(run, 'record');
+  const { log } = jobLog(run, 'record', attempt);
   const field = (name: string) => {
     const matches = log
       .split(/\r?\n/u)
@@ -182,11 +190,12 @@ if (import.meta.main) {
     required('GITHUB_REPOSITORY') !== repo ||
     gitText('rev-parse', 'HEAD').trim() !== base
   )
-    throw new Error('Untrusted evidence checkout');
+    throw new Error('Untrusted evidence revision');
   if (process.env.RECOVER_RUN) {
-    if (required('GITHUB_EVENT_NAME') !== 'workflow_dispatch' || !/^[1-9]\d*$/u.test(process.env.RECOVER_RUN))
+    if (required('GITHUB_EVENT_NAME') !== 'workflow_dispatch' || !/^[1-9]\d*(?:\.[1-9]\d*)?$/u.test(process.env.RECOVER_RUN))
       throw new Error('Invalid recovery request');
-    recover(Number(process.env.RECOVER_RUN), base);
+    const [id, attempt] = process.env.RECOVER_RUN.split('.').map(Number);
+    recover(id, base, attempt);
   } else {
     const records = linkedEvidence(base, required('HEAD_SHA'));
     writeFileSync(join(required('RUNNER_TEMP'), 'linked-evidence.json'), JSON.stringify(records), { flag: 'wx' });

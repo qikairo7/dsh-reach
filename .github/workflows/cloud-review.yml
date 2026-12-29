@@ -10,7 +10,7 @@ on:
         type: string
         required: false
       recover_run:
-        description: 仅补记主线审查的失败计量运行编号，不调用模型或签名
+        description: 仅补记失败计量，填写运行编号或运行编号.尝试次数，不调用模型或签名
         type: string
         required: false
   schedule:
@@ -94,7 +94,7 @@ jobs:
       - name: Record verification scope
         if: always() && hashFiles('scripts/verification.ts') != ''
         env:
-          SUBJECT_SHA: ${{ steps.plan.outputs.head }}
+          SUBJECT_SHA: ${{ steps.plan.outputs.head || steps.history.outputs.head }}
           CHECK_RESULTS: >-
             plan=${{steps.plan.outcome}}
             history=${{steps.history.outcome}}
