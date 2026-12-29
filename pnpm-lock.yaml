@@ -195,6 +195,9 @@ importers:
       entities:
         specifier: 9.0.0
         version: 9.0.0
+      playwright-core:
+        specifier: 1.65.1
+        version: 1.65.1
     devDependencies:
       '@ai-sdk/openai-compatible':
         specifier: 3.0.112

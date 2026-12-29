@@ -16,29 +16,31 @@
 
 `fastMaxFallbacks` — 快速模式下，0 表示不回退，1～5 都表示最多再试一个来源。
 
-| 设置                 | 配置键                     | 默认值 | 取值                      |
-| -------------------- | -------------------------- | ------ | ------------------------- |
-| 搜索模式             | `searchMode`               | `auto` | `auto`, `fast`, `quality` |
-| 并行引擎数           | `qualityMaxEngines`        | `4`    | 整数 1–8                  |
-| 多来源模式排除的后端 | `qualityExcludedProviders` | `[]`   | 来源 ID 列表              |
-| 快速模式首选后端     | `fastPrimaryProvider`      | `""`   | 文本                      |
-| 快速模式回退家数     | `fastMaxFallbacks`         | `5`    | 整数 0–5                  |
-| 意图路由             | `intentRouting`            | `true` | `true`, `false`           |
-| 官方文档补充         | `officialDocsEnabled`      | `true` | `true`, `false`           |
-| 新闻时效补充         | `newsFreshnessEnabled`     | `true` | `true`, `false`           |
+| 设置                 | 配置键                     | 默认值  | 取值                      |
+| -------------------- | -------------------------- | ------- | ------------------------- |
+| 搜索模式             | `searchMode`               | `auto`  | `auto`, `fast`, `quality` |
+| 并行引擎数           | `qualityMaxEngines`        | `4`     | 整数 1–8                  |
+| 多来源模式排除的后端 | `qualityExcludedProviders` | `[]`    | 来源 ID 列表              |
+| 快速模式首选后端     | `fastPrimaryProvider`      | `""`    | 文本                      |
+| 快速模式回退家数     | `fastMaxFallbacks`         | `5`     | 整数 0–5                  |
+| 意图路由             | `intentRouting`            | `true`  | `true`, `false`           |
+| 使用 X 登录态        | `xSessionEnabled`          | `false` | `true`, `false`           |
+| 官方文档补充         | `officialDocsEnabled`      | `true`  | `true`, `false`           |
+| 新闻时效补充         | `newsFreshnessEnabled`     | `true`  | `true`, `false`           |
 
 ### 阅读选项
 
-| 设置               | 配置键                  | 默认值                         | 取值            |
-| ------------------ | ----------------------- | ------------------------------ | --------------- |
-| 抓取模式           | `fetchMode`             | `fast`                         | `fast`, `clean` |
-| 干净抓取抽取引擎   | `cleanExtractProviders` | `keenable`, `anysearch`, `exa` | 来源 ID 列表    |
-| 语言路由           | `languageRouting`       | `true`                         | `true`, `false` |
-| 直连抓取走宿主代理 | `fetchViaHostProxy`     | `false`                        | `true`, `false` |
-| 证据增强           | `enrichEnabled`         | `true`                         | `true`, `false` |
-| 增强条数           | `enrichTopN`            | `1`                            | 整数 0–10       |
-| 摘要最小字符数     | `enrichSummaryMinChars` | `800`                          | 整数 ≥ 1        |
-| 摘要最大字符数     | `enrichSummaryMaxChars` | `1500`                         | 整数 ≥ 1        |
+| 设置                         | 配置键                  | 默认值                         | 取值            |
+| ---------------------------- | ----------------------- | ------------------------------ | --------------- |
+| 抓取模式                     | `fetchMode`             | `fast`                         | `fast`, `clean` |
+| 干净抓取抽取引擎             | `cleanExtractProviders` | `keenable`, `anysearch`, `exa` | 来源 ID 列表    |
+| 通过 FxEmbed 读取 X 公开帖子 | `fxEmbedEnabled`        | `false`                        | `true`, `false` |
+| 语言路由                     | `languageRouting`       | `true`                         | `true`, `false` |
+| 直连抓取走宿主代理           | `fetchViaHostProxy`     | `false`                        | `true`, `false` |
+| 证据增强                     | `enrichEnabled`         | `true`                         | `true`, `false` |
+| 增强条数                     | `enrichTopN`            | `1`                            | 整数 0–10       |
+| 摘要最小字符数               | `enrichSummaryMinChars` | `800`                          | 整数 ≥ 1        |
+| 摘要最大字符数               | `enrichSummaryMaxChars` | `1500`                         | 整数 ≥ 1        |
 
 ### 来源顺序与重试
 

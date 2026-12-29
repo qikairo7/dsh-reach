@@ -25,6 +25,7 @@ import { TinyFishProvider } from './providers/tinyfish.ts';
 import { crawl4aiProvider } from './providers/crawl4ai.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from './providers/zhihu.ts';
 import { HttpFetchProvider } from './providers/http.ts';
+import { siteSearch, siteFetch, type SiteSettings } from './providers/sites.ts';
 import { AutoFetchProvider, AutoSearchProvider } from './providers/router.ts';
 import { registerSearchHealthRoute } from './health.ts';
 import { registerManagementRoutes } from './routes.ts';
@@ -56,7 +57,8 @@ type ReaderSettings<O> = O extends { settings: () => infer Settings } ? Settings
 
 type ClassSettings<C> = ReaderSettings<C extends abstract new (...args: never[]) => unknown ? ConstructorParameters<C>[0] : never>;
 
-type DeclaredSettings = ClassSettings<typeof AnySearchProvider> &
+type DeclaredSettings = SiteSettings &
+  ClassSettings<typeof AnySearchProvider> &
   ClassSettings<typeof KeenableProvider> &
   ClassSettings<typeof ExaProvider> &
   ClassSettings<typeof TavilyProvider> &
@@ -469,10 +471,12 @@ export function apply(ctx: Context, config: PluginConfig): void {
     id: routedAutoSearch.id,
     title: routedAutoSearch.title,
     description: routedAutoSearch.description,
-    available: () => routedAutoSearch.available(),
-    ready: () => routedAutoSearch.ready(),
+    available: () => settings().xSessionEnabled === true || routedAutoSearch.available(),
+    ready: async () => settings().xSessionEnabled === true || routedAutoSearch.ready(),
     search: (request, signal) => {
       checkHostSelection();
+      const specialized = siteSearch(request, settings(), resolveKey, signal);
+      if (specialized) return specialized;
       return runtimeContext.run(
         {
           searchCacheEligible: isPublicSearchRequest(request),
@@ -486,11 +490,11 @@ export function apply(ctx: Context, config: PluginConfig): void {
     id: autoFetch.id,
     title: autoFetch.title,
     description: autoFetch.description,
-    available: () => autoFetch.available(),
-    ready: () => autoFetch.ready(),
+    available: () => settings().xSessionEnabled === true || settings().fxEmbedEnabled === true || autoFetch.available(),
+    ready: async () => settings().xSessionEnabled === true || settings().fxEmbedEnabled === true || autoFetch.ready(),
     fetch: (request, signal) => {
       checkHostSelection();
-      return fetchPage(request, signal, 'fetch');
+      return siteFetch(request, settings(), resolveKey, signal) ?? fetchPage(request, signal, 'fetch');
     },
   };
   ctx.web.registerSearchProvider(untrustedSearchProvider(routedSearch));

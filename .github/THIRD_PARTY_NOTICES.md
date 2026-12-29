@@ -142,6 +142,7 @@ The Node.js build imports these packages at runtime. The package manager install
 
 - [`@deepseek-ai/schemastery`](https://www.npmjs.com/package/@deepseek-ai/schemastery) (MIT) defines and validates plugin settings.
 - [`entities`](https://www.npmjs.com/package/entities) (BSD-2-Clause) decodes HTML character references and escapes text in reconstructed tables.
+- [`playwright-core`](https://www.npmjs.com/package/playwright-core) (Apache-2.0) controls an isolated Chromium context for opt-in X sessions.
 
 ## Peer dependencies
 

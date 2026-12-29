@@ -24,21 +24,23 @@ Enter only a reference name in credential fields. Save the secret on the setting
 | Fast primary backend           | `fastPrimaryProvider`      | `""`    | Text                      |
 | Fast fallbacks                 | `fastMaxFallbacks`         | `5`     | Integer 0–5               |
 | Intent routing                 | `intentRouting`            | `true`  | `true`, `false`           |
+| Use an X session               | `xSessionEnabled`          | `false` | `true`, `false`           |
 | Official docs supplement       | `officialDocsEnabled`      | `true`  | `true`, `false`           |
 | News freshness supplement      | `newsFreshnessEnabled`     | `true`  | `true`, `false`           |
 
 ### Reading options
 
-| Setting                     | Profile key             | Default                        | Values          |
-| --------------------------- | ----------------------- | ------------------------------ | --------------- |
-| Fetch mode                  | `fetchMode`             | `fast`                         | `fast`, `clean` |
-| Clean extraction engines    | `cleanExtractProviders` | `keenable`, `anysearch`, `exa` | Provider IDs    |
-| Language routing            | `languageRouting`       | `true`                         | `true`, `false` |
-| Direct fetch via host proxy | `fetchViaHostProxy`     | `false`                        | `true`, `false` |
-| Evidence enrichment         | `enrichEnabled`         | `true`                         | `true`, `false` |
-| Enriched results            | `enrichTopN`            | `1`                            | Integer 0–10    |
-| Minimum summary length      | `enrichSummaryMinChars` | `800`                          | Integer ≥ 1     |
-| Maximum summary length      | `enrichSummaryMaxChars` | `1500`                         | Integer ≥ 1     |
+| Setting                         | Profile key             | Default                        | Values          |
+| ------------------------------- | ----------------------- | ------------------------------ | --------------- |
+| Fetch mode                      | `fetchMode`             | `fast`                         | `fast`, `clean` |
+| Clean extraction engines        | `cleanExtractProviders` | `keenable`, `anysearch`, `exa` | Provider IDs    |
+| Read public X posts via FxEmbed | `fxEmbedEnabled`        | `false`                        | `true`, `false` |
+| Language routing                | `languageRouting`       | `true`                         | `true`, `false` |
+| Direct fetch via host proxy     | `fetchViaHostProxy`     | `false`                        | `true`, `false` |
+| Evidence enrichment             | `enrichEnabled`         | `true`                         | `true`, `false` |
+| Enriched results                | `enrichTopN`            | `1`                            | Integer 0–10    |
+| Minimum summary length          | `enrichSummaryMinChars` | `800`                          | Integer ≥ 1     |
+| Maximum summary length          | `enrichSummaryMaxChars` | `1500`                         | Integer ≥ 1     |
 
 ### Source order and retries
 
