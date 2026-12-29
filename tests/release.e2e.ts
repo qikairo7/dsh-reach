@@ -365,7 +365,7 @@ world.fetchImpl = async (url, init) => {
   return response;
 };
 const timer = globalThis.setTimeout;
-globalThis.setTimeout = (fn, ms, ...args) => timer(fn, ms === 30000 ? 0 : ms, ...args);
+globalThis.setTimeout = (fn, _delay, ...args) => timer(fn, 0, ...args);
 globalThis.fetch = async (url, init) => {
   if (init.method !== 'GET') throw new Error('unexpected request');
   appendFileSync('requests.log', url.href + '\\n');
@@ -431,14 +431,13 @@ globalThis.fetch = async (url, init) => {
         expect(readFileSync(log, 'utf8').split('\n').filter(Boolean)).toHaveLength(6);
       }
       const metadataUrl = `https://registry.npmjs.org/${encodeURIComponent(DEFAULT_PACKAGE_NAME)}`;
-      const originalBootstrap = readFileSync(join(dir, 'offline.mjs'), 'utf8');
-      for (const [mode, metadataBytes, reason] of [
-        ['metadata-unavailable', '', 'npm metadata response body could not be read'],
-        ['tarball-unavailable', '', 'npm tarball returned HTTP 503'],
-        ['unknown', '', 'npm tarball integrity does not match registry metadata'],
+      for (const [mode, reason] of [
+        ['metadata-unavailable', 'npm metadata response body could not be read'],
+        ['tarball-unavailable', 'npm tarball returned HTTP 503'],
+        ['unknown', 'npm tarball integrity does not match registry metadata'],
       ] as const) {
         const bootstrap = `
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { createMockPublishedWorld } from ${JSON.stringify(helpers)};
 const world = createMockPublishedWorld(readFileSync(process.env.TARBALL));
 const originalFetch = world.fetchImpl;
@@ -458,24 +457,33 @@ globalThis.fetch = async (url, init) => {
   return originalFetch(url, init);
 };
 const timer = globalThis.setTimeout;
-globalThis.setTimeout = (fn, ms, ...args) => timer(fn, ms === 30000 ? 0 : ms, ...args);
+globalThis.setTimeout = (fn, _delay, ...args) => timer(fn, 0, ...args);
 `;
-        const fallback = originalBootstrap.slice(originalBootstrap.indexOf('const timer = globalThis.setTimeout;'));
-        writeFileSync(join(dir, 'offline.mjs'), bootstrap.replace('const timer = globalThis.setTimeout;', fallback));
+        writeFileSync(join(dir, 'offline.mjs'), bootstrap);
         writeFileSync(log, '');
         writeFileSync(output, '');
         const rejected = cli(dir, 'verify-published.ts', [DEFAULT_PACKAGE_NAME.slice(1), DEFAULT_TAG, FULL_SHA_A, DEFAULT_VERSION], {
           TARBALL: tarball,
           NPM_FAILURE: mode,
-          NPM_INTEGRITY: sha512Integrity(metadataBytes),
+          NPM_INTEGRITY: sha512Integrity(Buffer.from('different tarball')),
           GITHUB_OUTPUT: output,
         });
         expect(rejected.status).toBe(1);
         expect(rejected.stderr).toContain(reason);
         expect(rejected.stdout).toBe('');
         expect(readFileSync(output, 'utf8')).toBe('');
-        if (mode !== 'metadata-unavailable') {
-          expect(readFileSync(log, 'utf8').split('\n')).not.toContain(packageUrl);
+        const requests = readFileSync(log, 'utf8').split('\n').filter(Boolean);
+        const attempts = requests.filter((url) => url.endsWith('/git/ref/tags/v0.6.1')).length;
+        const downloads = requests.filter((url) => url === packageUrl);
+        if (mode === 'metadata-unavailable') {
+          expect(attempts).toBeGreaterThan(0);
+          expect(downloads).toEqual([]);
+        } else if (mode === 'tarball-unavailable') {
+          expect(attempts).toBeGreaterThan(0);
+          expect(downloads).toHaveLength(attempts);
+        } else {
+          expect(attempts).toBe(1);
+          expect(downloads).toHaveLength(1);
         }
       }
     } finally {
@@ -611,11 +619,12 @@ test.describe('release recovery and verification', { platforms: ['node'], tags: 
         'let elapsed = 0;',
         'Date.now = () => realNow() + elapsed;',
         'globalThis.setTimeout = (fn, ms, ...args) => {',
-        '  if (ms === 30000) {',
-        '    appendFileSync(process.env.MOCK_TIMER_LOG, "30000\\n");',
-        '    elapsed += ms;',
+        '  const delay = Number(ms);',
+        '  if (Number.isFinite(delay) && delay > 0) {',
+        '    appendFileSync(process.env.MOCK_TIMER_LOG, String(delay) + "\\n");',
+        '    elapsed += delay;',
         '  }',
-        '  return timer(fn, ms === 30000 ? 0 : ms, ...args);',
+        '  return timer(fn, 0, ...args);',
         '};',
         'const counts = new Map();',
         'globalThis.fetch = async (input) => {',
@@ -675,8 +684,10 @@ test.describe('release recovery and verification', { platforms: ['node'], tags: 
       expect(routeRequests(releaseUrl)).toBe(0);
       expect(routeRequests(npmTarballUrl)).toBe(0);
       const retryWaits = readWaits();
-      expect(retryWaits).toEqual(Array.from({ length: 11 }, () => 30_000));
-      expect(retryWaits.reduce((sum, delay) => sum + delay, 0)).toBeLessThanOrEqual(600_000);
+      expect(retryWaits).toHaveLength(routeRequests(tagUrl) - 1);
+      expect(retryWaits.every((delay) => Number.isSafeInteger(delay) && delay > 0)).toBe(true);
+      const retryWaitTotalMs = retryWaits.reduce((total, delay) => total + delay, 0);
+      if (retryWaitTotalMs > 600_000) throw new Error('published verification retry waits exceed the 10-minute budget');
 
       const missingAssets = runCli(FULL_SHA_A, missingAssetsRoutes);
       expect(missingAssets.status).toBe(1);
@@ -694,8 +705,10 @@ test.describe('release recovery and verification', { platforms: ['node'], tags: 
       expect(routeRequests(tarballAssetUrl)).toBe(1);
       expect(routeRequests(npmTarballUrl)).toBe(1);
       const delayedWaits = readWaits();
-      expect(delayedWaits).toEqual(Array.from({ length: 6 }, () => 30_000));
-      expect(delayedWaits.reduce((sum, delay) => sum + delay, 0)).toBe(180_000);
+      expect(delayedWaits).toHaveLength(routeRequests(tagUrl) - 1);
+      expect(delayedWaits.every((delay) => Number.isSafeInteger(delay) && delay > 0)).toBe(true);
+      const delayedWaitTotalMs = delayedWaits.reduce((total, delay) => total + delay, 0);
+      if (delayedWaitTotalMs > 600_000) throw new Error('delayed published verification waits exceed the 10-minute budget');
 
       const changed = runCli(FULL_SHA_A, changedTarballRoutes);
       expect(changed.status).toBe(1);

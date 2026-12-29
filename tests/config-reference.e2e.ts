@@ -39,14 +39,46 @@ test.describe('配置参考', { platforms: ['node'], tags: ['docs', 'smoke'] }, 
       mkdirSync(join(root, 'scripts'), { recursive: true });
       copyFileSync(join(import.meta.dirname, '../scripts/check-standards.ts'), join(root, 'scripts/check-standards.ts'));
       mkdirSync(join(root, '.github/workflows'), { recursive: true });
+      writeFileSync(join(root, 'package.json'), '{"type":"module"}');
+      writeFileSync(join(root, '.gitignore'), 'node_modules/\n');
+      writeFileSync(join(root, 'e2e.config.ts'), "export default { tests: 'tests/**/*.e2e.ts' };");
+      mkdirSync(join(root, 'tests'), { recursive: true });
+      writeFileSync(join(root, 'tests/entry.e2e.ts'), 'export {};');
       mkdirSync(join(root, 'docs/reference'), { recursive: true });
       writeFileSync(join(root, 'docs/reference/settings.en.md'), '# Settings\n');
+      const initialized = spawnSync('git', ['init', '--quiet'], { cwd: root, encoding: 'utf8', windowsHide: true });
+      if (initialized.error || initialized.status !== 0) throw initialized.error ?? new Error(initialized.stderr);
+      const staged = spawnSync(
+        'git',
+        [
+          'add',
+          '--',
+          '.gitignore',
+          'scripts/check-standards.ts',
+          '.github/workflows',
+          'docs/reference/settings.en.md',
+          'e2e.config.ts',
+          'package.json',
+          'tests/entry.e2e.ts',
+        ],
+        { cwd: root, encoding: 'utf8', windowsHide: true },
+      );
+      if (staged.error || staged.status !== 0) throw staged.error ?? new Error(staged.stderr);
       const allowed = runStandards(root);
       expect(allowed.status, allowed.stderr).toBe(0);
       expect(allowed.stdout).toContain('check-standards: passed');
       for (const path of ['references', 'proofs', 'patches']) {
         mkdirSync(join(root, path));
         writeFileSync(join(root, path, 'settings.md'), '# Settings\n');
+        const rejectedPath = path + '/settings.md';
+        const stagedRejectedPath = spawnSync('git', ['add', '-f', '--', rejectedPath], {
+          cwd: root,
+          encoding: 'utf8',
+          windowsHide: true,
+        });
+        if (stagedRejectedPath.error || stagedRejectedPath.status !== 0) {
+          throw stagedRejectedPath.error ?? new Error(stagedRejectedPath.stderr);
+        }
         const rejected = runStandards(root);
         expect(rejected.status).toBe(1);
         expect(rejected.stderr).toContain(`${path}/settings.md`);

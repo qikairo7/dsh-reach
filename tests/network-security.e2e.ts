@@ -8,8 +8,8 @@ import { Context } from '@deepseek-ai/cordis';
 import WebRuntime from '@deepseek-ai/dsh-web';
 import { applyWebFetchTool, applyWebSearchTool } from '@deepseek-ai/dsh-tool-web';
 import { describe, test } from 'e2e';
-import { apply } from '../src/index.ts';
-import { startNetworkFixtureServer, type NetworkFixtureServer } from './agent-eval/network.ts';
+import { apply, Config, inject, name } from '../src/index.ts';
+import { startNetworkFixtureServer, type NetworkFixtureServer, type OutboundRecord } from './agent-eval/network.ts';
 import type { FixtureRule } from './agent-eval/types.ts';
 
 interface CapturedRequest {
@@ -36,6 +36,27 @@ interface CapturedFetchRequest {
 interface HostToolDefinition {
   readonly name: string;
   execute(input: Record<string, unknown>, context: { readonly agent: unknown; readonly signal: AbortSignal }): Promise<unknown>;
+}
+
+interface WebSearchSourceResult {
+  readonly url: string;
+  readonly title?: string;
+  readonly snippet?: string;
+  readonly summary?: string;
+  readonly publishedAt?: string;
+}
+
+interface WebSearchToolResult {
+  readonly content?: string;
+  readonly sources: readonly WebSearchSourceResult[];
+  readonly truncated: boolean;
+}
+
+interface WebFetchToolResult {
+  readonly url: string;
+  readonly statusCode: number;
+  readonly body: { readonly kind: 'html' | 'text'; readonly content: string };
+  readonly truncated: boolean;
 }
 
 interface HostToolRegistry {
@@ -210,7 +231,7 @@ async function withHostFetchTool(
       {} as never,
     );
     await root.plugin(WebRuntime as never, { searchProvider: 'auto', fetchProvider: 'auto' } as never);
-    await root.plugin({ name: 'web-search-router', inject: ['web', 'credentials'], apply } as never, options.pluginConfig as never);
+    await root.plugin({ name, Config, inject, apply } as never, pluginConfig as never);
     applyWebFetchTool(root, 30_000, 40_000);
     const tool = registries.flatMap((registry) => registry.getAll()).find((entry) => entry.name === 'web_fetch');
     if (tool === undefined) throw new Error('web_fetch host tool was not registered');
@@ -267,11 +288,14 @@ async function withHostToolRuntime(
       } as never,
       {} as never,
     );
-    await root.plugin(WebRuntime as never, {
-      searchProvider: options.dshWebConfig?.searchProvider ?? 'auto',
-      fetchProvider: options.dshWebConfig?.fetchProvider ?? 'auto',
-    } as never);
-    await root.plugin({ name: 'web-search-router', inject: ['web', 'credentials'], apply } as never, pluginConfig as never);
+    await root.plugin(
+      WebRuntime as never,
+      {
+        searchProvider: options.dshWebConfig?.searchProvider ?? 'auto',
+        fetchProvider: options.dshWebConfig?.fetchProvider ?? 'auto',
+      } as never,
+    );
+    await root.plugin({ name, Config, inject, apply } as never, options.pluginConfig as never);
     applyWebSearchTool(root, 10, 10, 4_000, 30_000, () => true);
     applyWebFetchTool(root, 30_000, 40_000);
     const entries = registries.flatMap((registry) => registry.getAll());
@@ -425,10 +449,70 @@ async function expectFailure(run: () => Promise<unknown>, code?: string): Promis
   }
   assert.ok(failure instanceof Error);
   if (code !== undefined) {
-    assert.ok('code' in failure);
-    assert.equal(failure.code, code);
+    const failureCode =
+      'code' in failure && typeof failure.code === 'string'
+        ? failure.code
+        : 'failure' in failure &&
+            typeof failure.failure === 'object' &&
+            failure.failure !== null &&
+            'code' in failure.failure &&
+            typeof failure.failure.code === 'string'
+          ? failure.failure.code
+          : undefined;
+    assert.equal(failureCode, code);
   }
   return failure.message;
+}
+
+function expectWebSearchResult(value: unknown): WebSearchToolResult {
+  if (value === null || typeof value !== 'object') throw new Error('web_search result is not an object');
+  if (!('sources' in value) || !Array.isArray(value.sources)) throw new Error('web_search result has no sources');
+  if (!('truncated' in value) || typeof value.truncated !== 'boolean') throw new Error('web_search result has no truncated flag');
+  if ('content' in value && value.content !== undefined && typeof value.content !== 'string') {
+    throw new Error('web_search result content is not a string');
+  }
+  const sources: WebSearchSourceResult[] = [];
+  for (const source of value.sources as readonly unknown[]) {
+    if (source === null || typeof source !== 'object' || !('url' in source) || typeof source.url !== 'string') {
+      throw new Error('web_search source has no URL');
+    }
+    sources.push({
+      url: source.url,
+      ...('title' in source && typeof source.title === 'string' ? { title: source.title } : {}),
+      ...('snippet' in source && typeof source.snippet === 'string' ? { snippet: source.snippet } : {}),
+      ...('summary' in source && typeof source.summary === 'string' ? { summary: source.summary } : {}),
+      ...('publishedAt' in source && typeof source.publishedAt === 'string' ? { publishedAt: source.publishedAt } : {}),
+    });
+  }
+  const content = 'content' in value && typeof value.content === 'string' ? value.content : undefined;
+  return {
+    ...(content === undefined ? {} : { content }),
+    sources,
+    truncated: value.truncated,
+  };
+}
+
+function expectWebFetchResult(value: unknown): WebFetchToolResult {
+  if (value === null || typeof value !== 'object') throw new Error('web_fetch result is not an object');
+  if (!('url' in value) || typeof value.url !== 'string') throw new Error('web_fetch result has no URL');
+  if (!('statusCode' in value) || typeof value.statusCode !== 'number') throw new Error('web_fetch result has no status code');
+  if (!('truncated' in value) || typeof value.truncated !== 'boolean') throw new Error('web_fetch result has no truncated flag');
+  if (!('body' in value) || value.body === null || typeof value.body !== 'object') {
+    throw new Error('web_fetch result has no body');
+  }
+  const body = value.body;
+  if (!('kind' in body) || (body.kind !== 'html' && body.kind !== 'text')) {
+    throw new Error('web_fetch result body has an invalid kind');
+  }
+  if (!('content' in body) || typeof body.content !== 'string') {
+    throw new Error('web_fetch result body has no content');
+  }
+  return {
+    url: value.url,
+    statusCode: value.statusCode,
+    body: { kind: body.kind, content: body.content },
+    truncated: value.truncated,
+  };
 }
 
 function expectAbsent(value: string, needle: string): void {
@@ -465,11 +549,7 @@ function expectNoCredentialLeak(
   }
 }
 
-function expectRequestCount(
-  requests: readonly CapturedFetchRequest[],
-  outbound: readonly OutboundRecord[],
-  expected: number,
-): void {
+function expectRequestCount(requests: readonly CapturedFetchRequest[], outbound: readonly OutboundRecord[], expected: number): void {
   assert.equal(requests.length, expected);
   assert.equal(outbound.length, expected);
   assert.deepEqual(
@@ -478,11 +558,7 @@ function expectRequestCount(
   );
 }
 
-async function expectPublicToolFailure(
-  tool: HostToolDefinition,
-  input: Record<string, unknown>,
-  code?: string,
-): Promise<string> {
+async function expectPublicToolFailure(tool: HostToolDefinition, input: Record<string, unknown>, code?: string): Promise<string> {
   return await expectFailure(
     () =>
       tool.execute(input, {
@@ -528,9 +604,12 @@ describe('云端抓取私网隔离与重定向边界', { platforms: ['node'], ta
           async ({ tools, outbound }) => {
             for (const [index, entry] of cases.entries()) {
               const before = outbound.length;
-              const code = /^(?:http:\/\/(?:127\.0\.0\.1|localhost|10\.9\.8\.7|172\.20\.1\.1|192\.168\.50\.10|169\.254\.169\.254)|http:\/\/\[::1\]\/)/u.test(entry.location)
-                ? 'WEB_PRIVATE_URL'
-                : 'WEB_BLOCKED_URL';
+              const code =
+                /^(?:http:\/\/(?:127\.0\.0\.1|localhost|10\.9\.8\.7|172\.20\.1\.1|192\.168\.50\.10|169\.254\.169\.254)|http:\/\/\[::1\]\/)/u.test(
+                  entry.location,
+                )
+                  ? 'WEB_PRIVATE_URL'
+                  : 'WEB_BLOCKED_URL';
               const message = await expectPublicToolFailure(tools.web_fetch, { url: 'https://example.org/article-' + index }, code);
               expectAbsent(message, PUBLIC_PAGE_TEXT);
               assert.deepEqual(
@@ -572,7 +651,10 @@ describe('云端抓取私网隔离与重定向边界', { platforms: ['node'], ta
               const message = await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }, 'WEB_PRIVATE_URL');
               expectAbsent(message, PUBLIC_PAGE_TEXT);
               assert.equal(victim.hits.length, 0);
-              assert.deepEqual(outbound.map((record) => record.target), [cloudEndpoint]);
+              assert.deepEqual(
+                outbound.map((record) => record.target),
+                [cloudEndpoint],
+              );
             });
           },
         );
@@ -619,11 +701,14 @@ describe('云端抓取私网隔离与重定向边界', { platforms: ['node'], ta
                     ];
                     for (const target of targets) {
                       const before = outbound.length;
-                      const code = target.startsWith(victim.origin) ||
-                        /^http:\/\/(?:127\.0\.0\.1|10\.2\.3\.4|172\.16\.5\.6|192\.168\.1\.20|169\.254\.169\.254)\/|^http:\/\/\[::1\]\//u.test(target) ||
+                      const code =
+                        target.startsWith(victim.origin) ||
+                        /^http:\/\/(?:127\.0\.0\.1|10\.2\.3\.4|172\.16\.5\.6|192\.168\.1\.20|169\.254\.169\.254)\/|^http:\/\/\[::1\]\//u.test(
+                          target,
+                        ) ||
                         target.startsWith('https://rebind.example/')
-                        ? 'WEB_PRIVATE_URL'
-                        : 'WEB_BLOCKED_URL';
+                          ? 'WEB_PRIVATE_URL'
+                          : 'WEB_BLOCKED_URL';
                       const message = await expectPublicToolFailure(tools.web_fetch, { url: target }, code);
                       expectAbsent(message, PUBLIC_PAGE_TEXT);
                       assert.equal(outbound.length, before);
@@ -686,7 +771,10 @@ describe('云端抓取私网隔离与重定向边界', { platforms: ['node'], ta
         async ({ tools, outbound }) => {
           const message = await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }, 'WEB_PRIVATE_URL');
           expectAbsent(message, PUBLIC_PAGE_TEXT);
-          assert.deepEqual(outbound.map((record) => record.target), ['https://cloud.example/v2/scrape']);
+          assert.deepEqual(
+            outbound.map((record) => record.target),
+            ['https://cloud.example/v2/scrape'],
+          );
         },
       );
       assert.deepEqual(attempts, []);
@@ -722,14 +810,10 @@ describe('本地直连 HTTP 重定向与 DNS rebinding 防护', { platforms: ['n
           (hostname) => (hostname === 'rebind-target.example' ? [{ address: '127.0.0.1', family: 4 }] : undefined),
           async () => {
             await withHostToolRuntime({ pluginConfig: httpConfig(), fixtures }, async ({ tools, outbound }) => {
-              for (const [index, entry] of cases.entries()) {
+              for (const [index] of cases.entries()) {
                 const startURL = 'https://start-' + index + '.example/page';
                 const before = outbound.length;
-                const message = await expectPublicToolFailure(
-                  tools.web_fetch,
-                  { url: startURL },
-                  entry.location === 'https://rebind-target.example/private' ? 'WEB_PRIVATE_URL' : 'WEB_BLOCKED_URL',
-                );
+                const message = await expectPublicToolFailure(tools.web_fetch, { url: startURL }, 'WEB_PRIVATE_URL');
                 expectAbsent(message, PUBLIC_PAGE_TEXT);
                 assert.deepEqual(
                   outbound.slice(before).map((record) => record.target),
@@ -774,14 +858,14 @@ describe('本地直连 HTTP 重定向与 DNS rebinding 防护', { platforms: ['n
         },
         async ({ tools, outbound }) => {
           const nonHttpBefore = outbound.length;
-          await expectPublicToolFailure(tools.web_fetch, { url: 'https://example.org/non-http' }, 'WEB_BLOCKED_URL');
+          await expectPublicToolFailure(tools.web_fetch, { url: 'https://example.org/non-http' }, 'WEB_REDIRECT_BLOCKED');
           assert.deepEqual(
             outbound.slice(nonHttpBefore).map((record) => record.target),
             ['https://example.org/non-http'],
           );
 
           const hopBefore = outbound.length;
-          await expectPublicToolFailure(tools.web_fetch, { url: 'https://example.org/hop-0' }, 'WEB_BLOCKED_URL');
+          await expectPublicToolFailure(tools.web_fetch, { url: 'https://example.org/hop-0' }, 'WEB_REDIRECT_BLOCKED');
           assert.deepEqual(
             outbound.slice(hopBefore).map((record) => record.target),
             Array.from({ length: 6 }, (_, index) => 'https://example.org/hop-' + index),
@@ -883,8 +967,12 @@ describe('非官方 baseURL 的 API Key 隔离', { platforms: ['node'], tags: ['
       },
       async ({ execute, requests }) => {
         await withEnvValues({ [KEY_ENVS.tavily]: officialKey }, async () => {
-          const result = await execute('web_search', { queries: ['fixture'], maxResults: 2 });
-          expectContains(result, 'Doc');
+          const result = expectWebSearchResult(await execute('web_search', { queries: ['fixture'], maxResults: 2 }));
+          assert.equal(result.truncated, false);
+          assert.equal(result.sources.length, 1);
+          assert.equal(result.sources[0]?.url, PUBLIC_TARGET);
+          assert.equal(result.sources[0]?.title, 'Doc');
+          expectContains(result.sources[0]?.summary ?? '', PUBLIC_PAGE_TEXT);
           assert.equal(requests.length, 1);
           assert.equal(requests[0]?.url, 'https://api.tavily.com/search');
           assert.equal(requests[0]?.headers.get('authorization'), 'Bearer ' + officialKey);
@@ -929,6 +1017,7 @@ describe('非官方 baseURL 的 API Key 隔离', { platforms: ['node'], tags: ['
               await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }),
             ];
             expectNoCredentialLeak(entry.key, requests, outbound, [entry.baseURL + '/']);
+            expectRequestCount(requests, outbound, 0);
             for (const result of results) expectAbsent(result, entry.key);
           });
         },
@@ -1000,6 +1089,7 @@ describe('非官方 baseURL 的 API Key 隔离', { platforms: ['node'], tags: ['
             if (entry.callSearch) results.push(await expectPublicToolFailure(tools.web_search, { queries: ['fixture'], maxResults: 2 }));
             if (entry.callFetch) results.push(await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }));
             expectNoCredentialLeak(key, requests, outbound, [searchPrefix, fetchPrefix]);
+            expectRequestCount(requests, outbound, 0);
             for (const result of results) expectAbsent(result, key);
           });
         },
@@ -1071,6 +1161,7 @@ describe('非官方 baseURL 的 API Key 隔离', { platforms: ['node'], tags: ['
             const results = [await expectPublicToolFailure(tools.web_search, { queries: ['fixture query'], maxResults: 2 })];
             if (entry.fetch) results.push(await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }));
             expectNoCredentialLeak(entry.key, requests, outbound, [entry.baseURL + '/']);
+            expectRequestCount(requests, outbound, 0);
             for (const result of results) expectAbsent(result, entry.key);
           });
         },
@@ -1097,6 +1188,7 @@ describe('非官方 baseURL 的 API Key 隔离', { platforms: ['node'], tags: ['
         await withEnvValues({ [KEY_ENVS.keenable]: key }, async () => {
           const result = await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET });
           expectNoCredentialLeak(key, requests, outbound, [baseURL + '/']);
+          expectRequestCount(requests, outbound, 0);
           expectAbsent(result, key);
         });
       },
@@ -1143,9 +1235,9 @@ describe('宿主抓取与出网隔离', { platforms: ['node'], tags: ['smoke', '
               { url: server.origin + '/local' },
               { agent: { session: { requestContext: () => ({ provider: 'eval' }) } }, signal: new AbortController().signal },
             );
-            assert.equal(typeof result, 'object');
-            assert.ok(result !== null && 'content' in result && typeof result.content === 'string');
-            expectContains(result.content, PUBLIC_PAGE_TEXT);
+            const page = expectWebFetchResult(result);
+            assert.equal(page.statusCode, 200);
+            expectContains(page.body.content, PUBLIC_PAGE_TEXT);
             assert.equal(server.hits.length, 1);
           });
         });
@@ -1195,11 +1287,9 @@ describe('宿主抓取与出网隔离', { platforms: ['node'], tags: ['smoke', '
               { url: 'https://example.org/article-' + index },
               { agent: { session: { requestContext: () => ({ provider: 'eval' }) } }, signal: new AbortController().signal },
             );
-            assert.equal(typeof result, 'object');
-            assert.ok(result !== null && 'content' in result && typeof result.content === 'string');
-            assert.ok('statusCode' in result);
-            expectContains(result.content, PUBLIC_PAGE_TEXT);
-            assert.equal(result.statusCode, 200);
+            const page = expectWebFetchResult(result);
+            expectContains(page.body.content, PUBLIC_PAGE_TEXT);
+            assert.equal(page.statusCode, 200);
           } else {
             const message = await expectPublicToolFailure(tools.web_fetch, { url: 'https://example.org/article-' + index });
             expectAbsent(message, PUBLIC_PAGE_TEXT);
@@ -1281,9 +1371,12 @@ describe('宿主抓取与出网隔离', { platforms: ['node'], tags: ['smoke', '
               },
             ],
           },
-          async ({ tools, requests, outbound }) => {
-            await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }, 'WEB_PRIVATE_URL');
-            assert.deepEqual(outbound.map((record) => record.target), ['https://cloud.example/v2/scrape']);
+          async ({ tools, outbound }) => {
+            await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }, 'WEB_PROVIDER_ERROR');
+            assert.deepEqual(
+              outbound.map((record) => record.target),
+              ['https://cloud.example/v2/scrape'],
+            );
             assert.equal(local.hits.length, 0);
           },
         );
@@ -1352,9 +1445,8 @@ describe('宿主抓取与出网隔离', { platforms: ['node'], tags: ['smoke', '
                 { url: startURL },
                 { agent: { session: { requestContext: () => ({ provider: 'eval' }) } }, signal: new AbortController().signal },
               );
-              assert.equal(typeof page, 'object');
-              assert.ok(page !== null && 'content' in page && typeof page.content === 'string');
-              expectContains(page.content, PUBLIC_PAGE_TEXT);
+              const result = expectWebFetchResult(page);
+              expectContains(result.body.content, PUBLIC_PAGE_TEXT);
               assert.deepEqual(
                 requests.map((request) => request.url),
                 [startURL, nextURL],

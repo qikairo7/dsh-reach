@@ -6,11 +6,11 @@ import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import type { WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import WebRuntime from '@deepseek-ai/dsh-web';
 import { test } from 'e2e';
-import { apply, name } from '../src/index.ts';
+import { apply, Config, inject, name } from '../src/index.ts';
 import { readInstalledConfig } from './support/installed-config.ts';
 
 const installedConfig = readInstalledConfig();
-const plugin = { name, apply };
+const plugin = { name, Config, inject, apply };
 const defaultSnippet = 'Public search result with enough detail for routing verification.';
 
 interface FixtureSource {

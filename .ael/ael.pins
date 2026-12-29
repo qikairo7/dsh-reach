@@ -26,10 +26,10 @@
     "invariant.cloud_fetch_private_isolation": {
       "verifier_files": {
         "tests/network-security.e2e.ts": {
-          "content_hash": "0a1fe741d2d46d3c8580b62df2dff275ff57f815e435bd12c7a55967ba3292ba"
+          "content_hash": "ad9f70026754588a0d4d391f2582aff81a2904a65c27f885f3163b9a7af8052e"
         },
         "tests/safety.e2e.ts": {
-          "content_hash": "d6b1f233a22ec99aae25eca1b68f7a29c9202e7083ae2a10d2389e67d63a0218"
+          "content_hash": "e69bdbf25b3a79a9b8357e6bdef9a780803f5244c1546095603719d2f1914cea"
         },
         "tests/web-tools-network.e2e.ts": {
           "content_hash": "412449fcc5f0f90b476787fa452a30f76100971ed5a49667ca17b530b00a0d4f"
@@ -45,14 +45,14 @@
           "content_hash": "68b6e5a420d64e98852d76240641852dd18254d622ae7057cbcf0c1ec55b3761"
         },
         "tests/multikey-cooldown.e2e.ts": {
-          "content_hash": "8b69f38198a3a7ceec6fe485203875b62a83f43276b41d153101f0153ac87fb9"
+          "content_hash": "08ac551543ccaf76520ce86edb0b4d8dcdd518f19291b7eab1bb1e3893bc3f6c"
         }
       }
     },
     "invariant.gate_survives_provider_outage": {
       "verifier_files": {
         "tests/safety.e2e.ts": {
-          "content_hash": "d6b1f233a22ec99aae25eca1b68f7a29c9202e7083ae2a10d2389e67d63a0218"
+          "content_hash": "e69bdbf25b3a79a9b8357e6bdef9a780803f5244c1546095603719d2f1914cea"
         }
       }
     },
@@ -85,13 +85,13 @@
           "content_hash": "1c89c9b929374b879413b8bd349e1e3f569477ea9821c01e47e80482bdd69552"
         },
         "tests/audit-quota-settings.e2e.ts": {
-          "content_hash": "bd84c1d7826caca3c62c1f8cd1a1b1c98be9381f175bf8ec4ef5f73357233e12"
+          "content_hash": "e0d4c59a0da4898652f50ec4d18cb48ce9eb91b24265730320d5842182b74935"
         },
         "tests/quota-cache-order.e2e.ts": {
-          "content_hash": "8aadcd4bfe6826dcd3ada8ab38b9ced5816f4e5c6b0645f4f5102c86b86fa430"
+          "content_hash": "b1a4bb2175c60ead6fea7897ce22661c8b2bc6fbf664cd309c2537ea675391fa"
         },
         "tests/quota-concurrency.e2e.ts": {
-          "content_hash": "237f29b19beae961fab9f34d808c230f0bdbccaf043011f64a5f36d1c5394eba"
+          "content_hash": "5c1da979264423ee18c5c221f69641560f456726fa28d9077e1ea2fd17335c1e"
         }
       }
     },
@@ -104,17 +104,20 @@
           "content_hash": "ccd2d04748e8a0dd92fa5760b2dae0fc336898db7e0fbd21bd7beca9d5f99988"
         },
         "tests/release.e2e.ts": {
-          "content_hash": "5b01dcf2d21648103c9bde69f4e0cf1f6ba0c34a318460af28a8a43824b9347e"
+          "content_hash": "e249c8d9d82b88496b92b8cc6ff2c377f36a52dc787351583dc1d3a8969c3553"
         }
       }
     },
     "invariant.repository_stays_lean_and_comment_free": {
       "verifier_files": {
         "tests/readme-generation.e2e.ts": {
-          "content_hash": "dce5134c9ae2fd951376034517591bdd52d0ef7ef98652b15366956ad0fd3b7b"
+          "content_hash": "b2b2155614c4eff99667fc180b282aac3ee8fe327cf8e90d1935848eb585e07f"
+        },
+        "tests/standards-cli.e2e.ts": {
+          "content_hash": "fe944dcce1d346c1219a5e110dc8ca21e1c8e4698fb9c3325ee02827a3c80832"
         },
         "tests/standards.e2e.ts": {
-          "content_hash": "ce48d47ceb2f01db741ba199cab79608691453da2996ae03bb74268a946a8c8e"
+          "content_hash": "a2db7c769fc9f10b239cc40ad5be2212bfbf2d90670023bcc997565e9d20798e"
         }
       }
     },
@@ -127,7 +130,7 @@
           "content_hash": "7ef82f869344f8167bb8b7d0aed2241f24c9d30ea3fa67dec49306619717c270"
         },
         "tests/jev-selection.e2e.ts": {
-          "content_hash": "7cd5b3f20befb7b8409788ab182d17697f4a2bf5ee0afa42ee58c7791cfcfa84"
+          "content_hash": "c4c07ff3a087fd282cc0a74c721e8633ce17881473171ad237ad9ceb6acb9567"
         },
         "tests/review-calibration.e2e.ts": {
           "content_hash": "1de8e71d9b590cf58e3508b0ca513f606eede39bb0b258d936732118d9869539"
@@ -139,7 +142,7 @@
           "content_hash": "290a7675569b1781afc5fb70de7f898b9fecc9bcb815670924c9798990e57337"
         },
         "tests/review-evidence.e2e.ts": {
-          "content_hash": "9086983aea5ecdc726a01c55814376c7347106f420175d2b9ed100d5f2cc8f4d"
+          "content_hash": "6d89dd6367517354ddaaec61bc11ff7cb751ea7f13743084feaa257abace8e41"
         },
         "tests/review-position.e2e.ts": {
           "content_hash": "a580a19c17863cf5f05a097bbd7b78f31476fc1f63df6994850494feeff5fa46"
@@ -175,13 +178,13 @@
     "invariant.unofficial_endpoints_never_receive_keys": {
       "verifier_files": {
         "tests/network-security.e2e.ts": {
-          "content_hash": "0a1fe741d2d46d3c8580b62df2dff275ff57f815e435bd12c7a55967ba3292ba"
+          "content_hash": "ad9f70026754588a0d4d391f2582aff81a2904a65c27f885f3163b9a7af8052e"
         },
         "tests/providers.e2e.ts": {
-          "content_hash": "8d861eb90cbab35aac46aeca00ca288d137503de836d9c11d6ba0da83747c109"
+          "content_hash": "ca905f9b811d8a10cd165888ed8555c0ee8de022beae0405849029c5e68ce61f"
         },
         "tests/safety.e2e.ts": {
-          "content_hash": "d6b1f233a22ec99aae25eca1b68f7a29c9202e7083ae2a10d2389e67d63a0218"
+          "content_hash": "e69bdbf25b3a79a9b8357e6bdef9a780803f5244c1546095603719d2f1914cea"
         }
       }
     },

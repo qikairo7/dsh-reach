@@ -6,14 +6,65 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { gzipSync } from 'node:zlib';
 import { expect, test } from 'e2e';
 
 const root = join(import.meta.dirname, '..');
+const pluginEntry = 'export const name = "demo", inject = []; export function apply() {}';
+const moduleLoader = 'window.__ModuleLoader__.load({});';
 
 function put(cwd: string, path: string, contents: string) {
   const file = join(cwd, path);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, contents);
+}
+
+function runCli(cwd: string, script: string, status: 0 | 1) {
+  const result = spawnSync(process.execPath, [script], { cwd, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  if (result.error) throw result.error;
+  expect(result.status, [script, result.stdout, result.stderr].join('\n')).toBe(status);
+  return status === 0 ? result.stdout.trim() : result.stderr.trim();
+}
+
+function clientAtGzipSize(loader: string, targetGzip: number, rawSize: number) {
+  const bytes = Buffer.alloc(110_000);
+  let state = 12345;
+  for (let index = 0; index < bytes.length; index += 1) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    bytes[index] = state >>> 24;
+  }
+  const data = bytes.toString('base64');
+  const suffix = '";';
+  for (let padding = 0; padding < 64; padding += 1) {
+    const prefix = loader + ' '.repeat(padding) + '"';
+    const available = rawSize - prefix.length - suffix.length;
+    if (available < 0) continue;
+    let lo = 0;
+    let hi = Math.min(data.length, available);
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      const client = (prefix + data.slice(0, mid) + suffix).padEnd(rawSize);
+      const size = gzipSync(client, { level: 9 }).length;
+      if (size === targetGzip) return client;
+      if (size < targetGzip) lo = mid + 1;
+      else hi = mid - 1;
+    }
+  }
+  throw new Error(`无法生成 ${rawSize} raw、${targetGzip} gzip 字节的客户端产物`);
+}
+
+function writeBuildArtifacts(
+  cwd: string,
+  input: { readonly client: string; readonly indexRaw: number; readonly moduleRaw: readonly number[] },
+) {
+  put(cwd, 'package.json', '{"type":"module"}');
+  put(cwd, 'src/index.ts', pluginEntry);
+  put(cwd, 'dist/index.js', pluginEntry.padEnd(input.indexRaw));
+  put(cwd, 'dist/client.js', input.client);
+  for (const [index, size] of input.moduleRaw.entries()) {
+    put(cwd, `src/module-${index}.ts`, 'export {};');
+    put(cwd, `dist/module-${index}.js`, 'export {};'.padEnd(size));
+  }
 }
 
 test.describe('覆盖率报告命令', { platforms: ['node'], tags: ['standards'] }, () => {
@@ -80,6 +131,67 @@ test.describe('覆盖率报告命令', { platforms: ['node'], tags: ['standards'
       report([...partial, dist], 12, 12);
       report([dist], 10, 10);
       report([sample(ts, branches, 0), sample(js, [...branches].reverse(), 1)], 24, 24);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+test.describe('构建检查命令', { platforms: ['node'], tags: ['standards'] }, () => {
+  test('检查插件入口、浏览器加载器、产物对应关系和 gzip 预算', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'reach-build-'));
+    try {
+      const script = join(root, 'scripts/check-build.ts');
+      put(cwd, 'package.json', '{"type":"module"}');
+      put(cwd, 'src/index.ts', pluginEntry);
+      put(cwd, 'dist/index.js', pluginEntry.padEnd(20_000));
+      put(cwd, 'dist/client.js', clientAtGzipSize(moduleLoader, 40_000, 150_000));
+      expect(runCli(cwd, script, 0)).toBe('check-build: passed');
+      put(cwd, 'dist/client.js', clientAtGzipSize(moduleLoader, 100_001, 150_000));
+      expect(runCli(cwd, script, 1)).toContain('dist/client.js gzip is 100001 bytes, above the 100000-byte client budget');
+      put(cwd, 'dist/client.js', 'console.log(1)');
+      const browser = runCli(cwd, script, 1);
+      expect(browser).toContain('client.js 没有调到 window.__ModuleLoader__.load');
+      expect(browser).toContain('client.js 没有执行 .load(...)');
+      put(cwd, 'dist/client.js', moduleLoader);
+      put(cwd, 'dist/stale.js', 'export {};');
+      expect(runCli(cwd, script, 1)).toBe('check-build failed:\ndist/stale.js 没有对应 src 源码');
+      put(cwd, 'src/missing.ts', 'export {};');
+      expect(runCli(cwd, script, 1)).toContain('src/missing.ts 缺少对应 dist 产物');
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test('客户端 gzip、单模块 raw 和总 raw 预算分别独立拦截', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'reach-budget-'));
+    try {
+      const script = join(root, 'scripts/check-build.ts');
+      const unitRaw = 200_000;
+      const eightModules = Array.from({ length: 8 }, () => unitRaw);
+      const clientAtBudget = clientAtGzipSize(moduleLoader, 100_000, 200_000);
+      const clientGzipOver = clientAtGzipSize(moduleLoader, 100_001, 200_000);
+      const clientModuleAtBudget = clientAtGzipSize(moduleLoader, 100_000, 250_000);
+      const clientModuleOver = clientAtGzipSize(moduleLoader, 100_000, 250_001);
+      writeBuildArtifacts(cwd, { client: clientAtBudget, indexRaw: unitRaw, moduleRaw: eightModules });
+      expect(runCli(cwd, script, 0)).toBe('check-build: passed');
+      writeBuildArtifacts(cwd, { client: clientGzipOver, indexRaw: unitRaw, moduleRaw: eightModules });
+      expect(runCli(cwd, script, 1)).toBe('check-build failed:\ndist/client.js gzip is 100001 bytes, above the 100000-byte client budget');
+      const moduleAtBudget = [unitRaw - 50_000, ...eightModules.slice(1)];
+      writeBuildArtifacts(cwd, { client: clientModuleAtBudget, indexRaw: unitRaw, moduleRaw: moduleAtBudget });
+      expect(runCli(cwd, script, 0)).toBe('check-build: passed');
+      const moduleOverBudget = [unitRaw - 50_001, ...eightModules.slice(1)];
+      writeBuildArtifacts(cwd, { client: clientModuleOver, indexRaw: unitRaw, moduleRaw: moduleOverBudget });
+      expect(runCli(cwd, script, 1)).toBe('check-build failed:\ndist/client.js is 250001 bytes, above the 250000-byte module budget');
+      const moduleFileOver = [...eightModules];
+      moduleFileOver[0] = 250_001;
+      moduleFileOver[7] = 149_999;
+      writeBuildArtifacts(cwd, { client: clientAtBudget, indexRaw: unitRaw, moduleRaw: moduleFileOver });
+      expect(runCli(cwd, script, 1)).toBe('check-build failed:\ndist/module-0.js is 250001 bytes, above the 250000-byte module budget');
+      const totalOver = [...eightModules];
+      totalOver[0] = 200_001;
+      writeBuildArtifacts(cwd, { client: clientAtBudget, indexRaw: unitRaw, moduleRaw: totalOver });
+      expect(runCli(cwd, script, 1)).toBe('check-build failed:\ndist total is 2000001 bytes, above the 2000000-byte output budget');
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }

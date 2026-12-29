@@ -8,6 +8,10 @@ const RESPONSE = {
   answer: 'Current reference',
   results: [{ url: 'https://example.com/reference', title: 'Reference', content: 'The authoritative reference text.' }],
 };
+const EARLIER_RESPONSE = {
+  answer: 'Earlier reference',
+  results: [{ url: 'https://example.com/earlier', title: 'Earlier Reference', content: 'Earlier success arrived after later failure.' }],
+};
 const TAVILY_CONFIG = {
   httpEnabled: false,
   anysearchEnabled: false,
@@ -189,4 +193,101 @@ test.describe('Key 休息期公开行为', { platforms: ['node'], tags: ['keyrin
       );
     });
   });
+
+  for (const failureStatus of [401, 429] as const) {
+    test(`HTTP ${failureStatus} 后发冷却不被先前请求的迟到成功清除，后续搜索继续使用健康 Key`, async () => {
+      const cooledKey = 'tvly-delayed-success-one';
+      const healthyKey = 'tvly-delayed-success-two';
+      const earlierQuery = 'delayed earlier request alpha';
+      const laterQuery = 'cooldown recording request beta';
+      const followUpQuery = 'follow up after delayed success gamma';
+      const originalNow = Date.now;
+      const fixedNow = 1_700_000_000_000;
+      Date.now = () => fixedNow;
+      try {
+        await withSlots([cooledKey, healthyKey], async () => {
+          await withPublicToolRuntime(
+            {
+              pluginConfig: TAVILY_CONFIG,
+              fixtures: [
+                { url: SEARCH_URL, method: 'POST', bodyIncludes: earlierQuery, body: EARLIER_RESPONSE },
+                {
+                  url: SEARCH_URL,
+                  method: 'POST',
+                  bodyIncludes: laterQuery,
+                  status: failureStatus,
+                  maxUses: 1,
+                  body: { error: failureStatus === 401 ? 'unauthorized' : 'rate limit exceeded' },
+                },
+                { url: SEARCH_URL, method: 'POST', body: RESPONSE },
+              ],
+            },
+            async ({ execute, requests, runtime }) => {
+              const runtimeFetch = globalThis.fetch;
+              const earlierResponseReady = Promise.withResolvers<void>();
+              const releaseEarlier = Promise.withResolvers<void>();
+              const pendingSearches: Promise<string>[] = [];
+              let fetchCount = 0;
+              globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+                const callNumber = ++fetchCount;
+                const response = await runtimeFetch(input, init);
+                if (callNumber === 1) {
+                  earlierResponseReady.resolve();
+                  await releaseEarlier.promise;
+                }
+                return response;
+              }) as typeof fetch;
+              try {
+                const earlierSearch = execute('web_search', { queries: [earlierQuery] });
+                pendingSearches.push(earlierSearch);
+                await Promise.race([earlierResponseReady.promise, earlierSearch.then(() => assert.fail('较早的搜索在释放响应前已完成'))]);
+                expect(requests.map((call) => call.headers.get('authorization'))).toEqual(['Bearer ' + cooledKey]);
+
+                const laterSearch = execute('web_search', { queries: [laterQuery] });
+                pendingSearches.push(laterSearch);
+                const laterResult = await laterSearch;
+                expect(laterResult).toContain('authoritative reference text');
+                expect(requests.map((call) => call.headers.get('authorization'))).toEqual([
+                  'Bearer ' + cooledKey,
+                  'Bearer ' + cooledKey,
+                  'Bearer ' + healthyKey,
+                ]);
+
+                releaseEarlier.resolve();
+                const earlierResult = await earlierSearch;
+                expect(earlierResult).toContain('Earlier Reference');
+
+                const followUp = await execute('web_search', { queries: [followUpQuery] });
+                expect(followUp).toContain('authoritative reference text');
+                expect(requests.map((call) => call.headers.get('authorization'))).toEqual([
+                  'Bearer ' + cooledKey,
+                  'Bearer ' + cooledKey,
+                  'Bearer ' + healthyKey,
+                  'Bearer ' + healthyKey,
+                ]);
+                assert.equal(fetchCount, 4);
+                assert.equal(runtime.outbound.length, 4);
+                for (const call of requests) {
+                  assert.equal(call.url, SEARCH_URL);
+                  assert.equal(call.method, 'POST');
+                  assert.equal(call.body.includes(cooledKey), false);
+                  assert.equal(call.body.includes(healthyKey), false);
+                }
+                for (const record of runtime.outbound) {
+                  assert.equal(record.target, SEARCH_URL);
+                  assert.equal(record.matched, true);
+                }
+              } finally {
+                releaseEarlier.resolve();
+                globalThis.fetch = runtimeFetch;
+                await Promise.allSettled(pendingSearches);
+              }
+            },
+          );
+        });
+      } finally {
+        Date.now = originalNow;
+      }
+    });
+  }
 });

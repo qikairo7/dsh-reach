@@ -5,7 +5,7 @@ import { applyWebSearchTool } from '@deepseek-ai/dsh-tool-web';
 import { ToolsService } from '@deepseek-ai/dsh-tools';
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import { expect, test } from 'e2e';
-import { apply as reach } from '../src/index.ts';
+import { apply, Config, inject, name } from '../src/index.ts';
 import type { FixtureRule } from './agent-eval/types.ts';
 import { startNetworkFixtureServer, type NetworkFixtureServer } from './agent-eval/network.ts';
 import { withPublicToolRuntime } from './support/plugin-tool-runtime.ts';
@@ -122,7 +122,7 @@ async function withStructuredSearchHost(
     await root.plugin(ToolsService);
     root.tools.setRoot(new NativeToolRegistry());
     await root.plugin(WebRuntime as never, { searchProvider: 'auto', fetchProvider: 'auto' } as never);
-    await root.plugin(reach as never, pluginConfig as never);
+    await root.plugin({ name, Config, inject, apply } as never, pluginConfig as never);
     applyWebSearchTool(root, 10, 10, 4000, 30000, () => false);
     await root.serial('agent/created' as never, { agent } as never);
     const outcome = await root.tools.execute({

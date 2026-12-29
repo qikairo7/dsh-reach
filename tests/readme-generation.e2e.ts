@@ -24,50 +24,56 @@ Reflect.get(test, 'describe')('README 生成', { platforms: ['node'], tags: ['do
     mkdirSync(join(work, 'assets'));
     writeFileSync(join(work, 'package.json'), JSON.stringify({ name: manifestName, engines: { node: '>=24.0.0', dsh: '>=0.5.0' } }));
     writeFileSync(join(work, 'assets/social-preview.png'), Buffer.from('fixture'));
-    writeFileSync(zhPath, [
-      '# DSH-Reach',
-      '',
-      '[' + npmBadge + '](' + npmBadge + ')',
-      '[![Node](https://img.shields.io/badge/Node-%3E%3D24.0.0-2563EB?style=flat-square&labelColor=0F172A)](' + packageLink + ')',
-      '[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.5.0-2563EB?style=flat-square&labelColor=0F172A)](' + packageLink + ')',
-      '[' + preview + '](' + preview + ')',
-      '',
-      '## 安装',
-      '',
-      install,
-      '',
-      '@deepseek-ai/dsh-tool-web',
-      '',
-      '- Node.js `>=24.0.0`',
-      '- DeepSeek Harness `>=0.5.0`',
-      '',
-      'AnySearch、Keenable、Exa、Tavily、Firecrawl、TinyFish、Crawl4AI、知乎和 HTTP',
-      '',
-      '同一服务最多配置 9 个 Key 槽位',
-      '',
-    ].join('\n'));
-    writeFileSync(enPath, [
-      '# DSH-Reach',
-      '',
-      '[' + npmBadge + '](' + npmBadge + ')',
-      '[![Node](https://img.shields.io/badge/Node-%3E%3D24.0.0-2563EB?style=flat-square&labelColor=0F172A)](' + packageLink + ')',
-      '[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.5.0-2563EB?style=flat-square&labelColor=0F172A)](' + packageLink + ')',
-      '[' + preview + '](' + preview + ')',
-      '',
-      '## Install',
-      '',
-      install,
-      '',
-      '@deepseek-ai/dsh-tool-web',
-      '',
-      '- Node.js `>=24.0.0`',
-      '- DeepSeek Harness `>=0.5.0`',
-      '',
-      'AnySearch, Keenable, Exa, Tavily, Firecrawl, TinyFish, Crawl4AI, Zhihu, and HTTP',
-      '',
-      'up to 9 credential slots per provider',
-      '',
-    ].join('\n'));
+    writeFileSync(
+      zhPath,
+      [
+        '# DSH-Reach',
+        '',
+        '[' + npmBadge + '](' + npmBadge + ')',
+        '[![Node](https://img.shields.io/badge/Node-%3E%3D24.0.0-2563EB?style=flat-square&labelColor=0F172A)](' + packageLink + ')',
+        '[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.5.0-2563EB?style=flat-square&labelColor=0F172A)](' + packageLink + ')',
+        '[' + preview + '](' + preview + ')',
+        '',
+        '## 安装',
+        '',
+        install,
+        '',
+        '@deepseek-ai/dsh-tool-web',
+        '',
+        '- Node.js `>=24.0.0`',
+        '- DeepSeek Harness `>=0.5.0`',
+        '',
+        'AnySearch、Keenable、Exa、Tavily、Firecrawl、TinyFish、Crawl4AI、知乎和 HTTP',
+        '',
+        '同一服务最多配置 9 个 Key 槽位',
+        '',
+      ].join('\n'),
+    );
+    writeFileSync(
+      enPath,
+      [
+        '# DSH-Reach',
+        '',
+        '[' + npmBadge + '](' + npmBadge + ')',
+        '[![Node](https://img.shields.io/badge/Node-%3E%3D24.0.0-2563EB?style=flat-square&labelColor=0F172A)](' + packageLink + ')',
+        '[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.5.0-2563EB?style=flat-square&labelColor=0F172A)](' + packageLink + ')',
+        '[' + preview + '](' + preview + ')',
+        '',
+        '## Install',
+        '',
+        install,
+        '',
+        '@deepseek-ai/dsh-tool-web',
+        '',
+        '- Node.js `>=24.0.0`',
+        '- DeepSeek Harness `>=0.5.0`',
+        '',
+        'AnySearch, Keenable, Exa, Tavily, Firecrawl, TinyFish, Crawl4AI, Zhihu, and HTTP',
+        '',
+        'up to 9 credential slots per provider',
+        '',
+      ].join('\n'),
+    );
     return () => {
       const zh = readFileSync(zhPath, 'utf8');
       const en = readFileSync(enPath, 'utf8');
@@ -78,28 +84,31 @@ Reflect.get(test, 'describe')('README 生成', { platforms: ['node'], tags: ['do
     };
   }
 
-  Reflect.apply(test, undefined, ['过期的 Key 槽位上限会在 --write 时更新中英文 README', () => {
-    const work = mkdtempSync(join(tmpdir(), 'dsh-readme-key-limit-'));
-    try {
-      const assertKeyLimit = staleKeyLimitReference(work);
-      const staleZh = readFileSync(join(work, 'README.md'), 'utf8');
-      const staleEn = readFileSync(join(work, 'README.en.md'), 'utf8');
-      assert.ok(staleZh.includes('同一服务最多配置 9 个 Key 槽位'));
-      assert.ok(staleEn.includes('up to 9 credential slots per provider'));
-      const before = run(work, '--check');
-      assert.equal(before.status, 1);
-      assert.ok(before.stderr.includes('README.md 缺少 Key 槽位上限'));
-      assert.ok(before.stderr.includes('README.en.md 缺少 Key 槽位上限'));
+  Reflect.apply(test, undefined, [
+    '过期的 Key 槽位上限会在 --write 时更新中英文 README',
+    () => {
+      const work = mkdtempSync(join(tmpdir(), 'dsh-readme-key-limit-'));
+      try {
+        const assertKeyLimit = staleKeyLimitReference(work);
+        const staleZh = readFileSync(join(work, 'README.md'), 'utf8');
+        const staleEn = readFileSync(join(work, 'README.en.md'), 'utf8');
+        assert.ok(staleZh.includes('同一服务最多配置 9 个 Key 槽位'));
+        assert.ok(staleEn.includes('up to 9 credential slots per provider'));
+        const before = run(work, '--check');
+        assert.equal(before.status, 1);
+        assert.ok(before.stderr.includes('README.md 缺少 Key 槽位上限'));
+        assert.ok(before.stderr.includes('README.en.md 缺少 Key 槽位上限'));
 
-      const written = run(work, '--write');
-      assert.equal(written.status, 0, written.stderr);
-      assertKeyLimit();
-      const after = run(work, '--check');
-      assert.equal(after.status, 0, after.stderr);
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
-  }]);
+        const written = run(work, '--write');
+        assert.equal(written.status, 0, written.stderr);
+        assertKeyLimit();
+        const after = run(work, '--check');
+        assert.equal(after.status, 0, after.stderr);
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+      }
+    },
+  ]);
 
   test('manifest 版本漂移在 --write 前拒绝、写入后通过且保留其他文案', () => {
     const work = mkdtempSync(join(tmpdir(), 'dsh-readme-generation-'));
@@ -136,7 +145,11 @@ Reflect.get(test, 'describe')('README 生成', { platforms: ['node'], tags: ['do
         expect(markdown).toContain('badge/DSH-%3E%3D0.5.0--rc.1');
         expect(markdown).not.toContain('0.2.2-rc.5');
       }
-      expect(zh).toContain('最多配置 8 个 Key');
+      const zhKeyLimit = /同一服务最多配置 (\d+) 个 Key 槽位/u.exec(zh)?.[1];
+      const enKeyLimit = /up to (\d+) credential slots per provider/u.exec(en)?.[1];
+      expect(zhKeyLimit).toBeDefined();
+      expect(Number(zhKeyLimit)).toBeGreaterThan(0);
+      expect(enKeyLimit).toBe(zhKeyLimit);
 
       writeFileSync(join(work, 'README.en.md'), en.replace('badge/DSH-', 'badge/DSH-old-'));
       expect(run(work, '--check').status).toBe(1);

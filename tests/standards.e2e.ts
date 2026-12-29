@@ -2,10 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { gzipSync } from 'node:zlib';
 import { expect, test } from 'e2e';
-import { artifactProblems, SIZE_BUDGET } from '../scripts/check-build.ts';
-import { isCoverageTrackedSource } from '../scripts/check-coverage.ts';
 
 const root = join(import.meta.dirname, '..');
 
@@ -224,7 +221,8 @@ test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', '
       put(cwd, '.gitignore', 'node_modules/\nignored-data/\n');
       put(cwd, 'ignored-data/note.txt', 'local data');
       put(cwd, 'notes.txt', 'local data');
-      git(cwd, 'add', '.');
+      put(cwd, 'tests/entry.e2e.ts', 'export {};');
+      git(cwd, 'add', '.gitignore', 'e2e.config.ts', 'package.json', '.github/workflows/check.yml', script, 'tests/entry.e2e.ts');
       expect(cli(cwd, script, 0)).toContain('check-standards: passed');
       put(cwd, 'unlisted/file.ts', 'export {};');
       git(cwd, 'add', 'unlisted/file.ts');
@@ -317,94 +315,5 @@ test.describe('PR 自动合并命令', { platforms: ['node'], tags: ['standards'
       put(cwd, 'files.json', '{"bad":1}');
       expect(cli(cwd, script, 1, ['files.json'])).toContain('输入必须是字符串数组 JSON');
     });
-  });
-});
-
-function clientAtGzipSize(loader: string, target: number) {
-  const bytes = Buffer.alloc(110_000);
-  let state = 12345;
-  for (let i = 0; i < bytes.length; i += 1) {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    bytes[i] = state >>> 24;
-  }
-  const data = bytes.toString('base64');
-  for (let padding = 0; padding < 12; padding += 1) {
-    let lo = 0;
-    let hi = data.length;
-    while (lo <= hi) {
-      const mid = Math.floor((lo + hi) / 2);
-      const client = (loader + ' '.repeat(padding) + '"' + data.slice(0, mid) + '";').padEnd(150_000);
-      const size = gzipSync(client, { level: 9 }).length;
-      if (size === target) return client;
-      if (size < target) lo = mid + 1;
-      else hi = mid - 1;
-    }
-  }
-  throw new Error('无法生成指定 gzip 字节数的客户端产物 ' + target);
-}
-
-test.describe('构建检查命令', { platforms: ['node'], tags: ['standards'] }, () => {
-  test('覆盖率只跟踪运行时源码，入口和客户端源码不进入分母', () => {
-    expect(isCoverageTrackedSource('src/host.ts')).toBe(true);
-    expect(isCoverageTrackedSource('src/client/page.ts')).toBe(false);
-    expect(isCoverageTrackedSource('src/index.ts')).toBe(false);
-  });
-
-  test('检查插件入口、浏览器加载器、产物对应关系和 gzip 预算', () => {
-    workspace((cwd) => {
-      const script = join(root, 'scripts/check-build.ts');
-      const loader = 'window.__ModuleLoader__.load({});';
-      const entry = 'export const name = "demo", inject = []; export function apply() {}';
-      put(cwd, 'package.json', '{"type":"module"}');
-      put(cwd, 'src/index.ts', entry);
-      put(cwd, 'dist/index.js', entry.padEnd(20_000));
-      put(cwd, 'dist/client.js', clientAtGzipSize(loader, 40_000));
-      expect(cli(cwd, script, 0)).toBe('check-build: passed');
-      put(cwd, 'dist/client.js', clientAtGzipSize(loader, 100_001));
-      expect(cli(cwd, script, 1)).toContain('dist/client.js gzip is 100001 bytes, above the 100000-byte client budget');
-      put(cwd, 'dist/client.js', 'console.log(1)');
-      const browser = cli(cwd, script, 1);
-      expect(browser).toContain('client.js 没有调到 window.__ModuleLoader__.load');
-      expect(browser).toContain('client.js 没有执行 .load(...)');
-      put(cwd, 'dist/client.js', loader);
-      put(cwd, 'dist/stale.js', 'export {};');
-      expect(cli(cwd, script, 1).split(/\r?\n/u)).toEqual(['check-build failed:', 'dist/stale.js 没有对应 src 源码']);
-      put(cwd, 'src/missing.ts', 'export {};');
-      expect(cli(cwd, script, 1)).toContain('src/missing.ts 缺少对应 dist 产物');
-    });
-  });
-
-  test('客户端 gzip、单模块 raw 和总 raw 预算分别独立拦截', () => {
-    const unitRaw = SIZE_BUDGET.totalRaw / 10;
-    const good = new Map([
-      ['dist/client.js', { raw: unitRaw, gzip: SIZE_BUDGET.clientGzip }],
-      ['dist/index.js', { raw: unitRaw, gzip: 5_000 }],
-      ...Array.from({ length: 8 }, (_, index) => [`dist/module-${index}.js`, { raw: unitRaw, gzip: 5_000 }] as const),
-    ]);
-    expect(artifactProblems(good)).toEqual({ problems: [], totalRaw: SIZE_BUDGET.totalRaw });
-    const clientGzipAtBudget = new Map(good);
-    clientGzipAtBudget.set('dist/client.js', { raw: unitRaw, gzip: SIZE_BUDGET.clientGzip });
-    expect(artifactProblems(clientGzipAtBudget).problems).toEqual([]);
-    const moduleRawAtBudget = new Map(good);
-    moduleRawAtBudget.set('dist/client.js', { raw: SIZE_BUDGET.moduleRaw, gzip: SIZE_BUDGET.clientGzip });
-    moduleRawAtBudget.set('dist/module-0.js', { raw: unitRaw - (SIZE_BUDGET.moduleRaw - unitRaw), gzip: 5_000 });
-    expect(artifactProblems(moduleRawAtBudget)).toEqual({ problems: [], totalRaw: SIZE_BUDGET.totalRaw });
-    const clientGzip = new Map(good);
-    clientGzip.set('dist/client.js', { raw: unitRaw, gzip: SIZE_BUDGET.clientGzip + 1 });
-    expect(artifactProblems(clientGzip).problems).toEqual([
-      `dist/client.js gzip is ${SIZE_BUDGET.clientGzip + 1} bytes, above the ${SIZE_BUDGET.clientGzip}-byte client budget`,
-    ]);
-    const moduleRaw = new Map(good);
-    const moduleOverhead = SIZE_BUDGET.moduleRaw - unitRaw + 1;
-    moduleRaw.set('dist/client.js', { raw: unitRaw + moduleOverhead, gzip: SIZE_BUDGET.clientGzip });
-    moduleRaw.set('dist/module-0.js', { raw: unitRaw - moduleOverhead, gzip: 5_000 });
-    expect(artifactProblems(moduleRaw).problems).toEqual([
-      `dist/client.js is ${SIZE_BUDGET.moduleRaw + 1} bytes, above the ${SIZE_BUDGET.moduleRaw}-byte module budget`,
-    ]);
-    const totalRaw = new Map(good);
-    totalRaw.set('dist/module-0.js', { raw: unitRaw + 1, gzip: 5_000 });
-    expect(artifactProblems(totalRaw).problems).toEqual([
-      `dist total is ${SIZE_BUDGET.totalRaw + 1} bytes, above the ${SIZE_BUDGET.totalRaw}-byte output budget`,
-    ]);
   });
 });

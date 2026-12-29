@@ -5,20 +5,16 @@ import { Readable } from 'node:stream';
 import { expect, test } from 'e2e';
 import * as fc from 'fast-check';
 import { Context, ValidationError } from '@deepseek-ai/cordis';
-import WebRuntime from '@deepseek-ai/dsh-web';
-import { applyWebFetchTool, applyWebSearchTool } from '@deepseek-ai/dsh-tool-web';
-import { apply, name } from '../src/index.ts';
-import { startNetworkFixtureServer, type NetworkFixtureServer } from './agent-eval/network.ts';
-import type { FixtureRule } from './agent-eval/types.ts';
+import { apply, Config, inject, name } from '../src/index.ts';
 
-const plugin = { name, apply };
+const plugin = { name, Config, inject, apply };
 
 interface RegisteredProvider {
   readonly id: string;
   available?(): boolean;
 }
 
-async function createConfigHost() {
+async function createConfigHost(resolveCredential: () => Promise<undefined> = async () => undefined) {
   const root = new Context();
   const search: RegisteredProvider[] = [];
   const fetch: RegisteredProvider[] = [];
@@ -27,7 +23,7 @@ async function createConfigHost() {
       name: 'config-loading-fixture',
       apply(ctx: unknown) {
         const provide = (ctx as { provide(name: string, value: unknown): void }).provide.bind(ctx);
-        provide('credentials', { resolve: async () => undefined });
+        provide('credentials', { resolve: resolveCredential });
         provide('web', {
           config: { searchProvider: { get: () => undefined }, fetchProvider: { get: () => undefined } },
           registerSearchProvider(provider: RegisteredProvider) {
@@ -466,39 +462,23 @@ test.describe('实际出网与凭据边界', { platforms: ['node'], tags: ['smok
 });
 
 test.describe('官方端点与凭据防泄露护栏', { platforms: ['node'], tags: ['safety'] }, () => {
-  test('插件 apply 在凭据服务故障时依然完成全部 provider 注册（大门不被锁死）', { tags: ['smoke'] }, () => {
-    const search: string[] = [];
-    const fetchP: string[] = [];
-    const warnings: string[] = [];
-    const ctx = {
-      credentials: {
-        async resolve() {
-          throw new Error('credentials service down');
-        },
-      },
-      get(name: string) {
-        if (name === 'profileContext') throw new Error('profile context unavailable');
-        return undefined;
-      },
-      logger() {
-        return { warn: (m: string) => warnings.push(m), debug: () => undefined };
-      },
-      web: {
-        registerSearchProvider(provider: { id: string }) {
-          search.push(provider.id);
-        },
-        registerFetchProvider(provider: { id: string }) {
-          fetchP.push(provider.id);
-        },
-      },
-      inject(_deps: string[], _cb: unknown) {},
-    };
-    const missingRef = 'DSH_REACH_TEST_MISSING_ENV_9F3C2A';
-    apply(ctx as never, { tavilyEnabled: true, tavilyApiKeyEnv: missingRef } as never);
-    expect(search.length).toBeGreaterThanOrEqual(8);
-    expect(search).toContain('auto');
-    expect(fetchP.length).toBeGreaterThanOrEqual(7);
-    expect(fetchP).toContain('auto');
+  test('真实宿主加载插件时不调用凭据解析器并完成全部 provider 注册', { tags: ['smoke'] }, async () => {
+    let resolverCalls = 0;
+    const host = await createConfigHost(async () => {
+      resolverCalls += 1;
+      throw new Error('credentials service down');
+    });
+    const fiber = host.root.plugin(plugin as never, { fastMaxFallbacks: 0, searchMode: 'fast' } as never);
+    try {
+      await fiber;
+      expect(resolverCalls).toBe(0);
+      expect(host.search.length).toBeGreaterThanOrEqual(8);
+      expect(host.search.map((provider) => provider.id)).toContain('auto');
+      expect(host.fetch.length).toBeGreaterThanOrEqual(7);
+      expect(host.fetch.map((provider) => provider.id)).toContain('auto');
+    } finally {
+      await fiber.dispose();
+    }
   });
 });
 

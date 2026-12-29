@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSync } from 'rolldown/utils';
@@ -161,17 +161,6 @@ export function sourceBoundaryProblems(file: string, source: string): string[] {
   return problems;
 }
 
-function walkFiles(dir: string, out: string[] = []): string[] {
-  if (!existsSync(dir)) return out;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name === '.git') continue;
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) walkFiles(full, out);
-    else out.push(full);
-  }
-  return out;
-}
-
 interface TestModuleBoundary {
   readonly problems: readonly string[];
   readonly localImports: readonly string[];
@@ -186,8 +175,7 @@ function testModuleBoundary(file: string, source: string): TestModuleBoundary {
     problems = [...problems, message];
   };
   for (const error of parsed.errors) report(`${file} 语法错误：${error.message}`);
-  const internalProjectModule = (value: string): string | undefined => {
-    const specifier = value.replaceAll('\\', '/');
+  const internalProjectModule = (specifier: string): string | undefined => {
     if (/(?:^|\/)src\//u.test(specifier) && !/(?:^|\/)src\/index(?:\.ts)?$/u.test(specifier)) return specifier;
     if (/(?:^|\/)scripts\//u.test(specifier)) return specifier;
     return undefined;
@@ -199,12 +187,13 @@ function testModuleBoundary(file: string, source: string): TestModuleBoundary {
     typeOnly = false,
   ) => {
     if (typeOnly) return;
-    if (/^(?:node:test(?:\/reporters)?|vitest|jest|@jest\/globals|mocha)$/u.test(specifier)) {
-      report(`${file} 测试必须由项目 E2E 入口执行：${specifier}`);
+    const normalized = specifier.replaceAll('\\', '/');
+    if (/^(?:node:test(?:\/reporters)?|vitest|jest|@jest\/globals|mocha)$/u.test(normalized)) {
+      report(`${file} 测试必须由项目 E2E 入口执行：${normalized}`);
     }
-    const internal = internalProjectModule(specifier);
+    const internal = internalProjectModule(normalized);
     if (internal !== undefined) report(`${file} 请通过宿主、来源或命令行验证行为，禁止直接导入内部模块：${internal}`);
-    const publicEntry = /(?:^|\/)src\/index(?:\.ts)?$/u.test(specifier.replaceAll('\\', '/'));
+    const publicEntry = /(?:^|\/)src\/index(?:\.ts)?$/u.test(normalized);
     if (publicEntry) {
       if (syntax !== 'static' || entries.length === 0) {
         pluginImportProblems.push(`${file} 插件入口测试仅允许显式命名导入`);
@@ -224,7 +213,7 @@ function testModuleBoundary(file: string, source: string): TestModuleBoundary {
         }
       }
     }
-    if (specifier.startsWith('.')) localImports.add(specifier);
+    if (normalized.startsWith('.')) localImports.add(normalized);
   };
   walkAst(parsed.program, (node) => {
     if (node.type === 'ImportDeclaration') {
@@ -468,7 +457,7 @@ export function standardsProblems(root: string = ROOT): string[] {
       problems.push(`仓库白名单外目录或文件仍存在：${name}`);
     }
   }
-  for (const file of trackedPaths.filter((item) => item.startsWith('src/') && item.endsWith('.ts') && existsSync(join(root, file)))) {
+  for (const file of trackedPaths.filter((item) => item.startsWith('src/') && item.endsWith('.ts') && existsSync(join(root, item)))) {
     problems.push(...sourceBoundaryProblems(file, readFileSync(join(root, file), 'utf8')));
   }
   problems.push(...testBoundaryProblems(root, files));

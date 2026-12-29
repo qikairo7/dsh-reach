@@ -6,11 +6,11 @@ import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import type { WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import WebRuntime from '@deepseek-ai/dsh-web';
 import { test } from 'e2e';
-import { apply, name } from '../src/index.ts';
+import { apply, Config, inject, name } from '../src/index.ts';
 
 type ProviderId = 'anysearch' | 'keenable';
 const query = 'examples reference';
-const plugin = { name, apply };
+const plugin = { name, Config, inject, apply };
 
 function searchResultOf(result: unknown): WebSearchResult {
   if (result === null || typeof result !== 'object') throw new Error('web_search returned no result');

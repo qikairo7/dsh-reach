@@ -93,13 +93,14 @@ test.describe('知乎共享配额与搜索凭据', { platforms: ['node'], tags: 
         searchProvider: 'zhihu',
         zhihuBaseURL: 'https://developer.zhihu.com///',
       });
+      state.now += 60_000;
       state.remaining = 50;
       zhihuBalance(await isolated.quota('zhihu'), 50);
       state.remaining = 100;
       zhihuBalance(await isolated.quota('zhihu'), 50);
       assert.partialDeepStrictEqual(await isolated.quota('zhihu'), { cached: true });
       assert.equal(state.probes.length, 6);
-      assert.deepEqual(state.probes.slice(5), Array(2).fill('/api/v1/quota fixture-period-a'));
+      assert.deepEqual(state.probes.slice(5), ['/api/v1/quota fixture-period-a']);
     });
   });
 
@@ -119,6 +120,21 @@ test.describe('知乎共享配额与搜索凭据', { platforms: ['node'], tags: 
       state.now += 1_000;
       assert.partialDeepStrictEqual(await host.quota('firecrawl', 1), { remaining: 100, cached: true });
       assert.equal(state.probes.length, 5);
+    });
+  });
+
+  test('公开余额响应在服务商超额上报用量时保持非负', async () => {
+    await withNetwork(async (state) => {
+      state.now = Date.UTC(2042, 0, 6, 4);
+      state.remaining = -20;
+      const host = await register(state, () => 'fixture-nonnegative', { searchProvider: 'tavily' });
+      fresh(await host.quota('tavily'), 0);
+      assert.deepEqual(state.probes, ['/usage fixture-nonnegative']);
+      state.now += 3_000;
+      const cached = await host.quota('tavily');
+      assert.partialDeepStrictEqual(cached, { remaining: 0, cached: true });
+      assert.deepEqual(state.probes, ['/usage fixture-nonnegative']);
+      assert.deepEqual(state.searches, []);
     });
   });
 });

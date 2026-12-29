@@ -93,6 +93,11 @@ test.describe('配额管理与实际搜索的请求顺序', { platforms: ['node'
         state.remaining = 7;
         fresh(await host.quota('tavily'), 7);
         await reply();
+        const outer = await host.quota('tavily');
+        assert.partialDeepStrictEqual(outer, { ok: true, remaining: 7 });
+        assert.equal(Reflect.get(outer, 'cached'), undefined);
+        assert.deepEqual(state.probes, ['/usage ' + key, '/usage ' + key]);
+        state.now += 3_000;
         assert.partialDeepStrictEqual(await host.quota('tavily'), { remaining: 7, cached: true });
         assert.deepEqual(state.probes, ['/usage ' + key, '/usage ' + key]);
       });

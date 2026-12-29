@@ -203,7 +203,16 @@ test.describe('PR 只读静态安全与回归证据', { platforms: ['node'], tag
 
       const truncatedCli = cliEvidence(fixture.root, fixture.baseTip, fixture.head, ['src/security.ts']);
       assert.equal(truncatedCli.status, 0, truncatedCli.stderr);
-      assert.ok((truncatedCli.report?.lines.length ?? 0) <= 200);
+      const truncatedReport: unknown = truncatedCli.report;
+      if (
+        truncatedReport === null ||
+        typeof truncatedReport !== 'object' ||
+        !('lines' in truncatedReport) ||
+        !Array.isArray(truncatedReport.lines)
+      ) {
+        throw new Error('CLI JSON 报告缺少 lines 数组');
+      }
+      assert.ok(truncatedReport.lines.length <= 200, 'CLI 证据输出超过行数上限');
 
       const invalidBase = cliEvidence(fixture.root, '--evil-option', fixture.head, ['src/search.ts']);
       assert.notEqual(invalidBase.status, 0);
