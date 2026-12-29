@@ -13,6 +13,7 @@ impl.Bind(ref.invariant("native_site_routing")) {
     verified_by = [
         impl.file("tests/web-guidance.e2e.ts", purpose = "Checks native prompt scope and optional skill registration.")
         impl.file("tests/host-search-routing.e2e.ts", purpose = "Checks site constraints and selection across configured search engines.")
+        impl.file("tests/cloud-site-guard.e2e.ts", purpose = "Checks explicit cloud selection, rejection before dispatch and unusable page responses.")
         impl.file("tests/x-site.e2e.ts", purpose = "Checks public post identity, disabled paths and failure isolation.")
         impl.file("tests/x-session.e2e.ts", purpose = "Runs sandboxed Chromium with synthetic credentials and intercepted requests.")
         impl.file("tests/github-lines.e2e.ts", purpose = "Checks line selection and incomplete source rejection.")

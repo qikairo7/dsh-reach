@@ -75,6 +75,9 @@
     },
     "invariant.native_site_routing": {
       "verifier_files": {
+        "tests/cloud-site-guard.e2e.ts": {
+          "content_hash": "078a2f675a1bab8cb61e3dd03dd045b172c1b86c3e3984cbee0b32c52971f2c9"
+        },
         "tests/github-lines.e2e.ts": {
           "content_hash": "2093334750ea8cd270aa9e86cfdd5e31b230f4f7e55b84f696831672b8d35ea4"
         },
