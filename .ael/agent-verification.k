@@ -60,6 +60,7 @@ ael.Invariant("model_tools_public_flows") {
 impl.Bind(ref.invariant("model_tools_public_flows")) {
     verified_by = [
         impl.file("tests/web-tools.e2e.ts", purpose = "Runs real DSH conversations for web_search and web_fetch and checks loopback refusal.")
+        impl.file("tests/web-preset.e2e.ts", purpose = "Checks direct and programmatic search, fetch and loopback refusal within one DSH session.")
     ]
     unverified = [
         impl.Gap { reason = "Live search providers and real account billing are not exercised in CI E2E." }

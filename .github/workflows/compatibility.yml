@@ -108,8 +108,9 @@ jobs:
             actual=$(dsh --version)
             printf 'Expected DSH %s, got %s\n' "$version" "$actual"
             test "$actual" = "$version"
-            node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts tests/web-tools.e2e.ts
-            printf '### %s · DSH `%s`\n\n- `dsh --version`: `%s`\n- `tests/settings.e2e.ts tests/web-tools.e2e.ts`: passed\n\n' \
+            node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts tests/web-tools.e2e.ts tests/web-preset.e2e.ts
+            DSH_E2E_PRESET=ptc node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/web-preset.e2e.ts
+            printf '### %s · DSH `%s`\n\n- `dsh --version`: `%s`\n- `standard`: settings, web tools and multi-call session passed\n- `ptc`: run_code multi-call session passed\n\n' \
               "$RUNNER_OS" "$version" "$actual" >> "$GITHUB_STEP_SUMMARY"
           done < "$RUNNER_TEMP/dsh-hosts.txt"
       - name: Record verification scope
