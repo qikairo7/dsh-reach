@@ -38,6 +38,11 @@ jobs:
       contents: read
       pull-requests: read
     steps:
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -76,13 +81,18 @@ jobs:
   auto-merge:
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr_number != '' && inputs.review_receipt != '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       actions: write
       checks: read
       contents: write
       pull-requests: write
     steps:
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -116,11 +126,6 @@ jobs:
           node scripts/green-zone.ts /tmp/pr-files.json "$(git rev-parse HEAD)" "$HEAD_SHA" > /tmp/decision.json
           jq -e '.eligible or (.redLinePaths | length > 0)' /tmp/decision.json >/dev/null
           echo "eligible=true" >> "$GITHUB_OUTPUT"
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-        with:
-          version: 12.31.0
-          runtime: node@24.24.0
-          install: false
       - name: Verify independent review on trusted main
         id: independent
         env:
@@ -148,7 +153,7 @@ jobs:
           HEAD_SHA: ${{ steps.classify.outputs.head_sha }}
         run: |
           set -euo pipefail
-          deadline=$(( $(date +%s) + 840 ))
+          deadline=$(( $(date +%s) + 1800 ))
           while true; do
             now=$(date +%s)
             if [ "$now" -gt "$deadline" ]; then
@@ -168,8 +173,12 @@ jobs:
                 exit 1
               fi
               merge_state=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.mergeable_state')
-              if [ "$merge_state" = "behind" ]; then
+              if [[ "$merge_state" == "behind" || "$merge_state" == "dirty" ]]; then
                 break
+              fi
+              if [ "$merge_state" != "clean" ]; then
+                sleep 15
+                continue
               fi
               echo "codeql_id=$cq_id" >> "$GITHUB_OUTPUT"
               echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -224,6 +233,11 @@ jobs:
       checks: read
       pull-requests: read
     steps:
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: main

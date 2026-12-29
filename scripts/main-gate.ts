@@ -134,6 +134,8 @@ if (mode === 'assess') {
       throw new Error('Invalid PR identity');
     const expected = revision(repo, Number(PR_NUMBER), sha, HEAD_SHA);
     const policy = classifyPullPaths(expected.paths, sha, HEAD_SHA);
+    if (expected.paths.some((path) => path.startsWith('.github/workflows/')))
+      throw new Error('Changed workflow definitions require explicit verification against the trusted baseline');
     const authorized = policy.eligible || (policy.redLinePaths.length > 0 && policy.e2e === 'full' && expected.roles.includes('security'));
     const decision = verifyReceipt(readFileSync(0, 'utf8').trim(), process.env.REVIEW_PUBLIC_KEY ?? '', expected);
     console.log(JSON.stringify(verifyRunSources(repo, HEAD_SHA, expected.e2e === 'full')));

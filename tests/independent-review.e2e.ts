@@ -83,6 +83,7 @@ test('独立审查命令绑定双侧路径、版本、角色和证据，拒绝�
       { missing: ['caller'] },
       { evidence: [] },
       { evidence: ['ok'] },
+      { evidence: ['quota.ts:1 original', 'other.ts:999999 nonexistent'] },
       { evidence: ['quota.ts:1 old version only'] },
       { findings: ['regression'] },
     ]) {

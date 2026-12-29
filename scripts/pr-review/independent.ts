@@ -73,7 +73,18 @@ export interface Verdict {
   timestamp: number;
 }
 
-function complete(report: Assessment, role: string, paths: string[]) {
+function locations(expected: Revision) {
+  return expected.paths.map((path) => {
+    const patch = gitText('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', expected.mergeBase, expected.head, '--', path);
+    const spans = Array.from(patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gmu), ([, a, b, c, d]) => {
+      const size = Number(d ?? 1);
+      return size ? [Number(c), size] : [Number(a), Number(b ?? 1)];
+    });
+    return { path, spans };
+  });
+}
+
+function complete(report: Assessment, role: string, paths: ReturnType<typeof locations>) {
   return (
     report?.role === role &&
     report.status === 'PASS' &&
@@ -81,8 +92,13 @@ function complete(report: Assessment, role: string, paths: string[]) {
     Array.isArray(report.evidence) &&
     report.evidence.length > 0 &&
     report.evidence.every((item) => typeof item === 'string' && item.trim().length > 0) &&
-    paths.every((path) =>
-      report.evidence.some((item) => item.startsWith(path + ':') && /^[1-9][0-9]*\s+\S/u.test(item.slice(path.length + 1))),
+    paths.every(({ path, spans }) =>
+      report.evidence.some((item) => {
+        if (!item.startsWith(path + ':')) return false;
+        const match = /^([1-9][0-9]*)\s+\S/u.exec(item.slice(path.length + 1));
+        const line = Number(match?.[1]);
+        return spans.some(([start, size]) => line >= start && line < start + size);
+      }),
     )
   );
 }
@@ -101,15 +117,17 @@ export function verifyReceipt(encoded: string, publicKey: string, expected: Revi
   const result: Verdict = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
   if (
     !isDeepStrictEqual(result.revision, expected) ||
+    (result.prior !== null && !delta(revision(expected.repo, expected.pr, expected.base, assertSha(result.prior, 'prior')), expected)) ||
     !Number.isSafeInteger(result.timestamp) ||
     result.timestamp > Date.now() + 60000 ||
     Date.now() - result.timestamp > 86400000
   )
     throw new Error('STALE review');
+  const paths = locations(expected);
   if (
     !Array.isArray(result.reports) ||
     result.reports.length !== expected.roles.length ||
-    !expected.roles.every((role, i) => complete(result.reports[i], role, expected.paths))
+    !expected.roles.every((role, i) => complete(result.reports[i], role, paths))
   )
     throw new Error('INCOMPLETE or BLOCKED review');
   return result;
