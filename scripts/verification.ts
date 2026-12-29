@@ -3,7 +3,7 @@ import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const claims = new Map<string, [string, string]>([
-  ['compatibility', ['目标宿主与隔离设置页验收', '仅检查指定版本和运行平台']],
+  ['compatibility', ['Windows 两版宿主的设置页和网页工具验收', '仅覆盖指定预设和隔离网络响应']],
   ['diagnose', ['核对失败运行的提交、尝试次数和可比错误', '相同错误不能证明根因相同']],
   ['engine', ['安装指定版本审查引擎', '不代表审查通过']],
   ['cloud', ['Open Code Review 和独立会话审查', '只对本次提交和可见证据有效']],

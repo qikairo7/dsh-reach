@@ -32,7 +32,6 @@ jobs:
         with:
           version: 12.31.0
           runtime: node@24.24.0
-          cache: true
           install: false
       - name: Install dependencies
         id: install

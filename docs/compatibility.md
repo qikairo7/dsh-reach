@@ -30,7 +30,7 @@
 - `@deepseek-ai/dsh-tools`
 - `@deepseek-ai/dsh-web`
 
-在 Windows 隔离目录分别安装两个目标宿主并核对 CLI 版本。每个版本均通过打开设置、保存快速回退次数、关闭第二项搜索能力后刷新并检查其他服务三项验收。跨平台结果以对应提交的 [兼容性工作流](../.github/workflows/compatibility.yml) 为准。设置页验收不覆盖所有供应商或真实计费场景。
+在 Windows 隔离目录分别安装两个目标宿主并核对 CLI 版本。每个版本均通过打开设置、保存快速回退次数、关闭第二项搜索能力后刷新并检查其他服务三项验收。双版本兼容性验收仅在 Windows 运行，结果以对应提交的 [兼容性工作流](../.github/workflows/compatibility.yml) 为准。设置页验收不覆盖所有供应商或真实计费场景。
 
 ## 会话工具调用
 

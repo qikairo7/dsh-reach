@@ -21,8 +21,8 @@ concurrency:
 
 jobs:
   agent-e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -57,11 +57,12 @@ jobs:
           HAS_ALL_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'all-tests') }}
         run: |
           set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP")
           plan=full
           if [ "$EVENT_NAME" = pull_request ] && [ "$HAS_ALL_TESTS" != true ]; then
-            git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" | jq -Rs 'split("\u0000") | map(select(length > 0))' > "$RUNNER_TEMP/files.json"
-            git show "$BASE_SHA:scripts/green-zone.ts" > "$RUNNER_TEMP/green-zone.ts"
-            plan=$(node "$RUNNER_TEMP/green-zone.ts" "$RUNNER_TEMP/files.json" "$BASE_SHA" "$HEAD_SHA" | jq -r '.e2e // "full"')
+            git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" | jq -Rs 'split("\u0000") | map(select(length > 0))' > "$temp/files.json"
+            git show "$BASE_SHA:scripts/green-zone.ts" > "$temp/green-zone.ts"
+            plan=$(node "$temp/green-zone.ts" "$temp/files.json" "$BASE_SHA" "$HEAD_SHA" | jq -br '.e2e // "full"')
           fi
           case "$plan" in
             logic) desktop=false ;;
@@ -74,32 +75,20 @@ jobs:
         if: steps.plan.outputs.needs_desktop == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ~/.cache/ms-playwright
+          path: ~/AppData/Local/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('node_modules/.pnpm/playwright-core@*/node_modules/playwright-core/browsers.json') }}
           restore-keys: |
             playwright-${{ runner.os }}-
       - name: Install headless browser and verify libraries
         id: browser
         if: steps.plan.outputs.needs_desktop == 'true'
-        shell: bash
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          if ! fc-list :lang=zh-cn family | grep -F 'Noto Sans CJK SC' >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends fontconfig fonts-noto-cjk
-          fi
-          fc-list :lang=zh-cn family | grep -F 'Noto Sans CJK SC'
-          fc-match -f '%{family}' 'Noto Sans CJK SC:lang=zh-cn' | grep -F 'Noto Sans CJK SC'
+          ./scripts/windows-font.ps1
+          Remove-Item Env:GH_TOKEN
           pnpm exec e2e-web install chromium
-          missing=$(node --input-type=module -e '
-            const mod = await import(new URL("./install.js", import.meta.resolve("@e2e-dev/web")).href);
-            const libs = await mod.missingBrowserLibraries("chromium", process.env, false);
-            console.log(JSON.stringify(libs));
-          ')
-          if [ "$missing" != "[]" ]; then
-            echo "Missing browser libraries detected: $missing"
-            pnpm exec e2e-web install chromium --with-deps
-          fi
       - name: Get DSH version for caching
         id: dshver
         if: steps.plan.outputs.needs_desktop == 'true'
@@ -122,19 +111,20 @@ jobs:
           set -euo pipefail
           version="${{ steps.dshver.outputs.version }}"
           mkdir -p "$HOME/.cache/dsh-cli"
-          if [ -x "$HOME/.cache/dsh-cli/bin/dsh" ] && [ "$(PATH="$HOME/.cache/dsh-cli/bin:$PATH" "$HOME/.cache/dsh-cli/bin/dsh" --version)" = "$version" ]; then
+          if [ -x "$HOME/.cache/dsh-cli/dsh" ] && [ "$(PATH="$HOME/.cache/dsh-cli:$PATH" "$HOME/.cache/dsh-cli/dsh" --version)" = "$version" ]; then
             echo "DSH $version restored from cache"
           else
             npm install -g --prefix "$HOME/.cache/dsh-cli" --no-audit --no-fund "@deepseek-ai/dsh@$version"
           fi
-          echo "$HOME/.cache/dsh-cli/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cache/dsh-cli/bin:$PATH"
+          cygpath -w "$HOME/.cache/dsh-cli" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cache/dsh-cli:$PATH"
           hash -r
           test "$(dsh --version)" = "$version"
           dsh plugin --help | grep -F -- '--profile'
           for command in add why update remove; do pnpm help "$command" >/dev/null; done
       - name: Run E2E with coverage gate
         id: e2e
+        shell: bash
         env:
           CI: 'true'
           GITHUB_EVENT_NAME: ${{ github.event_name }}
@@ -160,6 +150,7 @@ jobs:
         run: git rev-parse HEAD
       - name: Redact local run evidence
         id: sanitize
+        shell: bash
         if: always()
         run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network*.jsonl
       - name: Write E2E summary and coverage digest
