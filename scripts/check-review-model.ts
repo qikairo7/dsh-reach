@@ -14,7 +14,7 @@ for (const [label, implementation] of [
   const spec = await compile({ fileName, source, files: new Map([[policy, implementation]]) });
   assert.ok('notes' in spec && 'exportCounts' in spec);
   assert.deepEqual(spec.notes, []);
-  assert.deepEqual(spec.exportCounts, { called: 5, functions: 5, calledOnLiterals: 0, partlyChecked: 0 });
+  assert.deepEqual(spec.exportCounts, { called: 5, functions: 5, partlyCalled: 0, calledOnLiterals: 0, partlyChecked: 0 });
   const result = await check(spec);
   if (result.failure) throw new Error(result.failure.message);
   if (label === 'review') {

@@ -13,7 +13,7 @@
     "invariant.attempt_budget": {
       "verifier_files": {
         "scripts/check-tla.ts": {
-          "content_hash": "f82f74abffec13113c07f4e90e97e295ee56c37b87ad121dc529c5ec324feb16"
+          "content_hash": "88b3fb4fc848c1a788c31b87fb99a86bd79eee9cfeec5719d3b544a8951e635c"
         },
         "scripts/tla/attempts.tla.ts": {
           "content_hash": "7359e18e36989cde1cf6588774c46017aae4d8fc7c431b511ef685a61ec85d11"
@@ -39,7 +39,7 @@
     "invariant.credential_cooldown": {
       "verifier_files": {
         "scripts/check-tla.ts": {
-          "content_hash": "f82f74abffec13113c07f4e90e97e295ee56c37b87ad121dc529c5ec324feb16"
+          "content_hash": "88b3fb4fc848c1a788c31b87fb99a86bd79eee9cfeec5719d3b544a8951e635c"
         },
         "scripts/tla/keyRotation.tla.ts": {
           "content_hash": "68b6e5a420d64e98852d76240641852dd18254d622ae7057cbcf0c1ec55b3761"
@@ -79,7 +79,7 @@
     "invariant.quota_observation_order": {
       "verifier_files": {
         "scripts/check-tla.ts": {
-          "content_hash": "f82f74abffec13113c07f4e90e97e295ee56c37b87ad121dc529c5ec324feb16"
+          "content_hash": "88b3fb4fc848c1a788c31b87fb99a86bd79eee9cfeec5719d3b544a8951e635c"
         },
         "scripts/tla/quota.tla.ts": {
           "content_hash": "1c89c9b929374b879413b8bd349e1e3f569477ea9821c01e47e80482bdd69552"
@@ -98,7 +98,7 @@
     "invariant.release_never_leaves_half_published_lock": {
       "verifier_files": {
         "scripts/check-tla.ts": {
-          "content_hash": "f82f74abffec13113c07f4e90e97e295ee56c37b87ad121dc529c5ec324feb16"
+          "content_hash": "88b3fb4fc848c1a788c31b87fb99a86bd79eee9cfeec5719d3b544a8951e635c"
         },
         "scripts/tla/release.tla.ts": {
           "content_hash": "ccd2d04748e8a0dd92fa5760b2dae0fc336898db7e0fbd21bd7beca9d5f99988"
@@ -124,7 +124,7 @@
     "invariant.review_matches_revision": {
       "verifier_files": {
         "scripts/check-review-model.ts": {
-          "content_hash": "c848844e1f98caa7b8aa8327d9f77bcb3c63315c22d12601d51fd762a82a1f7b"
+          "content_hash": "81dd25fd533d522bfa3de14c911a9f7e7474b18dd20d56b57ca15faa61234bcf"
         },
         "scripts/tla/review.tla.ts": {
           "content_hash": "7ef82f869344f8167bb8b7d0aed2241f24c9d30ea3fa67dec49306619717c270"
@@ -162,7 +162,7 @@
     "invariant.turn_isolation": {
       "verifier_files": {
         "scripts/check-turn.ts": {
-          "content_hash": "242780d5a43d7fcd6ddb39723e776928d6cbc2c77da0ea03169d89f0ec2789a5"
+          "content_hash": "29d5f40721f532c649a6a218acf8546cd314981a3a41e0330bd6c60f0dc9892d"
         },
         "scripts/tla/turn.tla.ts": {
           "content_hash": "c21b9f0005db81a28216b1a840914b54531fce34dc16ce477d86e6718990805c"

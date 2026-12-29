@@ -91,7 +91,7 @@ async function verify<Policy>({ fileName, policy, functions, generated, distinct
     const spec = await compile({ fileName, source, files });
     assert.ok('notes' in spec && 'exportCounts' in spec, 'Missing TLA-ts compiler diagnostics');
     assert.deepEqual(spec.notes, [], 'TLA-ts reported incomplete translation');
-    assert.deepEqual(spec.exportCounts, { called: functions, functions, calledOnLiterals: 0, partlyChecked: 0 }, policy);
+    assert.deepEqual(spec.exportCounts, { called: functions, functions, partlyCalled: 0, calledOnLiterals: 0, partlyChecked: 0 }, policy);
     const invariants = [...spec.config.matchAll(/^INVARIANT (\w+)$/gmu)].map((match) => match[1]);
     assert.deepEqual(invariants.sort(), [...new Set(faults.map(([rule]) => rule))].sort());
     const result = await check(spec);

@@ -1,8 +1,24 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { experimental_decide } from 'ai';
-import { jevModel } from './config/jev.ts';
+import { jevModel, jevPreview } from './config/jev.ts';
 import { htmlReporter } from '@e2e-dev/html-reporter';
 import { web } from '@e2e-dev/web';
 import type { E2EConfig, TestFilter } from 'e2e';
+
+const localFile = new URL('./.env.e2e.local', import.meta.url);
+const local: NodeJS.ProcessEnv = process.env.CI !== 'true' && existsSync(localFile) ? parseEnv(readFileSync(localFile, 'utf8')) : {};
+
+function localAgents() {
+  const apiKey = process.env.MAGPIE_API_KEY?.trim();
+  const model = local.E2E_MAGPIE_MODEL;
+  if (!model || !apiKey) return {};
+  const port = Number(local.E2E_MAGPIE_PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid E2E_MAGPIE_PORT');
+  const magpie = createOpenAICompatible({ name: 'magpie', baseURL: `http://127.0.0.1:${port}/v1`, apiKey });
+  return { default: { model: magpie.chatModel(model) } };
+}
 
 function decisionFilters(): TestFilter[] {
   const apiKey = process.env.TYPESAFE_AI_API_KEY?.trim();
@@ -46,7 +62,7 @@ function decisionFilters(): TestFilter[] {
             ]),
           );
           const { answers, response } = await experimental_decide({
-            model: jevModel,
+            model: local.E2E_JEV_MODEL === jevPreview.modelId ? jevPreview : jevModel,
             state,
             questions,
             maxRetries: 0,
@@ -90,6 +106,7 @@ export default {
     },
     desktopTarget,
   ],
+  agents: localAgents(),
   filters: decisionFilters(),
   cache: {
     dir: '.e2e/cache',
