@@ -10,7 +10,8 @@ export function coverageChildEnv(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 }
 
 export async function finalizeCoverage(covDir: string, clientCovDir: string, enforceCoverageGate: boolean): Promise<string[]> {
-  const result = await collectCoverageSummary(process.cwd(), covDir, [clientCovDir]);
+  const snapshot = process.env.DSH_E2E_CI_PART === '1' ? '.e2e/coverage-part.json' : undefined;
+  const result = await collectCoverageSummary(process.cwd(), covDir, [clientCovDir], snapshot);
   writeCoverageReports(covDir, result);
   console.log('Coverage samples: ' + result.filesFound);
   return enforceCoverageGate ? coverageThresholdProblems(result.summary, result.total, result.allSummary) : [];

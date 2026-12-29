@@ -8,6 +8,7 @@ export type MergedReport = {
     durationMs?: number;
     startedAt?: string;
     finishedAt?: string;
+    usage?: Record<string, number>;
     serialGroups?: Array<Record<string, unknown>>;
     errors?: Array<unknown>;
     summary?: {
@@ -76,13 +77,21 @@ export function printMergedSummary(runDir: string): void {
   );
 }
 
-export async function combineLogicAndRender(runDir: string, logicDir: string, includeLogic: boolean, junitEnabled: boolean): Promise<void> {
+export async function combineLogicAndRender(
+  runDir: string,
+  logic: string | readonly string[],
+  includeLogic: boolean,
+  junitEnabled: boolean,
+): Promise<void> {
   const reportPath = join(runDir, 'report.json');
   if (!existsSync(reportPath)) return;
   const document = JSON.parse(readFileSync(reportPath, 'utf8')) as Record<string, unknown> & {
     run: NonNullable<MergedReport['run']>;
   };
-  if (includeLogic && existsSync(join(logicDir, 'report.json'))) {
+  const directories = typeof logic === 'string' ? [logic] : logic;
+  for (const [index, logicDir] of directories.entries()) {
+    if (!includeLogic || !existsSync(join(logicDir, 'report.json'))) continue;
+    const folder = typeof logic === 'string' ? 'logic' : 'logic-' + (index + 1);
     const logicDocument = JSON.parse(readFileSync(join(logicDir, 'report.json'), 'utf8')) as {
       run: NonNullable<MergedReport['run']>;
     };
@@ -95,7 +104,7 @@ export async function combineLogicAndRender(runDir: string, logicDir: string, in
               ...row,
               artifacts: (row.artifacts ?? []).map((artifact) => ({
                 ...artifact,
-                ...(artifact.path === undefined ? {} : { path: `logic/${artifact.path}` }),
+                ...(artifact.path === undefined ? {} : { path: `${folder}/${artifact.path}` }),
               })),
             };
           })
@@ -105,7 +114,26 @@ export async function combineLogicAndRender(runDir: string, logicDir: string, in
       document.run.results?.push(attempts === undefined ? row : { ...row, attempts });
     }
     if (existsSync(join(logicDir, 'results'))) {
-      cpSync(join(logicDir, 'results'), join(runDir, 'results', 'logic'), { recursive: true });
+      cpSync(join(logicDir, 'results'), join(runDir, 'results', folder), { recursive: true });
+    }
+    if (typeof logic !== 'string') {
+      const evidence = join(logicDir, 'evidence');
+      if (existsSync(evidence)) {
+        mkdirSync(join(runDir, 'evidence'), { recursive: true });
+        for (const name of readdirSync(evidence).filter((value) => value.endsWith('.json'))) {
+          const entry = JSON.parse(readFileSync(join(evidence, name), 'utf8'));
+          if (typeof entry.screenshot === 'string')
+            entry.screenshot = 'results/' + folder + '/' + entry.screenshot.replace(/^results\//u, '');
+          writeFileSync(join(runDir, 'evidence', folder + '-' + name), JSON.stringify(entry));
+        }
+      }
+      const usage = document.run.usage;
+      if (usage) {
+        for (const [key, value] of Object.entries(logicDocument.run.usage ?? {})) {
+          if (!Object.hasOwn(usage, key) || !Number.isFinite(value)) throw new Error('Invalid E2E usage');
+          if (key !== 'discoveredResults') usage[key] = key.startsWith('max') ? Math.max(usage[key], value) : usage[key] + value;
+        }
+      }
     }
     document.run.serialGroups = [...(document.run.serialGroups ?? []), ...(logicDocument.run.serialGroups ?? [])];
     document.run.errors = [...(document.run.errors ?? []), ...(logicDocument.run.errors ?? [])];
@@ -121,12 +149,14 @@ export async function combineLogicAndRender(runDir: string, logicDir: string, in
       ...(lSummary.flaky === undefined ? {} : { flaky: (mSummary.flaky ?? 0) + lSummary.flaky }),
       ...(lSummary.skipped === undefined ? {} : { skipped: (mSummary.skipped ?? 0) + lSummary.skipped }),
     };
+    const logicStartedAt = Date.parse(logicDocument.run.startedAt ?? '');
+    if (logicStartedAt < Date.parse(document.run.startedAt ?? '')) document.run.startedAt = logicDocument.run.startedAt;
     const logicFinishedAt = Date.parse(logicDocument.run.finishedAt ?? '');
     const mergedFinishedAt = Date.parse(document.run.finishedAt ?? '');
     if (Number.isFinite(logicFinishedAt) && (!Number.isFinite(mergedFinishedAt) || logicFinishedAt > mergedFinishedAt)) {
       document.run.finishedAt = logicDocument.run.finishedAt;
-      document.run.durationMs = logicFinishedAt - Date.parse(document.run.startedAt ?? '');
     }
+    document.run.durationMs = Date.parse(document.run.finishedAt ?? '') - Date.parse(document.run.startedAt ?? '');
     if ((logicDocument.run.exitCode ?? 0) !== 0 && (document.run.exitCode ?? 0) === 0) {
       document.run.exitCode = logicDocument.run.exitCode;
       document.run.status = logicDocument.run.status;

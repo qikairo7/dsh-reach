@@ -1,0 +1,237 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { coverageThresholdProblems, mergeCoverageSnapshots, writeCoverageReports } from './check-coverage.ts';
+import { captureChild, e2eCli, runChild } from './e2e-cli.ts';
+import { acceptsPartition } from './e2e-ci-policy.ts';
+import { combineLogicAndRender, printMergedSummary } from './e2e-report.ts';
+import { logicSelectionArgs, type ListedPair } from './e2e-selection.ts';
+
+type Selection = { file: string; target: 'logic' | 'desktop'; titlePath: string[] };
+type Part = { tests: Selection[]; load: number };
+const timingFile = new URL('../config/e2e-timings.json', import.meta.url);
+
+function identity(test: Selection) {
+  return JSON.stringify([test.target, test.file, test.titlePath]);
+}
+
+function selection(pair: ListedPair): Selection {
+  if (
+    (pair.target !== 'logic' && pair.target !== 'desktop') ||
+    typeof pair.file !== 'string' ||
+    !/^tests\/[\w./-]+\.e2e\.ts$/u.test(pair.file) ||
+    pair.file.includes('..') ||
+    !Array.isArray(pair.titlePath) ||
+    !pair.titlePath.length ||
+    !pair.titlePath.every((title) => typeof title === 'string')
+  )
+    throw new Error('Invalid E2E test identity');
+  return { file: pair.file, target: pair.target, titlePath: pair.titlePath };
+}
+
+function distribute(tests: Selection[], count: number) {
+  const parts: Part[] = Array.from({ length: count }, () => ({ load: 0, tests: [] }));
+  const desktop = tests.filter((test) => test.target === 'desktop');
+  parts[0].tests.push(...desktop);
+  const available = desktop.length ? parts.slice(1) : parts;
+  const history: Record<string, number> = JSON.parse(readFileSync(timingFile, 'utf8')).files;
+  const groups = Map.groupBy(
+    tests.filter((test) => test.target === 'logic'),
+    (test) => test.file,
+  );
+  const weight = (file: string) => history['logic::' + file] ?? 1000;
+  const files = [...groups.keys()].sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0));
+  for (const file of files) {
+    const part = available.reduce((a, b) => (a.load <= b.load ? a : b));
+    part.load += weight(file);
+    part.tests.push(...(groups.get(file) ?? []));
+  }
+  return parts;
+}
+
+function positive(value: string | undefined) {
+  const result = Number(value);
+  if (!Number.isSafeInteger(result) || result <= 0) throw new Error('Invalid CI run or partition');
+  return result;
+}
+
+async function plan() {
+  const scope = process.env.PLAN;
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 15000 }).trim();
+  if (!/^[a-f0-9]{40}$/u.test(head) || head !== process.env.TARGET_SHA) throw new Error('Unexpected E2E revision');
+  const count = positive(process.env.PART_COUNT);
+  if (count < 2 || count > 8) throw new Error('Unexpected partition count');
+  const args: string[] = [];
+  if (scope === 'logic') args.push('--target', 'logic');
+  else if (scope === 'incremental') {
+    const base = process.env.CHANGED_SINCE;
+    if (!base || !/^[0-9a-f]{40}$/u.test(base)) throw new Error('Missing incremental base');
+    args.push('--changed-since', base);
+  } else if (scope !== 'full') throw new Error('Unknown E2E plan');
+  const { pairs, tests } = await listTests(args);
+  const keys = tests.map(identity).sort();
+  if (!keys.length || keys.length !== new Set(keys).size) throw new Error('Empty or duplicate E2E selection');
+  if (scope === 'full' && (!tests.some((t) => t.target === 'desktop') || !tests.some((t) => t.target === 'logic')))
+    throw new Error('Full E2E needs both targets');
+  const run = positive(process.env.GITHUB_RUN_ID);
+  const attempt = positive(process.env.GITHUB_RUN_ATTEMPT);
+  const digest = createHash('sha256')
+    .update(JSON.stringify({ head, run, attempt, scope, args, keys, count }))
+    .update(readFileSync(timingFile))
+    .digest('hex');
+  const parts = distribute(tests, count);
+  return { parts, args, digest, head, scope, discovered: pairs.length };
+}
+
+type Plan = Awaited<ReturnType<typeof plan>>;
+
+async function listTests(args: string[]) {
+  const result = await captureChild(process.execPath, [e2eCli, 'list', ...args, '--reporter', 'json'], process.env);
+  if (result.code !== 0) throw new Error('E2E selection failed');
+  const pairs: ListedPair[] = JSON.parse(result.stdout).pairs;
+  const tests = pairs.filter((pair) => pair.kind === 'test' && pair.disposition === 'run').map(selection);
+  return { pairs, tests };
+}
+
+async function requiresCoverage(layout: Plan) {
+  if (layout.scope !== 'incremental') return layout.scope === 'full';
+  const all = (await listTests([])).tests.map(identity).sort();
+  const selected = layout.parts.flatMap((part) => part.tests.map(identity)).sort();
+  return JSON.stringify(all) === JSON.stringify(selected);
+}
+
+function validateReport(path: string, tests: Selection[], head: string) {
+  const document = JSON.parse(readFileSync(path, 'utf8'));
+  const run = document.run;
+  if (run.vcs?.commit !== head || run.status !== 'passed' || run.exitCode !== 0 || run.errors.length !== 0)
+    throw new Error('Missing or unsuccessful E2E report for the requested revision');
+  const rows = run.results.filter((row: { selected: boolean }) => row.selected);
+  const actual = rows
+    .map((row: ListedPair & { targetId: string; status: string }) => {
+      if (row.status !== 'passed') throw new Error('Unexpected E2E status');
+      return identity(selection({ ...row, target: row.targetId }));
+    })
+    .sort();
+  const { selected, executed, passed, failed, skipped, flaky, interrupted } = run.summary;
+  if (
+    ![selected, executed, passed].every((n) => n === tests.length) ||
+    ![failed, skipped, flaky, interrupted].every((n) => n === 0) ||
+    JSON.stringify(actual) !== JSON.stringify(tests.map(identity).sort())
+  )
+    throw new Error('E2E report differs from the planned tests');
+  return { document, rows };
+}
+
+async function execute(layout: Plan) {
+  const number = positive(process.env.PART);
+  const part = layout.parts[number - 1];
+  if (!part) throw new Error('Unplanned E2E partition');
+  const tests = part.tests;
+  if (tests.length) {
+    const desktop = tests[0].target === 'desktop';
+    const args = [fileURLToPath(new URL('./e2e-run.ts', import.meta.url)), '--strict-cache', '--no-coverage-gate', '--reporter', 'junit'];
+    if (desktop) args.push('--target', 'desktop', ...layout.args);
+    else {
+      const files = logicSelectionArgs(tests, []);
+      mkdirSync('.e2e', { recursive: true });
+      copyFileSync(timingFile, '.e2e/logic-timings.json');
+      args.push('--target', 'logic', '--workers', '3', '--timings', '.e2e/logic-timings.json', ...files);
+      if (layout.scope === 'incremental') args.push(...layout.args);
+    }
+    console.log('Part %d: %d %s tests', number, tests.length, tests[0].target);
+    const code = await runChild(process.execPath, args, { ...process.env, DSH_E2E_CI_PART: '1' });
+    if (code !== 0) throw new Error('E2E partition failed: ' + number);
+    validateReport('.e2e/run/report.json', tests, layout.head);
+  }
+  mkdirSync('.e2e', { recursive: true });
+  writeFileSync('.e2e/part.json', JSON.stringify({ number, digest: layout.digest, tests: tests.length }));
+}
+
+function mergeLogs(directory: string, index: number) {
+  const logs = readdirSync(directory).filter((name) => /^network(?:-logic|-w\d+)?\.jsonl$/u.test(name));
+  if (!logs.includes('network-logic.jsonl') || !logs.includes('network.jsonl')) throw new Error('Missing network log');
+  for (const name of logs) {
+    const path = join(directory, name);
+    for (const line of readFileSync(path, 'utf8').split(/\r?\n/u)) {
+      if (line && JSON.parse(line).kind === 'external') throw new Error('Forbidden external request');
+    }
+    const output = index === 0 ? name : name.replace('network', 'network-part' + (index + 1));
+    copyFileSync(path, join('.e2e', output));
+  }
+  if (existsSync(join(directory, 'logs'))) cpSync(join(directory, 'logs'), '.e2e/logs', { recursive: true });
+}
+
+async function merge(layout: Plan) {
+  const input = resolve('.e2e/incoming');
+  const dirs = readdirSync(input);
+  if (dirs.length !== layout.parts.length) throw new Error('Missing or extra E2E partition');
+  const reports: string[] = [];
+  const snapshots: string[] = [];
+  const planned = new Set(layout.parts.flatMap((part) => part.tests.map(identity)));
+  const metadata = [];
+  const runDir = resolve('.e2e/run');
+  if (existsSync(runDir)) throw new Error('E2E merge needs a clean output directory');
+  for (const [index, part] of layout.parts.entries()) {
+    const name = 'part-' + process.env.GITHUB_RUN_ID + '-' + process.env.GITHUB_RUN_ATTEMPT + '-' + (index + 1);
+    if (!dirs.includes(name)) throw new Error('Unexpected E2E partition: ' + name);
+    const dir = join(input, name);
+    const record = JSON.parse(readFileSync(join(dir, 'part.json'), 'utf8'));
+    if (!acceptsPartition(record.digest === layout.digest, record.number === index + 1, record.tests === part.tests.length))
+      throw new Error('Stale E2E partition');
+    if (!part.tests.length) continue;
+    const report = join(dir, 'run');
+    const path = join(report, 'report.json');
+    const { document, rows } = validateReport(path, part.tests, layout.head);
+    const { changes, filters, usage, summary } = document.run;
+    metadata.push({ part: index + 1, changes, filters, usage, summary });
+    document.run.results =
+      index === 0
+        ? document.run.results.filter(
+            (row: ListedPair & { targetId: string; selected: boolean }) =>
+              row.selected || !planned.has(identity(selection({ ...row, target: row.targetId }))),
+          )
+        : rows;
+    document.run.summary.discovered = layout.discovered;
+    document.run.usage.discoveredResults = layout.discovered;
+    writeFileSync(path, JSON.stringify(document));
+    mergeLogs(dir, index);
+    reports.push(report);
+    snapshots.push(join(dir, 'coverage-part.json'));
+  }
+  const [first, ...others] = reports;
+  if (!first) throw new Error('No E2E reports');
+  const coverage = mergeCoverageSnapshots(process.cwd(), snapshots);
+  writeCoverageReports('.e2e/coverage', coverage);
+  cpSync(first, runDir, { recursive: true });
+  writeFileSync(join(runDir, 'partitions.json'), JSON.stringify(metadata));
+  await combineLogicAndRender(runDir, others, true, true);
+  validateReport(
+    join(runDir, 'report.json'),
+    layout.parts.flatMap((part) => part.tests),
+    layout.head,
+  );
+  printMergedSummary(runDir);
+  if (await requiresCoverage(layout)) {
+    const problems = coverageThresholdProblems(coverage.summary, coverage.total, coverage.allSummary);
+    if (problems.length) throw new Error('Coverage gate failed:\n' + problems.join('\n'));
+  }
+}
+
+const layout = await plan();
+switch (process.argv[2]) {
+  case 'run':
+    await execute(layout);
+    break;
+  case 'merge':
+    await merge(layout);
+    break;
+  case 'plan':
+    console.log(
+      JSON.stringify(layout.parts.map(({ tests, load }) => ({ tests: tests.length, load, files: [...new Set(tests.map((t) => t.file))] }))),
+    );
+    break;
+  default:
+    throw new Error('Expected E2E run, merge or plan');
+}
