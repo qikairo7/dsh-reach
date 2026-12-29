@@ -99,6 +99,8 @@ The settings-page test buttons send real requests and may consume account quota 
 
 ## Documentation
 
+In auto mode, enable FxEmbed to read public X posts and Articles, or configure an X session for search and reading. Both options are off by default. Direct HTTP also supports GitHub file line ranges. See [site routing and data handling (Chinese)](./docs/native-web.md).
+
 - [Install, upgrade, and troubleshooting](https://github.com/qikairo7/dsh-reach/wiki/Usage): updates, removal, release cooldowns, and common configuration combinations.
 - [Configuration fields](./docs/configuration.en.md): profile keys, defaults, and allowed values.
 - [Configuration guide (Chinese)](https://github.com/qikairo7/dsh-reach/wiki/Configuration): provider capabilities, credential references, search and fetch policies, and network modes.
