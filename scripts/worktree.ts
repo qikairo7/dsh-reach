@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { resolvePnpm } from './verify-live/shared.ts';
+import { buildEnvironment, resolvePnpm } from './verify-live/shared.ts';
 
 const mode = process.argv.at(-1);
 const root = realpathSync(process.cwd());
@@ -53,7 +53,12 @@ if (mode === 'cleanup') {
   const version = execFileSync(pnpm.command, [...pnpm.prefix, '--version'], { encoding: 'utf8', timeout: 60000, windowsHide: true }).trim();
   if (packageManager !== 'pnpm@' + version) throw new Error('Expected ' + packageManager + ', found pnpm@' + version);
   if (mode === 'setup')
-    execFileSync(pnpm.command, [...pnpm.prefix, 'install', '--frozen-lockfile'], { stdio: 'inherit', timeout: 300000, windowsHide: true });
+    execFileSync(pnpm.command, [...pnpm.prefix, 'install', '--frozen-lockfile'], {
+      stdio: 'inherit',
+      timeout: 300000,
+      windowsHide: true,
+      env: buildEnvironment(),
+    });
   for (const tool of ['tsc', 'tla', 'e2e', 'oxlint']) {
     if (!existsSync(join('node_modules', '.bin', tool))) throw new Error('Missing ' + tool + ' in this worktree.');
   }

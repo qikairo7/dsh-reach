@@ -11,6 +11,7 @@ export type DshSession = {
   loginUrl: string;
   origin: string;
   profileDir: string;
+  modelPort?: number;
 };
 
 function sessionOf(value: unknown): DshSession {
@@ -29,7 +30,11 @@ function sessionOf(value: unknown): DshSession {
   if (profileRelative === '' || profileRelative.startsWith('..') || isAbsolute(profileRelative)) {
     throw new Error('isolated DSH profile must be below the system temporary directory');
   }
-  return { loginUrl, origin, profileDir };
+  if (!('modelPort' in value)) return { loginUrl, origin, profileDir };
+  const { modelPort } = value;
+  if (typeof modelPort !== 'number' || !Number.isInteger(modelPort) || modelPort < 1 || modelPort > 65535)
+    throw new Error('Invalid mock model port');
+  return { loginUrl, origin, profileDir, modelPort };
 }
 
 const baseDshTest = test.extend<{ dsh: DshSession }>({
@@ -50,7 +55,14 @@ const baseDshTest = test.extend<{ dsh: DshSession }>({
       )
       .toBe(true);
     if (session === undefined) throw new Error('isolated DSH session was not read');
-    await use(session);
+    const previous = process.env.MOCK_MODEL_PORT;
+    if (session.modelPort !== undefined) process.env.MOCK_MODEL_PORT = String(session.modelPort);
+    try {
+      await use(session);
+    } finally {
+      if (previous === undefined) delete process.env.MOCK_MODEL_PORT;
+      else process.env.MOCK_MODEL_PORT = previous;
+    }
   },
 });
 

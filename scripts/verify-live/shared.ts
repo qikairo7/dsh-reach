@@ -636,6 +636,13 @@ function systemEnv(keys: readonly string[] = SYSTEM_ENV_KEYS): NodeJS.ProcessEnv
   return env;
 }
 
+export function buildEnvironment(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.TYPESAFE_AI_API_KEY;
+  delete env.MAGPIE_API_KEY;
+  return env;
+}
+
 export function envFor(home: string, profile: string): NodeJS.ProcessEnv {
   const temp = join(home, 'tmp');
   const appData = join(home, 'AppData');

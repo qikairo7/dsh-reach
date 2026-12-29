@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { artifactDirOf } from './verify-live/shared.ts';
+import { artifactDirOf, buildEnvironment } from './verify-live/shared.ts';
 
 export type IsolatedHost = {
   slot: number;
@@ -20,7 +21,8 @@ export type IsolatedHostOptions = {
   packagePath?: string;
   networkLogPath?: string;
   publicSessionPath?: string;
-  modelPort?: number;
+  modelPort: number;
+  port?: number;
 };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -78,7 +80,24 @@ export async function flushRemainingCoverage(covDir: string | undefined): Promis
   if (covDir !== undefined) rmSync(join(covDir, 'probe-urls.txt'), { force: true });
 }
 
-export async function startIsolatedHost(options: IsolatedHostOptions = {}): Promise<IsolatedHost> {
+export function reserveModelPort(): Promise<number> {
+  return new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (address === null || typeof address === 'string') {
+        reject(new Error('failed to reserve mock model port'));
+        return;
+      }
+      server.close((error) => (error === undefined ? resolvePort(address.port) : reject(error)));
+    });
+  });
+}
+
+export async function startIsolatedHost(options: IsolatedHostOptions): Promise<IsolatedHost> {
+  if (!Number.isInteger(options.modelPort) || options.modelPort < 1 || options.modelPort > 65535)
+    throw new Error('Invalid mock model port');
   mkdirSync(logDir, { recursive: true });
   const slot = options.slot ?? 1;
   const legacy = options.packagePath === undefined && options.publicSessionPath === undefined;
@@ -91,11 +110,10 @@ export async function startIsolatedHost(options: IsolatedHostOptions = {}): Prom
   const publicSessionPath = options.publicSessionPath ?? join(outputDir, 'dsh-session.json');
   const networkLogPath = options.networkLogPath;
   const childEnv: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...buildEnvironment(),
     ...(networkLogPath === undefined ? {} : { DSH_E2E_NETWORK_LOG: networkLogPath }),
-    ...(options.modelPort === undefined
-      ? {}
-      : { MOCK_MODEL_PORT: String(options.modelPort), E2E_DSH_API_KEY: process.env.E2E_DSH_API_KEY ?? randomUUID() }),
+    MOCK_MODEL_PORT: String(options.modelPort),
+    E2E_DSH_API_KEY: randomUUID(),
   };
   if (networkLogPath !== undefined) {
     mkdirSync(dirname(networkLogPath), { recursive: true });
@@ -124,7 +142,14 @@ export async function startIsolatedHost(options: IsolatedHostOptions = {}): Prom
     }
   };
   const startExit = await runVerify(
-    ['--live', '--e2e-ui', '--claim', claim, ...(options.packagePath === undefined ? [] : ['--package', options.packagePath])],
+    [
+      '--live',
+      '--e2e-ui',
+      '--claim',
+      claim,
+      ...(options.port === undefined ? [] : ['--port', String(options.port)]),
+      ...(options.packagePath === undefined ? [] : ['--package', options.packagePath]),
+    ],
     basename(startLogPath),
     childEnv,
   );
@@ -141,8 +166,12 @@ export async function startIsolatedHost(options: IsolatedHostOptions = {}): Prom
     await stop();
     throw new Error('isolated DSH session has no origin');
   }
-  copyFileSync(sessionPath, publicSessionPath);
-  chmodSync(publicSessionPath, 0o600);
+  try {
+    writeFileSync(publicSessionPath, JSON.stringify({ ...rawSession, modelPort: options.modelPort }), { mode: 0o600 });
+  } catch (error) {
+    await stop();
+    throw error;
+  }
   return {
     slot,
     origin: rawSession.origin,

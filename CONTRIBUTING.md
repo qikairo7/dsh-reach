@@ -176,9 +176,28 @@ pnpm review:ci <owner/repo> <run-id>
 使用说明与边界：
 
 - `check:incremental` 不带参数时检查工作区相对 HEAD 的新增问题；比较两个提交时传入完整 SHA，从共同祖先计算差异。实现见 [`scripts/pr-review/quality.ts`](./scripts/pr-review/quality.ts)。
-- `review:quality` 需要环境中已配置 `TYPESAFE_AI_API_KEY`，只向审查模型发送汇总计数，不发送文件名、源码或日志（见 [`scripts/pr-review/quality.ts`](./scripts/pr-review/quality.ts) 与 [`scripts/pr-review/jev.ts`](./scripts/pr-review/jev.ts)）。
+- `review:quality` 使用与本地增量筛选相同的 `TYPESAFE_AI_API_KEY` 查找规则，只向审查模型发送汇总计数，不发送文件名、源码或日志（见 [`scripts/pr-review/quality.ts`](./scripts/pr-review/quality.ts) 与 [`scripts/pr-review/jev.ts`](./scripts/pr-review/jev.ts)）。
 - `review:clean` 只在干净的绿区检出上运行，仅处理语法树确认的局部冗余清理，且需通过审查模型判定。执行后必须检查 `git diff` 并重新运行门禁。CI 只产出清理补丁，不回写分支。
 - `review:ci` 只读诊断已结束的 CI 运行（见 [`scripts/pr-review/diagnose.ts`](./scripts/pr-review/diagnose.ts)）。日志中首个可识别错误是排查起点，跳过测试或重试成功不能证明回归已修复。
+
+##### 本地增量筛选与桌面诊断
+
+`pnpm e2e --target logic --changed-since HEAD --no-coverage-gate` 只用于本地逻辑用例的增量反馈。查看两个目标的筛选结果可运行 `pnpm exec e2e list --changed-since HEAD`。Jev 优先使用进程中的 `TYPESAFE_AI_API_KEY`，未定义时从仓库根目录被忽略的 `.env` 读取同名字段。显式空值关闭本地回退。CI 不读取本地凭据。共享配置变更、没有可筛选用例或缺少凭据时不调用模型。模型异常时保留全部候选，冒烟用例始终保留。
+
+在 `.env.e2e.local` 设置 `E2E_JEV_MODEL=jev-preview` 可选用预览别名。当前接受别名本身及 [TypeSafe 公布的解析版本](https://docs.typesafe.ai/models) `jev-1.16.0`，其他响应保留全量用例。质量审查仍固定使用版本号。
+
+桌面失败后，先查看 `.e2e/run/report.html`，再从项目根目录运行 `node scripts/e2e-inspect.ts`。等到显示 `MCP ready` 后，向 E2E MCP 的 `open_session` 传入本项目的配置文件绝对路径、目标 `desktop` 和失败用例的注册位置（例如 `tests/settings.e2e.ts:5`）。通过 `observe`、`tap` 检查重跑后的现场。调用 `close_session` 后在终端按回车停止宿主。宿主最多保留 10 分钟。默认端口为 `19317`，可用 `DSH_E2E_INSPECT_PORT` 指定其他空闲端口。录制和回放必须使用相同端口。请勿同时运行其他桌面验收。
+
+智能体验收只使用隔离宿主。保留上述终端，在另一 Git Bash 终端运行以下命令。首次运行需要本地 `.env.e2e.local` 中的 `E2E_MAGPIE_PORT` 和 `E2E_MAGPIE_MODEL`，以及进程中的 `MAGPIE_API_KEY`。录制会将脱敏后的页面观察交给配置的模型，可能消耗额度。不要在个人登录页面执行。
+
+```bash
+DSH_E2E_AGENT=record pnpm exec e2e run tests/reading-journey.e2e.ts \
+  --target desktop --tag agent-journey --workers 1
+DSH_E2E_AGENT=replay pnpm exec e2e run tests/reading-journey.e2e.ts \
+  --target desktop --tag agent-journey --workers 1
+```
+
+录制执行 `agent.act`、定位器断言和 `agent.assert`。操作缓存保存在本机 `.e2e/cache`。回放仅执行缓存操作与定位器断言，禁用模型请求，缓存失效时需主动重新录制。默认全量验收不包含这个可选场景。
 
 ##### 复核审查规则
 

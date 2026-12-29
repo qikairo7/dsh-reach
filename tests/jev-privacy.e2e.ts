@@ -9,6 +9,7 @@ const root = resolve(import.meta.dirname, '..');
 const e2eCli = join(root, 'node_modules/e2e/dist/cli/bin.js');
 
 interface ModelRequest {
+  readonly localOnly: boolean;
   readonly url: string;
   readonly body: {
     readonly model: string;
@@ -34,10 +35,12 @@ globalThis.fetch = async (input, init = {}) => {
   const bodyText = typeof init.body === 'string' ? init.body : '';
   let body = bodyText;
   try { body = JSON.parse(bodyText); } catch {}
-  requests.push({ url, body, bodyText });
+  const localOnly = new Headers(init.headers).get('Authorization') === 'Bearer local-fixture'
+    && !process.env.TYPESAFE_AI_API_KEY && !process.env.UNRELATED_FIXTURE;
+  requests.push({ url, body, bodyText, localOnly });
   writeFileSync(process.env.REQUEST_LOG, JSON.stringify(requests));
   if (Number(process.env.MOCK_PROBABILITY) < 0) return Response.json({ error: 'fixture unavailable' }, { status: 503 });
-  return Response.json({ model: body.model, answers: Object.fromEntries(Object.keys(body.questions).map((id) => [id, { type: 'noul', noul: Number(process.env.MOCK_PROBABILITY) }])) });
+  return Response.json({ model: process.env.MOCK_RESPONSE ?? body.model, answers: Object.fromEntries(Object.keys(body.questions).map((id) => [id, { type: 'noul', noul: Number(process.env.MOCK_PROBABILITY) }])) });
 };
 `;
 
@@ -97,7 +100,7 @@ function fixture() {
   }
 }
 
-function select(cwd: string, log: string, probability: number) {
+function select(cwd: string, log: string, probability: number, local?: { ci: string; response: string }) {
   writeFileSync(log, '[]');
   const result = spawnSync(
     process.execPath,
@@ -109,8 +112,10 @@ function select(cwd: string, log: string, probability: number) {
       windowsHide: true,
       env: {
         ...process.env,
-        CI: 'false',
-        TYPESAFE_AI_API_KEY: 'fixture-only',
+        CI: local?.ci ?? 'false',
+        GITHUB_ACTIONS: undefined,
+        TYPESAFE_AI_API_KEY: local ? undefined : 'fixture-only',
+        MOCK_RESPONSE: local?.response,
         TYPESAFE_AI_BASE_URL: 'https://unexpected.invalid',
         E2E_TELEMETRY_DISABLED: '1',
         DO_NOT_TRACK: '1',
@@ -125,6 +130,31 @@ function select(cwd: string, log: string, probability: number) {
   const requests = JSON.parse(readFileSync(log, 'utf8')) as ModelRequest[];
   return { pairs, requests, stderr: result.stderr };
 }
+
+test('本地 Jev 仅向增量筛选注入凭据，预览别名只接受已知响应', { platforms: ['node'], tags: ['smoke'] }, () => {
+  const workspace = fixture();
+  try {
+    workspace.put('.env', 'TYPESAFE_AI_API_KEY=local-fixture\nUNRELATED_FIXTURE=private\n');
+    workspace.put('.env.e2e.local', 'E2E_JEV_MODEL=jev-preview\n');
+    workspace.put('sensitive.ts', 'export const value = 2;\n');
+    for (const response of ['jev-1.16.0', 'jev-preview', 'jev-unknown']) {
+      const result = select(workspace.cwd, workspace.log, 0, { ci: 'false', response });
+      assert.equal(result.requests.length, 1);
+      const request = result.requests[0];
+      assert.equal(request?.localOnly, true);
+      assert.equal(request?.body.model, 'jev-preview');
+      assert.doesNotMatch(request?.bodyText ?? '', /local-fixture|UNRELATED_FIXTURE|sensitive/u);
+      assert.equal(pairByTitle(result.pairs, 'smoke 用例').disposition, 'run');
+      assert.equal(pairByTitle(result.pairs, 'private-title normal').disposition, response === 'jev-unknown' ? 'run' : 'filtered');
+    }
+    const ci = select(workspace.cwd, workspace.log, 0, { ci: '1', response: 'jev-1.16.0' });
+    assert.deepEqual(ci.requests, []);
+    assert.equal(ci.pairs.length, 3);
+    assert.ok(ci.pairs.every((pair) => pair.disposition === 'run'));
+  } finally {
+    workspace.dispose();
+  }
+});
 
 function pairByTitle(pairs: readonly ListedPair[], title: string) {
   const pair = pairs.find((entry) => entry.title === title);
