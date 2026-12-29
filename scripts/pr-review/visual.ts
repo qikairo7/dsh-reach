@@ -1,27 +1,33 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { join, basename, relative, sep } from 'node:path';
 import type { FileChange, RenderContext } from './model.ts';
 import { cardHeader, escapeHtml, pageDocument, shortSha } from './html.ts';
 
 function catalog(root: string) {
   const files = new Map<string, string | null>();
+  const exact = new Map<string, string>();
   function walk(dir: string) {
     for (const item of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, item.name);
       if (item.isDirectory()) walk(path);
-      if (item.isFile() && item.name.endsWith('.png')) files.set(item.name, files.has(item.name) ? null : path);
+      if (!item.isFile() || !item.name.endsWith('.png')) continue;
+      exact.set(relative(root, path).split(sep).join('/'), path);
+      files.set(item.name, files.has(item.name) ? null : path);
     }
   }
   try {
     if (root && lstatSync(root).isDirectory()) walk(root);
   } catch {
-    return new Map<string, string | null>();
+    files.clear();
+    exact.clear();
   }
-  return files;
+  return { files, exact };
 }
 
-function image(files: Map<string, string | null>, name: string) {
-  const file = files.get(basename(name.replaceAll(String.fromCharCode(92), '/')));
+function image({ files, exact }: ReturnType<typeof catalog>, name: string) {
+  const key = name.replaceAll(String.fromCharCode(92), '/').replace(/^\.\//u, '');
+  if (!key || key.split('/').includes('..')) return;
+  const file = exact.get(key) ?? files.get(basename(key));
   if (!file) return;
   try {
     const info = lstatSync(file);
@@ -40,22 +46,26 @@ function comparisons({ head, main }: RenderContext) {
   const pairs: string[] = [];
   let identical = 0;
   let budget = 1200000;
-  for (const ev of head.evidence) {
-    const old = main.evidence.filter((item) => item.name === ev.name);
-    if (old.length !== 1 || !ev.screenshot || !old[0].screenshot || head.evidence.filter((item) => item.name === ev.name).length !== 1)
-      continue;
-    const a = image(previous, old[0].screenshot);
-    const b = image(current, ev.screenshot);
-    if (!a || !b) continue;
+  const names = new Set([...head.evidence, ...main.evidence].map((e) => e.name));
+  for (const key of names) {
+    const old = main.evidence.filter((item) => item.name === key);
+    const next = head.evidence.filter((item) => item.name === key);
+    if (old.length > 1 || next.length > 1) continue;
+    const a = image(previous, old[0]?.screenshot ?? '');
+    const b = image(current, next[0]?.screenshot ?? '');
+    if (!a && !b) continue;
     if (a === b) {
       identical++;
       continue;
     }
-    if (a.length + b.length > budget || pairs.length >= 4) continue;
-    budget -= a.length + b.length;
-    const name = escapeHtml(ev.title || ev.name);
+    const bytes = (a?.length ?? 0) + (b?.length ?? 0);
+    if (bytes > budget || pairs.length >= 4) continue;
+    budget -= bytes;
+    const name = escapeHtml(next[0]?.title || old[0]?.title || key);
+    const before = a ? `<img src="${a}" alt="${name} 修改前">` : '<p>基线无对应截图或无法预览</p>';
+    const after = b ? `<img src="${b}" alt="${name} 修改后">` : '<p>当前提交无对应截图或无法预览</p>';
     pairs.push(
-      `<div class="shot-box"><strong>${name}</strong><div class="shot-compare"><div>合并基点 <code>${shortSha(main.headSha)}</code><img src="${a}" alt="${name} 修改前"></div><div>当前提交 <code>${shortSha(head.headSha)}</code><img src="${b}" alt="${name} 修改后"></div></div></div>`,
+      `<div class="shot-box"><strong>${name}</strong><div class="shot-compare"><div>合并基点 <code>${escapeHtml(shortSha(main.headSha))}</code>${before}</div><div>当前提交 <code>${escapeHtml(shortSha(head.headSha))}</code>${after}</div></div></div>`,
     );
   }
   return `<section class="card stack"><h2>界面截图</h2>${pairs.join('') || '<p>没有可以并排展示的差异截图。截图缺失或超出大小限制时，请查看原始验收记录。</p>'}${identical ? '<p class="muted">已省略 ' + identical + ' 组文件内容相同的截图。</p>' : ''}</section>`;
@@ -104,7 +114,7 @@ export function renderVisual(ctx: RenderContext) {
     cardHeader(
       '变更概览',
       ui.length ? '界面与资源变化' : '文件变化',
-      ui.length ? '仅并排展示同一场景中内容不同的截图。' : '本次未改动界面源码或静态资源。以下展示提交中的实际文件差异。',
+      ui.length ? '按场景对照不同的截图，缺少一侧时单独标明。' : '本次未改动界面源码或静态资源。以下展示提交中的实际文件差异。',
       `<span class="pill">${files.length} 个文件</span>`,
     ),
     ui.length ? comparisons(ctx) : '',

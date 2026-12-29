@@ -109,15 +109,16 @@ interface WriteRequest {
   payload: { body: string };
 }
 
-function runReview(scenario: 'preview' | 'recover' | 'failure') {
+function runReview(scenario: 'preview' | 'screens' | 'recover' | 'failure') {
   const cwd = mkdtempSync(join(tmpdir(), 'pr-behavior-'));
   try {
     const preview = scenario === 'preview';
-    const file = preview ? 'README.md' : 'src/host.ts';
+    const screens = scenario === 'screens';
+    const file = screens ? 'src/client/page.ts' : preview ? 'README.md' : 'src/host.ts';
     const local = { ...env, HOME: cwd, GIT_CONFIG_GLOBAL: join(cwd, 'gitconfig'), RUNNER_TEMP: cwd, OUT_DIR: join(cwd, 'out') };
     const git = (...args: string[]) => execFileSync('git', args, { cwd, env: local, encoding: 'utf8', timeout: 10_000 }).trim();
     git('init', '-q', '--template=');
-    mkdirSync(join(cwd, 'src'));
+    mkdirSync(join(cwd, 'src', 'client'), { recursive: true });
     mkdirSync(join(cwd, 'evidence'));
     writeFileSync(join(cwd, 'evidence', 'unrelated.json'), JSON.stringify({ title: '无关设置截图', screenshot: 'settings.png' }));
     writeFileSync(
@@ -133,12 +134,17 @@ function runReview(scenario: 'preview' | 'recover' | 'failure') {
         results: [{ titlePath: ['shared behavior'], targetId: 'logic', status: 'passed', attempts: [{ durationMs }] }],
       };
       writeFileSync(join(cwd, 'report.json'), JSON.stringify({ run }));
+      const side = id === 11 ? 'old' : 'new';
+      writeFileSync(join(cwd, 'evidence', side + '.json'), JSON.stringify({ title: side, screenshot: 'view/settings.png' }));
       git(
         'archive',
         '--format=zip',
         '--add-file=report.json',
         '--add-file=settings.png',
+        '--prefix=view/',
+        '--add-file=settings.png',
         '--prefix=evidence/',
+        '--add-file=evidence/' + side + '.json',
         '--add-file=evidence/unrelated.json',
         '--output=' + id + '.zip',
         'HEAD',
@@ -162,7 +168,7 @@ function runReview(scenario: 'preview' | 'recover' | 'failure') {
         FILE: file,
         BASE: base,
         HEAD_SHA: head,
-        DRY_RUN: preview ? '1' : '0',
+        DRY_RUN: preview || screens ? '1' : '0',
         FAILURES: scenario === 'failure' ? '4' : '3',
       },
     });
@@ -189,6 +195,16 @@ function runReview(scenario: 'preview' | 'recover' | 'failure') {
 const artifacts = 'https://github.com/owner/repo/pull/1/artifacts/';
 
 test.describe('PR 审查卡片离线发布', { platforms: ['node'], tags: ['docs', 'standards', 'green-zone'] }, () => {
+  test('界面预览按相对路径区分同名图片，分别标明新增与移除场景缺少的一侧', () => {
+    const { writes, visual } = runReview('screens');
+    expect(writes).toEqual([]);
+    expect(visual.match(/<img /gu)).toHaveLength(2);
+    expect(visual).toContain('alt="old 修改前"');
+    expect(visual).toContain('alt="new 修改后"');
+    expect(visual).toContain('基线无对应截图');
+    expect(visual).toContain('当前提交无对应截图');
+  });
+
   test('纯文档预览不声称运行时变更已覆盖，也不上传或评论', () => {
     const { behavior, summary, writes, visual } = runReview('preview');
     expect(visual).toContain('README.md');
