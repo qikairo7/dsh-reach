@@ -216,7 +216,7 @@ async function audit() {
         if (!step.run) continue;
         if (!step.id || !claims.has(step.id)) throw new Error('Unrecorded step: ' + file + ' ' + name + ' ' + (step.id ?? 'missing id'));
         expected.push(step.id + '=${{steps.' + step.id + '.outcome}}');
-        for (const [, lane] of step.run.matchAll(/^run_lane (\w+) /gmu)) {
+        for (const [, lane] of step.run.matchAll(/^[ \t]*run_lane (\w+) /gmu)) {
           if (!claims.has(lane)) throw new Error('Unrecorded lane: ' + lane);
           expected.push(lane + '=${{steps.' + step.id + '.outputs.' + lane + " || 'skipped'}}");
         }

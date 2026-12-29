@@ -54,6 +54,34 @@ test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] },
     }
   });
 
+  test('任一模型检查失败都不能放行，其余检查仍全部执行', () => {
+    const work = mkdtempSync(join(tmpdir(), 'dsh-check-models-'));
+    try {
+      const scripts = join(work, 'scripts');
+      mkdirSync(scripts);
+      const names = ['tla', 'review-model', 'adaptive', 'delivery', 'turn', 'cooldown'];
+      for (const name of names) {
+        writeFileSync(join(scripts, 'check-' + name + '.ts'), "if (process.env.FAIL_MODEL === '" + name + "') process.exit(7);");
+      }
+      for (const failure of ['', 'turn', 'cooldown']) {
+        const run = spawnSync(process.execPath, [resolve(import.meta.dirname, '../scripts/check-models.ts')], {
+          cwd: work,
+          env: { SystemRoot: process.env.SystemRoot, FAIL_MODEL: failure },
+          encoding: 'utf8',
+          timeout: 60_000,
+          windowsHide: true,
+        });
+        expect(run.status, run.stderr).toBe(failure ? 1 : 0);
+        const passed = Array.from(run.stdout.matchAll(/^PASS scripts\/check-([\w-]+)\.ts /gmu), (match) => match[1]);
+        const expected = names.filter((name) => name !== failure);
+        expect(passed.sort()).toEqual(expected.sort());
+        if (failure) expect(run.stderr).toContain('check-' + failure + '.ts failed: 7');
+      }
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
   test('脱敏带引号的路径后，JSON 和逐行事件仍能复核原有用例', () => {
     const root = mkdtempSync(join(tmpdir(), 'redaction-'));
     try {
