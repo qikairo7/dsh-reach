@@ -131,7 +131,7 @@ function emit() {
     });
   if (new Set(checks.map((c) => c.id)).size !== checks.length) throw new Error('Duplicate check');
   const passed = (id: string) => checks.some((c) => c.id === id && c.outcome === 'success');
-  if (passed('quality') && !['tests', 'build', 'standards', 'format', 'models'].every(passed))
+  if (passed('quality') && !['tests', 'build', 'standards', 'format', 'models', 'contracts', 'vet'].every(passed))
     throw new Error('Missing parallel check results');
   const subjectSha = e.SUBJECT_SHA === undefined ? verifierSha : e.SUBJECT_SHA ? sha(e.SUBJECT_SHA) : null;
   const runId = count(Number(e.GITHUB_RUN_ID)),

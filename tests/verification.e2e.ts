@@ -38,6 +38,22 @@ test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] },
     expect(checks[2].scope).toContain('轮次隔离');
   });
 
+  test('并行质量检查只在全部分项通过后接受成功结果', () => {
+    const report = (result: string) =>
+      run('.', 'report', {
+        GITHUB_JOB: 'check',
+        CHECK_RESULTS: 'quality=success tests=success build=success standards=success format=success models=success ' + result,
+      });
+    const complete = report('contracts=success vet=success');
+    expect(complete.status, complete.stderr).toBe(0);
+    for (const incomplete of ['vet=success', 'contracts=success', 'contracts=failure vet=skipped', 'contracts=success vet=failure']) {
+      const rejected = report(incomplete);
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr).toContain('Missing parallel check results');
+      expect(rejected.stdout).toBe('');
+    }
+  });
+
   test('脱敏带引号的路径后，JSON 和逐行事件仍能复核原有用例', () => {
     const root = mkdtempSync(join(tmpdir(), 'redaction-'));
     try {
