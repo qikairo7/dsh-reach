@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { hasDecisionSource } from '../config/jev.ts';
 import { captureChild, e2eCli, packPluginOnce, runChild, runLogicOnlySet } from './e2e-cli.ts';
@@ -95,17 +95,13 @@ export async function runSharded(
   try {
     mkdirSync(shardBaseDir, { recursive: true });
     const tasks: Array<Promise<number>> = [];
+    let compareSelection = false;
     if (logicTests > 0) {
       const splitArgs = split(userArgs);
       const decisionFiltered = process.env.DSH_JEV_REPLAY === '1' && hasDecisionSource();
-      tasks.push(
-        runLogicOnlySet(
-          [...splitArgs.runExtraArgs, ...logicSelectionArgs(logicPairs, splitArgs.listArgs, decisionFiltered)],
-          shardWorkers,
-          logicDir,
-          process.env,
-        ),
-      );
+      const selection = logicSelectionArgs(logicPairs, splitArgs.listArgs, decisionFiltered);
+      compareSelection = selection[0] === '--changed-since';
+      tasks.push(runLogicOnlySet([...splitArgs.runExtraArgs, ...selection], shardWorkers, logicDir, process.env));
     }
     shardDirs.forEach((outputDir, index) => {
       const host = hosts[index];
@@ -142,6 +138,15 @@ export async function runSharded(
       );
     });
     const codes = await Promise.all(tasks);
+    if (compareSelection && codes[0] === 0) {
+      const report = JSON.parse(readFileSync(join(logicDir, 'report.json'), 'utf8'));
+      const actual: ListedPair[] = report.run.results.filter(
+        (item: { selected: boolean; status: string }) => item.selected && item.status === 'passed',
+      );
+      const identities = (items: ListedPair[]) => items.map((item) => JSON.stringify([item.file, item.titlePath])).sort();
+      if (JSON.stringify(identities(logicPairs)) !== JSON.stringify(identities(actual)))
+        throw new Error('Windows incremental run differs from preflight');
+    }
     const failed = codes.filter((code) => code !== 0);
     if (failed.length > 0) exitCode = failed[0] ?? 1;
   } catch (error) {
