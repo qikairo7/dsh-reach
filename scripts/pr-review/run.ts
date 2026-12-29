@@ -172,6 +172,10 @@ async function main(): Promise<void> {
   const explicitPr = process.env.PR_NUMBER || process.env.WORKFLOW_RUN_PR_NUMBER;
   const prNumber = resolvePullRequestNumber(repo, explicitPr, process.env.HEAD_SHA);
   const pr = fetchPullRequest(repo, prNumber);
+  if (pr.draft || pr.state !== 'open') {
+    console.log('Skipping draft or closed pull request.');
+    return;
+  }
   const headSha = pr.headSha;
   if (process.env.TRIGGER_RUN_ID && process.env.HEAD_SHA !== headSha) throw new Error('Trigger head is stale.');
   const filesInitial = fetchPullFiles(repo, prNumber);

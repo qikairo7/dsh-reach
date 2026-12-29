@@ -59,6 +59,7 @@ export interface HttpEndpointResult {
 }
 
 export interface QuotaHost {
+  health(payload: unknown): Promise<HttpEndpointResult>;
   quota(provider: Provider, slot?: number): Promise<Record<string, unknown>>;
   search(provider?: Provider, query?: string): Promise<SearchResult>;
   management(payload: unknown, options?: HttpRequestOptions): Promise<HttpEndpointResult>;
@@ -360,6 +361,9 @@ export async function register(state: Scenario, credential: CredentialSource, op
   };
   trackHost(state, close);
   return {
+    health(payload) {
+      return server.request('/dsh-reach/health', payload);
+    },
     management(payload, options) {
       return server.request(QUOTA_PATH, payload, options);
     },

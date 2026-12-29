@@ -75,6 +75,8 @@ test.describe('覆盖率报告命令', { platforms: ['node'], tags: ['standards'
       const source = lines.join('');
       const prelude = 'void 0;\n';
       for (const path of ['src/officialDocs.ts', 'src/host.ts', 'src/index.ts', 'src/client/page.ts']) put(cwd, path, source);
+      put(cwd, 'src/notLoaded.ts', 'export function unused(value:boolean){return value ? 1 : 0;}');
+      put(cwd, 'src/client/types.ts', 'export type ClientFlag = boolean;');
       put(cwd, 'dist/officialDocs.js', prelude + source);
       put(
         cwd,
@@ -119,7 +121,13 @@ test.describe('覆盖率报告命令', { platforms: ['node'], tags: ['standards'
         expect(result.status, result.stderr).toBe(1);
         expect(result.stderr).toContain('关键安全模块 src/cloudPolicy.ts 没有出现在覆盖率报告中');
         const summary = JSON.parse(readFileSync(join(dir, 'summary.json'), 'utf8'));
-        expect(Object.keys(summary.files).sort()).toEqual(['src/host.ts', 'src/officialDocs.ts']);
+        expect(Object.keys(summary.files).sort()).toEqual(['src/host.ts', 'src/notLoaded.ts', 'src/officialDocs.ts']);
+        expect(summary.files['src/notLoaded.ts'].lines.total).toBeGreaterThan(0);
+        expect(summary.files['src/notLoaded.ts'].lines.covered).toBe(0);
+        expect(summary.files['src/notLoaded.ts'].functions).toMatchObject({ covered: 0, total: 1 });
+        expect(Object.keys(summary.scopes.entry.files)).toEqual(['src/index.ts']);
+        expect(Object.keys(summary.scopes.client.files).sort()).toEqual(['src/client/page.ts', 'src/client/types.ts']);
+        expect(summary.scopes.client.files['src/client/types.ts'].functions).toMatchObject({ covered: 0, total: 0, pct: 0 });
         expect(summary.files['src/officialDocs.ts'].branches).toMatchObject({ total, covered });
       }
       const ts = 'src/officialDocs.ts';

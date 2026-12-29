@@ -1,6 +1,7 @@
 import { defineConfig, type UserConfig } from 'tsdown';
 
 const node = {
+  tsconfig: 'tsconfig.server.json',
   cwd: '..',
   entry: ['src/**/*.ts', '!src/client/**'],
   unbundle: true,
@@ -15,6 +16,7 @@ const node = {
 } satisfies UserConfig;
 
 const client = {
+  tsconfig: 'tsconfig.client.json',
   cwd: '..',
   entry: { client: 'src/client/index.ts' },
   outDir: 'dist',

@@ -18,7 +18,7 @@ function inTempDir(prefix: string, run: (work: string) => void): void {
 }
 
 test.describe('TLA-ts 门禁', { platforms: ['node'], tags: ['tla', 'smoke'] }, () => {
-  test('单独修改验证脚本、模型或请求策略时，green-zone 要求人工审查', () => {
+  test('单独修改验证脚本、模型或请求策略时，green-zone 要求增强审查', () => {
     inTempDir('dsh-green-zone-tla-', (work) => {
       const files = join(work, 'files.json');
       for (const path of ['scripts/check-tla.ts', 'scripts/tla/attempts.tla.ts', 'src/attemptPolicy.ts']) {

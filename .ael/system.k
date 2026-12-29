@@ -10,9 +10,9 @@ ael.Component("host_entry") {
 }
 
 impl.Bind(ref.component("host_entry")) {
-    owns = [impl.glob("src/index.ts")]
+    owns = [impl.glob("src/index.ts"), impl.glob("src/entryConfig.ts")]
     code = [
-        impl.symbol("Config", file = "src/index.ts", purpose = "Validates user configuration at the public plugin entry boundary.")
+        impl.symbol("Config", file = "src/entryConfig.ts", purpose = "Validates user configuration at the public plugin entry boundary.")
     ]
 }
 
@@ -33,8 +33,11 @@ ael.Component("core_runtime") {
 }
 
 impl.Bind(ref.component("core_runtime")) {
-    owns = [impl.glob("src/[!i]*.ts"), impl.glob("src/intent.ts")]
+    owns = [impl.glob("src/[!ie]*.ts"), impl.glob("src/intent.ts"), impl.glob("src/errors.ts"), impl.glob("src/enrich.ts")]
     code = [
+        impl.symbol("newerDeadline", file = "src/cooldownPolicy.ts", purpose = "Preserves the longest valid deadline for this credential.")
+        impl.symbol("activeDeadline", file = "src/cooldownPolicy.ts", purpose = "Reopens the credential at expiry.")
+        impl.symbol("createSharedCooldownStore", file = "src/sharedCooldown.ts", purpose = "Reads and publishes independent credential markers.")
         impl.symbol("DEFAULT_SETTINGS", file = "src/settings.ts", purpose = "Declares fetch and search defaults for each service.")
         impl.symbol("createAccountGuard", file = "src/freeBudget.ts", purpose = "Skips account guard calls for non-official endpoints.")
         impl.symbol("canAttempt", file = "src/attemptPolicy.ts", purpose = "Checks the remaining request budget before dispatch.")
@@ -121,6 +124,8 @@ impl.Bind(ref.component("repository_scripts")) {
     code = [
         impl.symbol("recoveryAction", file = "scripts/release-recovery.ts", purpose = "Resumes publication or rejects an unverified existing package.")
         impl.symbol("githubReady", file = "scripts/release-recovery.ts", purpose = "Checks for the tag, public release, and required assets.")
+        impl.symbol("verifyReceipt", file = "scripts/pr-review/independent.ts", purpose = "Authenticates the exact revision, roles, evidence and review lifetime.")
+        impl.symbol("allowDelivery", file = "scripts/delivery-policy.ts", purpose = "Requires current review, appropriate verification and a healthy main.")
         impl.symbol("allowGreenMerge", file = "scripts/pr-review/merge-policy.ts", purpose = "Rejects an outdated base, a low review score or pending cleanup.")
     ]
 }
@@ -156,10 +161,10 @@ ael.Decision("e2e_over_unit_mocks") {
     ]
 }
 
-ael.Decision("green_zone_auto_merge_red_line_human") {
-    title = "Reviewed green-zone auto-merge"
-    statement = "Automatic merging requires an eligible current revision, successful required checks and an accepted review. Red-line changes require human approval."
-    rationale = "Review attention belongs on billing, credentials, network exfiltration, workflows, dependencies, and gate rules. Deterministic paths classify risk instead of diff size, and green-zone merges rely on required checks and GitHub auto-merge rather than self-approval."
+ael.Decision("independent_review_auto_merge") {
+    title = "Independent review before auto-merge"
+    statement = "Automatic merging requires an eligible current revision, successful required checks and an accepted review. Sensitive changes require independent security review and full E2E."
+    rationale = "Review attention belongs on billing, credentials, network exfiltration, workflows, dependencies, and gate rules. Deterministic paths classify risk instead of diff size, and trusted main checks signed evidence for the reviewed revision."
     rejected_alternatives = {
         self_approval_bots: "GitHub rejects approving a pull request with the same token owner that opened it."
         line_count_risk_gates: "Line-count or file-count gates block safe refactors and wave through tiny credential changes."

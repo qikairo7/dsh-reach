@@ -4,50 +4,19 @@ import { canRetainDocument, reusableInTurn } from '../turnPolicy.ts';
 import { isHTTPURL, ProviderRequestError, readResponseText } from '../http.ts';
 import { assertPublicHttpUrl } from '../host.ts';
 import { fetchPinned } from '../pinnedFetch.ts';
-import {
-  emptyHtmlBody,
-  hasArticleBody,
-  htmlCharset,
-  htmlSection,
-  htmlToMarkdown,
-  htmlToText,
-  isGitHubHost,
-  manualContents,
-  publicationTime,
-  sectionLinks,
-  sectionOverview,
-  sectionParent,
-  type SectionRanges,
-  unreadableText,
-} from '../clean.ts';
-import { errorMessage, markInternalError } from '../errors.ts';
-import { webError, webErrorCodeForHttpStatus } from '../errors.ts';
+import { emptyHtmlBody, htmlCharset, htmlSection, htmlToText, sectionParent, unreadableText } from '../clean.ts';
+import { errorMessage, markInternalError, webError, webErrorCodeForHttpStatus } from '../errors.ts';
 import { attemptTimeoutMs } from '../deadline.ts';
 import { accessGateKind, isScriptPrompt } from '../routingPolicy.ts';
 import { type RoutedFetchRequest, USER_AGENT } from './shared.ts';
-import { githubLinesResult } from './github.ts';
+import { MAX_RESPONSE_BYTES, documentPolicy, missingPageError } from './httpCache.ts';
+import type { HttpRouterSettings } from './httpCache.ts';
+import { contentKind, dynamicShell, formatPage, indexedSection, readSection } from './httpPage.ts';
+
+export type { HttpRouterSettings } from './httpCache.ts';
+export { httpExpiry, reusePublicDocument, missingPageError } from './httpCache.ts';
 
 export const HTTP_PROVIDER_ID = 'http';
-
-export function missingPageError(status: number) {
-  return Object.assign(
-    webError(
-      `HTTP fetch failed (HTTP ${status}). The target page was not found; search for the current URL with web_search instead of quoting this page.`,
-      webErrorCodeForHttpStatus(status),
-    ),
-    { status },
-  );
-}
-
-export interface HttpRouterSettings {
-  http: { enabled?: boolean };
-  requestTimeoutMs: number;
-  fetchViaHostProxy?: boolean;
-  maxFetchChars: number;
-  fetchCacheTtlMs?: number;
-  fetchCacheMaxEntries?: number;
-  minDirectHtmlChars: number;
-}
 
 type HostLookup = (hostname: string) => Promise<readonly (string | { readonly address?: unknown; readonly family?: number })[]>;
 
@@ -60,8 +29,6 @@ function errorName(error: unknown): string | undefined {
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
-const MAX_RESPONSE_BYTES = 5_000_000;
-
 const RASTER_TYPES = new Set([
   'image/png',
   'image/apng',
@@ -80,160 +47,6 @@ const RASTER_TYPES = new Set([
   'image/jpg',
   'image/x-ms-bmp',
 ]);
-
-function contentKind(type: string): 'html' | 'text' | undefined {
-  if (type === 'text/html' || type === 'application/xhtml+xml') return 'html';
-  if (
-    type.startsWith('text/') ||
-    type === 'application/json' ||
-    type.endsWith('+json') ||
-    type === 'application/xml' ||
-    type.endsWith('+xml') ||
-    type === 'application/javascript' ||
-    type === 'application/x-javascript'
-  ) {
-    return 'text';
-  }
-  return undefined;
-}
-
-function truncateMarkdown(content: string, limit: number): string {
-  const prefix = content.slice(0, limit);
-  const boundary = prefix.lastIndexOf('](');
-  if (boundary < 0 || prefix.includes(')', boundary)) return prefix;
-  if (!content.startsWith('](https://', boundary) && !content.startsWith('](http://', boundary)) return prefix;
-  return prefix.slice(0, boundary).replace(/\[((?:\\.|[^[\]\\\n])*)$/u, '$1');
-}
-
-type SectionResult = WebFetchResult & { readonly sectionKind: 'section' | 'overview' };
-
-function readSection(html: string, id: string, url: string, limit: number, retain: () => boolean): SectionResult | undefined {
-  const section = htmlSection(html, id);
-  if (!section) return undefined;
-  const content = htmlToMarkdown(section, url, limit, undefined, html);
-  if (!content.trim()) return undefined;
-  const truncated = content.length > limit;
-  if ((retain() && content.length > 32768) || truncated) {
-    const overview = sectionOverview(html, section, url, limit);
-    if (overview) return { sectionKind: 'overview', url, statusCode: 200, body: { kind: 'text', content: overview }, truncated: true };
-  }
-  return {
-    sectionKind: 'section',
-    url,
-    statusCode: 200,
-    body: { kind: 'text', content: truncated ? truncateMarkdown(content, limit) : content },
-    truncated,
-  };
-}
-
-function documentPolicy(headers: Headers, ttl: number) {
-  if (
-    headers.has('set-cookie') ||
-    headers
-      .get('vary')
-      ?.split(',')
-      .some((field) => !/^(accept|user-agent|accept-encoding)$/iu.test(field.trim()))
-  )
-    return;
-  const age = headers.get('age') ?? '0';
-  if (!/^\d{1,15}$/u.test(age)) return;
-  let seconds: number | undefined;
-  let shared = false;
-  for (const part of (headers.get('cache-control') ?? '').toLowerCase().split(',')) {
-    const directive = part.trim();
-    if (/^(?:no-cache|no-store|private)\b/u.test(directive)) return;
-    if (directive === 'public') shared = true;
-    if (/^max-age\b/u.test(directive)) {
-      const match = /^max-age\s*=\s*(?:"(\d{1,12})"|(\d{1,12}))$/u.exec(directive);
-      if (!match || seconds !== undefined) return;
-      seconds = Number(match[1] ?? match[2]);
-    } else if (directive.includes('"')) return;
-  }
-  const tag = headers.get('etag');
-  return {
-    ttl: seconds === undefined ? ttl : Math.min(ttl, (seconds - Number(age)) * 1000),
-    immediate: seconds === 0,
-    etag: shared && seconds && tag && /^(?:W\/)?"[!#-~]{1,128}"$/u.test(tag) ? tag : undefined,
-  };
-}
-
-const documents = new WeakMap<WebFetchResult, { at: number; ttl: number; ranges?: SectionRanges }>();
-
-export function httpExpiry(result: WebFetchResult) {
-  const doc = documents.get(result);
-  return doc ? doc.at + doc.ttl : Infinity;
-}
-
-export function reusePublicDocument(result: WebFetchResult, url: string, maxEntries: number) {
-  const turn = currentFetchTurn();
-  const doc = documents.get(result);
-  if (!turn || !doc?.ranges?.size || url !== result.url || result.truncated) return;
-  const target = documentTarget(url);
-  if (!target || target.id || !reusableInTurn(Date.now() - doc.at, doc.ttl, false)) return;
-  if (turn.reading.has(target.key)) return;
-  const existing = turn.documents.get(target.key);
-  if (existing && existing.at >= doc.at && reusableInTurn(Date.now() - existing.at, existing.ttl, false)) return;
-  turn.remember(target.key, { at: doc.at, ttl: doc.ttl, content: result.body.content, ranges: doc.ranges }, maxEntries, MAX_RESPONSE_BYTES);
-}
-
-function indexedSection(
-  content: string,
-  range: { start: number; end: number } | undefined,
-  url: string,
-  limit: number,
-): SectionResult | undefined {
-  if (!range || range.end > content.length || range.end - range.start > limit) return undefined;
-  return {
-    sectionKind: 'section',
-    url,
-    statusCode: 200,
-    body: { kind: 'text', content: content.slice(range.start, range.end) },
-    truncated: false,
-  };
-}
-
-const SPA_VISIBLE_TEXT_MIN_CHARS = 200;
-
-function renderDelayMs(script: string, writeAt: number): number | undefined {
-  const timer = script.search(/\bsetTimeout\s*\(/u);
-  if (timer < 0 || timer >= writeAt) return undefined;
-  const delay = /\}\s*,\s*([\w$]{1,64})\s*\)/u.exec(script.slice(writeAt))?.[1];
-  if (!delay) return undefined;
-  if (/^\d{4,5}$/u.test(delay)) return Number(delay);
-  for (const match of script.slice(0, timer).matchAll(/\b(?:const|let|var)\s+([\w$]{1,64})\s*=\s*(\d{4,5})(?=\s*(?:[;\r\n]|$))/gu)) {
-    if (match[1] === delay) return Number(match[2]);
-  }
-  return undefined;
-}
-
-function dynamicShell(html: string, visible: string, minChars: number): { renderDelayMs?: number } | undefined {
-  if (visible.length >= SPA_VISIBLE_TEXT_MIN_CHARS) return undefined;
-  const loadingIds = new Set<string>();
-  if (hasArticleBody(html, loadingIds)) return undefined;
-  for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)(?:<\/script\s*>|$)/giu)) {
-    const script = match[1];
-    if (loadingIds.size && /\bfetch\s*\(/u.test(script)) {
-      const writes =
-        /\bdocument\.(?:querySelector\(\s*["']#([\w-]{1,128})["']|getElementById\(\s*["']([\w-]{1,128})["'])\s*\)\.textContent\s*=(?!=)/gu;
-      for (const write of script.matchAll(writes)) {
-        if (loadingIds.has(write[1] ?? write[2])) return { renderDelayMs: renderDelayMs(script, write.index) };
-      }
-    }
-    const writeAt = script.search(/\.(?:innerHTML|outerHTML)\s*\+?=|\.(?:insertAdjacentHTML|replaceChildren|appendChild)\s*\(/u);
-    if (writeAt >= 0 && /\b(?:getElementById|querySelector|fetch)\s*\(/u.test(script)) {
-      return { renderDelayMs: renderDelayMs(script, writeAt) };
-    }
-    if (/\bdocument\.write(?:ln)?\s*\(/u.test(script) && /\b(?:for|map|join)\s*\(/u.test(script)) return {};
-    if (/\b(?:createApp|createRoot|hydrateRoot)\s*\(/u.test(script) && /\.(?:mount|render)\s*\(/u.test(script)) return {};
-  }
-  if (html.length >= minChars && !/<script\b[^>]*>[^<]*[^\s<]/iu.test(html)) return undefined;
-  if (
-    /<script[\s>]/iu.test(html) &&
-    /(id=["'](?:root|app|__next|__nuxt)["']|__NEXT_DATA__|__NUXT__|data-reactroot|window\.__INITIAL_STATE__)/iu.test(html)
-  )
-    return {};
-  return undefined;
-}
 
 export class HttpFetchProvider {
   declare settings: () => HttpRouterSettings;
@@ -367,7 +180,7 @@ export class HttpFetchProvider {
       const parent = sectionParent(id);
       if ('html' in doc && (!id || (parent && htmlSection(doc.html, parent)))) {
         turn.stats.cacheHits++;
-        return this.formatPage(doc.html, 'html', 200, request.url, true, settings, { at: doc.at, ttl: doc.ttl }, id);
+        return formatPage(doc.html, 'html', 200, request.url, true, settings, { at: doc.at, ttl: doc.ttl }, id);
       }
     }
     if (cancelled || !turn.active) throw webError('HTTP fetch aborted', 'WEB_ABORTED', { cause: signal?.reason });
@@ -474,7 +287,7 @@ export class HttpFetchProvider {
       const section = readSection(html, sectionId, current, settings.maxFetchChars, () => !policy?.immediate);
       const turn = currentFetchTurn();
       if (turn && section) turn.stats.sectionReads++;
-      const result = section ?? this.formatPage(html, 'html', 200, current, true, settings, { at: Date.now(), ttl: 0 }, sectionId);
+      const result = section ?? formatPage(html, 'html', 200, current, true, settings, { at: Date.now(), ttl: 0 }, sectionId);
       turn?.excludedBodies.add(result);
       return result;
     }
@@ -564,93 +377,8 @@ export class HttpFetchProvider {
       }
       if (/<(?:section|figure|table|p|h[1-6])\b[^<>]*\sid\s*=|<a\b[^<>]*\s(?:name|id)\s*=/iu.test(text)) remember?.(text, response.headers);
     }
-    const page = this.formatPage(text, kind, response.status, current, current === request.url, settings, retention, sectionId);
+    const page = formatPage(text, kind, response.status, current, current === request.url, settings, retention, sectionId);
     if (!(retention.ttl > 0)) currentFetchTurn()?.excludedBodies.add(page);
     return page;
-  }
-
-  private formatPage(
-    text: string,
-    kind: 'text' | 'html',
-    status: number,
-    current: string,
-    original: boolean,
-    settings: HttpRouterSettings,
-    retention: { at: number; ttl: number },
-    sectionId?: string,
-  ): WebFetchResult {
-    const unresolved = Boolean(sectionId && original);
-    const fallback = unresolved ? { unresolvedSection: true } : {};
-    const limit = unresolved && status === 200 ? Math.min(4096, settings.maxFetchChars) : settings.maxFetchChars;
-    const github = kind === 'html' && isGitHubHost(current);
-    const githubLines = github && status === 200 && original ? githubLinesResult(text, current, status, settings.maxFetchChars) : undefined;
-    if (githubLines) {
-      documents.set(githubLines, retention);
-      return githubLines;
-    }
-    const published = kind === 'html' && status === 200 && !sectionId ? publicationTime(text) : undefined;
-    const convertToMarkdown =
-      kind === 'html' &&
-      !github &&
-      status >= 200 &&
-      status < 300 &&
-      (published !== undefined ||
-        text.length > limit ||
-        hasArticleBody(text) ||
-        /<math[\s>]|<t[dh]\s[^>]*\b(?:colspan|rowspan)\s*=/iu.test(text));
-    if (github || convertToMarkdown) {
-      const ranges: SectionRanges | undefined =
-        !github && status === 200 && original && !sectionId && documentTarget(current) ? new Map() : undefined;
-      const pageUrl = unresolved ? current.split('#', 1)[0] : current;
-      let content = htmlToMarkdown(text, pageUrl, limit, ranges);
-      if (published && content.trim() && !content.includes(published)) {
-        const metadata = '\n\ndatePublished: ' + published;
-        if (content.length + metadata.length <= limit) content += metadata;
-      }
-      const truncated = content.length > limit;
-      if (github || content.trim().length > 0) {
-        if (truncated && status === 200 && original && !sectionId && !github) {
-          const index = manualContents(text, pageUrl, Math.min(49152, Math.floor(limit / 3)));
-          if (index) {
-            const intro = truncateMarkdown(content, 1024)
-              .split(/\n\s*- \[/u, 1)[0]
-              .replace(/\n-+\s*$/u, '')
-              .trim();
-            const overview: SectionResult = {
-              url: current,
-              statusCode: status,
-              sectionKind: 'overview',
-              body: { kind: 'text', content: intro + '\n\n## 章节目录（正文已截断，可按链接继续读取）\n\n' + index },
-              truncated: true,
-            };
-            documents.set(overview, retention);
-            return overview;
-          }
-        }
-        const links = truncated && status === 200 && original ? sectionLinks(text, pageUrl, content, limit, sectionId) : '';
-        const result: WebFetchResult = {
-          ...fallback,
-          url: current,
-          statusCode: status,
-          body: {
-            kind: 'text',
-            content: truncated ? truncateMarkdown(content, limit - links.length) + links : content,
-          },
-          truncated,
-        };
-        documents.set(result, { ...retention, ranges: settings.fetchViaHostProxy ? undefined : ranges });
-        return result;
-      }
-    }
-    const truncated = text.length > limit;
-    const result: WebFetchResult = {
-      ...fallback,
-      url: current,
-      statusCode: status,
-      body: { kind, content: truncated ? text.slice(0, limit) : text },
-      truncated,
-    };
-    documents.set(result, retention);
-    return result;
   }
 }

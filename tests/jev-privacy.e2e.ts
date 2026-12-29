@@ -112,6 +112,7 @@ function select(cwd: string, log: string, probability: number, local?: { ci: str
       windowsHide: true,
       env: {
         ...process.env,
+        DSH_JEV_REPLAY: '1',
         CI: local?.ci ?? 'false',
         GITHUB_ACTIONS: undefined,
         TYPESAFE_AI_API_KEY: local ? undefined : 'fixture-only',

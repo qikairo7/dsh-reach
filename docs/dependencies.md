@@ -41,6 +41,7 @@ DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围�
 - [`conventional-commits-parser`](https://www.npmjs.com/package/conventional-commits-parser) `7.1.6`（MIT）。解析提交记录，为发布计划提取变更类型。
 - [`e2e`](https://www.npmjs.com/package/e2e) `0.26.1`（Apache-2.0）。运行行为测试并汇总结果。
 - [`fast-check`](https://www.npmjs.com/package/fast-check) `5.0.1`（MIT）。生成多组输入，检查安全边界等行为在不同输入下是否成立。
+- [`knip`](https://www.npmjs.com/package/knip) `6.59.0`（ISC）。检查运行入口未引用的文件、导出与依赖。
 - [`marked`](https://www.npmjs.com/package/marked) `18.4.5`（MIT）。解析 Markdown，供文档预览和链接检查使用。
 - [`marked-gfm-heading-id`](https://www.npmjs.com/package/marked-gfm-heading-id) `4.1.5`（MIT）。生成与 GitHub 风格一致的标题锚点，检查页内链接。
 - [`oxlint`](https://www.npmjs.com/package/oxlint) `1.100.0`（MIT）。检查代码规范与潜在错误。

@@ -29,7 +29,11 @@ const runner = `
   }
 `;
 
-function selection(count: number, filters: string[], options: { decision?: boolean; manyFiles?: boolean; long?: boolean } = {}) {
+function selection(
+  count: number,
+  filters: string[],
+  options: { decision?: boolean; keyOnly?: boolean; manyFiles?: boolean; long?: boolean } = {},
+) {
   const cwd = mkdtempSync(join(tmpdir(), 'reach-selection-'));
   try {
     const pairs = Array.from({ length: count }, (_, index) => ({
@@ -58,7 +62,11 @@ function selection(count: number, filters: string[], options: { decision?: boole
         windowsHide: true,
         timeout: 15000,
         encoding: 'utf8',
-        env: { ...process.env, TYPESAFE_AI_API_KEY: options.decision ? 'fixture' : '' },
+        env: {
+          ...process.env,
+          DSH_JEV_REPLAY: options.decision ? '1' : '0',
+          TYPESAFE_AI_API_KEY: options.decision || options.keyOnly ? 'fixture' : '',
+        },
       },
     );
     if (result.error) throw result.error;
@@ -89,6 +97,12 @@ test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 
         expect(pattern.test(pair.titlePath.join(' ') + ' extra')).toBe(false);
       }
     }
+  });
+  test('仅有 Jev 凭据且未显式启用回放时保持确定性文件选择', () => {
+    const { args, status, error } = selection(2, [], { keyOnly: true });
+    expect(status, error).toBe(0);
+    expect(args.includes('--grep')).toBe(false);
+    expect(args.filter((value) => value.startsWith('tests/'))).toHaveLength(2);
   });
   test('平台命令长度超限时明确报错且不启动执行阶段，其他平台继续运行', () => {
     for (const manyFiles of [true, false]) {

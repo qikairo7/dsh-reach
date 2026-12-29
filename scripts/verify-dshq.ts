@@ -167,6 +167,18 @@ async function main(): Promise<void> {
     }
     if (mismatches.length > 0) throw new Error(`发布包的版本范围未包含实测宿主依赖：${mismatches.join(', ')}`);
 
+    const consumer = join(scratch, 'consumer');
+    const scope = join(consumer, 'node_modules', '@qikairo7');
+    mkdirSync(scope, { recursive: true });
+    symlinkSync(packageDir, join(scope, 'dsh-reach'), 'junction');
+    const startup = runCaptured(process.execPath, [join(ROOT, 'tests/support/packed-startup.ts')], consumer, {
+      ...isolatedEnv(scratch),
+      FIXTURE_KEY: 'fixture-secret',
+      DSH_REACH_STATE_DIR: join(scratch, 'state'),
+    });
+    if (startup.status !== 0) throw new Error('发布包独立启动验收失败 ' + startup.stderr.slice(-900));
+    console.log('Packed consumer: web_search passed with an unavailable optional provider');
+
     const normal = runDoctor(packageDir, join(scratch, 'normal'));
     const nProblems = normalProblems(normal, expectedName, expectedVersion);
     if (nProblems.length > 0) {

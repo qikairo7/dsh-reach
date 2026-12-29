@@ -10,7 +10,7 @@ const review = join(root, 'scripts/pr-review/run.ts');
 const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file' };
 
 test.describe('绿区分类命令', { platforms: ['node'], tags: ['standards', 'green-zone'] }, () => {
-  test('工具配置、脱敏规则与凭据界面单独改动或混入绿区时均需人工审查', () => {
+  test('工具配置、脱敏规则与凭据界面单独改动或混入绿区时均需独立安全审查', () => {
     const red = [
       '.oxlintrc.json',
       'knip.json',
@@ -33,7 +33,7 @@ test.describe('绿区分类命令', { platforms: ['node'], tags: ['standards', '
     expect(classify([...green, ...red])).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: red.toSorted() });
   });
 
-  test('分类任务只读，红线 PR 输出人工审查原因并成功退出', () => {
+  test('分类任务只读，红线 PR 输出独立安全审查原因并成功退出', () => {
     const source = readFileSync(join(root, '.github/workflows/green-zone.yml'), 'utf8').replaceAll('\r\n', '\n');
     const job = source.match(/^  green-zone:\n([\s\S]*?)(?=^  auto-merge:)/mu)?.[1] ?? '';
     expect(job).toContain('    permissions:\n      contents: read\n      pull-requests: read\n');
@@ -49,7 +49,7 @@ test.describe('绿区分类命令', { platforms: ['node'], tags: ['standards', '
         timeout: 10_000,
         env,
       });
-      expect(output).toContain('人工审查');
+      expect(output).toContain('独立安全审查');
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }

@@ -23,18 +23,18 @@ interface Run {
   head_repository: { full_name: string };
 }
 
-const [target, id] = process.argv.slice(2);
+const [target, id, reviewedHead] = process.argv.slice(2);
 const repo = assertRepo(target);
 if (!/^[1-9][0-9]*$/u.test(id)) throw new Error('Expected a workflow run ID');
 const root = 'repos/' + repo;
 const runPath = root + '/actions/runs/' + id;
 const run = ghJson<Run>(runPath);
-const head = assertSha(run.head_sha, 'head');
+const head = assertSha(reviewedHead ?? run.head_sha, 'head');
 if (
   run.id !== Number(id) ||
   run.status !== 'completed' ||
   run.path !== '.github/workflows/green-zone.yml' ||
-  run.event !== 'pull_request' ||
+  run.event !== (reviewedHead ? 'workflow_dispatch' : 'pull_request') ||
   run.head_repository.full_name !== repo ||
   !Number.isSafeInteger(run.run_attempt) ||
   run.run_attempt < 1
@@ -42,10 +42,25 @@ if (
   throw new Error('Unexpected review run');
 const directory = mkdtempSync(join(tmpdir(), 'review-observation-'));
 try {
-  const name = 'review-decision-' + head + '-' + run.run_attempt;
+  const name = (reviewedHead ? 'independent-review-' : 'review-decision-') + head + '-' + run.run_attempt;
   const download = runGh(['run', 'download', id, '--repo', repo, '--name', name, '--dir', directory]);
   if (!download.ok) throw new Error('Review artifact missing or expired');
-  const decision = validateDecision(JSON.parse(readFileSync(join(directory, 'decision.json'), 'utf8')));
+  const raw = JSON.parse(readFileSync(join(directory, 'decision.json'), 'utf8'));
+  if (
+    reviewedHead &&
+    (raw.revision?.repo !== repo ||
+      raw.revision.base !== run.head_sha ||
+      raw.revision.head !== head ||
+      !Number.isSafeInteger(raw.revision.pr) ||
+      raw.revision.pr < 1 ||
+      !Array.isArray(raw.reports) ||
+      !raw.reports.length ||
+      !raw.reports.every((row: { status: string }) => row.status === 'PASS'))
+  )
+    throw new Error('Mismatched independent review');
+  const decision = reviewedHead
+    ? { run: run.id, attempt: run.run_attempt, pr: raw.revision.pr, base: run.head_sha, head, roles: raw.revision.roles }
+    : validateDecision(raw);
   if (decision.run !== run.id || decision.head !== head || decision.attempt !== run.run_attempt) throw new Error('Mismatched decision');
   const path = root + '/pulls/' + decision.pr;
   const pr = ghJson<{ user: { id: number }; base: { ref: string }; head: { repo: { full_name: string } } }>(path);
@@ -70,7 +85,7 @@ try {
     return marker ? [{ head, regression: marker[1] === 'regression', evidence: 'review:' + r.id }] : [];
   });
   const latest = ghJson<Run>(runPath);
-  if (latest.head_sha !== head || latest.status !== 'completed' || latest.run_attempt !== run.run_attempt)
+  if (latest.head_sha !== run.head_sha || latest.status !== 'completed' || latest.run_attempt !== run.run_attempt)
     throw new Error('Stale review evidence');
   const ambiguous = reviews.length >= 100 || new Set(labels.map((label) => label.regression)).size > 1;
   console.log(JSON.stringify({ decision, outcome: ambiguous ? null : (labels[0] ?? null), ambiguous }));

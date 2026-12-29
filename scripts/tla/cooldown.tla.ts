@@ -1,3 +1,5 @@
+import { activeDeadline, newerDeadline } from '../../src/cooldownPolicy.ts';
+
 type Delay = 1 | 2;
 let now = 0;
 let first = 0;
@@ -9,21 +11,21 @@ let independent = true;
 export function writeA(duration: Delay) {
   if (first === 0 && now < 3) {
     first = now + duration;
-    if (first > latest) latest = first;
+    latest = newerDeadline(latest, first);
   }
 }
 
 export function writeB(duration: Delay) {
   if (second === 0 && now < 3) {
     second = now + duration;
-    if (second > latest) latest = second;
+    latest = newerDeadline(latest, second);
   }
 }
 
 export function advance() {
   if (now < 4) {
     now += 1;
-    if (now >= latest) latest = 0;
+    latest = activeDeadline(latest, now);
   }
 }
 

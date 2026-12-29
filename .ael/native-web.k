@@ -11,8 +11,10 @@ ael.Invariant("native_site_routing") {
 
 impl.Bind(ref.invariant("native_site_routing")) {
     verified_by = [
+        impl.file("tests/zhihu-behavior.e2e.ts", purpose = "Exercises public site routing, fallback and request isolation for Zhihu.")
         impl.file("tests/web-guidance.e2e.ts", purpose = "Checks native prompt scope and optional skill registration.")
         impl.file("tests/host-search-routing.e2e.ts", purpose = "Checks site constraints and selection across configured search engines.")
+        impl.file("tests/support/host-search-routing.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by host-search-routing.e2e.ts.")
         impl.file("tests/cloud-site-guard.e2e.ts", purpose = "Checks explicit cloud selection, rejection before dispatch and unusable page responses.")
         impl.file("tests/x-site.e2e.ts", purpose = "Checks public post identity, disabled paths and failure isolation.")
         impl.file("tests/x-session.e2e.ts", purpose = "Checks offline parsing with synthetic credentials and intercepted requests.")

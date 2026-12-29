@@ -22,6 +22,13 @@ await withPublicToolRuntime(
         url: 'https://api.tavily.com/' + (fetch ? 'extract' : 'search'),
         method: 'POST',
         status: Number(status),
+        beforeResponse: process.send
+          ? async () => {
+              const ready = new Promise<void>((resolve) => process.once('message', () => resolve()));
+              process.send?.('waiting');
+              await ready;
+            }
+          : undefined,
         headers: seconds === '0' ? {} : { 'retry-after': seconds },
         body:
           status === '200'

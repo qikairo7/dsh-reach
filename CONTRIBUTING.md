@@ -147,7 +147,7 @@ pnpm e2e
 
 1. 工程标准、AEL 与 TLA-ts：静态检查、组件契约与形式化模型共同约束架构边界和关键状态不变量。`pnpm check:tla` 单独运行模型检查，模型范围、状态上界与故障注入反例以 [`scripts/check-tla.ts`](./scripts/check-tla.ts)、[`scripts/check-review-model.ts`](./scripts/check-review-model.ts) 和 [`scripts/tla/`](./scripts/tla/) 为准。形式化模型不替代真实网络、计费或发布验收。
 2. 覆盖率棘轮：覆盖率阈值以 [`config/coverage.ts`](./config/coverage.ts) 为唯一事实源，只升不降，也不得通过下调阈值或滥用 `--no-coverage-gate` 放行改动。
-3. E2E 行为验收：冒烟用例始终执行，增量筛选与凭据缺失时的回退规则以 [`e2e.config.ts`](./e2e.config.ts) 为准。局部筛选结果不能替代 `main` 与发布流程的全量验收。
+3. E2E 行为验收以公开入口为准。冒烟用例始终执行，增量选择见 [E2E 入口](./scripts/e2e-run.ts)。
 
 审查与缺陷修复采用红绿证伪：
 
@@ -159,9 +159,9 @@ pnpm e2e
 
 提交前先运行 `git status` 核对工作树，只暂存本次改动文件。按 [PR 模板](./.github/PULL_REQUEST_TEMPLATE.md) 说明问题、行为变化、范围、方案取舍、影响与回滚办法，附上实际验证结果和未测范围。commit、PR、Issue 与 release notes 不加 AI 署名，不包含密钥、个人隐私路径或内部标识。
 
-##### 绿区 PR（自动合并）
+##### PR 风险与自动合并
 
-整份 PR 的风险分类以 [`scripts/green-zone.ts`](./scripts/green-zone.ts) 的 `classifyPullPaths` 为唯一事实源。自动合并的触发条件、必过检查、质量评分门槛、清理补丁生成、分支更新与合并后补跑逻辑均以 [`.github/workflows/green-zone.yml`](./.github/workflows/green-zone.yml)、[`scripts/pr-review/quality.ts`](./scripts/pr-review/quality.ts) 和 [`scripts/pr-review/merge-policy.ts`](./scripts/pr-review/merge-policy.ts) 为准。只有风险分类允许自动合并、当前提交的检查与审查均通过、主线复验成功的非草稿 PR 才可能自动合并。常规变更还须通过全量 E2E。
+[风险分类器](./scripts/green-zone.ts)决定验证范围。普通变更需要独立回归审查。代码变更还需要行为验收。敏感变更增加独立安全审查和全量 E2E。分类通过只表示已确定验证范围。具体部署、复核与恢复见[工程标准](./docs/engineering.md)。
 
 常用的本地与只读诊断命令：
 
@@ -176,15 +176,15 @@ pnpm review:ci <owner/repo> <run-id>
 使用说明与边界：
 
 - `check:incremental` 不带参数时检查工作区相对 HEAD 的新增问题；比较两个提交时传入完整 SHA，从共同祖先计算差异。实现见 [`scripts/pr-review/quality.ts`](./scripts/pr-review/quality.ts)。
-- `review:quality` 使用与本地增量筛选相同的 `TYPESAFE_AI_API_KEY` 查找规则，只向审查模型发送汇总计数，不发送文件名、源码或日志（见 [`scripts/pr-review/quality.ts`](./scripts/pr-review/quality.ts) 与 [`scripts/pr-review/jev.ts`](./scripts/pr-review/jev.ts)）。
+- `review:quality` 仅供显式回放旧版 Jev 评分。会调用外部模型，需事先确认费用。
 - `review:clean` 只在干净的绿区检出上运行，仅处理语法树确认的局部冗余清理，且需通过审查模型判定。执行后必须检查 `git diff` 并重新运行门禁。CI 只产出清理补丁，不回写分支。
 - `review:ci` 只读诊断已结束的 CI 运行（见 [`scripts/pr-review/diagnose.ts`](./scripts/pr-review/diagnose.ts)）。日志中首个可识别错误是排查起点，跳过测试或重试成功不能证明回归已修复。
 
 ##### 本地增量筛选与桌面诊断
 
-`pnpm e2e --target logic --changed-since HEAD --no-coverage-gate` 只用于本地逻辑用例的增量反馈。查看两个目标的筛选结果可运行 `pnpm exec e2e list --changed-since HEAD`。Jev 优先使用进程中的 `TYPESAFE_AI_API_KEY`，未定义时从仓库根目录被忽略的 `.env` 读取同名字段。显式空值关闭本地回退。CI 不读取本地凭据。共享配置变更、没有可筛选用例或缺少凭据时不调用模型。模型异常时保留全部候选，冒烟用例始终保留。
+`pnpm e2e --target logic --changed-since HEAD --no-coverage-gate` 只用于本地快速反馈。默认筛选保留冒烟测试，不调用模型。使用 `pnpm exec e2e list` 核对场景。
 
-在 `.env.e2e.local` 设置 `E2E_JEV_MODEL=jev-preview` 可选用预览别名。当前接受别名本身及 [TypeSafe 公布的解析版本](https://docs.typesafe.ai/models) `jev-1.16.0`，其他响应保留全量用例。质量审查仍固定使用版本号。
+旧版 Jev 筛选仅在显式设置 `DSH_JEV_REPLAY=1` 并提供凭据时启用，可能产生费用。
 
 桌面失败后，先查看 `.e2e/run/report.html`，再从项目根目录运行 `node scripts/e2e-inspect.ts`。等到显示 `MCP ready` 后，向 E2E MCP 的 `open_session` 传入本项目的配置文件绝对路径、目标 `desktop` 和失败用例的注册位置（例如 `tests/settings.e2e.ts:5`）。通过 `observe`、`tap` 检查重跑后的现场。调用 `close_session` 后在终端按回车停止宿主。宿主最多保留 10 分钟。默认端口为 `19317`，可用 `DSH_E2E_INSPECT_PORT` 指定其他空闲端口。录制和回放必须使用相同端口。请勿同时运行其他桌面验收。
 
@@ -201,9 +201,9 @@ DSH_E2E_AGENT=replay pnpm exec e2e run tests/reading-journey.e2e.ts \
 
 ##### 复核审查规则
 
-本地和 GitHub Actions 都从 [Jev 配置](./config/jev.ts) 选择模型。历史回放、绿区审查和本地增量 E2E 筛选只向模型提供汇总计数和固定问题。PR 构建和测试进程不接收 Jev 密钥。本地设置 `TYPESAFE_AI_API_KEY` 并传入 `--changed-since` 后，筛选按界面和逻辑分组，可能遗漏间接依赖。需要全量验证时给 PR 添加 `all-tests` 标签。
+独立审查由可信主线校验签名、范围和评估结果。PR、基线、提交或策略不匹配时拒绝合并。CI 失败后用 `pnpm review:ci` 核对运行编号、尝试次数和提交。
 
-质量分达标但置信度不足时，自动合并与自动清理都会暂停。复核时先从绿区工作流下载 `decision.json`，核对 PR、基准提交、分支提交、运行编号和尝试次数。合并成功只表明通过当时的检查。
+以下命令仅用于复核历史 Jev 评分。请将历史评分与当前签名审查结果分开统计。
 
 ```bash
 mkdir -p tmp
@@ -215,26 +215,26 @@ pnpm --silent review:calibrate report tmp/scores.json tmp/feedback.json
 
 独立维护者可以在对应提交的 GitHub Review 首行写 `DSH-Reach: regression` 或 `DSH-Reach: no-regression`，下一行提供复现或反证。通过 `pnpm review:observe <owner/repo> <绿区运行编号>` 核对决策与反馈。工作流只归档候选证据，结论冲突、作者自评或缺少独立证据时保留未知。
 
-实际决定与独立证据通过 `pnpm review:feedback record <decision.json> <outcome.json>` 关联。先核实证据指向的 Issue、Review、Discussion 或提交，再审阅[反馈记录](./config/review-history.json)的差异。运行 `pnpm review:feedback summary` 查看当前阈值和清理权限。已确认的清理拒绝、回退或恢复会暂停自动清理，恢复条件见[反馈策略](./scripts/pr-review/feedback.ts)。
+`pnpm review:feedback record <decision.json> <outcome.json>` 只接受历史 Jev 格式。当前签名审查的独立反馈单独归档，不换算成 Jev 分数。
 
 ##### PR 审查产物卡片与纯文档快路径
 
 - PR 审查卡片与汇总评论由 [`.github/workflows/pr-review.yml`](./.github/workflows/pr-review.yml) 和 [`scripts/pr-review/run.ts`](./scripts/pr-review/run.ts) 生成与维护，卡片种类与展示内容以渲染脚本为准。
 - 仅修改指定文档且未加 `all-tests` 标签的 PR，`agent-e2e` 会跳过桌面环境安装并只运行 `logic` 测试。纯文档范围见[风险分类器](./scripts/green-zone.ts)，`all-tests` 标签处理与回退行为以 [`.github/workflows/e2e-agent.yml`](./.github/workflows/e2e-agent.yml) 为准。
 
-##### 红线 PR（人工审查合并）
+##### 敏感变更
 
-红线路径清单与匹配规则以 [`scripts/green-zone.ts`](./scripts/green-zone.ts) 为唯一事实源，涵盖计费与配额、凭据与出网安全、公共契约、规格与门禁、发布链路、工作流、依赖与代理规则等敏感改动。将待判定的文件路径数组写入 JSON 文件后，可本地查看分类与理由：
+[风险分类器](./scripts/green-zone.ts)覆盖计费、凭据、出网、持久状态、门禁和发布等路径。可以用以下命令检查路径列表。
 
 ```bash
 node scripts/green-zone.ts <paths.json> --explain
 ```
 
-分类器按整份变更判定。常规变更的例外仅对符合条件的独立 PR 生效。红线 PR 必须满足以下要求：
+涉及敏感变更时，提交者和独立审查者分别完成以下工作。
 
 1. 在 PR 描述中写清影响面、回滚办法和专项验证证据（含影响到的安全不变量与测试）。
-2. 通过必过检查与人工审查批准。
-3. 由维护者手动合并。不强推、不改写历史、不绕过仓库分支保护或必过检查。
+2. 独立审查者核对权限变化、失败后果、防护和未读范围，检查同一输入在两个版本的表现。
+3. 可信主线复核独立签名、最新提交、必过检查和全量验收，全部通过后自动合并。任何证据缺失都暂停合并。
 
 #### 正式发布（npm 与 GitHub Release）
 

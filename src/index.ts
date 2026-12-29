@@ -1,77 +1,36 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { registerTurns, trackOutcome, trackPage } from './turn.ts';
+import { registerTurns, trackPage } from './turn.ts';
 import type { CacheEligibility } from './cache.ts';
 
-import z from '@deepseek-ai/schemastery';
 import type { Context } from '@deepseek-ai/cordis';
 import { WebError } from '@deepseek-ai/dsh-web';
-import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
+import type { WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web/types';
 
-import { failureStatus, PROBE_PAUSED_LOCALLY_MESSAGE, retryAfterMilliseconds, setWebErrorClass } from './errors.ts';
+import { setWebErrorClass } from './errors.ts';
 import { untrustedFetchProvider, untrustedSearchProvider } from './clean.ts';
 import { CloudFetchGuard } from './cloudPolicy.ts';
-import { createKeyResolver, resolveCredentialSlots } from './credentials.ts';
-import type { KeyResolver } from './credentials.ts';
-import { createAccountGuard } from './freeBudget.ts';
-import { PROVIDER_IDS, providersWithCapability } from './catalog.ts';
-import { assertNever, isOfficialEndpoint, providerSettings, SETTINGS_SPEC, resolveSettings, settingDefault } from './settings.ts';
-import type { SettingsSpec } from './settings.ts';
-import { AnySearchProvider } from './providers/anysearch.ts';
-import { KeenableProvider } from './providers/keenable.ts';
-import { ExaProvider } from './providers/exa.ts';
-import { TavilyProvider } from './providers/tavily.ts';
-import { FirecrawlProvider } from './providers/firecrawl.ts';
-import { TinyFishProvider } from './providers/tinyfish.ts';
-import { crawl4aiProvider } from './providers/crawl4ai.ts';
-import { ZhihuProvider, ZhihuSiteProvider } from './providers/zhihu.ts';
-import { HttpFetchProvider } from './providers/http.ts';
-import { siteSearch, siteFetch, type SiteSettings } from './providers/sites.ts';
+import { createKeyResolver } from './credentials.ts';
+import { providersWithCapability } from './catalog.ts';
+import { resolveSettings } from './settings.ts';
+import { Config } from './entryConfig.ts';
+import { siteSearch, siteFetch } from './providers/sites.ts';
 import { AutoFetchProvider, AutoSearchProvider } from './providers/router.ts';
 import { registerSearchHealthRoute } from './health.ts';
 import { registerManagementRoutes } from './routes.ts';
-import { createMultiKeyProvider, ENTER_KEY_SLOT } from './keyring.ts';
-import { providerCapabilityEnabled, ProviderSkipError } from './providerRunner.ts';
-import type { AttemptContext, AttemptGuard, AttemptPermit, ProviderSkipFailure } from './providerRunner.ts';
-import { quotaIdentityFor } from './quotaIdentity.ts';
-import { recordProviderUsage } from './quotaStore.ts';
 import { isPublicFetchRequest, isPublicSearchRequest } from './cacheKey.ts';
 import { registerWebGuidance, registerWebSkill, selectedProvider } from './webGuidance.ts';
+import { createProviders } from './providers/registry.ts';
+import { guardProvider, isFetchProvider, isSearchProvider } from './providers/guards.ts';
+import type { FetchProvider, ProviderEntry, SearchProvider } from './providers/guards.ts';
+import type { ProviderSettings as Settings } from './providers/registry.ts';
 
 export const name = 'web-search-router';
 
 export const inject = ['web', 'credentials'];
 
-type ResolveKey = (reference: string | undefined) => Promise<string | undefined>;
-
-type ProviderId = (typeof PROVIDER_IDS)[number];
-
-type KeyedProvider = Parameters<typeof createMultiKeyProvider>[0]['provider'];
-
 type PluginConfig = ReturnType<typeof Config>;
 
 type FetchRegistry = ConstructorParameters<typeof AutoFetchProvider>[0]['providers'];
-
-type ConfigField = ReturnType<typeof configField>;
-
-type ReaderSettings<O> = O extends { settings: () => infer Settings } ? Settings : never;
-
-type ClassSettings<C> = ReaderSettings<C extends abstract new (...args: never[]) => unknown ? ConstructorParameters<C>[0] : never>;
-
-type DeclaredSettings = SiteSettings &
-  ClassSettings<typeof AnySearchProvider> &
-  ClassSettings<typeof KeenableProvider> &
-  ClassSettings<typeof ExaProvider> &
-  ClassSettings<typeof TavilyProvider> &
-  ClassSettings<typeof FirecrawlProvider> &
-  ClassSettings<typeof TinyFishProvider> &
-  ClassSettings<typeof crawl4aiProvider> &
-  ClassSettings<typeof ZhihuProvider> &
-  ClassSettings<typeof ZhihuSiteProvider> &
-  ClassSettings<typeof HttpFetchProvider> &
-  ClassSettings<typeof AutoFetchProvider> &
-  ClassSettings<typeof AutoSearchProvider>;
-
-type Settings = { [Key in keyof DeclaredSettings]: DeclaredSettings[Key] };
 
 interface RuntimeContext {
   readonly searchCacheEligible?: boolean;
@@ -82,279 +41,10 @@ type RuntimeSettings = Settings & {
   readonly cacheEligibility?: CacheEligibility;
 };
 
-interface ProviderEntry {
-  readonly id: string;
-  readonly title?: string;
-  readonly description?: { readonly en: string; readonly zh: string };
-  readonly probeUrl?: string;
-  [ENTER_KEY_SLOT]?(): void;
-  lastKeySlot?(): number | undefined;
-  available(): boolean;
-  ready(): Promise<boolean>;
-  search?(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>;
-  searchWithDomains?(request: WebSearchRequest, domains: string[], signal?: AbortSignal): Promise<WebSearchResult>;
-  fetch?(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult>;
-}
-
-type SearchProvider = ProviderEntry & Required<Pick<ProviderEntry, 'search'>>;
-
-type FetchProvider = ProviderEntry & Required<Pick<ProviderEntry, 'fetch'>>;
-
-async function guardedCall<Request, Result extends WebSearchResult | WebFetchResult>(
-  providerId: string,
-  capability: 'search' | 'fetch',
-  request: Request,
-  signal: AbortSignal | undefined,
-  settings: object,
-  guards: readonly AttemptGuard<Request, Result>[],
-  call: (request: Request, signal?: AbortSignal) => Promise<Result>,
-): Promise<Result> {
-  if (!providerCapabilityEnabled(settings, providerId, capability)) {
-    throw new ProviderSkipError(`${providerId}: ${capability} is disabled for this service`);
-  }
-  let guardedRequest = request;
-  const context: AttemptContext<Request> = { provider: providerId, capability, request, signal, settings };
-  const acquired: Array<{ guard: AttemptGuard<Request, Result>; permit: AttemptPermit }> = [];
-  let dispatched = false;
-  try {
-    for (const guard of guards) {
-      const decision = await guard.begin({ ...context, request: guardedRequest });
-      if ('skip' in decision) throw new ProviderSkipError(`${providerId}: ${decision.skip}`, decision.failure);
-      acquired.push({ guard, permit: decision.permit });
-      if (decision.request !== undefined) guardedRequest = decision.request;
-    }
-    dispatched = true;
-    let result = await call(guardedRequest, signal);
-    for (const { guard, permit } of [...acquired].reverse()) {
-      if (guard.commit !== undefined) result = await guard.commit(permit, result, { ...context, request: guardedRequest });
-    }
-    trackOutcome(providerId, capability, result);
-    return result;
-  } catch (error) {
-    if (dispatched && !(error instanceof ProviderSkipError && !error.failure?.attempted)) trackOutcome(providerId, capability);
-    for (const { guard, permit } of [...acquired].reverse()) {
-      try {
-        await guard.fail?.(permit, error, { ...context, request: guardedRequest });
-      } catch {}
-    }
-    throw error;
-  }
-}
-
-function safeKeyedFailure(providerId: string, method: string, error: unknown): ProviderSkipFailure {
-  const status = failureStatus(error);
-  const retryAfterMs = retryAfterMilliseconds(error);
-  let code = 'WEB_PROVIDER_ERROR';
-  if (error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && error.code.startsWith('WEB_')) {
-    code = error.code;
-  }
-  if (status === 429) code = 'WEB_RATE_LIMITED';
-  const statusText = status === undefined ? '' : ` (HTTP ${status})`;
-  return {
-    attempted: true,
-    code,
-    message: `${providerId} ${method} failed${statusText}`,
-    ...(status === undefined ? {} : { status }),
-    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
-  };
-}
-
-function keyedSkip(failure: ProviderSkipFailure) {
-  return new ProviderSkipError(failure.message, failure);
-}
-
-function guardProvider(
-  provider: ProviderEntry,
-  settings: () => object,
-  searchGuards: readonly AttemptGuard<WebSearchRequest, WebSearchResult>[],
-  fetchGuards: readonly AttemptGuard<WebFetchRequest, WebFetchResult>[],
-): ProviderEntry {
-  const prepareKeySlot = provider[ENTER_KEY_SLOT]?.bind(provider);
-  const search = provider.search?.bind(provider);
-  const searchWithDomains = provider.searchWithDomains?.bind(provider);
-  const fetch = provider.fetch?.bind(provider);
-  return {
-    id: provider.id,
-    ...(provider.title === undefined ? {} : { title: provider.title }),
-    ...(provider.description === undefined ? {} : { description: provider.description }),
-    ...(provider.probeUrl === undefined ? {} : { probeUrl: provider.probeUrl }),
-    ...(provider.lastKeySlot === undefined ? {} : { lastKeySlot: provider.lastKeySlot.bind(provider) }),
-    available: () => {
-      try {
-        return provider.available();
-      } catch (error) {
-        if (error instanceof ProviderSkipError && !error.failure?.attempted) return false;
-        throw error;
-      }
-    },
-    ready: () => provider.ready(),
-    ...(search === undefined
-      ? {}
-      : {
-          search: (request, signal) => {
-            prepareKeySlot?.();
-            return guardedCall(provider.id, 'search', request, signal, settings(), searchGuards, search);
-          },
-        }),
-    ...(searchWithDomains === undefined
-      ? {}
-      : {
-          searchWithDomains: (request, domains, signal) => {
-            prepareKeySlot?.();
-            return guardedCall(provider.id, 'search', request, signal, settings(), searchGuards, (guardedRequest, guardedSignal) =>
-              searchWithDomains(guardedRequest, domains, guardedSignal),
-            );
-          },
-        }),
-    ...(fetch === undefined
-      ? {}
-      : {
-          fetch: (request, signal) => {
-            prepareKeySlot?.();
-            return guardedCall(provider.id, 'fetch', request, signal, settings(), fetchGuards, fetch);
-          },
-        }),
-  };
-}
-
-function isProviderEntry(value: unknown): value is ProviderEntry {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'id' in value &&
-    typeof value.id === 'string' &&
-    'available' in value &&
-    typeof value.available === 'function' &&
-    'ready' in value &&
-    typeof value.ready === 'function'
-  );
-}
-
-function isKeyedProvider(value: unknown): value is KeyedProvider {
-  return isProviderEntry(value);
-}
-
-function isSearchProvider(value: ProviderEntry): value is SearchProvider {
-  return typeof value.search === 'function';
-}
-
-function isFetchProvider(value: ProviderEntry): value is FetchProvider {
-  return typeof value.fetch === 'function';
-}
-
 function startedBundles(profile: unknown): readonly string[] {
   if (typeof profile !== 'object' || profile === null || !('startedBundles' in profile)) return [];
   const bundles = profile.startedBundles;
   return Array.isArray(bundles) ? bundles.filter((bundle): bundle is string => typeof bundle === 'string') : [];
-}
-
-function maybeVolatile(field: ConfigField) {
-  return typeof field.volatile === 'function' ? field.volatile() : field;
-}
-
-function configField(spec: SettingsSpec) {
-  const kind = spec.kind;
-  switch (spec.kind) {
-    case 'enum':
-      return z.union(spec.values).default(settingDefault(spec));
-    case 'boolean':
-      return z.boolean().default(settingDefault(spec));
-    case 'order':
-      return z.string().default(settingDefault(spec).join(','));
-    case 'failure-classes':
-      return z.array(z.union(spec.values)).default([...settingDefault(spec)]);
-    case 'string': {
-      const schema = spec.role === undefined ? z.string() : z.string().role(spec.role);
-      return schema.default(settingDefault(spec));
-    }
-    case 'number': {
-      let schema = z.number();
-      if (spec.step !== undefined) schema = schema.step(spec.step);
-      if (spec.min !== undefined) schema = schema.min(spec.min);
-      if (spec.max !== undefined) schema = schema.max(spec.max);
-      return schema.default(settingDefault(spec));
-    }
-    default:
-      return assertNever(spec, `unknown setting kind: ${kind}`);
-  }
-}
-
-export const Config = z.object(Object.fromEntries(SETTINGS_SPEC.map((spec) => [spec.key, maybeVolatile(configField(spec))])));
-
-function readSettings(config: PluginConfig): Settings {
-  return resolveSettings(config) as Settings;
-}
-
-export function createProviders({
-  settings,
-  resolveKey,
-}: {
-  settings: () => Settings;
-  resolveKey: KeyResolver;
-}): Record<string, ProviderEntry> {
-  const factories: Record<ProviderId, (settings: () => Settings, resolver: ResolveKey, apiKey?: string) => ProviderEntry> = {
-    anysearch: (settings, _resolver, apiKey) => new AnySearchProvider({ settings, apiKey }),
-    keenable: (settings, _resolver, apiKey) =>
-      new KeenableProvider({
-        settings,
-        apiKey,
-        onUsage: (usage, observed) =>
-          recordProviderUsage('keenable', usage, observed, Date.now(), quotaIdentityFor('keenable', settings().keenable.baseURL, apiKey)),
-      }),
-    tavily: (settings, resolver, apiKey) => new TavilyProvider({ settings, resolveKey: resolver, apiKey }),
-    firecrawl: (settings, resolver, apiKey) => new FirecrawlProvider({ settings, resolveKey: resolver, apiKey }),
-    tinyfish: (settings, resolver) => new TinyFishProvider({ settings, resolveKey: resolver }),
-    crawl4ai: (settings, resolver) => new crawl4aiProvider({ settings, resolveKey: resolver }),
-    zhihu: (settings, resolver) => new ZhihuProvider({ settings, resolveKey: resolver }),
-    'zhihu-site': (settings, resolver) => new ZhihuSiteProvider({ settings, resolveKey: resolver }),
-    exa: (settings, _resolver, apiKey) => new ExaProvider({ settings, apiKey }),
-    http: (settings) => new HttpFetchProvider({ settings }),
-  };
-  return Object.fromEntries(
-    PROVIDER_IDS.map((id): [string, ProviderEntry] => {
-      const factory = factories[id];
-      const provider = factory(settings, async () => undefined);
-      if (!isProviderEntry(provider)) throw new TypeError(`${id}: provider is missing its identity`);
-      if (id === 'http') return [id, provider];
-      const resolveKeys = async () => {
-        const reference = providerSettings(settings(), id)?.apiKeyEnv;
-        if (typeof reference !== 'string' || reference.trim().length === 0) return [];
-        return resolveCredentialSlots(resolveKey, reference.trim());
-      };
-      if (!isKeyedProvider(provider)) throw new TypeError(`${id}: provider cannot rotate keys`);
-      const accountSettings = () => {
-        const current = settings();
-        const config = providerSettings(current, id);
-        if (!config || config.enabled === false || !isOfficialEndpoint(id, config)) {
-          throw new ProviderSkipError(`${id}: official endpoint required`);
-        }
-        return current;
-      };
-      const keyed = createMultiKeyProvider({
-        providerId: id,
-        slots: new AsyncLocalStorage<{ slot: number | undefined }>(),
-        clock: Date.now,
-        provider,
-        factory: (key) => {
-          const instance = factory(accountSettings, async () => key, key);
-          if (!isKeyedProvider(instance)) throw new TypeError(`${id}: keyed provider cannot rotate keys`);
-          return instance;
-        },
-        resolveKeys,
-        beforeKey: createAccountGuard(id, settings, Date.now),
-        fallback: async (method, _args, context) => {
-          if (context.skipReason === 'paused') {
-            throw Object.assign(new ProviderSkipError(PROBE_PAUSED_LOCALLY_MESSAGE), { code: 'WEB_RATE_LIMITED' });
-          }
-          if (!context.attempted) throw new ProviderSkipError(`${id}: official endpoint required`);
-          if (id === 'tinyfish' || id === 'crawl4ai') throw keyedSkip(safeKeyedFailure(id, method, context.lastError));
-          throw context.lastError;
-        },
-      });
-      if (!isProviderEntry(keyed)) throw new TypeError(`${id}: keyed provider has no identity`);
-      return [id, keyed];
-    }),
-  );
 }
 
 function hostDiagnostics(ctx: Context): () => void {
@@ -405,6 +95,13 @@ function createTrailSink(ctx: Context): ((message: string, fields: unknown) => v
   if (typeof logger?.debug !== 'function') return undefined;
   return (message, fields) => logger.debug(`${message} ${JSON.stringify(fields)}`);
 }
+
+function readSettings(config: PluginConfig): Settings {
+  return resolveSettings(config) as Settings;
+}
+
+export { Config };
+export { createProviders };
 
 export function apply(ctx: Context, config: PluginConfig): void {
   setWebErrorClass(WebError);

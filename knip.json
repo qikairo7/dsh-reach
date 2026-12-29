@@ -1,18 +1,24 @@
 {
   "entry": [
-    "src/index.ts",
     "src/client/index.ts",
     "scripts/check-*.ts",
-    "scripts/publish-release.ts",
-    "scripts/release-notes.ts",
-    "scripts/verify-dshq.ts",
     "scripts/verify-live/**/*.ts",
-    "config/tsdown.config.ts",
     "e2e.config.ts",
     "scripts/e2e-*.ts",
-    "tests/**/*.e2e.ts"
+    "tests/**/*.e2e.ts",
+    "scripts/coverage-probe.ts",
+    "scripts/client-coverage-hook.ts",
+    "scripts/tla/*.tla.ts",
+    "scripts/worktree.ts",
+    "tests/agent-eval/cli.ts",
+    "tests/support/cooldown-worker.ts",
+    "tests/support/network-fixture.ts",
+    "tests/web-corpus.ts",
+    "tests/support/packed-startup.ts"
   ],
-  "project": ["src/**/*.ts", "scripts/**/*.ts", "e2e/**/*.ts", "tests/**/*.ts", "config/**/*.ts"],
-  "includeEntryExports": true,
-  "ignoreExportsUsedInFile": true
+  "project": ["src/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "config/**/*.ts"],
+  "ignoreExportsUsedInFile": true,
+  "ignoreDependencies": ["@dshq/cli", "react", "@deepseek-ai/dsh-client-ui-primitives"],
+  "ignoreBinaries": ["ael", "taskkill.exe", "help", "uv", "codex"],
+  "ignoreUnresolved": ["./service.mjs", "./intercept.mjs", "./fake-gh.mjs", "./offline.mjs", "./github.mjs", "./fake.mjs"]
 }

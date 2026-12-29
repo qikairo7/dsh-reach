@@ -77,7 +77,30 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
   'scripts/verify-live/shared.ts',
 ]);
 
-const RED_LINE_PREFIXES = ['.ael/', '.github/', 'config/', 'scripts/tla/', 'src/providers/', 'src/client/'];
+const RED_LINE_PREFIXES = [
+  '.ael/',
+  '.github/',
+  '.serena/',
+  'config/',
+  'scripts/',
+  'src/settings',
+  'src/http',
+  'src/sharedCooldown',
+  'src/cooldown',
+  'src/credential',
+  'src/key',
+  'src/pinned',
+  'src/cloud',
+  'src/trust',
+  'src/host',
+  'src/turn',
+  'src/cache',
+  'src/entry',
+  'src/index',
+  'tsconfig.',
+  'src/providers/',
+  'src/client/',
+];
 
 const RED_LINE_GLOBS: ReadonlyArray<RegExp> = [
   /(?:billing|quota|budget|price|pricing|payment|refund|invoice|billing)/iu,
@@ -92,9 +115,9 @@ export function isRedLinePath(rawPath: string): boolean {
   return RED_LINE_GLOBS.some((re) => re.test(path));
 }
 
-function typographyOnly(base: string, head: string) {
+function typographyOnly(path: string, base: string, head: string) {
   if (![base, head].every((sha) => /^[a-f0-9]{40}$/u.test(sha))) return false;
-  const path = 'src/client/style.ts';
+  if (!['src/client/style.ts', 'src/client/style-detail.ts', 'src/client/style-responsive.ts'].includes(path)) return false;
   const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', timeout: 10000 });
   if (![base, head].every((sha) => git('ls-tree', sha, '--', path).startsWith('100644 blob '))) return false;
   const before = git('show', base + ':' + path).split('\n');
@@ -107,13 +130,41 @@ function typographyOnly(base: string, head: string) {
   );
 }
 
+function sensitiveEdits(paths: readonly string[], base: string, head: string) {
+  if (!paths.some((p) => p.startsWith('src/') && !isRedLinePath(p)) || ![base, head].every((sha) => /^[a-f0-9]{40}$/u.test(sha)))
+    return new Set<string>();
+  const risk =
+    '(https?://|fetch[(]|node:(fs|http|https|net|tls|child_process)|process[.]env|api[_-]?key|credential|authorization|bearer |cookie|session(token|id)|password|billing|payment|quota|writeFile|localStorage)';
+  const changed = execFileSync(
+    'git',
+    [
+      '--no-replace-objects',
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      '--name-only',
+      '-z',
+      '-i',
+      '-G',
+      risk,
+      base + '...' + head,
+      '--',
+      'src',
+    ],
+    { encoding: 'utf8', timeout: 30000 },
+  );
+  return new Set(changed.split(String.fromCharCode(0)));
+}
+
 export function classifyPullPaths(paths: readonly string[], base = '', head = ''): GreenZoneDecision {
   const normalized = [...new Set(paths.map((item) => item.replaceAll('\\', '/').replace(/^\.\//u, '')).filter(Boolean))];
   if (normalized.length === 0) {
     return { eligible: false, e2e: 'full', redLinePaths: [], reason: 'PR 没有变更文件，不启用自动合并' };
   }
-  const redLinePaths = normalized.filter(isRedLinePath).sort();
-  if (normalized.length === 1 && normalized[0] === 'src/client/style.ts' && typographyOnly(base, head)) {
+  const sensitive = sensitiveEdits(normalized, base, head);
+  const redLinePaths = normalized.filter((p) => isRedLinePath(p) || sensitive.has(p)).sort();
+  if (normalized.length === 1 && typographyOnly(normalized[0] ?? '', base, head)) {
     return { eligible: true, e2e: 'full', redLinePaths, reason: '仅调整设置页字号或行高，须全量验收与审查通过后自动合并' };
   }
   if (normalized.length === 1 && normalized[0] === '.github/repo-metadata.md') {
@@ -124,7 +175,7 @@ export function classifyPullPaths(paths: readonly string[], base = '', head = ''
       eligible: false,
       e2e: 'full',
       redLinePaths,
-      reason: `触及 ${redLinePaths.length} 个红线文件（计费、凭据、出网安全、工作流、门禁规则、依赖锁文件或发布链路），保留人工审查与合并`,
+      reason: `触及 ${redLinePaths.length} 个红线文件（计费、凭据、出网安全、工作流、门禁规则、依赖锁文件或发布链路），须独立安全审查、行为验收与全量验证通过后自动合并`,
     };
   }
   return {
@@ -135,7 +186,7 @@ export function classifyPullPaths(paths: readonly string[], base = '', head = ''
       ? 'logic'
       : 'incremental',
     redLinePaths: [],
-    reason: `全部 ${normalized.length} 个变更文件均位于绿区，必过检查和 Jev 审查通过后可自动合并`,
+    reason: `全部 ${normalized.length} 个变更文件均位于绿区，必过检查和独立审查通过后可自动合并`,
   };
 }
 

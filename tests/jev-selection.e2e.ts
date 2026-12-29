@@ -100,6 +100,7 @@ function select(cwd: string, log: string, ci: 'true' | 'false') {
       env: {
         ...process.env,
         CI: ci,
+        DSH_JEV_REPLAY: '1',
         TYPESAFE_AI_API_KEY: 'fixture-only',
         TYPESAFE_AI_BASE_URL: 'https://unexpected.invalid',
         E2E_TELEMETRY_DISABLED: '1',

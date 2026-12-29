@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { expect, test } from 'e2e';
 
 test.describe('受保护主线交付', { platforms: ['node'], tags: ['smoke', 'green-zone'] }, () => {
-  test('常规元信息须全量验收，混入敏感文件或其他改动立即交回人工', () => {
+  test('常规元信息须全量验收，混入敏感文件或其他改动必须增强审查', () => {
     function plan(...paths: string[]) {
       return JSON.parse(
         execFileSync(process.execPath, [resolve(import.meta.dirname, '../scripts/green-zone.ts')], {
@@ -69,8 +69,47 @@ test.describe('受保护主线交付', { platforms: ['node'], tags: ['smoke', 'g
   });
 });
 
+test.describe('普通文件中的敏感变更', { platforms: ['node'], tags: ['smoke', 'green-zone'] }, () => {
+  test('普通源码增加或移除出网行为均升级审查，纯文本变更仍按常规流程交付', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'delivery-risk-'));
+    try {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+      git('init', '-q');
+      mkdirSync(join(cwd, 'src'));
+      const file = 'src/content.ts';
+      writeFileSync(join(cwd, 'files.json'), JSON.stringify([file]));
+      function snapshot(text: string) {
+        writeFileSync(join(cwd, file), text);
+        git('add', file);
+        git('-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'test');
+        return git('rev-parse', 'HEAD');
+      }
+      function classify(base: string, head: string) {
+        return JSON.parse(
+          execFileSync(process.execPath, [resolve(import.meta.dirname, '../scripts/green-zone.ts'), 'files.json', base, head], {
+            encoding: 'utf8',
+            cwd,
+          }),
+        );
+      }
+      const first = snapshot("export const text='a';");
+      const second = snapshot("export const text='b';");
+      const third = snapshot('export const text=fetch(url);');
+      const fourth = snapshot("export const text='c';");
+      expect(classify(first, second)).toMatchObject({ eligible: true, e2e: 'incremental', redLinePaths: [] });
+      for (const [base, head] of [
+        [second, third],
+        [third, fourth],
+      ])
+        expect(classify(base, head)).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: [file] });
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
 test.describe('界面排版交付', { platforms: ['node'], tags: ['smoke', 'green-zone'] }, () => {
-  test('常规排版限于同一个样式表内的安全字号和行高调整，代码改动必须人工审核', () => {
+  test('常规排版限于同一个样式表内的安全字号和行高调整，超出范围必须增强审查', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'delivery-'));
     try {
       const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();

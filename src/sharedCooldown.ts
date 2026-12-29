@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { activeDeadline, newerDeadline } from './cooldownPolicy.ts';
 
 export interface SharedCooldownStore {
   read(provider: string, method: string, key: string, now: number): number;
@@ -46,9 +47,9 @@ export function createSharedCooldownStore(directory: string | undefined): Shared
           } catch {}
           continue;
         }
-        if (Number.isSafeInteger(until)) latest = Math.max(latest, until);
+        if (Number.isSafeInteger(until)) latest = newerDeadline(latest, until);
       }
-      return latest > now ? latest : 0;
+      return activeDeadline(latest, now);
     },
     rest(provider, method, key, now, until) {
       if (!Number.isSafeInteger(until) || until <= now) return;

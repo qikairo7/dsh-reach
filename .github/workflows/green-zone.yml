@@ -11,14 +11,18 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      review_receipt:
+        description: Signed review from the isolated reviewer
+        required: false
+        type: string
       pr_number:
         description: PR number to evaluate
         required: false
         type: string
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+  pull-requests: read
   checks: read
 
 concurrency:
@@ -70,7 +74,7 @@ jobs:
         run: node scripts/verification.ts report
 
   auto-merge:
-    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr_number != '') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr_number != '' && inputs.review_receipt != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -110,18 +114,29 @@ jobs:
           git fetch --no-tags --quiet origin "$HEAD_SHA"
           git diff --no-renames --name-only -z "HEAD...$HEAD_SHA" | jq -Rs 'split("\u0000") | map(select(length > 0))' > /tmp/pr-files.json
           node scripts/green-zone.ts /tmp/pr-files.json "$(git rev-parse HEAD)" "$HEAD_SHA" > /tmp/decision.json
-          node -e 'const d = require("/tmp/decision.json"); console.log(d.reason); for (const p of d.redLinePaths) console.log("  red-line:", p); require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `eligible=${d.eligible}\n`);'
-
+          jq -e '.eligible or (.redLinePaths | length > 0)' /tmp/decision.json >/dev/null
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-        if: steps.classify.outputs.eligible == 'true'
         with:
           version: 12.31.0
           runtime: node@24.24.0
           install: false
-      - name: Install trusted review dependencies
-        id: install
-        if: steps.classify.outputs.eligible == 'true'
-        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify independent review on trusted main
+        id: independent
+        env:
+          REVIEW_PUBLIC_KEY: ${{ vars.REVIEW_PUBLIC_KEY }}
+          RECEIPT: ${{ inputs.review_receipt }}
+          HEAD_SHA: ${{ steps.classify.outputs.head_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          node scripts/pr-review/independent.ts verify "$GITHUB_REPOSITORY" "$PR_NUMBER" "$(git rev-parse HEAD)" "$HEAD_SHA" <<<"$RECEIPT" > "$RUNNER_TEMP/decision.json"
+      - name: Archive independent review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: independent-review-${{ steps.classify.outputs.head_sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/decision.json
+          if-no-files-found: error
       - name: Wait for checks on the reviewed commit
         id: checks
         if: steps.classify.outputs.pr_state == 'open' && steps.classify.outputs.eligible == 'true' && steps.classify.outputs.pr_draft == 'false' && steps.classify.outputs.base_ref == 'main' && steps.classify.outputs.head_repo == github.repository
@@ -162,53 +177,18 @@ jobs:
             fi
             sleep 15
           done
-          echo "Branch is behind main; updating branch so required strict checks run on latest main"
-          gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/update-branch" -f expected_head_sha="$HEAD_SHA" >/dev/null || true
-          approve_deadline=$(( $(date +%s) + 30 ))
-          while [ "$(date +%s)" -lt "$approve_deadline" ]; do
-            current_sha=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.head.sha')
-            for wf in check.yml e2e-agent.yml green-zone.yml; do
-              ids=$(gh api "repos/$REPO/actions/workflows/$wf/runs?event=pull_request&status=action_required&per_page=20" \
-                | jq -r --arg sha "$current_sha" --arg repo "$REPO" '.workflow_runs[]? | select((.head_sha == $sha) and (.head_repository.full_name == $repo) and (.actor.login == "github-actions[bot]")) | .id')
-              for id in $ids; do
-                gh api -X POST "repos/$REPO/actions/runs/$id/approve" >/dev/null 2>&1 || true
-              done
-            done
-            sleep 5
-          done
-          exit 0
-
-      - name: Jev quality review on trusted main
-        if: steps.checks.outputs.ready == 'true'
-        id: jev
-        env:
-          HEAD_SHA: ${{ steps.classify.outputs.head_sha }}
-          TYPESAFE_AI_API_KEY: ${{ secrets.TYPESAFE_AI_API_KEY }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
-        run: node scripts/pr-review/quality.ts gate "$(git rev-parse HEAD)" "$HEAD_SHA" "$RUNNER_TEMP/cleanup.patch" "$RUNNER_TEMP/decision.json" "$PR_NUMBER" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
-      - name: Archive review decision before merge
-        if: always() && (steps.jev.outcome == 'success' || steps.jev.outcome == 'failure')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: review-decision-${{ steps.classify.outputs.head_sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/decision.json
-          if-no-files-found: error
-      - name: Upload reviewed cleanup
-        if: failure() && steps.jev.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: cleanup-${{ steps.classify.outputs.head_sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/cleanup.patch
-          if-no-files-found: ignore
-          retention-days: 7
+          echo "STALE review, base advanced"
+          exit 1
       - name: Recheck identities and squash merge
         id: merge
-        if: success() && steps.jev.outcome == 'success' && steps.checks.outputs.ready == 'true'
+        if: success() && steps.independent.outcome == 'success' && steps.checks.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
           HEAD_SHA: ${{ steps.classify.outputs.head_sha }}
+          REVIEW_PUBLIC_KEY: ${{ vars.REVIEW_PUBLIC_KEY }}
+          RECEIPT: ${{ inputs.review_receipt }}
           CODEQL_ID: ${{ steps.checks.outputs.codeql_id }}
         run: |
           set -euo pipefail
@@ -220,7 +200,7 @@ jobs:
             gh api "repos/$REPO/actions/jobs/$(cat "$RUNNER_TEMP/e2e-job")" | jq -e --arg sha "$HEAD_SHA" '.head_sha == $sha and .conclusion == "success" and any(.steps[]; .name == "Full E2E verified" and .conclusion == "success")' >/dev/null
             verified=full
           fi
-          node scripts/main-gate.ts guard "$(git rev-parse HEAD)" /tmp/decision.json "$verified"
+          node scripts/main-gate.ts guard "$(git rev-parse HEAD)" /tmp/decision.json "$verified" <<<"$RECEIPT"
           merge_sha=$(gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/merge" -f merge_method=squash -f sha="$HEAD_SHA" | jq -er 'select(.merged == true) | .sha')
           node scripts/main-gate.ts dispatch "$merge_sha"
       - name: Record verification scope
@@ -229,9 +209,8 @@ jobs:
           SUBJECT_SHA: ${{ steps.classify.outputs.head_sha }}
           CHECK_RESULTS: >-
             classify=${{steps.classify.outcome}}
-            install=${{steps.install.outcome}}
+            independent=${{steps.independent.outcome}}
             checks=${{steps.checks.outcome}}
-            jev=${{steps.jev.outcome}}
             merge=${{steps.merge.outcome}}
         run: node scripts/verification.ts report
 
