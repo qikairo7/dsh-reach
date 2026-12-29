@@ -5,7 +5,7 @@ import { parseAllDocuments } from 'yaml';
 const uses: Record<string, string> = {
   '@deepseek-ai/schemastery': '在插件入口定义设置结构和校验规则。',
   entities: '解码正文和链接中的 HTML 实体，重建表格时转义单元格文本。',
-  'playwright-core': '启用 X 登录态时控制隔离的本机 Chromium。此依赖不包含浏览器。',
+  parse5: '在本机解析 GitHub 源文件和 X 页面，不执行脚本或加载子资源。',
   '@deepseek-ai/cordis': '提供插件上下文和服务注入接口。',
   '@deepseek-ai/dsh-credentials': '创建凭据引用，供插件向宿主查询密钥。',
   '@deepseek-ai/dsh-tool-web': '提供用户调用的 `web_search` 和 `web_fetch` 工具。',

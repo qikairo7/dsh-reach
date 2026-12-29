@@ -195,9 +195,9 @@ importers:
       entities:
         specifier: 9.0.0
         version: 9.0.0
-      playwright-core:
-        specifier: 1.65.1
-        version: 1.65.1
+      parse5:
+        specifier: 8.1.1
+        version: 8.1.1
     devDependencies:
       '@ai-sdk/openai-compatible':
         specifier: 3.0.112
@@ -1650,6 +1650,9 @@ packages:
     resolution: {integrity: sha512-TXfryirbmq34y8QBwgqCVLi+8oA3oWx2eAnSn62ITyEhEYaWRlVZ2DvMM9eZbMs/RfxPu/PK/aBLyGj4IrqMHw==}
     engines: {node: '>=18'}
 
+  parse5@8.1.1:
+    resolution: {integrity: sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==}
+
   path-key@3.1.1:
     resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
     engines: {node: '>=8'}
@@ -2941,6 +2944,10 @@ snapshots:
       '@oxlint/binding-win32-x64-msvc': 1.100.0
 
   parse-ms@4.0.0: {}
+
+  parse5@8.1.1:
+    dependencies:
+      entities: 9.0.0
 
   path-key@3.1.1: {}
 

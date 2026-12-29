@@ -15,10 +15,11 @@ impl.Bind(ref.invariant("native_site_routing")) {
         impl.file("tests/host-search-routing.e2e.ts", purpose = "Checks site constraints and selection across configured search engines.")
         impl.file("tests/cloud-site-guard.e2e.ts", purpose = "Checks explicit cloud selection, rejection before dispatch and unusable page responses.")
         impl.file("tests/x-site.e2e.ts", purpose = "Checks public post identity, disabled paths and failure isolation.")
-        impl.file("tests/x-session.e2e.ts", purpose = "Runs sandboxed Chromium with synthetic credentials and intercepted requests.")
+        impl.file("tests/x-session.e2e.ts", purpose = "Checks offline parsing with synthetic credentials and intercepted requests.")
         impl.file("tests/x-stream.e2e.ts", purpose = "Checks embedded timeline and article identity with isolated credentials.")
         impl.file("tests/x-settings.e2e.ts", purpose = "Checks both X controls and persistence in an isolated DSH host.")
         impl.file("tests/github-lines.e2e.ts", purpose = "Checks line selection and incomplete source rejection.")
+        impl.file("tests/github-static.e2e.ts", purpose = "Rejects unrelated script payloads and checks code-cell text extraction.")
     ]
     unverified = [
         impl.Gap { reason = "Offline pages cannot establish live login validity, site availability or compatibility with subsequent DOM changes." }

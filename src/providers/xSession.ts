@@ -1,9 +1,8 @@
-import { existsSync } from 'node:fs';
-import type { Page } from 'playwright-core';
+import { attribute, content, documentOf, elements, jsonScripts, type HtmlPage } from './staticHtml.ts';
 import type { WebSearchSource } from '@deepseek-ai/dsh-web/types';
 import { requestJSON } from '../http.ts';
 import { USER_AGENT } from './shared.ts';
-import { isSeamError, webError } from '../errors.ts';
+import { webError } from '../errors.ts';
 
 const origin = 'https://x.com';
 const statusLink = /^\/([a-z0-9_]{1,15})\/status\/(\d{1,20})$/iu;
@@ -35,8 +34,8 @@ function text(value: unknown) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-async function records(page: Page) {
-  const streams = await page.locator('script[type="application/json"][data-graphql-request-stream]').allTextContents();
+function records(page: HtmlPage) {
+  const streams = jsonScripts(page, 'data-graphql-request-stream');
   const result: unknown[] = [];
   for (const stream of streams) {
     try {
@@ -97,7 +96,7 @@ function timelineSources(data: unknown[], limit: number) {
   if (found) return { sources: [...sources.values()].slice(0, limit), truncated: sources.size > limit };
 }
 
-async function withPage<T>(url: string, cookie: string | undefined, signal: AbortSignal, read: (page: Page) => Promise<T>) {
+async function loadPage(url: string, cookie: string | undefined, signal: AbortSignal) {
   const headers = { cookie: sessionCookies(cookie), 'user-agent': USER_AGENT };
   if (new URL(url).origin !== origin) throw webError('Invalid X target.', 'WEB_BLOCKED_URL');
   const { data } = await requestJSON<string>(url, {
@@ -113,103 +112,68 @@ async function withPage<T>(url: string, cookie: string | undefined, signal: Abor
     throw webError('Unable to read the X page. Check login and access.', signal.aborted ? 'WEB_ABORTED' : 'WEB_PROVIDER_ERROR');
   });
   if (!data) throw webError('Empty X page.', 'WEB_INVALID_RESPONSE');
-  const { chromium } = await import('playwright-core');
-  if (signal.aborted) throw webError('X request aborted', 'WEB_ABORTED');
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (
-      value &&
-      /^(?:systemroot|windir|path|home|userprofile|localappdata|appdata|temp|tmp|tmpdir|lang|systemdrive|programfiles(?:\(x86\))?)$/iu.test(
-        key,
-      )
-    )
-      env[key] = value;
-  }
-  const browser = await chromium
-    .launch({
-      headless: true,
-      chromiumSandbox: true,
-      env,
-      timeout: 12000,
-      ...(existsSync(chromium.executablePath())
-        ? { channel: 'chromium' }
-        : { channel: process.platform === 'win32' ? 'msedge' : 'chrome' }),
-    })
-    .catch(() => {
-      throw webError('X session requires a local sandboxed Chromium browser.', 'WEB_PROVIDER_ERROR');
+  signal.throwIfAborted();
+  return documentOf(data);
+}
+
+function visiblePosts(page: HtmlPage) {
+  const posts = [];
+  for (const row of elements(page, 'article')) {
+    if (attribute(row, 'data-testid') !== 'tweet') continue;
+    const parts = elements(row);
+    const link = parts.find((item) => item.tagName === 'a' && elements(item, 'time').length > 0);
+    if (!link) continue;
+    const match = statusLink.exec(attribute(link, 'href') ?? '');
+    if (!match) continue;
+    const time = elements(link, 'time')[0];
+    const body =
+      parts.find((item) => attribute(item, 'data-testid') === 'twitterArticleRichTextView') ??
+      parts.find((item) => attribute(item, 'data-testid') === 'tweetText');
+    posts.push({
+      id: match[2],
+      title: '@' + match[1],
+      url: origin + match[0],
+      snippet: body ? content(body) : '',
+      publishedAt: time ? attribute(time, 'datetime') : undefined,
     });
-  const close = () => browser.close().catch(() => undefined);
-  const abort = () => {
-    void close();
-  };
-  signal.addEventListener('abort', abort, { once: true });
-  try {
-    signal.throwIfAborted();
-    const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false, javaScriptEnabled: false, offline: true });
-    await context.route('**/*', (route) => route.abort());
-    const page = await context.newPage();
-    await page.setContent(data, { waitUntil: 'domcontentloaded' });
-    return await read(page);
-  } catch (error) {
-    if (isSeamError(error)) throw error;
-    if (signal.aborted)
-      throw webError('X session request interrupted', signal.reason?.name === 'TimeoutError' ? 'WEB_FETCH_TIMEOUT' : 'WEB_ABORTED');
-    throw webError('X session returned no readable content. Check login and access.', 'WEB_PROVIDER_ERROR');
-  } finally {
-    signal.removeEventListener('abort', abort);
-    await close();
   }
+  return posts;
 }
 
-export function searchSession(query: string, limit: number, cookie: string | undefined, signal: AbortSignal) {
+export async function searchSession(query: string, limit: number, cookie: string | undefined, signal: AbortSignal) {
   const url = origin + '/search?' + new URLSearchParams({ q: query, src: 'typed_query', f: 'live' });
-  return withPage(url, cookie, signal, async (page) => {
-    const result = timelineSources(await records(page), limit);
-    if (result) return result;
-    const rows = page.locator('article[data-testid="tweet"]');
-    if (!(await rows.count()) && !(await page.locator('[data-testid="emptyState"]').count()))
-      throw webError('Missing X search results.', 'WEB_INVALID_RESPONSE');
-    const sources = new Map<string, WebSearchSource>();
-    for (const row of await rows.all()) {
-      const link = row.locator('a[href*="/status/"]:has(time)').first();
-      if (!(await link.count())) continue;
-      const status = statusLink.exec((await link.getAttribute('href')) ?? '');
-      if (!status) continue;
-      const text = await row.locator('[data-testid="tweetText"]').first().allInnerTexts();
-      const publishedAt = await link.locator('time').first().getAttribute('datetime');
-      const url = origin + status[0];
-      sources.set(status[2], { url, title: '@' + status[1], snippet: text.join(' '), ...(publishedAt ? { publishedAt } : {}) });
-      if (sources.size >= limit) break;
-    }
-    return { sources: [...sources.values()], truncated: (await rows.count()) > sources.size };
-  });
+  const page = await loadPage(url, cookie, signal);
+  const result = timelineSources(records(page), limit);
+  if (result) return result;
+  const posts = visiblePosts(page);
+  if (!posts.length && !elements(page).some((item) => attribute(item, 'data-testid') === 'emptyState'))
+    throw webError('Missing X search results.', 'WEB_INVALID_RESPONSE');
+  const sources = new Map<string, WebSearchSource>();
+  for (const { id, title, url, snippet, publishedAt } of posts) {
+    sources.set(id, { title, url, snippet, ...(publishedAt ? { publishedAt } : {}) });
+    if (sources.size >= limit) break;
+  }
+  return { sources: [...sources.values()], truncated: posts.length > sources.size };
 }
 
-export function readSession(path: string, id: string, cookie: string | undefined, signal: AbortSignal) {
-  return withPage(origin + path, cookie, signal, async (page) => {
-    const direct = /\/article\//iu.test(path);
-    let postText = '';
-    let needsArticle = direct;
-    const nodeId = Buffer.from('Tweet:' + id).toString('base64');
-    for (const packet of await records(page)) {
-      const post = field(packet, 'tweet_result_by_rest_id', 'result');
-      const restId = field(post, 'rest_id');
-      if (restId === undefined ? field(post, 'id') !== nodeId : restId !== id) continue;
-      const body = articleBody(post);
-      if (body) return body;
-      if (body === '') needsArticle = true;
-      postText ||= postBody(post);
-    }
-    if (needsArticle) throw webError('No matching X article.', 'WEB_INVALID_RESPONSE');
-    if (postText) return postText;
-    const main = page
-      .locator('article[data-testid="tweet"]')
-      .filter({ has: page.locator('a[href$="/status/' + id + '"]:has(time)') })
-      .first();
-    const article = main.locator('[data-testid="twitterArticleRichTextView"]').first();
-    if (await article.count()) return article.innerText();
-    const body = main.locator('[data-testid="tweetText"]').first();
-    if (!(await body.count())) throw webError('No matching X post.', 'WEB_INVALID_RESPONSE');
-    return body.innerText();
-  });
+export async function readSession(path: string, id: string, cookie: string | undefined, signal: AbortSignal) {
+  const page = await loadPage(origin + path, cookie, signal);
+  const direct = /\/article\//iu.test(path);
+  let postText = '';
+  let needsArticle = direct;
+  const nodeId = Buffer.from('Tweet:' + id).toString('base64');
+  for (const packet of records(page)) {
+    const post = field(packet, 'tweet_result_by_rest_id', 'result');
+    const restId = field(post, 'rest_id');
+    if (restId === undefined ? field(post, 'id') !== nodeId : restId !== id) continue;
+    const body = articleBody(post);
+    if (body) return body;
+    if (body === '') needsArticle = true;
+    postText ||= postBody(post);
+  }
+  if (needsArticle) throw webError('No matching X article.', 'WEB_INVALID_RESPONSE');
+  if (postText) return postText;
+  const body = visiblePosts(page).find((post) => post.id === id)?.snippet;
+  if (!body) throw webError('No matching X post.', 'WEB_INVALID_RESPONSE');
+  return body;
 }

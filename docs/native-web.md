@@ -5,7 +5,7 @@ DSH-Reach 只通过 `web_search` 和 `web_fetch` 接收任务。用户选择来�
 ## 从问题到原文
 
 - 搜索 X 时，保留作者、关键词和时间，例如 `site:x.com from:example release after:2026-05-01 before:2026-05-10`。分别查询不同站点。登录态搜索把日期转换成 X 的 `since:` 和排他上界 `until:`，再按原始日期范围过滤。只读取首屏可用结果。
-- 阅读 X 时，传入无查询串和片段的 HTTPS 原始帖子链接。公开路径使用帖子 ID 查询 FxEmbed。长文保留可解析的标题、段落、媒体和嵌入帖链接。标题或短链不能证明已读到长文。登录态路径从隔离浏览器读取页面正文。
+- 阅读 X 时，传入无查询串和片段的 HTTPS 原始帖子链接。公开路径使用帖子 ID 查询 FxEmbed。长文保留可解析的标题、段落、媒体和嵌入帖链接。标题或短链不能证明已读到长文。登录态路径从原始页面提取正文。
 - 搜索 GitHub 时，保留 `site:github.com`、仓库和版本。阅读代码时，优先使用固定提交的 `/owner/repo/blob/ref/file#L20-L40`。本机 HTTP 从已取回的页面解析连续行，保留原始链接。缺行、越界或超过正文上限时继续原有章节处理。预览不能作为已核对行号的证据。
 - 宿主支持 Skill 时，插件注册 `dsh-reach-web-research`。模型自行决定是否读取它。每个工具还会在可见且选择 `auto` 时获得简短指引。插件不改写宿主安装文件，不推断缺失的对话上下文，也不额外下载决策模型。
 
@@ -19,7 +19,7 @@ DSH-Reach 只通过 `web_search` 和 `web_fetch` 接收任务。用户选择来�
 | `xSessionEnabled`     | 用 X 账号搜索和阅读                               | 在 DSH 凭据或环境变量 `DSH_REACH_X_COOKIE` 中提供含 `auth_token` 的 Cookie，`ct0` 可选。不要放入问题、链接、配置文件或日志。缺失或过期时更新凭据或关闭开关。 |
 | `DSH_REACH_STATE_DIR` | 供多个本机进程共享限流截止时间                    | 指向仅本人可写的专用目录。目录保存来源、操作、Key 的 SHA-256 指纹和截止时间。取消环境变量并重启后停用共享。                                                  |
 
-登录态使用本机已安装的 Playwright Chromium，缺失时在 Windows 尝试 Edge，其他平台尝试 Chrome。插件依赖 `playwright-core`，不安装浏览器或 Catbus。插件只向 `x.com` 请求目标页面，不跟随重定向。隔离浏览器离线解析页面，禁用脚本。只有与目标帖子 ID 匹配的长文正文才能作为文章返回。登录态失败不会将原请求转交 FxEmbed 或其他搜索和抓取来源。登录态内容绕开插件的公共缓存，但账号可见的正文会作为工具结果返回宿主模型。请使用权限合适的账号。
+登录态不需要额外安装浏览器或 Catbus。插件只向 `x.com` 请求目标页面，不跟随重定向。本机使用 `parse5` 离线读取 HTML，不加载子资源或执行脚本。只有与目标帖子 ID 匹配的长文正文才能作为文章返回。登录态失败不会将原请求转交 FxEmbed 或其他搜索和抓取来源。登录态内容绕开插件的公共缓存，但账号可见的正文会作为工具结果返回宿主模型。请使用权限合适的账号。
 
 ## 各来源如何协作
 
@@ -46,7 +46,7 @@ DSH-Reach 只通过 `web_search` 和 `web_fetch` 接收任务。用户选择来�
 | 宿主提示和 Skill | `webGuidance.ts`、宿主注入                         | `web-guidance.e2e.ts` 检查工具可见性和可选服务                                  |
 | 站点识别与搜索   | `sitePolicy.ts`、`routingPolicy.ts`                | `host-search-routing.e2e.ts` 覆盖七种网页来源、站外结果及知乎                   |
 | GitHub 行号      | `providers/github.ts`、`providers/http.ts`         | `github-lines.e2e.ts` 检查原链接、行范围与缺行                                  |
-| X 阅读与会话     | `providers/sites.ts`、`xContent.ts`、`xSession.ts` | `x-site.e2e.ts` 与 `x-session.e2e.ts` 检查文章、隔离浏览器及禁止出网路径        |
+| X 阅读与会话     | `providers/sites.ts`、`xContent.ts`、`xSession.ts` | `x-site.e2e.ts` 与 `x-session.e2e.ts` 检查正文归属与禁止出网路径                |
 | 候选列表融合     | `rankFusion.ts`、`quality.ts`                      | `rank-fusion.e2e.ts` 检查去重、同分与官方来源优先级                             |
 | 正文选段         | `bm25.ts`、`summarize.ts`                          | `passage-ranking.e2e.ts` 检查中英文证据与长度                                   |
 | 跨进程冷却       | `sharedCooldown.ts`、`keyring.ts`                  | `shared-cooldown.e2e.ts` 启动独立进程，`scripts/check-cooldown.ts` 检查期限竞争 |

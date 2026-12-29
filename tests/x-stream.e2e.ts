@@ -48,7 +48,7 @@ test('X 页面只读取目标正文，拒绝错误身份和未加载的长文', 
       },
       async ({ execute, runtime }) => {
         const search = await execute('web_search', { queries: ['site:x.com from:sample'] });
-        assert.ok(search.includes(url), search);
+        assert.deepEqual(runtime.calls.at(-1)?.sourceUrls, [url], search);
         assert.match(search, /Post preview/u);
         const text = await execute('web_fetch', { url });
         assert.match(text, /Verified article body/u);
@@ -100,7 +100,7 @@ test.describe('X 文章引用与搜索时间边界', { platforms: ['node'], tags
         for (const part of [url, 'A complete article', 'Opening evidence', '998877', 'Closing evidence'])
           assert.ok(text.includes(part), text);
         assert.equal(text.match(/https:\/\/x\.com\/i\/status\/998877/gu)?.length, 2);
-        assert.ok(!text.includes('https://t.co/short'));
+        assert.doesNotMatch(text, /https:\/\/t\.co\/short/u);
         assert.deepEqual(runtime.outbound, [{ target: endpoint, matched: true }]);
       },
     );

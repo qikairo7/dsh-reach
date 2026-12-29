@@ -33,7 +33,7 @@ test.describe('原生工具读取 X', { platforms: ['node'], tags: ['smoke', 'x-
         const text = await execute('web_fetch', { url });
         for (const part of [url, 'A complete article', 'Opening evidence', '998877', 'Closing evidence'])
           assert.ok(text.includes(part), text);
-        assert.ok(!text.includes('https://t.co/short'));
+        assert.doesNotMatch(text, /https:\/\/t\.co\/short/u);
         assert.deepEqual(runtime.outbound, [{ target: endpoint, matched: true }]);
       },
     );

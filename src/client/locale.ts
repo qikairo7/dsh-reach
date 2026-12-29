@@ -95,8 +95,7 @@ export const en = {
   fFxEmbedEnabled: 'Read public X posts via FxEmbed',
   hFxEmbedEnabled: 'In auto routing, send public X post IDs to api.fxtwitter.com for posts and Articles. Session mode takes precedence.',
   fXSessionEnabled: 'Use an X session',
-  hXSessionEnabled:
-    'Use DSH_REACH_X_COOKIE in isolated local Chromium for site:x.com searches and X posts in auto routing. No third-party fallback.',
+  hXSessionEnabled: 'Use DSH_REACH_X_COOKIE only on x.com for site:x.com searches and X posts in auto routing. No third-party fallback.',
   hIntentRouting: 'Use the role-table order when a technical, news or Chinese-community route matches.',
   fLanguageRouting: 'Language routing',
   hLanguageRouting: 'Detect the query language and pass it to Tavily and AnySearch.',
@@ -441,7 +440,7 @@ export const zh = {
   fFxEmbedEnabled: '通过 FxEmbed 读取 X 公开帖子',
   hFxEmbedEnabled: '自动路由会把公开帖子的 ID 发送到 api.fxtwitter.com，读取帖子或长文。启用 X 登录态后优先使用登录态。',
   fXSessionEnabled: '使用 X 登录态',
-  hXSessionEnabled: '自动路由在隔离的本机 Chromium 中使用 DSH_REACH_X_COOKIE 搜索 site:x.com 和读取 X 帖子。失败时不会转交第三方。',
+  hXSessionEnabled: '自动路由只向 x.com 发送 DSH_REACH_X_COOKIE，用于 搜索 site:x.com 和读取 X 帖子。失败时不会转交第三方。',
   hIntentRouting: '命中技术、新闻或中文社区路由时改用角色表顺序。',
   fLanguageRouting: '语言路由',
   hLanguageRouting: '检测查询语言并传给 Tavily 与 AnySearch。',

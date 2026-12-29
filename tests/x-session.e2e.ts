@@ -10,7 +10,7 @@ const html = [
   '<script>fetch("/i/api/account/settings").catch(()=>{});fetch("/i/api/graphql/123/UpdateProfile",{method:"POST"}).catch(()=>{})</script>',
 ].join('');
 
-test('隔离 Chromium 只查询指定 X 资源并按帖子 ID 取正文', { platforms: ['web'], tags: ['smoke'] }, async () => {
+test('静态解析器只查询指定 X 资源并按帖子 ID 取正文', { platforms: ['web'], tags: ['smoke'] }, async () => {
   process.env.DSH_REACH_X_COOKIE = 'auth_token=fixture; ct0=fixture';
   try {
     await withPublicToolRuntime(
@@ -23,7 +23,7 @@ test('隔离 Chromium 只查询指定 X 资源并按帖子 ID 取正文', { plat
       },
       async ({ execute, runtime }) => {
         const search = await execute('web_search', { queries: ['site:x.com from:sample after:2026-05-01 before:2026-05-10'] });
-        assert.ok(search.includes(status), search);
+        assert.deepEqual(runtime.calls.at(-1)?.sourceUrls, [status], search);
         const text = await execute('web_fetch', { url: status });
         assert.match(text, /Reliable post body/u);
         assert.doesNotMatch(text, /Other post|auth_token|ct0=/u);

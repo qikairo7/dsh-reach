@@ -10,7 +10,7 @@
 
 - [`@deepseek-ai/schemastery`](https://www.npmjs.com/package/@deepseek-ai/schemastery) `3.21.0`（MIT）。在插件入口定义设置结构和校验规则。声明范围为 `>=3.18.1-rc.1 <4 || ~3.20.2-alpha.4`。
 - [`entities`](https://www.npmjs.com/package/entities) `9.0.0`（BSD-2-Clause）。解码正文和链接中的 HTML 实体，重建表格时转义单元格文本。
-- [`playwright-core`](https://www.npmjs.com/package/playwright-core) `1.65.1`（Apache-2.0）。启用 X 登录态时控制隔离的本机 Chromium。此依赖不包含浏览器。
+- [`parse5`](https://www.npmjs.com/package/parse5) `8.1.1`（MIT）。在本机解析 GitHub 源文件和 X 页面，不执行脚本或加载子资源。
 
 ## 宿主接口
 
