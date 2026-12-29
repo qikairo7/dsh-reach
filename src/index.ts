@@ -34,6 +34,7 @@ import type { AttemptContext, AttemptGuard, AttemptPermit, ProviderSkipFailure }
 import { quotaIdentityFor } from './quotaIdentity.ts';
 import { recordProviderUsage } from './quotaStore.ts';
 import { isPublicFetchRequest, isPublicSearchRequest } from './cacheKey.ts';
+import { registerWebGuidance, registerWebSkill, selectedProvider } from './webGuidance.ts';
 
 export const name = 'web-search-router';
 
@@ -353,19 +354,6 @@ export function createProviders({
   );
 }
 
-function selectedProvider(web: unknown, key: 'searchProvider' | 'fetchProvider'): unknown {
-  if (typeof web !== 'object' || web === null || !('config' in web)) return;
-  const config = web.config;
-  if (typeof config !== 'object' || config === null) return;
-  const field: unknown = Reflect.get(config, key);
-  if (typeof field !== 'object' || field === null || !('get' in field) || typeof field.get !== 'function') return;
-  try {
-    return field.get();
-  } catch {
-    return undefined;
-  }
-}
-
 function hostDiagnostics(ctx: Context): () => void {
   const silent = () => undefined;
   if (typeof ctx.get !== 'function') return silent;
@@ -506,16 +494,7 @@ export function apply(ctx: Context, config: PluginConfig): void {
   };
   ctx.web.registerSearchProvider(untrustedSearchProvider(routedSearch));
   ctx.web.registerFetchProvider(untrustedFetchProvider(routedFetch));
-  ctx.inject?.(['tools', 'systemPrompt'], (host) => {
-    host.systemPrompt.section({
-      name: 'dsh-reach:citations',
-      order: host.systemPrompt.getSectionOrder('TOOL_WEB_FETCH'),
-      text: ({ scope }) =>
-        host.tools.get('web_fetch', scope) && selectedProvider(ctx.web, 'fetchProvider') === 'auto'
-          ? 'Copy the final URL from the Fetched header, preserving the edition and #fragment. Search snippets and failed fetches do not establish that a page was read. A preview missing the requested #fragment is not a section match. Follow exact links in an outline for the underlying text.'
-          : '',
-      retirement: 'The DSH-Reach citation guidance no longer applies.',
-    });
-  });
+  ctx.inject?.(['tools', 'systemPrompt'], (host) => registerWebGuidance(ctx, host));
+  ctx.inject?.(['skills'], (host) => registerWebSkill(host));
   checkHostSelection();
 }
