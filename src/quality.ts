@@ -13,7 +13,8 @@ import { PROVIDER_CATALOG } from './catalog.ts';
 import { enrichSources } from './enrich.ts';
 import type { EnrichSettings, SourceFetcher } from './enrich.ts';
 import { providerCapabilityEnabled, ProviderSkipError } from './providerRunner.ts';
-import { mergeSearchResults, rankSearchResult } from './searchResults.ts';
+import { rankSearchResult } from './searchResults.ts';
+import { fuseSearchRankings } from './rankFusion.ts';
 
 interface QualitySearchRequest extends RoutingRequest, WebSearchRequest {}
 
@@ -72,7 +73,7 @@ export function isQualityExcludedProvider(name: string, settings: QualitySetting
 }
 
 function resolveCandidates(results: WebSearchResult[], isNews: boolean, language: string | undefined): WebSearchSource[] | undefined {
-  const merged = [...mergeSearchResults(results).sources];
+  const merged = fuseSearchRankings(results);
   if (merged.length === 0) return [];
   if (!isNews || language === undefined) return merged;
   const filtered = filterNewsLanguage(merged, language);
