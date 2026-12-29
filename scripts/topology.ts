@@ -149,7 +149,7 @@ function inspectRegistration(violations: string[]) {
   const tools = new Set<string>();
   const paths = new Map<string, string>();
   const routes: { path: string; method: string; evidence: string }[] = [];
-  for (const file of ['src/index.ts', 'src/routes.ts']) {
+  for (const file of ['src/index.ts', 'src/providers/registry.ts', 'src/routes.ts']) {
     const source = read(file);
     const parsed = parseSync(file, source);
     if (parsed.errors.length) throw new Error('Cannot parse ' + file);
@@ -208,7 +208,8 @@ export function topology() {
     if (credential && capabilities.includes('fetch') !== CLOUD_FETCH_PROVIDERS.has(id)) violations.push('cloud-fetch-guard-coverage ' + id);
     return { id, settingsKey, credential, baseURL, fetchBaseURL, evidence: 'src/settings.ts' };
   });
-  if (!/!isOfficialEndpoint\(id,\s*config\)/u.test(read('src/index.ts'))) violations.push('credential-guard-missing src/index.ts');
+  if (!/!isOfficialEndpoint\(id,\s*config\)/u.test(read('src/providers/registry.ts')))
+    violations.push('credential-guard-missing src/providers/registry.ts');
   if (!/config\.baseURL[^;]+===\s*TAVILY_OFFICIAL_BASE_URL/u.test(read('src/providers/tavily.ts')))
     violations.push('credential-guard-missing tavily');
   if (!/await assertPublicHttpUrl\([^;]+env:\s*\{\s*\},?\s*\}\)/u.test(read('src/cloudPolicy.ts')))

@@ -49,7 +49,7 @@ export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): 
     req.on('data', (chunk: string) => {
       bodyText += chunk;
     });
-    req.on('end', () => {
+    req.on('end', async () => {
       const rule = rules.find((r) => ruleMatches(r, target, req.method ?? 'GET', bodyText, hits.get(r) ?? 0));
       records.push({ target, matched: rule !== undefined });
       if (rule === undefined || rule.failWith !== undefined) {
@@ -58,6 +58,7 @@ export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): 
         return;
       }
       hits.set(rule, (hits.get(rule) ?? 0) + 1);
+      await rule.beforeResponse?.();
       const payload =
         rule.bodyBytes === undefined
           ? typeof rule.body === 'string' || rule.body === undefined
@@ -78,9 +79,10 @@ export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): 
   const matchDirect = (url: string, method: string, bodyText: string): FixtureRule | undefined =>
     rules.find((r) => ruleMatches(r, normalizeTargetUrl(url), method, bodyText, hits.get(r) ?? 0));
 
-  const respondDirect = (rule: FixtureRule | undefined, fallbackMsg: string) => {
+  const respondDirect = async (rule: FixtureRule | undefined, fallbackMsg: string, signal?: AbortSignal) => {
     if (!rule || rule.failWith !== undefined) throw new Error(rule?.failWith ?? fallbackMsg);
     hits.set(rule, (hits.get(rule) ?? 0) + 1);
+    await rule.beforeResponse?.(signal);
     const body =
       rule.bodyBytes === undefined
         ? typeof rule.body === 'string' || rule.body === undefined
@@ -167,7 +169,7 @@ export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): 
     if (rule === undefined) {
       return new Response('404 Not Found', { status: 404, headers: { 'content-type': 'text/plain' } });
     }
-    return respondDirect(rule, '');
+    return respondDirect(rule, '', init?.signal ?? undefined);
   }) as typeof fetch;
 
   dns.promises.lookup = (async (hostname: string, options?: unknown) => {

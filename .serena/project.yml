@@ -1,0 +1,25 @@
+project_name: DSH-Reach
+language_servers: [typescript_tsgo]
+encoding: utf-8
+activation_command: null
+activation_command_timeout: 180
+line_ending: null
+language_backend: LSP
+agent_interface: tools
+ignore_all_files_in_gitignore: true
+ls_specific_settings: {}
+ls_workspace_folders: ['.']
+ls_additional_workspace_folders: []
+ignored_paths: ['.env*', '.local/**', '.codex/**', '.e2e/**', 'dist/**']
+read_only: true
+excluded_tools: []
+included_optional_tools: []
+fixed_tools: [find_symbol, find_referencing_symbols, get_symbols_overview]
+excluded_apis: []
+included_apis: []
+default_modes: null
+added_modes: null
+initial_prompt: ''
+symbol_info_budget: null
+read_only_memory_patterns: []
+ignored_memory_patterns: []

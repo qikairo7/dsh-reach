@@ -23,6 +23,8 @@ secrets.local.*
 
 .agents/
 .codex/
+.serena/*
+!.serena/project.yml
 .codegraph/
 .codebase-memory/
 .local/

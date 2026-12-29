@@ -1,4 +1,5 @@
 export interface FixtureRule {
+  readonly beforeResponse?: (signal?: AbortSignal) => Promise<void>;
   readonly url?: string;
   readonly urlPrefix?: string;
   readonly urlIncludes?: string;

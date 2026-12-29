@@ -52,6 +52,8 @@ const ALLOWED_ROOT_ENTRIES: ReadonlySet<string> = new Set([
   'tests',
   'tsconfig.client.json',
   'tsconfig.json',
+  'tsconfig.server.json',
+  '.serena',
   'tsconfig.tests.json',
 ]);
 
@@ -70,12 +72,14 @@ const FORBIDDEN_PATHS = new Set([
   '.autocorrectignore',
 ]);
 
+export const MAX_FILE_LINES = 500;
 const DANGEROUS_IMPORTS = new Set(['node:child_process', 'child_process']);
 
 export function isAllowedRepoFile(path: string): boolean {
   const p = path.replaceAll('\\', '/').replace(/^\.\//u, '');
   if (p === '' || p.startsWith('../') || p.startsWith('/')) return false;
   const top = p.split('/')[0] ?? '';
+  if (top === '.serena') return p === '.serena/project.yml';
   if (FORBIDDEN_TOP_LEVEL.has(top)) return false;
   if (FORBIDDEN_PATHS.has(p)) return false;
   if (FORBIDDEN_PATH_PREFIXES.some((prefix) => p.startsWith(prefix))) return false;
@@ -115,25 +119,28 @@ export function sourceBoundaryProblems(file: string, source: string): string[] {
   const problems: string[] = [];
   const parsed = parseSync(file, source);
   for (const error of parsed.errors) problems.push(`${file} 语法错误：${error.message}`);
-  for (const st of parsed.module.staticImports) {
-    const spec = st.moduleRequest.value;
-    if (DANGEROUS_IMPORTS.has(spec)) {
-      problems.push(`${file} 运行时源码禁止直接引入 ${spec}`);
-    }
-    if (spec.startsWith('.')) {
-      const normalized = spec.replace(/^\.\//u, '');
-      if (
-        normalized.startsWith('scripts/') ||
-        normalized.startsWith('../scripts/') ||
-        normalized.startsWith('tests/') ||
-        normalized.startsWith('../tests/') ||
-        normalized.includes('/tests/')
-      ) {
-        problems.push(`${file} 运行时代码不得依赖测试或门禁脚本：${spec}`);
+  walkAst(parsed.program, (node) => {
+    if (['ExportNamedDeclaration', 'ExportAllDeclaration', 'ImportExpression', 'ImportDeclaration'].includes(node.type ?? '')) {
+      const spec = (node.source as AstNode | undefined)?.value;
+      if (node.type === 'ImportExpression' && typeof spec !== 'string') problems.push(file + ' 动态导入须使用字面量');
+      if (typeof spec === 'string') {
+        if (DANGEROUS_IMPORTS.has(spec)) problems.push(file + ' 运行时源码禁止直接引入 ' + spec);
+        if (spec.startsWith('.')) {
+          const target = relative(ROOT, resolve(ROOT, dirname(file), spec)).replaceAll('\\', '/');
+          const client = (p: string) => p.startsWith('src/client/');
+          const provider = (p: string) => p.startsWith('src/providers/');
+          if (!target.startsWith('src/')) problems.push(file + ' 运行时代码不得依赖测试或门禁脚本：' + spec);
+          if (
+            (!client(file) && client(target)) ||
+            (client(file) && !client(target) && !['src/settings.ts', 'src/errors.ts'].includes(target)) ||
+            (target === 'src/index.ts' && file !== target) ||
+            (target === 'src/entryConfig.ts' && file !== 'src/index.ts') ||
+            (provider(target) && !provider(file) && file !== 'src/index.ts')
+          )
+            problems.push(file + ' 违反模块依赖方向 ' + target);
+        }
       }
     }
-  }
-  walkAst(parsed.program, (node) => {
     if (node.type === 'Literal' && typeof node.value === 'string') {
       const value = node.value;
       if (/^@(?:modelcontextprotocol\/|anysearch\/anysearch-dsh(?:\/|$)|keenable\/dsh-keenable(?:\/|$))/u.test(value)) {
@@ -457,7 +464,17 @@ export function standardsProblems(root: string = ROOT): string[] {
       problems.push(`仓库白名单外目录或文件仍存在：${name}`);
     }
   }
-  for (const file of trackedPaths.filter((item) => item.startsWith('src/') && item.endsWith('.ts') && existsSync(join(root, item)))) {
+  for (const file of files) {
+    if (
+      !/\.(?:[cm]?[jt]sx?|css|html|sh|ps1|py|k|ya?ml|toml|json)$/iu.test(file) ||
+      ['pnpm-lock.yaml', 'tests/web-corpus.json'].includes(file)
+    )
+      continue;
+    const text = readFileSync(join(root, file), 'utf8');
+    const lines = text.split(/\r\n?|\n/u).length - Number(/(?:\r|\n)$/u.test(text) || !text);
+    if (lines > MAX_FILE_LINES) problems.push(file + ' 超过 ' + MAX_FILE_LINES + ' 行上限，实际 ' + lines + ' 行');
+  }
+  for (const file of files.filter((item) => item.startsWith('src/') && item.endsWith('.ts') && existsSync(join(root, item)))) {
     problems.push(...sourceBoundaryProblems(file, readFileSync(join(root, file), 'utf8')));
   }
   problems.push(...testBoundaryProblems(root, files));

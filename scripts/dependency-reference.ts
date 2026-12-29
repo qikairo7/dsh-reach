@@ -26,6 +26,7 @@ const uses: Record<string, string> = {
   'fast-check': '生成多组输入，检查安全边界等行为在不同输入下是否成立。',
   marked: '解析 Markdown，供文档预览和链接检查使用。',
   'marked-gfm-heading-id': '生成与 GitHub 风格一致的标题锚点，检查页内链接。',
+  knip: '检查运行入口未引用的文件、导出与依赖。',
   oxlint: '检查代码规范与潜在错误。',
   prettier: '统一代码和文档格式，并格式化生成内容。',
   rolldown: '解析源码语法树，检查仓库工程约束。',

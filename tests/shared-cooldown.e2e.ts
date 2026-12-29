@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, fork } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,6 +21,46 @@ test('多进程按来源、方法和实际 Key 共享明确的 429 期限', { pl
     return stdout.trim();
   }
   try {
+    const start = (seconds: number) => {
+      const child = fork(join(import.meta.dirname, 'support/cooldown-worker.ts'), ['search', '429', String(seconds), '0'], {
+        execArgv: [],
+        silent: true,
+        timeout: 15000,
+        env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DSH_REACH_STATE_DIR: dir, FIXTURE_KEY: 'fixture-secret-race' },
+      });
+      let output = '';
+      child.stdout?.on('data', (chunk) => {
+        output += chunk;
+      });
+      const done = new Promise<number | null>((resolve) => child.once('close', resolve));
+      const waiting = new Promise<void>((resolve, reject) => {
+        child.once('message', (message) => (message === 'waiting' ? resolve() : reject(new Error('Invalid barrier'))));
+        child.once('error', reject);
+        child.once('exit', () => reject(new Error('Worker exited before response barrier')));
+      });
+      return {
+        child,
+        waiting,
+        done,
+        finish: async () => {
+          child.send('release');
+          assert.equal(await done, 0);
+          assert.equal(output.trim(), 'outbound=1');
+        },
+      };
+    };
+    const long = start(60),
+      short = start(10);
+    try {
+      await Promise.all([long.waiting, short.waiting]);
+      await long.finish();
+      await short.finish();
+      assert.equal(await run('race', 200, 0, 10000), 'outbound=0');
+      assert.equal(await run('race', 200, 0, 60000), 'outbound=1');
+    } finally {
+      for (const worker of [short, long]) if (worker.child.exitCode === null) worker.child.kill();
+      await Promise.all([short.done, long.done]);
+    }
     assert.equal(await run('a', 429, 60), 'outbound=1');
     const paths = await readdir(dir, { recursive: true });
     const marker = paths.find((path) => path.endsWith('.json'));

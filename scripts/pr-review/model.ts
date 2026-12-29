@@ -1,4 +1,5 @@
 export interface PullRequestInfo {
+  readonly draft?: boolean;
   readonly number: number;
   readonly title: string;
   readonly body: string;

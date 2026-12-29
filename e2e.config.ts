@@ -8,7 +8,12 @@ import { web } from '@e2e-dev/web';
 import type { E2EConfig, TestFilter } from 'e2e';
 
 const localFile = new URL('./.env.e2e.local', import.meta.url);
-const local: NodeJS.ProcessEnv = !ci && existsSync(localFile) ? parseEnv(readFileSync(localFile, 'utf8')) : {};
+const local: NodeJS.ProcessEnv =
+  (process.env.DSH_JEV_REPLAY === '1' || Boolean(process.env.MAGPIE_API_KEY) || process.env.DSH_E2E_AGENT === 'replay') &&
+  !ci &&
+  existsSync(localFile)
+    ? parseEnv(readFileSync(localFile, 'utf8'))
+    : {};
 
 function isolatedToken() {
   const file = process.env.DSH_E2E_SESSION_FILE ?? new URL('./.e2e/dsh-session.json', import.meta.url);
@@ -49,7 +54,7 @@ function localAgents() {
 }
 
 function decisionFilters(): TestFilter[] {
-  if (!hasDecisionSource()) return [];
+  if (process.env.DSH_JEV_REPLAY !== '1' || !hasDecisionSource()) return [];
   return [
     {
       name: 'decision',

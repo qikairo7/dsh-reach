@@ -48,6 +48,23 @@ const badSource =
   "import { execSync } from 'node:child_process';\nimport { x } from '../scripts/foo.ts';\n// secret comment\nexport function f(){ eval('1+1'); return x; }\n";
 
 test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', 'smoke'] }, () => {
+  test('新增文件第 501 行、跨层转出和动态导入均被拒绝', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-standards.ts';
+      scannerRepo(cwd, script);
+      put(cwd, '.github/workflows/check.yml', 'name: check\n');
+      put(cwd, 'tests/size.e2e.ts', 'void 0;\r\n'.repeat(500));
+      expect(cli(cwd, script, 0)).toContain('passed');
+      put(cwd, 'tests/size.e2e.ts', 'void 0;\n'.repeat(500) + 'void 1;');
+      put(cwd, 'src/a.ts', "export * from './client/page.ts'; void import('../scripts/gate.ts');");
+      const output = cli(cwd, script, 1);
+      expect(output).toContain('501 行');
+      expect(output).toContain('违反模块依赖方向');
+      expect(output).toContain('不得依赖测试或门禁脚本');
+      put(cwd, 'src/providers/adapter.ts', "import type { ConfigField } from '../entryConfig.ts';");
+      expect(cli(cwd, script, 1)).toContain('src/providers/adapter.ts 违反模块依赖方向 src/entryConfig.ts');
+    });
+  });
   test('测试扩展名不能掩盖对内部算法的直接调用，允许宿主入口和普通示例文本', () => {
     workspace((cwd) => {
       const script = 'scripts/check-standards.ts';
@@ -266,7 +283,7 @@ test.describe('PR 自动合并命令', { platforms: ['node'], tags: ['standards'
     return JSON.parse(cli(cwd, script, 0, ['files.json']));
   }
 
-  test('每个红线文件单独提交都需要人工审查', { tags: ['smoke'] }, () => {
+  test('每个红线文件单独提交都需要独立安全审查', { tags: ['smoke'] }, () => {
     const redSamples = [
       'src/freeBudget.ts',
       'src/quota.ts',
@@ -298,7 +315,7 @@ test.describe('PR 自动合并命令', { platforms: ['node'], tags: ['standards'
     });
   });
 
-  test('开发指令变更需要人工审查，历史评测素材可自动合并', { tags: ['smoke'] }, () => {
+  test('开发指令变更需要独立安全审查，历史评测素材可自动合并', { tags: ['smoke'] }, () => {
     workspace((cwd) => {
       const rules = ['AGENTS.md', 'src/AGENTS.md', './AGENTS.override.md', 'tests\\AGENTS.override.md', '.agents/skills/demo/SKILL.md'];
       for (const path of rules) expect(decision(cwd, ['README.md', path]), path).toMatchObject({ eligible: false, e2e: 'full' });

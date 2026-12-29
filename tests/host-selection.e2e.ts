@@ -3,11 +3,15 @@ import { apply, Config } from '../src/index.ts';
 
 interface RegisteredSearchProvider {
   readonly id: string;
+  available(): boolean;
+  ready(): Promise<boolean>;
   search(request: { query: string }): Promise<{ sources: unknown[]; untrusted: boolean }>;
 }
 
 interface RegisteredFetchProvider {
   readonly id: string;
+  available(): boolean;
+  ready(): Promise<boolean>;
   fetch(request: { url: string }): Promise<{ statusCode: number; body: { content: string }; untrusted: boolean }>;
 }
 
@@ -20,7 +24,17 @@ interface HostHarness {
   readonly writes: number;
 }
 
-function createHostHarness(options: { searchProvider?: string; fetchProvider?: string; bundles?: readonly string[] } = {}): HostHarness {
+function createHostHarness(
+  options: {
+    searchProvider?: string;
+    fetchProvider?: string;
+    bundles?: readonly string[];
+    profile?: () => unknown;
+    session?: boolean;
+    fxOnly?: boolean;
+    minimal?: 'no-services' | 'no-debug' | 'logger-error';
+  } = {},
+): HostHarness {
   const search: RegisteredSearchProvider[] = [];
   const fetch: RegisteredFetchProvider[] = [];
   const warnings: string[] = [];
@@ -49,6 +63,7 @@ function createHostHarness(options: { searchProvider?: string; fetchProvider?: s
   const ctx = {
     credentials: host.credentials,
     get(name: string) {
+      if (name === 'profileContext' && options.profile) return options.profile();
       if (name === 'profileContext') return { startedBundles: options.bundles ?? ['@deepseek-ai/dsh-base'] };
       return undefined;
     },
@@ -66,11 +81,60 @@ function createHostHarness(options: { searchProvider?: string; fetchProvider?: s
     },
     inject() {},
   };
-  apply(ctx as never, Config({}) as never);
+  const services =
+    options.minimal === 'no-services'
+      ? { ...ctx, get: undefined, logger: undefined }
+      : options.minimal === 'no-debug'
+        ? { ...ctx, logger: () => ({}) }
+        : options.minimal === 'logger-error'
+          ? {
+              ...ctx,
+              logger: () => {
+                throw new Error('Logger unavailable');
+              },
+            }
+          : ctx;
+  const config = options.fxOnly
+    ? { xSessionEnabled: false, fxEmbedEnabled: true, httpEnabled: false }
+    : options.session
+      ? { xSessionEnabled: true, httpEnabled: false }
+      : {};
+  apply(services as never, Config(config) as never);
   return host;
 }
 
 test.describe('宿主路由自检', { platforms: ['node'], tags: ['logic', 'smoke'] }, () => {
+  test('精简宿主的配置服务异常或缺少组件清单时，仍能注册并识别已启用的会话来源', async () => {
+    for (const profile of [
+      () => {
+        throw new Error('Profile service offline');
+      },
+      () => null,
+      () => ({}),
+      () => ({ startedBundles: null }),
+      () => ({ startedBundles: ['@deepseek-ai/dsh-web-app'] }),
+    ]) {
+      const host = createHostHarness({ profile, session: true });
+      for (const providers of [host.search, host.fetch]) {
+        const auto = providers.find((p) => p.id === 'auto');
+        expect(auto?.available()).toBe(true);
+        expect(await auto?.ready()).toBe(true);
+      }
+      expect(host.writes).toBe(0);
+    }
+  });
+
+  test('缺少日志或配置服务仍可注册，单独启用公开嵌入来源时无需凭据即可抓取', async () => {
+    for (const minimal of ['no-services', 'no-debug', 'logger-error'] as const) {
+      const host = createHostHarness({ minimal, fxOnly: true, bundles: ['@deepseek-ai/dsh-tool-web'] });
+      const provider = host.fetch.find((p) => p.id === 'auto');
+      expect(provider?.available()).toBe(true);
+      expect(await provider?.ready()).toBe(true);
+      expect(host.warnings).toEqual([]);
+      expect(host.writes).toBe(0);
+    }
+  });
+
   test('标准与 chat 预设直接路由时提示恢复自动路由且不写配置', () => {
     for (const bundles of [
       ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'],

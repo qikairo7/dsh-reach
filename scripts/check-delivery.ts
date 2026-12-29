@@ -6,7 +6,7 @@ const fileName = 'scripts/tla/delivery.tla.ts';
 const policy = 'scripts/delivery-policy.ts';
 const source = readFileSync(fileName, 'utf8');
 const code = readFileSync(policy, 'utf8');
-for (const fault of ['', 'eligible && ', 'current && ', '(!fullRequired || fullVerified) && ', ' && mainReady']) {
+for (const fault of ['', 'eligible && ', 'reviewed && ', 'current && ', '(!fullRequired || fullVerified) && ', ' && mainReady']) {
   const spec = await compile({ fileName, source, files: new Map([[policy, code.replace(fault, '')]]) });
   assert.ok('notes' in spec && 'exportCounts' in spec);
   assert.deepEqual(spec.notes, []);

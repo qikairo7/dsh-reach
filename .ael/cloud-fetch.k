@@ -22,9 +22,17 @@ ael.Decision("restrict_private_debugging_to_direct_http") {
 
 impl.Bind(ref.invariant("cloud_fetch_private_isolation")) {
     verified_by = [
+        impl.file("tests/cloud-behavior.e2e.ts", purpose = "Exercises public cloud fetch status, content, redaction and rejection before network access.")
         impl.file("tests/safety.e2e.ts", purpose = "Verifies cloud fetch rejects loopback, RFC1918, link-local, credentials, and sensitive query parameters.")
+        impl.file("tests/support/safety-e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by safety.e2e.ts.")
         impl.file("tests/web-tools-network.e2e.ts", purpose = "Exercises web_fetch and web_search network policy in a real DSH browser session.")
         impl.file("tests/network-security.e2e.ts", purpose = "Verifies offline cloud redirect chains to loopback, RFC1918, link-local, and metadata addresses are rejected without following, controllable lookup rebinding handling on direct fetch, and key isolation against local fake endpoints.")
+        impl.file("tests/network-security/cloud-isolation.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by network-security.e2e.ts.")
+        impl.file("tests/network-security/direct-http.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by network-security.e2e.ts.")
+        impl.file("tests/network-security/host-fetch.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by network-security.e2e.ts.")
+        impl.file("tests/network-security/key-isolation.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by network-security.e2e.ts.")
+        impl.file("tests/support/network-security-runtime.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by network-security.e2e.ts.")
+        impl.file("tests/support/network-security-fixtures.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by network-security.e2e.ts.")
     ]
     unverified = [
         impl.Gap { reason = "Live DNS rebinding and redirect chains against external production cloud provider endpoints are not executed in offline local E2E." }

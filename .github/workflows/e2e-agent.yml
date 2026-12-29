@@ -177,13 +177,10 @@ jobs:
             node -e '
               const fs = require("node:fs");
               const s = JSON.parse(fs.readFileSync(".e2e/coverage/summary.json", "utf8"));
-              const t = s.total || {};
-              const fmt = (m) => m ? `${m.pct}% (${m.covered}/${m.total})` : "n/a";
-              const lines = [
-                "- 行覆盖率：" + fmt(t.lines),
-                "- 分支覆盖率：" + fmt(t.branches),
-                "- 函数覆盖率：" + fmt(t.functions),
-              ];
+              const fmt = (m) => m?.total > 0 ? m.pct + "% (" + m.covered + "/" + m.total + ")" : "N/A";
+              const lines = Object.entries(s.scopes).map(([name, {total: t}]) =>
+                "- " + name + " 行 " + fmt(t.lines) + "，分支 " + fmt(t.branches) + "，函数 " + fmt(t.functions)
+              );
               fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
             '
           fi
@@ -197,6 +194,7 @@ jobs:
             .e2e/network*.jsonl
             .e2e/logs/host-*.log
             .e2e/summary/coverage-summary.json
+            .e2e/coverage/reports/*.json
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14

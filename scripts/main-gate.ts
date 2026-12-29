@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { allowDelivery } from './delivery-policy.ts';
+import { revision, verifyReceipt } from './pr-review/independent.ts';
+import { verifyRunSources } from './pr-review/check-runs.ts';
 import { classifyPullPaths } from './green-zone.ts';
 
 const workflows = ['check.yml', 'e2e-agent.yml', 'wiki.yml'];
@@ -107,7 +109,7 @@ ${patch ? '提供逆向补丁供审阅。先在父提交与本次提交复现同
 
 ### 风险分区
 
-人工审查，禁止直接写入主线。
+按变更范围完成独立审查，禁止直接写入主线。
 
 ### 验证
 
@@ -130,6 +132,13 @@ if (mode === 'assess') {
     const { PR_NUMBER, HEAD_SHA } = process.env;
     if (!PR_NUMBER || !/^[1-9][0-9]*$/u.test(PR_NUMBER) || !HEAD_SHA || !/^[a-f0-9]{40}$/u.test(HEAD_SHA))
       throw new Error('Invalid PR identity');
+    const expected = revision(repo, Number(PR_NUMBER), sha, HEAD_SHA);
+    const policy = classifyPullPaths(expected.paths, sha, HEAD_SHA);
+    if (expected.paths.some((path) => path.startsWith('.github/workflows/')))
+      throw new Error('Changed workflow definitions require explicit verification against the trusted baseline');
+    const authorized = policy.eligible || (policy.redLinePaths.length > 0 && policy.e2e === 'full' && expected.roles.includes('security'));
+    const decision = verifyReceipt(readFileSync(0, 'utf8').trim(), process.env.REVIEW_PUBLIC_KEY ?? '', expected);
+    console.log(JSON.stringify(verifyRunSources(repo, HEAD_SHA, expected.e2e === 'full')));
     const pr = JSON.parse(gh('api', 'repos/' + repo + '/pulls/' + PR_NUMBER));
     const current =
       pr.state === 'open' &&
@@ -138,10 +147,13 @@ if (mode === 'assess') {
       pr.head.sha === HEAD_SHA &&
       pr.base.ref === 'main' &&
       pr.base.sha === sha &&
-      pr.mergeable === true;
+      pr.mergeable === true &&
+      pr.mergeable_state === 'clean' &&
+      expected.base === expected.mergeBase;
     if (
       !allowDelivery(
-        plan.eligible === true,
+        authorized && plan.e2e === expected.e2e,
+        decision.reports.length === expected.roles.length,
         current,
         !['logic', 'incremental'].includes(plan.e2e),
         verification === 'full',
