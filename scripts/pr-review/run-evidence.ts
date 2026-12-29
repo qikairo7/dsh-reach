@@ -1,0 +1,194 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import { required, output } from './cloud-identity.ts';
+import { ghJson, runGh, assertSha } from './transport.ts';
+import { gitText } from './independent.ts';
+
+const repo = 'qikairo7/dsh-reach';
+const api = 'repos/' + repo + '/';
+const file = '.github/workflows/compatibility.yml';
+const document = 'docs/compatibility.md';
+
+interface Run {
+  id: number;
+  run_attempt: number;
+  path: string;
+  head_sha: string;
+  event: string;
+  head_repository: { full_name: string };
+  head_branch: string;
+  conclusion: string;
+  status: string;
+}
+interface Job {
+  id: number;
+  run_id: number;
+  run_attempt: number;
+  head_sha: string;
+  name: string;
+  labels: string[];
+  conclusion: string;
+  steps: { name: string; conclusion: string }[];
+}
+
+function verifiedRun(id: number, path: string, event: string[], conclusion: string) {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Invalid evidence run');
+  const run = ghJson<Run>(api + 'actions/runs/' + id);
+  if (
+    run.id !== id ||
+    run.path !== path ||
+    !event.includes(run.event) ||
+    run.head_repository.full_name !== repo ||
+    run.status !== 'completed' ||
+    run.conclusion !== conclusion ||
+    !Number.isSafeInteger(run.run_attempt) ||
+    run.run_attempt < 1
+  )
+    throw new Error('Incomplete or unrelated run');
+  assertSha(run.head_sha, 'run head');
+  return run;
+}
+
+function jobLog(run: Run, name: string) {
+  const endpoint = api + 'actions/runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs?per_page=100';
+  const jobs = ghJson<{ jobs: Job[] }>(endpoint).jobs.filter((j) => j.name === name);
+  const job = jobs[0];
+  if (
+    jobs.length !== 1 ||
+    !job ||
+    !Number.isSafeInteger(job.id) ||
+    job.id < 1 ||
+    job.run_id !== run.id ||
+    job.run_attempt !== run.run_attempt ||
+    job.head_sha !== run.head_sha ||
+    job.conclusion !== run.conclusion
+  )
+    throw new Error('Mismatched evidence job');
+  const args = ['api', api + 'actions/jobs/' + job.id + '/logs'];
+  let result = runGh([...args, '--allow-escape-sequences']);
+  if (!result.ok && /unknown flag: --allow-escape-sequences/iu.test(result.stderr)) result = runGh(args);
+  if (!result.ok || !result.body.length || result.body.length > 16 * 1024 * 1024) throw new Error('Unavailable job evidence');
+  const latest = verifiedRun(run.id, run.path, [run.event], run.conclusion);
+  if (latest.run_attempt !== run.run_attempt || latest.head_sha !== run.head_sha) throw new Error('Stale run evidence');
+  const log = stripVTControlCharacters(result.body.toString('utf8')).replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /gmu, '');
+  return { log, job };
+}
+
+function compatibility(id: number, source: string, base: string) {
+  const run = verifiedRun(id, file, ['pull_request'], 'success');
+  const head = run.head_sha;
+  const references = [...source.matchAll(/https:\/\/github\.com\/qikairo7\/dsh-reach\/pull\/([1-9]\d*)\)/gu)];
+  if (references.length > 5 || !source.includes('https://github.com/' + repo + '/commit/' + head + ')'))
+    throw new Error('Missing commit link');
+  const pr = references
+    .map(([, number]) =>
+      ghJson<{
+        number: number;
+        merged: boolean;
+        merge_commit_sha: string;
+        base: { ref: string };
+        head: { repo: { full_name: string }; sha: string };
+      }>(api + 'pulls/' + number),
+    )
+    .find((p) => p.merged && p.head.sha === head && p.head.repo.full_name === repo && p.base.ref === 'main');
+  if (!pr) throw new Error('Missing merged source PR');
+  gitText('merge-base', '--is-ancestor', assertSha(pr.merge_commit_sha, 'merged commit'), base);
+  const workflow = gitText('show', pr.merge_commit_sha + ':' + file);
+  if (gitText('show', base + ':' + file) !== workflow) throw new Error('Different compatibility workflow');
+  const { log, job } = jobLog(run, 'host-compatibility');
+  if (
+    !job.labels.includes('windows-latest') ||
+    !job.steps.some((s) => s.name === 'Verify tools and settings across the host compatibility matrix' && s.conclusion === 'success')
+  )
+    throw new Error('No Windows compatibility step');
+  const versions = [...log.matchAll(/^Expected DSH ([0-9a-z.-]+), got \1\r?$/gmu)];
+  if (
+    !versions.length ||
+    versions.length !== [...log.matchAll(/^Expected DSH /gmu)].length ||
+    new Set(versions.map((v) => v[1])).size !== versions.length
+  )
+    throw new Error('Missing host identity');
+  const results = versions.map((version, i) => {
+    const segment = log.slice(version.index, versions[i + 1]?.index);
+    const counts = [...segment.matchAll(/^\s*"passed": (\d+),\s*"failed": 0,\s*"interrupted": 0,\s*"flaky": 0,\s*"skipped": 0\s*\}/gmu)];
+    if (counts.length !== 2 || !counts.every((m) => Number(m[1]) > 0)) throw new Error('Incomplete preset counts');
+    return { version: version[1], standardPassed: Number(counts[0][1]), ptcPassed: Number(counts[1][1]), failed: 0, skipped: 0 };
+  });
+  return {
+    id,
+    attempt: run.run_attempt,
+    head,
+    pr: pr.number,
+    merge: pr.merge_commit_sha,
+    job: job.id,
+    platform: job.labels,
+    file,
+    workflow,
+    results,
+  };
+}
+
+export function linkedEvidence(base: string, head: string) {
+  assertSha(base, 'baseline');
+  assertSha(head, 'review head');
+  const patch = gitText('diff', '--no-ext-diff', '--no-textconv', '-U0', base, head, '--', document);
+  const changes = patch
+    .split('\n')
+    .filter((line) => line.startsWith('+'))
+    .join('\n');
+  const ids = [
+    ...new Set([...changes.matchAll(/https:\/\/github\.com\/qikairo7\/dsh-reach\/actions\/runs\/([1-9]\d*)\)/gu)].map((m) => Number(m[1]))),
+  ];
+  if (ids.length > 3) throw new Error('Too many historical runs');
+  return ids.map((id) => compatibility(id, gitText('show', head + ':' + document), base));
+}
+
+function recover(id: number, base: string) {
+  const run = verifiedRun(id, '.github/workflows/cloud-review.yml', ['workflow_dispatch', 'workflow_run'], 'failure');
+  if (run.head_branch !== 'main') throw new Error('Untrusted ledger source');
+  gitText('merge-base', '--is-ancestor', run.head_sha, base);
+  const { log } = jobLog(run, 'record');
+  const field = (name: string) => {
+    const matches = log
+      .split(/\r?\n/u)
+      .map((s) => s.trim())
+      .filter((s) => s.startsWith(name + ': '));
+    if (matches.length !== 1) throw new Error('Missing or ambiguous ledger source');
+    return matches[0].slice(name.length + 2);
+  };
+  const head = assertSha(field('HEAD_SHA'), 'ledger head');
+  const pr = field('PR_NUMBER');
+  const meter = field('METER');
+  if (!/^[1-9]\d*$/u.test(pr) || !/^[A-Za-z0-9_-]{1,95000}$/u.test(meter)) throw new Error('Malformed prior meter');
+  const calls = JSON.parse(Buffer.from(meter, 'base64url').toString('utf8'));
+  if (
+    !Array.isArray(calls) ||
+    !calls.length ||
+    !calls.every((c, i) => c.pr === Number(pr) && c.head === head && c.id === id + '.' + run.run_attempt + '.' + (i + 1))
+  )
+    throw new Error('Inconsistent prior meter');
+  output('pr', pr);
+  output('head', head);
+  output('meter', meter);
+  output('run', String(run.id));
+  output('attempt', String(run.run_attempt));
+}
+
+if (import.meta.main) {
+  const base = assertSha(required('GITHUB_SHA'), 'base');
+  if (
+    required('GITHUB_REF') !== 'refs/heads/main' ||
+    required('GITHUB_REPOSITORY') !== repo ||
+    gitText('rev-parse', 'HEAD').trim() !== base
+  )
+    throw new Error('Untrusted evidence checkout');
+  if (process.env.RECOVER_RUN) {
+    if (required('GITHUB_EVENT_NAME') !== 'workflow_dispatch' || !/^[1-9]\d*$/u.test(process.env.RECOVER_RUN))
+      throw new Error('Invalid recovery request');
+    recover(Number(process.env.RECOVER_RUN), base);
+  } else {
+    const records = linkedEvidence(base, required('HEAD_SHA'));
+    writeFileSync(join(required('RUNNER_TEMP'), 'linked-evidence.json'), JSON.stringify(records), { flag: 'wx' });
+  }
+}

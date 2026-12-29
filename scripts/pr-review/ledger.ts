@@ -75,7 +75,9 @@ function fail(message: string): never {
 function api<T>(endpoint: string, options: { method?: string; input?: unknown } = {}): T {
   try {
     return ghJson<T>(endpoint, options);
-  } catch {
+  } catch (error) {
+    const status = isRecord(error) && Number.isInteger(error.status) ? error.status : 'unknown';
+    console.error('Ledger API', options.method ?? 'GET', endpoint.split('?')[0], status);
     fail('GitHub API request failed');
   }
 }
@@ -368,8 +370,11 @@ function record(meterPath: string): void {
   const prEnv = positiveEnv('PR_NUMBER');
   const head = requiredEnv('HEAD_SHA');
   if (!SHA_RE.test(head)) fail('Invalid workflow environment');
-  const run = positiveEnv('GITHUB_RUN_ID');
-  const attempt = positiveEnv('GITHUB_RUN_ATTEMPT');
+  const recovery = Boolean(process.env.RECOVERED_RUN || process.env.RECOVERED_ATTEMPT);
+  if (recovery && (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || process.env.GITHUB_REF !== 'refs/heads/main'))
+    fail('Invalid workflow environment');
+  const run = positiveEnv(recovery ? 'RECOVERED_RUN' : 'GITHUB_RUN_ID');
+  const attempt = positiveEnv(recovery ? 'RECOVERED_ATTEMPT' : 'GITHUB_RUN_ATTEMPT');
   const env: WorkflowEnv = { pr: prEnv.value, head, runId: run.text, attempt: attempt.text };
   const incoming = validateMeter(readJsonFile(meterPath), env);
   const pull = api<unknown>(`repos/${REPO}/pulls/${env.pr}`);

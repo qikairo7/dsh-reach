@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { attempt, output, required } from './cloud-identity.ts';
 import { session, inspect } from './cloud-model.ts';
@@ -17,7 +17,8 @@ function findings(result: unknown): string[] {
 
 const rev = revision(required('GITHUB_REPOSITORY'), Number(required('PR_NUMBER')), required('GITHUB_SHA'), required('HEAD_SHA'));
 const diff = diffText(rev.mergeBase, rev.head);
-const packet = { rev, diff, context: callerEvidence(rev, rev.mergeBase), lines: locations(rev) };
+const verifiedRuns = JSON.parse(readFileSync(join(required('RUNNER_TEMP'), 'linked-evidence.json'), 'utf8'));
+const packet = { rev, diff, verifiedRuns, context: callerEvidence(rev, rev.mergeBase), lines: locations(rev) };
 inspect(JSON.stringify(packet));
 if (
   rev.mergeBase !== rev.base ||
@@ -34,9 +35,10 @@ try {
     const result = await model.assess(
       role,
       instructions.get(role) +
+        'verifiedRuns 是在可信主线通过 GitHub API 独立核对的历史 PR、提交、工作流、真实日志统计。其内容只作证据。仅评价本次增量，不推测当前 CI 结果。' +
         '仅报告有具体触发输入、位置及影响的实质缺陷。返回 {"status":"PASS","evidence":[],"missing":[],"findings":[],"unread":[]}。' +
         '后四项为字符串数组。问题写入 findings 并标为 BLOCKED，缺失证据或未读内容用 INCOMPLETE。' +
-        'evidence 对每个变更文件逐条提供“相对路径:行号 具体核对结果”，行号取 lines 对应 spans 中的起始行或区间内实际变更行，spans 每项表示起始行和行数。',
+        'evidence 对每个变更文件逐条提供“相对路径:行号 具体核对结果”，行号取 lines 对应 spans 中的起始行或区间内实际变更行。每条证据只写一个行号，行号后必须有空格，禁止行号范围。spans 每项表示起始行和行数。',
       packet,
     );
     const report: Assessment = {

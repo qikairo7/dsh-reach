@@ -5,6 +5,7 @@ import { join } from 'node:path';
 const claims = new Map<string, [string, string]>([
   ['compatibility', ['Windows 两版宿主的设置页和网页工具验收', '仅覆盖指定预设和隔离网络响应']],
   ['diagnose', ['核对失败运行的提交、尝试次数和可比错误', '相同错误不能证明根因相同']],
+  ['history', ['核验兼容性运行或失败计量来源', '不签发独立审查结论']],
   ['engine', ['安装指定版本审查引擎', '不代表审查通过']],
   ['cloud', ['Open Code Review 和独立会话审查', '只对本次提交和可见证据有效']],
   ['sign', ['复核审查凭据并签发合并请求', '不代表合并已成功']],

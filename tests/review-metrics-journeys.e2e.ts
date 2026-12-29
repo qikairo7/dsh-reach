@@ -336,6 +336,25 @@ test.describe('PR 审查账本评论', { platforms: ['node'], tags: ['smoke', 'g
       expect(unchanged.status, unchanged.stderr).toBe(0);
       current = readState(cwd);
       expect(current.writes).toHaveLength(1);
+      const replay = {
+        ...ledgerEnv,
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_EVENT_NAME: 'workflow_dispatch',
+        GITHUB_RUN_ID: '9050',
+        GITHUB_RUN_ATTEMPT: '1',
+        RECOVERED_RUN: '9001',
+        RECOVERED_ATTEMPT: '2',
+      };
+      expect(runLedger(cwd, ['record', 'meter.json'], replay).status).toBe(0);
+      for (const invalid of [
+        { GITHUB_REF: 'refs/heads/review' },
+        { GITHUB_EVENT_NAME: 'push' },
+        { RECOVERED_ATTEMPT: '1' },
+        { RECOVERED_RUN: '9002' },
+      ]) {
+        expect(runLedger(cwd, ['record', 'meter.json'], { ...replay, ...invalid }).status).toBe(1);
+      }
+      expect(readState(cwd).writes).toHaveLength(1);
       const extendedMeter = [...firstMeter, { id: '9001.2.3', pr: 42, head, role: 'security', input: 300, output: 30, usd: 0.3 }];
       writeFileSync(join(cwd, 'meter.json'), JSON.stringify(extendedMeter));
       const updated = runLedger(cwd, ['record', 'meter.json'], ledgerEnv);
