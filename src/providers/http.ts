@@ -25,6 +25,7 @@ import { webError, webErrorCodeForHttpStatus } from '../errors.ts';
 import { attemptTimeoutMs } from '../deadline.ts';
 import { accessGateKind, isScriptPrompt } from '../routingPolicy.ts';
 import { type RoutedFetchRequest, USER_AGENT } from './shared.ts';
+import { githubLinesResult } from './github.ts';
 
 export const HTTP_PROVIDER_ID = 'http';
 
@@ -582,6 +583,11 @@ export class HttpFetchProvider {
     const fallback = unresolved ? { unresolvedSection: true } : {};
     const limit = unresolved && status === 200 ? Math.min(4096, settings.maxFetchChars) : settings.maxFetchChars;
     const github = kind === 'html' && isGitHubHost(current);
+    const githubLines = github && status === 200 && original ? githubLinesResult(text, current, status, settings.maxFetchChars) : undefined;
+    if (githubLines) {
+      documents.set(githubLines, retention);
+      return githubLines;
+    }
     const published = kind === 'html' && status === 200 && !sectionId ? publicationTime(text) : undefined;
     const convertToMarkdown =
       kind === 'html' &&
