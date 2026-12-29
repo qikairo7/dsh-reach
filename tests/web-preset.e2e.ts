@@ -8,8 +8,8 @@ dshTest.describe('网页工具调用预设', () => {
     const preset = process.env.DSH_E2E_PRESET ?? 'standard';
     if (preset !== 'standard' && preset !== 'ptc') throw new Error('Unexpected agent preset');
     const program = preset === 'ptc';
-    const url = 'https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html';
-    const query = 'site:typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html satisfies operator';
+    const url = 'https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html?preset=conversation';
+    const query = 'site:typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html TypeScript 4.9 satisfies operator';
     const mock = await startMockModel([
       {
         match: 'web_search',
