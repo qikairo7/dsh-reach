@@ -151,6 +151,23 @@ test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] },
       expect(current.status, current.stderr).toBe(0);
       expect(current.stdout).toContain('tests/flow.e2e.ts:9');
       expect(current.stdout).not.toContain('untrusted-output');
+      const qa = {
+        GITHUB_JOB: 'qa-security',
+        PLAN: 'logic',
+        QA_SUITES: 'tests/flow.e2e.ts',
+        CHECK_RESULTS: 'revision=success leaks=success install=success e2e=success',
+      };
+      const verified = run(root, 'report', qa);
+      expect(verified.status, verified.stderr).toBe(0);
+      for (const change of [
+        { QA_SUITES: qa.QA_SUITES + ' tests/absent.e2e.ts' },
+        { CHECK_RESULTS: qa.CHECK_RESULTS.replace('leaks=success', 'leaks=skipped') },
+        { CHECK_RESULTS: qa.CHECK_RESULTS.replace('e2e=success', 'e2e=skipped') },
+      ]) {
+        const incomplete = run(root, 'report', { ...qa, ...change });
+        expect(incomplete.status).toBe(1);
+        expect(incomplete.stderr).toContain('Incomplete QA or credential scan');
+      }
       const workflows = join(root, '.github/workflows');
       mkdirSync(workflows, { recursive: true });
       writeFileSync(join(workflows, 'new.yml'), 'jobs: { gate: { steps: [ { run: "pnpm check" } ] } }');
