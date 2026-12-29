@@ -233,34 +233,24 @@ async function main(): Promise<void> {
   const cards = renderAll(baseCtx);
   verifyReview();
   const links: Record<string, string> = {};
-  links.visual = await publishCard(
-    repo,
-    prNumber,
-    headSha,
-    'Visual Diff',
-    'embedded_html',
-    cards.visual,
-    outDir,
-    'visual-diff.html',
-    dryRun,
-  );
+  links.visual = await publishCard(repo, prNumber, headSha, '变更概览', 'embedded_html', cards.visual, outDir, 'visual-diff.html', dryRun);
   links.behavior = await publishCard(
     repo,
     prNumber,
     headSha,
-    'Behavior Diff',
+    '行为对比',
     'embedded_html',
     cards.behavior,
     outDir,
     'behavior-diff.html',
     dryRun,
   );
-  links.tour = await publishCard(repo, prNumber, headSha, 'Code Tour', 'embedded_html', cards.tour, outDir, 'code-tour.html', dryRun);
+  links.tour = await publishCard(repo, prNumber, headSha, '代码导览', 'embedded_html', cards.tour, outDir, 'code-tour.html', dryRun);
   links.collision = await publishCard(
     repo,
     prNumber,
     headSha,
-    'PR Collision Detector',
+    '冲突检测',
     'embedded_html',
     cards.collision,
     outDir,
@@ -295,18 +285,18 @@ async function main(): Promise<void> {
   ].join('\n');
   verifyReview();
   writeFileSync(join(outDir, 'review-evidence.json'), JSON.stringify({ schemaVersion: 1, scope: evidence.scope }, null, 2) + '\n');
-  links.summary = await publishCard(repo, prNumber, headSha, 'Review Summary', 'generic', summary, outDir, 'review-summary.md', dryRun);
+  links.summary = await publishCard(repo, prNumber, headSha, '审查摘要', 'generic', summary, outDir, 'review-summary.md', dryRun);
 
   if (dryRun) {
     console.log(`[dry-run] summary preview (${summary.length} chars) saved to ${join(outDir, 'review-summary.md')}`);
     return;
   }
   const cardList = [
-    ['Review Summary', links.summary],
-    ['Visual Diff', links.visual],
-    ['Behavior Diff', links.behavior],
-    ['Code Tour', links.tour],
-    ['Collision', links.collision],
+    ['审查摘要', links.summary],
+    ['变更概览', links.visual],
+    ['行为对比', links.behavior],
+    ['代码导览', links.tour],
+    ['冲突检测', links.collision],
   ]
     .filter((pair) => Boolean(pair[1]))
     .map(([label, url]) => `[${label}](${url})`)

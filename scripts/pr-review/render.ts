@@ -1,5 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { renderVisual } from './visual.ts';
 import type { CoverageData, E2eSnapshot, FileChange, RenderContext } from './model.ts';
 import { cardHeader, deltaText, escapeHtml, externalLink, formatMs, pageDocument, shortSha } from './html.ts';
 
@@ -127,12 +126,12 @@ export function renderTour(ctx: RenderContext): string {
         .join('')}</ul></section>`
     : '';
   const head = cardHeader(
-    'Code Tour',
+    '代码导览',
     `按模块导览：${pr.title}`,
     `共 ${files.length} 个变更文件，${files.length > 0 ? `+${files.reduce((a, f) => a + f.additions, 0)} −${files.reduce((a, f) => a + f.deletions, 0)}` : '无文件变更'}。点开任意文件查看改动片段。`,
     `<span class="pill ${redCount > 0 ? 'red' : 'green'}">红线文件 ${redCount}</span><span class="pill green">绿区文件 ${files.length - redCount}</span>`,
   );
-  return pageDocument('Code Tour', pr.title, pr.headSha, pr.baseSha, ctx.repo, pr.number, `${head}${sections.join('')}${commits}`);
+  return pageDocument('代码导览', pr.title, pr.headSha, pr.baseSha, ctx.repo, pr.number, `${head}${sections.join('')}${commits}`);
 }
 
 function coverageRow(label: string, head?: { pct: number }, main?: { pct: number }): string {
@@ -277,7 +276,7 @@ export function renderBehavior(ctx: RenderContext): string {
     : `<section class="card"><h2>性能耗时对比</h2><p class="ok">共同执行的通过用例中，没有达到“基线至少 50ms、增加至少 50ms 且至少 20%”提示阈值的项目。该筛选不替代性能基准测试。</p></section>`;
   const body = [
     cardHeader(
-      'Behavior Diff',
+      '行为对比',
       '外部行为与覆盖率对比',
       '对比本 PR 与 合并基点的公开行为 E2E 结果、覆盖率与工具运行证据，只读外部可观察产物。',
       `<span class="pill ${hs && hs.failed === 0 ? 'green' : hs ? 'red' : 'amber'}">${hs ? `${hs.passed}/${hs.executed} 通过` : 'E2E 结果待生成'}</span>`,
@@ -304,103 +303,7 @@ export function renderBehavior(ctx: RenderContext): string {
     evidenceCards ? `<section class="stack"><h2>工具与界面运行证据摘要</h2><div class="shot-grid">${evidenceCards}</div></section>` : '',
     `<footer class="muted">提交 ${escapeHtml(shortSha(pr.headSha))} · 基线 ${escapeHtml(shortSha(pr.baseSha))}</footer>`,
   ].join('');
-  return pageDocument('Behavior Diff', pr.title, pr.headSha, pr.baseSha, ctx.repo, pr.number, body);
-}
-
-function walkPngs(dir: string, out: string[] = []): string[] {
-  try {
-    for (const name of readdirSync(dir)) {
-      const full = join(dir, name);
-      try {
-        if (statSync(full).isDirectory()) walkPngs(full, out);
-        else if (name.endsWith('.png')) out.push(full);
-      } catch {}
-    }
-  } catch {}
-  return out;
-}
-
-function findPng(root: string, rel: string): string | null {
-  if (!rel || !existsSync(root)) return null;
-  const direct = join(root, rel);
-  if (existsSync(direct)) return direct;
-  const suffix = basename(rel);
-  const all = walkPngs(root);
-  return all.find((f) => basename(f) === suffix) ?? null;
-}
-function imageDataUri(path: string | null, maxBytes: number): string | null {
-  if (!path || !existsSync(path)) return null;
-  try {
-    const buf = readFileSync(path);
-    if (buf.length > maxBytes || buf.length < 24) return null;
-    return `data:image/png;base64,${buf.toString('base64')}`;
-  } catch {
-    return null;
-  }
-}
-
-function groupDistributionSvg(files: readonly FileChange[]): string {
-  const buckets = new Map<string, number>();
-  for (const item of files) {
-    const f = item.filename;
-    const top = f.split('/')[0] || f;
-    const key = f.startsWith('src/providers/') ? 'src/providers' : f.startsWith('src/client/') ? 'src/client' : top;
-    buckets.set(key, (buckets.get(key) ?? 0) + 1);
-  }
-  const rows = [...buckets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
-  const max = Math.max(1, ...rows.map((r) => r[1]));
-  const height = Math.max(60, rows.length * 26 + 20);
-  const bars = rows
-    .map(([label, count], i) => {
-      const y = 12 + i * 26;
-      const w = Math.max(4, Math.round((count / max) * 520));
-      return `<text x="0" y="${y + 13}">${escapeHtml(label.slice(0, 26))}</text><rect x="150" y="${y}" width="${w}" height="17" rx="4" fill="#0969da"/><text x="${158 + w}" y="${y + 13}">${count} 文件</text>`;
-    })
-    .join('');
-  return `<svg viewBox="0 0 760 ${height}" width="100%" height="${height}" role="img" aria-label="变更目录分布">${bars}</svg>`;
-}
-
-export function renderVisual(ctx: RenderContext): string {
-  const { pr, head, main, files } = ctx;
-  const pairs: Array<{ name: string; before: string | null; after: string | null }> = [];
-  let budget = 420_000;
-  for (const ev of head.evidence) {
-    if (pairs.length >= 4 || budget < 40_000) break;
-    if (!ev.screenshot) continue;
-    const afterPath = findPng(head.imagesDir, ev.screenshot);
-    const mainEv = main.evidence.find((e) => e.name === ev.name);
-    const beforePath = mainEv?.screenshot ? findPng(main.imagesDir, mainEv.screenshot) : null;
-    const perShot = Math.min(110_000, Math.floor(budget / 2));
-    const before = imageDataUri(beforePath, perShot);
-    const after = imageDataUri(afterPath, perShot);
-    if (!before && !after) continue;
-    budget -= (before?.length ?? 0) + (after?.length ?? 0);
-    pairs.push({ name: ev.name, before, after });
-  }
-  const shotsHtml = pairs.length
-    ? `<section class="card stack"><h2>界面与工具证据截图对比</h2><p class="muted">左列为 合并基点，右列为本 PR 当前提交的运行。内嵌为低尺寸预览，完整原图可下载工作流产物查看。</p><div class="stack">${pairs
-        .map(
-          (p) =>
-            `<div class="shot-box"><strong>${escapeHtml(p.name)}</strong><div class="shot-compare"><div><div class="muted">合并基点</div>${p.before ? `<img src="${p.before}" alt="${escapeHtml(p.name)} baseline">` : '<p class="muted">基线无对应截图</p>'}</div><div><div class="muted">本 PR</div>${p.after ? `<img src="${p.after}" alt="${escapeHtml(p.name)} current">` : '<p class="muted">当前运行未产出截图</p>'}</div></div></div>`,
-        )
-        .join('')}</div></section>`
-    : `<section class="card"><h2>界面与工具证据截图</h2><p class="muted">当前未采集到可内嵌的桌面截图（增量筛选未运行桌面用例或截图超出内嵌体积预算）。下方提供变更结构与界面相关文件概览。</p></section>`;
-  const uiFiles = files.filter((f) => f.filename.startsWith('src/client/') || f.filename.startsWith('assets/'));
-  const uiHtml = uiFiles.length
-    ? `<section class="card stack"><h2>界面与视觉资源变更（${uiFiles.length}）</h2><ul class="clean">${uiFiles.map((f) => `<li><code>${escapeHtml(f.filename)}</code> <span class="muted">+${f.additions} −${f.deletions}</span></li>`).join('')}</ul></section>`
-    : `<section class="card"><h2>界面与视觉资源变更</h2><p class="ok">本 PR 未修改界面源码（<code>src/client/</code>）或静态资源（<code>assets/</code>）。</p></section>`;
-  const body = [
-    cardHeader(
-      'Visual Diff',
-      '视觉与界面变化概览',
-      '对比桌面证据截图、界面相关文件改动与目录变更分布。',
-      `<span class="pill ${uiFiles.length ? 'amber' : 'green'}">${uiFiles.length ? `界面文件改动 ${uiFiles.length}` : '无界面源码改动'}</span>`,
-    ),
-    shotsHtml,
-    uiHtml,
-    `<section class="card stack"><h2>变更文件目录分布</h2><div class="diagram">${groupDistributionSvg(files)}</div></section>`,
-  ].join('');
-  return pageDocument('Visual Diff', pr.title, pr.headSha, pr.baseSha, ctx.repo, pr.number, body);
+  return pageDocument('行为对比', pr.title, pr.headSha, pr.baseSha, ctx.repo, pr.number, body);
 }
 
 export function renderCollision(ctx: RenderContext): string {
@@ -416,7 +319,7 @@ export function renderCollision(ctx: RenderContext): string {
     : `<section class="card stack"><h2><span class="ok">未检测到与其他开放 PR 的文件级重叠</span></h2><p class="muted">已检查 ${collision.checkedCount} 个其他开放 PR（仓库当前共 ${collision.totalOpenPrs} 个开放 PR），没有任何两个 PR 改动同一个文件。</p></section>`;
   const body = [
     cardHeader(
-      'PR Collision Detector',
+      '冲突检测',
       '开放 PR 冲突雷达',
       '扫描仓库当前所有开放 PR 的变更文件清单，与本 PR 的文件路径（含重命名前路径）求交集，标出文件重叠与高冲突热点。',
       `<span class="pill ${hasOverlap ? 'red' : 'green'}">${hasOverlap ? `${collision.items.length} 个 PR 有重叠` : '无文件重叠'}</span>`,
@@ -424,7 +327,7 @@ export function renderCollision(ctx: RenderContext): string {
     `<section class="card stack"><div class="row between"><h2>扫描范围</h2><span class="pill">已检查 ${collision.checkedCount} / ${collision.totalOpenPrs} 个开放 PR</span></div><p class="muted">热点路径包括 .github/workflows/、.ael/、config/、package.json、pnpm-lock.yaml、scripts/check-standards.ts、scripts/green-zone.ts。即使未命中同一文件，不同分支基于旧 main 修改同一模块接口时也建议在合并前更新分支跑完整门禁。${collision.truncated ? '开放 PR 数量超过 30 个，仅检查最近更新的 30 个。' : ''}</p></section>`,
     itemsHtml,
   ].join('');
-  return pageDocument('PR Collision Detector', pr.title, pr.headSha, pr.baseSha, ctx.repo, pr.number, body);
+  return pageDocument('冲突检测', pr.title, pr.headSha, pr.baseSha, ctx.repo, pr.number, body);
 }
 
 export function renderSummary(
@@ -441,10 +344,10 @@ export function renderSummary(
         .join('\n')
     : '| 暂无 check runs 记录 | — | — |';
   const links = [
-    ['Visual Diff', cardLinks.visual],
-    ['Behavior Diff', cardLinks.behavior],
-    ['Code Tour', cardLinks.tour],
-    ['PR Collision Detector', cardLinks.collision],
+    ['变更概览', cardLinks.visual],
+    ['行为对比', cardLinks.behavior],
+    ['代码导览', cardLinks.tour],
+    ['冲突检测', cardLinks.collision],
   ]
     .filter((entry) => entry[1])
     .map(([label, url]) => `- [${label}](${url})`)

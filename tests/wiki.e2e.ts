@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'e2e';
@@ -16,6 +16,12 @@ test.describe('GitHub 文档交付', { platforms: ['node'], tags: ['smoke'] }, (
         });
       const template = run();
       expect(template.status, template.stderr).toBe(0);
+      const proposal = join(dir, 'proposal.md');
+      const content = readFileSync('.github/PULL_REQUEST_TEMPLATE.md', 'utf8');
+      for (const title of ['问题与预期', '方案与影响', '风险与回退', '审查要求', '验证结果']) {
+        writeFileSync(proposal, content.replace('### ' + title, '### 未知章节'));
+        expect(run('--pr', proposal).stderr).toContain('missing ' + title);
+      }
       const reference = 'https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration';
       const config = '[中文](' + reference + '.md) · [English](' + reference + '.en.md)';
       const write = (page: string, content: string) => writeFileSync(join(dir, page + '.md'), content);

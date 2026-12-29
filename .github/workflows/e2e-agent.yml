@@ -84,6 +84,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if ! fc-list :lang=zh-cn family | grep -F 'Noto Sans CJK SC' >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends fontconfig fonts-noto-cjk
+          fi
+          fc-list :lang=zh-cn family | grep -F 'Noto Sans CJK SC'
+          fc-match -f '%{family}' 'Noto Sans CJK SC:lang=zh-cn' | grep -F 'Noto Sans CJK SC'
           pnpm exec e2e-web install chromium
           missing=$(node --input-type=module -e '
             const mod = await import(new URL("./install.js", import.meta.resolve("@e2e-dev/web")).href);
