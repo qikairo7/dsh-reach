@@ -9,13 +9,21 @@ test.describe('绿区合并证据', { platforms: ['node'], tags: ['smoke', 'gree
     const checks = ['check', 'agent-e2e', 'green-zone', 'host-compatibility'].map((name, id) => ({ ...actions, name, id }));
     const analysis = { ...actions, name: 'Analyze (javascript-typescript)', id: 10 };
     const summary = { ...success, name: 'CodeQL', app: { id: 57789 }, id: 11 };
-    function status(...extra: object[]) {
+    const qa = { ...actions, name: 'qa-security', id: 9 };
+    function query(...extra: object[]) {
       return execFileSync(process.execPath, ['scripts/green-zone.ts', '--checks', head], {
         encoding: 'utf8',
         input: JSON.stringify([...checks, ...extra]),
         timeout: 10000,
       }).trim();
     }
+    const status = (...extra: object[]) => query(qa, ...extra);
+    expect(query(summary)).toBe('pending');
+    expect(query(summary, { ...qa, head_sha: 'b'.repeat(40) })).toBe('pending');
+    expect(query(summary, { ...qa, app: { id: 57789 } })).toBe('pending');
+    expect(status(summary, { ...qa, id: 22, conclusion: 'failure' })).toBe('failed');
+    expect(status(summary, { ...qa, id: 23, conclusion: 'skipped' })).toBe('failed');
+    expect(status(summary, { ...qa, id: 24, status: 'queued', conclusion: null })).toBe('pending');
     expect(status(analysis, { ...summary, conclusion: 'neutral' })).toBe('pending');
     expect(status(analysis)).toBe('pending');
     expect(status(summary, { ...actions, name: 'host-compatibility', id: 19, conclusion: 'failure' })).toBe('failed');
