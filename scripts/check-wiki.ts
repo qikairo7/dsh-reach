@@ -31,7 +31,7 @@ function parse(file: string, path: string, checkLayout: boolean) {
 
 const template = process.argv[2] === '--pr' ? process.argv[3] : '.github/PULL_REQUEST_TEMPLATE.md';
 const { headings } = parse(template, template, true);
-for (const title of ['Why', 'What changes', 'Scope', 'Tradeoffs', 'Blast Radius', '风险分区', '验证']) {
+for (const title of ['问题与预期', '方案与影响', '风险与回退', '审查要求', '验证结果']) {
   if (!headings.some((h) => h.level === 3 && h.raw === title)) errors.add(template + ' missing ' + title);
 }
 

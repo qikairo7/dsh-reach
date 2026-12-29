@@ -1,17 +1,34 @@
-name: ✨ 功能请求
+name: 功能请求
 description: 提出功能需求或改进建议
 title: '[功能] '
 labels: [功能]
 body:
   - type: markdown
     attributes:
-      value: 使用说明与背景决策见 [GitHub Wiki](https://github.com/qikairo7/dsh-reach/wiki)。
+      value: |
+        请先查看[使用文档](https://github.com/qikairo7/dsh-reach/wiki)并搜索已有议题。
+        这是公开表单。请勿提交密钥、Cookie、个人信息、私有网址或本机路径。疑似安全问题请按[安全说明](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md)私下报告。
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 受影响的入口
+      multiple: true
+      options:
+        - 网页搜索（web_search）
+        - 正文抓取（web_fetch）
+        - 设置与凭据
+        - 安装、启动与更新
+        - 文档与交付
+        - 其他或暂不确定
+    validations:
+      required: true
 
   - type: textarea
     id: related-problem
     attributes:
       label: 相关问题
-      description: 这个功能要解决什么问题？
+      description: 谁在什么场景遇到困难？目前如何处理，有什么影响？
       placeholder: 例如：每次……时，我都得……
     validations:
       required: true
@@ -20,7 +37,7 @@ body:
     id: solution
     attributes:
       label: 期望方案
-      description: 你希望实现的效果
+      description: 给出一个具体输入或操作，以及可观察的成功结果。说明哪些原有行为需要保留。
       placeholder: 描述你想要的行为
     validations:
       required: true
@@ -29,7 +46,7 @@ body:
     id: alternatives
     attributes:
       label: 替代方案
-      description: 可选。你考虑过的其他做法
+      description: 目前可用的替代办法有哪些局限？
       placeholder: 可选
     validations:
       required: false
@@ -38,7 +55,7 @@ body:
     id: additional-context
     attributes:
       label: 补充说明
-      description: 可选。链接、截图或其他背景。贴之前先删掉 Key、Cookie 和登录态
+      description: 可选。使用频率、受益人群、费用或出网限制，以及相关议题。
       placeholder: 可选
     validations:
       required: false

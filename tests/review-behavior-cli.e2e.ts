@@ -67,7 +67,7 @@ const github = String.raw`
     { id: 12, run_attempt: 1, head_sha: HEAD_SHA, status: 'completed' },
   ];
   const json = value => Buffer.from(JSON.stringify(value));
-  const cards = new Map([['Visual Diff',42], ['Behavior Diff',43], ['Code Tour',44], ['PR Collision Detector',45], ['Review Summary',46]]);
+  const cards = new Map([['变更概览',42], ['行为对比',43], ['代码导览',44], ['冲突检测',45], ['审查摘要',46]]);
   let attempts = 0;
   cp.execFileSync = (cmd, args, options) => {
     if ((cmd === 'git' && !args.includes('fetch')) || cmd === 'tar' || cmd === 'unzip') return exec(cmd, args, options);
@@ -82,7 +82,7 @@ const github = String.raw`
       if (method === 'POST' && path === 'issues/1/comments') return json({id: 50});
       for (const [name, number] of cards) {
         if (method !== 'PUT' || path !== 'pulls/1/artifacts/' + encodeURIComponent(name)) continue;
-        if (name === 'Review Summary' && ++attempts <= Number(FAILURES)) throw new Error('HTTP 503');
+        if (name === '审查摘要' && ++attempts <= Number(FAILURES)) throw new Error('HTTP 503');
         return json({number});
       }
       process.exit(79);
@@ -109,15 +109,22 @@ interface WriteRequest {
   payload: { body: string };
 }
 
-function runReview(scenario: 'preview' | 'recover' | 'failure') {
+function runReview(scenario: 'preview' | 'screens' | 'recover' | 'failure') {
   const cwd = mkdtempSync(join(tmpdir(), 'pr-behavior-'));
   try {
     const preview = scenario === 'preview';
-    const file = preview ? 'README.md' : 'src/host.ts';
+    const screens = scenario === 'screens';
+    const file = screens ? 'src/client/page.ts' : preview ? 'README.md' : 'src/host.ts';
     const local = { ...env, HOME: cwd, GIT_CONFIG_GLOBAL: join(cwd, 'gitconfig'), RUNNER_TEMP: cwd, OUT_DIR: join(cwd, 'out') };
     const git = (...args: string[]) => execFileSync('git', args, { cwd, env: local, encoding: 'utf8', timeout: 10_000 }).trim();
     git('init', '-q', '--template=');
-    mkdirSync(join(cwd, 'src'));
+    mkdirSync(join(cwd, 'src', 'client'), { recursive: true });
+    mkdirSync(join(cwd, 'evidence'));
+    writeFileSync(join(cwd, 'evidence', 'unrelated.json'), JSON.stringify({ title: '无关设置截图', screenshot: 'settings.png' }));
+    writeFileSync(
+      join(cwd, 'settings.png'),
+      Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'),
+    );
     function snapshot(source: string, id: number, durationMs: number) {
       writeFileSync(join(cwd, file), source);
       git('add', '--', file);
@@ -127,7 +134,21 @@ function runReview(scenario: 'preview' | 'recover' | 'failure') {
         results: [{ titlePath: ['shared behavior'], targetId: 'logic', status: 'passed', attempts: [{ durationMs }] }],
       };
       writeFileSync(join(cwd, 'report.json'), JSON.stringify({ run }));
-      git('archive', '--format=zip', '--add-file=report.json', '--output=' + id + '.zip', 'HEAD');
+      const side = id === 11 ? 'old' : 'new';
+      writeFileSync(join(cwd, 'evidence', side + '.json'), JSON.stringify({ title: side, screenshot: 'view/settings.png' }));
+      git(
+        'archive',
+        '--format=zip',
+        '--add-file=report.json',
+        '--add-file=settings.png',
+        '--prefix=view/',
+        '--add-file=settings.png',
+        '--prefix=evidence/',
+        '--add-file=evidence/' + side + '.json',
+        '--add-file=evidence/unrelated.json',
+        '--output=' + id + '.zip',
+        'HEAD',
+      );
       return git('rev-parse', 'HEAD');
     }
     const base = snapshot(preview ? 'base\n' : 'export function removedContract() {}\n', 11, 100);
@@ -147,7 +168,7 @@ function runReview(scenario: 'preview' | 'recover' | 'failure') {
         FILE: file,
         BASE: base,
         HEAD_SHA: head,
-        DRY_RUN: preview ? '1' : '0',
+        DRY_RUN: preview || screens ? '1' : '0',
         FAILURES: scenario === 'failure' ? '4' : '3',
       },
     });
@@ -158,7 +179,14 @@ function runReview(scenario: 'preview' | 'recover' | 'failure') {
       .filter(Boolean)
       .map((line) => JSON.parse(line));
     const read = (name: string) => readFileSync(join(local.OUT_DIR, name), 'utf8');
-    return { head, writes, stderr: result.stderr, behavior: read('behavior-diff.html'), summary: read('review-summary.md') };
+    return {
+      head,
+      writes,
+      visual: read('visual-diff.html'),
+      stderr: result.stderr,
+      behavior: read('behavior-diff.html'),
+      summary: read('review-summary.md'),
+    };
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -167,10 +195,25 @@ function runReview(scenario: 'preview' | 'recover' | 'failure') {
 const artifacts = 'https://github.com/owner/repo/pull/1/artifacts/';
 
 test.describe('PR 审查卡片离线发布', { platforms: ['node'], tags: ['docs', 'standards', 'green-zone'] }, () => {
-  test('纯文档预览不声称运行时变更已覆盖，也不上传或评论', () => {
-    const { behavior, summary, writes } = runReview('preview');
+  test('界面预览按相对路径区分同名图片，分别标明新增与移除场景缺少的一侧', () => {
+    const { writes, visual } = runReview('screens');
     expect(writes).toEqual([]);
-    expect(summary).toContain('[Visual Diff](' + artifacts + 'preview)');
+    expect(visual.match(/<img /gu)).toHaveLength(2);
+    expect(visual).toContain('alt="old 修改前"');
+    expect(visual).toContain('alt="new 修改后"');
+    expect(visual).toContain('基线无对应截图');
+    expect(visual).toContain('当前提交无对应截图');
+  });
+
+  test('纯文档预览不声称运行时变更已覆盖，也不上传或评论', () => {
+    const { behavior, summary, writes, visual } = runReview('preview');
+    expect(visual).toContain('README.md');
+    expect(visual).toContain('+updated');
+    expect(visual).not.toContain('<img');
+    expect(visual).not.toContain('无关设置截图');
+    expect(visual).not.toContain('<svg');
+    expect(writes).toEqual([]);
+    expect(summary).toContain('[变更概览](' + artifacts + 'preview)');
     expect(behavior).toContain('本 PR 没有运行时源码改动');
     expect(behavior).not.toContain('运行时改动均有同名测试文件变更');
   });
@@ -188,27 +231,27 @@ test.describe('PR 审查卡片离线发布', { platforms: ['node'], tags: ['docs
     expect(behavior).toContain('shared behavior');
     expect(behavior).toContain('+200 ms');
     expect(behavior).toContain('不替代性能基准测试');
-    const upload = writes.find((request) => request.path === 'pulls/1/artifacts/Behavior%20Diff');
+    const upload = writes.find((request) => request.path === 'pulls/1/artifacts/' + encodeURIComponent('行为对比'));
     expect(upload).toMatchObject({ method: 'PUT', payload: { type: 'embedded_html', commit_oid: head, body: behavior } });
-    expect(summary).toContain('[Visual Diff](' + artifacts + '42)');
+    expect(summary).toContain('[变更概览](' + artifacts + '42)');
     expect(writes.length).toBe(9);
     for (const request of writes.slice(4, 8)) {
       expect(request).toMatchObject({
         method: 'PUT',
-        path: 'pulls/1/artifacts/Review%20Summary',
+        path: 'pulls/1/artifacts/' + encodeURIComponent('审查摘要'),
         payload: { type: 'generic', commit_oid: head },
       });
     }
     expect(writes[7].payload.body).toBe(summary);
     expect(writes[8]).toMatchObject({ method: 'POST', path: 'issues/1/comments' });
-    expect(writes[8].payload.body).toContain('[Review Summary](' + artifacts + '46)');
-    expect(writes[8].payload.body).toContain('[Visual Diff](' + artifacts + '42)');
+    expect(writes[8].payload.body).toContain('[审查摘要](' + artifacts + '46)');
+    expect(writes[8].payload.body).toContain('[变更概览](' + artifacts + '42)');
   });
 
   test('摘要连续 4 次上传失败后命令报错退出，不发布成功评论', () => {
     const { writes, stderr } = runReview('failure');
-    expect(stderr).toContain('Review Summary upload failed after 4 attempts');
-    expect(writes.filter((request) => request.path === 'pulls/1/artifacts/Review%20Summary').length).toBe(4);
+    expect(stderr).toContain('审查摘要 upload failed after 4 attempts');
+    expect(writes.filter((request) => request.path === 'pulls/1/artifacts/' + encodeURIComponent('审查摘要')).length).toBe(4);
     expect(writes.length).toBe(8);
     expect(writes.every((request) => request.method === 'PUT')).toBe(true);
   });

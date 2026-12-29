@@ -85,33 +85,29 @@ function recovery(repo: string, report: ReturnType<typeof assess>, directory: st
   if (patch) writeFileSync(join(directory, 'revert.patch'), execFileSync('git', ['diff', '--binary', '--no-ext-diff', sha, parent]));
   writeFileSync(
     join(directory, 'PR.md'),
-    `### Why
+    `### 问题与预期
 
 主线 ${sha} 复验失败，自动合并已暂停。运行失败尚未证明代码回归。
 
 ${links}
 
-### What changes
+### 方案与影响
 
 ${patch ? '提供逆向补丁供审阅。先在父提交与本次提交复现同一场景，确认归因后再采用。' : '请先复现故障，修复最小可验证原因。没有生成逆向补丁。'}
 
-### Scope
-
 仅处理本次失败，确认运行尝试与主线仍然匹配。
-
-### Tradeoffs
 
 环境故障优先修复环境并重跑。回退可能同时移除有效改动。
 
-### Blast Radius
+### 风险与回退
 
 核对使用者影响和恢复路径。不得直接回退凭据、持久数据或发布。
 
-### 风险分区
+### 审查要求
 
 按变更范围完成独立审查，禁止直接写入主线。
 
-### 验证
+### 验证结果
 
 提交前补充复现证据、回滚办法与完整门禁结果。
 `,

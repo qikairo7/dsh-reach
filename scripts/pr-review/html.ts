@@ -108,7 +108,11 @@ details.stop > summary.stop-title { display: flex; flex-wrap: wrap; align-items:
 .pad { padding: 4px 12px 12px; border-top: 1px solid var(--line); }
 .wrap { flex-wrap: wrap; }
 code.hot-file { border: 1px solid var(--danger); background: var(--danger-soft); color: var(--danger); font-weight: 600; }
-.diagram { overflow-x: auto; }
+.distribution { display: grid; grid-template-columns: minmax(70px, 28%) minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.distribution progress { width: 100%; min-width: 0; accent-color: var(--accent); }
+.patch.preview div { white-space: pre-wrap; overflow-wrap: anywhere; padding-block: 3px; }
+.shot-compare > div { min-width: 0; }
+.shot-compare img { display: block; margin-top: 6px; height: auto; }
 details.card { padding: 0; }
 details.card > summary {
   display: flex;
