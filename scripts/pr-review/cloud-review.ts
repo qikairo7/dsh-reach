@@ -2,7 +2,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { attempt, output, required } from './cloud-identity.ts';
 import { session, inspect } from './cloud-model.ts';
-import { revision, diffText, callerEvidence, locations, type Assessment } from './independent.ts';
+import { locations, type Assessment } from './independent.ts';
+import { officialReview, reviewTarget } from './ocr-report.ts';
 
 const instructions = new Map([
   ['regression', '对比同一输入在基线和最新提交的表现，沿调用点核实新增回归与已有保护。'],
@@ -15,22 +16,18 @@ function findings(result: unknown): string[] {
   return result;
 }
 
-const rev = revision(required('GITHUB_REPOSITORY'), Number(required('PR_NUMBER')), required('GITHUB_SHA'), required('HEAD_SHA'));
-const diff = diffText(rev.mergeBase, rev.head);
+const { rev, diff, context } = reviewTarget();
 const verifiedRuns = JSON.parse(readFileSync(join(required('RUNNER_TEMP'), 'linked-evidence.json'), 'utf8'));
-const packet = { rev, diff, verifiedRuns, context: callerEvidence(rev, rev.mergeBase), lines: locations(rev) };
+const packet = { rev, diff, verifiedRuns, context, lines: locations(rev) };
 inspect(JSON.stringify(packet));
-if (
-  rev.mergeBase !== rev.base ||
-  rev.paths.some((p) => /(?:^|\/)(?:\.env(?:\.|$)|secrets?\.|credentials\.json|session\.json)|\.(?:pem|key|pfx|log)$/iu.test(p))
-)
-  throw new Error('Only current, public text changes are eligible');
 const model = session(rev);
 const reports: Assessment[] = [];
 const decisions: unknown[] = [];
 let candidates: unknown[] = [];
 try {
-  candidates = await model.review();
+  candidates = officialReview(rev, model.aggregate);
+  if (required('OCR_JOB') !== 'success' || required('PUBLISHED_COUNT') !== String(candidates.length))
+    throw new Error('OCR publication or job failed');
   for (const role of rev.roles) {
     const result = await model.assess(
       role,
