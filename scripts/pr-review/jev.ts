@@ -1,4 +1,4 @@
-import { jevModel } from '../../config/jev.ts';
+import { decisionModel, jevModel } from '../../config/jev.ts';
 import { experimental_decide } from 'ai';
 import { MIN_REVIEW_PERCENT, confident } from './merge-policy.ts';
 
@@ -42,11 +42,11 @@ function summaryCounts(signals: Record<string, number>) {
 }
 
 export async function classifyReviewReason(signals: Record<string, number>) {
-  if (!process.env.TYPESAFE_AI_API_KEY?.trim()) throw new Error('Missing Jev credentials. Manual review required.');
+  const model = decisionModel();
   const state = summaryCounts(signals);
   try {
     const { answers, response, providerMetadata } = await experimental_decide({
-      model: jevModel,
+      model,
       state,
       questions: {
         reviewReason: {
@@ -79,10 +79,10 @@ export async function classifyReviewReason(signals: Record<string, number>) {
 }
 
 export async function judge(signals: Record<string, number>, explainBelow: number | null = MIN_REVIEW_PERCENT) {
-  if (!process.env.TYPESAFE_AI_API_KEY?.trim()) throw new Error('Missing Jev credentials. Manual review required.');
+  const model = decisionModel();
   try {
     const { answers, response, usage, providerMetadata } = await experimental_decide({
-      model: jevModel,
+      model,
       state: summaryCounts(signals),
       questions: {
         quality: {

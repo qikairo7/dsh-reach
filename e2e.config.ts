@@ -2,27 +2,54 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { experimental_decide } from 'ai';
-import { jevModel, jevPreview } from './config/jev.ts';
+import { ci, decisionModel, hasDecisionSource, jevModel, jevPreview } from './config/jev.ts';
 import { htmlReporter } from '@e2e-dev/html-reporter';
 import { web } from '@e2e-dev/web';
 import type { E2EConfig, TestFilter } from 'e2e';
 
 const localFile = new URL('./.env.e2e.local', import.meta.url);
-const local: NodeJS.ProcessEnv = process.env.CI !== 'true' && existsSync(localFile) ? parseEnv(readFileSync(localFile, 'utf8')) : {};
+const local: NodeJS.ProcessEnv = !ci && existsSync(localFile) ? parseEnv(readFileSync(localFile, 'utf8')) : {};
+
+function isolatedToken() {
+  const file = process.env.DSH_E2E_SESSION_FILE ?? new URL('./.e2e/dsh-session.json', import.meta.url);
+  if (!existsSync(file)) return undefined;
+  const session: unknown = JSON.parse(readFileSync(file, 'utf8'));
+  if (!session || typeof session !== 'object' || !('loginUrl' in session) || typeof session.loginUrl !== 'string') return undefined;
+  return new URL(session.loginUrl).searchParams.get('token') ?? undefined;
+}
+
+const token = isolatedToken();
+const replay = process.env.DSH_E2E_AGENT === 'replay';
 
 function localAgents() {
-  const apiKey = process.env.MAGPIE_API_KEY?.trim();
+  const apiKey = replay ? 'offline-replay' : process.env.MAGPIE_API_KEY?.trim();
   const model = local.E2E_MAGPIE_MODEL;
   if (!model || !apiKey) return {};
   const port = Number(local.E2E_MAGPIE_PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid E2E_MAGPIE_PORT');
-  const magpie = createOpenAICompatible({ name: 'magpie', baseURL: `http://127.0.0.1:${port}/v1`, apiKey });
+  let remaining = 6;
+  const magpie = createOpenAICompatible({
+    name: 'magpie',
+    baseURL: `http://127.0.0.1:${port}/v1`,
+    apiKey,
+    fetch: async (input, init) => {
+      if (replay) throw new Error('Offline replay requires a matching recording');
+      if (remaining-- <= 0) throw new Error('E2E model request limit reached');
+      if (typeof init?.body !== 'string') throw new Error('Unsupported E2E model payload');
+      const body = JSON.stringify(JSON.parse(init.body), (_name, value: unknown) => {
+        if (typeof value !== 'string') return value;
+        const text = token ? value.replaceAll(token, '[session]') : value;
+        return text.replace(/(?:\b[a-z]:[\\/]|\/(?:Users|home|tmp)\/)[^\s"<>]+/giu, '[local]');
+      });
+      if (/authorization: bearer|auth_token=|[A-Z]:[\\/]+Users[\\/]/iu.test(body)) throw new Error('Unsafe E2E observation');
+      return fetch(input, { ...init, body, redirect: 'error' });
+    },
+  });
   return { default: { model: magpie.chatModel(model) } };
 }
 
 function decisionFilters(): TestFilter[] {
-  const apiKey = process.env.TYPESAFE_AI_API_KEY?.trim();
-  if (!apiKey) return [];
+  if (!hasDecisionSource()) return [];
   return [
     {
       name: 'decision',
@@ -51,8 +78,8 @@ function decisionFilters(): TestFilter[] {
         const protectedGroups = new Set<string>();
         if (state.runtime > 0) protectedGroups.add('logic');
         if (state.interface > 0) protectedGroups.add('interface');
-        const model = local.E2E_JEV_MODEL === jevPreview.modelId ? jevPreview : jevModel;
         try {
+          const model = decisionModel(local.E2E_JEV_MODEL);
           const questions = Object.fromEntries(
             Object.keys(groups).map((key) => [
               key,
@@ -72,7 +99,8 @@ function decisionFilters(): TestFilter[] {
             maxRetries: 0,
             abortSignal: AbortSignal.any([context.signal, AbortSignal.timeout(20000)]),
           });
-          if (response.modelId !== model.modelId) return { exclude: {}, note: 'Unexpected model, running all tests' };
+          const resolvedPreview = model.modelId === jevPreview.modelId && response.modelId === jevModel.modelId;
+          if (!resolvedPreview && response.modelId !== model.modelId) return { exclude: {}, note: 'Unexpected model, running all tests' };
           const exclude: Record<string, string> = {};
           for (const [group, members] of Object.entries(groups)) {
             if (protectedGroups.has(group)) continue;
@@ -112,11 +140,16 @@ export default {
     desktopTarget,
   ],
   agents: localAgents(),
+  secrets: Object.fromEntries(
+    Object.entries({ isolatedSession: token, jev: process.env.TYPESAFE_AI_API_KEY, magpie: process.env.MAGPIE_API_KEY }).filter(
+      ([, value]) => value && value.length >= 6,
+    ),
+  ),
   filters: decisionFilters(),
   cache: {
     dir: '.e2e/cache',
-    mode: process.env.CI === 'true' ? 'read-only' : 'read-write',
-    strict: process.env.CI === 'true',
+    mode: ci || replay ? 'read-only' : 'read-write',
+    strict: ci || replay,
   },
   reporters: ['list', htmlReporter()],
   workers: process.env.E2E_WORKERS ? Number(process.env.E2E_WORKERS) : 2,

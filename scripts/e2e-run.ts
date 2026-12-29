@@ -1,12 +1,11 @@
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
-import { createServer } from 'node:net';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { flushRemainingCoverage, startIsolatedHost } from './e2e-host.ts';
+import { flushRemainingCoverage, reserveModelPort, startIsolatedHost } from './e2e-host.ts';
 import type { IsolatedHost } from './e2e-host.ts';
-import { resolvePnpm } from './verify-live/shared.ts';
+import { buildEnvironment, resolvePnpm } from './verify-live/shared.ts';
 import { collectCoverageSummary, coverageThresholdProblems } from './check-coverage.ts';
 import { exactTitleGrep, logicSelectionArgs, type ListedPair } from './e2e-selection.ts';
 
@@ -217,25 +216,10 @@ async function packPluginOnce(): Promise<string> {
   const packDir = resolve('.e2e/pack');
   rmSync(packDir, { recursive: true, force: true });
   mkdirSync(packDir, { recursive: true });
-  const code = await runChild(pnpm.command, [...pnpm.prefix, 'pack', '--pack-destination', packDir], process.env);
+  const code = await runChild(pnpm.command, [...pnpm.prefix, 'pack', '--pack-destination', packDir], buildEnvironment());
   const tarball = readdirSync(packDir).find((name) => name.endsWith('.tgz'));
   if (code !== 0 || tarball === undefined) throw new Error(`pnpm pack failed with exit code ${code}`);
   return join(packDir, tarball);
-}
-
-function reserveModelPort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      if (address === null || typeof address === 'string') {
-        reject(new Error('failed to reserve mock model port'));
-        return;
-      }
-      server.close((error) => (error === undefined ? resolvePort(address.port) : reject(error)));
-    });
-  });
 }
 
 function mergeEvidence(runDir: string, shardDirs: readonly string[]): void {

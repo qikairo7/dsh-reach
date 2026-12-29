@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   BUILD_TIMEOUT_MS,
+  buildEnvironment,
   EVIDENCE_BYTES,
   TAIL_LINES,
   VERDICT_CODES,
@@ -187,7 +188,7 @@ export async function buildAndPack(pnpm: ResolvedPnpm, logDir: string, packDir: 
   await mkdir(packDir, { recursive: true });
   const pack = await runLogged(pnpm.command, [...pnpm.prefix, 'pack', '--pack-destination', packDir], {
     cwd: ROOT,
-    env: process.env,
+    env: buildEnvironment(),
     logPath: join(logDir, 'pack.log'),
     timeoutMs: BUILD_TIMEOUT_MS,
   });
