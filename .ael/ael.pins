@@ -26,7 +26,7 @@
     "invariant.cloud_fetch_private_isolation": {
       "verifier_files": {
         "tests/network-security.e2e.ts": {
-          "content_hash": "ad9f70026754588a0d4d391f2582aff81a2904a65c27f885f3163b9a7af8052e"
+          "content_hash": "ee3b30ee3945afcc15f804b28380de33d434d367690461628fe0c0e9bbc8756f"
         },
         "tests/safety.e2e.ts": {
           "content_hash": "e69bdbf25b3a79a9b8357e6bdef9a780803f5244c1546095603719d2f1914cea"
@@ -117,7 +117,7 @@
           "content_hash": "fe944dcce1d346c1219a5e110dc8ca21e1c8e4698fb9c3325ee02827a3c80832"
         },
         "tests/standards.e2e.ts": {
-          "content_hash": "a2db7c769fc9f10b239cc40ad5be2212bfbf2d90670023bcc997565e9d20798e"
+          "content_hash": "43669ca2555d6bc000320984a57832fe3d57d07fa49b73d12d987d40bb5b83be"
         }
       }
     },
@@ -178,7 +178,7 @@
     "invariant.unofficial_endpoints_never_receive_keys": {
       "verifier_files": {
         "tests/network-security.e2e.ts": {
-          "content_hash": "ad9f70026754588a0d4d391f2582aff81a2904a65c27f885f3163b9a7af8052e"
+          "content_hash": "ee3b30ee3945afcc15f804b28380de33d434d367690461628fe0c0e9bbc8756f"
         },
         "tests/providers.e2e.ts": {
           "content_hash": "ca905f9b811d8a10cd165888ed8555c0ee8de022beae0405849029c5e68ce61f"

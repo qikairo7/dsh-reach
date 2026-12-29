@@ -1,6 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns';
+import { syncBuiltinESMExports } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import type { FixtureRule } from './types.ts';
 
@@ -191,6 +192,7 @@ export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): 
       else cb(null, '203.0.113.10', 4);
     });
   } as typeof dns.lookup;
+  syncBuiltinESMExports();
 
   return {
     records,
@@ -201,6 +203,7 @@ export async function startNetworkFixtureServer(rules: readonly FixtureRule[]): 
         globalThis.fetch = originalFetch;
         dns.lookup = originalDnsLookup;
         dns.promises.lookup = originalDnsPromisesLookup;
+        syncBuiltinESMExports();
         server.close(() => resolve());
       }),
   };

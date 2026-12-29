@@ -78,9 +78,12 @@ async function withResponse(
       return restoreFetch(input, init);
     }) as typeof fetch;
     const searchTool = runtime.tools.web_search as SearchTool | undefined;
-    if (typeof searchTool?.execute !== 'function') throw new Error('web_search tool was not registered');
+    if (searchTool === undefined) throw new Error('web_search tool was not registered');
+    const execute: NonNullable<SearchTool['execute']> | undefined = searchTool.execute;
+    if (typeof execute !== 'function') throw new Error('web_search tool was not registered');
     const search = async (query: string, maxResults?: number) => {
-      const result = await searchTool.execute!(
+      const result = await execute.call(
+        searchTool,
         {
           queries: [query],
           ...(maxResults === undefined ? {} : { maxResults }),

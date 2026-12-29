@@ -160,9 +160,8 @@ test('插件搜索在 Tavily 未冷却时执行官方文档补充并合并官方
       ['exa', 'tavily'],
     );
     assert.deepEqual(network.requests[1]?.body.include_domains, ['typescriptlang.org']);
-    const firstUrls = first.sources.map((source) => source.url);
-    assert.ok(firstUrls.includes(OFFICIAL_URL));
-    assert.ok(firstUrls.includes(COMMUNITY_URL));
+    const firstUrls = first.sources.map((source) => new URL(source.url).href).sort();
+    assert.deepEqual(firstUrls, [new URL(COMMUNITY_URL).href, new URL(OFFICIAL_URL).href].sort());
 
     await search.search({ query: 'TypeScript handbook official documentation', maxResults: 1 });
     assert.deepEqual(

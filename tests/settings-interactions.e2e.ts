@@ -17,6 +17,34 @@ type Activity = {
   snapshots: number;
 };
 
+type PageElement = {
+  closest(selector: string): PageElement | null;
+  matches(selector: string): boolean;
+};
+
+type PageEvent = { target: PageElement | null };
+
+type PageMutation = { type: string; attributeName: string | null; target: PageElement };
+
+type PageObserver = {
+  observe(target: unknown, options: { attributes: boolean; subtree: boolean; attributeFilter: readonly string[] }): void;
+  disconnect(): void;
+};
+
+type PageDocument = {
+  body: unknown;
+  addEventListener(type: string, listener: (event: PageEvent) => void, capture: boolean): void;
+  removeEventListener(type: string, listener: (event: PageEvent) => void, capture: boolean): void;
+};
+
+type ToggleMeasurement = {
+  sequence: number;
+  durations: number[];
+  pendingAt: number | null;
+  onClick?: (event: PageEvent) => void;
+  observer?: PageObserver;
+};
+
 const services = ['zhihu', 'anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai'];
 const zhihuRefs = Array.from({ length: 8 }, (_, index) => (index === 0 ? 'ZHIHU_API_KEY' : 'ZHIHU_API_KEY_' + (index + 1)));
 const activity = (browser: Browser) => browser.evaluate<Activity>('globalThis.settingsActivity');
@@ -329,16 +357,80 @@ dshTest.describe('设置页渲染与保存', () => {
     await expect(browser.locator('[data-service-row]')).toHaveCount(9);
     const toggle = browser.locator('[aria-controls="dsh-reach-advanced"]');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    const durations: number[] = [];
-    for (let index = 0; index < 100; index += 1) {
-      const startedAt = performance.now();
-      await toggle.click();
-      await expect(toggle).toHaveAttribute('aria-expanded', String(index % 2 === 0));
-      durations.push(performance.now() - startedAt);
+    await browser.evaluate(() => {
+      const page = globalThis as unknown as {
+        document: PageDocument;
+        MutationObserver: new (callback: (records: PageMutation[]) => void) => PageObserver;
+        performance: { now(): number };
+        dshReachToggleMeasurement?: ToggleMeasurement;
+      };
+      const state: ToggleMeasurement = { sequence: 0, durations: [], pendingAt: null };
+      const selector = '[aria-controls="dsh-reach-advanced"]';
+      const onClick = (event: PageEvent) => {
+        const target = event.target;
+        if (target === null) return;
+        if (target.closest(selector) === null) return;
+        state.pendingAt = page.performance.now();
+      };
+      const observer = new page.MutationObserver((records) => {
+        for (const record of records) {
+          if (record.type !== 'attributes' || record.attributeName !== 'aria-expanded') continue;
+          if (!record.target.matches(selector)) continue;
+          if (state.pendingAt === null) continue;
+          state.durations.push(page.performance.now() - state.pendingAt);
+          state.pendingAt = null;
+          state.sequence += 1;
+        }
+      });
+      state.onClick = onClick;
+      state.observer = observer;
+      page.document.addEventListener('click', onClick, true);
+      observer.observe(page.document.body, { attributes: true, subtree: true, attributeFilter: ['aria-expanded'] });
+      page.dshReachToggleMeasurement = state;
+      return null;
+    });
+    try {
+      const durations: number[] = [];
+      for (let index = 0; index < 100; index += 1) {
+        await toggle.click();
+        const expanded = await browser.evaluate<string | null>(() => {
+          const page = globalThis as unknown as {
+            document: { querySelector(selector: string): { getAttribute(name: string): string | null } | null };
+          };
+          return page.document.querySelector('[aria-controls="dsh-reach-advanced"]')?.getAttribute('aria-expanded') ?? null;
+        });
+        if (expanded !== String(index % 2 === 0)) throw new Error('设置控件展开状态未按预期切换');
+        await expect
+          .poll(
+            () =>
+              browser.evaluate<number>(() => {
+                const page = globalThis as unknown as { dshReachToggleMeasurement?: ToggleMeasurement };
+                return page.dshReachToggleMeasurement?.sequence ?? 0;
+              }),
+            { timeout: 1000, intervals: [1, 5, 10, 25] },
+          )
+          .toBe(index + 1);
+        const duration = await browser.evaluate<number | null, number>((expectedSequence) => {
+          const page = globalThis as unknown as { dshReachToggleMeasurement?: ToggleMeasurement };
+          const measurement = page.dshReachToggleMeasurement;
+          return measurement?.durations[expectedSequence - 1] ?? null;
+        }, index + 1);
+        if (duration === null) throw new Error('页面未记录设置控件时延');
+        durations.push(duration);
+      }
+      expect(Math.max(...durations)).toBeLessThan(250);
+      await expectSaved(browser, 8);
+      await expect(save(browser)).toBeDisabled();
+    } finally {
+      await browser.evaluate(() => {
+        const page = globalThis as unknown as { document: PageDocument; dshReachToggleMeasurement?: ToggleMeasurement };
+        const measurement = page.dshReachToggleMeasurement;
+        if (measurement?.onClick !== undefined) page.document.removeEventListener('click', measurement.onClick, true);
+        measurement?.observer?.disconnect();
+        delete page.dshReachToggleMeasurement;
+        return null;
+      });
     }
-    expect(Math.max(...durations)).toBeLessThan(250);
-    await expectSaved(browser, 8);
-    await expect(save(browser)).toBeDisabled();
   });
 
   dshTest('撤销后恢复原并行引擎数，保存后重新打开仍显示新值', async ({ app, browser, dsh, screen }) => {

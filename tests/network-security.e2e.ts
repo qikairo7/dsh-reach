@@ -262,7 +262,8 @@ async function withHostToolRuntime(
   const requests: CapturedFetchRequest[] = [];
   try {
     networkFixture = await startNetworkFixtureServer(options.fixtures ?? []);
-    restoreFetch = globalThis.fetch;
+    const originalFetch = globalThis.fetch;
+    restoreFetch = originalFetch;
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       requests.push({
         url: input instanceof Request ? input.url : String(input),
@@ -270,7 +271,7 @@ async function withHostToolRuntime(
         headers: new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)),
         body: typeof init?.body === 'string' ? init.body : '',
       });
-      return restoreFetch!(input, init);
+      return originalFetch(input, init);
     }) as typeof fetch;
     await root.plugin(
       {
@@ -806,10 +807,10 @@ describe('本地直连 HTTP 重定向与 DNS rebinding 防护', { platforms: ['n
           body: '',
           maxUses: 1,
         }));
-        await withDnsPromisesLookup(
-          (hostname) => (hostname === 'rebind-target.example' ? [{ address: '127.0.0.1', family: 4 }] : undefined),
-          async () => {
-            await withHostToolRuntime({ pluginConfig: httpConfig(), fixtures }, async ({ tools, outbound }) => {
+        await withHostToolRuntime({ pluginConfig: httpConfig(), fixtures }, async ({ tools, outbound }) => {
+          await withDnsPromisesLookup(
+            (hostname) => (hostname === 'rebind-target.example' ? [{ address: '127.0.0.1', family: 4 }] : undefined),
+            async () => {
               for (const [index] of cases.entries()) {
                 const startURL = 'https://start-' + index + '.example/page';
                 const before = outbound.length;
@@ -820,9 +821,9 @@ describe('本地直连 HTTP 重定向与 DNS rebinding 防护', { platforms: ['n
                   [startURL],
                 );
               }
-            });
-          },
-        );
+            },
+          );
+        });
         assert.equal(victim.hits.length, 0);
       } finally {
         await victim.close();
@@ -916,16 +917,16 @@ describe('本地直连 HTTP 重定向与 DNS rebinding 防护', { platforms: ['n
           },
         );
       }
-      await withDnsPromisesLookup(
-        (hostname) => {
-          const sequence = sequences.get(hostname);
-          if (sequence === undefined) return undefined;
-          const address = sequence.addresses[Math.min(sequence.calls, sequence.addresses.length - 1)];
-          sequence.calls += 1;
-          return [{ address, family: 4 }];
-        },
-        async () => {
-          await withHostToolRuntime({ pluginConfig: httpConfig(), fixtures }, async ({ tools, outbound }) => {
+      await withHostToolRuntime({ pluginConfig: httpConfig(), fixtures }, async ({ tools, outbound }) => {
+        await withDnsPromisesLookup(
+          (hostname) => {
+            const sequence = sequences.get(hostname);
+            if (sequence === undefined) return undefined;
+            const address = sequence.addresses[Math.min(sequence.calls, sequence.addresses.length - 1)];
+            sequence.calls += 1;
+            return [{ address, family: 4 }];
+          },
+          async () => {
             for (const [index] of addresses.entries()) {
               const rebind = 'rebind-' + index + '.example';
               const before = outbound.length;
@@ -942,9 +943,9 @@ describe('本地直连 HTTP 重定向与 DNS rebinding 防护', { platforms: ['n
               assert.equal(outbound.length, privateBefore);
               assert.equal(sequences.get(privateFirst)?.calls, 1);
             }
-          });
-        },
-      );
+          },
+        );
+      });
       assert.deepEqual(attempts, []);
     });
   });

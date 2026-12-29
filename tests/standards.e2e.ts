@@ -34,7 +34,7 @@ function scannerRepo(cwd: string, script: string) {
   symlinkSync(join(root, 'node_modules'), join(cwd, 'node_modules'), 'junction');
   put(cwd, 'package.json', '{"type":"module"}');
   put(cwd, 'e2e.config.ts', "export default { tests: 'tests/**/*.e2e.ts' };");
-  put(cwd, '.gitignore', 'node_modules/\n');
+  put(cwd, '.gitignore', 'node_modules\n');
   git(cwd, 'init', '--quiet');
 }
 
@@ -218,7 +218,7 @@ test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', '
       const script = 'scripts/check-standards.ts';
       scannerRepo(cwd, script);
       put(cwd, '.github/workflows/check.yml', 'name: check\n');
-      put(cwd, '.gitignore', 'node_modules/\nignored-data/\n');
+      put(cwd, '.gitignore', 'node_modules\nignored-data/\n');
       put(cwd, 'ignored-data/note.txt', 'local data');
       put(cwd, 'notes.txt', 'local data');
       put(cwd, 'tests/entry.e2e.ts', 'export {};');
