@@ -1,7 +1,8 @@
 import type { AsyncLocalStorage } from 'node:async_hooks';
 import type { Clock } from './deadline.ts';
-import { classifyFailure, webError } from './errors.ts';
+import { classifyFailure, failureStatus, retryAfterMilliseconds, webError } from './errors.ts';
 import { canClearRestOnSuccess, isKeyAvailable, restDurationMs, shouldRotateFailure } from './keyRotation.ts';
+import { createSharedCooldownStore } from './sharedCooldown.ts';
 const KEYED_METHODS = new Set(['search', 'fetch', 'searchWithDomains']);
 export const ENTER_KEY_SLOT: unique symbol = Symbol('dsh-reach.enter-key-slot');
 export type KeyPreflightSkipReason = 'paused' | 'unconfirmed';
@@ -17,6 +18,7 @@ export interface KeyFallbackContext {
   readonly skipReason?: KeyPreflightSkipReason;
 }
 interface MultiKeyOptions<Provider extends KeyedProvider> {
+  readonly providerId: string;
   readonly provider: Provider;
   readonly factory: (key: string) => Provider;
   readonly resolveKeys: () => Promise<readonly (string | ResolvedKey)[]>;
@@ -57,6 +59,7 @@ function restMilliseconds(error: unknown): number {
     typeof code === 'string' ? code : '',
   );
 }
+
 function keyCandidates(values: readonly (string | ResolvedKey)[]): ResolvedKey[] {
   const seen = new Set<string>();
   const candidates: ResolvedKey[] = [];
@@ -71,6 +74,7 @@ function keyCandidates(values: readonly (string | ResolvedKey)[]): ResolvedKey[]
   return candidates;
 }
 export function createMultiKeyProvider<Provider extends KeyedProvider>({
+  providerId,
   provider,
   factory,
   resolveKeys,
@@ -79,6 +83,8 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
   beforeKey,
   fallback,
 }: MultiKeyOptions<Provider>): Provider {
+  if (typeof providerId !== 'string' || providerId.trim().length === 0) throw new TypeError('providerId is required');
+  const sharedCooldowns = createSharedCooldownStore(process.env.DSH_REACH_STATE_DIR?.trim() || undefined);
   const instances = new Map<string, Provider>();
   const restingUntil = new Map<string, { until: number; stamp: number; error: unknown }>();
   const preparedSlots = new WeakSet<{ slot: number | undefined }>();
@@ -106,7 +112,10 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
     const candidates = keyCandidates(await resolveKeys());
     if (candidates.length === 0) return provider[method](...args);
     const now = clock();
-    const readyCandidates = candidates.filter(({ key }) => isKeyAvailable(restingUntil.get(key)?.until ?? 0, now));
+    const readyCandidates = candidates.filter(
+      ({ key }) =>
+        isKeyAvailable(restingUntil.get(key)?.until ?? 0, now) && isKeyAvailable(sharedCooldowns.read(providerId, method, key, now), now),
+    );
     if (readyCandidates.length === 0) {
       let lastRestingError: unknown;
       for (const { key } of candidates) {
@@ -148,8 +157,14 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
       } catch (error) {
         preflight?.release(preflight.token, error);
         if (!shouldRotateKey(error)) throw error;
+        const retryAfterMs = restMilliseconds(error);
+        const until = clock() + retryAfterMs;
         restStamp += 1;
-        restingUntil.set(key, { until: clock() + restMilliseconds(error), stamp: restStamp, error });
+        restingUntil.set(key, { until, stamp: restStamp, error });
+        const retryAfter = retryAfterMilliseconds(error);
+        if (failureStatus(error) === 429 && retryAfter !== undefined) {
+          sharedCooldowns.rest(providerId, method, key, clock(), until);
+        }
         lastError = error;
       }
     }

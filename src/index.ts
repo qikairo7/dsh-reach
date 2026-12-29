@@ -329,6 +329,7 @@ export function createProviders({
         return current;
       };
       const keyed = createMultiKeyProvider({
+        providerId: id,
         slots: new AsyncLocalStorage<{ slot: number | undefined }>(),
         clock: Date.now,
         provider,
