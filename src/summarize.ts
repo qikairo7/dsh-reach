@@ -1,25 +1,15 @@
 import { TECHNICAL_MARKERS } from './technical.ts';
+import { scorePassages, passageTokens } from './bm25.ts';
 
 export function queryTerms(query: unknown, endChars: number = Number.POSITIVE_INFINITY): string[] {
   const value = typeof query === 'string' ? query.toLowerCase() : '';
   const terms = new Set<string>();
-  const matcher = /(?:[a-z]*\d[a-z0-9]*(?:[._-][a-z0-9]+)*|[a-z0-9]{2,})|(?=([\u4e00-\u9fff]{2}))/gu;
-  for (const match of value.matchAll(matcher)) {
+  for (const match of passageTokens(value)) {
     const term = match[1] ?? match[0];
     if ((match.index ?? 0) + term.length > endChars) break;
     terms.add(term);
   }
   return [...terms];
-}
-
-function sentenceScore(sentence: string, terms: readonly string[]): number {
-  if (terms.length === 0) return 0;
-  const lower = sentence.toLowerCase();
-  let score = 0;
-  for (const term of terms) {
-    if (lower.includes(term)) score += 1;
-  }
-  return score;
 }
 
 function normalize(text: unknown): string {
@@ -32,13 +22,16 @@ function normalize(text: unknown): string {
 
 interface Pickable {
   readonly text: string;
+  readonly index: number;
   readonly score: number;
 }
 
 function pickUntilMinChars<Item extends Pickable>(items: readonly Item[], minChars: number, maxChars: number): Item[] {
+  if (maxChars <= 0) return [];
   const chosen: Item[] = [];
   let length = 0;
-  for (const item of [...items].sort((left, right) => right.score - left.score)) {
+  const ordered = [...items].sort((left, right) => right.score - left.score || left.index - right.index);
+  for (const item of ordered) {
     if (length >= minChars) break;
     chosen.push(item);
     length += item.text.length;
@@ -72,29 +65,24 @@ function splitTechnicalBlock(block: string, minChars: number, maxChars: number):
   return chunks;
 }
 
-export function summarizeContent(text: unknown, query: string = '', minChars: number = 800, maxChars: number = 1500): string {
+export function summarizeContent(text: unknown, query: unknown = '', minChars: number = 800, maxChars: number = 1500): string {
   const clean = normalize(text);
   if (clean.length <= maxChars) return clean;
 
   const sentences = clean
-    .split(/(?<=[。！？!?\n])\s*/u)
+    .split(/(?<=[。！？!?\n])\s*|(?<=\.)\s+/u)
     .map((sentence) => sentence.trim())
     .filter((sentence) => sentence.length > 0);
   if (sentences.length === 0) return clean.slice(0, maxChars);
 
-  const terms = queryTerms(query).slice(0, 24);
-  const scored = sentences.map((sentence, index) => ({
-    text: sentence,
-    index,
-    score: sentenceScore(sentence, terms) - index * 0.001,
-  }));
+  const scored = scorePassages(sentences, queryTerms(query).slice(0, 24));
   const chosen = pickUntilMinChars(scored, minChars, maxChars);
   chosen.sort((left, right) => left.index - right.index);
   const result = chosen.map((item) => item.text).join(' ');
-  return result.length > maxChars ? result.slice(0, maxChars) : result;
+  return result.length > maxChars ? result.slice(0, safeEnd(result, maxChars)) : result;
 }
 
-export function summarizeTechnicalContent(text: unknown, query: string = '', minChars: number = 800, maxChars: number = 1500): string {
+export function summarizeTechnicalContent(text: unknown, query: unknown = '', minChars: number = 800, maxChars: number = 1500): string {
   const clean = normalize(text);
   if (clean.length <= maxChars) return clean;
 
@@ -104,12 +92,11 @@ export function summarizeTechnicalContent(text: unknown, query: string = '', min
     .filter((block) => block.length > 0);
   if (blocks.length === 0) return summarizeContent(clean, query, minChars, maxChars);
 
-  const terms = queryTerms(query).slice(0, 24);
-  const scored = blocks.map((block, index) => {
-    let score = sentenceScore(block, terms);
-    if (TECHNICAL_MARKERS.test(block)) score += 2;
-    if (/^#{1,6}\s/u.test(block)) score += 1;
-    return { text: block, index, score: score - index * 0.001 };
+  const scored = scorePassages(blocks, queryTerms(query).slice(0, 24), (text) => {
+    let score = 0;
+    if (TECHNICAL_MARKERS.test(text)) score += 2;
+    if (/^#{1,6}\s/u.test(text)) score += 1;
+    return score;
   });
   const chosen = pickUntilMinChars(scored, minChars, maxChars);
   chosen.sort((left, right) => left.index - right.index);

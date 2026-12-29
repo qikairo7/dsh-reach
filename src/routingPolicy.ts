@@ -4,6 +4,7 @@ import { preferFastSource } from './attemptPolicy.ts';
 import { hostMatchesDomain } from './domains.ts';
 import type { SearchIntent } from './intent.ts';
 import { isZhihuHost, type QuerySyntax } from './query.ts';
+import { specializedSite } from './sitePolicy.ts';
 export type RouteMode = 'auto' | 'fast' | 'quality';
 export const ACTIVE_SEARCH_PROVIDER_IDS = Object.freeze([
   'anysearch',
@@ -167,6 +168,7 @@ export function searchProviderOrder({ query, intent, syntax, mode, baseOrder, se
     const index = order.indexOf(preferred);
     if (index > 0) order.unshift(...order.splice(index, 1));
   }
+  if (specializedSite(syntax.site)) return order.filter((name) => name !== 'zhihu' && name !== 'zhihu-site');
   return order;
 }
 function lowerBound(value: string | undefined): number | undefined {

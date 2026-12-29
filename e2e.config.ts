@@ -48,6 +48,10 @@ function decisionFilters(): TestFilter[] {
           tests: files.filter((file) => file.startsWith('tests/')).length,
           documentation: files.filter((file) => file.endsWith('.md')).length,
         };
+        const protectedGroups = new Set<string>();
+        if (state.runtime > 0) protectedGroups.add('logic');
+        if (state.interface > 0) protectedGroups.add('interface');
+        const model = local.E2E_JEV_MODEL === jevPreview.modelId ? jevPreview : jevModel;
         try {
           const questions = Object.fromEntries(
             Object.keys(groups).map((key) => [
@@ -62,15 +66,16 @@ function decisionFilters(): TestFilter[] {
             ]),
           );
           const { answers, response } = await experimental_decide({
-            model: local.E2E_JEV_MODEL === jevPreview.modelId ? jevPreview : jevModel,
+            model,
             state,
             questions,
             maxRetries: 0,
             abortSignal: AbortSignal.any([context.signal, AbortSignal.timeout(20000)]),
           });
-          if (response.modelId !== jevModel.modelId) return { exclude: {}, note: 'Unexpected model, running all tests' };
+          if (response.modelId !== model.modelId) return { exclude: {}, note: 'Unexpected model, running all tests' };
           const exclude: Record<string, string> = {};
           for (const [group, members] of Object.entries(groups)) {
+            if (protectedGroups.has(group)) continue;
             const p = answers[group]?.probability;
             if (p >= 0 && p < 0.2) for (const test of members) exclude[test.id] = 'Estimated group impact ' + Math.round(p * 100) + '%';
           }

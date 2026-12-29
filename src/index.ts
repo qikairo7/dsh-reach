@@ -25,6 +25,7 @@ import { TinyFishProvider } from './providers/tinyfish.ts';
 import { crawl4aiProvider } from './providers/crawl4ai.ts';
 import { ZhihuProvider, ZhihuSiteProvider } from './providers/zhihu.ts';
 import { HttpFetchProvider } from './providers/http.ts';
+import { siteSearch, siteFetch, type SiteSettings } from './providers/sites.ts';
 import { AutoFetchProvider, AutoSearchProvider } from './providers/router.ts';
 import { registerSearchHealthRoute } from './health.ts';
 import { registerManagementRoutes } from './routes.ts';
@@ -34,6 +35,7 @@ import type { AttemptContext, AttemptGuard, AttemptPermit, ProviderSkipFailure }
 import { quotaIdentityFor } from './quotaIdentity.ts';
 import { recordProviderUsage } from './quotaStore.ts';
 import { isPublicFetchRequest, isPublicSearchRequest } from './cacheKey.ts';
+import { registerWebGuidance, registerWebSkill, selectedProvider } from './webGuidance.ts';
 
 export const name = 'web-search-router';
 
@@ -55,7 +57,8 @@ type ReaderSettings<O> = O extends { settings: () => infer Settings } ? Settings
 
 type ClassSettings<C> = ReaderSettings<C extends abstract new (...args: never[]) => unknown ? ConstructorParameters<C>[0] : never>;
 
-type DeclaredSettings = ClassSettings<typeof AnySearchProvider> &
+type DeclaredSettings = SiteSettings &
+  ClassSettings<typeof AnySearchProvider> &
   ClassSettings<typeof KeenableProvider> &
   ClassSettings<typeof ExaProvider> &
   ClassSettings<typeof TavilyProvider> &
@@ -328,6 +331,7 @@ export function createProviders({
         return current;
       };
       const keyed = createMultiKeyProvider({
+        providerId: id,
         slots: new AsyncLocalStorage<{ slot: number | undefined }>(),
         clock: Date.now,
         provider,
@@ -351,19 +355,6 @@ export function createProviders({
       return [id, keyed];
     }),
   );
-}
-
-function selectedProvider(web: unknown, key: 'searchProvider' | 'fetchProvider'): unknown {
-  if (typeof web !== 'object' || web === null || !('config' in web)) return;
-  const config = web.config;
-  if (typeof config !== 'object' || config === null) return;
-  const field: unknown = Reflect.get(config, key);
-  if (typeof field !== 'object' || field === null || !('get' in field) || typeof field.get !== 'function') return;
-  try {
-    return field.get();
-  } catch {
-    return undefined;
-  }
 }
 
 function hostDiagnostics(ctx: Context): () => void {
@@ -480,10 +471,12 @@ export function apply(ctx: Context, config: PluginConfig): void {
     id: routedAutoSearch.id,
     title: routedAutoSearch.title,
     description: routedAutoSearch.description,
-    available: () => routedAutoSearch.available(),
-    ready: () => routedAutoSearch.ready(),
+    available: () => settings().xSessionEnabled === true || routedAutoSearch.available(),
+    ready: async () => settings().xSessionEnabled === true || routedAutoSearch.ready(),
     search: (request, signal) => {
       checkHostSelection();
+      const specialized = siteSearch(request, settings(), resolveKey, signal);
+      if (specialized) return specialized;
       return runtimeContext.run(
         {
           searchCacheEligible: isPublicSearchRequest(request),
@@ -497,25 +490,16 @@ export function apply(ctx: Context, config: PluginConfig): void {
     id: autoFetch.id,
     title: autoFetch.title,
     description: autoFetch.description,
-    available: () => autoFetch.available(),
-    ready: () => autoFetch.ready(),
+    available: () => settings().xSessionEnabled === true || settings().fxEmbedEnabled === true || autoFetch.available(),
+    ready: async () => settings().xSessionEnabled === true || settings().fxEmbedEnabled === true || autoFetch.ready(),
     fetch: (request, signal) => {
       checkHostSelection();
-      return fetchPage(request, signal, 'fetch');
+      return siteFetch(request, settings(), resolveKey, signal) ?? fetchPage(request, signal, 'fetch');
     },
   };
   ctx.web.registerSearchProvider(untrustedSearchProvider(routedSearch));
   ctx.web.registerFetchProvider(untrustedFetchProvider(routedFetch));
-  ctx.inject?.(['tools', 'systemPrompt'], (host) => {
-    host.systemPrompt.section({
-      name: 'dsh-reach:citations',
-      order: host.systemPrompt.getSectionOrder('TOOL_WEB_FETCH'),
-      text: ({ scope }) =>
-        host.tools.get('web_fetch', scope) && selectedProvider(ctx.web, 'fetchProvider') === 'auto'
-          ? 'Copy the final URL from the Fetched header, preserving the edition and #fragment. Search snippets and failed fetches do not establish that a page was read. A preview missing the requested #fragment is not a section match. Follow exact links in an outline for the underlying text.'
-          : '',
-      retirement: 'The DSH-Reach citation guidance no longer applies.',
-    });
-  });
+  ctx.inject?.(['tools', 'systemPrompt'], (host) => registerWebGuidance(ctx, host));
+  ctx.inject?.(['skills'], (host) => registerWebSkill(host));
   checkHostSelection();
 }

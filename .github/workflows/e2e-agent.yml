@@ -132,7 +132,6 @@ jobs:
         env:
           CI: 'true'
           GITHUB_EVENT_NAME: ${{ github.event_name }}
-          TYPESAFE_AI_API_KEY: ${{ steps.plan.outputs.reason == 'incremental' && secrets.TYPESAFE_AI_API_KEY || '' }}
           PLAN: ${{ steps.plan.outputs.reason }}
           CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
           NEEDS_DESKTOP: ${{ steps.plan.outputs.needs_desktop }}

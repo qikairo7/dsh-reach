@@ -97,6 +97,8 @@ dsh plugin --profile web update @qikairo7/dsh-reach@latest
 
 ## 更多文档
 
+在自动路由中，可选用 FxEmbed 读取 X 公开帖子和长文，或配置 X 登录态进行搜索和阅读。两项默认关闭。本机直连支持 GitHub 文件行号链接。详见[站点路由与数据去向](./docs/native-web.md)。
+
 - [安装、升级与排障](https://github.com/qikairo7/dsh-reach/wiki/Usage)：更新、卸载、发布冷却和常用配置组合。
 - [配置字段](./docs/configuration.md)：键名、默认值和取值范围。
 - [配置指南](https://github.com/qikairo7/dsh-reach/wiki/Configuration)：来源能力、凭据引用、搜索与抓取策略和网络模式。

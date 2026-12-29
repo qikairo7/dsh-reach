@@ -291,6 +291,35 @@ async function route(query: string, options: FixtureOptions = {}) {
 }
 
 test.describe('安装预设的搜索意图路由', { platforms: ['node'], tags: ['routing', 'search'] }, () => {
+  test('X 和 GitHub 站点约束对每种网页来源生效，知乎站内搜索保持独立', { tags: ['smoke'] }, async () => {
+    const engines = ['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai'];
+    for (const site of ['x.com', 'github.com']) {
+      for (const provider of engines) {
+        const { calls, result } = await route('site:' + site + ' archive', {
+          settings: { searchMode: 'fast', fastPrimaryProvider: provider, fastMaxFallbacks: 0 },
+          sources: () => [
+            { url: 'https://' + site + '.example.org/spoof', title: 'offsite', snippet: defaultSnippet },
+            { url: 'https://' + site + '/example/archive', title: 'onsite', snippet: defaultSnippet },
+          ],
+        });
+        assert.deepEqual(calls, [provider]);
+        assert.deepEqual(
+          result.sources.map((source) => source.url),
+          ['https://' + site + '/example/archive'],
+          provider,
+        );
+      }
+      const empty = await route('site:' + site + ' 中文讨论', {
+        empty: engines,
+        settings: { searchMode: 'quality', qualityMaxEngines: 8 },
+      });
+      assert.ok(!empty.calls.some((name) => name.startsWith('zhihu')));
+    }
+    const zhihu = await route('site:zhihu.com 中文讨论', {
+      sources: () => [{ url: 'https://www.zhihu.com/question/123', title: '回答', snippet: defaultSnippet }],
+    });
+    assert.equal(zhihu.calls[0], 'zhihu-site');
+  });
   test('自动搜索各来源正常返回空列表时保留无结果状态，不误报未配置来源', async () => {
     const { calls, result } = await route('unmatched-public-query', {
       settings: { searchMode: 'auto', defaultSearchOrder: 'exa,tavily,keenable' },

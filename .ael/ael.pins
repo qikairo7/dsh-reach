@@ -63,6 +63,47 @@
         }
       }
     },
+    "invariant.native_search_rank": {
+      "verifier_files": {
+        "tests/passage-ranking.e2e.ts": {
+          "content_hash": "5e30702352d332a150b34796c8319d686fbcc8f8fa3ffe8000d35269715a73bb"
+        },
+        "tests/rank-fusion.e2e.ts": {
+          "content_hash": "8e992bbc89048ad37231db1ecbe76483aa3acfd1a4353e0f1aeda6b72057b2ac"
+        }
+      }
+    },
+    "invariant.native_site_routing": {
+      "verifier_files": {
+        "tests/cloud-site-guard.e2e.ts": {
+          "content_hash": "078a2f675a1bab8cb61e3dd03dd045b172c1b86c3e3984cbee0b32c52971f2c9"
+        },
+        "tests/github-lines.e2e.ts": {
+          "content_hash": "2093334750ea8cd270aa9e86cfdd5e31b230f4f7e55b84f696831672b8d35ea4"
+        },
+        "tests/github-static.e2e.ts": {
+          "content_hash": "5cc1eb5748947d4bb3780b91411c0f85318501881737b8b5b262b3245a178998"
+        },
+        "tests/host-search-routing.e2e.ts": {
+          "content_hash": "d86930a3e62d2ed3b8e2c66b81ed0f7cb54cf0a69388ac80847e91dfdf3f796b"
+        },
+        "tests/web-guidance.e2e.ts": {
+          "content_hash": "2e113f6fc2ce0822c1d5955a51a7afd0fde55ba5f8665182385143adcd65c703"
+        },
+        "tests/x-session.e2e.ts": {
+          "content_hash": "9edb3585865920e1f4dbac161c51b00b420188b31d9cbd81983635867f577fa1"
+        },
+        "tests/x-settings.e2e.ts": {
+          "content_hash": "ab793c237e9b46d5fd7767c9397d1dcb6f146619fdd6b918ef19f37a5cd76616"
+        },
+        "tests/x-site.e2e.ts": {
+          "content_hash": "222309d22a0045703e5e7c26123cd24da1702d08bce4385469a202d92264349c"
+        },
+        "tests/x-stream.e2e.ts": {
+          "content_hash": "8816ad313852de060c7b59cbb5b212eebe3739cc1bd1a23f629817793b79c38e"
+        }
+      }
+    },
     "invariant.portable_maintenance_evidence": {
       "verifier_files": {
         "tests/continuity.e2e.ts": {
@@ -156,6 +197,22 @@
       "verifier_files": {
         "tests/settings.e2e.ts": {
           "content_hash": "2f0263923ddc0f33903768aaf671707fa28b0fd985742aa402f4c1aeb8ddc604"
+        }
+      }
+    },
+    "invariant.shared_retry_deadline": {
+      "verifier_files": {
+        "scripts/check-cooldown.ts": {
+          "content_hash": "89dc5e5ee5d29c58e3dfc04fe9429ed4f573ae5ce70b64e4e5ee12d7283768e4"
+        },
+        "scripts/tla/cooldown.tla.ts": {
+          "content_hash": "0d1a27e51656f2be329bc4aa37596ab980b667cf205dd477130744f11cbe4a56"
+        },
+        "tests/shared-cooldown.e2e.ts": {
+          "content_hash": "deb6c60d6a632244051a59b45bbc4b12b18809c36476f8efd7a7ece79697b924"
+        },
+        "tests/support/cooldown-worker.ts": {
+          "content_hash": "b2649136653f051953bff102b0f7ce832c9bacaf77e0e713454c19e2ccff089c"
         }
       }
     },
@@ -268,7 +325,7 @@
         },
         "src::settings::DEFAULT_SETTINGS": {
           "file": "src/settings.ts",
-          "signature_hash": "58bd749ab41c4e27ba2379ae149403cb5698a46b94ccac83146dc7a28bb59388"
+          "signature_hash": "b099579de7989468b3dd19f541ef2bb04b3bd5073b8a445c6849fa0f68b45472"
         }
       }
     },

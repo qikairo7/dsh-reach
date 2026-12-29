@@ -68,6 +68,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   searchMode: 'auto',
   fetchMode: 'fast',
   intentRouting: true,
+  fxEmbedEnabled: false,
+  xSessionEnabled: false,
   languageRouting: true,
   fetchViaHostProxy: false,
   qualityMaxEngines: 4,
@@ -189,6 +191,8 @@ const BASE_SETTINGS_SPEC = [
   { key: 'fastMaxFallbacks', path: 'fastMaxFallbacks', kind: 'number', coerce: 'non-negative-integer', min: 0, max: 5, step: 1 },
   { key: 'cleanExtractProviders', path: 'cleanExtractProviders', kind: 'order' },
   { key: 'intentRouting', path: 'intentRouting', kind: 'boolean' },
+  { key: 'fxEmbedEnabled', path: 'fxEmbedEnabled', kind: 'boolean' },
+  { key: 'xSessionEnabled', path: 'xSessionEnabled', kind: 'boolean' },
   {
     key: 'languageRouting',
     path: 'languageRouting',

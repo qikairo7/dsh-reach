@@ -5,7 +5,7 @@ import ael.ref
 ael.Component("host_entry") {
     title = "Host entry"
     statement = "Builds the provider registry and registers search and fetch with the host."
-    preserves = [ref.invariant("gate_survives_provider_outage")]
+    preserves = [ref.invariant("gate_survives_provider_outage"), ref.invariant("native_site_routing")]
     uses = [ref.component("core_runtime"), ref.component("providers")]
 }
 
@@ -26,6 +26,9 @@ ael.Component("core_runtime") {
         ref.invariant("unofficial_endpoints_never_receive_keys")
         ref.invariant("cloud_fetch_private_isolation")
         ref.invariant("turn_isolation")
+        ref.invariant("native_search_rank")
+        ref.invariant("native_site_routing")
+        ref.invariant("shared_retry_deadline")
     ]
 }
 
@@ -69,7 +72,7 @@ impl.Bind(ref.component("cloud_fetch_guard")) {
 ael.Component("providers") {
     title = "Provider adapters"
     statement = "Implements search and fetch provider adapters that never send credentials to non-official endpoints."
-    preserves = [ref.invariant("unofficial_endpoints_never_receive_keys")]
+    preserves = [ref.invariant("unofficial_endpoints_never_receive_keys"), ref.invariant("native_site_routing")]
     uses = [ref.component("core_runtime")]
 }
 

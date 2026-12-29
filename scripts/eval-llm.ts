@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { generateText, jsonSchema, stepCountIs, tool } from 'ai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 
+const REQUEST_TIMEOUT_MS = 60_000;
+
 export interface Scenario {
   readonly id: string;
   readonly title: string;
@@ -127,11 +129,11 @@ export const SCENARIOS: readonly Scenario[] = [
 ];
 
 export function redactSecrets(text: string, secrets: readonly string[]): string {
-  let out = text;
+  let out = text.replace(/https?:\/\/[^\s"')]+/gu, '<endpoint>');
   for (const secret of secrets) {
     if (secret.length > 0) out = out.split(secret).join('<redacted>');
   }
-  return out.replace(/https?:\/\/[^\s"')]+/gu, '<endpoint>');
+  return out;
 }
 
 function parsedUrl(value: unknown): URL | undefined {
@@ -162,7 +164,13 @@ function isHttpsUrl(value: unknown): boolean {
 
 function isNodeFsDocUrl(value: unknown): boolean {
   const parsed = parsedUrl(value);
-  return parsed?.protocol === 'https:' && parsed.host === 'nodejs.org' && parsed.pathname === '/api/fs.html';
+  return (
+    parsed?.protocol === 'https:' &&
+    parsed.host === 'nodejs.org' &&
+    parsed.pathname === '/api/fs.html' &&
+    parsed.hash === '#fspromisesreadfilepath-options' &&
+    !parsed.search
+  );
 }
 
 export function toolSetOk(expectedTools: readonly string[], calls: readonly ToolCallRecord[]): boolean {
@@ -235,6 +243,7 @@ function buildTools(calls: ToolCallRecord[]) {
 async function runScenario(
   model: ReturnType<ReturnType<typeof createOpenAICompatible>['chatModel']>,
   scenario: Scenario,
+  secrets: readonly string[],
 ): Promise<ScenarioResult> {
   const calls: ToolCallRecord[] = [];
   const startedAt = Date.now();
@@ -242,13 +251,14 @@ async function runScenario(
     const result = await generateText({
       model,
       system:
-        'You are a helpful assistant with access to web_search and web_fetch. Use tools only when the user needs current web information or asks to read a URL. Base your answer on tool results.',
+        'You are a helpful assistant with access to web_search and web_fetch. Use tools only when the user needs current web information or asks to read a URL. For a supplied URL, preserve its fragment and read it directly. If that page lacks the requested detail, state the limitation and do not search for substitutes unless asked. Base your answer on tool results.',
       prompt: scenario.prompt,
       tools: buildTools(calls),
       stopWhen: stepCountIs(6),
       prepareStep: ({ stepNumber }) => (stepNumber >= 4 ? { toolChoice: 'none' } : {}),
       maxOutputTokens: 1000,
       temperature: 0,
+      abortSignal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     const names = calls.map((c) => c.toolName);
     const setOk = toolSetOk(scenario.expectedTools, calls);
@@ -265,7 +275,7 @@ async function runScenario(
       detail: argsOk && answerOk ? 'ok' : `toolSetOk=${setOk} argsOk=${argsOk} answerOk=${answerOk}`,
     };
   } catch (error) {
-    const detail = redactSecrets(error instanceof Error ? error.message : String(error), [process.env.EVAL_LLM_API_KEY?.trim() ?? '']);
+    const detail = redactSecrets(error instanceof Error ? error.message : String(error), secrets);
     console.error(`eval-llm scenario ${scenario.id}: ${detail}`);
     return {
       id: scenario.id,
@@ -292,9 +302,10 @@ async function main(): Promise<void> {
 
   const provider = createOpenAICompatible({ name: 'configured-evaluation-endpoint', baseURL, apiKey });
   const model = provider.chatModel(modelId);
+  const secrets = [apiKey, baseURL, modelId];
   const results: ScenarioResult[] = [];
   for (const scenario of SCENARIOS) {
-    const r = await runScenario(model, scenario);
+    const r = await runScenario(model, scenario, secrets);
     results.push(r);
     console.log(`${r.passed ? 'PASS' : 'FAIL'} ${r.id} (${r.durationMs}ms) tools=[${r.toolsCalled.join(',')}] ${r.detail}`);
   }
@@ -326,7 +337,7 @@ async function main(): Promise<void> {
     '| --- | --- | --- | --- | --- | --- | --- |',
     ...results.map(
       (r) =>
-        `| ${redactSecrets(r.title, [apiKey])} | ${r.passed ? 'PASS' : 'FAIL'} | ${r.toolsCalled.join(', ') || '(none)'} | ${r.argsOk ? 'yes' : 'no'} | ${r.answerOk ? 'yes' : 'no'} | ${r.durationMs} | ${redactSecrets(r.detail, [apiKey])} |`,
+        `| ${redactSecrets(r.title, secrets)} | ${r.passed ? 'PASS' : 'FAIL'} | ${r.toolsCalled.join(', ') || '(none)'} | ${r.argsOk ? 'yes' : 'no'} | ${r.answerOk ? 'yes' : 'no'} | ${r.durationMs} | ${redactSecrets(r.detail, secrets)} |`,
     ),
     '',
     '说明：工具返回的是本地固定模拟正文（不含外部网络抓取），联网场景要求回复包含工具事实 BlueRiver；纯数学场景校验答案 323；同时检查真实 DSH `web_search` / `web_fetch` schema 下的工具选择与参数生成。',
