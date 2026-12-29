@@ -25,14 +25,14 @@ const runner = `
     const path=args[args.indexOf('--output')+1];
     mkdirSync(path,{recursive:true});
     writeFileSync('selection.json',JSON.stringify(args));
-    writeFileSync(path+'/report.json',JSON.stringify({ run: { summary: {selected:pairs.length, passed:pairs.length} } }));
+    writeFileSync(path+'/report.json',JSON.stringify({ run: { results:(process.env.DROP_RESULT==='1'?pairs.slice(1):pairs).map(pair=>({...pair,selected:true,status:'passed'})), summary: {selected:pairs.length, passed:pairs.length} } }));
   }
 `;
 
 function selection(
   count: number,
   filters: string[],
-  options: { decision?: boolean; keyOnly?: boolean; manyFiles?: boolean; long?: boolean } = {},
+  options: { decision?: boolean; keyOnly?: boolean; drop?: boolean; manyFiles?: boolean; long?: boolean } = {},
 ) {
   const cwd = mkdtempSync(join(tmpdir(), 'reach-selection-'));
   try {
@@ -64,6 +64,7 @@ function selection(
         encoding: 'utf8',
         env: {
           ...process.env,
+          DROP_RESULT: options.drop ? '1' : '0',
           DSH_JEV_REPLAY: options.decision ? '1' : '0',
           TYPESAFE_AI_API_KEY: options.decision || options.keyOnly ? 'fixture' : '',
         },
@@ -97,6 +98,18 @@ test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 
         expect(pattern.test(pair.titlePath.join(' ') + ' extra')).toBe(false);
       }
     }
+  });
+  test('增量标题超长时保留精确的基线并核对每项执行结果', () => {
+    const base = 'a'.repeat(40);
+    const { args, status, error } = selection(42, ['--changed-since', base], { long: true });
+    expect(status, error).toBe(0);
+    if (process.platform === 'win32') {
+      expect(args[args.indexOf('--changed-since') + 1]).toBe(base);
+      expect(args.includes('--grep')).toBe(false);
+      const missing = selection(42, ['--changed-since', base], { long: true, drop: true });
+      expect(missing.status).toBe(1);
+      expect(missing.error).toContain('differs from preflight');
+    } else expect(args).toContain('--grep');
   });
   test('仅有 Jev 凭据且未显式启用回放时保持确定性文件选择', () => {
     const { args, status, error } = selection(2, [], { keyOnly: true });
