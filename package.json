@@ -1,6 +1,6 @@
 {
   "name": "@qikairo7/dsh-reach",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Multi-provider web search and fetch for DeepSeek Harness: keep web_search and web_fetch, with key rotation, failover, and safe egress.",
   "keywords": [
     "deepseek-harness",
