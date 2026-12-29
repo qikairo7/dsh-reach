@@ -81,6 +81,12 @@ function redactLocalPaths(text: string) {
 }
 
 export async function dismissDialogs(screen: Screen) {
+  const mode =
+    process.env.DSH_E2E_PRESET === 'ptc'
+      ? screen.getByText(/^(?:PTC 模式|PTC [Mm]ode)$/u)
+      : screen.getByRole('button', {
+          name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
+        });
   let quiet = 0;
   for (let attempt = 0; attempt < 150; attempt += 1) {
     const preview = screen.getByRole('dialog', { name: /^(预览版说明|Preview notes|Preview Notice)$/u });
@@ -109,16 +115,12 @@ export async function dismissDialogs(screen: Screen) {
       await settle(200);
       continue;
     }
-    const ready = await screen
-      .getByRole('button', {
-        name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
-      })
-      .first()
-      .isVisible();
+    const ready = await mode.first().isVisible();
     quiet = ready ? quiet + 1 : 0;
     if (quiet >= 2) return;
     await settle(200);
   }
+  throw new Error('DSH 会话模式未就绪');
 }
 
 export async function openDsh(app: { open(path?: string): Promise<void> }, screen: Screen, session: DshSession) {
