@@ -58,7 +58,10 @@ export function siteSearch(request: WebSearchRequest, settings: SiteSettings, re
       throw webError('X search requires one public site query.', 'WEB_BLOCKED_URL');
     const from = dateBoundary(syntax.after);
     const to = dateBoundary(syntax.before, { endOfPeriod: true });
-    const until = to ? new Date(Date.parse(to) + 86400000).toISOString().slice(0, 10) : undefined;
+    const untilTime = to === undefined ? undefined : Date.parse(to) + 86400000;
+    if (untilTime !== undefined && new Date(untilTime).getUTCFullYear() > 9999)
+      throw webError('X search before date exceeds the supported range.', 'WEB_INVALID_URL');
+    const until = untilTime === undefined ? undefined : new Date(untilTime).toISOString().slice(0, 10);
     const query = [term, from && 'since:' + from, until && 'until:' + until].filter(Boolean).join(' ');
     const result = await searchSession(query, clampCount(request.maxResults, 10, 20), await resolve('DSH_REACH_X_COOKIE'), active);
     const sources = result.sources.map((source) => ({ ...source, snippet: source.snippet?.slice(0, settings.maxSnippetChars) }));

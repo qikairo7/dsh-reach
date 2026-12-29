@@ -4,7 +4,7 @@ import ael.ref
 
 ael.Invariant("native_site_routing") {
     title = "Native site routing and X session isolation"
-    statement = "Guidance follows visible native auto tools. Explicit X session requests bypass shared public reuse and third-party fallback. Public FxEmbed reads send a post identifier without login credentials. Exact GitHub source lines require a matching file and a complete range. Explicit X or GitHub site filters exclude Zhihu."
+    statement = "Guidance follows visible native auto tools. Explicit X session requests bypass shared public reuse and third-party fallback. Only the requested X document receives session credentials. Parsing is offline and an article must match the requested post ID. Public FxEmbed reads send a post identifier without login credentials. Exact GitHub source lines require a matching file and a complete range. Explicit X or GitHub site filters exclude Zhihu."
     category = "consistency"
     scope = [ref.component("host_entry"), ref.component("providers"), ref.component("core_runtime")]
 }
@@ -16,6 +16,8 @@ impl.Bind(ref.invariant("native_site_routing")) {
         impl.file("tests/cloud-site-guard.e2e.ts", purpose = "Checks explicit cloud selection, rejection before dispatch and unusable page responses.")
         impl.file("tests/x-site.e2e.ts", purpose = "Checks public post identity, disabled paths and failure isolation.")
         impl.file("tests/x-session.e2e.ts", purpose = "Runs sandboxed Chromium with synthetic credentials and intercepted requests.")
+        impl.file("tests/x-stream.e2e.ts", purpose = "Checks embedded timeline and article identity with isolated credentials.")
+        impl.file("tests/x-settings.e2e.ts", purpose = "Checks both X controls and persistence in an isolated DSH host.")
         impl.file("tests/github-lines.e2e.ts", purpose = "Checks line selection and incomplete source rejection.")
     ]
     unverified = [

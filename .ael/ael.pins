@@ -90,8 +90,14 @@
         "tests/x-session.e2e.ts": {
           "content_hash": "cf78dd4af1704b13e4df6457314edc5c2b4acd970ab6d50e7170cc15ede237ce"
         },
+        "tests/x-settings.e2e.ts": {
+          "content_hash": "ab793c237e9b46d5fd7767c9397d1dcb6f146619fdd6b918ef19f37a5cd76616"
+        },
         "tests/x-site.e2e.ts": {
           "content_hash": "900ff6202a902db27e859b87cac12edd9311349aab7a378b8fde2ec900ffcd26"
+        },
+        "tests/x-stream.e2e.ts": {
+          "content_hash": "19b1ebed71540a850c4e8626ec32f9b085374538f15714060684d7ce19ef8bb0"
         }
       }
     },

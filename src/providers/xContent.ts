@@ -65,11 +65,11 @@ function renderArticle(article: Fields) {
     entries.set(String(entry.key), renderEntity(entry.value, media));
   }
   const sections: string[] = [];
-  const emitted = new Set<string>();
   let ordinal = 0;
   for (const block of rows(blocks)) {
     const value = text(block.text);
     const links: string[] = [];
+    const emitted = new Set<string>();
     for (const range of rows(block.entityRanges)) {
       if (typeof range.key !== 'string' && typeof range.key !== 'number') continue;
       const key = String(range.key);
