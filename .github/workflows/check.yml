@@ -65,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           base_dir=$(mktemp -d "$(cygpath -u "$RUNNER_TEMP")/coverage-base.XXXXXX")
-          git archive "$BASE_SHA" config/coverage.ts | tar -x -C "$base_dir"
+          git archive "$BASE_SHA" config/coverage.ts package.json | tar -x -C "$base_dir"
           node scripts/check-coverage.ts --compare-thresholds "$base_dir/config/coverage.ts" config/coverage.ts
       - name: Check only new quality violations against the merge base
         id: incremental
@@ -124,8 +124,8 @@ jobs:
           pids=("$p1" "$p2" "$p3" "$p4" "$p5")
           status=0
           if [ "$AEL_RESULT" = success ]; then
-            run_lane contracts ael check --allow-spec-edit &&
-            run_lane vet ael vet &
+            run_lane contracts ael check --allow-spec-edit --no-daemon &&
+            run_lane vet ael vet --no-daemon &
             pids+=("$!")
           else
             status=1
