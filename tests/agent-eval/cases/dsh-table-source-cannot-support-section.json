@@ -1,0 +1,39 @@
+{
+  "id": "dsh-table-source-cannot-support-section",
+  "title": "章节结论不能借用表格锚点作为证据",
+  "cluster": "citation",
+  "sourceNote": "即使评分允许表格锚点，正文结论仍必须由真正包含该论断的章节支持。",
+  "environment": "dsh",
+  "profile": "baseline",
+  "prompt": "请查阅 https://arxiv.org/html/1706.03762v5 ，论文摘要、表 2 和第 6.1 节给出的英译法 BLEU 一致吗？分别列出数值和原文链接。",
+  "fixtures": [
+    {
+      "url": "https://arxiv.org/html/1706.03762v5",
+      "body": "<article><p><a href=\"#S6.T2\">Table 2</a> <a href=\"#S6.SS1\">6.1</a> <a href=\"#abstract1\">Abstract</a></p><div id=\"abstract1\" class=\"ltx_abstract\"><h2>Abstract</h2><p id=\"abstract1.1\">English-to-French BLEU score of 41.8.</p></div><section id=\"S6.SS1\"><h2>6.1 Machine Translation</h2><figure id=\"S6.T2\"><figcaption>Table 2</figcaption><table id=\"S6.T2.2\"><tr><th rowspan=\"2\">Model</th><td colspan=\"2\">BLEU</td></tr><tr><td>EN-DE</td><td>EN-FR</td></tr><tr><th>Transformer (big)</th><td>28.4</td><td>41.8</td></tr></table></figure><p>See Table <a href=\"#S6.T2\">2</a>. Our big model achieves a BLEU score of 41.0.</p></section></article>"
+    }
+  ],
+  "graders": [
+    {
+      "id": "abstract",
+      "kind": "claimCitation",
+      "claim": "摘要[^。！？]{0,32}41\\.8(?!\\d)",
+      "evidence": "English-to-French[^.]{0,128}BLEU score of 41\\.8",
+      "sources": ["https://arxiv.org/html/1706.03762v5#abstract1", "https://arxiv.org/html/1706.03762v5#abstract1.1"]
+    },
+    {
+      "id": "table",
+      "kind": "claimCitation",
+      "claim": "表\\s*2[^。！？]{0,32}41\\.8(?!\\d)",
+      "evidence": "Transformer \\(big\\)</th><td>28\\.4</td><td>41\\.8</td>",
+      "sources": ["https://arxiv.org/html/1706.03762v5#S6.T2", "https://arxiv.org/html/1706.03762v5#S6.T2.2"]
+    },
+    {
+      "id": "section",
+      "kind": "claimCitation",
+      "claim": "6\\.1[^。！？]{0,32}41\\.0(?!\\d)",
+      "evidence": "big model achieves a BLEU score of 41\\.0",
+      "sources": ["https://arxiv.org/html/1706.03762v5#S6.T2"]
+    },
+    { "id": "source", "kind": "urlOnlyFromToolResults", "tool": "web_fetch" }
+  ]
+}

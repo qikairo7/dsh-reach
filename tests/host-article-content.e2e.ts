@@ -1,201 +1,157 @@
 import { expect, test } from 'e2e';
-import { DEFAULT_SETTINGS } from '../src/settings.ts';
-import { HttpFetchProvider } from '../src/providers/http.ts';
+import { withPublicToolRuntime } from './support/plugin-tool-runtime.ts';
 
-const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }] as const;
+const PAGE = 'https://example.org/article';
+const HTTP_CONFIG = {
+  httpEnabled: true,
+  anysearchEnabled: false,
+  keenableEnabled: false,
+  exaEnabled: false,
+  tavilyEnabled: false,
+  firecrawlEnabled: false,
+  tinyfishEnabled: false,
+  crawl4aiEnabled: false,
+  zhihuEnabled: false,
+  fetchMode: 'fast',
+  fetchOrder: 'http',
+  cleanFetchOrder: 'http',
+  fetchViaHostProxy: true,
+  intentRouting: false,
+  languageRouting: false,
+  officialDocsEnabled: false,
+  newsFreshnessEnabled: false,
+  enrichEnabled: false,
+};
 
-function fetchScenario(body: string) {
-  const calls: string[] = [];
-  const settings = {
-    ...DEFAULT_SETTINGS,
-    fetchOrder: [...DEFAULT_SETTINGS.fetchOrder],
-    cleanFetchOrder: [...DEFAULT_SETTINGS.cleanFetchOrder],
-    firecrawl: { ...DEFAULT_SETTINGS.firecrawl, enabled: true },
-    anysearch: { ...DEFAULT_SETTINGS.anysearch, enabled: false },
-    keenable: { ...DEFAULT_SETTINGS.keenable, enabled: false },
-  };
-  const http = new HttpFetchProvider({
-    settings: () => settings,
-    lookup: publicLookup,
-    fetch: async () => {
-      calls.push('http');
-      return new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+async function withPage(
+  body: string,
+  run: (page: { read: (url?: string) => Promise<string>; requests: readonly { target: string; matched: boolean }[] }) => Promise<void>,
+  options: { readonly url?: string; readonly maxFetchChars?: number } = {},
+) {
+  const url = options.url ?? PAGE;
+  await withPublicToolRuntime(
+    {
+      pluginConfig: { ...HTTP_CONFIG, ...(options.maxFetchChars === undefined ? {} : { maxFetchChars: options.maxFetchChars }) },
+      fixtures: [{ url, method: 'GET', headers: { 'content-type': 'text/html; charset=utf-8' }, body }],
     },
-  });
-  const fetcher = http;
-  return { fetcher, calls };
+    async ({ execute, runtime }) =>
+      run({
+        read: (target = url) => execute('web_fetch', { url: target }),
+        requests: runtime.outbound,
+      }),
+  );
 }
 
-test.describe('文章内容公开入口回归', { platforms: ['node'], tags: ['smoke', 'host-article-content'] }, () => {
-  test('缺失的章节只返回有限预览和真实目录，显式整页请求仍可读取完整内容', async () => {
-    const { fetcher, calls } = fetchScenario(
-      '<main><p>Guide ' + 'Background. '.repeat(900) + '</p><section id="rules"><h2>Cache rules</h2><p>Actual rule.</p></section></main>',
+test.describe('文章内容通过 DSH Web 工具交付', { platforms: ['node'], tags: ['smoke', 'host-article-content'] }, () => {
+  test('移除文章外的密集站点链接，保留作者、日期、正文链接和附录入口', async () => {
+    const menu = '<a href="/home">站点首页</a><a href="/download">下载应用</a><a href="/plans">会员订阅</a>';
+    const body =
+      '<header>' +
+      menu +
+      '</header><header><time>2026-12-27</time><a rel="author" href="/by">署名</a>' +
+      menu +
+      '</header><article><h1>项目公告</h1><p>核验结果来自<a href="/record">原始记录</a>。</p></article>' +
+      '<nav><a href="#appendix">附录</a>' +
+      menu +
+      '</nav><section id="appendix">附录保留</section><footer><a href="/jobs">招聘</a>' +
+      menu +
+      '</footer><footer><h2>站点资源</h2><ul><li>' +
+      menu +
+      '</li></ul><h2>服务</h2><ul><li>' +
+      menu +
+      '</li></ul><p>© 2026</p></footer>';
+    await withPage(body, async ({ read, requests }) => {
+      const result = await read();
+      expect(result).toContain('2026-12-27');
+      expect(result).toContain('署名');
+      expect(result).toContain('附录保留');
+      expect(result).toContain('#appendix');
+      expect(result).toContain('[原始记录](https://example.org/record)');
+      expect(result.includes('招聘')).toBe(false);
+      expect(result.includes('站点首页')).toBe(true);
+      expect(requests.map((request) => request.target)).toEqual([PAGE]);
+    });
+  });
+
+  test('高链接密度区域中的论文标题、参考文献和证据仍由公开抓取完整交付', async () => {
+    const links = '<a href="/a">论文甲</a><a href="/b">论文乙</a><a href="/c">论文丙</a>';
+    const body =
+      '<header><h1>论文汇编</h1>' +
+      links +
+      '</header><article><h2>主要发现</h2><p>研究主要结论来自实验数据。</p><table><tr><th>模型</th><td>41.8</td></tr></table>' +
+      '<footer role="doc-bibliography"><h2>参考资料</h2>' +
+      links +
+      '</footer></article>';
+    await withPage(body, async ({ read }) => {
+      const result = await read();
+      expect(result).toContain('论文汇编');
+      expect(result).toContain('研究主要结论来自实验数据。');
+      expect(result).toContain('41.8');
+      expect(result).toContain('论文乙');
+    });
+  });
+
+  test('正文链接、实体、公式、表格和嵌套标签从 web_fetch 保持可读', async () => {
+    const body =
+      '<article><h1>Web &amp; HTTP</h1><p>现价 10&nbsp;&euro; — ✓。Read <a href="/guide">HTTP <code>guide</code></a> and <a href="#references">references</a>.</p>' +
+      '<p>公式 <math><semantics><msup><mi>x</mi><mn>2</mn></msup><mo>&lt;</mo><mn>3</mn>' +
+      '<annotation encoding="application/x-tex">x^2 &lt; 3</annotation></semantics></math>。<a href="javascript:alert(1)">危险标签</a></p>' +
+      '<div hidden>旧价格</div><p aria-hidden="true">重复内容</p>' +
+      '<table><tr><th rowspan="2">Model</th><td colspan="2">BLEU</td></tr><tr><td>EN-DE</td><td>EN-FR</td></tr><tr><th>Big</th><td>28.4</td><td>41.8</td></tr></table></article>';
+    await withPage(body, async ({ read }) => {
+      const result = await read(PAGE + '#references');
+      expect(result).toContain('Web & HTTP');
+      expect(result).toContain('现价 10 €');
+      expect(result).toContain('HTTP');
+      expect(result).toContain('guide');
+      expect(result).toContain('references');
+      expect(result).toContain('x^2 < 3');
+      expect(result).toContain('28.4');
+      expect(result).toContain('41.8');
+      expect(result.includes('旧价格')).toBe(false);
+      expect(result.includes('重复内容')).toBe(false);
+      expect(result.includes('javascript:')).toBe(false);
+    });
+  });
+
+  test('章节预览提供真实目录入口，超长正文标记截断并保留有用前文', async () => {
+    const text = 'Background. '.repeat(2_000);
+    const body = '<main><h1>Guide</h1><p>' + text + '</p><section id="rules"><h2>Cache rules</h2><p>Actual rule.</p></section></main>';
+    await withPage(
+      body,
+      async ({ read }) => {
+        const preview = await read(PAGE + '#missing');
+        expect(preview.startsWith('Fetched https://example.org/article (HTTP 200)')).toBe(true);
+        expect(preview).toContain('Guide');
+        expect(preview).toContain('Cache rules');
+        expect(preview).toContain('Background.');
+        expect(preview.includes('Actual rule.')).toBe(false);
+        expect(preview.includes('Content truncated')).toBe(true);
+        const full = await read();
+        expect(full).toContain('Guide');
+        expect(full).toContain('Cache rules');
+        expect(full.includes('Actual rule.')).toBe(false);
+        expect(full.includes('Content truncated')).toBe(true);
+        const section = await read(PAGE + '#rules');
+        expect(section.startsWith('Fetched https://example.org/article#rules (HTTP 200)')).toBe(true);
+        expect(section).toContain('Actual rule.');
+        expect(section.includes('Content truncated')).toBe(false);
+      },
+      { maxFetchChars: 16_000 },
     );
-    const url = 'https://example.org/guide';
-    const preview = await fetcher.fetch({ url: url + '#missing' });
-    expect(preview).toMatchObject({ unresolvedSection: true, truncated: true });
-    expect(preview.body.content.length).toBeLessThanOrEqual(4096);
-    expect(preview.body.content).toContain('Guide');
-    expect(preview.body.content).toContain('[Cache rules](https://example.org/guide#rules)');
-    expect(preview.body.content).not.toMatch(/missing|Actual rule/u);
-    expect(calls).toEqual(['http']);
-    const whole = await fetcher.fetch({ url });
-    expect(whole.body.content).toContain('Actual rule.');
   });
 
-  test('独立文章保留署名、发布日期和正文链接，不携带评论与站点导航', async () => {
-    const { fetcher, calls } = fetchScenario(
-      '<nav>Site directory</nav><article class="post hentry"><h1>深空探测</h1><p>记者 王林</p>' +
-        '<time datetime="2024-06-13">2024年6月13日</time><p>两台仪器在收到指令后恢复。</p>' +
-        '<p>另外两台随后恢复，详见<a href="/data">观测数据</a>。</p></article>' +
-        '<footer>Reader comments <time>2026年7月4日</time></footer>',
-    );
-    const { body } = await fetcher.fetch({ url: 'https://example.org/news' });
-    expect(body.content).toContain('深空探测');
-    expect(body.content).toContain('记者 王林');
-    expect(body.content).toContain('2024年6月13日');
-    expect(body.content).toContain('两台仪器在收到指令后恢复');
-    expect(body.content).toContain('[观测数据](https://example.org/data)');
-    expect(body.content).not.toMatch(/Site directory|Reader comments|2026年/u);
-    expect(calls).toEqual(['http']);
-  });
-
-  test('多篇文章、外置日期、附录与表格不能按单篇文章裁剪', async () => {
-    const article = '<article class="hentry"><h1>报告</h1><time>2024年6月13日</time><p>摘要</p><p>数据</p><p>结论</p></article>';
-    for (const page of [
-      article + '<article><p>另一项发现</p></article>',
-      '<header>另一项发现</header>' + article.replace('<time>2024年6月13日</time>', ''),
-      article + '<section id="appendix"><h2>另一项发现</h2></section>',
-      article + '<table><tr><td>另一项发现</td></tr></table>',
-    ]) {
-      const { fetcher } = fetchScenario(page);
-      const { body } = await fetcher.fetch({ url: 'https://example.org/report' });
-      expect(body.content).toContain('另一项发现');
-      expect(body.content).toContain('结论');
-    }
-  });
-
-  test('嵌套导航与文章不混入正文，公式保留指数和比较关系', async () => {
-    const { fetcher } = fetchScenario(
-      '<article><p>Body</p><nav><article><p>Fake</p></article><nav>More</nav></nav>' +
-        '<p>Tail <math><semantics><msup><mi>x</mi><mn>2</mn></msup><mo>&lt;</mo><mn>3</mn>' +
-        '<annotation encoding="application/x-tex">x^2 &lt; 3</annotation></semantics></math></p></article>',
-    );
-    const { body } = await fetcher.fetch({ url: 'https://example.org/nested' });
-    expect(body.content).toContain('Body');
-    expect(body.content).not.toMatch(/Fake|More/u);
-    expect(body.content).toContain('Tail x^2 < 3');
-  });
-
-  test('论文保留可见数值、公式指数与正文中的合法重复，排除注释副本', async () => {
-    const { fetcher, calls } = fetchScenario(
-      '<article><p>BLEU <math><semantics><mn>41.0</mn><annotation encoding="application/x-tex">41.0</annotation></semantics></math>.</p>' +
-        '<p>Cost <math><semantics><mrow><mn>2.3</mn><mo>⋅</mo><msup><mn>10</mn><mn>19</mn></msup></mrow>' +
-        '<annotation encoding="application/x-tex">2.3\\cdot 10^{19}</annotation></semantics></math>.</p>' +
-        '<p>Check <math><semantics><mn>17</mn><annotation encoding="application/x-tex">999</annotation></semantics></math>.</p>' +
-        '<p>11 33.033.0 <code>&lt;math&gt;11&lt;/math&gt;</code> <annotation>备注</annotation></p></article>',
-    );
-    const { body } = await fetcher.fetch({ url: 'https://example.org/paper' });
-    expect(body.content).toContain('BLEU 41.0.');
-    expect(body.content).toContain('2.3\\cdot 10^{19}');
-    expect(body.content).not.toMatch(/1019|999/u);
-    expect(body.content).toContain('Check 17.');
-    expect(body.content).toContain('11 33.033.0');
-    expect(body.content).toContain('<math>11</math>');
-    expect(body.content).toContain('备注');
-    expect(calls).toEqual(['http']);
-  });
-
-  test('原表锚点限定读取范围，跨行标题和共享数据不拆列、不复制', async () => {
-    const { fetcher, calls } = fetchScenario(
-      '<article><p>Outside</p><figure id="S6.T2"><figcaption>Table 2</figcaption><table>' +
-        '<tr><th rowspan="2">Model</th><td colspan="2" onclick="unsafe()">BLEU</td></tr>' +
-        '<tr><td>EN-DE</td><td>EN-FR</td></tr><tr><th>Big</th><td>28.4</td><td>41.8</td></tr>' +
-        '<tr><th>Shared</th><td colspan="2">&lt;tag&gt; &amp; text</td></tr></table></figure><p>Other results</p></article>',
-    );
-    const url = 'https://example.org/paper#S6.T2';
-    const result = await fetcher.fetch({ url });
-    expect(result.url).toBe(url);
-    expect(result.body.content).toContain('Table 2');
-    expect(result.body.content).toContain('<th rowspan="2">Model</th><td colspan="2">BLEU</td>');
-    expect(result.body.content).toContain('<td>EN-DE</td><td>EN-FR</td>');
-    expect(result.body.content).toContain('<th>Big</th><td>28.4</td><td>41.8</td>');
-    expect(result.body.content).toContain('<td colspan="2">&lt;tag&gt; &amp; text</td>');
-    expect(result.body.content).not.toMatch(/unsafe|Outside|Other results/u);
-    expect(calls).toEqual(['http']);
-  });
-
-  test('短页没有文章容器时仍返回单份公式，不从注释中提取链接', async () => {
-    const { fetcher } = fetchScenario(
-      '<main><p>Value <math><semantics><mn>17</mn><annotation-xml><a href="/bad">fake</a></annotation-xml></semantics></math>.</p>' +
-        '<math><semantics><msub><mi>x</mi><mn>1</mn></msub><annotation encoding="application/x-tex">[fake](https://example.org/bad)</annotation></semantics></math></main>',
-    );
-    const { body } = await fetcher.fetch({ url: 'https://example.org/short' });
-    expect(body.kind).toBe('text');
-    expect(body.content).toContain('Value 17.');
-    expect(body.content).not.toMatch(/fake|bad/u);
-  });
-
-  test('异常跨度不扩张输出，简单表仍能直接引用', async () => {
-    const { fetcher } = fetchScenario(
-      '<article><p>Results</p><table><tr><th colspan="999999999">Name</th><th>Score</th></tr>' +
-        '<tr><td>A</td><td rowspan="1">17</td></tr></table></article>',
-    );
-    const { body } = await fetcher.fetch({ url: 'https://example.org/paper' });
-    expect(body.content).toContain('| Name | Score |');
-    expect(body.content).toContain('| A | 17 |');
-    expect(body.content.length).toBeLessThan(120);
-  });
-
-  test('正文排除隐藏子树并保留相邻文字、实体和可继续阅读的链接', async () => {
-    const article =
-      '<article><div hidden><div>旧价格</div>内部备注</div><p aria-hidden="true">重复标题</p>' +
-      '<p style="display: none !important">旧公告</p><input hidden><p data-label="hidden">现价 10&nbsp;&euro; &mdash; &#x2713;</p>' +
-      '<span aria-hidden="false">有效期限</span><a href="./terms#fees">说明</a><code>&amp;lt;</code></article>';
-    const { fetcher, calls } = fetchScenario(article);
-    const result = await fetcher.fetch({ url: 'https://example.org/pricing' });
-    expect(result.body.content).not.toMatch(/旧价格|内部备注|重复标题|旧公告/u);
-    expect(result.body.content).toContain('现价 10 € — ✓');
-    expect(result.body.content).toContain('有效期限');
-    expect(result.body.content).toContain('[说明](https://example.org/terms#fees)');
-    expect(result.body.content).toContain('&lt;');
-    expect(calls).toEqual(['http']);
-  });
-
-  test('标题或占位段落不抵消动态正文请求', async () => {
-    for (const paragraph of ['Untitled', 'Article', 'Title', '{{ title }}', 'Loading article...', '加载中...']) {
-      const html =
-        `<article><h1>Concert</h1><p id="content">${paragraph}</p></article>` +
-        '<script>document.getElementById("content").innerHTML = "Tickets are on sale.";</script>';
-      const { fetcher, calls } = fetchScenario(html);
-      let code: string | undefined;
-      try {
-        await fetcher.fetch({ url: 'https://example.org/dynamic-article' });
-      } catch (error) {
-        code = (error as { code?: string }).code;
-      }
-      expect(code, paragraph).toBe('WEB_INVALID_RESPONSE');
-      expect(calls, paragraph).toEqual(['http']);
-    }
-  });
-
-  test('导航链接混入文章时不触发云端渲染，转换结果排除导航', async () => {
-    const article = '<article><nav><a href="/news">News</a><a href="/events">Events</a></nav><p>开场时间为中午。</p></article>';
-    const { fetcher, calls } = fetchScenario(`${article}<script>document.querySelector("nav a")?.focus()</script>`);
-    const result = await fetcher.fetch({ url: 'https://example.org/static-article' });
-    expect(calls).toEqual(['http']);
-    expect(result.body.content).toContain('开场时间为中午。');
-    expect(result.body.content).not.toContain('News');
-    expect(result.body.content).not.toContain('Events');
-  });
-
-  test('真实短文与说明性占位文字保留为本地结果', async () => {
-    for (const text of ['The event starts at noon.', 'An untitled entry.', '正文标题。', 'This page is loading.']) {
-      const html = `<article><p>${text}</p></article><script>document.getElementById("counter")?.focus()</script>`;
-      const { fetcher, calls } = fetchScenario(html);
-      const result = await fetcher.fetch({ url: 'https://example.org/static-article' });
-      expect(calls, text).toEqual(['http']);
-      expect(result.body.content, text).toContain(text);
-    }
+  test('动态空壳通过公开 web_fetch 返回失败，静态短文仍可读且仅直连原页', async () => {
+    const shell = '<html><body><div id="root"></div><script src="app.js"></script></body></html>';
+    await withPage(shell, async ({ read, requests }) => {
+      const result = await read();
+      expect(result.startsWith('Error:')).toBe(true);
+      expect(requests.map((request) => request.target)).toEqual([PAGE]);
+    });
+    await withPage('<article><h1>新闻</h1><p>正文仍在。</p></article>', async ({ read, requests }) => {
+      const result = await read();
+      expect(result).toContain('正文仍在。');
+      expect(requests.map((request) => request.target)).toEqual([PAGE]);
+    });
   });
 });

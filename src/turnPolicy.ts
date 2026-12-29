@@ -13,3 +13,8 @@ export function reusableInTurn(age: number, ttl: number, cancelled: boolean): bo
 export function reuseMissing(status: number, age: number, ttl: number, cancelled: boolean): boolean {
   return (status === 404 || status === 410) && reusableInTurn(age, ttl, cancelled);
 }
+
+export function fetchCacheAccess(eligible: boolean, requestScoped: boolean): 'enabled' | 'bypass' | 'disabled' {
+  if (eligible) return 'enabled';
+  return requestScoped ? 'bypass' : 'disabled';
+}

@@ -32,6 +32,8 @@
 
 开发和完整验收使用 [`.node-version`](./.node-version) 指定的 Node.js 版本，与 CI 保持一致。通过 Corepack 使用 [`package.json`](./package.json) 中 `packageManager` 指定的 pnpm 版本。
 
+本地完整验收需要将 [AEL 0.3.0](https://github.com/0xff-ai/ael/releases/tag/v0.3.0) 加入 `PATH`。`pnpm check` 首先运行 `pnpm check:ael`。如果已有验证器的签名发生变化，请先核对 [绑定清单](./.ael/ael.pins)。新增场景优先写入独立的 E2E 文件。
+
 `engines.node` 描述用户运行插件的兼容范围。构建和 E2E 工具对 Node.js 的要求更高。升级工具时，先核对工具的版本要求，再同步检查本地开发版本和 CI。
 
 克隆并安装依赖：

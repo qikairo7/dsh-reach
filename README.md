@@ -106,6 +106,10 @@ dsh plugin --profile web update @qikairo7/dsh-reach@latest
 
 ## 许可与声明
 
+插件在本地使用从 Crawl4AI 移植的链接密度计算方法，帮助过滤文章外的站点菜单。此功能无需 API 密钥。修改说明和完整许可见[第三方声明](./.github/THIRD_PARTY_NOTICES.md)。
+
+This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).
+
 本项目自 MITNC-1.0 引入提交起的代码与文档采用 [MITNC-1.0](./LICENSE)（`MIT + NO CLAUDE`）许可，版权人为 qikairo7（2026）。它是源码可见许可，不是 OSI 定义的开源许可。除协议定义的 Excluded Party 外，使用者可以复制、修改、分发和商用本项目。独立使用者仍可为自己的非 Anthropic 目的使用自己选择的工具。
 
 此许可变更前已按 MIT 发布的版本（含 `v0.6.0` 及更早版本）继续按 MIT 授权。第三方代码与移植部分保留各自许可，详见 [第三方声明](./.github/THIRD_PARTY_NOTICES.md)。

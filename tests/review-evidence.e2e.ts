@@ -1,12 +1,27 @@
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { expect, test } from 'e2e';
-import { reviewEvidence } from '../scripts/pr-review/evidence.ts';
-import { expectThrows } from './support/assert-throws.ts';
 
 const MODULE_PATH = resolve(import.meta.dirname, '../scripts/pr-review/evidence.ts');
+
+interface EvidenceReport {
+  readonly mergeBase: string;
+  readonly lines: readonly string[];
+}
+
+function cliEvidence(cwd: string, base: string, head: string, allowed: readonly string[]) {
+  const result = spawnSync(process.execPath, [MODULE_PATH, base, head, JSON.stringify(allowed)], {
+    cwd,
+    encoding: 'utf8',
+    timeout: 30_000,
+    windowsHide: true,
+  });
+  const report = result.status === 0 ? (JSON.parse(result.stdout) as EvidenceReport) : undefined;
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr, report };
+}
 
 function git(cwd: string, ...args: string[]): string {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 20_000 });
@@ -125,22 +140,15 @@ function buildFixture(): Fixture {
   return { root, baseTip, fork, head };
 }
 
-function withCwd<T>(cwd: string, run: () => T): T {
-  const previous = process.cwd();
-  process.chdir(cwd);
-  try {
-    return run();
-  } finally {
-    process.chdir(previous);
-  }
-}
-
 test.describe('PR 只读静态安全与回归证据', { platforms: ['node'], tags: ['smoke'] }, () => {
   test('报告可核验 SHA、merge-base 差异、防护变化、调用方与测试线索且不泄露密钥字面量', () => {
     const fixture = buildFixture();
     try {
       const allowed = ['src/search.ts', 'src/caller.ts', 'src/security.ts', 'tests/search.e2e.ts', 'src/old.ts', 'src/new.ts'];
-      const result = withCwd(fixture.root, () => reviewEvidence(fixture.baseTip, fixture.head, allowed));
+      const cli = cliEvidence(fixture.root, fixture.baseTip, fixture.head, allowed);
+      assert.equal(cli.status, 0, cli.stderr);
+      if (cli.report === undefined) throw new Error('CLI 未返回证据报告');
+      const result = cli.report;
       const text = result.lines.join('\n');
       expect(result.mergeBase).toBe(fixture.fork);
       expect(text).toContain(fixture.baseTip);
@@ -168,7 +176,10 @@ test.describe('PR 只读静态安全与回归证据', { platforms: ['node'], tag
       expect(text).not.toContain('secret-input');
       expect(text).toMatch(/范围外|allowedPaths/u);
 
-      const onlyNew = withCwd(fixture.root, () => reviewEvidence(fixture.baseTip, fixture.head, ['src/new.ts']));
+      const onlyNewCli = cliEvidence(fixture.root, fixture.baseTip, fixture.head, ['src/new.ts']);
+      assert.equal(onlyNewCli.status, 0, onlyNewCli.stderr);
+      if (onlyNewCli.report === undefined) throw new Error('CLI 未返回仅新路径报告');
+      const onlyNew = onlyNewCli.report;
       expect(onlyNew.lines.join('\n')).toContain('merge-base 侧 src/old.ts 未授权');
       expect(text).not.toMatch(/\/\*/u);
     } finally {
@@ -179,18 +190,36 @@ test.describe('PR 只读静态安全与回归证据', { platforms: ['node'], tag
   test('无证据文件、空允许清单、截断和非法引用均明确标注', () => {
     const fixture = buildFixture();
     try {
-      const docsOnly = withCwd(fixture.root, () => reviewEvidence(fixture.baseTip, fixture.head, ['docs/guide.md']));
-      expect(docsOnly.lines.join('\n')).toMatch(/未发现|无可用证据/u);
+      const docsOnlyCli = cliEvidence(fixture.root, fixture.baseTip, fixture.head, ['docs/guide.md']);
+      assert.equal(docsOnlyCli.status, 0, docsOnlyCli.stderr);
+      assert.match(docsOnlyCli.report?.lines.join('\n') ?? '', /未发现|无可用证据/u);
 
-      const empty = withCwd(fixture.root, () => reviewEvidence(fixture.baseTip, fixture.head, []));
+      const emptyCli = cliEvidence(fixture.root, fixture.baseTip, fixture.head, []);
+      assert.equal(emptyCli.status, 0, emptyCli.stderr);
+      const empty = emptyCli.report;
+      if (empty === undefined) throw new Error('CLI 未返回空允许清单报告');
       expect(empty.mergeBase).toBe(fixture.fork);
       expect(empty.lines.join('\n')).toMatch(/允许路径.*为空|未指定允许路径/u);
 
-      const truncated = withCwd(fixture.root, () => reviewEvidence(fixture.baseTip, fixture.head, ['src/security.ts']));
-      expect(truncated.lines.length).toBeLessThanOrEqual(200);
+      const truncatedCli = cliEvidence(fixture.root, fixture.baseTip, fixture.head, ['src/security.ts']);
+      assert.equal(truncatedCli.status, 0, truncatedCli.stderr);
+      const truncatedReport: unknown = truncatedCli.report;
+      if (
+        truncatedReport === null ||
+        typeof truncatedReport !== 'object' ||
+        !('lines' in truncatedReport) ||
+        !Array.isArray(truncatedReport.lines)
+      ) {
+        throw new Error('CLI JSON 报告缺少 lines 数组');
+      }
+      assert.ok(truncatedReport.lines.length <= 200, 'CLI 证据输出超过行数上限');
 
-      expectThrows(() => withCwd(fixture.root, () => reviewEvidence('--evil-option', fixture.head, ['src/search.ts'])));
-      expectThrows(() => withCwd(fixture.root, () => reviewEvidence(fixture.baseTip, '0'.repeat(40), ['src/search.ts'])));
+      const invalidBase = cliEvidence(fixture.root, '--evil-option', fixture.head, ['src/search.ts']);
+      assert.notEqual(invalidBase.status, 0);
+      assert.match(invalidBase.stderr, /baseTip/u);
+      const missingHead = cliEvidence(fixture.root, fixture.baseTip, '0'.repeat(40), ['src/search.ts']);
+      assert.notEqual(missingHead.status, 0);
+      assert.ok(missingHead.stderr.length > 0);
     } finally {
       rmSync(fixture.root, { recursive: true, force: true });
     }

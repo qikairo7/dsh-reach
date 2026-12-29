@@ -108,6 +108,10 @@ The settings-page test buttons send real requests and may consume account quota 
 
 ## License and notices
 
+The plugin uses a local adaptation of Crawl4AI’s link density calculation to filter site menus outside articles. This feature needs no API key. See the [third-party notices](./.github/THIRD_PARTY_NOTICES.md) for the changes and full license.
+
+This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).
+
 From the commit introducing MITNC-1.0 onward, code and documentation owned by qikairo7 are licensed under [MITNC-1.0](./LICENSE) (`MIT + NO CLAUDE`). Copyright (c) 2026 qikairo7. This is a source-available license, not an OSI-approved open-source license. Anyone other than an Excluded Party may copy, modify, distribute, and sell the work. Independent users may still use their chosen tools for their own non-Anthropic purposes.
 
 Versions released under MIT before this change, including `v0.6.0` and earlier, remain under MIT. Third-party and ported code keeps its own license. See [third-party notices](./.github/THIRD_PARTY_NOTICES.md).

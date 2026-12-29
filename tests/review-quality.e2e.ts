@@ -26,6 +26,7 @@ function fixture() {
     mock,
     [
       'globalThis.fetch = async (url, options) => {',
+      'if(!process.env.TYPESAFE_AI_API_KEY)process.exit(79);',
       'const body = JSON.parse(options.body);',
       "if (!String(url).startsWith('https://api.typesafe.ai/') || body.model !== 'jev-1.16.0' || /example|PRIVATE|\\.ts|object|legacy|src\\//u.test(options.body)) throw Error('unexpected outbound data');",
       'const value = Number(process.env.GRADE);',
@@ -85,6 +86,9 @@ test.describe('增量质量审查', { platforms: ['node'], tags: ['smoke', 'gree
     const head = repo.commit();
     const allowed = repo.run('gate', head);
     expect(allowed.status, allowed.stderr).toBe(0);
+    const rejected = repo.run('review', head, -1);
+    expect(rejected.status).toBe(1);
+    expect(rejected.stderr).toContain('Missing Jev credentials');
     for (const grade of [0, 9, -1]) expect(repo.run('gate', head, grade).status).toBe(1);
     repo.git('mv', 'src/example.ts', 'src/http.ts');
     const red = repo.commit();

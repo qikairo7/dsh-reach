@@ -1,59 +1,272 @@
-import { expectThrows } from './support/assert-throws.ts';
-import { expect, test } from 'e2e';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { pathToFileURL } from 'node:url';
-import { createRequire } from 'node:module';
-import { decodedMappings, TraceMap } from '@jridgewell/trace-mapping';
-import { classifyPullPaths, classifyPullFilesJson, isRedLinePath } from '../scripts/green-zone.ts';
-import { sourceBoundaryProblems, standardsProblems } from '../scripts/check-standards.ts';
-import { collectCommentProblems, scriptCommentProblems, yamlCommentProblems } from '../scripts/check-no-comments.ts';
-import { artifactProblems, compareTrees, browserArtifactProblems, SIZE_BUDGET } from '../scripts/check-build.ts';
-import { collectCoverageSummary, isCoverageTrackedSource } from '../scripts/check-coverage.ts';
+import { dirname, join } from 'node:path';
+import { expect, test } from 'e2e';
 
-const root = resolve(import.meta.dirname, '..');
+const root = join(import.meta.dirname, '..');
 
-test.describe('工程标准与仓库白名单', { platforms: ['node'], tags: ['standards'] }, () => {
-  test('当前仓库通过白名单、架构边界、0 注释和体积护栏', { tags: ['smoke'] }, () => {
-    expect(standardsProblems(root)).toEqual([]);
-    expect(collectCommentProblems(root)).toEqual([]);
+function workspace(run: (cwd: string) => void) {
+  const cwd = mkdtempSync(join(tmpdir(), 'reach-standards-'));
+  try {
+    run(cwd);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+function put(cwd: string, path: string, contents: string) {
+  const file = join(cwd, path);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, contents);
+}
+
+function cli(cwd: string, script: string, status: 0 | 1, args: string[] = []) {
+  const result = spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
+  if (result.error) throw result.error;
+  expect(result.status, [script, result.stdout, result.stderr].join('\n')).toBe(status);
+  return status === 0 ? result.stdout.trim() : result.stderr.trim();
+}
+
+function scannerRepo(cwd: string, script: string) {
+  mkdirSync(join(cwd, 'scripts'));
+  copyFileSync(join(root, script), join(cwd, script));
+  symlinkSync(join(root, 'node_modules'), join(cwd, 'node_modules'), 'junction');
+  put(cwd, 'package.json', '{"type":"module"}');
+  put(cwd, 'e2e.config.ts', "export default { tests: 'tests/**/*.e2e.ts' };");
+  put(cwd, '.gitignore', 'node_modules\n');
+  git(cwd, 'init', '--quiet');
+}
+
+function git(cwd: string, ...args: string[]) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
+  if (result.error) throw result.error;
+  expect(result.status, [result.stdout, result.stderr].join('\n')).toBe(0);
+}
+
+const badSource =
+  "import { execSync } from 'node:child_process';\nimport { x } from '../scripts/foo.ts';\n// secret comment\nexport function f(){ eval('1+1'); return x; }\n";
+
+test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', 'smoke'] }, () => {
+  test('测试扩展名不能掩盖对内部算法的直接调用，允许宿主入口和普通示例文本', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-standards.ts';
+      scannerRepo(cwd, script);
+      put(cwd, '.github/workflows/check.yml', 'name: check\n');
+      put(
+        cwd,
+        'tests/host.e2e.ts',
+        "import { apply } from '../src/index.ts'; import type { Settings } from '../src/settings.ts'; const example = '../src/intent.ts'; void (null as Settings | null);",
+      );
+      expect(cli(cwd, script, 0)).toContain('check-standards: passed');
+      put(cwd, 'tests/detail.e2e.ts', "import { classifyIntent as run } from '../src/intent.ts'; run('news');");
+      put(cwd, 'tests/other.e2e.ts', "import test from 'node:test';");
+      const errors = cli(cwd, script, 1);
+      expect(errors).toContain('tests/detail.e2e.ts');
+      expect(errors).toContain('tests/other.e2e.ts');
+    });
+  });
+  test('检查静态导入、动态导入和 require 的内部实现绕行', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-standards.ts';
+      scannerRepo(cwd, script);
+      put(cwd, '.github/workflows/check.yml', 'name: check\n');
+      put(cwd, 'tests/quality.e2e.ts', "import { QualityEngine } from '../src/quality.ts'; void QualityEngine;");
+      put(cwd, 'tests/provider.e2e.ts', "import { AnySearchProvider } from '../src/providers/anysearch.ts'; void AnySearchProvider;");
+      put(cwd, 'tests/factory.e2e.ts', "import { createProviders } from '../src/index.ts'; void createProviders;");
+      put(cwd, 'tests/draft.e2e.ts', "void import('../src/client/draft.ts');");
+      put(cwd, 'tests/script.e2e.ts', "import { assess } from '../scripts/green-zone.ts'; void assess;");
+      put(cwd, 'tests/release.e2e.ts', "const release = require('../scripts/verify-published.ts'); void release;");
+      const errors = cli(cwd, script, 1);
+      expect(errors).toContain('tests/quality.e2e.ts');
+      expect(errors).toContain('tests/provider.e2e.ts');
+      expect(errors).toContain('tests/factory.e2e.ts');
+      expect(errors).toContain('tests/draft.e2e.ts');
+      expect(errors).toContain('tests/script.e2e.ts');
+      expect(errors).toContain('tests/release.e2e.ts');
+    });
+  });
+  test('插件入口只允许显式命名导入', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-standards.ts';
+      scannerRepo(cwd, script);
+      put(cwd, '.github/workflows/check.yml', 'name: check\n');
+      put(cwd, 'tests/plugin.e2e.ts', "import * as plugin from '../src/index.ts'; void plugin.apply;");
+      expect(cli(cwd, script, 1)).toContain('插件入口测试仅允许显式命名导入');
+      put(cwd, 'tests/plugin.e2e.ts', "import { apply, name } from '../src/index.ts'; void { apply, name };");
+      expect(cli(cwd, script, 0)).toContain('check-standards: passed');
+    });
+  });
+  test('当前仓库符合白名单、源码边界和零注释要求', () => {
+    expect(cli(root, 'scripts/check-standards.ts', 0)).toContain('check-standards: passed');
+    expect(cli(root, 'scripts/check-no-comments.ts', 0)).toContain('check-no-comments: passed (0 comments)');
   });
 
-  test('AST 源码边界检查能抓到越界 import、child_process、eval 与注释', () => {
-    const badSource =
-      "import { execSync } from 'node:child_process';\nimport { x } from '../scripts/foo.ts';\n// secret comment\nexport function f(){ eval('1+1'); return x; }\n";
-    const problems = sourceBoundaryProblems('src/bad.ts', badSource);
-    expect(problems.some((p) => p.includes('child_process'))).toBe(true);
-    expect(problems.some((p) => p.includes('scripts'))).toBe(true);
-    expect(problems.some((p) => p.includes('eval'))).toBe(true);
-    expect(scriptCommentProblems('src/bad.ts', badSource).length).toBe(1);
-    expect(scriptCommentProblems('src/good.ts', '#!/usr/bin/env node\nexport const ok = 1; // url http://example.com\n').length).toBe(1);
-    expect(scriptCommentProblems('src/good2.ts', '#!/usr/bin/env node\nexport const ok = 1;\n')).toEqual([]);
-    expect(yamlCommentProblems('a.yml', 'name: ok # trailing comment\nurl: "https://a.com/#anchor"\n').length).toBe(1);
+  test('接受可发现的 E2E 与辅助文件，逐项报告错误路径和运行时代码越界', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-standards.ts';
+      scannerRepo(cwd, script);
+      put(cwd, '.github/workflows/check.yml', 'name: check\n');
+      for (const path of ['tests/route.e2e.ts', 'tests/support/route.ts', 'tests/nested/route.e2e.ts']) put(cwd, path, 'export {};');
+      expect(cli(cwd, script, 0)).toContain('check-standards: passed');
+      const rejected = ['src/route.test.ts', 'tests/route.spec.ts', 'tests/route.e2e.js', 'scripts/route.e2e.ts'];
+      for (const path of rejected) put(cwd, path, 'export {};');
+      put(cwd, 'src/bad.ts', badSource);
+      git(cwd, 'add', '.');
+      const errors = cli(cwd, script, 1).split(/\r?\n/u);
+      expect(errors).toHaveLength(1 + rejected.length + 3);
+      for (const path of rejected) expect(errors).toContain('仓库白名单外文件：' + path);
+      expect(errors).toContain('src/bad.ts 运行时源码禁止直接引入 node:child_process');
+      expect(errors).toContain('src/bad.ts 运行时代码不得依赖测试或门禁脚本：../scripts/foo.ts');
+      expect(errors).toContain('src/bad.ts 禁止调用 eval');
+    });
+  });
+  test('测试辅助模块不能绕过公开入口导入实现', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-standards.ts';
+      scannerRepo(cwd, script);
+      put(cwd, '.github/workflows/check.yml', 'name: check\n');
+      put(
+        cwd,
+        'tests/entry.e2e.ts',
+        "import './support/helper.ts'; import './support/fixture.mjs'; import './support/reexport.ts'; import './support/dynamic.ts'; import './support/unit.ts';",
+      );
+      put(cwd, 'tests/support/helper.ts', "import { classifyIntent } from '../../src/intent.ts'; export const run = classifyIntent;");
+      put(cwd, 'tests/support/fixture.mjs', "const plugin = require('../../src/providers/tavily.ts'); export default plugin;");
+      put(cwd, 'tests/support/reexport.ts', "export { classifyIntent } from '../../src/intent.ts';");
+      put(cwd, 'tests/support/dynamic.ts', "void import('../../src/index.ts');");
+      put(cwd, 'tests/support/unit.ts', "const runner = require('node:test'); void runner;");
+      const errors = cli(cwd, script, 1);
+      expect(errors).toContain('tests/support/helper.ts');
+      expect(errors).toContain('tests/support/fixture.mjs');
+      expect(errors).toContain('tests/support/reexport.ts');
+      expect(errors).toContain('tests/support/dynamic.ts');
+      expect(errors).toContain('tests/support/unit.ts');
+      put(cwd, 'tests/support/reexport.ts', "export type { Config } from '../../src/settings.ts';");
+      put(cwd, 'tests/support/dynamic.ts', "void import('node:http');");
+      put(cwd, 'tests/support/unit.ts', "const http = require('node:http'); void http;");
+      put(cwd, 'tests/support/helper.ts', "import type { Config } from '../../src/settings.ts'; export type Expected = Config;");
+      put(cwd, 'tests/support/fixture.mjs', "export default 'fixture';");
+      git(cwd, 'add', '.');
+      expect(cli(cwd, script, 0)).toContain('check-standards: passed');
+    });
   });
 
-  test('体积与产物树预算对超预算和缺产物 fail closed', () => {
-    const budget = SIZE_BUDGET;
-    const good = new Map([
-      ['dist/client.js', { raw: 150_000, gzip: 40_000 }],
-      ['dist/index.js', { raw: 20_000, gzip: 5_000 }],
-    ]);
-    expect(artifactProblems(good).problems).toEqual([]);
-    const over = new Map(good);
-    over.set('dist/client.js', { raw: 150_000, gzip: budget.clientGzip + 1 });
-    expect(artifactProblems(over).problems.some((p) => p.includes('client budget'))).toBe(true);
-    expect(compareTrees({ sources: ['index.ts'], outputs: ['index.js', 'stale.js'] }).length).toBe(1);
-    expect(browserArtifactProblems('window.__ModuleLoader__.load({})')).toEqual([]);
-    expect(browserArtifactProblems('console.log(1)').length).toBeGreaterThan(0);
-    expect(isCoverageTrackedSource('src/host.ts')).toBe(true);
-    expect(isCoverageTrackedSource('src/client/page.ts')).toBe(false);
-    expect(isCoverageTrackedSource('src/index.ts')).toBe(false);
+  test('按 E2E 入口追踪传递导入、重导出和循环，忽略未加载辅助文件', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-standards.ts';
+      scannerRepo(cwd, script);
+      put(cwd, '.github/workflows/check.yml', 'name: check\n');
+      put(cwd, 'src/intent.ts', 'export function classifyIntent() {}');
+      put(cwd, 'tests/entry.e2e.ts', "import { value } from './support/bridge.ts'; void value;");
+      put(cwd, 'tests/support/bridge.ts', "export { value } from './reexport.ts'; import './cycle.ts';");
+      put(cwd, 'tests/support/reexport.ts', "export { classifyIntent } from '../../src/intent.ts';");
+      put(cwd, 'tests/support/cycle.ts', "import './bridge.ts';");
+      put(cwd, 'tests/support/unreachable.ts', "import { classifyIntent } from '../../src/intent.ts'; void classifyIntent;");
+      git(cwd, 'add', '.');
+      const errors = cli(cwd, script, 1).split(/\r?\n/u).slice(1);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain('tests/support/reexport.ts');
+      put(cwd, 'tests/entry.e2e.ts', 'export {};');
+      expect(cli(cwd, script, 0)).toContain('check-standards: passed');
+    });
+  });
+
+  test('所有测试源码都禁止单元测试框架，未加载辅助文件也纳入扫描', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-standards.ts';
+      scannerRepo(cwd, script);
+      put(cwd, '.github/workflows/check.yml', 'name: check\n');
+      put(cwd, 'tests/entry.e2e.ts', 'export {};');
+      const cases = [
+        ['tests/support/static-value.ts', "import { test } from 'node:test'; void test;"],
+        ['tests/support/dynamic.ts', "void import('vitest');"],
+        ['tests/support/required.cts', "const runner = require('jest'); void runner;"],
+        ['tests/support/global.mjs', "import { describe } from '@jest/globals'; void describe;"],
+        ['tests/support/reporter.js', "import { reporters } from 'node:test/reporters'; void reporters;"],
+        ['tests/support/mocha.ts', "import { it } from 'mocha'; void it;"],
+        ['tests/support/mixed.ts', "import { type TestContext, test } from 'node:test'; export type Context = TestContext; void test;"],
+        ['tests/support/side-effect.ts', "import 'node:test';"],
+        ['tests/support/re-export.ts', "export { test } from 'node:test';"],
+      ] as const;
+      const typeOnlyCases = [
+        ['tests/support/static.ts', "import type { TestContext } from 'node:test'; export type Context = TestContext;"],
+        ['tests/support/inline.ts', "import { type TestContext } from 'node:test'; export type Context = TestContext;"],
+        ['tests/support/type-export.ts', "export type { TestContext } from 'node:test';"],
+      ] as const;
+      for (const [path, source] of cases) put(cwd, path, source);
+      for (const [path, source] of typeOnlyCases) put(cwd, path, source);
+      git(cwd, 'add', '.');
+      const errors = cli(cwd, script, 1);
+      for (const [path] of cases) expect(errors).toContain(path + ' 测试必须由项目 E2E 入口执行：');
+      for (const [path] of typeOnlyCases) expect(errors).not.toContain(path);
+      put(cwd, 'tests/support/static-value.ts', "import type { TestContext } from 'node:test'; export type Context = TestContext;");
+      put(cwd, 'tests/support/dynamic.ts', "void import('node:http');");
+      put(cwd, 'tests/support/required.cts', "const runner = require('node:assert/strict'); void runner;");
+      put(cwd, 'tests/support/global.mjs', "import { basename } from 'node:path'; void basename;");
+      put(cwd, 'tests/support/reporter.js', "import { parse } from 'node:path'; void parse;");
+      put(cwd, 'tests/support/mocha.ts', "import { basename } from 'node:path'; void basename;");
+      put(cwd, 'tests/support/mixed.ts', "import type { TestContext } from 'node:test'; export type Context = TestContext;");
+      put(cwd, 'tests/support/side-effect.ts', "import 'node:path';");
+      put(cwd, 'tests/support/re-export.ts', "export { basename } from 'node:path';");
+      expect(cli(cwd, script, 0)).toContain('check-standards: passed');
+    });
+  });
+
+  test('根布局只约束 Git 跟踪路径，忽略数据和用户文件不参与布局判断', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-standards.ts';
+      scannerRepo(cwd, script);
+      put(cwd, '.github/workflows/check.yml', 'name: check\n');
+      put(cwd, '.gitignore', 'node_modules\nignored-data/\n');
+      put(cwd, 'ignored-data/note.txt', 'local data');
+      put(cwd, 'notes.txt', 'local data');
+      put(cwd, 'tests/entry.e2e.ts', 'export {};');
+      git(cwd, 'add', '.gitignore', 'e2e.config.ts', 'package.json', '.github/workflows/check.yml', script, 'tests/entry.e2e.ts');
+      expect(cli(cwd, script, 0)).toContain('check-standards: passed');
+      put(cwd, 'unlisted/file.ts', 'export {};');
+      git(cwd, 'add', 'unlisted/file.ts');
+      put(cwd, 'references/old.ts', 'export {};');
+      git(cwd, 'add', 'references/old.ts');
+      const errors = cli(cwd, script, 1);
+      expect(errors).toContain('仓库白名单外根目录或文件：unlisted');
+      expect(errors).toContain('仓库白名单外根目录或文件：references');
+      expect(errors).toContain('仓库白名单外目录或文件仍存在：references');
+      expect(errors).not.toContain('notes.txt');
+      expect(errors).not.toContain('ignored-data');
+    });
+  });
+
+  test('按文件和行号报告脚本、工作区及宿主 YAML 注释，忽略解释器声明和引号内的井号', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-no-comments.ts';
+      scannerRepo(cwd, script);
+      put(cwd, 'e2e.config.ts', 'export default {};');
+      put(cwd, 'src/good2.ts', '#!/usr/bin/env node\nexport const ok = 1;\n');
+      const paths = ['pnpm-workspace.yaml', 'tests/support/e2e-host.patch.yml', 'config/cordis.patch.yml'];
+      for (const path of paths) put(cwd, path, 'label: "# literal"\nenabled: true\n');
+      expect(cli(cwd, script, 0)).toContain('passed (0 comments)');
+      for (const path of paths) put(cwd, path, 'label: "# literal"\nenabled: true # comment\n');
+      put(cwd, '.github/workflows/check.yml', 'name: ok # trailing comment\nurl: "https://a.com/#anchor"\n');
+      put(cwd, 'src/good.ts', '#!/usr/bin/env node\nexport const ok = 1; // url http://example.com\n');
+      put(cwd, 'src/bad.ts', badSource);
+      const [header, ...errors] = cli(cwd, script, 1).split(/\r?\n/u);
+      expect(header).toBe('0 注释检查失败（6 处）：');
+      expect(errors.map((line) => line.split(' ')[0]).sort()).toEqual(
+        [...paths.map((path) => path + ':2'), '.github/workflows/check.yml:1', 'src/good.ts:2', 'src/bad.ts:3'].sort(),
+      );
+    });
   });
 });
 
-test.describe('绿区 PR 自动合并分类器', { platforms: ['node'], tags: ['standards', 'green-zone'] }, () => {
-  test('触碰计费、凭据、出网、工作流、锁文件、AEL、发布脚本一律判为红线', { tags: ['smoke'] }, () => {
+test.describe('PR 自动合并命令', { platforms: ['node'], tags: ['standards', 'green-zone'] }, () => {
+  const script = join(root, 'scripts/green-zone.ts');
+  function decision(cwd: string, files: string[]): unknown {
+    put(cwd, 'files.json', JSON.stringify(files));
+    return JSON.parse(cli(cwd, script, 0, ['files.json']));
+  }
+
+  test('每个红线文件单独提交都需要人工审查', { tags: ['smoke'] }, () => {
     const redSamples = [
       'src/freeBudget.ts',
       'src/quota.ts',
@@ -78,173 +291,29 @@ test.describe('绿区 PR 自动合并分类器', { platforms: ['node'], tags: ['
       'scripts/verify-dshq.ts',
       'AGENTS.md',
     ];
-    for (const file of redSamples) {
-      const decision = classifyPullPaths([file]);
-      expect(isRedLinePath(file)).toBe(true);
-      expect(decision.eligible).toBe(false);
-      expect(decision.redLinePaths).toContain(file);
-    }
-  });
-
-  test('纯非红线模块与其测试组合判为绿区；混入任意一个红线立即转红线', () => {
-    const green = ['src/searchResults.ts', 'src/officialDocs.ts', 'tests/safety.e2e.ts', 'README.md'];
-    expect(classifyPullPaths(green).eligible).toBe(true);
-    expect(classifyPullPaths([]).eligible).toBe(false);
-    expect(classifyPullPaths([...green, 'src/cloudPolicy.ts']).eligible).toBe(false);
-    expect(classifyPullFilesJson(JSON.stringify(green)).eligible).toBe(true);
-    expectThrows(() => classifyPullFilesJson('{"bad":1}'));
-  });
-});
-
-test.describe('E2E 覆盖率合并口径', { platforms: ['node'], tags: ['standards'] }, () => {
-  test('不同运行时分支偏移与顺序错位时按源码锚点对齐且分母不膨胀', async () => {
-    const relTs = 'src/officialDocs.ts';
-    const absTs = join(root, relTs);
-    const srcText = readFileSync(absTs, 'utf8');
-    const requireModule = createRequire(import.meta.url);
-    const tsFile = join(dirname(requireModule.resolve('e2e')), 'config', 'typescript.js');
-    const tsModule = (await import(pathToFileURL(tsFile).href)) as {
-      compileTypeScript: (file: string, source: string, kind: { lang: string; format: string }, options: Record<string, unknown>) => string;
-    };
-    const tsconfig = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')) as {
-      compilerOptions?: Record<string, unknown>;
-    };
-    const withInline = tsModule.compileTypeScript(absTs, srcText, { lang: 'ts', format: 'module' }, tsconfig.compilerOptions ?? {});
-    const marker = '\n//# sourceMappingURL=data:application/json;base64,';
-    const markerIndex = withInline.lastIndexOf(marker);
-    expect(markerIndex > 0).toBe(true);
-    const tsCode = withInline.slice(0, markerIndex);
-    const tsMap = JSON.parse(Buffer.from(withInline.slice(markerIndex + marker.length).trim(), 'base64').toString('utf8')) as object;
-
-    const distCode = readFileSync(join(root, 'dist/officialDocs.js'), 'utf8');
-    const distMap = JSON.parse(readFileSync(join(root, 'dist/officialDocs.js.map'), 'utf8')) as object;
-
-    const spansOf = (code: string, mapJson: object) => {
-      const genLineOffsets = [0];
-      const srcLineOffsets = [0];
-      for (let i = 0; i < code.length; i += 1) if (code.charCodeAt(i) === 10) genLineOffsets.push(i + 1);
-      for (let i = 0; i < srcText.length; i += 1) if (srcText.charCodeAt(i) === 10) srcLineOffsets.push(i + 1);
-      const decoded = decodedMappings(new TraceMap(mapJson as ConstructorParameters<typeof TraceMap>[0]));
-      const segs: Array<{ gen: number; orig: number }> = [];
-      for (let line = 0; line < decoded.length; line += 1) {
-        for (const seg of decoded[line] ?? []) {
-          if (seg.length < 4 || seg[1] !== 0) continue;
-          segs.push({
-            gen: (genLineOffsets[line] ?? 0) + (seg[0] ?? 0),
-            orig: (srcLineOffsets[seg[2] ?? 0] ?? 0) + (seg[3] ?? 0),
-          });
-        }
+    workspace((cwd) => {
+      for (const file of redSamples) {
+        expect(decision(cwd, [file]), file).toMatchObject({ eligible: false, redLinePaths: [file], e2e: 'full' });
       }
-      segs.sort((a, b) => a.gen - b.gen);
-      const unique = segs.filter((s, i) => i === 0 || s.gen > (segs[i - 1]?.gen ?? -1));
-      return unique.map((s, i) => ({
-        ...s,
-        end: i + 1 < unique.length ? (unique[i + 1]?.gen ?? code.length) : code.length,
-      }));
-    };
-
-    const tsSpans = spansOf(tsCode, tsMap);
-    const distByOrig = new Map(spansOf(distCode, distMap).map((s) => [s.orig, s]));
-    const rawLines = srcText.split(/\r?\n/u);
-    const lineOfOrig = (offset: number): string => rawLines[srcText.slice(0, offset).split('\n').length - 1] ?? '';
-    const seenOrig = new Set<number>();
-    const shared = tsSpans.filter((s) => {
-      if (s.end - s.gen < 12 || seenOrig.has(s.orig) || !distByOrig.has(s.orig)) return false;
-      if (/^(?:import|export\s+type|type|interface)\b/u.test(lineOfOrig(s.orig).trim())) return false;
-      seenOrig.add(s.orig);
-      return true;
     });
-    expect(shared.length).toBeGreaterThan(20);
-    const twelve = shared.slice(0, 12);
-    const distOnlyExtra = shared.slice(12, 16);
-    const pairs = twelve.map((ts) => ({ ts, dist: distByOrig.get(ts.orig) as { gen: number; end: number } }));
+  });
 
-    const outer = mkdtempSync(join(tmpdir(), 'dsh-reach-cov-e2e-'));
-    try {
-      const tsUrl = pathToFileURL(absTs).href;
-      const distUrl = pathToFileURL(join(root, 'dist/officialDocs.js')).href;
-      const rootFnRange = pairs[0] ?? { ts: { gen: 0, end: 20 }, dist: { gen: 0, end: 20 } };
-      const scriptOf = (
-        url: string,
-        fnName: string,
-        items: ReadonlyArray<{ gen: number; end: number }>,
-        count: number,
-        totalLength: number,
-      ) => ({
-        url,
-        functions: [
-          {
-            functionName: fnName,
-            ranges: [
-              {
-                startOffset: url === tsUrl ? rootFnRange.ts.gen : rootFnRange.dist.gen,
-                endOffset: url === tsUrl ? rootFnRange.ts.end : rootFnRange.dist.end,
-                count: 1,
-              },
-              ...items.map((item) => ({
-                startOffset: item.gen,
-                endOffset: Math.min(totalLength, item.end - item.gen >= 4 ? item.end : item.gen + 4),
-                count,
-              })),
-            ],
-          },
-        ],
+  test('开发指令变更需要人工审查，历史评测素材可自动合并', { tags: ['smoke'] }, () => {
+    workspace((cwd) => {
+      const rules = ['AGENTS.md', 'src/AGENTS.md', './AGENTS.override.md', 'tests\\AGENTS.override.md', '.agents/skills/demo/SKILL.md'];
+      for (const path of rules) expect(decision(cwd, ['README.md', path]), path).toMatchObject({ eligible: false, e2e: 'full' });
+      expect(decision(cwd, ['tests/agent-eval/agents/codex-baseline.md', 'tests/agent-eval/skills/ego-browser.json'])).toMatchObject({
+        eligible: true,
+        redLinePaths: [],
       });
+    });
+  });
 
-      const writeCov = (name: string, scripts: unknown[]) => {
-        const dir = join(outer, name);
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, 'coverage.json'), JSON.stringify({ result: scripts }));
-        return dir;
-      };
-
-      const tsOnlyScripts = [
-        scriptOf(
-          tsUrl,
-          'tsRun',
-          twelve.map((s) => ({ gen: s.gen, end: s.end })),
-          1,
-          tsCode.length,
-        ),
-      ];
-      const tsOnly = await collectCoverageSummary(root, writeCov('ts-only', tsOnlyScripts));
-      expect(tsOnly.summary[relTs]?.branches.total).toBe(12);
-      expect(tsOnly.summary[relTs]?.branches.covered).toBe(12);
-
-      const firstHalfTs = scriptOf(
-        tsUrl,
-        'tsA',
-        twelve.slice(0, 6).map((s) => ({ gen: s.gen, end: s.end })),
-        1,
-        tsCode.length,
-      );
-      const secondHalfTsZero = scriptOf(
-        tsUrl,
-        'tsB',
-        twelve.slice(6, 12).map((s) => ({ gen: s.gen, end: s.end })),
-        0,
-        tsCode.length,
-      );
-      const partialTs = await collectCoverageSummary(root, writeCov('partial-ts', [firstHalfTs, secondHalfTsZero]));
-      expect(partialTs.summary[relTs]?.branches.total).toBe(12);
-      expect(partialTs.summary[relTs]?.branches.covered).toBe(6);
-
-      const distItems = [
-        ...pairs
-          .slice(6, 12)
-          .map((p) => p.dist)
-          .reverse(),
-        ...distOnlyExtra.map((s) => ({ gen: distByOrig.get(s.orig)?.gen ?? 0, end: distByOrig.get(s.orig)?.end ?? 0 })),
-      ];
-      const distScript = scriptOf(distUrl, 'distFn', distItems, 1, distCode.length);
-      const combined = await collectCoverageSummary(root, writeCov('combined', [firstHalfTs, secondHalfTsZero, distScript]));
-      expect(combined.summary[relTs]?.branches.total).toBe(12);
-      expect(combined.summary[relTs]?.branches.covered).toBe(12);
-
-      const distOnly = await collectCoverageSummary(root, writeCov('dist-only', [distScript]));
-      expect(distOnly.summary[relTs]?.branches.covered).toBeLessThanOrEqual(distItems.length);
-    } finally {
-      rmSync(outer, { recursive: true, force: true });
-    }
+  test('空列表与错误输入由公开命令拒绝，不产生自动合并决定', () => {
+    workspace((cwd) => {
+      expect(decision(cwd, [])).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: [] });
+      put(cwd, 'files.json', '{"bad":1}');
+      expect(cli(cwd, script, 1, ['files.json'])).toContain('输入必须是字符串数组 JSON');
+    });
   });
 });

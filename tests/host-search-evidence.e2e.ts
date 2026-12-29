@@ -1,44 +1,161 @@
-import type { WebSearchSource } from '@deepseek-ai/dsh-web/types';
-import { expect, test } from 'e2e';
-import { AutoSearchProvider } from '../src/providers/router.ts';
-import { DEFAULT_SETTINGS } from '../src/settings.ts';
+import assert from 'node:assert/strict';
+import { Context } from '@deepseek-ai/cordis';
+import { applyWebSearchTool } from '@deepseek-ai/dsh-tool-web';
+import { ToolsService } from '@deepseek-ai/dsh-tools';
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
+import type { WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
+import WebRuntime from '@deepseek-ai/dsh-web';
+import { test } from 'e2e';
+import { apply, Config, inject, name } from '../src/index.ts';
 
-type SearchProvider = ConstructorParameters<typeof AutoSearchProvider>[0]['providers'][string];
-type RouterSettings = ConstructorParameters<typeof AutoSearchProvider>[0]['settings'] extends () => infer Value ? Value : never;
-
-const providerIds = ['anysearch', 'keenable'] as const;
+type ProviderId = 'anysearch' | 'keenable';
 const query = 'examples reference';
+const plugin = { name, Config, inject, apply };
 
-async function autoSearch(order: readonly (typeof providerIds)[number][], sources: Readonly<Record<string, readonly WebSearchSource[]>>) {
-  const calls: string[] = [];
-  const providers = Object.fromEntries(
-    providerIds.map((name) => [
-      name,
-      {
-        id: name,
-        available: () => true,
-        ready: async () => true,
-        search: async () => {
-          calls.push(name);
-          return { sources: sources[name] ?? [], truncated: false };
-        },
-      } satisfies SearchProvider,
-    ]),
-  );
-  const settings: RouterSettings = {
-    ...DEFAULT_SETTINGS,
-    http: { enabled: false },
-    intentRouting: false,
-    languageRouting: false,
-    searchMode: 'auto',
-    defaultSearchOrder: order,
-    chineseSearchOrder: order,
-    fallbackFailureClasses: [],
-    breakerFailureThreshold: 100,
+function searchResultOf(result: unknown): WebSearchResult {
+  if (result === null || typeof result !== 'object') throw new Error('web_search returned no result');
+  const candidate = result as { readonly isError?: unknown; readonly value?: unknown; readonly error?: unknown };
+  if (candidate.isError !== false) throw new Error('web_search failed: ' + JSON.stringify(candidate.error));
+  const value = candidate.value;
+  if (value === null || typeof value !== 'object' || !('sources' in value) || !Array.isArray(value.sources)) {
+    throw new Error('web_search result does not expose sources');
+  }
+  return value as WebSearchResult;
+}
+
+function firstToolResult(batch: unknown): unknown {
+  if (batch === null || typeof batch !== 'object' || !('results' in batch) || !Array.isArray(batch.results)) {
+    throw new Error('web_search batch did not expose results');
+  }
+  const first = batch.results[0];
+  if (first === null || typeof first !== 'object' || !('result' in first)) return undefined;
+  return first.result;
+}
+
+function sourceText(source: WebSearchSource): string {
+  return source.summary ?? source.snippet ?? '';
+}
+
+function anySearchItem(source: WebSearchSource) {
+  return {
+    url: source.url,
+    title: source.title ?? '',
+    content: sourceText(source),
+    ...(source.publishedAt === undefined ? {} : { date: source.publishedAt }),
   };
-  const provider = new AutoSearchProvider({ settings: () => settings, providers });
-  const result = await provider.search({ query, maxResults: 10 });
-  return { calls, result };
+}
+
+function keenableItem(source: WebSearchSource) {
+  return {
+    url: source.url,
+    title: source.title ?? '',
+    snippet: sourceText(source),
+    ...(source.publishedAt === undefined ? {} : { published_at: source.publishedAt }),
+  };
+}
+
+function installNetwork(sources: Readonly<Record<ProviderId, readonly WebSearchSource[]>>, calls: string[]) {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const provider: ProviderId | undefined =
+      url.hostname === 'api.anysearch.com' && url.pathname === '/v1/search'
+        ? 'anysearch'
+        : url.hostname === 'api.keenable.ai' && url.pathname.startsWith('/v1/search')
+          ? 'keenable'
+          : undefined;
+    if (provider === undefined) throw new Error('Unexpected network target in evidence fixture: ' + url.hostname + url.pathname);
+    calls.push(provider);
+    const rows = sources[provider] ?? [];
+    return Response.json(
+      provider === 'anysearch' ? { code: 0, data: { results: rows.map(anySearchItem) } } : { results: rows.map(keenableItem) },
+    );
+  };
+  return () => {
+    globalThis.fetch = originalFetch;
+  };
+}
+
+async function autoSearch(order: readonly ProviderId[], sources: Readonly<Record<ProviderId, readonly WebSearchSource[]>>) {
+  const calls: string[] = [];
+  const restore = installNetwork(sources, calls);
+  const agent = {
+    id: 'evidence-agent',
+    model: { current: () => ({ provider: 'e2e' }) },
+    session: { requestContext: () => ({ provider: 'e2e' }) },
+  };
+  const root = new Context();
+  try {
+    await root.plugin(
+      {
+        name: 'evidence-host-fixture',
+        apply(ctx: unknown) {
+          const provide = (ctx as { provide(name: string, value: unknown): void }).provide.bind(ctx);
+          provide('systemPrompt', {
+            tools: () => undefined,
+            section: () => () => undefined,
+            getSectionOrder: () => 100,
+          });
+          provide('credentials', { resolve: async () => ({ value: 'fixture-key' }) });
+          provide('agents', {
+            list: () => [agent],
+            get: (id: string) => (id === agent.id ? agent : undefined),
+          });
+        },
+      } as never,
+      {} as never,
+    );
+    await root.plugin(ToolsService);
+    root.tools.setRoot(new NativeToolRegistry());
+    await root.plugin(WebRuntime as never, { searchProvider: 'auto', fetchProvider: 'auto' } as never);
+    await root.plugin(
+      plugin as never,
+      {
+        httpEnabled: false,
+        anysearchEnabled: true,
+        keenableEnabled: true,
+        zhihuEnabled: false,
+        exaEnabled: false,
+        tavilyEnabled: false,
+        firecrawlEnabled: false,
+        tinyfishEnabled: false,
+        crawl4aiEnabled: false,
+        enrichEnabled: false,
+        officialDocsEnabled: false,
+        newsFreshnessEnabled: false,
+        intentRouting: false,
+        languageRouting: false,
+        searchMode: 'auto',
+        defaultSearchOrder: order.join(','),
+        chineseSearchOrder: order.join(','),
+        fallbackFailureClasses: [],
+        breakerFailureThreshold: 100,
+        anysearchNetworkMode: 'host',
+        keenableNetworkMode: 'host',
+      } as never,
+    );
+    applyWebSearchTool(root, 10, 1, 800, 30_000, () => false);
+    await root.serial('agent/created' as never, { agent } as never);
+    const outcome = await root.tools.execute({
+      calls: [
+        {
+          type: 'tool-call',
+          id: 'call-1' as never,
+          name: 'web_search',
+          arguments: JSON.stringify({ queries: [query] }),
+        },
+      ],
+      signal: new AbortController().signal,
+      agent: agent as never,
+    });
+    return { calls, result: searchResultOf(firstToolResult(outcome)) };
+  } finally {
+    try {
+      await root.fiber.dispose();
+    } finally {
+      restore();
+    }
+  }
 }
 
 test.describe('自动搜索章节证据合并', { platforms: ['node'], tags: ['search'] }, () => {
@@ -56,38 +173,43 @@ test.describe('自动搜索章节证据合并', { platforms: ['node'], tags: ['s
       const tickets: WebSearchSource = {
         url: 'https://example.org/guide#tickets',
         title: 'Tickets chapter',
-        summary: 'Ticket selection includes more cancellation details and eligibility rules. ',
+        summary: 'Ticket selection includes more cancellation details and eligibility rules.',
       };
       const exactDuplicate: WebSearchSource = {
         url: 'https://example.org/guide#booking',
         title: 'Duplicate booking chapter',
-        summary: 'Booking evidence covering reservation changes, deadlines, and refund conditions. ',
+        summary: 'Booking evidence covering reservation changes, deadlines, and refund conditions.',
         publishedAt: '2026-06-01T00:00:00.000Z',
       };
-      const byProvider = {
+      const { calls, result } = await autoSearch(order, {
         anysearch: [booking, tickets],
         keenable: [exactDuplicate],
-      };
-      const { calls, result } = await autoSearch(order, byProvider);
+      });
 
-      expect(calls).toEqual([...order]);
-      expect(result.sources).toHaveLength(2);
-      expect(result.sources).toEqual([
-        { ...exactDuplicate, title: order[0] === 'anysearch' ? booking.title : exactDuplicate.title },
-        tickets,
-      ]);
-      expect(result.sources.map((source) => new URL(source.url).hash)).toEqual(['#booking', '#tickets']);
+      assert.deepEqual(calls, [...order]);
+      assert.equal(result.sources.length, 2);
+      const merged = result.sources[0];
+      assert.ok(merged);
+      assert.equal(merged.url, booking.url);
+      assert.equal(merged.title, order[0] === 'anysearch' ? booking.title : exactDuplicate.title);
+      assert.equal(merged.summary, exactDuplicate.summary);
+      assert.equal(merged.publishedAt, exactDuplicate.publishedAt);
+      assert.deepEqual(result.sources[1], tickets);
+      assert.deepEqual(
+        result.sources.map((source) => new URL(source.url).hash),
+        ['#booking', '#tickets'],
+      );
     }
   });
 
   test('整页与分节、不同数字锚点保持独立，避免借用其他位置的摘要', async () => {
-    const sources = ['', '#part', '#again', '#2', '#3'].map((hash, i) => ({
+    const sources = ['', '#part', '#again', '#2', '#3'].map((hash, index) => ({
       url: 'https://example.org/guide' + hash,
-      title: 'Guide ' + i,
+      title: 'Guide ' + index,
       summary: 'Evidence at ' + (hash || 'the root'),
     }));
     const { result } = await autoSearch(['anysearch', 'keenable'], { anysearch: sources, keenable: [] });
-    expect(result.sources).toEqual(sources);
+    assert.deepEqual(result.sources, sources);
   });
 
   test('跟踪参数仍合并，具有内容或身份语义的查询参数保持独立', { tags: ['smoke'] }, async () => {
@@ -113,9 +235,23 @@ test.describe('自动搜索章节证据合并', { platforms: ['node'], tags: ['s
       keenable: [trackedVariant, ...variants],
     });
 
-    expect(calls).toEqual(['anysearch', 'keenable']);
-    expect(result.sources).toHaveLength(6);
-    expect(result.sources[0]).toEqual({ ...trackingBase, summary: trackedVariant.summary });
-    expect(result.sources.slice(1)).toEqual(variants);
+    assert.deepEqual(calls, ['anysearch', 'keenable']);
+    assert.equal(result.sources.length, 6);
+    assert.deepEqual(
+      {
+        url: result.sources[0]?.url,
+        title: result.sources[0]?.title,
+        summary: result.sources[0]?.summary,
+      },
+      {
+        url: trackingBase.url,
+        title: trackingBase.title,
+        summary: trackedVariant.summary,
+      },
+    );
+    assert.deepEqual(
+      result.sources.slice(1).map((source) => ({ url: source.url, title: source.title, summary: source.summary })),
+      variants,
+    );
   });
 });

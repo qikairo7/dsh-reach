@@ -11,9 +11,15 @@ async function explore(code: string, label: string, model = source) {
   const spec = await compile({ fileName, source: model, files: new Map([[policy, code]]) });
   assert.ok('notes' in spec && 'exportCounts' in spec);
   assert.deepEqual(spec.notes, []);
-  assert.deepEqual(spec.exportCounts, { called: 12, functions: 12, calledOnLiterals: 0, partlyChecked: 0 });
+  assert.deepEqual(spec.exportCounts, { called: 13, functions: 13, calledOnLiterals: 0, partlyChecked: 0 });
   const invariants = [...spec.config.matchAll(/^INVARIANT (\w+)$/gmu)].map((match) => match[1]);
-  assert.deepEqual(invariants.sort(), ['boundedTurnReuse', 'publicDocumentOwnerOnly', 'sessionAndTurnIsolated', 'transientFailuresRetry']);
+  assert.deepEqual(invariants.sort(), [
+    'boundedTurnReuse',
+    'privateRequestBypassesCache',
+    'publicDocumentOwnerOnly',
+    'sessionAndTurnIsolated',
+    'transientFailuresRetry',
+  ]);
   const result = await check(spec);
   if (result.failure) throw new Error(result.failure.message);
   if (result.violation) {
@@ -39,6 +45,18 @@ assert.equal(cleanup.status, 'invariant-violation');
 assert.equal(cleanup.violation?.name, 'publicDocumentOwnerOnly');
 
 const faults = [
+  [
+    'privateRequestBypassesCache',
+    "return requestScoped ? 'bypass' : 'disabled';",
+    "return requestScoped ? 'enabled' : 'disabled';",
+    'private request reads cache',
+  ],
+  [
+    'privateRequestBypassesCache',
+    "return requestScoped ? 'bypass' : 'disabled';",
+    "return 'disabled';",
+    'private request invalidates cache',
+  ],
   ['sessionAndTurnIsolated', 'return active === ending;', 'return true;', 'endsTurn accepts every turn'],
   ['publicDocumentOwnerOnly', 'return active && owner && !cancelled;', 'return owner && !cancelled;', 'retention ignores active'],
   ['publicDocumentOwnerOnly', 'return active && owner && !cancelled;', 'return active && !cancelled;', 'retention ignores owner'],

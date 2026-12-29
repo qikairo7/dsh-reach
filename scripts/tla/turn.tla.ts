@@ -1,4 +1,4 @@
-import { canRetainDocument, endsTurn, reusableInTurn, reuseMissing } from '../../src/turnPolicy.ts';
+import { fetchCacheAccess, canRetainDocument, endsTurn, reusableInTurn, reuseMissing } from '../../src/turnPolicy.ts';
 
 type Session = 'a' | 'b';
 type Page = 'public' | 'private';
@@ -31,6 +31,7 @@ let isolated = true;
 let documentOwned = true;
 let reusable = true;
 let retryable = true;
+let cacheIsolated = true;
 
 function active(session: Session) {
   return session === 'a' ? aActive : bActive;
@@ -131,7 +132,11 @@ function dispose(session: Session) {
 
 function beginRead(session: Session, slot: Slot, page: Page, origin: Origin) {
   if (steps >= MAX_STEPS || !active(session)) return;
-  if (origin !== 'fetch' || page !== 'public') return;
+  const policy = fetchCacheAccess(page === 'public', true);
+  if (page === 'private' && policy !== 'bypass') cacheIsolated = false;
+  if (page === 'public' && policy !== 'enabled') cacheIsolated = false;
+  if (fetchCacheAccess(page === 'public', false) !== (page === 'public' ? 'enabled' : 'disabled')) cacheIsolated = false;
+  if (origin !== 'fetch' || policy !== 'enabled') return;
   steps += 1;
   if (session === 'a') {
     aReading = aNextRead;
@@ -241,3 +246,5 @@ export const sessionAndTurnIsolated = () => isolated;
 export const publicDocumentOwnerOnly = () => documentOwned;
 export const boundedTurnReuse = () => reusable;
 export const transientFailuresRetry = () => retryable;
+
+export const privateRequestBypassesCache = () => cacheIsolated;

@@ -1,8 +1,8 @@
 import type { WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import type { RoutedFetchRequest } from './shared.ts';
 import { httpExpiry, missingPageError, reusePublicDocument } from './http.ts';
-import { currentFetchTurn, currentTurn, documentTarget, fingerprint } from '../turn.ts';
-import { reuseMissing } from '../turnPolicy.ts';
+import { currentTurn, fingerprint } from '../turn.ts';
+import { fetchCacheAccess, reuseMissing } from '../turnPolicy.ts';
 import { canFallbackFailure, errorMessage, failureStatus, hasErrorCode, internalErrorMark, webError } from '../errors.ts';
 import { providerCapabilityEnabled, ProviderRunner, ProviderSkipError } from '../providerRunner.ts';
 import {
@@ -13,9 +13,9 @@ import {
   fastSearchLimit,
   stopAfterCloudSkip,
 } from '../attemptPolicy.ts';
-import type { ProviderSkipFailure, RunnerSettings } from '../providerRunner.ts';
+import type { RunnerSettings } from '../providerRunner.ts';
 import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
-import type { CacheSettings } from '../cache.ts';
+import type { CacheEligibility, CacheSettings } from '../cache.ts';
 import { PROVIDER_IDS } from '../catalog.ts';
 import { htmlToText } from '../clean.ts';
 import { classifyIntent, customSearchOrder, fastOrder } from '../intent.ts';
@@ -69,6 +69,7 @@ interface FetchRegistryEntry {
 }
 
 interface RouterSettings extends QualitySettings, CacheSettings, RunnerSettings {
+  readonly cacheEligibility?: boolean | CacheEligibility;
   requestTimeoutMs: number;
   intentRouting?: boolean;
   chineseSearchOrder: readonly string[];
@@ -127,6 +128,19 @@ function cloudFailureSummary(failure: CloudFailure): string {
   const outcome = failure.status === undefined ? 'request failed' : `HTTP ${failure.status}`;
   const hint = failure.upstreamNetworkRestriction ? ' (upstream rejected anonymous request from a suspected VPN or proxy exit)' : '';
   return `${failure.provider}: ${outcome}${hint}`;
+}
+
+function directFailureSummary(error: unknown): string {
+  const status = failureStatus(error);
+  if (status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599)
+    return `Direct HTTP fetch failed (HTTP ${status})`;
+  if (hasErrorCode(error, 'WEB_FETCH_TIMEOUT')) return 'Direct HTTP fetch timed out';
+  if (hasErrorCode(error, 'WEB_FETCH_TOO_LARGE')) return 'Direct HTTP response exceeded the size limit';
+  if (hasErrorCode(error, 'WEB_UNSUPPORTED_CONTENT_TYPE')) return 'Direct HTTP fetch returned an unsupported content type';
+  if (hasErrorCode(error, 'WEB_REDIRECT_BLOCKED')) return 'Direct HTTP fetch could not follow a redirect';
+  if (internalErrorMark(error)?.source === 'fetch-target-dynamic') return 'Direct HTTP fetch returned a page that requires JavaScript';
+  if (hasErrorCode(error, 'WEB_INVALID_RESPONSE')) return 'Direct HTTP fetch returned no readable content';
+  return 'Direct HTTP fetch failed';
 }
 
 function stopsCloudFetchFallback(error: unknown): boolean {
@@ -206,11 +220,10 @@ function accessGateError(provider: string, cause: unknown) {
   });
 }
 
-function fetchCacheAllowed(settings: RouterSettings): boolean {
+function fetchCachePolicy(settings: RouterSettings): 'enabled' | 'disabled' | 'bypass' {
   const eligibility = settings.cacheEligibility;
-  if (eligibility === undefined) return true;
-  if (typeof eligibility === 'boolean') return eligibility;
-  return eligibility.fetch === true;
+  if (typeof eligibility === 'object') return fetchCacheAccess(eligibility.fetch, eligibility.scope === 'request');
+  return fetchCacheAccess(eligibility !== false, false);
 }
 
 async function credentialSegments(
@@ -556,7 +569,7 @@ export class AutoFetchProvider {
     let maxAttempts = cloudFetchLimit(names.length > 0, mode, settings.cleanExtractProviders?.length ?? 0);
     const tried: string[] = [];
     const failures: CloudFailure[] = [];
-    let safetySkip: ProviderSkipFailure | undefined;
+    let safetySkip: ProviderSkipError | undefined;
     let attempts = 0;
     let weakResult: WebFetchResult | undefined;
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
@@ -569,7 +582,7 @@ export class AutoFetchProvider {
         if (error instanceof ProviderSkipError) {
           attempts = attemptsAfterSkip(attempts, error.failure?.attempted === true);
           if (stopAfterCloudSkip(error.failure !== undefined, error.failure?.attempted === true)) {
-            safetySkip = error.failure;
+            safetySkip = error;
             break;
           }
           if (error.failure?.attempted === true) {
@@ -627,7 +640,7 @@ export class AutoFetchProvider {
     if (failures.length > 0) {
       throw webError(`All cloud fetch providers failed (${failures.map(cloudFailureSummary).join('; ')})`, 'WEB_PROVIDER_ERROR');
     }
-    if (safetySkip !== undefined) throw webError(safetySkip.message, safetySkip.code);
+    if (safetySkip !== undefined) throw safetySkip;
     if (names.length > 0) {
       throw webError('No ready cloud fetch providers; no page was sent for cloud extraction', 'WEB_PROVIDER_UNAVAILABLE');
     }
@@ -640,16 +653,15 @@ export class AutoFetchProvider {
     const mode = normalizeRouteMode(settings.fetchMode);
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
     const effectiveOrder = this.effectiveOrder(order, settings);
-    const cacheAllowed = fetchCacheAllowed(settings);
+    const policy = fetchCachePolicy(settings);
+    const cacheAllowed = policy === 'enabled';
     if (cacheAllowed && this.fetchCacheEnabled === false) {
       this.cache = new ResultCache('fetch', Date.now);
     }
-    const target = !cacheAllowed && request.url.includes('#') ? documentTarget(request.url) : undefined;
-    if (!target?.id || !currentFetchTurn()?.documents.has(target.key)) this.fetchCacheEnabled = cacheAllowed;
-    const cache = this.cache;
-    const cacheSettings = cacheAllowed ? settings : { ...settings, cacheEligibility: false };
+    if (policy !== 'bypass') this.fetchCacheEnabled = cacheAllowed;
+    const cache = cacheAllowed ? this.cache : undefined;
     let cacheKey = '';
-    if (cacheAllowed) {
+    if (cache) {
       const accounts = await credentialSegments(this.providers, this.resolveKey, settings, 'fetch');
       cacheKey = fetchCacheKey(settings, request, effectiveOrder, [...accounts.values()].join('|'));
     }
@@ -668,7 +680,7 @@ export class AutoFetchProvider {
       let weakResult: WebFetchResult | undefined;
       let directError: unknown;
       if (effectiveOrder.includes('http')) {
-        const turn = cacheAllowed && settings.fetchCacheMaxEntries > 0 ? currentTurn() : undefined;
+        const turn = cache && settings.fetchCacheMaxEntries > 0 ? currentTurn() : undefined;
         const key = turn ? fingerprint(cacheKey) : '';
         const prior = turn?.missing.get(key);
         if (turn && prior && reuseMissing(prior.status, Date.now() - prior.at, settings.fetchCacheTtlMs, requestSignal.aborted)) {
@@ -692,7 +704,7 @@ export class AutoFetchProvider {
           const weak = isWeakFetch(result, text);
           if (!weak) {
             if (result.statusCode >= 200 && result.statusCode < 300 && !requestSignal.aborted)
-              cache.write(cacheKey, result, cacheSettings, httpExpiry(result));
+              cache?.write(cacheKey, result, settings, httpExpiry(result));
             return result;
           }
           weakResult = result;
@@ -738,9 +750,14 @@ export class AutoFetchProvider {
         );
         const weak = isWeakFetch(result, fetchResultText(result));
         if (weak && weakResult !== undefined) return weakResult;
-        if (!weak && result.statusCode >= 200 && result.statusCode < 300) cache.write(cacheKey, result, cacheSettings);
+        if (!weak && result.statusCode >= 200 && result.statusCode < 300) cache?.write(cacheKey, result, settings);
         return result;
       } catch (error) {
+        if (error instanceof ProviderSkipError && error.failure !== undefined) {
+          const { code, message } = error.failure;
+          if (directError === undefined || directError instanceof ProviderSkipError) throw webError(message, code);
+          throw webError(`${directFailureSummary(directError)}. Cloud fallback was blocked by the URL safety policy.`, code);
+        }
         if (stopsCloudFetchFallback(error)) throw error;
         if (weakResult !== undefined) return weakResult;
         if (hasErrorCode(error, 'WEB_PROVIDER_UNAVAILABLE') && directError !== undefined && !(directError instanceof ProviderSkipError)) {
@@ -750,10 +767,11 @@ export class AutoFetchProvider {
       }
     };
     try {
+      if (!cache) return await loadFetch();
       let loaded = false;
       const result = await cache.run(
         cacheKey,
-        cacheSettings,
+        settings,
         requestSignal,
         () => {
           loaded = true;
@@ -761,7 +779,7 @@ export class AutoFetchProvider {
         },
         httpExpiry,
       );
-      if (!loaded && cacheAllowed && !requestSignal.aborted) reusePublicDocument(result, request.url, settings.fetchCacheMaxEntries);
+      if (!loaded && !requestSignal.aborted) reusePublicDocument(result, request.url, settings.fetchCacheMaxEntries);
       return result;
     } catch (caught) {
       const error = caught instanceof CacheWaitInterrupted ? caught.cause : caught;

@@ -88,6 +88,17 @@ function anchorProblem(
 }
 
 test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs'] }, () => {
+  test('Crawl4AI 的上游许可和完整署名同时保留在分发文档中', { tags: ['smoke'] }, () => {
+    const credit =
+      'This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).';
+    for (const file of ['README.md', 'README.en.md', '.github/THIRD_PARTY_NOTICES.md']) {
+      expect(readFileSync(resolve(root, file), 'utf8')).toContain(credit);
+    }
+    const notices = readFileSync(resolve(root, '.github/THIRD_PARTY_NOTICES.md'), 'utf8');
+    for (const text of ['content_filter_strategy_lxml.py', 'END OF TERMS AND CONDITIONS', 'Attribution Requirement'])
+      expect(notices).toContain(text);
+  });
+
   test('发布包的运行时与宿主依赖声明和清单一致', { tags: ['smoke'] }, () => {
     const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
     const notices = readFileSync(resolve(root, '.github/THIRD_PARTY_NOTICES.md'), 'utf8');

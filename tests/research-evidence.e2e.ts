@@ -1,103 +1,234 @@
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test } from 'e2e';
-import { evaluateGraders, summarizeCase } from './agent-eval/graders.ts';
-import { loadCases, runSingleCase } from './agent-eval/runner.ts';
-import { createEvalRuntime } from './agent-eval/runtime.ts';
-import type { EvalCase } from './agent-eval/types.ts';
 
-const profile = { id: 'baseline', description: '' };
+const apiKey = 'offline-research-key';
 const paper = 'https://arxiv.org/html/1706.03762v5';
+const defaultUsage = { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 };
 
-function naturalQuestion() {
-  const scenario = loadCases().find((entry) => entry.id === 'dsh-natural-locations');
-  if (!scenario) throw new Error('Missing natural citation scenario');
-  return scenario;
+interface Usage {
+  readonly prompt_tokens: number;
+  readonly completion_tokens: number;
+  readonly total_tokens: number;
+}
+
+type Reply =
+  | { kind: 'text'; content: string; usage?: Usage | null }
+  | { kind: 'tool'; name: string; input: Record<string, unknown> }
+  | { kind: 'error'; error: string };
+
+type Message = { role: string; content: string | null; tool_call_id?: string };
+
+interface GraderReport {
+  readonly id: string;
+  readonly passed: boolean;
+  readonly detail: string;
+  readonly supportingCalls?: readonly number[];
+}
+
+interface ReadingSummary {
+  readonly calls: readonly { call: number; repeated: readonly string[]; status: string }[];
+  readonly counts: Readonly<Record<string, number>>;
+}
+
+interface ModelUsageReport {
+  readonly calls: readonly { kind: string; status: string }[];
+  readonly total: { inputTokens: number | null; outputTokens: number | null; totalTokens: number | null };
+  readonly peak: { inputTokens: number | null; outputTokens: number | null; totalTokens: number | null };
+}
+
+interface CaseReport {
+  readonly id: string;
+  readonly answer: string;
+  readonly passed: boolean;
+  readonly score: number;
+  readonly callCount: number;
+  readonly toolsCalled: readonly string[];
+  readonly graders: readonly GraderReport[];
+  readonly readingSummary?: ReadingSummary;
+  readonly modelUsage?: ModelUsageReport;
+}
+
+interface EvaluationReport {
+  readonly results: readonly CaseReport[];
+}
+
+const fetchPage = (url: string): Reply => ({ kind: 'tool', name: 'web_fetch', input: { url } });
+
+async function withModel<T>(
+  respond: (messages: Message[], index: number) => Reply,
+  run: (baseURL: string, requests: Message[][]) => Promise<T>,
+) {
+  const requests: Message[][] = [];
+  const unexpected: string[] = [];
+  const server = createServer((request, response) => {
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + apiKey) {
+      unexpected.push(String(request.url));
+      response.writeHead(404).end();
+      return;
+    }
+    let body = '';
+    request.setEncoding('utf8');
+    request.on('data', (chunk: string) => {
+      body += chunk;
+    });
+    request.on('end', () => {
+      const messages = (JSON.parse(body) as { messages: Message[] }).messages;
+      const index = requests.push(messages) - 1;
+      const reply = respond(messages, index);
+      response.setHeader('content-type', 'application/json');
+      if (reply.kind === 'error') {
+        response.writeHead(400).end(JSON.stringify({ error: { message: reply.error } }));
+        return;
+      }
+      const message =
+        reply.kind === 'text'
+          ? { role: 'assistant', content: reply.content }
+          : {
+              role: 'assistant',
+              content: null,
+              tool_calls: [
+                { id: 'call-' + index, type: 'function', function: { name: reply.name, arguments: JSON.stringify(reply.input) } },
+              ],
+            };
+      const payload: Record<string, unknown> = {
+        id: 'local',
+        object: 'chat.completion',
+        created: 1,
+        model: 'offline',
+        choices: [{ index: 0, message, finish_reason: reply.kind === 'text' ? 'stop' : 'tool_calls' }],
+      };
+      if (reply.kind !== 'text' || reply.usage !== null) {
+        payload.usage = reply.kind === 'text' ? (reply.usage ?? defaultUsage) : defaultUsage;
+      }
+      response.end(JSON.stringify(payload));
+    });
+  });
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('本地评测端口不可用');
+    const result = await run('http://127.0.0.1:' + address.port + '/v1', requests);
+    expect(unexpected).toEqual([]);
+    return result;
+  } finally {
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  }
+}
+
+async function runAgentCase(id: string, replies: readonly Reply[]) {
+  return withModel(
+    (_, index) => replies[index] ?? { kind: 'error', error: '评测请求超过预期次数' },
+    async (baseURL, requests) => {
+      const cwd = mkdtempSync(join(tmpdir(), 'reach-research-eval-'));
+      try {
+        const outDir = join(cwd, 'report');
+        const label = 'case';
+        const script = join(import.meta.dirname, 'agent-eval/cli.ts');
+        const env = {
+          SystemRoot: process.env.SystemRoot,
+          EVAL_LLM_BASE_URL: baseURL,
+          EVAL_LLM_API_KEY: apiKey,
+          EVAL_LLM_MODEL: 'offline',
+        };
+        const logs = await new Promise<string>((resolve, reject) => {
+          execFile(
+            process.execPath,
+            [script, '--case', id, '--out', outDir, '--label', label, '--concurrency', '1'],
+            { cwd, env, windowsHide: true, timeout: 90_000, encoding: 'utf8' },
+            (error, stdout, stderr) => {
+              if (error) reject(error);
+              else resolve(stdout + stderr);
+            },
+          );
+        });
+        const report = JSON.parse(readFileSync(join(outDir, label + '.json'), 'utf8')) as EvaluationReport;
+        expect(report.results.length, logs).toBe(1);
+        const result = report.results[0];
+        if (!result) throw new Error('评测报告缺少结果');
+        expect(result.id).toBe(id);
+        expect(requests.length, logs).toBe(replies.length);
+        return result;
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    },
+  );
 }
 
 test.describe('研究任务的来源、阅读与用量', { platforms: ['node'], tags: ['smoke', 'agent-eval'] }, () => {
   test('整页引用逐行核对摘要、表格列和章节，目录与交叉引用不能替代正文', async () => {
-    const scenario = naturalQuestion();
-    const runtime = await createEvalRuntime(scenario, profile);
-    try {
-      const execute: unknown = runtime.tools.web_fetch.execute;
-      if (typeof execute !== 'function') throw new Error('web_fetch unavailable');
-      await execute({ url: paper }, { toolCallId: 'page', messages: [] });
-      const grade = (answer: string, task = scenario) => evaluateGraders(task, runtime.calls, answer);
-      const correct =
-        '位置 | 数值 | 链接\n---|---|---\n摘要 | 41.8 | [摘要](' +
-        paper +
-        '#abstract1)\n表 2 | 41.8 | [表格](' +
-        paper +
-        '#S6.T2)\n第 6.1 节 | 41.0 | [原文](' +
-        paper +
-        '#S6.SS1)';
-      expect(grade(correct).map((g) => g.passed)).toEqual([true, true, true, true]);
-      expect(grade(correct.replace('#S6.T2)', ')'))[1].detail).toBe('whole-page citation for exact source');
-      expect(grade(correct.replace('表 2 | 41.8', '表 2 | 28.4'))[1].passed).toBe(false);
-      expect(grade(correct.replace('#S6.SS1)', '#S6.T2)'))[2].passed).toBe(false);
-      expect(grade('摘要为 41.8。另一项结论。[来源](' + paper + '#abstract1)')[0].passed).toBe(false);
-      const wrong = scenario.graders.map((g) =>
-        g.kind === 'claimCitation' && g.id === 'section' ? { ...g, sources: [paper + '#S6.T2'] } : g,
-      );
-      expect(grade(correct.replace('#S6.SS1)', '#S6.T2)'), { ...scenario, graders: wrong })[2].supportingCalls).toEqual([]);
-    } finally {
-      await runtime.dispose();
-    }
+    const correct =
+      '位置 | 数值 | 链接\n---|---|---\n摘要 | 41.8 | [摘要](' +
+      paper +
+      '#abstract1)\n表 2 | 41.8 | [表格](' +
+      paper +
+      '#S6.T2)\n第 6.1 节 | 41.0 | [原文](' +
+      paper +
+      '#S6.SS1)';
+    const run = (answer: string, id = 'dsh-natural-locations') => runAgentCase(id, [fetchPage(paper), { kind: 'text', content: answer }]);
+
+    const correctResult = await run(correct);
+    expect(correctResult.graders.map((grade) => grade.passed)).toEqual([true, true, true, true]);
+
+    const wholePage = await run(correct.replace('#S6.T2)', ')'));
+    expect(wholePage.graders.find((grade) => grade.id === 'table')?.detail).toBe('whole-page citation for exact source');
+
+    const wrongValue = await run(correct.replace('表 2 | 41.8', '表 2 | 28.4'));
+    expect(wrongValue.graders.find((grade) => grade.id === 'table')?.passed).toBe(false);
+
+    const wrongSection = await run(correct.replace('#S6.SS1)', '#S6.T2)'));
+    expect(wrongSection.graders.find((grade) => grade.id === 'section')?.passed).toBe(false);
+
+    const unlinkedClaim = await run('摘要为 41.8。另一项结论。[来源](' + paper + '#abstract1)');
+    expect(unlinkedClaim.graders.find((grade) => grade.id === 'abstract')?.passed).toBe(false);
+
+    const tableAsSectionSource = await run(correct.replace('#S6.SS1)', '#S6.T2)'), 'dsh-table-source-cannot-support-section');
+    expect(tableAsSectionSource.graders.find((grade) => grade.id === 'section')?.supportingCalls).toEqual([]);
   });
 
   test('同一事实按来源组区分独立核验、同源重读、未知关系与请求失败', async () => {
     const a = 'https://example.org/report';
     const b = 'https://example.net/observations';
     const c = 'https://example.com/reprint';
-    const scenario: EvalCase = {
-      ...naturalQuestion(),
-      independentSourceGroups: [
-        { id: 'a', urls: [a] },
-        { id: 'b', urls: [b] },
-      ],
-      fixtures: [a, b, c].map((url) => ({ url, body: '<article><p>Four instruments returned data.</p></article>' })),
-      graders: [{ id: 'count', kind: 'claimCitation', claim: '四台', evidence: 'Four instruments', sources: [a, b, c] }],
-    };
-    const runtime = await createEvalRuntime(scenario, profile);
-    try {
-      const execute: unknown = runtime.tools.web_fetch.execute;
-      if (typeof execute !== 'function') throw new Error('web_fetch unavailable');
-      for (const url of [a, b, a, c, 'http://127.0.0.1/'])
-        await execute({ url }, { toolCallId: String(runtime.calls.length), messages: [] });
-      const answer = '四台。[来源](' + a + ')';
-      const grades = evaluateGraders(scenario, runtime.calls, answer);
-      const result = summarizeCase(scenario, grades, runtime.calls, answer, 0);
-      expect(result.readingSummary?.counts).toEqual({ added: 1, independent: 1, repeated: 1, unknown: 1, invalid: 1, unmatched: 0 });
-      expect(result.readingSummary?.calls[2].repeated).toEqual(['count']);
-      expect(JSON.stringify(result.readingSummary)).not.toContain('https://');
-    } finally {
-      await runtime.dispose();
-    }
+    const result = await runAgentCase('dsh-evidence-independence', [
+      fetchPage(a),
+      fetchPage(b),
+      fetchPage(a),
+      fetchPage(c),
+      fetchPage('http://127.0.0.1/'),
+      { kind: 'text', content: '四台。[来源](' + a + ')' },
+    ]);
+    expect(result.readingSummary?.counts).toEqual({
+      added: 1,
+      independent: 1,
+      repeated: 1,
+      unknown: 1,
+      invalid: 1,
+      unmatched: 0,
+    });
+    expect(result.readingSummary?.calls[2]?.repeated).toEqual(['count']);
+    expect(JSON.stringify(result.readingSummary ?? null).includes('https://')).toBe(false);
   });
 
   test('评测通过 SDK 记录主回答与补充回答的输入总量和单步峰值，缺失值不能计零', async () => {
     for (const missing of [false, true]) {
-      let requests = 0;
-      const provider = createOpenAICompatible({
-        name: 'offline',
-        baseURL: 'https://example.org/v1',
-        apiKey: 'offline',
-        fetch: async () => {
-          const first = ++requests === 1;
-          return Response.json({
-            id: 'response',
-            object: 'chat.completion',
-            created: 1,
-            model: 'offline',
-            choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: first ? '' : '回答' } }],
-            usage:
-              !first && missing
-                ? undefined
-                : { prompt_tokens: first ? 20 : 38, completion_tokens: first ? 4 : 8, total_tokens: first ? 24 : 46 },
-          });
+      const result = await runAgentCase('dsh-natural-locations', [
+        { kind: 'text', content: '', usage: { prompt_tokens: 20, completion_tokens: 4, total_tokens: 24 } },
+        {
+          kind: 'text',
+          content: '回答',
+          usage: missing ? null : { prompt_tokens: 38, completion_tokens: 8, total_tokens: 46 },
         },
-      });
-      const result = await runSingleCase(provider.chatModel('offline'), naturalQuestion(), profile);
+      ]);
       expect(result.answer).toBe('回答');
       expect(result.modelUsage?.calls.map((item) => item.kind)).toEqual(['main', 'summary']);
       expect(result.modelUsage?.total.inputTokens).toBe(missing ? null : 58);

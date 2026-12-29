@@ -70,7 +70,7 @@ export function untrustedFetchProvider(provider: WebFetchProvider): WebFetchProv
         result = await provider.fetch(request, signal);
         return markUntrustedFetch(result);
       } finally {
-        trackDelivery(result);
+        trackDelivery(result, request.url);
       }
     },
   };
@@ -276,9 +276,9 @@ function visibleHtml(input: string) {
   return depth > 0 ? visible : visible + html.slice(cursor);
 }
 
-function withoutArticleNavigation(input: string): string {
+function withoutArticleNavigation(input: string, wholePage = false): string {
   const html = visibleHtml(input);
-  if (!/<nav[\s>]/iu.test(html) || !/<article[\s>]/iu.test(html)) return html;
+  if (!/<nav[\s>]/iu.test(html) || (!wholePage && !/<article[\s>]/iu.test(html))) return html;
   let articles = 0;
   let navigation = 0;
   let start = 0;
@@ -289,8 +289,8 @@ function withoutArticleNavigation(input: string): string {
     if (match[0].endsWith('/>')) continue;
     if (name === 'article') {
       articles = match[1] ? Math.max(0, articles - 1) : articles + 1;
-      if (!articles) navigation = 0;
-    } else if (articles && name === 'nav') {
+      if (!wholePage && !articles) navigation = 0;
+    } else if ((wholePage || articles) && name === 'nav') {
       if (!match[1]) {
         if (navigation++ === 0) start = match.index;
       } else if (navigation && --navigation === 0) {
@@ -299,17 +299,40 @@ function withoutArticleNavigation(input: string): string {
       }
     }
   }
+  if (wholePage && navigation && !/<(?:main|article)[\s>]/iu.test(html.slice(start))) return text + html.slice(cursor, start);
   return text + html.slice(cursor);
 }
 
-export function hasArticleBody(input: string): boolean {
+export function emptyHtmlBody(input: string, visible: string, sectionId?: string): boolean {
+  if (!visible && sectionId) {
+    for (const [, closing, , attrs] of visibleHtml(input).matchAll(HTML_TAG)) {
+      if (!closing && attribute(attrs, 'id') === sectionId) return false;
+    }
+  }
+  if (!visible) return true;
+  const hasNavigation = /<nav[\s>]/iu.test(input);
+  const html = hasNavigation ? withoutArticleNavigation(input, true) : input;
+  const start = html.search(/<head[\s>]/iu);
+  const end = /<\/head\s*>/iu.exec(html);
+  if (start < 0 || !end || end.index < start) return hasNavigation && !htmlToText(html);
+  const after = end.index + end[0].length;
+  if (!hasNavigation) return htmlToText(html.slice(start, after)) === visible;
+  return !htmlToText(html.slice(0, start) + html.slice(after));
+}
+
+export function hasArticleBody(input: string, loadingIds?: Set<string>): boolean {
   if (!/<article\b/iu.test(input)) return false;
   for (const article of withoutArticleNavigation(input).matchAll(/<article\b[^>]*>([\s\S]*?)(?:<\/article\s*>|$)/giu)) {
-    for (const paragraph of article[1].matchAll(/<p\b[^>]*>([\s\S]*?)(?:<\/p\s*>|$)/giu)) {
-      const text = htmlToText(paragraph[1])
+    for (const paragraph of article[1].matchAll(/<p\b([^>]*)>([\s\S]*?)(?:<\/p\s*>|$)/giu)) {
+      const text = htmlToText(paragraph[2])
         .replace(/[.,!！?？。…，\s]+/gu, ' ')
         .trim();
-      if (text.length > 0 && !ARTICLE_LOADING_TEXT.test(text) && !ARTICLE_TITLE_PLACEHOLDER.test(text)) return true;
+      if (!text || ARTICLE_TITLE_PLACEHOLDER.test(text)) continue;
+      if (!ARTICLE_LOADING_TEXT.test(text)) return true;
+      if (loadingIds) {
+        const id = attribute(paragraph[1], 'id');
+        if (id && id.length <= 128) loadingIds.add(id);
+      }
     }
   }
   return false;
@@ -430,6 +453,60 @@ function attribute(attrs: string, key: string): string | undefined {
   return undefined;
 }
 
+export function publicationTime(html: string): string | undefined {
+  const prefix = html.slice(0, 65536);
+  if (!/publishdate|datepublished|article:published_time/iu.test(prefix)) return;
+  let head = false;
+  let published: string | undefined;
+  for (const [, closing, tag, attrs] of stripDroppedBlocks(prefix).matchAll(HTML_TAG)) {
+    const name = tag.toLowerCase();
+    if (name === 'body' || (closing && name === 'head')) break;
+    if (name === 'head') head = true;
+    if (!head || closing || name !== 'meta') continue;
+    if (
+      attribute(attrs, 'property')?.toLowerCase() !== 'article:published_time' &&
+      attribute(attrs, 'name')?.toLowerCase() !== 'publishdate' &&
+      attribute(attrs, 'itemprop')?.toLowerCase() !== 'datepublished'
+    )
+      continue;
+    const value = attribute(attrs, 'content')?.trim();
+    if (!value || (published && value !== published)) return;
+    if (!/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)?)?$/u.test(value))
+      return;
+    const day = value.slice(0, 10);
+    if (!Number.isFinite(Date.parse(value)) || !new Date(day).toISOString().startsWith(day)) return;
+    published = value;
+  }
+  return published;
+}
+
+export function htmlCharset(prefix: string): string | undefined {
+  for (const [, closing, tag, attrs] of stripDroppedBlocks(prefix).matchAll(HTML_TAG)) {
+    if (closing || tag.toLowerCase() !== 'meta') continue;
+    let label = attribute(attrs, 'charset');
+    if (!label && attribute(attrs, 'http-equiv')?.trim().toLowerCase() === 'content-type') {
+      label = /(?:^|;)\s*charset\s*=\s*["']?([^"';\s]+)/iu.exec(attribute(attrs, 'content') ?? '')?.[1];
+    }
+    if (!label) continue;
+    try {
+      const encoding = new TextDecoder(label.trim()).encoding;
+      return encoding.startsWith('utf-16') ? 'utf-8' : encoding;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+  return undefined;
+}
+
+export function unreadableText(text: string): boolean {
+  if (!text.includes('\uFFFD') && !text.includes('\0')) return false;
+  let damaged = 0;
+  for (const char of text) {
+    if (char === '\uFFFD' || char === '\0') damaged++;
+  }
+  return damaged >= 8 && damaged * 10 >= text.length;
+}
+
 function linkTarget(attrs: string, base: string | undefined): string | undefined {
   const href = attribute(attrs, 'href')?.trim();
   if (!href || href.length > 8192 || /[\\\r\n\t]|&(?:#\w+|\w+);/u.test(href)) return undefined;
@@ -516,6 +593,89 @@ function namedHeadings(source: string, requested?: string) {
   return headings;
 }
 
+function headingAnchor(heading: string, id?: string, container?: string) {
+  for (const match of heading.matchAll(HTML_TAG)) {
+    if (match[1] || match[2].toLowerCase() !== 'a') continue;
+    const href = attribute(match[3], 'href');
+    if (!href?.startsWith('#')) continue;
+    const target = href.slice(1);
+    if (target && (target === container || target === id)) return target;
+    if (
+      target &&
+      target === attribute(match[3], 'id') &&
+      /^\s*[#¶]?\s*<\/a\s*>\s*(?:<\/span\s*>\s*)*$/iu.test(heading.slice(match.index + match[0].length))
+    )
+      return target;
+  }
+  return undefined;
+}
+
+function headingLink(url: string, id: string, heading: string) {
+  if (!/^[\p{L}\p{N}_.:~-]{1,128}$/u.test(id)) return;
+  const href = linkTarget(` href="#${id}"`, url);
+  if (!href || !documentTarget(href)?.id) return;
+  const title = htmlToText(heading)
+    .replace(/\s+/gu, ' ')
+    .replace(/[¶#]\s*$/u, '')
+    .trim();
+  if (!title || title.length > 180 || /[<>]/u.test(title)) return;
+  const label = title.replaceAll('\\', '\\\\').replaceAll('[', '\\[').replaceAll(']', '\\]');
+  return { label, href };
+}
+
+export function manualContents(html: string, url: string, budget: number): string | undefined {
+  if (budget < 16384 || url.includes('#') || !documentTarget(url)) return;
+  const source = withoutArticleNavigation(html);
+  const sections: { id?: string; offset: number }[] = [];
+  const counts = new Map<string, number>();
+  const entries = new Map<string, { heading: string; level: number }>();
+  let headings = 0;
+  for (const match of source.matchAll(HTML_TAG)) {
+    const tag = match[2].toLowerCase();
+    if (match[1]) {
+      if (tag === 'section') sections.pop();
+      continue;
+    }
+    const id = attribute(match[3], 'id');
+    if (id) {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+      if (counts.size > 16384) return;
+    }
+    const offset = match.index + match[0].length;
+    if (tag === 'section') sections.push({ id, offset });
+    if (!headingLevel(tag)) continue;
+    headings++;
+    const heading = /^([\s\S]*?)<\/h([1-6])\s*>/iu.exec(source.slice(offset, offset + 768));
+    if (!heading || Number(heading[2]) !== headingLevel(tag)) continue;
+    const section = sections.at(-1);
+    const container =
+      section && match.index - section.offset < 128 && !source.slice(section.offset, match.index).trim() ? section.id : undefined;
+    const target = headingAnchor(heading[1], id, container) ?? (/<a[\s>]/iu.test(heading[1]) ? undefined : id);
+    if (target) entries.set(target, { heading: heading[1], level: Number(heading[2]) });
+    if (entries.size > 512) return;
+  }
+  for (const section of sections) if (section.id) entries.delete(section.id);
+  if (entries.size < 24) return;
+  const links = [];
+  for (const [id, { heading, level }] of entries) {
+    if (counts.get(id) !== 1) continue;
+    const line = headingLink(url, id, heading);
+    if (!line) continue;
+    links.push({ ...line, level });
+  }
+  if (links.length < 24 || links.length < headings * 0.75) return;
+  const full = links.map(({ label, href }) => `- [${label}](${href})`).join('\n');
+  if (full.length <= 16384) return full;
+  const top = Math.min(...links.map(({ level }) => level));
+  const lines = links.map(({ label, href, level }) => {
+    if (level <= top + 1 || !href.startsWith(url + '#')) return `- [${label}](${href})`;
+    return `  - ${label} \`${href.slice(url.length)}\``;
+  });
+  const compact = `子节完整地址为 ${url} 加上对应的 # 片段。\n\n` + lines.join('\n');
+  const index = compact.length < full.length ? compact : full;
+  return index.length <= budget ? index : undefined;
+}
+
 export function sectionLinks(html: string, url: string, content: string, limit: number, unresolvedId?: string): string {
   const budget = Math.min(1200, Math.floor(limit / 12));
   if (budget < 64 || url.includes('#') || !documentTarget(url)) return '';
@@ -581,28 +741,11 @@ export function sectionOverview(html: string, section: string, url: string, limi
     const offset = match.index + match[0].length;
     const heading = /^([\s\S]*?)<\/h([1-6])\s*>/iu.exec(section.slice(offset, offset + 768));
     if (!heading || Number(heading[2]) !== level + 1) return undefined;
-    let id = attribute(match[3], 'id');
-    if (!id) {
-      for (const a of heading[1].matchAll(HTML_TAG)) {
-        if (a[1] || a[2].toLowerCase() !== 'a') continue;
-        const target = attribute(a[3], 'id');
-        if (
-          target &&
-          attribute(a[3], 'href') === '#' + target &&
-          /^\s*[#¶]?\s*<\/a\s*>\s*(?:<\/span\s*>\s*)*$/iu.test(heading[1].slice(a.index + a[0].length))
-        )
-          id = target;
-      }
-    }
-    if (!id || !/^[\p{L}\p{N}_.:~-]{1,128}$/u.test(id) || links.has(id)) return undefined;
-    const target = linkTarget(` href="#${id}"`, url);
-    const title = htmlToText(heading[1])
-      .replace(/\s+/gu, ' ')
-      .replace(/[¶#]\s*$/u, '')
-      .trim();
-    if (!target || !documentTarget(target)?.id || !title || title.length > 180 || /[<>]/u.test(title)) return undefined;
-    const label = title.replaceAll('\\', '\\\\').replaceAll('[', '\\[').replaceAll(']', '\\]');
-    links.set(id, `- [${label}](${target})`);
+    const id = attribute(match[3], 'id') ?? headingAnchor(heading[1]);
+    if (!id || links.has(id)) return undefined;
+    const line = headingLink(url, id, heading[1]);
+    if (!line) return undefined;
+    links.set(id, `- [${line.label}](${line.href})`);
     if (intro < 0) intro = match.index;
   }
   if (links.size < 2) return undefined;
@@ -823,17 +966,128 @@ function articleLocations(url: string, chunks: string[], ranges: SectionRanges, 
   return { visit, locate };
 }
 
-export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = Infinity, ranges?: SectionRanges): string {
+function withoutSiteMenus(html: string): string {
+  if (!/<(?:header|footer|nav)\b/iu.test(html) || !/<article[\s>]/iu.test(html)) return html;
+  let protectedDepth = 0;
+  let region: { name: string; start: number; links: number; linkChars: number; chars: number; anchor: boolean; keep: boolean } | undefined;
+  let paragraph = false;
+  let previous = 0;
+  let cursor = 0;
+  let result = '';
+  for (const match of html.matchAll(HTML_TAG)) {
+    const [, closing, tag, attrs] = match;
+    const name = tag.toLowerCase();
+    const selfClosing = match[0].endsWith('/>');
+    if (name === 'article' || name === 'main') {
+      if (!selfClosing) protectedDepth = Math.max(0, protectedDepth + (closing ? -1 : 1));
+      region = undefined;
+      continue;
+    }
+    if (protectedDepth) continue;
+    const end = match.index + match[0].length;
+    if (!region) {
+      if (!closing && !selfClosing && (name === 'header' || name === 'footer' || name === 'nav')) {
+        region = { name, start: match.index, links: 0, linkChars: 0, chars: 0, anchor: false, keep: false };
+        paragraph = false;
+        previous = end;
+      } else continue;
+    } else {
+      const text = decodeHtmlEntities(html.slice(previous, match.index)).trim();
+      const length = text.length;
+      region.chars += length;
+      if (region.anchor) region.linkChars += length;
+      if (
+        /\b\d{4}[-年/]\d|^by\s/iu.test(text) ||
+        (region.anchor
+          ? /^(?:来源|作者|记者|编辑|参考文献|数据|sources?|references?)\s*(?:[:：]|$)/iu.test(text)
+          : /[。！？]|^(?:来源|作者|记者|编辑|参考文献|数据|sources?\b|references?\b)/iu.test(text) ||
+            (paragraph && /[\p{L}\p{N}]/u.test(text) && !/^©\s*\d{4}$/u.test(text)))
+      )
+        region.keep = true;
+      previous = end;
+      if (name === region.name && closing) {
+        const linkRatio = region.chars > 0 ? region.linkChars / region.chars : 0;
+        if (!region.keep && !region.anchor && region.links >= 3 && linkRatio > 0.6) {
+          result += html.slice(cursor, region.start) + ' ';
+          cursor = end;
+        }
+        region = undefined;
+        continue;
+      }
+      if (name === 'p') paragraph = !closing && !selfClosing;
+      if (closing && headingLevel(name) && (region.name !== 'footer' || !/^\s*<ul[\s>]/iu.test(html.slice(end, end + 64))))
+        region.keep = true;
+      if (name === region.name || /^(?:h1|cite|time|table|figure|pre|code|math|address|blockquote)$/u.test(name)) region.keep = true;
+    }
+    if (closing && name === 'a') region.anchor = false;
+    if (closing) continue;
+    if (
+      (/^(?:h[2-6]|section|p)$/u.test(name) && attribute(attrs, 'id')) ||
+      /\b(?:rel|class|id|role|itemprop)\s*=\s*["']?[^"'<>]*(?:author|byline|published|citation|bibliograph|reference|footnote|doc-endnote)/iu.test(
+        attrs,
+      )
+    )
+      region.keep = true;
+    if (name === 'a' && !selfClosing) {
+      const href = attribute(attrs, 'href');
+      if (!href || href.includes('#') || region.anchor || attribute(attrs, 'id') || attribute(attrs, 'name')) region.keep = true;
+      region.anchor = true;
+      region.links++;
+    }
+  }
+  return result + html.slice(cursor);
+}
+
+function numberedReference(document: string, alias: string, url: string) {
+  const section = htmlSection(document, alias);
+  if (!section) return;
+  const opening = /^<section\b([^<>]{1,512})>/iu.exec(section);
+  const id = opening && attribute(opening[1], 'id');
+  if (!id || !/^section-\d+(?:\.\d+){0,12}$/u.test(id) || id.length > 128 || id === alias) return;
+  if (htmlSection(document, id) === section) return linkTarget(` href="#${id}"`, url);
+}
+
+function articleContinuation(tail: string, url: string): string {
+  const html = withoutArticleNavigation(tail, true).trimStart();
+  if (!/^<section[\s>]/iu.test(html)) return '';
+  const unrelated = /评论|留言|回复|推荐|相关阅读|comments?|replies|discussion|related|recommend|navigation|menu/iu;
+  let paragraphs = 0;
+  for (const match of html.matchAll(HTML_TAG)) {
+    const [, closing, tag, attrs] = match;
+    const name = tag.toLowerCase();
+    if (name === 'section' && closing) {
+      if (paragraphs < 2) return '';
+      const extra = htmlToMarkdown(html.slice(0, match.index), url);
+      const heading = /^#{2,6} (.+)\n\n/u.exec(extra);
+      return heading && !unrelated.test(heading[1]) ? '\n\n' + extra : '';
+    }
+    if (attrs && ['class', 'id', 'role', 'aria-label'].some((key) => unrelated.test(attribute(attrs, key) ?? ''))) return '';
+    if (!match.index || name === 'a' || HTML_INLINE_TAGS.has(name) || headingLevel(name)) continue;
+    if (name !== 'p') return '';
+    if (!closing && /^\s*[\p{L}\p{N}]/u.test(html.slice(match.index + match[0].length))) paragraphs++;
+  }
+  return '';
+}
+
+export function htmlToMarkdown(
+  input: unknown,
+  url?: unknown,
+  preferMainAbove = Infinity,
+  ranges?: SectionRanges,
+  referenceDocument?: string,
+): string {
   if (typeof input !== 'string' || input.length === 0) return '';
-  const source = singleMathRepresentation(withoutArticleNavigation(input));
+  const visible = withoutArticleNavigation(input);
+  const source = singleMathRepresentation(ranges ? withoutSiteMenus(visible) : visible);
   const tags = new RegExp(HTML_TAG);
   const chunks: string[] = [];
   const locations = ranges && typeof url === 'string' ? articleLocations(url, chunks, ranges, source) : undefined;
-  const main = { count: 0, start: 0, end: 0 };
-  const article = { count: 0, start: 0, end: 0 };
+  const main = { count: 0, start: 0, end: 0, htmlEnd: 0 };
+  const article = { count: 0, start: 0, end: 0, htmlEnd: 0 };
   let hasEntryClass = false;
   let link: { start: number; buffer: string[]; target: string | undefined } | undefined;
   let remainingLinkChars = MAX_RESPONSE_BODY_BYTES;
+  const references = new Map<string, string | undefined>();
   let preBuffer: string[] | undefined;
   let preDepth = 0;
   let preLanguage = '';
@@ -1035,7 +1289,13 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
       const buffer = inTable ? tableCell : chunks;
       if (!closing) {
         if (adjacentLink && buffer) buffer.push(' ');
-        const target = remainingLinkChars > 0 ? linkTarget(attrs, typeof url === 'string' ? url : undefined) : undefined;
+        let target = remainingLinkChars > 0 ? linkTarget(attrs, typeof url === 'string' ? url : undefined) : undefined;
+        if (target && referenceDocument && typeof url === 'string' && /(?:^|\s)xref(?:\s|$)/u.test(classAttribute(attrs))) {
+          const alias = /^#([a-z][\w.:-]{0,127})$/iu.exec(attribute(attrs, 'href') ?? '')?.[1];
+          if (alias && !alias.startsWith('section-') && references.size < 3 && !references.has(alias))
+            references.set(alias, numberedReference(referenceDocument, alias, url));
+          if (alias) target = references.get(alias) ?? target;
+        }
         link = buffer ? { start: buffer.length, buffer, target } : undefined;
       } else if (link && link.buffer === buffer) {
         const label = buffer.slice(link.start).join('');
@@ -1185,8 +1445,10 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
       } else ensureBreak(2);
       if ((name === 'main' || name === 'article') && !selfClosing) {
         const region = name === 'main' ? main : article;
-        if (closing) region.end = chunks.length;
-        else {
+        if (closing) {
+          region.end = chunks.length;
+          region.htmlEnd = lastIndex;
+        } else {
           region.count += 1;
           region.start = chunks.length;
           if (name === 'article') hasEntryClass = /(?:^|\s)hentry(?:\s|$)/iu.test(classes);
@@ -1213,7 +1475,10 @@ export function htmlToMarkdown(input: unknown, url?: unknown, preferMainAbove = 
       const date =
         /^(?:日期[：:]\s*\[?)?(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4})(?=\]|\s|$)/mu;
       const published = date.exec(afterTitle);
-      if (published && published.index < 320 && afterTitle.includes('\n\n', published.index)) return body;
+      if (published && published.index < 320 && afterTitle.includes('\n\n', published.index)) {
+        if (main.count !== 1 || main.start > article.start || main.end <= article.end || typeof url !== 'string') return body;
+        return body + articleContinuation(source.slice(article.htmlEnd, main.htmlEnd), url);
+      }
     }
   }
   const document = cleanMarkdown(chunks.join(''), url);

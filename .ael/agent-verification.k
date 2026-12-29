@@ -86,14 +86,14 @@ impl.Bind(ref.invariant("unofficial_endpoints_never_receive_keys")) {
 
 ael.Invariant("gate_survives_provider_outage") {
     title = "Gate survives provider outage"
-    statement = "Plugin apply and tool registration complete even when credential lookup or provider quota preflight fails."
+    statement = "Plugin apply registers search and fetch providers, including auto, without invoking the credential resolver."
     category = "liveness"
     scope = [ref.component("host_entry")]
 }
 
 impl.Bind(ref.invariant("gate_survives_provider_outage")) {
     verified_by = [
-        impl.file("tests/safety.e2e.ts", purpose = "Simulates credential service failures during apply and asserts all providers still register.")
+        impl.file("tests/safety.e2e.ts", purpose = "Loads the plugin through a real Context host whose credential resolver throws if invoked, and asserts provider registration completes with zero resolver calls.")
     ]
 }
 
@@ -127,7 +127,8 @@ ael.Invariant("repository_stays_lean_and_comment_free") {
 
 impl.Bind(ref.invariant("repository_stays_lean_and_comment_free")) {
     verified_by = [
-        impl.file("tests/standards.e2e.ts", purpose = "Runs the real standards, comment, AST boundary, size budget, and green-zone classifier checks.")
+        impl.file("tests/standards.e2e.ts", purpose = "Runs the real standards, comment, AST boundary, and green-zone classifier checks.")
+        impl.file("tests/standards-cli.e2e.ts", purpose = "Runs the real coverage and bundle-budget CLIs to verify runtime-only coverage merging, artifact correspondence, and gzip and raw budgets.")
         impl.file("tests/readme-generation.e2e.ts", purpose = "Regenerates installation constraints from the package manifest and runtime settings.")
     ]
 }

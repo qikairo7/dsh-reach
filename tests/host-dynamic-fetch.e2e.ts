@@ -1,18 +1,24 @@
-import { expect, test } from 'e2e';
-import { DEFAULT_SETTINGS, resolveSettings } from '../src/settings.ts';
-import { HttpFetchProvider } from '../src/providers/http.ts';
-import { FirecrawlProvider } from '../src/providers/firecrawl.ts';
-import { AutoFetchProvider } from '../src/providers/router.ts';
-import { CloudFetchGuard } from '../src/cloudPolicy.ts';
-import { ProviderRunner } from '../src/providerRunner.ts';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import https from 'node:https';
+import { Readable } from 'node:stream';
+import type { WebFetchProvider } from '@deepseek-ai/dsh-web/types';
+import { test } from 'e2e';
+import { apply, Config } from '../src/index.ts';
 import { readInstalledConfig } from './support/installed-config.ts';
 
-const installed = resolveSettings(readInstalledConfig());
-if (!Array.isArray(installed.fetchOrder) || !installed.fetchOrder.every((item) => typeof item === 'string'))
-  throw new Error('安装配置缺少抓取顺序');
-const installedOrder = installed.fetchOrder;
+const BASE = 'https://203.0.113.42';
+const TARGET = BASE + '/article';
+const RENDER = BASE + '/render';
+const FIRECRAWL_ENDPOINT = 'https://api.firecrawl.dev/v2/scrape';
+const TAVILY_ENDPOINT = 'https://api.tavily.com/extract';
+const FIRECRAWL_KEY_ENV = 'DSH_E2E_HOST_DYNAMIC_FETCH_FIRECRAWL_KEY';
+const TAVILY_KEY_ENV = 'DSH_E2E_HOST_DYNAMIC_FETCH_TAVILY_KEY';
+const FIRECRAWL_TEXT = 'Rendered article from firecrawl with enough readable content for the public extraction policy.';
+const TAVILY_TEXT = 'Rendered article from tavily with enough readable content for the public extraction policy.';
+const LOADED_TEXT = 'Loaded article with enough readable content for the public extraction policy.';
+const HEADER_ONLY_TEXT = 'Page header only with enough readable content for the public extraction policy.';
 
-const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }] as const;
 const dynamicBodies = [
   '<html><body><div id="root"></div><script>setTimeout(() => { document.getElementById("root").innerHTML = "<h1>Quotes to Scrape</h1><p>Quotes from the rendered page.</p>"; }, 100);</script></body></html>',
   '<html><body><main id="app"></main><script src="https://cdn.example.test/vue.js"></script><script>createApp({ template: "<h1>Quotes to Scrape</h1><p>Delayed rendered content.</p>" }).mount("#app");</script></body></html>',
@@ -25,87 +31,238 @@ const dynamicBodies = [
   '<html><body><div id="products"></div><p>Enable JavaScript to see products</p><script>fetch("/api/products").then((response) => response.json()).then((products) => { document.getElementById("products").insertAdjacentHTML("beforeend", products.map((product) => `<p>${product.name}</p>`).join("")); });</script></body></html>',
 ];
 
-function fetchScenario(
-  body: string | ((url: string) => string),
-  options: { status?: number; order?: string[]; cloud?: boolean; firecrawl?: boolean } = {},
-) {
-  const calls: string[] = [];
-  const settings = {
-    ...DEFAULT_SETTINGS,
-    ...installed,
-    fetchOrder: options.order ?? [...installedOrder],
-    firecrawl: { ...DEFAULT_SETTINGS.firecrawl, enabled: options.cloud !== false && options.firecrawl !== false },
-    anysearch: { ...DEFAULT_SETTINGS.anysearch, enabled: options.cloud !== false },
-    keenable: { ...DEFAULT_SETTINGS.keenable, enabled: options.cloud !== false },
-  };
-  const http = new HttpFetchProvider({
-    settings: () => settings,
-    lookup: publicLookup,
-    fetch: async (url) => {
-      calls.push('http');
-      return new Response(typeof body === 'string' ? body : body(String(url)), {
-        status: options.status ?? 200,
-        headers: { 'content-type': 'text/html; charset=utf-8' },
-      });
-    },
-  });
-  const cloud = (id: string) => ({
-    id,
-    available: () => true,
-    ready: async () => true,
-    fetch: async ({ url }: { url: string }) => {
-      calls.push(id);
-      return { url, statusCode: 200, body: { kind: 'text' as const, content: 'Rendered article from ' + id }, truncated: false };
-    },
-  });
-  const fetcher = new AutoFetchProvider({
-    settings: () => settings,
-    providers: { http, anysearch: cloud('anysearch'), keenable: cloud('keenable'), firecrawl: cloud('firecrawl') },
-  });
-  return { fetcher, calls };
-}
-
 const lateArticle =
   '<div id="article"></div><script>const delay = 10000; setTimeout(function () { document.getElementById("article").innerHTML = "<p>Loaded article</p>"; }, delay);</script>';
 
-async function scrapeScenario(html: string, requestTimeoutMs: number, cancel = false, rendered?: string) {
-  const settings = () => ({ ...DEFAULT_SETTINGS, requestTimeoutMs });
-  const controller = new AbortController();
-  const http = new HttpFetchProvider({
-    settings,
-    lookup: publicLookup,
-    fetch: async () => new Response(html, { headers: { 'content-type': 'text/html' } }),
-  });
-  const firecrawl = new FirecrawlProvider({ settings, resolveKey: async () => undefined });
-  const fetcher = new AutoFetchProvider({ settings, providers: { http, firecrawl } });
-  const requests: Array<{ waitFor?: number; maxAge?: number; timeout?: number; formats: string[] }> = [];
-  let interrupted = false;
-  const original = globalThis.fetch;
-  globalThis.fetch = async (input, init) => {
-    if (!String(input).endsWith('/v2/scrape') || typeof init?.body !== 'string') throw new Error('Unexpected network request');
-    const payload = JSON.parse(init.body);
-    requests.push(payload);
-    if (cancel) {
-      controller.abort();
-      interrupted = init.signal?.aborted === true;
-      init.signal?.throwIfAborted();
-      throw new Error('Missing abort signal');
-    }
-    const markdown = payload.waitFor >= 10_000 && payload.maxAge === 0 ? 'Loaded article' : 'Page header only';
-    const url = payload.maxAge === 0 ? payload.url : 'http://example.org/article';
-    const body = rendered === undefined ? markdown : 'Topics: cloudcomputingsecurity';
-    const output = rendered !== undefined && payload.formats.includes('html') ? { html: rendered } : { markdown: body };
-    return Response.json({ success: true, data: { ...output, metadata: { url } } });
+const BASE_CONFIG = {
+  ...readInstalledConfig(),
+  searchMode: 'fast',
+  fetchMode: 'fast',
+  intentRouting: false,
+  languageRouting: false,
+  officialDocsEnabled: false,
+  newsFreshnessEnabled: false,
+  enrichEnabled: false,
+  httpEnabled: true,
+  anysearchEnabled: false,
+  keenableEnabled: false,
+  exaEnabled: false,
+  tavilyEnabled: false,
+  firecrawlEnabled: false,
+  tinyfishEnabled: false,
+  crawl4aiEnabled: false,
+  zhihuEnabled: false,
+  tavilyFetchEnabled: true,
+  tavilySearchEnabled: false,
+  tavilyNetworkMode: 'host',
+  firecrawlFetchEnabled: true,
+  firecrawlSearchEnabled: false,
+  firecrawlNetworkMode: 'host',
+  tavilyApiKeyEnv: TAVILY_KEY_ENV,
+  firecrawlApiKeyEnv: FIRECRAWL_KEY_ENV,
+  requestTimeoutMs: 30_000,
+  fetchCacheTtlMs: 600_000,
+  fetchCacheMaxEntries: 100,
+};
+
+interface DirectResponse {
+  readonly status: number;
+  readonly html: string;
+}
+
+interface FirecrawlPayload {
+  readonly url: string;
+  readonly formats: string[];
+  readonly maxAge?: number;
+  readonly waitFor?: number;
+  readonly timeout?: number;
+}
+
+interface DynamicHost {
+  readonly auto: WebFetchProvider;
+  readonly events: string[];
+  readonly firecrawlRequests: FirecrawlPayload[];
+}
+
+interface CloudOptions {
+  readonly cancel?: AbortController;
+  readonly rendered?: string;
+  readonly state?: { interrupted: boolean };
+  readonly text?: (request: FirecrawlPayload) => string;
+}
+
+function registerAuto(options: Record<string, unknown>) {
+  const fetchers = new Map<string, WebFetchProvider>();
+  apply(
+    {
+      credentials: { resolve: async () => undefined },
+      get: () => undefined,
+      inject: () => undefined,
+      logger: () => ({ warn: () => undefined, debug: () => undefined }),
+      web: {
+        registerSearchProvider: () => undefined,
+        registerFetchProvider: (provider: WebFetchProvider) => fetchers.set(provider.id, provider),
+      },
+    } as never,
+    Config({ ...BASE_CONFIG, ...options } as never) as never,
+  );
+  const auto = fetchers.get('auto');
+  assert.ok(auto);
+  return auto;
+}
+
+function installDirectTransport(events: string[], respond: (url: string) => DirectResponse) {
+  const originalHttp = http.request;
+  const originalHttps = https.request;
+  const requested: string[] = [];
+  http.request = (() => {
+    events.push('unexpected-http');
+    throw new Error('Unexpected direct HTTP request');
+  }) as unknown as typeof http.request;
+  https.request = ((options: https.RequestOptions, callback?: (message: unknown) => void) => {
+    const url = `https://${String(options.hostname)}${String(options.path)}`;
+    events.push('http');
+    requested.push(url);
+    const reply = respond(url);
+    const message = Object.assign(Readable.from([Buffer.from(reply.html)]), {
+      statusCode: reply.status,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    });
+    if (callback !== undefined) queueMicrotask(() => callback(message));
+    const request = {
+      on() {
+        return request;
+      },
+      end: () => undefined,
+    };
+    return request;
+  }) as unknown as typeof https.request;
+  return {
+    requested,
+    restore() {
+      http.request = originalHttp;
+      https.request = originalHttps;
+    },
   };
+}
+
+function installCloudTransport(events: string[], options: CloudOptions = {}) {
+  const original = globalThis.fetch;
+  const firecrawlRequests: FirecrawlPayload[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const payload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    if (url === FIRECRAWL_ENDPOINT) {
+      events.push('firecrawl');
+      const request: FirecrawlPayload = {
+        url: typeof payload.url === 'string' ? payload.url : '',
+        formats: Array.isArray(payload.formats) ? payload.formats.filter((item): item is string => typeof item === 'string') : [],
+        ...(typeof payload.maxAge === 'number' ? { maxAge: payload.maxAge } : {}),
+        ...(typeof payload.waitFor === 'number' ? { waitFor: payload.waitFor } : {}),
+        ...(typeof payload.timeout === 'number' ? { timeout: payload.timeout } : {}),
+      };
+      firecrawlRequests.push(request);
+      if (options.cancel !== undefined) {
+        options.cancel.abort();
+        if (options.state !== undefined) options.state.interrupted = init?.signal?.aborted === true;
+        init?.signal?.throwIfAborted();
+        throw new Error('Missing abort signal');
+      }
+      const markdown = options.text?.(request) ?? HEADER_ONLY_TEXT;
+      const returnedUrl = request.maxAge === 0 ? request.url : 'http://203.0.113.42/article';
+      const output = options.rendered !== undefined && request.formats.includes('html') ? { html: options.rendered } : { markdown };
+      return Response.json({ success: true, data: { ...output, metadata: { url: returnedUrl } } });
+    }
+    if (url === TAVILY_ENDPOINT) {
+      events.push('tavily');
+      const urls = Array.isArray(payload.urls) ? payload.urls.filter((item): item is string => typeof item === 'string') : [];
+      return Response.json({ results: [{ url: urls[0] ?? TARGET, raw_content: TAVILY_TEXT }] });
+    }
+    throw new Error(`Unexpected network request: ${url}`);
+  }) as typeof fetch;
+  return {
+    firecrawlRequests,
+    restore() {
+      globalThis.fetch = original;
+    },
+  };
+}
+
+async function withDynamicHost<T>(
+  options: Record<string, unknown>,
+  respond: (url: string) => DirectResponse,
+  run: (host: DynamicHost) => Promise<T>,
+  cloud: CloudOptions = {},
+): Promise<T> {
+  const previousFirecrawl = process.env[FIRECRAWL_KEY_ENV];
+  const previousTavily = process.env[TAVILY_KEY_ENV];
+  const previousPrivate = process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+  process.env[FIRECRAWL_KEY_ENV] = '';
+  process.env[TAVILY_KEY_ENV] = '';
+  delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+  const events: string[] = [];
+  const direct = installDirectTransport(events, respond);
+  const cloudTransport = installCloudTransport(events, cloud);
   try {
-    const result = await fetcher.fetch({ url: 'https://example.org/article' }, controller.signal);
-    return { requests, content: result.body.content, url: result.url };
-  } catch (error) {
-    if (!interrupted || !(error instanceof Error) || !('code' in error) || error.code !== 'WEB_ABORTED') throw error;
-    return { requests, content: 'cancelled' };
+    const auto = registerAuto(options);
+    return await run({ auto, events, firecrawlRequests: cloudTransport.firecrawlRequests });
   } finally {
-    globalThis.fetch = original;
+    direct.restore();
+    cloudTransport.restore();
+    if (previousFirecrawl === undefined) delete process.env[FIRECRAWL_KEY_ENV];
+    else process.env[FIRECRAWL_KEY_ENV] = previousFirecrawl;
+    if (previousTavily === undefined) delete process.env[TAVILY_KEY_ENV];
+    else process.env[TAVILY_KEY_ENV] = previousTavily;
+    if (previousPrivate === undefined) delete process.env.DSH_WEB_HTTP_ALLOW_PRIVATE;
+    else process.env.DSH_WEB_HTTP_ALLOW_PRIVATE = previousPrivate;
   }
+}
+
+async function scrapeScenario(html: string, requestTimeoutMs: number, cancel = false, rendered?: string) {
+  const controller = new AbortController();
+  const state = { interrupted: false };
+  return withDynamicHost(
+    { requestTimeoutMs, firecrawlEnabled: true },
+    () => ({ status: 200, html }),
+    async ({ auto, firecrawlRequests }) => {
+      try {
+        const result = await auto.fetch({ url: TARGET }, controller.signal);
+        return { requests: firecrawlRequests, content: result.body.content, url: result.url };
+      } catch (error) {
+        if (!cancel || !state.interrupted || !(error instanceof Error) || !('code' in error) || error.code !== 'WEB_ABORTED') {
+          throw error;
+        }
+        return { requests: firecrawlRequests, content: 'cancelled', url: undefined };
+      }
+    },
+    {
+      ...(cancel ? { cancel: controller } : {}),
+      ...(rendered === undefined ? {} : { rendered }),
+      state,
+      text: (request) =>
+        request.waitFor !== undefined && request.waitFor >= 10_000 && request.maxAge === 0 ? LOADED_TEXT : HEADER_ONLY_TEXT,
+    },
+  );
+}
+
+async function fetchScenario(
+  body: string | ((url: string) => string),
+  options: { status?: number; order?: string; cloud?: boolean; firecrawl?: boolean; tavily?: boolean } = {},
+  run: (host: DynamicHost) => Promise<void>,
+) {
+  const cloudEnabled = options.cloud !== false;
+  const firecrawlEnabled = cloudEnabled && options.firecrawl !== false;
+  const tavilyEnabled = cloudEnabled && (options.tavily === true || options.firecrawl === false);
+  return withDynamicHost(
+    {
+      ...(options.order === undefined ? {} : { fetchOrder: options.order }),
+      firecrawlEnabled,
+      tavilyEnabled,
+    },
+    (url) => ({ status: options.status ?? 200, html: typeof body === 'string' ? body : body(url) }),
+    run,
+    { text: () => FIRECRAWL_TEXT },
+  );
 }
 
 test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['smoke', 'host-dynamic-fetch'] }, () => {
@@ -115,20 +272,20 @@ test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['s
       '<table><tr><th>Region</th><th>Price</th></tr><tr><td>East</td><td>30</td></tr></table>' +
       '<p><a href="/details">Details</a></p><script>privateScript()</script></article>';
     const { requests, content } = await scrapeScenario(lateArticle, 30_000, false, rendered);
-    expect(requests).toHaveLength(1);
-    expect(content).toContain('cloud computing security');
-    expect(content).toContain('| East | 30 |');
-    expect(content).toContain('[Details](https://example.org/details)');
-    expect(content).not.toContain('privateScript');
+    assert.equal(requests.length, 1);
+    assert.ok(content.includes('cloud computing security'));
+    assert.ok(content.includes('| East | 30 |'));
+    assert.ok(content.includes('[Details](https://203.0.113.42/details)'));
+    assert.ok(!content.includes('privateScript'));
   });
 
   test('已确认的延迟正文在同一次云请求中等待渲染，时限受宿主约束', async () => {
     for (const html of [lateArticle, lateArticle.replace('}, delay)', '}, 10000)')]) {
       const { requests, content } = await scrapeScenario(html, 30_000);
-      expect(requests).toHaveLength(1);
-      expect(content).toBe('Loaded article');
-      expect(requests[0].waitFor).toBeLessThanOrEqual(11_000);
-      expect(requests[0].timeout).toBeLessThan(30_000);
+      assert.equal(requests.length, 1);
+      assert.equal(content, LOADED_TEXT);
+      assert.ok(requests[0]?.waitFor !== undefined && requests[0].waitFor <= 11_000);
+      assert.ok(requests[0]?.timeout !== undefined && requests[0].timeout < 30_000);
     }
   });
 
@@ -141,54 +298,84 @@ test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['s
       [lateArticle, 10_000],
     ] as const) {
       const { requests, url } = await scrapeScenario(html, timeout);
-      expect(requests).toHaveLength(1);
-      expect(requests[0].waitFor).toBeUndefined();
-      expect(requests[0].maxAge).toBe(0);
-      expect(url).toBe('https://example.org/article');
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0]?.waitFor, undefined);
+      assert.equal(requests[0]?.maxAge, 0);
+      assert.equal(url, TARGET);
     }
   });
 
   test('普通空响应回退不强制刷新，也不改写服务报告的最终地址', async () => {
     const { requests, url } = await scrapeScenario('', 30_000);
-    expect(requests).toHaveLength(1);
-    expect(requests[0].formats).toEqual(['markdown']);
-    expect(requests[0].maxAge).toBeUndefined();
-    expect(requests[0].waitFor).toBeUndefined();
-    expect(url).toBe('http://example.org/article');
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0]?.formats, ['markdown']);
+    assert.equal(requests[0]?.maxAge, undefined);
+    assert.equal(requests[0]?.waitFor, undefined);
+    assert.equal(url, 'http://203.0.113.42/article');
   });
 
   test('取消延迟页抓取会中断正在进行的请求', async () => {
     const { requests, content } = await scrapeScenario(lateArticle, 30_000, true);
-    expect(requests).toHaveLength(1);
-    expect(content).toBe('cancelled');
+    assert.equal(requests.length, 1);
+    assert.equal(content, 'cancelled');
   });
 
   test('HTTP 200 的动态空壳判为弱结果，自动回退先请求 Firecrawl', async () => {
     for (const html of dynamicBodies) {
-      const { fetcher, calls } = fetchScenario(html);
-      const result = await fetcher.fetch({ url: 'https://example.org/render' });
-      expect(calls).toEqual(['http', 'firecrawl']);
-      expect(result.body.content).toContain('Rendered article from firecrawl');
+      await fetchScenario(html, { tavily: true }, async ({ auto, events }) => {
+        const result = await auto.fetch({ url: RENDER });
+        assert.deepEqual(events, ['http', 'firecrawl']);
+        assert.match(result.body.content, /Rendered article from firecrawl/u);
+      });
     }
   });
 
   test('短静态页本地成功，不请求云端', async () => {
-    const { fetcher, calls } = fetchScenario(
+    await fetchScenario(
       '<article>This domain is for use in illustrative examples.</article><script>document.getElementById("counter")?.focus()</script>',
+      {},
+      async ({ auto, events }) => {
+        const result = await auto.fetch({ url: BASE + '/' });
+        assert.equal(result.statusCode, 200);
+        assert.ok(result.body.content.includes('This domain is for use in illustrative examples'));
+        assert.deepEqual(events, ['http']);
+      },
     );
-    const result = await fetcher.fetch({ url: 'https://example.com/' });
-    expect(result.statusCode).toBe(200);
-    expect(result.body.content).toContain('This domain is for use in illustrative examples');
-    expect(calls).toEqual(['http']);
   });
 
   test('短文章已有可读正文时，延迟加载的侧栏不触发云端抓取', async () => {
     const sidebar = lateArticle.replaceAll('article', 'sidebar');
     for (const text of ['The event starts at noon.', 'Loading is not required.', '加载完成后即可阅读。']) {
-      const { fetcher, calls } = fetchScenario(`<article><p>${text}</p></article>${sidebar}`);
-      const result = await fetcher.fetch({ url: 'https://example.org/news' });
-      expect(calls).toEqual(['http']);
-      expect(result.body.content).toContain(text);
+      await fetchScenario(`<article><p>${text}</p></article>${sidebar}`, {}, async ({ auto, events }) => {
+        const result = await auto.fetch({ url: BASE + '/news' });
+        assert.deepEqual(events, ['http']);
+        assert.ok(result.body.content.includes(text));
+      });
+    }
+  });
+
+  test('只在异步写入正文占位段落时将纯文本更新识别为动态页', async () => {
+    const shell = '<article><h1>校准记录</h1><p id="result">加载中…</p></article>';
+    const script =
+      '<script>setTimeout(async () => {const r = await fetch("/data"); document.querySelector("#result").textContent = await r.text();}, 150);</script>';
+    for (const html of [shell + script, shell + script.replace('querySelector("#result")', 'getElementById("result")')]) {
+      await fetchScenario(html, {}, async ({ auto, events }) => {
+        const result = await auto.fetch({ url: BASE + '/record' });
+        assert.deepEqual(events, ['http', 'firecrawl']);
+        assert.match(result.body.content, /Rendered article from firecrawl/u);
+      });
+    }
+    for (const html of [
+      shell + script.replace('#result', '#sidebar'),
+      shell + script.replace('textContent =', 'textContent ==='),
+      shell.replace('加载中…', '校准时间为 14:20。') + script,
+      shell.replace('加载中…', '加载完成后即可阅读。') + script,
+    ]) {
+      await fetchScenario(html, {}, async ({ auto, events }) => {
+        const result = await auto.fetch({ url: BASE + '/record' });
+        assert.deepEqual(events, ['http']);
+        assert.ok(result.body.content.includes('校准记录'));
+      });
     }
   });
 
@@ -197,119 +384,141 @@ test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['s
       const html =
         `<article><h1>Concert</h1><p id="content">${placeholder}</p></article>` +
         '<script>document.getElementById("content").innerHTML = "Tickets are on sale.";</script>';
-      const { fetcher, calls } = fetchScenario(html);
-      const result = await fetcher.fetch({ url: 'https://example.org/loading' });
-      expect(calls).toEqual(['http', 'firecrawl']);
-      expect(result.body.content).toBe('Rendered article from firecrawl');
+      await fetchScenario(html, {}, async ({ auto, events }) => {
+        const result = await auto.fetch({ url: BASE + '/loading' });
+        assert.deepEqual(events, ['http', 'firecrawl']);
+        assert.equal(result.body.content, FIRECRAWL_TEXT);
+      });
     }
   });
 
   test('加载提示与真实段落并存时保留短正文，仅有静态文字时不触发云端', async () => {
     const article = '<article><h1>Concert</h1><p>加载中…</p><p>开场时间为中午。</p></article>';
-    for (const [html, text] of [
+    const cases: Array<[string, string]> = [
       [article + lateArticle.replaceAll('article', 'sidebar'), '开场时间为中午。'],
       ['<article><p>Loading...</p></article>', 'Loading...'],
-    ]) {
-      const { fetcher, calls } = fetchScenario(html);
-      const result = await fetcher.fetch({ url: 'https://example.org/static' });
-      expect(calls).toEqual(['http']);
-      expect(result.body.content).toContain(text);
+    ];
+    for (const [html, text] of cases) {
+      await fetchScenario(html, {}, async ({ auto, events }) => {
+        const result = await auto.fetch({ url: BASE + '/static' });
+        assert.deepEqual(events, ['http']);
+        assert.ok(result.body.content.includes(text));
+      });
     }
   });
 
   test('连续动态页不会导致下一篇静态文章跳过本地 HTTP', async () => {
-    const { fetcher, calls } = fetchScenario((url) =>
-      url.endsWith('/article') ? '<p>This short article is complete.</p>' : dynamicBodies[0],
+    await fetchScenario(
+      (url) => (url.endsWith('/article') ? '<p>This short article is complete.</p>' : dynamicBodies[0]),
+      {},
+      async ({ auto, events }) => {
+        for (const path of ['a', 'b', 'c', 'article']) await auto.fetch({ url: BASE + '/' + path });
+        assert.deepEqual(events, ['http', 'firecrawl', 'http', 'firecrawl', 'http', 'firecrawl', 'http']);
+      },
     );
-    for (const path of ['a', 'b', 'c', 'article']) await fetcher.fetch({ url: 'https://example.org/' + path });
-    expect(calls).toEqual(['http', 'firecrawl', 'http', 'firecrawl', 'http', 'firecrawl', 'http']);
-  });
-
-  test('单次请求显式指定的云端顺序优先', async () => {
-    const { fetcher, calls } = fetchScenario(dynamicBodies[0]);
-    const result = await fetcher.fetch({ url: 'https://example.org/render' }, undefined, { order: ['http', 'anysearch', 'firecrawl'] });
-    expect(calls).toEqual(['http', 'anysearch']);
-    expect(result.body.content).toContain('Rendered article from anysearch');
   });
 
   test('用户设置的抓取顺序优先于动态页推荐顺序', async () => {
-    const { fetcher, calls } = fetchScenario(dynamicBodies[0], { order: ['http', 'keenable', 'firecrawl'] });
-    const result = await fetcher.fetch({ url: 'https://example.org/render' });
-    expect(calls).toEqual(['http', 'keenable']);
-    expect(result.body.content).toContain('Rendered article from keenable');
+    await fetchScenario(dynamicBodies[0], { order: 'http,tavily,firecrawl', tavily: true }, async ({ auto, events }) => {
+      const result = await auto.fetch({ url: RENDER });
+      assert.deepEqual(events, ['http', 'tavily']);
+      assert.match(result.body.content, /Rendered article from tavily/u);
+    });
+  });
+
+  test('抓取顺序未列出的云端来源不会被动态页推荐插入', async () => {
+    await fetchScenario(dynamicBodies[0], { order: 'http,tavily', tavily: true }, async ({ auto, events }) => {
+      const result = await auto.fetch({ url: RENDER });
+      assert.deepEqual(events, ['http', 'tavily']);
+      assert.ok(!events.includes('firecrawl'));
+      assert.match(result.body.content, /Rendered article from tavily/u);
+    });
   });
 
   test('禁云、禁用 Firecrawl、挑战、登录与 404 不扩大回退', async () => {
-    const scenarios = [
-      { name: 'disabled-cloud', status: 200, html: dynamicBodies[0], settings: { cloud: false, firecrawl: true }, expectedCalls: 1 },
-      { name: 'disabled-firecrawl', status: 200, html: dynamicBodies[0], settings: { cloud: true, firecrawl: false }, expectedCalls: 2 },
+    const scenarios: Array<{
+      name: string;
+      status: number;
+      html: string;
+      options: { cloud?: boolean; firecrawl?: boolean };
+      expected: string[];
+      code?: string;
+    }> = [
+      {
+        name: 'disabled-cloud',
+        status: 200,
+        html: dynamicBodies[0],
+        options: { cloud: false },
+        expected: ['http'],
+        code: 'WEB_INVALID_RESPONSE',
+      },
+      {
+        name: 'disabled-firecrawl',
+        status: 200,
+        html: dynamicBodies[0],
+        options: { cloud: true, firecrawl: false },
+        expected: ['http', 'tavily'],
+      },
       {
         name: 'challenge',
         status: 200,
         html: '<title>Just a moment...</title><p>Checking your browser</p>',
-        settings: { cloud: true, firecrawl: true },
-        expectedCalls: 1,
+        options: { cloud: true, firecrawl: true },
+        expected: ['http'],
+        code: 'WEB_BLOCKED_URL',
       },
       {
         name: 'login',
         status: 200,
         html: '<h1>Sign in to continue</h1><form><input type="password"></form>',
-        settings: { cloud: true, firecrawl: true },
-        expectedCalls: 1,
+        options: { cloud: true, firecrawl: true },
+        expected: ['http'],
+        code: 'WEB_BLOCKED_URL',
       },
-      { name: 'not-found', status: 404, html: '<h1>Page not found</h1>', settings: { cloud: true, firecrawl: true }, expectedCalls: 1 },
-    ] as const;
+      {
+        name: 'not-found',
+        status: 404,
+        html: '<h1>Page not found</h1>',
+        options: { cloud: true, firecrawl: true },
+        expected: ['http'],
+        code: 'WEB_PROVIDER_ERROR',
+      },
+    ];
     for (const scenario of scenarios) {
-      const { fetcher, calls } = fetchScenario(scenario.html, { status: scenario.status, ...scenario.settings });
-      let code: string | undefined;
-      try {
-        await fetcher.fetch({ url: 'https://example.com/protected' });
-      } catch (error) {
-        code = (error as { code?: string }).code;
-      }
-      expect(calls, scenario.name).toHaveLength(scenario.expectedCalls);
-      if (scenario.name === 'disabled-firecrawl') expect(calls).not.toContain('firecrawl');
-      if (scenario.name === 'disabled-cloud') expect(code).toBe('WEB_INVALID_RESPONSE');
-      if (scenario.name === 'challenge' || scenario.name === 'login') expect(code).toBe('WEB_BLOCKED_URL');
-      if (scenario.name === 'not-found') expect(code).toBe('WEB_PROVIDER_ERROR');
+      await fetchScenario(scenario.html, { status: scenario.status, ...scenario.options }, async ({ auto, events }) => {
+        let code: string | undefined;
+        try {
+          await auto.fetch({ url: BASE + '/protected' });
+        } catch (error) {
+          code = (error as { code?: string }).code;
+        }
+        assert.deepEqual(events, scenario.expected, scenario.name);
+        if (scenario.name === 'disabled-firecrawl') assert.ok(!events.includes('firecrawl'));
+        assert.equal(code, scenario.code, scenario.name);
+      });
     }
   });
 
   test('私网、凭据和敏感查询在云端 provider 调用前被拒绝', async () => {
-    const settings = { ...DEFAULT_SETTINGS, fetchMode: 'auto' };
-    const urls = [
-      'http://127.0.0.1/private',
-      'http://192.168.1.2/private',
-      'https://user:pass@example.com/private',
-      'https://example.com/article?token=private-token',
-      'https://example.com/invite/private-token',
+    const scenarios: Array<{ url: string; code: string; expected: string[] }> = [
+      { url: 'http://127.0.0.1/private', code: 'WEB_PRIVATE_URL', expected: [] },
+      { url: 'http://192.168.1.2/private', code: 'WEB_PRIVATE_URL', expected: [] },
+      { url: 'https://user:pass@203.0.113.42/private', code: 'WEB_INVALID_URL', expected: [] },
+      { url: 'https://203.0.113.42/article?token=private-token', code: 'WEB_BLOCKED_URL', expected: ['http'] },
+      { url: 'https://203.0.113.42/invite/private-token', code: 'WEB_BLOCKED_URL', expected: ['http'] },
     ];
-    for (const url of urls) {
-      const calls: string[] = [];
-      const runner = new ProviderRunner({
-        settings: () => settings,
-        providers: {
-          firecrawl: {
-            available: () => true,
-            ready: async () => true,
-            fetch: async () => {
-              calls.push('firecrawl');
-              throw new Error('cloud provider must not run');
-            },
-          },
-        },
-        clock: Date.now,
-        guards: [new CloudFetchGuard({ settings: () => settings, lookup: publicLookup, env: {} })],
+    for (const scenario of scenarios) {
+      await fetchScenario(dynamicBodies[0], { cloud: true, firecrawl: true }, async ({ auto, events }) => {
+        let code: string | undefined;
+        try {
+          await auto.fetch({ url: scenario.url });
+        } catch (error) {
+          code = (error as { code?: string }).code;
+        }
+        assert.deepEqual(events, scenario.expected, scenario.url);
+        assert.ok(!events.includes('firecrawl'), scenario.url);
+        assert.equal(code, scenario.code, scenario.url);
       });
-      let code: string | undefined;
-      try {
-        await runner.attempt('firecrawl', 'fetch', { url });
-      } catch (error) {
-        const failure = error as { code?: string; failure?: { code?: string } };
-        code = failure.code ?? failure.failure?.code;
-      }
-      expect(calls, url).toEqual([]);
-      expect(code, url).toBeDefined();
     }
   });
 });

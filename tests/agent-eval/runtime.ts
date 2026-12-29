@@ -2,7 +2,7 @@ import { Context } from '@deepseek-ai/cordis';
 import WebRuntime from '@deepseek-ai/dsh-web';
 import { applyWebFetchTool, applyWebSearchTool } from '@deepseek-ai/dsh-tool-web';
 import { jsonSchema, tool, type Tool, type ToolSet } from 'ai';
-import * as reach from '../../src/index.ts';
+import { apply, Config, inject, name } from '../../src/index.ts';
 import { startNetworkFixtureServer, type NetworkFixtureServer } from './network.ts';
 import { simulateEgoCall as runEgoSim } from './ego-sim.ts';
 import type { EvalCase, EvalProfile, SkillMaterial, SimToolSpec, ToolCallRecord } from './types.ts';
@@ -19,6 +19,7 @@ export interface EvalRuntime {
   readonly tools: ToolSet;
   readonly systemPrompt: string;
   readonly calls: ToolCallRecord[];
+  readonly outbound: NetworkFixtureServer['records'];
   readonly trace: () => string[];
   readonly egoTaskFinished: () => boolean;
   dispose: () => Promise<void>;
@@ -198,7 +199,7 @@ export async function createEvalRuntime(scenario: EvalCase, profile: EvalProfile
   const dshWebConfig = scenario.dshWebConfig ?? { searchProvider: 'auto', fetchProvider: 'auto' };
   await root.plugin(WebRuntime as never, { ...dshWebConfig } as never);
   await root.plugin(
-    reach as never,
+    { apply, Config, inject, name } as never,
     {
       httpEnabled: true,
       anysearchEnabled: false,
@@ -259,6 +260,7 @@ export async function createEvalRuntime(scenario: EvalCase, profile: EvalProfile
     tools: tools as ToolSet,
     systemPrompt: promptParts.join('\n\n'),
     calls,
+    outbound: network.records,
     trace: () =>
       calls.map((c) => `${c.toolName} ${JSON.stringify(c.input).slice(0, 220)} => ${c.outputText.slice(0, 180).replace(/\s+/g, ' ')}`),
     egoTaskFinished: () => egoState.egoTaskFinished,

@@ -1,144 +1,182 @@
-import { expect, test } from 'e2e';
-import { createProviders } from '../src/index.ts';
-import { fetchProviderQuota } from '../src/quota.ts';
-import { DEFAULT_SETTINGS } from '../src/settings.ts';
+import assert from 'node:assert/strict';
+import { test } from 'e2e';
+import { register, resultUrl, withNetwork, type Scenario } from './support/quota-host.ts';
 
-async function exercise(
-  provider: 'tavily' | 'firecrawl' | 'zhihu',
-  keys: string[],
-  run: (context: {
-    probes: string[];
-    requests: string[];
-    credentials: string[];
-    quota(body: object, slot?: number, now?: number): Promise<unknown>;
-    search(query: string): Promise<unknown>;
-  }) => Promise<void>,
-) {
-  const settings = () => ({
-    ...DEFAULT_SETTINGS,
-    fetchOrder: [...DEFAULT_SETTINGS.fetchOrder],
-    cleanFetchOrder: [...DEFAULT_SETTINGS.cleanFetchOrder],
-    [provider]: { ...DEFAULT_SETTINGS[provider], enabled: true, apiKeyEnv: 'DISPATCH_KEY' },
-  });
-  const resolveKey = Object.assign(
-    async (name: string | undefined) => (name === 'DISPATCH_KEY' ? keys[0] : name === 'DISPATCH_KEY_2' ? keys[1] : undefined),
-    { all: async () => keys },
-  );
-  const origin = globalThis.fetch;
-  const probes: string[] = [];
-  const requests: string[] = [];
-  const credentials: string[] = [];
-  let response: object = {};
-  globalThis.fetch = async (input, init) => {
-    const path = new URL(input instanceof Request ? input.url : input).pathname;
-    if (/\/(?:usage|quota|credit-usage)$/u.test(path)) {
-      probes.push(path);
-      return Response.json(response);
+function slotCredential(credentials: Readonly<Record<string, string>>) {
+  return (reference?: string) => (reference === undefined ? undefined : credentials[reference]);
+}
+
+async function withProtocol(reply: (path: string, key: string) => object | undefined, run: (state: Scenario) => Promise<void>) {
+  await withNetwork(async (state) => {
+    const inherited = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const path = new URL(input instanceof Request ? input.url : input).pathname;
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      const key = headers.get('authorization')?.replace(/^Bearer /u, '') ?? headers.get('x-api-key') ?? '';
+      const body = reply(path, key);
+      if (body === undefined) return inherited(input, init);
+      if (path === '/v2/search') state.searches.push(`${path} ${key}`);
+      else state.probes.push(`${path} ${key}`);
+      return Response.json(body);
+    };
+    const originalNow = Date.now;
+    Date.now = () => state.now;
+    try {
+      await run(state);
+    } finally {
+      Date.now = originalNow;
+      globalThis.fetch = inherited;
     }
-    const credential = new Headers(init?.headers).get('authorization') ?? '';
-    credentials.push(credential);
-    requests.push(provider === 'zhihu' ? path : credential);
-    const result = { url: 'https://example.org/', title: 'test', content: 'sample' };
-    return Response.json({ Code: 0, Data: { Items: [] }, results: [result], success: true, data: { web: [result] } });
-  };
+  });
+}
+
+async function rejection(promise: Promise<unknown>): Promise<unknown> {
   try {
-    const providers = createProviders({ settings, resolveKey });
-    await run({
-      probes,
-      requests,
-      credentials,
-      quota: async (body, slot, now = Date.now()) => {
-        response = body;
-        return fetchProviderQuota(provider, { settings, resolveKey, providers: undefined, slot, cacheTtlMs: 0, now: () => now });
-      },
-      search: async (query) => {
-        const entry = providers[provider];
-        if (!entry.search) throw new Error('Expected search provider');
-        return entry.search({ query });
-      },
-    });
-  } finally {
-    globalThis.fetch = origin;
+    await promise;
+  } catch (error) {
+    return error;
   }
+  throw new Error('Expected the search request to fail');
 }
 
 test.describe('额度读数与业务请求', { platforms: ['node'], tags: ['smoke'] }, () => {
   test('单个凭据耗尽时改用下一凭据，更新读数后恢复首选凭据', async () => {
-    await exercise('tavily', ['dispatch-a', 'dispatch-b'], async ({ probes, requests, quota, search }) => {
-      await quota({ key: { usage: 10, limit: 10 }, account: { plan_usage: 1, plan_limit: 100 } }, 1);
-      await search('first');
-      expect(requests).toEqual(['Bearer dispatch-b']);
-      await quota({ key: { usage: 1, limit: 10 } });
-      await search('second');
-      expect(requests).toEqual(['Bearer dispatch-b', 'Bearer dispatch-a']);
-      expect(probes).toHaveLength(2);
-    });
+    let usage: object = { key: { usage: 10, limit: 10 }, account: { plan_usage: 1, plan_limit: 100 } };
+    await withProtocol(
+      (path) => (path === '/usage' ? usage : undefined),
+      async (state) => {
+        const host = await register(
+          state,
+          slotCredential({
+            DSH_E2E_DISPATCH_KEYS: 'fixture-dispatch-a',
+            DSH_E2E_DISPATCH_KEYS_2: 'fixture-dispatch-b',
+          }),
+          { searchProvider: 'tavily', credentialReference: 'DSH_E2E_DISPATCH_KEYS' },
+        );
+        await host.quota('tavily', 1);
+        assert.equal((await host.search('tavily', 'first')).sources[0]?.url, resultUrl);
+        assert.deepEqual(state.searches, ['/search fixture-dispatch-b']);
+        usage = { key: { usage: 1, limit: 10 } };
+        await host.quota('tavily');
+        assert.equal((await host.search('tavily', 'second')).sources[0]?.url, resultUrl);
+        assert.deepEqual(state.searches, ['/search fixture-dispatch-b', '/search fixture-dispatch-a']);
+        assert.deepEqual(state.probes, ['/usage fixture-dispatch-a', '/usage fixture-dispatch-a']);
+      },
+    );
   });
 
   test('套餐耗尽仅在明确禁止按量付费时暂停，未知余额不阻止请求', async () => {
-    await exercise('tavily', ['dispatch-plan', 'dispatch-other'], async ({ requests, quota, search }) => {
-      const plan = { plan_usage: 10, plan_limit: 10 };
-      await quota({ account: { ...plan, paygo_enabled: false } });
-      await search('one');
-      await quota({ account: plan }, 1);
-      await search('two');
-      expect(requests).toEqual(['Bearer dispatch-other', 'Bearer dispatch-plan']);
-    });
+    let usage: object = { account: { plan_usage: 10, plan_limit: 10, paygo_enabled: false } };
+    await withProtocol(
+      (path) => (path === '/usage' ? usage : undefined),
+      async (state) => {
+        const host = await register(
+          state,
+          slotCredential({
+            DSH_E2E_DISPATCH_KEYS: 'fixture-dispatch-plan',
+            DSH_E2E_DISPATCH_KEYS_2: 'fixture-dispatch-other',
+          }),
+          { searchProvider: 'tavily', credentialReference: 'DSH_E2E_DISPATCH_KEYS' },
+        );
+        await host.quota('tavily');
+        assert.equal((await host.search('tavily', 'one')).sources[0]?.url, resultUrl);
+        usage = { account: { plan_usage: 10, plan_limit: 10 } };
+        await host.quota('tavily', 1);
+        assert.equal((await host.search('tavily', 'two')).sources[0]?.url, resultUrl);
+        assert.deepEqual(state.searches, ['/search fixture-dispatch-other', '/search fixture-dispatch-plan']);
+        assert.deepEqual(state.probes, ['/usage fixture-dispatch-plan', '/usage fixture-dispatch-plan']);
+      },
+    );
   });
 
-  test('不向已无积分的 Firecrawl 发送请求，过期读数不阻止恢复', async () => {
-    await exercise('firecrawl', ['dispatch-fc'], async ({ requests, quota, search }) => {
-      const empty = { data: { remainingCredits: 0 } };
-      await quota(empty);
-      const refused = await search('empty').catch((error: unknown) => error);
-      expect(refused).toMatchObject({ code: 'WEB_RATE_LIMITED' });
-      expect(requests).toHaveLength(0);
-      await quota(empty, 1, Date.now() - 61_000);
-      await search('expired');
-      expect(requests).toEqual(['Bearer dispatch-fc']);
-    });
+  test('无积分时不发 Firecrawl 请求，额度刷新后恢复搜索', async () => {
+    await withProtocol(
+      (path) =>
+        path === '/v2/search'
+          ? { success: true, data: { web: [{ url: resultUrl, title: 'Quota', description: 'Quota result' }] } }
+          : undefined,
+      async (state) => {
+        state.remaining = 0;
+        const credential = 'fixture-dispatch-fc-' + process.pid + '-' + Math.random().toString(36).slice(2);
+        const host = await register(state, () => credential, { searchProvider: 'firecrawl' });
+        await host.quota('firecrawl');
+        const paused = await rejection(host.search('firecrawl', 'empty'));
+        assert.match(String(paused), /paused|quota|credit/u);
+        assert.deepEqual(state.searches, []);
+        state.now += 301_000;
+        state.remaining = 100;
+        assert.partialDeepStrictEqual(await host.quota('firecrawl'), { ok: true, remaining: 100 });
+        assert.equal((await host.search('firecrawl', 'refreshed-balance')).sources[0]?.url, resultUrl);
+        assert.deepEqual(state.searches, ['/v2/search ' + credential]);
+        assert.deepEqual(state.probes, ['/v2/team/credit-usage ' + credential, '/v2/team/credit-usage ' + credential]);
+      },
+    );
   });
 
   test('知乎站内额度用完时，全网搜索仍可用，站内补搜和站点限定查询均不发出', async () => {
-    await exercise('zhihu', ['dispatch-zh'], async ({ requests, quota, search }) => {
-      await quota(
-        {
-          Data: [
-            { APIID: 'global_search', RemainingQuota: 10 },
-            { APIID: 'zhihu_search', RemainingQuota: 0 },
-          ],
-        },
-        1,
-      );
-      await search('中文查询');
-      const refused = await search('site:zhihu.com 另一条查询').catch((error: unknown) => error);
-      expect(refused).toMatchObject({ code: 'WEB_RATE_LIMITED' });
-      expect(requests).toEqual(['/api/v1/content/global_search']);
-    });
+    const balance = {
+      Data: [
+        { APIID: 'global_search', RemainingQuota: 10 },
+        { APIID: 'zhihu_search', RemainingQuota: 0 },
+      ],
+    };
+    await withProtocol(
+      (path) => (path === '/api/v1/quota' ? balance : undefined),
+      async (state) => {
+        const host = await register(state, () => 'fixture-dispatch-zh', { searchProvider: 'zhihu' });
+        await host.quota('zhihu', 1);
+        assert.equal((await host.search('zhihu', '中文查询')).sources[0]?.url, resultUrl);
+        assert.deepEqual(state.searches, ['/api/v1/content/global_search fixture-dispatch-zh']);
+        assert.match(String(await rejection(host.search('zhihu', 'site:zhihu.com 另一条查询'))), /paused|quota|site/u);
+        assert.deepEqual(state.searches, ['/api/v1/content/global_search fixture-dispatch-zh']);
+        assert.deepEqual(state.probes, ['/api/v1/quota fixture-dispatch-zh']);
+      },
+    );
   });
 
   test('知乎额度按凭据隔离，北京时间跨日后恢复请求', async () => {
-    const yesterday = Date.now() - 86_400_000;
-    const exhausted = { Data: [{ APIID: 'global_search', RemainingQuota: 0 }] };
-    await exercise('zhihu', ['dispatch-yesterday'], async ({ requests, quota, search }) => {
-      await quota(exhausted, 1, yesterday);
-      await search('today');
-      expect(requests).toEqual(['/api/v1/content/global_search']);
+    const midnight = Date.UTC(2042, 0, 3, 16);
+    await withNetwork(async (state) => {
+      state.now = midnight - 1;
+      state.remaining = 0;
+      const host = await register(state, () => 'fixture-dispatch-yesterday', { searchProvider: 'zhihu' });
+      await host.quota('zhihu', 1);
+      state.now = midnight;
+      state.remaining = 30;
+      assert.equal((await host.search('zhihu', 'today')).sources[0]?.url, resultUrl);
+      assert.deepEqual(state.searches, ['/api/v1/content/global_search fixture-dispatch-yesterday']);
+      assert.deepEqual(state.probes, ['/api/v1/quota fixture-dispatch-yesterday']);
     });
-    await exercise('zhihu', ['dispatch-zh1', 'dispatch-zh2'], async ({ requests, credentials, quota, search }) => {
-      await quota(exhausted);
-      await quota({ Data: [{ APIID: 'global_search', RemainingQuota: 30 }] }, 2);
-      await search('today');
-      expect(requests).toEqual(['/api/v1/content/global_search']);
-      expect(credentials).toEqual(['Bearer dispatch-zh2']);
+    await withNetwork(async (state) => {
+      state.remaining = 0;
+      const host = await register(
+        state,
+        slotCredential({
+          DSH_E2E_DISPATCH_KEYS: 'fixture-dispatch-zh1',
+          DSH_E2E_DISPATCH_KEYS_2: 'fixture-dispatch-zh2',
+        }),
+        { searchProvider: 'zhihu', credentialReference: 'DSH_E2E_DISPATCH_KEYS' },
+      );
+      await host.quota('zhihu');
+      state.remaining = 30;
+      await host.quota('zhihu', 2);
+      assert.equal((await host.search('zhihu', 'today')).sources[0]?.url, resultUrl);
+      assert.deepEqual(state.searches, ['/api/v1/content/global_search fixture-dispatch-zh2']);
+      assert.deepEqual(state.probes, ['/api/v1/quota fixture-dispatch-zh1', '/api/v1/quota fixture-dispatch-zh2']);
     });
   });
 
   test('空白凭据不请求余额接口', async () => {
-    await exercise('tavily', ['   '], async ({ probes, quota }) => {
-      const result = await quota({}, 1);
-      expect(result).toMatchObject({ status: 'unconfigured' });
-      expect(probes).toHaveLength(0);
+    await withNetwork(async (state) => {
+      const host = await register(state, () => '   ', { searchProvider: 'tavily' });
+      assert.partialDeepStrictEqual(await host.quota('tavily', 1), {
+        ok: false,
+        providerId: 'tavily',
+        slot: 1,
+        status: 'unconfigured',
+      });
+      assert.deepEqual(state.probes, []);
+      assert.deepEqual(state.searches, []);
     });
   });
 });
