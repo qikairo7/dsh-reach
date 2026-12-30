@@ -21,7 +21,13 @@ function toggleControls(isPtc: boolean, show: boolean) {
   let count = 0;
   for (const item of items) {
     if (!(item instanceof HTMLElement)) continue;
-    const label = (item.getAttribute('aria-label') || item.textContent || '').trim();
+    const label = (
+      item.getAttribute('aria-label') ||
+      item.getAttribute('data-placeholder') ||
+      item.getAttribute('placeholder') ||
+      item.textContent ||
+      ''
+    ).trim();
     if (!pattern.test(label)) continue;
     if (show) {
       if (item.dataset.dshSavedDisplay !== undefined) {
