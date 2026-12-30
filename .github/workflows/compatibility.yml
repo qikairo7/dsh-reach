@@ -73,6 +73,9 @@ jobs:
           temp=$(cygpath -u "$RUNNER_TEMP")
           node scripts/compatibility-ci.ts plan > "$temp/hosts.txt"
           if [ ! -s "$temp/hosts.txt" ]; then exit 0; fi
+          test "$(node -p process.versions.node | tr -d '\r')" = "$(tr -d '\r\n' < .node-version)"
+          npm_cli="$(dirname "$(type -P npm)")/node_modules/npm/bin/npm-cli.js"
+          test -f "$npm_cli"
           git worktree add --detach "$temp/ptc" HEAD
           mapfile -t hosts < "$temp/hosts.txt"
           (
@@ -84,7 +87,7 @@ jobs:
           project=$!
           status=0
           for version in "${hosts[@]}"; do
-            npm install --prefer-online --global --prefix "$temp/dsh-$version" --no-audit --no-fund "@deepseek-ai/dsh@$version" || status=1
+            node "$npm_cli" install --prefer-online --global --prefix "$temp/dsh-$version" --no-audit --no-fund "@deepseek-ai/dsh@$version" || status=1
           done
           wait "$project" || status=1
           exit "$status"
