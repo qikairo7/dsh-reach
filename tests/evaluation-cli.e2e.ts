@@ -218,15 +218,19 @@ function passes(result: { graders: readonly { passed: boolean }[] }) {
 }
 
 test.describe('离线模型评测', { platforms: ['node'], tags: ['standards', 'agent-eval', 'smoke'] }, () => {
-  test('运行时依赖丢失或初始化失败时只报告模块和原因，不泄露原始错误或产生评分报告', () => {
+  test('运行时依赖丢失或初始化失败时只报告模块和原因，不泄露原始错误或产生评分报告', async () => {
     const parent = join(import.meta.dirname, '../.e2e');
     mkdirSync(parent, { recursive: true });
     const cwd = mkdtempSync(join(parent, 'eval-missing-'));
     try {
-      const fixture = join(cwd, 'agent-eval');
+      mkdirSync(join(cwd, 'tests'), { recursive: true });
+      const fixture = join(cwd, 'tests', 'agent-eval');
       cpSync(join(import.meta.dirname, 'agent-eval'), fixture, { recursive: true, filter: (path) => !path.endsWith('runtime.ts') });
+      mkdirSync(join(cwd, 'config'), { recursive: true });
+      cpSync(join(import.meta.dirname, '../config/evaluation-metadata.ts'), join(cwd, 'config/evaluation-metadata.ts'));
       const label = 'dependency-error';
-      const args = [join(fixture, 'cli.ts'), '--case', 'dsh-search-all-disabled-recovery', '--out', cwd, '--label', label];
+      const outDir = join(cwd, 'report-output');
+      const args = [join(fixture, 'cli.ts'), '--case', 'dsh-search-all-disabled-recovery', '--out', outDir, '--label', label];
       const failed = (reason: string) => {
         const run = spawnSync(process.execPath, args, {
           cwd,
@@ -243,14 +247,69 @@ test.describe('离线模型评测', { platforms: ['node'], tags: ['standards', '
         expect(run.status, run.stderr).toBe(1);
         expect(run.stderr).toContain(`Cannot load evaluation dependencies (runtime.ts, ${reason})`);
         expect(run.stderr + run.stdout).not.toContain(apiKey);
-        expect(existsSync(join(cwd, label + '.json'))).toBe(false);
-        expect(existsSync(join(cwd, label + '.md'))).toBe(false);
+        expect(existsSync(join(outDir, label + '.json'))).toBe(false);
+        expect(existsSync(join(outDir, label + '.md'))).toBe(false);
+        expect(existsSync(outDir)).toBe(false);
       };
       failed('missing module');
       const faultyRuntime = "setTimeout(() => process.exit(1), 10_000); throw new Error('offline-evaluation-key')";
       expect(faultyRuntime).toContain(apiKey);
       writeFileSync(join(fixture, 'runtime.ts'), faultyRuntime);
       failed('initialization failed');
+      rmSync(join(fixture, 'report.ts'));
+      await withModel(
+        () => ({ error: '报告依赖缺失时不应发起模型请求' }),
+        async (baseURL, requests) => {
+          const run = await new Promise<{ status: number; logs: string }>((resolve, reject) => {
+            execFile(
+              process.execPath,
+              args,
+              {
+                cwd,
+                encoding: 'utf8',
+                windowsHide: true,
+                timeout: 30_000,
+                env: {
+                  SystemRoot: process.env.SystemRoot,
+                  EVAL_LLM_BASE_URL: baseURL,
+                  EVAL_LLM_MODEL: 'offline',
+                  EVAL_LLM_API_KEY: apiKey,
+                },
+              },
+              (error, stdout, stderr) => {
+                const logs = stdout + stderr;
+                if (error === null) resolve({ status: 0, logs });
+                else if (typeof error.code === 'number') resolve({ status: error.code, logs });
+                else reject(error);
+              },
+            );
+          });
+          expect(run.status, run.logs).toBe(1);
+          expect(run.logs).toContain('Cannot load evaluation dependencies (report.ts, missing module)');
+          expect(requests).toEqual([]);
+          expect(existsSync(outDir)).toBe(false);
+          expect(run.logs).not.toContain(cwd);
+          expect(run.logs).not.toContain(apiKey);
+        },
+      );
+      rmSync(join(cwd, 'config', 'evaluation-metadata.ts'));
+      const missingConfig = spawnSync(process.execPath, args, {
+        cwd,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 30_000,
+        env: {
+          SystemRoot: process.env.SystemRoot,
+          EVAL_LLM_BASE_URL: 'http://127.0.0.1:1',
+          EVAL_LLM_MODEL: 'offline',
+          EVAL_LLM_API_KEY: apiKey,
+        },
+      });
+      expect(missingConfig.status, missingConfig.stderr).toBe(1);
+      expect(missingConfig.stderr).toContain('Cannot load evaluation dependencies (evaluation-metadata.ts, missing module)');
+      expect(missingConfig.stderr + missingConfig.stdout).not.toContain(cwd);
+      expect(missingConfig.stderr + missingConfig.stdout).not.toContain(apiKey);
+      expect(existsSync(outDir)).toBe(false);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
