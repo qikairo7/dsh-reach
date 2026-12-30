@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { attempt, output, required } from './cloud-identity.ts';
-import { session, inspect, inspectContent } from './cloud-model.ts';
+import { session, inspect, inspectReview } from './cloud-model.ts';
 import { diffText, locations, reviewInstruction, parseAssessment, type Assessment } from './independent.ts';
 import { officialReview, reviewTarget } from './ocr-report.ts';
 import { VERIFIER_LOCKFILE, evidenceCovers, validateVerifierBatches, verifierInstruction, verifierPacket } from './verifier-evidence.ts';
@@ -113,7 +113,7 @@ try {
 } finally {
   const audit = JSON.stringify({ rev, reports, candidates, decisions }, null, 2);
   try {
-    inspectContent(audit);
+    inspectReview(audit);
     writeFileSync(join(required('RUNNER_TEMP'), 'audit.json'), audit);
   } finally {
     model.record();

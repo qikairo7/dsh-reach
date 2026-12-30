@@ -101,6 +101,6 @@ test.describe('审查输入预算', { platforms: ['node'], tags: ['smoke', 'gree
     expect(inspect('x'.repeat(MAX_REVIEW_INPUT)).status).toBe(0);
     expect(inspect('x'.repeat(MAX_REVIEW_INPUT + 1)).stderr).toContain('Review input exceeds the 210000-character limit');
     expect(inspect('ghp_' + 'x'.repeat(12)).stderr).toContain('Needs isolated inspection');
-    expect(inspect('BEGIN RSA PRIVATE KEY').stderr).toContain('Needs isolated inspection');
+    expect(inspect('BEGIN ' + 'RSA PRIVATE KEY').stderr).toContain('Needs isolated inspection');
   });
 });

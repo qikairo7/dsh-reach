@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { inspect, reviewRequest } from './cloud-model.ts';
+import { inspectReview, reviewRequest } from './cloud-model.ts';
 import { diffText, gitText, locationsBetween, reviewInstruction, type Revision } from './independent.ts';
 
 export const VERIFIER_LOCKFILE = '.ael/ael.pins';
@@ -80,7 +80,7 @@ export function verifierChanges(base: string, head: string): Verifier[] {
     if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_VERIFIER_BYTES) throw new Error('Verifier evidence too large');
     const raw = gitText('show', sha + ':' + path);
     const source = raw.replace(tokenPattern, '[REDACTED]');
-    inspect(source);
+    inspectReview(source);
     return { path, sha, bytes, source, redacted: source !== raw };
   });
 }
@@ -111,7 +111,7 @@ export function verifierRecords(rev: Revision, verifiers: Verifier[], runs: Veri
     if (items.reduce((sum, item) => sum + item.bytes, 0) > MAX_VERIFIER_BYTES) return false;
     try {
       const batch = record(rev.head, items, runs, groups.length, 20);
-      inspect(reviewRequest(verifierInstruction(groups.length, 20), { rev, ...verifierPacket(rev, batch), verifiedRuns: [batch] }));
+      inspectReview(reviewRequest(verifierInstruction(groups.length, 20), { rev, ...verifierPacket(rev, batch), verifiedRuns: [batch] }));
       return true;
     } catch {
       return false;
@@ -127,7 +127,7 @@ export function verifierRecords(rev: Revision, verifiers: Verifier[], runs: Veri
   if (current.length) groups.push(current);
   return groups.map((items, index) => {
     const batch = record(rev.head, items, runs, index, groups.length);
-    inspect(reviewRequest(verifierInstruction(index, groups.length), { rev, ...verifierPacket(rev, batch), verifiedRuns: [batch] }));
+    inspectReview(reviewRequest(verifierInstruction(index, groups.length), { rev, ...verifierPacket(rev, batch), verifiedRuns: [batch] }));
     return batch;
   });
 }
@@ -190,7 +190,7 @@ export function validateVerifierBatches(evidence: unknown[], rev: Revision): Ver
       if (verifier.bytes !== source.bytes || verifier.source !== source.source || verifier.redacted !== source.redacted)
         throw new Error('Verifier source mismatch');
     }
-    inspect(JSON.stringify(batch));
+    inspectReview(JSON.stringify(batch));
   }
   if (!isDeepStrictEqual([...seen].sort(), expected.map((item) => item.sha + ':' + item.path).sort()))
     throw new Error('Incomplete verifier evidence');
