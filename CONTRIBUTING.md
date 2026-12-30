@@ -1,5 +1,7 @@
 ### 参与贡献
 
+反馈问题、搭建开发环境、验证改动或提交 PR 时，请阅读本文。
+
 #### 反馈问题
 
 普通问题请在 [Issues](https://github.com/qikairo7/dsh-reach/issues) 附上插件版本、宿主版本、最小复现步骤、预期和实际结果。安装见[使用说明](./README.md)，配置键见[配置字段](./docs/configuration.md)。
@@ -23,6 +25,10 @@ pnpm e2e
 ```
 
 要单独复现某个逻辑场景，运行 `node scripts/e2e-run.ts --target logic --no-coverage-gate <测试文件>`。局部运行没有全量覆盖率结论。桌面失败时打开 `.e2e/run/report.html`。需要交互排查时运行 `node scripts/e2e-inspect.ts`，用 E2E MCP 连接隔离宿主，结束后关闭会话并按回车停止宿主。
+
+运行 `pnpm check:tla` 检查全部 TLA-ts 模型。每个模型都要满足状态数约束，注入故障后还要给出违反指定不变量的反例。单个模型失败不会中断其余模型，全部执行完后统一以非零退出码报告失败数和模型清单。新增 `scripts/tla/**/*.tla.ts` 文件时，在 `scripts/check-models.ts` 对应的检查组登记模型，并在 `tests/tla.e2e.ts` 更新预期。排查某组模型时，可单独运行对应的 `scripts/check-*.ts`。`pnpm check:standards` 也会独立验证 E2E 分区模型。
+
+可用逻辑核心不少于 4 个且进程可用内存不少于 4 GiB 时，总入口并行执行策略组与工作流组，每组内串行。设置 `DSH_VERIFICATION_CONCURRENCY=1` 可强制单组串行。命令成功时只输出一行汇总，失败原因超过 300 个字符时截断显示，并将脱敏后的前 8192 个字符写入系统临时目录。
 
 默认验收使用隔离环境。另行录制模型操作会把页面观察发给所选模型，可能计费。请勿使用个人登录页面。历史场景的运行方法见[离线评测](./tests/agent-eval/README.md)。
 

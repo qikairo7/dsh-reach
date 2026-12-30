@@ -22,6 +22,8 @@ impl.Bind(ref.invariant("review_matches_revision")) {
         impl.file("scripts/check-delivery.ts", purpose = "Requires each bypass mutation to have a counterexample.")
         impl.file("scripts/tla/review.tla.ts", purpose = "Interleaves review, target branch updates and merge decisions.")
         impl.file("scripts/check-review-model.ts", purpose = "Requires counterexamples for stale bases and bypassed cleanup vetoes.")
+        impl.file("scripts/tla/adaptive.tla.ts", purpose = "Models review confidence, thresholds and bounded cleanup for current revisions.")
+        impl.file("scripts/check-adaptive.ts", purpose = "Requires counterexamples for bypassed confidence, threshold, permission and revision checks.")
         impl.file("tests/review-quality.e2e.ts", purpose = "Exercises classification, Jev vetoes, bounded cleanup and concurrent edits in isolated repositories.")
         impl.file("tests/jev-selection.e2e.ts", purpose = "Verifies the model and endpoint of incremental selection and preserves smoke tests.")
         impl.file("tests/review-calibration.e2e.ts", purpose = "Limits history replay to eligible commits and excludes unverified outcomes from error rates.")

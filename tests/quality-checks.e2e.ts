@@ -1,10 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { expect, test } from 'e2e';
 
 const script = resolve(import.meta.dirname, '../scripts/verification.ts');
+const root = resolve(import.meta.dirname, '..');
 function run(cwd: string, mode: 'audit' | 'report', env: Record<string, string>) {
   return spawnSync(process.execPath, [script, mode], {
     cwd,
@@ -64,28 +66,74 @@ test.describe('并行工程检查', { platforms: ['node'], tags: ['smoke'] }, ()
     }
   });
 
-  test('任一模型检查失败都不能放行，其余检查仍全部执行', () => {
+  test('真实模型命令按可用资源调度，Worker 中途退出或回执不全时继续验证其余模型', () => {
     const work = mkdtempSync(join(tmpdir(), 'dsh-check-models-'));
     try {
-      const scripts = join(work, 'scripts');
-      mkdirSync(scripts);
-      const names = ['tla', 'review-model', 'adaptive', 'delivery', 'turn', 'cooldown'];
-      for (const name of names) {
-        writeFileSync(join(scripts, 'check-' + name + '.ts'), "if (process.env.FAIL_MODEL === '" + name + "') process.exit(7);");
-      }
-      for (const failure of ['', 'turn', 'cooldown']) {
-        const run = spawnSync(process.execPath, [resolve(import.meta.dirname, '../scripts/check-models.ts')], {
-          cwd: work,
-          env: { SystemRoot: process.env.SystemRoot, FAIL_MODEL: failure },
-          encoding: 'utf8',
-          timeout: 60_000,
-          windowsHide: true,
-        });
-        expect(run.status, run.stderr).toBe(failure ? 1 : 0);
-        const passed = Array.from(run.stdout.matchAll(/^PASS scripts\/check-([\w-]+)\.ts /gmu), (match) => match[1]);
-        const expected = names.filter((name) => name !== failure);
-        expect(passed.sort()).toEqual(expected.sort());
-        if (failure) expect(run.stderr).toContain('check-' + failure + '.ts failed: 7');
+      cpSync(join(root, 'scripts/tla'), join(work, 'scripts/tla'), { recursive: true });
+      writeFileSync(
+        join(work, 'resources.mjs'),
+        `import os from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
+import { writeFileSync } from 'node:fs';
+import { isMainThread, parentPort, workerData } from 'node:worker_threads';
+if (isMainThread) {
+  os.availableParallelism = () => Number(process.env.CORES);
+  process.availableMemory = () => Number(process.env.MEMORY);
+  syncBuiltinESMExports();
+} else {
+  const first = workerData[0].split('/').at(-1);
+  writeFileSync('lane-' + first, JSON.stringify(workerData));
+  if (first === 'attempts.tla.ts' && process.env.FAULT) {
+    if (process.env.FAULT === 'partial') parentPort.postMessage({fileName: workerData[0], status: 'verified', counterexamples: 0});
+    process.exit(process.env.FAULT === 'crash' ? 7 : 0);
+  }
+}`,
+      );
+      const memory = 4 * 1024 ** 3;
+      for (const [cores, bytes, cap, fault, expected] of [
+        [4, memory, 2, '', 2],
+        [3, memory, 2, '', 1],
+        [4, memory - 1, 2, '', 1],
+        [4, memory, 1, '', 1],
+        [4, memory, 2, 'crash', 3],
+        [4, memory, 2, 'empty', 3],
+        [4, memory, 2, 'partial', 3],
+      ] as const) {
+        const run = spawnSync(
+          process.execPath,
+          ['--import', pathToFileURL(join(work, 'resources.mjs')).href, join(root, 'scripts/check-models.ts')],
+          {
+            cwd: work,
+            env: {
+              SystemRoot: process.env.SystemRoot,
+              TMPDIR: work,
+              TEMP: work,
+              TMP: work,
+              CORES: String(cores),
+              MEMORY: String(bytes),
+              DSH_VERIFICATION_CONCURRENCY: String(cap),
+              FAULT: fault,
+            },
+            encoding: 'utf8',
+            timeout: 30_000,
+            windowsHide: true,
+          },
+        );
+        expect(run.status, run.stderr).toBe(1);
+        expect(run.stderr).toBe('');
+        expect(run.stdout.trim().split('\n')).toHaveLength(1);
+        expect(run.stdout).toContain('TLA-ts FAIL failed=10/10 ');
+        const lanes = readdirSync(work).filter((file) => file.startsWith('lane-'));
+        expect(lanes).toHaveLength(expected);
+        for (const lane of lanes) rmSync(join(work, lane));
+        const log = run.stdout.match(/dsh-tla-[\da-f-]+\.log/u)?.[0];
+        if (!log) throw new Error('Missing failure report');
+        const details = readFileSync(join(work, log), 'utf8');
+        expect(details.length).toBeLessThanOrEqual(8192);
+        for (const name of readdirSync(join(work, 'scripts/tla'))) expect(details).toContain('scripts/tla/' + name + ':');
+        if (fault === 'crash') expect(details).toContain('Worker failed with exit 7');
+        if (fault === 'empty') expect(details).toContain('Worker exited without complete evidence');
+        if (fault === 'partial') expect(details).toContain('Incomplete model evidence');
       }
     } finally {
       rmSync(work, { recursive: true, force: true });

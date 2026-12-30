@@ -115,6 +115,7 @@ ael.Component("repository_scripts") {
         ref.invariant("review_matches_revision")
         ref.invariant("portable_maintenance_evidence")
         ref.invariant("repository_stays_lean_and_comment_free")
+        ref.invariant("model_verification_is_complete")
     ]
     uses = [ref.component("build_config"), ref.component("core_runtime"), ref.component("host_entry"), ref.component("settings_page")]
 }
