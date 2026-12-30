@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { inspect, verifierSource } from './cloud-model.ts';
+import { inspect } from './cloud-model.ts';
 import { required, output } from './cloud-identity.ts';
 import { ghJson, runGh, assertSha } from './transport.ts';
 import { gitText } from './independent.ts';
@@ -155,6 +155,7 @@ export function linkedEvidence(base: string, head: string) {
 }
 
 const lockfile = '.ael/ael.pins';
+const tokenPattern = /(?:github_pat_|gh[pousr]_|sk-|AKIA|xox[baprs]-)[\w-]{12,}/gu;
 
 function bindings(sha: string) {
   const pins: unknown = JSON.parse(gitText('show', sha + ':' + lockfile));
@@ -210,7 +211,8 @@ function verifierChanges(base: string, head: string) {
     bytes += Number(gitText('cat-file', '-s', sha + ':' + path));
     if (!Number.isSafeInteger(bytes) || bytes > 145000) throw new Error('Verifier evidence too large');
     const raw = gitText('show', sha + ':' + path);
-    const source = verifierSource(raw);
+    const source = raw.replace(tokenPattern, '[REDACTED]');
+    inspect(source);
     return { path, sha, source, redacted: source !== raw };
   });
 }

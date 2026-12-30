@@ -2,17 +2,12 @@ import { attempt, output, required } from './cloud-identity.ts';
 import type { Revision } from './independent.ts';
 import config from '../../config/cloud-review.json' with { type: 'json' };
 
-const tokenPattern = /(?:github_pat_|gh[pousr]_|sk-|AKIA|xox[baprs]-)[\w-]{12,}/u;
-
 export function inspect(text: string) {
-  if (text.length > 210000 || /GIT binary patch|BEGIN [A-Z ]*PRIVATE KEY/u.test(text) || tokenPattern.test(text))
+  if (
+    text.length > 210000 ||
+    /GIT binary patch|BEGIN [A-Z ]*PRIVATE KEY|(?:github_pat_|gh[pousr]_|sk-|AKIA|xox[baprs]-)[\w-]{12,}/u.test(text)
+  )
     throw new Error('Needs isolated inspection');
-}
-
-export function verifierSource(text: string) {
-  const redacted = text.replace(new RegExp(tokenPattern.source, 'gu'), '[REDACTED]');
-  inspect(redacted);
-  return redacted;
 }
 
 function quantity(value: unknown) {
