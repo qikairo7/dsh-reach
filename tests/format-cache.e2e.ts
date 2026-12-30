@@ -259,6 +259,22 @@ test.describe('Prettier 内容缓存 CLI', { platforms: ['node'], tags: ['smoke'
     });
   });
 
+  test('默认 ignore 目录不触发嵌套配置缓存禁用', () => {
+    inFixture((root, check) => {
+      writePackage(root, {});
+      writeFileSync(join(root, '.prettierignore'), 'tmp/\nscripts/\npackage.json\npnpm-lock.yaml\n');
+      mkdirSync(join(root, 'tmp/sub'), { recursive: true });
+      writeFileSync(join(root, 'tmp/sub/.prettierrc.json'), '{}');
+      writeFileSync(join(root, 'input.ts'), 'const value = 1;\n');
+      const first = check('.');
+      expect(first.status, first.stderr).toBe(0);
+      expect(first.stdout).toContain('content cache');
+      const warm = check('.');
+      expect(warm.status, warm.stderr).toBe(0);
+      expect(warm.stdout).toContain('content cache');
+    });
+  });
+
   test('版本不一致与写入参数在检查前失败，不改写输入', () => {
     inFixture((root, check) => {
       const input = join(root, 'input.ts');

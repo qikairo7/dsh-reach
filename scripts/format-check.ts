@@ -82,11 +82,28 @@ function classifyArguments(args: string[]): { forbidden: string[]; needsUncached
   return { forbidden, needsUncachedCheck };
 }
 
+function ignoredDirectories(root: string): string[] {
+  let source = '';
+  try {
+    source = readFileSync(join(root, '.prettierignore'), 'utf8');
+  } catch {
+    return [];
+  }
+  const patterns = new Set<string>();
+  for (const raw of source.split(/\r?\n/u)) {
+    const line = raw.trim();
+    if (!line.endsWith('/') || line.startsWith('#') || line.startsWith('!')) continue;
+    const directory = line.replace(/^\/+|\/+$/gu, '');
+    if (directory !== '' && !/[*?[\]{}]/u.test(directory)) patterns.add(directory + '/**');
+  }
+  return [...patterns];
+}
+
 function hasNestedConfiguration(root: string): boolean {
   const patterns = ['**/.prettierrc', '**/.prettierrc.*', '**/prettier.config.*', '**/package.json'];
   const files = globSync(patterns, {
     cwd: root,
-    exclude: ['**/node_modules/**', '**/.git/**', 'dist/**', '.e2e/**'],
+    exclude: ['**/node_modules/**', '**/.git/**', 'dist/**', '.e2e/**', ...ignoredDirectories(root)],
   });
   return files.some((file) => resolve(root, file) !== join(root, 'package.json'));
 }

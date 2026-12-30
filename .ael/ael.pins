@@ -91,7 +91,7 @@
           "content_hash": "8ce5bb2274ec283a4563b062868e7d263a6c64865332843c5f240d69094825d5"
         },
         "tests/format-cache.e2e.ts": {
-          "content_hash": "d5b7590da70d59acb79aabd59c3955bc065aa693500da0d5a80b46d3ad6d1559"
+          "content_hash": "f17a8135b9271a4e642d66572ae3db65d9afaf0f609f71758765450b015e582d"
         },
         "tests/pack-cache.e2e.ts": {
           "content_hash": "3aa3af40c244c811edf95fe395df8b9c956eea5daa1f7acba97d04fad57a32d6"
