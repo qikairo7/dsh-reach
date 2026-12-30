@@ -200,7 +200,9 @@ function cleanError(value: unknown) {
   const candidate = value instanceof Error ? value.message : 'Compatibility command failed';
   const allowed = /^(?:Compatibility|DSH|Expected|Invalid|Incomplete|Missing|Unexpected|Duplicate|Stale)[ -]/u.test(candidate);
   const textValue = allowed ? candidate : 'Compatibility command failed';
-  const clean = textValue.replace(/https?:\/\/\S+/gu, '[url]').replace(/(?:[A-Za-z]:[\\/]|\/(?:Users|home|tmp)\/)[^\s"'<>]+/giu, '[path]');
+  const clean = textValue
+    .replace(/https?:\/\/\S+/gu, '[url]')
+    .replace(/(?:[A-Za-z]:[\\/]|\\\\[^\\/\s"'<>]+[\\/]|\/(?:Users|home|tmp|root|opt|var)\/|\/[a-z]\/Users\/)[^\s"'<>]+/giu, '[path]');
   return clean.slice(0, 2000);
 }
 
@@ -213,7 +215,7 @@ function jobName(version: string) {
 }
 
 function hostVersion() {
-  const options = { encoding: 'utf8', timeout: 10000, windowsHide: true } as const;
+  const options = { encoding: 'utf8', timeout: 15000, windowsHide: true } as const;
   if (process.platform !== 'win32') return execFileSync('dsh', ['--version'], options).trim();
   for (const directory of (process.env.PATH ?? '').split(';')) {
     const root = directory.trim().replace(/^"|"$/gu, '');
@@ -222,8 +224,9 @@ function hostVersion() {
       const file = join(root, name);
       if (!existsSync(file)) continue;
       if (name === 'dsh.exe') return execFileSync(file, ['--version'], options).trim();
-      const shell = process.env.ComSpec ?? 'cmd.exe';
-      return execFileSync(shell, ['/d', '/s', '/c', 'call', file, '--version'], options).trim();
+      const entry = join(root, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
+      if (existsSync(entry)) return execFileSync(process.execPath, [entry, '--version'], options).trim();
+      throw new Error('Missing dsh JavaScript entry beside ' + name);
     }
   }
   throw new Error('Missing dsh host command');
@@ -366,7 +369,10 @@ function summarize(values: Map<string, string>) {
     !failures.length && results.length === versions.length && rows.every((row) => row.status === 'passed') ? 'passed' : 'failed';
   const summary = { version: 1, ...subject, status, planResult, matrixResult, expectedVersions: versions, results: rows };
   writeFileSync(text(values, 'output'), JSON.stringify(summary, null, 2) + '\n');
-  if (status !== 'passed') throw new Error('Compatibility matrix failed');
+  if (status !== 'passed') {
+    for (const failure of failures) console.error(failure);
+    throw new Error('Compatibility matrix failed: ' + cleanError(failures.join('; ')));
+  }
 }
 
 function logLines(result: Result) {

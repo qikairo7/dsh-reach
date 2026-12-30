@@ -173,7 +173,10 @@ function fakeDsh(root: string, output: string) {
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
   if (process.platform === 'win32') {
-    writeFileSync(join(bin, 'dsh.cmd'), '@echo off\r\necho ' + output + '\r\n');
+    writeFileSync(join(bin, 'dsh.cmd'), '@echo off\r\nexit /b 99\r\n');
+    const entryDir = join(bin, 'node_modules', '@deepseek-ai', 'dsh', 'lib');
+    mkdirSync(entryDir, { recursive: true });
+    writeFileSync(join(entryDir, 'bin.js'), 'process.stdout.write(' + JSON.stringify(output + '\n') + ');\n');
   } else {
     const file = join(bin, 'dsh');
     writeFileSync(file, '#!/bin/sh\necho ' + output + '\n');

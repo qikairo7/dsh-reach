@@ -6,7 +6,7 @@ import { coverageChildEnv } from './e2e-coverage.ts';
 import { flushRemainingCoverage, reserveModelPort, startIsolatedHost } from './e2e-host.ts';
 import type { IsolatedHost } from './e2e-host.ts';
 import { combineLogicAndRender, mergeEvidence, printMergedSummary } from './e2e-report.ts';
-import { exactTitleGrep, logicSelectionArgs, type ListedPair } from './e2e-selection.ts';
+import { exactPairArgs, logicSelectionBatches, type ListedPair } from './e2e-selection.ts';
 import { readDurationHistory, recordShardAssignment, scheduleFitsCommand, scheduleShards } from './e2e-schedule.ts';
 
 async function preflightSelection(
@@ -25,6 +25,17 @@ async function preflightSelection(
   } catch (error) {
     throw new Error(`无法解析 e2e list 输出：${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+async function mergeBatchReports(dirs: string[], target: string, junit: boolean, signal?: AbortSignal): Promise<number> {
+  rmSync(target, { recursive: true, force: true });
+  return runChild(
+    process.execPath,
+    [e2eCli, 'merge-reports', ...dirs, '--output', target, '--reporter', junit ? 'junit' : 'json'],
+    process.env,
+    undefined,
+    { signal },
+  );
 }
 
 export async function runSharded(
@@ -47,6 +58,7 @@ export async function runSharded(
   const maximumShards = desktopTests > 0 ? Math.min(shardWorkers, desktopTests) : 0;
 
   const shardBaseDir = resolve('.e2e/shards');
+  const logicBatchBaseDir = resolve('.e2e/logic-batches');
   const mergedDir = resolve('.e2e/merged');
   const runDir = outputDir;
   const logicDir = resolve('.e2e/logic-output');
@@ -65,6 +77,7 @@ export async function runSharded(
   const scheduled = plan && scheduleFitsCommand(plan) ? plan : undefined;
   const shardCount = scheduled?.shards.length ?? maximumShards;
   rmSync(shardBaseDir, { recursive: true, force: true });
+  rmSync(logicBatchBaseDir, { recursive: true, force: true });
   rmSync(mergedDir, { recursive: true, force: true });
   rmSync(logicDir, { recursive: true, force: true });
   for (const name of readdirSync(resolve('.e2e')).filter((entry) => /^network-w\d+\.jsonl$/u.test(entry))) {
@@ -125,13 +138,34 @@ export async function runSharded(
   try {
     mkdirSync(shardBaseDir, { recursive: true });
     const tasks: Array<Promise<number>> = [];
-    let compareSelection = false;
     if (logicTests > 0) {
       const splitArgs = split(userArgs);
       const decisionFiltered = process.env.DSH_JEV_REPLAY === '1' && hasDecisionSource();
-      const selection = logicSelectionArgs(logicPairs, splitArgs.listArgs, decisionFiltered);
-      compareSelection = selection[0] === '--changed-since';
-      tasks.push(runLogicOnlySet([...splitArgs.runExtraArgs, ...selection], shardWorkers, logicDir, process.env, signal));
+      const batches = logicSelectionBatches(logicPairs, splitArgs.listArgs, decisionFiltered);
+      tasks.push(
+        (async () => {
+          if (batches.length === 1) {
+            return runLogicOnlySet([...splitArgs.runExtraArgs, ...batches[0]], shardWorkers, logicDir, process.env, signal);
+          }
+          mkdirSync(logicBatchBaseDir, { recursive: true });
+          const batchDirs: string[] = [];
+          let batchExit = 0;
+          for (const [index, batch] of batches.entries()) {
+            const batchDir = join(logicBatchBaseDir, `b${index + 1}`);
+            batchDirs.push(batchDir);
+            const code = await runLogicOnlySet(
+              [...splitArgs.runExtraArgs, ...batch, '--workers', '1', '--pass-with-no-tests'],
+              1,
+              batchDir,
+              process.env,
+              signal,
+            );
+            if (code !== 0 && batchExit === 0) batchExit = code;
+          }
+          const merged = await mergeBatchReports(batchDirs, logicDir, junitEnabled, signal);
+          return batchExit !== 0 ? batchExit : merged;
+        })(),
+      );
     }
     shardDirs.forEach((outputDir, index) => {
       const host = hosts[index];
@@ -140,7 +174,9 @@ export async function runSharded(
       const splitArgs = split(userArgs);
       const shardArgs = [
         ...splitArgs.runExtraArgs,
-        ...exactTitleGrep(scheduled?.shards[index]?.pairs ?? desktopPairs),
+        ...(scheduled
+          ? exactPairArgs(scheduled.shards[index]?.pairs ?? [])
+          : [...new Set(desktopPairs.map((pair) => pair.file).filter((file): file is string => file !== undefined))]),
         '--target',
         'desktop',
         ...(scheduled ? [] : ['--shard', `${index + 1}/${shardCount}`]),
@@ -176,14 +212,18 @@ export async function runSharded(
       console.error(result.reason instanceof Error ? result.reason.message : String(result.reason));
       return 1;
     });
-    if (compareSelection && codes[0] === 0) {
+    if (logicTests > 0 && existsSync(join(logicDir, 'report.json'))) {
       const report = JSON.parse(readFileSync(join(logicDir, 'report.json'), 'utf8'));
-      const actual: ListedPair[] = report.run.results.filter(
-        (item: { selected: boolean; status: string }) => item.selected && item.status === 'passed',
-      );
-      const identities = (items: ListedPair[]) => items.map((item) => JSON.stringify([item.file, item.titlePath])).sort();
-      if (JSON.stringify(identities(logicPairs)) !== JSON.stringify(identities(actual)))
-        throw new Error('Windows incremental run differs from preflight');
+      const actual: Array<{ file?: string; titlePath?: string[] }> = (
+        report.run.results as Array<{ file?: string; titlePath?: string[]; selected?: boolean }>
+      ).filter((item) => item.selected);
+      const identityOf = (items: Array<{ file?: string; titlePath?: string[] }>) =>
+        items.map((item) => JSON.stringify([item.file, item.titlePath])).sort();
+      const unique = new Set(identityOf(actual));
+      if (unique.size !== actual.length || JSON.stringify(identityOf(logicPairs)) !== JSON.stringify(identityOf(actual))) {
+        console.error('Logic run differs from preflight');
+        exitCode = exitCode === 0 ? 1 : exitCode;
+      }
     }
     const failed = codes.filter((code) => code !== 0);
     if (failed.length > 0) exitCode = failed[0] ?? 1;
