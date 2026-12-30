@@ -170,6 +170,49 @@ export interface ModelUsage {
   readonly peak: ModelTokenUsage;
 }
 
+export interface EvaluationReportMetadata {
+  readonly schema: 'dsh-evaluation-metadata-v1';
+  readonly runId: string;
+  readonly modelId: string;
+  readonly endpointAlias: string;
+  readonly startedAt: string;
+  readonly finishedAt: string;
+  readonly git: {
+    readonly revision: string | null;
+    readonly dirty: boolean | null;
+  };
+}
+
+export interface AgentEvaluationReport {
+  readonly profileId: string | null;
+  readonly metadata: EvaluationReportMetadata;
+  readonly profile: { readonly id: string | null; readonly path: string | null };
+  readonly cases: {
+    readonly available: number;
+    readonly selected: number;
+    readonly ids: readonly string[];
+    readonly clusters: readonly string[];
+  };
+  readonly pricing: {
+    readonly version: string | null;
+    readonly currency: string | null;
+    readonly inputPerMillion: number | null;
+    readonly outputPerMillion: number | null;
+  };
+  readonly usage: {
+    readonly tokens: ModelTokenUsage;
+    readonly cost: {
+      readonly currency: string | null;
+      readonly input: number | null;
+      readonly output: number | null;
+      readonly total: number | null;
+    };
+  };
+  readonly avgScore: number;
+  readonly passRate: number;
+  readonly results: readonly CaseResult[];
+}
+
 export interface CaseResult {
   readonly context?: {
     readonly profileId: string;
