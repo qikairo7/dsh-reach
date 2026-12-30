@@ -84,7 +84,7 @@ export type AgentPreset = 'standard' | 'ptc';
 
 export function agentPreset(): AgentPreset {
   const preset = process.env.DSH_E2E_PRESET ?? 'standard';
-  if (preset !== 'standard' && preset !== 'ptc') throw new Error('Unexpected agent preset');
+  if (preset !== 'standard' && preset !== 'ptc') throw new Error(`Unexpected agent preset: ${preset}`);
   return preset;
 }
 
@@ -143,7 +143,7 @@ export async function dismissDialogs(screen: Screen, maxChecks = maxRounds) {
   if (!Number.isSafeInteger(maxChecks) || maxChecks < requiredConsecutive || maxChecks > maxRounds)
     throw new Error(`Expected a readiness check limit between ${requiredConsecutive} and ${maxRounds}`);
   const preset = agentPreset();
-  const control = readinessControl(screen, preset);
+  const control = readinessControl(screen, preset).first();
   let checks = 0;
   let dialogs = 0;
   let quiet = 0;

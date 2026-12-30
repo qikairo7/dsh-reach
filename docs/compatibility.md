@@ -37,13 +37,13 @@
 
 ### 会话就绪检查
 
-隔离宿主的[预设配置](../tests/support/e2e-host.patch.yml)读取 `DSH_E2E_PRESET`，未设置时使用 `standard`。配置将显式值原样传给宿主。[测试辅助函数](../tests/support/dsh.ts)在检查就绪状态时校验预设，只接受 `standard` 和 `ptc`。前者启用旧版模式，后者通过 `run_code` 调用工具。
+`dismissDialogs` 通过 `agentPreset()` 读取环境变量 `DSH_E2E_PRESET`，未设置时使用 `standard`。显式值只接受 `standard` 和 `ptc`，其他值立即抛出带实际取值的 `Unexpected agent preset` 错误。
 
-打开会话时，`openDsh` 先等待插件入口，再关闭引导弹窗。标准模式检查模式按钮。PTC 检查会话输入框，中文和英文界面分别匹配「描述你想要构建的内容」和「Describe what you want」。输入框在点击「新建会话」前就应可见。新建会话后，测试会再次等待，确认只有一个匹配的输入框且可见，才会填写并发送任务。
+`dismissDialogs` 每轮先检查并关闭可见的引导弹窗，再检查当前预设的就绪控件。标准模式轮询模式按钮的首个匹配项，避免多匹配触发定位器严格模式错误；PTC 模式检查 `composerInput` 匹配的中英文会话输入框。输入框定位也复用在 `runDshToolTask` 中，填写任务前须通过数量为一且可见的断言。
 
-就绪标识须连续两次可见。关闭弹窗会重置连续次数。关闭弹窗和检查控件合计最多 150 轮，只有检查控件才消耗单独设置的检查次数。超时错误会报告预设、关闭弹窗次数、控件检查次数和最后连续可见的次数。设置页和工具调用测试应在此处停止，避免继续点击或发送任务。
+就绪控件须连续两次可见才返回。关闭弹窗会重置连续次数。弹窗关闭与控件检查合计最多 150 轮，只有检查控件才递增 `checks`。耗尽上限仍未就绪时，`dismissDialogs` 抛出 `ReadinessTimeout`，携带 `preset`、`checks`、`dialogs` 和 `consecutive` 字段，不返回成功结果。
 
-[浏览器回归](../tests/web-readiness.e2e.ts)只隐藏当前预设的就绪控件，保留插件入口。标准模式下，输入框仍应可见。PTC 模式下，输入框本身必须隐藏。两次检查后都应报告对应预设超时，弹窗关闭次数和连续可见次数均为零。恢复原控件后，同样两次检查应通过。
+[浏览器回归](../tests/web-readiness.e2e.ts)断言当前预设的 `readinessControl` 只有唯一匹配，再给它加上临时属性 `data-dsh-readiness` 并隐藏。标准模式下，输入框仍可见；PTC 模式下，输入框隐藏。以 `maxChecks=2` 调用 `dismissDialogs` 必须捕获到 `ReadinessTimeout`，且其字段为 `{ preset, checks: 2, dialogs: 0, consecutive: 0 }`。用例在捕获断言失败时也会恢复原样式并清除临时属性，恢复后再次调用 `dismissDialogs` 须成功返回。
 
 ## 会话工具调用
 

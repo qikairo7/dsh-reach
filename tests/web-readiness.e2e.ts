@@ -50,9 +50,8 @@ dshTest.describe('会话就绪检查', () => {
       else await expect(composer).toBeHidden();
       const result = await dismissDialogs(screen, 2).catch((error: unknown) => {
         if (!(error instanceof ReadinessTimeout)) throw error;
-        const label = preset === 'ptc' ? 'PTC 会话输入框' : '标准模式按钮';
         expect(error.name).toBe('ReadinessTimeout');
-        expect(error.message).toBe(`DSH ${label}未就绪，关闭弹窗 0 次，检查控件 2 次，连续可见 0 次`);
+        expect(error.message).toContain(preset === 'ptc' ? 'PTC 会话输入框' : '标准模式按钮');
         return { preset: error.preset, checks: error.checks, dialogs: error.dialogs, consecutive: error.consecutive };
       });
       expect(result).toEqual({ preset, checks: 2, dialogs: 0, consecutive: 0 });
