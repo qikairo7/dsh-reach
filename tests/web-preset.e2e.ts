@@ -1,11 +1,12 @@
 import { expect } from 'e2e';
-import { agentPreset, dshTest, saveToolEvidence } from './support/dsh.ts';
+import { dshTest, saveToolEvidence } from './support/dsh.ts';
 import { startMockModel } from './support/mock-model.ts';
 import { configureMockDshModel, runDshToolTask } from './support/dsh-model.ts';
 
 dshTest.describe('网页工具调用预设', () => {
   dshTest('同一会话搜索、读取官方来源并拒绝回环目标', async ({ app, browser, dsh, screen }) => {
-    const preset = agentPreset();
+    const preset = process.env.DSH_E2E_PRESET ?? 'standard';
+    if (preset !== 'standard' && preset !== 'ptc') throw new Error('Unexpected agent preset');
     const program = preset === 'ptc';
     const url = 'https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html?preset=conversation';
     const query = 'site:typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html TypeScript 4.9 satisfies operator';
