@@ -11,8 +11,8 @@ import {
 } from './support/dsh.ts';
 
 type ToggleTarget = {
-  style: { display: string };
-  dataset: Record<string, string>;
+  style?: { display: string };
+  dataset?: Record<string, string | undefined>;
   textContent: string | null;
   labels?: ArrayLike<{ textContent: string | null }>;
   getAttribute(name: string): string | null;
@@ -37,7 +37,9 @@ function toggleControls(input: { isPtc: boolean; show: boolean; pattern: string 
   for (const item of items) {
     if (item === null || typeof item !== 'object') continue;
     const target = item as ToggleTarget;
-    if (typeof target.getAttribute !== 'function' || target.style === undefined || target.dataset === undefined) continue;
+    const style = target.style;
+    const dataset = target.dataset;
+    if (typeof target.getAttribute !== 'function' || style === undefined || dataset === undefined) continue;
     const labelledBy = target.getAttribute('aria-labelledby');
     const labelledByText = labelledBy
       ? labelledBy
@@ -59,16 +61,17 @@ function toggleControls(input: { isPtc: boolean; show: boolean; pattern: string 
       target.textContent ||
       target.getAttribute('title') ||
       ''
-    ).trim();
+    )
+      .replace(/\s+/gu, ' ')
+      .trim();
     if (!pattern.test(label)) continue;
     if (show) {
-      if (target.dataset.dshSavedDisplay !== undefined) {
-        target.style.display = target.dataset.dshSavedDisplay;
-        delete target.dataset.dshSavedDisplay;
-      }
-    } else if (target.dataset.dshSavedDisplay === undefined) {
-      target.dataset.dshSavedDisplay = target.style.display;
-      target.style.display = 'none';
+      if (dataset.dshSavedDisplay === undefined) continue;
+      style.display = dataset.dshSavedDisplay;
+      delete dataset.dshSavedDisplay;
+    } else if (dataset.dshSavedDisplay === undefined) {
+      dataset.dshSavedDisplay = style.display;
+      style.display = 'none';
     }
     count += 1;
   }
@@ -85,10 +88,10 @@ dshTest.describe('会话就绪检查', () => {
     const target = readinessControl(screen, preset).first();
     await expect(target).toBeVisible();
     const pattern = readinessPattern(preset).source;
-    const matched = await browser.evaluate(toggleControls, { isPtc, show: false, pattern });
-    expect(matched).toBeGreaterThanOrEqual(1);
     const failures: unknown[] = [];
     try {
+      const matched = await browser.evaluate(toggleControls, { isPtc, show: false, pattern });
+      expect(matched).toBeGreaterThanOrEqual(1);
       await expect(target).toBeHidden();
       await expect(screen.getByRole('button', { name: /^(插件|Plugins)$/u }).first()).toBeVisible();
       if (isPtc) await expect(composer.first()).toBeHidden();

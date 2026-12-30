@@ -91,18 +91,19 @@ export function agentPreset(): AgentPreset {
 const composerName = /描述你想要构建的内容|Describe what you want/u;
 const presetName =
   /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u;
+const readinessNames: Record<AgentPreset, RegExp> = { standard: presetName, ptc: composerName };
 
 export function readinessPattern(preset: AgentPreset) {
-  return preset === 'ptc' ? composerName : presetName;
+  return readinessNames[preset];
 }
 
 export function composerInput(screen: Screen) {
-  return screen.getByRole('textbox', { name: composerName });
+  return screen.getByRole('textbox', { name: readinessPattern('ptc') });
 }
 
 export function readinessControl(screen: Screen, preset: AgentPreset) {
   if (preset === 'ptc') return composerInput(screen);
-  return screen.getByRole('button', { name: presetName });
+  return screen.getByRole('button', { name: readinessPattern(preset) });
 }
 
 export class ReadinessTimeout extends Error {
@@ -147,7 +148,7 @@ const requiredConsecutive = 2;
 
 export async function dismissDialogs(screen: Screen, maxChecks = maxRounds) {
   if (!Number.isSafeInteger(maxChecks) || maxChecks < requiredConsecutive || maxChecks > maxRounds)
-    throw new Error(`Expected a readiness check limit between ${requiredConsecutive} and ${maxRounds}`);
+    throw new Error(`Expected a readiness check limit between ${requiredConsecutive} and ${maxRounds}, got ${maxChecks}`);
   const preset = agentPreset();
   const control = readinessControl(screen, preset).first();
   let checks = 0;
