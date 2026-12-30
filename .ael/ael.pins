@@ -24,6 +24,9 @@
         "scripts/tla/attempts.tla.ts": {
           "content_hash": "7359e18e36989cde1cf6588774c46017aae4d8fc7c431b511ef685a61ec85d11"
         },
+        "tests/host-turn.e2e.ts": {
+          "content_hash": "a54d3a1c82f281b724b2f011d20cf8628874b67851cbf153d72c15ad45124ef3"
+        },
         "tests/tla.e2e.ts": {
           "content_hash": "7dcd967fc329bb7616d4e1ce3167b726ead83bc7727198761ca9f05bb7b9b44d"
         }
@@ -50,7 +53,7 @@
           "content_hash": "0ffbdd4666299d65ae2bd25ab830c96a18909fbe580edbe8006ac8c825f1c8d3"
         },
         "tests/public-cache-boundary.e2e.ts": {
-          "content_hash": "95b7e6a307cc2fe66a61328281f9dcb6452f336573d21e1ba19baecc7a3e2470"
+          "content_hash": "42afe6b57cc78cab2c84e4f40c70d689dcdaa30dd3a25396a1d2ef837514d9fe"
         },
         "tests/safety.e2e.ts": {
           "content_hash": "97f21767433289e1ff71fca22673a46e454cebfb91bd7c87e50d34f34390bec8"
@@ -78,7 +81,7 @@
           "content_hash": "68b6e5a420d64e98852d76240641852dd18254d622ae7057cbcf0c1ec55b3761"
         },
         "tests/multikey-cooldown.e2e.ts": {
-          "content_hash": "08ac551543ccaf76520ce86edb0b4d8dcdd518f19291b7eab1bb1e3893bc3f6c"
+          "content_hash": "a64575eed1301e6fe7891299cd3c1d75f37fed15226e7d1c851358a293756841"
         }
       }
     },
@@ -305,7 +308,7 @@
           "content_hash": "0d442548e916d895edd29efe6a903cdb782ad3f8f8286470ec87c0b9b0c03a0a"
         },
         "tests/shared-cooldown.e2e.ts": {
-          "content_hash": "9b9265d79dc0e5a2b93a386c845d58561fb2a221e4e6a6ee6a47885102d338b0"
+          "content_hash": "f544258c7e524e40968c4ed5d3ee0e39212636e011037cfcf5f4e5b8f28b12cf"
         },
         "tests/support/cooldown-worker.ts": {
           "content_hash": "04995510c668e9d41b12bc815e03db8d4de2229b206165c1562c69404c328657"
@@ -321,10 +324,10 @@
           "content_hash": "c21b9f0005db81a28216b1a840914b54531fce34dc16ce477d86e6718990805c"
         },
         "tests/host-turn.e2e.ts": {
-          "content_hash": "c6908c4b61b0606bd5da2ad75c6876dc78ad4e38ce27e7d0a630d08e078c3424"
+          "content_hash": "a54d3a1c82f281b724b2f011d20cf8628874b67851cbf153d72c15ad45124ef3"
         },
         "tests/public-cache-boundary.e2e.ts": {
-          "content_hash": "95b7e6a307cc2fe66a61328281f9dcb6452f336573d21e1ba19baecc7a3e2470"
+          "content_hash": "42afe6b57cc78cab2c84e4f40c70d689dcdaa30dd3a25396a1d2ef837514d9fe"
         },
         "tests/web-turn.e2e.ts": {
           "content_hash": "da0fad5c2606b398256f8a55186cb37ed5cd7b45949199ce053296db38df6b11"

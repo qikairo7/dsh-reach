@@ -77,14 +77,21 @@ export function isPublicSearchRequest(request: unknown): boolean {
   return true;
 }
 
-function decodeNestedKey(key: string): string {
-  if (!key.includes('%')) return key;
+function hasPrivateQueryPart(text: string, kind: 'key' | 'value', depth = 1): boolean {
+  if (kind === 'key') {
+    if (isSensitiveQueryKey(text) || /^(?:client[-_]?secret|sessionid)$/iu.test(text)) return true;
+  } else if (SENSITIVE_QUERY_VALUE.test(text)) return true;
+  if (!text.includes('%') || depth === 3) return false;
+  let decoded: string;
   try {
-    return decodeURIComponent(key);
+    decoded = decodeURIComponent(text);
   } catch (error) {
-    if (error instanceof URIError) return key;
-    throw error;
+    if (!(error instanceof URIError)) throw error;
+    if (kind === 'value' && depth === 1) return true;
+    const parts = text.split(/%(?![0-7][\da-f])[^%]{0,2}/iu);
+    return parts.some((part) => hasPrivateQueryPart(decodeURIComponent(part), kind, depth + 1));
   }
+  return hasPrivateQueryPart(decoded, kind, depth + 1);
 }
 
 export function isPublicFetchRequest(request: unknown): boolean {
@@ -105,15 +112,9 @@ export function isPublicFetchRequest(request: unknown): boolean {
     }
     if (pathname.includes('%') || pathname.includes('\\') || hasControlText(pathname)) return false;
     if (SENSITIVE_FETCH_PATH.test(pathname)) return false;
+    if (parsed.search.includes('%')) decodeURIComponent(parsed.search);
     for (const [key, value] of parsed.searchParams) {
-      const decodedKey = decodeNestedKey(key);
-      if (isSensitiveQueryKey(decodedKey) || /^(?:client[-_]?secret|sessionid)$/iu.test(decodedKey)) return false;
-      if (SENSITIVE_QUERY_VALUE.test(value)) return false;
-      try {
-        if (SENSITIVE_QUERY_VALUE.test(decodeURIComponent(value))) return false;
-      } catch {
-        return false;
-      }
+      if (hasPrivateQueryPart(key, 'key') || hasPrivateQueryPart(value, 'value')) return false;
     }
     return true;
   } catch {
