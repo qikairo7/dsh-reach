@@ -333,6 +333,33 @@ test.describe('开发运行时', { platforms: ['node'], tags: ['smoke'] }, () =>
     }
   });
 
+  test('Windows cmd 与 ps1 shim 缺少 JavaScript 入口时明确拒绝且不执行', () => {
+    if (process.platform !== 'win32') return;
+    const { dir, run } = fixture();
+    const bin = mkdtempSync(join(tmpdir(), 'dsh-shim-'));
+    try {
+      const marker = join(dir, 'invoked.txt');
+      const shim = join(bin, 'unsafe.cmd');
+      writeFileSync(shim, '@echo off\r\necho unsafe > "' + marker + '"\r\n');
+      const byPath = run([runtimeScript, 'unsafe'], { PATH: bin + delimiter + (process.env.PATH ?? '') });
+      expect(byPath.status).not.toBe(0);
+      expect(byPath.stderr).toContain('refusing to invoke a cmd shim');
+      expect(existsSync(marker)).toBe(false);
+      const explicit = run([runtimeScript, shim], { PATH: process.env.PATH });
+      expect(explicit.status).not.toBe(0);
+      expect(explicit.stderr).toContain('refusing to invoke a cmd shim');
+      const script = join(bin, 'unsafe.ps1');
+      writeFileSync(script, '');
+      const powershell = run([runtimeScript, script], { PATH: process.env.PATH });
+      expect(powershell.status).not.toBe(0);
+      expect(powershell.stderr).toContain('refusing to invoke a cmd shim');
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
   test('公开 pnpm dev:doctor 入口强制精确 Node 版本并报告 pnpm 与本地工具', () => {
     const { dir, run } = fixture();
     const bin = mkdtempSync(join(tmpdir(), 'dsh-ael-'));

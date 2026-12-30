@@ -192,11 +192,6 @@ function terminateRuntimeChild(child: ChildProcess, signal: NodeJS.Signals): voi
   }
 }
 
-function quoteWindowsArgument(value: string): string {
-  if (!/[\s"&|<>^()%!]/u.test(value)) return value;
-  return '"' + value.replaceAll('"', '""') + '"';
-}
-
 function packageEntry(shim: string, name: string): string | undefined {
   const directory = dirname(shim);
   const entries = [
@@ -240,11 +235,6 @@ export function resolvePnpmExecutable(runtime: NodeRuntime, env: NodeJS.ProcessE
   throw new Error('pnpm is unavailable on PATH.');
 }
 
-function shellCommand(executable: string, args: string[], env: NodeJS.ProcessEnv) {
-  const shellLine = [executable, ...args].map(quoteWindowsArgument).join(' ');
-  return { command: env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', '"' + shellLine + '"'] };
-}
-
 function commandFor(executable: string, args: string[], env: NodeJS.ProcessEnv, runtime: NodeRuntime) {
   const name = basename(executable).toLowerCase().replace(SHIM_EXTENSIONS, '');
   if (name === 'node') return { command: runtime.command, args };
@@ -259,7 +249,8 @@ function commandFor(executable: string, args: string[], env: NodeJS.ProcessEnv, 
       if (process.platform !== 'win32') return { command: executable, args };
       throw new Error('Unable to resolve pnpm JavaScript entry beside ' + executable);
     }
-    if (process.platform === 'win32' && (extension === '.cmd' || extension === '.bat')) return shellCommand(executable, args, env);
+    if (process.platform === 'win32' && (extension === '.cmd' || extension === '.bat' || extension === '.ps1'))
+      throw new Error('Unable to resolve JavaScript entry for ' + executable + '; refusing to invoke a cmd shim.');
     return { command: executable, args };
   }
   if (name === 'pnpm') {
@@ -286,7 +277,8 @@ function commandFor(executable: string, args: string[], env: NodeJS.ProcessEnv, 
       const entry = packageEntry(full, base);
       if (entry) return { command: runtime.command, args: [entry, ...args] };
       const extension = extname(full).toLowerCase();
-      if (process.platform === 'win32' && (extension === '.cmd' || extension === '.bat')) return shellCommand(full, args, env);
+      if (process.platform === 'win32' && (extension === '.cmd' || extension === '.bat' || extension === '.ps1'))
+        throw new Error('Unable to resolve JavaScript entry for ' + full + '; refusing to invoke a cmd shim.');
       return { command: full, args };
     }
   }
