@@ -11,8 +11,10 @@ test.describe('离线评测依赖加载', { platforms: ['node'], tags: ['standar
     mkdirSync(parent, { recursive: true });
     const cwd = mkdtempSync(join(parent, 'eval-missing-'));
     try {
-      const fixture = join(cwd, 'agent-eval');
+      const fixture = join(cwd, 'tests', 'agent-eval');
       cpSync(join(import.meta.dirname, 'agent-eval'), fixture, { recursive: true, filter: (path) => !path.endsWith('runtime.ts') });
+      mkdirSync(join(cwd, 'config'), { recursive: true });
+      cpSync(join(import.meta.dirname, '../config/evaluation-metadata.ts'), join(cwd, 'config/evaluation-metadata.ts'));
       const label = 'dependency-error';
       const args = [join(fixture, 'cli.ts'), '--case', 'dsh-search-all-disabled-recovery', '--out', cwd, '--label', label];
       const failed = (reason: string) => {
