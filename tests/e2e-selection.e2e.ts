@@ -31,7 +31,9 @@ const runner = `
   mkdirSync(path, {recursive: true});
   writeFileSync('selection.json', JSON.stringify(args));
   const selected = process.env.DROP_RESULT === '1' ? pairs.slice(1) : pairs;
-  const results = selected.map(pair => ({...pair, selected: true, status: 'passed'}));
+  const repeatAt = args.indexOf('--repeat-each');
+  const repeat = repeatAt < 0 ? 1 : Number(args[repeatAt + 1]);
+  const results = Array.from({length: repeat}, () => selected.map(pair => ({...pair, selected: true, status: 'passed'}))).flat();
   const summary = {selected: pairs.length, passed: pairs.length};
   writeFileSync(path + '/report.json', JSON.stringify({run: {results, summary}}));
 `;
@@ -123,6 +125,12 @@ test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 
         const missing = selection(42, filters, { long: true, drop: true });
         expect(missing.status).toBe(1);
         expect(missing.error).toContain('differs from preflight');
+        const repeated = selection(42, [...filters, '--repeat-each', '2'], { long: true });
+        expect(repeated.status, repeated.error).toBe(0);
+        expect(repeated.args[repeated.args.indexOf('--repeat-each') + 1]).toBe('2');
+        const missingRepeated = selection(42, [...filters, '--repeat-each', '2'], { long: true, drop: true });
+        expect(missingRepeated.status).toBe(1);
+        expect(missingRepeated.error).toContain('differs from preflight');
       } else expect(args).toContain('--grep');
     }
   });

@@ -25,9 +25,43 @@ export function isolateLogicWorker(log: string) {
   });
   Socket.prototype.connect = new Proxy(Socket.prototype.connect, {
     apply(target, self, args: unknown[]) {
-      const [options, address] = Array.isArray(args[0]) ? args[0] : args;
+      const normalized = Array.isArray(args[0]) ? args[0] : undefined;
+      const [options, address] = normalized ?? args;
       if (typeof options === 'number') guard(address, 'tcp');
-      if (options && typeof options === 'object') guard(options.host ?? options.hostname, 'tcp');
+      if (options && typeof options === 'object') {
+        const connection = options as { host?: unknown; hostname?: unknown; lookup?: unknown };
+        guard(connection.host ?? connection.hostname, 'tcp');
+        if (typeof connection.lookup === 'function') {
+          const lookup = connection.lookup;
+          const checked = function (this: unknown, ...input: unknown[]) {
+            const callback = input.at(-1);
+            if (typeof callback !== 'function') return Reflect.apply(lookup, this, input);
+            const finish = (...result: unknown[]) => {
+              if (result[0]) return Reflect.apply(callback, this, result);
+              const value = result[1];
+              const addresses = typeof value === 'string' ? [value] : Array.isArray(value) ? value : [];
+              try {
+                for (const entry of addresses) {
+                  const resolved =
+                    typeof entry === 'string'
+                      ? entry
+                      : entry && typeof entry === 'object' && 'address' in entry
+                        ? entry.address
+                        : undefined;
+                  guard(resolved, 'tcp');
+                }
+              } catch (blocked) {
+                return Reflect.apply(callback, this, [blocked]);
+              }
+              return Reflect.apply(callback, this, result);
+            };
+            return Reflect.apply(lookup, this, [...input.slice(0, -1), finish]);
+          };
+          const guarded = { ...connection, lookup: checked };
+          if (normalized) normalized[0] = guarded;
+          else args[0] = guarded;
+        }
+      }
       return Reflect.apply(target, self, args);
     },
   });

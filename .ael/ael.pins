@@ -208,7 +208,7 @@
           "content_hash": "68bcb08ce6847e34da322107f022adeafd92f5f6f4b9e86823d816a8e2e7ead4"
         },
         "tests/release/install-boundary.ts": {
-          "content_hash": "ea85bc03fe56a8c0094c78e7f8c4fa8d06a5f5c83423e85c24b10315a6779106"
+          "content_hash": "0a3434c0fc7ea7932ae7085a53858c01f395d4e54898f3d4512c9b4e4d1e1673"
         },
         "tests/release/published-verification.ts": {
           "content_hash": "92187571f5708c73d6d33d5c43a4ec2376513980fd52f4fb5046139d8bcce44e"
@@ -221,7 +221,7 @@
     "invariant.repository_stays_lean_and_comment_free": {
       "verifier_files": {
         "tests/agent-context.e2e.ts": {
-          "content_hash": "9aa5532a53b398e2392ec5f1fb564c1fcb43503aaa7ba8735a492f86fcdba619"
+          "content_hash": "be51dd8702b9e2a2fb32786cf53b91c16bfd4167d03a476d4b6ac4262babbfff"
         },
         "tests/coverage-ratchet.e2e.ts": {
           "content_hash": "6481f6feeee20cca27fe2bf23a1de6fc329ab780f97183fa1e26ae43903e5b83"

@@ -144,7 +144,7 @@ export async function runSharded(
       const actual: ListedPair[] = report.run.results.filter(
         (item: { selected: boolean; status: string }) => item.selected && item.status === 'passed',
       );
-      const identities = (items: ListedPair[]) => items.map((item) => JSON.stringify([item.file, item.titlePath])).sort();
+      const identities = (items: ListedPair[]) => [...new Set(items.map((item) => JSON.stringify([item.file, item.titlePath])))].sort();
       if (JSON.stringify(identities(logicPairs)) !== JSON.stringify(identities(actual)))
         throw new Error(
           compareSelection === '--changed-since'

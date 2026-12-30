@@ -8,11 +8,12 @@ export function runIsolatedInstallBoundary() {
   verifyInstall('live');
   if (process.platform === 'win32') {
     verifyInstall('pinned');
+    verifyInstall('fallback');
     verifyInstall('mismatch');
   }
 }
 
-function verifyInstall(mode: 'live' | 'pinned' | 'mismatch') {
+function verifyInstall(mode: 'live' | 'pinned' | 'fallback' | 'mismatch') {
   const dir = makeTempDir('live-pack-');
   try {
     const artifact = join(dir, 'dsh-reach-verify', 'pack');
@@ -64,7 +65,11 @@ process.exitCode = 1;
     };
     const options: string[] = [];
     const tools: NodeJS.ProcessEnv = {};
-    if (mode !== 'live') {
+    if (mode === 'fallback') {
+      tools.npm_execpath = join(dir, 'node_modules', 'pnpm', 'bin', 'pnpm.mjs');
+      options.push('--e2e-ui');
+    }
+    if (mode === 'pinned' || mode === 'mismatch') {
       const manifest: unknown = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
       if (!manifest || typeof manifest !== 'object' || !('packageManager' in manifest) || typeof manifest.packageManager !== 'string') {
         throw new Error('packageManager missing');
