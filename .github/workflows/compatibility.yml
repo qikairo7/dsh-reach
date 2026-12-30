@@ -51,17 +51,8 @@ jobs:
           version: 12.31.0
           runtime: node@24.24.0
           install: false
-      - name: Install dependencies
-        id: install
-        shell: bash
-        run: pnpm install --frozen-lockfile
-      - name: Restore the matching Playwright browser cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/AppData/Local/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('node_modules/.pnpm/playwright-core@*/node_modules/playwright-core/browsers.json') }}
-      - name: Install Chromium
-        id: browser
+      - name: Download and verify the Windows font
+        id: hostFont
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,23 +62,45 @@ jobs:
           Remove-Item Env:GH_TOKEN
           if ($LASTEXITCODE -ne 0) { throw 'Font download failed' }
           ./scripts/windows-font.ps1
-          pnpm exec e2e-web install chromium
+      - name: Install the assigned hosts alongside the project and Chromium
+        id: hostSetup
+        shell: bash
+        env:
+          HOST_SLOT: ${{ matrix.slot }}
+          HOST_SLOTS: ${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          node scripts/compatibility-ci.ts plan > "$temp/hosts.txt"
+          if [ ! -s "$temp/hosts.txt" ]; then exit 0; fi
+          git worktree add --detach "$temp/ptc" HEAD
+          mapfile -t hosts < "$temp/hosts.txt"
+          (
+            pnpm install --frozen-lockfile &&
+            pnpm exec e2e-web install chromium &&
+            cd "$temp/ptc" &&
+            pnpm install --offline --frozen-lockfile
+          ) &
+          project=$!
+          status=0
+          for version in "${hosts[@]}"; do
+            npm install --prefer-online --global --prefix "$temp/dsh-$version" --no-audit --no-fund "@deepseek-ai/dsh@$version" || status=1
+          done
+          wait "$project" || status=1
+          exit "$status"
       - name: Verify standard and PTC sessions on the assigned hosts
         id: hostModes
         shell: bash
         env:
           CI: 'true'
-          HOST_SLOT: ${{ matrix.slot }}
-          HOST_SLOTS: ${{ strategy.job-total }}
           HOST_RESULTS: ${{ runner.temp }}/host-results
         run: |
           set -euo pipefail
           temp=$(cygpath -u "$RUNNER_TEMP")
-          node scripts/compatibility-ci.ts plan > "$temp/hosts.txt"
-          mkdir -p "$temp/host-results"
-          if [ ! -s "$temp/hosts.txt" ]; then exit 0; fi
+          mapfile -t hosts < "$temp/hosts.txt"
+          if [ "${#hosts[@]}" -eq 0 ]; then exit 0; fi
           printf 'assigned=true\n' >> "$GITHUB_OUTPUT"
-          git worktree add --detach "$temp/ptc" HEAD
+          mkdir -p "$temp/host-results"
           run_preset() {
             local mode="$1"
             shift
@@ -97,17 +110,9 @@ jobs:
             if [ "$mode" = ptc ]; then cd "$temp/ptc"; fi
             node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts "$@" tests/web-preset.e2e.ts
           }
-          mapfile -t hosts < "$temp/hosts.txt"
           for version in "${hosts[@]}"; do
             prefix="$temp/dsh-$version"
-            npm install --prefer-online --global --prefix "$prefix" --no-audit --no-fund "@deepseek-ai/dsh@$version" &
-            install=$!
-            (cd "$temp/ptc" && pnpm install --offline --frozen-lockfile) &
-            deps=$!
             status=0
-            wait "$install" || status=1
-            wait "$deps" || status=1
-            if [ "$status" != 0 ]; then exit 1; fi
             export PATH="$prefix:$PATH"
             hash -r
             actual=$(dsh --version | tr -d '\r')
@@ -136,8 +141,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           CHECK_RESULTS: >-
             revision=${{steps.revision.outcome}}
-            install=${{steps.install.outcome}}
-            browser=${{steps.browser.outcome}}
+            hostFont=${{steps.hostFont.outcome}}
+            hostSetup=${{steps.hostSetup.outcome}}
             hostModes=${{steps.hostModes.outcome}}
         run: node scripts/verification.ts report
 

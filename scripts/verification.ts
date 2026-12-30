@@ -4,6 +4,8 @@ import { join } from 'node:path';
 
 const claims = new Map<string, [string, string]>([
   ['compatibility', ['Windows 两版宿主的设置页和网页工具验收', '仅覆盖指定预设和隔离网络响应']],
+  ['hostFont', ['下载并核对 Windows 中文字体', '不验证浏览器字体渲染']],
+  ['hostSetup', ['安装分配的宿主、锁定的依赖和 Chromium', '宿主版本由会话验收另行核对']],
   ['hostModes', ['在分配的宿主上验收标准模式和 PTC 模式', '完整版本清单由汇总作业核对']],
   ['diagnose', ['核对失败运行的提交、尝试次数和可比错误', '相同错误不能证明根因相同']],
   ['history', ['核验兼容性运行或失败计量来源', '不签发独立审查结论']],
