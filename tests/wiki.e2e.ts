@@ -1,10 +1,49 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'e2e';
 
 test.describe('GitHub 文档交付', { platforms: ['node'], tags: ['smoke'] }, () => {
+  test('贡献指南和工程文档中的命令必须指向可用入口，示例不会执行', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'reach-doc-commands-'));
+    try {
+      for (const dir of ['.github', 'docs', 'scripts']) mkdirSync(join(cwd, dir));
+      mkdirSync(join(cwd, 'tests/agent-eval'), { recursive: true });
+      for (const file of ['docs/native-web.md', 'docs/compatibility.md', 'tests/agent-eval/README.md'])
+        writeFileSync(join(cwd, file), '# Guide');
+      for (const file of ['.github/PULL_REQUEST_TEMPLATE.md', 'docs/clash.md'])
+        writeFileSync(join(cwd, file), readFileSync(resolve(import.meta.dirname, '..', file)));
+      writeFileSync(join(cwd, 'package.json'), JSON.stringify({ scripts: { verify: 'exit 1' } }));
+      writeFileSync(join(cwd, 'scripts/check-wiki.ts'), 'throw Error()');
+      writeFileSync(join(cwd, 'scripts/green-zone.ts'), 'throw Error()');
+      writeFileSync(join(cwd, 'CONTRIBUTING.md'), '运行 `pnpm --silent verify`。');
+      const doc = join(cwd, 'docs/engineering.md');
+      const run = () =>
+        spawnSync(process.execPath, [resolve(import.meta.dirname, '../scripts/check-wiki.ts')], {
+          cwd,
+          encoding: 'utf8',
+          timeout: 15_000,
+          windowsHide: true,
+        });
+      writeFileSync(doc, '~~~bash\nnode scripts/check-wiki.ts --hosts\npnpm exec e2e list\n~~~');
+      const valid = run();
+      expect(valid.status, valid.stderr).toBe(0);
+      writeFileSync(doc, '~~~bash\nnode scripts/gone.ts\n~~~');
+      writeFileSync(join(cwd, 'CONTRIBUTING.md'), '运行 `pnpm run missing:entry`。');
+      const invalid = run();
+      expect(invalid.status).toBe(1);
+      expect(invalid.stderr).toContain('scripts/gone.ts');
+      expect(invalid.stderr).toContain('missing:entry');
+      writeFileSync(doc, '`node scripts/green-zone.ts paths.json --explain`');
+      expect(run().stderr).toContain('missing base/head SHA');
+      writeFileSync(doc, '`node scripts/green-zone.ts paths.json --explain main HEAD`');
+      expect(run().stderr).toContain('missing base/head SHA');
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test('检查真实 PR 模板，并区分代码示例和 GitHub 渲染出的分隔线', () => {
     const dir = mkdtempSync(join(tmpdir(), 'wiki-'));
     try {

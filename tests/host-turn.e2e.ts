@@ -8,7 +8,7 @@ import { apply, Config } from '../src/index.ts';
 
 const base = 'https://203.0.113.42/';
 
-function host(withUsage = false, hold?: { started: () => void; release: Promise<void> }) {
+function host(withUsage = false, hold?: { started: () => void; release: Promise<void> }, overrides: Record<string, unknown> = {}) {
   const bus = new Context();
   const logs: string[] = [];
   const requests: string[] = [];
@@ -34,6 +34,7 @@ function host(withUsage = false, hold?: { started: () => void; release: Promise<
     searchMode: 'auto',
     defaultSearchOrder: 'anysearch',
     languageRouting: false,
+    ...overrides,
   });
   apply(
     {
@@ -125,6 +126,125 @@ function host(withUsage = false, hold?: { started: () => void; release: Promise<
 }
 
 test.describe('宿主轮次与网络请求', { platforms: ['node'], tags: ['smoke', 'cache'] }, () => {
+  test('两次并发搜索独立计算回退预算，取消后不派发新请求', async () => {
+    for (const fastMaxFallbacks of [0, 1, 2, 3, 4, 5]) {
+      for (const order of [
+        [0, 1],
+        [1, 0],
+      ]) {
+        const h = host(true, undefined, {
+          fastMaxFallbacks,
+          searchMode: 'fast',
+          fastPrimaryProvider: 'anysearch',
+          defaultSearchOrder: 'anysearch,tavily,exa',
+          tavilyEnabled: true,
+          tavilyNetworkMode: 'host',
+          anysearchNetworkMode: 'host',
+          exaNetworkMode: 'host',
+          firecrawlEnabled: false,
+          intentRouting: false,
+          officialDocsEnabled: false,
+          newsFreshnessEnabled: false,
+        });
+        const calls: string[][] = [[], []];
+        let dispatches = 0;
+        const ready = calls.map(() => Promise.withResolvers<void>());
+        const release = calls.map(() => Promise.withResolvers<void>());
+        const queries = ['alpha deep material', 'beta deep material'];
+        globalThis.fetch = async (input, init) => {
+          dispatches++;
+          const i = queries.findIndex((q) => String(init?.body).includes(q));
+          const target = input instanceof Request ? input.url : String(input);
+          if (i < 0) throw new Error('未匹配到搜索请求');
+          calls[i].push(new URL(target).hostname);
+          if (calls[i].length === 1) {
+            ready[i].resolve();
+            await release[i].promise;
+          }
+          return Response.json({ error: 'unavailable' }, { status: 503 });
+        };
+        const pending: Promise<void>[] = [];
+        try {
+          for (const query of queries) {
+            pending.push(assert.rejects(h.search.search({ query, maxResults: 1 }), { code: 'WEB_PROVIDER_ERROR' }));
+          }
+          await Promise.all(ready.map((r, i) => Promise.race([r.promise, pending[i].then(() => assert.fail('搜索过早结束'))])));
+          assert.deepEqual(calls, [['api.anysearch.com'], ['api.anysearch.com']]);
+          const expected = fastMaxFallbacks === 0 ? ['api.anysearch.com'] : ['api.anysearch.com', 'api.tavily.com'];
+          for (const i of order) {
+            release[i].resolve();
+            await pending[i];
+            assert.deepEqual(calls[i], expected);
+          }
+          await assert.rejects(h.search.search({ query: queries[0] + ' cancelled', maxResults: 1 }, AbortSignal.abort()), {
+            code: 'WEB_ABORTED',
+          });
+          assert.equal(dispatches, 2 * expected.length);
+          assert.deepEqual(calls, [expected, expected]);
+        } finally {
+          for (const r of release) r.resolve();
+          await Promise.allSettled(pending);
+          h.restore();
+        }
+      }
+    }
+  });
+
+  test('失效页迟到后按当前会话和轮次重试，仅在公开缓存到期前复用', async () => {
+    const originalNow = Date.now;
+    try {
+      for (const path of ['404', '410', '404?token=fixture', '503']) {
+        for (const boundary of ['replace', 'end', 'dispose']) {
+          let now = 1_800_000_000_000;
+          const ready = Promise.withResolvers<void>();
+          const release = Promise.withResolvers<void>();
+          Date.now = () => now;
+          const h = host(
+            false,
+            { started: ready.resolve, release: release.promise },
+            { fetchCacheTtlMs: 1000, breakerFailureThreshold: 10 },
+          );
+          const a = {},
+            b = {};
+          const read = (session: object) => assert.rejects(h.read(session, path), new RegExp('HTTP ' + path.slice(0, 3)));
+          let old: Promise<void> | undefined;
+          try {
+            h.start(a);
+            h.start(b);
+            old = read(a);
+            await Promise.race([ready.promise, old.then(() => assert.fail('旧读取过早结束'))]);
+            if (boundary === 'end') h.end(a);
+            if (boundary === 'dispose') h.dispose(a);
+            h.start(a, 2);
+            h.end(a);
+            release.resolve();
+            await old;
+            await read(a);
+            await read(b);
+            assert.equal(h.requests.length, 3);
+            now += 999;
+            await read(a);
+            await read(b);
+            const reusable = path === '404' || path === '410';
+            assert.equal(h.requests.length, reusable ? 3 : 5);
+            now++;
+            await read(a);
+            await read(b);
+            assert.equal(h.requests.length, reusable ? 5 : 7);
+            h.end(a, 2);
+            h.end(b);
+          } finally {
+            release.resolve();
+            if (old) await Promise.allSettled([old]);
+            h.restore();
+          }
+        }
+      }
+    } finally {
+      Date.now = originalNow;
+    }
+  });
+
   test('同轮并发读取不同章节只直连一次，每个结果保留自己的定位、正文和出处', async () => {
     const h = host();
     try {

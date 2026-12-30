@@ -247,10 +247,9 @@ test.describe('离线模型评测', { platforms: ['node'], tags: ['standards', '
         expect(existsSync(join(cwd, label + '.md'))).toBe(false);
       };
       failed('missing module');
-      writeFileSync(
-        join(fixture, 'runtime.ts'),
-        'setTimeout(() => process.exit(1), 10_000); throw new Error(process.env.EVAL_LLM_API_KEY)',
-      );
+      const faultyRuntime = "setTimeout(() => process.exit(1), 10_000); throw new Error('offline-evaluation-key')";
+      expect(faultyRuntime).toContain(apiKey);
+      writeFileSync(join(fixture, 'runtime.ts'), faultyRuntime);
       failed('initialization failed');
     } finally {
       rmSync(cwd, { recursive: true, force: true });
