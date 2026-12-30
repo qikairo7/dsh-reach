@@ -41,6 +41,7 @@ const claims = new Map<string, [string, string]>([
   ['contracts', ['AEL 所有权和验证器绑定', '绑定解析不执行行为测试']],
   ['vet', ['AEL 跨边界和内聚性诊断', '命令成功不代表所有建议已采纳']],
   ['plan', ['选择本次测试范围', '计划不代表已执行']],
+  ['partition', ['运行并核对分片用例', '不代表其他分片或合并后的覆盖率通过']],
   ['e2e', ['所选用户行为和覆盖率采集', '仅覆盖报告中的场景及当前平台']],
   ['full', ['全量执行路径完成', '不含其他操作系统专属场景']],
   ['sanitize', ['运行证据的已知敏感字段脱敏', '无法识别所有未知敏感数据']],
@@ -248,6 +249,8 @@ async function audit() {
         throw new Error('Invalid result bindings: ' + file + ' ' + name);
     }
   }
+  const { verifyPartitions } = await import('./check-partitions.ts');
+  await verifyPartitions();
 }
 
 function local(commands: string[]) {
