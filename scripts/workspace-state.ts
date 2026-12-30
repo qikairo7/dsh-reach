@@ -204,17 +204,22 @@ function collectEntries(
 export function workspaceDigest(cwd = process.cwd(), excludedOutputs: readonly string[] = []): string {
   let root: string;
   try {
-    root = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-      cwd,
-      encoding: 'utf8',
-      timeout: 10_000,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
+    root = realpathSync.native(
+      execFileSync('git', ['rev-parse', '--show-toplevel'], {
+        cwd,
+        encoding: 'utf8',
+        timeout: 10_000,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim(),
+    );
   } catch {
     return plainWorkspaceDigest(cwd, excludedOutputs);
   }
-  const outputs = exclusionsAt(cwd, root, excludedOutputs);
+  const canonicalCwd = realpathSync.native(cwd);
+  const outputsByCwd = exclusionsAt(cwd, root, excludedOutputs);
+  const outputsByCanonicalCwd = exclusionsAt(canonicalCwd, root, excludedOutputs);
+  const allOutputs = [...new Set([...outputsByCwd, ...outputsByCanonicalCwd])];
   for (const name of ROOT_IGNORED_INPUTS) rejectRootInputSymlink(root, name);
   const git = (args: string[]) =>
     execFileSync('git', args, { cwd: root, encoding: 'buffer', timeout: 30_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
@@ -228,24 +233,24 @@ export function workspaceDigest(cwd = process.cwd(), excludedOutputs: readonly s
   };
   field('index');
   const stage = git(['ls-files', '--stage', '-z']);
-  if (outputs.length === 0) field(stage);
+  if (allOutputs.length === 0) field(stage);
   else {
     const entries = stage
       .toString('utf8')
       .split('\0')
       .filter((entry) => {
         const separator = entry.indexOf('\t');
-        return entry === '' || (separator >= 0 && !excluded(entry.slice(separator + 1), outputs));
+        return entry === '' || (separator >= 0 && !excluded(entry.slice(separator + 1), allOutputs));
       });
     field(entries.join('\0'));
   }
   field('worktree');
   const paths = new Set<string>();
   for (const value of git(['ls-files', '--cached', '--others', '--exclude-standard', '-z']).toString('utf8').split('\0')) {
-    if (value !== '' && !excluded(value, outputs)) paths.add(value);
+    if (value !== '' && !excluded(value, allOutputs)) paths.add(value);
   }
   for (const name of ROOT_IGNORED_INPUTS) {
-    if (excluded(name, outputs)) continue;
+    if (excluded(name, allOutputs)) continue;
     try {
       lstatSync(join(root, name));
       paths.add(name);
@@ -258,8 +263,8 @@ export function workspaceDigest(cwd = process.cwd(), excludedOutputs: readonly s
     return RECURSIVE_IGNORED.has(base) || isInputCache(name);
   };
   for (const tree of INPUT_TREES) {
-    if (excluded(tree, outputs)) continue;
-    for (const entry of collectEntries(root, join(root, tree), outputs, skipInputDirectory)) paths.add(entry.name);
+    if (excluded(tree, allOutputs)) continue;
+    for (const entry of collectEntries(root, join(root, tree), allOutputs, skipInputDirectory)) paths.add(entry.name);
   }
   const sorted = [...paths].sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
   for (const path of sorted) {
@@ -279,7 +284,7 @@ export function workspaceDigest(cwd = process.cwd(), excludedOutputs: readonly s
       field(name);
       field('symlink');
       field(readlinkSync(full));
-      hashLinkedTarget(hash, root, full, outputs, 'git', new Set([full]));
+      hashLinkedTarget(hash, root, full, allOutputs, 'git', new Set([full]));
       continue;
     }
     if (stat.isDirectory()) {
@@ -311,8 +316,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
 }
 
 function plainWorkspaceDigest(cwd: string, excludedOutputs: readonly string[]): string {
-  const root = resolve(cwd);
+  let root: string;
+  try {
+    root = realpathSync.native(cwd);
+  } catch {
+    root = resolve(cwd);
+  }
   const outputs = exclusionsAt(cwd, root, excludedOutputs);
+  const canonicalOutputs = exclusionsAt(root, root, excludedOutputs);
+  const allOutputs = [...new Set([...outputs, ...canonicalOutputs])];
   for (const name of ROOT_IGNORED_INPUTS) rejectRootInputSymlink(root, name);
   const hash = createHash('sha256');
   hash.update('plain-workspace-v1\0');
@@ -320,13 +332,13 @@ function plainWorkspaceDigest(cwd: string, excludedOutputs: readonly string[]): 
     const base = name.slice(name.lastIndexOf('/') + 1);
     return RECURSIVE_IGNORED.has(base) || (!name.includes('/') && ROOT_GENERATED.has(base));
   };
-  for (const entry of collectEntries(root, root, outputs, skipPlainDirectory)) {
+  for (const entry of collectEntries(root, root, allOutputs, skipPlainDirectory)) {
     if (entry.kind === 'directory') {
       hash.update('d\0' + entry.name + '\0');
     } else if (entry.kind === 'symlink') {
       if (ROOT_IGNORED_INPUTS.includes(entry.name)) throw new Error('Root configuration input must not be a symlink: ' + entry.name);
       hash.update('l\0' + entry.name + '\0' + readlinkSync(entry.full) + '\0');
-      hashLinkedTarget(hash, root, entry.full, outputs, 'plain', new Set([entry.full]));
+      hashLinkedTarget(hash, root, entry.full, allOutputs, 'plain', new Set([entry.full]));
     } else {
       const stat = lstatSync(entry.full);
       hash.update('f\0' + entry.name + '\0' + String(stat.mode & 0o777) + '\0' + String(stat.size) + '\0');

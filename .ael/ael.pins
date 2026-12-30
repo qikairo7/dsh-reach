@@ -88,13 +88,13 @@
     "invariant.development_cache_matches_inputs": {
       "verifier_files": {
         "tests/developer-runtime.e2e.ts": {
-          "content_hash": "2ede4ff1fc4a490da4a3b55366994f1c4489265f91e6b962343ced4f423dd32a"
+          "content_hash": "7e94ba3b4602614de2a49f48d247e22a6fefe668185b2b6e4e852aa98cda91eb"
         },
         "tests/format-cache.e2e.ts": {
           "content_hash": "16fb352457bcfcd83b09e1d7786ab382e78772a41f7ac60ce1bf39a900f07e88"
         },
         "tests/pack-cache.e2e.ts": {
-          "content_hash": "43c6bd26fc62f3c6737a46336e69110ba357d6a37f8f49f1b90fd0ecb5e61691"
+          "content_hash": "3e7c063418505f4dd1e3ffe6b7720b3c9c01320cc2bdc237e275bb6023a308bc"
         }
       }
     },
@@ -107,7 +107,7 @@
           "content_hash": "3b9867eb115df8d8d0f683cc00d20fe8b34d343ea3556e2eca7c9418181acf4e"
         },
         "tests/compatibility-matrix.e2e.ts": {
-          "content_hash": "d2c1b7f8dd724b1c03b2dde560e3c27c2bb7aeb0db1a33249d5cf6647fb7813d"
+          "content_hash": "30995a96c2a51fa4c0973954c2ac43cf55f82642e50b371b94fcf7a96e3ab829"
         },
         "tests/e2e-cancellation.e2e.ts": {
           "content_hash": "087216ce1aed5d60ccf702dfb3ab9cf75318035957527a19a982b4b40442d63e"
@@ -128,7 +128,7 @@
           "content_hash": "6d2b094b888ddcb9d1aa8350365d4124f455990d35908bd0db0def600f4e7873"
         },
         "tests/e2e-selection.e2e.ts": {
-          "content_hash": "5eef9b9a9e4beb0760c7e1926de97a3788d9d20c2b5005dfd54d732afadb4667"
+          "content_hash": "551b3949752058b17cdf394bce214c636c0310c3385be45060ebeb226097feb0"
         },
         "tests/verification.e2e.ts": {
           "content_hash": "f75a7c8298214bfaad579bbc03537d08af7091be8bb29a1a7ed0e705169b8419"
@@ -166,7 +166,7 @@
           "content_hash": "0d7deda45d3994029b6d6fe03fc7a593518e4ff901cf9b7464d4c4fcf3956fff"
         },
         "tests/developer-runtime.e2e.ts": {
-          "content_hash": "2ede4ff1fc4a490da4a3b55366994f1c4489265f91e6b962343ced4f423dd32a"
+          "content_hash": "7e94ba3b4602614de2a49f48d247e22a6fefe668185b2b6e4e852aa98cda91eb"
         },
         "tests/local-verification.e2e.ts": {
           "content_hash": "8684327523092b2d56371f8102d55823ac25e77f8763a2d4a9f508910a9e5946"

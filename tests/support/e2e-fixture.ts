@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -227,14 +228,14 @@ export function planFromResult(result: CliResult): ShardPlan {
 }
 
 export function cleanFixture(parent: string): void {
-  const resolved = resolve(parent);
-  expect(dirname(resolved)).toBe(resolve(tmpdir()));
+  const resolved = realpathSync.native(parent);
+  expect(dirname(resolved)).toBe(realpathSync.native(tmpdir()));
   expect(basename(resolved)).toMatch(/^dsh-cli-e2e-/u);
   const link = join(resolved, 'workspace', 'node_modules');
   if (existsSync(link)) expect(lstatSync(link).isSymbolicLink()).toBe(true);
   const status = runCli('git', ['rev-parse', '--show-toplevel'], join(resolved, 'workspace'));
   expect(status.code, status.stderr).toBe(0);
-  expect(resolve(status.stdout.trim())).toBe(join(resolved, 'workspace'));
+  expect(realpathSync.native(resolve(status.stdout.trim()))).toBe(realpathSync.native(join(resolved, 'workspace')));
   rmSync(resolved, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
 }
 
