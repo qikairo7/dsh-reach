@@ -12,6 +12,8 @@ const CHECK_LOG = 'ael check: 30 entities | 0 active changes | 0 errors, 0 warni
 const WARN_LOG = 'ael check: 30 entities | 0 active changes | 0 errors, 1 warnings\n';
 const E2E_SUMMARY = 'Merged E2E: 471 selected, 471 passed, 0 failed, 0 skipped in 123 ms';
 const E2E_LOG = ['PASS logic › changed verifier case (12 ms)', 'PASS logic › unchanged verifier case (13 ms)', E2E_SUMMARY, ''].join('\n');
+const SAMPLE = 'sk-' + 'sample'.repeat(3);
+const OLD_SOURCE = "const fixture = '" + SAMPLE + "';";
 const DEMO_SOURCE = "test('changed verifier case', () => {});\n";
 const UNCHANGED_SOURCE = "test('unchanged verifier case', () => {});\n";
 const ACTIONS_API = 'repos/' + REPOSITORY + '/actions/';
@@ -44,7 +46,12 @@ type FakeRun = { run_attempt: number; head_sha: string };
 type FakeJob = { head_sha: string } & Record<string, unknown>;
 type FakeState = { responses: Record<string, unknown>; logs: Record<string, string> };
 type EvidenceRun = { id: number; attempt: number; job: number; workflow: string; head: string };
-type EvidenceRecord = { kind: string; head: string; verifiers: { path: string; source: string }[]; runs: EvidenceRun[] };
+type EvidenceRecord = {
+  kind: string;
+  head: string;
+  verifiers: { path: string; sha: string; source: string; redacted: boolean }[];
+  runs: EvidenceRun[];
+};
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 function listEndpoint(head: string, workflow: string): string {
   return ACTIONS_API + 'workflows/' + workflow + '/runs?event=pull_request&head_sha=' + head + '&per_page=1';
@@ -96,11 +103,16 @@ function createFixture(kind: 'change' | 'no-pin' | 'traversal') {
   writeRepoFile(dir, 'tests/unchanged.e2e.ts', UNCHANGED_SOURCE);
   const other = { path: 'tests/unchanged.e2e.ts', hash: digest(UNCHANGED_SOURCE) };
   const demo = { path: 'tests/demo.e2e.ts', hash: digest(DEMO_SOURCE) };
-  writeRepoFile(dir, '.ael/ael.pins', kind === 'change' ? pins({ 'invariant.other': other }) : pins({}));
+  const old = { path: 'tests/removed.e2e.ts', hash: digest(OLD_SOURCE) };
+  if (kind === 'change') writeRepoFile(dir, old.path, OLD_SOURCE);
+  writeRepoFile(dir, '.ael/ael.pins', kind === 'change' ? pins({ 'invariant.other': other, 'invariant.deleted': old }) : pins({}));
   const base = commit(dir, env, 'base');
   git(dir, env, ['checkout', '-q', '-b', 'review']);
   if (kind === 'change') writeRepoFile(dir, '.ael/ael.pins', pins({ 'invariant.other': other, 'invariant.demo': demo }));
-  if (kind === 'change') writeRepoFile(dir, 'tests/demo.e2e.ts', DEMO_SOURCE);
+  if (kind === 'change') {
+    writeRepoFile(dir, 'tests/demo.e2e.ts', DEMO_SOURCE);
+    rmSync(join(dir, old.path));
+  }
   if (kind === 'no-pin') writeRepoFile(dir, 'README.md', 'updated\n');
   if (kind === 'traversal') writeRepoFile(dir, '.ael/ael.pins', pins({ 'invariant.demo': { ...demo, path: 'tests/../outside.e2e.ts' } }));
   if (kind === 'traversal') writeRepoFile(dir, 'outside.e2e.ts', DEMO_SOURCE);
@@ -180,7 +192,7 @@ const wrongJobSha = (state: FakeState) => Object.assign(firstJob(state), { head_
 const warnAel = (state: FakeState) => Object.assign(state.logs, { '1001': WARN_LOG });
 
 test.describe('AEL 验证器变更取证', { platforms: ['node'], tags: ['smoke', 'review'] }, () => {
-  test('仅导出发生变更的验证器源码并绑定 Windows 检查与完整 E2E 证据', () => {
+  test('从对应提交导出变更与移除的验证器，遮蔽模拟凭据并绑定 Windows 验收', () => {
     withFixture('change', (fixture) => {
       const { result, calls, record } = runCli(fixture, validState(fixture));
       expect(result.status, result.stderr).toBe(0);
@@ -188,7 +200,11 @@ test.describe('AEL 验证器变更取证', { platforms: ['node'], tags: ['smoke'
       const item = record?.[0];
       if (!item) throw new Error('missing linked evidence');
       expect(item).toMatchObject({ kind: 'verifier-change', head: fixture.head });
-      expect(item.verifiers).toEqual([{ path: 'tests/demo.e2e.ts', source: DEMO_SOURCE }]);
+      expect(item.verifiers).toEqual([
+        { path: 'tests/demo.e2e.ts', sha: fixture.head, source: DEMO_SOURCE, redacted: false },
+        { path: 'tests/removed.e2e.ts', sha: fixture.base, source: OLD_SOURCE.replace(SAMPLE, '[REDACTED]'), redacted: true },
+      ]);
+      expect(JSON.stringify(item)).not.toContain(SAMPLE);
       expect(item.runs).toHaveLength(2);
       const checkRun = item.runs.find((run) => run.workflow === 'check.yml');
       const e2eRun = item.runs.find((run) => run.workflow === 'e2e-agent.yml');

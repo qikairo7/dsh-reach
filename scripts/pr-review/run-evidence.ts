@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { inspect } from './cloud-model.ts';
+import { inspect, verifierSource } from './cloud-model.ts';
 import { required, output } from './cloud-identity.ts';
 import { ghJson, runGh, assertSha } from './transport.ts';
 import { gitText } from './independent.ts';
@@ -190,30 +190,33 @@ function bindings(sha: string) {
 
 function verifierChanges(base: string, head: string) {
   const prior = bindings(base);
-  const paths = new Set<string>();
-  for (const [key, item] of bindings(head)) {
-    if (prior.get(key)?.hash !== item.hash) paths.add(item.path);
+  const current = bindings(head);
+  const paths = new Map<string, { path: string; sha: string }>();
+  for (const [key, item] of current) {
+    if (prior.get(key)?.hash !== item.hash) paths.set(head + ':' + item.path, { path: item.path, sha: head });
+  }
+  for (const [key, item] of prior) {
+    if (!current.has(key)) paths.set(base + ':' + item.path, { path: item.path, sha: base });
   }
   if (paths.size > 20) throw new Error('Too many changed verifiers for automated review');
   let bytes = 0;
-  return Array.from(paths, (path) => {
+  return Array.from(paths.values(), ({ path, sha }) => {
     if (
       !/^(?:tests|scripts)\/(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)*\.ts$/u.test(path) ||
       /(?:^|\/)(?:secrets?|credentials|session)\./iu.test(path)
     )
       throw new Error('Unsupported verifier path');
-    if (!gitText('ls-tree', head, '--', path).startsWith('100644 blob ')) throw new Error('Expected regular verifier');
-    bytes += Number(gitText('cat-file', '-s', head + ':' + path));
+    if (!gitText('ls-tree', sha, '--', path).startsWith('100644 blob ')) throw new Error('Expected regular verifier');
+    bytes += Number(gitText('cat-file', '-s', sha + ':' + path));
     if (!Number.isSafeInteger(bytes) || bytes > 145000) throw new Error('Verifier evidence too large');
-    const source = gitText('show', head + ':' + path);
-    inspect(source);
-    return { path, source };
+    const raw = gitText('show', sha + ':' + path);
+    const source = verifierSource(raw);
+    return { path, sha, source, redacted: source !== raw };
   });
 }
 
-async function currentRun(head: string, workflow: string) {
+async function currentRun(head: string, workflow: string, deadline: number) {
   const list = api + 'actions/workflows/' + workflow + '/runs?event=pull_request&head_sha=' + head + '&per_page=1';
-  const deadline = Date.now() + 15 * 60_000;
   for (;;) {
     const row = ghJson<{ workflow_runs: Run[] }>(list).workflow_runs[0];
     if (!row || row.head_sha !== head || !Number.isSafeInteger(row.run_attempt) || row.run_attempt < 1)
@@ -232,6 +235,7 @@ async function currentRun(head: string, workflow: string) {
 async function verifierEvidence(base: string, head: string) {
   if (!gitText('diff', '--no-ext-diff', '--no-textconv', '--name-only', base, head, '--', lockfile).trim()) return [];
   gitText('merge-base', '--is-ancestor', base, head);
+  const deadline = Date.now() + 15 * 60_000;
   const verifiers = verifierChanges(base, head);
   const runs = [];
   for (const [workflow, name, step] of [
@@ -240,7 +244,7 @@ async function verifierEvidence(base: string, head: string) {
   ] as const) {
     const path = '.github/workflows/' + workflow;
     if (gitText('rev-parse', base + ':' + path) !== gitText('rev-parse', head + ':' + path)) throw new Error('Changed evidence workflow');
-    const run = await currentRun(head, workflow);
+    const run = await currentRun(head, workflow, deadline);
     const { job, log } = jobLog(run, name);
     const passed = (label: string) => job.steps.some((s) => s.name === label && s.conclusion === 'success');
     if (!job.labels.includes('windows-latest') || !passed(step)) throw new Error('Missing Windows verification step');
@@ -261,7 +265,7 @@ async function verifierEvidence(base: string, head: string) {
         throw new Error('Missing full E2E result');
       const titles = lines.flatMap((line) => {
         const title = /^PASS .+ › (.{1,180}) \(\d+ ms\)$/u.exec(line)?.[1];
-        return title && verifiers.some((v) => v.source.includes(title)) ? [title] : [];
+        return title && verifiers.some((v) => v.sha === head && v.source.includes(title)) ? [title] : [];
       });
       runs.push({ ...proof, summary: counts[0], matchedTestTitles: titles });
     }
