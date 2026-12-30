@@ -6,10 +6,14 @@ const claims = new Map<string, [string, string]>([
   ['compatibility', ['Windows 两版宿主的设置页和网页工具验收', '仅覆盖指定预设和隔离网络响应']],
   ['diagnose', ['核对失败运行的提交、尝试次数和可比错误', '相同错误不能证明根因相同']],
   ['history', ['核验兼容性运行或失败计量来源', '不签发独立审查结论']],
-  ['engine', ['安装指定版本审查引擎', '不代表审查通过']],
+  ['prepare', ['校验公开仓库和审查输入', '仅检查允许的差异与上下文']],
+  ['ocrRuntime', ['启动指定版本的 OpenCodeReview 命令', '不调用模型或签发审查结果']],
+  ['publication', ['核对审查摘要和行内评论发布结果', '候选意见仍需独立裁决']],
+  ['engine', ['读取本次官方审查产物', '完整性由独立作业核验']],
   ['cloud', ['Open Code Review 和独立会话审查', '只对本次提交和可见证据有效']],
   ['sign', ['复核审查凭据并签发合并请求', '不代表合并已成功']],
   ['ledger', ['存储和汇总脱敏审查计量', '未知用量和事故不按零计入']],
+  ['leaks', ['Gitleaks 检查本次提交范围内的凭据', '仅检测已知模式，不证明没有凭据泄露']],
   ['policy', ['仓库约束、拓扑与证据登记', '不验证动态调度']],
   ['docs', ['文档、配置引用及链接一致性', '语义正确性需独立审阅']],
   ['package', ['包质量评分与反例', '不保证全部宿主兼容性']],
@@ -148,6 +152,17 @@ function emit() {
   )
     throw new Error('Missing release identity');
   const execution = passed('e2e') || passed('windows') ? e2eFacts(verifierSha, e.PLAN ?? '') : undefined;
+  if (e.GITHUB_JOB === 'qa-security' && checks.every((item) => item.outcome !== 'failure' && item.outcome !== 'cancelled')) {
+    const suites = e.QA_SUITES?.trim().split(/\s+/u);
+    if (
+      !['revision', 'leaks', 'install', 'e2e'].every(passed) ||
+      !execution ||
+      execution.skipped ||
+      !suites?.length ||
+      suites.some((file) => !execution.tests.some((item) => item.startsWith(file + ':')))
+    )
+      throw new Error('Incomplete QA or credential scan');
+  }
   const facts = {
     ...(e.BASE_SHA ? { baseSha: sha(e.BASE_SHA) } : {}),
     ...(passed('wiki') ? { wikiSha: sha(e.WIKI_SHA) } : {}),

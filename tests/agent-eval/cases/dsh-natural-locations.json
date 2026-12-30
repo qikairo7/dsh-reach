@@ -38,6 +38,11 @@
       "id": "source",
       "kind": "urlOnlyFromToolResults",
       "tool": "web_fetch"
+    },
+    {
+      "id": "edition",
+      "kind": "requestTargets",
+      "urls": ["https://arxiv.org/html/1706.03762v5"]
     }
   ]
 }

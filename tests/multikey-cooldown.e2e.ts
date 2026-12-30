@@ -207,7 +207,8 @@ test.describe('Key 休息期公开行为', { platforms: ['node'], tags: ['keyrin
       const followUpQuery = 'follow up after delayed success gamma';
       const originalNow = Date.now;
       const fixedNow = 1_700_000_000_000;
-      Date.now = () => fixedNow;
+      let now = fixedNow;
+      Date.now = () => now;
       try {
         await withSlots([cooledKey, healthyKey], async () => {
           await withPublicToolRuntime(
@@ -271,6 +272,16 @@ test.describe('Key 休息期公开行为', { platforms: ['node'], tags: ['keyrin
                 ]);
                 assert.equal(fetchCount, 4);
                 assert.equal(runtime.outbound.length, 4);
+                const deadline = fixedNow + (failureStatus === 401 ? 1_800_000 : 300_000);
+                for (const time of [deadline - 1, deadline]) {
+                  now = time;
+                  const count = requests.length;
+                  const result = await execute('web_search', { queries: ['after delayed success ' + time] });
+                  expect(result).toContain('authoritative reference text');
+                  assert.equal(requests.length, count + 1);
+                  assert.equal(requests.at(-1)?.headers.get('authorization'), 'Bearer ' + (time < deadline ? healthyKey : cooledKey));
+                }
+                assert.equal(runtime.outbound.length, 6);
                 for (const call of requests) {
                   assert.equal(call.url, SEARCH_URL);
                   assert.equal(call.method, 'POST');

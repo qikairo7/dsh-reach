@@ -209,7 +209,7 @@ test.describe('离线发布命令', { platforms: ['node'], tags: ['smoke', 'rele
     runPublishedVerificationChecks();
   });
 
-  test('隔离安装前清除旧包，向宿主传递新包、网络夹具、仓库和日志路径', () => {
+  test('隔离安装前清除旧包，向宿主传递新包、网络夹具、仓库和日志路径', { tags: ['good'] }, () => {
     runIsolatedInstallBoundary();
   });
 });
@@ -219,7 +219,7 @@ test.describe('release recovery and verification', { platforms: ['node'], tags: 
     runPublishedRetryChecks();
   });
 
-  test('prepare-version CLI synchronizes package.json and bilingual README versions before packing', () => {
+  test('prepare-version CLI synchronizes package.json and bilingual README versions before packing', { tags: ['good'] }, () => {
     const root = makeTempDir('release-prepare-version-');
     try {
       writeFileSync(

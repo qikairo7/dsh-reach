@@ -32,6 +32,7 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
   'src/http.ts',
   'src/host.ts',
   'src/cloudPolicy.ts',
+  'src/webGuidance.ts',
   'src/attemptPolicy.ts',
   'src/freeBudget.ts',
   'src/trust.ts',
@@ -61,6 +62,7 @@ const EXACT_RED_LINE_FILES: ReadonlySet<string> = new Set([
   'scripts/worktree.ts',
   'scripts/pr-review/collect.ts',
   'scripts/check-standards.ts',
+  'scripts/source-boundary.ts',
   'scripts/verification.ts',
   'scripts/check-readme.ts',
   'scripts/check-wiki.ts',
@@ -102,21 +104,36 @@ const RED_LINE_PREFIXES = [
   'src/client/',
 ];
 
-const RED_LINE_GLOBS: ReadonlyArray<RegExp> = [
-  /(?:billing|quota|budget|price|pricing|payment|refund|invoice|billing)/iu,
-  /(?:^|\/)(?:AGENTS(?:\.override)?|SKILL)\.md$/iu,
-  /(?:^|\/)\.(?:agents|codex)\/skills\//iu,
+const instructionPaths = [
+  /(?:^|\/)(?:(?:AGENTS(?:\.override)?|CLAUDE|GEMINI|SKILL)\.md|\.cursorrules)$/iu,
+  /(?:^|\/)\.(?:agents|codex|claude|cursor)\/(?:rules|skills)\//iu,
+  /(?:^|\/)\.github\/(?:copilot-instructions\.md$|instructions\/.*\.instructions\.md$|skills\/|agents\/.*\.agent\.md$)/iu,
 ];
+
+export function isAgentInstruction(path: string): boolean {
+  return instructionPaths.some((pattern) => pattern.test(path.replaceAll('\\', '/')));
+}
 
 export function isRedLinePath(rawPath: string): boolean {
   const path = rawPath.replaceAll('\\', '/').replace(/^\.\//u, '');
   if (EXACT_RED_LINE_FILES.has(path)) return true;
   if (RED_LINE_PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
-  return RED_LINE_GLOBS.some((re) => re.test(path));
+  return isAgentInstruction(path) || /(?:billing|quota|budget|price|pricing|payment|refund|invoice)/iu.test(path);
+}
+
+const isCommit = (sha: string) => /^[a-f0-9]{40}$/u.test(sha);
+
+export function classificationArgs(args: readonly string[]) {
+  const [file, ...options] = args;
+  const explain = args.includes('--explain');
+  const refs = options.filter((arg) => arg !== '--explain');
+  if (explain && (!file || file === '--explain' || options.length !== 3 || refs.length !== 2 || !refs.every(isCommit)))
+    throw new Error('--explain 需要路径清单、基准和待审提交的完整 SHA');
+  return { file, explain, base: refs[0], head: refs[1] };
 }
 
 function typographyOnly(path: string, base: string, head: string) {
-  if (![base, head].every((sha) => /^[a-f0-9]{40}$/u.test(sha))) return false;
+  if (![base, head].every(isCommit)) return false;
   if (!['src/client/style.ts', 'src/client/style-detail.ts', 'src/client/style-responsive.ts'].includes(path)) return false;
   const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', timeout: 10000 });
   if (![base, head].every((sha) => git('ls-tree', sha, '--', path).startsWith('100644 blob '))) return false;
@@ -131,10 +148,9 @@ function typographyOnly(path: string, base: string, head: string) {
 }
 
 function sensitiveEdits(paths: readonly string[], base: string, head: string) {
-  if (!paths.some((p) => p.startsWith('src/') && !isRedLinePath(p)) || ![base, head].every((sha) => /^[a-f0-9]{40}$/u.test(sha)))
-    return new Set<string>();
+  if (!paths.some((p) => p.startsWith('src/') && !isRedLinePath(p)) || ![base, head].every(isCommit)) return new Set<string>();
   const risk =
-    '(https?://|fetch[(]|node:(fs|http|https|net|tls|child_process)|process[.]env|api[_-]?key|credential|authorization|bearer |cookie|session(token|id)|password|billing|payment|quota|writeFile|localStorage)';
+    '(https?://|fetch[(]|node:(fs|http|https|net|tls|module)|["\']module["\']|child_process|createRequire|process[.]env|api[_-]?key|credential|authorization|bearer |cookie|session(token|id)|password|billing|payment|quota|writeFile|localStorage)';
   const changed = execFileSync(
     'git',
     [
@@ -212,7 +228,7 @@ function mergeChecks(head: string, runs: CheckRun[]) {
   const current = runs.filter((run) => run.head_sha === head).sort((a, b) => b.id - a.id);
   const actions = current.filter((run) => run.app?.id === 15368);
   const summary = current.find((run) => run.app?.id === 57789 && run.name === 'CodeQL');
-  const names = new Set(['check', 'agent-e2e', 'green-zone', 'host-compatibility']);
+  const names = new Set(['check', 'agent-e2e', 'green-zone', 'host-compatibility', 'qa-security']);
   for (const run of actions) if (run.name.startsWith('Analyze (')) names.add(run.name);
   const required = [...names].map((name) => actions.find((run) => run.name === name));
   if (!summary || summary.status !== 'completed' || summary.conclusion === 'neutral') return 'pending';
@@ -225,14 +241,13 @@ function mergeChecks(head: string, runs: CheckRun[]) {
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   try {
-    const fromFile = process.argv[2];
-    if (fromFile === '--checks') {
+    if (process.argv[2] === '--checks') {
       console.log(mergeChecks(process.argv[3], JSON.parse(readFileSync(0, 'utf8'))));
     } else {
-      const json = fromFile !== undefined ? readFileSync(resolve(fromFile), 'utf8') : (process.env.PR_FILES_JSON ?? '[]');
-      const [base, head] = process.argv.slice(3).filter((arg) => arg !== '--explain');
+      const { file, base, head, explain } = classificationArgs(process.argv.slice(2));
+      const json = file !== undefined ? readFileSync(resolve(file), 'utf8') : (process.env.PR_FILES_JSON ?? '[]');
       const decision = classifyPullFilesJson(json, base, head);
-      if (process.argv.includes('--explain')) console.log(decision.reason);
+      if (explain) console.log(decision.reason);
       else console.log(JSON.stringify(decision));
     }
   } catch (error) {

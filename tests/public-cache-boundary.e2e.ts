@@ -133,6 +133,20 @@ test.describe('宿主抓取缓存与出网边界', { platforms: ['node'], tags: 
         'http://203.0.113.42/guide',
         BASE + '/search?q=typescript&page=2',
         BASE + '/search?q=typescript&page=3',
+        PAGE + '?X-Amz-Date=now',
+        PAGE + '?rate%25=1',
+        PAGE + '?%252578-amz-credential-guide=1',
+        PAGE + '?rate%25ZZ%2578-goog-credential-guide=1',
+        PAGE + '?q=rate%2525',
+        PAGE + '?q=rate%2525ff',
+        PAGE + '?q=%252573ketch',
+        PAGE + '?q=%2525E4%2525B8%2525AD',
+        PAGE + '?rate%25ff=1',
+        PAGE + '?pct%25part%2520amount=1',
+        PAGE + '?unit%25%E6%B5%8B=1',
+        PAGE + '?X-Goog-Credential-Guide=demo',
+        PAGE + '?label=X-Amz-Credential',
+        PAGE + '?prefixed-x-amz-security-token=1',
         'https://[2606:4700:4700::1111]/guide',
         BASE + '/#',
         PAGE + '/token-guide',
@@ -163,6 +177,63 @@ test.describe('宿主抓取缓存与出网边界', { platforms: ['node'], tags: 
         PAGE + '?q=%E0%A4%A',
       ];
       await checkReads(auto, sent, urls, 2);
+    });
+  });
+
+  test('临时凭据即使没有签名也只走直连，每次读取新正文且不影响公开缓存', { tags: ['smoke'] }, async () => {
+    await withNetwork(async (network) => {
+      const direct = register('direct').auto;
+      const cloud = register('cloud').auto;
+      const ordinary = PAGE + '?page=2&%2578-amz-credential-guide=1&x-goog-credential-guide=1&x-amz-date=today';
+      const first = await direct.fetch({ url: ordinary });
+      const urls = [
+        ...['x-amz-credential', 'x-amz-security-token', 'x-goog-credential'].flatMap((key) => [
+          PAGE + '?' + key + '=fixture',
+          PAGE + '?p=1&%58-' + key.slice(2).toUpperCase().replaceAll('-', '%2D') + '=fixture',
+          PAGE + '?%2578-' + key.slice(2) + '=fixture',
+          PAGE + '?p=1&' + key + '=&' + key + '=',
+        ]),
+        PAGE + '?%252578-amz-security-token=fixture',
+        PAGE + '?q=%252573k_fixture',
+        PAGE + '?q=s%25256B_fixture',
+        PAGE + '?q=Bearer%252520example',
+        PAGE + '?q=%252542asic%20example',
+        PAGE + '?q=%252567hp_testcredential',
+        PAGE + '?q=%252541KIA' + 'A'.repeat(16),
+        PAGE + '?q=rate%2525ZZ%252573k_fixture',
+        PAGE + '?q=%252573k_fixture%2525ZZ',
+        PAGE + '?rate%25=1&q=plain&q=%252573k_fixture',
+        PAGE + '?q=%25ZZ',
+        PAGE + '?%2578-amz-security-token%2525ZZ=fixture',
+        PAGE + '?q%ZZ=1',
+        PAGE + '?%E0%A4%A=1',
+        PAGE + '?%FF=1',
+        PAGE + '?%2578-amz-security-token%25ZZ=fixture',
+        PAGE + '?%25ZZ%2578-goog-credential=fixture',
+        PAGE + '?rate%25=1&%2578-goog-credential=fixture',
+        PAGE + '?%2578-amz-security-token=fixture&rate%25=1',
+        PAGE + '?rate%25=Bearer%20abcdefgh',
+        PAGE + '?refresh-token=fixture',
+        PAGE + '?ticket=fixture',
+        PAGE + '?client_secret=fixture',
+        PAGE + '?sessionid=fixture',
+      ];
+      const expected = [ordinary];
+      for (const url of urls) {
+        await assert.rejects(cloud.fetch({ url }), { code: 'WEB_BLOCKED_URL' });
+        assert.deepEqual(network.sent, expected);
+        for (const revision of ['First', 'Second']) {
+          network.content = revision + ' edition. ' + TEXT;
+          const result = await direct.fetch({ url });
+          assert.equal(result.statusCode, 200);
+          assert.equal(result.body.content, network.content);
+          expected.push(url);
+          assert.deepEqual(network.sent, expected);
+        }
+      }
+      assert.deepEqual(await direct.fetch({ url: ordinary }), first);
+      assert.deepEqual(network.sent, expected);
+      assert.deepEqual(network.targets, []);
     });
   });
 

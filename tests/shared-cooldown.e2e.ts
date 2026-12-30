@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile, fork } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'e2e';
 
@@ -21,8 +21,8 @@ test('多进程按来源、方法和实际 Key 共享明确的 429 期限', { pl
     return stdout.trim();
   }
   try {
-    const start = (seconds: number) => {
-      const child = fork(join(import.meta.dirname, 'support/cooldown-worker.ts'), ['search', '429', String(seconds), '0'], {
+    const start = (seconds: number, offset = 0) => {
+      const child = fork(join(import.meta.dirname, 'support/cooldown-worker.ts'), ['search', '429', String(seconds), String(offset)], {
         execArgv: [],
         silent: true,
         timeout: 15000,
@@ -49,17 +49,20 @@ test('多进程按来源、方法和实际 Key 共享明确的 429 期限', { pl
         },
       };
     };
-    const long = start(60),
-      short = start(10);
-    try {
-      await Promise.all([long.waiting, short.waiting]);
-      await long.finish();
-      await short.finish();
-      assert.equal(await run('race', 200, 0, 10000), 'outbound=0');
-      assert.equal(await run('race', 200, 0, 60000), 'outbound=1');
-    } finally {
-      for (const worker of [short, long]) if (worker.child.exitCode === null) worker.child.kill();
-      await Promise.all([short.done, long.done]);
+    for (const offset of [0, 1000]) {
+      const long = start(60, offset),
+        short = start(10, -offset);
+      try {
+        await Promise.all([long.waiting, short.waiting]);
+        const writers = offset === 0 ? [long, short] : [short, long];
+        for (const worker of writers) await worker.finish();
+        assert.equal(await run('race', 200, 0, 10000 - offset), 'outbound=0');
+        assert.equal(await run('race', 200, 0, 59999 + offset), 'outbound=0');
+        assert.equal(await run('race', 200, 0, 60000 + offset), 'outbound=1');
+      } finally {
+        for (const worker of [short, long]) if (worker.child.exitCode === null) worker.child.kill();
+        await Promise.all([short.done, long.done]);
+      }
     }
     assert.equal(await run('a', 429, 60), 'outbound=1');
     const paths = await readdir(dir, { recursive: true });
@@ -67,6 +70,10 @@ test('多进程按来源、方法和实际 Key 共享明确的 429 期限', { pl
     assert.ok(marker);
     assert.ok(!marker.includes('fixture-secret'));
     assert.deepEqual(JSON.parse(await readFile(join(dir, marker), 'utf8')), { until: 1800000060000 });
+    const corrupt = marker.replace(/-\d+\.json$/u, '-1800000090000.json');
+    assert.notEqual(corrupt, marker);
+    await writeFile(join(dir, corrupt), '{"until":', { flag: 'wx' });
+    await writeFile(join(dir, dirname(marker), '.pending.tmp'), '{"until":1800000090000}', { flag: 'wx' });
     assert.equal(await run('a'), 'outbound=0');
     assert.equal(await run('b'), 'outbound=1');
     assert.equal(await run('a', 200, 0, 0, 'fetch'), 'outbound=1');
