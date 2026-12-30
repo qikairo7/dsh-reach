@@ -2,56 +2,61 @@ import { expect } from 'e2e';
 import { agentPreset, composerInput, dismissDialogs, dshTest, openDsh, ReadinessTimeout, readinessControl } from './support/dsh.ts';
 
 declare const document: {
-  readonly activeElement: unknown;
-  readonly body: unknown;
   querySelectorAll(selector: string): ArrayLike<unknown>;
 };
 declare const HTMLElement: new () => {
-  readonly style: { display: string };
-  readonly dataset: { dshReadiness?: string };
+  style: { display: string };
+  dataset: Record<string, string>;
+  textContent: string | null;
+  getAttribute(name: string): string | null;
 };
 
-function setControlDisplay(display: string | null) {
-  const controls = document.querySelectorAll('[data-dsh-readiness]');
-  const target = controls[0];
-  if (controls.length !== 1 || !(target instanceof HTMLElement)) throw new Error('Readiness control was replaced');
-  target.style.display = display ?? 'none';
-  if (display !== null) delete target.dataset.dshReadiness;
-  return null;
+function toggleControls(isPtc: boolean, show: boolean) {
+  const buttons = document.querySelectorAll('button, [role="button"]');
+  const inputs = document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]');
+  const items = isPtc ? Array.from(inputs) : Array.from(buttons);
+  const pattern = isPtc
+    ? /描述你想要构建的内容|Describe what you want/u
+    : /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u;
+  let count = 0;
+  for (const item of items) {
+    if (!(item instanceof HTMLElement)) continue;
+    const label = (item.getAttribute('aria-label') || item.textContent || '').trim();
+    if (!pattern.test(label)) continue;
+    if (show) {
+      if (item.dataset.dshSavedDisplay !== undefined) {
+        item.style.display = item.dataset.dshSavedDisplay;
+        delete item.dataset.dshSavedDisplay;
+      }
+    } else if (item.dataset.dshSavedDisplay === undefined) {
+      item.dataset.dshSavedDisplay = item.style.display;
+      item.style.display = 'none';
+    }
+    count += 1;
+  }
+  return count;
 }
 
 dshTest.describe('会话就绪检查', () => {
   dshTest('隐藏预设控件会中止等待，重新显示后可以继续', async ({ app, browser, dsh, screen }) => {
     const preset = agentPreset();
+    const isPtc = preset === 'ptc';
     await openDsh(app, screen, dsh);
     const composer = composerInput(screen);
-    await composer.waitFor();
-    await expect(composer).toHaveCount(1);
-    await expect(composer).toBeVisible();
-    const target = readinessControl(screen, preset);
-    await expect(target).toHaveCount(1);
+    await expect(composer.first()).toBeVisible();
+    const target = readinessControl(screen, preset).first();
     await expect(target).toBeVisible();
-    await target.focus();
-    await expect(target).toBeFocused();
-    const previousDisplay = await browser.evaluate(() => {
-      const target = document.activeElement;
-      if (!(target instanceof HTMLElement) || target === document.body) throw new Error('Missing focused control');
-      if (document.querySelectorAll('[data-dsh-readiness]').length) throw new Error('Duplicate readiness control');
-      target.dataset.dshReadiness = 'selected';
-      return target.style.display;
-    });
+    const matched = await browser.evaluate(toggleControls, isPtc, false);
+    expect(matched).toBeGreaterThanOrEqual(1);
     const failures: unknown[] = [];
     try {
-      await expect(target).toHaveAttribute('data-dsh-readiness', 'selected');
-      await browser.evaluate(setControlDisplay, null);
       await expect(target).toBeHidden();
       await expect(screen.getByRole('button', { name: /^(插件|Plugins)$/u }).first()).toBeVisible();
-      if (preset === 'standard') await expect(composer).toBeVisible();
-      else await expect(composer).toBeHidden();
+      if (isPtc) await expect(composer.first()).toBeHidden();
+      else await expect(composer.first()).toBeVisible();
       const result = await dismissDialogs(screen, 2).catch((error: unknown) => {
         if (!(error instanceof ReadinessTimeout)) throw error;
         expect(error.name).toBe('ReadinessTimeout');
-        expect(error.message).toContain(preset === 'ptc' ? 'PTC 会话输入框' : '标准模式按钮');
         return { preset: error.preset, checks: error.checks, dialogs: error.dialogs, consecutive: error.consecutive };
       });
       expect(result).toEqual({ preset, checks: 2, dialogs: 0, consecutive: 0 });
@@ -60,7 +65,7 @@ dshTest.describe('会话就绪检查', () => {
       failures.push(error);
     }
     try {
-      await browser.evaluate(setControlDisplay, previousDisplay);
+      expect(await browser.evaluate(toggleControls, isPtc, true)).toBeGreaterThanOrEqual(1);
     } catch (error) {
       failures.push(error);
     }

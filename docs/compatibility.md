@@ -39,11 +39,11 @@
 
 `dismissDialogs` 通过 `agentPreset()` 读取环境变量 `DSH_E2E_PRESET`，未设置时使用 `standard`。显式值只接受 `standard` 和 `ptc`，其他值立即抛出带实际取值的 `Unexpected agent preset` 错误。
 
-`dismissDialogs` 每轮先检查并关闭可见的引导弹窗，再检查当前预设的就绪控件。标准模式轮询模式按钮的首个匹配项，避免多匹配触发定位器严格模式错误；PTC 模式检查 `composerInput` 匹配的中英文会话输入框。输入框定位也复用在 `runDshToolTask` 中，填写任务前须通过数量为一且可见的断言。
+`dismissDialogs` 每轮先检查并关闭可见的引导弹窗，再检查当前预设的就绪控件。标准模式检查 `readinessControl` 的首个匹配项，PTC 模式检查 `composerInput` 匹配的中英文会话输入框。
 
 就绪控件须连续两次可见才返回。关闭弹窗会重置连续次数。弹窗关闭与控件检查合计最多 150 轮，只有检查控件才递增 `checks`。耗尽上限仍未就绪时，`dismissDialogs` 抛出 `ReadinessTimeout`，携带 `preset`、`checks`、`dialogs` 和 `consecutive` 字段，不返回成功结果。
 
-[浏览器回归](../tests/web-readiness.e2e.ts)断言当前预设的 `readinessControl` 只有唯一匹配，再给它加上临时属性 `data-dsh-readiness` 并隐藏。标准模式下，输入框仍可见；PTC 模式下，输入框隐藏。以 `maxChecks=2` 调用 `dismissDialogs` 必须捕获到 `ReadinessTimeout`，且其字段为 `{ preset, checks: 2, dialogs: 0, consecutive: 0 }`。用例在捕获断言失败时也会恢复原样式并清除临时属性，恢复后再次调用 `dismissDialogs` 须成功返回。
+[浏览器回归](../tests/web-readiness.e2e.ts)把当前预设的就绪控件全部设为 `display: none`，并把原样式保存在 `data-dsh-saved-display` 属性中。隐藏后断言控件不可见：标准模式下会话输入框仍可见，PTC 模式下会话输入框不可见。以 `maxChecks=2` 调用 `dismissDialogs` 必须捕获到 `ReadinessTimeout`，且其字段为 `{ preset, checks: 2, dialogs: 0, consecutive: 0 }`。用例在捕获断言失败时也会恢复显示并清除临时属性，恢复后再次调用 `dismissDialogs` 须成功返回。
 
 ## 会话工具调用
 
