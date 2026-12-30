@@ -88,7 +88,7 @@
     "invariant.development_cache_matches_inputs": {
       "verifier_files": {
         "tests/developer-runtime.e2e.ts": {
-          "content_hash": "8ce5bb2274ec283a4563b062868e7d263a6c64865332843c5f240d69094825d5"
+          "content_hash": "2ede4ff1fc4a490da4a3b55366994f1c4489265f91e6b962343ced4f423dd32a"
         },
         "tests/format-cache.e2e.ts": {
           "content_hash": "16fb352457bcfcd83b09e1d7786ab382e78772a41f7ac60ce1bf39a900f07e88"
@@ -166,7 +166,7 @@
           "content_hash": "0d7deda45d3994029b6d6fe03fc7a593518e4ff901cf9b7464d4c4fcf3956fff"
         },
         "tests/developer-runtime.e2e.ts": {
-          "content_hash": "8ce5bb2274ec283a4563b062868e7d263a6c64865332843c5f240d69094825d5"
+          "content_hash": "2ede4ff1fc4a490da4a3b55366994f1c4489265f91e6b962343ced4f423dd32a"
         },
         "tests/local-verification.e2e.ts": {
           "content_hash": "8684327523092b2d56371f8102d55823ac25e77f8763a2d4a9f508910a9e5946"
