@@ -96,7 +96,7 @@ function hashLinkedTarget(
   };
   let target: string;
   try {
-    target = realpathSync(full);
+    target = realpathSync.native(full);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       field('missing-target');
@@ -105,7 +105,18 @@ function hashLinkedTarget(
     throw error;
   }
   const name = relative(root, target).replaceAll('\\', '/');
-  if (name === '' || name === '..' || name.startsWith('../') || isAbsolute(name)) {
+  const outsideByCase = relative(
+    process.platform === 'win32' ? root.toLowerCase() : root,
+    process.platform === 'win32' ? target.toLowerCase() : target,
+  );
+  if (
+    name === '' ||
+    name === '..' ||
+    name.startsWith('../') ||
+    isAbsolute(name) ||
+    outsideByCase.startsWith('..') ||
+    isAbsolute(outsideByCase)
+  ) {
     field('external-target');
     return;
   }
