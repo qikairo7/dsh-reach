@@ -149,7 +149,10 @@ export async function formatCheck(args: string[]): Promise<void> {
   const cache = join(cacheDirectory, '.prettier-cache');
   mkdirSync(cacheDirectory, { recursive: true });
   if (needsUncachedCheck) rmSync(cache, { force: true });
-  const cacheArgs = needsUncachedCheck ? [] : ['--cache', '--cache-strategy', 'content', '--cache-location', cache];
+  const experimental = Boolean(process.env.PRETTIER_EXPERIMENTAL_CLI) || args.includes('--experimental-cli');
+  const cacheArgs = needsUncachedCheck
+    ? []
+    : ['--cache', ...(experimental ? [] : ['--cache-strategy', 'content']), '--cache-location', cache];
   const result = spawnSync(process.execPath, [prettierPath, ...args, '--check', ...cacheArgs], {
     cwd: ROOT,
     stdio: 'inherit',

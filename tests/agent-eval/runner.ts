@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
@@ -323,9 +323,10 @@ export async function runEvaluation(options: RunOptions): Promise<{ results: Cas
   const results: CaseResult[] = [];
   const concurrency = Math.min(4, options.concurrency ?? 2);
   if (!Number.isSafeInteger(options.concurrency ?? 2) || concurrency < 1) throw new Error('Invalid evaluation concurrency');
+  const stopController = new AbortController();
   let cursor = 0;
   const worker = async () => {
-    while (cursor < jobs.length) {
+    while (cursor < jobs.length && !stopController.signal.aborted) {
       const { scenario, profile } = jobs[cursor++];
       const r = await runChildCase({
         caseId: scenario.id,
@@ -333,6 +334,7 @@ export async function runEvaluation(options: RunOptions): Promise<{ results: Cas
         apiKey: options.apiKey,
         model: options.model,
         profile,
+        signal: stopController.signal,
       });
       results.push(r);
       console.log(
@@ -345,8 +347,15 @@ export async function runEvaluation(options: RunOptions): Promise<{ results: Cas
       }
     }
   };
-  const workers = await Promise.allSettled(Array.from({ length: concurrency }, () => worker()));
-  for (const outcome of workers) if (outcome.status === 'rejected') throw outcome.reason;
+  const workers = Array.from({ length: concurrency }, () =>
+    worker().catch((error: unknown) => {
+      stopController.abort();
+      throw error;
+    }),
+  );
+  const outcomes = await Promise.allSettled(workers);
+  const failures = outcomes.filter((outcome) => outcome.status === 'rejected');
+  if (failures.length > 0) throw failures[0].reason;
   results.sort((a, b) => a.id.localeCompare(b.id));
   if (results.length !== jobs.length) throw new Error('Incomplete evaluation');
   const avgScore = results.reduce((acc, r) => acc + r.score, 0) / results.length;
@@ -363,7 +372,12 @@ interface ChildRequest {
   readonly profile: EvalProfile;
 }
 
-function runChildCase(req: ChildRequest): Promise<CaseResult> {
+interface ChildRunRequest extends ChildRequest {
+  readonly signal?: AbortSignal;
+}
+
+function runChildCase(req: ChildRunRequest): Promise<CaseResult> {
+  req.signal?.throwIfAborted();
   return new Promise((resolvePromise, reject) => {
     const entry = resolve(fileURLToPath(new URL('.', import.meta.url)), 'runner.ts').replaceAll('\\', '/');
     const child = spawn(process.execPath, [entry, '--case-worker'], {
@@ -373,7 +387,17 @@ function runChildCase(req: ChildRequest): Promise<CaseResult> {
       windowsHide: true,
     });
     child.stdin.on('error', () => child.kill());
-    child.stdin.end(JSON.stringify(req));
+    child.stdin.end(
+      JSON.stringify({ caseId: req.caseId, baseURL: req.baseURL, apiKey: req.apiKey, model: req.model, profile: req.profile }),
+    );
+    const stop = () => {
+      if (process.platform === 'win32' && child.pid !== undefined)
+        spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 15_000 });
+      else child.kill('SIGKILL');
+    };
+    req.signal?.addEventListener('abort', stop, { once: true });
+    if (req.signal?.aborted) stop();
+    if (req.signal?.aborted) stop();
     let out = '';
     let err = '';
     child.stdout.setEncoding('utf8');
@@ -385,14 +409,16 @@ function runChildCase(req: ChildRequest): Promise<CaseResult> {
       err += chunk;
     });
     const killTimer = setTimeout(() => {
-      child.kill();
+      stop();
     }, 240_000);
     child.once('error', () => {
       clearTimeout(killTimer);
+      req.signal?.removeEventListener('abort', stop);
       reject(new Error('Cannot start or control evaluation worker'));
     });
     child.once('close', (code) => {
       clearTimeout(killTimer);
+      req.signal?.removeEventListener('abort', stop);
       if (code === moduleFailure) {
         reject(new Error(dependencyMessage(err)));
         return;

@@ -1,59 +1,20 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, type Stats } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { acquireLock, releaseLock } from './pack-cache-lock.ts';
 import { publishOutput } from './pack-cache-output.ts';
+import { createSnapshot, digest, PACK_CACHE_VERSION, stableJson, type PackRunner, type PackSnapshot } from './pack-cache-snapshot.ts';
+import { tarballFiles } from './pack-cache-tarball.ts';
 import { ROOT } from './verify-live/root.ts';
-import {
-  BUILD_TIMEOUT_MS,
-  buildEnvironment,
-  resolvePnpm,
-  runLogged,
-  type ResolvedPnpm,
-  type RunLoggedResult,
-} from './verify-live/shared.ts';
+import { BUILD_TIMEOUT_MS, buildEnvironment, resolvePnpm, runLogged, type ResolvedPnpm } from './verify-live/shared.ts';
 
-const VERSION = 1;
-const sourceFolders = ['src', 'config', 'scripts'];
-const manifestFiles = [
-  'package.json',
-  'pnpm-lock.yaml',
-  'pnpm-workspace.yaml',
-  '.node-version',
-  '.npmrc',
-  'tsconfig.json',
-  'tsconfig.server.json',
-  'tsconfig.client.json',
-];
-const implicitFiles = ['README.md', 'README.en.md', 'LICENSE', 'CHANGELOG.md'];
-const requiredPackedFiles = ['package.json', 'README.md', 'LICENSE'];
-const ignoredSourceParts = new Set(['node_modules', '.git']);
-const sensitiveSegments = new Set(['.git', '.e2e', 'node_modules', '.codex', '.agents', '.ssh', '.aws', '.gnupg', 'profiles']);
-const sensitiveName = /^(?:\.env(?:\..+)?|\.envrc|\.npmrc|\.netrc|\.pypirc|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519))$/iu;
-const sensitiveData = /^(?:credentials?|secrets?|sessions?)(?:\.(?:json|ya?ml|txt|ini|conf|cfg|toml|env))?$/iu;
-const sensitiveExtension = /\.(?:pem|key|p12|pfx)$/iu;
+export type { PackRunner } from './pack-cache-snapshot.ts';
 
-type PackageManifest = {
-  name?: unknown;
-  version?: unknown;
-  files?: unknown;
-  scripts?: Record<string, string>;
-  packageManager?: unknown;
-  engines?: Record<string, string>;
-};
-
-type PackList = { filename?: unknown; manifest?: unknown; files?: { path?: unknown }[] };
-type StoredManifest = { version: 1; key: string; name: string; size: number; sha256: string; buildMs: number };
-type FileDigest = { path: string; sha256: string; mode: number };
-type Snapshot = { key: string; lockKey: string; paths: string[]; filename: string };
+type StoredManifest = { version: number; key: string; name: string; size: number; sha256: string; buildMs: number };
 type Entry = { manifest: StoredManifest; bytes: Buffer };
-type ReadDigest = (path: string) => Promise<FileDigest>;
-type PackRunOptions = Parameters<typeof runLogged>[2] & { readonly signal?: AbortSignal };
-
-export type PackRunner = (command: string, args: string[], options: PackRunOptions) => Promise<RunLoggedResult>;
 
 export type PackCacheOptions = {
   readonly pnpm: ResolvedPnpm;
@@ -69,30 +30,9 @@ export type PackCacheOptions = {
 
 export type PackCacheResult = { tarball: string; buildMs: number; packName: string; logPath: string; cacheHit: boolean };
 
-function digest(value: string | Buffer): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map((item) => stableJson(item)).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(',')}}`;
-  }
-  return JSON.stringify(value) ?? 'null';
-}
-
 function inside(parent: string, child: string): boolean {
   const rel = relative(resolve(parent), resolve(child));
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
-
-function safeRelative(root: string, path: string): string {
-  const value = relative(root, resolve(root, path)).replaceAll('\\', '/');
-  if (value === '' || value === '..' || value.startsWith('../') || isAbsolute(value) || value.split('/').includes('..'))
-    throw new Error(`打包输入路径越界：${path}`);
-  return value;
 }
 
 async function lstatOptional(path: string): Promise<Stats | undefined> {
@@ -104,187 +44,44 @@ async function lstatOptional(path: string): Promise<Stats | undefined> {
   }
 }
 
-async function fileDigest(root: string, realRoot: string, path: string): Promise<FileDigest> {
-  const relativePath = safeRelative(root, path);
-  const full = join(root, relativePath);
-  const info = await lstat(full);
-  if (info.isSymbolicLink() || !info.isFile()) throw new Error(`打包输入必须是普通文件：${relativePath}`);
-  const realFile = await realpath(full);
-  if (realFile !== realRoot && !inside(realRoot, realFile)) throw new Error(`打包输入越过根目录：${relativePath}`);
-  return { path: relativePath, sha256: digest(await readFile(full)), mode: info.mode & 0o111 };
-}
-
-async function manifestOf(root: string): Promise<PackageManifest> {
-  const value: unknown = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('package.json 必须是 JSON 对象');
-  return value as PackageManifest;
-}
-
-async function sourceDigests(root: string, readDigest: ReadDigest): Promise<FileDigest[]> {
-  const found: FileDigest[] = [];
-  for (const folder of sourceFolders) {
-    const entries = await readdir(join(root, folder), { recursive: true, withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return [];
-      throw error;
-    });
-    for (const entry of entries) {
-      if (entry.isDirectory()) continue;
-      const path = relative(root, join(entry.parentPath, entry.name)).replaceAll('\\', '/');
-      if (path.split('/').some((part) => ignoredSourceParts.has(part))) continue;
-      if (!entry.isFile()) throw new Error(`构建输入不支持符号链接或特殊文件：${path}`);
-      found.push(await readDigest(path));
-    }
-  }
-  for (const path of [...manifestFiles, ...implicitFiles]) {
-    if ((await lstatOptional(join(root, path))) !== undefined) found.push(await readDigest(path));
-  }
-  return found.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
-}
-
-function forbiddenPackPath(path: string): boolean {
-  const parts = path.split('/');
-  const name = parts.at(-1) ?? '';
-  return (
-    parts.some((part) => sensitiveSegments.has(part.toLowerCase())) ||
-    sensitiveName.test(name) ||
-    sensitiveData.test(name) ||
-    sensitiveExtension.test(name)
-  );
-}
-
-async function packList(
-  pnpm: ResolvedPnpm,
-  root: string,
-  runner: PackRunner,
-  logDir: string,
-  timeoutMs: number,
-  signal?: AbortSignal,
-): Promise<PackList> {
-  const result = await runner(pnpm.command, [...pnpm.prefix, 'pack', '--dry-run', '--json', '--ignore-scripts'], {
-    cwd: root,
-    env: buildEnvironment(),
-    logPath: join(logDir, `pack-list-${process.pid}-${randomUUID().slice(0, 8)}.log`),
-    timeoutMs,
-    signal,
-  });
-  signal?.throwIfAborted();
-  if (result.code !== 0 || result.timedOut) throw new Error(`无法获取 pnpm pack 清单：${result.err.trim() || result.out.trim()}`);
-  let value: unknown;
-  try {
-    value = JSON.parse(result.out);
-  } catch {
-    throw new Error('pnpm pack 清单不是有效 JSON');
-  }
-  if (value === null || typeof value !== 'object' || !Array.isArray((value as PackList).files)) throw new Error('pnpm pack 清单缺少 files');
-  return value as PackList;
-}
-
-function packPaths(list: PackList): string[] {
-  const paths: string[] = [];
-  for (const entry of list.files ?? []) {
-    const path = entry?.path;
-    if (
-      typeof path !== 'string' ||
-      path === '' ||
-      path.startsWith('/') ||
-      /^[A-Za-z]:/u.test(path) ||
-      path.includes('\\') ||
-      path.includes('\0') ||
-      path.split('/').some((part) => part === '' || part === '.' || part === '..')
-    )
-      throw new Error(`pnpm pack 返回非法文件路径：${String(path)}`);
-    if (forbiddenPackPath(path)) throw new Error(`打包清单包含禁止缓存的敏感路径：${path}`);
-    paths.push(path);
-  }
-  return [...new Set(paths)].sort();
-}
-
-function packedManifest(fallback: PackageManifest, list: PackList): PackageManifest {
-  return list.manifest !== null && typeof list.manifest === 'object' ? (list.manifest as PackageManifest) : fallback;
-}
-
-function validatePackList(manifest: PackageManifest, list: PackList, paths: string[]): string {
-  if (typeof manifest.name !== 'string' || manifest.name === '' || typeof manifest.version !== 'string' || manifest.version === '')
-    throw new Error('打包清单缺少包名或版本');
-  for (const path of requiredPackedFiles) if (!paths.includes(path)) throw new Error(`打包清单缺少必需文件：${path}`);
-  const filename = list.filename;
-  if (
-    typeof filename !== 'string' ||
-    filename === '' ||
-    basename(filename) !== filename ||
-    filename.includes('\\') ||
-    filename.includes('\0') ||
-    !filename.endsWith('.tgz')
-  )
-    throw new Error('打包清单缺少合法 tarball 文件名');
-  return filename;
-}
-
-async function toolIdentity(pnpm: ResolvedPnpm, root: string, runner: PackRunner, logDir: string, timeoutMs: number, signal?: AbortSignal) {
-  const result = await runner(pnpm.command, [...pnpm.prefix, '--version'], {
-    cwd: root,
-    env: buildEnvironment(),
-    logPath: join(logDir, `pnpm-version-${process.pid}-${randomUUID().slice(0, 8)}.log`),
-    timeoutMs,
-    signal,
-  });
-  signal?.throwIfAborted();
-  if (result.code !== 0 || result.timedOut) throw new Error('无法读取 pnpm 版本');
-  const version =
-    result.out
-      .trim()
-      .split(/\r?\n/u)
-      .find((line) => line !== '') ?? '';
-  if (version === '') throw new Error('pnpm 版本输出为空');
-  const lockfile = await readFile(join(root, 'pnpm-lock.yaml')).catch(() => Buffer.alloc(0));
-  return {
-    node: process.version,
-    platform: process.platform,
-    arch: process.arch,
-    pnpmVersion: version,
-    pnpmCommand: pnpm.command,
-    pnpmPrefix: pnpm.prefix,
-    pnpmSource: pnpm.source,
-    lockSha256: digest(lockfile),
-  };
-}
-
-async function snapshot(options: PackCacheOptions, root: string, runner: PackRunner, logDir: string, timeoutMs: number): Promise<Snapshot> {
-  options.signal?.throwIfAborted();
-  const realRoot = await realpath(root);
-  const manifest = await manifestOf(root);
-  const list = await packList(options.pnpm, root, runner, logDir, timeoutMs, options.signal);
-  const paths = packPaths(list);
-  const packed = packedManifest(manifest, list);
-  const filename = validatePackList(packed, list, paths);
-  const digests = new Map<string, Promise<FileDigest>>();
-  const readDigest: ReadDigest = (path) => {
-    const existing = digests.get(path);
-    if (existing !== undefined) return existing;
-    const pending = fileDigest(root, realRoot, path);
-    digests.set(path, pending);
-    return pending;
-  };
-  const source = await sourceDigests(root, readDigest);
-  const inputs = await Promise.all(paths.map((path) => readDigest(path)));
-  const tools = await toolIdentity(options.pnpm, root, runner, logDir, timeoutMs, options.signal);
-  const stableInputs = inputs.filter((entry) => !entry.path.startsWith('dist/'));
-  const lockKey = digest(stableJson({ version: VERSION, manifest, source, stableInputs, tools }));
-  const key = digest(stableJson({ version: VERSION, lockKey, paths, inputs, packedManifest: packed, filename }));
-  return { key, lockKey, paths, filename };
-}
-
 async function readBytes(path: string): Promise<Buffer> {
   const info = await lstat(path);
   if (info.isSymbolicLink() || !info.isFile()) throw new Error('安装包不是普通文件');
   return readFile(path);
 }
 
+function outputMatches(snapshot: PackSnapshot, bytes: Buffer): boolean {
+  const contents = tarballFiles(bytes);
+  return (
+    contents.size === snapshot.inputs.length &&
+    snapshot.inputs.every((entry) => {
+      const content = contents.get(entry.path);
+      if (content === undefined) return false;
+      if (entry.path !== 'package.json') return digest(content) === entry.sha256;
+      try {
+        return stableJson(JSON.parse(content.toString('utf8'))) === stableJson(snapshot.packed);
+      } catch {
+        return false;
+      }
+    })
+  );
+}
+
+function sourceMatches(before: PackSnapshot, after: PackSnapshot): boolean {
+  return (
+    after.observed.length === before.observed.length &&
+    after.observed.every((entry) => {
+      const previous = before.observed.find((candidate) => candidate.path === entry.path);
+      return previous !== undefined && previous.mtimeMs === entry.mtimeMs && previous.ctimeMs === entry.ctimeMs;
+    })
+  );
+}
+
 function storedManifest(value: unknown, key: string): StoredManifest | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const manifest = value as Partial<StoredManifest>;
   if (
-    manifest.version !== VERSION ||
+    manifest.version !== PACK_CACHE_VERSION ||
     manifest.key !== key ||
     typeof manifest.name !== 'string' ||
     manifest.name === '' ||
@@ -295,7 +92,7 @@ function storedManifest(value: unknown, key: string): StoredManifest | undefined
     !Number.isSafeInteger(manifest.size) ||
     manifest.size < 0 ||
     typeof manifest.sha256 !== 'string' ||
-    !/^[0-9a-f]{64}$/u.test(manifest.sha256) ||
+    !/^[a-f0-9]{64}$/u.test(manifest.sha256) ||
     typeof manifest.buildMs !== 'number' ||
     !Number.isFinite(manifest.buildMs) ||
     manifest.buildMs < 0
@@ -352,7 +149,7 @@ async function store(cacheDir: string, key: string, name: string, bytes: Buffer,
   if ((await lstatOptional(entry)) !== undefined) await quarantine(cacheDir, key);
   const staging = await mkdtemp(join(cacheDir, '.entry-'));
   try {
-    const manifest: StoredManifest = { version: VERSION, key, name, size: bytes.length, sha256: digest(bytes), buildMs };
+    const manifest: StoredManifest = { version: PACK_CACHE_VERSION, key, name, size: bytes.length, sha256: digest(bytes), buildMs };
     await writeFile(join(staging, 'package.tgz'), bytes, { flag: 'wx' });
     await writeFile(join(staging, 'manifest.json'), JSON.stringify(manifest, null, 2), { flag: 'wx' });
     try {
@@ -385,6 +182,8 @@ export async function packWithCache(options: PackCacheOptions): Promise<PackCach
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('timeoutMs 必须是正数');
   const log = options.log ?? (() => {});
   const lockDir = join(root, '.e2e');
+  const snapshot = (timeout: number) =>
+    createSnapshot({ pnpm: options.pnpm, root, runner, logDir, timeoutMs: timeout, signal: options.signal });
   options.signal?.throwIfAborted();
   await mkdir(cacheDir, { recursive: true });
   await mkdir(logDir, { recursive: true });
@@ -402,7 +201,7 @@ export async function packWithCache(options: PackCacheOptions): Promise<PackCach
   try {
     for (;;) {
       options.signal?.throwIfAborted();
-      const current = await snapshot(options, root, runner, logDir, remaining());
+      const current = await snapshot(remaining());
       options.signal?.throwIfAborted();
       const cached = await readEntry(cacheDir, current.key);
       if (cached !== undefined) {
@@ -432,12 +231,12 @@ export async function packWithCache(options: PackCacheOptions): Promise<PackCach
           throw new Error(`pnpm pack ${pack.timedOut ? '超时' : '失败或未产出唯一安装包'}`);
         if (name !== current.filename) throw new Error('pnpm pack 产物文件名与清单不一致');
         const bytes = await readBytes(join(staging, name));
-        if (bytes.length === 0) throw new Error('pnpm pack 产物为空');
-        const after = await snapshot(options, root, runner, logDir, remaining());
+        if (!bytes.length) throw new Error('pnpm pack 产物为空');
+        const after = await snapshot(remaining());
         options.signal?.throwIfAborted();
-        if (after.lockKey !== current.lockKey) {
+        if (after.lockKey !== current.lockKey || !sourceMatches(current, after) || !outputMatches(after, bytes)) {
           if (Date.now() >= deadline) throw new Error('打包输入持续变化，未发布缓存产物');
-          log('[pack-cache] 打包期间输入发生变化，重试');
+          log('[pack-cache] 打包期间输入或产物发生变化，重试');
           continue;
         }
         options.signal?.throwIfAborted();
@@ -466,24 +265,18 @@ export async function packWithCache(options: PackCacheOptions): Promise<PackCach
 
 async function runPackCacheCli(args: string[]): Promise<void> {
   const [mode, rootArg, cacheDir, packDir, logDir, timeoutArg] = args;
-  if (
-    !['inspect', 'pack'].includes(mode ?? '') ||
-    rootArg === undefined ||
-    cacheDir === undefined ||
-    packDir === undefined ||
-    logDir === undefined
-  )
+  if (!['inspect', 'pack'].includes(mode ?? '') || [rootArg, cacheDir, packDir, logDir].some((value) => value === undefined))
     throw new Error('用法：pack-cache.ts <inspect|pack> <root> <cacheDir> <packDir> <logDir> [timeoutMs]');
   const root = resolve(rootArg);
   const timeoutMs = timeoutArg === undefined ? BUILD_TIMEOUT_MS : Number(timeoutArg);
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('timeoutMs 必须是正数');
   const pnpm = await resolvePnpm();
   if (pnpm === undefined) throw new Error('pnpm is required to pack the desktop plugin');
-  const options: PackCacheOptions = { pnpm, root, cacheDir, packDir, logDir, timeoutMs };
+  const options = { pnpm, root, cacheDir, packDir, logDir, timeoutMs };
   if (mode === 'inspect') {
     const logDirPath = resolve(logDir);
     await mkdir(logDirPath, { recursive: true });
-    const value = await snapshot(options, root, runLogged, logDirPath, timeoutMs);
+    const value = await createSnapshot({ ...options, runner: runLogged, logDir: logDirPath });
     process.stdout.write(`${JSON.stringify({ key: value.key, files: value.paths })}\n`);
     return;
   }

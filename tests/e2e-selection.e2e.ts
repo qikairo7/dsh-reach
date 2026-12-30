@@ -94,6 +94,7 @@ test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 
       const { args, pairs, status, error } = selection(2, filter, { decision: filter.length === 0 });
       expect(status, error).toBe(0);
       expect(args).toContain('--grep');
+      expect(new Set(args.filter((value) => value.startsWith('tests/')))).toEqual(new Set(pairs.map((pair) => pair.file)));
       const pattern = new RegExp(args[args.indexOf('--grep') + 1] ?? '');
       for (const pair of pairs) {
         expect(pattern.test(pair.titlePath.join(' '))).toBe(true);
@@ -103,7 +104,7 @@ test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 
   });
   test('增量标题超长时保留精确的基线并核对每项执行结果', () => {
     const base = 'a'.repeat(40);
-    const { args, status, error } = selection(42, ['--changed-since', base], { long: true });
+    const { args, pairs, status, error } = selection(42, ['--changed-since', base], { long: true });
     expect(status, error).toBe(0);
     if (process.platform === 'win32') {
       expect(args[args.indexOf('--changed-since') + 1]).toBe(base);
@@ -111,7 +112,10 @@ test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 
       const missing = selection(42, ['--changed-since', base], { long: true, drop: true });
       expect(missing.status).toBe(1);
       expect(missing.error).toContain('differs from preflight');
-    } else expect(args).toContain('--grep');
+    } else {
+      expect(args).toContain('--grep');
+      expect(new Set(args.filter((value) => value.startsWith('tests/')))).toEqual(new Set(pairs.map((pair) => pair.file)));
+    }
   });
   test('仅有 Jev 凭据且未显式启用回放时保持确定性文件选择', () => {
     const { args, status, error } = selection(2, [], { keyOnly: true });

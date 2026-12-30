@@ -248,6 +248,7 @@ test.describe('E2E 耗时调度与原生合并', { platforms: ['node'], tags: ['
           e2eCli,
           [
             'run',
+            ...new Set(shard.pairs.map((pair) => pair.file ?? '')),
             '--grep',
             '^(?:' + shard.pairs.map((pair) => pair.titlePath?.join(' ')).join('|') + ')$',
             '--target',

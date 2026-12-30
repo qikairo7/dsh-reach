@@ -350,6 +350,31 @@ test.describe('development pack cache', { platforms: ['node'], tags: ['smoke', '
     expect((await pack()).cacheHit).toBe(true);
   });
 
+  test('prepack 修改后恢复源文件时拒绝发布与当前输入不一致的产物', async () => {
+    test.setTimeout(60_000);
+    await fixtureText('src/input.txt', 'source-stable\n');
+    await fixtureText(
+      'scripts/build.mjs',
+      "import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';\n" +
+        "appendFileSync('.build-count', 'build\\n');\n" +
+        "const current = readFileSync('src/input.txt', 'utf8');\n" +
+        'let first = false;\n' +
+        "try { writeFileSync('.temporary-source-once', 'once', { flag: 'wx' }); first = true; } catch (error) { if (error.code !== 'EEXIST') throw error; }\n" +
+        "if (first) writeFileSync('src/input.txt', 'source-temporary\\n');\n" +
+        "writeFileSync('dist/index.js', readFileSync('src/input.txt'));\n" +
+        "if (first) writeFileSync('src/input.txt', current);\n",
+    );
+    const result = await pack();
+    expect(result.cacheHit).toBe(false);
+    expect(packedText(result.tarball, 'package/dist/index.js')).toBe('source-stable\n');
+    expect(await readFile(join(workspace, '.build-count'), 'utf8')).toBe('build\nbuild\n');
+    expect(await readFile(join(workspace, 'src/input.txt'), 'utf8')).toBe('source-stable\n');
+    const key = (await inspect()).key;
+    expect(await readdir(cacheDir)).toEqual([key]);
+    expect(result.tarball).toContain(key);
+    expect(existsSync(join(workspace, '.e2e', 'pack-cache.lock'))).toBe(false);
+  });
+
   test('serializes same workspace across distinct cache dirs without overlapping prepack', async () => {
     test.setTimeout(120_000);
     const cacheA = join(fixtureRoot, 'cache-a');
@@ -415,8 +440,9 @@ test(
     expect(manifest.scripts.prepack).toBe('pnpm build');
     expect(manifest.files).toEqual(expect.arrayContaining(['LICENSE', 'README.md', '.github/THIRD_PARTY_NOTICES.md']));
     const build = await readFile(pathToFileURL(join(root, 'scripts/verify-live/build.ts')), 'utf8');
-    expect(build).toContain('packWithCache');
-    expect(build).not.toContain('removeQuietly(packDir)');
+    expect(build).toContain('removeQuietly(packDir)');
+    expect(build).toContain("'pack', '--pack-destination', packDir");
+    expect(build).not.toContain('packWithCache');
     const cli = await readFile(pathToFileURL(join(root, 'scripts/e2e-cli.ts')), 'utf8');
     const packSection = cli.slice(
       cli.indexOf('export async function packPluginOnce'),

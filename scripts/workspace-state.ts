@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, type Hash } from 'node:crypto';
-import { closeSync, lstatSync, openSync, readSync, readdirSync, readlinkSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -75,6 +75,78 @@ function hashFile(hash: Hash, file: string, expectedSize: number, name: string):
     closeSync(descriptor);
   }
   if (total !== expectedSize) throw new Error('Workspace input changed while reading: ' + name);
+}
+
+function hashLinkedTarget(
+  hash: Hash,
+  root: string,
+  full: string,
+  outputs: readonly string[],
+  format: 'git' | 'plain',
+  visited: Set<string>,
+): void {
+  const field = (value: string) => {
+    if (format === 'git') {
+      const bytes = Buffer.from(value, 'utf8');
+      const length = Buffer.alloc(8);
+      length.writeBigUInt64BE(BigInt(bytes.length));
+      hash.update(length);
+      hash.update(bytes);
+    } else hash.update(value);
+  };
+  let target: string;
+  try {
+    target = realpathSync(full);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      field('missing-target');
+      return;
+    }
+    throw error;
+  }
+  const name = relative(root, target).replaceAll('\\', '/');
+  if (name === '' || name === '..' || name.startsWith('../') || isAbsolute(name)) {
+    field('external-target');
+    return;
+  }
+  if (excluded(name, outputs) || visited.has(target)) {
+    field('excluded-or-cyclic-target');
+    return;
+  }
+  visited.add(target);
+  const info = lstatSync(target);
+  if (info.isSymbolicLink()) {
+    field('nested-symlink');
+    field(readlinkSync(target));
+    return;
+  }
+  if (info.isDirectory()) {
+    field('target-directory');
+    const entries = readdirSync(target, { withFileTypes: true }).sort((left, right) =>
+      Buffer.compare(Buffer.from(left.name), Buffer.from(right.name)),
+    );
+    for (const entry of entries) {
+      const child = join(target, entry.name);
+      const childName = relative(root, child).replaceAll('\\', '/');
+      if (excluded(childName, outputs)) continue;
+      field(childName);
+      if (entry.isSymbolicLink()) hashLinkedTarget(hash, root, child, outputs, format, visited);
+      else if (entry.isDirectory()) hashLinkedTarget(hash, root, child, outputs, format, visited);
+      else if (entry.isFile()) {
+        const stat = lstatSync(child);
+        field('file:' + String(stat.mode & 0o777));
+        field(String(stat.size));
+        hashFile(hash, child, stat.size, childName);
+        field('');
+      } else throw new Error('Unsupported workspace input: ' + childName);
+    }
+    return;
+  }
+  if (!info.isFile()) throw new Error('Unsupported workspace input: ' + name);
+  field('target-file:' + String(info.mode & 0o777));
+  field(String(info.size));
+  hashFile(hash, target, info.size, name);
+  field('');
 }
 
 function collectEntries(
@@ -207,6 +279,7 @@ export function workspaceDigest(cwd = process.cwd(), excludedOutputs: readonly s
       field(name);
       field('symlink');
       field(readlinkSync(full));
+      hashLinkedTarget(hash, root, full, outputs, 'git', new Set([full]));
       continue;
     }
     if (stat.isDirectory()) {
@@ -253,6 +326,7 @@ function plainWorkspaceDigest(cwd: string, excludedOutputs: readonly string[]): 
     } else if (entry.kind === 'symlink') {
       if (ROOT_IGNORED_INPUTS.includes(entry.name)) throw new Error('Root configuration input must not be a symlink: ' + entry.name);
       hash.update('l\0' + entry.name + '\0' + readlinkSync(entry.full) + '\0');
+      hashLinkedTarget(hash, root, entry.full, outputs, 'plain', new Set([entry.full]));
     } else {
       const stat = lstatSync(entry.full);
       hash.update('f\0' + entry.name + '\0' + String(stat.mode & 0o777) + '\0' + String(stat.size) + '\0');

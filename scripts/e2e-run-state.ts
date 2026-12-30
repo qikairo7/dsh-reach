@@ -174,6 +174,16 @@ function readRun(output: string): Record<string, unknown> | undefined {
   }
 }
 
+function runDocument(output: string): (Record<string, unknown> & { run: Record<string, unknown> }) | undefined {
+  try {
+    const document = JSON.parse(readFileSync(join(output, 'report.json'), 'utf8')) as { run?: unknown };
+    if (!document.run || typeof document.run !== 'object' || Array.isArray(document.run)) return undefined;
+    return document as Record<string, unknown> & { run: Record<string, unknown> };
+  } catch {
+    return undefined;
+  }
+}
+
 function invalidateVerification(output: string): void {
   const target = join(output, 'verification.json');
   try {
@@ -228,7 +238,8 @@ export function completeRun(start: ReturnType<typeof beginRun>, output: string, 
   const finishedMs = Date.parse(finishedAt);
   const startMs = Date.parse(start.startedAt);
   let reportId: string | undefined;
-  const report = readRun(output);
+  const document = runDocument(output);
+  const report = document?.run;
   const reportStart = typeof report?.startedAt === 'string' ? Date.parse(report.startedAt) : Number.NaN;
   const reportFinish = typeof report?.finishedAt === 'string' ? Date.parse(report.finishedAt) : Number.NaN;
   if (
@@ -240,8 +251,11 @@ export function completeRun(start: ReturnType<typeof beginRun>, output: string, 
     reportStart >= startMs &&
     reportFinish >= reportStart &&
     reportFinish <= finishedMs
-  )
+  ) {
+    report.wrapperId = start.id;
+    if (document !== undefined) writeFileSync(join(output, 'report.json'), JSON.stringify(document, null, 2) + '\n');
     reportId = report.id;
+  }
   let coverageDigest: string | undefined;
   if (coverageDir !== undefined && existsSync(join(coverageDir, 'summary.json'))) {
     coverageDigest = createHash('sha256')

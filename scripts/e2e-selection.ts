@@ -14,11 +14,16 @@ function escapeRegExp(value: string): string {
 }
 
 export function exactTitleGrep(pairs: readonly ListedPair[]): string[] {
+  const files = [...new Set(pairs.map((pair) => pair.file).filter((file): file is string => file !== undefined))];
   const titles = pairs
     .map((pair) => (pair.titlePath ?? []).join(' '))
     .filter((title) => title.length > 0)
     .map(escapeRegExp);
-  return titles.length > 0 ? ['--grep', `^(?:${titles.join('|')})$`] : [];
+  return titles.length > 0 ? [...files, '--grep', `^(?:${titles.join('|')})$`] : files;
+}
+
+export function selectionCommandBytes(args: readonly string[]): number {
+  return args.reduce((total, arg) => total + Buffer.byteLength(arg, 'utf8') + 16, 0);
 }
 
 export function logicSelectionArgs(

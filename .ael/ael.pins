@@ -91,10 +91,10 @@
           "content_hash": "8ce5bb2274ec283a4563b062868e7d263a6c64865332843c5f240d69094825d5"
         },
         "tests/format-cache.e2e.ts": {
-          "content_hash": "f17a8135b9271a4e642d66572ae3db65d9afaf0f609f71758765450b015e582d"
+          "content_hash": "16fb352457bcfcd83b09e1d7786ab382e78772a41f7ac60ce1bf39a900f07e88"
         },
         "tests/pack-cache.e2e.ts": {
-          "content_hash": "3aa3af40c244c811edf95fe395df8b9c956eea5daa1f7acba97d04fad57a32d6"
+          "content_hash": "43c6bd26fc62f3c6737a46336e69110ba357d6a37f8f49f1b90fd0ecb5e61691"
         }
       }
     },
@@ -112,6 +112,9 @@
         "tests/e2e-cancellation.e2e.ts": {
           "content_hash": "087216ce1aed5d60ccf702dfb3ab9cf75318035957527a19a982b4b40442d63e"
         },
+        "tests/e2e-coverage.e2e.ts": {
+          "content_hash": "3d7e7a225c78cf57652116097b24516608418b12446a158c526cf982378a10af"
+        },
         "tests/e2e-fast.e2e.ts": {
           "content_hash": "5ef81839f5c605568aad9ce5afb048ed67a5f1eddd7a372d9d110f29b9b3d442"
         },
@@ -119,16 +122,16 @@
           "content_hash": "01d2c11347e3dc1168abc63a2c2d1a54431406fec565798a141ca65c780722b5"
         },
         "tests/e2e-orchestration.e2e.ts": {
-          "content_hash": "3db95e642e450fea4de719981298d86ee0af474b762ec52bccfcedf509ae9ec8"
+          "content_hash": "7d0e3ef8d4ed2428e9266b4a81e69df9f4bcf367282cc50fe8e2b7b0bbc71813"
         },
         "tests/e2e-scheduling.e2e.ts": {
-          "content_hash": "85c0f86b26c1d6f7f592517c06871e4cea266f09c743cb147b7c9b57e7ff2a52"
+          "content_hash": "6d2b094b888ddcb9d1aa8350365d4124f455990d35908bd0db0def600f4e7873"
         },
         "tests/e2e-selection.e2e.ts": {
-          "content_hash": "81c37b85efce96c6e0246cdb96bd3c0a9c10ae284f292c860d5a6839b2f6b634"
+          "content_hash": "5eef9b9a9e4beb0760c7e1926de97a3788d9d20c2b5005dfd54d732afadb4667"
         },
         "tests/verification.e2e.ts": {
-          "content_hash": "e3c800ee46825eee38d5bea69ecb9933da04497413b1705eee848120f36ff309"
+          "content_hash": "f75a7c8298214bfaad579bbc03537d08af7091be8bb29a1a7ed0e705169b8419"
         }
       }
     },
@@ -169,7 +172,7 @@
           "content_hash": "8684327523092b2d56371f8102d55823ac25e77f8763a2d4a9f508910a9e5946"
         },
         "tests/workspace-state.e2e.ts": {
-          "content_hash": "1452b0175741e820a76554e1319b4e49500d560bff85417f9bab9fe697ad3a33"
+          "content_hash": "841a95d73ab43870479c9ee8f026250ed70b0baaab69560fda3444edad0472fa"
         }
       }
     },
@@ -360,7 +363,7 @@
           "content_hash": "743236b733e121d073bb62fd5a8dbbbf225bb9fc73010a2ff7bdc2d7dd44b2ff"
         },
         "tests/verification.e2e.ts": {
-          "content_hash": "e3c800ee46825eee38d5bea69ecb9933da04497413b1705eee848120f36ff309"
+          "content_hash": "f75a7c8298214bfaad579bbc03537d08af7091be8bb29a1a7ed0e705169b8419"
         }
       }
     },

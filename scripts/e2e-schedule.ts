@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { exactTitleGrep, type ListedPair } from './e2e-selection.ts';
+import { exactTitleGrep, selectionCommandBytes, type ListedPair } from './e2e-selection.ts';
 
 type TimedRow = ListedPair & { targetId?: string; selected?: boolean; attempts?: { durationMs?: number }[] };
 export type ShardPlan = { schema: 'dsh-shard-plan-v1'; id: string; shards: { pairs: ListedPair[]; estimatedMs: number }[] };
@@ -89,12 +89,7 @@ export function scheduleShards(pairs: readonly ListedPair[], workers: number, hi
 }
 
 export function scheduleFitsCommand(plan: ShardPlan, platform = process.platform) {
-  return (
-    platform !== 'win32' ||
-    plan.shards.every(
-      (shard) => exactTitleGrep(shard.pairs).reduce((total, part) => total + Buffer.byteLength(part, 'utf8') + 16, 0) <= 6_000,
-    )
-  );
+  return platform !== 'win32' || plan.shards.every((shard) => selectionCommandBytes(exactTitleGrep(shard.pairs)) <= 6_000);
 }
 
 export function recordShardAssignment(output: string, plan: ShardPlan, index: number) {

@@ -50,6 +50,7 @@ ael.Invariant("e2e_optimization_preserves_evidence") {
 impl.Bind(ref.invariant("e2e_optimization_preserves_evidence")) {
     verified_by = [
         impl.file("tests/e2e-fast.e2e.ts", purpose = "Runs the wrapper to check coverage modes, isolated host preloads, output safety, locks, input drift and formal evidence rejection.")
+        impl.file("tests/e2e-coverage.e2e.ts", purpose = "Requires runtime coverage samples before the full coverage gate can succeed.")
         impl.file("tests/e2e-cancellation.e2e.ts", purpose = "Checks real runner-tree cancellation through the public wrapper, using POSIX SIGTERM or an injected Node event on Windows, plus lease release and formal evidence rejection.")
         impl.file("tests/e2e-orchestration.e2e.ts", purpose = "Runs native test and merge CLIs against isolated host boundaries and rejects startup, coverage, cleanup and merge failures.")
         impl.file("tests/e2e-host-startup.e2e.ts", purpose = "Drives the real host orchestration through the wrapper and requires teardown after unreadable sessions or failed startup.")

@@ -124,10 +124,30 @@ function e2eFacts(revision: string, plan: string) {
     verification.inputAfter !== workspaceDigest()
   )
     throw new Error('E2E evidence is fast, interrupted, or stale for this worktree');
-  const { run } = JSON.parse(readFileSync('.e2e/run/report.json', 'utf8'));
-  if (run.vcs?.commit !== revision || run.status !== 'passed' || !Array.isArray(run.results)) throw new Error('Unverified E2E report');
+  const document = JSON.parse(readFileSync('.e2e/run/report.json', 'utf8')) as {
+    schemaVersion?: unknown;
+    run?: Record<string, unknown>;
+  };
+  const run = document.run;
+  if (
+    document.schemaVersion !== 'report-1' ||
+    run === undefined ||
+    run?.vcs === null ||
+    typeof run.vcs !== 'object' ||
+    (run.vcs as { commit?: unknown }).commit !== revision ||
+    run.status !== 'passed' ||
+    !Array.isArray(run.results)
+  )
+    throw new Error('Unverified E2E report');
+  const result = run as {
+    id?: unknown;
+    wrapperId?: unknown;
+    results: Array<{ selected?: unknown; status?: unknown; source?: { file?: unknown; line?: unknown } }>;
+    summary: { passed?: unknown; failed?: unknown; skipped?: unknown; selected?: unknown };
+  };
   if (typeof run.id !== 'string' || run.id.length === 0 || verification.reportId !== run.id)
     throw new Error('E2E verification metadata belongs to another report');
+  if (run.wrapperId !== verification.id) throw new Error('E2E report belongs to another wrapper run');
   if (verification.coverage) {
     const summaryBytes = readFileSync('.e2e/coverage/summary.json');
     const digest = createHash('sha256').update(summaryBytes).digest('hex');
@@ -136,20 +156,22 @@ function e2eFacts(revision: string, plan: string) {
   } else if (verification.coverageDigest !== undefined) throw new Error('Unexpected coverage summary binding');
   const tests: string[] = [];
   let selected = 0;
-  for (const row of run.results) {
+  for (const row of result.results) {
     if (!row.selected) continue;
     selected++;
     if (row.status === 'skipped') continue;
     if (row.status !== 'passed') throw new Error('Unexpected E2E status');
-    const { file, line } = row.source;
+    const source = row.source;
+    if (source === undefined) throw new Error('Invalid E2E source');
+    const { file, line } = source;
     if (typeof file !== 'string' || !/^tests\/[\w./-]+\.e2e\.ts$/u.test(file) || file.includes('..') || !count(line))
       throw new Error('Invalid E2E source');
     tests.push(file + ':' + line);
   }
-  const passed = count(run.summary.passed),
-    failed = count(run.summary.failed),
-    skipped = count(run.summary.skipped);
-  if (!passed || selected !== count(run.summary.selected) || passed !== tests.length || failed || selected !== passed + skipped)
+  const passed = count(result.summary.passed),
+    failed = count(result.summary.failed),
+    skipped = count(result.summary.skipped);
+  if (!passed || selected !== count(result.summary.selected) || passed !== tests.length || failed || selected !== passed + skipped)
     throw new Error('Inconsistent E2E results');
   const summary = { plan, selected, passed, failed, skipped, tests };
   if (plan === 'windows' || plan === 'logic') return summary;

@@ -129,7 +129,7 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
           child.kill('SIGKILL');
         }
       } else {
-        terminateProcess(child, 'SIGKILL');
+        terminateProcess(child, 'SIGKILL', true);
       }
     }, timeoutMs);
     const done = (code: number) => {

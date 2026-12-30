@@ -27,7 +27,7 @@ export function createRunCancellation() {
 
 export function abortChild(child: ChildProcess, signal?: AbortSignal): () => void {
   if (signal === undefined) return () => {};
-  const stop = () => terminateProcess(child, 'SIGKILL');
+  const stop = () => terminateProcess(child, 'SIGKILL', true);
   signal.addEventListener('abort', stop, { once: true });
   if (signal.aborted) stop();
   return () => signal.removeEventListener('abort', stop);

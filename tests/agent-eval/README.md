@@ -19,7 +19,7 @@ node tests/agent-eval/cli.ts --profile tests/agent-eval/profiles/improved-v1.jso
 
 两套评测的 JSON 与 Markdown 报告都记录 `dsh-evaluation-metadata-v1` 元数据：`runId`、`modelId`、`endpointAlias`、`startedAt`、`finishedAt`、Git revision 与 dirty 状态。Agent 报告另含 profile 路径、可用与已选用例数、用例 ID、分组摘要、Token 与费用；工具评测记录已选场景 ID 与通过数。
 
-`modelId` 是调用方配置的技术标识。`EVAL_LLM_ENDPOINT_ALIAS` 可设置端点别名，未设置时使用 `configured-endpoint`。别名只允许字母、数字、点、下划线与连字符，不能填入 URL、路径、密钥或邮箱。报告与日志不记录 `EVAL_LLM_BASE_URL`、`EVAL_LLM_API_KEY` 或工作区绝对路径。Token 用量缺少必需计数时保持 `null`，不按零计。
+`modelId` 是调用方配置的技术标识，只允许字母、数字、点、下划线、冒号、斜杠与连字符，不能包含 URL 协议、Windows 路径、反斜杠或邮箱；不合法时在发起模型请求前失败。`EVAL_LLM_ENDPOINT_ALIAS` 可设置端点别名，未设置时使用 `configured-endpoint`。别名只允许字母、数字、点、下划线与连字符，不能填入 URL、路径、密钥或邮箱。报告与日志不记录 `EVAL_LLM_BASE_URL`、`EVAL_LLM_API_KEY` 或工作区绝对路径，JSON 对象键也按同一规则脱敏。Token 用量缺少必需计数时保持 `null`，不按零计。
 
 费用估算需要显式提供 `EVAL_LLM_PRICING`：
 

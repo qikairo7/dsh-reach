@@ -138,6 +138,7 @@ function excludedOutput(root: string, baseline: string) {
 }
 
 function symlinkInput(root: string, baseline: string) {
+  let previous = baseline;
   const targetA = join(root, 'targets/a');
   const targetB = join(root, 'targets/b');
   mkdirSync(targetA, { recursive: true });
@@ -149,14 +150,32 @@ function symlinkInput(root: string, baseline: string) {
   symlinkSync(targetA, link, type);
   const linked = digest(root);
   expect(linked).not.toBe(baseline);
+  previous = linked;
   rmSync(link);
   symlinkSync(targetB, link, type);
   const repointed = digest(root);
   expect(repointed).not.toBe(linked);
+  previous = repointed;
   rmSync(link);
-  expect(digest(root)).not.toBe(repointed);
+  const withoutLinks = digest(root);
+  expect(withoutLinks).not.toBe(repointed);
+  const ignoredLink = join(root, 'src', 'ignored-target');
+  const ignoredTarget = join(root, 'tmp', 'linked-input');
+  mkdirSync(ignoredTarget, { recursive: true });
+  writeFileSync(join(ignoredTarget, 'value.txt'), 'one\n');
+  symlinkSync(ignoredTarget, ignoredLink, type);
+  const linkedInput = digest(root);
+  expect(linkedInput).not.toBe(previous);
+  writeFileSync(join(ignoredTarget, 'value.txt'), 'two\n');
+  expect(digest(root)).not.toBe(linkedInput);
+  writeFileSync(join(ignoredTarget, 'value.txt'), 'one\n');
+  expect(digest(root)).toBe(linkedInput);
+  rmSync(ignoredLink);
   rmSync(join(root, 'targets'), { recursive: true, force: true });
-  expect(digest(root)).toBe(baseline);
+  const withoutIgnored = digest(root);
+  expect(withoutIgnored).toBe(baseline);
+  rmSync(ignoredTarget, { recursive: true, force: true });
+  expect(digest(root)).toBe(withoutIgnored);
 }
 
 test.describe('工作树输入摘要', { platforms: ['node'], tags: ['smoke'] }, () => {

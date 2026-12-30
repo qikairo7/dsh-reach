@@ -14,5 +14,6 @@ export async function finalizeCoverage(covDir: string, clientCovDir: string, enf
   const result = await collectCoverageSummary(process.cwd(), covDir, [clientCovDir]);
   writeCoverageReports(covDir, result);
   console.log('Coverage samples: ' + result.filesFound);
+  if (enforceCoverageGate && result.filesFound === 0) return ['覆盖率采集未获得有效样本'];
   return enforceCoverageGate ? coverageThresholdProblems(result.summary, result.total, result.allSummary) : [];
 }

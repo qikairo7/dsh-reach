@@ -144,10 +144,11 @@ export function runtimeEnvironment(runtime: NodeRuntime, base = process.env): No
   return env;
 }
 
-export function terminateProcess(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM'): void {
+export function terminateProcess(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM', force = false): void {
   const pid = child.pid;
-  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  if (pid === undefined) return;
   if (process.platform === 'win32') {
+    if (child.exitCode !== null || child.signalCode !== null) return;
     const result = spawnSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
       stdio: 'ignore',
       timeout: 10_000,
@@ -155,6 +156,14 @@ export function terminateProcess(child: ChildProcess, signal: NodeJS.Signals = '
     });
     if (result.error || result.status !== 0) child.kill();
     return;
+  }
+  if (child.exitCode !== null || child.signalCode !== null) {
+    if (!force) return;
+    try {
+      process.kill(-pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
+    }
   }
   try {
     process.kill(-pid, signal);

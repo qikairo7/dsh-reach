@@ -59,6 +59,7 @@ export interface EvaluationOptions {
   readonly alias?: string;
   readonly usage?: Readonly<Record<string, number>> | null;
   readonly git?: boolean;
+  readonly model?: string;
 }
 
 async function withModel<T>(
@@ -146,7 +147,7 @@ function evaluationEnv(baseURL: string, options: EvaluationOptions = {}): NodeJS
     SystemRoot: process.env.SystemRoot,
     EVAL_LLM_BASE_URL: baseURL,
     EVAL_LLM_API_KEY: apiKey,
-    EVAL_LLM_MODEL: 'offline',
+    EVAL_LLM_MODEL: options.model ?? 'offline',
     ...(options.git ? {} : { GIT_CEILING_DIRECTORIES: tmpdir() }),
   };
   if (options.pricing !== undefined && options.pricing !== null) env.EVAL_LLM_PRICING = options.pricing;

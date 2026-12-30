@@ -114,14 +114,16 @@ test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] },
         inputAfter: readWorkspaceDigest(root),
       };
       const report = {
+        schemaVersion: 'report-1',
         id: 'fixture-report',
+        wrapperId: 'fixture-run',
         vcs: { commit: 'a'.repeat(40) },
         summary: { selected: 1, passed: 1, failed: 0, skipped: 0 },
         results: [{ selected: true, status: 'passed', source: { file: 'tests/flow.e2e.ts', line: 9 }, log: 'untrusted-output' }],
         status: 'passed',
       };
       const probe = () => {
-        writeFileSync(join(dir, 'report.json'), JSON.stringify({ run: report }));
+        writeFileSync(join(dir, 'report.json'), JSON.stringify({ schemaVersion: 'report-1', run: report }));
         writeFileSync(join(dir, 'verification.json'), JSON.stringify(verification));
         return run(root, 'report', { ...env, CHECK_RESULTS: 'e2e=success' });
       };
@@ -137,6 +139,9 @@ test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] },
       writeFileSync(join(dir, 'verification.json'), JSON.stringify(verification));
       expect(probe().stderr).toContain('belongs to another report');
       verification.reportId = 'fixture-report';
+      report.wrapperId = 'other-wrapper';
+      expect(probe().stderr).toContain('another wrapper run');
+      report.wrapperId = 'fixture-run';
       verification.coverage = true;
       mkdirSync(join(root, '.e2e/coverage'), { recursive: true });
       writeFileSync(

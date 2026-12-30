@@ -20,7 +20,7 @@ import { cleanEnvironment } from './support/e2e-fixture.ts';
 const sourceRoot = resolve(import.meta.dirname, '..');
 const prettierVersion = '3.10.3';
 
-function inFixture(run: (root: string, check: (...args: string[]) => SpawnSyncReturns<string>) => void): void {
+function inFixture(run: (root: string, check: (...args: string[]) => SpawnSyncReturns<string>) => void, env: NodeJS.ProcessEnv = {}): void {
   const root = mkdtempSync(join(tmpdir(), 'dsh-format-cache-'));
   try {
     mkdirSync(join(root, 'scripts'));
@@ -39,7 +39,7 @@ function inFixture(run: (root: string, check: (...args: string[]) => SpawnSyncRe
         encoding: 'utf8',
         windowsHide: true,
         timeout: 30_000,
-        env: cleanEnvironment(),
+        env: cleanEnvironment(env),
       });
     run(root, check);
   } finally {
@@ -73,6 +73,24 @@ function pluginSource(output: string): string {
 }
 
 test.describe('Prettier 内容缓存 CLI', { platforms: ['node'], tags: ['smoke', 'standards'] }, () => {
+  test('实验 CLI 使用其支持的缓存参数并保留格式检查', () => {
+    inFixture(
+      (root, check) => {
+        writeFileSync(join(root, 'input.ts'), 'const value = 1;\n');
+        const first = check('input.ts');
+        expect(first.status, first.stderr).toBe(0);
+        const warm = check('input.ts');
+        expect(warm.status, warm.stderr).toBe(0);
+        expect(warm.stdout).toContain('content cache');
+        writeFileSync(join(root, 'input.ts'), 'const value  =1;\n');
+        const changed = check('input.ts');
+        expect(changed.status).toBe(1);
+        expect(changed.stderr + changed.stdout).toContain('input.ts');
+      },
+      { PRETTIER_EXPERIMENTAL_CLI: '1' },
+    );
+  });
+
   test('冷检查与热检查均成功，同大小同修改时间的内容变化仍被拒绝', () => {
     inFixture((root, check) => {
       const input = join(root, 'input.ts');

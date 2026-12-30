@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'e2e';
 import { makeFixture, readReport, readVerification, runNode, runWrapper, writeProbeTest } from './support/e2e-fixture.ts';
@@ -61,10 +61,10 @@ function fixtureForHosts() {
   return fixture;
 }
 
-function runHosts(root: string, workers: number, env: NodeJS.ProcessEnv) {
+function runHosts(root: string, workers: number, env: NodeJS.ProcessEnv, selection: string[] = []) {
   return runNode(
     join(root, 'scripts/e2e-run.ts'),
-    ['--target', 'desktop', '--workers', String(workers), '--fast', '--output', '.e2e/run'],
+    ['--target', 'desktop', '--workers', String(workers), '--fast', '--output', '.e2e/run', ...selection],
     root,
     env,
     120_000,
@@ -82,6 +82,21 @@ function stages(root: string, stage: string): number[] {
 }
 
 test.describe('E2E orchestration CLI failures', { platforms: ['node'], tags: ['smoke', 'e2e-cli'] }, () => {
+  test('parallel shards execute only the selected file when another file has the same title', () => {
+    const fixture = fixtureForHosts();
+    try {
+      writeProbeTest(fixture.root, 'same-title-a', 'expect(1).toBe(1);');
+      copyFileSync(join(fixture.root, 'tests/same-title-a.e2e.ts'), join(fixture.root, 'tests/same-title-b.e2e.ts'));
+      const result = runHosts(fixture.root, 2, {}, ['tests/same-title-a.e2e.ts']);
+      expect(result.code, result.stderr).toBe(0);
+      const rows = readReport(join(fixture.root, '.e2e/run')).run.results ?? [];
+      expect(rows.filter((row) => row.kind === 'test' && row.selected).map((row) => row.file)).toEqual(['tests/same-title-a.e2e.ts']);
+      expect(readReport(join(fixture.root, '.e2e/run')).run.summary).toMatchObject({ selected: 1, passed: 1, failed: 0 });
+    } finally {
+      fixture.dispose();
+    }
+  });
+
   test('an owned lock release error rejects the process and its metadata without hiding the retained lock', () => {
     const fixture = makeFixture();
     try {

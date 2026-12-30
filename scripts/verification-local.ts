@@ -239,15 +239,15 @@ function runScript(
       if (ended || cancelled) return;
       cancelled = true;
       if (reason === 'timeout') timedOut = true;
-      terminateProcess(child);
-      killTimer = setTimeout(() => terminateProcess(child, 'SIGKILL'), 3_000);
+      terminateProcess(child, 'SIGTERM', true);
+      killTimer = setTimeout(() => terminateProcess(child, 'SIGKILL', true), 3_000);
     };
     register(cancel);
     const timer = setTimeout(() => cancel('timeout'), timeoutMs);
     child.once('error', (error) => {
       spawnError = error;
       if (child.pid === undefined) finish({ outcome: 'failure', code: 1, error: error.message });
-      else terminateProcess(child);
+      else terminateProcess(child, 'SIGTERM', true);
     });
     child.once('close', (code, signal) => {
       if (timedOut) finish({ outcome: 'failure', code: code && code > 0 ? code : 1, error: 'Timed out after ' + timeoutMs + 'ms' });
