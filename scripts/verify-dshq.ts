@@ -38,9 +38,26 @@ function runCaptured(command: string, args: readonly string[], cwd: string, env:
   return { status: result.status ?? 1, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 }
 
+function corepackCache(): string | undefined {
+  const explicit = process.env.COREPACK_HOME?.trim();
+  if (explicit && existsSync(explicit)) return explicit;
+  const base =
+    process.platform === 'win32'
+      ? process.env.LOCALAPPDATA
+        ? join(process.env.LOCALAPPDATA, 'node', 'corepack')
+        : undefined
+      : process.env.XDG_CACHE_HOME
+        ? join(process.env.XDG_CACHE_HOME, 'node', 'corepack')
+        : process.env.HOME
+          ? join(process.env.HOME, '.cache', 'node', 'corepack')
+          : undefined;
+  return base !== undefined && existsSync(base) ? base : undefined;
+}
+
 function isolatedEnv(workDir: string): NodeJS.ProcessEnv {
   const home = join(workDir, 'home');
   const temp = join(workDir, 'temp');
+  const corepack = corepackCache();
   mkdirSync(home, { recursive: true });
   mkdirSync(temp, { recursive: true });
   return {
@@ -53,6 +70,7 @@ function isolatedEnv(workDir: string): NodeJS.ProcessEnv {
     ...(process.env.PATHEXT !== undefined ? { PATHEXT: process.env.PATHEXT } : {}),
     ...(process.env.SystemRoot !== undefined ? { SystemRoot: process.env.SystemRoot } : {}),
     ...(process.env.ComSpec !== undefined ? { ComSpec: process.env.ComSpec } : {}),
+    ...(corepack !== undefined ? { COREPACK_HOME: corepack } : {}),
     DSH_TELEMETRY_DISABLED: '1',
     NO_COLOR: '1',
     FORCE_COLOR: '0',
