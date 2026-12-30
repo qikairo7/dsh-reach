@@ -1,9 +1,9 @@
 import type { ChildProcess } from 'node:child_process';
-import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { ROOT } from './root.ts';
-import { BUILD_TIMEOUT_MS, buildEnvironment, delay, removeQuietly, runLogged, type ResolvedPnpm } from './shared.ts';
+import { packWithCache } from '../pack-cache.ts';
+import { BUILD_TIMEOUT_MS, delay, type ResolvedPnpm } from './shared.ts';
 
 const URL_LINE = /dsh web:\s*(https?:\/\/\S+)/u;
 const LOOPBACK_URL = /(https?:\/\/127\.0\.0\.1:\d+\S*)/u;
@@ -16,17 +16,13 @@ export type AddressResult =
   | { url?: undefined; exitCode?: undefined; text: string };
 
 export async function buildAndPack(pnpm: ResolvedPnpm, logDir: string, packDir: string): Promise<PackResult> {
-  await removeQuietly(packDir);
   await mkdir(packDir, { recursive: true });
-  const pack = await runLogged(pnpm.command, [...pnpm.prefix, 'pack', '--pack-destination', packDir], {
-    cwd: ROOT,
-    env: buildEnvironment(),
-    logPath: join(logDir, 'pack.log'),
-    timeoutMs: BUILD_TIMEOUT_MS,
-  });
-  const produced = (await readdir(packDir).catch(() => [])).filter((name) => name.endsWith('.tgz'));
-  if (pack.code !== 0 || produced.length === 0) return { failure: 'pnpm pack 没产出安装包', logPath: pack.logPath };
-  return { tarball: join(packDir, produced[0]), buildMs: pack.ms, packName: produced[0] };
+  try {
+    const packed = await packWithCache({ pnpm, logDir, packDir, timeoutMs: BUILD_TIMEOUT_MS });
+    return { tarball: packed.tarball, buildMs: packed.buildMs, packName: packed.packName };
+  } catch (error) {
+    return { failure: error instanceof Error ? error.message : String(error), logPath: join(logDir, 'pack.log') };
+  }
 }
 
 export async function waitForAddress(logPath: string, child: ChildProcess, timeoutMs: number): Promise<AddressResult> {

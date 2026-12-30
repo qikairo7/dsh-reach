@@ -20,9 +20,52 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  host-compatibility:
+  compatibility-plan:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      head: ${{ steps.plan.outputs.head }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - name: Verify the exact revision and plan host versions
+        id: plan
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$EXPECTED_SHA" = "$EVENT_SHA"
+          node scripts/compatibility-matrix.ts plan --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --sha "$EXPECTED_SHA"
+          cat "$RUNNER_TEMP/compatibility-plan.json" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/compatibility-plan.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Record verification scope
+        if: always()
+        env:
+          CHECK_RESULTS: plan=${{steps.plan.outcome}}
+        run: node scripts/verification.ts report
+
+  compatibility-runs:
+    name: compatibility-runs (${{ matrix.version }})
+    needs: compatibility-plan
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.compatibility-plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -33,17 +76,20 @@ jobs:
         id: revision
         shell: bash
         env:
-          EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          EXPECTED_SHA: ${{ needs.compatibility-plan.outputs.head }}
           EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          MATRIX_SHA: ${{ matrix.sha }}
         run: |
           set -euo pipefail
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$EXPECTED_SHA" = "$EVENT_SHA"
+          test "$EXPECTED_SHA" = "$MATRIX_SHA"
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
           version: 12.31.0
           runtime: node@24.24.0
+          cache: false
           install: false
       - name: Install dependencies
         id: install
@@ -67,37 +113,53 @@ jobs:
         env:
           CI: 'true'
           GITHUB_EVENT_NAME: ${{ github.event_name }}
+          EXPECTED_SHA: ${{ needs.compatibility-plan.outputs.head }}
+          MATRIX_SHA: ${{ matrix.sha }}
+          MATRIX_VERSION: ${{ matrix.version }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          temp=$(cygpath -u "$RUNNER_TEMP")
-          node scripts/check-compatibility.ts --matrix > "$temp/dsh-hosts.json"
-          node -e '
-            const fs = require("node:fs");
-            const versions = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            if (
-              !Array.isArray(versions) ||
-              versions.length === 0 ||
-              versions.some((version) => typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))
-            ) {
-              process.exit(1);
-            }
-            process.stdout.write(versions.join("\n") + "\n");
-          ' "$temp/dsh-hosts.json" > "$temp/dsh-hosts.txt"
-          while IFS= read -r version <&3; do
-            [ -n "$version" ] || continue
-            prefix="$temp/dsh-$version"
-            mkdir -p "$prefix"
-            npm install --prefer-online --global --prefix "$prefix" --no-audit --no-fund "@deepseek-ai/dsh@$version"
-            export PATH="$prefix:$PATH"
-            hash -r
-            actual=$(dsh --version | tr -d '\r')
-            printf 'Expected DSH %s, got %s\n' "$version" "$actual"
-            test "$actual" = "$version"
-            node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts tests/web-tools.e2e.ts tests/web-preset.e2e.ts
-            DSH_E2E_PRESET=ptc node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts tests/web-preset.e2e.ts
-            printf '### %s · DSH `%s`\n\n- `dsh --version`: `%s`\n- `standard`: settings, web tools and multi-call session passed\n- `ptc`: settings and run_code multi-call session passed\n\n' \
-              "$RUNNER_OS" "$version" "$actual" >> "$GITHUB_STEP_SUMMARY"
-          done 3< "$temp/dsh-hosts.txt"
+          prefix="$RUNNER_TEMP/dsh-$MATRIX_VERSION"
+          report_dir=".e2e/compatibility-report"
+          mkdir -p "$prefix" "$report_dir"
+          npm install --prefer-online --global --prefix "$prefix" --no-audit --no-fund "@deepseek-ai/dsh@$MATRIX_VERSION"
+          export PATH="$prefix:$PATH"
+          hash -r
+          actual=$(dsh --version | tr -d '\r')
+          printf 'Expected DSH %s, got %s\n' "$MATRIX_VERSION" "$actual"
+          test "$actual" = "$MATRIX_VERSION"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$EXPECTED_SHA" = "$MATRIX_SHA"
+          standard_status=0
+          node scripts/e2e-run.ts --target desktop --fast --workers 1 --reporter json --output "$report_dir/standard" tests/settings.e2e.ts tests/web-tools.e2e.ts tests/web-preset.e2e.ts || standard_status=$?
+          ptc_status=0
+          DSH_E2E_PRESET=ptc node scripts/e2e-run.ts --target desktop --fast --workers 1 --reporter json --output "$report_dir/ptc" tests/settings.e2e.ts tests/web-preset.e2e.ts || ptc_status=$?
+          record_status=0
+          node scripts/compatibility-matrix.ts record \
+            --repository "$REPOSITORY" \
+            --run-id "$RUN_ID" \
+            --attempt "$RUN_ATTEMPT" \
+            --sha "$EXPECTED_SHA" \
+            --version "$MATRIX_VERSION" \
+            --job-name "${GITHUB_JOB} ($MATRIX_VERSION)" \
+            --standard "$report_dir/standard" \
+            --ptc "$report_dir/ptc" || record_status=$?
+          if [ -f "$RUNNER_TEMP/compatibility-result.json" ]; then
+            cat "$RUNNER_TEMP/compatibility-result.json" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          test "$record_status" = 0
+          test "$standard_status" = 0
+          test "$ptc_status" = 0
+      - name: Upload version result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: compatibility-result-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.sha }}-${{ matrix.version }}
+          path: ${{ runner.temp }}/compatibility-result.json
+          if-no-files-found: error
+          retention-days: 3
       - name: Record verification scope
         if: always()
         env:
@@ -106,5 +168,99 @@ jobs:
             revision=${{steps.revision.outcome}}
             install=${{steps.install.outcome}}
             browser=${{steps.browser.outcome}}
+            compatibility=${{steps.compatibility.outcome}}
+        run: node scripts/verification.ts report
+
+  host-compatibility:
+    if: always()
+    needs: [compatibility-plan, compatibility-runs]
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact revision
+        id: revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PLAN_SHA: ${{ needs.compatibility-plan.outputs.head }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$EXPECTED_SHA" = "$EVENT_SHA"
+          test "$EXPECTED_SHA" = "$PLAN_SHA"
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - name: Download matrix version results
+        if: always()
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
+        with:
+          pattern: compatibility-result-${{ github.run_id }}-${{ github.run_attempt }}-${{ needs.compatibility-plan.outputs.head }}-*
+          path: ${{ runner.temp }}/compatibility-results
+          merge-multiple: false
+      - name: Verify collected version results
+        id: results
+        if: always()
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ needs.compatibility-plan.outputs.head }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PLAN_RESULT: ${{ needs.compatibility-plan.result }}
+          MATRIX_RESULT: ${{ needs.compatibility-runs.result }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/compatibility-report"
+          node scripts/compatibility-matrix.ts summarize \
+            --repository "$REPOSITORY" \
+            --run-id "$RUN_ID" \
+            --attempt "$RUN_ATTEMPT" \
+            --sha "$EXPECTED_SHA" \
+            --results "$RUNNER_TEMP/compatibility-results" \
+            --plan-result "$PLAN_RESULT" \
+            --matrix-result "$MATRIX_RESULT" \
+            --output "$RUNNER_TEMP/compatibility-report/summary.json"
+      - name: Verify tools and settings across the host compatibility matrix
+        id: compatibility
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ needs.compatibility-plan.outputs.head }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          node scripts/compatibility-matrix.ts report \
+            --repository "$REPOSITORY" \
+            --run-id "$RUN_ID" \
+            --attempt "$RUN_ATTEMPT" \
+            --sha "$EXPECTED_SHA" \
+            --summary "$RUNNER_TEMP/compatibility-report/summary.json" \
+            --report-dir "$RUNNER_TEMP/compatibility-report"
+      - name: Upload compatibility summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: compatibility-summary-${{ github.run_id }}-${{ github.run_attempt }}-${{ needs.compatibility-plan.outputs.head }}
+          path: ${{ runner.temp }}/compatibility-report/
+          if-no-files-found: error
+          retention-days: 3
+      - name: Record verification scope
+        if: always()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CHECK_RESULTS: >-
+            revision=${{steps.revision.outcome}}
+            results=${{steps.results.outcome}}
             compatibility=${{steps.compatibility.outcome}}
         run: node scripts/verification.ts report

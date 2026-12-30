@@ -1,11 +1,12 @@
 import { expect } from 'e2e';
-import { dshTest, openDshSettings, saveSettings, setSwitch } from './support/dsh.ts';
+import { dshTest, openDshSettings, reopenDshSettings, saveSettings, setSwitch } from './support/dsh.ts';
 
 dshTest('X 登录态与公开阅读可独立保存并在刷新后读回', { platforms: ['web'], tags: ['smoke'] }, async ({ app, browser, dsh, screen }) => {
   const session = /^使用 X 登录态$/u;
   const embed = /^通过 FxEmbed 读取 X 公开帖子$/u;
+  await openDshSettings(app, screen, dsh);
   const panel = async () => {
-    await openDshSettings(app, screen, dsh);
+    await reopenDshSettings(screen);
     await screen.getByRole('button', { name: '搜索与抓取策略' }).click();
     await screen.getByRole('tab', { name: '搜索选项' }).click();
   };

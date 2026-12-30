@@ -24,8 +24,10 @@ const runner = `
   } else {
     const path=args[args.indexOf('--output')+1];
     mkdirSync(path,{recursive:true});
-    writeFileSync('selection.json',JSON.stringify(args));
-    writeFileSync(path+'/report.json',JSON.stringify({ run: { results:(process.env.DROP_RESULT==='1'?pairs.slice(1):pairs).map(pair=>({...pair,selected:true,status:'passed'})), summary: {selected:pairs.length, passed:pairs.length} } }));
+    mkdirSync('.e2e',{recursive:true});
+    writeFileSync('.e2e/selection.json',JSON.stringify(args));
+    const now=new Date().toISOString();
+    writeFileSync(path+'/report.json',JSON.stringify({ run: { id:crypto.randomUUID(), startedAt:now, finishedAt:now, results:(process.env.DROP_RESULT==='1'?pairs.slice(1):pairs).map(pair=>({...pair,selected:true,status:'passed'})), summary: {selected:pairs.length, passed:pairs.length} } }));
   }
 `;
 
@@ -71,7 +73,7 @@ function selection(
       },
     );
     if (result.error) throw result.error;
-    const path = join(cwd, 'selection.json');
+    const path = join(cwd, '.e2e/selection.json');
     const args: string[] = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : [];
     return { pairs, args, status: result.status, error: result.stderr };
   } finally {

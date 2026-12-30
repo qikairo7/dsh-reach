@@ -5,8 +5,44 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateText, jsonSchema, stepCountIs, tool } from 'ai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import {
+  estimatedCost,
+  evaluationMetadata,
+  pricingMetadata,
+  sanitizeJsonReport,
+  sanitizeReportText,
+  sumStepTokenUsage,
+  sumTokenUsage,
+  unknownTokenUsage,
+  type EvaluationTokenUsage,
+} from '../config/evaluation-metadata.ts';
 
 const REQUEST_TIMEOUT_MS = 60_000;
+const ALLOWED_OFFLINE_SCENARIOS = new Set(['search-safe-followup']);
+
+function isLoopbackEndpoint(value: string): boolean {
+  try {
+    const host = new URL(value).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
+function parseOfflineScenario(args: readonly string[]): string | undefined {
+  let selected: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (argument !== '--offline-scenario') throw new Error('unknown argument');
+    if (selected !== undefined) throw new Error('duplicate --offline-scenario argument');
+    const value = args[index + 1];
+    if (value === undefined || value.startsWith('-')) throw new Error('--offline-scenario requires a value');
+    if (!ALLOWED_OFFLINE_SCENARIOS.has(value)) throw new Error('unsupported offline scenario');
+    selected = value;
+    index += 1;
+  }
+  return selected;
+}
 
 export interface Scenario {
   readonly id: string;
@@ -31,6 +67,7 @@ interface ScenarioResult {
   readonly answerOk: boolean;
   readonly durationMs: number;
   readonly detail: string;
+  readonly modelUsage?: EvaluationTokenUsage;
 }
 
 function hasUsefulAnswer(answer: string): boolean {
@@ -129,11 +166,7 @@ export const SCENARIOS: readonly Scenario[] = [
 ];
 
 export function redactSecrets(text: string, secrets: readonly string[]): string {
-  let out = text.replace(/https?:\/\/[^\s"')]+/gu, '<endpoint>');
-  for (const secret of secrets) {
-    if (secret.length > 0) out = out.split(secret).join('<redacted>');
-  }
-  return out;
+  return sanitizeReportText(text.replace(/https?:\/\/[^\s"')]+/gu, '<endpoint>'), process.cwd(), secrets);
 }
 
 function parsedUrl(value: unknown): URL | undefined {
@@ -247,6 +280,7 @@ async function runScenario(
 ): Promise<ScenarioResult> {
   const calls: ToolCallRecord[] = [];
   const startedAt = Date.now();
+  let modelUsage = unknownTokenUsage();
   try {
     const result = await generateText({
       model,
@@ -260,6 +294,7 @@ async function runScenario(
       temperature: 0,
       abortSignal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
+    modelUsage = sumStepTokenUsage(result.steps.map((step) => step.usage));
     const names = calls.map((c) => c.toolName);
     const setOk = toolSetOk(scenario.expectedTools, calls);
     const argsOk = setOk && scenario.checkArgs(calls);
@@ -273,6 +308,7 @@ async function runScenario(
       answerOk,
       durationMs: Date.now() - startedAt,
       detail: argsOk && answerOk ? 'ok' : `toolSetOk=${setOk} argsOk=${argsOk} answerOk=${answerOk}`,
+      modelUsage,
     };
   } catch (error) {
     const detail = redactSecrets(error instanceof Error ? error.message : String(error), secrets);
@@ -291,20 +327,43 @@ async function runScenario(
 }
 
 async function main(): Promise<void> {
-  const apiKey = process.env.EVAL_LLM_API_KEY?.trim() ?? '';
-  const baseURL = process.env.EVAL_LLM_BASE_URL?.trim() ?? '';
-  const modelId = process.env.EVAL_LLM_MODEL?.trim() ?? '';
-  if (apiKey === '' || baseURL === '' || modelId === '') {
-    console.error('eval-llm: EVAL_LLM_API_KEY, EVAL_LLM_BASE_URL and EVAL_LLM_MODEL must all be set');
+  let offlineScenario: string | undefined;
+  try {
+    offlineScenario = parseOfflineScenario(process.argv.slice(2));
+  } catch (error) {
+    console.error(`eval-llm: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+    return;
+  }
+  let configuration: ReturnType<typeof evaluationMetadata>;
+  let apiKey: string;
+  let baseURL: string;
+  let modelId: string;
+  try {
+    apiKey = process.env.EVAL_LLM_API_KEY?.trim() ?? '';
+    baseURL = process.env.EVAL_LLM_BASE_URL?.trim() ?? '';
+    modelId = process.env.EVAL_LLM_MODEL?.trim() ?? '';
+    if (apiKey === '' || baseURL === '' || modelId === '') {
+      console.error('eval-llm: EVAL_LLM_API_KEY, EVAL_LLM_BASE_URL and EVAL_LLM_MODEL must all be set');
+      process.exitCode = 1;
+      return;
+    }
+    if (offlineScenario !== undefined && !isLoopbackEndpoint(baseURL)) {
+      throw new Error('offline scenario requires a loopback endpoint');
+    }
+    configuration = evaluationMetadata({ modelId });
+  } catch (error) {
+    console.error(`eval-llm: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
     return;
   }
 
   const provider = createOpenAICompatible({ name: 'configured-evaluation-endpoint', baseURL, apiKey });
   const model = provider.chatModel(modelId);
-  const secrets = [apiKey, baseURL, modelId];
+  const secrets = [apiKey, baseURL];
   const results: ScenarioResult[] = [];
-  for (const scenario of SCENARIOS) {
+  const scenarios = offlineScenario ? SCENARIOS.filter((scenario) => scenario.id === offlineScenario) : SCENARIOS;
+  for (const scenario of scenarios) {
     const r = await runScenario(model, scenario, secrets);
     results.push(r);
     console.log(`${r.passed ? 'PASS' : 'FAIL'} ${r.id} (${r.durationMs}ms) tools=[${r.toolsCalled.join(',')}] ${r.detail}`);
@@ -314,8 +373,23 @@ async function main(): Promise<void> {
   const total = results.length;
   const passRate = passedCount / total;
   const minPassRate = 0.75;
+  const metadata = configuration.finish();
+  const usage = sumTokenUsage(results.map((result) => result.modelUsage ?? unknownTokenUsage()));
+  const cost = estimatedCost(usage, configuration.pricing);
+  const selected = scenarios.map((scenario) => scenario.id);
   const summary = {
+    metadata,
     modelLabel: 'configured evaluation model',
+    scenarioSet: {
+      selected: selected.length,
+      passed: passedCount,
+      ids: selected,
+    },
+    pricing: pricingMetadata(configuration.pricing),
+    usage: {
+      tokens: usage,
+      cost,
+    },
     total,
     passed: passedCount,
     passRate: Number(passRate.toFixed(4)),
@@ -325,12 +399,25 @@ async function main(): Promise<void> {
 
   const reportDir = join(process.cwd(), '.e2e', 'eval');
   mkdirSync(reportDir, { recursive: true });
-  writeFileSync(join(reportDir, 'report.json'), JSON.stringify(summary, null, 2) + '\n', 'utf8');
+  const reportJson = JSON.stringify(summary, null, 2) + '\n';
+  writeFileSync(join(reportDir, 'report.json'), sanitizeJsonReport(reportJson, process.cwd(), secrets), 'utf8');
 
   const lines = [
     '## 云端模型联网工具评测报告',
     '',
-    '- 模型来源：configured evaluation model（具体模型名与网关地址已按要求隐去）',
+    `- 报告 schema：\`${metadata.schema}\``,
+    `- 运行 ID：\`${metadata.runId}\``,
+    `- 模型技术标识：\`${metadata.modelId}\``,
+    `- 端点别名：\`${metadata.endpointAlias}\``,
+    `- 开始时间：${metadata.startedAt}`,
+    `- 完成时间：${metadata.finishedAt}`,
+    `- Git revision：${metadata.git.revision ?? '未知'}`,
+    `- Git dirty：${metadata.git.dirty === null ? '未知' : metadata.git.dirty ? '是' : '否'}`,
+    `- 场景集：已选 ${selected.length} 个，${passedCount} 个通过`,
+    `- 价格版本：${summary.pricing.version ?? '未知'}；币种：${summary.pricing.currency ?? '未知'}`,
+    `- 输入单价：${summary.pricing.inputPerMillion ?? '未知'} / 百万 token；输出单价：${summary.pricing.outputPerMillion ?? '未知'} / 百万 token`,
+    `- Token 汇总：输入 ${usage.inputTokens ?? '未知'}，输出 ${usage.outputTokens ?? '未知'}，合计 ${usage.totalTokens ?? '未知'}`,
+    `- 估算费用：${[cost.total ?? '未知', cost.currency].filter((value) => value !== null).join(' ')}`,
     `- 场景通过率：${passedCount}/${total}（${(passRate * 100).toFixed(1)}%），放行线 ${(minPassRate * 100).toFixed(0)}%`,
     '',
     '| 场景 | 结果 | 调用工具 | 参数合规 | 回复含工具事实 | 耗时 (ms) | 说明 |',
@@ -343,7 +430,7 @@ async function main(): Promise<void> {
     '说明：工具返回的是本地固定模拟正文（不含外部网络抓取），联网场景要求回复包含工具事实 BlueRiver；纯数学场景校验答案 323；同时检查真实 DSH `web_search` / `web_fetch` schema 下的工具选择与参数生成。',
     '',
   ];
-  writeFileSync(join(reportDir, 'report.md'), lines.join('\n'), 'utf8');
+  writeFileSync(join(reportDir, 'report.md'), sanitizeReportText(lines.join('\n'), process.cwd(), secrets), 'utf8');
   console.log(`eval-llm: ${passedCount}/${total} passed (threshold ${minPassRate})`);
   if (passRate < minPassRate) process.exitCode = 1;
 }

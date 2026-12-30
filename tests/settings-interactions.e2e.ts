@@ -1,7 +1,7 @@
 import type { Browser, WebApp } from '@e2e-dev/web';
 import { expect, type Screen } from 'e2e';
 import type { ConfigForm, PluginCtx } from '../src/client/host.ts';
-import { dshTest, openDshSettings, type DshSession } from './support/dsh.ts';
+import { dshTest, openDshSettings, reopenDshSettings, type DshSession } from './support/dsh.ts';
 
 type Session = { app: WebApp; browser: Browser; dsh: DshSession; screen: Screen };
 type Scenario = 'empty' | 'configured' | 'throw' | 'refuse' | 'writeFailure' | 'clearFailure';
@@ -466,7 +466,7 @@ dshTest.describe('设置页渲染与保存', () => {
       await expect(field).toHaveValue('5');
       expect((await activity(browser)).mutations).toEqual([...before.mutations, ['qualityMaxEngines']]);
       await browser.reload();
-      await openDshSettings(app, screen, dsh);
+      await reopenDshSettings(screen);
       await expect(deep).toHaveAttribute('aria-selected', 'true');
       await toggle.click();
       await expect(field).toHaveValue('5');

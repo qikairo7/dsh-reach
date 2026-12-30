@@ -4,6 +4,7 @@ export type ListedPair = {
   titlePath?: string[];
   target?: string;
   disposition?: string;
+  serialId?: string;
 };
 
 const SELECTION_COMMAND_BUDGET = 6_000;

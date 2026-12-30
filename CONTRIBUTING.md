@@ -32,7 +32,7 @@
 
 开发和完整验收使用 [`.node-version`](./.node-version) 指定的 Node.js 版本，与 CI 保持一致。通过 Corepack 使用 [`package.json`](./package.json) 中 `packageManager` 指定的 pnpm 版本。
 
-本地完整验收需要将 [AEL 0.3.0](https://github.com/0xff-ai/ael/releases/tag/v0.3.0) 加入 `PATH`。`pnpm check` 首先运行 `pnpm check:ael`。如果已有验证器的签名发生变化，请先核对 [绑定清单](./.ael/ael.pins)。新增场景优先写入独立的 E2E 文件。
+本地完整验收需要将 [AEL 0.3.0](https://github.com/0xff-ai/ael/releases/tag/v0.3.0) 加入 `PATH`。`pnpm check` 包含 `pnpm check:ael`。如果已有验证器的签名发生变化，请先核对 [绑定清单](./.ael/ael.pins)。新增场景优先写入独立的 E2E 文件。
 
 `engines.node` 描述用户运行插件的兼容范围。构建和 E2E 工具对 Node.js 的要求更高。升级工具时，先核对工具的版本要求，再同步检查本地开发版本和 CI。
 
@@ -132,16 +132,26 @@ pnpm archive:forge restore --in tmp/backup/forge.json --out tmp/recovered-forge
 按验证范围选择 target 或命令：
 
 ```bash
-node scripts/e2e-run.ts --target logic --no-coverage-gate <测试文件>
-node scripts/e2e-run.ts --target desktop --no-coverage-gate
+pnpm e2e --target logic --fast <测试文件>
+pnpm e2e --target desktop --fast
 pnpm e2e
 ```
 
-前两条命令只用于局部快速反馈，`--no-coverage-gate` 不代表通过正式验收。完整验收运行 `pnpm e2e`，保持全量与覆盖率门槛开启。target、并行、参数转发与增量筛选逻辑见 [`scripts/e2e-run.ts`](./scripts/e2e-run.ts) 和 [`e2e.config.ts`](./e2e.config.ts)。
+前两条命令只用于局部快速反馈。`--fast` 同时关闭服务端、浏览器覆盖率采集和覆盖率门槛，保留网络 fixture 与意外出网拒绝；`--no-coverage-gate` 只关闭门槛，仍采集覆盖率。两者都不代表通过正式验收。完整验收运行 `pnpm e2e`，保持全量与覆盖率门槛开启。target、并行、参数转发与增量筛选逻辑见 [`scripts/e2e-run.ts`](./scripts/e2e-run.ts) 和 [`e2e.config.ts`](./e2e.config.ts)。
 
 本地提交前先运行 `pnpm check`；逻辑改动同时运行对应 logic E2E，界面或宿主链路改动运行 `pnpm e2e` 中的对应场景。`pnpm check` 包含的子检查以 [`package.json`](./package.json) 的 `scripts` 为准。
 
 修改 Markdown 后运行 `pnpm format:check`，需要格式化单个文件时运行 `pnpm exec prettier --write <文件>`（格式配置见 [`package.json`](./package.json)）。中文正文保持一段一行不硬换行，中文与英文、数字之间留半角空格，引号使用「」。
+
+`pnpm check` 默认以两项并发运行互不共享写入的检查，保留 `compile` 到 `package` 的依赖和全部检查项；可通过 `DSH_VERIFICATION_CONCURRENCY` 在 `1` 到 `16` 范围内调整。Prettier 校验使用基于内容的缓存，缓存只影响耗时，不改变通过条件。`pnpm dev:doctor` 检查 `.node-version` 的精确 Node.js 版本、pnpm 与本地工具，避免与 pnpm 内置 `doctor` 命令冲突。`pnpm check`、`pnpm quick` 和 `pnpm e2e` 自动使用已安装的匹配运行时，不修改全局 PATH；其他命令可用 `pnpm dev:run <命令及参数>` 选择相同运行时。
+
+设置 `DSH_TASK_TELEMETRY=1` 可开启重型任务遥测，记录追加到 `.e2e/task-telemetry.jsonl`。该文件默认关闭且不参与门禁，只保存匿名工作树标识、Git 修订、事件时间、排队时长、执行时长、结果和资源快照，不保存原始路径或凭据。E2E 的 `lock-conflict` 表示工作树锁冲突，本地验证的 `queueMs` 表示从本次验证调度开始到检查启动的等待，`durationMs` 表示检查执行时长；遥测写入失败只告警，不改变验证或锁行为。
+
+完整 E2E 按历史耗时分配桌面分片，服务端逻辑测试使用原生耗时记录调度，logic target 默认使用两个 worker。单个运行以 `.e2e/runner.lock` 保护，同一工作树不能同时运行两次包装脚本。默认在 `.e2e/run/verification.json` 记录运行状态、覆盖率和输入摘要；指定 `--output` 时，目录必须位于当前工作区的 `.e2e` 下，元数据随报告保存。摘要包含实际参与本地配置的 `.env` 和 `.env.e2e.local`，只记录摘要，不复制其内容。输入在运行期间发生变化时结果无效。
+
+新运行启动时，旧的成功证据立即失效。普通取消会停止测试子进程并收尾；若宿主正在启动，则等待有界启动阶段结束后清理。强制结束进程后，运行中标记不能作为通过证据，锁也不会被其他运行自动抢占。重试前应核对锁中 PID、相关实例及产物归属，仅清理已确认失效的本次资源。覆盖率导出、宿主收尾或原生报告合并失败时，整体校验仍失败。
+
+开发打包在同一工作区串行执行，按输入内容复用完整校验的不可变 tarball；格式校验与打包缓存都不改变通过条件。`--fast` 结果不能作为完整覆盖率证据，正式发布仍重新构建并校验候选包。
 
 ##### 三道护栏与红绿证伪
 
@@ -184,7 +194,7 @@ pnpm review:ci <owner/repo> <run-id>
 
 ##### 本地增量筛选与桌面诊断
 
-`pnpm e2e --target logic --changed-since HEAD --no-coverage-gate` 只用于本地快速反馈。默认筛选保留冒烟测试，不调用模型。使用 `pnpm exec e2e list` 核对场景。
+`pnpm e2e --target logic --changed-since HEAD --fast` 只用于本地快速反馈。默认筛选保留冒烟测试，不调用模型。使用 `pnpm exec e2e list` 核对场景。
 
 旧版 Jev 筛选仅在显式设置 `DSH_JEV_REPLAY=1` 并提供凭据时启用，可能产生费用。
 

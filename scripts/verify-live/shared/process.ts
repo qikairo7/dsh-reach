@@ -2,6 +2,8 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { access, readFile, stat, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { basename, dirname, isAbsolute, join } from 'node:path';
+import { abortChild } from '../../process-cancellation.ts';
+import { terminateProcess } from '../../dev-runtime.ts';
 
 import { delay, elapsed, errorCode, errorMessage, tailBuffer } from './text.ts';
 import { TAIL_BYTES, type ResolvedDsh, type ResolvedPnpm, type RunLoggedResult, type RunOptions, type RunResult } from './types.ts';
@@ -93,7 +95,8 @@ export async function resolvePnpm(): Promise<ResolvedPnpm | undefined> {
   return undefined;
 }
 
-export function runCapture(command: string, args: string[], { cwd, env, timeoutMs }: RunOptions): Promise<RunResult> {
+export function runCapture(command: string, args: string[], { cwd, env, timeoutMs, signal }: RunOptions): Promise<RunResult> {
+  signal?.throwIfAborted();
   const started = process.hrtime.bigint();
   return new Promise<RunResult>((settle) => {
     const out = tailBuffer(TAIL_BYTES);
@@ -101,11 +104,18 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
     let timedOut = false;
     let child: ChildProcess;
     try {
-      child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      child = spawn(command, args, {
+        cwd,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        detached: process.platform !== 'win32',
+      });
     } catch (error) {
       settle({ code: -1, out: '', err: errorMessage(error), ms: elapsed(started), timedOut: false });
       return;
     }
+    const detachAbort = abortChild(child, signal);
     const timer = setTimeout(() => {
       timedOut = true;
       if (process.platform === 'win32' && child.pid !== undefined) {
@@ -119,15 +129,17 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
           child.kill('SIGKILL');
         }
       } else {
-        child.kill('SIGKILL');
+        terminateProcess(child, 'SIGKILL');
       }
     }, timeoutMs);
     const done = (code: number) => {
       clearTimeout(timer);
+      detachAbort();
       settle({ code, out: out.text(), err: err.text(), ms: elapsed(started), timedOut });
     };
     if (child.stdout === null || child.stderr === null) {
       clearTimeout(timer);
+      detachAbort();
       settle({ code: -1, out: out.text(), err: `${err.text()}子进程未提供输出流`, ms: elapsed(started), timedOut });
       return;
     }
@@ -135,6 +147,7 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => err.push(chunk));
     child.on('error', (error) => {
       clearTimeout(timer);
+      detachAbort();
       settle({ code: -1, out: out.text(), err: `${err.text()}${errorMessage(error)}`, ms: elapsed(started), timedOut });
     });
     child.on('close', (code) => done(code ?? -1));
@@ -144,9 +157,9 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
 export async function runLogged(
   command: string,
   args: string[],
-  { cwd, env, logPath, timeoutMs }: RunOptions & { logPath: string },
+  { cwd, env, logPath, timeoutMs, signal }: RunOptions & { logPath: string },
 ): Promise<RunLoggedResult> {
-  const result = await runCapture(command, args, { cwd, env, timeoutMs });
+  const result = await runCapture(command, args, { cwd, env, timeoutMs, signal });
   const body = [`$ ${basename(command)} ${args.join(' ')}`, `exit ${result.code}`, '', result.out, result.err].join('\n');
   await writeFile(logPath, `${body.trimEnd()}\n`, 'utf8');
   return { ...result, logPath };

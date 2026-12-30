@@ -73,7 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           read -ra suites <<< "$QA_SUITES"
-          node scripts/e2e-run.ts --target logic --no-coverage-gate --workers 1 "${suites[@]}"
+          node scripts/e2e-run.ts --target logic --fast --workers 1 "${suites[@]}"
       - name: Record verification scope
         if: always()
         env:

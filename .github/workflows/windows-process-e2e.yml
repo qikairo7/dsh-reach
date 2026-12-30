@@ -53,7 +53,7 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: >-
-          node scripts/e2e-run.ts --target logic --no-coverage-gate --workers 1
+          node scripts/e2e-run.ts --target logic --fast --workers 1
           tests/verify-live-process-cleanup.e2e.ts
       - name: Report leaked node processes against baseline
         id: cleanup

@@ -136,6 +136,13 @@ export async function openDsh(app: { open(path?: string): Promise<void> }, scree
 
 export async function openDshSettings(app: { open(path?: string): Promise<void> }, screen: Screen, session: DshSession) {
   await openDsh(app, screen, session);
+  await reopenDshSettings(screen);
+}
+
+export async function reopenDshSettings(screen: Screen) {
+  const save = screen.getByRole('button', { name: /^(保存|Save)$/u }).first();
+  const fast = screen.getByRole('tab', { name: /^(快速|Fast)$/u });
+  if ((await fast.isVisible()) && (await save.isVisible())) return;
   await screen
     .getByRole('button', { name: /^(插件|Plugins)$/u })
     .first()
@@ -162,10 +169,7 @@ export async function openDshSettings(app: { open(path?: string): Promise<void> 
     await legacyOpen.waitFor({ timeout: 5_000 });
     await legacyOpen.click();
   }
-  await screen
-    .getByRole('button', { name: /^(保存|Save)$/u })
-    .first()
-    .waitFor();
+  await save.waitFor();
 }
 
 export async function selectService(screen: Screen, name: 'AnySearch' | 'Keenable') {

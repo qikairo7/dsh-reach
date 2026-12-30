@@ -1,9 +1,12 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { verifyLocal } from './verification-local.ts';
+import { workspaceDigest } from './workspace-state.ts';
 
 const claims = new Map<string, [string, string]>([
-  ['compatibility', ['Windows 两版宿主的设置页和网页工具验收', '仅覆盖指定预设和隔离网络响应']],
+  ['compatibility', ['Windows 配置矩阵内宿主的设置页和网页工具验收', '仅覆盖指定预设和隔离网络响应']],
   ['diagnose', ['核对失败运行的提交、尝试次数和可比错误', '相同错误不能证明根因相同']],
   ['history', ['核验兼容性运行或失败计量来源', '不签发独立审查结论']],
   ['prepare', ['校验公开仓库和审查输入', '仅检查允许的差异与上下文']],
@@ -22,6 +25,7 @@ const claims = new Map<string, [string, string]>([
   ['install', ['按冻结锁文件安装依赖', '不证明离线安装能力']],
   ['browser', ['浏览器和系统库准备', '不代表桌面场景已通过']],
   ['host', ['宿主版本和命令可用性', '不代表工具调用成功']],
+  ['results', ['收集兼容性矩阵各版本的独立结果', '结果完整不等于宿主覆盖其他版本']],
   ['dshver', ['读取宿主版本', '不验证安装产物']],
   ['ael', ['准备 AEL 可执行文件', '不代表契约检查通过']],
   ['notes', ['生成变更记录', '不证明自然语言描述正确']],
@@ -92,8 +96,43 @@ function count(value: unknown) {
 
 function e2eFacts(revision: string, plan: string) {
   if (!['full', 'logic', 'incremental', 'windows'].includes(plan)) throw new Error('Invalid E2E scope');
+  if (!revision || !existsSync('.e2e/run/verification.json')) throw new Error('Missing E2E run verification metadata');
+  const verification = JSON.parse(readFileSync('.e2e/run/verification.json', 'utf8')) as {
+    schema?: unknown;
+    coverage?: unknown;
+    coverageGate?: unknown;
+    id?: unknown;
+    reportId?: unknown;
+    coverageDigest?: unknown;
+    unchanged?: unknown;
+    exitCode?: unknown;
+    inputAfter?: unknown;
+    inputDigest?: unknown;
+  };
+  const requiresCoverage = plan === 'full' || plan === 'incremental';
+  if (
+    verification.schema !== 'dsh-e2e-run-v1' ||
+    typeof verification.coverage !== 'boolean' ||
+    (requiresCoverage && !verification.coverage) ||
+    (plan === 'full' && verification.coverageGate !== true) ||
+    typeof verification.id !== 'string' ||
+    verification.id.length === 0 ||
+    verification.unchanged !== true ||
+    verification.exitCode !== 0 ||
+    verification.inputDigest !== verification.inputAfter ||
+    verification.inputAfter !== workspaceDigest()
+  )
+    throw new Error('E2E evidence is fast, interrupted, or stale for this worktree');
   const { run } = JSON.parse(readFileSync('.e2e/run/report.json', 'utf8'));
   if (run.vcs?.commit !== revision || run.status !== 'passed' || !Array.isArray(run.results)) throw new Error('Unverified E2E report');
+  if (typeof run.id !== 'string' || run.id.length === 0 || verification.reportId !== run.id)
+    throw new Error('E2E verification metadata belongs to another report');
+  if (verification.coverage) {
+    const summaryBytes = readFileSync('.e2e/coverage/summary.json');
+    const digest = createHash('sha256').update(summaryBytes).digest('hex');
+    if (typeof verification.coverageDigest !== 'string' || verification.coverageDigest !== digest)
+      throw new Error('E2E coverage summary belongs to another run');
+  } else if (verification.coverageDigest !== undefined) throw new Error('Unexpected coverage summary binding');
   const tests: string[] = [];
   let selected = 0;
   for (const row of run.results) {
@@ -239,36 +278,8 @@ async function audit() {
   }
 }
 
-function local(commands: string[]) {
-  const revision = head();
-  const dirty = () => execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8', timeout: 15000 }).length > 0;
-  const startedDirty = dirty();
-  const checks = [];
-  const pnpm = process.env.npm_execpath;
-  if (!pnpm || !commands.length) throw new Error('Run through pnpm');
-  for (const pair of commands) {
-    const [id, script] = pair.split('=');
-    if (!claims.has(id) || !/^[-a-z:]+$/u.test(script)) throw new Error('Unknown local check');
-    let outcome = 'skipped';
-    if (!process.exitCode) {
-      const result = /\.[cm]?js$/u.test(pnpm)
-        ? spawnSync(process.execPath, [pnpm, 'run', script], { stdio: 'inherit', windowsHide: true })
-        : spawnSync(pnpm, ['run', script], { stdio: 'inherit', windowsHide: true });
-      outcome = result.status === 0 ? 'success' : 'failure';
-      if (result.status !== 0) process.exitCode = result.status ?? 1;
-    }
-    checks.push({ ...check(id, outcome), script });
-  }
-  const changed = head() !== revision;
-  console.log(
-    'verification-local-v1 ' +
-      JSON.stringify({ version: 1, verifierSha: revision, subjectSha: revision, dirty: startedDirty || dirty(), changed, checks }),
-  );
-  if (changed) throw new Error('Revision changed during verification');
-}
-
 const [mode, ...commands] = process.argv.slice(2);
 if (mode === 'report') emit();
 else if (mode === 'audit') await audit();
-else if (mode === 'local') local(commands);
+else if (mode === 'local') await verifyLocal(commands, check);
 else throw new Error('Expected audit, report or local');

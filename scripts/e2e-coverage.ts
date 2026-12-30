@@ -1,6 +1,7 @@
 import { collectCoverageSummary, coverageThresholdProblems, writeCoverageReports } from './check-coverage.ts';
 
 export function coverageChildEnv(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (baseEnv.DSH_E2E_COVERAGE === '0') return { ...baseEnv };
   const hookUrl = new URL('./client-coverage-hook.ts', import.meta.url).href;
   const existing = baseEnv.NODE_OPTIONS?.trim();
   return {
