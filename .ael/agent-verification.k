@@ -22,7 +22,7 @@ impl.Bind(ref.component("agent_verification")) {
 
 ael.Invariant("model_verification_is_complete") {
     title = "Model checks preserve positive and negative evidence"
-    statement = "Every TLA-ts model is registered once. Each worker checks its models sequentially and must exit successfully with the complete set of results. Baselines must finish with no queued states and meet their state bounds. Faults must change the input and produce a trace for the intended invariant. Parallel execution cannot bypass these checks."
+    statement = "Every TLA-ts model is registered once. Each worker checks its models sequentially and must exit successfully with the complete set of results. Baselines must finish with no queued states and meet their state bounds. Faults must change the input and produce a trace for the intended invariant. A worker error or per-model timeout fails the affected check and restarts the remaining models. Parallel execution cannot bypass these checks."
     category = "safety"
     scope = [ref.component("repository_scripts")]
 }
@@ -34,7 +34,7 @@ impl.Bind(ref.invariant("model_verification_is_complete")) {
         impl.file("scripts/tla/partitions.tla.ts", purpose = "Models partition ownership, run identity, completeness and coverage union.")
         impl.file("scripts/check-partitions.ts", purpose = "Preserves state counts and requires seven counterexamples for partition and coverage faults.")
         impl.file("tests/quality-checks.e2e.ts", purpose = "Observes real worker scheduling and rejects incomplete worker evidence at the public command.")
-        impl.file("tests/tla.e2e.ts", purpose = "Checks the CLI inventory, counterexample counts, serial and parallel parity, failed injection and an unsafe policy through isolated files.")
+        impl.file("tests/tla.e2e.ts", purpose = "Checks the CLI inventory, counterexample counts, serial and parallel parity, recovery after timeout and crash, failed injection and an unsafe policy through isolated files.")
     ]
     unverified = [
         impl.Gap { reason = "The bounded models do not prove completeness of the production state space. Resource contention across worker threads depends on host scheduling." }

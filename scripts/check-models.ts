@@ -23,7 +23,9 @@ async function collect(models: readonly Model[], results: ModelResult[]) {
     failure ??= reason;
     void worker.terminate();
   }
-  const timer = setTimeout(() => abort('Model timed out after 300 seconds'), 300_000);
+  const timer = setTimeout(() => {
+    abort(results.length === models.length ? 'Worker did not exit after reporting all models' : 'Model timed out after 300 seconds');
+  }, 300_000);
   worker.on('message', (result: ModelResult) => {
     if (failure) return;
     const model = models[results.length];

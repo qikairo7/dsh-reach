@@ -66,7 +66,7 @@ test.describe('并行工程检查', { platforms: ['node'], tags: ['smoke'] }, ()
     }
   });
 
-  test('真实模型命令按可用资源调度，Worker 中途退出或回执不全时继续验证其余模型', () => {
+  test('缺失全部策略文件时，按资源限制调度并记录每个模型的失败，拒绝不完整回执', () => {
     const work = mkdtempSync(join(tmpdir(), 'dsh-check-models-'));
     try {
       cpSync(join(root, 'scripts/tla'), join(work, 'scripts/tla'), { recursive: true });

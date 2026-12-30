@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { expect, test } from 'e2e';
 
 const root = resolve(import.meta.dirname, '..');
@@ -80,6 +81,45 @@ test.describe('TLA-ts 门禁', { platforms: ['node'], tags: ['tla', 'smoke'] }, 
       });
     });
   }
+
+  test('首组超时且另一组异常退出时，仅两项失败，其余八项完成真实策略验证', () => {
+    inTempDir('dsh-tla-recovery-', (work) => {
+      copyModels(work);
+      const preload = join(work, 'recovery.mjs');
+      writeFileSync(
+        preload,
+        `import os from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
+import { isMainThread, workerData } from 'node:worker_threads';
+if (isMainThread) {
+  os.availableParallelism = () => 4;
+  process.availableMemory = () => 4 * 1024 ** 3;
+  syncBuiltinESMExports();
+  const schedule = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, duration, ...args) => {
+    if (duration !== 300_000) return schedule(callback, duration, ...args);
+    globalThis.setTimeout = schedule;
+    return schedule(callback, 0, ...args);
+  };
+} else if (workerData[0] === 'scripts/tla/turn.tla.ts') {
+  process.exit(7);
+}`,
+      );
+      const run = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, modelsCli], {
+        cwd: work,
+        encoding: 'utf8',
+        timeout: 120_000,
+        windowsHide: true,
+        env: { ...process.env, DSH_VERIFICATION_CONCURRENCY: '2' },
+      });
+      expect(run.status, run.stdout + run.stderr).toBe(1);
+      expect(run.stderr).toBe('');
+      expect(run.stdout.trim().split('\n')).toHaveLength(1);
+      expect(run.stdout).toContain('TLA-ts FAIL failed=2/10 ');
+      expect(run.stdout).toContain('scripts/tla/attempts.tla.ts: Model timed out after 300 seconds');
+      expect(run.stdout).toContain('scripts/tla/turn.tla.ts: Worker failed with exit 7');
+    });
+  });
 
   test('新增未登记或缺失的模型文件都不能通过总入口', () => {
     inTempDir('dsh-tla-inventory-', (work) => {
