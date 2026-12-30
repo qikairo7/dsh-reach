@@ -113,6 +113,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').devDependencies['@deepseek-ai/dsh-web']")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Cache DSH CLI
         if: steps.plan.outputs.needs_desktop == 'true'
@@ -124,14 +125,19 @@ jobs:
         id: host
         if: steps.plan.outputs.needs_desktop == 'true'
         shell: bash
+        env:
+          DSH_VERSION: ${{ steps.dshver.outputs.version }}
         run: |
           set -euo pipefail
-          version="${{ steps.dshver.outputs.version }}"
+          version="$DSH_VERSION"
           mkdir -p "$HOME/.cache/dsh-cli"
           if [ -x "$HOME/.cache/dsh-cli/dsh" ] && [ "$(PATH="$HOME/.cache/dsh-cli:$PATH" "$HOME/.cache/dsh-cli/dsh" --version)" = "$version" ]; then
             echo "DSH $version restored from cache"
           else
-            npm install -g --prefix "$HOME/.cache/dsh-cli" --no-audit --no-fund "@deepseek-ai/dsh@$version"
+            test "$(node -p process.versions.node | tr -d '\r')" = "$(tr -d '\r\n' < .node-version)"
+            npm_cli="$(dirname "$(type -P npm)")/node_modules/npm/bin/npm-cli.js"
+            test -f "$npm_cli"
+            node "$npm_cli" install -g --prefix "$HOME/.cache/dsh-cli" --no-audit --no-fund "@deepseek-ai/dsh@$version"
           fi
           cygpath -w "$HOME/.cache/dsh-cli" >> "$GITHUB_PATH"
           export PATH="$HOME/.cache/dsh-cli:$PATH"
