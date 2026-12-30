@@ -72,6 +72,15 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
       writeFileSync(manifest, JSON.stringify({ ...JSON.parse(saved), digest: 'stale' }));
       rejected('Stale E2E partition');
       writeFileSync(manifest, saved);
+      const coverage = join(second, 'coverage-part.json');
+      const original = readFileSync(coverage, 'utf8');
+      writeFileSync(coverage, readFileSync(join(first, 'coverage-part.json')));
+      rejected('Mismatched coverage snapshot');
+      for (const change of [{ head: '0'.repeat(40) }, { digest: '0'.repeat(64) }, { number: undefined }]) {
+        writeFileSync(coverage, JSON.stringify({ ...JSON.parse(original), ...change }));
+        rejected('Mismatched coverage snapshot');
+      }
+      writeFileSync(coverage, original);
       const report = join(second, 'run/report.json');
       const valid = readFileSync(report, 'utf8');
       writeFileSync(report, readFileSync(join(first, 'run/report.json')));

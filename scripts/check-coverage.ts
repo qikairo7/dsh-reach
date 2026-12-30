@@ -16,7 +16,7 @@ import {
 } from './coverage-source.ts';
 import type { ArtifactSource, CoverageScope, FileSummary, MetricSummary } from './coverage-source.ts';
 import { compareThresholds } from './coverage-ratchet.ts';
-import { mergedHit } from './e2e-ci-policy.ts';
+import { acceptsCoverage, mergedHit } from './e2e-ci-policy.ts';
 
 export type { FileSummary, MetricSummary } from './coverage-source.ts';
 
@@ -159,11 +159,13 @@ function combineSummary(files: Record<string, FileSummary>): FileSummary {
   };
 }
 
+export type CoverageSnapshot = { path: string; head: string; digest: string; number: number };
+
 export async function collectCoverageSummary(
   root: string,
   coverageDir: string,
   extraDirs: readonly string[] = [],
-  snapshot?: string,
+  snapshot?: CoverageSnapshot,
 ): Promise<CoverageResult> {
   const acc = new Map<string, Acc>();
   const dirs = [coverageDir, ...extraDirs];
@@ -197,7 +199,8 @@ export async function collectCoverageSummary(
       branches: [...hits.brHits],
       tsBranches: [...hits.tsBranchKeys],
     }));
-    writeFileSync(snapshot, JSON.stringify({ filesFound, sources }));
+    const { path, head, digest, number } = snapshot;
+    writeFileSync(path, JSON.stringify({ head, digest, number, filesFound, sources }));
   }
   return summarizeCoverage(root, acc, filesFound);
 }
@@ -211,14 +214,16 @@ function mergeHits<K extends number | string>(target: Map<K, number>, entries: u
   }
 }
 
-export function mergeCoverageSnapshots(root: string, snapshots: readonly string[]): CoverageResult {
+export function mergeCoverageSnapshots(root: string, snapshots: readonly CoverageSnapshot[]): CoverageResult {
   const allowed = new Set(Object.values(discoverScopeFiles(root)).flat());
   const acc = new Map<string, Acc>();
   const line = (key: unknown): key is number => typeof key === 'number' && Number.isSafeInteger(key) && key > 0;
   const symbol = (key: unknown): key is string => typeof key === 'string' && key.length > 0;
   let filesFound = 0;
   for (const snapshot of snapshots) {
-    const part = JSON.parse(readFileSync(snapshot, 'utf8'));
+    const part = JSON.parse(readFileSync(snapshot.path, 'utf8'));
+    if (!acceptsCoverage(part.head === snapshot.head, part.digest === snapshot.digest, part.number === snapshot.number))
+      throw new Error('Mismatched coverage snapshot');
     if (!line(part.filesFound) || !Array.isArray(part.sources)) throw new Error('Invalid coverage snapshot');
     filesFound += part.filesFound;
     for (const row of part.sources) {

@@ -12,12 +12,15 @@ export async function verifyPartitions() {
     ['sameAttempt', code.replace('current && assigned', 'assigned')],
     ['ownPartition', code.replace('assigned && complete', 'complete')],
     ['completeEvidence', code.replace(' && complete', '')],
+    ['matchingCoverage', code.replace('revision && plan', 'plan')],
+    ['matchingCoverage', code.replace('plan && position', 'position')],
+    ['matchingCoverage', code.replace(' && position', '')],
     ['coverageUnion', code.replace('incoming > previous ? incoming : previous', 'incoming')],
   ] as const) {
     const spec = await compile({ fileName, source, files: new Map([[policy, implementation]]) });
     assert.ok('notes' in spec && 'exportCounts' in spec);
     assert.deepEqual(spec.notes, []);
-    assert.deepEqual(spec.exportCounts, { called: 5, functions: 5, partlyCalled: 0, calledOnLiterals: 0, partlyChecked: 0 });
+    assert.deepEqual(spec.exportCounts, { called: 6, functions: 6, partlyCalled: 0, calledOnLiterals: 0, partlyChecked: 0 });
     const result = await check(spec);
     if (result.failure) throw new Error(result.failure.message);
     if (expected === 'valid') {
@@ -31,5 +34,5 @@ export async function verifyPartitions() {
       assert.ok(result.violation && result.violation.trace.length > 1);
     }
   }
-  console.log('TLA-ts partitions: 29 generated, 7 distinct, 4 counterexamples');
+  console.log('TLA-ts partitions: 29 generated, 7 distinct, 7 counterexamples');
 }

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { coverageThresholdProblems, mergeCoverageSnapshots, writeCoverageReports } from './check-coverage.ts';
+import { coverageThresholdProblems, mergeCoverageSnapshots, writeCoverageReports, type CoverageSnapshot } from './check-coverage.ts';
 import { captureChild, e2eCli, runChild } from './e2e-cli.ts';
 import { acceptsPartition } from './e2e-ci-policy.ts';
 import { combineLogicAndRender, printMergedSummary } from './e2e-report.ts';
@@ -149,7 +149,7 @@ async function execute(layout: Plan) {
       if (layout.scope === 'incremental') args.push(...layout.args);
     }
     console.log('Part %d: %d %s tests', number, tests.length, tests[0].target);
-    const code = await runChild(process.execPath, args, { ...process.env, DSH_E2E_CI_PART: '1' });
+    const code = await runChild(process.execPath, args, { ...process.env, DSH_E2E_CI_DIGEST: layout.digest });
     if (code !== 0) throw new Error('E2E partition failed: ' + number);
     validateReport('.e2e/run/report.json', tests, layout.head);
   }
@@ -182,7 +182,7 @@ async function merge(layout: Plan) {
   const dirs = readdirSync(input);
   if (dirs.length !== layout.parts.length) throw new Error('Missing or extra E2E partition');
   const reports: string[] = [];
-  const snapshots: string[] = [];
+  const snapshots: CoverageSnapshot[] = [];
   const metadata = [];
   const runDir = resolve('.e2e/run');
   if (existsSync(runDir)) throw new Error('E2E merge needs a clean output directory');
@@ -200,7 +200,7 @@ async function merge(layout: Plan) {
     metadata.push({ part: index + 1, changes, filters, usage, summary });
     mergeLogs(dir, index);
     reports.push(report);
-    snapshots.push(join(dir, 'coverage-part.json'));
+    snapshots.push({ path: join(dir, 'coverage-part.json'), head: layout.head, digest: layout.digest, number: index + 1 });
   }
   const [first, ...others] = reports;
   if (!first) throw new Error('No E2E reports');
