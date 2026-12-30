@@ -133,6 +133,10 @@ test.describe('宿主抓取缓存与出网边界', { platforms: ['node'], tags: 
         'http://203.0.113.42/guide',
         BASE + '/search?q=typescript&page=2',
         BASE + '/search?q=typescript&page=3',
+        PAGE + '?X-Amz-Date=now',
+        PAGE + '?X-Goog-Credential-Guide=demo',
+        PAGE + '?label=X-Amz-Credential',
+        PAGE + '?prefixed-x-amz-security-token=1',
         'https://[2606:4700:4700::1111]/guide',
         BASE + '/#',
         PAGE + '/token-guide',
@@ -163,6 +167,43 @@ test.describe('宿主抓取缓存与出网边界', { platforms: ['node'], tags: 
         PAGE + '?q=%E0%A4%A',
       ];
       await checkReads(auto, sent, urls, 2);
+    });
+  });
+
+  test('临时凭据即使没有签名也只走直连，每次读取新正文且不影响公开缓存', { tags: ['smoke'] }, async () => {
+    await withNetwork(async (network) => {
+      const direct = register('direct').auto;
+      const cloud = register('cloud').auto;
+      const ordinary = PAGE + '?page=2&%2578-amz-credential-guide=1&x-goog-credential-guide=1&x-amz-date=today';
+      const first = await direct.fetch({ url: ordinary });
+      const urls = [
+        ...['x-amz-credential', 'x-amz-security-token', 'x-goog-credential'].flatMap((key) => [
+          PAGE + '?' + key + '=fixture',
+          PAGE + '?p=1&%58-' + key.slice(2).toUpperCase().replace('-', '%2D') + '=fixture',
+          PAGE + '?%2578-' + key.slice(2) + '=fixture',
+          PAGE + '?p=1&' + key + '=&' + key + '=',
+        ]),
+        PAGE + '?refresh-token=fixture',
+        PAGE + '?ticket=fixture',
+        PAGE + '?client_secret=fixture',
+        PAGE + '?sessionid=fixture',
+      ];
+      const expected = [ordinary];
+      for (const url of urls) {
+        await assert.rejects(cloud.fetch({ url }), { code: 'WEB_BLOCKED_URL' });
+        assert.deepEqual(network.sent, expected);
+        for (const revision of ['First', 'Second']) {
+          network.content = revision + ' edition. ' + TEXT;
+          const result = await direct.fetch({ url });
+          assert.equal(result.statusCode, 200);
+          assert.equal(result.body.content, network.content);
+          expected.push(url);
+          assert.deepEqual(network.sent, expected);
+        }
+      }
+      assert.deepEqual(await direct.fetch({ url: ordinary }), first);
+      assert.deepEqual(network.sent, expected);
+      assert.deepEqual(network.targets, []);
     });
   });
 

@@ -1,4 +1,4 @@
-import { isPrivateAddress, requiresDirectFetch } from './host.ts';
+import { isPrivateAddress, isSensitiveQueryKey, requiresDirectFetch } from './host.ts';
 
 const RUNTIME_FIELDS = new Set([
   'cacheEligibility',
@@ -18,8 +18,6 @@ const SENSITIVE_SEARCH_PATTERNS = Object.freeze([
   /\b(?:localhost|(?:[A-Z0-9-]+\.)+(?:internal|local))\b/iu,
 ]);
 
-const SENSITIVE_QUERY_KEY =
-  /^(?:api[-_]?key|access[-_]?token|auth|authorization|token|secret|client[-_]?secret|password|passwd|session|sessionid|sig|signature|credential|key|x-amz-signature|x-goog-signature)$/iu;
 const SENSITIVE_QUERY_VALUE =
   /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|sk_[A-Za-z0-9_-]+|ghp_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|AKIA[A-Z0-9]{16}|\b(?:Bearer|Basic)\s+/iu;
 const SENSITIVE_FETCH_PATH =
@@ -98,7 +96,8 @@ export function isPublicFetchRequest(request: unknown): boolean {
     if (pathname.includes('%') || pathname.includes('\\') || hasControlText(pathname)) return false;
     if (SENSITIVE_FETCH_PATH.test(pathname)) return false;
     for (const [key, value] of parsed.searchParams) {
-      if (SENSITIVE_QUERY_KEY.test(key)) return false;
+      const decodedKey = decodeURIComponent(key);
+      if (isSensitiveQueryKey(decodedKey) || /^(?:client[-_]?secret|sessionid)$/iu.test(decodedKey)) return false;
       if (SENSITIVE_QUERY_VALUE.test(value)) return false;
       try {
         if (SENSITIVE_QUERY_VALUE.test(decodeURIComponent(value))) return false;

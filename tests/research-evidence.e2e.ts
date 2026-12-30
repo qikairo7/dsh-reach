@@ -177,7 +177,15 @@ test.describe('研究任务的来源、阅读与用量', { platforms: ['node'], 
     const run = (answer: string, id = 'dsh-natural-locations') => runAgentCase(id, [fetchPage(paper), { kind: 'text', content: answer }]);
 
     const correctResult = await run(correct);
-    expect(correctResult.graders.map((grade) => grade.passed)).toEqual([true, true, true, true]);
+    expect(correctResult.graders.map((grade) => grade.passed)).toEqual([true, true, true, true, true]);
+
+    const otherEdition = await runAgentCase('dsh-natural-locations', [
+      fetchPage(paper),
+      fetchPage(paper.replace('v5', 'v4')),
+      { kind: 'text', content: correct },
+    ]);
+    expect(otherEdition.passed).toBe(false);
+    expect(otherEdition.graders.map((grade) => grade.passed)).toEqual([true, true, true, true, false]);
 
     const wholePage = await run(correct.replace('#S6.T2)', ')'));
     expect(wholePage.graders.find((grade) => grade.id === 'table')?.detail).toBe('whole-page citation for exact source');
@@ -230,6 +238,7 @@ test.describe('研究任务的来源、阅读与用量', { platforms: ['node'], 
         },
       ]);
       expect(result.answer).toBe('回答');
+      expect(result.graders.find((grade) => grade.id === 'edition')?.passed).toBe(false);
       expect(result.modelUsage?.calls.map((item) => item.kind)).toEqual(['main', 'summary']);
       expect(result.modelUsage?.total.inputTokens).toBe(missing ? null : 58);
       expect(result.modelUsage?.peak.inputTokens).toBe(missing ? null : 38);

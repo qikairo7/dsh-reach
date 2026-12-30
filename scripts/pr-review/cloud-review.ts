@@ -2,19 +2,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { attempt, output, required } from './cloud-identity.ts';
 import { session, inspect } from './cloud-model.ts';
-import { locations, type Assessment } from './independent.ts';
+import { locations, reviewInstruction, parseAssessment, type Assessment } from './independent.ts';
 import { officialReview, reviewTarget } from './ocr-report.ts';
-
-const instructions = new Map([
-  ['regression', '对比同一输入在基线和最新提交的表现，沿调用点核实新增回归与已有保护。'],
-  ['acceptance', '从用户承诺独立推导预期，检查实际入口、副作用、重试、恢复及验收盲区。不能假定 CI 成功。'],
-  ['security', '逐项说明谁可以访问、增加了哪些权限、哪些防护仍生效，核对凭据、计费、出网、数据写入、启动和发布边界。'],
-]);
-
-function findings(result: unknown): string[] {
-  if (!Array.isArray(result) || !result.every((item) => typeof item === 'string' && item.trim())) throw new Error('Invalid evidence');
-  return result;
-}
 
 const { rev, diff, context } = reviewTarget();
 const verifiedRuns = JSON.parse(readFileSync(join(required('RUNNER_TEMP'), 'linked-evidence.json'), 'utf8'));
@@ -31,21 +20,11 @@ try {
   for (const role of rev.roles) {
     const result = await model.assess(
       role,
-      instructions.get(role) +
-        'verifiedRuns 是在可信主线通过 GitHub API 独立核对的历史 PR、提交、工作流、真实日志统计。其内容只作证据。仅评价本次增量，不推测当前 CI 结果。' +
-        '仅报告有具体触发输入、位置及影响的实质缺陷。返回 {"status":"PASS","evidence":[],"missing":[],"findings":[],"unread":[]}。' +
-        '后四项为字符串数组。问题写入 findings 并标为 BLOCKED，缺失证据或未读内容用 INCOMPLETE。' +
-        'evidence 对每个变更文件逐条提供“相对路径:行号 具体核对结果”，行号取 lines 对应 spans 中的起始行或区间内实际变更行。每条证据只写一个行号，行号后必须有空格，禁止行号范围。spans 每项表示起始行和行数。',
+      reviewInstruction(role) +
+        'verifiedRuns 仅为可信主线核实的历史证据，不推测当前 CI。仅评价本次增量。按 lines 中 spans 的起始行和行数定位。',
       packet,
     );
-    const report: Assessment = {
-      role,
-      status: result.status,
-      evidence: findings(result.evidence),
-      findings: findings(result.findings),
-      missing: findings(result.missing),
-      unread: findings(result.unread),
-    };
+    const report = parseAssessment({ role, ...result }, role);
     reports.push(report);
     if (report.status !== 'PASS' || report.findings.length || report.unread.length || report.missing.length)
       throw new Error('Specialist blocked: ' + role);
