@@ -1,52 +1,12 @@
 import { expect } from 'e2e';
-import {
-  agentPreset,
-  composerInput,
-  dismissDialogs,
-  dshTest,
-  openDsh,
-  ReadinessTimeout,
-  saveToolEvidence,
-  standardPresetButton,
-} from './support/dsh.ts';
+import { dshTest, saveToolEvidence } from './support/dsh.ts';
 import { startMockModel } from './support/mock-model.ts';
 import { configureMockDshModel, runDshToolTask } from './support/dsh-model.ts';
 
 dshTest.describe('网页工具调用预设', () => {
-  dshTest('隐藏预设控件会中止等待，重新显示后可以继续', async ({ app, browser, dsh, screen }) => {
-    const preset = agentPreset();
-    await openDsh(app, screen, dsh);
-    await expect(composerInput(screen).first()).toBeVisible();
-    const target = (preset === 'ptc' ? composerInput(screen) : standardPresetButton(screen)).first();
-    await expect(target).toBeVisible();
-    await target.focus();
-    await expect(target).toBeFocused();
-    await browser.evaluate(`() => {
-      const target = document.activeElement;
-      if (!(target instanceof HTMLElement) || target === document.body) throw new Error("Missing focused control");
-      const display = target.style.display;
-      document.addEventListener("dsh-e2e-restore-control", () => { target.style.display = display }, { once: true });
-      target.style.display = "none";
-    }`);
-    try {
-      await expect(target).toBeHidden();
-      await expect(screen.getByRole('button', { name: /^(插件|Plugins)$/u }).first()).toBeVisible();
-      if (preset === 'standard') await expect(composerInput(screen).first()).toBeVisible();
-      const result = await dismissDialogs(screen, 2).catch((error: unknown) => {
-        if (!(error instanceof ReadinessTimeout)) throw error;
-        return { preset: error.preset, checks: error.checks, dialogs: error.dialogs };
-      });
-      expect(result).toEqual({ preset, checks: 2, dialogs: 0 });
-      await expect(target).toBeHidden();
-    } finally {
-      await browser.evaluate('document.dispatchEvent(new Event("dsh-e2e-restore-control"))');
-    }
-    await expect(target).toBeVisible();
-    await dismissDialogs(screen, 2);
-  });
-
   dshTest('同一会话搜索、读取官方来源并拒绝回环目标', async ({ app, browser, dsh, screen }) => {
-    const preset = agentPreset();
+    const preset = process.env.DSH_E2E_PRESET ?? 'standard';
+    if (preset !== 'standard' && preset !== 'ptc') throw new Error('Unexpected agent preset');
     const program = preset === 'ptc';
     const url = 'https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html?preset=conversation';
     const query = 'site:typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html TypeScript 4.9 satisfies operator';

@@ -90,16 +90,20 @@ export function composerInput(screen: Screen) {
   return screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u });
 }
 
-export function standardPresetButton(screen: Screen) {
-  return screen.getByRole('button', {
-    name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
-  });
+export function readinessControl(screen: Screen, preset: ReturnType<typeof agentPreset>) {
+  if (preset === 'ptc') return composerInput(screen);
+  return screen
+    .getByRole('button', {
+      name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
+    })
+    .first();
 }
 
 export class ReadinessTimeout extends Error {
   readonly preset: ReturnType<typeof agentPreset>;
   readonly checks: number;
   readonly dialogs: number;
+  readonly consecutive: number;
 
   constructor(preset: ReturnType<typeof agentPreset>, checks: number, dialogs: number, consecutive: number) {
     const control = preset === 'ptc' ? 'PTC 会话输入框' : '标准模式按钮';
@@ -107,6 +111,7 @@ export class ReadinessTimeout extends Error {
     this.preset = preset;
     this.checks = checks;
     this.dialogs = dialogs;
+    this.consecutive = consecutive;
   }
 }
 
@@ -140,7 +145,7 @@ export async function dismissDialogs(screen: Screen, maxChecks = maxRounds) {
   if (!Number.isSafeInteger(maxChecks) || maxChecks < 2 || maxChecks > maxRounds)
     throw new Error(`Expected a readiness check limit between 2 and ${maxRounds}`);
   const preset = agentPreset();
-  const control = preset === 'ptc' ? composerInput(screen) : standardPresetButton(screen);
+  const control = readinessControl(screen, preset);
   let checks = 0;
   let dialogs = 0;
   let quiet = 0;
@@ -151,7 +156,7 @@ export async function dismissDialogs(screen: Screen, maxChecks = maxRounds) {
       await settle(200);
       continue;
     }
-    const ready = await control.first().isVisible();
+    const ready = await control.isVisible();
     checks += 1;
     quiet = ready ? quiet + 1 : 0;
     if (quiet >= 2) return;
