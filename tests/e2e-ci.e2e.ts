@@ -1,10 +1,11 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { expect, test } from 'e2e';
 
 const cli = resolve(import.meta.dirname, '../scripts/e2e-ci.ts');
-const reportModule = resolve(import.meta.dirname, '../scripts/e2e-report.ts').replaceAll('\\', '/');
+const reportModule = pathToFileURL(resolve(import.meta.dirname, '../scripts/e2e-report.ts')).href;
 
 test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
   test('同名场景按文件核对，拒绝遗漏、错轮和越界请求后能恢复汇总', () => {
