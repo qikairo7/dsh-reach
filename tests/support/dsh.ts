@@ -109,12 +109,13 @@ export async function dismissDialogs(screen: Screen) {
       await settle(200);
       continue;
     }
-    const ready = await screen
+    const presetButton = screen
       .getByRole('button', {
         name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
       })
-      .first()
-      .isVisible();
+      .first();
+    const taskInput = screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u }).first();
+    const ready = await presetButton.or(taskInput).isVisible();
     quiet = ready ? quiet + 1 : 0;
     if (quiet >= 2) return;
     await settle(200);
