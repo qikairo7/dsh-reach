@@ -108,7 +108,7 @@ function nestedSource(root: string, baseline: string) {
   const keep = join(root, 'src/logs/keep.ts');
   const original = readFileSync(keep, 'utf8');
   writeFileSync(keep, 'export const nested = 2;\n');
-  expect(digest(root, [], 'baseline-diff')).not.toBe(baseline);
+  expect(digest(root), 'nestedSource keep.ts modified').not.toBe(baseline);
   writeFileSync(keep, original);
   expect(digest(root)).toBe(baseline);
   for (const [file, content] of [
@@ -118,13 +118,13 @@ function nestedSource(root: string, baseline: string) {
     const path = join(root, file);
     const saved = readFileSync(path, 'utf8');
     writeFileSync(path, content);
-    expect(digest(root, [], 'baseline-diff')).not.toBe(baseline);
+    expect(digest(root), `nestedSource file modified: ${file}`).not.toBe(baseline);
     writeFileSync(path, saved);
     expect(digest(root)).toBe(baseline);
   }
   const added = join(root, 'src/logs/added.ts');
   writeFileSync(added, 'export const added = true;\n');
-  expect(digest(root, [], 'baseline-diff')).not.toBe(baseline);
+  expect(digest(root), 'nestedSource added.ts created').not.toBe(baseline);
   rmSync(added);
   expect(digest(root)).toBe(baseline);
 }
@@ -138,7 +138,7 @@ function excludedOutput(root: string, baseline: string) {
   expect(digest(root, ['out'])).toBe(baseline);
   writeFileSync(join(out, 'report.txt'), 'two\n');
   expect(digest(root, ['out'])).toBe(baseline);
-  expect(digest(root, [], 'out-restore')).not.toBe(withOut);
+  expect(digest(root), 'excludedOutput withOut modified').not.toBe(withOut);
   rmSync(out, { recursive: true, force: true });
   expect(digest(root)).toBe(baseline);
 }
@@ -173,7 +173,7 @@ function symlinkInput(root: string, baseline: string) {
   const linkedInput = digest(root);
   expect(linkedInput, 'ignoredLink').not.toBe(previous);
   writeFileSync(join(ignoredTarget, 'value.txt'), 'two\n');
-  expect(digest(root, [], 'ignoredTargetContent')).not.toBe(linkedInput);
+  expect(digest(root), 'ignoredTargetContent changed').not.toBe(linkedInput);
   writeFileSync(join(ignoredTarget, 'value.txt'), 'one\n');
   expect(digest(root)).toBe(linkedInput);
   rmSync(ignoredLink);
@@ -218,7 +218,7 @@ test.describe('工作树输入摘要', { platforms: ['node'], tags: ['smoke'] },
       git(root, ['reset', '-q', '--', 'src/app.ts']);
       expect(digest(root)).toBe(baseline);
       rmSync(app);
-      expect(digest(root, [], 'baseline-diff')).not.toBe(baseline);
+      expect(digest(root), 'removed untracked src/app.ts').not.toBe(baseline);
       writeFileSync(app, 'export const value = 1;\n');
       expect(digest(root)).toBe(baseline);
       excludedOutput(root, baseline);
@@ -274,7 +274,7 @@ test.describe('工作树输入摘要', { platforms: ['node'], tags: ['smoke'] },
       const keep = join(root, 'src/logs/keep.ts');
       const original = readFileSync(keep, 'utf8');
       writeFileSync(keep, 'export const nested = 2;\n');
-      expect(digest(root, [], 'baseline-diff')).not.toBe(baseline);
+      expect(digest(root), 'added untracked nested source file').not.toBe(baseline);
       writeFileSync(keep, original);
       expect(digest(root)).toBe(baseline);
       const added = join(root, 'src/logs/added.ts');
