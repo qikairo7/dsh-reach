@@ -81,11 +81,41 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
       writeFileSync(log, JSON.stringify({ kind: 'external' }));
       rejected('Forbidden external request');
       writeFileSync(log, '');
+      const later = JSON.parse(valid);
+      later.run.usage.estimatedCostUsd = -1;
+      writeFileSync(report, JSON.stringify(later));
+      rejected('Invalid E2E usage');
+      later.run.usage.estimatedCostUsd = 0.03;
+      later.run.usage.modelCachedTokens = 23;
+      later.run.summary.discovered++;
+      writeFileSync(report, JSON.stringify(later));
+      rejected('Inconsistent E2E discovery counts');
+      later.run.usage.discoveredResults++;
+      const unselected = {
+        ...later.run.results[0],
+        id: 'other-logic',
+        testId: 'other',
+        file: 'tests/other.e2e.ts',
+        titlePath: ['其他场景'],
+        selected: false,
+        status: 'passed',
+        attempts: [],
+      };
+      later.run.results.push(unselected);
+      writeFileSync(report, JSON.stringify(later));
+      rejected('Unexpected unselected E2E result');
+      unselected.status = 'skipped';
+      writeFileSync(report, JSON.stringify(later));
       const result = command('merge');
       expect(result.status, result.stderr).toBe(0);
       const { run } = JSON.parse(readFileSync(join(output, 'run/report.json'), 'utf8'));
-      expect(run.summary).toMatchObject({ selected: 2, executed: 2, passed: 2, failed: 0, skipped: 0 });
-      expect(run.results.map((row: { file: string }) => row.file).sort()).toEqual(['tests/first.e2e.ts', 'tests/second.e2e.ts']);
+      expect(run.summary).toMatchObject({ discovered: 3, selected: 2, executed: 2, passed: 2, failed: 0, skipped: 0 });
+      expect(run.usage).toMatchObject({ discoveredResults: 3, modelCachedTokens: 23, estimatedCostUsd: 0.03 });
+      expect(run.results.map((row: { file: string }) => row.file).sort()).toEqual([
+        'tests/first.e2e.ts',
+        'tests/other.e2e.ts',
+        'tests/second.e2e.ts',
+      ]);
       for (const file of ['run/junit.xml', 'run/report.html', 'coverage/summary.json']) expect(existsSync(join(output, file))).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });

@@ -70,7 +70,7 @@ async function plan() {
     if (!base || !/^[0-9a-f]{40}$/u.test(base)) throw new Error('Missing incremental base');
     args.push('--changed-since', base);
   } else if (scope !== 'full') throw new Error('Unknown E2E plan');
-  const { pairs, tests } = await listTests(args);
+  const tests = await listTests(args);
   const keys = tests.map(identity).sort();
   if (!keys.length || keys.length !== new Set(keys).size) throw new Error('Empty or duplicate E2E selection');
   if (scope === 'full' && (!tests.some((t) => t.target === 'desktop') || !tests.some((t) => t.target === 'logic')))
@@ -82,7 +82,7 @@ async function plan() {
     .update(JSON.stringify({ head, run, attempt, scope, args, assigned: parts.map((part) => part.tests.map(identity).sort()) }))
     .update(readFileSync(timingFile))
     .digest('hex');
-  return { parts, args, digest, head, scope, discovered: pairs.length };
+  return { parts, args, digest, head, scope };
 }
 
 type Plan = Awaited<ReturnType<typeof plan>>;
@@ -91,13 +91,12 @@ async function listTests(args: string[]) {
   const result = await captureChild(process.execPath, [e2eCli, 'list', ...args, '--reporter', 'json'], process.env);
   if (result.code !== 0) throw new Error('E2E selection failed');
   const pairs: ListedPair[] = JSON.parse(result.stdout).pairs;
-  const tests = pairs.filter((pair) => pair.kind === 'test' && pair.disposition === 'run').map(selection);
-  return { pairs, tests };
+  return pairs.filter((pair) => pair.kind === 'test' && pair.disposition === 'run').map(selection);
 }
 
 async function requiresCoverage(layout: Plan) {
   if (layout.scope !== 'incremental') return layout.scope === 'full';
-  const all = (await listTests([])).tests.map(identity).sort();
+  const all = (await listTests([])).map(identity).sort();
   const selected = layout.parts.flatMap((part) => part.tests.map(identity)).sort();
   return JSON.stringify(all) === JSON.stringify(selected);
 }
@@ -107,6 +106,15 @@ function validateReport(path: string, tests: Selection[], head: string) {
   const run = document.run;
   if (run.vcs?.commit !== head || run.status !== 'passed' || run.exitCode !== 0 || run.errors.length !== 0)
     throw new Error('Missing or unsuccessful E2E report for the requested revision');
+  if (run.summary.discovered !== run.results.length || run.usage.discoveredResults !== run.results.length)
+    throw new Error('Inconsistent E2E discovery counts');
+  for (const value of Object.values(run.usage)) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('Invalid E2E usage');
+  }
+  for (const row of run.results) {
+    if (typeof row.testId !== 'string' || !row.testId || typeof row.selected !== 'boolean') throw new Error('Invalid E2E result identity');
+    if (!row.selected && (row.status !== 'skipped' || row.attempts.length !== 0)) throw new Error('Unexpected unselected E2E result');
+  }
   const rows = run.results.filter((row: { selected: boolean }) => row.selected);
   const actual = rows
     .map((row: ListedPair & { targetId: string; status: string }) => {
@@ -121,7 +129,7 @@ function validateReport(path: string, tests: Selection[], head: string) {
     JSON.stringify(actual) !== JSON.stringify(tests.map(identity).sort())
   )
     throw new Error('E2E report differs from the planned tests');
-  return { document, rows };
+  return run;
 }
 
 async function execute(layout: Plan) {
@@ -188,13 +196,8 @@ async function merge(layout: Plan) {
     if (!part.tests.length) continue;
     const report = join(dir, 'run');
     const path = join(report, 'report.json');
-    const { document, rows } = validateReport(path, part.tests, layout.head);
-    const { changes, filters, usage, summary } = document.run;
+    const { changes, filters, usage, summary } = validateReport(path, part.tests, layout.head);
     metadata.push({ part: index + 1, changes, filters, usage, summary });
-    document.run.results = rows;
-    document.run.summary.discovered = layout.discovered;
-    document.run.usage.discoveredResults = layout.discovered;
-    writeFileSync(path, JSON.stringify(document));
     mergeLogs(dir, index);
     reports.push(report);
     snapshots.push(join(dir, 'coverage-part.json'));

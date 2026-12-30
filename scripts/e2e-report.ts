@@ -77,6 +77,33 @@ export function printMergedSummary(runDir: string): void {
   );
 }
 
+function mergeUsage(usage: Record<string, number> | undefined, incoming: Record<string, number> | undefined) {
+  if (!usage || !incoming) throw new Error('Missing E2E usage');
+  for (const [key, value] of Object.entries(incoming)) {
+    if (!Object.hasOwn(usage, key)) {
+      if (key !== 'modelCachedTokens' && key !== 'estimatedCostUsd') throw new Error('Unknown E2E usage field');
+      usage[key] = value;
+    } else if (key !== 'discoveredResults') {
+      const total = key.startsWith('max') ? Math.max(usage[key], value) : usage[key] + value;
+      if (!Number.isFinite(total)) throw new Error('Invalid E2E usage total');
+      usage[key] = total;
+    }
+  }
+}
+
+function reconcileDiscovery(run: NonNullable<MergedReport['run']>) {
+  if (!run.results || !run.summary || !run.usage) throw new Error('Missing E2E discovery data');
+  const seen = new Set(run.results.filter((row) => row.selected).map((row) => row.testId));
+  run.results = run.results.filter((row) => {
+    if (row.selected) return true;
+    if (seen.has(row.testId)) return false;
+    seen.add(row.testId);
+    return true;
+  });
+  run.summary.discovered = run.results.length;
+  run.usage.discoveredResults = run.results.length;
+}
+
 export async function combineLogicAndRender(
   runDir: string,
   logic: string | readonly string[],
@@ -127,13 +154,7 @@ export async function combineLogicAndRender(
           writeFileSync(join(runDir, 'evidence', folder + '-' + name), JSON.stringify(entry));
         }
       }
-      const usage = document.run.usage;
-      if (usage) {
-        for (const [key, value] of Object.entries(logicDocument.run.usage ?? {})) {
-          if (!Object.hasOwn(usage, key) || !Number.isFinite(value)) throw new Error('Invalid E2E usage');
-          if (key !== 'discoveredResults') usage[key] = key.startsWith('max') ? Math.max(usage[key], value) : usage[key] + value;
-        }
-      }
+      mergeUsage(document.run.usage, logicDocument.run.usage);
     }
     document.run.serialGroups = [...(document.run.serialGroups ?? []), ...(logicDocument.run.serialGroups ?? [])];
     document.run.errors = [...(document.run.errors ?? []), ...(logicDocument.run.errors ?? [])];
@@ -162,6 +183,7 @@ export async function combineLogicAndRender(
       document.run.status = logicDocument.run.status;
     }
   }
+  if (typeof logic !== 'string') reconcileDiscovery(document.run);
   writeFileSync(reportPath, JSON.stringify(document, null, 2), 'utf8');
 
   const projectRoot = process.cwd();
