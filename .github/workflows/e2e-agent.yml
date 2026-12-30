@@ -15,12 +15,22 @@ on:
 permissions:
   contents: read
 
+env:
+  DESKTOP_PARTS: '2'
+
 concurrency:
   group: agent-e2e-${{ github.ref }}-${{ inputs.target_sha }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  agent-e2e:
+  partitions:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    outputs:
+      scope: ${{ steps.plan.outputs.reason }}
+      count: ${{ steps.plan.outputs.parts }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -51,6 +61,8 @@ jobs:
         id: plan
         shell: bash
         env:
+          PART: ${{ matrix.part }}
+          PART_COUNT: ${{ strategy.job-total }}
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -69,6 +81,8 @@ jobs:
             incremental|full) desktop=true ;;
             *) exit 1 ;;
           esac
+          if [ "$PART" -gt "$DESKTOP_PARTS" ]; then desktop=false; fi
+          printf 'parts=%s\n' "$PART_COUNT" >> "$GITHUB_OUTPUT"
           printf 'needs_desktop=%s\nreason=%s\n' "$desktop" "$plan" >> "$GITHUB_OUTPUT"
           printf 'E2E scope: %s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
       - name: Cache Playwright headless shell
@@ -99,6 +113,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').devDependencies['@deepseek-ai/dsh-web']")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Cache DSH CLI
         if: steps.plan.outputs.needs_desktop == 'true'
@@ -110,14 +125,19 @@ jobs:
         id: host
         if: steps.plan.outputs.needs_desktop == 'true'
         shell: bash
+        env:
+          DSH_VERSION: ${{ steps.dshver.outputs.version }}
         run: |
           set -euo pipefail
-          version="${{ steps.dshver.outputs.version }}"
+          version="$DSH_VERSION"
           mkdir -p "$HOME/.cache/dsh-cli"
           if [ -x "$HOME/.cache/dsh-cli/dsh" ] && [ "$(PATH="$HOME/.cache/dsh-cli:$PATH" "$HOME/.cache/dsh-cli/dsh" --version)" = "$version" ]; then
             echo "DSH $version restored from cache"
           else
-            npm install -g --prefix "$HOME/.cache/dsh-cli" --no-audit --no-fund "@deepseek-ai/dsh@$version"
+            test "$(node -p process.versions.node | tr -d '\r')" = "$(tr -d '\r\n' < .node-version)"
+            npm_cli="$(dirname "$(type -P npm)")/node_modules/npm/bin/npm-cli.js"
+            test -f "$npm_cli"
+            node "$npm_cli" install -g --prefix "$HOME/.cache/dsh-cli" --no-audit --no-fund "@deepseek-ai/dsh@$version"
           fi
           cygpath -w "$HOME/.cache/dsh-cli" >> "$GITHUB_PATH"
           export PATH="$HOME/.cache/dsh-cli:$PATH"
@@ -125,28 +145,114 @@ jobs:
           test "$(dsh --version)" = "$version"
           dsh plugin --help | grep -F -- '--profile'
           for command in add why update remove; do pnpm help "$command" >/dev/null; done
-      - name: Run E2E with coverage gate
-        id: e2e
+      - name: Run the assigned E2E tests
+        id: partition
         shell: bash
         env:
           CI: 'true'
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           PLAN: ${{ steps.plan.outputs.reason }}
           CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
-          NEEDS_DESKTOP: ${{ steps.plan.outputs.needs_desktop }}
+          PART: ${{ matrix.part }}
+          PART_COUNT: ${{ strategy.job-total }}
           TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          if [ "$NEEDS_DESKTOP" != "true" ]; then
-            pnpm build
-            pnpm exec node scripts/e2e-run.ts --target logic --fast --strict-cache --reporter list,junit
-          else
-            args=()
-            if [ "$PLAN" = incremental ]; then
-              args+=(--changed-since "$CHANGED_SINCE")
-            fi
-            pnpm exec node scripts/e2e-run.ts --strict-cache --reporter list,junit "${args[@]}"
-          fi
+          if [ "$PART" -gt "$DESKTOP_PARTS" ] || [ "$PLAN" != full ]; then pnpm build; fi
+          pnpm exec node scripts/e2e-ci.ts run
+      - name: Redact local run evidence
+        id: sanitize
+        shell: bash
+        if: always()
+        run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network*.jsonl .e2e/coverage-part.json
+      - name: Upload partition evidence
+        if: always() && steps.sanitize.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: part-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.part }}
+          path: |
+            .e2e/part.json
+            .e2e/coverage-part.json
+            .e2e/run/report.json
+            .e2e/run/results/**
+            .e2e/run/evidence/**
+            .e2e/network*.jsonl
+            .e2e/logs/host-*.log
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - name: Record verification scope
+        if: always()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PLAN: ${{ steps.plan.outputs.reason }}
+          CHECK_RESULTS: >-
+            revision=${{steps.revision.outcome}}
+            install=${{steps.install.outcome}}
+            plan=${{steps.plan.outcome}}
+            browser=${{steps.browser.outcome}}
+            dshver=${{steps.dshver.outcome}}
+            host=${{steps.host.outcome}}
+            partition=${{steps.partition.outcome}}
+            sanitize=${{steps.sanitize.outcome}}
+        run: node scripts/verification.ts report
+
+  agent-e2e:
+    needs: partitions
+    if: always()
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: ${{ needs.partitions.outputs.scope == 'incremental' && '0' || '1' }}
+          persist-credentials: false
+      - name: Verify the exact revision
+        id: revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$EXPECTED_SHA" = "$EVENT_SHA"
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - run: pnpm install --frozen-lockfile
+        id: install
+      - name: Require all Windows partitions
+        id: plan
+        if: always()
+        shell: bash
+        env:
+          RESULT: ${{ needs.partitions.result }}
+          SCOPE: ${{ needs.partitions.outputs.scope }}
+        run: |
+          set -euo pipefail
+          test "$RESULT" = success
+          case "$SCOPE" in full|logic|incremental) ;; *) exit 1 ;; esac
+          echo "reason=$SCOPE" >> "$GITHUB_OUTPUT"
+      - name: Download partition evidence from this attempt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: part-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: .e2e/incoming
+      - name: Run E2E with coverage gate
+        id: e2e
+        shell: bash
+        env:
+          CI: 'true'
+          PLAN: ${{ steps.plan.outputs.reason }}
+          CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
+          TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          PART_COUNT: ${{ needs.partitions.outputs.count }}
+        run: pnpm exec node scripts/e2e-ci.ts merge
       - name: Full E2E verified
         id: full
         if: steps.plan.outputs.reason == 'full'
@@ -207,9 +313,6 @@ jobs:
             revision=${{steps.revision.outcome}}
             install=${{steps.install.outcome}}
             plan=${{steps.plan.outcome}}
-            browser=${{steps.browser.outcome}}
-            dshver=${{steps.dshver.outcome}}
-            host=${{steps.host.outcome}}
             e2e=${{steps.e2e.outcome}}
             full=${{steps.full.outcome}}
             sanitize=${{steps.sanitize.outcome}}

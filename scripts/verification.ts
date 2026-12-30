@@ -45,6 +45,7 @@ const claims = new Map<string, [string, string]>([
   ['contracts', ['AEL 所有权和验证器绑定', '绑定解析不执行行为测试']],
   ['vet', ['AEL 跨边界和内聚性诊断', '命令成功不代表所有建议已采纳']],
   ['plan', ['选择本次测试范围', '计划不代表已执行']],
+  ['partition', ['运行并核对分片用例', '不代表其他分片或合并后的覆盖率通过']],
   ['e2e', ['所选用户行为和覆盖率采集', '仅覆盖报告中的场景及当前平台']],
   ['full', ['全量执行路径完成', '不含其他操作系统专属场景']],
   ['sanitize', ['运行证据的已知敏感字段脱敏', '无法识别所有未知敏感数据']],
@@ -196,7 +197,7 @@ function emit() {
     });
   if (new Set(checks.map((c) => c.id)).size !== checks.length) throw new Error('Duplicate check');
   const passed = (id: string) => checks.some((c) => c.id === id && c.outcome === 'success');
-  if (passed('quality') && !['tests', 'build', 'standards', 'format', 'models'].every(passed))
+  if (passed('quality') && !['tests', 'build', 'standards', 'format', 'models', 'contracts', 'vet'].every(passed))
     throw new Error('Missing parallel check results');
   const subjectSha = e.SUBJECT_SHA === undefined ? verifierSha : e.SUBJECT_SHA ? sha(e.SUBJECT_SHA) : null;
   const runId = count(Number(e.GITHUB_RUN_ID)),
@@ -270,12 +271,22 @@ function emit() {
     );
 }
 
-type Step = { id?: string; run?: string; if?: string; env?: Record<string, string> };
+type Step = { id?: string; name?: string; run?: string; if?: string; env?: Record<string, string> };
 async function audit() {
   const { parse } = await import('yaml');
   const dir = '.github/workflows';
   for (const file of readdirSync(dir).filter((f) => /\.ya?ml$/u.test(f))) {
     const workflow: { jobs: Record<string, { steps: Step[] }> } = parse(readFileSync(join(dir, file), 'utf8'));
+    if (file === 'check.yml') {
+      for (const [id, label, command] of [
+        ['contracts', 'Check AEL contracts', 'ael check --allow-spec-edit --no-daemon'],
+        ['vet', 'Vet AEL specification', 'ael vet --no-daemon'],
+      ]) {
+        const matches = workflow.jobs.check?.steps.filter((step) => step.name === label || step.id === id) ?? [];
+        if (matches.length !== 1 || matches[0].id !== id || matches[0].name !== label || matches[0].run !== command)
+          throw new Error('Missing AEL review step: ' + label);
+      }
+    }
     for (const [name, job] of Object.entries(workflow.jobs)) {
       const last = job.steps.at(-1);
       const checks = last?.env?.CHECK_RESULTS ?? '';
@@ -290,7 +301,7 @@ async function audit() {
         if (!step.run) continue;
         if (!step.id || !claims.has(step.id)) throw new Error('Unrecorded step: ' + file + ' ' + name + ' ' + (step.id ?? 'missing id'));
         expected.push(step.id + '=${{steps.' + step.id + '.outcome}}');
-        for (const [, lane] of step.run.matchAll(/^run_lane (\w+) /gmu)) {
+        for (const [, lane] of step.run.matchAll(/^[ \t]*run_lane (\w+) /gmu)) {
           if (!claims.has(lane)) throw new Error('Unrecorded lane: ' + lane);
           expected.push(lane + '=${{steps.' + step.id + '.outputs.' + lane + " || 'skipped'}}");
         }
@@ -299,6 +310,8 @@ async function audit() {
         throw new Error('Invalid result bindings: ' + file + ' ' + name);
     }
   }
+  const { verifyPartitions } = await import('./check-partitions.ts');
+  await verifyPartitions();
 }
 
 const [mode, ...commands] = process.argv.slice(2);
