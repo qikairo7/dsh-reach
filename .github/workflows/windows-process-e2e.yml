@@ -7,7 +7,13 @@ on:
       - '.github/workflows/windows-process-e2e.yml'
       - 'scripts/verify-live.ts'
       - 'scripts/verify-live/**'
+      - 'scripts/dev-runtime.ts'
+      - 'scripts/process-cancellation.ts'
+      - 'scripts/pack-cache*.ts'
       - 'tests/verify-live-process-cleanup.e2e.ts'
+      - 'tests/windows-process-batch.e2e.ts'
+      - 'tests/support/windows-process-query.ts'
+      - 'tests/support/verify-live-process-cleanup.ts'
       - 'scripts/check-standards.ts'
       - 'package.json'
       - 'pnpm-lock.yaml'
@@ -53,8 +59,9 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: >-
-          node scripts/e2e-run.ts --target logic --no-coverage-gate --workers 1
+          node scripts/e2e-run.ts --target logic --fast --workers 1
           tests/verify-live-process-cleanup.e2e.ts
+          tests/windows-process-batch.e2e.ts
       - name: Report leaked node processes against baseline
         id: cleanup
         if: always()

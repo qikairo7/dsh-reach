@@ -1,5 +1,13 @@
 import { expect } from 'e2e';
-import { dshTest, openDshSettings, saveSettings, saveSettingsEvidence, selectService, setSwitch } from './support/dsh.ts';
+import {
+  dshTest,
+  openDshSettings,
+  reopenDshSettings,
+  saveSettings,
+  saveSettingsEvidence,
+  selectService,
+  setSwitch,
+} from './support/dsh.ts';
 
 dshTest.describe('DSH-Reach 设置', () => {
   dshTest('从隔离登录会话打开服务设置', async ({ app, browser, dsh, screen }) => {
@@ -21,7 +29,7 @@ dshTest.describe('DSH-Reach 设置', () => {
     await input.fill(target);
     await saveSettings(screen);
     await browser.reload();
-    await openDshSettings(app, screen, dsh);
+    await reopenDshSettings(screen);
     await screen.getByRole('tab', { name: /^(快速|Fast)$/u }).click();
     await screen.getByRole('button', { name: /搜索与抓取策略|Search and fetch strategy/u }).click();
 
@@ -37,7 +45,7 @@ dshTest.describe('DSH-Reach 设置', () => {
     await setSwitch(screen, /Keenable 搜索|Keenable search/u, false);
     await saveSettings(screen);
     await browser.reload();
-    await openDshSettings(app, screen, dsh);
+    await reopenDshSettings(screen);
     await selectService(screen, 'Keenable');
 
     await expect(screen.getByRole('switch', { name: /Keenable 搜索|Keenable search/u })).not.toBeChecked();

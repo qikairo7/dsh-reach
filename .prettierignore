@@ -19,3 +19,15 @@ pnpm-lock.yaml
 .agents/
 docs/CODE-MAP.md
 .e2e/
+tmp/
+logs/
+coverage/
+playwright-report/
+test-results/
+test-results*.xml
+pack/
+.local/
+.codex/
+.codegraph/
+.codebase-memory/
+.serena/

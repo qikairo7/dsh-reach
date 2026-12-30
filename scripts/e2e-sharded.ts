@@ -1,21 +1,23 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { hasDecisionSource } from '../config/jev.ts';
 import { captureChild, e2eCli, packPluginOnce, runChild, runLogicOnlySet } from './e2e-cli.ts';
 import { coverageChildEnv } from './e2e-coverage.ts';
 import { flushRemainingCoverage, reserveModelPort, startIsolatedHost } from './e2e-host.ts';
 import type { IsolatedHost } from './e2e-host.ts';
 import { combineLogicAndRender, mergeEvidence, printMergedSummary } from './e2e-report.ts';
-import { exactTitleGrep, logicSelectionArgs, type ListedPair } from './e2e-selection.ts';
+import { exactSelectionArgs, logicSelectionBatches, type ListedPair } from './e2e-selection.ts';
+import { readDurationHistory, recordShardAssignment, scheduleFitsCommand, scheduleShards } from './e2e-schedule.ts';
 
 async function preflightSelection(
   userArgs: string[],
   split: (argv: readonly string[]) => { listArgs: string[]; runExtraArgs: string[] },
+  signal?: AbortSignal,
 ): Promise<ListedPair[]> {
   const allowEmpty = userArgs.includes('--changed-since');
   const { listArgs: selectionListArgs } = split(userArgs);
   const listArgs = [e2eCli, 'list', ...selectionListArgs, ...(allowEmpty ? ['--pass-with-no-tests'] : []), '--reporter', 'json'];
-  const listed = await captureChild(process.execPath, listArgs, process.env);
+  const listed = await captureChild(process.execPath, listArgs, process.env, undefined, signal);
   if (listed.code !== 0) throw Object.assign(new Error('selection preflight failed'), { exitCode: listed.code, reported: true });
   try {
     const parsed = JSON.parse(listed.stdout) as { pairs?: ListedPair[] };
@@ -25,6 +27,17 @@ async function preflightSelection(
   }
 }
 
+async function mergeBatchReports(dirs: string[], target: string, junit: boolean, signal?: AbortSignal): Promise<number> {
+  rmSync(target, { recursive: true, force: true });
+  return runChild(
+    process.execPath,
+    [e2eCli, 'merge-reports', ...dirs, '--output', relative(process.cwd(), resolve(target)), '--reporter', junit ? 'junit' : 'json'],
+    process.env,
+    undefined,
+    { signal },
+  );
+}
+
 export async function runSharded(
   userArgs: string[],
   shardWorkers: number,
@@ -32,20 +45,39 @@ export async function runSharded(
   includeLogic: boolean,
   includeDesktop: boolean,
   split: (argv: readonly string[]) => { listArgs: string[]; runExtraArgs: string[] },
+  outputDir = resolve('.e2e/run'),
+  signal?: AbortSignal,
 ): Promise<number> {
-  const pairs = await preflightSelection(userArgs, split);
+  const pairs = await preflightSelection(userArgs, split, signal);
+  signal?.throwIfAborted();
   const runnable = pairs.filter((pair) => pair.kind === 'test' && pair.disposition === 'run');
   const logicPairs = includeLogic ? runnable.filter((pair) => pair.target === 'logic') : [];
   const desktopPairs = includeDesktop ? runnable.filter((pair) => pair.target === 'desktop') : [];
   const logicTests = logicPairs.length;
   const desktopTests = desktopPairs.length;
-  const shardCount = desktopTests > 0 ? Math.min(shardWorkers, desktopTests) : 0;
+  const maximumShards = desktopTests > 0 ? Math.min(shardWorkers, desktopTests) : 0;
 
   const shardBaseDir = resolve('.e2e/shards');
+  const logicBatchBaseDir = resolve('.e2e/logic-batches');
   const mergedDir = resolve('.e2e/merged');
-  const runDir = resolve('.e2e/run');
+  const runDir = outputDir;
   const logicDir = resolve('.e2e/logic-output');
+  const historyPaths = [
+    join(runDir, 'report.json'),
+    ...Array.from({ length: maximumShards }, (_unused, index) => join(shardBaseDir, `s${index + 1}`, 'report.json')),
+  ];
+  const plan =
+    maximumShards > 0 && !userArgs.some((arg) => /^--(?:repeat-each|agent)(?:=|$)/u.test(arg))
+      ? scheduleShards(
+          pairs.filter((pair) => pair.kind === 'test' && pair.target === 'desktop' && pair.disposition === 'run'),
+          maximumShards,
+          readDurationHistory(historyPaths),
+        )
+      : undefined;
+  const scheduled = plan && scheduleFitsCommand(plan) ? plan : undefined;
+  const shardCount = scheduled?.shards.length ?? maximumShards;
   rmSync(shardBaseDir, { recursive: true, force: true });
+  rmSync(logicBatchBaseDir, { recursive: true, force: true });
   rmSync(mergedDir, { recursive: true, force: true });
   rmSync(logicDir, { recursive: true, force: true });
   for (const name of readdirSync(resolve('.e2e')).filter((entry) => /^network-w\d+\.jsonl$/u.test(entry))) {
@@ -61,8 +93,10 @@ export async function runSharded(
     return '';
   })();
   const junitEnabled = reporterValue.split(',').includes('junit');
-  const tarball = shardCount > 0 ? await packPluginOnce() : undefined;
-  console.log(`Running ${logicTests} logic tests (parallel) and ${desktopTests} desktop tests across ${shardCount} isolated hosts…`);
+  const tarball = shardCount > 0 ? await packPluginOnce(signal) : undefined;
+  console.log(
+    `Running ${logicTests} logic tests (parallel) and ${desktopTests} desktop tests across ${shardCount} isolated hosts (${scheduled ? 'duration-balanced' : 'native'} scheduling)`,
+  );
   const hosts: IsolatedHost[] = [];
   const modelPorts = await Promise.all(Array.from({ length: shardCount }, () => reserveModelPort()));
   if (tarball !== undefined) {
@@ -74,6 +108,7 @@ export async function runSharded(
           networkLogPath: resolve(shardCount === 1 ? '.e2e/network.jsonl' : `.e2e/network-w${index + 1}.jsonl`),
           publicSessionPath: resolve(`.e2e/dsh-session-w${index + 1}.json`),
           modelPort: modelPorts[index],
+          signal,
         }),
       ),
     );
@@ -83,8 +118,16 @@ export async function runSharded(
       else startErrors.push(entry.reason instanceof Error ? entry.reason.message : String(entry.reason));
     }
     if (startErrors.length > 0) {
-      await Promise.allSettled(hosts.map((host) => host.stop()));
-      await flushRemainingCoverage(covDir);
+      const stopped = await Promise.allSettled(hosts.map((host) => host.stop()));
+      for (const result of stopped) {
+        if (result.status === 'rejected')
+          startErrors.push(`cleanup: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
+      }
+      try {
+        await flushRemainingCoverage(process.env.DSH_E2E_COVERAGE === '0' ? undefined : covDir);
+      } catch (error) {
+        startErrors.push(`coverage cleanup: ${error instanceof Error ? error.message : String(error)}`);
+      }
       throw new Error(`部分隔离宿主启动失败：\n${startErrors.join('\n')}`);
     }
   }
@@ -95,13 +138,34 @@ export async function runSharded(
   try {
     mkdirSync(shardBaseDir, { recursive: true });
     const tasks: Array<Promise<number>> = [];
-    let compareSelection = false;
     if (logicTests > 0) {
       const splitArgs = split(userArgs);
       const decisionFiltered = process.env.DSH_JEV_REPLAY === '1' && hasDecisionSource();
-      const selection = logicSelectionArgs(logicPairs, splitArgs.listArgs, decisionFiltered);
-      compareSelection = selection[0] === '--changed-since';
-      tasks.push(runLogicOnlySet([...splitArgs.runExtraArgs, ...selection], shardWorkers, logicDir, process.env));
+      const batches = logicSelectionBatches(logicPairs, splitArgs.listArgs, decisionFiltered);
+      tasks.push(
+        (async () => {
+          if (batches.length === 1) {
+            return runLogicOnlySet([...splitArgs.runExtraArgs, ...batches[0]], shardWorkers, logicDir, process.env, signal);
+          }
+          mkdirSync(logicBatchBaseDir, { recursive: true });
+          const batchDirs: string[] = [];
+          let batchExit = 0;
+          for (const [index, batch] of batches.entries()) {
+            const batchDir = join(logicBatchBaseDir, `b${index + 1}`);
+            batchDirs.push(batchDir);
+            const code = await runLogicOnlySet(
+              [...splitArgs.runExtraArgs, ...batch, '--workers', '1', '--pass-with-no-tests'],
+              1,
+              batchDir,
+              process.env,
+              signal,
+            );
+            if (code !== 0 && batchExit === 0) batchExit = code;
+          }
+          const merged = await mergeBatchReports(batchDirs, logicDir, junitEnabled, signal);
+          return batchExit !== 0 ? batchExit : merged;
+        })(),
+      );
     }
     shardDirs.forEach((outputDir, index) => {
       const host = hosts[index];
@@ -110,16 +174,17 @@ export async function runSharded(
       const splitArgs = split(userArgs);
       const shardArgs = [
         ...splitArgs.runExtraArgs,
-        ...exactTitleGrep(desktopPairs),
+        ...(scheduled
+          ? exactSelectionArgs(scheduled.shards[index]?.pairs ?? [])
+          : [...new Set(desktopPairs.map((pair) => pair.file).filter((file): file is string => file !== undefined))]),
         '--target',
         'desktop',
-        '--shard',
-        `${index + 1}/${shardCount}`,
+        ...(scheduled ? [] : ['--shard', `${index + 1}/${shardCount}`]),
         '--workers',
         '1',
         '--pass-with-no-tests',
         '--output',
-        outputDir,
+        `.e2e/shards/s${index + 1}`,
         '--reporter',
         junitEnabled ? 'junit' : 'json',
       ];
@@ -134,18 +199,31 @@ export async function runSharded(
             MOCK_MODEL_PORT: String(modelPorts[index]),
           },
           `w${index + 1}`,
-        ),
+          { signal },
+        ).then((code) => {
+          if (scheduled && existsSync(join(outputDir, 'report.json'))) recordShardAssignment(outputDir, scheduled, index);
+          return code;
+        }),
       );
     });
-    const codes = await Promise.all(tasks);
-    if (compareSelection && codes[0] === 0) {
+    const settled = await Promise.allSettled(tasks);
+    const codes = settled.map((result) => {
+      if (result.status === 'fulfilled') return result.value;
+      console.error(result.reason instanceof Error ? result.reason.message : String(result.reason));
+      return 1;
+    });
+    if (logicTests > 0 && existsSync(join(logicDir, 'report.json'))) {
       const report = JSON.parse(readFileSync(join(logicDir, 'report.json'), 'utf8'));
-      const actual: ListedPair[] = report.run.results.filter(
-        (item: { selected: boolean; status: string }) => item.selected && item.status === 'passed',
-      );
-      const identities = (items: ListedPair[]) => items.map((item) => JSON.stringify([item.file, item.titlePath])).sort();
-      if (JSON.stringify(identities(logicPairs)) !== JSON.stringify(identities(actual)))
-        throw new Error('Windows incremental run differs from preflight');
+      const actual: Array<{ file?: string; titlePath?: string[] }> = (
+        report.run.results as Array<{ file?: string; titlePath?: string[]; selected?: boolean }>
+      ).filter((item) => item.selected);
+      const identityOf = (items: Array<{ file?: string; titlePath?: string[] }>) =>
+        items.map((item) => JSON.stringify([item.file, item.titlePath])).sort();
+      const unique = new Set(identityOf(actual));
+      if (unique.size !== actual.length || JSON.stringify(identityOf(logicPairs)) !== JSON.stringify(identityOf(actual))) {
+        console.error('Logic run differs from preflight');
+        exitCode = exitCode === 0 ? 1 : exitCode;
+      }
     }
     const failed = codes.filter((code) => code !== 0);
     if (failed.length > 0) exitCode = failed[0] ?? 1;
@@ -153,16 +231,17 @@ export async function runSharded(
     console.error(error instanceof Error ? error.message : String(error));
     exitCode = exitCode === 0 ? 1 : exitCode;
   } finally {
-    await Promise.allSettled(hosts.map((host) => host.dumpCoverage()));
+    const dumped = await Promise.allSettled(hosts.map((host) => host.dumpCoverage()));
     const stopped = await Promise.allSettled(hosts.map((host) => host.stop()));
-    for (const entry of stopped) {
+    for (const entry of [...dumped, ...stopped]) {
       if (entry.status === 'rejected') {
         console.error(entry.reason instanceof Error ? entry.reason.message : String(entry.reason));
         exitCode = exitCode === 0 ? 1 : exitCode;
       }
     }
-    await flushRemainingCoverage(covDir);
+    await flushRemainingCoverage(process.env.DSH_E2E_COVERAGE === '0' ? undefined : covDir);
   }
+  if (signal?.aborted) return exitCode || 1;
 
   if (shardCount === 0) {
     if (existsSync(join(logicDir, 'report.json'))) {
@@ -187,8 +266,10 @@ export async function runSharded(
       for (let attempt = 0; attempt < (process.platform === 'win32' ? 3 : 1); attempt += 1) {
         mergeCode = await runChild(
           process.execPath,
-          [e2eCli, 'merge-reports', ...shardDirs, '--output', mergedDir, '--reporter', 'junit'],
+          [e2eCli, 'merge-reports', ...shardDirs, '--output', relative(process.cwd(), mergedDir), '--reporter', 'junit'],
           process.env,
+          undefined,
+          { signal },
         );
         if (mergeCode === 0 || existsSync(join(mergedDir, 'report.json'))) break;
       }
@@ -197,6 +278,7 @@ export async function runSharded(
         if (exitCode === 0) return mergeCode === 0 ? 1 : mergeCode;
         return exitCode;
       }
+      if (mergeCode !== 0 && exitCode === 0) exitCode = mergeCode;
     }
     mergeEvidence(targetMerged, shardDirs);
     await combineLogicAndRender(targetMerged, logicDir, logicTests > 0, junitEnabled);

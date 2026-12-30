@@ -23,6 +23,7 @@ export type IsolatedHostOptions = {
   publicSessionPath?: string;
   modelPort: number;
   port?: number;
+  signal?: AbortSignal;
 };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -95,7 +96,21 @@ export function reserveModelPort(): Promise<number> {
   });
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function cleanupWithError(stop: () => Promise<void>, error: unknown): Promise<Error> {
+  try {
+    await stop();
+  } catch (cleanupError) {
+    return new Error(errorMessage(error) + '\n' + errorMessage(cleanupError));
+  }
+  return error instanceof Error ? error : new Error(errorMessage(error));
+}
+
 export async function startIsolatedHost(options: IsolatedHostOptions): Promise<IsolatedHost> {
+  options.signal?.throwIfAborted();
   if (!Number.isInteger(options.modelPort) || options.modelPort < 1 || options.modelPort > 65535)
     throw new Error('Invalid mock model port');
   mkdirSync(logDir, { recursive: true });
@@ -134,12 +149,26 @@ export async function startIsolatedHost(options: IsolatedHostOptions): Promise<I
   const stop = async (): Promise<void> => {
     if (stopped) return;
     stopped = true;
-    await triggerProbeUrls(childEnv.DSH_E2E_COV_DIR);
-    const teardownExit = await runVerify(['--teardown', sessionPath], basename(stopLogPath), childEnv);
-    rmSync(publicSessionPath, { force: true });
-    if (teardownExit !== 0) {
-      throw new Error(`isolated host cleanup failed:\n${tailOf(stopLogPath)}`);
+    const errors: unknown[] = [];
+    try {
+      await triggerProbeUrls(childEnv.DSH_E2E_COV_DIR);
+    } catch (error) {
+      errors.push(new Error('coverage probe cleanup failed: ' + errorMessage(error)));
     }
+    try {
+      const teardownExit = await runVerify(['--teardown', sessionPath], basename(stopLogPath), childEnv);
+      if (teardownExit !== 0) {
+        throw new Error(`isolated host cleanup failed:\n${tailOf(stopLogPath)}`);
+      }
+    } catch (error) {
+      errors.push(error);
+    }
+    try {
+      rmSync(publicSessionPath, { force: true });
+    } catch (error) {
+      errors.push(error);
+    }
+    if (errors.length > 0) throw new Error(errors.map(errorMessage).join('\n'));
   };
   const startExit = await runVerify(
     [
@@ -153,24 +182,29 @@ export async function startIsolatedHost(options: IsolatedHostOptions): Promise<I
     basename(startLogPath),
     childEnv,
   );
-  if (startExit !== 2 || !existsSync(sessionPath)) {
-    if (existsSync(sessionPath)) {
-      try {
-        await stop();
-      } catch {}
-    }
-    throw new Error(`isolated host slot ${slot} (claim ${claim}) did not become ready (exit ${startExit}):\n${tailOf(startLogPath)}`);
+  const sessionPresent = existsSync(sessionPath);
+  if (startExit !== 2 || !sessionPresent) {
+    const error = new Error(
+      `isolated host slot ${slot} (claim ${claim}) did not become ready (exit ${startExit}):\n${tailOf(startLogPath)}`,
+    );
+    if (!sessionPresent) throw error;
+    throw await cleanupWithError(stop, error);
   }
-  const rawSession: unknown = JSON.parse(readFileSync(sessionPath, 'utf8'));
-  if (rawSession === null || typeof rawSession !== 'object' || !('origin' in rawSession) || typeof rawSession.origin !== 'string') {
-    await stop();
-    throw new Error('isolated DSH session has no origin');
+  let rawSession: { origin: string } & Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(sessionPath, 'utf8'));
+    if (parsed === null || typeof parsed !== 'object' || !('origin' in parsed) || typeof parsed.origin !== 'string') {
+      throw new Error('isolated DSH session has no origin');
+    }
+    rawSession = parsed as { origin: string } & Record<string, unknown>;
+  } catch (error) {
+    throw await cleanupWithError(stop, error);
   }
   try {
     writeFileSync(publicSessionPath, JSON.stringify({ ...rawSession, modelPort: options.modelPort }), { mode: 0o600 });
+    options.signal?.throwIfAborted();
   } catch (error) {
-    await stop();
-    throw error;
+    throw await cleanupWithError(stop, error);
   }
   return {
     slot,

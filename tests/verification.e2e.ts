@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'e2e';
+import { readWorkspaceDigest } from './support/e2e-fixture.ts';
 
 const script = resolve(import.meta.dirname, '../scripts/verification.ts');
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -15,7 +16,6 @@ function run(cwd: string, mode: string, env: Record<string, string>) {
     env: {
       PATH: process.env.PATH,
       SystemRoot: process.env.SystemRoot,
-      GIT_DIR: git('rev-parse', '--absolute-git-dir'),
       GITHUB_REPOSITORY: 'example/repository',
       GITHUB_RUN_ID: '123',
       GITHUB_RUN_ATTEMPT: '2',
@@ -81,32 +81,83 @@ test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] },
   test('保留失败与跳过状态，拒绝另一提交的测试报告及未登记的检查', () => {
     const root = mkdtempSync(join(tmpdir(), 'evidence-'));
     try {
+      const dir = join(root, '.e2e/run');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(root, '.gitignore'), '.e2e/\n');
+      const fixtureGit = (...args: string[]) => {
+        const result = spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args], {
+          cwd: root,
+          encoding: 'utf8',
+          timeout: 15000,
+        });
+        expect(result.status, result.stderr).toBe(0);
+        return result.stdout.trim();
+      };
+      fixtureGit('init', '-q');
+      fixtureGit('add', '-A');
+      fixtureGit('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--no-verify', '-m', 'fixture');
+      const revision = fixtureGit('rev-parse', 'HEAD');
       const env = { GITHUB_JOB: 'agent-e2e', PLAN: 'logic' };
       const failed = run(root, 'report', { ...env, CHECK_RESULTS: 'e2e=failure full=skipped' });
       expect(failed.status, failed.stderr).toBe(0);
       const evidence = JSON.parse(failed.stdout.slice('verification-v1 '.length));
       expect(evidence.checks).toMatchObject([{ outcome: 'failure' }, { outcome: 'skipped' }]);
       expect(evidence.facts).toEqual({});
-      const dir = join(root, '.e2e/run');
-      mkdirSync(dir, { recursive: true });
+      const verification = {
+        schema: 'dsh-e2e-run-v1',
+        id: 'fixture-run',
+        coverage: false,
+        reportId: 'fixture-report',
+        unchanged: true,
+        exitCode: 0,
+        inputDigest: readWorkspaceDigest(root),
+        inputAfter: readWorkspaceDigest(root),
+      };
       const report = {
+        schemaVersion: 'report-1',
+        id: 'fixture-report',
+        wrapperId: 'fixture-run',
         vcs: { commit: 'a'.repeat(40) },
         summary: { selected: 1, passed: 1, failed: 0, skipped: 0 },
         results: [{ selected: true, status: 'passed', source: { file: 'tests/flow.e2e.ts', line: 9 }, log: 'untrusted-output' }],
         status: 'passed',
       };
       const probe = () => {
-        writeFileSync(join(dir, 'report.json'), JSON.stringify({ run: report }));
+        writeFileSync(join(dir, 'report.json'), JSON.stringify({ schemaVersion: 'report-1', run: report }));
+        writeFileSync(join(dir, 'verification.json'), JSON.stringify(verification));
         return run(root, 'report', { ...env, CHECK_RESULTS: 'e2e=success' });
       };
       const stale = probe();
       expect(stale.status).toBe(1);
       expect(stale.stdout).toBe('');
-      report.vcs.commit = git('rev-parse', 'HEAD');
+      report.vcs.commit = revision;
       const current = probe();
       expect(current.status, current.stderr).toBe(0);
       expect(current.stdout).toContain('tests/flow.e2e.ts:9');
       expect(current.stdout).not.toContain('untrusted-output');
+      verification.reportId = 'other-report';
+      writeFileSync(join(dir, 'verification.json'), JSON.stringify(verification));
+      expect(probe().stderr).toContain('belongs to another report');
+      verification.reportId = 'fixture-report';
+      report.wrapperId = 'other-wrapper';
+      expect(probe().stderr).toContain('another wrapper run');
+      report.wrapperId = 'fixture-run';
+      verification.coverage = true;
+      mkdirSync(join(root, '.e2e/coverage'), { recursive: true });
+      writeFileSync(
+        join(root, '.e2e/coverage/summary.json'),
+        '{"total":{"lines":{"pct":100},"branches":{"pct":100},"functions":{"pct":100}}}',
+      );
+      expect(probe().stderr).toContain('coverage summary belongs to another run');
+      verification.coverage = false;
+      const missing = probe();
+      expect(missing.status, missing.stderr).toBe(0);
+      verification.inputAfter = 'stale';
+      writeFileSync(join(dir, 'verification.json'), JSON.stringify(verification));
+      expect(probe().status).toBe(1);
+      verification.inputAfter = readWorkspaceDigest(root);
+      const restored = probe();
+      expect(restored.status, restored.stderr).toBe(0);
       const qa = {
         GITHUB_JOB: 'qa-security',
         PLAN: 'logic',

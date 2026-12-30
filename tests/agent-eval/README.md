@@ -21,7 +21,7 @@ node tests/agent-eval/cli.ts --profile tests/agent-eval/profiles/improved-v1.jso
 
 两套评测报告都记录 `dsh-evaluation-metadata-v1` 元数据：`runId`、`modelId`、`endpointAlias`、`startedAt`、`finishedAt`、Git revision 与 dirty 状态。Git 信息是评测启动时读取的快照。Agent 报告另含 profile 路径、用例集摘要和分组；工具评测报告记录已选场景。
 
-`modelId` 是调用方配置的技术标识，不是凭据。`EVAL_LLM_ENDPOINT_ALIAS` 默认使用 `configured-endpoint`，只允许字母、数字、点、下划线与连字符，不能填入 URL、路径、密钥或邮箱。报告与日志不记录 `EVAL_LLM_BASE_URL`、`EVAL_LLM_API_KEY` 或工作区绝对路径。
+`modelId` 是调用方配置的技术标识，只允许字母、数字、点、下划线、冒号、斜杠与连字符，不能包含 URL 协议、Windows 路径、反斜杠或邮箱；不合法时在发起模型请求前失败。`EVAL_LLM_ENDPOINT_ALIAS` 默认使用 `configured-endpoint`，只允许字母、数字、点、下划线与连字符，不能填入 URL、路径、密钥或邮箱。报告与日志不记录 `EVAL_LLM_BASE_URL`、`EVAL_LLM_API_KEY` 或工作区绝对路径，JSON 对象键也按同一规则脱敏。
 
 Token 汇总来自 AI SDK 的 `usage`。端点省略 `total_tokens` 时，由输入与输出 token 求和；缺少输入或输出计数时，该步用量、汇总与费用保持 `null`，Markdown 显示「未知」，不按零计。评测不增加模型调用。
 
