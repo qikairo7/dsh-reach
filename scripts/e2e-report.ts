@@ -8,6 +8,7 @@ export type MergedReport = {
     durationMs?: number;
     startedAt?: string;
     finishedAt?: string;
+    usage?: Record<string, number>;
     serialGroups?: Array<Record<string, unknown>>;
     errors?: Array<unknown>;
     summary?: {
@@ -76,13 +77,54 @@ export function printMergedSummary(runDir: string): void {
   );
 }
 
-export async function combineLogicAndRender(runDir: string, logicDir: string, includeLogic: boolean, junitEnabled: boolean): Promise<void> {
+function mergeUsage(usage: Record<string, number> | undefined, incoming: Record<string, number> | undefined) {
+  if (!usage || !incoming) throw new Error('Missing E2E usage');
+  for (const [key, value] of Object.entries(incoming)) {
+    if (!Object.hasOwn(usage, key)) {
+      if (key !== 'modelCachedTokens' && key !== 'estimatedCostUsd') throw new Error('Unknown E2E usage field');
+      usage[key] = value;
+    } else if (key !== 'discoveredResults') {
+      const total = key.startsWith('max') ? Math.max(usage[key], value) : usage[key] + value;
+      if (!Number.isFinite(total)) throw new Error('Invalid E2E usage total');
+      usage[key] = total;
+    }
+  }
+}
+
+function reconcileDiscovery(run: NonNullable<MergedReport['run']>) {
+  if (!run.results || !run.summary || !run.usage) throw new Error('Missing E2E discovery data');
+  const seen = new Set(run.results.filter((row) => row.selected).map((row) => row.testId));
+  run.results = run.results.filter((row) => {
+    if (row.selected) return true;
+    if (seen.has(row.testId)) return false;
+    seen.add(row.testId);
+    return true;
+  });
+  run.summary.discovered = run.results.length;
+  run.usage.discoveredResults = run.results.length;
+}
+
+export async function combineLogicAndRender(
+  runDir: string,
+  logic: string | readonly string[],
+  includeLogic: boolean,
+  junitEnabled: boolean,
+  partNumbers?: readonly number[],
+): Promise<void> {
   const reportPath = join(runDir, 'report.json');
   if (!existsSync(reportPath)) return;
   const document = JSON.parse(readFileSync(reportPath, 'utf8')) as Record<string, unknown> & {
     run: NonNullable<MergedReport['run']>;
   };
-  if (includeLogic && existsSync(join(logicDir, 'report.json'))) {
+  const directories = typeof logic === 'string' ? [logic] : logic;
+  if (
+    partNumbers !== undefined &&
+    (partNumbers.length !== directories.length || partNumbers.some((value) => !Number.isSafeInteger(value) || value < 1))
+  )
+    throw new Error('Invalid E2E partition numbers');
+  for (const [index, logicDir] of directories.entries()) {
+    if (!includeLogic || !existsSync(join(logicDir, 'report.json'))) continue;
+    const folder = typeof logic === 'string' ? 'logic' : 'part-' + (partNumbers?.[index] ?? index + 2);
     const logicDocument = JSON.parse(readFileSync(join(logicDir, 'report.json'), 'utf8')) as {
       run: NonNullable<MergedReport['run']>;
     };
@@ -95,7 +137,7 @@ export async function combineLogicAndRender(runDir: string, logicDir: string, in
               ...row,
               artifacts: (row.artifacts ?? []).map((artifact) => ({
                 ...artifact,
-                ...(artifact.path === undefined ? {} : { path: `logic/${artifact.path}` }),
+                ...(artifact.path === undefined ? {} : { path: `${folder}/${artifact.path}` }),
               })),
             };
           })
@@ -105,7 +147,20 @@ export async function combineLogicAndRender(runDir: string, logicDir: string, in
       document.run.results?.push(attempts === undefined ? row : { ...row, attempts });
     }
     if (existsSync(join(logicDir, 'results'))) {
-      cpSync(join(logicDir, 'results'), join(runDir, 'results', 'logic'), { recursive: true });
+      cpSync(join(logicDir, 'results'), join(runDir, 'results', folder), { recursive: true });
+    }
+    if (typeof logic !== 'string') {
+      const evidence = join(logicDir, 'evidence');
+      if (existsSync(evidence)) {
+        mkdirSync(join(runDir, 'evidence'), { recursive: true });
+        for (const name of readdirSync(evidence).filter((value) => value.endsWith('.json'))) {
+          const entry = JSON.parse(readFileSync(join(evidence, name), 'utf8'));
+          if (typeof entry.screenshot === 'string')
+            entry.screenshot = 'results/' + folder + '/' + entry.screenshot.replace(/^results\//u, '');
+          writeFileSync(join(runDir, 'evidence', folder + '-' + name), JSON.stringify(entry));
+        }
+      }
+      mergeUsage(document.run.usage, logicDocument.run.usage);
     }
     document.run.serialGroups = [...(document.run.serialGroups ?? []), ...(logicDocument.run.serialGroups ?? [])];
     document.run.errors = [...(document.run.errors ?? []), ...(logicDocument.run.errors ?? [])];
@@ -121,17 +176,20 @@ export async function combineLogicAndRender(runDir: string, logicDir: string, in
       ...(lSummary.flaky === undefined ? {} : { flaky: (mSummary.flaky ?? 0) + lSummary.flaky }),
       ...(lSummary.skipped === undefined ? {} : { skipped: (mSummary.skipped ?? 0) + lSummary.skipped }),
     };
+    const logicStartedAt = Date.parse(logicDocument.run.startedAt ?? '');
+    if (logicStartedAt < Date.parse(document.run.startedAt ?? '')) document.run.startedAt = logicDocument.run.startedAt;
     const logicFinishedAt = Date.parse(logicDocument.run.finishedAt ?? '');
     const mergedFinishedAt = Date.parse(document.run.finishedAt ?? '');
     if (Number.isFinite(logicFinishedAt) && (!Number.isFinite(mergedFinishedAt) || logicFinishedAt > mergedFinishedAt)) {
       document.run.finishedAt = logicDocument.run.finishedAt;
-      document.run.durationMs = logicFinishedAt - Date.parse(document.run.startedAt ?? '');
     }
+    document.run.durationMs = Date.parse(document.run.finishedAt ?? '') - Date.parse(document.run.startedAt ?? '');
     if ((logicDocument.run.exitCode ?? 0) !== 0 && (document.run.exitCode ?? 0) === 0) {
       document.run.exitCode = logicDocument.run.exitCode;
       document.run.status = logicDocument.run.status;
     }
   }
+  if (typeof logic !== 'string') reconcileDiscovery(document.run);
   writeFileSync(reportPath, JSON.stringify(document, null, 2), 'utf8');
 
   const projectRoot = process.cwd();
