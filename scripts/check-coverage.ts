@@ -16,6 +16,7 @@ import {
 } from './coverage-source.ts';
 import type { ArtifactSource, CoverageScope, FileSummary, MetricSummary } from './coverage-source.ts';
 import { compareThresholds } from './coverage-ratchet.ts';
+import { acceptsCoverage, mergedHit } from './e2e-ci-policy.ts';
 
 export type { FileSummary, MetricSummary } from './coverage-source.ts';
 
@@ -158,12 +159,14 @@ function combineSummary(files: Record<string, FileSummary>): FileSummary {
   };
 }
 
+export type CoverageSnapshot = { path: string; head: string; digest: string; number: number };
+
 export async function collectCoverageSummary(
   root: string,
   coverageDir: string,
   extraDirs: readonly string[] = [],
-): Promise<{ summary: Record<string, FileSummary>; total: FileSummary; filesFound: number; allSummary: Record<string, FileSummary> }> {
-  const scopeFiles = discoverScopeFiles(root);
+  snapshot?: CoverageSnapshot,
+): Promise<CoverageResult> {
   const acc = new Map<string, Acc>();
   const dirs = [coverageDir, ...extraDirs];
   const artifacts = new Map<string, ArtifactSource[]>();
@@ -188,7 +191,61 @@ export async function collectCoverageSummary(
         }
       }
     }
-  for (const files of Object.values(scopeFiles)) {
+  if (snapshot) {
+    const sources = [...acc].map(([file, hits]) => ({
+      file,
+      lines: [...hits.lineHits],
+      functions: [...hits.fnHits],
+      branches: [...hits.brHits],
+      tsBranches: [...hits.tsBranchKeys],
+    }));
+    const { path, head, digest, number } = snapshot;
+    writeFileSync(path, JSON.stringify({ head, digest, number, filesFound, sources }));
+  }
+  return summarizeCoverage(root, acc, filesFound);
+}
+
+function mergeHits<K extends number | string>(target: Map<K, number>, entries: unknown, valid: (key: unknown) => key is K) {
+  if (!Array.isArray(entries)) throw new Error('Missing coverage hits');
+  for (const pair of entries) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !valid(pair[0]) || (pair[1] !== 0 && pair[1] !== 1))
+      throw new Error('Invalid coverage hit');
+    target.set(pair[0], mergedHit(target.get(pair[0]) ?? 0, pair[1]));
+  }
+}
+
+export function mergeCoverageSnapshots(root: string, snapshots: readonly CoverageSnapshot[]): CoverageResult {
+  const allowed = new Set(Object.values(discoverScopeFiles(root)).flat());
+  const acc = new Map<string, Acc>();
+  const line = (key: unknown): key is number => typeof key === 'number' && Number.isSafeInteger(key) && key > 0;
+  const symbol = (key: unknown): key is string => typeof key === 'string' && key.length > 0;
+  let filesFound = 0;
+  for (const snapshot of snapshots) {
+    const part = JSON.parse(readFileSync(snapshot.path, 'utf8'));
+    if (!acceptsCoverage(part.head === snapshot.head, part.digest === snapshot.digest, part.number === snapshot.number))
+      throw new Error('Mismatched coverage snapshot');
+    if (!line(part.filesFound) || !Array.isArray(part.sources)) throw new Error('Invalid coverage snapshot');
+    filesFound += part.filesFound;
+    for (const row of part.sources) {
+      if (!allowed.has(row.file) || !Array.isArray(row.tsBranches)) throw new Error('Invalid coverage source');
+      const record = acc.get(row.file) ?? emptyAcc();
+      mergeHits(record.lineHits, row.lines, line);
+      mergeHits(record.fnHits, row.functions, symbol);
+      mergeHits(record.brHits, row.branches, symbol);
+      for (const index of record.lineHits.keys()) record.execLines.add(index);
+      for (const key of row.tsBranches) {
+        if (!symbol(key) || !record.brHits.has(key)) throw new Error('Unknown TypeScript branch');
+        record.tsBranchKeys.add(key);
+      }
+      acc.set(row.file, record);
+    }
+  }
+  if (!filesFound) throw new Error('Missing coverage snapshots');
+  return summarizeCoverage(root, acc, filesFound);
+}
+
+function summarizeCoverage(root: string, acc: Map<string, Acc>, filesFound: number): CoverageResult {
+  for (const files of Object.values(discoverScopeFiles(root))) {
     for (const rel of files) if (!acc.has(rel)) acc.set(rel, emptyAcc());
   }
   const allSummary: Record<string, FileSummary> = {};
