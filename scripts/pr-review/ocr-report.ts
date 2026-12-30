@@ -1,4 +1,4 @@
-import { readFileSync, appendFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import config from '../../config/cloud-review.json' with { type: 'json' };
@@ -62,7 +62,10 @@ export function officialReview(rev: Revision, usage: (input: unknown, output: un
 if (import.meta.main) {
   const { rev } = reviewTarget();
   if (process.argv[2] === 'prepare') {
-    appendFileSync(required('GITHUB_OUTPUT'), 'settings=' + JSON.stringify(config) + '\n');
+    const prefix = mkdtempSync(join(required('RUNNER_TEMP'), 'ocr-npm-'));
+    const bin = process.platform === 'win32' ? prefix : join(prefix, 'bin');
+    appendFileSync(required('GITHUB_PATH'), bin + '\n');
+    appendFileSync(required('GITHUB_OUTPUT'), 'prefix=' + prefix + '\nsettings=' + JSON.stringify(config) + '\n');
   } else if (process.argv[2] === 'verify') {
     const comments = officialReview(rev, () => undefined);
     console.log(JSON.stringify({ paths: rev.paths, comments: comments.length }));
