@@ -70,11 +70,12 @@ test.describe('并行工程检查', { platforms: ['node'], tags: ['smoke'] }, ()
     const work = mkdtempSync(join(tmpdir(), 'dsh-check-models-'));
     try {
       cpSync(join(root, 'scripts/tla'), join(work, 'scripts/tla'), { recursive: true });
+      writeFileSync(join(work, 'scripts/tla/helper.ts'), 'export const helper = 0;');
       writeFileSync(
         join(work, 'resources.mjs'),
         `import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 if (isMainThread) {
   os.availableParallelism = () => Number(process.env.CORES);
@@ -83,12 +84,17 @@ if (isMainThread) {
 } else {
   const first = workerData[0].split('/').at(-1);
   writeFileSync('lane-' + first, JSON.stringify(workerData));
-  if (first === 'attempts.tla.ts' && process.env.FAULT) {
+  const marker = 'injected-' + process.env.FAULT;
+  if (process.env.FAULT && workerData.includes('scripts/tla/attempts.tla.ts') && !existsSync(marker)) {
+    writeFileSync(marker, first, { flag: 'wx' });
     if (process.env.FAULT === 'partial') parentPort.postMessage({fileName: workerData[0], status: 'verified', counterexamples: 0});
     process.exit(process.env.FAULT === 'crash' ? 7 : 0);
   }
 }`,
       );
+      const files = readdirSync(join(work, 'scripts/tla'), { recursive: true, encoding: 'utf8' });
+      const models = files.filter((file) => file.endsWith('.tla.ts'));
+      expect(models.length).toBeGreaterThan(0);
       const memory = 4 * 1024 ** 3;
       for (const [cores, bytes, cap, fault, expected] of [
         [4, memory, 2, '', 2],
@@ -119,10 +125,10 @@ if (isMainThread) {
             windowsHide: true,
           },
         );
-        expect(run.status, run.stderr).toBe(1);
+        expect(run.status, run.stdout + run.stderr).toBe(1);
         expect(run.stderr).toBe('');
         expect(run.stdout.trim().split('\n')).toHaveLength(1);
-        expect(run.stdout).toContain('TLA-ts FAIL failed=10/10 ');
+        expect(run.stdout).toContain('TLA-ts FAIL failed=' + models.length + '/' + models.length + ' ');
         const lanes = readdirSync(work).filter((file) => file.startsWith('lane-'));
         expect(lanes).toHaveLength(expected);
         for (const lane of lanes) rmSync(join(work, lane));
@@ -130,7 +136,8 @@ if (isMainThread) {
         if (!log) throw new Error('Missing failure report');
         const details = readFileSync(join(work, log), 'utf8');
         expect(details.length).toBeLessThanOrEqual(8192);
-        for (const name of readdirSync(join(work, 'scripts/tla'))) expect(details).toContain('scripts/tla/' + name + ':');
+        for (const name of models) expect(details).toContain('scripts/tla/' + name.replaceAll('\\', '/') + ':');
+        expect(details).not.toContain('helper.ts');
         if (fault === 'crash') expect(details).toContain('Worker failed with exit 7');
         if (fault === 'empty') expect(details).toContain('Worker exited without complete evidence');
         if (fault === 'partial') expect(details).toContain('Incomplete model evidence');

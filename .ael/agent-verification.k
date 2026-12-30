@@ -150,6 +150,7 @@ impl.Bind(ref.invariant("release_never_leaves_half_published_lock")) {
         impl.file("tests/release/published-verification.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by release.e2e.ts.")
         impl.file("scripts/tla/release.tla.ts", purpose = "Checks retry decisions from partial release states, with at most two missing assets.")
         impl.file("scripts/check-tla.ts", purpose = "Requires counterexamples for unsafe or incomplete recovery.")
+        impl.file("scripts/tla-runner.ts", purpose = "Checks model compilation, state bounds, completed exploration and counterexamples.")
     ]
     unverified = [
         impl.Gap { reason = "publish=true execution against the real npm registry is only run with explicit human release approval." }

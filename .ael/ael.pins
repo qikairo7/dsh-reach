@@ -21,6 +21,9 @@
         "scripts/check-tla.ts": {
           "content_hash": "245aea5ca71ca885ab8b027d50e06b8e2b827983aba5fdff16bc39ddf9879fdb"
         },
+        "scripts/tla-runner.ts": {
+          "content_hash": "4f71c7794a11f72b9eac8d18bc51a9ec9fe40d6f0459cb2bc0f64cdf1b1f7069"
+        },
         "scripts/tla/attempts.tla.ts": {
           "content_hash": "7359e18e36989cde1cf6588774c46017aae4d8fc7c431b511ef685a61ec85d11"
         },
@@ -28,7 +31,7 @@
           "content_hash": "a54d3a1c82f281b724b2f011d20cf8628874b67851cbf153d72c15ad45124ef3"
         },
         "tests/tla.e2e.ts": {
-          "content_hash": "33b2f3f9c563af2d28da2d7edf9b01f0c9f24b337f06d8e76915be154c5e5cd3"
+          "content_hash": "487b48487adb569662d650b7a58ddd628d5d8a241ce534782b6c539a25c240a6"
         }
       }
     },
@@ -76,6 +79,9 @@
       "verifier_files": {
         "scripts/check-tla.ts": {
           "content_hash": "245aea5ca71ca885ab8b027d50e06b8e2b827983aba5fdff16bc39ddf9879fdb"
+        },
+        "scripts/tla-runner.ts": {
+          "content_hash": "4f71c7794a11f72b9eac8d18bc51a9ec9fe40d6f0459cb2bc0f64cdf1b1f7069"
         },
         "scripts/tla/keyRotation.tla.ts": {
           "content_hash": "68b6e5a420d64e98852d76240641852dd18254d622ae7057cbcf0c1ec55b3761"
@@ -132,10 +138,10 @@
           "content_hash": "79ed5a3fb67a47704319f17e67109d31f16130abc0dd0bafc8cc2a4fdbf662b4"
         },
         "tests/quality-checks.e2e.ts": {
-          "content_hash": "d8796c88e51bc51524f8ec9d8598bf159026bd394c3a76abb38a9245c280e042"
+          "content_hash": "6db2d9ab5f8768259fbbefaf84a93057c77e857f7cc482a311a234d6ea1a652f"
         },
         "tests/tla.e2e.ts": {
-          "content_hash": "33b2f3f9c563af2d28da2d7edf9b01f0c9f24b337f06d8e76915be154c5e5cd3"
+          "content_hash": "487b48487adb569662d650b7a58ddd628d5d8a241ce534782b6c539a25c240a6"
         }
       }
     },
@@ -204,6 +210,9 @@
         "scripts/check-tla.ts": {
           "content_hash": "245aea5ca71ca885ab8b027d50e06b8e2b827983aba5fdff16bc39ddf9879fdb"
         },
+        "scripts/tla-runner.ts": {
+          "content_hash": "4f71c7794a11f72b9eac8d18bc51a9ec9fe40d6f0459cb2bc0f64cdf1b1f7069"
+        },
         "scripts/tla/quota.tla.ts": {
           "content_hash": "1c89c9b929374b879413b8bd349e1e3f569477ea9821c01e47e80482bdd69552"
         },
@@ -222,6 +231,9 @@
       "verifier_files": {
         "scripts/check-tla.ts": {
           "content_hash": "245aea5ca71ca885ab8b027d50e06b8e2b827983aba5fdff16bc39ddf9879fdb"
+        },
+        "scripts/tla-runner.ts": {
+          "content_hash": "4f71c7794a11f72b9eac8d18bc51a9ec9fe40d6f0459cb2bc0f64cdf1b1f7069"
         },
         "scripts/tla/release.tla.ts": {
           "content_hash": "ccd2d04748e8a0dd92fa5760b2dae0fc336898db7e0fbd21bd7beca9d5f99988"
@@ -272,6 +284,9 @@
         },
         "scripts/check-review-model.ts": {
           "content_hash": "5291412f6db91c288134495517f568075a7f6b3f2a7ca1e828d7d1ba213b1a56"
+        },
+        "scripts/tla-runner.ts": {
+          "content_hash": "4f71c7794a11f72b9eac8d18bc51a9ec9fe40d6f0459cb2bc0f64cdf1b1f7069"
         },
         "scripts/tla/adaptive.tla.ts": {
           "content_hash": "64d9afdec511f0da04103ad78e6ae54c2659a10b27acd63886e890afa229e4d3"
@@ -338,6 +353,9 @@
         "scripts/check-cooldown.ts": {
           "content_hash": "6fa9d67790e2fa46fea3cdf1091ca7d4e1a33d91e05ea1f507432f4f20bd3e9d"
         },
+        "scripts/tla-runner.ts": {
+          "content_hash": "4f71c7794a11f72b9eac8d18bc51a9ec9fe40d6f0459cb2bc0f64cdf1b1f7069"
+        },
         "scripts/tla/cooldown.tla.ts": {
           "content_hash": "0d442548e916d895edd29efe6a903cdb782ad3f8f8286470ec87c0b9b0c03a0a"
         },
@@ -353,6 +371,9 @@
       "verifier_files": {
         "scripts/check-turn.ts": {
           "content_hash": "bf2f8fc82c9b6378e8a432a42e0ee20153b22e4f863fca91db495fe53d2ef8cd"
+        },
+        "scripts/tla-runner.ts": {
+          "content_hash": "4f71c7794a11f72b9eac8d18bc51a9ec9fe40d6f0459cb2bc0f64cdf1b1f7069"
         },
         "scripts/tla/turn.tla.ts": {
           "content_hash": "c21b9f0005db81a28216b1a840914b54531fce34dc16ce477d86e6718990805c"

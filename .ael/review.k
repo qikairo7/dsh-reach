@@ -20,6 +20,7 @@ impl.Bind(ref.invariant("review_matches_revision")) {
         impl.file("tests/delivery.e2e.ts", purpose = "Checks the delivery gate or the isolated signer against simulated PR events without sending code to a provider.")
         impl.file("scripts/tla/delivery.tla.ts", purpose = "Checks that missing review, stale identity, incomplete verification and main failure prevent delivery.")
         impl.file("scripts/check-delivery.ts", purpose = "Requires each bypass mutation to have a counterexample.")
+        impl.file("scripts/tla-runner.ts", purpose = "Checks model compilation, state bounds, completed exploration and counterexamples.")
         impl.file("scripts/tla/review.tla.ts", purpose = "Interleaves review, target branch updates and merge decisions.")
         impl.file("scripts/check-review-model.ts", purpose = "Requires counterexamples for stale bases and bypassed cleanup vetoes.")
         impl.file("scripts/tla/adaptive.tla.ts", purpose = "Models review confidence, thresholds and bounded cleanup for current revisions.")

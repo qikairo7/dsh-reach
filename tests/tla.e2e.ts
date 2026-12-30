@@ -1,5 +1,17 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,33 +21,85 @@ const root = resolve(import.meta.dirname, '..');
 const greenZoneCli = join(root, 'scripts/green-zone.ts');
 const checkTlaCli = join(root, 'scripts/check-tla.ts');
 const modelsCli = join(root, 'scripts/check-models.ts');
+const expectedModels = 10;
+const expectedCounterexamples = 53;
 
 function copyModels(work: string) {
-  cpSync(join(root, 'scripts/tla'), join(work, 'scripts/tla'), { recursive: true });
-  for (const policy of [
-    'src/attemptPolicy.ts',
-    'src/keyRotation.ts',
-    'src/quotaPolicy.ts',
-    'src/turnPolicy.ts',
-    'src/cooldownPolicy.ts',
-    'scripts/release-recovery.ts',
-    'scripts/pr-review/merge-policy.ts',
-    'scripts/delivery-policy.ts',
-    'scripts/e2e-ci-policy.ts',
-  ]) {
-    mkdirSync(dirname(join(work, policy)), { recursive: true });
-    copyFileSync(join(root, policy), join(work, policy));
+  for (const directory of ['src', 'scripts']) {
+    cpSync(join(root, directory), join(work, directory), {
+      recursive: true,
+      filter(path) {
+        const item = lstatSync(path);
+        return item.isDirectory() || (item.isFile() && path.endsWith('.ts'));
+      },
+    });
   }
 }
 
-function runModels(cwd: string, concurrency = '2', cli = modelsCli) {
-  return spawnSync(process.execPath, [cli], {
+const traceWorkers = `import os from 'node:os';
+import threads from 'node:worker_threads';
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+if (threads.isMainThread) {
+  os.availableParallelism = () => 4;
+  process.availableMemory = () => 4 * 1024 ** 3;
+  const faults = process.env.RECOVERY === '1' ? ['timeout', 'exit'] : [];
+  threads.Worker = class extends threads.Worker {
+    constructor(url, options) {
+      const fault = faults.shift();
+      super(url, { ...options, env: { ...process.env, WORKER_FAULT: fault ?? '' } });
+      const [first] = options.workerData;
+      appendFileSync('lanes', JSON.stringify(options.workerData) + '\\n');
+      if (!fault) return;
+      writeFileSync(fault, first, { flag: 'wx' });
+      if (fault === 'timeout') {
+        const schedule = globalThis.setTimeout;
+        globalThis.setTimeout = (callback, duration, ...args) => {
+          globalThis.setTimeout = schedule;
+          return schedule(callback, 0, ...args);
+        };
+      }
+    }
+  };
+  syncBuiltinESMExports();
+} else if (process.env.WORKER_FAULT === 'exit') process.exit(7);`;
+
+function runModels(cwd: string, concurrency = '2', cli = modelsCli, scenario: 'normal' | 'trace' | 'recovery' = 'normal') {
+  test.setTimeout(360_000);
+  const args = [cli];
+  if (scenario !== 'normal') {
+    const preload = join(cwd, 'workers.mjs');
+    writeFileSync(preload, traceWorkers);
+    args.unshift('--import', pathToFileURL(preload).href);
+  }
+  const run = spawnSync(process.execPath, args, {
     cwd,
     encoding: 'utf8',
-    timeout: 120_000,
+    timeout: 330_000,
     windowsHide: true,
-    env: { ...process.env, DSH_VERIFICATION_CONCURRENCY: concurrency },
+    env: {
+      ...process.env,
+      TMPDIR: cwd,
+      TMP: cwd,
+      TEMP: cwd,
+      DSH_VERIFICATION_CONCURRENCY: concurrency,
+      RECOVERY: scenario === 'recovery' ? '1' : '0',
+    },
   });
+  if (run.error) throw run.error;
+  if (run.status === null) throw new Error('Model command stopped by ' + run.signal + ': ' + run.stdout + run.stderr);
+  return run;
+}
+
+function modelLanes(work: string): string[][] {
+  return readFileSync(join(work, 'lanes'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => {
+      const names: unknown = JSON.parse(line);
+      if (!Array.isArray(names) || !names.every((name) => typeof name === 'string')) throw new Error('Invalid Worker trace');
+      return names;
+    });
 }
 
 function inTempDir(prefix: string, run: (work: string) => void): void {
@@ -69,55 +133,34 @@ test.describe('TLA-ts 门禁', { platforms: ['node'], tags: ['tla', 'smoke'] }, 
   });
 
   for (const concurrency of ['1', '2']) {
-    test('并发上限为 ' + concurrency + ' 时，总入口完成 10 个模型和 53 个反例且只输出一行摘要', () => {
+    test('并发上限为 ' + concurrency + ' 时，总入口完成全部模型与反例且只输出一行摘要', () => {
       inTempDir('dsh-tla-all-', (work) => {
         copyModels(work);
-        const run = runModels(work, concurrency);
+        const run = runModels(work, concurrency, modelsCli, 'trace');
 
         expect(run.status, run.stdout + run.stderr).toBe(0);
         expect(run.stderr).toBe('');
-        expect(run.stdout.trim()).toMatch(/^TLA-ts PASS models=10 counterexamples=53 elapsedMs=\d+$/u);
+        expect(modelLanes(work)).toHaveLength(Number(concurrency));
+        const totals = 'TLA-ts PASS models=' + expectedModels + ' counterexamples=' + expectedCounterexamples;
+        expect(run.stdout.trim()).toMatch(new RegExp('^' + totals + ' elapsedMs=[0-9]+$', 'u'));
         expect(run.stdout.trim().split('\n')).toHaveLength(1);
       });
     });
   }
 
-  test('首组超时且另一组异常退出时，仅两项失败，其余八项完成真实策略验证', () => {
+  test('首组超时且另一组异常退出时，仅两项失败，其余模型完成真实策略验证', () => {
     inTempDir('dsh-tla-recovery-', (work) => {
       copyModels(work);
-      const preload = join(work, 'recovery.mjs');
-      writeFileSync(
-        preload,
-        `import os from 'node:os';
-import { syncBuiltinESMExports } from 'node:module';
-import { isMainThread, workerData } from 'node:worker_threads';
-if (isMainThread) {
-  os.availableParallelism = () => 4;
-  process.availableMemory = () => 4 * 1024 ** 3;
-  syncBuiltinESMExports();
-  const schedule = globalThis.setTimeout;
-  globalThis.setTimeout = (callback, duration, ...args) => {
-    if (duration !== 300_000) return schedule(callback, duration, ...args);
-    globalThis.setTimeout = schedule;
-    return schedule(callback, 0, ...args);
-  };
-} else if (workerData[0] === 'scripts/tla/turn.tla.ts') {
-  process.exit(7);
-}`,
-      );
-      const run = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, modelsCli], {
-        cwd: work,
-        encoding: 'utf8',
-        timeout: 120_000,
-        windowsHide: true,
-        env: { ...process.env, DSH_VERIFICATION_CONCURRENCY: '2' },
-      });
+      const run = runModels(work, '2', modelsCli, 'recovery');
+      const timedOut = readFileSync(join(work, 'timeout'), 'utf8');
+      const crashed = readFileSync(join(work, 'exit'), 'utf8');
+      expect(timedOut).not.toBe(crashed);
       expect(run.status, run.stdout + run.stderr).toBe(1);
       expect(run.stderr).toBe('');
       expect(run.stdout.trim().split('\n')).toHaveLength(1);
-      expect(run.stdout).toContain('TLA-ts FAIL failed=2/10 ');
-      expect(run.stdout).toContain('scripts/tla/attempts.tla.ts: Model timed out after 300 seconds');
-      expect(run.stdout).toContain('scripts/tla/turn.tla.ts: Worker failed with exit 7');
+      expect(run.stdout).toContain('TLA-ts FAIL failed=2/' + expectedModels + ' ');
+      expect(run.stdout).toContain(timedOut + ': Model timed out after 300 seconds');
+      expect(run.stdout).toContain(crashed + ': Worker failed with exit 7');
     });
   });
 
@@ -126,10 +169,14 @@ if (isMainThread) {
       copyModels(work);
       copyFileSync(join(work, 'scripts/tla/turn.tla.ts'), join(work, 'scripts/tla/extra.tla.ts'));
       const alias = join(work, 'alias');
-      symlinkSync(join(root, 'scripts'), alias, 'junction');
-      const extra = runModels(work, '1', join(alias, 'check-models.ts'));
-      expect(extra.status).toBe(1);
-      expect(extra.stdout.trim()).toBe('TLA-ts FAIL Register scripts/tla/extra.tla.ts in check-models.ts');
+      symlinkSync(join(work, 'scripts'), alias, 'junction');
+      try {
+        const extra = runModels(work, '1', join(alias, 'check-models.ts'));
+        expect(extra.status, extra.stdout + extra.stderr).toBe(1);
+        expect(extra.stdout.trim()).toBe('TLA-ts FAIL Register scripts/tla/extra.tla.ts in check-models.ts');
+      } finally {
+        unlinkSync(alias);
+      }
 
       rmSync(join(work, 'scripts/tla/extra.tla.ts'));
       renameSync(join(work, 'scripts/tla/quota.tla.ts'), join(work, 'scripts/tla/quota.saved'));
@@ -157,10 +204,15 @@ if (isMainThread) {
           expect(changed).not.toBe(source);
           writeFileSync(policy, changed);
         }
-        const run = runModels(work);
-        expect(run.status, run.stderr).toBe(1);
+        const run = runModels(work, '2', modelsCli, faults.length > 1 ? 'trace' : 'normal');
+        expect(run.status, run.stdout + run.stderr).toBe(1);
+        if (faults.length > 1) {
+          const lanes = modelLanes(work);
+          expect(lanes).toHaveLength(2);
+          for (const lane of lanes) expect(faults.filter((fault) => lane.includes('scripts/tla/' + fault[3] + '.tla.ts'))).toHaveLength(1);
+        }
         expect(run.stdout.trim().split('\n')).toHaveLength(1);
-        expect(run.stdout).toContain('TLA-ts FAIL failed=' + faults.length + '/10 ');
+        expect(run.stdout).toContain('TLA-ts FAIL failed=' + faults.length + '/' + expectedModels + ' ');
         for (const fault of faults) expect(run.stdout).toContain('scripts/tla/' + fault[3] + '.tla.ts: Fault injection did not change');
         expect(run.stdout).not.toContain('PASS');
       });
@@ -178,7 +230,7 @@ if (isMainThread) {
       expect(broken).not.toBe(policy);
       writeFileSync(join(work, 'src/attemptPolicy.ts'), broken);
       const run = spawnSync(process.execPath, [checkTlaCli], { cwd: work, encoding: 'utf8', timeout: 120_000, windowsHide: true });
-      expect(run.status, run.stderr).toBe(1);
+      expect(run.status, run.stdout + run.stderr).toBe(1);
       expect(run.stdout).toContain('configuredLimit');
       expect(run.stdout).toContain('startSearch(0)');
     });
