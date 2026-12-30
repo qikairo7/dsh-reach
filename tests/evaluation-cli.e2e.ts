@@ -49,7 +49,7 @@ test.describe('离线模型评测', { platforms: ['node'], tags: ['standards', '
             expect(existsSync(outDir)).toBe(false);
           }
           await failed('runtime.ts', 'missing module');
-          const faultyRuntime = `setTimeout(() => process.exit(1), 10_000); throw new Error(${JSON.stringify(apiKey)})`;
+          const faultyRuntime = "setTimeout(() => process.exit(1), 10_000); throw new Error(process.env.EVAL_LLM_API_KEY ?? '')";
           writeFileSync(join(fixture, 'runtime.ts'), faultyRuntime);
           await failed('runtime.ts', 'initialization failed');
           rmSync(join(fixture, 'report.ts'));
