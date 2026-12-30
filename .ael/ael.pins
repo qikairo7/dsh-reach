@@ -112,6 +112,9 @@
         "tests/e2e-cancellation.e2e.ts": {
           "content_hash": "087216ce1aed5d60ccf702dfb3ab9cf75318035957527a19a982b4b40442d63e"
         },
+        "tests/e2e-ci.e2e.ts": {
+          "content_hash": "2cd0245158f2708e999de606a021707b054e1327782f6e06966eba5df64ebaa0"
+        },
         "tests/e2e-coverage.e2e.ts": {
           "content_hash": "3d7e7a225c78cf57652116097b24516608418b12446a158c526cf982378a10af"
         },

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import { captureChild, e2eCli, runChild } from './e2e-cli.ts';
 import { acceptsPartition } from './e2e-ci-policy.ts';
 import { combineLogicAndRender, printMergedSummary } from './e2e-report.ts';
 import { logicSelectionArgs, type ListedPair } from './e2e-selection.ts';
+import { workspaceDigest } from './workspace-state.ts';
 
 type Selection = { file: string; target: 'logic' | 'desktop'; titlePath: string[] };
 type Part = { tests: Selection[]; load: number };
@@ -137,6 +138,7 @@ async function execute(layout: Plan) {
   const part = layout.parts[number - 1];
   if (!part) throw new Error('Unplanned E2E partition');
   const tests = part.tests;
+  const inputBefore = workspaceDigest();
   if (tests.length) {
     const desktop = tests[0].target === 'desktop';
     const args = [fileURLToPath(new URL('./e2e-run.ts', import.meta.url)), '--strict-cache', '--no-coverage-gate', '--reporter', 'junit'];
@@ -153,8 +155,10 @@ async function execute(layout: Plan) {
     if (code !== 0) throw new Error('E2E partition failed: ' + number);
     validateReport('.e2e/run/report.json', tests, layout.head);
   }
+  const inputDigest = workspaceDigest();
+  if (inputDigest !== inputBefore) throw new Error('E2E partition inputs changed during execution');
   mkdirSync('.e2e', { recursive: true });
-  writeFileSync('.e2e/part.json', JSON.stringify({ number, digest: layout.digest, tests: tests.length }));
+  writeFileSync('.e2e/part.json', JSON.stringify({ number, digest: layout.digest, tests: tests.length, inputDigest }));
 }
 
 function mergeLogs(directory: string, index: number) {
@@ -187,12 +191,19 @@ async function merge(layout: Plan) {
   const metadata = [];
   const runDir = resolve('.e2e/run');
   if (existsSync(runDir)) throw new Error('E2E merge needs a clean output directory');
+  const mergeInputDigest = workspaceDigest();
   for (const [index, part] of layout.parts.entries()) {
     const name = 'part-' + process.env.GITHUB_RUN_ID + '-' + process.env.GITHUB_RUN_ATTEMPT + '-' + (index + 1);
     if (!dirs.includes(name)) throw new Error('Unexpected E2E partition: ' + name);
     const dir = join(input, name);
     const record = JSON.parse(readFileSync(join(dir, 'part.json'), 'utf8'));
-    if (!acceptsPartition(record.digest === layout.digest, record.number === index + 1, record.tests === part.tests.length))
+    if (
+      !acceptsPartition(
+        record.digest === layout.digest,
+        record.number === index + 1,
+        record.tests === part.tests.length && record.inputDigest === mergeInputDigest,
+      )
+    )
       throw new Error('Stale E2E partition');
     if (!part.tests.length) continue;
     const report = join(dir, 'run');
@@ -217,10 +228,32 @@ async function merge(layout: Plan) {
     layout.head,
   );
   printMergedSummary(runDir);
-  if (await requiresCoverage(layout)) {
+  const fullCoverage = await requiresCoverage(layout);
+  if (fullCoverage) {
     const problems = coverageThresholdProblems(coverage.summary, coverage.total, coverage.allSummary);
     if (problems.length) throw new Error('Coverage gate failed:\n' + problems.join('\n'));
   }
+  if (workspaceDigest() !== mergeInputDigest) throw new Error('E2E merge inputs changed during execution');
+  const inputDigest = mergeInputDigest;
+  const mergedReport = JSON.parse(readFileSync(join(runDir, 'report.json'), 'utf8'));
+  const coverageDigest = createHash('sha256').update(readFileSync('.e2e/coverage/summary.json')).digest('hex');
+  const verification = {
+    schema: 'dsh-e2e-run-v1',
+    id: randomUUID(),
+    coverage: true,
+    coverageGate: layout.scope === 'full' || (layout.scope === 'incremental' && fullCoverage),
+    startedAt: mergedReport.run.startedAt,
+    finishedAt: mergedReport.run.finishedAt,
+    inputDigest,
+    inputAfter: inputDigest,
+    unchanged: true,
+    exitCode: 0,
+    reportId: mergedReport.run.id,
+    coverageDigest,
+  };
+  mergedReport.run.wrapperId = verification.id;
+  writeFileSync(join(runDir, 'report.json'), JSON.stringify(mergedReport, null, 2), 'utf8');
+  writeFileSync(join(runDir, 'verification.json'), JSON.stringify(verification, null, 2) + '\n', 'utf8');
 }
 
 const layout = await plan();

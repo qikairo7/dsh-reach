@@ -58,6 +58,7 @@ impl.Bind(ref.invariant("e2e_optimization_preserves_evidence")) {
         impl.file("tests/e2e-scheduling.e2e.ts", purpose = "Runs real native shards and the record and merge CLIs to check exact test ownership, serial groups and report preservation.")
         impl.file("tests/e2e-selection.e2e.ts", purpose = "Checks deterministic exact selection and Windows command-length fallback through the wrapper.")
         impl.file("tests/compatibility-ci.e2e.ts", purpose = "Rejects incomplete, duplicate, failed or stale matrix evidence through the public compatibility CLI.")
+        impl.file("tests/e2e-ci.e2e.ts", purpose = "Checks partition input identity and merged verification metadata binding for report, coverage and worktree inputs.")
         impl.file("tests/verification.e2e.ts", purpose = "Rejects mismatched behavior reports, coverage summaries, worktree inputs and incomplete QA evidence.")
         impl.file("scripts/tla/verification-lease.tla.ts", purpose = "Interleaves two lock owners with the production token-matching release policy.")
         impl.file("scripts/check-verification-model.ts", purpose = "Requires an ownership counterexample when another actor can release the lock.")
