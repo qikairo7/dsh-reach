@@ -80,7 +80,7 @@ function redactLocalPaths(text: string) {
     .replace(/(?:\/tmp\/|\/home\/|\/Users\/|\/var\/folders\/)[^\s"<>]+/gu, '<local-path>');
 }
 
-type AgentPreset = 'standard' | 'ptc';
+export type AgentPreset = 'standard' | 'ptc';
 
 export function agentPreset(): AgentPreset {
   const preset = process.env.DSH_E2E_PRESET ?? 'standard';
@@ -94,11 +94,9 @@ export function composerInput(screen: Screen) {
 
 export function readinessControl(screen: Screen, preset: AgentPreset) {
   if (preset === 'ptc') return composerInput(screen);
-  return screen
-    .getByRole('button', {
-      name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
-    })
-    .first();
+  return screen.getByRole('button', {
+    name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
+  });
 }
 
 export class ReadinessTimeout extends Error {
@@ -118,10 +116,11 @@ export class ReadinessTimeout extends Error {
   }
 }
 
+const activation = { timeout: 30_000 };
 const onboarding = [
-  { dialog: /^(预览版说明|Preview notes|Preview Notice)$/u, button: /^(继续|Continue)$/u },
-  { dialog: /^(开始使用|Getting started|Get started)$/u, button: /^(关闭|Close)$/u },
-  { dialog: /^(添加一个 API Key 开始使用|Add an API key to get started)$/u, button: /^(稍后配置|Configure later)$/u },
+  { dialog: /^(预览版说明|Preview notes|Preview Notice)$/u, button: /^(继续|Continue)$/u, wait: undefined },
+  { dialog: /^(开始使用|Getting started|Get started)$/u, button: /^(关闭|Close)$/u, wait: activation },
+  { dialog: /^(添加一个 API Key 开始使用|Add an API key to get started)$/u, button: /^(稍后配置|Configure later)$/u, wait: activation },
 ];
 
 async function dismissOneDialog(screen: Screen) {
@@ -129,7 +128,7 @@ async function dismissOneDialog(screen: Screen) {
     const dialog = screen.getByRole('dialog', { name: labels.dialog });
     if (!(await dialog.isVisible())) continue;
     const button = dialog.getByRole('button', { name: labels.button });
-    await expect(button).toBeEnabled();
+    await expect(button).toBeEnabled(labels.wait);
     await button.click();
     await expect(dialog).toBeHidden();
     return true;
