@@ -87,6 +87,8 @@ export async function packPluginOnce(): Promise<string> {
   return join(packDir, tarball);
 }
 
+export const logicNetworkLogPath = resolve('.e2e/network-logic.jsonl');
+
 export async function runLogicOnlySet(
   args: string[],
   shardWorkers: number,
@@ -110,5 +112,5 @@ export async function runLogicOnlySet(
     '--reporter',
     'junit',
   ];
-  return runChild(process.execPath, [e2eCli, 'run', ...logicArgs], env, 'logic');
+  return runChild(process.execPath, [e2eCli, 'run', ...logicArgs], { ...env, DSH_E2E_NETWORK_LOG: logicNetworkLogPath }, 'logic');
 }

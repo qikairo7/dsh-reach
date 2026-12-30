@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { e2eCli, packPluginOnce, runChild, runLogicOnlySet } from './e2e-cli.ts';
+import { e2eCli, logicNetworkLogPath, packPluginOnce, runChild, runLogicOnlySet } from './e2e-cli.ts';
 import { coverageChildEnv, finalizeCoverage } from './e2e-coverage.ts';
 import { flushRemainingCoverage, reserveModelPort, startIsolatedHost } from './e2e-host.ts';
 import { combineLogicAndRender, printMergedSummary } from './e2e-report.ts';
@@ -156,6 +156,7 @@ if (process.platform === 'win32' && process.env.SystemRoot) {
   const system = join(process.env.SystemRoot, 'System32');
   if (existsSync(join(system, 'tar.exe'))) process.env.PATH = system + delimiter + process.env.PATH;
 }
+process.env.E2E_TELEMETRY_DISABLED = '1';
 process.env.DSH_E2E_NETWORK_FIXTURE = '1';
 const fixtureUrl = pathToFileURL(resolve('tests/support/network-fixture.ts')).href;
 const probeUrl = pathToFileURL(resolve('scripts/coverage-probe.ts')).href;
@@ -165,7 +166,6 @@ for (const name of readdirSync('.e2e')) {
     rmSync(resolve('.e2e', name), { force: true });
   }
 }
-const logicNetworkLogPath = resolve('.e2e/network-logic.jsonl');
 writeFileSync(logicNetworkLogPath, '', 'utf8');
 const defaultDesktopNetworkLogPath = resolve('.e2e/network.jsonl');
 writeFileSync(defaultDesktopNetworkLogPath, '', 'utf8');

@@ -1,5 +1,7 @@
 import { expect, test } from 'e2e';
 import { apply, Config } from '../src/index.ts';
+import { startNetworkFixtureServer } from './agent-eval/network.ts';
+import { cloudConfig, KEY_ENVS, providerFixture, PUBLIC_TARGET } from './support/network-security-fixtures.ts';
 
 interface RegisteredSearchProvider {
   readonly id: string;
@@ -32,6 +34,7 @@ function createHostHarness(
     profile?: () => unknown;
     session?: boolean;
     fxOnly?: boolean;
+    providerConfig?: ReturnType<typeof cloudConfig>;
     minimal?: 'no-services' | 'no-debug' | 'logger-error';
   } = {},
 ): HostHarness {
@@ -98,8 +101,8 @@ function createHostHarness(
     ? { xSessionEnabled: false, fxEmbedEnabled: true, httpEnabled: false }
     : options.session
       ? { xSessionEnabled: true, httpEnabled: false }
-      : {};
-  apply(services as never, Config(config) as never);
+      : (options.providerConfig ?? {});
+  apply(services as never, Config(config));
   return host;
 }
 
@@ -163,26 +166,41 @@ test.describe('宿主路由自检', { platforms: ['node'], tags: ['logic', 'smok
   });
 
   test('自动路由、未选择与显式插件 provider 不告警，配置变化后再次自检', async () => {
-    for (const selection of [
-      { searchProvider: undefined, fetchProvider: undefined },
-      { searchProvider: 'auto', fetchProvider: 'auto' },
-      { searchProvider: 'keenable', fetchProvider: 'tavily' },
-    ]) {
-      const host = createHostHarness(selection);
-      expect(host.warnings).toEqual([]);
-      const autoSearch = host.search.find((provider) => provider.id === 'auto');
-      const autoFetch = host.fetch.find((provider) => provider.id === 'auto');
-      expect((await autoSearch?.search({ query: 'host selection' }))?.untrusted).toBe(true);
-      expect((await autoFetch?.fetch({ url: 'https://example.com/' }))?.untrusted).toBe(true);
-      expect(host.warnings).toEqual([]);
-      host.selection.searchProvider = 'deepseek-official';
-      host.selection.fetchProvider = 'http';
-      await autoSearch?.search({ query: 'host selection changed' });
-      await autoFetch?.fetch({ url: 'https://example.com/' });
-      expect(host.warnings).toHaveLength(2);
-      await autoSearch?.search({ query: 'host selection repeated' });
-      expect(host.warnings).toHaveLength(2);
-      expect(host.writes).toBe(0);
+    const origin = 'https://api.anysearch.com';
+    const providerConfig = cloudConfig('anysearch', origin, KEY_ENVS.anysearch);
+    const search = origin + '/v1/search';
+    const extract = origin + '/v1/extract';
+    const network = await startNetworkFixtureServer(
+      [search, extract].map((url) => ({ url, method: 'POST', body: providerFixture('anysearch') })),
+    );
+    try {
+      for (const selection of [
+        { searchProvider: undefined, fetchProvider: undefined },
+        { searchProvider: 'auto', fetchProvider: 'auto' },
+        { searchProvider: 'keenable', fetchProvider: 'tavily' },
+      ]) {
+        const host = createHostHarness({ ...selection, providerConfig });
+        expect(host.warnings).toEqual([]);
+        const autoSearch = host.search.find((provider) => provider.id === 'auto');
+        const autoFetch = host.fetch.find((provider) => provider.id === 'auto');
+        expect((await autoSearch?.search({ query: 'host selection' }))?.untrusted).toBe(true);
+        expect((await autoFetch?.fetch({ url: PUBLIC_TARGET }))?.untrusted).toBe(true);
+        expect(host.warnings).toEqual([]);
+        host.selection.searchProvider = 'deepseek-official';
+        host.selection.fetchProvider = 'http';
+        await autoSearch?.search({ query: 'host selection changed' });
+        await autoFetch?.fetch({ url: PUBLIC_TARGET });
+        expect(host.warnings).toHaveLength(2);
+        await autoSearch?.search({ query: 'host selection repeated' });
+        expect(host.warnings).toHaveLength(2);
+        expect(host.writes).toBe(0);
+      }
+      const targets = network.records.map((record) => record.target);
+      expect(targets).toContain(search);
+      expect(targets).toContain(extract);
+      expect(network.records.filter((record) => !record.matched)).toEqual([]);
+    } finally {
+      await network.close();
     }
   });
 });

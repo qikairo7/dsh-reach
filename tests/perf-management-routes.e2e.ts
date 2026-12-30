@@ -18,11 +18,6 @@ interface ManagementBody {
   readonly providers?: Record<string, QuotaEntry>;
 }
 
-const CONCURRENCY_NOW = Date.UTC(2042, 1, 1, 4);
-const DISCONNECT_NOW = Date.UTC(2042, 1, 2, 4);
-const ISOLATION_NOW = Date.UTC(2042, 1, 3, 4);
-const CACHE_NOW = Date.UTC(2042, 1, 4, 4);
-
 function parseManagement(response: HttpEndpointResult): ManagementBody {
   assert.equal(response.status, 200);
   const contentType = response.headers['content-type'];
@@ -72,7 +67,6 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Pro
 test.describe('管理路由批量额度并发与断连取消', { platforms: ['node'] }, () => {
   test('非 slot 批量查询并发执行、去重重复 id 且保留各来源正确额度值', { tags: ['smoke', 'good'] }, async () => {
     await withNetwork(async (state) => {
-      state.now = CONCURRENCY_NOW;
       const calls: Provider[] = [];
       const threeStarted = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
@@ -118,7 +112,6 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
 
   test('真实 HTTP 客户端断开时中止上游请求并停止派发剩余来源', { tags: ['good'] }, async () => {
     await withNetwork(async (state) => {
-      state.now = DISCONNECT_NOW;
       const calls: Provider[] = [];
       let aborted = 0;
       const threeStarted = Promise.withResolvers<void>();
@@ -182,7 +175,6 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
 
   test('单个来源网络拒绝或 HTTP 500 不影响其余来源且不泄露凭据', async () => {
     await withNetwork(async (state) => {
-      state.now = ISOLATION_NOW;
       const fakeKey = 'fixture-management-secret';
       state.respond = async ({ provider }) => {
         if (provider === 'tavily') {
@@ -222,7 +214,6 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
 
   test('保留 3s 短缓存与知乎额度读取契约', async () => {
     await withNetwork(async (state) => {
-      state.now = CACHE_NOW;
       state.remaining = 90;
       const host = await register(state, () => 'fixture-management-cache');
       state.now += 120_000;

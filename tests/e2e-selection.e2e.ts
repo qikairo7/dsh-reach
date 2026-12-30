@@ -6,27 +6,34 @@ import { join } from 'node:path';
 
 const intercept = `
   import cp from 'node:child_process';
+  import { EventEmitter } from 'node:events';
+  import { readFileSync } from 'node:fs';
+  import { Readable } from 'node:stream';
   import { syncBuiltinESMExports } from 'node:module';
   const spawn = cp.spawn;
   cp.spawn = (command, args, options) => {
     if (command !== process.execPath || !['list','run'].includes(args[1])) throw Error('Unexpected child command');
-    return spawn(command,['runner.mjs', ...args.slice(1)],options);
+    if (args[1] === 'run') return spawn(command, ['runner.mjs', ...args.slice(2)], options);
+    const pairs = JSON.parse(readFileSync('cases.json', 'utf8'));
+    const stdout = Readable.from([JSON.stringify({ pairs })]);
+    const child = Object.assign(new EventEmitter(), { stdout });
+    stdout.once('end', () => child.emit('close', 0));
+    return child;
   };
   syncBuiltinESMExports();
 `;
 
 const runner = `
   import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
-  const [action,...args]=process.argv.slice(2);
-  const pairs=JSON.parse(readFileSync('cases.json','utf8'));
-  if(action==='list') {
-    process.stdout.write(JSON.stringify({pairs}));
-  } else {
-    const path=args[args.indexOf('--output')+1];
-    mkdirSync(path,{recursive:true});
-    writeFileSync('selection.json',JSON.stringify(args));
-    writeFileSync(path+'/report.json',JSON.stringify({ run: { results:(process.env.DROP_RESULT==='1'?pairs.slice(1):pairs).map(pair=>({...pair,selected:true,status:'passed'})), summary: {selected:pairs.length, passed:pairs.length} } }));
-  }
+  const args = process.argv.slice(2);
+  const pairs = JSON.parse(readFileSync('cases.json','utf8'));
+  const path = args[args.indexOf('--output') + 1];
+  mkdirSync(path, {recursive: true});
+  writeFileSync('selection.json', JSON.stringify(args));
+  const selected = process.env.DROP_RESULT === '1' ? pairs.slice(1) : pairs;
+  const results = selected.map(pair => ({...pair, selected: true, status: 'passed'}));
+  const summary = {selected: pairs.length, passed: pairs.length};
+  writeFileSync(path + '/report.json', JSON.stringify({run: {results, summary}}));
 `;
 
 function selection(

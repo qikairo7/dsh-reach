@@ -47,7 +47,7 @@
           "content_hash": "97f21767433289e1ff71fca22673a46e454cebfb91bd7c87e50d34f34390bec8"
         },
         "tests/support/network-security-fixtures.ts": {
-          "content_hash": "4ff33c74afb3996c27bbf7e62b46d5dfbc5b1b6a40a6ef1a590cba18562d7625"
+          "content_hash": "e286966fa275ae54dbe1daa847da4e02085d7f320c0e9a529e7b707d3b89df3b"
         },
         "tests/support/network-security-runtime.ts": {
           "content_hash": "072123c99e77f0847d48b5b31ab0657df1518889d311e7720b3d9bfeb0ab2d6c"
@@ -76,10 +76,10 @@
     "invariant.gate_survives_provider_outage": {
       "verifier_files": {
         "tests/host-selection.e2e.ts": {
-          "content_hash": "f6693971be9d3ef8066363b681841a4a1dbdd177c10f972965c886e02d5a32fc"
+          "content_hash": "23bb5eab5c447860ed1fb77df45bc8af064ec794c74e2030774d483d6cf80fe0"
         },
         "tests/provider-health.e2e.ts": {
-          "content_hash": "51e349676377dd5a0be50e2e82da05b80f1907d6d6345fb1036cb6f5f1850c7c"
+          "content_hash": "95bb07aaf9fcdb4c616dc04c6f64b5202c416227196ea423979f9f58c2c8a78d"
         },
         "tests/safety.e2e.ts": {
           "content_hash": "97f21767433289e1ff71fca22673a46e454cebfb91bd7c87e50d34f34390bec8"
@@ -88,7 +88,7 @@
           "content_hash": "c9c9079e661850592ef28c214f9c16530786674cd4b6cdd6c72e89a08e03204d"
         },
         "tests/support/quota-host.ts": {
-          "content_hash": "ac48c1821091d832af313baab6f4c4794c4d83b11555409506098e7ab455787b"
+          "content_hash": "a994bd1f6c706acf9d4bbf50fe96b4febc0931815244196ba3c4b2157ca7f1a8"
         },
         "tests/support/safety-e2e.ts": {
           "content_hash": "3839f96bb70684a1ae0190da223576d43e4c23cb2dc639d7c07765eef5e9c92a"
@@ -158,7 +158,7 @@
           "content_hash": "9d465e30661132837ea96859ad01bf2b4b79077741731974b07fcae5e4f6aaf0"
         },
         "tests/forge-archive.e2e.ts": {
-          "content_hash": "e045559a9cde33e2a24c90fe808db0586f0709d10587ff6af0bd974b6db5bf09"
+          "content_hash": "d31f744c5ffbf6c3df9d820e853c02e03792538838aff8788190e299d679a99d"
         },
         "tests/topology.e2e.ts": {
           "content_hash": "94ee797f92e281d0eba11ec142c051f776713134efa37fe1b92522fea658f454"
@@ -174,7 +174,7 @@
           "content_hash": "1c89c9b929374b879413b8bd349e1e3f569477ea9821c01e47e80482bdd69552"
         },
         "tests/audit-quota-settings.e2e.ts": {
-          "content_hash": "3da3da76d65e6a6c31642f054521cbe727c6df237273f9b9dd8736f4ff47b3cc"
+          "content_hash": "7aec36b24e293ace33002e35927c6c43810f026ab6dc1c00bd6946627af45a3b"
         },
         "tests/quota-cache-order.e2e.ts": {
           "content_hash": "b1a4bb2175c60ead6fea7897ce22661c8b2bc6fbf664cd309c2537ea675391fa"
@@ -340,7 +340,7 @@
           "content_hash": "97f21767433289e1ff71fca22673a46e454cebfb91bd7c87e50d34f34390bec8"
         },
         "tests/support/network-security-fixtures.ts": {
-          "content_hash": "4ff33c74afb3996c27bbf7e62b46d5dfbc5b1b6a40a6ef1a590cba18562d7625"
+          "content_hash": "e286966fa275ae54dbe1daa847da4e02085d7f320c0e9a529e7b707d3b89df3b"
         },
         "tests/support/network-security-runtime.ts": {
           "content_hash": "072123c99e77f0847d48b5b31ab0657df1518889d311e7720b3d9bfeb0ab2d6c"

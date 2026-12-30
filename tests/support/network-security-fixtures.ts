@@ -12,7 +12,9 @@ export const PUBLIC_PAGE_TEXT =
   'Cloud extraction returned a sufficiently long public article body with concrete details, dates, and explanatory context.';
 export const PUBLIC_TARGET = 'https://example.org/article';
 
-export const DISABLED_PROVIDERS: Record<string, unknown> = {
+type ProviderSettings = Partial<Record<string, boolean | number | string>>;
+
+export const DISABLED_PROVIDERS: ProviderSettings = {
   httpEnabled: false,
   anysearchEnabled: false,
   keenableEnabled: false,
@@ -56,7 +58,7 @@ export const KEY_ENVS = {
 export type CloudProvider = 'anysearch' | 'keenable' | 'exa' | 'tavily' | 'firecrawl' | 'tinyfish' | 'crawl4ai';
 export type KeyedProvider = CloudProvider | 'zhihu';
 
-export function providerKeySettings(provider: KeyedProvider, keyEnv: string): Record<string, unknown> {
+export function providerKeySettings(provider: KeyedProvider, keyEnv: string): Record<string, string> {
   if (provider === 'anysearch') return { anysearchApiKeyEnv: keyEnv };
   if (provider === 'keenable') return { keenableApiKeyEnv: keyEnv };
   if (provider === 'exa') return { exaApiKeyEnv: keyEnv };
@@ -67,12 +69,7 @@ export function providerKeySettings(provider: KeyedProvider, keyEnv: string): Re
   return { zhihuApiKeyEnv: keyEnv };
 }
 
-export function cloudConfig(
-  provider: CloudProvider,
-  baseURL: string,
-  keyEnv: string,
-  overrides: Record<string, unknown> = {},
-): Record<string, unknown> {
+export function cloudConfig(provider: CloudProvider, baseURL: string, keyEnv: string, overrides: ProviderSettings = {}): ProviderSettings {
   return {
     ...DISABLED_PROVIDERS,
     [provider + 'Enabled']: true,

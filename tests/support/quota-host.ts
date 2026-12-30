@@ -80,7 +80,7 @@ interface RuntimeHandle {
 }
 
 export const resultUrl = 'https://example.org/quota-result';
-export const start = Date.UTC(2042, 0, 1, 4);
+let nextQuotaDay = 1;
 const QUOTA_PATH = '/dsh-reach/quotas';
 const REFERENCE = 'DSH_E2E_QUOTA_BEHAVIOR';
 
@@ -306,6 +306,7 @@ async function createRuntime(options: RuntimeOptions): Promise<RuntimeHandle> {
 
 export interface Scenario {
   now: number;
+  readonly beijingMidnight: number;
   remaining: number;
   probes: string[];
   searches: string[];
@@ -424,7 +425,15 @@ export const endpoints = new Map<string, Provider>([
 ]);
 
 export async function withNetwork(run: (state: Scenario) => Promise<void>) {
-  const state: Scenario = { now: start, remaining: 100, probes: [], searches: [] };
+  const day = nextQuotaDay;
+  nextQuotaDay += 2;
+  const state: Scenario = {
+    now: Date.UTC(2042, 0, day, 4),
+    beijingMidnight: Date.UTC(2042, 0, day, 16),
+    remaining: 100,
+    probes: [],
+    searches: [],
+  };
   const original = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const path = new URL(input instanceof Request ? input.url : input).pathname;
