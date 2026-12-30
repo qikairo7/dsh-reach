@@ -1,5 +1,14 @@
 import { expect } from 'e2e';
-import { agentPreset, composerInput, dismissDialogs, dshTest, openDsh, saveToolEvidence } from './support/dsh.ts';
+import {
+  agentPreset,
+  composerInput,
+  dismissDialogs,
+  dshTest,
+  openDsh,
+  ReadinessTimeout,
+  saveToolEvidence,
+  standardPresetButton,
+} from './support/dsh.ts';
 import { startMockModel } from './support/mock-model.ts';
 import { configureMockDshModel, runDshToolTask } from './support/dsh-model.ts';
 
@@ -7,19 +16,33 @@ dshTest.describe('网页工具调用预设', () => {
   dshTest('隐藏预设控件会中止等待，重新显示后可以继续', async ({ app, browser, dsh, screen }) => {
     const preset = agentPreset();
     await openDsh(app, screen, dsh);
-    if (preset === 'ptc') await expect(composerInput(screen).first()).toBeVisible();
-    const previous = await browser.evaluate<string>('document.documentElement.style.display');
+    await expect(composerInput(screen).first()).toBeVisible();
+    const target = (preset === 'ptc' ? composerInput(screen) : standardPresetButton(screen)).first();
+    await expect(target).toBeVisible();
+    await target.focus();
+    await expect(target).toBeFocused();
+    await browser.evaluate(`() => {
+      const target = document.activeElement;
+      if (!(target instanceof HTMLElement) || target === document.body) throw new Error("Missing focused control");
+      const display = target.style.display;
+      document.addEventListener("dsh-e2e-restore-control", () => { target.style.display = display }, { once: true });
+      target.style.display = "none";
+    }`);
     try {
-      await browser.evaluate('document.documentElement.style.display = "none"');
-      const result = await dismissDialogs(screen, 2).then(
-        () => null,
-        (error: unknown) => (error instanceof Error ? error.message : null),
-      );
-      expect(result).toBe(preset === 'ptc' ? 'DSH PTC 会话输入框未就绪' : 'DSH 标准模式未就绪');
+      await expect(target).toBeHidden();
+      await expect(screen.getByRole('button', { name: /^(插件|Plugins)$/u }).first()).toBeVisible();
+      if (preset === 'standard') await expect(composerInput(screen).first()).toBeVisible();
+      const result = await dismissDialogs(screen, 2).catch((error: unknown) => {
+        if (!(error instanceof ReadinessTimeout)) throw error;
+        return { preset: error.preset, checks: error.checks, dialogs: error.dialogs };
+      });
+      expect(result).toEqual({ preset, checks: 2, dialogs: 0 });
+      await expect(target).toBeHidden();
     } finally {
-      await browser.evaluate('value => document.documentElement.style.display = value', previous);
+      await browser.evaluate('document.dispatchEvent(new Event("dsh-e2e-restore-control"))');
     }
-    await dismissDialogs(screen);
+    await expect(target).toBeVisible();
+    await dismissDialogs(screen, 2);
   });
 
   dshTest('同一会话搜索、读取官方来源并拒绝回环目标', async ({ app, browser, dsh, screen }) => {

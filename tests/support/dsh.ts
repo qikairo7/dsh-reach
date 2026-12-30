@@ -90,48 +90,74 @@ export function composerInput(screen: Screen) {
   return screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u });
 }
 
-export async function dismissDialogs(screen: Screen, attempts = 150) {
-  if (!Number.isSafeInteger(attempts) || attempts < 2) throw new Error('Expected at least two readiness checks');
-  const ptc = agentPreset() === 'ptc';
-  const control = ptc
-    ? composerInput(screen)
-    : screen.getByRole('button', {
-        name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
-      });
+export function standardPresetButton(screen: Screen) {
+  return screen.getByRole('button', {
+    name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
+  });
+}
+
+export class ReadinessTimeout extends Error {
+  readonly preset: ReturnType<typeof agentPreset>;
+  readonly checks: number;
+  readonly dialogs: number;
+
+  constructor(preset: ReturnType<typeof agentPreset>, checks: number, dialogs: number, consecutive: number) {
+    const control = preset === 'ptc' ? 'PTC 会话输入框' : '标准模式按钮';
+    super(`DSH ${control}未就绪，关闭弹窗 ${dialogs} 次，检查控件 ${checks} 次，连续可见 ${consecutive} 次`);
+    this.preset = preset;
+    this.checks = checks;
+    this.dialogs = dialogs;
+  }
+}
+
+async function dismissOneDialog(screen: Screen) {
+  const preview = screen.getByRole('dialog', { name: /^(预览版说明|Preview notes|Preview Notice)$/u });
+  if (await preview.isVisible()) {
+    const next = preview.getByRole('button', { name: /^(继续|Continue)$/u });
+    await expect(next).toBeEnabled();
+    await next.click();
+    await expect(preview).toBeHidden();
+    return true;
+  }
+  const start = screen.getByRole('dialog', { name: /^(开始使用|Getting started|Get started)$/u });
+  if (await start.isVisible()) {
+    await start.getByRole('button', { name: /^(关闭|Close)$/u }).click();
+    await expect(start).toBeHidden();
+    return true;
+  }
+  const keyOnboarding = screen.getByRole('dialog', { name: /^(添加一个 API Key 开始使用|Add an API key to get started)$/u });
+  if (await keyOnboarding.isVisible()) {
+    await keyOnboarding.getByRole('button', { name: /^(稍后配置|Configure later)$/u }).click();
+    await expect(keyOnboarding).toBeHidden();
+    return true;
+  }
+  return false;
+}
+
+const maxRounds = 150;
+
+export async function dismissDialogs(screen: Screen, maxChecks = maxRounds) {
+  if (!Number.isSafeInteger(maxChecks) || maxChecks < 2 || maxChecks > maxRounds)
+    throw new Error(`Expected a readiness check limit between 2 and ${maxRounds}`);
+  const preset = agentPreset();
+  const control = preset === 'ptc' ? composerInput(screen) : standardPresetButton(screen);
+  let checks = 0;
+  let dialogs = 0;
   let quiet = 0;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const preview = screen.getByRole('dialog', { name: /^(预览版说明|Preview notes|Preview Notice)$/u });
-    if (await preview.isVisible()) {
-      const next = preview.getByRole('button', { name: /^(继续|Continue)$/u });
-      await expect(next).toBeEnabled();
-      await next.click();
-      await expect(preview).toBeHidden();
-      quiet = 0;
-      await settle(200);
-      continue;
-    }
-    const start = screen.getByRole('dialog', { name: /^(开始使用|Getting started|Get started)$/u });
-    if (await start.isVisible()) {
-      await start.getByRole('button', { name: /^(关闭|Close)$/u }).click();
-      await expect(start).toBeHidden();
-      quiet = 0;
-      await settle(200);
-      continue;
-    }
-    const keyOnboarding = screen.getByRole('dialog', { name: /^(添加一个 API Key 开始使用|Add an API key to get started)$/u });
-    if (await keyOnboarding.isVisible()) {
-      await keyOnboarding.getByRole('button', { name: /^(稍后配置|Configure later)$/u }).click();
-      await expect(keyOnboarding).toBeHidden();
+  while (checks < maxChecks && checks + dialogs < maxRounds) {
+    if (await dismissOneDialog(screen)) {
+      dialogs += 1;
       quiet = 0;
       await settle(200);
       continue;
     }
     const ready = await control.first().isVisible();
+    checks += 1;
     quiet = ready ? quiet + 1 : 0;
     if (quiet >= 2) return;
     await settle(200);
   }
-  throw new Error(ptc ? 'DSH PTC 会话输入框未就绪' : 'DSH 标准模式未就绪');
+  throw new ReadinessTimeout(preset, checks, dialogs, quiet);
 }
 
 export async function openDsh(app: { open(path?: string): Promise<void> }, screen: Screen, session: DshSession) {
