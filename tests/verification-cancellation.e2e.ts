@@ -7,29 +7,20 @@ import { expect, test } from 'e2e';
 
 const root = resolve(import.meta.dirname, '..');
 const verifier = resolve(root, 'scripts/verification.ts');
+const processTree = resolve(root, 'scripts/windows-process-tree.ts');
 const node = process.execPath;
 const required = readFileSync(resolve(root, '.node-version'), 'utf8').trim();
 const originalPath = process.env.PATH ?? '';
 const repoManifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { packageManager: string };
 
 async function alive(pid: number): Promise<boolean> {
-  if (process.platform !== 'win32') {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  }
   return new Promise((settle) => {
-    const child = spawn('tasklist.exe', ['/FI', 'PID eq ' + String(pid), '/FO', 'CSV', '/NH'], {
+    const child = spawn(node, [processTree, 'alive', String(pid)], {
       stdio: ['ignore', 'pipe', 'ignore'],
       windowsHide: true,
     });
-    let out = '';
-    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (out += chunk));
     child.once('error', () => settle(false));
-    child.once('close', () => settle(out.includes(',"' + String(pid) + '",')));
+    child.once('close', (code) => settle(code === 0));
   });
 }
 

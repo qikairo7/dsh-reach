@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const SNAPSHOT_SOURCE = [
   'using System;',
@@ -87,4 +88,20 @@ export function windowsAliveMany(pids: readonly number[]): Map<number, boolean> 
 export function windowsKillProcessTree(pid: number, rootAlive: boolean): void {
   const aliveFlag = rootAlive ? '$true' : '$false';
   runSnapshot(`[WinSnapshot]::KillTree(${pid}, $${aliveFlag})`, 20_000);
+}
+
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const [command, value] = process.argv.slice(2);
+  const pid = Number(value);
+  if (command !== 'alive' || !Number.isSafeInteger(pid) || pid <= 0) throw new Error('Usage: windows-process-tree.ts alive <pid>');
+  if (process.platform !== 'win32') {
+    try {
+      process.kill(pid, 0);
+      process.exitCode = 0;
+    } catch {
+      process.exitCode = 1;
+    }
+  } else {
+    process.exitCode = windowsAliveMany([pid]).get(pid) === true ? 0 : 1;
+  }
 }
