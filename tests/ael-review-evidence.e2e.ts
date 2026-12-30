@@ -49,7 +49,8 @@ type EvidenceRun = { id: number; attempt: number; job: number; workflow: string;
 type EvidenceRecord = {
   kind: string;
   head: string;
-  verifiers: { path: string; sha: string; source: string; redacted: boolean }[];
+  batch?: { index: number; total: number };
+  verifiers: { path: string; sha: string; bytes: number; source: string; redacted: boolean }[];
   runs: EvidenceRun[];
 };
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -85,7 +86,7 @@ const pins = (e: Record<string, { path: string; hash: string }>) => {
   return JSON.stringify({ entities });
 };
 
-function createFixture(kind: 'change' | 'no-pin' | 'traversal') {
+function createFixture(kind: 'change' | 'pin-only' | 'no-pin' | 'traversal') {
   const root = mkdtempSync(join(tmpdir(), 'ael-review-evidence-'));
   const file = (name: string) => join(root, name);
   const dir = file('repo'),
@@ -105,7 +106,12 @@ function createFixture(kind: 'change' | 'no-pin' | 'traversal') {
   const demo = { path: 'tests/demo.e2e.ts', hash: digest(DEMO_SOURCE) };
   const old = { path: 'tests/removed.e2e.ts', hash: digest(OLD_SOURCE) };
   if (kind === 'change') writeRepoFile(dir, old.path, OLD_SOURCE);
-  writeRepoFile(dir, '.ael/ael.pins', kind === 'change' ? pins({ 'invariant.other': other, 'invariant.deleted': old }) : pins({}));
+  writeRepoFile(
+    dir,
+    '.ael/ael.pins',
+    kind === 'change' || kind === 'pin-only' ? pins({ 'invariant.other': other, 'invariant.deleted': old }) : pins({}),
+  );
+  if (kind === 'pin-only') writeRepoFile(dir, old.path, OLD_SOURCE);
   const base = commit(dir, env, 'base');
   git(dir, env, ['checkout', '-q', '-b', 'review']);
   if (kind === 'change') writeRepoFile(dir, '.ael/ael.pins', pins({ 'invariant.other': other, 'invariant.demo': demo }));
@@ -114,6 +120,7 @@ function createFixture(kind: 'change' | 'no-pin' | 'traversal') {
     rmSync(join(dir, old.path));
   }
   if (kind === 'no-pin') writeRepoFile(dir, 'README.md', 'updated\n');
+  if (kind === 'pin-only') writeRepoFile(dir, '.ael/ael.pins', pins({ 'invariant.other': other }));
   if (kind === 'traversal') writeRepoFile(dir, '.ael/ael.pins', pins({ 'invariant.demo': { ...demo, path: 'tests/../outside.e2e.ts' } }));
   if (kind === 'traversal') writeRepoFile(dir, 'outside.e2e.ts', DEMO_SOURCE);
   const head = commit(dir, env, 'head');
@@ -155,7 +162,7 @@ function runCli(fixture: Fixture, state: FakeState) {
   rmSync(fixture.logPath, { force: true });
   rmSync(fixture.outputPath, { force: true });
   const auth = { GH_CONFIG_DIR: fixture.root, GH_TOKEN: 'fixture', GITHUB_REPOSITORY: REPOSITORY, GITHUB_REF: 'refs/heads/main' };
-  const target = { GITHUB_SHA: fixture.base, HEAD_SHA: fixture.head, RUNNER_TEMP: fixture.root };
+  const target = { GITHUB_SHA: fixture.base, HEAD_SHA: fixture.head, PR_NUMBER: '1', RUNNER_TEMP: fixture.root };
   const fake = { FAKE_GH_STATE: fixture.statePath, FAKE_GH_LOG: fixture.logPath };
   const result = spawnSync(process.execPath, ['--import', pathToFileURL(fixture.preload).href, CLI], {
     cwd: fixture.dir,
@@ -170,7 +177,7 @@ function runCli(fixture: Fixture, state: FakeState) {
   return { result, calls, record };
 }
 
-function withFixture(kind: 'change' | 'no-pin' | 'traversal', check: (fixture: Fixture) => void): void {
+function withFixture(kind: 'change' | 'pin-only' | 'no-pin' | 'traversal', check: (fixture: Fixture) => void): void {
   const fixture = createFixture(kind);
   try {
     check(fixture);
@@ -201,8 +208,14 @@ test.describe('AEL 验证器变更取证', { platforms: ['node'], tags: ['smoke'
       if (!item) throw new Error('missing linked evidence');
       expect(item).toMatchObject({ kind: 'verifier-change', head: fixture.head });
       expect(item.verifiers).toEqual([
-        { path: 'tests/demo.e2e.ts', sha: fixture.head, source: DEMO_SOURCE, redacted: false },
-        { path: 'tests/removed.e2e.ts', sha: fixture.base, source: OLD_SOURCE.replace(SAMPLE, '[REDACTED]'), redacted: true },
+        { path: 'tests/demo.e2e.ts', sha: fixture.head, bytes: Buffer.byteLength(DEMO_SOURCE), source: DEMO_SOURCE, redacted: false },
+        {
+          path: 'tests/removed.e2e.ts',
+          sha: fixture.base,
+          bytes: Buffer.byteLength(OLD_SOURCE),
+          source: OLD_SOURCE.replace(SAMPLE, '[REDACTED]'),
+          redacted: true,
+        },
       ]);
       expect(JSON.stringify(item)).not.toContain(SAMPLE);
       expect(item.runs).toHaveLength(2);
@@ -248,6 +261,75 @@ test.describe('AEL 验证器变更取证', { platforms: ['node'], tags: ['smoke'
         expect(result.stderr, name).toMatch(message);
         expect(record, name).toBeUndefined();
       }
+    });
+  });
+
+  test('仅移除 pin 时保留未修改验证器的基线来源和完整 Windows 验收', () => {
+    withFixture('pin-only', (fixture) => {
+      const { result, record } = runCli(fixture, validState(fixture));
+      expect(result.status, result.stderr).toBe(0);
+      expect(record).toHaveLength(1);
+      expect(record?.[0]?.verifiers).toEqual([
+        {
+          path: 'tests/removed.e2e.ts',
+          sha: fixture.base,
+          bytes: Buffer.byteLength(OLD_SOURCE),
+          source: OLD_SOURCE.replace(SAMPLE, '[REDACTED]'),
+          redacted: true,
+        },
+      ]);
+      expect(record?.[0]?.runs).toHaveLength(2);
+    });
+  });
+
+  test('验证器源码超过总预算时按原单批上限分批，保留完整来源与连续编号', () => {
+    withFixture('change', (fixture) => {
+      git(fixture.dir, gitEnvironment(fixture.root, fixture.config), ['checkout', '-q', 'review']);
+      const large = (label: string) => `export const ${label} = "${'x'.repeat(80_000)}";\n`;
+      const first = { path: 'tests/large-first.e2e.ts', hash: '' };
+      const second = { path: 'tests/large-second.e2e.ts', hash: '' };
+      first.hash = digest(large('first'));
+      second.hash = digest(large('second'));
+      writeRepoFile(fixture.dir, first.path, large('first'));
+      writeRepoFile(fixture.dir, second.path, large('second'));
+      writeRepoFile(fixture.dir, '.ael/ael.pins', pins({ 'invariant.first': first, 'invariant.second': second }));
+      fixture.head = commit(fixture.dir, gitEnvironment(fixture.root, fixture.config), 'large verifiers');
+      git(fixture.dir, gitEnvironment(fixture.root, fixture.config), ['checkout', '-q', 'main']);
+      const { result, record } = runCli(fixture, validState(fixture));
+      expect(result.status, result.stderr).toBe(0);
+      expect(record).toHaveLength(2);
+      expect(record?.map((item) => item.batch)).toEqual([
+        { index: 0, total: 2 },
+        { index: 1, total: 2 },
+      ]);
+      const verifiers = record?.flatMap((item) => item.verifiers) ?? [];
+      expect(verifiers.map((item) => item.path).sort()).toEqual(
+        ['tests/large-first.e2e.ts', 'tests/large-second.e2e.ts', 'tests/removed.e2e.ts', 'tests/unchanged.e2e.ts'].sort(),
+      );
+      expect(verifiers.find((item) => item.path === first.path)?.source).toBe(large('first'));
+      expect(verifiers.find((item) => item.path === second.path)?.source).toBe(large('second'));
+      expect(verifiers.reduce((total, item) => total + Buffer.byteLength(item.source), 0)).toBeGreaterThan(145_000);
+      for (const item of record ?? []) {
+        expect(JSON.stringify(item).length).toBeLessThanOrEqual(210_000);
+        expect(item.runs).toHaveLength(2);
+      }
+    });
+  });
+
+  test('JSON 转义使真实请求超限时在写入证据前失败', () => {
+    withFixture('change', (fixture) => {
+      const env = gitEnvironment(fixture.root, fixture.config);
+      git(fixture.dir, env, ['checkout', '-q', 'review']);
+      const source = `export const quoted = "${"'".repeat(135_000)}";\n`;
+      const verifier = { path: 'tests/quoted.e2e.ts', hash: digest(source) };
+      writeRepoFile(fixture.dir, verifier.path, source);
+      writeRepoFile(fixture.dir, '.ael/ael.pins', pins({ 'invariant.quoted': verifier }));
+      fixture.head = commit(fixture.dir, env, 'quoted verifier');
+      git(fixture.dir, env, ['checkout', '-q', 'main']);
+      const { result, record } = runCli(fixture, validState(fixture));
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('Review input exceeds the 210000-character limit');
+      expect(record).toBeUndefined();
     });
   });
 });

@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { expect, test } from 'e2e';
 
 const apiKey = 'offline-research-key';
@@ -133,8 +134,26 @@ async function runAgentCase(id: string, replies: readonly Reply[]) {
         const outDir = join(cwd, 'report');
         const label = 'case';
         const script = join(import.meta.dirname, 'agent-eval/cli.ts');
+        const entry = pathToFileURL(join(import.meta.dirname, '../src/index.ts')).href;
+        writeFileSync(
+          join(cwd, 'observe.mjs'),
+          [
+            "import { appendFileSync } from 'node:fs';",
+            "import { registerHooks } from 'node:module';",
+            'registerHooks({ load(url, context, next) {',
+            `  if (url === ${JSON.stringify(entry)}) {`,
+            "    const worker = process.argv.includes('--case-worker');",
+            '    const keys = Object.keys(process.env).filter(name => /^EVAL_/iu.test(name));',
+            "    appendFileSync('entry.jsonl', JSON.stringify({ worker, keys }) + '\\n');",
+            '  }',
+            '  return next(url, context);',
+            '} });',
+          ].join('\n'),
+        );
         const env = {
           SystemRoot: process.env.SystemRoot,
+          NODE_OPTIONS: '--import=./observe.mjs',
+          EVAL_CHILD_REQUEST: 'stale-case',
           EVAL_LLM_BASE_URL: baseURL,
           EVAL_LLM_API_KEY: apiKey,
           EVAL_LLM_MODEL: 'offline',
@@ -150,6 +169,7 @@ async function runAgentCase(id: string, replies: readonly Reply[]) {
             },
           );
         });
+        expect(readFileSync(join(cwd, 'entry.jsonl'), 'utf8').trim()).toBe(JSON.stringify({ worker: true, keys: [] }));
         const report = JSON.parse(readFileSync(join(outDir, label + '.json'), 'utf8')) as EvaluationReport;
         expect(report.results.length, logs).toBe(1);
         const result = report.results[0];
@@ -177,7 +197,15 @@ test.describe('研究任务的来源、阅读与用量', { platforms: ['node'], 
     const run = (answer: string, id = 'dsh-natural-locations') => runAgentCase(id, [fetchPage(paper), { kind: 'text', content: answer }]);
 
     const correctResult = await run(correct);
-    expect(correctResult.graders.map((grade) => grade.passed)).toEqual([true, true, true, true]);
+    expect(correctResult.graders.map((grade) => grade.passed)).toEqual([true, true, true, true, true]);
+
+    const otherEdition = await runAgentCase('dsh-natural-locations', [
+      fetchPage(paper),
+      fetchPage(paper.replace('v5', 'v4')),
+      { kind: 'text', content: correct },
+    ]);
+    expect(otherEdition.passed).toBe(false);
+    expect(otherEdition.graders.map((grade) => grade.passed)).toEqual([true, true, true, true, false]);
 
     const wholePage = await run(correct.replace('#S6.T2)', ')'));
     expect(wholePage.graders.find((grade) => grade.id === 'table')?.detail).toBe('whole-page citation for exact source');
@@ -230,6 +258,7 @@ test.describe('研究任务的来源、阅读与用量', { platforms: ['node'], 
         },
       ]);
       expect(result.answer).toBe('回答');
+      expect(result.graders.find((grade) => grade.id === 'edition')?.passed).toBe(false);
       expect(result.modelUsage?.calls.map((item) => item.kind)).toEqual(['main', 'summary']);
       expect(result.modelUsage?.total.inputTokens).toBe(missing ? null : 58);
       expect(result.modelUsage?.peak.inputTokens).toBe(missing ? null : 38);

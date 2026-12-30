@@ -2,7 +2,7 @@ import type { WebFetchResult } from '@deepseek-ai/dsh-web/types';
 import { emptyHtmlBody, htmlToText, unreadableText } from './clean.ts';
 import { accessGateKind, isScriptPrompt } from './routingPolicy.ts';
 import { internalErrorMark, isSeamError, markInternalError, webError, type WebErrorCode } from './errors.ts';
-import { assertPublicHttpUrl, requiresDirectFetch, type LookupEntry } from './host.ts';
+import { assertPublicHttpUrl, isSensitiveQueryKey, requiresDirectFetch, type LookupEntry } from './host.ts';
 import type { AttemptContext, AttemptGuard, AttemptGuardDecision, AttemptPermit, ProviderSkipFailure } from './providerRunner.ts';
 import { providerCapabilityEnabled } from './providerRunner.ts';
 export const CLOUD_FETCH_PROVIDERS: ReadonlySet<string> = new Set([
@@ -23,8 +23,6 @@ interface CloudPolicyOptions {
 interface CloudPermitState {
   readonly cloud: boolean;
 }
-const SENSITIVE_QUERY_KEY =
-  /^(?:token|access[_-]?token|refresh[_-]?token|auth|authorization|api[_-]?key|apikey|key|secret|password|passwd|sig|signature|credential|session|ticket|x-amz-(?:credential|signature|security-token)|x-goog-(?:credential|signature))$/iu;
 const SENSITIVE_QUERY_VALUE =
   /^(?:eyJ[a-z0-9_-]*\.[a-z0-9_-]+\.[a-z0-9_-]+|sk_(?:live|test)_[a-z0-9_-]+|gh[pousr]_[a-z0-9_]{20,}|akia[a-z0-9]{16}|asia[a-z0-9]{16})$/iu;
 const APP_SHELL = /(?:<script[\s>]|id=["'](?:root|app|__next)["']|__NEXT_DATA__|__NUXT__|data-reactroot|window\.__INITIAL_STATE__)/iu;
@@ -61,7 +59,7 @@ function decoded(value: string): string {
 }
 function sensitiveQuery(url: URL): boolean {
   for (const [key, value] of url.searchParams) {
-    if (SENSITIVE_QUERY_KEY.test(key)) return true;
+    if (isSensitiveQueryKey(key)) return true;
     if (SENSITIVE_QUERY_VALUE.test(value) || SENSITIVE_QUERY_VALUE.test(decoded(value))) return true;
     if (/^(?:bearer|basic)\s+/iu.test(value)) return true;
   }

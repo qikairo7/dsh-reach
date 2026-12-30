@@ -5,6 +5,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSync } from 'rolldown/utils';
+import { isAgentInstruction } from './green-zone.ts';
+import { importEqualsSource, requireCalls, sourceBoundaryProblems, walkAst, type AstNode } from './source-boundary.ts';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 
@@ -35,7 +37,6 @@ const ALLOWED_ROOT_ENTRIES: ReadonlySet<string> = new Set([
   '.oxlintrc.json',
   '.prettierignore',
   '.worktreeinclude',
-  'AGENTS.md',
   'CHANGELOG.md',
   'CONTRIBUTING.md',
   'LICENSE',
@@ -77,7 +78,6 @@ const FORBIDDEN_PATHS = new Set([
 ]);
 
 export const MAX_FILE_LINES = 500;
-const DANGEROUS_IMPORTS = new Set(['node:child_process', 'child_process']);
 
 export function isAllowedRepoFile(path: string): boolean {
   const p = path.replaceAll('\\', '/').replace(/^\.\//u, '');
@@ -96,80 +96,6 @@ export function isAllowedRepoFile(path: string): boolean {
   }
   if (p === '.githooks/commit-msg') return false;
   return true;
-}
-
-interface AstNode {
-  readonly type?: string;
-  readonly start?: number;
-  readonly end?: number;
-  readonly [key: string]: unknown;
-}
-
-function walkAst(node: unknown, visit: (node: AstNode) => void): void {
-  if (node === null || typeof node !== 'object') return;
-  if (Array.isArray(node)) {
-    for (const item of node) walkAst(item, visit);
-    return;
-  }
-  const record = node as AstNode;
-  if (typeof record.type === 'string') visit(record);
-  for (const [key, value] of Object.entries(record)) {
-    if (key === 'loc' || key === 'range') continue;
-    walkAst(value, visit);
-  }
-}
-
-export function sourceBoundaryProblems(file: string, source: string): string[] {
-  const problems: string[] = [];
-  const parsed = parseSync(file, source);
-  for (const error of parsed.errors) problems.push(`${file} 语法错误：${error.message}`);
-  walkAst(parsed.program, (node) => {
-    if (['ExportNamedDeclaration', 'ExportAllDeclaration', 'ImportExpression', 'ImportDeclaration'].includes(node.type ?? '')) {
-      const spec = (node.source as AstNode | undefined)?.value;
-      if (node.type === 'ImportExpression' && typeof spec !== 'string') problems.push(file + ' 动态导入须使用字面量');
-      if (typeof spec === 'string') {
-        if (DANGEROUS_IMPORTS.has(spec)) problems.push(file + ' 运行时源码禁止直接引入 ' + spec);
-        if (spec.startsWith('.')) {
-          const target = relative(ROOT, resolve(ROOT, dirname(file), spec)).replaceAll('\\', '/');
-          const client = (p: string) => p.startsWith('src/client/');
-          const provider = (p: string) => p.startsWith('src/providers/');
-          if (!target.startsWith('src/')) problems.push(file + ' 运行时代码不得依赖测试或门禁脚本：' + spec);
-          if (
-            (!client(file) && client(target)) ||
-            (client(file) && !client(target) && !['src/settings.ts', 'src/errors.ts'].includes(target)) ||
-            (target === 'src/index.ts' && file !== target) ||
-            (target === 'src/entryConfig.ts' && file !== 'src/index.ts') ||
-            (provider(target) && !provider(file) && file !== 'src/index.ts')
-          )
-            problems.push(file + ' 违反模块依赖方向 ' + target);
-        }
-      }
-    }
-    if (node.type === 'Literal' && typeof node.value === 'string') {
-      const value = node.value;
-      if (/^@(?:modelcontextprotocol\/|anysearch\/anysearch-dsh(?:\/|$)|keenable\/dsh-keenable(?:\/|$))/u.test(value)) {
-        problems.push(`${file} 运行时应直接调用服务 API，不得依赖 MCP 或上游插件：${value}`);
-      }
-      if (/^(?:mcp-(?:session-id|protocol-version)$|https?:\/\/mcp\.exa\.ai(?:[/?#]|$))/iu.test(value)) {
-        problems.push(`${file} 运行时禁止使用 MCP 端点或协议头`);
-      }
-    }
-    if (node.type === 'CallExpression') {
-      const callee = node.callee as AstNode | undefined;
-      if (callee?.type === 'Identifier' && callee.name === 'eval') problems.push(`${file} 禁止调用 eval`);
-    }
-    if (node.type === 'NewExpression') {
-      const callee = node.callee as AstNode | undefined;
-      if (callee?.type === 'Identifier' && callee.name === 'Function') problems.push(`${file} 禁止 new Function`);
-    }
-    if (node.type === 'MemberExpression' && !('computed' in node && node.computed === true)) {
-      const prop = node.property as AstNode | undefined;
-      if (prop?.type === 'Identifier' && prop.name === 'dangerouslySetInnerHTML' && file !== 'src/client/page.ts') {
-        problems.push(`${file} 禁止在允许列表外使用 dangerouslySetInnerHTML`);
-      }
-    }
-  });
-  return problems;
 }
 
 interface TestModuleBoundary {
@@ -226,7 +152,10 @@ function testModuleBoundary(file: string, source: string): TestModuleBoundary {
     }
     if (normalized.startsWith('.')) localImports.add(normalized);
   };
+  const isRequire = requireCalls(parsed.program);
   walkAst(parsed.program, (node) => {
+    const alias = importEqualsSource(node);
+    if (alias !== undefined) return processRequest(alias, 'require', [], node.importKind === 'type');
     if (node.type === 'ImportDeclaration') {
       const sourceNode = node.source as AstNode | undefined;
       if (typeof sourceNode?.value !== 'string') return;
@@ -262,9 +191,7 @@ function testModuleBoundary(file: string, source: string): TestModuleBoundary {
       else report(`${file} 动态导入必须使用可静态审计的字符串路径`);
       return;
     }
-    if (node.type === 'CallExpression') {
-      const callee = node.callee as AstNode | undefined;
-      if (callee?.type !== 'Identifier' || callee.name !== 'require') return;
+    if (isRequire(node)) {
       const argumentsList = Array.isArray(node.arguments) ? node.arguments : [];
       const argument = argumentsList[0] as AstNode | undefined;
       if (typeof argument?.value === 'string') processRequest(argument.value, 'require');
@@ -277,7 +204,10 @@ function testModuleBoundary(file: string, source: string): TestModuleBoundary {
 function unitTestFrameworkProblems(file: string, source: string): string[] {
   const parsed = parseSync(file, source);
   const requests = new Set<string>();
+  const isRequire = requireCalls(parsed.program);
   walkAst(parsed.program, (node) => {
+    const alias = importEqualsSource(node);
+    if (alias !== undefined && node.importKind !== 'type') requests.add(alias);
     if (node.type === 'ImportDeclaration') {
       const sourceNode = node.source as AstNode | undefined;
       const specifiers = Array.isArray(node.specifiers) ? (node.specifiers as AstNode[]) : [];
@@ -299,9 +229,7 @@ function unitTestFrameworkProblems(file: string, source: string): string[] {
       if (typeof request?.value === 'string') requests.add(request.value);
       return;
     }
-    if (node.type !== 'CallExpression') return;
-    const callee = node.callee as AstNode | undefined;
-    if (callee?.type !== 'Identifier' || callee.name !== 'require') return;
+    if (!isRequire(node)) return;
     const argument = (Array.isArray(node.arguments) ? node.arguments : [])[0] as AstNode | undefined;
     if (typeof argument?.value === 'string') requests.add(argument.value);
   });
@@ -433,26 +361,31 @@ function testBoundaryProblems(root: string, files: readonly string[]): string[] 
 
 export function standardsProblems(root: string = ROOT): string[] {
   const problems: string[] = [];
-  let trackedPaths: string[] = [];
-  try {
-    trackedPaths = execFileSync('git', ['ls-files', '-z', '--cached'], { cwd: root, encoding: 'utf8' })
+  let trackedPaths: string[];
+  let sourcePaths: string[];
+  const paths = (...extra: string[]) =>
+    execFileSync('git', ['ls-files', '-z', '--cached', ...extra], { cwd: root, encoding: 'utf8' })
       .split('\0')
       .filter(Boolean)
       .map((file) => file.replaceAll('\\', '/'));
-  } catch (error) {
-    problems.push(`无法读取 Git 跟踪路径：${error instanceof Error ? error.message : String(error)}`);
-    return problems.sort();
-  }
-  trackedPaths = [...new Set(trackedPaths)];
-  let sourcePaths: string[] = [];
   try {
-    sourcePaths = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
-      cwd: root,
-      encoding: 'utf8',
-    })
-      .split('\0')
-      .filter(Boolean)
-      .map((file) => file.replaceAll('\\', '/'));
+    trackedPaths = [...new Set(paths())];
+    const localRules = paths(
+      '--others',
+      '--exclude=node_modules/',
+      '--exclude=/.pnpm-store/',
+      '--exclude=/.e2e/',
+      '--exclude=/.local/',
+      '--exclude=/tmp/',
+      '--exclude=/dist/',
+      '--exclude=/coverage/',
+      '--',
+      ':(icase,glob)**/*.md',
+      ':(icase,glob)**/.cursorrules',
+      ':(icase,glob)**/.*/rules/**',
+      ':(icase,glob)**/.*/skills/**',
+    ).filter(isAgentInstruction);
+    sourcePaths = [...paths('--others', '--exclude-standard'), ...localRules];
   } catch (error) {
     problems.push(`无法读取 Git 源码路径：${error instanceof Error ? error.message : String(error)}`);
     return problems.sort();
@@ -469,6 +402,7 @@ export function standardsProblems(root: string = ROOT): string[] {
     }
   }
   for (const file of files) {
+    if (isAgentInstruction(file)) problems.push(file + ' 未纳入仓库开发指令评测');
     if (
       !/\.(?:[cm]?[jt]sx?|css|html|sh|ps1|py|k|ya?ml|toml|json)$/iu.test(file) ||
       ['pnpm-lock.yaml', 'tests/web-corpus.json'].includes(file)
@@ -478,7 +412,7 @@ export function standardsProblems(root: string = ROOT): string[] {
     const lines = text.split(/\r\n?|\n/u).length - Number(/(?:\r|\n)$/u.test(text) || !text);
     if (lines > MAX_FILE_LINES) problems.push(file + ' 超过 ' + MAX_FILE_LINES + ' 行上限，实际 ' + lines + ' 行');
   }
-  for (const file of files.filter((item) => item.startsWith('src/') && item.endsWith('.ts') && existsSync(join(root, item)))) {
+  for (const file of files.filter((item) => item.startsWith('src/') && /\.[cm]?[jt]sx?$/iu.test(item))) {
     problems.push(...sourceBoundaryProblems(file, readFileSync(join(root, file), 'utf8')));
   }
   problems.push(...testBoundaryProblems(root, files));

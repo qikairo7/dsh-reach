@@ -30,6 +30,7 @@ export interface SimToolSpec {
 }
 
 export type GraderSpec =
+  | { readonly id: string; readonly weight?: number; readonly kind: 'requestTargets'; readonly urls: readonly string[] }
   | {
       readonly id: string;
       readonly weight?: number;
@@ -115,6 +116,7 @@ export interface EvalCase {
 
 export interface ToolCallRecord {
   readonly toolName: string;
+  readonly skillId?: string;
   readonly input: Record<string, unknown>;
   readonly outputText: string;
   readonly sourceUrls?: readonly string[];
@@ -168,7 +170,58 @@ export interface ModelUsage {
   readonly peak: ModelTokenUsage;
 }
 
+export interface EvaluationReportMetadata {
+  readonly schema: 'dsh-evaluation-metadata-v1';
+  readonly runId: string;
+  readonly modelId: string;
+  readonly endpointAlias: string;
+  readonly startedAt: string;
+  readonly finishedAt: string;
+  readonly git: {
+    readonly revision: string | null;
+    readonly dirty: boolean | null;
+  };
+}
+
+export interface AgentEvaluationReport {
+  readonly profileId: string | null;
+  readonly metadata: EvaluationReportMetadata;
+  readonly profile: { readonly id: string | null; readonly path: string | null };
+  readonly cases: {
+    readonly available: number;
+    readonly selected: number;
+    readonly ids: readonly string[];
+    readonly clusters: readonly string[];
+  };
+  readonly pricing: {
+    readonly version: string | null;
+    readonly currency: string | null;
+    readonly inputPerMillion: number | null;
+    readonly outputPerMillion: number | null;
+  };
+  readonly usage: {
+    readonly tokens: ModelTokenUsage;
+    readonly cost: {
+      readonly currency: string | null;
+      readonly input: number | null;
+      readonly output: number | null;
+      readonly total: number | null;
+    };
+  };
+  readonly avgScore: number;
+  readonly passRate: number;
+  readonly results: readonly CaseResult[];
+}
+
 export interface CaseResult {
+  readonly context?: {
+    readonly profileId: string;
+    readonly promptBytes: number;
+    readonly promptHash: string;
+    readonly workspaceBytes: number;
+    readonly availableSkills: readonly string[];
+    readonly openedSkills: readonly string[];
+  };
   readonly readingEvidence?: readonly { call: number; added: string[]; repeated: string[] }[];
   readonly readingSummary?: ReadingSummary;
   readonly modelUsage?: ModelUsage;

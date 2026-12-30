@@ -25,7 +25,7 @@ function pathsBetween(base: string, head: string) {
   return paths.sort();
 }
 
-export function diffText(base: string, head: string) {
+export function diffText(base: string, head: string, paths: readonly string[] = []) {
   return gitText(
     'diff',
     '--no-ext-diff',
@@ -39,6 +39,7 @@ export function diffText(base: string, head: string) {
     '--dst-prefix=b/',
     base,
     head,
+    ...(paths.length ? ['--', ...paths] : []),
   );
 }
 
@@ -50,7 +51,7 @@ export function revision(repo: string, pr: number, base: string, head: string) {
   const mergeBase = assertSha(gitText('merge-base', '--all', base, head).trim(), 'merge base');
   const paths = pathsBetween(mergeBase, head);
   const plan = classifyPullPaths(paths, base, head);
-  const roles = ['regression'];
+  const roles: ReviewRole[] = ['regression'];
   if (plan.e2e !== 'logic') roles.push('acceptance');
   if (plan.redLinePaths.length) roles.push('security');
   const digest = createHash('sha256').update(diffText(mergeBase, head)).digest('hex');
@@ -58,13 +59,50 @@ export function revision(repo: string, pr: number, base: string, head: string) {
 }
 
 export type Revision = ReturnType<typeof revision>;
+const reviews = {
+  regression: '沿调用方对比相同输入在两版的表现，核实新增回归、现有防护、测试和反例，判断修复是否扩大影响。',
+  acceptance: '从用户承诺独立推导预期，核对公开入口、副作用、重试、恢复和验收盲区。不能假定 CI 成功。',
+  security: '核对可达主体、权限变化和剩余防护，检查凭据、计费、出网、持久化、启动、发布和门禁。',
+};
+type ReviewRole = keyof typeof reviews;
+const statuses = ['PASS', 'INCOMPLETE', 'BLOCKED', 'STALE'] as const;
 export interface Assessment {
-  role: string;
-  status: 'PASS' | 'INCOMPLETE' | 'BLOCKED' | 'STALE';
+  role: ReviewRole;
+  status: (typeof statuses)[number];
   evidence: string[];
   missing: string[];
   findings: string[];
   unread: string[];
+}
+
+export function reviewInstruction(role: ReviewRole) {
+  const shape: Assessment = { role, status: 'PASS', evidence: [], missing: [], findings: [], unread: [] };
+  return [
+    reviews[role],
+    '返回 JSON ' + JSON.stringify(shape) + '，各数组仅含非空字符串。',
+    'evidence 逐文件列出「相对路径:行号 具体证据」。每条只写一个实际改动行，行号后加空格。纯删除引用原版删除行号。',
+    '仅报告有触发输入、位置和影响的实质缺陷。发现问题填 findings 并用 BLOCKED，缺证、未读、截断、超出范围或风险未排除用 INCOMPLETE，版本过时用 STALE。全部覆盖且无问题才能用 PASS。',
+  ].join('\n');
+}
+
+export function parseAssessment(value: unknown, role: ReviewRole): Assessment {
+  if (!value || typeof value !== 'object' || !('role' in value) || value.role !== role) throw new Error('Unexpected review role');
+  const status = statuses.find((item) => 'status' in value && value.status === item);
+  if (!status) throw new Error('Invalid review status');
+  const fields = value;
+  function strings(field: keyof Omit<Assessment, 'role' | 'status'>): string[] {
+    const items: unknown = Reflect.get(fields, field);
+    if (!Array.isArray(items) || !items.every((item) => typeof item === 'string' && item.trim())) throw new Error('Invalid ' + field);
+    return items;
+  }
+  return {
+    role,
+    status,
+    evidence: strings('evidence'),
+    missing: strings('missing'),
+    findings: strings('findings'),
+    unread: strings('unread'),
+  };
 }
 export interface Verdict {
   revision: Revision;
@@ -87,19 +125,47 @@ export function callerEvidence(current: Revision, from: string) {
       if (typeof error !== 'object' || !error || !('status' in error) || error.status !== 1) throw error;
       lines = '';
     }
-    return { sha, readOnlyScope: ['src', 'tests'], references: lines };
+    const blocks = lines.split(/\r?\n--\r?\n/u).filter(Boolean);
+    const references: string[] = [];
+    for (const block of blocks) {
+      const rows = block
+        .split(/\r?\n/u)
+        .filter((line) => line.startsWith(sha + ':'))
+        .map((line) => line.slice(sha.length + 1));
+      const matches = rows.map((line, index) => ({ line, index })).filter(({ line }) => /^[^:]+:\d+:/u.test(line));
+      if (!matches.length) continue;
+      if (
+        matches.every(({ line }) => {
+          const content = /^[^:]+:\d+:(.*)$/u.exec(line)?.[1]?.trim() ?? '';
+          return content.startsWith('import ');
+        })
+      ) {
+        for (const { index } of matches) {
+          const end = rows.findIndex((line, candidate) => candidate > index && /^[^:]+:\d+:/u.test(line));
+          references.push(...rows.slice(index, end < 0 ? rows.length : Math.min(rows.length, end + 4)));
+        }
+        continue;
+      }
+      for (const { index } of matches) references.push(...rows.slice(Math.max(0, index - 1), index + 2));
+    }
+    const unique = [...new Set(references)].join('\n');
+    return { sha, readOnlyScope: ['src', 'tests'], references: unique };
   });
 }
 
-export function locations(expected: Revision) {
-  return expected.paths.map((path) => {
-    const patch = gitText('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', expected.mergeBase, expected.head, '--', path);
-    const spans = Array.from(patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gmu), ([, a, b, c, d]) => {
+export function locationsBetween(base: string, head: string, paths: readonly string[]) {
+  return paths.map((path) => {
+    const patch = gitText('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', base, head, '--', path);
+    const spans: [number, number][] = Array.from(patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gmu), ([, a, b, c, d]) => {
       const size = Number(d ?? 1);
       return size ? [Number(c), size] : [Number(a), Number(b ?? 1)];
     });
     return { path, spans };
   });
+}
+
+export function locations(expected: Revision) {
+  return locationsBetween(expected.mergeBase, expected.head, expected.paths);
 }
 
 function complete(report: Assessment, role: string, paths: ReturnType<typeof locations>) {
@@ -111,12 +177,15 @@ function complete(report: Assessment, role: string, paths: ReturnType<typeof loc
     report.evidence.length > 0 &&
     report.evidence.every((item) => typeof item === 'string' && item.trim().length > 0) &&
     paths.every(({ path, spans }) =>
-      report.evidence.some((item) => {
-        if (!item.startsWith(path + ':')) return false;
-        const match = /^([1-9][0-9]*)\s+\S/u.exec(item.slice(path.length + 1));
-        const line = Number(match?.[1]);
-        return spans.some(([start, size]) => line >= start && line < start + size);
-      }),
+      spans.every((span) =>
+        report.evidence.some((item) => {
+          if (!item.startsWith(path + ':')) return false;
+          const match = /^([1-9][0-9]*)\s+\S/u.exec(item.slice(path.length + 1));
+          const line = Number(match?.[1]);
+          const [start, size] = span;
+          return line >= start && line < start + size;
+        }),
+      ),
     )
   );
 }
@@ -172,7 +241,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const [mode, repo, pr, base, head] = process.argv.slice(2);
   const expected = revision(repo, Number(pr), base, head);
   if (mode === 'request') console.log(JSON.stringify(expected));
-  else if (mode === 'verify') {
+  else if (mode === 'context') {
+    console.log(
+      JSON.stringify({
+        rev: expected,
+        diff: diffText(expected.mergeBase, expected.head),
+        context: callerEvidence(expected, expected.mergeBase),
+        lines: locations(expected),
+      }),
+    );
+  } else if (mode === 'verify') {
     const verdict = verifyReceipt(readFileSync(0, 'utf8').trim(), process.env.REVIEW_PUBLIC_KEY ?? '', expected);
     console.log(JSON.stringify(verdict));
   } else throw new Error('Expected request or verify');
