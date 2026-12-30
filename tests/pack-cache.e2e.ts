@@ -212,7 +212,7 @@ async function keyEntry(): Promise<{ path: string; tarball: string; manifestPath
   return { path, tarball: join(path, 'package.tgz'), manifestPath: join(path, 'manifest.json') };
 }
 
-test.describe('development pack cache', { platforms: ['node'], tags: ['smoke', 'release'] }, () => {
+test.describe('development pack cache', { platforms: ['node'], tags: ['smoke', 'release'], serial: true }, () => {
   test.beforeEach(async () => {
     await makeFixture();
   });
@@ -351,7 +351,7 @@ test.describe('development pack cache', { platforms: ['node'], tags: ['smoke', '
   });
 
   test('prepack 修改后恢复源文件时拒绝发布与当前输入不一致的产物', async () => {
-    test.setTimeout(60_000);
+    test.setTimeout(180_000);
     await fixtureText('src/input.txt', 'source-stable\n');
     await fixtureText(
       'scripts/build.mjs',

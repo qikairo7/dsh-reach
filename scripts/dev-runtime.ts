@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { windowsKillProcessTree } from './windows-process-tree.ts';
 
 export interface NodeRuntime {
   command: string;
@@ -148,13 +149,19 @@ export function terminateProcess(child: ChildProcess, signal: NodeJS.Signals = '
   const pid = child.pid;
   if (pid === undefined) return;
   if (process.platform === 'win32') {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    const result = spawnSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
-      stdio: 'ignore',
-      timeout: 10_000,
-      windowsHide: true,
-    });
-    if (result.error || result.status !== 0) child.kill();
+    const rootAlive = child.exitCode === null && child.signalCode === null;
+    try {
+      windowsKillProcessTree(pid, rootAlive);
+    } catch {
+      if (rootAlive) {
+        const result = spawnSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+          stdio: 'ignore',
+          timeout: 10_000,
+          windowsHide: true,
+        });
+        if (result.error || result.status !== 0) child.kill();
+      }
+    }
     return;
   }
   if (child.exitCode !== null || child.signalCode !== null) {
@@ -174,7 +181,7 @@ export function terminateProcess(child: ChildProcess, signal: NodeJS.Signals = '
 
 function terminateRuntimeChild(child: ChildProcess, signal: NodeJS.Signals): void {
   if (process.platform === 'win32') {
-    terminateProcess(child, signal);
+    terminateProcess(child, signal, true);
     return;
   }
   const pid = child.pid;
@@ -206,12 +213,50 @@ function packageEntry(shim: string, name: string): string | undefined {
       continue;
     }
   }
+  return shimScriptEntry(shim);
+}
+
+function shimScriptEntry(shim: string): string | undefined {
+  let source: string;
+  try {
+    if (!statSync(shim).isFile()) return undefined;
+    source = readFileSync(shim, 'utf8').slice(0, 64 * 1024);
+  } catch {
+    return undefined;
+  }
+  const candidates: string[] = [];
+  if (/^#!.*\bnode\b/mu.test(source) && extname(shim) !== '') return resolve(shim);
+  for (const match of source.matchAll(/"([^"]*%~dp0[^"]*)"/giu)) {
+    const value = match[1] ?? '';
+    if (/node\.exe$/iu.test(value)) continue;
+    const relativePart = value.replace(/^%~dp0[\\/]?/iu, '');
+    candidates.push(resolve(dirname(shim), relativePart));
+  }
+  for (const match of source.matchAll(/\$basedir[\\/]([^"\s]+)/giu)) {
+    candidates.push(resolve(dirname(shim), match[1] ?? ''));
+  }
+  for (const candidate of candidates) {
+    try {
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {
+      continue;
+    }
+  }
   return undefined;
 }
 
 export function resolvePnpmExecutable(runtime: NodeRuntime, env: NodeJS.ProcessEnv = process.env): PnpmExecutable {
   const configured = env.PNPM_BIN?.trim();
-  if (configured) return { command: configured, prefix: [] };
+  if (configured) {
+    const extension = extname(configured).toLowerCase();
+    if (extension === '.exe') return { command: configured, prefix: [] };
+    if (extension === '.cmd' || extension === '.bat' || extension === '.ps1' || process.platform === 'win32') {
+      const entry = packageEntry(configured, 'pnpm');
+      if (entry) return { command: runtime.command, prefix: [entry] };
+      throw new Error('Unable to resolve pnpm JavaScript entry; refusing to invoke a cmd shim.');
+    }
+    return { command: configured, prefix: [] };
+  }
   const names = process.platform === 'win32' ? ['pnpm.exe', 'pnpm.cmd', 'pnpm.ps1', 'pnpm'] : ['pnpm'];
   let found = false;
   for (const directory of pathDirectories(env)) {
@@ -247,10 +292,13 @@ function commandFor(executable: string, args: string[], env: NodeJS.ProcessEnv, 
       const entry = packageEntry(executable, 'pnpm');
       if (entry) return { command: runtime.command, args: [entry, ...args] };
       if (process.platform !== 'win32') return { command: executable, args };
-      throw new Error('Unable to resolve pnpm JavaScript entry beside ' + executable);
-    }
-    if (process.platform === 'win32' && (extension === '.cmd' || extension === '.bat' || extension === '.ps1'))
       throw new Error('Unable to resolve JavaScript entry for ' + executable + '; refusing to invoke a cmd shim.');
+    }
+    if (process.platform === 'win32' && (extension === '.cmd' || extension === '.bat' || extension === '.ps1')) {
+      const entry = shimScriptEntry(executable);
+      if (entry) return { command: runtime.command, args: [entry, ...args] };
+      throw new Error('Unable to resolve JavaScript entry for ' + executable + '; refusing to invoke a cmd shim.');
+    }
     return { command: executable, args };
   }
   if (name === 'pnpm') {
@@ -261,9 +309,11 @@ function commandFor(executable: string, args: string[], env: NodeJS.ProcessEnv, 
     process.platform === 'win32'
       ? extname(executable) === ''
         ? [executable + '.exe', executable + '.cmd', executable + '.bat']
-        : [executable, executable + '.exe', executable + '.cmd', executable + '.bat']
+        : [executable]
       : [executable];
-  for (const directory of pathDirectories(env)) {
+  const directories =
+    process.platform === 'win32' ? [join(process.cwd(), 'node_modules', '.bin'), ...pathDirectories(env)] : pathDirectories(env);
+  for (const directory of directories) {
     for (const candidate of names) {
       const full = join(directory, candidate);
       let info;
@@ -277,8 +327,11 @@ function commandFor(executable: string, args: string[], env: NodeJS.ProcessEnv, 
       const entry = packageEntry(full, base);
       if (entry) return { command: runtime.command, args: [entry, ...args] };
       const extension = extname(full).toLowerCase();
-      if (process.platform === 'win32' && (extension === '.cmd' || extension === '.bat' || extension === '.ps1'))
+      if (process.platform === 'win32' && (extension === '.cmd' || extension === '.bat' || extension === '.ps1')) {
+        const scriptEntry = shimScriptEntry(full);
+        if (scriptEntry) return { command: runtime.command, args: [scriptEntry, ...args] };
         throw new Error('Unable to resolve JavaScript entry for ' + full + '; refusing to invoke a cmd shim.');
+      }
       return { command: full, args };
     }
   }

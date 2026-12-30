@@ -228,11 +228,13 @@ function runScript(
     let timedOut = false;
     let spawnError: Error | undefined;
     let killTimer: NodeJS.Timeout | undefined;
+    let orphanTimer: NodeJS.Timeout | undefined;
     const finish = (result: SpawnResult) => {
       if (ended) return;
       ended = true;
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
+      if (orphanTimer) clearTimeout(orphanTimer);
       settle(result);
     };
     const cancel = (reason: string) => {
@@ -248,6 +250,13 @@ function runScript(
       spawnError = error;
       if (child.pid === undefined) finish({ outcome: 'failure', code: 1, error: error.message });
       else terminateProcess(child, 'SIGTERM', true);
+    });
+    child.once('exit', () => {
+      if (ended || orphanTimer !== undefined) return;
+      orphanTimer = setTimeout(() => {
+        orphanTimer = undefined;
+        if (!ended) terminateProcess(child, 'SIGKILL', true);
+      }, 2_000);
     });
     child.once('close', (code, signal) => {
       if (timedOut) finish({ outcome: 'failure', code: code && code > 0 ? code : 1, error: 'Timed out after ' + timeoutMs + 'ms' });

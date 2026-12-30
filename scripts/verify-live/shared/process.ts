@@ -4,6 +4,7 @@ import { connect } from 'node:net';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { abortChild } from '../../process-cancellation.ts';
 import { terminateProcess } from '../../dev-runtime.ts';
+import { windowsKillProcessTree } from '../../windows-process-tree.ts';
 
 import { delay, elapsed, errorCode, errorMessage, tailBuffer } from './text.ts';
 import { TAIL_BYTES, type ResolvedDsh, type ResolvedPnpm, type RunLoggedResult, type RunOptions, type RunResult } from './types.ts';
@@ -253,10 +254,20 @@ export async function processStartedAt(pid: unknown): Promise<string | undefined
 }
 
 function killWindowsTree(pid: number): { killed: boolean; note: string } {
-  const args = ['/PID', String(pid), '/T', '/F'];
-  const result = spawnSync('taskkill.exe', args, { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
-  if (result.error !== undefined) return { killed: false, note: `taskkill 失败：${errorMessage(result.error)}` };
-  return { killed: result.status === 0, note: `taskkill 退出码 ${result.status ?? -1}` };
+  const rootAlive = (() => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  try {
+    windowsKillProcessTree(pid, rootAlive);
+    return { killed: true, note: '已回收进程树' };
+  } catch (error) {
+    return { killed: false, note: `进程树回收失败：${errorMessage(error)}` };
+  }
 }
 
 export async function stopProcess(pid: unknown, expectedStartedAt: string): Promise<{ stopped: boolean; note: string }> {

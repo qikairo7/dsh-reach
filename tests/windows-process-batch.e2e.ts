@@ -17,7 +17,7 @@ import {
   windowsOnly,
   writeSession,
 } from './support/verify-live-process-cleanup.ts';
-import { aliveMany } from './support/windows-process-query.ts';
+import { aliveMany, killTreeNow } from './support/windows-process-query.ts';
 import type { TreeIdentity } from './support/verify-live-process-cleanup.ts';
 
 const ABSENT_PID = 2_147_483_647;
@@ -95,6 +95,7 @@ async function stopProbe(probe: ProcessProbe, tree: TreeIdentity | undefined): P
         if (probe.child.exitCode !== null || probe.child.signalCode !== null) resolvePromise();
         else probe.child.once('exit', () => resolvePromise());
       });
+      if (probe.child.pid !== undefined) killTreeNow(probe.child.pid);
       probe.child.kill();
       await exited;
     }
@@ -140,7 +141,7 @@ test.describe(
     ...(windowsOnly ? {} : { skip: 'Windows process-tree semantics' }),
   },
   () => {
-    test('batch CIM reports live and absent PIDs without changing a real process tree', { timeout: 45_000 }, async () => {
+    test('batch process query reports live and absent PIDs without changing a real process tree', { timeout: 45_000 }, async () => {
       const probe = startProbe(nextClaim('windows-process-batch'));
       let tree: TreeIdentity | undefined;
       try {

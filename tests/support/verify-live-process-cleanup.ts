@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect } from 'e2e';
 
-import { aliveMany } from './windows-process-query.ts';
+import { aliveMany, killTreeNow } from './windows-process-query.ts';
 
 export const windowsOnly = process.platform === 'win32';
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -121,6 +121,7 @@ export async function cleanupProcesses(
   const candidates = [...new Set(trees.flatMap((tree) => [tree?.descendant, tree?.parent]).filter(isPid))];
   try {
     for (const directory of directories) await rm(directory, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+    for (const pid of candidates) killTreeNow(pid);
     await waitGoneMany(candidates);
   } finally {
     removeArtifact(artifact);

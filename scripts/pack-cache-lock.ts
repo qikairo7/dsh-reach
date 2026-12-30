@@ -124,11 +124,11 @@ export async function acquireLock(path: string, deadline: number, log: (message:
         await handle.close();
       } catch (error) {
         await handle.close().catch(() => undefined);
-        await rm(path, { force: true });
+        await releaseLock({ path, token });
         throw error;
       }
       if (signal?.aborted) {
-        await rm(path, { force: true });
+        await releaseLock({ path, token });
         signal.throwIfAborted();
       }
       return { path, token };

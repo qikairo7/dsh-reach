@@ -354,10 +354,26 @@ test.describe('开发运行时', { platforms: ['node'], tags: ['smoke'] }, () =>
       expect(powershell.status).not.toBe(0);
       expect(powershell.stderr).toContain('refusing to invoke a cmd shim');
       expect(existsSync(marker)).toBe(false);
+      const configuredShim = run([runtimeScript, 'pnpm', '--version'], { PNPM_BIN: shim, PATH: process.env.PATH });
+      expect(configuredShim.status).not.toBe(0);
+      expect(configuredShim.stderr).toContain('refusing to invoke a cmd shim');
+      expect(existsSync(marker)).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
       rmSync(bin, { recursive: true, force: true });
     }
+  });
+
+  test('dev:run 在 Windows 上直接经匹配 Node 执行项目本地 bin 脚本而不经过 cmd', () => {
+    if (process.platform !== 'win32') return;
+    const result = spawnSync(process.execPath, [runtimeScript, 'tsc', '--version'], {
+      cwd: root,
+      encoding: 'utf8',
+      windowsHide: true,
+      env: baseEnv(),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toMatch(/^Version \d+\.\d+\.\d+/u);
   });
 
   test('公开 pnpm dev:doctor 入口强制精确 Node 版本并报告 pnpm 与本地工具', () => {
