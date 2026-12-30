@@ -3,7 +3,7 @@
     "invariant.agent_e2e_runs_without_external_models": {
       "verifier_files": {
         "tests/research-evidence.e2e.ts": {
-          "content_hash": "33a528b8033c2376604c2653d1883163eeb910f0d0514399f06f243ad6ec4e76"
+          "content_hash": "274ea978decb59e72f2516479f20355e66e0e54010cd486dcb3443336afb8eb6"
         },
         "tests/settings.e2e.ts": {
           "content_hash": "2f0263923ddc0f33903768aaf671707fa28b0fd985742aa402f4c1aeb8ddc604"

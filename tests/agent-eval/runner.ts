@@ -6,7 +6,6 @@ import { join, resolve } from 'node:path';
 import { generateText, stepCountIs } from 'ai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { evaluateGraders, summarizeCase } from './graders.ts';
-import { createEvalRuntime } from './runtime.ts';
 import type { CaseResult, EvalCase, EvalProfile, ModelCallUsage, ModelTokenUsage, ModelUsage, SkillMaterial } from './types.ts';
 
 export interface RunOptions {
@@ -164,6 +163,7 @@ export async function runSingleCase(
   const startedAt = Date.now();
   const usageCalls: ModelCallUsage[] = [];
   let pending: ModelCallUsage['kind'] | undefined;
+  const { createEvalRuntime } = await import('./runtime.ts');
   const runtime = await createEvalRuntime(scenario, profile);
   const observations = () => ({ egoTaskFinished: runtime.egoTaskFinished(), outbound: runtime.outbound });
   const context = () => ({
@@ -352,6 +352,7 @@ function runChildCase(req: ChildRequest): Promise<CaseResult> {
     const entry = resolve(fileURLToPath(new URL('.', import.meta.url)), 'runner.ts').replaceAll('\\', '/');
     const child = spawn(process.execPath, [entry, '--case-worker'], {
       cwd: process.cwd(),
+      env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^EVAL_(?:LLM_|CHILD_REQUEST$)/iu.test(name))),
       stdio: 'pipe',
       windowsHide: true,
     });
