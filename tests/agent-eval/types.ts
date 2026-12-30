@@ -183,44 +183,31 @@ export interface EvaluationReportMetadata {
   };
 }
 
-export interface EvaluationReportProfile {
-  readonly id: string | null;
-  readonly path: string | null;
-}
-
-export interface EvaluationReportCases {
-  readonly available: number;
-  readonly selected: number;
-  readonly ids: readonly string[];
-  readonly clusters: readonly string[];
-}
-
-export interface EvaluationReportPricing {
-  readonly version: string | null;
-  readonly currency: string | null;
-  readonly inputPerMillion: number | null;
-  readonly outputPerMillion: number | null;
-}
-
-export interface EvaluationReportCost {
-  readonly currency: string | null;
-  readonly input: number | null;
-  readonly output: number | null;
-  readonly total: number | null;
-}
-
-export interface EvaluationReportUsage {
-  readonly tokens: ModelTokenUsage;
-  readonly cost: EvaluationReportCost;
-}
-
 export interface AgentEvaluationReport {
   readonly profileId: string | null;
   readonly metadata: EvaluationReportMetadata;
-  readonly profile: EvaluationReportProfile;
-  readonly cases: EvaluationReportCases;
-  readonly pricing: EvaluationReportPricing;
-  readonly usage: EvaluationReportUsage;
+  readonly profile: { readonly id: string | null; readonly path: string | null };
+  readonly cases: {
+    readonly available: number;
+    readonly selected: number;
+    readonly ids: readonly string[];
+    readonly clusters: readonly string[];
+  };
+  readonly pricing: {
+    readonly version: string | null;
+    readonly currency: string | null;
+    readonly inputPerMillion: number | null;
+    readonly outputPerMillion: number | null;
+  };
+  readonly usage: {
+    readonly tokens: ModelTokenUsage;
+    readonly cost: {
+      readonly currency: string | null;
+      readonly input: number | null;
+      readonly output: number | null;
+      readonly total: number | null;
+    };
+  };
   readonly avgScore: number;
   readonly passRate: number;
   readonly results: readonly CaseResult[];

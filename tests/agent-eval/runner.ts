@@ -1,11 +1,9 @@
-import { lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 import type { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { evaluationMetadata, sanitizeReportText, tokenUsageFromStep } from '../../config/evaluation-metadata.ts';
-import { writeAgentReport } from './report.ts';
 import type { CaseResult, EvalCase, EvalProfile, ModelCallUsage, ModelTokenUsage, ModelUsage, SkillMaterial } from './types.ts';
 
 export interface RunOptions {
@@ -157,9 +155,9 @@ export function normalizeSeedMessages(raw: readonly Record<string, unknown>[] | 
 
 const moduleFailure = 78;
 const moduleMessage = 'Cannot load evaluation dependencies';
-const modules = ['ai', 'graders.ts', 'runtime.ts', '@ai-sdk/openai-compatible'] as const;
+const modules = ['ai', 'graders.ts', 'runtime.ts', '@ai-sdk/openai-compatible', 'evaluation-metadata.ts', 'report.ts'] as const;
 const reasons = { missing: 'missing module', syntax: 'invalid syntax', other: 'initialization failed' } as const;
-class DependencyFailure extends Error {}
+export class DependencyFailure extends Error {}
 
 function describeFailure(name: (typeof modules)[number], reason: (typeof reasons)[keyof typeof reasons]) {
   return `${moduleMessage} (${name}, ${reason})`;
@@ -172,6 +170,14 @@ function dependency<T>(name: (typeof modules)[number], pending: Promise<T>) {
     const reason = missing ? reasons.missing : error instanceof SyntaxError ? reasons.syntax : reasons.other;
     throw new DependencyFailure(describeFailure(name, reason));
   });
+}
+
+function loadEvaluationMetadata() {
+  return dependency('evaluation-metadata.ts', import('../../config/evaluation-metadata.ts'));
+}
+
+function loadReport() {
+  return dependency('report.ts', import('./report.ts'));
 }
 
 function dependencyMessage(stderr: string) {
@@ -190,11 +196,13 @@ export async function runSingleCase(
   scenario: EvalCase,
   profile: EvalProfile,
 ): Promise<CaseResult> {
-  const [{ generateText, stepCountIs }, { evaluateGraders, summarizeCase }, { createEvalRuntime }] = await Promise.all([
-    dependency('ai', import('ai')),
-    dependency('graders.ts', import('./graders.ts')),
-    dependency('runtime.ts', import('./runtime.ts')),
-  ]);
+  const [{ generateText, stepCountIs }, { evaluateGraders, summarizeCase }, { createEvalRuntime }, { tokenUsageFromStep }] =
+    await Promise.all([
+      dependency('ai', import('ai')),
+      dependency('graders.ts', import('./graders.ts')),
+      dependency('runtime.ts', import('./runtime.ts')),
+      loadEvaluationMetadata(),
+    ]);
   const startedAt = Date.now();
   const usageCalls: ModelCallUsage[] = [];
   let pending: ModelCallUsage['kind'] | undefined;
@@ -226,7 +234,7 @@ export async function runSingleCase(
       maxOutputTokens: 3500,
       abortSignal: AbortSignal.timeout(90_000),
     });
-    usageCalls.push(modelCallUsage('main', result));
+    usageCalls.push(modelCallUsage('main', result, tokenUsageFromStep));
     pending = undefined;
     let finalText = result.text.trim();
     if (!finalText && result.steps.length > 0) {
@@ -242,7 +250,7 @@ export async function runSingleCase(
         temperature: 0,
         abortSignal: AbortSignal.timeout(90_000),
       });
-      usageCalls.push(modelCallUsage('summary', summaryRun));
+      usageCalls.push(modelCallUsage('summary', summaryRun, tokenUsageFromStep));
       pending = undefined;
       finalText = summaryRun.text.trim();
     }
@@ -251,7 +259,7 @@ export async function runSingleCase(
     return { ...summary, context: context(), trace: runtime.trace() };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (pending) usageCalls.push(modelCallUsage(pending));
+    if (pending) usageCalls.push(modelCallUsage(pending, undefined, tokenUsageFromStep));
     const graders = evaluateGraders(scenario, runtime.calls, `__ERROR__: ${message}`, observations());
     const trace = runtime.trace().slice(0, 12).join('\n');
     const summary = summarizeCase(
@@ -268,10 +276,14 @@ export async function runSingleCase(
   }
 }
 
-function modelCallUsage(kind: ModelCallUsage['kind'], result?: { steps: readonly { usage: unknown }[] }): ModelCallUsage {
+function modelCallUsage(
+  kind: ModelCallUsage['kind'],
+  result: { steps: readonly { usage: unknown }[] } | undefined,
+  readUsage: (usage: unknown) => ModelTokenUsage,
+): ModelCallUsage {
   const steps = (result?.steps ?? []).map(({ usage }, index) => ({
     step: index + 1,
-    usage: tokenUsageFromStep(usage),
+    usage: readUsage(usage),
   }));
   return { kind, status: result ? 'completed' : 'error', steps };
 }
@@ -296,13 +308,13 @@ function aggregateModelUsage(calls: ModelCallUsage[]): ModelUsage {
 }
 
 export async function runEvaluation(options: RunOptions): Promise<{ results: CaseResult[]; avgScore: number; passRate: number }> {
-  let configuration: ReturnType<typeof evaluationMetadata>;
+  const metadataModule = await loadEvaluationMetadata();
+  const reportModule = await loadReport();
+  let configuration: ReturnType<typeof metadataModule.evaluationMetadata>;
   try {
-    configuration = evaluationMetadata({ modelId: options.model });
+    configuration = metadataModule.evaluationMetadata({ modelId: options.model });
   } catch (error) {
-    console.error(`agent-eval: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
-    return { results: [], avgScore: 0, passRate: 0 };
+    throw new Error(`agent-eval: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
   const secrets = [options.apiKey, options.baseURL];
   const override = options.profilePath === undefined ? undefined : loadProfile(options.profilePath);
@@ -340,9 +352,11 @@ export async function runEvaluation(options: RunOptions): Promise<{ results: Cas
       console.log(
         `${r.score === 1 ? 'PASS' : r.score === 0 ? 'FAIL' : 'PART'} ${r.id} score=${r.score.toFixed(2)} calls=${r.callCount} (${r.durationMs}ms) tools=[${r.toolsCalled.join(',')}]`,
       );
-      for (const g of r.graders) {
-        if (!g.passed) {
-          console.log(`   x ${sanitizeReportText(g.id, process.cwd(), secrets)}: ${sanitizeReportText(g.detail, process.cwd(), secrets)}`);
+      for (const grader of r.graders) {
+        if (!grader.passed) {
+          console.log(
+            `   x ${metadataModule.sanitizeReportText(grader.id, process.cwd(), secrets)}: ${metadataModule.sanitizeReportText(grader.detail, process.cwd(), secrets)}`,
+          );
         }
       }
     }
@@ -360,7 +374,24 @@ export async function runEvaluation(options: RunOptions): Promise<{ results: Cas
   if (results.length !== jobs.length) throw new Error('Incomplete evaluation');
   const avgScore = results.reduce((acc, r) => acc + r.score, 0) / results.length;
   const passRate = results.filter((r) => r.passed).length / results.length;
-  writeAgentReport({ configuration, options, profileId, availableCases: loadCases(), cases, results, avgScore, passRate });
+
+  const outDir = options.outDir ?? join(process.cwd(), '.e2e', 'agent-eval');
+  mkdirSync(outDir, { recursive: true });
+  const label = (options.label ?? 'run').replace(/[^A-Za-z0-9._-]/gu, '_');
+  reportModule.writeAgentEvaluationReport({
+    outDir,
+    label,
+    profileId,
+    profilePath: options.profilePath,
+    available: loadCases().length,
+    cases: jobs.map((job) => job.scenario),
+    results,
+    avgScore,
+    passRate,
+    configuration,
+    secrets,
+  });
+  console.log(`SUMMARY label=${label} avgScore=${(avgScore * 100).toFixed(2)} passRate=${(passRate * 100).toFixed(2)}%`);
   return { results, avgScore, passRate };
 }
 
@@ -397,7 +428,6 @@ function runChildCase(req: ChildRunRequest): Promise<CaseResult> {
     };
     req.signal?.addEventListener('abort', stop, { once: true });
     if (req.signal?.aborted) stop();
-    if (req.signal?.aborted) stop();
     let out = '';
     let err = '';
     child.stdout.setEncoding('utf8');
@@ -420,7 +450,7 @@ function runChildCase(req: ChildRunRequest): Promise<CaseResult> {
       clearTimeout(killTimer);
       req.signal?.removeEventListener('abort', stop);
       if (code === moduleFailure) {
-        reject(new Error(dependencyMessage(err)));
+        reject(new DependencyFailure(dependencyMessage(err)));
         return;
       }
       const line = out.split(/\r?\n/u).findLast((l) => l.startsWith('EVAL_RESULT:'));

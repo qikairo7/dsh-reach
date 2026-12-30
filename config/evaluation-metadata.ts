@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 export interface EvaluationTokenUsage {
@@ -57,6 +58,9 @@ const SAFE_ALIAS = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
 const PRICING_KEYS = new Set(['version', 'currency', 'inputPerMillion', 'outputPerMillion']);
 const DEFAULT_ENDPOINT_ALIAS = 'configured-endpoint';
+const ENDPOINT_PLACEHOLDER = '<configured-endpoint>';
+const PUBLIC_URL_SCHEMES = new Set(['http', 'https', 'ftp', 'ftps', 'ws', 'wss']);
+const URL_TRAILING = new Set('])}>.,;!?:|）］｝〕〗〙〛】」』》〉，。；：！？、～”’»›＂＇'.split(''));
 const MAX_GIT_STATUS_BYTES = 8 * 1024 * 1024;
 
 export function unknownTokenUsage(): EvaluationTokenUsage {
@@ -85,19 +89,16 @@ function sumTokenCount(values: readonly (number | null)[]): number | null {
 
 export function tokenUsageFromStep(usage: unknown): EvaluationTokenUsage {
   if (usage === null || typeof usage !== 'object') return unknownTokenUsage();
-  const record = usage as Record<string, unknown>;
-  const raw = record.raw;
-  const source = raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : record;
-  const inputTokens =
-    raw !== null && typeof raw === 'object' ? tokenCount(source.prompt_tokens ?? source.input_tokens) : tokenCount(source.inputTokens);
-  const outputTokens =
-    raw !== null && typeof raw === 'object'
-      ? tokenCount(source.completion_tokens ?? source.output_tokens)
-      : tokenCount(source.outputTokens);
-  const totalTokens = raw !== null && typeof raw === 'object' ? tokenCount(source.total_tokens) : tokenCount(source.totalTokens);
-  return inputTokens === null || outputTokens === null || totalTokens === null
-    ? unknownTokenUsage()
-    : { inputTokens, outputTokens, totalTokens };
+  const normalized = usage as Record<string, unknown>;
+  const raw = normalized.raw;
+  const record = raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : undefined;
+  const inputTokens = tokenCount(record?.prompt_tokens) ?? tokenCount(record?.input_tokens) ?? tokenCount(normalized.inputTokens);
+  const outputTokens = tokenCount(record?.completion_tokens) ?? tokenCount(record?.output_tokens) ?? tokenCount(normalized.outputTokens);
+  if (inputTokens === null || outputTokens === null) return unknownTokenUsage();
+  const reportedTotal = tokenCount(record?.total_tokens) ?? tokenCount(normalized.totalTokens);
+  const computedTotal = inputTokens + outputTokens;
+  const totalTokens = reportedTotal ?? (Number.isSafeInteger(computedTotal) ? computedTotal : null);
+  return totalTokens === null ? unknownTokenUsage() : { inputTokens, outputTokens, totalTokens };
 }
 
 export function sumStepTokenUsage(usages: readonly unknown[]): EvaluationTokenUsage {
@@ -187,11 +188,9 @@ export function gitMetadata(cwd: string): EvaluationRunMetadata['git'] {
     maxBuffer: MAX_GIT_STATUS_BYTES,
     stdio: ['ignore', 'pipe', 'ignore'] as ['ignore', 'pipe', 'ignore'],
   };
-  const root = spawnSync('git', ['rev-parse', '--show-toplevel'], options);
-  if (root.error !== undefined || root.status !== 0) return { revision: null, dirty: null };
   const head = spawnSync('git', ['rev-parse', 'HEAD'], options);
   const status = spawnSync('git', ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'], options);
-  const revision = head.status === 0 ? head.stdout.trim() : '';
+  const revision = head.error === undefined && head.status === 0 ? head.stdout.trim() : '';
   return {
     revision: /^[a-f0-9]{40}$/u.test(revision) ? revision : null,
     dirty: status.error === undefined && status.status === 0 ? status.stdout.length > 0 : null,
@@ -233,18 +232,68 @@ export function evaluationMetadata(options: PricingOptions & { readonly modelId:
 
 export function sanitizeReportText(text: string, privateRoot: string, secrets: readonly string[] = []): string {
   const root = resolve(privateRoot);
-  let output = text.replace(
-    /(?<![A-Za-z0-9:/])(?:[A-Za-z]:[\\/]|\\\\|file:\/\/\/?|\/(?:[^\s"'`|/]+\/)*[^\s"'`|]+)[^\r\n"'`|]*/giu,
+  const ordered = [...new Set(secrets.filter((secret) => secret.trim().length > 0))].sort((first, second) => second.length - first.length);
+  const endpoints = ordered.filter((secret) => parseEndpoint(secret) !== null);
+  const plainSecrets = ordered.filter((secret) => parseEndpoint(secret) === null);
+  let output = redactConfiguredEndpoints(text, endpoints);
+  output = replaceSecrets(output, endpoints);
+  output = replaceSecrets(output, plainSecrets);
+  output = output.replace(
+    /(?<![A-Za-z0-9:/])(?:[A-Za-z]:[\\/]|\\\\|\/\/|file:\/\/\/?|\/(?:[^\s"'`|/]+\/)*[^\s"'`|]+)[^\r\n"'`|]*/giu,
     (value) => redactPath(value, root),
   );
+  output = output.replace(
+    /(?<=:)([ \t]*)((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/)(?:[^\s"'`|/]+\/)*[^\s"'`|]+)[^\r\n"'`|]*)/giu,
+    (_, lead: string, value: string) => lead + redactPath(value, root),
+  );
+  output = output.replace(/(?<=:)([ \t]*)(\/\/[^\s"'`|]+)/gu, (match, lead: string, value: string, offset: number, whole: string) => {
+    const scheme = /(?:^|[^A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*):$/u.exec(whole.slice(0, offset))?.[1]?.toLowerCase();
+    return scheme !== undefined && PUBLIC_URL_SCHEMES.has(scheme) ? match : lead + redactPath(value, root);
+  });
   output = output.replace(/(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gu, '<email>');
-  const ordered = [...new Set(secrets.filter((secret) => secret.trim().length > 0))].sort((first, second) => second.length - first.length);
-  for (const secret of ordered) {
+  return output;
+}
+
+function parseEndpoint(value: string): URL | null {
+  try {
+    return new URL(value.trim());
+  } catch {
+    return null;
+  }
+}
+
+function replaceSecrets(text: string, secrets: readonly string[]): string {
+  let output = text;
+  for (const secret of secrets) {
     output = output.split(secret).join('<redacted>');
     const encoded = encodeURIComponent(secret);
     if (encoded !== secret) output = output.split(encoded).join('<redacted>');
   }
   return output;
+}
+
+function redactConfiguredEndpoints(text: string, secrets: readonly string[]): string {
+  const endpoints = secrets.map(parseEndpoint).filter((endpoint): endpoint is URL => endpoint !== null);
+  if (endpoints.length === 0) return text;
+  return text.replace(/https?:\/\/[^\s"'`<>]+/giu, (token) => redactEndpointToken(token, endpoints));
+}
+
+function redactEndpointToken(token: string, endpoints: readonly URL[]): string {
+  let end = token.length;
+  while (end > 7 && URL_TRAILING.has(token[end - 1] ?? '')) {
+    if (token[end - 1] === ']' && /^https?:\/\/\[[^\]]+\]$/iu.test(token.slice(0, end))) break;
+    end -= 1;
+  }
+  const candidate = token.slice(0, end);
+  return endpoints.some((endpoint) => matchesEndpoint(candidate, endpoint)) ? ENDPOINT_PLACEHOLDER + token.slice(end) : token;
+}
+
+function matchesEndpoint(candidate: string, endpoint: URL): boolean {
+  const parsed = parseEndpoint(candidate);
+  if (parsed === null) return false;
+  if (parsed.protocol !== endpoint.protocol || parsed.hostname !== endpoint.hostname || parsed.port !== endpoint.port) return false;
+  const basePath = endpoint.pathname.replace(/\/+$/u, '');
+  return basePath === '' || parsed.pathname === basePath || parsed.pathname.startsWith(basePath + '/');
 }
 
 export function sanitizeJsonReport(text: string, privateRoot: string, secrets: readonly string[] = []): string {
@@ -266,12 +315,25 @@ export function sanitizeJsonReport(text: string, privateRoot: string, secrets: r
 function redactPath(value: string, root: string): string {
   const trimmed = value.replace(/[),.;:!?]+$/gu, '');
   const suffix = value.slice(trimmed.length);
-  if (trimmed.toLowerCase().startsWith(root.toLowerCase())) {
-    const within = trimmed.slice(root.length);
-    if (/^(?:[\\/]|$)/u.test(within)) return '<workspace>' + (within.replaceAll('\\', '/') || '/') + suffix;
-  }
   if (trimmed === '/' || trimmed === '\\') return trimmed + suffix;
-  return /^(?:[A-Za-z]:[\\/]|\\\\|\/|file:\/\/)/iu.test(trimmed) ? '<private-path>' + suffix : value;
+  if (trimmed.startsWith('//')) return '<private-path>' + suffix;
+  if (!/^(?:[A-Za-z]:[\\/]|\\\\|\/|file:\/\/)/iu.test(trimmed)) return value;
+  if (isAbsolute(trimmed)) {
+    const normalized = workspaceRelativePath(trimmed, root);
+    if (normalized !== '<outside-workspace>') return '<workspace>/' + (normalized === '.' ? '' : normalized) + suffix;
+  }
+  return '<private-path>' + suffix;
+}
+
+export function writeTextFileAtomically(path: string, text: string): void {
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, text, { encoding: 'utf8', flag: 'wx' });
+    renameSync(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 export function workspaceRelativePath(path: string, root: string): string {

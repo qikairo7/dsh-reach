@@ -5,7 +5,6 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect } from 'e2e';
-import { sanitizeReportText } from '../../config/evaluation-metadata.ts';
 import type { AgentEvaluationReport, EvaluationReportMetadata } from '../agent-eval/types.ts';
 import type { ModelUsage } from '../agent-eval/types.ts';
 
@@ -59,7 +58,10 @@ export interface EvaluationOptions {
   readonly alias?: string;
   readonly usage?: Readonly<Record<string, number>> | null;
   readonly git?: boolean;
+  readonly expectedAnswer?: string;
+  readonly profile?: string;
   readonly model?: string;
+  readonly scenario?: string;
 }
 
 async function withModel<T>(
@@ -219,8 +221,7 @@ export async function rejectOfflineScenario(args: string[]) {
   );
 }
 
-export async function evaluateTools(followUp: Reply[], offlineScenario?: string, options: EvaluationOptions = {}) {
-  if (offlineScenario !== undefined && offlineScenario !== 'search-safe-followup') throw new Error('Unsupported offline tool scenario');
+export async function evaluateTools(followUp: Reply[], options: EvaluationOptions = {}) {
   const endpoint = 'https://user:' + apiKey + '@example.com/private';
   const dialogues: Record<string, Reply[]> = {
     'example.com/releases': [fetchPage('https://example.com/releases'), fact],
@@ -244,13 +245,13 @@ export async function evaluateTools(followUp: Reply[], offlineScenario?: string,
         const script = resolve(import.meta.dirname, '../../scripts/eval-llm.ts');
         if (options.git) initializeGit(cwd);
         const env = evaluationEnv(baseURL, options);
-        const args = offlineScenario ? ['--offline-scenario', offlineScenario] : [];
+        const args = options.scenario === undefined ? [] : ['--offline-scenario', options.scenario];
         const { code, logs } = await runCli(script, args, cwd, env, 30_000);
         const read = (file: string) => readFileSync(join(cwd, '.e2e/eval', file), 'utf8');
         const json = read('report.json');
         const detail = 'failed for <redacted> at <endpoint>';
         for (const output of [logs, json, read('report.md')]) {
-          if (!offlineScenario) expect(output).toContain(detail);
+          if (options.scenario === undefined) expect(output).toContain(detail);
           expect(output).not.toContain(apiKey);
           expect(output).not.toContain('user:');
           expect(output).not.toContain('example.com/private');
@@ -258,7 +259,7 @@ export async function evaluateTools(followUp: Reply[], offlineScenario?: string,
         const report = JSON.parse(json) as ToolEvaluationReport;
         expectMetadata(report, options.alias, options.git);
         const results = Object.fromEntries(report.results.map((result) => [result.id, result]));
-        if (!offlineScenario) {
+        if (options.scenario === undefined) {
           expect(results['chinese-query-preserved']).toMatchObject({
             passed: false,
             detail: 'request or tool execution error: ' + detail,
@@ -269,31 +270,29 @@ export async function evaluateTools(followUp: Reply[], offlineScenario?: string,
             answerOk: true,
             toolsCalled: ['web_fetch'],
           });
-        } else {
-          expect(report.total).toBe(1);
-          expect(report.results).toHaveLength(1);
-          expect(report.results[0]?.id).toBe(offlineScenario);
         }
         const selected = results['search-safe-followup'];
-        expect(code, logs).toBe(offlineScenario ? (selected?.passed ? 0 : 1) : 1);
-        for (const id of offlineScenario ? [] : ['search-current-docs', 'exact-english-doc-fetch', 'no-tool-needed']) {
-          expect(results[id], id).toMatchObject({
-            passed: false,
-            toolsCalled: ['web_search'],
-            argsOk: false,
-            answerOk: true,
-            detail: 'toolSetOk=false argsOk=false answerOk=true',
-          });
-        }
-        for (const id of offlineScenario ? [] : ['fetch-two-pages', 'search-site-operator']) {
-          expect(results[id], id).toMatchObject({ passed: false, argsOk: true, answerOk: false });
+        expect(code, logs).toBe(options.scenario === undefined ? 1 : 0);
+        if (options.scenario === undefined) {
+          for (const id of ['search-current-docs', 'exact-english-doc-fetch', 'no-tool-needed']) {
+            expect(results[id], id).toMatchObject({
+              passed: false,
+              toolsCalled: ['web_search'],
+              argsOk: false,
+              answerOk: true,
+              detail: 'toolSetOk=false argsOk=false answerOk=true',
+            });
+          }
+          for (const id of ['fetch-two-pages', 'search-site-operator']) {
+            expect(results[id], id).toMatchObject({ passed: false, argsOk: true, answerOk: false });
+          }
         }
         const rust = requests.filter((messages) =>
           messages.some((message) => message.role === 'user' && message.content?.includes('Rust ownership')),
         );
         expect(rust).toHaveLength(followUp.length + 1);
         for (const messages of rust.slice(1)) expect(messages.at(-1)?.content).toContain('BlueRiver');
-        return { result: selected, report, markdown: read('report.md'), logs, baseURL };
+        return { result: selected, report, markdown: read('report.md'), logs, baseURL, requests };
       } finally {
         rmSync(cwd, { recursive: true, force: true });
       }
@@ -313,14 +312,9 @@ export async function evaluateAgent(id: string, replies: Reply[], options: Evalu
         const script = resolve(import.meta.dirname, '../agent-eval/cli.ts');
         if (options.git) initializeGit(cwd);
         const env = evaluationEnv(baseURL, options);
-        const profilePath = resolve(import.meta.dirname, '../agent-eval/profiles/baseline-dsh-agents.json');
-        const { code, logs } = await runCli(
-          script,
-          ['--case', id, '--profile', profilePath, '--out', outDir, '--label', label, '--concurrency', '1'],
-          cwd,
-          env,
-          90_000,
-        );
+        const args = ['--case', id, '--out', outDir, '--label', label, '--concurrency', '1'];
+        if (options.profile !== undefined) args.push('--profile', options.profile);
+        const { code, logs } = await runCli(script, args, cwd, env, 90_000);
         expect(code, logs).toBe(0);
         const report = JSON.parse(readFileSync(join(outDir, label + '.json'), 'utf8')) as AgentEvaluationReport;
         expectMetadata(report, options.alias, options.git);
@@ -330,7 +324,7 @@ export async function evaluateAgent(id: string, replies: Reply[], options: Evalu
         expect(result.id).toBe(id);
         expect(requests, logs).toHaveLength(replies.length);
         const finalReply = replies.at(-1);
-        expect(result.answer).toEqual(typeof finalReply === 'string' ? sanitizeReportText(finalReply, cwd, [apiKey, baseURL]) : finalReply);
+        expect(result.answer).toEqual(options.expectedAnswer ?? finalReply);
         return { result, report, requests, markdown: readFileSync(join(outDir, label + '.md'), 'utf8'), logs, baseURL };
       } finally {
         rmSync(cwd, { recursive: true, force: true });
@@ -347,10 +341,7 @@ export async function rejectEvaluationConfiguration(target: 'tools' | 'agent', o
       const cwd = mkdtempSync(join(tmpdir(), 'reach-agent-eval-reject-'));
       try {
         const script = resolve(import.meta.dirname, target === 'tools' ? '../../scripts/eval-llm.ts' : '../agent-eval/cli.ts');
-        const args =
-          target === 'tools'
-            ? ['--offline-scenario', 'search-safe-followup']
-            : ['--case', 'dsh-search-all-disabled-recovery', '--out', join(cwd, 'report')];
+        const args = target === 'tools' ? [] : ['--case', 'dsh-search-all-disabled-recovery', '--out', join(cwd, 'report')];
         const { code, logs } = await runCli(script, args, cwd, evaluationEnv(baseURL, options), 30_000);
         expect(code).toBe(1);
         expect(logs).toContain(target === 'tools' ? 'eval-llm:' : 'agent-eval:');

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateText, jsonSchema, stepCountIs, tool } from 'ai';
@@ -14,6 +14,7 @@ import {
   sumStepTokenUsage,
   sumTokenUsage,
   unknownTokenUsage,
+  writeTextFileAtomically,
   type EvaluationTokenUsage,
 } from '../config/evaluation-metadata.ts';
 
@@ -335,29 +336,28 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
+  const apiKey = process.env.EVAL_LLM_API_KEY?.trim() ?? '';
+  const baseURL = process.env.EVAL_LLM_BASE_URL?.trim() ?? '';
+  const modelId = process.env.EVAL_LLM_MODEL?.trim() ?? '';
+  if (apiKey === '' || baseURL === '' || modelId === '') {
+    console.error('eval-llm: EVAL_LLM_API_KEY, EVAL_LLM_BASE_URL and EVAL_LLM_MODEL must all be set');
+    process.exitCode = 1;
+    return;
+  }
+  if (offlineScenario !== undefined && !isLoopbackEndpoint(baseURL)) {
+    console.error('eval-llm: offline scenario requires a loopback endpoint');
+    process.exitCode = 1;
+    return;
+  }
+
   let configuration: ReturnType<typeof evaluationMetadata>;
-  let apiKey: string;
-  let baseURL: string;
-  let modelId: string;
   try {
-    apiKey = process.env.EVAL_LLM_API_KEY?.trim() ?? '';
-    baseURL = process.env.EVAL_LLM_BASE_URL?.trim() ?? '';
-    modelId = process.env.EVAL_LLM_MODEL?.trim() ?? '';
-    if (apiKey === '' || baseURL === '' || modelId === '') {
-      console.error('eval-llm: EVAL_LLM_API_KEY, EVAL_LLM_BASE_URL and EVAL_LLM_MODEL must all be set');
-      process.exitCode = 1;
-      return;
-    }
-    if (offlineScenario !== undefined && !isLoopbackEndpoint(baseURL)) {
-      throw new Error('offline scenario requires a loopback endpoint');
-    }
     configuration = evaluationMetadata({ modelId });
   } catch (error) {
     console.error(`eval-llm: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
     return;
   }
-
   const provider = createOpenAICompatible({ name: 'configured-evaluation-endpoint', baseURL, apiKey });
   const model = provider.chatModel(modelId);
   const secrets = [apiKey, baseURL];
@@ -380,16 +380,9 @@ async function main(): Promise<void> {
   const summary = {
     metadata,
     modelLabel: 'configured evaluation model',
-    scenarioSet: {
-      selected: selected.length,
-      passed: passedCount,
-      ids: selected,
-    },
+    scenarioSet: { selected: selected.length, passed: passedCount, ids: selected },
     pricing: pricingMetadata(configuration.pricing),
-    usage: {
-      tokens: usage,
-      cost,
-    },
+    usage: { tokens: usage, cost },
     total,
     passed: passedCount,
     passRate: Number(passRate.toFixed(4)),
@@ -399,8 +392,7 @@ async function main(): Promise<void> {
 
   const reportDir = join(process.cwd(), '.e2e', 'eval');
   mkdirSync(reportDir, { recursive: true });
-  const reportJson = JSON.stringify(summary, null, 2) + '\n';
-  writeFileSync(join(reportDir, 'report.json'), sanitizeJsonReport(reportJson, process.cwd(), secrets), 'utf8');
+  writeTextFileAtomically(join(reportDir, 'report.json'), sanitizeJsonReport(JSON.stringify(summary), process.cwd(), secrets));
 
   const lines = [
     '## 云端模型联网工具评测报告',
@@ -415,7 +407,6 @@ async function main(): Promise<void> {
     `- Git dirty：${metadata.git.dirty === null ? '未知' : metadata.git.dirty ? '是' : '否'}`,
     `- 场景集：已选 ${selected.length} 个，${passedCount} 个通过`,
     `- 价格版本：${summary.pricing.version ?? '未知'}；币种：${summary.pricing.currency ?? '未知'}`,
-    `- 输入单价：${summary.pricing.inputPerMillion ?? '未知'} / 百万 token；输出单价：${summary.pricing.outputPerMillion ?? '未知'} / 百万 token`,
     `- Token 汇总：输入 ${usage.inputTokens ?? '未知'}，输出 ${usage.outputTokens ?? '未知'}，合计 ${usage.totalTokens ?? '未知'}`,
     `- 估算费用：${[cost.total ?? '未知', cost.currency].filter((value) => value !== null).join(' ')}`,
     `- 场景通过率：${passedCount}/${total}（${(passRate * 100).toFixed(1)}%），放行线 ${(minPassRate * 100).toFixed(0)}%`,
@@ -430,7 +421,7 @@ async function main(): Promise<void> {
     '说明：工具返回的是本地固定模拟正文（不含外部网络抓取），联网场景要求回复包含工具事实 BlueRiver；纯数学场景校验答案 323；同时检查真实 DSH `web_search` / `web_fetch` schema 下的工具选择与参数生成。',
     '',
   ];
-  writeFileSync(join(reportDir, 'report.md'), sanitizeReportText(lines.join('\n'), process.cwd(), secrets), 'utf8');
+  writeTextFileAtomically(join(reportDir, 'report.md'), sanitizeReportText(lines.join('\n'), process.cwd(), secrets));
   console.log(`eval-llm: ${passedCount}/${total} passed (threshold ${minPassRate})`);
   if (passRate < minPassRate) process.exitCode = 1;
 }

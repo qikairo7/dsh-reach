@@ -1,4 +1,3 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   estimatedCost,
@@ -7,59 +6,53 @@ import {
   sanitizeReportText,
   sumTokenUsage,
   unknownTokenUsage,
+  writeTextFileAtomically,
   workspaceRelativePath,
 } from '../../config/evaluation-metadata.ts';
-import type { AgentEvaluationReport, CaseResult, EvalCase } from './types.ts';
+import type { AgentEvaluationReport, CaseResult } from './types.ts';
 
-type ReportOptions = {
-  readonly baseURL: string;
-  readonly apiKey: string;
-  readonly model: string;
-  readonly profilePath?: string;
-  readonly outDir?: string;
-  readonly label?: string;
-};
-
-export type AgentReportInput = {
-  readonly configuration: ReturnType<typeof import('../../config/evaluation-metadata.ts').evaluationMetadata>;
-  readonly options: ReportOptions;
+interface ReportOptions {
+  readonly outDir: string;
+  readonly label: string;
   readonly profileId: string;
-  readonly availableCases: readonly EvalCase[];
-  readonly cases: readonly EvalCase[];
+  readonly profilePath?: string;
+  readonly available: number;
+  readonly cases: readonly { readonly id: string; readonly cluster: string }[];
   readonly results: readonly CaseResult[];
   readonly avgScore: number;
   readonly passRate: number;
-};
+  readonly configuration: ReturnType<typeof import('../../config/evaluation-metadata.ts').evaluationMetadata>;
+  readonly secrets: readonly string[];
+  readonly cwd?: string;
+}
 
-export function writeAgentReport(input: AgentReportInput): void {
-  const { configuration, options, profileId, availableCases, cases, results, avgScore, passRate } = input;
-  const outDir = options.outDir ?? join(process.cwd(), '.e2e', 'agent-eval');
-  mkdirSync(outDir, { recursive: true });
-  const label = (options.label ?? 'run').replace(/[^A-Za-z0-9._-]/gu, '_');
-  const metadata = configuration.finish();
-  const tokens = sumTokenUsage(results.map((result) => result.modelUsage?.total ?? unknownTokenUsage()));
-  const cost = estimatedCost(tokens, configuration.pricing);
-  const profile = { id: profileId, path: options.profilePath ? workspaceRelativePath(options.profilePath, process.cwd()) : null };
+export function writeAgentEvaluationReport(options: ReportOptions): void {
+  const cwd = options.cwd ?? process.cwd();
+  const metadata = options.configuration.finish();
+  const tokens = sumTokenUsage(options.results.map((result) => result.modelUsage?.total ?? unknownTokenUsage()));
+  const cost = estimatedCost(tokens, options.configuration.pricing);
   const report: AgentEvaluationReport = {
-    profileId,
+    profileId: options.profileId,
     metadata,
-    profile,
-    cases: {
-      available: availableCases.length,
-      selected: cases.length,
-      ids: cases.map((scenario) => scenario.id).sort(),
-      clusters: [...new Set(cases.map((scenario) => scenario.cluster))].sort(),
+    profile: {
+      id: options.profileId,
+      path: options.profilePath ? workspaceRelativePath(options.profilePath, cwd) : null,
     },
-    pricing: pricingMetadata(configuration.pricing),
+    cases: {
+      available: options.available,
+      selected: options.cases.length,
+      ids: options.cases.map((scenario) => scenario.id).sort(),
+      clusters: [...new Set(options.cases.map((scenario) => scenario.cluster))].sort(),
+    },
+    pricing: pricingMetadata(options.configuration.pricing),
     usage: { tokens, cost },
-    avgScore,
-    passRate,
-    results,
+    avgScore: options.avgScore,
+    passRate: options.passRate,
+    results: options.results,
   };
-  const secrets = [options.apiKey, options.baseURL];
-  writeFileSync(join(outDir, `${label}.json`), sanitizeJsonReport(JSON.stringify(report), process.cwd(), secrets), 'utf8');
-  const md = [
-    `# Agent 评测报告 · ${profileId}`,
+  writeTextFileAtomically(join(options.outDir, `${options.label}.json`), sanitizeJsonReport(JSON.stringify(report), cwd, options.secrets));
+  const markdown = [
+    `# Agent 评测报告 · ${options.profileId}`,
     '',
     `- 报告 schema：\`${metadata.schema}\``,
     `- 运行 ID：\`${metadata.runId}\``,
@@ -69,18 +62,17 @@ export function writeAgentReport(input: AgentReportInput): void {
     `- 完成时间：${metadata.finishedAt}`,
     `- Git revision：${metadata.git.revision ?? '未知'}`,
     `- Git dirty：${metadata.git.dirty === null ? '未知' : metadata.git.dirty ? '是' : '否'}`,
-    `- Profile：${profile.id}${profile.path ? `（${profile.path}）` : ''}`,
+    `- Profile：${options.profileId}${report.profile.path ? `（${report.profile.path}）` : ''}`,
     `- 用例集：可用 ${report.cases.available} 个，已选 ${report.cases.selected} 个；分组 ${report.cases.clusters.join('、') || '无'}`,
     `- 价格版本：${report.pricing.version ?? '未知'}；币种：${report.pricing.currency ?? '未知'}`,
-    `- 输入单价：${report.pricing.inputPerMillion ?? '未知'} / 百万 token；输出单价：${report.pricing.outputPerMillion ?? '未知'} / 百万 token`,
     `- Token 汇总：输入 ${tokens.inputTokens ?? '未知'}，输出 ${tokens.outputTokens ?? '未知'}，合计 ${tokens.totalTokens ?? '未知'}`,
     `- 估算费用：${[cost.total ?? '未知', cost.currency].filter((value) => value !== null).join(' ')}`,
     '',
-    `平均得分为 ${(avgScore * 100).toFixed(1)} 分。共 ${results.length} 项，全部检查通过的有 ${results.filter((result) => result.passed).length} 项。`,
+    `平均得分为 ${(options.avgScore * 100).toFixed(1)} 分。共 ${options.results.length} 项，全部检查通过的有 ${options.results.filter((result) => result.passed).length} 项。`,
     '',
     '事实按预设论断统计。只有明确标注的独立来源才计入核验。未匹配的调用可能提供了检索线索。',
     '',
-    ...results.flatMap((result) => {
+    ...options.results.flatMap((result) => {
       const counts = result.readingSummary?.counts;
       return [
         `## ${result.id} · ${result.passed ? '通过' : '未通过'}`,
@@ -97,6 +89,5 @@ export function writeAgentReport(input: AgentReportInput): void {
       ];
     }),
   ].join('\n');
-  writeFileSync(join(outDir, `${label}.md`), sanitizeReportText(md, process.cwd(), secrets), 'utf8');
-  console.log(`SUMMARY label=${label} avgScore=${(avgScore * 100).toFixed(2)} passRate=${(passRate * 100).toFixed(2)}%`);
+  writeTextFileAtomically(join(options.outDir, `${options.label}.md`), sanitizeReportText(markdown, cwd, options.secrets));
 }
