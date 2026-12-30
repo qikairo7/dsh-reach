@@ -11,7 +11,8 @@ declare const HTMLElement: new () => {
   getAttribute(name: string): string | null;
 };
 
-function toggleControls(isPtc: boolean, show: boolean) {
+function toggleControls(input: { isPtc: boolean; show: boolean }) {
+  const { isPtc, show } = input;
   const buttons = document.querySelectorAll('button, [role="button"]');
   const inputs = document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]');
   const items = isPtc ? Array.from(inputs) : Array.from(buttons);
@@ -52,7 +53,7 @@ dshTest.describe('会话就绪检查', () => {
     await expect(composer.first()).toBeVisible();
     const target = readinessControl(screen, preset).first();
     await expect(target).toBeVisible();
-    const matched = await browser.evaluate(toggleControls, isPtc, false);
+    const matched = await browser.evaluate(toggleControls, { isPtc, show: false });
     expect(matched).toBeGreaterThanOrEqual(1);
     const failures: unknown[] = [];
     try {
@@ -71,7 +72,7 @@ dshTest.describe('会话就绪检查', () => {
       failures.push(error);
     }
     try {
-      expect(await browser.evaluate(toggleControls, isPtc, true)).toBeGreaterThanOrEqual(1);
+      expect(await browser.evaluate(toggleControls, { isPtc, show: true })).toBeGreaterThanOrEqual(1);
     } catch (error) {
       failures.push(error);
     }
