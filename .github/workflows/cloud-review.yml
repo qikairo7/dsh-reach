@@ -139,7 +139,7 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && inputs.recover_run != '') ||
       (needs.ocr.outputs.head != '' && needs.ocr.outputs.pr != ''))
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     permissions:
       contents: read
       pull-requests: read
@@ -171,13 +171,14 @@ jobs:
           PR_NUMBER: ${{ needs.ocr.outputs.pr }}
         run: node scripts/pr-review/cloud-identity.ts resolve
       - id: history
+        timeout-minutes: 18
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ steps.plan.outputs.head }}
           RECOVER_RUN: ${{ inputs.recover_run }}
         run: node scripts/pr-review/run-evidence.ts
       - id: engine
-        if: inputs.recover_run == ''
+        if: inputs.recover_run == '' && !cancelled() && steps.plan.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -185,11 +186,12 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "ocr-review-result-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --dir "$RUNNER_TEMP/official"
           test -s "$RUNNER_TEMP/official/ocr-result.json"
       - id: cloud
-        if: inputs.recover_run == ''
+        if: inputs.recover_run == '' && !cancelled() && steps.engine.outcome == 'success'
         env:
           MODEL_KEY: ${{ secrets.ANTDIGITAL_API_KEY }}
           HEAD_SHA: ${{ steps.plan.outputs.head }}
           PR_NUMBER: ${{ steps.plan.outputs.pr }}
+          EVIDENCE_STATUS: ${{ steps.history.outcome }}
           OCR_JOB: ${{ needs.ocr.result }}
           PUBLISHED_COUNT: ${{ needs.ocr.outputs.total }}
         run: node scripts/pr-review/cloud-review.ts
