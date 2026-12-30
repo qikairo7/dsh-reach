@@ -31,6 +31,8 @@ impl.Bind(ref.invariant("agent_e2e_runs_without_external_models")) {
     verified_by = [
         impl.file("tests/settings.e2e.ts", purpose = "Drives settings UI with deterministic screen input instead of agent.act.")
         impl.file("tests/web-tools.e2e.ts", purpose = "Drives chat input deterministically against a scenario-based mock model.")
+        impl.file("tests/standards-cli.e2e.ts", purpose = "Rejects missing or conflicting material and verifies profile isolation with a local model endpoint.")
+        impl.file("tests/research-evidence.e2e.ts", purpose = "Checks requested editions against recorded HTTP destinations and citation evidence.")
     ]
     unverified = [
         impl.Gap { reason = "Mock model scripts do not evaluate live LLM tool-choice quality; live model behavior is intentionally outside CI gates." }
@@ -147,6 +149,8 @@ impl.Bind(ref.invariant("repository_stays_lean_and_comment_free")) {
     verified_by = [
         impl.file("tests/coverage-ratchet.e2e.ts", purpose = "Rejects reduced or missing coverage thresholds against the trusted base.")
         impl.file("tests/standards.e2e.ts", purpose = "Runs the real standards, comment, AST boundary, and green-zone classifier checks.")
+        impl.file("tests/agent-context.e2e.ts", purpose = "Checks offline test command discovery without a package manager cache.")
+        impl.file("tests/wiki.e2e.ts", purpose = "Detects stale maintenance commands and broken documentation entry points.")
         impl.file("tests/standards-cli.e2e.ts", purpose = "Runs the real coverage and bundle-budget CLIs to verify runtime-only coverage merging, artifact correspondence, and gzip and raw budgets.")
         impl.file("tests/readme-generation.e2e.ts", purpose = "Regenerates installation constraints from the package manifest and runtime settings.")
     ]

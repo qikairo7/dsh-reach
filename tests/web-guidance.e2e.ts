@@ -104,6 +104,7 @@ test.describe('DSH-Reach 宿主网页研究指引', { platforms: ['node'], tags:
       expect(host.text()).not.toContain('Never use shell');
       expect(host.text()).toContain('Copy the final URL from the Fetched header');
       expect(host.text()).toContain('preserving the edition and #fragment');
+      expect(Buffer.byteLength(host.text())).toBeLessThanOrEqual(400);
       expect(host.render({ id: 'another-agent' })).toEqual([]);
     } finally {
       await host.close();
@@ -144,6 +145,11 @@ test.describe('DSH-Reach 宿主网页研究指引', { platforms: ['node'], tags:
       expect(withSkills.registeredSkills[0]?.content).toContain('site:github.com');
       expect(withSkills.registeredSkills[0]?.content).toContain('after:YYYY-MM-DD');
       expect(withSkills.registeredSkills[0]?.content).toContain('before:YYYY-MM-DD');
+      const [skill] = withSkills.registeredSkills;
+      expect(skill.content).toContain('credentials');
+      expect(Buffer.byteLength(skill.description)).toBeLessThanOrEqual(48);
+      expect(Buffer.byteLength(skill.content)).toBeLessThanOrEqual(384);
+      expect(withSkills.text()).not.toContain(skill.content);
       expect(withoutSkills.registeredSkills).toEqual([]);
       expect(withoutSkills.text()).toBe(withSkills.text());
     } finally {

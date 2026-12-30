@@ -37,7 +37,8 @@ test.describe('配置参考', { platforms: ['node'], tags: ['docs', 'smoke'] }, 
         process.platform === 'win32' ? 'junction' : 'dir',
       );
       mkdirSync(join(root, 'scripts'), { recursive: true });
-      copyFileSync(join(import.meta.dirname, '../scripts/check-standards.ts'), join(root, 'scripts/check-standards.ts'));
+      for (const file of ['check-standards.ts', 'green-zone.ts', 'source-boundary.ts'])
+        copyFileSync(join(import.meta.dirname, '../scripts', file), join(root, 'scripts', file));
       mkdirSync(join(root, '.github/workflows'), { recursive: true });
       writeFileSync(join(root, 'package.json'), '{"type":"module"}');
       writeFileSync(join(root, '.gitignore'), 'node_modules/\n');

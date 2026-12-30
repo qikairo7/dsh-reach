@@ -1,6 +1,6 @@
 # 宿主兼容性
 
-本页记录 DSH-Reach 对 DeepSeek Harness 的兼容基线、新增目标和验收状态。版本清单以 [config/compatibility.ts](../config/compatibility.ts) 为唯一事实源，包声明位于 [package.json](../package.json)。宿主声明变化时，同步更新本页、双语 README 安装要求和贡献指南，并运行 `node scripts/check-compatibility.ts`。
+[兼容性配置](../config/compatibility.ts)列出目标版本。加入新宿主前，需在对应版本上核对安装、工具调用和浏览器交互。
 
 ## 版本矩阵
 
@@ -10,25 +10,19 @@
 | `0.4.0-rc.2`    | 新目标 | Windows 两种预设通过 | 由现有 `>=0.4.0-alpha.1 <0.5.0` 范围覆盖。   |
 | `0.4.1-alpha.1` | 新目标 | Windows 两种预设通过 | 在保留原有范围的基础上精确补充。             |
 
-`node scripts/check-compatibility.ts --matrix` 输出供 CI 使用的目标版本 JSON 数组，即 `["0.4.0-rc.2","0.4.1-alpha.1"]`。基线继续由开发依赖锁定并在常规检查中使用。
-
-## 声明规则
-
-- `engines.dsh` 与 `@deepseek-ai/dsh-tool-web` 保留原有版本并集，追加精确版本 `0.4.1-alpha.1`。
-- `@deepseek-ai/dsh-credentials`、`@deepseek-ai/dsh-tools` 和 `@deepseek-ai/dsh-web` 保留 `<0.4.0 || >=0.4.0-alpha.1`，追加精确版本 `0.4.1-alpha.1`。
-- `@deepseek-ai/cordis` 在两个宿主中分别为 `4.3.0` 与 `4.3.1-alpha.1`。预发布版本需要显式列入 peer 范围。
-- 新增预发布宿主时，以宿主实际接口形状判断兼容性，不按版本号分支实现行为。
-- 未完成对应宿主的安装、工具调用和浏览器验收前，不得将新目标标记为已通过。
+通过 `node scripts/check-compatibility.ts --matrix` 查看当前 CI 目标。
 
 ## 已发布版本核验
 
-2026-12-29 通过 `npm view <包名> versions --json` 核对以下五个包，均包含 `0.4.0-rc.1`、`0.4.0-rc.2` 和 `0.4.1-alpha.1`：
+2026-12-29 通过 `npm view <包名> versions --json` 核对以下五个包，均包含表中三个版本。
 
 - `@deepseek-ai/dsh`
 - `@deepseek-ai/dsh-credentials`
 - `@deepseek-ai/dsh-tool-web`
 - `@deepseek-ai/dsh-tools`
 - `@deepseek-ai/dsh-web`
+
+两个目标宿主的 `@deepseek-ai/cordis` 版本分别为 `4.3.0` 和 `4.3.1-alpha.1`。
 
 ## Windows 验收记录
 
@@ -44,11 +38,3 @@
 ## 会话工具调用
 
 DSH Web 在 `0.4.0-rc.2` 默认使用 `standard`，模型可以直接调用 `web_search` 和 `web_fetch`。`0.4.1-alpha.1` 默认使用 `ptc`，模型通过 `run_code` 调用同名工具。后一种模式在轨迹中把网页请求显示为子工具。升级后看到 `run_code` 时，展开子工具即可核对来源、正文或拒绝原因。
-
-隔离验收在直接调用场景中启用旧版模式，以便在新宿主中继续核对原有行为。兼容性工作流还会在两种预设下分别执行同一会话，检查搜索来源、读取官方正文和拒绝回环地址。模拟模型只负责发出工具调用，网页夹具不消耗供应商额度。工作流不会更改个人配置。
-
-## 检查命令
-
-- `node scripts/check-compatibility.ts`：检查版本清单、`package.json` 范围与开发基线、双语 README 安装要求、本页版本记录和贡献指南引用是否一致。
-- `node scripts/check-compatibility.ts --matrix`：输出目标版本字符串数组 JSON。
-- `pnpm docs:generate`：同步受生成器管理的双语 README 安装要求和依赖说明。

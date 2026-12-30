@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { expect, test } from 'e2e';
 
 test.describe('受保护主线交付', { platforms: ['node'], tags: ['smoke', 'green-zone'] }, () => {
@@ -96,10 +96,26 @@ test.describe('普通文件中的敏感变更', { platforms: ['node'], tags: ['s
       const second = snapshot("export const text='b';");
       const third = snapshot('export const text=fetch(url);');
       const fourth = snapshot("export const text='c';");
+      const fifth = snapshot("export const factory = await import('node:module');");
+      const explain = (...refs: string[]) =>
+        spawnSync(process.execPath, [resolve(import.meta.dirname, '../scripts/green-zone.ts'), 'files.json', '--explain', ...refs], {
+          cwd,
+          encoding: 'utf8',
+          timeout: 10_000,
+          windowsHide: true,
+        });
+      for (const refs of [[], [second], ['invalid', third]]) {
+        const incomplete = explain(...refs);
+        expect(incomplete.status).toBe(1);
+        expect(incomplete.stdout).toBe('');
+        expect(incomplete.stderr).toContain('SHA');
+      }
+      expect(explain(second, third).stdout).toContain('安全审查');
       expect(classify(first, second)).toMatchObject({ eligible: true, e2e: 'incremental', redLinePaths: [] });
       for (const [base, head] of [
         [second, third],
         [third, fourth],
+        [fourth, fifth],
       ])
         expect(classify(base, head)).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: [file] });
     } finally {
