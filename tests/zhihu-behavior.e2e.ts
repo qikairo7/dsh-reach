@@ -163,10 +163,10 @@ test.describe('知乎搜索公开行为', { platforms: ['node'], tags: ['provide
           queries: ['泛型 教程 site:example.com after:2024 before:2024-12-31 lang:en alpha'],
         });
         assert.ok(filtered.includes('Note: Zhihu search takes no lang: filter, so lang: was not applied to this request.'));
-        assert.ok(filtered.includes('https://example.com/item/1'));
+        assert.equal(filtered.match(/^- \[主结果 1\]\(([^)]+)\)/mu)?.[1], 'https://example.com/item/1');
         assert.equal(filtered.includes('site:example.com'), false);
         const news = await execute('web_search', { queries: ['知乎 最新 泛型 beta'] });
-        assert.ok(news.includes('https://example.com/item/10'));
+        assert.equal(news.match(/^- \[主结果 10\]\(([^)]+)\)/mu)?.[1], 'https://example.com/item/10');
         assert.equal(requests.length, 2);
         const first = assertRequest(requests[0], globalEndpoint);
         assert.equal(first.searchParams.get('Query'), '泛型 教程 alpha');
@@ -240,7 +240,7 @@ test.describe('知乎搜索公开行为', { platforms: ['node'], tags: ['provide
         const result = await execute('web_search', { queries: ['泛型 教程'] });
         assert.equal(result.startsWith('Error:'), false);
         assert.ok(result.includes('主结果保留'));
-        assert.ok(result.includes('https://example.com/primary/only'));
+        assert.equal(result.match(/^- \[主结果保留\]\(([^)]+)\)/mu)?.[1], 'https://example.com/primary/only');
         assert.equal(requests.length, 2);
         assertRequest(requests[0], globalEndpoint);
         const second = assertRequest(requests[1], siteEndpoint);
