@@ -84,7 +84,6 @@ test.describe('开发指令与离线评测的边界', { platforms: ['node'], tag
     type FakeLocator = {
       isVisible: () => Promise<boolean>;
       first: () => FakeLocator;
-      or: (other: FakeLocator) => { isVisible: () => Promise<boolean> };
     };
     const makeLocator = (name: string, visible: () => boolean): FakeLocator => {
       const locator = {
@@ -93,14 +92,6 @@ test.describe('开发指令与离线评测的边界', { platforms: ['node'], tag
           return visible();
         },
         first: () => locator,
-        or(other: ReturnType<typeof makeLocator>) {
-          return {
-            isVisible: async () => {
-              const own = await locator.isVisible();
-              return own || (await other.isVisible());
-            },
-          };
-        },
       };
       return locator;
     };

@@ -221,7 +221,7 @@
     "invariant.repository_stays_lean_and_comment_free": {
       "verifier_files": {
         "tests/agent-context.e2e.ts": {
-          "content_hash": "e0dcd591864ac81212355d3a6d586061efa53a326002f48c433d94758c69bda0"
+          "content_hash": "78c02e9eb0b0e759ea64902e4b381ef7368b026b4cf31cdadbee0082fa9c9a9d"
         },
         "tests/coverage-ratchet.e2e.ts": {
           "content_hash": "6481f6feeee20cca27fe2bf23a1de6fc329ab780f97183fa1e26ae43903e5b83"

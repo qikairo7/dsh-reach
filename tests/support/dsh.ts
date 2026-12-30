@@ -115,7 +115,7 @@ export async function dismissDialogs(screen: Screen) {
       })
       .first();
     const taskInput = screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u }).first();
-    const ready = await presetButton.or(taskInput).isVisible();
+    const ready = (await presetButton.isVisible()) || (await taskInput.isVisible());
     quiet = ready ? quiet + 1 : 0;
     if (quiet >= 2) return;
     await settle(200);
