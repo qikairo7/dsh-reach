@@ -252,7 +252,7 @@
           "content_hash": "c3e3a6212e15285d135480ab18edae286d038a5722b214e99b7770105418ea64"
         },
         "tests/ocr-action.e2e.ts": {
-          "content_hash": "1a54c1894f55aaffc8c59390747233b17156a33269d3bb08c46c3fe70f6991ae"
+          "content_hash": "2b0458853431eb5dc6ebc78aba9ead82ca4cd9057340e8ea79e9d5c4a1ab010f"
         },
         "tests/review-calibration.e2e.ts": {
           "content_hash": "1de8e71d9b590cf58e3508b0ca513f606eede39bb0b258d936732118d9869539"
