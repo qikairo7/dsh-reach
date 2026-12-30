@@ -14,6 +14,7 @@ export const ALLOWED_WORKFLOWS: ReadonlySet<string> = new Set([
   'check.yml',
   'cloud-review.yml',
   'compatibility.yml',
+  'ocr-runtime.yml',
   'e2e-agent.yml',
   'publish.yml',
   'green-zone.yml',
