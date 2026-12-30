@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { hasDecisionSource } from '../config/jev.ts';
 import { captureChild, e2eCli, packPluginOnce, runChild, runLogicOnlySet } from './e2e-cli.ts';
 import { coverageChildEnv } from './e2e-coverage.ts';
 import { flushRemainingCoverage, reserveModelPort, startIsolatedHost } from './e2e-host.ts';
 import type { IsolatedHost } from './e2e-host.ts';
 import { combineLogicAndRender, mergeEvidence, printMergedSummary } from './e2e-report.ts';
-import { exactPairArgs, logicSelectionBatches, type ListedPair } from './e2e-selection.ts';
+import { exactSelectionArgs, logicSelectionBatches, type ListedPair } from './e2e-selection.ts';
 import { readDurationHistory, recordShardAssignment, scheduleFitsCommand, scheduleShards } from './e2e-schedule.ts';
 
 async function preflightSelection(
@@ -31,7 +31,7 @@ async function mergeBatchReports(dirs: string[], target: string, junit: boolean,
   rmSync(target, { recursive: true, force: true });
   return runChild(
     process.execPath,
-    [e2eCli, 'merge-reports', ...dirs, '--output', target, '--reporter', junit ? 'junit' : 'json'],
+    [e2eCli, 'merge-reports', ...dirs, '--output', relative(process.cwd(), resolve(target)), '--reporter', junit ? 'junit' : 'json'],
     process.env,
     undefined,
     { signal },
@@ -175,7 +175,7 @@ export async function runSharded(
       const shardArgs = [
         ...splitArgs.runExtraArgs,
         ...(scheduled
-          ? exactPairArgs(scheduled.shards[index]?.pairs ?? [])
+          ? exactSelectionArgs(scheduled.shards[index]?.pairs ?? [])
           : [...new Set(desktopPairs.map((pair) => pair.file).filter((file): file is string => file !== undefined))]),
         '--target',
         'desktop',
@@ -184,7 +184,7 @@ export async function runSharded(
         '1',
         '--pass-with-no-tests',
         '--output',
-        outputDir,
+        relative(process.cwd(), outputDir),
         '--reporter',
         junitEnabled ? 'junit' : 'json',
       ];
@@ -266,7 +266,7 @@ export async function runSharded(
       for (let attempt = 0; attempt < (process.platform === 'win32' ? 3 : 1); attempt += 1) {
         mergeCode = await runChild(
           process.execPath,
-          [e2eCli, 'merge-reports', ...shardDirs, '--output', mergedDir, '--reporter', 'junit'],
+          [e2eCli, 'merge-reports', ...shardDirs, '--output', relative(process.cwd(), mergedDir), '--reporter', 'junit'],
           process.env,
           undefined,
           { signal },

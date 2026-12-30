@@ -38,6 +38,24 @@ export function selectionCommandBytes(args: readonly string[]): number {
   return args.reduce((total, arg) => total + Buffer.byteLength(arg, 'utf8') + 16, 0);
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function exactTitleGrep(pairs: readonly ListedPair[]): string[] {
+  const titles = pairs
+    .map((pair) => (pair.titlePath ?? []).join(' '))
+    .filter((title) => title.length > 0)
+    .map(escapeRegExp);
+  return titles.length > 0 ? ['--grep', `^(?:${[...new Set(titles)].sort().join('|')})$`] : [];
+}
+
+export function exactSelectionArgs(pairs: readonly ListedPair[]): string[] {
+  const lines = exactPairArgs(pairs);
+  const combined = [...lines, ...exactTitleGrep(pairs)];
+  return selectionCommandBytes(combined) <= SELECTION_COMMAND_BUDGET ? combined : lines;
+}
+
 export function splitPairBatches(
   pairs: readonly ListedPair[],
   maxBytes = SELECTION_COMMAND_BUDGET,
@@ -78,7 +96,9 @@ export function logicSelectionBatches(
     return [files];
   }
   const args = exactPairArgs(pairs);
-  if (platform === 'win32' && selectionCommandBytes(args) > SELECTION_COMMAND_BUDGET) {
+  const narrowedArgs = [...args, ...exactTitleGrep(pairs)];
+  const useArgs = platform === 'win32' && selectionCommandBytes(narrowedArgs) > SELECTION_COMMAND_BUDGET ? args : narrowedArgs;
+  if (platform === 'win32' && selectionCommandBytes(useArgs) > SELECTION_COMMAND_BUDGET) {
     if (
       !decisionFiltered &&
       selectionArgs.length === 2 &&
@@ -86,9 +106,9 @@ export function logicSelectionBatches(
       /^[0-9a-f]{40}$/u.test(selectionArgs[1] ?? '')
     )
       return [[...selectionArgs]];
-    throw new Error(`E2E logic selection is too long for a Windows child process (${selectionCommandBytes(args)} bytes)`);
+    throw new Error(`E2E logic selection is too long for a Windows child process (${selectionCommandBytes(useArgs)} bytes)`);
   }
-  return [args];
+  return [useArgs];
 }
 
 export function logicSelectionArgs(

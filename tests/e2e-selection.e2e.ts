@@ -1,6 +1,6 @@
 import { expect, test } from 'e2e';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -97,14 +97,62 @@ test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 
     expect(args.join(' ').length).toBeLessThan(1000);
     expect(args.includes('--grep')).toBe(false);
   });
-  test('按标题、标签、路径、变更或决策缩小范围时只执行精确的标题', () => {
+  test('按标题、标签、路径、变更或决策缩小范围时按声明行与标题交集执行且不串扰', () => {
     for (const filter of [['--grep', 'keep'], ['--tag', 'smoke'], ['--changed-since', 'origin/main'], ['tests/example-0.e2e.ts'], []]) {
       const { args, pairs, status, error } = selection(2, filter, { decision: filter.length === 0 });
       expect(status, error).toBe(0);
-      expect(args).not.toContain('--grep');
       const positionals = args.filter((value) => value.startsWith('tests/'));
       const expected = pairs.map((pair) => `${pair.file}:${pair.source?.line}`).sort();
       expect([...positionals].sort()).toEqual(expected);
+      const pattern = new RegExp(args[args.indexOf('--grep') + 1] ?? '');
+      for (const pair of pairs) {
+        expect(pattern.test(pair.titlePath.join(' '))).toBe(true);
+        expect(pattern.test(pair.titlePath.join(' ') + ' extra')).toBe(false);
+      }
+    }
+  });
+  test('循环声明在同一行的未选中测试不会被精确选择误拉起', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'reach-loop-line-'));
+    try {
+      mkdirSync(join(cwd, 'tests'), { recursive: true });
+      writeFileSync(
+        join(cwd, 'tests/loop.e2e.ts'),
+        "import { test, expect } from 'e2e';\n" +
+          "for (const tag of ['smoke', 'other']) { test('循环项 ' + tag, { tags: [tag] }, () => { expect(tag).toBe('smoke'); }); }\n",
+      );
+      writeFileSync(
+        join(cwd, 'e2e.config.ts'),
+        "import { defineConfig } from 'e2e';\nexport default defineConfig({ tests: 'tests/**/*.e2e.ts', targets: [{ name: 'logic', platform: 'node' }], reporters: ['json'], output: '.e2e/run' });\n",
+      );
+      writeFileSync(join(cwd, 'package.json'), JSON.stringify({ name: 'loop-line-fixture', type: 'module' }));
+      symlinkSync(
+        join(import.meta.dirname, '../node_modules'),
+        join(cwd, 'node_modules'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+      const result = spawnSync(
+        process.execPath,
+        [
+          join(import.meta.dirname, '../scripts/e2e-run.ts'),
+          '--tag',
+          'smoke',
+          '--fast',
+          '--workers',
+          '2',
+          '--output',
+          join(cwd, '.e2e/run'),
+        ],
+        { cwd, encoding: 'utf8', timeout: 60_000, windowsHide: true },
+      );
+      expect(result.status, result.stderr + result.stdout).toBe(0);
+      const report = JSON.parse(readFileSync(join(cwd, '.e2e/run/report.json'), 'utf8')) as {
+        run: { results: Array<{ file: string; titlePath: string[]; selected: boolean; status: string }> };
+      };
+      expect(report.run.results.filter((row) => row.selected).map((row) => [row.file, row.titlePath.join(' ')])).toEqual([
+        ['tests/loop.e2e.ts', '循环项 smoke'],
+      ]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
     }
   });
   test('增量按声明行选择且超预算时退回原生增量基线并核对每项结果', () => {

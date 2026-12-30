@@ -1,8 +1,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
-import { resolve } from 'node:path';
-import { dirname } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { packWithCache } from './pack-cache.ts';
 import { resolvePnpm } from './verify-live/shared.ts';
 import { abortChild } from './process-cancellation.ts';
@@ -123,19 +122,30 @@ export async function runLogicOnlySet(
   signal?: AbortSignal,
 ): Promise<number> {
   signal?.throwIfAborted();
-  rmSync(outputDir, { recursive: true, force: true });
+  const resolvedOutput = resolve(outputDir);
+  rmSync(resolvedOutput, { recursive: true, force: true });
+  const cleanedArgs: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? '';
+    if (arg === '--output' || arg === '--reporter') {
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('--output=') || arg.startsWith('--reporter=')) continue;
+    cleanedArgs.push(arg);
+  }
   const timingArgs = args.some((arg) => arg === '--timings' || arg.startsWith('--timings='))
     ? []
     : ['--timings', resolve('.e2e/timings/logic.json')];
   const logicArgs = [
-    ...args,
+    ...cleanedArgs,
     ...timingArgs,
     '--target',
     'logic',
     '--workers',
     String(shardWorkers),
     '--output',
-    outputDir,
+    relative(process.cwd(), resolvedOutput) || '.e2e/logic-output',
     '--reporter',
     'junit',
   ];

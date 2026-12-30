@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { exactPairArgs, selectionCommandBytes, type ListedPair } from './e2e-selection.ts';
+import { exactSelectionArgs, selectionCommandBytes, type ListedPair } from './e2e-selection.ts';
 
 type TimedRow = ListedPair & { targetId?: string; selected?: boolean; attempts?: { durationMs?: number }[] };
 export type ShardPlan = { schema: 'dsh-shard-plan-v1'; id: string; shards: { pairs: ListedPair[]; estimatedMs: number }[] };
@@ -89,7 +89,7 @@ export function scheduleShards(pairs: readonly ListedPair[], workers: number, hi
 }
 
 export function scheduleFitsCommand(plan: ShardPlan, platform = process.platform) {
-  return platform !== 'win32' || plan.shards.every((shard) => selectionCommandBytes(exactPairArgs(shard.pairs)) <= 6_000);
+  return platform !== 'win32' || plan.shards.every((shard) => selectionCommandBytes(exactSelectionArgs(shard.pairs)) <= 6_000);
 }
 
 export function recordShardAssignment(output: string, plan: ShardPlan, index: number) {
@@ -133,7 +133,12 @@ export function recordShardAssignment(output: string, plan: ShardPlan, index: nu
   const expected = new Set(shard.pairs.map(pairIdentity));
   const actual = document.run.results.filter((row) => row.kind === 'test' && row.selected).map(pairIdentity);
   if (new Set(actual).size !== actual.length || actual.length !== expected.size || actual.some((key) => !expected.has(key)))
-    throw new Error('Duration-scheduled shard differs from preflight selection');
+    throw new Error(
+      'Duration-scheduled shard differs from preflight selection: missing=' +
+        JSON.stringify([...expected].filter((k) => !new Set(actual).has(k))) +
+        ' extra=' +
+        JSON.stringify([...new Set(actual)].filter((k) => !expected.has(k))),
+    );
   const assigned = new Set(plan.shards.flatMap((item) => item.pairs.map(pairIdentity)));
   for (const row of document.run.results) {
     if (row.kind !== 'test' || !assigned.has(pairIdentity(row)) || expected.has(pairIdentity(row))) continue;

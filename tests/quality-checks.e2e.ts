@@ -69,7 +69,7 @@ test.describe('并行工程检查', { platforms: ['node'], tags: ['smoke'] }, ()
     try {
       const scripts = join(work, 'scripts');
       mkdirSync(scripts);
-      const names = ['tla', 'review-model', 'adaptive', 'delivery', 'turn', 'cooldown'];
+      const names = ['tla', 'review-model', 'adaptive', 'delivery', 'turn', 'cooldown', 'verification-model'];
       for (const name of names) {
         writeFileSync(join(scripts, 'check-' + name + '.ts'), "if (process.env.FAIL_MODEL === '" + name + "') process.exit(7);");
       }
