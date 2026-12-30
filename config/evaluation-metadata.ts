@@ -84,12 +84,16 @@ function sumTokenCount(values: readonly (number | null)[]): number | null {
 
 export function tokenUsageFromStep(usage: unknown): EvaluationTokenUsage {
   if (usage === null || typeof usage !== 'object') return unknownTokenUsage();
-  const raw = (usage as { readonly raw?: unknown }).raw;
-  if (raw === null || typeof raw !== 'object') return unknownTokenUsage();
-  const record = raw as Record<string, unknown>;
-  const inputTokens = tokenCount(record.prompt_tokens ?? record.input_tokens);
-  const outputTokens = tokenCount(record.completion_tokens ?? record.output_tokens);
-  const totalTokens = tokenCount(record.total_tokens);
+  const record = usage as Record<string, unknown>;
+  const raw = record.raw;
+  const source = raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : record;
+  const inputTokens =
+    raw !== null && typeof raw === 'object' ? tokenCount(source.prompt_tokens ?? source.input_tokens) : tokenCount(source.inputTokens);
+  const outputTokens =
+    raw !== null && typeof raw === 'object'
+      ? tokenCount(source.completion_tokens ?? source.output_tokens)
+      : tokenCount(source.outputTokens);
+  const totalTokens = raw !== null && typeof raw === 'object' ? tokenCount(source.total_tokens) : tokenCount(source.totalTokens);
   return inputTokens === null || outputTokens === null || totalTokens === null
     ? unknownTokenUsage()
     : { inputTokens, outputTokens, totalTokens };

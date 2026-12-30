@@ -15,6 +15,7 @@ impl.Bind(ref.invariant("turn_isolation")) {
         impl.file("scripts/check-turn.ts", purpose = "Explores the turn model and requires counterexamples for ownership, reuse, and cache isolation faults.")
         impl.file("tests/host-turn.e2e.ts", purpose = "Exercises turn boundaries, delayed reads, reuse restrictions and retries through host tools.")
         impl.file("tests/web-turn.e2e.ts", purpose = "Checks same-turn missing-page reuse through the real DSH tool path.")
+        impl.file("tests/public-cache-boundary.e2e.ts", purpose = "Verifies direct reads of credential URLs bypass shared cache without displacing public content.")
     ]
     unverified = [
         impl.Gap { reason = "The finite model covers two sessions, two turns, two slots, five distinct read identifiers and traces of at most five steps. It does not model AsyncLocalStorage scheduling, event-loop interleavings or network timing, and does not prove implementation-model refinement." }

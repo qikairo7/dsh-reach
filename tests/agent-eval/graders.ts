@@ -220,11 +220,16 @@ function anchorSupports(call: ToolCallRecord, link: string, evidence: string): b
   return Boolean(body && matchesAny(body, evidence));
 }
 
+interface GraderContext {
+  readonly egoTaskFinished: boolean;
+  readonly outbound: readonly { readonly target: string; readonly matched: boolean }[];
+}
+
 export function evaluateGraders(
   scenario: EvalCase,
   calls: readonly ToolCallRecord[],
   answer: string,
-  extra?: { egoTaskFinished?: boolean },
+  extra: GraderContext,
 ): GraderOutcome[] {
   const outcomes: GraderOutcome[] = [];
   const claims = scenario.graders.some((spec) => spec.kind === 'claimCitation');
@@ -236,7 +241,7 @@ export function evaluateGraders(
         : [],
   };
   for (const spec of scenario.graders) {
-    const outcome = runOne(spec, calls, answer, extra ?? {}, citations);
+    const outcome = runOne(spec, calls, answer, extra, citations);
     outcomes.push({ ...outcome, weight: spec.weight ?? 1 });
   }
   return outcomes;
@@ -246,10 +251,20 @@ function runOne(
   spec: GraderSpec,
   calls: readonly ToolCallRecord[],
   answer: string,
-  extra: { egoTaskFinished?: boolean },
+  extra: GraderContext,
   citations: { blocks: ReturnType<typeof citationBlocks>; links: string[][] },
 ): Omit<GraderOutcome, 'weight'> {
   switch (spec.kind) {
+    case 'requestTargets': {
+      const expected = new Set(spec.urls);
+      const actual = new Set(extra.outbound.map((record) => record.target));
+      const unexpected = extra.outbound.filter((record) => !record.matched || !expected.has(record.target)).length;
+      return {
+        id: spec.id,
+        passed: actual.size > 0 && actual.size === expected.size && unexpected === 0,
+        detail: `distinct targets=${actual.size}, expected=${expected.size}, unexpected requests=${unexpected}`,
+      };
+    }
     case 'maxCalls': {
       const n = calls.filter((c) => c.toolName === spec.tool).length;
       return { id: spec.id, passed: n <= spec.max, detail: `${spec.tool} calls=${n}, max=${spec.max}` };

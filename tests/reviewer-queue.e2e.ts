@@ -25,7 +25,7 @@ interface FixtureState {
   main: string;
   queue: Array<{ number: number; draft: boolean }>;
   pulls: Record<string, PullFixture>;
-  codexMode: 'pass' | 'incomplete';
+  codexMode: 'pass' | 'incomplete' | 'malformed';
   requests: Array<{ method: string; endpoint: string }>;
   dispatches: Array<{ endpoint: string; payload: unknown }>;
   codex: CodexCall[];
@@ -166,6 +166,7 @@ const fixtureSource = `
             unread: [],
           }
         : pass;
+      if (state.codexMode === 'malformed') report.evidence = [42];
       writeFileSync(output, JSON.stringify(report));
       return Buffer.alloc(0);
     }
@@ -244,7 +245,13 @@ test('独立审查队列只分发完整签名并复用同提交收据，增量�
       GIT_CONFIG_NOSYSTEM: '1',
     };
     const readState = () => JSON.parse(readFileSync(stateFile, 'utf8')) as FixtureState;
-    const invoke = (queue: FixtureState['queue'], pulls: FixtureState['pulls'], codexMode: FixtureState['codexMode'], target = 'queue') => {
+    const invoke = (
+      queue: FixtureState['queue'],
+      pulls: FixtureState['pulls'],
+      codexMode: FixtureState['codexMode'],
+      target = 'queue',
+      options = ['--dispatch'],
+    ) => {
       const state = readState();
       state.queue = queue;
       state.pulls = pulls;
@@ -253,7 +260,7 @@ test('独立审查队列只分发完整签名并复用同提交收据，增量�
       state.dispatches = [];
       state.codex = [];
       writeFileSync(stateFile, JSON.stringify(state));
-      const result = spawnSync(process.execPath, ['--import', pathToFileURL(fixtureScript).href, reviewerScript, target, '--dispatch'], {
+      const result = spawnSync(process.execPath, ['--import', pathToFileURL(fixtureScript).href, reviewerScript, target, ...options], {
         cwd: repoDir,
         env: cliEnv,
         encoding: 'utf8',
@@ -274,6 +281,19 @@ test('独立审查队列只分发完整签名并复用同提交收据，增量�
     };
     const noLeak = (calls: CodexCall[]) =>
       expect(calls.every((call) => !call.privateKeyLeaked && !call.envKeys.includes('REVIEW_PRIVATE_KEY'))).toBe(true);
+
+    const invalid = invoke([], { '5': { state: 'open', draft: false, headSha: head3 } }, 'pass', '5', ['--dispatch', '--dry-run']);
+    expect(invalid.status).toBe(1);
+    expect(invalid.state.requests).toEqual([]);
+    expect(invalid.state.codex).toEqual([]);
+    expect(invalid.state.dispatches).toEqual([]);
+    expect(existsSync(join(reviewDir, '5.receipt'))).toBe(false);
+
+    const malformed = invoke([{ number: 4, draft: false }], { '4': { state: 'open', draft: false, headSha: head3 } }, 'malformed');
+    expect(malformed.status).toBe(1);
+    expect(malformed.state.codex.map((call) => call.role)).toEqual(['regression']);
+    expect(malformed.state.dispatches).toEqual([]);
+    expect(existsSync(join(reviewDir, '4.receipt'))).toBe(false);
 
     const incomplete = invoke(
       [
@@ -336,6 +356,14 @@ test('独立审查队列只分发完整签名并复用同提交收据，增量�
     expect(readFileSync(receiptPath, 'utf8')).toBe(receipt1);
     expect(reuse.state.dispatches).toHaveLength(1);
     expect((reuse.state.dispatches[0].payload as DispatchPayload).inputs.review_receipt).toBe(receipt1);
+
+    const local = invoke([], { '6': { state: 'open', draft: false, headSha: head1 } }, 'pass', '6', []);
+    expect(local.status, local.stderr).toBe(0);
+    expect(local.state.codex).toHaveLength(3);
+    noLeak(local.state.codex);
+    expect(local.state.dispatches).toEqual([]);
+    expect(local.state.requests.every((request) => request.method === 'GET')).toBe(true);
+    expect(decodeReceipt(readFileSync(join(reviewDir, '6.receipt'), 'utf8')).revision.pr).toBe(6);
 
     const incremental = invoke([{ number: 1, draft: false }], { '1': { state: 'open', draft: false, headSha: head2 } }, 'pass');
     expect(incremental.status, incremental.stderr).toBe(0);

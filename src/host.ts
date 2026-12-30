@@ -116,6 +116,13 @@ export function assertPublicLiteralHost(value: string, options: { readonly env?:
   }
 }
 
+const SENSITIVE_QUERY_KEY =
+  /^(?:token|access[_-]?token|refresh[_-]?token|auth|authorization|api[_-]?key|key|secret|password|passwd|sig|signature|credential|session|ticket|x-amz-(?:credential|signature|security-token)|x-goog-(?:credential|signature))$/iu;
+
+export function isSensitiveQueryKey(key: string): boolean {
+  return SENSITIVE_QUERY_KEY.test(key);
+}
+
 export function requiresDirectFetch(value: string): boolean {
   let parsed: URL;
   try {
