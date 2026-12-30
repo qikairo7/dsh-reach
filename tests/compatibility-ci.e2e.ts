@@ -38,8 +38,8 @@ test.describe('Windows 宿主矩阵', { platforms: ['node'] }, () => {
       writeFileSync(join(cwd, '.e2e/run/report.json'), JSON.stringify({ run }));
     };
     try {
-      report(root, ['settings', 'web-preset', 'web-tools']);
-      report(ptc, ['settings', 'web-tools']);
+      report(root, ['settings', 'web-preset', 'web-tools', 'web-readiness']);
+      report(ptc, ['settings', 'web-tools', 'web-readiness']);
       const matrix = ['2', '1'].flatMap((slot) => {
         const plan = invoke(['plan'], { HOST_SLOT: slot });
         expect(plan.status, plan.stderr).toBe(0);
@@ -54,6 +54,8 @@ test.describe('Windows 宿主矩阵', { platforms: ['node'] }, () => {
       const record = ['record', version, version, ptc];
       expect(invoke(record, { HOST_RESULTS: group }).status).toBe(1);
       report(ptc, ['settings', 'web-preset']);
+      expect(invoke(record, { HOST_RESULTS: group }).status).toBe(1);
+      report(ptc, ['settings', 'web-preset', 'web-readiness']);
       expect(invoke(['record', version, '0.0.0', ptc], { HOST_RESULTS: group }).status).toBe(1);
       mkdirSync(incoming, { recursive: true });
       expect(invoke(['merge']).status).toBe(1);
@@ -75,8 +77,8 @@ test.describe('Windows 宿主矩阵', { platforms: ['node'] }, () => {
       const result = invoke(['merge']);
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout.match(/^Expected DSH /gmu)).toHaveLength(matrix.length);
+      expect(result.stdout.match(/"passed": 4,/gu)).toHaveLength(matrix.length);
       expect(result.stdout.match(/"passed": 3,/gu)).toHaveLength(matrix.length);
-      expect(result.stdout.match(/"passed": 2,/gu)).toHaveLength(matrix.length);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

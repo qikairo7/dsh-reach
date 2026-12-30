@@ -111,7 +111,7 @@ jobs:
             TEMP=$(cygpath -w "$temp/tmp-$mode")
             export TEMP TMP="$TEMP" DSH_E2E_PRESET="$mode"
             if [ "$mode" = ptc ]; then cd "$temp/ptc"; fi
-            node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts "$@" tests/web-preset.e2e.ts
+            node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts "$@" tests/web-preset.e2e.ts tests/web-readiness.e2e.ts
           }
           for version in "${hosts[@]}"; do
             prefix="$temp/dsh-$version"
