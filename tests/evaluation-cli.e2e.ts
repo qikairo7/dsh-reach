@@ -1,6 +1,6 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -218,6 +218,42 @@ function passes(result: { graders: readonly { passed: boolean }[] }) {
 }
 
 test.describe('离线模型评测', { platforms: ['node'], tags: ['standards', 'agent-eval', 'smoke'] }, () => {
+  test('运行时依赖丢失或初始化失败时只报告模块和原因，不泄露原始错误或产生评分报告', () => {
+    const parent = join(import.meta.dirname, '../.e2e');
+    mkdirSync(parent, { recursive: true });
+    const cwd = mkdtempSync(join(parent, 'eval-missing-'));
+    try {
+      const fixture = join(cwd, 'agent-eval');
+      cpSync(join(import.meta.dirname, 'agent-eval'), fixture, { recursive: true, filter: (path) => !path.endsWith('runtime.ts') });
+      const label = 'dependency-error';
+      const args = [join(fixture, 'cli.ts'), '--case', 'dsh-search-all-disabled-recovery', '--out', cwd, '--label', label];
+      const failed = (reason: string) => {
+        const run = spawnSync(process.execPath, args, {
+          cwd,
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 30_000,
+          env: {
+            SystemRoot: process.env.SystemRoot,
+            EVAL_LLM_BASE_URL: 'http://127.0.0.1:1',
+            EVAL_LLM_MODEL: 'offline',
+            EVAL_LLM_API_KEY: apiKey,
+          },
+        });
+        expect(run.status, run.stderr).toBe(1);
+        expect(run.stderr).toContain(`Cannot load evaluation dependencies (runtime.ts, ${reason})`);
+        expect(run.stderr + run.stdout).not.toContain(apiKey);
+        expect(existsSync(join(cwd, label + '.json'))).toBe(false);
+        expect(existsSync(join(cwd, label + '.md'))).toBe(false);
+      };
+      failed('missing module');
+      writeFileSync(join(fixture, 'runtime.ts'), `setTimeout(() => process.exit(1), 10_000); throw new Error(${JSON.stringify(apiKey)})`);
+      failed('initialization failed');
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test('评测命令核对工具顺序、HTTPS 后续读取和回答事实，并对错误日志与报告脱敏', async () => {
     const incomplete = { passed: false, argsOk: false, answerOk: true, detail: 'toolSetOk=false argsOk=false answerOk=true' };
     expect(await evaluateTools([search])).toMatchObject({ ...incomplete, toolsCalled: ['web_search'] });

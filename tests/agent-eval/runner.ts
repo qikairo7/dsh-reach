@@ -3,9 +3,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
-import { generateText, stepCountIs } from 'ai';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { evaluateGraders, summarizeCase } from './graders.ts';
+import type { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { CaseResult, EvalCase, EvalProfile, ModelCallUsage, ModelTokenUsage, ModelUsage, SkillMaterial } from './types.ts';
 
 export interface RunOptions {
@@ -155,15 +153,49 @@ export function normalizeSeedMessages(raw: readonly Record<string, unknown>[] | 
   return out;
 }
 
+const moduleFailure = 78;
+const moduleMessage = 'Cannot load evaluation dependencies';
+const modules = ['ai', 'graders.ts', 'runtime.ts', '@ai-sdk/openai-compatible'] as const;
+const reasons = { missing: 'missing module', syntax: 'invalid syntax', other: 'initialization failed' } as const;
+class DependencyFailure extends Error {}
+
+function describeFailure(name: (typeof modules)[number], reason: (typeof reasons)[keyof typeof reasons]) {
+  return `${moduleMessage} (${name}, ${reason})`;
+}
+
+function dependency<T>(name: (typeof modules)[number], pending: Promise<T>) {
+  return pending.catch((error: unknown) => {
+    const missing =
+      error instanceof Error && 'code' in error && (error.code === 'ERR_MODULE_NOT_FOUND' || error.code === 'MODULE_NOT_FOUND');
+    const reason = missing ? reasons.missing : error instanceof SyntaxError ? reasons.syntax : reasons.other;
+    throw new DependencyFailure(describeFailure(name, reason));
+  });
+}
+
+function dependencyMessage(stderr: string) {
+  const lines = new Set(stderr.split(/\r?\n/u));
+  for (const name of modules) {
+    for (const reason of Object.values(reasons)) {
+      const message = describeFailure(name, reason);
+      if (lines.has(message)) return message;
+    }
+  }
+  return moduleMessage;
+}
+
 export async function runSingleCase(
   model: ReturnType<ReturnType<typeof createOpenAICompatible>['chatModel']>,
   scenario: EvalCase,
   profile: EvalProfile,
 ): Promise<CaseResult> {
+  const [{ generateText, stepCountIs }, { evaluateGraders, summarizeCase }, { createEvalRuntime }] = await Promise.all([
+    dependency('ai', import('ai')),
+    dependency('graders.ts', import('./graders.ts')),
+    dependency('runtime.ts', import('./runtime.ts')),
+  ]);
   const startedAt = Date.now();
   const usageCalls: ModelCallUsage[] = [];
   let pending: ModelCallUsage['kind'] | undefined;
-  const { createEvalRuntime } = await import('./runtime.ts');
   const runtime = await createEvalRuntime(scenario, profile);
   const observations = () => ({ egoTaskFinished: runtime.egoTaskFinished(), outbound: runtime.outbound });
   const context = () => ({
@@ -300,7 +332,8 @@ export async function runEvaluation(options: RunOptions): Promise<{ results: Cas
       }
     }
   };
-  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  const workers = await Promise.allSettled(Array.from({ length: concurrency }, () => worker()));
+  for (const outcome of workers) if (outcome.status === 'rejected') throw outcome.reason;
   results.sort((a, b) => a.id.localeCompare(b.id));
   if (results.length !== jobs.length) throw new Error('Incomplete evaluation');
   const avgScore = results.reduce((acc, r) => acc + r.score, 0) / results.length;
@@ -348,7 +381,7 @@ interface ChildRequest {
 }
 
 function runChildCase(req: ChildRequest): Promise<CaseResult> {
-  return new Promise((resolvePromise) => {
+  return new Promise((resolvePromise, reject) => {
     const entry = resolve(fileURLToPath(new URL('.', import.meta.url)), 'runner.ts').replaceAll('\\', '/');
     const child = spawn(process.execPath, [entry, '--case-worker'], {
       cwd: process.cwd(),
@@ -371,8 +404,16 @@ function runChildCase(req: ChildRequest): Promise<CaseResult> {
     const killTimer = setTimeout(() => {
       child.kill();
     }, 240_000);
-    child.on('close', (code) => {
+    child.once('error', () => {
       clearTimeout(killTimer);
+      reject(new Error('Cannot start or control evaluation worker'));
+    });
+    child.once('close', (code) => {
+      clearTimeout(killTimer);
+      if (code === moduleFailure) {
+        reject(new Error(dependencyMessage(err)));
+        return;
+      }
       const line = out.split(/\r?\n/u).findLast((l) => l.startsWith('EVAL_RESULT:'));
       if (line) {
         resolvePromise(JSON.parse(line.slice('EVAL_RESULT:'.length)) as CaseResult);
@@ -402,10 +443,15 @@ export async function childMain(): Promise<void> {
   const req = JSON.parse(raw) as ChildRequest;
   const scenario = loadCases().find((c) => c.id === req.caseId);
   if (!scenario) throw new Error(`Unknown case ${req.caseId}`);
+  const { createOpenAICompatible } = await dependency('@ai-sdk/openai-compatible', import('@ai-sdk/openai-compatible'));
   const provider = createOpenAICompatible({ name: 'eval-endpoint', baseURL: req.baseURL, apiKey: req.apiKey });
   const result = await runSingleCase(provider.chatModel(req.model), scenario, req.profile);
   process.stdout.write(`EVAL_RESULT:${JSON.stringify(result)}\n`);
   process.exit(0);
 }
 
-if (process.argv[2] === '--case-worker' && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await childMain();
+if (process.argv[2] === '--case-worker' && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  await childMain().catch((error: unknown) => {
+    if (!(error instanceof DependencyFailure)) throw error;
+    process.stderr.write(error.message + '\n', () => process.exit(moduleFailure));
+  });
