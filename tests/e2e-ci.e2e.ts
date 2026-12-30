@@ -130,7 +130,7 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
       for (const file of ['run/junit.xml', 'run/report.html', 'coverage/summary.json']) expect(existsSync(join(output, file))).toBe(true);
       const mappedRun = join(root, 'mapped', 'run');
       const thirdDir = join(root, 'mapped', 'part-123-1-3');
-      cpSync(first, mappedRun, { recursive: true });
+      cpSync(join(first, 'run'), mappedRun, { recursive: true });
       cpSync(second, thirdDir, { recursive: true });
       const thirdRun = join(thirdDir, 'run');
       const thirdReportPath = join(thirdRun, 'report.json');
