@@ -1,11 +1,10 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { createServer, connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { expect } from 'e2e';
 
 export const windowsOnly = process.platform === 'win32';
@@ -89,22 +88,14 @@ export function readTreeIdentity(marker: string): TreeIdentity | undefined {
   }
 }
 
-const execFileAsync = promisify(execFile);
-
-export async function alive(pid: number): Promise<boolean> {
-  const { stdout } = await execFileAsync(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      `$ErrorActionPreference='Stop'; [bool](Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop)`,
-    ],
-    { encoding: 'utf8', windowsHide: true, timeout: 15_000 },
-  );
-  const output = stdout.trim();
-  if (output !== 'True' && output !== 'False') throw new Error('Windows CIM 进程查询返回无效结果');
-  return output === 'True';
+export function alive(pid: number): boolean {
+  if (!isPid(pid)) throw new Error('无效的测试进程标识');
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    if (isRecord(error) && error.code === 'ESRCH') return false;
+    throw error;
+  }
 }
 
 export async function waitGone(pid: number): Promise<void> {

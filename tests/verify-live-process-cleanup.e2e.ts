@@ -47,8 +47,8 @@ test.describe(
         await expect.poll(() => readProcessPair(fixture.versionMarker) !== undefined, { timeout: 15_000 }).toBe(true);
         probeTree = readProcessPair(fixture.versionMarker);
         if (probeTree === undefined) throw new Error('fake host version probe did not write its identity');
-        expect(await alive(probeTree.parent)).toBe(true);
-        expect(await alive(probeTree.descendant)).toBe(true);
+        expect(alive(probeTree.parent)).toBe(true);
+        expect(alive(probeTree.descendant)).toBe(true);
         const result = await cli;
         expect(result.status, result.stdout + result.stderr).toBe(1);
         expect(result.stderr).toContain('dsh --version 失败');
@@ -104,8 +104,8 @@ test.describe(
         const result = await runCli(['--teardown', sessionPath], liveEnv());
         expect(result.status, result.stdout + result.stderr).toBe(1);
         expect(result.stdout).toContain('NOT VERIFIED');
-        expect(await alive(tree.parent)).toBe(true);
-        expect(await alive(tree.descendant)).toBe(true);
+        expect(alive(tree.parent)).toBe(true);
+        expect(alive(tree.descendant)).toBe(true);
         expect(await portOpen(tree.port)).toBe(true);
         expect(existsSync(fixture.run)).toBe(true);
         expect(existsSync(fixture.artifact)).toBe(true);
@@ -119,13 +119,19 @@ test.describe(
       let tree: TreeIdentity | undefined;
       try {
         const cli = runCli(liveArgs(fixture, LIVE_TIMEOUT_MS), liveEnv(), 20_000);
-        await expect.poll(() => readTreeIdentity(fixture.marker) !== undefined, { timeout: 10_000 }).toBe(true);
+        await expect
+          .poll(() => readTreeIdentity(fixture.marker) !== undefined, {
+            timeout: 10_000,
+            intervals: [100],
+            message: '测试宿主未写入有效的进程与端口标记',
+          })
+          .toBe(true);
         tree = readTreeIdentity(fixture.marker);
         if (tree === undefined) throw new Error('fake web process did not write its identity');
         const port = tree.port;
-        expect(await alive(tree.parent)).toBe(true);
-        expect(await alive(tree.descendant)).toBe(true);
-        expect(await portOpen(port)).toBe(true);
+        expect(alive(tree.parent), '就绪超时前父进程已退出').toBe(true);
+        expect(alive(tree.descendant), '就绪超时前后代进程已退出').toBe(true);
+        expect(await portOpen(port), '就绪超时前未能连接测试端口').toBe(true);
         const result = await cli;
         expect(result.status, result.stdout + result.stderr).toBe(2);
         expect(result.stdout).toContain('INCONCLUSIVE');
@@ -166,7 +172,7 @@ test.describe(
         expect(result.stderr.includes('SystemRoot=')).toBe(true);
         expect(result.stderr.includes('unrelated-environment-marker')).toBe(false);
         expect(result.stdout.includes('unrelated-environment-marker')).toBe(false);
-        expect(await alive(pid)).toBe(true);
+        expect(alive(pid)).toBe(true);
       } finally {
         if (probe.exitCode === null && probe.signalCode === null) {
           const exited = new Promise<void>((resolvePromise) => {
