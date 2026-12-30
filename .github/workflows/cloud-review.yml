@@ -70,6 +70,7 @@ jobs:
       - id: official
         env:
           NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+          NPM_CONFIG_PREFIX: ${{ steps.prepare.outputs.prefix }}
         uses: alibaba/open-code-review@fcc59d0f86d7ea7249d9678eb3efa71327c42576
         with:
           llm_url: ${{ fromJSON(steps.prepare.outputs.settings).endpoint }}
