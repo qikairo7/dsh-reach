@@ -1,43 +1,74 @@
 import { expect } from 'e2e';
-import { agentPreset, composerInput, dismissDialogs, dshTest, openDsh, ReadinessTimeout, readinessControl } from './support/dsh.ts';
+import {
+  agentPreset,
+  composerInput,
+  dismissDialogs,
+  dshTest,
+  openDsh,
+  ReadinessTimeout,
+  readinessControl,
+  readinessPattern,
+} from './support/dsh.ts';
 
-declare const document: {
-  querySelectorAll(selector: string): ArrayLike<unknown>;
-};
-declare const HTMLElement: new () => {
+type ToggleTarget = {
   style: { display: string };
   dataset: Record<string, string>;
   textContent: string | null;
+  labels?: ArrayLike<{ textContent: string | null }>;
   getAttribute(name: string): string | null;
 };
 
-function toggleControls(input: { isPtc: boolean; show: boolean }) {
-  const { isPtc, show } = input;
-  const buttons = document.querySelectorAll('button, [role="button"]');
-  const inputs = document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]');
-  const items = isPtc ? Array.from(inputs) : Array.from(buttons);
-  const pattern = isPtc
-    ? /描述你想要构建的内容|Describe what you want/u
-    : /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u;
+type ToggleDocument = {
+  querySelectorAll(selector: string): ArrayLike<unknown>;
+  getElementById(id: string): { textContent: string | null } | null;
+};
+
+declare const document: ToggleDocument;
+
+function toggleControls(input: { isPtc: boolean; show: boolean; pattern: string }) {
+  const { isPtc, show, pattern: source } = input;
+  const buttons = document.querySelectorAll('button, [role="button"], input[type="button"], input[type="submit"]');
+  const inputs = document.querySelectorAll(
+    'textarea, input:not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]), [contenteditable]:not([contenteditable="false"]), [role="textbox"]',
+  );
+  const items = Array.from(isPtc ? inputs : buttons);
+  const pattern = new RegExp(source, 'u');
   let count = 0;
   for (const item of items) {
-    if (!(item instanceof HTMLElement)) continue;
+    if (item === null || typeof item !== 'object') continue;
+    const target = item as ToggleTarget;
+    if (typeof target.getAttribute !== 'function' || target.style === undefined || target.dataset === undefined) continue;
+    const labelledBy = target.getAttribute('aria-labelledby');
+    const labelledByText = labelledBy
+      ? labelledBy
+          .split(/\s+/u)
+          .map((id) => document.getElementById(id)?.textContent ?? '')
+          .join(' ')
+      : '';
+    const labels = target.labels
+      ? Array.from(target.labels)
+          .map((node) => node.textContent ?? '')
+          .join(' ')
+      : '';
     const label = (
-      item.getAttribute('aria-label') ||
-      item.getAttribute('data-placeholder') ||
-      item.getAttribute('placeholder') ||
-      item.textContent ||
+      target.getAttribute('aria-label') ||
+      labelledByText ||
+      labels ||
+      target.getAttribute('title') ||
+      target.getAttribute('data-placeholder') ||
+      target.getAttribute('placeholder') ||
+      target.textContent ||
       ''
     ).trim();
     if (!pattern.test(label)) continue;
     if (show) {
-      if (item.dataset.dshSavedDisplay !== undefined) {
-        item.style.display = item.dataset.dshSavedDisplay;
-        delete item.dataset.dshSavedDisplay;
+      if (target.dataset.dshSavedDisplay !== undefined) {
+        target.style.display = target.dataset.dshSavedDisplay;
+        delete target.dataset.dshSavedDisplay;
       }
-    } else if (item.dataset.dshSavedDisplay === undefined) {
-      item.dataset.dshSavedDisplay = item.style.display;
-      item.style.display = 'none';
+    } else if (target.dataset.dshSavedDisplay === undefined) {
+      target.dataset.dshSavedDisplay = target.style.display;
+      target.style.display = 'none';
     }
     count += 1;
   }
@@ -53,7 +84,8 @@ dshTest.describe('会话就绪检查', () => {
     await expect(composer.first()).toBeVisible();
     const target = readinessControl(screen, preset).first();
     await expect(target).toBeVisible();
-    const matched = await browser.evaluate(toggleControls, { isPtc, show: false });
+    const pattern = readinessPattern(preset).source;
+    const matched = await browser.evaluate(toggleControls, { isPtc, show: false, pattern });
     expect(matched).toBeGreaterThanOrEqual(1);
     const failures: unknown[] = [];
     try {
@@ -72,13 +104,13 @@ dshTest.describe('会话就绪检查', () => {
       failures.push(error);
     }
     try {
-      expect(await browser.evaluate(toggleControls, { isPtc, show: true })).toBeGreaterThanOrEqual(1);
+      expect(await browser.evaluate(toggleControls, { isPtc, show: true, pattern })).toBeGreaterThanOrEqual(1);
     } catch (error) {
       failures.push(error);
     }
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) throw new AggregateError(failures, 'Readiness check and restoration failed');
     await expect(target).toBeVisible();
-    await dismissDialogs(screen, 2);
+    await dismissDialogs(screen);
   });
 });

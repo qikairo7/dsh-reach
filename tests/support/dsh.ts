@@ -88,15 +88,21 @@ export function agentPreset(): AgentPreset {
   return preset;
 }
 
+const composerName = /描述你想要构建的内容|Describe what you want/u;
+const presetName =
+  /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u;
+
+export function readinessPattern(preset: AgentPreset) {
+  return preset === 'ptc' ? composerName : presetName;
+}
+
 export function composerInput(screen: Screen) {
-  return screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u });
+  return screen.getByRole('textbox', { name: composerName });
 }
 
 export function readinessControl(screen: Screen, preset: AgentPreset) {
   if (preset === 'ptc') return composerInput(screen);
-  return screen.getByRole('button', {
-    name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
-  });
+  return screen.getByRole('button', { name: presetName });
 }
 
 export class ReadinessTimeout extends Error {
@@ -106,7 +112,7 @@ export class ReadinessTimeout extends Error {
   readonly consecutive: number;
 
   constructor(preset: AgentPreset, checks: number, dialogs: number, consecutive: number) {
-    const control = preset === 'ptc' ? 'PTC 会话输入框' : '标准模式按钮';
+    const control = preset === 'ptc' ? 'PTC 会话输入框' : '预设模式控件';
     super(`DSH ${control}未就绪，关闭弹窗 ${dialogs} 次，检查控件 ${checks} 次，连续可见 ${consecutive} 次`);
     this.name = 'ReadinessTimeout';
     this.preset = preset;

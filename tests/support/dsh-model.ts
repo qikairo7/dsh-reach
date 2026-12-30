@@ -52,9 +52,8 @@ export async function runDshToolTask(options: { app: WebApp; dsh: DshSession; sc
     .first()
     .click();
   const input = composerInput(screen);
-  await input.waitFor();
-  await expect(input).toHaveCount(1);
-  await expect(input).toBeVisible();
+  await expect(input).toHaveCount(1, { timeout: 30_000 });
+  await expect(input).toBeVisible({ timeout: 30_000 });
   await input.fill(task);
   const send = screen.getByRole('button', { name: /^(发送消息|Send message)$/u });
   await expect(send).toBeEnabled();
