@@ -65,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           base_dir=$(mktemp -d "$(cygpath -u "$RUNNER_TEMP")/coverage-base.XXXXXX")
-          git archive "$BASE_SHA" | tar -x -C "$base_dir"
+          git archive "$BASE_SHA" config/coverage.ts package.json | tar -x -C "$base_dir"
           node scripts/check-coverage.ts --compare-thresholds "$base_dir/config/coverage.ts" config/coverage.ts
       - name: Check only new quality violations against the merge base
         id: incremental
@@ -75,40 +75,6 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: pnpm check:incremental "$BASE_SHA" "$HEAD_SHA"
-      - name: Run parallel quality checks
-        id: quality
-        shell: bash
-        run: |
-          set -u
-          run_lane() {
-            local label="$1"
-            shift
-            local log="$(cygpath -u "$RUNNER_TEMP")/${label}.log"
-            if "$@" >"$log" 2>&1; then
-              echo "$label=success" >> "$GITHUB_OUTPUT"
-              printf 'PASS %s\n' "$label"
-              return 0
-            fi
-            echo "$label=failure" >> "$GITHUB_OUTPUT"
-            printf 'FAIL %s\n' "$label"
-            cat "$log"
-            return 1
-          }
-          run_lane tests pnpm check:types:tests &
-          p1=$!
-          run_lane build bash -c 'pnpm build && pnpm check:dshq' &
-          p2=$!
-          run_lane standards bash -c 'pnpm check:standards && pnpm check:readme && pnpm exec oxlint --deny-warnings' &
-          p3=$!
-          run_lane format bash -c 'pnpm exec prettier --check . && pnpm check:comments' &
-          p4=$!
-          run_lane models pnpm check:tla &
-          p5=$!
-          status=0
-          for pid in "$p1" "$p2" "$p3" "$p4" "$p5"; do
-            if ! wait "$pid"; then status=1; fi
-          done
-          exit "$status"
       - name: Install AEL 0.3.0
         id: ael
         shell: pwsh
@@ -126,11 +92,49 @@ jobs:
       - name: Check AEL contracts
         id: contracts
         shell: bash
-        run: ael check --allow-spec-edit
+        run: ael check --allow-spec-edit --no-daemon
       - name: Vet AEL specification
         id: vet
         shell: bash
-        run: ael vet
+        run: ael vet --no-daemon
+      - name: Run parallel quality checks
+        id: quality
+        if: ${{ !cancelled() && (steps.ael.outcome == 'success' || steps.ael.outcome == 'failure') }}
+        shell: bash
+        env:
+          AEL_RESULT: ${{ steps.ael.outcome == 'success' && steps.contracts.outcome == 'success' && steps.vet.outcome == 'success' }}
+        run: |
+          set -u
+          run_lane() {
+            local label="$1" start=$SECONDS
+            shift
+            local log="$(cygpath -u "$RUNNER_TEMP")/${label}.log"
+            if "$@" >"$log" 2>&1; then
+              echo "$label=success" >> "$GITHUB_OUTPUT"
+              printf 'PASS %s (%ss)\n' "$label" "$((SECONDS - start))"
+              return 0
+            fi
+            echo "$label=failure" >> "$GITHUB_OUTPUT"
+            printf 'FAIL %s (%ss)\n' "$label" "$((SECONDS - start))"
+            cat "$log"
+            return 1
+          }
+          run_lane tests pnpm check:types:tests &
+          p1=$!
+          run_lane build bash -c 'pnpm build && pnpm check:dshq' &
+          p2=$!
+          run_lane standards bash -c 'pnpm check:standards && pnpm check:readme && pnpm exec oxlint --deny-warnings' &
+          p3=$!
+          run_lane format bash -c 'pnpm exec prettier --check . && pnpm check:comments' &
+          p4=$!
+          run_lane models pnpm check:tla &
+          p5=$!
+          status=0
+          if [ "$AEL_RESULT" != true ]; then status=1; fi
+          for pid in "$p1" "$p2" "$p3" "$p4" "$p5"; do
+            if ! wait "$pid"; then status=1; fi
+          done
+          exit "$status"
       - name: Record verification scope
         if: always()
         env:
