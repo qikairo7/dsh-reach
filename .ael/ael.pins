@@ -50,7 +50,7 @@
           "content_hash": "0ffbdd4666299d65ae2bd25ab830c96a18909fbe580edbe8006ac8c825f1c8d3"
         },
         "tests/public-cache-boundary.e2e.ts": {
-          "content_hash": "46ec826fdd90fb432f9f1ff508adbeb39d3e3cc9a9bf9fbf59e723dbd8ff8b54"
+          "content_hash": "bfd42638eafc3bb22b0f29f3b45e83c4911ff0574fd38e1d516e2641f1cbc7fb"
         },
         "tests/safety.e2e.ts": {
           "content_hash": "97f21767433289e1ff71fca22673a46e454cebfb91bd7c87e50d34f34390bec8"
@@ -324,7 +324,7 @@
           "content_hash": "c6908c4b61b0606bd5da2ad75c6876dc78ad4e38ce27e7d0a630d08e078c3424"
         },
         "tests/public-cache-boundary.e2e.ts": {
-          "content_hash": "46ec826fdd90fb432f9f1ff508adbeb39d3e3cc9a9bf9fbf59e723dbd8ff8b54"
+          "content_hash": "bfd42638eafc3bb22b0f29f3b45e83c4911ff0574fd38e1d516e2641f1cbc7fb"
         },
         "tests/web-turn.e2e.ts": {
           "content_hash": "da0fad5c2606b398256f8a55186cb37ed5cd7b45949199ce053296db38df6b11"

@@ -179,7 +179,7 @@ test.describe('宿主抓取缓存与出网边界', { platforms: ['node'], tags: 
       const urls = [
         ...['x-amz-credential', 'x-amz-security-token', 'x-goog-credential'].flatMap((key) => [
           PAGE + '?' + key + '=fixture',
-          PAGE + '?p=1&%58-' + key.slice(2).toUpperCase().replace('-', '%2D') + '=fixture',
+          PAGE + '?p=1&%58-' + key.slice(2).toUpperCase().replaceAll('-', '%2D') + '=fixture',
           PAGE + '?%2578-' + key.slice(2) + '=fixture',
           PAGE + '?p=1&' + key + '=&' + key + '=',
         ]),
