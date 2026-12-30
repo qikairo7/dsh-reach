@@ -54,6 +54,30 @@ test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] },
     }
   });
 
+  test('审查所需的 AEL 步骤改名或不再执行原命令时拒绝工作流', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-ael-steps-'));
+    try {
+      const file = '.github/workflows/check.yml';
+      const workflow = readFileSync(resolve(import.meta.dirname, '..', file), 'utf8');
+      mkdirSync(join(root, '.github/workflows'), { recursive: true });
+      for (const original of [
+        'Check AEL contracts',
+        'Vet AEL specification',
+        'ael check --allow-spec-edit --no-daemon',
+        'ael vet --no-daemon',
+      ]) {
+        const changed = workflow.replace(original, 'removed');
+        expect(changed).not.toBe(workflow);
+        writeFileSync(join(root, file), changed);
+        const result = run(root, 'audit', {});
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('Missing AEL review step');
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('任一模型检查失败都不能放行，其余检查仍全部执行', () => {
     const work = mkdtempSync(join(tmpdir(), 'dsh-check-models-'));
     try {

@@ -89,12 +89,20 @@ jobs:
           Expand-Archive -LiteralPath $zip -DestinationPath $root
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $root
           & "$root\ael.exe" --version
+      - name: Check AEL contracts
+        id: contracts
+        shell: bash
+        run: ael check --allow-spec-edit --no-daemon
+      - name: Vet AEL specification
+        id: vet
+        shell: bash
+        run: ael vet --no-daemon
       - name: Run parallel quality checks
         id: quality
         if: ${{ !cancelled() && (steps.ael.outcome == 'success' || steps.ael.outcome == 'failure') }}
         shell: bash
         env:
-          AEL_RESULT: ${{ steps.ael.outcome }}
+          AEL_RESULT: ${{ steps.ael.outcome == 'success' && steps.contracts.outcome == 'success' && steps.vet.outcome == 'success' }}
         run: |
           set -u
           run_lane() {
@@ -121,16 +129,9 @@ jobs:
           p4=$!
           run_lane models pnpm check:tla &
           p5=$!
-          pids=("$p1" "$p2" "$p3" "$p4" "$p5")
           status=0
-          if [ "$AEL_RESULT" = success ]; then
-            run_lane contracts ael check --allow-spec-edit --no-daemon &&
-            run_lane vet ael vet --no-daemon &
-            pids+=("$!")
-          else
-            status=1
-          fi
-          for pid in "${pids[@]}"; do
+          if [ "$AEL_RESULT" != true ]; then status=1; fi
+          for pid in "$p1" "$p2" "$p3" "$p4" "$p5"; do
             if ! wait "$pid"; then status=1; fi
           done
           exit "$status"
@@ -147,8 +148,8 @@ jobs:
             incremental=${{steps.incremental.outcome}}
             quality=${{steps.quality.outcome}}
             ael=${{steps.ael.outcome}}
-            contracts=${{steps.quality.outputs.contracts || 'skipped'}}
-            vet=${{steps.quality.outputs.vet || 'skipped'}}
+            contracts=${{steps.contracts.outcome}}
+            vet=${{steps.vet.outcome}}
             tests=${{steps.quality.outputs.tests || 'skipped'}}
             build=${{steps.quality.outputs.build || 'skipped'}}
             standards=${{steps.quality.outputs.standards || 'skipped'}}

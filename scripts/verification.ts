@@ -209,12 +209,22 @@ function emit() {
     );
 }
 
-type Step = { id?: string; run?: string; if?: string; env?: Record<string, string> };
+type Step = { id?: string; name?: string; run?: string; if?: string; env?: Record<string, string> };
 async function audit() {
   const { parse } = await import('yaml');
   const dir = '.github/workflows';
   for (const file of readdirSync(dir).filter((f) => /\.ya?ml$/u.test(f))) {
     const workflow: { jobs: Record<string, { steps: Step[] }> } = parse(readFileSync(join(dir, file), 'utf8'));
+    if (file === 'check.yml') {
+      for (const [id, label, command] of [
+        ['contracts', 'Check AEL contracts', 'ael check --allow-spec-edit --no-daemon'],
+        ['vet', 'Vet AEL specification', 'ael vet --no-daemon'],
+      ]) {
+        const matches = workflow.jobs.check?.steps.filter((step) => step.name === label || step.id === id) ?? [];
+        if (matches.length !== 1 || matches[0].id !== id || matches[0].name !== label || matches[0].run !== command)
+          throw new Error('Missing AEL review step: ' + label);
+      }
+    }
     for (const [name, job] of Object.entries(workflow.jobs)) {
       const last = job.steps.at(-1);
       const checks = last?.env?.CHECK_RESULTS ?? '';
