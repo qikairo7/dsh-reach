@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 
 const DELIVERY_LABELS = ['delivery:observed', 'delivery:rollback', 'delivery:incident'] as const;
 const RESULTS = ['TP', 'FP', 'TN', 'FN'] as const;
+export const MIN_DELIVERY_SAMPLES = 30;
+export const MIN_REVIEW_SAMPLES = 30;
 
 type DeliveryLabel = (typeof DELIVERY_LABELS)[number];
 type LabelResult = (typeof RESULTS)[number];
@@ -246,6 +248,15 @@ function formatPercent(value: number | null): string {
   return value === null ? '未知' : (value * 100).toFixed(2) + '%';
 }
 
+function formatLongTermRate(value: number | null, samples: number, minimum: number): string {
+  if (value === null) return '未知';
+  return samples < minimum ? `样本不足（${samples}/${minimum}）` : formatPercent(value);
+}
+
+function sampleWarning(samples: number, minimum: number): string {
+  return samples < minimum ? `当前仅 ${samples} 个有效样本，未达到 ${minimum} 个样本的观察门槛。` : '';
+}
+
 export function renderCallUsage(calls: readonly MetricsCall[]): string[] {
   const input = sumTokens(calls, 'input');
   const output = sumTokens(calls, 'output');
@@ -302,14 +313,22 @@ export function renderMetrics(raw: unknown): string {
 
   const lines = [
     '## PR 审查长期统计',
+    '- 当前比例仅描述已积累样本，不代表可信的长期比例。',
+    '- 达到观察门槛只解除样本不足提示，不证明比例稳定或可外推。',
+    `- 有效交付样本：${observedMerged}；长期样本门槛：${MIN_DELIVERY_SAMPLES}。`,
+    `- 有效审查样本：${confirmed.length}；长期样本门槛：${MIN_REVIEW_SAMPLES}。`,
+    ...(observedMerged < MIN_DELIVERY_SAMPLES ? [sampleWarning(observedMerged, MIN_DELIVERY_SAMPLES)] : []),
+    ...(confirmed.length < MIN_REVIEW_SAMPLES ? [sampleWarning(confirmed.length, MIN_REVIEW_SAMPLES)] : []),
     '',
     '### 合并事件',
     `- 已合并 PR：${input.merged.length}`,
     `- delivery:observed：${deliveryCounts['delivery:observed']}`,
     `- delivery:rollback：${deliveryCounts['delivery:rollback']}`,
     `- delivery:incident：${deliveryCounts['delivery:incident']}`,
-    `- 回滚率：${formatPercent(rollbackRate)}`,
-    `- 事故率：${formatPercent(incidentRate)}`,
+    `- 回滚率（当前样本）：${formatPercent(rollbackRate)}`,
+    `- 事故率（当前样本）：${formatPercent(incidentRate)}`,
+    `- 长期回滚率：${formatLongTermRate(rollbackRate, observedMerged, MIN_DELIVERY_SAMPLES)}`,
+    `- 长期事故率：${formatLongTermRate(incidentRate, observedMerged, MIN_DELIVERY_SAMPLES)}`,
     `- 缺证未知：${unknownMerged}`,
     '',
     '### 确认样本',
@@ -318,10 +337,14 @@ export function renderMetrics(raw: unknown): string {
     `- FP：${falsePositive}`,
     `- TN：${trueNegative}`,
     `- FN：${falseNegative}`,
-    `- 精确率：${formatPercent(precision)}`,
-    `- 召回率：${formatPercent(recall)}`,
-    `- 误报率：${formatPercent(falsePositiveRate)}`,
-    `- 误发现比例：${formatPercent(falseDiscoveryProportion)}`,
+    `- 精确率（当前样本）：${formatPercent(precision)}`,
+    `- 召回率（当前样本）：${formatPercent(recall)}`,
+    `- 误报率（当前样本）：${formatPercent(falsePositiveRate)}`,
+    `- 误发现比例（当前样本）：${formatPercent(falseDiscoveryProportion)}`,
+    `- 长期精确率：${formatLongTermRate(precision, confirmed.length, MIN_REVIEW_SAMPLES)}`,
+    `- 长期召回率：${formatLongTermRate(recall, confirmed.length, MIN_REVIEW_SAMPLES)}`,
+    `- 长期误报率：${formatLongTermRate(falsePositiveRate, confirmed.length, MIN_REVIEW_SAMPLES)}`,
+    `- 长期误发现比例：${formatLongTermRate(falseDiscoveryProportion, confirmed.length, MIN_REVIEW_SAMPLES)}`,
     `- 缺证未知：${unknownLabels}`,
     '',
     '### 调用与费用',
