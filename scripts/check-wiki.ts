@@ -1,14 +1,42 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, globSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Marked } from 'marked';
 import { getHeadingList, gfmHeadingId } from 'marked-gfm-heading-id';
 import { topology } from './topology.ts';
+import { classificationArgs } from './green-zone.ts';
 
 const repo = 'https://github.com/qikairo7/dsh-reach/';
 const wiki = repo + 'wiki/';
 const source = repo + 'blob/main/';
 const errors = new Set<string>();
 const tutorial: string[] = [];
+
+function checkCommands(files: string[]) {
+  const scripts: Record<string, unknown> = JSON.parse(readFileSync('package.json', 'utf8')).scripts;
+  const builtins = new Set(['install', 'exec', 'add', 'remove', 'update', 'why']);
+  for (const file of files) {
+    new Marked({
+      walkTokens(token) {
+        if ((token.type !== 'code' && token.type !== 'codespan') || typeof token.text !== 'string') return;
+        for (const line of token.text.split(/\r?\n/u)) {
+          const script = /^\s*pnpm\s+(?:--silent\s+)?(run\s+)?([a-z0-9:_-]+)(?:\s|$)/iu.exec(line);
+          if (script && (script[1] || !builtins.has(script[2])) && !Object.hasOwn(scripts, script[2]))
+            errors.add(file + ' unknown script ' + script[2]);
+          const entry = /^\s*node\s+((?:scripts|tests)\/[a-z0-9_./-]+\.ts)(?:\s|$)/iu.exec(line)?.[1];
+          if (entry && (entry.includes('..') || !existsSync(entry))) errors.add(file + ' missing CLI ' + entry);
+          if (entry === 'scripts/green-zone.ts' && line.includes('--explain')) {
+            const args = line.trim().split(/\s+/u).slice(2);
+            try {
+              classificationArgs(args.map((arg) => (arg === '<base-sha>' ? 'a'.repeat(40) : arg === '<head-sha>' ? 'b'.repeat(40) : arg)));
+            } catch {
+              errors.add(file + ' missing base/head SHA in ' + entry);
+            }
+          }
+        }
+      },
+    }).parse(readFileSync(file, 'utf8'));
+  }
+}
 
 function parse(file: string, path: string, checkLayout: boolean) {
   const links = new Set<string>();
@@ -48,6 +76,7 @@ function hostList() {
     .join('\n');
 }
 if (!dir && process.argv[2] !== '--pr') {
+  checkCommands(['CONTRIBUTING.md', 'docs/engineering.md', 'docs/native-web.md', 'docs/compatibility.md', 'tests/agent-eval/README.md']);
   const guide = readFileSync('docs/clash.md', 'utf8');
   const rules = [...guide.matchAll(/^DOMAIN,([^,\s]+),[^,\r\n]+$/gmu)].map((match) => '- `' + match[1] + '`');
   if (rules.sort().join('\n') !== hostList()) errors.add('docs/clash.md host list changed. Run node scripts/check-wiki.ts --hosts');
@@ -93,7 +122,7 @@ else if (dir) {
     if (!page || (anchor && !page.headings.some((h) => h.id === anchor))) errors.add(file + ' broken wiki link ' + href);
   }
   for (const [name, page] of pages) for (const href of page.links) check(name + '.md', href);
-  for (const file of ['README.md', 'README.en.md', 'CONTRIBUTING.md', '.github/SECURITY.md', 'AGENTS.md']) {
+  for (const file of ['README.md', 'README.en.md', 'CONTRIBUTING.md', '.github/SECURITY.md', ...globSync('AGENTS*.md')]) {
     for (const href of parse(file, file, false).links) if (href.startsWith(wiki)) check(file, href);
   }
   console.log('Wiki pages checked: ' + pages.size);

@@ -31,6 +31,9 @@ function cli(cwd: string, script: string, status: 0 | 1, args: string[] = []) {
 function scannerRepo(cwd: string, script: string) {
   mkdirSync(join(cwd, 'scripts'));
   copyFileSync(join(root, script), join(cwd, script));
+  if (script === 'scripts/check-standards.ts') {
+    for (const file of ['scripts/green-zone.ts', 'scripts/source-boundary.ts']) copyFileSync(join(root, file), join(cwd, file));
+  }
   symlinkSync(join(root, 'node_modules'), join(cwd, 'node_modules'), 'junction');
   put(cwd, 'package.json', '{"type":"module"}');
   put(cwd, 'e2e.config.ts', "export default { tests: 'tests/**/*.e2e.ts' };");
@@ -199,6 +202,7 @@ test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', '
         ['tests/support/static-value.ts', "import { test } from 'node:test'; void test;"],
         ['tests/support/dynamic.ts', "void import('vitest');"],
         ['tests/support/required.cts', "const runner = require('jest'); void runner;"],
+        ['tests/support/alias.cts', "import runner = require('node:test'); void runner;"],
         ['tests/support/global.mjs', "import { describe } from '@jest/globals'; void describe;"],
         ['tests/support/reporter.js', "import { reporters } from 'node:test/reporters'; void reporters;"],
         ['tests/support/mocha.ts', "import { it } from 'mocha'; void it;"],
@@ -208,6 +212,7 @@ test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', '
       ] as const;
       const typeOnlyCases = [
         ['tests/support/static.ts', "import type { TestContext } from 'node:test'; export type Context = TestContext;"],
+        ['tests/support/types.cts', "import type runner = require('node:test'); export type Context = runner.TestContext;"],
         ['tests/support/inline.ts', "import { type TestContext } from 'node:test'; export type Context = TestContext;"],
         ['tests/support/type-export.ts', "export type { TestContext } from 'node:test';"],
       ] as const;
@@ -220,6 +225,7 @@ test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', '
       put(cwd, 'tests/support/static-value.ts', "import type { TestContext } from 'node:test'; export type Context = TestContext;");
       put(cwd, 'tests/support/dynamic.ts', "void import('node:http');");
       put(cwd, 'tests/support/required.cts', "const runner = require('node:assert/strict'); void runner;");
+      put(cwd, 'tests/support/alias.cts', "import runner = require('node:assert/strict'); void runner;");
       put(cwd, 'tests/support/global.mjs', "import { basename } from 'node:path'; void basename;");
       put(cwd, 'tests/support/reporter.js', "import { parse } from 'node:path'; void parse;");
       put(cwd, 'tests/support/mocha.ts', "import { basename } from 'node:path'; void basename;");
@@ -251,6 +257,99 @@ test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', '
       expect(errors).toContain('仓库白名单外目录或文件仍存在：references');
       expect(errors).not.toContain('notes.txt');
       expect(errors).not.toContain('ignored-data');
+    });
+  });
+
+  test('开发指令不能藏在子目录或未暂存文件中，历史评测材料和普通文档不受影响', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-standards.ts';
+      scannerRepo(cwd, script);
+      put(cwd, '.github/workflows/check.yml', 'name: check\n');
+      put(cwd, 'tests/entry.e2e.ts', 'export {};');
+      put(cwd, 'tests/agent-eval/agents/codex-baseline.md', '# AGENTS.md');
+      put(cwd, 'tests/agent-eval/skills/ego-browser.json', '{}');
+      put(cwd, 'docs/skills.md', '# Skills');
+      put(cwd, '.gitignore', 'node_modules\ntmp/\n.codex/\n.agents/\n');
+      put(cwd, '.git/info/exclude', 'AGENTS.md\nAGENTS.override.md\n');
+      put(cwd, 'tmp/clone/AGENTS.md', 'historical copy');
+      put(cwd, 'tmp/clone/.agents/skills/action/SKILL.md', 'historical copy');
+      put(cwd, '.codex/config.toml', 'version = 1');
+      git(cwd, 'config', '--local', 'core.excludesFile', '.gitignore');
+      git(cwd, 'add', '.');
+      expect(cli(cwd, script, 0)).toContain('passed');
+      const tracked = ['src/AGENTS.md', 'docs/Agents.OVERRIDE.md', 'tests/tool/SKILL.md', 'scripts/.codex/rules/local.rules'];
+      for (const path of tracked) put(cwd, path, 'fixture');
+      git(cwd, 'add', '--force', ...tracked);
+      const pending = [
+        'AGENTS.md',
+        'AGENTS.override.md',
+        'src/nested/AGENTS.override.md',
+        'src/.codex/rules/source.rules',
+        'docs/.agents/skills/topic/SKILL.md',
+        '.agents/skills/demo/SKILL.md',
+        '.codex/rules/local.rules',
+        'src/.cursor/rules/demo.mdc',
+        '.github/copilot-instructions.md',
+      ];
+      for (const path of pending) put(cwd, path, 'fixture');
+      const errors = cli(cwd, script, 1);
+      for (const path of [...tracked, ...pending]) expect(errors.split(/\r?\n/u)).toContain(path + ' 未纳入仓库开发指令评测');
+      expect(errors).not.toContain('tmp/clone/');
+    });
+  });
+
+  test('TypeScript 类型查询、导入别名和不同模块扩展名受相同分层检查', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-standards.ts';
+      scannerRepo(cwd, script);
+      put(cwd, '.github/workflows/check.yml', 'name: check\n');
+      put(cwd, 'tests/entry.e2e.ts', "import type Tools = require('../src/host.ts');");
+      put(cwd, 'src/providers/query.ts', "type Field = import('../settings.ts').Settings;");
+      expect(cli(cwd, script, 0)).toContain('passed');
+      const invalid = {
+        'src/providers/query.ts': "type Entry = import('../entryConfig.ts').ConfigField;",
+        'src/loader.mts': "import { spawn } from 'node:child_process';",
+        'src/driver.cts': "import child = require('node:child_process');",
+        'src/providers/bridge.ts': "import settings = require('../entryConfig.ts');",
+        'src/providers/factory.ts': "import loader = require('node:module');",
+        'tests/entry.e2e.ts': "import Tools = require('../src/host.ts');",
+      };
+      for (const [path, source] of Object.entries(invalid)) put(cwd, path, source);
+      const errors = cli(cwd, script, 1);
+      for (const path of Object.keys(invalid)) expect(errors).toContain(path);
+    });
+  });
+
+  test('运行时不能用 CommonJS 加载子进程模块或动态拼接模块名', () => {
+    workspace((cwd) => {
+      const script = 'scripts/check-standards.ts';
+      scannerRepo(cwd, script);
+      put(cwd, '.github/workflows/check.yml', 'name: check\n');
+      put(cwd, 'tests/entry.e2e.ts', 'export {};');
+      const loader = "import { createRequire as load } from 'node:module';";
+      put(cwd, 'src/metadata.ts', loader + "load(import.meta.url)('../package.json');");
+      put(cwd, 'src/client/view.ts', "require('react');");
+      expect(cli(cwd, script, 0)).toContain('passed');
+      put(cwd, 'src/runtime.ts', "require('child_process');");
+      put(cwd, 'src/factory.ts', "export const factory = await import('node:module');");
+      put(cwd, 'src/namespace.ts', "import * as loader from 'module'; export { loader };");
+      put(cwd, 'src/loader.ts', loader + "load(import.meta.url)('node:' + 'child_process');");
+      put(cwd, 'src/indirect.ts', loader + "const read = load(import.meta.url); read('node:child_process');");
+      put(cwd, 'src/escape.ts', "const load = require; load('../scripts/private.ts');");
+      put(cwd, 'src/providers/reverse.ts', "module.require('../entryConfig.ts');");
+      put(cwd, 'tests/hidden.e2e.ts', loader + "const read = load(import.meta.url); read('../src/cacheKey.ts');");
+      const errors = cli(cwd, script, 1);
+      for (const path of [
+        'src/runtime.ts',
+        'src/factory.ts',
+        'src/namespace.ts',
+        'src/loader.ts',
+        'src/indirect.ts',
+        'src/escape.ts',
+        'src/providers/reverse.ts',
+        'tests/hidden.e2e.ts',
+      ])
+        expect(errors).toContain(path);
     });
   });
 
@@ -293,6 +392,8 @@ test.describe('PR 自动合并命令', { platforms: ['node'], tags: ['standards'
       'src/http.ts',
       'src/host.ts',
       'src/cloudPolicy.ts',
+      'src/cacheKey.ts',
+      'src/webGuidance.ts',
       'src/index.ts',
       'src/settings.ts',
       'src/providers/tavily.ts',
@@ -317,7 +418,15 @@ test.describe('PR 自动合并命令', { platforms: ['node'], tags: ['standards'
 
   test('开发指令变更需要独立安全审查，历史评测素材可自动合并', { tags: ['smoke'] }, () => {
     workspace((cwd) => {
-      const rules = ['AGENTS.md', 'src/AGENTS.md', './AGENTS.override.md', 'tests\\AGENTS.override.md', '.agents/skills/demo/SKILL.md'];
+      const rules = [
+        'AGENTS.md',
+        'src/AGENTS.md',
+        './AGENTS.override.md',
+        'tests\\AGENTS.override.md',
+        '.agents/skills/demo/SKILL.md',
+        '.codex/rules/development.rules',
+        'docs/.cursor/rules/demo.mdc',
+      ];
       for (const path of rules) expect(decision(cwd, ['README.md', path]), path).toMatchObject({ eligible: false, e2e: 'full' });
       expect(decision(cwd, ['tests/agent-eval/agents/codex-baseline.md', 'tests/agent-eval/skills/ego-browser.json'])).toMatchObject({
         eligible: true,

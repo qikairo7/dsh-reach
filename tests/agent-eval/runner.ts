@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 import type { createOpenAICompatible } from '@ai-sdk/openai-compatible';
@@ -16,7 +17,7 @@ export interface RunOptions {
   readonly label?: string;
 }
 
-const DEFAULT_PROFILE_PATH = resolve(import.meta.dirname, 'profiles/baseline.json');
+const PROFILE_DIR = resolve(import.meta.dirname, 'profiles');
 const CASES_DIR = resolve(import.meta.dirname, 'cases');
 const SKILLS_DIR = resolve(import.meta.dirname, 'skills');
 const AGENTS_DIR = resolve(import.meta.dirname, 'agents');
@@ -28,51 +29,91 @@ export function loadCases(): EvalCase[] {
     .map((name) => JSON.parse(readFileSync(join(CASES_DIR, name), 'utf8')) as EvalCase);
 }
 
-function readSkillFile(name: string): SkillMaterial | undefined {
-  const safe = name.replace(/[^A-Za-z0-9._-]/gu, '');
-  const full = join(SKILLS_DIR, `${safe}.json`);
-  try {
-    return JSON.parse(readFileSync(full, 'utf8')) as SkillMaterial;
-  } catch {
-    return undefined;
-  }
+function material(dir: string, name: string, extension: string): string {
+  if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9._-]*$/iu.test(name) || !name.endsWith(extension))
+    throw new Error('Invalid evaluation material file name');
+  const path = join(dir, name);
+  if (!lstatSync(path).isFile()) throw new Error('Expected a regular file');
+  const text = readFileSync(path, 'utf8');
+  if (!text.trim()) throw new Error('Empty file');
+  return text;
+}
+
+function nonempty(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function entriesMatch(value: unknown, accepts: (item: unknown) => boolean): boolean {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(([key, item]) => nonempty(key) && accepts(item))
+  );
+}
+
+const profileFields = new Map<string, (value: unknown) => boolean>(
+  Object.entries({
+    id: nonempty,
+    description: nonempty,
+    agentsText: nonempty,
+    systemPromptExtra: nonempty,
+    includeHostToolGuidance: (value: unknown) => typeof value === 'boolean',
+    toolDescriptionOverrides: (value: unknown) => entriesMatch(value, nonempty),
+    toolParamDescriptionOverrides: (value: unknown) => entriesMatch(value, (params) => entriesMatch(params, nonempty)),
+  } satisfies Record<keyof Omit<EvalProfile, 'skills' | 'agentsFileByEnv'>, (value: unknown) => boolean>),
+);
+
+function skill(value: unknown): SkillMaterial {
+  if (!value || typeof value !== 'object') throw new Error('Invalid skill');
+  const field = (key: keyof SkillMaterial): string => {
+    const text: unknown = Reflect.get(value, key);
+    if (!nonempty(text)) throw new Error('Missing skill ' + key);
+    return text;
+  };
+  return { id: field('id'), name: field('name'), description: field('description'), content: field('content') };
 }
 
 export function loadProfile(profilePath: string): EvalProfile {
-  const raw = JSON.parse(readFileSync(profilePath, 'utf8')) as EvalProfile & {
-    skillNames?: readonly string[];
-    skillFiles?: readonly string[];
-    agentsFile?: string;
-    agentsFileByEnv?: Record<string, string>;
-  };
-  const skills: SkillMaterial[] = [...(raw.skills ?? [])];
-  for (const name of raw.skillNames ?? []) {
-    const s = readSkillFile(name);
-    if (s) skills.push(s);
-  }
-  for (const fileName of raw.skillFiles ?? []) {
-    const safe = fileName.replace(/[^A-Za-z0-9._-]/gu, '');
-    try {
-      skills.push(JSON.parse(readFileSync(join(SKILLS_DIR, safe), 'utf8')) as SkillMaterial);
-    } catch {}
-  }
-  const readAgent = (file: string): string | undefined => {
-    const safe = file.replace(/[^A-Za-z0-9._-]/gu, '');
-    try {
-      return readFileSync(join(AGENTS_DIR, safe), 'utf8');
-    } catch {
-      return undefined;
+  try {
+    const profile = JSON.parse(readFileSync(profilePath, 'utf8')) as EvalProfile & {
+      skillNames?: readonly string[];
+      skillFiles?: readonly string[];
+      agentsFile?: string;
+    };
+    const { skillFiles = [], skillNames = [], agentsFile, agentsFileByEnv, skills: inline = [], ...base } = profile;
+    if (!nonempty(base.id) || !nonempty(base.description)) throw new Error('Missing profile metadata');
+    for (const [key, value] of Object.entries(base)) {
+      if (!profileFields.get(key)?.(value)) throw new Error('Unknown or invalid profile field');
     }
-  };
-  const agentsText = raw.agentsFile ? readAgent(raw.agentsFile) : raw.agentsText;
-  const agentsFileByEnv = raw.agentsFileByEnv
-    ? Object.fromEntries(
-        Object.entries(raw.agentsFileByEnv)
-          .map(([k, f]) => [k, readAgent(f)])
-          .filter((entry) => entry[1] !== undefined),
-      )
-    : undefined;
-  return { ...raw, skills, agentsText, ...(agentsFileByEnv ? { agentsFileByEnv } : {}) };
+    if (base.agentsText !== undefined && agentsFile !== undefined) throw new Error('Expected a single workspace source');
+    if (![inline, skillFiles, skillNames].every(Array.isArray)) throw new Error('Expected skill arrays');
+    if (!skillNames.every(nonempty)) throw new Error('Expected skill names');
+    const files = [...skillNames.map((name) => name + '.json'), ...skillFiles];
+    const skills = [...inline.map(skill), ...files.map((file) => skill(JSON.parse(material(SKILLS_DIR, file, '.json'))))];
+    for (const field of ['id', 'name'] as const) {
+      if (new Set(skills.map((item) => item[field])).size !== skills.length) throw new Error('Duplicate skill ' + field);
+    }
+    const agent = (name: string) => material(AGENTS_DIR, name, '.md');
+    if (
+      agentsFileByEnv !== undefined &&
+      (!agentsFileByEnv ||
+        typeof agentsFileByEnv !== 'object' ||
+        Array.isArray(agentsFileByEnv) ||
+        Object.keys(agentsFileByEnv).some((env) => env !== 'dsh' && env !== 'codex'))
+    )
+      throw new Error('Expected environment mapping');
+    return {
+      ...base,
+      skills,
+      ...(agentsFile !== undefined ? { agentsText: agent(agentsFile) } : {}),
+      ...(agentsFileByEnv
+        ? { agentsFileByEnv: Object.fromEntries(Object.entries(agentsFileByEnv).map(([env, file]) => [env, agent(file)])) }
+        : {}),
+    };
+  } catch (cause) {
+    throw new Error('Invalid evaluation material', { cause });
+  }
 }
 
 interface SeedEntry {
@@ -156,6 +197,15 @@ export async function runSingleCase(
   const usageCalls: ModelCallUsage[] = [];
   let pending: ModelCallUsage['kind'] | undefined;
   const runtime = await createEvalRuntime(scenario, profile);
+  const observations = () => ({ egoTaskFinished: runtime.egoTaskFinished(), outbound: runtime.outbound });
+  const context = () => ({
+    profileId: profile.id,
+    promptBytes: Buffer.byteLength(runtime.systemPrompt),
+    promptHash: createHash('sha256').update(runtime.systemPrompt).digest('hex'),
+    workspaceBytes: runtime.workspaceBytes,
+    availableSkills: (profile.skills ?? []).map((item) => item.id),
+    openedSkills: runtime.calls.flatMap((call) => (call.skillId ? [call.skillId] : [])),
+  });
   try {
     const tools = runtime.tools;
     const messages: Array<Record<string, unknown>> = [
@@ -194,13 +244,13 @@ export async function runSingleCase(
       pending = undefined;
       finalText = summaryRun.text.trim();
     }
-    const graders = evaluateGraders(scenario, runtime.calls, finalText, { egoTaskFinished: runtime.egoTaskFinished() });
+    const graders = evaluateGraders(scenario, runtime.calls, finalText, observations());
     const summary = summarizeCase(scenario, graders, runtime.calls, finalText, Date.now() - startedAt, aggregateModelUsage(usageCalls));
-    return { ...summary, trace: runtime.trace() };
+    return { ...summary, context: context(), trace: runtime.trace() };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (pending) usageCalls.push(modelCallUsage(pending));
-    const graders = evaluateGraders(scenario, runtime.calls, `__ERROR__: ${message}`, { egoTaskFinished: runtime.egoTaskFinished() });
+    const graders = evaluateGraders(scenario, runtime.calls, `__ERROR__: ${message}`, observations());
     const trace = runtime.trace().slice(0, 12).join('\n');
     const summary = summarizeCase(
       scenario,
@@ -210,7 +260,7 @@ export async function runSingleCase(
       Date.now() - startedAt,
       aggregateModelUsage(usageCalls),
     );
-    return { ...summary, answer: `RUN_ERROR: ${message.slice(0, 400)}\nTRACE:\n${trace}` };
+    return { ...summary, context: context(), answer: `RUN_ERROR: ${message.slice(0, 400)}\nTRACE:\n${trace}` };
   } finally {
     await runtime.dispose();
   }
@@ -244,8 +294,7 @@ function aggregateModelUsage(calls: ModelCallUsage[]): ModelUsage {
 }
 
 export async function runEvaluation(options: RunOptions): Promise<{ results: CaseResult[]; avgScore: number; passRate: number }> {
-  const profile = loadProfile(options.profilePath ?? DEFAULT_PROFILE_PATH);
-  const resolvedProfilePath = options.profilePath ?? '__CASE_DEFAULT__';
+  const override = options.profilePath === undefined ? undefined : loadProfile(options.profilePath);
   let cases = loadCases();
   if (options.caseFilter) {
     const filters = options.caseFilter
@@ -254,19 +303,25 @@ export async function runEvaluation(options: RunOptions): Promise<{ results: Cas
       .filter(Boolean);
     cases = cases.filter((c) => filters.some((f) => c.id === f || c.cluster === f || c.id.includes(f)));
   }
+  if (!cases.length) throw new Error('No matching evaluation cases');
+  const jobs = cases.map((scenario) => {
+    if (!/^[a-z0-9_-]+$/iu.test(scenario.profile)) throw new Error('Invalid case profile');
+    return { scenario, profile: override ?? loadProfile(join(PROFILE_DIR, scenario.profile + '.json')) };
+  });
+  const profileId = override?.id ?? [...new Set(jobs.map((job) => job.profile.id))].join(', ');
   const results: CaseResult[] = [];
-  const concurrency = Math.max(1, Math.min(4, options.concurrency ?? 2));
+  const concurrency = Math.min(4, options.concurrency ?? 2);
+  if (!Number.isSafeInteger(options.concurrency ?? 2) || concurrency < 1) throw new Error('Invalid evaluation concurrency');
   let cursor = 0;
   const worker = async () => {
-    while (cursor < cases.length) {
-      const scenario = cases[cursor++];
-      if (!scenario) break;
+    while (cursor < jobs.length) {
+      const { scenario, profile } = jobs[cursor++];
       const r = await runChildCase({
         caseId: scenario.id,
         baseURL: options.baseURL,
         apiKey: options.apiKey,
         model: options.model,
-        profilePath: resolvedProfilePath,
+        profile,
       });
       results.push(r);
       console.log(
@@ -280,19 +335,16 @@ export async function runEvaluation(options: RunOptions): Promise<{ results: Cas
   const workers = await Promise.allSettled(Array.from({ length: concurrency }, () => worker()));
   for (const outcome of workers) if (outcome.status === 'rejected') throw outcome.reason;
   results.sort((a, b) => a.id.localeCompare(b.id));
-  const avgScore = results.length > 0 ? results.reduce((acc, r) => acc + r.score, 0) / results.length : 0;
-  const passRate = results.length > 0 ? results.filter((r) => r.passed).length / results.length : 0;
+  if (results.length !== jobs.length) throw new Error('Incomplete evaluation');
+  const avgScore = results.reduce((acc, r) => acc + r.score, 0) / results.length;
+  const passRate = results.filter((r) => r.passed).length / results.length;
 
   const outDir = options.outDir ?? join(process.cwd(), '.e2e', 'agent-eval');
   mkdirSync(outDir, { recursive: true });
   const label = (options.label ?? 'run').replace(/[^A-Za-z0-9._-]/gu, '_');
-  writeFileSync(
-    join(outDir, `${label}.json`),
-    JSON.stringify({ profileId: profile.id, avgScore, passRate, results }, null, 2) + '\n',
-    'utf8',
-  );
+  writeFileSync(join(outDir, `${label}.json`), JSON.stringify({ profileId, avgScore, passRate, results }, null, 2) + '\n', 'utf8');
   const md = [
-    `# Agent 评测报告 · ${profile.id}`,
+    `# Agent 评测报告 · ${profileId}`,
     '',
     `平均得分为 ${(avgScore * 100).toFixed(1)} 分。共 ${results.length} 项，全部检查通过的有 ${results.filter((r) => r.passed).length} 项。`,
     '',
@@ -325,18 +377,20 @@ interface ChildRequest {
   readonly baseURL: string;
   readonly apiKey: string;
   readonly model: string;
-  readonly profilePath: string;
+  readonly profile: EvalProfile;
 }
 
 function runChildCase(req: ChildRequest): Promise<CaseResult> {
   return new Promise((resolvePromise, reject) => {
     const entry = resolve(fileURLToPath(new URL('.', import.meta.url)), 'runner.ts').replaceAll('\\', '/');
-    const child = spawn(process.execPath, [entry], {
+    const child = spawn(process.execPath, [entry, '--case-worker'], {
       cwd: process.cwd(),
-      env: { ...process.env, EVAL_CHILD_REQUEST: JSON.stringify(req) },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^EVAL_(?:LLM_|CHILD_REQUEST$)/iu.test(name))),
+      stdio: 'pipe',
       windowsHide: true,
     });
+    child.stdin.on('error', () => child.kill());
+    child.stdin.end(JSON.stringify(req));
     let out = '';
     let err = '';
     child.stdout.setEncoding('utf8');
@@ -383,50 +437,21 @@ function runChildCase(req: ChildRequest): Promise<CaseResult> {
 }
 
 export async function childMain(): Promise<void> {
-  const raw = process.env.EVAL_CHILD_REQUEST;
-  if (!raw) throw new Error('EVAL_CHILD_REQUEST is required');
+  process.stdin.setEncoding('utf8');
+  let raw = '';
+  for await (const chunk of process.stdin) raw += chunk;
   const req = JSON.parse(raw) as ChildRequest;
   const scenario = loadCases().find((c) => c.id === req.caseId);
   if (!scenario) throw new Error(`Unknown case ${req.caseId}`);
-  const overrideProfile = req.profilePath === '__CASE_DEFAULT__' ? null : loadProfile(req.profilePath);
-  const baseProfile = loadProfile(resolve(CASES_DIR, '..', 'profiles', scenario.profile + '.json'));
   const { createOpenAICompatible } = await dependency('@ai-sdk/openai-compatible', import('@ai-sdk/openai-compatible'));
   const provider = createOpenAICompatible({ name: 'eval-endpoint', baseURL: req.baseURL, apiKey: req.apiKey });
-  if (overrideProfile === null) {
-    const result = await runSingleCase(provider.chatModel(req.model), scenario, baseProfile);
-    process.stdout.write(`EVAL_RESULT:${JSON.stringify(result)}\n`);
-    process.exit(0);
-  }
-  const hasOverrideContent = Boolean(
-    overrideProfile.agentsText ||
-    overrideProfile.agentsFileByEnv ||
-    (overrideProfile.skills?.length ?? 0) > 0 ||
-    overrideProfile.toolDescriptionOverrides,
-  );
-  const mergedSkills = [
-    ...(baseProfile.skills ?? []).filter((s) => !(overrideProfile.skills ?? []).some((o) => o.name === s.name)),
-    ...(overrideProfile.skills ?? []),
-  ];
-  const profile: EvalProfile = hasOverrideContent
-    ? {
-        ...baseProfile,
-        id: overrideProfile.id,
-        description: overrideProfile.description,
-        agentsText: overrideProfile.agentsText ?? baseProfile.agentsText,
-        ...(overrideProfile.agentsFileByEnv ? { agentsFileByEnv: overrideProfile.agentsFileByEnv } : {}),
-        skills: mergedSkills,
-        systemPromptExtra: [baseProfile.systemPromptExtra, overrideProfile.systemPromptExtra].filter(Boolean).join('\n\n'),
-        toolDescriptionOverrides: { ...baseProfile.toolDescriptionOverrides, ...overrideProfile.toolDescriptionOverrides },
-        toolParamDescriptionOverrides: { ...baseProfile.toolParamDescriptionOverrides, ...overrideProfile.toolParamDescriptionOverrides },
-      }
-    : overrideProfile;
-  const result = await runSingleCase(provider.chatModel(req.model), scenario, profile);
+  const result = await runSingleCase(provider.chatModel(req.model), scenario, req.profile);
   process.stdout.write(`EVAL_RESULT:${JSON.stringify(result)}\n`);
   process.exit(0);
 }
 
-if (process.env.EVAL_CHILD_REQUEST)
-  void childMain().catch((error: unknown) => {
+if (process.argv[2] === '--case-worker' && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  await childMain().catch((error: unknown) => {
     if (!(error instanceof DependencyFailure)) throw error;
     process.stderr.write(error.message + '\n', () => process.exit(moduleFailure));
   });

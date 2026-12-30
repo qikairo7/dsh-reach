@@ -18,6 +18,7 @@ interface HostToolDef {
 export interface EvalRuntime {
   readonly tools: ToolSet;
   readonly systemPrompt: string;
+  readonly workspaceBytes: number;
   readonly calls: ToolCallRecord[];
   readonly outbound: NetworkFixtureServer['records'];
   readonly trace: () => string[];
@@ -84,7 +85,7 @@ function makeSkillTool(skills: readonly SkillMaterial[], calls: ToolCallRecord[]
       const name = input.name;
       const found = skills.find((s) => s.name === name);
       const outputText = found ? `# Skill: ${found.name}\n\n${found.content}` : `Error: Skill "${name}" is not available.`;
-      calls.push({ toolName: 'skill', input, outputText, failed: !found });
+      calls.push({ toolName: 'skill', input, outputText, failed: !found, skillId: found?.id });
       return outputText;
     },
   });
@@ -259,10 +260,15 @@ export async function createEvalRuntime(scenario: EvalCase, profile: EvalProfile
   return {
     tools: tools as ToolSet,
     systemPrompt: promptParts.join('\n\n'),
+    workspaceBytes: Buffer.byteLength(agentsText ?? ''),
     calls,
     outbound: network.records,
     trace: () =>
-      calls.map((c) => `${c.toolName} ${JSON.stringify(c.input).slice(0, 220)} => ${c.outputText.slice(0, 180).replace(/\s+/g, ' ')}`),
+      calls.map((c) =>
+        c.skillId
+          ? 'skill ' + c.skillId
+          : `${c.toolName} ${JSON.stringify(c.input).slice(0, 220)} => ${c.outputText.slice(0, 180).replace(/\s+/g, ' ')}`,
+      ),
     egoTaskFinished: () => egoState.egoTaskFinished,
     dispose: async () => {
       await network.close();

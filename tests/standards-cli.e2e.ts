@@ -1,6 +1,7 @@
 import { execFile, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -207,6 +208,78 @@ test.describe('构建检查命令', { platforms: ['node'], tags: ['standards'] }
 });
 
 test.describe('离线评测命令', { platforms: ['node'], tags: ['standards', 'smoke'] }, () => {
+  test('指令或技能缺失、路径越界和同名技能冲突时，在请求模型前停止评测', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'reach-profile-'));
+    try {
+      const file = join(cwd, 'profile.json');
+      const args = [join(root, 'tests/agent-eval/cli.ts'), '--profile', file, '--case', 'invalid-profile-probe'];
+      for (const override of [
+        { agentsFile: 'absent.md' },
+        { agentsFileByEnv: { dsh: 'absent.md' } },
+        { agentsFileByEnv: { dsg: 'dsh-workspace.md' } },
+        { includeHostToolGuidance: 'false' },
+        { agentsText: ' ' },
+        { agentText: 'typo' },
+        { toolDescriptionOverrides: ['invalid'] },
+        { toolDescriptionOverrides: { web_search: false } },
+        { toolDescriptionOverrides: { web_fetch: '  ' } },
+        { toolParamDescriptionOverrides: { web_fetch: { url: 2 } } },
+        { toolParamDescriptionOverrides: { web_fetch: 'url' } },
+        { systemPromptExtra: 2 },
+        { agentsFile: 'dsh-workspace.md', agentsText: 'mix' },
+        { agentsFile: '../codex-baseline.md' },
+        { skillNames: [['ego-browser']] },
+        { skillNames: ['absent'] },
+        { skillFiles: ['absent.json'] },
+        { skills: [{ name: 'no-content' }] },
+        { skills: ['a', 'b'].map((name) => ({ id: 'same', name, description: 'probe', content: name })) },
+        { skillNames: ['ego-browser'], skillFiles: ['ego-browser-v1.json'] },
+      ]) {
+        writeFileSync(file, JSON.stringify({ id: 'probe', description: 'probe', ...override }));
+        const result = spawnSync(process.execPath, args, {
+          cwd,
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 15_000,
+          env: { ...process.env, EVAL_LLM_BASE_URL: 'http://127.0.0.1:1/v1', EVAL_LLM_API_KEY: 'offline', EVAL_LLM_MODEL: 'offline' },
+        });
+        expect(result.status, JSON.stringify(override)).toBe(1);
+        expect(result.stderr).toContain('Invalid evaluation material');
+        expect(result.stdout).not.toContain('SUMMARY');
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test('缺参、重复参数、空样本或无效并发数不会产生空评测报告', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'reach-empty-plan-'));
+    try {
+      const script = join(root, 'tests/agent-eval/cli.ts');
+      const scenario = 'codex-firecrawl-objective-param';
+      for (const args of [
+        ['--case', 'absent-case-id'],
+        ['--case', scenario, '--profile'],
+        ['--case', scenario, '--profile', ''],
+        ['--case', scenario, '--case', 'absent-case-id'],
+        ['--case', scenario, '--concurrency', 'invalid'],
+      ]) {
+        const result = spawnSync(process.execPath, [script, ...args], {
+          cwd,
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 15_000,
+          env: { ...process.env, EVAL_LLM_BASE_URL: 'http://127.0.0.1:1/v1', EVAL_LLM_API_KEY: 'offline', EVAL_LLM_MODEL: 'offline' },
+        });
+        expect(result.status, JSON.stringify(args)).toBe(1);
+        expect(result.stdout).not.toContain('SUMMARY');
+        expect(existsSync(join(cwd, '.e2e'))).toBe(false);
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test('历史指令按环境隔离，只有显式调用 skill 后模型才能读到正文', async () => {
     const dir = join(root, 'tests/agent-eval');
     const requests: string[] = [];
@@ -222,8 +295,8 @@ test.describe('离线评测命令', { platforms: ['node'], tags: ['standards', '
       });
       request.on('end', () => {
         requests.push(body);
-        const invoke = requests.length === 1 && requestSkill;
-        const call = { id: 'read', type: 'function', function: { name: 'skill', arguments: JSON.stringify({ name: 'ego-browser' }) } };
+        const invoke = requests.length === 1 && requestedName;
+        const call = { id: 'read', type: 'function', function: { name: 'skill', arguments: JSON.stringify({ name: requestedName }) } };
         const message = invoke ? { role: 'assistant', content: null, tool_calls: [call] } : { role: 'assistant', content: 'done' };
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(
@@ -238,25 +311,28 @@ test.describe('离线评测命令', { platforms: ['node'], tags: ['standards', '
         );
       });
     });
-    let requestSkill = false;
+    let requestedName = '';
     const cwd = mkdtempSync(join(tmpdir(), 'reach-agent-context-'));
     try {
       server.listen(0, '127.0.0.1');
       await once(server, 'listening');
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('本地评测端口不可用');
-      for (const [environment, profile, agent, skillId] of [
+      for (const [environment, profile, agent, skillId, caseId, name] of [
         ['codex', 'baseline', null, null],
         ['dsh', 'baseline', null, null],
         ['codex', 'baseline-codex-agents', 'codex-baseline', null],
+        ['codex', 'baseline-codex-agents', 'codex-baseline', null, 'codex-ego-newtab-recovery'],
         ['codex', 'baseline-codex-ego-skill', 'codex-baseline', 'ego-browser'],
+        ['codex', 'baseline-codex-ego-skill', 'codex-baseline', 'ego-browser', undefined, ''],
+        ['codex', 'baseline-codex-ego-skill', 'codex-baseline', 'ego-browser', undefined, 'missing-skill'],
         ['dsh', 'baseline-dsh-agents', 'dsh-workspace', null],
         ['codex', 'improved-v1', 'codex-baseline-v1', 'ego-browser-v1'],
         ['dsh', 'improved-v1', 'dsh-workspace-v1', 'ego-browser-v1'],
       ] as const) {
         requests.length = 0;
-        requestSkill = skillId !== null;
-        const scenario = environment === 'codex' ? 'codex-firecrawl-objective-param' : 'dsh-claim-citation';
+        requestedName = name ?? (skillId ? 'ego-browser' : '');
+        const scenario = caseId ?? (environment === 'codex' ? 'codex-firecrawl-objective-param' : 'dsh-claim-citation');
         const args = [
           join(dir, 'cli.ts'),
           '--case',
@@ -282,13 +358,22 @@ test.describe('离线评测命令', { platforms: ['node'], tags: ['standards', '
           },
         });
         const report = JSON.parse(readFileSync(join(cwd, scenario + '-' + profile + '.json'), 'utf8'));
+        expect(report.profileId).toBe(profile);
         expect(report.results, profile).toMatchObject([
-          { id: scenario, environment, answer: 'done', toolsCalled: skillId ? ['skill'] : [] },
+          { id: scenario, environment, answer: 'done', toolsCalled: requestedName ? ['skill'] : [] },
         ]);
-        expect(requests, profile).toHaveLength(skillId ? 2 : 1);
+        expect(requests, profile).toHaveLength(requestedName ? 2 : 1);
         const first = JSON.parse(requests[0]);
         const system = first.messages.find((message: { role: string }) => message.role === 'system')?.content;
         expect(typeof system).toBe('string');
+        expect(report.results[0].context).toEqual({
+          profileId: profile,
+          promptBytes: Buffer.byteLength(system),
+          promptHash: createHash('sha256').update(system).digest('hex'),
+          workspaceBytes: agent ? readFileSync(join(dir, 'agents', agent + '.md')).length : 0,
+          availableSkills: skillId ? [skillId] : [],
+          openedSkills: requestedName === 'ego-browser' ? [skillId] : [],
+        });
         if (agent) {
           expect(system).toContain(readFileSync(join(dir, 'agents', agent + '.md'), 'utf8'));
           const other = environment === 'codex' ? 'dsh-workspace' : 'codex-baseline';
@@ -297,17 +382,26 @@ test.describe('离线评测命令', { platforms: ['node'], tags: ['standards', '
           expect(system).not.toContain('# Workspace instructions');
         }
         const tools = first.tools.map((tool: { function: { name: string } }) => tool.function.name);
-        expect(tools.includes('skill')).toBe(requestSkill);
+        expect(tools.includes('skill')).toBe(skillId !== null);
+        if (profile === 'improved-v1') {
+          const overrides = JSON.parse(readFileSync(join(dir, 'profiles', profile + '.json'), 'utf8'));
+          const search = first.tools[tools.indexOf('web_search')].function;
+          expect(search.description).toBe(overrides.toolDescriptionOverrides.web_search);
+          expect(search.parameters.properties.queries.description).toBe(overrides.toolParamDescriptionOverrides.web_search.queries);
+          expect(first.tools[tools.indexOf('web_fetch')].function.description).toBe(overrides.toolDescriptionOverrides.web_fetch);
+        }
         if (skillId) {
           const skill = JSON.parse(readFileSync(join(dir, 'skills', skillId + '.json'), 'utf8'));
           expect(skill.id).toBe(skillId);
           expect(system).toContain(skill.description);
           expect(system).not.toContain(skill.content);
+          if (!requestedName) continue;
           const followUp = JSON.parse(requests[1]);
           const result = followUp.messages.find(
             (message: { role: string; tool_call_id?: string }) => message.role === 'tool' && message.tool_call_id === 'read',
           );
-          expect(result.content).toContain(skill.content);
+          if (requestedName === 'ego-browser') expect(result.content).toContain(skill.content);
+          else expect(result.content).not.toContain(skill.content);
         }
       }
     } finally {

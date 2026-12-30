@@ -50,7 +50,7 @@ export function revision(repo: string, pr: number, base: string, head: string) {
   const mergeBase = assertSha(gitText('merge-base', '--all', base, head).trim(), 'merge base');
   const paths = pathsBetween(mergeBase, head);
   const plan = classifyPullPaths(paths, base, head);
-  const roles = ['regression'];
+  const roles: ReviewRole[] = ['regression'];
   if (plan.e2e !== 'logic') roles.push('acceptance');
   if (plan.redLinePaths.length) roles.push('security');
   const digest = createHash('sha256').update(diffText(mergeBase, head)).digest('hex');
@@ -58,13 +58,50 @@ export function revision(repo: string, pr: number, base: string, head: string) {
 }
 
 export type Revision = ReturnType<typeof revision>;
+const reviews = {
+  regression: '沿调用方对比相同输入在两版的表现，核实新增回归、现有防护、测试和反例，判断修复是否扩大影响。',
+  acceptance: '从用户承诺独立推导预期，核对公开入口、副作用、重试、恢复和验收盲区。不能假定 CI 成功。',
+  security: '核对可达主体、权限变化和剩余防护，检查凭据、计费、出网、持久化、启动、发布和门禁。',
+};
+type ReviewRole = keyof typeof reviews;
+const statuses = ['PASS', 'INCOMPLETE', 'BLOCKED', 'STALE'] as const;
 export interface Assessment {
-  role: string;
-  status: 'PASS' | 'INCOMPLETE' | 'BLOCKED' | 'STALE';
+  role: ReviewRole;
+  status: (typeof statuses)[number];
   evidence: string[];
   missing: string[];
   findings: string[];
   unread: string[];
+}
+
+export function reviewInstruction(role: ReviewRole) {
+  const shape: Assessment = { role, status: 'PASS', evidence: [], missing: [], findings: [], unread: [] };
+  return [
+    reviews[role],
+    '返回 JSON ' + JSON.stringify(shape) + '，各数组仅含非空字符串。',
+    'evidence 逐文件列出「相对路径:行号 具体证据」。每条只写一个实际改动行，行号后加空格。纯删除引用原版删除行号。',
+    '仅报告有触发输入、位置和影响的实质缺陷。发现问题填 findings 并用 BLOCKED，缺证、未读、截断、超出范围或风险未排除用 INCOMPLETE，版本过时用 STALE。全部覆盖且无问题才能用 PASS。',
+  ].join('\n');
+}
+
+export function parseAssessment(value: unknown, role: ReviewRole): Assessment {
+  if (!value || typeof value !== 'object' || !('role' in value) || value.role !== role) throw new Error('Unexpected review role');
+  const status = statuses.find((item) => 'status' in value && value.status === item);
+  if (!status) throw new Error('Invalid review status');
+  const fields = value;
+  function strings(field: keyof Omit<Assessment, 'role' | 'status'>): string[] {
+    const items: unknown = Reflect.get(fields, field);
+    if (!Array.isArray(items) || !items.every((item) => typeof item === 'string' && item.trim())) throw new Error('Invalid ' + field);
+    return items;
+  }
+  return {
+    role,
+    status,
+    evidence: strings('evidence'),
+    missing: strings('missing'),
+    findings: strings('findings'),
+    unread: strings('unread'),
+  };
 }
 export interface Verdict {
   revision: Revision;

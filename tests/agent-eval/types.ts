@@ -30,6 +30,7 @@ export interface SimToolSpec {
 }
 
 export type GraderSpec =
+  | { readonly id: string; readonly weight?: number; readonly kind: 'requestTargets'; readonly urls: readonly string[] }
   | {
       readonly id: string;
       readonly weight?: number;
@@ -115,6 +116,7 @@ export interface EvalCase {
 
 export interface ToolCallRecord {
   readonly toolName: string;
+  readonly skillId?: string;
   readonly input: Record<string, unknown>;
   readonly outputText: string;
   readonly sourceUrls?: readonly string[];
@@ -169,6 +171,14 @@ export interface ModelUsage {
 }
 
 export interface CaseResult {
+  readonly context?: {
+    readonly profileId: string;
+    readonly promptBytes: number;
+    readonly promptHash: string;
+    readonly workspaceBytes: number;
+    readonly availableSkills: readonly string[];
+    readonly openedSkills: readonly string[];
+  };
   readonly readingEvidence?: readonly { call: number; added: string[]; repeated: string[] }[];
   readonly readingSummary?: ReadingSummary;
   readonly modelUsage?: ModelUsage;

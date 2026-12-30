@@ -12,7 +12,8 @@ const DOC_FILES = [
   '.github/SECURITY.md',
   '.github/THIRD_PARTY_NOTICES.md',
   '.github/PULL_REQUEST_TEMPLATE.md',
-  'AGENTS.md',
+  'tests/agent-eval/README.md',
+  ...globSync('AGENTS*.md', { cwd: root }),
   ...globSync('docs/**/*.md', { cwd: root }),
 ];
 
