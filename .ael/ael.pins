@@ -106,8 +106,8 @@
         "scripts/tla/verification-lease.tla.ts": {
           "content_hash": "3b9867eb115df8d8d0f683cc00d20fe8b34d343ea3556e2eca7c9418181acf4e"
         },
-        "tests/compatibility-matrix.e2e.ts": {
-          "content_hash": "30995a96c2a51fa4c0973954c2ac43cf55f82642e50b371b94fcf7a96e3ab829"
+        "tests/compatibility-ci.e2e.ts": {
+          "content_hash": "153df114718f0bcd5618b5ab0cb4a61110e3b3898f9f20ba24b735d659db87ba"
         },
         "tests/e2e-cancellation.e2e.ts": {
           "content_hash": "087216ce1aed5d60ccf702dfb3ab9cf75318035957527a19a982b4b40442d63e"
