@@ -234,7 +234,7 @@ export async function processStartedAt(pid: unknown): Promise<string | undefined
       ]
     : ['-p', String(pid), '-o', 'lstart='];
   const env = windows ? systemEnv(POWERSHELL_ENV_KEYS) : { ...systemEnv(), LC_ALL: 'C', LANG: 'C', TZ: 'UTC' };
-  const result = await runCapture(command, args, { cwd: process.cwd(), env, timeoutMs: windows ? 15_000 : 5_000 });
+  const result = await runCapture(command, args, { cwd: process.cwd(), env, timeoutMs: windows ? 30_000 : 5_000 });
   if (windows && result.timedOut) throw new Error('Windows 进程身份查询超时');
   if (windows && result.code === 0 && result.out.trim() === '') return undefined;
   if (!windows) {
