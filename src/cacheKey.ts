@@ -77,6 +77,16 @@ export function isPublicSearchRequest(request: unknown): boolean {
   return true;
 }
 
+function decodeNestedKey(key: string): string {
+  if (!key.includes('%')) return key;
+  try {
+    return decodeURIComponent(key);
+  } catch (error) {
+    if (error instanceof URIError) return key;
+    throw error;
+  }
+}
+
 export function isPublicFetchRequest(request: unknown): boolean {
   try {
     if (!isRecord(request) || typeof request.url !== 'string') return false;
@@ -96,7 +106,7 @@ export function isPublicFetchRequest(request: unknown): boolean {
     if (pathname.includes('%') || pathname.includes('\\') || hasControlText(pathname)) return false;
     if (SENSITIVE_FETCH_PATH.test(pathname)) return false;
     for (const [key, value] of parsed.searchParams) {
-      const decodedKey = decodeURIComponent(key);
+      const decodedKey = decodeNestedKey(key);
       if (isSensitiveQueryKey(decodedKey) || /^(?:client[-_]?secret|sessionid)$/iu.test(decodedKey)) return false;
       if (SENSITIVE_QUERY_VALUE.test(value)) return false;
       try {
