@@ -80,15 +80,26 @@ function redactLocalPaths(text: string) {
     .replace(/(?:\/tmp\/|\/home\/|\/Users\/|\/var\/folders\/)[^\s"<>]+/gu, '<local-path>');
 }
 
-export async function dismissDialogs(screen: Screen) {
-  const ptc = process.env.DSH_E2E_PRESET === 'ptc';
+export function agentPreset(): 'standard' | 'ptc' {
+  const preset = process.env.DSH_E2E_PRESET ?? 'standard';
+  if (preset !== 'standard' && preset !== 'ptc') throw new Error('Unexpected agent preset');
+  return preset;
+}
+
+export function composerInput(screen: Screen) {
+  return screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u });
+}
+
+export async function dismissDialogs(screen: Screen, attempts = 150) {
+  if (!Number.isSafeInteger(attempts) || attempts < 2) throw new Error('Expected at least two readiness checks');
+  const ptc = agentPreset() === 'ptc';
   const control = ptc
-    ? screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u })
+    ? composerInput(screen)
     : screen.getByRole('button', {
         name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
       });
   let quiet = 0;
-  for (let attempt = 0; attempt < 150; attempt += 1) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     const preview = screen.getByRole('dialog', { name: /^(预览版说明|Preview notes|Preview Notice)$/u });
     if (await preview.isVisible()) {
       const next = preview.getByRole('button', { name: /^(继续|Continue)$/u });

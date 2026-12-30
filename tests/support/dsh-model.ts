@@ -1,7 +1,7 @@
 import { expect } from 'e2e';
 import type { Screen } from 'e2e';
 import type { WebApp } from '@e2e-dev/web';
-import { openDsh } from './dsh.ts';
+import { composerInput, openDsh } from './dsh.ts';
 import { startMockModel } from './mock-model.ts';
 import type { DshSession } from './dsh.ts';
 import type { MockModel } from './mock-model.ts';
@@ -51,8 +51,8 @@ export async function runDshToolTask(options: { app: WebApp; dsh: DshSession; sc
     .getByRole('button', { name: /^(新建会话|New session)$/u })
     .first()
     .click();
-  await screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u }).waitFor();
-  const input = screen.getByRole('textbox', { name: /描述你想要构建的内容|Describe what you want/u });
+  const input = composerInput(screen);
+  await input.waitFor();
   await input.fill(task);
   const send = screen.getByRole('button', { name: /^(发送消息|Send message)$/u });
   await expect(send).toBeEnabled();

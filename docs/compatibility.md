@@ -41,6 +41,19 @@
 
 后续提交的结果以 [Windows 兼容性工作流](../.github/workflows/compatibility.yml) 的对应运行为准。
 
+### 会话就绪检查
+
+隔离宿主的 [预设配置](../tests/support/e2e-host.patch.yml) 读取 `DSH_E2E_PRESET`。未设置时使用 `standard`。显式值只接受 `standard` 和 `ptc`。前者启用旧版模式，后者通过 `run_code` 调用工具。
+
+打开会话时，`openDsh` 先等待插件入口，再关闭引导弹窗。标准模式检查模式按钮。PTC 检查会话输入框，中文和英文界面分别匹配「描述你想要构建的内容」和「Describe what you want」。输入框在点击「新建会话」前就应可见。新建会话后仍要重新等待输入框才能发送任务。
+
+就绪标识须连续两次可见。默认最多检查 150 次。若仍未就绪，设置页和工具调用测试应在打开宿主时失败，避免继续点击或发送任务。[浏览器回归](../tests/web-preset.e2e.ts) 还会在隔离页面隐藏控件，核对等待失败的原因，再恢复页面并重新检查。
+
+2026-12-30 使用同一份 Windows 工作流对比了两个提交。两次都在 `0.4.0-rc.2` 和 `0.4.1-alpha.1` 上分别通过 7 项标准模式和 4 项 PTC 验收，共 22 项。以下记录早于新增的隐藏控件场景。
+
+- 已合并基线 [PR #156](https://github.com/qikairo7/dsh-reach/pull/156) 的提交 [`9596c0f`](https://github.com/qikairo7/dsh-reach/commit/9596c0f0756e75a377b301f72aaade64ca2b1954) 在 [双版本验收](https://github.com/qikairo7/dsh-reach/actions/runs/52725189710) 中用时 835 秒。
+- [PR #148](https://github.com/qikairo7/dsh-reach/pull/148) 的候选提交 `fc40a3b` 在 [同一工作流的验收作业](https://github.com/qikairo7/dsh-reach/actions/runs/52727841352/job/163189539051) 中通过两种预设，工作流用时 304 秒。
+
 ## 会话工具调用
 
 DSH Web 在 `0.4.0-rc.2` 默认使用 `standard`，模型可以直接调用 `web_search` 和 `web_fetch`。`0.4.1-alpha.1` 默认使用 `ptc`，模型通过 `run_code` 调用同名工具。后一种模式在轨迹中把网页请求显示为子工具。升级后看到 `run_code` 时，展开子工具即可核对来源、正文或拒绝原因。
