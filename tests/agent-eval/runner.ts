@@ -113,9 +113,33 @@ export function normalizeSeedMessages(raw: readonly Record<string, unknown>[] | 
 }
 
 const moduleFailure = 78;
+const moduleMessage = 'Cannot load evaluation dependencies';
+const modules = ['ai', 'graders.ts', 'runtime.ts', '@ai-sdk/openai-compatible'] as const;
+const reasons = { missing: 'missing module', syntax: 'invalid syntax', other: 'initialization failed' } as const;
+class DependencyFailure extends Error {}
 
-async function loadEvaluator() {
-  return Promise.all([import('ai'), import('./graders.ts'), import('./runtime.ts'), import('@ai-sdk/openai-compatible')]);
+function describeFailure(name: (typeof modules)[number], reason: (typeof reasons)[keyof typeof reasons]) {
+  return `${moduleMessage} (${name}, ${reason})`;
+}
+
+function dependency<T>(name: (typeof modules)[number], pending: Promise<T>) {
+  return pending.catch((error: unknown) => {
+    const missing =
+      error instanceof Error && 'code' in error && (error.code === 'ERR_MODULE_NOT_FOUND' || error.code === 'MODULE_NOT_FOUND');
+    const reason = missing ? reasons.missing : error instanceof SyntaxError ? reasons.syntax : reasons.other;
+    throw new DependencyFailure(describeFailure(name, reason));
+  });
+}
+
+function dependencyMessage(stderr: string) {
+  const lines = new Set(stderr.split(/\r?\n/u));
+  for (const name of modules) {
+    for (const reason of Object.values(reasons)) {
+      const message = describeFailure(name, reason);
+      if (lines.has(message)) return message;
+    }
+  }
+  return moduleMessage;
 }
 
 export async function runSingleCase(
@@ -123,7 +147,11 @@ export async function runSingleCase(
   scenario: EvalCase,
   profile: EvalProfile,
 ): Promise<CaseResult> {
-  const [{ generateText, stepCountIs }, { evaluateGraders, summarizeCase }, { createEvalRuntime }] = await loadEvaluator();
+  const [{ generateText, stepCountIs }, { evaluateGraders, summarizeCase }, { createEvalRuntime }] = await Promise.all([
+    dependency('ai', import('ai')),
+    dependency('graders.ts', import('./graders.ts')),
+    dependency('runtime.ts', import('./runtime.ts')),
+  ]);
   const startedAt = Date.now();
   const usageCalls: ModelCallUsage[] = [];
   let pending: ModelCallUsage['kind'] | undefined;
@@ -322,10 +350,14 @@ function runChildCase(req: ChildRequest): Promise<CaseResult> {
     const killTimer = setTimeout(() => {
       child.kill();
     }, 240_000);
-    child.on('close', (code) => {
+    child.once('error', () => {
+      clearTimeout(killTimer);
+      reject(new Error('Cannot start or control evaluation worker'));
+    });
+    child.once('close', (code) => {
       clearTimeout(killTimer);
       if (code === moduleFailure) {
-        reject(new Error('Cannot load evaluation dependencies'));
+        reject(new Error(dependencyMessage(err)));
         return;
       }
       const line = out.split(/\r?\n/u).findLast((l) => l.startsWith('EVAL_RESULT:'));
@@ -358,7 +390,7 @@ export async function childMain(): Promise<void> {
   if (!scenario) throw new Error(`Unknown case ${req.caseId}`);
   const overrideProfile = req.profilePath === '__CASE_DEFAULT__' ? null : loadProfile(req.profilePath);
   const baseProfile = loadProfile(resolve(CASES_DIR, '..', 'profiles', scenario.profile + '.json'));
-  const [, , , { createOpenAICompatible }] = await loadEvaluator().catch(() => process.exit(moduleFailure));
+  const { createOpenAICompatible } = await dependency('@ai-sdk/openai-compatible', import('@ai-sdk/openai-compatible'));
   const provider = createOpenAICompatible({ name: 'eval-endpoint', baseURL: req.baseURL, apiKey: req.apiKey });
   if (overrideProfile === null) {
     const result = await runSingleCase(provider.chatModel(req.model), scenario, baseProfile);
@@ -393,4 +425,8 @@ export async function childMain(): Promise<void> {
   process.exit(0);
 }
 
-if (process.env.EVAL_CHILD_REQUEST) void childMain();
+if (process.env.EVAL_CHILD_REQUEST)
+  void childMain().catch((error: unknown) => {
+    if (!(error instanceof DependencyFailure)) throw error;
+    process.stderr.write(error.message + '\n', () => process.exit(moduleFailure));
+  });
