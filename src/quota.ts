@@ -381,6 +381,7 @@ export async function fetchProviderQuota(
     now?: () => number;
     cacheTtlMs?: number;
     slot?: unknown;
+    apiKey?: string;
   },
 ) {
   if (!isQuotaProviderId(providerId)) {
@@ -448,7 +449,7 @@ export async function fetchProviderQuota(
   if (credentialRequired && configuredBaseURL !== officialSlotBaseURL(providerId)) {
     return { ok: false, providerId, status: 'rejected', reason: 'Official endpoint required.' };
   }
-  const credential = credentialRequired ? (await deps.resolveKey(config?.apiKeyEnv))?.trim() : undefined;
+  const credential = credentialRequired ? (deps.apiKey ?? (await deps.resolveKey(config?.apiKeyEnv)))?.trim() : undefined;
   if (credentialRequired && !credential) {
     throw requestError('Provider API key is not configured', 'WEB_PROVIDER_UNAVAILABLE');
   }

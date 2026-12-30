@@ -175,6 +175,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ steps.plan.outputs.head }}
+          PR_NUMBER: ${{ steps.plan.outputs.pr }}
           RECOVER_RUN: ${{ inputs.recover_run }}
         run: node scripts/pr-review/run-evidence.ts
       - id: engine

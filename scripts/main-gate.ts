@@ -7,6 +7,7 @@ import { verifyRunSources } from './pr-review/check-runs.ts';
 import { classifyPullPaths } from './green-zone.ts';
 
 const workflows = ['check.yml', 'e2e-agent.yml', 'wiki.yml'];
+const postMergeWorkflows = [...workflows, 'compatibility.yml'];
 
 interface Run {
   path: string;
@@ -19,9 +20,9 @@ interface Run {
   conclusion: string | null;
 }
 
-function assess(sha: string, runs: Run[]) {
+function assess(sha: string, runs: Run[], requiredWorkflows: readonly string[] = workflows) {
   const missing: string[] = [];
-  const evidence = workflows.map((workflow) => {
+  const evidence = requiredWorkflows.map((workflow) => {
     const run = runs
       .filter(
         (row) =>
@@ -56,11 +57,18 @@ function git(...args: string[]) {
 }
 
 function inspect(repo: string, sha: string) {
-  return assess(
-    sha,
-    workflows.flatMap(
-      (name) => JSON.parse(gh('api', `repos/${repo}/actions/workflows/${name}/runs?branch=main&head_sha=${sha}&per_page=50`)).workflow_runs,
-    ),
+  return assess(sha, postMergeRuns(repo, sha), postMergeWorkflows);
+}
+
+function postMergeRuns(repo: string, sha: string): Run[] {
+  return postMergeWorkflows.flatMap(
+    (name) => JSON.parse(gh('api', `repos/${repo}/actions/workflows/${name}/runs?branch=main&head_sha=${sha}&per_page=50`)).workflow_runs,
+  );
+}
+
+function mergeRuns(repo: string, sha: string): Run[] {
+  return workflows.flatMap(
+    (name) => JSON.parse(gh('api', `repos/${repo}/actions/workflows/${name}/runs?branch=main&head_sha=${sha}&per_page=50`)).workflow_runs,
   );
 }
 
@@ -116,12 +124,13 @@ ${patch ? '提供逆向补丁供审阅。先在父提交与本次提交复现同
 
 const [mode, sha, input, verification] = process.argv.slice(2);
 if (!/^[a-f0-9]{40}$/u.test(sha)) throw new Error('Expected exact commit');
-if (mode === 'assess') {
-  console.log(JSON.stringify(assess(sha, JSON.parse(readFileSync(0, 'utf8')))));
+if (mode === 'assess' || mode === 'assess-post-merge') {
+  const required = mode === 'assess-post-merge' ? postMergeWorkflows : workflows;
+  console.log(JSON.stringify(assess(sha, JSON.parse(readFileSync(0, 'utf8')), required)));
 } else {
   const repo = process.env.GITHUB_REPOSITORY;
   if (!repo || !/^[-\w.]+\/[-\w.]+$/u.test(repo) || !['guard', 'sweep', 'dispatch'].includes(mode)) throw new Error('Invalid gate request');
-  const report = inspect(repo, sha);
+  const report = mode === 'guard' ? assess(sha, mergeRuns(repo, sha)) : inspect(repo, sha);
   console.log(JSON.stringify(report));
   if (mode === 'guard') {
     const plan = JSON.parse(readFileSync(input, 'utf8'));

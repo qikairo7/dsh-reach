@@ -25,7 +25,7 @@ function pathsBetween(base: string, head: string) {
   return paths.sort();
 }
 
-export function diffText(base: string, head: string) {
+export function diffText(base: string, head: string, paths: readonly string[] = []) {
   return gitText(
     'diff',
     '--no-ext-diff',
@@ -39,6 +39,7 @@ export function diffText(base: string, head: string) {
     '--dst-prefix=b/',
     base,
     head,
+    ...(paths.length ? ['--', ...paths] : []),
   );
 }
 
@@ -124,19 +125,47 @@ export function callerEvidence(current: Revision, from: string) {
       if (typeof error !== 'object' || !error || !('status' in error) || error.status !== 1) throw error;
       lines = '';
     }
-    return { sha, readOnlyScope: ['src', 'tests'], references: lines };
+    const blocks = lines.split(/\r?\n--\r?\n/u).filter(Boolean);
+    const references: string[] = [];
+    for (const block of blocks) {
+      const rows = block
+        .split(/\r?\n/u)
+        .filter((line) => line.startsWith(sha + ':'))
+        .map((line) => line.slice(sha.length + 1));
+      const matches = rows.map((line, index) => ({ line, index })).filter(({ line }) => /^[^:]+:\d+:/u.test(line));
+      if (!matches.length) continue;
+      if (
+        matches.every(({ line }) => {
+          const content = /^[^:]+:\d+:(.*)$/u.exec(line)?.[1]?.trim() ?? '';
+          return content.startsWith('import ');
+        })
+      ) {
+        for (const { index } of matches) {
+          const end = rows.findIndex((line, candidate) => candidate > index && /^[^:]+:\d+:/u.test(line));
+          references.push(...rows.slice(index, end < 0 ? rows.length : Math.min(rows.length, end + 4)));
+        }
+        continue;
+      }
+      for (const { index } of matches) references.push(...rows.slice(Math.max(0, index - 1), index + 2));
+    }
+    const unique = [...new Set(references)].join('\n');
+    return { sha, readOnlyScope: ['src', 'tests'], references: unique };
   });
 }
 
-export function locations(expected: Revision) {
-  return expected.paths.map((path) => {
-    const patch = gitText('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', expected.mergeBase, expected.head, '--', path);
-    const spans = Array.from(patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gmu), ([, a, b, c, d]) => {
+export function locationsBetween(base: string, head: string, paths: readonly string[]) {
+  return paths.map((path) => {
+    const patch = gitText('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', base, head, '--', path);
+    const spans: [number, number][] = Array.from(patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gmu), ([, a, b, c, d]) => {
       const size = Number(d ?? 1);
       return size ? [Number(c), size] : [Number(a), Number(b ?? 1)];
     });
     return { path, spans };
   });
+}
+
+export function locations(expected: Revision) {
+  return locationsBetween(expected.mergeBase, expected.head, expected.paths);
 }
 
 function complete(report: Assessment, role: string, paths: ReturnType<typeof locations>) {
@@ -148,12 +177,15 @@ function complete(report: Assessment, role: string, paths: ReturnType<typeof loc
     report.evidence.length > 0 &&
     report.evidence.every((item) => typeof item === 'string' && item.trim().length > 0) &&
     paths.every(({ path, spans }) =>
-      report.evidence.some((item) => {
-        if (!item.startsWith(path + ':')) return false;
-        const match = /^([1-9][0-9]*)\s+\S/u.exec(item.slice(path.length + 1));
-        const line = Number(match?.[1]);
-        return spans.some(([start, size]) => line >= start && line < start + size);
-      }),
+      spans.every((span) =>
+        report.evidence.some((item) => {
+          if (!item.startsWith(path + ':')) return false;
+          const match = /^([1-9][0-9]*)\s+\S/u.exec(item.slice(path.length + 1));
+          const line = Number(match?.[1]);
+          const [start, size] = span;
+          return line >= start && line < start + size;
+        }),
+      ),
     )
   );
 }
@@ -209,7 +241,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const [mode, repo, pr, base, head] = process.argv.slice(2);
   const expected = revision(repo, Number(pr), base, head);
   if (mode === 'request') console.log(JSON.stringify(expected));
-  else if (mode === 'verify') {
+  else if (mode === 'context') {
+    console.log(
+      JSON.stringify({
+        rev: expected,
+        diff: diffText(expected.mergeBase, expected.head),
+        context: callerEvidence(expected, expected.mergeBase),
+        lines: locations(expected),
+      }),
+    );
+  } else if (mode === 'verify') {
     const verdict = verifyReceipt(readFileSync(0, 'utf8').trim(), process.env.REVIEW_PUBLIC_KEY ?? '', expected);
     console.log(JSON.stringify(verdict));
   } else throw new Error('Expected request or verify');

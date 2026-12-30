@@ -379,12 +379,14 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
                     continue;
                   }
                   const observed = zhihuQuota ? undefined : nextUsageObservation();
+                  const capturedKey = CREDENTIAL_QUOTA_PROVIDERS.has(providerId) ? credential : undefined;
                   const reading = await fetchProviderQuota(providerId, {
                     settings,
                     resolveKey,
                     providers,
                     now,
                     signal: controller.signal,
+                    apiKey: capturedKey,
                   });
                   if (observed !== undefined) cacheReading(cacheId, cacheVersion, observed, reading);
                   values[providerId] = reading;

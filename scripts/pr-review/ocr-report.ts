@@ -6,14 +6,14 @@ import { required } from './cloud-identity.ts';
 import { inspect } from './cloud-model.ts';
 import { revision, diffText, callerEvidence, type Revision } from './independent.ts';
 
-export function reviewTarget() {
+export function reviewTarget(includeContext = true) {
   const rev = revision(required('GITHUB_REPOSITORY'), Number(required('PR_NUMBER')), required('GITHUB_SHA'), required('HEAD_SHA'));
   const denied = /(?:^|\/)(?:\.env(?:\.|$)|secrets?\.|credentials\.json|session\.json)|\.(?:pem|key|pfx|log)$/iu;
   if (rev.mergeBase !== rev.base || rev.paths.some((path) => denied.test(path)))
     throw new Error('Only current, public text changes are eligible');
   const diff = diffText(rev.mergeBase, rev.head);
-  const context = callerEvidence(rev, rev.mergeBase);
-  inspect(JSON.stringify({ rev, diff, context }));
+  const context = includeContext ? callerEvidence(rev, rev.mergeBase) : [];
+  inspect(JSON.stringify({ rev, diff, ...(includeContext ? { context } : {}) }));
   return { rev, diff, context };
 }
 
@@ -60,7 +60,7 @@ export function officialReview(rev: Revision, usage: (input: unknown, output: un
 }
 
 if (import.meta.main) {
-  const { rev } = reviewTarget();
+  const { rev } = reviewTarget(false);
   if (process.argv[2] === 'prepare') {
     const prefix = mkdtempSync(join(required('RUNNER_TEMP'), 'ocr-npm-'));
     const bin = process.platform === 'win32' ? prefix : join(prefix, 'bin');

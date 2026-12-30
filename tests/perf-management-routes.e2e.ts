@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { test } from 'e2e';
 import { register, withNetwork, type HttpEndpointResult, type Provider, type Scenario } from './support/quota-host.ts';
@@ -78,7 +79,8 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
         init?.signal?.throwIfAborted();
         return Response.json(providerPayload(provider));
       };
-      const host = await register(state, () => 'fixture-management-concurrency');
+      const credential = 'fixture-management-concurrency-' + randomUUID();
+      const host = await register(state, () => credential);
       state.now += 120_000;
       const startedAt = performance.now();
       const pending = host.management({
@@ -127,7 +129,8 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
         if (aborted === 3) allAborted.resolve();
         throw signal.reason;
       };
-      const host = await register(state, () => 'fixture-management-disconnect', { onQuotaSettled: handled.resolve });
+      const credential = 'fixture-management-disconnect-' + randomUUID();
+      const host = await register(state, () => credential, { onQuotaSettled: handled.resolve });
       state.now += 120_000;
       const controller = new AbortController();
       const startedAt = performance.now();
@@ -188,7 +191,8 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
         }
         return Response.json({ available_balance: 12.5, currency: 'USD' });
       };
-      const host = await register(state, () => fakeKey);
+      const credential = fakeKey + '-' + randomUUID();
+      const host = await register(state, () => credential);
       state.now += 120_000;
       const response = await host.management({ providerIds: ['tavily', 'firecrawl', 'tinyfish'] });
       const body = parseManagement(response);
@@ -215,11 +219,20 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
   test('保留 3s 短缓存与知乎额度读取契约', async () => {
     await withNetwork(async (state) => {
       state.remaining = 90;
-      const host = await register(state, () => 'fixture-management-cache');
+      const credential = 'fixture-management-cache-' + randomUUID();
+      const originalNow = Date.now;
+      Date.now = () => state.now;
+      let host: Awaited<ReturnType<typeof register>> | undefined;
+      try {
+        host = await register(state, () => credential);
+      } finally {
+        Date.now = originalNow;
+      }
+      if (host === undefined) throw new Error('额度测试宿主未创建');
       state.now += 120_000;
       const first = parseManagement(await host.management({ providerIds: ['tavily', 'zhihu'] }));
-      assert.equal(countProbes(state, '/usage'), 1);
-      assert.equal(countProbes(state, '/api/v1/quota'), 1);
+      assert.equal(countProbes(state, '/usage'), 1, '首次查询应只读取一次 Tavily 额度');
+      assert.equal(countProbes(state, '/api/v1/quota'), 1, '首次查询应只读取一次知乎额度');
       assert.equal(first.providers?.tavily?.ok, true);
       assert.equal(first.providers?.tavily?.remaining, 90);
       assert.equal(first.providers?.zhihu?.ok, true);
@@ -229,12 +242,21 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
       assert.equal(second.providers?.tavily?.ok, true);
       assert.notEqual(second.providers?.tavily?.cached, true);
       assert.equal(second.providers?.zhihu?.ok, true);
-      assert.equal(countProbes(state, '/usage'), 1);
-      assert.equal(countProbes(state, '/api/v1/quota'), 1);
+      assert.equal(countProbes(state, '/usage'), 1, '1 秒内再次查询应命中 Tavily 路由短缓存');
+      assert.equal(countProbes(state, '/api/v1/quota'), 1, '知乎额度每次直接读取');
       state.now += 1;
       const third = parseManagement(await host.management({ providerIds: ['tavily'] }));
-      assert.equal(countProbes(state, '/usage'), 1);
       assert.partialDeepStrictEqual(third.providers?.tavily, { ok: true, remaining: 90, cached: true });
+      assert.equal(countProbes(state, '/usage'), 1, '跨过 3 秒窗口后进入底层额度缓存，不重复出网');
+      state.now += 3_000;
+      const fourth = parseManagement(await host.management({ providerIds: ['tavily'] }));
+      assert.partialDeepStrictEqual(fourth.providers?.tavily, { ok: true, remaining: 90, cached: true });
+      assert.equal(countProbes(state, '/usage'), 1);
+      state.now += 61_000;
+      const expired = parseManagement(await host.management({ providerIds: ['tavily'] }));
+      assert.equal(countProbes(state, '/usage'), 2, '底层缓存过期后应重新查询 Tavily');
+      assert.equal(expired.providers?.tavily?.remaining, 90);
+      assert.notEqual(expired.providers?.tavily?.cached, true);
     });
   });
 });
