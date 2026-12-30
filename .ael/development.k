@@ -14,6 +14,7 @@ impl.Bind(ref.invariant("local_verification_preserves_gates")) {
         impl.file("tests/developer-runtime.e2e.ts", purpose = "Uses the real runtime command to check exact Node selection, pnpm execution and failure diagnostics.")
         impl.file("tests/local-verification.e2e.ts", purpose = "Runs the public verification CLI against isolated script processes to check dependencies, failures, cancellation and drift.")
         impl.file("tests/workspace-state.e2e.ts", purpose = "Checks current input identity through the digest CLI, including ignored local configuration and nested source paths.")
+        impl.file("tests/workspace-nested-git.e2e.ts", purpose = "Checks that non-repository directories nested inside a parent Git repository hash their own inputs.")
         impl.file("scripts/tla/verification.tla.ts", purpose = "Explores bounded dependency scheduling and interruption with the production dispatch policy.")
         impl.file("scripts/check-verification-model.ts", purpose = "Requires counterexamples when dispatch limits, dependency checks, cancellation or lock ownership are removed.")
     ]

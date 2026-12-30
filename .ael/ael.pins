@@ -171,6 +171,9 @@
         "tests/local-verification.e2e.ts": {
           "content_hash": "8684327523092b2d56371f8102d55823ac25e77f8763a2d4a9f508910a9e5946"
         },
+        "tests/workspace-nested-git.e2e.ts": {
+          "content_hash": "059dca586633f732f869747066beacbda86813a95634e9f8ea49e3719e50bdc7"
+        },
         "tests/workspace-state.e2e.ts": {
           "content_hash": "841a95d73ab43870479c9ee8f026250ed70b0baaab69560fda3444edad0472fa"
         }

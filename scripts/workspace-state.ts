@@ -204,7 +204,7 @@ function collectEntries(
 export function workspaceDigest(cwd = process.cwd(), excludedOutputs: readonly string[] = []): string {
   let root: string;
   try {
-    root = realpathSync.native(
+    const topLevel = realpathSync.native(
       execFileSync('git', ['rev-parse', '--show-toplevel'], {
         cwd,
         encoding: 'utf8',
@@ -213,6 +213,14 @@ export function workspaceDigest(cwd = process.cwd(), excludedOutputs: readonly s
         stdio: ['ignore', 'pipe', 'ignore'],
       }).trim(),
     );
+    const canonical = realpathSync.native(cwd);
+    if (
+      (process.platform === 'win32' ? topLevel.toLowerCase() : topLevel) !==
+      (process.platform === 'win32' ? canonical.toLowerCase() : canonical)
+    ) {
+      return plainWorkspaceDigest(cwd, excludedOutputs);
+    }
+    root = topLevel;
   } catch {
     return plainWorkspaceDigest(cwd, excludedOutputs);
   }

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { e2eCli, packPluginOnce, runChild, runLogicOnlySet } from './e2e-cli.ts';
 import { coverageChildEnv, finalizeCoverage } from './e2e-coverage.ts';
@@ -261,7 +261,7 @@ try {
           '--reporter',
           'json',
           '--output',
-          runOutput,
+          relative(process.cwd(), runOutput) || '.e2e/run',
         ],
         {
           ...childEnv,
