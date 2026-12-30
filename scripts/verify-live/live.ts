@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { constants, copyFile, lstat, mkdir, mkdtemp, open, readFile, realpath, writeFile } from 'node:fs/promises';
+import { constants, copyFile, lstat, mkdir, mkdtemp, open, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, isAbsolute, join } from 'node:path';
 
 import { buildAndPack, stopHeldChild, waitForAddress } from './build.ts';
@@ -70,7 +70,7 @@ async function e2eInstallEnv(env: NodeJS.ProcessEnv, run: string, manifest: unkn
   if (npm_execpath !== source) return env;
   const prefix = await assertOwnedArtifactPath(join(run, 'installer-'));
   try {
-    if (!(await lstat(source)).isFile() || (await realpath(source)) !== source) return env;
+    if (!(await lstat(source)).isFile()) return env;
     const bin = await mkdtemp(prefix);
     await copyFile(source, join(bin, 'pnpm.exe'), constants.COPYFILE_EXCL);
     return { ...env, PATH: bin + delimiter + env.PATH };
