@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { expect, test } from 'e2e';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -95,8 +95,8 @@ function createFixture(root: string) {
   git('commit', '-qm', 'head');
   const head = git('rev-parse', 'HEAD');
   const reportPath = join(official, 'ocr-result.json');
-  const verify = () =>
-    spawnSync(process.execPath, [CLI, 'verify'], {
+  const run = (command: 'prepare' | 'verify') =>
+    spawnSync(process.execPath, [CLI, command], {
       cwd: repo,
       encoding: 'utf8',
       timeout: 30_000,
@@ -108,9 +108,11 @@ function createFixture(root: string) {
         HEAD_SHA: head,
         PR_NUMBER: '147',
         RUNNER_TEMP: root,
+        GITHUB_OUTPUT: join(root, 'outputs'),
+        GITHUB_PATH: join(root, 'paths'),
       },
     });
-  return { base, head, reportPath, verify };
+  return { base, head, reportPath, verify: () => run('verify'), prepare: () => run('prepare') };
 }
 
 function validReport(base: string, head: string): OcrReport {
@@ -145,6 +147,30 @@ function validReport(base: string, head: string): OcrReport {
 }
 
 test.describe('官方 OCR 报告校验', { platforms: ['node'], tags: ['smoke', 'green-zone'] }, () => {
+  test('审查准备为每次安装分配独立的 npm 目录，并将其命令目录交给下一步', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ocr-runtime-'));
+    try {
+      const fixture = createFixture(root);
+      for (let index = 0; index < 2; index++) {
+        const prepared = fixture.prepare();
+        expect(prepared.status, prepared.stderr).toBe(0);
+      }
+      const outputs = readFileSync(join(root, 'outputs'), 'utf8').trim().split(/\r?\n/u);
+      const prefixes = outputs.filter((line) => line.startsWith('prefix=')).map((line) => line.slice(7));
+      expect(prefixes).toHaveLength(2);
+      expect(prefixes[0]).not.toBe(prefixes[1]);
+      const paths = readFileSync(join(root, 'paths'), 'utf8').trim().split(/\r?\n/u);
+      expect(paths).toEqual(prefixes.map((prefix) => (process.platform === 'win32' ? prefix : join(prefix, 'bin'))));
+      for (const prefix of prefixes) {
+        expect(dirname(prefix)).toBe(root);
+        writeFileSync(join(prefix, 'installed'), 'ok', { flag: 'wx' });
+      }
+      expect(outputs.filter((line) => line === 'settings=' + JSON.stringify(CONFIG))).toHaveLength(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('接受完整成功报告与省略 budget_exceeded 的成功报告', () => {
     const root = mkdtempSync(join(tmpdir(), 'ocr-action-'));
     try {

@@ -1,6 +1,8 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import { inspect } from './cloud-model.ts';
 import { required, output } from './cloud-identity.ts';
 import { ghJson, runGh, assertSha } from './transport.ts';
 import { gitText } from './independent.ts';
@@ -152,6 +154,133 @@ export function linkedEvidence(base: string, head: string) {
   return ids.map((id) => compatibility(id, gitText('show', head + ':' + document), base));
 }
 
+const lockfile = '.ael/ael.pins';
+const tokenPattern = /(?:github_pat_|gh[pousr]_|sk-|AKIA|xox[baprs]-)[\w-]{12,}/gu;
+
+function bindings(sha: string) {
+  const pins: unknown = JSON.parse(gitText('show', sha + ':' + lockfile));
+  if (
+    !pins ||
+    typeof pins !== 'object' ||
+    !('entities' in pins) ||
+    !pins.entities ||
+    typeof pins.entities !== 'object' ||
+    Array.isArray(pins.entities)
+  )
+    throw new Error('Invalid pin document');
+  const rows = new Map<string, { path: string; hash: string }>();
+  for (const [id, entity] of Object.entries(pins.entities)) {
+    if (!entity || typeof entity !== 'object') throw new Error('Invalid pin entity');
+    if (!('verifier_files' in entity)) continue;
+    const files = entity.verifier_files;
+    if (!files || typeof files !== 'object' || Array.isArray(files)) throw new Error('Invalid verifier list');
+    for (const [path, entry] of Object.entries(files)) {
+      if (
+        !entry ||
+        typeof entry !== 'object' ||
+        !('content_hash' in entry) ||
+        typeof entry.content_hash !== 'string' ||
+        !/^[0-9a-f]{64}$/u.test(entry.content_hash)
+      )
+        throw new Error('Invalid verifier hash');
+      rows.set(JSON.stringify([id, path]), { path, hash: entry.content_hash });
+    }
+  }
+  return rows;
+}
+
+function verifierChanges(base: string, head: string) {
+  const prior = bindings(base);
+  const current = bindings(head);
+  const paths = new Map<string, { path: string; sha: string }>();
+  for (const [key, item] of current) {
+    if (prior.get(key)?.hash !== item.hash) paths.set(head + ':' + item.path, { path: item.path, sha: head });
+  }
+  for (const [key, item] of prior) {
+    if (!current.has(key)) paths.set(base + ':' + item.path, { path: item.path, sha: base });
+  }
+  if (paths.size > 20) throw new Error('Too many changed verifiers for automated review');
+  let bytes = 0;
+  return Array.from(paths.values(), ({ path, sha }) => {
+    if (
+      !/^(?:tests|scripts)\/(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)*\.ts$/u.test(path) ||
+      /(?:^|\/)(?:secrets?|credentials|session)\./iu.test(path)
+    )
+      throw new Error('Unsupported verifier path');
+    if (!gitText('ls-tree', sha, '--', path).startsWith('100644 blob ')) throw new Error('Expected regular verifier');
+    bytes += Number(gitText('cat-file', '-s', sha + ':' + path));
+    if (!Number.isSafeInteger(bytes) || bytes > 145000) throw new Error('Verifier evidence too large');
+    const raw = gitText('show', sha + ':' + path);
+    const source = raw.replace(tokenPattern, '[REDACTED]');
+    inspect(source);
+    return { path, sha, source, redacted: source !== raw };
+  });
+}
+
+async function currentRun(head: string, workflow: string, deadline: number) {
+  const list = api + 'actions/workflows/' + workflow + '/runs?event=pull_request&head_sha=' + head + '&per_page=1';
+  for (;;) {
+    const row = ghJson<{ workflow_runs: Run[] }>(list).workflow_runs[0];
+    if (!row || row.head_sha !== head || !Number.isSafeInteger(row.run_attempt) || row.run_attempt < 1)
+      throw new Error('Missing current workflow ' + workflow);
+    if (row.status === 'completed') {
+      const run = verifiedRun(row.id, '.github/workflows/' + workflow, ['pull_request'], 'success');
+      if (run.run_attempt !== row.run_attempt || run.head_sha !== head) throw new Error('Stale verification run');
+      return run;
+    }
+    if (!['queued', 'in_progress', 'waiting', 'pending', 'requested'].includes(row.status) || Date.now() >= deadline)
+      throw new Error('Incomplete verification run ' + workflow);
+    await delay(20_000);
+  }
+}
+
+async function verifierEvidence(base: string, head: string) {
+  if (!gitText('diff', '--no-ext-diff', '--no-textconv', '--name-only', base, head, '--', lockfile).trim()) return [];
+  gitText('merge-base', '--is-ancestor', base, head);
+  const deadline = Date.now() + 15 * 60_000;
+  const verifiers = verifierChanges(base, head);
+  const runs = [];
+  for (const [workflow, name, step] of [
+    ['e2e-agent.yml', 'agent-e2e', 'Full E2E verified'],
+    ['check.yml', 'check', 'Check AEL contracts'],
+  ] as const) {
+    const path = '.github/workflows/' + workflow;
+    if (gitText('rev-parse', base + ':' + path) !== gitText('rev-parse', head + ':' + path)) throw new Error('Changed evidence workflow');
+    const run = await currentRun(head, workflow, deadline);
+    const { job, log } = jobLog(run, name);
+    const passed = (label: string) => job.steps.some((s) => s.name === label && s.conclusion === 'success');
+    if (!job.labels.includes('windows-latest') || !passed(step)) throw new Error('Missing Windows verification step');
+    const proof = { id: run.id, attempt: run.run_attempt, job: job.id, workflow, head };
+    if (name === 'check') {
+      const lines = log.split(/\r?\n/u).filter((line) => line.startsWith('ael check:'));
+      if (
+        !passed('Vet AEL specification') ||
+        lines.length !== 1 ||
+        !/^ael check: \d+ entities \| \d+ active changes \| 0 errors, 0 warnings$/u.test(lines[0] ?? '')
+      )
+        throw new Error('Missing clean AEL evidence');
+      runs.push({ ...proof, contracts: lines[0], vet: true });
+    } else {
+      const lines = log.split(/\r?\n/u);
+      const counts = lines.filter((line) => line.startsWith('Merged E2E:'));
+      if (counts.length !== 1 || !/^Merged E2E: ([1-9]\d*) selected, \1 passed, 0 failed, 0 skipped in \d+ ms$/u.test(counts[0] ?? ''))
+        throw new Error('Missing full E2E result');
+      const titles = lines.flatMap((line) => {
+        const title = /^PASS .+ › (.{1,180}) \(\d+ ms\)$/u.exec(line)?.[1];
+        return title && verifiers.some((v) => v.sha === head && v.source.includes(title)) ? [title] : [];
+      });
+      runs.push({ ...proof, summary: counts[0], matchedTestTitles: titles });
+    }
+  }
+  for (const proof of runs) {
+    const latest = verifiedRun(proof.id, '.github/workflows/' + proof.workflow, ['pull_request'], 'success');
+    if (latest.head_sha !== head || latest.run_attempt !== proof.attempt) throw new Error('Superseded verifier evidence');
+  }
+  const result = { kind: 'verifier-change', head, verifiers, runs };
+  inspect(JSON.stringify(result));
+  return [result];
+}
+
 function recover(id: number, base: string, attempt?: number) {
   const run = verifiedRun(id, '.github/workflows/cloud-review.yml', ['workflow_dispatch', 'workflow_run'], 'failure', attempt);
   if (run.head_branch !== 'main') throw new Error('Untrusted ledger source');
@@ -197,7 +326,8 @@ if (import.meta.main) {
     const [id, attempt] = process.env.RECOVER_RUN.split('.').map(Number);
     recover(id, base, attempt);
   } else {
-    const records = linkedEvidence(base, required('HEAD_SHA'));
+    const head = required('HEAD_SHA');
+    const records = [...linkedEvidence(base, head), ...(await verifierEvidence(base, head))];
     writeFileSync(join(required('RUNNER_TEMP'), 'linked-evidence.json'), JSON.stringify(records), { flag: 'wx' });
   }
 }
