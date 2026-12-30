@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { test } from 'e2e';
 import { register, withNetwork, type HttpEndpointResult, type Provider, type Scenario } from './support/quota-host.ts';
 
@@ -7,6 +8,7 @@ interface QuotaEntry {
   readonly providerId?: string;
   readonly remaining?: number;
   readonly code?: string;
+  readonly cached?: boolean;
   readonly message?: string;
   readonly global?: { readonly remaining?: number };
 }
@@ -53,24 +55,6 @@ function providerPayload(provider: Provider) {
   throw new Error('unexpected provider ' + provider);
 }
 
-function wait(ms: number, signal?: AbortSignal | null): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    if (signal?.aborted === true) {
-      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
 async function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -86,21 +70,33 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Pro
 }
 
 test.describe('管理路由批量额度并发与断连取消', { platforms: ['node'] }, () => {
-  test('非 slot 批量查询并发执行、去重重复 id 且保留各来源正确额度值', { tags: ['smoke'] }, async () => {
+  test('非 slot 批量查询并发执行、去重重复 id 且保留各来源正确额度值', { tags: ['smoke', 'good'] }, async () => {
     await withNetwork(async (state) => {
       state.now = CONCURRENCY_NOW;
       const calls: Provider[] = [];
+      const threeStarted = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
       state.respond = async ({ provider, init }) => {
+        init?.signal?.throwIfAborted();
         calls.push(provider);
-        await wait(800, init?.signal);
+        if (calls.length === 3) threeStarted.resolve();
+        await release.promise;
+        init?.signal?.throwIfAborted();
         return Response.json(providerPayload(provider));
       };
       const host = await register(state, () => 'fixture-management-concurrency');
       state.now += 120_000;
       const startedAt = performance.now();
-      const response = await host.management({
+      const pending = host.management({
         providerIds: ['tavily', 'firecrawl', 'zhihu', 'tinyfish', 'tavily'],
       });
+      const firstWave = await withTimeout(
+        Promise.race([threeStarted.promise, pending]).then(() => [...calls]),
+        500,
+        [],
+      ).finally(release.resolve);
+      const response = await pending;
+      assert.deepEqual(firstWave.sort(), ['firecrawl', 'tavily', 'zhihu'], '前三个来源必须在任何响应返回前同时发起请求');
       const elapsed = performance.now() - startedAt;
       const body = parseManagement(response);
       assert.equal(body.ok, true);
@@ -114,32 +110,31 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
       assert.equal(providers.zhihu?.global?.remaining, 55);
       assert.equal(providers.tinyfish?.ok, true);
       assert.equal(providers.tinyfish?.remaining, 12.5);
-      assert.equal(calls.length, 4);
+      assert.deepEqual([...calls].sort(), ['firecrawl', 'tavily', 'tinyfish', 'zhihu']);
       assert.equal(state.probes.length, 4);
-      assert.ok(elapsed < 800 * 2.2, '批量查询耗时 ' + elapsed + ' ms，超过并发预算');
+      assert.ok(elapsed < 900, '批量查询耗时 ' + elapsed + ' ms，超过 900 ms 并发预算');
     });
   });
 
-  test('真实 HTTP 客户端断开时中止上游请求并停止派发剩余来源', async () => {
+  test('真实 HTTP 客户端断开时中止上游请求并停止派发剩余来源', { tags: ['good'] }, async () => {
     await withNetwork(async (state) => {
       state.now = DISCONNECT_NOW;
       const calls: Provider[] = [];
       let aborted = 0;
       const threeStarted = Promise.withResolvers<void>();
       const allAborted = Promise.withResolvers<void>();
+      const handled = Promise.withResolvers<boolean>();
       state.respond = async ({ provider, init }) => {
         calls.push(provider);
         if (calls.length === 3) threeStarted.resolve();
-        try {
-          await wait(1500, init?.signal);
-        } catch (error) {
-          aborted += 1;
-          if (aborted === 3) allAborted.resolve();
-          throw error;
-        }
-        return Response.json(providerPayload(provider));
+        const signal = init?.signal;
+        if (!signal) throw new Error('上游请求缺少取消信号');
+        if (!signal.aborted) await once(signal, 'abort', { signal: AbortSignal.timeout(1_500) });
+        aborted += 1;
+        if (aborted === 3) allAborted.resolve();
+        throw signal.reason;
       };
-      const host = await register(state, () => 'fixture-management-disconnect');
+      const host = await register(state, () => 'fixture-management-disconnect', { onQuotaSettled: handled.resolve });
       state.now += 120_000;
       const controller = new AbortController();
       const startedAt = performance.now();
@@ -149,31 +144,36 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
       );
       const outcome = pending.then(
         () => 'resolved',
-        () => 'aborted',
+        (error: unknown) => (error instanceof Error ? error.name : 'unknown'),
       );
       const started = await withTimeout(
         threeStarted.promise.then(() => true),
         500,
         false,
       );
-      assert.equal(started, true, '三个上游请求未在预算内启动');
-      assert.equal(calls.length, 3);
       const abortAt = performance.now();
-      controller.abort();
-      const [clientOutcome, upstreamOutcome] = await Promise.all([
+      try {
+        assert.equal(started, true, '三个上游请求未在预算内启动');
+        assert.equal(calls.length, 3);
+        assert.equal(aborted, 0);
+      } finally {
+        controller.abort();
+      }
+      const [clientOutcome, upstreamOutcome, settled] = await Promise.all([
         withTimeout(outcome, 500, 'timeout'),
         withTimeout(
           allAborted.promise.then(() => true),
           500,
           false,
         ),
+        withTimeout(handled.promise, 500, false),
       ]);
       const settleAfterAbortMs = performance.now() - abortAt;
-      assert.equal(clientOutcome, 'aborted');
+      assert.equal(clientOutcome, 'AbortError');
+      assert.equal(settled, true, '断开后额度处理未正常结束');
       assert.equal(upstreamOutcome, true);
       assert.ok(settleAfterAbortMs < 500, '断开后取消耗时 ' + settleAfterAbortMs + ' ms，超过 500 ms 预算');
       assert.ok(performance.now() - startedAt < 900, '断开场景总耗时超过 900 ms 预算');
-      await wait(60);
       assert.equal(calls.length, 3);
       assert.equal(aborted, 3);
       assert.equal(state.probes.length, 3);
@@ -233,16 +233,17 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
       assert.equal(first.providers?.tavily?.remaining, 90);
       assert.equal(first.providers?.zhihu?.ok, true);
       assert.equal(first.providers?.zhihu?.global?.remaining, 90);
-      state.now += 1_000;
+      state.now += 2_999;
       const second = parseManagement(await host.management({ providerIds: ['tavily', 'zhihu'] }));
       assert.equal(second.providers?.tavily?.ok, true);
+      assert.notEqual(second.providers?.tavily?.cached, true);
       assert.equal(second.providers?.zhihu?.ok, true);
       assert.equal(countProbes(state, '/usage'), 1);
       assert.equal(countProbes(state, '/api/v1/quota'), 1);
-      state.now += 3_000;
+      state.now += 1;
       const third = parseManagement(await host.management({ providerIds: ['tavily'] }));
       assert.equal(countProbes(state, '/usage'), 1);
-      assert.partialDeepStrictEqual(third.providers?.tavily, { ok: true, remaining: 90 });
+      assert.partialDeepStrictEqual(third.providers?.tavily, { ok: true, remaining: 90, cached: true });
     });
   });
 });

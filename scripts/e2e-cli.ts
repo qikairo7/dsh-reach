@@ -94,6 +94,21 @@ export async function runLogicOnlySet(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<number> {
   rmSync(outputDir, { recursive: true, force: true });
-  const logicArgs = [...args, '--target', 'logic', '--workers', String(shardWorkers), '--output', outputDir, '--reporter', 'junit'];
+  const timings =
+    shardWorkers > 1 && !args.some((arg) => arg === '--timings' || arg.startsWith('--timings='))
+      ? ['--timings', '.e2e/logic-timings.json']
+      : [];
+  const logicArgs = [
+    ...args,
+    ...timings,
+    '--target',
+    'logic',
+    '--workers',
+    String(shardWorkers),
+    '--output',
+    outputDir,
+    '--reporter',
+    'junit',
+  ];
   return runChild(process.execPath, [e2eCli, 'run', ...logicArgs], env, 'logic');
 }

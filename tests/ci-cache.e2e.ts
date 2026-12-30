@@ -76,11 +76,12 @@ test.describe('CI 依赖缓存', { platforms: ['node'], tags: ['smoke'] }, () =>
           jobs: `  cache:\n    runs-on: \${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [ubuntu-latest, ubuntu-latest]\n    steps:\n${step()}`,
         },
       ];
+      workflows(copy, Object.fromEntries(cases.map(({ file, jobs }) => [file, jobs])));
+      const result = check(copy);
+      expect(result.status, result.stderr).toBe(1);
+      const diagnostics = result.stderr.split(/\r?\n/u);
       for (const item of cases) {
-        workflows(copy, { [item.file]: item.jobs });
-        const result = check(copy);
-        expect(result.status, item.file).toBe(1);
-        expect(result.stderr).toContain(`pnpm-cache-conflict ubuntu: .github/workflows/${item.file} cache[2]`);
+        expect(diagnostics, item.file).toContain(`pnpm-cache-conflict ubuntu: .github/workflows/${item.file} cache[2]`);
       }
     } finally {
       rmSync(copy, { recursive: true, force: true });
@@ -190,11 +191,12 @@ test.describe('CI 依赖缓存', { platforms: ['node'], tags: ['smoke'] }, () =>
           reason: 'concurrency',
         },
       ];
+      workflows(copy, Object.fromEntries(cases.map(({ file, jobs }) => [file, jobs])));
+      const result = check(copy);
+      expect(result.status, result.stderr).toBe(1);
+      const diagnostics = result.stderr.split(/\r?\n/u);
       for (const item of cases) {
-        workflows(copy, { [item.file]: item.jobs });
-        const result = check(copy);
-        expect(result.status, item.file).toBe(1);
-        expect(result.stderr).toContain(`pnpm-cache-unknown-${item.reason} .github/workflows/${item.file} cache`);
+        expect(diagnostics, item.file).toContain(`pnpm-cache-unknown-${item.reason} .github/workflows/${item.file} cache`);
       }
     } finally {
       rmSync(copy, { recursive: true, force: true });

@@ -2,17 +2,13 @@ import { expect } from 'e2e';
 import { dshTest, openDshSettings, saveSettings, saveSettingsEvidence, selectService, setSwitch } from './support/dsh.ts';
 
 dshTest.describe('DSH-Reach 设置', () => {
-  dshTest('从隔离登录会话打开服务设置', async ({ app, browser, dsh, screen }) => {
+  dshTest('从隔离登录会话打开服务设置，保存快速回退次数并在刷新后读回', async ({ app, browser, dsh, screen }) => {
     await openDshSettings(app, screen, dsh);
 
     const settings = browser.locator('[data-page="settings"]:not([aria-busy="true"])');
     await expect(settings).toBeVisible();
     await expect(browser.locator('[data-page="settings"] [data-service-row]')).toHaveCount(9);
     await expect(screen.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
-  });
-
-  dshTest('保存快速回退次数并在刷新后读回', async ({ app, browser, dsh, screen }) => {
-    await openDshSettings(app, screen, dsh);
     await screen.getByRole('tab', { name: /^(快速|Fast)$/u }).click();
     await screen.getByRole('button', { name: /搜索与抓取策略|Search and fetch strategy/u }).click();
     const input = screen.getByRole('textbox', { name: /快速模式回退家数|Fast fallbacks/u });

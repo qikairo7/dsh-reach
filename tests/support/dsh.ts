@@ -143,25 +143,9 @@ export async function openDshSettings(app: { open(path?: string): Promise<void> 
   const legacyOpen = screen.getByRole('button', { name: /^(查看 DSH-Reach|View DSH-Reach)$/u });
   const workspace = screen.getByRole('navigation', { name: /^(插件导航|Plugin navigation)$/u });
   const workspaceEntry = workspace.getByRole('button', { name: /^DSH-Reach$/u }).first();
-  const deadline = Date.now() + 30_000;
-  let opened = false;
-  while (Date.now() < deadline) {
-    if (await workspaceEntry.isVisible()) {
-      await workspaceEntry.click();
-      opened = true;
-      break;
-    }
-    if (await legacyOpen.isVisible()) {
-      await legacyOpen.click();
-      opened = true;
-      break;
-    }
-    await settle(250);
-  }
-  if (!opened) {
-    await legacyOpen.waitFor({ timeout: 5_000 });
-    await legacyOpen.click();
-  }
+  const entry = workspaceEntry.or(legacyOpen).first();
+  await entry.waitFor({ timeout: 35_000 });
+  await entry.click();
   await screen
     .getByRole('button', { name: /^(保存|Save)$/u })
     .first()
@@ -251,21 +235,13 @@ function networkLogPath(): string {
 }
 
 export async function networkLogSize(): Promise<number> {
-  try {
-    return (await stat(networkLogPath())).size;
-  } catch {
-    return 0;
-  }
+  return (await stat(networkLogPath())).size;
 }
 
 export async function networkLogSince(offset: number): Promise<string> {
-  try {
-    const content = await readFile(networkLogPath(), 'utf8');
-    return Buffer.from(content, 'utf8').subarray(offset).toString('utf8');
-  } catch (error) {
-    if (error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return '';
-    throw error;
-  }
+  const content = await readFile(networkLogPath());
+  if (content.length < offset) throw new Error('Network log was truncated during the test');
+  return content.subarray(offset).toString('utf8');
 }
 
 export async function saveSettingsEvidence(

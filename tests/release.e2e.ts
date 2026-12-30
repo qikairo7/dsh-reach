@@ -1,26 +1,22 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { expect, test } from 'e2e';
 
 import {
   DEFAULT_PACKAGE_NAME,
   DEFAULT_TAG,
-  DEFAULT_VERSION,
-  FULL_SHA_A,
   FULL_SHA_B,
-  createMockPublishedWorld,
   createTarballFixture,
   createTempGitRepo,
   makeTempDir,
   removeTempDir,
   runOrThrow,
-  sha256Hex,
 } from './support/release-helpers.ts';
 import { download, installCommands, manifest, preparePreflight, queries, registry, runPublishCli, token } from './support/release-e2e.ts';
 import { runIsolatedInstallBoundary } from './release/install-boundary.ts';
-import { runPublishedVerificationChecks } from './release/published-verification.ts';
+import { runPublishedRetryChecks, runPublishedVerificationChecks } from './release/published-verification.ts';
 
 test.describe('离线发布命令', { platforms: ['node'], tags: ['smoke', 'release'] }, () => {
   test('按最近稳定标签计算版本，拒绝清单越界；非发布输入只生成 dry-run，试运行和重跑均不修改标签', () => {
@@ -209,7 +205,7 @@ test.describe('离线发布命令', { platforms: ['node'], tags: ['smoke', 'rele
     }
   });
 
-  test('核验允许旧版和同版清单，校验发布包摘要，标签、latest 或资产错误时不写摘要', () => {
+  test('核验允许旧版和同版清单，校验发布包摘要，标签或资产错误时不写摘要', () => {
     runPublishedVerificationChecks();
   });
 
@@ -219,172 +215,8 @@ test.describe('离线发布命令', { platforms: ['node'], tags: ['smoke', 'rele
 });
 
 test.describe('release recovery and verification', { platforms: ['node'], tags: ['smoke', 'release'] }, () => {
-  test('verify-published CLI accepts checkout version 0.6.0, waits for delayed npm latest and rejects stale visibility or changed tarballs', async () => {
-    const root = makeTempDir('release-cli-verify-');
-    try {
-      const tarballPath = createTarballFixture(root, 'fixture.tgz');
-      const tarballBuffer = readFileSync(tarballPath);
-      const tagUrl = 'https://api.github.com/repos/qikairo7/dsh-reach/git/ref/tags/v0.6.1';
-      const releaseUrl = 'https://api.github.com/repos/qikairo7/dsh-reach/releases/tags/v0.6.1';
-      const tarballAssetUrl = 'https://api.github.com/repos/qikairo7/dsh-reach/releases/assets/101';
-      const checksumsAssetUrl = 'https://api.github.com/repos/qikairo7/dsh-reach/releases/assets/102';
-      const npmMetadataUrl = `https://registry.npmjs.org/${encodeURIComponent(DEFAULT_PACKAGE_NAME)}`;
-      const npmTarballUrl = 'https://registry.npmjs.org/@qikairo7/dsh-reach/-/dsh-reach-0.6.1.tgz';
-      const urls = [tagUrl, releaseUrl, tarballAssetUrl, checksumsAssetUrl, npmMetadataUrl, npmTarballUrl];
-      type RouteReply = { status: number; bodyBase64: string; contentType: string };
-      async function captureRoute(world: ReturnType<typeof createMockPublishedWorld>, url: string): Promise<RouteReply> {
-        const response = await world.fetchImpl(new URL(url), { method: 'GET' });
-        return {
-          status: response.status,
-          bodyBase64: Buffer.from(await response.arrayBuffer()).toString('base64'),
-          contentType: response.headers.get('content-type') ?? 'application/octet-stream',
-        };
-      }
-      async function writeRoutes(
-        name: string,
-        world: ReturnType<typeof createMockPublishedWorld>,
-        overrides: Record<string, readonly RouteReply[]> = {},
-      ) {
-        const routes: Record<string, RouteReply | readonly RouteReply[]> = {};
-        for (const url of urls) routes[url] = overrides[url] ?? (await captureRoute(world, url));
-        const specPath = join(root, `routes-${name}.json`);
-        writeFileSync(specPath, JSON.stringify(routes));
-        return specPath;
-      }
-      const goodRoutes = await writeRoutes('good', createMockPublishedWorld(tarballBuffer));
-      const wrongLatestRoutes = await writeRoutes('wrong-latest', createMockPublishedWorld(tarballBuffer, { npmLatest: '0.6.0' }));
-      const missingAssetsRoutes = await writeRoutes(
-        'missing-assets',
-        createMockPublishedWorld(tarballBuffer, { omitAssets: ['SHA256SUMS'] }),
-      );
-      const delayedWorld = createMockPublishedWorld(tarballBuffer, { npmLatest: '0.6.0' });
-      const delayedOldNpm = await captureRoute(delayedWorld, npmMetadataUrl);
-      delayedWorld.npmLatest = DEFAULT_VERSION;
-      const delayedNewNpm = await captureRoute(delayedWorld, npmMetadataUrl);
-      const delayedRoutes = await writeRoutes('delayed-latest', delayedWorld, {
-        [npmMetadataUrl]: [delayedOldNpm, delayedOldNpm, delayedOldNpm, delayedOldNpm, delayedOldNpm, delayedOldNpm, delayedNewNpm],
-      });
-      const changedWorld = createMockPublishedWorld(Buffer.from(tarballBuffer));
-      changedWorld.tarball.fill(0);
-      const changedTarballRoutes = await writeRoutes('changed-tarball', changedWorld);
-      writeFileSync(join(root, 'package.json'), `${JSON.stringify({ name: DEFAULT_PACKAGE_NAME, version: '0.6.0' }, null, 2)}\n`);
-      const scriptPath = resolve(fileURLToPath(new URL('../scripts/verify-published.ts', import.meta.url)));
-      const scriptUrl = pathToFileURL(scriptPath).href;
-      const requestLog = join(root, 'requests.log');
-      const timerLog = join(root, 'timers.log');
-      const bootstrap = [
-        "import { appendFileSync, readFileSync } from 'node:fs';",
-        'const routes = JSON.parse(readFileSync(process.env.MOCK_ROUTES, "utf8"));',
-        'const timer = globalThis.setTimeout;',
-        'const realNow = Date.now.bind(Date);',
-        'let elapsed = 0;',
-        'Date.now = () => realNow() + elapsed;',
-        'globalThis.setTimeout = (fn, ms, ...args) => {',
-        '  const delay = Number(ms);',
-        '  if (Number.isFinite(delay) && delay > 0) {',
-        '    appendFileSync(process.env.MOCK_TIMER_LOG, String(delay) + "\\n");',
-        '    elapsed += delay;',
-        '  }',
-        '  return timer(fn, 0, ...args);',
-        '};',
-        'const counts = new Map();',
-        'globalThis.fetch = async (input) => {',
-        '  const key = input instanceof URL ? input.href : String(input);',
-        '  appendFileSync(process.env.MOCK_REQUEST_LOG, key + "\\n");',
-        '  const entry = routes[key];',
-        '  if (!entry) return new Response("missing mock route: " + key, { status: 404 });',
-        '  const reply = Array.isArray(entry) ? entry[Math.min(counts.get(key) ?? 0, entry.length - 1)] : entry;',
-        '  if (Array.isArray(entry)) counts.set(key, (counts.get(key) ?? 0) + 1);',
-        '  return new Response(Buffer.from(reply.bodyBase64, "base64"), { status: reply.status, headers: { "content-type": reply.contentType } });',
-        '};',
-        'process.argv = [process.execPath, process.env.TARGET_SCRIPT_PATH, ...JSON.parse(process.env.TARGET_CLI_ARGS)];',
-        'await import(process.env.TARGET_SCRIPT_URL);',
-        'await new Promise((resolvePromise) => timer(resolvePromise, 100));',
-      ].join('\n');
-      const bootstrapPath = join(root, 'bootstrap.mjs');
-      writeFileSync(bootstrapPath, bootstrap);
-
-      const readLog = (path: string) => readFileSync(path, 'utf8').split('\n').filter(Boolean);
-      const routeRequests = (url: string) => readLog(requestLog).filter((entry) => entry === url).length;
-      const readWaits = () => readLog(timerLog).map(Number);
-      const runCli = (sha: string, specPath: string) => {
-        writeFileSync(requestLog, '');
-        writeFileSync(timerLog, '');
-        return spawnSync(process.execPath, [bootstrapPath], {
-          cwd: root,
-          encoding: 'utf8',
-          env: {
-            PATH: process.env.PATH ?? '',
-            MOCK_ROUTES: specPath,
-            MOCK_REQUEST_LOG: requestLog,
-            MOCK_TIMER_LOG: timerLog,
-            TARGET_SCRIPT_URL: scriptUrl,
-            TARGET_SCRIPT_PATH: scriptPath,
-            TARGET_CLI_ARGS: JSON.stringify(['qikairo7/dsh-reach', DEFAULT_TAG, sha, DEFAULT_VERSION]),
-          },
-          timeout: 30_000,
-        });
-      };
-
-      const good = runCli(FULL_SHA_A, goodRoutes);
-      expect(good.status).toBe(0);
-      expect(good.stdout).toContain('published verification ok');
-      expect(good.stdout).toContain(`sha256=${sha256Hex(tarballBuffer)} npm=${DEFAULT_VERSION}`);
-
-      const bad = runCli(FULL_SHA_B, goodRoutes);
-      expect(bad.status).not.toBe(0);
-      expect(bad.stderr).toContain('GitHub tag does not point at the exact published commit');
-      expect(bad.stderr.includes('package.json version')).toBe(false);
-
-      const wrongLatest = runCli(FULL_SHA_A, wrongLatestRoutes);
-      expect(wrongLatest.status).toBe(1);
-      expect(wrongLatest.stderr).toContain('npm latest does not match 0.6.1 after 12 attempts');
-      expect(wrongLatest.stdout).not.toContain('published verification ok');
-      expect(routeRequests(tagUrl)).toBe(12);
-      expect(routeRequests(npmMetadataUrl)).toBe(12);
-      expect(routeRequests(releaseUrl)).toBe(0);
-      expect(routeRequests(npmTarballUrl)).toBe(0);
-      const retryWaits = readWaits();
-      expect(retryWaits).toHaveLength(routeRequests(tagUrl) - 1);
-      expect(retryWaits.every((delay) => Number.isSafeInteger(delay) && delay > 0)).toBe(true);
-      const retryWaitTotalMs = retryWaits.reduce((total, delay) => total + delay, 0);
-      if (retryWaitTotalMs > 600_000) throw new Error('published verification retry waits exceed the 10-minute budget');
-
-      const missingAssets = runCli(FULL_SHA_A, missingAssetsRoutes);
-      expect(missingAssets.status).toBe(1);
-      expect(missingAssets.stderr).toContain('GitHub release asset SHA256SUMS is not visible yet after 12 attempts');
-      expect(missingAssets.stdout).not.toContain('published verification ok');
-
-      const delayed = runCli(FULL_SHA_A, delayedRoutes);
-      expect(delayed.status, delayed.stderr).toBe(0);
-      expect(delayed.stdout).toContain('published verification ok');
-      expect(delayed.stdout).toContain(`sha256=${sha256Hex(tarballBuffer)} npm=${DEFAULT_VERSION}`);
-      expect(routeRequests(tagUrl)).toBe(7);
-      expect(routeRequests(npmMetadataUrl)).toBe(7);
-      expect(routeRequests(releaseUrl)).toBe(1);
-      expect(routeRequests(checksumsAssetUrl)).toBe(1);
-      expect(routeRequests(tarballAssetUrl)).toBe(1);
-      expect(routeRequests(npmTarballUrl)).toBe(1);
-      const delayedWaits = readWaits();
-      expect(delayedWaits).toHaveLength(routeRequests(tagUrl) - 1);
-      expect(delayedWaits.every((delay) => Number.isSafeInteger(delay) && delay > 0)).toBe(true);
-      const delayedWaitTotalMs = delayedWaits.reduce((total, delay) => total + delay, 0);
-      if (delayedWaitTotalMs > 600_000) throw new Error('delayed published verification waits exceed the 10-minute budget');
-
-      const changed = runCli(FULL_SHA_A, changedTarballRoutes);
-      expect(changed.status).toBe(1);
-      expect(changed.stderr).toContain('GitHub release tarball digest does not match SHA256SUMS');
-      expect(changed.stdout).toBe('');
-      expect(routeRequests(tagUrl)).toBe(1);
-      expect(routeRequests(npmMetadataUrl)).toBe(1);
-      expect(routeRequests(releaseUrl)).toBe(1);
-      expect(routeRequests(checksumsAssetUrl)).toBe(1);
-      expect(routeRequests(tarballAssetUrl)).toBe(0);
-      expect(routeRequests(npmTarballUrl)).toBe(0);
-      expect(readWaits()).toEqual([]);
-    } finally {
-      removeTempDir(root);
-    }
+  test('发布核验等待 npm 最新版本可见，拒绝超出重试预算或摘要不符的制品', () => {
+    runPublishedRetryChecks();
   });
 
   test('prepare-version CLI synchronizes package.json and bilingual README versions before packing', () => {

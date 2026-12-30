@@ -139,6 +139,14 @@ pnpm e2e
 
 前两条命令只用于局部快速反馈，`--no-coverage-gate` 不代表通过正式验收。完整验收运行 `pnpm e2e`，保持全量与覆盖率门槛开启。target、并行、参数转发与增量筛选逻辑见 [`scripts/e2e-run.ts`](./scripts/e2e-run.ts) 和 [`e2e.config.ts`](./e2e.config.ts)。
 
+用 `good` 标签筛选好测试。这些场景曾暴露真实缺陷、阻止错误交付，或在重构后保留了同一回归的检查。复验时可运行以下命令。
+
+```bash
+node scripts/e2e-run.ts --tag good --workers 1 --no-coverage-gate
+```
+
+PR 中的原始失败记录和复验结果可用于判断哪些用例适合标记。合并后，仍能检出原有回归的场景保留标签。默认套件和覆盖率要求保持不变。
+
 本地提交前先运行 `pnpm check`；逻辑改动同时运行对应 logic E2E，界面或宿主链路改动运行 `pnpm e2e` 中的对应场景。`pnpm check` 包含的子检查以 [`package.json`](./package.json) 的 `scripts` 为准。
 
 修改 Markdown 后运行 `pnpm format:check`，需要格式化单个文件时运行 `pnpm exec prettier --write <文件>`（格式配置见 [`package.json`](./package.json)）。中文正文保持一段一行不硬换行，中文与英文、数字之间留半角空格，引号使用「」。

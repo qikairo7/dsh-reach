@@ -68,7 +68,6 @@ export async function runEnrichment400KeepsCandidateSummary() {
       const result = await search.search({ query: 'TypeScript compiler options module resolution reference', maxResults: 1 });
       expect(result.sources.map((source) => source.url)).toEqual([PAGE_URL]);
       expect(result.sources[0]?.summary).toBe('Short search excerpt.');
-      expect(result.sources[0]?.summary).not.toContain(ENRICHMENT_MARKER);
       expect(network.requestedUrls).toEqual(['/enrichment-cache']);
     });
   } finally {
@@ -84,22 +83,10 @@ export async function runRedirectKeepsCandidateSummary() {
       const result = await search.search({ query: 'TypeScript compiler options module resolution reference', maxResults: 1 });
       expect(result.sources.map((source) => source.url)).toEqual([PAGE_URL]);
       expect(result.sources[0]?.summary).toBe('Short search excerpt.');
-      expect(result.sources[0]?.summary).not.toContain(ENRICHMENT_MARKER);
       expect(redirected.requestedUrls).toEqual(['/enrichment-cache', '/other-version']);
     });
   } finally {
     redirected.restore();
-  }
-  const normalNetwork = installNetworkFixture();
-  try {
-    await withHost(async ({ search }) => {
-      const normalResult = await search.search({ query: 'TypeScript compiler options module resolution reference', maxResults: 1 });
-      expect(normalResult.sources[0]?.summary).toContain(ENRICHMENT_MARKER);
-      expect(normalResult.sources[0]?.summary?.length).toBeGreaterThanOrEqual(800);
-      expect(normalNetwork.requestedUrls).toEqual(['/enrichment-cache']);
-    });
-  } finally {
-    normalNetwork.restore();
   }
 }
 

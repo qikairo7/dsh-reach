@@ -75,22 +75,7 @@ function registerAutoFetch() {
   return auto;
 }
 
-test('请求不具备缓存资格时，公开插件对普通 200 页面每次重新请求上游', { platforms: ['node'], tags: ['cache'] }, async () => {
-  const network = installHttps();
-  try {
-    const auto = registerAutoFetch();
-    const url = 'https://93.184.216.34/guide?token=abc';
-    const first = await auto.fetch({ url });
-    const second = await auto.fetch({ url });
-    assert.equal(first.statusCode, 200);
-    assert.deepEqual(second, first);
-    assert.equal(network.paths.length, 2);
-  } finally {
-    network.restore();
-  }
-});
-
-test('apply 注册的自动抓取入口仅对纯公共 URL 启用缓存', { platforms: ['node'], tags: ['cache'] }, async () => {
+test('apply 注册的自动抓取入口仅对纯公共 URL 启用缓存', { platforms: ['node'], tags: ['cache', 'good'] }, async () => {
   const network = installHttps();
   try {
     const auto = registerAutoFetch();

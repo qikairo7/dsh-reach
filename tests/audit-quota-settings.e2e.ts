@@ -13,7 +13,7 @@ function zhihuBalance(reading: object, remaining: number) {
 }
 
 test.describe('知乎共享配额与搜索凭据', { platforms: ['node'], tags: ['smoke', 'audit-quota'] }, () => {
-  test('同一凭据的全网余额从 50 降至 10 后，滞后上报 100 不增加可用额度', async () => {
+  test('同一凭据的全网余额从 50 降至 10 后，滞后上报 100 不增加可用额度', { tags: ['good'] }, async () => {
     await withNetwork(async (state) => {
       const host = await register(state, () => 'fixture-lag', { searchProvider: 'zhihu' });
       for (const [offset, reported, expected] of [
@@ -33,7 +33,7 @@ test.describe('知乎共享配额与搜索凭据', { platforms: ['node'], tags: 
     });
   });
 
-  test('另一凭据降低共享额度后，缓存命中与双方重新查询都保留较低值', async () => {
+  test('另一凭据降低共享额度后，缓存命中与双方重新查询都保留较低值', { tags: ['good'] }, async () => {
     await withNetwork(async (state) => {
       state.now += 86_400_000;
       const a = await register(state, () => 'fixture-shared-a', { searchProvider: 'zhihu' });

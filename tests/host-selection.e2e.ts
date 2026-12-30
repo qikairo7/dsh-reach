@@ -172,8 +172,6 @@ test.describe('宿主路由自检', { platforms: ['node'], tags: ['logic', 'smok
       expect(host.warnings).toEqual([]);
       const autoSearch = host.search.find((provider) => provider.id === 'auto');
       const autoFetch = host.fetch.find((provider) => provider.id === 'auto');
-      expect(autoSearch).toBeDefined();
-      expect(autoFetch).toBeDefined();
       expect((await autoSearch?.search({ query: 'host selection' }))?.untrusted).toBe(true);
       expect((await autoFetch?.fetch({ url: 'https://example.com/' }))?.untrusted).toBe(true);
       expect(host.warnings).toEqual([]);

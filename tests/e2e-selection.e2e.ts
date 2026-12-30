@@ -80,14 +80,16 @@ function selection(
 }
 
 test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 'smoke'] }, () => {
-  test('全量运行按文件去重，不把长标题交给子进程', () => {
+  test('全量运行按文件去重，不把长标题交给子进程', { tags: ['good'] }, () => {
     const { args, status, error } = selection(99, [], { long: true });
     expect(status, error).toBe(0);
     expect(args.filter((value) => value.startsWith('tests/')).length).toBe(20);
     expect(args.join(' ').length).toBeLessThan(1000);
+    expect(args).toContain('--timings');
+    expect(args[args.indexOf('--timings') + 1]).toBe('.e2e/logic-timings.json');
     expect(args.includes('--grep')).toBe(false);
   });
-  test('按标题、标签、路径、变更或决策缩小范围时只执行精确的标题', () => {
+  test('按标题、标签、路径、变更或决策缩小范围时只执行精确的标题', { tags: ['good'] }, () => {
     for (const filter of [['--grep', 'keep'], ['--tag', 'smoke'], ['--changed-since', 'origin/main'], ['tests/example-0.e2e.ts'], []]) {
       const { args, pairs, status, error } = selection(2, filter, { decision: filter.length === 0 });
       expect(status, error).toBe(0);
@@ -99,25 +101,44 @@ test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 
       }
     }
   });
-  test('增量标题超长时保留精确的基线并核对每项执行结果', () => {
-    const base = 'a'.repeat(40);
-    const { args, status, error } = selection(42, ['--changed-since', base], { long: true });
-    expect(status, error).toBe(0);
-    if (process.platform === 'win32') {
-      expect(args[args.indexOf('--changed-since') + 1]).toBe(base);
-      expect(args.includes('--grep')).toBe(false);
-      const missing = selection(42, ['--changed-since', base], { long: true, drop: true });
-      expect(missing.status).toBe(1);
-      expect(missing.error).toContain('differs from preflight');
-    } else expect(args).toContain('--grep');
+  test('增量标题超长时保留精确的基线并核对每项执行结果', { tags: ['good'] }, () => {
+    for (const [flag, value] of [
+      ['--changed-since', 'a'.repeat(40)],
+      ['--tag', 'good'],
+      ['--exclude-tag', 'good'],
+    ] as const) {
+      const filters = [flag, value];
+      const { args, status, error } = selection(42, filters, { long: true });
+      expect(status, error).toBe(0);
+      if (process.platform === 'win32') {
+        expect(args[args.indexOf(flag) + 1]).toBe(value);
+        expect(args.includes('--grep')).toBe(false);
+        const missing = selection(42, filters, { long: true, drop: true });
+        expect(missing.status).toBe(1);
+        expect(missing.error).toContain('differs from preflight');
+      } else expect(args).toContain('--grep');
+    }
   });
   test('仅有 Jev 凭据且未显式启用回放时保持确定性文件选择', () => {
-    const { args, status, error } = selection(2, [], { keyOnly: true });
+    const { args, status, error } = selection(2, ['--timings=custom.json'], { keyOnly: true });
+    expect(args.filter((arg) => arg === '--timings')).toHaveLength(1);
+    expect(args[args.indexOf('--timings') + 1]).toBe('custom.json');
     expect(status, error).toBe(0);
     expect(args.includes('--grep')).toBe(false);
     expect(args.filter((value) => value.startsWith('tests/'))).toHaveLength(2);
   });
-  test('平台命令长度超限时明确报错且不启动执行阶段，其他平台继续运行', () => {
+  test('平台命令长度超限时明确报错且不启动执行阶段，其他平台继续运行', { tags: ['good'] }, () => {
+    if (process.platform === 'win32') {
+      for (const [value, decision] of [
+        ['good', true],
+        ['x'.repeat(6_000), false],
+      ] as const) {
+        const result = selection(42, ['--tag', value], { long: true, decision });
+        expect(result.status).toBe(1);
+        expect(result.error).toContain('too long for a Windows child process');
+        expect(result.args).toEqual([]);
+      }
+    }
     for (const manyFiles of [true, false]) {
       const { args, status, error } = selection(manyFiles ? 4000 : 40, [], { decision: !manyFiles, manyFiles, long: true });
       if (process.platform === 'win32') {

@@ -1,7 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { expect, test } from 'e2e';
@@ -32,11 +30,39 @@ test.describe(
   'Windows verify-live process cleanup',
   {
     platforms: ['node'],
+    parallel: true,
     tags: ['smoke', 'release'],
     ...(windowsOnly ? {} : { skip: 'Windows process-tree semantics' }),
   },
   () => {
-    test('verify-live teardown stops the process tree, releases the port, and removes its directories', async () => {
+    test('verify-live version probe timeout kills the probe process tree', { timeout: 90_000, tags: ['good'] }, async () => {
+      const fixture = prepareVersionFixture(true);
+      let webTree: TreeIdentity | undefined;
+      let probeTree: ProcessPair | undefined;
+      try {
+        const cli = runCli(liveArgs(fixture, 15_000), fakeHostEnv(fixture), 60_000);
+        await expect.poll(() => readTreeIdentity(fixture.marker) !== undefined, { timeout: 10_000 }).toBe(true);
+        webTree = readTreeIdentity(fixture.marker);
+        if (webTree === undefined) throw new Error('fake host web process did not write its identity');
+        await expect.poll(() => readProcessPair(fixture.versionMarker) !== undefined, { timeout: 15_000 }).toBe(true);
+        probeTree = readProcessPair(fixture.versionMarker);
+        if (probeTree === undefined) throw new Error('fake host version probe did not write its identity');
+        expect(await alive(probeTree.parent)).toBe(true);
+        expect(await alive(probeTree.descendant)).toBe(true);
+        const result = await cli;
+        expect(result.status, result.stdout + result.stderr).toBe(1);
+        expect(result.stderr).toContain('dsh --version 失败');
+        expect(result.stderr).toContain('超时');
+        await waitGone(probeTree.parent);
+        await waitGone(probeTree.descendant);
+        await waitGone(webTree.parent);
+        await waitGone(webTree.descendant);
+      } finally {
+        await cleanupProcesses([webTree, probeTree], fixture.root, fixture.artifact);
+      }
+    });
+
+    test('verify-live teardown stops the process tree, releases the port, and removes its directories', { tags: ['good'] }, async () => {
       const fixture = prepareLiveFixture(true);
       let tree: TreeIdentity | undefined;
       try {
@@ -88,7 +114,7 @@ test.describe(
       }
     });
 
-    test('verify-live readiness timeout terminates the child process tree', async () => {
+    test('verify-live readiness timeout terminates the child process tree', { tags: ['good'] }, async () => {
       const fixture = prepareLiveFixture(false);
       let tree: TreeIdentity | undefined;
       try {
@@ -114,35 +140,7 @@ test.describe(
       }
     });
 
-    test('verify-live version probe timeout kills the probe process tree', { timeout: 90_000 }, async () => {
-      const fixture = prepareVersionFixture(true);
-      let webTree: TreeIdentity | undefined;
-      let probeTree: ProcessPair | undefined;
-      try {
-        const cli = runCli(liveArgs(fixture, 15_000), fakeHostEnv(fixture), 60_000);
-        await expect.poll(() => readTreeIdentity(fixture.marker) !== undefined, { timeout: 10_000 }).toBe(true);
-        webTree = readTreeIdentity(fixture.marker);
-        if (webTree === undefined) throw new Error('fake host web process did not write its identity');
-        await expect.poll(() => readProcessPair(fixture.versionMarker) !== undefined, { timeout: 15_000 }).toBe(true);
-        probeTree = readProcessPair(fixture.versionMarker);
-        if (probeTree === undefined) throw new Error('fake host version probe did not write its identity');
-        expect(await alive(probeTree.parent)).toBe(true);
-        expect(await alive(probeTree.descendant)).toBe(true);
-        const result = await cli;
-        expect(result.status, result.stdout + result.stderr).toBe(1);
-        expect(result.stderr).toContain('dsh --version 失败');
-        expect(result.stderr).toContain('超时');
-        await waitGone(probeTree.parent);
-        await waitGone(probeTree.descendant);
-        await waitGone(webTree.parent);
-        await waitGone(webTree.descendant);
-      } finally {
-        await cleanupProcesses([webTree, probeTree], fixture.root, fixture.artifact);
-      }
-    });
-
-    test('verify-live PowerShell identity query only receives minimal environment variables', async () => {
-      const root = mkdtempSync(join(tmpdir(), 'verify-live-env-'));
+    test('verify-live PowerShell identity query only receives minimal environment variables', { tags: ['good'] }, async () => {
       const claim = nextClaim('verify-live-env');
       const port = await freePort();
       const probe = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], {
@@ -178,7 +176,6 @@ test.describe(
           probe.kill();
           await exited;
         }
-        await rm(root, { recursive: true, force: true });
         if (artifact !== '') removeArtifact(artifact);
       }
     });

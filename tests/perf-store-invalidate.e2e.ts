@@ -117,7 +117,7 @@ test.describe('消费后的配额缓存范围', { platforms: ['node'], tags: ['s
 });
 
 test.describe('配额失效性能', { platforms: ['node'], tags: ['perf'] }, () => {
-  test('600 个知乎凭据消费后，20 次搜索的总耗时低于等次数缓存读取的 8 倍', async () => {
+  test('600 个知乎凭据消费后，20 次搜索的总耗时低于等次数缓存读取的 8 倍', { tags: ['good'] }, async () => {
     await withNetwork(async (state) => {
       state.now = Date.UTC(2042, 0, 7, 4);
       let index = 0;

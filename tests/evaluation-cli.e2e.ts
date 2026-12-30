@@ -36,6 +36,24 @@ interface AgentEvaluationReport {
   readonly results: readonly AgentCaseReport[];
 }
 
+async function listenForModel(server: ReturnType<typeof createServer>): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('本地评测端口不可用');
+    const origin = 'http://127.0.0.1:' + address.port;
+    try {
+      const ready = await fetch(origin + '/ready', { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(5_000) });
+      if (ready.status !== 204) throw new Error('本地评测服务未就绪');
+      return origin + '/v1';
+    } catch (error) {
+      if (attempt >= 8 || !(error instanceof TypeError && error.cause instanceof Error && error.cause.message === 'bad port')) throw error;
+      await new Promise<void>((resolve, reject) => server.close((failure) => (failure ? reject(failure) : resolve())));
+    }
+  }
+}
+
 async function withModel<T>(
   respond: (messages: Message[], index: number) => Reply,
   run: (baseURL: string, requests: Message[][]) => Promise<T>,
@@ -43,6 +61,10 @@ async function withModel<T>(
   const requests: Message[][] = [];
   const unexpected: string[] = [];
   const server = createServer((request, response) => {
+    if (request.method === 'HEAD' && request.url === '/ready') {
+      response.writeHead(204).end();
+      return;
+    }
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + apiKey) {
       unexpected.push(String(request.url));
       response.writeHead(404).end();
@@ -85,11 +107,7 @@ async function withModel<T>(
     });
   });
   try {
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const address = server.address();
-    if (!address || typeof address === 'string') throw new Error('本地评测端口不可用');
-    const result = await run('http://127.0.0.1:' + address.port + '/v1', requests);
+    const result = await run(await listenForModel(server), requests);
     expect(unexpected).toEqual([]);
     return result;
   } finally {
@@ -218,7 +236,7 @@ function passes(result: { graders: readonly { passed: boolean }[] }) {
 }
 
 test.describe('离线模型评测', { platforms: ['node'], tags: ['standards', 'agent-eval', 'smoke'] }, () => {
-  test('评测命令核对工具顺序、HTTPS 后续读取和回答事实，并对错误日志与报告脱敏', async () => {
+  test('评测命令核对工具顺序、HTTPS 后续读取和回答事实，并对错误日志与报告脱敏', { tags: ['good'] }, async () => {
     const incomplete = { passed: false, argsOk: false, answerOk: true, detail: 'toolSetOk=false argsOk=false answerOk=true' };
     expect(await evaluateTools([search])).toMatchObject({ ...incomplete, toolsCalled: ['web_search'] });
     expect(await evaluateTools([secure, search])).toMatchObject({ ...incomplete, toolsCalled: ['web_fetch', 'web_search'] });

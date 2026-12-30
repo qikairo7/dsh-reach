@@ -125,7 +125,7 @@ async function checkReads(provider: WebFetchProvider, sent: string[], urls: stri
 }
 
 test.describe('宿主抓取缓存与出网边界', { platforms: ['node'], tags: ['cache', 'safety', 'cloud-policy'] }, () => {
-  test('公开 HTTP、HTTPS 和 IPv6 页面按完整地址缓存，空片段和普通路径允许复用', async () => {
+  test('公开 HTTP、HTTPS 和 IPv6 页面按完整地址缓存，空片段和普通路径允许复用', { tags: ['good'] }, async () => {
     await withNetwork(async ({ sent }) => {
       const { auto } = register('direct');
       const urls = [
@@ -166,7 +166,7 @@ test.describe('宿主抓取缓存与出网边界', { platforms: ['node'], tags: 
     });
   });
 
-  test('敏感路径、非法编码、控制字符、反斜杠和超长地址不写入缓存', async () => {
+  test('敏感路径、非法编码、控制字符、反斜杠和超长地址不写入缓存', { tags: ['good'] }, async () => {
     await withNetwork(async ({ sent }) => {
       const { auto } = register('direct');
       const paths = [
@@ -259,7 +259,7 @@ test.describe('宿主抓取缓存与出网边界', { platforms: ['node'], tags: 
     });
   });
 
-  test('直连返回非成功状态或抛出 HTTP 错误时，重试会再次出网', async () => {
+  test('直连返回非成功状态或抛出 HTTP 错误时，重试会再次出网', { tags: ['good'] }, async () => {
     await withNetwork(async (network) => {
       const { auto } = register('direct');
       for (const status of [400, 404, 500]) {
@@ -313,7 +313,7 @@ test.describe('宿主抓取缓存与出网边界', { platforms: ['node'], tags: 
     });
   });
 
-  test('云端 404 不写入缓存，恢复后才复用成功结果', async () => {
+  test('云端 404 不写入缓存，恢复后才复用成功结果', { tags: ['good'] }, async () => {
     await withNetwork(async (network) => {
       const { auto } = register('cloud');
       network.status = 404;

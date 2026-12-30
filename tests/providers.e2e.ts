@@ -398,7 +398,7 @@ test.describe('Provider 公开接口与 Key 出网边界', { platforms: ['node']
     });
   });
 
-  test('TinyFish、Crawl4AI 和 Zhihu 的非官方 host 拒绝 web_search 与 web_fetch 且不出网', async () => {
+  test('TinyFish、Crawl4AI 和 Zhihu 的非官方 host 拒绝 web_search 与 web_fetch 且不出网', { tags: ['good'] }, async () => {
     await runNonOfficialProviderBoundaries();
   });
 

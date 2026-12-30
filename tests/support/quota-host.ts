@@ -12,6 +12,7 @@ type CredentialSource = ((reference: string) => string | undefined) | Readonly<R
 type CredentialReader = (reference: string) => string | undefined;
 
 export interface RegisterOptions {
+  readonly onQuotaSettled?: (completed: boolean) => void;
   readonly searchProvider?: Provider;
   readonly mode?: NetworkMode;
   readonly zhihuBaseURL?: string;
@@ -83,7 +84,7 @@ export const start = Date.UTC(2042, 0, 1, 4);
 const QUOTA_PATH = '/dsh-reach/quotas';
 const REFERENCE = 'DSH_E2E_QUOTA_BEHAVIOR';
 
-async function startHttpHost(): Promise<HttpHostServer> {
+async function startHttpHost(onQuotaSettled: RegisterOptions['onQuotaSettled']): Promise<HttpHostServer> {
   const routes = new Map<string, RouteRegistration>();
   const server = http.createServer((req, res) => {
     const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
@@ -93,10 +94,17 @@ async function startHttpHost(): Promise<HttpHostServer> {
       res.end('not found');
       return;
     }
-    void Promise.resolve(route.handler(req, res)).catch(() => {
-      if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' });
-      if (!res.writableEnded) res.end('error');
-    });
+    const settled = pathname === QUOTA_PATH ? onQuotaSettled : undefined;
+    void Promise.resolve()
+      .then(() => route.handler(req, res))
+      .then(
+        () => settled?.(true),
+        () => {
+          settled?.(false);
+          if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' });
+          if (!res.writableEnded) res.end('error');
+        },
+      );
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -336,7 +344,7 @@ export async function register(state: Scenario, credential: CredentialSource, op
   const reference = options.credentialReference ?? REFERENCE;
   const configuredSearchProvider = options.searchProvider ?? 'tavily';
   const reader = credentialReader(credential);
-  const server = await startHttpHost();
+  const server = await startHttpHost(options.onQuotaSettled);
   const main = await createRuntime({
     clock: state,
     credential: reader,

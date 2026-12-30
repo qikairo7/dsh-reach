@@ -95,12 +95,13 @@ export async function runSharded(
   try {
     mkdirSync(shardBaseDir, { recursive: true });
     const tasks: Array<Promise<number>> = [];
-    let compareSelection = false;
+    let compareSelection: string | undefined;
     if (logicTests > 0) {
       const splitArgs = split(userArgs);
       const decisionFiltered = process.env.DSH_JEV_REPLAY === '1' && hasDecisionSource();
       const selection = logicSelectionArgs(logicPairs, splitArgs.listArgs, decisionFiltered);
-      compareSelection = selection[0] === '--changed-since';
+      if (selection[0] === '--changed-since' || selection[0] === '--tag' || selection[0] === '--exclude-tag')
+        compareSelection = selection[0];
       tasks.push(runLogicOnlySet([...splitArgs.runExtraArgs, ...selection], shardWorkers, logicDir, process.env));
     }
     shardDirs.forEach((outputDir, index) => {
@@ -145,7 +146,11 @@ export async function runSharded(
       );
       const identities = (items: ListedPair[]) => items.map((item) => JSON.stringify([item.file, item.titlePath])).sort();
       if (JSON.stringify(identities(logicPairs)) !== JSON.stringify(identities(actual)))
-        throw new Error('Windows incremental run differs from preflight');
+        throw new Error(
+          compareSelection === '--changed-since'
+            ? 'Windows incremental run differs from preflight'
+            : 'Windows tag run differs from preflight',
+        );
     }
     const failed = codes.filter((code) => code !== 0);
     if (failed.length > 0) exitCode = failed[0] ?? 1;
