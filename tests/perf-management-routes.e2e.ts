@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { test } from 'e2e';
 import { register, withNetwork, type HttpEndpointResult, type Provider, type Scenario } from './support/quota-host.ts';
 
@@ -95,7 +96,8 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
         await wait(800, init?.signal);
         return Response.json(providerPayload(provider));
       };
-      const host = await register(state, () => 'fixture-management-concurrency');
+      const credential = 'fixture-management-concurrency-' + randomUUID();
+      const host = await register(state, () => credential);
       state.now += 120_000;
       const startedAt = performance.now();
       const response = await host.management({
@@ -139,7 +141,8 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
         }
         return Response.json(providerPayload(provider));
       };
-      const host = await register(state, () => 'fixture-management-disconnect');
+      const credential = 'fixture-management-disconnect-' + randomUUID();
+      const host = await register(state, () => credential);
       state.now += 120_000;
       const controller = new AbortController();
       const startedAt = performance.now();
@@ -196,7 +199,8 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
         }
         return Response.json({ available_balance: 12.5, currency: 'USD' });
       };
-      const host = await register(state, () => fakeKey);
+      const credential = fakeKey + '-' + randomUUID();
+      const host = await register(state, () => credential);
       state.now += 120_000;
       const response = await host.management({ providerIds: ['tavily', 'firecrawl', 'tinyfish'] });
       const body = parseManagement(response);
@@ -224,11 +228,12 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
     await withNetwork(async (state) => {
       state.now = CACHE_NOW;
       state.remaining = 90;
-      const host = await register(state, () => 'fixture-management-cache');
+      const credential = 'fixture-management-cache-' + randomUUID();
+      const host = await register(state, () => credential);
       state.now += 120_000;
       const first = parseManagement(await host.management({ providerIds: ['tavily', 'zhihu'] }));
-      assert.equal(countProbes(state, '/usage'), 1);
-      assert.equal(countProbes(state, '/api/v1/quota'), 1);
+      assert.equal(countProbes(state, '/usage'), 1, '首次查询应只读取一次 Tavily 额度');
+      assert.equal(countProbes(state, '/api/v1/quota'), 1, '首次查询应只读取一次知乎额度');
       assert.equal(first.providers?.tavily?.ok, true);
       assert.equal(first.providers?.tavily?.remaining, 90);
       assert.equal(first.providers?.zhihu?.ok, true);
@@ -237,11 +242,11 @@ test.describe('管理路由批量额度并发与断连取消', { platforms: ['no
       const second = parseManagement(await host.management({ providerIds: ['tavily', 'zhihu'] }));
       assert.equal(second.providers?.tavily?.ok, true);
       assert.equal(second.providers?.zhihu?.ok, true);
-      assert.equal(countProbes(state, '/usage'), 1);
-      assert.equal(countProbes(state, '/api/v1/quota'), 1);
+      assert.equal(countProbes(state, '/usage'), 1, '1 秒内再次查询应命中 Tavily 缓存');
+      assert.equal(countProbes(state, '/api/v1/quota'), 1, '1 秒内再次查询应命中知乎缓存');
       state.now += 3_000;
       const third = parseManagement(await host.management({ providerIds: ['tavily'] }));
-      assert.equal(countProbes(state, '/usage'), 1);
+      assert.equal(countProbes(state, '/usage'), 1, '3 秒短缓存窗口内不应重新读取 Tavily 额度');
       assert.partialDeepStrictEqual(third.providers?.tavily, { ok: true, remaining: 90 });
     });
   });

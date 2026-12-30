@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { runEvaluation } from './runner.ts';
+import { DependencyFailure, runEvaluation } from './runner.ts';
 
 const text = { type: 'string' } as const;
 const { values, tokens } = parseArgs({
@@ -16,13 +16,19 @@ const apiKey = process.env.EVAL_LLM_API_KEY ?? 'local-eval';
 const model = values.model ?? process.env.EVAL_LLM_MODEL;
 if (!model) throw new Error('Set EVAL_LLM_MODEL or pass --model <model-id>.');
 
-await runEvaluation({
-  baseURL,
-  apiKey,
-  model,
-  profilePath: values.profile,
-  caseFilter: values.case,
-  label: values.label,
-  concurrency: Number(values.concurrency ?? '2'),
-  outDir: values.out,
-});
+try {
+  await runEvaluation({
+    baseURL,
+    apiKey,
+    model,
+    profilePath: values.profile,
+    caseFilter: values.case,
+    label: values.label,
+    concurrency: Number(values.concurrency ?? '2'),
+    outDir: values.out,
+  });
+} catch (error) {
+  if (!(error instanceof DependencyFailure)) throw error;
+  console.error(error.message);
+  process.exitCode = 1;
+}
