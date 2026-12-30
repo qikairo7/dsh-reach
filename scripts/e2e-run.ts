@@ -261,7 +261,7 @@ try {
           '--reporter',
           'json',
           '--output',
-          relative(process.cwd(), runOutput) || '.e2e/run',
+          '.e2e/run',
         ],
         {
           ...childEnv,

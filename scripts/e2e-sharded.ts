@@ -184,7 +184,7 @@ export async function runSharded(
         '1',
         '--pass-with-no-tests',
         '--output',
-        relative(process.cwd(), outputDir),
+        `.e2e/shards/s${index + 1}`,
         '--reporter',
         junitEnabled ? 'junit' : 'json',
       ];

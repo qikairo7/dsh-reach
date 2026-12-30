@@ -8,13 +8,19 @@ const workspaceScript = resolve(import.meta.dirname, '../scripts/workspace-state
 const digestPattern = /^[a-f0-9]{64}$/u;
 const generated = ['tmp', 'logs', 'dist', 'coverage', '.e2e', 'node_modules/pkg', 'pack'];
 
-function digest(root: string, outputs: string[] = []) {
+function digest(root: string, outputs: string[] = [], label = '') {
   const result = runNode(workspaceScript, ['digest', ...outputs.flatMap((output) => ['--exclude-output', output])], root);
-  expect(result.code, result.stderr).toBe(0);
+  expect(result.code, `${label} ${result.stderr}`).toBe(0);
   const value = result.stdout.trim();
-  expect(value).toMatch(digestPattern);
+  expect(value, label).toMatch(digestPattern);
   expect(result.stdout).not.toContain('synthetic');
   return value;
+}
+
+function expectChanged(root: string, previous: string, label: string, outputs: string[] = []): string {
+  const current = digest(root, outputs, label);
+  expect(current, `${label} previous=${previous} current=${current} cwdEntries=${readdirSync(root).join(',')}`).not.toBe(previous);
+  return current;
 }
 
 function git(root: string, args: string[]) {
@@ -64,16 +70,16 @@ function envInputs(root: string, baseline: string) {
   const envFile = join(root, '.env');
   writeFileSync(envFile, 'TYPESAFE_AI_API_KEY=synthetic-one\n');
   const withEnv = digest(root);
-  expect(withEnv).not.toBe(baseline);
+  expect(withEnv, 'env-one previous=' + baseline + ' current=' + withEnv).not.toBe(baseline);
   writeFileSync(envFile, 'TYPESAFE_AI_API_KEY=synthetic-two\n');
   const changedEnv = digest(root);
-  expect(changedEnv).not.toBe(withEnv);
+  expect(changedEnv, 'env-two').not.toBe(withEnv);
   const localFile = join(root, '.env.e2e.local');
   writeFileSync(localFile, 'E2E_MAGPIE_PORT=1\n');
   const withLocal = digest(root);
-  expect(withLocal).not.toBe(changedEnv);
+  expect(withLocal, 'local-one').not.toBe(changedEnv);
   writeFileSync(localFile, 'E2E_MAGPIE_PORT=2\n');
-  expect(digest(root)).not.toBe(withLocal);
+  expect(digest(root), 'local-two').not.toBe(withLocal);
   return { envFile, localFile };
 }
 
@@ -102,7 +108,7 @@ function nestedSource(root: string, baseline: string) {
   const keep = join(root, 'src/logs/keep.ts');
   const original = readFileSync(keep, 'utf8');
   writeFileSync(keep, 'export const nested = 2;\n');
-  expect(digest(root)).not.toBe(baseline);
+  expect(digest(root, [], 'baseline-diff')).not.toBe(baseline);
   writeFileSync(keep, original);
   expect(digest(root)).toBe(baseline);
   for (const [file, content] of [
@@ -112,13 +118,13 @@ function nestedSource(root: string, baseline: string) {
     const path = join(root, file);
     const saved = readFileSync(path, 'utf8');
     writeFileSync(path, content);
-    expect(digest(root)).not.toBe(baseline);
+    expect(digest(root, [], 'baseline-diff')).not.toBe(baseline);
     writeFileSync(path, saved);
     expect(digest(root)).toBe(baseline);
   }
   const added = join(root, 'src/logs/added.ts');
   writeFileSync(added, 'export const added = true;\n');
-  expect(digest(root)).not.toBe(baseline);
+  expect(digest(root, [], 'baseline-diff')).not.toBe(baseline);
   rmSync(added);
   expect(digest(root)).toBe(baseline);
 }
@@ -132,7 +138,7 @@ function excludedOutput(root: string, baseline: string) {
   expect(digest(root, ['out'])).toBe(baseline);
   writeFileSync(join(out, 'report.txt'), 'two\n');
   expect(digest(root, ['out'])).toBe(baseline);
-  expect(digest(root)).not.toBe(withOut);
+  expect(digest(root, [], 'out-restore')).not.toBe(withOut);
   rmSync(out, { recursive: true, force: true });
   expect(digest(root)).toBe(baseline);
 }
@@ -154,20 +160,20 @@ function symlinkInput(root: string, baseline: string) {
   rmSync(link);
   symlinkSync(targetB, link, type);
   const repointed = digest(root);
-  expect(repointed).not.toBe(linked);
+  expect(repointed, 'repoint').not.toBe(linked);
   previous = repointed;
   rmSync(link);
   const withoutLinks = digest(root);
-  expect(withoutLinks).not.toBe(repointed);
+  expect(withoutLinks, 'withoutLinks').not.toBe(repointed);
   const ignoredLink = join(root, 'src', 'ignored-target');
   const ignoredTarget = join(root, 'tmp', 'linked-input');
   mkdirSync(ignoredTarget, { recursive: true });
   writeFileSync(join(ignoredTarget, 'value.txt'), 'one\n');
   symlinkSync(ignoredTarget, ignoredLink, type);
   const linkedInput = digest(root);
-  expect(linkedInput).not.toBe(previous);
+  expect(linkedInput, 'ignoredLink').not.toBe(previous);
   writeFileSync(join(ignoredTarget, 'value.txt'), 'two\n');
-  expect(digest(root)).not.toBe(linkedInput);
+  expect(digest(root, [], 'ignoredTargetContent')).not.toBe(linkedInput);
   writeFileSync(join(ignoredTarget, 'value.txt'), 'one\n');
   expect(digest(root)).toBe(linkedInput);
   rmSync(ignoredLink);
@@ -212,7 +218,7 @@ test.describe('工作树输入摘要', { platforms: ['node'], tags: ['smoke'] },
       git(root, ['reset', '-q', '--', 'src/app.ts']);
       expect(digest(root)).toBe(baseline);
       rmSync(app);
-      expect(digest(root)).not.toBe(baseline);
+      expect(digest(root, [], 'baseline-diff')).not.toBe(baseline);
       writeFileSync(app, 'export const value = 1;\n');
       expect(digest(root)).toBe(baseline);
       excludedOutput(root, baseline);
@@ -250,7 +256,7 @@ test.describe('工作树输入摘要', { platforms: ['node'], tags: ['smoke'] },
       nestedSource(root, baseline);
       const app = join(root, 'src/app.ts');
       rmSync(app);
-      expect(digest(root)).not.toBe(baseline);
+      expectChanged(root, baseline, 'non-git-step');
       writeFileSync(app, 'export const value = 1;\n');
       expect(digest(root)).toBe(baseline);
       excludedOutput(root, baseline);
@@ -268,7 +274,7 @@ test.describe('工作树输入摘要', { platforms: ['node'], tags: ['smoke'] },
       const keep = join(root, 'src/logs/keep.ts');
       const original = readFileSync(keep, 'utf8');
       writeFileSync(keep, 'export const nested = 2;\n');
-      expect(digest(root)).not.toBe(baseline);
+      expect(digest(root, [], 'baseline-diff')).not.toBe(baseline);
       writeFileSync(keep, original);
       expect(digest(root)).toBe(baseline);
       const added = join(root, 'src/logs/added.ts');

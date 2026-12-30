@@ -145,7 +145,7 @@ export async function runLogicOnlySet(
     '--workers',
     String(shardWorkers),
     '--output',
-    relative(process.cwd(), resolvedOutput) || '.e2e/logic-output',
+    relative(process.cwd(), resolve(outputDir)).replaceAll('\\', '/') || '.',
     '--reporter',
     'junit',
   ];
