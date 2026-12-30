@@ -182,6 +182,7 @@ async function merge(layout: Plan) {
   const dirs = readdirSync(input);
   if (dirs.length !== layout.parts.length) throw new Error('Missing or extra E2E partition');
   const reports: string[] = [];
+  const reportNumbers: number[] = [];
   const snapshots: CoverageSnapshot[] = [];
   const metadata = [];
   const runDir = resolve('.e2e/run');
@@ -200,6 +201,7 @@ async function merge(layout: Plan) {
     metadata.push({ part: index + 1, changes, filters, usage, summary });
     mergeLogs(dir, index);
     reports.push(report);
+    reportNumbers.push(index + 1);
     snapshots.push({ path: join(dir, 'coverage-part.json'), head: layout.head, digest: layout.digest, number: index + 1 });
   }
   const [first, ...others] = reports;
@@ -208,7 +210,7 @@ async function merge(layout: Plan) {
   writeCoverageReports('.e2e/coverage', coverage);
   cpSync(first, runDir, { recursive: true });
   writeFileSync(join(runDir, 'partitions.json'), JSON.stringify(metadata));
-  await combineLogicAndRender(runDir, others, true, true);
+  await combineLogicAndRender(runDir, others, true, true, reportNumbers.slice(1));
   validateReport(
     join(runDir, 'report.json'),
     layout.parts.flatMap((part) => part.tests),

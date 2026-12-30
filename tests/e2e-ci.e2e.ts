@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'e2e';
 
 const cli = resolve(import.meta.dirname, '../scripts/e2e-ci.ts');
+const reportModule = resolve(import.meta.dirname, '../scripts/e2e-report.ts').replaceAll('\\', '/');
 
 test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
   test('同名场景按文件核对，拒绝遗漏、错轮和越界请求后能恢复汇总', () => {
@@ -126,6 +127,44 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
         'tests/second.e2e.ts',
       ]);
       for (const file of ['run/junit.xml', 'run/report.html', 'coverage/summary.json']) expect(existsSync(join(output, file))).toBe(true);
+      const mappedRun = join(root, 'mapped', 'run');
+      const thirdDir = join(root, 'mapped', 'part-123-1-3');
+      cpSync(first, mappedRun, { recursive: true });
+      cpSync(second, thirdDir, { recursive: true });
+      const thirdRun = join(thirdDir, 'run');
+      const thirdReportPath = join(thirdRun, 'report.json');
+      const thirdDoc = JSON.parse(readFileSync(thirdReportPath, 'utf8'));
+      const artifactRow = thirdDoc.run.results.find((row: { selected: boolean }) => row.selected);
+      artifactRow.attempts[0].artifacts.push({
+        id: 'shot-part-3',
+        kind: 'screenshot',
+        mediaType: 'image/png',
+        path: 'screens/sample.png',
+      });
+      writeFileSync(thirdReportPath, JSON.stringify(thirdDoc));
+      mkdirSync(join(thirdRun, 'results', 'screens'), { recursive: true });
+      writeFileSync(join(thirdRun, 'results', 'screens', 'sample.png'), Buffer.from('png-bytes'));
+      const combine = (numbers: number[]) =>
+        spawnSync(
+          process.execPath,
+          [
+            '--input-type=module',
+            '-e',
+            `import { combineLogicAndRender } from ${JSON.stringify(reportModule)}; await combineLogicAndRender(${JSON.stringify(mappedRun)}, [${JSON.stringify(thirdRun)}], true, true, ${JSON.stringify(numbers)});`,
+          ],
+          { cwd: root, encoding: 'utf8', timeout: 30000, windowsHide: true, env: { ...process.env, CI: 'true' } },
+        );
+      const invalid = combine([0]);
+      expect(invalid.status, invalid.stderr).toBe(1);
+      expect(invalid.stderr).toContain('Invalid E2E partition numbers');
+      expect(existsSync(join(mappedRun, 'results', 'part-3'))).toBe(false);
+      const combined = combine([3]);
+      expect(combined.status, combined.stderr).toBe(0);
+      expect(existsSync(join(mappedRun, 'results', 'part-3', 'screens', 'sample.png'))).toBe(true);
+      expect(existsSync(join(mappedRun, 'results', 'part-2'))).toBe(false);
+      const merged = JSON.parse(readFileSync(join(mappedRun, 'report.json'), 'utf8')).run;
+      const moved = merged.results.find((row: { id: string }) => row.id === artifactRow.id);
+      expect(moved.attempts[0].artifacts.at(-1).path).toBe('part-3/screens/sample.png');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

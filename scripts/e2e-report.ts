@@ -109,6 +109,7 @@ export async function combineLogicAndRender(
   logic: string | readonly string[],
   includeLogic: boolean,
   junitEnabled: boolean,
+  partNumbers?: readonly number[],
 ): Promise<void> {
   const reportPath = join(runDir, 'report.json');
   if (!existsSync(reportPath)) return;
@@ -116,9 +117,14 @@ export async function combineLogicAndRender(
     run: NonNullable<MergedReport['run']>;
   };
   const directories = typeof logic === 'string' ? [logic] : logic;
+  if (
+    partNumbers !== undefined &&
+    (partNumbers.length !== directories.length || partNumbers.some((value) => !Number.isSafeInteger(value) || value < 1))
+  )
+    throw new Error('Invalid E2E partition numbers');
   for (const [index, logicDir] of directories.entries()) {
     if (!includeLogic || !existsSync(join(logicDir, 'report.json'))) continue;
-    const folder = typeof logic === 'string' ? 'logic' : 'part-' + (index + 2);
+    const folder = typeof logic === 'string' ? 'logic' : 'part-' + (partNumbers?.[index] ?? index + 2);
     const logicDocument = JSON.parse(readFileSync(join(logicDir, 'report.json'), 'utf8')) as {
       run: NonNullable<MergedReport['run']>;
     };
