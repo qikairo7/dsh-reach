@@ -51,13 +51,13 @@ function toggleControls(input: { isPtc: boolean; show: boolean; pattern: string 
           .join(' ')
       : '';
     const label = (
-      target.getAttribute('aria-label') ||
       labelledByText ||
+      target.getAttribute('aria-label') ||
       labels ||
-      target.getAttribute('title') ||
       target.getAttribute('data-placeholder') ||
       target.getAttribute('placeholder') ||
       target.textContent ||
+      target.getAttribute('title') ||
       ''
     ).trim();
     if (!pattern.test(label)) continue;
