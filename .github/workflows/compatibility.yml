@@ -121,7 +121,7 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          prefix="$RUNNER_TEMP/dsh-$MATRIX_VERSION"
+          prefix="$(cygpath -u "$RUNNER_TEMP")/dsh-$MATRIX_VERSION"
           report_dir=".e2e/compatibility-report"
           mkdir -p "$prefix" "$report_dir"
           npm install --prefer-online --global --prefix "$prefix" --no-audit --no-fund "@deepseek-ai/dsh@$MATRIX_VERSION"
