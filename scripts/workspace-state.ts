@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, type Hash } from 'node:crypto';
-import { closeSync, lstatSync, openSync, readSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -213,6 +213,9 @@ export function workspaceDigest(cwd = process.cwd(), excludedOutputs: readonly s
         stdio: ['ignore', 'pipe', 'ignore'],
       }).trim(),
     );
+    const gitDir = join(topLevel, '.git');
+    if (existsSync(gitDir) && lstatSync(gitDir).isDirectory() && !existsSync(join(gitDir, 'objects')))
+      return plainWorkspaceDigest(cwd, excludedOutputs);
     const canonical = realpathSync.native(cwd);
     if (
       (process.platform === 'win32' ? topLevel.toLowerCase() : topLevel) !==

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { e2eCli, packPluginOnce, runChild, runLogicOnlySet } from './e2e-cli.ts';
 import { coverageChildEnv, finalizeCoverage } from './e2e-coverage.ts';
@@ -177,6 +177,7 @@ const isPassthrough =
   userArgs.includes('-h') ||
   userArgs.includes('--version');
 const runOutput = validateRunOutput(optionValue(userArgs, '--output') ?? '.e2e/run');
+const runOutputArg = relative(process.cwd(), resolve(optionValue(userArgs, '--output') ?? '.e2e/run')).replaceAll('\\', '/') || '.e2e/run';
 const lease = acquireRun();
 const cancellation = createRunCancellation();
 const started = beginRun(lease.id, wantCoverage, runOutput, enforceCoverageGate);
@@ -261,7 +262,7 @@ try {
           '--reporter',
           'json',
           '--output',
-          '.e2e/run',
+          runOutputArg,
         ],
         {
           ...childEnv,

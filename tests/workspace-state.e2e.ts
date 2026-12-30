@@ -134,7 +134,7 @@ function excludedOutput(root: string, baseline: string) {
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'report.txt'), 'one\n');
   const withOut = digest(root);
-  expect(withOut).not.toBe(baseline);
+  expect(withOut, `excludedOutput withOut previous=${baseline} current=${withOut}`).not.toBe(baseline);
   expect(digest(root, ['out'])).toBe(baseline);
   writeFileSync(join(out, 'report.txt'), 'two\n');
   expect(digest(root, ['out'])).toBe(baseline);
@@ -155,7 +155,7 @@ function symlinkInput(root: string, baseline: string) {
   const type = process.platform === 'win32' ? 'junction' : 'dir';
   symlinkSync(targetA, link, type);
   const linked = digest(root);
-  expect(linked).not.toBe(baseline);
+  expect(linked, `symlinkInput linked previous=${baseline} current=${linked}`).not.toBe(baseline);
   previous = linked;
   rmSync(link);
   symlinkSync(targetB, link, type);
