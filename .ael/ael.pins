@@ -160,7 +160,7 @@
           "content_hash": "8816ad313852de060c7b59cbb5b212eebe3739cc1bd1a23f629817793b79c38e"
         },
         "tests/zhihu-behavior.e2e.ts": {
-          "content_hash": "b3f060524ef036aeaaaf037c0babeb860fabe0459ee4ddf557aac173d04fd246"
+          "content_hash": "245de8f4014d3e1375623b6448e729f0003ea1e032c8f349dd7062b6274debe6"
         }
       }
     },
@@ -269,6 +269,9 @@
         "tests/merge-checks.e2e.ts": {
           "content_hash": "c3e3a6212e15285d135480ab18edae286d038a5722b214e99b7770105418ea64"
         },
+        "tests/ocr-action.e2e.ts": {
+          "content_hash": "2b0458853431eb5dc6ebc78aba9ead82ca4cd9057340e8ea79e9d5c4a1ab010f"
+        },
         "tests/review-calibration.e2e.ts": {
           "content_hash": "1de8e71d9b590cf58e3508b0ca513f606eede39bb0b258d936732118d9869539"
         },
@@ -289,6 +292,9 @@
         },
         "tests/reviewer-queue.e2e.ts": {
           "content_hash": "743236b733e121d073bb62fd5a8dbbbf225bb9fc73010a2ff7bdc2d7dd44b2ff"
+        },
+        "tests/verification.e2e.ts": {
+          "content_hash": "3b97c63a9e7b5a69fd3cadce952a28562d3e09000b4d85e32a978536b8f47a96"
         }
       }
     },
