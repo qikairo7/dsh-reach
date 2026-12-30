@@ -166,8 +166,6 @@ function expectMetadata(report: { readonly metadata: EvaluationReportMetadata },
   expect(metadata.runId).toMatch(/^[0-9a-f-]{36}$/u);
   expect(metadata.modelId).toBe('offline');
   expect(metadata.endpointAlias).toBe(alias);
-  expect(Number.isFinite(Date.parse(metadata.startedAt))).toBe(true);
-  expect(Number.isFinite(Date.parse(metadata.finishedAt))).toBe(true);
   expect(Date.parse(metadata.finishedAt)).toBeGreaterThanOrEqual(Date.parse(metadata.startedAt));
   if (git) {
     expect(metadata.git.revision).toMatch(/^[a-f0-9]{40}$/u);
