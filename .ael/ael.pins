@@ -385,7 +385,7 @@
           "content_hash": "7ef82f869344f8167bb8b7d0aed2241f24c9d30ea3fa67dec49306619717c270"
         },
         "tests/cloud-signing.e2e.ts": {
-          "content_hash": "81fb184a6704728b65e531422cf03a1509e5021474acfb2360df01cdb6d293f3"
+          "content_hash": "a0fffca35fcb0d2e3d1abc8b180b8d444094c38b492e94a1a479bfeebfffba83"
         },
         "tests/delivery-guard.e2e.ts": {
           "content_hash": "7019042e526d6484686834d2744b6b02302320ae2f07f15e268ed872e6978b10"
