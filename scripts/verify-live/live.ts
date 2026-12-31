@@ -152,6 +152,9 @@ export async function liveMode(options: VerifyOptions): Promise<void> {
     ...prepared.host.prefix,
     'web',
     ...(options.e2eUi ? ['--patch', join(ROOT, 'tests/support/e2e-host.patch.yml')] : []),
+    ...(options.e2eUi && process.env.DSH_E2E_PRESET !== undefined
+      ? ['--patch', join(ROOT, 'tests/support/e2e-host-preset.patch.yml')]
+      : []),
     '--no-open',
     '--port',
     String(options.port ?? 0),

@@ -16,7 +16,7 @@ import { fingerprintCredential } from './quotaIdentity.ts';
 import { nextUsageObservation, quotaCacheVersion, slotQuotaCacheKey } from './quotaStore.ts';
 import { isRecord, type HealthProviders, type HealthSettings, type ProviderProbe } from './probe.ts';
 import { providerSettings } from './settings.ts';
-import { sendJSON, trustCheck, untrusted, type RouteRequest, type RouteResponse, type TrustCheck } from './trust.ts';
+import { peerTrust, sendJSON, trustCheck, untrusted, type RouteRequest, type RouteResponse, type TrustCheck } from './trust.ts';
 
 const MAX_REQUEST_BODY_BYTES = 8_192;
 const RATE_LIMIT_PER_SECOND = 1;
@@ -88,7 +88,7 @@ function shortLivedQuota(store: Map<string, QuotaReading>, cacheId: string, at: 
 interface RouteRegistration {
   readonly kind: 'exact';
   readonly path: string;
-  handler(req: RouteRequest, res: RouteResponse): Promise<void>;
+  handler(req: RouteRequest, res: RouteResponse, peer?: unknown): Promise<void>;
 }
 
 interface WebServerService {
@@ -266,7 +266,7 @@ function failurePayload(error: unknown, extra: Record<string, unknown> = {}) {
 export function registerManagementRoutes(ctx: Context, { settings, resolveKey, providers, now = Date.now }: ManagementRoutesOptions): void {
   if (typeof ctx?.inject !== 'function') return;
   ctx.inject(['webServer'], (webCtx) => {
-    const trust = trustCheck(webCtx);
+    const hostTrust = trustCheck(webCtx);
     const quotaReadings = new Map<string, QuotaReading>();
     const quotaObservations = new Map<string, number>();
     function cacheReading(cacheId: string, version: number, observed: number, reading: unknown) {
@@ -281,7 +281,8 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
       webCtx.webServer.register({
         kind: 'exact',
         path: QUOTAS_PATH,
-        async handler(req, res) {
+        async handler(req, res, peer) {
+          const trust = peerTrust(hostTrust, peer);
           if (rateLimited(quotasLimit, res)) return;
           if (!allowPost(req, res, trust)) return;
           try {
@@ -422,12 +423,13 @@ export function registerHealthRoute(
 ): void {
   if (typeof ctx?.inject !== 'function') return;
   ctx.inject(['webServer'], (webCtx) => {
-    const trust = trustCheck(webCtx);
+    const hostTrust = trustCheck(webCtx);
     const healthLimit = tokenBucket(now);
     const dispose = webCtx.webServer.register({
       kind: 'exact',
       path: HEALTH_PATH,
-      async handler(req, res) {
+      async handler(req, res, peer) {
+        const trust = peerTrust(hostTrust, peer);
         if (rateLimited(healthLimit, res)) return;
         if (!allowPost(req, res, trust)) return;
         let payload: unknown;

@@ -1,5 +1,6 @@
 import type { Clock } from './deadline.ts';
 import { currentTurn } from './turn.ts';
+import { sharedCallAnnotations, type CallAnnotationTracker } from './callAnnotations.ts';
 
 interface CacheEntry<T> {
   at: number;
@@ -88,9 +89,11 @@ export class ResultCache<T = unknown> {
   declare fields: CapabilityCacheFields;
   declare store: TtlLruCache<T>;
   declare inflight: Map<string, CacheInflight<T>>;
+  annotations: CallAnnotationTracker | undefined;
 
-  constructor(capability: CacheCapability, clock: Clock) {
+  constructor(capability: CacheCapability, clock: Clock, annotations: CallAnnotationTracker | undefined = sharedCallAnnotations.current) {
     this.fields = CAPABILITY_CACHE_FIELDS[capability];
+    this.annotations = annotations;
     if (this.fields === undefined) throw new TypeError(`unknown cache capability: ${capability}`);
     this.store = new TtlLruCache(clock);
     this.inflight = new Map();
@@ -117,6 +120,7 @@ export class ResultCache<T = unknown> {
     if (!cacheAllowed(this.fields === CAPABILITY_CACHE_FIELDS.search ? 'search' : 'fetch', settings)) return load();
     const cached = this.read(key, settings);
     if (cached !== undefined) {
+      this.annotations?.noteCache();
       const turn = currentTurn();
       if (turn) turn.stats.cacheHits++;
       return cached;

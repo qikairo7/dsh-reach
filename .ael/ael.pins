@@ -185,7 +185,7 @@
     "invariant.model_tools_public_flows": {
       "verifier_files": {
         "tests/web-preset.e2e.ts": {
-          "content_hash": "45e4cdb809754f5003258e3a71bc1d597b2f4746b9063be41d3deaebbdc7b094"
+          "content_hash": "d3366890555057c55f9781bd0ba8ee598692fe30c002ec01b62158c3822fa92f"
         },
         "tests/web-tools.e2e.ts": {
           "content_hash": "54171a0632b04503e5f4e7aefbba3215f79084e195f73bdb3b5cf0dc1ec11b6a"
@@ -220,7 +220,7 @@
           "content_hash": "b37481cf4864dab1f48b0d8cf0fab9e93985c52b14d451c1a325fe16352fe050"
         },
         "tests/web-guidance.e2e.ts": {
-          "content_hash": "46c93196fbb14c8c991c7fa76f00f6e8648fad78bff16c972108f2f13a7e21f7"
+          "content_hash": "66be4db9d55907848c64c4a3c17e2d5781289b0d4d05b945ae5925c3faae0b06"
         },
         "tests/x-session.e2e.ts": {
           "content_hash": "9edb3585865920e1f4dbac161c51b00b420188b31d9cbd81983635867f577fa1"

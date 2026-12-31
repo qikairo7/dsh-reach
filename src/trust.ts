@@ -3,6 +3,9 @@ import type { Context } from '@deepseek-ai/cordis';
 export interface RouteRequest extends AsyncIterable<Buffer> {
   readonly method?: string;
   readonly headers: Readonly<Record<string, string | string[] | undefined>>;
+  readonly url?: string;
+  readonly signal?: AbortSignal;
+  readonly socket?: { readonly destroyed: boolean };
 }
 
 export interface RouteResponse {
@@ -23,7 +26,15 @@ interface AdmissionDecision {
   readonly rejection?: number;
 }
 
-type AdmitRequest = (req: RouteRequest) => AdmissionDecision | undefined;
+interface TrustRequestFacts {
+  readonly headers: Readonly<Record<string, string | string[] | undefined>>;
+  readonly method?: string;
+  readonly url?: string;
+  readonly signal?: AbortSignal;
+  readonly socket?: { readonly destroyed: boolean };
+}
+
+type AdmitRequest = (req: TrustRequestFacts) => AdmissionDecision | undefined;
 
 const REFUSALS = {
   401: { code: 'unauthorized', message: 'unauthorized' },
@@ -58,24 +69,43 @@ function refused(status: number | undefined): TrustRefusal {
   return status === 401 || status === 403 || status === 503 ? { status, ...REFUSALS[status] } : { status: 503, ...REFUSALS[503] };
 }
 
+function factsOf(req: RouteRequest): TrustRequestFacts {
+  return {
+    headers: req.headers,
+    ...(req.method === undefined ? {} : { method: req.method }),
+    ...(req.url === undefined ? {} : { url: req.url }),
+    ...(req.signal === undefined ? {} : { signal: req.signal }),
+    ...(req.socket === undefined ? {} : { socket: req.socket }),
+  };
+}
+
+function isOwnerPeer(peer: unknown): boolean {
+  if (typeof peer !== 'object' || peer === null) return false;
+  const candidate = peer as { principal?: { kind?: unknown }; signal?: { aborted?: boolean } };
+  return candidate.principal?.kind === 'owner' && candidate.signal?.aborted !== true;
+}
+
+export function peerTrust(fallback: TrustCheck, peer: unknown): TrustCheck {
+  if (peer === undefined) return fallback;
+  if (!isOwnerPeer(peer)) return () => refused(403);
+  return () => undefined;
+}
+
 export function trustCheck(webCtx: Context): TrustCheck {
   let admit: AdmitRequest | undefined;
-  webCtx.plugin({
-    inject: ['connection'],
-    apply(authCtx: Context) {
-      const host = authCtx.get('connection');
-      if (typeof host?.admit !== 'function') return;
-      admit = (req) => host.admit(req);
-      return () => {
-        admit = () => ({ rejection: 503 });
-      };
-    },
+  webCtx.inject(['connection'], (authCtx: Context) => {
+    const host = authCtx.get('connection');
+    if (typeof host?.admit !== 'function') return;
+    admit = (req) => host.admit(req);
+    return () => {
+      admit = () => ({ rejection: 503 });
+    };
   });
   return (req) => {
     if (admit !== undefined) {
       let admission: AdmissionDecision | undefined;
       try {
-        admission = admit(req);
+        admission = admit(factsOf(req));
       } catch {
         return refused(503);
       }

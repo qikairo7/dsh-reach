@@ -1,4 +1,4 @@
-export type HostModules = { react: HostReact; '@deepseek-ai/dsh-client-ui-primitives': HostPrimitives };
+export type HostModules = { react: HostReact };
 
 export type HostRequire = <Name extends keyof HostModules>(id: Name) => HostModules[Name];
 
@@ -6,12 +6,12 @@ export type RenderNode = unknown;
 
 export interface HostProps {
   readonly [name: string]: unknown;
-  onChange?: (value: boolean) => void;
+  onChange?: (...args: never[]) => unknown;
   onClick?: () => void;
   onClose?: () => void;
-  onEdit?: (text: string) => void;
+  onEdit?: (...args: never[]) => unknown;
   onReset?: () => void;
-  onSelect?: (id: string) => void;
+  onSelect?: (...args: never[]) => unknown;
   onToggle?: () => void;
 }
 
@@ -26,17 +26,14 @@ export type HostPrimitive = (props: HostProps) => RenderNode;
 export type HostPrimitives = Record<
   | 'Button'
   | 'Checkbox'
-  | 'DisclosureRow'
+  | 'ChoiceGroup'
   | 'IconChevronDownOutlineRegular'
-  | 'IconInfoOutlineRegular'
-  | 'Menu'
   | 'SegmentedControl'
   | 'SettingsForm'
   | 'SettingsSecretField'
   | 'SettingsValueField'
   | 'StateDot'
-  | 'Switch'
-  | 'Tooltip',
+  | 'Switch',
   HostPrimitive
 >;
 
@@ -71,6 +68,7 @@ export type LocaleText = (key: string, params?: Record<string, string | number |
 
 export interface PluginCtx {
   effect(run: () => unknown, name?: string): () => void;
+  on?(event: string, listener: (...args: never[]) => unknown): () => void;
   locale: {
     register(namespace: string, dictionaries: Record<string, unknown>): void;
     bind(namespace: string): LocaleText;

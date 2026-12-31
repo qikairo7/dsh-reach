@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { registerTurns, trackPage } from './turn.ts';
+import { createCallAnnotationTracker, sharedCallAnnotations } from './callAnnotations.ts';
 import type { CacheEligibility } from './cache.ts';
 
 import type { Context } from '@deepseek-ai/cordis';
@@ -17,6 +18,7 @@ import { siteSearch, siteFetch } from './providers/sites.ts';
 import { AutoFetchProvider, AutoSearchProvider } from './providers/router.ts';
 import { registerSearchHealthRoute } from './health.ts';
 import { registerManagementRoutes } from './routes.ts';
+import { registerCallAnnotationRoute } from './callAnnotationRoute.ts';
 import { isPublicFetchRequest, isPublicSearchRequest } from './cacheKey.ts';
 import { registerWebGuidance, registerWebSkill, selectedProvider } from './webGuidance.ts';
 import { createProviders } from './providers/registry.ts';
@@ -105,6 +107,14 @@ export { createProviders };
 
 export function apply(ctx: Context, config: PluginConfig): void {
   setWebErrorClass(WebError);
+  const annotations = createCallAnnotationTracker(ctx);
+  sharedCallAnnotations.current = annotations;
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => {
+      if (sharedCallAnnotations.current === annotations) sharedCallAnnotations.current = undefined;
+    });
+  }
+  registerCallAnnotationRoute(ctx, annotations);
 
   const baseSettings = (): RuntimeSettings => readSettings(config) as RuntimeSettings;
   const runtimeContext = new AsyncLocalStorage<RuntimeContext>();

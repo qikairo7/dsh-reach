@@ -22,7 +22,6 @@ type ServiceRendererInput = {
   credentialBlock: (backend: BackendRow, referenceRow: SettingsRow | undefined) => RenderNode;
   backendActions: (backend: BackendRow, targets: VerifyTarget[], unsaved: boolean) => RenderNode;
   backendView: (backend: BackendRow) => BackendView;
-  renderLogo: (backend: BackendRow, className: string) => RenderNode;
 };
 
 const serviceOrder = ['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'http'];
@@ -45,7 +44,6 @@ export function createServiceRenderers({
   credentialBlock,
   backendActions,
   backendView,
-  renderLogo,
 }: ServiceRendererInput) {
   const workspaceNarrow = () => {
     const workspace = document.querySelector('[data-service-workspace]');
@@ -103,7 +101,6 @@ export function createServiceRenderers({
             else focusChoice(next);
           },
         },
-        renderLogo(backend, 'dshws-backend-logo'),
         h(
           'span',
           { className: 'dshws-service-nameblock' },
@@ -121,6 +118,7 @@ export function createServiceRenderers({
       h('span', { id: view.statusId, className: 'dshws-sr-only', role: 'status', 'aria-live': 'polite' }, view.status.text),
       h(UI.Switch, {
         checked: view.enabled,
+        showLabel: false,
         label: t('enableBackend', { name: t(backend.labelKey) }),
         disabled,
         describedBy: view.statusId,
@@ -173,7 +171,6 @@ export function createServiceRenderers({
       h(
         'div',
         { className: 'dshws-detail-head' },
-        renderLogo(backend, 'dshws-backend-logo dshws-detail-logo'),
         h(
           'div',
           { className: 'dshws-detail-titles' },
@@ -201,7 +198,6 @@ export function createServiceRenderers({
             t(backend.keyKind === 'optional' && !backendConfigured(backend) ? 'backendIpLimitedHint' : 'accountBillingHint'),
           )
         : null,
-      !view.enabled ? h('p', { className: 'dshws-service-hint' }, t('backendDisabledHint')) : null,
       view.mainCredentials ? credentialBlock(backend, view.referenceRow) : null,
       backendActions(backend, view.targets, view.unsaved),
       ...view.mainRows.map((row) => fieldNode(row, brand)),
