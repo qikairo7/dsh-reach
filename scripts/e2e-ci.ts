@@ -152,7 +152,14 @@ async function execute(layout: Plan) {
     }
     console.log('Part %d: %d %s tests', number, tests.length, tests[0].target);
     const code = await runChild(process.execPath, args, { ...process.env, DSH_E2E_CI_DIGEST: layout.digest });
-    if (code !== 0) throw new Error('E2E partition failed: ' + number);
+    if (code !== 0) {
+      mkdirSync('.e2e', { recursive: true });
+      writeFileSync(
+        '.e2e/part.json',
+        JSON.stringify({ number, digest: layout.digest, tests: tests.length, inputDigest: inputBefore, status: 'failed', exitCode: code }),
+      );
+      throw new Error('E2E partition failed: ' + number);
+    }
     validateReport('.e2e/run/report.json', tests, layout.head);
   }
   const inputDigest = workspaceDigest();
