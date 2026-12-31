@@ -5,7 +5,7 @@ import { DEFAULT_SEARCH_ORDERS } from './roles.ts';
 import { DEFAULT_NETWORK_MODE, SETTINGS_SPEC } from './settingsSpec.ts';
 
 export const MAX_KEY_REFS = 8;
-export const CREDENTIAL_REFERENCE_PATTERN = /^(?:[A-Za-z_][A-Za-z0-9_]*)?$/u;
+export const CREDENTIAL_REFERENCE_PATTERN = /^\s*(?:[A-Za-z_][A-Za-z0-9_]*)?\s*$/u;
 const BASE_URL_DEFAULT_PATTERN = /^https:\/\/[a-z0-9.-]+(?::443)?\/*$/iu;
 
 export type CredentialReferenceKind = 'blank' | 'valid' | 'invalid';
@@ -67,25 +67,19 @@ export function readConfigValue(value: unknown): unknown {
   return value;
 }
 
-function providerDefaults(service: string, baseURL: string, extra: Readonly<Record<string, unknown>> = {}) {
+function providerDefaults<Extra extends Readonly<Record<string, unknown>> = Readonly<Record<never, never>>>(
+  service: string,
+  baseURL: string,
+  mode: 'search-and-fetch' | 'search-only' = 'search-and-fetch',
+  extra?: Extra,
+) {
   return Object.freeze({
     enabled: true,
     searchEnabled: true,
-    fetchEnabled: true,
+    ...(mode === 'search-and-fetch' ? { fetchEnabled: true } : {}),
     apiKeyEnv: `${service.toUpperCase()}_API_KEY`,
     baseURL,
-    ...extra,
-    networkMode: DEFAULT_NETWORK_MODE,
-  });
-}
-
-function searchOnlyProviderDefaults(service: string, baseURL: string, extra: Readonly<Record<string, unknown>> = {}) {
-  return Object.freeze({
-    enabled: true,
-    searchEnabled: true,
-    apiKeyEnv: `${service.toUpperCase()}_API_KEY`,
-    baseURL,
-    ...extra,
+    ...(extra ?? {}),
     networkMode: DEFAULT_NETWORK_MODE,
   });
 }
@@ -109,14 +103,16 @@ export const DEFAULT_SETTINGS = Object.freeze({
   defaultSearchOrder: DEFAULT_SEARCH_ORDERS.defaultSearchOrder,
   fetchOrder: DEFAULT_SEARCH_ORDERS.fetchOrder,
   cleanFetchOrder: DEFAULT_SEARCH_ORDERS.cleanFetchOrder,
-  anysearch: providerDefaults('anysearch', 'https://api.anysearch.com', { tag: '', zone: 'auto', cleanContent: true }),
+  anysearch: providerDefaults('anysearch', 'https://api.anysearch.com', 'search-and-fetch', { tag: '', zone: 'auto', cleanContent: true }),
   keenable: providerDefaults('keenable', 'https://api.keenable.ai'),
   exa: providerDefaults('exa', 'https://api.exa.ai'),
-  tavily: providerDefaults('tavily', 'https://api.tavily.com', { includeAnswer: true }),
+  tavily: providerDefaults('tavily', 'https://api.tavily.com', 'search-and-fetch', { includeAnswer: true }),
   firecrawl: providerDefaults('firecrawl', 'https://api.firecrawl.dev'),
-  tinyfish: providerDefaults('tinyfish', 'https://api.search.tinyfish.ai', { fetchBaseURL: 'https://api.fetch.tinyfish.ai' }),
+  tinyfish: providerDefaults('tinyfish', 'https://api.search.tinyfish.ai', 'search-and-fetch', {
+    fetchBaseURL: 'https://api.fetch.tinyfish.ai',
+  }),
   crawl4ai: providerDefaults('crawl4ai', 'https://api.crawl4ai.com'),
-  zhihu: searchOnlyProviderDefaults('zhihu', 'https://developer.zhihu.com', { includeMetadata: true, searchMode: 'global' }),
+  zhihu: providerDefaults('zhihu', 'https://developer.zhihu.com', 'search-only', { includeMetadata: true, searchMode: 'global' }),
   http: Object.freeze({ enabled: true }),
   semanticDedupThreshold: 0.95,
   enrichEnabled: true,

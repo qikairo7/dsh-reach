@@ -4,7 +4,7 @@ import { assertNever, CREDENTIAL_REFERENCE_PATTERN, SETTINGS_SPEC, settingDefaul
 import type { SettingsSpec } from './settings.ts';
 
 const PROVIDER_ID_PATTERN = `(?:${PROVIDER_IDS.map((id) => id.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|')})`;
-const PROVIDER_ORDER_PATTERN = new RegExp(`^[\\s,;]*(?:${PROVIDER_ID_PATTERN}(?:[\\s,;]+${PROVIDER_ID_PATTERN})*)?[\\s,;]*$`, 'iu');
+const PROVIDER_ORDER_PATTERN = new RegExp(`^[\\s,;]*(?:${PROVIDER_ID_PATTERN}(?:[\\s,;]+${PROVIDER_ID_PATTERN})*)?[\\s,;]*$`, 'i');
 
 export type ConfigField = ReturnType<typeof configField>;
 
@@ -25,7 +25,7 @@ export function configField(spec: SettingsSpec) {
       return z.array(z.union(spec.values)).default([...settingDefault(spec)]);
     case 'string': {
       const schema = spec.role === undefined ? z.string() : z.string().role(spec.role).pattern(CREDENTIAL_REFERENCE_PATTERN);
-      return schema.default(settingDefault(spec));
+      return (spec.role === undefined ? schema : z.transform(schema, (value) => value.trim())).default(settingDefault(spec));
     }
     case 'number': {
       let schema = z.number();
