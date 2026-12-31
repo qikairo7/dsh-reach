@@ -102,7 +102,7 @@ const desktopTarget = {
   platform: 'web',
   engine: web({ viewport: { width: 1710, height: 969 }, locale: 'zh-CN' }),
   app: {
-    url: desktopAppUrl(process.env),
+    url: desktopAppUrl(process.env, process.argv.slice(2)),
     identity: 'dsh-reach-isolated-desktop',
   },
 };

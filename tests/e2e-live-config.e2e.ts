@@ -131,12 +131,14 @@ test.describe('E2E magpie 模型与隔离宿主配置', { platforms: ['node'], t
           profileDir: join(dir, 'profile'),
         }),
       );
-      expect(desktopAppUrl({ DSH_E2E_SESSION_FILE: sessionFile })).toBe('http://127.0.0.1:19445');
+      expect(desktopAppUrl({ DSH_E2E_SESSION_FILE: sessionFile }, ['run'])).toBe('http://127.0.0.1:19317');
+      expect(desktopAppUrl({ DSH_E2E_SESSION_FILE: sessionFile }, ['mcp'])).toBe('http://127.0.0.1:19445');
+      expect(desktopAppUrl({ DSH_E2E_SESSION_FILE: sessionFile, DSH_E2E_AGENT: 'live' }, ['run'])).toBe('http://127.0.0.1:19445');
       writeFileSync(
         sessionFile,
         JSON.stringify({ loginUrl: 'http://example.com/?token=abc', origin: 'http://example.com', profileDir: join(dir, 'p') }),
       );
-      expect(desktopAppUrl({ DSH_E2E_SESSION_FILE: sessionFile })).toBe('http://127.0.0.1:19317');
+      expect(desktopAppUrl({ DSH_E2E_SESSION_FILE: sessionFile }, ['mcp'])).toBe('http://127.0.0.1:19317');
       writeFileSync(
         sessionFile,
         JSON.stringify({
@@ -145,7 +147,7 @@ test.describe('E2E magpie 模型与隔离宿主配置', { platforms: ['node'], t
           profileDir: process.env.SystemRoot || 'C:\\Windows',
         }),
       );
-      expect(desktopAppUrl({ DSH_E2E_SESSION_FILE: sessionFile })).toBe('http://127.0.0.1:19317');
+      expect(desktopAppUrl({ DSH_E2E_SESSION_FILE: sessionFile }, ['mcp'])).toBe('http://127.0.0.1:19317');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

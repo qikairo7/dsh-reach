@@ -124,13 +124,14 @@ export function isolatedSessionToken(env: AgentRuntimeEnv): string | undefined {
   }
 }
 
-export function desktopAppUrl(env: AgentRuntimeEnv): string {
+export function desktopAppUrl(env: AgentRuntimeEnv, argv: readonly string[] = process.argv.slice(2)): string {
   const explicit = env.DSH_E2E_DESKTOP_URL?.trim();
   if (explicit) {
     const url = loopbackUrl(explicit);
     if (!url) throw new Error('DSH_E2E_DESKTOP_URL 必须是 http://127.0.0.1 或 localhost 地址；修法：传入隔离宿主的 origin');
     return url.origin;
   }
+  if (!allowsLiveModel(env, argv)) return DEFAULT_DESKTOP_ORIGIN;
   const file = sessionFilePath(env);
   if (!existsSync(file)) return DEFAULT_DESKTOP_ORIGIN;
   try {
