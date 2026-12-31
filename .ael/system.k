@@ -115,7 +115,7 @@ impl.Bind(ref.component("sentry_telemetry")) {
 ael.Component("build_config") {
     title = "Build config"
     statement = "Builds server and browser bundles within deterministic artifact budgets."
-    preserves = [ref.invariant("repository_stays_lean_and_comment_free")]
+    preserves = [ref.invariant("manifest_consistency_rule_bindings")]
 }
 
 impl.Bind(ref.component("build_config")) {
@@ -124,16 +124,12 @@ impl.Bind(ref.component("build_config")) {
 
 ael.Component("repository_scripts") {
     title = "Repository scripts"
-    statement = "Generates and checks documentation from runtime settings and UI labels. Checks repository standards, artifact budgets, coverage ratchets, green-zone eligibility, and resumable release state."
+    statement = "Generates documentation from runtime settings and UI labels, enforces rule manifest consistency and repository standards, and manages resumable release state."
     preserves = [
         ref.invariant("release_never_leaves_half_published_lock")
-        ref.invariant("review_matches_revision")
         ref.invariant("portable_maintenance_evidence")
-        ref.invariant("repository_stays_lean_and_comment_free")
-        ref.invariant("model_verification_is_complete")
-        ref.invariant("local_verification_preserves_gates")
-        ref.invariant("development_cache_matches_inputs")
-        ref.invariant("e2e_optimization_preserves_evidence")
+
+        ref.invariant("manifest_consistency_rule_bindings")
 
     ]
     uses = [ref.component("build_config"), ref.component("core_runtime"), ref.component("host_entry"), ref.component("settings_page")]
@@ -144,9 +140,6 @@ impl.Bind(ref.component("repository_scripts")) {
     code = [
         impl.symbol("recoveryAction", file = "scripts/release-recovery.ts", purpose = "Resumes publication or rejects an unverified existing package.")
         impl.symbol("githubReady", file = "scripts/release-recovery.ts", purpose = "Checks for the tag, public release, and required assets.")
-        impl.symbol("verifyReceipt", file = "scripts/pr-review/independent.ts", purpose = "Authenticates the exact revision, roles, evidence and review lifetime.")
-        impl.symbol("allowDelivery", file = "scripts/delivery-policy.ts", purpose = "Requires current review, appropriate verification and a healthy main.")
-        impl.symbol("allowGreenMerge", file = "scripts/pr-review/merge-policy.ts", purpose = "Rejects an outdated base, a low review score or pending cleanup.")
         impl.symbol("canStartVerification", file = "scripts/verification-policy.ts", purpose = "Allows ready checks only before cancellation and within the configured concurrency limit.")
         impl.symbol("canReleaseLease", file = "scripts/verification-policy.ts", purpose = "Releases a run lock only when its complete ownership token matches.")
     ]
@@ -157,7 +150,7 @@ ael.Decision("code_is_ssot_ael_guards_invariants") {
     statement = "Source code is the behavioral truth while AEL guards invariants, bindings, and decisions that code."
     rationale = "Human prose specs and comment walls drift away from code. Code plus executable checks are authoritative; AEL binds the small set of invariants and active decisions to AST symbols and end-to-end verifiers with content pins."
     rejected_alternatives = {
-        markdown_spec_directories: "Prose specifications and ADR folders drift into a second competing truth source."
+        markdown_spec_directories: "Unvalidated prose rules drift from executable checks; rules belong in rule-manifest and code."
         status_field_adrs: "ADR status fields go stale; superseded decisions are replaced and rejected options recorded on the active Decision."
         comment_heavy_contracts: "Inline comments rot without breaking builds and mislead coding agents."
     }
@@ -170,7 +163,7 @@ ael.Decision("code_is_ssot_ael_guards_invariants") {
 
 ael.Decision("e2e_over_unit_mocks") {
     title = "Behavior E2E over unit mirrors"
-    statement = "Verification asserts externally observable behavior through e2e tests and coverage ratchets."
+    statement = "Verification asserts externally observable behavior through public interface, integration and browser tests."
     rationale = "Model-written unit tests mirror the same wrong assumptions as model-written implementation. Testing public boundaries, HTTP requests, host plugin registration, and real browser flows catches behavior regressions without coupling to private structure."
     rejected_alternatives = {
         yaml_mirror_contracts: "Contract scripts that grep source strings or mirror YAML configs pass while runtime behavior breaks."
@@ -183,14 +176,14 @@ ael.Decision("e2e_over_unit_mocks") {
     ]
 }
 
-ael.Decision("independent_review_auto_merge") {
-    title = "Independent review before auto-merge"
-    statement = "Automatic merging requires an eligible current revision, successful required checks and an accepted review. The whole change must be green. Sensitive changes require independent security review, incremental verification and explicit human approval for the current revision; full E2E runs before release."
-    rationale = "Review attention belongs on billing, credentials, network exfiltration, workflows, dependencies, and gate rules. Deterministic paths classify risk instead of diff size, and trusted main checks signed evidence for the reviewed revision."
+ael.Decision("deterministic_auto_merge") {
+    title = "Deterministic CI gates drive automatic merge"
+    statement = "Pull requests merge automatically via GitHub native auto-merge when deterministic checks and integration behavior tests pass; full E2E runs before release and exploratory QA reports do not block release."
+    rationale = "For a single-maintainer project, signed multi-role review receipts, red-line file classifications and percentage coverage gates create friction without verifying user-observable behavior."
     rejected_alternatives = {
-        self_approval_bots: "GitHub rejects approving a pull request with the same token owner that opened it."
-        line_count_risk_gates: "Line-count or file-count gates block safe refactors and wave through tiny credential changes."
-        adversarial_multi_agent_review: "Unverified review debates generate speculative noise without reproductions."
+        signed_receipt_approval: "Signed review receipts expire on each new commit and stall delivery."
+        red_line_file_gates: "Path-based red lines block automated refactoring of scripts and workflows."
+        percentage_coverage_gates: "Percentage targets incentivize trivial tests instead of user-behavior coverage."
     }
     governs = [ref.component("repository_scripts")]
 }

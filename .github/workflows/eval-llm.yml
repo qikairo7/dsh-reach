@@ -67,11 +67,3 @@ jobs:
             .e2e/eval/report.md
           if-no-files-found: warn
           retention-days: 14
-      - name: Record verification scope
-        if: always()
-        env:
-          CHECK_RESULTS: >-
-            install=${{steps.install.outcome}}
-            eval=${{steps.eval.outcome}}
-            summary=${{steps.summary.outcome}}
-        run: node scripts/verification.ts report

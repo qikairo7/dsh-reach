@@ -15,6 +15,10 @@
 
 ### 研发与工程
 
+- 测试与质量门禁转向用户行为层：不写单元测试、撤掉覆盖率百分比硬门槛与强制 `prove-fix`，删除基于多模型裁决、签名回执和绿/红线分类的自动合并审批机；改用 GitHub 原生自动合并，以确定性 Lint/契约检查、凭据安全扫描与公开接口/UI 集成行为测试全绿作为唯一合并条件。
+- 文本规范代码化落地：规则统一收敛到 `config/rule-manifest.ts`，由 `scripts/check-rules.ts` 生成 `AGENTS.md` 清单表与 `docs/rule-manifest.json` 并校验执行器锚点一致性，oxlint 契约插件 `config/oxlint-contracts.mjs` 直接拦截单测、内部模块导入、服务端子进程与审批门禁回流。
+- 关键流程测试收敛为高内聚集成测试文件（公开搜索/抓取集成、安全边界、会话与状态、设置页与工具浏览器流程、发布与契约冒烟）；发版前由 `release-explore.yml` 自动触发 LLM 扮演 QA 的探索测试，只产出报告供发版前清理问题。
+
 - 新增可选的匿名内部错误上报（`sentryEnabled`，默认关闭）：开启后仅把插件内部非预期代码异常以脱敏形式异步发送至 Sentry，不外发密钥、查询词或网页正文，不挂钩宿主全局异常处理，上报失败不影响搜索与抓取。
 - 本机限制收敛为仅拦全量 E2E：未指定具体测试文件或筛选条件的 `e2e-run` 及整包 `test:product`/`test:infra` 在非 GitHub Actions 环境拒绝运行（退出码 78，`DSH_LOCAL_E2E=1` 可显式放行）；指定测试文件、`test:changed`、`prove-fix` 与静态检查不受限制。
 - 升级 E2E 测试工具链至 `e2e` `0.27.0-beta.2`，同步升级配套 `@e2e-dev/core`、`@e2e-dev/web` 与 `@e2e-dev/html-reporter`；适配目标引擎声明、`app` 配置迁移、`app.open`/`screen.navigate` 与 `context`/`screen` API 变更，客户端覆盖率采集由 Playwright 钩子切换为基于 CDP `Profiler` 的精确覆盖率采集，CI 浏览器缓存同步迁移到新版浏览器目录。
