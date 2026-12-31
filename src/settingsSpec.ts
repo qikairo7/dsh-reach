@@ -375,7 +375,7 @@ const NETWORK_MODE_SERVICES = Object.freeze([
   ...new Set(PROVIDER_CATALOG.map((entry) => entry.settingsKey).filter((service) => service !== 'http' && service !== 'x')),
 ]);
 
-type NetworkModeSpec = Extract<SettingsSpec, { readonly kind: KIND_ENUM }> & {
+type NetworkModeSpec = Extract<SettingsSpec, { readonly kind: 'enum' }> & {
   readonly role?: undefined;
   readonly coerce?: undefined;
   readonly min?: undefined;
