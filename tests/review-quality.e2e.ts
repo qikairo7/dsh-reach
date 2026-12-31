@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { expect, test } from 'e2e';
 
 const cli = resolve(import.meta.dirname, '../scripts/pr-review/quality.ts');
@@ -93,8 +93,10 @@ test.describe('增量质量审查', { platforms: ['node'], tags: ['smoke', 'gree
       const output = result.stdout.trim().split('\n');
       expect(output).toHaveLength(2);
       expect(output[1]).toContain('src/many.ts:12 non-null assertion');
-      detail = output[1]?.match(/其余 4 项见 ([^：]+)：/u)?.[1];
+      detail = output[1]?.match(/其余 4 项见 (.+)：/u)?.[1];
       expect(detail).toBeTruthy();
+      const detailDirectory = dirname(detail ?? '');
+      expect(basename(detailDirectory)).toMatch(/^dsh-quality-/u);
       expect(existsSync(detail ?? '')).toBe(true);
       const details = readFileSync(detail ?? '', 'utf8')
         .trim()
@@ -104,7 +106,7 @@ test.describe('增量质量审查', { platforms: ['node'], tags: ['smoke', 'gree
       expect(details[11]).toContain('src/many.ts:12 non-null assertion');
       expect(details[11]).toContain('禁止 ! 断言');
     } finally {
-      if (detail) rmSync(dirname(detail), { recursive: true, force: true });
+      if (detail && /^dsh-quality-/u.test(basename(dirname(detail)))) rmSync(dirname(detail), { recursive: true, force: true });
     }
   });
 
