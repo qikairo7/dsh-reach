@@ -43,6 +43,11 @@ const BASE_SETTINGS_SPEC = [
     kind: 'boolean',
   },
   {
+    key: 'sentryEnabled',
+    path: 'sentryEnabled',
+    kind: 'boolean',
+  },
+  {
     key: 'officialDocsEnabled',
     path: 'officialDocsEnabled',
     kind: 'boolean',

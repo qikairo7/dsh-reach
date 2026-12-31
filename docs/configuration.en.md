@@ -35,6 +35,7 @@ Enter only a reference name in credential fields. Save the secret on the setting
 | Clean extraction engines    | `cleanExtractProviders` | `keenable`, `anysearch`, `exa` | Provider IDs    |
 | Language routing            | `languageRouting`       | `true`                         | `true`, `false` |
 | Direct fetch via host proxy | `fetchViaHostProxy`     | `false`                        | `true`, `false` |
+| Error reporting             | `sentryEnabled`         | `false`                        | `true`, `false` |
 | Evidence enrichment         | `enrichEnabled`         | `true`                         | `true`, `false` |
 | Enriched results            | `enrichTopN`            | `1`                            | Integer 0–10    |
 | Minimum summary length      | `enrichSummaryMinChars` | `800`                          | Integer ≥ 1     |

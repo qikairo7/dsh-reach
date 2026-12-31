@@ -69,6 +69,7 @@ const UI_PRESENTATION: readonly SettingsPresentationRow[] = [
   { key: 'fxEmbedEnabled', card: 'backends', group: 'backend:x', level: 'common', control: 'switch' },
   { key: 'languageRouting', card: 'fetch', group: null, level: 'common', control: 'switch' },
   { key: 'fetchViaHostProxy', card: 'fetch', group: 'transport', level: 'advanced', control: 'switch' },
+  { key: 'sentryEnabled', card: 'fetch', group: 'transport', level: 'advanced', control: 'switch' },
   { key: 'officialDocsEnabled', card: 'search', group: null, level: 'common', control: 'switch' },
   { key: 'newsFreshnessEnabled', card: 'search', group: null, level: 'common', control: 'switch' },
   { key: 'chineseSearchOrder', card: 'routing', group: 'orders', level: 'advanced', control: 'text' },

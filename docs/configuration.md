@@ -35,6 +35,7 @@
 | 干净抓取抽取引擎   | `cleanExtractProviders` | `keenable`, `anysearch`, `exa` | 来源 ID 列表    |
 | 语言路由           | `languageRouting`       | `true`                         | `true`, `false` |
 | 直连抓取走宿主代理 | `fetchViaHostProxy`     | `false`                        | `true`, `false` |
+| 匿名错误上报       | `sentryEnabled`         | `false`                        | `true`, `false` |
 | 证据增强           | `enrichEnabled`         | `true`                         | `true`, `false` |
 | 增强条数           | `enrichTopN`            | `1`                            | 整数 0–10       |
 | 摘要最小字符数     | `enrichSummaryMinChars` | `800`                          | 整数 ≥ 1        |

@@ -434,6 +434,13 @@
         }
       }
     },
+    "invariant.sentry_telemetry_is_opt_in_and_scrubbed": {
+      "verifier_files": {
+        "tests/sentry-telemetry.e2e.ts": {
+          "content_hash": "6a99a68d552c3a1da4561c9dd77655e9849baafd6bcdc15cc2d25138348b3157"
+        }
+      }
+    },
     "invariant.settings_persist_after_reload": {
       "verifier_files": {
         "tests/settings.e2e.ts": {
@@ -610,7 +617,7 @@
         },
         "src::settings::DEFAULT_SETTINGS": {
           "file": "src/settings.ts",
-          "signature_hash": "e7b1ea68db29759b70fb1036862a8d6dddb2537d449cbb22851ba52b0abfcc3f"
+          "signature_hash": "20b570ec46d9de365dfd28193ea94b68b11556d39a55e84dc6ac67e522679f35"
         },
         "src::sharedCooldown::createSharedCooldownStore": {
           "file": "src/sharedCooldown.ts",
@@ -663,6 +670,18 @@
         "scripts::verification-policy::canStartVerification": {
           "file": "scripts/verification-policy.ts",
           "signature_hash": "983f3ce9afd117b550a160e42733b6cbbf3d8a92680a4729d48a2966ae7cedb9"
+        }
+      }
+    },
+    "component.sentry_telemetry": {
+      "signatures": {
+        "src::sentry::createSentryReporter": {
+          "file": "src/sentry.ts",
+          "signature_hash": "7b50f69b40981212d74e97398de7eeda3d2d8465ab30de9d216b6f3aa0c989d0"
+        },
+        "src::sentry::isReportableError": {
+          "file": "src/sentry.ts",
+          "signature_hash": "ad5a14eec78bc3db03743fc907788dd7a8ba75d1bfe02d65c9d48cadbf7a0101"
         }
       }
     }

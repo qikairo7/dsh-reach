@@ -112,6 +112,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   xSessionEnabled: false,
   languageRouting: true,
   fetchViaHostProxy: false,
+  sentryEnabled: false,
   qualityMaxEngines: 4,
   qualityExcludedProviders: Object.freeze([]),
   fastPrimaryProvider: '',

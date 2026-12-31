@@ -6,7 +6,7 @@ ael.Component("host_entry") {
     title = "Host entry"
     statement = "Builds the provider registry and registers search and fetch with the host."
     preserves = [ref.invariant("gate_survives_provider_outage"), ref.invariant("native_site_routing")]
-    uses = [ref.component("core_runtime"), ref.component("providers")]
+    uses = [ref.component("core_runtime"), ref.component("providers"), ref.component("sentry_telemetry")]
 }
 
 impl.Bind(ref.component("host_entry")) {
@@ -95,6 +95,21 @@ ael.Component("settings_page") {
 
 impl.Bind(ref.component("settings_page")) {
     owns = [impl.glob("src/client/**")]
+}
+
+ael.Component("sentry_telemetry") {
+    title = "Opt-in Sentry error telemetry"
+    statement = "Sends only scrubbed unexpected internal exceptions to the configured official Sentry ingest endpoint when explicitly enabled, without altering error outcomes or hooking host globals."
+    preserves = [ref.invariant("sentry_telemetry_is_opt_in_and_scrubbed")]
+    uses = [ref.component("core_runtime")]
+}
+
+impl.Bind(ref.component("sentry_telemetry")) {
+    owns = [impl.glob("src/sentry.ts")]
+    code = [
+        impl.symbol("createSentryReporter", file = "src/sentry.ts", purpose = "Queues and dispatches scrubbed internal exceptions with deduplication and bounded timeouts.")
+        impl.symbol("isReportableError", file = "src/sentry.ts", purpose = "Filters expected business and control-flow failures out of error reporting.")
+    ]
 }
 
 ael.Component("build_config") {

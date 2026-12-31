@@ -204,6 +204,7 @@ export const en = {
   hZhihuNetworkMode: networkModeHintEn,
   fHttpEnabled: 'Enable direct HTTP fetch',
   fFetchViaHostProxy: 'Direct fetch via host proxy',
+  fSentryEnabled: 'Error reporting',
   hFetchViaHostProxy:
     'Off pins the validated address to the connection, which an installed proxy cannot take over. On hands the request to the host fetch so its proxy policy applies, and the host then owns DNS re-binding protection.',
 

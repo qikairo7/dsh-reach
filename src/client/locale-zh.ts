@@ -197,6 +197,7 @@ export const zh = {
   hZhihuNetworkMode: networkModeHintZh,
   fHttpEnabled: '启用直连 HTTP 抓取',
   fFetchViaHostProxy: '直连抓取走宿主代理',
+  fSentryEnabled: '匿名错误上报',
   hFetchViaHostProxy:
     '关：把校验过的地址钉到连接上，装好的企业代理接管不了这条连接。开：请求交给宿主的 fetch，代理策略生效，DNS 重绑定的防护改由宿主负责。',
 
