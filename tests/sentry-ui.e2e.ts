@@ -4,7 +4,7 @@ import { dshTest, openDshSettings, reopenDshSettings, saveSettings, setSwitch } 
 dshTest(
   '匿名错误上报开关默认关闭，开启保存并刷新后保持，关闭恢复默认',
   { platforms: ['web'], tags: ['smoke'] },
-  async ({ app, browser, dsh, screen }) => {
+  async ({ dsh, screen }) => {
     const reportToggle = /^匿名错误上报$|^Error reporting$/u;
     const openTransportTab = async () => {
       await reopenDshSettings(screen);
@@ -13,19 +13,19 @@ dshTest(
       await expect(screen.getByRole('switch', { name: reportToggle })).toBeVisible();
     };
 
-    await openDshSettings(app, screen, dsh);
+    await openDshSettings(screen, dsh);
     await openTransportTab();
     await expect(screen.getByRole('switch', { name: reportToggle })).not.toBeChecked();
 
     await setSwitch(screen, reportToggle, true);
     await saveSettings(screen);
-    await browser.reload();
+    await screen.reload();
     await openTransportTab();
     await expect(screen.getByRole('switch', { name: reportToggle })).toBeChecked();
 
     await setSwitch(screen, reportToggle, false);
     await saveSettings(screen);
-    await browser.reload();
+    await screen.reload();
     await openTransportTab();
     await expect(screen.getByRole('switch', { name: reportToggle })).not.toBeChecked();
   },
