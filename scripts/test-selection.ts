@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { enforceLocalE2eGate } from './local-e2e-gate.ts';
 
 interface SelectionPlan {
   readonly kind: 'docs' | 'module' | 'desktop' | 'full';
@@ -238,6 +239,7 @@ function runPlan(): void {
     );
     return;
   }
+  enforceLocalE2eGate('test-selection --run');
   const runDir = join(reportDir, 'runs');
   mkdirSync(runDir, { recursive: true });
   let failedIndex = -1;

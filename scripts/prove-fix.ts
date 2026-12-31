@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { enforceLocalE2eGate } from './local-e2e-gate.ts';
 
 interface RevertedFile {
   readonly path: string;
@@ -180,6 +181,7 @@ function main(): number {
 }
 
 if (import.meta.main) {
+  enforceLocalE2eGate('prove-fix');
   try {
     process.exitCode = main();
   } catch (error) {

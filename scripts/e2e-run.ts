@@ -8,6 +8,7 @@ import { combineLogicAndRender, printMergedSummary } from './e2e-report.ts';
 import { runSharded } from './e2e-sharded.ts';
 import { acquireRun, beginRun, completeRun, validateRunOutput } from './e2e-run-state.ts';
 import { createRunCancellation } from './process-cancellation.ts';
+import { enforceLocalE2eGate } from './local-e2e-gate.ts';
 
 const LIST_VALUE_FLAGS = new Set([
   '--config',
@@ -149,6 +150,7 @@ async function finishHost(host: IsolatedHost, logic: Promise<number> | undefined
 }
 
 const rawUserArgs = process.argv.slice(2);
+enforceLocalE2eGate('e2e-run');
 const fast = rawUserArgs.includes('--fast');
 const userArgs = rawUserArgs.filter((arg) => !['--no-coverage-gate', '--fast'].includes(arg));
 if (userArgs.some((arg) => ['--help', '-h', '--version'].includes(arg))) {

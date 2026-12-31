@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, globSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { enforceLocalE2eGate } from './local-e2e-gate.ts';
 
 const INFRA_FILES: readonly string[] = [
   'tests/ael-review-evidence.e2e.ts',
@@ -46,6 +47,7 @@ const INFRA_FILES: readonly string[] = [
   'tests/jev-choice.e2e.ts',
   'tests/jev-privacy.e2e.ts',
   'tests/jev-selection.e2e.ts',
+  'tests/local-e2e-gate.e2e.ts',
   'tests/local-verification.e2e.ts',
   'tests/main-compatibility-gate.e2e.ts',
   'tests/merge-checks.e2e.ts',
@@ -103,6 +105,7 @@ const INFRA_FILES: readonly string[] = [
 
 const root = resolve(import.meta.dirname, '..');
 const infraSet = new Set(INFRA_FILES);
+enforceLocalE2eGate('e2e-product');
 const mode = process.argv[2];
 
 function main(): number {
