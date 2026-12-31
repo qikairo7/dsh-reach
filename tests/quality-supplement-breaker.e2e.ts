@@ -14,7 +14,7 @@ interface RecordedRequest {
 
 interface RegisteredSearch {
   readonly id: string;
-  search(request: { query: string; maxResults?: number }): Promise<{ sources: readonly { url: string }[] }>;
+  search(request: { query: string; maxResults?: number }, signal?: AbortSignal): Promise<{ sources: readonly { url: string }[] }>;
 }
 
 function installNetwork() {
@@ -75,7 +75,7 @@ function installNetwork() {
   };
 }
 
-function registerSearch(extraSettings: Record<string, unknown> = {}) {
+function registerSearch(extraSettings: Record<string, unknown> = {}, logs: string[] = []) {
   const searches: RegisteredSearch[] = [];
   apply(
     {
@@ -88,7 +88,7 @@ function registerSearch(extraSettings: Record<string, unknown> = {}) {
       },
       get: () => undefined,
       inject: () => undefined,
-      logger: () => ({ warn: () => undefined, debug: () => undefined }),
+      logger: () => ({ warn: () => undefined, debug: (message: string) => logs.push(message) }),
       web: {
         registerSearchProvider: (provider: RegisteredSearch) => searches.push(provider),
         registerFetchProvider: () => undefined,
@@ -110,11 +110,11 @@ function registerSearch(extraSettings: Record<string, unknown> = {}) {
       tavilyEnabled: true,
       tavilyApiKeyEnv: 'DSH_E2E_QUALITY_TAVILY_KEY',
       tavilyNetworkMode: 'host',
-      ...extraSettings,
       firecrawlEnabled: false,
       tinyfishEnabled: false,
       crawl4aiEnabled: false,
       zhihuEnabled: false,
+      ...extraSettings,
     } as never,
   );
   const search = searches.findLast((provider) => provider.id === 'auto');
@@ -124,11 +124,7 @@ function registerSearch(extraSettings: Record<string, unknown> = {}) {
 
 async function tripTavily(search: RegisteredSearch) {
   for (let index = 0; index < 3; index += 1) {
-    const failed = await search.search({ query: 'global market news update ' + index, maxResults: 1 }).then(
-      () => false,
-      () => true,
-    );
-    assert.equal(failed, true);
+    await assert.rejects(search.search({ query: 'global market news update ' + index, maxResults: 1 }), { code: 'WEB_PROVIDER_ERROR' });
   }
 }
 
@@ -236,10 +232,7 @@ test('官方文档补充成功清除提供方历史失败计数，避免残留�
   try {
     network.pushTavilyStatuses(503, 200, 503, 200);
     const search = registerSearch({ breakerFailureThreshold: 2, breakerCooldownMs: 600_000 });
-    await search.search({ query: 'global market news update one', maxResults: 1 }).then(
-      () => assert.fail('expected first news search to fail'),
-      () => true,
-    );
+    await assert.rejects(search.search({ query: 'global market news update one', maxResults: 1 }), { code: 'WEB_PROVIDER_ERROR' });
     assert.deepEqual(
       network.requests.map((request) => request.provider),
       ['tavily'],
@@ -253,10 +246,7 @@ test('官方文档补充成功清除提供方历史失败计数，避免残留�
     );
 
     network.requests.length = 0;
-    await search.search({ query: 'global market news update three', maxResults: 1 }).then(
-      () => assert.fail('expected third news search to fail'),
-      () => true,
-    );
+    await assert.rejects(search.search({ query: 'global market news update three', maxResults: 1 }), { code: 'WEB_PROVIDER_ERROR' });
     assert.deepEqual(
       network.requests.map((request) => request.provider),
       ['tavily'],
@@ -274,5 +264,63 @@ test('官方文档补充成功清除提供方历史失败计数，避免残留�
     );
   } finally {
     network.restore();
+  }
+});
+
+test('补充请求返回前用户已取消时拒绝交付结果且不触发熔断', { platforms: ['node'] }, async () => {
+  const originalFetch = globalThis.fetch;
+  const controller = new AbortController();
+  const cancelReason = new Error('user cancelled');
+  const providers: string[] = [];
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url === EXA_URL) {
+      providers.push('exa');
+      return Response.json({
+        results: [{ url: COMMUNITY_URL, title: 'Community TypeScript guide', text: 'Community summary' }],
+      });
+    }
+    if (url === TAVILY_URL) {
+      providers.push('tavily');
+      const body = new TextEncoder().encode(
+        JSON.stringify({
+          results: [
+            {
+              url: OFFICIAL_URL,
+              title: 'TypeScript Handbook',
+              content: 'Official TypeScript documentation for the handbook.',
+            },
+          ],
+        }),
+      );
+      return new Response(
+        new ReadableStream({
+          pull(stream) {
+            if (!controller.signal.aborted) controller.abort(cancelReason);
+            stream.enqueue(body);
+            stream.close();
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    throw new Error('Unexpected provider request: ' + url);
+  };
+  try {
+    const logs: string[] = [];
+    const search = registerSearch({ breakerFailureThreshold: 1, breakerCooldownMs: 600_000 }, logs);
+    const request = { query: 'TypeScript official documentation cancelled', maxResults: 2 };
+    await assert.rejects(search.search(request, controller.signal), { code: 'WEB_ABORTED' });
+    assert.deepEqual(providers, ['exa', 'tavily']);
+
+    providers.length = 0;
+    const result = await search.search(request);
+    assert.deepEqual(providers, ['exa', 'tavily']);
+    assert.ok(result.sources.some((source) => source.url === OFFICIAL_URL));
+    const trails = logs.filter((line) => line.startsWith('provider trail '));
+    assert.deepEqual(trails, ['provider trail ' + JSON.stringify({ capability: 'search', tried: providers, answered: providers })]);
+    assert.ok(!logs.join('').includes(request.query));
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });

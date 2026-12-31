@@ -1,5 +1,5 @@
 import { canFallbackFailure, FAILURE_CLASSES, errorMessage, failureStatus, internalErrorMark, webError } from './errors.ts';
-import type { Clock } from './deadline.ts';
+import { isInternalDeadline, type Clock } from './deadline.ts';
 import { attemptsAfterSkip, canAttempt } from './attemptPolicy.ts';
 import { providerSettings } from './settings.ts';
 
@@ -16,7 +16,7 @@ interface RunnerProvider<Request, Result> {
 }
 
 export interface AttemptOptions {
-  readonly domains?: readonly string[];
+  readonly domains: readonly string[];
 }
 
 export interface AttemptContext<Request> {
@@ -66,8 +66,7 @@ export interface RunnerSettings {
 
 type DebugSink = (message: string, details: { capability: Capability; tried: string[]; answered: Array<string | undefined> }) => void;
 
-type Inspection<Request, Result> =
-  { provider: RunnerProvider<Request, Result>; reason?: string } | { provider?: undefined; reason: string };
+type Inspection<Request, Result> = { call: CapabilityCall<Request, Result> } | { reason: string };
 
 interface WeakPolicy<Result> {
   isWeak(result: Result): boolean;
@@ -108,14 +107,21 @@ function methodFor<Request, Result>(
   capability: Capability,
   options?: AttemptOptions,
 ): CapabilityCall<Request, Result> | undefined {
-  if (options?.domains !== undefined) {
-    const domainCall = capability === 'search' ? provider.searchWithDomains : undefined;
+  if (options !== undefined) {
+    if (capability !== 'search' || options.domains.length === 0) return undefined;
+    const domainCall = provider.searchWithDomains;
     if (typeof domainCall !== 'function') return undefined;
     const domains = [...options.domains];
     return (request, signal) => domainCall.call(provider, request, domains, signal);
   }
   const call = provider[capability];
   return typeof call === 'function' ? (request, signal) => call.call(provider, request, signal) : undefined;
+}
+
+export function throwIfCallerAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true && !isInternalDeadline(signal)) {
+    throw webError('Request aborted', 'WEB_ABORTED', { cause: signal.reason });
+  }
 }
 
 export class ProviderHealth {
@@ -194,26 +200,22 @@ export class ProviderRunner<Request, Result> {
   declare providers: Record<string, RunnerProvider<Request, Result>>;
   declare health: ProviderHealth;
   declare debug: DebugSink | undefined;
-  declare guards: readonly AttemptGuard<Request, Result>[];
 
   constructor({
     settings,
     providers,
     debug,
     clock,
-    guards = [],
   }: {
     settings: () => RunnerSettings;
     providers: Record<string, RunnerProvider<Request, Result>>;
     debug?: unknown;
     clock: Clock;
-    guards?: readonly AttemptGuard<Request, Result>[];
   }) {
     this.settings = settings;
     this.providers = providers;
     this.health = new ProviderHealth(clock);
     this.debug = typeof debug === 'function' ? (debug as DebugSink) : undefined;
-    this.guards = guards;
   }
 
   recordTrail(capability: Capability, tried: string[], answered: Array<string | undefined>): void {
@@ -245,9 +247,9 @@ export class ProviderRunner<Request, Result> {
   async inspect(name: string, capability: Capability, options?: AttemptOptions): Promise<Inspection<Request, Result>> {
     const settings = this.settings();
     const provider = this.providers[name];
-    if (provider === undefined || methodFor(provider, capability, options) === undefined) {
-      return { reason: `${name}: unavailable` };
-    }
+    if (provider === undefined) return { reason: `${name}: unavailable` };
+    const call = methodFor(provider, capability, options);
+    if (call === undefined) return { reason: `${name}: unavailable` };
     if (!providerCapabilityEnabled(settings, name, capability)) {
       return { reason: providerSettings(settings, name)?.enabled === false ? `${name}: disabled` : `${name}: capability disabled` };
     }
@@ -258,44 +260,25 @@ export class ProviderRunner<Request, Result> {
     } catch {
       return { reason: `${name}: readiness check failed` };
     }
-    return { provider };
+    return { call };
   }
 
   async attempt(name: string, capability: Capability, request: Request, signal?: AbortSignal, options?: AttemptOptions): Promise<Result> {
     const settings = this.settings();
+    throwIfCallerAborted(signal);
     const allowed = allowedFailureClasses(settings);
     const since = this.health.stamp;
-    const { provider, reason } = await this.inspect(name, capability, options);
-    const call = provider === undefined ? undefined : methodFor(provider, capability, options);
-    if (call === undefined) throw new ProviderSkipError(reason ?? `${name}: unavailable`);
-    let guardedRequest = request;
-    const context: AttemptContext<Request> = { provider: name, capability, request, signal, settings };
-    const acquired: Array<{ guard: AttemptGuard<Request, Result>; permit: AttemptPermit }> = [];
+    const inspection = await this.inspect(name, capability, options);
+    throwIfCallerAborted(signal);
+    if ('reason' in inspection) throw new ProviderSkipError(inspection.reason);
+    if (isInternalDeadline(signal)) throw new ProviderSkipError(`${name}: deadline elapsed`);
     try {
-      for (const guard of this.guards) {
-        const decision = await guard.begin({ ...context, request: guardedRequest });
-        if ('skip' in decision) throw new ProviderSkipError(`${name}: ${decision.skip}`, decision.failure);
-        acquired.push({ guard, permit: decision.permit });
-        if (decision.request !== undefined) guardedRequest = decision.request;
-      }
-      let result = await call(guardedRequest, signal);
-      for (const { guard, permit } of [...acquired].reverse()) {
-        if (guard.commit !== undefined) result = await guard.commit(permit, result, { ...context, request: guardedRequest });
-      }
+      const result = await inspection.call(request, signal);
+      throwIfCallerAborted(signal);
       this.health.success(name, since);
       return result;
     } catch (error) {
-      for (const { guard, permit } of [...acquired].reverse()) {
-        try {
-          await guard.fail?.(permit, error, { ...context, request: guardedRequest });
-        } catch (cleanupError) {
-          this.debug?.('provider guard cleanup failed', {
-            capability,
-            tried: [name],
-            answered: [errorMessage(cleanupError)],
-          });
-        }
-      }
+      throwIfCallerAborted(signal);
       const attemptedFailure = error instanceof ProviderSkipError && error.failure?.attempted === true ? error.failure : undefined;
       if (error instanceof ProviderSkipError && attemptedFailure === undefined) throw error;
       const failure = attemptedFailure ?? error;

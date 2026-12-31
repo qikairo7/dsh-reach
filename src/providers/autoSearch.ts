@@ -238,7 +238,7 @@ export class AutoSearchProvider {
       }
     } else if (mode === 'fast') {
       for (const name of this.runner.candidates('search', order)) {
-        if ((await this.runner.inspect(name, 'search')).provider !== undefined) {
+        if ('call' in (await this.runner.inspect(name, 'search'))) {
           routed.fastHead = { name, timeoutMs: fastHeadBudgetMs(settings) };
           break;
         }

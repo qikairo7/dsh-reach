@@ -173,7 +173,12 @@ export function headBudgetedProviders(providers: Record<string, SearchRegistryEn
             ? {}
             : {
                 searchWithDomains: (request: RoutedSearchRequest, domains: string[], signal?: AbortSignal) =>
-                  searchWithHeadBudget({ ...provider, search: (r, s) => domainSearch(r, domains, s) }, name, request, signal),
+                  searchWithHeadBudget(
+                    { ...provider, search: (query, active) => domainSearch(query, domains, active) },
+                    name,
+                    request,
+                    signal,
+                  ),
               }),
         }
       : provider;

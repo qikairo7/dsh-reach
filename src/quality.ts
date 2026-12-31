@@ -1,5 +1,5 @@
 import type { WebSearchRequest, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/types';
-import { isAbortLike, isRecoverable, webError } from './errors.ts';
+import { isAbortLike, isRecoverable } from './errors.ts';
 import { isInternalDeadline } from './deadline.ts';
 import type { Clock } from './deadline.ts';
 import { hostMatchesDomain } from './domains.ts';
@@ -12,8 +12,7 @@ import { constrainSearchResult, searchProviderOrder } from './routingPolicy.ts';
 import { PROVIDER_CATALOG } from './catalog.ts';
 import { enrichSources } from './enrich.ts';
 import type { EnrichSettings, SourceFetcher } from './enrich.ts';
-import { ProviderSkipError } from './providerRunner.ts';
-import type { AttemptOptions } from './providerRunner.ts';
+import { ProviderSkipError, throwIfCallerAborted, type AttemptOptions } from './providerRunner.ts';
 import { rankSearchResult } from './searchResults.ts';
 import { fuseSearchRankings } from './rankFusion.ts';
 
@@ -94,12 +93,6 @@ function hasOfficialSource(successes: SuccessEntry[], domains: string[]): boolea
   );
 }
 
-function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted === true && !isInternalDeadline(signal)) {
-    throw webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
-  }
-}
-
 function supplementProviderId(kind: SupplementKind): string | undefined {
   const entry =
     kind === 'official-docs'
@@ -117,11 +110,13 @@ async function runSupplement(
   if (providerId === undefined) return { status: 'skipped' };
   const { request, signal, settings, runner, tried, attempted } = context;
   if (isQualityExcludedProvider(providerId, settings) || tried.includes(providerId)) return { status: 'skipped' };
-  throwIfAborted(signal);
+  throwIfCallerAborted(signal);
+  if (isInternalDeadline(signal)) return { status: 'skipped' };
   let outcome: SupplementOutcome;
   try {
-    const options: AttemptOptions | undefined = domains.length > 0 ? { domains: [...domains] } : undefined;
+    const options = kind === 'official-docs' ? { domains } : undefined;
     const result = await runner.attempt(providerId, 'search', request, signal, options);
+    throwIfCallerAborted(signal);
     const sources =
       kind === 'official-docs'
         ? filterOfficialDocs(result.sources).filter((source) => domains.some((domain) => hostMatchesDomain(source.url, domain)))
@@ -129,14 +124,14 @@ async function runSupplement(
     const filtered = { ...result, sources };
     outcome = sources.length > 0 ? { status: 'answered', name: providerId, result: filtered } : { status: 'empty' };
   } catch (error) {
-    throwIfAborted(signal);
+    throwIfCallerAborted(signal);
     if (error instanceof ProviderSkipError && error.failure?.attempted !== true) return { status: 'skipped' };
     if (isAbortLike(error) && !isInternalDeadline(signal)) throw error;
     outcome = { status: 'failed' };
   }
   if (!tried.includes(providerId)) tried.push(providerId);
   attempted?.add(providerId);
-  return outcome;
+  return isInternalDeadline(signal) ? { status: 'empty' } : outcome;
 }
 
 export function qualityEngineLimit(settings: QualitySettings): number {
@@ -190,7 +185,7 @@ export class QualityEngine {
         }
       }
     }
-    throwIfAborted(signal);
+    throwIfCallerAborted(signal);
     if (terminal !== undefined) {
       this.runner.recordTrail('search', tried, []);
       throw terminal;
@@ -257,6 +252,7 @@ export class QualityEngine {
       signal,
       now,
     });
+    throwIfCallerAborted(signal);
     return { ...ranked, sources: finalSources };
   }
 }
