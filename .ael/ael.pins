@@ -9,7 +9,7 @@
           "content_hash": "02b0dd7b6eabb00badb9ca29a0917dfbedc4e3cb37aa7d54169b73e1f5039cd3"
         },
         "tests/standards-cli.e2e.ts": {
-          "content_hash": "2d1278db64036712be4ac3922bc6a980736ad69e43d45ea6793b634ed5d90970"
+          "content_hash": "dbed1bdd3f5c779db965771757bca7266f966397b0521e6579f74be31d98b93a"
         },
         "tests/web-tools.e2e.ts": {
           "content_hash": "5c716f28337eb5a4eeeb7d5e82f7e88a8c4f87d20d01d0886a932cd8e32bcf26"
@@ -351,10 +351,10 @@
           "content_hash": "56b7259eb770012e5a2c20a5120a7bd1cf5039a24cb33a14337a59f1c031b7b0"
         },
         "tests/standards-cli.e2e.ts": {
-          "content_hash": "2d1278db64036712be4ac3922bc6a980736ad69e43d45ea6793b634ed5d90970"
+          "content_hash": "dbed1bdd3f5c779db965771757bca7266f966397b0521e6579f74be31d98b93a"
         },
         "tests/standards.e2e.ts": {
-          "content_hash": "0dd3594319270af2668654633967c691ecaca29578188dcd157da32756d82568"
+          "content_hash": "12bbe9c80523af8e819b9c70120dcae2c1160a9c3dbb353c15f57ca10d1e86f9"
         },
         "tests/wiki.e2e.ts": {
           "content_hash": "53012da07b16034ccf44fc26d5ff8d6f7bcb9db272e9f65f537da4fb95631d5c"

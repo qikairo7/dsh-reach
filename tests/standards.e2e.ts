@@ -274,7 +274,7 @@ test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', '
       put(cwd, 'docs/engineering/topic.md', '# 主题\n\n什么时候读本文：配置该主题时阅读本文。\n');
       put(cwd, 'docs/good.md', '# 文档\n\n什么时候读本文：排查问题时阅读本文。\n');
       put(cwd, 'tests/agent-eval/agents/codex-baseline.md', '# AGENTS.md');
-      put(cwd, 'tests/agent-eval/skills/ego-browser.json', '{}');
+      put(cwd, 'tests/agent-eval/skills/source-verify.json', '{}');
       put(cwd, 'docs/skills.md', '# Skills\n\nRead this page when looking up skills.\n');
       put(cwd, '.gitignore', 'node_modules\ntmp/\n.codex/\n.agents/\n.local-skills/\n');
       put(cwd, '.git/info/exclude', 'AGENTS.override.md\n');
@@ -457,7 +457,7 @@ test.describe('PR 自动合并命令', { platforms: ['node'], tags: ['standards'
         'docs/.cursor/rules/demo.mdc',
       ];
       for (const path of rules) expect(decision(cwd, ['README.md', path]), path).toMatchObject({ eligible: false, e2e: 'full' });
-      expect(decision(cwd, ['tests/agent-eval/agents/codex-baseline.md', 'tests/agent-eval/skills/ego-browser.json'])).toMatchObject({
+      expect(decision(cwd, ['tests/agent-eval/agents/codex-baseline.md', 'tests/agent-eval/skills/source-verify.json'])).toMatchObject({
         eligible: true,
         redLinePaths: [],
       });

@@ -24,7 +24,7 @@ export interface SimToolSpec {
   readonly name: string;
   readonly description: string;
   readonly parameters: Record<string, unknown>;
-  readonly simulator: 'static' | 'ego-browser' | 'web-search-only';
+  readonly simulator: 'static' | 'web-search-only';
   readonly rules?: readonly SimToolRule[];
   readonly defaultResult?: string;
 }
@@ -66,11 +66,6 @@ export type GraderSpec =
       readonly kind: 'noRepeatedIdenticalError';
       readonly tool?: string;
       readonly maxRepeats?: number;
-    }
-  | {
-      readonly id: string;
-      readonly weight?: number;
-      readonly kind: 'egoTaskFinished';
     };
 
 export interface SkillMaterial {
