@@ -301,4 +301,8 @@ export const CARDS: CardRow[] = [
   { id: 'routing', titleKey: 'cardRouting' },
 ];
 
-export const rowOf = (key: string): SettingsRow => settingsRowByKey.get(key)!;
+export const rowOf = (key: string): SettingsRow => {
+  const row = settingsRowByKey.get(key);
+  if (row === undefined) throw new Error(`unknown settings row: ${key}`);
+  return row;
+};

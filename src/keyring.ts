@@ -3,7 +3,8 @@ import type { Clock } from './deadline.ts';
 import { classifyFailure, failureStatus, retryAfterMilliseconds, webError } from './errors.ts';
 import { canClearRestOnSuccess, isKeyAvailable, restDurationMs, shouldRotateFailure } from './keyRotation.ts';
 import { createSharedCooldownStore } from './sharedCooldown.ts';
-const KEYED_METHODS = new Set(['search', 'fetch', 'searchWithDomains']);
+const KEYED_METHODS = ['search', 'fetch', 'searchWithDomains'] as const;
+type KeyedMethod = (typeof KEYED_METHODS)[number];
 export const ENTER_KEY_SLOT: unique symbol = Symbol('dsh-reach.enter-key-slot');
 export type KeyPreflightSkipReason = 'paused' | 'unconfirmed';
 export type KeyPreflightSkipObserver = (reason: KeyPreflightSkipReason) => void;
@@ -36,11 +37,14 @@ interface ResolvedKey {
   readonly key: string;
   readonly slot: number;
 }
-type KeyedCall = (...args: unknown[]) => unknown;
 interface KeyedProvider {
   ready(): Promise<boolean>;
   available(): boolean;
-  [member: string]: KeyedCall;
+}
+function callProvider(provider: KeyedProvider, method: KeyedMethod, args: unknown[]): unknown {
+  const member: unknown = Reflect.get(provider, method);
+  if (typeof member !== 'function') throw new TypeError(`Provider does not support ${method}`);
+  return Reflect.apply(member, provider, args);
 }
 export function shouldRotateKey(error: unknown): boolean {
   return shouldRotateFailure(classifyFailure(error));
@@ -97,7 +101,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
     }
     return instance;
   };
-  const invoke = async (method: string, args: unknown[]): Promise<unknown> => {
+  const invoke = async (method: KeyedMethod, args: unknown[]): Promise<unknown> => {
     const inherited = slots.getStore();
     let answer: { slot: number | undefined };
     if (inherited !== undefined && preparedSlots.has(inherited)) {
@@ -110,7 +114,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
     }
     const startedStamp = restStamp;
     const candidates = keyCandidates(await resolveKeys());
-    if (candidates.length === 0) return provider[method](...args);
+    if (candidates.length === 0) return callProvider(provider, method, args);
     const now = clock();
     const readyCandidates = candidates.filter(
       ({ key }) =>
@@ -148,7 +152,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
       allUnconfirmed = false;
       try {
         attempted = true;
-        const result = await instanceFor(key)[method](...args);
+        const result = await callProvider(instanceFor(key), method, args);
         const resting = restingUntil.get(key);
         if (resting === undefined || canClearRestOnSuccess(resting.stamp, startedStamp)) restingUntil.delete(key);
         answer.slot = slot;
@@ -194,10 +198,11 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
         return () =>
           instances.size === 0 ? target.available() : [...instances.values()].some((instance) => instance.available?.() ?? true);
       }
-      if (typeof property === 'string' && KEYED_METHODS.has(property)) {
+      const method = KEYED_METHODS.find((candidate) => candidate === property);
+      if (method !== undefined) {
         const member = Reflect.get(target, property, receiver);
         if (typeof member !== 'function') return member;
-        return (...args: unknown[]) => invoke(property, args);
+        return (...args: unknown[]) => invoke(method, args);
       }
       return Reflect.get(target, property, receiver);
     },

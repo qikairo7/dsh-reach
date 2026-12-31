@@ -50,8 +50,8 @@ class TtlLruCache<T = unknown> {
     const at = this.clock();
     if (!(expiresAt > at)) return;
     this.entries.set(key, { at, value, expiresAt });
-    while (this.entries.size > maxEntries) {
-      const oldest = this.entries.keys().next().value!;
+    for (const oldest of this.entries.keys()) {
+      if (this.entries.size <= maxEntries) break;
       this.entries.delete(oldest);
     }
   }
@@ -131,22 +131,16 @@ export class ResultCache<T = unknown> {
   }
 
   private lead(key: string, load: () => Promise<T>): Promise<T> {
-    let resolve!: (value: T) => void;
-    let reject!: (error: unknown) => void;
-    const promise = new Promise<T>((set, fail) => {
-      resolve = set;
-      reject = fail;
-    });
-    promise.catch(() => {});
-    const entry = { promise, resolve, reject };
+    const entry = Promise.withResolvers<T>();
+    entry.promise.catch(() => {});
     this.inflight.set(key, entry);
     return (async () => {
       try {
         const value = await load();
-        resolve(value);
+        entry.resolve(value);
         return value;
       } catch (error) {
-        reject(error);
+        entry.reject(error);
         throw error;
       } finally {
         if (this.inflight.get(key) === entry) this.inflight.delete(key);
