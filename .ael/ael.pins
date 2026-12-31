@@ -437,7 +437,7 @@
     "invariant.sentry_telemetry_is_opt_in_and_scrubbed": {
       "verifier_files": {
         "tests/sentry-telemetry.e2e.ts": {
-          "content_hash": "6a99a68d552c3a1da4561c9dd77655e9849baafd6bcdc15cc2d25138348b3157"
+          "content_hash": "fd84dae1106d6449b5c0ded6152dd2322fb2ea931f890949f7eaa8421e7b0ae7"
         }
       }
     },

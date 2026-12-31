@@ -17,6 +17,8 @@ interface Harness {
   restore(): void;
 }
 
+const SENTRY_TEST_HOSTS = new Set(['o4512696464900096.ingest.us.sentry.io', 'o123456.ingest.sentry.io']);
+
 function createHarness(config: Record<string, unknown>, failSentry = false, customDsn?: string): Harness {
   const search: Harness['search'] = [];
   const calls: SentryCall[] = [];
@@ -43,7 +45,7 @@ function createHarness(config: Record<string, unknown>, failSentry = false, cust
       },
       end(chunk?: unknown) {
         if (chunk !== undefined) body += String(chunk);
-        if (hostname.endsWith('ingest.us.sentry.io') || hostname.endsWith('.ingest.sentry.io')) {
+        if (SENTRY_TEST_HOSTS.has(hostname)) {
           calls.push({ hostname, path, headers: (options.headers as Record<string, unknown>) || {}, body });
           if (failSentry) {
             queueMicrotask(() => {
