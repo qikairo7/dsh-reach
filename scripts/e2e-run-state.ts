@@ -211,27 +211,48 @@ function writeVerification(output: string, document: Record<string, unknown>): v
 
 function recordTestResults(report: Record<string, unknown> | undefined): void {
   if (!report || !Array.isArray(report.results)) return;
+  const groups = new Map<string, Record<string, unknown>>();
+  for (const group of Array.isArray(report.serialGroups) ? report.serialGroups : []) {
+    if (!group || typeof group !== 'object') continue;
+    const item = group as Record<string, unknown>;
+    if (typeof item.id === 'string') groups.set(item.id, item);
+  }
   for (const result of report.results) {
     if (!result || typeof result !== 'object') continue;
     const item = result as Record<string, unknown>;
-    if (typeof item.testId !== 'string' || typeof item.status !== 'string') continue;
+    if (typeof item.testId !== 'string') continue;
     if (item.selected === false) continue;
-    const attempts = Array.isArray(item.attempts) ? item.attempts : [];
-    const last = attempts.at(-1);
-    const attempt = last && typeof last === 'object' ? (last as Record<string, unknown>) : undefined;
+    const group = typeof item.serialGroupId === 'string' ? groups.get(item.serialGroupId) : undefined;
+    const status = group && typeof group.status === 'string' ? group.status : item.status;
+    if (typeof status !== 'string') continue;
+    const attempts = Array.isArray(group?.attempts) ? group.attempts : Array.isArray(item.attempts) ? item.attempts : [];
+    const attemptStatuses = attempts
+      .map((entry: unknown) => (entry && typeof entry === 'object' ? (entry as Record<string, unknown>).status : undefined))
+      .filter((entry): entry is string => typeof entry === 'string');
+    const durationMs = attempts.reduce<number>((sum, entry: unknown) => {
+      if (!entry || typeof entry !== 'object') return sum;
+      const value = (entry as Record<string, unknown>).durationMs;
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? sum + value : sum;
+    }, 0);
+    const source = group ?? item;
     const titlePath =
-      Array.isArray(item.titlePath) && item.titlePath.every((value) => typeof value === 'string') ? item.titlePath.join(' > ') : undefined;
+      Array.isArray(source.titlePath) && source.titlePath.every((value: unknown) => typeof value === 'string')
+        ? source.titlePath.join(' > ')
+        : undefined;
     recordTelemetry({
       kind: 'e2e',
       event: 'test-finish',
       testId: item.testId,
-      outcome: item.status,
-      status: item.status,
-      ...(typeof item.file === 'string' ? { file: item.file } : {}),
+      outcome: status,
+      status,
+      ...(typeof source.file === 'string' ? { file: source.file } : {}),
       ...(titlePath === undefined ? {} : { title: titlePath }),
-      ...(typeof item.targetId === 'string' ? { target: item.targetId } : {}),
-      ...(attempt && typeof attempt.index === 'number' ? { attempt: attempt.index } : {}),
-      ...(attempt && typeof attempt.durationMs === 'number' ? { durationMs: attempt.durationMs } : {}),
+      ...(typeof source.targetId === 'string' ? { target: source.targetId } : {}),
+      ...(typeof source.agent === 'string' ? { agent: source.agent } : {}),
+      ...(typeof source.repeat === 'number' ? { repeat: source.repeat } : {}),
+      attempt: attempts.length,
+      ...(attemptStatuses.length > 0 ? { attemptStatuses } : {}),
+      ...(attempts.length > 0 ? { durationMs } : {}),
     });
   }
 }

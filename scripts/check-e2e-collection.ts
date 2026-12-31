@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -9,13 +9,40 @@ export interface CollectionPair {
   readonly file?: unknown;
   readonly titlePath?: unknown;
   readonly target?: unknown;
+  readonly agent?: unknown;
+  readonly disposition?: unknown;
+  readonly source?: unknown;
+}
+
+function sourceLine(pair: CollectionPair): number | undefined {
+  if (!pair.source || typeof pair.source !== 'object') return undefined;
+  const line = (pair.source as { line?: unknown }).line;
+  return typeof line === 'number' && Number.isInteger(line) && line > 0 ? line : undefined;
+}
+
+function hasExplicitPlatforms(file: string, line: number | undefined): boolean {
+  if (line === undefined) return false;
+  try {
+    const path = resolve(file);
+    if (!existsSync(path)) return false;
+    const lines = readFileSync(path, 'utf8').split(/\r?\n/u);
+    const start = Math.max(0, line - 1);
+    const declaration = lines.slice(start, Math.min(lines.length, start + 14)).join('\n');
+    const head = declaration.split(/=>|\basync\b|\bfunction\b/u)[0] ?? declaration;
+    if (/\bplatforms\s*:/u.test(head)) return true;
+    const prefix = lines.slice(Math.max(0, start - 25), start + 2).join('\n');
+    const lastDescribe = prefix.lastIndexOf('describe(');
+    return lastDescribe >= 0 && /\bplatforms\s*:/u.test(prefix.slice(lastDescribe));
+  } catch {
+    return false;
+  }
 }
 
 export function collectionProblems(pairs: readonly CollectionPair[]): string[] {
   if (!Array.isArray(pairs) || pairs.length === 0) return ['E2E 收集结果为空'];
   const problems: string[] = [];
   const seen = new Map<string, number>();
-  const targets = new Map<string, Set<string>>();
+  const targets = new Map<string, { file: string; title: string; targets: Set<string> }>();
   for (const pair of pairs) {
     if (!pair || typeof pair !== 'object') {
       problems.push('E2E 收集项不是对象');
@@ -27,27 +54,30 @@ export function collectionProblems(pairs: readonly CollectionPair[]): string[] {
         ? (pair.titlePath as string[])
         : [];
     const target = typeof pair.target === 'string' ? pair.target : '';
+    const agent = typeof pair.agent === 'string' ? pair.agent : '';
     if (!file || titlePath.length === 0 || !target) {
       problems.push('E2E 收集项缺少 file、titlePath 或 target');
       continue;
     }
-    const key = `${file}\0${titlePath.join('\0')}\0${target}`;
+    const key = `${file}\0${titlePath.join('\0')}\0${target}\0${agent}`;
     seen.set(key, (seen.get(key) ?? 0) + 1);
-    const identity = `${file}\0${titlePath.join('\0')}`;
-    const set = targets.get(identity) ?? new Set<string>();
-    set.add(target);
-    targets.set(identity, set);
+    if (pair.disposition !== undefined && pair.disposition !== 'run') continue;
+    if (hasExplicitPlatforms(file, sourceLine(pair))) continue;
+    const identity = `${file}\0${titlePath.join('\0')}\0${agent}`;
+    const entry = targets.get(identity) ?? { file, title: titlePath.join(' > '), targets: new Set<string>() };
+    entry.targets.add(target);
+    targets.set(identity, entry);
   }
   for (const [key, count] of seen) {
     if (count <= 1) continue;
     const [file, ...rest] = key.split('\0');
+    const agent = rest.pop() ?? '';
     const target = rest.pop() ?? '';
-    problems.push(`重复收集测试：${file ?? ''} :: ${rest.join(' > ')} [${target}]，共 ${count} 项`);
+    problems.push(`重复收集测试：${file ?? ''} :: ${rest.join(' > ')} [${target}${agent ? ` / ${agent}` : ''}]，共 ${count} 项`);
   }
-  for (const [key, set] of targets) {
-    if (!set.has('logic') || !set.has('desktop')) continue;
-    const [file, ...rest] = key.split('\0');
-    problems.push(`测试同时进入 logic 与 desktop，请声明 platforms：${file ?? ''} :: ${rest.join(' > ')}`);
+  for (const entry of targets.values()) {
+    if (entry.targets.size <= 1) continue;
+    problems.push(`测试同时进入多个目标（${[...entry.targets].sort().join(', ')}），请声明 platforms：${entry.file} :: ${entry.title}`);
   }
   return [...new Set(problems)].sort();
 }

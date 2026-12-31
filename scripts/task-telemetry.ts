@@ -26,7 +26,10 @@ export interface TaskTelemetryRecord {
   readonly file?: string;
   readonly title?: string;
   readonly target?: string;
+  readonly agent?: string;
+  readonly repeat?: number;
   readonly attempt?: number;
+  readonly attemptStatuses?: readonly string[];
   readonly status?: string;
   readonly resources: {
     readonly platform: NodeJS.Platform;

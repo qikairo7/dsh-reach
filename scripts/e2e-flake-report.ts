@@ -12,9 +12,12 @@ export interface TelemetryRecord {
   readonly file?: unknown;
   readonly title?: unknown;
   readonly target?: unknown;
+  readonly agent?: unknown;
+  readonly repeat?: unknown;
   readonly status?: unknown;
   readonly outcome?: unknown;
   readonly attempt?: unknown;
+  readonly attemptStatuses?: unknown;
   readonly durationMs?: unknown;
   readonly queueMs?: unknown;
   readonly at?: unknown;
@@ -26,9 +29,12 @@ export interface TestSummary {
   readonly file?: string;
   readonly title?: string;
   readonly target?: string;
+  readonly agent?: string;
+  readonly repeat?: number;
   readonly runs: number;
   readonly passed: number;
   readonly failed: number;
+  readonly flakyRuns: number;
   readonly other: number;
   readonly flaky: boolean;
   readonly repeatFailures: boolean;
@@ -66,7 +72,7 @@ function summary(values: readonly number[]) {
     p50: percentile(values, 0.5),
     p90: percentile(values, 0.9),
     p95: percentile(values, 0.95),
-    max: values.length > 0 ? Math.max(...values) : undefined,
+    max: values.length > 0 ? values.reduce((largest, value) => (value > largest ? value : largest), -Infinity) : undefined,
   };
 }
 
@@ -95,9 +101,16 @@ export function analyzeTelemetry(records: readonly TelemetryRecord[], input = '.
   const verificationQueueMs: number[] = [];
   const lockConflicts = records.filter((record) => record.kind === 'e2e' && record.event === 'lock-conflict').length;
   const byTest = new Map<string, Map<string, Set<string>>>();
-  const meta = new Map<string, { file?: string; title?: string; target?: string; durations: number[] }>();
+  const meta = new Map<string, { file?: string; title?: string; target?: string; agent?: string; repeat?: number; durations: number[] }>();
   for (const record of records) {
-    if (record.kind === 'e2e' && typeof record.runId === 'string' && record.runId) runs.add(record.runId);
+    if (
+      record.kind === 'e2e' &&
+      typeof record.runId === 'string' &&
+      record.runId &&
+      (record.event === 'start' || record.event === 'finish' || record.event === 'test-finish')
+    ) {
+      runs.add(record.runId);
+    }
     if (record.kind === 'e2e' && record.event === 'finish') {
       const duration = numbers(record.durationMs);
       if (duration !== undefined) e2eRunMs.push(duration);
@@ -111,41 +124,58 @@ export function analyzeTelemetry(records: readonly TelemetryRecord[], input = '.
     if (record.kind !== 'e2e' || record.event !== 'test-finish' || typeof record.testId !== 'string' || !record.testId) continue;
     if (typeof record.runId !== 'string' || !record.runId) continue;
     const status = typeof record.status === 'string' ? record.status : typeof record.outcome === 'string' ? record.outcome : 'unknown';
-    const runMap = byTest.get(record.testId) ?? new Map<string, Set<string>>();
+    const target = typeof record.target === 'string' ? record.target : '';
+    const agent = typeof record.agent === 'string' ? record.agent : '';
+    const repeat = typeof record.repeat === 'number' && Number.isFinite(record.repeat) ? record.repeat : 0;
+    const key = `${record.testId}\0${target}\0${agent}\0${repeat}`;
+    const runMap = byTest.get(key) ?? new Map<string, Set<string>>();
     const statuses = runMap.get(record.runId) ?? new Set<string>();
     statuses.add(status);
     runMap.set(record.runId, statuses);
-    byTest.set(record.testId, runMap);
-    const entry = meta.get(record.testId) ?? { durations: [] };
+    byTest.set(key, runMap);
+    const entry = meta.get(key) ?? { durations: [] };
     if (typeof record.file === 'string') entry.file = record.file;
     if (typeof record.title === 'string') entry.title = record.title;
     if (typeof record.target === 'string') entry.target = record.target;
+    if (typeof record.agent === 'string') entry.agent = record.agent;
+    if (typeof record.repeat === 'number' && Number.isFinite(record.repeat)) entry.repeat = record.repeat;
     const duration = numbers(record.durationMs);
     if (duration !== undefined) entry.durations.push(duration);
-    meta.set(record.testId, entry);
+    meta.set(key, entry);
   }
   const tests: TestSummary[] = [];
-  for (const [testId, runMap] of byTest) {
+  const passedStatuses = new Set(['passed', 'success']);
+  const failedStatuses = new Set(['failed', 'failure', 'timed-out', 'interrupted', 'error']);
+  for (const [key, runMap] of byTest) {
+    const testId = key.split('\0')[0] ?? key;
     let passed = 0;
     let failed = 0;
+    let flakyRuns = 0;
     let other = 0;
     for (const statuses of runMap.values()) {
-      if (statuses.has('failed') || statuses.has('failure')) failed += 1;
-      else if (statuses.has('passed') || statuses.has('success')) passed += 1;
+      const hasPass = [...statuses].some((status) => passedStatuses.has(status));
+      const hasFail = [...statuses].some((status) => failedStatuses.has(status));
+      const hasFlaky = statuses.has('flaky');
+      if (hasFlaky || (hasPass && hasFail)) flakyRuns += 1;
+      else if (hasFail) failed += 1;
+      else if (hasPass) passed += 1;
       else other += 1;
     }
-    const entry = meta.get(testId);
+    const entry = meta.get(key);
     const durations = entry?.durations ?? [];
     tests.push({
       testId,
       ...(entry?.file === undefined ? {} : { file: entry.file }),
       ...(entry?.title === undefined ? {} : { title: entry.title }),
       ...(entry?.target === undefined ? {} : { target: entry.target }),
+      ...(entry?.agent === undefined ? {} : { agent: entry.agent }),
+      ...(entry?.repeat === undefined ? {} : { repeat: entry.repeat }),
       runs: runMap.size,
       passed,
       failed,
+      flakyRuns,
       other,
-      flaky: passed > 0 && failed > 0,
+      flaky: flakyRuns > 0 || (passed > 0 && failed > 0),
       repeatFailures: failed > 1,
       ...(durations.length === 0
         ? {}
@@ -201,9 +231,10 @@ function render(report: FlakeReport, limit: number): string {
   output.push('重复失败或波动测试：');
   for (const test of rows) {
     const name = test.title ?? test.testId;
-    const target = test.target ? ` [${test.target}]` : '';
+    const scope = [test.target, test.agent, test.repeat ? `repeat ${test.repeat}` : undefined].filter(Boolean).join(' / ');
+    const target = scope ? ` [${scope}]` : '';
     output.push(
-      `- ${name}${target} 失败 ${test.failed}/${test.runs}，通过 ${test.passed}，flaky=${test.flaky ? '是' : '否'}，平均 ${test.averageDurationMs ?? '-'} ms`,
+      `- ${name}${target} 失败 ${test.failed}/${test.runs}，通过 ${test.passed}，flaky 轮次 ${test.flakyRuns}，flaky=${test.flaky ? '是' : '否'}，平均 ${test.averageDurationMs ?? '-'} ms`,
     );
   }
   return output.join('\n');
@@ -222,7 +253,7 @@ function main(): number {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('--limit 必须是正整数');
   const report = analyzeTelemetry(readTelemetry(values.input), values.input);
   console.log(values.json ? JSON.stringify(report, null, 2) : render(report, limit));
-  if (values['fail-on-flake'] && report.tests.some((test) => test.flaky)) return 1;
+  if (values['fail-on-flake'] && report.tests.some((test) => test.flaky || test.repeatFailures)) return 1;
   return 0;
 }
 
