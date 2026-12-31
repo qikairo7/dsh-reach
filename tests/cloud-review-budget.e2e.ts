@@ -37,9 +37,9 @@ globalThis.fetch = async (url, init) => {
       }),
     });
   } else if (system.includes('仅核对第')) {
-    content = JSON.stringify({ status: 'PASS', evidence: behavior.batchEvidence === 'first-hunk' ? evidence.slice(0, packet.lines.length) : evidence, missing: [], findings: [], unread: [] });
+    content = JSON.stringify({ status: 'PASS', evidence: behavior.batchEvidence === 'first-hunk' ? evidence.slice(0, packet.lines.length) : evidence, missing: [], findings: [], suggestions: [], unread: [] });
   } else {
-    content = JSON.stringify({ status: 'PASS', evidence, missing: [], findings: [], unread: [] });
+    content = JSON.stringify({ status: 'PASS', evidence, missing: [], findings: [], suggestions: [], unread: [] });
   }
   return Response.json({
     choices: [{ finish_reason: 'stop', message: { content } }],

@@ -62,7 +62,7 @@ globalThis.fetch = async (_url, init) => {
       })),
     });
   } else {
-    content = JSON.stringify({ status: 'PASS', evidence, missing: [], findings: [], unread: [] });
+    content = JSON.stringify({ status: 'PASS', evidence, missing: [], findings: [], suggestions: [], unread: [] });
   }
   return Response.json({
     choices: [{ finish_reason: 'stop', message: { content } }],
