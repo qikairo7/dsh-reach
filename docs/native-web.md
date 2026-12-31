@@ -19,7 +19,7 @@ X 与 FxEmbed 在统一 `web_search` / `web_fetch` 路由中作为内置来源 `
 
 读取顺序与数据去向：
 
-- 只开 X 登录态：Cookie（凭据引用 `DSH_REACH_X_COOKIE`）只发往 `x.com`，用于 `site:x.com` 搜索与读取原帖/长文。未配置含 `auth_token` 的 Cookie 时不发送任何请求。登录态返回的正文不写入公共缓存。
+- 只开 X 登录态：Cookie（优先读凭据引用 `DSH_REACH_X_COOKIE`，未设置时回退读取环境变量 `X_COOKIE`）只发往 `x.com`，用于 `site:x.com` 搜索与读取原帖/长文。未配置含 `auth_token` 的 Cookie 时不发送任何请求。登录态返回的正文不写入公共缓存。
 - 只开 FxEmbed：只把公开帖子 ID 发往 `api.fxtwitter.com`，不发送 Cookie，也不发送查询词。非标准 HTTPS 原帖链接（带凭据、查询参数、片段或非帖子路径）不会发给 FxEmbed。
 - 两项都开：先尝试 X 登录态；遇到超时、网络/上游故障或限流时自动退 FxEmbed（只发公开帖子 ID），FxEmbed 再失败时按抓取策略回退到已启用的公开提取来源或本机直连。Cookie 未配置、URL 含凭据或参数片段被安全策略拦截、以及登录态返回不匹配正文时，不会把私密内容或凭据转交第三方。
 - `site:x.com` 搜索：只在 X 登录态开启时交给 `x` 来源，只向 `x.com` 发送去掉 `site:` 后的关键词与日期过滤条件，不转交其他搜索引擎；若开启登录态但未配置含 `auth_token` 的 Cookie，会直接报凭据缺失并提示 `DSH_REACH_X_COOKIE`；未开启登录态时仍按常规搜索来源执行站点过滤。
@@ -34,9 +34,11 @@ X 与 FxEmbed 在统一 `web_search` / `web_fetch` 路由中作为内置来源 `
 
 ### 使用账号搜索和阅读
 
-启用 `xSessionEnabled`，从 DSH 凭据或环境变量 `DSH_REACH_X_COOKIE` 提供含 `auth_token` 的 Cookie。`ct0` 可选。不要把 Cookie 放入问题、链接、配置文件或日志。
+启用 `xSessionEnabled`，从 DSH 凭据、环境变量 `DSH_REACH_X_COOKIE` 或回退环境变量 `X_COOKIE` 提供含 `auth_token` 的 Cookie（实际只向 `x.com` 发送提取出的 `auth_token` 与可选 `ct0`）。不要把 Cookie 放入问题、链接、配置文件或日志。
 
 登录请求仅发往 `x.com`，不跟随重定向。登录失败时请更新凭据或关闭开关，插件不会把请求转给其他来源。登录内容绕过公共缓存，但宿主模型会收到账号可见的正文。请选用权限合适的账号。
+
+如果本机访问 `x.com` 或 `api.fxtwitter.com` 需要代理，可在 X 服务卡片的高级选项「X 代理地址」（`xProxyUrl`）填写形如 `http://127.0.0.1:7890` 的 HTTP 代理地址（默认留空走直连，不支持在代理地址里写账号密码或路径）。启用后仅 `x.com` 与 `api.fxtwitter.com` 的 HTTPS 请求经该代理建立 `CONNECT` 隧道，隧道内再做端到端 TLS 证书校验并固定使用 HTTP/1.1，代理服务器无法读取 Cookie 或正文；若请求域名不是这两个白名单域名，代理拒绝连接。
 
 ## 多进程共享限流时间
 

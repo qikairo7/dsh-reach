@@ -36,6 +36,7 @@ interface RequestOptions {
   tooLargeCode?: string;
   lookup?: (hostname: string) => Promise<readonly LookupEntry[]>;
   networkMode?: string | undefined;
+  request?: typeof import('node:https').request;
 }
 
 const MAX_REQUEST_REDIRECTS = 5;
@@ -119,6 +120,7 @@ export async function requestJSON<T = unknown>(
     tooLargeCode,
     lookup,
     networkMode,
+    request,
   } = options;
 
   if (networkMode !== undefined && networkMode !== 'auto' && networkMode !== 'direct' && networkMode !== 'host') {
@@ -202,13 +204,17 @@ export async function requestJSON<T = unknown>(
     let currentBody = initialBody;
     let currentHeaders: Record<string, string> = { accept: 'application/json', ...headers };
     let currentAddresses = addresses;
-    let usePinned = transport === 'direct' || (transport === 'auto' && currentAddresses !== undefined && currentAddresses.length > 0);
+    let usePinned =
+      request !== undefined ||
+      transport === 'direct' ||
+      (transport === 'auto' && currentAddresses !== undefined && currentAddresses.length > 0);
     for (let hop = 0; ; hop += 1) {
       trackSource(provider, hop > 0);
       sharedCallAnnotations.current?.noteSource(provider === 'web-search-router' ? 'direct' : provider);
       if (usePinned) {
         const pinned = await fetchPinned(currentUrl, {
           addresses: currentAddresses,
+          ...(request === undefined ? {} : { request }),
           headers: currentHeaders,
           ...(currentBody === undefined ? {} : { body: currentBody }),
           method: currentMethod,
@@ -272,7 +278,10 @@ export async function requestJSON<T = unknown>(
       }
       currentUrl = nextUrl.href;
       currentAddresses = resolvedNext;
-      usePinned = transport === 'direct' || (transport === 'auto' && currentAddresses !== undefined && currentAddresses.length > 0);
+      usePinned =
+        request !== undefined ||
+        transport === 'direct' ||
+        (transport === 'auto' && currentAddresses !== undefined && currentAddresses.length > 0);
     }
   } catch (error) {
     clearTimeout(timer);

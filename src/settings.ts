@@ -110,6 +110,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   intentRouting: true,
   fxEmbedEnabled: false,
   xSessionEnabled: false,
+  xProxyUrl: '',
   languageRouting: true,
   fetchViaHostProxy: false,
   qualityMaxEngines: 4,
