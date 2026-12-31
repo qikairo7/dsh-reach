@@ -9,7 +9,7 @@ import { quotaIdentityFor } from '../quotaIdentity.ts';
 import { recordProviderUsage } from '../quotaStore.ts';
 import { ProviderSkipError } from '../providerRunner.ts';
 import { isOfficialEndpoint, providerSettings } from '../settings.ts';
-import { isKeyedProvider, isProviderEntry, keyedSkip, safeKeyedFailure } from './guards.ts';
+import { isProviderEntry, keyedSkip, safeKeyedFailure } from './guards.ts';
 import type { ProviderEntry } from './guards.ts';
 
 import type { SiteSettings } from './sites.ts';
@@ -46,7 +46,6 @@ export type ProviderSettings = { [Key in keyof DeclaredSettings]: DeclaredSettin
 
 type ProviderId = (typeof PROVIDER_IDS)[number];
 type ResolveKey = (reference: string | undefined) => Promise<string | undefined>;
-type KeyedProvider = Parameters<typeof createMultiKeyProvider>[0]['provider'];
 type OptionsOf<T extends abstract new (...args: never[]) => unknown> = ConstructorParameters<T>[0];
 
 interface ProviderSection {
@@ -325,7 +324,6 @@ export function createProviders({
         if (typeof reference !== 'string' || reference.trim().length === 0) return [];
         return resolveCredentialSlots(resolveKey, reference.trim());
       };
-      if (!isKeyedProvider(provider)) throw new TypeError(`${id}: provider cannot rotate keys`);
       const accountSettings = () => {
         const current = settings();
         const config = providerSettings(current, id);
@@ -334,15 +332,15 @@ export function createProviders({
         }
         return current;
       };
-      const keyed = createMultiKeyProvider<KeyedProvider>({
+      const keyed = createMultiKeyProvider({
         providerId: id,
         slots: new AsyncLocalStorage<{ slot: number | undefined }>(),
         clock: Date.now,
-        provider: provider as unknown as KeyedProvider,
+        provider,
         factory: (key) => {
           const instance = builders[id](accountSettings, async () => key, key);
-          if (!isKeyedProvider(instance)) throw new TypeError(`${id}: keyed provider cannot rotate keys`);
-          return instance as unknown as KeyedProvider;
+          if (!isProviderEntry(instance)) throw new TypeError(`${id}: keyed provider cannot rotate keys`);
+          return instance;
         },
         resolveKeys,
         beforeKey: createAccountGuard(id, settings, Date.now),
