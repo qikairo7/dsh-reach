@@ -1,0 +1,6 @@
+{
+  "id": "source-verify",
+  "name": "source-verify",
+  "description": "Retrieve and cross-check public documentation sources before answering factual questions.",
+  "content": "# Source verification guide\n\n1. Use `web_search` with focused queries to find the official source URL.\n2. Use `web_fetch` on the official page to read the exact release or parameter notes.\n3. Cite only URLs returned by tools in this session."
+}

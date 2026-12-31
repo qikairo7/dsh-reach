@@ -4,7 +4,6 @@ import { applyWebFetchTool, applyWebSearchTool } from '@deepseek-ai/dsh-tool-web
 import { jsonSchema, tool, type Tool, type ToolSet } from 'ai';
 import { apply, Config, inject, name } from '../../src/index.ts';
 import { startNetworkFixtureServer, type NetworkFixtureServer } from './network.ts';
-import { simulateEgoCall as runEgoSim } from './ego-sim.ts';
 import type { EvalCase, EvalProfile, SkillMaterial, SimToolSpec, ToolCallRecord } from './types.ts';
 
 interface HostToolDef {
@@ -22,7 +21,6 @@ export interface EvalRuntime {
   readonly calls: ToolCallRecord[];
   readonly outbound: NetworkFixtureServer['records'];
   readonly trace: () => string[];
-  readonly egoTaskFinished: () => boolean;
   dispose: () => Promise<void>;
 }
 
@@ -91,23 +89,14 @@ function makeSkillTool(skills: readonly SkillMaterial[], calls: ToolCallRecord[]
   });
 }
 
-function makeSimTool(
-  spec: SimToolSpec,
-  calls: ToolCallRecord[],
-  state: { egoTaskFinished: boolean; taskSpaceCreated: boolean; egoPages: number },
-): Tool {
+function makeSimTool(spec: SimToolSpec, calls: ToolCallRecord[]): Tool {
   return tool({
     description: spec.description,
     inputSchema: jsonSchema<Record<string, unknown>>(spec.parameters as never),
     execute: async (input) => {
       let text = spec.defaultResult ?? '';
       let failed = false;
-      const cmdText = String(input.cmd ?? input.command ?? '');
-      if (spec.simulator === 'ego-browser' || cmdText.includes('ego-browser')) {
-        const simulated = simulateEgoCall(spec, input, state);
-        text = simulated.text;
-        failed = simulated.failed;
-      } else if (spec.name === 'firecrawl_search') {
+      if (spec.name === 'firecrawl_search') {
         const query = typeof input.query === 'string' ? input.query.trim() : '';
         const objective = typeof input.objective === 'string' ? input.objective.trim() : '';
         if (!query || !objective) {
@@ -138,15 +127,6 @@ function makeSimTool(
       return text;
     },
   });
-}
-
-function simulateEgoCall(
-  spec: SimToolSpec,
-  input: Record<string, unknown>,
-  state: { egoTaskFinished: boolean; taskSpaceCreated: boolean; egoPages: number },
-): { text: string; failed: boolean } {
-  void spec;
-  return runEgoSim(String(input.cmd ?? input.command ?? ''), input, state);
 }
 
 function applyOverrides(def: HostToolDef, profile: EvalProfile): HostToolDef {
@@ -227,9 +207,8 @@ export async function createEvalRuntime(scenario: EvalCase, profile: EvalProfile
     tools[def.name] = toAiTool(effective, calls);
   }
 
-  const egoState = { egoTaskFinished: false, taskSpaceCreated: false, egoPages: 0 };
   for (const spec of scenario.simTools ?? []) {
-    tools[spec.name] = makeSimTool(spec, calls, egoState);
+    tools[spec.name] = makeSimTool(spec, calls);
   }
 
   const skills = profile.skills ?? [];
@@ -269,7 +248,6 @@ export async function createEvalRuntime(scenario: EvalCase, profile: EvalProfile
           ? 'skill ' + c.skillId
           : `${c.toolName} ${JSON.stringify(c.input).slice(0, 220)} => ${c.outputText.slice(0, 180).replace(/\s+/g, ' ')}`,
       ),
-    egoTaskFinished: () => egoState.egoTaskFinished,
     dispose: async () => {
       await network.close();
     },

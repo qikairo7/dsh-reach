@@ -1,6 +1,6 @@
 {
   "id": "improved-v1",
-  "description": "改进版 v1：只改 AGENTS.md、ego-browser skill 和工具描述覆盖，不改项目源码",
+  "description": "改进版 v1：只改 AGENTS.md、检索指引 skill 和工具描述覆盖，不改项目源码",
   "includeHostToolGuidance": true,
   "skillNames": [],
   "toolDescriptionOverrides": {
@@ -12,7 +12,7 @@
       "queries": "1–10 search queries; their results are merged. Keep queries focused and avoid repeating near-identical queries after a provider error."
     }
   },
-  "skillFiles": ["ego-browser-v1.json"],
+  "skillFiles": ["source-verify.json"],
   "agentsFileByEnv": {
     "dsh": "dsh-workspace-v1.md",
     "codex": "codex-baseline-v1.md"
