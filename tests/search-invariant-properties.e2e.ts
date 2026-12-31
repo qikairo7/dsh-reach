@@ -132,7 +132,7 @@ test.describe('搜索与缓存不变量属性', { platforms: ['node'] }, () => {
           throw new Error('Unexpected URL: ' + url);
         },
         async () => {
-          const { autoSearch } = registerKeenable({ fetchViaHostProxy: true, searchCacheTtlMs: 60000 });
+          const { autoSearch } = registerKeenable({ fetchViaHostProxy: true });
           edition = 'First';
           await autoSearch.search({ query, maxResults: 1 });
           edition = 'Second';
