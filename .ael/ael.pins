@@ -266,7 +266,7 @@
           "content_hash": "9edb3585865920e1f4dbac161c51b00b420188b31d9cbd81983635867f577fa1"
         },
         "tests/x-settings.e2e.ts": {
-          "content_hash": "d41e58c5e8d2bde88bc0ff37906b519558550d93197cfd874eb312ff96d2d3f3"
+          "content_hash": "9a346656cc832947d26f2bc6773a1d7d855cba8810c4e1ad8a05bc499a3d0cd1"
         },
         "tests/x-site.e2e.ts": {
           "content_hash": "222309d22a0045703e5e7c26123cd24da1702d08bce4385469a202d92264349c"
