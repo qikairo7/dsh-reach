@@ -7,8 +7,8 @@ import { revision, verifyReceipt } from './pr-review/independent.ts';
 import { verifyRunSources } from './pr-review/check-runs.ts';
 import { classifyPullPaths } from './green-zone.ts';
 
-const workflows = ['check.yml', 'e2e-agent.yml', 'wiki.yml'];
-const postMergeWorkflows = [...workflows, 'compatibility.yml'];
+const workflows = ['check.yml', 'wiki.yml'];
+const postMergeWorkflows = [...workflows, 'e2e-agent.yml', 'compatibility.yml'];
 
 interface Run {
   path: string;
@@ -122,7 +122,7 @@ ${patch ? '提供逆向补丁供审阅。先在父提交与本次提交复现同
   );
 }
 
-const [mode, sha, input, verification] = process.argv.slice(2);
+const [mode, sha, input] = process.argv.slice(2);
 if (!/^[a-f0-9]{40}$/u.test(sha)) throw new Error('Expected exact commit');
 if (mode === 'assess' || mode === 'assess-post-merge') {
   const required = mode === 'assess-post-merge' ? postMergeWorkflows : workflows;
@@ -145,7 +145,7 @@ if (mode === 'assess' || mode === 'assess-post-merge') {
     if (!greenZoneAuthorized(policy.eligible, redLine) || !isDeepStrictEqual(plan, policy))
       throw new Error('Automatic merge not authorized: use the current green-zone plan or request explicit approval.');
     const decision = verifyReceipt(readFileSync(0, 'utf8').trim(), process.env.REVIEW_PUBLIC_KEY ?? '', expected);
-    console.log(JSON.stringify(verifyRunSources(repo, HEAD_SHA, expected.e2e === 'full')));
+    console.log(JSON.stringify(verifyRunSources(repo, HEAD_SHA)));
     const pr = JSON.parse(gh('api', 'repos/' + repo + '/pulls/' + PR_NUMBER));
     const current =
       pr.state === 'open' &&
@@ -163,8 +163,8 @@ if (mode === 'assess' || mode === 'assess-post-merge') {
         redLine,
         decision.reports.length === expected.roles.length,
         current,
-        expected.e2e === 'full',
-        verification === 'full',
+        false,
+        false,
         report.state === 'ready',
       )
     )

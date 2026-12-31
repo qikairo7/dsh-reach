@@ -98,7 +98,7 @@ test(
           writeFileSync(plan, JSON.stringify({ ...decision, ...override }));
           const result = spawnSync(
             process.execPath,
-            ['--import', pathToFileURL(service).href, join(scripts, 'main-gate.ts'), 'guard', base, plan, 'full'],
+            ['--import', pathToFileURL(service).href, join(scripts, 'main-gate.ts'), 'guard', base, plan, 'partial'],
             {
               ...options,
               input: receipt,

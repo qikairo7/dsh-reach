@@ -204,11 +204,6 @@ jobs:
           current=$(gh api --paginate "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" | jq -s '[.[].check_runs[]]' | node scripts/green-zone.ts --checks "$HEAD_SHA")
           test "$current" = "$CODEQL_ID"
           verified=partial
-          if jq -e '.e2e == "full"' /tmp/decision.json >/dev/null; then
-            gh api --paginate "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" | jq -s -e --arg sha "$HEAD_SHA" '[.[].check_runs[] | select(.head_sha == $sha and .app.id == 15368 and .name == "agent-e2e")] | max_by(.id) | select(.conclusion == "success") | .id' > "$RUNNER_TEMP/e2e-job"
-            gh api "repos/$REPO/actions/jobs/$(cat "$RUNNER_TEMP/e2e-job")" | jq -e --arg sha "$HEAD_SHA" '.head_sha == $sha and .conclusion == "success" and any(.steps[]; .name == "Full E2E verified" and .conclusion == "success")' >/dev/null
-            verified=full
-          fi
           node scripts/main-gate.ts guard "$(git rev-parse HEAD)" /tmp/decision.json "$verified" <<<"$RECEIPT"
           merge_sha=$(gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/merge" -f merge_method=squash -f sha="$HEAD_SHA" | jq -er 'select(.merged == true) | .sha')
           node scripts/main-gate.ts dispatch "$merge_sha"

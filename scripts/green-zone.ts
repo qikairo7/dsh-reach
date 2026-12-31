@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 export interface GreenZoneDecision {
   readonly eligible: boolean;
-  readonly e2e: 'full' | 'incremental' | 'logic';
+  readonly e2e: 'incremental' | 'logic';
   readonly redLinePaths: readonly string[];
   readonly reason: string;
 }
@@ -162,16 +162,16 @@ function sensitiveEdits(paths: readonly string[], base: string, head: string) {
 export function classifyPullPaths(paths: readonly string[], base = '', head = ''): GreenZoneDecision {
   const normalized = [...new Set(paths.map((item) => item.replaceAll('\\', '/').replace(/^\.\//u, '')).filter(Boolean))];
   if (normalized.length === 0) {
-    return { eligible: false, e2e: 'full', redLinePaths: [], reason: 'PR 没有变更文件，不启用自动合并' };
+    return { eligible: false, e2e: 'incremental', redLinePaths: [], reason: 'PR 没有变更文件，不启用自动合并' };
   }
   const sensitive = sensitiveEdits(normalized, base, head);
   const redLinePaths = normalized.filter((p) => isRedLinePath(p) || sensitive.has(p)).sort();
   if (redLinePaths.length > 0) {
     return {
       eligible: false,
-      e2e: 'full',
+      e2e: 'incremental',
       redLinePaths,
-      reason: `触及 ${redLinePaths.length} 个红线文件（计费、凭据、出网安全、工作流、门禁规则、依赖锁文件或发布链路），须独立安全审查、全量验收和维护者当次明确批准，禁止自动合并`,
+      reason: `触及 ${redLinePaths.length} 个红线文件（计费、凭据、出网安全、工作流、门禁规则、依赖锁文件或发布链路），须独立安全审查和增量验证、维护者当次明确批准，禁止自动合并；全量 E2E 仅在发布前执行`,
     };
   }
   return {

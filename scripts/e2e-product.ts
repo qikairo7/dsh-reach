@@ -9,6 +9,7 @@ const INFRA_FILES: readonly string[] = [
   'tests/audit-release-scripts.e2e.ts',
   'tests/build-sourcemap.e2e.ts',
   'tests/ci-cache.e2e.ts',
+  'tests/ci-incremental-gates.e2e.ts',
   'tests/ci-diagnostic-journeys.e2e.ts',
   'tests/ci-evidence-resilience.e2e.ts',
   'tests/cloud-review-budget.e2e.ts',
@@ -123,7 +124,7 @@ function main(): number {
     return 2;
   }
   const label = mode === 'infra' ? 'infra' : 'product';
-  process.stderr.write(`[test:${label}] 共 ${selected.length} 个文件（logic + fast 隔离，仅作内循环反馈，正式验收仍需 pnpm e2e）\n`);
+  process.stderr.write(`[test:${label}] 共 ${selected.length} 个文件（logic + fast 隔离，仅作内循环反馈，发版全量由远端执行）\n`);
   const result = spawnSync(
     process.execPath,
     ['scripts/dev-runtime.ts', 'node', 'scripts/e2e-run.ts', '--target', 'logic', '--fast', '--output', `.e2e/${label}`, ...selected],

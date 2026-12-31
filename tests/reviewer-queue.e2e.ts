@@ -345,7 +345,7 @@ test('独立审查队列只分发完整签名并复用同提交收据，增量�
     noLeak(securityRed.state.codex);
     noDispatches(securityRed);
     expect(securityRed.state.requests.every((request) => request.method === 'GET')).toBe(true);
-    const redReceipt1 = expectSignedPr(1, head1, THREE, 'src/quota.ts', 'full');
+    const redReceipt1 = expectSignedPr(1, head1, THREE, 'src/quota.ts', 'incremental');
     const redVerdict1 = decodeReceipt(redReceipt1);
     expect(runVerifyCli(redReceipt1, 1, head1).status).toBe(0);
 
@@ -371,7 +371,7 @@ test('独立审查队列只分发完整签名并复用同提交收据，增量�
     noLeak(local.state.codex);
     expect(local.state.requests.every((request) => request.method === 'GET')).toBe(true);
     noDispatches(local);
-    expectSignedPr(6, head1, THREE, 'src/quota.ts', 'full');
+    expectSignedPr(6, head1, THREE, 'src/quota.ts', 'incremental');
 
     const redIncremental = invoke([item(1)], { '1': pull(head2) }, 'pass');
     expect(redIncremental.status, redIncremental.stderr).toBe(0);
@@ -383,7 +383,7 @@ test('独立审查队列只分发完整签名并复用同提交收据，增量�
       expect(call.prior).not.toBeNull();
     }
     noDispatches(redIncremental);
-    const redReceipt2 = expectSignedPr(1, head2, THREE, 'src/quota.ts', 'full', head1);
+    const redReceipt2 = expectSignedPr(1, head2, THREE, 'src/quota.ts', 'incremental', head1);
     expect(redReceipt2).not.toBe(redReceipt1);
 
     const securityBlocked = invoke([item(8)], { '8': pull(securityHead) }, 'security-blocked');
@@ -406,7 +406,7 @@ test('独立审查队列只分发完整签名并复用同提交收据，增量�
     expect(roles(contentRed.state)).toEqual(THREE);
     noLeak(contentRed.state.codex);
     noDispatches(contentRed);
-    expectSignedPr(9, contentRedHead, THREE, 'src/tokens.ts', 'full');
+    expectSignedPr(9, contentRedHead, THREE, 'src/tokens.ts', 'incremental');
 
     const emptyQueue = invoke([], {}, 'pass');
     expect(emptyQueue.status, emptyQueue.stderr).toBe(0);

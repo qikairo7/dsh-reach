@@ -4,13 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       target_sha:
         description: Optional main commit SHA to verify
         required: false
         type: string
+      full:
+        description: Run full E2E with coverage gate (release preflight only)
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,6 +36,7 @@ jobs:
     outputs:
       scope: ${{ steps.plan.outputs.reason }}
       count: ${{ steps.plan.outputs.parts }}
+      changed_since: ${{ steps.plan.outputs.changed_since }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -65,24 +71,50 @@ jobs:
           PART_COUNT: ${{ strategy.job-total }}
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          HAS_ALL_TESTS: ${{ contains(github.event.pull_request.labels.*.name, 'all-tests') }}
+          FULL_INPUT: ${{ inputs.full }}
         run: |
           set -euo pipefail
           temp=$(cygpath -u "$RUNNER_TEMP")
-          plan=full
-          if [ "$EVENT_NAME" = pull_request ] && [ "$HAS_ALL_TESTS" != true ]; then
+          plan=logic
+          changed_since=""
+          if [ "$EVENT_NAME" = pull_request ]; then
             git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" | jq -Rs 'split("\u0000") | map(select(length > 0))' > "$temp/files.json"
             git show "$BASE_SHA:scripts/green-zone.ts" > "$temp/green-zone.ts"
             plan=$(node "$temp/green-zone.ts" "$temp/files.json" "$BASE_SHA" "$HEAD_SHA" | jq -br '.e2e // "full"')
+            changed_since="$BASE_SHA"
+          elif [ "$EVENT_NAME" = workflow_dispatch ] && [ "$FULL_INPUT" = "true" ]; then
+            plan=full
+          else
+            candidate="$BEFORE_SHA"
+            if ! [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || [ "$candidate" = "0000000000000000000000000000000000000000" ]; then
+              candidate=$(git rev-parse --verify -q "$HEAD_SHA~1" || true)
+            fi
+            if [[ "$candidate" =~ ^[0-9a-f]{40}$ ]]; then
+              plan=incremental
+              changed_since="$candidate"
+            fi
           fi
           case "$plan" in
-            logic) desktop=false ;;
-            incremental|full) desktop=true ;;
+            logic)
+              plan=incremental
+              desktop=false
+              ;;
+            incremental) desktop=false ;;
+            full)
+              if [ "$EVENT_NAME" = pull_request ]; then
+                echo "PR uses incremental E2E; full E2E is reserved for release preflight."
+                plan=incremental
+                desktop=false
+              else
+                desktop=true
+              fi
+              ;;
             *) exit 1 ;;
           esac
           if [ "$PART" -gt "$DESKTOP_PARTS" ]; then desktop=false; fi
-          printf 'parts=%s\n' "$PART_COUNT" >> "$GITHUB_OUTPUT"
+          printf 'parts=%s\nchanged_since=%s\n' "$PART_COUNT" "$changed_since" >> "$GITHUB_OUTPUT"
           printf 'needs_desktop=%s\nreason=%s\n' "$desktop" "$plan" >> "$GITHUB_OUTPUT"
           printf 'E2E scope: %s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
       - name: Cache Playwright headless shell
@@ -152,7 +184,7 @@ jobs:
           CI: 'true'
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           PLAN: ${{ steps.plan.outputs.reason }}
-          CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
+          CHANGED_SINCE: ${{ steps.plan.outputs.changed_since }}
           PART: ${{ matrix.part }}
           PART_COUNT: ${{ strategy.job-total }}
           TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
@@ -207,7 +239,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: ${{ needs.partitions.outputs.scope == 'incremental' && '0' || '1' }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify the exact revision
         id: revision
@@ -234,11 +266,13 @@ jobs:
         env:
           RESULT: ${{ needs.partitions.result }}
           SCOPE: ${{ needs.partitions.outputs.scope }}
+          CHANGED_SINCE: ${{ needs.partitions.outputs.changed_since }}
         run: |
           set -euo pipefail
           test "$RESULT" = success
           case "$SCOPE" in full|logic|incremental) ;; *) exit 1 ;; esac
           echo "reason=$SCOPE" >> "$GITHUB_OUTPUT"
+          echo "changed_since=$CHANGED_SINCE" >> "$GITHUB_OUTPUT"
       - name: Download partition evidence from this attempt
         if: ${{ always() && !cancelled() }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -251,7 +285,7 @@ jobs:
         env:
           CI: 'true'
           PLAN: ${{ steps.plan.outputs.reason }}
-          CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
+          CHANGED_SINCE: ${{ steps.plan.outputs.changed_since }}
           TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
           PART_COUNT: ${{ needs.partitions.outputs.count }}
         run: pnpm exec node scripts/e2e-ci.ts merge

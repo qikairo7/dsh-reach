@@ -13,11 +13,12 @@
 
 ### 研发与工程
 
+- 全量 E2E 收拢至发版前在 GitHub Actions 远端执行：日常 PR 与主线推送只跑远端增量测试，发版前自动核验目标提交与当前主线的全量 `Full E2E verified` 结果，缺失时自动触发远端全量；`eval-llm.yml` 在 `main` 上工具相关文件变更或每日定时自动运行。
+- 本地提交钩子改为默认不安装，`pnpm install` 不再修改 `core.hooksPath` 或执行提交前检查；审查卡片工作流不再因触发提交过期报错退出，保留产物归档；云端 OCR 按官方契约接受文件删除排除并避免取消态连锁误报。
 - `pnpm check` 默认改为屏幕单行摘要、脱敏子进程日志落盘（`DSH_VERIFICATION_VERBOSE=1` 可切回完整输出）；新增按改动目录选测试入口（`pnpm test:plan` 与 `pnpm test:changed`）和修 Bug 反向验证工具（`pnpm prove-fix`）。
 - 新增内循环产品测试分层入口（`pnpm test:product` 与 `pnpm test:infra`）及验证闭环手册、漏检台账，清理纯静态字符串镜像断言并校准 `good` 标签。
 - 修复多 Key 冷却切换时搜索与抓取缓存跨 Key 串用、Key 冷却迟到旧失败覆盖恢复状态、调用方取消或内部超时错误分类失真、配额冷却误用暂停文案与敏感查询缓存绕过等问题；云端拒绝带锚点 URL 时补充明确的去除片段提示。
 - 恢复根 `AGENTS.md` 并增加服务端、客户端和脚本局部规则入口及 `REVIEW.md` 审查边界；审查器只读取基准提交上的 `REVIEW.md`，忽略分支对工作区规则的改写。
-- 恢复 `.githooks/pre-commit` 提交前检查（`pnpm install` 自动设置当前工作树的 `core.hooksPath`，也可运行 `pnpm hooks:install`），检查暂存区的密钥、敏感文件名、规则与文档行数与首句说明、生成文件漂移、Prettier 格式、增量 AST 质量和业务源码 1500 行预算；失败只打印一行摘要和临时日志路径。
 - 修复 Windows 下未收窄的全量逻辑 E2E 因测试文件路径列表超过命令行预算直接报错退出、无法执行 `pnpm e2e` 的问题：超预算时改为原生目标选择，并由运行前后的预检与结果集合一致性核对保证无遗漏或越界。
 - 统一 E2E CLI 与 MCP 的智能体模型配置为 magpie 网关 `auto/minimax-m3.1-flash`（默认端口 `3425`），只有 `e2e explore`、`e2e mcp` 或显式 `DSH_E2E_AGENT=live|record` 才启用模型调用；删除预留模型端口但不启动模型服务的旧排查脚本 `scripts/e2e-inspect.ts`，新增统一隔离宿主入口 `scripts/e2e-live.ts`，支持零费用的本地 mock 模型和走真实公网搜索与抓取的 magpie 真实模型两种模式。
 - 修复打包工具链离线测试在覆盖 `LOCALAPPDATA` 后丢失 Corepack 本机缓存目录而尝试联网下载 pnpm 的问题：测试环境显式透传宿主已有的 `COREPACK_HOME` 缓存路径，保留 `COREPACK_ENABLE_NETWORK=0` 严格断网断言。

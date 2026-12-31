@@ -178,7 +178,7 @@ async function verifierEvidence(base: string, head: string) {
   const verifiers = verifierChanges(base, head);
   const runs: VerifierRun[] = [];
   for (const [workflow, name, step] of [
-    ['e2e-agent.yml', 'agent-e2e', 'Full E2E verified'],
+    ['e2e-agent.yml', 'agent-e2e', 'Run E2E with coverage gate'],
     ['check.yml', 'check', 'Check AEL contracts'],
   ] as const) {
     const path = '.github/workflows/' + workflow;
@@ -201,11 +201,18 @@ async function verifierEvidence(base: string, head: string) {
       const lines = log.split(/\r?\n/u);
       const counts = lines.filter((line) => line.startsWith('Merged E2E:'));
       if (counts.length !== 1 || !/^Merged E2E: ([1-9]\d*) selected, \1 passed, 0 failed, 0 skipped in \d+ ms$/u.test(counts[0] ?? ''))
-        throw new Error('Missing full E2E result');
+        throw new Error('Missing E2E result');
       const titles = lines.flatMap((line) => {
         const title = /^PASS .+ › (.{1,180}) \(\d+ ms\)$/u.exec(line)?.[1];
         return title && verifiers.some((v) => v.sha === head && v.source.includes(title)) ? [title] : [];
       });
+      const changedVerifiers = verifiers.filter((item) => item.sha === head && item.path.startsWith('tests/'));
+      for (const verifier of changedVerifiers) {
+        const declared = [...verifier.source.matchAll(/\b(?:test|it)\(\s*['"]([^'"\n]{2,120})['"]/gu)].map((m) => m[1]);
+        if (declared.length && !declared.some((title) => titles.includes(title)))
+          throw new Error('Missing executed test from changed verifier: ' + verifier.path);
+      }
+      if (changedVerifiers.length && !titles.length) throw new Error('Missing verifier test execution evidence');
       runs.push({ ...proof, summary: counts[0], matchedTestTitles: titles });
     }
   }

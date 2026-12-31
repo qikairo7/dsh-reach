@@ -23,7 +23,7 @@ pnpm exec e2e-web install chromium --with-deps
 
 AI 和人工开发共用的规则入口只有根 `AGENTS.md`（≤80 行）、`src/AGENTS.md`、`src/client/AGENTS.md`、`scripts/AGENTS.md`（各 ≤50 行）和审查专用的根 `REVIEW.md`（≤60 行）。`docs/` 下非生成文档不超过 500 行、最多一层子目录并在首句写明何时阅读；禁止新增 `CLAUDE.md`、`.cursorrules` 或 `AGENTS.override.md` 等平行入口。
 
-在本仓库执行 `pnpm install --frozen-lockfile` 会自动把当前工作树的本地 `core.hooksPath` 设为 `.githooks`（非 Git 目录和 CI 环境自动跳过，只写当前工作树的 `.git/config`，不改全局配置）。也可以手动运行 `pnpm hooks:install` 强制安装或修复。
+本仓库默认不安装本地 Git 钩子，`pnpm install` 不会修改 `core.hooksPath` 或执行提交前检查。只有需要本地暂存检查的开发者显式执行 `pnpm hooks:install` 才会把当前工作树的本地 `core.hooksPath` 设为 `.githooks`；日常实现、提交与 PR 检查均在 GitHub Actions 远端完成。
 
 `.githooks/pre-commit` 只检查 Git 暂存区（index）内容，秒级完成：敏感文件名与 gitleaks 密钥扫描、规则/文档预算与首句说明、暂存快照中的生成文件漂移与 Prettier 格式、相对基准提交的增量 AST 质量检查以及业务源码 1500 行改动预算。失败时屏幕只打印一行摘要（含第一个问题和修法）以及临时日志文件路径，完整脱敏明细写入该文件。gitleaks 未安装时自动改用内置常见高熵密钥前缀（`sk_live_`/`sk-proj-`/`sk-` 长串、GitHub PAT/`ghp_`、AWS Access Key、`xox*` 等）兜底扫描暂存新增行，详细规则仍由 CI `qa-security` 兜底。
 
@@ -57,7 +57,7 @@ node scripts/dev-runtime.ts node scripts/e2e-run.ts --tag good --target logic --
 
 PR 中的原始失败记录和复验结果可用于判断哪些用例适合标记。合并后，仍能检出原有回归的场景保留标签。默认套件和覆盖率要求保持不变。
 
-日常改动的内循环按产品行为与仓库基础设施测试分层：`pnpm test:product` 运行全部非基础设施逻辑测试并保留网络隔离（首次实测约 16 秒），改动 `scripts/`、CI 配置、`README.md` 或 `docs/` 时补跑 `pnpm test:infra`。两者只用于快速反馈，正式交付验收仍执行 `pnpm e2e` 全量及覆盖率门槛。漏检复盘、归因分类和固定验证子代理的使用方法见[验证闭环](./docs/verification-loop.md)。
+日常 PR 的开发与验证以 GitHub Actions 远端结果为准，默认不在本地运行测试套件或全量 E2E：`check.yml` 负责类型、AEL、构建、规范与模型检查，`qa-security.yml` 负责凭据扫描与核心安全行为套件，`compatibility.yml` 负责宿主预设验收，`e2e-agent.yml` 在 PR 和主线 push 时按变更文件挑选关联测试与少量核心冒烟做增量验证（包含设置页相关改动由 `compatibility.yml` 覆盖桌面预设）。全量 E2E 及全局覆盖率门槛只在发布前由 `publish.yml` 在远端触发并核验（核对 `Full E2E verified` 步骤成功，增量通过的记录不能代替发版全量）。漏检复盘、归因分类和固定验证子代理的使用方法见[验证闭环](./docs/verification-loop.md)。
 
 局部快速反馈可使用 `--fast`。它同时关闭服务端与浏览器覆盖率采集及覆盖率门槛，保留网络 fixture 与意外出网拒绝；`--no-coverage-gate` 只关闭门槛，仍采集覆盖率。两者都不代表通过正式验收，完整验收保持全量与覆盖率门槛开启。`pnpm check` 默认以两项并发运行互不共享写入的检查，保留 `compile` 到 `package` 的依赖；可用 `DSH_VERIFICATION_CONCURRENCY` 在 `1` 到 `16` 范围内调整。Prettier 校验使用基于内容的缓存，无法完整摘要的输入退回无缓存校验，缓存不改变通过条件。
 

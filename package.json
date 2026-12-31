@@ -78,7 +78,6 @@
   "scripts": {
     "build": "tsdown --config config/tsdown.config.ts && node scripts/check-build.ts",
     "prepack": "pnpm build",
-    "prepare": "node scripts/pre-commit.ts --auto-install",
     "dev:run": "node scripts/dev-runtime.ts",
     "hooks:install": "node scripts/dev-runtime.ts node scripts/pre-commit.ts --install",
     "dev:doctor": "node scripts/worktree.ts doctor",

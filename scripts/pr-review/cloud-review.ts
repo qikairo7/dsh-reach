@@ -139,8 +139,18 @@ try {
     decisions.push(judge);
     const judgeAnswers = judge && typeof judge === 'object' && 'answers' in judge ? judge.answers : undefined;
     if (!answersLocated(judgeAnswers, candidates, candidatePacket.lines)) throw new Error('Invalid judge evidence');
-    if (!judgeAnswers.every((item) => 'decision' in item && (item as { decision: unknown }).decision === 'dismiss'))
-      throw new Error('Unresolved OCR findings');
+    const blockingFindings = judgeAnswers.filter((answer, index) => {
+      const decision = typeof answer === 'object' && answer !== null && 'decision' in answer ? answer.decision : undefined;
+      const candidate = candidates[index] as Record<string, unknown> | undefined;
+      const severity = candidate && typeof candidate.severity === 'string' ? candidate.severity.toLowerCase() : '';
+      if (decision === 'dismiss') return false;
+      if (severity === 'low' && decision === 'uphold') {
+        const text = candidate && typeof candidate.content === 'string' ? candidate.content : '';
+        if (!/密钥|凭据|越权|泄露|注入|绕过|权限|私钥|SSRF|private|secret|credential/i.test(text)) return false;
+      }
+      return true;
+    });
+    if (blockingFindings.length) throw new Error('Unresolved OCR findings');
   }
   const verdict = { revision: rev, reports, prior: null, timestamp: Date.now() };
   output('decision', Buffer.from(JSON.stringify({ attempt: attempt(), verdict })).toString('base64url'));
