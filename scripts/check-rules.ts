@@ -72,7 +72,7 @@ export function ruleManifestProblems(root = ROOT): string[] {
   return problems;
 }
 
-function writeAll(root: string) {
+async function writeAll(root: string) {
   const agentsPath = resolve(root, 'AGENTS.md');
   let agents = readFileSync(agentsPath, 'utf8').replace(/\r\n/g, '\n');
   const start = agents.indexOf(MANIFEST_BLOCK_START);
@@ -92,7 +92,7 @@ function writeAll(root: string) {
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === '--write') {
-    writeAll(ROOT);
+    await writeAll(ROOT);
     console.log('check-rules: wrote AGENTS.md manifest block and docs/rule-manifest.json');
   } else {
     const problems = ruleManifestProblems(ROOT);
