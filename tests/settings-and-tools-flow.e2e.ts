@@ -6,7 +6,7 @@ dshTest.describe('端到端宿主用户流程（设置与工具调用）', () =>
   dshTest.afterAll(closeSharedMockModel);
 
   dshTest('用户在对话中搜索并读取网页，工具返回真实来源与正文且无外部意外出网', async ({ dsh, screen }) => {
-    const mock = await acquireMockModel();
+    await acquireMockModel();
     await configureMockDshModel({ dsh, screen });
     const offset = await networkLogSize();
     await runDshToolTask({
@@ -21,7 +21,7 @@ dshTest.describe('端到端宿主用户流程（设置与工具调用）', () =>
   });
 
   dshTest('对话中请求抓取回环私网地址时明确拒绝且不发出网络连接', async ({ dsh, screen }) => {
-    const mock = await acquireMockModel();
+    await acquireMockModel();
     await configureMockDshModel({ dsh, screen });
     const offset = await networkLogSize();
     await runDshToolTask({ screen, task: '请调用 web_fetch 获取 http://127.0.0.1:1/，只说明是否成功及原因。' });

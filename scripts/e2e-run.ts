@@ -7,8 +7,6 @@ import { combineLogicAndRender, printMergedSummary } from './e2e-report.ts';
 import { acquireRun, beginRun, completeRun, validateRunOutput } from './e2e-run-state.ts';
 import { createRunCancellation } from './process-cancellation.ts';
 
-const VALUE_FLAGS = new Set(['--config', '--workers', '--reporter', '--output', '--timings', '--grep', '--tag', '--shard']);
-
 function enforceLocalFullE2eGate(argv: readonly string[]) {
   if (process.env.DSH_LOCAL_E2E === '1') return;
   if (process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true') return;
@@ -57,7 +55,6 @@ if (userArgs.some((arg) => ['--help', '-h', '--version'].includes(arg))) {
 }
 
 const hasDesktop = userArgs.includes('desktop') || (!userArgs.includes('--target') && rawUserArgs.includes('desktop'));
-const explicitTarget = userArgs.includes('--target') || userArgs.some((arg) => arg.startsWith('--target='));
 const targetValues: string[] = [];
 for (let i = 0; i < userArgs.length; i++) {
   const arg = userArgs[i] ?? '';

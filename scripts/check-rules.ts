@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -82,7 +83,10 @@ function writeAll(root: string) {
   } else {
     agents = agents.trimEnd() + '\n\n## 契约规则清单（由 scripts/check-rules.ts 生成，禁止手改）\n\n' + block + '\n';
   }
-  writeFileSync(agentsPath, agents, 'utf8');
+  const requireFromRepo = createRequire(import.meta.url);
+  const prettier = requireFromRepo('prettier') as { format(input: string, options?: Record<string, unknown>): Promise<string> };
+  const formatted = await prettier.format(agents, { parser: 'markdown', proseWrap: 'preserve' });
+  writeFileSync(agentsPath, formatted, 'utf8');
   writeFileSync(resolve(root, 'docs/rule-manifest.json'), renderManifestJson(), 'utf8');
 }
 

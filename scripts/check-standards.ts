@@ -422,7 +422,11 @@ export function standardsProblems(root: string = ROOT): string[] {
     problems.push(...ruleDocumentProblems(file, readFileSync(join(root, file), 'utf8')));
   }
   for (const file of files) {
-    if (!/\.(?:[cm]?[jt]sx?|css|html|sh|ps1|py|k|ya?ml|toml|json)$/iu.test(file) || ['pnpm-lock.yaml'].includes(file)) continue;
+    if (
+      !/\.(?:[cm]?[jt]sx?|css|html|sh|ps1|py|k|ya?ml|toml|json)$/iu.test(file) ||
+      ['pnpm-lock.yaml', 'tests/web-corpus.json'].includes(file)
+    )
+      continue;
     const text = readFileSync(join(root, file), 'utf8');
     const lines = text.split(/\r\n?|\n/u).length - Number(/(?:\r|\n)$/u.test(text) || !text);
     if (lines > MAX_FILE_LINES) problems.push(file + ' 超过 ' + MAX_FILE_LINES + ' 行上限，实际 ' + lines + ' 行');

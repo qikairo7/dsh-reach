@@ -15,7 +15,7 @@
           "content_hash": "58ae4e1e98c17ab6445e3dd2aa75d9281d45ca52077abc945242c88b04fca189"
         },
         "tests/web-search-integration.e2e.ts": {
-          "content_hash": "1a3373075675e7563dbc705fc9d3dbe326eb72f372947d7938bb187f6e140f12"
+          "content_hash": "96c2fcf4bc77f7310786b9756728dbefc40ad78731d5f480d500c6eaf3ccc244"
         }
       }
     },
@@ -81,14 +81,14 @@
           "content_hash": "53acaaebcdfc74238bdf460238b83e4e5e38c37e51a908a975f5c0e047f78dee"
         },
         "tests/web-search-integration.e2e.ts": {
-          "content_hash": "1a3373075675e7563dbc705fc9d3dbe326eb72f372947d7938bb187f6e140f12"
+          "content_hash": "96c2fcf4bc77f7310786b9756728dbefc40ad78731d5f480d500c6eaf3ccc244"
         }
       }
     },
     "invariant.manifest_consistency_rule_bindings": {
       "verifier_files": {
         "tests/release-and-contract-smoke.e2e.ts": {
-          "content_hash": "b9039769650b38e8f6ee1abe5f83c87392b9926337fe8b10536035f88675bb0b"
+          "content_hash": "57b8facbbb1a23abcbb08d10eb769dda88728cde9b678ef2e44ff7560ef474b7"
         }
       }
     },
@@ -102,7 +102,7 @@
     "invariant.native_search_rank": {
       "verifier_files": {
         "tests/web-search-integration.e2e.ts": {
-          "content_hash": "1a3373075675e7563dbc705fc9d3dbe326eb72f372947d7938bb187f6e140f12"
+          "content_hash": "96c2fcf4bc77f7310786b9756728dbefc40ad78731d5f480d500c6eaf3ccc244"
         }
       }
     },
@@ -118,14 +118,14 @@
           "content_hash": "53acaaebcdfc74238bdf460238b83e4e5e38c37e51a908a975f5c0e047f78dee"
         },
         "tests/web-search-integration.e2e.ts": {
-          "content_hash": "1a3373075675e7563dbc705fc9d3dbe326eb72f372947d7938bb187f6e140f12"
+          "content_hash": "96c2fcf4bc77f7310786b9756728dbefc40ad78731d5f480d500c6eaf3ccc244"
         }
       }
     },
     "invariant.portable_maintenance_evidence": {
       "verifier_files": {
         "tests/web-search-integration.e2e.ts": {
-          "content_hash": "1a3373075675e7563dbc705fc9d3dbe326eb72f372947d7938bb187f6e140f12"
+          "content_hash": "96c2fcf4bc77f7310786b9756728dbefc40ad78731d5f480d500c6eaf3ccc244"
         }
       }
     },
@@ -144,7 +144,7 @@
           "content_hash": "53acaaebcdfc74238bdf460238b83e4e5e38c37e51a908a975f5c0e047f78dee"
         },
         "tests/web-search-integration.e2e.ts": {
-          "content_hash": "1a3373075675e7563dbc705fc9d3dbe326eb72f372947d7938bb187f6e140f12"
+          "content_hash": "96c2fcf4bc77f7310786b9756728dbefc40ad78731d5f480d500c6eaf3ccc244"
         }
       }
     },
@@ -160,10 +160,10 @@
           "content_hash": "ccd2d04748e8a0dd92fa5760b2dae0fc336898db7e0fbd21bd7beca9d5f99988"
         },
         "tests/release-and-contract-smoke.e2e.ts": {
-          "content_hash": "b9039769650b38e8f6ee1abe5f83c87392b9926337fe8b10536035f88675bb0b"
+          "content_hash": "57b8facbbb1a23abcbb08d10eb769dda88728cde9b678ef2e44ff7560ef474b7"
         },
         "tests/web-search-integration.e2e.ts": {
-          "content_hash": "1a3373075675e7563dbc705fc9d3dbe326eb72f372947d7938bb187f6e140f12"
+          "content_hash": "96c2fcf4bc77f7310786b9756728dbefc40ad78731d5f480d500c6eaf3ccc244"
         }
       }
     },

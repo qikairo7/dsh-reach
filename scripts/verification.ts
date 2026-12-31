@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { verifyLocal } from './verification-local.ts';
 import { workspaceDigest } from './workspace-state.ts';
 

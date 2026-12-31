@@ -66,7 +66,7 @@ test.describe('web_search 公开接口与集成流程', { platforms: ['node'], t
             ...BASE_SEARCH_CONFIG,
             anysearchEnabled: false,
             tavilyEnabled: true,
-            tavilyApiKeyRef: baseEnv,
+            tavilyApiKeyEnv: baseEnv,
             tavilyBaseURL: 'https://api.tavily.com',
             tavilyNetworkMode: 'host',
           },
@@ -131,7 +131,7 @@ test.describe('web_search 公开接口与集成流程', { platforms: ['node'], t
     try {
       await withPublicToolRuntime(
         {
-          pluginConfig: { ...BASE_SEARCH_CONFIG, anysearchApiKeyRef: envName },
+          pluginConfig: { ...BASE_SEARCH_CONFIG, anysearchApiKeyEnv: envName },
           fixtures: [{ url: ANYSEARCH_URL, method: 'POST', status: 401, body: { message: 'invalid secret token ' + key } }],
         },
         async ({ execute }) => {

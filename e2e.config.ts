@@ -12,7 +12,6 @@ if (process.send && networkLog && basename(networkLog) === 'network-logic.jsonl'
 
 const localFile = new URL('./.env.e2e.local', import.meta.url);
 const projectRoot = fileURLToPath(new URL('.', import.meta.url));
-const ci = process.env.CI === 'true';
 const token = isolatedSessionToken(process.env, projectRoot);
 
 const logicEngine = defineEngine({

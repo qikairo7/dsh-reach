@@ -40,7 +40,8 @@ test.describe('发布冒烟与规则清单契约一致性', { platforms: ['node'
   });
 
   test('契约 oxlint 规则真实拦截单元测试框架与内部模块导入', () => {
-    const dir = mkdtempSync(join(ROOT, 'tmp', 'contract-lint-'));
+    mkdirSync(join(ROOT, '.e2e', 'contract-lint'), { recursive: true });
+    const dir = mkdtempSync(join(ROOT, '.e2e', 'contract-lint', 'tests-'));
     try {
       const bad = join(dir, 'bad.e2e.ts');
       writeFileSync(
