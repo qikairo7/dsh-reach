@@ -80,8 +80,9 @@ test.describe('凭据生命周期公开回归', { platforms: ['node'] }, () => {
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = input instanceof Request ? input.url : String(input);
       outbound.push(url);
-      if (url.includes('api.tavily.com')) return Response.json({ error: 'invalid api key' }, { status: 401 });
-      if (url.includes('api.exa.ai')) return Response.json(exaFetchBody(LONG_TEXT, secondPageUrl ?? PAGE_URL));
+      const host = new URL(url).hostname;
+      if (host === 'api.tavily.com') return Response.json({ error: 'invalid api key' }, { status: 401 });
+      if (host === 'api.exa.ai') return Response.json(exaFetchBody(LONG_TEXT, secondPageUrl ?? PAGE_URL));
       throw new Error('Unexpected outbound host: ' + url);
     }) as typeof fetch;
     let secondPageUrl: string | undefined;
@@ -379,7 +380,7 @@ test.describe('凭据生命周期公开回归', { platforms: ['node'] }, () => {
     let firstDispatched = false;
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
-      assert.ok(url.includes('api.tavily.com'));
+      assert.equal(new URL(url).hostname, 'api.tavily.com');
       const auth = new Headers(init?.headers).get('authorization') ?? '';
       seenKeys.push(auth);
       if (!firstDispatched) {

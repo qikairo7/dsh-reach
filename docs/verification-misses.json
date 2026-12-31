@@ -205,5 +205,14 @@
     "mechanism": "resolveBase 仅在同步 origin/main 祖先时取 MERGE_HEAD 其余合并取 HEAD + 索引未合并与冲突标记检查 + 双向合并测试",
     "verifierFile": "tests/pre-commit.e2e.ts",
     "testTitle": "合并非主线分支时不漏计被合入分支的超预算改动且拦截残留冲突标记"
+  },
+  {
+    "id": "miss-2026-codql-url-substring",
+    "source": "PR 的 CodeQL javascript-typescript 代码扫描告警（Incomplete URL substring sanitization）",
+    "miss": "测试桩 fetch 中用 url.includes('api.tavily.com') 判断目标域名，构造 evil-api.tavily.com 或路径含该串的主机也能命中桩响应，断言子串未锚定 URL 主机名边界",
+    "category": "断言子串或正则过松",
+    "mechanism": "测试桩改用 new URL(url).hostname 严格相等匹配域名，并由 CodeQL PR 代码扫描与全量 E2E 双重守卫",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "云端抓取缓存按实际使用的 Key 分段，Key A 冷却切到 Key B 后不返回 Key A 缓存正文"
   }
 ]

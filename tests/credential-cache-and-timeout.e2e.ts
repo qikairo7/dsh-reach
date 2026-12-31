@@ -188,7 +188,7 @@ test.describe('凭据实际使用与超时边界回归', { platforms: ['node'], 
       let alphaCooling = false;
       globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
         const url = input instanceof Request ? input.url : String(input);
-        assert.ok(url.includes('api.tavily.com'));
+        assert.equal(new URL(url).hostname, 'api.tavily.com');
         const auth = new Headers(init?.headers).get('authorization') ?? '';
         authUsed.push(auth);
         if (url.includes('/search')) {
