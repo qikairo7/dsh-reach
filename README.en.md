@@ -107,6 +107,14 @@ The settings-page test buttons send real requests and may consume account quota 
 - [Architecture decisions](https://github.com/qikairo7/dsh-reach/wiki/Decisions): engineering constraints and trade-offs.
 - [Contributing](./CONTRIBUTING.md): issue reporting, development setup, and verification commands.
 
+## Privacy and error reporting
+
+Anonymous error reporting (`sentryEnabled`) is off by default. When enabled in Settings ("Reading options" -> "Transport") or in the profile configuration, the plugin sends only unexpected internal programming exceptions (such as internal `TypeError` or `RangeError`) to Sentry with scrubbed stack traces so maintainers can diagnose and fix bugs.
+
+- Never sent: API keys, cookies, search queries, fetched page text, and full URLs with query strings are never transmitted. Identifiers and credentials are scrubbed before leaving your machine. Expected failures such as rate limits (429), network timeouts, caller aborts, and private-network blocks are not reported as code errors.
+- Non-intrusive: The plugin does not hook process-wide exception handlers, intercept `console`, or inspect other plugins' traffic. Failed or timed-out reports are dropped silently and never affect search or fetch results.
+- Opt out: Keep the settings toggle off (default) or set `sentryEnabled: false` in your profile to guarantee zero outbound telemetry.
+
 ## License and notices
 
 Code and documentation owned by qikairo7 are licensed under the [MIT License](./LICENSE) (Copyright (c) 2026 qikairo7), with MIT also granted retroactively to qikairo7-owned portions in all historical versions (including those published under MITNC-1.0). Ported code and dependencies keep their own licenses, and local link-density filtering is adapted from Crawl4AI (Apache-2.0). See [third-party notices](./.github/THIRD_PARTY_NOTICES.md) for full license texts and modification notes.

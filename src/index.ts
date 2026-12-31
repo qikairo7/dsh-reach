@@ -23,6 +23,7 @@ import { registerWebGuidance, registerWebSkill, selectedProvider } from './webGu
 import { createProviders } from './providers/registry.ts';
 import { guardProvider, isFetchProvider, isSearchProvider } from './providers/guards.ts';
 import { xSpecialistEnabled } from './providers/x.ts';
+import { createSentryReporter } from './sentry.ts';
 import type { FetchProvider, ProviderEntry, SearchProvider } from './providers/guards.ts';
 import type { ProviderSettings as Settings } from './providers/registry.ts';
 
@@ -134,6 +135,10 @@ export function apply(ctx: Context, config: PluginConfig): void {
   };
   const resolveKey = createKeyResolver(ctx);
   const checkHostSelection = hostDiagnostics(ctx);
+  const sentryReporter = createSentryReporter({
+    settings: () => ({ sentryEnabled: config.sentryEnabled === true }),
+  });
+  if (typeof ctx.effect === 'function') ctx.effect(() => () => sentryReporter.close());
   const createdProviders = createProviders({ settings, resolveKey });
   const cloudFetch = new CloudFetchGuard<WebFetchRequest, WebFetchResult>({ settings });
   const policyProviders = Object.fromEntries(
@@ -184,15 +189,20 @@ export function apply(ctx: Context, config: PluginConfig): void {
       (settings().xSessionEnabled === true && routedAutoSearch.runner.available('search', ['x'])) || routedAutoSearch.available(),
     ready: async () =>
       (settings().xSessionEnabled === true && (await routedAutoSearch.runner.ready('search', ['x']))) || routedAutoSearch.ready(),
-    search: (request, signal) => {
+    search: async (request, signal) => {
       checkHostSelection();
-      return runtimeContext.run(
-        {
-          searchCacheEligible: isPublicSearchRequest(request),
-          fetchCacheEligible: false,
-        },
-        () => routedAutoSearch.search(request, signal),
-      );
+      try {
+        return await runtimeContext.run(
+          {
+            searchCacheEligible: isPublicSearchRequest(request),
+            fetchCacheEligible: false,
+          },
+          () => routedAutoSearch.search(request, signal),
+        );
+      } catch (error) {
+        sentryReporter.captureError(error, { capability: 'search' });
+        throw error;
+      }
     },
   };
   const routedFetch: FetchProvider = {
@@ -201,9 +211,14 @@ export function apply(ctx: Context, config: PluginConfig): void {
     description: autoFetch.description,
     available: () => (xSpecialistEnabled(settings()) && autoFetch.runner.available('fetch', ['x'])) || autoFetch.available(),
     ready: async () => (xSpecialistEnabled(settings()) && (await autoFetch.runner.ready('fetch', ['x']))) || autoFetch.ready(),
-    fetch: (request, signal) => {
+    fetch: async (request, signal) => {
       checkHostSelection();
-      return fetchPage(request, signal, 'fetch');
+      try {
+        return await fetchPage(request, signal, 'fetch');
+      } catch (error) {
+        sentryReporter.captureError(error, { capability: 'fetch' });
+        throw error;
+      }
     },
   };
   ctx.web.registerSearchProvider(untrustedSearchProvider(routedSearch));

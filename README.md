@@ -105,6 +105,14 @@ dsh plugin --profile web update @qikairo7/dsh-reach@latest
 - [架构决策](https://github.com/qikairo7/dsh-reach/wiki/Decisions)：工程约束与取舍。
 - [参与贡献](./CONTRIBUTING.md)：反馈问题、开发环境和验证命令。
 
+## 隐私与错误上报
+
+匿名错误上报（`sentryEnabled`）默认关闭。在设置页「阅读选项 → 传输」或 profile 配置中开启后，插件仅把自身内部未预期的代码运行异常（如内部 `TypeError`、`RangeError`）以脱敏堆栈的形式异步发送给 Sentry，用于维护者定位并修复缺陷。
+
+- 不上报的内容：API Key、Cookie、搜索词、抓取的网页正文、带参数的完整 URL 均不会外发，相关字段在离开本机前强制脱敏；限流（429）、网络超时、用户主动取消、私网地址拦截等预期业务回退不作为代码错误上报。
+- 不干扰宿主：不挂钩宿主全局异常处理、不拦截 `console` 或其他插件的请求；上报失败或超时会静默丢弃，绝不影响搜索和抓取结果。
+- 关闭方式：设置页开关保持关闭（默认）或在 profile 中设 `sentryEnabled: false`，即可保证零外发。
+
 ## 许可与声明
 
 本项目自有代码与文档采用 [MIT 许可证](./LICENSE)（Copyright (c) 2026 qikairo7），全部历史版本（含曾按 MITNC-1.0 发布的版本）中的自有版权部分均追溯适用 MIT。移植代码与依赖保留各自许可，本地链接密度过滤改编自 Apache-2.0 许可的 Crawl4AI；许可全文与修改说明见[第三方声明](./.github/THIRD_PARTY_NOTICES.md)。
