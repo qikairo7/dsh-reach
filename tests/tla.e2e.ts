@@ -21,8 +21,8 @@ const root = resolve(import.meta.dirname, '..');
 const greenZoneCli = join(root, 'scripts/green-zone.ts');
 const checkTlaCli = join(root, 'scripts/check-tla.ts');
 const modelsCli = join(root, 'scripts/check-models.ts');
-const expectedModels = 10;
-const expectedCounterexamples = 53;
+const expectedModels = 12;
+const expectedCounterexamples = 57;
 
 function copyModels(work: string) {
   for (const directory of ['src', 'scripts']) {

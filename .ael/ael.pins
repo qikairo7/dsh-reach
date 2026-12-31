@@ -6,7 +6,7 @@
           "content_hash": "274ea978decb59e72f2516479f20355e66e0e54010cd486dcb3443336afb8eb6"
         },
         "tests/settings.e2e.ts": {
-          "content_hash": "2f0263923ddc0f33903768aaf671707fa28b0fd985742aa402f4c1aeb8ddc604"
+          "content_hash": "7516fea646b384dd3ff5db13e665ee88bcff78201a33242b8b14628bc2974c58"
         },
         "tests/standards-cli.e2e.ts": {
           "content_hash": "a7f9bff648253687f8e39425f89a4f565ff40dd2865f4de1bfa09abd7255c224"
@@ -31,7 +31,7 @@
           "content_hash": "a54d3a1c82f281b724b2f011d20cf8628874b67851cbf153d72c15ad45124ef3"
         },
         "tests/tla.e2e.ts": {
-          "content_hash": "487b48487adb569662d650b7a58ddd628d5d8a241ce534782b6c539a25c240a6"
+          "content_hash": "a307bcb70898dd2d8cca214de597e330f4271e37df813a5382c69ccdb1f33d6b"
         }
       }
     },
@@ -91,6 +91,59 @@
         }
       }
     },
+    "invariant.development_cache_matches_inputs": {
+      "verifier_files": {
+        "tests/developer-runtime.e2e.ts": {
+          "content_hash": "7e94ba3b4602614de2a49f48d247e22a6fefe668185b2b6e4e852aa98cda91eb"
+        },
+        "tests/format-cache.e2e.ts": {
+          "content_hash": "16fb352457bcfcd83b09e1d7786ab382e78772a41f7ac60ce1bf39a900f07e88"
+        },
+        "tests/pack-cache.e2e.ts": {
+          "content_hash": "3e7c063418505f4dd1e3ffe6b7720b3c9c01320cc2bdc237e275bb6023a308bc"
+        }
+      }
+    },
+    "invariant.e2e_optimization_preserves_evidence": {
+      "verifier_files": {
+        "scripts/check-verification-models.ts": {
+          "content_hash": "b82f85a7e45edfd4ec77842349635d0a136be81e05332bad9adb0f4085659811"
+        },
+        "scripts/tla/verification-lease.tla.ts": {
+          "content_hash": "3b9867eb115df8d8d0f683cc00d20fe8b34d343ea3556e2eca7c9418181acf4e"
+        },
+        "tests/compatibility-ci.e2e.ts": {
+          "content_hash": "153df114718f0bcd5618b5ab0cb4a61110e3b3898f9f20ba24b735d659db87ba"
+        },
+        "tests/e2e-cancellation.e2e.ts": {
+          "content_hash": "087216ce1aed5d60ccf702dfb3ab9cf75318035957527a19a982b4b40442d63e"
+        },
+        "tests/e2e-ci.e2e.ts": {
+          "content_hash": "2cd0245158f2708e999de606a021707b054e1327782f6e06966eba5df64ebaa0"
+        },
+        "tests/e2e-coverage.e2e.ts": {
+          "content_hash": "3d7e7a225c78cf57652116097b24516608418b12446a158c526cf982378a10af"
+        },
+        "tests/e2e-fast.e2e.ts": {
+          "content_hash": "5ef81839f5c605568aad9ce5afb048ed67a5f1eddd7a372d9d110f29b9b3d442"
+        },
+        "tests/e2e-host-startup.e2e.ts": {
+          "content_hash": "01d2c11347e3dc1168abc63a2c2d1a54431406fec565798a141ca65c780722b5"
+        },
+        "tests/e2e-orchestration.e2e.ts": {
+          "content_hash": "7d0e3ef8d4ed2428e9266b4a81e69df9f4bcf367282cc50fe8e2b7b0bbc71813"
+        },
+        "tests/e2e-scheduling.e2e.ts": {
+          "content_hash": "6d2b094b888ddcb9d1aa8350365d4124f455990d35908bd0db0def600f4e7873"
+        },
+        "tests/e2e-selection.e2e.ts": {
+          "content_hash": "7c9f58e87cd4d6f230c5ed3f0a2df5c1260faf0700ce6e1b60852352546583ee"
+        },
+        "tests/verification.e2e.ts": {
+          "content_hash": "f75a7c8298214bfaad579bbc03537d08af7091be8bb29a1a7ed0e705169b8419"
+        }
+      }
+    },
     "invariant.gate_survives_provider_outage": {
       "verifier_files": {
         "tests/host-selection.e2e.ts": {
@@ -113,6 +166,31 @@
         }
       }
     },
+    "invariant.local_verification_preserves_gates": {
+      "verifier_files": {
+        "scripts/check-models.ts": {
+          "content_hash": "01e11174316a1c6752862f776ec9f86a84914c622c6edb6d6eb05614dc008809"
+        },
+        "scripts/check-verification-models.ts": {
+          "content_hash": "b82f85a7e45edfd4ec77842349635d0a136be81e05332bad9adb0f4085659811"
+        },
+        "scripts/tla/verification.tla.ts": {
+          "content_hash": "0d7deda45d3994029b6d6fe03fc7a593518e4ff901cf9b7464d4c4fcf3956fff"
+        },
+        "tests/developer-runtime.e2e.ts": {
+          "content_hash": "7e94ba3b4602614de2a49f48d247e22a6fefe668185b2b6e4e852aa98cda91eb"
+        },
+        "tests/local-verification.e2e.ts": {
+          "content_hash": "8684327523092b2d56371f8102d55823ac25e77f8763a2d4a9f508910a9e5946"
+        },
+        "tests/workspace-nested-git.e2e.ts": {
+          "content_hash": "059dca586633f732f869747066beacbda86813a95634e9f8ea49e3719e50bdc7"
+        },
+        "tests/workspace-state.e2e.ts": {
+          "content_hash": "f838bb09c9f9d1a6568be98ad8fc69c620234d32b27d1906421785d18c16aef4"
+        }
+      }
+    },
     "invariant.model_tools_public_flows": {
       "verifier_files": {
         "tests/web-preset.e2e.ts": {
@@ -126,7 +204,7 @@
     "invariant.model_verification_is_complete": {
       "verifier_files": {
         "scripts/check-models.ts": {
-          "content_hash": "4b4f1b60bf1938579c81d09faf9be31484b0bfdf023b6be02bebe077482b7d97"
+          "content_hash": "01e11174316a1c6752862f776ec9f86a84914c622c6edb6d6eb05614dc008809"
         },
         "scripts/check-partitions.ts": {
           "content_hash": "c48e04b040e71e7b5e12200873e2bc2ddb6bb47bb88e34034aade98b317b31f7"
@@ -141,7 +219,7 @@
           "content_hash": "6db2d9ab5f8768259fbbefaf84a93057c77e857f7cc482a311a234d6ea1a652f"
         },
         "tests/tla.e2e.ts": {
-          "content_hash": "487b48487adb569662d650b7a58ddd628d5d8a241ce534782b6c539a25c240a6"
+          "content_hash": "a307bcb70898dd2d8cca214de597e330f4271e37df813a5382c69ccdb1f33d6b"
         }
       }
     },
@@ -179,7 +257,7 @@
           "content_hash": "9edb3585865920e1f4dbac161c51b00b420188b31d9cbd81983635867f577fa1"
         },
         "tests/x-settings.e2e.ts": {
-          "content_hash": "ab793c237e9b46d5fd7767c9397d1dcb6f146619fdd6b918ef19f37a5cd76616"
+          "content_hash": "5068b8639052f627578fd09930ff166df56b274d70d9ae562199cbb86c406943"
         },
         "tests/x-site.e2e.ts": {
           "content_hash": "222309d22a0045703e5e7c26123cd24da1702d08bce4385469a202d92264349c"
@@ -337,14 +415,14 @@
           "content_hash": "743236b733e121d073bb62fd5a8dbbbf225bb9fc73010a2ff7bdc2d7dd44b2ff"
         },
         "tests/verification.e2e.ts": {
-          "content_hash": "3b97c63a9e7b5a69fd3cadce952a28562d3e09000b4d85e32a978536b8f47a96"
+          "content_hash": "f75a7c8298214bfaad579bbc03537d08af7091be8bb29a1a7ed0e705169b8419"
         }
       }
     },
     "invariant.settings_persist_after_reload": {
       "verifier_files": {
         "tests/settings.e2e.ts": {
-          "content_hash": "2f0263923ddc0f33903768aaf671707fa28b0fd985742aa402f4c1aeb8ddc604"
+          "content_hash": "7516fea646b384dd3ff5db13e665ee88bcff78201a33242b8b14628bc2974c58"
         }
       }
     },
@@ -562,6 +640,14 @@
         "scripts::release-recovery::recoveryAction": {
           "file": "scripts/release-recovery.ts",
           "signature_hash": "b0448b5b442e2d513091abe0753e8779f971ea0bce22de80f87554a810676654"
+        },
+        "scripts::verification-policy::canReleaseLease": {
+          "file": "scripts/verification-policy.ts",
+          "signature_hash": "8a8a2eff72265fa04e41ab802d104cace88fa612828898db0f5019cbc68f85ec"
+        },
+        "scripts::verification-policy::canStartVerification": {
+          "file": "scripts/verification-policy.ts",
+          "signature_hash": "983f3ce9afd117b550a160e42733b6cbbf3d8a92680a4729d48a2966ae7cedb9"
         }
       }
     }

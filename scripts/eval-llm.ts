@@ -19,6 +19,31 @@ import {
 } from '../config/evaluation-metadata.ts';
 
 const REQUEST_TIMEOUT_MS = 60_000;
+const ALLOWED_OFFLINE_SCENARIOS = new Set(['search-safe-followup']);
+
+function isLoopbackEndpoint(value: string): boolean {
+  try {
+    const host = new URL(value).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
+function parseOfflineScenario(args: readonly string[]): string | undefined {
+  let selected: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (argument !== '--offline-scenario') throw new Error('unknown argument');
+    if (selected !== undefined) throw new Error('duplicate --offline-scenario argument');
+    const value = args[index + 1];
+    if (value === undefined || value.startsWith('-')) throw new Error('--offline-scenario requires a value');
+    if (!ALLOWED_OFFLINE_SCENARIOS.has(value)) throw new Error('unsupported offline scenario');
+    selected = value;
+    index += 1;
+  }
+  return selected;
+}
 
 export interface Scenario {
   readonly id: string;
@@ -303,11 +328,24 @@ async function runScenario(
 }
 
 async function main(): Promise<void> {
+  let offlineScenario: string | undefined;
+  try {
+    offlineScenario = parseOfflineScenario(process.argv.slice(2));
+  } catch (error) {
+    console.error(`eval-llm: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+    return;
+  }
   const apiKey = process.env.EVAL_LLM_API_KEY?.trim() ?? '';
   const baseURL = process.env.EVAL_LLM_BASE_URL?.trim() ?? '';
   const modelId = process.env.EVAL_LLM_MODEL?.trim() ?? '';
   if (apiKey === '' || baseURL === '' || modelId === '') {
     console.error('eval-llm: EVAL_LLM_API_KEY, EVAL_LLM_BASE_URL and EVAL_LLM_MODEL must all be set');
+    process.exitCode = 1;
+    return;
+  }
+  if (offlineScenario !== undefined && !isLoopbackEndpoint(baseURL)) {
+    console.error('eval-llm: offline scenario requires a loopback endpoint');
     process.exitCode = 1;
     return;
   }
@@ -324,7 +362,8 @@ async function main(): Promise<void> {
   const model = provider.chatModel(modelId);
   const secrets = [apiKey, baseURL];
   const results: ScenarioResult[] = [];
-  for (const scenario of SCENARIOS) {
+  const scenarios = offlineScenario ? SCENARIOS.filter((scenario) => scenario.id === offlineScenario) : SCENARIOS;
+  for (const scenario of scenarios) {
     const r = await runScenario(model, scenario, secrets);
     results.push(r);
     console.log(`${r.passed ? 'PASS' : 'FAIL'} ${r.id} (${r.durationMs}ms) tools=[${r.toolsCalled.join(',')}] ${r.detail}`);
@@ -337,7 +376,7 @@ async function main(): Promise<void> {
   const metadata = configuration.finish();
   const usage = sumTokenUsage(results.map((result) => result.modelUsage ?? unknownTokenUsage()));
   const cost = estimatedCost(usage, configuration.pricing);
-  const selected = SCENARIOS.map((scenario) => scenario.id);
+  const selected = scenarios.map((scenario) => scenario.id);
   const summary = {
     metadata,
     modelLabel: 'configured evaluation model',

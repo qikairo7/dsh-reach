@@ -1,11 +1,13 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { e2eCli, packPluginOnce, runChild, runLogicOnlySet } from './e2e-cli.ts';
 import { coverageChildEnv, finalizeCoverage } from './e2e-coverage.ts';
-import { flushRemainingCoverage, reserveModelPort, startIsolatedHost } from './e2e-host.ts';
+import { flushRemainingCoverage, reserveModelPort, startIsolatedHost, type IsolatedHost } from './e2e-host.ts';
 import { combineLogicAndRender, printMergedSummary } from './e2e-report.ts';
 import { runSharded } from './e2e-sharded.ts';
+import { acquireRun, beginRun, completeRun, validateRunOutput } from './e2e-run-state.ts';
+import { createRunCancellation } from './process-cancellation.ts';
 
 const LIST_VALUE_FLAGS = new Set([
   '--config',
@@ -75,8 +77,8 @@ function requestedTargets(argv: readonly string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--target' && typeof argv[i + 1] === 'string') out.push(argv[i + 1] ?? '');
-    else if (arg !== undefined && arg.startsWith('--target=')) out.push(arg.slice('--target='.length));
+    if (arg === '--target' && typeof argv[i + 1] === 'string') out.push(...(argv[i + 1] ?? '').split(','));
+    else if (arg !== undefined && arg.startsWith('--target=')) out.push(...arg.slice('--target='.length).split(','));
   }
   return out;
 }
@@ -124,20 +126,48 @@ function positiveInteger(raw: string | undefined, fallback: number, label: strin
   return value;
 }
 
+async function finishHost(host: IsolatedHost, logic: Promise<number> | undefined, coverageDir: string | undefined): Promise<number> {
+  let code = 0;
+  for (const operation of [() => host.dumpCoverage(), () => host.stop(), () => flushRemainingCoverage(coverageDir)]) {
+    try {
+      await operation();
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      code = 1;
+    }
+  }
+  if (logic !== undefined) {
+    try {
+      const result = await logic;
+      if (code === 0) code = result;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      code = 1;
+    }
+  }
+  return code;
+}
+
 const rawUserArgs = process.argv.slice(2);
-const userArgs = rawUserArgs.filter((arg) => arg !== '--no-coverage-gate');
+const fast = rawUserArgs.includes('--fast');
+const userArgs = rawUserArgs.filter((arg) => !['--no-coverage-gate', '--fast'].includes(arg));
+if (userArgs.some((arg) => ['--help', '-h', '--version'].includes(arg))) {
+  const code = await runChild(process.execPath, [e2eCli, 'run', ...userArgs], process.env);
+  if (!userArgs.includes('--version'))
+    console.log('\nDSH-Reach: --fast disables coverage collection and its gate; network isolation remains enabled.');
+  process.exit(code);
+}
 const targets = requestedTargets(userArgs);
 const logicOnly = targets.length > 0 && targets.every((target) => target === 'logic');
 const includeDesktop = targets.length === 0 || targets.includes('desktop');
 const covDir = resolve('.e2e/coverage');
 const clientCovDir = resolve('.e2e/coverage-client');
-const wantCoverage = shouldCollectCoverage(userArgs);
-const enforceCoverageGate = shouldEnforceCoverageGate(userArgs);
+const wantCoverage = !fast && shouldCollectCoverage(userArgs);
+const enforceCoverageGate = !fast && shouldEnforceCoverageGate(userArgs);
 const explicitWorkers = optionValue(userArgs, '--workers');
 const hasWorkersFlag = explicitWorkers !== undefined || userArgs.some((arg) => arg.startsWith('--workers='));
-const shardWorkers = positiveInteger(explicitWorkers ?? process.env.DSH_E2E_WORKERS, 3, 'workers');
-const logicWorkerArgs =
-  !hasWorkersFlag && process.env.DSH_E2E_WORKERS === undefined ? ['--workers', '1'] : ['--workers', String(shardWorkers)];
+const shardWorkers = positiveInteger(explicitWorkers ?? process.env.DSH_E2E_WORKERS, logicOnly ? 2 : 3, 'workers');
+const logicWorkerArgs = !hasWorkersFlag ? ['--workers', String(shardWorkers)] : [];
 const isPassthrough =
   userArgs.includes('--last-failed') ||
   userArgs.includes('--watch') ||
@@ -146,10 +176,15 @@ const isPassthrough =
   userArgs.includes('--help') ||
   userArgs.includes('-h') ||
   userArgs.includes('--version');
+const runOutput = validateRunOutput(optionValue(userArgs, '--output') ?? '.e2e/run');
+const runOutputArg = relative(process.cwd(), resolve(optionValue(userArgs, '--output') ?? '.e2e/run')).replaceAll('\\', '/') || '.e2e/run';
+const lease = acquireRun();
+const cancellation = createRunCancellation();
+const started = beginRun(lease.id, wantCoverage, runOutput, enforceCoverageGate);
 
 if (wantCoverage && existsSync(covDir)) rmSync(covDir, { recursive: true, force: true });
 if (wantCoverage && existsSync(clientCovDir)) rmSync(clientCovDir, { recursive: true, force: true });
-mkdirSync(covDir, { recursive: true });
+if (wantCoverage) mkdirSync(covDir, { recursive: true });
 mkdirSync('.e2e', { recursive: true });
 
 if (process.platform === 'win32' && process.env.SystemRoot) {
@@ -159,7 +194,7 @@ if (process.platform === 'win32' && process.env.SystemRoot) {
 process.env.DSH_E2E_NETWORK_FIXTURE = '1';
 const fixtureUrl = pathToFileURL(resolve('tests/support/network-fixture.ts')).href;
 const probeUrl = pathToFileURL(resolve('scripts/coverage-probe.ts')).href;
-process.env.DSH_E2E_HOST_NODE_OPTIONS = `--import ${fixtureUrl} --import ${probeUrl}`;
+process.env.DSH_E2E_HOST_NODE_OPTIONS = `--import ${fixtureUrl}${wantCoverage ? ` --import ${probeUrl}` : ''}`;
 for (const name of readdirSync('.e2e')) {
   if (/^network\.jsonl$|^network-w\d+\.jsonl$|^network-logic\.jsonl$/u.test(name)) {
     rmSync(resolve('.e2e', name), { force: true });
@@ -169,21 +204,32 @@ const logicNetworkLogPath = resolve('.e2e/network-logic.jsonl');
 writeFileSync(logicNetworkLogPath, '', 'utf8');
 const defaultDesktopNetworkLogPath = resolve('.e2e/network.jsonl');
 writeFileSync(defaultDesktopNetworkLogPath, '', 'utf8');
-process.env.DSH_E2E_COV_DIR = covDir;
-process.env.DSH_E2E_CLIENT_COV_DIR = clientCovDir;
+process.env.DSH_E2E_COVERAGE = wantCoverage ? '1' : '0';
+if (wantCoverage) {
+  process.env.DSH_E2E_COV_DIR = covDir;
+  process.env.DSH_E2E_CLIENT_COV_DIR = clientCovDir;
+  process.env.NODE_V8_COVERAGE = covDir;
+} else {
+  delete process.env.DSH_E2E_COV_DIR;
+  delete process.env.DSH_E2E_CLIENT_COV_DIR;
+  delete process.env.NODE_V8_COVERAGE;
+}
 process.env.DSH_E2E_REPO_ROOT = process.cwd();
-process.env.NODE_V8_COVERAGE = covDir;
 process.env.DSH_E2E_NETWORK_LOG = defaultDesktopNetworkLogPath;
 const childEnv = coverageChildEnv(process.env);
 
 let exitCode = 0;
 
 try {
+  cancellation.signal.throwIfAborted();
   if (logicOnly || isPassthrough) {
     const env = logicOnly ? { ...process.env, DSH_E2E_NETWORK_LOG: logicNetworkLogPath } : childEnv;
-    exitCode = await runChild(process.execPath, [e2eCli, 'run', ...logicWorkerArgs, ...userArgs], env);
+    const timingArgs = optionValue(userArgs, '--timings') === undefined ? ['--timings', resolve('.e2e/timings/logic.json')] : [];
+    exitCode = await runChild(process.execPath, [e2eCli, 'run', ...logicWorkerArgs, ...timingArgs, ...userArgs], env, undefined, {
+      signal: cancellation.signal,
+    });
   } else if (shardWorkers === 1) {
-    const tarball = await packPluginOnce();
+    const tarball = await packPluginOnce(cancellation.signal);
     const modelPort = await reserveModelPort();
     const host = await startIsolatedHost({
       slot: 1,
@@ -191,11 +237,17 @@ try {
       networkLogPath: defaultDesktopNetworkLogPath,
       publicSessionPath: resolve('.e2e/dsh-session.json'),
       modelPort,
+      signal: cancellation.signal,
     });
     let logicPromise: Promise<number> | undefined;
     try {
       if (targets.length === 0 || targets.includes('logic')) {
-        logicPromise = runLogicOnlySet(userArgs, shardWorkers, resolve('.e2e/logic-output'), process.env);
+        logicPromise = runLogicOnlySet(userArgs, shardWorkers, resolve('.e2e/logic-output'), process.env, cancellation.signal).catch(
+          (error: unknown) => {
+            console.error(error instanceof Error ? error.message : String(error));
+            return 1;
+          },
+        );
       }
       exitCode = await runChild(
         process.execPath,
@@ -209,6 +261,8 @@ try {
           '1',
           '--reporter',
           'json',
+          '--output',
+          runOutputArg,
         ],
         {
           ...childEnv,
@@ -217,21 +271,15 @@ try {
           DSH_E2E_NETWORK_LOG: defaultDesktopNetworkLogPath,
           MOCK_MODEL_PORT: String(modelPort),
         },
+        undefined,
+        { signal: cancellation.signal },
       );
     } finally {
-      await host.dumpCoverage();
-      try {
-        await host.stop();
-      } catch (error) {
-        console.error(error instanceof Error ? error.message : String(error));
-        if (exitCode === 0) exitCode = 1;
-      }
-      await flushRemainingCoverage(covDir);
+      const cleanupCode = await finishHost(host, logicPromise, wantCoverage ? covDir : undefined);
+      if (exitCode === 0) exitCode = cleanupCode;
     }
     if (logicPromise !== undefined) {
-      const logicCode = await logicPromise;
-      if (logicCode !== 0 && exitCode === 0) exitCode = logicCode;
-      const runDir = resolve('.e2e/run');
+      const runDir = runOutput;
       const junitEnabled = (optionValue(userArgs, '--reporter') ?? '').split(',').includes('junit');
       await combineLogicAndRender(runDir, resolve('.e2e/logic-output'), true, junitEnabled);
       printMergedSummary(runDir);
@@ -244,6 +292,8 @@ try {
       targets.length === 0 || targets.includes('logic'),
       includeDesktop,
       splitSelectionArgs,
+      runOutput,
+      cancellation.signal,
     );
   }
 } catch (error) {
@@ -275,11 +325,28 @@ if (!isPassthrough) {
 }
 
 if (wantCoverage) {
-  const problems = await finalizeCoverage(covDir, clientCovDir, enforceCoverageGate);
-  if (exitCode === 0 && problems.length > 0) {
-    console.error(`Coverage gate failed:\n${problems.join('\n')}`);
-    exitCode = 1;
+  try {
+    const problems = await finalizeCoverage(covDir, clientCovDir, enforceCoverageGate);
+    if (exitCode === 0 && problems.length > 0) {
+      console.error(`Coverage gate failed:\n${problems.join('\n')}`);
+      exitCode = 1;
+    }
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    if (exitCode === 0) exitCode = 1;
   }
 }
 
-process.exitCode = exitCode;
+try {
+  process.exitCode = completeRun(started, runOutput, cancellation.exitCode || exitCode, wantCoverage ? covDir : undefined);
+} finally {
+  cancellation.dispose();
+  const recordedCode = process.exitCode;
+  try {
+    lease.release();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+  if (recordedCode === 0 && process.exitCode !== 0) completeRun(started, runOutput, 1, wantCoverage ? covDir : undefined);
+}

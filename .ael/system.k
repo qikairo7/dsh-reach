@@ -116,6 +116,10 @@ ael.Component("repository_scripts") {
         ref.invariant("portable_maintenance_evidence")
         ref.invariant("repository_stays_lean_and_comment_free")
         ref.invariant("model_verification_is_complete")
+        ref.invariant("local_verification_preserves_gates")
+        ref.invariant("development_cache_matches_inputs")
+        ref.invariant("e2e_optimization_preserves_evidence")
+
     ]
     uses = [ref.component("build_config"), ref.component("core_runtime"), ref.component("host_entry"), ref.component("settings_page")]
 }
@@ -128,6 +132,8 @@ impl.Bind(ref.component("repository_scripts")) {
         impl.symbol("verifyReceipt", file = "scripts/pr-review/independent.ts", purpose = "Authenticates the exact revision, roles, evidence and review lifetime.")
         impl.symbol("allowDelivery", file = "scripts/delivery-policy.ts", purpose = "Requires current review, appropriate verification and a healthy main.")
         impl.symbol("allowGreenMerge", file = "scripts/pr-review/merge-policy.ts", purpose = "Rejects an outdated base, a low review score or pending cleanup.")
+        impl.symbol("canStartVerification", file = "scripts/verification-policy.ts", purpose = "Allows ready checks only before cancellation and within the configured concurrency limit.")
+        impl.symbol("canReleaseLease", file = "scripts/verification-policy.ts", purpose = "Releases a run lock only when its complete ownership token matches.")
     ]
 }
 

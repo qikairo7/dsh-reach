@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildEnvironment, resolvePnpm } from './verify-live/shared.ts';
+import { requiredNodeVersion, resolvePnpmExecutable, runtimeEnvironment, selectNodeRuntime } from './dev-runtime.ts';
+import { buildEnvironment } from './verify-live/shared.ts';
 
 const mode = process.argv.at(-1);
 const canonical = process.platform === 'win32' ? realpathSync.native : realpathSync;
@@ -47,27 +48,39 @@ if (mode === 'cleanup') {
   unlinkSync(receipt);
   console.log('Worktree checks passed. Codex owns directory removal.');
 } else {
-  const pnpm = await resolvePnpm();
-  if (!pnpm) throw new Error('pnpm is unavailable.');
-  const { packageManager, engines } = JSON.parse(readFileSync('package.json', 'utf8'));
-  const version = execFileSync(pnpm.command, [...pnpm.prefix, '--version'], { encoding: 'utf8', timeout: 60000, windowsHide: true }).trim();
+  const expectedNode = requiredNodeVersion(root);
+  const runtime = selectNodeRuntime(root);
+  const environment = runtimeEnvironment(runtime, buildEnvironment());
+  const pnpm = resolvePnpmExecutable(runtime, environment);
+  const { packageManager, engines } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+    packageManager?: unknown;
+    engines?: { node?: unknown };
+  };
+  const version = execFileSync(pnpm.command, [...pnpm.prefix, '--version'], {
+    encoding: 'utf8',
+    timeout: 60000,
+    windowsHide: true,
+    env: environment,
+  }).trim();
   if (packageManager !== 'pnpm@' + version) throw new Error('Expected ' + packageManager + ', found pnpm@' + version);
   if (mode === 'setup')
     execFileSync(pnpm.command, [...pnpm.prefix, 'install', '--frozen-lockfile'], {
       stdio: 'inherit',
       timeout: 300000,
       windowsHide: true,
-      env: buildEnvironment(),
+      env: environment,
     });
   for (const tool of ['tsc', 'tla', 'e2e', 'oxlint']) {
-    if (!existsSync(join('node_modules', '.bin', tool))) throw new Error('Missing ' + tool + ' in this worktree.');
+    if (!existsSync(join(root, 'node_modules', '.bin', tool))) throw new Error('Missing ' + tool + ' in this worktree.');
   }
-  const ael = execFileSync('ael', ['--version'], { encoding: 'utf8', timeout: 10000, windowsHide: true }).trim();
+  const ael = execFileSync('ael', ['--version'], { encoding: 'utf8', timeout: 10000, windowsHide: true, env: environment }).trim();
   if (mode === 'setup' && !existsSync(receipt)) writeFileSync(receipt, owner, { flag: 'wx' });
   console.log(
     JSON.stringify({
-      node: process.version,
-      engines: engines.node,
+      node: 'v' + runtime.version,
+      expectedNode,
+      nodePath: runtime.command,
+      engines: engines?.node,
       packageManager,
       ael,
       jevInProcess: Boolean(process.env.TYPESAFE_AI_API_KEY?.trim()),

@@ -80,45 +80,94 @@ function redactLocalPaths(text: string) {
     .replace(/(?:\/tmp\/|\/home\/|\/Users\/|\/var\/folders\/)[^\s"<>]+/gu, '<local-path>');
 }
 
-export async function dismissDialogs(screen: Screen) {
+export type AgentPreset = 'standard' | 'ptc';
+
+export function agentPreset(): AgentPreset {
+  const preset = process.env.DSH_E2E_PRESET ?? 'standard';
+  if (preset !== 'standard' && preset !== 'ptc') throw new Error(`Unexpected agent preset: ${preset}`);
+  return preset;
+}
+
+const composerName = /描述你想要构建的内容|Describe what you want/u;
+const presetName =
+  /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u;
+const readinessNames: Record<AgentPreset, RegExp> = { standard: presetName, ptc: composerName };
+
+export function readinessPattern(preset: AgentPreset) {
+  return readinessNames[preset];
+}
+
+export function composerInput(screen: Screen) {
+  return screen.getByRole('textbox', { name: readinessPattern('ptc') });
+}
+
+export function readinessControl(screen: Screen, preset: AgentPreset) {
+  if (preset === 'ptc') return composerInput(screen);
+  return screen.getByRole('button', { name: readinessPattern(preset) });
+}
+
+export class ReadinessTimeout extends Error {
+  readonly preset: AgentPreset;
+  readonly checks: number;
+  readonly dialogs: number;
+  readonly consecutive: number;
+
+  constructor(preset: AgentPreset, checks: number, dialogs: number, consecutive: number) {
+    const control = preset === 'ptc' ? 'PTC 会话输入框' : '预设模式控件';
+    super(`DSH ${control}未就绪，关闭弹窗 ${dialogs} 次，检查控件 ${checks} 次，连续可见 ${consecutive} 次`);
+    this.name = 'ReadinessTimeout';
+    this.preset = preset;
+    this.checks = checks;
+    this.dialogs = dialogs;
+    this.consecutive = consecutive;
+  }
+}
+
+const activation = { timeout: 30_000 };
+const onboarding = [
+  { dialog: /^(预览版说明|Preview notes|Preview Notice)$/u, button: /^(继续|Continue)$/u, wait: undefined },
+  { dialog: /^(开始使用|Getting started|Get started)$/u, button: /^(关闭|Close)$/u, wait: activation },
+  { dialog: /^(添加一个 API Key 开始使用|Add an API key to get started)$/u, button: /^(稍后配置|Configure later)$/u, wait: activation },
+];
+
+async function dismissOneDialog(screen: Screen) {
+  for (const labels of onboarding) {
+    const dialog = screen.getByRole('dialog', { name: labels.dialog });
+    if (!(await dialog.isVisible())) continue;
+    const button = dialog.getByRole('button', { name: labels.button });
+    await expect(button).toBeEnabled(labels.wait);
+    await button.click();
+    await expect(dialog).toBeHidden();
+    return true;
+  }
+  return false;
+}
+
+const maxRounds = 150;
+const requiredConsecutive = 2;
+
+export async function dismissDialogs(screen: Screen, maxChecks = maxRounds) {
+  if (!Number.isSafeInteger(maxChecks) || maxChecks < requiredConsecutive || maxChecks > maxRounds)
+    throw new Error(`Expected a readiness check limit between ${requiredConsecutive} and ${maxRounds}, got ${maxChecks}`);
+  const preset = agentPreset();
+  const control = readinessControl(screen, preset).first();
+  let checks = 0;
+  let dialogs = 0;
   let quiet = 0;
-  for (let attempt = 0; attempt < 150; attempt += 1) {
-    const preview = screen.getByRole('dialog', { name: /^(预览版说明|Preview notes|Preview Notice)$/u });
-    if (await preview.isVisible()) {
-      const next = preview.getByRole('button', { name: /^(继续|Continue)$/u });
-      await expect(next).toBeEnabled();
-      await next.click();
-      await expect(preview).toBeHidden();
+  while (checks < maxChecks && checks + dialogs < maxRounds) {
+    if (await dismissOneDialog(screen)) {
+      dialogs += 1;
       quiet = 0;
       await settle(200);
       continue;
     }
-    const start = screen.getByRole('dialog', { name: /^(开始使用|Getting started|Get started)$/u });
-    if (await start.isVisible()) {
-      await start.getByRole('button', { name: /^(关闭|Close)$/u }).click();
-      await expect(start).toBeHidden();
-      quiet = 0;
-      await settle(200);
-      continue;
-    }
-    const keyOnboarding = screen.getByRole('dialog', { name: /^(添加一个 API Key 开始使用|Add an API key to get started)$/u });
-    if (await keyOnboarding.isVisible()) {
-      await keyOnboarding.getByRole('button', { name: /^(稍后配置|Configure later)$/u }).click();
-      await expect(keyOnboarding).toBeHidden();
-      quiet = 0;
-      await settle(200);
-      continue;
-    }
-    const ready = await screen
-      .getByRole('button', {
-        name: /^(?:(?:Agent 预设：|会话模式：)?(?:标准模式|传统模式|智能体模式)|(?:Agent preset: |Session mode: )?(?:Standard mode|Legacy mode|Agent Mode))$/u,
-      })
-      .first()
-      .isVisible();
+    const ready = await control.isVisible();
+    checks += 1;
     quiet = ready ? quiet + 1 : 0;
-    if (quiet >= 2) return;
+    if (quiet >= requiredConsecutive) return;
     await settle(200);
   }
+  throw new ReadinessTimeout(preset, checks, dialogs, quiet);
 }
 
 export async function openDsh(app: { open(path?: string): Promise<void> }, screen: Screen, session: DshSession) {
@@ -136,6 +185,13 @@ export async function openDsh(app: { open(path?: string): Promise<void> }, scree
 
 export async function openDshSettings(app: { open(path?: string): Promise<void> }, screen: Screen, session: DshSession) {
   await openDsh(app, screen, session);
+  await reopenDshSettings(screen);
+}
+
+export async function reopenDshSettings(screen: Screen) {
+  const save = screen.getByRole('button', { name: /^(保存|Save)$/u }).first();
+  const fast = screen.getByRole('tab', { name: /^(快速|Fast)$/u });
+  if ((await fast.isVisible()) && (await save.isVisible())) return;
   await screen
     .getByRole('button', { name: /^(插件|Plugins)$/u })
     .first()
@@ -162,10 +218,7 @@ export async function openDshSettings(app: { open(path?: string): Promise<void> 
     await legacyOpen.waitFor({ timeout: 5_000 });
     await legacyOpen.click();
   }
-  await screen
-    .getByRole('button', { name: /^(保存|Save)$/u })
-    .first()
-    .waitFor();
+  await save.waitFor();
 }
 
 export async function selectService(screen: Screen, name: 'AnySearch' | 'Keenable') {

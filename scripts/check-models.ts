@@ -10,10 +10,11 @@ import { partitionModels } from './check-partitions.ts';
 import { reviewModels } from './check-review-model.ts';
 import { policyModels } from './check-tla.ts';
 import { turnModels } from './check-turn.ts';
+import { verificationModels } from './check-verification-models.ts';
 import { isEntry, reportGroup, runModel, type Model, type ModelResult } from './tla-runner.ts';
 
 const policies = [...policyModels, ...cooldownModels, ...partitionModels];
-const workflows = [...turnModels, ...reviewModels, ...adaptiveModels, ...deliveryModels];
+const workflows = [...turnModels, ...reviewModels, ...adaptiveModels, ...deliveryModels, ...verificationModels];
 const all = [...policies, ...workflows];
 
 async function collect(models: readonly Model[], results: ModelResult[]) {
