@@ -113,7 +113,12 @@ export class AutoFetchProvider {
       } catch (error) {
         if (error instanceof ProviderSkipError) {
           attempts = attemptsAfterSkip(attempts, error.failure?.attempted === true);
-          if (stopAfterCloudSkip(error.failure !== undefined, error.failure?.attempted === true)) {
+          const isSafetyBlock =
+            error.failure !== undefined &&
+            (error.failure.code === 'WEB_PRIVATE_URL' ||
+              error.failure.code === 'WEB_BLOCKED_URL' ||
+              error.failure.code === 'WEB_INVALID_URL');
+          if (isSafetyBlock && stopAfterCloudSkip(true, error.failure?.attempted === true)) {
             safetySkip = error;
             break;
           }

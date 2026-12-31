@@ -1,5 +1,9 @@
 export function normalizeHostname(hostname: string): string {
-  return hostname.toLowerCase().replace(/^www\./u, '');
+  return hostname
+    .trim()
+    .toLowerCase()
+    .replace(/\.+$/u, '')
+    .replace(/^(?:www\.)+/u, '');
 }
 
 export function isDomainOrSubdomain(host: string, domain: string): boolean {

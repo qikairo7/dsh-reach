@@ -13,6 +13,7 @@ import type { KeyResolver } from '../credentials.ts';
 import { quotaFamily, quotaIdentityFor } from '../quotaIdentity.ts';
 import { isOfficialEndpoint, providerSettings } from '../settings.ts';
 import type { RoutedFetchRequest } from './shared.ts';
+import { combineDeadlineSignal, internalDeadlineSignal } from '../deadline.ts';
 import type { RoutedSearchRequest } from './guards.ts';
 
 export interface RouterSettings extends QualitySettings, CacheSettings, RunnerSettings {
@@ -126,32 +127,27 @@ export async function searchWithHeadBudget(
   const head = request.fastHead;
   if (head === undefined || head.name !== name) return provider.search(request, signal);
   const budget = head.timeoutMs;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), budget);
+  const headTimer = internalDeadlineSignal(budget);
+  const boundedSignal = combineDeadlineSignal(signal, headTimer);
+  const pending = provider.search(request, boundedSignal);
+  pending.catch(() => {});
   try {
-    const boundedSignal = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal]);
-    const pending = provider.search(request, boundedSignal);
-    pending.catch(() => {});
-    try {
-      return await Promise.race([
-        pending,
-        new Promise<never>((_resolve, reject) => {
-          controller.signal.addEventListener(
-            'abort',
-            () => {
-              if (signal?.aborted === true) return;
-              reject(webError(`${name} search exceeded the fast head budget (${budget} ms)`, 'WEB_PROVIDER_ERROR'));
-            },
-            { once: true },
-          );
-        }),
-      ]);
-    } catch (error) {
-      if (signal?.aborted === true || !controller.signal.aborted) throw error;
-      throw webError(`${name} search exceeded the fast head budget (${budget} ms)`, 'WEB_PROVIDER_ERROR', { cause: error });
-    }
-  } finally {
-    clearTimeout(timer);
+    return await Promise.race([
+      pending,
+      new Promise<never>((_resolve, reject) => {
+        headTimer.addEventListener(
+          'abort',
+          () => {
+            if (signal?.aborted === true) return;
+            reject(webError(`${name} search exceeded the fast head budget (${budget} ms)`, 'WEB_PROVIDER_ERROR'));
+          },
+          { once: true },
+        );
+      }),
+    ]);
+  } catch (error) {
+    if (signal?.aborted === true || !headTimer.aborted) throw error;
+    throw webError(`${name} search exceeded the fast head budget (${budget} ms)`, 'WEB_PROVIDER_ERROR', { cause: error });
   }
 }
 

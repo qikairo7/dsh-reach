@@ -44,7 +44,7 @@ export function officialDomainsForQuery(query: string): string[] {
 export function isDeprecatedDocUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
-    if (parsed.hostname !== 'nodejs.org') return false;
+    if (normalizeHostname(parsed.hostname) !== 'nodejs.org') return false;
     return (
       /^\/download\/release\//u.test(parsed.pathname) ||
       /^\/(?:en\/)?blog\/release\/v\d+/iu.test(parsed.pathname) ||
@@ -58,3 +58,4 @@ export function isDeprecatedDocUrl(url: string): boolean {
 export function filterOfficialDocs<Source extends { readonly url: string }>(sources: readonly Source[]): Source[] {
   return sources.filter((source) => !isDeprecatedDocUrl(source.url));
 }
+import { normalizeHostname } from './domains.ts';

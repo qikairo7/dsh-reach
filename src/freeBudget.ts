@@ -110,7 +110,8 @@ export function createAccountGuard(providerId: string, settings: () => HealthSet
       release: (_token, error) => {
         invalidate();
         if (classifyFailure(error) === 'quota') cooldownUntil.set(key, clock() + DEFAULT_FAILURE_COOLDOWN_MS);
-        if (providerId === 'tinyfish' && isIndeterminateOutcome(error)) {
+        const callerCancelled = signal?.aborted === true && !isInternalDeadline(signal);
+        if (providerId === 'tinyfish' && !callerCancelled && isIndeterminateOutcome(error)) {
           blockedUntil = clock() + DEFAULT_FAILURE_COOLDOWN_MS;
         }
       },

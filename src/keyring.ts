@@ -149,7 +149,10 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
         attempted = true;
         const result = await callProvider(instanceFor(key), method, args);
         const resting = restingUntil.get(key);
-        if (resting === undefined || canClearRestOnSuccess(resting.stamp, startedStamp)) restingUntil.delete(key);
+        if (resting !== undefined && canClearRestOnSuccess(resting.stamp, startedStamp)) {
+          restStamp += 1;
+          restingUntil.set(key, { until: 0, stamp: restStamp, error: undefined });
+        }
         answer.slot = slot;
         preflight?.commit(preflight.token);
         return result;
@@ -158,11 +161,18 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
         if (!shouldRotateKey(error)) throw error;
         const retryAfterMs = restMilliseconds(error);
         const until = clock() + retryAfterMs;
-        restStamp += 1;
-        restingUntil.set(key, { until, stamp: restStamp, error });
-        const retryAfter = retryAfterMilliseconds(error);
-        if (failureStatus(error) === 429 && retryAfter !== undefined) {
-          sharedCooldowns.rest(providerId, method, key, clock(), until);
+        const prior = restingUntil.get(key);
+        const supersededByNewerState = prior !== undefined && prior.stamp > startedStamp;
+        const shortensActiveRest = supersededByNewerState && prior.until > clock() && until < prior.until;
+        const followsNewerRecovery = supersededByNewerState && prior.until <= clock() && prior.error === undefined;
+        if (!shortensActiveRest && !followsNewerRecovery) {
+          const effectiveUntil = supersededByNewerState && until < prior.until ? prior.until : until;
+          restStamp += 1;
+          restingUntil.set(key, { until: effectiveUntil, stamp: restStamp, error });
+          const retryAfter = retryAfterMilliseconds(error);
+          if (failureStatus(error) === 429 && retryAfter !== undefined) {
+            sharedCooldowns.rest(providerId, method, key, clock(), effectiveUntil);
+          }
         }
         lastError = error;
       }
