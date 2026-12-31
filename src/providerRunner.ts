@@ -279,6 +279,7 @@ export class ProviderRunner<Request, Result> {
       return result;
     } catch (error) {
       throwIfCallerAborted(signal);
+      if (isInternalDeadline(signal)) throw error;
       const attemptedFailure = error instanceof ProviderSkipError && error.failure?.attempted === true ? error.failure : undefined;
       if (error instanceof ProviderSkipError && attemptedFailure === undefined) throw error;
       const failure = attemptedFailure ?? error;
