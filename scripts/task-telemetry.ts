@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export type TaskTelemetryKind = 'e2e' | 'verification';
-export type TaskTelemetryEvent = 'start' | 'finish' | 'lock-conflict' | 'check-start' | 'check-finish';
+export type TaskTelemetryEvent = 'start' | 'finish' | 'lock-conflict' | 'check-start' | 'check-finish' | 'test-finish';
 
 export interface TaskTelemetryRecord {
   readonly schema: 'dsh-task-telemetry-v1';
@@ -22,6 +22,12 @@ export interface TaskTelemetryRecord {
   readonly outcome?: string;
   readonly queueMs?: number;
   readonly durationMs?: number;
+  readonly testId?: string;
+  readonly file?: string;
+  readonly title?: string;
+  readonly target?: string;
+  readonly attempt?: number;
+  readonly status?: string;
   readonly resources: {
     readonly platform: NodeJS.Platform;
     readonly loadAverage: readonly number[] | null;

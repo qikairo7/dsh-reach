@@ -73,7 +73,11 @@ async function e2eInstallEnv(env: NodeJS.ProcessEnv, run: string, manifest: unkn
     if (!(await lstat(source)).isFile()) return env;
     const bin = await mkdtemp(prefix);
     await copyFile(source, join(bin, 'pnpm.exe'), constants.COPYFILE_EXCL);
-    return { ...env, PATH: bin + delimiter + env.PATH };
+    return {
+      ...env,
+      PATH: bin + delimiter + env.PATH,
+      ...(env.COREPACK_HOME ? {} : { COREPACK_HOME: join(LOCALAPPDATA, 'node', 'corepack') }),
+    };
   } catch (error) {
     console.warn('无法为隔离安装准备 pnpm，沿用原命令路径', errorCode(error));
     return env;
