@@ -70,6 +70,8 @@ export const zh = {
 
   backendHttp: '直连 HTTP',
   backendHttpDesc: '不经抽取器直接抓页面。',
+  backendX: 'X (Twitter)',
+  backendXDesc: '默认关闭。Cookie 只发往 x.com。',
 
   fSearchMode: '搜索模式',
   hSearchMode: '自动选择来源，按顺序快速查找，或综合多方结果。',
@@ -87,9 +89,9 @@ export const zh = {
   hCleanExtractProviders: '逗号分隔的后端 id，按优先级排列。',
   fIntentRouting: '意图路由',
   fFxEmbedEnabled: '通过 FxEmbed 读取 X 公开帖子',
-  hFxEmbedEnabled: '自动路由会把公开帖子的 ID 发送到 api.fxtwitter.com，读取帖子或长文。启用 X 登录态后优先使用登录态。',
+  hFxEmbedEnabled: '向 api.fxtwitter.com 发送公开帖子 ID 进行读取。',
   fXSessionEnabled: '使用 X 登录态',
-  hXSessionEnabled: '自动路由只向 x.com 发送 DSH_REACH_X_COOKIE，用于 搜索 site:x.com 和读取 X 帖子。失败时不会转交第三方。',
+  hXSessionEnabled: '只向 x.com 发送 DSH_REACH_X_COOKIE。',
   hIntentRouting: '命中技术、新闻或中文社区路由时改用角色表顺序。',
   fLanguageRouting: '语言路由',
   hLanguageRouting: '检测查询语言并传给 Tavily 与 AnySearch。',

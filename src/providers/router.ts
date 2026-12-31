@@ -10,6 +10,7 @@ import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
 import { fetchCacheKey } from '../cacheKey.ts';
 import { combineDeadlineSignal, fetchDeadlineMs, isInternalDeadline, remainingMs } from '../deadline.ts';
 import { usesPresetOrder } from '../roles.ts';
+import { isXUrl, validateXFetchInput, xSpecialistEnabled } from './x.ts';
 import {
   activeCloudFetchOrder,
   activeFetchOrder,
@@ -80,9 +81,11 @@ export class AutoFetchProvider {
     return [...direct, ...cloud];
   }
 
-  private effectiveOrder(order: readonly string[] | undefined, settings: RouterSettings): string[] {
-    if (order === undefined) return this.defaultOrder(settings);
-    return activeFetchOrder(order, settings).filter((name) => providerCapabilityEnabled(settings, name, 'fetch'));
+  private effectiveOrder(order: readonly string[] | undefined, settings: RouterSettings, url?: string): string[] {
+    const base = order === undefined ? this.defaultOrder(settings) : activeFetchOrder(order, settings);
+    const filtered = base.filter((name) => providerCapabilityEnabled(settings, name, 'fetch'));
+    if (url === undefined || !isXUrl(url) || !xSpecialistEnabled(settings)) return filtered;
+    return ['x', ...filtered.filter((name) => name !== 'x')];
   }
 
   available(): boolean {
@@ -190,14 +193,53 @@ export class AutoFetchProvider {
     throw webError('All cloud fetch providers failed (no providers configured)', 'WEB_PROVIDER_UNAVAILABLE');
   }
 
+  private async fetchXSpecialist(request: RoutedFetchRequest, signal: AbortSignal, settings: RouterSettings): Promise<WebFetchResult> {
+    validateXFetchInput(request);
+    const fallbackOrder = this.defaultOrder(settings).filter((name) => name !== 'x' && providerCapabilityEnabled(settings, name, 'fetch'));
+    const requestSignal = combineDeadlineSignal(signal, AbortSignal.timeout(fetchDeadlineMs(settings)));
+    let sessionError: unknown;
+    try {
+      return await this.runner.attempt('x', 'fetch', request, requestSignal);
+    } catch (error) {
+      sessionError = error;
+    }
+    if (signal.aborted || requestSignal.aborted) throw sessionError;
+    if (
+      sessionError instanceof ProviderSkipError ||
+      hasErrorCode(sessionError, 'WEB_BLOCKED_URL') ||
+      hasErrorCode(sessionError, 'WEB_INVALID_URL') ||
+      hasErrorCode(sessionError, 'WEB_INVALID_RESPONSE') ||
+      !canFallbackFailure(sessionError, new Set(settings.fallbackFailureClasses ?? []))
+    ) {
+      throw sessionError;
+    }
+    if (fallbackOrder.length === 0) throw sessionError;
+    try {
+      return await this.runner.run({
+        capability: 'fetch',
+        order: fallbackOrder,
+        request: { ...request, fetchDeadlineAt: Date.now() + fetchDeadlineMs(settings) },
+        signal: requestSignal,
+        maxAttempts: settings.fastMaxFallbacks ?? 2,
+        weak: { isWeak: isWeakFetch, maxFallbacks: 1 },
+      });
+    } catch (fallbackError) {
+      if (hasErrorCode(sessionError, 'WEB_INVALID_RESPONSE')) throw sessionError;
+      if (hasErrorCode(fallbackError, 'WEB_PROVIDER_UNAVAILABLE')) throw sessionError;
+      throw fallbackError;
+    }
+  }
+
   async fetch(request: RoutedFetchRequest, signal?: AbortSignal, { order }: { order?: string[] } = {}): Promise<WebFetchResult> {
     if (signal?.aborted === true) throw webError('Web fetch aborted', 'WEB_ABORTED', { cause: signal.reason });
     const settings = this.settings();
+    const xCandidate =
+      order === undefined && isXUrl(request.url) && xSpecialistEnabled(settings) && providerCapabilityEnabled(settings, 'x', 'fetch');
     const mode = normalizeRouteMode(settings.fetchMode);
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
-    const effectiveOrder = this.effectiveOrder(order, settings);
+    const effectiveOrder = this.effectiveOrder(order, settings, request.url);
     const policy = fetchCachePolicy(settings);
-    const cacheAllowed = policy === 'enabled';
+    const cacheAllowed = policy === 'enabled' && !(xCandidate && settings.xSessionEnabled === true);
     if (cacheAllowed && this.fetchCacheEnabled === false) {
       this.cache = new ResultCache('fetch', Date.now);
     }
@@ -222,6 +264,7 @@ export class AutoFetchProvider {
     );
     const requestSignal = combineDeadlineSignal(signal, deadlineController.signal);
     const loadFetch = async (): Promise<WebFetchResult> => {
+      if (xCandidate) return this.fetchXSpecialist(request, requestSignal, settings);
       let weakResult: WebFetchResult | undefined;
       let directError: unknown;
       if (effectiveOrder.includes('http')) {

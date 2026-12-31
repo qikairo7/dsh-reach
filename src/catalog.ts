@@ -74,6 +74,12 @@ export const PROVIDER_CATALOG = Object.freeze([
     tier: 'free',
     settingsKey: 'http',
   }),
+  Object.freeze({
+    id: 'x',
+    capabilities: providerCapabilities('search', 'fetch'),
+    tier: 'free',
+    settingsKey: 'x',
+  }),
 ] satisfies readonly ProviderCatalogShape[]);
 export const PROVIDER_IDS = Object.freeze(PROVIDER_CATALOG.map((provider) => provider.id));
 export type ProviderCatalogEntry = (typeof PROVIDER_CATALOG)[number];

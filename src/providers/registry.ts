@@ -11,7 +11,8 @@ import { isOfficialEndpoint, providerSettings } from '../settings.ts';
 import { isProviderEntry, keyedSkip, safeKeyedFailure } from './guards.ts';
 import type { ProviderEntry } from './guards.ts';
 
-import type { SiteSettings } from './sites.ts';
+import { createXProvider, xSpecialistEnabled } from './x.ts';
+import type { XProviderSettings } from './x.ts';
 import type { AnySearchProvider } from './anysearch.ts';
 import type { KeenableProvider } from './keenable.ts';
 import type { ExaProvider } from './exa.ts';
@@ -27,7 +28,7 @@ type ReaderSettings<O> = O extends { settings: () => infer Settings } ? Settings
 
 type ClassSettings<C> = ReaderSettings<C extends abstract new (...args: never[]) => unknown ? ConstructorParameters<C>[0] : never>;
 
-type DeclaredSettings = SiteSettings &
+type DeclaredSettings = XProviderSettings &
   ClassSettings<typeof AnySearchProvider> &
   ClassSettings<typeof KeenableProvider> &
   ClassSettings<typeof ExaProvider> &
@@ -62,6 +63,7 @@ interface ProviderFactory<Options extends { settings: () => object }> {
   readonly search: boolean;
   readonly fetch: boolean;
   readonly immediateReady?: boolean;
+  readonly make?: (options: Options) => ProviderEntry;
   load(options: Options): Promise<ProviderEntry>;
   available(settings: object, id: string): boolean;
 }
@@ -75,7 +77,10 @@ function defineProvider<Options extends { settings: () => object }>(
   factory: Omit<ProviderFactory<Options>, 'id'>,
 ): ProviderHandle<Options> {
   const full = { ...factory, id };
-  return { ...full, create: (options) => createFacade(full, options) };
+  return {
+    ...full,
+    create: (options) => (factory.make ? factory.make(options) : createFacade(full, options)),
+  };
 }
 
 function section(settings: object, id: string): ProviderSection | undefined {
@@ -236,6 +241,18 @@ const factories = {
     load: async (options: ConstructorParameters<typeof import('./http.ts').HttpFetchProvider>[0]) =>
       new (await import('./http.ts')).HttpFetchProvider(options),
   }),
+  x: defineProvider<{ settings: () => ProviderSettings; resolveKey: ResolveKey }>('x', {
+    title: 'X (Twitter)',
+    description: {
+      en: 'Reads X posts and Articles via X session or public FxEmbed, and searches site:x.com with X session.',
+      zh: '使用 X 登录态或 FxEmbed 读取 X 帖子和长文，使用 X 登录态搜索 site:x.com。',
+    },
+    search: true,
+    fetch: true,
+    available: (settings) => xSpecialistEnabled(settings),
+    make: (options) => createXProvider({ settings: options.settings, resolveKey: options.resolveKey }),
+    load: async (options) => createXProvider({ settings: options.settings, resolveKey: options.resolveKey }),
+  }),
 };
 
 type ProviderBuilder = (settings: () => ProviderSettings, resolveKey: ResolveKey, apiKey?: string) => ProviderEntry;
@@ -257,6 +274,7 @@ const builders: Record<ProviderId, ProviderBuilder> = {
   zhihu: (settings, resolveKey) => factories.zhihu.create({ settings, resolveKey }),
   'zhihu-site': (settings, resolveKey) => factories['zhihu-site'].create({ settings, resolveKey }),
   http: (settings) => factories.http.create({ settings }),
+  x: (settings, resolveKey) => factories.x.create({ settings, resolveKey }),
 };
 
 function createFacade<Options extends { settings: () => object }>(factory: ProviderFactory<Options>, options: Options): ProviderEntry {
@@ -318,6 +336,7 @@ export function createProviders({
       const provider = builders[id](settings, async () => undefined);
       if (!isProviderEntry(provider)) throw new TypeError(`${id}: provider is missing its identity`);
       if (id === 'http') return [id, provider];
+      if (id === 'x') return [id, builders.x(settings, resolveKey)];
       const resolveKeys = async () => {
         const reference = providerSettings(settings(), id)?.apiKeyEnv;
         if (typeof reference !== 'string' || reference.trim().length === 0) return [];

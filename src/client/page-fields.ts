@@ -12,8 +12,6 @@ type FieldRendererInput = {
   disabled: boolean;
 };
 
-const SWITCH_CONSTRAINT_KEYS = new Set(['fxEmbedEnabled', 'xSessionEnabled']);
-
 export function createFieldRenderers({ h, UI, t, draft, disabled }: FieldRendererInput) {
   const visible = (row: SettingsRow) => {
     if (draft.field(row.key).draft) return true;
@@ -28,11 +26,7 @@ export function createFieldRenderers({ h, UI, t, draft, disabled }: FieldRendere
 
   const fieldProps = (row: SettingsRow) => ({ key: row.key, 'data-field': row.key, hidden: !visible(row) });
 
-  const inlineHint = (row: SettingsRow) => {
-    if (row.control === 'switch') return SWITCH_CONSTRAINT_KEYS.has(row.key) ? t(fieldHintKey(row.key)) : undefined;
-    if (row.control === 'menu') return undefined;
-    return t(fieldHintKey(row.key));
-  };
+  const inlineHint = (row: SettingsRow) => (row.control === 'menu' || row.control === 'switch' ? undefined : t(fieldHintKey(row.key)));
 
   const labelOf = (row: SettingsRow, stripPrefix = '') => {
     const raw = t(fieldLabelKey(row.key));

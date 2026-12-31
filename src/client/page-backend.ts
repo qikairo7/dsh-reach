@@ -46,13 +46,16 @@ export function createBackendRenderers({
   readQuota,
   verify,
 }: BackendRendererInput) {
+  const enabledNow = (backend: BackendRow) =>
+    draft.field(backend.toggleKey).value === true || (backend.id === 'x' && draft.field('fxEmbedEnabled').value === true);
+
   const backendConfigured = (backend: BackendRow) => {
     const reference = referenceOf(backend, draft);
     return credentialReferenceKind(reference) === 'valid' && keyRefsFor(reference).some((ref) => credentials[ref]?.configured === true);
   };
 
   const backendStatus = (backend: BackendRow, targets: VerifyTarget[]): BackendStatus => {
-    const enabled = draft.field(backend.toggleKey).value === true;
+    const enabled = enabledNow(backend);
     if (!enabled) return { dot: 'idle', tone: 'neutral', key: 'backendOff', text: t('backendOff') };
     const readings = targets.map((target) => verifyReadings[target.key]).filter((entry) => entry !== undefined);
     const failed = readings.filter((entry) => entry.error).length;
@@ -235,7 +238,7 @@ export function createBackendRenderers({
     const configured = backendConfigured(backend);
     const unknown = backend.keyKind === 'required' && (credentialsRead !== true || credentialsError);
     const credentialReady = backend.keyKind !== 'required' || (reference !== '' && !unknown && configured);
-    const enabled = draft.field(backend.toggleKey).value === true;
+    const enabled = enabledNow(backend);
     const targetNodes = targets.map((target) => {
       const pending = pendingActions[target.key] === true;
       const reading = verifyReadings[target.key];
@@ -289,10 +292,12 @@ export function createBackendRenderers({
     const rowsOfBackend = SETTINGS_UI.filter((row) => row.group === `backend:${backend.id}`);
     const referenceRow = backend.refKey === null ? undefined : rowOf(backend.refKey);
     const reference = referenceOf(backend, draft);
-    const enabled = draft.field(backend.toggleKey).value === true;
+    const enabled = enabledNow(backend);
     const targets = verifyTargetsOf(backend);
     const advanced = advancedOpen[backend.id] === true;
-    const mainRows = rowsOfBackend.filter((row) => row.level === 'common' && row.key !== backend.toggleKey && row.key !== backend.refKey);
+    const mainRows = rowsOfBackend.filter(
+      (row) => row.level === 'common' && row.key !== backend.refKey && (backend.id === 'x' || row.key !== backend.toggleKey),
+    );
     const advancedRows = rowsOfBackend.filter((row) => row.level === 'advanced' && row.key !== referenceRow?.key);
     const mainCredentials = backend.freeAccess === undefined && backend.keyKind === 'required';
     const status = backendStatus(backend, targets);

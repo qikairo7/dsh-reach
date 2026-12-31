@@ -354,7 +354,7 @@ dshTest.describe('设置页渲染与保存', () => {
   dshTest('设置控件连续切换 100 次，每次都在 250 ms 内反映到页面', async ({ app, browser, dsh, screen }) => {
     await openSettings({ app, browser, dsh, screen }, 'configured');
     await expectSaved(browser, 8);
-    await expect(browser.locator('[data-service-row]')).toHaveCount(9);
+    await expect(browser.locator('[data-service-row]')).toHaveCount(10);
     const toggle = browser.locator('[aria-controls="dsh-reach-advanced"]');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await browser.evaluate(() => {

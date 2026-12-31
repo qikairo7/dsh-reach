@@ -24,6 +24,7 @@ DOMAIN,api.keenable.ai,台湾
 DOMAIN,api.search.tinyfish.ai,台湾
 DOMAIN,api.tavily.com,台湾
 DOMAIN,developer.zhihu.com,DIRECT
+DOMAIN,x.com,DIRECT
 ```
 
 这些规则只匹配默认主机。自定义网关要单独核对实际域名与凭据策略。不要把官方 Key 转发给未经核实的代理服务。
@@ -43,6 +44,7 @@ DOMAIN,developer.zhihu.com,DIRECT
 - TinyFish 的搜索和抓取分别访问对应主机的根路径。`agent.tinyfish.ai` 只用于 `/v1/wallet` 额度查询。
 - 知乎全网搜索和站内搜索分别使用 `/api/v1/content/global_search` 和 `/api/v1/content/zhihu_search`。
 - Keenable、Tavily、Firecrawl 和知乎的额度查询与各自的业务请求共用主机。插件直接读取网页时连接的是目标网站，适用该网站自己的规则。
+- X 登录态搜索和读取连接 `x.com`；FxEmbed 公开读取连接 `api.fxtwitter.com/status/<帖子 ID>`，可在网络需要时单独为该域名配置规则。
 
 维护者可在仓库根目录运行 `node scripts/check-wiki.ts --hosts` 核对默认主机清单。
 

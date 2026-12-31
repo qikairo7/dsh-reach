@@ -24,7 +24,7 @@ type ServiceRendererInput = {
   backendView: (backend: BackendRow) => BackendView;
 };
 
-const serviceOrder = ['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'http'];
+const serviceOrder = ['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'x', 'http'];
 
 export function createServiceRenderers({
   h,

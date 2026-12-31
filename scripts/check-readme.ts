@@ -20,6 +20,7 @@ const PROVIDER_NAMES = Object.freeze({
   zhihu: ['知乎', 'Zhihu'],
   'zhihu-site': ['知乎', 'Zhihu'],
   http: 'HTTP',
+  x: 'X (Twitter)',
 });
 
 type Manifest = { name?: unknown; engines?: { node?: unknown; dsh?: unknown } };

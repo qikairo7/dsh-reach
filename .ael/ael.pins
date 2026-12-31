@@ -6,7 +6,7 @@
           "content_hash": "274ea978decb59e72f2516479f20355e66e0e54010cd486dcb3443336afb8eb6"
         },
         "tests/settings.e2e.ts": {
-          "content_hash": "02b0dd7b6eabb00badb9ca29a0917dfbedc4e3cb37aa7d54169b73e1f5039cd3"
+          "content_hash": "64130e585f65392c2271ad32bc1ba1b5f8c9ca693132d6aa8fac4febea4ca75f"
         },
         "tests/standards-cli.e2e.ts": {
           "content_hash": "dbed1bdd3f5c779db965771757bca7266f966397b0521e6579f74be31d98b93a"
@@ -266,7 +266,7 @@
           "content_hash": "9edb3585865920e1f4dbac161c51b00b420188b31d9cbd81983635867f577fa1"
         },
         "tests/x-settings.e2e.ts": {
-          "content_hash": "5068b8639052f627578fd09930ff166df56b274d70d9ae562199cbb86c406943"
+          "content_hash": "d41e58c5e8d2bde88bc0ff37906b519558550d93197cfd874eb312ff96d2d3f3"
         },
         "tests/x-site.e2e.ts": {
           "content_hash": "222309d22a0045703e5e7c26123cd24da1702d08bce4385469a202d92264349c"
@@ -437,7 +437,7 @@
     "invariant.settings_persist_after_reload": {
       "verifier_files": {
         "tests/settings.e2e.ts": {
-          "content_hash": "02b0dd7b6eabb00badb9ca29a0917dfbedc4e3cb37aa7d54169b73e1f5039cd3"
+          "content_hash": "64130e585f65392c2271ad32bc1ba1b5f8c9ca693132d6aa8fac4febea4ca75f"
         }
       }
     },
@@ -610,7 +610,7 @@
         },
         "src::settings::DEFAULT_SETTINGS": {
           "file": "src/settings.ts",
-          "signature_hash": "e7b1ea68db29759b70fb1036862a8d6dddb2537d449cbb22851ba52b0abfcc3f"
+          "signature_hash": "4b1eeaffe5b4e027a83fb982a39b872650b7f3f9bf0f33e2a340bf2261503e56"
         },
         "src::sharedCooldown::createSharedCooldownStore": {
           "file": "src/sharedCooldown.ts",

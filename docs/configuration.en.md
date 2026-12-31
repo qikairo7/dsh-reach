@@ -6,7 +6,7 @@ Read this page to look up a setting by label, key, or allowed values. Use the fl
 
 Enter only a reference name in credential fields. Save the secret on the settings page.
 
-[Search options](#search-options) · [Reading options](#reading-options) · [Source order and retries](#source-order-and-retries) · [Profile only](#profile-only)
+[Search options](#search-options) · [Reading options](#reading-options) · [Search and reading services](#search-and-reading-services) · [Source order and retries](#source-order-and-retries) · [Profile only](#profile-only)
 
 [AnySearch](#anysearch) · [Keenable](#keenable) · [Exa](#exa) · [Tavily](#tavily) · [Firecrawl](#firecrawl) · [TinyFish](#tinyfish) · [Crawl4AI](#crawl4ai) · [Zhihu](#zhihu) · [Direct HTTP](#direct-http)
 
@@ -24,23 +24,28 @@ Enter only a reference name in credential fields. Save the secret on the setting
 | Fast primary backend           | `fastPrimaryProvider`      | `""`    | Text                      |
 | Fast fallbacks                 | `fastMaxFallbacks`         | `5`     | Integer 0–5               |
 | Intent routing                 | `intentRouting`            | `true`  | `true`, `false`           |
-| Use an X session               | `xSessionEnabled`          | `false` | `true`, `false`           |
 | Official docs supplement       | `officialDocsEnabled`      | `true`  | `true`, `false`           |
 | News freshness supplement      | `newsFreshnessEnabled`     | `true`  | `true`, `false`           |
 
 ### Reading options
 
-| Setting                         | Profile key             | Default                        | Values          |
-| ------------------------------- | ----------------------- | ------------------------------ | --------------- |
-| Fetch mode                      | `fetchMode`             | `fast`                         | `fast`, `clean` |
-| Clean extraction engines        | `cleanExtractProviders` | `keenable`, `anysearch`, `exa` | Provider IDs    |
-| Read public X posts via FxEmbed | `fxEmbedEnabled`        | `false`                        | `true`, `false` |
-| Language routing                | `languageRouting`       | `true`                         | `true`, `false` |
-| Direct fetch via host proxy     | `fetchViaHostProxy`     | `false`                        | `true`, `false` |
-| Evidence enrichment             | `enrichEnabled`         | `true`                         | `true`, `false` |
-| Enriched results                | `enrichTopN`            | `1`                            | Integer 0–10    |
-| Minimum summary length          | `enrichSummaryMinChars` | `800`                          | Integer ≥ 1     |
-| Maximum summary length          | `enrichSummaryMaxChars` | `1500`                         | Integer ≥ 1     |
+| Setting                     | Profile key             | Default                        | Values          |
+| --------------------------- | ----------------------- | ------------------------------ | --------------- |
+| Fetch mode                  | `fetchMode`             | `fast`                         | `fast`, `clean` |
+| Clean extraction engines    | `cleanExtractProviders` | `keenable`, `anysearch`, `exa` | Provider IDs    |
+| Language routing            | `languageRouting`       | `true`                         | `true`, `false` |
+| Direct fetch via host proxy | `fetchViaHostProxy`     | `false`                        | `true`, `false` |
+| Evidence enrichment         | `enrichEnabled`         | `true`                         | `true`, `false` |
+| Enriched results            | `enrichTopN`            | `1`                            | Integer 0–10    |
+| Minimum summary length      | `enrichSummaryMinChars` | `800`                          | Integer ≥ 1     |
+| Maximum summary length      | `enrichSummaryMaxChars` | `1500`                         | Integer ≥ 1     |
+
+### Search and reading services
+
+| Setting                         | Profile key       | Default | Values          |
+| ------------------------------- | ----------------- | ------- | --------------- |
+| Read public X posts via FxEmbed | `fxEmbedEnabled`  | `false` | `true`, `false` |
+| Use an X session                | `xSessionEnabled` | `false` | `true`, `false` |
 
 ### Source order and retries
 

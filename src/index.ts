@@ -14,7 +14,6 @@ import { createKeyResolver } from './credentials.ts';
 import { providersWithCapability } from './catalog.ts';
 import { resolveSettings } from './settings.ts';
 import { Config, validateOrderConfig } from './entryConfig.ts';
-import { siteSearch, siteFetch } from './providers/sites.ts';
 import { AutoFetchProvider, AutoSearchProvider } from './providers/router.ts';
 import { registerSearchHealthRoute } from './health.ts';
 import { registerManagementRoutes } from './routes.ts';
@@ -23,6 +22,7 @@ import { isPublicFetchRequest, isPublicSearchRequest } from './cacheKey.ts';
 import { registerWebGuidance, registerWebSkill, selectedProvider } from './webGuidance.ts';
 import { createProviders } from './providers/registry.ts';
 import { guardProvider, isFetchProvider, isSearchProvider } from './providers/guards.ts';
+import { xSpecialistEnabled } from './providers/x.ts';
 import type { FetchProvider, ProviderEntry, SearchProvider } from './providers/guards.ts';
 import type { ProviderSettings as Settings } from './providers/registry.ts';
 
@@ -180,12 +180,12 @@ export function apply(ctx: Context, config: PluginConfig): void {
     id: routedAutoSearch.id,
     title: routedAutoSearch.title,
     description: routedAutoSearch.description,
-    available: () => settings().xSessionEnabled === true || routedAutoSearch.available(),
-    ready: async () => settings().xSessionEnabled === true || routedAutoSearch.ready(),
+    available: () =>
+      (settings().xSessionEnabled === true && routedAutoSearch.runner.available('search', ['x'])) || routedAutoSearch.available(),
+    ready: async () =>
+      (settings().xSessionEnabled === true && (await routedAutoSearch.runner.ready('search', ['x']))) || routedAutoSearch.ready(),
     search: (request, signal) => {
       checkHostSelection();
-      const specialized = siteSearch(request, settings(), resolveKey, signal);
-      if (specialized) return specialized;
       return runtimeContext.run(
         {
           searchCacheEligible: isPublicSearchRequest(request),
@@ -199,11 +199,11 @@ export function apply(ctx: Context, config: PluginConfig): void {
     id: autoFetch.id,
     title: autoFetch.title,
     description: autoFetch.description,
-    available: () => settings().xSessionEnabled === true || settings().fxEmbedEnabled === true || autoFetch.available(),
-    ready: async () => settings().xSessionEnabled === true || settings().fxEmbedEnabled === true || autoFetch.ready(),
+    available: () => (xSpecialistEnabled(settings()) && autoFetch.runner.available('fetch', ['x'])) || autoFetch.available(),
+    ready: async () => (xSpecialistEnabled(settings()) && (await autoFetch.runner.ready('fetch', ['x']))) || autoFetch.ready(),
     fetch: (request, signal) => {
       checkHostSelection();
-      return siteFetch(request, settings(), resolveKey, signal) ?? fetchPage(request, signal, 'fetch');
+      return fetchPage(request, signal, 'fetch');
     },
   };
   ctx.web.registerSearchProvider(untrustedSearchProvider(routedSearch));

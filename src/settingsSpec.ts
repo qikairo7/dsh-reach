@@ -358,7 +358,7 @@ const BASE_SETTINGS_SPEC = [
 ] satisfies readonly SettingsSpec[];
 
 const NETWORK_MODE_SERVICES = Object.freeze([
-  ...new Set(PROVIDER_CATALOG.map((entry) => entry.settingsKey).filter((service) => service !== 'http')),
+  ...new Set(PROVIDER_CATALOG.map((entry) => entry.settingsKey).filter((service) => service !== 'http' && service !== 'x')),
 ]);
 
 type NetworkModeSpec = Extract<SettingsSpec, { readonly kind: 'enum' }> & {
