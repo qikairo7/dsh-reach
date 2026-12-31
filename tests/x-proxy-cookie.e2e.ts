@@ -296,7 +296,7 @@ test.describe('X Cookie 回退与代理隧道边界', { platforms: ['node'], tag
       );
       assert.doesNotMatch(goodProxy, /Fetched https/u, goodProxy);
       assert.ok(
-        connectTargets.includes('api.fxtwitter.com:443'),
+        connectTargets.some((target) => target === 'api.fxtwitter.com:443'),
         `expected proxy CONNECT to api.fxtwitter.com:443, got ${JSON.stringify(connectTargets)}`,
       );
     } finally {
