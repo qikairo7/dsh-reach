@@ -1,11 +1,20 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { expect, test } from 'e2e';
-import { DEFAULT_MAGPIE_MODEL, desktopAppUrl, localAgents, modelPatchYaml, resolveMagpieConnection } from '../config/e2e-agent.ts';
+import {
+  DEFAULT_MAGPIE_MODEL,
+  buildHostForwardEnv,
+  desktopAppUrl,
+  localAgents,
+  modelPatchYaml,
+  ownsActivePointer,
+  resolveMagpieConnection,
+} from '../config/e2e-agent.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const script = join(root, 'scripts/e2e-live.ts');
@@ -224,6 +233,119 @@ test.describe('E2E magpie 模型与隔离宿主配置', { platforms: ['node'], t
       const bad = runCli(args);
       expect(bad.code, `${args.join(' ')} must fail`).toBe(1);
       expect((bad.stdout + bad.stderr).length).toBeLessThan(600);
+    }
+  });
+
+  test('隔离宿主凭据转发把白名单内的凭据值真实传给验证进程，非白名单与环境残留被剔除', () => {
+    const base = { PATH: 'x', MAGPIE_API_KEY: 'must-be-cleared', OTHER_SECRET: 'keep' };
+    const env = buildHostForwardEnv(
+      base,
+      { MAGPIE_API_KEY: ' magpie-secret-value ', ANYSEARCH_API_KEY: 'anysearch-value', UNLISTED_API_KEY: 'not-allowed' },
+      ['MAGPIE_API_KEY'],
+    );
+    expect(env.MAGPIE_API_KEY).toBe('magpie-secret-value');
+    expect(env.DSH_E2E_FORWARD_KEYS).toBe('MAGPIE_API_KEY');
+    expect('ANYSEARCH_API_KEY' in env).toBe(false);
+    expect('UNLISTED_API_KEY' in env).toBe(false);
+    expect(env.OTHER_SECRET).toBe('keep');
+
+    const probeDir = mkdtempSync(join(tmpdir(), 'e2e-host-spawn-probe-'));
+    const capturePath = join(probeDir, 'capture.json');
+    const probeScript = join(probeDir, 'probe.mjs');
+    const scriptUrl = pathToFileURL(join(root, 'scripts/e2e-host.ts')).href;
+    writeFileSync(
+      probeScript,
+      [
+        "import cp from 'node:child_process';",
+        "import { syncBuiltinESMExports } from 'node:module';",
+        "import { mkdirSync, writeFileSync, existsSync } from 'node:fs';",
+        "import { join } from 'node:path';",
+        "import { tmpdir } from 'node:os';",
+        "import { EventEmitter } from 'node:events';",
+        `const capturePath = ${JSON.stringify(capturePath)};`,
+        'const captured = [];',
+        'const origSpawn = cp.spawn;',
+        'cp.spawn = (command, args, options) => {',
+        '  const s = (args || []).map(String);',
+        '  if (s.some(a => /verify-live\\.ts$/u.test(a))) {',
+        '    captured.push({ args: s, env: options.env });',
+        '    writeFileSync(capturePath, JSON.stringify(captured));',
+        "    const claimIdx = s.indexOf('--claim');",
+        '    if (claimIdx >= 0) {',
+        '      const claim = s[claimIdx + 1];',
+        '      const sessionDir = join(tmpdir(), "dsh-reach-verify", claim);',
+        '      mkdirSync(sessionDir, { recursive: true });',
+        '      writeFileSync(join(sessionDir, "session.json"), JSON.stringify({ origin: "http://127.0.0.1:19991", loginUrl: "http://127.0.0.1:19991/?token=probe", pid: 999999 }));',
+        '    }',
+        '    const ee = new EventEmitter();',
+        '    queueMicrotask(() => ee.emit("close", s.includes("--teardown") ? Number(process.env.PROBE_TEARDOWN_EXIT || 0) : 2));',
+        '    return ee;',
+        '  }',
+        '  return origSpawn(command, args, options);',
+        '};',
+        'syncBuiltinESMExports();',
+        `const { startIsolatedHost } = await import(${JSON.stringify(scriptUrl)});`,
+        `const publicSessionPath = join(${JSON.stringify(probeDir)}, "public-session.json");`,
+        'process.env.MAGPIE_API_KEY = "ambient-must-not-leak";',
+        'const host = await startIsolatedHost({',
+        '  slot: 61, modelPort: 19992, packagePath: "/tmp/fake.tgz", publicSessionPath,',
+        '  hostCredentialEnv: { MAGPIE_API_KEY: "forwarded-explicit-secret" },',
+        '  forwardEnvKeys: ["MAGPIE_API_KEY"],',
+        '});',
+        'process.env.PROBE_TEARDOWN_EXIT = "1";',
+        'let stopFailed = false;',
+        'try { await host.stop(); } catch { stopFailed = true; }',
+        'console.log(JSON.stringify({ stopFailed, sessionKept: existsSync(publicSessionPath) }));',
+      ].join('\n'),
+      'utf8',
+    );
+    try {
+      const r = spawnSync(process.execPath, [probeScript], { cwd: root, encoding: 'utf8', timeout: 30_000 });
+      expect(r.status, (r.stdout ?? '') + (r.stderr ?? '')).toBe(0);
+      const summary = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}') as {
+        stopFailed: boolean;
+        sessionKept: boolean;
+      };
+      expect(summary.stopFailed, 'teardown 非 0 必须报错').toBe(true);
+      expect(summary.sessionKept, 'teardown 失败时必须保留会话清理句柄').toBe(true);
+      const captured = JSON.parse(readFileSync(capturePath, 'utf8')) as Array<{ env: Record<string, string> }>;
+      expect(captured[0]?.env.MAGPIE_API_KEY).toBe('forwarded-explicit-secret');
+      expect(captured[0]?.env.DSH_E2E_FORWARD_KEYS).toBe('MAGPIE_API_KEY');
+      expect(captured[1]?.env.MAGPIE_API_KEY).toBe('forwarded-explicit-secret');
+      const artifactDir = join(tmpdir(), 'dsh-reach-verify', `agent-e2e-s61-${r.pid}`);
+      rmSync(artifactDir, { recursive: true, force: true });
+    } finally {
+      rmSync(probeDir, { recursive: true, force: true });
+    }
+  });
+
+  test('多槽位活动指针只允许所有者实例在退出时删除，且拒绝 .e2e 外路径', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-pointer-owner-'));
+    const pointerPath = join(dir, 'pointer.json');
+    const a = join(dir, 'a-session.json');
+    const b = join(dir, 'b-session.json');
+    writeFileSync(a, '{}');
+    writeFileSync(b, '{}');
+    try {
+      writeFileSync(pointerPath, JSON.stringify({ sessionFile: b }));
+      expect(ownsActivePointer(pointerPath, a)).toBe(false);
+      expect(ownsActivePointer(pointerPath, b)).toBe(true);
+      expect(ownsActivePointer(join(dir, 'missing-pointer.json'), b)).toBe(false);
+      const fakeRoot = join(dir, 'project');
+      mkdirSync(join(fakeRoot, '.e2e'), { recursive: true });
+      const outsideSession = join(fakeRoot, 'outside-session.json');
+      writeFileSync(
+        outsideSession,
+        JSON.stringify({
+          loginUrl: 'http://127.0.0.1:19999/?token=outside',
+          origin: 'http://127.0.0.1:19999',
+          profileDir: join(tmpdir(), 'outside-profile'),
+        }),
+      );
+      writeFileSync(join(fakeRoot, '.e2e/active-live-session.json'), JSON.stringify({ sessionFile: outsideSession }));
+      expect(desktopAppUrl({}, ['mcp'], fakeRoot)).toBe('http://127.0.0.1:19317');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

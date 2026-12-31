@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync, write
 import { createServer } from 'node:net';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildHostForwardEnv } from '../config/e2e-agent.ts';
 import { artifactDirOf, buildEnvironment } from './verify-live/shared.ts';
 
 export type IsolatedHost = {
@@ -127,13 +128,13 @@ export async function startIsolatedHost(options: IsolatedHostOptions): Promise<I
   const sessionPath = join(artifactDirOf(claim), 'session.json');
   const publicSessionPath = options.publicSessionPath ?? join(outputDir, 'dsh-session.json');
   const networkLogPath = options.networkLogPath;
-  const childEnv: NodeJS.ProcessEnv = {
+  const baseEnv: NodeJS.ProcessEnv = {
     ...buildEnvironment(),
     ...(networkLogPath === undefined ? {} : { DSH_E2E_NETWORK_LOG: networkLogPath }),
     MOCK_MODEL_PORT: String(options.modelPort),
     E2E_DSH_API_KEY: randomUUID(),
-    DSH_E2E_FORWARD_KEYS: (options.forwardEnvKeys ?? []).join(','),
   };
+  const childEnv: NodeJS.ProcessEnv = buildHostForwardEnv(baseEnv, options.hostCredentialEnv ?? {}, options.forwardEnvKeys ?? []);
   if (networkLogPath !== undefined) {
     mkdirSync(dirname(networkLogPath), { recursive: true });
     writeFileSync(networkLogPath, '', 'utf8');

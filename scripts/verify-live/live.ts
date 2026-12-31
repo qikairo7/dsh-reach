@@ -46,6 +46,8 @@ const SEARCH_PROVIDER_KEY_ENV: Readonly<Record<string, readonly string[]>> = Obj
   zhihu: ['ZHIHU_API_KEY'],
 });
 async function assertNoSymlinkPath(target: string, base: string): Promise<void> {
+  const baseInfo = await lstat(resolve(base)).catch(() => undefined);
+  if (baseInfo !== undefined && baseInfo.isSymbolicLink()) throw new Error(`受控根目录不能是符号链接或 junction：${base}`);
   const rel = relative(resolve(base), resolve(target));
   let current = resolve(base);
   const parts = rel.split(/[\\/]+/u).filter(Boolean);

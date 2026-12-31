@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { experimental_decide } from 'ai';
@@ -6,7 +5,7 @@ import { htmlReporter } from '@e2e-dev/html-reporter';
 import { web } from '@e2e-dev/web';
 import type { E2EConfig, TestFilter } from 'e2e';
 import { ci, decisionModel, hasDecisionSource, jevModel, jevPreview } from './config/jev.ts';
-import { desktopAppUrl, localAgents, readLocalE2eEnv } from './config/e2e-agent.ts';
+import { desktopAppUrl, isolatedSessionToken, localAgents, readLocalE2eEnv } from './config/e2e-agent.ts';
 import { isolateLogicWorker } from './tests/support/logic-network.ts';
 
 const networkLog = process.env.DSH_E2E_NETWORK_LOG;
@@ -16,19 +15,7 @@ const localFile = new URL('./.env.e2e.local', import.meta.url);
 const projectRoot = fileURLToPath(new URL('.', import.meta.url));
 const local = readLocalE2eEnv(process.env, localFile);
 
-function isolatedToken() {
-  const file = process.env.DSH_E2E_SESSION_FILE ?? new URL('./.e2e/dsh-session.json', import.meta.url);
-  if (!existsSync(file)) return undefined;
-  try {
-    const session: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    if (!session || typeof session !== 'object' || !('loginUrl' in session) || typeof session.loginUrl !== 'string') return undefined;
-    return new URL(session.loginUrl).searchParams.get('token') ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-const token = isolatedToken();
+const token = isolatedSessionToken(process.env, projectRoot);
 const replay = process.env.DSH_E2E_AGENT === 'replay';
 
 function decisionFilters(): TestFilter[] {

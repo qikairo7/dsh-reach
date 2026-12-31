@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
-import { LIVE_DESKTOP_PORT, modelPatchYaml, resolveMagpieConnection, type E2eModelMode } from '../config/e2e-agent.ts';
+import { LIVE_DESKTOP_PORT, modelPatchYaml, ownsActivePointer, resolveMagpieConnection, type E2eModelMode } from '../config/e2e-agent.ts';
 import { packPluginOnce } from './e2e-cli.ts';
 import { reserveModelPort, startIsolatedHost, type IsolatedHost } from './e2e-host.ts';
 
@@ -19,7 +19,7 @@ export type LivePlan = {
   readonly credentialEnv: Readonly<Record<string, string>>;
 };
 
-const SEARCH_CREDENTIAL_KEYS = ['anysearch', 'tavily', 'exa', 'keenable', 'firecrawl', 'zhihu'] as const;
+const SEARCH_CREDENTIAL_KEYS = ['anysearch', 'tavily', 'exa', 'keenable', 'firecrawl', 'zhihu', 'crawl4ai', 'tinyfish'] as const;
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 const usageText = [
@@ -234,12 +234,12 @@ async function main(): Promise<void> {
     await stopAll(0);
     if (cleaned && (process.exitCode ?? 0) === 0) {
       rmSyncSafe(controlPath);
-      rmSyncSafe(activePointerPath);
+      if (ownsActivePointer(activePointerPath, publicSessionPath)) rmSyncSafe(activePointerPath);
     } else console.error(`宿主或模型清理未确认成功，保留控制与清理句柄：${controlPath}`);
   } catch (error) {
     await stopAll(1);
     console.error(
-      `启动或运行异常，已尝试清理；若宿主未退出请用 .e2e/live-control-s${plan.slot}.json 中的 internalSessionPath 重跑 --teardown`,
+      `启动或运行异常，已尝试清理；若宿主未退出且 .e2e/live-control-s${plan.slot}.json 存在，请用其中的 internalSessionPath 重跑 --teardown`,
     );
     throw error;
   }

@@ -110,11 +110,45 @@ function sessionFilePath(env: AgentRuntimeEnv, projectRoot?: string): string {
       const pointer: unknown = JSON.parse(readFileSync(pointerFile, 'utf8'));
       if (pointer && typeof pointer === 'object' && 'sessionFile' in pointer && typeof pointer.sessionFile === 'string') {
         const candidate = resolve(rootDir, pointer.sessionFile);
-        if (existsSync(candidate)) return candidate;
+        const e2eDir = resolve(rootDir, '.e2e');
+        const rel = relative(e2eDir, candidate);
+        if (rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && candidate.endsWith('.json') && existsSync(candidate)) {
+          return candidate;
+        }
       }
     } catch {}
   }
   return resolve(rootDir, '.e2e/dsh-session.json');
+}
+
+export function ownsActivePointer(pointerPath: string, sessionFile: string): boolean {
+  if (!existsSync(pointerPath)) return false;
+  try {
+    const pointer: unknown = JSON.parse(readFileSync(pointerPath, 'utf8'));
+    if (!pointer || typeof pointer !== 'object' || !('sessionFile' in pointer) || typeof pointer.sessionFile !== 'string') {
+      return false;
+    }
+    return resolve(pointer.sessionFile) === resolve(sessionFile);
+  } catch {
+    return false;
+  }
+}
+
+export function buildHostForwardEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  hostCredentialEnv: Readonly<Record<string, string>>,
+  forwardEnvKeys: readonly string[],
+): NodeJS.ProcessEnv {
+  const allowed = new Set(forwardEnvKeys);
+  const result: NodeJS.ProcessEnv = {
+    ...baseEnv,
+    DSH_E2E_FORWARD_KEYS: [...forwardEnvKeys].join(','),
+  };
+  delete result.MAGPIE_API_KEY;
+  for (const [key, value] of Object.entries(hostCredentialEnv)) {
+    if (allowed.has(key) && value.trim() !== '') result[key] = value.trim();
+  }
+  return result;
 }
 
 function isInsideTemp(filePath: string): boolean {
