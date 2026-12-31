@@ -133,7 +133,7 @@ const fixtureSource = `
         ));
       state.codex.push({ role: packet.role, from: packet.from, head: packet.current.head, prior: packet.prior ?? null, envKeys: Object.keys(env), privateKeyLeaked });
       writeState(state);
-      const pass = { role: packet.role, status: 'PASS', evidence: packet.current.paths.map((path) => path + ':1 ' + packet.role + ' verified changed behavior'), missing: [], findings: [], unread: [] };
+      const pass = { role: packet.role, status: 'PASS', evidence: packet.current.paths.map((path) => path + ':1 ' + packet.role + ' verified changed behavior'), missing: [], findings: [], suggestions: [], unread: [] };
       const report = state.codexMode === 'incomplete' && packet.role === 'acceptance'
         ? { ...pass, status: 'INCOMPLETE', evidence: [], missing: [packet.current.paths[0] + ':1 caller evidence missing'] }
         : state.codexMode === 'security-blocked' && packet.role === 'security'

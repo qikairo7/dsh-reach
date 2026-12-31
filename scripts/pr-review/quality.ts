@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { allowCleanup, allowReviewedMerge, confident } from './merge-policy.ts';
 import { historyPath, reviewPolicy, validateDecision } from './feedback.ts';
 import { parseSync, Visitor, type ESTree } from 'rolldown/utils';
@@ -52,9 +54,14 @@ export function inspect(base: string, head: string) {
     trailingBareReturns: 0,
   };
   const problems: string[] = [];
+  const violations: Array<{ location: string; rule: string; fix: string }> = [];
+  const report = (location: string, rule: string, fix: string) => {
+    violations.push({ location, rule, fix });
+    problems.push(`${location} ${rule}；${fix}`);
+  };
   const patches: string[] = [];
   for (const { path, previous, status } of files) {
-    if (!/^(?:src|tests|scripts|config)\/.*\.tsx?$/u.test(path)) continue;
+    if (!['src/', 'tests/', 'scripts/', 'config/'].some((prefix) => path.startsWith(prefix)) || !/\.tsx?$/u.test(path)) continue;
     if (!/^[\w./-]+$/u.test(path)) throw new Error('Unsupported TypeScript path. Manual review required.');
     const removed = status === 'D';
     const source = removed ? '' : head ? git('show', `${head}:${path}`) : readFileSync(path, 'utf8');
@@ -124,7 +131,7 @@ export function inspect(base: string, head: string) {
       ArrowFunctionExpression: inspectFunction,
       TSNonNullExpression(node) {
         const n = lineAt(node.end - 1);
-        if (added.has(n)) problems.push(`${path}:${n} non-null assertion`);
+        if (added.has(n)) report(`${path}:${n}`, 'non-null assertion', '改用判空、类型守卫或提前返回，禁止 ! 断言');
       },
       CatchClause(node) {
         const n = lineAt(node.start);
@@ -138,7 +145,7 @@ export function inspect(base: string, head: string) {
           first.argument.name === node.param.name &&
           added.has(lineAt(first.start))
         )
-          problems.push(`${path}:${lineAt(first.start)} redundant catch and rethrow`);
+          report(`${path}:${lineAt(first.start)}`, 'redundant catch and rethrow', '删除仅原样重抛的 try/catch，让异常直接向上抛出');
       },
       CallExpression(node) {
         if (!path.startsWith('tests/') || node.callee.type !== 'MemberExpression') return;
@@ -155,7 +162,7 @@ export function inspect(base: string, head: string) {
         const [expected] = node.arguments;
         const n = lineAt(node.start);
         if (added.has(n) && actual?.type === 'Literal' && expected?.type === 'Literal' && actual.value === expected.value)
-          problems.push(`${path}:${n} tautological assertion`);
+          report(`${path}:${n}`, 'tautological assertion', '改为断言公开入口的真实返回值、状态或错误');
       },
     }).visit(parsed.program);
     if (!drop.length) continue;
@@ -165,7 +172,7 @@ export function inspect(base: string, head: string) {
     if (parseSync(path, after).errors.length) throw new Error('Cleanup failed syntax validation');
     patches.push(`--- a/${path}\n+++ b/${path}\n` + drop.map((n, i) => `@@ -${n},1 +${n - i - 1},0 @@\n-${lines[n - 1]}\n`).join(''));
   }
-  return { zone, signals, problems, patch: patches.join('') };
+  return { zone, signals, problems, violations, patch: patches.join('') };
 }
 
 function requireClean(head: string) {
@@ -180,10 +187,21 @@ async function main() {
   const base = baseTip ? git('merge-base', assertSha(baseTip, 'base'), head || 'HEAD').trim() : git('rev-parse', 'HEAD').trim();
   if (mode !== 'check' && !baseTip) throw new Error('Specify a full base SHA.');
   if (mode === 'clean') requireClean(head);
-  const { zone, signals, problems, patch } = inspect(base, head);
+  const { zone, signals, problems, violations, patch } = inspect(base, head);
   console.log(JSON.stringify({ base, head, signals }));
-  for (const problem of problems) console.log(problem);
-  if (problems.length) throw new Error('Incremental quality checks failed.');
+  if (problems.length) {
+    const shown = violations.slice(0, 8);
+    const remaining = violations.slice(shown.length);
+    let suffix = '';
+    if (remaining.length > 0) {
+      const directory = mkdtempSync(join(tmpdir(), 'dsh-quality-'));
+      const detail = join(directory, 'problems.log');
+      writeFileSync(detail, problems.join('\n') + '\n');
+      suffix = `；其余 ${remaining.length} 项见 ${detail}：${remaining.map(({ location, rule }) => `${location} ${rule}`).join('；')}`;
+    }
+    console.log(shown.map(({ location, rule, fix }) => `${location} ${rule}；${fix}`).join('；') + suffix);
+    throw new Error('Incremental quality checks failed.');
+  }
   const hasHistory = Boolean(git('ls-tree', base, '--', historyPath));
   const history = hasHistory ? JSON.parse(git('show', base + ':' + historyPath)) : [];
   if (mode === 'check') {
