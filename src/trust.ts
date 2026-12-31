@@ -65,6 +65,21 @@ function sameOrigin(req: RouteRequest): boolean {
   return site === 'same-origin' || site === 'none';
 }
 
+function sameAuthority(req: RouteRequest): boolean {
+  const host = req.headers.host;
+  if (typeof host !== 'string' || host.length === 0) return false;
+  if (req.headers['sec-fetch-site'] === 'cross-site') return false;
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && origin.length > 0) {
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 function refused(status: number | undefined): TrustRefusal {
   return status === 401 || status === 403 || status === 503 ? { status, ...REFUSALS[status] } : { status: 503, ...REFUSALS[503] };
 }
@@ -82,13 +97,14 @@ function factsOf(req: RouteRequest): TrustRequestFacts {
 function isOwnerPeer(peer: unknown): boolean {
   if (typeof peer !== 'object' || peer === null) return false;
   const candidate = peer as { principal?: { kind?: unknown }; signal?: { aborted?: boolean } };
-  return candidate.principal?.kind === 'owner' && candidate.signal?.aborted !== true;
+  return candidate.principal?.kind === 'owner' && candidate.signal?.aborted === false;
 }
 
 export function peerTrust(fallback: TrustCheck, peer: unknown): TrustCheck {
   if (peer === undefined) return fallback;
-  if (!isOwnerPeer(peer)) return () => refused(403);
-  return () => undefined;
+  const aborted = (peer as { signal?: { aborted?: unknown } }).signal?.aborted === true;
+  if (!isOwnerPeer(peer)) return () => refused(aborted ? 401 : 403);
+  return (req) => (sameAuthority(req) ? undefined : refused(403));
 }
 
 export function trustCheck(webCtx: Context): TrustCheck {
@@ -109,7 +125,8 @@ export function trustCheck(webCtx: Context): TrustCheck {
       } catch {
         return refused(503);
       }
-      if (admission?.peer) return undefined;
+      if (admission?.peer !== undefined && (admission.peer as { signal?: { aborted?: boolean } }).signal?.aborted !== true)
+        return undefined;
       return refused(admission?.rejection);
     }
     return sameOrigin(req) ? undefined : refused(403);

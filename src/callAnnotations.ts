@@ -41,6 +41,8 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function errorCode(result: Record<string, unknown>): string {
   const error = record(result.error);
+  const info = record(error?.info);
+  if (typeof info?.code === 'string') return info.code;
   return typeof error?.code === 'string' ? error.code : '';
 }
 
@@ -143,7 +145,9 @@ export function createCallAnnotationTracker(ctx: Context): CallAnnotationTracker
     noteSource(provider) {
       const state = storage.getStore()?.state;
       const name = provider.trim().slice(0, 64);
-      if (state !== undefined && name !== '') state.providers.push(name);
+      if (state !== undefined && name !== '' && state.providers.length < 32 && !state.providers.includes(name)) {
+        state.providers.push(name);
+      }
     },
     noteCache() {
       const frame = storage.getStore();

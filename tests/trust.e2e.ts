@@ -90,11 +90,17 @@ test.describe('插件管理接口准入控制（经插件入口挂载验证）',
     });
     try {
       const owner = { id: 'owner-1', principal: { kind: 'owner' }, signal: new AbortController().signal };
-      const ok = await host.probe({ host: 'reach.local' }, owner);
+      const ok = await host.probe({ host: 'reach.local', 'sec-fetch-site': 'same-origin' }, owner);
       expect(ok.status).toBe(200);
+      expect(admitCalls).toBe(0);
+      expect(
+        (await host.probe({ host: 'reach.local', origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' }, owner)).status,
+      ).toBe(403);
       expect(admitCalls).toBe(0);
       const operator = { id: 'op-1', principal: { kind: 'operator' }, signal: new AbortController().signal };
       expect((await host.probe({ host: 'reach.local' }, operator)).status).toBe(403);
+      const dead = { id: 'dead', principal: { kind: 'operator' }, signal: { aborted: true } };
+      expect((await host.probe({ host: 'reach.local' }, dead)).status).toBe(401);
       expect(admitCalls).toBe(0);
     } finally {
       await host.close();

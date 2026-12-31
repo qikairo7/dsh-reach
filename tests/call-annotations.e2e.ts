@@ -3,7 +3,10 @@ import WebRuntime from '@deepseek-ai/dsh-web';
 import { expect, test } from 'e2e';
 import { apply, Config, inject, name } from '../src/index.ts';
 
-type FetchHandler = (request: { json(): Promise<unknown> }) => Promise<{ status: number; text(): Promise<string> }>;
+type FetchHandler = (request: {
+  json(): Promise<unknown>;
+  headers?: { get?(name: string): string | null };
+}) => Promise<{ status: number; text(): Promise<string> }>;
 
 async function startHost(connectionMode: 'authenticated' | 'absent' = 'authenticated') {
   const root = new Context();
@@ -38,10 +41,11 @@ async function startHost(connectionMode: 'authenticated' | 'absent' = 'authentic
   await root.plugin(WebRuntime as never, { searchProvider: 'auto', fetchProvider: 'auto' } as never);
   await root.plugin({ name, Config, inject, apply } as never, {} as never);
   await new Promise((resolve) => setTimeout(resolve, 30));
-  const post = async (path: string, body: unknown) => {
+  const post = async (path: string, body: unknown, contentLength?: string) => {
     const handler = routes.get(path);
     if (handler === undefined) throw new Error(`route ${path} was not registered`);
     const response = await handler({
+      ...(contentLength === undefined ? {} : { headers: { get: (name: string) => (name === 'content-length' ? contentLength : null) } }),
       json: async () => {
         if (body === 'INVALID_JSON') throw new SyntaxError('invalid json');
         return body;
@@ -63,6 +67,10 @@ test.describe('工具调用注记（经插件入口挂载验证）', { platforms
       expect(await host.post('/api/dsh-reach/call-annotation', 'INVALID_JSON')).toEqual({
         status: 400,
         body: { ok: false },
+      });
+      expect(await host.post('/api/dsh-reach/call-annotation', { callId: 'x' }, '20000')).toEqual({
+        status: 413,
+        body: { ok: false, code: 'PAYLOAD_TOO_LARGE' },
       });
       const missing = await host.post('/api/dsh-reach/call-annotation', { callId: 'absent' });
       expect(missing.status).toBe(200);
@@ -90,8 +98,14 @@ test.describe('工具调用注记（经插件入口挂载验证）', { platforms
       emitToolResult(
         host.root,
         { name: 'web_fetch', callId: 'root:ptc:3' },
-        { isError: true, error: { code: 'WEB_PRIVATE_URL', message: 'http://127.0.0.1/private' } },
+        {
+          isError: true,
+          error: { message: 'blocked target', info: { name: 'WebError', code: 'WEB_PRIVATE_URL' } },
+        },
       );
+      const blocked = await host.post('/api/dsh-reach/call-annotation', { callId: 'root:ptc:3' });
+      expect(blocked.body.annotation).toMatchObject({ outcome: 'failed', blocked: true });
+      expect(JSON.stringify(blocked.body.annotation)).not.toContain('127.0.0.1');
       const first = await host.post('/api/dsh-reach/call-annotation', { callId: 'root:ptc:1' });
       expect(first.status).toBe(200);
       const annotation = first.body.annotation as Record<string, unknown>;

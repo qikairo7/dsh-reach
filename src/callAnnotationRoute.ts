@@ -6,8 +6,10 @@ interface FetchRouteRegistration {
   readonly path: string;
   readonly methods: readonly string[];
   readonly requestBody: 'buffered';
-  readonly fetch: (request: { json(): Promise<unknown> }) => Promise<unknown>;
+  readonly fetch: (request: { json(): Promise<unknown>; headers?: { get?(name: string): string | null } }) => Promise<unknown>;
 }
+
+const MAX_ANNOTATION_BODY_BYTES = 16_384;
 
 interface ConnectionFetchHost {
   readonly fetch?: {
@@ -56,6 +58,10 @@ export function registerCallAnnotationRoute(ctx: Context, tracker: CallAnnotatio
           methods: ['POST'],
           requestBody: 'buffered',
           async fetch(request) {
+            const declared = Number(request.headers?.get?.('content-length') ?? '0');
+            if (Number.isFinite(declared) && declared > MAX_ANNOTATION_BODY_BYTES) {
+              return reply(413, { ok: false, code: 'PAYLOAD_TOO_LARGE' });
+            }
             if (!limit()) return reply(429, { ok: false, code: 'WEB_RATE_LIMITED' });
             try {
               const payload = (await request.json()) as { callId?: unknown } | null;

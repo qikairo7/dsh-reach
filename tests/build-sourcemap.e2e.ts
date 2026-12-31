@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { SourceMap } from 'node:module';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { test } from 'e2e';
+import { eachMapping, TraceMap } from '@jridgewell/trace-mapping';
 
 interface SourceMapPayload {
   version: number;
@@ -70,23 +70,27 @@ test('dist 构建产物通过 sourcemap 反向定位到当前源码', { platform
       }
     }
 
-    const tracer = new SourceMap({ ...map, sourcesContent: map.sourcesContent ?? [] });
     const anchoredSources = new Set<string>();
-    const generatedLines = generated.split(/\r?\n/u);
-    for (const [lineIndex, line] of generatedLines.entries()) {
-      const firstContent = /\S/u.exec(line);
-      if (firstContent === null || line.trimStart().startsWith('//# sourceMappingURL=')) continue;
-      const position = tracer.findEntry(lineIndex, firstContent.index);
-      if (!('originalSource' in position) || position.generatedLine !== lineIndex) continue;
-      const originalLine = sourceText(sourcePath(artifactPath, position.originalSource)).split(/\r?\n/u).at(position.originalLine) ?? '';
-      const location = `${label}:${lineIndex + 1}:${firstContent.index} -> ${sourceLabel(artifactPath, position.originalSource)}:${position.originalLine + 1}:${position.originalColumn}`;
+    eachMapping(new TraceMap({ ...map, version: 3 as const, sourcesContent: map.sourcesContent ?? [] }), (mapping) => {
+      const source = mapping.source;
+      const originalLineNumber = mapping.originalLine;
+      const originalColumn = mapping.originalColumn;
+      if (source === null || originalLineNumber === null || originalColumn === null) return;
+      const relativeOriginal = relative(root, sourcePath(artifactPath, source)).replaceAll('\\', '/');
+      if (!relativeOriginal.startsWith('src/')) return;
+      const originalLine =
+        sourceText(sourcePath(artifactPath, source))
+          .split(/\r?\n/u)
+          .at(originalLineNumber - 1) ?? '';
+      const location = `${label}:${mapping.generatedLine}:${mapping.generatedColumn} -> ${relativeOriginal}:${originalLineNumber}`;
       assert.ok(originalLine.trim().length > 0, `${location} 定位到空源码行`);
-      assert.ok(position.originalColumn <= originalLine.length, `${location} 原始列超出源码行`);
-      anchoredSources.add(position.originalSource);
-    }
+      assert.ok(originalColumn <= originalLine.length, `${location} 原始列超出源码行`);
+      anchoredSources.add(relativeOriginal);
+    });
     assert.ok(anchoredSources.size > 0, `${label} 没有可用的源码锚点`);
     for (const source of map.sources) {
-      assert.ok(anchoredSources.has(source), `${label} 的源码没有可执行锚点：${source}`);
+      const normalized = typeof source === 'string' ? relative(root, sourcePath(artifactPath, source)).replaceAll('\\', '/') : '';
+      assert.ok(anchoredSources.has(normalized), `${label} 的源码没有可执行锚点：${source}`);
     }
   }
 });

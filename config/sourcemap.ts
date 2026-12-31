@@ -1,9 +1,4 @@
-interface MappingSegment {
-  readonly generatedColumn: number;
-  readonly sourceIndex: number;
-  readonly originalLine: number;
-  readonly originalColumn: number;
-}
+import { SourceMap } from 'node:module';
 
 const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const CHAR_INDEX = new Map([...CHARS].map((char, index) => [char, index]));
@@ -81,50 +76,50 @@ function encodeForIndices<T extends { sources: string[]; mappings: string }>(map
     remap.set(sourceIndex, nextSources.length);
     nextSources.push(map.sources[sourceIndex]);
   }
-  let sourceIndex = 0;
-  let originalLine = 0;
-  let originalColumn = 0;
+  let inputSourceIndex = 0;
+  let inputLine = 0;
+  let inputColumn = 0;
   let lastSource = 0;
   let lastLine = 0;
   let lastColumn = 0;
   const lines: string[] = [];
   for (const rawLine of map.mappings.split(';')) {
-    let generatedColumn = 0;
+    let lastGenerated = 0;
     const cursor = { offset: 0 };
-    const segments: MappingSegment[] = [];
+    const encodedSegments: string[] = [];
+    let lastMapped = false;
     while (cursor.offset < rawLine.length) {
       if (rawLine[cursor.offset] === ',') {
         cursor.offset++;
         continue;
       }
-      generatedColumn += decodeValue(rawLine, cursor);
+      const generatedColumn = lastGenerated + decodeValue(rawLine, cursor);
+      const colField = encodeValue(generatedColumn - lastGenerated);
+      lastGenerated = generatedColumn;
       if (cursor.offset < rawLine.length && rawLine[cursor.offset] !== ',') {
-        sourceIndex += decodeValue(rawLine, cursor);
-        originalLine += decodeValue(rawLine, cursor);
-        originalColumn += decodeValue(rawLine, cursor);
+        const sourceDelta = decodeValue(rawLine, cursor);
+        const lineDelta = decodeValue(rawLine, cursor);
+        const columnDelta = decodeValue(rawLine, cursor);
         if (cursor.offset < rawLine.length && rawLine[cursor.offset] !== ',') decodeValue(rawLine, cursor);
+        inputSourceIndex += sourceDelta;
+        inputLine += lineDelta;
+        inputColumn += columnDelta;
+        const target = remap.get(inputSourceIndex);
+        if (target !== undefined) {
+          encodedSegments.push(
+            colField + encodeValue(target - lastSource) + encodeValue(inputLine - lastLine) + encodeValue(inputColumn - lastColumn),
+          );
+          lastSource = target;
+          lastLine = inputLine;
+          lastColumn = inputColumn;
+          lastMapped = true;
+          continue;
+        }
       }
-      const target = remap.get(sourceIndex);
-      if (target !== undefined) segments.push({ generatedColumn, sourceIndex: target, originalLine, originalColumn });
+      if (lastMapped) encodedSegments.push(colField);
+      lastMapped = false;
     }
-    let lastGenerated = 0;
-    lines.push(
-      segments
-        .map((segment) => {
-          const encoded =
-            encodeValue(segment.generatedColumn - lastGenerated) +
-            encodeValue(segment.sourceIndex - lastSource) +
-            encodeValue(segment.originalLine - lastLine) +
-            encodeValue(segment.originalColumn - lastColumn);
-          lastGenerated = segment.generatedColumn;
-          lastSource = segment.sourceIndex;
-          lastLine = segment.originalLine;
-          lastColumn = segment.originalColumn;
-          return encoded;
-        })
-        .join(','),
-    );
+    lines.push(encodedSegments.join(','));
   }
   return { ...map, sources: nextSources, mappings: lines.join(';') };
 }
-import { SourceMap } from 'node:module';

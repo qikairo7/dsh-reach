@@ -111,6 +111,7 @@ export function apply(ctx: Context, config: PluginConfig): void {
   sharedCallAnnotations.current = annotations;
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => () => {
+      annotations.clear();
       if (sharedCallAnnotations.current === annotations) sharedCallAnnotations.current = undefined;
     });
   }

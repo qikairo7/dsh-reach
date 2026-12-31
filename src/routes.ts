@@ -283,8 +283,8 @@ export function registerManagementRoutes(ctx: Context, { settings, resolveKey, p
         path: QUOTAS_PATH,
         async handler(req, res, peer) {
           const trust = peerTrust(hostTrust, peer);
-          if (rateLimited(quotasLimit, res)) return;
           if (!allowPost(req, res, trust)) return;
+          if (rateLimited(quotasLimit, res)) return;
           try {
             const payload = await readJSON(req);
             const providerIds = isRecord(payload) && Array.isArray(payload.providerIds) ? payload.providerIds : [];
@@ -430,8 +430,8 @@ export function registerHealthRoute(
       path: HEALTH_PATH,
       async handler(req, res, peer) {
         const trust = peerTrust(hostTrust, peer);
-        if (rateLimited(healthLimit, res)) return;
         if (!allowPost(req, res, trust)) return;
+        if (rateLimited(healthLimit, res)) return;
         let payload: unknown;
         try {
           payload = await readJSON(req);

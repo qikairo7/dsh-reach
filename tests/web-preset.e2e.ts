@@ -66,6 +66,10 @@ dshTest.describe('网页工具调用预设', () => {
         if ((await programHeader.isVisible().catch(() => false)) && (await programHeader.getAttribute('aria-expanded')) !== 'true') {
           await programHeader.click().catch(() => undefined);
         }
+        if (!program) {
+          const toolFold = screen.getByRole('button', { name: /已访问网页|已搜索|已读取网页|Visited|Browsed|Searched/u }).first();
+          if (await toolFold.isVisible().catch(() => false)) await toolFold.click().catch(() => undefined);
+        }
         await expect(annotations.first()).toBeVisible({ timeout: 20_000 });
         const texts = await annotations.allTextContents();
         expect(texts.some((text) => /来源|sources|HTTP/u.test(text))).toBe(true);
