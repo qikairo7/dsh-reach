@@ -19,6 +19,7 @@ test.describe('CI 失败证据保全与并发替代', { platforms: ['node'] }, (
       GIT_DIR: undefined,
       GIT_WORK_TREE: undefined,
       CI: 'true',
+      GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
       GITHUB_RUN_ID: '321',
       GITHUB_RUN_ATTEMPT: '1',
       TARGET_SHA: revision,

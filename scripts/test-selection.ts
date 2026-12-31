@@ -2,6 +2,15 @@ import { spawnSync } from 'node:child_process';
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+function enforceLocalE2eGate() {
+  if (process.env.DSH_LOCAL_E2E === '1') return;
+  if (process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true') return;
+  console.error(
+    'LOCAL_E2E_BLOCKED (test:changed)：按仓库规则，本机禁止执行 test:changed 测试计划；验证请交由 GitHub Actions 远端执行。仅当主人明确要求本机复现时，显式设置环境变量 DSH_LOCAL_E2E=1 后重试。',
+  );
+  process.exit(78);
+}
+
 interface SelectionPlan {
   readonly kind: 'docs' | 'module' | 'desktop' | 'full';
   readonly reason: string;
@@ -238,6 +247,7 @@ function runPlan(): void {
     );
     return;
   }
+  enforceLocalE2eGate();
   const runDir = join(reportDir, 'runs');
   mkdirSync(runDir, { recursive: true });
   let failedIndex = -1;

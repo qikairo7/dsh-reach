@@ -9,6 +9,15 @@ import { runSharded } from './e2e-sharded.ts';
 import { acquireRun, beginRun, completeRun, validateRunOutput } from './e2e-run-state.ts';
 import { createRunCancellation } from './process-cancellation.ts';
 
+function enforceLocalE2eGate() {
+  if (process.env.DSH_LOCAL_E2E === '1') return;
+  if (process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true') return;
+  console.error(
+    'LOCAL_E2E_BLOCKED (e2e-run)：按仓库规则，本机禁止运行 E2E 测试；日常验证由 GitHub Actions 远端增量执行，全量 E2E 仅在发版前由 publish.yml 在远端执行。仅当主人明确要求本机复现时，显式设置环境变量 DSH_LOCAL_E2E=1 后重试。',
+  );
+  process.exit(78);
+}
+
 const LIST_VALUE_FLAGS = new Set([
   '--config',
   '--target',
@@ -149,6 +158,7 @@ async function finishHost(host: IsolatedHost, logic: Promise<number> | undefined
 }
 
 const rawUserArgs = process.argv.slice(2);
+enforceLocalE2eGate();
 const fast = rawUserArgs.includes('--fast');
 const userArgs = rawUserArgs.filter((arg) => !['--no-coverage-gate', '--fast'].includes(arg));
 if (userArgs.some((arg) => ['--help', '-h', '--version'].includes(arg))) {

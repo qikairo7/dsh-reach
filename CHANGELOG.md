@@ -13,6 +13,8 @@
 
 ### 研发与工程
 
+- 增加本机 E2E 硬闸：`e2e-run.ts`、`test:product`、`test:infra`、`test:changed` 与 `prove-fix` 在非 GitHub Actions 环境默认拒绝运行（退出码 78），仅显式设置 `DSH_LOCAL_E2E=1` 放行；日常验证全部交由 GitHub Actions 远端增量执行。
+
 - 云端 OCR 报告核验在放行已删除文件排除时增加 Git 对象存在性核实（`git ls-tree`），拒绝把存活文件伪装成 `deleted` 跳过审查，并补齐漏检台账。
 
 - 全量 E2E 收拢至发版前在 GitHub Actions 远端执行：日常 PR 与主线推送只跑远端增量测试，发版前自动核验目标提交与当前主线的全量 `Full E2E verified` 结果，缺失时自动触发远端全量；`eval-llm.yml` 在 `main` 上工具相关文件变更或每日定时自动运行。
