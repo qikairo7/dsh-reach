@@ -1,6 +1,6 @@
 # Third-party notices
 
-The original code in DSH-Reach is licensed under [MITNC-1.0](../LICENSE) (MIT + NO CLAUDE). The ported code and external packages listed below retain their own licenses. Source paths refer to the DSH-Reach repository.
+Original code in DSH-Reach owned by qikairo7 is licensed under the standard [MIT](../LICENSE) License (SPDX-License-Identifier: MIT), retroactively including all repository versions previously published under MITNC-1.0. The ported code and external packages listed below retain their own licenses. Source paths refer to the DSH-Reach repository.
 
 ## Ported source
 

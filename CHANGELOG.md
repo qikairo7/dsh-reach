@@ -6,6 +6,10 @@
 
 ## Unreleased
 
+### 许可证
+
+- 项目许可证统一调整为标准 MIT（OSI 认可的开源许可证），`package.json` 声明更新为 `MIT`，并由版权人追溯授权本仓库所有历史版本（含曾按 `MITNC-1.0` 发布的版本）中 qikairo7 拥有版权的部分同样适用标准 MIT。
+
 ### 研发与工程
 
 - 新增内循环产品测试分层入口（`pnpm test:product` 与 `pnpm test:infra`）及验证闭环手册、漏检台账，清理纯静态字符串镜像断言并校准 `good` 标签。

@@ -33,7 +33,7 @@
     "type": "git",
     "url": "git+https://github.com/qikairo7/dsh-reach.git"
   },
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "author": "qikairo7",
   "type": "module",
   "prettier": {

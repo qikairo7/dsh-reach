@@ -10,7 +10,7 @@ DSH-Reach 是一个为 DeepSeek Harness（DSH）打造的多来源网页搜索�
 [![DSH](https://img.shields.io/badge/DSH-compatibility-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/package.json)
 [![CI](https://img.shields.io/github/actions/workflow/status/qikairo7/dsh-reach/check.yml?branch=main&style=flat-square&label=CI&labelColor=0F172A&color=2563EB)](https://github.com/qikairo7/dsh-reach/actions/workflows/check.yml)
 [![dshq gate](https://img.shields.io/badge/dshq-%E2%89%A599%20gate-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/scripts/verify-dshq.ts)
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-D7263D.svg)](./LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](./LICENSE)
 
 简体中文 · [English](./README.en.md) · [更新日志](./CHANGELOG.md) · [Wiki 文档](https://github.com/qikairo7/dsh-reach/wiki)
 
@@ -112,10 +112,8 @@ dsh plugin --profile web update @qikairo7/dsh-reach@latest
 
 This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).
 
-本项目自 MITNC-1.0 引入提交起的代码与文档采用 [MITNC-1.0](./LICENSE)（`MIT + NO CLAUDE`）许可，版权人为 qikairo7（2026）。它是源码可见许可，不是 OSI 定义的开源许可。除协议定义的 Excluded Party 外，使用者可以复制、修改、分发和商用本项目。独立使用者仍可为自己的非 Anthropic 目的使用自己选择的工具。
+本项目由 qikairo7 拥有版权的代码与文档统一采用标准 [MIT 许可证](./LICENSE)（OSI 认可的开源许可证），版权人为 qikairo7（2026）。版权人同时作出追溯授权：本仓库全部版本（包括此前曾按 `MITNC-1.0` 发布的提交与版本）中由 qikairo7 拥有版权的部分，均同样按标准 MIT 许可证授权，使用者无需再受 `MITNC-1.0` 附加条款限制。此前已按 MIT 发布的版本（含 `v0.6.0` 及更早版本）继续按 MIT 授权。第三方移植代码与依赖保留各自原有许可，详见 [第三方声明](./.github/THIRD_PARTY_NOTICES.md)。
 
-此许可变更前已按 MIT 发布的版本（含 `v0.6.0` 及更早版本）继续按 MIT 授权。第三方代码与移植部分保留各自许可，详见 [第三方声明](./.github/THIRD_PARTY_NOTICES.md)。
-
-仓库根目录的 [robots.txt](./robots.txt) 可供自托管网站或文档复制部署，用于表达对 Anthropic 爬虫的抓取 opt-out。`robots.txt` 不会作用于 GitHub 托管的仓库页面，也不是许可证的替代品。完整许可与历史版本说明见 [LICENSE](./LICENSE)。
+仓库根目录的 [robots.txt](./robots.txt) 可供自托管网站或文档复制部署，作为网站爬虫的抓取偏好声明。`robots.txt` 不会作用于 GitHub 托管的仓库页面，也不是许可证条款。完整许可证全文见 [LICENSE](./LICENSE)。
 
 DSH-Reach 是独立社区项目，不隶属于 DeepSeek，也未获得 DeepSeek 背书或赞助。`DeepSeek`、`DeepSeek Harness`、`DSH` 是 DeepSeek 的商标，各搜索与抓取服务的名称和标志归各自所有者。
