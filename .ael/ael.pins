@@ -269,7 +269,7 @@
           "content_hash": "9a346656cc832947d26f2bc6773a1d7d855cba8810c4e1ad8a05bc499a3d0cd1"
         },
         "tests/x-site.e2e.ts": {
-          "content_hash": "222309d22a0045703e5e7c26123cd24da1702d08bce4385469a202d92264349c"
+          "content_hash": "a6ff2527fdf28c10a27402d344ba43fb3e96efe8467892b2121db9b7fd052a76"
         },
         "tests/x-stream.e2e.ts": {
           "content_hash": "8816ad313852de060c7b59cbb5b212eebe3739cc1bd1a23f629817793b79c38e"
