@@ -228,9 +228,6 @@ export class QualityEngine {
       successes.map(({ name }) => name),
     );
 
-    const target =
-      request.maxResults !== undefined && Number.isSafeInteger(request.maxResults) && request.maxResults > 0 ? request.maxResults : 10;
-
     if (candidates === undefined) return undefined;
 
     const content = firstContent(successes.map((entry) => entry.result));
@@ -243,7 +240,7 @@ export class QualityEngine {
       syntax,
     );
     if (!constrained.sources.length) return constrained;
-    const ranked = rankSearchResult(constrained, request.query, target, settings.officialDocsEnabled !== false);
+    const ranked = rankSearchResult(constrained, request.query, request.maxResults, settings.officialDocsEnabled !== false);
     const finalSources = await enrichSources({
       sources: [...ranked.sources],
       query: request.query,

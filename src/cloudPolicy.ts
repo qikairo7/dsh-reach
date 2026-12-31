@@ -84,8 +84,14 @@ export async function assertCloudFetchUrl(
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw cloudBlocked('Cloud fetch requires an absolute HTTP(S) URL', 'WEB_INVALID_URL');
   }
-  if (url.username.length > 0 || url.password.length > 0 || url.hash.length > 0) {
+  if (url.username.length > 0 || url.password.length > 0) {
     throw cloudBlocked('Cloud fetch blocked: URL contains user information or a fragment', 'WEB_BLOCKED_URL');
+  }
+  if (url.hash.length > 0) {
+    throw cloudBlocked(
+      'Cloud fetch blocked: URL contains a #fragment, which is never sent to cloud providers. Remove the # fragment and retry the base URL.',
+      'WEB_BLOCKED_URL',
+    );
   }
   if (sensitiveQuery(url)) {
     throw cloudBlocked('Cloud fetch blocked: URL contains credentials or a signature', 'WEB_BLOCKED_URL');

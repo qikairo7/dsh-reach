@@ -13,6 +13,9 @@ import type { KeyResolver } from '../credentials.ts';
 import { quotaFamily, quotaIdentityFor } from '../quotaIdentity.ts';
 import { isOfficialEndpoint, providerSettings } from '../settings.ts';
 import type { RoutedFetchRequest } from './shared.ts';
+import { KEY_CREDENTIAL_INSPECT } from '../keyring.ts';
+import type { KeyCredentialInspector } from '../keyring.ts';
+import { combineDeadlineSignal, internalDeadlineSignal } from '../deadline.ts';
 import type { RoutedSearchRequest } from './guards.ts';
 
 export interface RouterSettings extends QualitySettings, CacheSettings, RunnerSettings {
@@ -126,32 +129,27 @@ export async function searchWithHeadBudget(
   const head = request.fastHead;
   if (head === undefined || head.name !== name) return provider.search(request, signal);
   const budget = head.timeoutMs;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), budget);
+  const headTimer = internalDeadlineSignal(budget);
+  const boundedSignal = combineDeadlineSignal(signal, headTimer);
+  const pending = provider.search(request, boundedSignal);
+  pending.catch(() => {});
   try {
-    const boundedSignal = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal]);
-    const pending = provider.search(request, boundedSignal);
-    pending.catch(() => {});
-    try {
-      return await Promise.race([
-        pending,
-        new Promise<never>((_resolve, reject) => {
-          controller.signal.addEventListener(
-            'abort',
-            () => {
-              if (signal?.aborted === true) return;
-              reject(webError(`${name} search exceeded the fast head budget (${budget} ms)`, 'WEB_PROVIDER_ERROR'));
-            },
-            { once: true },
-          );
-        }),
-      ]);
-    } catch (error) {
-      if (signal?.aborted === true || !controller.signal.aborted) throw error;
-      throw webError(`${name} search exceeded the fast head budget (${budget} ms)`, 'WEB_PROVIDER_ERROR', { cause: error });
-    }
-  } finally {
-    clearTimeout(timer);
+    return await Promise.race([
+      pending,
+      new Promise<never>((_resolve, reject) => {
+        headTimer.addEventListener(
+          'abort',
+          () => {
+            if (signal?.aborted === true) return;
+            reject(webError(`${name} search exceeded the fast head budget (${budget} ms)`, 'WEB_PROVIDER_ERROR'));
+          },
+          { once: true },
+        );
+      }),
+    ]);
+  } catch (error) {
+    if (signal?.aborted === true || !headTimer.aborted) throw error;
+    throw webError(`${name} search exceeded the fast head budget (${budget} ms)`, 'WEB_PROVIDER_ERROR', { cause: error });
   }
 }
 
@@ -235,4 +233,90 @@ export async function credentialSegments(
   const segments = new Map<string, string>();
   for (const account of accounts) if (account) segments.set(account.providerId, account.identity);
   return segments;
+}
+
+export async function currentPreferredCredentials(
+  providers: Record<string, unknown>,
+  settings: RouterSettings,
+  names: readonly string[],
+  method: 'search' | 'fetch',
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  await Promise.all(
+    [...new Set(names)].sort().map(async (name) => {
+      if (name === 'http' || name === 'zhihu-site') return;
+      const provider = providers[name] as { [KEY_CREDENTIAL_INSPECT]?: KeyCredentialInspector } | undefined;
+      const inspect = provider?.[KEY_CREDENTIAL_INSPECT];
+      if (typeof inspect !== 'function') return;
+      if (!providerCapabilityEnabled(settings, name, method)) return;
+      const config = providerSettings(settings, name);
+      if (!config || !isOfficialEndpoint(name, config)) return;
+      const ref = typeof config.apiKeyEnv === 'string' ? config.apiKeyEnv.trim() : '';
+      if (!ref) return;
+      try {
+        const map = await inspect(method);
+        for (const [id, value] of map ?? []) result.set(id, value);
+      } catch {}
+    }),
+  );
+  return result;
+}
+
+export function segmentOfCredentials(credentials: ReadonlyMap<string, string>, poolSegment: string): string {
+  if (credentials.size === 0) return poolSegment;
+  const pairs = [...credentials.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, id]) => `${name}=${id}`)
+    .join('|');
+  return `${poolSegment}|used:${pairs}`;
+}
+
+export function writtenCredentialsMatch(written: ReadonlyMap<string, string> | undefined, current: ReadonlyMap<string, string>): boolean {
+  if (written === undefined || written.size !== current.size) return false;
+  for (const [providerId, keyId] of written) {
+    if (current.get(providerId) !== keyId) return false;
+  }
+  return true;
+}
+
+export function cacheCandidateSegments(
+  basePoolSegment: string,
+  current: ReadonlyMap<string, string>,
+  knownWritten: readonly ReadonlyMap<string, string>[],
+): { readCandidates: string[]; runFallbackSegment: string } {
+  const readCandidates: string[] = [];
+  for (const written of knownWritten) {
+    let ok = true;
+    for (const [providerId, keyId] of written) {
+      if (current.get(providerId) !== keyId) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) readCandidates.push(segmentOfCredentials(written, basePoolSegment));
+  }
+  if (readCandidates.length === 0 && current.size === 0) readCandidates.push(basePoolSegment);
+  return { readCandidates, runFallbackSegment: segmentOfCredentials(current, basePoolSegment) };
+}
+
+export function rememberWrittenSegment(
+  store: Map<string, Map<string, string>[]>,
+  baseKey: string,
+  credentials: ReadonlyMap<string, string>,
+  maxEntries: number,
+): void {
+  const next = store.get(baseKey)?.filter((existing) => !mapsEqual(existing, credentials)) ?? [];
+  next.unshift(new Map(credentials));
+  while (next.length > Math.max(1, maxEntries)) next.pop();
+  store.set(baseKey, next);
+  for (const oldest of store.keys()) {
+    if (store.size <= 256) break;
+    store.delete(oldest);
+  }
+}
+
+function mapsEqual(left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>): boolean {
+  if (left.size !== right.size) return false;
+  for (const [key, value] of left) if (right.get(key) !== value) return false;
+  return true;
 }

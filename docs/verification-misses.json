@@ -1,0 +1,236 @@
+[
+  {
+    "id": "miss-2026-keyring-late-failure",
+    "source": "本次属性探索（多 Key 并发交错）",
+    "miss": "更晚已完成并成功恢复的请求之后，更早请求的迟到 429 失败把已恢复 Key 重新打入长休息期；单 Key 顺序测试与旧模型均未覆盖该状态写入顺序",
+    "category": "时序只测单向与顺序执行",
+    "mechanism": "公开入口时序回归测试 + keyring 状态写入序号防护 + 项目子代理 dsh-verify-journey 的时序探索步骤",
+    "verifierFile": "tests/credential-flow-regression.e2e.ts",
+    "testTitle": "更晚已恢复健康请求的迟到旧失败不把健康 Key 重新打入休息期"
+  },
+  {
+    "id": "miss-2026-clean-fallback-blocked",
+    "source": "本次探索式 QA（回退序列跨 provider 交互）",
+    "miss": "clean 抓取首选云来源全部 Key 冷却时抛出非安全拦截的 WEB_RATE_LIMITED 跳过，被 router 误判为安全拦截停止回退；测试只覆盖单一来源直接成功或单一来源硬失败",
+    "category": "组合路径缺失",
+    "mechanism": "公开入口回退序列回归测试 + 项目子代理 dsh-verify-journey 跨来源回退序列核对",
+    "verifierFile": "tests/credential-flow-regression.e2e.ts",
+    "testTitle": "clean 抓取首选来源全 Key 休息后仍回退到健康云来源且不谎报安全拦截"
+  },
+  {
+    "id": "miss-2026-tinyfish-cancel",
+    "source": "本次探索式 QA（取消与内部超时区分）",
+    "miss": "调用方主动取消在途 TinyFish 请求被判定为不确定网络结果并写入全局 5 分钟 blockedUntil，后续搜索与抓取均被封锁；既有测试只覆盖超时取消",
+    "category": "时序只测单向与顺序执行",
+    "mechanism": "公开入口取消与内部超时区分回归测试 + 项目子代理 dsh-verify-journey 的取消与超时区分步骤",
+    "verifierFile": "tests/credential-flow-regression.e2e.ts",
+    "testTitle": "TinyFish 调用方主动取消在途请求不触发全局五分钟的搜索与抓取双封锁"
+  },
+  {
+    "id": "miss-2026-paused-copy-mismatch",
+    "source": "本次变异复盘（断言正则过松）",
+    "miss": "配额冷却跳过文案引用了设置页“验证暂停”提示，既有测试用 /paused|quota|credit/u 宽松匹配，恰好命中错误文案里的 paused 单词而误放行",
+    "category": "断言子串或正则过松",
+    "mechanism": "精确业务文案与字段断言 + 明确标注 code=WEB_RATE_LIMITED 且 attempted=false + 项目子代理 dsh-verify-gardener 审查正则断言",
+    "verifierFile": "tests/credential-flow-regression.e2e.ts",
+    "testTitle": "配额冷却跳过的真实业务错误不显示设置页验证暂停文案"
+  },
+  {
+    "id": "miss-2026-cache-sensitive-word",
+    "source": "本次属性测试（敏感查询键同义空间）",
+    "miss": "搜索词含 api_key/password/token 等常见凭据键值赋值时仍被判定为公开搜索，补抓正文写入跨请求共享缓存",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "fast-check 属性测试生成常见凭据键名空间 + 公开入口缓存读写计数验证",
+    "verifierFile": "tests/search-invariant-properties.e2e.ts",
+    "testTitle": "任意常见凭据键构造的敏感搜索都不会把补抓正文写入跨请求公开缓存"
+  },
+  {
+    "id": "miss-2026-fqdn-trailing-dot",
+    "source": "本次属性测试（域名的等价表达）",
+    "miss": "带 DNS 尾点的域名（如 nodejs.org.）与多层 www 前缀未规范化，官方域名识别、站点约束与缓存键在等价表达上不一致",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "属性测试覆盖大小写、尾点、www 等价表达 + normalizeHostname 统一规范化",
+    "verifierFile": "tests/search-invariant-properties.e2e.ts",
+    "testTitle": "等价域名写法（尾点、www、大小写）在官方文档优先级与站点匹配上保持一致"
+  },
+  {
+    "id": "miss-2026-login-wall-rank",
+    "source": "本次属性测试（互斥特征组合：官方域名+登录墙标题）",
+    "miss": "官方域名加分优先于登录墙扣分，导致官方域上的 Sign in to continue / Access denied 页面排在可读正文前面",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "组合属性样例（官方域名×页面质量）+ 公开排序入口断言",
+    "verifierFile": "tests/search-invariant-properties.e2e.ts",
+    "testTitle": "官方域名上的登录墙与拒绝访问页不会排在可读的正常文档前面"
+  },
+  {
+    "id": "miss-2026-domain-prefix-glued",
+    "source": "24 个语义变异实验幸存项 M03（34 个安全测试与全部产品测试均漏）",
+    "miss": "hostMatchesDomain 的域名边界匹配被去掉点前缀后（isDomainOrSubdomain 只做 endsWith(domain)），34 个安全测试全部漏检，因为安全样例只构造了 tavily.com.evil.example 后缀伪造，未构造 eviltavily.com 前缀粘连",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "公开入口 site: 结果约束测试同时放入后缀伪造、前缀粘连与真实子域对照 + 项目子代理 dsh-verify-property 的前缀粘连检查步骤",
+    "verifierFile": "tests/query-and-routing-properties.e2e.ts",
+    "testTitle": "site: 约束只匹配目标域本身与真实子域，不匹配前缀粘连或后缀伪造域名"
+  },
+  {
+    "id": "miss-2026-rrf-offset",
+    "source": "24 个语义变异实验幸存项 M06（全部产品测试均漏）",
+    "miss": "RRF 融合分母由 RRF_K + index + 1 改为 RRF_K + index 后全部 306 个产品测试仍绿灯，既有排序测试只检查集合或单调粗序",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "构造使 k=60 与 k=59 排名第一顺序反转的最小 14 项双路排名组合，公开 quality 模式断言第一名",
+    "verifierFile": "tests/query-and-routing-properties.e2e.ts",
+    "testTitle": "质量模式 RRF 融合按真实 60 常数分母排序，而非相邻索引偏移的分母"
+  },
+  {
+    "id": "miss-2026-pack-clean-checkout",
+    "source": "干净 worktree 跑 CONTRIBUTING.md 记录的 node scripts/e2e-run.ts 验证命令",
+    "miss": "pack-toolchain 测试直连 node scripts/e2e-run.ts 时因 npm_execpath/PNPM_BIN 为空而立即失败，第二个用例未传 COREPACK_HOME 与 COREPACK_NPM_REGISTRY 而尝试联网下载 pnpm；CI 因走 pnpm 包装与缓存而未暴露",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "修复测试环境解析（COREPACK_HOME + 已安装 pnpm.mjs 入口解析）并更新对应 AEL pin + 干净检出直接运行复验",
+    "verifierFile": "tests/pack-toolchain.e2e.ts",
+    "testTitle": "packs with packageManager pin without requesting registry metadata"
+  },
+  {
+    "id": "miss-2026-head-budget-unregistered",
+    "source": "独立子代理复核对照测试（取消与内部超时边界复核）",
+    "miss": "fast 模式的 headBudgetedProviders 用未登记的内部 AbortController 超时，boundedSignal 未被 isInternalDeadline 识别，TinyFish 内部预算超时与调用方主动取消被混同，绕过了五分钟故障封锁",
+    "category": "测试与实现同源假设",
+    "mechanism": "headTimer 改用内部截止时间信号合并 + 公开 auto 搜索入口对照测试（取消豁免 vs 内部超时不豁免）",
+    "verifierFile": "tests/credential-flow-regression.e2e.ts",
+    "testTitle": "TinyFish 内部截止时间到期仍保留五分钟封锁，不被误当作调用方取消放行"
+  },
+  {
+    "id": "miss-2026-natural-expiry-not-recovery",
+    "source": "独立子代理复核（检查 keyring 墓碑逻辑边界）",
+    "miss": "keyring 把失败记录的休息期自然到期当成“已恢复健康”（未区分成功墓碑 error=undefined），导致在途旧请求迟到的新 Retry-After 被吞掉",
+    "category": "时序只测单向与顺序执行",
+    "mechanism": "区分墓碑恢复（prior.error === undefined）与自然过期失败 + 受控迟到响应顺序公开入口测试",
+    "verifierFile": "tests/credential-flow-regression.e2e.ts",
+    "testTitle": "Key 冷却自然到期不等于恢复健康，在途请求迟到的新限流 Retry-After 仍然写入休息期"
+  },
+  {
+    "id": "miss-2026-percent-decode-bypass",
+    "source": "独立子代理复核（检查 cacheKey 敏感赋值解码分支）",
+    "miss": "isPublicSearchRequest 对含裸 % 的查询整串 decodeURIComponent 抛错后回退未解码原文，导致 token%3D 编码敏感赋值绕过公共缓存准入，把敏感补抓正文写入公共抓取缓存",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "局部容错 %XX 解码 + 公开缓存跨请求污染回归测试 + 去除自然语言冒号误伤",
+    "verifierFile": "tests/search-invariant-properties.e2e.ts",
+    "testTitle": "带普通百分号文本与编码敏感赋值的混合查询不会把补抓正文写入公开缓存，自然语言冒号不误伤"
+  },
+  {
+    "id": "miss-2026-windows-full-file-budget",
+    "source": "正式验收入口 pnpm e2e 在本机 Windows 直接运行",
+    "miss": "logicSelectionBatches 全量非 narrow 分支只返回单批文件参数并沿用 6000 字节预算，新增测试使文件列表超过阈值后正式 pnpm e2e 直接拒绝启动",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "合并主线超预算退回原生目标选择的修复（由预检与实际执行结果集合一致性核对兜底），由更新后的 pin 测试守卫",
+    "verifierFile": "tests/e2e-selection.e2e.ts",
+    "testTitle": "全量未收窄选择超预算时退回原生目标选择，收窄选择超限时明确报错"
+  },
+  {
+    "id": "miss-2026-multipool-cache-sharing",
+    "source": "探索式 QA 探针（Key A 冷却后切换 Key B 复现零出站命中 A 缓存）",
+    "miss": "搜索与抓取路由的缓存命名空间只包含整池 Key 的哈希拼接，Key A 进入 429 冷却后实际回答已切到 Key B，但同一查询仍零出站命中 Key A 留下的结果",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "公开入口多 Key 冷却切换缓存分段测试（搜索与云端抓取双覆盖）+ 缓存键同时绑定凭据池快照与实际回答 Key 的 SHA-256 指纹",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "多 Key 切换后缓存只按实际回答的 Key 分段，Key B 不读 Key A 的缓存回答"
+  },
+  {
+    "id": "miss-2026-fetch-pool-cache-sharing",
+    "source": "按批注“实际使用”排查云端抓取缓存路径",
+    "miss": "云端抓取缓存同样按整池 Key 哈希分段，Key A 抓取缓存的结果在切换到 Key B 后被直接复用",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "公开入口 fetch 缓存跨 Key 冷却切换隔离测试 + writeFetchCache 按实际成功回答 Key 指纹写键",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "云端抓取缓存按实际使用的 Key 分段，Key A 冷却切到 Key B 后不返回 Key A 缓存正文"
+  },
+  {
+    "id": "miss-2026-native-timeout-as-cancel",
+    "source": "残余风险复核（TinyFish 直连未走外层包装的内部 HTTP 超时）",
+    "miss": "TinyFish 自身 HTTP 请求超时（timeoutController）未登记为内部截止信号，且 safeCredentialError 把超时错误的 message 重写为通用失败文案并丢弃 cause，使 freeBudget.isIndeterminateOutcome 无法识别超时，导致内部超时不触发五分钟封锁",
+    "category": "组合路径缺失",
+    "mechanism": "requestJSON 与直连 HTTP 超时信号通过 registerInternalDeadline 登记内部截止源 + safeCredentialError 将超时脱敏为 code=WEB_FETCH_TIMEOUT（保留超时语义不泄露地址或密钥）+ 对照测试验证内部超时仍封锁、调用方传入的超时/取消信号按 pin 契约豁免封锁",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "TinyFish 自身内部请求超时在未包装信号路径下仍封锁五分钟，调用方传入的超时信号豁免封锁"
+  },
+  {
+    "id": "miss-2026-shared-cooldown-trust-boundary",
+    "source": "残余风险复核与 AEL 不变量交叉核对",
+    "miss": "上轮口头报告将 sharedCooldowns 对请求开始后新 429 的保留误判为缺陷，核对 AEL credential_cooldown 与 pin 测试后确认这是刻意契约；真实缺口是该契约只有单进程内存测试，缺少跨实例迟到成功与过期恢复双向锁死测试",
+    "category": "时序只测单向与顺序执行",
+    "mechanism": "公开入口双实例共享冷却状态测试（旧成功不清新冷却 + 冷却到期不阻塞恢复）防止未来误改，并在文档中更正定性",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "跨进程共享冷却不会被早于失败开始的迟到成功清除，过期冷却标记也不阻塞恢复后搜索"
+  },
+  {
+    "id": "miss-2026-fragment-unactionable-error",
+    "source": "已授权真实模型探索式 QA（6 个真实插件调用场景）",
+    "miss": "带 #锚点的文档 URL 在直连不可用时回退云端被安全策略拒绝，但报错文案只写 contains user information or a fragment，真实模型无法判断应去掉片段，反复换源重试最多 10 次",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "云策略保留拒绝行为（pin 安全契约不变），单独为 fragment 分支提供明确去除片段指引 + 公开入口文案与非泄漏测试",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "带锚点的 URL 被云端拒绝时给出可操作的去除片段提示，带用户信息或签名参数的 URL 仍严格拒绝"
+  },
+  {
+    "id": "miss-2026-guard-inspect-divergence",
+    "source": "独立复核代理风险 C 审计（短 Retry-After 后账户守卫仍冷却）",
+    "miss": "早期缓存分段版本的 inspect 只看 keyring 的 restingUntil 而忽略 accountGuard 的 5 分钟冷却，导致 Rest 2 秒到期后预测首选为 Key A 而实际用 Key B 回答",
+    "category": "测试与实现同源假设",
+    "mechanism": "inspect 走真实 beforeKey 预检并通过非变更 peek 检查账户守卫冷却 + 短 Retry-After 与长账户冷却分离回归测试",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "短 Retry-After 过后账户守卫冷却仍在时不误把 Key A 的缓存交给由 Key B 执行的请求"
+  },
+  {
+    "id": "miss-2026-late-write-recompute",
+    "source": "独立复核代理风险 B 审计（慢请求期间冷却到期并发交错）",
+    "miss": "早期版本在 load 完成后重新计算首选 Key 作为写键，若慢请求期间 Key A 冷却恰好到期，会把正在由 Key B 执行的回答写入 Key A 的缓存键",
+    "category": "时序只测单向与顺序执行",
+    "mechanism": "写键改用请求级 ALS 追踪器记录的实际回答 Key 指纹 + 假时钟慢请求在途跨冷却到期边界测试",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "慢请求返回前另一 Key 冷却到期恢复时，缓存写键仍归属实际回答该请求的 Key"
+  },
+  {
+    "id": "miss-2026-merge-precommit-base",
+    "source": "合并 origin/main 后首次执行 git commit 被仓库 pre-commit 钩子拦截",
+    "miss": "pre-commit 的 resolveBase 只取 merge-base HEAD origin/main，在合并提交未完成时基准仍为旧 merge-base，导致 git diff --cached <base> 把被合入主干自身的数千行改动误算成本次暂存新增并触发 budget/total-lines 误报",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "resolveBase 优先读取 MERGE_HEAD 作为合并中暂存基准 + 真实双分支合并暂存区预算回归测试",
+    "verifierFile": "tests/pre-commit.e2e.ts",
+    "testTitle": "合并提交暂存检查只按被合入分支计算净增量，不把主干文件误算为本次新增"
+  },
+  {
+    "id": "miss-2026-merge-precommit-side-bypass",
+    "source": "独立复核代理对合并提交钩子基准修复的只读审查",
+    "miss": "合并状态下无条件以 MERGE_HEAD 为基准会在合并非主线分支 side 时把 side 引入的超预算源码从 diff 中抵消，也会漏拦已 git add 但残留冲突标记的文件",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "resolveBase 仅在同步 origin/main 祖先时取 MERGE_HEAD 其余合并取 HEAD + 索引未合并与冲突标记检查 + 双向合并测试",
+    "verifierFile": "tests/pre-commit.e2e.ts",
+    "testTitle": "合并非主线分支时不漏计被合入分支的超预算改动且拦截残留冲突标记"
+  },
+  {
+    "id": "miss-2026-codql-url-substring",
+    "source": "PR 的 CodeQL javascript-typescript 代码扫描告警（Incomplete URL substring sanitization）",
+    "miss": "测试桩 fetch 中用 url.includes('api.tavily.com') 判断目标域名，构造 evil-api.tavily.com 或路径含该串的主机也能命中桩响应，断言子串未锚定 URL 主机名边界",
+    "category": "断言子串或正则过松",
+    "mechanism": "测试桩改用 new URL(url).hostname 严格相等匹配域名，并由 CodeQL PR 代码扫描与全量 E2E 双重守卫",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "云端抓取缓存按实际使用的 Key 分段，Key A 冷却切到 Key B 后不返回 Key A 缓存正文"
+  },
+  {
+    "id": "miss-2026-test-ttl-race",
+    "source": "正式全量 pnpm e2e 高负载并发运行中的缓存测试失败（单进程低负载复跑通过）",
+    "miss": "测试辅助默认 searchCacheTtlMs=1 毫秒，断言第二次查询命中缓存依赖于两次异步请求间隔小于 1ms，低负载侥幸转绿而全量并发高负载时超过 1ms 偶发失败",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "良性缓存命中用例显式配置 searchCacheTtlMs=60000 消除时间竞态，并将断言收紧为第二次零出站请求",
+    "verifierFile": "tests/search-invariant-properties.e2e.ts",
+    "testTitle": "带普通百分号文本与编码敏感赋值的混合查询不会把补抓正文写入公开缓存，自然语言冒号不误伤"
+  },
+  {
+    "id": "miss-2026-pack-toolchain-ci-setup",
+    "source": "PR CI e2e-agent partitions (3) 在 pnpm/setup 安装环境下运行失败",
+    "miss": "打包测试依赖宿主 Corepack 缓存目录与 corepack/dist/pnpm.js 固定入口，CI 改用 pnpm/setup 直接提供原生 pnpm 后没有 Corepack 缓存导致两项用例报错",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "测试自带隔离原生 pnpm 副本（从 PNPM_HOME、PATH 或 Corepack 缓存定位）+ 严格隔离 PATH + mock registry 零请求断言，并用模拟 pnpm/setup 环境本地复验",
+    "verifierFile": "tests/pack-toolchain.e2e.ts",
+    "testTitle": "packs with packageManager pin without requesting registry metadata"
+  }
+]

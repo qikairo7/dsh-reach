@@ -1,7 +1,8 @@
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import { trackOutcome } from '../turn.ts';
 import { failureStatus, retryAfterMilliseconds } from '../errors.ts';
-import { ENTER_KEY_SLOT } from '../keyring.ts';
+import { ENTER_KEY_SLOT, KEY_CREDENTIAL_INSPECT } from '../keyring.ts';
+import type { KeyCredentialInspector } from '../keyring.ts';
 import { ProviderSkipError, providerCapabilityEnabled } from '../providerRunner.ts';
 import type { AttemptContext, AttemptGuard, AttemptPermit, ProviderSkipFailure } from '../providerRunner.ts';
 import type { RoutingFacts } from '../routing.ts';
@@ -12,6 +13,7 @@ export interface ProviderEntry {
   readonly description?: { readonly en: string; readonly zh: string };
   readonly probeUrl?: string;
   readonly [ENTER_KEY_SLOT]?: () => void;
+  readonly [KEY_CREDENTIAL_INSPECT]?: KeyCredentialInspector;
   lastKeySlot?(): number | undefined;
   available(): boolean;
   ready(): Promise<boolean>;
@@ -99,6 +101,7 @@ export function guardProvider(
   fetchGuards: readonly AttemptGuard<WebFetchRequest, WebFetchResult>[],
 ): ProviderEntry {
   const prepareKeySlot = provider[ENTER_KEY_SLOT]?.bind(provider);
+  const inspectKey = provider[KEY_CREDENTIAL_INSPECT]?.bind(provider);
   const search = provider.search?.bind(provider);
   const searchWithDomains = provider.searchWithDomains?.bind(provider);
   const fetch = provider.fetch?.bind(provider);
@@ -108,6 +111,7 @@ export function guardProvider(
     ...(provider.description === undefined ? {} : { description: provider.description }),
     ...(provider.probeUrl === undefined ? {} : { probeUrl: provider.probeUrl }),
     ...(provider.lastKeySlot === undefined ? {} : { lastKeySlot: provider.lastKeySlot.bind(provider) }),
+    ...(inspectKey === undefined ? {} : { [KEY_CREDENTIAL_INSPECT]: inspectKey }),
     available: () => {
       try {
         return provider.available();

@@ -2,6 +2,7 @@ import type { WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import { fastSearchLimit } from '../attemptPolicy.ts';
 import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
 import { searchCacheKey } from '../cacheKey.ts';
+import { trackerCredentials, withCredentialTracker } from '../keyring.ts';
 import { ProviderRunner } from '../providerRunner.ts';
 import { combineDeadlineSignal, internalDeadlineMs, internalDeadlineSignal, isInternalDeadline } from '../deadline.ts';
 import { classifyIntent, customSearchOrder, fastOrder } from '../intent.ts';
@@ -23,6 +24,10 @@ import {
   fastHeadBudgetMs,
   headBudgetedProviders,
   isWeakSearch,
+  currentPreferredCredentials,
+  segmentOfCredentials,
+  cacheCandidateSegments,
+  rememberWrittenSegment,
 } from './routerSupport.ts';
 import type { AutoSearchProviderOptions, RouterSettings, SearchRegistryEntry } from './routerSupport.ts';
 import type { RoutedSearchRequest } from './guards.ts';
@@ -34,6 +39,7 @@ export class AutoSearchProvider {
   declare providers: Record<string, SearchRegistryEntry>;
   declare resolveKey: KeyResolver | undefined;
   declare cache: ResultCache<WebSearchResult>;
+  declare private writtenCredentials: Map<string, Map<string, string>[]>;
   declare runner: ProviderRunner<RoutedSearchRequest, WebSearchResult>;
   declare engine: QualityEngine;
 
@@ -42,6 +48,7 @@ export class AutoSearchProvider {
     this.providers = providers;
     this.resolveKey = resolveKey;
     this.cache = new ResultCache('search', Date.now);
+    this.writtenCredentials = new Map();
     this.runner = new ProviderRunner({ settings, providers: headBudgetedProviders(providers), debug, clock: Date.now });
     this.engine = new QualityEngine({ settings, runner: this.runner, fetcher, clock: Date.now });
   }
@@ -84,10 +91,36 @@ export class AutoSearchProvider {
       !customSearchOrder(request.query, settings) &&
       (intent === 'technical' || (intent === 'general' && officialDomainsForQuery(request.query).length > 0));
     const routed: RoutedSearchRequest = { ...request, routing: preferExa ? { ...facts, preferExa } : facts };
-    const cacheKey = searchCacheKey(settings, request, [...accounts.values()].join('|'));
+    const poolSegment = [...accounts.values()].join('|');
+    const baseKey = searchCacheKey(settings, request, poolSegment);
+    const current = await currentPreferredCredentials(this.providers, settings, Object.keys(this.providers), 'search');
+    const { readCandidates, runFallbackSegment } = cacheCandidateSegments(poolSegment, current, this.writtenCredentials.get(baseKey) ?? []);
     try {
-      return await this.cache.run(cacheKey, settings, requestSignal, () =>
-        this.loadSearch(request, routed, settings, cacheKey, requestSignal, deadline, mode, intent),
+      let runKey = searchCacheKey(settings, request, runFallbackSegment);
+      for (const segment of readCandidates) {
+        const probeKey = searchCacheKey(settings, request, segment);
+        if (this.cache.read(probeKey, settings) !== undefined) {
+          runKey = probeKey;
+          break;
+        }
+      }
+      return await this.cache.run(
+        runKey,
+        settings,
+        requestSignal,
+        () =>
+          withCredentialTracker(async (tracker) => {
+            const value = await this.loadSearch(request, routed, settings, requestSignal, deadline, mode, intent);
+            if (value.sources.length > 0) {
+              const answered = trackerCredentials(tracker);
+              if (answered !== undefined) {
+                this.cache.write(searchCacheKey(settings, request, segmentOfCredentials(answered, poolSegment)), value, settings);
+                rememberWrittenSegment(this.writtenCredentials, baseKey, answered, settings.searchCacheMaxEntries);
+              }
+            }
+            return value;
+          }),
+        undefined,
       );
     } catch (caught) {
       if (caught instanceof CacheWaitInterrupted) {
@@ -176,7 +209,6 @@ export class AutoSearchProvider {
     request: RoutedSearchRequest,
     routed: RoutedSearchRequest,
     settings: RouterSettings,
-    cacheKey: string,
     requestSignal: AbortSignal,
     deadline: AbortSignal,
     mode: RouteMode,
@@ -207,7 +239,6 @@ export class AutoSearchProvider {
       const attempted = new Set<string>();
       result = await this.engine.search(routed, requestSignal, attempted);
       if (result !== undefined && !isWeakSearch(result)) {
-        this.cache.write(cacheKey, result, settings);
         return result;
       }
       const remaining = qualityEngineLimit(settings) - attempted.size;
@@ -264,7 +295,6 @@ export class AutoSearchProvider {
       request.maxResults,
       settings.officialDocsEnabled !== false,
     );
-    if (constrained.sources.length > 0) this.cache.write(cacheKey, constrained, settings);
     return constrained;
   }
 }

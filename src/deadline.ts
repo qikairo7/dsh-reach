@@ -43,6 +43,11 @@ export function combineDeadlineSignal(caller: AbortSignal | undefined, internal:
   return combined;
 }
 
+export function registerInternalDeadline(signal: AbortSignal, source: AbortSignal = signal): AbortSignal {
+  internalDeadlines.set(signal, source);
+  return signal;
+}
+
 export function isInternalDeadline(signal: AbortSignal | undefined): boolean {
   if (signal?.aborted !== true) return false;
   const internal = internalDeadlines.get(signal);

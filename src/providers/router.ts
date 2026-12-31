@@ -22,13 +22,18 @@ import type { KeyResolver } from '../credentials.ts';
 import {
   accessGateError,
   cloudFailureSummary,
-  credentialSegments,
   directFailureSummary,
   fetchCachePolicy,
   fetchResultText,
   isWeakFetch,
   stopsCloudFetchFallback,
+  currentPreferredCredentials,
+  segmentOfCredentials,
+  cacheCandidateSegments,
+  rememberWrittenSegment,
+  credentialSegments,
 } from './routerSupport.ts';
+import { trackerCredentials, withCredentialTracker } from '../keyring.ts';
 import type { AutoFetchProviderOptions, CloudFailure, FetchRegistryEntry, RouterSettings } from './routerSupport.ts';
 
 export { AutoSearchProvider } from './autoSearch.ts';
@@ -39,6 +44,7 @@ export class AutoFetchProvider {
   declare cache: ResultCache<WebFetchResult>;
   declare runner: ProviderRunner<RoutedFetchRequest, WebFetchResult>;
   private fetchCacheEnabled: boolean | undefined;
+  private readonly writtenCredentials = new Map<string, Map<string, string>[]>();
 
   constructor({ settings, providers, resolveKey, debug }: AutoFetchProviderOptions) {
     this.settings = settings;
@@ -113,7 +119,12 @@ export class AutoFetchProvider {
       } catch (error) {
         if (error instanceof ProviderSkipError) {
           attempts = attemptsAfterSkip(attempts, error.failure?.attempted === true);
-          if (stopAfterCloudSkip(error.failure !== undefined, error.failure?.attempted === true)) {
+          const isSafetyBlock =
+            error.failure !== undefined &&
+            (error.failure.code === 'WEB_PRIVATE_URL' ||
+              error.failure.code === 'WEB_BLOCKED_URL' ||
+              error.failure.code === 'WEB_INVALID_URL');
+          if (isSafetyBlock && stopAfterCloudSkip(true, error.failure?.attempted === true)) {
             safetySkip = error;
             break;
           }
@@ -193,9 +204,11 @@ export class AutoFetchProvider {
     if (policy !== 'bypass') this.fetchCacheEnabled = cacheAllowed;
     const cache = cacheAllowed ? this.cache : undefined;
     let cacheKey = '';
+    let poolSegment = '';
     if (cache) {
       const accounts = await credentialSegments(this.providers, this.resolveKey, settings, 'fetch');
-      cacheKey = fetchCacheKey(settings, request, effectiveOrder, [...accounts.values()].join('|'));
+      poolSegment = [...accounts.values()].join('|');
+      cacheKey = fetchCacheKey(settings, request, effectiveOrder, poolSegment);
     }
     const startedAt = Date.now();
     const deadlineMs = fetchDeadlineMs(settings);
@@ -234,11 +247,7 @@ export class AutoFetchProvider {
           const text = result.statusCode === 401 || result.statusCode === 403 ? undefined : fetchResultText(result);
           if (isChallengeOrLoginResult(result, text)) throw accessGateError('HTTP', result);
           const weak = isWeakFetch(result, text);
-          if (!weak) {
-            if (result.statusCode >= 200 && result.statusCode < 300 && !requestSignal.aborted)
-              cache?.write(cacheKey, result, settings, httpExpiry(result));
-            return result;
-          }
+          if (!weak) return result;
           weakResult = result;
         } else {
           const { error } = outcome;
@@ -282,7 +291,6 @@ export class AutoFetchProvider {
         );
         const weak = isWeakFetch(result, fetchResultText(result));
         if (weak && weakResult !== undefined) return weakResult;
-        if (!weak && result.statusCode >= 200 && result.statusCode < 300) cache?.write(cacheKey, result, settings);
         return result;
       } catch (error) {
         if (error instanceof ProviderSkipError && error.failure !== undefined) {
@@ -300,17 +308,41 @@ export class AutoFetchProvider {
     };
     try {
       if (!cache) return await loadFetch();
-      let loaded = false;
-      const result = await cache.run(
-        cacheKey,
-        settings,
-        requestSignal,
-        () => {
-          loaded = true;
-          return loadFetch();
-        },
-        httpExpiry,
+      const current = await currentPreferredCredentials(this.providers, settings, effectiveOrder, 'fetch');
+      const { readCandidates, runFallbackSegment } = cacheCandidateSegments(
+        poolSegment,
+        current,
+        this.writtenCredentials.get(cacheKey) ?? [],
       );
+      let runKey = fetchCacheKey(settings, request, effectiveOrder, runFallbackSegment);
+      for (const candidate of readCandidates) {
+        const probeKey = fetchCacheKey(settings, request, effectiveOrder, candidate);
+        if (cache.read(probeKey, settings) !== undefined) {
+          runKey = probeKey;
+          break;
+        }
+      }
+      let loaded = false;
+      const runFresh = () =>
+        withCredentialTracker(async (tracker) => {
+          loaded = true;
+          const value = await loadFetch();
+          const text = fetchResultText(value);
+          const answered = trackerCredentials(tracker);
+          const usable =
+            !requestSignal.aborted &&
+            value.statusCode >= 200 &&
+            value.statusCode < 300 &&
+            !isWeakFetch(value, text) &&
+            !isChallengeOrLoginResult(value, text);
+          if (usable && answered !== undefined) {
+            const segment = segmentOfCredentials(answered, poolSegment);
+            cache.write(fetchCacheKey(settings, request, effectiveOrder, segment), value, settings, httpExpiry(value));
+            rememberWrittenSegment(this.writtenCredentials, cacheKey, answered, settings.fetchCacheMaxEntries * 4);
+          }
+          return value;
+        });
+      const result = await cache.run(runKey, settings, requestSignal, runFresh, httpExpiry);
       if (!loaded && !requestSignal.aborted) reusePublicDocument(result, request.url, settings.fetchCacheMaxEntries);
       return result;
     } catch (caught) {

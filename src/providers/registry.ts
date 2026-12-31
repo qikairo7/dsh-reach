@@ -2,7 +2,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { PROVIDER_IDS } from '../catalog.ts';
 import { resolveCredentialSlots } from '../credentials.ts';
 import type { KeyResolver } from '../credentials.ts';
-import { PROBE_PAUSED_LOCALLY_MESSAGE } from '../errors.ts';
 import { createAccountGuard } from '../freeBudget.ts';
 import { createMultiKeyProvider } from '../keyring.ts';
 import { quotaIdentityFor } from '../quotaIdentity.ts';
@@ -332,6 +331,7 @@ export function createProviders({
         }
         return current;
       };
+      const pausedMessage = `${id}: temporarily paused for quota or rate-limit cooldown; no new request was sent`;
       const keyed = createMultiKeyProvider({
         providerId: id,
         slots: new AsyncLocalStorage<{ slot: number | undefined }>(),
@@ -346,7 +346,7 @@ export function createProviders({
         beforeKey: createAccountGuard(id, settings, Date.now),
         fallback: async (method, _args, context) => {
           if (context.skipReason === 'paused') {
-            throw Object.assign(new ProviderSkipError(PROBE_PAUSED_LOCALLY_MESSAGE), { code: 'WEB_RATE_LIMITED' });
+            throw new ProviderSkipError(pausedMessage, { attempted: false, code: 'WEB_RATE_LIMITED', message: pausedMessage });
           }
           if (!context.attempted) throw new ProviderSkipError(`${id}: official endpoint required`);
           if (id === 'tinyfish' || id === 'crawl4ai') throw keyedSkip(safeKeyedFailure(id, method, context.lastError));
