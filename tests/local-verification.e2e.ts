@@ -15,6 +15,7 @@ interface Event {
 interface Report {
   changed: boolean;
   dirty: boolean;
+  logDir?: string;
   inputDigest: { started: string; finished: string };
   checks: Array<{ id: string; outcome: string; script: string }>;
 }
@@ -104,8 +105,10 @@ function fixture() {
   git('init', '-q');
   git('add', '.');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture');
+  let logSequence = 0;
   const run = (pairs: string[], env: NodeJS.ProcessEnv = {}, timeout = 30_000) => {
     rmSync(state, { force: true });
+    const logDir = join(stateDirectory, 'verification-logs', String(++logSequence));
     const result = spawnSync(node, [verifier, 'local', ...pairs], {
       cwd: dir,
       encoding: 'utf8',
@@ -119,6 +122,7 @@ function fixture() {
         LOCALAPPDATA: process.env.LOCALAPPDATA,
         APPDATA: process.env.APPDATA,
         npm_execpath: pnpm,
+        DSH_VERIFICATION_LOG_DIR: logDir,
         ...env,
       },
     });
@@ -129,15 +133,52 @@ function fixture() {
           .filter((line) => line !== '')
           .map((line) => JSON.parse(line) as Event)
       : [];
-    const line = result.stdout.split('\n').find((value) => value.startsWith('verification-local-v1 '));
-    return { ...result, events, state, report: line ? (JSON.parse(line.slice('verification-local-v1 '.length)) as Report) : undefined };
+    const reportFile = join(logDir, 'report.txt');
+    const rawReport = existsSync(reportFile)
+      ? readFileSync(reportFile, 'utf8')
+      : (result.stdout.split('\n').find((value) => value.startsWith('verification-local-v1 ')) ?? '');
+    const line = rawReport.startsWith('verification-local-v1 ') ? rawReport.trim() : '';
+    return {
+      ...result,
+      events,
+      state,
+      logDir,
+      report: line ? (JSON.parse(line.slice('verification-local-v1 '.length)) as Report) : undefined,
+    };
   };
   const cleanup = () => {
     rmSync(dir, { recursive: true, force: true });
     rmSync(stateDirectory, { recursive: true, force: true });
   };
-  return { dir, run, git, cleanup, state };
+  return { dir, run, git, cleanup, state, stateDirectory };
 }
+
+test.describe('本地验证输出体积约束', { platforms: ['node'], tags: ['smoke'] }, () => {
+  test('默认屏幕只输出单行摘要，原始输出与报告写入专属日志目录，verbose 模式仍保留完整 JSON', () => {
+    const { run, cleanup } = fixture();
+    try {
+      const failure = run(['standards=check:standards', 'types=check:types']);
+      expect(failure.status).toBe(7);
+      const lines = failure.stdout.trim().split('\n');
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('本地验证失败');
+      expect(lines[0]).toContain('修法');
+      expect(lines[0].length).toBeLessThan(600);
+      const dirValue = failure.report?.logDir ?? '';
+      expect(dirValue).not.toBe('');
+      const logFiles = dirValue ? readFileSync(join(dirValue, 'report.txt'), 'utf8') : '';
+      expect(logFiles).toContain('verification-local-v1 ');
+      expect(existsSync(join(dirValue, '01-check-standards.log')) || existsSync(join(dirValue, '00-check-standards.log'))).toBe(true);
+
+      const verbose = run(['types=check:types'], { DSH_VERIFICATION_VERBOSE: '1' });
+      expect(verbose.status).toBe(0);
+      expect(verbose.stdout).toContain('verification-local-v1 ');
+      expect(verbose.report?.checks.map((item) => item.outcome)).toEqual(['success']);
+    } finally {
+      cleanup();
+    }
+  });
+});
 
 function maxConcurrency(events: Event[]): number {
   const sorted = [...events].sort((left, right) => {
@@ -290,15 +331,16 @@ test.describe('本地验证调度', { platforms: ['node'], tags: ['smoke'] }, ()
   });
 
   test('超时、SIGTERM 与工作树输入漂移产生可复核失败证据', async () => {
-    const { dir, run, git, cleanup, state } = fixture();
+    const { dir, run, git, cleanup, state, stateDirectory } = fixture();
     try {
       const timeout = run(['types=check:types'], { DSH_VERIFICATION_CONFIG: JSON.stringify({ concurrency: 1, timeoutMs: 100 }) });
       expect(timeout.status).toBe(1);
       expect(timeout.report?.checks.map((item) => item.outcome)).toEqual(['failure']);
-      expect(timeout.stderr).toContain('Timed out after 100ms');
+      expect(timeout.stdout).toContain('Timed out after 100ms');
       for (const event of timeout.events.filter((item) => item.event === 'start')) expect(alive(event.pid)).toBe(false);
       if (process.platform !== 'win32') {
         rmSync(state, { force: true });
+        const signalLogDir = join(stateDirectory, 'sigterm-report');
         const child = spawn(node, [verifier, 'local', 'types=check:types', 'models=check:tla'], {
           cwd: dir,
           windowsHide: true,
@@ -311,6 +353,7 @@ test.describe('本地验证调度', { platforms: ['node'], tags: ['smoke'] }, ()
             LOCALAPPDATA: process.env.LOCALAPPDATA,
             APPDATA: process.env.APPDATA,
             npm_execpath: pnpm,
+            DSH_VERIFICATION_LOG_DIR: signalLogDir,
           },
           stdio: ['ignore', 'pipe', 'pipe'],
         });
@@ -326,9 +369,11 @@ test.describe('本地验证调度', { platforms: ['node'], tags: ['smoke'] }, ()
         child.kill('SIGTERM');
         const [code] = await once(child, 'close');
         expect(code).toBe(143);
-        const line = stdout.split('\n').find((value) => value.startsWith('verification-local-v1 '));
-        expect(line).toBeDefined();
-        const report = JSON.parse((line ?? '').slice('verification-local-v1 '.length)) as Report;
+        const reportPath = join(signalLogDir, 'report.txt');
+        const raw = existsSync(reportPath) ? readFileSync(reportPath, 'utf8') : '';
+        const line = raw.startsWith('verification-local-v1 ') ? raw.trim() : '';
+        expect(line, `stdout=${stdout}`).not.toBe('');
+        const report = JSON.parse(line.slice('verification-local-v1 '.length)) as Report;
         expect(report.checks.map((item) => item.outcome)).toEqual(['cancelled', 'cancelled']);
         expect(report.changed).toBe(false);
         expect(stderr).not.toContain('Workspace inputs changed');
@@ -352,7 +397,7 @@ test.describe('本地验证调度', { platforms: ['node'], tags: ['smoke'] }, ()
       expect(drift.status).not.toBe(0);
       expect(drift.report?.changed).toBe(true);
       expect(drift.report?.inputDigest.started).not.toBe(drift.report?.inputDigest.finished);
-      expect(drift.stderr).toContain('Workspace inputs changed during verification');
+      expect(drift.stdout).toContain('Workspace inputs changed');
       expect(git('status', '--porcelain', '--untracked-files=all')).toContain('fixture/during-check.txt');
     } finally {
       cleanup();

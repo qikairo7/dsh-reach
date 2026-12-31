@@ -13,6 +13,7 @@
 
 ### 研发与工程
 
+- `pnpm check` 默认改为屏幕单行摘要、脱敏子进程日志落盘（`DSH_VERIFICATION_VERBOSE=1` 可切回完整输出）；新增按改动目录选测试入口（`pnpm test:plan` 与 `pnpm test:changed`）和修 Bug 反向验证工具（`pnpm prove-fix`）。
 - 新增内循环产品测试分层入口（`pnpm test:product` 与 `pnpm test:infra`）及验证闭环手册、漏检台账，清理纯静态字符串镜像断言并校准 `good` 标签。
 - 修复多 Key 冷却切换时搜索与抓取缓存跨 Key 串用、Key 冷却迟到旧失败覆盖恢复状态、调用方取消或内部超时错误分类失真、配额冷却误用暂停文案与敏感查询缓存绕过等问题；云端拒绝带锚点 URL 时补充明确的去除片段提示。
 - 恢复根 `AGENTS.md` 并增加服务端、客户端和脚本局部规则入口及 `REVIEW.md` 审查边界；审查器只读取基准提交上的 `REVIEW.md`，忽略分支对工作区规则的改写。

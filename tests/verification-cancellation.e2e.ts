@@ -29,6 +29,7 @@ async function runCancellationCase(
   timeoutMs: number,
 ): Promise<{
   code: number | null;
+  stdout: string;
   stderr: string;
   descendant: number;
 }> {
@@ -87,8 +88,9 @@ async function runCancellationCase(
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stderr = '';
+    let stdout = '';
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
     child.stderr?.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
-    child.stdout?.resume();
     const closed = once(child, 'close');
     const marker = join(dir, 'fixture', 'descendant.json');
     const deadline = Date.now() + 15_000;
@@ -100,7 +102,7 @@ async function runCancellationCase(
     const duration = Date.now() - started;
     if (parentExits) expect(duration).toBeLessThan(15_000);
     await expect.poll(() => alive(descendant.pid), { timeout: 5_000 }).toBe(false);
-    return { code: code as number | null, stderr, descendant: descendant.pid };
+    return { code: code as number | null, stdout, stderr, descendant: descendant.pid };
   } finally {
     if (descendantPid !== undefined && process.platform === 'win32')
       spawnSync('taskkill.exe', ['/PID', String(descendantPid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
@@ -123,5 +125,5 @@ test('直接进程退出但后代持有 stdio 时不会永久等待，超时场�
   expect(orphan.code).toBe(0);
   const timed = await runCancellationCase(false, 1_500);
   expect(timed.code).toBe(1);
-  expect(timed.stderr).toContain('Timed out after 1500ms');
+  expect(timed.stdout).toContain('Timed out after 1500ms');
 });
