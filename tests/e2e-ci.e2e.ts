@@ -22,6 +22,7 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
         windowsHide: true,
         env: {
           PATH: process.env.PATH,
+          GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
           SystemRoot: process.env.SystemRoot,
           TEMP: process.env.TEMP,
           TMP: process.env.TMP,
@@ -45,7 +46,7 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
       mkdirSync(join(root, 'tests'));
       writeFileSync(
         join(root, 'e2e.config.ts'),
-        "export default { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'logic', platform: 'node' }], output: '.e2e/run' };",
+        "const engine = (name) => ({ name, version: '1.0.0', platform: 'node', appIdentity: () => name });\nexport default { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'logic', engine: engine('logic') }], output: '.e2e/run' };",
       );
       for (const file of ['first', 'second']) {
         writeFileSync(
@@ -138,7 +139,7 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
         reportId: run.id,
         coverageDigest,
       });
-      expect(verification.id).toBe(run.wrapperId);
+      expect(verification.id).toBe(run.extensions['dsh-reach.wrapper-id']);
       expect(verification.inputDigest).toBe(verification.inputAfter);
       expect(run.usage).toMatchObject({ discoveredResults: 3, modelCachedTokens: 23, estimatedCostUsd: 0.03 });
       expect(run.results.map((row: { file: string }) => row.file).sort()).toEqual([
@@ -186,8 +187,8 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
       const moved = merged.results.find((row: { id: string }) => row.id === artifactRow.id);
       expect(moved.attempts[0].artifacts.at(-1).path).toBe('part-3/screens/sample.png');
     } finally {
-      rmSync(root, { recursive: true, force: true });
-      rmSync(staging, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+      rmSync(staging, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
     }
   });
 });

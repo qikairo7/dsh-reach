@@ -172,8 +172,8 @@ export async function dismissDialogs(screen: Screen, maxChecks = maxRounds, dshV
   throw new ReadinessTimeout(preset, checks, dialogs, quiet);
 }
 
-export async function openDsh(app: { open(path?: string): Promise<void> }, screen: Screen, session: DshSession) {
-  await app.open(session.loginUrl);
+export async function openDsh(screen: Screen, session: DshSession) {
+  await screen.navigate(session.loginUrl);
   await screen
     .getByRole('button', { name: /^(插件|Plugins)$/u })
     .first()
@@ -185,8 +185,8 @@ export async function openDsh(app: { open(path?: string): Promise<void> }, scree
     .waitFor();
 }
 
-export async function openDshSettings(app: { open(path?: string): Promise<void> }, screen: Screen, session: DshSession) {
-  await openDsh(app, screen, session);
+export async function openDshSettings(screen: Screen, session: DshSession) {
+  await openDsh(screen, session);
   await reopenDshSettings(screen);
 }
 
@@ -266,9 +266,9 @@ async function writeEvidence(
   name: string,
   mock: { requests: unknown[] } | undefined,
   screen: { tree(): Promise<string> },
-  browser: { title(): Promise<string>; locator(selector: string): { screenshot(label?: string): Promise<string> } },
+  page: { title(): Promise<string>; locator(selector: string): { screenshot(label?: string): Promise<string> } },
 ) {
-  const screenshotPath = await browser.locator('body').screenshot(name);
+  const screenshotPath = await page.locator('body').screenshot(name);
   let cursor = resolve(dirname(screenshotPath));
   let runRoot = join(outputDir, 'run');
   for (;;) {
@@ -286,18 +286,21 @@ async function writeEvidence(
   const accessibility = redactLocalPaths(await screen.tree());
   const payload =
     mock === undefined
-      ? { title: await browser.title(), screenshot, accessibility }
-      : { requests: mock.requests, title: await browser.title(), screenshot, accessibility };
+      ? { title: await page.title(), screenshot, accessibility }
+      : { requests: mock.requests, title: await page.title(), screenshot, accessibility };
   await writeFile(join(directory, `${name}.json`), JSON.stringify(payload, null, 2), 'utf8');
 }
 
 export async function saveToolEvidence(
   name: string,
   mock: { requests: unknown[] },
-  screen: { tree(): Promise<string> },
-  browser: { title(): Promise<string>; locator(selector: string): { screenshot(label?: string): Promise<string> } },
+  screen: {
+    tree(): Promise<string>;
+    title(): Promise<string>;
+    locator(selector: string): { screenshot(label?: string): Promise<string> };
+  },
 ) {
-  await writeEvidence(name, mock, screen, browser);
+  await writeEvidence(name, mock, screen, screen);
 }
 
 function networkLogPath(): string {
@@ -317,8 +320,11 @@ export async function networkLogSince(offset: number): Promise<string> {
 
 export async function saveSettingsEvidence(
   name: string,
-  screen: { tree(): Promise<string> },
-  browser: { title(): Promise<string>; locator(selector: string): { screenshot(label?: string): Promise<string> } },
+  screen: {
+    tree(): Promise<string>;
+    title(): Promise<string>;
+    locator(selector: string): { screenshot(label?: string): Promise<string> };
+  },
 ) {
-  await writeEvidence(name, undefined, screen, browser);
+  await writeEvidence(name, undefined, screen, screen);
 }

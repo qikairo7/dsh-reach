@@ -79,10 +79,10 @@ function toggleControls(input: { isPtc: boolean; show: boolean; pattern: string 
 }
 
 dshTest.describe('会话就绪检查', () => {
-  dshTest('隐藏预设控件会中止等待，重新显示后可以继续', { tags: ['good'] }, async ({ app, browser, dsh, screen }) => {
+  dshTest('隐藏预设控件会中止等待，重新显示后可以继续', { tags: ['good'] }, async ({ dsh, screen }) => {
     const preset = agentPreset(dsh.dshVersion);
     const isPtc = preset === 'ptc';
-    await openDsh(app, screen, dsh);
+    await openDsh(screen, dsh);
     const composer = composerInput(screen);
     await expect(composer.first()).toBeVisible();
     const target = readinessControl(screen, preset).first();
@@ -90,7 +90,7 @@ dshTest.describe('会话就绪检查', () => {
     const pattern = readinessPattern(preset).source;
     const failures: unknown[] = [];
     try {
-      const matched = await browser.evaluate(toggleControls, { isPtc, show: false, pattern });
+      const matched = await screen.evaluate(toggleControls, { isPtc, show: false, pattern });
       expect(matched).toBeGreaterThanOrEqual(1);
       await expect(target).toBeHidden();
       await expect(screen.getByRole('button', { name: /^(插件|Plugins)$/u }).first()).toBeVisible();
@@ -107,7 +107,7 @@ dshTest.describe('会话就绪检查', () => {
       failures.push(error);
     }
     try {
-      expect(await browser.evaluate(toggleControls, { isPtc, show: true, pattern })).toBeGreaterThanOrEqual(1);
+      expect(await screen.evaluate(toggleControls, { isPtc, show: true, pattern })).toBeGreaterThanOrEqual(1);
     } catch (error) {
       failures.push(error);
     }

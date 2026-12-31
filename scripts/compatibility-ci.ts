@@ -47,7 +47,7 @@ function counts(summary: Record<string, unknown>, preset: keyof typeof presets) 
 
 function readReport(dir: string, preset: keyof typeof presets) {
   const { run } = JSON.parse(readFileSync(join(dir, '.e2e/run/report.json'), 'utf8'));
-  if (run.status !== 'passed' || run.exitCode !== 0 || run.vcs.commit !== identity().head || run.errors.length !== 0)
+  if (run.status !== 'passed' || run.exitCode !== 0 || run.git?.commit !== identity().head || run.errors.length !== 0)
     throw new Error('Unexpected compatibility report');
   const summary = counts(run.summary, preset);
   const files = new Set<string>();

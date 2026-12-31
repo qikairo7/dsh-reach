@@ -43,8 +43,8 @@ function shardCommitState(dirs: string[]): string {
     .map((dir) => {
       const name = dir.split(/[\\/]/u).at(-1) ?? dir;
       try {
-        const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8')) as { run?: { vcs?: { commit?: unknown } } };
-        return name + '=' + String(report.run?.vcs?.commit ?? 'unknown');
+        const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8')) as { run?: { git?: { commit?: unknown } } };
+        return name + '=' + String(report.run?.git?.commit ?? 'unknown');
       } catch {
         return name + '=unreadable';
       }

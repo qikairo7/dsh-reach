@@ -123,7 +123,7 @@ test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 
       );
       writeFileSync(
         join(cwd, 'e2e.config.ts'),
-        "import { defineConfig } from 'e2e';\nexport default defineConfig({ tests: 'tests/**/*.e2e.ts', targets: [{ name: 'logic', platform: 'node' }], reporters: ['json'], output: '.e2e/run' });\n",
+        "import { defineConfig } from 'e2e';\nexport default defineConfig({ tests: 'tests/**/*.e2e.ts', targets: [{ name: 'logic', engine: { name: 'logic', version: '1.0.0', platform: 'node', appIdentity: () => 'logic' } }], reporters: ['json'], output: '.e2e/run' });\n",
       );
       writeFileSync(join(cwd, 'package.json'), JSON.stringify({ name: 'loop-line-fixture', type: 'module' }));
       symlinkSync(

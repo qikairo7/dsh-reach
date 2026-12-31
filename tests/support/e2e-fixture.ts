@@ -98,6 +98,9 @@ export function cleanEnvironment(env: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv
     'TERM',
     'NO_COLOR',
     'FORCE_COLOR',
+    'CI',
+    'GITHUB_ACTIONS',
+    'DSH_LOCAL_E2E',
   ]);
   const base = Object.fromEntries(
     Object.entries(process.env).filter(([key, value]) => value !== undefined && allowed.has(key.toUpperCase())),
@@ -265,7 +268,7 @@ export function makeFixture(): { root: string; reportRoot: string; revision: str
     join(root, 'e2e.config.ts'),
     "import { defineConfig } from 'e2e';\nexport default defineConfig({\n" +
       "  tests: 'tests/**/*.e2e.ts',\n" +
-      "  targets: [{ name: 'logic', platform: 'node' }],\n" +
+      "  targets: [{ name: 'logic', engine: { name: 'logic', version: '1.0.0', platform: 'node', appIdentity: () => 'logic' } }],\n" +
       "  cache: { dir: '.e2e/cache', mode: 'read-only', strict: true },\n" +
       "  reporters: ['json'], retries: 0, timeout: 30000, cleanupTimeout: 10000,\n" +
       "  output: '.e2e/run', workers: 1,\n});\n",

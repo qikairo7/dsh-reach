@@ -182,7 +182,7 @@ async function requiresCoverage(layout: Plan) {
 function validateReport(path: string, tests: Selection[], head: string) {
   const document = JSON.parse(readFileSync(path, 'utf8'));
   const run = document.run;
-  if (run.vcs?.commit !== head || run.status !== 'passed' || run.exitCode !== 0 || run.errors.length !== 0)
+  if (run.git?.commit !== head || run.status !== 'passed' || run.exitCode !== 0 || run.errors.length !== 0)
     throw new Error('Missing or unsuccessful E2E report for the requested revision');
   if (run.summary.discovered !== run.results.length || run.usage.discoveredResults !== run.results.length)
     throw new Error('Inconsistent E2E discovery counts');
@@ -338,7 +338,10 @@ async function merge(layout: Plan) {
     reportId: mergedReport.run.id,
     coverageDigest,
   };
-  mergedReport.run.wrapperId = verification.id;
+  mergedReport.run.extensions = {
+    ...((mergedReport.run.extensions as Record<string, unknown> | undefined) ?? {}),
+    'dsh-reach.wrapper-id': verification.id,
+  };
   writeFileSync(join(runDir, 'report.json'), JSON.stringify(mergedReport, null, 2), 'utf8');
   writeFileSync(join(runDir, 'verification.json'), JSON.stringify(verification, null, 2) + '\n', 'utf8');
 }

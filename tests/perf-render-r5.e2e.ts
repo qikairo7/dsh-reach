@@ -2,14 +2,14 @@ import { expect } from 'e2e';
 import { dshTest, openDshSettings, selectService } from './support/dsh.ts';
 
 dshTest.describe('设置页真实渲染性能', () => {
-  dshTest('探测按钮同帧重复点击只发送一个请求并保持结果可见', { tags: ['smoke', 'good'] }, async ({ app, browser, dsh, screen }) => {
-    await openDshSettings(app, screen, dsh);
+  dshTest('探测按钮同帧重复点击只发送一个请求并保持结果可见', { tags: ['smoke', 'good'] }, async ({ dsh, screen }) => {
+    await openDshSettings(screen, dsh);
     await selectService(screen, 'Keenable');
 
-    const probe = browser.locator('[data-probe="keenable:search"]');
+    const probe = screen.locator('[data-probe="keenable:search"]');
     await expect(probe).toBeVisible();
     await expect(probe.getByRole('button')).toBeEnabled();
-    const measurements = await browser.evaluate(async () => {
+    const measurements = await screen.evaluate(async () => {
       type ProbeWindow = {
         fetch: typeof fetch;
         __probeCalls: number;

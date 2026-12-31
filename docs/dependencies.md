@@ -31,9 +31,9 @@ DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围�
 - [`@ai-sdk/openai-compatible`](https://www.npmjs.com/package/@ai-sdk/openai-compatible) `3.0.112`（Apache-2.0）。连接兼容 OpenAI 接口的评测服务。
 - [`@ai-sdk/typesafe-ai`](https://www.npmjs.com/package/@ai-sdk/typesafe-ai) `3.0.59`（Apache-2.0）。连接 Jev 模型，供审查脚本调用。
 - [`@dshq/cli`](https://www.npmjs.com/package/@dshq/cli) `2.1.3`（MIT）。检查插件包的质量评分，验证未知服务能否被识别并拒绝。
-- [`@e2e-dev/core`](https://www.npmjs.com/package/@e2e-dev/core) `0.26.1`（Apache-2.0）。满足 Web 测试适配器对测试核心的 peer 依赖。
-- [`@e2e-dev/html-reporter`](https://www.npmjs.com/package/@e2e-dev/html-reporter) `0.0.4`（Apache-2.0）。输出可在浏览器中查看的测试报告。
-- [`@e2e-dev/web`](https://www.npmjs.com/package/@e2e-dev/web) `0.17.2`（Apache-2.0）。在隔离的宿主网页中执行交互测试。
+- [`@e2e-dev/core`](https://www.npmjs.com/package/@e2e-dev/core) `0.27.0-beta.2`（Apache-2.0）。满足 Web 测试适配器对测试核心的 peer 依赖。
+- [`@e2e-dev/html-reporter`](https://www.npmjs.com/package/@e2e-dev/html-reporter) `0.0.5-beta.2`（Apache-2.0）。输出可在浏览器中查看的测试报告。
+- [`@e2e-dev/web`](https://www.npmjs.com/package/@e2e-dev/web) `0.18.0-beta.2`（Apache-2.0）。在隔离的宿主网页中执行交互测试。
 - [`@jridgewell/trace-mapping`](https://www.npmjs.com/package/@jridgewell/trace-mapping) `0.3.31`（MIT）。通过源码映射把覆盖率记录定位到 TypeScript 源文件。
 - [`@types/node`](https://www.npmjs.com/package/@types/node) `26.6.12`（MIT）。为 Node.js 内置接口提供类型声明。
 - [`@types/react`](https://www.npmjs.com/package/@types/react) `19.2.14`（MIT）。为设置页的 React 组件调用提供类型声明，运行时不加载。
@@ -41,7 +41,7 @@ DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围�
 - [`@ui-sdk/core`](https://www.npmjs.com/package/@ui-sdk/core) `0.1.0-beta.26`（Apache-2.0）。提供开关、复选框、分段选择与输入的行为原语，随设置页打包。
 - [`ai`](https://www.npmjs.com/package/ai) `7.1.22`（Apache-2.0）。在模型评测与审查脚本中调用模型。插件运行时不依赖它选源。
 - [`conventional-commits-parser`](https://www.npmjs.com/package/conventional-commits-parser) `7.1.6`（MIT）。解析提交记录，为发布计划提取变更类型。
-- [`e2e`](https://www.npmjs.com/package/e2e) `0.26.1`（Apache-2.0）。运行行为测试并汇总结果。
+- [`e2e`](https://www.npmjs.com/package/e2e) `0.27.0-beta.2`（Apache-2.0）。运行行为测试并汇总结果。
 - [`fast-check`](https://www.npmjs.com/package/fast-check) `5.0.1`（MIT）。生成多组输入，检查安全边界等行为在不同输入下是否成立。
 - [`knip`](https://www.npmjs.com/package/knip) `6.59.0`（ISC）。检查运行入口未引用的文件、导出与依赖。
 - [`marked`](https://www.npmjs.com/package/marked) `18.4.5`（MIT）。解析 Markdown，供文档预览和链接检查使用。
