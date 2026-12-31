@@ -97,8 +97,10 @@ test.describe('CI 失败证据保全与并发替代', { platforms: ['node'] }, (
 
   test('E2E 汇总在分组失败时仍输出失败详情并明确要求整组重跑', () => {
     const workflow = readFileSync(join(ROOT, '.github/workflows/e2e-agent.yml'), 'utf8');
+    expect(workflow).toContain('name: Download partition evidence from this attempt\n        if: ${{ always() && !cancelled() }}');
     expect(workflow).toContain('id: summary\n        if: ${{ always() && !cancelled() }}');
     expect(workflow).toContain('## 分片失败详情');
+    expect(workflow).toContain('未发现任何分片证据');
     expect(workflow).toContain('Re-run all jobs');
     expect(workflow).toContain("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}");
   });

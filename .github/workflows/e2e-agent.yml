@@ -239,7 +239,7 @@ jobs:
           case "$SCOPE" in full|logic|incremental) ;; *) exit 1 ;; esac
           echo "reason=$SCOPE" >> "$GITHUB_OUTPUT"
       - name: Download partition evidence from this attempt
-        if: ${{ !cancelled() }}
+        if: ${{ always() && !cancelled() }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: part-${{ github.run_id }}-${{ github.run_attempt }}-*
@@ -282,9 +282,10 @@ jobs:
             const fs = require("node:fs");
             const path = require("node:path");
             const root = ".e2e/incoming";
-            if (!fs.existsSync(root)) process.exit(0);
             const lines = ["## 分片失败详情", ""];
-            for (const name of fs.readdirSync(root).sort()) {
+            const names = fs.existsSync(root) ? fs.readdirSync(root).sort() : [];
+            if (names.length === 0) lines.push("- 未发现任何分片证据（准备或启动阶段失败）");
+            for (const name of names) {
               const reportPath = path.join(root, name, "run", "report.json");
               if (!fs.existsSync(reportPath)) {
                 lines.push("- " + name + "：未生成可读取的测试报告（准备或启动阶段失败）");
