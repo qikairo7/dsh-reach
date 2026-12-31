@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -62,39 +62,34 @@ function writeFixtureWorkspace(directory: string): void {
   writeFileSync(join(directory, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
 }
 
-function nativePnpmBinary(): string | undefined {
-  const base =
-    process.env.COREPACK_HOME !== undefined
-      ? join(process.env.COREPACK_HOME, 'v1', 'pnpm')
-      : process.env.LOCALAPPDATA !== undefined
-        ? join(process.env.LOCALAPPDATA, 'node', 'corepack', 'v1', 'pnpm')
-        : undefined;
-  if (base === undefined || !existsSync(base)) return undefined;
-  const versions = readdirSync(base).sort((left, right) => right.localeCompare(left, undefined, { numeric: true }));
-  for (const version of versions) {
-    const candidate = join(base, version, process.platform === 'win32' ? 'pnpm-native.exe' : 'pnpm');
-    if (existsSync(candidate)) return candidate;
+function installedPnpmEntry(): string {
+  for (const candidate of [process.env.npm_execpath, process.env.PNPM_BIN]) {
+    if (candidate !== undefined && candidate.trim() !== '' && existsSync(candidate)) return candidate;
   }
-  return undefined;
+  throw new Error('当前环境未提供可执行的 pnpm 入口（npm_execpath / PNPM_BIN）');
 }
 
 test.describe('打包工具链解析与隔离', { platforms: ['node'], tags: ['smoke', 'standards'] }, () => {
   test('resolves Corepack pnpm.cmd and bin/pnpm.mjs layout without PNPM_BIN and packs offline', async () => {
-    const nativeBin = nativePnpmBinary();
-    if (nativeBin === undefined) throw new Error('本机缺少 pnpm 原生二进制，无法验证 Corepack 解析');
+    const pnpmEntry = installedPnpmEntry();
     const scratch = mkdtempSync(join(tmpdir(), 'dsh-pack-layout-'));
     try {
       const home = join(scratch, 'home');
       const shimDir = join(scratch, 'corepack');
       mkdirSync(join(home, 'tmp'), { recursive: true });
       mkdirSync(join(shimDir, 'bin'), { recursive: true });
-      writeFileSync(join(shimDir, 'pnpm.cmd'), '@echo off\r\nnode "%~dp0bin\\pnpm.mjs" %*\r\n');
+      writeFileSync(join(shimDir, 'pnpm.cmd'), `@echo off\r\n"${process.execPath}" "%~dp0bin\\pnpm.mjs" %*\r\n`);
+      writeFileSync(join(shimDir, 'pnpm'), `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/bin/pnpm.mjs" "$@"\n`, {
+        mode: 0o755,
+      });
       writeFileSync(
         join(shimDir, 'bin', 'pnpm.mjs'),
         [
           "import { spawnSync } from 'node:child_process';",
-          `const target = ${JSON.stringify(nativeBin)};`,
-          "const result = spawnSync(target, process.argv.slice(2), { stdio: 'inherit', env: process.env });",
+          `const target = ${JSON.stringify(pnpmEntry)};`,
+          'const script = /\\.(?:[cm]?js)$/u.test(target);',
+          'const args = process.argv.slice(2);',
+          "const result = spawnSync(script ? process.execPath : target, script ? [target, ...args] : args, { stdio: 'inherit', env: process.env });",
           'process.exit(result.status ?? 1);',
         ].join('\n'),
       );
