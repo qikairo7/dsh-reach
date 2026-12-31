@@ -13,6 +13,8 @@
 
 ### 研发与工程
 
+- 云端 OCR 报告核验在放行已删除文件排除时增加 Git 对象存在性核实（`git ls-tree`），拒绝把存活文件伪装成 `deleted` 跳过审查，并补齐漏检台账。
+
 - 全量 E2E 收拢至发版前在 GitHub Actions 远端执行：日常 PR 与主线推送只跑远端增量测试，发版前自动核验目标提交与当前主线的全量 `Full E2E verified` 结果，缺失时自动触发远端全量；`eval-llm.yml` 在 `main` 上工具相关文件变更或每日定时自动运行。
 - 本地提交钩子改为默认不安装，`pnpm install` 不再修改 `core.hooksPath` 或执行提交前检查；审查卡片工作流不再因触发提交过期报错退出，保留产物归档；云端 OCR 按官方契约接受文件删除排除并避免取消态连锁误报。
 - `pnpm check` 默认改为屏幕单行摘要、脱敏子进程日志落盘（`DSH_VERIFICATION_VERBOSE=1` 可切回完整输出）；新增按改动目录选测试入口（`pnpm test:plan` 与 `pnpm test:changed`）和修 Bug 反向验证工具（`pnpm prove-fix`）。
