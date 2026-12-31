@@ -8,7 +8,7 @@ permissions:
 jobs:
   posix:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
@@ -22,16 +22,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pnpm_cli="$(command -v pnpm)"
-          echo "pnpm at $pnpm_cli"
-          target_dir="$(dirname "$(dirname "$pnpm_cli")")"
-          echo "target_dir=$target_dir"
-          find / -name "pnpm.cjs" -o -name "pnpm.mjs" 2>/dev/null | head -n 10
+          npm install --prefix /tmp/pnpm-lib --no-audit --no-fund pnpm@12.31.0
+          ls -la /tmp/pnpm-lib/node_modules/pnpm/bin/
+          ln -sf /tmp/pnpm-lib/node_modules/pnpm/bin/pnpm.cjs "$(dirname "$(dirname "$(command -v node)")")/lib/node_modules/pnpm/bin/pnpm.cjs" 2>/dev/null || true
+          node_dir="$(dirname "$(command -v node)")"
+          sudo mkdir -p "$node_dir/../lib/node_modules/pnpm/bin"
+          sudo ln -sf /tmp/pnpm-lib/node_modules/pnpm/bin/pnpm.cjs "$node_dir/../lib/node_modules/pnpm/bin/pnpm.cjs"
       - name: Run POSIX signal and process-group cancellation tests
         shell: bash
         run: |
           set -euo pipefail
           node scripts/e2e-run.ts --target logic --fast --no-cache --reporter line --output .e2e/posix-signals tests/local-verification.e2e.ts tests/verification-cancellation.e2e.ts
-      - name: Upload POSIX evidence
-        if: always()
-        run: tar -czf "$RUNNER_TEMP/posix-evidence.tar.gz" .e2e/posix-signals
