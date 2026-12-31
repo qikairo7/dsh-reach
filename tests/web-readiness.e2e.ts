@@ -79,7 +79,7 @@ function toggleControls(input: { isPtc: boolean; show: boolean; pattern: string 
 }
 
 dshTest.describe('会话就绪检查', () => {
-  dshTest('隐藏预设控件会中止等待，重新显示后可以继续', async ({ app, browser, dsh, screen }) => {
+  dshTest('隐藏预设控件会中止等待，重新显示后可以继续', { tags: ['good'] }, async ({ app, browser, dsh, screen }) => {
     const preset = agentPreset();
     const isPtc = preset === 'ptc';
     await openDsh(app, screen, dsh);

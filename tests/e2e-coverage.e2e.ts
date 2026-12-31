@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test } from 'e2e';
 import { makeFixture, readVerification, runWrapper, writeProbeTest } from './support/e2e-fixture.ts';
 
-test('覆盖率门槛运行时没有采集样本则失败，不生成可放行证据', () => {
+test('覆盖率门槛运行时没有采集样本则失败，不生成可放行证据', { platforms: ['node'] }, () => {
   const fixture = makeFixture();
   try {
     writeProbeTest(fixture.root, 'zero-coverage', 'expect(true).toBe(true);');

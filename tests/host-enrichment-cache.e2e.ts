@@ -454,7 +454,7 @@ test.describe('公开入口的增强抓取缓存', { platforms: ['node'], tags: 
     await runEnrichment400KeepsCandidateSummary();
   });
 
-  test('增强读取跳转到其他版本时保留候选摘要，正常页面仍可增强', async () => {
+  test('增强读取跳转到其他版本时保留候选摘要', async () => {
     await runRedirectKeepsCandidateSummary();
   });
 

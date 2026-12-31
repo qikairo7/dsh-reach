@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, test } from 'e2e';
 
 test.describe('文档阅读版', { platforms: ['node'], tags: ['docs', 'smoke'] }, () => {
-  test('浏览器标题只使用首个一级标题的文本，保留特殊字符并转义标签', () => {
+  test('浏览器标题只使用首个一级标题的文本，保留特殊字符并转义标签', { tags: ['good'] }, () => {
     const scratch = join(import.meta.dirname, '../tmp');
     mkdirSync(scratch, { recursive: true });
     const cwd = mkdtempSync(join(scratch, 'reach-title-'));

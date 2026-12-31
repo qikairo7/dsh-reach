@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import { parseEnv } from 'node:util';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { experimental_decide } from 'ai';
@@ -6,6 +7,10 @@ import { ci, decisionModel, hasDecisionSource, jevModel, jevPreview } from './co
 import { htmlReporter } from '@e2e-dev/html-reporter';
 import { web } from '@e2e-dev/web';
 import type { E2EConfig, TestFilter } from 'e2e';
+import { isolateLogicWorker } from './tests/support/logic-network.ts';
+
+const networkLog = process.env.DSH_E2E_NETWORK_LOG;
+if (process.send && networkLog && basename(networkLog) === 'network-logic.jsonl') isolateLogicWorker(networkLog);
 
 const localFile = new URL('./.env.e2e.local', import.meta.url);
 const local: NodeJS.ProcessEnv =

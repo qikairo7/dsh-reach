@@ -135,8 +135,8 @@ test.describe('额度读数与业务请求', { platforms: ['node'], tags: ['smok
   });
 
   test('知乎额度按凭据隔离，北京时间跨日后恢复请求', async () => {
-    const midnight = Date.UTC(2042, 0, 3, 16);
     await withNetwork(async (state) => {
+      const midnight = state.beijingMidnight;
       state.now = midnight - 1;
       state.remaining = 0;
       const host = await register(state, () => 'fixture-dispatch-yesterday', { searchProvider: 'zhihu' });

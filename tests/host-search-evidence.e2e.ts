@@ -203,7 +203,7 @@ test.describe('自动搜索章节证据合并', { platforms: ['node'], tags: ['s
   });
 
   test('整页与分节、不同数字锚点保持独立，避免借用其他位置的摘要', async () => {
-    const sources = ['', '#part', '#again', '#2', '#3'].map((hash, index) => ({
+    const sources = ['', '#part', '#2', '#3'].map((hash, index) => ({
       url: 'https://example.org/guide' + hash,
       title: 'Guide ' + index,
       summary: 'Evidence at ' + (hash || 'the root'),

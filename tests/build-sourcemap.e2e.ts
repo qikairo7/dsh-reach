@@ -25,7 +25,7 @@ function sourceLabel(artifact: string, source: string): string {
   return relative(root, sourcePath(artifact, source)).replaceAll('\\', '/');
 }
 
-test('dist 构建产物通过 sourcemap 反向定位到当前源码', { platforms: ['node'], tags: ['standards', 'smoke'] }, () => {
+test('dist 构建产物通过 sourcemap 反向定位到当前源码', { platforms: ['node'], tags: ['standards', 'smoke', 'good'] }, () => {
   const artifacts = readdirSync(dist, { recursive: true, encoding: 'utf8' })
     .filter((file) => file.endsWith('.js'))
     .sort();
@@ -56,9 +56,11 @@ test('dist 构建产物通过 sourcemap 反向定位到当前源码', { platform
       assert.ok(Array.isArray(map.sourcesContent), `${label} Node sourcemap 应内嵌源码`);
       assert.equal(map.sourcesContent.length, map.sources.length, `${label} Node sourcemap 源码数量`);
     }
+    assert.ok(
+      map.sources.every((source) => typeof source === 'string'),
+      `${label} sourcemap 源码路径`,
+    );
     for (const [index, source] of map.sources.entries()) {
-      assert.equal(typeof source, 'string', `${label} sourcemap 源码路径`);
-      if (typeof source !== 'string') continue;
       const absoluteSource = sourcePath(artifactPath, source);
       const relativeSource = sourceLabel(artifactPath, source);
       assert.ok(existsSync(absoluteSource), `${label} 的源码不存在：${relativeSource}`);
@@ -84,7 +86,7 @@ test('dist 构建产物通过 sourcemap 反向定位到当前源码', { platform
     }
     assert.ok(anchoredSources.size > 0, `${label} 没有可用的源码锚点`);
     for (const source of map.sources) {
-      assert.ok(typeof source === 'string' && anchoredSources.has(source), `${label} 的源码没有可执行锚点：${source}`);
+      assert.ok(anchoredSources.has(source), `${label} 的源码没有可执行锚点：${source}`);
     }
   }
 });

@@ -79,7 +79,6 @@ test.describe('审查输入预算', { platforms: ['node'], tags: ['smoke', 'gree
           }
           expect(entry.references).toContain("target('retained-call')");
           expect(entry.references).toContain("import { target } from './target.ts';");
-          expect(entry.references).toContain("import { target } from './target.ts';");
         }
         expect(JSON.stringify(packet).length).toBeLessThan(MAX_REVIEW_INPUT);
       } finally {

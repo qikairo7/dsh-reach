@@ -398,15 +398,15 @@ test.describe('Provider 公开接口与 Key 出网边界', { platforms: ['node']
     });
   });
 
-  test('TinyFish、Crawl4AI 和 Zhihu 的非官方 host 拒绝 web_search 与 web_fetch 且不出网', async () => {
+  test('TinyFish、Crawl4AI 和 Zhihu 的非官方 host 拒绝 web_search 与 web_fetch 且不出网', { tags: ['good'] }, async () => {
     await runNonOfficialProviderBoundaries();
   });
 
-  test('Firecrawl 非官方 host 拒绝出网且不接收 API Key，空提取返回可见失败', async () => {
+  test('Firecrawl 非官方 host 拒绝出网且不接收 API Key，空提取返回可见失败', { tags: ['good'] }, async () => {
     await runFirecrawlHostBoundary();
   });
 
-  test('AnySearch sends a Bearer Key only to the official API origin', async () => {
+  test('AnySearch sends a Bearer Key only to the official API origin', { tags: ['good'] }, async () => {
     await runAnySearchOriginBoundary();
   });
 });

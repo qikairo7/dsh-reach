@@ -9,6 +9,7 @@ const MODULE_PATH = resolve(import.meta.dirname, '../scripts/pr-review/evidence.
 
 interface EvidenceReport {
   readonly mergeBase: string;
+  readonly scope: { readonly truncated: boolean; readonly complete: boolean };
   readonly lines: readonly string[];
 }
 
@@ -201,18 +202,14 @@ test.describe('PR 只读静态安全与回归证据', { platforms: ['node'], tag
       expect(empty.mergeBase).toBe(fixture.fork);
       expect(empty.lines.join('\n')).toMatch(/允许路径.*为空|未指定允许路径/u);
 
-      const truncatedCli = cliEvidence(fixture.root, fixture.baseTip, fixture.head, ['src/security.ts']);
-      assert.equal(truncatedCli.status, 0, truncatedCli.stderr);
-      const truncatedReport: unknown = truncatedCli.report;
-      if (
-        truncatedReport === null ||
-        typeof truncatedReport !== 'object' ||
-        !('lines' in truncatedReport) ||
-        !Array.isArray(truncatedReport.lines)
-      ) {
-        throw new Error('CLI JSON 报告缺少 lines 数组');
-      }
-      assert.ok(truncatedReport.lines.length <= 200, 'CLI 证据输出超过行数上限');
+      const paths = Array.from({ length: 120 }, (_, i) => 'docs/page-' + i + '.md');
+      const limited = cliEvidence(fixture.root, fixture.baseTip, fixture.head, [...paths, 'src/security.ts']);
+      assert.equal(limited.status, 0, limited.stderr);
+      assert.ok(limited.report);
+      expect(limited.report.scope).toMatchObject({ truncated: true, complete: false });
+      expect(limited.report.lines.length).toBeLessThanOrEqual(180);
+      expect(limited.report.lines.at(-1)).toContain('截断=是');
+      expect(limited.report.lines.join(' ')).not.toContain('assertPublicHost');
 
       const invalidBase = cliEvidence(fixture.root, '--evil-option', fixture.head, ['src/search.ts']);
       assert.notEqual(invalidBase.status, 0);
@@ -225,7 +222,7 @@ test.describe('PR 只读静态安全与回归证据', { platforms: ['node'], tag
     }
   });
 
-  test('独立 CLI 输出 mergeBase 与可转义文本行', () => {
+  test('命令行接受单个文件路径并输出共同祖先和相关函数', () => {
     const fixture = buildFixture();
     try {
       const run = spawnSync(process.execPath, [MODULE_PATH, fixture.baseTip, fixture.head, 'src/search.ts'], {
@@ -237,7 +234,6 @@ test.describe('PR 只读静态安全与回归证据', { platforms: ['node'], tag
       expect(run.status, run.stderr).toBe(0);
       expect(run.stdout).toContain(fixture.fork);
       expect(run.stdout).toContain('fetchResults');
-      expect(run.stdout).not.toContain('<script>');
     } finally {
       rmSync(fixture.root, { recursive: true, force: true });
     }

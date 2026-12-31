@@ -66,7 +66,7 @@ test.describe('官方文档补搜与质量排序', { platforms: ['node'], tags: 
 });
 
 test.describe('抓取正文与来源核验', { platforms: ['node'], tags: ['smoke'] }, () => {
-  test('Exa 返回原地址或仅补尾斜杠时保留完整正文句子，清除独立导航标签', async () => {
+  test('Exa 返回原地址或仅补尾斜杠时保留完整正文句子，清除独立导航标签', { tags: ['good'] }, async () => {
     const sentences = [
       'sign in with Google using your email',
       'sign up for our newsletter today',
@@ -86,7 +86,7 @@ test.describe('抓取正文与来源核验', { platforms: ['node'], tags: ['smok
     }
   });
 
-  test('Exa 返回不同主机或路径时拒绝正文，错误信息不包含返回地址或正文', async () => {
+  test('Exa 返回不同主机或路径时拒绝正文，错误信息不包含返回地址或正文', { tags: ['good'] }, async () => {
     const text = 'Body text from Exa content endpoint.';
     for (const url of ['https://evil.example/phishing', 'https://other.example/articles/deep-dive', 'https://example.com/other-page']) {
       const { result, requests } = await withResponses({ [exaContentsUrl]: { results: [{ url, text }] } }, () =>
@@ -99,7 +99,7 @@ test.describe('抓取正文与来源核验', { platforms: ['node'], tags: ['smok
     }
   });
 
-  test('属性中的标签文本不吞掉正文，实际脚本、样式、模板和备用提示不混入文章', async () => {
+  test('属性中的标签文本不吞掉正文，实际脚本、样式、模板和备用提示不混入文章', { tags: ['good'] }, async () => {
     for (const html of [
       '<div data-x="<script>">safe</div>',
       '<div data-x="<style>">safe</style></div>',
@@ -140,7 +140,6 @@ test.describe('多来源搜索结果与摘要合并', { platforms: ['node'], tag
     expect(filtered.requests.map((request) => request.url)).toEqual([anySearchUrl]);
     expect(filtered.requests[0]?.body).toMatchObject({ query: 'handbook' });
     expect(filtered.output.sources.map((source) => source.url)).toEqual([www, subdomain]);
-    expect(filtered.output.sources).toHaveLength(2);
     const unrestricted = await searchThroughHost(config, responses, 'handbook');
     expect(unrestricted.requests.map((request) => request.url)).toEqual([anySearchUrl]);
     expect(unrestricted.output.sources.map((source) => source.url)).toEqual([outside, www, subdomain]);
@@ -185,7 +184,6 @@ test.describe('多来源搜索结果与摘要合并', { platforms: ['node'], tag
       'https://example.com/b',
     ]);
     expect(complete.output.content).toBe('first non-empty content');
-    expect(complete.output.content).toBe('first non-empty content');
     expect(complete.output.truncated).toBe(false);
     const limited = await searchThroughHost(config, responses, query, 3);
     expect(limited.requests.map((request) => request.url)).toEqual([anySearchUrl, tavilyUrl, exaSearchUrl]);
@@ -197,7 +195,7 @@ test.describe('多来源搜索结果与摘要合并', { platforms: ['node'], tag
     expect(limited.output.truncated).toBe(true);
   });
 
-  test('质量搜索合并多来源长摘要并保留空结果来源，输出名额受限时标记截断', async () => {
+  test('质量搜索合并多来源长摘要并保留空结果来源，输出名额受限时标记截断', { tags: ['good'] }, async () => {
     const responses = {
       [anySearchUrl]: {
         code: 0,
@@ -241,7 +239,7 @@ test.describe('多来源搜索结果与摘要合并', { platforms: ['node'], tag
     expect(limited.output.truncated).toBe(true);
   });
 
-  test('快速搜索在名额截断前合并重复项，补齐缺失信息，保留等长字段和独立来源', async () => {
+  test('快速搜索在名额截断前合并重复项，补齐缺失信息，保留等长字段和独立来源', { tags: ['good'] }, async () => {
     const responses = {
       [anySearchUrl]: {
         code: 0,
@@ -310,11 +308,10 @@ test.describe('多来源搜索结果与摘要合并', { platforms: ['node'], tag
 });
 
 test.describe('质量搜索与正文补抓', { platforms: ['node'], tags: ['smoke'] }, () => {
-  test('单路短摘要触发一次 HTTP 补抓，同页跨来源合并完整长摘要后不再请求原文', async () => {
+  test('单路短摘要触发一次 HTTP 补抓，同页跨来源合并完整长摘要后不再请求原文', { tags: ['good'] }, async () => {
     const url = 'https://8.8.8.8/a?utm_source=x';
     const title = 'First title';
     const content = 'Fetched page summary covering typescript generics in depth. '.repeat(18).trim();
-    expect(longSummary.length > 800 && longSummary.length < 1500).toBe(true);
     const responses = {
       [anySearchUrl]: { code: 0, data: { results: [{ url, title, snippet: 'alpha' }] } },
       [exaSearchUrl]: { results: [{ url: 'https://8.8.8.8/a#top', title: 'Second title', highlights: [longSummary] }] },

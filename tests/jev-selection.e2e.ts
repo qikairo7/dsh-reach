@@ -1,12 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'e2e';
-
-const root = resolve(import.meta.dirname, '..');
-const e2eCli = join(root, 'node_modules/e2e/dist/cli/bin.js');
+import { createJevWorkspace, e2eCli } from './support/jev-workspace.ts';
 
 interface ModelRequest {
   readonly url: string;
@@ -47,44 +43,11 @@ const selectionTests = [
   '});',
 ].join('\n');
 
-function put(cwd: string, path: string, contents: string) {
-  const file = join(cwd, path);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, contents);
-}
-
 function fixture() {
-  const cwd = mkdtempSync(join(tmpdir(), 'reach-jev-selection-'));
-  try {
-    mkdirSync(join(cwd, 'config'));
-    copyFileSync(join(root, 'e2e.config.ts'), join(cwd, 'e2e.config.ts'));
-    copyFileSync(join(root, 'config/jev.ts'), join(cwd, 'config/jev.ts'));
-    put(cwd, 'package.json', '{"private":true,"type":"module"}\n');
-    put(cwd, '.gitignore', 'node_modules\n.e2e/\nrequest-log.json\n');
-    put(cwd, 'example.ts', 'export const example = 1;\n');
-    put(cwd, 'tests/jev-selection.e2e.ts', selectionTests + '\n');
-    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 10_000 }).trim();
-    git('init', '-q', '--template=');
-    git('config', 'core.autocrlf', 'false');
-    git('add', '.');
-    git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'snapshot');
-    symlinkSync(join(root, 'node_modules'), join(cwd, 'node_modules'), 'junction');
-    put(cwd, '.git/decision.mjs', decisionIntercept);
-    const log = join(cwd, 'request-log.json');
-    return {
-      cwd,
-      log,
-      put(path: string, contents: string) {
-        put(cwd, path, contents);
-      },
-      dispose() {
-        rmSync(cwd, { recursive: true, force: true });
-      },
-    };
-  } catch (error) {
-    rmSync(cwd, { recursive: true, force: true });
-    throw error;
-  }
+  return createJevWorkspace(decisionIntercept, {
+    'example.ts': 'export const example = 1;\n',
+    'tests/jev-selection.e2e.ts': selectionTests + '\n',
+  });
 }
 
 function select(cwd: string, log: string, ci: 'true' | 'false') {

@@ -32,7 +32,7 @@ test.describe('TLA-ts 门禁', { platforms: ['node'], tags: ['tla', 'smoke'] }, 
     });
   });
 
-  test('没有回退来源却允许快速搜索两次时，check-tla 退出并报告反例', () => {
+  test('没有回退来源却允许快速搜索两次时，check-tla 退出并报告反例', { tags: ['good'] }, () => {
     inTempDir('dsh-check-tla-', (work) => {
       const model = 'scripts/tla/attempts.tla.ts';
       mkdirSync(dirname(join(work, model)), { recursive: true });
