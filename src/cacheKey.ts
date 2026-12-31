@@ -57,7 +57,7 @@ function sensitiveUrl(value: string): boolean {
   } catch {
     return true;
   }
-  const host = parsed.hostname.replace(/^\[|\]$/gu, '');
+  const host = parsed.hostname.replace(/^\[|\]$/gu, '').replace(/\.+$/u, '');
   if (isPrivateAddress(host) || host === 'localhost' || host.endsWith('.localhost')) return true;
   try {
     return requiresDirectFetch(parsed.toString());
@@ -71,6 +71,19 @@ export function isPublicSearchRequest(request: unknown): boolean {
   const query = request.query.trim();
   if (query.length === 0) return false;
   if (SENSITIVE_SEARCH_PATTERNS.some((pattern) => pattern.test(query))) return false;
+  const hasSensitiveAssignment = (text: string) =>
+    [...text.matchAll(/([A-Za-z][A-Za-z0-9_-]{1,63})\s*=\s*[^\s]+/gu)].some((match) => isSensitiveQueryKey(match[1] ?? ''));
+  if (hasSensitiveAssignment(query)) return false;
+  if (query.includes('%')) {
+    const decodedQuery = query.replace(/(?:%[0-9a-fA-F]{2})+/gu, (segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    });
+    if (hasSensitiveAssignment(decodedQuery)) return false;
+  }
   for (const match of query.matchAll(/https?:\/\/[^\s]+/giu)) {
     if (sensitiveUrl(match[0])) return false;
   }
@@ -102,7 +115,7 @@ export function isPublicFetchRequest(request: unknown): boolean {
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
     if (parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') return false;
-    const host = parsed.hostname.replace(/^\[|\]$/gu, '');
+    const host = parsed.hostname.replace(/^\[|\]$/gu, '').replace(/\.+$/u, '');
     if (isPrivateAddress(host) || host === 'localhost' || host.endsWith('.localhost')) return false;
     let pathname: string;
     try {

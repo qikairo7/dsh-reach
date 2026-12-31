@@ -99,6 +99,12 @@ function installHooks(auto: boolean): void {
 }
 
 function resolveBase(root: string): string {
+  const merging = spawn('git', ['rev-parse', '--verify', 'MERGE_HEAD'], { cwd: root });
+  if (merging.status === 0 && /^[0-9a-f]{40}$/u.test(merging.stdout.trim())) {
+    const target = merging.stdout.trim();
+    const isMainlineSync = spawn('git', ['merge-base', '--is-ancestor', target, 'origin/main'], { cwd: root }).status === 0;
+    return isMainlineSync ? target : git(['rev-parse', 'HEAD'], root).trim();
+  }
   const head = spawn('git', ['rev-parse', '--verify', 'HEAD'], { cwd: root });
   if (head.status !== 0) return EMPTY_TREE;
   const remote = spawn('git', ['merge-base', 'HEAD', 'origin/main'], { cwd: root });
@@ -118,6 +124,18 @@ function stagedEntries(root: string): Array<{ status: string; path: string }> {
     entries.push({ status, path });
   }
   return entries;
+}
+
+function checkMergeIntegrity(root: string, violations: Violation[]): void {
+  if (git(['ls-files', '-u', '-z'], root).length > 0) {
+    violations.push({ id: 'merge/unresolved', location: 'index', message: '索引中仍存在未合并的冲突路径', fix: '解决后重新 git add' });
+  }
+  for (const entry of stagedEntries(root).filter((item) => item.status !== 'D')) {
+    const text = spawn('git', ['show', `:${entry.path}`], { cwd: root }).stdout;
+    if (/^<{7}(?:\s|$)/mu.test(text) && /^>{7}(?:\s|$)/mu.test(text)) {
+      violations.push({ id: 'merge/conflict-markers', location: entry.path, message: '含冲突起止标记', fix: '清除标记后重新 git add' });
+    }
+  }
 }
 
 function indexFile(path: string, root: string): string {
@@ -446,6 +464,7 @@ export function runPreCommit(root = process.cwd()): number {
   const entries = stagedEntries(rootDir);
   const violations: Violation[] = [];
   const details: string[] = [];
+  checkMergeIntegrity(rootDir, violations);
   checkRuleAndSecretFiles(rootDir, entries, violations);
   runGitleaks(rootDir, entries, violations);
   checkGeneratedAndFormat(rootDir, entries, violations, details);

@@ -2,12 +2,22 @@ import type { WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web/type
 import { isDeprecatedDocUrl, officialDomainsForQuery } from './officialDocs.ts';
 import { hostMatchesDomain, normalizeHostname } from './domains.ts';
 
+const UNRESERVED_PERCENT = /^[A-Za-z0-9._~-]$/u;
+
+function canonicalPercentEncoding(value: string): string {
+  return value.replace(/%([0-9a-f]{2})/giu, (match, hex: string) => {
+    const char = String.fromCharCode(Number.parseInt(hex, 16));
+    return UNRESERVED_PERCENT.test(char) ? char : '%' + hex.toUpperCase();
+  });
+}
+
 export function normalizeSourceUrl(url: string, preserveSection = false): string {
   try {
     const parsed = new URL(url);
     if (!preserveSection || !parsed.hash || parsed.hash === '#top') parsed.hash = '';
+    else parsed.hash = canonicalPercentEncoding(parsed.hash);
     parsed.hostname = normalizeHostname(parsed.hostname);
-    parsed.pathname = parsed.pathname.replace(/\/+$/u, '');
+    parsed.pathname = canonicalPercentEncoding(parsed.pathname).replace(/\/+$/u, '');
     for (const key of [...parsed.searchParams.keys()]) {
       if (/^(?:utm_[a-z0-9_-]+|spm|scm|gclid|fbclid|msclkid)$/iu.test(key)) parsed.searchParams.delete(key);
     }
@@ -103,12 +113,17 @@ export function rankSearchResult(
   const domains = preferOfficial ? officialDomainsForQuery(query) : [];
   const prioritizeCurrent = !/\bv?\d+(?:\.\d+){1,3}\b|release|发布|历史|旧版/iu.test(query);
   const score = (source: WebSearchSource) => {
-    if (domains.length && matchesOfficialDomain(source, domains)) return 2;
-    if (new Set(domains).has('nodejs.org') && prioritizeCurrent && isDeprecatedDocUrl(source.url)) return -1;
     if (/^(?:access denied|just a moment|sign in to continue|请先登录|安全验证)[.!…。\s]*$/iu.test(source.title?.trim() ?? '')) return -2;
+    if (domains.length && matchesOfficialDomain(source, domains) && !isDeprecatedDocUrl(source.url)) return 2;
+    if (new Set(domains).has('nodejs.org') && prioritizeCurrent && isDeprecatedDocUrl(source.url)) return -1;
     return 0;
   };
+  const noBound = maxResults === undefined;
   const unique = dedupeSources(result.sources);
   const ranked = unique.map((source) => ({ source, score: score(source) })).sort((a, b) => b.score - a.score);
-  return { ...result, sources: ranked.slice(0, limit).map(({ source }) => source), truncated: result.truncated || ranked.length > limit };
+  return {
+    ...result,
+    sources: ranked.slice(0, noBound ? ranked.length : limit).map(({ source }) => source),
+    truncated: result.truncated || (!noBound && ranked.length > limit),
+  };
 }
