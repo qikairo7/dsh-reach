@@ -92,10 +92,12 @@ export function tokenUsageFromStep(usage: unknown): EvaluationTokenUsage {
   const normalized = usage as Record<string, unknown>;
   const raw = normalized.raw;
   const record = raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : undefined;
-  const inputTokens = tokenCount(record?.prompt_tokens) ?? tokenCount(record?.input_tokens) ?? tokenCount(normalized.inputTokens);
-  const outputTokens = tokenCount(record?.completion_tokens) ?? tokenCount(record?.output_tokens) ?? tokenCount(normalized.outputTokens);
+  const inputTokens = record ? (tokenCount(record.prompt_tokens) ?? tokenCount(record.input_tokens)) : tokenCount(normalized.inputTokens);
+  const outputTokens = record
+    ? (tokenCount(record.completion_tokens) ?? tokenCount(record.output_tokens))
+    : tokenCount(normalized.outputTokens);
   if (inputTokens === null || outputTokens === null) return unknownTokenUsage();
-  const reportedTotal = tokenCount(record?.total_tokens) ?? tokenCount(normalized.totalTokens);
+  const reportedTotal = tokenCount(record ? record.total_tokens : normalized.totalTokens);
   const computedTotal = inputTokens + outputTokens;
   const totalTokens = reportedTotal ?? (Number.isSafeInteger(computedTotal) ? computedTotal : null);
   return totalTokens === null ? unknownTokenUsage() : { inputTokens, outputTokens, totalTokens };

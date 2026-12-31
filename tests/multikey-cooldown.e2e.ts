@@ -55,7 +55,7 @@ async function withSlots(keys: readonly string[], run: () => Promise<void>): Pro
 }
 
 test.describe('Key 休息期公开行为', { platforms: ['node'], tags: ['keyring', 'providers'] }, () => {
-  test('HTTP 429 只冷却失败 Key，健康 Key 持续完成搜索且冷却结束后恢复轮换', async () => {
+  test('HTTP 429 只冷却失败 Key，健康 Key 持续完成搜索且冷却结束后恢复轮换', { tags: ['good'] }, async () => {
     const limitedKey = 'tvly-limited-key-1';
     const healthyKey = 'tvly-healthy-key-2';
     const originalNow = Date.now;
@@ -172,7 +172,7 @@ test.describe('Key 休息期公开行为', { platforms: ['node'], tags: ['keyrin
     });
   });
 
-  test('全部 Key 收到 HTTP 401 后，冷却期间重复 web_search 不再派发请求', async () => {
+  test('全部 Key 收到 HTTP 401 后，冷却期间重复 web_search 不再派发请求', { tags: ['good'] }, async () => {
     const firstKey = 'tvly-paused-one';
     const secondKey = 'tvly-paused-two';
     await withSlots([firstKey, secondKey], async () => {
@@ -184,11 +184,15 @@ test.describe('Key 休息期公开行为', { platforms: ['node'], tags: ['keyrin
         async ({ execute, requests }) => {
           const first = await execute('web_search', { queries: ['first question'] });
           expect(first.startsWith('Error:')).toBe(true);
-          expect(requests).toHaveLength(2);
-          const count = requests.length;
+          expect(first).not.toContain('unauthorized');
+          expect(requests.map((request) => request.headers.get('authorization')).sort()).toEqual(
+            ['Bearer ' + firstKey, 'Bearer ' + secondKey].sort(),
+          );
           const second = await execute('web_search', { queries: ['second question'] });
           expect(second.startsWith('Error:')).toBe(true);
-          expect(requests).toHaveLength(count);
+          expect(second).toContain('All search providers failed');
+          expect(second).not.toContain('official endpoint required');
+          expect(requests).toHaveLength(2);
         },
       );
     });

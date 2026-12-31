@@ -23,11 +23,11 @@ import {
 } from './network-security/host-fetch.ts';
 
 describe('云端抓取私网隔离与重定向边界', { platforms: ['node'], tags: ['safety', 'network-security'] }, () => {
-  test('云端抓取对 302/307 重定向到私网或敏感链接拒绝且不跟随', async () => {
+  test('云端抓取对 302/307 重定向到私网或敏感链接拒绝且不跟随', { tags: ['good'] }, async () => {
     await runCloudRedirectIsolation();
   });
 
-  test('私网调试开关开启时，云端抓取仍不跟随重定向到本地目标', async () => {
+  test('私网调试开关开启时，云端抓取仍不跟随重定向到本地目标', { tags: ['good'] }, async () => {
     await runCloudPrivateDebugRedirect();
   });
 
@@ -59,11 +59,11 @@ describe('非官方 baseURL 的 API Key 隔离', { platforms: ['node'], tags: ['
     await runOfficialEndpointKeyIsolation();
   });
 
-  test('TinyFish 非官方 baseURL 或 fetchBaseURL 不发送 Key', async () => {
+  test('TinyFish 非官方 baseURL 或 fetchBaseURL 不发送 Key', { tags: ['good'] }, async () => {
     await runTinyFishKeyIsolation();
   });
 
-  test('Crawl4AI 与知乎非官方 baseURL 不发送 Key', async () => {
+  test('Crawl4AI 与知乎非官方 baseURL 不发送 Key', { tags: ['good'] }, async () => {
     await runCrawl4aiZhihuKeyIsolation();
   });
 

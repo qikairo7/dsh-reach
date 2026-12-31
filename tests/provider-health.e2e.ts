@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'e2e';
+import { withDnsPromisesLookup } from './support/network-security-runtime.ts';
 import { register, withNetwork } from './support/quota-host.ts';
 
 test.describe('设置页来源连接检查', { platforms: ['node'], tags: ['providers', 'smoke'] }, () => {
@@ -22,7 +23,13 @@ test.describe('设置页来源连接检查', { platforms: ['node'], tags: ['prov
         return Response.json({ results: [{ url: 'https://example.com/', raw_content: 'Public example for reachability. '.repeat(10) }] });
       };
       try {
-        const fetchResult = await host.health({ providerId: 'tavily', capability: 'fetch' });
+        const fetchResult = await withDnsPromisesLookup(
+          (hostname) => {
+            assert.equal(hostname, 'example.com');
+            return [{ address: '203.0.113.10', family: 4 }];
+          },
+          () => host.health({ providerId: 'tavily', capability: 'fetch' }),
+        );
         assert.equal(fetchResult.status, 200);
         assert.deepEqual(calls, ['https://api.tavily.com/extract']);
         assert.partialDeepStrictEqual(JSON.parse(fetchResult.body), { ok: true, providerId: 'tavily', capability: 'fetch' });

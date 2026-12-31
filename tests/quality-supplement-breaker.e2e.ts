@@ -125,7 +125,7 @@ async function tripTavily(search: RegisteredSearch) {
   }
 }
 
-test('插件搜索在 Tavily 熔断冷却时跳过官方文档补充且不发出 searchWithDomains', { platforms: ['node'] }, async () => {
+test('插件搜索在 Tavily 熔断冷却时跳过官方文档补充且不发出 searchWithDomains', { platforms: ['node'], tags: ['good'] }, async () => {
   const network = installNetwork();
   try {
     const search = registerSearch();
@@ -176,7 +176,7 @@ test('插件搜索在 Tavily 未冷却时执行官方文档补充并合并官方
   }
 });
 
-test('插件搜索在 Tavily 熔断冷却时跳过新闻新鲜度补充且不发出额外搜索', { platforms: ['node'] }, async () => {
+test('插件搜索在 Tavily 熔断冷却时跳过新闻新鲜度补充且不发出额外搜索', { platforms: ['node'], tags: ['good'] }, async () => {
   const network = installNetwork();
   try {
     const search = registerSearch();

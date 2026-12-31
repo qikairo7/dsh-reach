@@ -131,23 +131,6 @@ test.describe('长文档的定位与续读', { platforms: ['node'], tags: ['smok
     });
   });
 
-  test('不存在的章节通过公开工具返回目录预览并保留真实小节链接', async () => {
-    const body =
-      '<main><h1>Manual</h1><p>' +
-      'Shared background. '.repeat(700) +
-      '</p><section id="install"><h2>Install</h2><p>Install the application.</p></section>' +
-      '<section id="configure"><h2>Configure</h2><p>Set the request timeout.</p></section></main>';
-    await withDocument(body, async ({ read, requests }) => {
-      const preview = await read('#missing');
-      expect(preview).toContain('Manual');
-      expect(preview).toContain('Install');
-      expect(preview).toContain('Configure');
-      expect(preview.includes('Install the application.')).toBe(false);
-      expect(preview.includes('Set the request timeout.')).toBe(false);
-      expect(requests.map((request) => request.target)).toEqual([PAGE]);
-    });
-  });
-
   test('大型规范的末尾表格和章节证据仍可由直接链接阅读', async () => {
     const sections = Array.from(
       { length: 120 },

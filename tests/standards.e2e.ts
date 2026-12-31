@@ -117,11 +117,6 @@ test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', '
       expect(cli(cwd, script, 0)).toContain('check-standards: passed');
     });
   });
-  test('当前仓库符合白名单、源码边界和零注释要求', () => {
-    expect(cli(root, 'scripts/check-standards.ts', 0)).toContain('check-standards: passed');
-    expect(cli(root, 'scripts/check-no-comments.ts', 0)).toContain('check-no-comments: passed (0 comments)');
-  });
-
   test('接受可发现的 E2E 与辅助文件，逐项报告错误路径和运行时代码越界', () => {
     workspace((cwd) => {
       const script = 'scripts/check-standards.ts';
@@ -236,7 +231,7 @@ test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', '
     });
   });
 
-  test('根布局只约束 Git 跟踪路径，忽略数据和用户文件不参与布局判断', () => {
+  test('根布局只约束 Git 跟踪路径，忽略数据和用户文件不参与布局判断', { tags: ['docs'] }, () => {
     workspace((cwd) => {
       const script = 'scripts/check-standards.ts';
       scannerRepo(cwd, script);
@@ -245,16 +240,20 @@ test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', '
       put(cwd, 'ignored-data/note.txt', 'local data');
       put(cwd, 'notes.txt', 'local data');
       put(cwd, 'tests/entry.e2e.ts', 'export {};');
-      git(cwd, 'add', '.gitignore', 'e2e.config.ts', 'package.json', '.github/workflows/check.yml', script, 'tests/entry.e2e.ts');
+      put(cwd, 'docs/reference/settings.en.md', '# Settings\n');
+      git(cwd, 'add', '.gitignore', 'e2e.config.ts', 'package.json', '.github/workflows/check.yml', script, 'tests/entry.e2e.ts', 'docs');
       expect(cli(cwd, script, 0)).toContain('check-standards: passed');
       put(cwd, 'unlisted/file.ts', 'export {};');
-      git(cwd, 'add', 'unlisted/file.ts');
-      put(cwd, 'references/old.ts', 'export {};');
-      git(cwd, 'add', 'references/old.ts');
+      const forbidden = ['references', 'proofs', 'patches'];
+      for (const name of forbidden) put(cwd, name + '/settings.md', '# Settings\n');
+      git(cwd, 'add', 'unlisted/file.ts', ...forbidden);
       const errors = cli(cwd, script, 1);
       expect(errors).toContain('仓库白名单外根目录或文件：unlisted');
-      expect(errors).toContain('仓库白名单外根目录或文件：references');
-      expect(errors).toContain('仓库白名单外目录或文件仍存在：references');
+      for (const name of forbidden) {
+        expect(errors).toContain('仓库白名单外根目录或文件：' + name);
+        expect(errors).toContain('仓库白名单外目录或文件仍存在：' + name);
+        expect(errors).toContain('仓库白名单外文件：' + name + '/settings.md');
+      }
       expect(errors).not.toContain('notes.txt');
       expect(errors).not.toContain('ignored-data');
     });

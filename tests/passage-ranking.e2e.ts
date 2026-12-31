@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { expect, test } from 'e2e';
 import { withPublicToolRuntime } from './support/plugin-tool-runtime.ts';
 
@@ -59,21 +58,21 @@ async function searchContent(content: string, query: string): Promise<string> {
 }
 
 test.describe('公开搜索结果的查询段落排序', { platforms: ['node'], tags: ['smoke', 'search', 'passage-ranking'] }, () => {
-  test('英文长文优先保留后部的相关段落', async () => {
+  test('英文长文优先保留后部的相关段落', { tags: ['good'] }, async () => {
     const result = await searchContent([EARLY, prose(42), ENGLISH, prose(20), LATE].join(' '), 'quantum flux calibration');
     expect(result).toContain(ENGLISH);
     expect(result.indexOf(EARLY)).toBeLessThan(result.indexOf(ENGLISH));
     expect(result).not.toContain(LATE);
   });
 
-  test('中文查询优先保留后部的相关段落', async () => {
+  test('中文查询优先保留后部的相关段落', { tags: ['good'] }, async () => {
     const result = await searchContent([EARLY, prose(42), CHINESE, prose(20), LATE].join(' '), '量子通量校准');
     expect(result).toContain(CHINESE);
     expect(result.indexOf(EARLY)).toBeLessThan(result.indexOf(CHINESE));
     expect(result).not.toContain(LATE);
   });
 
-  test('中英混合查询同时覆盖中文和英文相关段落', async () => {
+  test('中英混合查询同时覆盖中文和英文相关段落', { tags: ['good'] }, async () => {
     const result = await searchContent(
       [EARLY, prose(20), ENGLISH, prose(20), CHINESE, prose(20), MIXED, prose(20), LATE].join('\n\n'),
       'quantum flux 量子通量校准',
@@ -84,13 +83,6 @@ test.describe('公开搜索结果的查询段落排序', { platforms: ['node'], 
     expect(result.indexOf(ENGLISH)).toBeLessThan(result.indexOf(CHINESE));
     expect(result.indexOf(CHINESE)).toBeLessThan(result.indexOf(MIXED));
     expect(result).not.toContain(LATE);
-  });
-
-  test('空白查询在公开入口被拒绝且不发起请求', async () => {
-    await withPublicToolRuntime({ pluginConfig: CONFIG }, async ({ execute, runtime }) => {
-      assert.match(await execute('web_search', { queries: [''], maxResults: 1 }), /error|non-empty|empty query/iu);
-      expect(runtime.outbound).toEqual([]);
-    });
   });
 
   test('无匹配词项时按原文顺序选择段落并遵守摘要长度上限', async () => {

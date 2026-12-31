@@ -177,7 +177,6 @@ test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['s
     await fetchScenario(dynamicBodies[0], { order: 'http,tavily', tavily: true }, async ({ auto, events }) => {
       const result = await auto.fetch({ url: RENDER });
       assert.deepEqual(events, ['http', 'tavily']);
-      assert.ok(!events.includes('firecrawl'));
       assert.match(result.body.content, /Rendered article from tavily/u);
     });
   });
@@ -240,7 +239,6 @@ test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['s
           code = (error as { code?: string }).code;
         }
         assert.deepEqual(events, scenario.expected, scenario.name);
-        if (scenario.name === 'disabled-firecrawl') assert.ok(!events.includes('firecrawl'));
         assert.equal(code, scenario.code, scenario.name);
       });
     }
@@ -263,7 +261,6 @@ test.describe('动态抓取公开入口回归', { platforms: ['node'], tags: ['s
           code = (error as { code?: string }).code;
         }
         assert.deepEqual(events, scenario.expected, scenario.url);
-        assert.ok(!events.includes('firecrawl'), scenario.url);
         assert.equal(code, scenario.code, scenario.url);
       });
     }

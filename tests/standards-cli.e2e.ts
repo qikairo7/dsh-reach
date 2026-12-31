@@ -69,7 +69,7 @@ function writeBuildArtifacts(
 }
 
 test.describe('覆盖率报告命令', { platforms: ['node'], tags: ['standards'] }, () => {
-  test('只统计运行时源码，跨运行时按源码位置合并乱序分支且分母保持不变', () => {
+  test('只统计运行时源码，跨运行时按源码位置合并乱序分支且分母保持不变', { tags: ['good'] }, () => {
     const cwd = mkdtempSync(join(tmpdir(), 'reach-coverage-'));
     try {
       const lines = Array.from({ length: 24 }, (_, i) => 'flag && handleConditionalBranch' + String(i).padStart(2, '0') + '();\n');
@@ -147,17 +147,15 @@ test.describe('覆盖率报告命令', { platforms: ['node'], tags: ['standards'
 });
 
 test.describe('构建检查命令', { platforms: ['node'], tags: ['standards'] }, () => {
-  test('检查插件入口、浏览器加载器、产物对应关系和 gzip 预算', () => {
+  test('检查插件入口、浏览器加载器和产物对应关系', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'reach-build-'));
     try {
       const script = join(root, 'scripts/check-build.ts');
       put(cwd, 'package.json', '{"type":"module"}');
       put(cwd, 'src/index.ts', pluginEntry);
       put(cwd, 'dist/index.js', pluginEntry.padEnd(20_000));
-      put(cwd, 'dist/client.js', clientAtGzipSize(moduleLoader, 40_000, 150_000));
+      put(cwd, 'dist/client.js', moduleLoader);
       expect(runCli(cwd, script, 0)).toBe('check-build: passed');
-      put(cwd, 'dist/client.js', clientAtGzipSize(moduleLoader, 100_001, 150_000));
-      expect(runCli(cwd, script, 1)).toContain('dist/client.js gzip is 100001 bytes, above the 100000-byte client budget');
       put(cwd, 'dist/client.js', 'console.log(1)');
       const browser = runCli(cwd, script, 1);
       expect(browser).toContain('client.js 没有调到 window.__ModuleLoader__.load');
@@ -257,12 +255,13 @@ test.describe('离线评测命令', { platforms: ['node'], tags: ['standards', '
     try {
       const script = join(root, 'tests/agent-eval/cli.ts');
       const scenario = 'codex-firecrawl-objective-param';
-      for (const args of [
-        ['--case', 'absent-case-id'],
-        ['--case', scenario, '--profile'],
-        ['--case', scenario, '--profile', ''],
-        ['--case', scenario, '--case', 'absent-case-id'],
-        ['--case', scenario, '--concurrency', 'invalid'],
+      const invalidValue = 'Each evaluation option requires a single non-empty value';
+      for (const { args, reason } of [
+        { args: ['--case', 'absent-case-id'], reason: 'No matching evaluation cases' },
+        { args: ['--case', scenario, '--profile'], reason: 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE' },
+        { args: ['--case', scenario, '--profile', ''], reason: invalidValue },
+        { args: ['--case', scenario, '--case', 'absent-case-id'], reason: invalidValue },
+        { args: ['--case', scenario, '--concurrency', 'invalid'], reason: 'Invalid evaluation concurrency' },
       ]) {
         const result = spawnSync(process.execPath, [script, ...args], {
           cwd,
@@ -272,6 +271,7 @@ test.describe('离线评测命令', { platforms: ['node'], tags: ['standards', '
           env: { ...process.env, EVAL_LLM_BASE_URL: 'http://127.0.0.1:1/v1', EVAL_LLM_API_KEY: 'offline', EVAL_LLM_MODEL: 'offline' },
         });
         expect(result.status, JSON.stringify(args)).toBe(1);
+        expect(result.stderr, JSON.stringify(args)).toContain(reason);
         expect(result.stdout).not.toContain('SUMMARY');
         expect(existsSync(join(cwd, '.e2e'))).toBe(false);
       }

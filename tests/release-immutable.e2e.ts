@@ -84,7 +84,7 @@ syncBuiltinESMExports();
 `;
 
 test.describe('immutable GitHub release upsert', { platforms: ['node'], tags: ['smoke', 'release'] }, () => {
-  test('release CLI keeps drafts editable until assets land and never overwrites published assets', () => {
+  test('release CLI keeps drafts editable until assets land and never overwrites published assets', { tags: ['good'] }, () => {
     const root = makeTempDir('release-immutable-upsert-');
     try {
       const names = completeReleaseAssetNames(DEFAULT_VERSION);

@@ -117,7 +117,7 @@ async function runCancellationCase(
   }
 }
 
-test('直接进程退出但后代持有 stdio 时不会永久等待，超时场景清理整棵进程树', async () => {
+test('直接进程退出但后代持有 stdio 时不会永久等待，超时场景清理整棵进程树', { platforms: ['node'] }, async () => {
   test.setTimeout(60_000);
   const orphan = await runCancellationCase(true, 20_000);
   expect(orphan.code).toBe(0);

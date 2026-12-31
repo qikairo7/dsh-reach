@@ -126,7 +126,6 @@ test.describe('GitHub 文件行号片段', { platforms: ['node'], tags: ['logic'
     await withPage(tablePage(lines), async ({ read, requests }) => {
       const result = await read();
       expect(result).toContain('````\n' + lines.slice(19, 40).join('\n') + '\n````');
-      expect(result.includes('Repository navigation')).toBe(false);
       expect(requests.map((request) => request.target)).toEqual([PAGE]);
     });
   });

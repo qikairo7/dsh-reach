@@ -110,99 +110,60 @@ async function withHost(run: (host: Host) => Promise<void>, options: HostOptions
 }
 
 test.describe('搜索路由与缓存 TTL', { platforms: ['node'], tags: ['cache'] }, () => {
-  test('普通搜索在配置的 5 分钟内命中缓存且过期后重新请求上游', async () => {
+  test('普通搜索原样传递查询，跨过 30 秒仍命中，超过五分钟才过期', { tags: ['smoke', 'good'] }, async () => {
     const originalNow = Date.now;
     let now = 1_700_000_000_000;
     Date.now = () => now;
-    const urls = [
-      'https://example.com/typescript-config-1',
-      'https://example.com/typescript-config-2',
-      'https://example.com/typescript-config-3',
-    ];
     try {
-      await withHost(
-        async ({ search, requests }) => {
-          const first = await search({ query: 'typescript 5.8 compiler options guide', maxResults: 10 });
-          now += 31_000;
-          const second = await search({ query: 'typescript 5.8 compiler options guide', maxResults: 10 });
-          now += 31_000;
-          const third = await search({ query: 'typescript 5.8 compiler options guide', maxResults: 10 });
-          assert.equal(requests.length, 1);
-          assert.deepEqual(second, first);
-          assert.deepEqual(third, first);
-
-          now += 240_000;
-          await search({ query: 'typescript 5.8 compiler options guide', maxResults: 10 });
-          assert.equal(requests.length, 2);
-        },
-        { urlsFor: () => urls },
-      );
+      await withHost(async ({ search, requests, destinations }) => {
+        const query = 'TypeScript 5.8 编译器选项';
+        const read = () => search({ query, maxResults: 10 });
+        const first = await read();
+        assert.equal(first.sources[0]?.url, 'https://example.org/reference');
+        now += 31_000;
+        assert.deepEqual(await read(), first);
+        now += 269_000;
+        assert.deepEqual(await read(), first);
+        assert.deepEqual(requests, [query]);
+        now += 1;
+        await read();
+        assert.deepEqual(requests, [query, query]);
+        assert.deepEqual(destinations, ['https://api.tavily.com/search', 'https://api.tavily.com/search']);
+      });
     } finally {
       Date.now = originalNow;
     }
   });
 
-  test('天气与汇率按普通搜索路由处理，原样传递查询且不向专用接口发请求', { tags: ['smoke'] }, async () => {
-    const inputs = ['济南明天天气', '济南周末天气', '美元兑人民币汇率', '2024年1月美元兑人民币历史汇率'];
-    await withHost(
-      async ({ search, requests, destinations }) => {
-        for (const query of inputs) {
-          const result = await search({ query });
-          assert.equal(result.sources[0]?.url, 'https://example.org/reference');
-        }
-        assert.deepEqual(requests, inputs);
-        assert.deepEqual(
-          destinations,
-          inputs.map(() => 'https://api.tavily.com/search'),
-        );
-      },
-      { urlsFor: () => ['https://example.org/reference'] },
-    );
-  });
-
-  test('天气和汇率结果按统一时限复用，禁用缓存与空结果不会阻断下一次查询', async () => {
+  test('敏感查询不读写公开缓存，缩短时限后重新抓取，空结果不复用', async () => {
     const originalNow = Date.now;
     let now = 1_700_000_000_000;
     Date.now = () => now;
-    const urls = [
-      'https://open-meteo.com/',
-      'https://www.exchangerate-api.com/',
-      'https://www.frankfurter.app/',
-      'https://api.open-meteo.com/v1/forecast',
-    ];
+    const urls = ['https://example.org/search/reference', 'https://example.org/search/guide'];
     try {
       await withHost(
         async ({ search, requests, config }) => {
           const read = () => search({ query: '公开数据参考', maxResults: 10 });
           const first = await read();
           assert.deepEqual(first.sources.map((source) => source.url).sort(), [...urls].sort());
-          now += 31_000;
-          assert.deepEqual(await read(), first);
-          assert.equal(requests.length, 1);
-          now += 269_001;
-          await read();
-          assert.equal(requests.length, 2);
-
           const sensitive = '公开数据参考 api_key=fixture-secret';
           await search({ query: sensitive, maxResults: 10 });
           await search({ query: sensitive, maxResults: 10 });
-          assert.equal(requests.length, 4);
-          await read();
-          assert.equal(requests.length, 4);
-
+          assert.deepEqual(requests, ['公开数据参考', sensitive, sensitive]);
+          assert.deepEqual(await read(), first);
+          assert.equal(requests.length, 3);
           writeVolatileNumber(config.searchCacheTtlMs, 1);
           now += 2;
           await read();
-          assert.equal(requests.length, 5);
+          assert.equal(requests.length, 4);
           now += 2;
           await read();
-          assert.equal(requests.length, 6);
+          assert.equal(requests.length, 5);
           writeVolatileNumber(config.searchCacheTtlMs, 300_000);
-
           for (let index = 0; index < 2; index += 1) {
             assert.deepEqual((await search({ query: 'empty', maxResults: 10 })).sources, []);
           }
-          assert.equal(requests.length, 8);
+          assert.deepEqual(requests.slice(5), ['empty', 'empty']);
         },
         { urlsFor: (query) => (query === 'empty' ? [] : urls) },
       );

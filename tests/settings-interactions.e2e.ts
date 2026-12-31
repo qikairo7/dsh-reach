@@ -1,7 +1,7 @@
 import type { Browser, WebApp } from '@e2e-dev/web';
 import { expect, type Screen } from 'e2e';
 import type { ConfigForm, PluginCtx } from '../src/client/host.ts';
-import { dshTest, openDshSettings, reopenDshSettings, type DshSession } from './support/dsh.ts';
+import { dshTest, openDshSettings, reopenDshSettings, saveSettings, type DshSession } from './support/dsh.ts';
 
 type Session = { app: WebApp; browser: Browser; dsh: DshSession; screen: Screen };
 type Scenario = 'empty' | 'configured' | 'throw' | 'refuse' | 'writeFailure' | 'clearFailure';
@@ -198,7 +198,7 @@ dshTest.describe('设置页凭据操作', () => {
     expect(await activity(browser)).toMatchObject({ writes: zhihuRefs, saved: zhihuRefs, peakWrites: 1, removals: [], mutations: [] });
   });
 
-  dshTest('第三个槽位写入失败后停止，重试只提交剩余六项', async ({ app, browser, dsh, screen }) => {
+  dshTest('第三个槽位写入失败后停止，重试只提交剩余六项', { tags: ['good'] }, async ({ app, browser, dsh, screen }) => {
     await openSettings({ app, browser, dsh, screen }, 'writeFailure');
     await fillKeys(browser);
     await expect(browser.locator('[data-save-failure]')).toBeVisible();
@@ -221,7 +221,7 @@ dshTest.describe('设置页凭据操作', () => {
     });
   });
 
-  dshTest('批量清除中途失败后刷新状态，重试只清除失败项', { tags: ['smoke'] }, async ({ app, browser, dsh, screen }) => {
+  dshTest('批量清除中途失败后刷新状态，重试只清除失败项', { tags: ['smoke', 'good'] }, async ({ app, browser, dsh, screen }) => {
     await openSettings({ app, browser, dsh, screen }, 'clearFailure');
     await expectSaved(browser, 1);
     await expectSaved(browser, 2);
@@ -310,7 +310,7 @@ dshTest.describe('设置页凭据读取', () => {
       throw: '末批读取抛出异常时仍显示前 60 个已配置槽位',
       refuse: '末批读取被拒绝时仍显示前 60 个已配置槽位',
     }[mode];
-    dshTest(title, async ({ app, browser, dsh, screen }) => {
+    dshTest(title, { tags: mode === 'configured' ? ['good'] : [] }, async ({ app, browser, dsh, screen }) => {
       await openSettings({ app, browser, dsh, screen }, mode);
       const { reads, peakReads } = await activity(browser);
       expect(peakReads).toBe(2);
@@ -477,7 +477,7 @@ dshTest.describe('设置页渲染与保存', () => {
       await deep.click();
       await field.fill(originalValue);
       await browser.locator('#' + originalMode).click();
-      if (await save(browser).isEnabled()) await save(browser).click();
+      await saveSettings(screen);
       await expect(save(browser)).toBeDisabled();
       await expect(selected).toHaveAttribute('id', originalMode);
       await expect(field).toHaveValue(originalValue);
