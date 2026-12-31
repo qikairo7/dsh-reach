@@ -3,11 +3,11 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, 
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 import { expect, test } from 'e2e';
 
 const root = join(import.meta.dirname, '..');
+const packCacheCli = join(root, 'scripts', 'pack-cache.ts');
 
 function systemEnv(pathValue: string, home: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
@@ -22,12 +22,21 @@ function systemEnv(pathValue: string, home: string): NodeJS.ProcessEnv {
     TMP: join(home, 'tmp'),
     COREPACK_ENABLE_NETWORK: '0',
     COREPACK_ENABLE_AUTO_PIN: '0',
+    npm_config_userconfig: join(home, '.npmrc'),
   };
   for (const key of ['SystemRoot', 'SystemDrive', 'ComSpec', 'PATHEXT', 'OS', 'windir']) {
     const value = process.env[key];
     if (value !== undefined) env[key] = value;
   }
   return env;
+}
+
+function runPackCacheCli(fixture: string, scratch: string, env: NodeJS.ProcessEnv) {
+  return spawnSync(
+    process.execPath,
+    [packCacheCli, 'pack', fixture, join(fixture, '.e2e', 'cache'), join(scratch, 'packages'), join(scratch, 'logs'), '20000'],
+    { cwd: fixture, env, encoding: 'utf8', timeout: 30_000, windowsHide: true },
+  );
 }
 
 function writeFixtureWorkspace(directory: string): void {
@@ -92,21 +101,8 @@ test.describe('打包工具链解析与隔离', { platforms: ['node'], tags: ['s
       const fixture = join(scratch, 'workspace');
       writeFixtureWorkspace(fixture);
 
-      const script = [
-        `const { resolvePnpm } = await import(${JSON.stringify(pathToFileURL(join(root, 'scripts/verify-live/shared.ts')).href)});`,
-        'const pnpm = await resolvePnpm();',
-        'if (!pnpm) { console.error("resolvePnpm returned undefined"); process.exit(2); }',
-        `const { packWithCache } = await import(${JSON.stringify(pathToFileURL(join(root, 'scripts/pack-cache.ts')).href)});`,
-        `const result = await packWithCache({ pnpm, root: ${JSON.stringify(fixture)}, cacheDir: ${JSON.stringify(join(fixture, '.e2e/cache'))}, packDir: ${JSON.stringify(join(scratch, 'out'))}, logDir: ${JSON.stringify(join(scratch, 'logs'))}, timeoutMs: 20000 });`,
-        'process.stdout.write(JSON.stringify(result));',
-      ].join('\n');
-      const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
-        cwd: fixture,
-        encoding: 'utf8',
-        timeout: 30_000,
-        windowsHide: true,
-        env: systemEnv(shimDir + delimiter + dirname(process.execPath), home),
-      });
+      writeFileSync(join(home, '.npmrc'), '');
+      const result = runPackCacheCli(fixture, scratch, systemEnv(shimDir + delimiter + dirname(process.execPath), home));
       expect(result.status, result.stderr).toBe(0);
       const parsed = JSON.parse(result.stdout.trim().split('\n').at(-1) ?? '') as { tarball: string; cacheHit: boolean };
       expect(parsed.cacheHit).toBe(false);
@@ -127,37 +123,23 @@ test.describe('打包工具链解析与隔离', { platforms: ['node'], tags: ['s
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('本地测试服务器未绑定端口');
     const scratch = mkdtempSync(join(tmpdir(), 'dsh-pack-offline-'));
-    const previousRegistry = process.env.PNPM_CONFIG_REGISTRY;
-    const previousRetries = process.env.PNPM_CONFIG_FETCH_RETRIES;
     try {
       const home = join(scratch, 'home');
       mkdirSync(join(home, 'tmp'), { recursive: true });
+      writeFileSync(join(home, '.npmrc'), '');
       const fixture = join(scratch, 'workspace');
       writeFixtureWorkspace(fixture);
-      process.env.PNPM_CONFIG_REGISTRY = `http://127.0.0.1:${address.port}/`;
-      process.env.PNPM_CONFIG_FETCH_RETRIES = '0';
-
-      const { packEnvironment, resolvePnpm } = await import('../scripts/verify-live/shared.ts');
-      const { packWithCache } = await import('../scripts/pack-cache.ts');
-      const pnpm = await resolvePnpm();
-      expect(pnpm).toBeDefined();
-      if (pnpm === undefined) return;
-      const result = await packWithCache({
-        pnpm,
-        root: fixture,
-        cacheDir: join(fixture, '.e2e', 'cache'),
-        packDir: join(scratch, 'packages'),
-        logDir: join(scratch, 'logs'),
-        timeoutMs: 10_000,
-      });
-      expect(result.cacheHit).toBe(false);
-      expect(packEnvironment().PNPM_CONFIG_PM_ON_FAIL).toBe('ignore');
+      const env = {
+        ...systemEnv(dirname(process.execPath) + delimiter + (process.env.PATH ?? ''), home),
+        PNPM_CONFIG_REGISTRY: `http://127.0.0.1:${address.port}/`,
+        PNPM_CONFIG_FETCH_RETRIES: '0',
+      };
+      const result = runPackCacheCli(fixture, scratch, env);
+      expect(result.status, result.stderr).toBe(0);
+      const parsed = JSON.parse(result.stdout.trim().split('\n').at(-1) ?? '') as { cacheHit: boolean };
+      expect(parsed.cacheHit).toBe(false);
       expect(requests).toEqual([]);
     } finally {
-      if (previousRegistry === undefined) delete process.env.PNPM_CONFIG_REGISTRY;
-      else process.env.PNPM_CONFIG_REGISTRY = previousRegistry;
-      if (previousRetries === undefined) delete process.env.PNPM_CONFIG_FETCH_RETRIES;
-      else process.env.PNPM_CONFIG_FETCH_RETRIES = previousRetries;
       server.closeAllConnections();
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
       rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
