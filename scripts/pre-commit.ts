@@ -138,21 +138,21 @@ function checkMergeIntegrity(root: string, violations: Violation[]): void {
   const diff = git(['diff', '--cached', '--no-color', '--unified=0', '--diff-filter=ACMR'], root);
   const opens = new Set<string>();
   const closes = new Set<string>();
-  let current = '';
-  for (const line of diff.split(/\r?\n/u)) {
-    const header = /^\+\+\+ b\/(.+)$/u.exec(line);
-    if (header) current = header[1] ?? '';
-    else if (/^\+<{7}(?:\s|$)/u.test(line)) opens.add(current);
-    else if (/^\+>{7}(?:\s|$)/u.test(line)) closes.add(current);
+  let path = '';
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('+++ b/')) path = line.slice(6);
+    else if (/^\+<{7}(?:\s|$)/u.test(line)) opens.add(path);
+    else if (/^\+>{7}(?:\s|$)/u.test(line)) closes.add(path);
   }
-  for (const path of opens) {
-    if (!closes.has(path)) continue;
-    violations.push({
-      id: 'merge/conflict-markers',
-      location: path,
-      message: '暂存文件同时包含 <<<<<<< 与 >>>>>>> 冲突标记',
-      fix: '清除残留冲突标记并确认最终内容后重新 git add',
-    });
+  for (const file of opens) {
+    if (closes.has(file)) {
+      violations.push({
+        id: 'merge/conflict-markers',
+        location: file,
+        message: '暂存文件同时包含 <<<<<<< 与 >>>>>>> 冲突标记',
+        fix: '清除残留冲突标记并确认最终内容后重新 git add',
+      });
+    }
   }
 }
 
