@@ -6,7 +6,7 @@ import { assertPublicHttpUrl } from '../host.ts';
 import { fetchPinned } from '../pinnedFetch.ts';
 import { emptyHtmlBody, htmlCharset, htmlSection, htmlToText, sectionParent, unreadableText } from '../clean.ts';
 import { errorMessage, markInternalError, webError, webErrorCodeForHttpStatus } from '../errors.ts';
-import { attemptTimeoutMs, isInternalDeadline } from '../deadline.ts';
+import { attemptTimeoutMs, isInternalDeadline, registerInternalDeadline } from '../deadline.ts';
 import { accessGateKind, isScriptPrompt } from '../routingPolicy.ts';
 import { type RoutedFetchRequest, USER_AGENT } from './shared.ts';
 import { MAX_RESPONSE_BYTES, documentPolicy, missingPageError } from './httpCache.ts';
@@ -239,8 +239,8 @@ export class HttpFetchProvider {
   ): Promise<WebFetchResult> {
     const startedAt = Date.now();
     const timeoutMs = attemptTimeoutMs(settings.requestTimeoutMs, request.fetchDeadlineAt, Date.now());
-    const timeout = AbortSignal.timeout(timeoutMs);
-    const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
+    const timeout = registerInternalDeadline(AbortSignal.timeout(timeoutMs));
+    const requestSignal = signal === undefined ? timeout : registerInternalDeadline(AbortSignal.any([signal, timeout]), timeout);
     const timedOut = (cause: unknown) =>
       webError(
         `HTTP fetch timed out after ${Date.now() - startedAt} ms (provider ${HTTP_PROVIDER_ID}, budget ${timeoutMs} ms)`,

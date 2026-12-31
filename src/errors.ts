@@ -255,7 +255,12 @@ export function safeCredentialError(service: string, operation: string, error: u
   if (isSeamError(error) && error.cause === undefined) return error;
   const status = failureStatus(error);
   const retryAfterMs = retryAfterMilliseconds(error);
-  const code = isErrorLike(error) && typeof error.code === 'string' && error.code.startsWith('WEB_') ? error.code : 'WEB_PROVIDER_ERROR';
+  let code = isErrorLike(error) && typeof error.code === 'string' && error.code.startsWith('WEB_') ? error.code : 'WEB_PROVIDER_ERROR';
+  const timedOutText =
+    isErrorLike(error) && typeof error.message === 'string' && /\btimed out\b/iu.test(error.message) && code !== 'WEB_ABORTED';
+  if (timedOutText || code === 'WEB_FETCH_TIMEOUT' || code === 'ETIMEDOUT') {
+    code = 'WEB_FETCH_TIMEOUT';
+  }
   const message = credentialFailureMessage(service, operation, status, code);
   if (status === undefined && retryAfterMs === undefined) return webError(message, code);
   const cause = {

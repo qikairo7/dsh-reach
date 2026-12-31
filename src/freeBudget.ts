@@ -17,6 +17,7 @@ const INDETERMINATE_FAILURE_CODES: ReadonlySet<string> = new Set([
   'ERR_SOCKET_CONNECTION_TIMEOUT',
 ]);
 const DEFAULT_FAILURE_COOLDOWN_MS = 300_000;
+export const PREFLIGHT_COOLDOWN_PEEK: unique symbol = Symbol('dsh-reach.preflight-cooldown-peek');
 function errorCodeOf(error: object): string | undefined {
   if (!('code' in error)) return undefined;
   return typeof error.code === 'string' ? error.code : undefined;
@@ -104,9 +105,12 @@ export function createAccountGuard(providerId: string, settings: () => HealthSet
     const invalidate = () => {
       invalidateQuotaCaches({ providerId, identity }, clock());
     };
+    const isCooling = () =>
+      clock() < blockedUntil || clock() < (cooldownUntil.get(key) ?? 0) || exhausted(providerId, identity, args[0], clock());
     return {
       token: undefined,
       commit: invalidate,
+      [PREFLIGHT_COOLDOWN_PEEK]: isCooling,
       release: (_token, error) => {
         invalidate();
         if (classifyFailure(error) === 'quota') cooldownUntil.set(key, clock() + DEFAULT_FAILURE_COOLDOWN_MS);

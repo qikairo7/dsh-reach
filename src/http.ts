@@ -6,6 +6,7 @@ import { isHTTPURL, parseRetryAfterMs, readResponseText, responseHeadersOf, safe
 import { fetchPinned } from './pinnedFetch.ts';
 import { trackSource, trackUsage } from './turn.ts';
 import { sharedCallAnnotations } from './callAnnotations.ts';
+import { registerInternalDeadline } from './deadline.ts';
 
 export function joinURL(baseURL: string, path: string): string {
   if (!isHTTPURL(baseURL)) {
@@ -127,6 +128,7 @@ export async function requestJSON<T = unknown>(
   const authenticated = Object.keys(headers).some((name) => /^(?:authorization|x-api-key)$/iu.test(name));
 
   const timeoutController = new AbortController();
+  registerInternalDeadline(timeoutController.signal);
   const deadlineError = (error: unknown): ProviderRequestError | undefined => {
     if (signal?.aborted === true) {
       const reason = signal.reason ?? error;
@@ -171,6 +173,7 @@ export async function requestJSON<T = unknown>(
     timeoutController.abort(new DOMException(`${provider} ${operation} timed out after ${timeoutMs} ms`, 'TimeoutError'));
   }, timeoutMs);
   const requestSignal = signal === undefined ? timeoutController.signal : AbortSignal.any([signal, timeoutController.signal]);
+  registerInternalDeadline(requestSignal, timeoutController.signal);
 
   if (transport === 'direct') {
     try {
