@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import config from '../../config/cloud-review.json' with { type: 'json' };
 import { required } from './cloud-identity.ts';
 import { inspect } from './cloud-model.ts';
-import { revision, diffText, callerEvidence, type Revision } from './independent.ts';
+import { revision, diffText, callerEvidence, gitText, type Revision } from './independent.ts';
 
 export function reviewTarget(includeContext = true) {
   const rev = revision(required('GITHUB_REPOSITORY'), Number(required('PR_NUMBER')), required('GITHUB_SHA'), required('HEAD_SHA'));
@@ -36,6 +36,32 @@ function candidateComments(comments: unknown[]) {
   });
 }
 
+function deletedPathsIn(rev: Revision, coverage: unknown): Set<string> {
+  const excluded = (coverage as { excluded?: unknown } | undefined)?.excluded;
+  if (!Array.isArray(excluded)) throw new Error('Incomplete OCR coverage');
+  const deleted = new Set<string>();
+  for (const item of excluded) {
+    const record = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+    const path = record.path;
+    if (record.exclude_reason !== 'deleted' || typeof path !== 'string' || !rev.paths.includes(path) || deleted.has(path))
+      throw new Error('Incomplete OCR coverage');
+    deleted.add(path);
+  }
+  if (deleted.size > 0) {
+    const present = gitText('ls-tree', '-z', '--full-tree', rev.head, '--', ...deleted)
+      .split('\0')
+      .filter(Boolean)
+      .some((entry) => {
+        const tab = entry.indexOf('\t');
+        if (tab < 0) return true;
+        const header = entry.slice(0, tab).split(' ');
+        return header[1] !== 'tree' && deleted.has(entry.slice(tab + 1));
+      });
+    if (present) throw new Error('Incomplete OCR coverage');
+  }
+  return deleted;
+}
+
 export function officialReview(rev: Revision, usage: (input: unknown, output: unknown) => void): unknown[] {
   const source = readFileSync(join(required('RUNNER_TEMP'), 'official', 'ocr-result.json'), 'utf8');
   const result = JSON.parse(source);
@@ -57,21 +83,26 @@ export function officialReview(rev: Revision, usage: (input: unknown, output: un
     throw new Error('Unexpected OCR version, model or revision');
   usage(summary?.input_tokens, summary?.output_tokens);
   const coverage = manifest.coverage;
+  const deleted = deletedPathsIn(rev, coverage);
+  const expected = rev.paths.filter((path) => !deleted.has(path));
+  const terminal = expected.length > 0 ? 'complete' : 'skipped';
   const matches = (items: { path: string }[]) =>
-    Array.isArray(items) && isDeepStrictEqual(items.map((item) => item.path).sort(), rev.paths);
+    Array.isArray(items) &&
+    items.every((item) => item && typeof item === 'object' && typeof item.path === 'string') &&
+    isDeepStrictEqual(items.map((item) => item.path).sort(), expected);
   if (
-    result.status !== 'complete' ||
-    manifest.terminal_state !== 'complete' ||
+    result.status !== terminal ||
+    manifest.terminal_state !== terminal ||
     manifest.run_failure ||
     ![undefined, false].includes(summary?.budget_exceeded) ||
-    summary?.files_reviewed !== rev.paths.length ||
+    summary?.files_reviewed !== expected.length ||
     !matches(coverage?.selected) ||
     !matches(coverage?.completed) ||
-    ![coverage.failed, coverage.excluded, coverage.waived, coverage.reused].every((items) => Array.isArray(items) && items.length === 0) ||
+    ![coverage?.failed, coverage?.waived, coverage?.reused].every((items) => Array.isArray(items) && items.length === 0) ||
     result.tool_calls?.failure_by_tool?.code_comment ||
     !Array.isArray(comments) ||
     summary.comments !== comments.length ||
-    comments.some((item) => !rev.paths.includes(item?.path) || typeof item.content !== 'string' || !item.content.trim())
+    comments.some((item) => !expected.includes(item?.path) || typeof item.content !== 'string' || !item.content.trim())
   )
     throw new Error('Incomplete OCR coverage');
   const candidates = candidateComments(comments);

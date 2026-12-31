@@ -39,7 +39,7 @@ interface OcrReport {
       failed: unknown[];
       waived: unknown[];
       reused: unknown[];
-      excluded: unknown[];
+      excluded: { path: string; exclude_reason: string; item_id?: string }[];
     };
   };
 }
@@ -64,12 +64,15 @@ function gitEnvironment(root: string, config: string): NodeJS.ProcessEnv {
   return env;
 }
 
-function createFixture(root: string) {
+function createFixture(
+  root: string,
+  options: { modified?: readonly string[]; deleted?: readonly string[]; added?: Record<string, string> } = {},
+) {
   const repo = join(root, 'repo');
   const official = join(root, 'official');
   const config = join(root, 'gitconfig');
-  mkdirSync(repo);
-  mkdirSync(official);
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(official, { recursive: true });
   writeFileSync(config, '');
   const env = gitEnvironment(root, config);
   const git = (...args: string[]) =>
@@ -84,16 +87,36 @@ function createFixture(root: string) {
   git('config', 'core.autocrlf', 'false');
   mkdirSync(join(repo, '.ael'));
   mkdirSync(join(repo, 'tests'));
+  mkdirSync(join(repo, 'docs'));
+  writeFileSync(join(repo, 'docs/obsolete.md'), 'obsolete note\n');
   writeFileSync(join(repo, '.ael/ael.pins'), 'initial pins\n');
   writeFileSync(join(repo, 'tests/sample.e2e.ts'), "test('baseline', () => {});\n");
   git('add', '-A');
   git('commit', '-qm', 'base');
   const base = git('rev-parse', 'HEAD');
-  writeFileSync(join(repo, '.ael/ael.pins'), 'updated pins\n');
-  writeFileSync(join(repo, 'tests/sample.e2e.ts'), "test('changed', () => {});\n");
+  const modified = options.modified ?? ['.ael/ael.pins', 'tests/sample.e2e.ts'];
+  for (const file of modified) writeFileSync(join(repo, file), 'updated\n');
+  for (const file of options.deleted ?? []) rmSync(join(repo, file));
+  for (const [file, content] of Object.entries(options.added ?? {})) {
+    mkdirSync(dirname(join(repo, file)), { recursive: true });
+    writeFileSync(join(repo, file), content);
+  }
+  if (modified.includes('tests/sample.e2e.ts') && !options.deleted?.includes('tests/sample.e2e.ts')) {
+    writeFileSync(join(repo, 'tests/sample.e2e.ts'), "test('changed', () => {});\n");
+  }
   git('add', '-A');
   git('commit', '-qm', 'head');
   const head = git('rev-parse', 'HEAD');
+  const changedPaths = execFileSync('git', ['diff', '--no-renames', '--name-only', base, head], {
+    cwd: repo,
+    env,
+    encoding: 'utf8',
+    windowsHide: true,
+  })
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .sort();
   const reportPath = join(official, 'ocr-result.json');
   const run = (command: 'prepare' | 'verify') =>
     spawnSync(process.execPath, [CLI, command], {
@@ -110,9 +133,10 @@ function createFixture(root: string) {
         RUNNER_TEMP: root,
         GITHUB_OUTPUT: join(root, 'outputs'),
         GITHUB_PATH: join(root, 'paths'),
+        TMPDIR: root,
       },
     });
-  return { base, head, reportPath, verify: () => run('verify'), prepare: () => run('prepare') };
+  return { base, head, changedPaths, reportPath, verify: () => run('verify'), prepare: () => run('prepare') };
 }
 
 function validReport(base: string, head: string): OcrReport {
@@ -144,6 +168,25 @@ function validReport(base: string, head: string): OcrReport {
       },
     },
   };
+}
+
+function ocrReportFor(base: string, head: string, selectedPaths: string[], deletedPaths: string[]): OcrReport {
+  const report = validReport(base, head);
+  const status = selectedPaths.length > 0 ? 'complete' : 'skipped';
+  report.status = status;
+  report.manifest.terminal_state = status;
+  report.summary.files_reviewed = selectedPaths.length;
+  report.manifest.coverage.selected = selectedPaths.map((path) => ({ path }));
+  report.manifest.coverage.completed = selectedPaths.map((path) => ({ path }));
+  report.manifest.coverage.excluded = deletedPaths.map((path) => ({ path, exclude_reason: 'deleted' }));
+  return report;
+}
+
+type OcrFixture = ReturnType<typeof createFixture>;
+
+function runReport(fixture: OcrFixture, report: OcrReport): ReturnType<OcrFixture['verify']> {
+  writeFileSync(fixture.reportPath, JSON.stringify(report));
+  return fixture.verify();
 }
 
 test.describe('官方 OCR 报告校验', { platforms: ['node'], tags: ['smoke', 'green-zone'] }, () => {
@@ -288,6 +331,144 @@ test.describe('官方 OCR 报告校验', { platforms: ['node'], tags: ['smoke', 
       const missing = fixture.verify();
       expect(missing.status, '缺失报告').toBe(1);
       expect(missing.stderr).toContain('ENOENT');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('接受 Git 已核实为已删除文件的 excluded deleted 记录（混合与纯删除）', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ocr-deleted-'));
+    try {
+      const mixed = createFixture(join(root, 'mixed'), { deleted: ['docs/obsolete.md'] });
+      const mixedResult = runReport(mixed, ocrReportFor(mixed.base, mixed.head, CHANGED, ['docs/obsolete.md']));
+      expect(mixedResult.status, mixedResult.stderr).toBe(0);
+      expect(JSON.parse(mixedResult.stdout)).toMatchObject({ paths: mixed.changedPaths, comments: 0 });
+
+      const deletedPaths = [...CHANGED].sort();
+      const deletionOnly = createFixture(join(root, 'only'), { modified: [], deleted: CHANGED });
+      const skippedResult = runReport(deletionOnly, ocrReportFor(deletionOnly.base, deletionOnly.head, [], deletedPaths));
+      expect(skippedResult.status, skippedResult.stderr).toBe(0);
+      expect(JSON.parse(skippedResult.stdout)).toMatchObject({ paths: deletedPaths, comments: 0 });
+
+      const fileToDir = createFixture(join(root, 'dir'), {
+        deleted: ['docs/obsolete.md'],
+        added: { 'docs/obsolete.md/nested.md': 'nested content\n' },
+      });
+      const surviving = [...CHANGED, 'docs/obsolete.md/nested.md'];
+      const dirResult = runReport(fileToDir, ocrReportFor(fileToDir.base, fileToDir.head, surviving, ['docs/obsolete.md']));
+      expect(dirResult.status, dirResult.stderr).toBe(0);
+      expect(JSON.parse(dirResult.stdout)).toMatchObject({ paths: fileToDir.changedPaths });
+
+      const withComment = ocrReportFor(mixed.base, mixed.head, CHANGED, ['docs/obsolete.md']);
+      withComment.summary.comments = 1;
+      withComment.comments = [{ path: 'tests/sample.e2e.ts', content: 'surviving file finding' }];
+      const commentResult = runReport(mixed, withComment);
+      expect(commentResult.status, commentResult.stderr).toBe(0);
+      expect(JSON.parse(commentResult.stdout)).toMatchObject({ comments: 1 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('拒绝把存活文件伪装成已删除排除或借删除放宽评论与覆盖范围', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ocr-deleted-forge-'));
+    try {
+      const mixed = createFixture(join(root, 'mixed'), { deleted: ['docs/obsolete.md'] });
+      const reasons = ['user_exclude', 'secret_exclude', 'too_large', 'unsupported_ext'];
+      const mutations: Array<[string, (report: OcrReport) => void]> = [
+        [
+          '存活文件伪装成 deleted 逃避审查',
+          (report) => {
+            report.manifest.coverage.selected = [{ path: '.ael/ael.pins' }];
+            report.manifest.coverage.completed = [{ path: '.ael/ael.pins' }];
+            report.summary.files_reviewed = 1;
+            report.manifest.coverage.excluded.push({ path: 'tests/sample.e2e.ts', exclude_reason: 'deleted' });
+          },
+        ],
+        [
+          '未删除的已跟踪文件混入 deleted 排除',
+          (report) => {
+            report.manifest.coverage.excluded.push({ path: 'tests/sample.e2e.ts', exclude_reason: 'deleted' });
+          },
+        ],
+        [
+          '未在变更集中的路径标为 deleted',
+          (report) => {
+            report.manifest.coverage.excluded.push({ path: 'README.md', exclude_reason: 'deleted' });
+          },
+        ],
+        ...reasons.map((reason): [string, (report: OcrReport) => void] => [
+          `非删除原因 ${reason} 不允许跳过`,
+          (report) => {
+            const first = report.manifest.coverage.excluded[0];
+            if (first) first.exclude_reason = reason;
+          },
+        ]),
+        [
+          '已删除文件仍出现在 selected 中',
+          (report) => {
+            report.manifest.coverage.selected.push({ path: 'docs/obsolete.md' });
+            report.manifest.coverage.completed.push({ path: 'docs/obsolete.md' });
+            report.summary.files_reviewed = 3;
+          },
+        ],
+        [
+          'files_reviewed 与 selected 数量不符',
+          (report) => {
+            report.summary.files_reviewed = 3;
+          },
+        ],
+        [
+          '非删除文件漏报 selected 覆盖',
+          (report) => {
+            report.manifest.coverage.selected = [];
+            report.manifest.coverage.completed = [];
+            report.summary.files_reviewed = 0;
+            report.status = 'skipped';
+            report.manifest.terminal_state = 'skipped';
+          },
+        ],
+        [
+          '对未送审的已删除文件发表评论',
+          (report) => {
+            report.summary.comments = 1;
+            report.comments = [{ path: 'docs/obsolete.md', content: 'deleted file finding' }];
+          },
+        ],
+        [
+          'excluded 重复报告同一已删除路径',
+          (report) => {
+            report.manifest.coverage.excluded.push({ path: 'docs/obsolete.md', exclude_reason: 'deleted' });
+          },
+        ],
+        [
+          'manifest 非纯删除谎称 skipped 终态',
+          (report) => {
+            report.manifest.terminal_state = 'skipped';
+          },
+        ],
+      ];
+      for (const [name, mutate] of mutations) {
+        const report = ocrReportFor(mixed.base, mixed.head, CHANGED, ['docs/obsolete.md']);
+        mutate(report);
+        const result = runReport(mixed, report);
+        expect(result.status, name).toBe(1);
+        expect(result.stderr, name).toContain('Incomplete OCR coverage');
+      }
+
+      const statusLie = ocrReportFor(mixed.base, mixed.head, CHANGED, ['docs/obsolete.md']);
+      statusLie.status = 'skipped';
+      const statusLieResult = runReport(mixed, statusLie);
+      expect(statusLieResult.status, 'report.status 谎称 skipped 终态').toBe(1);
+      expect(statusLieResult.stderr).toContain('Incomplete OCR coverage');
+
+      const deletedPaths = [...CHANGED].sort();
+      const deletionOnly = createFixture(join(root, 'only'), { modified: [], deleted: CHANGED });
+      const skippedReport = ocrReportFor(deletionOnly.base, deletionOnly.head, [], deletedPaths);
+      skippedReport.status = 'complete';
+      const pureLie = runReport(deletionOnly, skippedReport);
+      expect(pureLie.status, '纯删除谎称 complete 终态').toBe(1);
+      expect(pureLie.stderr, '纯删除谎称 complete 终态').toContain('Incomplete OCR coverage');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
