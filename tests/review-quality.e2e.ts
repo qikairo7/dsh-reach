@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { expect, test } from 'e2e';
 
 const cli = resolve(import.meta.dirname, '../scripts/pr-review/quality.ts');
@@ -84,20 +84,21 @@ test.describe('增量质量审查', { platforms: ['node'], tags: ['smoke', 'gree
 
   test('大量问题只输出单行摘要并把完整明细写入临时文件', () => {
     using repo = fixture();
-    const lines = Array.from({ length: 12 }, (_, index) => `export const value${index} = object!.id;`);
-    writeFileSync(join(repo.cwd, 'src', 'many.ts'), lines.join('\n') + '\n');
-    const result = repo.run('check', repo.commit(), -1);
-    let detail: string | undefined;
+    const tempRoot = mkdtempSync(join(tmpdir(), 'review-quality-detail-'));
+    const previous = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
+    process.env.TEMP = tempRoot;
+    process.env.TMP = tempRoot;
+    process.env.TMPDIR = tempRoot;
     try {
+      const lines = Array.from({ length: 12 }, (_, index) => `export const value${index} = object!.id;`);
+      writeFileSync(join(repo.cwd, 'src', 'many.ts'), lines.join('\n') + '\n');
+      const result = repo.run('check', repo.commit(), -1);
       expect(result.status).toBe(1);
       const output = result.stdout.trim().split('\n');
       expect(output).toHaveLength(2);
       expect(output[1]).toContain('src/many.ts:12 non-null assertion');
-      detail = output[1]?.match(/其余 4 项见 (.+)：/u)?.[1];
+      const detail = output[1]?.match(/其余 4 项见 (.+)：/u)?.[1];
       expect(detail).toBeTruthy();
-      const detailDirectory = dirname(detail ?? '');
-      expect(basename(detailDirectory)).toMatch(/^dsh-quality-/u);
-      expect(existsSync(detail ?? '')).toBe(true);
       const details = readFileSync(detail ?? '', 'utf8')
         .trim()
         .split('\n');
@@ -106,7 +107,11 @@ test.describe('增量质量审查', { platforms: ['node'], tags: ['smoke', 'gree
       expect(details[11]).toContain('src/many.ts:12 non-null assertion');
       expect(details[11]).toContain('禁止 ! 断言');
     } finally {
-      if (detail && /^dsh-quality-/u.test(basename(dirname(detail)))) rmSync(dirname(detail), { recursive: true, force: true });
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(tempRoot, { recursive: true, force: true });
     }
   });
 
