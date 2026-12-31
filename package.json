@@ -100,7 +100,7 @@
     "quick:local": "node scripts/verification.ts local types=check:types policy=check:standards lint=lint",
     "check:types": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "check:types:tests": "tsc -p tsconfig.tests.json --noEmit",
-    "check:standards": "node scripts/check-standards.ts && node scripts/check-compatibility.ts && node scripts/topology.ts --check && node scripts/verification.ts audit && knip --no-progress --include files,dependencies,unlisted,unresolved,binaries",
+    "check:standards": "node scripts/check-standards.ts && node scripts/check-e2e-collection.ts && node scripts/check-compatibility.ts && node scripts/topology.ts --check && node scripts/verification.ts audit && knip --no-progress --include files,dependencies,unlisted,unresolved,binaries",
     "check:tla": "node scripts/check-models.ts",
     "check:coverage": "node scripts/check-coverage.ts",
     "check:comments": "node scripts/check-no-comments.ts",
@@ -112,6 +112,7 @@
     "format": "prettier --write .",
     "format:check": "node scripts/format-check.ts .",
     "e2e": "node scripts/dev-runtime.ts node scripts/e2e-run.ts",
+    "e2e:flake-report": "node scripts/e2e-flake-report.ts",
     "e2e:sanitize": "node scripts/e2e-sanitize.ts",
     "release:plan": "node scripts/publish-release.ts",
     "release:verify": "node scripts/verify-published.ts"

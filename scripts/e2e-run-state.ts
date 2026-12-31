@@ -209,6 +209,54 @@ function writeVerification(output: string, document: Record<string, unknown>): v
   }
 }
 
+function recordTestResults(report: Record<string, unknown> | undefined): void {
+  if (!report || !Array.isArray(report.results)) return;
+  const groups = new Map<string, Record<string, unknown>>();
+  for (const group of Array.isArray(report.serialGroups) ? report.serialGroups : []) {
+    if (!group || typeof group !== 'object') continue;
+    const item = group as Record<string, unknown>;
+    if (typeof item.id === 'string') groups.set(item.id, item);
+  }
+  for (const result of report.results) {
+    if (!result || typeof result !== 'object') continue;
+    const item = result as Record<string, unknown>;
+    if (typeof item.testId !== 'string') continue;
+    if (item.selected === false) continue;
+    const group = typeof item.serialGroupId === 'string' ? groups.get(item.serialGroupId) : undefined;
+    const status = group && typeof group.status === 'string' ? group.status : item.status;
+    if (typeof status !== 'string') continue;
+    const attempts = Array.isArray(group?.attempts) ? group.attempts : Array.isArray(item.attempts) ? item.attempts : [];
+    const attemptStatuses = attempts
+      .map((entry: unknown) => (entry && typeof entry === 'object' ? (entry as Record<string, unknown>).status : undefined))
+      .filter((entry): entry is string => typeof entry === 'string');
+    const durationMs = attempts.reduce<number>((sum, entry: unknown) => {
+      if (!entry || typeof entry !== 'object') return sum;
+      const value = (entry as Record<string, unknown>).durationMs;
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? sum + value : sum;
+    }, 0);
+    const source = group ?? item;
+    const titlePath =
+      Array.isArray(source.titlePath) && source.titlePath.every((value: unknown) => typeof value === 'string')
+        ? source.titlePath.join(' > ')
+        : undefined;
+    recordTelemetry({
+      kind: 'e2e',
+      event: 'test-finish',
+      testId: item.testId,
+      outcome: status,
+      status,
+      ...(typeof source.file === 'string' ? { file: source.file } : {}),
+      ...(titlePath === undefined ? {} : { title: titlePath }),
+      ...(typeof source.targetId === 'string' ? { target: source.targetId } : {}),
+      ...(typeof source.agent === 'string' ? { agent: source.agent } : {}),
+      ...(typeof source.repeat === 'number' ? { repeat: source.repeat } : {}),
+      attempt: attempts.length,
+      ...(attemptStatuses.length > 0 ? { attemptStatuses } : {}),
+      ...(attempts.length > 0 ? { durationMs } : {}),
+    });
+  }
+}
+
 export function beginRun(id: string, coverage: boolean, output = resolve('.e2e/run'), coverageGate = coverage) {
   mkdirSync(output, { recursive: true });
   invalidateVerification(output);
@@ -271,6 +319,7 @@ export function completeRun(start: ReturnType<typeof beginRun>, output: string, 
     unchanged,
     exitCode: finalCode,
   });
+  if (unchanged) recordTestResults(report);
   if (!unchanged) console.error('E2E inputs changed during execution; the result is not valid for the current worktree');
   return finalCode;
 }
