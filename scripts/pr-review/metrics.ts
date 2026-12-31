@@ -217,14 +217,18 @@ function ratio(numerator: number, denominator: number): number | null {
   return denominator === 0 ? null : numerator / denominator;
 }
 
-function sumTokens(calls: readonly MetricsCall[], field: 'input' | 'output'): bigint | null {
+function sumTokens(calls: readonly MetricsCall[], field: 'input' | 'output'): { total: bigint; missing: number } {
   let total = 0n;
+  let missing = 0;
   for (const call of calls) {
     const value = call[field];
-    if (value === null) return null;
+    if (value === null) {
+      missing += 1;
+      continue;
+    }
     total += BigInt(value);
   }
-  return total;
+  return { total, missing };
 }
 
 function sumUsd(calls: readonly MetricsCall[]): number | null {
@@ -236,8 +240,19 @@ function sumUsd(calls: readonly MetricsCall[]): number | null {
   return Number.isFinite(total) ? total : null;
 }
 
-function formatTokens(value: bigint | null): string {
-  return value === null ? '未知' : value.toString();
+function formatTokens(usage: { total: bigint; missing: number; complete?: boolean }): string {
+  if (usage.missing === 0) return usage.total.toString();
+  if (usage.total === 0n || usage.complete === false) return '未知';
+  return `${usage.total}（另有 ${usage.missing} 次未返回）`;
+}
+
+function sumCombinedTokens(usage: readonly { total: bigint; missing: number }[]) {
+  const emptyDimension = usage.some((item) => item.missing > 0 && item.total === 0n);
+  return {
+    total: usage.reduce((sum, item) => sum + item.total, 0n),
+    missing: usage.reduce((sum, item) => sum + item.missing, 0),
+    complete: !emptyDimension,
+  };
 }
 
 function formatUsd(value: number | null): string {
@@ -260,11 +275,11 @@ function sampleWarning(samples: number, minimum: number): string {
 export function renderCallUsage(calls: readonly MetricsCall[]): string[] {
   const input = sumTokens(calls, 'input');
   const output = sumTokens(calls, 'output');
-  const total = input === null || output === null ? null : input + output;
+  const total = sumCombinedTokens([input, output]);
   return [
     ...(calls.some((call) => call.role === 'ocr-total')
       ? [
-          '- 调用数：未知',
+          '- 已记录的 OCR 调用数：未知（内部批次调用未逐次上报）',
           `- OCR 汇总批次：${calls.filter((call) => call.role === 'ocr-total').length}`,
           `- 已逐次记录：${calls.filter((call) => call.role !== 'ocr-total').length}`,
         ]
