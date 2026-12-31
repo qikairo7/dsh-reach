@@ -17,7 +17,7 @@ permissions:
 
 concurrency:
   group: compatibility-${{ github.ref }}-${{ inputs.target_sha }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' || github.event_name != 'workflow_dispatch' }}
 
 env:
   EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
@@ -51,6 +51,15 @@ jobs:
           version: 12.31.0
           runtime: node@24.24.0
           install: false
+      - id: install
+        run: pnpm install --frozen-lockfile
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/AppData/Local/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('node_modules/.pnpm/playwright-core@*/node_modules/playwright-core/browsers.json') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
       - name: Download and verify the Windows font
         id: hostFont
         shell: pwsh
@@ -79,7 +88,6 @@ jobs:
           git worktree add --detach "$temp/ptc" HEAD
           mapfile -t hosts < "$temp/hosts.txt"
           (
-            pnpm install --frozen-lockfile &&
             pnpm exec e2e-web install chromium &&
             cd "$temp/ptc" &&
             pnpm install --offline --frozen-lockfile
@@ -97,6 +105,7 @@ jobs:
         env:
           CI: 'true'
           HOST_RESULTS: ${{ runner.temp }}/host-results
+          GITHUB_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           temp=$(cygpath -u "$RUNNER_TEMP")
@@ -145,6 +154,7 @@ jobs:
           CHECK_RESULTS: >-
             revision=${{steps.revision.outcome}}
             hostFont=${{steps.hostFont.outcome}}
+            install=${{steps.install.outcome}}
             hostSetup=${{steps.hostSetup.outcome}}
             hostModes=${{steps.hostModes.outcome}}
         run: node scripts/verification.ts report
@@ -152,7 +162,7 @@ jobs:
   host-compatibility:
     needs: hosts
     if: always()
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
