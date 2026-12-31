@@ -5,7 +5,7 @@
     "scripts/verify-live/**/*.ts",
     "e2e.config.ts",
     "scripts/e2e-*.ts",
-    "scripts/release/prerequisites.ts",
+    "scripts/pre-commit.ts",
     "tests/**/*.e2e.ts",
     "scripts/coverage-probe.ts",
     "scripts/client-coverage-hook.ts",

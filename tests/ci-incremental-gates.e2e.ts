@@ -62,7 +62,7 @@ test.describe('平时 CI 只跑真实增量与发版前全量', { platforms: ['n
           '',
         ].join('\n'),
       );
-      const result = spawnSync(process.execPath, ['--import', preload, CI_SCRIPT, 'plan'], {
+      const result = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, CI_SCRIPT, 'plan'], {
         cwd: root,
         encoding: 'utf8',
         windowsHide: true,
@@ -165,20 +165,24 @@ test.describe('平时 CI 只跑真实增量与发版前全量', { platforms: ['n
           JSON.stringify({ dispatched: [], fullConclusion: 'success', checkConclusion: 'success', ...mutate }),
           'utf8',
         );
-        const res = spawnSync(process.execPath, ['--import', service, resolve(ROOT, 'scripts/release/prerequisites.ts')], {
-          cwd: root,
-          encoding: 'utf8',
-          windowsHide: true,
-          timeout: 20_000,
-          env: {
-            ...envBase,
-            GH_TOKEN: 'fixture',
-            GITHUB_REPOSITORY: 'owner/repo',
-            PUBLISH_TARGET_SHA: targetSha,
-            FAKE_STATE: statePath,
-            TARGET_SHA: targetSha,
+        const res = spawnSync(
+          process.execPath,
+          ['--import', pathToFileURL(service).href, resolve(ROOT, 'scripts/release/prerequisites.ts')],
+          {
+            cwd: root,
+            encoding: 'utf8',
+            windowsHide: true,
+            timeout: 20_000,
+            env: {
+              ...envBase,
+              GH_TOKEN: 'fixture',
+              GITHUB_REPOSITORY: 'owner/repo',
+              PUBLISH_TARGET_SHA: targetSha,
+              FAKE_STATE: statePath,
+              TARGET_SHA: targetSha,
+            },
           },
-        });
+        );
         const saved = JSON.parse(readFileSync(statePath, 'utf8')) as { dispatched: string[] };
         return { status: res.status, stderr: res.stderr, stdout: res.stdout, dispatched: saved.dispatched };
       };
