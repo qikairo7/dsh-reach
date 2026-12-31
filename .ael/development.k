@@ -17,7 +17,8 @@ impl.Bind(ref.invariant("local_verification_preserves_gates")) {
         impl.file("tests/workspace-state.e2e.ts", purpose = "Checks current input identity through the digest CLI, including ignored local configuration and nested source paths.")
         impl.file("tests/workspace-nested-git.e2e.ts", purpose = "Checks that non-repository directories nested inside a parent Git repository hash their own inputs.")
         impl.file("scripts/tla/verification.tla.ts", purpose = "Explores bounded dependency scheduling and interruption with the production dispatch policy.")
-        impl.file("scripts/check-verification-model.ts", purpose = "Requires counterexamples when dispatch limits, dependency checks, cancellation or lock ownership are removed.")
+        impl.file("scripts/check-verification-models.ts", purpose = "Declares bounded dispatch and lease ownership mutations for the shared model runner.")
+        impl.file("scripts/check-models.ts", purpose = "Runs every declared model with counterexample evidence and rejects unregistered model files.")
     ]
     unverified = [
         impl.Gap { reason = "The finite model contains three independent checks, compilation and packaging. It assumes atomic state transitions and does not prove operating-system process cleanup. Real CLI regressions exercise representative failures." }
@@ -34,6 +35,7 @@ ael.Invariant("development_cache_matches_inputs") {
 impl.Bind(ref.invariant("development_cache_matches_inputs")) {
     verified_by = [
         impl.file("tests/pack-cache.e2e.ts", purpose = "Runs the real package-cache CLI to check reuse, invalidation, corruption, competing callers and failed builds.")
+        impl.file("tests/pack-toolchain.e2e.ts", purpose = "Checks Corepack pnpm resolution and offline packing without package manager version bootstrap requests.")
         impl.file("tests/format-cache.e2e.ts", purpose = "Runs native content-cached formatting and rejects content, configuration and plugin changes without modifying inputs.")
         impl.file("tests/developer-runtime.e2e.ts", purpose = "Exercises the development runtime used by cached verification commands.")
     ]
@@ -62,7 +64,7 @@ impl.Bind(ref.invariant("e2e_optimization_preserves_evidence")) {
         impl.file("tests/e2e-ci.e2e.ts", purpose = "Checks partition input identity and merged verification metadata binding for report, coverage and worktree inputs.")
         impl.file("tests/verification.e2e.ts", purpose = "Rejects mismatched behavior reports, coverage summaries, worktree inputs and incomplete QA evidence.")
         impl.file("scripts/tla/verification-lease.tla.ts", purpose = "Interleaves two lock owners with the production token-matching release policy.")
-        impl.file("scripts/check-verification-model.ts", purpose = "Requires an ownership counterexample when another actor can release the lock.")
+        impl.file("scripts/check-verification-models.ts", purpose = "Injects a non-owner release mutation into the shared model runner.")
     ]
     unverified = [
         impl.Gap { reason = "Offline matrix fixtures do not establish hosted GitHub scheduling or real compatibility outcomes. Catchable POSIX signals are distinct from Windows process termination or hard kills; an uncatchable termination leaves invalid metadata and may require identity-checked cleanup. Startup cancellation waits for bounded host startup before teardown. The lock model assumes exclusive atomic creation and no manual replacement of an active lock." }

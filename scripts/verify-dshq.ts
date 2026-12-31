@@ -161,7 +161,7 @@ async function main(): Promise<void> {
       pnpm.command,
       [...pnpm.prefix, 'pack', '--config.ignore-scripts=true', '--pack-destination', packDir],
       ROOT,
-      isolatedEnv(scratch),
+      { ...isolatedEnv(scratch), PNPM_CONFIG_PM_ON_FAIL: 'ignore' },
     );
     if (packed.status !== 0) throw new Error(`pnpm pack 失败：${packed.stderr.slice(-400)}`);
     const tarballs = readdirSync(packDir).filter((name) => name.endsWith('.tgz'));

@@ -56,6 +56,7 @@ impl.Bind(ref.invariant("shared_retry_deadline")) {
     verified_by = [
         impl.file("scripts/tla/cooldown.tla.ts", purpose = "Models two writers, an independent key and expiration.")
         impl.file("scripts/check-cooldown.ts", purpose = "Checks deadlines and requires counterexamples for three faulty policies.")
+        impl.file("scripts/tla-runner.ts", purpose = "Checks model compilation, state bounds, completed exploration and counterexamples.")
         impl.file("tests/shared-cooldown.e2e.ts", purpose = "Checks independent processes, expiry and absence of raw credentials.")
         impl.file("tests/support/cooldown-worker.ts", purpose = "Executes a native tool with a synthetic credential in a fresh process.")
     ]
