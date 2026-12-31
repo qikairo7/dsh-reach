@@ -98,6 +98,9 @@ export function cleanEnvironment(env: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv
     'TERM',
     'NO_COLOR',
     'FORCE_COLOR',
+    'CI',
+    'GITHUB_ACTIONS',
+    'DSH_LOCAL_E2E',
   ]);
   const base = Object.fromEntries(
     Object.entries(process.env).filter(([key, value]) => value !== undefined && allowed.has(key.toUpperCase())),

@@ -2,6 +2,15 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, globSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+function enforceLocalE2eGate() {
+  if (process.env.DSH_LOCAL_E2E === '1') return;
+  if (process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true') return;
+  console.error(
+    'LOCAL_E2E_BLOCKED (e2e-product)：按仓库规则，本机禁止运行 test:product 或 test:infra；验证请交由 GitHub Actions 远端执行。仅当主人明确要求本机复现时，显式设置环境变量 DSH_LOCAL_E2E=1 后重试。',
+  );
+  process.exit(78);
+}
+
 const INFRA_FILES: readonly string[] = [
   'tests/ael-review-evidence.e2e.ts',
   'tests/agent-context.e2e.ts',
@@ -46,6 +55,7 @@ const INFRA_FILES: readonly string[] = [
   'tests/jev-choice.e2e.ts',
   'tests/jev-privacy.e2e.ts',
   'tests/jev-selection.e2e.ts',
+  'tests/local-e2e-gate.e2e.ts',
   'tests/local-verification.e2e.ts',
   'tests/main-compatibility-gate.e2e.ts',
   'tests/merge-checks.e2e.ts',
@@ -103,6 +113,7 @@ const INFRA_FILES: readonly string[] = [
 
 const root = resolve(import.meta.dirname, '..');
 const infraSet = new Set(INFRA_FILES);
+enforceLocalE2eGate();
 const mode = process.argv[2];
 
 function main(): number {

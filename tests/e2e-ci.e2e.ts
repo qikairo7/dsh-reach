@@ -22,6 +22,7 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
         windowsHide: true,
         env: {
           PATH: process.env.PATH,
+          GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
           SystemRoot: process.env.SystemRoot,
           TEMP: process.env.TEMP,
           TMP: process.env.TMP,
