@@ -134,13 +134,17 @@ export const DEFAULT_SETTINGS = Object.freeze({
 
 export { SETTINGS_SPEC };
 
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/g, (char) => String.fromCharCode(char.charCodeAt(0) + 32));
+}
+
 export function parseProviderOrder(value: unknown): string[] | undefined {
   const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,;\s]+/u) : undefined;
   if (raw === undefined) return undefined;
   const names: string[] = [];
   for (const item of raw) {
     if (typeof item !== 'string') return undefined;
-    const name = item.trim().toLowerCase();
+    const name = asciiLower(item.trim());
     if (name.length > 0) names.push(name);
   }
   if (names.length === 0 || names.some((name) => !isProviderId(name))) return undefined;
@@ -158,7 +162,7 @@ export function parseFailureClasses(value: unknown, fallback: readonly string[])
   const classes: string[] = [];
   for (const item of raw) {
     if (typeof item !== 'string') return [...fallback];
-    const name = item.trim().toLowerCase();
+    const name = asciiLower(item.trim());
     if (name.length === 0) continue;
     if (!isFailureClass(name)) return [...fallback];
     classes.push(name);

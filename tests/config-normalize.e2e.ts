@@ -25,7 +25,7 @@ test.describe('配置入口归一化', { platforms: ['node'], tags: ['logic', 's
     expect(fieldValue(defaults.defaultSearchOrder)).toBe('anysearch,keenable,exa,tavily,firecrawl,crawl4ai,tinyfish');
     expect(fieldValue(Config({ tavilyApiKeyEnv: '' }).tavilyApiKeyEnv)).toBe('');
     expect(fieldValue(Config({ tavilyApiKeyEnv: ' TAVILY_API_KEY ' }).tavilyApiKeyEnv)).toBe('TAVILY_API_KEY');
-    expect(fieldValue(Config({ defaultSearchOrder: 'Keenable' }).defaultSearchOrder)).toBe('keenable');
+    expect(fieldValue(Config({ defaultSearchOrder: ' Tavily; ANYSEARCH ' }).defaultSearchOrder)).toBe('tavily,anysearch');
 
     for (const bad of [
       { tavilyEnabled: 'true' },
@@ -34,6 +34,7 @@ test.describe('配置入口归一化', { platforms: ['node'], tags: ['logic', 's
       { semanticDedupThreshold: 1.1 },
       { fastMaxFallbacks: '0' },
       { defaultSearchOrder: 'tavily,unknown' },
+      { defaultSearchOrder: 'Keenable' },
       { defaultSearchOrder: 'tavily,anyſearch' },
       { tavilyApiKeyEnv: 'bad reference' },
       { fallbackFailureClasses: ['quota', 'unknown-class'] },
