@@ -231,7 +231,10 @@ test.describe('离线评测命令', { platforms: ['node'], tags: ['standards', '
         { skillFiles: ['absent.json'] },
         { skills: [{ name: 'no-content' }] },
         { skills: ['a', 'b'].map((name) => ({ id: 'same', name, description: 'probe', content: name })) },
-        { skills: [{ id: 'source-verify', name: 'source-verify', description: 'probe', content: 'body' }], skillNames: ['source-verify'] },
+        {
+          skills: [{ id: 'source-verify-alt', name: 'source-verify', description: 'probe', content: 'body' }],
+          skillNames: ['source-verify'],
+        },
       ]) {
         writeFileSync(file, JSON.stringify({ id: 'probe', description: 'probe', ...override }));
         const result = spawnSync(process.execPath, args, {
