@@ -175,7 +175,7 @@
           "content_hash": "8684327523092b2d56371f8102d55823ac25e77f8763a2d4a9f508910a9e5946"
         },
         "tests/verification-cancellation.e2e.ts": {
-          "content_hash": "7972217d7c8fb1f0ca6ab91bdcf4d41e49a86927e9dc5fde82ea778a6130c6db"
+          "content_hash": "6b3e73df56ce4e9614f53537d959e57f30443f35bbd41edfdd69deff7bd57f61"
         },
         "tests/workspace-nested-git.e2e.ts": {
           "content_hash": "059dca586633f732f869747066beacbda86813a95634e9f8ea49e3719e50bdc7"
