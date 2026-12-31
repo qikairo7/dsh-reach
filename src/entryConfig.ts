@@ -1,6 +1,10 @@
 import z from '@deepseek-ai/schemastery';
-import { assertNever, SETTINGS_SPEC, settingDefault } from './settings.ts';
+import { PROVIDER_IDS } from './catalog.ts';
+import { assertNever, CREDENTIAL_REFERENCE_PATTERN, SETTINGS_SPEC, settingDefault } from './settings.ts';
 import type { SettingsSpec } from './settings.ts';
+
+const PROVIDER_ID_PATTERN = `(?:${PROVIDER_IDS.map((id) => id.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|')})`;
+const PROVIDER_ORDER_PATTERN = new RegExp(`^[\\s,;]*(?:${PROVIDER_ID_PATTERN}(?:[\\s,;]+${PROVIDER_ID_PATTERN})*)?[\\s,;]*$`, 'iu');
 
 export type ConfigField = ReturnType<typeof configField>;
 
@@ -16,11 +20,11 @@ export function configField(spec: SettingsSpec) {
     case 'boolean':
       return z.boolean().default(settingDefault(spec));
     case 'order':
-      return z.string().default(settingDefault(spec).join(','));
+      return z.string().pattern(PROVIDER_ORDER_PATTERN).default(settingDefault(spec).join(','));
     case 'failure-classes':
       return z.array(z.union(spec.values)).default([...settingDefault(spec)]);
     case 'string': {
-      const schema = spec.role === undefined ? z.string() : z.string().role(spec.role);
+      const schema = spec.role === undefined ? z.string() : z.string().role(spec.role).pattern(CREDENTIAL_REFERENCE_PATTERN);
       return schema.default(settingDefault(spec));
     }
     case 'number': {

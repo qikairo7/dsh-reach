@@ -1,11 +1,12 @@
 import { FAILURE_CLASSES } from './errors.ts';
 import type { FailureClass } from './errors.ts';
-import { providerEntry, settingsKeyForProvider } from './catalog.ts';
+import { isProviderId, settingsKeyForProvider } from './catalog.ts';
 import { DEFAULT_SEARCH_ORDERS } from './roles.ts';
-import { SETTINGS_SPEC } from './settingsSpec.ts';
+import { DEFAULT_NETWORK_MODE, SETTINGS_SPEC } from './settingsSpec.ts';
 
 export const MAX_KEY_REFS = 8;
-const CREDENTIAL_REFERENCE_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+export const CREDENTIAL_REFERENCE_PATTERN = /^(?:[A-Za-z_][A-Za-z0-9_]*)?$/u;
+const BASE_URL_DEFAULT_PATTERN = /^https:\/\/[a-z0-9.-]+(?::443)?\/*$/iu;
 
 export type CredentialReferenceKind = 'blank' | 'valid' | 'invalid';
 
@@ -43,6 +44,8 @@ export type SettingsSpec = SpecFields & SpecBase;
 export type SettingsKind = SettingsSpec['kind'];
 
 type SpecFor<K extends SettingsKind> = Extract<SettingsSpec, { readonly kind: K }>;
+type StringSpec = Extract<SettingsSpec, { readonly kind: 'string' }>;
+type NumberSpec = Extract<SettingsSpec, { readonly kind: 'number' }>;
 
 type DefaultByKind<K extends SettingsKind> = K extends 'boolean'
   ? boolean
@@ -64,6 +67,29 @@ export function readConfigValue(value: unknown): unknown {
   return value;
 }
 
+function providerDefaults(service: string, baseURL: string, extra: Readonly<Record<string, unknown>> = {}) {
+  return Object.freeze({
+    enabled: true,
+    searchEnabled: true,
+    fetchEnabled: true,
+    apiKeyEnv: `${service.toUpperCase()}_API_KEY`,
+    baseURL,
+    ...extra,
+    networkMode: DEFAULT_NETWORK_MODE,
+  });
+}
+
+function searchOnlyProviderDefaults(service: string, baseURL: string, extra: Readonly<Record<string, unknown>> = {}) {
+  return Object.freeze({
+    enabled: true,
+    searchEnabled: true,
+    apiKeyEnv: `${service.toUpperCase()}_API_KEY`,
+    baseURL,
+    ...extra,
+    networkMode: DEFAULT_NETWORK_MODE,
+  });
+}
+
 export const DEFAULT_SETTINGS = Object.freeze({
   searchMode: 'auto',
   fetchMode: 'fast',
@@ -83,76 +109,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
   defaultSearchOrder: DEFAULT_SEARCH_ORDERS.defaultSearchOrder,
   fetchOrder: DEFAULT_SEARCH_ORDERS.fetchOrder,
   cleanFetchOrder: DEFAULT_SEARCH_ORDERS.cleanFetchOrder,
-  anysearch: Object.freeze({
-    enabled: true,
-    searchEnabled: true,
-    fetchEnabled: true,
-    apiKeyEnv: 'ANYSEARCH_API_KEY',
-    baseURL: 'https://api.anysearch.com',
-    tag: '',
-    zone: 'auto',
-    cleanContent: true,
-    networkMode: 'auto',
-  }),
-  keenable: Object.freeze({
-    enabled: true,
-    searchEnabled: true,
-    fetchEnabled: true,
-    apiKeyEnv: 'KEENABLE_API_KEY',
-    baseURL: 'https://api.keenable.ai',
-    networkMode: 'auto',
-  }),
-  exa: Object.freeze({
-    enabled: true,
-    searchEnabled: true,
-    fetchEnabled: true,
-    apiKeyEnv: 'EXA_API_KEY',
-    baseURL: 'https://api.exa.ai',
-    networkMode: 'auto',
-  }),
-  tavily: Object.freeze({
-    enabled: true,
-    searchEnabled: true,
-    fetchEnabled: true,
-    apiKeyEnv: 'TAVILY_API_KEY',
-    baseURL: 'https://api.tavily.com',
-    includeAnswer: true,
-    networkMode: 'auto',
-  }),
-  firecrawl: Object.freeze({
-    enabled: true,
-    searchEnabled: true,
-    fetchEnabled: true,
-    apiKeyEnv: 'FIRECRAWL_API_KEY',
-    baseURL: 'https://api.firecrawl.dev',
-    networkMode: 'auto',
-  }),
-  tinyfish: Object.freeze({
-    enabled: true,
-    searchEnabled: true,
-    fetchEnabled: true,
-    apiKeyEnv: 'TINYFISH_API_KEY',
-    baseURL: 'https://api.search.tinyfish.ai',
-    fetchBaseURL: 'https://api.fetch.tinyfish.ai',
-    networkMode: 'auto',
-  }),
-  crawl4ai: Object.freeze({
-    enabled: true,
-    searchEnabled: true,
-    fetchEnabled: true,
-    apiKeyEnv: 'CRAWL4AI_API_KEY',
-    networkMode: 'auto',
-    baseURL: 'https://api.crawl4ai.com',
-  }),
-  zhihu: Object.freeze({
-    enabled: true,
-    searchEnabled: true,
-    apiKeyEnv: 'ZHIHU_API_KEY',
-    baseURL: 'https://developer.zhihu.com',
-    includeMetadata: true,
-    searchMode: 'global',
-    networkMode: 'auto',
-  }),
+  anysearch: providerDefaults('anysearch', 'https://api.anysearch.com', { tag: '', zone: 'auto', cleanContent: true }),
+  keenable: providerDefaults('keenable', 'https://api.keenable.ai'),
+  exa: providerDefaults('exa', 'https://api.exa.ai'),
+  tavily: providerDefaults('tavily', 'https://api.tavily.com', { includeAnswer: true }),
+  firecrawl: providerDefaults('firecrawl', 'https://api.firecrawl.dev'),
+  tinyfish: providerDefaults('tinyfish', 'https://api.search.tinyfish.ai', { fetchBaseURL: 'https://api.fetch.tinyfish.ai' }),
+  crawl4ai: providerDefaults('crawl4ai', 'https://api.crawl4ai.com'),
+  zhihu: searchOnlyProviderDefaults('zhihu', 'https://developer.zhihu.com', { includeMetadata: true, searchMode: 'global' }),
   http: Object.freeze({ enabled: true }),
   semanticDedupThreshold: 0.95,
   enrichEnabled: true,
@@ -175,37 +139,48 @@ export const DEFAULT_SETTINGS = Object.freeze({
 export { SETTINGS_SPEC };
 
 export function parseOrder(value: unknown, fallback: readonly string[]): string[] {
-  const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,;\s]+/u) : [];
-  const names = raw.map((name) => String(name).trim().toLowerCase()).filter((name) => name.length > 0 && providerEntry(name) !== undefined);
-  return names.length > 0 ? [...new Set(names)] : [...fallback];
+  const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,;\s]+/u) : undefined;
+  if (raw === undefined) return [...fallback];
+  const names: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') return [...fallback];
+    const name = item.trim().toLowerCase();
+    if (name.length > 0) names.push(name);
+  }
+  if (names.length === 0 || names.some((name) => !isProviderId(name))) return [...fallback];
+  return [...new Set(names)];
 }
 
 export function parseFailureClasses(value: unknown, fallback: readonly string[]): readonly string[] {
-  if (Array.isArray(value)) {
-    return [...new Set(value.map((item) => String(item).trim().toLowerCase()).filter((item) => isFailureClass(item)))];
+  const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,;\s]+/u) : undefined;
+  if (raw === undefined) return [...fallback];
+  if (Array.isArray(value) && raw.length === 0) return [];
+  const classes: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') return [...fallback];
+    const name = item.trim().toLowerCase();
+    if (name.length === 0) continue;
+    if (!isFailureClass(name)) return [...fallback];
+    classes.push(name);
   }
-  if (typeof value === 'string') {
-    const classes = value
-      .split(/[,;\s]+/u)
-      .map((item) => item.trim().toLowerCase())
-      .filter((item) => isFailureClass(item));
-    return classes.length > 0 ? [...new Set(classes)] : [...fallback];
-  }
-  return fallback;
+  if (classes.length === 0) return Array.isArray(value) ? [] : [...fallback];
+  return [...new Set(classes)];
 }
 
 export function parseEnum(value: unknown, allowed: readonly string[], fallback: string): string {
   return typeof value === 'string' && allowed.includes(value) ? value : fallback;
 }
 
+function integerInRange(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max ? value : undefined;
+}
+
 export function positiveInteger(value: unknown, fallback: number): number {
-  const number = typeof value === 'number' ? value : Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : fallback;
+  return integerInRange(value, 1, Number.MAX_SAFE_INTEGER) ?? fallback;
 }
 
 export function nonNegativeInteger(value: unknown, fallback: number, max = Number.MAX_SAFE_INTEGER): number {
-  const number = typeof value === 'number' ? value : Number(value);
-  return Number.isSafeInteger(number) && number >= 0 && number <= max ? number : fallback;
+  return integerInRange(value, 0, max) ?? fallback;
 }
 
 function isSettingsNode(value: unknown): value is Record<string, unknown> {
@@ -233,54 +208,96 @@ function defaultMismatch(spec: SpecBase): TypeError {
   return new TypeError(`默认值与 spec 不符：${spec.key}（${spec.path}）`);
 }
 
+function defaultValid(spec: SettingsSpec, value: unknown): boolean {
+  const kind = spec.kind;
+  switch (spec.kind) {
+    case 'enum':
+      return typeof value === 'string' && spec.values.includes(value);
+    case 'boolean':
+      return typeof value === 'boolean';
+    case 'order':
+      return Array.isArray(value) && value.every((entry) => typeof entry === 'string' && isProviderId(entry));
+    case 'failure-classes':
+      return Array.isArray(value) && value.every((entry) => typeof entry === 'string' && spec.values.includes(entry));
+    case 'string':
+      return typeof value === 'string' && (spec.role !== 'credential-ref' || credentialReferenceKind(value) !== 'invalid');
+    case 'number':
+      if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+      if (spec.min !== undefined && value < spec.min) return false;
+      if (spec.max !== undefined && value > spec.max) return false;
+      return (spec.coerce !== 'positive-integer' && spec.coerce !== 'non-negative-integer') || Number.isSafeInteger(value);
+    default:
+      return assertNever(spec, `unknown setting kind: ${kind}`);
+  }
+}
+
 export function settingDefault<K extends SettingsKind>(spec: SpecFor<K>): DefaultByKind<K> {
   let node: unknown = DEFAULT_SETTINGS;
   for (const key of spec.path.split('.')) {
     if (!isSettingsNode(node) || !Object.hasOwn(node, key)) throw defaultMismatch(spec);
     node = node[key];
   }
-  if (!isDefaultFor(spec.kind, node)) throw defaultMismatch(spec);
+  if (!isDefaultFor(spec.kind, node) || !defaultValid(spec, node)) throw defaultMismatch(spec);
   return node;
+}
+
+function stepAligned(value: number, min: number, step: number): boolean {
+  const steps = (value - min) / step;
+  return Math.abs(steps - Math.round(steps)) <= 1e-9;
+}
+
+function resolveString(spec: StringSpec, value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  if (spec.role === 'credential-ref') {
+    const name = value.trim();
+    return credentialReferenceKind(name) === 'invalid' ? '' : name;
+  }
+  if (spec.key.endsWith('BaseURL') && value !== fallback && BASE_URL_DEFAULT_PATTERN.test(value) && URL.parse(value)?.origin === fallback) {
+    return fallback;
+  }
+  return value;
+}
+
+function resolveNumber(spec: NumberSpec, value: unknown, fallback: number): number {
+  if (spec.coerce === 'positive-integer' || spec.coerce === 'non-negative-integer') {
+    const min = spec.min ?? (spec.coerce === 'positive-integer' ? 1 : 0);
+    const max = spec.max ?? Number.MAX_SAFE_INTEGER;
+    const integer = integerInRange(value, min, max);
+    if (integer === undefined) return fallback;
+    return spec.step !== undefined && !stepAligned(integer, min, spec.step) ? fallback : integer;
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  if (spec.min !== undefined && value < spec.min) return fallback;
+  if (spec.max !== undefined && value > spec.max) return fallback;
+  return spec.step !== undefined && !stepAligned(value, spec.min ?? 0, spec.step) ? fallback : value;
 }
 
 function resolveSetting(spec: SettingsSpec, value: unknown): unknown {
   const kind = spec.kind;
   switch (spec.kind) {
-    case 'enum':
-      return typeof value === 'string' && spec.values.includes(value) ? value : settingDefault(spec);
-    case 'order':
-      return parseOrder(value, settingDefault(spec));
-    case 'failure-classes':
-      return parseFailureClasses(value, settingDefault(spec));
-    case 'boolean':
-      return value ?? settingDefault(spec);
+    case 'enum': {
+      const fallback = settingDefault(spec);
+      return parseEnum(value, spec.values, fallback);
+    }
+    case 'boolean': {
+      const fallback = settingDefault(spec);
+      return typeof value === 'boolean' ? value : fallback;
+    }
+    case 'order': {
+      const fallback = settingDefault(spec);
+      return parseOrder(value, fallback);
+    }
+    case 'failure-classes': {
+      const fallback = settingDefault(spec);
+      return parseFailureClasses(value, fallback);
+    }
     case 'string': {
       const fallback = settingDefault(spec);
-      if (
-        spec.key.endsWith('BaseURL') &&
-        typeof value === 'string' &&
-        value !== fallback &&
-        /^https:\/\/[a-z0-9.-]+(?::443)?\/*$/iu.test(value)
-      ) {
-        if (URL.parse(value)?.origin === fallback) return fallback;
-      }
-      return value ?? fallback;
+      return resolveString(spec, value, fallback);
     }
     case 'number': {
       const fallback = settingDefault(spec);
-      if (spec.coerce === 'non-negative-integer') {
-        const number = typeof value === 'number' ? value : Number(value);
-        return Number.isSafeInteger(number) && number >= 0 && (spec.max === undefined || number <= spec.max) ? number : fallback;
-      }
-      if (spec.coerce === 'positive-integer') {
-        const number = positiveInteger(value, fallback);
-        return spec.max !== undefined && number > spec.max ? fallback : number;
-      }
-      if (spec.coerce === 'ratio') {
-        const number = typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-        return Math.min(spec.max ?? 1, Math.max(spec.min ?? 0, number));
-      }
-      return typeof value === 'number' ? value : fallback;
+      return resolveNumber(spec, value, fallback);
     }
     default:
       return assertNever(spec, `unknown setting kind: ${kind}`);
@@ -320,5 +337,5 @@ export function isOfficialEndpoint(providerId: string, config: object): boolean 
 
 export function providerSettings(settings: object, name: string): Record<string, unknown> | undefined {
   const value = (settings as Record<string, unknown>)[settingsKeyForProvider(name)];
-  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
+  return isSettingsNode(value) ? value : undefined;
 }
