@@ -19,14 +19,7 @@ export type LivePlan = {
   readonly credentialEnv: Readonly<Record<string, string>>;
 };
 
-const SEARCH_CREDENTIAL_KEYS = [
-  'ANYSEARCH_API_KEY',
-  'TAVILY_API_KEY',
-  'EXA_API_KEY',
-  'KEENABLE_API_KEY',
-  'FIRECRAWL_API_KEY',
-  'ZHIHU_API_KEY',
-] as const;
+const SEARCH_CREDENTIAL_KEYS = ['anysearch', 'tavily', 'exa', 'keenable', 'firecrawl', 'zhihu'] as const;
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 const usageText = [
@@ -60,16 +53,18 @@ function localOverrides(): NodeJS.ProcessEnv {
   return existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {};
 }
 
-function pickCredentials(mode: E2eModelMode, source: NodeJS.ProcessEnv): Record<string, string> {
+function pickCredentials(mode: E2eModelMode, searchProviders: readonly string[], source: NodeJS.ProcessEnv): Record<string, string> {
   const result: Record<string, string> = {};
   if (mode === 'magpie') {
     const key = source.MAGPIE_API_KEY?.trim() ?? '';
     if (!key) throw new Error('缺少 MAGPIE_API_KEY；修法：在当前 shell 设置 MAGPIE_API_KEY 后重跑（值只走环境变量，不落盘不打印）');
     result.MAGPIE_API_KEY = key;
   }
-  for (const key of SEARCH_CREDENTIAL_KEYS) {
-    const value = source[key]?.trim();
-    if (value) result[key] = value;
+  for (const provider of searchProviders) {
+    if (!(SEARCH_CREDENTIAL_KEYS as readonly string[]).includes(provider)) continue;
+    const keyName = `${provider.toUpperCase()}_API_KEY`;
+    const value = source[keyName]?.trim();
+    if (value) result[keyName] = value;
   }
   return result;
 }
@@ -107,7 +102,7 @@ export function buildLivePlan(argv: readonly string[], env: NodeJS.ProcessEnv, l
     timeoutMs,
     preflightOnly: values.preflight === true,
     help: values.help === true,
-    credentialEnv: pickCredentials(mode, env),
+    credentialEnv: pickCredentials(mode, searchProviders, env),
   };
 }
 
@@ -146,7 +141,7 @@ async function main(): Promise<void> {
   }
   if (plan.preflightOnly) {
     console.log(
-      `preflight ok mode=${plan.mode} port=${plan.port} model=${plan.modelId} search=${plan.searchProviders.join(',') || 'default'}`,
+      `preflight ok mode=${plan.mode} port=${plan.port} model=${plan.modelId} search=${plan.searchProviders.join(',') || 'default'} credentialKeys=${Object.keys(plan.credentialEnv).sort().join(',') || 'none'}`,
     );
     return;
   }
@@ -155,6 +150,7 @@ async function main(): Promise<void> {
   let mock: Awaited<ReturnType<typeof import('../tests/support/mock-model.ts').startMockModel>> | undefined;
   let host: IsolatedHost | undefined;
   let stopping = false;
+  let cleaned = false;
   const state: { timer?: NodeJS.Timeout } = {};
   const stopAll = async (exitCode: number): Promise<void> => {
     if (stopping) return;
@@ -167,6 +163,7 @@ async function main(): Promise<void> {
     if (host !== undefined) {
       await host.stop().catch((error: unknown) => errors.push(error instanceof Error ? error.message : String(error)));
     }
+    cleaned = errors.length === 0;
     process.exitCode = errors.length > 0 || exitCode !== 0 ? 1 : 0;
     if (errors.length > 0) console.error(`cleanup failed: ${errors.join(' | ')}`);
   };
@@ -216,13 +213,16 @@ async function main(): Promise<void> {
       hostCredentialEnv: plan.credentialEnv,
       signal: controller.signal,
       ...(plan.mode === 'mock' ? { networkLogPath: resolve(root, '.e2e', `live-network-s${plan.slot}.jsonl`) } : {}),
+      forwardEnvKeys: Object.keys(plan.credentialEnv),
     });
     const controlPath = resolve(root, '.e2e', `live-control-s${plan.slot}.json`);
+    const activePointerPath = resolve(root, '.e2e', 'active-live-session.json');
     writeFileSync(
       controlPath,
       JSON.stringify({ mode: plan.mode, origin: host.origin, publicSessionPath, internalSessionPath: host.sessionPath }) + '\n',
       { encoding: 'utf8', mode: 0o600 },
     );
+    writeFileSync(activePointerPath, JSON.stringify({ sessionFile: publicSessionPath }) + '\n', { encoding: 'utf8', mode: 0o600 });
     console.log(`READY mode=${plan.mode} model=${plan.modelId} origin=${host.origin} session=${publicSessionPath} control=${controlPath}`);
     await new Promise<void>((resolveDone) => {
       if (controller.signal.aborted) {
@@ -232,9 +232,15 @@ async function main(): Promise<void> {
       controller.signal.addEventListener('abort', () => resolveDone(), { once: true });
     });
     await stopAll(0);
-    rmSyncSafe(controlPath);
+    if (cleaned && (process.exitCode ?? 0) === 0) {
+      rmSyncSafe(controlPath);
+      rmSyncSafe(activePointerPath);
+    } else console.error(`宿主或模型清理未确认成功，保留控制与清理句柄：${controlPath}`);
   } catch (error) {
     await stopAll(1);
+    console.error(
+      `启动或运行异常，已尝试清理；若宿主未退出请用 .e2e/live-control-s${plan.slot}.json 中的 internalSessionPath 重跑 --teardown`,
+    );
     throw error;
   }
 }

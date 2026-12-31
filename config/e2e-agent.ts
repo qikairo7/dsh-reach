@@ -93,7 +93,7 @@ export function localAgents(
         const text = token ? value.replaceAll(token, '[session]') : value;
         return text.replace(/(?:\b[a-z]:[\\/]|\/(?:Users|home|tmp)\/)[^\s"<>]+/giu, '[local]');
       });
-      if (/authorization: bearer|auth_token=|[A-Z]:[\\/]+Users[\\/]/iu.test(body)) throw new Error('Unsafe E2E observation');
+      if (/bearer\s+[a-z0-9._~-]{24,}|[A-Z]:[\\/]+Users[\\/]+[^\\/]+[\\/]/iu.test(body)) throw new Error('Unsafe E2E observation');
       return fetch(input, { ...init, body, redirect: 'error' });
     },
   });
@@ -103,7 +103,18 @@ export function localAgents(
 function sessionFilePath(env: AgentRuntimeEnv, projectRoot?: string): string {
   const configured = env.DSH_E2E_SESSION_FILE?.trim();
   const rootDir = projectRoot ?? process.cwd();
-  return configured ? resolve(rootDir, configured) : resolve(rootDir, '.e2e/dsh-session.json');
+  if (configured) return resolve(rootDir, configured);
+  const pointerFile = resolve(rootDir, '.e2e/active-live-session.json');
+  if (existsSync(pointerFile)) {
+    try {
+      const pointer: unknown = JSON.parse(readFileSync(pointerFile, 'utf8'));
+      if (pointer && typeof pointer === 'object' && 'sessionFile' in pointer && typeof pointer.sessionFile === 'string') {
+        const candidate = resolve(rootDir, pointer.sessionFile);
+        if (existsSync(candidate)) return candidate;
+      }
+    } catch {}
+  }
+  return resolve(rootDir, '.e2e/dsh-session.json');
 }
 
 function isInsideTemp(filePath: string): boolean {

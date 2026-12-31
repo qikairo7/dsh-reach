@@ -254,7 +254,17 @@ function checkGeneratedAndFormat(
   if (!groups.length && !prettierFiles.length) return;
   withIndexSnapshot(root, (snapshot) => {
     for (const group of groups) {
-      const scriptPath = fileURLToPath(new URL(`./${group.script}`, import.meta.url));
+      const scriptPath = join(snapshot, 'scripts', group.script);
+      if (!existsSync(scriptPath)) {
+        details.push(`[${group.id}] snapshot missing ${scriptPath}`);
+        violations.push({
+          id: group.id,
+          location: `scripts/${group.script}`,
+          message: '暂存快照缺少生成脚本（可能已删除该脚本但生成源仍在）',
+          fix: `恢复 scripts/${group.script} 或同步移除对应生成目标，并运行 pnpm docs:generate 后 git add`,
+        });
+        continue;
+      }
       const result = spawn(process.execPath, [scriptPath, ...group.args], { cwd: snapshot });
       if (result.status !== 0) {
         details.push(`[${group.id}] ${result.stderr.slice(-4000)}`);

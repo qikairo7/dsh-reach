@@ -10,6 +10,9 @@ const root = join(import.meta.dirname, '..');
 const packCacheCli = join(root, 'scripts', 'pack-cache.ts');
 
 function systemEnv(pathValue: string, home: string): NodeJS.ProcessEnv {
+  const corepackHome =
+    process.env.COREPACK_HOME ??
+    (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'node', 'corepack') : join(home, '..', 'host-corepack'));
   const env: NodeJS.ProcessEnv = {
     PATH: pathValue,
     HOME: home,
@@ -22,6 +25,7 @@ function systemEnv(pathValue: string, home: string): NodeJS.ProcessEnv {
     TMP: join(home, 'tmp'),
     COREPACK_ENABLE_NETWORK: '0',
     COREPACK_ENABLE_AUTO_PIN: '0',
+    ...(existsSync(corepackHome) ? { COREPACK_HOME: corepackHome } : {}),
     npm_config_userconfig: join(home, '.npmrc'),
   };
   for (const key of ['SystemRoot', 'SystemDrive', 'ComSpec', 'PATHEXT', 'OS', 'windir']) {

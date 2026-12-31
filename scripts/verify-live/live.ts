@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { constants, copyFile, lstat, mkdir, mkdtemp, open, readFile, writeFile } from 'node:fs/promises';
-import { delimiter, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, delimiter, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { buildAndPack, stopHeldChild, waitForAddress } from './build.ts';
 import { claimPaths } from './layout.ts';
@@ -35,37 +35,59 @@ import {
 const INSTALL_TIMEOUT_MS = 600_000;
 const ADDRESS_IN_USE = /EADDRINUSE|address already in use/iu;
 const NETWORK_HINTS = /ERR_PNPM_FETCH|ERR_PNPM_META_FETCH|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT/iu;
-const HOST_FORWARD_ENV_KEYS = [
-  'MAGPIE_API_KEY',
-  'ANYSEARCH_API_KEY',
-  'TAVILY_API_KEY',
-  'EXA_API_KEY',
-  'KEENABLE_API_KEY',
-  'FIRECRAWL_API_KEY',
-  'CRAWL4AI_API_KEY',
-  'TINYFISH_API_KEY',
-  'ZHIHU_API_KEY',
-] as const;
+const SEARCH_PROVIDER_KEY_ENV: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  anysearch: ['ANYSEARCH_API_KEY'],
+  tavily: ['TAVILY_API_KEY'],
+  exa: ['EXA_API_KEY'],
+  keenable: ['KEENABLE_API_KEY'],
+  firecrawl: ['FIRECRAWL_API_KEY'],
+  crawl4ai: ['CRAWL4AI_API_KEY'],
+  tinyfish: ['TINYFISH_API_KEY'],
+  zhihu: ['ZHIHU_API_KEY'],
+});
+async function assertNoSymlinkPath(target: string, base: string): Promise<void> {
+  const rel = relative(resolve(base), resolve(target));
+  let current = resolve(base);
+  const parts = rel.split(/[\\/]+/u).filter(Boolean);
+  for (const part of parts) {
+    current = join(current, part);
+    const info = await lstat(current).catch(() => undefined);
+    if (info === undefined) throw new Error(`--model-patch 文件不存在：${current}；修法：先由 e2e-live 写入 patch 再启动`);
+    if (info.isSymbolicLink()) throw new Error(`路径包含符号链接或 junction，拒绝解析：${current}`);
+  }
+}
+
+async function resolveModelPatchPath(raw: string | undefined, run: string, repoE2e: string): Promise<string | undefined> {
+  if (raw === undefined) return undefined;
+  const target = resolve(raw);
+  if (!/\.ya?ml$/iu.test(basename(target))) throw new Error('--model-patch 仅接受 .yml 或 .yaml 文件');
+  const candidates = [resolve(run), resolve(repoE2e)];
+  let matchedBase: string | undefined;
+  for (const base of candidates) {
+    const rel = relative(base, target);
+    if (rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)) {
+      matchedBase = base;
+      break;
+    }
+  }
+  if (matchedBase === undefined) {
+    throw new Error('--model-patch 必须位于本次隔离运行目录或仓库 .e2e 目录内；修法：将 patch 文件放入 .e2e/live-host-p<slot>/ 下');
+  }
+  await assertNoSymlinkPath(target, matchedBase);
+  return target;
+}
 
 function forwardedCredentialEnv(base: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  for (const key of HOST_FORWARD_ENV_KEYS) {
+  const allowedKeys = new Set<string>(['MAGPIE_API_KEY', ...Object.values(SEARCH_PROVIDER_KEY_ENV).flat()]);
+  const declared = (env.DSH_E2E_FORWARD_KEYS ?? '')
+    .split(',')
+    .map((key) => key.trim())
+    .filter((key) => allowedKeys.has(key));
+  for (const key of declared) {
     const value = env[key]?.trim();
     if (value) base[key] = value;
   }
   return base;
-}
-
-function resolveModelPatchPath(raw: string | undefined, run: string): string | undefined {
-  if (raw === undefined) return undefined;
-  const target = resolve(raw);
-  const allowed = [resolve(run), join(resolve(ROOT), '.e2e')].some((base) => {
-    const rel = relative(base, target);
-    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
-  });
-  if (!allowed) {
-    throw new Error('--model-patch 必须位于本次隔离运行目录或仓库 .e2e 目录内，拒绝读取外部任意路径');
-  }
-  return target;
 }
 
 interface LiveFailureContext {
@@ -126,7 +148,14 @@ export async function liveMode(options: VerifyOptions): Promise<void> {
   const profile = 'web';
   const logDir = join(run, 'logs');
   const packDir = join(run, 'pack');
-  const modelPatchPath = resolveModelPatchPath(options.modelPatchPath, run);
+  const repoE2e = join(ROOT, '.e2e');
+  let modelPatchPath: string | undefined;
+  try {
+    modelPatchPath = await resolveModelPatchPath(options.modelPatchPath, run, repoE2e);
+  } catch (error) {
+    await liveFailure(artifact, error instanceof Error ? error.message : String(error), 'INCONCLUSIVE');
+    return;
+  }
   const dsh = await resolveDsh();
   if (dsh === undefined) {
     await liveFailure(
@@ -154,6 +183,7 @@ export async function liveMode(options: VerifyOptions): Promise<void> {
     await mkdir(dir, { recursive: true });
   }
   const env = envFor(home, profile);
+  env.DSH_E2E_FORWARD_KEYS = process.env.DSH_E2E_FORWARD_KEYS ?? '';
   const hostChildEnv = forwardedCredentialEnv(env, process.env);
   console.log(`DSH_HOME=${home}`);
   console.log(`DSH_PROFILE=${profile}`);
@@ -214,11 +244,6 @@ export async function liveMode(options: VerifyOptions): Promise<void> {
   evidence.push(evidenceLine('插件候选版本', '无', `${candidate.name}@${candidate.version}`, '无', '名称与版本可读'));
   const logPath = join(logDir, 'web.log');
   const handle = await open(logPath, 'w');
-  if (modelPatchPath !== undefined && !(await exists(modelPatchPath))) {
-    await handle.close();
-    await liveFailure(artifact, `模型 patch 文件不存在：${modelPatchPath}`, 'INCONCLUSIVE', { run, logPath });
-    return;
-  }
   const args = [
     ...prepared.host.prefix,
     'web',

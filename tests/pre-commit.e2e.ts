@@ -197,6 +197,25 @@ test.describe('提交前检查与规则入口门禁', { platforms: ['node'], tag
       const checkLog = checkResult.stderr.split('全部明细：')[1]?.trim() ?? '';
       expect(readFileSync(checkLog, 'utf8')).toContain('generated/config-reference');
       expect(readFileSync(checkLog, 'utf8')).not.toContain('ERR_MODULE_NOT_FOUND');
+      const snapshotUsesStagedScript = (() => {
+        writeFileSync(join(cwd, 'docs/configuration.md'), original);
+        mkdirSync(join(cwd, 'scripts'), { recursive: true });
+        copyFileSync(join(repoRoot, 'scripts/config-reference.ts'), join(cwd, 'scripts/config-reference.ts'));
+        git(cwd, 'add', 'docs/configuration.md', 'scripts/config-reference.ts', 'scripts/pre-commit.ts');
+        writeFileSync(join(cwd, 'scripts/config-reference.ts'), "throw new Error('WORKTREE_SCRIPT_RAN');\n", 'utf8');
+        const run = spawnSync(process.execPath, [join(cwd, 'scripts/pre-commit.ts'), '--staged'], {
+          cwd,
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 60_000,
+        });
+        const result = { status: run.status ?? -1, all: (run.stdout ?? '') + (run.stderr ?? '') };
+        copyFileSync(join(repoRoot, 'scripts/config-reference.ts'), join(cwd, 'scripts/config-reference.ts'));
+        writeFileSync(join(cwd, 'docs/configuration.md'), edited);
+        git(cwd, 'add', 'docs/configuration.md');
+        return result;
+      })();
+      expect(snapshotUsesStagedScript.status, `未暂存工作树生成器抛错不得影响暂存快照：${snapshotUsesStagedScript.all}`).toBe(0);
       const commitResult = spawnSync('git', ['commit', '-qm', 'should fail'], {
         cwd,
         encoding: 'utf8',

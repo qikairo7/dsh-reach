@@ -19,9 +19,13 @@ const local = readLocalE2eEnv(process.env, localFile);
 function isolatedToken() {
   const file = process.env.DSH_E2E_SESSION_FILE ?? new URL('./.e2e/dsh-session.json', import.meta.url);
   if (!existsSync(file)) return undefined;
-  const session: unknown = JSON.parse(readFileSync(file, 'utf8'));
-  if (!session || typeof session !== 'object' || !('loginUrl' in session) || typeof session.loginUrl !== 'string') return undefined;
-  return new URL(session.loginUrl).searchParams.get('token') ?? undefined;
+  try {
+    const session: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (!session || typeof session !== 'object' || !('loginUrl' in session) || typeof session.loginUrl !== 'string') return undefined;
+    return new URL(session.loginUrl).searchParams.get('token') ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const token = isolatedToken();

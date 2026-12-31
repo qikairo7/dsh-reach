@@ -188,18 +188,32 @@ test.describe('E2E magpie 模型与隔离宿主配置', { platforms: ['node'], t
     expect(existsSync(join(root, 'scripts/e2e-inspect.ts'))).toBe(false);
     const mock = runCli(['--preflight']);
     expect(mock.code, mock.stderr).toBe(0);
-    expect(mock.stdout.trim()).toBe('preflight ok mode=mock port=19437 model=e2e-mock-model search=default');
+    expect(mock.stdout.trim()).toBe('preflight ok mode=mock port=19437 model=e2e-mock-model search=default credentialKeys=none');
 
     const noKey = runCli(['--model', 'magpie', '--preflight']);
     expect(noKey.code).toBe(1);
     expect(noKey.stderr).toContain('MAGPIE_API_KEY');
     expect(noKey.stderr).toContain('修法');
     const secret = 'synthetic-preflight-secret-abcdef';
-    const ok = runCli(['--model', 'magpie', '--search', 'anysearch', '--preflight'], { MAGPIE_API_KEY: secret });
+    const tavilySecret = 'synthetic-tavily-secret-xyz';
+    const ok = runCli(['--model', 'magpie', '--search', 'anysearch', '--preflight'], {
+      MAGPIE_API_KEY: secret,
+      TAVILY_API_KEY: tavilySecret,
+      ANYSEARCH_API_KEY: 'synthetic-anysearch-secret',
+    });
     expect(ok.code, ok.stderr).toBe(0);
     expect(ok.stdout).toContain(`model=${DEFAULT_MAGPIE_MODEL}`);
     expect(ok.stdout).toContain('search=anysearch');
     expect(ok.stdout + ok.stderr).not.toContain(secret);
+    expect(ok.stdout + ok.stderr).not.toContain(tavilySecret);
+    const forwardedLine = runCli(['--model', 'magpie', '--search', 'anysearch', '--preflight'], {
+      MAGPIE_API_KEY: secret,
+      TAVILY_API_KEY: tavilySecret,
+      ANYSEARCH_API_KEY: 'synthetic-anysearch-key',
+    }).stdout.trim();
+    expect(forwardedLine.endsWith('credentialKeys=ANYSEARCH_API_KEY,MAGPIE_API_KEY')).toBe(true);
+    const mockWithEnv = runCli(['--preflight'], { ANYSEARCH_API_KEY: 'synthetic-anysearch-key', TAVILY_API_KEY: tavilySecret });
+    expect(mockWithEnv.stdout).toContain('credentialKeys=none');
 
     for (const args of [
       ['--model', 'bad', '--preflight'],

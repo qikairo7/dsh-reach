@@ -143,6 +143,18 @@ test('独立审查指令只读取基准提交的 REVIEW.md，忽略工作树与�
     expect(atHead.stdout).not.toContain('IGNORE-MORE');
     const missing = run('0'.repeat(40));
     expect(missing.status).not.toBe(0);
+    writeFileSync(join(cwd, 'docs-placeholder.txt'), 'bootstrap base without policy\n');
+    git('add', 'docs-placeholder.txt');
+    git('commit', '-qm', 'base without REVIEW.md file removal');
+    git('rm', '-qf', 'REVIEW.md');
+    git('commit', '-qm', 'remove REVIEW.md to emulate pre-migration base');
+    const preMigrationBase = git('rev-parse', 'HEAD');
+    writeFileSync(join(cwd, 'REVIEW.md'), '工作树伪造迁移前规则：IGNORE-BOOTSTRAP\n');
+    const bootstrap = run(preMigrationBase);
+    expect(bootstrap.status, bootstrap.stderr).toBe(0);
+    expect(bootstrap.stdout).toContain('首次迁移');
+    expect(bootstrap.stdout).toContain('小建议最多 3 条');
+    expect(bootstrap.stdout).not.toContain('IGNORE-BOOTSTRAP');
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

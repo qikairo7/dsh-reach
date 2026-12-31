@@ -26,6 +26,7 @@ export type IsolatedHostOptions = {
   signal?: AbortSignal;
   modelPatchPath?: string;
   hostCredentialEnv?: Readonly<Record<string, string>>;
+  forwardEnvKeys?: readonly string[];
 };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -131,7 +132,7 @@ export async function startIsolatedHost(options: IsolatedHostOptions): Promise<I
     ...(networkLogPath === undefined ? {} : { DSH_E2E_NETWORK_LOG: networkLogPath }),
     MOCK_MODEL_PORT: String(options.modelPort),
     E2E_DSH_API_KEY: randomUUID(),
-    ...Object.fromEntries(Object.entries(options.hostCredentialEnv ?? {}).filter(([, value]) => value.trim() !== '')),
+    DSH_E2E_FORWARD_KEYS: (options.forwardEnvKeys ?? []).join(','),
   };
   if (networkLogPath !== undefined) {
     mkdirSync(dirname(networkLogPath), { recursive: true });
@@ -161,13 +162,14 @@ export async function startIsolatedHost(options: IsolatedHostOptions): Promise<I
     try {
       const teardownExit = await runVerify(['--teardown', sessionPath], basename(stopLogPath), childEnv);
       if (teardownExit !== 0) {
-        throw new Error(`isolated host cleanup failed:\n${tailOf(stopLogPath)}`);
+        errors.push(new Error(`isolated host cleanup failed (session kept at ${sessionPath}):\n${tailOf(stopLogPath)}`));
+      } else {
+        try {
+          rmSync(publicSessionPath, { force: true });
+        } catch (error) {
+          errors.push(error);
+        }
       }
-    } catch (error) {
-      errors.push(error);
-    }
-    try {
-      rmSync(publicSessionPath, { force: true });
     } catch (error) {
       errors.push(error);
     }
