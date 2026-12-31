@@ -1,8 +1,24 @@
 import z from '@deepseek-ai/schemastery';
-import { assertNever, SETTINGS_SPEC, settingDefault } from './settings.ts';
+import { ValidationError } from '@deepseek-ai/cordis';
+import { assertNever, parseProviderOrder, readConfigValue, SETTINGS_SPEC, settingDefault } from './settings.ts';
 import type { SettingsSpec } from './settings.ts';
 
 export type ConfigField = ReturnType<typeof configField>;
+
+const CREDENTIAL_REFERENCE_INPUT_PATTERN = /^[ \t\r\n]*(?:[A-Za-z_][A-Za-z0-9_]*)?[ \t\r\n]*$/u;
+
+export function validateOrderConfig(config: Readonly<Record<string, unknown>> | undefined): void {
+  if (config === undefined) return;
+  for (const spec of SETTINGS_SPEC) {
+    if (spec.kind !== 'order') continue;
+    const value = readConfigValue(config[spec.key]);
+    if (value === undefined) continue;
+    if (typeof value === 'string' && value.trim() === '') continue;
+    if (parseProviderOrder(value) === undefined) {
+      throw new ValidationError([{ message: `invalid provider order: ${spec.key}`, path: [spec.key] }]);
+    }
+  }
+}
 
 export function maybeVolatile(field: ConfigField) {
   return typeof field.volatile === 'function' ? field.volatile() : field;
@@ -20,7 +36,7 @@ export function configField(spec: SettingsSpec) {
     case 'failure-classes':
       return z.array(z.union(spec.values)).default([...settingDefault(spec)]);
     case 'string': {
-      const schema = spec.role === undefined ? z.string() : z.string().role(spec.role);
+      const schema = spec.role === undefined ? z.string() : z.string().role(spec.role).pattern(CREDENTIAL_REFERENCE_INPUT_PATTERN);
       return schema.default(settingDefault(spec));
     }
     case 'number': {
