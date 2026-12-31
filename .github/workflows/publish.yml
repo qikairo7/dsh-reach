@@ -77,17 +77,6 @@ jobs:
           fi
           echo "sha=$RESOLVED_SHA" >> "$GITHUB_OUTPUT"
 
-      - name: Verify release-scope full E2E and check runs
-        id: prerequisites
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PUBLISH_TARGET_SHA: ${{ steps.target.outputs.sha }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          node scripts/release/prerequisites.ts
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ steps.target.outputs.sha }}
@@ -104,6 +93,17 @@ jobs:
           node-version: 24.24.0
           cache: pnpm
           registry-url: 'https://registry.npmjs.org'
+
+      - name: Verify release-scope full E2E and check runs
+        id: prerequisites
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_TARGET_SHA: ${{ steps.target.outputs.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          node scripts/release/prerequisites.ts
 
       - name: Install dependencies
         id: install
