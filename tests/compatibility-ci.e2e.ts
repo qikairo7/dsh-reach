@@ -6,39 +6,43 @@ import { expect, test } from 'e2e';
 
 const cli = resolve(import.meta.dirname, '../scripts/compatibility-ci.ts');
 
+function fixture(prefix: string, head: string, slots: string | undefined, runId: string, attempt: string) {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  const incoming = join(root, 'incoming');
+  const ptc = join(root, 'ptc');
+  const env = {
+    SystemRoot: process.env.SystemRoot,
+    HOST_RESULTS: incoming,
+    ...(slots === undefined ? {} : { HOST_SLOTS: slots }),
+    EXPECTED_SHA: head,
+    GITHUB_RUN_ID: runId,
+    GITHUB_RUN_ATTEMPT: attempt,
+    GITHUB_STEP_SUMMARY: join(root, 'summary.md'),
+  };
+  const invoke = (args: string[], extra: NodeJS.ProcessEnv = {}) =>
+    spawnSync(process.execPath, [cli, ...args], {
+      encoding: 'utf8',
+      env: { ...env, ...extra },
+      cwd: root,
+      timeout: 15000,
+      windowsHide: true,
+    });
+  const report = (cwd: string, files: string[]) => {
+    const passed = files.length;
+    const results = files.map((file) => ({ file: 'tests/' + file + '.e2e.ts', targetId: 'desktop', selected: true, status: 'passed' }));
+    const summary = { discovered: 5, selected: passed, executed: passed, passed, failed: 0, interrupted: 0, flaky: 0, skipped: 0 };
+    const run = { vcs: { commit: head }, status: 'passed', exitCode: 0, errors: [], results, summary };
+    mkdirSync(join(cwd, '.e2e/run'), { recursive: true });
+    writeFileSync(join(cwd, '.e2e/run/report.json'), JSON.stringify({ run }));
+  };
+  return { root, incoming, ptc, invoke, report, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
 test.describe('Windows 宿主矩阵', { platforms: ['node'] }, () => {
   test('逆序汇总两个预设，拒绝缺组、重复、过期和不完整的结果', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-matrix-'));
-    const incoming = join(root, 'incoming');
-    const ptc = join(root, 'ptc');
-    const head = 'a'.repeat(40);
-    const env = {
-      SystemRoot: process.env.SystemRoot,
-      HOST_RESULTS: incoming,
-      HOST_SLOTS: '2',
-      EXPECTED_SHA: head,
-      GITHUB_RUN_ID: '123',
-      GITHUB_RUN_ATTEMPT: '2',
-      GITHUB_STEP_SUMMARY: join(root, 'summary.md'),
-    };
-    const invoke = (args: string[], extra: NodeJS.ProcessEnv = {}) =>
-      spawnSync(process.execPath, [cli, ...args], {
-        encoding: 'utf8',
-        env: { ...env, ...extra },
-        cwd: root,
-        timeout: 15000,
-        windowsHide: true,
-      });
-    const report = (cwd: string, files: string[]) => {
-      const passed = files.length;
-      const results = files.map((file) => ({ file: 'tests/' + file + '.e2e.ts', targetId: 'desktop', selected: true, status: 'passed' }));
-      const summary = { discovered: 5, selected: passed, executed: passed, passed, failed: 0, interrupted: 0, flaky: 0, skipped: 0 };
-      const run = { vcs: { commit: head }, status: 'passed', exitCode: 0, errors: [], results, summary };
-      mkdirSync(join(cwd, '.e2e/run'), { recursive: true });
-      writeFileSync(join(cwd, '.e2e/run/report.json'), JSON.stringify({ run }));
-    };
+    const { incoming, ptc, invoke, report, cleanup } = fixture('dsh-matrix-', 'a'.repeat(40), '2', '123', '2');
     try {
-      report(root, ['settings', 'web-preset', 'web-tools', 'web-readiness']);
+      report(join(incoming, '..'), ['settings', 'web-preset', 'web-tools', 'web-readiness']);
       report(ptc, ['settings', 'web-tools', 'web-readiness']);
       const matrix = ['2', '1'].flatMap((slot) => {
         const plan = invoke(['plan'], { HOST_SLOT: slot });
@@ -80,7 +84,28 @@ test.describe('Windows 宿主矩阵', { platforms: ['node'] }, () => {
       expect(result.stdout.match(/"passed": 4,/gu)).toHaveLength(matrix.length);
       expect(result.stdout.match(/"passed": 3,/gu)).toHaveLength(matrix.length);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      cleanup();
+    }
+  });
+
+  test('单目标平铺布局直接从结果根目录汇总', () => {
+    const { incoming, ptc, invoke, report, cleanup } = fixture('dsh-matrix-flat-', 'b'.repeat(40), undefined, '321', '1');
+    try {
+      report(join(incoming, '..'), ['settings', 'web-preset', 'web-tools', 'web-readiness']);
+      report(ptc, ['settings', 'web-preset', 'web-readiness']);
+      const plan = invoke(['plan'], { HOST_SLOT: '1', HOST_SLOTS: '2' });
+      expect(plan.status, plan.stderr).toBe(0);
+      const versions = plan.stdout.split(/\r?\n/u).filter(Boolean);
+      expect(versions).toHaveLength(1);
+      const recorded = invoke(['record', versions[0], versions[0], ptc], { HOST_RESULTS: incoming });
+      expect(recorded.status, recorded.stderr).toBe(0);
+      const result = invoke(['merge']);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('Expected DSH ' + versions[0]);
+      expect(result.stdout).toContain('"passed": 4,');
+      expect(result.stdout).toContain('"passed": 3,');
+    } finally {
+      cleanup();
     }
   });
 });

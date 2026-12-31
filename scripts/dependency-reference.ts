@@ -19,7 +19,9 @@ const uses: Record<string, string> = {
   '@e2e-dev/web': '在隔离的宿主网页中执行交互测试。',
   '@jridgewell/trace-mapping': '通过源码映射把覆盖率记录定位到 TypeScript 源文件。',
   '@types/node': '为 Node.js 内置接口提供类型声明。',
+  '@types/react': '为设置页的 React 组件调用提供类型声明，运行时不加载。',
   '@types/semver': '为版本比较和范围判断提供类型声明。',
+  '@ui-sdk/core': '提供开关、复选框、分段选择与输入的行为原语，随设置页打包。',
   ai: '在模型评测与审查脚本中调用模型。插件运行时不依赖它选源。',
   'conventional-commits-parser': '解析提交记录，为发布计划提取变更类型。',
   e2e: '运行行为测试并汇总结果。',
@@ -29,6 +31,7 @@ const uses: Record<string, string> = {
   knip: '检查运行入口未引用的文件、导出与依赖。',
   oxlint: '检查代码规范与潜在错误。',
   prettier: '统一代码和文档格式，并格式化生成内容。',
+  react: '开发时提供宿主 React 的类型与模块解析；发布包把 `react` 外部化，由宿主模块表提供。',
   rolldown: '解析源码语法树，检查仓库工程约束。',
   semver: '比较版本、判断兼容范围并计算发布版本。',
   tla: '为状态与安全约束运行形式化模型检查。',
@@ -102,7 +105,7 @@ group(
   'peerDependencies',
 );
 lines.push(
-  '[设置页](../src/client/index.ts)还通过 DSH Web 的模块加载器使用 `react` 和 `@deepseek-ai/dsh-client-ui-primitives`。这两个模块由页面提供，升级宿主后应检查设置页能否打开和保存。',
+  '[设置页](../src/client/index.ts)通过 DSH Web 的模块加载器使用宿主提供的 `react`。控件基于内联打包的 `@ui-sdk/core` 行为原语和 `--dsw-alias-*` 主题令牌实现。升级宿主后应检查设置页能否打开、交互和保存，以及工具调用注记能否显示。',
 );
 group(
   '开发工具',

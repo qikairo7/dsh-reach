@@ -30,6 +30,9 @@
         "tests/host-turn.e2e.ts": {
           "content_hash": "a54d3a1c82f281b724b2f011d20cf8628874b67851cbf153d72c15ad45124ef3"
         },
+        "tests/quality-supplement-breaker.e2e.ts": {
+          "content_hash": "97000cafdef2efb1478ac0c3e6310349aa08d1b051ab642d4ca4467c62dd826a"
+        },
         "tests/tla.e2e.ts": {
           "content_hash": "ebe8a95a9349249b7a8b86006db5ebad128e7e85d278abf70f28ccd4212d3f0e"
         }
@@ -116,7 +119,7 @@
           "content_hash": "3b9867eb115df8d8d0f683cc00d20fe8b34d343ea3556e2eca7c9418181acf4e"
         },
         "tests/compatibility-ci.e2e.ts": {
-          "content_hash": "153df114718f0bcd5618b5ab0cb4a61110e3b3898f9f20ba24b735d659db87ba"
+          "content_hash": "ec911b52bc7d67ca0d0c4a073a51faa714220fef9b25830b3862d00f1674b157"
         },
         "tests/e2e-cancellation.e2e.ts": {
           "content_hash": "087216ce1aed5d60ccf702dfb3ab9cf75318035957527a19a982b4b40442d63e"
@@ -200,7 +203,7 @@
     "invariant.model_tools_public_flows": {
       "verifier_files": {
         "tests/web-preset.e2e.ts": {
-          "content_hash": "45e4cdb809754f5003258e3a71bc1d597b2f4746b9063be41d3deaebbdc7b094"
+          "content_hash": "ede40ba4b17dab2470d777666bee2a83c1d3fb2f93f57e5096db4e0cb2f0013c"
         },
         "tests/web-tools.e2e.ts": {
           "content_hash": "5c716f28337eb5a4eeeb7d5e82f7e88a8c4f87d20d01d0886a932cd8e32bcf26"
@@ -257,7 +260,7 @@
           "content_hash": "b37481cf4864dab1f48b0d8cf0fab9e93985c52b14d451c1a325fe16352fe050"
         },
         "tests/web-guidance.e2e.ts": {
-          "content_hash": "46c93196fbb14c8c991c7fa76f00f6e8648fad78bff16c972108f2f13a7e21f7"
+          "content_hash": "66be4db9d55907848c64c4a3c17e2d5781289b0d4d05b945ae5925c3faae0b06"
         },
         "tests/x-session.e2e.ts": {
           "content_hash": "9edb3585865920e1f4dbac161c51b00b420188b31d9cbd81983635867f577fa1"
@@ -285,7 +288,7 @@
           "content_hash": "d31f744c5ffbf6c3df9d820e853c02e03792538838aff8788190e299d679a99d"
         },
         "tests/topology.e2e.ts": {
-          "content_hash": "94ee797f92e281d0eba11ec142c051f776713134efa37fe1b92522fea658f454"
+          "content_hash": "eaece43d3ddb832e6c0c7955118d29b3646ea0dc191b06fd0a282267dcaa5bc1"
         }
       }
     },
@@ -391,7 +394,7 @@
           "content_hash": "e06632b648cf1fdcacb24e2069c0522d14567055102823716bd6eb9414065f91"
         },
         "tests/independent-review.e2e.ts": {
-          "content_hash": "f72ca2135a21b64f4508c9a30524e193760c4c8db6cf894f4da3635ad269d8e0"
+          "content_hash": "bc36b2ea0cae36ccecc2363417f694f3eb7cf68ba421023d8e1b0e02a648cd95"
         },
         "tests/jev-selection.e2e.ts": {
           "content_hash": "96dee806ebb9192707b6f0dfcd14e2a05b68cb80236fc846d4351d3961f1b4b7"
@@ -421,10 +424,10 @@
           "content_hash": "a580a19c17863cf5f05a097bbd7b78f31476fc1f63df6994850494feeff5fa46"
         },
         "tests/review-quality.e2e.ts": {
-          "content_hash": "a8477079c01a1059057034c04b708f974d8142c518d3998b448223a913292675"
+          "content_hash": "76c2af903eea680a7b5e2f2c5ca24d8c19a4a59b06b70e69cd0fa26b3d740815"
         },
         "tests/reviewer-queue.e2e.ts": {
-          "content_hash": "b56110b9c9ea770a854780294b7405551319bce0f36e3fd57336216cba1c0a29"
+          "content_hash": "5cb8035b292acb1e9ab2da81dff44505d5f9d324268ec53df75d2b18e4f16657"
         },
         "tests/verification.e2e.ts": {
           "content_hash": "0a1406e94b9fe8e4173638888aac014fceb9b549a988abd71821840801818035"
@@ -607,7 +610,7 @@
         },
         "src::settings::DEFAULT_SETTINGS": {
           "file": "src/settings.ts",
-          "signature_hash": "b099579de7989468b3dd19f541ef2bb04b3bd5073b8a445c6849fa0f68b45472"
+          "signature_hash": "e7b1ea68db29759b70fb1036862a8d6dddb2537d449cbb22851ba52b0abfcc3f"
         },
         "src::sharedCooldown::createSharedCooldownStore": {
           "file": "src/sharedCooldown.ts",

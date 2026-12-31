@@ -34,7 +34,36 @@ export async function configureMockDshModel(options: { app: WebApp; dsh: DshSess
 }
 
 async function selectMockModel(screen: Screen): Promise<void> {
-  const modelButton = screen.getByRole('button', { name: /选择模型|Select model/u });
+  const input = composerInput(screen).first();
+  if (await input.isVisible().catch(() => false)) {
+    const modelButton = screen.getByRole('button', { name: /选择模型|Select model/u }).first();
+    const selected = screen.getByRole('button', { name: /选择模型，当前 E2E Flash|Select model, current E2E Flash/u });
+    if (await selected.isVisible().catch(() => false)) return;
+    await modelButton.click();
+    const mockModel = screen.getByRole('menuitemradio', { name: /^E2E Flash$/u });
+    await mockModel.click();
+    return;
+  }
+  const workspacePicker = screen.getByRole('button', { name: /选择工作区|选择一个工作区|Select workspace/u }).first();
+  const deadline = Date.now() + 20_000;
+  let opened = false;
+  while (!(await input.isVisible()) && Date.now() < deadline) {
+    if (!opened && (await workspacePicker.isVisible())) {
+      await workspacePicker.click();
+      opened = true;
+    }
+    const defaultWorkspace = screen
+      .getByRole('menuitemradio', { name: /默认工作区|Default workspace/u })
+      .or(screen.getByRole('menuitem', { name: /默认工作区|Default workspace/u }))
+      .first();
+    if (await defaultWorkspace.isVisible().catch(() => false)) {
+      await defaultWorkspace.click();
+      opened = false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  await input.waitFor({ timeout: 30_000 });
+  const modelButton = screen.getByRole('button', { name: /选择模型|Select model/u }).first();
   await modelButton.waitFor();
   const selected = screen.getByRole('button', { name: /选择模型，当前 E2E Flash|Select model, current E2E Flash/u });
   if (await selected.isVisible()) return;

@@ -122,6 +122,7 @@ export function isOk(result: HostAnswer | undefined) {
 }
 
 const splitOrderIds = (text: string) => text.split(/[,;\s]+/u).filter((id) => id.length > 0);
+const asciiLower = (value: string) => value.replace(/[A-Z]/g, (char) => String.fromCharCode(char.charCodeAt(0) + 32));
 
 const formatField = (row: SettingsRow, value: unknown) => {
   if (row.control === 'switch') return value === true;
@@ -154,7 +155,9 @@ const planField = (row: SettingsRow, draft: unknown): PlannedWrite => {
     return { kind: 'set', value };
   }
   if (row.kind === 'order') {
-    const unknown = splitOrderIds(text).filter((id) => !PROVIDER_IDS.includes(id.toLowerCase()));
+    const ids = splitOrderIds(text);
+    if (ids.length === 0) return text === '' ? { kind: 'unset' } : { kind: 'invalid' };
+    const unknown = ids.filter((id) => !PROVIDER_IDS.includes(asciiLower(id)));
     if (unknown.length > 0) return { kind: 'invalid', unknown };
   }
   if (CREDENTIAL_REF_FIELDS.has(row.key)) {
@@ -254,6 +257,7 @@ export function createDraft(scope: ConfigForm) {
     },
     edit(key: string, value: unknown) {
       this.beginRender();
+      if (snapshot.writable !== true || saving) return;
       baselineRevision ??= snapshot.revision;
       staged.set(key, value);
       fieldCache.delete(key);

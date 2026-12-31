@@ -72,9 +72,14 @@ function record(version: string, actual: string, ptc: string) {
 
 function merge() {
   const dir = required('HOST_RESULTS');
-  const entries = readdirSync(dir).flatMap((folder) => {
-    const group = join(dir, folder);
-    return readdirSync(group).map((name) => JSON.parse(readFileSync(join(group, name), 'utf8')));
+  const entries = readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory())
+      return readdirSync(path, { withFileTypes: true })
+        .filter((child) => child.isFile() && child.name.endsWith('.json'))
+        .map((child) => JSON.parse(readFileSync(join(path, child.name), 'utf8')));
+    if (!entry.isFile() || !entry.name.endsWith('.json')) return [];
+    return [JSON.parse(readFileSync(path, 'utf8'))];
   });
   if (!isDeepStrictEqual(entries.map((item) => item.version).sort(), [...targets].sort())) throw new Error('Incomplete host matrix');
   for (const version of targets) {

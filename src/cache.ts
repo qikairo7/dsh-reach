@@ -1,5 +1,6 @@
 import type { Clock } from './deadline.ts';
 import { currentTurn } from './turn.ts';
+import { sharedCallAnnotations, type CallAnnotationTracker } from './callAnnotations.ts';
 
 interface CacheEntry<T> {
   at: number;
@@ -49,8 +50,8 @@ class TtlLruCache<T = unknown> {
     const at = this.clock();
     if (!(expiresAt > at)) return;
     this.entries.set(key, { at, value, expiresAt });
-    while (this.entries.size > maxEntries) {
-      const oldest = this.entries.keys().next().value!;
+    for (const oldest of this.entries.keys()) {
+      if (this.entries.size <= maxEntries) break;
       this.entries.delete(oldest);
     }
   }
@@ -88,9 +89,11 @@ export class ResultCache<T = unknown> {
   declare fields: CapabilityCacheFields;
   declare store: TtlLruCache<T>;
   declare inflight: Map<string, CacheInflight<T>>;
+  annotations: CallAnnotationTracker | undefined;
 
-  constructor(capability: CacheCapability, clock: Clock) {
+  constructor(capability: CacheCapability, clock: Clock, annotations: CallAnnotationTracker | undefined = sharedCallAnnotations.current) {
     this.fields = CAPABILITY_CACHE_FIELDS[capability];
+    this.annotations = annotations;
     if (this.fields === undefined) throw new TypeError(`unknown cache capability: ${capability}`);
     this.store = new TtlLruCache(clock);
     this.inflight = new Map();
@@ -117,6 +120,7 @@ export class ResultCache<T = unknown> {
     if (!cacheAllowed(this.fields === CAPABILITY_CACHE_FIELDS.search ? 'search' : 'fetch', settings)) return load();
     const cached = this.read(key, settings);
     if (cached !== undefined) {
+      this.annotations?.noteCache();
       const turn = currentTurn();
       if (turn) turn.stats.cacheHits++;
       return cached;
@@ -127,22 +131,16 @@ export class ResultCache<T = unknown> {
   }
 
   private lead(key: string, load: () => Promise<T>): Promise<T> {
-    let resolve!: (value: T) => void;
-    let reject!: (error: unknown) => void;
-    const promise = new Promise<T>((set, fail) => {
-      resolve = set;
-      reject = fail;
-    });
-    promise.catch(() => {});
-    const entry = { promise, resolve, reject };
+    const entry = Promise.withResolvers<T>();
+    entry.promise.catch(() => {});
     this.inflight.set(key, entry);
     return (async () => {
       try {
         const value = await load();
-        resolve(value);
+        entry.resolve(value);
         return value;
       } catch (error) {
-        reject(error);
+        entry.reject(error);
         throw error;
       } finally {
         if (this.inflight.get(key) === entry) this.inflight.delete(key);

@@ -79,16 +79,17 @@ export interface Assessment {
   evidence: string[];
   missing: string[];
   findings: string[];
+  suggestions: string[];
   unread: string[];
 }
 
 export function reviewInstruction(role: ReviewRole) {
-  const shape: Assessment = { role, status: 'PASS', evidence: [], missing: [], findings: [], unread: [] };
+  const shape: Assessment = { role, status: 'PASS', evidence: [], missing: [], findings: [], suggestions: [], unread: [] };
   return [
     reviews[role],
     '返回 JSON ' + JSON.stringify(shape) + '，各数组仅含非空字符串。',
     'evidence 逐文件列出「相对路径:行号 具体证据」。每条只写一个实际改动行，行号后加空格。纯删除引用原版删除行号。',
-    '仅报告有触发输入、位置和影响的实质缺陷。发现问题填 findings 并用 BLOCKED，缺证、未读、截断、超出范围或风险未排除用 INCOMPLETE，版本过时用 STALE。全部覆盖且无问题才能用 PASS。',
+    '仅报告有触发输入、位置和影响的实质缺陷；小建议最多 3 条，填入 suggestions，不阻断 PASS；不评价命名与排版；核对被删除代码原有保障是否仍保留。发现问题填 findings 并用 BLOCKED，缺证、未读、截断、超出范围或风险未排除用 INCOMPLETE，版本过时用 STALE。全部覆盖且无问题才能用 PASS。',
   ].join('\n');
 }
 
@@ -102,12 +103,15 @@ export function parseAssessment(value: unknown, role: ReviewRole): Assessment {
     if (!Array.isArray(items) || !items.every((item) => typeof item === 'string' && item.trim())) throw new Error('Invalid ' + field);
     return items;
   }
+  const suggestions = strings('suggestions');
+  if (suggestions.length > 3) throw new Error('Too many suggestions');
   return {
     role,
     status,
     evidence: strings('evidence'),
     missing: strings('missing'),
     findings: strings('findings'),
+    suggestions,
     unread: strings('unread'),
   };
 }
@@ -180,6 +184,10 @@ function complete(report: Assessment, role: string, paths: ReturnType<typeof loc
     report?.role === role &&
     report.status === 'PASS' &&
     [report.missing, report.findings, report.unread].every((a) => Array.isArray(a) && a.length === 0) &&
+    (report.suggestions === undefined ||
+      (Array.isArray(report.suggestions) &&
+        report.suggestions.length <= 3 &&
+        report.suggestions.every((item) => typeof item === 'string' && item.trim().length > 0))) &&
     Array.isArray(report.evidence) &&
     report.evidence.length > 0 &&
     report.evidence.every((item) => typeof item === 'string' && item.trim().length > 0) &&

@@ -71,7 +71,7 @@ DSH-Reach 负责把公开网页转换成可核对的材料。它按查询特征�
 - 操作系统须能运行 DSH，网络须能访问所选的搜索或抓取服务。项目仅在 Windows 上运行自动化验收。
 - API Key 为可选项。需要账户额度或指定服务时再配置。
 
-先运行 `dsh --version` 核对宿主版本。npm 的 `latest` 标签会移动，预发布版也不一定满足上述范围。例如，DSH `0.3.0-rc.5` 不在支持范围内。当前基线为 [DSH `0.4.0-rc.1`](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.4.0-rc.1)，`0.4.0-rc.2` 和 `0.4.1-alpha.1` 已纳入兼容范围，验收状态见[宿主兼容性](./docs/compatibility.md)。已有兼容版本的用户无需切换。
+先运行 `dsh --version` 核对宿主版本。npm 的 `latest` 标签会移动，预发布版也不一定满足上述范围。例如，DSH `0.3.0-rc.5` 不在支持范围内。当前基线为 [DSH `0.4.0-rc.2`](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.4.0-rc.2)，`0.4.1-alpha.1` 也已纳入兼容范围，验收状态见[宿主兼容性](./docs/compatibility.md)。已有兼容版本的用户无需切换。
 
 推荐在 `dsh web` 中安装：
 

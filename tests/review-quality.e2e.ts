@@ -72,12 +72,47 @@ test.describe('增量质量审查', { platforms: ['node'], tags: ['smoke', 'gree
     expect(failed.status).toBe(1);
     expect(failed.stdout).toContain('src/renamed.ts:2');
     expect(failed.stdout).toContain('src/renamed.ts:3');
+    expect(failed.stdout).toContain('禁止 ! 断言');
+    expect(failed.stdout).toContain('删除仅原样重抛');
     mkdirSync(join(repo.cwd, 'tests'));
     writeFileSync(join(repo.cwd, 'tests', 'sample.e2e.ts'), 'expect(true).toBe(true);\n');
     repo.git('add', 'tests');
     const result = repo.run('check', repo.commit(), -1);
     expect(result.stdout).toContain('tests/sample.e2e.ts:1');
     expect(JSON.parse(result.stdout.split('\n')[0]).signals.testsAdded).toBe(1);
+  });
+
+  test('大量问题只输出单行摘要并把完整明细写入临时文件', () => {
+    using repo = fixture();
+    const tempRoot = mkdtempSync(join(tmpdir(), 'review-quality-detail-'));
+    const previous = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
+    process.env.TEMP = tempRoot;
+    process.env.TMP = tempRoot;
+    process.env.TMPDIR = tempRoot;
+    try {
+      const lines = Array.from({ length: 12 }, (_, index) => `export const value${index} = object!.id;`);
+      writeFileSync(join(repo.cwd, 'src', 'many.ts'), lines.join('\n') + '\n');
+      const result = repo.run('check', repo.commit(), -1);
+      expect(result.status).toBe(1);
+      const output = result.stdout.trim().split('\n');
+      expect(output).toHaveLength(2);
+      expect(output[1]).toContain('src/many.ts:12 non-null assertion');
+      const detail = output[1]?.match(/其余 4 项见 (.+)：/u)?.[1];
+      expect(detail).toBeTruthy();
+      const details = readFileSync(detail ?? '', 'utf8')
+        .trim()
+        .split('\n');
+      expect(details).toHaveLength(12);
+      expect(details[0]).toContain('src/many.ts:1 non-null assertion');
+      expect(details[11]).toContain('src/many.ts:12 non-null assertion');
+      expect(details[11]).toContain('禁止 ! 断言');
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 
   test('Jev 低分、非法响应、缺凭据及红线旧路径均不能自动合并', () => {

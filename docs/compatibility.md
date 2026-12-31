@@ -4,17 +4,16 @@
 
 ## 版本矩阵
 
-| DSH 版本        | 角色   | 验收状态             | 说明                                         |
-| --------------- | ------ | -------------------- | -------------------------------------------- |
-| `0.4.0-rc.1`    | 原基线 | 既有基线             | 当前开发依赖与 README 复现入口均指向该版本。 |
-| `0.4.0-rc.2`    | 新目标 | Windows 两种预设通过 | 由现有 `>=0.4.0-alpha.1 <0.5.0` 范围覆盖。   |
-| `0.4.1-alpha.1` | 新目标 | Windows 两种预设通过 | 在保留原有范围的基础上精确补充。             |
+| DSH 版本        | 角色   | 验收状态             | 说明                                     |
+| --------------- | ------ | -------------------- | ---------------------------------------- |
+| `0.4.0-rc.2`    | 基线   | Windows 两种预设通过 | 当前开发依赖与 README 基线均指向该版本。 |
+| `0.4.1-alpha.1` | 新目标 | Windows 两种预设通过 | 在保留原有范围的基础上精确补充。         |
 
 通过 `node scripts/check-compatibility.ts --matrix` 查看当前 CI 目标。
 
 ## 已发布版本核验
 
-2026-12-29 通过 `npm view <包名> versions --json` 核对以下五个包，均包含表中三个版本。
+2026-12-29 通过 `npm view <包名> versions --json` 核对以下五个包，均包含表中两个版本。
 
 - `@deepseek-ai/dsh`
 - `@deepseek-ai/dsh-credentials`
@@ -22,7 +21,7 @@
 - `@deepseek-ai/dsh-tools`
 - `@deepseek-ai/dsh-web`
 
-两个目标宿主的 `@deepseek-ai/cordis` 版本分别为 `4.3.0` 和 `4.3.1-alpha.1`。
+基线宿主 `0.4.0-rc.2` 使用 `@deepseek-ai/cordis` `4.3.0`，目标宿主 `0.4.1-alpha.1` 使用 `4.3.1-alpha.1`。
 
 ## Windows 验收记录
 
@@ -37,7 +36,7 @@
 
 ### 会话就绪检查
 
-`dismissDialogs` 通过 `agentPreset()` 读取环境变量 `DSH_E2E_PRESET`，未设置时使用 `standard`。显式值只接受 `standard` 和 `ptc`，其他值立即抛出带实际取值的 `Unexpected agent preset` 错误。
+`dismissDialogs` 通过 `agentPreset()` 读取环境变量 `DSH_E2E_PRESET`，未设置时 `0.4.1-alpha.1` 使用 `ptc`，其余版本使用 `standard`。显式值只接受 `standard` 和 `ptc`，其他值立即抛出带实际取值的 `Unexpected agent preset` 错误。
 
 `dismissDialogs` 每轮先检查并关闭可见的引导弹窗，再检查当前预设的就绪控件。标准模式检查 `readinessControl` 的首个匹配项，PTC 模式检查 `composerInput` 匹配的中英文会话输入框。
 

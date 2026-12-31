@@ -3,6 +3,9 @@ import type { Context } from '@deepseek-ai/cordis';
 export interface RouteRequest extends AsyncIterable<Buffer> {
   readonly method?: string;
   readonly headers: Readonly<Record<string, string | string[] | undefined>>;
+  readonly url?: string;
+  readonly signal?: AbortSignal;
+  readonly socket?: { readonly destroyed: boolean };
 }
 
 export interface RouteResponse {
@@ -23,7 +26,15 @@ interface AdmissionDecision {
   readonly rejection?: number;
 }
 
-type AdmitRequest = (req: RouteRequest) => AdmissionDecision | undefined;
+interface TrustRequestFacts {
+  readonly headers: Readonly<Record<string, string | string[] | undefined>>;
+  readonly method?: string;
+  readonly url?: string;
+  readonly signal?: AbortSignal;
+  readonly socket?: { readonly destroyed: boolean };
+}
+
+type AdmitRequest = (req: TrustRequestFacts) => AdmissionDecision | undefined;
 
 const REFUSALS = {
   401: { code: 'unauthorized', message: 'unauthorized' },
@@ -45,7 +56,8 @@ function sameOrigin(req: RouteRequest): boolean {
   const origin = req.headers.origin;
   if (typeof origin === 'string' && origin.length > 0) {
     try {
-      return new URL(origin).host === host;
+      const parsed = new URL(origin);
+      return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host === host;
     } catch {
       return false;
     }
@@ -54,33 +66,73 @@ function sameOrigin(req: RouteRequest): boolean {
   return site === 'same-origin' || site === 'none';
 }
 
+function sameAuthority(req: RouteRequest): boolean {
+  const host = req.headers.host;
+  if (typeof host !== 'string' || host.length === 0) return false;
+  if (req.headers['sec-fetch-site'] === 'cross-site') return false;
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && origin.length > 0) {
+    try {
+      const parsed = new URL(origin);
+      return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host === host;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 function refused(status: number | undefined): TrustRefusal {
   return status === 401 || status === 403 || status === 503 ? { status, ...REFUSALS[status] } : { status: 503, ...REFUSALS[503] };
 }
 
+function factsOf(req: RouteRequest): TrustRequestFacts {
+  return {
+    headers: req.headers,
+    ...(req.method === undefined ? {} : { method: req.method }),
+    ...(req.url === undefined ? {} : { url: req.url }),
+    ...(req.signal === undefined ? {} : { signal: req.signal }),
+    ...(req.socket === undefined ? {} : { socket: req.socket }),
+  };
+}
+
+function isOwnerPeer(peer: unknown): boolean {
+  if (typeof peer !== 'object' || peer === null) return false;
+  const candidate = peer as { principal?: { kind?: unknown }; signal?: { aborted?: boolean } };
+  return candidate.principal?.kind === 'owner' && candidate.signal?.aborted === false;
+}
+
+export function peerTrust(fallback: TrustCheck, peer: unknown): TrustCheck {
+  if (peer === undefined || peer === null) return fallback;
+  const aborted = (peer as { signal?: { aborted?: unknown } }).signal?.aborted === true;
+  if (!isOwnerPeer(peer)) return () => refused(aborted ? 401 : 403);
+  return (req) => (sameAuthority(req) ? undefined : refused(403));
+}
+
 export function trustCheck(webCtx: Context): TrustCheck {
   let admit: AdmitRequest | undefined;
-  webCtx.plugin({
-    inject: ['connection'],
-    apply(authCtx: Context) {
-      const host = authCtx.get('connection');
-      if (typeof host?.admit !== 'function') return;
-      admit = (req) => host.admit(req);
-      return () => {
-        admit = () => ({ rejection: 503 });
-      };
-    },
+  webCtx.inject(['connection'], (authCtx: Context) => {
+    const host = authCtx.get('connection');
+    if (typeof host?.admit !== 'function') return;
+    admit = (req) => host.admit(req);
+    return () => {
+      admit = () => ({ rejection: 503 });
+    };
   });
   return (req) => {
     if (admit !== undefined) {
       let admission: AdmissionDecision | undefined;
       try {
-        admission = admit(req);
+        admission = admit(factsOf(req));
       } catch {
         return refused(503);
       }
-      if (admission?.peer) return undefined;
-      return refused(admission?.rejection);
+      const peer = admission?.peer as { principal?: { kind?: unknown } | null; signal?: { aborted?: boolean } } | null | undefined;
+      if (peer === null || peer === undefined) return refused(admission?.rejection);
+      if (peer.signal?.aborted === true) return refused(admission?.rejection ?? 401);
+      const kind = peer.principal === undefined ? 'owner' : peer.principal?.kind;
+      if (kind !== 'owner') return refused(admission?.rejection ?? 403);
+      return undefined;
     }
     return sameOrigin(req) ? undefined : refused(403);
   };

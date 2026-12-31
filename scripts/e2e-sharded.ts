@@ -38,6 +38,20 @@ async function mergeBatchReports(dirs: string[], target: string, signal?: AbortS
   );
 }
 
+function shardCommitState(dirs: string[]): string {
+  return dirs
+    .map((dir) => {
+      const name = dir.split(/[\\/]/u).at(-1) ?? dir;
+      try {
+        const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8')) as { run?: { vcs?: { commit?: unknown } } };
+        return name + '=' + String(report.run?.vcs?.commit ?? 'unknown');
+      } catch {
+        return name + '=unreadable';
+      }
+    })
+    .join(' ');
+}
+
 export async function runSharded(
   userArgs: string[],
   shardWorkers: number,
@@ -280,6 +294,7 @@ export async function runSharded(
       }
       if (mergeCode === 2 || !existsSync(join(mergedDir, 'report.json'))) {
         console.error(`e2e merge-reports failed with exit code ${mergeCode}`);
+        console.error('分片报告提交：' + shardCommitState(shardDirs));
         if (exitCode === 0) return mergeCode === 0 ? 1 : mergeCode;
         return exitCode;
       }

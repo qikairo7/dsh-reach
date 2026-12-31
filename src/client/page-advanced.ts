@@ -85,6 +85,7 @@ export function createAdvancedSettings({
               options: tabs.map((card) => ({ value: card.id, label: t(card.titleKey) })),
               onChange: (value) => setAdvancedTab(String(value)),
               label: t('globalAdvanced'),
+              controls: 'dsh-reach-advanced-panel',
               disabled,
             }),
           ),
@@ -107,6 +108,9 @@ export function createAdvancedSettings({
               id: `dsh-reach-advanced-panel-${active.id}`,
               className: 'dshws-advanced-panel',
               'data-card': active.id,
+              role: 'tabpanel',
+              'aria-labelledby': `dsh-reach-advanced-tab-${active.id}`,
+              tabIndex: -1,
             },
             ...parameters.map((row) => fieldNode(row)),
             ...groups.map((group) =>

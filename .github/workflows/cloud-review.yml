@@ -20,17 +20,63 @@ permissions:
   contents: read
 
 concurrency:
-  group: cloud-review-${{ inputs.pr_number || inputs.recover_run || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_branch || 'metrics' }}
+  group: cloud-review-run-${{ github.event_name == 'workflow_dispatch' && (inputs.pr_number || inputs.recover_run || github.ref) || github.run_id }}
   cancel-in-progress: false
 
 jobs:
-  ocr:
+  resolve:
     if: >-
       github.repository == 'qikairo7/dsh-reach' && github.ref == 'refs/heads/main' &&
       ((github.event_name == 'workflow_dispatch' && inputs.pr_number != '' && inputs.recover_run == '') ||
-      (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' &&
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.path == '.github/workflows/check.yml'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.plan.outputs.pr }}
+      head: ${{ steps.plan.outputs.head }}
+    steps:
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: node scripts/pr-review/cloud-identity.ts resolve
+      - name: Record verification scope
+        if: always()
+        env:
+          SUBJECT_SHA: ${{ steps.plan.outputs.head }}
+          CHECK_RESULTS: >-
+            plan=${{steps.plan.outcome}}
+        run: node scripts/verification.ts report
+
+  ocr:
+    needs: resolve
+    if: ${{ !cancelled() && needs.resolve.result == 'success' &&
+      github.repository == 'qikairo7/dsh-reach' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.pr_number != '' && inputs.recover_run == '') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/check.yml')) }}
+    concurrency:
+      group: cloud-review-ocr-pr-${{ needs.resolve.outputs.pr }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -135,9 +181,12 @@ jobs:
   review:
     needs: ocr
     if: >-
-      !cancelled() && github.repository == 'qikairo7/dsh-reach' && github.ref == 'refs/heads/main' &&
+      always() && !cancelled() && needs.ocr.result != 'failure' && github.repository == 'qikairo7/dsh-reach' && github.ref == 'refs/heads/main' &&
       ((github.event_name == 'workflow_dispatch' && inputs.recover_run != '') ||
       (needs.ocr.outputs.head != '' && needs.ocr.outputs.pr != ''))
+    concurrency:
+      group: cloud-review-review-pr-${{ needs.ocr.outputs.pr || inputs.recover_run || github.run_id }}
+      cancel-in-progress: ${{ inputs.recover_run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     permissions:
