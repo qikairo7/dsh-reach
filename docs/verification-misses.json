@@ -1,0 +1,128 @@
+[
+  {
+    "id": "miss-2026-keyring-late-failure",
+    "source": "本次属性探索（多 Key 并发交错）",
+    "miss": "更晚已完成并成功恢复的请求之后，更早请求的迟到 429 失败把已恢复 Key 重新打入长休息期；单 Key 顺序测试与旧模型均未覆盖该状态写入顺序",
+    "category": "时序只测单向与顺序执行",
+    "mechanism": "公开入口时序回归测试 + keyring 状态写入序号防护 + 项目子代理 dsh-verify-journey 的时序探索步骤",
+    "verifierFile": "tests/credential-flow-regression.e2e.ts",
+    "testTitle": "更晚已恢复健康请求的迟到旧失败不把健康 Key 重新打入休息期"
+  },
+  {
+    "id": "miss-2026-clean-fallback-blocked",
+    "source": "本次探索式 QA（回退序列跨 provider 交互）",
+    "miss": "clean 抓取首选云来源全部 Key 冷却时抛出非安全拦截的 WEB_RATE_LIMITED 跳过，被 router 误判为安全拦截停止回退；测试只覆盖单一来源直接成功或单一来源硬失败",
+    "category": "组合路径缺失",
+    "mechanism": "公开入口回退序列回归测试 + 项目子代理 dsh-verify-journey 跨来源回退序列核对",
+    "verifierFile": "tests/credential-flow-regression.e2e.ts",
+    "testTitle": "clean 抓取首选来源全 Key 休息后仍回退到健康云来源且不谎报安全拦截"
+  },
+  {
+    "id": "miss-2026-tinyfish-cancel",
+    "source": "本次探索式 QA（取消与内部超时区分）",
+    "miss": "调用方主动取消在途 TinyFish 请求被判定为不确定网络结果并写入全局 5 分钟 blockedUntil，后续搜索与抓取均被封锁；既有测试只覆盖超时取消",
+    "category": "时序只测单向与顺序执行",
+    "mechanism": "公开入口取消与内部超时区分回归测试 + 项目子代理 dsh-verify-journey 的取消与超时区分步骤",
+    "verifierFile": "tests/credential-flow-regression.e2e.ts",
+    "testTitle": "TinyFish 调用方主动取消在途请求不触发全局五分钟的搜索与抓取双封锁"
+  },
+  {
+    "id": "miss-2026-paused-copy-mismatch",
+    "source": "本次变异复盘（断言正则过松）",
+    "miss": "配额冷却跳过文案引用了设置页“验证暂停”提示，既有测试用 /paused|quota|credit/u 宽松匹配，恰好命中错误文案里的 paused 单词而误放行",
+    "category": "断言子串或正则过松",
+    "mechanism": "精确业务文案与字段断言 + 明确标注 code=WEB_RATE_LIMITED 且 attempted=false + 项目子代理 dsh-verify-gardener 审查正则断言",
+    "verifierFile": "tests/credential-flow-regression.e2e.ts",
+    "testTitle": "配额冷却跳过的真实业务错误不显示设置页验证暂停文案"
+  },
+  {
+    "id": "miss-2026-cache-sensitive-word",
+    "source": "本次属性测试（敏感查询键同义空间）",
+    "miss": "搜索词含 api_key/password/token 等常见凭据键值赋值时仍被判定为公开搜索，补抓正文写入跨请求共享缓存",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "fast-check 属性测试生成常见凭据键名空间 + 公开入口缓存读写计数验证",
+    "verifierFile": "tests/search-invariant-properties.e2e.ts",
+    "testTitle": "任意常见凭据键构造的敏感搜索都不会把补抓正文写入跨请求公开缓存"
+  },
+  {
+    "id": "miss-2026-fqdn-trailing-dot",
+    "source": "本次属性测试（域名的等价表达）",
+    "miss": "带 DNS 尾点的域名（如 nodejs.org.）与多层 www 前缀未规范化，官方域名识别、站点约束与缓存键在等价表达上不一致",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "属性测试覆盖大小写、尾点、www 等价表达 + normalizeHostname 统一规范化",
+    "verifierFile": "tests/search-invariant-properties.e2e.ts",
+    "testTitle": "等价域名写法（尾点、www、大小写）在官方文档优先级与站点匹配上保持一致"
+  },
+  {
+    "id": "miss-2026-login-wall-rank",
+    "source": "本次属性测试（互斥特征组合：官方域名+登录墙标题）",
+    "miss": "官方域名加分优先于登录墙扣分，导致官方域上的 Sign in to continue / Access denied 页面排在可读正文前面",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "组合属性样例（官方域名×页面质量）+ 公开排序入口断言",
+    "verifierFile": "tests/search-invariant-properties.e2e.ts",
+    "testTitle": "官方域名上的登录墙与拒绝访问页不会排在可读的正常文档前面"
+  },
+  {
+    "id": "miss-2026-domain-prefix-glued",
+    "source": "24 个语义变异实验幸存项 M03（34 个安全测试与全部产品测试均漏）",
+    "miss": "hostMatchesDomain 的域名边界匹配被去掉点前缀后（isDomainOrSubdomain 只做 endsWith(domain)），34 个安全测试全部漏检，因为安全样例只构造了 tavily.com.evil.example 后缀伪造，未构造 eviltavily.com 前缀粘连",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "公开入口 site: 结果约束测试同时放入后缀伪造、前缀粘连与真实子域对照 + 项目子代理 dsh-verify-property 的前缀粘连检查步骤",
+    "verifierFile": "tests/query-and-routing-properties.e2e.ts",
+    "testTitle": "site: 约束只匹配目标域本身与真实子域，不匹配前缀粘连或后缀伪造域名"
+  },
+  {
+    "id": "miss-2026-rrf-offset",
+    "source": "24 个语义变异实验幸存项 M06（全部产品测试均漏）",
+    "miss": "RRF 融合分母由 RRF_K + index + 1 改为 RRF_K + index 后全部 306 个产品测试仍绿灯，既有排序测试只检查集合或单调粗序",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "构造使 k=60 与 k=59 排名第一顺序反转的最小 14 项双路排名组合，公开 quality 模式断言第一名",
+    "verifierFile": "tests/query-and-routing-properties.e2e.ts",
+    "testTitle": "质量模式 RRF 融合按真实 60 常数分母排序，而非相邻索引偏移的分母"
+  },
+  {
+    "id": "miss-2026-pack-clean-checkout",
+    "source": "干净 worktree 跑 CONTRIBUTING.md 记录的 node scripts/e2e-run.ts 验证命令",
+    "miss": "pack-toolchain 测试直连 node scripts/e2e-run.ts 时因 npm_execpath/PNPM_BIN 为空而立即失败，第二个用例未传 COREPACK_HOME 与 COREPACK_NPM_REGISTRY 而尝试联网下载 pnpm；CI 因走 pnpm 包装与缓存而未暴露",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "修复测试环境解析（COREPACK_HOME + 已安装 pnpm.mjs 入口解析）并更新对应 AEL pin + 干净检出直接运行复验",
+    "verifierFile": "tests/pack-toolchain.e2e.ts",
+    "testTitle": "packs with packageManager pin without requesting registry metadata"
+  },
+  {
+    "id": "miss-2026-head-budget-unregistered",
+    "source": "独立子代理复核对照测试（取消与内部超时边界复核）",
+    "miss": "fast 模式的 headBudgetedProviders 用未登记的内部 AbortController 超时，boundedSignal 未被 isInternalDeadline 识别，TinyFish 内部预算超时与调用方主动取消被混同，绕过了五分钟故障封锁",
+    "category": "测试与实现同源假设",
+    "mechanism": "headTimer 改用内部截止时间信号合并 + 公开 auto 搜索入口对照测试（取消豁免 vs 内部超时不豁免）",
+    "verifierFile": "tests/credential-flow-regression.e2e.ts",
+    "testTitle": "TinyFish 内部截止时间到期仍保留五分钟封锁，不被误当作调用方取消放行"
+  },
+  {
+    "id": "miss-2026-natural-expiry-not-recovery",
+    "source": "独立子代理复核（检查 keyring 墓碑逻辑边界）",
+    "miss": "keyring 把失败记录的休息期自然到期当成“已恢复健康”（未区分成功墓碑 error=undefined），导致在途旧请求迟到的新 Retry-After 被吞掉",
+    "category": "时序只测单向与顺序执行",
+    "mechanism": "区分墓碑恢复（prior.error === undefined）与自然过期失败 + 受控迟到响应顺序公开入口测试",
+    "verifierFile": "tests/credential-flow-regression.e2e.ts",
+    "testTitle": "Key 冷却自然到期不等于恢复健康，在途请求迟到的新限流 Retry-After 仍然写入休息期"
+  },
+  {
+    "id": "miss-2026-percent-decode-bypass",
+    "source": "独立子代理复核（检查 cacheKey 敏感赋值解码分支）",
+    "miss": "isPublicSearchRequest 对含裸 % 的查询整串 decodeURIComponent 抛错后回退未解码原文，导致 token%3D 编码敏感赋值绕过公共缓存准入，把敏感补抓正文写入公共抓取缓存",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "局部容错 %XX 解码 + 公开缓存跨请求污染回归测试 + 去除自然语言冒号误伤",
+    "verifierFile": "tests/search-invariant-properties.e2e.ts",
+    "testTitle": "带普通百分号文本与编码敏感赋值的混合查询不会把补抓正文写入公开缓存，自然语言冒号不误伤"
+  },
+  {
+    "id": "miss-2026-windows-full-file-budget",
+    "source": "正式验收入口 pnpm e2e 在本机 Windows 直接运行",
+    "miss": "logicSelectionBatches 全量非 narrow 分支只返回单批文件参数并沿用 6000 字节预算（错误套用 cmd.exe 8KB 上限到不走 shell 的原生 node.exe 调用），新增测试使文件列表达到 6566 字节后正式 pnpm e2e 直接拒绝启动",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "全量文件列表预算与精确行/标题参数预算解耦（全量文件列表 16000 字节，仍低于 CreateProcessW 32767 字符上限）并保留超长文件数明确报错测试",
+    "verifierFile": "tests/e2e-selection.e2e.ts",
+    "testTitle": "平台命令长度超限时明确报错且不启动执行阶段，其他平台继续运行"
+  }
+]

@@ -35,10 +35,13 @@ pnpm e2e
 用 `good` 标签筛选好测试。这些场景曾暴露真实缺陷、阻止错误交付，或在重构后保留了同一回归的检查。复验时可运行以下命令。
 
 ```bash
-node scripts/e2e-run.ts --tag good --workers 1 --no-coverage-gate
+pnpm build
+node scripts/dev-runtime.ts node scripts/e2e-run.ts --tag good --target logic --workers 1 --no-coverage-gate
 ```
 
 PR 中的原始失败记录和复验结果可用于判断哪些用例适合标记。合并后，仍能检出原有回归的场景保留标签。默认套件和覆盖率要求保持不变。
+
+日常改动的内循环按产品行为与仓库基础设施测试分层：`pnpm test:product` 运行全部非基础设施逻辑测试并保留网络隔离（首次实测约 16 秒），改动 `scripts/`、CI 配置、`README.md` 或 `docs/` 时补跑 `pnpm test:infra`。两者只用于快速反馈，正式交付验收仍执行 `pnpm e2e` 全量及覆盖率门槛。漏检复盘、归因分类和固定验证子代理的使用方法见[验证闭环](./docs/verification-loop.md)。
 
 局部快速反馈可使用 `--fast`。它同时关闭服务端与浏览器覆盖率采集及覆盖率门槛，保留网络 fixture 与意外出网拒绝；`--no-coverage-gate` 只关闭门槛，仍采集覆盖率。两者都不代表通过正式验收，完整验收保持全量与覆盖率门槛开启。`pnpm check` 默认以两项并发运行互不共享写入的检查，保留 `compile` 到 `package` 的依赖；可用 `DSH_VERIFICATION_CONCURRENCY` 在 `1` 到 `16` 范围内调整。Prettier 校验使用基于内容的缓存，无法完整摘要的输入退回无缓存校验，缓存不改变通过条件。
 
