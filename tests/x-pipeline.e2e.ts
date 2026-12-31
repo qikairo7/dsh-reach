@@ -152,13 +152,14 @@ test.describe('X 接入统一搜索与抓取管道', { platforms: ['node'], tags
     ] as const) {
       const httpRoutes = new Map<string, (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void> | void>();
       const server = http.createServer((req, res) => {
-        const handler = httpRoutes.get((req.url ?? '').split('?')[0] ?? '');
-        if (!handler) {
+        const isHealthPost = (req.url ?? '').split('?')[0] === '/dsh-reach/health';
+        const healthHandler = isHealthPost ? httpRoutes.get('/dsh-reach/health') : undefined;
+        if (healthHandler === undefined) {
           res.writeHead(404);
           res.end();
           return;
         }
-        void Promise.resolve(handler(req, res)).catch(() => {
+        void Promise.resolve(healthHandler(req, res)).catch(() => {
           res.writeHead(500);
           res.end('error');
         });
