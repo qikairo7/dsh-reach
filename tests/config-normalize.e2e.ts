@@ -42,6 +42,7 @@ test.describe('配置入口归一化', { platforms: ['node'], tags: ['logic', 's
       { defaultSearchOrder: 'tavily,unknown' },
       { defaultSearchOrder: 'Keenable' },
       { defaultSearchOrder: 'tavily,anyſearch' },
+      { defaultSearchOrder: ',,' },
       { tavilyApiKeyEnv: 'bad reference' },
       { fallbackFailureClasses: ['quota', 'unknown-class'] },
     ]) {
@@ -63,7 +64,7 @@ test.describe('配置入口归一化', { platforms: ['node'], tags: ['logic', 's
       {
         fastMaxFallbacks: 0,
         searchMode: 'fast',
-        defaultSearchOrder: 'Tavily; ANYSEARCH',
+        defaultSearchOrder: 'Tavily,\u00a0ANYSEARCH,',
         fallbackFailureClasses: [],
       } as never,
     );

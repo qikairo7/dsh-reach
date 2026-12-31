@@ -13,7 +13,7 @@ import { CloudFetchGuard } from './cloudPolicy.ts';
 import { createKeyResolver } from './credentials.ts';
 import { providersWithCapability } from './catalog.ts';
 import { resolveSettings } from './settings.ts';
-import { Config } from './entryConfig.ts';
+import { Config, validateOrderConfig } from './entryConfig.ts';
 import { siteSearch, siteFetch } from './providers/sites.ts';
 import { AutoFetchProvider, AutoSearchProvider } from './providers/router.ts';
 import { registerSearchHealthRoute } from './health.ts';
@@ -106,6 +106,7 @@ export { Config };
 export { createProviders };
 
 export function apply(ctx: Context, config: PluginConfig): void {
+  validateOrderConfig(config as unknown as Readonly<Record<string, unknown>>);
   setWebErrorClass(WebError);
   const annotations = createCallAnnotationTracker(ctx);
   sharedCallAnnotations.current = annotations;

@@ -155,7 +155,9 @@ const planField = (row: SettingsRow, draft: unknown): PlannedWrite => {
     return { kind: 'set', value };
   }
   if (row.kind === 'order') {
-    const unknown = splitOrderIds(text).filter((id) => !PROVIDER_IDS.includes(asciiLower(id)));
+    const ids = splitOrderIds(text);
+    if (ids.length === 0) return text === '' ? { kind: 'unset' } : { kind: 'invalid' };
+    const unknown = ids.filter((id) => !PROVIDER_IDS.includes(asciiLower(id)));
     if (unknown.length > 0) return { kind: 'invalid', unknown };
   }
   if (CREDENTIAL_REF_FIELDS.has(row.key)) {

@@ -1,18 +1,23 @@
 import z from '@deepseek-ai/schemastery';
-import { PROVIDER_IDS } from './catalog.ts';
-import { assertNever, SETTINGS_SPEC, settingDefault } from './settings.ts';
+import { ValidationError } from '@deepseek-ai/cordis';
+import { assertNever, parseProviderOrder, readConfigValue, SETTINGS_SPEC, settingDefault } from './settings.ts';
 import type { SettingsSpec } from './settings.ts';
 
 export type ConfigField = ReturnType<typeof configField>;
 
-const providerToken = PROVIDER_IDS.map((id) =>
-  [...id].map((char) => (/[a-z]/u.test(char) ? `[${char}${char.toUpperCase()}]` : char)).join(''),
-).join('|');
-const PROVIDER_ORDER_PATTERN = new RegExp(
-  `^[ \\t\\r\\n]*(?:${providerToken})(?:[ \\t\\r\\n,;]+(?:${providerToken}))*[ \\t\\r\\n]*$|^[ \\t\\r\\n]*$`,
-  'u',
-);
 const CREDENTIAL_REFERENCE_INPUT_PATTERN = /^[ \t\r\n]*(?:[A-Za-z_][A-Za-z0-9_]*)?[ \t\r\n]*$/u;
+
+export function validateOrderConfig(config: Readonly<Record<string, unknown>>): void {
+  for (const spec of SETTINGS_SPEC) {
+    if (spec.kind !== 'order') continue;
+    const value = readConfigValue(config[spec.key]);
+    if (value === undefined) continue;
+    if (typeof value === 'string' && value.trim() === '') continue;
+    if (parseProviderOrder(value) === undefined) {
+      throw new ValidationError([{ message: `invalid provider order: ${spec.key}`, path: [spec.key] }]);
+    }
+  }
+}
 
 export function maybeVolatile(field: ConfigField) {
   return typeof field.volatile === 'function' ? field.volatile() : field;
@@ -26,7 +31,7 @@ export function configField(spec: SettingsSpec) {
     case 'boolean':
       return z.boolean().default(settingDefault(spec));
     case 'order':
-      return z.string().pattern(PROVIDER_ORDER_PATTERN).default(settingDefault(spec).join(','));
+      return z.string().default(settingDefault(spec).join(','));
     case 'failure-classes':
       return z.array(z.union(spec.values)).default([...settingDefault(spec)]);
     case 'string': {
