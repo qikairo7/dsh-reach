@@ -159,10 +159,6 @@ export function isProviderEntry(value: unknown): value is ProviderEntry {
   );
 }
 
-export function isKeyedProvider(value: unknown): value is ProviderEntry {
-  return isProviderEntry(value);
-}
-
 export function isSearchProvider(value: ProviderEntry): value is SearchProvider {
   return typeof value.search === 'function';
 }
