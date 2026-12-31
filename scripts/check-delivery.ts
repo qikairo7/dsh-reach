@@ -8,6 +8,7 @@ export const deliveryModels: Model[] = [
     states: { moreThan: 5 },
     faults: [
       ['authorizedMerge', 'eligible && ', ''],
+      ['authorizedMerge', ' && !redLine', ''],
       ['authorizedMerge', 'reviewed && ', ''],
       ['authorizedMerge', 'current && ', ''],
       ['authorizedMerge', '(!fullRequired || fullVerified) && ', ''],

@@ -4,7 +4,7 @@ import ael.ref
 
 ael.Invariant("review_matches_revision") {
     title = "Review decisions belong to the reviewed revision"
-    statement = "Auto-merge requires an eligible current revision, a signed independent review with no unresolved findings, and successful main verification. Routine exceptions require full E2E. Superseded evidence cannot justify a decision."
+    statement = "Auto-merge requires an eligible current revision, a signed independent review with no unresolved findings, and successful main verification. Every changed path must be green. Security review and full E2E do not authorize automatic merging of a red-line change. Superseded evidence cannot justify a decision."
     category = "safety"
     scope = [ref.component("repository_scripts")]
 }
@@ -17,6 +17,8 @@ impl.Bind(ref.invariant("review_matches_revision")) {
         impl.file("tests/verification.e2e.ts", purpose = "Rejects stale behavior reports, incomplete QA suites and missing credential checks.")
         impl.file("tests/independent-review.e2e.ts", purpose = "Rejects untrusted signatures, incomplete reports, scope substitution, missing roles and outdated revisions.")
         impl.file("tests/reviewer-queue.e2e.ts", purpose = "Checks the delivery gate or the isolated signer against simulated PR events without sending code to a provider.")
+        impl.file("tests/delivery-guard.e2e.ts", purpose = "Checks trusted Git revisions and signed evidence against mixed paths, stale runs, stale heads and mismatched merge plans.")
+        impl.file("tests/review-behavior-cli.e2e.ts", purpose = "Keeps classification read-only and requires a green-only decision and a final guard before remote merge.")
         impl.file("tests/delivery.e2e.ts", purpose = "Checks the delivery gate or the isolated signer against simulated PR events without sending code to a provider.")
         impl.file("scripts/tla/delivery.tla.ts", purpose = "Checks that missing review, stale identity, incomplete verification and main failure prevent delivery.")
         impl.file("scripts/check-delivery.ts", purpose = "Requires each bypass mutation to have a counterexample.")
