@@ -128,10 +128,56 @@ function isSensitivePath(path: string): boolean {
   return /(?:^|\/)\.env(?:\..+)?$|\.(?:pem|key|p12|pfx)$|(?:^|\/)(?:credentials|secrets?)\.(?:json|ya?ml|txt)$/iu.test(path);
 }
 
-function runGitleaks(root: string, violations: Violation[]): void {
+const FALLBACK_SECRET_PATTERNS: readonly RegExp[] = [
+  /\bsk[-_](?:live|proj|ant|svcacct)[-_][A-Za-z0-9_-]{20,}\b/u,
+  /\bsk-[A-Za-z0-9]{32,}\b/u,
+  /\b(?:github_pat_[A-Za-z0-9_]{40,}|gh[pousr]_[A-Za-z0-9]{36,})\b/u,
+  /\bAKIA[0-9A-Z]{16}\b/u,
+  /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/u,
+];
+
+function runFallbackSecretScan(root: string, entries: readonly { status: string; path: string }[], violations: Violation[]): void {
+  const files = entries.filter((entry) => entry.status !== 'D').map((entry) => entry.path);
+  if (!files.length) return;
+  const diff = git(['diff', '--cached', '--no-color', '--unified=0', '--diff-filter=ACMR', '--', ...files], root);
+  let currentFile = '';
+  let lineNumber = 0;
+  const found: string[] = [];
+  for (const line of diff.split(/\r?\n/u)) {
+    const header = /^\+\+\+ b\/(.+)$/u.exec(line);
+    if (header) {
+      currentFile = header[1] ?? '';
+      continue;
+    }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/u.exec(line);
+    if (hunk) {
+      lineNumber = Number(hunk[1]);
+      continue;
+    }
+    if (!line.startsWith('+') || line.startsWith('+++')) continue;
+    const body = line.slice(1);
+    for (const pattern of FALLBACK_SECRET_PATTERNS) {
+      if (pattern.test(body)) {
+        found.push(`${currentFile}:${lineNumber} ${pattern.source.slice(0, 18)}...`);
+        break;
+      }
+    }
+    lineNumber += 1;
+  }
+  if (found.length > 0) {
+    violations.push({
+      id: 'secret/gitleaks',
+      location: 'index',
+      message: `暂存改动命中内置密钥特征兜底扫描（${found.slice(0, 3).join('；')}）`,
+      fix: '移除暂存的密钥/Cookie 内容后重新 git add；若是真实凭据已泄露请立即轮换；本地安装 gitleaks 可做全量规则扫描',
+    });
+  }
+}
+
+function runGitleaks(root: string, entries: readonly { status: string; path: string }[], violations: Violation[]): void {
   const version = spawn('gitleaks', ['version']);
   if (version.error || version.status !== 0) {
-    console.log('pre-commit: gitleaks 未安装，本地密钥扫描交由 CI qa-security 兜底（本地安装方法见 CONTRIBUTING.md）。');
+    runFallbackSecretScan(root, entries, violations);
     return;
   }
   const reportDir = mkdtempSync(join(tmpdir(), 'dsh-gitleaks-'));
@@ -401,7 +447,7 @@ export function runPreCommit(root = process.cwd()): number {
   const violations: Violation[] = [];
   const details: string[] = [];
   checkRuleAndSecretFiles(rootDir, entries, violations);
-  runGitleaks(rootDir, violations);
+  runGitleaks(rootDir, entries, violations);
   checkGeneratedAndFormat(rootDir, entries, violations, details);
   checkQualityAndBudget(rootDir, violations, details);
   if (!violations.length) {

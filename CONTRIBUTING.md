@@ -25,7 +25,7 @@ AI 和人工开发共用的规则入口只有根 `AGENTS.md`（≤80 行）、`s
 
 在本仓库执行 `pnpm install --frozen-lockfile` 会自动把当前工作树的本地 `core.hooksPath` 设为 `.githooks`（非 Git 目录和 CI 环境自动跳过，只写当前工作树的 `.git/config`，不改全局配置）。也可以手动运行 `pnpm hooks:install` 强制安装或修复。
 
-`.githooks/pre-commit` 只检查 Git 暂存区（index）内容，秒级完成：敏感文件名与 gitleaks 密钥扫描、规则/文档预算与首句说明、暂存快照中的生成文件漂移与 Prettier 格式、相对基准提交的增量 AST 质量检查以及业务源码 1500 行改动预算。失败时屏幕只打印一行摘要（含第一个问题和修法）以及临时日志文件路径，完整脱敏明细写入该文件。gitleaks 未安装时本地提示跳过，由 CI `qa-security` 兜底。
+`.githooks/pre-commit` 只检查 Git 暂存区（index）内容，秒级完成：敏感文件名与 gitleaks 密钥扫描、规则/文档预算与首句说明、暂存快照中的生成文件漂移与 Prettier 格式、相对基准提交的增量 AST 质量检查以及业务源码 1500 行改动预算。失败时屏幕只打印一行摘要（含第一个问题和修法）以及临时日志文件路径，完整脱敏明细写入该文件。gitleaks 未安装时自动改用内置常见高熵密钥前缀（`sk_live_`/`sk-proj-`/`sk-` 长串、GitHub PAT/`ghp_`、AWS Access Key、`xox*` 等）兜底扫描暂存新增行，详细规则仍由 CI `qa-security` 兜底。
 
 不要直接手改生成文档（`docs/configuration*.md`、`docs/dependencies.md`、`docs/engineering.md` 的「当前门槛」一节及双语 README 的版本/范围行）；改源头后运行 `pnpm docs:generate` 再暂存。
 
