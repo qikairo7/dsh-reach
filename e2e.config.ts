@@ -1,24 +1,18 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import { parseEnv } from 'node:util';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { experimental_decide } from 'ai';
-import { ci, decisionModel, hasDecisionSource, jevModel, jevPreview } from './config/jev.ts';
 import { htmlReporter } from '@e2e-dev/html-reporter';
 import { web } from '@e2e-dev/web';
 import type { E2EConfig, TestFilter } from 'e2e';
+import { ci, decisionModel, hasDecisionSource, jevModel, jevPreview } from './config/jev.ts';
+import { desktopAppUrl, localAgents, readLocalE2eEnv } from './config/e2e-agent.ts';
 import { isolateLogicWorker } from './tests/support/logic-network.ts';
 
 const networkLog = process.env.DSH_E2E_NETWORK_LOG;
 if (process.send && networkLog && basename(networkLog) === 'network-logic.jsonl') isolateLogicWorker(networkLog);
 
 const localFile = new URL('./.env.e2e.local', import.meta.url);
-const local: NodeJS.ProcessEnv =
-  (process.env.DSH_JEV_REPLAY === '1' || Boolean(process.env.MAGPIE_API_KEY) || process.env.DSH_E2E_AGENT === 'replay') &&
-  !ci &&
-  existsSync(localFile)
-    ? parseEnv(readFileSync(localFile, 'utf8'))
-    : {};
+const local = readLocalE2eEnv(process.env, localFile);
 
 function isolatedToken() {
   const file = process.env.DSH_E2E_SESSION_FILE ?? new URL('./.e2e/dsh-session.json', import.meta.url);
@@ -30,33 +24,6 @@ function isolatedToken() {
 
 const token = isolatedToken();
 const replay = process.env.DSH_E2E_AGENT === 'replay';
-
-function localAgents() {
-  const apiKey = replay ? 'offline-replay' : process.env.MAGPIE_API_KEY?.trim();
-  const model = local.E2E_MAGPIE_MODEL;
-  if (!model || !apiKey) return {};
-  const port = Number(local.E2E_MAGPIE_PORT);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid E2E_MAGPIE_PORT');
-  let remaining = 6;
-  const magpie = createOpenAICompatible({
-    name: 'magpie',
-    baseURL: `http://127.0.0.1:${port}/v1`,
-    apiKey,
-    fetch: async (input, init) => {
-      if (replay) throw new Error('Offline replay requires a matching recording');
-      if (remaining-- <= 0) throw new Error('E2E model request limit reached');
-      if (typeof init?.body !== 'string') throw new Error('Unsupported E2E model payload');
-      const body = JSON.stringify(JSON.parse(init.body), (_name, value: unknown) => {
-        if (typeof value !== 'string') return value;
-        const text = token ? value.replaceAll(token, '[session]') : value;
-        return text.replace(/(?:\b[a-z]:[\\/]|\/(?:Users|home|tmp)\/)[^\s"<>]+/giu, '[local]');
-      });
-      if (/authorization: bearer|auth_token=|[A-Z]:[\\/]+Users[\\/]/iu.test(body)) throw new Error('Unsafe E2E observation');
-      return fetch(input, { ...init, body, redirect: 'error' });
-    },
-  });
-  return { default: { model: magpie.chatModel(model) } };
-}
 
 function decisionFilters(): TestFilter[] {
   if (process.env.DSH_JEV_REPLAY !== '1' || !hasDecisionSource()) return [];
@@ -135,7 +102,7 @@ const desktopTarget = {
   platform: 'web',
   engine: web({ viewport: { width: 1710, height: 969 }, locale: 'zh-CN' }),
   app: {
-    url: 'http://127.0.0.1:19317',
+    url: desktopAppUrl(process.env),
     identity: 'dsh-reach-isolated-desktop',
   },
 };
@@ -149,7 +116,7 @@ export default {
     },
     desktopTarget,
   ],
-  agents: localAgents(),
+  agents: localAgents(process.env, localFile),
   secrets: Object.fromEntries(
     Object.entries({ isolatedSession: token, jev: process.env.TYPESAFE_AI_API_KEY, magpie: process.env.MAGPIE_API_KEY }).filter(
       ([, value]) => value && value.length >= 6,

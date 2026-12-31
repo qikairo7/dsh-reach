@@ -18,6 +18,7 @@ export interface VerifyOptions {
   verdict?: Verdict;
   evidencePath?: string;
   e2eUi?: boolean;
+  modelPatchPath?: string;
 }
 
 export function usage() {
@@ -30,6 +31,7 @@ export function usage() {
     '  --port <端口>          实例监听端口，默认 0 由系统挑；压力测试时指向已占用的端口',
     '  --package <安装包>     跳过构建打包，直接装这个 tarball；文件不存在直接报错',
     '  --e2e-ui               使用 E2E 专用界面覆盖层',
+    '  --model-patch <yaml>   追加宿主模型或路由 patch 文件（覆盖模型指向，需绝对路径且位于本次产物目录）',
     '  --claim <主张名>       产物目录名，默认 offline（离线）或 live（真机）',
     '  --timeout <毫秒>       实例就绪等待上限，默认 180000',
     '  --teardown <会话文件>  按进程号停实例、删临时目录与产物目录，核对没有残留',
@@ -64,7 +66,11 @@ export function parseArgs(argv: string[]): VerifyOptions {
     };
     if (flag === '--live') options.mode = 'live';
     else if (flag === '--e2e-ui') options.e2eUi = true;
-    else if (flag === '--teardown') {
+    else if (flag === '--model-patch') {
+      const target = value();
+      if (!/\.ya?ml$/iu.test(target)) throw new Error('--model-patch 需要指向 .yml 或 .yaml 文件');
+      options.modelPatchPath = resolve(target);
+    } else if (flag === '--teardown') {
       options.mode = 'teardown';
       options.sessionPath = value();
     } else if (flag === '--verdict') {

@@ -24,6 +24,8 @@ export type IsolatedHostOptions = {
   modelPort: number;
   port?: number;
   signal?: AbortSignal;
+  modelPatchPath?: string;
+  hostCredentialEnv?: Readonly<Record<string, string>>;
 };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -129,6 +131,7 @@ export async function startIsolatedHost(options: IsolatedHostOptions): Promise<I
     ...(networkLogPath === undefined ? {} : { DSH_E2E_NETWORK_LOG: networkLogPath }),
     MOCK_MODEL_PORT: String(options.modelPort),
     E2E_DSH_API_KEY: randomUUID(),
+    ...Object.fromEntries(Object.entries(options.hostCredentialEnv ?? {}).filter(([, value]) => value.trim() !== '')),
   };
   if (networkLogPath !== undefined) {
     mkdirSync(dirname(networkLogPath), { recursive: true });
@@ -178,6 +181,7 @@ export async function startIsolatedHost(options: IsolatedHostOptions): Promise<I
       claim,
       ...(options.port === undefined ? [] : ['--port', String(options.port)]),
       ...(options.packagePath === undefined ? [] : ['--package', options.packagePath]),
+      ...(options.modelPatchPath === undefined ? [] : ['--model-patch', options.modelPatchPath]),
     ],
     basename(startLogPath),
     childEnv,

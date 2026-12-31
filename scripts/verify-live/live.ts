@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { constants, copyFile, lstat, mkdir, mkdtemp, open, readFile, writeFile } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { buildAndPack, stopHeldChild, waitForAddress } from './build.ts';
 import { claimPaths } from './layout.ts';
@@ -35,6 +35,38 @@ import {
 const INSTALL_TIMEOUT_MS = 600_000;
 const ADDRESS_IN_USE = /EADDRINUSE|address already in use/iu;
 const NETWORK_HINTS = /ERR_PNPM_FETCH|ERR_PNPM_META_FETCH|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT/iu;
+const HOST_FORWARD_ENV_KEYS = [
+  'MAGPIE_API_KEY',
+  'ANYSEARCH_API_KEY',
+  'TAVILY_API_KEY',
+  'EXA_API_KEY',
+  'KEENABLE_API_KEY',
+  'FIRECRAWL_API_KEY',
+  'CRAWL4AI_API_KEY',
+  'TINYFISH_API_KEY',
+  'ZHIHU_API_KEY',
+] as const;
+
+function forwardedCredentialEnv(base: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  for (const key of HOST_FORWARD_ENV_KEYS) {
+    const value = env[key]?.trim();
+    if (value) base[key] = value;
+  }
+  return base;
+}
+
+function resolveModelPatchPath(raw: string | undefined, run: string): string | undefined {
+  if (raw === undefined) return undefined;
+  const target = resolve(raw);
+  const allowed = [resolve(run), join(resolve(ROOT), '.e2e')].some((base) => {
+    const rel = relative(base, target);
+    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+  });
+  if (!allowed) {
+    throw new Error('--model-patch 必须位于本次隔离运行目录或仓库 .e2e 目录内，拒绝读取外部任意路径');
+  }
+  return target;
+}
 
 interface LiveFailureContext {
   run?: string;
@@ -94,6 +126,7 @@ export async function liveMode(options: VerifyOptions): Promise<void> {
   const profile = 'web';
   const logDir = join(run, 'logs');
   const packDir = join(run, 'pack');
+  const modelPatchPath = resolveModelPatchPath(options.modelPatchPath, run);
   const dsh = await resolveDsh();
   if (dsh === undefined) {
     await liveFailure(
@@ -121,6 +154,7 @@ export async function liveMode(options: VerifyOptions): Promise<void> {
     await mkdir(dir, { recursive: true });
   }
   const env = envFor(home, profile);
+  const hostChildEnv = forwardedCredentialEnv(env, process.env);
   console.log(`DSH_HOME=${home}`);
   console.log(`DSH_PROFILE=${profile}`);
   console.log(`DSH_PROFILE_DIR=${profileDir}`);
@@ -180,6 +214,11 @@ export async function liveMode(options: VerifyOptions): Promise<void> {
   evidence.push(evidenceLine('插件候选版本', '无', `${candidate.name}@${candidate.version}`, '无', '名称与版本可读'));
   const logPath = join(logDir, 'web.log');
   const handle = await open(logPath, 'w');
+  if (modelPatchPath !== undefined && !(await exists(modelPatchPath))) {
+    await handle.close();
+    await liveFailure(artifact, `模型 patch 文件不存在：${modelPatchPath}`, 'INCONCLUSIVE', { run, logPath });
+    return;
+  }
   const args = [
     ...prepared.host.prefix,
     'web',
@@ -187,6 +226,7 @@ export async function liveMode(options: VerifyOptions): Promise<void> {
     ...(options.e2eUi && process.env.DSH_E2E_PRESET !== undefined
       ? ['--patch', join(ROOT, 'tests/support/e2e-host-preset.patch.yml')]
       : []),
+    ...(modelPatchPath === undefined ? [] : ['--patch', modelPatchPath]),
     '--no-open',
     '--port',
     String(options.port ?? 0),
@@ -194,7 +234,7 @@ export async function liveMode(options: VerifyOptions): Promise<void> {
   const child = spawn(prepared.host.command, args, {
     cwd: run,
     env: {
-      ...env,
+      ...hostChildEnv,
       ...(process.env.DSH_E2E_HOST_NODE_OPTIONS === undefined ? {} : { NODE_OPTIONS: process.env.DSH_E2E_HOST_NODE_OPTIONS }),
     },
     stdio: ['ignore', handle.fd, handle.fd],

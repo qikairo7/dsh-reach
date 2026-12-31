@@ -11,6 +11,7 @@
 - 恢复根 `AGENTS.md` 并增加服务端、客户端和脚本局部规则入口及 `REVIEW.md` 审查边界；审查器只读取基准提交上的 `REVIEW.md`，忽略分支对工作区规则的改写。
 - 恢复 `.githooks/pre-commit` 提交前检查（`pnpm install` 自动设置当前工作树的 `core.hooksPath`，也可运行 `pnpm hooks:install`），检查暂存区的密钥、敏感文件名、规则与文档行数与首句说明、生成文件漂移、Prettier 格式、增量 AST 质量和业务源码 1500 行预算；失败只打印一行摘要和临时日志路径。
 - 修复 Windows 下未收窄的全量逻辑 E2E 因测试文件路径列表超过命令行预算直接报错退出、无法执行 `pnpm e2e` 的问题：超预算时改为原生目标选择，并由运行前后的预检与结果集合一致性核对保证无遗漏或越界。
+- 统一 E2E CLI 与 MCP 的智能体模型配置为 magpie 网关 `auto/minimax-m3.1-flash`（默认端口 `3425`），只有 `e2e explore`、`e2e mcp` 或显式 `DSH_E2E_AGENT=live|record` 才启用模型调用；删除预留模型端口但不启动模型服务的旧排查脚本 `scripts/e2e-inspect.ts`，新增统一隔离宿主入口 `scripts/e2e-live.ts`，支持零费用的本地 mock 模型和走真实公网搜索与抓取的 magpie 真实模型两种模式。
 
 ### 宿主兼容性
 
