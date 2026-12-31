@@ -7,7 +7,8 @@ export type ConfigField = ReturnType<typeof configField>;
 
 const CREDENTIAL_REFERENCE_INPUT_PATTERN = /^[ \t\r\n]*(?:[A-Za-z_][A-Za-z0-9_]*)?[ \t\r\n]*$/u;
 
-export function validateOrderConfig(config: Readonly<Record<string, unknown>>): void {
+export function validateOrderConfig(config: Readonly<Record<string, unknown>> | undefined): void {
+  if (config === undefined) return;
   for (const spec of SETTINGS_SPEC) {
     if (spec.kind !== 'order') continue;
     const value = readConfigValue(config[spec.key]);

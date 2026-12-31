@@ -106,7 +106,7 @@ export { Config };
 export { createProviders };
 
 export function apply(ctx: Context, config: PluginConfig): void {
-  validateOrderConfig(config as unknown as Readonly<Record<string, unknown>>);
+  validateOrderConfig(config as unknown as Readonly<Record<string, unknown>> | undefined);
   setWebErrorClass(WebError);
   const annotations = createCallAnnotationTracker(ctx);
   sharedCallAnnotations.current = annotations;
