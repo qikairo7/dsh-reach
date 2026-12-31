@@ -21,7 +21,7 @@
 - `@deepseek-ai/dsh-tools`
 - `@deepseek-ai/dsh-web`
 
-两个目标宿主的 `@deepseek-ai/cordis` 版本分别为 `4.3.0` 和 `4.3.1-alpha.1`。
+基线宿主 `0.4.0-rc.2` 使用 `@deepseek-ai/cordis` `4.3.0`，目标宿主 `0.4.1-alpha.1` 使用 `4.3.1-alpha.1`。
 
 ## Windows 验收记录
 

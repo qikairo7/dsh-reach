@@ -119,7 +119,7 @@
           "content_hash": "3b9867eb115df8d8d0f683cc00d20fe8b34d343ea3556e2eca7c9418181acf4e"
         },
         "tests/compatibility-ci.e2e.ts": {
-          "content_hash": "2015530ea60cd6881e15aeeb7170108ec44ff64b9b4de1dedb9e24375eb2d63a"
+          "content_hash": "ec911b52bc7d67ca0d0c4a073a51faa714220fef9b25830b3862d00f1674b157"
         },
         "tests/e2e-cancellation.e2e.ts": {
           "content_hash": "087216ce1aed5d60ccf702dfb3ab9cf75318035957527a19a982b4b40442d63e"
