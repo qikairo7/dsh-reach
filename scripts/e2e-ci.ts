@@ -151,7 +151,11 @@ async function execute(layout: Plan) {
       if (layout.scope === 'incremental') args.push(...layout.args);
     }
     console.log('Part %d: %d %s tests', number, tests.length, tests[0].target);
-    const code = await runChild(process.execPath, args, { ...process.env, DSH_E2E_CI_DIGEST: layout.digest });
+    const code = await runChild(process.execPath, args, {
+      ...process.env,
+      ...(process.env.TARGET_SHA === undefined ? {} : { GITHUB_SHA: process.env.TARGET_SHA }),
+      DSH_E2E_CI_DIGEST: layout.digest,
+    });
     if (code !== 0) {
       mkdirSync('.e2e', { recursive: true });
       writeFileSync(

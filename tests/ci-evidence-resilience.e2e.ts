@@ -110,4 +110,11 @@ test.describe('CI 失败证据保全与并发替代', { platforms: ['node'] }, (
       'TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}\n          GITHUB_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}',
     );
   });
+
+  test('E2E 分片执行显式继承被测提交，合并失败时列出各分片提交', () => {
+    const runner = readFileSync(join(ROOT, 'scripts/e2e-ci.ts'), 'utf8');
+    expect(runner).toContain('GITHUB_SHA: process.env.TARGET_SHA');
+    const sharded = readFileSync(join(ROOT, 'scripts/e2e-sharded.ts'), 'utf8');
+    expect(sharded).toContain('分片报告提交：');
+  });
 });
