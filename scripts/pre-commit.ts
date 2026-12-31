@@ -76,26 +76,23 @@ function spawn(cmd: string, args: readonly string[], options: { cwd?: string; en
   });
 }
 
-function installHooks(auto: boolean): void {
+function installHooks(): void {
   const probe = spawn('git', ['rev-parse', '--is-inside-work-tree']);
   if (probe.status !== 0 || probe.stdout.trim() !== 'true') {
-    if (auto) return;
     console.error('hooks/install: 当前目录不在 Git 工作树内；修法：在仓库根目录运行 pnpm hooks:install');
     process.exitCode = 1;
     return;
   }
-  if (auto && (process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true')) return;
   const root = git(['rev-parse', '--show-toplevel']).trim();
   const hook = join(root, '.githooks', 'pre-commit');
   if (!existsSync(hook)) {
-    if (auto) return;
     console.error(`pre-commit/install: 缺少 ${hook}；修法：确认当前分支包含已跟踪的 .githooks/pre-commit 后再运行 pnpm hooks:install`);
     process.exitCode = 1;
     return;
   }
   const current = (spawn('git', ['config', '--local', '--get', 'core.hooksPath'], { cwd: root }).stdout ?? '').trim();
   if (current !== '.githooks') git(['config', '--local', 'core.hooksPath', '.githooks'], root);
-  if (!auto) console.log(`hooks: core.hooksPath=${git(['config', '--local', '--get', 'core.hooksPath'], root).trim()}`);
+  console.log(`hooks: core.hooksPath=${git(['config', '--local', '--get', 'core.hooksPath'], root).trim()}`);
 }
 
 function resolveBase(root: string): string {
@@ -489,11 +486,10 @@ export function runPreCommit(root = process.cwd()): number {
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const mode = process.argv[2];
-  if (mode === '--install') installHooks(false);
-  else if (mode === '--auto-install') installHooks(true);
+  if (mode === '--install') installHooks();
   else if (mode === undefined || mode === '--staged') process.exitCode = runPreCommit();
   else {
-    console.error('用法：node scripts/pre-commit.ts [--install|--auto-install|--staged]');
+    console.error('用法：node scripts/pre-commit.ts [--install|--staged]');
     process.exitCode = 2;
   }
 }

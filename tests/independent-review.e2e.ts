@@ -53,7 +53,7 @@ test('独立审查命令绑定双侧路径、版本、角色和证据，拒绝�
       mergeBase: base,
       paths: ['other.ts', 'quota.ts'],
       roles: ['regression', 'acceptance', 'security'],
-      e2e: 'full',
+      e2e: 'incremental',
     });
     const reports = revision.roles.map((role: string) => ({
       role,

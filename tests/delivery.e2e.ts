@@ -15,8 +15,8 @@ test.describe('受保护主线交付', { platforms: ['node'], tags: ['smoke', 'g
       );
     }
     const metadata = '.github/repo-metadata.md';
-    expect(plan()).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: [] });
-    expect(plan(metadata)).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: [metadata] });
+    expect(plan()).toMatchObject({ eligible: false, e2e: 'incremental', redLinePaths: [] });
+    expect(plan(metadata)).toMatchObject({ eligible: false, e2e: 'incremental', redLinePaths: [metadata] });
     expect(plan('README.md')).toMatchObject({ eligible: true, e2e: 'logic' });
     expect(plan('src/searchResults.ts')).toMatchObject({ eligible: true, e2e: 'incremental' });
     for (const other of [
@@ -26,7 +26,7 @@ test.describe('受保护主线交付', { platforms: ['node'], tags: ['smoke', 'g
       '.github/workflows/wiki.yml',
       'config/review-history.json',
     ]) {
-      expect(plan(metadata, other)).toMatchObject({ eligible: false, e2e: 'full' });
+      expect(plan(metadata, other)).toMatchObject({ eligible: false, e2e: 'incremental' });
     }
   });
 
@@ -118,7 +118,7 @@ test.describe('普通文件中的敏感变更', { platforms: ['node'], tags: ['s
         [third, fourth],
         [fourth, fifth],
       ])
-        expect(classify(base, head)).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: [file] });
+        expect(classify(base, head)).toMatchObject({ eligible: false, e2e: 'incremental', redLinePaths: [file] });
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
@@ -153,7 +153,7 @@ test.describe('界面排版交付', { platforms: ['node'], tags: ['smoke', 'gree
           }),
         );
       }
-      expect(classify('font-size: 15px;')).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: [file] });
+      expect(classify('font-size: 15px;')).toMatchObject({ eligible: false, e2e: 'incremental', redLinePaths: [file] });
       expect(classify('font-size: 0px;').eligible).toBe(false);
       expect(classify('font-size: 16px; display: none;').eligible).toBe(false);
       expect(classify('font-size: 16px;\n  line-height: 1.6;').eligible).toBe(false);

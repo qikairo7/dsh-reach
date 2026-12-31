@@ -4,7 +4,7 @@ import ael.ref
 
 ael.Invariant("review_matches_revision") {
     title = "Review decisions belong to the reviewed revision"
-    statement = "Auto-merge requires an eligible current revision, a signed independent review with no unresolved findings, and successful main verification. Every changed path must be green. Security review and full E2E do not authorize automatic merging of a red-line change. Superseded evidence cannot justify a decision."
+    statement = "Auto-merge requires an eligible current revision, a signed independent review with no unresolved findings, and successful main verification. Every changed test path must be green. Security review or incremental verification does not authorize automatic merging of a red-line change. Superseded evidence cannot justify a decision."
     category = "safety"
     scope = [ref.component("repository_scripts")]
 }

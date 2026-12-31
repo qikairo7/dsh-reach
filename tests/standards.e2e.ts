@@ -439,7 +439,7 @@ test.describe('PR 自动合并命令', { platforms: ['node'], tags: ['standards'
     ];
     workspace((cwd) => {
       for (const file of redSamples) {
-        expect(decision(cwd, [file]), file).toMatchObject({ eligible: false, redLinePaths: [file], e2e: 'full' });
+        expect(decision(cwd, [file]), file).toMatchObject({ eligible: false, redLinePaths: [file], e2e: 'incremental' });
       }
     });
   });
@@ -456,7 +456,7 @@ test.describe('PR 自动合并命令', { platforms: ['node'], tags: ['standards'
         '.codex/rules/development.rules',
         'docs/.cursor/rules/demo.mdc',
       ];
-      for (const path of rules) expect(decision(cwd, ['README.md', path]), path).toMatchObject({ eligible: false, e2e: 'full' });
+      for (const path of rules) expect(decision(cwd, ['README.md', path]), path).toMatchObject({ eligible: false, e2e: 'incremental' });
       expect(decision(cwd, ['tests/agent-eval/agents/codex-baseline.md', 'tests/agent-eval/skills/source-verify.json'])).toMatchObject({
         eligible: true,
         redLinePaths: [],
@@ -466,7 +466,7 @@ test.describe('PR 自动合并命令', { platforms: ['node'], tags: ['standards'
 
   test('空列表与错误输入由公开命令拒绝，不产生自动合并决定', () => {
     workspace((cwd) => {
-      expect(decision(cwd, [])).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: [] });
+      expect(decision(cwd, [])).toMatchObject({ eligible: false, e2e: 'incremental', redLinePaths: [] });
       put(cwd, 'files.json', '{"bad":1}');
       expect(cli(cwd, script, 1, ['files.json'])).toContain('输入必须是字符串数组 JSON');
     });

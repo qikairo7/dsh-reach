@@ -56,21 +56,40 @@ export function officialReview(rev: Revision, usage: (input: unknown, output: un
   )
     throw new Error('Unexpected OCR version, model or revision');
   usage(summary?.input_tokens, summary?.output_tokens);
-  const coverage = manifest.coverage;
-  const matches = (items: { path: string }[]) =>
-    Array.isArray(items) && isDeepStrictEqual(items.map((item) => item.path).sort(), rev.paths);
+  const coverage = manifest.coverage ?? {};
+  const excluded = Array.isArray(coverage.excluded) ? coverage.excluded : [];
+  const onlyDeletedExclusions = excluded.every((item) => item?.exclude_reason === 'deleted');
+  const excludedPaths = new Set(excluded.filter((item) => item?.exclude_reason === 'deleted').map((item) => item.path));
+  const expectedReviewed = rev.paths.filter((path) => !excludedPaths.has(path)).sort();
+  const selectedPaths = Array.isArray(coverage.selected) ? coverage.selected.map((item) => item?.path).sort() : [];
+  const completedPaths = Array.isArray(coverage.completed) ? coverage.completed.map((item) => item?.path).sort() : [];
+  const matchesExpected =
+    onlyDeletedExclusions && isDeepStrictEqual(selectedPaths, expectedReviewed) && isDeepStrictEqual(completedPaths, expectedReviewed);
+  const emptyBecauseAllExcluded =
+    onlyDeletedExclusions &&
+    selectedPaths.length === 0 &&
+    completedPaths.length === 0 &&
+    (summary?.files_reviewed ?? 0) === 0 &&
+    rev.paths.every((path) => excludedPaths.has(path));
+  if (summary?.budget_exceeded !== undefined && summary?.budget_exceeded !== false) throw new Error('Incomplete OCR coverage');
   if (
-    result.status !== 'complete' ||
-    manifest.terminal_state !== 'complete' ||
+    (result.status !== 'complete' && !(result.status === 'skipped' && emptyBecauseAllExcluded)) ||
+    (manifest.terminal_state !== 'complete' && !(manifest.terminal_state === 'skipped' && emptyBecauseAllExcluded)) ||
     manifest.run_failure ||
-    ![undefined, false].includes(summary?.budget_exceeded) ||
-    summary?.files_reviewed !== rev.paths.length ||
-    !matches(coverage?.selected) ||
-    !matches(coverage?.completed) ||
-    ![coverage.failed, coverage.excluded, coverage.waived, coverage.reused].every((items) => Array.isArray(items) && items.length === 0) ||
+    !(matchesExpected || emptyBecauseAllExcluded) ||
+    Number(summary?.files_reviewed ?? -1) !== expectedReviewed.length ||
+    !Array.isArray(coverage.failed) ||
+    coverage.failed.length !== 0 ||
+    !Array.isArray(coverage.waived) ||
+    coverage.waived.length !== 0 ||
+    !Array.isArray(coverage.reused) ||
+    coverage.reused.length !== 0 ||
+    !excluded.every(
+      (item) => item && typeof item === 'object' && typeof item.path === 'string' && typeof item.exclude_reason === 'string',
+    ) ||
     result.tool_calls?.failure_by_tool?.code_comment ||
     !Array.isArray(comments) ||
-    summary.comments !== comments.length ||
+    (summary?.comments ?? 0) !== comments.length ||
     comments.some((item) => !rev.paths.includes(item?.path) || typeof item.content !== 'string' || !item.content.trim())
   )
     throw new Error('Incomplete OCR coverage');

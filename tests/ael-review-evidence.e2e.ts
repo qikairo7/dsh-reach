@@ -20,7 +20,7 @@ const ACTIONS_API = 'repos/' + REPOSITORY + '/actions/';
 const RUN_202 = ACTIONS_API + 'runs/202';
 const JOBS_202 = ACTIONS_API + 'runs/202/attempts/1/jobs?per_page=100';
 const CHECK_STEPS = ['Check AEL contracts', 'Vet AEL specification'];
-const E2E_STEPS = ['Full E2E verified'];
+const E2E_STEPS = ['Run E2E with coverage gate'];
 
 const PRELOAD_SOURCE = String.raw`
 import cp from 'node:child_process';

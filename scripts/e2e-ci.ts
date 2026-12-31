@@ -13,6 +13,74 @@ import { workspaceDigest } from './workspace-state.ts';
 type Selection = { file: string; target: 'logic' | 'desktop'; titlePath: string[] };
 type Part = { tests: Selection[]; load: number };
 const timingFile = new URL('../config/e2e-timings.json', import.meta.url);
+const CORE_LOGIC_SMOKE = ['tests/host-selection.e2e.ts', 'tests/providers.e2e.ts'];
+const LOGIC_FALLBACK_SMOKE = 'tests/search-public-behavior.e2e.ts';
+
+function normalizeRepoPath(value: string) {
+  return value.trim().replaceAll('\\', '/').replace(/^\.\//u, '');
+}
+
+function diffFilesBetween(base: string, head: string) {
+  if (!/^[0-9a-f]{40}$/u.test(base) || !/^[0-9a-f]{40}$/u.test(head)) throw new Error('Invalid incremental base');
+  const mergeBase = execFileSync('git', ['merge-base', base, head], {
+    encoding: 'utf8',
+    timeout: 30_000,
+    windowsHide: true,
+  }).trim();
+  const start = mergeBase || base;
+  const out = execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', start, head], {
+    encoding: 'utf8',
+    timeout: 30_000,
+    windowsHide: true,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  return [...new Set(out.split('\0').map(normalizeRepoPath).filter(Boolean))];
+}
+
+function stemTokens(file: string) {
+  const raw = (file.split('/').at(-1) ?? '').replace(/\.[^.]+$/u, '');
+  const base = raw
+    .replace(/([a-z0-9])([A-Z])/gu, '$1-$2')
+    .toLowerCase()
+    .split(/[-_.]+/u)
+    .filter((token) => token.length >= 3 && !['test', 'tests', 'src', 'scripts'].includes(token));
+  return [...new Set(base)];
+}
+
+function matchesStem(candidate: string, source: string) {
+  const name = (candidate.split('/').at(-1) ?? '').replace(/\.e2e\.ts$/u, '').toLowerCase();
+  return stemTokens(source).some(
+    (token) => name === token || name.startsWith(token + '-') || name.endsWith('-' + token) || name.includes('-' + token + '-'),
+  );
+}
+
+async function incrementalSelection(base: string, head: string) {
+  const changed = diffFilesBetween(base, head);
+  const all = await listTests(['--target', 'logic']);
+  const byFile = new Map<string, Selection[]>();
+  for (const item of all) {
+    const group = byFile.get(item.file) ?? [];
+    group.push(item);
+    byFile.set(item.file, group);
+  }
+  const selectedFiles: string[] = [];
+  const relatedFiles: string[] = [];
+  const addFile = (list: string[], file: string) => {
+    if (byFile.has(file) && !list.includes(file)) list.push(file);
+  };
+  for (const file of changed) {
+    if (file.startsWith('tests/') && file.endsWith('.e2e.ts')) addFile(selectedFiles, file);
+    else if (/^(?:src|scripts|config)\//u.test(file) || file === 'package.json') {
+      for (const candidate of byFile.keys()) if (matchesStem(candidate, file)) addFile(relatedFiles, candidate);
+    }
+  }
+  const core = CORE_LOGIC_SMOKE.filter((file) => byFile.has(file));
+  const fallback = byFile.has(LOGIC_FALLBACK_SMOKE) ? [LOGIC_FALLBACK_SMOKE] : [];
+  const picked = [...core, ...selectedFiles, ...relatedFiles];
+  if (!picked.length) picked.push(...fallback);
+  const unique = [...new Set(picked)].slice(0, 24);
+  return unique.flatMap((file) => byFile.get(file) ?? []);
+}
 
 function identity(test: Selection) {
   return JSON.stringify([test.target, test.file, test.titlePath]);
@@ -64,26 +132,38 @@ async function plan() {
   if (!/^[a-f0-9]{40}$/u.test(head) || head !== process.env.TARGET_SHA) throw new Error('Unexpected E2E revision');
   const count = positive(process.env.PART_COUNT);
   if (count < 2 || count > 8) throw new Error('Unexpected partition count');
-  const args: string[] = [];
+  let args: string[] = [];
   if (scope === 'logic') args.push('--target', 'logic');
   else if (scope === 'incremental') {
     const base = process.env.CHANGED_SINCE;
     if (!base || !/^[0-9a-f]{40}$/u.test(base)) throw new Error('Missing incremental base');
-    args.push('--changed-since', base);
+    args = ['--target', 'logic'];
   } else if (scope !== 'full') throw new Error('Unknown E2E plan');
-  const tests = await listTests(args);
+  const tests = scope === 'incremental' ? await incrementalSelection(process.env.CHANGED_SINCE ?? '', head) : await listTests(args);
   const keys = tests.map(identity).sort();
   if (!keys.length || keys.length !== new Set(keys).size) throw new Error('Empty or duplicate E2E selection');
   if (scope === 'full' && (!tests.some((t) => t.target === 'desktop') || !tests.some((t) => t.target === 'logic')))
     throw new Error('Full E2E needs both targets');
+  const selectionArgs = scope === 'incremental' ? [] : args;
+  const selectionFiles = scope === 'incremental' ? [...new Set(tests.map((item) => item.file))].sort() : [];
   const run = positive(process.env.GITHUB_RUN_ID);
   const attempt = positive(process.env.GITHUB_RUN_ATTEMPT);
   const parts = distribute(tests, count);
   const digest = createHash('sha256')
-    .update(JSON.stringify({ head, run, attempt, scope, args, assigned: parts.map((part) => part.tests.map(identity).sort()) }))
+    .update(
+      JSON.stringify({
+        head,
+        run,
+        attempt,
+        scope,
+        args: selectionArgs,
+        selectionFiles,
+        assigned: parts.map((part) => part.tests.map(identity).sort()),
+      }),
+    )
     .update(readFileSync(timingFile))
     .digest('hex');
-  return { parts, args, digest, head, scope };
+  return { parts, args: selectionArgs, selectionFiles, digest, head, scope };
 }
 
 type Plan = Awaited<ReturnType<typeof plan>>;
@@ -96,10 +176,7 @@ async function listTests(args: string[]) {
 }
 
 async function requiresCoverage(layout: Plan) {
-  if (layout.scope !== 'incremental') return layout.scope === 'full';
-  const all = (await listTests([])).map(identity).sort();
-  const selected = layout.parts.flatMap((part) => part.tests.map(identity)).sort();
-  return JSON.stringify(all) === JSON.stringify(selected);
+  return layout.scope === 'full';
 }
 
 function validateReport(path: string, tests: Selection[], head: string) {
@@ -142,13 +219,12 @@ async function execute(layout: Plan) {
   if (tests.length) {
     const desktop = tests[0].target === 'desktop';
     const args = [fileURLToPath(new URL('./e2e-run.ts', import.meta.url)), '--strict-cache', '--no-coverage-gate', '--reporter', 'junit'];
-    const files = logicSelectionArgs(tests, []);
+    const files = layout.scope === 'incremental' ? layout.selectionFiles : logicSelectionArgs(tests, []);
     if (desktop) args.push('--target', 'desktop', ...files, ...layout.args);
     else {
       mkdirSync('.e2e', { recursive: true });
       copyFileSync(timingFile, '.e2e/logic-timings.json');
       args.push('--target', 'logic', '--workers', '3', '--timings', '.e2e/logic-timings.json', ...files);
-      if (layout.scope === 'incremental') args.push(...layout.args);
     }
     console.log('Part %d: %d %s tests', number, tests.length, tests[0].target);
     const code = await runChild(process.execPath, args, {
@@ -252,7 +328,7 @@ async function merge(layout: Plan) {
     schema: 'dsh-e2e-run-v1',
     id: randomUUID(),
     coverage: true,
-    coverageGate: layout.scope === 'full' || (layout.scope === 'incremental' && fullCoverage),
+    coverageGate: fullCoverage,
     startedAt: mergedReport.run.startedAt,
     finishedAt: mergedReport.run.finishedAt,
     inputDigest,

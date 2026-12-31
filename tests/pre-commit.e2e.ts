@@ -59,24 +59,25 @@ function cli(cwd: string, args: string[] = ['--staged']) {
 }
 
 test.describe('提交前检查与规则入口门禁', { platforms: ['node'], tags: ['smoke'] }, () => {
-  test('--auto-install 在非 Git 目录静默跳过，--install 在真实仓库设置本地 core.hooksPath', () => {
+  test('移除自动安装参数且不修改本地 core.hooksPath，--install 仅在显式执行时设置', () => {
     makeFixture((cwd) => {
-      const nonGit = join(cwd, 'plain');
-      mkdirSync(nonGit);
-      const skipped = cli(nonGit, ['--auto-install']);
-      expect(skipped.status, skipped.all).toBe(0);
-      expect(skipped.all).toBe('');
+      const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
+      expect(pkg.scripts.prepare).toBeUndefined();
       git(cwd, 'init', '--quiet', '--template=');
       mkdirSync(join(cwd, '.githooks'), { recursive: true });
       writeFileSync(join(cwd, '.githooks/pre-commit'), hookSource);
-      git(cwd, 'config', 'core.hooksPath', 'nonexistent-hooks-dir');
-      const missing = cli(cwd, ['--install']);
-      expect(missing.status).toBe(0);
-      expect(missing.stdout).toContain('core.hooksPath=.githooks');
+      git(cwd, 'config', 'core.hooksPath', 'custom-hooks');
+      const rejected = cli(cwd, ['--auto-install']);
+      expect(rejected.status).toBe(2);
+      expect(rejected.stderr).not.toContain('--auto-install');
+      expect(git(cwd, 'config', '--local', '--get', 'core.hooksPath')).toBe('custom-hooks');
+      git(cwd, 'config', '--local', '--unset', 'core.hooksPath');
+      const explicit = cli(cwd, ['--install']);
+      expect(explicit.status).toBe(0);
+      expect(explicit.stdout).toContain('core.hooksPath=.githooks');
       expect(git(cwd, 'config', '--local', '--get', 'core.hooksPath')).toBe('.githooks');
     });
   });
-
   test('拦截敏感文件名、非白名单规则入口与文档首句缺失，报错含修法与临时日志路径', () => {
     makeFixture((cwd) => {
       git(cwd, 'init', '--quiet', '--template=');

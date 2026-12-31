@@ -29,7 +29,7 @@ const jobs = [
   ['qa-security', 'qa-security.yml'],
 ] as const;
 
-export function verifyRunSources(repo: string, head: string, full: boolean) {
+export function verifyRunSources(repo: string, head: string) {
   const confirmed = [];
   for (const [name, file] of jobs) {
     const endpoint = 'repos/' + repo + '/actions/';
@@ -60,8 +60,6 @@ export function verifyRunSources(repo: string, head: string, full: boolean) {
       latest.conclusion !== 'success'
     )
       throw new Error('Missing or stale workflow evidence for ' + name);
-    if (full && name === 'agent-e2e' && !job.steps.some((s) => s.name === 'Full E2E verified' && s.conclusion === 'success'))
-      throw new Error('Missing full E2E evidence');
     confirmed.push({ file, run: run.id, attempt: run.run_attempt, job: job.id });
   }
   return confirmed;

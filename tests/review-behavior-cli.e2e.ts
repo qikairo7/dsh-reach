@@ -28,9 +28,9 @@ test.describe('绿区分类命令', { platforms: ['node'], tags: ['standards', '
       });
       return JSON.parse(output);
     }
-    for (const file of red) expect(classify([file])).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: [file] });
+    for (const file of red) expect(classify([file])).toMatchObject({ eligible: false, e2e: 'incremental', redLinePaths: [file] });
     expect(classify(green)).toMatchObject({ eligible: true, redLinePaths: [] });
-    expect(classify([...green, ...red])).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: red.toSorted() });
+    expect(classify([...green, ...red])).toMatchObject({ eligible: false, e2e: 'incremental', redLinePaths: red.toSorted() });
   });
 
   test('分类任务只读，红线 PR 输出独立安全审查原因并成功退出', { tags: ['good'] }, () => {

@@ -1,6 +1,18 @@
 name: eval-llm
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/index.ts'
+      - 'src/providers/**'
+      - 'src/webGuidance.ts'
+      - 'src/clean.ts'
+      - 'scripts/eval-llm.ts'
+      - 'config/evaluation-*.ts'
+      - '.github/workflows/eval-llm.yml'
+  schedule:
+    - cron: '37 3 * * *'
   workflow_dispatch:
 
 permissions:

@@ -323,7 +323,7 @@ function expectedRevision(fixture: Fixture, headSha = fixture.headSha): Expected
     paths,
     digest: createHash('sha256').update(diff).digest('hex'),
     roles: redLine ? ['regression', 'acceptance', 'security'] : ['regression'],
-    e2e: redLine ? 'full' : 'logic',
+    e2e: redLine ? 'incremental' : 'logic',
   };
 }
 
@@ -460,7 +460,12 @@ test.describe('云端独立审查身份签发', { platforms: ['node'], tags: ['s
       expect(readCalls(fixture).some((call) => call.args?.includes(prEndpoint))).toBe(true);
       expectNoRemoteWrites(fixture);
       const revision = expectedRevision(fixture, headSha);
-      expect(revision).toMatchObject({ policy: 2, paths: ['package.json'], roles: ['regression', 'acceptance', 'security'], e2e: 'full' });
+      expect(revision).toMatchObject({
+        policy: 2,
+        paths: ['package.json'],
+        roles: ['regression', 'acceptance', 'security'],
+        e2e: 'incremental',
+      });
       writeFileSync(fixture.outputPath, '');
       resetLog(fixture);
       const signed = runCli(fixture, 'sign', signEnvironment(fixture, decisionOf(`${RUN_ID}.1`, validVerdict(revision)), redEnv));
