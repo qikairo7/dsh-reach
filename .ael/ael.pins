@@ -187,10 +187,10 @@
           "content_hash": "7e94ba3b4602614de2a49f48d247e22a6fefe668185b2b6e4e852aa98cda91eb"
         },
         "tests/local-verification.e2e.ts": {
-          "content_hash": "8684327523092b2d56371f8102d55823ac25e77f8763a2d4a9f508910a9e5946"
+          "content_hash": "1b6a6a725c621978eaa7902c3339190828be63f524d2e781541d12cca3685813"
         },
         "tests/verification-cancellation.e2e.ts": {
-          "content_hash": "6b3e73df56ce4e9614f53537d959e57f30443f35bbd41edfdd69deff7bd57f61"
+          "content_hash": "8b849a27406a291dda1621f60bf05553e47abca7817c89cefb3d3097301ec7f1"
         },
         "tests/workspace-nested-git.e2e.ts": {
           "content_hash": "059dca586633f732f869747066beacbda86813a95634e9f8ea49e3719e50bdc7"

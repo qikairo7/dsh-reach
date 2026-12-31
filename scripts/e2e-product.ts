@@ -82,6 +82,7 @@ const INFRA_FILES: readonly string[] = [
   'tests/reviewer-queue.e2e.ts',
   'tests/standards-cli.e2e.ts',
   'tests/standards.e2e.ts',
+  'tests/test-selection-and-prove.e2e.ts',
   'tests/tarball-entry.e2e.ts',
   'tests/task-telemetry.e2e.ts',
   'tests/tla-extensions.e2e.ts',

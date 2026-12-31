@@ -28,6 +28,14 @@
 
 `pnpm review:independent <PR号>` 默认只在本地保存审查收据。获得派发授权后才可追加 `--dispatch`，将收据发送到合并工作流。
 
+## 本地测试选择、单行摘要与反向验证
+
+改完代码、修完 Bug 或准备提交前阅读本文，按改动范围选择测试并留存可复核证据。
+
+- 日常内循环先运行 `pnpm test:product`（产品逻辑）与 `pnpm check`；`pnpm check` 默认只在屏幕打印一行摘要，逐项完整输出与 `report.txt` 写入 `.e2e/verification-logs/<时间戳>/`，失败时按摘要中的日志路径定位。排障需要详细屏幕输出时设 `DSH_VERIFICATION_VERBOSE=1`。
+- 运行 `pnpm test:plan`（或 `node scripts/test-selection.ts --base origin/main`）会按改动目录自动给出测试计划并写入 `.e2e/test-selection/plan.json`：改 `src/client/` 跑桌面设置页测试与冒烟，改 `src/providers/<名称>.ts` 或对应源码跑同名主题测试与核心冒烟，纯文档改动只跑文档检查与冒烟，改 `scripts/`、`config/`、CI、锁文件或测试支撑设施则回退全量。确认计划后运行 `pnpm test:changed` 自动执行，屏幕只输出单行结果，子进程输出落盘到 `.e2e/test-selection/runs/`。
+- 修复 Bug 提交时必须附带反向验证证据。运行 `pnpm prove-fix --test tests/<回归测试>.e2e.ts --grep <测试名> --revert src/<修复文件>.ts [--base <修复前提交>]`：工具会临时把指定源文件还原到基准版本（拒绝还原测试文件），跑指定测试确认失败，随后逐字节恢复原文件并再跑一次确认通过。只有「去修复报错、加修复通过」才返回 `proven`（退出码 0）；若去修复后测试仍通过则返回 `not_proven`（退出码 1，需补强断言），若恢复后仍失败返回 `broken`（退出码 2）。证据写入 `.e2e/prove-fix/proof.json`，把其中的三次退出码与结论粘贴进 PR 验证记录。
+
 ## 计量失败和误判复盘
 
 计量失败后，在 PR 更新前从 `main` 手动运行 `cloud-review`，只填写 `recover_run`。填入原始运行编号，若已重试，填入 `运行编号.尝试次数`。补记需要原作业日志，且 PR 最新提交须与原记录一致。补记不会调用模型、签名或合并。官方 OCR 只提供批次总量，无法据此推算请求次数。费用按供应商账单核对，缺失数据保留为未知。

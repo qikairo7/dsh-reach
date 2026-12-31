@@ -44,7 +44,9 @@ E2E CLI 与 MCP 的 `agents.default` 读取同一份 `config/e2e-agent.ts`：默
 
 运行 `pnpm check:tla` 检查全部 TLA-ts 模型。每个模型都要满足状态数约束，注入故障后还要给出违反指定不变量的反例。单个模型失败不会中断其余模型，全部执行完后统一以非零退出码报告失败数和模型清单。新增 `scripts/tla/**/*.tla.ts` 文件时，在模型描述文件中导出模型声明并在 `scripts/check-models.ts` 对应分组登记，同时在 `tests/tla.e2e.ts` 更新模型与反例总数。排查某组模型时，可单独运行 `node scripts/check-<名称>.ts`，例如 `node scripts/check-verification-models.ts`。`pnpm check:standards` 也会独立验证 E2E 分区模型。
 
-`pnpm check` 在内部并行执行各项工程检查（默认并发 2，可用 `DSH_VERIFICATION_CONCURRENCY` 在 1 到 16 之间调整，1 表示全串行），各子进程输出直接打印，末尾输出一行 `verification-local-v1` 汇总 JSON；`check:tla` 分组检查在错误超过 300 个字符时截断为单行摘要，并将脱敏后的前 8192 个字符写入系统临时目录。
+`pnpm check` 在内部并行执行各项工程检查（默认并发 2，可用 `DSH_VERIFICATION_CONCURRENCY` 在 1 到 16 之间调整，1 表示全串行），屏幕默认只打印一行中文摘要，各子进程脱敏后的完整输出写入 `.e2e/verification-logs/<时间戳>/NN-<脚本>.log` 并在同目录保存 `report.txt`（内容为 `verification-local-v1` 报告）；需要直接查看逐项原始输出和 stdout JSON 时设置 `DSH_VERIFICATION_VERBOSE=1`。`check:tla` 分组检查在错误超过 300 个字符时截断为单行摘要，并将脱敏后的前 8192 个字符写入系统临时目录。
+
+改动完成后不确定该跑哪些测试时，运行 `pnpm test:plan` 查看按改动目录自动生成的测试计划（`.e2e/test-selection/plan.json`），再用 `pnpm test:changed` 自动执行该计划；改 `scripts/`、配置、CI 或锁文件时自动回退全量，纯文档改动只跑文档检查与冒烟。修复 Bug 提交前用 `pnpm prove-fix --test tests/<回归测试>.e2e.ts --revert src/<修复文件>.ts [--base <修复前提交>] [--grep <测试名>]` 做反向验证：临时还原修复后的源文件（拒绝还原测试文件）确认测试失败，再逐字节恢复原文件确认测试通过，结果与退出码证据写入 `.e2e/prove-fix/proof.json`。
 
 用 `good` 标签筛选好测试。这些场景曾暴露真实缺陷、阻止错误交付，或在重构后保留了同一回归的检查。复验时可运行以下命令。
 
