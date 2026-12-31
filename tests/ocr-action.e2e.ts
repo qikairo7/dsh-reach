@@ -188,6 +188,44 @@ test.describe('官方 OCR 报告校验', { platforms: ['node'], tags: ['smoke', 
     }
   });
 
+  test('按官方契约接受 deleted 排除（含全删无选中文件）但拒绝其他排除理由', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ocr-deleted-'));
+    try {
+      const fixture = createFixture(root);
+      const report = validReport(fixture.base, fixture.head);
+      report.manifest.coverage.selected = [{ path: 'tests/sample.e2e.ts' }];
+      report.manifest.coverage.completed = [{ path: 'tests/sample.e2e.ts' }];
+      report.summary.files_reviewed = 1;
+      (report.manifest.coverage.excluded as unknown[]).push({
+        path: '.ael/ael.pins',
+        exclude_reason: 'deleted',
+      });
+      writeFileSync(fixture.reportPath, JSON.stringify(report));
+      const deletedOk = fixture.verify();
+      expect(deletedOk.status, deletedOk.stderr).toBe(0);
+
+      (report.manifest.coverage.excluded as unknown[]).push({
+        path: '.ael/ael.pins',
+        exclude_reason: 'too_large',
+      });
+      writeFileSync(fixture.reportPath, JSON.stringify(report));
+      expect(fixture.verify().status).toBe(1);
+
+      const allDeleted = validReport(fixture.base, fixture.head);
+      allDeleted.status = 'skipped';
+      allDeleted.manifest.terminal_state = 'skipped';
+      allDeleted.summary.files_reviewed = 0;
+      allDeleted.manifest.coverage.selected = [];
+      allDeleted.manifest.coverage.completed = [];
+      allDeleted.manifest.coverage.excluded = CHANGED.map((path) => ({ path, exclude_reason: 'deleted' }));
+      writeFileSync(fixture.reportPath, JSON.stringify(allDeleted));
+      const skippedOk = fixture.verify();
+      expect(skippedOk.status, skippedOk.stderr).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('拒绝覆盖遗漏、错基线和提交、部分完成、错误版本、失败项、预算用尽与缺失报告', () => {
     const root = mkdtempSync(join(tmpdir(), 'ocr-action-'));
     try {

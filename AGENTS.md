@@ -10,7 +10,7 @@
 
 | 改动或场景                                   | 先读                                             | 本地验证入口                                                                              |
 | -------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| 任意任务环境搭建、提交钩子                   | [CONTRIBUTING.md](./CONTRIBUTING.md)             | `pnpm quick`                                                                              |
+| 任意任务环境搭建、提交钩子                   | [CONTRIBUTING.md](./CONTRIBUTING.md)             | CI `check.yml` 远端检查                                                                   |
 | 服务端工具、路由、来源、配额、凭据或出网策略 | [src/AGENTS.md](./src/AGENTS.md)                 | `node scripts/e2e-run.ts --target logic --no-coverage-gate <测试文件>`                    |
 | 设置页、交互状态、样式变量、图标或文案       | [src/client/AGENTS.md](./src/client/AGENTS.md)   | `node scripts/e2e-run.ts --target desktop --no-coverage-gate <测试文件>`                  |
 | 检查脚本、测试选择、钩子或 CI 工作流         | [scripts/AGENTS.md](./scripts/AGENTS.md)         | `pnpm check:standards`                                                                    |
@@ -19,7 +19,7 @@
 | 宿主版本范围或 peerDependencies 兼容         | [docs/compatibility.md](./docs/compatibility.md) | `node scripts/check-compatibility.ts`                                                     |
 | 合并权限、绿区规则、审查证据或发布恢复       | [docs/engineering.md](./docs/engineering.md)     | `pnpm check`                                                                              |
 | 修改设置项、依赖或许可证说明                 | [CONTRIBUTING.md](./CONTRIBUTING.md)             | `pnpm docs:generate` 后 `pnpm check:readme`                                               |
-| 完整交付与合并前验收                         | [CONTRIBUTING.md](./CONTRIBUTING.md)             | `pnpm check` 与 `pnpm e2e`                                                                |
+| PR 交付验收与发版前全量验收                  | [CONTRIBUTING.md](./CONTRIBUTING.md)             | 远端 GitHub Actions；全量 E2E 仅发版前运行                                                |
 
 ## 通用约束
 
@@ -30,7 +30,7 @@
 - 紧凑且语义唯一的辅助动作可用纯图标（必须有 `aria-label`）；保存、验证、清除凭据等有后果的动作保留文字。
 - 每个手写代码文件不超过 500 行；TypeScript、脚本和 YAML 零注释；文档每篇不超过 500 行、最多一层子目录（`docs/<主题>/<子页>.md`）并在首句写明何时阅读。
 - 规则入口只准使用 `AGENTS.md`，审查规则只准使用根 `REVIEW.md`；禁止新增 `CLAUDE.md`、`.cursorrules`、`AGENTS.override.md` 等平行规则文件。规则只写机器难判的边界与阅读路由，能写成检查器的重复错误直接写进检查器。
-- 新功能和 Bug 修复在同一变更补齐回归测试、必要日志/诊断埋点（脱敏且不记录密钥或完整敏感 Cookie）与受影响文档；文档无契约变化时在 CHANGELOG 记修复，不凑新文档。
+- 新功能和 Bug 修复在同一变更补齐回归测试、必要日志/诊断埋点（脱敏且不记录密钥或完整敏感 Cookie）与受影响文档；禁止编写单元测试，回归测试必须经 E2E 入口从公开入口或 CLI 子进程验证真实行为；文档无契约变化时在 CHANGELOG 记修复，不凑新文档。
 - 给人看的界面文案进 `src/client/locale.ts` 与 `locale-zh.ts` 成对维护；代码标识符、错误码和内部状态键用稳定英文，不用本地化文案做控制分支匹配。
 - 同一错误第二次复发时优先补行为回归测试、类型约束或确定性 AST 检查；新增检查报错必须给出违规位置和具体修法。
 - 验证必须附真实运行证据（提交 SHA、实际命令、退出码、报告或日志路径与摘要），禁止只写“已测通过”；局部 `--fast` 或无覆盖率运行不得冒充全量验收。
@@ -41,6 +41,7 @@
 - X 登录态 Cookie 只发往 `x.com`，FxEmbed 只接收公开帖子 ID 且不带 Cookie，登录态内容不写入公共缓存。
 - 内部废弃代码、死导出和转发垫片直接删干净；对外公开契约（`engines.dsh`、peerDependencies、已发布的用户配置键与持久格式）变更须先取得主人批准。
 - 常规本地实现与测试在独立 worktree 自主推进；提交不加 AI 署名，不提交无关改动。
+- 日常实现与 PR 验证默认交由 GitHub Actions 远端执行，不在开发者本机运行测试、构建或全量 E2E；仅在主人明确要求本地复现时例外。全量 E2E 只在发布前由 `publish.yml` 在远端触发并核验。
 - 远端 push、创建或合并 PR、改写历史、修改 GitHub 仓库/分支保护设置、访问或轮换凭据、正式发布及红线合并，必须取得主人当次明确授权；已获授权的绿区长期授权按既有条件执行。
 
 ## 维护本文件

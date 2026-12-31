@@ -24,7 +24,6 @@ function writeLog(entry) {
   if (!path) throw new Error('Missing FAKE_GH_LOG');
   appendFileSync(path, JSON.stringify(entry) + '\n');
 }
-
 function fail(message) {
   const error = new Error(message);
   error.status = 1;
@@ -32,11 +31,9 @@ function fail(message) {
   error.stderr = 'HTTP 404 ' + message;
   throw error;
 }
-
 function respond(text, options) {
   return options && options.encoding && options.encoding !== 'buffer' ? text : Buffer.from(text, 'utf8');
 }
-
 function fakeGh(rawArgs, options) {
   const args = Array.from(rawArgs || []).map(String);
   writeLog({ kind: 'gh', args });
@@ -121,7 +118,6 @@ interface CallRecord {
   endpoint?: string;
   input?: { ref?: string; inputs?: { pr_number?: string; review_receipt?: string } };
 }
-
 function gitEnvironment(root: string, config: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH ?? '',
@@ -142,7 +138,6 @@ function gitEnvironment(root: string, config: string): NodeJS.ProcessEnv {
   }
   return env;
 }
-
 function cliEnvironment(fixture: Fixture, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return {
     ...gitEnvironment(fixture.root, fixture.config),
@@ -323,7 +318,7 @@ function expectedRevision(fixture: Fixture, headSha = fixture.headSha): Expected
     paths,
     digest: createHash('sha256').update(diff).digest('hex'),
     roles: redLine ? ['regression', 'acceptance', 'security'] : ['regression'],
-    e2e: redLine ? 'full' : 'logic',
+    e2e: redLine ? 'incremental' : 'logic',
   };
 }
 
@@ -460,7 +455,12 @@ test.describe('云端独立审查身份签发', { platforms: ['node'], tags: ['s
       expect(readCalls(fixture).some((call) => call.args?.includes(prEndpoint))).toBe(true);
       expectNoRemoteWrites(fixture);
       const revision = expectedRevision(fixture, headSha);
-      expect(revision).toMatchObject({ policy: 2, paths: ['package.json'], roles: ['regression', 'acceptance', 'security'], e2e: 'full' });
+      expect(revision).toMatchObject({
+        policy: 2,
+        paths: ['package.json'],
+        roles: ['regression', 'acceptance', 'security'],
+        e2e: 'incremental',
+      });
       writeFileSync(fixture.outputPath, '');
       resetLog(fixture);
       const signed = runCli(fixture, 'sign', signEnvironment(fixture, decisionOf(`${RUN_ID}.1`, validVerdict(revision)), redEnv));

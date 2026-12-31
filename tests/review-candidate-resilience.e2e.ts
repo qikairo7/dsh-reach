@@ -55,7 +55,7 @@ globalThis.fetch = async (_url, init) => {
     content = JSON.stringify({
       answers: packet.candidates.map((candidate, index) => ({
         index,
-        decision: 'dismiss',
+        decision: process.env.FAKE_JUDGE_DECISION || 'dismiss',
         evidence: badRange
           ? candidate.path + ':' + (start + 500) + ' 超出变更范围的行号'
           : candidate.path + ':' + start + '-' + (start + Math.min(1, wide[1] - 1)) + ' 驳回依据',
@@ -219,6 +219,24 @@ test.describe('独立审查候选与请求韧性', { platforms: ['node'], tags: 
       expect(result.stderr).toContain('Needs isolated inspection');
     } finally {
       rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
+
+  test('低危纯风格类建议裁决未成立时不阻断签发，高危安全候选未驳回则阻断', () => {
+    const lowFixture = createFixture([ocrItem('命名可以更清晰一点', { start_line: 1, end_line: 1, severity: 'low' })]);
+    try {
+      const low = runFixture(lowFixture, { FAKE_JUDGE_DECISION: 'uphold' });
+      expect(low.status, low.stderr).toBe(0);
+    } finally {
+      rmSync(lowFixture.root, { recursive: true, force: true });
+    }
+    const highFixture = createFixture([ocrItem('绕过权限检查导致越权读取', { start_line: 1, end_line: 1, severity: 'high' })]);
+    try {
+      const high = runFixture(highFixture, { FAKE_JUDGE_DECISION: 'uphold' });
+      expect(high.status).toBe(1);
+      expect(high.stderr).toContain('Unresolved OCR findings');
+    } finally {
+      rmSync(highFixture.root, { recursive: true, force: true });
     }
   });
 
