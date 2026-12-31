@@ -2,20 +2,27 @@ import { PROVIDER_CATALOG } from './catalog.ts';
 import { FAILURE_CLASSES } from './errors.ts';
 import type { SettingsSpec } from './settings.ts';
 
-const NETWORK_MODES: readonly string[] = ['auto', 'direct', 'host'];
+const SEARCH_MODES = Object.freeze(['auto', 'fast', 'quality'] as const);
+const FETCH_MODES = Object.freeze(['fast', 'clean'] as const);
+const ANYSEARCH_ZONES = Object.freeze(['auto', 'cn', 'intl'] as const);
+const ZHIHU_SEARCH_MODES = Object.freeze(['global', 'site'] as const);
+const NETWORK_MODES = Object.freeze(['auto', 'direct', 'host'] as const);
+type NetworkMode = (typeof NETWORK_MODES)[number];
+
+export const DEFAULT_NETWORK_MODE: NetworkMode = 'auto';
 
 const BASE_SETTINGS_SPEC = [
   {
     key: 'searchMode',
     path: 'searchMode',
     kind: 'enum',
-    values: ['auto', 'fast', 'quality'],
+    values: SEARCH_MODES,
   },
   {
     key: 'fetchMode',
     path: 'fetchMode',
     kind: 'enum',
-    values: ['fast', 'clean'],
+    values: FETCH_MODES,
   },
   { key: 'qualityMaxEngines', path: 'qualityMaxEngines', kind: 'number', coerce: 'positive-integer', min: 1, max: 8, step: 1 },
   { key: 'qualityExcludedProviders', path: 'qualityExcludedProviders', kind: 'order' },
@@ -80,7 +87,7 @@ const BASE_SETTINGS_SPEC = [
   { key: 'anysearchSearchEnabled', path: 'anysearch.searchEnabled', kind: 'boolean' },
   { key: 'anysearchFetchEnabled', path: 'anysearch.fetchEnabled', kind: 'boolean' },
   { key: 'anysearchTag', path: 'anysearch.tag', kind: 'string' },
-  { key: 'anysearchZone', path: 'anysearch.zone', kind: 'enum', values: ['auto', 'cn', 'intl'] },
+  { key: 'anysearchZone', path: 'anysearch.zone', kind: 'enum', values: ANYSEARCH_ZONES },
   { key: 'anysearchCleanContent', path: 'anysearch.cleanContent', kind: 'boolean' },
   {
     key: 'keenableEnabled',
@@ -217,7 +224,7 @@ const BASE_SETTINGS_SPEC = [
     kind: 'string',
   },
   { key: 'zhihuSearchEnabled', path: 'zhihu.searchEnabled', kind: 'boolean' },
-  { key: 'zhihuSearchMode', path: 'zhihu.searchMode', kind: 'enum', values: ['global', 'site'] },
+  { key: 'zhihuSearchMode', path: 'zhihu.searchMode', kind: 'enum', values: ZHIHU_SEARCH_MODES },
   {
     key: 'zhihuIncludeMetadata',
     path: 'zhihu.includeMetadata',
