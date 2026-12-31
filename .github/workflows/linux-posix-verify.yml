@@ -18,6 +18,15 @@ jobs:
           cache: true
           install: false
       - run: pnpm install --frozen-lockfile
+      - name: Expose pnpm JavaScript entry for verification fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm_cli="$(command -v pnpm)"
+          echo "pnpm at $pnpm_cli"
+          target_dir="$(dirname "$(dirname "$pnpm_cli")")"
+          echo "target_dir=$target_dir"
+          find / -name "pnpm.cjs" -o -name "pnpm.mjs" 2>/dev/null | head -n 10
       - name: Run POSIX signal and process-group cancellation tests
         shell: bash
         run: |
