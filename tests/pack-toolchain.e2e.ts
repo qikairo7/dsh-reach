@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
 import { expect, test } from 'e2e';
@@ -9,7 +9,35 @@ import { expect, test } from 'e2e';
 const root = join(import.meta.dirname, '..');
 const packCacheCli = join(root, 'scripts', 'pack-cache.ts');
 
-function systemEnv(pathValue: string, home: string): NodeJS.ProcessEnv {
+function hostCorepackHome(): string {
+  if (process.env.COREPACK_HOME?.trim()) return process.env.COREPACK_HOME;
+  const base =
+    process.env.XDG_CACHE_HOME ?? process.env.LOCALAPPDATA ?? join(homedir(), process.platform === 'win32' ? 'AppData/Local' : '.cache');
+  return join(base, 'node', 'corepack');
+}
+
+function pinnedPnpmVersion(): string {
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { packageManager?: string };
+  const version = manifest.packageManager?.replace(/^pnpm@/u, '').trim();
+  if (!version) throw new Error('package.json 未声明 pnpm packageManager pin');
+  return version;
+}
+
+function isolatedCorepackHome(home: string): string {
+  const version = pinnedPnpmVersion();
+  const source = join(hostCorepackHome(), 'v1', 'pnpm', version);
+  if (!existsSync(source)) {
+    throw new Error(`当前环境缺少 Corepack 预热的 pnpm@${version} 缓存，无法执行离线打包测试：${source}`);
+  }
+  const corepackHome = join(home, 'corepack-cache');
+  mkdirSync(join(corepackHome, 'v1', 'pnpm'), { recursive: true });
+  symlinkSync(source, join(corepackHome, 'v1', 'pnpm', version), process.platform === 'win32' ? 'junction' : 'dir');
+  const knownGood = join(hostCorepackHome(), 'lastKnownGood.json');
+  if (existsSync(knownGood)) copyFileSync(knownGood, join(corepackHome, 'lastKnownGood.json'));
+  return corepackHome;
+}
+
+function systemEnv(pathValue: string, home: string, corepackHome: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     PATH: pathValue,
     HOME: home,
@@ -20,6 +48,7 @@ function systemEnv(pathValue: string, home: string): NodeJS.ProcessEnv {
     XDG_CACHE_HOME: join(home, '.cache'),
     TEMP: join(home, 'tmp'),
     TMP: join(home, 'tmp'),
+    COREPACK_HOME: corepackHome,
     COREPACK_ENABLE_NETWORK: '0',
     COREPACK_ENABLE_AUTO_PIN: '0',
     npm_config_userconfig: join(home, '.npmrc'),
@@ -42,13 +71,12 @@ function runPackCacheCli(fixture: string, scratch: string, env: NodeJS.ProcessEn
 function writeFixtureWorkspace(directory: string): void {
   mkdirSync(join(directory, 'scripts'), { recursive: true });
   mkdirSync(join(directory, 'dist'), { recursive: true });
-  const repository = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { packageManager?: string };
   writeFileSync(
     join(directory, 'package.json'),
     JSON.stringify({
       name: 'pack-toolchain-fixture',
       version: '1.0.0',
-      ...(repository.packageManager === undefined ? {} : { packageManager: repository.packageManager }),
+      packageManager: `pnpm@${pinnedPnpmVersion()}`,
       files: ['dist/**/*.js'],
       scripts: { prepack: 'node scripts/build.mjs' },
     }),
@@ -63,10 +91,16 @@ function writeFixtureWorkspace(directory: string): void {
 }
 
 function installedPnpmEntry(): string {
-  for (const candidate of [process.env.npm_execpath, process.env.PNPM_BIN]) {
-    if (candidate !== undefined && candidate.trim() !== '' && existsSync(candidate)) return candidate;
+  const candidates = [
+    join(dirname(process.execPath), 'node_modules', 'corepack', 'dist', 'pnpm.js'),
+    process.env.npm_execpath,
+    process.env.PNPM_BIN,
+  ];
+  for (const candidate of candidates) {
+    if (candidate === undefined || candidate.trim() === '' || !existsSync(candidate)) continue;
+    if (/\.(?:c?js|mjs)$/iu.test(candidate)) return candidate;
   }
-  throw new Error('当前环境未提供可执行的 pnpm 入口（npm_execpath / PNPM_BIN）');
+  throw new Error('当前环境未找到 Corepack pnpm.js 或 pnpm JavaScript CLI 入口');
 }
 
 test.describe('打包工具链解析与隔离', { platforms: ['node'], tags: ['smoke', 'standards'] }, () => {
@@ -75,7 +109,7 @@ test.describe('打包工具链解析与隔离', { platforms: ['node'], tags: ['s
     const scratch = mkdtempSync(join(tmpdir(), 'dsh-pack-layout-'));
     try {
       const home = join(scratch, 'home');
-      const shimDir = join(scratch, 'corepack');
+      const shimDir = join(scratch, 'corepack-shims');
       mkdirSync(join(home, 'tmp'), { recursive: true });
       mkdirSync(join(shimDir, 'bin'), { recursive: true });
       writeFileSync(join(shimDir, 'pnpm.cmd'), `@echo off\r\n"${process.execPath}" "%~dp0bin\\pnpm.mjs" %*\r\n`);
@@ -87,9 +121,8 @@ test.describe('打包工具链解析与隔离', { platforms: ['node'], tags: ['s
         [
           "import { spawnSync } from 'node:child_process';",
           `const target = ${JSON.stringify(pnpmEntry)};`,
-          'const script = /\\.(?:[cm]?js)$/u.test(target);',
           'const args = process.argv.slice(2);',
-          "const result = spawnSync(script ? process.execPath : target, script ? [target, ...args] : args, { stdio: 'inherit', env: process.env });",
+          "const result = spawnSync(process.execPath, [target, ...args], { stdio: 'inherit', env: process.env });",
           'process.exit(result.status ?? 1);',
         ].join('\n'),
       );
@@ -97,7 +130,11 @@ test.describe('打包工具链解析与隔离', { platforms: ['node'], tags: ['s
       writeFixtureWorkspace(fixture);
 
       writeFileSync(join(home, '.npmrc'), '');
-      const result = runPackCacheCli(fixture, scratch, systemEnv(shimDir + delimiter + dirname(process.execPath), home));
+      const corepackHome = isolatedCorepackHome(home);
+      const env = systemEnv(shimDir + delimiter + dirname(process.execPath), home, corepackHome);
+      delete env.PNPM_BIN;
+      delete env.npm_execpath;
+      const result = runPackCacheCli(fixture, scratch, env);
       expect(result.status, result.stderr).toBe(0);
       const parsed = JSON.parse(result.stdout.trim().split('\n').at(-1) ?? '') as { tarball: string; cacheHit: boolean };
       expect(parsed.cacheHit).toBe(false);
@@ -124,12 +161,28 @@ test.describe('打包工具链解析与隔离', { platforms: ['node'], tags: ['s
       writeFileSync(join(home, '.npmrc'), '');
       const fixture = join(scratch, 'workspace');
       writeFixtureWorkspace(fixture);
-      const env = {
-        ...systemEnv(dirname(process.execPath) + delimiter + (process.env.PATH ?? ''), home),
-        PNPM_CONFIG_REGISTRY: `http://127.0.0.1:${address.port}/`,
+      const corepackHome = isolatedCorepackHome(home);
+      const registry = `http://127.0.0.1:${address.port}/`;
+      const isolatedPath = join(scratch, 'isolated-bin');
+      mkdirSync(isolatedPath, { recursive: true });
+      cpSync(join(dirname(process.execPath), 'node_modules', 'corepack'), join(isolatedPath, 'node_modules', 'corepack'), {
+        recursive: true,
+      });
+      const baseEnv = systemEnv(
+        isolatedPath + delimiter + dirname(process.execPath) + delimiter + (process.env.PATH ?? ''),
+        home,
+        corepackHome,
+      );
+      const withRegistry = {
+        ...baseEnv,
+        COREPACK_ENABLE_NETWORK: '1',
+        COREPACK_DEFAULT_TO_LATEST: '0',
+        COREPACK_NPM_REGISTRY: registry,
+        PNPM_CONFIG_REGISTRY: registry,
+        npm_config_registry: registry,
         PNPM_CONFIG_FETCH_RETRIES: '0',
       };
-      const result = runPackCacheCli(fixture, scratch, env);
+      const result = runPackCacheCli(fixture, scratch, withRegistry);
       expect(result.status, result.stderr).toBe(0);
       const parsed = JSON.parse(result.stdout.trim().split('\n').at(-1) ?? '') as { cacheHit: boolean };
       expect(parsed.cacheHit).toBe(false);

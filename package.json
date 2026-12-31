@@ -112,6 +112,8 @@
     "format": "prettier --write .",
     "format:check": "node scripts/format-check.ts .",
     "e2e": "node scripts/dev-runtime.ts node scripts/e2e-run.ts",
+    "test:product": "node scripts/dev-runtime.ts node scripts/e2e-product.ts",
+    "test:infra": "node scripts/dev-runtime.ts node scripts/e2e-product.ts infra",
     "e2e:flake-report": "node scripts/e2e-flake-report.ts",
     "e2e:sanitize": "node scripts/e2e-sanitize.ts",
     "release:plan": "node scripts/publish-release.ts",

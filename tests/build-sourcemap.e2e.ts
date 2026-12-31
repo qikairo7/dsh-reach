@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { test } from 'e2e';
@@ -25,7 +26,44 @@ function sourceLabel(artifact: string, source: string): string {
   return relative(root, sourcePath(artifact, source)).replaceAll('\\', '/');
 }
 
-test('dist 构建产物通过 sourcemap 反向定位到当前源码', { platforms: ['node'], tags: ['standards', 'smoke', 'good'] }, () => {
+function ensureFreshBuild(): void {
+  const mapPath = join(dist, 'index.js.map');
+  if (!existsSync(mapPath) || !existsSync(join(dist, 'index.js')) || !existsSync(join(dist, 'client.js'))) {
+    runBuild();
+    return;
+  }
+  const maps = readdirSync(dist, { recursive: true, encoding: 'utf8' }).filter(
+    (file) => file.endsWith('.js.map') && file.replaceAll('\\', '/') !== 'client.js.map',
+  );
+  for (const mapFile of maps) {
+    const fullMap = join(dist, mapFile);
+    const parsed = JSON.parse(readFileSync(fullMap, 'utf8')) as { sources?: string[]; sourcesContent?: (string | null)[] };
+    if (!Array.isArray(parsed.sourcesContent)) {
+      runBuild();
+      return;
+    }
+    for (const [index, source] of (parsed.sources ?? []).entries()) {
+      const resolved = sourcePath(fullMap, source);
+      if (!existsSync(resolved) || parsed.sourcesContent[index] !== readFileSync(resolved, 'utf8')) {
+        runBuild();
+        return;
+      }
+    }
+  }
+}
+
+function runBuild(): void {
+  const result = spawnSync(process.execPath, [join(root, 'scripts', 'dev-runtime.ts'), 'pnpm', 'run', 'build'], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 120_000,
+    windowsHide: true,
+  });
+  assert.equal(result.status, 0, 'expected automatic build before sourcemap verification to succeed: ' + result.stdout + result.stderr);
+}
+
+test('dist 构建产物通过 sourcemap 反向定位到当前源码', { platforms: ['node'], tags: ['standards'] }, () => {
+  ensureFreshBuild();
   const artifacts = readdirSync(dist, { recursive: true, encoding: 'utf8' })
     .filter((file) => file.endsWith('.js'))
     .sort();
