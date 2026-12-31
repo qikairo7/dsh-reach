@@ -267,6 +267,21 @@ test.describe('X 接入统一搜索与抓取管道', { platforms: ['node'], tags
   test('显式指定不含 x 的抓取来源顺序时不劫持请求，显式包含 x 时优先走 x 来源', async () => {
     await withPublicToolRuntime(
       {
+        pluginConfig: { fxEmbedEnabled: true, httpEnabled: true, fetchMode: 'clean' },
+        fixtures: [{ url: fxEndpoint, body: fxBody }],
+      },
+      async ({ execute, runtime }) => {
+        const text = await execute('web_fetch', { url: postUrl });
+        assert.match(text, /Public fallback body from FxEmbed/u, text);
+        assert.deepEqual(
+          runtime.outbound.map((entry) => entry.target),
+          [fxEndpoint],
+        );
+      },
+    );
+
+    await withPublicToolRuntime(
+      {
         pluginConfig: { fxEmbedEnabled: true, httpEnabled: true, fetchOrder: 'http' },
         fixtures: [
           {
@@ -347,27 +362,31 @@ test.describe('X 接入统一搜索与抓取管道', { platforms: ['node'], tags
     try {
       await withPublicToolRuntime(
         {
-          pluginConfig: { xSessionEnabled: true, fxEmbedEnabled: false, httpEnabled: false, breakerFailureThreshold: 2 },
+          pluginConfig: { xSessionEnabled: true, fxEmbedEnabled: true, httpEnabled: false, breakerFailureThreshold: 2 },
           fixtures: [
+            { urlPrefix: 'https://x.com/search?', body: sessionHtml },
             {
-              urlPrefix: 'https://x.com/search?',
-              body: '<article data-testid="tweet"><a href="/sample/status/888"><time datetime="2026-01-01T00:00:00Z"></time></a><div data-testid="tweetText">Healthy session hit after invalid queries</div></article>',
+              urlPrefix: 'https://x.com/',
+              body: '<html><body><article data-testid="tweet"><a href="/other/status/1"><time datetime="2026-01-01T00:00:00Z"></time></a><div data-testid="tweetText">Different post on page</div></article></body></html>',
             },
-            { urlPrefix: 'https://api.fxtwitter.com/status/', body: { code: 200, tweet: { id: 'other', text: 'mismatched id body' } } },
           ],
         },
-        async ({ execute }) => {
+        async ({ execute, runtime }) => {
           for (let i = 0; i < 5; i += 1) {
             const invalid = await execute('web_search', { queries: ['site:example.org topic site:x.com'] });
             assert.match(invalid, /one public site query/u, invalid);
           }
           const valid = await execute('web_search', { queries: ['site:x.com healthy topic'] });
-          assert.match(valid, /Healthy session hit after invalid queries/u, valid);
+          assert.match(valid, /Session private post body/u, valid);
 
+          const beforeMisses = runtime.outbound.filter((entry) => entry.target.startsWith('https://x.com/sample/status/70')).length;
           for (let i = 0; i < 3; i += 1) {
-            const miss = await execute('web_fetch', { url: `https://x.com/article/${700 + i}` });
-            assert.doesNotMatch(miss, /mismatched id body|cooling down/u, miss);
+            const miss = await execute('web_fetch', { url: `https://x.com/sample/status/70${i}` });
+            assert.doesNotMatch(miss, /Fetched https|cooling down/u, miss);
           }
+          const sessionMisses =
+            runtime.outbound.filter((entry) => entry.target.startsWith('https://x.com/sample/status/70')).length - beforeMisses;
+          assert.equal(sessionMisses, 3, 'session mismatches must reach x.com each time without source cooldown');
         },
       );
 

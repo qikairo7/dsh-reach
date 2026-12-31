@@ -9,7 +9,7 @@ import { attemptsAfterSkip, canAttempt, cloudFetchLimit, cloudLimitAfterRejectio
 import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
 import { fetchCacheKey } from '../cacheKey.ts';
 import { combineDeadlineSignal, fetchDeadlineMs, isInternalDeadline, remainingMs } from '../deadline.ts';
-import { usesPresetOrder } from '../roles.ts';
+import { DEFAULT_SEARCH_ORDERS, usesPresetOrder } from '../roles.ts';
 import { isXUrl, validateXFetchInput, xSpecialistEnabled } from './x.ts';
 import {
   activeCloudFetchOrder,
@@ -191,9 +191,15 @@ export class AutoFetchProvider {
     throw webError('All cloud fetch providers failed (no providers configured)', 'WEB_PROVIDER_UNAVAILABLE');
   }
 
-  private async fetchXSpecialist(request: RoutedFetchRequest, signal: AbortSignal, settings: RouterSettings): Promise<WebFetchResult> {
+  private async fetchXSpecialist(
+    request: RoutedFetchRequest,
+    signal: AbortSignal,
+    settings: RouterSettings,
+    requestedOrder?: readonly string[],
+  ): Promise<WebFetchResult> {
     validateXFetchInput(request);
-    const fallbackOrder = this.defaultOrder(settings).filter((name) => name !== 'x');
+    const baseOrder = requestedOrder === undefined ? this.defaultOrder(settings) : this.effectiveOrder(requestedOrder, settings);
+    const fallbackOrder = baseOrder.filter((name) => name !== 'x');
     const requestSignal = combineDeadlineSignal(signal, AbortSignal.timeout(fetchDeadlineMs(settings)));
     let sessionError: unknown;
     try {
@@ -235,6 +241,7 @@ export class AutoFetchProvider {
   async fetch(request: RoutedFetchRequest, signal?: AbortSignal, { order }: { order?: string[] } = {}): Promise<WebFetchResult> {
     if (signal?.aborted === true) throw webError('Web fetch aborted', 'WEB_ABORTED', { cause: signal.reason });
     const settings = this.settings();
+    const cleanPreset = ['keenable', 'anysearch', 'exa', ...DEFAULT_SEARCH_ORDERS.cleanFetchOrder];
     const configuredFetchOrder =
       normalizeRouteMode(settings.fetchMode) === 'quality'
         ? [...(settings.cleanExtractProviders ?? []), ...(settings.cleanFetchOrder ?? [])]
@@ -242,7 +249,7 @@ export class AutoFetchProvider {
     const customFetchOrder =
       configuredFetchOrder.length > 0 &&
       (normalizeRouteMode(settings.fetchMode) === 'quality'
-        ? settings.qualityExcludedProviders !== undefined || settings.cleanExtractProviders !== undefined
+        ? configuredFetchOrder.length !== cleanPreset.length || configuredFetchOrder.some((name, i) => name !== cleanPreset[i])
         : !usesPresetOrder('fetchOrder', configuredFetchOrder));
     const xCandidate =
       isXUrl(request.url) &&
@@ -278,7 +285,7 @@ export class AutoFetchProvider {
     );
     const requestSignal = combineDeadlineSignal(signal, deadlineController.signal);
     const loadFetch = async (): Promise<WebFetchResult> => {
-      if (xCandidate) return this.fetchXSpecialist(request, requestSignal, settings);
+      if (xCandidate) return this.fetchXSpecialist(request, requestSignal, settings, order);
       let weakResult: WebFetchResult | undefined;
       let directError: unknown;
       if (effectiveOrder.includes('http')) {

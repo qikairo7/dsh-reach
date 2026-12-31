@@ -134,7 +134,13 @@ async function runSessionFetch(
   active.throwIfAborted();
   await assertCloudFetchUrl(request.url);
   active.throwIfAborted();
-  const content = await readSession(pathname, id, await readCookieOrSkip(resolve), active);
+  const cookie = await readCookieOrSkip(resolve);
+  const content = await readSession(pathname, id, cookie, active).catch((error: unknown) => {
+    if (hasErrorCode(error, 'WEB_INVALID_RESPONSE')) {
+      throw markInternalError(error as Error, { source: 'fetch-target-content' });
+    }
+    throw error;
+  });
   if (!content?.trim())
     throw markInternalError(webError('X returned no matching post or article body.', 'WEB_INVALID_RESPONSE'), {
       source: 'fetch-target-content',
