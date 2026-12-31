@@ -2,7 +2,7 @@ import { expect } from 'e2e';
 import { dshTest, openDshSettings, selectService } from './support/dsh.ts';
 
 dshTest.describe('设置页真实渲染性能', () => {
-  dshTest('探测按钮同帧重复点击只发送一个请求并保持结果可见', { tags: ['smoke'] }, async ({ app, browser, dsh, screen }) => {
+  dshTest('探测按钮同帧重复点击只发送一个请求并保持结果可见', { tags: ['smoke', 'good'] }, async ({ app, browser, dsh, screen }) => {
     await openDshSettings(app, screen, dsh);
     await selectService(screen, 'Keenable');
 

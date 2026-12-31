@@ -14,6 +14,7 @@ test.describe('真实评测宿主与插件路由', { platforms: ['node'], tags: 
     const scenario = caseById('dsh-section-citation');
     const runtime = await createEvalRuntime(scenario, { id: 'baseline', description: '' });
     try {
+      expect(runtime.systemPrompt).toContain('Copy the final URL');
       const execute: unknown = runtime.tools.web_fetch.execute;
       if (typeof execute !== 'function') throw new Error('web_fetch unavailable');
       const output: unknown = await execute(
@@ -27,14 +28,8 @@ test.describe('真实评测宿主与插件路由', { platforms: ['node'], tags: 
     }
   });
 
-  test('自动抓取附带精确定位提示，宿主绕过自动抓取时不附加', async () => {
+  test('宿主绕过自动抓取时不附加精确定位提示', async () => {
     const scenario = caseById('dsh-section-citation');
-    const automatic = await createEvalRuntime(scenario, { id: 'baseline', description: '' });
-    try {
-      expect(automatic.systemPrompt).toContain('Copy the final URL');
-    } finally {
-      await automatic.dispose();
-    }
     const runtime = await createEvalRuntime({ ...scenario, dshWebConfig: { fetchProvider: 'http' } }, { id: 'baseline', description: '' });
     try {
       expect(runtime.systemPrompt).not.toContain('Copy the final URL');

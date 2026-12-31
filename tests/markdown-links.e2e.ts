@@ -38,19 +38,6 @@ async function withHtml(
   );
 }
 
-function markdownLinks(markdown: string, baseURL: string): { label: string; href: string }[] {
-  return [...markdown.matchAll(/\[([^\]]+)\]\(([^)\s]+)\)/gu)].flatMap((match) => {
-    const label = match[1];
-    const destination = match[2];
-    if (label === undefined || destination === undefined) return [];
-    try {
-      return [{ label, href: new URL(destination, baseURL).href }];
-    } catch {
-      return [];
-    }
-  });
-}
-
 test.describe('公开 HTTP 抓取的 Markdown 链接与正文结构', { platforms: ['node'], tags: ['logic', 'markdown-links', 'smoke'] }, () => {
   test('相对、绝对和页内 HTTP(S) 链接保留目标，实体与嵌套文字可读', async () => {
     const body =
@@ -129,9 +116,8 @@ test.describe('公开 HTTP 抓取的 Markdown 链接与正文结构', { platform
         expect(result).toContain('Release notes');
         expect(result).toContain('Main decision.');
         expect(result).toContain('Endpoint reference');
-        const links = markdownLinks(result, PAGE);
-        expect(links.some((link) => link.href === new URL('https://example.com/long').href)).toBe(false);
-        expect(links.some((link) => link.label === 'Endpoint reference')).toBe(false);
+        expect(result).not.toContain('[Endpoint reference]');
+        expect(result).not.toContain('https://example.com');
         expect(result.includes('Content truncated')).toBe(true);
       },
       { maxFetchChars: 240 },

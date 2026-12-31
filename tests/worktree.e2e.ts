@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { test, expect } from 'e2e';
 
 test.describe('工作树回收', { platforms: ['node'], tags: ['smoke'] }, () => {
-  test('主工作树、未登记的任务和仍有改动的工作树均保留', () => {
+  test('主工作树、未登记的任务和仍有改动的工作树均保留', { tags: ['good'] }, () => {
     const dir = mkdtempSync(join(tmpdir(), 'worktree-'));
     const linked = join(dir, 'task');
     const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });

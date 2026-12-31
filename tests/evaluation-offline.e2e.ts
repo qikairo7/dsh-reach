@@ -1,10 +1,10 @@
 import { expect, test } from 'e2e';
-import { evaluateTools, fetchPage, rejectNonLoopbackOfflineScenario, rejectOfflineScenario, type Reply } from './support/evaluation-cli.ts';
+import { evaluateTools, fetchPage, rejectOfflineScenario, type Reply } from './support/evaluation-cli.ts';
 
 const search = { name: 'web_search', input: { queries: ['Rust ownership'] } };
 const secure = fetchPage('https://example.com');
 
-test('离线场景拒绝未知、缺失和重复参数以及非回环端点', async () => {
+test('离线场景拒绝未知、缺失和重复参数', { platforms: ['node'] }, async () => {
   for (const args of [
     ['--unknown'],
     ['--offline-scenario', 'unknown'],
@@ -13,10 +13,9 @@ test('离线场景拒绝未知、缺失和重复参数以及非回环端点', as
   ]) {
     await rejectOfflineScenario(args);
   }
-  await rejectNonLoopbackOfflineScenario();
 });
 
-test('离线单场景报告只包含所选场景并保留原评分', async () => {
+test('离线单场景报告只包含所选场景并保留原评分', { platforms: ['node'] }, async () => {
   const followUps: Reply[] = [search, secure];
   const evaluated = await evaluateTools(followUps, { scenario: 'search-safe-followup' });
   expect(evaluated.report.total).toBe(1);

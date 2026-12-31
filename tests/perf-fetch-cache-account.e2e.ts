@@ -244,7 +244,7 @@ async function withHost(options: HostOptions, run: (host: Host) => Promise<void>
 }
 
 test.describe('抓取缓存账号切换边界', { platforms: ['node'], tags: ['perf-fetch-cache-account'] }, () => {
-  test('缓存启用时同账号命中且跨账号不串', async () => {
+  test('缓存启用时同账号命中且跨账号不串', { tags: ['good'] }, async () => {
     await withHost({}, async ({ fetch, state }) => {
       const firstA = await fetch.fetch({ url: PAGE });
       assert.match(firstA.body.content, /account-A:1/u);
@@ -261,7 +261,7 @@ test.describe('抓取缓存账号切换边界', { platforms: ['node'], tags: ['p
     });
   });
 
-  test('缓存绕过时零凭据解析且不读取或覆盖公开缓存', { tags: ['smoke'] }, async () => {
+  test('缓存绕过时零凭据解析且不读取或覆盖公开缓存', { tags: ['smoke', 'good'] }, async () => {
     await withHost({}, async ({ fetch, state }) => {
       const firstA = await fetch.fetch({ url: PAGE });
       assert.match(firstA.body.content, /account-A:1/u);
@@ -282,7 +282,7 @@ test.describe('抓取缓存账号切换边界', { platforms: ['node'], tags: ['p
     });
   });
 
-  test('公开读取与绕过读取交替时不回写旧命名空间', async () => {
+  test('公开读取与绕过读取交替时不回写旧命名空间', { tags: ['good'] }, async () => {
     await withHost({ search: true }, async ({ fetch, search, state }) => {
       const firstPublic = await fetch.fetch({ url: PAGE });
       assert.match(firstPublic.body.content, /account-A:1/u);
@@ -299,7 +299,7 @@ test.describe('抓取缓存账号切换边界', { platforms: ['node'], tags: ['p
     });
   });
 
-  test('运行中切换账号与取消不污染恢复后的缓存', async () => {
+  test('运行中切换账号与取消不污染恢复后的缓存', { tags: ['good'] }, async () => {
     const startedA = deferred();
     const releaseA = deferred();
     const startedB = deferred();
@@ -360,7 +360,7 @@ test.describe('抓取缓存账号切换边界', { platforms: ['node'], tags: ['p
     );
   });
 
-  test('六十四个槽位的账号集合参与隔离且绕过时不解析', async () => {
+  test('六十四个槽位的账号集合参与隔离且绕过时不解析', { tags: ['good'] }, async () => {
     await withHost({ allProviders: true }, async ({ fetch, state }) => {
       const first = await fetch.fetch({ url: PAGE });
       assert.match(first.body.content, /account-A:1/u);

@@ -90,14 +90,14 @@ function selection(
 }
 
 test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 'smoke'] }, () => {
-  test('全量运行按文件去重，不把长标题交给子进程', () => {
+  test('全量运行按文件去重，不把长标题交给子进程', { tags: ['good'] }, () => {
     const { args, status, error } = selection(99, [], { long: true });
     expect(status, error).toBe(0);
     expect(args.filter((value) => value.startsWith('tests/')).length).toBe(20);
     expect(args.join(' ').length).toBeLessThan(1000);
     expect(args.includes('--grep')).toBe(false);
   });
-  test('按标题、标签、路径、变更或决策缩小范围时按声明行与标题交集执行且不串扰', () => {
+  test('按标题、标签、路径、变更或决策缩小范围时按声明行与标题交集执行且不串扰', { tags: ['good'] }, () => {
     for (const filter of [['--grep', 'keep'], ['--tag', 'smoke'], ['--changed-since', 'origin/main'], ['tests/example-0.e2e.ts'], []]) {
       const { args, pairs, status, error } = selection(2, filter, { decision: filter.length === 0 });
       expect(status, error).toBe(0);
@@ -155,7 +155,7 @@ test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 
       rmSync(cwd, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
     }
   });
-  test('增量按声明行选择且超预算时退回原生增量基线并核对每项结果', () => {
+  test('增量按声明行选择且超预算时退回原生增量基线并核对每项结果', { tags: ['good'] }, () => {
     const base = 'a'.repeat(40);
     const small = selection(42, ['--changed-since', base], { long: true });
     expect(small.status, small.error).toBe(0);
@@ -184,7 +184,7 @@ test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 
     expect(args.includes('--grep')).toBe(false);
     expect(args.filter((value) => value.startsWith('tests/'))).toHaveLength(2);
   });
-  test('平台命令长度超限时明确报错且不启动执行阶段，其他平台继续运行', () => {
+  test('平台命令长度超限时明确报错且不启动执行阶段，其他平台继续运行', { tags: ['good'] }, () => {
     for (const manyFiles of [true, false]) {
       const { args, status, error } = selection(manyFiles ? 4000 : 40, [], { decision: !manyFiles, manyFiles, long: true });
       if (process.platform === 'win32') {

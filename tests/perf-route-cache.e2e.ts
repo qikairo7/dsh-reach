@@ -145,7 +145,7 @@ const fetchConfig = {
 } as const;
 
 test.describe('路由缓存前置凭据扇出削减', { platforms: ['node'], tags: ['perf-route-cache'] }, () => {
-  test('fetch 缓存绕过时零凭据解析且返回非弱结果，含凭据服务故障', { tags: ['smoke'] }, async () => {
+  test('fetch 缓存绕过时零凭据解析且返回非弱结果，含凭据服务故障', { tags: ['smoke', 'good'] }, async () => {
     let credentialCalls = 0;
     const resolve = async () => {
       credentialCalls += 1;

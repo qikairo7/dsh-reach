@@ -13,7 +13,7 @@ function runVerify(args: string[], env: NodeJS.ProcessEnv): ReturnType<typeof sp
 }
 
 test.describe('release script audit regressions', { platforms: ['node'], tags: ['smoke', 'release'] }, () => {
-  test('verdict evidence is truncated by UTF-8 bytes without splitting a character', async () => {
+  test('verdict evidence is truncated by UTF-8 bytes without splitting a character', { tags: ['good'] }, async () => {
     test.setTimeout(60_000);
     const root = mkdtempSync(join(tmpdir(), 'verify-live-evidence-'));
     const claim = `w5-evidence-${process.pid}`;

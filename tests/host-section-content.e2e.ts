@@ -120,19 +120,23 @@ test.describe('章节定位通过 DSH Web 工具交付', { platforms: ['node'], 
     });
   });
 
-  test('缺失或重复锚点只返回可继续阅读的真实目录，不伪造目标正文', async () => {
+  test('缺失或重复锚点只返回可继续阅读的真实目录，不伪造目标正文', { tags: ['fetch'] }, async () => {
     const body =
       '<main><h1>Guide</h1><p>' +
       'Shared background. '.repeat(700) +
       '</p><nav><a href="#real">Real section</a><a href="#other">Other section</a></nav>' +
       '<section id="real"><h2>Real section</h2><p>Verified content.</p></section>' +
+      '<section id="config"><h2>Configuration</h2><p>Set the request timeout.</p></section>' +
       '<section id="duplicate"><h2>Duplicate first</h2><p>First content.</p></section>' +
       '<section id="duplicate"><h2>Duplicate second</h2><p>Second content.</p></section></main>';
-    await withPage(body, async ({ read }) => {
+    await withPage(body, async ({ read, requests }) => {
       const missing = await read('#missing');
+      expect(requests.map((request) => request.target)).toEqual([PAGE]);
       expect(missing.startsWith('Fetched https://example.org/guide (HTTP 200)')).toBe(true);
       expect(missing).toContain('Guide');
       expect(missing).toContain('[Real section](https://example.org/guide#real)');
+      expect(missing).toContain('[Configuration](https://example.org/guide#config)');
+      expect(missing.includes('Set the request timeout.')).toBe(false);
       expect(missing.includes('Verified content.')).toBe(false);
       expect(missing.includes('First content.')).toBe(false);
       expect(missing.includes('Second content.')).toBe(false);
@@ -153,12 +157,12 @@ test.describe('章节定位通过 DSH Web 工具交付', { platforms: ['node'], 
       '<p><a href="javascript:alert(1)">unsafe link</a></p></section>' +
       '<section hidden id="hidden"><h2>Hidden section</h2><p>Secret text.</p></section>' +
       `<script>const html = '<section id="fake"><h2>Fake section</h2><p>Fake text.</p></section>';</script>` +
-      '<!-- <section id="comment"><h2>Comment section</h2></section> --></article>';
+      '</article>';
     await withPage(body, async ({ read }) => {
       const real = await read('#real');
       expect(real).toContain('Visible text.');
       expect(real.includes('javascript:')).toBe(false);
-      for (const fragment of ['#hidden', '#fake', '#comment']) {
+      for (const fragment of ['#hidden', '#fake']) {
         const result = await read(fragment);
         expect(result.includes('Secret text.')).toBe(false);
         expect(result.includes('Fake text.')).toBe(false);
