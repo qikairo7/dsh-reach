@@ -93,9 +93,9 @@ export function verifierPacket(rev: Revision, batch: VerifierBatch) {
   return { diff, lines };
 }
 
-export function verifierInstruction(index: number, total: number) {
+export function verifierInstruction(index: number, total: number, base: string) {
   return (
-    reviewInstruction('security') +
+    reviewInstruction('security', base) +
     `仅核对第 ${index + 1}/${total} 批验证器源码、diff 与对应 Windows 验收记录。只评价本批 verifiers，按 lines 中每个 hunk 的 spans 定位；不要重复评价其他文件。`
   );
 }
@@ -111,7 +111,9 @@ export function verifierRecords(rev: Revision, verifiers: Verifier[], runs: Veri
     if (items.reduce((sum, item) => sum + item.bytes, 0) > MAX_VERIFIER_BYTES) return false;
     try {
       const batch = record(rev.head, items, runs, groups.length, 20);
-      inspectReview(reviewRequest(verifierInstruction(groups.length, 20), { rev, ...verifierPacket(rev, batch), verifiedRuns: [batch] }));
+      inspectReview(
+        reviewRequest(verifierInstruction(groups.length, 20, rev.base), { rev, ...verifierPacket(rev, batch), verifiedRuns: [batch] }),
+      );
       return true;
     } catch {
       return false;
@@ -127,7 +129,9 @@ export function verifierRecords(rev: Revision, verifiers: Verifier[], runs: Veri
   if (current.length) groups.push(current);
   return groups.map((items, index) => {
     const batch = record(rev.head, items, runs, index, groups.length);
-    inspectReview(reviewRequest(verifierInstruction(index, groups.length), { rev, ...verifierPacket(rev, batch), verifiedRuns: [batch] }));
+    inspectReview(
+      reviewRequest(verifierInstruction(index, groups.length, rev.base), { rev, ...verifierPacket(rev, batch), verifiedRuns: [batch] }),
+    );
     return batch;
   });
 }

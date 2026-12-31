@@ -92,6 +92,7 @@ function createFixture(comments: Record<string, unknown>[]): Fixture {
   };
   git('init', '-q', '--template=');
   write(repo, '.ael/ael.pins', '{"entities":{}}\n');
+  write(repo, 'REVIEW.md', '# REVIEW policy\n');
   write(repo, 'src/target.ts', 'export const target = (value: string) => value.length;\n');
   write(repo, 'docs/guide.md', 'guide base\n');
   const base = commit();

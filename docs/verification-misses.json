@@ -119,11 +119,11 @@
   {
     "id": "miss-2026-windows-full-file-budget",
     "source": "正式验收入口 pnpm e2e 在本机 Windows 直接运行",
-    "miss": "logicSelectionBatches 全量非 narrow 分支只返回单批文件参数并沿用 6000 字节预算（错误套用 cmd.exe 8KB 上限到不走 shell 的原生 node.exe 调用），新增测试使文件列表达到 6566 字节后正式 pnpm e2e 直接拒绝启动",
+    "miss": "logicSelectionBatches 全量非 narrow 分支只返回单批文件参数并沿用 6000 字节预算，新增测试使文件列表超过阈值后正式 pnpm e2e 直接拒绝启动",
     "category": "验证入口环境前提缺失或未真正执行",
-    "mechanism": "全量文件列表预算与精确行/标题参数预算解耦（全量文件列表 16000 字节，仍低于 CreateProcessW 32767 字符上限）并保留超长文件数明确报错测试",
+    "mechanism": "合并主线超预算退回原生目标选择的修复（由预检与实际执行结果集合一致性核对兜底），由更新后的 pin 测试守卫",
     "verifierFile": "tests/e2e-selection.e2e.ts",
-    "testTitle": "平台命令长度超限时明确报错且不启动执行阶段，其他平台继续运行"
+    "testTitle": "全量未收窄选择超预算时退回原生目标选择，收窄选择超限时明确报错"
   },
   {
     "id": "miss-2026-multipool-cache-sharing",

@@ -55,7 +55,7 @@ const remaining = new Set(Object.keys(uses));
 const lines = [
   '# 项目依赖说明',
   '本页由 [依赖文档脚本](../scripts/dependency-reference.ts) 生成。修改依赖后按[维护文档](../CONTRIBUTING.md#维护文档)更新，请勿直接编辑本页。',
-  '安装范围来自 [package.json](../package.json)，锁定版本来自 [pnpm-lock.yaml](../pnpm-lock.yaml)。许可证标识取自对应版本的包清单。移植源码和随包分发的许可见[第三方声明](../.github/THIRD_PARTY_NOTICES.md)。',
+  '新增或更新依赖、核对依赖用途与许可证时阅读本文。安装范围来自 [package.json](../package.json)，锁定版本来自 [pnpm-lock.yaml](../pnpm-lock.yaml)。许可证标识取自对应版本的包清单。移植源码和随包分发的许可见[第三方声明](../.github/THIRD_PARTY_NOTICES.md)。',
 ];
 
 function group(title: string, intro: string, kind: 'dependencies' | 'peerDependencies' | 'devDependencies') {

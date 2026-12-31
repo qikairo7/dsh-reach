@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { allowCleanup, allowReviewedMerge, confident } from './merge-policy.ts';
 import { historyPath, reviewPolicy, validateDecision } from './feedback.ts';
 import { parseSync, Visitor, type ESTree } from 'rolldown/utils';
@@ -19,8 +20,17 @@ function git(...args: string[]) {
   });
 }
 
-function changes(base: string, head: string) {
-  const fields = git('diff', '--name-status', '-z', '--find-renames', base, ...(head ? [head] : []), '--').split('\0');
+function changes(base: string, head: string, staged = false) {
+  const fields = git(
+    'diff',
+    ...(staged ? ['--cached'] : []),
+    '--name-status',
+    '-z',
+    '--find-renames',
+    base,
+    ...(head ? [head] : []),
+    '--',
+  ).split('\0');
   const files = [];
   for (let i = 0; fields[i];) {
     const status = fields[i++];
@@ -28,19 +38,19 @@ function changes(base: string, head: string) {
     const path = status.startsWith('R') ? fields[i++] : previous;
     files.push({ status, path, previous });
   }
-  if (!head)
+  if (!head && !staged)
     for (const path of git('ls-files', '--others', '--exclude-standard', '-z').split('\0').filter(Boolean)) {
       files.push({ status: 'A', path, previous: path });
     }
   return files;
 }
 
-export function inspect(base: string, head: string) {
-  const files = changes(base, head);
+export function inspect(base: string, head: string, staged = false) {
+  const files = changes(base, head, staged);
   const zone = classifyPullPaths(
     files.flatMap((f) => [f.path, f.previous]),
     base,
-    head,
+    staged ? '' : head,
   );
   const signals = {
     files: files.length,
@@ -64,7 +74,7 @@ export function inspect(base: string, head: string) {
     if (!['src/', 'tests/', 'scripts/', 'config/'].some((prefix) => path.startsWith(prefix)) || !/\.tsx?$/u.test(path)) continue;
     if (!/^[\w./-]+$/u.test(path)) throw new Error('Unsupported TypeScript path. Manual review required.');
     const removed = status === 'D';
-    const source = removed ? '' : head ? git('show', `${head}:${path}`) : readFileSync(path, 'utf8');
+    const source = removed ? '' : head ? git('show', `${head}:${path}`) : staged ? git('show', `:${path}`) : readFileSync(path, 'utf8');
     const lines = source.split('\n');
     const added = new Set<number>();
     let deleted = 0;
@@ -76,6 +86,7 @@ export function inspect(base: string, head: string) {
         'diff',
         '--no-ext-diff',
         '--no-textconv',
+        ...(staged ? ['--cached'] : []),
         '--unified=0',
         base,
         ...(head ? [head] : []),
@@ -184,10 +195,16 @@ async function main() {
   const [mode, baseTip, revision, output, record, pr, run, attempt] = process.argv.slice(2);
   if (!['check', 'gate', 'clean', 'review'].includes(mode)) throw new Error('Use check, gate, clean or review.');
   const head = revision ? assertSha(revision, 'head') : mode === 'check' ? '' : git('rev-parse', 'HEAD').trim();
-  const base = baseTip ? git('merge-base', assertSha(baseTip, 'base'), head || 'HEAD').trim() : git('rev-parse', 'HEAD').trim();
+  const stagedEnv = process.env.DSH_QUALITY_STAGED === '1';
+  const base =
+    process.env.DSH_QUALITY_BASE?.trim() && /^[0-9a-f]{40}$/u.test(process.env.DSH_QUALITY_BASE.trim())
+      ? process.env.DSH_QUALITY_BASE.trim()
+      : baseTip
+        ? git('merge-base', assertSha(baseTip, 'base'), head || 'HEAD').trim()
+        : git('rev-parse', 'HEAD').trim();
   if (mode !== 'check' && !baseTip) throw new Error('Specify a full base SHA.');
   if (mode === 'clean') requireClean(head);
-  const { zone, signals, problems, violations, patch } = inspect(base, head);
+  const { zone, signals, problems, violations, patch } = inspect(base, head, mode === 'check' && stagedEnv);
   console.log(JSON.stringify({ base, head, signals }));
   if (problems.length) {
     const shown = violations.slice(0, 8);
@@ -252,7 +269,7 @@ async function main() {
   console.log('Local cleanup applied. Review git diff and rerun checks.');
 }
 
-if (import.meta.main)
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : 'Quality review failed.');
     process.exitCode = 1;

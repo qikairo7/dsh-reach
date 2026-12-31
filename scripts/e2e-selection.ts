@@ -9,7 +9,6 @@ export type ListedPair = {
 };
 
 const SELECTION_COMMAND_BUDGET = 6_000;
-const FILE_LIST_COMMAND_BUDGET = 16_000;
 
 function lineOf(pair: ListedPair): number {
   const line = pair.source?.line;
@@ -92,8 +91,7 @@ export function logicSelectionBatches(
     selectionArgs.some((arg) => !arg.startsWith('-') || selectionFlags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
   if (!narrowed) {
     const files = [...new Set(pairs.map((pair) => pair.file).filter((file): file is string => file !== undefined))];
-    if (platform === 'win32' && selectionCommandBytes(files) > FILE_LIST_COMMAND_BUDGET)
-      throw new Error(`E2E logic selection is too long for a Windows child process (${selectionCommandBytes(files)} bytes)`);
+    if (platform === 'win32' && selectionCommandBytes(files) > SELECTION_COMMAND_BUDGET) return [[]];
     return [files];
   }
   const args = exactPairArgs(pairs);

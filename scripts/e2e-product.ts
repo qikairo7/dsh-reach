@@ -30,6 +30,7 @@ const INFRA_FILES: readonly string[] = [
   'tests/e2e-coverage.e2e.ts',
   'tests/e2e-fast.e2e.ts',
   'tests/e2e-host-startup.e2e.ts',
+  'tests/e2e-live-config.e2e.ts',
   'tests/e2e-orchestration.e2e.ts',
   'tests/e2e-scheduling.e2e.ts',
   'tests/e2e-selection.e2e.ts',
