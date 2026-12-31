@@ -55,6 +55,7 @@ interface PricingOptions {
 const SAFE_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/u;
 const SAFE_CURRENCY = /^[A-Z]{3}$/u;
 const SAFE_ALIAS = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
 const PRICING_KEYS = new Set(['version', 'currency', 'inputPerMillion', 'outputPerMillion']);
 const DEFAULT_ENDPOINT_ALIAS = 'configured-endpoint';
 const ENDPOINT_PLACEHOLDER = '<configured-endpoint>';
@@ -203,6 +204,14 @@ export function evaluationMetadata(options: PricingOptions & { readonly modelId:
   readonly metadata: Omit<EvaluationRunMetadata, 'finishedAt'>;
   readonly finish: () => EvaluationRunMetadata;
 } {
+  if (
+    !SAFE_MODEL.test(options.modelId) ||
+    /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/u.test(options.modelId) ||
+    options.modelId.includes('://') ||
+    options.modelId.includes('\\') ||
+    /^[A-Za-z]:\//u.test(options.modelId)
+  )
+    throw new Error('Invalid evaluation model identifier');
   const pricing = readPricing(options);
   const endpointAlias = readEndpointAlias(options.endpointAlias);
   const startedAt = (options.now ?? (() => new Date().toISOString()))();
@@ -294,7 +303,11 @@ export function sanitizeJsonReport(text: string, privateRoot: string, secrets: r
     if (typeof value === 'string') return sanitizeReportText(value, privateRoot, secrets);
     if (Array.isArray(value)) return value.map(sanitize);
     if (value !== null && typeof value === 'object') {
-      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, sanitize(entry)]));
+      const entries = Object.entries(value).map(
+        ([key, entry]) => [sanitizeReportText(key, privateRoot, secrets), sanitize(entry)] as const,
+      );
+      if (new Set(entries.map(([key]) => key)).size !== entries.length) throw new Error('Report keys collide after sanitization');
+      return Object.fromEntries(entries);
     }
     return value;
   };

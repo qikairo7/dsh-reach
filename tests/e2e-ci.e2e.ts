@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test } from 'e2e';
@@ -10,6 +11,7 @@ const reportModule = pathToFileURL(resolve(import.meta.dirname, '../scripts/e2e-
 test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
   test('同名场景按文件核对，拒绝遗漏、错轮和越界请求后能恢复汇总', () => {
     const root = mkdtempSync(resolve('.e2e/ci-example-'));
+    const staging = mkdtempSync(resolve('.e2e/ci-staging-'));
     const output = join(root, '.e2e');
     const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 15000 }).trim();
     const command = (mode: 'run' | 'merge', part = '') =>
@@ -60,17 +62,20 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
       for (const part of ['2', '1']) {
         const result = command('run', part);
         expect(result.status, result.stderr).toBe(0);
-        renameSync(output, join(root, 'part-123-1-' + part));
+        renameSync(output, join(staging, 'part-123-1-' + part));
       }
       const incoming = join(output, 'incoming');
       mkdirSync(incoming, { recursive: true });
       const first = join(incoming, 'part-123-1-1');
       const second = join(incoming, 'part-123-1-2');
-      renameSync(join(root, 'part-123-1-1'), first);
+      renameSync(join(staging, 'part-123-1-1'), first);
       rejected('Missing or extra E2E partition');
-      renameSync(join(root, 'part-123-1-2'), second);
+      renameSync(join(staging, 'part-123-1-2'), second);
       const manifest = join(second, 'part.json');
       const saved = readFileSync(manifest, 'utf8');
+      writeFileSync(manifest, JSON.stringify({ ...JSON.parse(saved), inputDigest: 'stale-input' }));
+      rejected('Stale E2E partition');
+      writeFileSync(manifest, saved);
       writeFileSync(manifest, JSON.stringify({ ...JSON.parse(saved), digest: 'stale' }));
       rejected('Stale E2E partition');
       writeFileSync(manifest, saved);
@@ -121,6 +126,20 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
       expect(result.status, result.stderr).toBe(0);
       const { run } = JSON.parse(readFileSync(join(output, 'run/report.json'), 'utf8'));
       expect(run.summary).toMatchObject({ discovered: 3, selected: 2, executed: 2, passed: 2, failed: 0, skipped: 0 });
+      const verification = JSON.parse(readFileSync(join(output, 'run/verification.json'), 'utf8'));
+      const coverageDigest = createHash('sha256')
+        .update(readFileSync(join(output, 'coverage/summary.json')))
+        .digest('hex');
+      expect(verification).toMatchObject({
+        schema: 'dsh-e2e-run-v1',
+        coverage: true,
+        unchanged: true,
+        exitCode: 0,
+        reportId: run.id,
+        coverageDigest,
+      });
+      expect(verification.id).toBe(run.wrapperId);
+      expect(verification.inputDigest).toBe(verification.inputAfter);
       expect(run.usage).toMatchObject({ discoveredResults: 3, modelCachedTokens: 23, estimatedCostUsd: 0.03 });
       expect(run.results.map((row: { file: string }) => row.file).sort()).toEqual([
         'tests/first.e2e.ts',
@@ -168,6 +187,7 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
       expect(moved.attempts[0].artifacts.at(-1).path).toBe('part-3/screens/sample.png');
     } finally {
       rmSync(root, { recursive: true, force: true });
+      rmSync(staging, { recursive: true, force: true });
     }
   });
 });

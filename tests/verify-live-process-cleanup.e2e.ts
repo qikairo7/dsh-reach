@@ -20,7 +20,7 @@ import {
   readTreeIdentity,
   removeArtifact,
   runCli,
-  waitGone,
+  waitGoneMany,
   windowsOnly,
   writeSession,
 } from './support/verify-live-process-cleanup.ts';
@@ -47,16 +47,13 @@ test.describe(
         await expect.poll(() => readProcessPair(fixture.versionMarker) !== undefined, { timeout: 15_000 }).toBe(true);
         probeTree = readProcessPair(fixture.versionMarker);
         if (probeTree === undefined) throw new Error('fake host version probe did not write its identity');
-        expect(alive(probeTree.parent)).toBe(true);
-        expect(alive(probeTree.descendant)).toBe(true);
+        expect(await alive(probeTree.parent)).toBe(true);
+        expect(await alive(probeTree.descendant)).toBe(true);
         const result = await cli;
         expect(result.status, result.stdout + result.stderr).toBe(1);
         expect(result.stderr).toContain('dsh --version 失败');
         expect(result.stderr).toContain('超时');
-        await waitGone(probeTree.parent);
-        await waitGone(probeTree.descendant);
-        await waitGone(webTree.parent);
-        await waitGone(webTree.descendant);
+        await waitGoneMany([probeTree.parent, probeTree.descendant, webTree.parent, webTree.descendant]);
       } finally {
         await cleanupProcesses([webTree, probeTree], fixture.root, fixture.artifact);
       }
@@ -78,8 +75,7 @@ test.describe(
         const teardown = await runCli(['--teardown', sessionPath], liveEnv());
         expect(teardown.status, teardown.stdout + teardown.stderr).toBe(0);
         expect(teardown.stdout).toContain('VERIFIED');
-        await waitGone(tree.parent);
-        await waitGone(tree.descendant);
+        await waitGoneMany([tree.parent, tree.descendant]);
         expect(existsSync(fixture.run)).toBe(false);
         expect(existsSync(fixture.artifact)).toBe(false);
         await expect.poll(() => portOpen(port), { timeout: 15_000 }).toBe(false);
@@ -104,8 +100,8 @@ test.describe(
         const result = await runCli(['--teardown', sessionPath], liveEnv());
         expect(result.status, result.stdout + result.stderr).toBe(1);
         expect(result.stdout).toContain('NOT VERIFIED');
-        expect(alive(tree.parent)).toBe(true);
-        expect(alive(tree.descendant)).toBe(true);
+        expect(await alive(tree.parent)).toBe(true);
+        expect(await alive(tree.descendant)).toBe(true);
         expect(await portOpen(tree.port)).toBe(true);
         expect(existsSync(fixture.run)).toBe(true);
         expect(existsSync(fixture.artifact)).toBe(true);
@@ -129,15 +125,14 @@ test.describe(
         tree = readTreeIdentity(fixture.marker);
         if (tree === undefined) throw new Error('fake web process did not write its identity');
         const port = tree.port;
-        expect(alive(tree.parent), '就绪超时前父进程已退出').toBe(true);
-        expect(alive(tree.descendant), '就绪超时前后代进程已退出').toBe(true);
+        expect(await alive(tree.parent), '就绪超时前父进程已退出').toBe(true);
+        expect(await alive(tree.descendant), '就绪超时前后代进程已退出').toBe(true);
         expect(await portOpen(port), '就绪超时前未能连接测试端口').toBe(true);
         const result = await cli;
         expect(result.status, result.stdout + result.stderr).toBe(2);
         expect(result.stdout).toContain('INCONCLUSIVE');
         expect(result.stdout).toContain(`实例 ${LIVE_TIMEOUT_MS} ms 内没有打印地址`);
-        await waitGone(tree.parent);
-        await waitGone(tree.descendant);
+        await waitGoneMany([tree.parent, tree.descendant]);
         expect(existsSync(fixture.run)).toBe(false);
         expect(existsSync(fixture.artifact)).toBe(false);
         await expect.poll(() => portOpen(port), { timeout: 15_000 }).toBe(false);
@@ -172,7 +167,7 @@ test.describe(
         expect(result.stderr.includes('SystemRoot=')).toBe(true);
         expect(result.stderr.includes('unrelated-environment-marker')).toBe(false);
         expect(result.stdout.includes('unrelated-environment-marker')).toBe(false);
-        expect(alive(pid)).toBe(true);
+        expect(await alive(pid)).toBe(true);
       } finally {
         if (probe.exitCode === null && probe.signalCode === null) {
           const exited = new Promise<void>((resolvePromise) => {

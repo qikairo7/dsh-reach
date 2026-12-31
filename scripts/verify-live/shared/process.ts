@@ -2,6 +2,9 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { access, readFile, stat, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { basename, dirname, isAbsolute, join } from 'node:path';
+import { abortChild } from '../../process-cancellation.ts';
+import { terminateProcess } from '../../dev-runtime.ts';
+import { windowsKillProcessTree } from '../../windows-process-tree.ts';
 
 import { delay, elapsed, errorCode, errorMessage, tailBuffer } from './text.ts';
 import { TAIL_BYTES, type ResolvedDsh, type ResolvedPnpm, type RunLoggedResult, type RunOptions, type RunResult } from './types.ts';
@@ -93,7 +96,8 @@ export async function resolvePnpm(): Promise<ResolvedPnpm | undefined> {
   return undefined;
 }
 
-export function runCapture(command: string, args: string[], { cwd, env, timeoutMs }: RunOptions): Promise<RunResult> {
+export function runCapture(command: string, args: string[], { cwd, env, timeoutMs, signal }: RunOptions): Promise<RunResult> {
+  signal?.throwIfAborted();
   const started = process.hrtime.bigint();
   return new Promise<RunResult>((settle) => {
     const out = tailBuffer(TAIL_BYTES);
@@ -101,11 +105,18 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
     let timedOut = false;
     let child: ChildProcess;
     try {
-      child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      child = spawn(command, args, {
+        cwd,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        detached: process.platform !== 'win32',
+      });
     } catch (error) {
       settle({ code: -1, out: '', err: errorMessage(error), ms: elapsed(started), timedOut: false });
       return;
     }
+    const detachAbort = abortChild(child, signal);
     const timer = setTimeout(() => {
       timedOut = true;
       if (process.platform === 'win32' && child.pid !== undefined) {
@@ -119,15 +130,17 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
           child.kill('SIGKILL');
         }
       } else {
-        child.kill('SIGKILL');
+        terminateProcess(child, 'SIGKILL', true);
       }
     }, timeoutMs);
     const done = (code: number) => {
       clearTimeout(timer);
+      detachAbort();
       settle({ code, out: out.text(), err: err.text(), ms: elapsed(started), timedOut });
     };
     if (child.stdout === null || child.stderr === null) {
       clearTimeout(timer);
+      detachAbort();
       settle({ code: -1, out: out.text(), err: `${err.text()}子进程未提供输出流`, ms: elapsed(started), timedOut });
       return;
     }
@@ -135,6 +148,7 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => err.push(chunk));
     child.on('error', (error) => {
       clearTimeout(timer);
+      detachAbort();
       settle({ code: -1, out: out.text(), err: `${err.text()}${errorMessage(error)}`, ms: elapsed(started), timedOut });
     });
     child.on('close', (code) => done(code ?? -1));
@@ -144,9 +158,9 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
 export async function runLogged(
   command: string,
   args: string[],
-  { cwd, env, logPath, timeoutMs }: RunOptions & { logPath: string },
+  { cwd, env, logPath, timeoutMs, signal }: RunOptions & { logPath: string },
 ): Promise<RunLoggedResult> {
-  const result = await runCapture(command, args, { cwd, env, timeoutMs });
+  const result = await runCapture(command, args, { cwd, env, timeoutMs, signal });
   const body = [`$ ${basename(command)} ${args.join(' ')}`, `exit ${result.code}`, '', result.out, result.err].join('\n');
   await writeFile(logPath, `${body.trimEnd()}\n`, 'utf8');
   return { ...result, logPath };
@@ -220,7 +234,7 @@ export async function processStartedAt(pid: unknown): Promise<string | undefined
       ]
     : ['-p', String(pid), '-o', 'lstart='];
   const env = windows ? systemEnv(POWERSHELL_ENV_KEYS) : { ...systemEnv(), LC_ALL: 'C', LANG: 'C', TZ: 'UTC' };
-  const result = await runCapture(command, args, { cwd: process.cwd(), env, timeoutMs: windows ? 15_000 : 5_000 });
+  const result = await runCapture(command, args, { cwd: process.cwd(), env, timeoutMs: windows ? 30_000 : 5_000 });
   if (windows && result.timedOut) throw new Error('Windows 进程身份查询超时');
   if (windows && result.code === 0 && result.out.trim() === '') return undefined;
   if (!windows) {
@@ -240,10 +254,20 @@ export async function processStartedAt(pid: unknown): Promise<string | undefined
 }
 
 function killWindowsTree(pid: number): { killed: boolean; note: string } {
-  const args = ['/PID', String(pid), '/T', '/F'];
-  const result = spawnSync('taskkill.exe', args, { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
-  if (result.error !== undefined) return { killed: false, note: `taskkill 失败：${errorMessage(result.error)}` };
-  return { killed: result.status === 0, note: `taskkill 退出码 ${result.status ?? -1}` };
+  const rootAlive = (() => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  try {
+    windowsKillProcessTree(pid, rootAlive);
+    return { killed: true, note: '已回收进程树' };
+  } catch (error) {
+    return { killed: false, note: `进程树回收失败：${errorMessage(error)}` };
+  }
 }
 
 export async function stopProcess(pid: unknown, expectedStartedAt: string): Promise<{ stopped: boolean; note: string }> {

@@ -9,7 +9,6 @@
     "scripts/coverage-probe.ts",
     "scripts/client-coverage-hook.ts",
     "scripts/tla/*.tla.ts",
-    "scripts/worktree.ts",
     "tests/agent-eval/cli.ts",
     "tests/support/cooldown-worker.ts",
     "tests/support/network-fixture.ts",
@@ -19,6 +18,6 @@
   "project": ["src/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "config/**/*.ts"],
   "ignoreExportsUsedInFile": true,
   "ignoreDependencies": ["@dshq/cli", "react", "@deepseek-ai/dsh-client-ui-primitives"],
-  "ignoreBinaries": ["ael", "taskkill.exe", "help", "uv", "codex"],
+  "ignoreBinaries": ["ael", "dsh", "taskkill.exe", "help", "uv", "codex"],
   "ignoreUnresolved": ["./service.mjs", "./intercept.mjs", "./fake-gh.mjs", "./offline.mjs", "./github.mjs", "./fake.mjs"]
 }

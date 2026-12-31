@@ -7,6 +7,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect } from 'e2e';
 
+import { aliveMany, killTreeNow } from './windows-process-query.ts';
+
 export const windowsOnly = process.platform === 'win32';
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const VERIFY_SCRIPT = fileURLToPath(new URL('../../scripts/verify-live.ts', import.meta.url));
@@ -88,29 +90,42 @@ export function readTreeIdentity(marker: string): TreeIdentity | undefined {
   }
 }
 
-export function alive(pid: number): boolean {
-  if (!isPid(pid)) throw new Error('无效的测试进程标识');
-  try {
-    return process.kill(pid, 0);
-  } catch (error) {
-    if (isRecord(error) && error.code === 'ESRCH') return false;
-    throw error;
-  }
+export async function alive(pid: number): Promise<boolean> {
+  return (await aliveMany([pid])).get(pid) === true;
+}
+
+export async function waitGoneMany(pids: readonly number[], timeoutMs = 15_000): Promise<void> {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error('进程退出等待超时无效');
+  await expect
+    .poll(async () => [...(await aliveMany(pids)).values()].every((value) => value === false), {
+      timeout: timeoutMs,
+      message: `进程未在 ${timeoutMs} ms 内退出：${pids.join(', ')}`,
+    })
+    .toBe(true);
 }
 
 export async function waitGone(pid: number): Promise<void> {
-  await expect.poll(() => alive(pid), { timeout: 15_000 }).toBe(false);
+  await waitGoneMany([pid]);
 }
 
 export function removeArtifact(artifact: string): void {
   rmSync(artifact, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
 }
 
-export async function cleanupProcesses(trees: Array<Partial<ProcessPair> | undefined>, root: string, artifact: string): Promise<void> {
-  const candidates = trees.flatMap((tree) => [tree?.descendant, tree?.parent]).filter(isPid);
-  await rm(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
-  for (const pid of candidates) await waitGone(pid);
-  removeArtifact(artifact);
+export async function cleanupProcesses(
+  trees: Array<Partial<ProcessPair> | undefined>,
+  roots: string | readonly string[],
+  artifact: string,
+): Promise<void> {
+  const directories = typeof roots === 'string' ? [roots] : roots;
+  const candidates = [...new Set(trees.flatMap((tree) => [tree?.descendant, tree?.parent]).filter(isPid))];
+  try {
+    for (const directory of directories) await rm(directory, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+    for (const pid of candidates) killTreeNow(pid);
+    await waitGoneMany(candidates);
+  } finally {
+    removeArtifact(artifact);
+  }
 }
 
 function readPackageName(): string {

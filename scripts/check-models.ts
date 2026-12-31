@@ -22,7 +22,7 @@ async function checkGroup(names: readonly string[]) {
 }
 
 const groups = [
-  ['turn', 'delivery'],
+  ['turn', 'delivery', 'verification-model'],
   ['tla', 'review-model', 'adaptive', 'cooldown'],
 ];
 await Promise.all(groups.map(checkGroup));

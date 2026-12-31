@@ -189,7 +189,7 @@ export async function combineLogicAndRender(
       document.run.status = logicDocument.run.status;
     }
   }
-  if (typeof logic !== 'string') reconcileDiscovery(document.run);
+  reconcileDiscovery(document.run);
   writeFileSync(reportPath, JSON.stringify(document, null, 2), 'utf8');
 
   const projectRoot = process.cwd();

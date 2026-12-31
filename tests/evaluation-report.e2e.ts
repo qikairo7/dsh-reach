@@ -1,5 +1,6 @@
 import { join, resolve, sep } from 'node:path';
 import { expect, test } from 'e2e';
+import { sanitizeJsonReport } from '../config/evaluation-metadata.ts';
 import {
   apiKey,
   search,
@@ -24,6 +25,17 @@ function expectPrivateText(text: string, baseURL: string): void {
 }
 
 test.describe('评测报告元数据', { platforms: ['node'], tags: ['standards', 'agent-eval', 'smoke'] }, () => {
+  test('报告对象键脱敏，模型标识在请求前校验', async () => {
+    const sanitized = sanitizeJsonReport('{"C:/private":"fixture-key","owner@example.com":"value"}', process.cwd(), ['fixture-key']);
+    expect(sanitized).not.toContain('C:/private');
+    expect(sanitized).not.toContain('owner@example.com');
+    expect(sanitized).not.toContain('fixture-key');
+    for (const target of ['tools', 'agent'] as const) {
+      await rejectEvaluationConfiguration(target, { model: 'https://private.example/model' });
+      await rejectEvaluationConfiguration(target, { model: 'C:/private/model' });
+    }
+  });
+
   test('工具评测记录模型、真实 Git、场景集、Token 与费用', async () => {
     const evaluated = await evaluateTools([search, secure], {
       pricing,
@@ -209,5 +221,17 @@ test.describe('评测报告元数据', { platforms: ['node'], tags: ['standards'
       },
       'EVAL_LLM_PRICING.currency must be a safe literal',
     );
+  });
+  test('工具评测结果仍保留主线通过率门槛与错误脱敏', async () => {
+    const evaluated = await evaluateTools([search]);
+    expect(evaluated.result).toMatchObject({
+      passed: false,
+      argsOk: false,
+      answerOk: true,
+      toolsCalled: ['web_search'],
+      detail: 'toolSetOk=false argsOk=false answerOk=true',
+    });
+    expect(evaluated.logs).toContain('eval-llm:');
+    expectPrivateText(evaluated.logs + JSON.stringify(evaluated.report), evaluated.baseURL);
   });
 });
