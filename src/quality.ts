@@ -12,7 +12,8 @@ import { constrainSearchResult, searchProviderOrder } from './routingPolicy.ts';
 import { PROVIDER_CATALOG } from './catalog.ts';
 import { enrichSources } from './enrich.ts';
 import type { EnrichSettings, SourceFetcher } from './enrich.ts';
-import { providerCapabilityEnabled, ProviderSkipError } from './providerRunner.ts';
+import { ProviderSkipError } from './providerRunner.ts';
+import type { AttemptOptions } from './providerRunner.ts';
 import { rankSearchResult } from './searchResults.ts';
 import { fuseSearchRankings } from './rankFusion.ts';
 
@@ -26,23 +27,20 @@ export interface QualitySettings extends EnrichSettings {
   newsFreshnessEnabled: boolean;
 }
 
-interface QualityProvider {
-  available(): boolean;
-  ready(): Promise<boolean>;
-  search?(request: QualitySearchRequest, signal?: AbortSignal): Promise<WebSearchResult>;
-  searchWithDomains?(request: QualitySearchRequest, domains: string[], signal?: AbortSignal): Promise<WebSearchResult>;
-}
-
 interface QualityRunner {
   candidates(capability: 'search', order?: string[]): string[];
-  attempt(name: string, capability: 'search', request: QualitySearchRequest, signal?: AbortSignal): Promise<WebSearchResult>;
-  inspect(name: string, capability: 'search'): Promise<{ provider?: unknown; reason?: string }>;
+  attempt(
+    name: string,
+    capability: 'search',
+    request: QualitySearchRequest,
+    signal?: AbortSignal,
+    options?: AttemptOptions,
+  ): Promise<WebSearchResult>;
   recordTrail(capability: 'search', tried: string[], answered: Array<string | undefined>): void;
 }
 
 interface QualityEngineOptions {
   settings: () => QualitySettings;
-  providers: Record<string, QualityProvider>;
   runner: QualityRunner;
   fetcher?: SourceFetcher;
   clock: Clock;
@@ -53,22 +51,23 @@ interface SuccessEntry {
   result: WebSearchResult;
 }
 
-interface SupplementOptions {
-  request: QualitySearchRequest;
-  signal?: AbortSignal;
-  settings: QualitySettings;
-  providers: Record<string, QualityProvider>;
-  runner: QualityRunner;
-  attempted?: Set<string>;
-  onReadinessFailure?: () => void;
+type SupplementKind = 'official-docs' | 'news-freshness';
+
+type SupplementOutcome =
+  | { readonly status: 'answered'; readonly name: string; readonly result: WebSearchResult }
+  | { readonly status: 'empty' | 'failed' }
+  | { readonly status: 'skipped' };
+
+interface SupplementContext {
+  readonly request: QualitySearchRequest;
+  readonly signal?: AbortSignal;
+  readonly settings: QualitySettings;
+  readonly runner: QualityRunner;
+  readonly tried: string[];
+  readonly attempted?: Set<string>;
 }
 
-interface OfficialDocsOptions extends SupplementOptions {
-  domains: string[];
-  tried: string[];
-}
-
-export function isQualityExcludedProvider(name: string, settings: QualitySettings): boolean {
+function isQualityExcludedProvider(name: string, settings: QualitySettings): boolean {
   return Array.isArray(settings.qualityExcludedProviders) && settings.qualityExcludedProviders.includes(name);
 }
 
@@ -95,121 +94,49 @@ function hasOfficialSource(successes: SuccessEntry[], domains: string[]): boolea
   );
 }
 
-function supplementStopped(signal: AbortSignal | undefined): boolean {
-  if (signal?.aborted !== true) return false;
-  if (isInternalDeadline(signal)) return true;
-  throw webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
-}
-
-async function searchOfficialDocs({
-  request,
-  signal,
-  settings,
-  providers,
-  runner,
-  domains,
-  tried,
-  attempted,
-  onReadinessFailure,
-}: OfficialDocsOptions): Promise<WebSearchResult | undefined> {
-  const entry = PROVIDER_CATALOG.find((candidate) => candidate.capabilities.includes('domainSearch'));
-  if (entry === undefined) return undefined;
-  const provider = providers[entry.id];
-  if (
-    provider === undefined ||
-    typeof provider.searchWithDomains !== 'function' ||
-    isQualityExcludedProvider(entry.id, settings) ||
-    tried.includes(entry.id) ||
-    !providerCapabilityEnabled(settings, entry.id, 'search')
-  ) {
-    return undefined;
-  }
-  if (supplementStopped(signal)) return undefined;
-  const inspection = await runner.inspect(entry.id, 'search');
-  if (inspection.provider === undefined) return undefined;
-  let dispatched = false;
-  try {
-    const available = provider.available();
-    if (supplementStopped(signal)) return undefined;
-    if (!available) return undefined;
-    const ready = await provider.ready();
-    if (supplementStopped(signal)) return undefined;
-    if (!ready) return undefined;
-    dispatched = true;
-    const result = await provider.searchWithDomains(request, domains, signal);
-    tried.push(entry.id);
-    attempted?.add(entry.id);
-    if (supplementStopped(signal)) return undefined;
-    return {
-      ...result,
-      sources: filterOfficialDocs(result.sources).filter((source) => domains.some((domain) => hostMatchesDomain(source.url, domain))),
-    };
-  } catch (error) {
-    if (dispatched) {
-      tried.push(entry.id);
-      attempted?.add(entry.id);
-    }
-    if (supplementStopped(signal)) return undefined;
-    if (!dispatched) {
-      onReadinessFailure?.();
-      return undefined;
-    }
-    if (isAbortLike(error) && !isInternalDeadline(signal)) throw error;
-    return { sources: [], truncated: false };
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true && !isInternalDeadline(signal)) {
+    throw webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
   }
 }
 
-async function searchNewsSupplement({
-  request,
-  signal,
-  settings,
-  providers,
-  runner,
-  tried,
-  attempted,
-  onReadinessFailure,
-}: SupplementOptions & { tried: string[] }): Promise<WebSearchResult | undefined> {
-  const entry = PROVIDER_CATALOG.find((candidate) => 'newsSupplement' in candidate && candidate.newsSupplement === true);
-  if (entry === undefined || tried.includes(entry.id)) return undefined;
-  const provider = providers[entry.id];
-  if (
-    provider === undefined ||
-    typeof provider.search !== 'function' ||
-    isQualityExcludedProvider(entry.id, settings) ||
-    !providerCapabilityEnabled(settings, entry.id, 'search')
-  ) {
-    return undefined;
-  }
-  if (supplementStopped(signal)) return undefined;
-  const inspection = await runner.inspect(entry.id, 'search');
-  if (inspection.provider === undefined) return undefined;
-  let dispatched = false;
+function supplementProviderId(kind: SupplementKind): string | undefined {
+  const entry =
+    kind === 'official-docs'
+      ? PROVIDER_CATALOG.find((candidate) => candidate.capabilities.includes('domainSearch'))
+      : PROVIDER_CATALOG.find((candidate) => 'newsSupplement' in candidate && candidate.newsSupplement === true);
+  return entry?.id;
+}
+
+async function runSupplement(
+  kind: SupplementKind,
+  context: SupplementContext,
+  domains: readonly string[] = [],
+): Promise<SupplementOutcome> {
+  const providerId = supplementProviderId(kind);
+  if (providerId === undefined) return { status: 'skipped' };
+  const { request, signal, settings, runner, tried, attempted } = context;
+  if (isQualityExcludedProvider(providerId, settings) || tried.includes(providerId)) return { status: 'skipped' };
+  throwIfAborted(signal);
+  let outcome: SupplementOutcome;
   try {
-    const available = provider.available();
-    if (supplementStopped(signal)) return undefined;
-    if (!available) return undefined;
-    const ready = await provider.ready();
-    if (supplementStopped(signal)) return undefined;
-    if (!ready) return undefined;
-    dispatched = true;
-    const result = await provider.search(request, signal);
-    tried.push(entry.id);
-    attempted?.add(entry.id);
-    if (supplementStopped(signal)) return undefined;
-    return result;
+    const options: AttemptOptions | undefined = domains.length > 0 ? { domains: [...domains] } : undefined;
+    const result = await runner.attempt(providerId, 'search', request, signal, options);
+    const sources =
+      kind === 'official-docs'
+        ? filterOfficialDocs(result.sources).filter((source) => domains.some((domain) => hostMatchesDomain(source.url, domain)))
+        : result.sources;
+    const filtered = { ...result, sources };
+    outcome = sources.length > 0 ? { status: 'answered', name: providerId, result: filtered } : { status: 'empty' };
   } catch (error) {
-    if (dispatched) {
-      tried.push(entry.id);
-      attempted?.add(entry.id);
-    }
-    if (supplementStopped(signal)) return undefined;
-    if (!dispatched) {
-      onReadinessFailure?.();
-      return undefined;
-    }
+    throwIfAborted(signal);
+    if (error instanceof ProviderSkipError && error.failure?.attempted !== true) return { status: 'skipped' };
     if (isAbortLike(error) && !isInternalDeadline(signal)) throw error;
-    return { sources: [], truncated: false };
+    outcome = { status: 'failed' };
   }
+  if (!tried.includes(providerId)) tried.push(providerId);
+  attempted?.add(providerId);
+  return outcome;
 }
 
 export function qualityEngineLimit(settings: QualitySettings): number {
@@ -218,14 +145,12 @@ export function qualityEngineLimit(settings: QualitySettings): number {
 
 export class QualityEngine {
   declare settings: () => QualitySettings;
-  declare providers: Record<string, QualityProvider>;
   declare runner: QualityRunner;
   declare fetcher: SourceFetcher | undefined;
   declare clock: Clock;
 
-  constructor({ settings, providers, runner, fetcher, clock }: QualityEngineOptions) {
+  constructor({ settings, runner, fetcher, clock }: QualityEngineOptions) {
     this.settings = settings;
-    this.providers = providers;
     this.runner = runner;
     this.fetcher = fetcher;
     this.clock = clock;
@@ -265,41 +190,20 @@ export class QualityEngine {
         }
       }
     }
-    if (signal?.aborted === true && !isInternalDeadline(signal)) {
-      terminal = webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
-    }
+    throwIfAborted(signal);
     if (terminal !== undefined) {
       this.runner.recordTrail('search', tried, []);
       throw terminal;
     }
+    const context: SupplementContext = { request, signal, settings, runner: this.runner, tried, attempted };
     const officialDomains =
       settings.officialDocsEnabled === false || syntax.site !== undefined || hasDateBounds ? [] : officialDomainsForQuery(request.query);
-    const supplementTried: string[] = [];
-    let readinessFailed = false;
-    const onReadinessFailure = (): void => {
-      readinessFailed = true;
-    };
     if (officialDomains.length > 0 && !hasOfficialSource(successes, officialDomains)) {
-      const official = await searchOfficialDocs({
-        request,
-        signal,
-        settings,
-        providers: this.providers,
-        runner: this.runner,
-        domains: officialDomains,
-        tried,
-        attempted,
-        onReadinessFailure,
-      });
-      if (official !== undefined) {
-        supplementTried.push('official-docs');
-        if (official.sources.length > 0) {
-          successes.push({ name: 'official-docs', result: official });
-        }
-      }
+      const official = await runSupplement('official-docs', context, officialDomains);
+      if (official.status === 'answered') successes.push({ name: official.name, result: official.result });
     }
     if (successes.length === 0) {
-      this.runner.recordTrail('search', [...tried, ...supplementTried], []);
+      this.runner.recordTrail('search', tried, []);
       return undefined;
     }
 
@@ -309,33 +213,20 @@ export class QualityEngine {
       isNews,
       language,
     );
-    if (!readinessFailed && settings.newsFreshnessEnabled !== false && isNews && !isAiQuery(request.query) && !hasDateBounds) {
+    if (settings.newsFreshnessEnabled !== false && isNews && !isAiQuery(request.query) && !hasDateBounds) {
       if (countFreshSources(candidates ?? [], now) < NEWS_FRESHNESS_MIN_DATED) {
-        const supplement = await searchNewsSupplement({
-          tried,
-          request,
-          signal,
-          settings,
-          providers: this.providers,
-          runner: this.runner,
-          attempted,
-          onReadinessFailure,
-        });
-        if (supplement !== undefined) {
-          supplementTried.push('news-freshness');
-          if (supplement.sources.length > 0) {
-            successes.push({ name: 'news-freshness', result: supplement });
-            candidates = resolveCandidates(
-              successes.map((entry) => entry.result),
-              isNews,
-              language,
-            );
-          }
+        const supplement = await runSupplement('news-freshness', context);
+        if (supplement.status === 'answered') {
+          successes.push({ name: supplement.name, result: supplement.result });
+          candidates = resolveCandidates(
+            successes.map((entry) => entry.result),
+            isNews,
+            language,
+          );
         }
       }
     }
 
-    tried.push(...supplementTried);
     this.runner.recordTrail(
       'search',
       tried,

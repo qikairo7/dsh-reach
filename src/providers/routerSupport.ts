@@ -36,6 +36,7 @@ export interface SearchRegistryEntry {
   available(): boolean;
   ready(): Promise<boolean>;
   search?(request: RoutedSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>;
+  searchWithDomains?(request: RoutedSearchRequest, domains: string[], signal?: AbortSignal): Promise<WebSearchResult>;
 }
 
 export interface SearchBackend extends SearchRegistryEntry {
@@ -161,12 +162,19 @@ export function hasSearch(provider: SearchRegistryEntry): provider is SearchBack
 export function headBudgetedProviders(providers: Record<string, SearchRegistryEntry>): Record<string, SearchRegistryEntry> {
   const wrapped: Record<string, SearchRegistryEntry> = {};
   for (const [name, provider] of Object.entries(providers)) {
+    const domainSearch = provider.searchWithDomains?.bind(provider);
     wrapped[name] = hasSearch(provider)
       ? {
           id: provider.id,
           available: () => provider.available(),
           ready: () => provider.ready(),
           search: (request, signal) => searchWithHeadBudget(provider, name, request, signal),
+          ...(domainSearch === undefined
+            ? {}
+            : {
+                searchWithDomains: (request: RoutedSearchRequest, domains: string[], signal?: AbortSignal) =>
+                  searchWithHeadBudget({ ...provider, search: (r, s) => domainSearch(r, domains, s) }, name, request, signal),
+              }),
         }
       : provider;
   }

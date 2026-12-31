@@ -43,7 +43,7 @@ export class AutoSearchProvider {
     this.resolveKey = resolveKey;
     this.cache = new ResultCache('search', Date.now);
     this.runner = new ProviderRunner({ settings, providers: headBudgetedProviders(providers), debug, clock: Date.now });
-    this.engine = new QualityEngine({ settings, providers, runner: this.runner, fetcher, clock: Date.now });
+    this.engine = new QualityEngine({ settings, runner: this.runner, fetcher, clock: Date.now });
   }
 
   get id(): string {

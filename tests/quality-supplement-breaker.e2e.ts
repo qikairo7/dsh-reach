@@ -21,6 +21,7 @@ function installNetwork() {
   const requests: RecordedRequest[] = [];
   const original = globalThis.fetch;
   let tavilyStatus = 503;
+  const tavilyQueue: number[] = [];
   globalThis.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
     const headers = new Headers(init?.headers);
@@ -41,9 +42,11 @@ function installNetwork() {
     if (url === TAVILY_URL) {
       assert.equal(headers.get('authorization'), 'Bearer fixture-tavily-key');
       requests.push({ provider: 'tavily', body });
-      if (tavilyStatus !== 200)
+      const queuedStatus = tavilyQueue.shift();
+      const status = queuedStatus === undefined ? tavilyStatus : queuedStatus;
+      if (status !== 200)
         return new Response(JSON.stringify({ error: 'upstream unavailable' }), {
-          status: tavilyStatus,
+          status,
           headers: { 'content-type': 'application/json' },
         });
       return Response.json({
@@ -63,13 +66,16 @@ function installNetwork() {
     setTavilyStatus(status: number) {
       tavilyStatus = status;
     },
+    pushTavilyStatuses(...statuses: number[]) {
+      tavilyQueue.push(...statuses);
+    },
     restore() {
       globalThis.fetch = original;
     },
   };
 }
 
-function registerSearch() {
+function registerSearch(extraSettings: Record<string, unknown> = {}) {
   const searches: RegisteredSearch[] = [];
   apply(
     {
@@ -104,6 +110,7 @@ function registerSearch() {
       tavilyEnabled: true,
       tavilyApiKeyEnv: 'DSH_E2E_QUALITY_TAVILY_KEY',
       tavilyNetworkMode: 'host',
+      ...extraSettings,
       firecrawlEnabled: false,
       tinyfishEnabled: false,
       crawl4aiEnabled: false,
@@ -191,6 +198,79 @@ test('插件搜索在 Tavily 熔断冷却时跳过新闻新鲜度补充且不发
     assert.deepEqual(
       result.sources.map((source) => source.url),
       [COMMUNITY_URL],
+    );
+  } finally {
+    network.restore();
+  }
+});
+
+test('官方文档补充失败计入提供方熔断阈值，防止持续故障源反复重试', { platforms: ['node'] }, async () => {
+  const network = installNetwork();
+  try {
+    network.pushTavilyStatuses(503, 503);
+    const search = registerSearch({ breakerFailureThreshold: 2, breakerCooldownMs: 600_000 });
+    for (const suffix of ['alpha', 'beta']) {
+      await search.search({ query: 'TypeScript official documentation guide ' + suffix, maxResults: 1 });
+    }
+    assert.deepEqual(
+      network.requests.map((request) => request.provider),
+      ['exa', 'tavily', 'exa', 'tavily'],
+    );
+    const before = network.requests.length;
+    const result = await search.search({ query: 'TypeScript official documentation guide gamma', maxResults: 1 });
+    assert.deepEqual(
+      network.requests.slice(before).map((request) => request.provider),
+      ['exa'],
+    );
+    assert.deepEqual(
+      result.sources.map((source) => source.url),
+      [COMMUNITY_URL],
+    );
+  } finally {
+    network.restore();
+  }
+});
+
+test('官方文档补充成功清除提供方历史失败计数，避免残留失败误触熔断', { platforms: ['node'] }, async () => {
+  const network = installNetwork();
+  try {
+    network.pushTavilyStatuses(503, 200, 503, 200);
+    const search = registerSearch({ breakerFailureThreshold: 2, breakerCooldownMs: 600_000 });
+    await search.search({ query: 'global market news update one', maxResults: 1 }).then(
+      () => assert.fail('expected first news search to fail'),
+      () => true,
+    );
+    assert.deepEqual(
+      network.requests.map((request) => request.provider),
+      ['tavily'],
+    );
+
+    network.requests.length = 0;
+    await search.search({ query: 'TypeScript official documentation guide beta', maxResults: 2 });
+    assert.deepEqual(
+      network.requests.map((request) => request.provider),
+      ['exa', 'tavily'],
+    );
+
+    network.requests.length = 0;
+    await search.search({ query: 'global market news update three', maxResults: 1 }).then(
+      () => assert.fail('expected third news search to fail'),
+      () => true,
+    );
+    assert.deepEqual(
+      network.requests.map((request) => request.provider),
+      ['tavily'],
+    );
+
+    network.requests.length = 0;
+    const result = await search.search({ query: 'TypeScript official documentation guide delta', maxResults: 2 });
+    assert.deepEqual(
+      network.requests.map((request) => request.provider),
+      ['exa', 'tavily'],
+    );
+    assert.ok(
+      result.sources.some((source) => new URL(source.url).href === new URL(OFFICIAL_URL).href),
+      JSON.stringify(result.sources),
     );
   } finally {
     network.restore();

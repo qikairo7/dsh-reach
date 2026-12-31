@@ -11,7 +11,12 @@ interface RunnerProvider<Request, Result> {
   available(): boolean;
   ready(): Promise<boolean>;
   search?: CapabilityCall<Request, Result>;
+  searchWithDomains?: (request: Request, domains: string[], signal?: AbortSignal) => Promise<Result>;
   fetch?: CapabilityCall<Request, Result>;
+}
+
+export interface AttemptOptions {
+  readonly domains?: readonly string[];
 }
 
 export interface AttemptContext<Request> {
@@ -96,6 +101,21 @@ function cooldownUntil(settings: RunnerSettings, now: number): number {
 function credentialReference(settings: RunnerSettings, name: string): string | undefined {
   const reference = providerSettings(settings, name)?.apiKeyEnv;
   return typeof reference === 'string' && reference.trim().length > 0 ? reference.trim() : undefined;
+}
+
+function methodFor<Request, Result>(
+  provider: RunnerProvider<Request, Result>,
+  capability: Capability,
+  options?: AttemptOptions,
+): CapabilityCall<Request, Result> | undefined {
+  if (options?.domains !== undefined) {
+    const domainCall = capability === 'search' ? provider.searchWithDomains : undefined;
+    if (typeof domainCall !== 'function') return undefined;
+    const domains = [...options.domains];
+    return (request, signal) => domainCall.call(provider, request, domains, signal);
+  }
+  const call = provider[capability];
+  return typeof call === 'function' ? (request, signal) => call.call(provider, request, signal) : undefined;
 }
 
 export class ProviderHealth {
@@ -222,10 +242,10 @@ export class ProviderRunner<Request, Result> {
     return false;
   }
 
-  async inspect(name: string, capability: Capability): Promise<Inspection<Request, Result>> {
+  async inspect(name: string, capability: Capability, options?: AttemptOptions): Promise<Inspection<Request, Result>> {
     const settings = this.settings();
     const provider = this.providers[name];
-    if (provider === undefined || typeof provider[capability] !== 'function') {
+    if (provider === undefined || methodFor(provider, capability, options) === undefined) {
       return { reason: `${name}: unavailable` };
     }
     if (!providerCapabilityEnabled(settings, name, capability)) {
@@ -241,12 +261,13 @@ export class ProviderRunner<Request, Result> {
     return { provider };
   }
 
-  async attempt(name: string, capability: Capability, request: Request, signal?: AbortSignal): Promise<Result> {
+  async attempt(name: string, capability: Capability, request: Request, signal?: AbortSignal, options?: AttemptOptions): Promise<Result> {
     const settings = this.settings();
     const allowed = allowedFailureClasses(settings);
     const since = this.health.stamp;
-    const { provider, reason } = await this.inspect(name, capability);
-    if (provider === undefined) throw new ProviderSkipError(reason);
+    const { provider, reason } = await this.inspect(name, capability, options);
+    const call = provider === undefined ? undefined : methodFor(provider, capability, options);
+    if (call === undefined) throw new ProviderSkipError(reason ?? `${name}: unavailable`);
     let guardedRequest = request;
     const context: AttemptContext<Request> = { provider: name, capability, request, signal, settings };
     const acquired: Array<{ guard: AttemptGuard<Request, Result>; permit: AttemptPermit }> = [];
@@ -257,7 +278,7 @@ export class ProviderRunner<Request, Result> {
         acquired.push({ guard, permit: decision.permit });
         if (decision.request !== undefined) guardedRequest = decision.request;
       }
-      let result = await provider[capability]!(guardedRequest, signal);
+      let result = await call(guardedRequest, signal);
       for (const { guard, permit } of [...acquired].reverse()) {
         if (guard.commit !== undefined) result = await guard.commit(permit, result, { ...context, request: guardedRequest });
       }
