@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import {
   callerEvidence,
+  dispatchAllowed,
   parseAssessment,
   reviewInstruction,
   delta,
@@ -180,6 +181,10 @@ function review(pr: number, dispatch: boolean) {
   verifyReceipt(receipt, publicKey, current);
   writeFileSync(file, receipt);
   if (!dispatch) return;
+  if (!dispatchAllowed(current)) {
+    console.log('Review verified; automatic merge not authorized for PR ' + current.pr);
+    return;
+  }
   const marker = file + '.dispatched';
   if (target === 'queue' && existsSync(marker)) {
     const last = JSON.parse(readFileSync(marker, 'utf8'));

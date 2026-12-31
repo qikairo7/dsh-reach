@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { expect, test } from 'e2e';
 
 test.describe('受保护主线交付', { platforms: ['node'], tags: ['smoke', 'green-zone'] }, () => {
-  test('常规元信息须全量验收，混入敏感文件或其他改动必须增强审查', () => {
+  test('仓库元信息单独变更或混入其他路径均无自动合并授权', () => {
     function plan(...paths: string[]) {
       return JSON.parse(
         execFileSync(process.execPath, [resolve(import.meta.dirname, '../scripts/green-zone.ts')], {
@@ -15,7 +15,8 @@ test.describe('受保护主线交付', { platforms: ['node'], tags: ['smoke', 'g
       );
     }
     const metadata = '.github/repo-metadata.md';
-    expect(plan(metadata)).toMatchObject({ eligible: true, e2e: 'full' });
+    expect(plan()).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: [] });
+    expect(plan(metadata)).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: [metadata] });
     expect(plan('README.md')).toMatchObject({ eligible: true, e2e: 'logic' });
     expect(plan('src/searchResults.ts')).toMatchObject({ eligible: true, e2e: 'incremental' });
     for (const other of [
@@ -125,7 +126,7 @@ test.describe('普通文件中的敏感变更', { platforms: ['node'], tags: ['s
 });
 
 test.describe('界面排版交付', { platforms: ['node'], tags: ['smoke', 'green-zone'] }, () => {
-  test('常规排版限于同一个样式表内的安全字号和行高调整，超出范围必须增强审查', () => {
+  test('样式表只调整字号仍需人工批准，非法字号和额外样式也不能自动合并', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'delivery-'));
     try {
       const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -152,7 +153,7 @@ test.describe('界面排版交付', { platforms: ['node'], tags: ['smoke', 'gree
           }),
         );
       }
-      expect(classify('font-size: 15px;')).toMatchObject({ eligible: true, e2e: 'full' });
+      expect(classify('font-size: 15px;')).toMatchObject({ eligible: false, e2e: 'full', redLinePaths: [file] });
       expect(classify('font-size: 0px;').eligible).toBe(false);
       expect(classify('font-size: 16px; display: none;').eligible).toBe(false);
       expect(classify('font-size: 16px;\n  line-height: 1.6;').eligible).toBe(false);

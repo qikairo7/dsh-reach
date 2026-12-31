@@ -124,7 +124,7 @@ jobs:
           git fetch --no-tags --quiet origin "$HEAD_SHA"
           git diff --no-renames --name-only -z "HEAD...$HEAD_SHA" | jq -Rs 'split("\u0000") | map(select(length > 0))' > /tmp/pr-files.json
           node scripts/green-zone.ts /tmp/pr-files.json "$(git rev-parse HEAD)" "$HEAD_SHA" > /tmp/decision.json
-          jq -e '.eligible or (.redLinePaths | length > 0)' /tmp/decision.json >/dev/null
+          jq -e '.eligible == true and .redLinePaths == []' /tmp/decision.json >/dev/null
           echo "eligible=true" >> "$GITHUB_OUTPUT"
       - name: Verify independent review on trusted main
         id: independent

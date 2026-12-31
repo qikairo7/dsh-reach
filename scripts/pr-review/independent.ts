@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { classifyPullPaths } from '../green-zone.ts';
+import { greenZoneAuthorized } from '../delivery-policy.ts';
 import { assertRepo, assertSha } from './transport.ts';
 
 export function gitText(...args: string[]) {
@@ -55,10 +56,16 @@ export function revision(repo: string, pr: number, base: string, head: string) {
   if (plan.e2e !== 'logic') roles.push('acceptance');
   if (plan.redLinePaths.length) roles.push('security');
   const digest = createHash('sha256').update(diffText(mergeBase, head)).digest('hex');
-  return { policy: 1, repo, pr, base, mergeBase, head, paths, digest, roles, e2e: plan.e2e };
+  return { policy: 2, repo, pr, base, mergeBase, head, paths, digest, roles, e2e: plan.e2e };
 }
 
 export type Revision = ReturnType<typeof revision>;
+
+export function dispatchAllowed(current: Revision) {
+  const plan = classifyPullPaths(current.paths, current.base, current.head);
+  return greenZoneAuthorized(plan.eligible, plan.redLinePaths.length > 0);
+}
+
 const reviews = {
   regression: '沿调用方对比相同输入在两版的表现，核实新增回归、现有防护、测试和反例，判断修复是否扩大影响。',
   acceptance: '从用户承诺独立推导预期，核对公开入口、副作用、重试、恢复和验收盲区。不能假定 CI 成功。',

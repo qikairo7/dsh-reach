@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { allowDelivery } from './delivery-policy.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { allowDelivery, greenZoneAuthorized } from './delivery-policy.ts';
 import { revision, verifyReceipt } from './pr-review/independent.ts';
 import { verifyRunSources } from './pr-review/check-runs.ts';
 import { classifyPullPaths } from './green-zone.ts';
@@ -82,8 +83,7 @@ function recovery(repo: string, report: ReturnType<typeof assess>, directory: st
     .join('\n');
   const files = history.length === 2 ? git('diff', '--no-renames', '--name-only', '-z', parent, sha).split('\0').filter(Boolean) : [];
   const reversible =
-    classifyPullPaths(files).eligible &&
-    files.every((path) => /^(?:src\/|tests\/|docs\/|README|CONTRIBUTING|\.github\/repo-metadata\.md$)/u.test(path));
+    classifyPullPaths(files).eligible && files.every((path) => /^(?:src\/|tests\/|docs\/|README|CONTRIBUTING)/u.test(path));
   const patch = reversible && failed.every((r) => r.workflow !== 'wiki.yml') && inspect(repo, parent).state === 'ready';
   const current = inspect(repo, sha);
   if (JSON.stringify(current) !== JSON.stringify(report) || gh('api', `repos/${repo}/commits/main`, '--jq', '.sha').trim() !== sha)
@@ -141,7 +141,9 @@ if (mode === 'assess' || mode === 'assess-post-merge') {
     const policy = classifyPullPaths(expected.paths, sha, HEAD_SHA);
     if (expected.paths.some((path) => path.startsWith('.github/workflows/')))
       throw new Error('Changed workflow definitions require explicit verification against the trusted baseline');
-    const authorized = policy.eligible || (policy.redLinePaths.length > 0 && policy.e2e === 'full' && expected.roles.includes('security'));
+    const redLine = policy.redLinePaths.length > 0;
+    if (!greenZoneAuthorized(policy.eligible, redLine) || !isDeepStrictEqual(plan, policy))
+      throw new Error('Automatic merge not authorized: use the current green-zone plan or request explicit approval.');
     const decision = verifyReceipt(readFileSync(0, 'utf8').trim(), process.env.REVIEW_PUBLIC_KEY ?? '', expected);
     console.log(JSON.stringify(verifyRunSources(repo, HEAD_SHA, expected.e2e === 'full')));
     const pr = JSON.parse(gh('api', 'repos/' + repo + '/pulls/' + PR_NUMBER));
@@ -157,10 +159,11 @@ if (mode === 'assess' || mode === 'assess-post-merge') {
       expected.base === expected.mergeBase;
     if (
       !allowDelivery(
-        authorized && plan.e2e === expected.e2e,
+        policy.eligible,
+        redLine,
         decision.reports.length === expected.roles.length,
         current,
-        !['logic', 'incremental'].includes(plan.e2e),
+        expected.e2e === 'full',
         verification === 'full',
         report.state === 'ready',
       )
