@@ -2,8 +2,8 @@ import { expect } from 'e2e';
 import { dshTest, openDshSettings } from './support/dsh.ts';
 
 dshTest.describe('工具调用注记组件', () => {
-  dshTest('在宿主插槽渲染脱敏注记并忽略无关工具', async ({ app, browser, dsh, screen }) => {
-    await browser.addInitScript(() => {
+  dshTest('在宿主插槽渲染脱敏注记并忽略无关工具', async ({ context, dsh, screen }) => {
+    await context.addInitScript(() => {
       type Component = (props: Record<string, unknown>) => unknown;
       type ReactLike = {
         createElement(type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]): unknown;
@@ -159,15 +159,15 @@ dshTest.describe('工具调用注记组件', () => {
         },
       });
     });
-    await openDshSettings(app, screen, dsh);
-    const annotations = browser.locator('[data-reach-annotation]');
+    await openDshSettings(screen, dsh);
+    const annotations = screen.locator('[data-reach-annotation]');
     await expect(annotations).toHaveCount(3, { timeout: 20_000 });
     const texts = await annotations.allTextContents();
     expect(texts.some((text) => text.includes('3') && text.includes('Tavily'))).toBe(true);
     expect(texts.some((text) => text.includes('HTTP 200'))).toBe(true);
     expect(texts.some((text) => text.includes('已拦截') || text.includes('Blocked'))).toBe(true);
     expect(texts.every((text) => !/typescriptlang\.org/u.test(text))).toBe(true);
-    const styles = await browser.evaluate<Array<{ fontSize: string; lineHeight: string; marginInlineStart: string }>>(() => {
+    const styles = await screen.evaluate<Array<{ fontSize: string; lineHeight: string; marginInlineStart: string }>>(() => {
       const page = globalThis as unknown as {
         document: { querySelectorAll(selector: string): ArrayLike<unknown> };
         getComputedStyle(node: unknown): { fontSize: string; lineHeight: string; marginInlineStart: string };

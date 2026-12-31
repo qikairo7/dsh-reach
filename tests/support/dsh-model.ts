@@ -1,6 +1,5 @@
 import { expect } from 'e2e';
 import type { Screen } from 'e2e';
-import type { WebApp } from '@e2e-dev/web';
 import { composerInput, openDsh } from './dsh.ts';
 import { startMockModel } from './mock-model.ts';
 import type { DshSession } from './dsh.ts';
@@ -27,9 +26,9 @@ export async function closeSharedMockModel(): Promise<void> {
   }
 }
 
-export async function configureMockDshModel(options: { app: WebApp; dsh: DshSession; screen: Screen }) {
-  const { app, screen, dsh } = options;
-  await openDsh(app, screen, dsh);
+export async function configureMockDshModel(options: { dsh: DshSession; screen: Screen }) {
+  const { screen, dsh } = options;
+  await openDsh(screen, dsh);
   await selectMockModel(screen);
 }
 
@@ -73,7 +72,7 @@ async function selectMockModel(screen: Screen): Promise<void> {
   await mockModel.click();
 }
 
-export async function runDshToolTask(options: { app: WebApp; dsh: DshSession; screen: Screen; task: string }) {
+export async function runDshToolTask(options: { screen: Screen; task: string }) {
   const { screen, task } = options;
   await selectMockModel(screen);
   await screen

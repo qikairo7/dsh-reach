@@ -1,9 +1,9 @@
-import type { Browser, WebApp } from '@e2e-dev/web';
-import { expect, type Screen } from 'e2e';
+import type { WebContext, WebScreen } from '@e2e-dev/web';
+import { expect } from 'e2e';
 import type { ConfigForm, PluginCtx } from '../src/client/host.ts';
 import { dshTest, openDshSettings, reopenDshSettings, saveSettings, type DshSession } from './support/dsh.ts';
 
-type Session = { app: WebApp; browser: Browser; dsh: DshSession; screen: Screen };
+type Session = { context: WebContext; dsh: DshSession; screen: WebScreen };
 type Scenario = 'empty' | 'configured' | 'throw' | 'refuse' | 'writeFailure' | 'clearFailure';
 type Activity = {
   reads: string[][];
@@ -47,13 +47,13 @@ type ToggleMeasurement = {
 
 const services = ['zhihu', 'anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai'];
 const zhihuRefs = Array.from({ length: 8 }, (_, index) => (index === 0 ? 'ZHIHU_API_KEY' : 'ZHIHU_API_KEY_' + (index + 1)));
-const activity = (browser: Browser) => browser.evaluate<Activity>('globalThis.settingsActivity');
-const slot = (browser: Browser, index: number) => browser.locator('[data-secret="zhihu:' + index + '"]');
-const input = (browser: Browser, index: number) => browser.locator('[data-secret="zhihu:' + index + '"] input');
-const save = (browser: Browser) => browser.locator('[data-page="settings"]').getByRole('button', { name: /^(保存|Save)$/u });
+const activity = (browser: WebScreen) => browser.evaluate<Activity>('globalThis.settingsActivity');
+const slot = (browser: WebScreen, index: number) => browser.locator('[data-secret="zhihu:' + index + '"]');
+const input = (browser: WebScreen, index: number) => browser.locator('[data-secret="zhihu:' + index + '"] input');
+const save = (browser: WebScreen) => browser.locator('[data-page="settings"]').getByRole('button', { name: /^(保存|Save)$/u });
 
-async function openSettings({ app, browser, dsh, screen }: Session, scenario: Scenario) {
-  await browser.addInitScript((mode) => {
+async function openSettings({ context, dsh, screen }: Session, scenario: Scenario) {
+  await context.addInitScript((mode) => {
     type Registration = { id: string; factory(require: unknown): { apply(ctx: PluginCtx): void } };
     type Loader = { load(registration: Registration): void };
     const log: Activity = {
@@ -158,17 +158,17 @@ async function openSettings({ app, browser, dsh, screen }: Session, scenario: Sc
       },
     });
   }, scenario);
-  await openDshSettings(app, screen, dsh);
-  await expect.poll(async () => (await activity(browser)).reads.length).toBe(2);
-  const choice = browser.locator('[data-service-choice="zhihu"]');
-  const back = browser.locator('[data-service-back="true"]').first();
+  await openDshSettings(screen, dsh);
+  await expect.poll(async () => (await activity(screen)).reads.length).toBe(2);
+  const choice = screen.locator('[data-service-choice="zhihu"]');
+  const back = screen.locator('[data-service-back="true"]').first();
   if (await back.isVisible()) await back.click();
   await expect(choice).toBeVisible();
   await choice.click();
-  await expect(slot(browser, 1)).toBeVisible();
+  await expect(slot(screen, 1)).toBeVisible();
 }
 
-async function fillKeys(browser: Browser) {
+async function fillKeys(browser: WebScreen) {
   const add = browser.locator('[data-key-block="zhihu"]').getByRole('button', { name: /^(添加 Key|Add key)$/u });
   for (const [index, ref] of zhihuRefs.entries()) {
     if (index > 0) await add.click();
@@ -179,30 +179,32 @@ async function fillKeys(browser: Browser) {
   await save(browser).click();
 }
 
-async function expectSaved(browser: Browser, index: number) {
+async function expectSaved(browser: WebScreen, index: number) {
   await expect(slot(browser, index)).toContainText(new RegExp('Key ' + index + ' (已配置|is configured)', 'u'));
   await expect(input(browser, index)).toHaveCount(0);
 }
 
-async function expectEmptySlot(browser: Browser, index: number) {
+async function expectEmptySlot(browser: WebScreen, index: number) {
   await expect(input(browser, index)).toBeVisible();
   await expect(browser.locator('[data-secret="zhihu:' + index + '"] .dshws-key-unsaved')).toHaveCount(0);
 }
 
 dshTest.describe('设置页凭据操作', () => {
-  dshTest('逐个写入八个槽位，全部成功后隐藏输入值', async ({ app, browser, dsh, screen }) => {
-    await openSettings({ app, browser, dsh, screen }, 'empty');
+  dshTest('逐个写入八个槽位，全部成功后隐藏输入值', async ({ context, dsh, screen }) => {
+    const browser = screen;
+    await openSettings({ context, dsh, screen }, 'empty');
     await fillKeys(browser);
-    await expect(save(browser)).toBeDisabled();
+    await expect(save(screen)).toBeDisabled();
     for (let index = 1; index <= 8; index += 1) await expectSaved(browser, index);
     expect(await activity(browser)).toMatchObject({ writes: zhihuRefs, saved: zhihuRefs, peakWrites: 1, removals: [], mutations: [] });
   });
 
-  dshTest('第三个槽位写入失败后停止，重试只提交剩余六项', { tags: ['good'] }, async ({ app, browser, dsh, screen }) => {
-    await openSettings({ app, browser, dsh, screen }, 'writeFailure');
+  dshTest('第三个槽位写入失败后停止，重试只提交剩余六项', { tags: ['good'] }, async ({ context, dsh, screen }) => {
+    const browser = screen;
+    await openSettings({ context, dsh, screen }, 'writeFailure');
     await fillKeys(browser);
     await expect(browser.locator('[data-save-failure]')).toBeVisible();
-    await expect(save(browser)).toBeEnabled();
+    await expect(save(screen)).toBeEnabled();
     await expectSaved(browser, 1);
     await expectSaved(browser, 2);
     for (let index = 3; index <= 8; index += 1) {
@@ -210,8 +212,8 @@ dshTest.describe('设置页凭据操作', () => {
       await expect(slot(browser, index)).toContainText(/未保存|Not saved/u);
     }
     expect(await activity(browser)).toMatchObject({ writes: zhihuRefs.slice(0, 3), saved: zhihuRefs.slice(0, 2), peakWrites: 1 });
-    await save(browser).click();
-    await expect(save(browser)).toBeDisabled();
+    await save(screen).click();
+    await expect(save(screen)).toBeDisabled();
     await expect(browser.locator('[data-save-failure], [data-key-conflict]')).toHaveCount(0);
     for (let index = 1; index <= 8; index += 1) await expectSaved(browser, index);
     expect(await activity(browser)).toMatchObject({
@@ -221,8 +223,9 @@ dshTest.describe('设置页凭据操作', () => {
     });
   });
 
-  dshTest('批量清除中途失败后刷新状态，重试只清除失败项', { tags: ['smoke', 'good'] }, async ({ app, browser, dsh, screen }) => {
-    await openSettings({ app, browser, dsh, screen }, 'clearFailure');
+  dshTest('批量清除中途失败后刷新状态，重试只清除失败项', { tags: ['smoke', 'good'] }, async ({ context, dsh, screen }) => {
+    const browser = screen;
+    await openSettings({ context, dsh, screen }, 'clearFailure');
     await expectSaved(browser, 1);
     await expectSaved(browser, 2);
     const clear = browser.locator('[data-key-block="zhihu"]').getByRole('button', { name: /^(标记清除|Mark for clearing)$/u });
@@ -230,17 +233,17 @@ dshTest.describe('设置页凭据操作', () => {
     for (const index of [1, 2]) await expect(slot(browser, index)).toContainText(/待清除|Pending removal/u);
     const initial = await activity(browser);
     expect(initial.removals).toEqual([]);
-    await save(browser).click();
+    await save(screen).click();
     await expect(browser.locator('[data-save-failure]')).toBeVisible();
-    await expect(save(browser)).toBeEnabled();
+    await expect(save(screen)).toBeEnabled();
     await expect(slot(browser, 1)).toContainText(/未配置|Not configured/u);
     await expect(slot(browser, 2)).toContainText(/待清除|Pending removal/u);
     const failed = await activity(browser);
     expect(failed.removals).toEqual(zhihuRefs.slice(0, 2));
     expect(failed.readsBeforeRemoval).toEqual([4, 4]);
     expect(failed.reads).toEqual([...initial.reads, ...initial.reads, ...initial.reads]);
-    await save(browser).click();
-    await expect(save(browser)).toBeDisabled();
+    await save(screen).click();
+    await expect(save(screen)).toBeDisabled();
     await expect(browser.locator('[data-save-failure], [data-key-conflict]')).toHaveCount(0);
     await expect(slot(browser, 1)).toContainText(/未配置|Not configured/u);
     await expect(slot(browser, 2)).toHaveCount(0);
@@ -253,28 +256,29 @@ dshTest.describe('设置页凭据操作', () => {
 });
 
 dshTest.describe('设置页草稿', () => {
-  dshTest('单槽校验、移除、撤销和离开页面均不写入密钥', async ({ app, browser, dsh, screen }) => {
-    await openSettings({ app, browser, dsh, screen }, 'clearFailure');
+  dshTest('单槽校验、移除、撤销和离开页面均不写入密钥', async ({ context, dsh, screen }) => {
+    const browser = screen;
+    await openSettings({ context, dsh, screen }, 'clearFailure');
     const first = slot(browser, 1);
     const remove = first.getByRole('button', { name: /^(移除|Remove)$/u });
     await remove.click();
     await expect(first).toContainText(/待清除|Pending removal/u);
     await expectEmptySlot(browser, 1);
-    await expect(save(browser)).toBeEnabled();
+    await expect(save(screen)).toBeEnabled();
     await first.getByRole('button', { name: /^(撤销|Undo)$/u }).click();
     await expectSaved(browser, 1);
-    await expect(save(browser)).toBeDisabled();
+    await expect(save(screen)).toBeDisabled();
     const add = browser.locator('[data-key-block="zhihu"]').getByRole('button', { name: /^(添加 Key|Add key)$/u });
     await add.click();
     const field = input(browser, 3);
     await expectEmptySlot(browser, 3);
-    await expect(save(browser)).toBeDisabled();
+    await expect(save(screen)).toBeDisabled();
     await field.fill('first');
     await expect(slot(browser, 3)).toContainText(/未保存|Not saved/u);
-    await expect(save(browser)).toBeEnabled();
+    await expect(save(screen)).toBeEnabled();
     await field.fill('one two');
     await expect(slot(browser, 3)).toContainText(/每个输入框填一个 Key|One key per box/u);
-    await expect(save(browser)).toBeDisabled();
+    await expect(save(screen)).toBeDisabled();
     await slot(browser, 3)
       .getByRole('button', { name: /^(移除|Remove)$/u })
       .click();
@@ -282,7 +286,7 @@ dshTest.describe('设置页草稿', () => {
     await add.click();
     await expectEmptySlot(browser, 3);
     await field.fill('second');
-    await expect(save(browser)).toBeEnabled();
+    await expect(save(screen)).toBeEnabled();
     await browser.locator('[data-plugin-scroll-list] [data-plugin-package]:not([data-selected]) > button[aria-label]').first().click();
     await expect(browser.locator('[data-page="settings"] [data-service-choice="zhihu"]')).toHaveCount(0);
     await screen
@@ -298,7 +302,7 @@ dshTest.describe('设置页草稿', () => {
     await expectSaved(browser, 2);
     await add.click();
     await expectEmptySlot(browser, 3);
-    await expect(save(browser)).toBeDisabled();
+    await expect(save(screen)).toBeDisabled();
     expect(await activity(browser)).toMatchObject({ writes: [], removals: [], mutations: [] });
   });
 });
@@ -310,8 +314,9 @@ dshTest.describe('设置页凭据读取', () => {
       throw: '末批读取抛出异常时仍显示前 60 个已配置槽位',
       refuse: '末批读取被拒绝时仍显示前 60 个已配置槽位',
     }[mode];
-    dshTest(title, { tags: mode === 'configured' ? ['good'] : [] }, async ({ app, browser, dsh, screen }) => {
-      await openSettings({ app, browser, dsh, screen }, mode);
+    dshTest(title, { tags: mode === 'configured' ? ['good'] : [] }, async ({ context, dsh, screen }) => {
+      const browser = screen;
+      await openSettings({ context, dsh, screen }, mode);
       const { reads, peakReads } = await activity(browser);
       expect(peakReads).toBe(2);
       expect(reads.map((batch) => batch.length)).toEqual([60, 4]);
@@ -344,15 +349,16 @@ dshTest.describe('设置页凭据读取', () => {
           Array.from({ length: count }, (_, i) => new RegExp('Key ' + (i + 1) + ' (已配置|is configured)', 'u')),
         );
       }
-      await expect(save(browser)).toBeDisabled();
+      await expect(save(screen)).toBeDisabled();
       expect(await activity(browser)).toMatchObject({ reads, writes: [], removals: [], mutations: [] });
     });
   }
 });
 
 dshTest.describe('设置页渲染与保存', () => {
-  dshTest('设置控件连续切换 100 次，每次都在 250 ms 内反映到页面', async ({ app, browser, dsh, screen }) => {
-    await openSettings({ app, browser, dsh, screen }, 'configured');
+  dshTest('设置控件连续切换 100 次，每次都在 250 ms 内反映到页面', async ({ context, dsh, screen }) => {
+    const browser = screen;
+    await openSettings({ context, dsh, screen }, 'configured');
     await expectSaved(browser, 8);
     await expect(browser.locator('[data-service-row]')).toHaveCount(10);
     const toggle = browser.locator('[aria-controls="dsh-reach-advanced"]');
@@ -420,7 +426,7 @@ dshTest.describe('设置页渲染与保存', () => {
       }
       expect(Math.max(...durations)).toBeLessThan(250);
       await expectSaved(browser, 8);
-      await expect(save(browser)).toBeDisabled();
+      await expect(save(screen)).toBeDisabled();
     } finally {
       await browser.evaluate(() => {
         const page = globalThis as unknown as { document: PageDocument; dshReachToggleMeasurement?: ToggleMeasurement };
@@ -433,8 +439,9 @@ dshTest.describe('设置页渲染与保存', () => {
     }
   });
 
-  dshTest('撤销后恢复原并行引擎数，保存后重新打开仍显示新值', async ({ app, browser, dsh, screen }) => {
-    await openSettings({ app, browser, dsh, screen }, 'empty');
+  dshTest('撤销后恢复原并行引擎数，保存后重新打开仍显示新值', async ({ context, dsh, screen }) => {
+    const browser = screen;
+    await openSettings({ context, dsh, screen }, 'empty');
     const selected = browser.locator('[data-field="searchMode"] [aria-selected="true"]');
     const originalMode = await selected.getAttribute('id');
     if (!originalMode || !/^dsh-reach-search-mode-(auto|fast|quality)$/u.test(originalMode)) throw new Error('无法识别当前搜索模式');
@@ -447,21 +454,21 @@ dshTest.describe('设置页渲染与保存', () => {
     const originalValue = await field.inputValue();
     try {
       await field.fill('3');
-      await save(browser).click();
-      await expect(save(browser)).toBeDisabled();
+      await save(screen).click();
+      await expect(save(screen)).toBeDisabled();
       await expect(field).toHaveValue('3');
       await expect(undo).toHaveCount(0);
       const before = await activity(browser);
       await field.fill('4');
       await expect(field).toHaveValue('4');
-      await expect(save(browser)).toBeEnabled();
+      await expect(save(screen)).toBeEnabled();
       await undo.click();
       await expect(field).toHaveValue('3');
-      await expect(save(browser)).toBeDisabled();
+      await expect(save(screen)).toBeDisabled();
       expect((await activity(browser)).mutations).toEqual(before.mutations);
       await field.fill('5');
-      await save(browser).click();
-      await expect(save(browser)).toBeDisabled();
+      await save(screen).click();
+      await expect(save(screen)).toBeDisabled();
       await expect(undo).toHaveCount(0);
       await expect(field).toHaveValue('5');
       expect((await activity(browser)).mutations).toEqual([...before.mutations, ['qualityMaxEngines']]);
@@ -471,14 +478,14 @@ dshTest.describe('设置页渲染与保存', () => {
       await toggle.click();
       await expect(field).toHaveValue('5');
       await expect(undo).toHaveCount(0);
-      await expect(save(browser)).toBeDisabled();
+      await expect(save(screen)).toBeDisabled();
     } finally {
       if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
       await deep.click();
       await field.fill(originalValue);
       await browser.locator('#' + originalMode).click();
       await saveSettings(screen);
-      await expect(save(browser)).toBeDisabled();
+      await expect(save(screen)).toBeDisabled();
       await expect(selected).toHaveAttribute('id', originalMode);
       await expect(field).toHaveValue(originalValue);
       await browser.locator('#' + originalMode).press('ArrowRight');

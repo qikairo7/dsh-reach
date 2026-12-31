@@ -10,12 +10,12 @@ import {
 } from './support/dsh.ts';
 
 dshTest.describe('DSH-Reach 设置', () => {
-  dshTest('从隔离登录会话打开服务设置，保存快速回退次数并在刷新后读回', async ({ app, browser, dsh, screen }) => {
-    await openDshSettings(app, screen, dsh);
+  dshTest('从隔离登录会话打开服务设置，保存快速回退次数并在刷新后读回', async ({ dsh, screen }) => {
+    await openDshSettings(screen, dsh);
 
-    const settings = browser.locator('[data-page="settings"]:not([aria-busy="true"])');
+    const settings = screen.locator('[data-page="settings"]:not([aria-busy="true"])');
     await expect(settings).toBeVisible();
-    await expect(browser.locator('[data-page="settings"] [data-service-row]')).toHaveCount(10);
+    await expect(screen.locator('[data-page="settings"] [data-service-row]')).toHaveCount(10);
     await expect(screen.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
     await screen.getByRole('tab', { name: /^(快速|Fast)$/u }).click();
     await screen.getByRole('button', { name: /搜索与抓取策略|Search and fetch strategy/u }).click();
@@ -24,7 +24,7 @@ dshTest.describe('DSH-Reach 设置', () => {
     const target = (await input.inputValue()) === '0' ? '1' : '0';
     await input.fill(target);
     await saveSettings(screen);
-    await browser.reload();
+    await screen.reload();
     await reopenDshSettings(screen);
     await screen.getByRole('tab', { name: /^(快速|Fast)$/u }).click();
     await screen.getByRole('button', { name: /搜索与抓取策略|Search and fetch strategy/u }).click();
@@ -32,15 +32,15 @@ dshTest.describe('DSH-Reach 设置', () => {
     const fallbacks = screen.getByRole('textbox', { name: /快速模式回退家数|Fast fallbacks/u });
     await expect(fallbacks).toHaveValue(target);
     await expect(screen.getByRole('button', { name: /^(保存|Save)$/ })).toBeDisabled();
-    await saveSettingsEvidence('settings-fast-fallbacks', screen, browser);
+    await saveSettingsEvidence('settings-fast-fallbacks', screen);
   });
 
-  dshTest('关闭第二项搜索能力后刷新仍保持且不影响其他服务', async ({ app, browser, dsh, screen }) => {
-    await openDshSettings(app, screen, dsh);
+  dshTest('关闭第二项搜索能力后刷新仍保持且不影响其他服务', async ({ dsh, screen }) => {
+    await openDshSettings(screen, dsh);
     await selectService(screen, 'Keenable');
     await setSwitch(screen, /Keenable 搜索|Keenable search/u, false);
     await saveSettings(screen);
-    await browser.reload();
+    await screen.reload();
     await reopenDshSettings(screen);
     await selectService(screen, 'Keenable');
 
@@ -54,7 +54,7 @@ dshTest.describe('DSH-Reach 设置', () => {
     const anysearchBack = screen.getByRole('button', { name: /^(返回服务列表|Back to services)$/u });
     if (await anysearchBack.isVisible()) await anysearchBack.click();
     await expect(screen.getByRole('switch', { name: /启用 AnySearch|Enable AnySearch/u })).toBeChecked();
-    await saveSettingsEvidence('settings-second-service', screen, browser);
+    await saveSettingsEvidence('settings-second-service', screen);
     await selectService(screen, 'Keenable');
     await setSwitch(screen, /Keenable 搜索|Keenable search/u, true);
     await saveSettings(screen);
