@@ -75,16 +75,22 @@ function installNetwork() {
   };
 }
 
-function registerSearch(extraSettings: Record<string, unknown> = {}, logs: string[] = []) {
+function registerSearch(
+  extraSettings: Record<string, unknown> = {},
+  logs: string[] = [],
+  resolveCredential?: (reference: unknown) => Promise<{ value: string } | undefined>,
+) {
   const searches: RegisteredSearch[] = [];
   apply(
     {
       credentials: {
-        resolve: async (reference: unknown) => {
-          if (reference === 'DSH_E2E_QUALITY_TAVILY_KEY') return { value: 'fixture-tavily-key' };
-          if (reference === 'DSH_E2E_QUALITY_EXA_KEY') return { value: 'fixture-exa-key' };
-          return undefined;
-        },
+        resolve:
+          resolveCredential ??
+          (async (reference: unknown) => {
+            if (reference === 'DSH_E2E_QUALITY_TAVILY_KEY') return { value: 'fixture-tavily-key' };
+            if (reference === 'DSH_E2E_QUALITY_EXA_KEY') return { value: 'fixture-exa-key' };
+            return undefined;
+          }),
       },
       get: () => undefined,
       inject: () => undefined,
@@ -294,6 +300,37 @@ test('密钥冷却时未派发的补充不计入来源熔断，冷却到期即�
     assert.equal(trails[1], 'provider trail ' + JSON.stringify({ capability: 'search', tried: ['exa'], answered: ['exa'] }));
   } finally {
     Date.now = clock;
+    network.restore();
+  }
+});
+
+test('内部截止时间在凭据解析期间到期时不把未派发补充计入来源熔断', { platforms: ['node'] }, async () => {
+  const network = installNetwork();
+  network.setTavilyStatus(200);
+  let tavilyCalls = 0;
+  let delayTavily = true;
+  try {
+    const search = registerSearch(
+      { breakerFailureThreshold: 1, breakerCooldownMs: 600_000, requestTimeoutMs: 80 },
+      [],
+      async (reference) => {
+        if (reference === 'DSH_E2E_QUALITY_TAVILY_KEY') {
+          tavilyCalls += 1;
+          if (delayTavily && tavilyCalls > 2) await new Promise((resolve) => setTimeout(resolve, 300));
+          return { value: 'fixture-tavily-key' };
+        }
+        if (reference === 'DSH_E2E_QUALITY_EXA_KEY') return { value: 'fixture-exa-key' };
+        return undefined;
+      },
+    );
+    await search.search({ query: 'TypeScript official documentation first', maxResults: 2 }).catch(() => undefined);
+    delayTavily = false;
+    const result = await search.search({ query: 'TypeScript official documentation second', maxResults: 2 });
+    assert.ok(
+      result.sources.some((source) => source.url === OFFICIAL_URL),
+      JSON.stringify({ tavilyCalls, requests: network.requests, sources: result.sources }),
+    );
+  } finally {
     network.restore();
   }
 });
