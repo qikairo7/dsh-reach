@@ -67,6 +67,7 @@ const UI_PRESENTATION: readonly SettingsPresentationRow[] = [
   { key: 'intentRouting', card: 'search', group: null, level: 'common', control: 'switch' },
   { key: 'xSessionEnabled', card: 'backends', group: 'backend:x', level: 'common', control: 'switch' },
   { key: 'fxEmbedEnabled', card: 'backends', group: 'backend:x', level: 'common', control: 'switch' },
+  { key: 'xProxyUrl', card: 'backends', group: 'backend:x', level: 'advanced', control: 'text' },
   { key: 'languageRouting', card: 'fetch', group: null, level: 'common', control: 'switch' },
   { key: 'fetchViaHostProxy', card: 'fetch', group: 'transport', level: 'advanced', control: 'switch' },
   { key: 'officialDocsEnabled', card: 'search', group: null, level: 'common', control: 'switch' },

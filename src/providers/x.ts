@@ -11,6 +11,7 @@ import { clampCount, dateBoundary, queryWithoutOperators, textResult, USER_AGENT
 import type { ProviderEntry } from './guards.ts';
 import { renderXPost } from './xContent.ts';
 import { readSession, searchSession } from './xSession.ts';
+import { createXRequest } from '../xProxy.ts';
 
 export const X_SESSION_COOKIE_REF = 'DSH_REACH_X_COOKIE';
 export const X_FXEMBED_PROBE_URL = 'https://x.com/jack/status/20';
@@ -21,6 +22,7 @@ type CookieResolver = (reference: string | undefined) => Promise<string | undefi
 export interface XProviderSettings {
   readonly xSessionEnabled: boolean;
   readonly fxEmbedEnabled: boolean;
+  readonly xProxyUrl?: string;
   readonly maxFetchChars: number;
   readonly maxSnippetChars: number;
   readonly requestTimeoutMs: number;
@@ -90,7 +92,8 @@ function sessionSignal(settings: XProviderSettings, signal?: AbortSignal): Abort
 }
 
 async function readCookieOrSkip(resolve: CookieResolver): Promise<string | undefined> {
-  const cookie = await resolve(X_SESSION_COOKIE_REF);
+  const primary = await resolve(X_SESSION_COOKIE_REF);
+  const cookie = primary?.trim() ? primary : await resolve('X_COOKIE');
   if (!cookie || !/(?:^|;)\s*auth_token=/iu.test(cookie)) {
     throw new ProviderSkipError('Set DSH_REACH_X_COOKIE with auth_token for X session access.', {
       attempted: false,
@@ -117,7 +120,13 @@ async function runSessionSearch(
   const query = [term, from && 'since:' + from, until && 'until:' + until].filter(Boolean).join(' ');
   const active = sessionSignal(settings, signal);
   active.throwIfAborted();
-  const result = await searchSession(query, clampCount(request.maxResults, 10, 20), await readCookieOrSkip(resolve), active);
+  const result = await searchSession(
+    query,
+    clampCount(request.maxResults, 10, 20),
+    await readCookieOrSkip(resolve),
+    active,
+    createXRequest(settings.xProxyUrl),
+  );
   const sources = result.sources.map((source) => ({ ...source, snippet: source.snippet?.slice(0, settings.maxSnippetChars) }));
   return constrainSearchResult({ ...result, sources }, { ...syntax, site: 'x.com' });
 }
@@ -135,7 +144,7 @@ async function runSessionFetch(
   await assertCloudFetchUrl(request.url);
   active.throwIfAborted();
   const cookie = await readCookieOrSkip(resolve);
-  const content = await readSession(pathname, id, cookie, active).catch((error: unknown) => {
+  const content = await readSession(pathname, id, cookie, active, createXRequest(settings.xProxyUrl)).catch((error: unknown) => {
     if (hasErrorCode(error, 'WEB_INVALID_RESPONSE')) {
       throw markInternalError(error as Error, { source: 'fetch-target-content' });
     }
@@ -158,15 +167,17 @@ async function runFxEmbedFetch(
   active.throwIfAborted();
   await assertCloudFetchUrl(request.url);
   active.throwIfAborted();
+  const proxyRequest = createXRequest(settings.xProxyUrl);
   const { data } = await requestJSON(X_FXEMBED_BASE_URL + id, {
     provider: 'fxembed',
     operation: 'fetch',
     headers: { 'user-agent': USER_AGENT },
-    networkMode: 'direct',
+    networkMode: proxyRequest !== undefined ? 'auto' : 'direct',
     redirect: 'error',
     maxBytes: 5_000_000,
     signal: active,
     timeoutMs: settings.requestTimeoutMs,
+    ...(proxyRequest === undefined ? {} : { request: proxyRequest }),
   }).catch(() => {
     throw webError('FxEmbed could not retrieve the requested post.', active.aborted ? 'WEB_ABORTED' : 'WEB_PROVIDER_ERROR');
   });

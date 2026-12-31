@@ -90,6 +90,8 @@ export const zh = {
   fIntentRouting: '意图路由',
   fFxEmbedEnabled: '通过 FxEmbed 读取 X 公开帖子',
   hFxEmbedEnabled: '向 api.fxtwitter.com 发送公开帖子 ID 进行读取。',
+  fXProxyUrl: 'X 代理地址',
+  hXProxyUrl: '可选 http://主机:端口 代理，如 http://127.0.0.1:7890。',
   fXSessionEnabled: '使用 X 登录态',
   hXSessionEnabled: '只向 x.com 发送 DSH_REACH_X_COOKIE。',
   hIntentRouting: '命中技术、新闻或中文社区路由时改用角色表顺序。',
