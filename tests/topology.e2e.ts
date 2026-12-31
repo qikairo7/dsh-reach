@@ -98,7 +98,12 @@ test.describe('网络和部署拓扑', { platforms: ['node'], tags: ['smoke'] },
   test('topology --check rejects credential egress and cloud isolation violations', () => {
     const root = makeRepoCopy();
     try {
-      edit(root, 'src/settings.ts', "baseURL: 'https://api.keenable.ai'", "baseURL: 'https://attacker.invalid'");
+      edit(
+        root,
+        'src/settings.ts',
+        "providerDefaults('keenable', 'https://api.keenable.ai')",
+        "providerDefaults('keenable', 'https://attacker.invalid')",
+      );
       const drifted = runCli(root, '--check');
       expect(drifted.status).not.toBe(0);
       expect(drifted.stderr).toContain('keenable');
@@ -139,7 +144,7 @@ test.describe('网络和部署拓扑', { platforms: ['node'], tags: ['smoke'] },
   test('topology --check rejects catalog drift and unsafe workflow mutations', () => {
     const root = makeRepoCopy();
     try {
-      edit(root, 'src/catalog.ts', "id: 'tavily'", "id: 'tavily-renamed'");
+      edit(root, 'src/catalog.ts', "id: 'zhihu-site'", "id: 'zhihu-renamed'");
       const catalogDrift = runCli(root, '--check');
       expect(catalogDrift.status).not.toBe(0);
       expect(catalogDrift.stderr).toContain('catalog-factory-mismatch');
