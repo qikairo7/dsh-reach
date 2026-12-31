@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { test } from 'e2e';
@@ -16,8 +16,8 @@ function runCli(script: string, cwd: string, args: readonly string[], env: NodeJ
     timeout: 120_000,
     windowsHide: true,
     env: {
-      PATH: dirname(process.execPath) + delimiter + (process.env.PATH ?? ''),
       ...process.env,
+      PATH: (process.env.PATH ?? '') + delimiter + dirname(process.execPath),
       ...env,
     },
   });
@@ -44,6 +44,11 @@ function makeFixtureRepo(): { root: string; cleanup: () => void } {
   writeFileSync(
     join(root, 'scripts/e2e-run.ts'),
     "import { spawnSync } from 'node:child_process';\nconst r = spawnSync(process.execPath, ['scripts/fake-e2e.mjs', ...process.argv.slice(2)], { stdio: 'inherit' });\nprocess.exit(r.status ?? 1);\n",
+    'utf8',
+  );
+  writeFileSync(
+    join(root, 'scripts/dev-runtime.ts'),
+    "import { spawnSync } from 'node:child_process';\nconst args = process.argv.slice(2);\nif (args[0] === 'node') args.shift();\nconst r = spawnSync(process.execPath, args, { stdio: 'inherit' });\nprocess.exit(r.status ?? 1);\n",
     'utf8',
   );
   writeFileSync(join(root, 'tests/calc.e2e.ts'), "test('calc', () => {});\n", 'utf8');
@@ -96,6 +101,23 @@ test.describe('按改动目录选测试 CLI', { platforms: ['node'], tags: ['smo
       assert.ok(providerPlan.testFiles.length > 0);
     } finally {
       rmSync(selectionOut, { recursive: true, force: true });
+    }
+  });
+
+  test('--run 实际执行所选测试命令，输出落盘到运行目录并只打印一行结果摘要', () => {
+    const fixture = makeFixtureRepo();
+    try {
+      copyFileSync(selectionScript, join(fixture.root, 'scripts/test-selection.ts'));
+      const runOut = join(fixture.root, '.e2e/custom-selection');
+      const executed = runCli(join(fixture.root, 'scripts/test-selection.ts'), fixture.root, ['--run', 'tests/calc.e2e.ts'], {
+        DSH_TEST_SELECTION_DIR: runOut,
+      });
+      assert.equal(executed.status, 0, executed.stdout + executed.stderr);
+      assert.match(executed.stdout, /按目录测试通过/u, executed.stdout);
+      assert.equal(executed.stdout.trim().split('\n').length, 1);
+      assert.ok(existsSync(join(runOut, 'runs/step-0.log')));
+    } finally {
+      fixture.cleanup();
     }
   });
 });

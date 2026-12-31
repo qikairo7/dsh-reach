@@ -149,16 +149,18 @@ function buildSelectionPlan(changedFiles: readonly string[], availableTests: rea
 }
 
 function buildCommands(plan: SelectionPlan): string[][] {
-  if (plan.fullGate) return [['scripts/e2e-run.ts']];
+  if (plan.fullGate) return [['scripts/e2e-run.ts', '--output', '.e2e/test-selection/e2e-run']];
   const commands: string[][] = plan.commands.map((command) => [...command]);
   if (plan.kind === 'desktop') {
     const desktop = intersectExisting(DESKTOP_TEST_FILES, new Set(globSync('tests/**/*.e2e.ts')));
-    if (desktop.length > 0) commands.push(['scripts/e2e-run.ts', '--target', 'desktop', '--fast', ...desktop]);
+    if (desktop.length > 0)
+      commands.push(['scripts/e2e-run.ts', '--target', 'desktop', '--fast', '--output', '.e2e/test-selection/e2e-desktop', ...desktop]);
     const logic = plan.testFiles.filter((file) => !desktop.includes(file));
-    if (logic.length > 0) commands.push(['scripts/e2e-run.ts', '--target', 'logic', '--fast', ...logic]);
+    if (logic.length > 0)
+      commands.push(['scripts/e2e-run.ts', '--target', 'logic', '--fast', '--output', '.e2e/test-selection/e2e-logic', ...logic]);
     return commands;
   }
-  const args = ['scripts/e2e-run.ts', '--target', plan.targets[0] ?? 'logic', '--fast'];
+  const args = ['scripts/e2e-run.ts', '--target', plan.targets[0] ?? 'logic', '--fast', '--output', '.e2e/test-selection/e2e-run'];
   if (plan.extraTags.length > 0) args.push('--tag', plan.extraTags.join(','));
   args.push(...plan.testFiles);
   commands.push(args);
@@ -202,7 +204,9 @@ function runPlan(): void {
   for (const [index, args] of commands.entries()) {
     const logPath = join(runDir, `step-${index}.log`);
     const commandArgs =
-      args[0] === 'scripts/e2e-run.ts' ? ['scripts/dev-runtime.ts', ...args] : ['scripts/dev-runtime.ts', 'pnpm', 'run', args[0] ?? ''];
+      args[0] === 'scripts/e2e-run.ts'
+        ? ['scripts/dev-runtime.ts', 'node', ...args]
+        : ['scripts/dev-runtime.ts', 'pnpm', 'run', args[0] ?? ''];
     const result = spawnSync(process.execPath, commandArgs, {
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
