@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { ROOT } from './root.ts';
-import { BUILD_TIMEOUT_MS, buildEnvironment, delay, removeQuietly, runLogged, type ResolvedPnpm } from './shared.ts';
+import { BUILD_TIMEOUT_MS, delay, packEnvironment, removeQuietly, runLogged, type ResolvedPnpm } from './shared.ts';
 
 const URL_LINE = /dsh web:\s*(https?:\/\/\S+)/u;
 const LOOPBACK_URL = /(https?:\/\/127\.0\.0\.1:\d+\S*)/u;
@@ -20,7 +20,7 @@ export async function buildAndPack(pnpm: ResolvedPnpm, logDir: string, packDir: 
   await mkdir(packDir, { recursive: true });
   const pack = await runLogged(pnpm.command, [...pnpm.prefix, 'pack', '--pack-destination', packDir], {
     cwd: ROOT,
-    env: buildEnvironment(),
+    env: packEnvironment(),
     logPath: join(logDir, 'pack.log'),
     timeoutMs: BUILD_TIMEOUT_MS,
   });

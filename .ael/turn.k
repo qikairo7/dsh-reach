@@ -13,6 +13,7 @@ impl.Bind(ref.invariant("turn_isolation")) {
     verified_by = [
         impl.file("scripts/tla/turn.tla.ts", purpose = "Models two sessions, two turns, distinct delayed reads and bounded reuse with runtime policies.")
         impl.file("scripts/check-turn.ts", purpose = "Explores the turn model and requires counterexamples for ownership, reuse, and cache isolation faults.")
+        impl.file("scripts/tla-runner.ts", purpose = "Checks model compilation, state bounds, completed exploration and counterexamples.")
         impl.file("tests/host-turn.e2e.ts", purpose = "Exercises turn boundaries, delayed reads, reuse restrictions and retries through host tools.")
         impl.file("tests/web-turn.e2e.ts", purpose = "Checks same-turn missing-page reuse through the real DSH tool path.")
         impl.file("tests/public-cache-boundary.e2e.ts", purpose = "Verifies direct reads of credential URLs bypass shared cache without displacing public content.")

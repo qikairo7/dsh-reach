@@ -115,9 +115,11 @@ ael.Component("repository_scripts") {
         ref.invariant("review_matches_revision")
         ref.invariant("portable_maintenance_evidence")
         ref.invariant("repository_stays_lean_and_comment_free")
+        ref.invariant("model_verification_is_complete")
         ref.invariant("local_verification_preserves_gates")
         ref.invariant("development_cache_matches_inputs")
         ref.invariant("e2e_optimization_preserves_evidence")
+
     ]
     uses = [ref.component("build_config"), ref.component("core_runtime"), ref.component("host_entry"), ref.component("settings_page")]
 }
@@ -168,7 +170,7 @@ ael.Decision("e2e_over_unit_mocks") {
 
 ael.Decision("independent_review_auto_merge") {
     title = "Independent review before auto-merge"
-    statement = "Automatic merging requires an eligible current revision, successful required checks and an accepted review. Sensitive changes require independent security review and full E2E."
+    statement = "Automatic merging requires an eligible current revision, successful required checks and an accepted review. The whole change must be green. Sensitive changes require independent security review, full E2E and explicit human approval for the current revision."
     rationale = "Review attention belongs on billing, credentials, network exfiltration, workflows, dependencies, and gate rules. Deterministic paths classify risk instead of diff size, and trusted main checks signed evidence for the reviewed revision."
     rejected_alternatives = {
         self_approval_bots: "GitHub rejects approving a pull request with the same token owner that opened it."

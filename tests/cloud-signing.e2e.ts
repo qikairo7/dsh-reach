@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -96,6 +96,7 @@ interface Fixture {
   baseSha: string;
   headSha: string;
   workflowSha: string;
+  redLineSha: string;
   privateKey: string;
   publicKey: string;
   publicKeyObject: KeyObject;
@@ -118,13 +119,7 @@ interface CallRecord {
   kind: 'gh' | 'dispatch';
   args?: string[];
   endpoint?: string;
-  input?: {
-    ref?: string;
-    inputs?: {
-      pr_number?: string;
-      review_receipt?: string;
-    };
-  };
+  input?: { ref?: string; inputs?: { pr_number?: string; review_receipt?: string } };
 }
 
 function gitEnvironment(root: string, config: string): NodeJS.ProcessEnv {
@@ -159,6 +154,7 @@ function cliEnvironment(fixture: Fixture, extra: NodeJS.ProcessEnv = {}): NodeJS
     GITHUB_RUN_ID: RUN_ID,
     GITHUB_RUN_ATTEMPT: '1',
     GITHUB_OUTPUT: fixture.outputPath,
+    RUNNER_TEMP: fixture.root,
     FAKE_GH_STATE: fixture.statePath,
     FAKE_GH_LOG: fixture.logPath,
     ...extra,
@@ -223,9 +219,15 @@ function createFixture(): Fixture {
   git(dir, ['commit', '-q', '-m', 'workflow change'], env);
   const workflowSha = git(dir, ['rev-parse', 'HEAD'], env);
   git(dir, ['checkout', '-q', 'main'], env);
+  git(dir, ['checkout', '-q', '-b', 'red-line'], env);
+  writeFileSync(join(dir, 'package.json'), '{"name":"fixture"}\n');
+  git(dir, ['add', 'package.json'], env);
+  git(dir, ['commit', '-q', '-m', 'red-line change'], env);
+  const redLineSha = git(dir, ['rev-parse', 'HEAD'], env);
+  git(dir, ['checkout', '-q', 'main'], env);
   git(root, ['init', '--bare', '-q', remote], env);
   git(dir, ['remote', 'add', 'origin', remote], env);
-  git(dir, ['push', '-q', 'origin', 'main', 'review', 'workflow'], env);
+  git(dir, ['push', '-q', 'origin', 'main', 'review', 'workflow', 'red-line'], env);
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   return {
     root,
@@ -238,6 +240,7 @@ function createFixture(): Fixture {
     baseSha,
     headSha,
     workflowSha,
+    redLineSha,
     privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
     publicKey: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
     publicKeyObject: publicKey,
@@ -288,52 +291,47 @@ function dispatchCalls(fixture: Fixture): CallRecord[] {
   return readCalls(fixture).filter((call) => call.kind === 'dispatch');
 }
 
-function expectedRevision(fixture: Fixture): ExpectedRevision {
+function expectNoRemoteWrites(fixture: Fixture): void {
+  const writes = readCalls(fixture).filter(
+    (call) =>
+      call.kind !== 'gh' ||
+      call.args?.some(
+        (arg, index) =>
+          /^(?:POST|PUT|PATCH|DELETE)$/iu.test(arg) ||
+          ((arg === '-X' || arg === '--method') && !/^GET$/iu.test(call.args?.[index + 1] ?? 'GET')),
+      ),
+  );
+  expect(writes).toEqual([]);
+}
+
+function expectedRevision(fixture: Fixture, headSha = fixture.headSha): ExpectedRevision {
   const env = gitEnvironment(fixture.root, fixture.config);
-  const mergeBase = signingGit(fixture.dir, env, ['merge-base', '--all', fixture.baseSha, fixture.headSha]).trim();
+  const mergeBase = signingGit(fixture.dir, env, ['merge-base', '--all', fixture.baseSha, headSha]).trim();
   const diffFlags = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames'];
-  const paths = signingGit(fixture.dir, env, [...diffFlags, '--name-only', '-z', mergeBase, fixture.headSha])
-    .split('\0')
-    .filter(Boolean)
-    .sort();
-  const diff = signingGit(fixture.dir, env, [
-    ...diffFlags,
-    '--no-color',
-    '--full-index',
-    '--binary',
-    '--diff-algorithm=myers',
-    '--src-prefix=a/',
-    '--dst-prefix=b/',
-    mergeBase,
-    fixture.headSha,
-  ]);
+  const rawPaths = signingGit(fixture.dir, env, [...diffFlags, '--name-only', '-z', mergeBase, headSha]);
+  const paths = rawPaths.split('\0').filter(Boolean).sort();
+  const formatFlags = ['--no-color', '--full-index', '--binary', '--diff-algorithm=myers', '--src-prefix=a/', '--dst-prefix=b/'];
+  const diff = signingGit(fixture.dir, env, [...diffFlags, ...formatFlags, mergeBase, headSha]);
+  const redLine = paths.includes('package.json');
   return {
-    policy: 1,
+    policy: 2,
     repo: REPOSITORY,
     pr: PR_NUMBER,
     base: fixture.baseSha,
     mergeBase,
-    head: fixture.headSha,
+    head: headSha,
     paths,
     digest: createHash('sha256').update(diff).digest('hex'),
-    roles: ['regression'],
-    e2e: 'logic',
+    roles: redLine ? ['regression', 'acceptance', 'security'] : ['regression'],
+    e2e: redLine ? 'full' : 'logic',
   };
 }
 
-function validVerdict(revision: ExpectedRevision, evidence: string[] = ['README.md:1 fixture']) {
+function validVerdict(revision: ExpectedRevision, evidence?: string[]) {
+  const items = evidence ?? revision.paths.map((path) => `${path}:1 fixture`);
   return {
     revision,
-    reports: [
-      {
-        role: 'regression',
-        status: 'PASS',
-        evidence,
-        missing: [],
-        findings: [],
-        unread: [],
-      },
-    ],
+    reports: revision.roles.map((role) => ({ role, status: 'PASS', evidence: items, missing: [], findings: [], unread: [] })),
     prior: null,
     timestamp: Date.now(),
   };
@@ -366,6 +364,17 @@ function signEnvironment(fixture: Fixture, decision: string, overrides: NodeJS.P
   };
 }
 
+function expectReceipt(fixture: Fixture, receipt: string | undefined, revision: ExpectedRevision) {
+  if (!receipt) throw new Error('missing review receipt');
+  const parts = receipt.split('.');
+  expect(parts).toHaveLength(2);
+  const [body, signature] = parts;
+  expect(verify(null, Buffer.from(body), fixture.publicKeyObject, Buffer.from(signature, 'base64url'))).toBe(true);
+  const decoded: unknown = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+  const { reports } = validVerdict(revision);
+  expect(decoded).toMatchObject({ revision, reports, prior: null });
+}
+
 test.describe('云端独立审查身份签发', { platforms: ['node'], tags: ['smoke', 'review'] }, () => {
   test('resolve 与 sign 在隔离仓库完成同仓 PR 正常签发和 dispatch', () => {
     const fixture = createFixture();
@@ -386,7 +395,6 @@ test.describe('云端独立审查身份签发', { platforms: ['node'], tags: ['s
         resolveCalls.some((call) => call.kind === 'gh' && call.args?.includes(`repos/${REPOSITORY}/pulls/${PR_NUMBER}`) === true),
       ).toBe(true);
       expect(dispatchCalls(fixture)).toEqual([]);
-
       const revision = expectedRevision(fixture);
       const decision = decisionOf(`${RUN_ID}.1`, validVerdict(revision));
       resetLog(fixture);
@@ -397,18 +405,8 @@ test.describe('云端独立审查身份签发', { platforms: ['node'], tags: ['s
       const payload = dispatches[0]?.input;
       expect(payload?.ref).toBe('main');
       expect(payload?.inputs?.pr_number).toBe(String(PR_NUMBER));
-      const receipt = payload?.inputs?.review_receipt;
-      if (typeof receipt !== 'string') throw new Error('missing review receipt');
-      const parts = receipt.split('.');
-      expect(parts).toHaveLength(2);
-      const [body, signature] = parts;
-      expect(verify(null, Buffer.from(body), fixture.publicKeyObject, Buffer.from(signature, 'base64url'))).toBe(true);
-      const decoded = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
-        revision: ExpectedRevision;
-        reports: unknown[];
-      };
-      expect(decoded.revision).toEqual(revision);
-      expect(decoded.reports).toHaveLength(1);
+      expectReceipt(fixture, payload?.inputs?.review_receipt, revision);
+      expect(existsSync(join(fixture.root, 'review.receipt'))).toBe(false);
       const log = readFileSync(fixture.logPath, 'utf8');
       expect(log).not.toContain('PRIVATE KEY');
       expect(log).not.toContain('offline-fixture-token');
@@ -424,50 +422,77 @@ test.describe('云端独立审查身份签发', { platforms: ['node'], tags: ['s
       writeState(fixture);
       const revision = expectedRevision(fixture);
       const decision = decisionOf(`${RUN_ID}.1`, validVerdict(revision));
-      const expiredAttempt = decisionOf(`${RUN_ID}.2`, validVerdict(revision));
-
-      resetLog(fixture);
-      const staleAttempt = runCli(fixture, 'sign', signEnvironment(fixture, expiredAttempt));
-      expect(staleAttempt.status).not.toBe(0);
-      expect(staleAttempt.stderr).toContain('STALE run');
-      expect(dispatchCalls(fixture)).toEqual([]);
-
+      const expectRejected = (payload: string, message: string, extra: NodeJS.ProcessEnv = {}) => {
+        resetLog(fixture);
+        const result = runCli(fixture, 'sign', signEnvironment(fixture, payload, extra));
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain(message);
+        expect(dispatchCalls(fixture)).toEqual([]);
+        expectNoRemoteWrites(fixture);
+      };
+      expectRejected(decisionOf(`${RUN_ID}.2`, validVerdict(revision)), 'STALE run');
       writeState(fixture, { baseSha: OTHER_SHA });
-      resetLog(fixture);
-      const staleBase = runCli(fixture, 'sign', signEnvironment(fixture, decision));
-      expect(staleBase.status).not.toBe(0);
-      expect(staleBase.stderr).toContain('STALE or ineligible PR');
-      expect(dispatchCalls(fixture)).toEqual([]);
-
+      expectRejected(decision, 'STALE or ineligible PR');
       writeState(fixture, { headSha: OTHER_SHA, headRef: 'review' });
-      resetLog(fixture);
-      const staleHead = runCli(fixture, 'sign', signEnvironment(fixture, decision));
-      expect(staleHead.status).not.toBe(0);
-      expect(staleHead.stderr).toContain('STALE or ineligible PR');
-      expect(dispatchCalls(fixture)).toEqual([]);
-
+      expectRejected(decision, 'STALE or ineligible PR');
       writeState(fixture);
-      const staleDecision = decisionOf(`${RUN_ID}.1`, validVerdict({ ...revision, base: OTHER_SHA, head: OTHER_SHA }));
-      resetLog(fixture);
-      const staleRevision = runCli(fixture, 'sign', signEnvironment(fixture, staleDecision));
-      expect(staleRevision.status).not.toBe(0);
-      expect(staleRevision.stderr).toContain('STALE run');
-      expect(dispatchCalls(fixture)).toEqual([]);
-
-      writeState(fixture);
-      const missingEvidence = decisionOf(`${RUN_ID}.1`, validVerdict(revision, []));
-      resetLog(fixture);
-      const incomplete = runCli(fixture, 'sign', signEnvironment(fixture, missingEvidence));
-      expect(incomplete.status).not.toBe(0);
-      expect(incomplete.stderr).toContain('INCOMPLETE or BLOCKED review');
-      expect(dispatchCalls(fixture)).toEqual([]);
-
+      expectRejected(decisionOf(`${RUN_ID}.1`, validVerdict({ ...revision, base: OTHER_SHA, head: OTHER_SHA })), 'STALE run');
+      expectRejected(decisionOf(`${RUN_ID}.1`, validVerdict(revision, [])), 'INCOMPLETE or BLOCKED review');
       writeState(fixture, { headSha: fixture.workflowSha, headRef: 'workflow' });
+      expectRejected(decision, 'Requires explicit review or update from main', { HEAD_SHA: fixture.workflowSha });
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
+
+  test('红线 resolve 与 sign 完成含 security 的审查签发回执但不 dispatch，拒绝旧策略和无效安全审查', () => {
+    const fixture = createFixture();
+    try {
+      const headSha = fixture.redLineSha;
+      const redEnv = { HEAD_SHA: headSha };
+      const prEndpoint = `repos/${REPOSITORY}/pulls/${PR_NUMBER}`;
+      writeState(fixture, { headSha, headRef: 'red-line' });
       resetLog(fixture);
-      const workflow = runCli(fixture, 'sign', signEnvironment(fixture, decision, { HEAD_SHA: fixture.workflowSha }));
-      expect(workflow.status).not.toBe(0);
-      expect(workflow.stderr).toContain('Requires explicit review or update from main');
-      expect(dispatchCalls(fixture)).toEqual([]);
+      writeFileSync(fixture.outputPath, '');
+      const resolved = runCli(fixture, 'resolve', redEnv);
+      expect(resolved.status, resolved.stderr).toBe(0);
+      expect(readFileSync(fixture.outputPath, 'utf8')).toBe(`pr=${PR_NUMBER}\nhead=${headSha}\n`);
+      expect(readCalls(fixture).some((call) => call.args?.includes(prEndpoint))).toBe(true);
+      expectNoRemoteWrites(fixture);
+      const revision = expectedRevision(fixture, headSha);
+      expect(revision).toMatchObject({ policy: 2, paths: ['package.json'], roles: ['regression', 'acceptance', 'security'], e2e: 'full' });
+      writeFileSync(fixture.outputPath, '');
+      resetLog(fixture);
+      const signed = runCli(fixture, 'sign', signEnvironment(fixture, decisionOf(`${RUN_ID}.1`, validVerdict(revision)), redEnv));
+      expect(signed.status, signed.stderr).toBe(0);
+      expect(readCalls(fixture).some((call) => call.args?.includes(prEndpoint))).toBe(true);
+      expectNoRemoteWrites(fixture);
+      const saved = join(fixture.root, 'review.receipt');
+      expect(readFileSync(fixture.outputPath, 'utf8')).toBe('manual_review=true\n');
+      const receipt = readFileSync(saved, 'utf8');
+      expectReceipt(fixture, receipt, revision);
+      expect(signed.stdout + signed.stderr).not.toContain(receipt);
+      rmSync(saved);
+      expect(signed.stdout.trim().split(/\r?\n/u)).toHaveLength(1);
+      expect(signed.stdout + signed.stderr).not.toContain('PRIVATE KEY');
+      expect(signed.stdout + signed.stderr).not.toContain('offline-fixture-token');
+      const verdict = validVerdict(revision);
+      const withoutSecurity = verdict.reports.filter((report) => report.role !== 'security');
+      const blockedSecurity = verdict.reports.map((report) => (report.role === 'security' ? { ...report, status: 'BLOCKED' } : report));
+      for (const [payload, message] of [
+        [decisionOf(`${RUN_ID}.1`, validVerdict({ ...revision, policy: 1 })), 'STALE'],
+        [decisionOf(`${RUN_ID}.1`, { ...verdict, reports: withoutSecurity }), 'INCOMPLETE or BLOCKED review'],
+        [decisionOf(`${RUN_ID}.1`, { ...verdict, reports: blockedSecurity }), 'INCOMPLETE or BLOCKED review'],
+      ]) {
+        writeFileSync(fixture.outputPath, '');
+        resetLog(fixture);
+        const rejected = runCli(fixture, 'sign', signEnvironment(fixture, payload, redEnv));
+        expect(rejected.status, rejected.stderr).not.toBe(0);
+        expect(rejected.stderr).toContain(message);
+        expect(readFileSync(fixture.outputPath, 'utf8')).toBe('');
+        expect(existsSync(saved)).toBe(false);
+        expectNoRemoteWrites(fixture);
+      }
     } finally {
       rmSync(fixture.root, { recursive: true, force: true });
     }

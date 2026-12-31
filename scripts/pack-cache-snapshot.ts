@@ -3,7 +3,7 @@ import { type Stats } from 'node:fs';
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { buildEnvironment, runLogged, type ResolvedPnpm, type RunLoggedResult } from './verify-live/shared.ts';
+import { packEnvironment, runLogged, type ResolvedPnpm, type RunLoggedResult } from './verify-live/shared.ts';
 
 export const PACK_CACHE_VERSION = 2;
 const sourceFolders = ['src', 'config', 'scripts'];
@@ -153,7 +153,7 @@ async function packList(options: SnapshotOptions): Promise<PackList> {
   const { pnpm, root, runner, logDir, timeoutMs, signal } = options;
   const result = await runner(pnpm.command, [...pnpm.prefix, 'pack', '--dry-run', '--json', '--ignore-scripts'], {
     cwd: root,
-    env: buildEnvironment(),
+    env: packEnvironment(),
     logPath: join(logDir, `pack-list-${process.pid}-${randomUUID().slice(0, 8)}.log`),
     timeoutMs,
     signal,
@@ -215,7 +215,7 @@ async function toolIdentity(options: SnapshotOptions) {
   const { pnpm, root, runner, logDir, timeoutMs, signal } = options;
   const result = await runner(pnpm.command, [...pnpm.prefix, '--version'], {
     cwd: root,
-    env: buildEnvironment(),
+    env: packEnvironment(),
     logPath: join(logDir, `pnpm-version-${process.pid}-${randomUUID().slice(0, 8)}.log`),
     timeoutMs,
     signal,

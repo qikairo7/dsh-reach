@@ -13,6 +13,7 @@ impl.Bind(ref.invariant("credential_cooldown")) {
     verified_by = [
         impl.file("scripts/tla/keyRotation.tla.ts", purpose = "Interleaves two requests and two credentials for up to five steps.")
         impl.file("scripts/check-tla.ts", purpose = "Checks the cooldown policy and requires traces for injected faults.")
+        impl.file("scripts/tla-runner.ts", purpose = "Checks model compilation, state bounds, completed exploration and counterexamples.")
         impl.file("tests/multikey-cooldown.e2e.ts", purpose = "Exercises rotation and per-key isolation through provider calls.")
     ]
     unverified = [
@@ -31,6 +32,7 @@ impl.Bind(ref.invariant("quota_observation_order")) {
     verified_by = [
         impl.file("scripts/tla/quota.tla.ts", purpose = "Checks out-of-order arrivals for two credentials in one pool.")
         impl.file("scripts/check-tla.ts", purpose = "Requires counterexamples for stale, negative, and inflated readings.")
+        impl.file("scripts/tla-runner.ts", purpose = "Checks model compilation, state bounds, completed exploration and counterexamples.")
         impl.file("tests/quota-concurrency.e2e.ts", purpose = "Completes requests in reverse order and reads the resulting cache.")
         impl.file("tests/quota-cache-order.e2e.ts", purpose = "Reorders quota probes and management requests across slots, expiry and invalidation.")
         impl.file("tests/audit-quota-settings.e2e.ts", purpose = "Checks pool sharing and isolation across buckets and periods.")
