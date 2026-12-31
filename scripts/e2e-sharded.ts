@@ -27,15 +27,29 @@ async function preflightSelection(
   }
 }
 
-async function mergeBatchReports(dirs: string[], target: string, junit: boolean, signal?: AbortSignal): Promise<number> {
+async function mergeBatchReports(dirs: string[], target: string, signal?: AbortSignal): Promise<number> {
   rmSync(target, { recursive: true, force: true });
   return runChild(
     process.execPath,
-    [e2eCli, 'merge-reports', ...dirs, '--output', relative(process.cwd(), resolve(target)), '--reporter', junit ? 'junit' : 'json'],
+    [e2eCli, 'merge-reports', ...dirs, '--output', relative(process.cwd(), resolve(target)), '--reporter', 'junit'],
     process.env,
     undefined,
     { signal },
   );
+}
+
+function shardCommitState(dirs: string[]): string {
+  return dirs
+    .map((dir) => {
+      const name = dir.split(/[\\/]/u).at(-1) ?? dir;
+      try {
+        const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8')) as { run?: { vcs?: { commit?: unknown } } };
+        return name + '=' + String(report.run?.vcs?.commit ?? 'unknown');
+      } catch {
+        return name + '=unreadable';
+      }
+    })
+    .join(' ');
 }
 
 export async function runSharded(
@@ -92,7 +106,12 @@ export async function runSharded(
     }
     return '';
   })();
-  const junitEnabled = reporterValue.split(',').includes('junit');
+  const requestedReporters = reporterValue
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const junitEnabled = requestedReporters.includes('junit');
+  const jsonRequested = requestedReporters.includes('json');
   const tarball = shardCount > 0 ? await packPluginOnce(signal) : undefined;
   console.log(
     `Running ${logicTests} logic tests (parallel) and ${desktopTests} desktop tests across ${shardCount} isolated hosts (${scheduled ? 'duration-balanced' : 'native'} scheduling)`,
@@ -162,7 +181,7 @@ export async function runSharded(
             );
             if (code !== 0 && batchExit === 0) batchExit = code;
           }
-          const merged = await mergeBatchReports(batchDirs, logicDir, junitEnabled, signal);
+          const merged = await mergeBatchReports(batchDirs, logicDir, signal);
           return batchExit !== 0 ? batchExit : merged;
         })(),
       );
@@ -186,7 +205,7 @@ export async function runSharded(
         '--output',
         `.e2e/shards/s${index + 1}`,
         '--reporter',
-        junitEnabled ? 'junit' : 'json',
+        'junit',
       ];
       tasks.push(
         runChild(
@@ -275,6 +294,7 @@ export async function runSharded(
       }
       if (mergeCode === 2 || !existsSync(join(mergedDir, 'report.json'))) {
         console.error(`e2e merge-reports failed with exit code ${mergeCode}`);
+        console.error('分片报告提交：' + shardCommitState(shardDirs));
         if (exitCode === 0) return mergeCode === 0 ? 1 : mergeCode;
         return exitCode;
       }
@@ -285,6 +305,7 @@ export async function runSharded(
     rmSync(runDir, { recursive: true, force: true });
     renameSync(targetMerged, runDir);
     printMergedSummary(runDir);
+    if (jsonRequested) process.stdout.write(`${readFileSync(join(runDir, 'report.json'), 'utf8')}\n`);
   } else if (exitCode === 0) {
     exitCode = 1;
   }

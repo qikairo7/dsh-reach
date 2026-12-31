@@ -156,6 +156,7 @@ jobs:
           PART: ${{ matrix.part }}
           PART_COUNT: ${{ strategy.job-total }}
           TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          GITHUB_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           if [ "$PART" -gt "$DESKTOP_PARTS" ] || [ "$PLAN" != full ]; then pnpm build; fi
@@ -239,6 +240,7 @@ jobs:
           case "$SCOPE" in full|logic|incremental) ;; *) exit 1 ;; esac
           echo "reason=$SCOPE" >> "$GITHUB_OUTPUT"
       - name: Download partition evidence from this attempt
+        if: ${{ always() && !cancelled() }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: part-${{ github.run_id }}-${{ github.run_attempt }}-*
@@ -264,7 +266,7 @@ jobs:
         run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network*.jsonl
       - name: Write E2E summary and coverage digest
         id: summary
-        if: ${{ !cancelled() }}
+        if: ${{ always() && !cancelled() }}
         shell: bash
         env:
           TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
@@ -277,6 +279,33 @@ jobs:
             printf '%s\n' "- 桌面环境准备：${{ steps.plan.outputs.reason }}"
             printf '%s\n' "- 提交 SHA：${TARGET_SHA}"
           } >> "$GITHUB_STEP_SUMMARY"
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const root = ".e2e/incoming";
+            const lines = ["## 分片失败详情", ""];
+            const names = fs.existsSync(root) ? fs.readdirSync(root).sort() : [];
+            if (names.length === 0) lines.push("- 未发现任何分片证据（准备或启动阶段失败）");
+            for (const name of names) {
+              const reportPath = path.join(root, name, "run", "report.json");
+              if (!fs.existsSync(reportPath)) {
+                lines.push("- " + name + "：未生成可读取的测试报告（准备或启动阶段失败）");
+                continue;
+              }
+              const run = JSON.parse(fs.readFileSync(reportPath, "utf8")).run;
+              const failed = (run.results || []).filter((row) => row.selected && row.status !== "passed" && row.status !== "skipped");
+              lines.push("- " + name + "：状态 " + run.status + "，选中 " + (run.summary?.selected ?? "?") + "，失败 " + (run.summary?.failed ?? "?") + "，未通过 " + failed.length);
+              for (const row of failed.slice(0, 10)) {
+                const title = (row.titlePath || []).join(" › ");
+                const msg = String(row.attempts?.at(-1)?.error?.message || row.error?.message || "").split("\n")[0].slice(0, 200);
+                lines.push("  - " + (row.file || "") + " › " + title + (msg ? "（" + msg + "）" : ""));
+              }
+            }
+            if (lines.length > 2) {
+              lines.push("", "提示：必须重跑全部分组（Re-run all jobs）。只重跑失败作业（Re-run failed jobs）缺少同一轮次的完整分组证据，门禁不会放行。");
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            }
+          '
           if [ -f .e2e/coverage/summary.json ]; then
             mkdir -p .e2e/summary
             cp .e2e/coverage/summary.json .e2e/summary/coverage-summary.json
