@@ -22,7 +22,7 @@ const greenZoneCli = join(root, 'scripts/green-zone.ts');
 const checkTlaCli = join(root, 'scripts/check-tla.ts');
 const modelsCli = join(root, 'scripts/check-models.ts');
 const expectedModels = 12;
-const expectedCounterexamples = 57;
+const expectedCounterexamples = 58;
 
 function copyModels(work: string) {
   for (const directory of ['src', 'scripts']) {

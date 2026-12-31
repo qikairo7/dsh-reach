@@ -46,6 +46,7 @@ test('独立审查命令绑定双侧路径、版本、角色和证据，拒绝�
       );
     const revision = JSON.parse(cli('request'));
     expect(revision).toMatchObject({
+      policy: 2,
       base,
       head,
       mergeBase: base,
@@ -71,6 +72,7 @@ test('独立审查命令绑定双侧路径、版本、角色和证据，拒绝�
     expectThrows(() => cli('verify', encode({}, generateKeyPairSync('ed25519').privateKey)), 'Untrusted reviewer');
     for (const change of [
       { timestamp: 0 },
+      { revision: { ...revision, policy: 1 } },
       { revision: { ...revision, pr: 43 } },
       { revision: { ...revision, digest: 'fake' } },
       { revision: { ...revision, paths: ['other.ts'] } },
