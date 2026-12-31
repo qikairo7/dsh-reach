@@ -47,7 +47,7 @@ export function createServiceRenderers({
 }: ServiceRendererInput) {
   const workspaceNarrow = () => {
     const workspace = document.querySelector('[data-service-workspace]');
-    return workspace !== null && workspace.clientWidth < 660;
+    return workspace !== null && workspace.clientWidth <= 640;
   };
 
   const focusChoice = (id: string) => {
@@ -178,16 +178,15 @@ export function createServiceRenderers({
             'div',
             { className: 'dshws-detail-title-row' },
             h('h3', { className: 'dshws-detail-title' }, brand),
-            view.status.key === 'backendKeylessExact' ? h('span', { className: 'dshws-detail-keyless' }, keylessLabel) : null,
+            view.status.key === 'backendKeylessExact'
+              ? h('span', { className: 'dshws-detail-keyless' }, keylessLabel)
+              : h(
+                  'span',
+                  { className: `dshws-status dshws-status-${view.status.tone}` },
+                  view.status.dot === null ? null : h(UI.StateDot, { state: view.status.dot, size: 8 }),
+                  shownStatus,
+                ),
           ),
-          view.status.key === 'backendKeylessExact'
-            ? null
-            : h(
-                'span',
-                { className: `dshws-status dshws-status-${view.status.tone}` },
-                view.status.dot === null ? null : h(UI.StateDot, { state: view.status.dot, size: 8 }),
-                shownStatus,
-              ),
         ),
       ),
       h('p', { className: 'dshws-service-description' }, t(backend.descKey)),

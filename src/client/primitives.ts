@@ -163,6 +163,7 @@ function createToggle(react: HostReact, kind: 'switch' | 'checkbox'): HostPrimit
     const part = instance.part('root', { disabled: props.disabled === true });
     const className = kind === 'switch' ? 'dshws-switch' : 'dshws-checkbox';
     const elementId = typeof props.id === 'string' ? props.id : `${instance.id}-${kind}`;
+    const describedBy = typeof props.describedBy === 'string' ? props.describedBy : undefined;
     return h(
       'div',
       { className: kind === 'switch' ? 'dshws-switch-row' : 'dshws-check-row' },
@@ -173,6 +174,7 @@ function createToggle(react: HostReact, kind: 'switch' | 'checkbox'): HostPrimit
           id: elementId,
           className: joined(className, props.className),
           ...(props.showLabel === false ? { 'aria-label': props.label } : {}),
+          ...(describedBy ? { 'aria-describedby': describedBy } : {}),
         },
         'button',
       ),
@@ -187,6 +189,15 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
   const h: H = react.createElement.bind(react) as H;
   const Switch = createToggle(react, 'switch');
   const Checkbox = createToggle(react, 'checkbox');
+  const fieldFeedback = (baseId: string, invalid: boolean, errorText: unknown, hint: unknown): RenderNode => {
+    const errorId = `${baseId}-error`;
+    const hintId = `${baseId}-hint`;
+    return invalid
+      ? h('p', { id: errorId, role: 'alert', className: 'dshws-field-error' }, errorText)
+      : hint
+        ? h('p', { id: hintId, className: 'dshws-field-note' }, hint)
+        : null;
+  };
   function ChoiceItem({
     instance,
     option,
@@ -276,19 +287,22 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
 
   const ValueField: HostPrimitive = (props: HostProps = {}) => {
     const onEdit = props.onEdit as ((text: string) => unknown) | undefined;
+    const text = String(props.text ?? '');
+    const disabled = props.disabled === true;
     const instance = useInstance(
       react,
       (uid, init) =>
         input({
           id: uid,
-          value: String(props.text ?? ''),
+          value: text,
           onValueChange: (value: string) => (init.onValueChange as (next: string) => void)(value),
         } as never) as unknown as PrimitiveInstance,
-      { value: String(props.text ?? ''), onValueChange: onEdit },
+      { value: text, onValueChange: onEdit },
     );
     const invalid = props.invalid === true;
-    const errorId = `${String(props.id ?? 'reach-input')}-error`;
-    const hintId = props.hint ? `${String(props.id ?? 'reach-input')}-hint` : undefined;
+    const id = String(props.id ?? 'reach-input');
+    const errorId = `${id}-error`;
+    const hintId = props.hint ? `${id}-hint` : undefined;
     return h(
       'div',
       { className: 'dshws-value-box' },
@@ -300,12 +314,12 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
           id: props.id,
           type: 'text',
           inputMode: props.numeric === true ? 'decimal' : undefined,
-          value: String(props.text ?? ''),
+          value: text,
           onChange: (event: { target?: { value?: unknown } }) => {
             const next = String(event.target?.value ?? '');
-            if (next !== String(props.text ?? '')) onEdit?.(next);
+            if (next !== text) onEdit?.(next);
           },
-          disabled: props.disabled === true,
+          disabled,
           'aria-invalid': invalid ? 'true' : undefined,
           'aria-describedby': [invalid ? errorId : undefined, hintId].filter(Boolean).join(' ') || undefined,
           className: 'dshws-input',
@@ -316,20 +330,19 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
         ? h(
             'div',
             { className: 'dshws-value-row' },
-            h('button', { type: 'button', className: 'dshws-undo', disabled: props.disabled, onClick: props.onReset }, props.resetLabel),
+            h('button', { type: 'button', className: 'dshws-undo', disabled, onClick: props.onReset }, props.resetLabel),
           )
         : null,
-      invalid
-        ? h('p', { id: errorId, role: 'alert', className: 'dshws-field-error' }, props.invalidLabel)
-        : props.hint
-          ? h('p', { id: hintId, className: 'dshws-field-note' }, props.hint)
-          : null,
+      fieldFeedback(id, invalid, props.invalidLabel, props.hint),
     );
   };
 
   const SecretField: HostPrimitive = (props: HostProps = {}) => {
     const id = `${String(props.id ?? 'reach-secret')}-input`;
     const onEdit = props.onEdit as ((text: string) => unknown) | undefined;
+    const invalid = props.invalid === true;
+    const errorId = `${id}-error`;
+    const hintId = `${id}-hint`;
     return h(
       'div',
       { className: 'dshws-secret-box' },
@@ -342,29 +355,45 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
         autoComplete: 'off',
         spellCheck: false,
         className: 'dshws-input',
+        'aria-invalid': invalid ? 'true' : undefined,
+        'aria-describedby': invalid ? errorId : props.hint ? hintId : undefined,
         onChange: (event: { target?: { value?: unknown } }) => onEdit?.(String(event.target?.value ?? '')),
       }),
-      props.hint ? h('p', { className: 'dshws-field-note' }, props.hint) : null,
+      fieldFeedback(id, invalid, props.hint, props.hint),
       props.stateLabel ? h('span', { className: 'dshws-sr-only' }, props.stateLabel) : null,
     );
   };
 
-  const Button: HostPrimitive = (props: HostProps = {}) =>
-    h(
+  const Button: HostPrimitive = (props: HostProps = {}) => {
+    const variant = typeof props.variant === 'string' ? props.variant : 'outline';
+    const sizeClass = props.size === 'sm' ? 'dshws-button-sm' : undefined;
+    return h(
       'button',
       {
         disabled: props.disabled === true,
         'aria-busy': props['aria-busy'],
         type: 'button',
-        className: joined('dshws-button', typeof props.variant === 'string' ? `dshws-button-${props.variant}` : undefined, props.className),
+        className: joined('dshws-button', `dshws-button-${variant}`, sizeClass, props.className),
         onClick: props.onClick,
       },
       props.children,
     );
+  };
 
   const SettingsForm: HostPrimitive = (props: HostProps = {}) => {
-    const state = (props.state ?? {}) as { writable?: boolean; dirty?: boolean; invalid?: boolean; saving?: boolean };
-    const labels = (props.labels ?? {}) as { readOnly?: string; save?: string; saving?: string; discard?: string };
+    const state = (props.state ?? {}) as {
+      writable?: boolean;
+      dirty?: boolean;
+      invalid?: boolean;
+      saving?: boolean;
+      failed?: string | null;
+    };
+    const labels = (props.labels ?? {}) as {
+      readOnly?: string;
+      save?: string;
+      saving?: string;
+      discard?: string;
+    };
     const busy = state.saving === true;
     return h(
       'div',
@@ -374,18 +403,25 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
       h(
         'div',
         { className: 'dshws-form-actions' },
-        state.dirty === true
-          ? h(Button, { variant: 'ghost', disabled: busy, onClick: props.onDiscard as () => void }, labels.discard ?? 'Discard')
-          : null,
+        state.failed
+          ? h('p', { className: 'dshws-save-failure', role: 'alert', 'data-save-failure': true }, state.failed)
+          : h('span', { className: 'dshws-form-spacer' }),
         h(
-          Button,
-          {
-            variant: 'primary',
-            disabled: busy || state.writable === false || state.dirty !== true || state.invalid === true,
-            'aria-busy': busy ? 'true' : undefined,
-            onClick: props.onSave as () => void,
-          },
-          busy ? labels.saving : labels.save,
+          'div',
+          { className: 'dshws-form-buttons' },
+          state.dirty === true
+            ? h(Button, { variant: 'ghost', disabled: busy, onClick: props.onDiscard as () => void }, labels.discard ?? 'Discard')
+            : null,
+          h(
+            Button,
+            {
+              variant: 'primary',
+              disabled: busy || state.writable === false || state.dirty !== true || state.invalid === true,
+              'aria-busy': busy ? 'true' : undefined,
+              onClick: props.onSave as () => void,
+            },
+            busy ? labels.saving : labels.save,
+          ),
         ),
       ),
     );
@@ -400,11 +436,13 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
     SettingsForm,
     SettingsSecretField: SecretField,
     SettingsValueField: ValueField,
-    StateDot: (props: HostProps = {}) =>
-      h('span', {
+    StateDot: (props: HostProps = {}) => {
+      return h('span', {
         'aria-hidden': 'true',
+        'data-state': typeof props.state === 'string' ? props.state : 'idle',
         className: joined('dshws-state-dot', typeof props.state === 'string' ? `dshws-state-dot-${props.state}` : undefined),
-      }),
+      });
+    },
     Switch,
   };
 }

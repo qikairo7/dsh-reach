@@ -130,6 +130,7 @@ export function createBackendRenderers({
                 id: `dsh-reach-${backend.id}-key-${index + 1}`,
                 label: slotLabel,
                 hint: edit.invalid ? t('oneKeyPerBox') : t('keyHint'),
+                invalid: edit.invalid,
                 text: edit.text,
                 disabled,
                 configured: slotConfigured && !edit.clear,
@@ -143,7 +144,7 @@ export function createBackendRenderers({
             h(
               UI.Button,
               {
-                variant: 'ghost',
+                variant: 'outline',
                 size: 'sm',
                 disabled,
                 onClick: () => {
@@ -167,7 +168,7 @@ export function createBackendRenderers({
                 h(
                   UI.Button,
                   {
-                    variant: 'ghost',
+                    variant: 'outline',
                     size: 'sm',
                     disabled: disabled || !stored || edit.draft || slotPending,
                     'aria-busy': slotPending,
@@ -202,7 +203,7 @@ export function createBackendRenderers({
           : h(
               UI.Button,
               {
-                variant: 'ghost',
+                variant: 'outline',
                 size: 'sm',
                 disabled,
                 onClick: () => setRequestedSlots((current) => ({ ...current, [backend.id]: slots + 1 })),
@@ -213,7 +214,7 @@ export function createBackendRenderers({
           ? h(
               UI.Button,
               {
-                variant: 'ghost',
+                variant: 'outline',
                 size: 'sm',
                 disabled,
                 onClick: () => {

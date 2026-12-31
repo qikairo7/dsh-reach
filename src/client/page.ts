@@ -129,7 +129,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           saving: t('saving'),
           discard: t('discard'),
         },
-        state: { ...shell, failed: false, saving },
+        state: { ...shell, failed: draft.failureKind === null ? null : saveFailureText(), saving },
         onSave: () => {
           void savePage();
         },
@@ -157,18 +157,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
               ),
           services(),
           advancedSettings(),
-          draft.failureKind === null
-            ? null
-            : h(
-                'p',
-                {
-                  key: 'save-failure',
-                  className: 'dshws-note dshws-note-error dshws-page-alert',
-                  role: 'alert',
-                  'data-save-failure': true,
-                },
-                saveFailureText(),
-              ),
         ].filter((node) => node !== null),
       }),
     );

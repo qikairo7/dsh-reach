@@ -113,6 +113,7 @@ export function createFieldRenderers({ h, UI, t, draft, disabled }: FieldRendere
         disabled,
         onChange: (next) => draft.edit(row.key, next),
       }),
+      undefined,
       stripPrefix,
     );
   };
