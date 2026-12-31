@@ -35,6 +35,19 @@ function openTunnel(
   const proxy = new URL(proxyOrigin);
   let settled = false;
   let secure: tls.TLSSocket | undefined;
+  const cleanup = () => {
+    clearTimeout(deadlineTimer);
+    signal?.removeEventListener('abort', onAbort);
+  };
+  const finish = (err: Error | null, socket?: tls.TLSSocket) => {
+    if (settled) {
+      socket?.destroy();
+      return;
+    }
+    settled = true;
+    cleanup();
+    callback(err, socket);
+  };
   const connectReq = http.request({
     host: proxy.hostname,
     port: Number(proxy.port || 80),
@@ -42,19 +55,9 @@ function openTunnel(
     path: `${servername}:443`,
     headers: { host: `${servername}:443` },
   });
-  const cleanup = () => {
-    clearTimeout(deadlineTimer);
-    signal?.removeEventListener('abort', onAbort);
-  };
-  const finish = (err: Error | null, socket?: tls.TLSSocket) => {
-    if (settled) {
-      if (err) socket?.destroy();
-      return;
-    }
-    settled = true;
-    cleanup();
-    callback(err, socket);
-  };
+  connectReq.on('error', (error) => {
+    finish(error instanceof Error ? error : new Error(String(error)));
+  });
   const onAbort = () => {
     const reason = signal?.reason instanceof Error ? signal.reason : new Error('X proxy tunnel aborted');
     connectReq.destroy(reason);
@@ -69,20 +72,15 @@ function openTunnel(
   }, TUNNEL_DEADLINE_MS);
   signal?.addEventListener('abort', onAbort, { once: true });
   if (signal?.aborted === true) {
-    connectReq.destroy();
     onAbort();
     return;
   }
   if (!PROXY_ALLOWED_HOSTS.has(servername)) {
-    connectReq.destroy();
     finish(new Error('X proxy tunnel refused unexpected target host'));
     return;
   }
-  connectReq.on('error', (error) => {
-    finish(error instanceof Error ? error : new Error(String(error)));
-  });
   connectReq.once('connect', (res, socket) => {
-    if (signal?.aborted === true) {
+    if (settled || signal?.aborted === true) {
       socket.destroy();
       return;
     }
@@ -93,6 +91,10 @@ function openTunnel(
     }
     secure = tls.connect({ socket, servername, ALPNProtocols: ['http/1.1'], rejectUnauthorized: true });
     secure.once('secureConnect', () => {
+      if (settled || signal?.aborted === true) {
+        secure?.destroy();
+        return;
+      }
       finish(null, secure);
     });
     secure.on('error', (error) => {

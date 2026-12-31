@@ -77,6 +77,7 @@ export function fetchPinned(url: string, options: PinnedFetchOptions = {}): Prom
     method,
     headers,
     agent,
+    ...(signal === undefined ? {} : { signal }),
     ...(addresses === undefined || addresses.length === 0 ? {} : { lookup: pinnedLookup(addresses) }),
   };
 
@@ -88,8 +89,8 @@ export function fetchPinned(url: string, options: PinnedFetchOptions = {}): Prom
     let incoming: IncomingMessage | undefined = undefined;
     const onAbort = () => {
       const reason = signal?.reason;
-      if (incoming === undefined) handle.destroy(reason);
-      else incoming.destroy(reason);
+      handle.destroy(reason);
+      if (incoming !== undefined) incoming.destroy(reason);
     };
     const handle = send(requestOptions, (message) => {
       incoming = message;
