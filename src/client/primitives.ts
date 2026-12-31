@@ -35,7 +35,7 @@ function toReactAttr(name: string, value: unknown): [string, unknown] {
   if (name === 'for') return ['htmlFor', value];
   if (name === 'tabindex') return ['tabIndex', value];
   if (name.startsWith('aria-') && typeof value === 'string' && (value === 'true' || value === 'false')) return [name, value === 'true'];
-  if (BOOLEAN_ATTRS.has(name)) return [name, value !== '' && value !== false];
+  if (BOOLEAN_ATTRS.has(name)) return [name, value !== false && value !== undefined && value !== null];
   return [name, value];
 }
 
@@ -96,7 +96,7 @@ function partBindings(react: HostReact, part: Part, extra: Dict, tag: string, ..
   }
   for (const [key, value] of Object.entries(extra)) {
     if (value === undefined) {
-      if (key.startsWith('aria-') || key === 'aria-controls') delete props[key];
+      if (key.startsWith('aria-')) delete props[key];
       continue;
     }
     if (key.startsWith('on') && typeof value === 'function' && typeof props[key] === 'function') {
@@ -312,7 +312,7 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
           value: text,
           disabled,
           'aria-invalid': invalid ? 'true' : undefined,
-          'aria-describedby': [invalid ? errorId : undefined, hintId].filter(Boolean).join(' ') || undefined,
+          'aria-describedby': invalid ? errorId : hintId,
           className: 'dshws-input',
         },
         'input',
@@ -440,6 +440,7 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
 
 export function formatCallAnnotation(annotation: CallAnnotation, zh: boolean): string {
   const parts: string[] = [];
+  const primary = annotation.providers.filter((name) => name !== 'provider' && name !== 'direct');
   if (annotation.searches !== undefined) {
     if (annotation.sources !== undefined && annotation.sources > 0) {
       parts.push(zh ? `${annotation.sources} 来源` : `${annotation.sources} sources`);
@@ -450,7 +451,6 @@ export function formatCallAnnotation(annotation: CallAnnotation, zh: boolean): s
       else if (annotation.outcome === 'failed') parts.push(zh ? '读取未成功' : 'Read failed');
     }
     if (annotation.cached) parts.push(zh ? '缓存' : 'Cached');
-    const primary = annotation.providers.filter((name) => name !== 'provider' && name !== 'direct');
     if (primary.length > 0 && (annotation.searches ?? 0) > 0) parts.push(primary[0] as string);
     return parts.slice(0, 3).join(' · ');
   }
@@ -461,7 +461,6 @@ export function formatCallAnnotation(annotation: CallAnnotation, zh: boolean): s
   if (annotation.cached) parts.push(zh ? '缓存' : 'Cached');
   if (annotation.sources !== undefined) parts.push(zh ? `${annotation.sources} 来源` : `${annotation.sources} sources`);
   if (annotation.statusCode !== undefined) parts.push(`HTTP ${annotation.statusCode}`);
-  const primary = annotation.providers.filter((name) => name !== 'provider' && name !== 'direct');
   if (primary.length > 0) parts.push(primary[0] as string);
   if (annotation.fallbacks > 0) parts.push(zh ? `回退 ${annotation.fallbacks}` : `${annotation.fallbacks} fallback`);
   return parts.slice(0, 3).join(' · ');

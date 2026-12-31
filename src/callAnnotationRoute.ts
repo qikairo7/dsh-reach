@@ -84,6 +84,9 @@ export function registerCallAnnotationRoute(ctx: Context, tracker: CallAnnotatio
                 payload = JSON.parse(raw) as unknown;
               } else {
                 payload = await request.json();
+                if (UTF8.encode(JSON.stringify(payload) ?? '').byteLength > MAX_ANNOTATION_BODY_BYTES) {
+                  return reply(413, { ok: false, code: 'PAYLOAD_TOO_LARGE' });
+                }
               }
               const record = (payload as { callId?: unknown } | null)?.callId;
               const callId = typeof record === 'string' ? record : undefined;

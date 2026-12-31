@@ -138,9 +138,27 @@ test.describe('插件管理接口准入控制（经插件入口挂载验证）',
     try {
       expect(
         (await operatorPeer.probe({ host: 'reach.local', origin: 'http://reach.local', 'sec-fetch-site': 'same-origin' })).status,
-      ).toBe(503);
+      ).toBe(403);
     } finally {
       await operatorPeer.close();
+    }
+    const abortedPeer = await startLegacyRouteHost(() => ({
+      peer: { principal: { kind: 'owner' }, signal: { aborted: true } },
+    }));
+    try {
+      expect((await abortedPeer.probe({ host: 'reach.local', origin: 'http://reach.local', 'sec-fetch-site': 'same-origin' })).status).toBe(
+        401,
+      );
+    } finally {
+      await abortedPeer.close();
+    }
+    const nullPeer = await startLegacyRouteHost(() => ({ peer: null }));
+    try {
+      expect((await nullPeer.probe({ host: 'reach.local', origin: 'http://reach.local', 'sec-fetch-site': 'same-origin' })).status).toBe(
+        503,
+      );
+    } finally {
+      await nullPeer.close();
     }
   });
 });

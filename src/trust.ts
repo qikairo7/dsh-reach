@@ -127,10 +127,12 @@ export function trustCheck(webCtx: Context): TrustCheck {
       } catch {
         return refused(503);
       }
-      const peer = admission?.peer as { principal?: { kind?: unknown }; signal?: { aborted?: boolean } } | undefined;
-      if (peer !== undefined && peer.signal?.aborted !== true && (peer.principal === undefined || peer.principal.kind === 'owner'))
-        return undefined;
-      return refused(admission?.rejection);
+      const peer = admission?.peer as { principal?: { kind?: unknown } | null; signal?: { aborted?: boolean } } | null | undefined;
+      if (peer === null || peer === undefined) return refused(admission?.rejection);
+      if (peer.signal?.aborted === true) return refused(admission?.rejection ?? 401);
+      const kind = peer.principal === undefined ? 'owner' : peer.principal?.kind;
+      if (kind !== 'owner') return refused(admission?.rejection ?? 403);
+      return undefined;
     }
     return sameOrigin(req) ? undefined : refused(403);
   };

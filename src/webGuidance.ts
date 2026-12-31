@@ -98,12 +98,12 @@ export function registerWebSkill(host: Context) {
   };
   if ('registerProvider' in skills && typeof skills.registerProvider === 'function') {
     let invalidate: () => void = () => {};
-    const tools = host.get('tools', false);
     skills.registerProvider((control: { invalidate(): void }) => {
       invalidate = control.invalidate;
       return {
         name: 'dsh-reach',
         async list(options: { scope?: unknown }) {
+          const tools = host.get('tools', false);
           const available = webToolAvailable(tools, 'web_search', options) || webToolAvailable(tools, 'web_fetch', options);
           return available ? [{ ...skill, rank: 250, locator: undefined, provider: 'dsh-reach' }] : [];
         },

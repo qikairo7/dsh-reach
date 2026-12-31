@@ -85,6 +85,10 @@ test.describe('工具调用注记（经插件入口挂载验证）', { platforms
         status: 413,
         body: { ok: false, code: 'PAYLOAD_TOO_LARGE' },
       });
+      expect(await host.post('/api/dsh-reach/call-annotation', { callId: 'x', padding: 'a'.repeat(20_000) })).toEqual({
+        status: 413,
+        body: { ok: false, code: 'PAYLOAD_TOO_LARGE' },
+      });
       expect(
         await host.post('/api/dsh-reach/call-annotation', { callId: 'absent' }, { textBody: JSON.stringify({ callId: 'absent' }) }),
       ).toEqual({ status: 200, body: { ok: true, annotation: null } });

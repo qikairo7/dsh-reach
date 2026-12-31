@@ -167,5 +167,20 @@ dshTest.describe('工具调用注记组件', () => {
     expect(texts.some((text) => text.includes('HTTP 200'))).toBe(true);
     expect(texts.some((text) => text.includes('已拦截') || text.includes('Blocked'))).toBe(true);
     expect(texts.every((text) => !/typescriptlang\.org/u.test(text))).toBe(true);
+    const styles = await browser.evaluate<Array<{ fontSize: string; lineHeight: string; marginInlineStart: string }>>(() => {
+      const page = globalThis as unknown as {
+        document: { querySelectorAll(selector: string): ArrayLike<unknown> };
+        getComputedStyle(node: unknown): { fontSize: string; lineHeight: string; marginInlineStart: string };
+      };
+      return Array.from(page.document.querySelectorAll('[data-reach-annotation]')).map((node) => {
+        const style = page.getComputedStyle(node);
+        return { fontSize: style.fontSize, lineHeight: style.lineHeight, marginInlineStart: style.marginInlineStart };
+      });
+    });
+    expect(styles).toEqual([
+      { fontSize: '12px', lineHeight: '18px', marginInlineStart: '8px' },
+      { fontSize: '12px', lineHeight: '18px', marginInlineStart: '8px' },
+      { fontSize: '12px', lineHeight: '18px', marginInlineStart: '8px' },
+    ]);
   });
 });
