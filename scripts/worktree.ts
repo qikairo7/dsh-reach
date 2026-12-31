@@ -70,6 +70,15 @@ if (mode === 'cleanup') {
       windowsHide: true,
       env: environment,
     });
+  if (mode === 'setup' && !process.env.CI) {
+    execFileSync(process.execPath, [join(root, 'scripts', 'pre-commit.ts'), '--install'], {
+      cwd: root,
+      stdio: 'pipe',
+      timeout: 30000,
+      windowsHide: true,
+      env: environment,
+    });
+  }
   for (const tool of ['tsc', 'tla', 'e2e', 'oxlint']) {
     if (!existsSync(join(root, 'node_modules', '.bin', tool))) throw new Error('Missing ' + tool + ' in this worktree.');
   }

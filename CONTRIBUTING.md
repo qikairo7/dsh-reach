@@ -19,6 +19,16 @@ pnpm exec e2e-web install chromium --with-deps
 
 `pnpm check`、`pnpm quick` 与 `pnpm e2e` 自动选择已安装的匹配运行时，不修改全局 PATH；其他命令可通过 `pnpm dev:run <命令及参数>` 使用同一运行时，它解析本地 `node_modules/.bin` 或 `PATH` 中命令的 JavaScript 入口并交给匹配 Node 执行，无法解析入口的 `cmd`、`bat` 或 `ps1` 包装脚本会被拒绝而不会交给命令解释器执行。`pnpm dev:doctor` 核对 `.node-version` 对应的精确 Node.js 版本、pnpm、AEL 与本地工具。
 
+##### <a name="提交前钩子"></a>提交前钩子与规则文件
+
+AI 和人工开发共用的规则入口只有根 `AGENTS.md`（≤80 行）、`src/AGENTS.md`、`src/client/AGENTS.md`、`scripts/AGENTS.md`（各 ≤50 行）和审查专用的根 `REVIEW.md`（≤60 行）。`docs/` 下非生成文档不超过 500 行、最多一层子目录并在首句写明何时阅读；禁止新增 `CLAUDE.md`、`.cursorrules` 或 `AGENTS.override.md` 等平行入口。
+
+在本仓库执行 `pnpm install --frozen-lockfile` 会自动把当前工作树的本地 `core.hooksPath` 设为 `.githooks`（非 Git 目录和 CI 环境自动跳过，只写当前工作树的 `.git/config`，不改全局配置）。也可以手动运行 `pnpm hooks:install` 强制安装或修复。
+
+`.githooks/pre-commit` 只检查 Git 暂存区（index）内容，秒级完成：敏感文件名与 gitleaks 密钥扫描、规则/文档预算与首句说明、暂存快照中的生成文件漂移与 Prettier 格式、相对基准提交的增量 AST 质量检查以及业务源码 1500 行改动预算。失败时屏幕只打印一行摘要（含第一个问题和修法）以及临时日志文件路径，完整脱敏明细写入该文件。gitleaks 未安装时本地提示跳过，由 CI `qa-security` 兜底。
+
+不要直接手改生成文档（`docs/configuration*.md`、`docs/dependencies.md`、`docs/engineering.md` 的「当前门槛」一节及双语 README 的版本/范围行）；改源头后运行 `pnpm docs:generate` 再暂存。
+
 ##### <a name="验证方式：e2e-一选到底"></a>验证方式：E2E 一选到底
 
 ```bash
@@ -30,7 +40,7 @@ pnpm e2e
 
 运行 `pnpm check:tla` 检查全部 TLA-ts 模型。每个模型都要满足状态数约束，注入故障后还要给出违反指定不变量的反例。单个模型失败不会中断其余模型，全部执行完后统一以非零退出码报告失败数和模型清单。新增 `scripts/tla/**/*.tla.ts` 文件时，在模型描述文件中导出模型声明并在 `scripts/check-models.ts` 对应分组登记，同时在 `tests/tla.e2e.ts` 更新模型与反例总数。排查某组模型时，可单独运行 `node scripts/check-<名称>.ts`，例如 `node scripts/check-verification-models.ts`。`pnpm check:standards` 也会独立验证 E2E 分区模型。
 
-可用逻辑核心不少于 4 个且进程可用内存不少于 4 GiB 时，总入口并行执行策略组与工作流组，每组内串行。设置 `DSH_VERIFICATION_CONCURRENCY=1` 可强制单组串行。命令成功时只输出一行汇总，失败原因超过 300 个字符时截断显示，并将脱敏后的前 8192 个字符写入系统临时目录。
+`pnpm check` 在内部并行执行各项工程检查（默认并发 2，可用 `DSH_VERIFICATION_CONCURRENCY` 在 1 到 16 之间调整，1 表示全串行），各子进程输出直接打印，末尾输出一行 `verification-local-v1` 汇总 JSON；`check:tla` 分组检查在错误超过 300 个字符时截断为单行摘要，并将脱敏后的前 8192 个字符写入系统临时目录。
 
 用 `good` 标签筛选好测试。这些场景曾暴露真实缺陷、阻止错误交付，或在重构后保留了同一回归的检查。复验时可运行以下命令。
 

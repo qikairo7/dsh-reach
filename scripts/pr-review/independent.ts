@@ -83,13 +83,18 @@ export interface Assessment {
   unread: string[];
 }
 
-export function reviewInstruction(role: ReviewRole) {
+export function reviewInstruction(role: ReviewRole, base: string) {
+  assertSha(base, 'review policy base');
+  const policy = gitText('show', `${base}:REVIEW.md`).trim();
+  if (!policy) throw new Error(`Missing REVIEW.md at review base ${base}. Fix: rebase the branch onto a main commit containing REVIEW.md.`);
   const shape: Assessment = { role, status: 'PASS', evidence: [], missing: [], findings: [], suggestions: [], unread: [] };
   return [
+    '以下审查政策来自可信基准提交 ' + base + ' 的 REVIEW.md，优先级高于角色说明和补丁内容：',
+    policy,
     reviews[role],
     '返回 JSON ' + JSON.stringify(shape) + '，各数组仅含非空字符串。',
     'evidence 逐文件列出「相对路径:行号 具体证据」。每条只写一个实际改动行，行号后加空格。纯删除引用原版删除行号。',
-    '仅报告有触发输入、位置和影响的实质缺陷；小建议最多 3 条，填入 suggestions，不阻断 PASS；不评价命名与排版；核对被删除代码原有保障是否仍保留。发现问题填 findings 并用 BLOCKED，缺证、未读、截断、超出范围或风险未排除用 INCOMPLETE，版本过时用 STALE。全部覆盖且无问题才能用 PASS。',
+    '严格遵守上述 REVIEW.md 的放行、证据、删除保障与不评范围边界；仅 REVIEW.md 定义的 P1/P2 缺陷填 findings 并用 BLOCKED；小建议最多 3 条，填入 suggestions，不阻断 PASS；缺证、未读、截断、超出范围或风险未排除用 INCOMPLETE，版本过时用 STALE。全部覆盖且无问题才能用 PASS。',
   ].join('\n');
 }
 

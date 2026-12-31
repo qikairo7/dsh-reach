@@ -32,7 +32,8 @@ function scannerRepo(cwd: string, script: string) {
   mkdirSync(join(cwd, 'scripts'));
   copyFileSync(join(root, script), join(cwd, script));
   if (script === 'scripts/check-standards.ts') {
-    for (const file of ['scripts/green-zone.ts', 'scripts/source-boundary.ts']) copyFileSync(join(root, file), join(cwd, file));
+    for (const file of ['scripts/green-zone.ts', 'scripts/source-boundary.ts', 'scripts/rule-docs.ts'])
+      copyFileSync(join(root, file), join(cwd, file));
   }
   symlinkSync(join(root, 'node_modules'), join(cwd, 'node_modules'), 'junction');
   put(cwd, 'package.json', '{"type":"module"}');
@@ -240,7 +241,7 @@ test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', '
       put(cwd, 'ignored-data/note.txt', 'local data');
       put(cwd, 'notes.txt', 'local data');
       put(cwd, 'tests/entry.e2e.ts', 'export {};');
-      put(cwd, 'docs/reference/settings.en.md', '# Settings\n');
+      put(cwd, 'docs/reference/settings.en.md', '# Settings\n\nRead this page when looking up settings in English.\n');
       git(cwd, 'add', '.gitignore', 'e2e.config.ts', 'package.json', '.github/workflows/check.yml', script, 'tests/entry.e2e.ts', 'docs');
       expect(cli(cwd, script, 0)).toContain('check-standards: passed');
       put(cwd, 'unlisted/file.ts', 'export {};');
@@ -259,41 +260,66 @@ test.describe('仓库检查命令', { platforms: ['node'], tags: ['standards', '
     });
   });
 
-  test('开发指令不能藏在子目录或未暂存文件中，历史评测材料和普通文档不受影响', () => {
+  test('规则入口只准白名单 AGENTS.md 与 REVIEW.md，忽略目录中的本地规则不误报，平行入口和超规文档带修法拒绝', () => {
     workspace((cwd) => {
       const script = 'scripts/check-standards.ts';
       scannerRepo(cwd, script);
       put(cwd, '.github/workflows/check.yml', 'name: check\n');
       put(cwd, 'tests/entry.e2e.ts', 'export {};');
+      put(cwd, 'AGENTS.md', '# 根规则\n\n什么时候读本文：在本仓库修改文件前阅读本文。\n');
+      put(cwd, 'REVIEW.md', '# 审查规则\n\n什么时候读本文：审查 PR 时阅读本文。\n');
+      put(cwd, 'src/AGENTS.md', '# 服务端规则\n\n什么时候读本文：修改服务端代码时阅读本文。\n');
+      put(cwd, 'src/client/AGENTS.md', '# 客户端规则\n\n什么时候读本文：修改客户端代码时阅读本文。\n');
+      put(cwd, 'scripts/AGENTS.md', '# 脚本规则\n\n什么时候读本文：修改脚本时阅读本文。\n');
+      put(cwd, 'docs/engineering/topic.md', '# 主题\n\n什么时候读本文：配置该主题时阅读本文。\n');
+      put(cwd, 'docs/good.md', '# 文档\n\n什么时候读本文：排查问题时阅读本文。\n');
       put(cwd, 'tests/agent-eval/agents/codex-baseline.md', '# AGENTS.md');
       put(cwd, 'tests/agent-eval/skills/ego-browser.json', '{}');
-      put(cwd, 'docs/skills.md', '# Skills');
-      put(cwd, '.gitignore', 'node_modules\ntmp/\n.codex/\n.agents/\n');
-      put(cwd, '.git/info/exclude', 'AGENTS.md\nAGENTS.override.md\n');
+      put(cwd, 'docs/skills.md', '# Skills\n\nRead this page when looking up skills.\n');
+      put(cwd, '.gitignore', 'node_modules\ntmp/\n.codex/\n.agents/\n.local-skills/\n');
+      put(cwd, '.git/info/exclude', 'AGENTS.override.md\n');
       put(cwd, 'tmp/clone/AGENTS.md', 'historical copy');
-      put(cwd, 'tmp/clone/.agents/skills/action/SKILL.md', 'historical copy');
+      put(cwd, '.agents/skills/local/SKILL.md', 'personal local skill ignored by git');
+      put(cwd, '.local-skills/demo/SKILL.md', 'personal ignored skill');
       put(cwd, '.codex/config.toml', 'version = 1');
       git(cwd, 'config', '--local', 'core.excludesFile', '.gitignore');
-      git(cwd, 'add', '.');
+      git(cwd, 'add', '-A');
       expect(cli(cwd, script, 0)).toContain('passed');
-      const tracked = ['src/AGENTS.md', 'docs/Agents.OVERRIDE.md', 'tests/tool/SKILL.md', 'scripts/.codex/rules/local.rules'];
-      for (const path of tracked) put(cwd, path, 'fixture');
-      git(cwd, 'add', '--force', ...tracked);
-      const pending = [
-        'AGENTS.md',
+      const badPaths = [
+        'docs/Agents.OVERRIDE.md',
+        'tests/tool/SKILL.md',
+        'scripts/.codex/rules/local.rules',
         'AGENTS.override.md',
         'src/nested/AGENTS.override.md',
         'src/.codex/rules/source.rules',
-        'docs/.agents/skills/topic/SKILL.md',
-        '.agents/skills/demo/SKILL.md',
         '.codex/rules/local.rules',
         'src/.cursor/rules/demo.mdc',
         '.github/copilot-instructions.md',
+        'CLAUDE.md',
+        '.cursorrules',
       ];
-      for (const path of pending) put(cwd, path, 'fixture');
+      for (const path of badPaths) put(cwd, path, 'fixture');
+      git(cwd, 'add', '-f', '--', ...badPaths);
+      put(cwd, 'src/nested/AGENTS.md', '# 深层规则\n\n什么时候读本文：测试。\n');
+      put(cwd, 'docs/oversize.md', '# 超长\n\n什么时候读本文：测试。\n' + '内容行\n'.repeat(501));
+      put(cwd, 'docs/no-intro.md', '# 无说明\n\n正文没有阅读时机。\n');
+      put(cwd, 'docs/a/b/c.md', '# 深嵌套\n\n什么时候读本文：测试。\n');
+      put(cwd, 'AGENTS.md', '# 根规则\n\n什么时候读本文：测试。\n' + '规则\n'.repeat(81));
+      put(cwd, 'REVIEW.md', '# 审查\n\n什么时候读本文：测试。\n' + '规则\n'.repeat(61));
       const errors = cli(cwd, script, 1);
-      for (const path of [...tracked, ...pending]) expect(errors.split(/\r?\n/u)).toContain(path + ' 未纳入仓库开发指令评测');
+      for (const path of [...badPaths, 'src/nested/AGENTS.md']) {
+        expect(errors).toContain(path);
+      }
+      expect(errors).toContain('平行或废弃的 AI 规则入口');
+      expect(errors).toContain('docs/oversize.md');
+      expect(errors).toContain('docs/no-intro.md');
+      expect(errors).toContain('docs/a/b/c.md');
+      expect(errors).toContain('超过 80 行上限');
+      expect(errors).toContain('超过 60 行上限');
+      expect(errors).toContain('修法：');
       expect(errors).not.toContain('tmp/clone/');
+      expect(errors).not.toContain('.agents/skills/local/SKILL.md');
+      expect(errors).not.toContain('.local-skills/');
     });
   });
 
@@ -407,6 +433,9 @@ test.describe('PR 自动合并命令', { platforms: ['node'], tags: ['standards'
       'scripts/green-zone.ts',
       'scripts/verify-dshq.ts',
       'AGENTS.md',
+      'src/AGENTS.md',
+      'REVIEW.md',
+      '.githooks/pre-commit',
     ];
     workspace((cwd) => {
       for (const file of redSamples) {
@@ -420,6 +449,7 @@ test.describe('PR 自动合并命令', { platforms: ['node'], tags: ['standards'
       const rules = [
         'AGENTS.md',
         'src/AGENTS.md',
+        'REVIEW.md',
         './AGENTS.override.md',
         'tests\\AGENTS.override.md',
         '.agents/skills/demo/SKILL.md',

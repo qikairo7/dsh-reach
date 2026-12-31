@@ -2,7 +2,7 @@
 
 [English](./configuration.en.md) · [配置指南](https://github.com/qikairo7/dsh-reach/wiki/Configuration) · [返回首页](../README.md)
 
-按设置页名称或键名查找。在 DSH profile 中使用表中的扁平键名。`""` 表示空字符串，`[]` 表示空列表。
+按设置页名称、配置键或取值范围查配置时阅读本文。在 DSH profile 中使用表中的扁平键名。`""` 表示空字符串，`[]` 表示空列表。
 
 凭据字段只填引用名。请在设置页保存密钥。
 
