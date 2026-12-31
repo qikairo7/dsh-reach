@@ -214,5 +214,14 @@
     "mechanism": "测试桩改用 new URL(url).hostname 严格相等匹配域名，并由 CodeQL PR 代码扫描与全量 E2E 双重守卫",
     "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
     "testTitle": "云端抓取缓存按实际使用的 Key 分段，Key A 冷却切到 Key B 后不返回 Key A 缓存正文"
+  },
+  {
+    "id": "miss-2026-test-ttl-race",
+    "source": "正式全量 pnpm e2e 高负载并发运行中的缓存测试失败（单进程低负载复跑通过）",
+    "miss": "测试辅助默认 searchCacheTtlMs=1 毫秒，断言第二次查询命中缓存依赖于两次异步请求间隔小于 1ms，低负载侥幸转绿而全量并发高负载时超过 1ms 偶发失败",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "良性缓存命中用例显式配置 searchCacheTtlMs=60000 消除时间竞态，并将断言收紧为第二次零出站请求",
+    "verifierFile": "tests/search-invariant-properties.e2e.ts",
+    "testTitle": "带普通百分号文本与编码敏感赋值的混合查询不会把补抓正文写入公开缓存，自然语言冒号不误伤"
   }
 ]

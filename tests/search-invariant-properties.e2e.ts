@@ -174,7 +174,7 @@ test.describe('搜索与缓存不变量属性', { platforms: ['node'] }, () => {
         throw new Error('Unexpected URL: ' + url);
       },
       async (urls) => {
-        const { autoSearch, auto } = registerKeenable({ fetchViaHostProxy: true });
+        const { autoSearch, auto } = registerKeenable({ fetchViaHostProxy: true, searchCacheTtlMs: 60_000 });
         await autoSearch.search({ query: '50% discount token%3Dsupersecretvalue', maxResults: 1 });
         const afterSensitiveCount = urls.length;
         await auto.fetch({ url: ARTICLE_URL });
@@ -186,8 +186,9 @@ test.describe('搜索与缓存不变量属性', { platforms: ['node'] }, () => {
           urls.length = 0;
           await autoSearch.search({ query: benign, maxResults: 1 });
           const afterFirst = urls.length;
+          assert.ok(afterFirst > 0, 'first benign query must issue outbound requests');
           await autoSearch.search({ query: benign, maxResults: 1 });
-          assert.ok(urls.length - afterFirst < afterFirst, `benign query should be cacheable: ${benign}`);
+          assert.equal(urls.length, afterFirst, `benign query should hit cache on repeat: ${benign}`);
         }
       },
     );
