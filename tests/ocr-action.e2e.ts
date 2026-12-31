@@ -88,6 +88,7 @@ function createFixture(
   mkdirSync(join(repo, '.ael'));
   mkdirSync(join(repo, 'tests'));
   mkdirSync(join(repo, 'docs'));
+  writeFileSync(join(repo, 'docs/brackets[1].md'), 'bracket name\n');
   writeFileSync(join(repo, 'docs/obsolete.md'), 'obsolete note\n');
   writeFileSync(join(repo, '.ael/ael.pins'), 'initial pins\n');
   writeFileSync(join(repo, 'tests/sample.e2e.ts'), "test('baseline', () => {});\n");
@@ -365,6 +366,12 @@ test.describe('官方 OCR 报告校验', { platforms: ['node'], tags: ['smoke', 
       const commentResult = runReport(mixed, withComment);
       expect(commentResult.status, commentResult.stderr).toBe(0);
       expect(JSON.parse(commentResult.stdout)).toMatchObject({ comments: 1 });
+      const brackets = createFixture(join(root, 'brackets'), {
+        modified: ['docs/brackets[1].md'],
+        deleted: ['docs/obsolete.md'],
+      });
+      const literalResult = runReport(brackets, ocrReportFor(brackets.base, brackets.head, ['docs/brackets[1].md'], ['docs/obsolete.md']));
+      expect(literalResult.status, literalResult.stderr).toBe(0);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -469,6 +476,14 @@ test.describe('官方 OCR 报告校验', { platforms: ['node'], tags: ['smoke', 
       const pureLie = runReport(deletionOnly, skippedReport);
       expect(pureLie.status, '纯删除谎称 complete 终态').toBe(1);
       expect(pureLie.stderr, '纯删除谎称 complete 终态').toContain('Incomplete OCR coverage');
+      const literalForge = createFixture(join(root, 'literal-forge'), {
+        modified: ['docs/brackets[1].md'],
+        deleted: ['docs/obsolete.md'],
+      });
+      const forgedReport = ocrReportFor(literalForge.base, literalForge.head, [], ['docs/obsolete.md', 'docs/brackets[1].md']);
+      const forgeResult = runReport(literalForge, forgedReport);
+      expect(forgeResult.status, '方括号通配样式文件伪装成纯删除').toBe(1);
+      expect(forgeResult.stderr).toContain('Incomplete OCR coverage');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
