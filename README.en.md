@@ -109,12 +109,8 @@ The settings-page test buttons send real requests and may consume account quota 
 
 ## License and notices
 
-The plugin uses a local adaptation of Crawl4AI’s link density calculation to filter site menus outside articles. This feature needs no API key. See the [third-party notices](./.github/THIRD_PARTY_NOTICES.md) for the changes and full license.
+Code and documentation owned by qikairo7 are licensed under the [MIT License](./LICENSE) (Copyright (c) 2026 qikairo7), with MIT also granted retroactively to qikairo7-owned portions in all historical versions (including those published under MITNC-1.0). Ported code and dependencies keep their own licenses, and local link-density filtering is adapted from Crawl4AI (Apache-2.0). See [third-party notices](./.github/THIRD_PARTY_NOTICES.md) for full license texts and modification notes.
 
 This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).
-
-All code and documentation owned by qikairo7 in this project are licensed under the standard [MIT License](./LICENSE) (an OSI-approved open-source license). Copyright (c) 2026 qikairo7. The copyright holder also grants a retroactive license: all versions of this repository (including commits and releases previously published under `MITNC-1.0`) are likewise licensed under the standard MIT License with respect to all portions owned by qikairo7, without the additional terms of `MITNC-1.0`. Versions released under MIT prior to this change, including `v0.6.0` and earlier, remain under MIT. Third-party and ported code keeps its own license. See [third-party notices](./.github/THIRD_PARTY_NOTICES.md).
-
-The repository's [robots.txt](./robots.txt) can be deployed on self-hosted sites or documentation as a crawler preference signal. `robots.txt` does not govern GitHub-hosted repository pages and does not replace the license. See [LICENSE](./LICENSE) for the full license text.
 
 DSH-Reach is an independent community project and is not affiliated with, endorsed by, or sponsored by DeepSeek. `DeepSeek`, `DeepSeek Harness`, and `DSH` are trademarks of DeepSeek. Provider names and marks belong to their respective owners.

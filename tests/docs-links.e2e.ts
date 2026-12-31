@@ -100,6 +100,14 @@ test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs
       expect(notices).toContain(text);
   });
 
+  test('根目录 robots.txt 已移除且 README 不再引用它', { tags: ['smoke'] }, () => {
+    expect(existsSync(resolve(root, 'robots.txt')), '根目录不应再保留 robots.txt').toBe(false);
+    for (const file of ['README.md', 'README.en.md']) {
+      const markdown = readFileSync(resolve(root, file), 'utf8');
+      expect(markdown, `${file} 不应再链接或引用已删除的 robots.txt`).not.toMatch(/(?:\.{1,2}\/|\/)robots\.txt\b/u);
+    }
+  });
+
   test('发布包的运行时与宿主依赖声明和清单一致', { tags: ['smoke'] }, () => {
     const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
     const notices = readFileSync(resolve(root, '.github/THIRD_PARTY_NOTICES.md'), 'utf8');

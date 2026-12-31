@@ -107,12 +107,8 @@ dsh plugin --profile web update @qikairo7/dsh-reach@latest
 
 ## 许可与声明
 
-插件在本地使用从 Crawl4AI 移植的链接密度计算方法，帮助过滤文章外的站点菜单。此功能无需 API 密钥。修改说明和完整许可见[第三方声明](./.github/THIRD_PARTY_NOTICES.md)。
+本项目自有代码与文档采用 [MIT 许可证](./LICENSE)（Copyright (c) 2026 qikairo7），全部历史版本（含曾按 MITNC-1.0 发布的版本）中的自有版权部分均追溯适用 MIT。移植代码与依赖保留各自许可，本地链接密度过滤改编自 Apache-2.0 许可的 Crawl4AI；许可全文与修改说明见[第三方声明](./.github/THIRD_PARTY_NOTICES.md)。
 
 This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).
-
-本项目由 qikairo7 拥有版权的代码与文档统一采用标准 [MIT 许可证](./LICENSE)（OSI 认可的开源许可证），版权人为 qikairo7（2026）。版权人同时作出追溯授权：本仓库全部版本（包括此前曾按 `MITNC-1.0` 发布的提交与版本）中由 qikairo7 拥有版权的部分，均同样按标准 MIT 许可证授权，使用者无需再受 `MITNC-1.0` 附加条款限制。此前已按 MIT 发布的版本（含 `v0.6.0` 及更早版本）继续按 MIT 授权。第三方移植代码与依赖保留各自原有许可，详见 [第三方声明](./.github/THIRD_PARTY_NOTICES.md)。
-
-仓库根目录的 [robots.txt](./robots.txt) 可供自托管网站或文档复制部署，作为网站爬虫的抓取偏好声明。`robots.txt` 不会作用于 GitHub 托管的仓库页面，也不是许可证条款。完整许可证全文见 [LICENSE](./LICENSE)。
 
 DSH-Reach 是独立社区项目，不隶属于 DeepSeek，也未获得 DeepSeek 背书或赞助。`DeepSeek`、`DeepSeek Harness`、`DSH` 是 DeepSeek 的商标，各搜索与抓取服务的名称和标志归各自所有者。
