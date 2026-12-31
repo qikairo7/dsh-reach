@@ -38,6 +38,14 @@
 
 机器人合并不会生成 `push` 事件。合并前 `guard` 沿用原有三项检查，不要求基线提交已有兼容性运行。合并后的主线补偿显式核对 `check`、完整 E2E、Wiki 和双版本宿主兼容性四项运行，只补跑缺失或已取消的工作流，并绑定准确的合并提交。补偿发现任一失败都会暂停自动合并。兼容性失败与其他可逆源码失败一样生成复核提案；Wiki 失败和敏感变更不生成逆向补丁。
 
+## AI 规则文件与审查边界
+
+修改 `AGENTS.md`、`REVIEW.md`、审查提示词或提交钩子前阅读本节（均属红线变更，须人工批准合并）。
+
+审查器（`reviewer.ts` 与 `cloud-review.ts`）从本次 PR 的可信基准提交（`rev.base`）读取 `REVIEW.md` 作为最高优先级审查政策，不读取 PR 分支或工作区对 `REVIEW.md` 的改写。`REVIEW.md` 定义 P1/P2 阻断级缺陷与证据要求，小建议最多 3 条且只写进 `suggestions` 不阻断 `PASS`，不评价命名与排版，并要求逐处核对被删除代码原有保障在新代码中仍然保留。
+
+本地 Git 钩子目录 `.githooks` 只跟踪 `pre-commit`，由 `pnpm hooks:install` 或 `pnpm install` 的 `prepare` 自动设置当前工作树的 `core.hooksPath`。提交前钩子检查暂存区快照，不参与 CI 放行；所有硬规则仍由 CI 在 `check` 中独立复核。
+
 ## 当前门槛
 
 每个手写代码文件最多 500 行。第 501 行会被 `pnpm check:standards` 拒绝。

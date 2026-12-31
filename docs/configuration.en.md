@@ -2,7 +2,7 @@
 
 [简体中文](./configuration.md) · [Configuration guide (Chinese)](https://github.com/qikairo7/dsh-reach/wiki/Configuration) · [Back to README](../README.en.md)
 
-Look up a setting by label or key. Use the flat keys below in your DSH profile. `""` means an empty string and `[]` means an empty list.
+Read this page to look up a setting by label, key, or allowed values. Use the flat keys below in your DSH profile. `""` means an empty string and `[]` means an empty list.
 
 Enter only a reference name in credential fields. Save the secret on the settings page.
 

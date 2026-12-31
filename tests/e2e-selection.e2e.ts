@@ -65,6 +65,7 @@ function selection(
         cwd,
         windowsHide: true,
         timeout: 15000,
+        maxBuffer: 32 * 1024 * 1024,
         encoding: 'utf8',
         env: {
           ...process.env,
@@ -184,22 +185,23 @@ test.describe('E2E 分片命令行', { platforms: ['node'], tags: ['standards', 
     expect(args.includes('--grep')).toBe(false);
     expect(args.filter((value) => value.startsWith('tests/'))).toHaveLength(2);
   });
-  test('平台命令长度超限时明确报错且不启动执行阶段，其他平台继续运行', { tags: ['good'] }, () => {
+  test('全量未收窄选择超预算时退回原生目标选择，收窄选择超限时明确报错', { tags: ['good'] }, () => {
     for (const manyFiles of [true, false]) {
       const { args, status, error } = selection(manyFiles ? 4000 : 40, [], { decision: !manyFiles, manyFiles, long: true });
-      if (process.platform === 'win32') {
-        if (manyFiles) {
-          expect(status).toBe(1);
-          expect(error).toContain('too long for a Windows child process');
-          expect(args).toEqual([]);
-        } else {
-          expect(status, error).toBe(0);
-          expect(args).toContain('tests/example-19.e2e.ts:83');
-        }
+      expect(status, error).toBe(0);
+      if (manyFiles) {
+        expect(args.filter((value) => value.startsWith('tests/'))).toEqual([]);
       } else {
-        expect(status, error).toBe(0);
-        expect(args).toContain(manyFiles ? 'tests/example-3999.e2e.ts' : 'tests/example-19.e2e.ts:83');
+        expect(args).toContain('tests/example-19.e2e.ts:83');
       }
+    }
+    if (process.platform === 'win32') {
+      const decisionOverflow = selection(4000, ['--tag', 'smoke'], { decision: true, long: true });
+      expect(decisionOverflow.status).toBe(1);
+      expect(decisionOverflow.error).toContain('too long for a Windows child process');
+      const tagOverflow = selection(4000, ['--tag', 'smoke'], { long: true });
+      expect(tagOverflow.status).toBe(1);
+      expect(tagOverflow.error).toContain('too long for a Windows child process');
     }
   });
 });

@@ -165,7 +165,7 @@ test('独立审查队列只分发完整签名并复用同提交收据，增量�
     const gitEnv: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1' };
     const git = (...args: string[]) => execFileSync('git', args, { cwd: repoDir, env: gitEnv, encoding: 'utf8', windowsHide: true }).trim();
     const commit = (message: string) => {
-      git('add', '--', 'src');
+      git('add', '--', 'src', ...(message === 'base' ? ['REVIEW.md'] : []));
       git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', message);
       return git('rev-parse', 'HEAD');
     };
@@ -174,6 +174,7 @@ test('独立审查队列只分发完整签名并复用同提交收据，增量�
     git('symbolic-ref', 'HEAD', 'refs/heads/main');
     git('config', 'core.autocrlf', 'false');
     mkdirSync(join(repoDir, 'src'));
+    writeFileSync(join(repoDir, 'REVIEW.md'), '# REVIEW policy\n');
     writeFileSync(join(repoDir, 'src/quota.ts'), 'export const quota = 1;\n');
     writeFileSync(join(repoDir, 'src/green.ts'), 'export const green = 1;\n');
     writeFileSync(join(repoDir, 'src/tokens.ts'), 'export const tokenLabel = 1;\n');

@@ -100,6 +100,7 @@ function createFixture(kind: 'change' | 'pin-only' | 'no-pin' | 'traversal') {
   mkdirSync(dir, { recursive: true });
   const env = gitEnvironment(root, config);
   git(dir, env, ['init', '-q', '-b', 'main']);
+  writeRepoFile(dir, 'REVIEW.md', '# REVIEW policy\n');
   for (const workflow of ['check.yml', 'e2e-agent.yml']) writeRepoFile(dir, '.github/workflows/' + workflow, 'name: ' + workflow + '\n');
   writeRepoFile(dir, 'tests/unchanged.e2e.ts', UNCHANGED_SOURCE);
   const other = { path: 'tests/unchanged.e2e.ts', hash: digest(UNCHANGED_SOURCE) };

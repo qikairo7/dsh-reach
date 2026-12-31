@@ -90,6 +90,7 @@ function createFixture(options: { largeVerifiers?: number } = {}): Fixture {
   };
   git('init', '-q', '--template=');
   write(repo, '.ael/ael.pins', '{"entities":{}}\n');
+  write(repo, 'REVIEW.md', '# REVIEW policy\n\n基准规则标记：TRUSTED-BASE-POLICY\n');
   write(repo, 'src/target.ts', 'export const target = (value: string) => value.length;\n');
   const largeVerifiers = options.largeVerifiers ?? 0;
   const priorSources = largeVerifiers

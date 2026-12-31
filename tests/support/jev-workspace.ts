@@ -15,7 +15,7 @@ function put(cwd: string, path: string, contents: string) {
 export function createJevWorkspace(decisionIntercept: string, files: Readonly<Record<string, string>>) {
   const cwd = mkdtempSync(join(tmpdir(), 'reach-jev-'));
   try {
-    for (const path of ['e2e.config.ts', 'config/jev.ts', 'tests/support/logic-network.ts']) {
+    for (const path of ['e2e.config.ts', 'config/jev.ts', 'config/e2e-agent.ts', 'tests/support/logic-network.ts']) {
       const file = join(cwd, path);
       mkdirSync(dirname(file), { recursive: true });
       copyFileSync(join(root, path), file);

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync, write
 import { createServer } from 'node:net';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildHostForwardEnv } from '../config/e2e-agent.ts';
 import { artifactDirOf, buildEnvironment } from './verify-live/shared.ts';
 
 export type IsolatedHost = {
@@ -24,6 +25,9 @@ export type IsolatedHostOptions = {
   modelPort: number;
   port?: number;
   signal?: AbortSignal;
+  modelPatchPath?: string;
+  hostCredentialEnv?: Readonly<Record<string, string>>;
+  forwardEnvKeys?: readonly string[];
 };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -124,12 +128,13 @@ export async function startIsolatedHost(options: IsolatedHostOptions): Promise<I
   const sessionPath = join(artifactDirOf(claim), 'session.json');
   const publicSessionPath = options.publicSessionPath ?? join(outputDir, 'dsh-session.json');
   const networkLogPath = options.networkLogPath;
-  const childEnv: NodeJS.ProcessEnv = {
+  const baseEnv: NodeJS.ProcessEnv = {
     ...buildEnvironment(),
     ...(networkLogPath === undefined ? {} : { DSH_E2E_NETWORK_LOG: networkLogPath }),
     MOCK_MODEL_PORT: String(options.modelPort),
     E2E_DSH_API_KEY: randomUUID(),
   };
+  const childEnv: NodeJS.ProcessEnv = buildHostForwardEnv(baseEnv, options.hostCredentialEnv ?? {}, options.forwardEnvKeys ?? []);
   if (networkLogPath !== undefined) {
     mkdirSync(dirname(networkLogPath), { recursive: true });
     writeFileSync(networkLogPath, '', 'utf8');
@@ -158,13 +163,14 @@ export async function startIsolatedHost(options: IsolatedHostOptions): Promise<I
     try {
       const teardownExit = await runVerify(['--teardown', sessionPath], basename(stopLogPath), childEnv);
       if (teardownExit !== 0) {
-        throw new Error(`isolated host cleanup failed:\n${tailOf(stopLogPath)}`);
+        errors.push(new Error(`isolated host cleanup failed (session kept at ${sessionPath}):\n${tailOf(stopLogPath)}`));
+      } else {
+        try {
+          rmSync(publicSessionPath, { force: true });
+        } catch (error) {
+          errors.push(error);
+        }
       }
-    } catch (error) {
-      errors.push(error);
-    }
-    try {
-      rmSync(publicSessionPath, { force: true });
     } catch (error) {
       errors.push(error);
     }
@@ -178,6 +184,7 @@ export async function startIsolatedHost(options: IsolatedHostOptions): Promise<I
       claim,
       ...(options.port === undefined ? [] : ['--port', String(options.port)]),
       ...(options.packagePath === undefined ? [] : ['--package', options.packagePath]),
+      ...(options.modelPatchPath === undefined ? [] : ['--model-patch', options.modelPatchPath]),
     ],
     basename(startLogPath),
     childEnv,

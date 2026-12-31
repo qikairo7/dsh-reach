@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSync } from 'rolldown/utils';
-import { isAgentInstruction } from './green-zone.ts';
+import { instructionFileProblems, ruleDocumentProblems } from './rule-docs.ts';
 import { importEqualsSource, requireCalls, sourceBoundaryProblems, walkAst, type AstNode } from './source-boundary.ts';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -32,16 +32,19 @@ const ALLOWED_ROOT_ENTRIES: ReadonlySet<string> = new Set([
   '.editorconfig',
   '.gitattributes',
   '.github',
+  '.githooks',
   '.gitignore',
   '.node-version',
   '.oxlintrc.json',
   '.prettierignore',
   '.worktreeinclude',
+  'AGENTS.md',
   'CHANGELOG.md',
   'CONTRIBUTING.md',
   'LICENSE',
   'README.en.md',
   'README.md',
+  'REVIEW.md',
   'assets',
   'config',
   'docs',
@@ -95,8 +98,11 @@ export function isAllowedRepoFile(path: string): boolean {
     return !name.includes('/') && ALLOWED_WORKFLOWS.has(name);
   }
   if (p === '.githooks/commit-msg') return false;
+  if (top === '.githooks') return p === '.githooks/pre-commit';
   return true;
 }
+
+export { instructionFileProblems, ruleDocumentProblems };
 
 interface TestModuleBoundary {
   readonly problems: readonly string[];
@@ -370,22 +376,7 @@ export function standardsProblems(root: string = ROOT): string[] {
       .map((file) => file.replaceAll('\\', '/'));
   try {
     trackedPaths = [...new Set(paths())];
-    const localRules = paths(
-      '--others',
-      '--exclude=node_modules/',
-      '--exclude=/.pnpm-store/',
-      '--exclude=/.e2e/',
-      '--exclude=/.local/',
-      '--exclude=/tmp/',
-      '--exclude=/dist/',
-      '--exclude=/coverage/',
-      '--',
-      ':(icase,glob)**/*.md',
-      ':(icase,glob)**/.cursorrules',
-      ':(icase,glob)**/.*/rules/**',
-      ':(icase,glob)**/.*/skills/**',
-    ).filter(isAgentInstruction);
-    sourcePaths = [...paths('--others', '--exclude-standard'), ...localRules];
+    sourcePaths = [...trackedPaths, ...paths('--others', '--exclude-standard')];
   } catch (error) {
     problems.push(`无法读取 Git 源码路径：${error instanceof Error ? error.message : String(error)}`);
     return problems.sort();
@@ -402,7 +393,12 @@ export function standardsProblems(root: string = ROOT): string[] {
     }
   }
   for (const file of files) {
-    if (isAgentInstruction(file)) problems.push(file + ' 未纳入仓库开发指令评测');
+    problems.push(...instructionFileProblems(file));
+  }
+  for (const file of files.filter((item) => /\.md$/iu.test(item))) {
+    problems.push(...ruleDocumentProblems(file, readFileSync(join(root, file), 'utf8')));
+  }
+  for (const file of files) {
     if (
       !/\.(?:[cm]?[jt]sx?|css|html|sh|ps1|py|k|ya?ml|toml|json)$/iu.test(file) ||
       ['pnpm-lock.yaml', 'tests/web-corpus.json'].includes(file)

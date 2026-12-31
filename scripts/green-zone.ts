@@ -117,6 +117,7 @@ export function isAgentInstruction(path: string): boolean {
 export function isRedLinePath(rawPath: string): boolean {
   const path = rawPath.replaceAll('\\', '/').replace(/^\.\//u, '');
   if (EXACT_RED_LINE_FILES.has(path)) return true;
+  if (path === 'REVIEW.md' || path.startsWith('.githooks/')) return true;
   if (RED_LINE_PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
   return isAgentInstruction(path) || /(?:billing|quota|budget|price|pricing|payment|refund|invoice)/iu.test(path);
 }
