@@ -219,7 +219,7 @@ async function execute(layout: Plan) {
   if (tests.length) {
     const desktop = tests[0].target === 'desktop';
     const args = [fileURLToPath(new URL('./e2e-run.ts', import.meta.url)), '--strict-cache', '--no-coverage-gate', '--reporter', 'junit'];
-    const files = logicSelectionArgs(tests, layout.args);
+    const files = logicSelectionArgs(tests, []);
     if (desktop) args.push('--target', 'desktop', ...files, ...layout.args);
     else {
       mkdirSync('.e2e', { recursive: true });
