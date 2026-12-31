@@ -1,6 +1,8 @@
 import { ValidationError } from '@deepseek-ai/cordis';
 import { expect, test } from 'e2e';
+import { createDraft } from '../src/client/draft.ts';
 import { Config } from '../src/index.ts';
+import { DEFAULT_SETTINGS, resolveSettings } from '../src/settings.ts';
 import { createConfigHost, plugin } from './support/safety-e2e.ts';
 
 function fieldValue(value: unknown): unknown {
@@ -10,6 +12,16 @@ function fieldValue(value: unknown): unknown {
 }
 
 test.describe('配置入口归一化', { platforms: ['node'], tags: ['logic', 'smoke'] }, () => {
+  test('客户端顺序校验拒绝 Unicode 折叠别名', () => {
+    const draft = createDraft({
+      getSnapshot: () => ({ status: 'ready', value: {}, base: {}, user: {}, revision: 1, writable: true }),
+      subscribe: () => () => {},
+      mutate: async () => true,
+    });
+    draft.edit('defaultSearchOrder', 'Keenable');
+    expect(draft.field('defaultSearchOrder').invalid).toBe(true);
+  });
+
   test('公开配置入口给出统一默认值并拒绝非法值且不注册来源', async () => {
     const defaults = Config({});
     expect(fieldValue(defaults.searchMode)).toBe('auto');
@@ -24,8 +36,15 @@ test.describe('配置入口归一化', { platforms: ['node'], tags: ['logic', 's
     expect(fieldValue(defaults.fallbackFailureClasses)).toEqual(['quota', 'auth', 'bot-wall', 'transient', 'invalid-response', 'unknown']);
     expect(fieldValue(defaults.defaultSearchOrder)).toBe('anysearch,keenable,exa,tavily,firecrawl,crawl4ai,tinyfish');
     expect(fieldValue(Config({ tavilyApiKeyEnv: '' }).tavilyApiKeyEnv)).toBe('');
-    expect(fieldValue(Config({ tavilyApiKeyEnv: ' TAVILY_API_KEY ' }).tavilyApiKeyEnv)).toBe('TAVILY_API_KEY');
-    expect(fieldValue(Config({ defaultSearchOrder: ' Tavily; ANYSEARCH ' }).defaultSearchOrder)).toBe('tavily,anysearch');
+    const normalized = resolveSettings(
+      Config({ tavilyApiKeyEnv: ' TAVILY_API_KEY ', defaultSearchOrder: ' Tavily; ANYSEARCH ' }) as Readonly<Record<string, unknown>>,
+    );
+    expect(normalized.defaultSearchOrder).toEqual(['tavily', 'anysearch']);
+    expect((normalized.tavily as Record<string, unknown>).apiKeyEnv).toBe('TAVILY_API_KEY');
+    expect(DEFAULT_SETTINGS.anysearch.zone).toBe('auto');
+    expect(DEFAULT_SETTINGS.tinyfish.fetchBaseURL).toBe('https://api.fetch.tinyfish.ai');
+    expect(DEFAULT_SETTINGS.tavily.includeAnswer).toBe(true);
+    expect(DEFAULT_SETTINGS.zhihu.searchMode).toBe('global');
 
     for (const bad of [
       { tavilyEnabled: 'true' },

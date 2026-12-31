@@ -1,8 +1,18 @@
 import z from '@deepseek-ai/schemastery';
-import { assertNever, CREDENTIAL_REFERENCE_PATTERN, parseProviderOrder, SETTINGS_SPEC, settingDefault } from './settings.ts';
+import { PROVIDER_IDS } from './catalog.ts';
+import { assertNever, SETTINGS_SPEC, settingDefault } from './settings.ts';
 import type { SettingsSpec } from './settings.ts';
 
 export type ConfigField = ReturnType<typeof configField>;
+
+const providerToken = PROVIDER_IDS.map((id) =>
+  [...id].map((char) => (/[a-z]/u.test(char) ? `[${char}${char.toUpperCase()}]` : char)).join(''),
+).join('|');
+const PROVIDER_ORDER_PATTERN = new RegExp(
+  `^[ \\t\\r\\n]*(?:${providerToken})(?:[ \\t\\r\\n,;]+(?:${providerToken}))*[ \\t\\r\\n]*$|^[ \\t\\r\\n]*$`,
+  'u',
+);
+const CREDENTIAL_REFERENCE_INPUT_PATTERN = /^[ \t\r\n]*(?:[A-Za-z_][A-Za-z0-9_]*)?[ \t\r\n]*$/u;
 
 export function maybeVolatile(field: ConfigField) {
   return typeof field.volatile === 'function' ? field.volatile() : field;
@@ -15,31 +25,12 @@ export function configField(spec: SettingsSpec) {
       return z.union(spec.values).default(settingDefault(spec));
     case 'boolean':
       return z.boolean().default(settingDefault(spec));
-    case 'order': {
-      const fallback = settingDefault(spec);
-      return z
-        .transform(z.string(), (value) => {
-          const parsed = parseProviderOrder(value);
-          if (parsed === undefined) {
-            if (value.trim() === '') return '';
-            throw new z.ValidationError(`invalid provider order: ${spec.key}`, { path: [] });
-          }
-          return parsed.join(',');
-        })
-        .default(fallback.join(','));
-    }
+    case 'order':
+      return z.string().pattern(PROVIDER_ORDER_PATTERN).default(settingDefault(spec).join(','));
     case 'failure-classes':
       return z.array(z.union(spec.values)).default([...settingDefault(spec)]);
     case 'string': {
-      const schema =
-        spec.role === undefined
-          ? z.string()
-          : z.transform(z.string().role(spec.role), (value) => {
-              const trimmed = value.trim();
-              if (!CREDENTIAL_REFERENCE_PATTERN.test(trimmed))
-                throw new z.ValidationError(`invalid credential reference: ${spec.key}`, { path: [] });
-              return trimmed;
-            });
+      const schema = spec.role === undefined ? z.string() : z.string().role(spec.role).pattern(CREDENTIAL_REFERENCE_INPUT_PATTERN);
       return schema.default(settingDefault(spec));
     }
     case 'number': {

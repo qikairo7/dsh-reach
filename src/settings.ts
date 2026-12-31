@@ -70,9 +70,21 @@ export function readConfigValue(value: unknown): unknown {
 function providerDefaults<Extra extends Readonly<Record<string, unknown>> = Readonly<Record<never, never>>>(
   service: string,
   baseURL: string,
+  mode?: 'search-and-fetch',
+  extra?: Extra,
+): Readonly<ProviderDefaultsBase & { fetchEnabled: true } & Extra>;
+function providerDefaults<Extra extends Readonly<Record<string, unknown>> = Readonly<Record<never, never>>>(
+  service: string,
+  baseURL: string,
+  mode: 'search-only',
+  extra?: Extra,
+): Readonly<ProviderDefaultsBase & Extra>;
+function providerDefaults<Extra extends Readonly<Record<string, unknown>> = Readonly<Record<never, never>>>(
+  service: string,
+  baseURL: string,
   mode: 'search-and-fetch' | 'search-only' = 'search-and-fetch',
   extra?: Extra,
-) {
+): Readonly<ProviderDefaultsBase & { fetchEnabled?: boolean } & Extra> {
   return Object.freeze({
     enabled: true,
     searchEnabled: true,
@@ -81,8 +93,16 @@ function providerDefaults<Extra extends Readonly<Record<string, unknown>> = Read
     baseURL,
     ...(extra ?? {}),
     networkMode: DEFAULT_NETWORK_MODE,
-  });
+  }) as Readonly<ProviderDefaultsBase & { fetchEnabled?: boolean } & Extra>;
 }
+
+type ProviderDefaultsBase = Readonly<{
+  enabled: true;
+  searchEnabled: true;
+  apiKeyEnv: string;
+  baseURL: string;
+  networkMode: typeof DEFAULT_NETWORK_MODE;
+}>;
 
 export const DEFAULT_SETTINGS = Object.freeze({
   searchMode: 'auto',
