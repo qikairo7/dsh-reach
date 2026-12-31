@@ -267,60 +267,93 @@ test('官方文档补充成功清除提供方历史失败计数，避免残留�
   }
 });
 
-test('补充请求返回前用户已取消时拒绝交付结果且不触发熔断', { platforms: ['node'] }, async () => {
-  const originalFetch = globalThis.fetch;
-  const controller = new AbortController();
-  const cancelReason = new Error('user cancelled');
-  const providers: string[] = [];
-  globalThis.fetch = async (input) => {
-    const url = String(input);
-    if (url === EXA_URL) {
-      providers.push('exa');
-      return Response.json({
-        results: [{ url: COMMUNITY_URL, title: 'Community TypeScript guide', text: 'Community summary' }],
-      });
-    }
-    if (url === TAVILY_URL) {
-      providers.push('tavily');
-      const body = new TextEncoder().encode(
-        JSON.stringify({
-          results: [
-            {
-              url: OFFICIAL_URL,
-              title: 'TypeScript Handbook',
-              content: 'Official TypeScript documentation for the handbook.',
-            },
-          ],
-        }),
-      );
-      return new Response(
-        new ReadableStream({
-          pull(stream) {
-            if (!controller.signal.aborted) controller.abort(cancelReason);
-            stream.enqueue(body);
-            stream.close();
-          },
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      );
-    }
-    throw new Error('Unexpected provider request: ' + url);
-  };
+test('密钥冷却时未派发的补充不计入来源熔断，冷却到期即可重试', { platforms: ['node'] }, async () => {
+  const network = installNetwork();
+  const clock = Date.now;
+  let now = clock();
+  Date.now = () => now;
   try {
     const logs: string[] = [];
-    const search = registerSearch({ breakerFailureThreshold: 1, breakerCooldownMs: 600_000 }, logs);
-    const request = { query: 'TypeScript official documentation cancelled', maxResults: 2 };
-    await assert.rejects(search.search(request, controller.signal), { code: 'WEB_ABORTED' });
-    assert.deepEqual(providers, ['exa', 'tavily']);
-
-    providers.length = 0;
-    const result = await search.search(request);
-    assert.deepEqual(providers, ['exa', 'tavily']);
+    const search = registerSearch({ breakerFailureThreshold: 2, breakerCooldownMs: 600_000 }, logs);
+    network.pushTavilyStatuses(429, 200);
+    const query = 'TypeScript official documentation ';
+    await search.search({ query: query + 'limited' });
+    await search.search({ query: query + 'cooling' });
+    assert.deepEqual(
+      network.requests.map((request) => request.provider),
+      ['exa', 'tavily', 'exa'],
+    );
+    now += 300_001;
+    const result = await search.search({ query: query + 'retry' });
     assert.ok(result.sources.some((source) => source.url === OFFICIAL_URL));
+    assert.deepEqual(
+      network.requests.map((request) => request.provider),
+      ['exa', 'tavily', 'exa', 'exa', 'tavily'],
+    );
     const trails = logs.filter((line) => line.startsWith('provider trail '));
-    assert.deepEqual(trails, ['provider trail ' + JSON.stringify({ capability: 'search', tried: providers, answered: providers })]);
-    assert.ok(!logs.join('').includes(request.query));
+    assert.equal(trails[1], 'provider trail ' + JSON.stringify({ capability: 'search', tried: ['exa'], answered: ['exa'] }));
   } finally {
-    globalThis.fetch = originalFetch;
+    Date.now = clock;
+    network.restore();
   }
 });
+
+for (const cancellation of ['主动取消', '调用方超时'] as const) {
+  test(`补充请求返回前${cancellation}时拒绝交付结果且不触发熔断`, { platforms: ['node'] }, async () => {
+    const originalFetch = globalThis.fetch;
+    const controller = new AbortController();
+    const cancelReason = cancellation === '主动取消' ? new Error('user cancelled') : new DOMException('caller deadline', 'TimeoutError');
+    const providers: string[] = [];
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url === EXA_URL) {
+        providers.push('exa');
+        return Response.json({
+          results: [{ url: COMMUNITY_URL, title: 'Community TypeScript guide', text: 'Community summary' }],
+        });
+      }
+      if (url === TAVILY_URL) {
+        providers.push('tavily');
+        const body = new TextEncoder().encode(
+          JSON.stringify({
+            results: [
+              {
+                url: OFFICIAL_URL,
+                title: 'TypeScript Handbook',
+                content: 'Official TypeScript documentation for the handbook.',
+              },
+            ],
+          }),
+        );
+        return new Response(
+          new ReadableStream({
+            pull(stream) {
+              if (!controller.signal.aborted) controller.abort(cancelReason);
+              stream.enqueue(body);
+              stream.close();
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      throw new Error('Unexpected provider request: ' + url);
+    };
+    try {
+      const logs: string[] = [];
+      const search = registerSearch({ breakerFailureThreshold: 1, breakerCooldownMs: 600_000 }, logs);
+      const request = { query: 'TypeScript official documentation cancelled', maxResults: 2 };
+      await assert.rejects(search.search(request, controller.signal), { code: 'WEB_ABORTED' });
+      assert.deepEqual(providers, ['exa', 'tavily']);
+
+      providers.length = 0;
+      const result = await search.search(request);
+      assert.deepEqual(providers, ['exa', 'tavily']);
+      assert.ok(result.sources.some((source) => source.url === OFFICIAL_URL));
+      const trails = logs.filter((line) => line.startsWith('provider trail '));
+      assert.deepEqual(trails, ['provider trail ' + JSON.stringify({ capability: 'search', tried: providers, answered: providers })]);
+      assert.ok(!logs.join('').includes(request.query));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+}

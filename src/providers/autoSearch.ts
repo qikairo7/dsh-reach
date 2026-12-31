@@ -3,7 +3,7 @@ import { fastSearchLimit } from '../attemptPolicy.ts';
 import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
 import { searchCacheKey } from '../cacheKey.ts';
 import { ProviderRunner } from '../providerRunner.ts';
-import { internalDeadlineMs, isInternalDeadline } from '../deadline.ts';
+import { combineDeadlineSignal, internalDeadlineMs, internalDeadlineSignal, isInternalDeadline } from '../deadline.ts';
 import { classifyIntent, customSearchOrder, fastOrder } from '../intent.ts';
 import type { SearchIntent } from '../intent.ts';
 import { routingFacts } from '../routing.ts';
@@ -72,8 +72,8 @@ export class AutoSearchProvider {
   async search(request: RoutedSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     if (signal?.aborted === true) throw webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
     const settings = this.settings();
-    const deadline = AbortSignal.timeout(internalDeadlineMs(settings));
-    const requestSignal = signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
+    const deadline = internalDeadlineSignal(internalDeadlineMs(settings));
+    const requestSignal = combineDeadlineSignal(signal, deadline);
     const mode = normalizeRouteMode(settings.searchMode);
     const intent = classifyIntent(request.query, Date.now());
     const accounts = await credentialSegments(this.providers, this.resolveKey, settings, 'search');
