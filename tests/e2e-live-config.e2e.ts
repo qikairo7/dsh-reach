@@ -162,7 +162,10 @@ test.describe('E2E magpie 模型与隔离宿主配置', { platforms: ['node'], t
     expect(text).not.toContain(secret);
     const doc = parse(text) as Array<{ id: string; config: Record<string, unknown> }>;
     const llm = doc.find((entry) => entry.id === 'llm-pi-ai');
-    const provider = (llm?.config.providers as Record<string, Record<string, unknown>>)['magpie-e2e'];
+    expect(llm).toBeDefined();
+    const provider = ((llm as { config: Record<string, unknown> }).config.providers as Record<string, Record<string, unknown>>)[
+      'magpie-e2e'
+    ];
     expect(provider.baseURL).toBe('http://127.0.0.1:3425/v1');
     expect(provider.apiKeyEnv).toBe('MAGPIE_API_KEY');
     expect((provider.models as Array<{ id: string }>)[0]?.id).toBe(DEFAULT_MAGPIE_MODEL);

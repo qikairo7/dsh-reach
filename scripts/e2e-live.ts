@@ -155,11 +155,11 @@ async function main(): Promise<void> {
   let mock: Awaited<ReturnType<typeof import('../tests/support/mock-model.ts').startMockModel>> | undefined;
   let host: IsolatedHost | undefined;
   let stopping = false;
-  let timer: NodeJS.Timeout | undefined;
+  const state: { timer?: NodeJS.Timeout } = {};
   const stopAll = async (exitCode: number): Promise<void> => {
     if (stopping) return;
     stopping = true;
-    if (timer !== undefined) clearTimeout(timer);
+    if (state.timer !== undefined) clearTimeout(state.timer);
     const errors: string[] = [];
     if (mock !== undefined) {
       await mock.close().catch((error: unknown) => errors.push(error instanceof Error ? error.message : String(error)));
@@ -174,8 +174,8 @@ async function main(): Promise<void> {
     controller.abort();
     void stopAll(code);
   };
-  timer = setTimeout(() => requestStop(0), plan.timeoutMs);
-  timer.unref();
+  state.timer = setTimeout(() => requestStop(0), plan.timeoutMs);
+  state.timer.unref();
   process.on('SIGINT', () => requestStop(0));
   process.on('SIGTERM', () => requestStop(0));
   process.stdin.on('data', () => requestStop(0));
