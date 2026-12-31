@@ -9,11 +9,15 @@ import { runSharded } from './e2e-sharded.ts';
 import { acquireRun, beginRun, completeRun, validateRunOutput } from './e2e-run-state.ts';
 import { createRunCancellation } from './process-cancellation.ts';
 
-function enforceLocalE2eGate() {
+function enforceLocalFullE2eGate(argv: readonly string[]) {
   if (process.env.DSH_LOCAL_E2E === '1') return;
   if (process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true') return;
+  if (argv.some((arg) => ['--help', '-h', '--version', '--last-failed', '--watch', '-w', '--step'].includes(arg))) return;
+  if (argv.some((arg) => /^--(?:grep|grep-invert|tag|exclude-tag|changed-since)(?:=|$)/u.test(arg))) return;
+  const files = argv.filter((arg) => !arg.startsWith('-') && /(?:^|[/\\])tests[/\\].+\.e2e\.ts(?::\d+)?$/u.test(arg));
+  if (files.length > 0) return;
   console.error(
-    'LOCAL_E2E_BLOCKED (e2e-run)：按仓库规则，本机禁止运行 E2E 测试；日常验证由 GitHub Actions 远端增量执行，全量 E2E 仅在发版前由 publish.yml 在远端执行。仅当主人明确要求本机复现时，显式设置环境变量 DSH_LOCAL_E2E=1 后重试。',
+    'LOCAL_FULL_E2E_BLOCKED (e2e-run)：按仓库规则，本机只跑指定测试文件或带筛选条件的局部测试，不跑全量 E2E；全量 E2E 仅在发版前由 publish.yml 在 GitHub Actions 远端执行。请传入具体测试文件路径（如 tests/<场景>.e2e.ts）或 --grep/--tag 筛选，主人明确要求本机跑全量时可显式设置 DSH_LOCAL_E2E=1。',
   );
   process.exit(78);
 }
@@ -158,7 +162,7 @@ async function finishHost(host: IsolatedHost, logic: Promise<number> | undefined
 }
 
 const rawUserArgs = process.argv.slice(2);
-enforceLocalE2eGate();
+enforceLocalFullE2eGate(rawUserArgs);
 const fast = rawUserArgs.includes('--fast');
 const userArgs = rawUserArgs.filter((arg) => !['--no-coverage-gate', '--fast'].includes(arg));
 if (userArgs.some((arg) => ['--help', '-h', '--version'].includes(arg))) {
