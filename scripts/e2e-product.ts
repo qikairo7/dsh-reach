@@ -6,7 +6,7 @@ function enforceLocalE2eGate() {
   if (process.env.DSH_LOCAL_E2E === '1') return;
   if (process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true') return;
   console.error(
-    'LOCAL_E2E_BLOCKED (e2e-product)：按仓库规则，本机禁止运行 test:product 或 test:infra；验证请交由 GitHub Actions 远端执行。仅当主人明确要求本机复现时，显式设置环境变量 DSH_LOCAL_E2E=1 后重试。',
+    'LOCAL_FULL_E2E_BLOCKED (e2e-product)：按仓库规则，本机不整包跑 test:product 或 test:infra 全量套件；请改跑具体测试文件或交由 GitHub Actions 远端执行。主人明确要求本机跑全量套件时可显式设置 DSH_LOCAL_E2E=1。',
   );
   process.exit(78);
 }

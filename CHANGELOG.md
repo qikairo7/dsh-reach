@@ -16,7 +16,7 @@
 ### 研发与工程
 
 - 新增可选的匿名内部错误上报（`sentryEnabled`，默认关闭）：开启后仅把插件内部非预期代码异常以脱敏形式异步发送至 Sentry，不外发密钥、查询词或网页正文，不挂钩宿主全局异常处理，上报失败不影响搜索与抓取。
-- 增加本机 E2E 硬闸：`e2e-run.ts`、`test:product`、`test:infra`、`test:changed` 与 `prove-fix` 在非 GitHub Actions 环境默认拒绝运行（退出码 78），仅显式设置 `DSH_LOCAL_E2E=1` 放行；日常验证全部交由 GitHub Actions 远端增量执行。
+- 本机限制收敛为仅拦全量 E2E：未指定具体测试文件或筛选条件的 `e2e-run` 及整包 `test:product`/`test:infra` 在非 GitHub Actions 环境拒绝运行（退出码 78，`DSH_LOCAL_E2E=1` 可显式放行）；指定测试文件、`test:changed`、`prove-fix` 与静态检查不受限制。
 - 升级 E2E 测试工具链至 `e2e` `0.27.0-beta.2`，同步升级配套 `@e2e-dev/core`、`@e2e-dev/web` 与 `@e2e-dev/html-reporter`；适配目标引擎声明、`app` 配置迁移、`app.open`/`screen.navigate` 与 `context`/`screen` API 变更，客户端覆盖率采集由 Playwright 钩子切换为基于 CDP `Profiler` 的精确覆盖率采集，CI 浏览器缓存同步迁移到新版浏览器目录。
 - 云端 OCR 报告核验在放行已删除文件排除时增加 Git 对象存在性核实（`git ls-tree`），拒绝把存活文件伪装成 `deleted` 跳过审查，并补齐漏检台账。
 

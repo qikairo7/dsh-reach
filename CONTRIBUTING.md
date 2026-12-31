@@ -57,7 +57,7 @@ node scripts/dev-runtime.ts node scripts/e2e-run.ts --tag good --target logic --
 
 PR 中的原始失败记录和复验结果可用于判断哪些用例适合标记。合并后，仍能检出原有回归的场景保留标签。默认套件和覆盖率要求保持不变。
 
-日常 PR 的开发与验证以 GitHub Actions 远端结果为准，不在本地运行测试套件或 E2E（`e2e-run.ts`、`test:product`、`test:infra`、`test:changed` 与 `prove-fix` 在非 GitHub Actions 环境由内联硬闸拒绝，退出码 78；仅主人明确要求本地复现并显式设置 `DSH_LOCAL_E2E=1` 时才放行）：`check.yml` 负责类型、AEL、构建、规范与模型检查，`qa-security.yml` 负责凭据扫描与核心安全行为套件，`compatibility.yml` 负责宿主预设验收，`e2e-agent.yml` 在 PR 和主线 push 时按变更文件挑选关联测试与少量核心冒烟做增量验证（包含设置页相关改动由 `compatibility.yml` 覆盖桌面预设）。全量 E2E 及全局覆盖率门槛只在发布前由 `publish.yml` 在远端触发并核验（核对 `Full E2E verified` 步骤成功，增量通过的记录不能代替发版全量）。漏检复盘、归因分类和固定验证子代理的使用方法见[验证闭环](./docs/verification-loop.md)。
+日常 PR 的开发与全量验证以 GitHub Actions 远端结果为准，本机只跑指定的局部测试文件、不整包运行全量 E2E（未指定具体测试文件或筛选条件的 `e2e-run` 及整包 `test:product`/`test:infra` 由入口内联硬闸拒绝，退出码 78；仅主人明确要求本机全量时设置 `DSH_LOCAL_E2E=1` 放行）：`check.yml` 负责类型、AEL、构建、规范与模型检查，`qa-security.yml` 负责凭据扫描与核心安全行为套件，`compatibility.yml` 负责宿主预设验收，`e2e-agent.yml` 在 PR 和主线 push 时按变更文件挑选关联测试与少量核心冒烟做增量验证（包含设置页相关改动由 `compatibility.yml` 覆盖桌面预设）。全量 E2E 及全局覆盖率门槛只在发布前由 `publish.yml` 在远端触发并核验（核对 `Full E2E verified` 步骤成功，增量通过的记录不能代替发版全量）。漏检复盘、归因分类和固定验证子代理的使用方法见[验证闭环](./docs/verification-loop.md)。
 
 局部快速反馈可使用 `--fast`。它同时关闭服务端与浏览器覆盖率采集及覆盖率门槛，保留网络 fixture 与意外出网拒绝；`--no-coverage-gate` 只关闭门槛，仍采集覆盖率。两者都不代表通过正式验收，完整验收保持全量与覆盖率门槛开启。`pnpm check` 默认以两项并发运行互不共享写入的检查，保留 `compile` 到 `package` 的依赖；可用 `DSH_VERIFICATION_CONCURRENCY` 在 `1` 到 `16` 范围内调整。Prettier 校验使用基于内容的缓存，无法完整摘要的输入退回无缓存校验，缓存不改变通过条件。
 
