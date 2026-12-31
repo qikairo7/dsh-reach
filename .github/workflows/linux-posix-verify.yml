@@ -30,6 +30,8 @@ jobs:
           sudo ln -sf /tmp/pnpm-lib/node_modules/pnpm/bin/pnpm.cjs "$node_dir/../lib/node_modules/pnpm/bin/pnpm.cjs"
       - name: Run POSIX signal and process-group cancellation tests
         shell: bash
+        env:
+          npm_execpath: /tmp/pnpm-lib/node_modules/pnpm/bin/pnpm.cjs
         run: |
           set -euo pipefail
           node scripts/e2e-run.ts --target logic --fast --no-cache --reporter line --output .e2e/posix-signals tests/local-verification.e2e.ts tests/verification-cancellation.e2e.ts
