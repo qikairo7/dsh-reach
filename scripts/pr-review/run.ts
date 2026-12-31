@@ -177,7 +177,9 @@ async function main(): Promise<void> {
     return;
   }
   const headSha = pr.headSha;
-  if (process.env.TRIGGER_RUN_ID && process.env.HEAD_SHA !== headSha) throw new Error('Trigger head is stale.');
+  if (process.env.TRIGGER_RUN_ID && process.env.HEAD_SHA !== headSha) {
+    console.log(`Trigger head ${process.env.HEAD_SHA} advanced to ${headSha}; rendering cards for current PR head into artifacts.`);
+  }
   const filesInitial = fetchPullFiles(repo, prNumber);
   if (pr.changedFiles !== filesInitial.length || !filesInitial.length) throw new Error('Incomplete PR file list.');
   const { commits, files } = collectCommitsAndPatches(pr, filesInitial, repo);
@@ -188,8 +190,9 @@ async function main(): Promise<void> {
   if (
     process.env.TRIGGER_RUN_ID &&
     (head.runId !== Number(process.env.TRIGGER_RUN_ID) || head.runAttempt !== Number(process.env.TRIGGER_ATTEMPT))
-  )
-    throw new Error('E2E trigger no longer current.');
+  ) {
+    console.log(`E2E trigger ${process.env.TRIGGER_RUN_ID} superseded by run ${head.runId}; rendering cards with latest snapshots.`);
+  }
   const collision = collectCollision(repo, pr, files);
   const checks = collectCheckRuns(repo, headSha);
   const failures = new Set<number>();

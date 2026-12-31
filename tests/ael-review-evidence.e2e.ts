@@ -20,7 +20,7 @@ const ACTIONS_API = 'repos/' + REPOSITORY + '/actions/';
 const RUN_202 = ACTIONS_API + 'runs/202';
 const JOBS_202 = ACTIONS_API + 'runs/202/attempts/1/jobs?per_page=100';
 const CHECK_STEPS = ['Check AEL contracts', 'Vet AEL specification'];
-const E2E_STEPS = ['Full E2E verified'];
+const E2E_STEPS = ['Run E2E with coverage gate'];
 
 const PRELOAD_SOURCE = String.raw`
 import cp from 'node:child_process';
@@ -286,7 +286,7 @@ test.describe('AEL 验证器变更取证', { platforms: ['node'], tags: ['smoke'
   test('验证器源码超过总预算时按原单批上限分批，保留完整来源与连续编号', () => {
     withFixture('change', (fixture) => {
       git(fixture.dir, gitEnvironment(fixture.root, fixture.config), ['checkout', '-q', 'review']);
-      const large = (label: string) => `export const ${label} = "${'x'.repeat(80_000)}";\n`;
+      const large = (label: string) => `export const ${label} = "${'x'.repeat(80_000)}";\ntest('large ${label}', () => {});\n`;
       const first = { path: 'tests/large-first.e2e.ts', hash: '' };
       const second = { path: 'tests/large-second.e2e.ts', hash: '' };
       first.hash = digest(large('first'));
@@ -296,7 +296,15 @@ test.describe('AEL 验证器变更取证', { platforms: ['node'], tags: ['smoke'
       writeRepoFile(fixture.dir, '.ael/ael.pins', pins({ 'invariant.first': first, 'invariant.second': second }));
       fixture.head = commit(fixture.dir, gitEnvironment(fixture.root, fixture.config), 'large verifiers');
       git(fixture.dir, gitEnvironment(fixture.root, fixture.config), ['checkout', '-q', 'main']);
-      const { result, record } = runCli(fixture, validState(fixture));
+      const state = validState(fixture);
+      state.logs['2002'] = [
+        'PASS logic › large first (10 ms)',
+        'PASS logic › large second (11 ms)',
+        'PASS logic › unchanged verifier case (12 ms)',
+        E2E_SUMMARY,
+        '',
+      ].join('\n');
+      const { result, record } = runCli(fixture, state);
       expect(result.status, result.stderr).toBe(0);
       expect(record).toHaveLength(2);
       expect(record?.map((item) => item.batch)).toEqual([
@@ -321,13 +329,15 @@ test.describe('AEL 验证器变更取证', { platforms: ['node'], tags: ['smoke'
     withFixture('change', (fixture) => {
       const env = gitEnvironment(fixture.root, fixture.config);
       git(fixture.dir, env, ['checkout', '-q', 'review']);
-      const source = `export const quoted = "${"'".repeat(135_000)}";\n`;
+      const source = `export const quoted = "${"'".repeat(135_000)}";\ntest('quoted verifier case', () => {});\n`;
       const verifier = { path: 'tests/quoted.e2e.ts', hash: digest(source) };
       writeRepoFile(fixture.dir, verifier.path, source);
       writeRepoFile(fixture.dir, '.ael/ael.pins', pins({ 'invariant.quoted': verifier }));
       fixture.head = commit(fixture.dir, env, 'quoted verifier');
       git(fixture.dir, env, ['checkout', '-q', 'main']);
-      const { result, record } = runCli(fixture, validState(fixture));
+      const state = validState(fixture);
+      state.logs['2002'] = ['PASS logic › quoted verifier case (10 ms)', E2E_SUMMARY, ''].join('\n');
+      const { result, record } = runCli(fixture, state);
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain('Review input exceeds the 210000-character limit');
       expect(record).toBeUndefined();

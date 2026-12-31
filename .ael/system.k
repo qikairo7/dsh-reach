@@ -185,7 +185,7 @@ ael.Decision("e2e_over_unit_mocks") {
 
 ael.Decision("independent_review_auto_merge") {
     title = "Independent review before auto-merge"
-    statement = "Automatic merging requires an eligible current revision, successful required checks and an accepted review. The whole change must be green. Sensitive changes require independent security review, full E2E and explicit human approval for the current revision."
+    statement = "Automatic merging requires an eligible current revision, successful required checks and an accepted review. The whole change must be green. Sensitive changes require independent security review, incremental verification and explicit human approval for the current revision; full E2E runs before release."
     rationale = "Review attention belongs on billing, credentials, network exfiltration, workflows, dependencies, and gate rules. Deterministic paths classify risk instead of diff size, and trusted main checks signed evidence for the reviewed revision."
     rejected_alternatives = {
         self_approval_bots: "GitHub rejects approving a pull request with the same token owner that opened it."

@@ -181,7 +181,7 @@ jobs:
   review:
     needs: ocr
     if: >-
-      always() && !cancelled() && needs.ocr.result != 'failure' && github.repository == 'qikairo7/dsh-reach' && github.ref == 'refs/heads/main' &&
+      always() && !cancelled() && (needs.ocr.result == 'success' || inputs.recover_run != '') && github.repository == 'qikairo7/dsh-reach' && github.ref == 'refs/heads/main' &&
       ((github.event_name == 'workflow_dispatch' && inputs.recover_run != '') ||
       (needs.ocr.outputs.head != '' && needs.ocr.outputs.pr != ''))
     concurrency:

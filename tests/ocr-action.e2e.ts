@@ -64,12 +64,12 @@ function gitEnvironment(root: string, config: string): NodeJS.ProcessEnv {
   return env;
 }
 
-function createFixture(root: string) {
+function createFixture(root: string, options: { deleted?: readonly string[] } = {}) {
   const repo = join(root, 'repo');
   const official = join(root, 'official');
   const config = join(root, 'gitconfig');
-  mkdirSync(repo);
-  mkdirSync(official);
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(official, { recursive: true });
   writeFileSync(config, '');
   const env = gitEnvironment(root, config);
   const git = (...args: string[]) =>
@@ -91,6 +91,7 @@ function createFixture(root: string) {
   const base = git('rev-parse', 'HEAD');
   writeFileSync(join(repo, '.ael/ael.pins'), 'updated pins\n');
   writeFileSync(join(repo, 'tests/sample.e2e.ts'), "test('changed', () => {});\n");
+  for (const file of options.deleted ?? []) rmSync(join(repo, file), { force: true });
   git('add', '-A');
   git('commit', '-qm', 'head');
   const head = git('rev-parse', 'HEAD');
@@ -183,6 +184,94 @@ test.describe('官方 OCR 报告校验', { platforms: ['node'], tags: ['smoke', 
       writeFileSync(fixture.reportPath, JSON.stringify(report));
       const omitted = fixture.verify();
       expect(omitted.status, omitted.stderr).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('按官方契约接受 deleted 排除（含全删无选中文件）但拒绝其他排除理由', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ocr-deleted-'));
+    try {
+      const fixture = createFixture(root, { deleted: ['.ael/ael.pins'] });
+      const report = validReport(fixture.base, fixture.head);
+      report.manifest.coverage.selected = [{ path: 'tests/sample.e2e.ts' }];
+      report.manifest.coverage.completed = [{ path: 'tests/sample.e2e.ts' }];
+      report.summary.files_reviewed = 1;
+      (report.manifest.coverage.excluded as unknown[]).push({
+        path: '.ael/ael.pins',
+        exclude_reason: 'deleted',
+      });
+      writeFileSync(fixture.reportPath, JSON.stringify(report));
+      const deletedOk = fixture.verify();
+      expect(deletedOk.status, deletedOk.stderr).toBe(0);
+
+      (report.manifest.coverage.excluded as unknown[]).push({
+        path: '.ael/ael.pins',
+        exclude_reason: 'too_large',
+      });
+      writeFileSync(fixture.reportPath, JSON.stringify(report));
+      expect(fixture.verify().status).toBe(1);
+
+      const bothDeleted = createFixture(join(root, 'all'), { deleted: CHANGED });
+      const allDeleted = validReport(bothDeleted.base, bothDeleted.head);
+      allDeleted.status = 'skipped';
+      allDeleted.manifest.terminal_state = 'skipped';
+      allDeleted.summary.files_reviewed = 0;
+      allDeleted.manifest.coverage.selected = [];
+      allDeleted.manifest.coverage.completed = [];
+      allDeleted.manifest.coverage.excluded = CHANGED.map((path) => ({ path, exclude_reason: 'deleted' }));
+      writeFileSync(bothDeleted.reportPath, JSON.stringify(allDeleted));
+      const skippedOk = bothDeleted.verify();
+      expect(skippedOk.status, skippedOk.stderr).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('拒绝把存活文件伪装成已删除排除或借删除放宽评论与覆盖范围', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ocr-deleted-forge-'));
+    try {
+      const mixed = createFixture(join(root, 'mixed'), { deleted: ['.ael/ael.pins'] });
+      const survivingDeleted: OcrReport = validReport(mixed.base, mixed.head);
+      survivingDeleted.manifest.coverage.selected = [{ path: 'tests/sample.e2e.ts' }];
+      survivingDeleted.manifest.coverage.completed = [{ path: 'tests/sample.e2e.ts' }];
+      survivingDeleted.summary.files_reviewed = 1;
+      survivingDeleted.manifest.coverage.excluded = [{ path: '.ael/ael.pins', exclude_reason: 'deleted' }];
+      writeFileSync(mixed.reportPath, JSON.stringify(survivingDeleted));
+      expect(mixed.verify().status).toBe(0);
+
+      const forge = (label: string, mutate: (report: OcrReport) => void) => {
+        const report = JSON.parse(JSON.stringify(survivingDeleted)) as OcrReport;
+        mutate(report);
+        writeFileSync(mixed.reportPath, JSON.stringify(report));
+        const result = mixed.verify();
+        expect(result.status, label).toBe(1);
+        expect(result.stderr, label).toContain('Incomplete OCR coverage');
+      };
+      forge('把仍存活源码伪装成 deleted 排除', (report) => {
+        report.manifest.coverage.selected = [];
+        report.manifest.coverage.completed = [];
+        report.summary.files_reviewed = 0;
+        report.manifest.coverage.excluded = [
+          { path: '.ael/ael.pins', exclude_reason: 'deleted' },
+          { path: 'tests/sample.e2e.ts', exclude_reason: 'deleted' },
+        ];
+        report.status = 'skipped';
+        report.manifest.terminal_state = 'skipped';
+      });
+      forge('把不在 diff 中的路径标为 deleted', (report) => {
+        report.manifest.coverage.excluded.push({ path: 'package.json', exclude_reason: 'deleted' });
+      });
+      forge('把凭据排除伪装成 deleted', (report) => {
+        report.manifest.coverage.excluded = [{ path: '.ael/ael.pins', exclude_reason: 'secret_exclude' }];
+      });
+      forge('对被排除删除的文件发表评论', (report) => {
+        report.summary.comments = 1;
+        report.comments = [{ path: '.ael/ael.pins', content: 'reviewed deleted file' }];
+      });
+      forge('重复的 deleted 排除项', (report) => {
+        report.manifest.coverage.excluded.push({ path: '.ael/ael.pins', exclude_reason: 'deleted' });
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

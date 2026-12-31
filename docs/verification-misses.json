@@ -232,5 +232,23 @@
     "mechanism": "测试自带隔离原生 pnpm 副本（从 PNPM_HOME、PATH 或 Corepack 缓存定位）+ 严格隔离 PATH + mock registry 零请求断言，并用模拟 pnpm/setup 环境本地复验",
     "verifierFile": "tests/pack-toolchain.e2e.ts",
     "testTitle": "packs with packageManager pin without requesting registry metadata"
+  },
+  {
+    "id": "miss-2026-ocr-deleted-excluded",
+    "source": "PR #182（精简许可与删除根目录 robots.txt）云端 cloud-review 运行 52986200208",
+    "miss": "officialReview 原先要求 selected/completed 覆盖 rev.paths 全部变更路径且 excluded 为空，但官方 OpenCodeReview 按契约不送审已删除文件而放入 excluded（exclude_reason=deleted），导致含文件删除的 PR 报 Incomplete OCR coverage 无法签发审查回执，既有测试只构造 excluded 为空的夹具未覆盖该等价类",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "按官方契约接受 deleted 排除与纯删除 skipped 终态（混合与全删场景）+ 校验 selected/completed 仅覆盖未删除路径、非删除排除理由仍拒绝",
+    "verifierFile": "tests/ocr-action.e2e.ts",
+    "testTitle": "按官方契约接受 deleted 排除（含全删无选中文件）但拒绝其他排除理由"
+  },
+  {
+    "id": "miss-2026-ocr-forged-deletion",
+    "source": "PR #184 删除文件覆盖修复后的复核（对照 PR #185 独立分支核验）",
+    "miss": "仅按 OCR 报告的 excluded 路径名放行而不在 head Git 对象中核实文件确已删除，报告可把仍存活文件伪装成 deleted 逃避审查，或对未送审删除路径发表评论、重复声明排除项",
+    "category": "测试与实现同源假设",
+    "mechanism": "用 git ls-tree 核对 excluded deleted 路径在 head 中不存在（区分目录 tree）并校验路径属于 diff 且不重复 + 存活文件伪装删除、越界路径、非删除原因、删除路径评论、重复排除反例断言",
+    "verifierFile": "tests/ocr-action.e2e.ts",
+    "testTitle": "拒绝把存活文件伪装成已删除排除或借删除放宽评论与覆盖范围"
   }
 ]
