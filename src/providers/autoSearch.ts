@@ -16,6 +16,7 @@ import { hasHan } from '../text.ts';
 import { constrainSearchResult, normalizeRouteMode, searchProviderOrder } from '../routingPolicy.ts';
 import { canFallbackFailure, errorMessage, hasErrorCode, webError } from '../errors.ts';
 import { ProviderSkipError } from '../providerRunner.ts';
+import { isXSearchQuery, validateXSearchInput } from './x.ts';
 import {
   AUTO_MAX_ENGINES,
   WEAK_SEARCH,
@@ -79,6 +80,8 @@ export class AutoSearchProvider {
   async search(request: RoutedSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     if (signal?.aborted === true) throw webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
     const settings = this.settings();
+    const xSessionOnly = settings.xSessionEnabled === true && isXSearchQuery(request.query);
+    if (xSessionOnly) validateXSearchInput(request);
     const deadline = internalDeadlineSignal(internalDeadlineMs(settings));
     const requestSignal = combineDeadlineSignal(signal, deadline);
     const mode = normalizeRouteMode(settings.searchMode);
@@ -96,6 +99,9 @@ export class AutoSearchProvider {
     const current = await currentPreferredCredentials(this.providers, settings, Object.keys(this.providers), 'search');
     const { readCandidates, runFallbackSegment } = cacheCandidateSegments(poolSegment, current, this.writtenCredentials.get(baseKey) ?? []);
     try {
+      if (xSessionOnly) {
+        return await this.loadSearch(request, routed, settings, requestSignal, deadline, mode, intent);
+      }
       let runKey = searchCacheKey(settings, request, runFallbackSegment);
       for (const segment of readCandidates) {
         const probeKey = searchCacheKey(settings, request, segment);
@@ -235,6 +241,17 @@ export class AutoSearchProvider {
       ...WEAK_SEARCH,
       isWeak: (answer: WebSearchResult) => isWeakSearch(constrainSearchResult(answer, syntax)),
     };
+    if (settings.xSessionEnabled === true && isXSearchQuery(request.query)) {
+      const sessionResult = await this.runner.run({
+        capability: 'search',
+        order: ['x'],
+        request: routed,
+        signal: requestSignal,
+        deadlineSignal: deadline,
+        maxAttempts: 1,
+      });
+      return constrainSearchResult(sessionResult, syntax);
+    }
     if (mode === 'quality') {
       const attempted = new Set<string>();
       result = await this.engine.search(routed, requestSignal, attempted);

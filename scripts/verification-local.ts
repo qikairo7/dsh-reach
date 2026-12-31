@@ -1,6 +1,14 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { runtimeEnvironment, selectNodeRuntime, terminateProcess } from './dev-runtime.ts';
-import { processGroupAlive, watchPosixProcessGroup } from './posix-process-group.ts';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { runtimeEnvironment, selectNodeRuntime } from './dev-runtime.ts';
+import {
+  printVerificationSummary,
+  runVerificationScript,
+  shortErrorLine,
+  verificationLogDirectory,
+  type SpawnResult,
+} from './verification-output.ts';
 import { canStartVerification } from './verification-policy.ts';
 import { workspaceDigest } from './workspace-state.ts';
 import { createTaskTelemetry, telemetryEnabled } from './task-telemetry.ts';
@@ -191,105 +199,6 @@ function buildTasks(commands: Command[], config: Config): Task[] {
   return tasks;
 }
 
-interface SpawnResult {
-  outcome: Outcome;
-  code: number;
-  error?: string;
-}
-
-function runScript(
-  script: string,
-  cwd: string,
-  runtime: ReturnType<typeof selectNodeRuntime>,
-  env: NodeJS.ProcessEnv,
-  timeoutMs: number,
-  register: (cancel: (reason: string) => void) => void,
-): Promise<SpawnResult> {
-  const pnpm = process.env.npm_execpath;
-  if (!pnpm) return Promise.resolve<SpawnResult>({ outcome: 'failure', code: 1, error: 'Run through pnpm' });
-  const scriptMode = /\.[cm]?js$/iu.test(pnpm);
-  const command = scriptMode ? runtime.command : pnpm;
-  const args = scriptMode ? [pnpm, 'run', script] : ['run', script];
-  return new Promise<SpawnResult>((settle) => {
-    let child: ChildProcess;
-    try {
-      child = spawn(command, args, {
-        cwd,
-        env,
-        stdio: 'inherit',
-        windowsHide: true,
-        detached: process.platform !== 'win32',
-      });
-    } catch (error) {
-      settle({ outcome: 'failure', code: 1, error: error instanceof Error ? error.message : String(error) });
-      return;
-    }
-    let ended = false;
-    let cancelled = false;
-    let timedOut = false;
-    let spawnError: Error | undefined;
-    let killTimer: NodeJS.Timeout | undefined;
-    let orphanTimer: NodeJS.Timeout | undefined;
-    let childExited = false;
-    let childClosed = false;
-    const finish = (result: SpawnResult) => {
-      if (ended) return;
-      ended = true;
-      clearTimeout(timer);
-      if (killTimer) clearTimeout(killTimer);
-      if (orphanTimer) clearTimeout(orphanTimer);
-      groupWatcher.stop();
-      settle(result);
-    };
-    const settleFromExit = () => {
-      const code = child.exitCode;
-      const signal = child.signalCode;
-      if (timedOut) finish({ outcome: 'failure', code: code && code > 0 ? code : 1, error: 'Timed out after ' + timeoutMs + 'ms' });
-      else if (cancelled) finish({ outcome: 'cancelled', code: 1 });
-      else if (spawnError) finish({ outcome: 'failure', code: 1, error: spawnError.message });
-      else if (code === 0) finish({ outcome: 'success', code: 0 });
-      else finish({ outcome: 'failure', code: code && code > 0 ? code : signal ? 1 : 1 });
-    };
-    const checkGroup = () => {
-      if (!ended && childExited && childClosed && !processGroupAlive(child)) settleFromExit();
-    };
-    const groupWatcher = watchPosixProcessGroup(child, checkGroup);
-    const cancel = (reason: string) => {
-      if (ended || cancelled) return;
-      cancelled = true;
-      if (reason === 'timeout') timedOut = true;
-      if (orphanTimer) clearTimeout(orphanTimer);
-      orphanTimer = undefined;
-      terminateProcess(child, 'SIGTERM', true);
-      killTimer = setTimeout(() => {
-        terminateProcess(child, 'SIGKILL', true);
-        checkGroup();
-      }, 3_000);
-    };
-    register(cancel);
-    const timer = setTimeout(() => cancel('timeout'), timeoutMs);
-    child.once('error', (error) => {
-      spawnError = error;
-      if (child.pid === undefined) finish({ outcome: 'failure', code: 1, error: error.message });
-      else cancel('error');
-    });
-    child.once('exit', () => {
-      childExited = true;
-      if (ended || cancelled || orphanTimer !== undefined) return checkGroup();
-      orphanTimer = setTimeout(() => {
-        orphanTimer = undefined;
-        if (!ended && processGroupAlive(child)) terminateProcess(child, 'SIGKILL', true);
-        checkGroup();
-      }, 2_000);
-      checkGroup();
-    });
-    child.once('close', () => {
-      childClosed = true;
-      if (childExited) checkGroup();
-    });
-  });
-}
-
 async function runGraph(
   tasks: Task[],
   config: Config,
@@ -298,6 +207,8 @@ async function runGraph(
   env: NodeJS.ProcessEnv,
   check: CheckFactory,
   telemetry: ReturnType<typeof createTaskTelemetry>,
+  logDir: string | undefined,
+  details: Map<string, SpawnResult>,
 ): Promise<{ records: CheckRecord[]; exitCode: number }> {
   const submittedAt = Date.now();
   for (const task of tasks) task.submittedAt ??= submittedAt;
@@ -374,6 +285,7 @@ async function runGraph(
         let cancelCurrent = (_reason: string) => {};
         active.set(task.id, { cancel: (reason) => cancelCurrent(reason), completion });
         const complete = (result: SpawnResult) => {
+          details.set(task.id, result);
           const durationMs = Date.now() - startedAt;
           task.state = result.outcome;
           telemetry?.record({
@@ -387,14 +299,24 @@ async function runGraph(
           records[task.index] = { ...check(task.id, result.outcome), script: task.script };
           active.delete(task.id);
           if (result.outcome === 'failure') {
-            if (result.error) console.error('verification local ' + task.id + ': ' + result.error);
+            if (result.error && logDir === undefined) console.error('verification local ' + task.id + ': ' + result.error);
             stop('failure', result.code > 0 ? result.code : 1);
           }
           resolveCompletion();
         };
-        runScript(task.script, cwd, runtime, env, config.timeoutMs, (cancel) => {
-          cancelCurrent = cancel;
-        }).then(complete, (error: unknown) => {
+        const safeName = task.script.replace(/[^a-z0-9.-]/giu, '-');
+        const taskLogPath = logDir === undefined ? undefined : join(logDir, `${String(task.index).padStart(2, '0')}-${safeName}.log`);
+        runVerificationScript(
+          task.script,
+          cwd,
+          runtime,
+          env,
+          config.timeoutMs,
+          (cancel) => {
+            cancelCurrent = cancel;
+          },
+          taskLogPath,
+        ).then(complete, (error: unknown) => {
           complete({ outcome: 'failure', code: 1, error: error instanceof Error ? error.message : String(error) });
         });
       }
@@ -425,6 +347,7 @@ async function runGraph(
 export async function verifyLocal(commands: string[], check: CheckFactory): Promise<void> {
   const cwd = process.cwd();
   const startedAt = Date.now();
+  const verbose = process.env.DSH_VERIFICATION_VERBOSE === '1';
   if (!process.env.npm_execpath) throw new Error('Run through pnpm');
   const startedRevision = revision(cwd);
   const startedDirty = dirty(cwd);
@@ -442,25 +365,37 @@ export async function verifyLocal(commands: string[], check: CheckFactory): Prom
   } catch (error) {
     const records = parsed.map((command) => ({ ...check(command.id, 'cancelled'), script: command.script }));
     const finishedDigest = workspaceDigest(cwd);
-    console.log(
-      'verification-local-v1 ' +
-        JSON.stringify({
-          version: 1,
-          verifierSha: startedRevision,
-          subjectSha: startedRevision,
-          dirty: startedDirty || dirty(cwd),
-          changed: revision(cwd) !== startedRevision || finishedDigest !== startedDigest,
-          inputDigest: { started: startedDigest, finished: finishedDigest },
-          checks: records,
-        }),
-    );
+    const dir = verificationLogDirectory(cwd);
+    mkdirSync(dir, { recursive: true });
+    const changed = startedDirty || dirty(cwd) || revision(cwd) !== startedRevision || finishedDigest !== startedDigest;
+    const payload = {
+      version: 1,
+      verifierSha: startedRevision,
+      subjectSha: startedRevision,
+      dirty: startedDirty || dirty(cwd),
+      changed,
+      logDir: dir,
+      inputDigest: { started: startedDigest, finished: finishedDigest },
+      checks: records,
+    };
+    writeFileSync(join(dir, 'report.txt'), 'verification-local-v1 ' + JSON.stringify(payload) + '\n', 'utf8');
+    if (verbose) console.log('verification-local-v1 ' + JSON.stringify(payload));
+    else {
+      const message = error instanceof Error ? error.message : String(error);
+      console.log(
+        `本地验证未启动：配置校验失败（${shortErrorLine(message)}）；请按报错提示修正参数或环境变量；报告：${join(dir, 'report.txt')}`,
+      );
+    }
     throw error;
   }
   const telemetry = createTaskTelemetry(cwd, telemetryEnabled());
+  const dir = verificationLogDirectory(cwd);
+  mkdirSync(dir, { recursive: true });
+  const details = new Map<string, SpawnResult>();
   telemetry?.record({ kind: 'verification', event: 'start' });
   let result: Awaited<ReturnType<typeof runGraph>>;
   try {
-    result = await runGraph(tasks, config, cwd, runtime, env, check, telemetry);
+    result = await runGraph(tasks, config, cwd, runtime, env, check, telemetry, verbose ? undefined : dir, details);
   } catch (error) {
     telemetry?.record({ kind: 'verification', event: 'finish', outcome: 'failure', durationMs: Date.now() - startedAt });
     throw error;
@@ -471,18 +406,19 @@ export async function verifyLocal(commands: string[], check: CheckFactory): Prom
   const changed = finishedRevision !== startedRevision || finishedDigest !== startedDigest;
   if (result.exitCode !== 0) process.exitCode = result.exitCode;
   else if (changed) process.exitCode = 1;
-  console.log(
-    'verification-local-v1 ' +
-      JSON.stringify({
-        version: 1,
-        verifierSha: startedRevision,
-        subjectSha: startedRevision,
-        dirty: startedDirty || finishedDirty,
-        changed,
-        inputDigest: { started: startedDigest, finished: finishedDigest },
-        checks: result.records,
-      }),
-  );
+  const payload = {
+    version: 1,
+    verifierSha: startedRevision,
+    subjectSha: startedRevision,
+    dirty: startedDirty || finishedDirty,
+    changed,
+    logDir: dir,
+    inputDigest: { started: startedDigest, finished: finishedDigest },
+    checks: result.records,
+  };
+  writeFileSync(join(dir, 'report.txt'), 'verification-local-v1 ' + JSON.stringify(payload) + '\n', 'utf8');
+  if (verbose) console.log('verification-local-v1 ' + JSON.stringify(payload));
+  else printVerificationSummary(result.records, result.exitCode ?? 0, changed, Date.now() - startedAt, dir, details);
   if (changed) console.error('Workspace inputs changed during verification');
   telemetry?.record({
     kind: 'verification',

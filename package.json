@@ -119,7 +119,10 @@
     "e2e:flake-report": "node scripts/e2e-flake-report.ts",
     "e2e:sanitize": "node scripts/e2e-sanitize.ts",
     "release:plan": "node scripts/publish-release.ts",
-    "release:verify": "node scripts/verify-published.ts"
+    "release:verify": "node scripts/verify-published.ts",
+    "test:changed": "node scripts/test-selection.ts --run",
+    "test:plan": "node scripts/test-selection.ts",
+    "prove-fix": "node scripts/prove-fix.ts"
   },
   "dsh": {
     "bundle": {

@@ -15,7 +15,7 @@ dshTest.describe('DSH-Reach 设置', () => {
 
     const settings = browser.locator('[data-page="settings"]:not([aria-busy="true"])');
     await expect(settings).toBeVisible();
-    await expect(browser.locator('[data-page="settings"] [data-service-row]')).toHaveCount(9);
+    await expect(browser.locator('[data-page="settings"] [data-service-row]')).toHaveCount(10);
     await expect(screen.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
     await screen.getByRole('tab', { name: /^(快速|Fast)$/u }).click();
     await screen.getByRole('button', { name: /搜索与抓取策略|Search and fetch strategy/u }).click();

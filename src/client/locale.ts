@@ -76,6 +76,8 @@ export const en = {
 
   backendHttp: 'Direct HTTP',
   backendHttpDesc: 'Fetches a URL without an extractor.',
+  backendX: 'X (Twitter)',
+  backendXDesc: 'Off by default. Cookies go only to x.com.',
 
   fSearchMode: 'Search mode',
   hSearchMode: 'Choose sources automatically, try one at a time, or compare sources.',
@@ -94,9 +96,9 @@ export const en = {
   hCleanExtractProviders: 'Comma-separated backend ids, preferred first.',
   fIntentRouting: 'Intent routing',
   fFxEmbedEnabled: 'Read public X posts via FxEmbed',
-  hFxEmbedEnabled: 'In auto routing, send public X post IDs to api.fxtwitter.com for posts and Articles. Session mode takes precedence.',
+  hFxEmbedEnabled: 'Send public post IDs to api.fxtwitter.com.',
   fXSessionEnabled: 'Use an X session',
-  hXSessionEnabled: 'Use DSH_REACH_X_COOKIE only on x.com for site:x.com searches and X posts in auto routing. No third-party fallback.',
+  hXSessionEnabled: 'Use DSH_REACH_X_COOKIE on x.com only.',
   hIntentRouting: 'Use the role-table order when a technical, news or Chinese-community route matches.',
   fLanguageRouting: 'Language routing',
   hLanguageRouting: 'Detect the query language and pass it to Tavily and AnySearch.',
