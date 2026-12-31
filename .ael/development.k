@@ -34,6 +34,7 @@ ael.Invariant("development_cache_matches_inputs") {
 impl.Bind(ref.invariant("development_cache_matches_inputs")) {
     verified_by = [
         impl.file("tests/pack-cache.e2e.ts", purpose = "Runs the real package-cache CLI to check reuse, invalidation, corruption, competing callers and failed builds.")
+        impl.file("tests/pack-toolchain.e2e.ts", purpose = "Checks Corepack pnpm resolution and offline packing without package manager version bootstrap requests.")
         impl.file("tests/format-cache.e2e.ts", purpose = "Runs native content-cached formatting and rejects content, configuration and plugin changes without modifying inputs.")
         impl.file("tests/developer-runtime.e2e.ts", purpose = "Exercises the development runtime used by cached verification commands.")
     ]

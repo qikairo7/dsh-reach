@@ -41,6 +41,7 @@ export {
   buildEnvironment,
   envFor,
   exists,
+  packEnvironment,
   portOpen,
   processStartedAt,
   readSession,
