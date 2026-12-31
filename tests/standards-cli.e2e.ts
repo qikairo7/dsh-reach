@@ -226,12 +226,15 @@ test.describe('离线评测命令', { platforms: ['node'], tags: ['standards', '
         { systemPromptExtra: 2 },
         { agentsFile: 'dsh-workspace.md', agentsText: 'mix' },
         { agentsFile: '../codex-baseline.md' },
-        { skillNames: [['ego-browser']] },
+        { skillNames: [['source-verify']] },
         { skillNames: ['absent'] },
         { skillFiles: ['absent.json'] },
         { skills: [{ name: 'no-content' }] },
         { skills: ['a', 'b'].map((name) => ({ id: 'same', name, description: 'probe', content: name })) },
-        { skillNames: ['ego-browser'], skillFiles: ['ego-browser-v1.json'] },
+        {
+          skills: [{ id: 'source-verify-alt', name: 'source-verify', description: 'probe', content: 'body' }],
+          skillNames: ['source-verify'],
+        },
       ]) {
         writeFileSync(file, JSON.stringify({ id: 'probe', description: 'probe', ...override }));
         const result = spawnSync(process.execPath, args, {
@@ -322,16 +325,14 @@ test.describe('离线评测命令', { platforms: ['node'], tags: ['standards', '
         ['codex', 'baseline', null, null],
         ['dsh', 'baseline', null, null],
         ['codex', 'baseline-codex-agents', 'codex-baseline', null],
-        ['codex', 'baseline-codex-agents', 'codex-baseline', null, 'codex-ego-newtab-recovery'],
-        ['codex', 'baseline-codex-ego-skill', 'codex-baseline', 'ego-browser'],
-        ['codex', 'baseline-codex-ego-skill', 'codex-baseline', 'ego-browser', undefined, ''],
-        ['codex', 'baseline-codex-ego-skill', 'codex-baseline', 'ego-browser', undefined, 'missing-skill'],
+        ['codex', 'improved-v1', 'codex-baseline-v1', 'source-verify'],
+        ['codex', 'improved-v1', 'codex-baseline-v1', 'source-verify', undefined, ''],
+        ['codex', 'improved-v1', 'codex-baseline-v1', 'source-verify', undefined, 'missing-skill'],
         ['dsh', 'baseline-dsh-agents', 'dsh-workspace', null],
-        ['codex', 'improved-v1', 'codex-baseline-v1', 'ego-browser-v1'],
-        ['dsh', 'improved-v1', 'dsh-workspace-v1', 'ego-browser-v1'],
+        ['dsh', 'improved-v1', 'dsh-workspace-v1', 'source-verify'],
       ] as const) {
         requests.length = 0;
-        requestedName = name ?? (skillId ? 'ego-browser' : '');
+        requestedName = name ?? (skillId ? 'source-verify' : '');
         const scenario = caseId ?? (environment === 'codex' ? 'codex-firecrawl-objective-param' : 'dsh-claim-citation');
         const args = [
           join(dir, 'cli.ts'),
@@ -372,7 +373,7 @@ test.describe('离线评测命令', { platforms: ['node'], tags: ['standards', '
           promptHash: createHash('sha256').update(system).digest('hex'),
           workspaceBytes: agent ? readFileSync(join(dir, 'agents', agent + '.md')).length : 0,
           availableSkills: skillId ? [skillId] : [],
-          openedSkills: requestedName === 'ego-browser' ? [skillId] : [],
+          openedSkills: requestedName === 'source-verify' ? [skillId] : [],
         });
         if (agent) {
           expect(system).toContain(readFileSync(join(dir, 'agents', agent + '.md'), 'utf8'));
@@ -400,7 +401,7 @@ test.describe('离线评测命令', { platforms: ['node'], tags: ['standards', '
           const result = followUp.messages.find(
             (message: { role: string; tool_call_id?: string }) => message.role === 'tool' && message.tool_call_id === 'read',
           );
-          if (requestedName === 'ego-browser') expect(result.content).toContain(skill.content);
+          if (requestedName === 'source-verify') expect(result.content).toContain(skill.content);
           else expect(result.content).not.toContain(skill.content);
         }
       }
