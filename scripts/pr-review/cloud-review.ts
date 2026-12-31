@@ -8,6 +8,39 @@ import { VERIFIER_LOCKFILE, evidenceCovers, validateVerifierBatches, verifierIns
 
 const { rev, diff, context } = reviewTarget();
 const model = session(rev);
+const EVIDENCE_FORMAT =
+  'evidence 字段必须严格以「路径:起始行号」或「路径:起始行号-结束行号」开头，随后一个空格和具体原因，例如「src/a.ts:12 反证原因」或「src/a.ts:12-15 反证原因」。起始与结束行号必须是 lines 中对应 path 的 spans 覆盖的整数行，且结束行不小于起始行、整段落在同一 span 内；禁止省略行号或写成路径列表。';
+
+function evidenceInSpans(evidence: string, lines: { path: string; spans: [number, number][] }[]) {
+  const colon = evidence.indexOf(':');
+  if (colon <= 0) return false;
+  const path = evidence.slice(0, colon);
+  const match = /^(\d+)(?:\s*-\s*(\d+))?\s+\S[\s\S]*$/u.exec(evidence.slice(colon + 1));
+  if (!match) return false;
+  const start = Number(match[1]);
+  const end = match[2] === undefined ? start : Number(match[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start || end - start >= 50) return false;
+  return lines.some(
+    ({ path: linePath, spans }) => linePath === path && spans.some(([spanStart, size]) => start >= spanStart && end < spanStart + size),
+  );
+}
+
+function answersLocated(
+  answers: unknown,
+  candidates: unknown[],
+  lines: { path: string; spans: [number, number][] }[],
+): answers is { index: number; evidence: string }[] {
+  return (
+    Array.isArray(answers) &&
+    answers.length === candidates.length &&
+    answers.every((item, i) => {
+      if (!item || typeof item !== 'object' || !('index' in item) || !('evidence' in item)) return false;
+      const { index, evidence } = item as { index: unknown; evidence: unknown };
+      return index === i && typeof evidence === 'string' && evidenceInSpans(evidence, lines);
+    })
+  );
+}
+
 const reports: Assessment[] = [];
 const decisions: unknown[] = [];
 const verifierReviews: { batch: number; paths: string[]; report: Assessment }[] = [];
@@ -84,28 +117,29 @@ try {
       candidatePacket,
     );
     decisions.push(challenge);
-    const valid = (items: { index: number; evidence: string }[]) =>
-      Array.isArray(items) &&
-      items.length === candidates.length &&
-      items.every(
-        (item, i) =>
-          item.index === i &&
-          typeof item.evidence === 'string' &&
-          candidatePacket.lines.some(({ path, spans }) => {
-            if (!item.evidence.startsWith(path + ':')) return false;
-            const match = /^([1-9]\d*)\s+\S/u.exec(item.evidence.slice(path.length + 1));
-            const line = Number(match?.[1]);
-            return spans.some(([start, size]) => line >= start && line < start + size);
-          }),
+    let challengeAnswers = challenge && typeof challenge === 'object' && 'answers' in challenge ? challenge.answers : undefined;
+    if (!answersLocated(challengeAnswers, candidates, candidatePacket.lines)) {
+      const retried = await model.assess(
+        'challenge',
+        '逐项尝试用现有防护推翻候选问题。上一次回答的 evidence 字段格式不符合定位要求，请保留原有判断和索引顺序，只把每项 evidence 修正为「路径:行号 具体原因」或「路径:起始行-结束行 具体原因」，且行号落在 lines 对应 path 的 spans 范围内。返回完整 {"answers":[{"index":0,"evidence":"路径:行号 原因"}]}。' +
+          EVIDENCE_FORMAT,
+        { ...candidatePacket, previousAnswers: challengeAnswers },
       );
-    if (!valid(challenge.answers)) throw new Error('Missing counterevidence');
+      decisions.push(retried);
+      challengeAnswers = retried && typeof retried === 'object' && 'answers' in retried ? retried.answers : undefined;
+    }
+    if (!answersLocated(challengeAnswers, candidates, candidatePacket.lines)) throw new Error('Missing counterevidence');
+    const normalizedChallenge = { answers: challengeAnswers };
     const judge = await model.assess(
       'judge',
-      '独立裁决每个候选，逐项核实反证，只有可定位且可证明不成立时才驳回。证据位置须取自实际变更行。按输入顺序返回 {"answers":[{"index":0,"decision":"uphold|dismiss|uncertain","evidence":"路径:行号 具体依据"}]}。',
-      { ...candidatePacket, challenge },
+      '独立裁决每个候选，逐项核实反证，只有可定位且可证明不成立时才驳回。证据位置须取自实际变更行。按输入顺序返回 {"answers":[{"index":0,"decision":"uphold|dismiss|uncertain","evidence":"路径:行号 具体依据"}]}。' +
+        EVIDENCE_FORMAT,
+      { ...candidatePacket, challenge: normalizedChallenge },
     );
     decisions.push(judge);
-    if (!valid(judge.answers) || !judge.answers.every((item: { decision: string }) => item.decision === 'dismiss'))
+    const judgeAnswers = judge && typeof judge === 'object' && 'answers' in judge ? judge.answers : undefined;
+    if (!answersLocated(judgeAnswers, candidates, candidatePacket.lines)) throw new Error('Invalid judge evidence');
+    if (!judgeAnswers.every((item) => 'decision' in item && (item as { decision: unknown }).decision === 'dismiss'))
       throw new Error('Unresolved OCR findings');
   }
   const verdict = { revision: rev, reports, prior: null, timestamp: Date.now() };
