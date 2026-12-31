@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { experimental_decide } from 'ai';
 import { htmlReporter } from '@e2e-dev/html-reporter';
 import { web } from '@e2e-dev/web';
@@ -12,6 +13,7 @@ const networkLog = process.env.DSH_E2E_NETWORK_LOG;
 if (process.send && networkLog && basename(networkLog) === 'network-logic.jsonl') isolateLogicWorker(networkLog);
 
 const localFile = new URL('./.env.e2e.local', import.meta.url);
+const projectRoot = fileURLToPath(new URL('.', import.meta.url));
 const local = readLocalE2eEnv(process.env, localFile);
 
 function isolatedToken() {
@@ -102,7 +104,7 @@ const desktopTarget = {
   platform: 'web',
   engine: web({ viewport: { width: 1710, height: 969 }, locale: 'zh-CN' }),
   app: {
-    url: desktopAppUrl(process.env, process.argv.slice(2)),
+    url: desktopAppUrl(process.env, process.argv.slice(2), projectRoot),
     identity: 'dsh-reach-isolated-desktop',
   },
 };
@@ -116,7 +118,7 @@ export default {
     },
     desktopTarget,
   ],
-  agents: localAgents(process.env, localFile),
+  agents: localAgents(process.env, localFile, process.argv.slice(2), projectRoot),
   secrets: Object.fromEntries(
     Object.entries({ isolatedSession: token, jev: process.env.TYPESAFE_AI_API_KEY, magpie: process.env.MAGPIE_API_KEY }).filter(
       ([, value]) => value && value.length >= 6,

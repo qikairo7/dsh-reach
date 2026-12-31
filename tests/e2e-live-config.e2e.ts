@@ -56,6 +56,9 @@ test.describe('E2E magpie 模型与隔离宿主配置', { platforms: ['node'], t
     expect(Object.keys(localAgents(base, missing, ['mcp']))).toEqual(['default']);
     expect(Object.keys(localAgents({ ...base, DSH_E2E_AGENT: 'live' }, missing, ['run']))).toEqual(['default']);
     expect(Object.keys(localAgents({ ...base, DSH_E2E_AGENT: 'record' }, missing, ['run']))).toEqual(['default']);
+    expect(localAgents(base, missing, ['run', '--grep', 'mcp'])).toEqual({});
+    expect(localAgents(base, missing, ['run', 'tests/explore-helper.e2e.ts'])).toEqual({});
+    expect(localAgents(base, missing, ['run', '--config', 'explore.config.ts'])).toEqual({});
   });
 
   test('live 模型请求会把会话 token 与本地路径脱敏后才发往网关', async () => {

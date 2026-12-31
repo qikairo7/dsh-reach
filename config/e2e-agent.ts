@@ -55,14 +55,15 @@ export function resolveMagpieConnection(
 
 export function allowsLiveModel(env: AgentRuntimeEnv, argv: readonly string[]): boolean {
   if (env.DSH_E2E_AGENT === 'live' || env.DSH_E2E_AGENT === 'record') return true;
-  const commands = argv.filter((arg) => !arg.startsWith('-'));
-  return commands.some((arg) => arg === 'explore' || arg === 'mcp');
+  const subcommand = argv[0];
+  return subcommand === 'explore' || subcommand === 'mcp';
 }
 
 export function localAgents(
   env: AgentRuntimeEnv,
   localFile: string | URL,
   argv: readonly string[] = process.argv.slice(2),
+  projectRoot?: string,
 ): NonNullable<E2EConfig['agents']> {
   const replay = env.DSH_E2E_AGENT === 'replay';
   const local = readLocalE2eEnv(env, localFile);
@@ -74,7 +75,7 @@ export function localAgents(
     ? 'offline-replay'
     : env.MAGPIE_API_KEY?.trim() || local.MAGPIE_API_KEY?.trim() || (isCiEnv(env) ? '' : 'local-loopback');
   if (!apiKey) return {};
-  const token = isolatedSessionToken(env);
+  const token = isolatedSessionToken({ ...process.env, ...env }, projectRoot);
   let remaining = 40;
   const magpie = createOpenAICompatible({
     name: 'magpie',
@@ -99,9 +100,10 @@ export function localAgents(
   return { default: { model: magpie.chatModel(model) } };
 }
 
-function sessionFilePath(env: AgentRuntimeEnv): string {
-  const configured = env.DSH_E2E_SESSION_FILE?.trim() || process.env.DSH_E2E_SESSION_FILE?.trim();
-  return configured ? resolve(configured) : resolve('.e2e/dsh-session.json');
+function sessionFilePath(env: AgentRuntimeEnv, projectRoot?: string): string {
+  const configured = env.DSH_E2E_SESSION_FILE?.trim();
+  const rootDir = projectRoot ?? process.cwd();
+  return configured ? resolve(rootDir, configured) : resolve(rootDir, '.e2e/dsh-session.json');
 }
 
 function isInsideTemp(filePath: string): boolean {
@@ -110,8 +112,8 @@ function isInsideTemp(filePath: string): boolean {
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
 }
 
-export function isolatedSessionToken(env: AgentRuntimeEnv): string | undefined {
-  const file = sessionFilePath(env);
+export function isolatedSessionToken(env: AgentRuntimeEnv, projectRoot?: string): string | undefined {
+  const file = sessionFilePath(env, projectRoot);
   if (!existsSync(file)) return undefined;
   try {
     const session: unknown = JSON.parse(readFileSync(file, 'utf8'));
@@ -124,7 +126,7 @@ export function isolatedSessionToken(env: AgentRuntimeEnv): string | undefined {
   }
 }
 
-export function desktopAppUrl(env: AgentRuntimeEnv, argv: readonly string[] = process.argv.slice(2)): string {
+export function desktopAppUrl(env: AgentRuntimeEnv, argv: readonly string[] = process.argv.slice(2), projectRoot?: string): string {
   const explicit = env.DSH_E2E_DESKTOP_URL?.trim();
   if (explicit) {
     const url = loopbackUrl(explicit);
@@ -132,7 +134,7 @@ export function desktopAppUrl(env: AgentRuntimeEnv, argv: readonly string[] = pr
     return url.origin;
   }
   if (!allowsLiveModel(env, argv)) return DEFAULT_DESKTOP_ORIGIN;
-  const file = sessionFilePath(env);
+  const file = sessionFilePath(env, projectRoot);
   if (!existsSync(file)) return DEFAULT_DESKTOP_ORIGIN;
   try {
     const session: unknown = JSON.parse(readFileSync(file, 'utf8'));
