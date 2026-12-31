@@ -87,21 +87,24 @@ test.describe('增量质量审查', { platforms: ['node'], tags: ['smoke', 'gree
     const lines = Array.from({ length: 12 }, (_, index) => `export const value${index} = object!.id;`);
     writeFileSync(join(repo.cwd, 'src', 'many.ts'), lines.join('\n') + '\n');
     const result = repo.run('check', repo.commit(), -1);
-    expect(result.status).toBe(1);
-    const output = result.stdout.trim().split('\n');
-    expect(output).toHaveLength(2);
-    expect(output[1]).toContain('src/many.ts:12 non-null assertion');
-    const detail = output[1]?.match(/其余 4 项见 ([^：]+)：/u)?.[1];
-    expect(detail).toBeTruthy();
+    let detail: string | undefined;
     try {
+      expect(result.status).toBe(1);
+      const output = result.stdout.trim().split('\n');
+      expect(output).toHaveLength(2);
+      expect(output[1]).toContain('src/many.ts:12 non-null assertion');
+      detail = output[1]?.match(/其余 4 项见 ([^：]+)：/u)?.[1];
+      expect(detail).toBeTruthy();
       expect(existsSync(detail ?? '')).toBe(true);
       const details = readFileSync(detail ?? '', 'utf8')
         .trim()
         .split('\n');
       expect(details).toHaveLength(12);
+      expect(details[0]).toContain('src/many.ts:1 non-null assertion');
+      expect(details[11]).toContain('src/many.ts:12 non-null assertion');
       expect(details[11]).toContain('禁止 ! 断言');
     } finally {
-      rmSync(dirname(detail ?? ''), { recursive: true, force: true });
+      if (detail) rmSync(dirname(detail), { recursive: true, force: true });
     }
   });
 
