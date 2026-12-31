@@ -14,6 +14,32 @@ function quantity(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+function transientStatus(status: number) {
+  return status === 408 || status === 409 || status === 429 || status >= 500;
+}
+
+function transientError(error: unknown) {
+  if (error instanceof TypeError) return true;
+  return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+}
+
+function retryBaseDelay() {
+  const raw = process.env.MODEL_RETRY_BASE_DELAY_MS;
+  if (raw === undefined) return 5000;
+  if (!/^\d+$/u.test(raw)) throw new Error('Invalid MODEL_RETRY_BASE_DELAY_MS');
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value > 60000) throw new Error('Invalid MODEL_RETRY_BASE_DELAY_MS');
+  return value;
+}
+
+async function pause(milliseconds: number) {
+  await new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export function session(rev: Revision) {
   const token = required('MODEL_KEY');
   delete process.env.MODEL_KEY;
@@ -22,42 +48,71 @@ export function session(rev: Revision) {
   async function query(role: string, prompt: string, packet: unknown) {
     const body = reviewRequest(prompt, packet);
     inspectReview(body);
-    const turn = {
+    const baseDelay = retryBaseDelay();
+    for (let attemptIndex = 0; attemptIndex < 3; attemptIndex++) {
+      const outcome = await requestOnce(body, role);
+      if (outcome.content !== null) return outcome.content;
+      if (attemptIndex === 2) throw new Error(outcome.error);
+      await pause(baseDelay * (attemptIndex + 1));
+    }
+    throw new Error('Incomplete model response');
+  }
+  async function requestOnce(body: string, role: string): Promise<{ content: string | null; error: string }> {
+    const turn: { id: string; pr: number; head: string; role: string; input: number | null; output: number | null; usd: number | null } = {
       id: attempt() + '.' + (calls.length + 1),
       pr: rev.pr,
       head: rev.head,
       role,
-      input: quantity(null),
-      output: quantity(null),
-      usd: quantity(null),
+      input: null,
+      output: null,
+      usd: null,
     };
     calls.push(turn);
-    const response = await fetch(config.endpoint, {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(300000),
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body,
-    });
-    if (!response.ok) throw new Error('Model HTTP ' + response.status);
-    const result = JSON.parse(await response.text());
-    turn.input = quantity(result.usage?.prompt_tokens);
-    turn.output = quantity(result.usage?.completion_tokens);
-    const amount = result.usage?.cost_usd;
-    if (typeof amount === 'number' && Number.isFinite(amount) && amount >= 0) turn.usd = amount;
-    if (!['stop', 'tool_calls'].includes(result.choices?.[0]?.finish_reason)) throw new Error('Incomplete model response');
-    return result;
+    try {
+      const response = await fetch(config.endpoint, {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(300000),
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body,
+      });
+      const text = await response.text();
+      if (!response.ok) {
+        if (transientStatus(response.status)) return { content: null, error: 'Model HTTP ' + response.status };
+        throw new Error('Model HTTP ' + response.status);
+      }
+      const result: unknown = JSON.parse(text);
+      if (!isRecord(result)) return { content: null, error: 'Incomplete model response' };
+      const usage = isRecord(result.usage) ? result.usage : {};
+      turn.input = quantity(usage.prompt_tokens);
+      turn.output = quantity(usage.completion_tokens);
+      const amount = usage.cost_usd;
+      if (typeof amount === 'number' && Number.isFinite(amount) && amount >= 0) turn.usd = amount;
+      const choices = Array.isArray(result.choices) ? result.choices : [];
+      const first = isRecord(choices[0]) ? choices[0] : {};
+      if (first.finish_reason !== 'stop' && first.finish_reason !== 'tool_calls')
+        return { content: null, error: 'Incomplete model response' };
+      const message = isRecord(first.message) ? first.message : {};
+      if (typeof message.content !== 'string') return { content: null, error: 'Incomplete model response' };
+      return { content: message.content, error: '' };
+    } catch (error) {
+      if (transientError(error)) return { content: null, error: error instanceof Error ? error.message : 'Request failed' };
+      throw error;
+    }
   }
   return {
     async assess(role: string, prompt: string, packet: unknown) {
-      const reply = await query(role, prompt, packet);
-      const content = reply.choices[0].message.content;
-      inspect(content);
-      try {
-        return JSON.parse(content);
-      } catch {
-        throw new Error('Invalid decision format');
+      for (let attemptIndex = 0; attemptIndex < 2; attemptIndex++) {
+        const content = await query(role, prompt, packet);
+        inspect(content);
+        try {
+          return JSON.parse(content);
+        } catch {
+          if (attemptIndex === 1) throw new Error('Invalid decision format');
+          await pause(retryBaseDelay());
+        }
       }
+      throw new Error('Invalid decision format');
     },
     aggregate(inputTokens: unknown, outputTokens: unknown) {
       calls.push({

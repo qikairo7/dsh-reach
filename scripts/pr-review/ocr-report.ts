@@ -17,6 +17,25 @@ export function reviewTarget(includeContext = true) {
   return { rev, diff, context };
 }
 
+function candidateField(item: Record<string, unknown>, key: string): string | number | undefined {
+  const value = item[key];
+  if (key === 'start_line' || key === 'end_line')
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 ? value : undefined;
+  return typeof value === 'string' && value.length > 0 && value.length <= 100 ? value : undefined;
+}
+
+function candidateComments(comments: unknown[]) {
+  return comments.map((item) => {
+    const record = item && typeof item === 'object' && !Array.isArray(item) ? (item as Record<string, unknown>) : {};
+    const candidate: Record<string, unknown> = { path: record.path, content: record.content };
+    for (const key of ['start_line', 'end_line', 'category', 'severity']) {
+      const value = candidateField(record, key);
+      if (value !== undefined) candidate[key] = value;
+    }
+    return candidate;
+  });
+}
+
 export function officialReview(rev: Revision, usage: (input: unknown, output: unknown) => void): unknown[] {
   const source = readFileSync(join(required('RUNNER_TEMP'), 'official', 'ocr-result.json'), 'utf8');
   const result = JSON.parse(source);
@@ -55,8 +74,9 @@ export function officialReview(rev: Revision, usage: (input: unknown, output: un
     comments.some((item) => !rev.paths.includes(item?.path) || typeof item.content !== 'string' || !item.content.trim())
   )
     throw new Error('Incomplete OCR coverage');
-  inspect(JSON.stringify(comments));
-  return comments;
+  const candidates = candidateComments(comments);
+  inspect(JSON.stringify(candidates));
+  return candidates;
 }
 
 if (import.meta.main) {
