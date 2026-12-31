@@ -117,7 +117,7 @@ export function createServiceRenderers({
       ),
       h('span', { id: view.statusId, className: 'dshws-sr-only', role: 'status', 'aria-live': 'polite' }, view.status.text),
       h(UI.Switch, {
-        checked: view.enabled,
+        checked: draft.field(backend.toggleKey).value === true,
         showLabel: false,
         label: t('enableBackend', { name: t(backend.labelKey) }),
         disabled,

@@ -263,4 +263,108 @@ test.describe('X 接入统一搜索与抓取管道', { platforms: ['node'], tags
       },
     );
   });
+
+  test('开启登录态时 site:x.com 走 x 搜索来源，未开启登录态时仍走普通搜索引擎做站点过滤', async () => {
+    process.env.DSH_REACH_X_COOKIE = 'auth_token=secret-token; ct0=csrf';
+    try {
+      await withPublicToolRuntime(
+        {
+          pluginConfig: { xSessionEnabled: true, fxEmbedEnabled: false, anysearchEnabled: true, httpEnabled: false },
+          fixtures: [
+            {
+              urlPrefix: 'https://x.com/search?',
+              body: '<article data-testid="tweet"><a href="/sample/status/888"><time datetime="2026-01-01T00:00:00Z"></time></a><div data-testid="tweetText">Session search hit</div></article>',
+            },
+          ],
+        },
+        async ({ execute, runtime }) => {
+          const text = await execute('web_search', { queries: ['site:x.com release notes'] });
+          assert.match(text, /Session search hit|x\.com\/sample\/status\/888/u, text);
+          assert.ok(
+            runtime.outbound.every((entry) => entry.target.startsWith('https://x.com/')),
+            JSON.stringify(runtime.outbound),
+          );
+        },
+      );
+    } finally {
+      delete process.env.DSH_REACH_X_COOKIE;
+    }
+
+    const { route } = await import('./support/host-search-routing.ts');
+    const { calls, result } = await route('site:x.com release notes', {
+      settings: { xSessionEnabled: false, fxEmbedEnabled: true, searchMode: 'fast', fastPrimaryProvider: 'exa', fastMaxFallbacks: 0 },
+      sources: () => [
+        { url: 'https://example.org/offsite', title: 'offsite', snippet: 'offsite snippet' },
+        { url: 'https://x.com/sample/status/888', title: 'onsite', snippet: 'onsite snippet' },
+      ],
+    });
+    assert.deepEqual(calls, ['exa']);
+    assert.deepEqual(
+      result.sources.map((source) => source.url),
+      ['https://x.com/sample/status/888'],
+    );
+  });
+
+  test('连续非法搜索查询与多次不匹配正文不会把 X 来源熔断冷却', async () => {
+    process.env.DSH_REACH_X_COOKIE = 'auth_token=secret-token; ct0=csrf';
+    try {
+      await withPublicToolRuntime(
+        {
+          pluginConfig: { xSessionEnabled: true, fxEmbedEnabled: false, httpEnabled: false, breakerFailureThreshold: 2 },
+          fixtures: [
+            {
+              urlPrefix: 'https://x.com/search?',
+              body: '<article data-testid="tweet"><a href="/sample/status/888"><time datetime="2026-01-01T00:00:00Z"></time></a><div data-testid="tweetText">Healthy session hit after invalid queries</div></article>',
+            },
+            { urlPrefix: 'https://api.fxtwitter.com/status/', body: { code: 200, tweet: { id: 'other', text: 'mismatched id body' } } },
+          ],
+        },
+        async ({ execute }) => {
+          for (let i = 0; i < 5; i += 1) {
+            const invalid = await execute('web_search', { queries: ['site:example.org topic site:x.com'] });
+            assert.match(invalid, /one public site query/u, invalid);
+          }
+          const valid = await execute('web_search', { queries: ['site:x.com healthy topic'] });
+          assert.match(valid, /Healthy session hit after invalid queries/u, valid);
+
+          for (let i = 0; i < 3; i += 1) {
+            const miss = await execute('web_fetch', { url: `https://x.com/article/${700 + i}` });
+            assert.doesNotMatch(miss, /mismatched id body|cooling down/u, miss);
+          }
+        },
+      );
+
+      await withPublicToolRuntime(
+        {
+          pluginConfig: { xSessionEnabled: false, fxEmbedEnabled: true, httpEnabled: false, breakerFailureThreshold: 2 },
+          fixtures: [
+            {
+              urlPrefix: 'https://api.fxtwitter.com/status/',
+              body: { code: 200, tweet: { id: 'different', text: 'mismatched' } },
+              maxUses: 3,
+            },
+            {
+              url: 'https://api.fxtwitter.com/status/702',
+              body: { code: 200, tweet: { id: '702', text: 'Healthy post after three mismatches' } },
+            },
+          ],
+        },
+        async ({ execute, runtime }) => {
+          for (let i = 0; i < 3; i += 1) {
+            const miss = await execute('web_fetch', { url: 'https://x.com/sample/status/701' });
+            assert.doesNotMatch(miss, /cooling down/u, miss);
+          }
+          assert.equal(
+            runtime.outbound.filter((entry) => entry.target === 'https://api.fxtwitter.com/status/701').length,
+            3,
+            'no cooldown: ' + JSON.stringify(runtime.outbound),
+          );
+          const healthy = await execute('web_fetch', { url: 'https://x.com/sample/status/702' });
+          assert.match(healthy, /Healthy post after three mismatches/u, healthy);
+        },
+      );
+    } finally {
+      delete process.env.DSH_REACH_X_COOKIE;
+    }
+  });
 });

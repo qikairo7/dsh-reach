@@ -27,7 +27,7 @@ export const ACTIVE_CLOUD_FETCH_PROVIDER_IDS = Object.freeze([
   'crawl4ai',
 ]);
 export const ACTIVE_FETCH_PROVIDER_IDS = Object.freeze(['http', ...ACTIVE_CLOUD_FETCH_PROVIDER_IDS]);
-const SEARCH_PROVIDER_SET = new Set<string>([...ACTIVE_SEARCH_PROVIDER_IDS, 'x']);
+const SEARCH_PROVIDER_SET = new Set<string>(ACTIVE_SEARCH_PROVIDER_IDS);
 const CLOUD_FETCH_PROVIDER_SET = new Set<string>(ACTIVE_CLOUD_FETCH_PROVIDER_IDS);
 const FETCH_PROVIDER_SET = new Set<string>([...ACTIVE_FETCH_PROVIDER_IDS, 'x']);
 const CONSTRAINT_CAPABLE = new Set(['keenable', 'zhihu', 'zhihu-site', 'tavily', 'exa', 'firecrawl', 'tinyfish']);
@@ -143,9 +143,6 @@ function constraintCapableFirst(order: string[]): void {
   order.sort((left, right) => Number(!CONSTRAINT_CAPABLE.has(left)) - Number(!CONSTRAINT_CAPABLE.has(right)));
 }
 export function searchProviderOrder({ query, intent, syntax, mode, baseOrder, settings, applyIntentPriority }: SearchRouteInput): string[] {
-  if (specializedSite(syntax.site) === 'x') {
-    return settings.xSessionEnabled === true ? ['x'] : [];
-  }
   const order: string[] = [];
   appendUnique(order, zhihuProviders(query, intent, syntax, settings), SEARCH_PROVIDER_SET, settings);
   appendUnique(order, baseOrder, SEARCH_PROVIDER_SET, settings);

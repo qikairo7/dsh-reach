@@ -20,6 +20,7 @@ DOMAIN,api.crawl4ai.com,台湾
 DOMAIN,api.exa.ai,香港
 DOMAIN,api.fetch.tinyfish.ai,台湾
 DOMAIN,api.firecrawl.dev,香港
+DOMAIN,api.fxtwitter.com,DIRECT
 DOMAIN,api.keenable.ai,台湾
 DOMAIN,api.search.tinyfish.ai,台湾
 DOMAIN,api.tavily.com,台湾

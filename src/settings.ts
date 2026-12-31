@@ -134,7 +134,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   crawl4ai: providerDefaults('crawl4ai', 'https://api.crawl4ai.com'),
   zhihu: providerDefaults('zhihu', 'https://developer.zhihu.com', 'search-only', { includeMetadata: true, searchMode: 'global' }),
   http: Object.freeze({ enabled: true }),
-  x: Object.freeze({ baseURL: 'https://x.com' }),
   semanticDedupThreshold: 0.95,
   enrichEnabled: true,
   enrichTopN: 1,

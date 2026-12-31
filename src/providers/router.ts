@@ -195,15 +195,19 @@ export class AutoFetchProvider {
 
   private async fetchXSpecialist(request: RoutedFetchRequest, signal: AbortSignal, settings: RouterSettings): Promise<WebFetchResult> {
     validateXFetchInput(request);
-    const fallbackOrder = this.defaultOrder(settings).filter((name) => name !== 'x' && providerCapabilityEnabled(settings, name, 'fetch'));
+    const fallbackOrder = this.defaultOrder(settings).filter((name) => name !== 'x');
     const requestSignal = combineDeadlineSignal(signal, AbortSignal.timeout(fetchDeadlineMs(settings)));
     let sessionError: unknown;
     try {
-      return await this.runner.attempt('x', 'fetch', request, requestSignal);
+      const result = await this.runner.attempt('x', 'fetch', request, requestSignal);
+      this.runner.recordTrail('fetch', ['x'], ['x']);
+      return result;
     } catch (error) {
       sessionError = error;
+      if (!requestSignal.aborted) this.runner.recordTrail('fetch', ['x'], []);
     }
-    if (signal.aborted || requestSignal.aborted) throw sessionError;
+    if (signal.aborted) throw sessionError;
+    if (requestSignal.aborted) throw webError('Web fetch timed out.', 'WEB_FETCH_TIMEOUT');
     if (
       sessionError instanceof ProviderSkipError ||
       hasErrorCode(sessionError, 'WEB_BLOCKED_URL') ||
@@ -218,13 +222,13 @@ export class AutoFetchProvider {
       return await this.runner.run({
         capability: 'fetch',
         order: fallbackOrder,
-        request: { ...request, fetchDeadlineAt: Date.now() + fetchDeadlineMs(settings) },
+        request: { ...request, fetchDeadlineAt: request.fetchDeadlineAt ?? Date.now() + fetchDeadlineMs(settings) },
         signal: requestSignal,
         maxAttempts: settings.fastMaxFallbacks ?? 2,
         weak: { isWeak: isWeakFetch, maxFallbacks: 1 },
       });
     } catch (fallbackError) {
-      if (hasErrorCode(sessionError, 'WEB_INVALID_RESPONSE')) throw sessionError;
+      if (requestSignal.aborted) throw webError('Web fetch timed out.', 'WEB_FETCH_TIMEOUT');
       if (hasErrorCode(fallbackError, 'WEB_PROVIDER_UNAVAILABLE')) throw sessionError;
       throw fallbackError;
     }

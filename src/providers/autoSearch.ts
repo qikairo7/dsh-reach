@@ -16,7 +16,7 @@ import { hasHan } from '../text.ts';
 import { constrainSearchResult, normalizeRouteMode, searchProviderOrder } from '../routingPolicy.ts';
 import { canFallbackFailure, errorMessage, hasErrorCode, webError } from '../errors.ts';
 import { ProviderSkipError } from '../providerRunner.ts';
-import { isXSearchQuery } from './x.ts';
+import { isXSearchQuery, validateXSearchInput } from './x.ts';
 import {
   AUTO_MAX_ENGINES,
   WEAK_SEARCH,
@@ -81,6 +81,7 @@ export class AutoSearchProvider {
     if (signal?.aborted === true) throw webError('Web search aborted', 'WEB_ABORTED', { cause: signal.reason });
     const settings = this.settings();
     const xSessionOnly = settings.xSessionEnabled === true && isXSearchQuery(request.query);
+    if (xSessionOnly) validateXSearchInput(request);
     const deadline = internalDeadlineSignal(internalDeadlineMs(settings));
     const requestSignal = combineDeadlineSignal(signal, deadline);
     const mode = normalizeRouteMode(settings.searchMode);

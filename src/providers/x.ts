@@ -1,7 +1,7 @@
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import { isPublicFetchRequest, isPublicSearchRequest } from '../cacheKey.ts';
 import { assertCloudFetchUrl } from '../cloudPolicy.ts';
-import { hasErrorCode, webError } from '../errors.ts';
+import { hasErrorCode, markInternalError, webError } from '../errors.ts';
 import { requestJSON } from '../http.ts';
 import { ProviderSkipError } from '../providerRunner.ts';
 import { parseQuerySyntax } from '../query.ts';
@@ -14,6 +14,7 @@ import { readSession, searchSession } from './xSession.ts';
 
 export const X_SESSION_COOKIE_REF = 'DSH_REACH_X_COOKIE';
 export const X_FXEMBED_PROBE_URL = 'https://x.com/jack/status/20';
+export const X_FXEMBED_BASE_URL = 'https://api.fxtwitter.com/status/';
 
 type CookieResolver = (reference: string | undefined) => Promise<string | undefined>;
 
@@ -134,7 +135,10 @@ async function runSessionFetch(
   await assertCloudFetchUrl(request.url);
   active.throwIfAborted();
   const content = await readSession(pathname, id, await readCookieOrSkip(resolve), active);
-  if (!content?.trim()) throw webError('X returned no matching post or article body.', 'WEB_INVALID_RESPONSE');
+  if (!content?.trim())
+    throw markInternalError(webError('X returned no matching post or article body.', 'WEB_INVALID_RESPONSE'), {
+      source: 'fetch-target-content',
+    });
   return textResult(request.url, content, settings.maxFetchChars);
 }
 
@@ -148,7 +152,7 @@ async function runFxEmbedFetch(
   active.throwIfAborted();
   await assertCloudFetchUrl(request.url);
   active.throwIfAborted();
-  const { data } = await requestJSON('https://api.fxtwitter.com/status/' + id, {
+  const { data } = await requestJSON(X_FXEMBED_BASE_URL + id, {
     provider: 'fxembed',
     operation: 'fetch',
     headers: { 'user-agent': USER_AGENT },
@@ -161,7 +165,10 @@ async function runFxEmbedFetch(
     throw webError('FxEmbed could not retrieve the requested post.', active.aborted ? 'WEB_ABORTED' : 'WEB_PROVIDER_ERROR');
   });
   const content = renderXPost(data, id, /\/article\//iu.test(new URL(request.url).pathname));
-  if (!content?.trim()) throw webError('X returned no matching post or article body.', 'WEB_INVALID_RESPONSE');
+  if (!content?.trim())
+    throw markInternalError(webError('X returned no matching post or article body.', 'WEB_INVALID_RESPONSE'), {
+      source: 'fetch-target-content',
+    });
   return textResult(request.url, content, settings.maxFetchChars);
 }
 

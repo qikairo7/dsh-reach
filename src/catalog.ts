@@ -76,7 +76,7 @@ export const PROVIDER_CATALOG = Object.freeze([
   }),
   Object.freeze({
     id: 'x',
-    capabilities: providerCapabilities('search', 'fetch'),
+    capabilities: providerCapabilities('fetch'),
     tier: 'free',
     settingsKey: 'x',
   }),
