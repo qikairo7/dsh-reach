@@ -1,0 +1,4 @@
+- id: agent-preset-registry
+  config:
+    default: !!js "process.env.DSH_E2E_PRESET ?? 'standard'"
+    legacyEnabled: !!js "process.env.DSH_E2E_PRESET !== 'ptc'"

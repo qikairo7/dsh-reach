@@ -3,7 +3,6 @@ import type { SettingsRow } from './catalog.ts';
 import type { Draft, DraftField } from './draft.ts';
 import type { HostPrimitives, HostReact, LocaleText, RenderNode } from './host.ts';
 import { failureClassKey, fieldHintKey, fieldLabelKey, optionLabelKey } from './locale.ts';
-import type { MenuState, SetState } from './page-types.ts';
 
 type FieldRendererInput = {
   h: HostReact['createElement'];
@@ -11,11 +10,11 @@ type FieldRendererInput = {
   t: LocaleText;
   draft: Draft;
   disabled: boolean;
-  openMenu: string | null;
-  setOpenMenu: SetState<string | null>;
 };
 
-export function createFieldRenderers({ h, UI, t, draft, disabled, openMenu, setOpenMenu }: FieldRendererInput) {
+const SWITCH_CONSTRAINT_KEYS = new Set(['fxEmbedEnabled', 'xSessionEnabled']);
+
+export function createFieldRenderers({ h, UI, t, draft, disabled }: FieldRendererInput) {
   const visible = (row: SettingsRow) => {
     if (draft.field(row.key).draft) return true;
     const quality = draft.field('searchMode').value === 'quality';
@@ -29,27 +28,11 @@ export function createFieldRenderers({ h, UI, t, draft, disabled, openMenu, setO
 
   const fieldProps = (row: SettingsRow) => ({ key: row.key, 'data-field': row.key, hidden: !visible(row) });
 
-  const helpButton = (row: SettingsRow) =>
-    h(
-      UI.Tooltip,
-      {
-        key: 'help',
-        label: t(fieldHintKey(row.key)),
-        side: 'top',
-        portal: false,
-        openOnClick: true,
-        maxWidth: 320,
-      },
-      h(
-        'button',
-        {
-          type: 'button',
-          className: 'dshws-help',
-          'aria-label': t('fieldHelp', { name: t(fieldLabelKey(row.key)) }),
-        },
-        h(UI.IconInfoOutlineRegular, { size: 14 }),
-      ),
-    );
+  const inlineHint = (row: SettingsRow) => {
+    if (row.control === 'switch') return SWITCH_CONSTRAINT_KEYS.has(row.key) ? t(fieldHintKey(row.key)) : undefined;
+    if (row.control === 'menu') return undefined;
+    return t(fieldHintKey(row.key));
+  };
 
   const labelOf = (row: SettingsRow, stripPrefix = '') => {
     const raw = t(fieldLabelKey(row.key));
@@ -59,14 +42,9 @@ export function createFieldRenderers({ h, UI, t, draft, disabled, openMenu, setO
 
   const titleRow = (row: SettingsRow, asLabel = false, stripPrefix = '') =>
     h(
-      'div',
-      { className: 'dshws-field-title' },
-      h(
-        asLabel ? 'label' : 'span',
-        { className: 'dshws-field-label', ...(asLabel ? { htmlFor: `dsh-reach-${row.key}` } : {}) },
-        labelOf(row, stripPrefix),
-      ),
-      helpButton(row),
+      asLabel ? 'label' : 'span',
+      { className: 'dshws-field-label', ...(asLabel ? { htmlFor: `dsh-reach-${row.key}` } : {}) },
+      labelOf(row, stripPrefix),
     );
 
   const invalidTextOf = (row: SettingsRow, state: DraftField) => {
@@ -77,33 +55,16 @@ export function createFieldRenderers({ h, UI, t, draft, disabled, openMenu, setO
     return t('numberInvalid');
   };
 
-  const selectMenu = (row: SettingsRow, state: DraftField, { items, label, open, disabled: disabledControl }: MenuState) =>
-    h(UI.Menu, {
-      open,
-      items,
-      selectedId: String(state.value ?? ''),
-      onSelect: (id) => {
-        draft.edit(row.key, id);
-        setOpenMenu(null);
-      },
-      onClose: () => setOpenMenu(null),
-      anchor: h(
-        UI.Button,
-        {
-          variant: 'outline',
-          size: 'sm',
-          disabled: disabledControl,
-          onClick: () => setOpenMenu(open ? null : row.key),
-        },
-        label,
-      ),
-    });
-
   const fieldShell = (row: SettingsRow, control: RenderNode, note?: RenderNode, stripPrefix = '') =>
     h(
       'div',
       { ...fieldProps(row), className: 'dshws-field-row' },
-      h('div', { className: 'dshws-field-copy' }, titleRow(row, false, stripPrefix), note ?? null),
+      h(
+        'div',
+        { className: 'dshws-field-copy' },
+        titleRow(row, false, stripPrefix),
+        note !== undefined ? note : inlineHint(row) ? h('p', { className: 'dshws-field-note' }, inlineHint(row)) : null,
+      ),
       h('div', { className: 'dshws-field-control' }, control),
     );
 
@@ -115,8 +76,7 @@ export function createFieldRenderers({ h, UI, t, draft, disabled, openMenu, setO
       h(UI.SettingsValueField, {
         id: `dsh-reach-${row.key}`,
         label,
-        hint: undefined,
-        help: { label: t('fieldHelp', { name: label }), content: t(fieldHintKey(row.key)) },
+        hint: inlineHint(row),
         text: String(draft.field(row.key).value ?? ''),
         overridden: draft.field(row.key).draft,
         overriddenLabel: t('unsaved'),
@@ -133,10 +93,11 @@ export function createFieldRenderers({ h, UI, t, draft, disabled, openMenu, setO
 
   const menuControl = (row: SettingsRow) => {
     const state = draft.field(row.key);
-    return selectMenu(row, state, {
-      items: (row.options ?? []).map((option) => ({ id: option, label: t(optionLabelKey(option)) })),
-      label: t(optionLabelKey(String(state.value ?? ''))),
-      open: openMenu === row.key,
+    return h(UI.ChoiceGroup, {
+      value: String(state.value ?? ''),
+      options: (row.options ?? []).map((option) => ({ value: option, label: t(optionLabelKey(option)) })),
+      onChange: (value: string) => draft.edit(row.key, value),
+      label: t(fieldLabelKey(row.key)),
       disabled,
     });
   };
@@ -147,10 +108,12 @@ export function createFieldRenderers({ h, UI, t, draft, disabled, openMenu, setO
       row,
       h(UI.Switch, {
         checked: state.value === true,
+        showLabel: false,
         label: t(fieldLabelKey(row.key)),
         disabled,
         onChange: (next) => draft.edit(row.key, next),
       }),
+      undefined,
       stripPrefix,
     );
   };

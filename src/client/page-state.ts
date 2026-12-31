@@ -40,7 +40,6 @@ export function useSettingsPage({ React, t, ctx }: SettingsStateInput) {
   }, [pendingFocus, selectedId, drill]);
   const [advancedTab, setAdvancedTab] = React.useState('search');
   const [advancedOpen, setAdvancedOpen] = React.useState<Record<string, boolean>>({});
-  const [openMenu, setOpenMenu] = React.useState<string | null>(null);
   const [messages, setMessages] = React.useState<Record<string, ActionReading>>({});
   const [verifyReadings, setVerifyReadings] = React.useState<Record<string, ActionReading>>({});
   const [slotQuotaReadings, setSlotQuotaReadings] = React.useState<Record<string, ActionReading>>({});
@@ -105,7 +104,6 @@ export function useSettingsPage({ React, t, ctx }: SettingsStateInput) {
     setSlotQuotaReadings({});
     setMessages({});
     setKeyConflict(null);
-    setOpenMenu(null);
   };
 
   React.useEffect(() => {
@@ -334,8 +332,6 @@ export function useSettingsPage({ React, t, ctx }: SettingsStateInput) {
     setAdvancedTab,
     advancedOpen,
     setAdvancedOpen,
-    openMenu,
-    setOpenMenu,
     messages,
     verifyReadings,
     slotQuotaReadings,
