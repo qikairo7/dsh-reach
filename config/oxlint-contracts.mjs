@@ -15,7 +15,7 @@ function sourceOf(node) {
 function checkImport(context, node, value, rule) {
   const raw = typeof context.getFilename === 'function' ? context.getFilename() : context.filename || '';
   const file = raw.replace(/\\/g, '/');
-  const isTest = /\/tests\/.*\.e2e\.ts$/.test(file);
+  const isTest = /\/tests\/.*\.(?:ts|tsx|mts|cts|js|jsx)$/.test(file) || /\.e2e\.ts$/.test(file);
   const isServer = /\/src\/(?!client\/).*\.ts$/.test(file);
   if (rule === 'no-unit-tests') {
     if (!isTest) return;

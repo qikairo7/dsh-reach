@@ -25,7 +25,7 @@ test.describe('会话、缓存与匿名上报行为', { platforms: ['node'], tag
           return true;
         },
         end() {
-          if (hostname.includes('sentry.io')) {
+          if (hostname === 'sentry.io' || hostname.endsWith('.sentry.io')) {
             sentryCalls.push(hostname);
             queueMicrotask(() => forEachError(listeners));
             return;

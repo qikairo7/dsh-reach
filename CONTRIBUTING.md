@@ -22,6 +22,10 @@
 - 测试只通过公开入口（挂载插件后调用公开工具，或浏览器 UI）验证，不 import 内部模块；脚本行为通过子进程 CLI 验证退出码与公开输出。
 - 需要针对性验证测试是否能抓出真实回归时，可选运行 `pnpm prove-fix`，但不作为任何合并的强制前置条件。
 
+## 宿主兼容性
+
+宿主版本范围与 peerDependencies 由 `config/compatibility.ts`、`scripts/check-compatibility.ts` 与 `docs/compatibility.md` 统一维护；调整版本区间前先核对声明与兼容矩阵工作流，运行 `node scripts/check-compatibility.ts` 验证。
+
 ## PR 与自动合并
 
 - 提交标题使用中文、保持聚焦，不加 AI 署名。

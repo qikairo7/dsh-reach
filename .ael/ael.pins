@@ -12,7 +12,7 @@
           "content_hash": "7359e18e36989cde1cf6588774c46017aae4d8fc7c431b511ef685a61ec85d11"
         },
         "tests/session-and-state.e2e.ts": {
-          "content_hash": "58ae4e1e98c17ab6445e3dd2aa75d9281d45ca52077abc945242c88b04fca189"
+          "content_hash": "a702e0401bf2a832e4b739e0ae1f6cde17962c8e9e34232bb14c0ad14ae5cb7e"
         },
         "tests/web-search-integration.e2e.ts": {
           "content_hash": "96c2fcf4bc77f7310786b9756728dbefc40ad78731d5f480d500c6eaf3ccc244"
@@ -69,7 +69,7 @@
           "content_hash": "e07384dff2dc28098f13adebab27faa8f0344cb7cb5f2cbc605711af345f8a4f"
         },
         "tests/session-and-state.e2e.ts": {
-          "content_hash": "58ae4e1e98c17ab6445e3dd2aa75d9281d45ca52077abc945242c88b04fca189"
+          "content_hash": "a702e0401bf2a832e4b739e0ae1f6cde17962c8e9e34232bb14c0ad14ae5cb7e"
         },
         "tests/settings-main-flow.e2e.ts": {
           "content_hash": "b9403043f8415fca7258658b79d261f21a367c8390e6e4eb41f51b78eee7c4b7"
@@ -215,7 +215,7 @@
           "content_hash": "e07384dff2dc28098f13adebab27faa8f0344cb7cb5f2cbc605711af345f8a4f"
         },
         "tests/session-and-state.e2e.ts": {
-          "content_hash": "58ae4e1e98c17ab6445e3dd2aa75d9281d45ca52077abc945242c88b04fca189"
+          "content_hash": "a702e0401bf2a832e4b739e0ae1f6cde17962c8e9e34232bb14c0ad14ae5cb7e"
         }
       }
     },
