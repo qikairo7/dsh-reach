@@ -93,6 +93,9 @@ test.describe('CI 失败证据保全与并发替代', { platforms: ['node'] }, (
     expect(workflow).toContain("cancel-in-progress: ${{ github.ref != 'refs/heads/main' || github.event_name != 'workflow_dispatch' }}");
     expect(workflow).toContain('host-compatibility:\n    needs: hosts\n    if: always()\n    runs-on: ubuntu-latest');
     expect(workflow).toContain('install=${{steps.install.outcome}}');
+    expect(workflow).toContain(
+      'HOST_RESULTS: ${{ runner.temp }}/host-results\n          GITHUB_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}',
+    );
   });
 
   test('E2E 汇总在分组失败时仍输出失败详情并明确要求整组重跑', () => {
@@ -103,5 +106,8 @@ test.describe('CI 失败证据保全与并发替代', { platforms: ['node'] }, (
     expect(workflow).toContain('未发现任何分片证据');
     expect(workflow).toContain('Re-run all jobs');
     expect(workflow).toContain("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}");
+    expect(workflow).toContain(
+      'TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}\n          GITHUB_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}',
+    );
   });
 });

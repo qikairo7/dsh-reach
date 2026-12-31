@@ -156,6 +156,7 @@ jobs:
           PART: ${{ matrix.part }}
           PART_COUNT: ${{ strategy.job-total }}
           TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          GITHUB_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           if [ "$PART" -gt "$DESKTOP_PARTS" ] || [ "$PLAN" != full ]; then pnpm build; fi

@@ -105,6 +105,7 @@ jobs:
         env:
           CI: 'true'
           HOST_RESULTS: ${{ runner.temp }}/host-results
+          GITHUB_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           temp=$(cygpath -u "$RUNNER_TEMP")
