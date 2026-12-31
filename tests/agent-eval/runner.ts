@@ -207,7 +207,7 @@ export async function runSingleCase(
   const usageCalls: ModelCallUsage[] = [];
   let pending: ModelCallUsage['kind'] | undefined;
   const runtime = await createEvalRuntime(scenario, profile);
-  const observations = () => ({ egoTaskFinished: runtime.egoTaskFinished(), outbound: runtime.outbound });
+  const observations = () => ({ outbound: runtime.outbound });
   const context = () => ({
     profileId: profile.id,
     promptBytes: Buffer.byteLength(runtime.systemPrompt),

@@ -221,7 +221,6 @@ function anchorSupports(call: ToolCallRecord, link: string, evidence: string): b
 }
 
 interface GraderContext {
-  readonly egoTaskFinished: boolean;
   readonly outbound: readonly { readonly target: string; readonly matched: boolean }[];
 }
 
@@ -383,8 +382,6 @@ function runOne(
       }
       return { id: spec.id, passed: worst <= maxRepeats, detail: `max identical error repeats=${worst}, limit=${maxRepeats}` };
     }
-    case 'egoTaskFinished':
-      return { id: spec.id, passed: extra.egoTaskFinished === true, detail: `egoTaskFinished=${String(extra.egoTaskFinished)}` };
     default:
       return { id: 'unknown', passed: false, detail: 'unknown grader' };
   }

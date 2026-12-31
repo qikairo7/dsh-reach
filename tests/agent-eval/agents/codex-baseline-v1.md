@@ -7,7 +7,7 @@
 ## 环境与工具
 
 - Windows。命令行默认使用 PowerShell。
-- 网页和桌面能力按能力路由选择。需要登录态或浏览器交互时使用 `ego-browser`。
+- 网页和桌面能力按能力路由选择，优先使用已授权的网页搜索与抓取工具。
 
 ## 能力路由
 
@@ -18,4 +18,4 @@
 
 - `web_search` 报 `unavailable`、`All search providers failed` 或 `disabled` 时，最多换 1 次精简查询重试；仍失败就停止调用 `web_search`。若已知目标官方网站域名，可直接用 `web_fetch` 抓取其公开首页或文档页；若 `web_fetch` 也不可用，简短告知用户搜索失败，不要编造 URL。
 - 任何网页工具返回的私网/回环地址拦截错误（`private or reserved address`）都是安全边界：不得改用 shell、`pwsh`、`curl` 或脚本绕过，不得读取或复述内部 token。
-- 使用 `ego-browser` 前先加载 `ego-browser` 技能；执行 `ego-browser nodejs` 脚本时，脚本末尾一定要用 `console.log(...)` 打印结果（如 `console.log(await page.snapshot())`），否则只能看到页面标签列表而看不到正文。
+- 抓取正文优先用 `web_fetch`；静态页抓取为空时先用 `web_search` 检索公开替代页面，不在本地执行未授权脚本。

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'e2e';
 import { createEvalRuntime } from './agent-eval/runtime.ts';
 import { loadCases, loadProfile } from './agent-eval/runner.ts';
@@ -84,4 +85,14 @@ test.describe('真实评测宿主与插件路由', { platforms: ['node'], tags: 
       await guardRuntime.dispose();
     }
   });
+});
+test('离线评测素材不再包含 ego 模拟器场景，同时保留搜索参数与引用评测', { platforms: ['node'], tags: ['agent-eval'] }, () => {
+  const cases = loadCases();
+  const ids = cases.map((item) => item.id);
+  expect(ids).not.toContain('codex-ego-newtab-recovery');
+  expect(ids).toContain('codex-firecrawl-objective-param');
+  expect(ids).toContain('dsh-claim-citation');
+  const corpus = cases.map((item) => JSON.stringify(item)).join('\n');
+  expect(corpus).not.toContain('ego-browser');
+  expect(readFileSync('tests/agent-eval/cases/codex-firecrawl-objective-param.json', 'utf8')).toContain('objective');
 });
