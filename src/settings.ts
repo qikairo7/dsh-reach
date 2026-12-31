@@ -5,7 +5,7 @@ import { DEFAULT_SEARCH_ORDERS } from './roles.ts';
 import { DEFAULT_NETWORK_MODE, SETTINGS_SPEC } from './settingsSpec.ts';
 
 export const MAX_KEY_REFS = 8;
-export const CREDENTIAL_REFERENCE_PATTERN = /^\s*(?:[A-Za-z_][A-Za-z0-9_]*)?\s*$/u;
+export const CREDENTIAL_REFERENCE_PATTERN = /^(?:[A-Za-z_][A-Za-z0-9_]*)?$/u;
 const BASE_URL_DEFAULT_PATTERN = /^https:\/\/[a-z0-9.-]+(?::443)?\/*$/iu;
 
 export type CredentialReferenceKind = 'blank' | 'valid' | 'invalid';

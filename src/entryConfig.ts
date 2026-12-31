@@ -31,8 +31,16 @@ export function configField(spec: SettingsSpec) {
     case 'failure-classes':
       return z.array(z.union(spec.values)).default([...settingDefault(spec)]);
     case 'string': {
-      const schema = spec.role === undefined ? z.string() : z.string().role(spec.role).pattern(CREDENTIAL_REFERENCE_PATTERN);
-      return (spec.role === undefined ? schema : z.transform(schema, (value) => value.trim())).default(settingDefault(spec));
+      const schema =
+        spec.role === undefined
+          ? z.string()
+          : z.transform(z.string().role(spec.role), (value) => {
+              const trimmed = value.trim();
+              if (!CREDENTIAL_REFERENCE_PATTERN.test(trimmed))
+                throw new z.ValidationError(`invalid credential reference: ${spec.key}`, { path: [] });
+              return trimmed;
+            });
+      return schema.default(settingDefault(spec));
     }
     case 'number': {
       let schema = z.number();
