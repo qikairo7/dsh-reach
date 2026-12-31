@@ -10,7 +10,7 @@ DSH-Reach is a multi-provider web search and content extraction plugin for DeepS
 [![DSH](https://img.shields.io/badge/DSH-compatibility-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/package.json)
 [![CI](https://img.shields.io/github/actions/workflow/status/qikairo7/dsh-reach/check.yml?branch=main&style=flat-square&label=CI&labelColor=0F172A&color=2563EB)](https://github.com/qikairo7/dsh-reach/actions/workflows/check.yml)
 [![dshq gate](https://img.shields.io/badge/dshq-%E2%89%A599%20gate-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/scripts/verify-dshq.ts)
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-D7263D.svg)](./LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](./LICENSE)
 
 [简体中文](./README.md) · [Changelog](./CHANGELOG.md) · [Wiki](https://github.com/qikairo7/dsh-reach/wiki)
 
@@ -114,10 +114,8 @@ The plugin uses a local adaptation of Crawl4AI’s link density calculation to f
 
 This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).
 
-From the commit introducing MITNC-1.0 onward, code and documentation owned by qikairo7 are licensed under [MITNC-1.0](./LICENSE) (`MIT + NO CLAUDE`). Copyright (c) 2026 qikairo7. This is a source-available license, not an OSI-approved open-source license. Anyone other than an Excluded Party may copy, modify, distribute, and sell the work. Independent users may still use their chosen tools for their own non-Anthropic purposes.
+All code and documentation owned by qikairo7 in this project are licensed under the standard [MIT License](./LICENSE) (an OSI-approved open-source license). Copyright (c) 2026 qikairo7. The copyright holder also grants a retroactive license: all versions of this repository (including commits and releases previously published under `MITNC-1.0`) are likewise licensed under the standard MIT License with respect to all portions owned by qikairo7, without the additional terms of `MITNC-1.0`. Versions released under MIT prior to this change, including `v0.6.0` and earlier, remain under MIT. Third-party and ported code keeps its own license. See [third-party notices](./.github/THIRD_PARTY_NOTICES.md).
 
-Versions released under MIT before this change, including `v0.6.0` and earlier, remain under MIT. Third-party and ported code keeps its own license. See [third-party notices](./.github/THIRD_PARTY_NOTICES.md).
-
-The repository's [robots.txt](./robots.txt) can be deployed on self-hosted sites or documentation to express an Anthropic crawler opt-out. `robots.txt` does not govern GitHub-hosted repository pages and does not replace the license. See [LICENSE](./LICENSE) for the full terms and version history.
+The repository's [robots.txt](./robots.txt) can be deployed on self-hosted sites or documentation as a crawler preference signal. `robots.txt` does not govern GitHub-hosted repository pages and does not replace the license. See [LICENSE](./LICENSE) for the full license text.
 
 DSH-Reach is an independent community project and is not affiliated with, endorsed by, or sponsored by DeepSeek. `DeepSeek`, `DeepSeek Harness`, and `DSH` are trademarks of DeepSeek. Provider names and marks belong to their respective owners.
