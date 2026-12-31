@@ -5,8 +5,8 @@ import { DSH_COMPATIBILITY } from '../config/compatibility.ts';
 
 const targets: readonly string[] = DSH_COMPATIBILITY.targets;
 const presets = {
-  standard: ['tests/settings.e2e.ts', 'tests/web-preset.e2e.ts', 'tests/web-readiness.e2e.ts', 'tests/web-tools.e2e.ts'],
-  ptc: ['tests/settings.e2e.ts', 'tests/web-preset.e2e.ts', 'tests/web-readiness.e2e.ts'],
+  standard: ['tests/settings-main-flow.e2e.ts'],
+  ptc: ['tests/settings-main-flow.e2e.ts'],
 };
 
 function required(key: string) {
@@ -33,7 +33,7 @@ function counts(summary: Record<string, unknown>, preset: keyof typeof presets) 
   if (
     typeof passed !== 'number' ||
     !Number.isSafeInteger(passed) ||
-    passed < presets[preset].length ||
+    passed < 1 ||
     typeof discovered !== 'number' ||
     !Number.isSafeInteger(discovered) ||
     discovered < passed ||

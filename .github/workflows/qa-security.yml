@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 15
     env:
       QA_SUITES: >-
-        tests/search-public-behavior.e2e.ts tests/cloud-behavior.e2e.ts tests/network-security.e2e.ts tests/merge-checks.e2e.ts
+        tests/web-search-integration.e2e.ts tests/web-fetch-integration.e2e.ts tests/security-boundaries.e2e.ts
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -74,14 +74,3 @@ jobs:
           set -euo pipefail
           read -ra suites <<< "$QA_SUITES"
           node scripts/e2e-run.ts --target logic --fast --workers 1 "${suites[@]}"
-      - name: Record verification scope
-        if: always()
-        env:
-          PLAN: logic
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CHECK_RESULTS: >-
-            revision=${{steps.revision.outcome}}
-            leaks=${{steps.leaks.outcome}}
-            install=${{steps.install.outcome}}
-            e2e=${{steps.e2e.outcome}}
-        run: node scripts/verification.ts report

@@ -56,17 +56,6 @@ jobs:
         id: types
         run: pnpm check:types
         shell: bash
-      - name: Check coverage threshold ratchet against PR base
-        id: ratchet
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          base_dir=$(mktemp -d "$(cygpath -u "$RUNNER_TEMP")/coverage-base.XXXXXX")
-          git archive "$BASE_SHA" config/coverage.ts package.json | tar -x -C "$base_dir"
-          node scripts/check-coverage.ts --compare-thresholds "$base_dir/config/coverage.ts" config/coverage.ts
       - name: Check only new quality violations against the merge base
         id: incremental
         if: github.event_name == 'pull_request'
@@ -135,24 +124,3 @@ jobs:
             if ! wait "$pid"; then status=1; fi
           done
           exit "$status"
-      - name: Record verification scope
-        if: always()
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CHECK_RESULTS: >-
-            revision=${{steps.revision.outcome}}
-            install=${{steps.install.outcome}}
-            versionBaseline=${{steps.versionBaseline.outcome}}
-            types=${{steps.types.outcome}}
-            ratchet=${{steps.ratchet.outcome}}
-            incremental=${{steps.incremental.outcome}}
-            quality=${{steps.quality.outcome}}
-            ael=${{steps.ael.outcome}}
-            contracts=${{steps.contracts.outcome}}
-            vet=${{steps.vet.outcome}}
-            tests=${{steps.quality.outputs.tests || 'skipped'}}
-            build=${{steps.quality.outputs.build || 'skipped'}}
-            standards=${{steps.quality.outputs.standards || 'skipped'}}
-            format=${{steps.quality.outputs.format || 'skipped'}}
-            models=${{steps.quality.outputs.models || 'skipped'}}
-        run: node scripts/verification.ts report

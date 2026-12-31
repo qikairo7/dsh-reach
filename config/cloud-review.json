@@ -1,5 +1,0 @@
-{
-  "model": "deepseek-v4.1-flash-1214",
-  "endpoint": "https://maas-api.antdigital.com/v1/chat/completions",
-  "version": "1.15.5"
-}

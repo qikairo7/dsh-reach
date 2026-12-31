@@ -3,18 +3,14 @@ import { once } from 'node:events';
 import { readdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
-import { adaptiveModels } from './check-adaptive.ts';
 import { cooldownModels } from './check-cooldown.ts';
-import { deliveryModels } from './check-delivery.ts';
-import { partitionModels } from './check-partitions.ts';
-import { reviewModels } from './check-review-model.ts';
 import { policyModels } from './check-tla.ts';
 import { turnModels } from './check-turn.ts';
 import { verificationModels } from './check-verification-models.ts';
 import { isEntry, reportGroup, runModel, type Model, type ModelResult } from './tla-runner.ts';
 
-const policies = [...policyModels, ...cooldownModels, ...partitionModels];
-const workflows = [...turnModels, ...reviewModels, ...adaptiveModels, ...deliveryModels, ...verificationModels];
+const policies = [...policyModels, ...cooldownModels];
+const workflows = [...turnModels, ...verificationModels];
 const all = [...policies, ...workflows];
 
 async function collect(models: readonly Model[], results: ModelResult[]) {

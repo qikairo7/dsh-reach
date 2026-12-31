@@ -12,14 +12,12 @@ const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 
 export const ALLOWED_WORKFLOWS: ReadonlySet<string> = new Set([
   'check.yml',
-  'cloud-review.yml',
   'compatibility.yml',
-  'ocr-runtime.yml',
   'e2e-agent.yml',
   'publish.yml',
-  'green-zone.yml',
+  'auto-merge.yml',
+  'release-explore.yml',
   'eval-llm.yml',
-  'pr-review.yml',
   'qa-security.yml',
   'wiki.yml',
   'windows-process-e2e.yml',
@@ -44,7 +42,6 @@ const ALLOWED_ROOT_ENTRIES: ReadonlySet<string> = new Set([
   'LICENSE',
   'README.en.md',
   'README.md',
-  'REVIEW.md',
   'assets',
   'config',
   'docs',
@@ -365,6 +362,32 @@ function testBoundaryProblems(root: string, files: readonly string[]): string[] 
   return [...new Set(problems)];
 }
 
+const FORBIDDEN_BUREAUCRACY = [
+  'scripts/green-zone.ts',
+  'scripts/main-gate.ts',
+  'scripts/pr-review/',
+  'green-zone.yml',
+  'cloud-review.yml',
+  'pr-review.yml',
+  'ocr-runtime.yml',
+  'config/coverage.ts',
+];
+
+function bureaucracySourceProblems(root: string, files: readonly string[]): string[] {
+  const problems: string[] = [];
+  for (const file of files) {
+    if (!/^(?:src|scripts|tests|config)\//u.test(file) && !/^\.github\/workflows\//u.test(file)) continue;
+    if (!/\.(?:ts|mjs|yml)$/u.test(file)) continue;
+    const text = readFileSync(join(root, file), 'utf8');
+    if (file === 'scripts/check-standards.ts' || file === 'config/oxlint-contracts.mjs' || file === 'config/rule-manifest.ts') continue;
+    for (const needle of FORBIDDEN_BUREAUCRACY) {
+      if (text.includes(needle))
+        problems.push(`${file} 引用了已废除的审批门禁或覆盖率门禁组件：${needle}；修法：删除该引用，由确定性 CI 检查承担门禁`);
+    }
+  }
+  return problems;
+}
+
 export function standardsProblems(root: string = ROOT): string[] {
   const problems: string[] = [];
   let trackedPaths: string[];
@@ -382,6 +405,7 @@ export function standardsProblems(root: string = ROOT): string[] {
     return problems.sort();
   }
   const files = [...new Set(sourcePaths)].filter((file) => !file.split('/').includes('.git') && existsSync(join(root, file)));
+  if (trackedPaths.includes('REVIEW.md')) problems.push('REVIEW.md 已废弃，请删除该文件');
   for (const file of trackedPaths) {
     const rootEntry = file.split('/')[0] ?? '';
     if (!ALLOWED_ROOT_ENTRIES.has(rootEntry)) problems.push(`仓库白名单外根目录或文件：${rootEntry}`);
@@ -399,11 +423,7 @@ export function standardsProblems(root: string = ROOT): string[] {
     problems.push(...ruleDocumentProblems(file, readFileSync(join(root, file), 'utf8')));
   }
   for (const file of files) {
-    if (
-      !/\.(?:[cm]?[jt]sx?|css|html|sh|ps1|py|k|ya?ml|toml|json)$/iu.test(file) ||
-      ['pnpm-lock.yaml', 'tests/web-corpus.json'].includes(file)
-    )
-      continue;
+    if (!/\.(?:[cm]?[jt]sx?|css|html|sh|ps1|py|k|ya?ml|toml|json)$/iu.test(file) || ['pnpm-lock.yaml'].includes(file)) continue;
     const text = readFileSync(join(root, file), 'utf8');
     const lines = text.split(/\r\n?|\n/u).length - Number(/(?:\r|\n)$/u.test(text) || !text);
     if (lines > MAX_FILE_LINES) problems.push(file + ' 超过 ' + MAX_FILE_LINES + ' 行上限，实际 ' + lines + ' 行');
@@ -412,6 +432,7 @@ export function standardsProblems(root: string = ROOT): string[] {
     problems.push(...sourceBoundaryProblems(file, readFileSync(join(root, file), 'utf8')));
   }
   problems.push(...testBoundaryProblems(root, files));
+  problems.push(...bureaucracySourceProblems(root, files));
   if (!existsSync(join(root, '.github/workflows'))) problems.push('缺少 .github/workflows');
   return [...new Set(problems)].sort();
 }

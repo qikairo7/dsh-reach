@@ -1,4 +1,8 @@
-import { isAgentInstruction } from './green-zone.ts';
+function isAgentInstruction(normalized: string): boolean {
+  const base = normalized.split('/').at(-1) ?? '';
+  if (base === 'CLAUDE.md' || base === 'GEMINI.md' || base === 'AGENTS.md') return base !== 'AGENTS.md';
+  return false;
+}
 
 export const ROOT_AGENTS_MAX_LINES = 80;
 export const LOCAL_AGENTS_MAX_LINES = 50;
@@ -63,9 +67,8 @@ export function instructionFileProblems(path: string): string[] {
 export function ruleDocumentProblems(file: string, source: string): string[] {
   const normalized = file.replaceAll('\\', '/');
   const count = lineCount(source);
-  if (ALLOWED_AGENT_FILES.has(normalized) || normalized === 'REVIEW.md') {
-    const limit =
-      normalized === 'AGENTS.md' ? ROOT_AGENTS_MAX_LINES : normalized === 'REVIEW.md' ? REVIEW_MAX_LINES : LOCAL_AGENTS_MAX_LINES;
+  if (ALLOWED_AGENT_FILES.has(normalized)) {
+    const limit = normalized === 'AGENTS.md' ? ROOT_AGENTS_MAX_LINES : LOCAL_AGENTS_MAX_LINES;
     if (count > limit) {
       return [
         withFix(

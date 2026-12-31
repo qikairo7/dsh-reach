@@ -42,7 +42,9 @@
 
 就绪控件须连续两次可见才返回。关闭弹窗会重置连续次数。弹窗关闭与控件检查合计最多 150 轮，只有检查控件才递增 `checks`。耗尽上限仍未就绪时，`dismissDialogs` 抛出 `ReadinessTimeout`，携带 `preset`、`checks`、`dialogs` 和 `consecutive` 字段，不返回成功结果。
 
-[浏览器回归](../tests/web-readiness.e2e.ts)把当前预设的就绪控件全部设为 `display: none`，并把原样式保存在 `data-dsh-saved-display` 属性中。隐藏后断言控件不可见：标准模式下会话输入框仍可见，PTC 模式下会话输入框不可见。以 `maxChecks=2` 调用 `dismissDialogs` 必须捕获到 `ReadinessTimeout`，且其字段为 `{ preset, checks: 2, dialogs: 0, consecutive: 0 }`。用例无论断言是否失败都会恢复显示并清除临时属性，断言全部通过后再次调用 `dismissDialogs` 须成功返回。
+## 宿主验收
+
+远端 `compatibility.yml` 在声明的目标宿主版本与两种预设上运行 [设置页主流程集成测试](../tests/settings-main-flow.e2e.ts)，验证设置页在真实宿主中可打开、保存并在刷新后保持。
 
 ## 会话工具调用
 

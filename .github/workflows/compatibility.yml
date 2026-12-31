@@ -120,7 +120,7 @@ jobs:
             TEMP=$(cygpath -w "$temp/tmp-$mode")
             export TEMP TMP="$TEMP" DSH_E2E_PRESET="$mode"
             if [ "$mode" = ptc ]; then cd "$temp/ptc"; fi
-            node scripts/e2e-run.ts --target desktop --no-coverage-gate --workers 1 tests/settings.e2e.ts "$@" tests/web-preset.e2e.ts tests/web-readiness.e2e.ts
+            node scripts/e2e-run.ts --target desktop --workers 1 tests/settings-main-flow.e2e.ts
           }
           for version in "${hosts[@]}"; do
             prefix="$temp/dsh-$version"
@@ -129,7 +129,7 @@ jobs:
             hash -r
             actual=$(dsh --version | tr -d '\r')
             test "$actual" = "$version"
-            run_preset standard tests/web-tools.e2e.ts > "$temp/standard.log" 2>&1 &
+            run_preset standard > "$temp/standard.log" 2>&1 &
             standard=$!
             run_preset ptc > "$temp/ptc.log" 2>&1 &
             ptc=$!
@@ -147,17 +147,6 @@ jobs:
           path: ${{ runner.temp }}/host-results/*.json
           if-no-files-found: error
           retention-days: 1
-      - name: Record verification scope
-        if: always()
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CHECK_RESULTS: >-
-            revision=${{steps.revision.outcome}}
-            hostFont=${{steps.hostFont.outcome}}
-            install=${{steps.install.outcome}}
-            hostSetup=${{steps.hostSetup.outcome}}
-            hostModes=${{steps.hostModes.outcome}}
-        run: node scripts/verification.ts report
 
   host-compatibility:
     needs: hosts
@@ -200,11 +189,3 @@ jobs:
           set -euo pipefail
           test "$HOST_STATUS" = success
           node scripts/compatibility-ci.ts merge
-      - name: Record verification scope
-        if: always()
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CHECK_RESULTS: >-
-            revision=${{steps.revision.outcome}}
-            compatibility=${{steps.compatibility.outcome}}
-        run: node scripts/verification.ts report

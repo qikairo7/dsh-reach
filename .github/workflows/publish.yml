@@ -94,6 +94,15 @@ jobs:
           cache: pnpm
           registry-url: 'https://registry.npmjs.org'
 
+      - name: Trigger non-blocking release QA exploration
+        if: github.event.inputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          gh workflow run release-explore.yml --repo "${{ github.repository }}" --ref main -f target_sha="$TARGET_SHA" || echo "Exploration dispatch unavailable (non-blocking)"
+
       - name: Verify release-scope full E2E and check runs
         id: prerequisites
         shell: bash
@@ -281,28 +290,6 @@ jobs:
           fi
           node scripts/publish-release.ts tag "$TAG" "$SHA"
           node scripts/publish-release.ts release "$TAG" "$OUTPUT_DIR/release-notes.md" "$TARBALL" "$PACK_DIR/SHA256SUMS" "$OUTPUT_DIR/engineering-changelog.json" "$OUTPUT_DIR/engineering-changelog.md"
-      - name: Record verification scope
-        if: always()
-        env:
-          SUBJECT_SHA: ${{ steps.target.outputs.sha }}
-          RELEASE_SHA: ${{ steps.version.outputs.sha }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          CHECK_RESULTS: >-
-            target=${{steps.target.outcome}}
-            prerequisites=${{steps.prerequisites.outcome}}
-            install=${{steps.install.outcome}}
-            compile=${{steps.compile.outcome}}
-            auth=${{steps.auth.outcome}}
-            version=${{steps.version.outcome}}
-            notes=${{steps.notes.outcome}}
-            pack=${{steps.pack.outcome}}
-            smoke=${{steps.smoke.outcome}}
-            digest=${{steps.digest.outcome}}
-            summary=${{steps.summary.outcome}}
-            preflight=${{steps.preflight.outcome}}
-            npm=${{steps.npm.outcome}}
-            release=${{steps.release.outcome}}
-        run: node scripts/verification.ts report
 
   verify:
     needs: publish
@@ -333,13 +320,3 @@ jobs:
           VERSION: ${{ needs.publish.outputs.version }}
           VERIFIER_SHA: ${{ github.sha }}
         run: node scripts/verify-published.ts "$REPOSITORY" "$TAG" "$SHA" "$VERSION"
-      - name: Record verification scope
-        if: always()
-        env:
-          SUBJECT_SHA: ${{ needs.publish.outputs.sha }}
-          RELEASE_SHA: ${{ needs.publish.outputs.sha }}
-          RELEASE_VERSION: ${{ needs.publish.outputs.version }}
-          ARTIFACT_DIGEST: ${{ steps.verify.outputs.artifact_digest }}
-          CHECK_RESULTS: >-
-            verify=${{steps.verify.outcome}}
-        run: node scripts/verification.ts report

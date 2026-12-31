@@ -11,6 +11,6 @@ ael.Invariant("sentry_telemetry_is_opt_in_and_scrubbed") {
 
 impl.Bind(ref.invariant("sentry_telemetry_is_opt_in_and_scrubbed")) {
     verified_by = [
-        impl.file("tests/sentry-telemetry.e2e.ts", purpose = "Verifies through the public plugin entry that telemetry is disabled by default, scrubs secrets when enabled, skips expected aborts, and isolates intake failures.")
+        impl.file("tests/security-boundaries.e2e.ts", purpose = "Verifies through the public plugin entry that telemetry is disabled by default, scrubs secrets when enabled, skips expected aborts, and isolates intake failures.")
     ]
 }

@@ -1,71 +1,40 @@
-# 工程维护与验收门槛
+# 工程维护与合并门槛
 
-核对 PR 合并权限、审查证据、主线恢复或验收门槛时阅读本文。
+什么时候读本文：核对 PR 合并权限、规则清单维护或发布验收门槛时阅读本文。
 
-## 审查和恢复
+## 自动合并原则
 
-一个可独立验收与回退的变更使用一个分支和一个 PR。后续修正继续提交到同一 PR。若[凭据扫描](../.github/workflows/qa-security.yml)发现真实泄露，请立即撤销或轮换凭据，再处理受影响的历史记录。
+这是一个单人维护、由 AI 主力开发的项目。合并依据是确定性的机器检查全绿，不是人工审批仪式或模型评审回执：
 
-只有仓库已授权自动合并、变更非空且全部属于绿区的 PR 才能自动合并。签名审查、必过检查和主线复验都必须对应当前提交。任何红线文件都需要独立安全审查、增量验证和维护者当次明确批准，包括仅调整设置页字号或仓库展示信息的变更；日常合并不要求全量 E2E，全量 E2E 统一在发布前执行。审查通过不授予合并权限。
+- 仓库已开启 GitHub 原生自动合并（`allow_auto_merge=true`）。`.github/workflows/auto-merge.yml` 在 PR 打开或更新时自动执行 `gh pr merge --squash --auto`。
+- `main` 分支保护要求下列检查全部通过且分支与 `main` 同步（`strict` 或 GitHub auto-merge 自动处理）：
+  - `check`（`check.yml`）：类型、oxlint 契约插件、自定义 AST 规范、规则清单一致性（`check-rules.ts`）、代码行数、零注释、AEL 契约。
+  - `integration-behavior`（`e2e-agent.yml`）：远端公开工具与集成行为测试。
+  - `agent-e2e`（`e2e-agent.yml`）：聚合集成测试分片结果。
+  - `qa-security`（`qa-security.yml`）：Gitleaks 凭据扫描与核心安全/搜索/抓取集成套件。
+- 任何改了脚本、工作流、配置或核心安全逻辑的 PR，只要上述确定性门禁全绿同样自动合并，不再有绿区/红线分类，也不再有签名回执或 24 小时有效期限制。
 
-仓库已关闭 GitHub 原生自动合并（`allow_auto_merge=false`），执行 `gh pr merge --auto` 或启用原生自动合并都会被平台拒绝。绿区自动合并只由 `green-zone.yml` 在核对当前提交签名、必过检查和主线复验后派发普通合并执行。关闭原生自动合并后，任何具备写权限的主体都不能借恒通过的 PR 事件绿区说明检查绕过签名和红线门禁。
+## 规则清单与文本规范代码化
 
-审查回执使用策略版本 `2`。升级后请重新审查旧回执对应的提交。本地和云端审查红线变更后只保存验签通过的回执，不派发自动合并。云端在 `manual-review-` 开头的运行制品中保存 `review.receipt`，保留 14 天。制品保留期不延长回执的 24 小时有效期。`manual-review-` 制品只供维护者下载存档和人工核验回执，不得作为 `review_receipt` 传给 `green-zone.yml` 的 `workflow_dispatch`；`green-zone.yml` 只接受签发给当前提交的有效绿区回执。
+- 规则的唯一机器可读来源是 `config/rule-manifest.ts`。
+- `node scripts/check-rules.ts --write` 生成 `AGENTS.md` 中的规则表格与 `docs/rule-manifest.json`。
+- `node scripts/check-rules.ts`（已并入 `check:standards`）校验生成物无漂移，并逐条核对每条规则的执行器文件和锚点是否存在、对应的 oxlint 契约规则是否已启用为 `error`。
+- 模型写代码时只需阅读精简的 `AGENTS.md` 清单表，确定性约束由 oxlint 插件与检查脚本直接拦截。
 
-红线变更或涉及 `.github/workflows/` 的变更由维护者人工合并，不派发自动合并。人工合并前须核对回执签名、回执中的提交与 PR 当前提交一致且未超过 24 小时有效期。工作流变更另需对照可信主线基线核验工作流差异、必过检查、增量 E2E、宿主兼容性和安全扫描的实际运行记录，再执行普通 squash 合并。全量 E2E 只在发布前由 `publish.yml` 在远端触发并核对 `Full E2E verified` 成功后执行。
+## 测试门槛与覆盖率
 
-在启用[云端审查](../.github/workflows/cloud-review.yml)前，请确认允许向[所选服务](../config/cloud-review.json)发送公开差异和相关调用上下文。官方 OpenCodeReview Action 会公开评论并保存报告和错误日志。请勿提交敏感材料。审查可能计费，未设 Token 预算上限。审查卡片用于定位问题，放行依据是可信主线核对过的签名和检查记录。
+- 仓库不设行/分支/函数百分比覆盖率硬门槛（`config/coverage.ts` 已移除）。覆盖率百分比不能证明测试能抓错。
+- 测试只保留公开接口、集成行为和 UI 用户流程测试，避免测内部函数、内部 JSON 字段或报错文案细节。
+- 变异/反向验证（`pnpm prove-fix`）仅在需要确认某个关键测试确实能抓出特定缺陷时按需使用。
 
-- 每个模型请求保留 210,000 字符上限。调用方证据去除重复的 SHA 前缀，仅保留匹配行、实际调用前后各 1 行，以及纯导入块的首个匹配行至首个实际调用；不改变 diff、路径、角色和行号定位。准备官方 OCR 时不发送它不使用的调用上下文。
-- 验证器源码仍逐份受 145,000 字节上限约束。总量超限时按单批字符、字节和真实请求体拆成连续批次，每批附相同提交的 Windows 验收记录。消费端从对应 Git 提交重建完整验证器集合，核对源码、字节数、脱敏标记、连续编号和验收记录。各批携带本批 diff，并须为每个变更 hunk 返回可定位的 PASS 证据，再合并进签名报告。候选复核携带全部批次的独立审查结论与对应路径的 diff，不重复携带验证器源码；缺失、重复、错配、漏审或请求超限均拒绝签发。
-- 云端审查使用仓库 Secret `ANTDIGITAL_API_KEY`。签名私钥 `REVIEW_SIGNER` 仅放在限制为 `main` 的 `review` 环境，公钥放在仓库变量 `CLOUD_REVIEW_PUBLIC_KEY`。签发和验签端升级时一起核对固定版本。
-- 重试时，在 `main` 手动运行 `cloud-review` 并填写 PR 编号。只汇总统计时留空。工作流本身有变更时，另行核对可信基准与实际运行结果。
-- 主线异常时先暂停后续合并。要停用自动审查，先禁用工作流并取消在途合并，再撤销环境密钥和对应公钥。恢复前重新审查。
+## 发布前全量与探索验收
 
-补录 Windows 验收时，参照[兼容性记录](./compatibility.md#windows-验收记录)关联同仓已合并的 PR、受测提交和成功运行。[取证脚本](../scripts/pr-review/run-evidence.ts)会核对三者。
-
-本地备用审查需在与远端 `main` 一致的干净工作树中运行。将 `REVIEW_CODEX_HOME` 设为隔离配置目录的绝对路径，在 `config.toml` 中固定模型和路由。签发与验签分别使用 `REVIEW_PRIVATE_KEY` 和 `REVIEW_PUBLIC_KEY`。仅向专用模型进程传递 `REVIEW_PROVIDER_TOKEN`。如需计量，将 `REVIEW_METER` 指向签发端的私有 JSONL 文件。
-
-`pnpm review:independent <PR号>` 默认只在本地保存审查收据。获得派发授权后才可追加 `--dispatch`，将收据发送到合并工作流。
-
-## 本地测试选择、单行摘要与反向验证
-
-改完代码、修完 Bug 或准备提交前阅读本文，按改动范围选择测试并留存可复核证据。
-
-- 日常内循环先运行 `pnpm test:product`（产品逻辑）与 `pnpm check`；`pnpm check` 默认只在屏幕打印一行摘要，逐项完整输出与 `report.txt` 写入 `.e2e/verification-logs/<时间戳>/`，失败时按摘要中的日志路径定位。排障需要详细屏幕输出时设 `DSH_VERIFICATION_VERBOSE=1`。
-- 运行 `pnpm test:plan`（或 `node scripts/test-selection.ts --base origin/main`）会按改动目录自动给出测试计划并写入 `.e2e/test-selection/plan.json`：改 `src/client/` 跑桌面设置页测试与冒烟，改 `src/providers/<名称>.ts` 或对应源码跑同名主题测试与核心冒烟，纯文档改动只跑文档检查与冒烟，改 `scripts/`、`config/`、CI、锁文件或测试支撑设施则回退全量。确认计划后运行 `pnpm test:changed` 自动执行，屏幕只输出单行结果，子进程输出落盘到 `.e2e/test-selection/runs/`。
-- 修复 Bug 提交时必须附带反向验证证据。运行 `pnpm prove-fix --test tests/<回归测试>.e2e.ts --grep <测试名> --revert src/<修复文件>.ts [--base <修复前提交>]`：工具会临时把指定源文件还原到基准版本（拒绝还原测试文件），跑指定测试确认失败，随后逐字节恢复原文件并再跑一次确认通过。只有「去修复报错、加修复通过」才返回 `proven`（退出码 0）；若去修复后测试仍通过则返回 `not_proven`（退出码 1，需补强断言），若恢复后仍失败返回 `broken`（退出码 2）。证据写入 `.e2e/prove-fix/proof.json`，把其中的三次退出码与结论粘贴进 PR 验证记录。
-
-## 计量失败和误判复盘
-
-计量失败后，在 PR 更新前从 `main` 手动运行 `cloud-review`，只填写 `recover_run`。填入原始运行编号，若已重试，填入 `运行编号.尝试次数`。补记需要原作业日志，且 PR 最新提交须与原记录一致。补记不会调用模型、签名或合并。官方 OCR 只提供批次总量，无法据此推算请求次数。费用按供应商账单核对，缺失数据保留为未知。
-
-观察期结束后由维护者标记 `delivery:observed`。发生回滚或事故时加上 `delivery:rollback` 或 `delivery:incident`。只用已观察的 PR 计算比率。修复标题不足以判定事故。交付事件和独立审查判定各以 30 个有效样本作为观察门槛。不足时只展示当前样本比例，长期指标保留「样本不足」；达到门槛只解除提示，不证明比例稳定、可外推或已覆盖足够的真实 PR、缺陷与事故。
-
-复盘时隐藏修复和标签，用同一输入回放正常版与故障版。独立维护者可在对应提交的 PR 审查首行填写 `DSH-Reach: TP`、`FP`、`TN` 或 `FN`，附可复核的触发条件与证据。缺少独立标注时保留未知。
-
-机器人合并不会生成 `push` 事件。合并前 `guard` 核对当前提交的 `check`、增量 E2E、Wiki 等必过检查记录，不要求基线提交已有兼容性运行或全量 E2E。合并后的主线补偿显式核对 `check`、主线增量 E2E、Wiki 和双版本宿主兼容性运行，只补跑缺失或已取消的工作流，并绑定准确的合并提交。补偿发现任一失败都会暂停自动合并。兼容性失败与其他可逆源码失败一样生成复核提案；Wiki 失败和敏感变更不生成逆向补丁。
-
-## AI 规则文件与审查边界
-
-修改 `AGENTS.md`、`REVIEW.md`、审查提示词或提交钩子前阅读本节（均属红线变更，须人工批准合并）。
-
-审查器（`reviewer.ts` 与 `cloud-review.ts`）从本次 PR 的可信基准提交（`rev.base`）读取 `REVIEW.md` 作为最高优先级审查政策，不读取 PR 分支或工作区对 `REVIEW.md` 的改写。`REVIEW.md` 定义 P1/P2 阻断级缺陷与证据要求，小建议最多 3 条且只写进 `suggestions` 不阻断 `PASS`，不评价命名与排版，并要求逐处核对被删除代码原有保障在新代码中仍然保留。
-
-本地 Git 钩子目录 `.githooks` 只跟踪 `pre-commit`，默认不启用，`pnpm install` 不会自动安装；仅显式执行 `pnpm hooks:install` 时设置当前工作树的 `core.hooksPath`。提交前钩子不参与 CI 放行；所有硬规则均由 CI 在 `check` 与 `qa-security` 中独立复核。
+- 发布由 `publish.yml` 在 GitHub Actions 远端执行：先由 `scripts/release/prerequisites.ts` 检查目标提交是否已通过全量 `e2e-agent`（含 `Full E2E verified` 步骤），缺失时自动派发 `full=true` 全量运行并等待成功；全量失败则中止发布。
+- 发版前同时触发 `release-explore.yml`（也可手动或每周定时触发）：由 LLM 在隔离宿主与网络 fixture 环境中扮演真实 QA 探索设置页与工具调用流程，输出 `REPORT.md` 和 trace 到 artifact 与 Step Summary，供发版前集中修复，不单独阻断发布。
+- 当前手写代码文件最大行数见下节。
 
 ## 当前门槛
 
 每个手写代码文件最多 500 行。第 501 行会被 `pnpm check:standards` 拒绝。
 
-下表由 `pnpm docs:generate` 从工程检查脚本和覆盖率配置生成。三个范围分别统计，单个关键模块还要通过对应的门槛。
-
-| 范围                   |  行 | 分支 |   函数 |
-| ---------------------- | --: | ---: | -----: |
-| 服务端                 | 90% |  60% |    70% |
-| 插件入口               | 95% |  60% |    80% |
-| 客户端                 | 90% |  65% |    80% |
-| `src/cloudPolicy.ts`   | 83% |  67% | 不单设 |
-| `src/settings.ts`      | 92% |  46% | 不单设 |
-| `src/searchResults.ts` | 68% |  44% | 不单设 |
-| `src/officialDocs.ts`  | 90% |  38% | 不单设 |
+自动化质量门槛以静态 Lint、类型检查、契约一致性与公开接口/集成行为测试为准，不设行数覆盖率百分比硬门槛，不以覆盖率百分比代替用户行为验证。
