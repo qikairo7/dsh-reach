@@ -13,6 +13,7 @@ impl.Bind(ref.invariant("attempt_budget")) {
     verified_by = [
         impl.file("scripts/tla/attempts.tla.ts", purpose = "Models bounded dispatch sequences using the runtime policy.")
         impl.file("scripts/check-tla.ts", purpose = "Explores reachable states and requires counterexamples for faulty policies.")
+        impl.file("scripts/tla-runner.ts", purpose = "Checks model compilation, state bounds, completed exploration and counterexamples.")
         impl.file("tests/host-turn.e2e.ts", purpose = "Checks dispatch counts for concurrent searches, reversed responses and preflight cancellation.")
         impl.file("tests/tla.e2e.ts", purpose = "Exercises failure reporting and red-line classification through the public commands.")
     ]

@@ -3,7 +3,7 @@ import { access, readFile, stat, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { abortChild } from '../../process-cancellation.ts';
-import { terminateProcess } from '../../dev-runtime.ts';
+import { resolvePnpmExecutable, terminateProcess } from '../../dev-runtime.ts';
 import { windowsKillProcessTree } from '../../windows-process-tree.ts';
 
 import { delay, elapsed, errorCode, errorMessage, tailBuffer } from './text.ts';
@@ -79,21 +79,13 @@ export async function resolveDsh(): Promise<ResolvedDsh | undefined> {
 }
 
 export async function resolvePnpm(): Promise<ResolvedPnpm | undefined> {
-  const configured = process.env.PNPM_BIN;
-  if (configured !== undefined && configured !== '') return { command: configured, prefix: [], source: 'PNPM_BIN' };
-  const shim = await findOnPath(process.platform === 'win32' ? ['pnpm.exe', 'pnpm.cmd', 'pnpm.ps1', 'pnpm'] : ['pnpm']);
-  if (shim === undefined) return undefined;
-  if (shim.endsWith('.exe')) return { command: shim, prefix: [], source: shim };
-  const entries = [
-    join(dirname(shim), 'node_modules', 'corepack', 'dist', 'pnpm.js'),
-    join(dirname(shim), 'node_modules', 'pnpm', 'bin', 'pnpm.mjs'),
-    join(dirname(shim), 'node_modules', 'pnpm', 'bin', 'pnpm.cjs'),
-  ];
-  for (const entry of entries) {
-    if (await exists(entry)) return { command: process.execPath, prefix: [entry], source: shim };
+  const runtime = { command: process.execPath, directory: dirname(process.execPath), version: process.version.slice(1) };
+  try {
+    const resolved = resolvePnpmExecutable(runtime, process.env);
+    return { ...resolved, source: process.env.PNPM_BIN?.trim() ? 'PNPM_BIN' : resolved.command };
+  } catch {
+    return undefined;
   }
-  if (process.platform !== 'win32') return { command: shim, prefix: [], source: shim };
-  return undefined;
 }
 
 export function runCapture(command: string, args: string[], { cwd, env, timeoutMs, signal }: RunOptions): Promise<RunResult> {
@@ -180,6 +172,10 @@ export function buildEnvironment(): NodeJS.ProcessEnv {
   delete env.TYPESAFE_AI_API_KEY;
   delete env.MAGPIE_API_KEY;
   return env;
+}
+
+export function packEnvironment(): NodeJS.ProcessEnv {
+  return { ...buildEnvironment(), PNPM_CONFIG_PM_ON_FAIL: 'ignore' };
 }
 
 export function envFor(home: string, profile: string): NodeJS.ProcessEnv {

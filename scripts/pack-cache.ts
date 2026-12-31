@@ -9,7 +9,7 @@ import { publishOutput } from './pack-cache-output.ts';
 import { createSnapshot, digest, PACK_CACHE_VERSION, stableJson, type PackRunner, type PackSnapshot } from './pack-cache-snapshot.ts';
 import { tarballFiles } from './pack-cache-tarball.ts';
 import { ROOT } from './verify-live/root.ts';
-import { BUILD_TIMEOUT_MS, buildEnvironment, resolvePnpm, runLogged, type ResolvedPnpm } from './verify-live/shared.ts';
+import { BUILD_TIMEOUT_MS, packEnvironment, resolvePnpm, runLogged, type ResolvedPnpm } from './verify-live/shared.ts';
 
 export type { PackRunner } from './pack-cache-snapshot.ts';
 
@@ -219,7 +219,7 @@ export async function packWithCache(options: PackCacheOptions): Promise<PackCach
         options.signal?.throwIfAborted();
         const pack = await runner(options.pnpm.command, [...options.pnpm.prefix, 'pack', '--pack-destination', staging], {
           cwd: root,
-          env: buildEnvironment(),
+          env: packEnvironment(),
           logPath: join(logDir, 'pack.log'),
           timeoutMs: remaining(),
           signal: options.signal,
