@@ -1,5 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { runtimeEnvironment, selectNodeRuntime, terminateProcess } from './dev-runtime.ts';
+import { processGroupAlive, watchPosixProcessGroup } from './posix-process-group.ts';
 import { canStartVerification } from './verification-policy.ts';
 import { workspaceDigest } from './workspace-state.ts';
 import { createTaskTelemetry, telemetryEnabled } from './task-telemetry.ts';
@@ -229,41 +230,62 @@ function runScript(
     let spawnError: Error | undefined;
     let killTimer: NodeJS.Timeout | undefined;
     let orphanTimer: NodeJS.Timeout | undefined;
+    let childExited = false;
+    let childClosed = false;
     const finish = (result: SpawnResult) => {
       if (ended) return;
       ended = true;
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       if (orphanTimer) clearTimeout(orphanTimer);
+      groupWatcher.stop();
       settle(result);
     };
+    const settleFromExit = () => {
+      const code = child.exitCode;
+      const signal = child.signalCode;
+      if (timedOut) finish({ outcome: 'failure', code: code && code > 0 ? code : 1, error: 'Timed out after ' + timeoutMs + 'ms' });
+      else if (cancelled) finish({ outcome: 'cancelled', code: 1 });
+      else if (spawnError) finish({ outcome: 'failure', code: 1, error: spawnError.message });
+      else if (code === 0) finish({ outcome: 'success', code: 0 });
+      else finish({ outcome: 'failure', code: code && code > 0 ? code : signal ? 1 : 1 });
+    };
+    const checkGroup = () => {
+      if (!ended && childExited && childClosed && !processGroupAlive(child)) settleFromExit();
+    };
+    const groupWatcher = watchPosixProcessGroup(child, checkGroup);
     const cancel = (reason: string) => {
       if (ended || cancelled) return;
       cancelled = true;
       if (reason === 'timeout') timedOut = true;
+      if (orphanTimer) clearTimeout(orphanTimer);
+      orphanTimer = undefined;
       terminateProcess(child, 'SIGTERM', true);
-      killTimer = setTimeout(() => terminateProcess(child, 'SIGKILL', true), 3_000);
+      killTimer = setTimeout(() => {
+        terminateProcess(child, 'SIGKILL', true);
+        checkGroup();
+      }, 3_000);
     };
     register(cancel);
     const timer = setTimeout(() => cancel('timeout'), timeoutMs);
     child.once('error', (error) => {
       spawnError = error;
       if (child.pid === undefined) finish({ outcome: 'failure', code: 1, error: error.message });
-      else terminateProcess(child, 'SIGTERM', true);
+      else cancel('error');
     });
     child.once('exit', () => {
-      if (ended || orphanTimer !== undefined) return;
+      childExited = true;
+      if (ended || cancelled || orphanTimer !== undefined) return checkGroup();
       orphanTimer = setTimeout(() => {
         orphanTimer = undefined;
-        if (!ended) terminateProcess(child, 'SIGKILL', true);
+        if (!ended && processGroupAlive(child)) terminateProcess(child, 'SIGKILL', true);
+        checkGroup();
       }, 2_000);
+      checkGroup();
     });
-    child.once('close', (code, signal) => {
-      if (timedOut) finish({ outcome: 'failure', code: code && code > 0 ? code : 1, error: 'Timed out after ' + timeoutMs + 'ms' });
-      else if (cancelled) finish({ outcome: 'cancelled', code: 1 });
-      else if (spawnError) finish({ outcome: 'failure', code: 1, error: spawnError.message });
-      else if (code === 0) finish({ outcome: 'success', code: 0 });
-      else finish({ outcome: 'failure', code: code && code > 0 ? code : signal ? 1 : 1 });
+    child.once('close', () => {
+      childClosed = true;
+      if (childExited) checkGroup();
     });
   });
 }
