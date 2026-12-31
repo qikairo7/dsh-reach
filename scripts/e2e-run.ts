@@ -280,9 +280,14 @@ try {
     }
     if (logicPromise !== undefined) {
       const runDir = runOutput;
-      const junitEnabled = (optionValue(userArgs, '--reporter') ?? '').split(',').includes('junit');
+      const requestedReporters = (optionValue(userArgs, '--reporter') ?? '')
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean);
+      const junitEnabled = requestedReporters.includes('junit');
       await combineLogicAndRender(runDir, resolve('.e2e/logic-output'), true, junitEnabled);
       printMergedSummary(runDir);
+      if (requestedReporters.includes('json')) process.stdout.write(`${readFileSync(join(runDir, 'report.json'), 'utf8')}\n`);
     }
   } else {
     exitCode = await runSharded(
