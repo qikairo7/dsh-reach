@@ -1,6 +1,7 @@
 import type { AsyncLocalStorage } from 'node:async_hooks';
 import type { Clock } from './deadline.ts';
 import { classifyFailure, failureStatus, retryAfterMilliseconds, webError } from './errors.ts';
+import { ProviderSkipError } from './providerRunner.ts';
 import { canClearRestOnSuccess, isKeyAvailable, restDurationMs, shouldRotateFailure } from './keyRotation.ts';
 import { createSharedCooldownStore } from './sharedCooldown.ts';
 const KEYED_METHODS = ['search', 'fetch', 'searchWithDomains'] as const;
@@ -121,14 +122,8 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
         isKeyAvailable(restingUntil.get(key)?.until ?? 0, now) && isKeyAvailable(sharedCooldowns.read(providerId, method, key, now), now),
     );
     if (readyCandidates.length === 0) {
-      let lastRestingError: unknown;
-      for (const { key } of candidates) {
-        const resting = restingUntil.get(key);
-        if (resting !== undefined) lastRestingError = resting.error;
-      }
-      throw webError('All configured keys are temporarily resting after credential or quota failures', 'WEB_RATE_LIMITED', {
-        cause: lastRestingError,
-      });
+      const message = 'All configured keys are temporarily resting after credential or quota failures';
+      throw new ProviderSkipError(message, { attempted: false, code: 'WEB_RATE_LIMITED', message });
     }
     const attemptCandidates = readyCandidates;
     let attempted = false;

@@ -1,4 +1,4 @@
-import type { Clock } from './deadline.ts';
+import { isInternalDeadline, type Clock } from './deadline.ts';
 import type { KeyPreflightHandle, KeyPreflightSkipObserver } from './keyring.ts';
 import { classifyFailure, webError } from './errors.ts';
 import { invalidateQuotaCaches, readQuotaReading, readZhihuBucketByIdentity } from './quotaStore.ts';
@@ -67,14 +67,7 @@ function isIndeterminateOutcome(error: unknown): boolean {
   });
 }
 function accountGuardAbortError(providerId: string, method: string, signal: AbortSignal): Error {
-  let reasonName: unknown;
-  try {
-    const reason: unknown = Reflect.get(signal, 'reason');
-    if (reason !== null && typeof reason === 'object') reasonName = Reflect.get(reason, 'name');
-  } catch {
-    reasonName = undefined;
-  }
-  if (reasonName === 'TimeoutError') {
+  if (isInternalDeadline(signal)) {
     const code = method === 'fetch' ? 'WEB_FETCH_TIMEOUT' : 'WEB_PROVIDER_ERROR';
     return webError(`${providerId} ${method} timed out`, code, { cause: { name: 'TimeoutError' } });
   }

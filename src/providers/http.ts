@@ -6,7 +6,7 @@ import { assertPublicHttpUrl } from '../host.ts';
 import { fetchPinned } from '../pinnedFetch.ts';
 import { emptyHtmlBody, htmlCharset, htmlSection, htmlToText, sectionParent, unreadableText } from '../clean.ts';
 import { errorMessage, markInternalError, webError, webErrorCodeForHttpStatus } from '../errors.ts';
-import { attemptTimeoutMs } from '../deadline.ts';
+import { attemptTimeoutMs, isInternalDeadline } from '../deadline.ts';
 import { accessGateKind, isScriptPrompt } from '../routingPolicy.ts';
 import { type RoutedFetchRequest, USER_AGENT } from './shared.ts';
 import { MAX_RESPONSE_BYTES, documentPolicy, missingPageError } from './httpCache.ts';
@@ -247,7 +247,7 @@ export class HttpFetchProvider {
         'WEB_FETCH_TIMEOUT',
         { cause },
       );
-    const callerCancelled = () => signal?.aborted === true && signal.reason?.name !== 'TimeoutError';
+    const callerCancelled = () => signal?.aborted === true && !isInternalDeadline(signal);
     const statusFailure = (status: number, cause?: unknown, code?: string, message?: string) => {
       const failure: Error & { code: string; status?: number } = webError(
         message ?? `HTTP fetch failed (HTTP ${status})`,
