@@ -299,8 +299,48 @@ test.describe('提交前检查与规则入口门禁', { platforms: ['node'], tag
       git(cwd, 'add', 'src/small.ts');
       git(cwd, 'commit', '-qm', 'small main change');
       git(cwd, 'merge', '--no-commit', '--no-ff', 'incoming');
+      git(cwd, 'update-ref', 'refs/remotes/origin/main', 'incoming');
       const result = cli(cwd);
-      expect(result.all).not.toContain('budget/total-lines');
+      expect(result.status, result.all).toBe(0);
+      expect(result.stdout).toContain('pre-commit: PASS');
+    });
+  });
+
+  test('合并非主线分支时不漏计被合入分支的超预算改动且拦截残留冲突标记', () => {
+    makeFixture((cwd) => {
+      git(cwd, 'init', '--quiet', '--template=');
+      git(cwd, 'config', 'user.name', 'fixture');
+      git(cwd, 'config', 'user.email', 'fixture@example.invalid');
+      git(cwd, 'config', 'core.autocrlf', 'false');
+      git(cwd, 'config', 'commit.gpgsign', 'false');
+      put(cwd, 'package.json', '{"type":"module"}\n');
+      git(cwd, 'add', 'package.json');
+      git(cwd, 'commit', '-qm', 'base');
+      git(cwd, 'branch', '-M', 'main');
+      git(cwd, 'checkout', '-qb', 'side');
+      const bigSource = Array.from({ length: 1600 }, (_, index) => `export const side${index} = ${index};`).join('\n') + '\n';
+      put(cwd, 'src/side.ts', bigSource);
+      git(cwd, 'add', 'src/side.ts');
+      git(cwd, 'commit', '-qm', 'side adds big source');
+      git(cwd, 'checkout', '-q', 'main');
+      put(cwd, 'docs/notes.txt', 'main only\n');
+      git(cwd, 'add', 'docs/notes.txt');
+      git(cwd, 'commit', '-qm', 'main local commit');
+      git(cwd, 'merge', '--no-commit', '--no-ff', 'side');
+      const sideMerge = cli(cwd);
+      expect(sideMerge.status, sideMerge.all).toBe(1);
+      expect(sideMerge.all).toContain('budget/source-lines');
+      git(cwd, 'merge', '--abort');
+      put(
+        cwd,
+        'docs/conflicted.md',
+        '# 冲突样例\n\n什么时候读本文：测试冲突标记拦截时阅读本文。\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n',
+      );
+      git(cwd, 'add', 'docs/conflicted.md');
+      const marker = cli(cwd);
+      expect(marker.status, marker.all).toBe(1);
+      const markerLog = marker.stderr.split('全部明细：')[1]?.trim() ?? '';
+      expect(readFileSync(markerLog, 'utf8')).toContain('merge/conflict-markers');
     });
   });
 });

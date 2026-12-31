@@ -196,5 +196,14 @@
     "mechanism": "resolveBase 优先读取 MERGE_HEAD 作为合并中暂存基准 + 真实双分支合并暂存区预算回归测试",
     "verifierFile": "tests/pre-commit.e2e.ts",
     "testTitle": "合并提交暂存检查只按被合入分支计算净增量，不把主干文件误算为本次新增"
+  },
+  {
+    "id": "miss-2026-merge-precommit-side-bypass",
+    "source": "独立复核代理对合并提交钩子基准修复的只读审查",
+    "miss": "合并状态下无条件以 MERGE_HEAD 为基准会在合并非主线分支 side 时把 side 引入的超预算源码从 diff 中抵消，也会漏拦已 git add 但残留冲突标记的文件",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "resolveBase 仅在同步 origin/main 祖先时取 MERGE_HEAD 其余合并取 HEAD + 索引未合并与冲突标记检查 + 双向合并测试",
+    "verifierFile": "tests/pre-commit.e2e.ts",
+    "testTitle": "合并非主线分支时不漏计被合入分支的超预算改动且拦截残留冲突标记"
   }
 ]

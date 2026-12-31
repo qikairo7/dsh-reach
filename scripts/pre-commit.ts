@@ -100,7 +100,11 @@ function installHooks(auto: boolean): void {
 
 function resolveBase(root: string): string {
   const merging = spawn('git', ['rev-parse', '--verify', 'MERGE_HEAD'], { cwd: root });
-  if (merging.status === 0 && /^[0-9a-f]{40}$/mu.test(merging.stdout.trim())) return merging.stdout.trim();
+  if (merging.status === 0 && /^[0-9a-f]{40}$/mu.test(merging.stdout.trim())) {
+    const target = merging.stdout.trim();
+    const isMainlineSync = spawn('git', ['merge-base', '--is-ancestor', target, 'origin/main'], { cwd: root }).status === 0;
+    return isMainlineSync ? target : git(['rev-parse', 'HEAD'], root).trim();
+  }
   const head = spawn('git', ['rev-parse', '--verify', 'HEAD'], { cwd: root });
   if (head.status !== 0) return EMPTY_TREE;
   const remote = spawn('git', ['merge-base', 'HEAD', 'origin/main'], { cwd: root });
@@ -120,6 +124,36 @@ function stagedEntries(root: string): Array<{ status: string; path: string }> {
     entries.push({ status, path });
   }
   return entries;
+}
+
+function checkMergeIntegrity(root: string, violations: Violation[]): void {
+  if (git(['ls-files', '-u', '-z'], root).length > 0) {
+    violations.push({
+      id: 'merge/unresolved',
+      location: 'index',
+      message: '索引中仍存在未合并的冲突路径',
+      fix: '手动解决冲突文件后重新 git add 对应文件再提交',
+    });
+  }
+  const diff = git(['diff', '--cached', '--no-color', '--unified=0', '--diff-filter=ACMR'], root);
+  const opens = new Set<string>();
+  const closes = new Set<string>();
+  let current = '';
+  for (const line of diff.split(/\r?\n/u)) {
+    const header = /^\+\+\+ b\/(.+)$/u.exec(line);
+    if (header) current = header[1] ?? '';
+    else if (/^\+<{7}(?:\s|$)/u.test(line)) opens.add(current);
+    else if (/^\+>{7}(?:\s|$)/u.test(line)) closes.add(current);
+  }
+  for (const path of opens) {
+    if (!closes.has(path)) continue;
+    violations.push({
+      id: 'merge/conflict-markers',
+      location: path,
+      message: '暂存文件同时包含 <<<<<<< 与 >>>>>>> 冲突标记',
+      fix: '清除残留冲突标记并确认最终内容后重新 git add',
+    });
+  }
 }
 
 function indexFile(path: string, root: string): string {
@@ -448,6 +482,7 @@ export function runPreCommit(root = process.cwd()): number {
   const entries = stagedEntries(rootDir);
   const violations: Violation[] = [];
   const details: string[] = [];
+  checkMergeIntegrity(rootDir, violations);
   checkRuleAndSecretFiles(rootDir, entries, violations);
   runGitleaks(rootDir, entries, violations);
   checkGeneratedAndFormat(rootDir, entries, violations, details);
