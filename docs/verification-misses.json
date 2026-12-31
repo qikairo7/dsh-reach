@@ -187,5 +187,14 @@
     "mechanism": "写键改用请求级 ALS 追踪器记录的实际回答 Key 指纹 + 假时钟慢请求在途跨冷却到期边界测试",
     "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
     "testTitle": "慢请求返回前另一 Key 冷却到期恢复时，缓存写键仍归属实际回答该请求的 Key"
+  },
+  {
+    "id": "miss-2026-merge-precommit-base",
+    "source": "合并 origin/main 后首次执行 git commit 被仓库 pre-commit 钩子拦截",
+    "miss": "pre-commit 的 resolveBase 只取 merge-base HEAD origin/main，在合并提交未完成时基准仍为旧 merge-base，导致 git diff --cached <base> 把被合入主干自身的数千行改动误算成本次暂存新增并触发 budget/total-lines 误报",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "resolveBase 优先读取 MERGE_HEAD 作为合并中暂存基准 + 真实双分支合并暂存区预算回归测试",
+    "verifierFile": "tests/pre-commit.e2e.ts",
+    "testTitle": "合并提交暂存检查只按被合入分支计算净增量，不把主干文件误算为本次新增"
   }
 ]

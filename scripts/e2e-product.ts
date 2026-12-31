@@ -51,6 +51,7 @@ const INFRA_FILES: readonly string[] = [
   'tests/ocr-action.e2e.ts',
   'tests/pack-cache.e2e.ts',
   'tests/pack-toolchain.e2e.ts',
+  'tests/pre-commit.e2e.ts',
   'tests/quality-checks.e2e.ts',
   'tests/readme-consistency.e2e.ts',
   'tests/readme-generation.e2e.ts',
